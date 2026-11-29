@@ -3,7 +3,7 @@ name: panel-automations
 description: Set a schedule, webhook or Watcher that calls existing work. Inspect
   timing and the saved result.
 metadata:
-  version: 2.9.2
+  version: 2.9.3
   panel-tools:
     work: [automations]
     agentworks: [automations]
@@ -23,7 +23,7 @@ Start with the person's request and the current product. Read only the relevant 
 - Schedules: read `references/schedules/SKILL.md` when needed.
 - Webhooks: read `references/webhooks/SKILL.md` when needed.
 - Watchers: read `references/watchers/SKILL.md` when needed.
-- Setting up Project tasks (a dedicated lead agent fed by Watchers or schedules on Slack, mail, Drive, task trackers and GitHub): read `references/project-activity/SKILL.md`.
+- Setting up Project tasks (a lead agent, never the main chat, fed by Watchers or schedules on Slack, mail, Drive, task trackers and GitHub): read `references/project-activity/SKILL.md`.
 - Working from Project tasks (as the lead, working a task, adding your own, good practice): read `references/project-tasks/SKILL.md`.
 - Project goals ("I want to set up goals for this project", a target number by a date such as followers or customers, driven by the Project tasks lead; not a Goal workflow): read `references/project-tasks/SKILL.md`, section Goals.
 
