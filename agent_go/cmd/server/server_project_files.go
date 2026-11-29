@@ -188,7 +188,7 @@ func (api *StreamingAPI) registerServerProjectFilesTool(registrar definitionTool
 				result, err = api.continueOnlinePlanTool(ctx, userID, roots.ID, self.Self.Key, self.Self.Name)
 			} else {
 				changes, _ := args["changes"].([]any)
-				result, err = api.continueOnlinePropose(ctx, userID, roots.ID, self.Self.Key, self.Self.Name, stringToolArg(args, "handoff_note"), changes)
+				result, err = api.continueOnlinePropose(ctx, userID, sessionID, roots.ID, self.Self.Key, self.Self.Name, stringToolArg(args, "handoff_note"), changes)
 			}
 			if err != nil {
 				return "", err
