@@ -176,23 +176,31 @@ func agyACPLaunch(req acpcli.LaunchRequest) (*acpcli.LaunchSpec, error) {
 // agyOwnMCPToolRequest: a permission request for a tool of an MCP server AgentWorks mounted in this chat's private
 // agy home (named agentworks-<name>-<pid>-<hex>, agycli_isolated_home.go). Those tools are already authorised for
 // the chat, so under Auto-review they run without asking, as in Claude Code (T3 Code does the same for its own
-// server). agy names the server in rawInput.ServerName; releases before 1.5.8 only in the title.
+// server). Only agy's call_mcp_tool proxy ("MCP Tool <tool>") carries a server and tool in rawInput; in every
+// other call rawInput is the tool's own arguments, so a ServerName there proves nothing (T3 Code #41978). A direct
+// call is recognised by agy's own title, "Run mcp_<server>_<tool>".
 func agyOwnMCPToolRequest(title string, rawInput json.RawMessage) bool {
+	title = strings.TrimSpace(title)
 	var input struct {
 		ServerName  *string `json:"ServerName"`
+		ToolName    *string `json:"ToolName"`
 		CommandLine *string `json:"CommandLine"`
 	}
 	_ = json.Unmarshal(rawInput, &input)
+	if m := agyProxiedMCPTitle.FindStringSubmatch(title); m != nil {
+		return input.ServerName != nil && strings.HasPrefix(*input.ServerName, "agentworks-") &&
+			input.ToolName != nil && *input.ToolName == m[1]
+	}
 	if input.CommandLine != nil {
 		return false
 	}
-	if input.ServerName != nil {
-		return strings.HasPrefix(*input.ServerName, "agentworks-")
-	}
-	return agyOwnMCPTitle.MatchString(strings.TrimSpace(title))
+	return agyOwnMCPTitle.MatchString(title)
 }
 
-var agyOwnMCPTitle = regexp.MustCompile(`^Run mcp_agentworks-[a-z0-9-]+_[A-Za-z0-9_]+\??$`)
+var (
+	agyOwnMCPTitle     = regexp.MustCompile(`^Run mcp_agentworks-[a-z0-9-]+_[A-Za-z0-9_]+\??$`)
+	agyProxiedMCPTitle = regexp.MustCompile(`^MCP Tool ([A-Za-z0-9_]+)\??$`)
+)
 
 // agyLogLaunch records what an agy launch gets, names only: its HOME, whether a Gemini key is in its environment, and
 // the mode of the settings that select key mode (a slot's agy kept asking for a Google login, PLAT-872-86).
