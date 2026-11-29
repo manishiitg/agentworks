@@ -116,13 +116,26 @@ func (es *EventStore) TurnInProgress(sessionID string) bool {
 // message, not a turn end. It reads the stored events, so it also answers after a restart, when the live turn state is
 // gone.
 func (es *EventStore) PersistedTurnOpen(sessionID string) bool {
-	// The newest turn marker is almost always in the last few events; only a session whose recent events hold none of them
-	// is read in full.
+	// The newest turn marker is almost always in the last few events; scan in
+	// place without hydrating a cold session's full tail into memory, and only
+	// fall back to GetAllEventsRaw when recent events hold no marker.
 	const recent = 300
-	if open, found := lastTurnMarkerOpen(es.LastEventsRaw(sessionID, recent)); found {
+	var open, found bool
+	es.VisitLastEventsNoHydrate(sessionID, recent, func(e Event) bool {
+		if IsTurnEndType(e.Type) {
+			open, found = false, true
+			return false
+		}
+		if e.Type == "user_message" {
+			open, found = true, true
+			return false
+		}
+		return true
+	})
+	if found {
 		return open
 	}
-	open, _ := lastTurnMarkerOpen(es.GetAllEventsRaw(sessionID))
+	open, _ = lastTurnMarkerOpen(es.GetAllEventsRaw(sessionID))
 	return open
 }
 

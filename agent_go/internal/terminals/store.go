@@ -1707,10 +1707,10 @@ func (s *Store) upsertToolLine(sessionID string, event storeevents.Event, metada
 	}
 	item.name = firstNonEmpty(toolName, item.name)
 	if args != "" {
-		item.args = redactTerminalToolText(args)
+		item.args = truncateTerminalToolText(redactTerminalToolText(args))
 	}
 	if result != "" {
-		item.result = redactTerminalToolText(result)
+		item.result = truncateTerminalToolText(redactTerminalToolText(result))
 		item.resultPrefix = resultPrefix
 	}
 
@@ -1759,10 +1759,10 @@ func (s *Store) renderToolLinesLocked(terminalID, content string) string {
 			continue
 		}
 		name := firstNonEmpty(item.name, "tool")
-		fmt.Fprintf(&b, "→ tool: %s(%s)\n", name, truncateTerminalToolText(item.args))
+		fmt.Fprintf(&b, "→ tool: %s(%s)\n", name, item.args)
 		if item.result != "" {
 			prefix := firstNonEmpty(item.resultPrefix, "✓")
-			fmt.Fprintf(&b, "%s result %s: %s\n", prefix, name, truncateTerminalToolText(item.result))
+			fmt.Fprintf(&b, "%s result %s: %s\n", prefix, name, item.result)
 		}
 	}
 	if doneFooter != "" {
@@ -1806,11 +1806,17 @@ func RedactSensitiveTerminalText(value string) string {
 
 func truncateTerminalToolText(value string) string {
 	value = strings.TrimSpace(value)
-	runes := []rune(value)
-	if len(runes) <= terminalToolTextMaxRunes {
+	if len(value) <= terminalToolTextMaxRunes {
 		return value
 	}
-	return string(runes[:terminalToolTextMaxRunes]) + "... [truncated]"
+	runeCount := 0
+	for i := range value {
+		if runeCount == terminalToolTextMaxRunes {
+			return value[:i] + "... [truncated]"
+		}
+		runeCount++
+	}
+	return value
 }
 
 func terminalRowsFromMetadata(metadata map[string]interface{}) []Row {
