@@ -64,7 +64,7 @@ func TestChatLinkedHelpersListsTasksThisChatHandedOff(t *testing.T) {
 }
 
 // #3245: Stop on a Codex helper interrupts that helper only, by its
-// spawnAgent call, through the background-work stop.
+// spawnAgent call, through the background-work stop (Muse: #4701).
 func TestCodexHelperStopInterruptsOneHelper(t *testing.T) {
 	var gotOwner, gotCall string
 	previous := interruptCodexSubagent
@@ -80,5 +80,15 @@ func TestCodexHelperStopInterruptsOneHelper(t *testing.T) {
 	interruptCodexSubagent = func(context.Context, string, string) error { return errors.New("not running") }
 	if api.stopSessionBackgroundWorkItem("chat-a", codexHelperWorkPrefix+"call-9") {
 		t.Fatal("a failed interrupt reported stopped")
+	}
+	// #4701: a Muse helper stops the same way, by its subagent item.
+	previousMuse := stopMuseSubagent
+	stopMuseSubagent = func(_ context.Context, owner, itemID string) error {
+		gotOwner, gotCall = owner, itemID
+		return nil
+	}
+	t.Cleanup(func() { stopMuseSubagent = previousMuse })
+	if !api.stopSessionBackgroundWorkItem("chat-a", museHelperWorkPrefix+"item-4") || gotOwner != "chat-a" || gotCall != "item-4" {
+		t.Fatalf("Muse stop went to %q %q", gotOwner, gotCall)
 	}
 }

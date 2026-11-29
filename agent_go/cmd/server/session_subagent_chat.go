@@ -64,6 +64,9 @@ func (api *StreamingAPI) handleGetSessionSubagent(w http.ResponseWriter, r *http
 		// The chat's Stop for this one helper (#3245): background-work stop with this id.
 		reply["stop_id"] = codexHelperWorkPrefix + toolCallID
 	}
+	if running && child.Provider == "muse-cli" && musecli.MuseSubagentCanStop(sessionID, toolCallID) {
+		reply["stop_id"] = museHelperWorkPrefix + toolCallID
+	}
 	_ = json.NewEncoder(w).Encode(reply)
 }
 
@@ -85,6 +88,27 @@ func stopCodexHelperBackgroundWork(sessionID, execID string) bool {
 		return false
 	}
 	log.Printf("[SUBAGENT_CHAT] session=%s provider=codex-cli tool_call=%s action=stopped", sessionID, callID)
+	return true
+}
+
+// museHelperWorkPrefix stops one helper a chat's Muse started, by its subagent
+// item, without stopping the chat (#4701).
+const museHelperWorkPrefix = "muse-helper:"
+
+var stopMuseSubagent = musecli.StopMuseSubagent
+
+func stopMuseHelperBackgroundWork(sessionID, execID string) bool {
+	itemID := strings.TrimPrefix(execID, museHelperWorkPrefix)
+	if itemID == "" {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := stopMuseSubagent(ctx, sessionID, itemID); err != nil {
+		log.Printf("[SUBAGENT_CHAT] session=%s provider=muse-cli tool_call=%s action=stop_failed error=%v", sessionID, itemID, err)
+		return false
+	}
+	log.Printf("[SUBAGENT_CHAT] session=%s provider=muse-cli tool_call=%s action=stopped", sessionID, itemID)
 	return true
 }
 
