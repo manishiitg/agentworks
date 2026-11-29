@@ -429,7 +429,7 @@ func (api *StreamingAPI) serveChatFileReview(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	if op == "reply_card" {
-		groups := replyFileGroups(ctx, roots, prefix, comparison, allow, lookUpPullRequests, nil)
+		groups := replyFileGroupsWithPRBudget(ctx, roots, prefix, comparison, allow, lookUpPullRequests, nil, replyPRColdWaitBudget)
 		card := api.replyCard(r, root, groups)
 		card["note"] = comparison.Note
 		externalJSON(w, card)

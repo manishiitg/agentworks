@@ -1831,6 +1831,14 @@ func (api *StreamingAPI) handleQuery(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	var qPreAcceptMS, qAcceptMS, qIdleMS, qRetainedMS, qLiveDeliverMS, qLaneMS int64
+	defer func() {
+		if totalMS := time.Since(startTime).Milliseconds(); totalMS >= 300 {
+			log.Printf("[QUERY_HANDLE_SLOW] session=%s total_ms=%d pre_accept_ms=%d accept_ms=%d idle_ms=%d retained_ms=%d live_deliver_ms=%d lane_ms=%d",
+				sessionID, totalMS, qPreAcceptMS, qAcceptMS, qIdleMS, qRetainedMS, qLiveDeliverMS, qLaneMS)
+		}
+	}()
+
 	// Get current user ID for session isolation
 	currentUserID := GetUserIDFromContext(r.Context())
 	// A Code chat belongs to its pinned person: nothing else (a live-input
@@ -1971,6 +1979,7 @@ func (api *StreamingAPI) handleQuery(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	acceptStageStart := time.Now()
+	qPreAcceptMS = acceptStageStart.Sub(startTime).Milliseconds()
 	var planHandled bool
 	if r, planHandled = api.prepareNativePlanQuery(w, r, &req, sessionID, turnProvider); planHandled {
 		return
@@ -2045,10 +2054,13 @@ func (api *StreamingAPI) handleQuery(w http.ResponseWriter, r *http.Request) {
 	}
 	bindConversationBrowserIsolation(sessionID, currentUserID, selected, resolvedProfile)
 	common.SetSessionBrowserMode(sessionID, getBrowserMode(req))
-	if acceptTotalMS := time.Since(acceptStageStart).Milliseconds(); acceptTotalMS >= 300 {
+	acceptTotalMS := time.Since(acceptStageStart).Milliseconds()
+	qAcceptMS = acceptTotalMS
+	if acceptTotalMS >= 300 {
 		logfWithContext(queryLogCtx, "[QUERY_ACCEPT_SLOW] session=%s total_ms=%d plan_ms=%d skill_ms=%d persist_ms=%d secrets_ms=%d browser_ms=%d",
 			sessionID, acceptTotalMS, planMS, skillMS, persistMS, secretsMS, time.Since(browserStart).Milliseconds())
 	}
+	idleStageStart := time.Now()
 	// Keep configured browser intent on the request. In auto mode,
 	// agent_browser queries current CDP reachability at tool-call time.
 
@@ -2112,6 +2124,8 @@ func (api *StreamingAPI) handleQuery(w http.ResponseWriter, r *http.Request) {
 		}
 		defer finishSubmission()
 	}
+	qIdleMS = time.Since(idleStageStart).Milliseconds()
+	retainedStageStart := time.Now()
 	if isQueuedMessageSteer(r.Context()) {
 		if _, canSteer := api.queuedMessageDeliveryState(sessionID, req); !canSteer {
 			rejectUnavailableQueuedSteer(w)
@@ -2275,9 +2289,15 @@ func (api *StreamingAPI) handleQuery(w http.ResponseWriter, r *http.Request) {
 	}
 	r = r.WithContext(context.WithValue(r.Context(), retainedQueueInputKey{}, retainedQueueInput{Request: req}))
 	var recoveredInput []string
+	qRetainedMS = time.Since(retainedStageStart).Milliseconds()
 	// A /plan message never goes into a terminal as typed text; the turn's program refuses plan mode there.
-	if retainedWorkflowCompatible && !llmtypes.NativePlanModeForSession(r.Context(), sessionID) && api.tryDeliverQueryAsLiveInput(w, r, sessionID, req.Query, queryID, &recoveredInput, requestReceivedAt) {
-		return
+	if retainedWorkflowCompatible && !llmtypes.NativePlanModeForSession(r.Context(), sessionID) {
+		liveDeliverStart := time.Now()
+		delivered := api.tryDeliverQueryAsLiveInput(w, r, sessionID, req.Query, queryID, &recoveredInput, requestReceivedAt)
+		qLiveDeliverMS = time.Since(liveDeliverStart).Milliseconds()
+		if delivered {
+			return
+		}
 	}
 	if len(recoveredInput) > 0 {
 		req.Query = strings.Join(append(recoveredInput, req.Query), "\n\n")
@@ -2305,6 +2325,7 @@ func (api *StreamingAPI) handleQuery(w http.ResponseWriter, r *http.Request) {
 	// startup and caused later messages/notifications to arrive in bursts.
 	var releaseInputLane func()
 	if shouldSerializeInteractiveQueryInput(req) {
+		laneStageStart := time.Now()
 		// User input has priority over a synthetic completion turn. Cancel it
 		// before waiting for the shared turn lane; otherwise the user would wait
 		// behind the very synthetic turn it is meant to interrupt.
@@ -2343,6 +2364,7 @@ func (api *StreamingAPI) handleQuery(w http.ResponseWriter, r *http.Request) {
 		} else {
 			releaseInputLane = api.lockSessionInputLane(sessionID)
 		}
+		qLaneMS = time.Since(laneStageStart).Milliseconds()
 	}
 	defer func() {
 		if releaseInputLane != nil {

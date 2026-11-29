@@ -122,7 +122,7 @@ type codeTurnItem struct {
 // codeChatTranscript reads a Code chat's saved events as plain lines: what was asked, the answer of each turn and the
 // names of the tools used (never their output). after is the last seq already seen; the returned last is the newest seq.
 func codeChatTranscript(ctx context.Context, userID, sessionID, workspacePath string, after, limit int) ([]codeTurnItem, int, error) {
-	data, err := ReadChatHistoryConversation(userID, sessionID, workspacePath)
+	data, err := ReadChatHistoryConversationHeader(userID, sessionID, workspacePath)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) || strings.Contains(strings.ToLower(err.Error()), "not found") {
 			return nil, after, nil // a tab nobody has written to yet has nothing to read

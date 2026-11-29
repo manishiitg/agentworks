@@ -227,3 +227,54 @@ func TestReplyGroupPullRequestsFetchConcurrently(t *testing.T) {
 		}
 	}
 }
+
+func TestCachedGitHubPullRequestStatusColdBudgetReturnsFastAndWarmsCache(t *testing.T) {
+	var hits atomic.Int32
+	done := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/pulls") {
+			hits.Add(1)
+			time.Sleep(150 * time.Millisecond)
+			w.Write([]byte(`[{"number":77,"title":"Fast card","html_url":"https://github.com/acme/cold/pull/77","state":"open","draft":false,"head":{"sha":"abc"}}]`))
+			return
+		}
+		if strings.HasSuffix(r.URL.Path, "/reviews") {
+			w.Write([]byte(`[]`))
+			close(done)
+			return
+		}
+		w.WriteHeader(404)
+	}))
+	defer srv.Close()
+	old := githubAPIURL
+	githubAPIURL = srv.URL
+	defer func() { githubAPIURL = old }()
+
+	start := time.Now()
+	cold := cachedGitHubPullRequestStatusWithBudget(context.Background(), "cold-budget-token", "acme/cold", "feat-cold", 30*time.Millisecond)
+	if elapsed := time.Since(start); elapsed > 100*time.Millisecond {
+		t.Fatalf("cold budgeted lookup blocked for %v", elapsed)
+	}
+	if cold != nil {
+		t.Fatalf("cold budgeted lookup = %+v, want nil while background warms cache", cold)
+	}
+
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("background GitHub lookup did not finish")
+	}
+
+	deadline := time.Now().Add(time.Second)
+	for time.Now().Before(deadline) {
+		warm := cachedGitHubPullRequestStatusWithBudget(context.Background(), "cold-budget-token", "acme/cold", "feat-cold", 30*time.Millisecond)
+		if warm != nil && warm.Number == 77 {
+			if got := hits.Load(); got != 1 {
+				t.Fatalf("GitHub hits = %d, want 1", got)
+			}
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("cache was not warmed by background cold lookup")
+}
