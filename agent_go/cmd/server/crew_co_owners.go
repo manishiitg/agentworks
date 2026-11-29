@@ -146,6 +146,20 @@ func crewIsCoOwner(root, userID string) bool {
 	return false
 }
 
+// crewIsCoOwnerOnly reports whether userID is an active co-owner (excluding Users) of the Crew at root.
+func crewIsCoOwnerOnly(root, userID string) bool {
+	userID = strings.TrimSpace(userID)
+	if userID == "" {
+		return false
+	}
+	for _, id := range crewCoOwnersOnly(root) {
+		if sanitizeUserIDForPath(id) == sanitizeUserIDForPath(userID) {
+			return true
+		}
+	}
+	return false
+}
+
 // crewRoleOf is the caller's role in the Crew at root.
 func crewRoleOf(root, userID string) string {
 	if owner, ok := crewProjectOwnerID(root); ok && owner == sanitizeUserIDForPath(userID) {

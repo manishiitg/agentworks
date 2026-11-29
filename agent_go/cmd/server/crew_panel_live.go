@@ -86,6 +86,10 @@ func crewPanelProjectForPath(filePath string) string {
 		}
 	} else if len(parts) > 2 && parts[0] == "_system" && parts[1] == "crew-data" {
 		return parts[2]
+	} else if len(parts) > 1 && parts[0] == "Workflow" {
+		if binding, err := findCrewExecutable("Workflow/" + parts[1]); err == nil && binding != nil {
+			return binding.CrewID
+		}
 	}
 	return ""
 }

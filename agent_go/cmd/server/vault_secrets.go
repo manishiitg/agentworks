@@ -250,14 +250,26 @@ func (api *StreamingAPI) mergeGlobalSecretsFor(ctx context.Context, userID strin
 		return scoped
 	}
 	ctx = withCrewVaultScopeForNames(ctx, *selection)
+	scope := crewVaultScope(ctx)
 	reader := crewVaultReader(ctx, userID) // a User reads the Crew vault as its main owner; GitHub and Team keys stay their own
 	rows := visibleGlobalSecrets(ctx, reader)
-	if reader != userID {
-		rows = crewVaultRowsOnly(ctx, rows)
-	}
 	wanted := map[string]bool{}
 	for _, n := range *selection {
 		wanted[n] = true
+	}
+	if scope != "" {
+		// Scoped server Crew reads only ever take keys from that Crew vault (plus company keys) — never any person's
+		// personal vault key, even when a newly added co-owner is not yet synced into the Crew vault's gateway owners.
+		rows = crewVaultRowsOnly(ctx, rows)
+		if reader == userID && crewVaultMissingSecret(scope, rows, wanted) {
+			if project, mainOwner, ok := crewVaultCoOwnerFallbackReader(ctx, userID); ok {
+				rows = crewVaultRowsOnly(ctx, visibleGlobalSecrets(ctx, mainOwner))
+				log.Printf("[CREW_VAULT] project=%s vault=%s user=%s delegate=%s event=co_owner_secret_fallback_main_owner rows=%d", project, scope, userID, mainOwner, len(rows))
+				if api != nil {
+					api.requestCrewVault(project)
+				}
+			}
+		}
 	}
 	githubSecrets := map[string]bool{}
 	for _, rec := range gitHubConnections(userID) {
@@ -268,7 +280,9 @@ func (api *StreamingAPI) mergeGlobalSecretsFor(ctx context.Context, userID strin
 	if len(githubSecrets) > 1 {
 		log.Printf("[SECRETS] multiple GitHub connections selected; none mapped to GITHUB_TOKEN")
 	}
-	wanted = actingSecretPicks(rows, wanted)
+	if scope == "" {
+		wanted = actingSecretPicks(rows, wanted)
+	}
 	taken := map[string]string{} // short name -> the full name that has it
 	for _, s := range rows {
 		if !wanted[s.Name] {
@@ -412,23 +426,43 @@ func missingVaultSecrets(ctx context.Context, userID string, selection *[]string
 		return nil, nil
 	}
 	ctx = withCrewVaultScopeForNames(ctx, *selection)
+	scope := crewVaultScope(ctx)
 	reader := crewVaultReader(ctx, userID)
 	rows, err := permittedGlobalSecrets(ctx, reader)
 	if err != nil {
 		log.Printf("[VAULT_SECRETS] permission lookup failed user=%s selected=%d err=%v", userID, len(*selection), err)
 		return nil, errors.New("Vault secret permissions are unavailable; execution was stopped")
 	}
-	if reader != userID {
+	if scope != "" {
 		rows = crewVaultRowsOnly(ctx, rows)
+		if reader == userID && crewVaultMissingSecret(scope, rows, wanted) {
+			if project, mainOwner, ok := crewVaultCoOwnerFallbackReader(ctx, userID); ok {
+				fallbackRows, fallbackErr := permittedGlobalSecrets(ctx, mainOwner)
+				if fallbackErr != nil {
+					log.Printf("[VAULT_SECRETS] co-owner fallback permission lookup failed project=%s vault=%s user=%s err=%v", project, scope, userID, fallbackErr)
+					return nil, errors.New("Vault secret permissions are unavailable; execution was stopped")
+				}
+				rows = crewVaultRowsOnly(ctx, fallbackRows)
+				log.Printf("[CREW_VAULT] project=%s vault=%s user=%s delegate=%s event=co_owner_secret_validate_fallback rows=%d", project, scope, userID, mainOwner, len(rows))
+			}
+		}
 	}
 	visible := map[string]bool{}
 	for _, s := range rows {
 		visible[s.Name] = true
 	}
-	for name := range actingSecretPicks(rows, wanted) {
-		if visible[name] {
-			delete(wanted, name)
-			delete(wanted, actingSecretOrigin(wanted, name))
+	if scope != "" {
+		for name := range wanted {
+			if visible[name] {
+				delete(wanted, name)
+			}
+		}
+	} else {
+		for name := range actingSecretPicks(rows, wanted) {
+			if visible[name] {
+				delete(wanted, name)
+				delete(wanted, actingSecretOrigin(wanted, name))
+			}
 		}
 	}
 	var missing []string

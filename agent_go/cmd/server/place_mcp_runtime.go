@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"fmt"
+	"log"
 	"strings"
 
 	"github.com/manishiitg/mcpagent/executor"
@@ -56,13 +57,40 @@ func (api *StreamingAPI) resolveMCPServer(ctx context.Context, sessionID, server
 	// The acting person's Vault in a Crew; a Goal's creator's, whose lent personal Slack the Vault proxy keeps to its send
 	// side for anyone else (lentVaultSlackRefusal).
 	lender := person
-	if root := api.projectRootForSession(sessionID); root != "" && person != "" {
+	root := api.projectRootForSession(sessionID)
+	if root != "" && person != "" {
 		lender = api.turnSecretsOwner(sessionID, person, root)
 	}
-	if root := api.projectRootForSession(sessionID); root != "" {
+	if root != "" {
 		manifest, found, e := ReadWorkflowManifest(ctx, root)
 		if e != nil || !found || manifest == nil {
 			return nil, fmt.Errorf("project MCP selection unavailable")
+		}
+		if project := serverCrewForPath(root); project != "" {
+			if !isWorkflowWorkspaceRoot(root) {
+				own := ownChatAppsFrom(ctx)
+				if id, ok := strings.CutPrefix(vaultSelectionName(server), "vault_"); ok && own.ids[id] && own.person != "" && ownChatTurnPerson(sessionID) == own.person {
+					resolved, err := api.resolveGovernedMCP(withCrewVaultScope(ctx, ""), own.person, server)
+					if err != nil {
+						return nil, err
+					}
+					if err := markResolvedVaultOwnApp(resolved); err != nil {
+						return nil, err
+					}
+					return resolved, nil
+				}
+			}
+			ctx = withCrewVaultScope(ctx, crewVaultID(project))
+			selected := api.crewVaultServers(ctx, project, manifest.Capabilities.SelectedServers)
+			reader := crewVaultReader(ctx, lender)
+			resolved, err := api.resolveScopedGovernedMCP(ctx, nil, selected, manifest.Capabilities.SelectedTools, reader, server, tool)
+			if err != nil && reader == lender {
+				if _, mainOwner, ok := crewVaultCoOwnerFallbackReader(ctx, lender); ok {
+					log.Printf("[CREW_VAULT] session=%s project=%s vault=%s user=%s delegate=%s server=%s event=co_owner_bridge_fallback_main_owner", sessionID, project, crewVaultID(project), lender, mainOwner, server)
+					return api.resolveScopedGovernedMCP(ctx, nil, selected, manifest.Capabilities.SelectedTools, mainOwner, server, tool)
+				}
+			}
+			return resolved, err
 		}
 		return api.resolveScopedGovernedMCP(ctx, nil, manifest.Capabilities.RuntimeServers(), manifest.Capabilities.SelectedTools, lender, server, tool)
 	}

@@ -85,11 +85,15 @@ func mergeOwnChatKeys(turn, personal []resolvedSecret, projectNames map[string]b
 	return out
 }
 
+func isWorkflowWorkspaceRoot(workspacePath string) bool {
+	return strings.HasPrefix(cleanProjectRoot(workspacePath), "Workflow/")
+}
+
 // withOwnChatKeys is an online project's turn keys plus, for a turn the person typed in their own chat, their own
 // personal keys. Anything else is returned unchanged.
 func (api *StreamingAPI) withOwnChatKeys(ctx context.Context, person, workspacePath string, typed bool, turn []resolvedSecret) []resolvedSecret {
 	project := serverCrewForPath(workspacePath)
-	if !typed || project == "" || strings.TrimSpace(person) == "" {
+	if !typed || project == "" || isWorkflowWorkspaceRoot(workspacePath) || strings.TrimSpace(person) == "" {
 		return turn
 	}
 	projectNames := map[string]bool{}
@@ -120,7 +124,7 @@ func markOwnChatTurn(sessionID, person, workspacePath string, typed bool) {
 	if strings.TrimSpace(sessionID) == "" {
 		return
 	}
-	if typed && serverCrewForPath(workspacePath) != "" && strings.TrimSpace(person) != "" {
+	if typed && serverCrewForPath(workspacePath) != "" && !isWorkflowWorkspaceRoot(workspacePath) && strings.TrimSpace(person) != "" {
 		ownChatTurns.Store(sessionID, person)
 		return
 	}
@@ -189,18 +193,19 @@ func personalVaultAppIDs(ctx context.Context, person string) map[string]bool {
 }
 
 // addOwnChatApps adds, for a live turn the person typed in an online project's chat, the apps in their personal vault.
-func addOwnChatApps(ctx context.Context, sessionID, reader string, rows []vaultRuntimeServer, names []string) (context.Context, []vaultRuntimeServer, []string) {
+func addOwnChatApps(ctx context.Context, sessionID, reader string, rows, ownInventory []vaultRuntimeServer, names []string) (context.Context, []vaultRuntimeServer, []string) {
 	person := ownChatTurnPerson(sessionID)
 	if person == "" {
 		return ctx, rows, names
 	}
-	return addOwnChatAppsForPerson(ctx, sessionID, person, reader, rows, names)
+	return addOwnChatAppsForPerson(ctx, sessionID, person, reader, rows, ownInventory, names)
 }
 
 // addOwnChatAppsForPerson adds person's personal vault apps to an online project's chat picks.
-// reader is whose inventory rows came from: a User's turn reads the project vault as its owner, so
-// their own apps are read as themselves and added to the rows here (never to the owner's cached inventory).
-func addOwnChatAppsForPerson(ctx context.Context, sessionID, person, reader string, rows []vaultRuntimeServer, names []string) (context.Context, []vaultRuntimeServer, []string) {
+// rows contains only the Crew vault's scoped apps; ownInventory may carry reader's already-fetched full inventory when
+// reader == person so no extra Vault read is needed. Every added personal app is marked in ownChatAppsKey so it gets an
+// OwnApp delegation token and per-turn guard.
+func addOwnChatAppsForPerson(ctx context.Context, sessionID, person, reader string, rows, ownInventory []vaultRuntimeServer, names []string) (context.Context, []vaultRuntimeServer, []string) {
 	person = strings.TrimSpace(person)
 	if person == "" {
 		return ctx, rows, names
@@ -209,8 +214,8 @@ func addOwnChatAppsForPerson(ctx context.Context, sessionID, person, reader stri
 	if len(ids) == 0 {
 		return ctx, rows, names
 	}
-	own := rows
-	if reader != person {
+	own := ownInventory
+	if reader != person || own == nil {
 		access, err := vaultAccessFor(ctx, person)
 		if err != nil {
 			return ctx, rows, names
@@ -223,14 +228,19 @@ func addOwnChatAppsForPerson(ctx context.Context, sessionID, person, reader stri
 			projectProviders[strings.ToLower(row.Provider)] = true
 		}
 	}
+	rowIDs := make(map[string]bool, len(rows))
+	for _, row := range rows {
+		rowIDs[row.ID] = true
+	}
 	taken := map[string]bool{}
 	for _, row := range own {
 		name := vaultServerName(row.ID)
 		if !ids[row.ID] || slices.Contains(names, name) || projectProviders[strings.ToLower(row.Provider)] {
 			continue // the project's own app for this service wins
 		}
-		if reader != person {
+		if !rowIDs[row.ID] {
 			rows = append(rows, row)
+			rowIDs[row.ID] = true
 		}
 		names = append(names, name)
 		taken[row.ID] = true
