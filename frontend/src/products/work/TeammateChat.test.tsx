@@ -81,6 +81,11 @@ it('identifies the observed person and Mac in one line and asks the agent direct
  await act(async()=>host.querySelector('form')!.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true})))
  expect(f.post).toHaveBeenCalledWith('/api/external/v1/call',expect.objectContaining({arguments:expect.objectContaining({action:'ask',target:'agent:viewer/helper',message:expect.stringContaining('What did it work on last?')})}),expect.anything())
  expect(JSON.stringify(f.post.mock.calls)).not.toContain('"target":"agent:colleague/review"')
+ // The answer shows in a panel above the box and stays through a Team view reload that briefly drops the address
+ // (it vanished within seconds before).
+ const panel=()=>host.querySelector('[data-testid="quick-answer-panel"]')
+ expect(panel()!.textContent).toContain('What did it work on last?')
+ const reach=f.team.view.reachable;f.team.view.reachable=[];await render();expect(panel()).not.toBeNull();f.team.view.reachable=reach
  f.team.view.reachable=[];await act(async()=>root.render(null));await render();expect(textbox().disabled).toBe(true)
 })
 

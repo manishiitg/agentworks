@@ -1,5 +1,5 @@
 import { randomUUID } from '../../utils/randomUUID'
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { ArrowUp, Copy, Loader2, Square } from 'lucide-react'
 import { Button } from '../../components/ui/Button'
 import { ChatComposerArea, ChatComposerAttachmentTiles, ChatComposerBand, ChatComposerControls, ChatComposerForm, ChatComposerTextarea, resizeChatComposerTextarea } from '../../components/chat/ChatComposer'
@@ -14,6 +14,7 @@ import api, { getAuthToken, getDesktopApiBaseUrl } from '../../services/api'
 import { captureChatIdentity, isChatIdentityCurrent } from '../../utils/chatIdentity'
 import { type TeamTarget } from './teamApi'
 import { useTeammateChatIdentity } from './TeammateChatIdentity'
+import { QuickAnswerHistory, QuickAnswerPanel, quickAnswers, saveQuickAnswer, type QuickAnswerItem } from './QuickAnswerPanel'
 
 type Reply = { message_id:string; message:string; sender?:string; files?:string[] }
 /** What the teammate's agent runs, as its Team row says; shown, never changeable (it is their agent). */
@@ -46,7 +47,9 @@ const fileBase64=(file:File)=>new Promise<string>((resolve,reject)=>{const reade
 // thread: which conversation the box is in (who is asked); changing it starts a new one but keeps what you typed.
 // wrap: the words actually sent (Quick answer sends your question inside an instruction to your own agent).
 // copy: nothing is sent; the button copies copy(text) for the person to paste into an agent of their own.
-export function AgentAskThread({target,address,label,scope,thread='',enabled,sender,agent,children,answersAbove=false,top,chip,placeholder,wrap,onQuick,note,copy}:{target?:TeamTarget;address?:string;label:string;scope:string;thread?:string;enabled:boolean;sender?:string;agent?:AskAgentRuntime;children?:ReactNode;answersAbove?:boolean;top?:ReactNode;chip?:ReactNode;placeholder?:string;wrap?:(text:string)=>string;onQuick?:()=>void;note?:string;copy?:(text:string)=>string}) {
+// onSent: every send starts its own conversation and its answer is shown by the caller (Quick answer's panel, in above).
+// prefill: words put in the box (Quick answer's "Ask <agent> this"); n changes each time.
+export function AgentAskThread({target,address,label,scope,thread='',enabled,sender,agent,children,answersAbove=false,top,chip,placeholder,wrap,onQuick,note,copy,onSent,above,prefill}:{target?:TeamTarget;address?:string;label:string;scope:string;thread?:string;enabled:boolean;sender?:string;agent?:AskAgentRuntime;children?:ReactNode;answersAbove?:boolean;top?:ReactNode;chip?:ReactNode;placeholder?:string;wrap?:(text:string)=>string;onQuick?:()=>void;note?:string;copy?:(text:string)=>string;onSent?:(inbox:string,text:string,message?:string)=>void;above?:ReactNode;prefill?:{text:string;n:number}}) {
  const [threadScope,setThreadScope]=useState(scope)
  const [draft,setDraft]=useState(''),[error,setError]=useState(''),[status,setStatus]=useState(''),[busy,setBusy]=useState(false)
  const [replies,setReplies]=useState<Reply[]>([]),[inbox,setInbox]=useState('')
@@ -84,6 +87,7 @@ export function AgentAskThread({target,address,label,scope,thread='',enabled,sen
  const box=useRef<HTMLTextAreaElement>(null),list=useRef<HTMLDivElement>(null)
  const value=threadScope===scope?draft:''
  useLayoutEffect(()=>{if(box.current)resizeChatComposerTextarea(box.current,true)},[value])
+ useEffect(()=>{if(prefill?.text){setThreadScope(scope);setDraft(prefill.text);box.current?.focus()}},[prefill?.n]) // eslint-disable-line react-hooks/exhaustive-deps
  useEffect(()=>{list.current?.scrollTo({top:list.current.scrollHeight})},[replies.length])
  const copyOut=async()=>{
   if(!copy)return
@@ -100,6 +104,7 @@ export function AgentAskThread({target,address,label,scope,thread='',enabled,sen
    const data=await teamAgentMail(target,{action:'ask',...(inbox?{inbox_id:inbox}:{target:address}),message:wrap?wrap(text):text,submission_id:randomUUID(),...(attachments.length?{attachments}:{}),...(wait?{offline:'wait'}:{})})
    if(!isChatIdentityCurrent(identity)||currentScope.current!==sendScope)return
    if(!data.inbox_id)throw new Error('No conversation receipt was returned. Check delivery before sending again.')
+   if(onSent){onSent(data.inbox_id,text,data.message_id);setDraft('');setFiles([]);setStatus('');return}
    const id=data.message_id||randomUUID()
    setInbox(data.inbox_id);setReplies(old=>[...old,{message_id:id,sender:'You',message:text,files:sending.map(file=>file.name)}]);setDraft('');setFiles([]);if(data.message_id)setRunning({inbox:data.inbox_id,message:data.message_id})
    setStatus(wait?'Sent. It answers here when it is back online.':data.delivery==='delivered'?'Delivered.':`Sent; waiting for delivery. ${answersAbove?'Its answer shows in its chat above.':'Replies appear here.'}`)
@@ -145,6 +150,7 @@ export function AgentAskThread({target,address,label,scope,thread='',enabled,sen
      {mine?<>{row.message&&<p className="whitespace-pre-wrap">{row.message}</p>}{!!row.files?.length&&<p className="mt-1 flex flex-wrap gap-1">{row.files.map((name,index)=><span key={index} className="rounded-md border border-border bg-background px-1.5 py-0.5 text-xs">📎 {name}</span>)}</p>}</>:<MarkdownRenderer content={row.message} untrustedContent disablePathLinking copyableCode />}
     </div>
    </div>})}</div>}
+  {above}
   <ChatComposerBand product className="shadow-none">
    <ChatComposerArea product className="px-3">
     {error&&<p role="alert" className="mb-1 px-1 text-xs text-destructive">{error}</p>}
@@ -190,7 +196,7 @@ export function TeamAgentAsk({tabId,note}:{tabId:string;note?:string}) {
  if(!identity)return null
  const {name,person,place,online,ask,runtime,readable,own}=identity
  // Its chat can be read (Live chat, on the server), online or offline, and you have an agent of your own in this Team (#3577).
- const quick=readable&&ask.address&&own.length?{agents:own,prompt:(question:string)=>`Answer my question from what ${person}'s agent ${name} has already said, without messaging that agent or ${person}: read its chat with read_agent_chat (target ${ask.address}; search a few key words, then read the matching lines), answer in plain words, and say the answer comes from what ${name} said earlier, so the last few minutes may be missing. My question: ${question}`}:undefined
+ const quick=readable&&ask.address&&own.length?{agents:own,prompt:(question:string)=>`Answer my question from what ${person}'s agent ${name} has already said, without messaging that agent or ${person}: read its chat with read_agent_chat, or with your AgentWorks messages tool action "history" if you have no read_agent_chat (target ${ask.address}; search a few key words with query, then read the matching lines with line), answer in plain words, and say the answer comes from what ${name} said earlier, so the last few minutes may be missing. My question: ${question}`}:undefined
  return <TeammateAsk target={ask.target} address={ask.address} name={name} where={place} online={online} enabled={ask.enabled} agent={runtime} scope={`${tabId}:${ask.address||''}`} quick={quick} answersAbove={online!==false&&readable} note={note}/>
 }
 
@@ -207,13 +213,29 @@ export function TeammateAsk({target,address,name,where,online,enabled,scope,agen
  const helper=quick?.agents.find(row=>row.address===picked)||quick?.agents[0]
  const quickAgent=mode==='quick'?helper:undefined,isQuick=!!quickAgent,isCopy=mode==='copy'&&!!address
  const choose=(address:string)=>{setPicked(address);try{localStorage.setItem(QUICK_AGENT,address)}catch{/* kept for this view only */}}
+ // Quick answers (owner, 29 Nov mockup): each shows in a panel above the box until dismissed, listed under Earlier. Kept by
+ // this agent's address, held through a Team view reload that briefly has none, so the panel never vanishes with it.
+ const about=useRef(address||'');if(address)about.current=address
+ const [answers,setAnswers]=useState<QuickAnswerItem[]>(()=>about.current?quickAnswers(about.current):[])
+ const [openAnswer,setOpenAnswer]=useState<QuickAnswerItem|null>(null),[earlierOpen,setEarlierOpen]=useState(false),[prefill,setPrefill]=useState<{text:string;n:number}>()
+ useEffect(()=>{setAnswers(about.current?quickAnswers(about.current):[]);setOpenAnswer(null);setEarlierOpen(false)},[about.current]) // eslint-disable-line react-hooks/exhaustive-deps
+ const dismiss=useCallback(()=>{setOpenAnswer(null);setEarlierOpen(false)},[])
+ const sent=(inbox:string,question:string,message?:string)=>{
+  if(!quickAgent||!about.current)return
+  const item={inbox,message,question,helper:quickAgent.name,at:Date.now()}
+  setAnswers(saveQuickAnswer(about.current,item));setOpenAnswer(item);setEarlierOpen(false)
+ }
+ const askAgent=(question:string)=>{dismiss();setMode('agent');setPrefill(old=>({text:question,n:(old?.n||0)+1}))}
+ // Shown whatever the mode: a Team view reload that briefly drops this agent's address also drops Quick answer.
+ const above=earlierOpen&&answers.length?<QuickAnswerHistory name={name} items={answers} onOpen={item=>{setOpenAnswer(item);setEarlierOpen(false)}} onClose={dismiss}/>
+  :openAnswer?<QuickAnswerPanel target={target} read={teamAgentMail} name={name} item={openAnswer} earlier={answers.length} onDismiss={dismiss} onEarlier={()=>setEarlierOpen(true)} onAskAgent={askAgent}/>:undefined
  // Use my agent (owner, 29 Nov): copy what an agent of your own needs to talk to this one, to paste into its chat.
  const modes:ReadonlyArray<readonly ['agent'|'quick'|'copy',string]>=[['agent',`Ask ${name}`],...(canQuick?[['quick','Quick answer'] as const]:[]),...(address?[['copy','Use my agent'] as const]:[])]
  const tips={agent:`Your message goes to ${name}.`,quick:`One of your own agents answers from what ${name} already said. ${name} isn't messaged.`,copy:`Copy a message for an agent of your own (Claude Code, Codex…) so it can talk to ${name} for you.`}
- const top=modes.length>1?<div role="radiogroup" aria-label="How to ask" className="mb-1 ml-0.5 inline-flex rounded-full border border-border bg-background p-0.5 text-xs">
+ const top=modes.length>1?<div className="mb-1 ml-0.5 flex items-center gap-2"><div role="radiogroup" aria-label="How to ask" className="inline-flex rounded-full border border-border bg-background p-0.5 text-xs">
   {modes.map(([value,text])=><button key={value} type="button" role="radio" aria-checked={mode===value} onClick={()=>setMode(value)} title={tips[value]}
    className={cn('rounded-full px-2.5 py-0.5 text-muted-foreground hover:text-foreground',mode===value&&'bg-muted font-semibold text-foreground')}>{text}</button>)}
- </div>:undefined
+ </div>{isQuick&&!above&&answers.length>0&&<button type="button" className="text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline" onClick={()=>setEarlierOpen(true)}>Earlier quick answers ({answers.length})</button>}</div>:undefined
  const copyText=(text:string)=>[`Talk to ${name}, a Team agent on ${where}, for me through AgentWorks.`,
   `- Send it messages with your AgentWorks messages tool: action "ask", target "${address}". Its answers come back to this chat.`,
   '- Keep using the same conversation for follow-ups, so we can go back and forth with it.',
@@ -229,7 +251,8 @@ export function TeammateAsk({target,address,name,where,online,enabled,scope,agen
  const placeholder=isCopy?`Type what to ask ${name}, then Copy and paste it into your own agent's chat.`:quickAgent?`Your ${quickAgent.name} answers from what ${name} already said. ${name} isn't messaged.`
   :offline?`Message ${name}. It answers when it's back online.`:`Message ${name}. It answers ${answersAbove?'in its chat above':'here'}.`
  return <AgentAskThread target={target} address={quickAgent?quickAgent.address:address} label={`Ask ${name}`} scope={scope} thread={isCopy?'copy':quickAgent?`quick:${quickAgent.address}`:'agent'} enabled={enabled} sender={quickAgent?quickAgent.name:name}
-  agent={isQuick?undefined:agent} answersAbove={!isQuick&&answersAbove} top={top} chip={chip} placeholder={placeholder} wrap={quickAgent&&quick?quick.prompt:undefined} onQuick={canQuick?()=>setMode('quick'):undefined} note={note} copy={isCopy?copyText:undefined}>
+  agent={isQuick?undefined:agent} answersAbove={!isQuick&&answersAbove} top={top} chip={chip} placeholder={placeholder} wrap={quickAgent&&quick?quick.prompt:undefined} onQuick={canQuick?()=>setMode('quick'):undefined} note={note} copy={isCopy?copyText:undefined}
+  onSent={isQuick?sent:undefined} above={above} prefill={prefill}>
   {!enabled?`You can't ask ${name} right now.`:offline&&!isQuick?`${where.charAt(0).toUpperCase()}${where.slice(1)} is offline. Your message reaches it when it's back.`:undefined}
  </AgentAskThread>
 }
