@@ -145,6 +145,9 @@ type workspaceGitActionRequest struct {
 	// Ref names a stash entry ("stash@{0}"); Choice resolves a conflict.
 	Ref    string `json:"ref"`
 	Choice string `json:"choice"`
+	// Repo setup commands on a copy (op=worktree_*): Name is an action's name; ApproveHash approves the shown text.
+	Name        string `json:"name,omitempty"`
+	ApproveHash string `json:"approve_hash,omitempty"`
 }
 
 var (
@@ -258,6 +261,16 @@ func (api *StreamingAPI) handleWorkspaceGitAction(w http.ResponseWriter, r *http
 	}
 	if err := workspaceGitWriteSafe(realBase, repoDir); err != nil {
 		writeWorkspaceGitJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
+		return
+	}
+	if strings.HasPrefix(req.Op, "worktree_") {
+		switch req.Op {
+		case "worktree_status", "worktree_setup", "worktree_run", "worktree_stop", "worktree_finish":
+			defer workspaceGitStatusChanged(repoDir)
+			serveWorktreeScriptsAction(w, r, claims, canonical, realBase, repoDir, req)
+		default:
+			writeWorkspaceGitJSON(w, http.StatusBadRequest, map[string]string{"error": "unknown worktree action"})
+		}
 		return
 	}
 	defer workspaceGitStatusChanged(repoDir) // the next Changes refresh reads it again, without waiting for the watcher

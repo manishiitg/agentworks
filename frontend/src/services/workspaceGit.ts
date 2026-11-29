@@ -123,6 +123,23 @@ export function gitActionError(error: unknown): string {
   return typeof data?.error === 'string' ? data.error : data?.error?.message || 'Git could not do that.'
 }
 
+/** A copy's repo setup commands and what runs (op=worktree_status); file is 'none' when the repo lists none. */
+export type WorktreeJob = { id: string; name: string; state: 'running' | 'done' | 'failed' | 'stopped'; url?: string; log?: string; exit_code?: number; output?: string; note?: string }
+export type WorktreeScripts = {
+  file?: 'none'
+  read_from?: string
+  commands?: string
+  approval?: string
+  hash?: string
+  action_list?: { name: string; background: boolean }[] | null
+  has_setup?: boolean
+  has_teardown?: boolean
+  jobs?: WorktreeJob[] | null
+}
+/** A button's answer: a job, or status needs_approval / removed / kept / no_file with a message. */
+export type WorktreeResult = Partial<WorktreeJob> & { status?: string; message?: string; stopped?: string[] }
+export type WorktreeOp = 'worktree_setup' | 'worktree_run' | 'worktree_stop' | 'worktree_finish'
+
 export const workspaceGitApi = {
   /** Stage, unstage, discard or commit in one repo; resolves with the repo's new state. */
   async act(workspacePath: string, repo: string, action: GitAction): Promise<GitRepo | null> {
@@ -134,6 +151,16 @@ export const workspaceGitApi = {
   async find(workspacePath: string, q: string, mode: 'path' | 'name', limit = 30, signal?: AbortSignal): Promise<{ files: { path: string; repo: string; file: string }[]; repos: number }> {
     const response = await api.get(ENDPOINT, { params: { workspace_path: workspacePath, op: 'find', q, mode, limit }, signal })
     return { files: response.data?.files ?? [], repos: Number(response.data?.repos ?? 0) }
+  },
+  /** The repo setup commands of a copy (git worktree) and what runs in it. */
+  async worktreeStatus(workspacePath: string, repo: string): Promise<WorktreeScripts> {
+    const response = await api.post(ENDPOINT, { workspace_path: workspacePath, repo, op: 'worktree_status' })
+    return (response.data ?? {}) as WorktreeScripts
+  },
+  /** Runs a copy's setup, an action, stop or finish; approveHash approves the commands the person was shown. */
+  async worktree(workspacePath: string, repo: string, op: WorktreeOp, options: { name?: string; approveHash?: string } = {}): Promise<WorktreeResult> {
+    const response = await api.post(ENDPOINT, { workspace_path: workspacePath, repo, op, name: options.name, approve_hash: options.approveHash })
+    return (response.data ?? {}) as WorktreeResult
   },
   async status(workspacePath: string): Promise<GitRepo[]> {
     const response = await api.get(ENDPOINT, { params: { workspace_path: workspacePath, op: 'status' } })

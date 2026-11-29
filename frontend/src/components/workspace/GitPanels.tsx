@@ -12,6 +12,7 @@ import { FileTypeIcon } from './fileTypeIcon'
 import { BranchPicker, ConflictSection, GitBlamePanel, StashSection, type AskAgent, type RunAction } from './GitExtras'
 import { gitAgentPrompts } from '../../utils/gitAgentPrompts'
 import { GitSection } from './GitSection'
+import { WorktreeScripts } from './WorktreeScripts'
 import { WorkspaceViewHeader } from '../workflow/WorkspaceViewHeader'
 import { useAuthStore } from '../../stores/useAuthStore'
 import { useWorkspaceConnectionStore } from '../../stores/useWorkspaceConnectionStore'
@@ -255,6 +256,7 @@ function RepoSection({ repo, workspacePath, preferenceKey, onAsk, run, busy, err
         )}
       </div>
       {error && <p role="alert" className="px-2 pb-1 text-xs text-destructive">{error}</p>}
+      {open && repo.worktree && <WorktreeScripts workspacePath={workspacePath} repo={repo.root} />}
       {open && <>
       <div className="px-2 pb-2">
         <div className="relative">
