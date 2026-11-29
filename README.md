@@ -129,8 +129,8 @@ Pull requests are welcome. Start with the [docs index](docs/README.md) and the [
 
 AgentWorks is source-available under the [Business Source License 1.1](LICENSE), from 2026-10-09.
 
-- **Free:** read the code, modify it, and run it locally for personal projects, development, testing, evaluation, education and research.
-- **Commercial license required:** using AgentWorks in the operation of a business or organization, or offering it or a service based on it to others. Contact us through [agentworkshq.com/about](https://agentworkshq.com/about/).
+- **Free for your own use, at work too:** any person or company may read, modify and run AgentWorks for themselves and their employees and contractors, on their own Macs, servers or cloud accounts.
+- **Commercial license required:** selling, licensing or distributing AgentWorks or a fork of it to others, or offering it to others as a hosted service. Contact us through [agentworkshq.com/about](https://agentworkshq.com/about/).
 - **Later:** each version converts to the Apache License 2.0 on the Change Date stated in the license.
 
 Versions published before 2026-10-09 were released under the MIT License and remain available under it.
