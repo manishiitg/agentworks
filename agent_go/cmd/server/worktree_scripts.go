@@ -217,8 +217,9 @@ func saveWorktreeApproval(ctx context.Context, user, mainCheckout, text string) 
 // --- the copy and its repository ---
 
 type worktreeTarget struct {
-	Worktree string // the agent's copy
+	Worktree string // the checkout where commands run (linked worktree, or main checkout for actions)
 	Main     string // the main checkout it belongs to
+	IsMain   bool   // true when Worktree is the main checkout itself (setup/finish stay refused)
 	Ref      string // the branch the commands were read from
 	Config   worktreeConfig
 	Text     string
@@ -238,6 +239,12 @@ func worktreeGit(dir string, args ...string) (string, error) {
 // resolveWorktreeTarget checks that path is a git worktree of a repository inside the project folder and reads the
 // repository's commands from its main branch, never from the copy's own branch.
 func resolveWorktreeTarget(projectFolder, path string) (worktreeTarget, error) {
+	return resolveWorktreeOrMainTarget(projectFolder, path, false)
+}
+
+// resolveWorktreeOrMainTarget resolves a linked worktree, or (when allowMain is true) the repository's main checkout
+// for running approved actions, stopping them, or reading logs. Commands are always read from the main branch.
+func resolveWorktreeOrMainTarget(projectFolder, path string, allowMain bool) (worktreeTarget, error) {
 	var t worktreeTarget
 	path = strings.TrimSpace(path)
 	if path == "" || !filepath.IsAbs(path) {
@@ -262,28 +269,31 @@ func resolveWorktreeTarget(projectFolder, path string) (worktreeTarget, error) {
 	if realTop, err := filepath.EvalSymlinks(top); err == nil {
 		top = realTop
 	}
-	if filepath.Clean(main) == filepath.Clean(top) {
+	isMain := filepath.Clean(main) == filepath.Clean(top)
+	if isMain && !allowMain {
 		return t, errors.New("this is the main checkout, not a copy: make your own with git worktree add first")
 	}
 	if _, ok := workspaceGitConfined(projectFolder, main); !ok {
 		return t, errors.New("this copy's repository is not in this project's folder")
 	}
-	listed, err := worktreeGit(main, "worktree", "list", "--porcelain")
-	if err != nil {
-		return t, err
-	}
-	found := false
-	for _, line := range strings.Split(listed, "\n") {
-		if p, ok := strings.CutPrefix(line, "worktree "); ok {
-			if rp, err := filepath.EvalSymlinks(p); err == nil && filepath.Clean(rp) == filepath.Clean(top) {
-				found = true
+	if !isMain {
+		listed, err := worktreeGit(main, "worktree", "list", "--porcelain")
+		if err != nil {
+			return t, err
+		}
+		found := false
+		for _, line := range strings.Split(listed, "\n") {
+			if p, ok := strings.CutPrefix(line, "worktree "); ok {
+				if rp, err := filepath.EvalSymlinks(p); err == nil && filepath.Clean(rp) == filepath.Clean(top) {
+					found = true
+				}
 			}
 		}
+		if !found {
+			return t, errors.New("git does not list this folder as a worktree of its repository")
+		}
 	}
-	if !found {
-		return t, errors.New("git does not list this folder as a worktree of its repository")
-	}
-	t.Worktree, t.Main = top, main
+	t.Worktree, t.Main, t.IsMain = top, main, isMain
 	if err := t.readConfig(); err != nil {
 		return t, err
 	}
@@ -322,6 +332,8 @@ func worktreeMainRefs(main string) []string {
 type worktreeJob struct {
 	ID         string
 	Worktree   string
+	Main       string
+	IsMain     bool
 	Name       string // "setup", "teardown" or an action's name
 	Background bool
 	Port       int
@@ -336,16 +348,38 @@ type worktreeJob struct {
 	stopped  bool
 }
 
+func worktreePortReady(port int) bool {
+	if port <= 0 {
+		return false
+	}
+	conn, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", port), 40*time.Millisecond)
+	if err != nil {
+		return false
+	}
+	_ = conn.Close()
+	return true
+}
+
 func (j *worktreeJob) snapshot() map[string]any {
 	j.mu.Lock()
-	defer j.mu.Unlock()
-	out := map[string]any{"id": j.ID, "name": j.Name, "state": j.state, "log": j.Log, "started": j.Started.UTC().Format(time.RFC3339)}
+	state := j.state
+	exitCode := j.exitCode
+	j.mu.Unlock()
+	out := map[string]any{
+		"id":         j.ID,
+		"name":       j.Name,
+		"state":      state,
+		"background": j.Background,
+		"log":        j.Log,
+		"started":    j.Started.UTC().Format(time.RFC3339),
+	}
 	if j.Port > 0 {
 		out["port"] = j.Port
 		out["url"] = "http://localhost:" + strconv.Itoa(j.Port)
+		out["ready"] = state == "running" && worktreePortReady(j.Port)
 	}
-	if j.state != "running" {
-		out["exit_code"] = j.exitCode
+	if state != "running" {
+		out["exit_code"] = exitCode
 	}
 	return out
 }
@@ -428,7 +462,7 @@ func startWorktreeJob(t worktreeTarget, name string, commands []string, backgrou
 	if err := os.MkdirAll(worktreeLogDir(t.Main), 0o700); err != nil {
 		return nil, err
 	}
-	j := &worktreeJob{ID: uuid.NewString()[:8], Worktree: t.Worktree, Name: name, Background: background, Started: time.Now(), state: "running", done: make(chan struct{})}
+	j := &worktreeJob{ID: uuid.NewString()[:8], Worktree: t.Worktree, Main: t.Main, IsMain: t.IsMain, Name: name, Background: background, Started: time.Now(), state: "running", done: make(chan struct{})}
 	j.Log = filepath.Join(worktreeLogDir(t.Main), filepath.Base(t.Worktree)+"-"+worktreeSafeName(name)+"-"+j.ID+".log")
 	if background {
 		j.Port = worktreeFreePort()
@@ -564,6 +598,7 @@ type worktreeToolDeps struct {
 	provider      string
 	projectFolder string
 	attended      bool
+	allowMain     bool
 	// approval reads and saves the person's approval for a main checkout (workspace store; memory in tests).
 	approval func(ctx context.Context, main string) (worktreeApproval, bool)
 	save     func(ctx context.Context, main, text string) error
@@ -651,16 +686,17 @@ func (d worktreeToolDeps) approved(ctx context.Context, t worktreeTarget) (bool,
 func (d worktreeToolDeps) run(ctx context.Context, args map[string]any) (string, error) {
 	action, _ := args["action"].(string)
 	path, _ := args["worktree"].(string)
-	t, err := resolveWorktreeTarget(d.projectFolder, path)
+	allowMain := d.allowMain && (action == "status" || action == "run" || action == "stop" || action == "logs")
+	t, err := resolveWorktreeOrMainTarget(d.projectFolder, path, allowMain)
 	if err != nil {
 		return "", err
 	}
-	if t.NoFile && action != "finish" && action != "stop" && action != "status" {
+	if t.NoFile && action != "finish" && action != "stop" && action != "status" && action != "logs" {
 		return worktreeToolResult(map[string]any{"status": "no_file", "message": fmt.Sprintf("This repository has no %s on its main branch, so there is nothing to run. Set up the copy by hand as its AGENTS.md says.", worktreeConfigFile)})
 	}
 	switch action {
 	case "status":
-		out := map[string]any{"worktree": t.Worktree, "main_checkout": t.Main}
+		out := map[string]any{"worktree": t.Worktree, "main_checkout": t.Main, "is_main": t.IsMain}
 		if t.NoFile {
 			out["file"] = "none"
 			out["repository"] = filepath.Base(t.Main)
@@ -682,7 +718,7 @@ func (d worktreeToolDeps) run(ctx context.Context, args map[string]any) (string,
 				list = append(list, map[string]any{"name": name, "background": t.Config.Actions[name].Background})
 			}
 			out["action_list"] = list
-			out["has_setup"], out["has_teardown"] = len(t.Config.Setup) > 0, len(t.Config.Teardown) > 0
+			out["has_setup"], out["has_teardown"] = !t.IsMain && len(t.Config.Setup) > 0, !t.IsMain && len(t.Config.Teardown) > 0
 		}
 		var jobs []map[string]any
 		for _, j := range worktreeJobsFor(t.Worktree) {
@@ -690,6 +726,45 @@ func (d worktreeToolDeps) run(ctx context.Context, args map[string]any) (string,
 		}
 		out["jobs"] = jobs
 		return worktreeToolResult(out)
+	case "logs":
+		jobID, _ := args["job_id"].(string)
+		name, _ := args["name"].(string)
+		lines := 200
+		if n, ok := args["lines"].(int); ok && n > 0 {
+			lines = n
+		}
+		if lines > 1000 {
+			lines = 1000
+		}
+		jobs := worktreeJobsFor(t.Worktree)
+		var picked *worktreeJob
+		if jobID != "" {
+			for _, j := range jobs {
+				if j.ID == jobID {
+					picked = j
+					break
+				}
+			}
+		}
+		if picked == nil && name != "" {
+			for i := len(jobs) - 1; i >= 0; i-- {
+				if jobs[i].Name == name {
+					picked = jobs[i]
+					break
+				}
+			}
+		}
+		if picked == nil && len(jobs) > 0 {
+			picked = jobs[len(jobs)-1]
+		}
+		if picked == nil {
+			return worktreeToolResult(map[string]any{"job": nil, "output": "", "lines": 0})
+		}
+		return worktreeToolResult(map[string]any{
+			"job":    picked.snapshot(),
+			"output": worktreeLogTail(picked.Log, lines),
+			"lines":  lines,
+		})
 	case "setup":
 		if len(t.Config.Setup) == 0 {
 			return worktreeToolResult(map[string]any{"status": "nothing_to_do", "message": "This repository lists no setup commands."})
@@ -838,7 +913,7 @@ func serveWorktreeScriptsAction(w http.ResponseWriter, r *http.Request, claims *
 		return
 	}
 	user := claims.UserID
-	d := worktreeToolDeps{user: user, projectFolder: realBase,
+	d := worktreeToolDeps{user: user, projectFolder: realBase, allowMain: true,
 		approval: func(ctx context.Context, main string) (worktreeApproval, bool) {
 			return worktreeApprovalFor(ctx, user, main)
 		},
@@ -857,8 +932,8 @@ func serveWorktreeScriptsAction(w http.ResponseWriter, r *http.Request, claims *
 // worktreePaneAction approves the shown text when approve_hash names it, then runs the action like the tool does.
 func worktreePaneAction(ctx context.Context, d worktreeToolDeps, realBase, repoDir string, req workspaceGitActionRequest) (string, int, error) {
 	action := strings.TrimPrefix(req.Op, "worktree_")
-	if hash := strings.TrimSpace(req.ApproveHash); hash != "" && action != "status" {
-		t, err := resolveWorktreeTarget(realBase, repoDir)
+	if hash := strings.TrimSpace(req.ApproveHash); hash != "" && action != "status" && action != "logs" {
+		t, err := resolveWorktreeOrMainTarget(realBase, repoDir, d.allowMain && action == "run")
 		if err != nil {
 			return "", http.StatusBadRequest, err
 		}
@@ -870,11 +945,52 @@ func worktreePaneAction(ctx context.Context, d worktreeToolDeps, realBase, repoD
 		}
 		log.Printf("[WORKTREE_SCRIPTS] main=%q approval=approved source=changes_pane hash=%s", t.Main, hash[:min(12, len(hash))])
 	}
-	out, err := d.run(ctx, map[string]any{"action": action, "worktree": repoDir, "name": req.Name})
+	out, err := d.run(ctx, map[string]any{"action": action, "worktree": repoDir, "name": req.Name, "job_id": req.JobID, "lines": req.Lines})
 	if err != nil {
 		return "", http.StatusBadRequest, err
 	}
 	return out, http.StatusOK, nil
+}
+
+// worktreeJobsForProject returns active and recent repo-script jobs confined to realBase (no git subprocesses).
+func worktreeJobsForProject(realBase string) []map[string]any {
+	cleanBase, ok := workspaceGitConfined(realBase, realBase)
+	if !ok {
+		return []map[string]any{}
+	}
+	worktreeJobs.Lock()
+	var matched []*worktreeJob
+	for _, j := range worktreeJobs.m {
+		if _, inside := workspaceGitConfined(cleanBase, j.Worktree); inside {
+			matched = append(matched, j)
+		}
+	}
+	worktreeJobs.Unlock()
+	sort.Slice(matched, func(a, b int) bool { return matched[a].Started.After(matched[b].Started) })
+	out := make([]map[string]any, 0, len(matched))
+	for _, j := range matched {
+		snap := j.snapshot()
+		rel, err := filepath.Rel(cleanBase, j.Worktree)
+		if err != nil || rel == "." {
+			rel = ""
+		} else {
+			rel = filepath.ToSlash(rel)
+		}
+		snap["repo"] = rel
+		snap["worktree_name"] = filepath.Base(j.Worktree)
+		snap["is_main"] = j.IsMain
+		out = append(out, snap)
+	}
+	return out
+}
+
+// serveWorktreeJobsAction returns active and recent jobs across all checkouts in a local Crew folder (op=worktree_jobs).
+func serveWorktreeJobsAction(w http.ResponseWriter, r *http.Request, claims *UserClaims, canonical, realBase string) {
+	if _, bound, err := localCrewRoots(canonical); err != nil || !bound || claims == nil || claims.UserID == "" {
+		writeWorkspaceGitJSON(w, http.StatusOK, map[string]any{"jobs": []any{}})
+		return
+	}
+	writeWorkspaceGitJSON(w, http.StatusOK, map[string]any{"jobs": worktreeJobsForProject(realBase)})
 }
 
 // worktreeRepoInfo is one repository in Project settings › Repositories.

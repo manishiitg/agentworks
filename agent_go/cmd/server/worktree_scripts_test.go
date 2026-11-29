@@ -278,3 +278,64 @@ func TestWorktreeRepositoriesListApproveAndRevoke(t *testing.T) {
 		t.Fatalf("revoke: %v %+v", err, list())
 	}
 }
+
+func TestWorktreeScriptsMainCheckoutActionsAndLogs(t *testing.T) {
+	config := `{"setup":["echo setup"],"actions":{"dev":{"command":"echo boot-line; sleep 30","background":true},"checks":"echo check-line-1; echo check-line-2"},"teardown":["echo bye"]}`
+	project, main, _ := worktreeTestRepo(t, config)
+	store := &worktreeTestStore{m: map[string]worktreeApproval{}}
+	d, _ := store.deps(project, worktreeApprove, false)
+	d.attended, d.ask, d.allowMain = false, nil, true
+
+	// Main checkout reports is_main=true and hides setup/teardown.
+	raw, code, err := worktreePaneAction(context.Background(), d, project, main, workspaceGitActionRequest{Op: "worktree_status"})
+	if err != nil || code != 200 {
+		t.Fatalf("main status = %d %v", code, err)
+	}
+	var status map[string]any
+	_ = json.Unmarshal([]byte(raw), &status)
+	hash, _ := status["hash"].(string)
+	if status["is_main"] != true || status["has_setup"] != false || status["has_teardown"] != false || hash == "" {
+		t.Fatalf("unexpected main status = %s", raw)
+	}
+
+	// Setup and finish remain strictly refused on the main checkout.
+	if _, _, err := worktreePaneAction(context.Background(), d, project, main, workspaceGitActionRequest{Op: "worktree_setup", ApproveHash: hash}); err == nil {
+		t.Fatal("setup should be refused on main checkout")
+	}
+	if _, _, err := worktreePaneAction(context.Background(), d, project, main, workspaceGitActionRequest{Op: "worktree_finish", ApproveHash: hash}); err == nil {
+		t.Fatal("finish should be refused on main checkout")
+	}
+
+	// Actions run on main checkout once approved by hash, and worktree_logs returns their output.
+	raw, code, err = worktreePaneAction(context.Background(), d, project, main, workspaceGitActionRequest{Op: "worktree_run", Name: "checks", ApproveHash: hash})
+	if err != nil || code != 200 || !strings.Contains(raw, "check-line-2") {
+		t.Fatalf("main checks = %d %s %v", code, raw, err)
+	}
+	logsRaw, code, err := worktreePaneAction(context.Background(), d, project, main, workspaceGitActionRequest{Op: "worktree_logs", Name: "checks", Lines: 50})
+	if err != nil || code != 200 || !strings.Contains(logsRaw, "check-line-1") || !strings.Contains(logsRaw, "check-line-2") {
+		t.Fatalf("main logs = %d %s %v", code, logsRaw, err)
+	}
+
+	// Background dev action appears in worktreeJobsForProject scoped to this project only, then stops cleanly.
+	raw, code, err = worktreePaneAction(context.Background(), d, project, main, workspaceGitActionRequest{Op: "worktree_run", Name: "dev"})
+	if err != nil || code != 200 || !strings.Contains(raw, "localhost:") {
+		t.Fatalf("main dev = %d %s %v", code, raw, err)
+	}
+	projectJobs := worktreeJobsForProject(project)
+	foundDev := false
+	for _, item := range projectJobs {
+		if item["name"] == "dev" && item["repo"] == "repo" && item["is_main"] == true && item["background"] == true {
+			foundDev = true
+		}
+	}
+	if !foundDev {
+		t.Fatalf("worktreeJobsForProject missing main dev job: %+v", projectJobs)
+	}
+	if other := worktreeJobsForProject(t.TempDir()); len(other) != 0 {
+		t.Fatalf("jobs leaked across project boundary: %+v", other)
+	}
+	_, code, err = worktreePaneAction(context.Background(), d, project, main, workspaceGitActionRequest{Op: "worktree_stop", Name: "dev"})
+	if err != nil || code != 200 {
+		t.Fatalf("main stop = %d %v", code, err)
+	}
+}

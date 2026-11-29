@@ -12,10 +12,11 @@ it('maps existing pane views to one tab', () => {
   expect(codePaneTab('files', { kind: 'folder', repoRoot: 'app' })).toBe('files')
   expect(codePaneTab('files', { kind: 'changes' })).toBe('changes')
   expect(codePaneTab('files', { kind: 'pr', repository: 'o/r', number: 1 })).toBe('changes')
+  expect(codePaneTab('files', { kind: 'dev_preview' })).toBe('preview')
   expect(codePaneTab('dashboard', { kind: 'browse' })).toBeNull()
 })
 
-it('selects another tab and hides Terminal without a shell', () => {
+it('selects another tab, hides Terminal without a shell, and shows Preview on demand', () => {
   const onSelect = vi.fn()
   const host = document.createElement('div'); document.body.append(host)
   const root = createRoot(host)
@@ -27,6 +28,10 @@ it('selects another tab and hides Terminal without a shell', () => {
   expect(onSelect).toHaveBeenCalledWith('terminal')
   act(() => tabs()[0].click())
   expect(onSelect).toHaveBeenCalledTimes(1)
+  act(() => root.render(<CodePaneTabs active="changes" showTerminal showPreview previewStatus="running" onSelect={onSelect} />))
+  expect(tabs().map(tab => tab.textContent)).toEqual(['Changes', 'Files', 'Terminal', 'Preview'])
+  act(() => tabs()[3].click())
+  expect(onSelect).toHaveBeenCalledWith('preview')
   act(() => root.render(<CodePaneTabs active="files" showTerminal={false} onSelect={onSelect} />))
   expect(tabs().map(tab => tab.textContent)).toEqual(['Changes', 'Files'])
   act(() => root.unmount())

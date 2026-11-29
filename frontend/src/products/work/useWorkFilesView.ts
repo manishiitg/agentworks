@@ -10,6 +10,7 @@ export type WorkFilesView =
   | { kind: 'pr'; repository: string; number: number }
   | { kind: 'folder'; repoRoot: string }
   | { kind: 'preview'; path: string }
+  | { kind: 'dev_preview'; repo?: string; jobId?: string }
 
 /** One file-panel selection per chat. New chats inherit Changes/Browse only;
  * exact saved versions never move to another session or access scope. */
@@ -34,6 +35,19 @@ export function useWorkFilesView(scope: string, workspacePath: string, sessionId
     else if (target.startsWith('review-uncommitted:')) next = { kind: 'changes', uncommitted: true, repoRoot: decodeURIComponent(target.slice('review-uncommitted:'.length)) }
     else if (target === 'review-uncommitted') next = { kind: 'changes', uncommitted: true }
     else if (target.startsWith('folder:')) next = { kind: 'folder', repoRoot: decodeURIComponent(target.slice('folder:'.length)) }
+    else if (target === 'dev-preview') next = { kind: 'dev_preview' }
+    else if (target.startsWith('dev-preview:')) {
+      try {
+        const parsed = JSON.parse(target.slice('dev-preview:'.length)) as { repo?: unknown; jobId?: unknown }
+        next = {
+          kind: 'dev_preview',
+          repo: typeof parsed.repo === 'string' ? parsed.repo : undefined,
+          jobId: typeof parsed.jobId === 'string' ? parsed.jobId : undefined,
+        }
+      } catch {
+        next = { kind: 'dev_preview' }
+      }
+    }
     else if (target.startsWith('preview:')) {
       try {
         const preview = JSON.parse(target.slice('preview:'.length))
@@ -61,7 +75,7 @@ export function useWorkFilesView(scope: string, workspacePath: string, sessionId
         }
       } catch { return }
     }
-    setState(previous => ({ scope, chats: { ...(previous.scope === scope ? previous.chats : {}), [sessionId]: next }, changes: next.kind !== 'browse' && next.kind !== 'folder' && next.kind !== 'preview' }))
+    setState(previous => ({ scope, chats: { ...(previous.scope === scope ? previous.chats : {}), [sessionId]: next }, changes: next.kind !== 'browse' && next.kind !== 'folder' && next.kind !== 'preview' && next.kind !== 'dev_preview' }))
   }
   return [view, select] as const
 }

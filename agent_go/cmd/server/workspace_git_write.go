@@ -148,6 +148,8 @@ type workspaceGitActionRequest struct {
 	// Repo setup commands on a copy (op=worktree_*): Name is an action's name; ApproveHash approves the shown text.
 	Name        string `json:"name,omitempty"`
 	ApproveHash string `json:"approve_hash,omitempty"`
+	JobID       string `json:"job_id,omitempty"`
+	Lines       int    `json:"lines,omitempty"`
 }
 
 var (
@@ -258,6 +260,9 @@ func (api *StreamingAPI) handleWorkspaceGitAction(w http.ResponseWriter, r *http
 	case "worktree_repos", "worktree_approve", "worktree_revoke":
 		serveWorktreeRepoAction(w, r, claims, canonical, realBase, req)
 		return
+	case "worktree_jobs":
+		serveWorktreeJobsAction(w, r, claims, canonical, realBase)
+		return
 	}
 	repoDir, status, message := workspaceGitResolveRepo(realBase, req.Repo)
 	if status != 0 {
@@ -270,8 +275,10 @@ func (api *StreamingAPI) handleWorkspaceGitAction(w http.ResponseWriter, r *http
 	}
 	if strings.HasPrefix(req.Op, "worktree_") {
 		switch req.Op {
-		case "worktree_status", "worktree_setup", "worktree_run", "worktree_stop", "worktree_finish":
-			defer workspaceGitStatusChanged(repoDir)
+		case "worktree_status", "worktree_setup", "worktree_run", "worktree_stop", "worktree_finish", "worktree_logs":
+			if req.Op != "worktree_logs" && req.Op != "worktree_status" {
+				defer workspaceGitStatusChanged(repoDir)
+			}
 			serveWorktreeScriptsAction(w, r, claims, canonical, realBase, repoDir, req)
 		default:
 			writeWorkspaceGitJSON(w, http.StatusBadRequest, map[string]string{"error": "unknown worktree action"})
