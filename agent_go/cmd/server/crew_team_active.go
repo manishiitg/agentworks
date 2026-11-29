@@ -26,6 +26,8 @@ var webSeen = struct {
 	last   map[string]string         // user -> where they were last seen
 	loaded bool
 	saved  time.Time
+	saving bool
+	dirty  bool
 }{at: map[string]time.Time{}, open: map[string]int{}, via: map[string]map[string]int{}, last: map[string]string{}}
 
 // clientWhere names where a person uses AgentWorks, from the live connection's User-Agent (owner, 13 Nov: show
@@ -107,11 +109,24 @@ func noteWebOpen(user, where string, delta int) {
 		return // a close is always saved, so the time a person left is the one kept
 	}
 	webSeen.saved = now
-	copied := make(map[string]time.Time, len(webSeen.at))
-	for id, at := range webSeen.at {
-		copied[id] = at.UTC()
+	if webSeen.saving {
+		webSeen.dirty = true
+		return
 	}
-	go func() {
+	webSeen.saving = true
+	go flushWebSeenLoop()
+}
+
+func flushWebSeenLoop() {
+	for {
+		webSeen.Lock()
+		webSeen.dirty = false
+		copied := make(map[string]time.Time, len(webSeen.at))
+		for id, at := range webSeen.at {
+			copied[id] = at.UTC()
+		}
+		webSeen.Unlock()
+
 		path, err := webSeenPath()
 		if err == nil {
 			err = fsutil.WriteJSONAtomic(path, copied, 0o600)
@@ -119,7 +134,15 @@ func noteWebOpen(user, where string, delta int) {
 		if err != nil {
 			log.Printf("[CREW_TEAM_ACTIVE] event=last_seen_save_failed error=%v", err)
 		}
-	}()
+
+		webSeen.Lock()
+		if !webSeen.dirty {
+			webSeen.saving = false
+			webSeen.Unlock()
+			return
+		}
+		webSeen.Unlock()
+	}
 }
 
 // webActive says whether user is active now, where (open places in a fixed order, else where they were last), and when.
