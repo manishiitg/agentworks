@@ -73,3 +73,36 @@ it('on a copy without commands, explains the feature and Add drafts the ask in t
   expect(host.querySelector('[data-testid="worktree-hint"]')).toBeNull()
   act(() => again.unmount())
 })
+
+it('shows external localhost link only on local workspaces while keeping Preview chip everywhere', async () => {
+  vi.mocked(api.post).mockResolvedValue({
+    data: {
+      read_from: 'main',
+      commands: 'Actions:\n  dev: npm run dev',
+      hash: 'h1',
+      approval: 'approved 2026-11-29',
+      action_list: [{ name: 'dev', background: true }],
+      jobs: [{ id: 'j1', name: 'dev', state: 'running', port: 5174, ready: true, url: 'http://localhost:5174' }],
+    },
+  } as never)
+
+  const win = window as Window & { __APP_RUNTIME_CONFIG__?: { deploymentMode?: string } }
+  const host = document.createElement('div')
+  document.body.appendChild(host)
+  const root = createRoot(host)
+  try {
+    win.__APP_RUNTIME_CONFIG__ = { deploymentMode: 'local' }
+    await act(async () => root.render(<WorktreeScripts workspacePath="Crew/example" repo=".worktrees/agent" />))
+    expect(host.textContent).toContain('localhost:5174 · Preview')
+    expect(host.querySelector('a[href="http://localhost:5174"]')).not.toBeNull()
+
+    win.__APP_RUNTIME_CONFIG__ = { deploymentMode: 'server' }
+    await act(async () => root.render(<WorktreeScripts workspacePath="Crew/example" repo=".worktrees/agent" />))
+    expect(host.textContent).toContain('localhost:5174 · Preview')
+    expect(host.querySelector('a[href="http://localhost:5174"]')).toBeNull()
+  } finally {
+    delete win.__APP_RUNTIME_CONFIG__
+    act(() => root.unmount())
+    host.remove()
+  }
+})
