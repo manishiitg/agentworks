@@ -3,7 +3,7 @@ import React, { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, expect, it, vi } from 'vitest'
 import { TerminalConversation, TerminalConversationHeader, TerminalTranscript } from './TerminalConversation'
-import { OwnTerminalAgents } from './OwnTerminalAgents'
+import { clearOwnTerminalAgentsCache, OwnTerminalAgents } from './OwnTerminalAgents'
 import { closeTerminalConversation, useTerminalConversationSelection } from './terminalConversationSelection'
 import { teamRequest } from './teamApi'
 const f = vi.hoisted(() => ({ identity: 1, draft: vi.fn(), navigate: vi.fn(), team: {} as any }))
@@ -25,7 +25,7 @@ Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
 const host = document.createElement('div'); document.body.append(host)
 const root = createRoot(host)
 const selection = { projectId: 'example', target: { project: 'example', connection: 'saved-server' }, agent: { id: 'terminal', name: 'Helper' }, owner: true, kind: 'terminal' as const, identity: 1, workspace: 'local' }
-afterEach(async () => { await act(async () => root.render(null)); closeTerminalConversation(); vi.useRealTimers(); vi.clearAllMocks(); f.identity = 1; f.team = {} })
+afterEach(async () => { await act(async () => root.render(null)); closeTerminalConversation(); clearOwnTerminalAgentsCache(); vi.useRealTimers(); vi.clearAllMocks(); f.identity = 1; f.team = {} })
 
 // PLAT-746-1030: private text must disappear on current refusal; closing stops reads.
 it('drops revoked terminal text and cancels future reads when leaving the main view', async () => {
@@ -114,5 +114,42 @@ it('ends Loading on a stalled request, logs only outcome and time, and allows re
   await act(async () => host.querySelector('button')!.click())
   expect(host.querySelector('strong')?.textContent).toBe('Ready')
   log.mockRestore()
+})
+
+it('keeps cached terminal agents visible across remounts without jumping and drops them on identity change', async () => {
+  vi.mocked(teamRequest).mockReset().mockResolvedValueOnce({
+    agents: [{ id: 'terminal', name: 'Helper', provider: 'codex-cli', provider_name: 'Codex', address: 'agent:own/native', online: true, presence: 'online', activity: 'Idle' }],
+  } as never)
+  await act(async () => root.render(<OwnTerminalAgents projectId="example" />))
+  expect(host.textContent).toContain('Helper')
+
+  // Remount while the refresh request is still pending (as happens when switching projects).
+  await act(async () => root.render(null))
+  vi.mocked(teamRequest).mockImplementation(() => new Promise(() => {}) as never)
+  await act(async () => root.render(<OwnTerminalAgents projectId="example" />))
+  expect(host.textContent).toContain('Helper')
+
+  // Identity change drops cached private data immediately.
+  f.identity++
+  await act(async () => root.render(null))
+  await act(async () => root.render(<OwnTerminalAgents projectId="example" />))
+  expect(host.textContent).not.toContain('Helper')
+})
+
+it('collapses offline external terminal agents behind an Offline disclosure while keeping online ones visible', async () => {
+  vi.mocked(teamRequest).mockReset().mockResolvedValue({
+    agents: [
+      { id: 'live', name: 'Active CLI', provider: 'claude-code', provider_name: 'Claude Code', address: 'agent:own/live', online: true, presence: 'online', activity: 'Idle' },
+      { id: 'stale', name: 'computer use', provider: 'codex-cli', provider_name: 'Codex', address: 'agent:own/stale', online: false, presence: 'Offline', activity: 'Offline' },
+    ],
+  } as never)
+  await act(async () => root.render(<OwnTerminalAgents projectId="example" />))
+  expect(host.textContent).toContain('Active CLI')
+  expect(host.textContent).toContain('Offline · 1')
+  expect(host.textContent).not.toContain('computer use')
+
+  const disclosure = [...host.querySelectorAll('button')].find(button => button.textContent?.includes('Offline · 1'))!
+  await act(async () => disclosure.click())
+  expect(host.textContent).toContain('computer use')
 })
 
