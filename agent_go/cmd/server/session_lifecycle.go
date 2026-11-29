@@ -105,6 +105,16 @@ func (api *StreamingAPI) handleCancelCurrentTurn(w http.ResponseWriter, r *http.
 		return
 	}
 
+	// Force stop (#3188): offered when Stop has not ended the turn. It closes this chat's coding-agent program
+	// (its background work stops with it) and ends the turn; the next message starts the program again and
+	// resumes the conversation.
+	api.stopCurrentTurn(sessionID, r.URL.Query().Get("force") == "true")
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// stopCurrentTurn ends the session's running turn as Stop does, without stopping the session: the person's Stop
+// button and a message reaching its limit (message_limit.go) both use it. force also closes the coding-agent program.
+func (api *StreamingAPI) stopCurrentTurn(sessionID string, force bool) {
 	api.cancelUsageLimitRecovery(sessionID, "stopped")
 	// Preserve the user's intent even if the foreground cancel function has just
 	// completed and disappeared. A scheduled sequencer may be between turns at
@@ -127,12 +137,8 @@ func (api *StreamingAPI) handleCancelCurrentTurn(w http.ResponseWriter, r *http.
 	api.agentCancelMux.Unlock()
 	api.pauseNativeGoalForStop(sessionID)
 
-	// Force stop (#3188): offered when Stop has not ended the turn. It closes this chat's coding-agent program
-	// (its background work stops with it) and ends the turn; the next message starts the program again and
-	// resumes the conversation.
-	if r.URL.Query().Get("force") == "true" {
+	if force {
 		api.forceStopCodingAgentTurn(sessionID)
-		w.WriteHeader(http.StatusNoContent)
 		return
 	}
 
@@ -148,7 +154,6 @@ func (api *StreamingAPI) handleCancelCurrentTurn(w http.ResponseWriter, r *http.
 		}
 	}
 
-	w.WriteHeader(http.StatusNoContent)
 }
 
 // forceStopCodingAgentTurn closes the chat's coding-agent program and ends its turn, for a Stop the agent did not

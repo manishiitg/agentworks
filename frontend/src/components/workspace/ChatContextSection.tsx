@@ -6,7 +6,8 @@ import { changeChatContext, chatLimitsPercent, chatLimitsText, resetDate, type C
 import { openSubscriptionLimits } from '../../utils/subscriptionLimitsNavigation'
 import { ContextMeter } from '../chat/ContextMeter'
 import { formatTokens } from '../../utils/formatTokens'
-import type { ChatContextCost, ChatContextCostPeriod, ChatContextModelCost, ChatContextPart, ChatContextPartItem, ChatContextTokens, ChatContextView } from '../../services/api-types'
+import { messageLimitText, openMessageLimitEvent } from '../chat/ChatModeMenu'
+import type { ChatMessageLimitView, ChatContextCost, ChatContextCostPeriod, ChatContextModelCost, ChatContextPart, ChatContextPartItem, ChatContextTokens, ChatContextView } from '../../services/api-types'
 import { agentApi } from '../../services/api'
 
 /** Sent by the chat box chip: open the right pane's Context section for this chat ({ sessionId }). */
@@ -81,6 +82,7 @@ function FocusedChatContext({ sessionId, busy, enabled }: { sessionId: string; b
       {used > 0 && <FullnessBlock view={view} used={used} windowTokens={windowTokens} percent={percent} working={working} onAct={act} />}
       <PlanBlock view={view} projectId={projectId} />
       {view.cost?.current && <CostBlock cost={view.cost} />}
+      {view.message_limit && <MessageLimitBlock sessionId={sessionId} limit={view.message_limit} />}
       <DetailsBlock sessionId={sessionId} view={view} used={used} />
       <SettingsBlock view={view} working={working} onAct={act} />
     </div>}
@@ -232,6 +234,30 @@ function DetailsBlock({ sessionId, view, used }: { sessionId: string; view: Chat
       </details>}
     </div>}
   </details>
+}
+
+/** Limit for each message (#4897): what this message used against it; the setting itself is in the Mode menu (⌥L). */
+function MessageLimitBlock({ sessionId, limit }: { sessionId: string; limit: ChatMessageLimitView }) {
+  const turn = limit.turn
+  const meter = (label: string, used: number, max: number, text: string) => {
+    const percent = Math.min(100, Math.round((used / max) * 100))
+    const tone = percent >= 100 ? 'bg-diff-del' : percent >= 80 ? 'bg-amber-500' : 'bg-primary'
+    return <div>
+      <div className="flex gap-2 text-[11px]"><span className="flex-1 text-muted-foreground">{label}</span><span className="tabular-nums">{text}</span></div>
+      <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-muted"><div className={`h-full ${tone}`} style={{ width: `${percent}%` }} /></div>
+    </div>
+  }
+  const none = messageLimitText(limit) === 'None'
+  return <div className="space-y-1.5" data-testid="chat-message-limit-block">
+    <div className="flex items-baseline gap-2 text-[11px]">
+      <span className="min-w-0 flex-1 text-muted-foreground">Limit for each message</span>
+      <button type="button" className="shrink-0 text-xs text-primary hover:underline" onClick={() => window.dispatchEvent(new CustomEvent(openMessageLimitEvent, { detail: { sessionId } }))}>{none ? 'Set (⌥L)' : `${messageLimitText(limit)} · Change`}</button>
+    </div>
+    {none && <p className="text-[11px] text-muted-foreground">None. Each reply runs until it finishes or you stop it.</p>}
+    {!none && turn && !limit.steps_only && limit.usd > 0 && meter('This message', turn.usd, limit.usd, `$${turn.usd.toFixed(2)} of $${limit.usd.toFixed(2)}`)}
+    {!none && turn && limit.steps > 0 && meter('Steps this message', turn.steps, limit.steps, `${turn.steps} of ${limit.steps}`)}
+    {turn?.paused && <p className="text-[11px] text-diff-del">Paused at the {turn.paused === 'usd' ? 'spending' : 'step'} limit. Send a message to continue; the count starts again.</p>}
+  </div>
 }
 
 /** The chat's compact switches, moved here from the model menu: the server offers them and saves each change. */

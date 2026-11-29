@@ -2,6 +2,7 @@ import { useRef } from 'react'
 import * as Menu from '@radix-ui/react-dropdown-menu'
 import { ArrowUp, ChevronDown, RotateCcw, Square, Wand2 } from 'lucide-react'
 import { Button } from '../ui/Button'
+import { useChatStore } from '../../stores/useChatStore'
 
 export type ChatSendOptionsProps = {
   busy: boolean
@@ -37,6 +38,8 @@ export function ChatSendOptions({ busy, onOpenCommands, onNewChat, onStop, defer
 /** The bottom lines of every composer menu: message-box keys that have no menu item of their own. Queue, recall and
  * Esc only while work is active (Stop is the button beside Send) (PLAT-746-849). */
 export function ComposerSendKeys({ busy, separated = true }: { busy: boolean; separated?: boolean }) {
+  // ⌥L (Limit for each message, #4897) works in project chats, the ones whose server view offers the limit.
+  const limit = useChatStore(state => (state.activeTabId ? state.chatTabs[state.activeTabId]?.metadata?.agentProfileId : '') === 'work')
   const mac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform)
   const keys: Array<[string, string]> = [
     ['↵', busy ? 'steer' : 'send'],
@@ -46,6 +49,7 @@ export function ComposerSendKeys({ busy, separated = true }: { busy: boolean; se
     ['@', 'add a file'],
     [mac ? '⌘← →' : 'Ctrl+← →', 'switch agent'],
     [mac ? '⌘K' : 'Ctrl+K', 'search everything'],
+    ...(limit ? [[mac ? '⌥L' : 'Alt+L', 'limit for each message'] as [string, string]] : []),
   ]
   return <p data-testid="composer-send-keys" className={`flex flex-wrap gap-x-3 gap-y-1 px-2.5 text-xs text-muted-foreground ${separated ? 'mt-1.5 border-t border-border pb-0.5 pt-2' : 'pb-2'}`}>
     {keys.map(([key, label]) => <span key={key} className="whitespace-nowrap"><kbd className="font-mono text-foreground/80">{key}</kbd> {label}</span>)}

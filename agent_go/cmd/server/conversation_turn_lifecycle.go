@@ -70,6 +70,7 @@ func (api *StreamingAPI) trackConversationTurnStart(queryID, sessionID string, r
 		kind = "workflow_builder_task"
 		phaseName = "Workflow Builder"
 	}
+	startMessageLimitTurn(queryID, sessionID, req.userID)
 	api.trackExecutionStart(&TrackedWorkflowExecution{
 		ExecutionID:   strings.TrimSpace(queryID),
 		SessionID:     strings.TrimSpace(sessionID),

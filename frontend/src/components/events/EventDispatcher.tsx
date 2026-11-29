@@ -84,6 +84,8 @@ import { MarkdownRenderer } from '../ui/MarkdownRenderer'
 import { HIDDEN_EVENTS } from './eventModeUtils'
 import { backgroundAgentCompletionSummary } from '../../utils/backgroundAgentSummary'
 import { summarizeBackgroundTaskMessage } from '../../utils/cleanConversation'
+import { chatSendMessageEvent } from '../../products/work/ChatContextItems'
+import { openMessageLimitEvent } from '../chat/ChatModeMenu'
 // getTerminalOwnerPayload / getOwnedTerminalOwnerKeys moved to
 // utils/eventOwnership.ts (pure, no React/store imports) so anything that only
 // needs event-ownership logic — the terminal transcript's event scoping, its
@@ -1362,6 +1364,28 @@ export const EventDispatcher: React.FC<EventDispatcherProps> = React.memo(({
     return message ? <CompactWrapper compact={compact}>
       <div role="status" className="text-sm text-muted-foreground">{message}</div>
     </CompactWrapper> : null
+  }
+
+  // Limit for each message (#4897): the server stopped this message at the chat's limit. Continue sends a new
+  // message, whose count starts from zero; the limit itself is changed in the Mode menu (⌥L).
+  if (event.type === 'message_limit_notice') {
+    const envelope = event.data as unknown as Record<string, unknown> | undefined
+    const inner = (envelope?.data ?? envelope ?? {}) as Record<string, unknown>
+    const payload = (inner.data ?? inner) as Record<string, unknown>
+    const message = typeof payload.message === 'string' ? payload.message : 'Paused at the limit for each message.'
+    const sessionId = event.session_id || ''
+    return <CompactWrapper compact={compact}>
+      <div role="status" data-testid="message-limit-notice" className="max-w-xl rounded-lg border border-amber-500/60 bg-card px-3 py-2 text-sm">
+        <p className="font-medium">⏸ {message}</p>
+        <p className="text-xs text-muted-foreground">Continue sends a new message with a fresh limit. Change the limit in the mode menu (⌥L).</p>
+        {sessionId && <div className="mt-2 flex gap-2">
+          <button type="button" className="rounded-md bg-primary px-2.5 py-1 text-xs text-primary-foreground hover:opacity-90"
+            onClick={() => window.dispatchEvent(new CustomEvent(chatSendMessageEvent, { detail: { sessionId, text: 'Continue where you left off.' } }))}>Continue</button>
+          <button type="button" className="rounded-md border border-border px-2.5 py-1 text-xs hover:bg-muted"
+            onClick={() => window.dispatchEvent(new CustomEvent(openMessageLimitEvent, { detail: { sessionId } }))}>Change limit</button>
+        </div>}
+      </div>
+    </CompactWrapper>
   }
 
   if (isEventType(event, 'auto_notification_steered')) {

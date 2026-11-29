@@ -86,8 +86,10 @@ type chatContextView struct {
 	// Access is the chat's access mode menu (chat_access_mode.go); absent for a chat no coding app runs.
 	Access *chatAccessView `json:"access,omitempty"`
 	// Replies is the chat's reply style and summary card (chat_reply_style.go); absent where Access is.
-	Replies    *chatRepliesView `json:"replies,omitempty"`
-	CanCompact bool             `json:"can_compact"`
+	Replies *chatRepliesView `json:"replies,omitempty"`
+	// MessageLimit is the chat's limit for each message and what the current message used (message_limit.go).
+	MessageLimit *chatMessageLimitView `json:"message_limit,omitempty"`
+	CanCompact   bool                  `json:"can_compact"`
 	// CanNewChat offers "New chat": this tab starts a new conversation and the current one moves to its earlier chats.
 	CanNewChat bool   `json:"can_new_chat"`
 	Hint       string `json:"idle_compaction_hint,omitempty"`
@@ -486,6 +488,10 @@ func (api *StreamingAPI) chatContextViewFor(ctx context.Context, owner string, t
 		view.Access = chatAccessViewFor(tab.Identity.AccessMode, subject.provider, cliPersonalMac())
 		view.Replies = chatRepliesViewFor(chatRepliesFor(ctx, owner, tab.Identity))
 	}
+	if productChatTab(tab) {
+		// A subscription chat (one with plan windows) costs nothing extra: only its steps count.
+		view.MessageLimit = chatMessageLimitViewFor(sessionID, tab.Identity, len(view.Limits) > 0)
+	}
 	if api.costLedger != nil {
 		if cost, err := api.costLedger.SessionCost(sessionID); err == nil && (cost.TotalUSD > 0 || cost.UnpricedCalls > 0) {
 			labelChatCost(cost)
@@ -677,8 +683,10 @@ type chatContextRequest struct {
 	UnrelatedTask *string `json:"unrelated_task,omitempty"`
 	// GoalPlan is Suggest Goal or Plan first on the next-steps card; like the other Replies settings it is the
 	// person's for all their chats.
-	GoalPlan *bool  `json:"goal_plan,omitempty"`
-	Action   string `json:"action,omitempty"` // "compact", "switch_after_reply", "cancel_switch"
+	GoalPlan *bool `json:"goal_plan,omitempty"`
+	// MessageLimit is this chat's limit for each message (message_limit.go); 0 is no limit.
+	MessageLimit *chatMessageLimitRequest `json:"message_limit,omitempty"`
+	Action       string                   `json:"action,omitempty"` // "compact", "switch_after_reply", "cancel_switch"
 	// Switch is the model for action switch_after_reply (chat_model_switch_after_reply.go).
 	Switch *chatModelSwitchRequest `json:"switch,omitempty"`
 	// fromTool marks an agent tool's call (chatContextArgs): it can lower the chat's access, never raise it.
@@ -721,6 +729,13 @@ func (api *StreamingAPI) applyChatContext(ctx context.Context, owner string, inp
 	}
 	if input.ReplyStyle != nil || input.NextSteps != nil || input.UnrelatedTask != nil || input.GoalPlan != nil {
 		changed, err := setChatReplies(ctx, owner, tab, chatRepliesChange{ReplyStyle: input.ReplyStyle, NextSteps: input.NextSteps, UnrelatedTask: input.UnrelatedTask, GoalPlan: input.GoalPlan})
+		if err != nil {
+			return http.StatusUnprocessableEntity, map[string]any{"error": err.Error()}
+		}
+		tab = changed
+	}
+	if input.MessageLimit != nil {
+		changed, err := setChatMessageLimit(ctx, owner, tab, *input.MessageLimit)
 		if err != nil {
 			return http.StatusUnprocessableEntity, map[string]any{"error": err.Error()}
 		}
@@ -833,6 +848,14 @@ func chatContextArgs(args map[string]any) (chatContextRequest, error) {
 			out.UnrelatedTask = &choice
 		}
 	}
+	if value, exists := args["message_limit"]; exists && value != nil {
+		raw, err := json.Marshal(value)
+		var limit chatMessageLimitRequest
+		if err != nil || json.Unmarshal(raw, &limit) != nil {
+			return out, fmt.Errorf("message_limit must be {\"usd\": dollars, \"steps\": count}; 0 is no limit")
+		}
+		out.MessageLimit = &limit
+	}
 	for name, target := range map[string]**bool{"idle_compaction": &out.IdleCompaction, "compact_early": &out.CompactEarly, "claude_terminal": &out.ClaudeTerminal, "next_steps": &out.NextSteps, "goal_plan": &out.GoalPlan} {
 		value, exists := args[name]
 		if !exists || value == nil {
@@ -858,7 +881,7 @@ func chatContextArgs(args map[string]any) (chatContextRequest, error) {
 }
 
 func (r chatContextRequest) changesSwitch() bool {
-	return r.IdleCompaction != nil || r.CompactEarly != nil || r.ClaudeTerminal != nil || r.AccessMode != nil || r.ReplyStyle != nil || r.NextSteps != nil || r.UnrelatedTask != nil || r.GoalPlan != nil
+	return r.IdleCompaction != nil || r.CompactEarly != nil || r.ClaudeTerminal != nil || r.AccessMode != nil || r.ReplyStyle != nil || r.NextSteps != nil || r.UnrelatedTask != nil || r.GoalPlan != nil || r.MessageLimit != nil
 }
 
 // externalChatContext answers an MCP call that changes one of the caller's chats, with the same checks as the screen.

@@ -151,7 +151,8 @@ import { isMainAgentTerminal } from '../utils/terminalIdentity'
 import { loadProfileAtFiles } from '../utils/profileAtFiles'
 import { proxyCrewFileClient, sharedCrewFileClient } from '../products/work/sharedCrewFiles'
 import { changeChatContext, chatSendMessageEvent } from '../products/work/ChatContextItems'
-import { ChatModeMenu } from './chat/ChatModeMenu'
+import { ChatModeMenu, messageLimitHint, openMessageLimitEvent } from './chat/ChatModeMenu'
+import { useChatContextView } from '../products/work/useChatContextView'
 import { ContextRing } from './chat/ContextRing'
 import { isPlanToggleKey, PLAN_START_MESSAGE, planNeedsStartButton } from '../utils/planMode'
 
@@ -634,6 +635,8 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
   const isTurnShownInFlight = useHeldTurnInFlight(foregroundTurnActive, activeTab?.isCompleted ?? false, activeTabId ?? null)
   const canSteer = activeTab?.canSteer ?? false
   const tabSessionId = activeTab?.sessionId ?? null
+  // Limit for each message (#4897): ⌥L opens it, and the empty box's hint says how to set or change it.
+  const messageLimit = useChatContextView(agentProfileId === 'work' ? tabSessionId || '' : '', isTurnInFlight)?.message_limit
   // Another person's chat with a shared agent is read here; the viewer's own one keeps its chat box.
   const isViewOnly = activeTab?.metadata?.isViewOnly ?? false
   const viewOnlyWriter = activeTab?.metadata?.viewOnlyWriter
@@ -2304,6 +2307,14 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
       return
     }
 
+    // ⌥L opens Limit for each message (e.code: Option+L types a character on a Mac keyboard).
+    if (messageLimit && tabSessionId && e.altKey && !e.metaKey && !e.ctrlKey && e.nativeEvent.code === 'KeyL') {
+      e.preventDefault()
+      e.stopPropagation()
+      window.dispatchEvent(new CustomEvent(openMessageLimitEvent, { detail: { sessionId: tabSessionId } }))
+      return
+    }
+
     // Cmd+Enter (Ctrl+Enter) in an empty box sends the card's first answer.
     if (nextSteps.steps && !latestInputTextRef.current && e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey) {
       e.preventDefault()
@@ -2390,7 +2401,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
         textarea.selectionStart = textarea.selectionEnd = start + 1
       }, 0)
     }
-  }, [nextPrompt, nextSteps, showFileDialog, showCommandDialog, showCrewReferences, showSkillPopup, showServerPopup, isStreaming, isTurnInFlight, onStopStreaming, queryToSubmit, executeSlashCommandFromQuery, tabSessionId, routeSubmit, supportsLiveCodingAgentInput, sendLiveCodingAgentControlKey, inputText, writeComposerText, closeComposerPickers, chatFileContext, uploadingFiles, activeTabId, requestedSkillId, nativePlanSupported, togglePlanMode, pickNextOption])
+  }, [nextPrompt, nextSteps, showFileDialog, showCommandDialog, showCrewReferences, showSkillPopup, showServerPopup, isStreaming, isTurnInFlight, onStopStreaming, queryToSubmit, executeSlashCommandFromQuery, tabSessionId, routeSubmit, supportsLiveCodingAgentInput, sendLiveCodingAgentControlKey, inputText, writeComposerText, closeComposerPickers, chatFileContext, uploadingFiles, activeTabId, requestedSkillId, nativePlanSupported, togglePlanMode, pickNextOption, messageLimit])
 
   // A message the app sends for the person in this chat (the terminal's starter message), through the same send path.
   useEffect(() => {
@@ -3229,7 +3240,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
               onDragLeave={handleTextareaDragLeave}
               onDrop={handleTextareaDrop}
               rows={isProductSurface ? 1 : undefined}
-              placeholder={nextPrompt.text || placeholder}
+              placeholder={nextPrompt.text || (messageLimit && !isViewOnly && !pendingNativeChoice && !typedAnswer ? `${placeholder}   ·   ${messageLimitHint(messageLimit)}` : placeholder)}
               title={nextPrompt.text ? 'Suggested next message. Tab to use; Escape to dismiss.' : undefined}
               className={isDraggingFiles ? 'ring-2 ring-blue-500 border-blue-500 bg-blue-50/30 dark:bg-blue-900/10' : undefined}
               disabled={inputDisabled}

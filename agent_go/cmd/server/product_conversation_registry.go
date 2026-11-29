@@ -170,6 +170,10 @@ type ProductAgentIdentity struct {
 	// UnrelatedTask is what the agent does when the person asks for a different piece of work in this chat:
 	// "" (ask them), new_tab or here (chat_reply_style.go).
 	UnrelatedTask string `json:"unrelated_task,omitempty"`
+	// MessageLimitUSD and MessageLimitSteps are this chat's limit for each message (message_limit.go, #4897);
+	// 0 is no limit.
+	MessageLimitUSD   float64 `json:"message_limit_usd,omitempty"`
+	MessageLimitSteps int     `json:"message_limit_steps,omitempty"`
 	// GoalPlanOff is the person's Suggest Goal or Plan first switch, filled from their Replies settings
 	// (chat_replies_preferences.go); never saved on the chat.
 	GoalPlanOff bool `json:"-"`
@@ -381,6 +385,7 @@ type chatContextChange struct {
 	UnrelatedTask  *string
 	ForkedFrom     *string
 	ForkNote       *string
+	MessageLimit   *chatMessageLimitRequest
 }
 
 func (store productConversationRegistryStore) setChatContextOptions(ctx context.Context, userID, profileID, conversationKey string, change chatContextChange, actor string) (ProductAgentIdentity, error) {
@@ -420,6 +425,9 @@ func (store productConversationRegistryStore) setChatContextOptions(ctx context.
 	}
 	if change.ForkNote != nil {
 		identity.ForkNote = strings.TrimSpace(*change.ForkNote)
+	}
+	if change.MessageLimit != nil {
+		identity.MessageLimitUSD, identity.MessageLimitSteps = change.MessageLimit.USD, change.MessageLimit.Steps
 	}
 	identity.UpdatedBy = strings.TrimSpace(actor)
 	identity.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
