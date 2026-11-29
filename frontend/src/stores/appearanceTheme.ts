@@ -21,8 +21,7 @@ export type AppearanceProfile = 'light' | 'dark'
 export type AppearanceBorderSurface = 'panel' | 'card' | 'composer' | 'input' | 'selected_agent' | 'running_agent'
 export interface AppearanceBorder { width_px?: number; radius_px?: number; style?: 'solid' | 'dashed' | 'dotted' }
 export interface AppearanceChat { user_style?: 'bubble' | 'plain' | 'card'; assistant_style?: 'bubble' | 'plain' | 'card'; spacing_px?: number; reading_width_px?: number }
-export type SidebarIconsMode = 'calm' | 'detailed'
-export interface AppearanceLayout { density?: 'compact' | 'normal' | 'roomy'; sidebar_width_px?: number; right_panel_open?: boolean; sidebar_icons?: SidebarIconsMode }
+export interface AppearanceLayout { density?: 'compact' | 'normal' | 'roomy'; sidebar_width_px?: number; right_panel_open?: boolean }
 export type AppearanceBackgroundMode = 'dark' | 'light' | 'both'
 export interface AppearanceDecoration { id: string; children?: AppearanceDecoration[] }
 export interface AppearanceScript { code: string; fps: number; mode?: AppearanceBackgroundMode }

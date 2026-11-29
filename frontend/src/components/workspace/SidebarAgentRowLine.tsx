@@ -1,6 +1,5 @@
 import { GripVertical } from 'lucide-react'
 import type { ComponentProps } from 'react'
-import { shownTheme, useAppearanceStore } from '../../stores/useAppearanceStore'
 import { AgentInTeamMark, type AgentTeamShare } from '../chat/AgentInTeamMark'
 import { AgentMark, AgentPlaceMark, AgentSetupMark, shortAgo } from '../chat/AgentIcon'
 import { CodingCliIcon } from '../chat/CodingCliIcon'
@@ -40,22 +39,19 @@ export function AgentRowLine({ name, title, person, inTeam, setup, place, status
   onClick: () => void
 }) {
   const ago = shortAgo(lastAt)
-  const detailed = (useAppearanceStore(s => shownTheme(s).layout?.sidebar_icons) ?? 'calm') === 'detailed'
   return <button type="button" role="listitem" title={title || undefined} aria-current={active ? 'page' : undefined} onClick={onClick}
     className={`group ${sidebarAgentRowClass} gap-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:pr-11 ${active ? 'bg-foreground/[0.06] font-medium text-foreground' : 'text-foreground/90 hover:bg-muted hover:text-foreground'}`}>
     {grip && <GripVertical aria-hidden="true" className="h-3 w-3 shrink-0 cursor-grab text-muted-foreground" />}
     {person && <PersonInitial name={person} />}
-    {detailed && <CodingCliIcon provider={provider} className="inline-flex shrink-0 items-center opacity-75 transition-opacity group-hover:opacity-100" />}
     <span className="block min-w-0 truncate">{name}</span>
-    {/* Passive metadata (Team mark, idle age, and in Calm mode schedule/CLI icons) reveals on hover/focus so names stay readable at rest (owner, 29 Nov). */}
+    {/* Passive metadata (Team mark, schedule clock, coding CLI icon, idle age) reveals on hover/focus so names stay calm at rest (owner, 29 Nov). */}
     {inTeam && <AgentInTeamMark on={inTeam.on} share={inTeam.share} className="hidden group-hover:inline-flex group-focus-within:inline-flex" />}
-    {!detailed && <AgentSetupMark setup={setup} className="hidden group-hover:inline-flex group-focus-within:inline-flex" />}
+    <AgentSetupMark setup={setup} className="hidden group-hover:inline-flex group-focus-within:inline-flex" />
     {/* Where it runs (owner, 15 Nov); terminal sessions keep their program mark. */}
     <AgentPlaceMark place={place} />
     {status && <span className="shrink-0 text-[10px] text-muted-foreground">{status}</span>}
     <span className="flex-1" />
-    {detailed && <AgentSetupMark setup={setup} clockClassName="text-muted-foreground/60 transition-colors group-hover:text-[hsl(var(--warning))]" />}
-    {!detailed && <CodingCliIcon provider={provider} className="hidden shrink-0 items-center group-hover:inline-flex group-focus-within:inline-flex" />}
+    <CodingCliIcon provider={provider} className="hidden shrink-0 items-center group-hover:inline-flex group-focus-within:inline-flex" />
     {ago && <span className="hidden shrink-0 text-[11px] text-muted-foreground group-hover:inline group-focus-within:inline">{ago}</span>}
     <AgentMark state={state} asking={asking} dot />
   </button>

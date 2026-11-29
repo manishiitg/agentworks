@@ -16,7 +16,6 @@ type appearanceLayout struct {
 	Density        string `json:"density,omitempty"`
 	SidebarWidthPX *int   `json:"sidebar_width_px,omitempty"`
 	RightPanelOpen *bool  `json:"right_panel_open,omitempty"`
-	SidebarIcons   string `json:"sidebar_icons,omitempty"`
 }
 
 func validAppearanceLayout(t appearanceTheme) error {
@@ -39,9 +38,6 @@ func validAppearanceLayout(t appearanceTheme) error {
 		}
 		if l.SidebarWidthPX != nil && (*l.SidebarWidthPX < 220 || *l.SidebarWidthPX > 360) {
 			return errors.New("Sidebar width must be 220–360 px.")
-		}
-		if l.SidebarIcons != "" && !slices.Contains([]string{"calm", "detailed"}, l.SidebarIcons) {
-			return errors.New("Choose calm or detailed for sidebar icons.")
 		}
 	}
 	return nil
