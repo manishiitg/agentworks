@@ -39,7 +39,7 @@ export function SidebarProjectDashboards({ projectId }: { projectId: string }) {
   }
   const visibleRows = showAll ? rows : rows.slice(0, INLINE_DASHBOARD_LIMIT)
   const hasMore = rows.length > INLINE_DASHBOARD_LIMIT
-  return <div role="group" aria-label="Dashboards" className="mt-1 border-t border-dashed border-border/70 pt-1">
+  return <div role="group" aria-label="Dashboards" className="-mt-2 mb-2 pl-2">
     <button type="button" aria-expanded={open} onClick={() => setOpen(value => !value)} className={sidebarAgentDisclosureClass}>
       <ChevronRight aria-hidden="true" className={`h-3 w-3 shrink-0 transition-transform ${open ? 'rotate-90' : ''}`} />
       <LayoutDashboard aria-hidden="true" className="h-3 w-3 shrink-0" />
