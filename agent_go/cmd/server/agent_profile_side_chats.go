@@ -186,7 +186,8 @@ func (api *StreamingAPI) handlePinAgentProfileSideChat(w http.ResponseWriter, r 
 	// Archiving your own agent also takes it out of the Team (owner, 28 Nov: "hide should also remove it from team
 	// share"). Unarchiving does not share it again. With no Team there is nothing to take back.
 	if !input.Pinned && !(found && tab.OwnerID != userID) {
-		if err := api.setOwnAgentInTeam(r.Context(), userID, strings.TrimSpace(input.ConversationKey), false); err != nil {
+		onlyMe := false
+		if err := api.setOwnAgentTeam(r.Context(), userID, strings.TrimSpace(input.ConversationKey), crewTeamAgentRuleChange{InTeam: &onlyMe}); err != nil {
 			log.Printf("[CREW_TEAM] project=%s event=archive_unshare_skipped user=%s reason=%q", projectID, logUsernameForUserID(userID), err.Error())
 		}
 	}

@@ -61,8 +61,12 @@ func (api *StreamingAPI) handleCrewTeamMemberAction(w http.ResponseWriter, r *ht
 			externalError(w, 400, "invalid_agent", "Choose your agent and whether it is shared.")
 			return
 		}
+		var setup crewTeamNeedsSetupError
 		if err = setCrewTeamAgentChoice(r.Context(), project, crewTeamRuleActor(t, claims.UserID, in.Key), in.Key, *in.InTeam); errors.Is(err, errCrewTeamAgentNotYours) {
 			externalError(w, 403, "agent_not_yours", "Choose one of your own agents in this Team.")
+			return
+		} else if errors.As(err, &setup) {
+			externalError(w, 409, "needs_setup", setup.Error())
 			return
 		} else if err != nil {
 			externalError(w, 409, "agent_update_failed", "It was not saved. Try again.")

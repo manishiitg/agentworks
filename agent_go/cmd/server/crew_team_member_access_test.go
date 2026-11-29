@@ -147,8 +147,12 @@ func TestCrewTeamMemberAccessChangesOnlyOwnParticipation(t *testing.T) {
 		}
 	}
 	// When others ask (owner, 5 Nov): only the agent's own person sets its rule; others see it, read-only.
-	if w := call("member", "agent-visibility", `{"agent_key":"`+key+`","in_team":true}`); w.Code != 200 {
-		t.Fatalf("back in team: %d", w.Code)
+	// #4715: back in team needs a purpose and limits; the same change carrying both shares it.
+	if w := call("member", "agent-visibility", `{"agent_key":"`+key+`","in_team":true}`); w.Code != 409 || !strings.Contains(w.Body.String(), "needs_setup") {
+		t.Fatalf("shared without a purpose or limits: %d %s", w.Code, w.Body.String())
+	}
+	if w := call("member", "agent-rule", `{"agent_key":"`+key+`","share":"agent_only","purpose":"Builds the website","when_others_ask":"Answer questions; ask me before changes."}`); w.Code != 200 {
+		t.Fatalf("back in team with a purpose and limits: %d %s", w.Code, w.Body.String())
 	}
 	// A tool names an agent by the name the Team tab shows ("Main"), among the caller's own agents only.
 	if w := call("member", "agent-visibility", `{"agent_key":"Main","in_team":true}`); w.Code != 200 {

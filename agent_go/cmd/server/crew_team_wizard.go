@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -221,7 +222,10 @@ func (api *StreamingAPI) finishCrewTeamSetup(w http.ResponseWriter, r *http.Requ
 	}
 	for _, a := range agents {
 		if slices.Contains(in.Agents, a.Key) {
-			if err := setCrewTeamAgentChoice(r.Context(), project, t.OwnerID, a.Key, true); err != nil {
+			var setup crewTeamNeedsSetupError
+			if err := setCrewTeamAgentChoice(r.Context(), project, t.OwnerID, a.Key, true); errors.As(err, &setup) {
+				left = append(left, a.Name+": set up what it's for and its limits in its own chat (Set up in chat), then share it")
+			} else if err != nil {
 				left = append(left, a.Name+": "+err.Error())
 			}
 		}

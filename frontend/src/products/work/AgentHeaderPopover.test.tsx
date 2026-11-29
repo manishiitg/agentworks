@@ -5,10 +5,10 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { ShareAgentCard, ShareCrew } from './ShareCrew'
 import { AgentHoverCard } from '../../components/chat/AgentCard'
 import { ForkToTeammate } from '../../components/chat/ForkToTeammate'
-import { fillOwnTabDraft } from '../../utils/agentPurposeDraft'
+import { fillOwnTabDraft, sendAgentSetup } from '../../utils/agentPurposeDraft'
 import { crewSharePage, teamRequest } from './teamApi'
 
-vi.mock('../../utils/agentPurposeDraft',()=>({fillLastAgentDraft:vi.fn(),fillOwnTabDraft:vi.fn(()=>true)}))
+vi.mock('../../utils/agentPurposeDraft',()=>({fillLastAgentDraft:vi.fn(),fillOwnTabDraft:vi.fn(()=>true),sendAgentSetup:vi.fn(()=>true)}))
 vi.mock('./AgentSharingRow',()=>({teamAgentChatTab:()=>({tabId:'exact-own-agent'})}))
 const fixture = vi.hoisted(() => ({ row: { key: 'agent-1', mine: true, audience: 'whole_team', chosen_people: [], when_others_ask: 'Answer theme questions.', uses: [{ name: 'Project files', kind: 'files' }], can_edit_rule: true } }))
 vi.mock('./teamApi', () => ({ useTeamTab: () => ({ target: { project: 'crew' }, view: { team:{on:true}, agents: [fixture.row], people: [] } }), teamRequest: vi.fn(async () => ({})), teamChanged: vi.fn(), teamFailure: (e: Error) => ({ message: e.message }), crewSharePage: vi.fn() }))
@@ -17,7 +17,7 @@ vi.mock('./TeamAgentAsk', () => ({ AgentAskThread: () => <div>Online conversatio
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
 afterEach(() => vi.clearAllMocks())
 
-const agent: any = { key: 'agent-1', name: 'Reviewer', ask: { on: true, can_change: true, can_edit: true, title: 'Share with the team', summary:'SERVER CURRENT CHOICES', setup_ask:'Explain these saved choices, and offer changes.', uses_line:'Example app (1 connection)', chat_share: 'agent', share: 'agent_only', share_options: [{ value: 'only_me', label: 'Only me', line: 'Nobody else.' }, { value: 'agent_only', label: 'Agent only', line: 'Ask it.' }, { value: 'full_chat', label: 'Full chat', line: 'Read it too.' }], line: 'Only you' } }
+const agent: any = { key: 'agent-1', name: 'Reviewer', ask: { on: true, can_change: true, can_edit: true, title: 'Share with the team', summary:'SERVER CURRENT CHOICES', setup_ask:'Explain these saved choices, and offer changes.', uses_line:'Example app (1 connection)', chat_share: 'agent', share: 'agent_only', share_options: [{ value: 'only_me', label: 'Only me', line: 'Nobody else.' }, { value: 'agent_only', label: 'Agent only', line: 'Ask it.' }, { value: 'full_chat', label: 'Full chat', line: 'Read it too.' }], line: 'Only you', purpose: 'Reviews layouts.', limits: 'Answer theme questions.', needs_setup: false, change_ask: 'CHANGE IN CHAT' } }
 
 it('uses the same admitted agent-rule payloads in the header and right panel', async () => {
  const host = document.createElement('div'); document.body.append(host); const root = createRoot(host)
@@ -51,11 +51,22 @@ it('uses the same admitted agent-rule payloads in the header and right panel', a
    // One choice (owner, 28 Nov): Full chat sends the share mode; the server maps it.
    await act(async () => host.querySelector<HTMLButtonElement>('[role="radiogroup"][aria-label="Share with the team"] [role="radio"]:last-child')!.click())
    expect(teamRequest).toHaveBeenLastCalledWith({project:'crew',connection:undefined},'/agent-rule','POST',{agent_key:'agent-1',share:'full_chat'})
-   await act(async () => [...host.querySelectorAll('button')].find(button => button.textContent === 'Edit')!.click())
-   expect(host.querySelector('textarea[aria-label="Limits when teammates ask"]')).not.toBeNull()
-   await act(async () => [...host.querySelectorAll('button')].find(button => button.textContent === 'Save')!.click())
-   expect(teamRequest).toHaveBeenLastCalledWith({ project:'crew', connection:undefined }, '/agent-rule', 'POST', { agent_key:'agent-1', when_others_ask:'Answer theme questions.' })
+   // #4715: purpose and limits are changed in the agent's own chat, never typed on the card.
+   expect(host.querySelector('textarea')).toBeNull()
+   await act(async () => [...host.querySelectorAll('button')].find(button => button.textContent === 'Change in chat')!.click())
+   expect(sendAgentSetup).toHaveBeenLastCalledWith('exact-own-agent', 'CHANGE IN CHAT')
   }
+  // #4715: with no purpose or limits, choosing a share sends nothing to the server; Set up in chat sends the server's
+  // request for that choice to the agent's own chat.
+  const bare = {...agent,ask:{...agent.ask,on:false,share:'only_me',purpose:'',limits:'',needs_setup:true,share_options:agent.ask.share_options.map((option:any)=>option.value==='only_me'?option:{...option,setup_ask:'SET UP AS '+option.value})}}
+  await act(async () => root.render(<ShareAgentCard key="needs-setup" agent={bare} target={{project:'crew'}} projectId="crew" compact bare />))
+  vi.mocked(teamRequest).mockClear()
+  await act(async () => host.querySelector<HTMLButtonElement>('[role="radiogroup"][aria-label="Share with the team"] [role="radio"]:nth-child(3)')!.click())
+  expect(teamRequest).not.toHaveBeenCalled()
+  expect(host.textContent).toContain("First, tell teammates what it's for")
+  await act(async () => [...host.querySelectorAll('button')].find(button => button.textContent === 'Set up in chat' && button.closest('[aria-label="Set up before sharing"]'))!.click())
+  expect(sendAgentSetup).toHaveBeenLastCalledWith('exact-own-agent', 'SET UP AS agent_only')
+  expect(host.textContent).not.toContain("First, tell teammates what it's for")
   await act(async () => root.render(<ShareAgentCard agent={{...agent,ask:{...agent.ask,can_change:false,fixed:'Keep one shared'}}} target={{project:'crew'}} projectId="crew" compact />))
   for(const button of host.querySelectorAll<HTMLButtonElement>('[role="radiogroup"][aria-label="Share with the team"] [role="radio"]')) expect(button.disabled).toBe(true)
   expect(host.querySelector('[role="note"]')?.textContent).toBe('SERVER CURRENT CHOICES')

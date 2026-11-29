@@ -106,8 +106,8 @@ export type TeamTabAgent = AvatarFields & { kind?: string; client_build?:string;
   // Teammates see (crew_team_chat_private.go): on someone else's Agent only agent, chat_private_line replaces the chat. watch_key is its
   // tab's key where that differs.
   chat_share: string; chat_private_line?: string; can_fork?: boolean; watch_key?: string
-  // The rule editor's Ask message (the viewer's own agent).
-  permissions_prompt?: string
+  /** The viewer's own agent is shared without a purpose or limits (#4715). */
+  needs_setup?: boolean
   // The sharing list (crew_team_tab.go): its purpose and whether the viewer edits it (POST agent-rule {purpose}).
   examples?: string[]; purpose: string; can_set_purpose: boolean
   // The tab's setup icon and card rows (crew_tab_setup.go), worded by the server, for everyone who sees the agent.
@@ -357,7 +357,9 @@ export type CrewShareOptionKey = 'team'
 export type CrewShareOption = { key: CrewShareOptionKey; title: string; line: string; chips: string[]; status: string; on: boolean; open: boolean }
 export type CrewShareAsk = { on: boolean; can_change: boolean; fixed?: string; note?: string; can_edit: boolean
   title: string; line: string; summary?: string; uses_line?: string;
-  chat_share: string; share: string; share_options: { value: string; label: string; line: string }[]; rules_label: string; setup_ask?: string }
+  chat_share: string; share: string; share_options: { value: string; label: string; line: string; setup_ask?: string }[]; rules_label: string; setup_ask?: string
+  /** #4715: sharing needs both; needs_setup sends a share option's setup_ask to the agent's own chat instead of saving. */
+  purpose: string; limits: string; needs_setup: boolean; change_ask?: string }
 export type CrewShareAction = { name: string; title: string; line?: string; inputs: string[]; on: boolean; can_change: boolean; fixed?: string; starts: string; who: string }
 /** team/team_key/row/members: an online project's agent, shared in the Team the project is in (crew_share_page.go). */
 export type CrewShareAgent = { key: string; name: string; line?: string; hint?: string; ask?: CrewShareAsk; team?: string; team_key?: string; team_name?: string; row?: TeamTabAgent; members?: TeamTabPerson[] }

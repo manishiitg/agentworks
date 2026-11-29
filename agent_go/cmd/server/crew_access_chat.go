@@ -68,19 +68,21 @@ func (api *StreamingAPI) crewAccessChatAction(ctx context.Context, project, acti
 	if at := slices.IndexFunc(shared, func(agent macSharedAgent) bool { return agent.Tab == tab }); at >= 0 {
 		existing = shared[at]
 	}
-	// share / unshare is In team / Only me (owner, 5 Nov): the owner's own choice in the Team record on the server.
-	if err = api.setOwnAgentInTeam(ctx, claims.UserID, macSharedAgentChatKey(project, tab), action == "share"); err != nil {
+	// share / unshare is In team / Only me (owner, 5 Nov): the owner's own choice in the Team record on the server. A
+	// share carries the agent's purpose and the person's limits in the same change: sharing needs both (#4715).
+	share := action == "share"
+	change := crewTeamAgentRuleChange{InTeam: &share}
+	if value, ok := args["when_others_ask"].(string); ok && share {
+		change.WhenOthersAsk = &value
+	}
+	if purpose := strings.TrimSpace(rows[at].Purpose); share && purpose != "" {
+		change.Purpose = &purpose
+	}
+	if err = api.setOwnAgentTeam(ctx, claims.UserID, macSharedAgentChatKey(project, tab), change); err != nil {
 		return "", err
 	}
-	if action == "unshare" {
+	if !share {
 		return api.crewAccessChatAction(ctx, project, "agents", nil)
-	}
-	// It helps them as it helps the owner; the owner's optional "When others ask" rule is the only limit, kept in the
-	// Team record (crew_when_others_ask.go).
-	if value, ok := args["when_others_ask"].(string); ok {
-		if _, err = api.setOwnAgentRule(ctx, claims.UserID, macSharedAgentChatKey(project, tab), &value); err != nil {
-			return "", err
-		}
 	}
 	existing.Audience = "team"
 	next = append(next, existing)

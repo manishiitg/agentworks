@@ -354,13 +354,13 @@ func (api *StreamingAPI) registerCodeChatTools(registrar definitionToolRegistrar
 				}
 				return jsonOut(map[string]interface{}{"chats": describe(project)})
 			}},
-		{"set_my_agent_identity", "Set this agent's own name and purpose (a few words and one short line; either alone keeps the other) so the other agents and people know what it is for. When its own person asks, also save this agent's own standing instructions (instructions). The name is this chat's own (its tab); it never renames the project (only set_work_identity does, when the person explicitly asks to rename the project). An agent can be shared only with a purpose. Only this agent and the person change them; another agent can ask this one to.", map[string]interface{}{
+		{"set_my_agent_identity", "Set this agent's own name and purpose (a few words and one short line; either alone keeps the other) so the other agents and people know what it is for. When its own person asks, also save this agent's own standing instructions (instructions). The name is this chat's own (its tab); it never renames the project (only set_work_identity does, when the person explicitly asks to rename the project). An agent is shared with its Team only with a purpose and limits when teammates ask (share, when_others_ask). Only this agent and the person change them; another agent can ask this one to.", map[string]interface{}{
 			"type": "object", "properties": map[string]interface{}{
 				"name":            map[string]interface{}{"type": "string", "maxLength": productAgentNameMaxRunes},
 				"examples":        agentPurposeExamplesSchema(),
 				"purpose":         map[string]interface{}{"type": "string", "maxLength": productAgentPurposeMaxRunes},
-				"in_team":         map[string]interface{}{"type": "boolean", "description": "In a project with a Team: true (the default) lets the others who build this project see this agent and its chat; false is Only me. Only when the person asks."},
-				"when_others_ask": map[string]interface{}{"type": "string", "maxLength": whenOthersAskMaxRunes, "description": "In a project with a Team: the person's own rule for what this agent may do when someone else asks it (\"\" clears it). It is added to those turns only; an instruction, not a lock. Only when the person asks."},
+				"share":           map[string]interface{}{"type": "string", "enum": []string{"only_me", "agent_only", "full_chat"}, "description": "In a project with a Team, how this agent is shared: only_me; agent_only (teammates and their agents can ask it, the chat stays yours); full_chat (they can also read the chat). Sharing needs a purpose and when_others_ask: set them up with the person first and pass them in the same call. Only when the person asks."},
+				"when_others_ask": map[string]interface{}{"type": "string", "maxLength": whenOthersAskMaxRunes, "description": "In a project with a Team: the person's limits for what this agent may do when a teammate asks it, in one or two plain sentences. A shared agent must keep some. It is added to those turns only; an instruction, not a lock. Only when the person asks."},
 				"instructions":    map[string]interface{}{"type": "string", "maxLength": productAgentInstructionsMaxRunes, "description": "This agent's own standing instructions (several lines; \"\" clears them). Added to this agent's prompt only, after the platform, project and Team rules. Save the person's words; only when this agent's own person asks, from their own chat."},
 			}},
 			func(ctx context.Context, args map[string]interface{}) (string, error) {
@@ -376,7 +376,11 @@ func (api *StreamingAPI) registerCodeChatTools(registrar definitionToolRegistrar
 				if value, ok := args["purpose"].(string); ok {
 					purpose = &value
 				}
-				inTeam, setTeam := args["in_team"].(bool)
+				var share *string
+				if value, ok := args["share"].(string); ok {
+					share = &value
+				}
+				setTeam := share != nil
 				var ruleText *string
 				if value, ok := args["when_others_ask"].(string); ok {
 					ruleText = &value
@@ -384,7 +388,7 @@ func (api *StreamingAPI) registerCodeChatTools(registrar definitionToolRegistrar
 				setRule := ruleText != nil
 				instructions, setInstructions := args["instructions"].(string)
 				if name == nil && purpose == nil && !examplesPresent && !setTeam && !setRule && !setInstructions {
-					return "", fmt.Errorf("pass a name, a purpose, instructions, in_team or when_others_ask")
+					return "", fmt.Errorf("pass a name, a purpose, instructions, share or when_others_ask")
 				}
 				project, err := api.codeChatsFor(ctx, userID, sessionID, workspacePath)
 				if err != nil {
@@ -394,15 +398,17 @@ func (api *StreamingAPI) registerCodeChatTools(registrar definitionToolRegistrar
 				if !IsLocalMode() && crewRelayTwin(project.ProjectID) && userID == ownerOfCrewProjectID(project.ProjectID) {
 					return "", fmt.Errorf("%s", crewChangeOnMacLine)
 				}
-				if setInstructions {
-					// Like the rule below: only the agent's own person, in their own turn. A teammate's ask never rewrites
-					// what this agent always follows.
+				// Instructions, limits and sharing: only the agent's own person, in their own turn. A teammate's ask never
+				// rewrites what this agent always follows or how it is shared.
+				if setInstructions || setRule || setTeam {
 					api.lastQueryMu.RLock()
 					turn, known := api.lastQueryRequests[sessionID]
 					api.lastQueryMu.RUnlock()
 					if _, _, _, _, other := askerIsNotAgentOwner(ctx, &turn, userID, userID); known && other {
-						return "", fmt.Errorf("only this agent's own person sets its instructions, from their own chat")
+						return "", fmt.Errorf("only this agent's own person changes its instructions, limits or sharing, from their own chat")
 					}
+				}
+				if setInstructions {
 					saved, err := defaultProductConversationRegistryStore().setAgentInstructions(ctx, userID, project.ProfileID, project.Self.Key, instructions, "agent "+project.Self.Name)
 					log.Printf("[AGENT_IDENTITY] store=tab tool=set_my_agent_identity session=%s user=%s profile=%s tab=%s set=instructions bytes=%d err=%v", sessionID, userID, project.ProfileID, project.Self.Key, len(saved.Instructions), err)
 					if err != nil {
@@ -412,36 +418,12 @@ func (api *StreamingAPI) registerCodeChatTools(registrar definitionToolRegistrar
 						return jsonOut(map[string]interface{}{"instructions": saved.Instructions})
 					}
 				}
-				if setRule {
-					// Only the agent's own person, in their own turn: the Team record refuses anyone else's agent, and a
-					// turn another person asked never changes the rule meant for them.
-					api.lastQueryMu.RLock()
-					turn, known := api.lastQueryRequests[sessionID]
-					api.lastQueryMu.RUnlock()
-					if _, _, _, _, other := askerIsNotAgentOwner(ctx, &turn, userID, userID); known && other {
-						return "", fmt.Errorf("only this agent's own person sets what it does when others ask, from their own chat")
-					}
-					rule, err := api.setOwnAgentRule(ctx, userID, project.Self.Key, ruleText)
-					if err != nil {
-						return "", err
-					}
-					if name == nil && purpose == nil && !examplesPresent && !setTeam {
-						return jsonOut(map[string]interface{}{"when_others_ask": rule.WhenOthersAsk})
-					}
-				}
-				if setTeam {
-					if err := api.setOwnAgentInTeam(ctx, userID, project.Self.Key, inTeam); err != nil {
-						return "", err
-					}
-					if name == nil && purpose == nil && !examplesPresent {
-						return jsonOut(map[string]interface{}{"in_team": inTeam})
-					}
-				}
 				if examplesPresent {
 					if _, err := defaultProductConversationRegistryStore().setAgentIdentity(ctx, userID, project.ProfileID, project.Self.Key, nil, nil, "agent", examples); err != nil {
 						return "", err
 					}
 				}
+				// The name and purpose are saved before the Team change: sharing needs the purpose (#4715).
 				identity, err := defaultProductConversationRegistryStore().setAgentIdentity(ctx, userID, project.ProfileID, project.Self.Key, name, purpose, "agent "+project.Self.Name)
 				var fields []string
 				for label, value := range map[string]*string{"name": name, "purpose": purpose} {
@@ -454,9 +436,26 @@ func (api *StreamingAPI) registerCodeChatTools(registrar definitionToolRegistrar
 				if err != nil {
 					return "", err
 				}
+				out := map[string]interface{}{"name": firstNonEmptyTrimmed(identity.Name, project.Self.Name), "purpose": identity.Purpose, "examples": identity.Examples}
+				if setRule || setTeam {
+					// One Team change carries the purpose, the limits and the share, so a share in the same call sees both.
+					change := crewTeamAgentRuleChange{WhenOthersAsk: ruleText, Share: share}
+					if current := strings.TrimSpace(identity.Purpose); current != "" {
+						change.Purpose = &current
+					}
+					if err := api.setOwnAgentTeam(ctx, userID, project.Self.Key, change); err != nil {
+						return "", err
+					}
+					if ruleText != nil {
+						out["when_others_ask"] = strings.TrimSpace(*ruleText)
+					}
+					if share != nil {
+						out["share"] = *share
+					}
+				}
 				// A shared agent on this Mac: its new line reaches the people it is shared with too.
 				go api.refreshMacSharedPurposes(context.WithoutCancel(ctx), project.ProjectID)
-				return jsonOut(map[string]interface{}{"name": firstNonEmptyTrimmed(identity.Name, project.Self.Name), "purpose": identity.Purpose, "examples": identity.Examples})
+				return jsonOut(out)
 			}},
 		{"fork_project_chat", "Fork one of your own chats into an independent tab with its saved conversation and native context where supported. Prefer this over a new empty tab for related work that needs context. The fork is shown in the person's left menu under you (or under its source when you fork your own chat), or beside you with place=beside, and follows that agent's group; group puts it in a named group instead. With target_project (must be tagged with # in this turn), forks the chat as a top-level agent in that project instead (conversation only; files, memory and logins stay behind). With task, the fork starts on it at once as your AgentBridge ask and its answer comes back to you; without task no turn starts. purpose and instructions set the fork up in the same call when the person asks for an agent with its own rules.", map[string]interface{}{
 			"type": "object", "required": []string{"chat"}, "properties": map[string]interface{}{

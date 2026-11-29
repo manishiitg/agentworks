@@ -536,39 +536,19 @@ function SharesCard({ view, target, projectId }: { view: TeamTabView; target: Te
   </section>
 }
 
-/** One agent's rule when others ask (owner, 5 Nov mockup "When others ask"): what it uses, as the server lists it (the
- * person's own sign-ins marked yours, sent only to them), and what it does when someone else asks. Its own person edits
- * the rule; everyone else reads the server's summary line. */
-export function AgentDetails({ agent, target, projectId, showNote = true }: { agent: TeamTabAgent; target: TeamTarget; projectId: string; showNote?: boolean }) {
-  const [rule, setRule] = useState(agent.when_others_ask || '')
-  const { pending, error, run } = useSave()
-  useEffect(() => { setRule(agent.when_others_ask || '') }, [agent.when_others_ask])
-  const save = (key: string, change: { when_others_ask?: string }) => run(key, async () => {
-    await teamRequest({ project: target.project, connection: target.connection }, '/agent-rule', 'POST', { agent_key: agent.key, ...change })
-    teamChanged()
-  })
-  const label = 'mb-1 mt-2.5 text-xs text-muted-foreground'
+/** What an agent uses, as the server lists it (the person's own sign-ins marked yours, sent only to them), and the
+ * server's line for what it does when someone else asks. Limits are set up in the agent's own chat (#4715). */
+export function AgentDetails({ agent }: { agent: TeamTabAgent }) {
   const uses = agent.uses || []
   return <div className="mb-1 mt-2 rounded-lg border border-border bg-muted/30 px-3 py-2.5 text-[13px]">
-    <div className="flex items-center gap-2">
-      <p className="flex-1 text-xs text-muted-foreground">Uses</p>
-      {agent.permissions_prompt && <AskButton projectId={projectId} prompt={agent.permissions_prompt} label="Ask AI to set this up" />}
-    </div>
+    <p className="text-xs text-muted-foreground">Uses</p>
     <div className="mt-1 flex flex-wrap gap-1.5">
       {uses.map(use => <span key={`${use.kind}:${use.name}`} className="rounded-full border border-border px-2 py-px text-xs">{use.name}{use.personal ? ' · yours' : ''}</span>)}
       {agent.uses_note && <span className="text-xs text-muted-foreground">{agent.uses_note}</span>}
       {!uses.length && !agent.uses_note && <span className="text-xs text-muted-foreground">No apps or secrets.</span>}
     </div>
-    <p className={label}>{agent.can_edit_rule ? 'When someone else asks' : 'When you ask it'}</p>
+    <p className="mb-1 mt-2.5 text-xs text-muted-foreground">{agent.can_edit_rule ? 'When someone else asks' : 'When you ask it'}</p>
     <p className="rounded-md bg-muted/60 px-2.5 py-2 text-[12.5px] text-muted-foreground">{agent.when_others_line}</p>
-    {showNote && agent.can_edit_rule && <>
-      <p className={`${label} flex items-center gap-1.5`}>Limits when teammates ask (optional)<Saving on={pending === 'rule'}>{null}</Saving></p>
-      <textarea aria-label={`${agent.name}: limits when teammates ask`} value={rule} maxLength={1000} disabled={Boolean(pending)} placeholder="e.g. Answer questions only. Don't change files, push code, spend money or message anyone without asking me first."
-        onChange={e => setRule(e.target.value)} onBlur={() => { if (rule.trim() !== (agent.when_others_ask || '')) void save('rule', { when_others_ask: rule }) }}
-        className="min-h-[58px] w-full rounded-md border border-border bg-background px-2 py-1.5 text-[13px]" />
-      <p className="mt-1 text-xs text-muted-foreground">Your agent follows this when a teammate asks. It's an instruction, not a lock: their requests still run with your files, tools and sign-ins.</p>
-    </>}
-    {error && <p role="alert" className="mt-1 text-xs text-destructive">{error}</p>}
   </div>
 }
 

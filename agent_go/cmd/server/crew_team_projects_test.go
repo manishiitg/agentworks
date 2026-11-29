@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -276,8 +277,21 @@ func TestCrewTeamOnlineProjectAgentReach(t *testing.T) {
 	if _, err := setCrewTeamOnlineAgentsSharing(ctx, "mac", "srv", "carl", crewTeamAudienceWholeTeam, ""); err == nil {
 		t.Fatal("someone outside the Team and the project set how agents there start")
 	}
-	if n, err := setCrewTeamOnlineAgentsSharing(ctx, "mac", "srv", "bob", crewTeamAudienceWholeTeam, crewTeamAudienceWholeTeam); err != nil || n != 1 {
-		t.Fatalf("the maker's share-all: n=%d err=%v", n, err)
+	// #4715: an agent is shared only with a purpose and limits. Share-all skips one without them and a single share
+	// is refused; the same share passing both in one change goes through, and its limits cannot then be cleared.
+	if n, err := setCrewTeamOnlineAgentsSharing(ctx, "mac", "srv", "bob", crewTeamAudienceWholeTeam, crewTeamAudienceWholeTeam); err != nil || n != 0 {
+		t.Fatalf("share-all shared an agent with no purpose or limits: n=%d err=%v", n, err)
+	}
+	var setup crewTeamNeedsSetupError
+	if err := setCrewTeamAgentChoice(ctx, "mac", made, id, true); !errors.As(err, &setup) {
+		t.Fatalf("an agent with no purpose or limits was shared: %v", err)
+	}
+	purpose, limits, share, cleared := "Builds the app", "Answer questions only.", crewShareAgentOnly, ""
+	if err := applyCrewTeamAgentRule(ctx, "mac", made, crewTeamAgentRuleChange{Key: id, Purpose: &purpose, WhenOthersAsk: &limits, Share: &share}); err != nil {
+		t.Fatalf("sharing with a purpose and limits in the same change: %v", err)
+	}
+	if err := applyCrewTeamAgentRule(ctx, "mac", made, crewTeamAgentRuleChange{Key: id, WhenOthersAsk: &cleared}); !errors.Is(err, errCrewTeamLimitsNeeded) {
+		t.Fatalf("a shared agent's limits were cleared: %v", err)
 	}
 	if saved, err := readCrewTeam("mac"); err != nil || !saved.Agents[id].InTeam || saved.AgentDefaults[made] != crewTeamAudienceWholeTeam {
 		t.Fatalf("share-all or the new-agent default was not saved: err=%v", err)

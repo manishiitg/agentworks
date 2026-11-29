@@ -174,7 +174,10 @@ func assignCrewTeamAgentIDsWithDefault(t crewTeam, people []crewTeamAgentsPerson
 			delete(byChat, record.OwnerID+"/"+record.ChatKey)
 			byChat[chat] = id
 			bySource[source] = id
-			record.ChatKey, record.Name, record.Purpose, record.Place = a.ChatKey, a.Name, a.Purpose, a.Place
+			record.ChatKey, record.Name, record.Place = a.ChatKey, a.Name, a.Place
+			if strings.TrimSpace(a.Purpose) != "" {
+				record.Purpose = a.Purpose // a purpose saved with a share stays until the agent reports its own (#4715)
+			}
 			record.Examples = a.Examples
 			current.Agents[id] = record
 			a.ID, a.InTeam, a.Address = id, record.InTeam, crewTeamAgentBridgeAddress(record.OwnerID, id)
