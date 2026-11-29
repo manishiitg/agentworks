@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gorilla/mux"
@@ -112,8 +113,15 @@ func teamWayShared(c vaultOAuthConnection) bool {
 	return c.OAuthServer == "" && c.OAuthCredentialID == ""
 }
 
-// syncCrewTeamVault makes the Team vault's members exactly the Team's people (team-<project> stays its owner). It runs
-// after any Team write and when something is added, and only once something has been shared.
+var (
+	teamVaultSyncPending  sync.Map // project -> true while a Team vault membership sync still needs retry
+	teamVaultRetryRunning sync.Map // project -> true while a retry goroutine is active
+	teamVaultRetryDelays  = []time.Duration{2 * time.Second, 5 * time.Second, 15 * time.Second, 30 * time.Second, 60 * time.Second}
+)
+
+// syncCrewTeamVault atomically makes the Team vault's members exactly the Team's people (team-<project> stays its
+// owner). It runs synchronously on Team save (with automatic retry on failure) and when something is added, and is a
+// no-op until something has been shared.
 func syncCrewTeamVault(ctx context.Context, project string, team crewTeam) error {
 	rec, err := readTeamWay(project)
 	if err != nil || rec.Vault == "" {
@@ -131,39 +139,92 @@ func syncCrewTeamVault(ctx context.Context, project string, team crewTeam) error
 	if !team.On {
 		want = map[string]bool{}
 	}
-	path := "/api/admin/groups/" + url.PathEscape(rec.Vault) + "/members"
-	data, err := vaultServiceRequest(ctx, "", http.MethodGet, path, nil)
-	if err != nil {
-		return err
-	}
-	var have struct {
-		Members []string `json:"members"`
-	}
-	if json.Unmarshal(data, &have) != nil {
-		return errors.New("the Team's vault members could not be read")
-	}
-	owner := "team-" + project
+	members := make([]string, 0, len(want))
 	for member := range want {
-		if slices.Contains(have.Members, member) {
-			continue
-		}
 		// The Vault service learns a person the first time they ask for something; do that on their behalf.
 		if _, err := vaultPersonRequest(ctx, member, http.MethodGet, "/api/vaults", nil); err != nil {
 			return err
 		}
-		body, _ := json.Marshal(map[string]string{"user_id": member})
-		if _, err := vaultServiceRequest(ctx, "", http.MethodPost, path, body); err != nil {
-			return err
-		}
+		members = append(members, member)
 	}
-	for _, member := range have.Members {
-		if member != owner && !want[member] {
-			if _, err := vaultServiceRequest(ctx, "", http.MethodDelete, path+"/"+url.PathEscape(member), nil); err != nil {
-				return err
-			}
-		}
+	slices.Sort(members)
+	body, err := json.Marshal(map[string]any{"owner": "team-" + project, "members": members})
+	if err != nil {
+		return err
 	}
+	path := "/api/admin/team-vaults/" + url.PathEscape(rec.Vault) + "/members"
+	if _, err := vaultServiceRequest(ctx, "", http.MethodPost, path, body); err != nil {
+		return err
+	}
+	teamVaultSyncPending.Delete(project)
+	log.Printf("[TEAM_WAY] team=%s vault=%s event=vault_members_synced members=%d", project, rec.Vault, len(members))
 	return nil
+}
+
+// reconcileCrewTeamVault syncs a Team's vault membership synchronously on save so member removal takes effect before
+// the write completes. If the Vault service is temporarily unreachable, it records the Team as dirty and retries in
+// the background using the latest saved Team roster.
+func reconcileCrewTeamVault(t crewTeam) {
+	if IsLocalMode() || !vaultConfigured() {
+		return
+	}
+	rec, err := readTeamWay(t.ProjectID)
+	if err != nil || rec.Vault == "" {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	err = syncCrewTeamVault(ctx, t.ProjectID, t)
+	cancel()
+	if err == nil {
+		return
+	}
+	teamVaultSyncPending.Store(t.ProjectID, true)
+	log.Printf("[TEAM_WAY] team=%s event=vault_members_retry_queued reason=%q", t.ProjectID, err)
+	if _, already := teamVaultRetryRunning.LoadOrStore(t.ProjectID, true); already {
+		return
+	}
+	project := t.ProjectID
+	go func() {
+		defer teamVaultRetryRunning.Delete(project)
+		for _, delay := range teamVaultRetryDelays {
+			time.Sleep(delay)
+			if _, dirty := teamVaultSyncPending.Load(project); !dirty {
+				return
+			}
+			latest, readErr := readCrewTeam(project)
+			if readErr != nil {
+				log.Printf("[TEAM_WAY] team=%s event=vault_members_retry_read_failed reason=%q", project, readErr)
+				return
+			}
+			retryCtx, retryCancel := context.WithTimeout(context.Background(), 10*time.Second)
+			syncErr := syncCrewTeamVault(retryCtx, project, latest)
+			retryCancel()
+			if syncErr == nil {
+				log.Printf("[TEAM_WAY] team=%s event=vault_members_synced_retry", project)
+				return
+			}
+			log.Printf("[TEAM_WAY] team=%s event=vault_members_retry_failed reason=%q", project, syncErr)
+		}
+	}()
+}
+
+// reconcileCrewTeamVaultIfDirty retries a previously failed Team vault membership sync before serving Team vault data.
+func reconcileCrewTeamVaultIfDirty(ctx context.Context, project string) {
+	if IsLocalMode() || !vaultConfigured() || project == "" {
+		return
+	}
+	if _, dirty := teamVaultSyncPending.Load(project); !dirty {
+		return
+	}
+	latest, err := readCrewTeam(project)
+	if err != nil {
+		return
+	}
+	retryCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	if err := syncCrewTeamVault(retryCtx, project, latest); err != nil {
+		log.Printf("[TEAM_WAY] team=%s event=vault_members_dirty_retry_failed reason=%q", project, err)
+	}
 }
 
 // ensureTeamVault returns the Team's vault, making it the first time.
@@ -207,6 +268,7 @@ func (api *StreamingAPI) handleCrewTeamWay(w http.ResponseWriter, r *http.Reques
 		externalError(w, 400, "team_on_server", "The Team's shared tools live on its server. Do this from your company's server.")
 		return
 	}
+	reconcileCrewTeamVaultIfDirty(r.Context(), project)
 	if r.Method == http.MethodGet {
 		view, err := api.teamWayView(r.Context(), project, claims.UserID)
 		if err != nil {

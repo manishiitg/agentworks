@@ -8,11 +8,13 @@ import (
 	"fmt"
 	"github.com/manishiitg/coding-agent-loop/agent_go/internal/caplayerproduct"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
 	"os"
+	stdpath "path"
 	"strings"
 	"time"
 )
@@ -25,14 +27,32 @@ func (api *StreamingAPI) handleCapLayerAdmin(w http.ResponseWriter, r *http.Requ
 		writeUsersError(w, http.StatusUnauthorized, "sign in to the product")
 		return
 	}
-	// Vault readers may read (GET) what managers see; only managers change it.
-	if level := vaultPersonLevel(claims.UserID); !(currentUserIsAdmin(r) && userAllowedProduct(claims, "mcp-gateway")) && !(level == vaultRead && r.Method == http.MethodGet) {
+	// Vault readers may read (GET) only allowlisted read-only admin views; only managers change anything.
+	isManager := currentUserIsAdmin(r) && userAllowedProduct(claims, "mcp-gateway")
+	level := vaultPersonLevel(claims.UserID)
+	if !isManager && !(level == vaultRead && r.Method == http.MethodGet) {
 		writeUsersError(w, http.StatusForbidden, "Vault management requires an administrator account")
 		return
 	}
-	path := strings.TrimPrefix(r.URL.Path, "/api/caplayer")
-	if !strings.HasPrefix(path, "/api/admin/") || strings.Contains(path, "..") {
+	path, ok := normalizeCapLayerAdminPath(r.URL)
+	if !ok {
+		log.Printf("[CAPLAYER_ADMIN] actor=%s method=%s raw_path=%q blocked=invalid_path", logUsernameForUserID(claims.UserID), r.Method, r.URL.Path)
 		http.NotFound(w, r)
+		return
+	}
+	if isCapLayerHostOnlyPath(path) {
+		log.Printf("[CAPLAYER_ADMIN] actor=%s method=%s path=%s blocked=host_only_path", logUsernameForUserID(claims.UserID), r.Method, path)
+		http.NotFound(w, r)
+		return
+	}
+	if !isManager && !vaultReaderAdminGETAllowed(path) {
+		log.Printf("[CAPLAYER_ADMIN] actor=%s method=%s path=%s blocked=vault_reader_path_not_allowed", logUsernameForUserID(claims.UserID), r.Method, path)
+		writeUsersError(w, http.StatusForbidden, "Vault management requires an administrator account")
+		return
+	}
+	if r.Method != http.MethodGet && r.Method != http.MethodHead && companyKeysOn() && isGroupSecretGrantAdminPath(path) {
+		log.Printf("[CAPLAYER_ADMIN] actor=%s method=%s path=%s blocked=company_keys_active", logUsernameForUserID(claims.UserID), r.Method, path)
+		writeUsersError(w, http.StatusBadRequest, errCompanyKeysGroups.Error())
 		return
 	}
 	// User accounts and roles belong to the existing directory. Gateway user
@@ -52,10 +72,6 @@ func (api *StreamingAPI) handleCapLayerAdmin(w http.ResponseWriter, r *http.Requ
 			users = append(users, map[string]string{"ID": user.ID, "Email": user.Email, "WorkspaceID": ""})
 		}
 		writeUsersJSON(w, http.StatusOK, map[string]any{"users": users})
-		return
-	}
-	if path == "/api/admin/users/sync" {
-		http.NotFound(w, r)
 		return
 	}
 	target, secret, err := capLayerServiceConfig()
@@ -158,6 +174,79 @@ func (api *StreamingAPI) handleCapLayerAdmin(w http.ResponseWriter, r *http.Requ
 		},
 	}
 	proxy.ServeHTTP(w, r)
+}
+
+func normalizeCapLayerAdminPath(u *url.URL) (string, bool) {
+	if u == nil {
+		return "", false
+	}
+	for _, raw := range []string{u.Path, u.RawPath} {
+		lower := strings.ToLower(raw)
+		if strings.Contains(lower, "..") || strings.Contains(lower, "\\") ||
+			strings.Contains(lower, "%2e") || strings.Contains(lower, "%2f") || strings.Contains(lower, "%5c") {
+			return "", false
+		}
+	}
+	if !strings.HasPrefix(u.Path, "/api/caplayer/") {
+		return "", false
+	}
+	trimmed := strings.TrimPrefix(u.Path, "/api/caplayer")
+	cleaned := stdpath.Clean(trimmed)
+	if !strings.HasPrefix(cleaned, "/api/admin/") || cleaned != strings.TrimRight(trimmed, "/") {
+		return "", false
+	}
+	return cleaned, true
+}
+
+func isCapLayerHostOnlyPath(path string) bool {
+	return path == "/api/admin/users/sync" ||
+		path == "/api/admin/crew-vaults" || strings.HasPrefix(path, "/api/admin/crew-vaults/") ||
+		path == "/api/admin/team-vaults" || strings.HasPrefix(path, "/api/admin/team-vaults/") ||
+		strings.HasPrefix(path, "/api/admin/runtime/")
+}
+
+func isGroupSecretGrantAdminPath(path string) bool {
+	parts := strings.Split(strings.TrimPrefix(path, "/api/admin/"), "/")
+	if len(parts) == 3 && parts[0] == "groups" && parts[1] != "" && parts[2] == "secrets" {
+		return true
+	}
+	if len(parts) == 3 && parts[0] == "secrets" && parts[1] != "" && parts[2] == "grants" {
+		return true
+	}
+	return false
+}
+
+// vaultReaderAdminGETAllowed lists the exact read-only /api/admin/... paths a
+// VaultReader may inspect through /api/caplayer.
+func vaultReaderAdminGETAllowed(path string) bool {
+	switch path {
+	case "/api/admin/users",
+		"/api/admin/setup/status",
+		"/api/admin/groups",
+		"/api/admin/connectors",
+		"/api/admin/tools",
+		"/api/admin/grants",
+		"/api/admin/audit",
+		"/api/admin/audit/settings",
+		"/api/admin/usage",
+		"/api/admin/catalog",
+		"/api/admin/access/packages",
+		"/api/admin/access/history",
+		"/api/admin/secrets":
+		return true
+	}
+	parts := strings.Split(strings.TrimPrefix(path, "/api/admin/"), "/")
+	if len(parts) == 3 && parts[1] != "" {
+		switch {
+		case parts[0] == "groups" && (parts[2] == "members" || parts[2] == "servers" || parts[2] == "permissions" || parts[2] == "secrets" || parts[2] == "keys"):
+			return true
+		case parts[0] == "tools" && parts[2] == "versions":
+			return true
+		case parts[0] == "secrets" && parts[2] == "grants":
+			return true
+		}
+	}
+	return false
 }
 
 func gatewayServiceURL() (*url.URL, error) {

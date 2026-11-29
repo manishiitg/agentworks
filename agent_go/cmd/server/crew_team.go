@@ -225,16 +225,7 @@ func pruneRemovedCrewTeamAgents(t *crewTeam) {
 func notifyCrewTeamSaved(t crewTeam) {
 	publishCrewPanelChanged(t.ProjectID)
 	go pushCrewTeamRecordChanged(t)
-	if !IsLocalMode() {
-		// The Team's vault (PLAT-746-1026) follows the roster; a no-op until something has been shared.
-		go func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-			defer cancel()
-			if err := syncCrewTeamVault(ctx, t.ProjectID, t); err != nil {
-				log.Printf("[TEAM_WAY] team=%s event=vault_members_failed reason=%q", t.ProjectID, err)
-			}
-		}()
-	}
+	reconcileCrewTeamVault(t)
 }
 
 // updateCrewTeam runs a locked read-modify-write on team.json under

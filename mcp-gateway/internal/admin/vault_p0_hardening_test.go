@@ -140,3 +140,83 @@ func TestCrewVaultIsolatedOnPolicyAndExternalMCP(t *testing.T) {
 		t.Fatalf("external-mcp omitted personal vault tool: %s", rec.Body.String())
 	}
 }
+
+func TestSetMemberRejectsVaultGroupsAndTeamVaultSyncIsHostOnly(t *testing.T) {
+	st := store.NewMemoryStore()
+	st.AddWorkspace(store.Workspace{ID: "w", Name: "w"})
+	if err := st.EnsurePlatformGroup("w"); err != nil {
+		t.Fatal(err)
+	}
+	st.AddUser(store.User{ID: "alice", WorkspaceID: "w"})
+	st.AddUser(store.User{ID: "bob", WorkspaceID: "w"})
+	st.AddUser(store.User{ID: "team-p1", WorkspaceID: "w"})
+
+	personalID, err := st.EnsurePersonalVault("w", "alice", "v-alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	teamVaultID, err := st.EnsurePersonalVault("w", "team-p1", "v-team-p1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	crewRoot := store.CrewVaultRootPrefix + "p1"
+	sum := sha256.Sum256([]byte(crewRoot))
+	crewID := "v-" + hex.EncodeToString(sum[:12])
+	if _, err := st.EnsureCrewVault("w", crewID, crewRoot, "Crew 1", []string{"alice"}); err != nil {
+		t.Fatal(err)
+	}
+
+	a := &Admin{Store: st, WorkspaceID: "w", HumanToken: "service-secret"}
+	mux := http.NewServeMux()
+	a.APIRoutes(mux)
+
+	// Generic SetMember refuses personal, Crew, and Team vaults.
+	for _, gid := range []string{personalID, crewID, teamVaultID} {
+		if err := a.SetMember(gid, "bob", true, "admin"); err == nil {
+			t.Fatalf("SetMember added bob to vault group %s", gid)
+		}
+		req := httptest.NewRequest(http.MethodPost, "/api/admin/groups/"+gid+"/members", strings.NewReader(`{"user_id":"bob"}`))
+		req.Header.Set("Authorization", "Bearer service-secret")
+		req.Header.Set("X-CapLayer-Actor", "admin")
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("POST /api/admin/groups/%s/members = %d %s, want 400", gid, rec.Code, rec.Body.String())
+		}
+	}
+
+	// Host-only Team vault sync rejects browser/admin actors and platform-user calls, and rejects non-team vaults.
+	callSync := func(vaultID, body string, headers map[string]string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/api/admin/team-vaults/"+vaultID+"/members", strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer service-secret")
+		for k, v := range headers {
+			req.Header.Set(k, v)
+		}
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		return rec
+	}
+	if rec := callSync(teamVaultID, `{"owner":"team-p1","members":["alice"]}`, map[string]string{"X-CapLayer-Actor": "admin"}); rec.Code != http.StatusForbidden {
+		t.Fatalf("team-vault sync accepted X-CapLayer-Actor: %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := callSync(teamVaultID, `{"owner":"team-p1","members":["alice"]}`, map[string]string{"X-Vault-Platform-User": "1"}); rec.Code != http.StatusForbidden {
+		t.Fatalf("team-vault sync accepted X-Vault-Platform-User: %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := callSync(personalID, `{"owner":"alice","members":["bob"]}`, nil); rec.Code != http.StatusBadRequest {
+		t.Fatalf("team-vault sync accepted personal vault: %d %s", rec.Code, rec.Body.String())
+	}
+
+	// Valid host-only Team vault sync atomically adds and removes members.
+	if rec := callSync(teamVaultID, `{"owner":"team-p1","members":["alice","bob"]}`, nil); rec.Code != http.StatusOK {
+		t.Fatalf("team-vault sync add failed: %d %s", rec.Code, rec.Body.String())
+	}
+	if members := st.MembersOf(teamVaultID); len(members) != 3 {
+		t.Fatalf("expected 3 members after add, got %v", members)
+	}
+	if rec := callSync(teamVaultID, `{"owner":"team-p1","members":["alice"]}`, nil); rec.Code != http.StatusOK {
+		t.Fatalf("team-vault sync remove failed: %d %s", rec.Code, rec.Body.String())
+	}
+	if members := st.MembersOf(teamVaultID); len(members) != 2 || strings.Contains(strings.Join(members, ","), "bob") {
+		t.Fatalf("bob was not removed by atomic team-vault sync: %v", members)
+	}
+}

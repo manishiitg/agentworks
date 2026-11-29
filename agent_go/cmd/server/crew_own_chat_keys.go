@@ -18,6 +18,10 @@ import (
 // personTypedChatTurn is a turn a person typed in their own chat: not a schedule or other automation, not a bot or
 // webhook delivery, not an agent message or an ask from someone else, not an automatic notification.
 func personTypedChatTurn(ctx context.Context, req QueryRequest, sessionID string, askOnly bool) bool {
+	if sender := strings.TrimSpace(req.SharedAgentSender); sender != "" {
+		log.Printf("[CREW_OWN_KEYS] session=%s skipped=shared_agent_sender sender=%s", sessionID, logUsernameForUserID(sender))
+		return false
+	}
 	if askOnly || req.IsAutoNotification || strings.TrimSpace(req.BotPlatform) != "" || isScheduledCrewChatDelivery(ctx) ||
 		isScheduledSessionIdentity(sessionID, req.TriggeredBy) {
 		return false

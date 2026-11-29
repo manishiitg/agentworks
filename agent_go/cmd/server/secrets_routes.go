@@ -68,7 +68,11 @@ func (api *StreamingAPI) handleGetGlobalSecrets(w http.ResponseWriter, r *http.R
 			writeUsersError(w, 503, err.Error())
 			return
 		}
-		globals = getGlobalSecrets()
+		for _, s := range getGlobalSecrets() {
+			if !isVaultSecretName(s.Name) {
+				globals = append(globals, s)
+			}
+		}
 	} else {
 		var err error
 		globals, err = permittedGlobalSecrets(r.Context(), userID)

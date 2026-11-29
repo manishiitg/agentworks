@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"regexp"
 	"slices"
@@ -116,6 +117,10 @@ func (api *StreamingAPI) deleteManagedGlobalSecret(ctx context.Context, userID, 
 	if !canManageGlobalSecrets(userID) {
 		return errGlobalAdmin
 	}
+	if isVaultSecretName(name) {
+		log.Printf("[VAULT_SECRETS] action=delete_global user=%s secret=%s allowed=false reason=vault_secret_reserved", logUsernameForUserID(userID), name)
+		return errors.New("Names starting with VLT_ are reserved for vault secrets")
+	}
 	managedGlobalsMu.Lock()
 	defer managedGlobalsMu.Unlock()
 	if _, exists := managedGlobals[name]; !exists {
@@ -181,33 +186,30 @@ func (api *StreamingAPI) handleManageGlobalSecret(w http.ResponseWriter, r *http
 	json.NewEncoder(w).Encode(map[string]bool{"success": true})
 }
 
-// canRevealGlobalSecret allows server admins to reveal shared/global secrets
-// and allows any signed-in user to reveal secrets in a personal Vault they own.
+// canRevealGlobalSecret allows server admins to reveal plain global/company secrets
+// and allows only a vault's owner to reveal VLT_* secrets inside that vault.
 // External access tokens are never permitted to reveal secret values.
 func canRevealGlobalSecret(ctx context.Context, userID, name string) bool {
 	if claims := GetUserFromContext(ctx); claims != nil && claims.AccessToken != nil {
 		return false
 	}
-	if canManageGlobalSecrets(userID) {
-		return true
-	}
-	if !isVaultSecretName(name) {
-		return false
-	}
-	list, err := personalVaults(ctx, userID)
-	if err != nil {
-		return false
-	}
-	for _, v := range list.Vaults {
-		if v.Role == "owner" && slices.Contains(v.SecretNames, name) {
-			return true
+	if isVaultSecretName(name) {
+		list, err := personalVaults(ctx, userID)
+		if err != nil {
+			return false
 		}
+		for _, v := range list.Vaults {
+			if v.Role == "owner" && slices.Contains(v.SecretNames, name) {
+				return true
+			}
+		}
+		return false
 	}
-	return false
+	return canManageGlobalSecrets(userID)
 }
 
 // handleRevealGlobalSecret returns one secret's value to an authorized viewer
-// (server admins for global secrets, and vault owners for their own Vault
+// (server admins for plain global secrets, and vault owners for their own Vault
 // secrets), so the Secrets UI can offer eye-icon reveal and copy on demand.
 // GET /api/secrets/global/reveal?name=X
 func (api *StreamingAPI) handleRevealGlobalSecret(w http.ResponseWriter, r *http.Request) {
@@ -222,6 +224,7 @@ func (api *StreamingAPI) handleRevealGlobalSecret(w http.ResponseWriter, r *http
 		return
 	}
 	if !canRevealGlobalSecret(r.Context(), userID, name) {
+		log.Printf("[VAULT_SECRETS] action=reveal user=%s secret=%s allowed=false vault_secret=%t", logUsernameForUserID(userID), name, isVaultSecretName(name))
 		globalSecretError(w, errGlobalAdmin)
 		return
 	}

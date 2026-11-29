@@ -14,6 +14,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"net"
 	"net/http"
 	"net/url"
@@ -207,6 +208,10 @@ func (a *Admin) SetMember(groupID, userID string, add bool, actor string) error 
 	}
 	if g.BuiltIn {
 		return errors.New("built-in group membership is automatic")
+	}
+	if g.IsVault() {
+		log.Printf("[VAULT_ADMIN] action=set_member group=%s user=%s actor=%s blocked=vault_group", groupID, userID, actor)
+		return errors.New("vault membership cannot be changed through group admin")
 	}
 	u, ok := a.Store.GetUser(userID)
 	if !ok || u.WorkspaceID != a.WorkspaceID {

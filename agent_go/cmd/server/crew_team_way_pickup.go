@@ -33,6 +33,7 @@ func teamWayPickup(ctx context.Context, workspacePath string) (apps, secrets []s
 	if err != nil || rec.Vault == "" {
 		return nil, nil
 	}
+	reconcileCrewTeamVaultIfDirty(ctx, project)
 	for _, id := range rec.Apps {
 		apps = append(apps, vaultServerName(id))
 	}

@@ -78,6 +78,24 @@ func newOwnerVaultFake(t *testing.T) *ownerVaultFake {
 				return
 			}
 			_ = json.NewEncoder(w).Encode(c)
+		case strings.HasPrefix(path, "/api/admin/team-vaults/") && strings.HasSuffix(path, "/members") && r.Method == http.MethodPost:
+			id := strings.TrimSuffix(strings.TrimPrefix(path, "/api/admin/team-vaults/"), "/members")
+			var in struct {
+				Owner   string   `json:"owner"`
+				Members []string `json:"members"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&in)
+			next := []string{}
+			if in.Owner != "" {
+				next = append(next, in.Owner)
+			}
+			for _, m := range in.Members {
+				if !slices.Contains(next, m) {
+					next = append(next, m)
+				}
+			}
+			f.members[id] = next
+			_ = json.NewEncoder(w).Encode(map[string]any{"members": next})
 		case strings.HasPrefix(path, "/api/admin/groups/") && strings.Contains(path, "/members"):
 			id := strings.Split(strings.TrimPrefix(path, "/api/admin/groups/"), "/")[0]
 			switch r.Method {

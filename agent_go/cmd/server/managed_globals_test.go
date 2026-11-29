@@ -79,6 +79,53 @@ func TestGlobalRevealIsAdminOnly(t *testing.T) {
 	}
 }
 
+func TestAdminCannotRevealDeleteOrListOtherUsersVaultSecrets(t *testing.T) {
+	api := managedGlobalTestAPI(t)
+	ctx := context.Background()
+	vault := newOwnerVaultFake(t)
+	if err := api.saveManagedGlobalSecret(ctx, "admin", "MANAGED_TOKEN", "company-val", false); err != nil {
+		t.Fatal(err)
+	}
+	userVaultSecret := vault.seed(t, api, "a1", "", "PERSONAL_API_KEY", "owner-only-val")
+
+	reveal := func(uid, name string) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		api.handleRevealGlobalSecret(rec, sharedSecretsRequest(http.MethodGet, "/api/secrets/global/reveal?name="+name, uid, nil))
+		return rec
+	}
+	// Server admin still reveals plain company/global secrets, but cannot reveal another user's VLT_* secret.
+	if rec := reveal("admin", "MANAGED_TOKEN"); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "company-val") {
+		t.Fatalf("admin plain reveal: %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := reveal("admin", userVaultSecret); rec.Code != http.StatusForbidden || strings.Contains(rec.Body.String(), "owner-only-val") {
+		t.Fatalf("admin revealed another user's vault secret: %d %s", rec.Code, rec.Body.String())
+	}
+	// Vault owner can still reveal their own VLT_* secret.
+	if rec := reveal("a1", userVaultSecret); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "owner-only-val") {
+		t.Fatalf("owner reveal own vault secret: %d %s", rec.Code, rec.Body.String())
+	}
+
+	// Server admin cannot delete another user's VLT_* secret through /api/secrets/global.
+	delRec := httptest.NewRecorder()
+	api.handleManageGlobalSecret(delRec, sharedSecretsRequest(http.MethodDelete, "/api/secrets/global?name="+userVaultSecret, "admin", nil))
+	if delRec.Code != http.StatusBadRequest {
+		t.Fatalf("admin deleted vault secret via global route: %d %s", delRec.Code, delRec.Body.String())
+	}
+	managedGlobalsMu.RLock()
+	stillStored := managedGlobals[userVaultSecret]
+	managedGlobalsMu.RUnlock()
+	if stillStored != "owner-only-val" {
+		t.Fatal("user vault secret value was removed by global delete")
+	}
+
+	// Admin global listing (?manage=true) exposes plain company secrets only, never other users' VLT_* names.
+	listRec := httptest.NewRecorder()
+	api.handleGetGlobalSecrets(listRec, sharedSecretsRequest(http.MethodGet, "/api/secrets/global?manage=true", "admin", nil))
+	if listRec.Code != http.StatusOK || !strings.Contains(listRec.Body.String(), "MANAGED_TOKEN") || strings.Contains(listRec.Body.String(), userVaultSecret) {
+		t.Fatalf("admin manage list leaked vault secret: %d %s", listRec.Code, listRec.Body.String())
+	}
+}
+
 // This persistence fixture supplies explicit test group grants. Registration alone
 // does not grant access in production (covered by store and runtime isolation tests).
 func withManagedVaultPermissions(t *testing.T) {

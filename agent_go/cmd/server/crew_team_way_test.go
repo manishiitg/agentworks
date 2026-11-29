@@ -8,7 +8,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/gorilla/mux"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/chathistory"
@@ -173,3 +175,113 @@ func TestTeamWayAddSharesKeysAndNeverSignIns(t *testing.T) {
 type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+func TestTeamVaultReconcilesRemovalSynchronouslyAndRetriesOnError(t *testing.T) {
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
+	layout := legacyIdentityLayout()
+	layout.CrewPhysical = func(_ string, folder string) string { return "Crew/" + folder }
+	layout.CrewShort = func(folder string) string { return "Crew/" + folder }
+	f := newMultiUserFixture(t, layout)
+	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
+	store, err := chathistory.NewFilesystemStore(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.API.chatStore = store
+	registerTestCrew(t, fixtureCrewFolder, fixtureUserA, true, fixtureCrewID)
+
+	prevDelays := teamVaultRetryDelays
+	teamVaultRetryDelays = []time.Duration{20 * time.Millisecond, 40 * time.Millisecond, 80 * time.Millisecond}
+	t.Cleanup(func() {
+		teamVaultRetryDelays = prevDelays
+		teamVaultSyncPending.Delete(fixtureCrewID)
+		teamVaultRetryRunning.Delete(fixtureCrewID)
+	})
+
+	var mu sync.Mutex
+	failNext := false
+	syncedMembers := []string{}
+	token := strings.Repeat("t", 32)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer "+token {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		if r.URL.Path == "/api/vaults" && r.Method == http.MethodGet {
+			_, _ = w.Write([]byte(`{"vaults":[]}`))
+			return
+		}
+		if r.URL.Path == "/api/admin/team-vaults/v-team1/members" && r.Method == http.MethodPost {
+			if r.Header.Get("X-CapLayer-Actor") != "" || r.Header.Get("X-Vault-Platform-User") == "1" {
+				w.WriteHeader(http.StatusForbidden)
+				return
+			}
+			mu.Lock()
+			if failNext {
+				failNext = false
+				mu.Unlock()
+				w.WriteHeader(http.StatusServiceUnavailable)
+				return
+			}
+			var in struct {
+				Owner   string   `json:"owner"`
+				Members []string `json:"members"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&in)
+			syncedMembers = append([]string{in.Owner}, in.Members...)
+			mu.Unlock()
+			_ = json.NewEncoder(w).Encode(map[string]any{"members": syncedMembers})
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	t.Cleanup(srv.Close)
+	t.Setenv("CAPLAYER_SERVICE_URL", srv.URL)
+	t.Setenv("CAPLAYER_SERVICE_TOKEN", token)
+	t.Setenv("CAPLAYER_SERVICE_TOKEN_FILE", "")
+
+	team := crewTeam{ProjectID: fixtureCrewID, OwnerID: fixtureUserA, Name: "Sales", On: true, People: []crewTeamPerson{{UserID: fixtureUserB}}}
+	if err := writeCrewTeam(team); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeTeamWay(fixtureCrewID, teamWayRecord{Vault: "v-team1"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeCrewTeam(team); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	got := append([]string(nil), syncedMembers...)
+	mu.Unlock()
+	if !containsExactString(got, fixtureUserB) || !containsExactString(got, fixtureUserA) {
+		t.Fatalf("initial sync did not include members: %v", got)
+	}
+
+	// Simulate transient gateway failure when removing fixtureUserB: pending flag is set and retry removes them.
+	mu.Lock()
+	failNext = true
+	mu.Unlock()
+	team.People = nil
+	if err := writeCrewTeam(team); err != nil {
+		t.Fatal(err)
+	}
+	if _, dirty := teamVaultSyncPending.Load(fixtureCrewID); !dirty {
+		t.Fatal("failed Team vault sync did not mark Team pending retry")
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if _, dirty := teamVaultSyncPending.Load(fixtureCrewID); !dirty {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if _, dirty := teamVaultSyncPending.Load(fixtureCrewID); dirty {
+		t.Fatal("Team vault sync retry did not clear pending flag")
+	}
+	mu.Lock()
+	after := append([]string(nil), syncedMembers...)
+	mu.Unlock()
+	if containsExactString(after, fixtureUserB) || !containsExactString(after, fixtureUserA) {
+		t.Fatalf("removed member remained in Team vault after retry: %v", after)
+	}
+}

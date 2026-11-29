@@ -288,3 +288,37 @@ func (s *MemoryStore) CrewVaultSecrets(workspace, user, vaultID string) []Secret
 	sort.Slice(rows, func(i, j int) bool { return rows[i].Name < rows[j].Name })
 	return rows
 }
+
+// SyncTeamVaultMembers atomically reconciles a Team vault's membership to its team-<project> owner plus the active
+// Team members. Only vaults owned by a "team-" synthetic account are accepted, so a real person's personal vault or a
+// Crew vault can never be modified through this path.
+func (s *MemoryStore) SyncTeamVaultMembers(workspace, vaultID, ownerID string, members []string) ([]string, error) {
+	s.mu.Lock()
+	defer s.persistUnlock()
+	if !strings.HasPrefix(ownerID, "team-") {
+		return nil, errors.New("team vault owner required")
+	}
+	g, ok := s.groups[vaultID]
+	if !ok || g.WorkspaceID != workspace || !g.IsVault() || g.ProjectRoot != "" || !g.HasOwner(ownerID) {
+		return nil, errors.New("unknown team vault")
+	}
+	next := map[string]bool{ownerID: true}
+	for _, member := range members {
+		member = strings.TrimSpace(member)
+		if member == "" || member == ownerID {
+			continue
+		}
+		u, exists := s.users[member]
+		if !exists || u.WorkspaceID != workspace {
+			return nil, errors.New("unknown user")
+		}
+		next[member] = true
+	}
+	s.members[vaultID] = next
+	out := make([]string, 0, len(next))
+	for m := range next {
+		out = append(out, m)
+	}
+	sort.Strings(out)
+	return out, nil
+}
