@@ -262,6 +262,7 @@ func (s *session) turn(ctx context.Context, prompt string, emit func(llmtypes.St
 		s.handleUpdate(envelope.Update, meta, tools, &text, emit)
 	}
 	cancelled := false
+	resumed := false
 	for {
 		select {
 		case msg := <-events:
@@ -339,6 +340,17 @@ func (s *session) turn(ctx context.Context, prompt string, emit func(llmtypes.St
 			}
 			if outcome != nil {
 				if failure := outcome(label, result.StopReason); failure != nil {
+					// A failure the conversation can carry on from is resent once into the same turn (T3 Code #39869).
+					var resumable ResumableFailure
+					if errors.As(failure, &resumable) && resumable.ResumeWith() != "" && s.steersWithPrompt && !resumed {
+						resumed = true
+						endBlock()
+						steeredUsage = addUsage(steeredUsage, promptUsage(result))
+						seq++
+						sendPrompt(seq, map[string]any{"sessionId": sessionID, "prompt": []any{map[string]any{"type": "text", "text": resumable.ResumeWith()}}})
+						log.Printf("[ACP_CLI] session=%s agent=%s action=resent reason=resumable_failure prompt=%d err=%q", s.rpc.owner, s.agent.ID, seq, failure.Error())
+						continue
+					}
 					return nil, failure
 				}
 			}
