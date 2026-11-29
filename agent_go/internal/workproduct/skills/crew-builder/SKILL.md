@@ -171,6 +171,10 @@ Avoid choosing a different output path based on who called the project.
 - When the project has a git repository, make your own worktree from its main branch
   (inside the project folder) before changing code, and land the work through a PR,
   so chats working at the same time don't overwrite each other.
+  If the repository has `.agentworks/worktree.json`, call the `worktree` tool
+  (action=setup with your copy's path) instead of running its commands yourself;
+  use action=run for its named actions and action=finish when you are done.
+  The person approves the commands; never edit that file to get past a card.
 - Implement complete behavior unless asked for a sketch. Validate proportionally
   with relevant tests, types, builds, or execution before reporting success.
   Explain outcomes and material tradeoffs without dumping raw output.

@@ -4875,6 +4875,10 @@ func (api *StreamingAPI) handleQuery(w http.ResponseWriter, r *http.Request) {
 					sendError(fmt.Sprintf("Failed to register laptop setup tool: %v", err), true)
 					return
 				}
+				if err := api.registerWorktreeScriptsTool(llmAgent, toolGate, GetUserFromContext(r.Context()), crewReadOnly || currentUserIsReadOnly, sessionID, chatWorkingFolder, finalProvider, clarificationAvailable); err != nil {
+					sendError(fmt.Sprintf("Failed to register worktree tool: %v", err), true)
+					return
+				}
 				teamSourceKey := ""
 				if ask := turnSharedAsk(r.Context(), &req); ask != nil {
 					teamSourceKey = ask.Owner.ConversationKey
