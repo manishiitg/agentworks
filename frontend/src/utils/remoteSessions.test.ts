@@ -61,6 +61,11 @@ it('routes a project by the lists that contain it, the window list first', async
   expect(request('server-crew')).toBe('example-server')
   expect(request('paired-crew')).toBeUndefined()
   expect(request('mac-crew')).toBeUndefined()
+  // A teammate's server agent open in a Mac project: the project's own requests (its left-menu groups) stay here.
+  const { registerRemoteSession, setRemoteSessionProjectLookup } = await import('./remoteSessions')
+  registerRemoteSession('teammate-chat', 'example-server')
+  setRemoteSessionProjectLookup(session => session === 'teammate-chat' ? 'mac-crew' : undefined)
+  expect(route({ url: '/api/agent-profiles/work/side-chats/groups', data: { project_id: 'mac-crew' }, headers: { 'X-Session-ID': 'teammate-chat' } })).toBeUndefined()
   // A server's next list replaces what it said before.
   setServerProjectList('example-server', ['paired-crew'])
   expect(request('server-crew')).toBeUndefined()

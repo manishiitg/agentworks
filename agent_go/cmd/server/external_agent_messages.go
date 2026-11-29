@@ -71,6 +71,13 @@ func (api *StreamingAPI) externalMessagePeerForCaller(ctx context.Context, claim
 	return agentMessageEndpoint{}, fmt.Errorf("conversation unavailable or access denied")
 }
 
+// ownMacTeamAgentByPerson: the person themself (their website or app, not an attached agent) asking their own Team
+// agent on their Mac. Team admission decides it (own_source); the Mac shared-agent audience below is only for other
+// people, and refused the owner (Quick answer said "conversation unavailable").
+func ownMacTeamAgentByPerson(claims *UserClaims, peer agentMessageEndpoint) bool {
+	return peer.UserID == claims.UserID && (claims.AccessToken == nil || claims.AccessToken.BoundAgentID == "") && !IsLocalMode() && crewRelayTwin(peer.ID)
+}
+
 // This authority belongs to the original inbox, not to the connection's tools.
 // Use the same boundary at submission and again at queued delivery.
 func hostedInboxReplyClaims(claims *UserClaims, c agentConversation, side int) *UserClaims {
@@ -107,7 +114,7 @@ func (api *StreamingAPI) externalAuthorizeMessagePeer(ctx context.Context, claim
 		}
 		return denied
 	}
-	if peer.TeamAgentID != "" && peer.UserID != claims.UserID && namedAgentOperationAllowed(claims, send) {
+	if peer.TeamAgentID != "" && (peer.UserID != claims.UserID || ownMacTeamAgentByPerson(claims, peer)) && namedAgentOperationAllowed(claims, send) {
 		return crewTeamAdmitEndpoint(ctx, claims.UserID, peer)
 	}
 
@@ -339,6 +346,9 @@ func (api *StreamingAPI) externalSendMessage(w http.ResponseWriter, r *http.Requ
 		externalCommunicationError(w, 404, "not_found", err)
 		return
 	}
+	// The person themself asking from their own Ask box (no agent identity) is their own screen, like their Team panel:
+	// Quick answer asks their own In team agent on their Mac (crewOwnTeamAgentMessage).
+	caller.TeamPanel = teamAsk && caller.NamedAgentID == "" && !productAskChannel
 	files, err := prepareMessageFiles(args)
 	if err != nil {
 		externalError(w, 400, "message_refused", err.Error())

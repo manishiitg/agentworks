@@ -105,6 +105,9 @@ export function remoteRequestConnection(request: { url?: string; params?: unknow
   // while a server chat is open, whose X-Session-ID would otherwise send it there (a Mac project then answered 422).
   const namedProject = (project && decoded(project)) || read('project_id')
   if (namedProject) {
+    // This window's own project stays here even while a teammate's server agent is its open chat (the left menu's
+    // group change for a Mac project went to the Team server and was refused).
+    if (windowListed.has(namedProject)) return undefined
     const own = remoteProjectConnection(namedProject)
     if (own) return own
     // A server project restored before it was registered still follows its own chat, never another project's.
