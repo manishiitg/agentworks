@@ -289,10 +289,15 @@ func TestCodexCompactionResendsInstructionChangesOnlyWhereCodexDropsThem(t *test
 
 // #4602: a failed MCP server start (sent while the thread starts, before any
 // turn reads) and a hook that stopped the turn each show as a row saying why.
+// #4602: also a config problem kept from between turns, another thread's
+// warning not shown, and a turn Codex moved to another model.
 func TestCodexShowsFailedMCPStartAndHookStopAsRows(t *testing.T) {
-	r := &codexRPC{events: make(chan codexRPCMessage, 4), done: make(chan struct{})}
+	r := &codexRPC{events: make(chan codexRPCMessage, 8), done: make(chan struct{})}
 	r.handleIdleLocked(codexRPCMessage{Method: "mcpServer/startupStatus/updated", Params: json.RawMessage(`{"threadId":null,"name":"docs","status":"failed","error":"connection refused","failureReason":null}`)})
 	r.handleIdleLocked(codexRPCMessage{Method: "mcpServer/startupStatus/updated", Params: json.RawMessage(`{"threadId":null,"name":"fine","status":"ready","error":null}`)})
+	r.handleIdleLocked(codexRPCMessage{Method: "configWarning", Params: json.RawMessage(`{"summary":"unknown key sandbox_mod","details":null,"path":"/home/example/.codex/config.toml"}`)})
+	r.events <- codexRPCMessage{Method: "warning", Params: json.RawMessage(`{"threadId":"other","message":"not ours"}`)}
+	r.events <- codexRPCMessage{Method: "model/rerouted", Params: json.RawMessage(`{"threadId":"thread","turnId":"turn","fromModel":"m1","toModel":"m2","reason":"highRiskCyberActivity"}`)}
 	r.events <- codexRPCMessage{Method: "hook/completed", Params: json.RawMessage(`{"threadId":"thread","turnId":null,"run":{"id":"h1","eventName":"stop","status":"stopped","statusMessage":null,"entries":[{"kind":"stop","text":"tests must pass first"}]}}`)}
 	r.events <- codexRPCMessage{Method: "hook/completed", Params: json.RawMessage(`{"threadId":"thread","turnId":"turn","run":{"id":"h2","eventName":"preToolUse","status":"completed","entries":[]}}`)}
 	r.events <- codexRPCMessage{Method: "turn/completed", Params: json.RawMessage(`{"threadId":"thread","turn":{"id":"turn","status":"completed"}}`)}
@@ -305,7 +310,8 @@ func TestCodexShowsFailedMCPStartAndHookStopAsRows(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := strings.Join(rows, " | ")
-	if len(rows) != 2 || !strings.Contains(got, "docs didn't start: connection refused") || !strings.Contains(got, "stopped the turn (stop): tests must pass first") {
+	if len(rows) != 4 || !strings.Contains(got, "docs didn't start: connection refused") || !strings.Contains(got, "stopped the turn (stop): tests must pass first") ||
+		!strings.Contains(got, "settings: unknown key sandbox_mod") || !strings.Contains(got, "from m1 to m2") || strings.Contains(got, "not ours") {
 		t.Fatalf("rows %q", got)
 	}
 }

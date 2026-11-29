@@ -120,10 +120,9 @@ func (c *CodexCLIAdapter) consumeAppTurn(ctx context.Context, s *codexAppSession
 	goalStateChanged := s.goalStateChanged
 	s.mu.Unlock()
 	for _, kept := range r.takeStartupNotices() {
-		if status, failed := codexMcpStartupFailed(kept.Params, thread); failed {
-			for _, chunk := range codexMcpStartupRow(status, map[string]any{"codex_thread_id": thread, "codex_turn_id": turn}) {
-				emit(chunk)
-			}
+		rows, _ := codexStartupNoticeRows(kept, thread, map[string]any{"codex_thread_id": thread, "codex_turn_id": turn})
+		for _, chunk := range rows {
+			emit(chunk)
 		}
 	}
 
@@ -254,13 +253,12 @@ func (c *CodexCLIAdapter) consumeAppTurn(ctx context.Context, s *codexAppSession
 			if c.logger != nil && (msg.Method == "turn/started" || msg.Method == "turn/completed") {
 				c.logger.Debugf("codex app-server event method=%s thread=%s turn=%s nested_turn=%s", msg.Method, event.ThreadID, event.TurnID, event.Turn.ID)
 			}
-			// #4602: a failed MCP server start names no turn (often no thread);
-			// a hook run may name no turn.
-			if msg.Method == "mcpServer/startupStatus/updated" {
-				if status, failed := codexMcpStartupFailed(msg.Params, thread); failed {
-					for _, chunk := range codexMcpStartupRow(status, map[string]any{"codex_thread_id": thread, "codex_turn_id": turn}) {
-						emit(chunk)
-					}
+			// #4602: a failed MCP server start, a Codex warning and a config
+			// or deprecation notice name no turn (often no thread); a hook run
+			// may name no turn.
+			if rows, handled := codexStartupNoticeRows(msg, thread, map[string]any{"codex_thread_id": thread, "codex_turn_id": turn}); handled {
+				for _, chunk := range rows {
+					emit(chunk)
 				}
 				continue
 			}
@@ -275,6 +273,12 @@ func (c *CodexCLIAdapter) consumeAppTurn(ctx context.Context, s *codexAppSession
 					for _, chunk := range codexGuardianRow(warning.Message, map[string]any{"codex_thread_id": thread, "codex_turn_id": turn}) {
 						emit(chunk)
 					}
+				}
+				continue
+			}
+			if msg.Method == "model/rerouted" {
+				for _, chunk := range codexRerouteRow(msg.Params, turn, map[string]any{"codex_thread_id": thread, "codex_turn_id": turn}) {
+					emit(chunk)
 				}
 				continue
 			}

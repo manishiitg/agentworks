@@ -3,6 +3,8 @@ package codexcli
 import (
 	"encoding/json"
 	"fmt"
+	"hash/fnv"
+	"strconv"
 	"strings"
 
 	"github.com/manishiitg/multi-llm-provider-go/llmtypes"
@@ -50,12 +52,13 @@ func codexMcpStartupFailed(params json.RawMessage, thread string) (codexMcpStart
 	return status, status.ThreadID == "" || thread == "" || status.ThreadID == thread
 }
 
-// keepStartupNotice keeps a failed MCP startup that arrived between turns.
+// keepStartupNotice keeps a notice that arrived between turns (a failed MCP
+// startup, a Codex or config warning) for the next turn to show.
 func (r *codexRPC) keepStartupNotice(msg codexRPCMessage) bool {
-	if msg.Method != "mcpServer/startupStatus/updated" {
+	if !codexThreadlessNotice(msg.Method) {
 		return false
 	}
-	if _, failed := codexMcpStartupFailed(msg.Params, ""); failed {
+	if rows, _ := codexStartupNoticeRows(msg, "", nil); len(rows) > 0 {
 		r.mu.Lock()
 		if len(r.startupNotices) < codexMaxKeptStartupNotices {
 			r.startupNotices = append(r.startupNotices, msg)
@@ -63,6 +66,95 @@ func (r *codexRPC) keepStartupNotice(msg codexRPCMessage) bool {
 		r.mu.Unlock()
 	}
 	return true
+}
+
+// codexThreadlessNotice: notices that may name no thread or turn.
+func codexThreadlessNotice(method string) bool {
+	switch method {
+	case "mcpServer/startupStatus/updated", "warning", "configWarning", "deprecationNotice":
+		return true
+	}
+	return false
+}
+
+// codexStartupNoticeRows turns a notice that may name no thread into its
+// finished row: a failed MCP server start, a Codex warning (for this thread or
+// none), a problem in the person's Codex config, or a deprecation. handled is
+// true for every such method, even when it shows nothing.
+func codexStartupNoticeRows(msg codexRPCMessage, thread string, metadata map[string]any) (rows []llmtypes.StreamChunk, handled bool) {
+	switch msg.Method {
+	case "mcpServer/startupStatus/updated":
+		if status, failed := codexMcpStartupFailed(msg.Params, thread); failed {
+			return codexMcpStartupRow(status, metadata), true
+		}
+		return nil, true
+	case "warning":
+		var w struct {
+			ThreadID string `json:"threadId"`
+			Message  string `json:"message"`
+		}
+		if json.Unmarshal(msg.Params, &w) != nil || strings.TrimSpace(w.Message) == "" || (w.ThreadID != "" && thread != "" && w.ThreadID != thread) {
+			return nil, true
+		}
+		return codexNoticeRow("warning-"+codexNoticeKey(w.Message), "codex_warning", "Codex warning", strings.TrimSpace(w.Message), metadata), true
+	case "configWarning", "deprecationNotice":
+		var w struct {
+			Summary string `json:"summary"`
+			Details string `json:"details"`
+			Path    string `json:"path"`
+		}
+		if json.Unmarshal(msg.Params, &w) != nil || strings.TrimSpace(w.Summary) == "" {
+			return nil, true
+		}
+		label, name := "Problem in your Codex settings", "codex_config_warning"
+		if msg.Method == "deprecationNotice" {
+			label, name = "Codex: something you use is going away", "codex_deprecation"
+		}
+		lines := []string{strings.TrimSpace(w.Summary)}
+		if d := strings.TrimSpace(w.Details); d != "" {
+			lines = append(lines, d)
+		}
+		if p := strings.TrimSpace(w.Path); p != "" {
+			lines = append(lines, "File: "+p)
+		}
+		return codexNoticeRow(name+"-"+codexNoticeKey(w.Summary), name, label, strings.Join(lines, "\n"), metadata), true
+	}
+	return nil, false
+}
+
+// codexNoticeKey is a short stable id part for a notice's text, so the same
+// warning repeated is one row.
+func codexNoticeKey(text string) string {
+	h := fnv.New32a()
+	_, _ = h.Write([]byte(text))
+	return strconv.FormatUint(uint64(h.Sum32()), 16)
+}
+
+// codexRerouteRow is the finished row for a turn Codex moved to another model.
+func codexRerouteRow(params json.RawMessage, turn string, metadata map[string]any) []llmtypes.StreamChunk {
+	var e struct {
+		TurnID    string `json:"turnId"`
+		FromModel string `json:"fromModel"`
+		ToModel   string `json:"toModel"`
+		Reason    string `json:"reason"`
+	}
+	if json.Unmarshal(params, &e) != nil || e.ToModel == "" || (e.TurnID != "" && e.TurnID != turn) {
+		return nil
+	}
+	why := "Codex gave no reason."
+	switch e.Reason {
+	case "highRiskCyberActivity":
+		why = "Codex's safety checks flagged this request as possible high-risk security activity."
+	case "":
+	default:
+		why = "Codex's reason: " + e.Reason
+	}
+	from := e.FromModel
+	if from == "" {
+		from = "the chosen model"
+	}
+	label := fmt.Sprintf("Codex switched this turn from %s to %s", from, e.ToModel)
+	return codexNoticeRow("reroute-"+e.TurnID+"-"+e.ToModel, "codex_model_rerouted", label, why, metadata)
 }
 
 func (r *codexRPC) takeStartupNotices() []codexRPCMessage {
