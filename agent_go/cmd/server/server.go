@@ -1165,6 +1165,7 @@ func runServer(cmd *cobra.Command, args []string) {
 		api.observeAccountLimits(sessionID, event)
 		api.observeAccountHealth(sessionID, event)
 		api.observeTurnInactivity(sessionID, event)
+		api.observeMessageLimit(sessionID, event)
 		api.observeNativeBackgroundCommands(sessionID, event)
 		api.observeUsageLimitFailure(sessionID, event)
 		api.observeNativeGoalWakeCompletion(sessionID, event)

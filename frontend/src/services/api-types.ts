@@ -269,6 +269,8 @@ export interface ChatContextView {
   access?: ChatAccessView
   /** How this chat's agent writes replies and whether it offers the summary and next-steps card (every coding app). */
   replies?: ChatRepliesView
+  /** Limit for each message (#4897): absent when this chat cannot have one. */
+  message_limit?: ChatMessageLimitView
   /** This chat's own Git branch folders, when its agent started any. */
   can_compact: boolean
   /** "New chat": this tab starts a new conversation; the current one moves to its earlier chats. */
@@ -278,6 +280,16 @@ export interface ChatContextView {
   /** A coding agent's own CLI runs this chat: it reports its total context, not what fills it. */
   total_only?: boolean
   parts?: ChatContextPart[]
+}
+
+/** This chat's limit for each message and what the current (or last) message has used. 0 means no limit. */
+export interface ChatMessageLimitView {
+  usd: number
+  steps: number
+  /** Subscription chats cost nothing extra: only the step limit applies. */
+  steps_only?: boolean
+  /** The current or last message: what it spent and how many steps it took; paused says which limit stopped it. */
+  turn?: { usd: number; steps: number; paused?: 'usd' | 'steps' }
 }
 
 /** The chat's mode: project (Auto, works without asking) or auto_review (the coding app's reviewer approves). Reach is the project's access. */

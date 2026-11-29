@@ -4,7 +4,7 @@ import { Check, ChevronDown, ChevronRight, ListChecks } from 'lucide-react'
 import { useChatContextView } from '../../products/work/useChatContextView'
 import { changeChatContext, menuLabelClass, menuRowClass } from '../../products/work/ChatContextItems'
 import api, { workFolderApi } from '../../services/api'
-import type { ChatAccessMode, ChatReplyStyle, ChatUnrelatedTask, WorkFolderGrant } from '../../services/api-types'
+import type { ChatAccessMode, ChatMessageLimitView, ChatReplyStyle, ChatUnrelatedTask, WorkFolderGrant } from '../../services/api-types'
 import { useWorkflowStore } from '../../stores/useWorkflowStore'
 import { useChatStore } from '../../stores/useChatStore'
 
@@ -56,6 +56,24 @@ function useReach(open: boolean, reloadTick: number) {
 }
 
 export const openCrewMacFoldersEvent = 'agentworks:open-crew-mac-folders'
+/** ⌥L in a chat box ({ sessionId }): opens this menu at Limit for each message (#4897). */
+export const openMessageLimitEvent = 'agentworks:open-message-limit'
+
+const LIMIT_USD = [1, 5, 10, 0]
+const LIMIT_STEPS = [50, 200, 500, 0]
+
+/** "$5.00 · 200 steps", or "None". */
+export function messageLimitText(limit: Pick<ChatMessageLimitView, 'usd' | 'steps' | 'steps_only'>): string {
+  const parts = [!limit.steps_only && limit.usd > 0 ? `$${limit.usd.toFixed(2)}` : '', limit.steps > 0 ? `${limit.steps} steps` : '']
+  return parts.filter(Boolean).join(' · ') || 'None'
+}
+
+/** The hint text after the chat box's placeholder: how to set or change the limit. */
+export function messageLimitHint(limit?: ChatMessageLimitView): string {
+  if (!limit) return ''
+  const text = messageLimitText(limit)
+  return text === 'None' ? '⌥L to set a limit' : `limit ${text} each message (⌥L to change)`
+}
 
 export function ChatModeMenu({ sessionId, projectId, plan, planReady, onPlanToggle, goal, onGoalToggle, onGoalCommand, onStart }: {
   sessionId?: string
@@ -79,6 +97,16 @@ export function ChatModeMenu({ sessionId, projectId, plan, planReady, onPlanTogg
   const [saving, setSaving] = useState(false)
   const [granting, setGranting] = useState(false)
   const [reachReload, setReachReload] = useState(0)
+  const [limitOpen, setLimitOpen] = useState(false)
+  useEffect(() => {
+    const listener = (event: Event) => {
+      if (!sessionId || (event as CustomEvent<{ sessionId?: string }>).detail?.sessionId !== sessionId) return
+      setOpen(true)
+      setLimitOpen(true)
+    }
+    window.addEventListener(openMessageLimitEvent, listener)
+    return () => window.removeEventListener(openMessageLimitEvent, listener)
+  }, [sessionId])
   const reach = useReach(open && !access?.on_server, reachReload)
   const mode: ChatAccessMode = access?.mode || 'project'
   const current: Row['id'] = plan?.on ? 'plan' : goal?.on ? 'goal' : mode
@@ -99,7 +127,7 @@ export function ChatModeMenu({ sessionId, projectId, plan, planReady, onPlanTogg
     )
   }
   const replies = view?.replies
-  if (!access && !plan && !goal) return null
+  if (!access && !plan && !goal && !view?.message_limit) return null
 
   const pick = async (id: string) => {
     if (id === 'plan') {
@@ -146,7 +174,14 @@ export function ChatModeMenu({ sessionId, projectId, plan, planReady, onPlanTogg
     ? window.dispatchEvent(new CustomEvent(openCrewMacFoldersEvent, { detail: { projectId } }))
     : useWorkflowStore.getState().openWorkspaceView('mcp', 'mac-folders')
 
-  return <Menu.Root modal={false} open={open} onOpenChange={setOpen}>
+  const limit = view?.message_limit
+  const saveLimit = async (change: { usd?: number; steps?: number }) => {
+    if (!sessionId || !limit) return
+    setSaving(true)
+    try { await changeChatContext(sessionId, { message_limit: { usd: change.usd ?? limit.usd, steps: change.steps ?? limit.steps } }) } finally { setSaving(false) }
+  }
+
+  return <Menu.Root modal={false} open={open} onOpenChange={next => { setOpen(next); if (!next) setLimitOpen(false) }}>
     <Menu.Trigger type="button" data-testid="plan-mode-chip" aria-pressed={plan?.on} aria-label={`Mode: ${row.label}. ${row.detail}`} title={`${row.label}: ${row.detail}${plan ? ' Shift+Tab switches Plan.' : ''}`} className={chipClass}>
       {current === 'plan' && <ListChecks className="h-3 w-3" aria-hidden="true" />}
       {goalChip
@@ -183,6 +218,44 @@ export function ChatModeMenu({ sessionId, projectId, plan, planReady, onPlanTogg
           <span className="pt-1 text-emerald-600" aria-hidden="true">●</span>
         </div>}
         {fallback && <p className="px-2.5 pt-1 text-xs text-amber-700 dark:text-amber-400" data-testid="chat-mode-fallback">This coding app has no reviewer that works here, so this chat runs as Auto.</p>}
+        {limit && <>
+          <Menu.Separator className="my-1 h-px bg-border" />
+          <Menu.Label className={`${menuLabelClass} flex items-center justify-between gap-2`}>
+            <span>Limit</span>
+            <span className="rounded-full border border-border px-1.5 text-[10px] font-normal">This chat</span>
+          </Menu.Label>
+          <Menu.Sub open={limitOpen} onOpenChange={setLimitOpen}>
+            <Menu.SubTrigger className={`${menuRowClass} items-start data-[state=open]:bg-muted`} data-testid="chat-message-limit">
+              <span className="min-w-0 flex-1">
+                <span className="block">Limit for each message</span>
+                <span className="block text-xs text-muted-foreground">Pauses and asks when one message spends or steps past it. <kbd className="font-mono">⌥L</kbd></span>
+              </span>
+              <span className="shrink-0 pt-0.5 text-xs text-muted-foreground" data-testid="chat-message-limit-value">{messageLimitText(limit)}</span>
+              <ChevronRight className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+            </Menu.SubTrigger>
+            <Menu.Portal><Menu.SubContent sideOffset={6} collisionPadding={12} data-testid="chat-message-limit-menu"
+              className="z-[101] w-[min(280px,calc(100vw-24px))] rounded-xl border border-border bg-popover p-1.5 text-popover-foreground shadow-lg">
+              <p className="px-2.5 pb-1 pt-1 text-xs text-muted-foreground">Counts from zero every time you send. At the limit it finishes the step it is on, pauses and asks you.</p>
+              {!limit.steps_only && <>
+                <Menu.Label className={menuLabelClass}>Spend up to</Menu.Label>
+                <Menu.RadioGroup value={String(limit.usd)} onValueChange={value => void saveLimit({ usd: Number(value) })}>
+                  {LIMIT_USD.map(value => <Menu.RadioItem key={value} value={String(value)} disabled={saving} onSelect={event => event.preventDefault()} data-testid={`chat-message-limit-usd-${value}`} className={menuRowClass}>
+                    <span className="min-w-0 flex-1">{value ? `$${value}` : 'No limit'}</span>
+                    <Menu.ItemIndicator><Check className="h-3.5 w-3.5" aria-hidden="true" /></Menu.ItemIndicator>
+                  </Menu.RadioItem>)}
+                </Menu.RadioGroup>
+              </>}
+              <Menu.Label className={menuLabelClass}>Steps up to</Menu.Label>
+              <Menu.RadioGroup value={String(limit.steps)} onValueChange={value => void saveLimit({ steps: Number(value) })}>
+                {LIMIT_STEPS.map(value => <Menu.RadioItem key={value} value={String(value)} disabled={saving} onSelect={event => event.preventDefault()} data-testid={`chat-message-limit-steps-${value}`} className={menuRowClass}>
+                  <span className="min-w-0 flex-1">{value ? `${value} steps` : 'No limit'}</span>
+                  <Menu.ItemIndicator><Check className="h-3.5 w-3.5" aria-hidden="true" /></Menu.ItemIndicator>
+                </Menu.RadioItem>)}
+              </Menu.RadioGroup>
+              {limit.steps_only && <p className="px-2.5 pb-1 pt-1 text-xs text-muted-foreground">This chat runs on a subscription, so it costs nothing extra: only steps count.</p>}
+            </Menu.SubContent></Menu.Portal>
+          </Menu.Sub>
+        </>}
         {replies && <>
           <Menu.Separator className="my-1 h-px bg-border" />
           <Menu.Label className={`${menuLabelClass} flex items-center justify-between gap-2`} title="Saved for you: every chat in every project uses these. Teammates keep their own.">
