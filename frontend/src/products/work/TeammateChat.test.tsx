@@ -86,6 +86,8 @@ it('identifies the observed person and Mac in one line and asks the agent direct
  const panel=()=>host.querySelector('[data-testid="quick-answer-panel"]')
  expect(panel()!.textContent).toContain('What did it work on last?')
  const reach=f.team.view.reachable;f.team.view.reachable=[];await render();expect(panel()).not.toBeNull();f.team.view.reachable=reach
+ // It also stays open when the Team view draws this box again from scratch, until dismissed.
+ await act(async()=>root.render(null));await render();expect(panel()).not.toBeNull()
  f.team.view.reachable=[];await act(async()=>root.render(null));await render();expect(textbox().disabled).toBe(true)
 })
 

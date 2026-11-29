@@ -23,6 +23,15 @@ export function saveQuickAnswer(about:string, item:QuickAnswerItem): QuickAnswer
  return next
 }
 
+// The open answer is kept too, so the panel stays open until dismissed even when the Team view redraws this box.
+const openKey = (about:string) => `agentworks:quick-answer-open:${about}`
+export function openQuickAnswer(about:string): QuickAnswerItem|null {
+ try { const inbox=localStorage.getItem(openKey(about)); return inbox?quickAnswers(about).find(item=>item.inbox===inbox)||null:null } catch { return null }
+}
+export function keepQuickAnswerOpen(about:string, item:QuickAnswerItem|null) {
+ try { if(item)localStorage.setItem(openKey(about),item.inbox); else localStorage.removeItem(openKey(about)) } catch { /* shown for this view only */ }
+}
+
 const POLL_MS = 4000
 const panel = 'mx-3 mb-2 flex max-h-[45vh] flex-col rounded-xl border border-blue-200 bg-blue-50/60 shadow-sm dark:border-blue-900 dark:bg-blue-950/30'
 const head = 'flex shrink-0 items-center gap-2 px-3 pb-1 pt-2 text-xs text-blue-700 dark:text-blue-300'

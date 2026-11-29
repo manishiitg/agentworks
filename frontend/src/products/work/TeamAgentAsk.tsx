@@ -14,7 +14,7 @@ import api, { getAuthToken, getDesktopApiBaseUrl } from '../../services/api'
 import { captureChatIdentity, isChatIdentityCurrent } from '../../utils/chatIdentity'
 import { type TeamTarget } from './teamApi'
 import { useTeammateChatIdentity } from './TeammateChatIdentity'
-import { QuickAnswerHistory, QuickAnswerPanel, quickAnswers, saveQuickAnswer, type QuickAnswerItem } from './QuickAnswerPanel'
+import { QuickAnswerHistory, QuickAnswerPanel, keepQuickAnswerOpen, openQuickAnswer, quickAnswers, saveQuickAnswer, type QuickAnswerItem } from './QuickAnswerPanel'
 
 type Reply = { message_id:string; message:string; sender?:string; files?:string[] }
 /** What the teammate's agent runs, as its Team row says; shown, never changeable (it is their agent). */
@@ -217,9 +217,10 @@ export function TeammateAsk({target,address,name,where,online,enabled,scope,agen
  // this agent's address, held through a Team view reload that briefly has none, so the panel never vanishes with it.
  const about=useRef(address||'');if(address)about.current=address
  const [answers,setAnswers]=useState<QuickAnswerItem[]>(()=>about.current?quickAnswers(about.current):[])
- const [openAnswer,setOpenAnswer]=useState<QuickAnswerItem|null>(null),[earlierOpen,setEarlierOpen]=useState(false),[prefill,setPrefill]=useState<{text:string;n:number}>()
- useEffect(()=>{setAnswers(about.current?quickAnswers(about.current):[]);setOpenAnswer(null);setEarlierOpen(false)},[about.current]) // eslint-disable-line react-hooks/exhaustive-deps
- const dismiss=useCallback(()=>{setOpenAnswer(null);setEarlierOpen(false)},[])
+ const [openAnswer,setOpen]=useState<QuickAnswerItem|null>(()=>about.current?openQuickAnswer(about.current):null),[earlierOpen,setEarlierOpen]=useState(false),[prefill,setPrefill]=useState<{text:string;n:number}>()
+ useEffect(()=>{setAnswers(about.current?quickAnswers(about.current):[]);setOpen(about.current?openQuickAnswer(about.current):null);setEarlierOpen(false)},[about.current]) // eslint-disable-line react-hooks/exhaustive-deps
+ const setOpenAnswer=useCallback((item:QuickAnswerItem|null)=>{setOpen(item);if(about.current)keepQuickAnswerOpen(about.current,item)},[])
+ const dismiss=useCallback(()=>{setOpenAnswer(null);setEarlierOpen(false)},[setOpenAnswer])
  const sent=(inbox:string,question:string,message?:string)=>{
   if(!quickAgent||!about.current)return
   const item={inbox,message,question,helper:quickAgent.name,at:Date.now()}
