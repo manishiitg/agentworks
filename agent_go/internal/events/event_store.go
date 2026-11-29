@@ -1375,6 +1375,67 @@ func (es *EventStore) GetAllEventsRaw(sessionID string) []Event {
 	return out
 }
 
+// LastSequenceNoHydrate reports the session's current in-memory sequence counter
+// and whether the session is already present in memory, without hydrating a
+// cold session from the durable journal.
+func (es *EventStore) LastSequenceNoHydrate(sessionID string) (int64, bool) {
+	if es == nil || strings.TrimSpace(sessionID) == "" {
+		return 0, false
+	}
+	es.mu.RLock()
+	defer es.mu.RUnlock()
+	inMemory := es.hydratedSessions[sessionID] || len(es.events[sessionID]) > 0
+	return es.nextSequence[sessionID], inMemory
+}
+
+// VisitLastEventsNoHydrate walks up to n newest events for sessionID in reverse
+// chronological order (newest first) without allocating a slice copy when the
+// session is in memory, and without hydrating a cold session's full tail into
+// EventStore memory when it is only in the durable journal.
+// Returning false from visit stops the scan early.
+func (es *EventStore) VisitLastEventsNoHydrate(sessionID string, n int, visit func(Event) bool) (inMemory bool, seq int64) {
+	if es == nil || strings.TrimSpace(sessionID) == "" || n <= 0 || visit == nil {
+		return false, 0
+	}
+	es.mu.RLock()
+	if es.hydratedSessions[sessionID] || len(es.events[sessionID]) > 0 {
+		src := es.events[sessionID]
+		seq = es.nextSequence[sessionID]
+		start := len(src) - n
+		if start < 0 {
+			start = 0
+		}
+		for i := len(src) - 1; i >= start; i-- {
+			if !visit(src[i]) {
+				break
+			}
+		}
+		es.mu.RUnlock()
+		return true, seq
+	}
+	journal := es.durableJournal
+	es.mu.RUnlock()
+
+	if journal == nil {
+		return false, 0
+	}
+	es.adoptJournaledSession(sessionID)
+	if !es.sessionUsesDurableChatJournal(sessionID) {
+		return false, 0
+	}
+	persisted, err := journal.LoadTail(sessionID, n)
+	if err != nil || len(persisted) == 0 {
+		return false, 0
+	}
+	seq = persisted[len(persisted)-1].Sequence
+	for i := len(persisted) - 1; i >= 0; i-- {
+		if !visit(persisted[i]) {
+			break
+		}
+	}
+	return false, seq
+}
+
 // LastEventsRaw is GetAllEventsRaw for callers that only look at the end of a session: it copies at most n of the newest
 // events, in order. A busy session holds tens of thousands of events, and the status polls ask about every session every
 // second, so copying all of them each time was most of the cost of a poll.

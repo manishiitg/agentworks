@@ -89,13 +89,103 @@ func crewTeamLocalDir(owner string, c desktopConnection, project, folderID strin
 	}
 	return filepath.Join(root, "team-working", crewTransferDigest(owner), crewTransferDigest(c.Server+"\x00"+c.User.ID+"\x00"+project+"\x00"+folderID+"\x00"+crewTeamSyncFormat)), nil
 }
-func readCrewTeamLocal(dir string) (crewTeamLocal, error) {
-	var b crewTeamLocal
-	raw, e := os.ReadFile(filepath.Join(dir, "binding.json"))
-	if e == nil {
-		e = json.Unmarshal(raw, &b)
+type crewTeamLocalCacheEntry struct {
+	modTime time.Time
+	size    int64
+	value   crewTeamLocal
+}
+
+var crewTeamLocalCache = struct {
+	mu      sync.RWMutex
+	entries map[string]crewTeamLocalCacheEntry
+}{
+	entries: make(map[string]crewTeamLocalCacheEntry),
+}
+
+const crewTeamLocalCacheMaxEntries = 512
+
+func (b crewTeamLocal) clone() crewTeamLocal {
+	out := b
+	if b.Mounts != nil {
+		out.Mounts = make(map[string]crewTeamMount, len(b.Mounts))
+		for k, v := range b.Mounts {
+			out.Mounts[k] = v
+		}
 	}
-	return b, e
+	if b.OwnedPaths != nil {
+		out.OwnedPaths = make(map[string]crewTeamMount, len(b.OwnedPaths))
+		for k, v := range b.OwnedPaths {
+			out.OwnedPaths[k] = v
+		}
+	}
+	if b.Files != nil {
+		out.Files = make(map[string]crewTeamLocalFile, len(b.Files))
+		for k, v := range b.Files {
+			if v.Version.Chunks != nil {
+				v.Version.Chunks = slices.Clone(v.Version.Chunks)
+			}
+			out.Files[k] = v
+		}
+	}
+	if b.SyncAnyway != nil {
+		out.SyncAnyway = slices.Clone(b.SyncAnyway)
+	}
+	if b.StopSyncing != nil {
+		out.StopSyncing = slices.Clone(b.StopSyncing)
+	}
+	if b.FolderOnPurpose != nil {
+		out.FolderOnPurpose = slices.Clone(b.FolderOnPurpose)
+	}
+	if b.TooLarge != nil {
+		out.TooLarge = slices.Clone(b.TooLarge)
+	}
+	return out
+}
+
+func invalidateCrewTeamLocalCache(path string) {
+	key := filepath.Clean(path)
+	crewTeamLocalCache.mu.Lock()
+	delete(crewTeamLocalCache.entries, key)
+	crewTeamLocalCache.mu.Unlock()
+}
+
+func readCrewTeamLocal(dir string) (crewTeamLocal, error) {
+	path := filepath.Join(dir, "binding.json")
+	key := filepath.Clean(path)
+	info, err := os.Stat(path)
+	if err != nil {
+		invalidateCrewTeamLocalCache(key)
+		return crewTeamLocal{}, err
+	}
+	crewTeamLocalCache.mu.RLock()
+	entry, ok := crewTeamLocalCache.entries[key]
+	crewTeamLocalCache.mu.RUnlock()
+	if ok && entry.modTime.Equal(info.ModTime()) && entry.size == info.Size() {
+		return entry.value.clone(), nil
+	}
+
+	var b crewTeamLocal
+	raw, e := os.ReadFile(path)
+	if e != nil {
+		invalidateCrewTeamLocalCache(key)
+		return b, e
+	}
+	if e = json.Unmarshal(raw, &b); e != nil {
+		invalidateCrewTeamLocalCache(key)
+		return b, e
+	}
+
+	crewTeamLocalCache.mu.Lock()
+	if len(crewTeamLocalCache.entries) >= crewTeamLocalCacheMaxEntries {
+		clear(crewTeamLocalCache.entries)
+	}
+	crewTeamLocalCache.entries[key] = crewTeamLocalCacheEntry{
+		modTime: info.ModTime(),
+		size:    info.Size(),
+		value:   b.clone(),
+	}
+	crewTeamLocalCache.mu.Unlock()
+	return b, nil
 }
 func saveCrewTeamLocal(dir string, b crewTeamLocal) error {
 	if saved, err := readCrewTeamLocal(dir); err == nil {
@@ -114,7 +204,9 @@ func saveCrewTeamLocal(dir string, b crewTeamLocal) error {
 			}
 		}
 	}
-	err := fsutil.WriteJSONAtomic(filepath.Join(dir, "binding.json"), b, 0600)
+	path := filepath.Join(dir, "binding.json")
+	err := fsutil.WriteJSONAtomic(path, b, 0600)
+	invalidateCrewTeamLocalCache(path)
 	if err == nil {
 		publishCrewPanelChanged(b.LocalProject)
 	}

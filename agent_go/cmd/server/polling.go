@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/manishiitg/coding-agent-loop/agent_go/internal/events"
@@ -784,6 +785,33 @@ func workflowDisplayLabel(workspacePath string, manifest *WorkflowManifest) stri
 	return workflowNameFromWorkspacePath(workspacePath)
 }
 
+type sessionUserInputCacheKey struct {
+	store     *events.EventStore
+	sessionID string
+}
+
+type cachedUserInputState struct {
+	seq          int64
+	inMemory     bool
+	checkedAt    time.Time
+	waiting      bool
+	eventType    string
+	waitingSince *time.Time
+	message      string
+}
+
+var sessionUserInputStateCache = struct {
+	mu      sync.RWMutex
+	entries map[sessionUserInputCacheKey]cachedUserInputState
+}{
+	entries: make(map[sessionUserInputCacheKey]cachedUserInputState),
+}
+
+const (
+	sessionUserInputCacheMaxEntries = 1024
+	sessionUserInputColdTTL         = 15 * time.Second
+)
+
 func (api *StreamingAPI) deriveSessionUserInputState(sessionID string) (bool, string, *time.Time, string) {
 	if askedAt, question, waiting := api.pendingCodingAgentQuestion(sessionID); waiting {
 		return true, "coding_agent_question", &askedAt, question
@@ -792,30 +820,70 @@ func (api *StreamingAPI) deriveSessionUserInputState(sessionID string) (bool, st
 		return false, "", nil, ""
 	}
 
-	// Only the newest 300 events are looked at, so only those are copied.
-	events := api.eventStore.LastEventsRaw(sessionID, 300)
-	settledMuse := map[string]bool{}
-	for i, scanned := len(events)-1, 0; i >= 0 && scanned < 300; i, scanned = i-1, scanned+1 {
-		event := events[i]
-		switch event.Type {
-		case "workflow_error", "conversation_end", "context_cancelled":
-			return false, "", nil, ""
-		case "coding_agent_question":
-			if question, ok := museQuestionEvent(event); ok {
-				if question.Kind == "settled" {
-					settledMuse[question.PromptID] = true
-				} else if question.Kind == "requested" && !settledMuse[question.PromptID] {
-					waitingSince := event.Timestamp
-					return true, event.Type, &waitingSince, museQuestionText(question)
-				}
-			}
-		case "request_human_feedback", "blocking_human_feedback", "plan_approval":
-			waitingSince := event.Timestamp
-			return true, event.Type, &waitingSince, summarizeWaitingEvent(event)
+	cacheKey := sessionUserInputCacheKey{store: api.eventStore, sessionID: sessionID}
+	seq, inMemory := api.eventStore.LastSequenceNoHydrate(sessionID)
+	sessionUserInputStateCache.mu.RLock()
+	cached, ok := sessionUserInputStateCache.entries[cacheKey]
+	sessionUserInputStateCache.mu.RUnlock()
+	if ok {
+		if inMemory && cached.inMemory && cached.seq == seq {
+			return cached.waiting, cached.eventType, cached.waitingSince, cached.message
+		}
+		if !inMemory && !cached.inMemory && cached.seq == seq && time.Since(cached.checkedAt) < sessionUserInputColdTTL {
+			return cached.waiting, cached.eventType, cached.waitingSince, cached.message
 		}
 	}
 
-	return false, "", nil, ""
+	// Scan the newest 300 events in place without hydrating cold sessions or
+	// copying an event slice on every poll.
+	var (
+		waiting      bool
+		eventType    string
+		waitingSince *time.Time
+		message      string
+		settledMuse  map[string]bool
+	)
+	usedInMemory, scannedSeq := api.eventStore.VisitLastEventsNoHydrate(sessionID, 300, func(event events.Event) bool {
+		switch event.Type {
+		case "workflow_error", "conversation_end", "context_cancelled":
+			return false
+		case "coding_agent_question":
+			if question, ok := museQuestionEvent(event); ok {
+				if question.Kind == "settled" {
+					if settledMuse == nil {
+						settledMuse = map[string]bool{}
+					}
+					settledMuse[question.PromptID] = true
+				} else if question.Kind == "requested" && !settledMuse[question.PromptID] {
+					ts := event.Timestamp
+					waiting, eventType, waitingSince, message = true, event.Type, &ts, museQuestionText(question)
+					return false
+				}
+			}
+		case "request_human_feedback", "blocking_human_feedback", "plan_approval":
+			ts := event.Timestamp
+			waiting, eventType, waitingSince, message = true, event.Type, &ts, summarizeWaitingEvent(event)
+			return false
+		}
+		return true
+	})
+
+	sessionUserInputStateCache.mu.Lock()
+	if len(sessionUserInputStateCache.entries) >= sessionUserInputCacheMaxEntries {
+		clear(sessionUserInputStateCache.entries)
+	}
+	sessionUserInputStateCache.entries[cacheKey] = cachedUserInputState{
+		seq:          scannedSeq,
+		inMemory:     usedInMemory,
+		checkedAt:    time.Now(),
+		waiting:      waiting,
+		eventType:    eventType,
+		waitingSince: waitingSince,
+		message:      message,
+	}
+	sessionUserInputStateCache.mu.Unlock()
+
+	return waiting, eventType, waitingSince, message
 }
 
 func summarizeWaitingEvent(event events.Event) string {

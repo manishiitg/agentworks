@@ -169,3 +169,26 @@ func TestDeriveStatusFastPathAndToolParsing(t *testing.T) {
 		t.Fatalf("ANSI Tool = (%q, %d), want (grep_search, 1)", ansiStatus.ToolName, ansiStatus.ToolCount)
 	}
 }
+
+func TestTruncateTerminalToolTextZeroRuneSliceAlloc(t *testing.T) {
+	short := "short tool output"
+	if got := truncateTerminalToolText("  " + short + "  "); got != short {
+		t.Fatalf("got %q, want %q", got, short)
+	}
+
+	// Fast path must not allocate when len(value) <= terminalToolTextMaxRunes.
+	allocs := testing.AllocsPerRun(50, func() {
+		_ = truncateTerminalToolText(short)
+	})
+	if allocs != 0 {
+		t.Fatalf("expected 0 allocs on short truncateTerminalToolText, got %.1f", allocs)
+	}
+
+	// Multibyte UTF-8 truncation cuts cleanly on a rune boundary.
+	longUTF8 := strings.Repeat("✓", terminalToolTextMaxRunes+50)
+	got := truncateTerminalToolText(longUTF8)
+	want := strings.Repeat("✓", terminalToolTextMaxRunes) + "... [truncated]"
+	if got != want {
+		t.Fatalf("UTF-8 truncation mismatch: len=%d want=%d", len(got), len(want))
+	}
+}
