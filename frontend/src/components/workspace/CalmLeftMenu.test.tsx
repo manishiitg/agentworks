@@ -30,19 +30,16 @@ afterEach(async () => {
 })
 
 describe('Calm left menu (#4797)', () => {
-  it('openExclusive collapses sibling projects in the same scope while leaving other scopes intact', () => {
+  it('toggle keeps multiple sibling projects open at the same time (#4801)', () => {
     const k1 = sidebarExpansionKey('local', 'crew', 'local', 'proj-1')
     const k2 = sidebarExpansionKey('local', 'crew', 'local', 'proj-2')
-    const other = sidebarExpansionKey('other', 'crew', 'remote', 'proj-3')
-    useSidebarExpansionStore.setState({ expanded: { [k1]: true, [other]: true } })
+    useSidebarExpansionStore.setState({ expanded: { [k1]: true } })
 
-    const prefix = JSON.stringify(['local', 'crew']).slice(0, -1) + ','
-    useSidebarExpansionStore.getState().openExclusive(prefix, k2)
+    useSidebarExpansionStore.getState().toggle(k2, false)
 
     const { expanded } = useSidebarExpansionStore.getState()
-    expect(expanded[k1]).toBe(false)
+    expect(expanded[k1]).toBe(true)
     expect(expanded[k2]).toBe(true)
-    expect(expanded[other]).toBe(true)
   })
 
   it('AgentRowLine keeps schedule clock and unread dot visible at rest while hiding passive metadata until hover', async () => {

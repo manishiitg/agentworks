@@ -608,19 +608,17 @@ function ProjectMenu({ children, top, projects, directory }: ProjectMenuProps & 
 
 /** Each expanded Crew loads its own admitted chats, including on other connections. */
 function ExpandableCrew({ projectId, connectionId, selected, initialOpen, children }: { projectId: string; connectionId: string; selected: boolean; initialOpen: boolean; children: (expanded: boolean, onToggle: () => void, activityLabel?: string, activityTitle?: string, expand?: () => void) => ReactNode }) {
-  const scope = connectedWorkHistoryScope()
-  const key = sidebarExpansionKey(scope, 'crew', connectionId, projectId)
-  const crewPrefix = JSON.stringify([scope, 'crew']).slice(0, -1) + ','
+  const key = sidebarExpansionKey(connectedWorkHistoryScope(), 'crew', connectionId, projectId)
   const saved = useSidebarExpansionStore(state => state.expanded[key])
   const toggle = useSidebarExpansionStore(state => state.toggle)
-  const openExclusive = useSidebarExpansionStore(state => state.openExclusive)
   const expanded = saved ?? initialOpen
-  // Opening a project focuses it and collapses other projects so the left menu stays calm (owner, 29 Nov).
+  // Opening a project shows its agents; they stay open when another project is opened, and the caret closes them
+  // (owner, 10 Nov, reaffirmed 29 Nov), so several projects' agents can be open at once.
   const selectedRef=useRef<HTMLDivElement>(null)
   const activeNative=useTerminalConversationSelection(state=>state.selection?.agent.id)
   const activeAgent=useChatStore(state=>state.activeTabId)
   useEffect(()=>{if(!selected)return;const box=selectedRef.current,viewport=box?.closest<HTMLElement>('[data-sidebar-project-scroll]');if(box&&viewport)revealSidebarTarget(box,viewport)},[selected,projectId,activeAgent,activeNative,saved])
-  useEffect(() => { if (selected && saved !== true) openExclusive(crewPrefix, key) }, [selected,activeAgent,activeNative]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (selected && saved !== true) toggle(key, false) }, [selected,activeAgent,activeNative]) // eslint-disable-line react-hooks/exhaustive-deps
   const [loadedChats, setLoadedChats] = useState<{ identity: number; chats: AgentProfileSideChat[] }>({ identity: captureChatIdentity(), chats: [] })
   const chats = isChatIdentityCurrent(loadedChats.identity) ? loadedChats.chats : []
   const team = useTeamTab(expanded ? projectId : undefined, connectionId)
@@ -727,8 +725,7 @@ function ExpandableCrew({ projectId, connectionId, selected, initialOpen, childr
   // The open project switches to the live list once that list has its agents; until then the loaded rows stay, so
   // switching projects does not blank and refill the menu (owner, 18 Nov).
   const live = selected && liveProjectId === projectId && (liveAgentCount > 0 || chats.length === 0)
-  const handleToggle = () => { if (expanded) toggle(key, initialOpen); else openExclusive(crewPrefix, key) }
-  return <div ref={selectedRef} className={expanded ? 'my-1.5 first:mt-0 last:mb-0' : undefined}>{children(expanded, handleToggle, activityLabel, undefined, () => { if (!expanded) openExclusive(crewPrefix, key) })}{expanded && (live ? <SidebarCrewAgents projectId={projectId} hiddenExpansion={hiddenExpansion} /> : <div role="list" aria-label="Agents" className={sidebarAgentListClass}>{error ? <span className="px-2 text-xs text-muted-foreground">Could not load agents</span> : <SidebarAgentLayout projectId={here ? projectId : undefined} rows={[...shown, ...teammateChats]} keyOf={chat => chat.conversation_key} forkedFromOf={chat => chat.forked_from} teammate={chat => chat.can_write === false} render={chatRow} />}
+  return <div ref={selectedRef} className={expanded ? 'my-1.5 first:mt-0 last:mb-0' : undefined}>{children(expanded, () => toggle(key, initialOpen), activityLabel, undefined, () => { if (!expanded) toggle(key, initialOpen) })}{expanded && (live ? <SidebarCrewAgents projectId={projectId} hiddenExpansion={hiddenExpansion} /> : <div role="list" aria-label="Agents" className={sidebarAgentListClass}>{error ? <span className="px-2 text-xs text-muted-foreground">Could not load agents</span> : <SidebarAgentLayout projectId={here ? projectId : undefined} rows={[...shown, ...teammateChats]} keyOf={chat => chat.conversation_key} forkedFromOf={chat => chat.forked_from} teammate={chat => chat.can_write === false} render={chatRow} />}
     {closedAgents.length > 0 && <button type="button" aria-expanded={showClosed} onClick={() => setShowClosed(value => !value)} className={sidebarAgentDisclosureClass}>
       <ChevronRight aria-hidden="true" className={`h-3 w-3 transition-transform ${showClosed ? 'rotate-90' : ''}`} />Closed agents ({closedAgents.length})
     </button>}
