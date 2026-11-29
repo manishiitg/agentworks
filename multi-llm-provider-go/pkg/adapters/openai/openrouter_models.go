@@ -29,6 +29,7 @@ const (
 var (
 	// Cache for raw OpenRouter models from API
 	openRouterModelsCache     []OpenRouterModel
+	openRouterLatestMetaCache []*llmtypes.ModelMetadata
 	openRouterModelsCacheMu   sync.RWMutex
 	openRouterModelsCacheTime time.Time
 )
@@ -182,6 +183,7 @@ func getCachedOpenRouterModels() ([]OpenRouterModel, error) {
 
 	// Update cache with raw models
 	openRouterModelsCache = modelsResp.Data
+	openRouterLatestMetaCache = nil
 	openRouterModelsCacheTime = time.Now()
 
 	return openRouterModelsCache, nil
@@ -198,17 +200,21 @@ func GetAllOpenRouterModels() []*llmtypes.ModelMetadata {
 		return []*llmtypes.ModelMetadata{}
 	}
 
-	result := make([]*llmtypes.ModelMetadata, 0, len(models))
-	for _, metadata := range models {
-		// Mark all as openrouter provider for consistency
-		metadata.Provider = "openrouter"
-		result = append(result, metadata)
-	}
+	result := make([]*llmtypes.ModelMetadata, len(models))
+	copy(result, models)
 	return result
 }
 
 // getLatestOpenRouterModels fetches models from cache (or API if expired), filters to text-only, and returns latest N
 func getLatestOpenRouterModels() ([]*llmtypes.ModelMetadata, error) {
+	openRouterModelsCacheMu.RLock()
+	if time.Since(openRouterModelsCacheTime) < cacheTTL && len(openRouterLatestMetaCache) > 0 {
+		cached := openRouterLatestMetaCache
+		openRouterModelsCacheMu.RUnlock()
+		return cached, nil
+	}
+	openRouterModelsCacheMu.RUnlock()
+
 	// Get models from cache (fetches from API if cache expired)
 	allModels, err := getCachedOpenRouterModels()
 	if err != nil {
@@ -239,8 +245,13 @@ func getLatestOpenRouterModels() ([]*llmtypes.ModelMetadata, error) {
 	result := make([]*llmtypes.ModelMetadata, 0, len(latestModels))
 	for _, model := range latestModels {
 		metadata := convertOpenRouterModelToMetadata(model)
+		metadata.Provider = "openrouter"
 		result = append(result, metadata)
 	}
+
+	openRouterModelsCacheMu.Lock()
+	openRouterLatestMetaCache = result
+	openRouterModelsCacheMu.Unlock()
 
 	return result, nil
 }

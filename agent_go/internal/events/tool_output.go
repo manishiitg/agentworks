@@ -62,7 +62,7 @@ func (es *EventStore) supersedeToolOutput(sessionID string, event Event) int {
 	}
 	es.events[sessionID] = kept
 	es.sessionStartIndices[sessionID] += dropped
-	es.rebuildTerminalEventsLocked(sessionID)
+	es.invalidateTerminalEventsLocked(sessionID)
 	es.recomputeSessionBytesLocked(sessionID)
 	return dropped
 }

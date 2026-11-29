@@ -104,3 +104,27 @@ func TestDeriveSessionUserInputStateCachesAndInvalidatesOnNewEvent(t *testing.T)
 		t.Fatalf("expected waiting=false after conversation_end")
 	}
 }
+
+func TestReadUserChatHistoryDirectReportsSearchedLocal(t *testing.T) {
+	docsRoot := t.TempDir()
+	t.Setenv("WORKSPACE_DOCS_PATH", docsRoot)
+	histDir := docsRoot + "/_users/default/chat_history/2026-11-29"
+	if err := os.MkdirAll(histDir, 0755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+
+	// Missing session still reports searchedLocal=true so callers skip HTTP workspace listing.
+	_, found, searchedLocal, err := readUserChatHistoryConversationDirect("default", "missing-sess")
+	if err != nil || found || !searchedLocal {
+		t.Fatalf("missing session: found=%v searchedLocal=%v err=%v, want false/true/nil", found, searchedLocal, err)
+	}
+
+	// Existing session is found on local disk.
+	if err := os.WriteFile(histDir+"/"+chatHistoryConversationFileName("found-sess"), []byte(`{"updated_at":"2026-11-29T12:00:00Z"}`), 0600); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	data, found, searchedLocal, err := readUserChatHistoryConversationDirect("default", "found-sess")
+	if err != nil || !found || !searchedLocal || len(data) == 0 {
+		t.Fatalf("existing session: found=%v searchedLocal=%v len=%d err=%v", found, searchedLocal, len(data), err)
+	}
+}

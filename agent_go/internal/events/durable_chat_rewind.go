@@ -100,7 +100,7 @@ func (es *EventStore) RewindDurableChat(sessionID string, fromSequence int64) (i
 		}
 		es.events[sessionID] = kept
 		es.recomputeSessionBytesLocked(sessionID)
-		es.rebuildTerminalEventsLocked(sessionID)
+		es.invalidateTerminalEventsLocked(sessionID)
 	}
 	delete(es.generationPositions, sessionID)
 	delete(es.thinkingRuns, sessionID)
