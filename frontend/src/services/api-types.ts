@@ -990,6 +990,12 @@ export interface ActiveSessionInfo {
   runtime?: ChatHistoryAgentRuntime
   display_status?: 'busy' | 'idle' | 'stopped'
   can_steer?: boolean
+  turn_count?: number
+  total_tokens?: number
+  cost_usd?: number
+  git_branch?: string
+  touched_files_count?: number
+  stuck_reason?: string
   runtime_state?: RuntimeSnapshot
 }
 

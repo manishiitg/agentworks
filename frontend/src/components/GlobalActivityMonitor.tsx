@@ -29,6 +29,8 @@ import { activityTypeLabels, botPlatformLabel, crewActivityTitle, sessionOriginL
 import { connectedLocations, connectedActivity, hasDesktopConnections, useConnectedWorkPolling, useConnectedWorkStore } from '../stores/useConnectedWorkStore'
 import { getRawActiveWorkspaceId } from '../utils/desktopConnection'
 import { openConnectedActivity, restoreConnectedActivity } from '../utils/connectedActivityNavigation'
+import api, { agentApi } from '../services/api'
+import { deriveStuckReason, formatBurn, formatElapsed } from '../utils/processMonitorFormat'
 import { useLiveRefetch } from '../hooks/useLiveRefetch'
 
 type ActivityLocation = { locationId: string; locationName?: string; stale?: boolean }
@@ -200,13 +202,17 @@ const noRepresentedSessions: readonly string[] = []
 /** Your own running work, as the "You" part of the header's Team panel (owner, 12 Nov: one header button for your work
  * and the Team). It stays mounted for the dock count and reports its summary; its list renders into the panel's slot
  * while the panel is open. */
-export type OwnActivitySummary = { working: number; needsInput: number }
-export const GlobalActivityMonitor: React.FC<{ representedSessionIds?: readonly string[]; slot: HTMLElement | null; onSummary: (summary: OwnActivitySummary) => void; onClose: () => void }> = ({ representedSessionIds = noRepresentedSessions, slot, onSummary, onClose }) => {
+export type OwnActivitySummary = { working: number; needsInput: number; stuck?: number; totalCount?: number }
+export const GlobalActivityMonitor: React.FC<{ representedSessionIds?: readonly string[]; slot: HTMLElement | null; onSummary: (summary: OwnActivitySummary) => void; onClose: () => void; wide?: boolean; onToggleWide?: () => void }> = ({ representedSessionIds = noRepresentedSessions, slot, onSummary, onClose, wide = false, onToggleWide }) => {
   const desktop = hasDesktopConnections()
   const activeLocation = getRawActiveWorkspaceId()
   const connections = useConnectedWorkStore(connectedLocations)
   const remoteActivity = useConnectedWorkStore(connectedActivity)
   const [locationFilter, setLocationFilter] = useState('all')
+  const [stateFilter, setStateFilter] = useState<'all' | 'attention'>('all')
+  const [confirmingStopId, setConfirmingStopId] = useState<string | null>(null)
+  const [stoppingId, setStoppingId] = useState<string | null>(null)
+  useEffect(() => { if (!slot) setConfirmingStopId(null) }, [slot])
   useEffect(() => { if (locationFilter !== 'all' && !connections.some(connection => connection.id === locationFilter)) setLocationFilter('all') }, [connections, locationFilter])
   const locationName = connections.find(connection => connection.id === activeLocation)?.name || (activeLocation === 'local' ? 'Local' : 'Server')
   useEffect(() => { if (desktop) void restoreConnectedActivity() }, [desktop, activeLocation])
@@ -375,6 +381,9 @@ export const GlobalActivityMonitor: React.FC<{ representedSessionIds?: readonly 
   const aggregate = useMemo(() => {
     let needsInput = 0
     let working = 0
+    let stuck = 0
+    let totalCost = 0
+    const now = Date.now()
     for (const item of activityItems) {
       if (item.stale) continue
       if (item.type === 'builder-tab') {
@@ -382,14 +391,43 @@ export const GlobalActivityMonitor: React.FC<{ representedSessionIds?: readonly 
         continue
       }
       const tone = statusTone(item.session)
+      if (typeof item.session.cost_usd === 'number' && Number.isFinite(item.session.cost_usd) && item.session.cost_usd > 0) {
+        totalCost += item.session.cost_usd
+      }
       if (tone === 'needs-input') needsInput += 1
-      else if (tone === 'running' || tone === 'background') working += 1
+      else if (tone === 'running' || tone === 'background') {
+        working += 1
+        if (deriveStuckReason(item.session, tone, now)) stuck += 1
+      }
     }
-    return { needsInput, working }
+    return { needsInput, working, stuck, totalCount: activityItems.length, totalCost }
   }, [activityItems])
 
   const hasActiveWork = aggregate.working > 0 || aggregate.needsInput > 0
-  useEffect(() => { onSummary(aggregate) }, [aggregate, onSummary])
+  useEffect(() => {
+    onSummary({ working: aggregate.working, needsInput: aggregate.needsInput, stuck: aggregate.stuck, totalCount: aggregate.totalCount })
+  }, [aggregate.working, aggregate.needsInput, aggregate.stuck, aggregate.totalCount, onSummary])
+
+  const stopSessionTurn = useCallback(async (item: Extract<ActivityMonitorItem, { type: 'session' }>, label: string) => {
+    setStoppingId(item.id)
+    try {
+      if (item.locationId === activeLocation) {
+        await agentApi.cancelCurrentTurn(item.session.session_id)
+        void getActiveSessions(true).catch(() => [])
+      } else {
+        await api.post(`/api/connections/${encodeURIComponent(item.locationId)}/api/session/cancel-turn`, {}, {
+          headers: { 'X-Session-ID': item.session.session_id },
+        })
+        void useConnectedWorkStore.getState().refreshActivity()
+      }
+      useChatStore.getState().addToast(`Stopped ${label}`, 'info')
+    } catch {
+      useChatStore.getState().addToast(`Could not stop ${label}`, 'error')
+    } finally {
+      setStoppingId(null)
+      setConfirmingStopId(null)
+    }
+  }, [activeLocation, getActiveSessions])
 
   const selectSession = useCallback((session: ActiveSessionInfo) => {
     onClose()
@@ -409,15 +447,52 @@ export const GlobalActivityMonitor: React.FC<{ representedSessionIds?: readonly 
   if (!hasActiveWork || !slot) return null
 
   const count = activityItems.length
+  const attentionCount = aggregate.needsInput + aggregate.stuck
   const checkingActivity = desktop && connections.some(connection => !remoteActivity[connection.id])
+  const nowMs = Date.now()
+  const displayedActivity = stateFilter === 'attention'
+    ? filteredActivity.filter(item => {
+      if (item.type !== 'session' || item.stale) return false
+      const t = statusTone(item.session)
+      return t === 'needs-input' || Boolean(deriveStuckReason(item.session, t, nowMs))
+    })
+    : filteredActivity
   return createPortal(
         <div data-testid="own-activity" className="flex flex-col gap-1">
-          <div className="flex items-center justify-between gap-2 px-2 pb-0.5 pt-1 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
-            <span>Your active work · {count}</span>
-            {desktop && <LocationFilter label="Activity location" value={locationFilter} onChange={setLocationFilter} connections={connections} />}
+          <div className="flex items-center justify-between gap-2 px-2 pb-0.5 pt-1">
+            <div className="flex min-w-0 items-center gap-2">
+              <span className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">Active agents · {count}</span>
+              {aggregate.totalCost > 0 && <span className="text-[11px] tabular-nums text-muted-foreground">Burn ${aggregate.totalCost.toFixed(2)}</span>}
+            </div>
+            <div className="flex shrink-0 items-center gap-1.5">
+              {desktop && <LocationFilter label="Activity location" value={locationFilter} onChange={setLocationFilter} connections={connections} />}
+              {onToggleWide && count >= 4 && (
+                <button
+                  type="button"
+                  onClick={onToggleWide}
+                  className="rounded-md border border-border px-2 py-0.5 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground"
+                >
+                  {wide ? 'Compact' : 'Expand'}
+                </button>
+              )}
+            </div>
           </div>
+          {attentionCount > 0 && (
+            <div className="flex items-center gap-1 px-2 pb-0.5">
+              {([['all', `All (${count})`], ['attention', `Needs attention (${attentionCount})`]] as const).map(([key, label]) => (
+                <button
+                  key={key}
+                  type="button"
+                  onClick={() => setStateFilter(key)}
+                  className={`rounded-full px-2 py-0.5 text-[11px] transition-colors ${stateFilter === key ? 'bg-muted font-medium text-foreground' : 'border border-border text-muted-foreground hover:text-foreground'}`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          )}
           <div className="min-h-0 max-h-96 space-y-0.5 overflow-y-auto pb-1">
-            {filteredActivity.map(item => {
+            {displayedActivity.map(item => {
               if (item.type === 'builder-tab') {
                 const builderBusy = item.tab.isStreaming || item.tab.isSyntheticTurn
                 const isCrewBuilder = item.tab.metadata?.agentProfileId === 'work'
@@ -462,42 +537,97 @@ export const GlobalActivityMonitor: React.FC<{ representedSessionIds?: readonly 
               const crewSession = isWorkProductSession(session)
               const statusLabel = headerStatusLabel(session)
               const waitingTitle = session.waiting_message ? ` · ${session.waiting_message}` : ''
+              const stuckReason = item.stale ? null : deriveStuckReason(session, tone, nowMs)
+              const elapsed = formatElapsed(session.runtime_state?.started_at || session.created_at, nowMs)
+              const turnsLabel = typeof session.turn_count === 'number' && session.turn_count > 0 ? `${session.turn_count}t` : ''
+              const burn = formatBurn(session.cost_usd, session.total_tokens)
+              const gitLabel = session.git_branch
+                ? `${session.git_branch}${typeof session.touched_files_count === 'number' && session.touched_files_count > 0 ? ` · ${session.touched_files_count}f` : ''}`
+                : ''
+              const canStop = !item.stale && (tone === 'running' || tone === 'background' || tone === 'needs-input')
+              const isConfirming = confirmingStopId === item.id
+              const isStopping = stoppingId === item.id
+              const pinActions = tone === 'needs-input' || Boolean(stuckReason) || isConfirming
+              const stepText = tone === 'needs-input' && session.waiting_message
+                ? session.waiting_message
+                : session.current_execution_name || [item.locationName, item.stale ? 'Last known activity' : origin].filter(Boolean).join(' · ')
+              const jumpToRow = () => {
+                if (item.locationId === activeLocation) selectSession(session)
+                else { onClose(); void openConnectedActivity(item.locationId, session.session_id, session.crew_project_id) }
+              }
               return (
-                <button
+                <div
                   key={item.id}
-                  type="button"
                   role="menuitem"
-                  onClick={() => { if (item.locationId === activeLocation) selectSession(session); else { onClose(); void openConnectedActivity(item.locationId, session.session_id, session.crew_project_id) } }}
+                  tabIndex={0}
+                  onClick={jumpToRow}
+                  onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); jumpToRow() } }}
                   title={`${title} · ${origin} · ${statusLabel}${waitingTitle}`}
-                  className="flex w-full items-start gap-2 rounded-lg px-2 py-2 text-left text-sm transition-colors hover:bg-muted"
+                  className={`group flex w-full cursor-pointer items-start gap-2 rounded-lg px-2 py-2 text-left text-sm transition-colors ${stuckReason ? 'bg-[hsl(var(--destructive)/0.06)] hover:bg-[hsl(var(--destructive)/0.12)]' : 'hover:bg-muted'}`}
                 >
-                  <span className="mt-0.5 shrink-0">
-                    {item.stale ? <AlertCircle className="h-3.5 w-3.5 text-muted-foreground" /> : tone === 'needs-input'
-                      ? <AlertCircle className="h-3.5 w-3.5 text-[hsl(var(--warning))]" />
-                      : tone === 'running' || tone === 'background'
-                        ? <Loader2 className="h-3.5 w-3.5 animate-spin text-info" />
-                        : tone === 'paused'
-                          ? <Pause className="h-3.5 w-3.5 text-muted-foreground" />
-                          : <Clock className="h-3.5 w-3.5 text-muted-foreground" />}
+                  <span className="mt-1 shrink-0">
+                    {item.stale ? <AlertCircle className="h-3.5 w-3.5 text-muted-foreground" /> : stuckReason
+                      ? <span className="block h-2 w-2 rounded-full bg-destructive" aria-label="Stuck" />
+                      : tone === 'needs-input'
+                        ? <span className="block h-2 w-2 rounded-full bg-[hsl(var(--warning))]" aria-label="Waiting" />
+                        : tone === 'running' || tone === 'background'
+                          ? <span className="block h-2 w-2 rounded-full bg-info motion-safe:animate-pulse" aria-label="Running" />
+                          : tone === 'paused'
+                            ? <Pause className="h-3.5 w-3.5 text-muted-foreground" />
+                            : <Clock className="h-3.5 w-3.5 text-muted-foreground" />}
                   </span>
                   {isWorkflowSession(session)
                     ? <WorkflowIcon icon={workflowPreset?.icon} label={title} />
                     : crewSession
                       ? <EntityIdentityIcon icon={tab?.metadata?.agentProfileProjectIcon} label={tab?.metadata?.agentProfileIdentityName || title} />
                       : null}
-                  <span className="flex min-w-0 flex-1 flex-col">
-                    <span className="truncate font-medium text-foreground">{title}</span>
-                    <span className="truncate text-[11px] leading-tight text-muted-foreground">{[item.locationName, item.stale ? 'Last known activity' : origin].filter(Boolean).join(' · ')}</span>
-                    {tone === 'needs-input' && session.waiting_message && (
-                      <span className="mt-0.5 truncate text-[11px] leading-tight text-[hsl(var(--warning))]">{session.waiting_message}</span>
-                    )}
-                  </span>
-                  <ActivityTypeIcon type={type} platform={type === 'Bot' ? botPlatformLabel(session.bot_platform, session.session_id) : undefined} />
-                  <span className="mt-0.5 whitespace-nowrap text-[11px] text-muted-foreground">{timeAgo(session.last_activity)}</span>
-                </button>
+                  <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                    <div className="flex min-w-0 items-center gap-1.5">
+                      <span className="min-w-0 truncate text-[13px] font-medium text-foreground">{title}</span>
+                      {item.locationName && <span className="shrink-0 rounded-full bg-muted px-1.5 py-px text-[10px] text-muted-foreground">{item.locationName}</span>}
+                      {gitLabel && <span className="hidden min-w-0 max-w-[140px] truncate font-mono text-[10.5px] text-muted-foreground sm:inline" title={gitLabel}>{gitLabel}</span>}
+                      <span className="ml-auto flex shrink-0 items-center gap-2 text-[11px] tabular-nums text-muted-foreground">
+                        {(elapsed || turnsLabel) && <span>{[elapsed, turnsLabel].filter(Boolean).join(' · ')}</span>}
+                        {burn && <span title={burn.title} className={burn.isCost ? 'font-medium text-foreground' : 'text-muted-foreground'}>{burn.label}</span>}
+                      </span>
+                    </div>
+                    <div className="flex min-w-0 items-center gap-1.5">
+                      {stuckReason && <span className="shrink-0 rounded-full bg-[hsl(var(--destructive)/0.14)] px-1.5 py-px text-[10px] font-semibold text-destructive">{stuckReason}</span>}
+                      <span className={`min-w-0 flex-1 truncate text-[11px] leading-tight ${tone === 'needs-input' ? 'text-[hsl(var(--warning))]' : 'text-muted-foreground'}`}>{stepText}</span>
+                      <ActivityTypeIcon type={type} platform={type === 'Bot' ? botPlatformLabel(session.bot_platform, session.session_id) : undefined} />
+                      <span className={`flex shrink-0 items-center gap-1 transition-opacity ${pinActions ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100'}`}>
+                        <button
+                          type="button"
+                          onClick={event => { event.stopPropagation(); jumpToRow() }}
+                          className={`rounded-md border px-1.5 py-0.5 text-[10.5px] font-medium ${tone === 'needs-input' ? 'border-[hsl(var(--warning)/0.5)] bg-[hsl(var(--warning)/0.12)] text-[hsl(var(--warning))]' : 'border-border bg-card text-foreground hover:bg-background'}`}
+                        >
+                          {tone === 'needs-input' ? 'Review →' : 'Open'}
+                        </button>
+                        {canStop && (isConfirming ? (
+                          <button
+                            type="button"
+                            disabled={isStopping}
+                            onClick={event => { event.stopPropagation(); void stopSessionTurn(item, title) }}
+                            className="rounded-md border border-destructive bg-destructive px-1.5 py-0.5 text-[10.5px] font-medium text-destructive-foreground disabled:opacity-50"
+                          >
+                            {isStopping ? 'Stopping…' : 'Confirm stop'}
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={event => { event.stopPropagation(); setConfirmingStopId(item.id) }}
+                            className="rounded-md border border-border bg-card px-1.5 py-0.5 text-[10.5px] font-medium text-muted-foreground hover:border-destructive/50 hover:bg-[hsl(var(--destructive)/0.1)] hover:text-destructive"
+                          >
+                            Stop
+                          </button>
+                        ))}
+                      </span>
+                    </div>
+                  </div>
+                </div>
               )
             })}
-            {!filteredActivity.length && <p className="px-2 py-4 text-xs text-muted-foreground">{checkingActivity ? 'Loading activity…' : 'No active work in this location.'}</p>}
+            {!displayedActivity.length && <p className="px-2 py-4 text-xs text-muted-foreground">{checkingActivity ? 'Loading activity…' : 'No active agents match this filter.'}</p>}
             {unavailable.filter(connection => locationFilter === 'all' || connection.id === locationFilter).map(connection => <button key={connection.id} role="menuitem" className="block w-full rounded-lg border-t border-border px-2 py-2 text-left text-[11px] text-muted-foreground hover:bg-muted" onClick={() => void useConnectedWorkStore.getState().refreshActivity()}>
               {connection.name} · {remoteActivity[connection.id].status === 'sign_in' ? 'Sign in again in Connections' : 'Disconnected · Retry'}
               {remoteActivity[connection.id].updatedAt && <span className="block">Last updated {timeAgo(remoteActivity[connection.id].updatedAt)}</span>}
