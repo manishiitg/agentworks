@@ -18,7 +18,7 @@ export function botsServers(): BotServer[] | undefined {
 }
 
 /** Where a project's bot requests go: its own server. On a Mac, a server project goes to that server through the
- * saved sign-in, and a project on this Mac to this Mac, which reaches the servers' bots itself. */
+ * saved sign-in, and a project on this Mac to this Mac (it makes no bots). */
 const projectConnection = (projectId: string) => isLocalDeployment() ? remoteProjectConnection(projectId) : undefined
 
 /** A function of a bot: other agents call it by name ("ask", its chat, is always first). */
@@ -26,24 +26,15 @@ export type BotFunction = { name: string; description?: string; /** The project 
 
 /** A bot as GET /api/bots lists it (#4545). The server decides who sees which bot. */
 export type Bot = AvatarFields & {
-  /** On a Mac, a project's bot: the sign-in of its server (its photo is read through it). */
-  connection?: string
   id: string; name: string; purpose?: string; icon?: string
   project_id: string; project_title: string; workspace: string; maker_name: string
   mine?: boolean; functions: BotFunction[]
   everyone?: boolean; people?: string[]; teams?: string[]
-  /** Your own projects it was added to. */
-  in_projects?: BotProject[]
-  /** Your projects it can be added to: on its server (owner or co-owner), and on this Mac. */
-  add_targets?: BotProject[]
   /** On a Mac: the server it lives on. */
   server?: BotServer
 }
 
-/** One of your projects where you can add a bot: on the server (owner or co-owner), or on this Mac (mac). */
-export type BotProject = { project_id: string; title: string; mac?: boolean }
-
-/** Bots changed (made, added or removed): the Bots page, agent list and right menu read them again. */
+/** Bots changed (made, changed or stopped): the Bots page and the right menu read them again. */
 export const BOTS_CHANGED_EVENT = 'agentworks:bots-changed'
 export const botsChanged = () => window.dispatchEvent(new Event(BOTS_CHANGED_EVENT))
 
@@ -60,46 +51,27 @@ export type BotState = AvatarFields & {
 export type BotAvatarChange = { operation: 'set' | 'remove'; icon?: string; color?: string; image_base64?: string }
 export type BotChange = Partial<{ avatar: BotAvatarChange; on: boolean; icon: string; name: string; purpose: string; everyone: boolean; people: string[]; teams: string[]; functions: string[] }>
 
-type ServerBots = { bots?: Bot[]; add_targets?: BotProject[] }
-type MacProject = { project_id: string; title: string; added_bots?: string[]; bot_servers?: Record<string, string> }
-
-/** The bots shared with you, each with the projects you can add it to. On a Mac: from every server you are signed in
- * to, each bot tagged with its server, and this Mac's projects can add them too (they keep them here). */
+/** The bots shared with you (#4545): you and your agents use them in any project, with nothing to add first. On a Mac:
+ * from every server you are signed in to, each bot tagged with its server. */
 export async function listBots(): Promise<Bot[]> {
   const servers = botsServers()
   if (!servers) {
-    const { data } = await api.get<ServerBots>('/api/bots')
-    return (data.bots ?? []).map(bot => ({ ...bot, add_targets: data.add_targets ?? [] }))
+    const { data } = await api.get<{ bots?: Bot[] }>('/api/bots')
+    return data.bots ?? []
   }
-  const [lists, local] = await Promise.all([
-    Promise.allSettled(servers.map(server => api.get<ServerBots>('/api/bots', { connection: server.id }).then(({ data }) => ({ server, data })))),
-    api.get<{ projects?: MacProject[] }>('/api/bots/mac-projects').then(r => r.data.projects ?? []).catch(() => [] as MacProject[]),
-  ])
+  const lists = await Promise.allSettled(servers.map(server => api.get<{ bots?: Bot[] }>('/api/bots', { connection: server.id }).then(({ data }) => ({ server, data }))))
   const loaded = lists.flatMap(item => item.status === 'fulfilled' ? [item.value] : [])
   if (servers.length && !loaded.length) throw (lists.find(item => item.status === 'rejected') as PromiseRejectedResult).reason
-  const mac = local.map(project => ({ project_id: project.project_id, title: project.title, mac: true }))
-  return loaded.flatMap(({ server, data }) => (data.bots ?? []).map(bot => {
-    const here = local.filter(project => project.added_bots?.includes(bot.id) && project.bot_servers?.[bot.id] === server.id)
-      .map(project => ({ project_id: project.project_id, title: project.title, mac: true }))
-    return { ...bot, server, add_targets: [...(data.add_targets ?? []), ...mac], in_projects: [...(bot.in_projects ?? []), ...here] }
-  }))
+  return loaded.flatMap(({ server, data }) => (data.bots ?? []).map(bot => ({ ...bot, server })))
 }
 
-export type ProjectBots = { bots: Bot[]; /** Ids of added bots no longer shared with you. */ unavailable: string[] }
+/** One of a project's own agents that is a bot, as its right menu lists it. `line` is worded by the server. */
+export type MadeBot = AvatarFields & { id: string; name: string; icon?: string; line: string }
 
-/** The bots added to a project, as you may use them; unavailable counts those no longer shared with you. */
-export async function readProjectBots(projectId: string): Promise<ProjectBots> {
-  const { data } = await api.get<{ bots?: Bot[]; unavailable?: string[] }>('/api/bots/project', { params: { project_id: projectId }, connection: projectConnection(projectId) })
-  return { bots: data.bots ?? [], unavailable: data.unavailable ?? [] }
-}
-
-/** Add a bot to one of your projects, or take it out. A project on this Mac also keeps which server the bot is on. */
-export async function setProjectBot(projectId: string, bot: string, add: boolean, server?: BotServer): Promise<ProjectBots> {
-  const connection = projectConnection(projectId)
-  const body = { project_id: projectId, bot, add, ...(isLocalDeployment() && !connection && server ? { server: server.id } : {}) }
-  const { data } = await api.post<{ bots?: Bot[]; unavailable?: string[] }>('/api/bots/project', body, { connection })
-  botsChanged()
-  return { bots: data.bots ?? [], unavailable: data.unavailable ?? [] }
+/** The bots made from a project's own agents ("Bots made here"); a project on a Mac makes none. */
+export async function readMadeBots(projectId: string): Promise<MadeBot[]> {
+  const { data } = await api.get<{ bots?: MadeBot[] }>('/api/bots/project', { params: { project_id: projectId }, connection: projectConnection(projectId) })
+  return data.bots ?? []
 }
 
 export async function readBotState(workspace: string, agent: string): Promise<BotState> {

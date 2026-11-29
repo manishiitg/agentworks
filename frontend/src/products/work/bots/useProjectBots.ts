@@ -1,18 +1,17 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useLiveRefetch } from '../../../hooks/useLiveRefetch'
-import { BOTS_CHANGED_EVENT, readProjectBots, type ProjectBots } from './botsApi'
+import { BOTS_CHANGED_EVENT, readMadeBots, type MadeBot } from './botsApi'
 
-/** The bots added to a project on the server (#4545), read again whenever bots change: here, or anywhere else (an
- * agent's `bots add`, another tab), which the server announces as a project change. On a Mac, a project here keeps the
- * signed-in server's bots it added. */
-export function useProjectBots(projectId: string | null | undefined): ProjectBots | null {
-  const [state, setState] = useState<{ projectId: string; value: ProjectBots } | null>(null)
+/** The bots made from a project's own agents (#4545), read again whenever bots change: here, or anywhere else (an
+ * agent's `bots set`, another tab), which the server announces as a project change. */
+export function useProjectBots(projectId: string | null | undefined): MadeBot[] | null {
+  const [state, setState] = useState<{ projectId: string; value: MadeBot[] } | null>(null)
   const [reads, setReads] = useState(0)
   const reload = useCallback(() => setReads(n => n + 1), [])
   useEffect(() => {
     if (!projectId) return
     let cancelled = false
-    void readProjectBots(projectId).then(value => { if (!cancelled) setState({ projectId, value }) }).catch(() => { if (!cancelled) setState({ projectId, value: { bots: [], unavailable: [] } }) })
+    void readMadeBots(projectId).then(value => { if (!cancelled) setState({ projectId, value }) }).catch(() => { if (!cancelled) setState({ projectId, value: [] }) })
     return () => { cancelled = true }
   }, [projectId, reads])
   useEffect(() => {

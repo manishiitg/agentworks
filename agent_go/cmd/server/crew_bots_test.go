@@ -1,6 +1,9 @@
 package server
 
-import "testing"
+import (
+	"context"
+	"testing"
+)
 
 // A bot opens its project only to its audience (#4545): chosen people, or anyone at the company with the projects
 // product; a private project stays closed to everyone else, and stopping the bot closes it again.
@@ -45,21 +48,13 @@ func TestCrewBotAdmitsOnlyItsAudience(t *testing.T) {
 	}
 	check("everyone", map[string]bool{"ann": true, "bob": true, "nowork": false})
 
-	// Adding a bot to a project (#4545): only that project's builders, and only a bot shared with them.
-	if err := registry.Register(projectOwnerRecord{Product: "work", Folder: "annproj-12345678", ProjectID: "annproj", OwnerID: "ann", Shared: true}); err != nil {
-		t.Fatal(err)
+	// The project's "Bots made here" (#4545, owner 29 Nov): its own people see it; someone the bot is shared with uses
+	// the bot but does not see the project's list.
+	if _, err := crewProjectMadeBots(context.Background(), "ann", "botproj"); err == nil {
+		t.Fatal("someone the bot is shared with read the project's list of bots made there")
 	}
-	if err := writeCrewBot(root, key, &crewBot{Maker: "owner", People: []string{"ann"}}); err != nil {
-		t.Fatal(err)
-	}
-	if err := setCrewProjectBot("bob", "annproj", key, true); err == nil {
-		t.Fatal("someone who does not build the project added a bot to it")
-	}
-	if err := setCrewProjectBot("ann", "annproj", key, true); err != nil {
-		t.Fatalf("the project's owner could not add a bot shared with them: %v", err)
-	}
-	if rec, _ := crewOwnerRecordAt("Crew/annproj-12345678"); !containsID(rec.AddedBots, key) {
-		t.Fatal("the added bot is not saved on the project")
+	if _, err := crewProjectMadeBots(context.Background(), "owner", "botproj"); err != nil {
+		t.Fatalf("the project's owner could not read its bots made there: %v", err)
 	}
 
 	if err := writeCrewBot(root, key, nil); err != nil {
