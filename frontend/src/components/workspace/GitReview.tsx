@@ -7,6 +7,7 @@ import { isTestPath, useHideTests } from '../../utils/hideTests'
 import { WorkspaceViewHeader } from '../workflow/WorkspaceViewHeader'
 import { ReplyFileViewer } from './ReplyFileViewer'
 import { ConflictSection, type AskAgent, type RunAction } from './GitExtras'
+import { WorktreeScripts } from './WorktreeScripts'
 import { gitActionError, workspaceGitApi, type GitBranchCompare, type GitChangedFile, type GitRepo } from '../../services/workspaceGit'
 import { shownFilePath } from '../../utils/replyFileChanges'
 import type { DiffLineAnchor } from '../ui/DiffRenderer'
@@ -78,6 +79,17 @@ export function GitReview({ workspacePath, sessionId, tabId, repos, recentRepos,
   // Commit acts on one repository: the chosen one, or the only one with changes.
   const changedRepos = repos.filter(item => item.files.length > 0)
   const commitRepo = repoRoot !== null || scope === 'branch' ? repo : changedRepos.length === 1 ? changedRepos[0] : repos.length === 1 ? repos[0] : null
+  // Repo setup strip acts on the worktree being reviewed (selected, only changed, or only worktree).
+  const visibleWorktrees = visibleRepos.filter(item => item.worktree)
+  const activeWorktree = scope === 'branch'
+    ? (repo?.worktree ? repo : null)
+    : repoRoot !== null
+      ? (repo?.worktree ? repo : null)
+      : commitRepo?.worktree
+        ? commitRepo
+        : visibleWorktrees.length === 1
+          ? visibleWorktrees[0]
+          : null
   const allRows: Row[] = scope === 'uncommitted'
     ? visibleRepos.flatMap(item => item.files.map(file => ({ repo: item.root, path: file.path, label: file.path.endsWith('/') ? 'New folder' : uncommittedLabel[file.status] ?? '' })))
     : (compare?.files ?? []).map(file => ({ repo: repo.root, path: file.path, label: file.status === 'added' ? 'Added' : file.status === 'deleted' ? 'Deleted' : '', added: file.added, removed: file.removed, binary: file.binary }))
@@ -163,6 +175,18 @@ export function GitReview({ workspacePath, sessionId, tabId, repos, recentRepos,
       </>}
     </div>
     {note && <p className="border-b border-border px-3 py-1.5 text-xs text-muted-foreground">{note}</p>}
+    {activeWorktree && <WorktreeScripts
+      key={activeWorktree.root}
+      workspacePath={workspacePath}
+      repo={activeWorktree.root}
+      worktreeLabel={scope === 'uncommitted' && repoRoot === null && visibleRepos.length > 1 ? repoName(activeWorktree.root) : undefined}
+      className="mx-3 mt-2"
+      onChanged={() => {
+        if (repoRoot === activeWorktree.root) setRepoRoot(null)
+        setSelected(null)
+        refresh()
+      }}
+    />}
     {/* Merge conflicts are fixed here; there is no second Git view in Files (owner, 20 Nov). */}
     {scope === 'uncommitted' && visibleRepos.map(item => <ConflictSection key={item.root} repo={item} run={run} busy={busy} onAsk={onAsk} />)}
     {error && <p role="alert" className="p-3 text-sm text-destructive">{error}</p>}
