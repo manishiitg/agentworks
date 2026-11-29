@@ -79,6 +79,9 @@ type session struct {
 	questionPrefix string
 	fullTools      bool
 	preApproved    func(title string, rawInput json.RawMessage) bool
+	// lostResume is the conversation a strict agent could not load and replaced with a fresh one; the next prompt
+	// carries the chat's recovered context ahead of the person's message (T3 Code #44172).
+	lostResume string
 	// commands are the slash commands the agent advertised for its session (available_commands_update).
 	commands      []string
 	commandsKnown bool
@@ -365,13 +368,23 @@ func (s *session) handshake(ctx context.Context, resume string, servers []mcpSer
 	case resume != "" && s.caps.LoadSession:
 		params["sessionId"] = resume
 		if err := s.rpc.call(ctx, "session/load", params, &opened); err != nil {
-			if mapped := s.setupError(err); llmtypes.IsCodingAgentAuthRequiredError(mapped) || s.agent.StrictResume {
-				// A strict agent resumes the chat's own conversation by its
-				// exact id, never a fresh one.
+			mapped := s.setupError(err)
+			if llmtypes.IsCodingAgentAuthRequiredError(mapped) {
 				return mapped
 			}
-			// A conversation the agent no longer has must not block the chat.
-			log.Printf("[ACP_CLI] session=%s agent=%s action=new_session reason=load_failed", s.rpc.owner, s.agent.ID)
+			if s.agent.StrictResume {
+				// A strict agent resumes the chat's own conversation by its exact id. When the agent no longer has
+				// it, a fresh conversation is opened only with the chat's recovered context to hand over; without
+				// one the turn fails rather than continuing blind.
+				if llmtypes.CodingAgentResumeFallbackForSession(ctx, s.rpc.owner) == nil {
+					return mapped
+				}
+				log.Printf("[ACP_CLI] session=%s agent=%s action=new_session reason=load_failed_recovered lost=%s err=%q", s.rpc.owner, s.agent.ID, resume, err.Error())
+				s.lostResume = resume
+			} else {
+				// A conversation the agent no longer has must not block the chat.
+				log.Printf("[ACP_CLI] session=%s agent=%s action=new_session reason=load_failed", s.rpc.owner, s.agent.ID)
+			}
 			delete(params, "sessionId")
 			opened = sessionSetup{}
 			resume = ""

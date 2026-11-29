@@ -5956,6 +5956,22 @@ func (api *StreamingAPI) handleQuery(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 
+		if isCodingAgentProvider(finalProvider, finalModelID) && !replayHistoryToAgent {
+			// The native conversation this turn resumes may be gone from the coding agent (Antigravity no longer has
+			// it). The agent then starts a fresh one with what a fresh native session gets above: the chat's recent
+			// turns and its conversation archive, built only if that happens (T3 Code #44172).
+			archive, archiveWorkspace, lostProvider := codingFallbackConversationPath, codingFallbackWorkspace, strings.ToLower(strings.TrimSpace(finalProvider))
+			agentCtx = llmtypes.WithCodingAgentResumeFallback(agentCtx, sessionID, func(prompt string) string {
+				if archive == "" {
+					if path, ok, err := FindChatHistoryConversationPathForSession(currentUserID, sessionID, archiveWorkspace); err == nil && ok {
+						archive = path
+					}
+				}
+				rememberContinuityArchive(sessionID, archive)
+				return prependCodingAgentContinuityNotice(queryLogCtx, "native_session_lost to="+lostProvider, prompt, archive, continuityFor(), handoffBudget)
+			})
+		}
+
 		if modeChangedThisTurn {
 			chatQuery = handOffToCodingAgent(&agentCtx, queryLogCtx, "mode_change", finalProvider, sessionID, chatQuery, modeChangeConversationPath, continuityFor(), handoffBudget)
 		}
