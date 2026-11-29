@@ -133,6 +133,13 @@ type Outcome interface {
 	RPCFailure(model, sessionID string, err error) error
 }
 
+// ResumableFailure is a turn failure (from Outcome's check) the agent's conversation can carry on from: the turn
+// sends ResumeWith once as a new prompt into the same turn before it fails. Only agents that take a prompt mid-turn.
+type ResumableFailure interface {
+	error
+	ResumeWith() string
+}
+
 // FinishedCheck is an optional part of an Outcome. BeginFinished is called before a prompt; the returned check
 // reports whether the agent's own record shows that turn's reply finished. A turn whose prompt has gone silent
 // ends with its reply when it does.

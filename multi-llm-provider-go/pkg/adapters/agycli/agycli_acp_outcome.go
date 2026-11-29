@@ -38,21 +38,75 @@ func (o agyACPOutcome) RPCFailure(model, sessionID string, err error) error {
 }
 
 var agyNativeSessionID = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
-var agyAPIError = regexp.MustCompile(`(?s)Error (\d{3}), Message: (.*?), Status: ([A-Z_]+)`)
+
+// The Go harness renders a Google API error as "Error NNN, Message: ..., Status: X", where X is a gRPC code or an HTTP
+// status line such as "502 Bad Gateway" (T3 Code #33596). Antigravity 1.5 with a Google account writes
+// "STATUS (code NNN): message" instead (T3 Code #39869).
+var agyAPIError = regexp.MustCompile(`(?s)Error (\d{3}), Message: (.*?), Status: ([A-Z_]+|\d{3}[^,\n]*)`)
+var agyStatusError = regexp.MustCompile(`(?:^|[^A-Z_])([A-Z_]+) \(code (\d{3})\): ([^\x00-\x1f\x7f]+)`)
+
+// agyAPIErrorParts reads the HTTP status, message and status name from either rendering.
+func agyAPIErrorParts(carrier string) (status int, message, name string, ok bool) {
+	if match := agyAPIError.FindStringSubmatch(carrier); match != nil {
+		status, _ = strconv.Atoi(match[1])
+		return status, match[2], match[3], true
+	}
+	if match := agyStatusError.FindStringSubmatch(carrier); match != nil {
+		status, _ = strconv.Atoi(match[2])
+		return status, match[3], match[1], true
+	}
+	return 0, "", "", false
+}
+
+// agyErrorText is the error's own message, trimmed to one readable line.
+func agyErrorText(message string) string {
+	message = strings.Join(strings.Fields(message), " ")
+	if runes := []rune(message); len(runes) > 300 {
+		message = string(runes[:300]) + "…"
+	}
+	return strings.TrimSpace(message)
+}
+
+// agyResumableError is a failure the native conversation can carry on from: the turn sends "continue" once into the
+// same conversation before it fails (T3 Code #39869: a 404 after the model already answered in this turn is a
+// transient edge error, not an unknown model).
+type agyResumableError struct{ failure *llmerrors.Error }
+
+func (e agyResumableError) Error() string      { return e.failure.Error() }
+func (e agyResumableError) Unwrap() error      { return e.failure }
+func (e agyResumableError) ResumeWith() string { return "continue" }
+
 var agyResetStamp = regexp.MustCompile(`\bquotaResetTimeStamp:([0-9TtZz:+.\-]+)`)
 var agyResetDelay = regexp.MustCompile(`\b(?:quotaResetDelay|retryDelay):([0-9a-z.µμ]+)`)
 
 // Only typed refusal or this prompt's own error-step payload is an error carrier.
 // An assistant discussing quota limits is ordinary text, not a quota verdict.
 func agyACPOutcomeError(model, stop, carrier string, now time.Time) error {
+	return agyACPOutcomeErrorAfter(model, stop, carrier, now, false)
+}
+
+// reachedModel: the model answered within this turn before the error.
+func agyACPOutcomeErrorAfter(model, stop, carrier string, now time.Time, reachedModel bool) error {
 	quota := stop == "refusal" || strings.Contains(carrier, "reason:QUOTA_EXHAUSTED") || strings.Contains(carrier, "QUOTA_EXHAUSTED")
 	if !quota && carrier == "" {
 		return nil
 	}
 	kind, status, message := llmerrors.KindUnknown, 0, "Antigravity stopped this turn because of an error."
-	if match := agyAPIError.FindStringSubmatch(carrier); match != nil {
-		status, _ = strconv.Atoi(match[1])
+	transientNotFound := false
+	if code, text, name, ok := agyAPIErrorParts(carrier); ok {
+		status = code
+		if text := agyErrorText(text); text != "" {
+			label := strings.TrimSpace(name)
+			if !strings.HasPrefix(label, strconv.Itoa(status)) {
+				label = strconv.Itoa(status) + " " + label
+			}
+			message = fmt.Sprintf("Antigravity stopped this turn: %s (%s).", strings.TrimRight(text, "."), label)
+		}
+		// A 404 before the model answered is an unknown or unentitled model; after, a transient edge error.
+		transientNotFound = status == 404 && reachedModel
 		switch {
+		case transientNotFound:
+			kind = llmerrors.KindServerError
 		case status == 429:
 			kind = llmerrors.KindRateLimit
 		case status >= 500:
@@ -65,7 +119,7 @@ func agyACPOutcomeError(model, stop, carrier string, now time.Time) error {
 		// Google answers a bad Gemini key with 400 API_KEY_INVALID. It is the account's sign-in, not the request: say so,
 		// so the chat reads "This account's API key was rejected. Update this account's key in Providers." instead of a
 		// bare "stopped because of an error".
-		if strings.Contains(carrier, "API_KEY_INVALID") || strings.Contains(strings.ToLower(match[2]), "api key not valid") {
+		if strings.Contains(carrier, "API_KEY_INVALID") || strings.Contains(strings.ToLower(text), "api key not valid") {
 			kind, message = llmerrors.KindAuth, "Antigravity's Gemini API key was rejected: API key not valid."
 		}
 	}
@@ -87,6 +141,9 @@ func agyACPOutcomeError(model, stop, carrier string, now time.Time) error {
 	}
 	if stop == "refusal" && !strings.Contains(carrier, "QUOTA_EXHAUSTED") && failure.RetryAt.IsZero() {
 		failure.Err = errors.New("Antigravity stopped this turn; it may be out of quota.")
+	}
+	if transientNotFound && !quota {
+		return agyResumableError{failure}
 	}
 	return failure
 }
@@ -171,6 +228,7 @@ func beginAgyACPOutcome(home, session string) agyACPOutcomeWatch {
 }
 func (w agyACPOutcomeWatch) failure(model, stop string) error {
 	var carrier string
+	reachedModel := false
 	if w.enabled {
 		path, info, err := agyACPConversationFile(w.home, w.session)
 		if err == nil && info != nil && (w.before == nil || os.SameFile(w.before, info)) {
@@ -178,7 +236,13 @@ func (w agyACPOutcomeWatch) failure(model, stop string) error {
 			if err == nil {
 				var typ int
 				var payload []byte
+				var answered int
 				err = db.QueryRowContext(context.Background(), `SELECT step_type,step_payload FROM steps WHERE idx>? AND ((step_type=? AND status=?) OR step_type IN (?,?)) ORDER BY idx DESC LIMIT 1`, w.floor, agyStepExecutorError, agyStepStatusDone, agyStepAssistant, agyStepToolCall).Scan(&typ, &payload)
+				if err == nil && typ == agyStepExecutorError {
+					// Whether the model answered within this turn (a planner response after the floor).
+					_ = db.QueryRowContext(context.Background(), `SELECT COUNT(*) FROM steps WHERE idx>? AND step_type=?`, w.floor, agyStepAssistant).Scan(&answered)
+					reachedModel = answered > 0
+				}
 				_ = db.Close()
 				if err == nil && typ == 17 {
 					if len(payload) > 16384 {
@@ -197,7 +261,7 @@ func (w agyACPOutcomeWatch) failure(model, stop string) error {
 			log.Printf("[AGY_OUTCOME] session=%s source=unavailable stage=identity", w.session)
 		}
 	}
-	failure := agyACPOutcomeError(model, stop, carrier, time.Now())
+	failure := agyACPOutcomeErrorAfter(model, stop, carrier, time.Now(), reachedModel)
 	if failure != nil {
 		reset := ""
 		if at := llmerrors.RetryAtOrZero(failure); !at.IsZero() {
@@ -256,16 +320,20 @@ func agyACPRPCFailure(model, session string, err error) error {
 	if strings.Contains(carrier, "QUOTA_EXHAUSTED") {
 		return agyACPOutcomeError(model, "", carrier, time.Now())
 	}
+	if _, _, _, ok := agyAPIErrorParts(carrier); ok {
+		return agyACPOutcomeError(model, "", carrier, time.Now())
+	}
 	if rpc.Code == 429 || (rpc.Code >= 500 && rpc.Code < 600) {
 		kind := llmerrors.KindServerError
 		if rpc.Code == 429 {
 			kind = llmerrors.KindRateLimit
 		}
 		log.Printf("[AGY_OUTCOME] session=%s source=rpc kind=%s status=%d", session, kind, rpc.Code)
-		return &llmerrors.Error{Provider: "agy-cli", Model: model, Kind: kind, Status: rpc.Code, Err: errors.New("Antigravity could not finish this request.")}
-	}
-	if agyAPIError.MatchString(carrier) {
-		return agyACPOutcomeError(model, "", carrier, time.Now())
+		message := "Antigravity could not finish this request."
+		if text := agyErrorText(rpc.Message); text != "" {
+			message = fmt.Sprintf("Antigravity could not finish this request: %s (%d).", strings.TrimRight(text, "."), rpc.Code)
+		}
+		return &llmerrors.Error{Provider: "agy-cli", Model: model, Kind: kind, Status: rpc.Code, Err: errors.New(message)}
 	}
 	return err
 }
