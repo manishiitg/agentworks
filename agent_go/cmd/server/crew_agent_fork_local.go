@@ -16,6 +16,10 @@ import (
 	"github.com/gorilla/mux"
 )
 
+// crewForkTransferTimeout disables http.Client.Timeout on Mac fork transfers so multi-GB downloads aren't cut off
+// mid-body; dial/TLS timeouts stay on the transport and the fork job's context bounds the whole transfer (#4884).
+const crewForkTransferTimeout = time.Duration(0)
+
 // The local app owns file capture/import. The saved pair's server alone owns
 // the pending offer, recipient and Team admission. No native bytes enter a
 // shared project folder or a browser response.
@@ -60,7 +64,7 @@ func (api *StreamingAPI) handleCrewAgentForkLocal(w http.ResponseWriter, r *http
 			log.Printf("[AGENT_FORK] project=%s event=send_sync_failed agent=%s error_type=%T", project, in.Agent, err)
 		}
 		var offer crewAgentFork
-		err = crewTeamRemoteJSON(r.Context(), claims.UserID, connection, http.MethodPost, base+query, map[string]string{"agent_id": in.Agent, "recipient_id": in.Recipient}, &offer)
+		err = crewTeamRemoteJSON(context.WithValue(r.Context(), crewTeamTimeoutKey{}, crewForkTransferTimeout), claims.UserID, connection, http.MethodPost, base+query, map[string]string{"agent_id": in.Agent, "recipient_id": in.Recipient}, &offer)
 		if err == nil && (offer.Project != binding.PeerProjectID || offer.Sender != connection.User.ID || !offer.Ready) {
 			err = fmt.Errorf("the copy on the server changed; send it again")
 		}
@@ -109,11 +113,12 @@ func crewForkFailureLine(err error) string {
 
 func (api *StreamingAPI) acceptCrewAgentForkOnMac(r *http.Request, project string, connection desktopConnection, remoteProject, id, base, query string, downloaded ...func()) (any, error) {
 	claims := GetUserFromContext(r.Context())
+	transferCtx := context.WithValue(r.Context(), crewTeamTimeoutKey{}, crewForkTransferTimeout)
 	// Fetch the exact pending record rather than accepting a browser's descriptor.
 	var pending struct {
 		Forks []crewAgentFork `json:"forks"`
 	}
-	if err := crewTeamRemoteJSON(r.Context(), claims.UserID, connection, http.MethodGet, base, nil, &pending); err != nil {
+	if err := crewTeamRemoteJSON(transferCtx, claims.UserID, connection, http.MethodGet, base, nil, &pending); err != nil {
 		return nil, err
 	}
 	var offer crewAgentFork
@@ -130,14 +135,14 @@ func (api *StreamingAPI) acceptCrewAgentForkOnMac(r *http.Request, project strin
 	var prepared struct {
 		Copy crewTeamRegisteredAgent `json:"copy"`
 	}
-	if err := crewTeamRemoteJSON(r.Context(), claims.UserID, connection, http.MethodPost, route+"/accept"+query, nil, &prepared); err != nil {
+	if err := crewTeamRemoteJSON(transferCtx, claims.UserID, connection, http.MethodPost, route+"/accept"+query, nil, &prepared); err != nil {
 		return nil, err
 	}
 	if prepared.Copy.ID != offer.CopyAgentID || prepared.Copy.OwnerID != connection.User.ID || prepared.Copy.InTeam {
 		return nil, fmt.Errorf("the private copy identity changed")
 	}
 	var payload crewAgentForkPayload
-	if err := crewTeamRemoteJSON(r.Context(), claims.UserID, connection, http.MethodPost, route+"/download"+query, nil, &payload); err != nil {
+	if err := crewTeamRemoteJSON(transferCtx, claims.UserID, connection, http.MethodPost, route+"/download"+query, nil, &payload); err != nil {
 		return nil, err
 	}
 	if err := validateCrewAgentForkPayload(payload); err != nil {
@@ -164,7 +169,7 @@ func (api *StreamingAPI) acceptCrewAgentForkOnMac(r *http.Request, project strin
 		for _, chunk := range chunks {
 			needed = append(needed, chunk)
 		}
-		if _, err = fetchChunks(r.Context(), claims.UserID, connection, route, query, dir, needed, nil); err != nil {
+		if _, err = fetchChunks(transferCtx, claims.UserID, connection, route, query, dir, needed, nil); err != nil {
 			return nil, err
 		}
 		if err = crewNativeAssembleInto(filepath.Join(dir, "native"), payload.NativeFiles, func(chunk transferChunk) ([]byte, error) { return os.ReadFile(filepath.Join(dir, chunk.ID)) }); err != nil {
@@ -195,7 +200,7 @@ func (api *StreamingAPI) acceptCrewAgentForkOnMac(r *http.Request, project strin
 	if err = api.saveCrewAgentForkCopy(request, local, payload, destination, roots); err != nil {
 		return nil, err
 	}
-	if err = crewTeamRemoteJSON(r.Context(), claims.UserID, connection, http.MethodPost, route+"/complete"+query, nil, nil); err != nil {
+	if err = crewTeamRemoteJSON(transferCtx, claims.UserID, connection, http.MethodPost, route+"/complete"+query, nil, nil); err != nil {
 		return nil, err
 	}
 	log.Printf("[AGENT_FORK] project=%s fork=%s copy=%s session=%s event=local_accepted", project, offer.ID, offer.CopyAgentID, destination.SessionID)
