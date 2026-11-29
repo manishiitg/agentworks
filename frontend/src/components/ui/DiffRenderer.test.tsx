@@ -49,3 +49,25 @@ it('supports inline comment actions, shift-range clicks, and inline extras', asy
     expect(host.querySelector('[data-testid="inline-comment-slot"]')?.textContent).toBe('Pending comment')
   } finally { await act(async () => root.unmount()) }
 })
+
+// #4894: embedded Changes viewer merges filename, file/diff switch, and Unified|Split controls into one bar.
+it('renders merged single header bar with Unified/Split and Ignore ws when headerStart is provided', async () => {
+  const host = document.createElement('div'), root = createRoot(host)
+  try {
+    await act(async () => root.render(
+      <DiffRenderer
+        content={'@@ -1,1 +1,1 @@\n-old\n+new'}
+        flat
+        headerStart={<span data-testid="merged-file-name">src/App.tsx</span>}
+        headerControls={<span data-testid="merged-version-toggle">Diff|File</span>}
+      />,
+    ))
+    expect(host.querySelector('[data-testid="merged-file-name"]')?.textContent).toBe('src/App.tsx')
+    expect(host.querySelector('[data-testid="merged-version-toggle"]')?.textContent).toBe('Diff|File')
+    const splitBtn = [...host.querySelectorAll('button')].find(b => b.textContent === 'Split') as HTMLButtonElement
+    expect(splitBtn).toBeTruthy()
+    await act(async () => splitBtn.click())
+    expect(splitBtn.getAttribute('aria-pressed')).toBe('true')
+    expect(host.querySelector('[data-split-row]')).toBeTruthy()
+  } finally { await act(async () => root.unmount()) }
+})

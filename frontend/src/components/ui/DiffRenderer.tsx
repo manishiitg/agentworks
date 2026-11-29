@@ -18,6 +18,9 @@ interface DiffRendererProps {
   highlightedLine?: DiffLineAnchor | null
   renderLineExtras?: (anchor: DiffLineAnchor) => ReactNode
   showCommentHint?: boolean
+  headerStart?: ReactNode
+  headerControls?: ReactNode
+  flat?: boolean
   content: string
   className?: string
   maxHeightClassName?: string
@@ -156,6 +159,9 @@ export function DiffRenderer({
   highlightedLine,
   renderLineExtras,
   showCommentHint = false,
+  headerStart,
+  headerControls,
+  flat = false,
   onOpenLine,
   openLineLabel,
   className = '',
@@ -252,15 +258,26 @@ export function DiffRenderer({
     </div>
   }
 
+  const mergedHeader = Boolean(headerStart || headerControls)
+
   return (
-    <div className={`flex flex-col overflow-hidden rounded-md border border-border bg-background ${className}`}>
-      <div className="flex flex-wrap items-center gap-2 border-b border-border px-3 py-1.5 text-xs">
-        <span className="font-medium text-diff-add">+{stats.additions}</span>
-        <span className="font-medium text-diff-del">-{stats.deletions}</span>
+    <div className={`flex flex-col overflow-hidden bg-background ${flat ? 'h-full min-h-0' : 'rounded-md border border-border'} ${className}`}>
+      <div className={`flex flex-wrap items-center gap-2 border-b border-border text-xs ${mergedHeader ? 'bg-card px-2.5 py-1.5' : 'px-3 py-1.5'}`}>
+        {headerStart}
+        <span className="shrink-0 font-mono text-[11px] font-medium text-diff-add">+{stats.additions}</span>
+        <span className="shrink-0 font-mono text-[11px] font-medium text-diff-del">-{stats.deletions}</span>
         {showCommentHint && onLineAction && <span className="hidden truncate text-[11px] text-muted-foreground sm:inline">Click + on any line to comment</span>}
-        <span className="ml-auto flex gap-1">
-          {!phone && <button type="button" aria-pressed={splitChoice} className={toggleClass(splitChoice)} onClick={() => toggle(SPLIT_KEY, !splitChoice, setSplitChoice)}>Side by side</button>}
-          <button type="button" aria-pressed={hideWhitespace} className={toggleClass(hideWhitespace)} onClick={() => toggle(WHITESPACE_KEY, !hideWhitespace, setHideWhitespace)}>Hide whitespace</button>
+        <span className="ml-auto flex shrink-0 items-center gap-1.5">
+          {headerControls}
+          {!phone && (mergedHeader ? (
+            <span role="group" aria-label="Diff layout" className="inline-flex overflow-hidden rounded border border-border bg-background text-[11px]">
+              <button type="button" aria-pressed={!splitChoice} className={`px-2 py-0.5 ${!splitChoice ? 'bg-muted font-medium text-foreground' : 'text-muted-foreground hover:text-foreground'}`} onClick={() => toggle(SPLIT_KEY, false, setSplitChoice)}>Unified</button>
+              <button type="button" aria-pressed={splitChoice} className={`border-l border-border px-2 py-0.5 ${splitChoice ? 'bg-muted font-medium text-foreground' : 'text-muted-foreground hover:text-foreground'}`} onClick={() => toggle(SPLIT_KEY, true, setSplitChoice)}>Split</button>
+            </span>
+          ) : (
+            <button type="button" aria-pressed={splitChoice} className={toggleClass(splitChoice)} onClick={() => toggle(SPLIT_KEY, !splitChoice, setSplitChoice)}>Side by side</button>
+          ))}
+          <button type="button" aria-pressed={hideWhitespace} className={mergedHeader ? `rounded border border-border px-2 py-0.5 text-[11px] ${hideWhitespace ? 'bg-muted font-medium text-foreground' : 'text-muted-foreground hover:text-foreground'}` : toggleClass(hideWhitespace)} onClick={() => toggle(WHITESPACE_KEY, !hideWhitespace, setHideWhitespace)}>{mergedHeader ? 'Ignore ws' : 'Hide whitespace'}</button>
         </span>
       </div>
 

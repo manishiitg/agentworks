@@ -1,4 +1,4 @@
-import { X } from 'lucide-react'
+import { Maximize2, Minimize2, X } from 'lucide-react'
 import type { WorkFilesView } from './useWorkFilesView'
 import type { FileSearchMode } from '../../utils/fileSearchRequest'
 import type { DevPreviewIndicator } from './useDevPreviewJobs'
@@ -19,6 +19,8 @@ export function CodePaneTabs({
   showTerminal,
   showPreview = false,
   previewStatus = null,
+  expanded = false,
+  onToggleExpand,
   onSelect,
   onClose,
 }: {
@@ -26,6 +28,8 @@ export function CodePaneTabs({
   showTerminal: boolean
   showPreview?: boolean
   previewStatus?: DevPreviewIndicator
+  expanded?: boolean
+  onToggleExpand?: () => void
   onSelect: (tab: CodePaneTab) => void
   onClose?: () => void
 }) {
@@ -49,8 +53,24 @@ export function CodePaneTabs({
       {tab.id === 'preview' && dotClass && <span className={`h-1.5 w-1.5 rounded-full ${dotClass}`} aria-hidden="true" />}
       {tab.label}
     </button>)}
-    {/* The pane's way out sits with its tabs, so the header below keeps a single back arrow (owner, 20 Nov). */}
-    {onClose && <button type="button" onClick={onClose} aria-label="Close" title="Back to the project menu" className="my-auto ml-auto flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"><X className="h-4 w-4" /></button>}
+    {/* The pane's width toggle and close control sit with its tabs so Changes needs no second header bar. */}
+    {(onToggleExpand || onClose) && (
+      <div className="my-auto ml-auto flex items-center gap-0.5">
+        {onToggleExpand && (
+          <button
+            type="button"
+            onClick={onToggleExpand}
+            aria-pressed={expanded}
+            aria-label={expanded ? 'Restore code pane width' : 'Expand code pane'}
+            title={expanded ? 'Restore split width' : 'Expand code pane'}
+            className="hidden h-7 w-7 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground md:flex"
+          >
+            {expanded ? <Minimize2 className="h-3.5 w-3.5" aria-hidden="true" /> : <Maximize2 className="h-3.5 w-3.5" aria-hidden="true" />}
+          </button>
+        )}
+        {onClose && <button type="button" onClick={onClose} aria-label="Close" title="Back to the project menu" className="flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"><X className="h-4 w-4" /></button>}
+      </div>
+    )}
   </div>
 }
 
