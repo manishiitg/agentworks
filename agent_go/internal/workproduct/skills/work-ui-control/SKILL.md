@@ -1,6 +1,6 @@
 ---
 name: work-ui-control
-description: Show the {{product}} project Dashboard in the side pane after creating or changing it, or when the person asks to see it.
+description: "Open or refresh the {{product}} project Dashboard in the side pane when created, updated, or requested."
 ---
 
 # {{product}} Dashboard pane

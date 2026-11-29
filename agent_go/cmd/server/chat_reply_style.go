@@ -36,18 +36,18 @@ var chatReplyStyleNotes = map[string]string{
 // turned Suggest Goal or Plan first off. The block's format is read by the screen (nextSteps.ts); keep them in step.
 const chatNextStepsNote = chatNextStepsBlock + chatNextStepsModes + chatNextStepsEnd
 
-const chatNextStepsBlock = "When you end a reply and the person's next choice is clear, finish the reply with a block: a line ```next, then one line of JSON {\"summary\": \"one or two plain sentences on where the work stands\", \"question\": \"one short question\", \"options\": [\"answer\", \"answer\"]}, then a line ```. Give two or three short answers written as the person would send them, the most likely first."
+const chatNextStepsBlock = "When a reply waits on a clear choice, end with a ```next block containing one JSON line: {\"summary\":\"1-2 sentences on status\",\"question\":\"short question\",\"options\":[\"most likely answer\",\"other answer\"]} (2-3 short user-phrased answers)."
 
-const chatNextStepsModes = " For big or multi-step work an answer may instead start a goal, {\"goal\": \"the check that says the work is done, e.g. every test in X passes\", \"label\": \"the same answer in plain words\"}, when there is a clear check for done, or a plan, {\"plan\": \"what to plan\", \"label\": \"...\"}, when the approach should be agreed before changing anything; the screen shows them as Start as goal and Plan first, and sends the label where the app has neither. Not for small asks."
+const chatNextStepsModes = " For multi-step work only, an option may be {\"goal\":\"clear done check\",\"label\":\"plain answer\"} (Start as goal) or {\"plan\":\"what to plan\",\"label\":\"...\"} (Plan first)."
 
-const chatNextStepsEnd = " Leave the block out when nothing is waiting on them, and never mention it."
+const chatNextStepsEnd = " Omit when nothing waits on the person; never mention the block."
 
 var chatUnrelatedTaskChoices = []string{"ask", "new_tab", "here"}
 
 // chatNewTabHow is how the agent opens the new tab; the sessions tool is in every project chat's tools.
-const chatNewTabHow = "a new tab is `sessions` action=open with place=beside and the request, in full, as its task"
+const chatNewTabHow = "`sessions` action=open with place=beside and the full request as task"
 
-const chatUnrelatedNewTabPrompt = "\n\nWhen the person asks in this chat for a piece of work unrelated to this chat's task, don't do it here: open a new tab for it (" + chatNewTabHow + ") and tell them in one line where it went (the person's choice)."
+const chatUnrelatedNewTabPrompt = "\n\nUnrelated work (the person's choice): do not handle unrelated tasks here; open a new tab (" + chatNewTabHow + ") and note in one line where it went."
 
 func normalizeChatUnrelatedTask(value string) (string, error) {
 	choice := strings.ToLower(strings.TrimSpace(value))
@@ -148,9 +148,9 @@ func chatReplyStylePrompt(identity ProductAgentIdentity) string {
 }
 
 // chatRulesOnlyPersonTurns limits the card and the unrelated-work question to the person's own messages.
-const chatRulesOnlyPersonTurns = " Only when answering a message the person typed in the app, never an agent message, a schedule, a Slack message or an automated event."
+const chatRulesOnlyPersonTurns = " App turns typed by the person only; never an agent message, schedule, Slack message, or automated event."
 
-const chatUnrelatedAskPrompt = "\n\nUnrelated work (the person's choice): if the person asks for a piece of work unrelated to this chat's task, don't start it yet: ask whether to open a new tab for it or do it here, then follow the answer (" + chatNewTabHow + ")." + chatRulesOnlyPersonTurns
+const chatUnrelatedAskPrompt = "\n\nUnrelated work (the person's choice): before starting unrelated work, ask whether to open a new tab or do it here, then follow the answer (" + chatNewTabHow + ")." + chatRulesOnlyPersonTurns
 
 // chatRulesTurnNote is the note for this turn's message, or "": on the person's own app turn only a due reminder
 // (reminderDue); on any other turn, while a rule is on, a line saying the rules don't apply to it.

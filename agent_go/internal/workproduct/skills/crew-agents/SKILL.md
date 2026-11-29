@@ -1,6 +1,6 @@
 ---
 name: crew-agents
-description: "Read before working with this project's other tabs (agents) or the person's own agents - asking, opening, forking and naming tabs, starting helpers with a task (fresh or forked, under or beside you), coordinating work across agents, answers that arrive later, function tabs and AgentBridge agents."
+description: "Work with project agent tabs: list, open, fork, group, message, coordinate, and Continue online."
 ---
 
 # Agents in this project

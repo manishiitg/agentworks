@@ -1,6 +1,6 @@
 ---
 name: software-work
-description: Investigate engineering incidents, quality assurance and security findings, and run a web app or API others can open.
+description: "Investigate incidents, QA/security findings, or run web apps and APIs others can open."
 ---
 
 # Software work

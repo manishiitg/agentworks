@@ -1,7 +1,6 @@
 ---
 name: panel-channels
-description: Connect Google, Slack, WhatsApp or email and use the selected account.
-  Share working entry points through those channels.
+description: "Connect and use Google, Slack, WhatsApp, or email accounts in this project."
 metadata:
   version: 2.0.1
   panel-tools:

@@ -1,6 +1,6 @@
 ---
 name: python-workflows
-description: Read before creating or changing a workflow in a project. New workflows are Python scripts (script.json plus main.py with the agentworks helpers); covers task paths, helper files, typed inputs, saved settings, agents, checks, the database and durable files.
+description: "Create or edit the project's single Python workflow (script.json, main.py, inputs, agents, checks)."
 ---
 
 # Write a workflow as a Python script

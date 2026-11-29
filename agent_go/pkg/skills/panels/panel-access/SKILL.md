@@ -1,8 +1,6 @@
 ---
 name: panel-access
-description: Share a product, select accounts, secrets and connections, contact
-  agents, or work with the Team (the Team kit, asks and Needs-you cards). Use existing
-  access and keep personal information private.
+description: "Share projects, Bots, Team (kit, asks, Needs-you), accounts, secrets, MCP connections, and agents."
 metadata:
   version: 2.0.0
   panel-tools:

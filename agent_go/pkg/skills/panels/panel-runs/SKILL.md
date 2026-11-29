@@ -1,7 +1,6 @@
 ---
 name: panel-runs
-description: Run work, inspect results and logs, or find a saved chat. Read the procedure
-  for the current product.
+description: "Run project work, inspect run logs and results, or read saved chat history."
 metadata:
   version: 2.0.0
   panel-tools:

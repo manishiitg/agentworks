@@ -1,6 +1,6 @@
 ---
 name: crew-laptop
-description: Read when the person asks what you can reach on their computer, asks for folder, full laptop or Mac access, Computer use (desktop apps, click/type/screenshot), or laptop commands, and whenever a command or file read says "Operation not permitted" or is refused. Covers setup and the separate file, terminal and desktop capabilities.
+description: "Mac/laptop access: folders, Computer use, terminal commands, or Operation not permitted errors."
 ---
 
 # Folders and laptop connections
