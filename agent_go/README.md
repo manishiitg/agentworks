@@ -46,7 +46,6 @@ Complex Objective → Structured Plan → Tool Execution → Fact-Checking → V
 - **🧠 Intelligent Planning**: LLM-powered strategic planning with adaptive execution
 - **🔧 Multi-MCP Integration**: 12+ MCP servers supporting AWS, GitHub, Database, Kubernetes, and more
 - **✅ Fact-Checking Validation**: Prevents hallucinations with external validation
-- **📊 Comprehensive Observability**: Full event tracing with Langfuse integration
 - **⚡ Production Ready**: Enterprise-grade error handling and monitoring
 - **🔄 Iterative Execution**: Plans evolve based on execution results
 - **🎯 Configurable Agent Modes**: Simple vs. ReAct reasoning modes
@@ -255,113 +254,6 @@ Both modes support these flags:
 ./mcp-agent mcp-agent bedrock-run --config my-servers.json myserver "Hello"
 ```
 
-## Observability & Tracing
-
-The agent includes comprehensive observability features for monitoring and debugging:
-
-### Tracing Providers
-
-Configure tracing via the `TRACING_PROVIDER` environment variable:
-
-```bash
-# Console tracing (development/debugging)
-TRACING_PROVIDER=console ./mcp-agent mcp-agent bedrock-run filesystem "List files"
-
-# Langfuse tracing (production monitoring)
-TRACING_PROVIDER=langfuse ./mcp-agent mcp-agent bedrock-run filesystem "List files"
-
-# No tracing (default)
-./mcp-agent mcp-agent bedrock-run filesystem "List files"
-```
-
-### Langfuse Integration
-
-For production observability, configure Langfuse credentials:
-
-```bash
-# Set Langfuse credentials
-export LANGFUSE_PUBLIC_KEY=pk-lf-your-public-key
-export LANGFUSE_SECRET_KEY=sk-lf-your-secret-key
-export LANGFUSE_BASE_URL=https://cloud.langfuse.com  # optional
-export TRACING_PROVIDER=langfuse
-
-# Run with Langfuse tracing
-./mcp-agent mcp-agent bedrock-run filesystem "What files are available?"
-```
-
-### Environment Configuration
-
-The agent supports automatic `.env` file loading:
-
-```bash
-# Create .env file
-cat > .env << EOF
-LANGFUSE_PUBLIC_KEY=pk-lf-your-public-key
-LANGFUSE_SECRET_KEY=sk-lf-your-secret-key
-LANGFUSE_BASE_URL=https://cloud.langfuse.com
-TRACING_PROVIDER=langfuse
-LANGFUSE_DEBUG=true
-EOF
-
-# Credentials will be loaded automatically
-./mcp-agent mcp-agent bedrock-run filesystem "List files"
-```
-
-### What Gets Traced
-
-The observability system captures:
-
-#### **Agent Initialization**
-- MCP server connection and handshake
-- Tool discovery and conversion
-- Bedrock LLM initialization
-- Configuration validation
-
-#### **Conversation Flow**
-- Complete conversation traces with hierarchical spans
-- LLM generation spans with token usage metrics
-- Tool execution spans with parameters and results
-- Error handling and status tracking
-
-#### **Detailed Metrics**
-- **Token Usage**: Input/output/total tokens for each LLM call
-- **Timing**: Precise start/end times for all operations  
-- **Tool Parameters**: Complete tool call arguments and responses
-- **Model Information**: Model ID, temperature, and other parameters
-
-### Console Tracing Output
-
-Console tracing provides rich, structured output:
-
-```
-08:52:04.021 [TRACE START] console-5 | agent-conversation (Go Bedrock) | {"question":"list files"}
-08:52:04.021 [SPAN START] console-5 | agent-processing | null
-08:52:04.021 [GEN START] parent=console-6 model=apac.anthropic.claude-sonnet-4-20250514-v1:0 | LLM Call
-08:52:06.445 [GEN END] console-7 | {"usage":{"input":2390,"output":63,"total":2453,"unit":"TOKENS"}}
-08:52:06.445 [SPAN START] console-6 | tool-execution-list_allowed_directories | {}
-08:52:06.448 [SPAN END] console-8 | {"output":{"content":[{"type":"text","text":"Allowed directories..."}]}}
-```
-
-### Langfuse Dashboard
-
-When using Langfuse, traces appear in the web dashboard with:
-
-- **Hierarchical trace visualization** showing conversation flow
-- **Token usage analytics** and cost tracking
-- **Performance metrics** and timing analysis
-- **Tool execution details** with full parameters and responses
-- **Error tracking** and debugging information
-
-### Implementation Details
-
-The observability system features:
-
-- **Shared State Pattern**: Mirrors Python Langfuse implementation for consistency
-- **Background Processing**: Non-blocking event batching and transmission
-- **Graceful Fallback**: Automatically falls back to console tracing if Langfuse fails
-- **Production Ready**: Configurable batching, timeouts, and error handling
-- **Thread Safe**: Proper mutex protection for concurrent access
-
 ## 🎯 **3-Agent Orchestrator: How It Works**
 
 ### **Complete Workflow Architecture**
@@ -471,9 +363,6 @@ The 3-agent orchestrator integrates with **12+ MCP servers** across multiple pro
 ```bash
 # Enable verbose logging
 ../bin/orchestrator test orchestrator-flow --log-file logs/debug.log --debug
-
-# Monitor Langfuse traces
-../bin/orchestrator test langfuse get --log-file logs/traces.log
 
 # Check MCP server health
 ../bin/orchestrator test connection-pool --log-file logs/health.log
@@ -588,7 +477,6 @@ agent_go/
 - **🏗️ 3-Agent Orchestrator**: Complete Planning → Execution → Validation workflow
 - **🔧 Multi-MCP Integration**: 12+ servers across HTTP, SSE, and stdio protocols
 - **✅ Fact-Checking Validation**: Prevents hallucinations with external validation
-- **📊 Enterprise Observability**: Full Langfuse tracing and event monitoring
 - **⚡ Production Performance**: Optimized for reliability and speed
 
 ### **🎯 Key Achievements**

@@ -443,7 +443,7 @@ type agentMetricsImpl struct {
 // NewLLMAgentWrapper creates a new LLM agent wrapper.
 func NewLLMAgentWrapper(ctx context.Context, config LLMAgentConfig, tracer observability.Tracer, logger loggerv2.Logger) (*LLMAgentWrapper, error) {
 	if tracer == nil {
-		tracer = observability.GetTracer("noop")
+		tracer = observability.NoopTracer{}
 	}
 	return NewLLMAgentWrapperWithTrace(ctx, config, tracer, "", logger)
 }

@@ -123,7 +123,6 @@ func TestValidateSlackRouteMutationPreservesProfileWorkspaceOwner(t *testing.T) 
 // boundary is stubbed; no real user chat is messaged.
 func TestBotFollowUpReachesRetainedMuseThroughQueryP0(t *testing.T) {
 	f, _ := newExternalCrewCommandFixture(t)
-	t.Setenv("TRACING_PROVIDER", "noop")
 	const sessionID = "bot-steer-query-p0"
 	const userID = "owner"
 	store := internalevents.NewEventStore(20)
@@ -191,7 +190,6 @@ func TestBotFollowUpReachesRetainedMuseThroughQueryP0(t *testing.T) {
 // PLAT-746-973/974: real query admission, only external terminal delivery stubbed.
 func TestClaimedSteerReachesRetainedRuntimeWithoutRelaunch(t *testing.T) {
 	f, _ := newExternalCrewCommandFixture(t)
-	t.Setenv("TRACING_PROVIDER", "noop")
 	const sessionID = "queued-steer-query-p0"
 	const userID = "owner"
 	store := internalevents.NewEventStore(20)

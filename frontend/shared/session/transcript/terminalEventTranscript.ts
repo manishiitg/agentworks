@@ -106,7 +106,7 @@ const NON_TRANSCRIPT_TYPES = new Set([
   // are not part of the readable conversation and must not fall through
   // EventDispatcher as noisy "Unknown Event Type" JSON cards.
   'cache_event',
-  // MCP connection lifecycle likewise exists only as Langfuse/LangSmith
+  // MCP connection lifecycle likewise exists only as tracer
   // tracer spans; the bridge already skips it, this keeps stored history
   // from rendering it as an unknown card.
   'mcp_server_connection_start',

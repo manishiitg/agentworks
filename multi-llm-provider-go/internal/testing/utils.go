@@ -22,7 +22,7 @@ func (n *NoopTracer) EndTrace(traceID interfaces.TraceID, output interface{}) {
 }
 
 // InitializeTracer initializes a no-op tracer for testing
-// In the main module, this would initialize Langfuse or other tracers
+// In the main module, this would initialize tracers
 func InitializeTracer(logger interfaces.Logger) interfaces.Tracer {
 	// For standalone testing, always use no-op tracer
 	// The main module can override this if needed

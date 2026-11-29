@@ -167,8 +167,7 @@ Parallel to the cache contract above, but with a key asymmetry:
 - **Belt-and-suspenders**: also set
   `gi.Additional["reasoning_tokens"]` to the same value. The cost
   ledger pipeline doesn't currently read this key, but downstream
-  sinks that forward `gi.Additional` verbatim (Langfuse,
-  inspector debug, observability traces) consume it under this
+  sinks that forward `gi.Additional` verbatim (inspector debug, observability traces) consume it under this
   canonical name.
 - **Provider-specific diagnostics** (optional): mirror under a
   prefixed key like `claude_extended_thinking_tokens` for per-provider analysis

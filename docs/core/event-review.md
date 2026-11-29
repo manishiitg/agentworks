@@ -96,13 +96,13 @@ NEVER-DISPLAYED = hidden/nulled; RETENTION-ONLY = kept in store, never rendered.
 
 ## BRIDGE-SKIPPED, FILTERED-BY-DESIGN (1)
 
-- [ ] `cache_event` — P: none | C: mcp/observability/*` tracers (Langfuse/LangSmith spans)
+- [ ] `cache_event` — P: none | C: mcp/observability/*` tracers
 
 ## OBSERVABILITY-ONLY (3)
 
 - [ ] `comprehensive_cache_event` — P: mcp/mcpcache/integration.go` (`EmitComprehensiveCacheEvent`, called from `agent/conversation.go` and cache connect paths) | C: mcp/observability/*` tracers only. The streaming tracer forwards to SSE solely for `*events.AgentEvent`; this is a `*mcpcache.ComprehensiveCacheEvent`, so it is type-assertion-filtered and never reaches the wire. Dedicated renderer (`ComprehensiveCacheEvent.tsx`) deleted 2026-09-22; also listed in bridge `SKIP_EVENTS` / store `NEVER_SHOW_EVENTS` as belt-and-braces.
-- [ ] `mcp_server_connection_end` — P: mcp/agent/connection_session.go, go/cmd/schema-gen/main.go | C: mcp/observability/langfuse_tracer.go`, `langsmith_tracer.go` (connection spans)
-- [ ] `mcp_server_connection_start` — P: mcp/agent/connection_session.go, go/cmd/schema-gen/main.go | C: mcp/observability/langfuse_tracer.go`, `langsmith_tracer.go` (connection spans)
+- [ ] `mcp_server_connection_end` — P: mcp/agent/connection_session.go, go/cmd/schema-gen/main.go | C: none (tracers removed)
+- [ ] `mcp_server_connection_start` — P: mcp/agent/connection_session.go, go/cmd/schema-gen/main.go | C: none (tracers removed)
 
 ## TELEMETRY-DEMOTE (1)
 

@@ -23,12 +23,6 @@ func (api *StreamingAPI) handleHealth(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
 
-	// Get current tracing provider
-	tracingProvider := os.Getenv("TRACING_PROVIDER")
-	if tracingProvider == "" {
-		tracingProvider = "noop"
-	}
-
 	json.NewEncoder(w).Encode(map[string]interface{}{
 		"status":  "healthy",
 		"time":    time.Now(),
@@ -43,7 +37,6 @@ func (api *StreamingAPI) handleHealth(w http.ResponseWriter, r *http.Request) {
 			"model":            api.config.ModelID,
 			"temperature":      api.config.Temperature,
 			"max_turns":        api.config.MaxTurns,
-			"tracing_provider": tracingProvider,
 		},
 	})
 }
@@ -78,12 +71,6 @@ func (api *StreamingAPI) handleCapabilities(w http.ResponseWriter, r *http.Reque
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusOK)
 
-	// Get current tracing provider
-	tracingProvider := os.Getenv("TRACING_PROVIDER")
-	if tracingProvider == "" {
-		tracingProvider = "noop"
-	}
-
 	json.NewEncoder(w).Encode(map[string]interface{}{
 		"providers":    append([]string(nil), supportedLLMProviders...),
 		"streaming":    true,
@@ -91,10 +78,6 @@ func (api *StreamingAPI) handleCapabilities(w http.ResponseWriter, r *http.Reque
 		"native_plans": nativePlanProgramCapabilities(),
 		"sse":          true,
 		"agent_modes":  []string{"multi-agent", "workflow"},
-		"tracing": map[string]interface{}{
-			"enabled":  tracingProvider != "noop",
-			"provider": tracingProvider,
-		},
 		"workspace":     map[string]interface{}{},
 		"servers":       []string{},
 		"local_mode":    IsLocalMode(),

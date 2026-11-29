@@ -10,7 +10,7 @@ Supporting packages include:
 
 - `mcpclient`: MCP connections, configuration, OAuth and tool discovery.
 - `llm`: provider integration and event adaptation.
-- `events` and `observability`: runtime events and configured tracers, including LangSmith.
+- `events` and `observability`: runtime events and the tracer interface.
 - `agent/codeexec`: session-scoped tool execution and the shell bridge.
 - `cmd/mcpbridge`: the MCP bridge executable used by coding agents.
 

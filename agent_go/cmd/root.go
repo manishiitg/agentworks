@@ -81,8 +81,6 @@ func init() {
 
 	// Global flags
 	rootCmd.PersistentFlags().StringVar(&cfgFile, "config", "", "config file (default is $HOME/.mcp-agent.yaml)")
-	rootCmd.PersistentFlags().String("trace-provider", "console", "tracing provider (console, langfuse, noop)")
-	rootCmd.PersistentFlags().String("langfuse-host", "https://cloud.langfuse.com", "Langfuse host URL")
 	rootCmd.PersistentFlags().Bool("debug", false, "enable debug logging")
 	rootCmd.PersistentFlags().Int("max-turns", 500, "maximum conversation turns per agent")
 	rootCmd.PersistentFlags().Float64("temperature", 0.0, "LLM temperature")
@@ -97,8 +95,6 @@ func init() {
 
 	// Bind flags to viper
 	viper.BindPFlag("config", rootCmd.PersistentFlags().Lookup("config"))
-	viper.BindPFlag("trace-provider", rootCmd.PersistentFlags().Lookup("trace-provider"))
-	viper.BindPFlag("langfuse-host", rootCmd.PersistentFlags().Lookup("langfuse-host"))
 	viper.BindPFlag("debug", rootCmd.PersistentFlags().Lookup("debug"))
 	viper.BindPFlag("max-turns", rootCmd.PersistentFlags().Lookup("max-turns"))
 	viper.BindPFlag("temperature", rootCmd.PersistentFlags().Lookup("temperature"))

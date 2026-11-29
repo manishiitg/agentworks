@@ -762,13 +762,6 @@ func runServer(cmd *cobra.Command, args []string) {
 	fmt.Printf("🚀 Starting Streaming API Server\n")
 	fmt.Printf("📡 Host: %s:%d\n", config.Host, config.Port)
 	fmt.Printf("🤖 Primary Provider: %s | Model: %s\n", config.Provider, config.ModelID)
-	// Show tracing configuration
-	tracingProvider := os.Getenv("TRACING_PROVIDER")
-	if tracingProvider == "" {
-		tracingProvider = "noop"
-	}
-	fmt.Printf("📊 Tracing: %s\n", tracingProvider)
-
 	fmt.Printf("🌐 CORS Origins: %v\n", config.CORSOrigins)
 	fmt.Printf("🔒 LLM Config Locked: %v (Env: %s)\n", isGlobalLLMConfigLocked(), os.Getenv("LLM_CONFIG_LOCKED"))
 
@@ -1783,13 +1776,8 @@ func (api *StreamingAPI) handleQuery(w http.ResponseWriter, r *http.Request) {
 		queryID = ask.Query
 	}
 
-	// Initialize Langfuse tracing - single trace for entire conversation
-	// Read tracing provider from environment variable, default to "noop"
-	tracingProvider := os.Getenv("TRACING_PROVIDER")
-	if tracingProvider == "" {
-		tracingProvider = "noop"
-	}
-	tracer := observability.GetTracer(tracingProvider)
+	// One trace for the whole conversation; the in-app event stream is the only tracer.
+	var tracer observability.Tracer = observability.NoopTracer{}
 	traceName := fmt.Sprintf("agent-conversation: %s", r.Header.Get("X-Session-ID"))
 	if traceName == "agent-conversation: " {
 		traceName = fmt.Sprintf("agent-conversation: %s", queryID)
