@@ -362,6 +362,7 @@ func (api *StreamingAPI) continueOnlineMove(userID, key string) {
 		var created struct {
 			Project string `json:"project"`
 			Name    string `json:"name"`
+			Team    string `json:"team"`
 		}
 		_ = json.Unmarshal([]byte(made), &created)
 		if err != nil || created.Project == "" {
@@ -370,6 +371,12 @@ func (api *StreamingAPI) continueOnlineMove(userID, key string) {
 				why = laptopActionErrorText(err.Error())
 			}
 			fail(n, "The online project could not be made: "+why+". Try again.")
+			return
+		}
+		if created.Team != "in its Users" {
+			// The online agent starts only in a project the Team is in: stop here, not two steps later. Try again makes
+			// the same call, which returns the same project and adds the Team again.
+			fail(n, "Made "+plan.ProjectName+", but the Team could not be added to it ("+strings.TrimPrefix(created.Team, "not added: ")+"). Try again, or add the Team on its Access page (Users).")
 			return
 		}
 		update(func() {

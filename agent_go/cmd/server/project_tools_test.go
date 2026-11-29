@@ -150,6 +150,24 @@ func TestProjectCreationNativeAndMCPUseTheSameAction(t *testing.T) {
 				if a["kind"] != kind || b["duplicate"] != true || a["workflow_id"] != b["workflow_id"] || a["crew_id"] != b["crew_id"] {
 					t.Fatalf("retry minted another project: %s / %s", first, again)
 				}
+				// #4520: once the project a key made is deleted, the same key makes a new project, never the deleted ID.
+				binding, err := resolveProductProjectBindingWithStore(t.Context(), "owner", profile, a["crew_id"].(string), defaultProductProjectStore())
+				if err != nil {
+					t.Fatal(err)
+				}
+				folder := filepath.FromSlash(binding.WorkspacePath)
+				if !filepath.IsAbs(folder) {
+					folder = filepath.Join(f.docs, folder)
+				}
+				if err = os.RemoveAll(folder); err != nil {
+					t.Fatal(err)
+				}
+				remade, err := tool.exec(t.Context(), args)
+				var c map[string]any
+				_ = json.Unmarshal([]byte(remade), &c)
+				if err != nil || c["duplicate"] == true || c["crew_id"] == nil || c["crew_id"] == a["crew_id"] {
+					t.Fatalf("a deleted project's key returned it again: %s (%v)", remade, err)
+				}
 				if id, ok := a["workflow_id"].(string); ok {
 					_, m, e := findWorkflowManifestByID(t.Context(), id)
 					if e != nil || m == nil || m.CreatedBy != "owner" {

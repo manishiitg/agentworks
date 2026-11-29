@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -134,6 +135,15 @@ func (api *StreamingAPI) externalCreateProject(w http.ResponseWriter, r *http.Re
 		externalFailure(w, err)
 		return
 	}
+	reserved := identity
+	if response != "" && kind == "crew" {
+		// The project this key made was deleted since: make a new one with a new ID instead of handing back the deleted
+		// one (#4520: a replayed ID made every call after it fail with "not found").
+		if gone := api.createdCrewGone(r.Context(), claims.UserID, response); gone != "" {
+			reserved = uuid.NewSHA1(uuid.NameSpaceURL, []byte("project-create-again\x00"+identity+"\x00"+gone)).String()
+			response = ""
+		}
+	}
 	if response != "" && previous != fingerprint {
 		externalError(w, 409, "idempotency_conflict", "This key already names a different creation request. Use a new key for a new project.")
 		return
@@ -156,7 +166,7 @@ func (api *StreamingAPI) externalCreateProject(w http.ResponseWriter, r *http.Re
 			externalError(w, 400, "invalid_arguments", err.Error())
 			return
 		}
-		id, setupErr := api.createWorkspaceFromSpec(r.Context(), claims, crewProfileID, value, true, identity)
+		id, setupErr := api.createWorkspaceFromSpec(r.Context(), claims, crewProfileID, value, true, reserved)
 		if id == "" && setupErr != nil {
 			externalError(w, 400, "creation_failed", externalCrewCreateError(id, setupErr))
 			return
@@ -221,4 +231,24 @@ func (api *StreamingAPI) registerProjectTools(reg definitionToolRegistrar, gate 
 		}
 		return w.Body.String(), nil
 	}, "workspace_advanced")
+}
+
+// createdCrewGone is the ID of the project a saved creation receipt names when that project no longer exists.
+func (api *StreamingAPI) createdCrewGone(ctx context.Context, userID, response string) string {
+	var receipt map[string]any
+	if json.Unmarshal([]byte(response), &receipt) != nil || api.agentProfiles == nil {
+		return ""
+	}
+	id, _ := receipt["crew_id"].(string)
+	if id == "" {
+		return ""
+	}
+	profile, err := api.agentProfiles.Resolve(crewProfileID, 0, userID)
+	if err != nil {
+		return ""
+	}
+	if _, err := resolveProductProjectBindingWithStore(ctx, userID, profile, id, defaultProductProjectStore()); errors.Is(err, errProjectNotFound) {
+		return id
+	}
+	return ""
 }
