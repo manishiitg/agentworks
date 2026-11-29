@@ -22,8 +22,10 @@ type museMSPItem struct {
 	Tool          string `json:"tool"`
 	Args          string `json:"args"`
 	VisibleOutput string `json:"visibleOutput"`
-	FailureReason string `json:"failureReason"`
-	TokensBefore  int    `json:"tokensBefore"`
+	// OutputRef is the tool's whole stored output when VisibleOutput is trimmed.
+	OutputRef     *museMSPOutputRef `json:"outputRef"`
+	FailureReason string            `json:"failureReason"`
+	TokensBefore  int               `json:"tokensBefore"`
 	// WakeSourceDescriptions names the Monitors that woke Muse for this reply.
 	WakeSourceDescriptions []string `json:"wakeSourceDescriptions"`
 	TokensAfter            int      `json:"tokensAfter"`
@@ -125,7 +127,7 @@ func (a *MuseCLIAdapter) consumeMuseMSPTurn(ctx context.Context, s *museMSPSessi
 						toolStarts[item.ItemID] = time.Now()
 						emit(llmtypes.StreamChunk{Type: llmtypes.StreamChunkTypeToolCallStart, ToolName: item.Tool, ToolCallID: item.ItemID, ToolArgs: item.Args, Metadata: meta(nil)})
 					} else if msg.Method == "item/completed" {
-						result := item.VisibleOutput
+						result := museMSPFullOutput(ctx, s, item)
 						if result == "" {
 							result = item.FailureReason
 						}

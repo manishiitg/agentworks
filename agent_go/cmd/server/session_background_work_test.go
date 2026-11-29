@@ -13,6 +13,7 @@ import (
 	"github.com/manishiitg/multi-llm-provider-go/llmtypes"
 	"github.com/manishiitg/multi-llm-provider-go/pkg/adapters/claudecode"
 	"github.com/manishiitg/multi-llm-provider-go/pkg/adapters/codexcli"
+	"github.com/manishiitg/multi-llm-provider-go/pkg/adapters/musecli"
 )
 
 // PLAT-705: the chat's background-work list and per-item Stop are scoped to the
@@ -56,6 +57,21 @@ func TestSessionBackgroundWorkIsOwnerScoped(t *testing.T) {
 	}
 	stopCodexBackgroundCommand = func(owner, id string) bool {
 		stoppedCommands = append(stoppedCommands, owner+"/"+id)
+		return true
+	}
+
+	// #4711: a Muse background command is listed and stopped the same way.
+	var stoppedMuse []string
+	oldMuse, oldStopMuse := museBackgroundCommands, stopMuseBackgroundCommand
+	defer func() { museBackgroundCommands, stopMuseBackgroundCommand = oldMuse, oldStopMuse }()
+	museBackgroundCommands = func(owner string) []musecli.MuseBackgroundCommand {
+		if owner != "chat-a" {
+			return nil
+		}
+		return []musecli.MuseBackgroundCommand{{ID: "task-1", Label: "npm start", StartedAt: time.Now()}}
+	}
+	stopMuseBackgroundCommand = func(owner, id string) bool {
+		stoppedMuse = append(stoppedMuse, owner+"/"+id)
 		return true
 	}
 
@@ -105,12 +121,24 @@ func TestSessionBackgroundWorkIsOwnerScoped(t *testing.T) {
 	var body struct {
 		Items []SessionBackgroundWorkItem `json:"items"`
 	}
-	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil || len(body.Items) != 3 {
+	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil || len(body.Items) != 4 {
 		t.Fatalf("owner list = %d %s", w.Code, w.Body.String())
 	}
-	kinds := map[string]SessionBackgroundWorkItem{}
+	kinds, byID := map[string]SessionBackgroundWorkItem{}, map[string]SessionBackgroundWorkItem{}
 	for _, item := range body.Items {
-		kinds[item.Kind] = item
+		if item.ID != "muse-command:task-1" {
+			kinds[item.Kind] = item
+		}
+		byID[item.ID] = item
+	}
+	if muse := byID["muse-command:task-1"]; muse.Kind != "native_command" || !muse.CanStop || muse.Label != "npm start" {
+		t.Fatalf("Muse command in the owner list = %+v", muse)
+	}
+	if w := call("POST", "/api/sessions/chat-a/background-work/muse-command:task-1/stop", "mallory"); w.Code != http.StatusNotFound || len(stoppedMuse) != 0 {
+		t.Fatalf("another user stopped the Muse command: code=%d stopped=%v", w.Code, stoppedMuse)
+	}
+	if w := call("POST", "/api/sessions/chat-a/background-work/muse-command:task-1/stop", "alice"); w.Code != http.StatusOK || len(stoppedMuse) != 1 || stoppedMuse[0] != "chat-a/task-1" {
+		t.Fatalf("owner stop of the Muse command: code=%d stopped=%v", w.Code, stoppedMuse)
 	}
 	if step := kinds["step"]; !step.CanStop || step.Status != "Working on Collect sources" {
 		t.Fatalf("owner list = %s", w.Body.String())
