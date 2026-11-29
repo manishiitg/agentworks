@@ -510,7 +510,10 @@ export function useWorkChatTab(
           const listed = new Set(agents.map(agent => agent.session_id).filter(Boolean))
           for (const tab of Object.values(state.chatTabs)) {
             if (!belongsToWorkProject(tab, target.id)) continue
-            if (tab.sessionId && !listed.has(tab.sessionId) && tab.metadata?.agentProfileTabCanWrite !== true) {
+            // Teammates' agents and the person's online agents come from their own lists (teamSideChats,
+            // onlineAgentSideChats), never this one; closing them here re-opened them on every project open.
+            const otherList = tab.metadata?.agentProfileConversationKey?.startsWith(`${target.id}:team:`) || !!tab.metadata?.agentProfileOnlineProject
+            if (tab.sessionId && !otherList && !listed.has(tab.sessionId) && tab.metadata?.agentProfileTabCanWrite !== true) {
               void state.closeTab(tab.tabId, false)
               continue
             }
