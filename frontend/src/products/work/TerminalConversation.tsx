@@ -113,7 +113,8 @@ export function TerminalConversationHeader({ selection, close }: { selection: Te
   </div>
 }
 
-/** Conversation above, one Ask box below; a hidden chat keeps the same layout with a private note. */
+/** Conversation above, one Ask box below. When the chat can't be shown (Agent only, or its Mac offline) the Ask thread
+ * takes the whole space, with the note in it, instead of a 288px box under an empty note. */
 export function TerminalConversation({ selection }: { selection: TerminalConversationSelection }) {
   const { team: { view, error }, agent, reachable, hidden, privateLine, place } = useNativeIdentity(selection)
   const name = agent?.name || selection.agent.name
@@ -123,9 +124,8 @@ export function TerminalConversation({ selection }: { selection: TerminalConvers
   const online = reachable?.online ?? agent?.online
   const offline = !selection.owner && online === false
   return <section aria-label={`${selection.agent.name} conversation`} className="flex min-h-0 flex-1 flex-col">
-    {hidden ? <p className="flex min-h-0 flex-1 items-center justify-center px-6 py-8 text-center text-sm text-muted-foreground"><span>{privateLine}</span></p>
-      : offline ? <p role="status" className="flex min-h-0 flex-1 items-center justify-center px-6 py-8 text-center text-sm text-muted-foreground">{place} is offline, so this chat can't be shown right now. It shows here again when it's back.</p>
-      : <TerminalTranscript target={selection.target} agent={selection.agent} />}
-    <TeammateAsk target={selection.target} address={address} name={name} where={place} online={online} enabled={enabled} agent={{cli:reachable?.cli||agent?.cli,engine:reachable?.engine||agent?.engine,model_id:reachable?.model_id||agent?.model_id,reasoning_effort:reachable?.reasoning_effort||agent?.reasoning_effort}} scope={`${selection.identity}:${selection.target.connection}:${selection.target.project}:${selection.agent.id}`} />
+    {!hidden && !offline && <TerminalTranscript target={selection.target} agent={selection.agent} />}
+    <TeammateAsk target={selection.target} address={address} name={name} where={place} online={online} enabled={enabled} agent={{cli:reachable?.cli||agent?.cli,engine:reachable?.engine||agent?.engine,model_id:reachable?.model_id||agent?.model_id,reasoning_effort:reachable?.reasoning_effort||agent?.reasoning_effort}} scope={`${selection.identity}:${selection.target.connection}:${selection.target.project}:${selection.agent.id}`}
+      note={hidden ? privateLine : offline ? `${place} is offline, so this chat can't be shown right now. It shows here again when it's back.` : undefined} />
   </section>
 }
