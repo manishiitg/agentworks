@@ -9,6 +9,15 @@ project-level bot. Projects on a Mac do not make bots, but can add bots from the
 
 Use the `bots` tool (in a project chat, `get` and `set` default to this project).
 
+## When a bot is worth it
+
+A bot is an agent with the access and know-how for one area, offered to others: Ask for open questions in that area,
+functions for set jobs. Suggest one only when that access or know-how is hard to hand to everyone (server logs, a
+database, a code checkout, built-up skills and memory). Otherwise suggest the simpler option:
+
+- regular updates for a team: a schedule or Watcher that posts to Slack (panel-automations), no bot;
+- know-how that fits in a skill, and people already have the access: a Team skill, so everyone's own agent does it.
+
 ## Make or change a bot
 
 Only the agent's maker (the project's owner or a co-owner) can do this. Read first, then change:

@@ -68,6 +68,7 @@ export function BotCard({ workspace, agentKey, onAsk, onSummary }: { workspace: 
       {onAsk && <button type="button" title="Ask AI to set up this bot" aria-label="Ask AI to set up this bot" onClick={() => onAsk(SETUP_ASK)} className="rounded-md px-1.5 py-0.5 text-primary hover:bg-muted">✦</button>}
     </div>
     <p className="text-[11px] text-muted-foreground">Others add it to their projects and chat with it privately. It runs with this project's setup; they pay for their use.</p>
+    {!state.on && <p className="text-[11px] text-muted-foreground">Worth it when this agent has access or know-how others don't. For regular updates, a schedule that posts to Slack is simpler.</p>}
     {state.on && <>
       <div className="rounded-lg border border-border p-2">
         <p className="mb-1.5 text-[11px] text-muted-foreground">How it shows in Bots</p>
