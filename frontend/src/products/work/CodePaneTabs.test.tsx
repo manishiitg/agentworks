@@ -54,3 +54,21 @@ it('maps the file search shortcuts on Mac and other computers', () => {
   expect(fileSearchShortcut(key('KeyF', { metaKey: true }))).toBeNull()
   expect(fileSearchShortcut(key('KeyP'))).toBeNull()
 })
+
+it('renders optional expand width toggle beside close button', () => {
+  const onToggleExpand = vi.fn()
+  const onClose = vi.fn()
+  const host = document.createElement('div'); document.body.append(host)
+  const root = createRoot(host)
+  act(() => root.render(<CodePaneTabs active="changes" showTerminal expanded={false} onToggleExpand={onToggleExpand} onSelect={() => {}} onClose={onClose} />))
+  const expandBtn = host.querySelector('button[aria-label="Expand code pane"]') as HTMLButtonElement
+  expect(expandBtn).toBeTruthy()
+  expect(expandBtn.getAttribute('aria-pressed')).toBe('false')
+  act(() => expandBtn.click())
+  expect(onToggleExpand).toHaveBeenCalledTimes(1)
+  act(() => root.render(<CodePaneTabs active="changes" showTerminal expanded onToggleExpand={onToggleExpand} onSelect={() => {}} onClose={onClose} />))
+  const restoreBtn = host.querySelector('button[aria-label="Restore code pane width"]') as HTMLButtonElement
+  expect(restoreBtn).toBeTruthy()
+  expect(restoreBtn.getAttribute('aria-pressed')).toBe('true')
+  act(() => root.unmount())
+})

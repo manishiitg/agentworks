@@ -14,7 +14,9 @@ vi.mock('../../services/api', async (importOriginal) => {
   }
 })
 vi.mock('./ChangesCommit', () => ({ ChangesCommit: () => null }))
-vi.mock('./ReplyFileViewer', () => ({ ReplyFileViewer: () => null }))
+vi.mock('./ReplyFileViewer', () => ({
+  ReplyFileViewer: ({ headerStart }: { headerStart?: unknown }) => <div data-testid="mock-reply-viewer">{headerStart as never}</div>,
+}))
 vi.mock('./DiffReviewBatch', () => ({
   DiffReviewBatchTray: () => null,
   FileCommentCountBadge: () => null,
@@ -244,6 +246,52 @@ describe('GitReview WorktreeScripts integration', () => {
       })
       expect(host.querySelector('[data-testid="worktree-scripts"]')).toBeNull()
       expect(vi.mocked(api.post)).not.toHaveBeenCalled()
+    } finally {
+      act(() => root.unmount())
+      host.remove()
+    }
+  })
+
+  it('uses one compact toolbar without a duplicate Changes heading and toggles the side-by-side file rail', async () => {
+    vi.mocked(api.post).mockResolvedValue({ data: { file: 'none', is_main: true } } as never)
+    const dirtyRepo: GitRepo = {
+      ...mainRepo,
+      files: [
+        { path: 'docs/DECISIONS.md', status: 'modified', staged: false },
+        { path: 'frontend/src/App.tsx', status: 'added', staged: true },
+      ],
+    }
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    const root = createRoot(host)
+    try {
+      await act(async () => {
+        root.render(
+          <GitReview
+            workspacePath="Crew/example"
+            sessionId="sess-1"
+            tabId="tab-1"
+            repos={[dirtyRepo]}
+            recentRepos={[]}
+            onRefresh={() => {}}
+            onBrowse={() => {}}
+            renderChat={() => null}
+          />,
+        )
+      })
+      // No redundant "Changes" title heading inside the Changes tab.
+      expect(host.querySelector('h1, h2, h3')).toBeNull()
+      expect(host.textContent).toContain('2 files')
+      expect(host.querySelector('[data-testid="changes-file-rail"]')).not.toBeNull()
+      expect(host.querySelector('[data-testid="changes-file-rail"]')?.textContent).toContain('DECISIONS.md')
+
+      // Collapse and re-open the file rail from the merged diff header toggle.
+      const toggle = host.querySelector('button[aria-label="Toggle file list"]') as HTMLButtonElement
+      expect(toggle).not.toBeNull()
+      await act(async () => toggle.click())
+      expect(host.querySelector('[data-testid="changes-file-rail"]')).toBeNull()
+      await act(async () => toggle.click())
+      expect(host.querySelector('[data-testid="changes-file-rail"]')).not.toBeNull()
     } finally {
       act(() => root.unmount())
       host.remove()

@@ -75,7 +75,7 @@ import { openChatContextPanelEvent } from '../../components/workspace/ChatContex
 import { localFileError } from './codeLocalFiles'
 import { useProductCreateRequest } from '../../hooks/useProductCreateRequest'
 import { DashboardLayoutControls, DashboardLayoutProvider } from '../../components/workflow/DashboardLayoutControls'
-import { clampWorkSplitRatio, isCompactSidePaneView } from './workSurfaceLayoutResolver'
+import { clampWorkSplitRatio, isCompactSidePaneView, isWideCodePaneView } from './workSurfaceLayoutResolver'
 import { ProductWorkspaceShell } from '../../components/workspace/ProductWorkspaceShell'
 import { loadAgentProfileInteractionKinds, loadAgentProfileUIPanels } from '../../utils/agentProfileCapabilities'
 import { parseProductInteraction } from '../../../shared/session/interactions'
@@ -1433,6 +1433,45 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
     setSidePaneWidth(null)
     try { window.localStorage.removeItem('work_side_pane_width_v1') } catch { /* ignore */ }
   }, [])
+  const DEFAULT_CODE_SPLIT_RATIO = 0.38
+  const EXPANDED_CODE_SPLIT_RATIO = 0.22
+  const [codeSplitRatio, setCodeSplitRatio] = useState<number>(() => {
+    try {
+      const raw = window.localStorage.getItem('work_code_split_ratio_v1')
+      const n = raw ? Number(raw) : NaN
+      return Number.isFinite(n) && n >= 0.15 && n <= 0.7 ? n : DEFAULT_CODE_SPLIT_RATIO
+    } catch { return DEFAULT_CODE_SPLIT_RATIO }
+  })
+  const startCodePaneResize = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
+    const container = splitLayoutRef.current
+    if (!container) return
+    event.preventDefault()
+    const rect = container.getBoundingClientRect()
+    const onMove = (moveEvent: PointerEvent) => {
+      const next = clampWorkSplitRatio((moveEvent.clientX - rect.left) / Math.max(rect.width, 1), rect.width)
+      setCodeSplitRatio(next)
+      try { window.localStorage.setItem('work_code_split_ratio_v1', String(next)) } catch { /* ignore */ }
+    }
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove)
+      window.removeEventListener('pointerup', onUp)
+      window.removeEventListener('pointercancel', onUp)
+    }
+    window.addEventListener('pointermove', onMove)
+    window.addEventListener('pointerup', onUp)
+    window.addEventListener('pointercancel', onUp)
+  }, [])
+  const resetCodePaneWidth = useCallback(() => {
+    setCodeSplitRatio(DEFAULT_CODE_SPLIT_RATIO)
+    try { window.localStorage.removeItem('work_code_split_ratio_v1') } catch { /* ignore */ }
+  }, [])
+  const toggleCodePaneExpand = useCallback(() => {
+    setCodeSplitRatio(current => {
+      const next = current <= 0.28 ? DEFAULT_CODE_SPLIT_RATIO : EXPANDED_CODE_SPLIT_RATIO
+      try { window.localStorage.setItem('work_code_split_ratio_v1', String(next)) } catch { /* ignore */ }
+      return next
+    })
+  }, [])
   const [mobilePaneWidth, setMobilePaneWidthState] = useState<number | null>(() => readMobilePaneWidth(selected?.id))
   const mobilePaneWidthRef = useRef(mobilePaneWidth)
   useEffect(() => { const next = readMobilePaneWidth(selected?.id); mobilePaneWidthRef.current = next; setMobilePaneWidthState(next) }, [selected?.id])
@@ -2008,11 +2047,17 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
               compactContext={!isWorkSessionRun(selected) && workspaceView==='context'}
               compactSidePane={!isWorkSessionRun(selected) && isCompactSidePaneView(workspaceView)}
               sidePaneWidth={sidePaneWidth}
-              onSidePaneResizeStart={!isWorkSessionRun(selected) && isCompactSidePaneView(workspaceView) ? startSidePaneResize : undefined}
-              onSidePaneResizeReset={resetSidePaneWidth}
+              onSidePaneResizeStart={!isWorkSessionRun(selected)
+                ? isCompactSidePaneView(workspaceView)
+                  ? startSidePaneResize
+                  : isWideCodePaneView(workspaceView)
+                    ? startCodePaneResize
+                    : undefined
+                : undefined}
+              onSidePaneResizeReset={isWideCodePaneView(workspaceView) ? resetCodePaneWidth : resetSidePaneWidth}
               toolbarWhenPanelClosed={!isWorkSessionRun(selected) && !panelHidden && !firstChatPending}
               showToolbar={!!terminalConversation || !isShared}
-              chatOpen={!!terminalConversation || panelHidden || firstChatPending || (!isShared && chatOpen)} panelOpen={!panelHidden && !firstChatPending && (isShared || panelOpen)} splitRatio={workspaceView === 'dashboard' ? splitRatio : 0.5}
+              chatOpen={!!terminalConversation || panelHidden || firstChatPending || (!isShared && chatOpen)} panelOpen={!panelHidden && !firstChatPending && (isShared || panelOpen)} splitRatio={workspaceView === 'dashboard' ? splitRatio : isWideCodePaneView(workspaceView) ? codeSplitRatio : 0.5}
               retainWorkspace={!chatOnly}
               onCloseWorkspace={isShared || panelHidden || firstChatPending ? undefined : () => setPanelOpen(false)}
               showChatReopenControl={!isShared}
@@ -2087,6 +2132,8 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
                         enabledPanels={workspacePanels}
                         shared={sharedWorkspaceOwner}
                         showShell={showShell}
+                        codePaneExpanded={codeSplitRatio <= 0.28}
+                        onToggleCodePaneExpand={!isWorkSessionRun(selected) && chatOpen ? toggleCodePaneExpand : undefined}
                         projectLLMConfig={selected.llmConfig}
                         selectedGlobalSecrets={selected.selectedGlobalSecrets}
                         nativeAgentTools={!!selected.nativeAgentTools}

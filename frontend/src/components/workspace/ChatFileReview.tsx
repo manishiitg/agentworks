@@ -6,7 +6,7 @@ import { pullRequestClick } from './chatFileNavigation'
 import { PRWatcherControls } from '../chat/PRWatcherControls'
 import type { ReplyCardAction, ReplyFileChangesRef, ReplyFileGroup } from '../../utils/replyFileChanges'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
-import { AlertTriangle, ChevronLeft, ChevronRight, Info, RefreshCw } from 'lucide-react'
+import { AlertTriangle, ChevronLeft, ChevronRight, Info, PanelLeft, RefreshCw } from 'lucide-react'
 import { HideTestsSwitch } from './HideTestsSwitch'
 import { chatFileDragProps } from '../../utils/chatFileDrag'
 import { isTestPath, useHideTests } from '../../utils/hideTests'
@@ -60,8 +60,7 @@ function CheckoutFileReview(props: ReviewProps) {
   }, [props.workspacePath, props.sessionId, revision, props.outsideGit, props.reply?.snapshotId])
   if (props.reply) return <SnapshotReview {...props} />
   if (!repos) return <section className="flex h-full min-h-0 flex-col" aria-label="Review changes">
-    <WorkspaceViewHeader title="Changes" />
-    <p className="p-3 text-sm">Loading…</p>
+    <p className="p-3 text-sm text-muted-foreground">Loading…</p>
   </section>
   // The Changes tab always has the same bar (This chat · Not committed · Branch, Commit), owner 20 Nov.
   return repos.length && !props.outsideGit
@@ -78,6 +77,7 @@ function SnapshotReview({ reply, allChat = false, outsideGit = false, workspaceP
   const [revision, refresh] = useReviewRevision()
   const [error, setError] = useState('')
   const [selectedKey, setSelectedKey] = useState('')
+  const [railOpen, setRailOpen] = useState(true)
   const [highlightedLine, setHighlightedLine] = useState<DiffLineAnchor | null>(null)
   const [pullRequests, setPullRequests] = useState<ReplyFileGroup[]>([])
   const [canEdit, setCanEdit] = useState(false)
@@ -159,23 +159,36 @@ function SnapshotReview({ reply, allChat = false, outsideGit = false, workspaceP
     result?.comparison && !reviewId && !result.history.reviews?.length && !result.history.available ? `Saved changes${startedFrom(result.history.start_message)}` : '',
   ].filter(Boolean).join(' ')
   const skippedPaths = (result?.comparison?.snapshot.skipped ?? []).map(shownFilePath).join('\n')
-  return <section className="flex h-full min-h-0 flex-col" aria-label={reply ? "Changes in this reply" : "Changes in this chat"}>
-    {/* One header: the Files panel's, with this view's name and icon actions (owner, 2026-10-29). */}
-    <WorkspaceViewHeader title="Changes" context={<TooltipProvider delayDuration={150}><Tooltip>
+  const railToggle = changes.length > 0 ? (
+    <button
+      type="button"
+      aria-label="Toggle file list"
+      aria-pressed={railOpen}
+      title={railOpen ? 'Hide file list' : 'Show file list'}
+      onClick={() => setRailOpen(open => !open)}
+      className={`${iconButton} shrink-0 ${railOpen ? 'bg-muted/70 text-foreground' : ''}`}
+    >
+      <PanelLeft className="h-3.5 w-3.5" aria-hidden="true" />
+    </button>
+  ) : null
+
+  return <section className="flex h-full min-h-0 flex-col bg-background" aria-label={reply ? "Changes in this reply" : "Changes in this chat"}>
+    {/* Standalone reply/outside-Git view keeps its header; inside the Changes tab (bar) the tab already names Changes (#4894). */}
+    {!bar && <WorkspaceViewHeader title="Changes" context={<TooltipProvider delayDuration={150}><Tooltip>
       <TooltipTrigger asChild><button type="button" aria-label="About saved changes" className={iconButton}><Info className="h-3.5 w-3.5" aria-hidden="true" /></button></TooltipTrigger>
       <TooltipContent side="bottom" align="start" className="max-w-64 text-xs">Saved project differences. Edits made outside AgentWorks at the same time can also appear.</TooltipContent>
-    </Tooltip></TooltipProvider>} subtitle={bar ? undefined : reply ? (reply.historyScope ? 'Project changes' : 'During this turn') : outsideGit ? 'Files outside Git' : 'Changes in this chat'} actions={<>
-      {/* With the Changes bar (bar) the switch sits there; a single reply or project view keeps it here. */}
-      {!bar && <HideTestsSwitch hide={hideTests} onChange={setHideTests} />}
+    </Tooltip></TooltipProvider>} subtitle={reply ? (reply.historyScope ? 'Project changes' : 'During this turn') : outsideGit ? 'Files outside Git' : 'Changes in this chat'} actions={<>
+      <HideTestsSwitch hide={hideTests} onChange={setHideTests} />
       <button type="button" aria-label="Refresh changes" title="Refresh" onClick={refresh} className={iconButton}><RefreshCw className="h-3.5 w-3.5" aria-hidden="true" /></button>
-    </>} />
+    </>} />}
     {bar || toolbar}
     {notices && <p role="status" title={skippedPaths || undefined} className="flex shrink-0 items-start gap-1.5 border-b border-border px-3 py-1.5 text-xs text-muted-foreground">{skipped > 0 && <AlertTriangle aria-hidden="true" className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-500" />}{notices}</p>}
     {reply && <ReplyFileChanges reference={reply} panel showFiles={false} />}
-    {!reply && result?.comparison && <div className="shrink-0 border-b border-border p-3 text-xs">
+    {!reply && result?.comparison && <div className="shrink-0 border-b border-border px-2.5 py-1.5 text-xs">
       <div className="flex items-center gap-2">
         <p className="min-w-0 flex-1 text-muted-foreground">{result.total_changes ?? changes.length} changed files{result.summary && <> <span className="text-diff-add">+{result.summary.added}</span> <span className="text-diff-del">−{result.summary.removed}</span></>}</p>
         <ReplyFileActions key={`${sessionId}:${through}:${baseline}`} actions={actions} sessionId={sessionId} />
+        {bar && <button type="button" aria-label="Refresh changes" title="Refresh" onClick={refresh} className={iconButton}><RefreshCw className="h-3.5 w-3.5" aria-hidden="true" /></button>}
       </div>
     </div>}
     {pullRequests.length > 0 && <div className="space-y-2 border-b border-border px-3 py-2 text-xs" aria-label="Pull requests in this chat">
@@ -188,49 +201,68 @@ function SnapshotReview({ reply, allChat = false, outsideGit = false, workspaceP
       </div>)}
     </div>}
     {error && <p role="alert" className="p-3 text-sm text-destructive">{error}</p>}
-    <div className="max-h-[35%] shrink-0 overflow-auto sm:max-h-56">
-      {!result && !error && <p className="p-3 text-sm">Loading saved comparison…</p>}
-      {result && !result.comparison && <p className="p-3 text-sm">{result.history.note}</p>}
-      <div className="grid gap-1 border-b border-border p-2">
-        {changes.map((change, index) => {
-          const key = change.key || change.path
-          const active = (selected?.key || selected?.path) === key
-          const group = change.checkout
-          const previous = changes[index - 1]?.checkout
-          const heading = index === 0 || group?.id !== previous?.id || group?.branch !== previous?.branch
-          const fullPath = shownFilePath(change.path)
-          const root = group ? shownFilePath(group.root).replace(/\/$/, '') : ''
-          const path = root && fullPath.startsWith(`${root}/`) ? fullPath.slice(root.length + 1) : fullPath
-          const pendingCount = commentCountByFile.get(fullPath) ?? 0
-          return <div key={key}>
-            {heading && (group || changes.some(item => item.checkout)) && <div className="flex min-w-0 items-center gap-1.5 px-2 pb-1 pt-2 text-xs text-muted-foreground" title={group ? `${group.root}${group.branch ? ` · ${group.branch}` : ''}` : 'Files outside Git'}>
-              <strong className="truncate font-medium">{group?.name || 'Other files'}</strong>
-              {group?.branch && <span className="truncate">· {group.branch}</span>}
-            </div>}
-            <button type="button" {...(change.status !== 'D' ? chatFileDragProps(`${workspacePath}/${change.path}`) : {})} aria-pressed={active} title={`${fullPath}${change.at ? ` · ${new Date(change.at).toLocaleString()}` : ''}`} className={`flex w-full items-center gap-2 rounded px-2 py-1 text-left text-xs hover:bg-muted/50 ${active ? 'bg-muted font-medium' : ''}`} onClick={() => selectFile(change)}>
-              <span className="min-w-0 flex-1 break-all">{path}</span><span>{change.status === 'A' ? 'Added' : change.status === 'D' ? 'Deleted' : ''}</span><FileCommentCountBadge count={pendingCount} /><span className="text-diff-add">{!change.binary && `+${change.added ?? 0}`}</span><span className="text-diff-del">{change.binary ? 'Binary' : `−${change.removed ?? 0}`}</span>
-            </button>
+    {!result && !error && <p className="p-3 text-sm text-muted-foreground">Loading saved comparison…</p>}
+    {result && !result.comparison && <p className="p-3 text-sm text-muted-foreground">{result.history.note}</p>}
+    {result?.comparison && changes.length === 0 && <p className="p-4 text-xs text-muted-foreground">{reply ? 'No files changed in this reply.' : 'No saved changes in this chat.'}</p>}
+    {changes.length > 0 && (
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden md:flex-row">
+        {railOpen && (
+          <aside aria-label="Changed files" className="max-h-44 shrink-0 overflow-auto border-b border-border bg-muted/20 p-1.5 md:max-h-none md:w-56 md:border-b-0 md:border-r">
+            <div className="grid gap-0.5">
+              {changes.map((change, index) => {
+                const key = change.key || change.path
+                const active = (selected?.key || selected?.path) === key
+                const group = change.checkout
+                const previous = changes[index - 1]?.checkout
+                const heading = index === 0 || group?.id !== previous?.id || group?.branch !== previous?.branch
+                const fullPath = shownFilePath(change.path)
+                const root = group ? shownFilePath(group.root).replace(/\/$/, '') : ''
+                const path = root && fullPath.startsWith(`${root}/`) ? fullPath.slice(root.length + 1) : fullPath
+                const slash = path.lastIndexOf('/')
+                const fileName = slash >= 0 ? path.slice(slash + 1) : path
+                const fileDir = slash >= 0 ? path.slice(0, slash + 1) : ''
+                const pendingCount = commentCountByFile.get(fullPath) ?? 0
+                return <div key={key}>
+                  {heading && (group || changes.some(item => item.checkout)) && <div className="flex min-w-0 items-center gap-1 px-2 pb-0.5 pt-1.5 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground" title={group ? `${group.root}${group.branch ? ` · ${group.branch}` : ''}` : 'Files outside Git'}>
+                    <span className="truncate">{group?.name || 'Other files'}</span>
+                    {group?.branch && <span className="truncate font-normal">· {group.branch}</span>}
+                  </div>}
+                  <button type="button" {...(change.status !== 'D' ? chatFileDragProps(`${workspacePath}/${change.path}`) : {})} aria-pressed={active} title={`${fullPath}${change.at ? ` · ${new Date(change.at).toLocaleString()}` : ''}`} className={`flex w-full items-center gap-1.5 rounded-md px-2 py-1 text-left text-xs transition-colors hover:bg-muted/60 ${active ? 'bg-muted font-medium text-foreground' : 'text-foreground/90'}`} onClick={() => selectFile(change)}>
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate">{fileName}</span>
+                      {fileDir && <span className="block truncate text-[10px] font-normal text-muted-foreground">{fileDir}</span>}
+                    </span>
+                    {change.status === 'A' ? <span className="shrink-0 text-[10px] text-muted-foreground">Added</span> : change.status === 'D' ? <span className="shrink-0 text-[10px] text-muted-foreground">Deleted</span> : null}
+                    <FileCommentCountBadge count={pendingCount} />
+                    <span className="inline-flex shrink-0 gap-1 font-mono text-[10px]">
+                      <span className="text-diff-add">{!change.binary && `+${change.added ?? 0}`}</span>
+                      <span className="text-diff-del">{change.binary ? 'Binary' : `−${change.removed ?? 0}`}</span>
+                    </span>
+                  </button>
+                </div>
+              })}
+              {hiddenTests > 0 && <p className="px-2 pt-1.5 text-[11px] text-muted-foreground">{hiddenTests} test file{hiddenTests === 1 ? '' : 's'} hidden.</p>}
+              {!!result?.next_offset && <button type="button" disabled={loadingMore} className="p-2 text-xs underline" onClick={() => void loadMore()}>{loadingMore ? 'Loading…' : 'Show more files'}</button>}
+            </div>
+          </aside>
+        )}
+        {selected && through && shownDiff && <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+          {diffs.length > 1 && <div className="flex shrink-0 items-center gap-2 border-b border-border px-2.5 py-1 text-xs text-muted-foreground">
+            <span className="min-w-0 flex-1 truncate">Changed in {diffs.length} turns · showing {shownIndex + 1} of {diffs.length}{shownDiff.at ? ` (${when(shownDiff.at)})` : ''}</span>
+            <button type="button" aria-label="Earlier change" disabled={shownIndex === 0} onClick={() => setEditIndex(shownIndex - 1)} className="rounded p-1 hover:bg-muted disabled:opacity-40"><ChevronLeft className="h-3.5 w-3.5" /></button>
+            <button type="button" aria-label="Later change" disabled={shownIndex === diffs.length - 1} onClick={() => setEditIndex(shownIndex + 1)} className="rounded p-1 hover:bg-muted disabled:opacity-40"><ChevronRight className="h-3.5 w-3.5" /></button>
+          </div>}
+          <div className="min-h-0 flex-1 overflow-hidden">
+            <ReplyFileViewer key={`${workspacePath}:${sessionId}:${baseline}:${through}:${shownDiff.key || shownDiff.path}`} embedded
+              headerStart={railToggle}
+              scopeLabel={reply ? 'changes in this reply' : 'changes in this chat'}
+              highlightedLine={highlightedLine}
+              selection={{ reference: { workspacePath, sessionId, snapshotId: reply?.snapshotId || '' }, change: shownDiff, query: { ...groupParams, session_id: sessionId, through_snapshot_id: through, baseline_snapshot_id: baseline || 'start', ...(shownDiff.key ? { change_key: shownDiff.key } : {}) } }}
+              tabId={tabId} onBack={onBrowse} />
           </div>
-        })}
-        {hiddenTests > 0 && <p className="px-2 pt-1 text-xs text-muted-foreground">{hiddenTests} test file{hiddenTests === 1 ? '' : 's'} hidden.</p>}
-        {!!result?.next_offset && <button type="button" disabled={loadingMore} className="p-2 text-xs underline" onClick={() => void loadMore()}>{loadingMore ? 'Loading…' : 'Show more files'}</button>}
-        {result?.comparison && changes.length === 0 && <p className="p-2 text-sm">{reply ? 'No files changed in this reply.' : 'No saved changes in this chat.'}</p>}
+        </div>}
       </div>
-    </div>
-    {selected && through && shownDiff && <div className="flex min-h-0 flex-1 flex-col border-t border-border">
-      {diffs.length > 1 && <div className="flex shrink-0 items-center gap-2 border-b border-border px-3 py-1 text-xs text-muted-foreground">
-        <span className="min-w-0 flex-1 truncate">Changed in {diffs.length} turns · showing {shownIndex + 1} of {diffs.length}{shownDiff.at ? ` (${when(shownDiff.at)})` : ''}</span>
-        <button type="button" aria-label="Earlier change" disabled={shownIndex === 0} onClick={() => setEditIndex(shownIndex - 1)} className="rounded p-1 hover:bg-muted disabled:opacity-40"><ChevronLeft className="h-3.5 w-3.5" /></button>
-        <button type="button" aria-label="Later change" disabled={shownIndex === diffs.length - 1} onClick={() => setEditIndex(shownIndex + 1)} className="rounded p-1 hover:bg-muted disabled:opacity-40"><ChevronRight className="h-3.5 w-3.5" /></button>
-      </div>}
-      <div className="min-h-0 flex-1">
-        <ReplyFileViewer key={`${workspacePath}:${sessionId}:${baseline}:${through}:${shownDiff.key || shownDiff.path}`} embedded
-          scopeLabel={reply ? 'changes in this reply' : 'changes in this chat'}
-          highlightedLine={highlightedLine}
-          selection={{ reference: { workspacePath, sessionId, snapshotId: reply?.snapshotId || '' }, change: shownDiff, query: { ...groupParams, session_id: sessionId, through_snapshot_id: through, baseline_snapshot_id: baseline || 'start', ...(shownDiff.key ? { change_key: shownDiff.key } : {}) } }}
-          tabId={tabId} onBack={onBrowse} />
-      </div>
-    </div>}
+    )}
     <DiffReviewBatchTray tabId={tabId} sessionId={sessionId} onJumpToComment={jumpToComment} />
   </section>
 }

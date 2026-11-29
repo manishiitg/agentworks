@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { shownFilePath } from '../../utils/replyFileChanges'
 import api, { agentApi, workspaceApi } from '../../services/api'
 import { captureChatIdentity, assertChatIdentityCurrent } from '../../utils/chatIdentity'
@@ -45,6 +45,7 @@ export function ReplyFileViewer({
   scopeLabel,
   repoRoot,
   highlightedLine,
+  headerStart,
 }: {
   selection: SavedFileSelection
   tabId: string
@@ -55,6 +56,7 @@ export function ReplyFileViewer({
   scopeLabel?: string
   repoRoot?: string
   highlightedLine?: DiffLineAnchor | null
+  headerStart?: ReactNode
 }) {
   const { reference, change, query } = selection
   const [version, setVersion] = useState<Version>('changes')
@@ -226,29 +228,47 @@ export function ReplyFileViewer({
     </>
   }
 
+  const versionSwitch = (
+    <span role="group" aria-label="File version" className="inline-flex overflow-hidden rounded border border-border bg-background text-[11px]">
+      <button type="button" aria-pressed={version === 'changes'} onClick={() => setVersion('changes')} className={`px-2 py-0.5 ${version === 'changes' ? 'bg-muted font-medium text-foreground' : 'text-muted-foreground hover:text-foreground'}`}>Diff</button>
+      <button type="button" aria-pressed={version === 'current'} onClick={() => setVersion('current')} className={`border-l border-border px-2 py-0.5 ${version === 'current' ? 'bg-muted font-medium text-foreground' : 'text-muted-foreground hover:text-foreground'}`}>File</button>
+    </span>
+  )
+  const fileIdentity = <>
+    {headerStart}
+    <strong className="min-w-0 truncate font-mono text-xs font-medium text-foreground" title={displayPath}>{displayPath}</strong>
+    {change.checkout?.branch && <span className="max-w-36 truncate text-[11px] text-muted-foreground" title={change.checkout.branch}>{change.checkout.branch}</span>}
+  </>
+  const canRenderDiff = !error && version === 'changes' && !change.binary && Boolean(comparison?.diff?.trim())
+  const mergeDiffHeader = embedded && !flow && canRenderDiff
+
   return <section data-review-file={change.key || change.path} className={`flex min-h-0 flex-col ${flow ? 'shrink-0 scroll-mt-2' : 'h-full'}`} aria-label="File versions">
-    <header className="flex flex-wrap items-center gap-2 border-b border-border p-3">
-      <strong className="min-w-0 flex-1 break-all text-sm">{displayPath}</strong>
-      {change.checkout?.branch && <span className="max-w-40 truncate text-xs text-muted-foreground" title={change.checkout.branch}>{change.checkout.branch}</span>}
-      <select aria-label="File version" value={version} className="rounded border border-border bg-background p-1 text-xs" onChange={event => setVersion(event.target.value as Version)}>
-        <option value="current">Current</option><option value="changes">Changes</option>
-      </select>
-      {!embedded && <button type="button" className="text-xs underline" onClick={onBack}>Browse files</button>}
-    </header>
+    {!mergeDiffHeader && (
+      <header className="flex flex-wrap items-center gap-2 border-b border-border bg-card px-2.5 py-1.5 text-xs">
+        {fileIdentity}
+        <span className="ml-auto flex shrink-0 items-center gap-2">
+          {versionSwitch}
+          {!embedded && <button type="button" className="text-xs underline" onClick={onBack}>Browse files</button>}
+        </span>
+      </header>
+    )}
     {error && <p role="alert" className="p-3 text-sm text-destructive">{error}</p>}
-    <div ref={diffContainerRef} className={flow ? version === 'changes' ? 'min-w-0' : 'h-[60vh] min-h-64 overflow-auto' : 'min-h-0 flex-1 overflow-auto'}>
-      {!error && (version === 'changes' ? !comparison ? <p className="p-3 text-sm">Loading comparison…</p> : change.binary ? <p className="p-3 text-sm">This file is not text, so there are no line changes to show. Choose Current to see the file.</p> : !comparison.diff?.trim() ? <p className="p-3 text-sm">No line changes to show for this file. Choose Current to see it.</p> : <DiffRenderer
+    <div ref={diffContainerRef} className={flow ? version === 'changes' ? 'min-w-0' : 'h-[60vh] min-h-64 overflow-auto' : 'min-h-0 flex-1 overflow-hidden'}>
+      {!error && (version === 'changes' ? !comparison ? <p className="p-3 text-sm text-muted-foreground">Loading comparison…</p> : change.binary ? <p className="p-3 text-sm text-muted-foreground">This file is not text, so there are no line changes to show. Switch to File to view it.</p> : !comparison.diff?.trim() ? <p className="p-3 text-sm text-muted-foreground">No line changes to show for this file. Switch to File to view it.</p> : <DiffRenderer
         content={comparison.diff || ''}
         onLineAction={handleLineAction}
         selectedRange={inlineDraft ? { side: inlineDraft.side, startLine: inlineDraft.startLine, endLine: inlineDraft.endLine } : null}
         highlightedLine={highlightedLine}
         renderLineExtras={renderLineExtras}
-        showCommentHint
+        headerStart={mergeDiffHeader ? fileIdentity : undefined}
+        headerControls={mergeDiffHeader ? versionSwitch : undefined}
+        flat={mergeDiffHeader}
+        showCommentHint={!mergeDiffHeader}
         maxHeightClassName="max-h-none"
       />
-        : !content ? <p className="p-3 text-sm">Loading file…</p>
-        : <Suspense fallback={<p className="p-3 text-sm">Loading viewer…</p>}>
-          <FileViewer editable source={{ selectedFile: { name, path: `${reference.workspacePath}/${change.path}` }, fileContent: content.text, binaryFileData: content.bytes ?? null, loadingFileContent: false, showFileContent: true, setShowFileContent: show => { if (!show) onBack() }, openTabs: [], openFile: () => {}, closeFile: onBack, revealFolder: onBack }} /></Suspense>)}
+        : !content ? <p className="p-3 text-sm text-muted-foreground">Loading file…</p>
+        : <div className="h-full overflow-auto"><Suspense fallback={<p className="p-3 text-sm text-muted-foreground">Loading viewer…</p>}>
+          <FileViewer editable source={{ selectedFile: { name, path: `${reference.workspacePath}/${change.path}` }, fileContent: content.text, binaryFileData: content.bytes ?? null, loadingFileContent: false, showFileContent: true, setShowFileContent: show => { if (!show) onBack() }, openTabs: [], openFile: () => {}, closeFile: onBack, revealFolder: onBack }} /></Suspense></div>)}
       {comparison?.truncated && <p className="p-3 text-xs text-muted-foreground">Only the start of this large comparison is shown.</p>}
     </div>
     {!embedded && <DiffReviewBatchTray tabId={tabId} sessionId={reference.sessionId} />}

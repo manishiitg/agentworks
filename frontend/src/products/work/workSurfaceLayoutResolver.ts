@@ -71,9 +71,14 @@ export function resolveWorkSurfaceLayout(input: WorkSurfaceLayoutInput): WorkSur
   }
 }
 
-/** Right-side workspace views that fit best in the compact resizable column rather than a 50/50 split. */
+/** Developer code pane views (Changes, Files, Preview, Terminal) that open wide like Dashboard. */
+export function isWideCodePaneView(view: string): boolean {
+  return view === 'files' || view === 'shell'
+}
+
+/** Right-side workspace views that fit best in the compact resizable column rather than a wide split. */
 export function isCompactSidePaneView(view: string): boolean {
-  return view !== 'context' && view !== 'dashboard' && view !== 'workflow'
+  return view !== 'context' && view !== 'dashboard' && view !== 'workflow' && !isWideCodePaneView(view)
 }
 
 /** Keep both panes usable while honoring the resize rail's 15–85% bounds. */

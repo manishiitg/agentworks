@@ -1,11 +1,16 @@
 import { describe, expect, it } from 'vitest'
 import { CONTEXT_PANE_COLUMN, SIDE_PANE_COLUMN } from '../../components/workflow/workspaceLayoutResolver'
-import { isCompactSidePaneView, resolveWorkSurfaceLayout } from './workSurfaceLayoutResolver'
+import { isCompactSidePaneView, isWideCodePaneView, resolveWorkSurfaceLayout } from './workSurfaceLayoutResolver'
 
 describe('resolveWorkSurfaceLayout', () => {
-  it('uses compact side pane for all non-Dashboard, non-Workflow, non-Context views', () => {
-    for (const view of ['browser', 'files', 'shell', 'memory', 'database', 'costs', 'schedules', 'history', 'identity', 'mcp']) {
+  it('uses wide split for Dashboard, Workflow, and Code pane views (files, shell) and compact side pane for the rest', () => {
+    for (const view of ['browser', 'memory', 'database', 'costs', 'schedules', 'history', 'identity', 'mcp']) {
       expect(isCompactSidePaneView(view)).toBe(true)
+      expect(isWideCodePaneView(view)).toBe(false)
+    }
+    for (const view of ['files', 'shell']) {
+      expect(isCompactSidePaneView(view)).toBe(false)
+      expect(isWideCodePaneView(view)).toBe(true)
     }
     for (const view of ['context', 'dashboard', 'workflow']) {
       expect(isCompactSidePaneView(view)).toBe(false)
