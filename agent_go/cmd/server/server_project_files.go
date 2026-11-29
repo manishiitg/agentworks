@@ -166,8 +166,9 @@ func (api *StreamingAPI) registerServerProjectFilesTool(registrar definitionTool
 			}
 			return api.createOnlineProjectFromMac(ctx, userID, roots.ID, c, stringToolArg(args, "name"))
 		}
-		// Continue online (#4520): this chat moves to an agent in the Team's online project and keeps working there.
-		if action == "continue_online" || action == "continue_online_answer" {
+		// Continue online (#4520, v3): plan shows what code found, propose saves this chat's agent's changes as the plan
+		// card (the person moves it from the card, in code); answer replies to the online agent during the handoff.
+		if action == "continue_online_plan" || action == "continue_online_propose" || action == "continue_online_answer" {
 			if api.anotherPersonsTurn(sessionID, userID) {
 				return "", fmt.Errorf("only the project's owner moves a chat online, from their own turn")
 			}
@@ -182,14 +183,13 @@ func (api *StreamingAPI) registerServerProjectFilesTool(registrar definitionTool
 			if err != nil {
 				return "", err
 			}
-			plan, err := api.collectContinueOnline(ctx, userID, roots.ID, self.Self.Key)
-			if err != nil {
-				return "", err
+			var result map[string]any
+			if action == "continue_online_plan" {
+				result, err = api.continueOnlinePlanTool(ctx, userID, roots.ID, self.Self.Key, self.Self.Name)
+			} else {
+				changes, _ := args["changes"].([]any)
+				result, err = api.continueOnlinePropose(ctx, userID, roots.ID, self.Self.Key, self.Self.Name, stringToolArg(args, "handoff_note"), changes)
 			}
-			if self.Self.Name != "" {
-				plan.Chat = self.Self.Name
-			}
-			result, err := api.runContinueOnline(ctx, userID, plan, stringToolArg(args, "handoff_note"))
 			if err != nil {
 				return "", err
 			}
@@ -214,7 +214,7 @@ func (api *StreamingAPI) registerServerProjectFilesTool(registrar definitionTool
 			return out(body)
 		}
 		if action != "list" && action != "search" && action != "read" && action != "write" {
-			return "", fmt.Errorf("action must be projects, create_project, create_agent, continue_online, continue_online_answer, list, search, read or write")
+			return "", fmt.Errorf("action must be projects, create_project, create_agent, continue_online_plan, continue_online_propose, continue_online_answer, list, search, read or write")
 		}
 		project := strings.TrimSpace(stringToolArg(args, "project"))
 		if project == "" {
@@ -240,13 +240,18 @@ func (api *StreamingAPI) registerServerProjectFilesTool(registrar definitionTool
 	}
 	parameters := map[string]interface{}{
 		"type": "object", "required": []string{"action"}, "properties": map[string]interface{}{
-			"action":            map[string]interface{}{"type": "string", "enum": []string{"projects", "create_project", "create_agent", "continue_online", "continue_online_answer", "list", "search", "read", "write"}, "description": "projects lists the server projects you can open; create_project makes a new online project for this project's Team (name); create_agent makes a named agent in a server project you own or co-own (project, name); continue_online moves this chat to a new agent in the Team's online project (or a new one) so it keeps working with the Mac closed (handoff_note); continue_online_answer answers that agent's question during the handoff (project, chat_id, message); list, search, read and write work on one project's files."},
-			"handoff_note":      map[string]interface{}{"type": "string", "description": "continue_online: your note for the online agent: the task, where it stands, decisions made, what is next, and keys or access it will need (names only, never values)."},
-			"chat_id":           map[string]interface{}{"type": "string", "description": "continue_online_answer: the online agent's chat_id from the continue_online result."},
+			"action":       map[string]interface{}{"type": "string", "enum": []string{"projects", "create_project", "create_agent", "continue_online_plan", "continue_online_propose", "continue_online_answer", "list", "search", "read", "write"}, "description": "projects lists the server projects you can open; create_project makes a new online project for this project's Team (name); create_agent makes a named agent in a server project you own or co-own (project, name); continue_online_plan shows what moving this chat online would take; continue_online_propose saves your changes to it and your handoff note as the plan card the person moves (changes, handoff_note); continue_online_answer answers the online agent's question during the handoff (project, chat_id, message); list, search, read and write work on one project's files."},
+			"handoff_note": map[string]interface{}{"type": "string", "description": "continue_online_propose: your note for the online agent: the task, where it stands, decisions made, what is next, and keys or access it will need (names only, never values)."},
+			"changes": map[string]interface{}{"type": "array", "description": "continue_online_propose: your changes to the plan, each with a reason.", "items": map[string]interface{}{"type": "object", "required": []string{"path", "action", "reason"}, "properties": map[string]interface{}{
+				"path":   map[string]interface{}{"type": "string", "description": "A line from continue_online_plan (a repository, <repo>/<file> or a copied file), or for add a file on this Mac."},
+				"action": map[string]interface{}{"type": "string", "enum": []string{"drop", "keep", "add"}},
+				"reason": map[string]interface{}{"type": "string", "description": "One short line the person sees on the card."},
+			}}},
+			"chat_id":           map[string]interface{}{"type": "string", "description": "continue_online_answer: the online agent's chat_id from the message about its question."},
 			"message":           map[string]interface{}{"type": "string", "description": "continue_online_answer: your answer to the online agent."},
 			"name":              map[string]interface{}{"type": "string", "description": "create_project: the new online project's name, named for its job. create_agent: the new agent's name."},
 			"server":            map[string]interface{}{"type": "string", "description": "Saved server name; optional when this Mac is signed in to one server."},
-			"project":           map[string]interface{}{"type": "string", "description": "Project ID from action=projects (create_agent, list, search, read, write) or from continue_online (continue_online_answer)."},
+			"project":           map[string]interface{}{"type": "string", "description": "Project ID from action=projects (create_agent, list, search, read, write) or from the message about the online agent's question (continue_online_answer)."},
 			"path":              map[string]interface{}{"type": "string", "description": "Project-relative file path (read, write) or folder to start from (list, search)."},
 			"glob":              map[string]interface{}{"type": "string", "description": "Optional name pattern for list and search, e.g. **/*.md."},
 			"depth":             map[string]interface{}{"type": "integer", "minimum": 1, "maximum": 8},
@@ -261,7 +266,7 @@ func (api *StreamingAPI) registerServerProjectFilesTool(registrar definitionTool
 			"expected_revision": map[string]interface{}{"type": "string", "description": "write: refuse if the file changed since this revision (from read)."},
 			"request_id":        map[string]interface{}{"type": "string", "description": "write: reuse only to retry the identical write."},
 		}}
-	description := "Read and write the files of a project on a server this Mac is signed in to, as you. action=projects lists the server projects you can open; then list, search, read or write one project's files by its ID. The server decides access: its owner and co-owners may write any editable file, people it is shared with only under shared/<their id>/. Private areas (chats, databases, hidden folders) stay closed. create_project makes a new project on the server, owned by you, with this project's Team in its Users, so the Team's people and agents can use it and its agents run 24/7; then hand it the job with messages (its default agent). When the person asks to continue this chat online, write a handoff note and call continue_online once: it copies this conversation, pushes changed repositories as a branch, copies the files this chat changed and the project's instructions, memory and skills, and starts a new agent in the Team's online project with your note; answer its questions with continue_online_answer."
+	description := "Read and write the files of a project on a server this Mac is signed in to, as you. action=projects lists the server projects you can open; then list, search, read or write one project's files by its ID. The server decides access: its owner and co-owners may write any editable file, people it is shared with only under shared/<their id>/. Private areas (chats, databases, hidden folders) stay closed. create_project makes a new project on the server, owned by you, with this project's Team in its Users, so the Team's people and agents can use it and its agents run 24/7; then hand it the job with messages (its default agent). When the person asks to continue this chat online, call continue_online_plan, review what code found, then continue_online_propose once with your changes and a handoff note: a plan card appears in the chat and the person moves it with one click (conversation, repository changes on a pushed branch, files, instructions, memory and skills, then a new agent in the Team's online project); answer that agent's questions with continue_online_answer."
 	gate.Declare(serverProjectFilesToolName)
 	return registrar.RegisterCustomTool(serverProjectFilesToolName, description, parameters, execute, "code_chat_tools")
 }
