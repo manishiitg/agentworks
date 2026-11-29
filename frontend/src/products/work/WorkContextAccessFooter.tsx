@@ -95,7 +95,7 @@ export function WorkContextAccessFooter({
   const openLine = (line: CrewAccessLine) => {
     // The dashboard line (owner, 6 Nov) opens the Artifacts page, where the server lists them, or says
     // there are none and offers its Ask.
-    if (line.kind === 'team_live') { openCrewAccess(projectId, '', 'team', 'activity'); return }
+    if (line.kind === 'team_live') { openCrewAccess(projectId, '', 'team', 'agents'); return }
     // A server project's Dashboard line (#4545) opens the Artifacts page, whose Share sets who can open the dashboard
     // (people added, plus general access).
     if (line.kind === 'share') { openCrewAccess(projectId, '', 'artifacts'); return }

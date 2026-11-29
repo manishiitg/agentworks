@@ -265,6 +265,8 @@ type crewShareSharedEntry struct {
 	TerminalAgentID string `json:"terminal_agent_id,omitempty"`
 	Name            string `json:"name"`
 	Line            string `json:"line"`
+	// Purpose is the agent's one line, shown under its name so teammates know what to ask it (#4730).
+	Purpose string `json:"purpose,omitempty"`
 	// Working: it is working now. Watch: its chat is shared live, so the viewer may watch it. Address is the agent's
 	// AgentBridge address for "Ask" from the viewer's own agent; empty for an action.
 	Working bool   `json:"working,omitempty"`
@@ -331,7 +333,7 @@ func crewShareSharedWithYou(t crewTeam, viewer string, rows []crewTeamTabAgent, 
 		case a.Place != "mac" && p.Where == "":
 			p.Where = "agents on the server"
 		}
-		entry := crewShareSharedEntry{Name: a.Name, Line: line, Working: a.Activity == "running", Watch: a.ChatShare == crewChatShareLive, Address: a.Address, Key: firstNonEmptyTrimmed(a.WatchKey, a.Key), OwnerID: a.OwnerID}
+		entry := crewShareSharedEntry{Name: a.Name, Line: line, Purpose: strings.TrimSpace(a.Purpose), Working: a.Activity == "running", Watch: a.ChatShare == crewChatShareLive, Address: a.Address, Key: firstNonEmptyTrimmed(a.WatchKey, a.Key), OwnerID: a.OwnerID}
 		if registered, ok := t.Agents[a.Key]; ok {
 			if crewAgentSelfForkAdmit(t, viewer, registered) == nil {
 				entry.AgentID = registered.ID

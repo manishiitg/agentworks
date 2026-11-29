@@ -7,6 +7,7 @@ import { AgentHoverCard } from '../../components/chat/AgentCard'
 import { ForkToTeammate } from '../../components/chat/ForkToTeammate'
 import { fillOwnTabDraft, sendAgentSetup } from '../../utils/agentPurposeDraft'
 import { crewSharePage, teamRequest } from './teamApi'
+import { openTeammateAgent } from './openTeammateAgent'
 
 vi.mock('../../utils/agentPurposeDraft',()=>({fillLastAgentDraft:vi.fn(),fillOwnTabDraft:vi.fn(()=>true),sendAgentSetup:vi.fn(()=>true)}))
 vi.mock('./AgentSharingRow',()=>({teamAgentChatTab:()=>({tabId:'exact-own-agent'})}))
@@ -14,6 +15,7 @@ const fixture = vi.hoisted(() => ({ row: { key: 'agent-1', mine: true, audience:
 vi.mock('./teamApi', () => ({ useTeamTab: () => ({ target: { project: 'crew' }, view: { team:{on:true}, agents: [fixture.row], people: [] } }), teamRequest: vi.fn(async () => ({})), teamChanged: vi.fn(), teamFailure: (e: Error) => ({ message: e.message }), crewSharePage: vi.fn() }))
 vi.mock('./TeamTab', () => ({ Saving: ({ children }: any) => children, AgentDetails: () => <div>Project files</div>, TeamTab: ({agents}:any) => <div>{agents}</div>, LeaveTeam: () => null, teamSettlingServer: () => '' }))
 vi.mock('./TeamAgentAsk', () => ({ AgentAskThread: () => <div>Online conversation</div> }))
+vi.mock('./openTeammateAgent', () => ({ openTeammateAgent: vi.fn() }))
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
 afterEach(() => vi.clearAllMocks())
 
@@ -112,11 +114,15 @@ it('shows compact metadata and opens automation details without sending a turn',
 // #2792: teammate discovery stays above the potentially long own sharing-card list.
 it('lists teammates before own agents in the actual sharing page',async()=>{
  const host=document.createElement('div'),root=createRoot(host)
- vi.mocked(crewSharePage).mockResolvedValue({options:[{key:'team',title:'Team',on:true}],actions_group:{hidden:true,rows:[]},agents:[agent],shared_with_you:[{name:'Colleague',items:[{name:'Shared helper',key:'peer',line:'Shared',can:'Answers'}]}],who_can_use:'Team members'} as any)
+ vi.mocked(crewSharePage).mockResolvedValue({options:[{key:'team',title:'Team',on:true}],actions_group:{hidden:true,rows:[]},agents:[agent],shared_with_you:[{name:'Colleague',items:[{name:'Shared helper',key:'peer',owner_id:'colleague',line:'Shared',purpose:'Reviews pull requests',can:'Answers'}]}],who_can_use:'Team members'} as any)
  try {
   await act(async()=>{root.render(<ShareCrew projectId="crew"/>);await Promise.resolve();await Promise.resolve()})
   expect(host.textContent).toContain("Teammates' agents")
   expect(host.textContent!.indexOf("Teammates' agents")).toBeLessThan(host.textContent!.indexOf('Your agents'))
+  // #4730: each teammate's agent shows its purpose, and its row opens that agent's chat.
+  expect(host.textContent).toContain('Reviews pull requests')
+  await act(async()=>host.querySelector<HTMLButtonElement>('button[title="Open Colleague\'s Shared helper"]')!.click())
+  expect(openTeammateAgent).toHaveBeenCalledWith('crew','peer','colleague')
  } finally {await act(async()=>root.unmount())}
 })
 
