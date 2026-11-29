@@ -83,10 +83,9 @@ function BotsDirectory() {
       {bots?.length === 0 && !error && <div className="max-w-lg rounded-xl border border-border p-4 text-sm">
         <p aria-hidden="true" className="text-2xl">🤖</p>
         <p className="mt-1 font-semibold">No bots yet</p>
-        <p className="mt-1 text-muted-foreground">Bots are AI teammates you can give real work to. Each one is a colleague's agent with its whole project behind it: files, memory, skills, connected apps and workflows. Message it like a teammate in your own private chat, or add it to your projects so your agents can hand it work directly.</p>
-        <p className="mt-2 text-xs italic text-muted-foreground">A QA bot reproduces a bug, files the ticket and hands the fix to the debugging bot. A release bot runs the smoke tests and tells you what broke and why.</p>
-        <p className="mt-2 text-xs text-muted-foreground"><span className="font-medium text-foreground">To get one:</span> ask a colleague to share their agent with you.</p>
-        <p className="mt-1 text-xs text-muted-foreground"><span className="font-medium text-foreground">To share yours:</span> turn on Bot in your agent's menu (projects on the server).</p>
+        <p className="mt-1 text-muted-foreground">Bots are colleagues' agents you can use without joining their project. Each one has the access and know-how for one area, like looking up orders, reading server logs or explaining the code. Ask it anything in that area, or let your agents call its functions for set jobs.</p>
+        <p className="mt-2 text-xs text-muted-foreground"><span className="font-medium text-foreground">To get one:</span> ask a colleague to make their agent a bot for you.</p>
+        <p className="mt-1 text-xs text-muted-foreground"><span className="font-medium text-foreground">To make yours:</span> open your agent's menu, then Bot (projects on the server).</p>
       </div>}
       {bots && bots.length > 0 && <>
         <p className="mb-3 text-sm text-muted-foreground">Add a bot to one of your projects to use it there, or reach it from your own AI apps.{onMac ? ' Add to a project lists your projects on this Mac and on the bot\'s server.' : ''}</p>
