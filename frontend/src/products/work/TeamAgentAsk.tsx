@@ -44,7 +44,7 @@ const fileBase64=(file:File)=>new Promise<string>((resolve,reject)=>{const reade
 // answersAbove: the agent's live chat is shown above this box and already has the answer, so the box lists nothing twice.
 // thread: which conversation the box is in (who is asked); changing it starts a new one but keeps what you typed.
 // wrap: the words actually sent (Quick answer sends your question inside an instruction to your own agent).
-export function AgentAskThread({target,address,label,scope,thread='',enabled,sender,agent,children,answersAbove=false,top,chip,placeholder,wrap,onQuick}:{target?:TeamTarget;address?:string;label:string;scope:string;thread?:string;enabled:boolean;sender?:string;agent?:AskAgentRuntime;children?:ReactNode;answersAbove?:boolean;top?:ReactNode;chip?:ReactNode;placeholder?:string;wrap?:(text:string)=>string;onQuick?:()=>void}) {
+export function AgentAskThread({target,address,label,scope,thread='',enabled,sender,agent,children,answersAbove=false,top,chip,placeholder,wrap,onQuick,note}:{target?:TeamTarget;address?:string;label:string;scope:string;thread?:string;enabled:boolean;sender?:string;agent?:AskAgentRuntime;children?:ReactNode;answersAbove?:boolean;top?:ReactNode;chip?:ReactNode;placeholder?:string;wrap?:(text:string)=>string;onQuick?:()=>void;note?:string}) {
  const [threadScope,setThreadScope]=useState(scope)
  const [draft,setDraft]=useState(''),[error,setError]=useState(''),[status,setStatus]=useState(''),[busy,setBusy]=useState(false)
  const [replies,setReplies]=useState<Reply[]>([]),[inbox,setInbox]=useState('')
@@ -115,12 +115,21 @@ export function AgentAskThread({target,address,label,scope,thread='',enabled,sen
  const addFiles=(more:File[])=>{if(more.length){setFiles(old=>[...old,...more]);setError('')}}
  const runtime=[agent?.cli||agent?.engine,agent?.model_id,agent?.reasoning_effort].filter(Boolean).join(' · ')
  const canSend=admitted&&!busy&&(!!draft.trim()||files.length>0)
- return <section aria-label="Ask this agent" className="relative shrink-0"
+ const shown=!answersAbove&&admitted&&threadScope===scope&&replies.length>0
+ return <section aria-label="Ask this agent" className={note?'relative flex min-h-0 flex-1 flex-col':'relative shrink-0'}
   onDragOver={event=>{if(admitted&&!running&&event.dataTransfer?.types?.includes('Files')){event.preventDefault();setDragging(true)}}}
   onDragLeave={event=>{if(!event.currentTarget.contains(event.relatedTarget as Node))setDragging(false)}}
   onDrop={event=>{if(!event.dataTransfer?.files?.length)return;event.preventDefault();setDragging(false);if(admitted&&!running)addFiles(Array.from(event.dataTransfer.files))}}>
   {dragging&&<div aria-hidden="true" className="pointer-events-none absolute inset-0 z-10 grid place-items-center rounded-xl border-2 border-dashed border-primary bg-primary/10 text-sm font-medium text-primary">Drop files to add them to your ask</div>}
-  {!answersAbove&&admitted&&threadScope===scope&&replies.length>0&&<div ref={list} className="max-h-72 space-y-2 overflow-y-auto border-t border-border px-4 py-3 text-sm">{replies.map(row=>{
+  {note?<div ref={list} className="min-h-0 flex-1 overflow-y-auto px-4 py-3 text-sm">{shown?<div className="space-y-2"><p role="note" className="pb-1 text-center text-xs text-muted-foreground">{note}</p>{replies.map(row=>{
+   const mine=row.sender==='You'
+   return <div key={row.message_id} className={cn('flex',mine?'justify-end':'justify-start')}>
+    <div className={cn('max-w-[85%] min-w-0 break-words rounded-2xl px-3 py-2',mine?'bg-primary/10':'bg-muted')}>
+     {!mine&&<p className="mb-0.5 text-xs font-medium text-muted-foreground">{row.sender||sender}</p>}
+     {mine?<>{row.message&&<p className="whitespace-pre-wrap">{row.message}</p>}{!!row.files?.length&&<p className="mt-1 flex flex-wrap gap-1">{row.files.map((name,index)=><span key={index} className="rounded-md border border-border bg-background px-1.5 py-0.5 text-xs">📎 {name}</span>)}</p>}</>:<MarkdownRenderer content={row.message} untrustedContent disablePathLinking copyableCode />}
+    </div>
+   </div>})}</div>:<p role="note" className="flex h-full items-center justify-center px-2 text-center text-muted-foreground">{note}</p>}</div>
+  :shown&&<div ref={list} className="max-h-72 space-y-2 overflow-y-auto border-t border-border px-4 py-3 text-sm">{replies.map(row=>{
    const mine=row.sender==='You'
    return <div key={row.message_id} className={cn('flex',mine?'justify-end':'justify-start')}>
     <div className={cn('max-w-[85%] min-w-0 break-words rounded-2xl px-3 py-2',mine?'bg-primary/10':'bg-muted')}>
@@ -166,19 +175,19 @@ export function AgentAskThread({target,address,label,scope,thread='',enabled,sen
 /** The bottom of a teammate's agent view (owner, 20 Nov): one box with two ways to ask (owner, 25 Nov mockup).
  * Ask <agent>: an AgentBridge ask to its admitted address; the server decides whether you may ask.
  * Quick answer: one of your own agents answers from what this agent already said; it is not messaged. */
-export function TeamAgentAsk({tabId}:{tabId:string}) {
+export function TeamAgentAsk({tabId,note}:{tabId:string;note?:string}) {
  const identity=useTeammateChatIdentity(tabId)
  if(!identity)return null
  const {name,person,place,online,ask,runtime,readable,own}=identity
  // Its chat can be read (Live chat, on the server), online or offline, and you have an agent of your own in this Team (#3577).
  const quick=readable&&ask.address&&own.length?{agents:own,prompt:(question:string)=>`Answer my question from what ${person}'s agent ${name} has already said, without messaging that agent or ${person}: read its chat with read_agent_chat (target ${ask.address}; search a few key words, then read the matching lines), answer in plain words, and say the answer comes from what ${name} said earlier, so the last few minutes may be missing. My question: ${question}`}:undefined
- return <TeammateAsk target={ask.target} address={ask.address} name={name} where={place} online={online} enabled={ask.enabled} agent={runtime} scope={`${tabId}:${ask.address||''}`} quick={quick} answersAbove={online!==false&&readable}/>
+ return <TeammateAsk target={ask.target} address={ask.address} name={name} where={place} online={online} enabled={ask.enabled} agent={runtime} scope={`${tabId}:${ask.address||''}`} quick={quick} answersAbove={online!==false&&readable} note={note}/>
 }
 
 export type OwnAskAgent={name:string;address:string;runtime:AskAgentRuntime}
 const QUICK_AGENT='agentworks:quick-answer-agent'
 
-export function TeammateAsk({target,address,name,where,online,enabled,scope,agent,quick,answersAbove}:{target?:TeamTarget;address?:string;name:string;where:string;online?:boolean;enabled:boolean;scope:string;agent?:AskAgentRuntime;quick?:{agents:OwnAskAgent[];prompt:(question:string)=>string};answersAbove?:boolean}) {
+export function TeammateAsk({target,address,name,where,online,enabled,scope,agent,quick,answersAbove,note}:{target?:TeamTarget;address?:string;name:string;where:string;online?:boolean;enabled:boolean;scope:string;agent?:AskAgentRuntime;quick?:{agents:OwnAskAgent[];prompt:(question:string)=>string};answersAbove?:boolean;note?:string}) {
  const offline=online===false,canQuick=!!quick?.agents.length
  // Opens on Quick answer whenever you have an agent for it (owner, 26 Nov: "just ask the offline copies, not real time");
  // Ask <agent> is one click away.
@@ -203,7 +212,7 @@ export function TeammateAsk({target,address,name,where,online,enabled,scope,agen
  const placeholder=quickAgent?`Your ${quickAgent.name} answers from what ${name} already said. ${name} isn't messaged.`
   :offline?`Message ${name}. It answers when it's back online.`:`Message ${name}. It answers ${answersAbove?'in its chat above':'here'}.`
  return <AgentAskThread target={target} address={quickAgent?quickAgent.address:address} label={`Ask ${name}`} scope={scope} thread={quickAgent?`quick:${quickAgent.address}`:'agent'} enabled={enabled} sender={quickAgent?quickAgent.name:name}
-  agent={isQuick?undefined:agent} answersAbove={!isQuick&&answersAbove} top={top} chip={chip} placeholder={placeholder} wrap={quickAgent&&quick?quick.prompt:undefined} onQuick={canQuick?()=>setMode('quick'):undefined}>
+  agent={isQuick?undefined:agent} answersAbove={!isQuick&&answersAbove} top={top} chip={chip} placeholder={placeholder} wrap={quickAgent&&quick?quick.prompt:undefined} onQuick={canQuick?()=>setMode('quick'):undefined} note={note}>
   {!enabled?`You can't ask ${name} right now.`:offline&&!isQuick?`${where.charAt(0).toUpperCase()}${where.slice(1)} is offline. Your message reaches it when it's back.`:undefined}
  </AgentAskThread>
 }

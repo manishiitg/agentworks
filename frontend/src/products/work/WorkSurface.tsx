@@ -2031,8 +2031,8 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
                         {(chatOnly || projectUser) && chatOnlyLine ? <p role="note" className="shrink-0 border-b border-border px-4 py-2 text-xs text-muted-foreground">{chatOnlyLine}</p> : null}
                         <ChatFilePaths.Provider value={chatFileScope}>
                         <ConversationImageRoot.Provider value={selected.filesPath || selected.workspacePath}>
-                        <div data-teammate-transcript={teammateIdentity ? true : undefined} className="min-h-0 flex-1">
-                        {chatPrivateLine ? <p role="status" className="flex h-full items-center justify-center p-6 text-center text-sm text-muted-foreground">{chatPrivateLine}</p> : teammateIdentity?.online === false && !teammateIdentity.hidden && teammateIdentity.ask.target && teammateIdentity.agentId ? <TeammateChatBackup target={teammateIdentity.ask.target} agentId={teammateIdentity.agentId} /> : worksElsewhere ? <CrewWorksElsewhere projectId={selected.id} /> : <ChatArea
+                        {!chatPrivateLine && <div data-teammate-transcript={teammateIdentity ? true : undefined} className="min-h-0 flex-1">
+                        {teammateIdentity?.online === false && !teammateIdentity.hidden && teammateIdentity.ask.target && teammateIdentity.agentId ? <TeammateChatBackup target={teammateIdentity.ask.target} agentId={teammateIdentity.agentId} /> : worksElsewhere ? <CrewWorksElsewhere projectId={selected.id} /> : <ChatArea
                           tabId={tabId}
                           compact
                           landingContent={<ChatEmptyState tabId={tabId} />}
@@ -2042,10 +2042,10 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
                           // tab (the server rotates the project's session), never a second, parallel chat.
                           showNewChatAction={!isWorkSessionRun(selected) && tabId === canonicalTabId}
                         />}
-                        </div>
+                        </div>}
                         </ConversationImageRoot.Provider>
                         </ChatFilePaths.Provider>
-                        <TeamAgentAsk key={tabId} tabId={tabId} />
+                        <TeamAgentAsk key={tabId} tabId={tabId} note={chatPrivateLine || undefined} />
                       </div>
                   ) : (
                     <div className={projectReady && !welcome ? 'h-full' : 'grid h-full place-items-center p-6 text-center text-sm text-muted-foreground'}>
