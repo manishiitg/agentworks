@@ -14,6 +14,21 @@ Every frontend release must pass `node frontend/scripts/check-release-assets.mjs
 activation and configure the agent's `STATIC_DIR` to the checked directory.
 See the [Linux release gate](ROOTLESS-LINUX-DEPLOYMENT-CHECKLIST.md#release-gate-report-preview-assets-every-release), including split-container requirements.
 
+## Your own server, one command
+
+On a fresh Ubuntu 22.04+ or Debian 12+ x86_64 machine (AWS, GCP, Hetzner or any VM; 2 vCPU, 4 GB RAM, 30 GB disk, ports 80
+and 443 open), run as root:
+
+```
+curl -fsSL https://raw.githubusercontent.com/manishiitg/agentworks/main/deploy/server/install.sh | sudo bash
+```
+
+It downloads the newest published server build (nothing is compiled), sets up HTTPS with Caddy (your `DOMAIN=...`, or a free
+`<ip>.sslip.io` name), creates one admin account and prints its password. Each person gets their own Linux account for their
+agents' commands. Run it again to update. Settings are listed at the top of [`server/install.sh`](server/install.sh).
+
+## Managed servers
+
 | Target | Path | Description |
 |--------|------|-------------|
 | **Video Studio** (AWS EC2) | [deploy/aws-ec2/](aws-ec2/) | Isolated EC2 host, rootless `systemd --user`. Live URL: see the private deployments repo |
