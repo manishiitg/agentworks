@@ -1,4 +1,4 @@
-import { Clock, Search, Bot, LayoutDashboard } from 'lucide-react'
+import { Clock, Search, Bot } from 'lucide-react'
 import { useAuthStore } from '../../stores/useAuthStore'
 import { useProductSurfaceStore } from '../../stores/useProductSurfaceStore'
 import { quickNavigationItems, openQuickNavigation } from '../../utils/quickNavigation'
@@ -7,7 +7,6 @@ import { isLocalDeployment } from '../../products/productSurfaceConfig'
 import { useBotsPageStore } from '../../products/work/bots/botsPageStore'
 import { useBotCount } from '../../products/work/bots/useBotCount'
 import { connectedLocations, useConnectedWorkPolling, useConnectedWorkStore } from '../../stores/useConnectedWorkStore'
-import { openAppPage } from '../../utils/appNavigation'
 
 const rowClass = 'flex h-[30px] w-full min-w-0 items-center gap-2.5 rounded-lg px-2.5 text-left text-[13px] text-foreground/80 hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
 export function SidebarActions() {
@@ -29,8 +28,6 @@ export function SidebarActions() {
     <button data-theme-row="navigation" type="button" className={rowClass} onClick={() => window.dispatchEvent(new CustomEvent('open-quick-switcher'))}><Search aria-hidden="true" className="h-4 w-4" /><span className="flex-1">Search</span><kbd className="text-[10px] text-muted-foreground">{navigator.platform.includes('Mac') ? '⌘K' : 'Ctrl K'}</kbd></button>
     {/* Bots (#4545): the company's directory of shared agents, on the server (from a Mac: every server it is signed in to). */}
     {botServers !== '' && <button data-theme-row="navigation" type="button" className={rowClass} aria-current={botsDirectory ? 'page' : undefined} title={botServers ? `Shared agents on ${botServers}` : undefined} onClick={() => { showBots(); window.dispatchEvent(new Event('close-app-sidebar')) }}><Bot aria-hidden="true" className="h-4 w-4" /><span className="flex-1">Bots</span>{botCount > 0 && <span className="text-[10px] tabular-nums text-muted-foreground">{botCount}</span>}</button>}
-    {/* Artifacts: your published pages and the ones shared with you, one click from the left menu. */}
-    <button data-theme-row="navigation" type="button" className={rowClass} aria-current={window.location.pathname === '/dashboards' && !botsDirectory ? 'page' : undefined} onClick={() => { setBotsOpen(false); openAppPage('/dashboards'); window.dispatchEvent(new Event('close-app-sidebar')) }}><LayoutDashboard aria-hidden="true" className="h-4 w-4" />Artifacts</button>
     {schedules && <button data-theme-row="navigation" type="button" className={rowClass} onClick={() => { setBotsOpen(false); openQuickNavigation(schedules); window.dispatchEvent(new Event('close-app-sidebar')) }}><Clock aria-hidden="true" className="h-4 w-4" />Schedules</button>}
   </nav>
 }
