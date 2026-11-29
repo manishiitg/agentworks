@@ -63,44 +63,48 @@ export function TeamPanel({scope,agents,onAsk,people=[],selectedPerson,onPersonS
  </button>
  const compactAgent=(row:TeamPanelAgent,showPerson=true)=>{
   const state=row.activity==='waiting'?'waiting':working(row)?'running':'idle'
-  return <button key={row.id} type="button" aria-label={`Open ${row.person}'s ${row.name}`} onClick={()=>onAsk(row)} title={agentPurposeTooltip(row,[runtime(row,true),status(row),row.update_needed&&'Update needed',row.last_message].filter(Boolean).join(' · '))} className={`flex h-6 w-full min-w-0 items-center gap-1.5 rounded px-1 text-left text-[11px] hover:bg-background/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${state==='idle'?'opacity-50':''}`}>
-   <CodingCliIcon provider={row.cli||row.engine||'terminal'} className="inline-flex h-3.5 w-3.5 shrink-0 items-center"/>
-   <span className="max-w-[120px] shrink-0 truncate font-medium">{name(row)}</span>
-   {!row.mine&&row.chat_share==='agent'&&<span title="Agent only: ask it or hand it work; its chat stays with its person" className="shrink-0 rounded-full bg-muted/70 px-1.5 py-0.5 text-[10px] font-medium leading-none text-muted-foreground">Agent only</span>}
-   <span role="img" aria-label={state} title={state} className={`shrink-0 ${state==='waiting'?'text-amber-600 dark:text-amber-400':state==='running'?'text-emerald-600 dark:text-emerald-400':'text-muted-foreground'}`}>{state==='running'?'●':state==='waiting'?'◐':'○'}</span>
-   <span className="min-w-0 flex-1 truncate text-muted-foreground">{row.last_message||(state==='idle'?'idle':status(row))}</span>
-   <AgentPlaceMark place={row.place==='server'?'server':'mac'}/>
-   {showPerson&&<span className="shrink-0" title={person(row)}><Avatar {...row} name={person(row)} connection={row.connection} className="h-3.5 w-3.5 shrink-0 text-[8px]"/></span>}
+  const detail=row.last_message||(state==='idle'?'idle':status(row))
+  return <button key={row.id} type="button" aria-label={`Open ${row.person}'s ${row.name}`} onClick={()=>onAsk(row)} title={agentPurposeTooltip(row,[runtime(row,true),status(row),row.update_needed&&'Update needed',row.last_message].filter(Boolean).join(' · '))} className={`group flex w-full min-w-0 flex-col gap-0.5 rounded-md px-1.5 py-1.5 text-left hover:bg-background/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${state==='idle'?'opacity-50':''}`}>
+   <span className="flex w-full min-w-0 items-center gap-1.5">
+    <span role="img" aria-label={state} title={state} className={`h-1.5 w-1.5 shrink-0 rounded-full ${state==='waiting'?'bg-amber-500':state==='running'?'bg-emerald-500':'bg-muted-foreground/50'}`}/>
+    <span className="min-w-0 flex-1 truncate text-xs font-medium text-foreground">{name(row)}</span>
+    <CodingCliIcon provider={row.cli||row.engine||'terminal'} className="hidden h-3 w-3 shrink-0 items-center opacity-70 group-hover:inline-flex group-focus-within:inline-flex"/>
+    <AgentPlaceMark place={row.place==='server'?'server':'mac'}/>
+    {showPerson&&<span className="shrink-0" title={person(row)}><Avatar {...row} name={person(row)} connection={row.connection} className="h-3.5 w-3.5 shrink-0 text-[8px]"/></span>}
+   </span>
+   <span className="flex w-full min-w-0 items-center gap-1 pl-3 text-[11px] text-muted-foreground">
+    <span className="min-w-0 flex-1 truncate">{detail}</span>
+    {!row.mine&&row.chat_share==='agent'&&<span title="Agent only: ask it or hand it work; its chat stays with its person" className="shrink-0 text-[10px] text-muted-foreground/75">· Agent only</span>}
+   </span>
   </button>
  }
  const ordered=[...busy,...rows.filter(row=>!working(row)&&row.online),...rows.filter(row=>!working(row)&&!row.online)]
  const results=ordered.filter(row=>[name(row),runtime(row),status(row)].join(' ').toLowerCase().includes(query.trim().toLowerCase()))
- return <section aria-label={view==='live'?'Team live panel':titles[view]} className={`min-w-0 ${view==='live'?'space-y-1 text-[11px]':'space-y-2 text-sm'}`}>
+ return <section aria-label={view==='live'?'Team live panel':titles[view]} className={`min-w-0 ${view==='live'?'space-y-2.5 text-[11px]':'space-y-2 text-sm'}`}>
   {view!=='live'&&<header className="sticky top-0 z-10 space-y-2 bg-surface-panel pb-2"><button type="button" onClick={()=>onNavigate('live')} className="flex items-center gap-1 text-xs text-primary"><ArrowLeft aria-hidden="true" className="h-3 w-3"/>Team</button><h2 className="text-sm font-semibold">{view === 'ask' ? askLabel || titles.ask : titles[view]}</h2></header>}
   {view==='live'&&<>
    {selected?<section aria-label={`${selected.name}'s agents`}>
-    <div className="flex items-center gap-1.5 border-t border-border px-1 py-1"><Avatar {...selected} name={selected.name} className="h-4 w-4 shrink-0 aspect-square leading-none text-[8px]"/><span className="min-w-0 truncate font-medium">{selected.name}</span><button type="button" aria-label="Back to working agents" onClick={()=>onPersonSelect?.(undefined)} className="ml-auto"><X className="h-3 w-3"/></button></div>
+    <div className="flex items-center gap-1.5 border-t border-border px-1.5 py-1"><Avatar {...selected} name={selected.name} className="h-4 w-4 shrink-0 aspect-square leading-none text-[8px]"/><span className="min-w-0 truncate font-medium">{selected.name}</span><button type="button" aria-label="Back to working agents" onClick={()=>onPersonSelect?.(undefined)} className="ml-auto"><X className="h-3 w-3"/></button></div>
     {personal.map(row=>compactAgent(row,false))}
-    {!personal.length&&<p className="px-1 py-2 text-xs text-muted-foreground">{selected.name} hasn't added an agent to this Team yet.</p>}
-   </section>:busy.length>0?<section aria-label="Working now">{busy.map(row=>compactAgent(row))}</section>:null}
-   {!selected&&onlineProjects.length>0&&<section aria-label="Online projects this Team uses" className="pt-1">
-    <p className="px-1 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">Online projects this Team uses</p>
+    {!personal.length&&<p className="px-1.5 py-2 text-xs text-muted-foreground">{selected.name} hasn't added an agent to this Team yet.</p>}
+   </section>:busy.length>0?<section aria-label="Working now" className="space-y-0.5">{busy.map(row=>compactAgent(row))}</section>:null}
+   {!selected&&onlineProjects.length>0&&<section aria-label="Online projects this Team uses" className="space-y-0.5">
+    <p className="px-1.5 text-[11px] font-medium text-muted-foreground">Online projects</p>
     {onlineProjects.map(mate=>{
      const own=rows.filter(row=>row.online_project===mate.project_id)
      const shown=allOf===mate.id?own:own.slice(0,4)
      return <div key={mate.id}>
-      <div className="flex min-w-0 items-center gap-1.5 px-1 py-1" title={`${mate.name} · ${mate.line}`}>
+      <div className="flex min-w-0 items-center gap-2 rounded-md px-1.5 py-1 hover:bg-background/40" title={`${mate.name} · ${mate.line}`}>
        <span className="relative inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-emerald-100 text-emerald-700 dark:bg-emerald-900 dark:text-emerald-300"><Globe aria-hidden="true" className="h-2.5 w-2.5"/><span className="absolute -bottom-px -right-px h-1.5 w-1.5 rounded-full border border-background bg-emerald-500"/></span>
-       <span className="min-w-0 truncate font-medium">{mate.name}</span><span className="min-w-0 truncate text-[10px] text-muted-foreground">{mate.line}</span>
-       {onOpenProject&&<button type="button" onClick={()=>onOpenProject(mate.id)} className="ml-auto shrink-0 text-[11px] text-primary hover:underline">Open ↗</button>}
+       <span className="min-w-0 flex-1 truncate text-xs font-medium">{mate.name}</span>
+       {onOpenProject&&<button type="button" onClick={()=>onOpenProject(mate.id)} className="ml-auto shrink-0 text-[11px] font-medium text-primary hover:underline">Open ↗</button>}
       </div>
-      <div className="pl-3">{shown.map(row=>compactAgent(row,false))}
-       {own.length>4&&<button type="button" onClick={()=>setAllOf(allOf===mate.id?undefined:mate.id)} className="px-1 text-[11px] text-primary">{allOf===mate.id?'Show fewer':`+ ${own.length-4} more agents`}</button>}
-       {!own.length&&<p className="px-1 text-[11px] text-muted-foreground">No agents shared with the Team yet.</p>}
-      </div>
+      {own.length>0&&<div className="mt-0.5 pl-2.5">{shown.map(row=>compactAgent(row,false))}
+       {own.length>4&&<button type="button" onClick={()=>setAllOf(allOf===mate.id?undefined:mate.id)} className="px-1.5 text-[11px] text-primary">{allOf===mate.id?'Show fewer':`+ ${own.length-4} more agents`}</button>}
+      </div>}
      </div>})}
    </section>}
-   {!selected&&files}
+   {!selected&&files&&<div className={busy.length>0||onlineProjects.length>0?'border-t border-border/60 pt-2':undefined}>{files}</div>}
   </>}
   {view==='agents'&&<><input type="search" aria-label="Search Team agents" placeholder="Search agents or people…" value={query} onChange={e=>setQuery(e.target.value)} className="w-full rounded border border-border bg-background px-2 py-1.5 text-xs"/><div aria-label="All Team agents" className="space-y-0.5">{results.map(row=>agent(row))}{!results.length&&<p className="text-xs text-muted-foreground">No matching agents.</p>}</div></>}
   {view==='shared'&&<div aria-label="Your shared agents">{shared.map(row=><button key={row.key} type="button" onClick={()=>onShared?.(row)} className={button}><Users aria-hidden="true" className="h-4 w-4 shrink-0 text-muted-foreground"/><span className="min-w-0 flex-1"><span className="block truncate text-xs">{row.name}</span><span className="block text-[10px] text-muted-foreground">{row.chosen===undefined?'Whole team':`${row.chosen} chosen`}</span></span><Pencil aria-hidden="true" className="h-3 w-3 text-muted-foreground"/></button>)}</div>}

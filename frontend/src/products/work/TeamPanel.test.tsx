@@ -132,7 +132,7 @@ it('shows a selected person in place, working first and idle dimmed, and clears 
  const list=host.querySelector('[aria-label="Colleague\'s agents"]')!
  const buttons=list.querySelectorAll('button[aria-label^="Open"]')
  expect(buttons[0].textContent).toContain('worktracker')
- expect(buttons[0].querySelector('.font-medium')?.classList.contains('shrink-0')).toBe(true)
+ expect(buttons[0].querySelector('.font-medium')?.classList.contains('flex-1')).toBe(true)
  expect(buttons[1].classList.contains('opacity-50')).toBe(true)
  expect(list.querySelectorAll('button')).toHaveLength(3) // Back and two compact rows; an agent row opens its chat or ask.
  expect(buttons[0].querySelector('[role="img"][aria-label="Claude Code"]')).not.toBeNull()
@@ -145,5 +145,33 @@ it('shows a selected person in place, working first and idle dimmed, and clears 
  await act(async()=>root.render(<TeamPanel scope="new-account" people={[]} selectedPerson="person-1" agents={[]} onAsk={ask} onNavigate={navigate}/>))
  expect(host.textContent).not.toContain('Colleague')
  expect(host.querySelector('[aria-label="Working now"]')).toBeNull()
+})
+
+// #4806: calm Team section in the right menu — two-line working agent rows and clean Online projects row.
+it('renders two-line working agent rows with quiet Agent only text and clean Online projects without empty-state noise',async()=>{
+ const openProject=vi.fn()
+ const rows:TeamPanelAgent[]=[{...agents[1],id:'agent-only',name:'perf-monitor',chat_share:'agent',last_message:'running'}]
+ await act(async()=>root.render(
+  <TeamPanel
+   scope="calm"
+   agents={rows}
+   onlineProjects={[{id:'online-1',project_id:'proj-online',name:'design-ops online',line:'Online 24/7 on the server'}]}
+   onOpenProject={openProject}
+   onAsk={ask}
+   onNavigate={navigate}
+  />
+ ))
+ const workingBtn=host.querySelector('[aria-label="Working now"] button')!
+ expect(workingBtn.className).toContain('flex-col')
+ expect(workingBtn.textContent).toContain('perf-monitor')
+ expect(workingBtn.textContent).toContain('Agent only')
+ const onlineSection=host.querySelector('[aria-label="Online projects this Team uses"]')!
+ expect(onlineSection.textContent).toContain('Online projects')
+ expect(onlineSection.textContent).toContain('design-ops online')
+ expect(onlineSection.textContent).not.toContain('Online 24/7 on the server')
+ expect(onlineSection.textContent).not.toContain('No agents shared with the Team yet.')
+ expect(onlineSection.querySelector('[title*="Online 24/7 on the server"]')).toBeTruthy()
+ await click('Open ↗')
+ expect(openProject).toHaveBeenCalledWith('online-1')
 })
 
