@@ -98,14 +98,15 @@ it('gives empty live sections no space and keeps a 35-row detail list in the pan
  expect(ask).toHaveBeenCalledWith(rows[34])
 })
 
-// The compact panel must not duplicate own working agents or clip its navigation.
-it('keeps teammate identities and marks without a replacement chips row',async()=>{
+// The compact panel groups working agents by person without repeating avatars on each row.
+it('groups working agents by person and keeps marks without a replacement chips row',async()=>{
  await render('live',[agents[0],{...agents[1],person:'Alex'},{...agents[2],person:'Blair',person_id:'person-2'}])
  const working=host.querySelector('[aria-label="Working now"]')!
  const rows=working.querySelectorAll('button')
  expect(rows).toHaveLength(2)
- expect(rows[0].querySelector('[title="Alex"] [aria-hidden="true"]')?.textContent).toBe('A')
- expect(rows[1].querySelector('[title="Blair"] [aria-hidden="true"]')?.textContent).toBe('B')
+ expect(working.querySelector('[title="Alex"] [aria-hidden="true"]')?.textContent).toBe('A')
+ expect(working.querySelector('[title="Blair"] [aria-hidden="true"]')?.textContent).toBe('B')
+ expect(rows[0].querySelector('[title="Alex"]')).toBeNull()
  expect(rows[0].querySelector('[role="img"][aria-label="running"]')).toBeTruthy();expect(rows[1].querySelector('[role="img"][aria-label="waiting"]')).toBeTruthy()
  expect(working.querySelector('[data-theme-agent-state]')).toBeNull()
  expect(host.querySelector('nav[aria-label="Team details"]')).toBeNull()
@@ -133,7 +134,8 @@ it('shows a selected person in place, working first and idle dimmed, and clears 
  const buttons=list.querySelectorAll('button[aria-label^="Open"]')
  expect(buttons[0].textContent).toContain('worktracker')
  expect(buttons[0].querySelector('.font-medium')?.classList.contains('flex-1')).toBe(true)
- expect(buttons[1].classList.contains('opacity-50')).toBe(true)
+ expect(buttons[1].classList.contains('opacity-65')).toBe(true)
+ expect(list.textContent).toContain('Idle')
  expect(list.querySelectorAll('button')).toHaveLength(3) // Back and two compact rows; an agent row opens its chat or ask.
  expect(buttons[0].querySelector('[role="img"][aria-label="Claude Code"]')).not.toBeNull()
  expect(buttons[1].querySelector('[role="img"][aria-label="terminal"]')).not.toBeNull()
@@ -147,10 +149,13 @@ it('shows a selected person in place, working first and idle dimmed, and clears 
  expect(host.querySelector('[aria-label="Working now"]')).toBeNull()
 })
 
-// #4806: calm Team section in the right menu — two-line working agent rows and clean Online projects row.
-it('renders two-line working agent rows with quiet Agent only text and clean Online projects without empty-state noise',async()=>{
+// #4806 & #4809: calm Team section — grouped by person, CLI + Agent-only lock icon, purpose visible, clean Online projects.
+it('renders grouped working rows with Agent-only lock icon, CLI icon, purpose, and clean Online projects',async()=>{
  const openProject=vi.fn()
- const rows:TeamPanelAgent[]=[{...agents[1],id:'agent-only',name:'perf-monitor',chat_share:'agent',last_message:'running'}]
+ const rows:TeamPanelAgent[]=[
+  {...agents[1],id:'agent-only',name:'perf-monitor',chat_share:'agent',purpose:'Monitors build and server speed',last_message:''},
+  {...agents[1],id:'agent-2',name:'release-bot',chat_share:'full',purpose:'Tracks releases',last_message:'Checking release build'},
+ ]
  await act(async()=>root.render(
   <TeamPanel
    scope="calm"
@@ -161,10 +166,17 @@ it('renders two-line working agent rows with quiet Agent only text and clean Onl
    onNavigate={navigate}
   />
  ))
- const workingBtn=host.querySelector('[aria-label="Working now"] button')!
- expect(workingBtn.className).toContain('flex-col')
- expect(workingBtn.textContent).toContain('perf-monitor')
- expect(workingBtn.textContent).toContain('Agent only')
+ const workingSection=host.querySelector('[aria-label="Working now"]')!
+ expect(workingSection.querySelectorAll('[title="Colleague"]')).toHaveLength(1)
+ const workingBtns=workingSection.querySelectorAll('button')
+ expect(workingBtns).toHaveLength(2)
+ expect(workingBtns[0].className).toContain('flex-col')
+ expect(workingBtns[0].textContent).toContain('perf-monitor')
+ expect(workingBtns[0].textContent).toContain('Monitors build and server speed')
+ expect(workingBtns[0].querySelector('[role="img"][aria-label="Agent only"]')).toBeTruthy()
+ expect(workingBtns[0].textContent).not.toContain('Agent only')
+ expect(workingBtns[1].textContent).toContain('Checking release build')
+ expect(workingBtns[1].textContent).toContain('Tracks releases')
  const onlineSection=host.querySelector('[aria-label="Online projects this Team uses"]')!
  expect(onlineSection.textContent).toContain('Online projects')
  expect(onlineSection.textContent).toContain('design-ops online')
