@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"path/filepath"
 	"strings"
@@ -336,5 +337,52 @@ func TestCostOverviewMCPUsersFollowVisibleWork(t *testing.T) {
 	}
 	if len(decoded.ByMCP[0].ByUser) != 2 || decoded.ByMCP[0].ByUser[0].Email != "alice@example.com" {
 		t.Fatalf("MCP user JSON lost attribution: %s", serialized)
+	}
+}
+
+// Regression (#4905): daily series must enforce workflow visibility, team-<id> actors
+// must not render raw UUIDs, and non-product project chats get named server-side.
+func TestBuildCostOverviewByDateTeamNamesAndConversationTitles(t *testing.T) {
+	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
+	ledger, err := costledger.NewSQLiteLedger(filepath.Join(t.TempDir(), "costs.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ledger.Close()
+
+	day1 := time.Date(2026, 11, 20, 12, 0, 0, 0, time.UTC)
+	day2 := time.Date(2026, 11, 21, 12, 0, 0, 0, time.UTC)
+	for _, entry := range []costledger.Entry{
+		{EventID: "d1-pub", Timestamp: day1, WorkflowID: "Workflow/shared", UserID: "team-3b40f2c4-dd96-4c03-9933-c1234567890a", SessionID: "work:project:demo", Scope: "chat", LLMCallCount: 1, PromptTokens: 100, TotalCostUSD: 1.5, BillingBasis: "provider_actual"},
+		{EventID: "d1-priv", Timestamp: day1, WorkflowID: "Workflow/secret", UserID: "alice", SessionID: "chat-priv", Scope: "chat", LLMCallCount: 1, PromptTokens: 500, TotalCostUSD: 9.0, BillingBasis: "provider_actual"},
+		{EventID: "d2-priv", Timestamp: day2, WorkflowID: "Workflow/secret", UserID: "alice", SessionID: "chat-priv", Scope: "chat", LLMCallCount: 1, PromptTokens: 200, TotalCostUSD: 4.0, BillingBasis: "provider_actual"},
+	} {
+		if err := ledger.Append(entry); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	summary, err := ledger.Summarize("2026-11-01", "2026-11-30")
+	if err != nil {
+		t.Fatal(err)
+	}
+	member := buildCostOverview(summary, func(id, _ string) bool { return id == "Workflow/shared" }, false)
+	if len(member.ByDate) != 1 || member.ByDate["2026-11-20"] == nil || member.ByDate["2026-11-20"].TotalCostUSD != 1.5 {
+		t.Fatalf("member by_date leaked private work or missed visible day: %+v", member.ByDate)
+	}
+	if member.ByDate["2026-11-21"] != nil {
+		t.Fatalf("private-only day leaked into member by_date: %+v", member.ByDate["2026-11-21"])
+	}
+	if len(member.ByUser) != 1 || member.ByUser[0].Kind != "team" || member.ByUser[0].Name != "Team · 3b40f2c4" {
+		t.Fatalf("team actor = %+v, want kind=team name='Team · 3b40f2c4'", member.ByUser)
+	}
+	nameCostConversationRows(context.Background(), member.ByConversation)
+	if len(member.ByConversation) != 1 || member.ByConversation[0].Title != "Default agent" {
+		t.Fatalf("conversation title = %+v, want 'Default agent'", member.ByConversation)
+	}
+
+	prevFrom, prevTo, ok := costOverviewPreviousBounds("2026-11-01", "2026-11-30")
+	if !ok || prevFrom != "2026-10-02" || prevTo != "2026-10-31" {
+		t.Fatalf("costOverviewPreviousBounds = (%q, %q, %t), want (2026-10-02, 2026-10-31, true)", prevFrom, prevTo, ok)
 	}
 }

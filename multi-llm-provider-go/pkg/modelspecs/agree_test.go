@@ -20,3 +20,30 @@ func TestProvidersAgreeWithTheSharedTable(t *testing.T) {
 		}
 	}
 }
+
+// Regression (#4905): dated snapshot and [1m] context-tagged IDs logged by CLIs must
+// resolve to their base model rate card while preserving the requested ModelID.
+func TestForNormalizesDatedAndContextTaggedModelIDs(t *testing.T) {
+	cases := []struct {
+		id         string
+		wantInput  float64
+		wantWindow int
+	}{
+		{"claude-sonnet-5-5-20260929", 2, 1000000},
+		{"claude-opus-4-6[1m]", 5, 1000000},
+		{"gpt-5.5-2026-04-23", 5, 1050000},
+	}
+	for _, tc := range cases {
+		spec, ok := modelspecs.For(tc.id, "claude-code")
+		if !ok {
+			t.Fatalf("modelspecs.For(%q) = false, want priced base spec", tc.id)
+		}
+		if spec.ModelID != tc.id || spec.InputCostPer1MTokens != tc.wantInput || spec.ContextWindow != tc.wantWindow {
+			t.Fatalf("modelspecs.For(%q) = {id:%q in:%v ctx:%d}, want {id:%q in:%v ctx:%d}",
+				tc.id, spec.ModelID, spec.InputCostPer1MTokens, spec.ContextWindow, tc.id, tc.wantInput, tc.wantWindow)
+		}
+	}
+	if _, ok := modelspecs.For("totally-unknown-model-20260929", "claude-code"); ok {
+		t.Fatal("unknown dated model unexpectedly matched a spec")
+	}
+}

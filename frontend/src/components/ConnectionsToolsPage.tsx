@@ -64,7 +64,7 @@ function ConnectionsToolsContent() {
       </nav>
       <main className="min-h-0 min-w-0 flex-1 overflow-y-auto">
         <div className="mx-auto w-full max-w-5xl space-y-7 px-5 py-7 sm:px-10 sm:py-10">
-          {current.id !== 'ai' && <h2 className="text-2xl font-semibold tracking-tight">{current.label}</h2>}
+          {current.id !== 'ai' && current.id !== 'costs' && <h2 className="text-2xl font-semibold tracking-tight">{current.label}</h2>}
           <Suspense fallback={<p role="status" className="text-sm text-muted-foreground">Loading settings…</p>}>
             {current.id === 'apps' && <div className="space-y-4">
               <AccountSlackOverview />
