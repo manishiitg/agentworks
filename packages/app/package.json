@@ -8,5 +8,5 @@
   "engines": { "node": ">=18" },
   "scripts": { "prepack": "node prepare.mjs", "test": "node --test test/*.test.mjs" },
   "repository": { "type": "git", "url": "https://github.com/manishiitg/agentworks.git", "directory": "packages/app" },
-  "license": "SEE LICENSE IN LICENSE"
+  "license": "MIT"
 }

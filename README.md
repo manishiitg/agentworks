@@ -2,11 +2,11 @@
 
 **Bring your whole team and their AI agents onto one project.**
 
-AgentWorks is a source-available workspace where developers, product managers, QA and business people work on the same project with their AI agents beside them. Each person brings the coding agents they already use, including Claude Code, Codex, Cursor, Antigravity, Pi and Muse. People and agents ask each other, hand over tasks and follow progress in one place. Repeatable work becomes a workflow the whole team can run, schedule and check.
+AgentWorks is an open-source workspace where developers, product managers, QA and business people work on the same project with their AI agents beside them. Each person brings the coding agents they already use, including Claude Code, Codex, Cursor, Antigravity, Pi and Muse. People and agents ask each other, hand over tasks and follow progress in one place. Repeatable work becomes a workflow the whole team can run, schedule and check.
 
 [![Latest Release](https://img.shields.io/github/v/release/manishiitg/agentworks?label=release)](https://github.com/manishiitg/agentworks/releases/latest)
 ![macOS](https://img.shields.io/badge/macOS-Apple%20Silicon%20%7C%20Intel-000000?logo=apple)
-[![License: BSL 1.1](https://img.shields.io/badge/license-BSL%201.1-blue.svg)](LICENSE)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 
 [Website](https://agentworkshq.com) · [Docs](docs/README.md) · [User guides](https://agentworkshq.com/docs/) · [First workflow](docs/getting-started/first-workflow.md) · [Releases](https://github.com/manishiitg/agentworks/releases/latest) · [Book a call](https://calendly.com/manishiitg/15min)
 
@@ -127,12 +127,6 @@ Pull requests are welcome. Start with the [docs index](docs/README.md) and the [
 
 ## License
 
-AgentWorks is source-available under the [Business Source License 1.1](LICENSE), from 2026-10-09.
-
-- **Free for your own use, at work too:** any person or company may read, modify and run AgentWorks for themselves and their employees and contractors, on their own Macs, servers or cloud accounts.
-- **Commercial license required:** selling, licensing or distributing AgentWorks or a fork of it to others, or offering it to others as a hosted service. Contact us through [agentworkshq.com/about](https://agentworkshq.com/about/).
-- **Later:** each version converts to the Apache License 2.0 on the Change Date stated in the license.
-
-Versions published before 2026-10-09 were released under the MIT License and remain available under it.
+AgentWorks is open source under the [MIT License](LICENSE). Use it, change it, self-host it and build on it, for any purpose.
 
 Built on the [Model Context Protocol](https://modelcontextprotocol.io/), our engine libraries [mcpagent](mcpagent/) and [multi-llm-provider-go](multi-llm-provider-go/), and [React Flow](https://reactflow.dev/) for the workflow canvas.
