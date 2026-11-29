@@ -11,7 +11,7 @@ export function enabledAgentAutomations(setup?: TeamTabSetup) {
   return setup?.starts_on_own ? setup.automations.filter(item => item.on) : []
 }
 /** The one sharing mark per agent: shared with the team, plus chosen people when only they can ask. */
-export function AgentSetupMark({ setup, chosen, className = 'inline-flex', clockClassName = 'text-[hsl(var(--warning))]' }: { setup?: TeamTabSetup; chosen?: boolean; className?: string; clockClassName?: string }) {
+export function AgentSetupMark({ setup, chosen, className = 'inline-flex' }: { setup?: TeamTabSetup; chosen?: boolean; className?: string }) {
   if (!setup) return null
   const active = enabledAgentAutomations(setup)
   const showReach = !!setup.reach
@@ -21,7 +21,7 @@ export function AgentSetupMark({ setup, chosen, className = 'inline-flex', clock
   return <span role="img" aria-label={label} title={label} className={`${className} shrink-0 items-center gap-1.5`}>
     {showReach && <span className="relative inline-flex"><Users aria-hidden="true" className="h-3 w-3 text-primary" />
 </span>}
-    {active.length > 0 && <Clock aria-hidden="true" className={`h-3 w-3 ${clockClassName}`} />}
+    {active.length > 0 && <Clock aria-hidden="true" className="h-3 w-3 text-[hsl(var(--warning))]" />}
   </span>
 }
 

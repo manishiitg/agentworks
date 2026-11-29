@@ -177,11 +177,11 @@ func TestAppearanceIsPersonalAndUsesOneValidatedDocument(t *testing.T) {
 	// import/export roundtrips them, false/zero survive, and invalid CSS cannot enter numbers.
 	layoutSave := f.call(t, "owner", "settings", map[string]any{"action": "appearance", "operation": "save", "theme": map[string]any{
 		"name": "Compact chat", "chat": map[string]any{"user_style": "bubble", "assistant_style": "plain", "spacing_px": 0, "reading_width_px": 760},
-		"layout": map[string]any{"density": "compact", "sidebar_width_px": 280, "right_panel_open": false, "sidebar_icons": "detailed"},
+		"layout": map[string]any{"density": "compact", "sidebar_width_px": 280, "right_panel_open": false},
 		"colors": map[string]any{"dark": map[string]any{"user_background": "#123456", "assistant_foreground": "#abcdef"}},
 	}})
 	layoutRead := invoke("owner", `{"operation":"read"}`)
-	if layoutSave.Code != 200 || json.Unmarshal(layoutRead.Body.Bytes(), &doc) != nil || doc.Current.Chat == nil || doc.Current.Chat.SpacingPX == nil || *doc.Current.Chat.SpacingPX != 0 || doc.Current.Layout == nil || doc.Current.Layout.RightPanelOpen == nil || *doc.Current.Layout.RightPanelOpen || *doc.Current.Layout.SidebarWidthPX != 280 || doc.Current.Layout.SidebarIcons != "detailed" {
+	if layoutSave.Code != 200 || json.Unmarshal(layoutRead.Body.Bytes(), &doc) != nil || doc.Current.Chat == nil || doc.Current.Chat.SpacingPX == nil || *doc.Current.Chat.SpacingPX != 0 || doc.Current.Layout == nil || doc.Current.Layout.RightPanelOpen == nil || *doc.Current.Layout.RightPanelOpen || *doc.Current.Layout.SidebarWidthPX != 280 {
 		t.Fatalf("chat/layout not persisted: %s / %s", layoutSave.Body.String(), layoutRead.Body.String())
 	}
 	layoutExport := f.call(t, "owner", "settings", map[string]any{"action": "appearance", "operation": "export", "name": "Compact chat"})
@@ -208,7 +208,6 @@ func TestAppearanceIsPersonalAndUsesOneValidatedDocument(t *testing.T) {
 		`{"operation":"apply","theme":{"chat":{"spacing_px":1.5}}}`,
 		`{"operation":"apply","theme":{"layout":{"density":"hidden"}}}`,
 		`{"operation":"apply","theme":{"layout":{"sidebar_width_px":361}}}`,
-		`{"operation":"apply","theme":{"layout":{"sidebar_icons":"loud"}}}`,
 		`{"operation":"apply","theme":{"layout":{"right_panel_open":"false"}}}`,
 		`{"operation":"apply","theme":{"layout":{"selector":"body"}}}`,
 	} {
