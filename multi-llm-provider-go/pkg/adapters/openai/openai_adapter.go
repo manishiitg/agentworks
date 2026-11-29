@@ -241,6 +241,17 @@ func (o *OpenAIAdapter) generateContentInner(ctx context.Context, opts *llmtypes
 	// Check if we're using OpenRouter and need to add usage parameter
 	isOpenRouter := o.compatibility.TreatAsOpenRouter || strings.Contains(modelID, "/")
 
+	// Activate prompt caching:
+	// - Native OpenAI: pass a stable prompt_cache_key per conversation/session.
+	// - OpenRouter: attach explicit cache_control breakpoints for Anthropic/Gemini models.
+	if o.isNativeOpenAI(isOpenRouter) {
+		if cacheKey := normalizePromptCacheKey(opts.PromptCacheKey); cacheKey != "" {
+			params.PromptCacheKey = openai.String(cacheKey)
+		}
+	} else if isOpenRouter {
+		params.Messages = applyOpenRouterCacheControl(modelID, params.Messages)
+	}
+
 	// Check if this is an agentic model that requires the Responses API
 	if isAgenticModel(modelID) && !isOpenRouter {
 		// Check for recorder in context
@@ -1977,6 +1988,9 @@ func (o *OpenAIAdapter) executeResponsesStreamingRequest(ctx context.Context, mo
 		"input":  apiMessages,
 		"stream": true,
 	}
+	if cacheKey := normalizePromptCacheKey(opts.PromptCacheKey); cacheKey != "" {
+		payload["prompt_cache_key"] = cacheKey
+	}
 
 	// Add tools if provided
 	if len(opts.Tools) > 0 {
@@ -2121,6 +2135,9 @@ func (o *OpenAIAdapter) executeResponsesRequest(ctx context.Context, modelID str
 	payload := map[string]interface{}{
 		"model": modelID,
 		"input": apiMessages,
+	}
+	if cacheKey := normalizePromptCacheKey(opts.PromptCacheKey); cacheKey != "" {
+		payload["prompt_cache_key"] = cacheKey
 	}
 
 	// Add tools if provided (Responses API requires tool name at top level)

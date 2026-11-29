@@ -598,6 +598,9 @@ type CallOptions struct {
 	TopP          float64  // Nucleus sampling probability (0 < p ≤ 1)
 	TopK          int      // Top-k sampling cutoff (provider must support; Anthropic accepts; OpenAI does not)
 	StopSequences []string // Up to N strings that, if generated, halt sampling immediately
+	// PromptCacheKey is a stable conversation/session key used by providers
+	// that accept explicit prompt-cache routing keys (e.g. OpenAI prompt_cache_key).
+	PromptCacheKey string
 
 	// InspectorSink is an opt-in debug-event consumer. When non-nil,
 	// adapters emit structured InspectorEvents (request → events →
