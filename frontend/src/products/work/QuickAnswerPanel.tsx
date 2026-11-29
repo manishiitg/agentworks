@@ -40,7 +40,7 @@ const closeButton = 'rounded p-0.5 text-muted-foreground hover:bg-muted'
 
 /** The /btw panel's look above the Ask box: the question, "<helper> is reading <agent>'s chat…", then the answer, which
  * stays until dismissed. Its answer is read from its own conversation, so a Team view reload never hides it. */
-export function QuickAnswerPanel({target,read,name,item,earlier,onDismiss,onEarlier,onAskAgent}:{target?:TeamTarget;read:Read;name:string;item:QuickAnswerItem;earlier:number;onDismiss:()=>void;onEarlier:()=>void;onAskAgent:(question:string)=>void}) {
+export function QuickAnswerPanel({target,read,name,item,earlier,onDismiss,onEarlier,onAskAgent,askLabel}:{target?:TeamTarget;read:Read;name:string;item:QuickAnswerItem;earlier:number;onDismiss:()=>void;onEarlier:()=>void;onAskAgent?:(question:string)=>void;askLabel?:string}) {
  const [answer,setAnswer]=useState(''),[error,setError]=useState(''),[copied,setCopied]=useState(false)
  useEffect(()=>{setAnswer('');setError('');setCopied(false)},[item.inbox])
  useEffect(()=>{
@@ -81,7 +81,7 @@ export function QuickAnswerPanel({target,read,name,item,earlier,onDismiss,onEarl
   {answer&&<p className="shrink-0 px-3 pb-1.5 text-[11.5px] text-muted-foreground">From {name}&apos;s chat up to {new Date(item.at).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})}; the last few minutes may be missing.</p>}
   <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-t border-blue-100 px-3 pb-2.5 pt-2 dark:border-blue-900">
    <button type="button" className={small} onClick={onDismiss}>Dismiss</button>
-   <button type="button" className={`${small} border-blue-200 text-blue-700 dark:border-blue-900 dark:text-blue-300`} onClick={()=>onAskAgent(item.question)}>Ask {name} this</button>
+   {onAskAgent && <button type="button" className={`${small} border-blue-200 text-blue-700 dark:border-blue-900 dark:text-blue-300`} onClick={()=>onAskAgent(item.question)}>{askLabel || `Ask ${name} this`}</button>}
    {answer&&<button type="button" className={small} onClick={async()=>setCopied(await copyToClipboard(answer))}>{copied?'Copied':'Copy'}</button>}
    <span className="ml-auto text-[11px] text-muted-foreground">Esc to dismiss</span>
   </div>

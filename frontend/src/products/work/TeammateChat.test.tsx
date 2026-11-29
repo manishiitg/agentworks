@@ -23,7 +23,7 @@ vi.mock('../../utils/openAgentTab',()=>({openAgentTab:(id:string)=>f.open(id)}))
 vi.mock('../../utils/chatIdentity',()=>({captureChatIdentity:()=>f.identity,isChatIdentityCurrent:(value:number)=>value===f.identity}))
 vi.mock('../../stores/useConnectedWorkStore',()=>({hasDesktopConnections:()=>true,useConnectedWorkStore:{getState:()=>({refresh:f.refresh})}}))
 vi.mock('../../services/api',()=>({default:{post:(...args:unknown[])=>f.post(...args)},getAuthToken:()=>'',getApiBaseUrl:()=>'',getDesktopApiBaseUrl:()=>''}))
-vi.mock('./teamApi',()=>({useTeamTab:()=>f.team,teamAgentFor:(rows:any[])=>rows?.find(row=>row.id==='peer')}))
+vi.mock('./teamApi',()=>({useTeamTab:()=>f.team,teamAgentFor:(rows:any[])=>rows?.find(row=>row.id==='peer'),crewChatPresence:vi.fn().mockResolvedValue({people:[]}),crewPairQueue:vi.fn().mockResolvedValue({messages:[]}),crewPairSend:vi.fn().mockResolvedValue({}),crewPairCancelQueued:vi.fn().mockResolvedValue({cancelled:true}),teamFailure:(e:unknown)=>e instanceof Error?e:new Error('failed')}))
 afterEach(async()=>{await act(async()=>root.render(null));vi.clearAllMocks();f.tabs={};f.team={};f.identity=1;vi.unstubAllGlobals()})
 it('opens the exact observed teammate tab rather than Main or a different Crew with the same key',()=>{
  f.tabs={wrong:{tabId:'wrong',metadata:{agentProfileProjectId:'other',agentProfileConversationKey:'native',agentProfileTabCanWrite:false}},main:{tabId:'main',metadata:{agentProfileProjectId:'crew',agentProfileConversationKey:'native',agentProfileTabCanWrite:true}},peer:{tabId:'peer-tab',metadata:{agentProfileProjectId:'crew',agentProfileConversationKey:'crew:team:native',agentProfileTabCanWrite:false,agentProfileTabOwnerID:'colleague'}}}
@@ -71,20 +71,20 @@ it('identifies the observed person and Mac in one line and asks the agent direct
  await act(async()=>host.querySelector<HTMLButtonElement>('[aria-label="Stop your ask"]')!.click())
  expect(f.post).toHaveBeenLastCalledWith('/api/external/v1/call',expect.objectContaining({arguments:{action:'stop',inbox_id:'inbox-1',message_id:'m1'}}),expect.anything())
  expect(host.querySelector('[aria-label="Stop your ask"]')).toBeNull()
- // Quick answer (owner, 25 Nov mockup): one of your own agents answers from what this agent already said; it is never messaged.
- // It is the default once you have an agent for it (owner, 26 Nov: ask the offline copy, not the agent in real time).
+ // Quick answer (owner, 25 Nov mockup; owner, 30 Nov: Full chat is read + Quick answer only, no Ask <agent> box).
  f.team.view.agents.push({id:'helper',name:'Helper',mine:true,in_team:true,address:'agent:viewer/helper'});f.team.view.reachable[0].chat_readable=true
  f.post.mockReset();f.post.mockResolvedValue({data:{inbox_id:'inbox-2',message_id:'m2',delivery:'delivered'}})
  await act(async()=>root.render(null));await render()
- expect(host.querySelector('[role="radio"][aria-checked="true"]')!.textContent).toBe('Quick answer')
+ expect(host.querySelector('[role="radiogroup"]')).toBeNull()
+ expect(host.textContent).not.toContain('Ask Peer agent')
  await type('What did it work on last?')
  await act(async()=>host.querySelector('form')!.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true})))
  expect(f.post).toHaveBeenCalledWith('/api/external/v1/call',expect.objectContaining({arguments:expect.objectContaining({action:'ask',target:'agent:viewer/helper',message:expect.stringContaining('What did it work on last?')})}),expect.anything())
  expect(JSON.stringify(f.post.mock.calls)).not.toContain('"target":"agent:colleague/review"')
- // The answer shows in a panel above the box and stays through a Team view reload that briefly drops the address
- // (it vanished within seconds before).
+ // The answer shows in a panel above the box (with no Ask Peer agent button) and stays through a Team view reload.
  const panel=()=>host.querySelector('[data-testid="quick-answer-panel"]')
  expect(panel()!.textContent).toContain('What did it work on last?')
+ expect(panel()!.textContent).not.toContain('Ask Peer agent this')
  const reach=f.team.view.reachable;f.team.view.reachable=[];await render();expect(panel()).not.toBeNull();f.team.view.reachable=reach
  // It also stays open when the Team view draws this box again from scratch, until dismissed.
  await act(async()=>root.render(null));await render();expect(panel()).not.toBeNull()
