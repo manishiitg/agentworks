@@ -3,6 +3,7 @@ import { Pin } from 'lucide-react'
 import { useShallow } from 'zustand/react/shallow'
 import type { AgentProfileSideChat } from '../../services/api-types'
 import { listProjectSideChats } from '../../products/work/sideChatListCache'
+import { agentSetupForTab, useTeamTabs } from '../../products/work/teamApi'
 import { useLiveRefetch } from '../../hooks/useLiveRefetch'
 import { useChatStore } from '../../stores/useChatStore'
 import { useProductSurfaceStore } from '../../stores/useProductSurfaceStore'
@@ -13,7 +14,7 @@ import { matchesWorkConversation, workConversationAgent } from '../../utils/work
 import { openAgentTab } from '../../utils/openAgentTab'
 import { openProductWorkspace } from '../../utils/productWorkspaceNavigation'
 import { openAppProduct } from '../../utils/appNavigation'
-import { shortAgo } from '../chat/AgentIcon'
+import { AgentSetupMark, shortAgo } from '../chat/AgentIcon'
 import { CodingCliIcon } from '../chat/CodingCliIcon'
 import { agentRowThemeProps } from './SidebarAgentRowLine'
 
@@ -73,10 +74,11 @@ export function SidebarThreadsView({
   scope,
   switchControl,
 }: {
-  projects: ReadonlyArray<{ id: string; name: string }>
+  projects: ReadonlyArray<{ id: string; name: string; connection?: { id: string } }>
   scope: string
   switchControl?: ReactNode
 }) {
+  const teamByProject = useTeamTabs(projects.map(project => ({ id: project.id, connectionId: project.connection?.id })))
   const [pinnedIds, setPinnedIds] = useState<string[]>(() => readPinnedThreads(scope))
   const [reload, setReload] = useState(0)
   const [loaded, setLoaded] = useState<{ identity: number; byProject: Record<string, AgentProfileSideChat[]>; loading: boolean; error: boolean }>(() => ({
@@ -242,12 +244,16 @@ export function SidebarThreadsView({
     const isActive = selectedProjectId === item.projectId && activeTabMeta.projectId === item.projectId && activeTabMeta.conversationKey === item.chat.conversation_key
     const age = shortAgo(item.lastMessageAt)
     const statusSuffix = item.status === 'waiting' ? ' · Needs you' : ''
+    const team = teamByProject[item.projectId]
+    const rawSetup = team ? agentSetupForTab(team, item.chat.conversation_key, !!item.chat.is_default_agent, item.chat.can_write !== false) : undefined
+    const setup = rawSetup ? { ...rawSetup, reach: '' as const } : undefined
     return <div key={item.id} {...agentRowThemeProps(item.status === 'idle' ? null : item.status, isActive)} className={`group/thread flex items-start gap-0.5 rounded-lg py-0.5 ${isActive ? 'bg-foreground/[0.06]' : 'hover:bg-muted'}`}>
       <button type="button" role="listitem" aria-current={isActive ? 'page' : undefined} onClick={() => openThread(item)}
         className="flex min-w-0 flex-1 items-start gap-2 rounded-md px-2 py-1 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
         <span className="min-w-0 flex-1">
           <span className="flex items-center gap-1.5">
             <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-foreground" title={item.name}>{item.name}</span>
+            <AgentSetupMark setup={setup} className="hidden group-hover/thread:inline-flex group-focus-within/thread:inline-flex" />
             {age && <span className="shrink-0 tabular-nums text-[11px] text-muted-foreground">{age}</span>}
             {item.status !== 'idle' && <span aria-hidden="true" data-thread-status-dot className={`h-2 w-2 shrink-0 rounded-full ${item.status === 'running' ? 'bg-info motion-safe:animate-pulse' : 'bg-[hsl(var(--warning))]'}`} />}
           </span>

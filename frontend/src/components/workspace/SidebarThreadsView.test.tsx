@@ -12,9 +12,14 @@ const f = vi.hoisted(() => ({
   openProductWorkspace: vi.fn(),
   openAppProduct: vi.fn(),
   openAgentTab: vi.fn(),
+  teamByProject: {} as Record<string, import('../../products/work/teamApi').TeamTabState>,
 }))
 
 vi.mock('../../hooks/useLiveRefetch', () => ({ useLiveRefetch: () => {} }))
+vi.mock('../../products/work/teamApi', async actual => {
+  const real = await actual<typeof import('../../products/work/teamApi')>()
+  return { ...real, useTeamTabs: () => f.teamByProject }
+})
 vi.mock('../../utils/productWorkspaceNavigation', () => ({ openProductWorkspace: f.openProductWorkspace }))
 vi.mock('../../utils/appNavigation', () => ({ openAppProduct: f.openAppProduct }))
 vi.mock('../../utils/openAgentTab', () => ({ openAgentTab: f.openAgentTab }))
@@ -23,6 +28,7 @@ Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
 
 afterEach(() => {
   clearSideChatListCache()
+  f.teamByProject = {}
   window.localStorage.clear()
   useChatStore.setState({ activeSessionsCache: [], activeTabId: null, chatTabs: {} })
   useProductSurfaceStore.setState({ selectedWorkProjectId: null })
@@ -111,6 +117,56 @@ it('shows an error card when loading fails and retries on click', async () => {
     })
     expect(spy).toHaveBeenCalledTimes(2)
     expect(host.textContent).toContain('Main')
+  } finally {
+    await act(async () => root.unmount())
+    host.remove()
+  }
+})
+
+it('shows hover-only automation mark on scheduled threads without reach badge', async () => {
+  vi.spyOn(agentApi, 'listAgentProfileSideChats').mockResolvedValue([
+    { conversation_key: 'p1', name: 'Main', is_default_agent: true, session_id: 's-main', last_message_at: '2026-11-25T10:00:00Z' },
+    { conversation_key: 'p1:chat:idle', name: 'Quiet', session_id: 's-idle', last_message_at: '2026-11-25T09:00:00Z' },
+  ])
+  f.teamByProject = {
+    p1: {
+      unbound: true,
+      error: '',
+      localSetups: {
+        main: {
+          reach: 'team',
+          starts_on_own: true,
+          automations: [
+            { kind: 'Schedule', name: 'Speed check', line: 'every 3 h · next in 1 h', on: true },
+            { kind: 'Watcher', name: 'Alert watch', line: 'when an event arrives', on: true },
+            { kind: 'Workflow', name: 'Nightly sync', line: 'every day at 02:00', on: true },
+          ],
+        },
+      },
+    },
+  }
+
+  const host = document.createElement('div')
+  document.body.append(host)
+  const root = createRoot(host)
+  try {
+    await act(async () => {
+      root.render(<SidebarThreadsView projects={[{ id: 'p1', name: 'Acme' }]} scope="local:owner" />)
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+    const rows = [...host.querySelectorAll<HTMLButtonElement>('[role="listitem"]')]
+    const mainRow = rows.find(row => row.textContent?.includes('Main'))!
+    const quietRow = rows.find(row => row.textContent?.includes('Quiet'))!
+    const mark = mainRow.querySelector('[role="img"]')!
+    expect(mark).toBeTruthy()
+    expect(mark.className).toContain('hidden')
+    expect(mark.className).toContain('group-hover/thread:inline-flex')
+    expect(mark.getAttribute('aria-label')).toContain('Schedule: Speed check')
+    expect(mark.getAttribute('aria-label')).toContain('Watcher: Alert watch')
+    expect(mark.getAttribute('aria-label')).toContain('Workflow: Nightly sync')
+    expect(mark.getAttribute('aria-label')).not.toContain('Shared with team')
+    expect(quietRow.querySelector('[role="img"]')).toBeNull()
   } finally {
     await act(async () => root.unmount())
     host.remove()
