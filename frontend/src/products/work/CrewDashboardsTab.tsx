@@ -13,7 +13,7 @@ import { crewDashboardsTab, teamArtifactPage, teamDashboardAction, teamFailure, 
 const kindIcon: Record<string, LucideIcon> = { dashboard: LayoutDashboard, artifact: FileText, motion: Film }
 type Item = DashboardsTab['items'][number]
 
-/** The Artifacts page (owner, 25 Nov mockup): everything this project publishes, newest first under Today / This week /
+/** The Artifacts page (owner, 25 Nov mockup): the artifacts and motion this project publishes (its live dashboards are under the project in the left menu), newest first under Today / This week /
  * Older, with search, a filter per kind only when there is more than one kind, and per page Open, Copy link and Delete
  * (with Undo). The server writes every line, the order, the groups and what this person may do; this only shows them.
  * A project on this Mac is read from this Mac's own server, which holds its pages. */

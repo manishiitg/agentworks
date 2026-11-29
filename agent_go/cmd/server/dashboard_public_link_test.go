@@ -114,10 +114,10 @@ func TestDashboardPublicLinkFrozenCopy(t *testing.T) {
 	if len(code) != 22 || !validDashboardPublicCode(code) { // the gateway admits exactly this shape
 		t.Fatalf("code shape: %q", code)
 	}
-	// The Artifacts page names each page by its id (its menu, Copy link and Delete use it); the list once came back
+	// The page list names each page by its id (the menu, Copy link and Delete use it); the list once came back
 	// with every id empty, so one click opened every row's menu. The public link lives in the Share window (#4545).
 	tabW := httptest.NewRecorder()
-	f.api.handleCrewTeamDashboardsTab(tabW, adminRequest(http.MethodGet, "/api/crew-teams/team/dashboards-tab", "", owner, map[string]string{"project": "team"}))
+	f.api.handleCrewTeamDashboardsTab(tabW, adminRequest(http.MethodGet, "/api/crew-teams/team/dashboards-tab?kind=dashboard", "", owner, map[string]string{"project": "team"}))
 	var tab crewDashboardsTab
 	if tabW.Code != http.StatusOK || json.Unmarshal(tabW.Body.Bytes(), &tab) != nil || len(tab.Items) != 1 || tab.Items[0].ID != "sales" || tab.Items[0].When == "" {
 		t.Fatalf("Artifacts page: %d %s", tabW.Code, tabW.Body.String())

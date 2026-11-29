@@ -8,6 +8,7 @@ import { useShallow } from "zustand/react/shallow";
 import { useEffect, useCallback, useContext, useRef, useState, lazy, Suspense } from "react";
 import { APP_PRODUCT_OPEN_EVENT, useProjectsPage } from './utils/appNavigation'
 import { useBotsPageStore } from './products/work/bots/botsPageStore'
+import { useProjectDashboardPage } from './products/work/projectDashboardOpen'
 import { DashboardsPageContext } from './contexts/DashboardsPageContext'
 import { ThemeProvider } from "./contexts/ThemeContext.tsx";
 import { NativeSetupNotice } from "./components/NativeSetupNotice";
@@ -48,6 +49,7 @@ const queryClient = new QueryClient();
 const DashboardsPage = lazy(() => import('./components/DashboardsPage').then(module => ({ default: module.DashboardsPage })))
 const ProjectsDirectory = lazy(() => import('./components/workspace/ProjectsDirectory'))
 const BotsPage = lazy(() => import('./products/work/bots/BotsPage'))
+const ProjectDashboardPage = lazy(() => import('./products/work/ProjectDashboardPage'))
 const SchedulesPage = lazy(() => import('./components/SchedulesPage'))
 const AdminPages = lazy(() => import('./components/AdminPages'))
 const WorkSurface = lazy(() => loadWorkSurface().then(module => ({ default: module.WorkSurface })))
@@ -113,6 +115,17 @@ function AppWorkspace() {
     const unsubscribe = useChatStore.subscribe((state, previous) => { if (state.activeTabId !== previous.activeTabId) close() })
     return () => { events.forEach(name => window.removeEventListener(name, close)); unsubscribe() }
   }, [botsOpen])
+  // A project's dashboard opened full width from the left menu: like Bots, any other place or agent closes it.
+  const dashboardPage = useProjectDashboardPage(state => Boolean(state.page))
+  useEffect(() => {
+    if (!dashboardPage) return
+    const close = () => useProjectDashboardPage.getState().close()
+    const events = ['popstate', 'product-navigation-changed', APP_PRODUCT_OPEN_EVENT]
+    events.forEach(name => window.addEventListener(name, close))
+    const unsubscribe = useChatStore.subscribe((state, previous) => { if (state.activeTabId !== previous.activeTabId) close() })
+    const unsubscribeBots = useBotsPageStore.subscribe(state => { if (state.open) close() })
+    return () => { events.forEach(name => window.removeEventListener(name, close)); unsubscribe(); unsubscribeBots() }
+  }, [dashboardPage])
   const returnNote = useWorkspaceReturnStore(state => state.note || state.saveError)
   const productSurface = useProductSurfaceStore(state => state.productSurface)
   const setProductSurface = useProductSurfaceStore(state => state.setProductSurface)
@@ -728,7 +741,9 @@ function AppWorkspace() {
         <GitHubConnectCompletion />
         <OAuthReturnCompletion />
         {returnNote && <div role="status" className="fixed right-4 top-4 z-50 flex max-w-md items-start gap-3 rounded-lg border border-border bg-popover p-3 text-sm text-popover-foreground shadow-lg"><span>{returnNote}</span><button type="button" aria-label="Dismiss workspace notice" onClick={() => useWorkspaceReturnStore.setState({ note: '', saveError: '' })}>×</button></div>}
-        {botsOpen ? (
+        {dashboardPage ? (
+          <Suspense fallback={<FileSurfaceFallback />}><ProjectDashboardPage /></Suspense>
+        ) : botsOpen ? (
           <Suspense fallback={<FileSurfaceFallback />}><BotsPage /></Suspense>
         ) : projectsOpen ? (
           <Suspense fallback={<FileSurfaceFallback />}><ProjectsDirectory /></Suspense>
