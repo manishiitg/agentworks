@@ -440,3 +440,34 @@ func recognitionCursorStore(t *testing.T, config, cwd, id string) string {
 	}
 	return path
 }
+
+// A chat the person ran in Pi outside AgentWorks is listed, previewed and copied like Claude and Codex chats.
+func TestLocalPiChatIsListedPreviewedAndCopied(t *testing.T) {
+	root, _ := filepath.EvalSymlinks(t.TempDir())
+	sessions := t.TempDir()
+	pi := localNativeSource{Provider: "pi-cli", ConnectionID: "global:pi-cli", Root: sessions, Label: "Your local login"}
+	id := "01a0e6fb-f184-729e-8b49-1329b136d2c6"
+	path := filepath.Join(sessions, "--project--", "2026-09-28T07-47-46-180Z_"+id+".jsonl")
+	recognitionWrite(t, path, strings.Join([]string{
+		fmt.Sprintf(`{"type":"session","version":3,"id":%q,"timestamp":"2026-09-28T07:47:46.180Z","cwd":%q}`, id, root),
+		`{"type":"model_change","id":"52a1104a","parentId":null,"timestamp":"2026-09-28T07:47:46.254Z","provider":"openai","modelId":"gpt-4.1-mini"}`,
+		`{"type":"message","id":"b98a6b76","parentId":"52a1104a","timestamp":"2026-09-28T07:47:46.262Z","message":{"role":"user","content":[{"type":"text","text":"Explain the build"}]}}`,
+		`{"type":"message","id":"c98a6b76","parentId":"b98a6b76","timestamp":"2026-09-28T07:47:50.262Z","message":{"role":"assistant","content":[{"type":"text","text":"It uses make."}]}}`,
+	}, "\n")+"\n")
+	// Another folder's Pi chat and a stray file are not listed.
+	recognitionWrite(t, filepath.Join(sessions, "--other--", "2026-09-28T07-47-46-180Z_other-id.jsonl"), fmt.Sprintf(`{"type":"session","version":3,"id":"other-id","cwd":%q}`+"\n", root+"-other"))
+	recognitionWrite(t, filepath.Join(sessions, "--project--", "notes.jsonl"), fmt.Sprintf(`{"type":"session","version":3,"id":"notes","cwd":%q}`+"\n", root))
+	got, partial := listLocalNativeSessions(context.Background(), root, []localNativeSource{pi}, nil)
+	if partial || len(got) != 1 || got[0].NativeID != id || got[0].Title != "Explain the build" || got[0].Model != "openai/gpt-4.1-mini" || got[0].Provider != "pi-cli" {
+		t.Fatalf("Pi sessions = %+v partial=%t", got, partial)
+	}
+	messages, err := readLocalNativeMessages(got[0])
+	if err != nil || len(messages) != 2 || messages[0].Parts[0].Text != "Explain the build" || messages[1].Parts[0].Text != "It uses make." {
+		t.Fatalf("Pi preview = %+v err=%v", messages, err)
+	}
+	// The copy reads the person's sessions folder as Pi's store.
+	bundle, err := sessiontransfer.ExportJSONL("pi-cli", "rpc", pi.Root, root, id, filepath.Join(t.TempDir(), "source"))
+	if err != nil || bundle.SessionID != id || bundle.Workspace != root {
+		t.Fatalf("Pi export = %+v err=%v", bundle, err)
+	}
+}

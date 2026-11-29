@@ -103,3 +103,16 @@ func piTranscriptText(content []piTranscriptContent) string {
 	}
 	return strings.TrimSpace(strings.Join(texts, "\n"))
 }
+
+// LocalSessionsDir is where the person's own Pi keeps its sessions on this
+// computer (PI_CODING_AGENT_SESSION_DIR, PI_CODING_AGENT_DIR/sessions or
+// ~/.pi/agent/sessions), one folder per working directory.
+func LocalSessionsDir() string {
+	return piTranscriptSessionDir()
+}
+
+// ReadNativeTranscriptFile reads the conversation in one Pi session file, for
+// a chat the person ran in Pi outside AgentWorks.
+func ReadNativeTranscriptFile(path string) (transcript NativeTranscript, ok bool, err error) {
+	return readNativeTranscriptPath(path)
+}

@@ -20,6 +20,7 @@ import (
 
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/fsutil"
 	"github.com/manishiitg/coding-agent-loop/workspace/crewroot"
+	"github.com/manishiitg/multi-llm-provider-go/pkg/adapters/picli"
 )
 
 type localProjectFile struct {
@@ -129,7 +130,7 @@ func (api *StreamingAPI) localNativeSources(ctx context.Context, user, workspace
 	if err != nil {
 		return nil, err
 	}
-	for _, provider := range []string{"claude-code", "codex-cli", "cursor-cli"} {
+	for _, provider := range []string{"claude-code", "codex-cli", "cursor-cli", "pi-cli"} {
 		if _, err := api.admitProviderAccount(ctx, scope, provider, "global:"+provider); err != nil {
 			continue
 		}
@@ -145,6 +146,12 @@ func (api *StreamingAPI) localNativeSources(ctx context.Context, user, workspace
 		}
 		if provider == "cursor-cli" {
 			root = firstNonEmptyTrimmed(os.Getenv("CURSOR_CONFIG_DIR"), filepath.Join(home, ".cursor"))
+		}
+		if provider == "pi-cli" {
+			// Pi keeps the person's own sessions under one folder per working directory.
+			if root = picli.LocalSessionsDir(); root == "" {
+				continue
+			}
 		}
 		sources = append(sources, localNativeSource{provider, "global:" + provider, "Your local login", root})
 	}
@@ -193,6 +200,7 @@ func localNativeSessionAt(path, project string, source localNativeSource) (local
 	for scan.Scan() {
 		var row struct {
 			Type        string `json:"type"`
+			ID          string `json:"id"`
 			SessionID   string `json:"sessionId"`
 			Cwd         string `json:"cwd"`
 			IsSidechain bool   `json:"isSidechain"`
@@ -205,8 +213,12 @@ func localNativeSessionAt(path, project string, source localNativeSource) (local
 			} `json:"payload"`
 			Message struct {
 				Model   string          `json:"model"`
+				Role    string          `json:"role"`
 				Content json.RawMessage `json:"content"`
 			} `json:"message"`
+			// Pi's model_change row.
+			Provider string `json:"provider"`
+			ModelID  string `json:"modelId"`
 		}
 		if json.Unmarshal(scan.Bytes(), &row) != nil {
 			continue
@@ -219,6 +231,15 @@ func localNativeSessionAt(path, project string, source localNativeSource) (local
 		}
 		if source.Provider == "claude-code" && row.SessionID != "" && row.Cwd != "" {
 			id, cwd = row.SessionID, row.Cwd
+		}
+		if source.Provider == "pi-cli" && row.Type == "session" && id == "" {
+			id, cwd = row.ID, row.Cwd
+		}
+		if source.Provider == "pi-cli" && row.Type == "model_change" && model == "" && row.ModelID != "" {
+			model = row.ModelID
+			if row.Provider != "" {
+				model = row.Provider + "/" + row.ModelID
+			}
 		}
 		if model == "" {
 			model = firstNonEmptyTrimmed(row.Message.Model, row.Payload.Model)
@@ -236,6 +257,12 @@ func localNativeSessionAt(path, project string, source localNativeSource) (local
 			if source.Provider == "claude-code" && row.Type == "user" && title == "" {
 				title = extractClaudeTranscriptText(row.Message.Content)
 			}
+			if source.Provider == "pi-cli" && row.Type == "message" && row.Message.Role == "user" && title == "" {
+				// A "System: " first message is a prompt a program wrote, not what the person typed.
+				if text := extractClaudeTranscriptText(row.Message.Content); !strings.HasPrefix(text, "System: ") {
+					title = text
+				}
+			}
 			// Once the folder matches, look only a little further for the first message and model.
 			afterMatch++
 			if title != "" && model != "" || afterMatch >= 24 {
@@ -252,6 +279,9 @@ func localNativeSessionAt(path, project string, source localNativeSource) (local
 	if source.Provider == "codex-cli" && !strings.HasSuffix(filepath.Base(path), "-"+id+".jsonl") {
 		return localProjectNativeSession{}, false
 	}
+	if source.Provider == "pi-cli" && !strings.HasSuffix(filepath.Base(path), "_"+id+".jsonl") {
+		return localProjectNativeSession{}, false
+	}
 	info, err := file.Stat()
 	if err != nil {
 		return localProjectNativeSession{}, false
@@ -259,6 +289,9 @@ func localNativeSessionAt(path, project string, source localNativeSource) (local
 	label := "Claude"
 	if source.Provider == "codex-cli" {
 		label = "Codex"
+	}
+	if source.Provider == "pi-cli" {
+		label = "Pi"
 	}
 	// The chat's own name (Claude's /rename or generated title, Codex's thread name) beats its first message (owner, 11 Nov).
 	if name := localNativeChatName(path, source, id, info.Size()); name != "" {
@@ -320,7 +353,7 @@ func listLocalNativeSessions(ctx context.Context, project string, sources []loca
 			if !entry.Type().IsRegular() || !strings.HasSuffix(entry.Name(), ".jsonl") {
 				return nil
 			}
-			if source.Provider == "claude-code" && filepath.Dir(filepath.Dir(path)) != source.Root {
+			if (source.Provider == "claude-code" || source.Provider == "pi-cli") && filepath.Dir(filepath.Dir(path)) != source.Root {
 				return nil
 			}
 			if source.Provider == "codex-cli" && !strings.HasPrefix(entry.Name(), "rollout-") {

@@ -277,10 +277,15 @@ func (api *StreamingAPI) copyLocalNativeRuntime(r *http.Request, roots crewroot.
 	}
 	defer os.RemoveAll(staging)
 	transport := "sdk"
+	store := filepath.Dir(selected.Source.Root)
 	if selected.Provider == "codex-cli" {
 		transport = "app-server"
 	}
-	bundle, err := sessiontransfer.ExportJSONL(selected.Provider, transport, filepath.Dir(selected.Source.Root), roots.Files, selected.NativeID, filepath.Join(staging, "source"))
+	if selected.Provider == "pi-cli" {
+		// Pi's sessions folder is the store itself: <cwd folder>/<stamp>_<id>.jsonl.
+		transport, store = "rpc", selected.Source.Root
+	}
+	bundle, err := sessiontransfer.ExportJSONL(selected.Provider, transport, store, roots.Files, selected.NativeID, filepath.Join(staging, "source"))
 	if err != nil {
 		return nil, err
 	}

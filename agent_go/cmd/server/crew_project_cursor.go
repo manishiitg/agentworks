@@ -13,6 +13,7 @@ import (
 
 	"github.com/manishiitg/coding-agent-loop/workspace/crewroot"
 	"github.com/manishiitg/multi-llm-provider-go/pkg/adapters/cursorcli"
+	"github.com/manishiitg/multi-llm-provider-go/pkg/adapters/picli"
 	"github.com/manishiitg/multi-llm-provider-go/pkg/sessiontransfer"
 )
 
@@ -142,6 +143,15 @@ func readLocalNativeMessages(session localProjectNativeSession) ([]builderConver
 	case "codex-cli":
 		messages, _, err := readCodexTranscriptMessages(session.Path)
 		return messages, err
+	case "pi-cli":
+		transcript, found, err := picli.ReadNativeTranscriptFile(session.Path)
+		if err != nil {
+			return nil, err
+		}
+		if !found {
+			return nil, fmt.Errorf("this Pi conversation has no saved history")
+		}
+		return builderConversationMessagesFromLLMTypes(transcript.Messages), nil
 	case "cursor-cli":
 		// Recheck exact-folder metadata and links when preview/import is requested.
 		current, ok := localCursorSessionAt(session.Project, session.Source, session.NativeID)
