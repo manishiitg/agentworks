@@ -1144,7 +1144,7 @@ func queuedTurnDisplayID(turn queuedConversationTurn) string {
 	if id := sanitizeClientMessageID(turn.SubmissionID); id != "" {
 		return id
 	}
-	if queuedTurnDisplayAttribution(turn.SessionID, turn)["source"] == "agent_message" && turn.ID != "" {
+	if src := queuedTurnDisplayAttribution(turn.SessionID, turn)["source"]; (src == "agent_message" || src == "team_pair") && turn.ID != "" {
 		return sanitizeClientMessageID("queue:" + turn.ID)
 	}
 	return ""
@@ -1453,7 +1453,7 @@ func personQueuedRequest(turn queuedConversationTurn) bool {
 // Every failed row that never started can be removed or sent again by the chat owner (GitHub #2845 follow-up):
 // answers to questions and incoming agent messages have no composer, so these two actions are all they get.
 func dismissibleIncomingTurn(turn queuedConversationTurn) bool {
-	return turn.DeliveryError != "" && turn.StartedAt == nil && !turn.Steering
+	return (turn.DeliveryError != "" || queuedTurnDisplayAttribution(turn.SessionID, turn)["source"] == "team_pair") && turn.StartedAt == nil && !turn.Steering
 }
 
 func (turn *queuedConversationTurn) markDeliveryFailed(message string) {

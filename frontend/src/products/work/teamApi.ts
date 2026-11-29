@@ -104,8 +104,8 @@ export type TeamTabAgent = AvatarFields & { kind?: string; client_build?:string;
   // When others ask (crew_when_others_ask.go): names only; personal marks the viewer's own sign-ins (sent only to them).
   uses: { name: string; kind: string; personal?: boolean }[]; uses_note?: string; when_others_ask: string; has_rule: boolean; can_edit_rule: boolean; when_others_line: string
   // Teammates see (crew_team_chat_private.go): on someone else's Agent only agent, chat_private_line replaces the chat. watch_key is its
-  // tab's key where that differs.
-  chat_share: string; chat_private_line?: string; can_fork?: boolean; watch_key?: string
+  // tab's key where that differs. can_pair_write: server admits this viewer to send messages directly in Chat together (#4863).
+  chat_share: string; chat_private_line?: string; can_pair_write?: boolean; can_fork?: boolean; watch_key?: string
   /** The viewer's own agent is shared without a purpose or limits (#4715). */
   needs_setup?: boolean
   // The sharing list (crew_team_tab.go): its purpose and whether the viewer edits it (POST agent-rule {purpose}).
@@ -422,6 +422,24 @@ export type CrewShareSlack = { rules: { allowed: boolean; where?: string; line: 
 export type CrewSharePage = { options: CrewShareOption[]; slack?: CrewShareSlack; agents: CrewShareAgent[]; agents_intro: string; agents_empty?: string; agents_setup_ask?: string; who_can_use: string; actions_group: CrewShareActionsGroup; shared_with_you: CrewShareShared[] }
 export function crewSharePage(target: TeamTarget): Promise<CrewSharePage> {
   return teamRequest<CrewSharePage>({ project: target.project, connection: target.connection }, '/share')
+}
+export type ChatPresencePerson = AvatarFields & { user_id: string; name: string; role: 'owner' | 'can_message' | 'watching' }
+export type PairQueuedMessage = { id: string; message: string; sender_label: string; can_cancel: boolean; started?: boolean }
+/** Live people currently watching this shared chat (#4863), excluding the caller. */
+export function crewChatPresence(target: TeamTarget, agentId: string): Promise<{ people: ChatPresencePerson[] }> {
+  return teamRequest<{ people: ChatPresencePerson[] }>({ project: target.project, connection: target.connection }, `/chat-presence?agent_id=${encodeURIComponent(agentId)}`)
+}
+/** Send a message directly into a teammate's Chat together session (#4863). */
+export function crewPairSend(target: TeamTarget, agentId: string, message: string, submissionId?: string): Promise<unknown> {
+  return teamRequest<unknown>({ project: target.project, connection: target.connection }, '/pair-send', 'POST', { agent_id: agentId, message, ...(submissionId ? { submission_id: submissionId } : {}) })
+}
+/** Queued messages for a Chat together session (#4863); only the sender's own unstarted rows have can_cancel=true. */
+export function crewPairQueue(target: TeamTarget, agentId: string): Promise<{ messages: PairQueuedMessage[] }> {
+  return teamRequest<{ messages: PairQueuedMessage[] }>({ project: target.project, connection: target.connection }, `/pair-queue?agent_id=${encodeURIComponent(agentId)}`)
+}
+/** Cancel one of your own unstarted queued messages in a Chat together session (#4863). */
+export function crewPairCancelQueued(target: TeamTarget, agentId: string, messageId: string): Promise<{ cancelled: boolean }> {
+  return teamRequest<{ cancelled: boolean }>({ project: target.project, connection: target.connection }, `/pair-queue/${encodeURIComponent(messageId)}?agent_id=${encodeURIComponent(agentId)}`, 'DELETE')
 }
 /** One action's own switch (POST action, the Crew's owner only). Workflows are never shared (owner, 23 Nov). */
 export async function setCrewAction(target: TeamTarget, action: { name: string; on: boolean }): Promise<void> {

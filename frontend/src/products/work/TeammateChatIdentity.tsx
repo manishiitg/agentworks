@@ -1,5 +1,6 @@
 import { ArrowLeft } from 'lucide-react'
 import { ForkTeammateAgent } from './ForkTeammateAgent'
+import { ChatPresencePills } from './ChatPresencePills'
 import { useAuthStore } from '../../stores/useAuthStore'
 import { useChatStore } from '../../stores/useChatStore'
 import { ownerShortName } from '../../components/chat/chatTabName'
@@ -19,6 +20,8 @@ export function useTeammateChatIdentity(tabId?:string|null) {
  if(!watching)return null
  const person=ownerShortName(agent?.owner_name||tab?.metadata?.agentProfileTabOwnerName||'another person')
  return {runtime:{cli:reach?.cli||agent?.cli,engine:reach?.engine||agent?.engine,model_id:reach?.model_id||agent?.model_id,reasoning_effort:reach?.reasoning_effort||agent?.reasoning_effort},avatar:{avatar_url:agent?.avatar_url,avatar_icon:agent?.avatar_icon,avatar_color:agent?.avatar_color} as AvatarFields,connection:team.target?.connection,fork:agent?.can_fork&&team.target?{target:team.target,agent:agent.id}:undefined,name:agent?.name||tab?.name||'Agent',purpose:agent?.purpose,person,place:agent?.place==='mac'?`${person}'s Mac`:agent?.place==='server'?'the server':'another computer',online:reach?.online,working:agent?.activity==='running',hidden:agent?.chat_share==='agent'||!!agent?.chat_private_line,
+  canPairWrite:Boolean(agent?.can_pair_write),
+  sessionId:tab?.sessionId ?? undefined,
   ask:{target:team.target,address:reach?.address,enabled:!!reach&&!!team.target&&!!team.view?.team.on&&!team.error},
   // The chat backup (#3577): the agent's ID for its server copy, and whether that copy may be read (Live chat, synced).
   agentId:agent?.id,readable:!!reach?.chat_readable,project:tab?.metadata?.agentProfileProjectId,
@@ -26,8 +29,8 @@ export function useTeammateChatIdentity(tabId?:string|null) {
   own:(team.view?.agents||[]).filter(row=>row.mine&&!!row.address).map(row=>({name:row.name,address:row.address!,runtime:{cli:row.cli,engine:row.engine,model_id:row.model_id,reasoning_effort:row.reasoning_effort}}))}
 }
 
-/** One header line for a teammate's agent (owner, 20 Nov): back, the agent, whose computer and its state, Fork as an icon.
- * No banner or Back row; the Ask box sits at the bottom of the conversation. */
+/** One header line for a teammate's agent (owner, 20 Nov): back, the agent, whose computer and its state, presence, Fork.
+ * No banner or Back row; the Ask / Chat together box sits at the bottom of the conversation. */
 export function TeammateChatIdentity({tabId}:{tabId?:string|null}) {
  const identity=useTeammateChatIdentity(tabId)
  const tabs=useChatStore(state=>state.chatTabs)
@@ -48,12 +51,13 @@ export function TeammateChatIdentity({tabId}:{tabId?:string|null}) {
  return <div className="flex min-w-0 flex-1 items-center gap-1">
   {project&&<button type="button" aria-label={back?`Back to ${back.name}`:'Back'} title={back?`Back to ${back.name}`:'Back'} onClick={()=>back?openAgentTab(back.tabId):openAppProduct({surface:'work',id:project})} className="shrink-0 rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"><ArrowLeft className="h-4 w-4"/></button>}
   <TeammateAgentIdentity identity={identity}/>
+  {!identity.hidden&&identity.ask.target&&identity.agentId&&<ChatPresencePills target={identity.ask.target} agentId={identity.agentId} sessionId={identity.sessionId}/>}
   {identity.fork&&<ForkTeammateAgent compact target={identity.fork.target} agent={identity.fork.agent} name={identity.name}/>}
  </div>
 }
 
-export function TeammateAgentIdentity({identity}:{identity:{name:string;purpose?:string;person:string;place:string;online?:boolean;working?:boolean;hidden?:boolean;avatar?:AvatarFields;connection?:string}}) {
- const {name,purpose,person,place,online,working,hidden,avatar,connection}=identity
+export function TeammateAgentIdentity({identity}:{identity:{name:string;purpose?:string;person:string;place:string;online?:boolean;working?:boolean;hidden?:boolean;canPairWrite?:boolean;avatar?:AvatarFields;connection?:string}}) {
+ const {name,purpose,person,place,online,working,hidden,canPairWrite,avatar,connection}=identity
  const state=working?'Working':online===true?'Online':online===false?'Offline':''
  return <div data-agent-header aria-label="Teammate agent" className="flex min-w-0 items-center gap-2 px-1 py-1 text-sm">
   <span aria-hidden="true" className="relative h-7 w-7 shrink-0"><Avatar name={person} {...avatar} connection={connection} className="h-7 w-7 text-xs font-semibold"/><span className={`absolute -bottom-0.5 -right-0.5 h-2 w-2 rounded-full border border-background ${online?'bg-emerald-500':'bg-muted-foreground/50'}`}/></span>
@@ -61,7 +65,7 @@ export function TeammateAgentIdentity({identity}:{identity:{name:string;purpose?
   <span className="flex min-w-0 flex-col">
    <span className="flex min-w-0 items-center gap-2">
     <span className="min-w-0 shrink truncate font-semibold">{name}</span>
-    <span className="min-w-0 truncate text-xs text-muted-foreground">{place}{state&&<> · <span className={working?'text-emerald-600 dark:text-emerald-400':undefined}>{state}</span></>}{hidden&&<> · <span className="rounded-full bg-muted/70 px-1.5 py-0.5 text-[10px] font-medium">Agent only</span></>}</span>
+    <span className="min-w-0 truncate text-xs text-muted-foreground">{place}{state&&<> · <span className={working?'text-emerald-600 dark:text-emerald-400':undefined}>{state}</span></>}{hidden&&<> · <span className="rounded-full bg-muted/70 px-1.5 py-0.5 text-[10px] font-medium">Agent only</span></>}{!hidden&&canPairWrite&&<> · <span className="rounded-full bg-primary/10 px-1.5 py-0.5 text-[10px] font-medium text-primary">{online===false?'Chat together · Offline':'Chat together'}</span></>}</span>
    </span>
    {purpose&&<span className="min-w-0 truncate text-[11px] leading-tight text-muted-foreground" title={purpose}>{purpose}</span>}
   </span>

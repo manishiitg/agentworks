@@ -17,7 +17,7 @@ func crewAgentHeaderStatus(t crewTeam, row crewTeamRegisteredAgent) *crewAgentWh
 	if row.Place != "mac" && row.Kind != "terminal" {
 		return nil
 	}
-	if row.Rule.ChatShare != crewChatShareLive {
+	if !crewChatShareReadable(row.Rule.ChatShare) {
 		return &crewAgentWhenOffline{Line: "When your Mac is off, questions wait until it's back."}
 	}
 	const copy = "When your Mac is off, teammates' agents read this chat's copy"

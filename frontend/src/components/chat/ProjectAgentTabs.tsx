@@ -3,6 +3,7 @@ import { randomUUID } from '../../utils/randomUUID'
 import { remoteProjectConnection } from '../../utils/remoteSessions'
 import { hasDesktopConnections, useConnectedWorkStore } from '../../stores/useConnectedWorkStore'
 import { TeammateChatIdentity } from '../../products/work/TeammateChatIdentity'
+import { ChatPresencePills } from '../../products/work/ChatPresencePills'
 import { OnlineAgentLine } from '../../products/work/OnlineAgentLine'
 import { PendingAgentForks } from './PendingAgentForks'
 import { LocalMcpImportDialog } from '../../products/work/LocalMcpImport'
@@ -707,8 +708,15 @@ export function ProjectAgentTabs({ tabs, listed, canonicalTabId, projectName, al
         <span aria-hidden="true" className="mx-0.5 h-4 w-px shrink-0 bg-border" />
         {addAgentButton}
       </>}
-      {/* Agent copies waiting for you sit at the header's right end (owner, 20 Nov); the Team menu shows them too. */}
-      <div className="ml-auto shrink-0"><PendingAgentForks state={teamState} /></div>
+      {/* Agent copies waiting for you and live teammates here sit at the header's right end (#4863). */}
+      <div className="ml-auto flex shrink-0 items-center gap-1.5">
+        {surface === 'work' && !watchingOther && openTab && teamState.target && (() => {
+          const ownTeamRow = teamAgentForTab(teamState, openTab.metadata?.agentProfileConversationKey, openTab.tabId === canonicalTabId, true)
+          if (!ownTeamRow?.in_team || ownTeamRow.chat_share === 'agent') return null
+          return <ChatPresencePills target={teamState.target} agentId={ownTeamRow.id} sessionId={openTab.sessionId ?? undefined} isOwner chatTogether={ownTeamRow.chat_share === 'write'} />
+        })()}
+        <PendingAgentForks state={teamState} />
+      </div>
       {surface !== 'work' && <div ref={stripRef} className="hidden md:flex min-w-[84px] items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden [&>*]:shrink-0" data-testid="work-chat-tab-strip" aria-label="Chat tabs">
       {stripTabs.map((tab, index) => {
         const person = tabOwnerId(tab)

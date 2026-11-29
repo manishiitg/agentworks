@@ -316,6 +316,12 @@ func (api *StreamingAPI) handleSSEStream(w http.ResponseWriter, r *http.Request)
 	}
 
 	// 5. Event loop
+	var presenceCh <-chan []crewChatPresencePerson
+	if presenceProject, presenceAgent, presencePerson, ok := api.crewServerStreamPresence(r, sessionID); ok {
+		var leavePresence func()
+		presenceCh, leavePresence = crewChatPresence.join(presenceProject, presenceAgent, presencePerson)
+		defer leavePresence()
+	}
 	statusTicker := time.NewTicker(2 * time.Second)
 	defer statusTicker.Stop()
 	heartbeatTicker := time.NewTicker(15 * time.Second)
@@ -350,6 +356,12 @@ func (api *StreamingAPI) handleSSEStream(w http.ResponseWriter, r *http.Request)
 		case <-ctx.Done():
 			// Client disconnected
 			return
+
+		case people := <-presenceCh:
+			if err := writeSSEEvent(w, "presence", lastIndex, crewChatPresencePayload{People: people}); err != nil {
+				return
+			}
+			flusher.Flush()
 
 		case event, ok := <-sub.Ch:
 			if !ok {

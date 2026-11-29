@@ -12,7 +12,7 @@ import { copyToClipboard } from '../../utils/textUtils'
 import axios from 'axios'
 import api, { getAuthToken, getDesktopApiBaseUrl } from '../../services/api'
 import { captureChatIdentity, isChatIdentityCurrent } from '../../utils/chatIdentity'
-import { type TeamTarget } from './teamApi'
+import { crewPairCancelQueued, crewPairQueue, crewPairSend, teamFailure, type PairQueuedMessage, type TeamTarget } from './teamApi'
 import { useTeammateChatIdentity } from './TeammateChatIdentity'
 import { QuickAnswerHistory, QuickAnswerPanel, keepQuickAnswerOpen, openQuickAnswer, quickAnswers, saveQuickAnswer, type QuickAnswerItem } from './QuickAnswerPanel'
 
@@ -188,16 +188,134 @@ export function AgentAskThread({target,address,label,scope,thread='',enabled,sen
  </section>
 }
 
-/** The bottom of a teammate's agent view (owner, 20 Nov): one box with two ways to ask (owner, 25 Nov mockup).
- * Ask <agent>: an AgentBridge ask to its admitted address; the server decides whether you may ask.
- * Quick answer: one of your own agents answers from what this agent already said; it is not messaged. */
+/** Direct live composer for a teammate in a Chat together session (#4863): sends text directly to the owner's live chat
+ * and lets the teammate cancel only their own unstarted queued messages. Owner controls stay locked/hidden. */
+function TeamPairComposer({
+ target, agentId, name, person, place, working, runtime, canQuick, onQuick,
+}: {
+ target: TeamTarget; agentId: string; name: string; person: string; place: string; working: boolean; runtime?: AskAgentRuntime; canQuick: boolean; onQuick: () => void
+}) {
+ const [draft, setDraft] = useState('')
+ const [sending, setSending] = useState(false)
+ const [error, setError] = useState('')
+ const [queued, setQueued] = useState<PairQueuedMessage[]>([])
+ const [cancelling, setCancelling] = useState('')
+ const inputRef = useRef<HTMLTextAreaElement>(null)
+ useLayoutEffect(() => { if (inputRef.current) resizeChatComposerTextarea(inputRef.current) }, [draft])
+
+ const loadQueue = useCallback(() => {
+  void crewPairQueue(target, agentId).then(res => setQueued(res.messages || [])).catch(() => { /* quiet */ })
+ }, [target.project, target.connection, agentId])
+
+ useEffect(() => {
+  loadQueue()
+  const timer = window.setInterval(loadQueue, working ? 3500 : 12000)
+  return () => window.clearInterval(timer)
+ }, [loadQueue, working])
+
+ const send = async () => {
+  const text = draft.trim()
+  if (!text || sending) return
+  setSending(true)
+  setError('')
+  try {
+   await crewPairSend(target, agentId, text, `pair-${randomUUID()}`)
+   setDraft('')
+   loadQueue()
+  } catch (cause) {
+   setError(teamFailure(cause).message)
+  } finally {
+   setSending(false)
+  }
+ }
+
+ const cancelQueued = async (id: string) => {
+  if (cancelling) return
+  setCancelling(id)
+  setError('')
+  try {
+   await crewPairCancelQueued(target, agentId, id)
+   loadQueue()
+  } catch (cause) {
+   setError(teamFailure(cause).message)
+  } finally {
+   setCancelling('')
+  }
+ }
+
+ const runtimeLabel = [runtime?.cli || runtime?.engine, runtime?.model_id].filter(Boolean).join(' · ')
+ return <section aria-label={`Message in ${name}`} className="shrink-0">
+  {queued.length > 0 && <div className="border-t border-border bg-muted/40 px-3 py-1.5 text-xs">
+   {queued.map(row => <div key={row.id} className="flex items-center gap-2 py-0.5">
+    <span className="shrink-0 rounded-full bg-muted px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">{row.started ? 'Sending' : 'Queued'}</span>
+    <span className="shrink-0 text-[11px] text-muted-foreground">from <strong className="font-medium text-foreground">{row.sender_label}</strong></span>
+    <span className="min-w-0 flex-1 truncate text-foreground/90">{row.message}</span>
+    {row.can_cancel && <button type="button" disabled={cancelling === row.id} onClick={() => void cancelQueued(row.id)} className="shrink-0 text-[11px] font-medium text-primary hover:underline disabled:opacity-50">{cancelling === row.id ? 'Cancelling…' : 'Cancel'}</button>}
+   </div>)}
+  </div>}
+  <ChatComposerBand product className="shadow-none">
+   <ChatComposerArea product className="px-3">
+    {canQuick && <div className="mb-1 ml-0.5 flex items-center gap-2">
+     <div role="radiogroup" aria-label="How to message" className="inline-flex rounded-full border border-border bg-background p-0.5 text-xs">
+      <button type="button" role="radio" aria-checked="true" className="rounded-full bg-muted px-2.5 py-0.5 font-semibold text-foreground">Message in chat</button>
+      <button type="button" role="radio" aria-checked="false" onClick={onQuick} className="rounded-full px-2.5 py-0.5 text-muted-foreground hover:text-foreground">Quick answer</button>
+     </div>
+    </div>}
+    <ChatComposerForm product onSubmit={event => { event.preventDefault(); void send() }}>
+     <ChatComposerTextarea
+      product
+      className="!min-h-[52px]"
+      ref={inputRef}
+      value={draft}
+      onChange={event => setDraft(event.target.value)}
+      onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void send() } }}
+      placeholder={working ? `Queue a message in ${name}…` : `Message in ${name}… (everyone here sees it)`}
+      aria-label={`Message in ${name}`}
+      disabled={sending}
+     />
+     <ChatComposerControls>
+      <span className="inline-flex min-w-0 items-center gap-1.5 text-[11px] text-muted-foreground" title={`Only ${person} can change engine, model or settings`}>
+       {(runtime?.cli || runtime?.engine) && <CodingCliIcon provider={runtime.cli || runtime.engine || 'terminal'} className="inline-flex h-3 w-3 shrink-0 items-center" />}
+       {runtimeLabel && <span className="truncate">{runtimeLabel}</span>}
+      </span>
+      <Button type="submit" size="sm" disabled={sending || !draft.trim()} className="ml-auto h-7 rounded-full px-2.5 text-xs">
+       {sending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ArrowUp className="h-3.5 w-3.5" />}
+       <span className="ml-1">{working ? 'Queue' : 'Send'}</span>
+      </Button>
+     </ChatComposerControls>
+    </ChatComposerForm>
+    {error && <p role="alert" className="mt-1 px-1.5 text-xs text-destructive">{error}</p>}
+    <p className="mt-0.5 truncate px-1.5 text-[11px] text-muted-foreground">Runs on {place} with {person}&apos;s files · Everyone here sees your message</p>
+   </ChatComposerArea>
+  </ChatComposerBand>
+ </section>
+}
+
+/** The bottom of a teammate's agent view (owner, 20 Nov): Chat together live composer when permitted (#4863),
+ * otherwise one box with Quick answer / Ask <agent> (owner, 25 Nov mockup). */
 export function TeamAgentAsk({tabId,note}:{tabId:string;note?:string}) {
  const identity=useTeammateChatIdentity(tabId)
+ const canPairLive = Boolean(identity?.canPairWrite && identity.online !== false && identity.ask.target && identity.agentId)
+ const [pairDirect, setPairDirect] = useState(true)
+ useEffect(() => { setPairDirect(true) }, [tabId, identity?.agentId, canPairLive])
  if(!identity)return null
- const {name,person,place,online,ask,runtime,readable,own}=identity
+ const {name,person,place,online,working,ask,runtime,readable,own,canPairWrite,agentId}=identity
+ const canQuick = Boolean(readable && ask.address && own.length)
+ if (canPairLive && pairDirect && ask.target && agentId) {
+  return <TeamPairComposer target={ask.target} agentId={agentId} name={name} person={person} place={place} working={Boolean(working)} runtime={runtime} canQuick={canQuick} onQuick={() => setPairDirect(false)} />
+ }
  // Its chat can be read (Live chat, on the server), online or offline, and you have an agent of your own in this Team (#3577).
- const quick=readable&&ask.address&&own.length?{agents:own,prompt:(question:string)=>`Answer my question from what ${person}'s agent ${name} has already said, without messaging that agent or ${person}: read its chat with read_agent_chat, or with your AgentWorks messages tool action "history" if you have no read_agent_chat (target ${ask.address}; search a few key words with query, then read the matching lines with line), answer in plain words, and say the answer comes from what ${name} said earlier, so the last few minutes may be missing. My question: ${question}`}:undefined
- return <TeammateAsk target={ask.target} address={ask.address} name={name} where={place} online={online} enabled={ask.enabled} agent={runtime} scope={`${tabId}:${ask.address||''}`} quick={quick} answersAbove={online!==false&&readable} note={note}/>
+ const quick=canQuick?{agents:own,prompt:(question:string)=>`Answer my question from what ${person}'s agent ${name} has already said, without messaging that agent or ${person}: read its chat with read_agent_chat, or with your AgentWorks messages tool action "history" if you have no read_agent_chat (target ${ask.address}; search a few key words with query, then read the matching lines with line), answer in plain words, and say the answer comes from what ${name} said earlier, so the last few minutes may be missing. My question: ${question}`}:undefined
+ const offlinePairNote = canPairWrite && online === false
+  ? `${person}'s Mac is offline. You can read the saved copy or use Quick answer; messaging here resumes when ${person}'s Mac is back online.`
+  : undefined
+ return <>
+  {canPairLive && <div className="flex items-center justify-between border-t border-border bg-muted/30 px-3 py-1 text-xs">
+   <span className="text-muted-foreground">Quick answer doesn&apos;t interrupt {person}&apos;s chat.</span>
+   <button type="button" onClick={() => setPairDirect(true)} className="font-medium text-primary hover:underline">Back to Message in chat</button>
+  </div>}
+  <TeammateAsk target={ask.target} address={ask.address} name={name} where={place} online={online} enabled={ask.enabled} agent={runtime} scope={`${tabId}:${ask.address||''}`} quick={quick} answersAbove={online!==false&&readable} note={offlinePairNote || note}/>
+ </>
 }
 
 export type OwnAskAgent={name:string;address:string;runtime:AskAgentRuntime}

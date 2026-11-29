@@ -198,13 +198,13 @@ func (api *StreamingAPI) readAgentStatus(ctx context.Context, claims *UserClaims
 					row["current_task"] = crewTeamMessageLine(post.Line)
 				}
 			}
-			if admitted.Reach.ChatShare == crewChatShareLive && admitted.Info.OwnerStatus == nil && admitted.Record != nil {
+			if crewChatShareReadable(admitted.Reach.ChatShare) && admitted.Info.OwnerStatus == nil && admitted.Record != nil {
 				admitted.Info.OwnerStatus = api.ownerStatusForRecord(ctx, admitted.Owner, *admitted.Record)
 			}
-			if admitted.Reach.ChatShare == crewChatShareLive && admitted.Record != nil {
+			if crewChatShareReadable(admitted.Reach.ChatShare) && admitted.Record != nil {
 				api.addAgentRecent(row, admitted.Owner, *admitted.Record, recent)
 			}
-			if admitted.Reach.ChatShare == crewChatShareLive && admitted.Info.OwnerStatus != nil {
+			if crewChatShareReadable(admitted.Reach.ChatShare) && admitted.Info.OwnerStatus != nil {
 				if lines := admitted.Info.OwnerStatus.LastMessages; len(lines) > 0 {
 					row["last_messages"] = lines
 				}

@@ -224,8 +224,62 @@ func (api *StreamingAPI) runDesktopCrewChat(ctx context.Context, project, pair s
 			log.Printf("[CREW_CHAT_RELAY] local project=%s operation=tab_create tab=%s conversation=%s request=%s", project, call.Tab, conversation.ConversationID, call.ID)
 		}
 	}
-	if call.Operation != "resolve" && call.ConversationID != conversation.ConversationID {
+	pairOp := call.Operation == "pair_send" || call.Operation == "pair_queue" || call.Operation == "pair_cancel_queued"
+	if call.Operation != "resolve" && !(pairOp && call.ConversationID == "") && call.ConversationID != conversation.ConversationID {
 		return fail(409, "The main chat changed on your Mac. Reopen this project to continue it.")
+	}
+	if pairOp {
+		if strings.TrimSpace(call.Caller) == "" {
+			return fail(403, "Verified sender required.")
+		}
+		switch call.Operation {
+		case "pair_queue":
+			data, _ := json.Marshal(map[string]any{"messages": api.crewPairQueuedMessages(ctx, claims.UserID, conversation.SessionID, call.Caller)})
+			return crewChatResult{ID: call.ID, Status: http.StatusOK, Body: data}
+		case "pair_cancel_queued":
+			codeStatus, err := api.cancelOwnPairQueuedMessage(ctx, claims.UserID, conversation.SessionID, call.Caller, call.Message)
+			if err != nil {
+				return fail(codeStatus, err.Error())
+			}
+			data, _ := json.Marshal(map[string]any{"cancelled": true, "message_id": call.Message})
+			return crewChatResult{ID: call.ID, Status: http.StatusOK, Body: data}
+		case "pair_send":
+			msg := strings.TrimSpace(call.Message)
+			if msg == "" {
+				return fail(400, "Write a message first.")
+			}
+			senderName := firstNonEmptyTrimmed(call.SenderName, call.Caller)
+			attribution := map[string]interface{}{
+				"source":          "team_pair",
+				"sender_label":    senderName,
+				"sender_kind":     "teammate",
+				"sender_user_id":  call.Caller,
+				"display_content": msg,
+			}
+			ctx = context.WithValue(ctx, deliveredAgentMessageKey{}, attribution)
+			body, _ := json.Marshal(AgentProfileChatRequest{
+				Message:         crewPairChatPrompt(senderName, msg),
+				DeliveryMode:    "queue",
+				ConversationKey: conversation.ConversationKey,
+			})
+			req, _ := http.NewRequestWithContext(ctx, http.MethodPost, "http://localhost/api/agent-profiles/work/query", bytes.NewReader(body))
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("X-Session-ID", conversation.SessionID)
+			req.Header.Set("Idempotency-Key", call.SubmissionID)
+			req = mux.SetURLVars(req, map[string]string{"id": "work", "session_id": conversation.SessionID})
+			capture := &internalResponseCapture{}
+			api.handleAgentProfileChatQuery(capture, req)
+			status := capture.status
+			if status == 0 {
+				status = http.StatusOK
+			}
+			data := capture.body.Bytes()
+			if !json.Valid(data) {
+				data, _ = json.Marshal(map[string]string{"error": string(data)})
+			}
+			log.Printf("[CREW_CHAT_RELAY] local project=%s operation=pair_send sender=%s session=%s status=%d", project, call.Caller, conversation.SessionID, status)
+			return crewChatResult{ID: call.ID, Status: status, Body: data}
+		}
 	}
 	// Neither a session, a workspace path, nor a provider/account choice is
 	// accepted from the remote request. All come from this local main chat.

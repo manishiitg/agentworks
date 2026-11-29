@@ -39,7 +39,7 @@ func crewTeamTerminalLiveRow(ctx context.Context, t crewTeam, viewer, id string)
 		return crewTeamRegisteredAgent{}, fmt.Errorf("terminal agent unavailable")
 	}
 	a, ok = current.Agents[id]
-	if !ok || a.Kind != "terminal" || a.Rule.ChatShare != crewChatShareLive {
+	if !ok || a.Kind != "terminal" || !crewChatShareReadable(a.Rule.ChatShare) {
 		return crewTeamRegisteredAgent{}, fmt.Errorf("this agent's conversation is not shared Live")
 	}
 	return a, nil
