@@ -122,6 +122,11 @@ func (p *replayPeer) run() {
 			err = p.expect(e)
 		case "emit_inbound":
 			err = p.emit(e)
+		case "sleep":
+			// The agent goes quiet for a while (work it runs after its prompt answered), so the client sees what
+			// came before on its own.
+			ms, _ := e.Frame["ms"].(float64)
+			time.Sleep(time.Duration(ms) * time.Millisecond)
 		default:
 			err = fmt.Errorf("unknown entry type %q", e.Type)
 		}

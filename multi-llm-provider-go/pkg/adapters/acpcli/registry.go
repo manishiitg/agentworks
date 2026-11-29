@@ -79,6 +79,11 @@ type Agent struct {
 	// AutoReviewMode is the agent's own session mode in which its reviewer approves each action (agy's "auto").
 	// A chat in Auto-review runs in it; empty means the agent has none and the chat runs as Auto.
 	AutoReviewMode string
+	// ToolOutlivesPrompt names a tool the agent goes on running after it answers session/prompt, and reports on by
+	// itself when the tool ends (agy's backgrounded commands and its schedule timer, T3 Code #38864, #39806). While
+	// one is open the turn stays open. command marks one that reports progress while it runs: a turn held only by
+	// commands ends after holdCommandQuiet of silence (T3 Code #40858).
+	ToolOutlivesPrompt func(title, kind string, rawInput json.RawMessage) (outlives, command bool)
 	// Launch, when set, prepares the agent's process (arguments, environment,
 	// confinement, private files); acpcli still owns the protocol. The
 	// agent's own package sets it with SetLaunch.
@@ -146,6 +151,14 @@ type ResumableFailure interface {
 // ends with its reply when it does.
 type FinishedCheck interface {
 	BeginFinished(sessionID string) func() bool
+}
+
+// PendingWorkCheck is an optional part of an Outcome, read once a prompt has ended: wake is true when the agent's
+// own record holds a wake it has not answered yet (a finished background task or a subagent's report, T3 Code
+// #39989), and childrenAtWork when a subagent launched by one of toolCallIDs has neither reported, gone idle nor
+// been killed (T3 Code #45102, #39519). Either keeps the turn open.
+type PendingWorkCheck interface {
+	PendingWork(sessionID string, toolCallIDs []string) (wake, childrenAtWork bool)
 }
 
 // ExecutedModelReader is an optional part of an Outcome: the model the agent's own record says answered the
@@ -269,6 +282,8 @@ var registry = map[string]Agent{
 		StepsTool: "update_steps",
 		// agy's Auto mode: its reviewer approves each action and asks the person about risky ones (T3 Code's Auto).
 		AutoReviewMode: "auto",
+		// agy answers its prompt while a backgrounded command or a schedule timer still runs, then replies by itself.
+		ToolOutlivesPrompt: agyToolOutlivesPrompt,
 	},
 }
 

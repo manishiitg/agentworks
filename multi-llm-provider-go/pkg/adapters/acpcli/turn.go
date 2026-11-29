@@ -77,6 +77,9 @@ type toolCall struct {
 	name, args, result string
 	started            time.Time
 	open, ended        bool
+	// kind and raw are the agent's tool kind and input, for Agent.ToolOutlivesPrompt.
+	kind string
+	raw  json.RawMessage
 	// steps marks the agent's checklist tool (Agent.StepsTool): shown as the task list, never as a tool row.
 	steps bool
 }
@@ -244,22 +247,80 @@ func (s *session) turn(ctx context.Context, prompt string, emit func(llmtypes.St
 		}
 	}()
 	turnCtx := ctx
-	handle := func(msg message) {
+	// handle returns the kind of session update it applied ("" for anything else).
+	handle := func(msg message) string {
 		if msg.isRequest() {
 			s.answer(turnCtx, msg, questions)
-			return
+			return ""
 		}
 		if msg.Method != "session/update" {
-			return
+			return ""
 		}
 		var envelope struct {
 			SessionID string        `json:"sessionId"`
 			Update    sessionUpdate `json:"update"`
 		}
 		if json.Unmarshal(msg.Params, &envelope) != nil || envelope.SessionID != sessionID {
-			return
+			return ""
 		}
 		s.handleUpdate(envelope.Update, meta, tools, &text, emit)
+		return envelope.Update.Kind
+	}
+	// After the latest prompt has answered, the turn may be held open while the agent's work goes on (hold.go).
+	pending, _ := s.outcome.(PendingWorkCheck)
+	canHold := s.agent.ToolOutlivesPrompt != nil || pending != nil
+	settled, replyOpen := false, false
+	var settledText string
+	var settledUsage *llmtypes.Usage
+	var holdTick <-chan time.Time
+	// holdReason says what still keeps a settled turn open, "" when nothing does.
+	holdReason := func() string {
+		if questions.Waiting() {
+			return "question"
+		}
+		silent := time.Since(lastProgress)
+		if replyOpen && silent < holdReplyQuiet {
+			return "reply"
+		}
+		commands := false
+		ids := make([]string, 0, len(tools))
+		for id, t := range tools {
+			ids = append(ids, id)
+			if !t.open || t.ended || s.agent.ToolOutlivesPrompt == nil {
+				continue
+			}
+			if outlives, command := s.agent.ToolOutlivesPrompt(t.name, t.kind, t.raw); outlives {
+				if !command {
+					return "schedule"
+				}
+				commands = true
+			}
+		}
+		if pending != nil {
+			wake, children := pending.PendingWork(sessionID, ids)
+			if children {
+				return "subagent"
+			}
+			if wake && silent < holdReplyQuiet {
+				return "wake"
+			}
+		}
+		if commands {
+			if silent < holdCommandQuiet {
+				return "command"
+			}
+			log.Printf("[ACP_CLI] session=%s agent=%s action=hold_ended reason=command_silent silent_for=%s", s.rpc.owner, s.agent.ID, silent.Round(time.Second))
+		}
+		return ""
+	}
+	// finishHeld ends a held turn with the agent's last reply: the one it gave by itself, else the prompt's own.
+	finishHeld := func() *llmtypes.ContentResponse {
+		answer := text.String()
+		if strings.TrimSpace(answer) == "" {
+			answer = settledText
+		}
+		log.Printf("[ACP_CLI] session=%s agent=%s action=completed reason=hold_settled", s.rpc.owner, s.agent.ID)
+		return s.response(answer, settledUsage)
 	}
 	cancelled := false
 	resumed := false
@@ -267,9 +328,32 @@ func (s *session) turn(ctx context.Context, prompt string, emit func(llmtypes.St
 		select {
 		case msg := <-events:
 			lastProgress = time.Now()
-			handle(msg)
+			kind := handle(msg)
+			if !settled {
+				continue
+			}
+			switch kind {
+			case "agent_message_chunk", "agent_thought_chunk", "tool_call", "tool_call_update":
+				replyOpen = true
+			case "usage_update":
+				// Every agy reply ends with usage_update, also one it started with no prompt open (T3 Code #38864).
+				replyOpen = false
+				if holdReason() == "" {
+					return finishHeld(), nil
+				}
+			}
+		case <-holdTick:
+			if !settled || cancelled {
+				continue
+			}
+			if replyOpen && time.Since(lastProgress) >= holdReplyQuiet {
+				replyOpen = false
+			}
+			if holdReason() == "" {
+				return finishHeld(), nil
+			}
 		case <-silence:
-			if cancelled || time.Since(lastProgress) < silentPromptAfter {
+			if settled || cancelled || time.Since(lastProgress) < silentPromptAfter {
 				continue
 			}
 			busy := questions.Waiting()
@@ -298,6 +382,8 @@ func (s *session) turn(ctx context.Context, prompt string, emit func(llmtypes.St
 				continue
 			}
 			endBlock()
+			// A message sent while the turn is held steers into it: the new prompt owns the turn (T3 Code #39767).
+			settled, replyOpen = false, false
 			seq++
 			params := req.params
 			if params == nil {
@@ -358,6 +444,21 @@ func (s *session) turn(ctx context.Context, prompt string, emit func(llmtypes.St
 				return nil, failure
 			}
 			usage := addUsage(steeredUsage, promptUsage(result))
+			if canHold {
+				// The prompt has ended; the agent's work may not have (T3 Code #38916).
+				if reason := holdReason(); reason != "" {
+					settled, replyOpen = true, false
+					settledText, settledUsage = text.String(), usage
+					endBlock()
+					log.Printf("[ACP_CLI] session=%s agent=%s action=held reason=%s", s.rpc.owner, s.agent.ID, reason)
+					if holdTick == nil {
+						ticker := time.NewTicker(holdCheckEvery)
+						defer ticker.Stop()
+						holdTick = ticker.C
+					}
+					continue
+				}
+			}
 			if !answered && len(tools) == 0 {
 				return nil, fmt.Errorf("%s returned no answer (stop reason: %s)", s.agent.Label, result.StopReason)
 			}
@@ -371,6 +472,11 @@ func (s *session) turn(ctx context.Context, prompt string, emit func(llmtypes.St
 				}
 				_ = s.rpc.notify("session/cancel", params)
 				questions.Close() // Pending permission requests are answered "cancelled".
+				if settled {
+					// Stop on a held turn: no prompt is left to answer; session/cancel ends agy's running commands,
+					// and the process stays for the next message (T3 Code #38916).
+					return nil, context.Canceled
+				}
 				go func() {
 					select {
 					case <-time.After(cancelWait):
@@ -433,8 +539,12 @@ func (s *session) handleUpdate(u sessionUpdate, meta map[string]any, tools map[s
 		} else if t.name == "" && u.ToolKind != "" {
 			t.name = u.ToolKind
 		}
+		if u.ToolKind != "" {
+			t.kind = u.ToolKind
+		}
 		if len(u.RawInput) > 0 && string(u.RawInput) != "{}" && string(u.RawInput) != "null" {
 			t.args = string(u.RawInput)
+			t.raw = u.RawInput
 		}
 		if !t.open {
 			t.open = true
