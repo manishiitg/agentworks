@@ -46,6 +46,7 @@ type ReportDocument = {
 }
 
 const DashboardChatArea = lazy(() => import('../ChatArea'))
+const otherWorkspacePrefix = 'workspace:'
 
 interface ReportViewerProps {
   workspacePath: string
@@ -71,6 +72,10 @@ interface ReportViewProps {
   crewConversationPane?: boolean
   /** Standalone dashboard pages show the dashboard alone, without the app's help, refresh and close buttons. */
   hideToolbar?: boolean
+  /** A project's own dashboards and its workflows' dashboards live in separate folders; they share this one picker. */
+  workspaceName?: string
+  otherWorkspaces?: { workspace_path: string; name: string }[]
+  onOpenWorkspace?: (workspacePath: string) => void
 }
 
 const normalizeSource = normalizeReportSource
@@ -242,7 +247,7 @@ async function loadReportDocument(workspacePath: string, documentPath = 'db/repo
   return { path, html, label: title || 'Dashboard', questions }
 }
 
-function ReportViewComponent({ workspacePath, onClose, focusTier, documentPath, emptyDescription, emptyAction, sendChatMessage, hideToolbar = false, allowContentQuestions = true, dashboardConversation = false, crewConversationPane = false }: ReportViewProps) {
+function ReportViewComponent({ workspacePath, onClose, focusTier, documentPath, emptyDescription, emptyAction, sendChatMessage, hideToolbar = false, allowContentQuestions = true, dashboardConversation = false, crewConversationPane = false, workspaceName, otherWorkspaces, onOpenWorkspace }: ReportViewProps) {
   const [report, setReport] = useState<ReportDocument | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -314,11 +319,14 @@ function ReportViewComponent({ workspacePath, onClose, focusTier, documentPath, 
   const currentCatalog = catalog?.workspacePath === workspacePath ? catalog : null
   const emptyChat = crewConversationPane && !loading && !error && !report
   const dashboardTitle = emptyChat ? 'Chat' : !loading && !error && report ? report.label : 'Dashboard'
-  const title = !documentPath && currentCatalog && currentCatalog.documents.length > 1
+  const others = onOpenWorkspace ? otherWorkspaces ?? [] : []
+  const ownOptions = currentCatalog?.documents.map(document => <option key={document.path} value={document.path}>{reportDocumentLabel(document, currentCatalog.documents)}</option>)
+  const title = !documentPath && currentCatalog && (currentCatalog.documents.length > 1 || (others.length > 0 && currentCatalog.documents.length > 0))
     ? <select aria-label="Choose dashboard" title={dashboardTitle} value={currentCatalog.activePath} disabled={loading}
-        onChange={event => selectReportDocument(workspacePath, event.target.value)}
+        onChange={event => event.target.value.startsWith(otherWorkspacePrefix) ? onOpenWorkspace?.(event.target.value.slice(otherWorkspacePrefix.length)) : selectReportDocument(workspacePath, event.target.value)}
         className="max-w-full cursor-pointer truncate rounded-md border-0 bg-transparent py-1 pr-1 text-sm font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60">
-        {currentCatalog.documents.map(document => <option key={document.path} value={document.path}>{reportDocumentLabel(document, currentCatalog.documents)}</option>)}
+        {others.length ? <optgroup label={workspaceName || 'This dashboard'}>{ownOptions}</optgroup> : ownOptions}
+        {others.length > 0 && <optgroup label="Other dashboards">{others.map(other => <option key={other.workspace_path} value={otherWorkspacePrefix + other.workspace_path}>{other.name}</option>)}</optgroup>}
       </select>
     : dashboardTitle
   const previewMode = focusTier || previewPreference

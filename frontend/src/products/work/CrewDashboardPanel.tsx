@@ -18,10 +18,12 @@ export function CrewDashboardPanel({ projectId, ...props }: ComponentProps<typeo
   }, [projectId])
   if (error) return <p role="alert" className="p-4 text-sm text-destructive">{error}</p>
   if (!catalog) return <p className="p-4 text-sm text-muted-foreground">Loading dashboard…</p>
-  const choices = [...(catalog.default_dashboard_workspace === props.workspacePath ? [{ workspace_path: props.workspacePath, name: 'Project dashboard' }] : []), ...catalog.dashboards]
+  const choices = [...(catalog.default_dashboard_workspace === props.workspacePath ? [{ workspace_path: props.workspacePath, name: 'This project' }] : []), ...catalog.dashboards]
   const workspace = selected || catalog.default_dashboard_workspace || props.workspacePath
+  // The project's own dashboards and each workflow's are separate folders; the dashboard's own picker lists them all.
   return <div className="flex h-full min-h-0 flex-col">
-    {choices.length > 1 && <label className="flex items-center gap-3 border-b px-4 py-2 text-sm">Dashboard<select aria-label="Dashboard" className="min-w-0 rounded-md border bg-background px-2 py-1" value={workspace} onChange={e => setSelected(e.target.value)}>{choices.map(item => <option key={item.workspace_path} value={item.workspace_path}>{item.name}</option>)}</select></label>}
-    <div className="min-h-0 flex-1"><ReportView {...props} key={workspace} workspacePath={workspace} /></div>
+    <div className="min-h-0 flex-1"><ReportView {...props} key={workspace} workspacePath={workspace}
+      workspaceName={choices.find(item => item.workspace_path === workspace)?.name}
+      otherWorkspaces={choices.filter(item => item.workspace_path !== workspace)} onOpenWorkspace={setSelected} /></div>
   </div>
 }
