@@ -84,6 +84,10 @@ export interface ProviderConnection {
   /** Who the account is signed in as, when the CLI reports it. */
   identity?: string
   can_manage?: boolean
+  /** Optional #RRGGBB badge color to tell multiple accounts apart in pickers. */
+  accent_color?: string
+  /** Paused stops new turns from using this account without signing out. */
+  paused?: boolean
 }
 
 /** A non-interactive account check. Never carries a credential. */
@@ -377,12 +381,16 @@ export const llmConfigService = {
     const response = await llmConfigApi.get('/api/provider-connections', Object.keys(params).length ? { params } : undefined)
     return response.data.connections
   },
-  addProviderConnection: async (connection: { provider: string; display_name: string; credential?: string; auth_method?: string; underlying_provider?: string; base_url?: string; allowed_models?: string[]; sharing?: ProviderAccountSharing }): Promise<ProviderConnection> => {
+  addProviderConnection: async (connection: { provider: string; display_name: string; credential?: string; auth_method?: string; underlying_provider?: string; base_url?: string; allowed_models?: string[]; sharing?: ProviderAccountSharing; accent_color?: string }): Promise<ProviderConnection> => {
     const response = await llmConfigApi.post('/api/provider-connections', connection)
     return response.data
   },
 
-  updateProviderConnection: async (id: string, changes: { display_name?: string; credential?: string; sharing?: ProviderAccountSharing; allowed_models?: string[] }): Promise<void> => { await llmConfigApi.patch(`/api/provider-connections/${encodeURIComponent(id)}`, changes) },
+  updateProviderConnection: async (id: string, changes: { display_name?: string; credential?: string; sharing?: ProviderAccountSharing; allowed_models?: string[]; accent_color?: string; paused?: boolean }): Promise<void> => { await llmConfigApi.patch(`/api/provider-connections/${encodeURIComponent(id)}`, changes) },
+
+  updateServerAccount: async (provider: string, changes: { accent_color?: string; paused?: boolean }): Promise<void> => {
+    await llmConfigApi.patch(`/api/provider-connections/${encodeURIComponent(`global:${provider}`)}`, changes)
+  },
 
   // Which models may run on an account: [] = every model. Admins for the
   // admin-managed account (global:<provider>), the owner for a personal one.

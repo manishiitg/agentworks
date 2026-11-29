@@ -1,12 +1,26 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Loader2, Plus, RefreshCw, Terminal, X } from 'lucide-react'
-import { llmConfigService, type ProviderConnection, type ProviderManifestEntry } from '../../services/llm-config-api'
+import { AlertTriangle, CheckCircle2, Loader2, Plus, RefreshCw, Terminal, X } from 'lucide-react'
+import {
+  llmConfigService,
+  providerApiErrorText,
+  type AccountLimitsView,
+  type ProviderConnection,
+  type ProviderManifestEntry,
+  type ProviderSetupSession,
+} from '../../services/llm-config-api'
 import { codingProviderName } from '../../utils/codingProviderName'
-import { locationApiBase, useConnectedWorkStore } from '../../stores/useConnectedWorkStore'
-import { getAuthToken } from '../../services/api'
-import ProviderAccounts, { accountRelation } from './ProviderAccounts'
+import { useConnectedWorkStore } from '../../stores/useConnectedWorkStore'
+import { accountRelation } from './ProviderAccounts'
 import { ServersOverview } from './ProvidersOverview'
-import { AccountHealthSummary, refreshAccountHealth } from './AccountHealth'
+import { accountHealthOf, formatResetWhen, refreshAccountHealth, useAccountLimits } from './AccountHealth'
+import AccountManageDrawer, {
+  accountAuthLabel,
+  accountDisplayName,
+  accountWhoLabel,
+  type DrawerTab,
+} from './AccountManageDrawer'
+import GuidedProviderTerminal from './GuidedProviderTerminal'
+import { allowedModelsSummary } from '../../utils/allowedModels'
 import ModalPortal from '../ui/ModalPortal'
 import { Button } from '../ui/Button'
 
@@ -16,7 +30,20 @@ const icons: Record<string, string> = {
   'pi-cli': 'pi.svg', 'muse-cli': 'muse.ico', 'agy-cli': 'antigravity.svg',
 }
 
-/** Settings changes only presentation: every account action remains in ProviderAccounts. */
+type GroupKey = 'company' | 'own' | 'mac'
+type FilterKey = 'all' | GroupKey
+
+const pct = (value: number) => Math.min(100, Math.max(0, Math.round(value)))
+
+function groupOf(record: ProviderConnection, onThisMac: boolean): GroupKey {
+  const rel = accountRelation(record)
+  if (onThisMac) {
+    if (record.via_connection) return record.own_on_server ? 'own' : 'company'
+    return 'mac'
+  }
+  return rel === 'server' ? 'company' : 'own'
+}
+
 export default function SettingsAiAccounts({ onCosts, serversOnly = false }: { onCosts?: () => void; serversOnly?: boolean }) {
   const [providers, setProviders] = useState<ProviderManifestEntry[]>([])
   const [accounts, setAccounts] = useState<ProviderConnection[]>([])
@@ -26,101 +53,475 @@ export default function SettingsAiAccounts({ onCosts, serversOnly = false }: { o
   const picker = useRef<HTMLDialogElement>(null)
   useEffect(() => { if (choosing) picker.current?.showModal() }, [choosing])
   const [setup, setSetup] = useState<string>()
-  // Group by Device regroups the same cards under This Mac and each connected server (Mac app only).
-  const [groupBy, setGroupBy] = useState<'program' | 'device'>('program')
+  const [filter, setFilter] = useState<FilterKey>('all')
+  const [drawer, setDrawer] = useState<{ id: string; tab: DrawerTab; autoSignIn?: boolean } | null>(null)
+  const [updateSession, setUpdateSession] = useState<{ providerName: string; session: ProviderSetupSession } | null>(null)
+  const [actionError, setActionError] = useState('')
+
   const connections = useConnectedWorkStore(state => state.connections)
-  const deviceView = window.electronAPI?.getDesktopConnection?.() === 'local' && connections.length > 1
-  const signIn = usePlaceSignIn(groupBy === 'device' ? connections.map(connection => connection.id) : [])
+  const onThisMac = window.electronAPI?.getDesktopConnection?.() === 'local'
+
   const refresh = useCallback(async () => {
     setLoading(true); setError('')
     try {
       const [manifest, records] = await Promise.all([llmConfigService.getProviderManifest(), llmConfigService.getProviderConnections()])
       const order = new Map(manifest.provider_order.map((id, index) => [id, index]))
-      setProviders(manifest.providers.filter(provider => provider.integration_kind === 'coding_agent' && !provider.deprecated)
-        .sort((a, b) => (order.get(a.id) ?? 999) - (order.get(b.id) ?? 999)))
+      setProviders(
+        manifest.providers
+          .filter(provider => provider.integration_kind === 'coding_agent' && !provider.deprecated)
+          .sort((a, b) => (order.get(a.id) ?? 999) - (order.get(b.id) ?? 999)),
+      )
       setAccounts(records)
-    } catch { setError('Could not load AI accounts. Try again.') }
-    finally { setLoading(false) }
+    } catch {
+      setError('Could not load AI accounts. Try again.')
+    } finally {
+      setLoading(false)
+    }
   }, [])
+
   useEffect(() => {
     void refresh()
-    if (window.electronAPI?.getDesktopConnection?.() === 'local') void useConnectedWorkStore.getState().refresh()
+    if (onThisMac) void useConnectedWorkStore.getState().refresh()
     window.addEventListener('provider-connections-changed', refresh)
     return () => window.removeEventListener('provider-connections-changed', refresh)
-  }, [refresh])
-  // Hide only untouched, unconfigured admin placeholders. Pending personal,
+  }, [refresh, onThisMac])
+
+  // Hide only untouched, unconfigured admin placeholders (PLAT-746). Pending personal,
   // shared, admin-review and server-lent records must remain visible.
-  const saved = useMemo(() => accounts.filter(record => accountRelation(record) !== 'server' || record.configured !== false), [accounts])
-  const listed = providers.filter(provider => saved.some(record => record.provider === provider.id))
-  // Account status checks this Mac (or this server) and every connected server whose company accounts are listed here.
-  const healthPlaces = useMemo(() => [{ id: 'local', name: 'This Mac' }, ...connections.filter(place => place.id !== 'local' && accounts.some(record => record.via_connection === place.id))], [connections, accounts])
-  const providerNames = useMemo(() => Object.fromEntries(providers.map(provider => [provider.id, codingProviderName(provider)])), [providers])
-  const providerIcon = (provider: ProviderManifestEntry) => icons[provider.id]
-    ? <img src={'/provider-icons/' + icons[provider.id]} alt="" className="h-6 w-6 rounded object-contain" />
-    : <Terminal className="h-5 w-5 text-muted-foreground" aria-hidden />
+  const saved = useMemo(
+    () => accounts.filter(record => accountRelation(record) !== 'server' || record.configured !== false),
+    [accounts],
+  )
+  const providerMap = useMemo(() => new Map(providers.map(provider => [provider.id, provider])), [providers])
+  const listedProviderIds = useMemo(() => new Set(saved.map(record => record.provider)), [saved])
+  const isAdmin = useMemo(() => accounts.some(record => accountRelation(record) === 'server' && record.can_manage), [accounts])
 
-  const programCard = (provider: ProviderManifestEntry, inventory: ProviderConnection[], place = '') => <section key={place + provider.id} aria-label={codingProviderName(provider) + ' accounts'} className="min-w-0 p-5">
-    <div className="mb-4 flex items-center justify-between gap-3"><h3 className="flex items-center gap-3 text-sm font-semibold">{providerIcon(provider)}{codingProviderName(provider)}</h3>
-      {(!place || place === 'local') && <Button variant="ghost" size="xs" onClick={() => setSetup(provider.id)}>Add account</Button>}</div>
-    <ProviderAccounts directory provider={provider.id} providerLabel={codingProviderName(provider)} inventory={inventory} />
-  </section>
+  // Load health/limits from this Mac/server and any connected servers whose company accounts appear here.
+  const healthPlaces = useMemo(
+    () => [
+      { id: 'local', name: onThisMac ? 'This Mac' : 'Server' },
+      ...connections.filter(place => place.id !== 'local' && saved.some(record => record.via_connection === place.id)),
+    ],
+    [connections, saved, onThisMac],
+  )
+  const limitsMap = useAccountLimits(healthPlaces.map(place => place.id))
 
-  return <div className="space-y-6">
-    {!serversOnly && <div className="flex flex-wrap items-start justify-between gap-4">
-      <div><h2 className="text-2xl font-semibold tracking-tight">AI accounts</h2><p className="mt-1 text-sm text-muted-foreground">Manage the accounts your agents use.</p></div>
-      <Button onClick={() => setChoosing(true)}><Plus className="h-4 w-4" />Add account</Button>
-    </div>}
-    {error && <div role="alert" className="text-sm text-destructive">{error}<Button variant="ghost" size="sm" onClick={() => void refresh()}>Retry</Button></div>}
-    {loading && providers.length === 0 && <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" />Loading AI accounts…</p>}
-    {serversOnly ? providers.length > 0 && <ServersOverview providers={providers} /> : <>
-      <AccountHealthSummary places={healthPlaces} names={providerNames} />
-      <div className="flex items-center justify-between text-xs text-muted-foreground"><span>Saved & available accounts</span><Button variant="ghost" size="icon" aria-label="Refresh AI accounts" disabled={loading} onClick={() => { refreshAccountHealth(); void refresh() }}><RefreshCw className={'h-4 w-4 ' + (loading ? 'animate-spin' : '')} /></Button></div>
-      {deviceView && <div role="radiogroup" aria-label="Group by" className="flex items-center gap-2 text-xs text-muted-foreground"><span>Group by</span>
-        {(['program', 'device'] as const).map(value => <button key={value} type="button" role="radio" aria-checked={groupBy === value} onClick={() => setGroupBy(value)}
-          className={'rounded-md px-2 py-1 ' + (groupBy === value ? 'bg-muted text-foreground' : 'hover:text-foreground')}>{value === 'program' ? 'Program' : 'Device'}</button>)}
-      </div>}
-      {groupBy === 'program' || !deviceView ? listed.length > 0 && <div className="divide-y divide-border overflow-visible rounded-lg border border-border">
-        {listed.map(provider => programCard(provider, accounts))}
-      </div> : connections.map(place => {
-        // This Mac: the Mac's own accounts. A server: the accounts this Mac uses from it.
-        const here = accounts.filter(record => place.id === 'local' ? !record.via_connection : record.via_connection === place.id)
-        const programs = providers.filter(provider => here.some(record => record.provider === provider.id))
-        const count = signIn[place.id]
-        return <section key={place.id} aria-label={(place.id === 'local' ? 'This Mac' : place.name) + ' accounts'} className="space-y-2">
-          <h3 className="flex items-center gap-2 text-sm font-semibold">{place.id === 'local' ? 'This Mac' : place.name}
-            <span className={'text-xs font-normal ' + (count ? 'text-amber-600 dark:text-amber-400' : 'text-muted-foreground')}>{count === undefined ? '' : count === null ? 'Not answering' : count ? (count === 1 ? '1 account needs sign-in' : `${count} accounts need sign-in`) : 'All signed in'}</span></h3>
-          {programs.length > 0 ? <div className="divide-y divide-border overflow-visible rounded-lg border border-border">{programs.map(provider => programCard(provider, here, place.id))}</div>
-            : <p className="text-sm text-muted-foreground">No accounts from here on this Mac.</p>}
-        </section>
-      })}
-      {!loading && !error && listed.length === 0 && <div className="rounded-lg border border-dashed border-border px-5 py-10 text-center"><p className="text-sm">No AI accounts connected yet.</p><p className="mt-1 text-sm text-muted-foreground">Add an account to start using your preferred AI.</p><Button className="mt-4" variant="outline" onClick={() => setChoosing(true)}>Add account</Button></div>}
-      <div className="flex flex-wrap justify-between gap-3 text-xs text-muted-foreground"><span>Choose the model inside each chat.</span>{onCosts && <button type="button" onClick={onCosts} className="hover:text-foreground">View usage & costs →</button>}</div>
-    </>}
-    {choosing && <ModalPortal><dialog ref={picker} aria-label="Add an AI account" onCancel={() => setChoosing(false)} className="fixed inset-0 z-[1000] m-auto max-h-[80vh] w-[calc(100%_-_2rem)] max-w-sm overflow-y-auto rounded-xl border border-border bg-popover p-5 text-foreground shadow-xl backdrop:bg-black/50">
-        <div className="flex items-center justify-between"><h3 className="text-lg font-semibold">Add an AI account</h3><button autoFocus type="button" aria-label="Close provider picker" className="rounded p-1 text-muted-foreground hover:bg-muted" onClick={() => setChoosing(false)}><X className="h-4 w-4" /></button></div>
-        <p className="mb-4 mt-1 text-xs text-muted-foreground">Choose a provider. Existing accounts stay connected.</p>
-        {providers.map(provider => <button type="button" key={provider.id} className="flex w-full items-center gap-3 rounded-lg p-3 text-left hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring" onClick={() => { setChoosing(false); setSetup(provider.id) }}>
-          {providerIcon(provider)}<span className="text-sm">{codingProviderName(provider)}<span className="block text-xs text-muted-foreground">{provider.runtime_available === false ? 'Install and connect' : listed.includes(provider) ? 'Add another account' : 'Connect an account'}</span></span>
-        </button>)}
-        {!loading && providers.length === 0 && <p className="text-sm text-muted-foreground">No providers are available here.</p>}
-    </dialog></ModalPortal>}
-    {setup && <Suspense fallback={<p role="status" className="text-sm text-muted-foreground">Opening account setup…</p>}><CodingProvidersPanel key={setup} isOpen accountSetup initialProviderId={setup} onClose={() => { setSetup(undefined); void refresh() }} /></Suspense>}
-  </div>
-}
+  const limitsFor = useCallback((record: ProviderConnection): AccountLimitsView | undefined => {
+    const place = record.via_connection || 'local'
+    const placeEntry = limitsMap.get(place)
+    if (!placeEntry?.accounts) return undefined
+    const targetAccountId = record.via_connection ? `global:${record.provider}` : record.id
+    return placeEntry.accounts.find(item => item.provider === record.provider && (item.account_id === targetAccountId || item.account_id === record.id))
+  }, [limitsMap])
 
-/** Each place counts its own accounts that need a new sign-in (null: not answering). The Mac only shows the answers. */
-function usePlaceSignIn(ids: string[]): Record<string, number | null> {
-  const [counts, setCounts] = useState<Record<string, number | null>>({})
-  const key = ids.join(',')
-  useEffect(() => {
-    let live = true
-    for (const id of key.split(',').filter(Boolean)) {
-      void fetch(`${locationApiBase(id)}/api/provider-accounts/sign-in-needed`, { headers: { Authorization: `Bearer ${getAuthToken() || ''}` }, signal: AbortSignal.timeout(15_000) })
-        .then(response => response.ok ? response.json() as Promise<{ sign_in_needed?: number }> : Promise.reject(new Error('unavailable')))
-        .then(data => data.sign_in_needed ?? 0, () => null)
-        .then(count => { if (live) setCounts(current => ({ ...current, [id]: count })) })
+  const startCliUpdate = async (providerId: string) => {
+    setActionError('')
+    const provider = providerMap.get(providerId)
+    try {
+      const session = await llmConfigService.startProviderSetup(providerId, 'install', 100, 24)
+      setUpdateSession({ providerName: provider ? codingProviderName(provider) : providerId, session })
+    } catch (err) {
+      setActionError(providerApiErrorText(err, 'Could not start CLI update.'))
     }
-    return () => { live = false }
-  }, [key])
-  return counts
+  }
+
+  // Actionable Needs attention items (sign-in needed, plan limit reached / near limit, outdated CLI on Mac)
+  const attentionItems = useMemo(() => {
+    const items: { key: string; tone: 'bad' | 'warn'; label: string; detail: string; action?: () => void; actionLabel?: string; note?: string }[] = []
+    const seenOutdatedCli = new Set<string>()
+    for (const record of saved) {
+      if (record.paused) continue
+      const provider = providerMap.get(record.provider)
+      const view = limitsFor(record)
+      const name = accountDisplayName(record, provider, onThisMac)
+      const rel = accountRelation(record)
+      const canManage = record.can_manage === true || rel === 'own'
+
+      if (view?.sign_in?.needed) {
+        items.push({
+          key: `signin:${record.id}`,
+          tone: 'bad',
+          label: `${name}${rel === 'server' && !onThisMac ? ' (company)' : ''}`,
+          detail: 'sign-in expired',
+          ...(canManage && !record.via_connection
+            ? { action: () => setDrawer({ id: record.id, tab: 'overview', autoSignIn: true }), actionLabel: 'Sign in' }
+            : { note: 'Ask an admin to sign in, or add your own account' }),
+        })
+      } else if (view) {
+        const health = accountHealthOf(view)
+        if (health.tone === 'bad' || health.tone === 'warning') {
+          const full = view.snapshot?.windows?.find(win => win.used_percent >= 100)
+          const readyAlt = saved.find(other =>
+            other.id !== record.id && other.provider === record.provider && !other.paused && other.usable !== false && !limitsFor(other)?.sign_in?.needed,
+          )
+          items.push({
+            key: `limit:${record.id}`,
+            tone: health.tone === 'bad' ? 'bad' : 'warn',
+            label: `${name}${rel === 'server' && !onThisMac ? ' (company)' : ''}`,
+            detail: full ? `limit reached${full.resets_at ? ` until ${formatResetWhen(full.resets_at)}` : ''}` : 'near plan limit',
+            action: () => setDrawer({ id: record.id, tab: 'limits' }),
+            actionLabel: readyAlt ? `View limits (${accountDisplayName(readyAlt, provider, onThisMac)} is ready)` : 'View limits',
+          })
+        }
+      }
+
+      if (onThisMac && !record.via_connection && provider?.update_status === 'unsupported' && provider.install_available && !seenOutdatedCli.has(provider.id)) {
+        seenOutdatedCli.add(provider.id)
+        items.push({
+          key: `cli:${provider.id}`,
+          tone: 'warn',
+          label: codingProviderName(provider),
+          detail: `CLI v${provider.installed_version || '?'} needs ${provider.min_supported_version}+`,
+          action: () => void startCliUpdate(provider.id),
+          actionLabel: 'Update now',
+        })
+      }
+    }
+    return items
+  }, [saved, providerMap, limitsFor, onThisMac])
+
+  const healthChecked = useMemo(() => healthPlaces.some(place => Boolean(limitsMap.get(place.id)?.accounts)), [healthPlaces, limitsMap])
+  const failedPlaces = useMemo(
+    () => healthPlaces.filter(place => limitsMap.get(place.id)?.failed && !limitsMap.get(place.id)?.accounts).map(place => place.name),
+    [healthPlaces, limitsMap],
+  )
+
+  const grouped = useMemo(() => {
+    const groups: { key: GroupKey; title: string; subtitle: string; rows: ProviderConnection[] }[] = [
+      { key: 'company', title: 'Company accounts', subtitle: 'Runs on the server · shared with the team', rows: [] },
+      { key: 'own', title: onThisMac ? 'Your server accounts' : 'Your accounts', subtitle: 'Runs on the server · works while laptop is off', rows: [] },
+      { key: 'mac', title: 'This Mac', subtitle: 'Runs on your laptop with local files · separate login per account', rows: [] },
+    ]
+    const byKey = new Map(groups.map(group => [group.key, group]))
+    const providerOrder = new Map(providers.map((provider, index) => [provider.id, index]))
+    const sorted = [...saved].sort((a, b) => {
+      const oa = providerOrder.get(a.provider) ?? 999
+      const ob = providerOrder.get(b.provider) ?? 999
+      if (oa !== ob) return oa - ob
+      return (a.display_name || '').localeCompare(b.display_name || '')
+    })
+    for (const record of sorted) {
+      byKey.get(groupOf(record, onThisMac))!.rows.push(record)
+    }
+    return groups.filter(group => group.rows.length > 0)
+  }, [saved, providers, onThisMac])
+
+  const visibleGroups = useMemo(
+    () => (filter === 'all' ? grouped : grouped.filter(group => group.key === filter)),
+    [grouped, filter],
+  )
+
+  const filterTabs = useMemo(() => {
+    const tabs: { key: FilterKey; label: string }[] = [{ key: 'all', label: 'All' }]
+    if (grouped.some(group => group.key === 'company')) tabs.push({ key: 'company', label: 'Company' })
+    if (grouped.some(group => group.key === 'own')) tabs.push({ key: 'own', label: 'Yours' })
+    if (onThisMac && grouped.some(group => group.key === 'mac')) tabs.push({ key: 'mac', label: 'This Mac' })
+    return tabs
+  }, [grouped, onThisMac])
+
+  const providerIcon = (providerId: string, accentColor?: string) => (
+    <div className="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-muted">
+      {icons[providerId]
+        ? <img src={'/provider-icons/' + icons[providerId]} alt="" className="h-5 w-5 rounded object-contain" />
+        : <Terminal className="h-4 w-4 text-muted-foreground" aria-hidden />}
+      {accentColor && (
+        <span
+          className="absolute -right-0.5 -bottom-0.5 h-2.5 w-2.5 rounded-full border-2 border-card"
+          style={{ backgroundColor: accentColor }}
+          aria-hidden="true"
+        />
+      )}
+    </div>
+  )
+
+  const renderStatusCell = (record: ProviderConnection, view?: AccountLimitsView) => {
+    if (record.paused) {
+      return <span className="inline-flex items-center gap-1.5 rounded-full bg-muted px-2.5 py-0.5 text-xs font-medium text-muted-foreground"><span className="h-1.5 w-1.5 rounded-full bg-current" />Paused</span>
+    }
+    if (record.configured === false) {
+      return <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-500/15 px-2.5 py-0.5 text-xs font-medium text-amber-700 dark:text-amber-300"><span className="h-1.5 w-1.5 rounded-full bg-current" />Set up needed</span>
+    }
+    if (view?.sign_in?.needed) {
+      return <span className="inline-flex items-center gap-1.5 rounded-full bg-destructive/10 px-2.5 py-0.5 text-xs font-medium text-destructive"><span className="h-1.5 w-1.5 rounded-full bg-current" />Sign-in needed</span>
+    }
+    const health = view ? accountHealthOf(view) : null
+    const windows = view?.snapshot?.windows ?? []
+    const topWindow = windows.length ? [...windows].sort((a, b) => b.used_percent - a.used_percent)[0] : undefined
+    const full = windows.find(win => win.used_percent >= 100)
+
+    return (
+      <div className="flex flex-col items-start gap-1">
+        {full ? (
+          <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-500/15 px-2.5 py-0.5 text-xs font-medium text-amber-700 dark:text-amber-300">
+            <span className="h-1.5 w-1.5 rounded-full bg-current" />
+            Limit reached{full.resets_at ? ` · ${formatResetWhen(full.resets_at)}` : ''}
+          </span>
+        ) : health?.tone === 'warning' ? (
+          <span className="inline-flex items-center gap-1.5 rounded-full bg-amber-500/15 px-2.5 py-0.5 text-xs font-medium text-amber-700 dark:text-amber-300">
+            <span className="h-1.5 w-1.5 rounded-full bg-current" />Near limit
+          </span>
+        ) : (
+          <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-xs font-medium text-emerald-700 dark:text-emerald-300">
+            <span className="h-1.5 w-1.5 rounded-full bg-current" />Ready
+          </span>
+        )}
+        {view?.billing === 'api_key' && view.spend ? (
+          <span className="text-[11px] text-muted-foreground">
+            ${view.spend.today_usd.toFixed(view.spend.today_usd < 100 ? 2 : 0)} today · ${view.spend.week_usd.toFixed(view.spend.week_usd < 100 ? 2 : 0)} wk
+          </span>
+        ) : topWindow ? (
+          <div className="flex w-36 items-center gap-1.5 text-[11px] text-muted-foreground" title={topWindow.resets_at ? `${topWindow.label} · resets ${formatResetWhen(topWindow.resets_at)}` : topWindow.label}>
+            <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-muted">
+              <div
+                className={`h-full rounded-full ${topWindow.used_percent >= 90 ? 'bg-destructive' : topWindow.used_percent >= 70 ? 'bg-warning' : 'bg-emerald-500'}`}
+                style={{ width: `${pct(topWindow.used_percent)}%` }}
+              />
+            </div>
+            <span className="shrink-0 tabular-nums">{Math.max(0, 100 - pct(topWindow.used_percent))}% left</span>
+          </div>
+        ) : null}
+      </div>
+    )
+  }
+
+  if (serversOnly) return <ServersOverview providers={providers} />
+
+  const drawerRecord = drawer ? accounts.find(item => item.id === drawer.id) : undefined
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h2 className="text-xl font-semibold">AI accounts</h2>
+          <p className="mt-0.5 text-sm text-muted-foreground">The AI accounts your agents run on. Pick which account each chat uses from the model picker.</p>
+        </div>
+        <div className="flex items-center gap-2">
+          <Button variant="ghost" size="sm" aria-label="Refresh AI accounts" onClick={() => { void refresh(); refreshAccountHealth() }} disabled={loading}>
+            <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
+          </Button>
+          <Button size="sm" onClick={() => setChoosing(true)}>
+            <Plus className="h-4 w-4" />Add account
+          </Button>
+        </div>
+      </div>
+
+      {error && (
+        <div role="alert" className="flex items-center justify-between gap-3 rounded-xl border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm text-destructive">
+          <span>{error}</span>
+          <Button size="sm" variant="outline" onClick={() => void refresh()}>Retry</Button>
+        </div>
+      )}
+      {actionError && <p role="alert" className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">{actionError}</p>}
+
+      {updateSession && (
+        <div className="rounded-xl border border-border bg-card p-4">
+          <div className="mb-2 flex items-center justify-between">
+            <p className="text-sm font-semibold">Updating {updateSession.providerName}</p>
+            <button type="button" onClick={() => setUpdateSession(null)} className="rounded p-1 text-muted-foreground hover:bg-muted"><X className="h-4 w-4" /></button>
+          </div>
+          <GuidedProviderTerminal
+            session={updateSession.session}
+            onFinished={next => { setUpdateSession(current => current ? { ...current, session: next } : null); void refresh() }}
+            onClose={() => { setUpdateSession(null); void refresh() }}
+          />
+        </div>
+      )}
+
+      {/* Needs attention / All ready banner */}
+      {!loading && !error && saved.length > 0 && (
+        attentionItems.length > 0 ? (
+          <div role="alert" className="rounded-xl border border-destructive/30 bg-destructive/10 px-4 py-3 text-sm">
+            <p className="flex items-center gap-2 font-semibold text-destructive">
+              <AlertTriangle className="h-4 w-4 shrink-0" />
+              Needs attention ({attentionItems.length})
+            </p>
+            <ul className="mt-2 divide-y divide-destructive/15">
+              {attentionItems.map(item => (
+                <li key={item.key} className="flex flex-wrap items-center justify-between gap-2 py-1.5 first:pt-0 last:pb-0 text-xs">
+                  <span className="text-foreground"><strong>{item.label}</strong>: {item.detail}</span>
+                  {item.action && item.actionLabel ? (
+                    <button type="button" onClick={item.action} className="rounded-md border border-border bg-card px-2.5 py-1 text-xs font-medium text-foreground hover:bg-muted">
+                      {item.actionLabel}
+                    </button>
+                  ) : item.note ? (
+                    <span className="text-muted-foreground">{item.note}</span>
+                  ) : null}
+                </li>
+              ))}
+            </ul>
+          </div>
+        ) : (healthChecked || failedPlaces.length > 0) ? (
+          <div role="status" className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-emerald-500/25 bg-emerald-500/10 px-4 py-2.5 text-xs font-medium text-emerald-700 dark:text-emerald-300">
+            <span className="flex items-center gap-2"><CheckCircle2 className="h-4 w-4" />All accounts ready</span>
+            {failedPlaces.length > 0 && <span className="font-normal text-muted-foreground">Couldn't check {failedPlaces.join(', ')}</span>}
+          </div>
+        ) : null
+      )}
+
+      {/* Loading skeleton */}
+      {loading && saved.length === 0 && (
+        <div role="status" className="flex items-center gap-2 py-8 text-sm text-muted-foreground">
+          <Loader2 className="h-4 w-4 animate-spin" />Loading AI accounts…
+        </div>
+      )}
+
+      {/* Filter pills + compact grouped list */}
+      {!loading && saved.length > 0 && (
+        <>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            {filterTabs.length > 2 ? (
+              <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="Filter AI accounts">
+                {filterTabs.map(tab => (
+                  <button
+                    key={tab.key}
+                    type="button"
+                    role="tab"
+                    aria-selected={filter === tab.key}
+                    onClick={() => setFilter(tab.key)}
+                    className={`rounded-full border px-3 py-1 text-xs font-medium transition-colors ${filter === tab.key ? 'border-foreground bg-foreground text-background' : 'border-border bg-transparent text-foreground hover:bg-muted'}`}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
+            ) : <div />}
+            <span className="text-xs text-muted-foreground">Also in chat: ask “list my AI accounts”</span>
+          </div>
+
+          <div className="overflow-hidden rounded-xl border border-border bg-card">
+            {visibleGroups.map((group, groupIndex) => (
+              <section key={group.key} aria-label={group.title} className={groupIndex > 0 ? 'border-t border-border' : ''}>
+                <div className="flex flex-wrap items-baseline justify-between gap-2 bg-muted/40 px-4 py-2">
+                  <h3 className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">{group.title}</h3>
+                  <span className="text-xs text-muted-foreground">{group.subtitle}</span>
+                </div>
+                <ul className="divide-y divide-border">
+                  {group.rows.map(record => {
+                    const provider = providerMap.get(record.provider)
+                    const view = limitsFor(record)
+                    const rel = accountRelation(record)
+                    const canManage = record.can_manage === true || rel === 'own'
+                    const name = accountDisplayName(record, provider, onThisMac)
+                    const cliOutdated = onThisMac && !record.via_connection && provider?.update_status === 'unsupported'
+                    const modelNote = record.allowed_models?.length
+                      ? allowedModelsSummary(record.allowed_models)
+                      : 'All models'
+                    const subtitleParts = [
+                      record.identity || accountAuthLabel(record),
+                      record.identity ? accountAuthLabel(record) : '',
+                      modelNote,
+                      onThisMac && !record.via_connection && provider?.installed_version ? `v${provider.installed_version}` : '',
+                    ].filter(Boolean)
+
+                    return (
+                      <li
+                        key={record.id}
+                        className={`grid grid-cols-[36px_minmax(0,1fr)_auto] items-center gap-3 px-4 py-3 transition-colors hover:bg-muted/30 sm:grid-cols-[36px_minmax(0,1fr)_185px_120px_84px] ${record.paused ? 'opacity-60' : ''}`}
+                      >
+                        {providerIcon(record.provider, record.accent_color)}
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="truncate text-sm font-semibold">{name}</span>
+                            {cliOutdated && (
+                              <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[11px] font-medium text-amber-700 dark:text-amber-300">
+                                Update CLI
+                              </span>
+                            )}
+                          </div>
+                          <p className="truncate text-xs text-muted-foreground">{subtitleParts.join(' · ')}</p>
+                        </div>
+                        <div className="col-start-2 sm:col-start-auto">{renderStatusCell(record, view)}</div>
+                        <div className="col-start-2 text-xs text-muted-foreground sm:col-start-auto">{accountWhoLabel(record, onThisMac)}</div>
+                        <div className="col-start-3 row-start-1 text-right sm:col-start-auto sm:row-start-auto">
+                          <Button size="sm" variant="outline" onClick={() => setDrawer({ id: record.id, tab: 'overview' })}>
+                            {canManage ? 'Manage' : 'View'}
+                          </Button>
+                        </div>
+                      </li>
+                    )
+                  })}
+                </ul>
+              </section>
+            ))}
+          </div>
+        </>
+      )}
+
+      {!loading && !error && saved.length === 0 && (
+        <div className="rounded-xl border border-dashed border-border px-5 py-10 text-center">
+          <p className="text-sm font-medium">No AI accounts connected yet.</p>
+          <p className="mt-1 text-sm text-muted-foreground">Add an account to start using your preferred AI.</p>
+          <Button className="mt-4" variant="outline" onClick={() => setChoosing(true)}>Add account</Button>
+        </div>
+      )}
+
+      <div className="flex flex-wrap justify-between gap-3 text-xs text-muted-foreground">
+        <span>
+          {onThisMac
+            ? 'Programs on this Mac without a login (such as Pi) appear under Add account.'
+            : 'Choose the model inside each chat.'}
+        </span>
+        {onCosts && <button type="button" onClick={onCosts} className="hover:text-foreground">View usage &amp; costs →</button>}
+      </div>
+
+      {/* Add account provider picker */}
+      {choosing && (
+        <ModalPortal>
+          <dialog
+            ref={picker}
+            aria-label="Add an AI account"
+            onCancel={() => setChoosing(false)}
+            className="fixed inset-0 z-[1000] m-auto max-h-[80vh] w-[calc(100%_-_2rem)] max-w-sm overflow-y-auto rounded-xl border border-border bg-popover p-5 text-foreground shadow-xl backdrop:bg-background/70"
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-lg font-semibold">Add an AI account</h3>
+              <button autoFocus type="button" aria-label="Close provider picker" className="rounded p-1 text-muted-foreground hover:bg-muted" onClick={() => setChoosing(false)}>
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <p className="mt-1 mb-4 text-xs text-muted-foreground">Choose a provider. Existing accounts stay connected.</p>
+            {providers.map(provider => (
+              <button
+                type="button"
+                key={provider.id}
+                className="flex w-full items-center gap-3 rounded-lg p-3 text-left hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
+                onClick={() => { setChoosing(false); setSetup(provider.id) }}
+              >
+                {providerIcon(provider.id)}
+                <span className="text-sm">
+                  {codingProviderName(provider)}
+                  <span className="block text-xs text-muted-foreground">
+                    {provider.runtime_available === false ? 'Install and connect' : listedProviderIds.has(provider.id) ? 'Add another account' : 'Connect an account'}
+                  </span>
+                </span>
+              </button>
+            ))}
+            {!loading && providers.length === 0 && <p className="text-sm text-muted-foreground">No providers are available here.</p>}
+          </dialog>
+        </ModalPortal>
+      )}
+
+      {setup && (
+        <Suspense fallback={<p role="status" className="text-sm text-muted-foreground">Opening account setup…</p>}>
+          <CodingProvidersPanel key={setup} isOpen accountSetup initialProviderId={setup} onClose={() => { setSetup(undefined); void refresh() }} />
+        </Suspense>
+      )}
+
+      {drawerRecord && drawer && (
+        <AccountManageDrawer
+          record={drawerRecord}
+          provider={providerMap.get(drawerRecord.provider)}
+          limitsView={limitsFor(drawerRecord)}
+          initialTab={drawer.tab}
+          autoStartSignIn={drawer.autoSignIn}
+          onThisMac={onThisMac}
+          isAdmin={isAdmin}
+          connectedServers={connections}
+          onClose={() => setDrawer(null)}
+          onChanged={() => { void refresh(); refreshAccountHealth() }}
+          onStartCliUpdate={providerId => { setDrawer(null); void startCliUpdate(providerId) }}
+        />
+      )}
+    </div>
+  )
 }

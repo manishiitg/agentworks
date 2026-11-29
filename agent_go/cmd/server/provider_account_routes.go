@@ -182,10 +182,11 @@ func (api *StreamingAPI) listProviderAccountViews(ctx context.Context, userID st
 		kind, source := serverAccountSource(provider, stored)
 		_, credentialErr := connectionCredentialKeys(storedProviderConnection{ProviderConnection: ProviderConnection{Provider: provider, UnderlyingProvider: "placeholder"}, Credential: "placeholder"})
 		allowed := credentialErr == nil && !personalProviderConnectionsLocked(provider)
-		usable := availability.AvailableTo.admits(userID)
+		paused := accountSettings.Paused[provider]
+		usable := availability.AvailableTo.admits(userID) && !paused
 		defaultModels := serverAccountModels(accountSettings, provider)
 		view := providerAccountView{
-			ProviderConnection:   ProviderConnection{PersonalAccountsAllowed: &allowed, ID: "global:" + provider, Provider: provider, DisplayName: adminManagedProviderAccountName, Scope: "global", AuthMethod: "server", AllowedModels: effectiveAllowedModels(accountSettings.AllowedModels[provider], personAccountAllowedModels(userID, provider))},
+			ProviderConnection:   ProviderConnection{PersonalAccountsAllowed: &allowed, ID: "global:" + provider, Provider: provider, DisplayName: adminManagedProviderAccountName, Scope: "global", AuthMethod: "server", AllowedModels: effectiveAllowedModels(accountSettings.AllowedModels[provider], personAccountAllowedModels(userID, provider)), AccentColor: accountSettings.AccentColors[provider], Paused: paused},
 			DefaultAllowedModels: &defaultModels,
 			Kind:                 kind, Relation: "server", Source: source, Availability: &availability,
 			TokenLimits:          accountSettings.TokenLimits[provider].normalized(),
@@ -220,7 +221,7 @@ func (api *StreamingAPI) listProviderAccountViews(ctx context.Context, userID st
 			}
 			view.OwnerName = logUsernameForUserID(record.OwnerUserID)
 		}
-		view.Usable = !personalProviderConnectionsLocked(record.Provider)
+		view.Usable = !personalProviderConnectionsLocked(record.Provider) && !record.Paused
 		view.CanManage = own
 		if !view.CanManage {
 			view.Sharing = nil
@@ -256,6 +257,29 @@ type providerConnectionRequest struct {
 	// a server account, by model ID; a limit of zeros removes that model's.
 	// Models not named keep theirs. Absent leaves all alone.
 	ModelTokenLimits map[string]*UserTokenLimits `json:"model_token_limits"`
+	// AccentColor is an optional #RRGGBB badge color ("" clears it).
+	AccentColor *string `json:"accent_color"`
+	// Paused stops new turns from using the account without signing out.
+	Paused *bool `json:"paused"`
+}
+
+func validProviderAccentColor(raw *string) (string, error) {
+	if raw == nil {
+		return "", nil
+	}
+	trimmed := strings.TrimSpace(*raw)
+	if trimmed == "" {
+		return "", nil
+	}
+	if len(trimmed) != 7 || trimmed[0] != '#' {
+		return "", fmt.Errorf("accent_color must be a #RRGGBB hex color")
+	}
+	for _, ch := range trimmed[1:] {
+		if !((ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f') || (ch >= 'A' && ch <= 'F')) {
+			return "", fmt.Errorf("accent_color must be a #RRGGBB hex color")
+		}
+	}
+	return strings.ToLower(trimmed), nil
 }
 
 func validProviderAccountName(name *string) (string, error) {
@@ -300,11 +324,16 @@ func (api *StreamingAPI) createProviderConnection(w http.ResponseWriter, r *http
 			return
 		}
 	}
+	accentColor, err := validProviderAccentColor(request.AccentColor)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
 	credential := ""
 	if request.Credential != nil {
 		credential = strings.TrimSpace(*request.Credential)
 	}
-	record := storedProviderConnection{ProviderConnection: ProviderConnection{ID: uuid.NewString(), Provider: request.Provider, DisplayName: name, OwnerUserID: userID, Scope: "user", AuthMethod: "api_key", UnderlyingProvider: strings.TrimSpace(request.UnderlyingProvider), UpdatedAt: time.Now().UTC(), Sharing: sharing, AllowedModels: allowedModels}, Credential: credential}
+	record := storedProviderConnection{ProviderConnection: ProviderConnection{ID: uuid.NewString(), Provider: request.Provider, DisplayName: name, OwnerUserID: userID, Scope: "user", AuthMethod: "api_key", UnderlyingProvider: strings.TrimSpace(request.UnderlyingProvider), UpdatedAt: time.Now().UTC(), Sharing: sharing, AllowedModels: allowedModels, AccentColor: accentColor}, Credential: credential}
 	if record.Provider == "pi-cli" && record.UnderlyingProvider == byokCustomProvider {
 		if record.BaseURL, err = validateByokBaseURL(request.BaseURL); err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
@@ -494,6 +523,17 @@ func (api *StreamingAPI) handleProviderConnection(w http.ResponseWriter, r *http
 			if request.AllowedModels != nil {
 				record.AllowedModels = allowedModels
 			}
+			if request.AccentColor != nil {
+				accent, err := validProviderAccentColor(request.AccentColor)
+				if err != nil {
+					http.Error(w, err.Error(), http.StatusBadRequest)
+					return
+				}
+				record.AccentColor = accent
+			}
+			if request.Paused != nil {
+				record.Paused = *request.Paused
+			}
 			record.UpdatedAt = time.Now().UTC()
 		}
 		if saveProviderConnections(r.Context(), records) != nil {
@@ -540,12 +580,12 @@ func (api *StreamingAPI) updateServerAccount(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	var request providerConnectionRequest
-	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 65536)).Decode(&request) != nil || (len(request.AvailableTo) == 0 && request.AllowedModels == nil && request.TokenLimits == nil && len(request.ModelTokenLimits) == 0) {
-		http.Error(w, "available_to, allowed_models, token_limits or model_token_limits is required", http.StatusBadRequest)
+	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 65536)).Decode(&request) != nil || (len(request.AvailableTo) == 0 && request.AllowedModels == nil && request.TokenLimits == nil && len(request.ModelTokenLimits) == 0 && request.AccentColor == nil && request.Paused == nil) {
+		http.Error(w, "available_to, allowed_models, token_limits, model_token_limits, accent_color or paused is required", http.StatusBadRequest)
 		return
 	}
 	if len(request.AvailableTo) == 0 {
-		api.updateServerAccountSettings(w, r, provider, request.AllowedModels, request.TokenLimits, request.ModelTokenLimits)
+		api.updateServerAccountSettings(w, r, provider, request.AllowedModels, request.TokenLimits, request.ModelTokenLimits, request.AccentColor, request.Paused)
 		return
 	}
 	current, err := effectiveServerAccountAvailability(r.Context(), provider)
@@ -590,6 +630,17 @@ func (api *StreamingAPI) updateServerAccount(w http.ResponseWriter, r *http.Requ
 	}
 	if request.TokenLimits != nil {
 		setServerAccountTokenLimits(&settings, provider, request.TokenLimits)
+	}
+	if request.AccentColor != nil {
+		accent, err := validProviderAccentColor(request.AccentColor)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		setServerAccountAccentColor(&settings, provider, accent)
+	}
+	if request.Paused != nil {
+		setServerAccountPaused(&settings, provider, *request.Paused)
 	}
 	if err := saveProviderAccountSettings(r.Context(), settings); err != nil {
 		http.Error(w, "cannot save provider settings", http.StatusInternalServerError)
@@ -646,14 +697,44 @@ func setServerAccountModelTokenLimits(settings *providerAccountSettings, provide
 	settings.ModelTokenLimits[provider][model] = limits
 }
 
+func setServerAccountAccentColor(settings *providerAccountSettings, provider, color string) {
+	if color == "" {
+		delete(settings.AccentColors, provider)
+		return
+	}
+	if settings.AccentColors == nil {
+		settings.AccentColors = map[string]string{}
+	}
+	settings.AccentColors[provider] = color
+}
+
+func setServerAccountPaused(settings *providerAccountSettings, provider string, paused bool) {
+	if !paused {
+		delete(settings.Paused, provider)
+		return
+	}
+	if settings.Paused == nil {
+		settings.Paused = map[string]bool{}
+	}
+	settings.Paused[provider] = true
+}
+
 // updateServerAccountSettings sets which models the provider's server
-// account allows (empty means every model) and/or its default per-person
-// token limits (admin only; the caller checked). Nil leaves one alone.
-func (api *StreamingAPI) updateServerAccountSettings(w http.ResponseWriter, r *http.Request, provider string, requested *[]string, limits *UserTokenLimits, modelLimits map[string]*UserTokenLimits) {
+// account allows (empty means every model), default per-person token limits,
+// accent color, and/or paused state (admin only; the caller checked).
+func (api *StreamingAPI) updateServerAccountSettings(w http.ResponseWriter, r *http.Request, provider string, requested *[]string, limits *UserTokenLimits, modelLimits map[string]*UserTokenLimits, accentColor *string, paused *bool) {
 	var models []string
 	if requested != nil {
 		var err error
 		if models, err = validateAllowedModels(*requested); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+	}
+	var accent string
+	if accentColor != nil {
+		var err error
+		if accent, err = validProviderAccentColor(accentColor); err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
@@ -675,6 +756,12 @@ func (api *StreamingAPI) updateServerAccountSettings(w http.ResponseWriter, r *h
 		for model, modelLimit := range modelLimits {
 			setServerAccountModelTokenLimits(&settings, provider, model, modelLimit)
 		}
+	}
+	if accentColor != nil {
+		setServerAccountAccentColor(&settings, provider, accent)
+	}
+	if paused != nil {
+		setServerAccountPaused(&settings, provider, *paused)
 	}
 	if err := saveProviderAccountSettings(r.Context(), settings); err != nil {
 		http.Error(w, "cannot save provider settings", http.StatusInternalServerError)

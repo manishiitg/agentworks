@@ -292,6 +292,10 @@ type providerAccountSettings struct {
 	// the server account; absent is no limit beyond the account's. A person
 	// at one is moved to another allowed model (resolveAccountModel).
 	ModelTokenLimits map[string]map[string]*UserTokenLimits `json:"model_token_limits,omitempty"`
+	// AccentColors is an optional #RRGGBB badge color per server account.
+	AccentColors map[string]string `json:"accent_colors,omitempty"`
+	// Paused marks server accounts temporarily paused by an admin without signing out.
+	Paused map[string]bool `json:"paused,omitempty"`
 }
 
 // The settings are cached in memory like the account registry: loaded once
@@ -346,6 +350,18 @@ func cloneProviderAccountSettings(in providerAccountSettings) providerAccountSet
 					out.ModelTokenLimits[provider][model] = &copied
 				}
 			}
+		}
+	}
+	if in.AccentColors != nil {
+		out.AccentColors = make(map[string]string, len(in.AccentColors))
+		for key, value := range in.AccentColors {
+			out.AccentColors[key] = value
+		}
+	}
+	if in.Paused != nil {
+		out.Paused = make(map[string]bool, len(in.Paused))
+		for key, value := range in.Paused {
+			out.Paused[key] = value
 		}
 	}
 	return out
@@ -639,6 +655,11 @@ func (api *StreamingAPI) admitProviderAccount(ctx context.Context, scope provide
 			}
 			return nil, fmt.Errorf("The company %s sign-in is only for %s, and you are not one of them. Sign in with your own %s account (Settings → AI accounts → Add your account), or pick another AI program for this chat in Models", name, audience, name)
 		}
+		if settings, err := loadProviderAccountSettings(ctx); err == nil && settings.Paused[provider] {
+			name := providerAccountProductName(provider)
+			log.Printf("[PROVIDER_ACCOUNT] %s server account refused for %q (%s): paused", provider, scope.Principal, run.Product)
+			return nil, fmt.Errorf("The company %s account is paused. Resume it in Settings → AI accounts, or pick another account for this chat", name)
+		}
 		// Per-user token limits count and cap server accounts only: this
 		// account's own limit, then the overall cap (PLAT-683, PLAT-693).
 		// A Slack channel turn is limited by its target's owner (PLAT-698).
@@ -673,6 +694,10 @@ func (api *StreamingAPI) admitProviderAccount(ctx context.Context, scope provide
 		}
 		if personalProviderConnectionsLocked(provider) {
 			return nil, fmt.Errorf("personal provider connections are locked by administrator")
+		}
+		if record.Paused {
+			log.Printf("[PROVIDER_ACCOUNT] account %s (owner %s) refused for %s (%s): paused", record.ID, record.OwnerUserID, principal, run.Label)
+			return nil, fmt.Errorf("%s is paused. Resume it in Settings → AI accounts, or pick another account for this chat", record.DisplayName)
 		}
 		if how := api.userAccountAdmission(ctx, record, principal, run); how != "" {
 			if how != "owner" {

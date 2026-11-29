@@ -29,6 +29,13 @@ export default function AllowedModelsEditor({ provider, value, disabled = false,
   const [mode, setMode] = useState<'inherit' | 'all' | 'only'>(initialMode)
   const limited = mode === 'only'
   const [selected, setSelected] = useState<string[]>((value ?? []).filter(id => id !== '*'))
+  const [customModel, setCustomModel] = useState('')
+  const addCustomModel = () => {
+    const trimmed = customModel.trim()
+    if (!trimmed) return
+    setSelected(current => current.some(item => item.toLowerCase() === trimmed.toLowerCase()) ? current : [...current, trimmed])
+    setCustomModel('')
+  }
   useEffect(() => {
     let cancelled = false
     setLoading(true)
@@ -59,16 +66,39 @@ export default function AllowedModelsEditor({ provider, value, disabled = false,
           options={[...(person ? [{ value: 'inherit' as const, label: `Account default (${person.accountText})` }] : []), { value: 'all' as const, label: 'All models' }, { value: 'only' as const, label: 'Only these' }]} />
       </div>
       {limited && (
-        <fieldset className="flex max-h-56 flex-wrap gap-1.5 overflow-auto" aria-label="Allowed models">
-          {loading && <p className="text-xs text-gray-500 dark:text-gray-400">Loading models…</p>}
-          {!loading && rows.length === 0 && <p className="text-xs text-gray-500 dark:text-gray-400">No models listed for this provider.</p>}
-          {rows.map(model => (
-            <Chip key={model.model_id} on={selected.includes(model.model_id)} disabled={disabled} onClick={() => toggle(model.model_id)} title={model.model_id}>
-              {chipLabel(model)}
-            </Chip>
-          ))}
-          {selected.length === 0 && !loading && <p className="w-full text-xs text-amber-700 dark:text-amber-300">Pick at least one model, or choose All models.</p>}
-        </fieldset>
+        <div className="space-y-2.5">
+          <fieldset className="flex max-h-56 flex-wrap gap-1.5 overflow-auto" aria-label="Allowed models">
+            {loading && <p className="text-xs text-muted-foreground">Loading models…</p>}
+            {!loading && rows.length === 0 && <p className="text-xs text-muted-foreground">No models listed for this provider.</p>}
+            {rows.map(model => (
+              <Chip key={model.model_id} on={selected.includes(model.model_id)} disabled={disabled} onClick={() => toggle(model.model_id)} title={model.model_id}>
+                {chipLabel(model)}
+              </Chip>
+            ))}
+            {selected.length === 0 && !loading && <p className="w-full text-xs text-amber-700 dark:text-amber-300">Pick at least one model, or choose All models.</p>}
+          </fieldset>
+          {!disabled && (
+            <div className="flex items-center gap-2">
+              <input
+                type="text"
+                value={customModel}
+                onChange={event => setCustomModel(event.target.value)}
+                onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); addCustomModel() } }}
+                placeholder="Add custom model ID…"
+                aria-label="Add custom model ID"
+                className="min-w-0 flex-1 rounded-md border border-border bg-background px-2.5 py-1 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-primary"
+              />
+              <button
+                type="button"
+                disabled={!customModel.trim()}
+                onClick={addCustomModel}
+                className="rounded-md border border-border bg-card px-2.5 py-1 text-xs font-medium text-foreground hover:bg-muted disabled:opacity-50"
+              >
+                Add
+              </button>
+            </div>
+          )}
+        </div>
       )}
       <div className="flex gap-2">
         <button disabled={!canSave} type="submit" className="rounded-lg bg-violet-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-violet-500 disabled:opacity-50">{disabled ? 'Saving…' : 'Save models'}</button>

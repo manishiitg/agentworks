@@ -53,6 +53,10 @@ type ProviderConnection struct {
 	// OwnOnServer marks such a Mac account that runs on the person's own login signed in on that server (not a
 	// company login), shared with their online agents (personal_server_login.go).
 	OwnOnServer bool `json:"own_on_server,omitempty"`
+	// AccentColor is an optional #RRGGBB badge color to tell multiple accounts apart in pickers.
+	AccentColor string `json:"accent_color,omitempty"`
+	// Paused stops new turns from using this account without signing out or deleting its login.
+	Paused bool `json:"paused,omitempty"`
 }
 type storedProviderConnection struct {
 	ProviderConnection
@@ -455,7 +459,7 @@ func ownDefaultProviderAccountID(ctx context.Context, userID, provider string) s
 	best := ""
 	var bestAt time.Time
 	for _, record := range records {
-		if record.Removed || record.Scope != "user" || record.OwnerUserID != userID || record.Provider != provider {
+		if record.Removed || record.Paused || record.Scope != "user" || record.OwnerUserID != userID || record.Provider != provider {
 			continue
 		}
 		if configured, ok := cachedProviderAccountConfigured(record.ID); ok && configured != nil && !*configured {

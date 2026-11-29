@@ -228,3 +228,72 @@ func TestProviderConnectionsGetDoesNotBlockOnCompanySync(t *testing.T) {
 		t.Fatalf("status = %d, body = %s", w.Code, w.Body.String())
 	}
 }
+
+// #4846: a paused account (user or server) is marked unusable in views and
+// refused by admitProviderAccount until resumed; accent_color accepts #RRGGBB
+// and rejects malformed values.
+func TestProviderAccountPauseAndAccentColor(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("AUTH_SECRET", "account-test-only-secret")
+	t.Setenv("SUPPORTED_LLM_PROVIDERS", "codex-cli")
+	t.Setenv("MULTI_USER_MODE", "true")
+	withMemoryUserDirectory(t, `{"users":[{"id":"alice","username":"alice","role":"admin","can_create":true,"products":[]}]}`)
+	mock := &mockWorkspaceAPI{files: map[string]string{}}
+	ws := httptest.NewServer(mock)
+	defer ws.Close()
+	t.Setenv("WORKSPACE_API_URL", ws.URL)
+
+	api := &StreamingAPI{}
+	ctx := context.Background()
+	create := httptest.NewRecorder()
+	api.handleProviderConnections(create, sharedSecretsRequest("POST", "/api/provider-connections", "alice", map[string]any{
+		"provider": "codex-cli", "display_name": "Work Codex", "credential": "sk-test-123", "accent_color": "#2F5D46",
+	}))
+	if create.Code != 201 {
+		t.Fatalf("create status = %d body = %s", create.Code, create.Body.String())
+	}
+	var created ProviderConnection
+	if err := json.Unmarshal(create.Body.Bytes(), &created); err != nil || created.AccentColor != "#2f5d46" {
+		t.Fatalf("created = %+v err = %v", created, err)
+	}
+
+	patch := func(id string, body map[string]any) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		req := mux.SetURLVars(sharedSecretsRequest("PATCH", "/api/provider-connections/"+id, "alice", body), map[string]string{"connectionID": id})
+		api.handleProviderConnection(w, req)
+		return w
+	}
+	if w := patch(created.ID, map[string]any{"accent_color": "red"}); w.Code != 400 {
+		t.Fatalf("bad accent_color status = %d, want 400", w.Code)
+	}
+	if w := patch(created.ID, map[string]any{"paused": true}); w.Code != 204 {
+		t.Fatalf("pause user account status = %d body = %s", w.Code, w.Body.String())
+	}
+	if _, err := api.admitProviderAccount(ctx, providerAccountScope{Principal: "alice"}, "codex-cli", created.ID); err == nil || !strings.Contains(err.Error(), "paused") {
+		t.Fatalf("paused user account admitted: err = %v", err)
+	}
+	if w := patch("global:codex-cli", map[string]any{"paused": true, "accent_color": "#7c5cd6"}); w.Code != 204 {
+		t.Fatalf("pause server account status = %d body = %s", w.Code, w.Body.String())
+	}
+	if _, err := api.admitProviderAccount(ctx, providerAccountScope{Principal: "alice"}, "codex-cli", "global:codex-cli"); err == nil || !strings.Contains(err.Error(), "paused") {
+		t.Fatalf("paused server account admitted: err = %v", err)
+	}
+	views, err := api.listProviderAccountViews(ctx, "alice", true, providerAccountScope{Principal: "alice"})
+	if err != nil {
+		t.Fatalf("list views: %v", err)
+	}
+	for _, v := range views {
+		if v.ID == created.ID && (v.Usable || !v.Paused || v.AccentColor != "#2f5d46") {
+			t.Fatalf("user view = %+v", v)
+		}
+		if v.ID == "global:codex-cli" && (v.Usable || !v.Paused || v.AccentColor != "#7c5cd6") {
+			t.Fatalf("server view = %+v", v)
+		}
+	}
+	if w := patch(created.ID, map[string]any{"paused": false}); w.Code != 204 {
+		t.Fatalf("resume user account status = %d", w.Code)
+	}
+	if _, err := api.admitProviderAccount(ctx, providerAccountScope{Principal: "alice"}, "codex-cli", created.ID); err != nil {
+		t.Fatalf("resumed user account refused: %v", err)
+	}
+}
