@@ -99,7 +99,7 @@ func (es *EventStore) supersedeTerminalSnapshot(sessionID string, event Event) i
 	}
 	es.events[sessionID] = kept
 	es.sessionStartIndices[sessionID] += dropped
-	es.rebuildTerminalEventsLocked(sessionID)
+	es.invalidateTerminalEventsLocked(sessionID)
 	es.recomputeSessionBytesLocked(sessionID)
 	return dropped
 }
@@ -167,7 +167,7 @@ func (es *EventStore) pruneToByteBudget(sessionID string, budget int64) int {
 	}
 	es.events[sessionID] = pruned
 	es.sessionStartIndices[sessionID] += dropped
-	es.rebuildTerminalEventsLocked(sessionID)
+	es.invalidateTerminalEventsLocked(sessionID)
 	es.recomputeSessionBytesLocked(sessionID)
 	log.Printf("[MEM] pruned session=%s bytes_before=%d bytes_after=%d dropped=%d", sessionID, before, es.sessionBytes[sessionID], dropped)
 	return dropped

@@ -78,3 +78,39 @@ func TestVisitLastEventsNoHydrateKeepsColdSessionOutOfRAM(t *testing.T) {
 		t.Fatalf("expected reverse order [b a], got %v", seen)
 	}
 }
+
+func TestLazyTerminalEventsIndexRebuildsOnlyOnRead(t *testing.T) {
+	es := NewEventStore(5)
+	defer es.Stop()
+
+	sid := "lazy-term-session"
+	now := time.Now()
+	for i := 0; i < 8; i++ {
+		es.AddEvent(sid, Event{
+			Type:       "user_message",
+			TerminalID: "term-1",
+			Timestamp:  now.Add(time.Duration(i) * time.Second),
+		})
+	}
+
+	// After retention trim, terminalEvents should be invalidated (nil) until read.
+	es.mu.RLock()
+	dirtyBefore := es.terminalEventsDirty[sid]
+	indexBefore := es.terminalEvents[sid]
+	es.mu.RUnlock()
+	if !dirtyBefore || indexBefore != nil {
+		t.Fatalf("expected invalidated lazy terminalEvents after trim, got dirty=%v index=%v", dirtyBefore, indexBefore != nil)
+	}
+
+	// GetTerminalEvents rebuilds lazily and returns the retained terminal events.
+	res := es.GetTerminalEvents(sid, "term-1", GetTerminalEventsOptions{})
+	if len(res.Events) != 5 {
+		t.Fatalf("expected 5 retained terminal events after lazy rebuild, got %d", len(res.Events))
+	}
+	es.mu.RLock()
+	dirtyAfter := es.terminalEventsDirty[sid]
+	es.mu.RUnlock()
+	if dirtyAfter {
+		t.Fatalf("expected terminalEventsDirty cleared after GetTerminalEvents")
+	}
+}

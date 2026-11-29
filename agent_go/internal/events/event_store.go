@@ -698,6 +698,7 @@ type Subscriber struct {
 type EventStore struct {
 	events              map[string][]Event // sessionID -> events
 	terminalEvents      map[string]map[string][]Event
+	terminalEventsDirty map[string]bool
 	generationPositions map[string]generationPosition
 	nextSequence        map[string]int64
 	sessionStartIndices map[string]int    // sessionID -> startIndex (offset for events in memory)
@@ -759,6 +760,7 @@ func NewEventStoreWithActivityCallback(maxEvents int, activityCallback ActivityC
 	store := &EventStore{
 		events:              make(map[string][]Event),
 		terminalEvents:      make(map[string]map[string][]Event),
+		terminalEventsDirty: make(map[string]bool),
 		nextSequence:        make(map[string]int64),
 		sessionStartIndices: make(map[string]int),
 		sessionOwners:       make(map[string]string),
@@ -835,7 +837,7 @@ func (es *EventStore) hydrateSession(sessionID string) {
 				es.nextSequence[sessionID] = event.Sequence
 			}
 		}
-		es.rebuildTerminalEventsLocked(sessionID)
+		es.invalidateTerminalEventsLocked(sessionID)
 	} else if _, exists := es.events[sessionID]; !exists {
 		es.events[sessionID] = make([]Event, 0)
 	}
@@ -1192,7 +1194,7 @@ func (es *EventStore) appendEventUnheldWithRelease(sessionID string, event Event
 		es.sessionBytes = make(map[string]int64)
 	}
 	es.sessionBytes[sessionID] += estimateEventBytes(event)
-	if event.TerminalID != "" {
+	if event.TerminalID != "" && !es.terminalEventsDirty[sessionID] {
 		if es.terminalEvents[sessionID] == nil {
 			es.terminalEvents[sessionID] = make(map[string][]Event)
 		}
@@ -1216,7 +1218,7 @@ func (es *EventStore) appendEventUnheldWithRelease(sessionID string, event Event
 		// working set, not a second unbounded history store. Rebuild after global
 		// retention so unopened terminals cannot keep otherwise-evicted payloads
 		// alive in backend memory.
-		es.rebuildTerminalEventsLocked(sessionID)
+		es.invalidateTerminalEventsLocked(sessionID)
 		es.recomputeSessionBytesLocked(sessionID)
 	}
 
@@ -1264,6 +1266,14 @@ func (es *EventStore) appendEventUnheldWithRelease(sessionID string, event Event
 	return nil
 }
 
+func (es *EventStore) invalidateTerminalEventsLocked(sessionID string) {
+	delete(es.terminalEvents, sessionID)
+	if es.terminalEventsDirty == nil {
+		es.terminalEventsDirty = make(map[string]bool)
+	}
+	es.terminalEventsDirty[sessionID] = true
+}
+
 func (es *EventStore) rebuildTerminalEventsLocked(sessionID string) {
 	indexed := make(map[string][]Event)
 	for _, event := range es.events[sessionID] {
@@ -1273,6 +1283,7 @@ func (es *EventStore) rebuildTerminalEventsLocked(sessionID string) {
 		indexed[event.TerminalID] = append(indexed[event.TerminalID], event)
 	}
 	es.terminalEvents[sessionID] = indexed
+	delete(es.terminalEventsDirty, sessionID)
 }
 
 // ToolCallSummary holds a compact representation of a tool call event.
@@ -1687,15 +1698,24 @@ func (es *EventStore) GetEvents(sessionID string, opts GetEventsOptions) GetEven
 // use the write-time terminal index; the fallback scan keeps restored legacy
 // events readable while old history ages out.
 func (es *EventStore) GetTerminalEvents(sessionID, terminalID string, opts GetTerminalEventsOptions) GetTerminalEventsResult {
-	es.hydrateSession(sessionID)
-	es.mu.RLock()
-	defer es.mu.RUnlock()
-
 	sessionID = strings.TrimSpace(sessionID)
 	terminalID = strings.TrimSpace(terminalID)
 	if sessionID == "" || terminalID == "" {
 		return GetTerminalEventsResult{Events: []Event{}}
 	}
+	es.hydrateSession(sessionID)
+	es.mu.RLock()
+	dirty := es.terminalEventsDirty[sessionID]
+	es.mu.RUnlock()
+	if dirty {
+		es.mu.Lock()
+		if es.terminalEventsDirty[sessionID] {
+			es.rebuildTerminalEventsLocked(sessionID)
+		}
+		es.mu.Unlock()
+	}
+	es.mu.RLock()
+	defer es.mu.RUnlock()
 
 	owned := es.terminalEvents[sessionID][terminalID]
 	if len(owned) == 0 {
@@ -1813,6 +1833,7 @@ func (es *EventStore) RemoveSession(sessionID string) {
 
 	delete(es.events, sessionID)
 	delete(es.terminalEvents, sessionID)
+	delete(es.terminalEventsDirty, sessionID)
 	delete(es.nextSequence, sessionID)
 	delete(es.generationPositions, sessionID)
 	delete(es.sessionStartIndices, sessionID)

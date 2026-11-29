@@ -3232,8 +3232,10 @@ func ReadChatHistoryConversation(userID, sessionID, workspacePath string) (json.
 	workspacePath = normalizeChatHistoryWorkspacePath(workspacePath)
 	if crewBuilderDiskHiddenFromUser(userID, workspacePath) {
 		// Run replies belong to this caller: read their own central copy.
-		if data, ok, err := readUserChatHistoryConversationDirect(userID, sessionID); ok || err != nil {
+		if data, ok, searchedLocal, err := readUserChatHistoryConversationDirect(userID, sessionID); ok || err != nil {
 			return data, err
+		} else if searchedLocal {
+			return nil, errChatHistoryConversationNotFound
 		}
 		if data, ok, err := readUserChatHistoryConversationFromWorkspace(userID, sessionID); ok || err != nil {
 			return data, err
@@ -3275,8 +3277,10 @@ func ReadChatHistoryConversation(userID, sessionID, workspacePath string) (json.
 			}
 		}
 	}
-	if data, ok, err := readUserChatHistoryConversationDirect(userID, sessionID); ok || err != nil {
+	if data, ok, searchedLocal, err := readUserChatHistoryConversationDirect(userID, sessionID); ok || err != nil {
 		return data, err
+	} else if searchedLocal {
+		return nil, errChatHistoryConversationNotFound
 	}
 	if data, ok, err := readUserChatHistoryConversationFromWorkspace(userID, sessionID); ok || err != nil {
 		return data, err
@@ -3701,11 +3705,11 @@ func normalizeRestoredChatHistoryConversationPath(userID, conversationPath strin
 	return "", false
 }
 
-func readUserChatHistoryConversationDirect(userID, sessionID string) (json.RawMessage, bool, error) {
+func readUserChatHistoryConversationDirect(userID, sessionID string) (json.RawMessage, bool, bool, error) {
 	root := chatHistoryRoot(userID)
 	baseDir, ok := resolveLocalChatHistoryDir(root)
 	if !ok {
-		return nil, false, nil
+		return nil, false, false, nil
 	}
 
 	patterns := []string{
@@ -3721,7 +3725,7 @@ func readUserChatHistoryConversationDirect(userID, sessionID string) (json.RawMe
 	for _, pattern := range patterns {
 		matches, err := filepath.Glob(pattern)
 		if err != nil {
-			return nil, true, err
+			return nil, true, true, err
 		}
 		for _, match := range matches {
 			info, err := os.Stat(match)
@@ -3730,7 +3734,7 @@ func readUserChatHistoryConversationDirect(userID, sessionID string) (json.RawMe
 			}
 			data, err := readConversationFileDirect(match)
 			if err != nil {
-				return nil, true, err
+				return nil, true, true, err
 			}
 			updatedAt := chatHistoryUpdatedAtFromJSON(string(data))
 			if latest == nil || updatedAt > latest.updatedAt || (updatedAt == latest.updatedAt && info.ModTime().After(latest.modTime)) || (updatedAt == latest.updatedAt && info.ModTime().Equal(latest.modTime) && match > latest.path) {
@@ -3739,13 +3743,13 @@ func readUserChatHistoryConversationDirect(userID, sessionID string) (json.RawMe
 		}
 	}
 	if latest == nil {
-		return nil, false, nil
+		return nil, false, true, nil
 	}
 	data, err := readConversationFileDirect(latest.path)
 	if err != nil {
-		return nil, true, err
+		return nil, true, true, err
 	}
-	return json.RawMessage(data), true, nil
+	return json.RawMessage(data), true, true, nil
 }
 
 func readUserChatHistoryConversationFromWorkspace(userID, sessionID string) (json.RawMessage, bool, error) {
