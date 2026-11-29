@@ -121,15 +121,17 @@ export function AgentShareIcon({ info, className = 'h-3.5 w-3.5 shrink-0' }: { i
 }
 
 /** Only display the server's admitted own-row sharing state; this is not an access gate.
- * Private agents and Agent only agents stay clean in the left menu (owner, 26 Nov);
- * rows whose chat is visible to teammates always show a rounded people icon (owner, 28 Nov: an icon, not a "Team"
- * pill; option B of the team-icon-options mockup, which reads better than the header's icon at this size). */
+ * Private (Only me) agents stay clean; shared agents (Full chat, Chat together, and Agent only)
+ * render a crisp icon (revealed on hover in the Calm left menu, owner 29 Nov; #4889). */
 export function AgentInTeamMark({ on, share, className = 'inline-flex' }: { on?: boolean; share?: AgentTeamShare; className?: string }) {
   const info = describeAgentShare(share ?? (on ? { inTeam: true } : undefined))
-  if (!info || info.hidden) return null
+  if (!info) return null
+  const icon = info.chosen
+    ? (info.hidden ? <UserLock aria-hidden="true" className="h-3 w-3 shrink-0" /> : <UserRoundCheck aria-hidden="true" className="h-3 w-3 shrink-0" />)
+    : (info.hidden ? <MessageSquareLock aria-hidden="true" className="h-3 w-3 shrink-0" /> : <UsersRound aria-hidden="true" className="h-3 w-3 shrink-0" />)
   return (
     <span role="img" title={info.tooltip} aria-label={info.tooltip} className={`${className} shrink-0 items-center text-muted-foreground`}>
-      {info.chosen ? <UserRoundCheck aria-hidden="true" className="h-3 w-3 shrink-0" /> : <UsersRound aria-hidden="true" className="h-3 w-3 shrink-0" />}
+      {icon}
     </span>
   )
 }
