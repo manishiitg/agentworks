@@ -57,7 +57,33 @@ it.each([true, undefined])('routes a paired local Crew from Chrome using backend
     expect(api.get).toHaveBeenCalledWith('/api/crew-sync/paired', expect.anything())
     expect(remote).toHaveBeenCalledWith('/api/connections/server/api/crew-teams/online/tab', expect.anything())
     expect(host.textContent).toBe('online')
-    expect(api.request).not.toHaveBeenCalled()
+  } finally { await act(async () => root.unmount()) }
+})
+
+// #4823: a local Mac project joined to a remote Team still owns its Mac schedules,
+// so agentSetupForTab merges localSetups when the remote Team tab omits automations.
+it('merges local Mac automations into agent setup when joined to a remote Team', async () => {
+  mode.local = true
+  vi.mocked(api.get).mockResolvedValue({ data: { binding: { connection_id: 'server', peer_project_id: 'online-team', side: 'local' } } } as never)
+  const remoteSetup = { reach: 'team' as const, starts_on_own: false, automations: [] }
+  const localSetup = { reach: '' as const, starts_on_own: true, next_automation: 'Cursor check on 1 Dec', automations: [{ kind: 'Schedule', name: 'Cursor check', line: 'every 3 days', on: true }] }
+  const remote = vi.fn().mockResolvedValue({
+    ok: true,
+    status: 200,
+    json: async () => ({ team: { folder: { id: 'folder' } }, agents: [{ mine: true, can_set_purpose: true, tab: 'cursor-tab', key: 'online-team:chat:cursor-tab', setup: remoteSetup }] }),
+  })
+  vi.stubGlobal('fetch', remote)
+  vi.mocked(api.request).mockResolvedValue({ data: { agents: [{ mine: true, tab: 'cursor-tab', setup: localSetup }] } } as never)
+  const host = document.createElement('div'), root = createRoot(host)
+  function Probe() {
+    const state = useTeamTab('local-mac-proj')
+    const setup = agentSetupForTab(state, 'local-mac-proj:chat:cursor-tab', false, true)
+    return <AgentSetupMark setup={setup} />
+  }
+  try {
+    await act(async () => root.render(<Probe />))
+    expect(host.querySelector('[role="img"]')?.getAttribute('title')).toContain('Cursor check')
+    expect(host.querySelector('.lucide-clock')).not.toBeNull()
   } finally { await act(async () => root.unmount()) }
 })
 

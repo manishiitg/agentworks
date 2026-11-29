@@ -172,10 +172,17 @@ function watchTeamTab(project: string, key: string, workspace: string, listener:
           // An unpaired Mac still owns its schedules. Read only setup marks locally;
           // keep Team unbound so this never offers local sharing controls.
           const local = await teamRequest<TeamTabView>({ project }, '/tab')
-          publish({ unbound: true, localSetups: Object.fromEntries(local.agents.filter(agent => agent.mine && agent.setup).map(agent => [agent.tab, agent.setup!])), error: '' })
+          publish({ unbound: true, localSetups: Object.fromEntries((local?.agents || []).filter(agent => agent.mine && agent.setup).map(agent => [agent.tab, agent.setup!])), error: '' })
         }
         else {
-          publish(await readTeamTabState(target))
+          const [remote, local] = await Promise.all([
+            readTeamTabState(target),
+            target.localProject ? teamRequest<TeamTabView>({ project: target.localProject }, '/tab').catch(() => undefined) : Promise.resolve(undefined),
+          ])
+          const localSetups = local?.agents?.length
+            ? Object.fromEntries(local.agents.filter(agent => agent.mine && agent.setup).map(agent => [agent.tab, agent.setup!]))
+            : undefined
+          publish(localSetups ? { ...remote, localSetups } : remote)
         }
       } catch (e) {
         publish({ ...created.state, error: teamError(e) })
@@ -201,7 +208,7 @@ function watchTeamTab(project: string, key: string, workspace: string, listener:
       else void created.load()
     }
     window.addEventListener('agentworks:team-updated', teamUpdated)
-    const unlive = liveFeed.subscribe(['crew_panel', 'sessions'], null, reload, project)
+    const unlive = liveFeed.subscribe(['crew_panel', 'sessions', 'schedules'], null, reload, project)
     created.stop = () => { document.removeEventListener('visibilitychange', reload); clearTimeout(refreshTimer); window.clearInterval(timer); window.removeEventListener('agentworks:team-updated', teamUpdated); unlive() }
     tabCache.set(key, created)
     entry = created
@@ -303,10 +310,18 @@ export function teamAgentFor(agents: TeamTabAgent[] | undefined, chatKey?: strin
   return agents?.find(item => item.key === chatKey || item.watch_key === chatKey || chatKey.endsWith(`:team:${item.key}`) || !!item.watch_key && chatKey.endsWith(`:team:${item.watch_key}`))
 }
 
-/** Setup is available on an unpaired Mac too; it never supplies sharing controls. */
+/** Setup is available on an unpaired Mac too; it never supplies sharing controls.
+ * For a local Mac project joined to a remote Team (#4823), merge local Mac automations
+ * when the remote Team tab does not carry them so schedules show immediately. */
 export function agentSetupForTab(state: TeamTabState, key: string | undefined, isDefault: boolean, own: boolean) {
-  if (state.unbound) return own && key ? state.localSetups?.[isDefault ? 'main' : key.split(':chat:')[1]] : undefined
-  return teamAgentForTab(state, key, isDefault, own)?.setup
+  const tab = key ? (isDefault ? 'main' : key.split(':chat:')[1]) : undefined
+  const local = own && tab ? state.localSetups?.[tab] : undefined
+  if (state.unbound) return local
+  const remote = teamAgentForTab(state, key, isDefault, own)?.setup
+  if (!local?.automations?.length) return remote
+  if (!remote) return local
+  if (remote.automations?.length) return remote
+  return { ...remote, automations: local.automations, starts_on_own: remote.starts_on_own || local.starts_on_own, next_automation: remote.next_automation || local.next_automation }
 }
 
 /** The Team tab's row for one chat tab here: someone else's by its key; one of the person's own by its key on the
