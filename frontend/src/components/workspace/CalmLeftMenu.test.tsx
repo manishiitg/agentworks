@@ -4,6 +4,8 @@ import { createRoot } from 'react-dom/client'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { AgentRowLine } from './SidebarAgentRowLine'
 import { SidebarProjectDashboards } from './SidebarProjectDashboards'
+import { defaultAppearance } from '../../stores/appearanceTheme'
+import { useAppearanceStore } from '../../stores/useAppearanceStore'
 import { sidebarExpansionKey, useSidebarExpansionStore } from '../../stores/useSidebarExpansionStore'
 
 const mocks = vi.hoisted(() => ({
@@ -27,6 +29,7 @@ afterEach(async () => {
   await act(async () => root.render(null))
   vi.clearAllMocks()
   useSidebarExpansionStore.setState({ expanded: {} })
+  useAppearanceStore.setState({ current: defaultAppearance(), preview: null, display: null })
 })
 
 describe('Calm left menu (#4797)', () => {
@@ -42,19 +45,18 @@ describe('Calm left menu (#4797)', () => {
     expect(expanded[k2]).toBe(true)
   })
 
-  it('AgentRowLine keeps schedule clock and unread dot visible at rest while hiding passive metadata until hover', async () => {
+  it('AgentRowLine defaults to Calm (schedule and CLI icons hover-only, unread dot visible at rest) and supports Detailed (CLI left, quiet schedule right) (#4831)', async () => {
     const recentIso = new Date(Date.now() - 5 * 60_000).toISOString()
-    await act(async () => root.render(
-      <AgentRowLine
-        name="chat & coding agents"
-        inTeam={{ on: true, share: { inTeam: true, chatShare: 'live' } }}
-        setup={{ reach: '', starts_on_own: true, automations: [{ kind: 'Schedule', name: 'Daily', line: '9 AM', on: true }] }}
-        lastAt={recentIso}
-        provider="claude-code"
-        state="done"
-        onClick={() => {}}
-      />
-    ))
+    const props = {
+      name: 'chat & coding agents',
+      inTeam: { on: true, share: { inTeam: true, chatShare: 'live' as const } },
+      setup: { reach: '' as const, starts_on_own: true, automations: [{ kind: 'Schedule', name: 'Daily', line: '9 AM', on: true }] },
+      lastAt: recentIso,
+      provider: 'claude-code',
+      state: 'done' as const,
+      onClick: () => {},
+    }
+    await act(async () => root.render(<AgentRowLine {...props} />))
     const button = host.querySelector('button')!
     expect(button.className).toContain('group')
 
@@ -66,11 +68,26 @@ describe('Calm left menu (#4797)', () => {
     expect(agoSpan.className).toContain('hidden')
     expect(agoSpan.className).toContain('group-hover:inline')
 
-    // Actionable signals stay visible at rest.
-    const scheduleMark = host.querySelector('[aria-label*="Daily"]')!
-    expect(scheduleMark.className).not.toContain('hidden')
+    // Calm (default): schedule clock and CLI icon reveal on hover only; status dot stays visible.
+    const calmSchedule = host.querySelector('[aria-label*="Daily"]')!
+    expect(calmSchedule.className).toContain('hidden')
+    expect(calmSchedule.className).toContain('group-hover:inline-flex')
+    const calmCli = host.querySelector('[aria-label="Claude Code"]')!
+    expect(calmCli.className).toContain('hidden')
     const doneMark = host.querySelector('[data-theme-agent-state="done"]')!
     expect(doneMark.className).not.toContain('hidden')
+
+    // Detailed mode: CLI icon visible on left before name; quiet schedule clock visible on right.
+    await act(async () => {
+      useAppearanceStore.setState({ current: { ...defaultAppearance(), layout: { sidebar_icons: 'detailed' } } })
+    })
+    const detailedCli = host.querySelector('[aria-label="Claude Code"]')!
+    const nameSpan = [...host.querySelectorAll('span')].find(el => el.textContent === 'chat & coding agents')!
+    const detailedSchedule = host.querySelector('[aria-label*="Daily"]')!
+    expect(detailedCli.className).not.toContain('hidden')
+    expect(detailedCli.compareDocumentPosition(nameSpan) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(detailedSchedule.className).not.toContain('hidden')
+    expect(nameSpan.compareDocumentPosition(detailedSchedule) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })
 
   it('SidebarProjectDashboards uses quiet disclosure and caps inline rows at 5 with an All N dashboards toggle', async () => {

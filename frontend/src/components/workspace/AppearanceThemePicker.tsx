@@ -1,5 +1,5 @@
 import { Check, ChevronDown, Moon, Sun, Trash2 } from 'lucide-react'
-import { defaultAppearance, INTERFACE_FONTS, type AppearanceTheme } from '../../stores/appearanceTheme'
+import { defaultAppearance, INTERFACE_FONTS, type AppearanceTheme, type SidebarIconsMode } from '../../stores/appearanceTheme'
 import { useAppearanceStore } from '../../stores/useAppearanceStore'
 
 function themeSwatch(theme: AppearanceTheme): { bg: string; accent: string } {
@@ -17,6 +17,8 @@ export function AppearanceThemePicker({ menu = false }: { menu?: boolean }) {
   const change = useAppearanceStore(state => state.change)
   const fonts = useAppearanceStore(state => state.guide?.fonts)
   const typography = (patch: { interface_font?: string; interface_size?: number }) => void change('apply', patch, undefined, false)
+  const sidebarIcons: SidebarIconsMode = current.layout?.sidebar_icons === 'detailed' ? 'detailed' : 'calm'
+  const setSidebarIcons = (mode: SidebarIconsMode) => void change('apply', { layout: { ...current.layout, sidebar_icons: mode } }, undefined, false)
   const semantics = (selected: boolean) => menu ? { role: 'menuitemradio' as const, 'aria-checked': selected } : { 'aria-pressed': selected }
 
   return <div role="group" aria-label="Themes" className="space-y-2.5">
@@ -110,6 +112,22 @@ export function AppearanceThemePicker({ menu = false }: { menu?: boolean }) {
           <ChevronDown aria-hidden="true" className="pointer-events-none absolute right-2 top-1/2 h-3 w-3 -translate-y-1/2 text-muted-foreground" />
         </span>
       </label>
+      <div className="flex items-center justify-between gap-2 px-0.5">
+        <span className="whitespace-nowrap text-muted-foreground">Sidebar icons</span>
+        <div role="group" aria-label="Sidebar icons" className="grid h-7 w-[148px] max-w-[65%] grid-cols-2 gap-0.5 rounded-md border border-border bg-muted/60 p-0.5">
+          {([['calm', 'Calm'], ['detailed', 'Detailed']] as const).map(([value, label]) => {
+            const selected = sidebarIcons === value
+            return <button
+              key={value}
+              type="button"
+              aria-pressed={selected}
+              disabled={saving}
+              onClick={() => setSidebarIcons(value)}
+              className={`flex h-full min-w-0 items-center justify-center rounded-[4px] px-1.5 text-[11px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${selected ? 'bg-background font-medium text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}
+            >{label}</button>
+          })}
+        </div>
+      </div>
     </div>
   </div>
 }
