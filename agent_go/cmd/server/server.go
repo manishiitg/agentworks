@@ -169,6 +169,12 @@ type ActiveSessionInfo struct {
 	WaitingSince                *time.Time       `json:"waiting_since,omitempty"`
 	DisplayStatus               string           `json:"display_status,omitempty"`
 	CanSteer                    bool             `json:"can_steer,omitempty"`
+	TurnCount                   int              `json:"turn_count,omitempty"`
+	TotalTokens                 int64            `json:"total_tokens,omitempty"`
+	CostUSD                     float64          `json:"cost_usd,omitempty"`
+	GitBranch                   string           `json:"git_branch,omitempty"`
+	TouchedFilesCount           int              `json:"touched_files_count,omitempty"`
+	StuckReason                 string           `json:"stuck_reason,omitempty"`
 	RuntimeState                *RuntimeSnapshot `json:"runtime_state,omitempty"`
 }
 
