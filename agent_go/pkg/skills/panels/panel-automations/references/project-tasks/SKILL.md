@@ -78,6 +78,8 @@ Act, don't report: a review run changes tasks and sends asks; it doesn't post a 
 
 ### Goals: drive toward a number
 
+A goal is a result measured outside the list: followers, paying customers, revenue, response time, signups. It shows whether the work is paying off. It is never a piece of work or a count of tasks or checks ("close November books: 2 checks", "verify the archive"): those are tasks, put together in a group. No number you can read from outside the list, no goal; most projects have none or one or two.
+
 When the person gives the project a target ("X followers to 5,000 by 31 March", "20 paying customers this quarter"), save it as a goal: `task_settings {goal: {name, target, start, due, measured, rules}}` (at most 6 at once). Then:
 
 - **Measure it:** set up a schedule (`references/project-activity/SKILL.md`, a review schedule in your own chat) that reads the number once a day and records it with `task_settings {goal: {id, value}}`. Say in `measured` where it comes from ("X profile, every morning 9:00"). The server works out on track or behind against the due date; don't judge it yourself.
@@ -100,7 +102,7 @@ The person adds a goal by telling any agent in chat ("I want to set up goals for
 
 ## Controls in the panel
 
-The side panel shows a Project tasks row with the counts; it expands in place, and a small icon inside the open list opens it wide. The list starts with "Run by an agent" (Off, Ask me, Auto), a strip saying what the lead is doing (with Pause or Resume) and ⋯ (Change setup); then the focus line, the goals (number against target, on track or behind; clicking one opens its chart, what the lead is trying and its tasks), Needs you, the lead's groups (foldable, each with a done bar), Other, the done list and What the lead did. Clicking a task opens its page: what you need to do with its answer buttons, the checklist, who is working on it, linked items, what's happening and history, with Approve, Reassign, Don't chase and Move. Each button, answer and checklist tick drafts a message in the project chat; the agent who gets it makes the change:
+The side panel shows a Project tasks row with the counts; it expands in place, and a small icon inside the open list opens it wide. The list starts with "Run by an agent" (Off, Ask me, Auto), a strip saying what the lead is doing (with Pause or Resume) and ⋯ (Change setup); then the focus line, the Goals band (one line per goal: the number against the target, on track or behind), Needs you, the lead's groups (foldable, each with a done bar), Other, the done list and What the lead did. Clicking a task or a goal opens it at full width (a goal shows its chart, what the lead is trying and its tasks). A task's page shows what you need to do with its answer buttons, the checklist, who is working on it, linked items, what's happening and history, with Approve, Reassign, Don't chase and Move. Each button, answer and checklist tick drafts a message in the project chat; the agent who gets it makes the change:
 
 - Pause or resume: `task_settings {paused: true|false}`. While paused, Watchers sending to the lead's chat keep their events and deliver them on resume, and the lead's schedules skip their timed runs.
 - Off, Ask me or Auto: `task_settings {mode: off|ask|auto}`.

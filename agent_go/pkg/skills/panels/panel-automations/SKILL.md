@@ -3,7 +3,7 @@ name: panel-automations
 description: Set a schedule, webhook or Watcher that calls existing work. Inspect
   timing and the saved result.
 metadata:
-  version: 2.9.1
+  version: 2.9.2
   panel-tools:
     work: [automations]
     agentworks: [automations]

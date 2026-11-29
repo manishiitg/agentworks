@@ -104,7 +104,6 @@ function TaskLine({ task, onOpen, onAgent, answers = false }: { task: ProjectTas
           : !task.done && !task.needs_you && task.from ? <span className="text-muted-foreground">↻ from {task.from}</span> : null}
         {task.due && !task.done ? <span className={`rounded px-1 text-[10px] ${task.overdue ? 'bg-amber-500/15 font-medium text-amber-700 dark:text-amber-300' : 'bg-muted text-muted-foreground'}`} title={`Due ${task.due}`}>{task.overdue ? 'overdue · ' : 'due '}{dueLabel(task.due)}</span> : null}
         {checks.length ? <span className="inline-flex items-center gap-1 text-[10px] text-muted-foreground" title="Checklist done">☑ {ticked}/{checks.length}<span className="h-1 w-6 overflow-hidden rounded-full bg-muted"><span className="block h-full rounded-full bg-emerald-500" style={{ width: `${Math.round(ticked / checks.length * 100)}%` }}/></span></span> : null}
-        {task.goal_name ? <span className="rounded bg-primary/10 px-1 text-[10px] text-primary" title="Works toward this goal">◎ {task.goal_name}</span> : null}
         {task.links?.length ? <span className="text-muted-foreground">{task.links.length} linked</span> : null}
         {fresh ? <span className="text-sky-600 dark:text-sky-400">{fresh} new</span> : null}
       </span>
@@ -191,7 +190,8 @@ export function ProjectTasksPanel({ row, storageKey, onAgent, onOpenTask, onOpen
   return <div className="space-y-1.5 px-0.5 pb-2 text-[11.5px]">
     <Drive row={row} onAgent={onAgent} onOpenWide={onOpenWide}/>
     {row.focus ? <p className="rounded-md bg-muted/60 px-2 py-1 text-[11.5px] text-foreground">{row.focus}</p> : null}
-    <GoalCards row={row} onAgent={onAgent} onOpen={onOpenTask}/>
+    <GoalCards row={row} onAgent={onAgent} onOpen={onOpenTask} wide={wide}/>
+    {row.goals?.length ? <p className="px-1 pt-1 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">Tasks <span className="font-normal normal-case tracking-normal">the work, step by step</span></p> : null}
     {needsYou.length ? <section aria-label="Needs you" className="rounded-lg border border-amber-500/40 bg-amber-500/5 p-1">
       <p className="px-1.5 pb-0.5 pt-0.5 text-[10px] font-semibold uppercase tracking-wide text-amber-600 dark:text-amber-400">Needs you <span className="font-normal">{needsYou.length}</span></p>
       {needsYou.map(task => line(task, true))}
