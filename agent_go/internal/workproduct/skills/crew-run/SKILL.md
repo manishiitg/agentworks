@@ -1,6 +1,6 @@
 ---
 name: crew-run
-description: Inspect and use a project in Run mode, and route requested changes to its owner.
+description: "Inspect and use a project in Run mode; route requested changes to its owner."
 ---
 
 Read permitted project files through `project/` in the private CLI runtime;

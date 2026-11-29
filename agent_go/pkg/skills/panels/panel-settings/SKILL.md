@@ -1,7 +1,6 @@
 ---
 name: panel-settings
-description: Change how the app looks, project settings or models, inspect usage, or use the browser,
-  terminal and a connected computer.
+description: "App appearance, project settings, Replies, models, usage, browser, terminal, and laptop setup."
 metadata:
   version: 2.0.0
   panel-tools:

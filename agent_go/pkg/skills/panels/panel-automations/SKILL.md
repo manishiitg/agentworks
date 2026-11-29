@@ -1,7 +1,6 @@
 ---
 name: panel-automations
-description: Set a schedule, webhook or Watcher that calls existing work. Inspect
-  timing and the saved result.
+description: "Schedules, webhooks, Watchers, and Project tasks/goals."
 metadata:
   version: 2.9.3
   panel-tools:

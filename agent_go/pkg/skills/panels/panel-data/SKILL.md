@@ -1,7 +1,6 @@
 ---
 name: panel-data
-description: Read or change files, tables, Brain knowledge, memory and skills. Keep
-  the work in its current product.
+description: "Read or change project files, database tables, Brain knowledge, memory, and skills."
 metadata:
   version: 2.0.0
   panel-tools:

@@ -1,6 +1,6 @@
 ---
 name: crew-builder
-description: Read for project panel or Ask AI guidance, project setup, reply-card buttons and saved commands, creating another project, earlier conversation history, or coding/repository work; follow authorized project boundaries.
+description: "Project setup, git worktrees, saved commands, reply cards, chat history, and creating projects."
 ---
 
 Use the project's existing instructions and its agents' purposes. Change setup only within the user's

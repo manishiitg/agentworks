@@ -1,8 +1,6 @@
 ---
 name: panel-dashboard
-description: Build and share dashboards and Artifacts, offer functions, answer an incoming
-  function call, or configure publishing and backups. Use the current product
-  services.
+description: "Build and share Dashboards, Artifacts, callable functions, publishing, and backups."
 metadata:
   version: 2.2.0
   panel-tools:
