@@ -5,7 +5,10 @@ without joining the project. Each person who uses it gets their own private chat
 (co-owners and Users work *in* the project: `crew_owners`) and not the dashboard (shared by its link).
 
 One bot is one agent chat. A project with five agents has five bots only if all five are switched on; there is no
-project-level bot. Projects on a Mac do not make bots, but can add bots from the servers the Mac is signed in to.
+project-level bot. Projects on a Mac do not make bots; their agents use bots from the servers the Mac is signed in to.
+
+A bot shared with a person works for them and all their agents in every project and over MCP; there is nothing to
+add to a project first. A project lists only the bots made from its own agents (right menu, Bots made here).
 
 Use the `bots` tool (in a project chat, `get` and `set` default to this project).
 
@@ -53,8 +56,8 @@ procedure), then tick it with `set`.
 - `list`: bots shared with you and your own, each with its id, purpose and functions.
 - `ask` (`bot`, `message`, optional `inbox_id` to continue) then `read` (`inbox_id`) for the answer.
 - `call` (`bot`, `function`, `input`), then read the result with `functions action=status`.
-- `add` / `remove` (`crew_id`, `bot`): put a bot into a project you build so its agents can ask it; it shows in that
-  project's agent list and right menu. `list` with `crew_id` returns the bots added to it.
+
+Pick the bot by its purpose, or the one the person names.
 
 To make an agent in another project a bot, pass that project's `crew_id` (from `workspace action=list`) with `get`
 and `set`; it works only when the person you act for made that agent. Otherwise only its maker can, so say who.

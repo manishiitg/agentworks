@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react'
+import { lazy, Suspense, useEffect, useState } from 'react'
 import { ArrowLeft, Bot as BotIcon, Lock, X } from 'lucide-react'
 import { useAuthStore } from '../../../stores/useAuthStore'
 import { openProjectAskConversation } from '../../../utils/projectAskConversation'
@@ -6,13 +6,13 @@ import { openProjectInPlace } from '../../../utils/openProjectInPlace'
 import { getRawActiveWorkspaceId } from '../../../utils/desktopConnection'
 import { remoteProjectConnection } from '../../../utils/remoteSessions'
 import { WorkingTipsContext } from '../../../components/chat/workingTipsContext'
-import { BOTS_CHANGED_EVENT, botError, listBots, setProjectBot, type Bot, type BotProject } from './botsApi'
-import { useBotsPageStore, type BotChatFrom } from './botsPageStore'
+import { BOTS_CHANGED_EVENT, botError, listBots, type Bot } from './botsApi'
+import { useBotsPageStore } from './botsPageStore'
 import { BotAvatar } from './BotAvatar'
 
 const ChatArea = lazy(() => import('../../../components/ChatArea'))
 
-/** The bots shared with you, each with your projects you can add it to, read again whenever bots change. */
+/** The bots shared with you, read again whenever bots change. */
 function useBots() {
   const [state, setState] = useState<{ bots: Bot[] | null; error: string }>({ bots: null, error: '' })
   const [retry, setRetry] = useState(0)
@@ -29,16 +29,10 @@ function useBots() {
   return { ...state, retry: () => setRetry(value => value + 1) }
 }
 
-/** Open one of your projects in place: a server project on its server (from a Mac, through that server's sign-in),
- * a project on this Mac here. */
+/** Open your own bot's project in place: a server project on its server (from a Mac, through that server's sign-in). */
 function openBotProject(projectId: string, server?: string) {
   const connection = remoteProjectConnection(projectId) ?? server ?? getRawActiveWorkspaceId()
   openProjectInPlace(connection, { surface: 'work', id: projectId })
-}
-
-/** Open a bot's chat as used in a project it was added to; Back returns to that project. */
-function openInProject(bot: Bot, project: BotProject) {
-  useBotsPageStore.getState().openChat(bot.id, { projectId: project.project_id, title: project.title, server: project.mac ? undefined : bot.server?.id })
 }
 
 /** On a Mac, bots grouped by the server they are on, in the order the servers come; on the website, one group. */
@@ -53,15 +47,14 @@ function byServer(bots: Bot[]): { name: string; bots: Bot[] }[] {
 }
 
 /**
- * Bots (#4545): the company's directory of shared agents. Each one is an agent of a project on the server that its
- * maker shared, with the functions the maker picked. You use a bot inside one of your projects (add it there; it shows
- * in that project's agent list) or from your own AI apps over MCP. A bot opened from a project is your own private chat.
- * The server lists only the bots shared with you and decides every call.
+ * Bots (#4545): the bots shared with you. Each one is an agent of a project on the server that its maker shared, with
+ * the functions the maker picked. Chat opens your own private chat with it; your agents use every one of them in any
+ * project, and your own AI apps over MCP (owner, 29 Nov: nothing to add to a project first). The server lists only the
+ * bots shared with you and decides every call.
  */
 export default function BotsPage() {
   const chat = useBotsPageStore(state => state.chat)
-  const from = useBotsPageStore(state => state.from)
-  return chat ? <BotChatPage key={chat} botId={chat} from={from} /> : <BotsDirectory />
+  return chat ? <BotChatPage key={chat} botId={chat} /> : <BotsDirectory />
 }
 
 function BotsDirectory() {
@@ -88,11 +81,11 @@ function BotsDirectory() {
         <p className="mt-1 text-xs text-muted-foreground"><span className="font-medium text-foreground">To make yours:</span> open your agent's menu, then Bot (projects on the server).</p>
       </div>}
       {bots && bots.length > 0 && <>
-        <p className="mb-3 text-sm text-muted-foreground">Add a bot to one of your projects to use it there, or reach it from your own AI apps.{onMac ? ' Add to a project lists your projects on this Mac and on the bot\'s server.' : ''}</p>
+        <p className="mb-3 text-sm text-muted-foreground">Chat with one here. Your agents can use all of them in any project{onMac ? ', on this Mac too' : ''}: name one, or let them pick.</p>
         {groups.map(group => <section key={group.name} aria-label={group.name || undefined} className="mb-5">
           {group.name && <h2 className="mb-2 flex items-center gap-1.5 text-xs font-semibold">{group.name}<span className="rounded-full bg-muted px-1.5 text-[11px] font-normal text-muted-foreground">{group.bots.length}</span></h2>}
           <div className="grid gap-3 [grid-template-columns:repeat(auto-fill,minmax(260px,1fr))]">
-            {group.bots.map(bot => <DirectoryCard key={bot.id} bot={bot} targets={(bot.add_targets ?? []).filter(target => target.project_id !== bot.project_id)} />)}
+            {group.bots.map(bot => <DirectoryCard key={bot.id} bot={bot} />)}
           </div>
         </section>)}
       </>}
@@ -100,10 +93,10 @@ function BotsDirectory() {
   </div>
 }
 
-/** One bot in the directory: what it does, its functions, and how to use it. No chat here. */
-function DirectoryCard({ bot, targets }: { bot: Bot; targets: BotProject[] }) {
+/** One bot in the directory: what it does, its functions, Chat, and how to use it over MCP. */
+function DirectoryCard({ bot }: { bot: Bot }) {
   const [mcp, setMcp] = useState(false)
-  const inProjects = bot.in_projects ?? []
+  const openChat = useBotsPageStore(state => state.openChat)
   const buttons = bot.functions.filter(fn => fn.name !== 'ask')
   return <div className="flex flex-col rounded-xl border border-border p-3.5">
     <div className="flex items-start gap-2.5">
@@ -126,13 +119,12 @@ function DirectoryCard({ bot, targets }: { bot: Bot; targets: BotProject[] }) {
       </ul>
     </>}
     <div className="mt-auto pt-3">
-      {bot.mine ? <>
-        <p className="text-[11px] text-muted-foreground">Yours, from {bot.project_title}. Change it from the agent's menu there. People you shared it with see it here.</p>
-        <div className="mt-2 flex flex-wrap items-center gap-1.5">
-          <button type="button" onClick={() => openBotProject(bot.project_id, bot.server?.id)} className="rounded-md border border-border px-2.5 py-1 text-xs hover:bg-muted">Open in {bot.project_title}</button>
-          <McpButton open={mcp} toggle={() => setMcp(!mcp)} />
-        </div>
-      </> : <AddOrOpen bot={bot} targets={targets} inProjects={inProjects} mcp={<McpButton open={mcp} toggle={() => setMcp(!mcp)} />} />}
+      {bot.mine && <p className="text-[11px] text-muted-foreground">Yours, from {bot.project_title}. Change it from the agent's menu there. People you shared it with see it here.</p>}
+      <div className="mt-2 flex flex-wrap items-center gap-1.5">
+        <button type="button" onClick={() => openChat(bot.id)} className="rounded-md bg-primary px-2.5 py-1 text-xs text-primary-foreground hover:bg-primary/90">Chat</button>
+        {bot.mine && <button type="button" onClick={() => openBotProject(bot.project_id, bot.server?.id)} className="rounded-md border border-border px-2.5 py-1 text-xs hover:bg-muted">Open in {bot.project_title}</button>}
+        <McpButton open={mcp} toggle={() => setMcp(!mcp)} />
+      </div>
       {mcp && <McpHelp bot={bot} />}
     </div>
   </div>
@@ -150,60 +142,16 @@ function McpHelp({ bot }: { bot: Bot }) {
   </div>
 }
 
-/** Someone else's bot: the projects you added it to (open it there, or remove it), and Add to a project. */
-function AddOrOpen({ bot, targets, inProjects, mcp }: { bot: Bot; targets: BotProject[]; inProjects: BotProject[]; mcp: ReactNode }) {
-  const [pick, setPick] = useState('')
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
-  const choices = targets.filter(target => !inProjects.some(item => item.project_id === target.project_id))
-  const change = async (project: BotProject, add: boolean) => {
-    setBusy(true); setError('')
-    try {
-      await setProjectBot(project.project_id, bot.id, add, bot.server)
-      setPick('')
-      if (add) openInProject(bot, project)
-    } catch (reason) { setError(botError(reason, 'Could not change it.')) } finally { setBusy(false) }
-  }
-  const picked = choices.find(target => target.project_id === pick)
-  return <>
-    {inProjects.length > 0 ? <div className="space-y-1">
-      {inProjects.map(project => <div key={project.project_id} className="flex items-center gap-2 text-xs">
-        <span className="truncate rounded-full bg-emerald-500/10 px-2 py-0.5 text-emerald-700 dark:text-emerald-300">✓ In {project.title}</span>
-        <button type="button" disabled={busy} onClick={() => void change(project, false)} className="shrink-0 text-[11px] text-muted-foreground hover:text-destructive">Remove</button>
-      </div>)}
-      <p className="text-[11px] text-muted-foreground">Open it in {inProjects.length === 1 ? `${inProjects[0].title}'s` : 'the project\'s'} agent list to use it.</p>
-    </div> : <p className="text-[11px] text-muted-foreground">{targets.length ? 'To use it, add it to one of your projects. It shows in that project\'s agent list.' : 'To use it, add it to one of your projects. You have none yet: make one, then come back.'}</p>}
-    <div className="mt-2 flex flex-wrap items-center gap-1.5">
-      {inProjects.length > 0 && <button type="button" onClick={() => openInProject(bot, inProjects[0])} className="rounded-md border border-border px-2.5 py-1 text-xs hover:bg-muted">Open in {inProjects[0].title}</button>}
-      {choices.length > 0 && <span className="flex min-w-0 gap-1">
-        <select aria-label={`Add ${bot.name} to a project`} value={pick} onChange={event => setPick(event.target.value)} className="min-w-0 max-w-[10rem] rounded-md border border-input bg-background px-1 py-1 text-xs">
-          <option value="">{inProjects.length ? 'Add to another…' : 'Add to a project…'}</option>
-          {choices.map(target => <option key={`${target.mac ? 'mac' : 'server'}:${target.project_id}`} value={target.project_id}>{target.title}{target.mac ? ' · this Mac' : ''}</option>)}
-        </select>
-        <button type="button" disabled={!picked || busy} onClick={() => picked && void change(picked, true)} className="rounded-md bg-primary px-2.5 py-1 text-xs text-primary-foreground disabled:opacity-50">{busy ? 'Adding…' : 'Add'}</button>
-      </span>}
-      {mcp}
-    </div>
-    {error && <p role="alert" className="mt-1 text-[11px] text-destructive">{error}</p>}
-  </>
-}
-
-/** Your own private chat with a bot, opened from a project it was added to. Its functions are buttons above the box. */
-function BotChatPage({ botId, from }: { botId: string; from: BotChatFrom | null }) {
-  const close = useBotsPageStore(state => state.setOpen)
+/** Your own private chat with a bot, opened from its card on the Bots page; Back returns to the page. */
+function BotChatPage({ botId }: { botId: string }) {
+  const show = useBotsPageStore(state => state.show)
   const { bots, error, retry } = useBots()
   const bot = bots?.find(item => item.id === botId)
-  const [removing, setRemoving] = useState('')
-  const remove = async () => {
-    if (!from) return
-    setRemoving('…')
-    try { await setProjectBot(from.projectId, botId, false); close(false) } catch (reason) { setRemoving(botError(reason, 'Could not remove it.')) }
-  }
-  const back = from?.title ? `Back to ${from.title}` : 'Back to the project'
+  const back = 'Back to Bots'
   return <div className="flex h-full min-h-0 flex-col bg-background">
     <header className="flex min-h-12 shrink-0 items-center gap-2.5 border-b border-border px-3 py-1.5">
-      <button type="button" aria-label={back} title={back} onClick={() => { if (from) openBotProject(from.projectId, from.server); close(false) }} className="grid h-7 w-7 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"><ArrowLeft aria-hidden="true" className="h-4 w-4" /></button>
-      {bot ? <BotAvatar bot={bot} connection={bot.server?.id ?? bot.connection} /> : <BotAvatar bot={{ name: 'Bot' }} />}
+      <button type="button" aria-label={back} title={back} onClick={() => show()} className="grid h-7 w-7 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"><ArrowLeft aria-hidden="true" className="h-4 w-4" /></button>
+      {bot ? <BotAvatar bot={bot} connection={bot.server?.id} /> : <BotAvatar bot={{ name: 'Bot' }} />}
       <div className="min-w-0 flex-1">
         <h1 className="truncate text-sm font-semibold">{bot?.name ?? 'Bot'}</h1>
         {bot && <p className="truncate text-[11px] text-muted-foreground">Bot from {bot.project_title} · {bot.mine ? 'by you' : `by ${bot.maker_name}`}</p>}
@@ -213,8 +161,7 @@ function BotChatPage({ botId, from }: { botId: string; from: BotChatFrom | null 
     {bots === null ? <p role="status" className="p-4 text-sm text-muted-foreground">Opening…</p>
       : error ? <div className="p-4 text-sm"><p role="alert">{error}</p><button type="button" className="mt-2 text-primary underline" onClick={retry}>Try again</button></div>
       : !bot ? <div role="alert" className="m-4 rounded-lg bg-destructive/10 p-3 text-sm text-destructive">
-        This bot is no longer shared with you, so it can't answer. Ask its maker to share it again{from ? <>, or <button type="button" className="underline" onClick={() => void remove()}>remove it from this project</button></> : ''}.
-        {removing && removing !== '…' && <p className="mt-1">{removing}</p>}
+        This bot is no longer shared with you, so it can't answer. Ask its maker to share it again.
       </div>
       : <BotChat bot={bot} />}
   </div>
