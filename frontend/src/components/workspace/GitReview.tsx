@@ -79,17 +79,14 @@ export function GitReview({ workspacePath, sessionId, tabId, repos, recentRepos,
   // Commit acts on one repository: the chosen one, or the only one with changes.
   const changedRepos = repos.filter(item => item.files.length > 0)
   const commitRepo = repoRoot !== null || scope === 'branch' ? repo : changedRepos.length === 1 ? changedRepos[0] : repos.length === 1 ? repos[0] : null
-  // Repo setup strip acts on the worktree being reviewed (selected, only changed, or only worktree).
+  // Repo setup / actions strip acts on the checkout being reviewed (worktree or main checkout).
+  // Main checkouts stay quiet when no .agentworks/worktree.json exists and never show Set up / Finish.
   const visibleWorktrees = visibleRepos.filter(item => item.worktree)
-  const activeWorktree = scope === 'branch'
-    ? (repo?.worktree ? repo : null)
+  const activeScriptsRepo = scope === 'branch'
+    ? repo
     : repoRoot !== null
-      ? (repo?.worktree ? repo : null)
-      : commitRepo?.worktree
-        ? commitRepo
-        : visibleWorktrees.length === 1
-          ? visibleWorktrees[0]
-          : null
+      ? repo
+      : commitRepo ?? (visibleWorktrees.length === 1 ? visibleWorktrees[0] : visibleRepos.length === 1 ? visibleRepos[0] : null)
   const allRows: Row[] = scope === 'uncommitted'
     ? visibleRepos.flatMap(item => item.files.map(file => ({ repo: item.root, path: file.path, label: file.path.endsWith('/') ? 'New folder' : uncommittedLabel[file.status] ?? '' })))
     : (compare?.files ?? []).map(file => ({ repo: repo.root, path: file.path, label: file.status === 'added' ? 'Added' : file.status === 'deleted' ? 'Deleted' : '', added: file.added, removed: file.removed, binary: file.binary }))
@@ -175,14 +172,15 @@ export function GitReview({ workspacePath, sessionId, tabId, repos, recentRepos,
       </>}
     </div>
     {note && <p className="border-b border-border px-3 py-1.5 text-xs text-muted-foreground">{note}</p>}
-    {activeWorktree && <WorktreeScripts
-      key={activeWorktree.root}
+    {activeScriptsRepo && <WorktreeScripts
+      key={activeScriptsRepo.root}
       workspacePath={workspacePath}
-      repo={activeWorktree.root}
-      worktreeLabel={scope === 'uncommitted' && repoRoot === null && visibleRepos.length > 1 ? repoName(activeWorktree.root) : undefined}
+      repo={activeScriptsRepo.root}
+      tabId={tabId}
+      worktreeLabel={scope === 'uncommitted' && repoRoot === null && visibleRepos.length > 1 ? repoName(activeScriptsRepo.root) : undefined}
       className="mx-3 mt-2"
       onChanged={() => {
-        if (repoRoot === activeWorktree.root) setRepoRoot(null)
+        if (repoRoot === activeScriptsRepo.root) setRepoRoot(null)
         setSelected(null)
         refresh()
       }}

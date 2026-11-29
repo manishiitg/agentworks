@@ -124,9 +124,33 @@ export function gitActionError(error: unknown): string {
 }
 
 /** A copy's repo setup commands and what runs (op=worktree_status); file is 'none' when the repo lists none. */
-export type WorktreeJob = { id: string; name: string; state: 'running' | 'done' | 'failed' | 'stopped'; url?: string; log?: string; exit_code?: number; output?: string; note?: string }
+export type WorktreeJob = {
+  id: string
+  name: string
+  state: 'running' | 'done' | 'failed' | 'stopped'
+  background?: boolean
+  port?: number
+  ready?: boolean
+  url?: string
+  log?: string
+  started?: string
+  exit_code?: number
+  output?: string
+  note?: string
+}
+export type ProjectWorktreeJob = WorktreeJob & {
+  repo: string
+  worktree_name: string
+  is_main?: boolean
+}
+export type WorktreeLogResult = {
+  job: WorktreeJob | null
+  output: string
+  lines: number
+}
 export type WorktreeScripts = {
   file?: 'none'
+  is_main?: boolean
   /** The repository's folder name (with file 'none'). */
   repository?: string
   read_from?: string
@@ -186,7 +210,25 @@ export const workspaceGitApi = {
   /** Runs a copy's setup, an action, stop or finish; approveHash approves the commands the person was shown. */
   async worktree(workspacePath: string, repo: string, op: WorktreeOp, options: { name?: string; approveHash?: string } = {}): Promise<WorktreeResult> {
     const response = await api.post(ENDPOINT, { workspace_path: workspacePath, repo, op, name: options.name, approve_hash: options.approveHash })
+    notifyWorktreeJobsChanged()
     return (response.data ?? {}) as WorktreeResult
+  },
+  /** Tail of a repo setup / action job's log file (op=worktree_logs). */
+  async worktreeLogs(workspacePath: string, repo: string, options: { jobId?: string; name?: string; lines?: number } = {}): Promise<WorktreeLogResult> {
+    const response = await api.post(ENDPOINT, {
+      workspace_path: workspacePath,
+      repo,
+      op: 'worktree_logs',
+      job_id: options.jobId,
+      name: options.name,
+      lines: options.lines,
+    })
+    return (response.data ?? { job: null, output: '', lines: 0 }) as WorktreeLogResult
+  },
+  /** Active and recent repo-script jobs across all checkouts in this local project (op=worktree_jobs). */
+  async worktreeJobs(workspacePath: string): Promise<ProjectWorktreeJob[]> {
+    const response = await api.post(ENDPOINT, { workspace_path: workspacePath, repo: '', op: 'worktree_jobs' })
+    return (response.data?.jobs ?? []) as ProjectWorktreeJob[]
   },
   async status(workspacePath: string): Promise<GitRepo[]> {
     const response = await api.get(ENDPOINT, { params: { workspace_path: workspacePath, op: 'status' } })
@@ -233,6 +275,21 @@ export const workspaceGitApi = {
 }
 
 /** What Add asks the agent: write the repository's setup commands from its own instructions and land them on main. */
+export const WORKTREE_JOBS_CHANGED_EVENT = 'agentworks:worktree-jobs-changed'
+export const OPEN_DEV_PREVIEW_EVENT = 'agentworks:open-dev-preview'
+
+export function notifyWorktreeJobsChanged() {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new Event(WORKTREE_JOBS_CHANGED_EVENT))
+  }
+}
+
+export function requestOpenDevPreview(detail: { repo: string; jobId?: string }) {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(OPEN_DEV_PREVIEW_EVENT, { detail }))
+  }
+}
+
 export function worktreeAddPrompt(repository: string): string {
   return `Add worktree setup commands for ${repository} (.agentworks/worktree.json): setup for a new copy, actions such as running the app and the checks, and teardown if needed, from its AGENTS.md / CLAUDE.md. Land them on main.`
 }

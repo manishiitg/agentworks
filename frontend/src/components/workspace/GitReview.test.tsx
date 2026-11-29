@@ -167,8 +167,8 @@ describe('GitReview WorktreeScripts integration', () => {
     }
   })
 
-  it('hides WorktreeScripts on a main checkout and when multiple worktrees are ambiguous under All worktrees', async () => {
-    vi.mocked(api.post).mockResolvedValue({ data: { file: 'none', repository: 'web-app' } } as never)
+  it('shows Repo actions (without Set up or Finish) on a main checkout with commands, and stays quiet without them', async () => {
+    vi.mocked(api.post).mockResolvedValueOnce({ data: { file: 'none', is_main: true, repository: 'web-app' } } as never)
 
     const host = document.createElement('div')
     document.body.appendChild(host)
@@ -190,8 +190,44 @@ describe('GitReview WorktreeScripts integration', () => {
       })
       expect(host.querySelector('[data-testid="worktree-scripts"]')).toBeNull()
       expect(host.querySelector('[data-testid="worktree-hint"]')).toBeNull()
-      expect(vi.mocked(api.post)).not.toHaveBeenCalled()
 
+      // Main checkout with .agentworks/worktree.json shows Repo actions without Set up or Finish.
+      vi.mocked(api.post).mockResolvedValueOnce({
+        data: {
+          is_main: true,
+          read_from: 'main',
+          commands: 'Actions:\n  dev (keeps running): npm run dev',
+          hash: 'h-main',
+          approval: 'approved 2026-11-29',
+          has_setup: false,
+          action_list: [{ name: 'dev', background: true }],
+          jobs: [],
+        },
+      } as never)
+      await act(async () => {
+        root.render(
+          <GitReview
+            key="with-actions"
+            workspacePath="Crew/example"
+            sessionId="sess-1"
+            tabId="tab-1"
+            repos={[mainRepo]}
+            recentRepos={[]}
+            onRefresh={() => {}}
+            onBrowse={() => {}}
+            renderChat={() => null}
+          />,
+        )
+      })
+      const strip = host.querySelector('[data-testid="worktree-scripts"]')
+      expect(strip).not.toBeNull()
+      expect(strip?.textContent).toContain('Repo actions')
+      expect(strip?.textContent).toContain('dev')
+      expect(strip?.textContent).not.toContain('Set up')
+      expect(strip?.textContent).not.toContain('Finish')
+
+      // Multiple ambiguous worktrees under All worktrees stays calm.
+      vi.mocked(api.post).mockClear()
       await act(async () => {
         root.render(
           <GitReview
@@ -207,7 +243,6 @@ describe('GitReview WorktreeScripts integration', () => {
         )
       })
       expect(host.querySelector('[data-testid="worktree-scripts"]')).toBeNull()
-      expect(host.querySelector('[data-testid="worktree-hint"]')).toBeNull()
       expect(vi.mocked(api.post)).not.toHaveBeenCalled()
     } finally {
       act(() => root.unmount())

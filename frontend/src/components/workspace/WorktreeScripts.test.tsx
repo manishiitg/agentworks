@@ -5,9 +5,12 @@ import { expect, it, vi } from 'vitest'
 import api from '../../services/api'
 import { WorktreeScripts } from './WorktreeScripts'
 
-vi.mock('../../services/api', () => ({ default: { post: vi.fn(), get: vi.fn() } }))
+vi.mock('../../services/api', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../services/api')>()
+  return { ...actual, default: { post: vi.fn(), get: vi.fn() } }
+})
 const draft = vi.hoisted(() => vi.fn().mockResolvedValue({ tabId: 'chat' }))
-vi.mock('../../utils/workspacePaneChat', () => ({ openWorkspacePaneChatWithDraft: draft }))
+vi.mock('../../utils/workspacePaneChat', () => ({ openWorkspacePaneChatWithDraft: draft, sendWorkspacePaneMessageToChat: vi.fn() }))
 vi.mock('../../stores/useChatStore', () => ({ useChatStore: { getState: () => ({ activeTabId: 'chat' }) } }))
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
 
