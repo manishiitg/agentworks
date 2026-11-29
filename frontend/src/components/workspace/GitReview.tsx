@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { RefreshCw } from 'lucide-react'
 import { ChangesCommit } from './ChangesCommit'
 import { chatFileDragProps } from '../../utils/chatFileDrag'
@@ -8,6 +8,11 @@ import { WorkspaceViewHeader } from '../workflow/WorkspaceViewHeader'
 import { ReplyFileViewer } from './ReplyFileViewer'
 import { ConflictSection, type AskAgent, type RunAction } from './GitExtras'
 import { gitActionError, workspaceGitApi, type GitBranchCompare, type GitChangedFile, type GitRepo } from '../../services/workspaceGit'
+import { shownFilePath } from '../../utils/replyFileChanges'
+import type { DiffLineAnchor } from '../ui/DiffRenderer'
+import { selectDiffReviewBatch, useDiffReviewBatchStore } from '../../stores/useDiffReviewBatchStore'
+import { diffReviewBatchKey, type DiffReviewComment } from '../../utils/diffReviewBatch'
+import { DiffReviewBatchTray, FileCommentCountBadge } from './DiffReviewBatch'
 
 type Scope = 'uncommitted' | 'branch' | 'chat'
 type Row = { repo: string; path: string; label: string; added?: number; removed?: number; binary?: boolean }
@@ -36,6 +41,7 @@ export function GitReview({ workspacePath, sessionId, tabId, repos, recentRepos,
   const [branches, setBranches] = useState<string[]>([])
   const [compare, setCompare] = useState<GitBranchCompare | null>(null)
   const [selected, setSelected] = useState<{ repo: string; path: string } | null>(null)
+  const [highlightedLine, setHighlightedLine] = useState<DiffLineAnchor | null>(null)
   const [error, setError] = useState('')
   const [revision, setRevision] = useState(0)
   const folder = workspacePath.split('/').filter(Boolean).pop() || 'Project'
@@ -44,6 +50,15 @@ export function GitReview({ workspacePath, sessionId, tabId, repos, recentRepos,
   const checkoutLabel = (item: GitRepo) => `${repoName(item.root)} · ${item.branch}${item.worktree && item.repository ? ` · worktree of ${item.repository}` : ''}`
   const recentRepo = recentRepos.map(root => repos.find(item => item.root === root)).find(item => item !== undefined)
   const repo = repos.find(item => item.root === repoRoot) ?? recentRepo ?? repos[0]
+
+  const batch = useDiffReviewBatchStore(selectDiffReviewBatch(diffReviewBatchKey(tabId, sessionId)))
+  const commentCountByFile = useMemo(() => {
+    const counts = new Map<string, number>()
+    for (const c of batch.comments) {
+      counts.set(c.filePath, (counts.get(c.filePath) ?? 0) + 1)
+    }
+    return counts
+  }, [batch.comments])
 
   useEffect(() => {
     if (scope !== 'branch') return
@@ -84,8 +99,19 @@ export function GitReview({ workspacePath, sessionId, tabId, repos, recentRepos,
       : 'changes not committed yet, compared with the latest commit'}):`,
   } : undefined
   const filePath = (row: Row) => row.repo ? `${row.repo}/${row.path}` : row.path
+  const reviewScopeFor = (row: Row) => scope === 'branch' && compare
+    ? `${repoName(row.repo)}, branch ${compare.branch || 'this version'} → ${compare.base}`
+    : `${repoName(row.repo)}, not committed yet`
   // One layout whatever the count: the list, then the chosen file's changes (owner, 20 Nov).
-  const selectFile = (row: Row) => setSelected({ repo: row.repo, path: row.path })
+  const selectFile = (row: Row) => { setSelected({ repo: row.repo, path: row.path }); setHighlightedLine(null) }
+  const jumpToComment = (comment: DiffReviewComment) => {
+    const match = rows.find(row => shownFilePath(filePath(row)) === comment.filePath || row.path === comment.filePath)
+    if (match) {
+      setSelected({ repo: match.repo, path: match.path })
+    }
+    setHighlightedLine({ side: comment.side, line: comment.startLine })
+    window.setTimeout(() => setHighlightedLine(null), 1800)
+  }
   const [busy, setBusy] = useState(false)
   const run: RunAction = async (target, action) => {
     setBusy(true); setError('')
@@ -147,12 +173,16 @@ export function GitReview({ workspacePath, sessionId, tabId, repos, recentRepos,
         if (!items.length) return null
         return <div key={root} className="grid gap-0.5">
           {grouped && <p className="px-2 pt-1 text-[11px] uppercase tracking-wide text-muted-foreground">{repoName(root)}{repos.find(item => item.root === root)?.branch ? ` · ${repos.find(item => item.root === root)?.branch}` : ''}</p>}
-          {items.map(row => <button type="button" key={`${row.repo}:${row.path}`} aria-pressed={current === row} onClick={() => selectFile(row)} {...chatFileDragProps(`${workspacePath}/${filePath(row)}`.replace(/\/+$/, ''), row.path.endsWith('/') ? 'folder' : 'file')}
-            className={`flex gap-2 rounded px-2 py-1 text-left text-xs hover:bg-muted/50 ${current === row ? 'bg-muted font-medium' : ''}`}>
-            <span className="min-w-0 flex-1 break-all">{row.path}</span>
-            {row.label && <span className="text-muted-foreground">{row.label}</span>}
-            {row.binary ? <span className="text-muted-foreground">Binary</span> : row.added !== undefined && <><span className="text-diff-add">+{row.added}</span><span className="text-diff-del">−{row.removed}</span></>}
-          </button>)}
+          {items.map(row => {
+            const pendingCount = commentCountByFile.get(shownFilePath(filePath(row))) ?? 0
+            return <button type="button" key={`${row.repo}:${row.path}`} aria-pressed={current === row} onClick={() => selectFile(row)} {...chatFileDragProps(`${workspacePath}/${filePath(row)}`.replace(/\/+$/, ''), row.path.endsWith('/') ? 'folder' : 'file')}
+              className={`flex items-center gap-2 rounded px-2 py-1 text-left text-xs hover:bg-muted/50 ${current === row ? 'bg-muted font-medium' : ''}`}>
+              <span className="min-w-0 flex-1 break-all">{row.path}</span>
+              {row.label && <span className="text-muted-foreground">{row.label}</span>}
+              <FileCommentCountBadge count={pendingCount} />
+              {row.binary ? <span className="text-muted-foreground">Binary</span> : row.added !== undefined && <><span className="text-diff-add">+{row.added}</span><span className="text-diff-del">−{row.removed}</span></>}
+            </button>
+          })}
         </div>
       })}
       {hiddenTests > 0 && <p className="px-2 pt-1 text-xs text-muted-foreground">{plural(hiddenTests, 'test file')} hidden.</p>}
@@ -161,10 +191,20 @@ export function GitReview({ workspacePath, sessionId, tabId, repos, recentRepos,
     {current && <div className="min-h-0 flex-1 border-t border-border">
       {[current].map(row => {
         const diffSource = sourceFor(row)
-        return diffSource ? <ReplyFileViewer key={`${scope}:${row.repo}:${row.path}:${baseSha}:${headSha}:${revision}`} embedded diffSource={diffSource} tabId={tabId} onBack={onBrowse}
-          selection={{ reference: { workspacePath, sessionId, snapshotId: '' }, change: { path: filePath(row), status: row.label, binary: row.binary } }} />
+        return diffSource ? <ReplyFileViewer
+          key={`${scope}:${row.repo}:${row.path}:${baseSha}:${headSha}:${revision}`}
+          embedded
+          diffSource={diffSource}
+          scopeLabel={reviewScopeFor(row)}
+          repoRoot={row.repo}
+          highlightedLine={highlightedLine}
+          tabId={tabId}
+          onBack={onBrowse}
+          selection={{ reference: { workspacePath, sessionId, snapshotId: '' }, change: { path: filePath(row), status: row.label, binary: row.binary } }}
+        />
           : <p key={filePath(row)} data-review-file={filePath(row)} className="p-3 text-sm">{filePath(row)}: a new folder. Open the Files tab to see what is inside.</p>
       })}
     </div>}
+    <DiffReviewBatchTray tabId={tabId} sessionId={sessionId} onJumpToComment={jumpToComment} />
   </section>
 }

@@ -24,3 +24,28 @@ it('keeps current editor coordinates separate from before-side comment anchors',
     expect(comment).toHaveBeenCalledTimes(1)
   } finally { await act(async () => root.unmount()) }
 })
+
+// #4857: inline batch commenting renders the gutter + button, passes line text
+// + shiftKey for range selection, and renders inline extras beneath the anchor.
+it('supports inline comment actions, shift-range clicks, and inline extras', async () => {
+  const action = vi.fn()
+  const host = document.createElement('div'), root = createRoot(host)
+  try {
+    await act(async () => root.render(
+      <DiffRenderer
+        content={'@@ -1,1 +1,2 @@\n-old line\n+new line\n kept'}
+        onLineAction={action}
+        renderLineExtras={(anchor) => anchor.side === 'after' && anchor.line === 1
+          ? <div data-testid="inline-comment-slot">Pending comment</div>
+          : null}
+      />,
+    ))
+    const plusBtn = host.querySelector('[aria-label="Add comment on after line 1"]') as HTMLButtonElement
+    expect(plusBtn).toBeTruthy()
+    await act(async () => {
+      plusBtn.dispatchEvent(new MouseEvent('click', { bubbles: true, shiftKey: true }))
+    })
+    expect(action).toHaveBeenCalledWith({ side: 'after', line: 1, text: 'new line' }, { shiftKey: true })
+    expect(host.querySelector('[data-testid="inline-comment-slot"]')?.textContent).toBe('Pending comment')
+  } finally { await act(async () => root.unmount()) }
+})
