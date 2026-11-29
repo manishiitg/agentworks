@@ -311,7 +311,8 @@ func forEachProjectOfOwner(ctx context.Context, claims *UserClaims, profile agen
 		if !projectDiscoveryRootIsCurrent(projectRoot) {
 			continue
 		}
-		if sharedOnly && !crewSharedWith(projectRoot, claims.UserID) && !crewIsCoOwner(projectRoot, claims.UserID) {
+		// One check: crewSharedWith is crewIsCoOwner, and each call reads every Team on the server (#2989).
+		if sharedOnly && !crewSharedWith(projectRoot, claims.UserID) {
 			continue
 		}
 
