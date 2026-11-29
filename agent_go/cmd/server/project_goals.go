@@ -59,7 +59,14 @@ type crewPanelProjectGoal struct {
 	NeedPerDay float64 `json:"need_per_day,omitempty"`
 	DaysLeft   int     `json:"days_left,omitempty"`
 	OpenTasks  int     `json:"open_tasks,omitempty"`
+	LastRead   int64   `json:"last_read_at,omitempty"`
+	QuietDays  int     `json:"quiet_days,omitempty"` // whole days without a reading on a goal still worked on; set from 2 days
 }
+
+// A goal is read once a day, so a worked-on goal with no reading for two days
+// means the lead's reading schedule stopped; the panel says so instead of
+// showing a number that silently stopped moving.
+const projectGoalQuietAfter = 2 * 24 * time.Hour
 
 func projectGoalNumber(v float64) string {
 	return strconv.FormatFloat(math.Round(v*100)/100, 'f', -1, 64)
@@ -69,11 +76,20 @@ func projectGoalView(list projectTaskList, g projectGoal, now time.Time) crewPan
 	view := crewPanelProjectGoal{projectGoal: g, Now: g.Start}
 	if n := len(g.Points); n > 0 {
 		view.Now = g.Points[n-1].Value
+		view.LastRead = g.Points[n-1].At
 		if n > projectGoalPointsSent {
 			view.Points = g.Points[n-projectGoalPointsSent:]
 		}
 		if days := float64(g.Points[n-1].At-g.Points[0].At) / 86400; days >= 1 {
 			view.PerDay = math.Round((g.Points[n-1].Value-g.Points[0].Value)/days*100) / 100
+		}
+	}
+	if since := g.Created; g.State == "" && since > 0 {
+		if view.LastRead > 0 {
+			since = view.LastRead
+		}
+		if quiet := now.Sub(time.Unix(since, 0)); quiet >= projectGoalQuietAfter {
+			view.QuietDays = int(quiet / (24 * time.Hour))
 		}
 	}
 	for _, t := range list.Tasks {
