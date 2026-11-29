@@ -2802,8 +2802,9 @@ export const useChatStore = create<ChatState>()(
 
         // Dismiss session so it won't be auto-restored on page refresh (fire-and-forget)
         // Skip dismiss for workflow tabs — their sessions should remain restorable via DB
-        // A tab its page feeds (a shared agent's chat) has no server session to dismiss.
-        if (tab.sessionId && tab.metadata?.mode !== 'workflow' && !tab.metadata?.externalTransport) {
+        // A tab its page feeds (a shared agent's chat) has no server session to dismiss. Nor has a teammate's chat
+        // you only watch: its session is theirs, and the server refuses the dismiss (log noise on every project open).
+        if (tab.sessionId && tab.metadata?.mode !== 'workflow' && !tab.metadata?.externalTransport && tab.metadata?.agentProfileTabCanWrite !== false) {
           logger.info('SessionStore', `Dismissing session ${tab.sessionId} (stopSession=${stopSession})`)
           agentApi.dismissSession(tab.sessionId).catch(error => {
             logger.error('SessionStore', `Failed to dismiss session ${tab.sessionId}:`, error)
