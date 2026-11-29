@@ -35,6 +35,7 @@ import { useCrewAgentsStore } from '../../components/chat/AgentCard'
 import { ProjectsEntry } from '../../components/workspace/ProjectsEntry'
 import { APP_PRODUCT_OPEN_EVENT, openAppProduct } from '../../utils/appNavigation'
 import { REPORT_SELECTION_EVENT } from '../../components/workflow/reportDocuments'
+import { PROJECT_DASHBOARD_EVENT, hasProjectDashboardRequest } from './projectDashboardOpen'
 import { GlobalHumanFeedbackPrompt } from '../../components/GlobalHumanFeedbackPrompt'
 import { ModePresetBar } from '../../components/ModePresetBar'
 import SchedulesPage from '../../components/SchedulesPage'
@@ -1470,6 +1471,16 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
     window.addEventListener(REPORT_SELECTION_EVENT, open)
     return () => window.removeEventListener(REPORT_SELECTION_EVENT, open)
   }, [selected?.workspacePath, selectWorkspaceView])
+
+  // A dashboard picked under this project in the left menu opens the Dashboard view (the panel shows that dashboard).
+  useEffect(() => {
+    const id = selected?.id
+    if (!id) return
+    const open = () => { if (hasProjectDashboardRequest(id)) selectWorkspaceView('dashboard') }
+    open()
+    window.addEventListener(PROJECT_DASHBOARD_EVENT, open)
+    return () => window.removeEventListener(PROJECT_DASHBOARD_EVENT, open)
+  }, [selected?.id, selectWorkspaceView])
 
   // The server's can_build response keeps owners/co-owners in the Builder
   // workspace. People the Crew is only shared with use its dashboard.

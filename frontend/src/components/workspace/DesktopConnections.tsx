@@ -34,6 +34,7 @@ import { PinnedCrewOrderMenu } from './PinnedCrewOrderMenu'
 import { TeamInvites } from './TeamInviteRow'
 import { useCrewAgentsStore } from '../chat/AgentCard'
 import { SidebarAgentLayout, SidebarCrewAgents, SidebarHiddenAgents } from './SidebarCrewAgents'
+import { SidebarProjectDashboards } from './SidebarProjectDashboards'
 import { sidebarAgentDisclosureClass, sidebarAgentListClass } from './sidebarAgentLayout'
 import { ArrowLeftRight, ChevronRight, Cloud, Laptop, ListPlus, Pin, Search } from 'lucide-react'
 import { SidebarSectionBlock, hasDraggedProject, readDraggedProjectKey } from './SidebarSectionBlock'
@@ -733,6 +734,6 @@ function ExpandableCrew({ projectId, connectionId, selected, initialOpen, childr
       {showHidden && hidden.map(chatRow)}
     </SidebarHiddenAgents>
     <OwnTerminalAgents projectId={projectId} connection={connectionId} nested />
-    </div>)}</div>
+    </div>)}{expanded && here && <SidebarProjectDashboards projectId={projectId} />}</div>
 }
 
