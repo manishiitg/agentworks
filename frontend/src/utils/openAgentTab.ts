@@ -1,4 +1,5 @@
 import { closeTerminalConversation } from '../products/work/terminalConversationSelection'
+import { useProjectDashboardPage } from '../products/work/projectDashboardOpen'
 import { markViewSwitchStart } from './chatDeliveryTelemetry'
 import { useChatStore } from '../stores/useChatStore'
 import { activateTab } from './activateTab'
@@ -8,6 +9,8 @@ import { currentProductRoute, productRoutePath } from './productRoutes'
 /** Open the selected agent through its admitted Crew route. */
 export function openAgentTab(tabId: string) {
   closeTerminalConversation()
+  // Clicking an agent, even the one already selected, leaves a full-width dashboard for its chat.
+  useProjectDashboardPage.getState().close()
   const state = useChatStore.getState()
   const tab = state.chatTabs[tabId]
   if (tab && state.activeTabId !== tabId) markViewSwitchStart(tab.metadata?.agentProfileConversationKey)
