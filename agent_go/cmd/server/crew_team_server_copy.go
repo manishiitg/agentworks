@@ -34,6 +34,10 @@ type crewTeamCopyReasonKey struct{}
 // crewTeamTransportKey carries an in-process transport for the team sync calls (crewTeamHTTPClient).
 type crewTeamTransportKey struct{}
 
+// crewTeamTimeoutKey lets slow Team transfers (such as downloading a large forked conversation) wait longer than
+// desktopHTTPClient's 20 s timeout while keeping its no-redirect rule (#4884).
+type crewTeamTimeoutKey struct{}
+
 // crewTeamInProcess serves a team sync request inside this server, as the member it belongs to.
 type crewTeamInProcess struct {
 	handler http.Handler
@@ -57,10 +61,15 @@ func (t crewTeamInProcess) RoundTrip(req *http.Request) (*http.Response, error) 
 
 // crewTeamHTTPClient is the client team sync calls use: the in-process one for a server copy, else the Mac's.
 func crewTeamHTTPClient(ctx context.Context) *http.Client {
+	client := desktopHTTPClient()
 	if transport, ok := ctx.Value(crewTeamTransportKey{}).(http.RoundTripper); ok {
-		return &http.Client{Transport: transport, Timeout: 2 * time.Minute}
+		client.Transport = transport
+		client.Timeout = 2 * time.Minute
 	}
-	return desktopHTTPClient()
+	if timeout, ok := ctx.Value(crewTeamTimeoutKey{}).(time.Duration); ok && timeout >= 0 {
+		client.Timeout = timeout
+	}
+	return client
 }
 
 // crewTeamServerHandler serves in-process Team sync rounds. Every round reuses one router.

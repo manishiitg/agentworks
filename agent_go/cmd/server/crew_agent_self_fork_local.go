@@ -99,7 +99,7 @@ func launchCrewForkJob(r *http.Request, claims *UserClaims, job *crewSelfForkJob
 	job.ID, job.Owner, job.Updated = uuid.NewString(), claims.UserID, time.Now()
 	crewSelfForkJobs.Lock()
 	for id, old := range crewSelfForkJobs.byID {
-		if time.Since(old.Updated) > time.Hour {
+		if (old.Stage == "done" || old.Stage == "failed") && time.Since(old.Updated) > time.Hour {
 			delete(crewSelfForkJobs.byID, id)
 		}
 	}
@@ -107,7 +107,8 @@ func launchCrewForkJob(r *http.Request, claims *UserClaims, job *crewSelfForkJob
 	snapshot := *job
 	crewSelfForkJobs.Unlock()
 	// The job outlives this request; it keeps the caller's identity, not its cancellation.
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 30*time.Minute)
+	// Allow up to 2 hours for multi-GB fork downloads (#4884).
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 2*time.Hour)
 	detached := r.Clone(ctx)
 	go func() {
 		defer cancel()
@@ -141,7 +142,7 @@ func (api *StreamingAPI) handleCrewAgentForkJobs(w http.ResponseWriter, r *http.
 	jobs := []crewSelfForkJob{}
 	crewSelfForkJobs.Lock()
 	for _, job := range crewSelfForkJobs.byID {
-		if job.Owner == claims.UserID && job.Project == project && time.Since(job.Updated) < time.Hour {
+		if job.Owner == claims.UserID && job.Project == project && (job.Stage != "done" && job.Stage != "failed" || time.Since(job.Updated) < time.Hour) {
 			jobs = append(jobs, *job)
 		}
 	}
@@ -195,7 +196,7 @@ func (api *StreamingAPI) runCrewAgentSelfForkLocal(r *http.Request, claims *User
 	base := "/api/crew-teams/" + url.PathEscape(binding.PeerProjectID) + "/agent-forks"
 	query := "?pair=" + url.QueryEscape(binding.PairID)
 	var offer crewAgentFork
-	if err = crewTeamRemoteJSON(r.Context(), claims.UserID, connection, http.MethodPost, base+query, map[string]string{"operation": "self", "agent_id": agent}, &offer); err != nil {
+	if err = crewTeamRemoteJSON(context.WithValue(r.Context(), crewTeamTimeoutKey{}, crewForkTransferTimeout), claims.UserID, connection, http.MethodPost, base+query, map[string]string{"operation": "self", "agent_id": agent}, &offer); err != nil {
 		return nil, fail(409, laptopActionErrorText(err.Error()), "server", err)
 	}
 	if job != nil && job.Name == "" {

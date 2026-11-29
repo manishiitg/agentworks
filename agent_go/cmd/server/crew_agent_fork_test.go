@@ -353,6 +353,11 @@ func TestCrewAgentSelfForkSourceAndHiddenBoundary(t *testing.T) {
 	if state, err := crewroot.StateRoot(); err != nil || os.Remove(filepath.Join(state, "crew-sync", team.ProjectID+".json")) != nil {
 		t.Fatal("could not put the maker back online", err)
 	}
+	// #4884: Mac fork transfers must not hit desktopHTTPClient's 20 s timeout mid-body while keeping no-redirect.
+	client := crewTeamHTTPClient(context.WithValue(t.Context(), crewTeamTimeoutKey{}, crewForkTransferTimeout))
+	if client.Timeout != 0 || client.CheckRedirect == nil || client.CheckRedirect(nil, nil) != http.ErrUseLastResponse {
+		t.Fatalf("fork transfer HTTP client lost no-timeout or no-redirect rule: timeout=%v", client.Timeout)
+	}
 	// The recipient never becomes the source owner, and the original is unchanged.
 	if offer.Sender != "owner" || offer.Recipient != "other" || offer.CopyAgentID == source.ID || team.Agents[source.ID].OwnerID != "owner" {
 		t.Fatal("self fork transferred source ownership")
