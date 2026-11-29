@@ -11,10 +11,10 @@ import (
 )
 
 // Continue online (#4520) copies the files a chat changed to the server; a .env file may hold key values and never
-// leaves the Mac (keys go to the online project's vault by name).
+// leaves the Mac (keys go to the online project's vault by name), not even when the Mac agent adds it to the plan.
 func TestContinueOnlineNeverCopiesEnvFiles(t *testing.T) {
 	root := t.TempDir()
-	for name, body := range map[string]string{"notes/plan.md": "plan", ".env": "TOKEN=x", "src/.env.local": "TOKEN=y"} {
+	for name, body := range map[string]string{"notes/plan.md": "plan", ".env": "TOKEN=x", "src/.env.local": "TOKEN=y", ".agentworks/mockups/a.html": "<p>"} {
 		path := filepath.Join(root, name)
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 			t.Fatal(err)
@@ -39,10 +39,19 @@ func TestContinueOnlineNeverCopiesEnvFiles(t *testing.T) {
 	if len(plan.Skipped) != 2 {
 		t.Fatalf("skipped = %v, want both .env files named as not copied", plan.Skipped)
 	}
+	roots := crewroot.Roots{Files: root}
+	if why := plan.addFile("src/.env.local", "needs the keys", roots); why == "" {
+		t.Fatal("the agent added a .env file to the plan")
+	}
+	// A file from a hidden folder goes under the same path without the dots (the server takes no hidden folders).
+	if why := plan.addFile(".agentworks/mockups/a.html", "the approved mockup", roots); why != "" || plan.Files[1].To != "from-mac/agentworks/mockups/a.html" {
+		t.Fatalf("add hidden-folder file: why=%q files=%+v", why, plan.Files)
+	}
 }
 
 // The pushed branch carries only the chat's own uncommitted files on top of HEAD: other uncommitted work in the same
-// folder stays on the Mac (it was about to go along with an unrelated edit, #4520).
+// folder is listed unticked and stays on the Mac unless the agent keeps it (it was about to go along with an unrelated
+// edit, #4520).
 func TestContinueOnlineBranchHasOnlyTheChatsFiles(t *testing.T) {
 	root := t.TempDir()
 	git := func(args ...string) string {
@@ -72,8 +81,8 @@ func TestContinueOnlineBranchHasOnlyTheChatsFiles(t *testing.T) {
 		llmtypes.ToolCall{ID: "1", Type: "function", FunctionCall: &llmtypes.FunctionCall{Name: "Edit", Arguments: `{"file_path":"` + filepath.Join(root, "chat.txt") + `"}`}},
 	}}}}
 	continueOnlineCollectFiles(plan, crewroot.Roots{Files: t.TempDir()})
-	if len(plan.Repos) != 1 || plan.Repos[0].Changed != 1 {
-		t.Fatalf("repos = %+v, want the repository with the chat's one changed file", plan.Repos)
+	if len(plan.Repos) != 1 || plan.Repos[0].Changed != 1 || len(plan.Repos[0].Files) != 2 {
+		t.Fatalf("repos = %+v, want the repository with the chat's one changed file ticked and the other listed", plan.Repos)
 	}
 	sha, err := continueOnlineSnapshot(plan.Repos[0])
 	if err != nil {

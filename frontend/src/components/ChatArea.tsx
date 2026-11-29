@@ -34,6 +34,7 @@ import { ChatToolChanges } from './chat/ChatToolChanges'
 import { ChatLinkStatus } from './chat/ChatLinkStatus'
 import { NotifyNudge } from './chat/NotifyNudge'
 import { ComposerPendingPrompt } from './chat/ComposerPendingPrompt'
+import { ContinueOnlinePlanCard } from './chat/ContinueOnline'
 import { currentTurnActivity } from '../utils/turnStart'
 import { codingAgentQuestionCards, questionsOfThisTurn, takesTypedAnswer, typedAnswers, withClosedQuestions, type CodingAgentQuestionAnswerHandler } from '../utils/codingAgentQuestions'
 import { StepInspectionTabs } from './chat/StepInspectionTabs'
@@ -3928,6 +3929,11 @@ const ChatAreaInner = forwardRef((props: ChatAreaProps, ref: ForwardedRef<ChatAr
           outside ChatArea and therefore never exposes a composer. */}
       {canDockCodingAgentQuestion && dockedCodingAgentPrompt && (
         <ComposerPendingPrompt key={`${dockedCodingAgentPrompt.provider}:${dockedCodingAgentPrompt.promptId}`} prompt={dockedCodingAgentPrompt} onAnswer={answerCodingAgentQuestion} />
+      )}
+      {/* Continue online (#4520 v3): the Mac agent's plan, moved from here. Only a chat running on this Mac has one;
+          the Mac's backend answers with nothing for every other chat. */}
+      {!hideInput && !observingOwnerTab && activeTab?.metadata?.agentProfileProjectId && activeTab.metadata.agentProfileChatLocation !== 'mac' && (
+        <ContinueOnlinePlanCard key={activeTab.tabId} project={activeTab.metadata.agentProfileProjectId} chatKey={activeTab.metadata.agentProfileConversationKey || activeTab.metadata.agentProfileProjectId} tabId={activeTab.tabId} streaming={activeTabIsStreaming} />
       )}
       {sentHere && !hideInput && !observingOwnerTab && <NotifyNudge agentName={activeTab?.name || 'the agent'} />}
       {!hideInput && !observingOwnerTab && activeSessionId && <ChatAgentsStrip sessionId={activeSessionId} tabId={activeTab?.tabId} helpers={chatHelpers} turnStartedAt={activeTabIsStreaming ? lastUserMessageAt : undefined} />}

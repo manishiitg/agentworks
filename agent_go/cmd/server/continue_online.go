@@ -3,7 +3,6 @@ package server
 import (
 	"bytes"
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"log"
@@ -14,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -47,20 +47,43 @@ type continueOnlineFile struct {
 	Path   string `json:"path"`
 	To     string `json:"to"`
 	Size   int64  `json:"size"`
+	// Dropped lines stay in the plan so the card can show what stays on the Mac and why; By is "agent" or "you" when
+	// the Mac agent or the person changed what code proposed.
+	Dropped bool   `json:"dropped,omitempty"`
+	Reason  string `json:"reason,omitempty"`
+	By      string `json:"by,omitempty"`
+}
+
+// continueOnlineRepoFile is one change git reports in a repository (git status), sent on the branch unless dropped.
+type continueOnlineRepoFile struct {
+	Path    string `json:"path"`
+	Status  string `json:"status"`
+	Dropped bool   `json:"dropped,omitempty"`
+	Reason  string `json:"reason,omitempty"`
+	By      string `json:"by,omitempty"`
+	also    string // a rename's old path, which goes with it
 }
 
 type continueOnlineRepo struct {
 	Root   string `json:"-"`
+	Origin string `json:"-"` // may carry credentials in an https remote: never shown
 	Name   string `json:"name"`
-	Origin string `json:"origin,omitempty"`
+	Remote string `json:"remote"`
 	Branch string `json:"branch"`
-	// Changed: the chat's own files with changes not yet committed; Unpushed: commits not on any remote yet.
-	Changed  int `json:"changed"`
-	Unpushed int `json:"unpushed"`
-	files    []string
+	// Checkout is where the online agent checks the branch out, inside the online project.
+	Checkout string `json:"checkout"`
+	// Changed: files sent on the branch; Unpushed: commits not on any remote yet (always sent with HEAD).
+	Changed  int                      `json:"changed"`
+	Unpushed int                      `json:"unpushed"`
+	Files    []continueOnlineRepoFile `json:"files"`
+	Dropped  bool                     `json:"dropped,omitempty"`
+	Reason   string                   `json:"reason,omitempty"`
+	// Fetch: "ok" (public, or the online project has GITHUB_TOKEN), "needs_key" or "unknown" (a new online project).
+	Fetch string `json:"fetch"`
 }
 
-// continueOnlinePlan is what the dialog shows and what the move copies; the Mac decides it, the browser only shows it.
+// continueOnlinePlan is what the popup and the plan card show and what the move does. Code collects it, the Mac agent
+// changes it (continue_online_propose), the person moves it from the card; the browser only shows it.
 type continueOnlinePlan struct {
 	Server      string               `json:"server"`
 	ProjectID   string               `json:"project_id,omitempty"`
@@ -74,16 +97,44 @@ type continueOnlinePlan struct {
 	Skipped     []string             `json:"skipped"`
 	Problem     string               `json:"problem,omitempty"`
 	Ready       bool                 `json:"ready"`
+	// The online project's GITHUB_TOKEN: whether the person may add it (owner or co-owner), else who to ask.
+	CanAddKey bool   `json:"can_add_key,omitempty"`
+	OwnerName string `json:"owner_name,omitempty"`
+
+	// The card: set by continue_online_propose, then by the move.
+	ID     string               `json:"id,omitempty"`
+	Status string               `json:"status,omitempty"` // proposed, moving, moved or failed
+	Note   string               `json:"note,omitempty"`
+	Steps  []continueOnlineStep `json:"steps,omitempty"`
+	Done   *continueOnlineDone  `json:"done,omitempty"`
 
 	history    []llmtypes.MessageContent
 	conn       desktopConnection
 	team       string
 	macProject string
 	macName    string
+	macRoot    string // the Mac project's virtual root: its GitHub connection
+	files      string // the Mac project's files folder
 	sourceKey  string // the Mac chat's key: the online agent hangs under it in the Mac's left menu
 }
 
-// handleContinueOnlinePlan is GET /crew-teams/{project}/continue-online?key=<chat key> on the Mac: the readiness check.
+type continueOnlineStep struct {
+	Text  string `json:"text"`
+	State string `json:"state"` // running, done or failed
+}
+
+type continueOnlineDone struct {
+	Project      string `json:"project"`
+	ProjectName  string `json:"project_name"`
+	Agent        string `json:"agent"`
+	ChatID       string `json:"chat_id"`
+	Reply        string `json:"reply,omitempty"`
+	StillWorking bool   `json:"still_working,omitempty"`
+	// FollowUp is the message for the Mac agent when the online agent asked for something.
+	FollowUp string `json:"follow_up,omitempty"`
+}
+
+// handleContinueOnlinePlan is GET /crew-teams/{project}/continue-online?key=<chat key> on the Mac: the popup.
 func (api *StreamingAPI) handleContinueOnlinePlan(w http.ResponseWriter, r *http.Request) {
 	claims := GetUserFromContext(r.Context())
 	project := mux.Vars(r)["project"]
@@ -100,7 +151,7 @@ func (api *StreamingAPI) handleContinueOnlinePlan(w http.ResponseWriter, r *http
 }
 
 // collectContinueOnline reads the chat and decides where it goes and what is copied. A missing Team or sign-in is a
-// Problem the dialog shows, not an error.
+// Problem the popup shows, not an error.
 func (api *StreamingAPI) collectContinueOnline(ctx context.Context, userID, macProject, chatKey string) (*continueOnlinePlan, error) {
 	chatKey = strings.TrimSpace(chatKey)
 	if chatKey == "" {
@@ -118,7 +169,7 @@ func (api *StreamingAPI) collectContinueOnline(ctx context.Context, userID, macP
 	if err != nil || !found || roots.Owner != userID {
 		return nil, fmt.Errorf("only your own chat in your own project can continue online")
 	}
-	plan := &continueOnlinePlan{Chat: firstNonEmptyTrimmed(record.Title, "Agent"), macProject: macProject, Repos: []continueOnlineRepo{}, Files: []continueOnlineFile{}, Setup: []continueOnlineFile{}, Skipped: []string{}}
+	plan := &continueOnlinePlan{Chat: firstNonEmptyTrimmed(record.Title, "Agent"), macProject: macProject, macRoot: roots.Virtual, files: roots.Files, Repos: []continueOnlineRepo{}, Files: []continueOnlineFile{}, Setup: []continueOnlineFile{}, Skipped: []string{}}
 	plan.macName = continueOnlineProjectName(ctx, record.WorkspacePath, roots)
 	plan.sourceKey = chatKey
 	data, err := ReadChatHistoryConversation(userID, record.SessionID, record.WorkspacePath)
@@ -144,8 +195,9 @@ func (api *StreamingAPI) collectContinueOnline(ctx context.Context, userID, macP
 	if len(plan.history) == 0 {
 		plan.Problem = "This chat has no saved conversation yet. Send it a message first."
 	}
-	api.continueOnlineDestination(ctx, plan)
+	api.continueOnlineDestination(ctx, userID, plan)
 	continueOnlineCollectFiles(plan, roots)
+	api.continueOnlineFetchCheck(ctx, userID, plan)
 	plan.Ready = plan.Problem == ""
 	return plan, nil
 }
@@ -166,7 +218,7 @@ func continueOnlineProjectName(ctx context.Context, workspace string, roots crew
 }
 
 // continueOnlineDestination picks the one place the chat goes: the Team's online project, else a new one.
-func (api *StreamingAPI) continueOnlineDestination(ctx context.Context, plan *continueOnlinePlan) {
+func (api *StreamingAPI) continueOnlineDestination(ctx context.Context, userID string, plan *continueOnlinePlan) {
 	local, binding, conn, err := api.desktopCrewChatBinding(ctx, plan.macProject)
 	if err != nil {
 		plan.Problem = firstNonEmptyTrimmed(plan.Problem, "Turn on this project's Team and sign in to your company's server first (Team panel), so the chat has an online project to go to.")
@@ -191,29 +243,98 @@ func (api *StreamingAPI) continueOnlineDestination(ctx context.Context, plan *co
 		}
 	}
 	plan.NewProject, plan.ProjectName = true, strings.TrimSpace(plan.macName+" online")
+	plan.CanAddKey = false // the new project's vault exists only after the move makes it
+}
+
+// continueOnlineFetchCheck says for each repository whether the online agent can fetch its branch: a public
+// repository always, a private one when the online project's vault has GITHUB_TOKEN.
+func (api *StreamingAPI) continueOnlineFetchCheck(ctx context.Context, userID string, plan *continueOnlinePlan) {
+	if len(plan.Repos) == 0 || plan.team == "" {
+		return
+	}
+	hasKey := false
+	if plan.ProjectID != "" {
+		var check struct {
+			GitHubToken bool   `json:"github_token"`
+			CanAddKeys  bool   `json:"can_add_keys"`
+			OwnerName   string `json:"owner_name"`
+		}
+		if err := crewTeamRemoteJSON(ctx, userID, plan.conn, http.MethodGet, "/api/crew-teams/"+url.PathEscape(plan.team)+"/continue-from-mac?project="+url.QueryEscape(plan.ProjectID), nil, &check); err == nil {
+			hasKey, plan.CanAddKey, plan.OwnerName = check.GitHubToken, check.CanAddKeys, check.OwnerName
+		}
+	}
+	for i := range plan.Repos {
+		repo := &plan.Repos[i]
+		switch {
+		case hasKey || continueOnlinePublic(repo.Origin):
+			repo.Fetch = "ok"
+		case plan.NewProject:
+			repo.Fetch = "unknown"
+		default:
+			repo.Fetch = "needs_key"
+		}
+	}
+}
+
+// continueOnlinePublic is whether anyone can fetch the repository, asked without this Mac's own credentials.
+func continueOnlinePublic(origin string) bool {
+	https := continueOnlineHTTPS(origin)
+	if https == "" {
+		return false
+	}
+	_, err := continueOnlineGitRun("", 10*time.Second, []string{"GIT_ASKPASS=true", "SSH_ASKPASS=true", "GIT_CONFIG_NOSYSTEM=1"}, "-c", "credential.helper=", "ls-remote", "--exit-code", https, "HEAD")
+	return err == nil
+}
+
+// continueOnlineHTTPS is the repository's https address without credentials, the one the online agent fetches.
+func continueOnlineHTTPS(origin string) string {
+	origin = strings.TrimSpace(origin)
+	if u, err := url.Parse(origin); err == nil && u.Host != "" {
+		return "https://" + u.Host + u.Path // ssh://git@host/path and https://user:token@host/path alike
+	}
+	if _, rest, ok := strings.Cut(origin, "@"); ok { // git@host:owner/repo.git
+		if host, path, ok := strings.Cut(rest, ":"); ok {
+			return "https://" + host + "/" + strings.TrimPrefix(path, "/")
+		}
+	}
+	return ""
 }
 
 var continueOnlinePatchFile = regexp.MustCompile(`(?m)^\*\*\* (?:Update|Add) File: (.+)$`)
+var continueOnlineCommandDir = regexp.MustCompile(`(?:^|[\s;&|(])(?:cd|-C)\s+["']?([~/][^\s"';&|)]*)`)
 
-// continueOnlineCollectFiles finds the files the chat changed (from its write and edit tool calls), then splits them:
-// files tracked in a git repository travel on a pushed branch, the rest are copied under from-mac/.
-func continueOnlineCollectFiles(plan *continueOnlinePlan, roots crewroot.Roots) {
-	paths, seen := []string{}, map[string]bool{}
-	add := func(raw string) {
+// continueOnlineChatPaths reads the chat's tool calls: the files it wrote or edited, and every folder it worked in
+// (paths it read or wrote, cd and git -C in shell commands), which is where its repositories are.
+func continueOnlineChatPaths(history []llmtypes.MessageContent, roots crewroot.Roots) (written, touched []string) {
+	seen, seenDir := map[string]bool{}, map[string]bool{}
+	abs := func(raw string) string {
 		raw = strings.TrimSpace(raw)
 		if raw == "" {
-			return
+			return ""
+		}
+		if strings.HasPrefix(raw, "~/") {
+			if home, err := os.UserHomeDir(); err == nil {
+				raw = filepath.Join(home, raw[2:])
+			}
 		}
 		if !filepath.IsAbs(raw) {
 			raw = filepath.Join(roots.Files, raw)
 		}
-		raw = filepath.Clean(raw)
-		if !seen[raw] {
-			seen[raw] = true
-			paths = append(paths, raw)
+		return filepath.Clean(raw)
+	}
+	touch := func(path string, dir bool) {
+		if path == "" {
+			return
+		}
+		if !dir {
+			path = filepath.Dir(path)
+		}
+		if !seenDir[path] {
+			seenDir[path] = true
+			touched = append(touched, path)
 		}
 	}
-	for _, message := range plan.history {
+	for _, message := range history {
 		for _, part := range message.Parts {
 			var call *llmtypes.ToolCall
 			switch c := part.(type) {
@@ -222,116 +343,152 @@ func continueOnlineCollectFiles(plan *continueOnlinePlan, roots crewroot.Roots) 
 			case *llmtypes.ToolCall:
 				call = c
 			}
-			if call == nil || call.FunctionCall == nil || !continueOnlineWriteTool(call.FunctionCall.Name) {
+			if call == nil || call.FunctionCall == nil {
 				continue
 			}
 			var args map[string]any
 			if json.Unmarshal([]byte(call.FunctionCall.Arguments), &args) != nil {
 				continue
 			}
+			write := continueOnlineWriteTool(call.FunctionCall.Name)
 			for _, key := range []string{"file_path", "path", "notebook_path"} {
 				if value, ok := args[key].(string); ok {
-					add(value)
+					path := abs(value)
+					touch(path, false)
+					if write && path != "" && !seen[path] {
+						seen[path] = true
+						written = append(written, path)
+					}
+				}
+			}
+			for _, key := range []string{"cwd", "workdir", "directory"} {
+				if value, ok := args[key].(string); ok {
+					touch(abs(value), true)
 				}
 			}
 			for _, key := range []string{"patch", "input", "command"} {
-				if value, ok := args[key].(string); ok {
-					for _, m := range continueOnlinePatchFile.FindAllStringSubmatch(value, -1) {
-						add(m[1])
+				value, ok := args[key].(string)
+				if !ok {
+					continue
+				}
+				for _, m := range continueOnlineCommandDir.FindAllStringSubmatch(value, -1) {
+					touch(abs(m[1]), true)
+				}
+				if !write {
+					continue
+				}
+				for _, m := range continueOnlinePatchFile.FindAllStringSubmatch(value, -1) {
+					if path := abs(m[1]); path != "" && !seen[path] {
+						seen[path] = true
+						written = append(written, path)
+						touch(path, false)
 					}
 				}
 			}
 		}
 	}
-	repos, toplevel := map[string]*continueOnlineRepo{}, map[string]string{}
-	used, total := map[string]bool{}, int64(0)
-	// Files left behind for the same reason are counted on one line, not listed one by one.
-	overLimit, private := 0, 0
-	defer func() {
-		if private > 0 {
-			plan.Skipped = append(plan.Skipped, continueOnlineCount(private, "file")+" in hidden folders stay on this Mac")
-		}
-		if overLimit > 0 {
-			plan.Skipped = append(plan.Skipped, continueOnlineCount(overLimit, "file")+" over the copy limit stay on this Mac")
-		}
-	}()
-	copyFile := func(path, to string, size int64, list *[]continueOnlineFile) {
-		if len(plan.Files)+len(plan.Setup) >= continueOnlineMaxFiles || total+size > continueOnlineTotalLimit {
-			overLimit++
-			return
-		}
-		// The server never takes hidden folders or instruction files as project files (workflowfiles.ProtectedWrite).
-		if wf.ProtectedWrite(to) {
-			private++
-			return
-		}
-		for n := 2; used[to]; n++ {
-			ext := filepath.Ext(to)
-			to = strings.TrimSuffix(to, ext) + fmt.Sprintf("-%d", n) + ext
-		}
-		used[to], total = true, total+size
-		*list = append(*list, continueOnlineFile{Source: path, Path: continueOnlineShow(path, roots), To: to, Size: size})
-	}
+	return written, touched
+}
+
+// continueOnlineCollectFiles is code's proposal. Repositories the chat worked in go on a pushed branch: every change
+// git reports, with the files the chat's own tools wrote ticked and the rest unticked (other uncommitted work stays on
+// the Mac unless the agent keeps it, #4520). Other files the chat wrote are copied under from-mac/, then the project's
+// instructions, memory and skills.
+func continueOnlineCollectFiles(plan *continueOnlinePlan, roots crewroot.Roots) {
+	written, touched := continueOnlineChatPaths(plan.history, roots)
+	touched = append(touched, roots.Files)
 	stamp := time.Now().Format("20060102-1504")
-	for _, path := range paths {
-		info, err := os.Stat(path)
-		if err != nil || !info.Mode().IsRegular() {
-			continue // removed since, or not a file
+	tops, toplevel, names := []string{}, map[string]string{}, map[string]bool{}
+	topOf := func(dir string) string {
+		for d := dir; d != "" && d != "/" && d != "."; d = filepath.Dir(d) {
+			if info, err := os.Stat(d); err == nil && info.IsDir() {
+				dir = d
+				break
+			}
 		}
-		base, slashed := filepath.Base(path), filepath.ToSlash(path)
-		switch {
-		case strings.HasPrefix(base, ".env"):
-			plan.Skipped = append(plan.Skipped, continueOnlineShow(path, roots)+" (may hold keys; add keys to the online project's vault)")
-			continue
-		case strings.Contains(slashed, "/.git/") || strings.Contains(slashed, "/node_modules/"):
-			continue
-		case info.Size() > continueOnlineFileLimit:
-			plan.Skipped = append(plan.Skipped, continueOnlineShow(path, roots)+" (larger than 10 MB)")
-			continue
-		}
-		dir := filepath.Dir(path)
 		top, known := toplevel[dir]
 		if !known {
 			top = continueOnlineGit(dir, "rev-parse", "--show-toplevel")
 			toplevel[dir] = top
 		}
-		if top != "" {
-			rel, _ := filepath.Rel(top, path)
-			if continueOnlineGit(top, "ls-files", "--", rel) != "" {
-				repo := repos[top]
-				if repo == nil {
-					repo = &continueOnlineRepo{Root: top, Name: filepath.Base(top), Origin: continueOnlineGit(top, "remote", "get-url", "origin")}
-					repo.Branch = "agentworks/continue-" + continueOnlineSlug(plan.Chat) + "-" + stamp
-					repos[top] = repo
-				}
-				if repo.Origin != "" {
-					repo.files = append(repo.files, rel)
-					if continueOnlineGit(top, "status", "--porcelain", "--", rel) != "" {
-						repo.Changed++
-					}
-					continue
-				}
-				// No origin to push to: the file is copied like any other.
-			}
-		}
-		to := "from-mac/" + base
-		if rel, err := filepath.Rel(roots.Files, path); err == nil && !strings.HasPrefix(rel, "..") {
-			to = "from-mac/" + filepath.ToSlash(rel)
-		}
-		copyFile(path, to, info.Size(), &plan.Files)
+		return top
 	}
-	// A repository goes along only when the chat's own work in it is not on the remote yet: its changed files, or
-	// commits not pushed anywhere. Work already pushed is reachable online as it is.
-	for _, repo := range repos {
-		if repo.Origin == "" {
+	repos := map[string]*continueOnlineRepo{}
+	for _, dir := range touched {
+		top := topOf(dir)
+		if top == "" || repos[top] != nil {
 			continue
 		}
-		_, _ = fmt.Sscan(continueOnlineGit(repo.Root, "rev-list", "--count", "HEAD", "--not", "--remotes"), &repo.Unpushed)
-		if repo.Changed > 0 || repo.Unpushed > 0 {
+		origin := continueOnlineGit(top, "remote", "get-url", "origin")
+		if origin == "" {
+			continue // nothing to push to: its files are copied like any other
+		}
+		repo := &continueOnlineRepo{Root: top, Origin: origin, Remote: continueOnlineRemoteName(origin), Files: []continueOnlineRepoFile{}}
+		repo.Name = strings.TrimSuffix(filepath.Base(continueOnlineHTTPS(origin)), ".git")
+		if repo.Name == "" || repo.Name == "." || names[repo.Name] {
+			repo.Name = filepath.Base(top) // two checkouts of one repository (worktrees) keep apart
+		}
+		names[repo.Name] = true
+		repo.Branch = "agentworks/continue-" + continueOnlineSlug(plan.Chat) + "-" + stamp
+		repo.Checkout = "code/" + repo.Name
+		repos[top] = repo
+		tops = append(tops, top)
+	}
+	// The chat's own writes, relative to each repository.
+	chatFiles := map[string]map[string]bool{}
+	for _, path := range written {
+		if top := topOf(filepath.Dir(path)); repos[top] != nil {
+			if chatFiles[top] == nil {
+				chatFiles[top] = map[string]bool{}
+			}
+			rel, _ := filepath.Rel(top, path)
+			chatFiles[top][filepath.ToSlash(rel)] = true
+		}
+	}
+	for _, top := range tops {
+		repo := repos[top]
+		listed, more := continueOnlineStatus(top), 0
+		for _, f := range listed {
+			if chatFiles[top][f.Path] || (f.also != "" && chatFiles[top][f.also]) {
+				repo.Files = append(repo.Files, f)
+				continue
+			}
+			if len(repo.Files) >= 200 {
+				more++
+				continue
+			}
+			f.Dropped, f.Reason = true, "Not written by this chat's file tools; keep it if a shell command in this chat made it."
+			repo.Files = append(repo.Files, f)
+		}
+		if more > 0 {
+			plan.Skipped = append(plan.Skipped, continueOnlineCount(more, "more changed file")+" in "+repo.Name+" stay on this Mac")
+		}
+		_, _ = fmt.Sscan(continueOnlineGit(top, "rev-list", "--count", "HEAD", "--not", "--remotes"), &repo.Unpushed)
+		repo.count()
+		if len(repo.Files) > 0 || repo.Unpushed > 0 {
 			plan.Repos = append(plan.Repos, *repo)
 		}
 	}
 	sort.Slice(plan.Repos, func(i, j int) bool { return plan.Repos[i].Name < plan.Repos[j].Name })
+	used, total := map[string]bool{}, int64(0)
+	for _, path := range written {
+		top := topOf(filepath.Dir(path))
+		if repo := repos[top]; repo != nil {
+			rel, _ := filepath.Rel(top, path)
+			// Listed by git, or tracked and unchanged (already on the remote): the branch carries it. A file git
+			// ignores is copied like any other.
+			if repo.has(filepath.ToSlash(rel)) || continueOnlineGit(top, "ls-files", "--", rel) != "" {
+				continue
+			}
+		}
+		if file, why := continueOnlineFileFor(path, roots, used, &total, len(plan.Files)+len(plan.Setup)); why != "" {
+			if why != "-" {
+				plan.Skipped = append(plan.Skipped, continueOnlineShow(path, roots)+" ("+why+")")
+			}
+		} else {
+			plan.Files = append(plan.Files, file)
+		}
+	}
 	// The project's own instructions, memory and skills, for the online agent to read.
 	setup := []string{}
 	for _, name := range []string{"PROJECT_INSTRUCTIONS.md", "AGENTS.md", "MEMORY.md"} {
@@ -344,10 +501,9 @@ func continueOnlineCollectFiles(plan *continueOnlinePlan, roots crewroot.Roots) 
 	}
 	for _, path := range setup {
 		info, err := os.Stat(path)
-		if err != nil || !info.Mode().IsRegular() || info.Size() > continueOnlineFileLimit || seen[path] {
+		if err != nil || !info.Mode().IsRegular() || info.Size() > continueOnlineFileLimit {
 			continue
 		}
-		seen[path] = true
 		rel := filepath.Base(path)
 		if rel == "AGENTS.md" {
 			rel = "AGENTS.mac.md" // an AGENTS.md is an instruction file the server keeps private; this copy is for reading
@@ -355,8 +511,103 @@ func continueOnlineCollectFiles(plan *continueOnlinePlan, roots crewroot.Roots) 
 		if strings.HasSuffix(path, "SKILL.md") {
 			rel = "skills/" + filepath.Base(filepath.Dir(path)) + "/SKILL.md"
 		}
-		copyFile(path, "from-mac/setup/"+rel, info.Size(), &plan.Setup)
+		to := "from-mac/setup/" + rel
+		if used[to] || total+info.Size() > continueOnlineTotalLimit || len(plan.Files)+len(plan.Setup) >= continueOnlineMaxFiles {
+			continue
+		}
+		used[to], total = true, total+info.Size()
+		plan.Setup = append(plan.Setup, continueOnlineFile{Source: path, Path: continueOnlineShow(path, roots), To: to, Size: info.Size()})
 	}
+}
+
+// continueOnlineFileFor checks one file for copying and says where it goes. why is the reason it stays on the Mac
+// ("-": nothing to say, such as a folder or a file under .git).
+func continueOnlineFileFor(path string, roots crewroot.Roots, used map[string]bool, total *int64, count int) (continueOnlineFile, string) {
+	info, err := os.Stat(path)
+	if err != nil || !info.Mode().IsRegular() {
+		return continueOnlineFile{}, "-" // removed since, or not a file
+	}
+	base, slashed := filepath.Base(path), filepath.ToSlash(path)
+	switch {
+	case strings.HasPrefix(base, ".env"):
+		return continueOnlineFile{}, "may hold keys; add keys to the online project's vault"
+	case strings.Contains(slashed, "/.git/") || strings.Contains(slashed, "/node_modules/"):
+		return continueOnlineFile{}, "-"
+	case info.Size() > continueOnlineFileLimit:
+		return continueOnlineFile{}, "larger than 10 MB"
+	case count >= continueOnlineMaxFiles || *total+info.Size() > continueOnlineTotalLimit:
+		return continueOnlineFile{}, "over the copy limit"
+	}
+	to := "from-mac/" + base
+	if rel, err := filepath.Rel(roots.Files, path); err == nil && !strings.HasPrefix(rel, "..") {
+		to = "from-mac/" + filepath.ToSlash(rel)
+	}
+	// The server takes no hidden folders as project files: a file from one goes under the same path without the dots.
+	parts := strings.Split(to, "/")
+	for i, part := range parts {
+		if trimmed := strings.TrimLeft(part, "."); trimmed != part {
+			parts[i] = firstNonEmptyTrimmed(trimmed, "_")
+		}
+	}
+	to = strings.Join(parts, "/")
+	if wf.ProtectedWrite(to) {
+		return continueOnlineFile{}, "the server keeps files like this private"
+	}
+	for n := 2; used[to]; n++ {
+		ext := filepath.Ext(to)
+		to = strings.TrimSuffix(to, ext) + fmt.Sprintf("-%d", n) + ext
+	}
+	used[to], *total = true, *total+info.Size()
+	return continueOnlineFile{Source: path, Path: continueOnlineShow(path, roots), To: to, Size: info.Size()}, ""
+}
+
+// continueOnlineStatus is every change git reports in the repository, new files listed one by one.
+func continueOnlineStatus(top string) []continueOnlineRepoFile {
+	out, err := continueOnlineGitRaw(top, 20*time.Second, nil, "status", "--porcelain=v1", "-z", "--untracked-files=all")
+	if err != nil {
+		return nil
+	}
+	files := []continueOnlineRepoFile{}
+	entries := strings.Split(out, "\x00")
+	for i := 0; i < len(entries); i++ {
+		entry := entries[i]
+		if len(entry) < 4 {
+			continue
+		}
+		f := continueOnlineRepoFile{Status: strings.TrimSpace(entry[:2]), Path: entry[3:]}
+		if entry[0] == 'R' || entry[0] == 'C' { // -z puts the old path in the next entry
+			if i+1 < len(entries) {
+				f.also = entries[i+1]
+				i++
+			}
+		}
+		files = append(files, f)
+	}
+	return files
+}
+
+// count recounts what goes on the branch.
+func (r *continueOnlineRepo) count() {
+	r.Changed = 0
+	for _, f := range r.Files {
+		if !f.Dropped {
+			r.Changed++
+		}
+	}
+}
+
+func (r *continueOnlineRepo) has(rel string) bool {
+	for _, f := range r.Files {
+		if f.Path == rel || f.also == rel {
+			return true
+		}
+	}
+	return false
+}
+
+// sends is whether the repository goes along: kept changes, or commits not pushed anywhere yet.
+func (r *continueOnlineRepo) sends() bool {
+	return !r.Dropped && (r.Changed > 0 || r.Unpushed > 0)
 }
 
 func continueOnlineWriteTool(name string) bool {
@@ -387,14 +638,23 @@ func continueOnlineSlug(s string) string {
 	return firstNonEmptyTrimmed(out, "chat")
 }
 
-// continueOnlineSnapshot is the commit to push: HEAD plus only this chat's uncommitted files, built in a separate
-// index so other uncommitted work in the folder, the person's staging and the stash list stay untouched.
+// continueOnlineSnapshot is the commit to push: HEAD plus only the plan's kept changes, built in a separate index so
+// other uncommitted work in the folder, the person's staging and the stash list stay untouched.
 func continueOnlineSnapshot(repo continueOnlineRepo) (string, error) {
 	head := continueOnlineGit(repo.Root, "rev-parse", "HEAD")
 	if head == "" {
 		return "", fmt.Errorf("no commit to start from")
 	}
-	if repo.Changed == 0 {
+	paths := []string{}
+	for _, f := range repo.Files {
+		if !f.Dropped {
+			paths = append(paths, f.Path)
+			if f.also != "" {
+				paths = append(paths, f.also)
+			}
+		}
+	}
+	if len(paths) == 0 {
 		return head, nil
 	}
 	index, err := os.CreateTemp("", "continue-online-index-")
@@ -407,7 +667,7 @@ func continueOnlineSnapshot(repo continueOnlineRepo) (string, error) {
 	if _, err := continueOnlineGitEnv(repo.Root, env, "read-tree", "HEAD"); err != nil {
 		return "", err
 	}
-	if _, err := continueOnlineGitEnv(repo.Root, env, append([]string{"add", "-A", "--"}, repo.files...)...); err != nil {
+	if _, err := continueOnlineGitEnv(repo.Root, env, append([]string{"add", "-A", "--"}, paths...)...); err != nil {
 		return "", err
 	}
 	tree, err := continueOnlineGitEnv(repo.Root, env, "write-tree")
@@ -435,6 +695,12 @@ func continueOnlineGitErr(dir string, timeout time.Duration, args ...string) (st
 }
 
 func continueOnlineGitRun(dir string, timeout time.Duration, env []string, args ...string) (string, error) {
+	out, err := continueOnlineGitRaw(dir, timeout, env, args...)
+	return strings.TrimSpace(out), err
+}
+
+// continueOnlineGitRaw is git's output untouched: git status -z starts with a space when the first change is unstaged.
+func continueOnlineGitRaw(dir string, timeout time.Duration, env []string, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
@@ -450,84 +716,13 @@ func continueOnlineGitRun(dir string, timeout time.Duration, env []string, args 
 		}
 		return "", fmt.Errorf("%s", firstNonEmptyTrimmed(line, err.Error()))
 	}
-	return strings.TrimSpace(string(out)), nil
-}
-
-// runContinueOnline does the move the plan describes, as the Mac project's owner signed in to the server.
-func (api *StreamingAPI) runContinueOnline(ctx context.Context, userID string, plan *continueOnlinePlan, note string) (map[string]any, error) {
-	if plan.Problem != "" {
-		return nil, fmt.Errorf("%s", plan.Problem)
-	}
-	if strings.TrimSpace(note) == "" {
-		return nil, fmt.Errorf("pass handoff_note: what the online agent needs to carry on (the task, where it stands, what is next, keys it needs)")
-	}
-	if plan.NewProject {
-		made, err := api.createOnlineProjectFromMac(ctx, userID, plan.macProject, plan.conn, plan.ProjectName)
-		if err != nil {
-			return nil, fmt.Errorf("the online project could not be made: %v", err)
-		}
-		var created struct {
-			Project string `json:"project"`
-			Name    string `json:"name"`
-		}
-		_ = json.Unmarshal([]byte(made), &created)
-		if created.Project == "" {
-			return nil, fmt.Errorf("the online project was made but its ID is unknown; open the Team panel and try again")
-		}
-		plan.ProjectID, plan.ProjectName = created.Project, firstNonEmptyTrimmed(created.Name, plan.ProjectName)
-	}
-	branches, problems := []map[string]any{}, []string{}
-	for _, repo := range plan.Repos {
-		sha, err := continueOnlineSnapshot(repo)
-		if err != nil {
-			problems = append(problems, repo.Name+": "+err.Error())
-			continue
-		}
-		if _, err := continueOnlineGitErr(repo.Root, 2*time.Minute, "push", "origin", sha+":refs/heads/"+repo.Branch); err != nil {
-			problems = append(problems, repo.Name+": push failed ("+err.Error()+")")
-			continue
-		}
-		branches = append(branches, map[string]any{"repo": repo.Name, "origin": continueOnlineRemoteName(repo.Origin), "branch": repo.Branch, "changed_files": repo.Changed, "unpushed_commits": repo.Unpushed})
-	}
-	copied := []string{}
-	for _, file := range append(append([]continueOnlineFile{}, plan.Files...), plan.Setup...) {
-		data, err := os.ReadFile(file.Source)
-		if err != nil {
-			problems = append(problems, file.Path+": could not be read")
-			continue
-		}
-		if _, err := callServerTool(ctx, userID, plan.conn, "files", map[string]any{"action": "write", "crew_id": plan.ProjectID, "path": file.To, "content_base64": base64.StdEncoding.EncodeToString(data)}); err != nil {
-			problems = append(problems, file.Path+": "+err.Error())
-			continue
-		}
-		copied = append(copied, file.To)
-	}
-	history := plan.history
-	for len(history) > 1 {
-		data, _ := json.Marshal(history)
-		if len(data) <= continueOnlineHistoryLimit {
-			break
-		}
-		history = history[len(history)/4:] // the oldest part goes first
-	}
-	message := continueOnlineFirstMessage(plan, note, branches, copied, problems)
-	var reply continueOnlineReply
-	err := api.continueOnlineRemote(ctx, userID, plan.conn, plan.team, map[string]any{"project_id": plan.ProjectID, "name": plan.Chat, "source": plan.macName, "source_key": plan.sourceKey, "message": message, "history": history}, &reply)
-	if err != nil {
-		return nil, fmt.Errorf("the online agent could not be started: %s", laptopActionErrorText(err.Error()))
-	}
-	log.Printf("[CONTINUE_ONLINE] project=%s server=%s online_project=%s chat=%s new_project=%t branches=%d files=%d problems=%d", plan.macProject, plan.conn.Name, plan.ProjectID, reply.ChatID, plan.NewProject, len(branches), len(copied), len(problems))
-	out := map[string]any{"server": plan.Server, "project": plan.ProjectID, "project_name": plan.ProjectName, "new_project": plan.NewProject, "agent": reply.Name, "chat_id": reply.ChatID, "branches": branches, "files_copied": len(copied), "skipped": plan.Skipped}
-	if len(problems) > 0 {
-		out["problems"] = problems
-	}
-	return continueOnlineReplyOut(out, reply, plan.Server), nil
+	return string(out), nil
 }
 
 // continueOnlineAnswer sends the Mac agent's answer to the online agent's question during the handoff.
 func (api *StreamingAPI) continueOnlineAnswer(ctx context.Context, userID, macProject, project, chatID, message string) (map[string]any, error) {
 	if strings.TrimSpace(project) == "" || strings.TrimSpace(chatID) == "" || strings.TrimSpace(message) == "" {
-		return nil, fmt.Errorf("pass project and chat_id from the continue_online result, and message")
+		return nil, fmt.Errorf("pass project and chat_id from the message about the online agent's question, and message")
 	}
 	_, binding, conn, err := api.desktopCrewChatBinding(ctx, macProject)
 	if err != nil {
@@ -563,23 +758,22 @@ func continueOnlineReplyOut(out map[string]any, reply continueOnlineReply, serve
 }
 
 func continueOnlineRemoteName(origin string) string {
-	if u, err := url.Parse(origin); err == nil && u.Host != "" {
-		return u.Host + u.Path // never the credentials an https remote may carry
+	if https := continueOnlineHTTPS(origin); https != "" {
+		return strings.TrimPrefix(https, "https://") // never the credentials an https remote may carry
 	}
-	if _, rest, ok := strings.Cut(origin, "@"); ok {
-		return rest
-	}
-	return origin
+	return "the repository's remote"
 }
 
-func continueOnlineFirstMessage(plan *continueOnlinePlan, note string, branches []map[string]any, copied, problems []string) string {
+func continueOnlineFirstMessage(plan *continueOnlinePlan, branches []continueOnlineRepo, copied, problems []string) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "Continued from the person's Mac: this chat carries on %q from the Mac project %q. The conversation above came from there.\n\nHandoff note from the agent on the Mac:\n%s\n", plan.Chat, plan.macName, strings.TrimSpace(note))
+	fmt.Fprintf(&b, "Continued from the person's Mac: this chat carries on %q from the Mac project %q. The conversation above came from there.\n\nHandoff note from the agent on the Mac:\n%s\n", plan.Chat, plan.macName, strings.TrimSpace(plan.Note))
 	if len(branches) > 0 {
-		b.WriteString("\nRepository changes, pushed as branches (this chat's files not yet committed are included):\n")
-		for _, br := range branches {
-			fmt.Fprintf(&b, "- %v: branch %v on %v\n", br["repo"], br["branch"], br["origin"])
+		b.WriteString("\nRepository changes, pushed as branches (HEAD plus the kept uncommitted changes). Check each one out before anything else, in this project:\n")
+		for _, repo := range branches {
+			https := continueOnlineHTTPS(repo.Origin)
+			fmt.Fprintf(&b, "- %s: branch %s. If %s is missing: git clone %s %s. Then: git -C %s fetch origin %s && git -C %s checkout %s\n", repo.Name, repo.Branch, repo.Checkout, https, repo.Checkout, repo.Checkout, repo.Branch, repo.Checkout, repo.Branch)
 		}
+		b.WriteString("For a private repository fetch with the GITHUB_TOKEN key (https://x-access-token:$SECRET_GITHUB_TOKEN@<host>/<path>), never printing it. Push your work to the same branch.\n")
 	}
 	files, setup := []string{}, false
 	for _, path := range copied {
@@ -601,7 +795,7 @@ func continueOnlineFirstMessage(plan *continueOnlinePlan, note string, branches 
 	if len(problems) > 0 {
 		b.WriteString("\nCould not be copied:\n- " + strings.Join(problems, "\n- ") + "\n")
 	}
-	b.WriteString("\nFirst check you have what you need to carry on here without the Mac (the branch, files, keys, access). If something is missing, say exactly what in your reply: the Mac agent reads it and sends it. When you have everything, start your reply with \"Ready, working online\", say in a line what you will do next, and carry on with the task.")
+	b.WriteString("\nFirst check you have what you need to carry on here without the Mac (the checked-out branch, files, keys, access). If something is missing, say exactly what in your reply: the Mac agent reads it and sends it. When you have everything, start your reply with \"Ready, working online\", say in a line what you will do next, and carry on with the task.")
 	return b.String()
 }
 
@@ -729,6 +923,33 @@ func (api *StreamingAPI) handleContinueFromMac(w http.ResponseWriter, r *http.Re
 	}
 	log.Printf("[CONTINUE_ONLINE] team=%s actor=%s project=%s chat=%s event=turn first=%t answered=%t", team, logUsernameForUserID(claims.UserID), project, chatID, in.ChatID == "", !out.StillWorking)
 	externalJSON(w, out)
+}
+
+// handleContinueFromMacCheck is GET /crew-teams/{team}/continue-from-mac?project=<id> on the server: whether the online
+// project's vault has GITHUB_TOKEN (so its agent can fetch a private repository) and whether the caller may add it.
+func (api *StreamingAPI) handleContinueFromMacCheck(w http.ResponseWriter, r *http.Request) {
+	claims := GetUserFromContext(r.Context())
+	team, project := mux.Vars(r)["project"], strings.TrimSpace(r.URL.Query().Get("project"))
+	if IsLocalMode() {
+		externalError(w, 409, "server_only", "The online project is on the server; this Mac asks there.")
+		return
+	}
+	if !crewTeamClaims(claims, team, false) {
+		externalError(w, 403, "team_forbidden", "Use your own account for this.")
+		return
+	}
+	t, err := readCrewTeam(team)
+	if err != nil || !t.On || !t.member(claims.UserID) || !t.hasProject(project) {
+		externalError(w, 404, "project_not_in_team", "That online project isn't used by this Team now.")
+		return
+	}
+	hasKey := false
+	for _, name := range api.crewVaultSecretNames(r.Context(), project) {
+		if vaultSecretShortName(name) == "GITHUB_TOKEN" {
+			hasKey = true
+		}
+	}
+	externalJSON(w, map[string]any{"github_token": hasKey, "can_add_keys": slices.Contains(crewVaultOwners(project), claims.UserID), "owner_name": crewOwnerDisplayName(ownerOfCrewProjectID(project))})
 }
 
 // continueOnlineTurn runs one turn in the person's own online agent, like a message typed in it.

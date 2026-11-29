@@ -1,0 +1,442 @@
+package server
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"log"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/gorilla/mux"
+	"github.com/manishiitg/coding-agent-loop/workspace/crewroot"
+)
+
+// Continue online v3 (owner, 29 Nov, #4520, approved mockup "continue-online" v3): code proposes what moves, the Mac
+// agent decides in its chat (continue_online_plan, then continue_online_propose with its changes and the handoff
+// note), and the plan shows as a card above the chat's message box. Its Move online button runs the move in code, with
+// no agent turn: nothing moves without the person's click. The card is kept here on the Mac, one per chat.
+
+var continueOnlineCards = struct {
+	sync.Mutex
+	plans map[string]*continueOnlinePlan
+}{plans: map[string]*continueOnlinePlan{}}
+
+func continueOnlineCardKey(userID, macProject, chatKey string) string {
+	return userID + "\x00" + firstNonEmptyTrimmed(chatKey, macProject)
+}
+
+// continueOnlineAgentView is what continue_online_plan and continue_online_propose return to the Mac agent: short,
+// every line it may change by its path.
+func continueOnlineAgentView(plan *continueOnlinePlan) map[string]any {
+	repos := []map[string]any{}
+	for _, repo := range plan.Repos {
+		files := []string{}
+		for _, f := range repo.Files {
+			line := repo.Name + "/" + f.Path + " (" + firstNonEmptyTrimmed(f.Status, "changed") + ")"
+			if f.Dropped {
+				line += " stays: " + f.Reason
+			}
+			files = append(files, line)
+		}
+		repos = append(repos, map[string]any{"name": repo.Name, "branch": repo.Branch, "unpushed_commits": repo.Unpushed, "changes": files, "online_can_fetch": repo.Fetch})
+	}
+	lines := func(list []continueOnlineFile) []string {
+		out := []string{}
+		for _, f := range list {
+			line := f.Path + " -> " + f.To
+			if f.Dropped {
+				line += " (stays: " + f.Reason + ")"
+			}
+			out = append(out, line)
+		}
+		return out
+	}
+	out := map[string]any{"goes_to": plan.ProjectName, "new_project": plan.NewProject, "server": plan.Server, "messages": plan.Messages, "repositories": repos, "files": lines(plan.Files), "setup": lines(plan.Setup), "stays_on_mac": plan.Skipped}
+	if plan.Problem != "" {
+		out["problem"] = plan.Problem
+	}
+	return out
+}
+
+// continueOnlinePlanTool is continue_online_plan: what code found, for the Mac agent to review.
+func (api *StreamingAPI) continueOnlinePlanTool(ctx context.Context, userID, macProject, chatKey, chatName string) (map[string]any, error) {
+	plan, err := api.collectContinueOnline(ctx, userID, macProject, chatKey)
+	if err != nil {
+		return nil, err
+	}
+	if chatName != "" {
+		plan.Chat = chatName
+	}
+	out := continueOnlineAgentView(plan)
+	out["next"] = "Review it against what the online agent needs. Then call continue_online_propose once with changes (path from above or a file to add, action drop, keep or add, and a reason each) and handoff_note. Drop throwaway files; keep repository changes a shell command in this chat made; add files it needs that are not listed (inputs you only read, files in hidden folders). Nothing moves until the person clicks Move online on the card."
+	return out, nil
+}
+
+// continueOnlinePropose is continue_online_propose: code's plan with the Mac agent's changes, checked against the
+// rules, saved as this chat's card.
+func (api *StreamingAPI) continueOnlinePropose(ctx context.Context, userID, macProject, chatKey, chatName, note string, changes []any) (map[string]any, error) {
+	if strings.TrimSpace(note) == "" {
+		return nil, fmt.Errorf("pass handoff_note: what the online agent needs to carry on (the task, where it stands, decisions made, what is next, keys it needs by name)")
+	}
+	key := continueOnlineCardKey(userID, macProject, chatKey)
+	continueOnlineCards.Lock()
+	current := continueOnlineCards.plans[key]
+	moving := current != nil && current.Status == "moving"
+	continueOnlineCards.Unlock()
+	if moving {
+		return nil, fmt.Errorf("this chat is moving online now; wait for the card to finish")
+	}
+	plan, err := api.collectContinueOnline(ctx, userID, macProject, chatKey)
+	if err != nil {
+		return nil, err
+	}
+	if chatName != "" {
+		plan.Chat = chatName
+	}
+	if plan.Problem != "" {
+		return nil, fmt.Errorf("%s", plan.Problem)
+	}
+	roots := crewroot.Roots{Files: plan.files}
+	problems := []string{}
+	for _, raw := range changes {
+		change, _ := raw.(map[string]any)
+		path, action, reason := strings.TrimSpace(stringValue(change["path"])), strings.TrimSpace(stringValue(change["action"])), strings.TrimSpace(stringValue(change["reason"]))
+		switch {
+		case path == "" || reason == "":
+			problems = append(problems, fmt.Sprintf("%q: give path and reason", path))
+		case action == "drop" || action == "keep":
+			if !plan.setLine(path, action == "keep", reason, "agent") {
+				problems = append(problems, path+": not in the plan; use a path continue_online_plan listed")
+			}
+		case action == "add":
+			if why := plan.addFile(path, reason, roots); why != "" {
+				problems = append(problems, path+": "+why)
+			}
+		default:
+			problems = append(problems, path+": action must be drop, keep or add")
+		}
+	}
+	if len(problems) > 0 {
+		return nil, fmt.Errorf("nothing saved; fix these and propose again:\n- %s", strings.Join(problems, "\n- "))
+	}
+	plan.ID, plan.Status, plan.Note, plan.Ready = uuid.NewString(), "proposed", strings.TrimSpace(note), true
+	continueOnlineCards.Lock()
+	continueOnlineCards.plans[key] = plan
+	continueOnlineCards.Unlock()
+	log.Printf("[CONTINUE_ONLINE] project=%s event=proposed repos=%d files=%d changes=%d", macProject, len(plan.Repos), len(plan.Files), len(changes))
+	out := continueOnlineAgentView(plan)
+	out["card"] = "shown above the message box"
+	out["next"] = "The plan card is in this chat now. Tell the person in one line to check it and click Move online. Do not move anything yourself; if they ask for a change, propose again."
+	return out, nil
+}
+
+// setLine ticks or unticks one line: a repository by name, one of its changes as <repo>/<path>, or a copied file.
+func (plan *continueOnlinePlan) setLine(path string, send bool, reason, by string) bool {
+	found := false
+	for i := range plan.Repos {
+		repo := &plan.Repos[i]
+		if path == repo.Name {
+			repo.Dropped, repo.Reason, found = !send, reason, true
+		}
+		for j := range repo.Files {
+			if f := &repo.Files[j]; repo.Name+"/"+f.Path == path {
+				f.Dropped, f.Reason, f.By, found = !send, reason, by, true
+				if send {
+					repo.Dropped = false
+				}
+			}
+		}
+		repo.count()
+	}
+	for _, list := range []*[]continueOnlineFile{&plan.Files, &plan.Setup} {
+		for i := range *list {
+			if f := &(*list)[i]; f.Path == path || f.To == path {
+				f.Dropped, f.Reason, f.By, found = !send, reason, by, true
+			}
+		}
+	}
+	return found
+}
+
+// addFile copies one more file the agent asked for, with the same rules as code's own: no .env, size limits, hidden
+// folders under a visible path.
+func (plan *continueOnlinePlan) addFile(path, reason string, roots crewroot.Roots) string {
+	if strings.HasPrefix(path, "~/") {
+		if home, err := os.UserHomeDir(); err == nil {
+			path = filepath.Join(home, path[2:])
+		}
+	}
+	if !filepath.IsAbs(path) {
+		path = filepath.Join(roots.Files, path)
+	}
+	path = filepath.Clean(path)
+	used, total := map[string]bool{}, int64(0)
+	for _, list := range [][]continueOnlineFile{plan.Files, plan.Setup} {
+		for _, f := range list {
+			if f.Source == path {
+				return "already in the plan"
+			}
+			used[f.To], total = true, total+f.Size
+		}
+	}
+	file, why := continueOnlineFileFor(path, roots, used, &total, len(plan.Files)+len(plan.Setup))
+	if why == "-" {
+		return "not a file on this Mac"
+	}
+	if why != "" {
+		return why
+	}
+	file.Reason, file.By = reason, "agent"
+	plan.Files = append(plan.Files, file)
+	return ""
+}
+
+// handleContinueOnlineCard is /crew-teams/{project}/continue-online/card on the Mac. GET ?key= is the chat's card
+// (empty when it has none); POST {key, id, action: move|cancel|add_key, send: {path: bool}} acts on it.
+func (api *StreamingAPI) handleContinueOnlineCard(w http.ResponseWriter, r *http.Request) {
+	claims := GetUserFromContext(r.Context())
+	project := mux.Vars(r)["project"]
+	if !IsLocalMode() || claims == nil || ownerOfCrewProjectID(project) != claims.UserID {
+		externalJSON(w, map[string]any{}) // a chat on the server, or someone else's: no card
+		return
+	}
+	var in struct {
+		Key    string          `json:"key"`
+		ID     string          `json:"id"`
+		Action string          `json:"action"`
+		Send   map[string]bool `json:"send"`
+	}
+	if r.Method == http.MethodGet {
+		in.Key = r.URL.Query().Get("key")
+	} else if json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&in) != nil {
+		externalError(w, 400, "invalid_arguments", "Send the chat and what to do.")
+		return
+	}
+	key := continueOnlineCardKey(claims.UserID, project, in.Key)
+	continueOnlineCards.Lock()
+	plan := continueOnlineCards.plans[key]
+	if r.Method == http.MethodGet || plan == nil {
+		defer continueOnlineCards.Unlock()
+		if plan == nil {
+			if r.Method != http.MethodGet {
+				externalError(w, 404, "no_plan", "This chat has no plan to move now. Ask its agent to continue it online.")
+				return
+			}
+			externalJSON(w, map[string]any{})
+			return
+		}
+		externalJSON(w, plan)
+		return
+	}
+	if in.ID != plan.ID {
+		continueOnlineCards.Unlock()
+		externalError(w, 409, "plan_changed", "The agent proposed a newer plan; check the card again.")
+		return
+	}
+	switch in.Action {
+	case "cancel":
+		if plan.Status == "moving" {
+			continueOnlineCards.Unlock()
+			externalError(w, 409, "moving", "The move is running; it can't be cancelled now.")
+			return
+		}
+		delete(continueOnlineCards.plans, key)
+		continueOnlineCards.Unlock()
+		externalJSON(w, map[string]any{})
+	case "move":
+		if plan.Status != "proposed" && plan.Status != "failed" {
+			continueOnlineCards.Unlock()
+			externalError(w, 409, "not_ready", "This plan is not waiting to move.")
+			return
+		}
+		for path, send := range in.Send {
+			plan.setLine(path, send, map[bool]string{true: "You ticked it.", false: "You unticked it."}[send], "you")
+		}
+		plan.Status, plan.Steps, plan.Done = "moving", nil, nil
+		continueOnlineCards.Unlock()
+		go api.continueOnlineMove(claims.UserID, key)
+		continueOnlineCards.Lock()
+		externalJSON(w, plan)
+		continueOnlineCards.Unlock()
+	case "add_key":
+		continueOnlineCards.Unlock()
+		if err := api.continueOnlineAddKey(r.Context(), claims.UserID, plan); err != nil {
+			externalError(w, 409, "key_not_added", err.Error())
+			return
+		}
+		continueOnlineCards.Lock()
+		for i := range plan.Repos {
+			if plan.Repos[i].Fetch == "needs_key" {
+				plan.Repos[i].Fetch = "ok"
+			}
+		}
+		externalJSON(w, plan)
+		continueOnlineCards.Unlock()
+	default:
+		continueOnlineCards.Unlock()
+		externalError(w, 400, "invalid_arguments", "action must be move, cancel or add_key.")
+	}
+}
+
+// continueOnlineAddKey copies this Mac's GITHUB_TOKEN (the project's GitHub connection, else the person's own Vault
+// key) into the online project's vault, which only its owner and co-owners may change (the server checks).
+func (api *StreamingAPI) continueOnlineAddKey(ctx context.Context, userID string, plan *continueOnlinePlan) error {
+	if plan.ProjectID == "" {
+		return fmt.Errorf("the online project is made by the move; add GITHUB_TOKEN to its vault after it")
+	}
+	token := ""
+	if rec, _ := projectGitHubConnection(ctx, userID, plan.macRoot); rec != nil {
+		token = githubTokenValue(rec)
+	}
+	if token == "" {
+		for _, secret := range api.mergeGlobalSecretsFor(ctx, userID, &[]string{"GITHUB_TOKEN"}) {
+			if secret.Name == "GITHUB_TOKEN" && secret.Value != "" {
+				token = secret.Value
+			}
+		}
+	}
+	if token == "" {
+		return fmt.Errorf("this Mac has no GITHUB_TOKEN to add; connect GitHub in Vault (Settings, Vault, GitHub) first")
+	}
+	if _, err := callServerTool(ctx, userID, plan.conn, "manage_my_vaults", map[string]any{"operation": "set_secret", "crew_id": plan.ProjectID, "name": "GITHUB_TOKEN", "value": token, "replace": true}); err != nil {
+		return fmt.Errorf("GITHUB_TOKEN could not be added: %v", err)
+	}
+	log.Printf("[CONTINUE_ONLINE] project=%s online_project=%s event=github_key_added", plan.macProject, plan.ProjectID)
+	return nil
+}
+
+// continueOnlineMove does the move the card shows, step by step, as the Mac project's owner signed in to the server.
+// A failed step stops the steps after it; the card says which one and can try again.
+func (api *StreamingAPI) continueOnlineMove(userID, key string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
+	defer cancel()
+	continueOnlineCards.Lock()
+	plan := continueOnlineCards.plans[key]
+	continueOnlineCards.Unlock()
+	if plan == nil {
+		return
+	}
+	update := func(change func()) {
+		continueOnlineCards.Lock()
+		change()
+		continueOnlineCards.Unlock()
+	}
+	step := func(text string) int {
+		n := 0
+		update(func() {
+			plan.Steps = append(plan.Steps, continueOnlineStep{Text: text, State: "running"})
+			n = len(plan.Steps) - 1
+		})
+		return n
+	}
+	finish := func(n int, text string) {
+		update(func() {
+			plan.Steps[n].State, plan.Steps[n].Text = "done", firstNonEmptyTrimmed(text, plan.Steps[n].Text)
+		})
+	}
+	fail := func(n int, text string) {
+		update(func() { plan.Steps[n].State, plan.Steps[n].Text, plan.Status = "failed", text, "failed" })
+		log.Printf("[CONTINUE_ONLINE] project=%s event=move_failed step=%d", plan.macProject, n)
+	}
+	if plan.NewProject && plan.ProjectID == "" {
+		n := step("Making " + plan.ProjectName)
+		made, err := api.createOnlineProjectFromMac(ctx, userID, plan.macProject, plan.conn, plan.ProjectName)
+		var created struct {
+			Project string `json:"project"`
+			Name    string `json:"name"`
+		}
+		_ = json.Unmarshal([]byte(made), &created)
+		if err != nil || created.Project == "" {
+			why := "its ID is unknown"
+			if err != nil {
+				why = laptopActionErrorText(err.Error())
+			}
+			fail(n, "The online project could not be made: "+why+". Try again.")
+			return
+		}
+		update(func() {
+			plan.ProjectID, plan.ProjectName = created.Project, firstNonEmptyTrimmed(created.Name, plan.ProjectName)
+		})
+		finish(n, "Made "+plan.ProjectName)
+	}
+	branches := []continueOnlineRepo{}
+	for _, repo := range plan.Repos {
+		if !repo.sends() {
+			continue
+		}
+		n := step("Pushing " + repo.Branch + " (" + repo.Name + ")")
+		sha, err := continueOnlineSnapshot(repo)
+		if err == nil {
+			_, err = continueOnlineGitErr(repo.Root, 2*time.Minute, "push", "origin", "+"+sha+":refs/heads/"+repo.Branch) // the branch is this move's own; trying again replaces it
+		}
+		if err != nil {
+			fail(n, repo.Name+": push failed ("+err.Error()+"). Check you can push to "+repo.Remote+", then try again.")
+			return
+		}
+		finish(n, "Pushed "+repo.Branch+" ("+repo.Name+"); your other uncommitted work stays as it is")
+		branches = append(branches, repo)
+	}
+	copied, problems := []string{}, []string{}
+	files := []continueOnlineFile{}
+	for _, f := range append(append([]continueOnlineFile{}, plan.Files...), plan.Setup...) {
+		if !f.Dropped {
+			files = append(files, f)
+		}
+	}
+	if len(files) > 0 {
+		n := step(fmt.Sprintf("Uploading %s", continueOnlineCount(len(files), "file")))
+		for _, file := range files {
+			data, err := os.ReadFile(file.Source)
+			if err != nil {
+				problems = append(problems, file.Path+": could not be read")
+				continue
+			}
+			if _, err := callServerTool(ctx, userID, plan.conn, "files", map[string]any{"action": "write", "crew_id": plan.ProjectID, "path": file.To, "content_base64": base64.StdEncoding.EncodeToString(data)}); err != nil {
+				problems = append(problems, file.Path+": "+err.Error())
+				continue
+			}
+			copied = append(copied, file.To)
+		}
+		text := "Uploaded " + continueOnlineCount(len(copied), "file")
+		if len(problems) > 0 {
+			text += "; " + continueOnlineCount(len(problems), "file") + " could not be copied (the online agent is told)"
+		}
+		finish(n, text)
+	}
+	history := plan.history
+	for len(history) > 1 {
+		data, _ := json.Marshal(history)
+		if len(data) <= continueOnlineHistoryLimit {
+			break
+		}
+		history = history[len(history)/4:] // the oldest part goes first
+	}
+	n := step("Starting the online agent with the conversation")
+	var reply continueOnlineReply
+	err := api.continueOnlineRemote(ctx, userID, plan.conn, plan.team, map[string]any{"project_id": plan.ProjectID, "name": plan.Chat, "source": plan.macName, "source_key": plan.sourceKey, "message": continueOnlineFirstMessage(plan, branches, copied, problems), "history": history}, &reply)
+	if err != nil {
+		fail(n, "The online agent could not be started: "+laptopActionErrorText(err.Error())+". Try again.")
+		return
+	}
+	done := &continueOnlineDone{Project: plan.ProjectID, ProjectName: plan.ProjectName, Agent: reply.Name, ChatID: reply.ChatID, Reply: reply.Reply, StillWorking: reply.StillWorking}
+	text := "Online agent started"
+	switch {
+	case reply.StillWorking:
+		text += "; it is checking what it has, and answers in its own chat"
+	case strings.Contains(strings.ToLower(reply.Reply), "ready, working online"):
+		text += " and working"
+	default:
+		text += "; it asked for something, and this chat's agent answers it"
+		done.FollowUp = fmt.Sprintf("The online agent %q in %s asked:\n\n%s\n\nAnswer it with server_project_files action=continue_online_answer (project=%s, chat_id=%s, message). Copy a missing file first with action=write (project=%s). Repeat until it says it is ready, then tell me in one line where the chat continues.", reply.Name, plan.ProjectName, reply.Reply, plan.ProjectID, reply.ChatID, plan.ProjectID)
+	}
+	update(func() { plan.Done, plan.Status = done, "moved" })
+	finish(n, text)
+	log.Printf("[CONTINUE_ONLINE] project=%s server=%s online_project=%s chat=%s new_project=%t branches=%d files=%d problems=%d", plan.macProject, plan.conn.Name, plan.ProjectID, reply.ChatID, plan.NewProject, len(branches), len(copied), len(problems))
+}
