@@ -130,8 +130,8 @@ export function DashboardsPage({ navigationActive = true }: { navigationActive?:
                 <ul className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
                   {items.map(row => {
                     const title = dashboardTitle(row)
-                    return <li key={`${row.workspace}/${row.dashboard_id}`} className="min-w-0">
-                      <a href={dashboardDirectoryLink(row)} onClick={followAppLink} className="group flex h-full min-h-20 items-center gap-3 rounded-lg border border-border bg-card p-4 transition-colors hover:border-primary/40 hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                    return <li key={`${row.workspace}/${row.dashboard_id}`} className="flex min-w-0 flex-col">
+                      <a href={dashboardDirectoryLink(row)} onClick={followAppLink} className="group flex min-h-20 flex-1 items-center gap-3 rounded-lg border border-border bg-card p-4 transition-colors hover:border-primary/40 hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
                         <Globe2 aria-hidden="true" className="h-5 w-5 shrink-0 text-muted-foreground" />
                         <span className="min-w-0 flex-1 break-words text-sm font-medium leading-snug">{title}</span>
                         <ArrowUpRight aria-hidden="true" className="h-4 w-4 shrink-0 text-muted-foreground group-hover:text-foreground" />
