@@ -240,6 +240,37 @@ export function useTeamTab(project?: string, connection?: string): TeamTabState 
   return { ...(loaded?.key === key ? loaded.state : { error: '' }), retry }
 }
 
+/** Shares the same cached Team tab subscription across a list of projects (e.g. Threads sidebar). */
+export function useTeamTabs(projects: ReadonlyArray<{ id: string; connectionId?: string }>): Record<string, TeamTabState> {
+  const workspace = useWorkspaceConnectionStore(s => s.activeWorkspaceId)
+  const user = useAuthStore(s => s.user?.id)
+  const spec = projects.map(project => `${project.id}\x01${project.connectionId ?? workspace}`).join('\x02')
+  const [byProject, setByProject] = useState<Record<string, TeamTabState>>({})
+  useEffect(() => {
+    if (!user || !spec) {
+      setByProject({})
+      return
+    }
+    const items = spec.split('\x02').map(entry => {
+      const [id, source] = entry.split('\x01')
+      return { id, source, key: `${workspace}\x00${source}\x00${user}\x00${id}` }
+    })
+    const activeIds = new Set(items.map(item => item.id))
+    setByProject(prev => {
+      const next: Record<string, TeamTabState> = {}
+      for (const id of activeIds) if (prev[id]) next[id] = prev[id]
+      return next
+    })
+    const stops = items.map(item =>
+      watchTeamTab(item.id, item.key, item.source, state =>
+        setByProject(prev => (prev[item.id] === state ? prev : { ...prev, [item.id]: state })),
+      ),
+    )
+    return () => { stops.forEach(stop => stop()) }
+  }, [workspace, user, spec])
+  return byProject
+}
+
 /** The person changed the Team here: every Team screen re-reads now, not after the shared refresh window. */
 /** New agent in an online project the Team uses (crew_team_online_agent.go): the server makes it as you. */
 export function createOnlineAgent(target: TeamTarget, projectId: string, name: string): Promise<{ chat_id?: string; name?: string }> {
