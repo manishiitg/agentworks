@@ -161,6 +161,8 @@ type ProductAgentIdentity struct {
 	// AccessMode is what this chat's coding agent can reach and who approves its actions: "" (This project),
 	// auto_review or full_access (chat_access_mode.go). The person's choice per chat (#3885).
 	AccessMode string `json:"access_mode,omitempty"`
+	// ReplyStyle, NextSteps and UnrelatedTask are the chat's own Replies choices from before they became one
+	// choice per person (owner, 29 Nov); the person's settings replace them once saved (chatRepliesFor).
 	// ReplyStyle is how this chat's agent writes its replies: "" (Default), concise, explanatory, learning or
 	// proactive (chat_reply_style.go). NextSteps "on" turns on the summary and next-steps card; "" and "off" are off (opt-in, owner 27 Nov).
 	ReplyStyle string `json:"reply_style,omitempty"`
@@ -168,6 +170,9 @@ type ProductAgentIdentity struct {
 	// UnrelatedTask is what the agent does when the person asks for a different piece of work in this chat:
 	// "" (ask them), new_tab or here (chat_reply_style.go).
 	UnrelatedTask string `json:"unrelated_task,omitempty"`
+	// GoalPlanOff is the person's Suggest Goal or Plan first switch, filled from their Replies settings
+	// (chat_replies_preferences.go); never saved on the chat.
+	GoalPlanOff bool `json:"-"`
 	// ForkedFrom is the conversation key of the agent this one was forked from (#3288), so the left menu draws it under
 	// its parent and the agent list says where it came from. Forks made before it was kept have none.
 	ForkedFrom string `json:"forked_from,omitempty"`

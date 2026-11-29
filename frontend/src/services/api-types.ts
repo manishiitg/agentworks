@@ -294,6 +294,7 @@ export interface ChatAccessView {
 
 export type ChatReplyStyle = 'default' | 'concise' | 'explanatory' | 'learning' | 'proactive'
 
+/** The person's Replies settings, one choice for all their chats. */
 export interface ChatRepliesView {
   style: ChatReplyStyle
   styles: ChatReplyStyle[]
@@ -301,6 +302,8 @@ export interface ChatRepliesView {
   /** When the person asks here for unrelated work: ask them, open a new tab, or do it here. */
   unrelated_task?: ChatUnrelatedTask
   unrelated_tasks?: ChatUnrelatedTask[]
+  /** Suggest Goal or Plan first: the next-steps card may offer Start as goal and Plan first for big work. */
+  goal_plan?: boolean
 }
 
 export type ChatUnrelatedTask = 'ask' | 'new_tab' | 'here'

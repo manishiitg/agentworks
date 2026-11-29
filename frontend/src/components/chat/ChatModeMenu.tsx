@@ -117,7 +117,7 @@ export function ChatModeMenu({ sessionId, projectId, plan, planReady, onPlanTogg
     setSaving(true)
     try { await changeChatContext(sessionId, { access_mode: id as ChatAccessMode }) } finally { setSaving(false) }
   }
-  const saveReplies = async (change: { reply_style?: ChatReplyStyle; next_steps?: boolean; unrelated_task?: ChatUnrelatedTask }) => {
+  const saveReplies = async (change: { reply_style?: ChatReplyStyle; next_steps?: boolean; unrelated_task?: ChatUnrelatedTask; goal_plan?: boolean }) => {
     if (!sessionId) return
     setSaving(true)
     try { await changeChatContext(sessionId, change) } finally { setSaving(false) }
@@ -185,7 +185,10 @@ export function ChatModeMenu({ sessionId, projectId, plan, planReady, onPlanTogg
         {fallback && <p className="px-2.5 pt-1 text-xs text-amber-700 dark:text-amber-400" data-testid="chat-mode-fallback">This coding app has no reviewer that works here, so this chat runs as Auto.</p>}
         {replies && <>
           <Menu.Separator className="my-1 h-px bg-border" />
-          <Menu.Label className={menuLabelClass}>Replies</Menu.Label>
+          <Menu.Label className={`${menuLabelClass} flex items-center justify-between gap-2`} title="Saved for you: every chat in every project uses these. Teammates keep their own.">
+            <span>Replies</span>
+            <span className="rounded-full border border-border px-1.5 text-[10px] font-normal" data-testid="chat-replies-scope">All your chats</span>
+          </Menu.Label>
           <Menu.Sub>
             <Menu.SubTrigger className={`${menuRowClass} data-[state=open]:bg-muted`} data-testid="chat-reply-style">
               <span className="min-w-0 flex-1">Reply style</span>
@@ -233,6 +236,15 @@ export function ChatModeMenu({ sessionId, projectId, plan, planReady, onPlanTogg
             </span>
             <Menu.ItemIndicator className="pt-0.5"><Check className="h-3.5 w-3.5" aria-hidden="true" /></Menu.ItemIndicator>
           </Menu.CheckboxItem>
+          {replies.goal_plan !== undefined && <Menu.CheckboxItem className={`${menuRowClass} ml-4 items-start border-l border-border`} checked={replies.goal_plan} disabled={saving || !replies.next_steps} data-testid="chat-goal-plan"
+            title={replies.next_steps ? undefined : 'Turn on Summary and next steps first: the suggestions are answers on that card.'}
+            onSelect={event => event.preventDefault()} onCheckedChange={checked => void saveReplies({ goal_plan: checked === true })}>
+            <span className="min-w-0 flex-1">
+              <span className="block">Suggest Goal or Plan first</span>
+              <span className="block text-xs text-muted-foreground">For big work, the answers can start a goal or a plan first.</span>
+            </span>
+            <Menu.ItemIndicator className="pt-0.5"><Check className="h-3.5 w-3.5" aria-hidden="true" /></Menu.ItemIndicator>
+          </Menu.CheckboxItem>}
         </>}
         {access && <>
           <Menu.Separator className="my-1 h-px bg-border" />
