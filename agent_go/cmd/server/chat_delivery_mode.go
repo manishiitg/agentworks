@@ -233,7 +233,8 @@ func (api *StreamingAPI) handleQueuedConversationMessages(w http.ResponseWriter,
 	}
 	api.projectQueuedMessageDelivery(sessionID, turns, messages)
 	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{"messages": messages, "usage_limit_recovery": api.usageLimitQueueStatus(r.Context(), userID, sessionID, turns)})
+	includeFallbacks := r.URL.Query().Get("fallbacks") == "1"
+	_ = json.NewEncoder(w).Encode(map[string]any{"messages": messages, "usage_limit_recovery": api.usageLimitQueueStatusWithFallbacks(r.Context(), userID, sessionID, turns, includeFallbacks)})
 }
 
 func (api *StreamingAPI) changeQueuedConversationMessage(ctx context.Context, userID, sessionID, messageID string, steer bool) (queuedConversationTurn, int, error) {

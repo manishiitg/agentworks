@@ -5,7 +5,9 @@ import { useChatStore } from '../../stores/useChatStore'
 import { captureChatIdentity, isChatIdentityCurrent } from '../../utils/chatIdentity'
 import { clientMessageEventId, isProvisionalUserMessage, pendingQueuedProvisionals, userMessageMetadata } from '../../utils/clientMessageIdentity'
 import { useQueuedMessageControlsStore } from '../../stores/useQueuedMessageControlsStore'
-import type { PendingQueuedMessage } from '../../../shared/session/types'
+import { chatContextChangedEvent, chatSendMessageEvent } from '../../products/work/ChatContextItems'
+import { workChatModelsQueryKey } from '../../products/work/useWorkChatModels'
+import type { PendingQueuedMessage, UsageLimitFallbackAccount } from '../../../shared/session/types'
 
 export interface DurableChatQueueHandle { recallLatest: () => boolean }
 
@@ -107,6 +109,7 @@ export const DurableChatQueue = forwardRef<DurableChatQueueHandle, {
   const changeRef = useRef(change)
   changeRef.current = change
   const cancelingRecoveryRef = useRef(false)
+  const switchingRecoveryRef = useRef(false)
   const data = query.data?.messages
   const recovery = query.data?.usage_limit_recovery
   useEffect(() => {
@@ -125,12 +128,52 @@ export const DurableChatQueue = forwardRef<DurableChatQueueHandle, {
           cancelingRecoveryRef.current = false
         }
       },
+      loadFallbacks: async () => {
+        if (!owns()) return
+        const next = await agentApi.getChatQueueState(sessionId, { fallbacks: true })
+        if (owns()) client.setQueryData(key, next)
+      },
+      switchAndContinue: async (account: UsageLimitFallbackAccount) => {
+        if (switchingRecoveryRef.current || !owns()) return
+        switchingRecoveryRef.current = true
+        try {
+          const meta = useChatStore.getState().getTab(tabId)?.metadata
+          const profileId = meta?.agentProfileId || ''
+          const projectId = meta?.agentProfileProjectId || ''
+          const result = await agentApi.setChatContext({
+            session_id: sessionId,
+            action: 'switch_and_continue',
+            switch: {
+              project_id: projectId,
+              engine: account.engine,
+              model_id: account.model_id,
+              connection_id: account.connection_id,
+              label: account.display_name,
+            },
+          })
+          window.dispatchEvent(new CustomEvent(chatContextChangedEvent, { detail: result.context }))
+          if (result.message) useChatStore.getState().addToast(result.message, 'success')
+          if (profileId && projectId) {
+            await client.invalidateQueries({ queryKey: workChatModelsQueryKey(profileId, projectId) })
+          }
+          if (owns()) await client.invalidateQueries({ queryKey: key })
+          if (result.starter_message) {
+            window.dispatchEvent(new CustomEvent(chatSendMessageEvent, { detail: { sessionId, text: result.starter_message } }))
+          }
+        } catch (cause) {
+          const detail = (cause as { response?: { data?: { error?: string | { message?: string } } } })?.response?.data?.error
+          const reason = typeof detail === 'string' ? detail : detail?.message
+          throw new Error(reason || 'Could not switch to that account. Try another account or open AI accounts.')
+        } finally {
+          switchingRecoveryRef.current = false
+        }
+      },
       busyMessageId: action,
       canEdit,
       editable: Boolean(onEdit),
       act: (message, kind) => void changeRef.current(message, kind === 'steer', kind === 'retry', kind === 'edit'),
     })
-  }, [data, recovery, action, canEdit, onEdit, sessionId, publish, owns, client, key])
+  }, [data, recovery, action, canEdit, onEdit, sessionId, tabId, publish, owns, client, key])
   useEffect(() => () => publish(sessionId, undefined), [sessionId, publish])
   if (!error && !query.isError) return null
   return <p role="alert" className="mb-1 text-xs text-amber-500">{error || 'Could not refresh queued messages.'}

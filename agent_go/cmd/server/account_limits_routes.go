@@ -14,10 +14,12 @@ type accountLimitsView struct {
 	Name         string                `json:"name"`
 	Owner        string                `json:"owner"`
 	SharedServer bool                  `json:"shared_server"`
+	AccentColor  string                `json:"accent_color,omitempty"`
+	Paused       bool                  `json:"paused,omitempty"`
 	Snapshot     *accountLimitSnapshot `json:"snapshot,omitempty"`
 	// SignIn is set while the account's login is being rejected.
 	SignIn *accountSignIn `json:"sign_in,omitempty"`
-	// Status is the one line people read first: Sign-in needed, Limit
+	// Status is the one line people read first: Paused, Sign-in needed, Limit
 	// reached, Ready or Not checked yet.
 	Status string `json:"status"`
 	// Billing is api_key (billed per use) or subscription (plan limits).
@@ -27,6 +29,9 @@ type accountLimitsView struct {
 }
 
 func accountStatus(view accountLimitsView) string {
+	if view.Paused {
+		return "Paused"
+	}
 	if view.SignIn != nil && view.SignIn.Needed {
 		return "Sign-in needed"
 	}
@@ -70,15 +75,16 @@ func (api *StreamingAPI) serveAccountLimits(w http.ResponseWriter, r *http.Reque
 		http.Error(w, "cannot load account limits", http.StatusInternalServerError)
 		return
 	}
+	accountSettings, _ := loadProviderAccountSettings(ctx)
 	views := []accountLimitsView{}
 	var spends map[string]*accountSpend
-	appendView := func(id, provider, name, owner, probePrincipal string, server bool) {
+	appendView := func(id, provider, name, owner, probePrincipal, accentColor string, paused, server bool) {
 		// Admission above chooses this quota-only probe target. Provider calls remain
 		// asynchronous, using only the selected account environment.
-		if probe {
+		if probe && !paused {
 			api.probedChatLimits(probePrincipal, provider, id, userID)
 		}
-		view := accountLimitsView{AccountID: id, Provider: provider, Name: name, Owner: owner, SharedServer: server}
+		view := accountLimitsView{AccountID: id, Provider: provider, Name: name, Owner: owner, SharedServer: server, AccentColor: accentColor, Paused: paused}
 		if snapshot, found := subscriptionLimits.get(provider, id); found {
 			view.Snapshot = &snapshot
 		}
@@ -102,7 +108,7 @@ func (api *StreamingAPI) serveAccountLimits(w http.ResponseWriter, r *http.Reque
 		if !admin && !api.serverAccountAvailableToCaller(ctx, userID, provider) {
 			continue
 		}
-		appendView("global:"+provider, provider, adminManagedProviderAccountName, "Shared server account", userID, true)
+		appendView("global:"+provider, provider, adminManagedProviderAccountName, "Shared server account", userID, accountSettings.AccentColors[provider], accountSettings.Paused[provider], true)
 	}
 	run := api.describeProviderAccountRun(ctx, providerAccountScope{Principal: userID})
 	for _, record := range records {
@@ -120,7 +126,7 @@ func (api *StreamingAPI) serveAccountLimits(w http.ResponseWriter, r *http.Reque
 			// neither credentials nor a runtime handle leave this handler.
 			probePrincipal = record.OwnerUserID
 		}
-		appendView(record.ID, record.Provider, record.DisplayName, logUsernameForUserID(record.OwnerUserID), probePrincipal, false)
+		appendView(record.ID, record.Provider, record.DisplayName, logUsernameForUserID(record.OwnerUserID), probePrincipal, record.AccentColor, record.Paused, false)
 	}
 	// Accounts that need someone come first; the rest keep their order.
 	sort.SliceStable(views, func(i, j int) bool {

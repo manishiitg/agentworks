@@ -395,14 +395,20 @@ func (api *StreamingAPI) usageIncomingRetryArmed(ctx context.Context, turn queue
 // A projection of the existing durable queue, not a new timer or recovery policy.
 // An empty queue explicitly means no automatic continuation is scheduled.
 type usageLimitRecoveryStatus struct {
-	State     string     `json:"state"`
-	EventID   string     `json:"event_id,omitempty"`
-	RetryAt   *time.Time `json:"retry_at,omitempty"`
-	MessageID string     `json:"message_id,omitempty"`
-	CanCancel bool       `json:"can_cancel"`
+	State            string                      `json:"state"`
+	EventID          string                      `json:"event_id,omitempty"`
+	RetryAt          *time.Time                  `json:"retry_at,omitempty"`
+	MessageID        string                      `json:"message_id,omitempty"`
+	CanCancel        bool                        `json:"can_cancel"`
+	CanSwitch        bool                        `json:"can_switch,omitempty"`
+	FallbackAccounts []usageLimitFallbackAccount `json:"fallback_accounts,omitempty"`
 }
 
 func (api *StreamingAPI) usageLimitQueueStatus(ctx context.Context, userID, sessionID string, turns []queuedConversationTurn) usageLimitRecoveryStatus {
+	return api.usageLimitQueueStatusWithFallbacks(ctx, userID, sessionID, turns, false)
+}
+
+func (api *StreamingAPI) usageLimitQueueStatusWithFallbacks(ctx context.Context, userID, sessionID string, turns []queuedConversationTurn, includeFallbacks bool) usageLimitRecoveryStatus {
 	status := usageLimitRecoveryStatus{State: "not_scheduled"}
 	for _, turn := range turns {
 		if turn.UserID != userID || turn.SessionID != sessionID || turn.UsageLimitRecoveryID == "" {
@@ -429,7 +435,11 @@ func (api *StreamingAPI) usageLimitQueueStatus(ctx context.Context, userID, sess
 		}
 		status.State, status.MessageID = "scheduled", turn.ID
 		status.CanCancel = websiteDeviceClaims(GetUserFromContext(ctx)) && api.eventStore != nil && api.eventStore.GetSessionOwner(sessionID) == userID
+		status.CanSwitch, status.FallbackAccounts = api.usageLimitFallbackAccounts(ctx, userID, sessionID)
 		return status
+	}
+	if includeFallbacks {
+		status.CanSwitch, status.FallbackAccounts = api.usageLimitFallbackAccounts(ctx, userID, sessionID)
 	}
 	return status
 }

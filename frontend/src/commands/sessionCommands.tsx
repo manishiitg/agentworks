@@ -1,12 +1,19 @@
-import { GitFork, Layers, MessageCircleQuestion } from 'lucide-react'
+import { Gauge, GitFork, Layers, MessageCircleQuestion } from 'lucide-react'
 import { forkChatTab } from '../utils/forkChatTab'
 import { askBtw, btwUnavailableReason, showBtwHistory } from '../utils/btwSideQuestion'
+import { openLimitsPanel } from '../utils/chatLimitsPanel'
 import { useChatStore } from '../stores/useChatStore'
 import type { CommandDefinition } from './types'
 import { changeChatContext } from '../products/work/ChatContextItems'
 
 /** Direct chat actions, not prompts sent to the agent. The server decides availability. */
 export const sessionCommands: CommandDefinition[] = [{
+  command: 'limits',
+  description: 'Check AI account limits and switch this chat’s account',
+  icon: <Gauge className="h-4 w-4" />,
+  source: 'builtin',
+  execute: ctx => { openLimitsPanel(ctx.activeTabId) },
+}, {
   command: 'compact',
   description: 'Compact the current conversation',
   icon: <Layers className="h-4 w-4" />,

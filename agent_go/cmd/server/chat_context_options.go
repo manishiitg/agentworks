@@ -688,8 +688,8 @@ type chatContextRequest struct {
 	MessageLimit *chatMessageLimitRequest `json:"message_limit,omitempty"`
 	// NextMessageLimit is ⌥↵: a limit for the next message only, which replaces the chat's own for that message.
 	NextMessageLimit *chatMessageLimitRequest `json:"next_message_limit,omitempty"`
-	Action           string                   `json:"action,omitempty"` // "compact", "switch_after_reply", "cancel_switch"
-	// Switch is the model for action switch_after_reply (chat_model_switch_after_reply.go).
+	Action           string                   `json:"action,omitempty"` // "compact", "switch_after_reply", "cancel_switch", "switch_and_continue"
+	// Switch is the model for action switch_after_reply or switch_and_continue.
 	Switch *chatModelSwitchRequest `json:"switch,omitempty"`
 	// fromTool marks an agent tool's call (chatContextArgs): it can lower the chat's access, never raise it.
 	fromTool bool
@@ -771,7 +771,7 @@ func (api *StreamingAPI) applyChatContext(ctx context.Context, owner string, inp
 	case "":
 	case "compact":
 		status, message = api.compactChatNow(owner, tab, afterTurn)
-	case "switch_after_reply", "cancel_switch":
+	case "switch_after_reply", "cancel_switch", "switch_and_continue":
 		if input.fromTool {
 			return http.StatusBadRequest, map[string]any{"error": "Choose compact."}
 		}
@@ -779,6 +779,13 @@ func (api *StreamingAPI) applyChatContext(ctx context.Context, owner string, inp
 			cancelChatModelSwitch(tab.Record.SessionID)
 		} else if input.Switch == nil {
 			return http.StatusBadRequest, map[string]any{"error": "Choose the model to switch to."}
+		} else if input.Action == "switch_and_continue" {
+			status, message, starter = api.switchChatAccountAndContinue(ctx, owner, tab, *input.Switch)
+			if status < http.StatusBadRequest {
+				if updated, ok := chatContextTabForSession(ctx, owner, tab.Record.SessionID); ok {
+					tab = updated
+				}
+			}
 		} else {
 			status, message = api.switchModelAfterReply(ctx, owner, tab, *input.Switch)
 		}
