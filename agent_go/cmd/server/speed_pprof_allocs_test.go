@@ -1,11 +1,14 @@
 package server
 
 import (
+	"context"
 	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/manishiitg/coding-agent-loop/agent_go/internal/events"
+	"github.com/manishiitg/coding-agent-loop/workspace/chatlog"
 	pkgevents "github.com/manishiitg/mcpagent/events"
 )
 
@@ -126,5 +129,34 @@ func TestReadUserChatHistoryDirectReportsSearchedLocal(t *testing.T) {
 	data, found, searchedLocal, err := readUserChatHistoryConversationDirect("default", "found-sess")
 	if err != nil || !found || !searchedLocal || len(data) == 0 {
 		t.Fatalf("existing session: found=%v searchedLocal=%v len=%d err=%v", found, searchedLocal, len(data), err)
+	}
+}
+
+func TestCodeChatTranscriptUsesHeaderWithoutHistoryLog(t *testing.T) {
+	docsRoot := t.TempDir()
+	t.Setenv("WORKSPACE_DOCS_PATH", docsRoot)
+	convPath := filepath.Join(docsRoot, "_users", "default", "chat_history", "2026-11-29", chatHistoryConversationFileName("header-only-sess"))
+	raw := []byte(`{
+		"session_id": "header-only-sess",
+		"updated_at": "2026-11-29T12:00:00Z",
+		"conversation_history": [{"Role":"human","Parts":[{"Text":"big history"}]}],
+		"ui_events": [
+			{"sequence": 1, "type": "user_message", "timestamp": "2026-11-29T12:00:00Z", "data": {"data": {"content": "hello"}}},
+			{"sequence": 2, "type": "unified_completion", "timestamp": "2026-11-29T12:00:01Z", "data": {"data": {"final_result": "world"}}}
+		]
+	}`)
+	if err := chatlog.Save(convPath, raw); err != nil {
+		t.Fatalf("chatlog.Save: %v", err)
+	}
+	// Remove .history.jsonl: codeChatTranscript must still succeed by reading only the header.
+	if err := os.Remove(chatlog.HistoryLogPath(convPath)); err != nil {
+		t.Fatalf("remove history log: %v", err)
+	}
+	items, last, err := codeChatTranscript(context.Background(), "default", "header-only-sess", "", 0, 0)
+	if err != nil {
+		t.Fatalf("codeChatTranscript: %v", err)
+	}
+	if last != 2 || len(items) != 2 || items[0].Text != "hello" || items[1].Text != "world" {
+		t.Fatalf("unexpected transcript: last=%d items=%+v", last, items)
 	}
 }

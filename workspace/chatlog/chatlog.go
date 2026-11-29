@@ -28,7 +28,6 @@
 package chatlog
 
 import (
-	"bufio"
 	"bytes"
 	"crypto/sha256"
 	"encoding/json"
@@ -159,7 +158,7 @@ func (h *header) encode() []byte {
 // decodeRecord reads a JSON object; rows receives each conversation_history
 // element (nil to skip them). The history field itself is not kept.
 func decodeRecord(r io.Reader, rows func(json.RawMessage) error) (*header, bool, error) {
-	decoder := json.NewDecoder(bufio.NewReaderSize(r, 1<<20))
+	decoder := json.NewDecoder(r)
 	token, err := decoder.Token()
 	if err != nil {
 		return nil, false, err
@@ -233,33 +232,42 @@ func readHeader(path string) (*header, []byte, error) {
 
 // readLines returns up to limit committed lines (limit < 0: all).
 func readLines(path string, limit int) ([][]byte, error) {
-	file, err := os.Open(path)
+	if limit == 0 {
+		return nil, nil
+	}
+	data, err := os.ReadFile(path)
 	if os.IsNotExist(err) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	defer file.Close()
-	reader := bufio.NewReaderSize(file, 1<<20)
 	var lines [][]byte
-	for limit < 0 || len(lines) < limit {
-		line, err := reader.ReadBytes('\n')
-		if len(line) > 0 && line[len(line)-1] == '\n' {
-			if trimmed := bytes.TrimSpace(line); len(trimmed) > 0 {
-				lines = append(lines, trimmed)
-			}
-		}
-		// A line without its newline is an append still in progress (or cut
-		// short by a crash): not committed, so not read.
-		if err == io.EOF {
+	if limit > 0 {
+		lines = make([][]byte, 0, limit)
+	}
+	for len(data) > 0 && (limit < 0 || len(lines) < limit) {
+		idx := bytes.IndexByte(data, '\n')
+		if idx < 0 {
+			// A line without its newline is an append still in progress (or cut
+			// short by a crash): not committed, so not read.
 			break
 		}
-		if err != nil {
-			return nil, err
+		if trimmed := bytes.TrimSpace(data[:idx]); len(trimmed) > 0 {
+			lines = append(lines, trimmed)
 		}
+		data = data[idx+1:]
 	}
 	return lines, nil
+}
+
+// LoadHeader returns the conversation header file directly without reading or
+// reassembling the append-only history log. Non-history fields such as
+// ui_events and metadata live in the header (and in legacy single-file
+// records), so callers that do not need full conversation_history can avoid
+// loading the history log.
+func LoadHeader(path string) ([]byte, error) {
+	return os.ReadFile(path)
 }
 
 // Load returns the conversation record in the legacy single-object form.
@@ -319,7 +327,24 @@ func loadPicked(path string, pick func(lines [][]byte) int, marked bool) ([]byte
 		hasSystem = false
 	}
 	lines = lines[pick(lines):]
+	est := 2 + len(fieldHistory) + 5
+	for _, f := range h.fields {
+		if f.name == fieldLog || f.name == fieldCount || f.name == fieldSystem || f.name == fieldTailFlag || f.name == fieldTailTotal {
+			continue
+		}
+		est += len(f.name) + len(f.value) + 4
+	}
+	if hasSystem {
+		est += len(system) + 1
+	}
+	for _, line := range lines {
+		est += len(line) + 1
+	}
+	if marked {
+		est += len(fieldTailTotal) + len(fieldTailFlag) + 32
+	}
 	var buf bytes.Buffer
+	buf.Grow(est)
 	buf.WriteByte('{')
 	first := true
 	for _, f := range h.fields {

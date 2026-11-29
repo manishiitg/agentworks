@@ -233,3 +233,53 @@ func TestHeaderKeepsOnlyARecentTailForDirectReaders(t *testing.T) {
 		t.Fatal("only chat conversations use the log format")
 	}
 }
+
+func TestLoadHeaderSkipsHistoryLog(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "builder", "conversation", "session-hdr-conversation.json")
+	raw := []byte(`{"session_id":"hdr","ui_events":[{"sequence":1,"type":"user_message"}],"conversation_history":[` +
+		row("human", strings.Repeat("a", 200)) + `,` + row("ai", strings.Repeat("b", 200)) + `]}`)
+	if err := Save(path, raw); err != nil {
+		t.Fatal(err)
+	}
+	// Remove the append-only log to prove LoadHeader never touches it.
+	if err := os.Remove(HistoryLogPath(path)); err != nil {
+		t.Fatal(err)
+	}
+	hdr, err := LoadHeader(path)
+	if err != nil {
+		t.Fatalf("LoadHeader failed: %v", err)
+	}
+	var parsed struct {
+		SessionID string            `json:"session_id"`
+		UIEvents  []json.RawMessage `json:"ui_events"`
+	}
+	if err := json.Unmarshal(hdr, &parsed); err != nil {
+		t.Fatalf("unmarshal header: %v", err)
+	}
+	if parsed.SessionID != "hdr" || len(parsed.UIEvents) != 1 {
+		t.Fatalf("unexpected header payload: %+v", parsed)
+	}
+}
+
+func TestReadLinesZeroCopyIgnoresUncommittedTail(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "builder", "conversation", "session-zc-conversation.json")
+	var rows []string
+	for i := 0; i < 60; i++ {
+		rows = append(rows, row("human", strings.Repeat("z", 128)))
+	}
+	if err := Save(path, record(rows...)); err != nil {
+		t.Fatal(err)
+	}
+	// Append an uncommitted partial line (no trailing newline).
+	f, err := os.OpenFile(HistoryLogPath(path), os.O_WRONLY|os.O_APPEND, 0o644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = f.WriteString(`{"Role":"human","Parts":[{"Text":"partial-uncommitted"}]}`)
+	_ = f.Close()
+
+	got := loadRecord(t, path)
+	if len(got.History) != 60 {
+		t.Fatalf("got %d rows, want 60 committed rows", len(got.History))
+	}
+}

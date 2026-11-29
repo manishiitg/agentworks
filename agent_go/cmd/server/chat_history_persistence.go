@@ -3222,6 +3222,17 @@ var errChatHistoryConversationNotFound = errors.New("conversation not found")
 
 // ReadChatHistoryConversation reads the persisted conversation JSON for a session.
 func ReadChatHistoryConversation(userID, sessionID, workspacePath string) (json.RawMessage, error) {
+	return readChatHistoryConversation(userID, sessionID, workspacePath, readConversationFileDirect)
+}
+
+// ReadChatHistoryConversationHeader reads the persisted conversation header JSON
+// for a session without reassembling the append-only history log. Non-history
+// fields such as ui_events and metadata are stored in the header file.
+func ReadChatHistoryConversationHeader(userID, sessionID, workspacePath string) (json.RawMessage, error) {
+	return readChatHistoryConversation(userID, sessionID, workspacePath, readConversationFileHeaderDirect)
+}
+
+func readChatHistoryConversation(userID, sessionID, workspacePath string, readDirect func(string) ([]byte, error)) (json.RawMessage, error) {
 	if userID == "" {
 		userID = "default"
 	}
@@ -3232,7 +3243,7 @@ func ReadChatHistoryConversation(userID, sessionID, workspacePath string) (json.
 	workspacePath = normalizeChatHistoryWorkspacePath(workspacePath)
 	if crewBuilderDiskHiddenFromUser(userID, workspacePath) {
 		// Run replies belong to this caller: read their own central copy.
-		if data, ok, searchedLocal, err := readUserChatHistoryConversationDirect(userID, sessionID); ok || err != nil {
+		if data, ok, searchedLocal, err := readUserChatHistoryConversationDirectWithReader(userID, sessionID, readDirect); ok || err != nil {
 			return data, err
 		} else if searchedLocal {
 			return nil, errChatHistoryConversationNotFound
@@ -3247,14 +3258,14 @@ func ReadChatHistoryConversation(userID, sessionID, workspacePath string) (json.
 		// storage root, like the Recent list reads them. The Costs page passes the
 		// project's plain path, so look there first.
 		if ownedPath, isWorkProject := ownedWorkProjectWorkspacePath(userID, workspacePath); isWorkProject && ownedPath != workspacePath {
-			if data, ok, err := readWorkflowScopedChatHistoryConversationDirect(sessionID, ownedPath); ok || err != nil {
+			if data, ok, err := readWorkflowScopedChatHistoryConversationDirectWithReader(sessionID, ownedPath, readDirect); ok || err != nil {
 				return data, err
 			}
 			if data, ok, err := readWorkflowScopedChatHistoryConversationFromWorkspace(sessionID, ownedPath); ok || err != nil {
 				return data, err
 			}
 		}
-		if data, ok, err := readWorkflowScopedChatHistoryConversationDirect(sessionID, workspacePath); ok || err != nil {
+		if data, ok, err := readWorkflowScopedChatHistoryConversationDirectWithReader(sessionID, workspacePath, readDirect); ok || err != nil {
 			return data, err
 		}
 		if data, ok, err := readWorkflowScopedChatHistoryConversationFromWorkspace(sessionID, workspacePath); ok || err != nil {
@@ -3277,7 +3288,7 @@ func ReadChatHistoryConversation(userID, sessionID, workspacePath string) (json.
 			}
 		}
 	}
-	if data, ok, searchedLocal, err := readUserChatHistoryConversationDirect(userID, sessionID); ok || err != nil {
+	if data, ok, searchedLocal, err := readUserChatHistoryConversationDirectWithReader(userID, sessionID, readDirect); ok || err != nil {
 		return data, err
 	} else if searchedLocal {
 		return nil, errChatHistoryConversationNotFound
@@ -3706,6 +3717,10 @@ func normalizeRestoredChatHistoryConversationPath(userID, conversationPath strin
 }
 
 func readUserChatHistoryConversationDirect(userID, sessionID string) (json.RawMessage, bool, bool, error) {
+	return readUserChatHistoryConversationDirectWithReader(userID, sessionID, readConversationFileDirect)
+}
+
+func readUserChatHistoryConversationDirectWithReader(userID, sessionID string, readDirect func(string) ([]byte, error)) (json.RawMessage, bool, bool, error) {
 	root := chatHistoryRoot(userID)
 	baseDir, ok := resolveLocalChatHistoryDir(root)
 	if !ok {
@@ -3732,11 +3747,11 @@ func readUserChatHistoryConversationDirect(userID, sessionID string) (json.RawMe
 			if err != nil || info.IsDir() {
 				continue
 			}
-			data, err := readConversationFileDirect(match)
+			headerData, err := readConversationFileHeaderDirect(match)
 			if err != nil {
 				return nil, true, true, err
 			}
-			updatedAt := chatHistoryUpdatedAtFromJSON(string(data))
+			updatedAt := chatHistoryUpdatedAtFromJSON(string(headerData))
 			if latest == nil || updatedAt > latest.updatedAt || (updatedAt == latest.updatedAt && info.ModTime().After(latest.modTime)) || (updatedAt == latest.updatedAt && info.ModTime().Equal(latest.modTime) && match > latest.path) {
 				latest = &candidate{path: match, modTime: info.ModTime(), updatedAt: updatedAt}
 			}
@@ -3745,7 +3760,7 @@ func readUserChatHistoryConversationDirect(userID, sessionID string) (json.RawMe
 	if latest == nil {
 		return nil, false, true, nil
 	}
-	data, err := readConversationFileDirect(latest.path)
+	data, err := readDirect(latest.path)
 	if err != nil {
 		return nil, true, true, err
 	}
@@ -3856,6 +3871,10 @@ func sanitizeChatHistorySessionID(sessionID string) string {
 }
 
 func readWorkflowScopedChatHistoryConversationDirect(sessionID, workspacePath string) (json.RawMessage, bool, error) {
+	return readWorkflowScopedChatHistoryConversationDirectWithReader(sessionID, workspacePath, readConversationFileDirect)
+}
+
+func readWorkflowScopedChatHistoryConversationDirectWithReader(sessionID, workspacePath string, readDirect func(string) ([]byte, error)) (json.RawMessage, bool, error) {
 	workflowDir, ok := resolveLocalWorkflowDir(workspacePath)
 	if !ok {
 		return nil, false, nil
@@ -3886,7 +3905,7 @@ func readWorkflowScopedChatHistoryConversationDirect(sessionID, workspacePath st
 	if latest == nil {
 		return nil, false, nil
 	}
-	data, err := readConversationFileDirect(latest.path)
+	data, err := readDirect(latest.path)
 	if err != nil {
 		return nil, true, err
 	}
@@ -4518,6 +4537,14 @@ func readConversationFileDirect(path string) ([]byte, error) {
 	path = chatHistoryLocalStoragePath(path)
 	if chatlog.IsConversationPath(path) {
 		return chatlog.Load(path)
+	}
+	return os.ReadFile(path)
+}
+
+func readConversationFileHeaderDirect(path string) ([]byte, error) {
+	path = chatHistoryLocalStoragePath(path)
+	if chatlog.IsConversationPath(path) {
+		return chatlog.LoadHeader(path)
 	}
 	return os.ReadFile(path)
 }

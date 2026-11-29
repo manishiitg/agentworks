@@ -17,6 +17,7 @@ import (
 
 	"github.com/gorilla/mux"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/gmailinbound"
+	"golang.org/x/sync/singleflight"
 )
 
 // crewPanelGitRow holds Git checkout metadata for "changes" rows.
@@ -188,7 +189,8 @@ type crewPanelCached struct {
 }
 type crewPanelCache struct {
 	mu           sync.Mutex
-	workflowRead sync.Mutex // At most one cold workflow summary scan; never queue UI reads behind it.
+	workflowRead sync.Mutex         // At most one cold workflow summary scan; never queue UI reads behind it.
+	inflight     singleflight.Group // Coalesce concurrent foreground reads of the same cacheable section.
 	entries      map[crewPanelCacheKey]crewPanelCached
 	refreshing   map[crewPanelCacheKey]bool // Background reads in flight: at most one per section.
 	denied       map[crewPanelCacheKey]time.Time
@@ -457,8 +459,41 @@ func (c *crewPanelCache) collect(ctx context.Context, key crewPanelCacheKey, sou
 				} else {
 					err = crewPanelRefreshing{}
 				}
-			} else {
+			} else if source.noCache {
 				section, err = source.read(sourceCtx)
+			} else {
+				sfKey := key.caller + "\x00" + key.project + "\x00" + source.id + "\x00" + key.authority
+				ch := c.inflight.DoChan(sfKey, func() (any, error) {
+					readCtx, readDone := context.WithTimeout(base, limit)
+					defer readDone()
+					var s crewPanelSection
+					var readErr error
+					func() {
+						defer func() {
+							if recovered := recover(); recovered != nil {
+								log.Printf("[CREW_PANEL] project=%s section=%s result=panic reason=%v", key.project, source.id, recovered)
+								s = crewPanelSection{}
+								readErr = fmt.Errorf("panel section %s panicked", source.id)
+							}
+						}()
+						s, readErr = source.read(readCtx)
+					}()
+					if readErr == nil && readCtx.Err() != nil {
+						readErr = readCtx.Err()
+					}
+					return s, readErr
+				})
+				select {
+				case res := <-ch:
+					if res.Err != nil {
+						err = res.Err
+					} else if got, ok := res.Val.(crewPanelSection); ok {
+						section = got
+						section.Rows = append([]crewPanelRow{}, section.Rows...)
+					}
+				case <-sourceCtx.Done():
+					err = sourceCtx.Err()
+				}
 			}
 			if err == nil && sourceCtx.Err() != nil {
 				err = sourceCtx.Err()

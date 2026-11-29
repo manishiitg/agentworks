@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -798,4 +800,65 @@ func TestCrewPanelAccessSectionServesStaleWhileRevalidating(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	t.Fatalf("background refresh did not update access section in time")
+}
+
+func TestCrewPanelCoalescesConcurrentReads(t *testing.T) {
+	cache := &crewPanelCache{}
+	key := crewPanelCacheKey{caller: "owner", project: "crew-sf", authority: "a1"}
+	var reads atomic.Int32
+	started := make(chan struct{})
+	release := make(chan struct{})
+	source := crewPanelSource{
+		id:         "changes",
+		title:      "Changes",
+		allowed:    true,
+		refreshFor: 10 * time.Second,
+		read: func(ctx context.Context) (crewPanelSection, error) {
+			if reads.Add(1) == 1 {
+				close(started)
+			}
+			select {
+			case <-release:
+			case <-ctx.Done():
+				return crewPanelSection{}, ctx.Err()
+			}
+			return crewPanelSection{Detail: "fresh", Rows: []crewPanelRow{{ID: "r1", Label: "Repo"}}}, nil
+		},
+	}
+
+	cancelCtx, cancel := context.WithCancel(t.Context())
+	canceledDone := make(chan []crewPanelSection, 1)
+	go func() {
+		canceledDone <- cache.collect(cancelCtx, key, []crewPanelSource{source}, time.Second)
+	}()
+	<-started
+
+	const waiters = 4
+	var wg sync.WaitGroup
+	results := make([][]crewPanelSection, waiters)
+	for i := 0; i < waiters; i++ {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			results[idx] = cache.collect(t.Context(), key, []crewPanelSource{source}, time.Second)
+		}(i)
+	}
+	time.Sleep(15 * time.Millisecond)
+	// Canceling the first caller must not cancel the shared read for the remaining waiters.
+	cancel()
+	canceledOut := <-canceledDone
+	if len(canceledOut) != 1 || canceledOut[0].Error == "" {
+		t.Fatalf("canceled caller = %+v, want error", canceledOut)
+	}
+
+	close(release)
+	wg.Wait()
+	if got := reads.Load(); got != 1 {
+		t.Fatalf("reads = %d, want 1 coalesced read", got)
+	}
+	for i, res := range results {
+		if len(res) != 1 || res[0].Detail != "fresh" || len(res[0].Rows) != 1 {
+			t.Fatalf("waiter %d = %+v, want fresh section", i, res)
+		}
+	}
 }
