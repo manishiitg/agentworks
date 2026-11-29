@@ -442,7 +442,7 @@ function messageAttachmentPaths(metadata?: Record<string, unknown>): string[] {
 const UserTranscriptMessage: React.FC<{ content: string; timestamp: string; metadata?: Record<string, unknown>; compactBottom?: boolean; onResend?: (text: string) => void; sessionId?: string; editEventId?: string; editSequence?: number }> = ({ content: rawContent, timestamp, metadata, compactBottom = false, onResend, sessionId, editEventId, editSequence }) => {
   const isTeamPair = metadata?.source === 'team_pair'
   const pairSender = isTeamPair && typeof metadata?.sender_label === 'string' && metadata.sender_label.trim() ? metadata.sender_label.trim() : ''
-  const effectiveRaw = isTeamPair && typeof metadata?.display_content === 'string' && metadata.display_content.trim() ? metadata.display_content : rawContent
+  const effectiveRaw = isTeamPair && typeof metadata?.display_content === 'string' ? metadata.display_content : rawContent
   const content = getDisplaySafeUserMessageContent(effectiveRaw)
   // Edit and resend (#3134): only a saved row of the person's own message (never a teammate's Chat together message, #4863).
   const canEdit = Boolean(!isTeamPair && editEventId && typeof editSequence === 'number' && editSequence > 0 && content.trim())

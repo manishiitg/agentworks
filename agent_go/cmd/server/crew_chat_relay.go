@@ -31,6 +31,7 @@ type crewChatCall struct {
 	RequestedSkillID   string                  `json:"requested_skill_id,omitempty"`
 	PlanMode           bool                    `json:"plan_mode,omitempty"`
 	PendingAttachments []pendingChatAttachment `json:"pending_attachments,omitempty"`
+	PairAttachments    []crewPairAttachment    `json:"pair_attachments,omitempty"`
 	Source             string                  `json:"source,omitempty"` // Fixed diagnostic route label; never caller identity.
 	SubmissionID       string                  `json:"submission_id,omitempty"`
 	ConversationID     string                  `json:"conversation_id,omitempty"`

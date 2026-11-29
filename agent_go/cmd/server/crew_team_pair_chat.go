@@ -3,6 +3,7 @@ package server
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -16,21 +17,121 @@ import (
 	"github.com/manishiitg/coding-agent-loop/workspace/crewroot"
 )
 
-// Live multiplayer chat ("Chat together", #4863): lets permitted teammates send text messages directly into an owner's
-// live chat (running on the owner's Mac via relay, or server workspace for online projects) and cancel their own queued
-// message. Owner-only actions (approving commands/hooks, Vault secrets, model/mode/settings, stopping a running turn,
-// editing history, archiving/deleting) stay refused on separate owner-only routes.
+// Live multiplayer chat ("Chat together", #4863): lets permitted teammates send messages (with optional file/image
+// attachments) directly into an owner's live chat (running on the owner's Mac via relay, or server workspace for online
+// projects) and cancel their own queued message. Owner-only actions (approving commands/hooks, Vault secrets,
+// model/mode/settings, stopping a running turn, editing history, archiving/deleting) stay refused on separate
+// owner-only routes.
 
-const crewPairChatMaxBytes = 32 << 10
+const (
+	crewPairChatMaxBytes       = 32 << 10
+	crewPairMaxAttachments     = 5
+	crewPairMaxAttachmentBytes = 4 << 20
+	crewPairMaxRequestBytes    = 8 << 20
+)
+
+type crewPairAttachment struct {
+	FileName   string `json:"file_name"`
+	FileBase64 string `json:"file_base64"`
+}
+
+func validateCrewPairAttachments(items []crewPairAttachment) error {
+	if len(items) > crewPairMaxAttachments {
+		return fmt.Errorf("attach up to %d files per message", crewPairMaxAttachments)
+	}
+	total := 0
+	for _, item := range items {
+		if strings.TrimSpace(item.FileName) == "" || strings.TrimSpace(item.FileBase64) == "" {
+			return fmt.Errorf("each attachment needs a file name and content")
+		}
+		raw, err := base64.StdEncoding.DecodeString(strings.TrimSpace(item.FileBase64))
+		if err != nil {
+			return fmt.Errorf("could not read attachment %q", crewUploadName(item.FileName))
+		}
+		if len(raw) == 0 {
+			return fmt.Errorf("attachment %q is empty", crewUploadName(item.FileName))
+		}
+		total += len(raw)
+		if total > crewPairMaxAttachmentBytes {
+			return fmt.Errorf("attachments total more than %d MB; send fewer or smaller files", crewPairMaxAttachmentBytes>>20)
+		}
+	}
+	return nil
+}
+
+// crewPairAttribution builds the server-stamped sender metadata for a Chat together turn. Including client_message_id
+// matches EventStore.stampExpectedClientUserMessage so stampExpectedSender attaches source/sender_label/display_content
+// on immediate (idle-chat) turns as well as queued turns.
+func crewPairAttribution(senderID, senderName, msg, submissionID string) map[string]interface{} {
+	attr := map[string]interface{}{
+		"source":          "team_pair",
+		"sender_label":    senderName,
+		"sender_kind":     "teammate",
+		"sender_user_id":  senderID,
+		"display_content": msg,
+	}
+	if id := strings.TrimSpace(submissionID); id != "" {
+		attr["client_message_id"] = id
+	}
+	return attr
+}
 
 // crewPairChatPrompt stamps the verified teammate sender onto the model-facing turn without injecting when_others_ask
 // limits (owner decision 29 Nov, #4863: limits stay for unattended side asks, not live pairing).
 func crewPairChatPrompt(senderName, message string) string {
+	return crewPairPromptWithAttachments(senderName, message, nil)
+}
+
+func crewPairPromptWithAttachments(senderName, message string, attachmentPaths []string) string {
 	senderName = strings.TrimSpace(senderName)
 	if senderName == "" {
 		senderName = "A teammate"
 	}
-	return "[Teammate message from " + senderName + " in your shared chat — reply directly in this chat]\n\n" + strings.TrimSpace(message)
+	body := strings.TrimSpace(message)
+	prompt := "[Teammate message from " + senderName + " in your shared chat — reply directly in this chat]"
+	if body != "" {
+		prompt += "\n\n" + body
+	}
+	if len(attachmentPaths) > 0 {
+		prompt += filesInContextMarker + " " + strings.Join(attachmentPaths, ", ")
+	}
+	return prompt
+}
+
+func (api *StreamingAPI) saveCrewPairAttachments(ctx context.Context, ownerClaims *UserClaims, projectID, workspacePath string, items []crewPairAttachment) ([]string, error) {
+	if len(items) == 0 {
+		return nil, nil
+	}
+	if err := validateCrewPairAttachments(items); err != nil {
+		return nil, err
+	}
+	workspacePath = strings.TrimSuffix(strings.TrimSpace(workspacePath), "/")
+	if workspacePath == "" {
+		workspacePath = strings.TrimSuffix(strings.TrimSpace(crewProjectRootByID(projectID)), "/")
+	}
+	if workspacePath == "" {
+		return nil, fmt.Errorf("project workspace is unavailable for attachments")
+	}
+	reqCtx := context.WithValue(ctx, UserContextKey, ownerClaims)
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, "/api/crew-teams/pair-upload", nil)
+	if err != nil {
+		return nil, err
+	}
+	paths := make([]string, 0, len(items))
+	for _, item := range items {
+		rel := "uploads/" + uuid.NewString() + "-" + crewUploadName(item.FileName)
+		buf := &externalBufferedResponse{}
+		api.externalWriteCrewFile(buf, req, ownerClaims, map[string]any{
+			"crew_id":        projectID,
+			"path":           rel,
+			"content_base64": strings.TrimSpace(item.FileBase64),
+		})
+		if buf.status != http.StatusOK {
+			return nil, fmt.Errorf("could not save attachment %q", crewUploadName(item.FileName))
+		}
+		paths = append(paths, workspacePath+"/"+rel)
+	}
+	return paths, nil
 }
 
 func crewPairChatOwnerOnlySlash(message string) bool {
@@ -114,7 +215,7 @@ func crewPairMacSocket(t crewTeam, project, ownerID string) *crewMacSocket {
 }
 
 // handleCrewTeamPairSend is POST /api/crew-teams/{project}/pair-send.
-// Accepts {agent_id, message, submission_id} ONLY — never model, mode, approval or setting overrides.
+// Accepts {agent_id, message, submission_id, attachments} ONLY — never model, mode, approval or setting overrides.
 func (api *StreamingAPI) handleCrewTeamPairSend(w http.ResponseWriter, r *http.Request) {
 	if IsLocalMode() {
 		externalError(w, http.StatusConflict, "server_only", "Chat together runs through your company server.")
@@ -122,23 +223,28 @@ func (api *StreamingAPI) handleCrewTeamPairSend(w http.ResponseWriter, r *http.R
 	}
 	project := strings.TrimSpace(mux.Vars(r)["project"])
 	var in struct {
-		AgentID      string `json:"agent_id"`
-		Message      string `json:"message"`
-		SubmissionID string `json:"submission_id,omitempty"`
+		AgentID      string               `json:"agent_id"`
+		Message      string               `json:"message"`
+		SubmissionID string               `json:"submission_id,omitempty"`
+		Attachments  []crewPairAttachment `json:"attachments,omitempty"`
 	}
-	decoder := json.NewDecoder(io.LimitReader(r.Body, crewPairChatMaxBytes+4096))
+	decoder := json.NewDecoder(io.LimitReader(r.Body, crewPairMaxRequestBytes))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&in); err != nil {
-		externalError(w, http.StatusBadRequest, "invalid_request", "Write a message to send in this chat.")
+		externalError(w, http.StatusBadRequest, "invalid_request", "Write a message or attach a file to send in this chat.")
 		return
 	}
 	msg := strings.TrimSpace(in.Message)
-	if msg == "" {
-		externalError(w, http.StatusBadRequest, "empty_message", "Write a message first.")
+	if msg == "" && len(in.Attachments) == 0 {
+		externalError(w, http.StatusBadRequest, "empty_message", "Write a message or attach a file first.")
 		return
 	}
 	if len(msg) > crewPairChatMaxBytes {
 		externalError(w, http.StatusBadRequest, "message_too_long", "Keep your message shorter.")
+		return
+	}
+	if err := validateCrewPairAttachments(in.Attachments); err != nil {
+		externalError(w, http.StatusBadRequest, "invalid_attachment", err.Error())
 		return
 	}
 	admitted, status, code, reason := admitCrewPairChat(r, project, strings.TrimSpace(in.AgentID))
@@ -154,7 +260,7 @@ func (api *StreamingAPI) handleCrewTeamPairSend(w http.ResponseWriter, r *http.R
 	if submissionID == "" {
 		submissionID = "pair-" + uuid.NewString()
 	}
-	log.Printf("[CREW_PAIR] project=%s agent=%s sender=%s owner=%s place=%s event=send", project, admitted.agent.ID, logUsernameForUserID(admitted.senderID), logUsernameForUserID(admitted.ownerID), admitted.agent.Place)
+	log.Printf("[CREW_PAIR] project=%s agent=%s sender=%s owner=%s place=%s attachments=%d event=send", project, admitted.agent.ID, logUsernameForUserID(admitted.senderID), logUsernameForUserID(admitted.ownerID), admitted.agent.Place, len(in.Attachments))
 
 	if admitted.agent.Place == "mac" {
 		sock := crewPairMacSocket(admitted.team, project, admitted.ownerID)
@@ -169,13 +275,14 @@ func (api *StreamingAPI) handleCrewTeamPairSend(w http.ResponseWriter, r *http.R
 		ctx, cancel := context.WithTimeout(r.Context(), 55*time.Second)
 		defer cancel()
 		res, _, err := sock.command(ctx, project, crewChatCall{
-			ID:           uuid.NewString(),
-			Operation:    "pair_send",
-			Tab:          tab,
-			Message:      msg,
-			SubmissionID: submissionID,
-			Caller:       admitted.senderID,
-			SenderName:   admitted.senderName,
+			ID:              uuid.NewString(),
+			Operation:       "pair_send",
+			Tab:             tab,
+			Message:         msg,
+			PairAttachments: in.Attachments,
+			SubmissionID:    submissionID,
+			Caller:          admitted.senderID,
+			SenderName:      admitted.senderName,
 		})
 		if err != nil {
 			externalError(w, http.StatusGatewayTimeout, "mac_timeout", admitted.ownerName+"'s Mac did not respond. Check the chat before sending again.")
@@ -196,19 +303,19 @@ func (api *StreamingAPI) handleCrewTeamPairSend(w http.ResponseWriter, r *http.R
 		externalError(w, http.StatusConflict, "chat_not_started", "Ask "+admitted.ownerName+" to open this chat first.")
 		return
 	}
-	attribution := map[string]interface{}{
-		"source":          "team_pair",
-		"sender_label":    admitted.senderName,
-		"sender_kind":     "teammate",
-		"sender_user_id":  admitted.senderID,
-		"display_content": msg,
+	ownerClaims := &UserClaims{UserID: admitted.ownerID, Username: admitted.ownerID}
+	crewID := firstNonEmptyTrimmed(rec.ResourceID, crewResourceProjectID(admitted.agent.ChatKey), project)
+	attachmentPaths, err := api.saveCrewPairAttachments(r.Context(), ownerClaims, crewID, rec.WorkspacePath, in.Attachments)
+	if err != nil {
+		externalError(w, http.StatusBadRequest, "attachment_failed", err.Error())
+		return
 	}
+	attribution := crewPairAttribution(admitted.senderID, admitted.senderName, msg, submissionID)
 	payload, _ := json.Marshal(AgentProfileChatRequest{
-		Message:         crewPairChatPrompt(admitted.senderName, msg),
+		Message:         crewPairPromptWithAttachments(admitted.senderName, msg, attachmentPaths),
 		DeliveryMode:    "queue",
 		ConversationKey: admitted.agent.ChatKey,
 	})
-	ownerClaims := &UserClaims{UserID: admitted.ownerID, Username: admitted.ownerID}
 	ctx := context.WithValue(r.Context(), UserContextKey, ownerClaims)
 	ctx = context.WithValue(ctx, deliveredAgentMessageKey{}, attribution)
 	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, "/api/agent-profiles/work/query", bytes.NewReader(payload))

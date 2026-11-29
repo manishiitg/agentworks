@@ -245,27 +245,26 @@ func (api *StreamingAPI) runDesktopCrewChat(ctx context.Context, project, pair s
 			return crewChatResult{ID: call.ID, Status: http.StatusOK, Body: data}
 		case "pair_send":
 			msg := strings.TrimSpace(call.Message)
-			if msg == "" {
-				return fail(400, "Write a message first.")
+			if msg == "" && len(call.PairAttachments) == 0 {
+				return fail(400, "Write a message or attach a file first.")
 			}
 			senderName := firstNonEmptyTrimmed(call.SenderName, call.Caller)
-			attribution := map[string]interface{}{
-				"source":          "team_pair",
-				"sender_label":    senderName,
-				"sender_kind":     "teammate",
-				"sender_user_id":  call.Caller,
-				"display_content": msg,
+			submissionID := firstNonEmptyTrimmed(call.SubmissionID, "pair-"+call.ID)
+			attachmentPaths, err := api.saveCrewPairAttachments(ctx, claims, project, conversation.WorkspacePath, call.PairAttachments)
+			if err != nil {
+				return fail(400, err.Error())
 			}
+			attribution := crewPairAttribution(call.Caller, senderName, msg, submissionID)
 			ctx = context.WithValue(ctx, deliveredAgentMessageKey{}, attribution)
 			body, _ := json.Marshal(AgentProfileChatRequest{
-				Message:         crewPairChatPrompt(senderName, msg),
+				Message:         crewPairPromptWithAttachments(senderName, msg, attachmentPaths),
 				DeliveryMode:    "queue",
 				ConversationKey: conversation.ConversationKey,
 			})
 			req, _ := http.NewRequestWithContext(ctx, http.MethodPost, "http://localhost/api/agent-profiles/work/query", bytes.NewReader(body))
 			req.Header.Set("Content-Type", "application/json")
 			req.Header.Set("X-Session-ID", conversation.SessionID)
-			req.Header.Set("Idempotency-Key", call.SubmissionID)
+			req.Header.Set("Idempotency-Key", submissionID)
 			req = mux.SetURLVars(req, map[string]string{"id": "work", "session_id": conversation.SessionID})
 			capture := &internalResponseCapture{}
 			api.handleAgentProfileChatQuery(capture, req)
@@ -277,7 +276,7 @@ func (api *StreamingAPI) runDesktopCrewChat(ctx context.Context, project, pair s
 			if !json.Valid(data) {
 				data, _ = json.Marshal(map[string]string{"error": string(data)})
 			}
-			log.Printf("[CREW_CHAT_RELAY] local project=%s operation=pair_send sender=%s session=%s status=%d", project, call.Caller, conversation.SessionID, status)
+			log.Printf("[CREW_CHAT_RELAY] local project=%s operation=pair_send sender=%s session=%s attachments=%d status=%d", project, call.Caller, conversation.SessionID, len(attachmentPaths), status)
 			return crewChatResult{ID: call.ID, Status: status, Body: data}
 		}
 	}
