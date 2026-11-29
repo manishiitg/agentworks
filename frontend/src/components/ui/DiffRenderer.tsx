@@ -1,16 +1,23 @@
-import { SquareArrowOutUpRight } from 'lucide-react'
-import { lazy, Suspense, useMemo, useState, type ReactNode } from 'react'
+import { Plus, SquareArrowOutUpRight } from 'lucide-react'
+import { Fragment, lazy, Suspense, useMemo, useState, type ReactNode } from 'react'
 import { useTheme } from '../../hooks/useTheme'
 import { useMobileViewport } from '../../hooks/useMobileViewport'
 
 const DiffCode = lazy(() => import('./DiffCode'))
 
 export type DiffLineAnchor = { side: 'before' | 'after'; line: number }
+export type DiffLineSelection = DiffLineAnchor & { text: string }
+export type DiffLineRange = { side: 'before' | 'after'; startLine: number; endLine: number }
 
 interface DiffRendererProps {
   onOpenLine?: (line: number) => void
   openLineLabel?: string
   onSelectLine?: (anchor: DiffLineAnchor) => void
+  onLineAction?: (selection: DiffLineSelection, event: { shiftKey: boolean }) => void
+  selectedRange?: DiffLineRange | null
+  highlightedLine?: DiffLineAnchor | null
+  renderLineExtras?: (anchor: DiffLineAnchor) => ReactNode
+  showCommentHint?: boolean
   content: string
   className?: string
   maxHeightClassName?: string
@@ -134,9 +141,21 @@ const saveChoice = (key: string, value: boolean) => { try { localStorage.setItem
 const SPLIT_KEY = 'diff-view:split'
 const WHITESPACE_KEY = 'diff-view:hide-whitespace'
 
+const isInRange = (anchor: DiffLineAnchor | undefined, range: DiffLineRange | null | undefined) => {
+  if (!anchor || !range || anchor.side !== range.side) return false
+  const min = Math.min(range.startLine, range.endLine)
+  const max = Math.max(range.startLine, range.endLine)
+  return anchor.line >= min && anchor.line <= max
+}
+
 export function DiffRenderer({
   content,
   onSelectLine,
+  onLineAction,
+  selectedRange,
+  highlightedLine,
+  renderLineExtras,
+  showCommentHint = false,
   onOpenLine,
   openLineLabel,
   className = '',
@@ -167,12 +186,42 @@ export function DiffRenderer({
   const code = (text: string): ReactNode => language && text.trim()
     ? <Suspense fallback={plain(text)}><DiffCode text={text} language={language} isDark={isDark} /></Suspense>
     : plain(text)
-  const lineNumber = (line: ParsedDiffLine, side: 'before' | 'after') => onSelectLine && line.anchor?.side === side
-    ? <button type="button" aria-label={`Comment on ${side} line ${line.anchor.line}`} className="hover:underline" onClick={() => onSelectLine(line.anchor!)}>{line.anchor.line}</button>
+
+  const triggerLine = (line: ParsedDiffLine, shiftKey: boolean) => {
+    if (!line.anchor) return
+    if (onLineAction) {
+      onLineAction({ ...line.anchor, text: line.content.slice(1) }, { shiftKey })
+    } else if (onSelectLine) {
+      onSelectLine(line.anchor)
+    }
+  }
+
+  const canComment = Boolean(onLineAction || onSelectLine)
+  const gutterColClass = onOpenLine && onLineAction
+    ? 'grid-cols-[5.25rem_1fr]'
+    : onOpenLine
+      ? 'grid-cols-[4.75rem_1fr]'
+      : onLineAction
+        ? 'grid-cols-[3.75rem_1fr]'
+        : 'grid-cols-[3.25rem_1fr]'
+
+  const lineNumber = (line: ParsedDiffLine, side: 'before' | 'after') => canComment && line.anchor?.side === side
+    ? <button type="button" aria-label={`Comment on ${side} line ${line.anchor.line}`} className="hover:underline" onClick={event => triggerLine(line, event.shiftKey)}>{line.anchor.line}</button>
     : line[side]
-  const gutter = (line: ParsedDiffLine, number: ReactNode) =>
-    <div className={`group flex items-center justify-end gap-1 select-none px-2 text-right tabular-nums ${gutterTint[line.kind] ?? 'text-muted-foreground/60'}`}>
-      {onOpenLine && line.openLine && <button type="button" className="mr-auto rounded text-muted-foreground opacity-0 hover:text-foreground group-hover:opacity-100 focus-visible:opacity-100" aria-label={`${openLineLabel || 'Open current file'} at line ${line.openLine}`} title={`${openLineLabel || 'Open current file'} at line ${line.openLine}`} onClick={() => onOpenLine(line.openLine!)}><SquareArrowOutUpRight className="h-3 w-3" /></button>}{number}</div>
+
+  const gutter = (line: ParsedDiffLine, number: ReactNode, allowPlus: boolean, inSel: boolean) =>
+    <div className={`group flex items-center justify-end gap-1 select-none px-1.5 text-right tabular-nums ${gutterTint[line.kind] ?? 'text-muted-foreground/60'}`}>
+      {onOpenLine && line.openLine && <button type="button" className="mr-auto rounded text-muted-foreground opacity-0 hover:text-foreground group-hover:opacity-100 focus-visible:opacity-100" aria-label={`${openLineLabel || 'Open current file'} at line ${line.openLine}`} title={`${openLineLabel || 'Open current file'} at line ${line.openLine}`} onClick={() => onOpenLine(line.openLine!)}><SquareArrowOutUpRight className="h-3 w-3" /></button>}
+      {onLineAction && allowPlus && line.anchor && <button
+        type="button"
+        aria-label={`Add comment on ${line.anchor.side} line ${line.anchor.line}`}
+        title="Add review comment (Shift+click for range)"
+        onClick={event => triggerLine(line, event.shiftKey)}
+        className={`flex h-4 w-4 shrink-0 items-center justify-center rounded bg-primary text-primary-foreground transition-opacity hover:brightness-110 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${inSel || phone ? 'opacity-100' : 'opacity-0 group-hover/line:opacity-100 group-focus-within/line:opacity-100'}`}
+      ><Plus className="h-3 w-3" aria-hidden="true" /></button>}
+      <span className="min-w-[1.5rem] text-right">{number}</span>
+    </div>
+
   const text = (line: ParsedDiffLine) =>
     <pre className="min-w-0 whitespace-pre-wrap break-words px-3 text-foreground/90">{code(line.content.slice(1))}</pre>
   // A hunk header becomes a quiet "N unmodified lines" divider, as in VS Code.
@@ -180,18 +229,35 @@ export function DiffRenderer({
     <div key={key} className="select-none border-y border-border/50 bg-muted/40 py-0.5 text-center text-[11px] text-muted-foreground">
       {line.kind === 'hunk' ? (line.skipped ? `${line.skipped} unmodified ${line.skipped === 1 ? 'line' : 'lines'}` : '⋯') : line.content}
     </div>
-  const cell = (line: ParsedDiffLine | undefined, side: 'before' | 'after') => line
-    ? <div className={`grid min-w-0 ${onOpenLine ? 'grid-cols-[4.75rem_1fr]' : 'grid-cols-[3.25rem_1fr]'} ${rowTint[line.kind] ?? ''}`}>
-      {gutter(line, lineNumber(line, side))}
+
+  const lineHighlightClass = (line: ParsedDiffLine, matchSide?: 'before' | 'after') => {
+    const anchorMatches = !matchSide || line.anchor?.side === matchSide
+    const selected = anchorMatches && isInRange(line.anchor, selectedRange)
+    const jumped = anchorMatches && highlightedLine && line.anchor && highlightedLine.side === line.anchor.side && highlightedLine.line === line.anchor.line
+    if (selected) return 'bg-primary/15 shadow-[inset_3px_0_0_hsl(var(--primary))]'
+    if (jumped) return 'bg-primary/20 shadow-[inset_3px_0_0_hsl(var(--primary))]'
+    return rowTint[line.kind] ?? ''
+  }
+
+  const cell = (line: ParsedDiffLine | undefined, side: 'before' | 'after') => {
+    if (!line) return <div className="bg-muted/30" />
+    const allowPlus = line.anchor?.side === side
+    const inSel = allowPlus && isInRange(line.anchor, selectedRange)
+    return <div
+      data-diff-line={allowPlus && line.anchor ? `${line.anchor.side}:${line.anchor.line}` : undefined}
+      className={`group/line grid min-w-0 ${gutterColClass} ${lineHighlightClass(line, side)}`}
+    >
+      {gutter(line, lineNumber(line, side), allowPlus, inSel)}
       {text(line)}
     </div>
-    : <div className="bg-muted/30" />
+  }
 
   return (
     <div className={`flex flex-col overflow-hidden rounded-md border border-border bg-background ${className}`}>
       <div className="flex flex-wrap items-center gap-2 border-b border-border px-3 py-1.5 text-xs">
         <span className="font-medium text-diff-add">+{stats.additions}</span>
         <span className="font-medium text-diff-del">-{stats.deletions}</span>
+        {showCommentHint && onLineAction && <span className="hidden truncate text-[11px] text-muted-foreground sm:inline">Click + on any line to comment</span>}
         <span className="ml-auto flex gap-1">
           {!phone && <button type="button" aria-pressed={splitChoice} className={toggleClass(splitChoice)} onClick={() => toggle(SPLIT_KEY, !splitChoice, setSplitChoice)}>Side by side</button>}
           <button type="button" aria-pressed={hideWhitespace} className={toggleClass(hideWhitespace)} onClick={() => toggle(WHITESPACE_KEY, !hideWhitespace, setHideWhitespace)}>Hide whitespace</button>
@@ -200,20 +266,41 @@ export function DiffRenderer({
 
       <div className={`min-h-0 flex-1 overflow-auto ${maxHeightClassName}`}>
         <div className="min-w-full font-mono text-xs leading-5">
-          {split ? splitRows.map((row, index) => 'full' in row
-            ? divider(row.full, index)
-            : <div key={index} data-split-row className="grid grid-cols-2">
-              <div className="min-w-0 border-r border-border/60">{cell(row.left, 'before')}</div>
-              {cell(row.right, 'after')}
-            </div>)
-          : lines.map((line, index) => line.kind === 'hunk' || line.kind === 'meta'
-            ? divider(line, index)
-            : <div key={`${index}-${line.content}`} className={`grid ${onOpenLine ? 'grid-cols-[4.75rem_1fr]' : 'grid-cols-[3.25rem_1fr]'} items-start ${rowTint[line.kind] ?? ''}`}>
-              {gutter(line, onSelectLine && line.anchor
-                ? <button type="button" aria-label={`Comment on ${line.anchor.side} line ${line.anchor.line}`} className="hover:underline" onClick={() => onSelectLine(line.anchor!)}>{line.anchor.line}</button>
-                : line.after ?? line.before)}
-              {text(line)}
-            </div>)}
+          {split ? splitRows.map((row, index) => {
+            if ('full' in row) return divider(row.full, index)
+            const leftExtras = renderLineExtras && row.left?.anchor?.side === 'before' ? renderLineExtras(row.left.anchor) : null
+            const rightExtras = renderLineExtras && row.right?.anchor?.side === 'after' ? renderLineExtras(row.right.anchor) : null
+            return <Fragment key={index}>
+              <div data-split-row className="grid grid-cols-2">
+                <div className="min-w-0 border-r border-border/60">{cell(row.left, 'before')}</div>
+                {cell(row.right, 'after')}
+              </div>
+              {leftExtras}
+              {rightExtras}
+            </Fragment>
+          })
+          : lines.map((line, index) => {
+            if (line.kind === 'hunk' || line.kind === 'meta') return divider(line, index)
+            const inSel = isInRange(line.anchor, selectedRange)
+            const extras = renderLineExtras && line.anchor ? renderLineExtras(line.anchor) : null
+            return <Fragment key={`${index}-${line.content}`}>
+              <div
+                data-diff-line={line.anchor ? `${line.anchor.side}:${line.anchor.line}` : undefined}
+                className={`group/line grid ${gutterColClass} items-start ${lineHighlightClass(line)}`}
+              >
+                {gutter(
+                  line,
+                  canComment && line.anchor
+                    ? <button type="button" aria-label={`Comment on ${line.anchor.side} line ${line.anchor.line}`} className="hover:underline" onClick={event => triggerLine(line, event.shiftKey)}>{line.anchor.line}</button>
+                    : line.after ?? line.before,
+                  true,
+                  inSel,
+                )}
+                {text(line)}
+              </div>
+              {extras}
+            </Fragment>
+          })}
         </div>
       </div>
     </div>

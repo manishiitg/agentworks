@@ -1,12 +1,25 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { ChevronDown, ChevronRight, ExternalLink, MessageSquare } from 'lucide-react'
 import api from '../../services/api'
 import { GitPullRequestIcon } from '../icons/octicons'
 import { WorkspaceViewHeader } from '../workflow/WorkspaceViewHeader'
-import DiffRenderer from '../ui/DiffRenderer'
+import DiffRenderer, { type DiffLineAnchor, type DiffLineSelection } from '../ui/DiffRenderer'
 import { reviewEndpoint } from './chatFileReviewData'
 import { sendWorkspacePaneMessageToChat } from '../../utils/workspacePaneChat'
 import { useChatStore } from '../../stores/useChatStore'
+import {
+  deliverDiffReviewBatch,
+  selectDiffReviewBatch,
+  useDiffReviewBatchStore,
+} from '../../stores/useDiffReviewBatchStore'
+import { diffReviewBatchKey, type DiffReviewComment } from '../../utils/diffReviewBatch'
+import {
+  DiffReviewBatchTray,
+  FileCommentCountBadge,
+  InlineDiffCommentCard,
+  InlineDiffCommentEditor,
+  type InlineDiffDraft,
+} from './DiffReviewBatch'
 
 export type PullRequestTarget = { repository: string; number: number }
 
@@ -64,6 +77,26 @@ export function PullRequestPanel({ target, workspacePath, sessionId, tabId, onBa
   const [revision, setRevision] = useState(0)
   const [open, setOpen] = useState<Record<string, boolean>>({})
   const [asked, setAsked] = useState('')
+  const [inlineDraft, setInlineDraft] = useState<InlineDiffDraft | null>(null)
+  const [highlightedTarget, setHighlightedTarget] = useState<{ filePath: string; side: 'before' | 'after'; line: number } | null>(null)
+  const listRef = useRef<HTMLDivElement>(null)
+
+  const batchKey = diffReviewBatchKey(tabId, sessionId)
+  const batch = useDiffReviewBatchStore(selectDiffReviewBatch(batchKey))
+  const addComment = useDiffReviewBatchStore((s) => s.addComment)
+  const updateComment = useDiffReviewBatchStore((s) => s.updateComment)
+  const removeComment = useDiffReviewBatchStore((s) => s.removeComment)
+
+  const pendingByFile = useMemo(() => {
+    const map = new Map<string, DiffReviewComment[]>()
+    for (const c of batch.comments) {
+      const list = map.get(c.filePath) ?? []
+      list.push(c)
+      map.set(c.filePath, list)
+    }
+    return map
+  }, [batch.comments])
+
   useEffect(() => {
     const controller = new AbortController()
     setError('')
@@ -74,6 +107,19 @@ export function PullRequestPanel({ target, workspacePath, sessionId, tabId, onBa
       })
     return () => controller.abort()
   }, [workspacePath, sessionId, target.repository, target.number, revision])
+
+  useEffect(() => {
+    if (!highlightedTarget) return
+    const frame = window.requestAnimationFrame(() => {
+      const escaped = typeof CSS !== 'undefined' && typeof CSS.escape === 'function' ? CSS.escape(highlightedTarget.filePath) : highlightedTarget.filePath
+      const fileEl = listRef.current?.querySelector(`[data-pr-file="${escaped}"]`)
+      const lineEl = fileEl?.querySelector(`[data-diff-line="${highlightedTarget.side}:${highlightedTarget.line}"]`)
+      if (lineEl instanceof HTMLElement) {
+        lineEl.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      }
+    })
+    return () => window.cancelAnimationFrame(frame)
+  }, [highlightedTarget, open])
 
   const ask = async (kind: string, message: string) => {
     try {
@@ -100,6 +146,100 @@ export function PullRequestPanel({ target, workspacePath, sessionId, tabId, onBa
   const summaries = pr.comments.filter(c => !c.path)
   const isOpen = pr.status.state === 'open'
   const button = 'rounded border px-2 py-1 text-xs hover:bg-muted disabled:opacity-50'
+  const prScopeLabel = `PR #${pr.number} in ${pr.repository}, branch ${pr.head} → ${pr.base}`
+
+  const handleLineAction = (filePath: string, sel: DiffLineSelection, event: { shiftKey: boolean }) => {
+    setInlineDraft((current) => {
+      if (event.shiftKey && current && current.filePath === filePath && current.side === sel.side) {
+        return { ...current, endLine: sel.line }
+      }
+      return {
+        filePath,
+        side: sel.side,
+        startLine: sel.line,
+        endLine: sel.line,
+        snippet: sel.text,
+      }
+    })
+  }
+
+  const handleAddComment = (body: string) => {
+    if (!inlineDraft) return
+    addComment(batchKey, {
+      filePath: inlineDraft.filePath,
+      scopeLabel: prScopeLabel,
+      side: inlineDraft.side,
+      startLine: inlineDraft.startLine,
+      endLine: inlineDraft.endLine,
+      snippet: inlineDraft.snippet,
+      body,
+    })
+    setInlineDraft(null)
+  }
+
+  const handleSendNow = async (body: string) => {
+    if (!inlineDraft) return
+    await deliverDiffReviewBatch({
+      tabId,
+      sessionId,
+      comments: [{
+        id: `now-${Date.now()}`,
+        filePath: inlineDraft.filePath,
+        scopeLabel: prScopeLabel,
+        side: inlineDraft.side,
+        startLine: inlineDraft.startLine,
+        endLine: inlineDraft.endLine,
+        snippet: inlineDraft.snippet,
+        body,
+        createdAt: Date.now(),
+      }],
+      mode: 'send',
+      clearAfter: false,
+    })
+    setInlineDraft(null)
+  }
+
+  const jumpToComment = (comment: DiffReviewComment) => {
+    setOpen((prev) => ({ ...prev, [comment.filePath]: true }))
+    setHighlightedTarget({ filePath: comment.filePath, side: comment.side, line: comment.startLine })
+    window.setTimeout(() => setHighlightedTarget(null), 1800)
+  }
+
+  const renderFileExtras = (filePath: string) => (anchor: DiffLineAnchor) => {
+    const filePending = pendingByFile.get(filePath) ?? []
+    const anchored = filePending.filter((c) => c.side === anchor.side && c.endLine === anchor.line)
+    const showDraft = Boolean(
+      inlineDraft &&
+      inlineDraft.filePath === filePath &&
+      inlineDraft.side === anchor.side &&
+      Math.max(inlineDraft.startLine, inlineDraft.endLine) === anchor.line,
+    )
+    if (anchored.length === 0 && !showDraft) return null
+    return <>
+      {anchored.length > 0 && (
+        <div className="space-y-1.5 border-y border-border bg-card p-2">
+          {anchored.map((item) => (
+            <InlineDiffCommentCard
+              key={item.id}
+              comment={item}
+              onUpdate={(nextBody) => updateComment(batchKey, item.id, nextBody)}
+              onRemove={() => removeComment(batchKey, item.id)}
+            />
+          ))}
+        </div>
+      )}
+      {showDraft && inlineDraft && (
+        <InlineDiffCommentEditor
+          draft={inlineDraft}
+          batchCount={batch.comments.length}
+          canSend={pr.can_ask}
+          onAdd={handleAddComment}
+          onSendNow={pr.can_ask ? handleSendNow : undefined}
+          onCancel={() => setInlineDraft(null)}
+        />
+      )}
+    </>
+  }
 
   return <section className="flex h-full min-h-0 flex-col">
     <WorkspaceViewHeader icon={<GitPullRequestIcon className="h-4 w-4" />} title={`${title} · ${pr.title}`} subtitle={`${pr.repository} · ${pr.head} → ${pr.base}`}
@@ -107,7 +247,7 @@ export function PullRequestPanel({ target, workspacePath, sessionId, tabId, onBa
         <a className="inline-flex items-center gap-1 text-xs underline" href={pr.url} target="_blank" rel="noreferrer">GitHub<ExternalLink className="h-3 w-3" /></a>
         <button type="button" className="text-xs underline" onClick={onBack}>Back</button>
       </div>} />
-    <div className="min-h-0 flex-1 space-y-3 overflow-auto p-3 text-sm">
+    <div ref={listRef} className="min-h-0 flex-1 space-y-3 overflow-auto p-3 text-sm">
       <div>
         <p className="font-medium">{pullRequestStatusLine(pr)}</p>
         {!!pr.status.failing_checks?.length && <p className="mt-1 text-xs text-muted-foreground">Failing: {pr.status.failing_checks.join(', ')}</p>}
@@ -131,17 +271,29 @@ export function PullRequestPanel({ target, workspacePath, sessionId, tabId, onBa
         <ul className="divide-y rounded border">
           {pr.files.map(file => {
             const comments = byFile.get(file.path) ?? []
+            const pendingCount = (pendingByFile.get(file.path) ?? []).length
             const expanded = open[file.path] ?? false
-            return <li key={file.path}>
+            const fileHighlight = highlightedTarget?.filePath === file.path
+              ? { side: highlightedTarget.side, line: highlightedTarget.line }
+              : null
+            return <li key={file.path} data-pr-file={file.path}>
               <button type="button" className="flex w-full items-center gap-2 px-2 py-1 text-left text-xs hover:bg-muted" aria-expanded={expanded} onClick={() => setOpen(v => ({ ...v, [file.path]: !expanded }))}>
                 {expanded ? <ChevronDown className="h-3 w-3 shrink-0" /> : <ChevronRight className="h-3 w-3 shrink-0" />}
                 <span className="w-3 shrink-0 font-mono text-muted-foreground">{fileStatus[file.status] ?? 'M'}</span>
                 <span className="min-w-0 flex-1 truncate font-mono" title={file.previous_path ? `${file.previous_path} → ${file.path}` : file.path}>{file.path}</span>
                 {comments.length > 0 && <span className="inline-flex shrink-0 items-center gap-0.5 text-muted-foreground"><MessageSquare className="h-3 w-3" />{comments.length}</span>}
+                <FileCommentCountBadge count={pendingCount} />
                 <span className="shrink-0 text-muted-foreground">+{file.additions} −{file.deletions}</span>
               </button>
               {expanded && <div className="border-t">
-                {file.patch ? <DiffRenderer content={`--- a/${file.previous_path || file.path}\n+++ b/${file.path}\n${file.patch}`} /> : <p className="p-2 text-xs text-muted-foreground">No text diff to show here{file.status === 'removed' ? '' : '; open it on GitHub'}.</p>}
+                {file.patch ? <DiffRenderer
+                  content={`--- a/${file.previous_path || file.path}\n+++ b/${file.path}\n${file.patch}`}
+                  onLineAction={(sel, event) => handleLineAction(file.path, sel, event)}
+                  selectedRange={inlineDraft?.filePath === file.path ? { side: inlineDraft.side, startLine: inlineDraft.startLine, endLine: inlineDraft.endLine } : null}
+                  highlightedLine={fileHighlight}
+                  renderLineExtras={renderFileExtras(file.path)}
+                  showCommentHint
+                /> : <p className="p-2 text-xs text-muted-foreground">No text diff to show here{file.status === 'removed' ? '' : '; open it on GitHub'}.</p>}
                 {comments.length > 0 && <div className="space-y-2 border-t p-2">{comments.map((c, i) => <Comment key={i} comment={c} />)}</div>}
               </div>}
             </li>
@@ -150,6 +302,13 @@ export function PullRequestPanel({ target, workspacePath, sessionId, tabId, onBa
         {pr.more_files && <p className="mt-1 text-xs text-muted-foreground">Showing the first {pr.files.length} files. <a className="underline" href={`${pr.url}/files`} target="_blank" rel="noreferrer">See all on GitHub</a></p>}
       </div>
     </div>
+    <DiffReviewBatchTray
+      tabId={tabId}
+      sessionId={sessionId}
+      canSend={pr.can_ask}
+      cannotSendReason="You cannot send messages to this chat. Copy your comments to paste in your own chat."
+      onJumpToComment={jumpToComment}
+    />
   </section>
 }
 

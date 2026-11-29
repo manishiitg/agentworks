@@ -5,7 +5,7 @@ import { ReplyFileActions, ReplyFileChanges } from '../chat/ReplyFileChanges'
 import { pullRequestClick } from './chatFileNavigation'
 import { PRWatcherControls } from '../chat/PRWatcherControls'
 import type { ReplyCardAction, ReplyFileChangesRef, ReplyFileGroup } from '../../utils/replyFileChanges'
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { AlertTriangle, ChevronLeft, ChevronRight, Info, RefreshCw } from 'lucide-react'
 import { HideTestsSwitch } from './HideTestsSwitch'
 import { chatFileDragProps } from '../../utils/chatFileDrag'
@@ -18,6 +18,10 @@ import { shownFilePath } from '../../utils/replyFileChanges'
 import api from '../../services/api'
 import { ReplyFileViewer } from './ReplyFileViewer'
 import { reviewEndpoint as endpoint, useReviewRevision, type ReviewResult as Result, type ReviewHistory, type FileChange as Change } from './chatFileReviewData'
+import type { DiffLineAnchor } from '../ui/DiffRenderer'
+import { selectDiffReviewBatch, useDiffReviewBatchStore } from '../../stores/useDiffReviewBatchStore'
+import { diffReviewBatchKey, type DiffReviewComment } from '../../utils/diffReviewBatch'
+import { DiffReviewBatchTray, FileCommentCountBadge } from './DiffReviewBatch'
 
 // Older replies' saved copies are cleared to save space; name the message the comparison starts from.
 const startedFrom = (message?: { text: string; at?: string }) => {
@@ -74,10 +78,21 @@ function SnapshotReview({ reply, allChat = false, outsideGit = false, workspaceP
   const [revision, refresh] = useReviewRevision()
   const [error, setError] = useState('')
   const [selectedKey, setSelectedKey] = useState('')
+  const [highlightedLine, setHighlightedLine] = useState<DiffLineAnchor | null>(null)
   const [pullRequests, setPullRequests] = useState<ReplyFileGroup[]>([])
   const [canEdit, setCanEdit] = useState(false)
   const [actions, setActions] = useState<ReplyCardAction[]>([])
   const [loadingMore, setLoadingMore] = useState(false)
+
+  const batch = useDiffReviewBatchStore(selectDiffReviewBatch(diffReviewBatchKey(tabId, sessionId)))
+  const commentCountByFile = useMemo(() => {
+    const counts = new Map<string, number>()
+    for (const c of batch.comments) {
+      counts.set(c.filePath, (counts.get(c.filePath) ?? 0) + 1)
+    }
+    return counts
+  }, [batch.comments])
+
   useEffect(() => { window.addEventListener(githubConnectionChanged, refresh); return () => window.removeEventListener(githubConnectionChanged, refresh) }, [refresh])
   const baseline = (reply || allChat) ? 'start' : result?.history.baseline_snapshot_id
   const groupParams: Record<string, string> = reply ? { snapshot_id: reply.snapshotId, ...(reply.historyScope ? { history_scope: reply.historyScope } : {}), ...(reply.checkoutId ? { checkout_id: reply.checkoutId } : {}) } : outsideGit ? { group_kind: 'crew_files' } : {}
@@ -128,7 +143,13 @@ function SnapshotReview({ reply, allChat = false, outsideGit = false, workspaceP
   const shownIndex = Math.min(editIndex ?? diffs.length - 1, diffs.length - 1)
   const shownDiff = diffs[shownIndex]
   const when = (at?: string) => at ? new Date(at).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : ''
-  const selectFile = (change: Change) => setSelectedKey(change.key || change.path)
+  const selectFile = (change: Change) => { setSelectedKey(change.key || change.path); setHighlightedLine(null) }
+  const jumpToComment = (comment: DiffReviewComment) => {
+    const match = changes.find(change => shownFilePath(change.path) === comment.filePath)
+    if (match) setSelectedKey(match.key || match.path)
+    setHighlightedLine({ side: comment.side, line: comment.startLine })
+    window.setTimeout(() => setHighlightedLine(null), 1800)
+  }
   // Saved-copy caveats in one line; the skipped paths are in its tooltip.
   const skipped = result?.comparison?.skipped_count ?? 0
   const notices = [
@@ -180,13 +201,14 @@ function SnapshotReview({ reply, allChat = false, outsideGit = false, workspaceP
           const fullPath = shownFilePath(change.path)
           const root = group ? shownFilePath(group.root).replace(/\/$/, '') : ''
           const path = root && fullPath.startsWith(`${root}/`) ? fullPath.slice(root.length + 1) : fullPath
+          const pendingCount = commentCountByFile.get(fullPath) ?? 0
           return <div key={key}>
             {heading && (group || changes.some(item => item.checkout)) && <div className="flex min-w-0 items-center gap-1.5 px-2 pb-1 pt-2 text-xs text-muted-foreground" title={group ? `${group.root}${group.branch ? ` · ${group.branch}` : ''}` : 'Files outside Git'}>
               <strong className="truncate font-medium">{group?.name || 'Other files'}</strong>
               {group?.branch && <span className="truncate">· {group.branch}</span>}
             </div>}
-            <button type="button" {...(change.status !== 'D' ? chatFileDragProps(`${workspacePath}/${change.path}`) : {})} aria-pressed={active} title={`${fullPath}${change.at ? ` · ${new Date(change.at).toLocaleString()}` : ''}`} className={`flex w-full gap-2 rounded px-2 py-1 text-left text-xs hover:bg-muted/50 ${active ? 'bg-muted font-medium' : ''}`} onClick={() => selectFile(change)}>
-              <span className="min-w-0 flex-1 break-all">{path}</span><span>{change.status === 'A' ? 'Added' : change.status === 'D' ? 'Deleted' : ''}</span><span className="text-diff-add">{!change.binary && `+${change.added ?? 0}`}</span><span className="text-diff-del">{change.binary ? 'Binary' : `−${change.removed ?? 0}`}</span>
+            <button type="button" {...(change.status !== 'D' ? chatFileDragProps(`${workspacePath}/${change.path}`) : {})} aria-pressed={active} title={`${fullPath}${change.at ? ` · ${new Date(change.at).toLocaleString()}` : ''}`} className={`flex w-full items-center gap-2 rounded px-2 py-1 text-left text-xs hover:bg-muted/50 ${active ? 'bg-muted font-medium' : ''}`} onClick={() => selectFile(change)}>
+              <span className="min-w-0 flex-1 break-all">{path}</span><span>{change.status === 'A' ? 'Added' : change.status === 'D' ? 'Deleted' : ''}</span><FileCommentCountBadge count={pendingCount} /><span className="text-diff-add">{!change.binary && `+${change.added ?? 0}`}</span><span className="text-diff-del">{change.binary ? 'Binary' : `−${change.removed ?? 0}`}</span>
             </button>
           </div>
         })}
@@ -203,9 +225,12 @@ function SnapshotReview({ reply, allChat = false, outsideGit = false, workspaceP
       </div>}
       <div className="min-h-0 flex-1">
         <ReplyFileViewer key={`${workspacePath}:${sessionId}:${baseline}:${through}:${shownDiff.key || shownDiff.path}`} embedded
+          scopeLabel={reply ? 'changes in this reply' : 'changes in this chat'}
+          highlightedLine={highlightedLine}
           selection={{ reference: { workspacePath, sessionId, snapshotId: reply?.snapshotId || '' }, change: shownDiff, query: { ...groupParams, session_id: sessionId, through_snapshot_id: through, baseline_snapshot_id: baseline || 'start', ...(shownDiff.key ? { change_key: shownDiff.key } : {}) } }}
           tabId={tabId} onBack={onBrowse} />
       </div>
     </div>}
+    <DiffReviewBatchTray tabId={tabId} sessionId={sessionId} onJumpToComment={jumpToComment} />
   </section>
 }
