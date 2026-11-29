@@ -63,6 +63,7 @@ AgentWorks runs each vendor's own agent (model plus harness), not a bare model A
 - **Sharing:** share a project as Only me, Chosen people or Everyone. On a server, the owner adds co-owners who build with them and Users who work in it through chat; on a Mac, the project's Team. Being in the company is not access ([sharing](docs/security/sharing.md)).
 - **Secrets vault:** credentials are encrypted and reach work only as environment variables at run time, never shown in chat or logs ([secrets](docs/design/vault-secrets.md)).
 - **Sandboxing:** OS-enforced per agent, Landlock on Linux and sandbox-exec on macOS, limited to the folders and tools each project or workflow is granted ([FolderGuard](docs/core/folder_guard_system.md)).
+- **Your data:** no analytics or tracking; see [where your data goes](docs/PRIVACY.md).
 - **Run logs and cost:** every step, tool call and model cost is recorded, with who spent what on which project ([cost and logs](docs/workflow/cost_and_log_measurement.md)).
 - **Decisions:** work that needs a person happens in chat. Workflows use their saved inputs and return a clear outcome; they do not wait for questions mid-run ([questions and inputs](docs/workflow/human_feedback_system.md)).
 
