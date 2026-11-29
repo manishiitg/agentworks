@@ -215,6 +215,8 @@ export function ProjectAgentTabs({ tabs, listed, canonicalTabId, projectName, al
   // Someone else's Mac Crew (a teammate's view) names its owner's Mac, from the server's Team reading.
   const teamState = useTeamTab(placeProject)
   const team = teamState.view
+  // Agents here are shared with a Team: this project's own, or (its own off) the Team that has this server project.
+  const sharesWithTeam = Boolean(team?.team.on || team?.shared_in)
   // This Mac's own project: paired with its Team (localProject) or the Mac app's Crew before pairing (unbound).
   const macProject = teamState.target?.localProject || (teamState.unbound ? placeProject : undefined)
   // Online projects the Team uses that this person owns: New agent may run there instead of on the Mac.
@@ -272,7 +274,7 @@ export function ProjectAgentTabs({ tabs, listed, canonicalTabId, projectName, al
   const agentId = (tab: ChatTab) => tab.tabId === canonicalTabId ? 'main' : sideChatKey(tab)?.split(':chat:')[1]
   // Your own agent In team, from the Team tab's server reading (the same rows in the Mac app and on the website).
   const shareOf = (tab: ChatTab) => {
-    const row = canControl(tab) && team?.team.on ? teamAgentForTab(teamState, tab.metadata?.agentProfileConversationKey, tab.tabId === canonicalTabId, true) : undefined
+    const row = canControl(tab) && sharesWithTeam ? teamAgentForTab(teamState, tab.metadata?.agentProfileConversationKey, tab.tabId === canonicalTabId, true) : undefined
     return row?.in_team ? { line: 'my team', chosen: row.audience === 'chosen' } : undefined
   }
   const inTeamFor = (key:string|undefined, isDefault=false) => {
@@ -280,7 +282,7 @@ export function ProjectAgentTabs({ tabs, listed, canonicalTabId, projectName, al
     return row?.mine===true && row.in_team
   }
   const teamShareFor = (key: string | undefined, isDefault = false) =>
-    team?.team.on ? agentTeamShareFromRow(teamAgentForTab(teamState, key, isDefault, true)) : undefined
+    sharesWithTeam ? agentTeamShareFromRow(teamAgentForTab(teamState, key, isDefault, true)) : undefined
   const sharedHere = (tab: ChatTab) => Boolean(shareOf(tab))
   // Its setup icon and card rows, the server's (crew_tab_setup.go): the same Team tab row as above, yours or a teammate's.
   const setupOf = (tab: ChatTab) => agentSetupForTab(teamState, tab.metadata?.agentProfileConversationKey, tab.tabId === canonicalTabId, canControl(tab))
@@ -305,8 +307,8 @@ export function ProjectAgentTabs({ tabs, listed, canonicalTabId, projectName, al
         sharing: placeProject && teamRow ? { projectId: placeProject, agentKey: teamRow.key } : undefined,
         sharedWith: share?.line,
         sharedChosen: share?.chosen,
-        teamShare: team?.team.on ? agentTeamShareFromRow(teamRow) : undefined,
-        onlyMe: Boolean(team?.team.on && teamRow?.mine && !teamRow.in_team),
+        teamShare: sharesWithTeam ? agentTeamShareFromRow(teamRow) : undefined,
+        onlyMe: Boolean(sharesWithTeam && teamRow?.mine && !teamRow.in_team),
         lastAsked: ask && placeProject ? { who: ask.sender, when: ago || '', active: ask.active, open: () => { void openCrewAskThread(placeProject, ask) } } : undefined,
         // Your own agents message it with this line, Team on or not (owner, 28 Nov: the menu must say how agents message it).
         // Only a project on this Mac: an online project has no such row (owner, 28 Nov: "this should not show online").

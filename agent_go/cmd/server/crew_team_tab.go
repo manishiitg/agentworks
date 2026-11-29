@@ -166,6 +166,9 @@ type crewTeamTabReply struct {
 	// viewer's own agent; empty for a viewer who changes nothing here, and then the page shows no button.
 	Help    []crewTeamHelpLine `json:"help"`
 	HelpAsk string             `json:"help_ask,omitempty"`
+	// SharedIn names the Team a server project's agents are shared through when its own Team is off: the project is in
+	// that Team's Users, and the rows carry that Team's sharing, so the header shows it like a Mac Team agent's.
+	SharedIn string `json:"shared_in,omitempty"`
 }
 
 type crewTeamTabOnlineProject struct {
@@ -346,6 +349,7 @@ func crewTeamTabFor(ctx context.Context, t crewTeam, viewer string) crewTeamTabR
 		// Team off: the owner's own agents, all Only you.
 		if viewer == t.OwnerID {
 			out.Agents = crewTeamSoloAgents(ctx, t, setups, defaultKey)
+			out.SharedIn = crewTeamJoinedSharing(ctx, t, viewer, out.Agents)
 		}
 		return out
 	}
@@ -719,3 +723,30 @@ func crewTeamCopyState(b crewTeamLocal) (string, bool) {
 
 // New-agent sharing follows the existing Team registry policy.
 const crewTeamAgentsLine = "New agents are only yours; share one to let teammates ask it and see its chat."
+
+// crewTeamJoinedSharing gives a server project's own agents (its Team off) the sharing they have in the first Team that
+// has the project in its Users, the same rows that Team's Share card changes, and names that Team. "" when there is none.
+func crewTeamJoinedSharing(ctx context.Context, t crewTeam, viewer string, rows []crewTeamTabAgent) string {
+	if IsLocalMode() || !crewLivesOnServer(t.ProjectID) {
+		return ""
+	}
+	for _, jt := range crewTeamsJoinedBy(t.ProjectID) {
+		byWatch := map[string]crewTeamTabAgent{}
+		for _, a := range crewTeamTabFor(ctx, jt, viewer).Agents {
+			if a.Mine && a.OnlineProject == t.ProjectID {
+				byWatch[a.WatchKey] = a
+			}
+		}
+		if len(byWatch) == 0 {
+			continue
+		}
+		for i := range rows {
+			if a, ok := byWatch[rows[i].WatchKey]; ok {
+				rows[i].InTeam, rows[i].ChatShare, rows[i].Audience, rows[i].People, rows[i].NeedsSetup = a.InTeam, a.ChatShare, a.Audience, a.People, a.NeedsSetup
+				rows[i].Fixed = ""
+			}
+		}
+		return crewTeamDisplayName(jt)
+	}
+	return ""
+}
