@@ -139,6 +139,10 @@ func TestProjectGoalProgress(t *testing.T) {
 	if len(list.Goals) != 1 || len(g.Points) != 1 || g.Now != 1300 || g.Status != "behind" {
 		t.Fatalf("halfway in time at 30%%: goals %d points %d now %v status %q", len(list.Goals), len(g.Points), g.Now, g.Status)
 	}
+	// The reading schedule stopping must show, not leave the number silently still.
+	if g.QuietDays != 0 || projectGoalView(list, list.Goals[0], now.Add(3*24*time.Hour)).QuietDays != 3 {
+		t.Fatalf("quiet days: today %d, three days later %d", g.QuietDays, projectGoalView(list, list.Goals[0], now.Add(3*24*time.Hour)).QuietDays)
+	}
 	list.Goals[0].Points[0].Value = 2000
 	if g := projectGoalView(list, list.Goals[0], now); g.Status != "reached" {
 		t.Fatalf("at target: status %q", g.Status)
