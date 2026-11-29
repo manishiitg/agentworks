@@ -9,7 +9,8 @@ self.addEventListener('push', event => {
     if (msg.sound) for (const tab of tabs) tab.postMessage({ type: 'agentworks-notify-sound' })
     await self.registration.showNotification(title, {
       body: msg.body || '',
-      icon: '/logo.svg',
+      icon: '/icon-192.png',
+      badge: '/icon-192.png',
       tag: msg.session || undefined,
       data: { route: typeof msg.route === 'string' && msg.route.startsWith('/') ? msg.route : '/' },
     })

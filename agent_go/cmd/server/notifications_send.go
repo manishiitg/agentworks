@@ -31,8 +31,9 @@ type notifyJob struct {
 }
 
 type notifyDirect struct {
-	user string
-	msg  notifyMessage
+	user    string
+	msg     notifyMessage
+	webOnly bool
 }
 
 var notifyQueue = make(chan notifyJob, 512)
@@ -189,7 +190,14 @@ func (api *StreamingAPI) notifySend(ctx context.Context, job notifyJob) {
 			if err != nil {
 				continue
 			}
+			if job.event == notifyEventNeedsYou && rec.Prefs.NeedsMeOff {
+				log.Printf("[NOTIFY] user=%s event=%s session=%s result=skipped reason=needs_me_off", logUsernameForUserID(d.user), job.event, job.session)
+				continue
+			}
 			for _, device := range rec.Devices {
+				if d.webOnly && device.Kind != notifyKindWeb {
+					continue
+				}
 				msg := d.msg
 				msg.Event, msg.Sound = job.event, device.Sound
 				api.notifyDeliver(ctx, d.user, device, job, msg)
@@ -420,4 +428,77 @@ func notifyChatRoute(project, key string) string {
 		_, agent, _ = strings.Cut(key, codeChatSideMarker)
 	}
 	return "/projects/" + url.PathEscape(project) + "?agent=" + url.QueryEscape(agent)
+}
+
+func crewProjectDisplayName(ctx context.Context, project string) string {
+	if project == "" {
+		return ""
+	}
+	root := crewProjectRootByID(project)
+	if root == "" {
+		return ""
+	}
+	manifest, err := readCrewProjectMetadata(ctx, crewProfileID, root)
+	if err != nil {
+		return ""
+	}
+	return firstNonEmptyTrimmed(manifest.Identity.Name, manifest.Title)
+}
+
+// notifyMacRelayTurn notifies the owner's web/phone devices when a relayed Mac agent needs approval or finishes a turn.
+// Payloads carry only project name and state, never chat or code text; Mac devices are skipped to avoid duplicate local alerts.
+func notifyMacRelayTurn(owner, project, conversation, prevState, nextState string) {
+	if IsLocalMode() || owner == "" || project == "" || conversation == "" {
+		return
+	}
+	var event, title, body, mobileTab string
+	projectName := firstNonEmptyTrimmed(crewProjectDisplayName(context.Background(), project), "Your Mac agent")
+	switch {
+	case nextState == "waiting" && prevState != "waiting":
+		event = notifyEventNeedsYou
+		title = projectName + " needs you"
+		body = "Waiting for your approval on your Mac."
+		mobileTab = "needs"
+	case prevState == "running" && nextState == "idle":
+		event = notifyEventFinished
+		title = projectName + " finished"
+		body = "Tap to open on your phone."
+		mobileTab = "chat"
+	default:
+		return
+	}
+	session := crewChatSessionID(project, conversation)
+	route := "/projects/" + url.PathEscape(project) + "?mobile_tab=" + mobileTab
+	notifyEnqueue(notifyJob{
+		event:   event,
+		session: session,
+		owner:   owner,
+		direct: []notifyDirect{{
+			user:    owner,
+			webOnly: true,
+			msg:     notifyMessage{Title: title, Body: body, Route: route, Session: session},
+		}},
+	})
+}
+
+// notifyTeamNeedCreated sends a privacy-safe Needs-you notification when an agent posts a Team Needs-you card for a person.
+func notifyTeamNeedCreated(forUserID, projectID, agentName string) {
+	if forUserID == "" || projectID == "" {
+		return
+	}
+	projectName := crewProjectDisplayName(context.Background(), projectID)
+	title := firstNonEmptyTrimmed(agentName, "An agent") + " needs you"
+	if projectName != "" && projectName != agentName {
+		title += " · " + projectName
+	}
+	route := "/projects/" + url.PathEscape(projectID) + "?mobile_tab=needs"
+	notifyEnqueue(notifyJob{
+		event:   notifyEventNeedsYou,
+		session: "team-need:" + projectID,
+		owner:   forUserID,
+		direct: []notifyDirect{{
+			user: forUserID,
+			msg:  notifyMessage{Title: title, Body: "Tap to review and answer.", Route: route, Session: "team-need:" + projectID},
+		}},
+	})
 }

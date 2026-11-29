@@ -128,6 +128,9 @@ func (api *StreamingAPI) runDesktopCrewChat(ctx context.Context, project, pair s
 	if call.Operation == "file" {
 		return api.desktopCrewFile(ctx, claims, project, call)
 	}
+	if call.Operation == "changes" {
+		return api.desktopCrewChanges(ctx, claims, project, call)
+	}
 	if call.Operation == "workspace" {
 		return api.desktopCrewWorkspace(ctx, claims, project, call)
 	}

@@ -33,6 +33,7 @@ import { useThemePanelDefault } from '../../hooks/useThemePanelDefault'
 import { useAppearanceStore } from '../../stores/useAppearanceStore'
 import { useCrewAgentsStore } from '../../components/chat/AgentCard'
 import { ProjectsEntry } from '../../components/workspace/ProjectsEntry'
+import { MobileCompanion } from '../../components/workspace/MobileCompanion'
 import { APP_PRODUCT_OPEN_EVENT, openAppProduct } from '../../utils/appNavigation'
 import { REPORT_SELECTION_EVENT } from '../../components/workflow/reportDocuments'
 import { GlobalHumanFeedbackPrompt } from '../../components/GlobalHumanFeedbackPrompt'
@@ -2040,7 +2041,45 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
             <>{sessionsLoading ? <div className="grid h-full place-items-center text-sm text-muted-foreground"><Loader2 aria-hidden="true" className="mr-2 h-4 w-4 animate-spin" />Loading your work…</div> : !createOpen && <ProjectsEntry />}</>
           ) : error ? (
             <div className="grid h-full place-items-center p-6 text-center text-sm text-destructive">{error}</div>
-          ) : (
+          ) : (() => {
+            const mobileCompanionActive = isMobile && !isShared && !terminalConversation && Boolean(selected) && (panelHidden || mobilePane === 'chat')
+            const projectDisplayName = selected.identity?.name?.trim() || selected.title.trim() || product.noun
+            const workChatTabsNode = !isShared && selected ? <WorkChatTabs key={selected.id} projectSession={selected} header={terminalConversation ? <TerminalConversationHeader selection={terminalConversation} close={closeTerminalConversation} /> : undefined} request={projectRequest} onRequestHandled={clearProjectRequest} hideAddAgent={firstChatPending} projectActionReady={projectReady} onImportAvailabilityChange={setImportAvailability} projectId={selected.id} projectName={projectDisplayName} canonicalTabId={canonicalTabId || ''} profileId={product.profileId} allowSideChats onOpenIdentity={!chatOnly ? () => { setWorkspaceViewTarget('identity', 'general'); selectWorkspaceView('identity') } : undefined} /> : null
+            const rawChatContent = (
+              <>
+                {terminalConversation ? <TerminalConversation key={`${terminalConversation.identity}:${terminalConversation.target.connection}:${terminalConversation.target.project}:${terminalConversation.agent.id}`} selection={terminalConversation} /> : tabId ? (
+                  <div className="relative flex min-h-0 flex-1 flex-col">
+                    {(chatOnly || projectUser) && chatOnlyLine ? <p role="note" className="shrink-0 border-b border-border px-4 py-2 text-xs text-muted-foreground">{chatOnlyLine}</p> : null}
+                    <ChatFilePaths.Provider value={chatFileScope}>
+                    <ConversationImageRoot.Provider value={selected.filesPath || selected.workspacePath}>
+                    {!chatPrivateLine && <div data-teammate-transcript={teammateIdentity ? true : undefined} className="min-h-0 flex-1">
+                    {teammateIdentity?.online === false && !teammateIdentity.hidden && teammateIdentity.ask.target && teammateIdentity.agentId ? <TeammateChatBackup target={teammateIdentity.ask.target} agentId={teammateIdentity.agentId} /> : worksElsewhere ? <CrewWorksElsewhere projectId={selected.id} /> : <ChatArea
+                      tabId={tabId}
+                      compact
+                      landingContent={<ChatEmptyState tabId={tabId} />}
+                      composerPlaceholder={openAgentName ? `Ask ${openAgentName}…` : 'Ask this project to help with your work…'}
+                      showProductSteerAction
+                      // Code only, and only its owner: New chat replaces this project's conversation in the same
+                      // tab (the server rotates the project's session), never a second, parallel chat.
+                      showNewChatAction={!isWorkSessionRun(selected) && tabId === canonicalTabId}
+                    />}
+                    </div>}
+                    </ConversationImageRoot.Provider>
+                    </ChatFilePaths.Provider>
+                    <TeamAgentAsk key={tabId} tabId={tabId} note={chatPrivateLine || undefined} />
+                  </div>
+                ) : (
+                  <div className={projectReady && !welcome ? 'h-full' : 'grid h-full place-items-center p-6 text-center text-sm text-muted-foreground'}>
+                    {projectReady && welcome ? <div className="w-full self-start"><ProjectWelcome page={welcome} onStart={text => { pendingStart.current = text; requestFor('start') }} /><div className="mx-auto max-w-2xl px-6 text-left"><button type="button" className="rounded-md bg-primary px-4 py-2 text-primary-foreground" onClick={() => requestFor('start')}>Start a chat</button></div></div> : projectReady ? <StartPage mode="project" place={startPlace} projectId={selected?.id} projectFolder={importAvailability?.projectId === selected?.id ? importAvailability.folder : undefined} canChooseFolder={false}
+                      onSend={text => { pendingSend.current = text; requestFor('start') }}
+                      onImportChat={importAvailability?.projectId === selected?.id && importAvailability.chats ? () => requestFor('importChat') : undefined}
+                      onImportMcp={importAvailability?.projectId === selected?.id && importAvailability.mcp ? () => requestFor('importMcp') : undefined}
+                      onDiscoverSkills={() => requestFor('skills')} /> : <span><Loader2 className="mr-2 inline h-4 w-4 animate-spin" />Opening project…</span>}
+                  </div>
+                )}
+              </>
+            )
+            return (
             <ProductWorkspaceShell
               divider={null}
               splitRef={splitLayoutRef}
@@ -2056,7 +2095,7 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
                 : undefined}
               onSidePaneResizeReset={isWideCodePaneView(workspaceView) ? resetCodePaneWidth : resetSidePaneWidth}
               toolbarWhenPanelClosed={!isWorkSessionRun(selected) && !panelHidden && !firstChatPending}
-              showToolbar={!!terminalConversation || !isShared}
+              showToolbar={(!!terminalConversation || !isShared) && !mobileCompanionActive}
               chatOpen={!!terminalConversation || panelHidden || firstChatPending || (!isShared && chatOpen)} panelOpen={!panelHidden && !firstChatPending && (isShared || panelOpen)} splitRatio={workspaceView === 'dashboard' ? splitRatio : isWideCodePaneView(workspaceView) ? codeSplitRatio : 0.5}
               retainWorkspace={!chatOnly}
               onCloseWorkspace={isShared || panelHidden || firstChatPending ? undefined : () => setPanelOpen(false)}
@@ -2066,42 +2105,25 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
               laptopPreview={workspaceView === 'dashboard' && reportPreviewPreference === 'desktop'}
               mobilePreview={workspaceView === 'dashboard' && reportPreviewPreference === 'mobile'} mobilePaneWidth={mobilePaneWidth}
               onOpenChat={openChatPane} onOpenWorkspace={() => setPanelOpen(true)}
-              tabs={isShared && terminalConversation ? <TerminalConversationHeader selection={terminalConversation} close={closeTerminalConversation} /> : !isShared && selected ? <WorkChatTabs key={selected.id} projectSession={selected} header={terminalConversation ? <TerminalConversationHeader selection={terminalConversation} close={closeTerminalConversation} /> : undefined} request={projectRequest} onRequestHandled={clearProjectRequest} hideAddAgent={firstChatPending} projectActionReady={projectReady} onImportAvailabilityChange={setImportAvailability} projectId={selected.id} projectName={selected.identity?.name?.trim() || selected.title.trim() || product.noun} canonicalTabId={canonicalTabId || ''} profileId={product.profileId} allowSideChats onOpenIdentity={!chatOnly ? () => { setWorkspaceViewTarget('identity', 'general'); selectWorkspaceView('identity') } : undefined} /> : <div className="min-w-0 flex-1" />}
+              tabs={isShared && terminalConversation ? <TerminalConversationHeader selection={terminalConversation} close={closeTerminalConversation} /> : workChatTabsNode || <div className="min-w-0 flex-1" />}
               toolbar={<><WorkWorkspaceToolbar tabId={tabId ?? undefined} onOpenChat={openChatPane} projectId={selected.id} sessionId={activeSessionId || ''} workspacePath={selected.workspacePath} view={workspaceView} onViewChange={selectWorkspaceView} enabledPanels={workspacePanels} readOnly={isWorkSessionRun(selected)} showShell={showShell} showActivityMonitor={!showProviders && !showSchedulesOverview && !adminPage} /></>}
               chatProps={{ 'data-tour': 'crew-chat' } as React.HTMLAttributes<HTMLElement>}
               workspaceProps={{ 'data-tour': 'crew-workspace', 'data-ui-workspace': selected.workspacePath, 'data-ui-view': workPresentationView(workspaceView) } as React.HTMLAttributes<HTMLElement>}
-              chat={<>
-                  {terminalConversation ? <TerminalConversation key={`${terminalConversation.identity}:${terminalConversation.target.connection}:${terminalConversation.target.project}:${terminalConversation.agent.id}`} selection={terminalConversation} /> : tabId ? (
-                      <div className="relative flex min-h-0 flex-1 flex-col">
-                        {(chatOnly || projectUser) && chatOnlyLine ? <p role="note" className="shrink-0 border-b border-border px-4 py-2 text-xs text-muted-foreground">{chatOnlyLine}</p> : null}
-                        <ChatFilePaths.Provider value={chatFileScope}>
-                        <ConversationImageRoot.Provider value={selected.filesPath || selected.workspacePath}>
-                        {!chatPrivateLine && <div data-teammate-transcript={teammateIdentity ? true : undefined} className="min-h-0 flex-1">
-                        {teammateIdentity?.online === false && !teammateIdentity.hidden && teammateIdentity.ask.target && teammateIdentity.agentId ? <TeammateChatBackup target={teammateIdentity.ask.target} agentId={teammateIdentity.agentId} /> : worksElsewhere ? <CrewWorksElsewhere projectId={selected.id} /> : <ChatArea
-                          tabId={tabId}
-                          compact
-                          landingContent={<ChatEmptyState tabId={tabId} />}
-                          composerPlaceholder={openAgentName ? `Ask ${openAgentName}…` : 'Ask this project to help with your work…'}
-                          showProductSteerAction
-                          // Code only, and only its owner: New chat replaces this project's conversation in the same
-                          // tab (the server rotates the project's session), never a second, parallel chat.
-                          showNewChatAction={!isWorkSessionRun(selected) && tabId === canonicalTabId}
-                        />}
-                        </div>}
-                        </ConversationImageRoot.Provider>
-                        </ChatFilePaths.Provider>
-                        <TeamAgentAsk key={tabId} tabId={tabId} note={chatPrivateLine || undefined} />
-                      </div>
-                  ) : (
-                    <div className={projectReady && !welcome ? 'h-full' : 'grid h-full place-items-center p-6 text-center text-sm text-muted-foreground'}>
-                      {projectReady && welcome ? <div className="w-full self-start"><ProjectWelcome page={welcome} onStart={text => { pendingStart.current = text; requestFor('start') }} /><div className="mx-auto max-w-2xl px-6 text-left"><button type="button" className="rounded-md bg-primary px-4 py-2 text-primary-foreground" onClick={() => requestFor('start')}>Start a chat</button></div></div> : projectReady ? <StartPage mode="project" place={startPlace} projectId={selected?.id} projectFolder={importAvailability?.projectId === selected?.id ? importAvailability.folder : undefined} canChooseFolder={false}
-                        onSend={text => { pendingSend.current = text; requestFor('start') }}
-                        onImportChat={importAvailability?.projectId === selected?.id && importAvailability.chats ? () => requestFor('importChat') : undefined}
-                        onImportMcp={importAvailability?.projectId === selected?.id && importAvailability.mcp ? () => requestFor('importMcp') : undefined}
-                        onDiscoverSkills={() => requestFor('skills')} /> : <span><Loader2 className="mr-2 inline h-4 w-4 animate-spin" />Opening project…</span>}
-                    </div>
-                  )}
-              </>}
+              chat={mobileCompanionActive ? (
+                <>
+                  {workChatTabsNode && <div className="hidden" aria-hidden="true">{workChatTabsNode}</div>}
+                  <MobileCompanion
+                    projectId={selected.id}
+                    projectName={projectDisplayName}
+                    workspacePath={selected.workspacePath}
+                    activeTabId={tabId}
+                    activeSessionId={activeSessionId ?? null}
+                    chatOnly={chatOnly}
+                    onOpenWorkspace={!panelHidden ? () => selectWorkspaceView('context') : undefined}
+                    chat={rawChatContent}
+                  />
+                </>
+              ) : rawChatContent}
               workspace={<DashboardLayoutProvider value={workspaceView === 'dashboard' && !isShared ? <DashboardLayoutControls
                 width={reportPreviewPreference === 'mobile' ? mobilePaneWidth ?? 494 : Math.round((1 - splitRatio) * 100)}
                 minWidth={reportPreviewPreference === 'mobile' ? MOBILE_PANE_MIN : 15}
@@ -2150,7 +2172,8 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
                   )}
               </></DashboardLayoutProvider>}
             />
-          )}
+            )
+          })()}
         </div>
       </div>
     </div>

@@ -606,6 +606,55 @@ func (api *StreamingAPI) desktopCrewFile(ctx context.Context, claims *UserClaims
 	return crewChatResult{ID: call.ID, Status: 200, Body: body}
 }
 
+// desktopCrewChanges returns read-only Git status or one file's unified diff for the Crew's folder
+// on its owner's Mac (for the mobile Changes tab). Only status and diff are permitted.
+func (api *StreamingAPI) desktopCrewChanges(ctx context.Context, claims *UserClaims, project string, call crewChatCall) crewChatResult {
+	fail := func(code int, message string) crewChatResult {
+		body, _ := json.Marshal(map[string]string{"error": message})
+		return crewChatResult{ID: call.ID, Status: code, Body: body}
+	}
+	roots, err := api.crewSyncRoots(ctx, claims, project)
+	if err != nil {
+		return fail(403, "This project is unavailable on your Mac.")
+	}
+	op := strings.TrimSpace(call.Query.Get("op"))
+	if op == "" {
+		op = "status"
+	}
+	if op != "status" && op != "diff" {
+		return fail(400, "Only status and diff are available from your phone.")
+	}
+	q := url.Values{}
+	q.Set("workspace_path", roots.Virtual)
+	q.Set("op", op)
+	if op == "diff" {
+		if repo := call.Query.Get("repo"); repo != "" {
+			q.Set("repo", repo)
+		}
+		if file := call.Query.Get("file"); file != "" {
+			q.Set("file", file)
+		}
+	}
+	req, err := http.NewRequestWithContext(context.WithValue(ctx, UserContextKey, claims), http.MethodGet, "http://localhost/api/workspace-git?"+q.Encode(), nil)
+	if err != nil {
+		return fail(500, "Could not inspect changes on your Mac.")
+	}
+	capture := &internalResponseCapture{}
+	api.handleWorkspaceGit(capture, req)
+	status := capture.status
+	if status == 0 {
+		status = http.StatusOK
+	}
+	data := capture.body.Bytes()
+	if len(data) > crewRelayMaxFile {
+		return fail(413, "This diff is too large to open from your phone. Open it on your Mac.")
+	}
+	if !json.Valid(data) {
+		return fail(status, "Could not read changes on your Mac.")
+	}
+	return crewChatResult{ID: call.ID, Status: status, Body: data}
+}
+
 // repairDesktopCrewTwin forgets a Crew's online copy that the server says belongs to another account, so the twin
 // loop pairs the Crew again for the account this Mac is signed in with (PLAT-856-509). The pairing and its file
 // record are kept as .bak; the Crew's files and chats on this Mac are untouched, and nothing is sent to the old copy.

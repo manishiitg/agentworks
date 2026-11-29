@@ -239,6 +239,17 @@ export const workspaceGitApi = {
     const response = await api.get(ENDPOINT, { params: { workspace_path: workspacePath, op: 'diff', repo, file } })
     return { diff: String(response.data?.diff ?? ''), truncated: !!response.data?.truncated }
   },
+  /** Read-only git status relayed from the owner's Mac over the paired session relay (#4902). */
+  async macSessionChangesStatus(sessionId: string): Promise<GitRepo[]> {
+    const response = await api.get(`/api/sessions/${encodeURIComponent(sessionId)}/changes`, { params: { op: 'status' } })
+    if (response.data?.git_unavailable) throw new Error('Git is unavailable.')
+    return (response.data?.repos as GitRepo[] | undefined) ?? []
+  },
+  /** Read-only git diff for one file relayed from the owner's Mac over the paired session relay (#4902). */
+  async macSessionChangesDiff(sessionId: string, repo: string, file: string): Promise<{ diff: string; truncated: boolean }> {
+    const response = await api.get(`/api/sessions/${encodeURIComponent(sessionId)}/changes`, { params: { op: 'diff', repo, file } })
+    return { diff: String(response.data?.diff ?? ''), truncated: !!response.data?.truncated }
+  },
   async log(workspacePath: string, repo: string, file?: string): Promise<GitCommit[]> {
     const response = await api.get(ENDPOINT, { params: { workspace_path: workspacePath, op: 'log', repo, file } })
     return (response.data?.commits as GitCommit[] | undefined) ?? []

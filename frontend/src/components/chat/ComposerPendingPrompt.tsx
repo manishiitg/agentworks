@@ -4,6 +4,7 @@ import { CodingAgentQuestionCard } from '../CodingAgentQuestionCard'
 import { PlanLine } from './PlanModeControls'
 import { planFromQuestion } from '../../utils/planSummary'
 import type { CodingAgentQuestionAnswerHandler, CodingAgentQuestionPrompt } from '../../utils/codingAgentQuestions'
+import type { StepUsageBadge } from '../../utils/mobileCompanion'
 
 // The backend's command approval asks "Deny" / "Allow" (allow this command once). The buttons say
 // Decline / Approve and send the backend's own label, so the answer means exactly what it did before.
@@ -11,9 +12,10 @@ const BUTTON_TEXT: Record<string, string> = { Allow: 'Approve', Deny: 'Decline' 
 
 // A pending approval or question, docked just above the message box until it is answered, so it
 // cannot scroll away. The answered record stays in the conversation as before.
-export function ComposerPendingPrompt({ prompt, onAnswer }: {
+export function ComposerPendingPrompt({ prompt, onAnswer, stepStat }: {
   prompt: CodingAgentQuestionPrompt
   onAnswer: CodingAgentQuestionAnswerHandler
+  stepStat?: StepUsageBadge | null
 }) {
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState('')
@@ -54,8 +56,16 @@ export function ComposerPendingPrompt({ prompt, onAnswer }: {
   return <section className="mb-2 w-full px-3" data-testid="composer-pending-prompt" aria-live="polite">
     <div className="rounded-xl border border-amber-300/70 bg-amber-50/80 p-3 text-card-foreground shadow-sm dark:border-amber-500/40 dark:bg-amber-950/30">
       <div className="mb-1.5 flex items-center gap-2 text-xs font-medium text-amber-800 dark:text-amber-300">
-        {approval ? <ShieldQuestion className="h-3.5 w-3.5" aria-hidden="true" /> : <CircleHelp className="h-3.5 w-3.5" aria-hidden="true" />}
-        {approval ? 'Approval needed' : (question.header || 'Your agent is asking')}
+        {approval ? <ShieldQuestion className="h-3.5 w-3.5 shrink-0" aria-hidden="true" /> : <CircleHelp className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />}
+        <span className="min-w-0 truncate">{approval ? 'Approval needed' : (question.header || 'Your agent is asking')}</span>
+        {stepStat && (
+          <span
+            data-testid="composer-pending-step-stat"
+            className={`ml-auto shrink-0 rounded-full px-2 py-0.5 font-mono text-[10.5px] font-normal ${stepStat.heavy ? 'bg-amber-500/20 text-amber-900 dark:text-amber-200' : 'bg-background/70 text-muted-foreground'}`}
+          >
+            {stepStat.label}
+          </span>
+        )}
       </div>
       {prompt.statusMessage && <p className="mt-2 text-xs text-muted-foreground">{prompt.statusMessage}</p>}
       <p className={`max-h-40 overflow-y-auto whitespace-pre-wrap break-words text-[13px] ${approval ? 'font-mono' : 'font-medium'}`}>{question.question}</p>
