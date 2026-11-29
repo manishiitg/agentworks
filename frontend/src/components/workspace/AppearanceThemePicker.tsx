@@ -29,7 +29,9 @@ export function AppearanceThemePicker({ menu = false }: { menu?: boolean }) {
           type="button"
           {...semantics(selected)}
           disabled={saving}
-          onClick={() => void change('apply', { ...defaultAppearance(), mode })}
+          onClick={() => void change('apply', current.name === 'Default'
+            ? { ...defaultAppearance(), mode, interface_font: current.interface_font, interface_size: current.interface_size, code_font: current.code_font, code_size: current.code_size }
+            : { ...defaultAppearance(), mode })}
           className={`flex h-7 max-md:h-9 min-w-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-2 text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${selected ? 'bg-card font-medium text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}
         >
           <Icon aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />

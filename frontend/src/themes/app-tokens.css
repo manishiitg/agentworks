@@ -26,18 +26,22 @@
     --chart-4: 288.667 40.909% 46%;
     --shadow-color: 220 40% 15%;
     --shadow-strength: 0.08;
+    --appearance-sidebar: var(--muted);
     --radius: 0.5rem;
     --runloop-mono: "JetBrains Mono", "SFMono-Regular", Menlo, Monaco, Consolas, monospace;
   }
   .dark:not(.force-light) {
     color-scheme: dark;
-    --background: 220 13% 6%;
+    /* Distinct elevation steps: recessed sidebar (6.5%) < page (8%) < cards/popovers (11.5%) < muted (15%). */
+    --background: 220 13% 8%;
     --foreground: 220 16% 91%;
-    --card: 220 12% 9%;
-    --muted: 220 10% 13%;
+    --card: 220 12% 11.5%;
+    --muted: 220 10% 15%;
     --muted-foreground: 220 9% 66%;
-    --border: 220 9% 18%;
-    --input: var(--border);
+    --border: 220 9% 20%;
+    /* Fields get a firmer edge than divider hairlines, matching light mode. */
+    --input: 220 9% 26%;
+    --appearance-sidebar: 220 13% 6.5%;
     /* Same blue and green families as light, tuned for a dark page. */
     --primary: 219 85% 58%;
     --primary-foreground: 0 0% 100%;
@@ -45,13 +49,13 @@
     --info-foreground: 0 0% 0%;
     --success: 142 50% 50%;
     --success-foreground: 0 0% 0%;
-    --warning: 20 60% 60%;
+    --warning: 38 92% 58%;
     --warning-foreground: 0 0% 0%;
-    --destructive: 0 70% 60%;
+    --destructive: 0 72% 54%;
     --destructive-foreground: 0 0% 100%;
     --chart-4: 280 60% 60%;
     --shadow-color: 0 0% 0%;
-    --shadow-strength: 0.1;
+    --shadow-strength: 0.35;
   }
   :root, .dark, .force-light {
     --card-foreground: var(--foreground);
@@ -66,7 +70,6 @@
     --chart-2: var(--success);
     --chart-3: var(--warning);
     --chart-5: var(--destructive);
-    --appearance-sidebar: var(--muted);
     --overlay: 0 0% 0%;
     --appearance-bold: hsl(var(--foreground));
     --appearance-link: hsl(var(--primary));
