@@ -39,6 +39,16 @@ type pendingCodingAgentClarification struct {
 	requestKind    string // trusted provider/tool request type, not inferred from its prose
 	nativeAsync    bool   // transcript question; answer continues the admitted chat instead of a waiting tool
 	closureMessage string // Optional server explanation shown when a card closes.
+	// onSettled, when set, hears the answer as it is recorded (auto is true for an automatic answer), so a server
+	// action such as an approval does not depend on a waiting tool call (worktree_scripts.go).
+	onSettled func(auto bool, answers []unifiedevents.CodingAgentQuestionAnswer)
+}
+
+type clarificationSettledKey struct{}
+
+// withClarificationSettled makes the next waitForCodingAgentClarification on ctx call fn when it is answered.
+func withClarificationSettled(ctx context.Context, fn func(bool, []unifiedevents.CodingAgentQuestionAnswer)) context.Context {
+	return context.WithValue(ctx, clarificationSettledKey{}, fn)
 }
 
 func codingAgentClarificationSchema() map[string]interface{} {
@@ -119,6 +129,11 @@ const cursorQuestionShown = "Question shown to the person. Their answer will arr
 // async Codex question), so several can be open; it closes unanswered after unansweredAfter (an agent-started turn)
 // or 24 hours, and an answer starts a new turn with the person's choice.
 func (api *StreamingAPI) askCodingAgentQuestionWithoutWaiting(sessionID, provider string, args map[string]interface{}, unansweredAfter time.Duration) (string, error) {
+	return api.askCodingAgentQuestionWithoutWaitingThen(sessionID, provider, args, unansweredAfter, nil)
+}
+
+// askCodingAgentQuestionWithoutWaitingThen is askCodingAgentQuestionWithoutWaiting with onSettled called on the answer.
+func (api *StreamingAPI) askCodingAgentQuestionWithoutWaitingThen(sessionID, provider string, args map[string]interface{}, unansweredAfter time.Duration, onSettled func(bool, []unifiedevents.CodingAgentQuestionAnswer)) (string, error) {
 	questions, err := parseCodingAgentClarification(args)
 	if err != nil {
 		return "", err
@@ -130,7 +145,7 @@ func (api *StreamingAPI) askCodingAgentQuestionWithoutWaiting(sessionID, provide
 	}
 	p := &pendingCodingAgentClarification{sessionID: sessionID, provider: provider, promptID: clarificationPromptPrefix + "async-" + uuid.NewString(), questions: questions,
 		answers: make(chan []unifiedevents.CodingAgentQuestionAnswer, 1), ctx: context.Background(), askedAt: now, expiresAt: now.Add(wait),
-		turnID: api.currentConversationTurnExecutionID(sessionID), askedTurn: api.clarificationTurnToken(sessionID), nativeAsync: true, requestKind: "question"}
+		turnID: api.currentConversationTurnExecutionID(sessionID), askedTurn: api.clarificationTurnToken(sessionID), nativeAsync: true, requestKind: "question", onSettled: onSettled}
 	api.codingAgentClarificationsMu.Lock()
 	if api.codingAgentClarifications == nil {
 		api.codingAgentClarifications = map[string]*pendingCodingAgentClarification{}
@@ -322,6 +337,9 @@ func (api *StreamingAPI) waitForCodingAgentClarification(ctx context.Context, se
 	p := &pendingCodingAgentClarification{sessionID: sessionID, provider: provider, promptID: clarificationPromptPrefix + uuid.NewString(), questions: questions, answers: make(chan []unifiedevents.CodingAgentQuestionAnswer, 1), ctx: ctx, askedAt: time.Now(), ask: ask, turnID: api.currentConversationTurnExecutionID(sessionID), askedTurn: api.clarificationTurnToken(sessionID)}
 	if after, _ := ctx.Value(questionUnansweredAfterKey{}).(time.Duration); after > 0 && ask == nil {
 		p.expiresAt = p.askedAt.Add(after)
+	}
+	if fn, ok := ctx.Value(clarificationSettledKey{}).(func(bool, []unifiedevents.CodingAgentQuestionAnswer)); ok {
+		p.onSettled = fn
 	}
 	if kind, _ := args["native_request_kind"].(string); kind == "question" || kind == "command_approval" || kind == "plan_approval" || kind == "form" {
 		p.requestKind = kind
@@ -648,6 +666,9 @@ func (api *StreamingAPI) settleCodingAgentClarificationLocked(p *pendingCodingAg
 		delete(api.codingAgentClarifications, p.promptID)
 	} else {
 		delete(api.codingAgentClarifications, p.sessionID)
+	}
+	if p.onSettled != nil {
+		p.onSettled(auto, answers)
 	}
 	p.answers <- answers
 	return nil
