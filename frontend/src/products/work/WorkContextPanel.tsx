@@ -268,7 +268,7 @@ export function WorkContextPanel({ workspacePath, projectId = '', profileId = 'w
           {inboxRow && <Row icon={Mail} detail={data?.details['schedules:email']} onClick={() => openAutomation('email')}>Inbox</Row>}
         </>}
       </WorkspaceCompactGroup></TooltipProvider>}
-      {/* Other projects' bots added here (#4545); only in projects on the server. */}
+      {/* This project's own agents that are bots (#4545): the right menu's one bot group. */}
       {projectId && <ProjectBotsSection projectId={projectId} />}
     </>}
     {error ? <div role="status" className="space-y-1 px-1 text-xs text-muted-foreground"><p>{error}</p><button type="button" onClick={refresh} className="inline-flex items-center gap-1 py-1 hover:text-foreground"><RefreshCw className="h-3 w-3"/>Retry</button></div> : null}

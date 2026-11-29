@@ -61,10 +61,9 @@ type crewAccessFacts struct {
 	CoOwners []string
 	// InTeams: the Teams this online project is in (#3664), named on its People row.
 	InTeams []crewProjectInTeam
-	// Users, Bots and Dashboard (a server Crew, #4545): how many Users work in it, how many of its agents are shared as
-	// bots, and its dashboard's general access as the menu says it ("" hides the Dashboard line).
+	// Users and Dashboard (a server Crew, #4545): how many Users work in it, and its dashboard's general access as the
+	// menu says it ("" hides the Dashboard line).
 	Users     int
-	Bots      int
 	Dashboard string
 	// Where the viewer's own agents work, when they are a Team member: "mac" or "web" (crew_team_where.go).
 	Where string
@@ -79,7 +78,7 @@ const crewAccessTeamOffTitle = "Team off"
 // folder under Team, and how everyone else reaches it (Mac online, AgentBridge, dashboards) under Online.
 func crewAccessLineGroup(kind string) string {
 	switch kind {
-	case "team", "team_live", "in_team", "folder", "clash", "bots", "share":
+	case "team", "team_live", "in_team", "folder", "clash", "share":
 		return "team"
 	}
 	return "online"
@@ -106,13 +105,9 @@ func crewAccessTreeLines(f crewAccessFacts) []crewAccessLine {
 	}
 	if f.CoOwners != nil {
 		// Sharing is three things (owner, 28 Nov, #4545): People work in the project, Bots are its agents others use
-		// without joining it, and the dashboard is shared by link like a Drive file.
+		// without joining it, and the dashboard is shared by link like a Drive file. Bots have their own right-menu group,
+		// "Bots made here" (owner, 29 Nov: one bot row, not two).
 		lines = append(lines, crewAccessLine{Kind: "team", Title: "People", Detail: crewAccessPeopleDetail(f), Count: len(f.CoOwners)})
-		bots := "No agent shared as a bot yet"
-		if f.Bots > 0 {
-			bots = fmt.Sprintf("%d %s shared as %s", f.Bots, plural(f.Bots, "agent", "agents"), plural(f.Bots, "a bot", "bots"))
-		}
-		lines = append(lines, crewAccessLine{Kind: "bots", Title: "Bots", Detail: bots})
 		if f.Dashboard != "" {
 			lines = append(lines, crewAccessLine{Kind: "share", Title: "Dashboard", Detail: f.Dashboard})
 		}
@@ -321,7 +316,7 @@ func (api *StreamingAPI) crewAccessTreeFor(ctx context.Context, claims *UserClai
 			f.InTeams = crewProjectInTeams(project, owner)
 			if root := crewProjectRootByID(project); root != "" {
 				if rec, ok := crewOwnerRecordAt(root); ok {
-					f.Users, f.Bots = len(rec.Users), len(crewBotKeys(rec))
+					f.Users = len(rec.Users)
 				}
 				f.Dashboard = crewAccessDashboardDetail(ctx, claims, project, root)
 			}
