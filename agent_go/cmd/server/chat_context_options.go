@@ -484,7 +484,7 @@ func (api *StreamingAPI) chatContextViewFor(ctx context.Context, owner string, t
 	}
 	if isCodingAgentProvider(subject.provider, subject.model) && productChatTab(tab) {
 		view.Access = chatAccessViewFor(tab.Identity.AccessMode, subject.provider, cliPersonalMac())
-		view.Replies = chatRepliesViewFor(tab.Identity)
+		view.Replies = chatRepliesViewFor(chatRepliesFor(ctx, owner, tab.Identity))
 	}
 	if api.costLedger != nil {
 		if cost, err := api.costLedger.SessionCost(sessionID); err == nil && (cost.TotalUSD > 0 || cost.UnpricedCalls > 0) {
@@ -675,7 +675,10 @@ type chatContextRequest struct {
 	NextSteps  *bool   `json:"next_steps,omitempty"`
 	// UnrelatedTask: ask, new_tab or here (chat_reply_style.go).
 	UnrelatedTask *string `json:"unrelated_task,omitempty"`
-	Action        string  `json:"action,omitempty"` // "compact", "switch_after_reply", "cancel_switch"
+	// GoalPlan is Suggest Goal or Plan first on the next-steps card; like the other Replies settings it is the
+	// person's for all their chats.
+	GoalPlan *bool  `json:"goal_plan,omitempty"`
+	Action   string `json:"action,omitempty"` // "compact", "switch_after_reply", "cancel_switch"
 	// Switch is the model for action switch_after_reply (chat_model_switch_after_reply.go).
 	Switch *chatModelSwitchRequest `json:"switch,omitempty"`
 	// fromTool marks an agent tool's call (chatContextArgs): it can lower the chat's access, never raise it.
@@ -716,8 +719,8 @@ func (api *StreamingAPI) applyChatContext(ctx context.Context, owner string, inp
 		}
 		tab = changed
 	}
-	if input.ReplyStyle != nil || input.NextSteps != nil || input.UnrelatedTask != nil {
-		changed, err := setChatReplies(ctx, owner, tab, input.ReplyStyle, input.NextSteps, input.UnrelatedTask)
+	if input.ReplyStyle != nil || input.NextSteps != nil || input.UnrelatedTask != nil || input.GoalPlan != nil {
+		changed, err := setChatReplies(ctx, owner, tab, chatRepliesChange{ReplyStyle: input.ReplyStyle, NextSteps: input.NextSteps, UnrelatedTask: input.UnrelatedTask, GoalPlan: input.GoalPlan})
 		if err != nil {
 			return http.StatusUnprocessableEntity, map[string]any{"error": err.Error()}
 		}
@@ -830,7 +833,7 @@ func chatContextArgs(args map[string]any) (chatContextRequest, error) {
 			out.UnrelatedTask = &choice
 		}
 	}
-	for name, target := range map[string]**bool{"idle_compaction": &out.IdleCompaction, "compact_early": &out.CompactEarly, "claude_terminal": &out.ClaudeTerminal, "next_steps": &out.NextSteps} {
+	for name, target := range map[string]**bool{"idle_compaction": &out.IdleCompaction, "compact_early": &out.CompactEarly, "claude_terminal": &out.ClaudeTerminal, "next_steps": &out.NextSteps, "goal_plan": &out.GoalPlan} {
 		value, exists := args[name]
 		if !exists || value == nil {
 			continue
@@ -855,7 +858,7 @@ func chatContextArgs(args map[string]any) (chatContextRequest, error) {
 }
 
 func (r chatContextRequest) changesSwitch() bool {
-	return r.IdleCompaction != nil || r.CompactEarly != nil || r.ClaudeTerminal != nil || r.AccessMode != nil || r.ReplyStyle != nil || r.NextSteps != nil || r.UnrelatedTask != nil
+	return r.IdleCompaction != nil || r.CompactEarly != nil || r.ClaudeTerminal != nil || r.AccessMode != nil || r.ReplyStyle != nil || r.NextSteps != nil || r.UnrelatedTask != nil || r.GoalPlan != nil
 }
 
 // externalChatContext answers an MCP call that changes one of the caller's chats, with the same checks as the screen.

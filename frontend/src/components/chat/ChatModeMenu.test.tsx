@@ -94,7 +94,7 @@ it('gives the whole Mac from the menu', async () => {
   expect(workFolderApi.addWorkFolder).toHaveBeenCalledWith({ path: '/Users/me', alias: 'mac', access: 'read_write' })
 })
 
-// Owner, 26 Nov: reply style and the summary card, per chat, for every coding app.
+// Owner, 26 Nov: reply style and the summary card for every coding app (per person since 29 Nov).
 it('turns the summary and next-steps card off from the menu', async () => {
   view = { ...codexView('project'), replies: { style: 'default', styles: ['default', 'concise', 'explanatory', 'learning', 'proactive'], next_steps: true } }
   await openMenu(<ChatModeMenu sessionId="s1" onPlanToggle={() => {}} />)
@@ -103,6 +103,23 @@ it('turns the summary and next-steps card off from the menu', async () => {
   expect(card.getAttribute('aria-checked')).toBe('true')
   await act(async () => { card.click() })
   expect(changeChatContext).toHaveBeenCalledWith('s1', { next_steps: false })
+})
+
+// Owner, 29 Nov: the Replies settings are the person's for all their chats, with Suggest Goal or Plan first.
+it('says Replies are for all your chats and turns Suggest Goal or Plan first off', async () => {
+  view = { ...codexView('project'), replies: { style: 'default', styles: ['default'], next_steps: true, goal_plan: true } }
+  await openMenu(<ChatModeMenu sessionId="s1" onPlanToggle={() => {}} />)
+  expect(document.querySelector('[data-testid="chat-replies-scope"]')?.textContent).toBe('All your chats')
+  const goalPlan = document.querySelector('[data-testid="chat-goal-plan"]') as HTMLElement
+  expect(goalPlan.getAttribute('aria-checked')).toBe('true')
+  await act(async () => { goalPlan.click() })
+  expect(changeChatContext).toHaveBeenCalledWith('s1', { goal_plan: false })
+})
+
+it('greys out Suggest Goal or Plan first while the card is off', async () => {
+  view = { ...codexView('project'), replies: { style: 'default', styles: ['default'], next_steps: false, goal_plan: true } }
+  await openMenu(<ChatModeMenu sessionId="s1" onPlanToggle={() => {}} />)
+  expect(document.querySelector('[data-testid="chat-goal-plan"]')?.hasAttribute('data-disabled')).toBe(true)
 })
 
 // Owner, 26 Nov: what the chat does when the person asks for unrelated work.

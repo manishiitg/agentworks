@@ -101,3 +101,39 @@ func TestChatPersonAppTurnOnlyForThePersonsOwnMessages(t *testing.T) {
 		t.Fatal("a schedule or automatic notification got the note")
 	}
 }
+
+// Owner, 29 Nov: the Replies settings are one choice per person for all their chats, and Suggest Goal or Plan
+// first can be turned off.
+func TestChatRepliesArePerPersonWithGoalPlanSwitch(t *testing.T) {
+	chatA := ProductAgentIdentity{ReplyStyle: "learning", NextSteps: "on"}
+	off := false
+	style := "concise"
+	pref := chatRepliesPreferences{}.changed(false, chatA, chatRepliesChange{ReplyStyle: &style, GoalPlan: &off})
+	if pref.ReplyStyle != "concise" || pref.NextSteps != "on" || !pref.GoalPlanOff {
+		t.Fatalf("the first change starts from the chat it was made in, got %+v", pref)
+	}
+	chatB := pref.applyTo(ProductAgentIdentity{ReplyStyle: "explanatory", AccessMode: "auto_review"})
+	if chatB.ReplyStyle != "concise" || chatB.NextSteps != "on" || !chatB.GoalPlanOff || chatB.AccessMode != "auto_review" {
+		t.Fatalf("every chat follows the person's saved Replies choice and keeps the rest, got %+v", chatB)
+	}
+	on := true
+	if again := pref.changed(true, ProductAgentIdentity{ReplyStyle: "proactive"}, chatRepliesChange{NextSteps: &off}); again.ReplyStyle != "concise" || again.NextSteps != "off" {
+		t.Fatalf("a later change keeps the saved choices, not another chat's, got %+v", again)
+	}
+	if back := pref.changed(true, chatA, chatRepliesChange{GoalPlan: &on}); back.GoalPlanOff {
+		t.Fatal("Suggest Goal or Plan first turns back on")
+	}
+	prompt := chatReplyStylePrompt(chatB)
+	if !strings.Contains(prompt, "```next") || strings.Contains(prompt, "Plan first") {
+		t.Fatalf("with Suggest Goal or Plan first off the card has no goal or plan answers, got %q", prompt)
+	}
+	if view := chatRepliesViewFor(chatB); view.GoalPlan || !view.NextSteps {
+		t.Fatalf("the menu shows the person's switches, got %+v", view)
+	}
+	if !strings.Contains(chatReplyStylePrompt(ProductAgentIdentity{NextSteps: "on"}), "Plan first") || !chatRepliesViewFor(ProductAgentIdentity{}).GoalPlan {
+		t.Fatal("Suggest Goal or Plan first is on by default")
+	}
+	if got := chatRepliesFor(context.Background(), "", chatA); got.ReplyStyle != "learning" {
+		t.Fatalf("with no saved settings a chat keeps its own, got %+v", got)
+	}
+}

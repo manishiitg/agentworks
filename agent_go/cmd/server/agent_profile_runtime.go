@@ -643,8 +643,10 @@ func (api *StreamingAPI) resolveAgentProfileForQuery(ctx context.Context, req *Q
 		agentRole = agentRolePrompt(ctx, tabOwner, profile.ID, req.AgentProfileConversationKey, workspacePath)
 		// The chat's reply style is a standing rule of the chat, looked up from the
 		// chat owner's tab list so another caller's turn does not drop it (#4560).
+		// Its Replies settings are the chat owner's own, for all their chats (chat_replies_preferences.go).
 		replyTab, replyTabFound := chatContextTabForSession(ctx, tabOwner, sessionID)
 		if replyTabFound {
+			replyTab.Identity = chatRepliesFor(ctx, tabOwner, replyTab.Identity)
 			agentRole += chatReplyStylePrompt(replyTab.Identity)
 		}
 		rendered += agentRole

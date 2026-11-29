@@ -7,10 +7,10 @@ import (
 	"strings"
 )
 
-// A chat's replies (owner, 26 Nov, like Claude Desktop's Output style and Summary and next steps): picked per chat
-// from the mode menu in the message box, for every coding app (owner, 26 Nov: style at prompt level, card at message
-// level). Owner, 27 Nov: every rule lives in the chat's prompt (chatReplyStylePrompt), so the person's messages stay
-// what they typed; a change mid-chat reaches the running app as the one-time "instructions changed" note. A short
+// A chat's replies (owner, 26 Nov, like Claude Desktop's Output style and Summary and next steps): picked from the
+// mode menu in the message box, for every coding app; since owner 29 Nov one choice per person for all their chats
+// (chat_replies_preferences.go). Owner, 26 Nov: style at prompt level, card at message level. Owner, 27 Nov: every
+// rule lives in the chat's prompt (chatReplyStylePrompt), so the person's messages stay what they typed; a change mid-chat reaches the running app as the one-time "instructions changed" note. A short
 // reminder goes on the person's message only when the rules may be fading (chat_rules_reminder.go): after a
 // compaction, when the card stopped being followed, after a long break, or every 20 messages. The screen hides it
 // (chatMessageContent.ts, the "⚙️ Chat settings" marker).
@@ -32,15 +32,22 @@ var chatReplyStyleNotes = map[string]string{
 	"proactive":   "Be proactive: after the asked work, name the next useful steps and do the safe, clearly related ones without waiting to be asked.",
 }
 
-// chatNextStepsNote asks for the card's block. Its format is read by the screen (nextSteps.ts); keep them in step.
-const chatNextStepsNote = "When you end a reply and the person's next choice is clear, finish the reply with a block: a line ```next, then one line of JSON {\"summary\": \"one or two plain sentences on where the work stands\", \"question\": \"one short question\", \"options\": [\"answer\", \"answer\"]}, then a line ```. Give two or three short answers written as the person would send them, the most likely first. For big or multi-step work an answer may instead start a goal, {\"goal\": \"the check that says the work is done, e.g. every test in X passes\", \"label\": \"the same answer in plain words\"}, when there is a clear check for done, or a plan, {\"plan\": \"what to plan\", \"label\": \"...\"}, when the approach should be agreed before changing anything; the screen shows them as Start as goal and Plan first, and sends the label where the app has neither. Not for small asks. Leave the block out when nothing is waiting on them, and never mention it."
+// chatNextStepsNote asks for the card's block; chatNextStepsModes is its goal/plan part, left out when the person
+// turned Suggest Goal or Plan first off. The block's format is read by the screen (nextSteps.ts); keep them in step.
+const chatNextStepsNote = chatNextStepsBlock + chatNextStepsModes + chatNextStepsEnd
+
+const chatNextStepsBlock = "When you end a reply and the person's next choice is clear, finish the reply with a block: a line ```next, then one line of JSON {\"summary\": \"one or two plain sentences on where the work stands\", \"question\": \"one short question\", \"options\": [\"answer\", \"answer\"]}, then a line ```. Give two or three short answers written as the person would send them, the most likely first."
+
+const chatNextStepsModes = " For big or multi-step work an answer may instead start a goal, {\"goal\": \"the check that says the work is done, e.g. every test in X passes\", \"label\": \"the same answer in plain words\"}, when there is a clear check for done, or a plan, {\"plan\": \"what to plan\", \"label\": \"...\"}, when the approach should be agreed before changing anything; the screen shows them as Start as goal and Plan first, and sends the label where the app has neither. Not for small asks."
+
+const chatNextStepsEnd = " Leave the block out when nothing is waiting on them, and never mention it."
 
 var chatUnrelatedTaskChoices = []string{"ask", "new_tab", "here"}
 
 // chatNewTabHow is how the agent opens the new tab; the sessions tool is in every project chat's tools.
 const chatNewTabHow = "a new tab is `sessions` action=open with place=beside and the request, in full, as its task"
 
-const chatUnrelatedNewTabPrompt = "\n\nWhen the person asks in this chat for a piece of work unrelated to this chat's task, don't do it here: open a new tab for it (" + chatNewTabHow + ") and tell them in one line where it went (the person's choice for this chat)."
+const chatUnrelatedNewTabPrompt = "\n\nWhen the person asks in this chat for a piece of work unrelated to this chat's task, don't do it here: open a new tab for it (" + chatNewTabHow + ") and tell them in one line where it went (the person's choice)."
 
 func normalizeChatUnrelatedTask(value string) (string, error) {
 	choice := strings.ToLower(strings.TrimSpace(value))
@@ -74,6 +81,8 @@ type chatRepliesView struct {
 	// UnrelatedTask is ask, new_tab or here.
 	UnrelatedTask  string   `json:"unrelated_task"`
 	UnrelatedTasks []string `json:"unrelated_tasks"`
+	// GoalPlan lets the card suggest Start as goal and Plan first for big work.
+	GoalPlan bool `json:"goal_plan"`
 }
 
 func chatRepliesViewFor(identity ProductAgentIdentity) *chatRepliesView {
@@ -85,38 +94,31 @@ func chatRepliesViewFor(identity ProductAgentIdentity) *chatRepliesView {
 	if unrelated == "" {
 		unrelated = "here"
 	}
-	return &chatRepliesView{Style: style, Styles: chatReplyStyles, NextSteps: chatNextStepsOn(identity), UnrelatedTask: unrelated, UnrelatedTasks: chatUnrelatedTaskChoices}
+	return &chatRepliesView{Style: style, Styles: chatReplyStyles, NextSteps: chatNextStepsOn(identity), UnrelatedTask: unrelated, UnrelatedTasks: chatUnrelatedTaskChoices, GoalPlan: !identity.GoalPlanOff}
 }
 
-func setChatReplies(ctx context.Context, owner string, tab chatContextTab, style *string, nextSteps *bool, unrelated *string) (chatContextTab, error) {
-	change := chatContextChange{}
-	if style != nil {
-		normalized, err := normalizeChatReplyStyle(*style)
+// setChatReplies saves a Replies change as the person's own setting for all their chats and answers with the chat
+// as it now runs.
+func setChatReplies(ctx context.Context, owner string, tab chatContextTab, change chatRepliesChange) (chatContextTab, error) {
+	if change.ReplyStyle != nil {
+		normalized, err := normalizeChatReplyStyle(*change.ReplyStyle)
 		if err != nil {
 			return tab, err
 		}
 		change.ReplyStyle = &normalized
 	}
-	if nextSteps != nil {
-		value := "off"
-		if *nextSteps {
-			value = "on"
-		}
-		change.NextSteps = &value
-	}
-	if unrelated != nil {
-		normalized, err := normalizeChatUnrelatedTask(*unrelated)
+	if change.UnrelatedTask != nil {
+		normalized, err := normalizeChatUnrelatedTask(*change.UnrelatedTask)
 		if err != nil {
 			return tab, err
 		}
 		change.UnrelatedTask = &normalized
 	}
-	identity, err := defaultProductConversationRegistryStore().setChatContextOptions(ctx, owner, tab.ProfileID, tab.Record.ConversationKey, change, owner)
-	if err != nil {
-		return tab, err
+	if _, err := saveChatRepliesPreferences(ctx, owner, tab.Identity, change); err != nil {
+		return tab, fmt.Errorf("could not save your Replies setting, try again")
 	}
-	log.Printf("[CHAT_REPLIES] owner=%s session=%s style=%q next_steps=%q unrelated_task=%q", owner, tab.Record.SessionID, identity.ReplyStyle, identity.NextSteps, identity.UnrelatedTask)
-	tab.Identity = identity
+	log.Printf("[CHAT_REPLIES] owner=%s session=%s saved for all chats", owner, tab.Record.SessionID)
+	tab.Identity = chatRepliesFor(ctx, owner, tab.Identity)
 	return tab, nil
 }
 
@@ -126,7 +128,7 @@ func setChatReplies(ctx context.Context, owner string, tab chatContextTab, style
 func chatReplyStylePrompt(identity ProductAgentIdentity) string {
 	out := ""
 	if style, _ := normalizeChatReplyStyle(identity.ReplyStyle); style != "" {
-		out += "\n\nReply style for this chat (the person's choice): " + chatReplyStyleNotes[style]
+		out += "\n\nReply style (the person's choice for all their chats): " + chatReplyStyleNotes[style]
 	}
 	unrelated, _ := normalizeChatUnrelatedTask(identity.UnrelatedTask)
 	switch unrelated {
@@ -136,7 +138,11 @@ func chatReplyStylePrompt(identity ProductAgentIdentity) string {
 		out += chatUnrelatedAskPrompt
 	}
 	if chatNextStepsOn(identity) {
-		out += chatNextStepsPrompt
+		note := chatNextStepsNote
+		if identity.GoalPlanOff {
+			note = chatNextStepsBlock + chatNextStepsEnd
+		}
+		out += "\n\nSummary and next steps card (the person's choice): " + note + chatRulesOnlyPersonTurns
 	}
 	return out
 }
@@ -144,9 +150,7 @@ func chatReplyStylePrompt(identity ProductAgentIdentity) string {
 // chatRulesOnlyPersonTurns limits the card and the unrelated-work question to the person's own messages.
 const chatRulesOnlyPersonTurns = " Only when answering a message the person typed in the app, never an agent message, a schedule, a Slack message or an automated event."
 
-const chatUnrelatedAskPrompt = "\n\nUnrelated work (the person's choice for this chat): if the person asks for a piece of work unrelated to this chat's task, don't start it yet: ask whether to open a new tab for it or do it here, then follow the answer (" + chatNewTabHow + ")." + chatRulesOnlyPersonTurns
-
-const chatNextStepsPrompt = "\n\nSummary and next steps card (the person's choice for this chat): " + chatNextStepsNote + chatRulesOnlyPersonTurns
+const chatUnrelatedAskPrompt = "\n\nUnrelated work (the person's choice): if the person asks for a piece of work unrelated to this chat's task, don't start it yet: ask whether to open a new tab for it or do it here, then follow the answer (" + chatNewTabHow + ")." + chatRulesOnlyPersonTurns
 
 // chatRulesTurnNote is the note for this turn's message, or "": on the person's own app turn only a due reminder
 // (reminderDue); on any other turn, while a rule is on, a line saying the rules don't apply to it.
