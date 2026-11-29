@@ -159,10 +159,9 @@ they got from a teammate, or which agents the Team shares, list them with
 `messages action=list_agents` (or `team_sync action=agents` for the Team tab's
 own list) and answer from that, not from the tabs.
 
-To see what another agent or tab is working on without asking it, use the
-`agent_status` tool (`target=<address>`, optional `limit`): its status and `recent`, its
-last messages and tool calls with their results (add `limit`, default 5, at
-most 50). A teammate's agent shows `recent` only when it shares its chat Live.
+To see what another agent or tab did or is working on without asking it, check first before sending a message:
+- `agent_status` (`target=<address>`, optional `limit`, default 5, at most 50): status and `recent` (last messages, tool calls, and results). Works for your own agents and teammates' Live-chat agents.
+- `read_agent_chat` (`target=<address>`, `query` or `line`; or `messages action=history` over MCP): searches or reads a Live-chat Team agent's conversation (online or offline, when `can_read_chat=true` in `list_agents`).
 
 ## Actions and their chats
 
@@ -218,7 +217,7 @@ starting the run.
 
 ## One peer-message route
 
-Every agent-to-agent message, including between tabs in this project, uses AgentBridge. Discover the exact address with messages action=list_agents; use ask or queue for a task and send for a notice, and reply/read in the exact returned inbox_id. If a Team agent is offline, follow the Team guide (`panel-access`, `references/team/SKILL.md`). Never send through sessions ask/message, workspace ask/message_chat, a Crew/product ID or a guessed name. Tab creation, history copies and a person typing in their own chats are not agent messages. Declared functions and execution callbacks keep their own execution path.
+Every agent-to-agent message, including between tabs in this project, uses AgentBridge. Discover the exact address with messages action=list_agents; if you only need what an agent already did or decided (online or offline), check `read_agent_chat` / `agent_status` first. Use ask or queue for a task and send for a notice, and reply/read in the exact returned inbox_id. If a Team agent is offline and won't answer in time, follow the Team guide (`panel-access`, `references/team/SKILL.md`). Never send through sessions ask/message, workspace ask/message_chat, a Crew/product ID or a guessed name. Tab creation, history copies and a person typing in their own chats are not agent messages. Declared functions and execution callbacks keep their own execution path.
 
 Workflow `ask_agent("Crew", ...)` remains a product Ask call as the caller person in Run mode, not an agent-to-agent message. Use the product Ask service and declared functions for product use; never substitute a product ID for a peer AgentBridge address.
 
