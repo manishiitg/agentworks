@@ -211,6 +211,60 @@ it('promises auto-resume only for the exact server-armed failure and respects ca
   }
 })
 
+// #4859: one-click fallback switch renders ready accounts for owners, invokes switchAndContinue, and refuses non-owners.
+it('offers one-click fallback account switching on limit hit and respects can_switch refusal', async () => {
+  const host = document.createElement('div'), root = createRoot(host)
+  const switched: string[] = []
+  const base = {
+    messages: {}, canEdit: true, editable: false, busyMessageId: null, act: () => {},
+    switchAndContinue: async (account: { connection_id: string }) => { switched.push(account.connection_id) },
+  }
+  try {
+    await act(async () => {
+      useQueuedMessageControlsStore.getState().set('quota-switch', {
+        ...base,
+        recovery: {
+          state: 'scheduled', event_id: 'ev-1', can_cancel: true, can_switch: true,
+          fallback_accounts: [
+            { engine: 'claude-code', provider: 'claude-code', connection_id: 'acc-personal', display_name: 'Claude Personal', accent_color: '#059669', same_provider: true, quota_summary: '5h 18%' },
+            { engine: 'codex-cli', provider: 'codex-cli', connection_id: 'acc-codex', display_name: 'Codex Team', accent_color: '#2563eb', same_provider: false, quota_summary: '5h 12%' },
+          ],
+        },
+      })
+      root.render(<UsageLimitRecoveryNotice sessionId="quota-switch" eventId="ev-1" />)
+    })
+    const primary = host.querySelector<HTMLButtonElement>('[data-testid="usage-limit-switch-primary"]')
+    expect(primary?.textContent).toContain('Continue on Claude Personal')
+    expect(primary?.textContent).toContain('5h 18%')
+    expect(host.querySelector('[data-testid="usage-limit-switch-more"]')).not.toBeNull()
+    await act(async () => primary!.click())
+    expect(switched).toEqual(['acc-personal'])
+    expect(host.textContent).toContain('Switched to Claude Personal')
+
+    // Non-owner refusal: no switch button, clear explanation.
+    await act(async () => {
+      root.unmount()
+    })
+    const root2 = createRoot(host)
+    try {
+      await act(async () => {
+        useQueuedMessageControlsStore.getState().set('quota-refuse', {
+          ...base,
+          recovery: { state: 'scheduled', event_id: 'ev-2', can_cancel: false, can_switch: false },
+        })
+        root2.render(<UsageLimitRecoveryNotice sessionId="quota-refuse" eventId="ev-2" />)
+      })
+      expect(host.querySelector('[data-testid="usage-limit-switch-primary"]')).toBeNull()
+      expect(host.textContent).toContain("Only this chat's owner can switch its account")
+    } finally {
+      await act(async () => root2.unmount())
+      useQueuedMessageControlsStore.getState().set('quota-refuse', undefined)
+    }
+  } finally {
+    useQueuedMessageControlsStore.getState().set('quota-switch', undefined)
+  }
+})
+
 // #3132: Codex has no helper row; its helper agent is the spawnAgent step, which opens the same live panel by call id.
 it('opens a Codex helper agent from its spawnAgent step', async () => {
   const { agentApi } = await import('../services/api')

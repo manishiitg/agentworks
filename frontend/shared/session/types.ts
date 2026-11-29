@@ -260,6 +260,18 @@ export interface RestorableConversation {
   history_source_message_count?: number
 }
 
+/** Ready fallback account offered by the server when a chat hits its usage limit (#4859). */
+export interface UsageLimitFallbackAccount {
+  engine: string
+  provider: string
+  connection_id: string
+  model_id?: string
+  display_name: string
+  accent_color?: string
+  same_provider?: boolean
+  quota_summary?: string
+}
+
 /** Server projection of the durable usage-limit continuation, never a browser timer. */
 export interface UsageLimitRecoveryStatus {
   state: 'scheduled' | 'started' | 'not_scheduled' | 'unavailable'
@@ -267,6 +279,8 @@ export interface UsageLimitRecoveryStatus {
   retry_at?: string
   message_id?: string
   can_cancel: boolean
+  can_switch?: boolean
+  fallback_accounts?: UsageLimitFallbackAccount[]
 }
 export interface ChatQueueState {
   messages: PendingQueuedMessage[]

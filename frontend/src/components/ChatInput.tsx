@@ -7,6 +7,7 @@ import { useNextPrompt } from './chat/useNextPrompt'
 import { NextStepsCard, NextStepsSlot, nextOptionMode, useNextSteps } from './chat/NextStepsCard'
 import type { NextOption } from '../utils/nextSteps'
 import { BtwPanel } from './chat/BtwPanel'
+import { LimitsPanel } from './chat/LimitsPanel'
 import { TerminalCommandPopup } from './chat/TerminalResume'
 import { supportsNativeGoal } from '../utils/nativeGoalCapability'
 import type { NativeGoalUpdate } from '../../shared/session/transcript/nativeGoal'
@@ -3149,6 +3150,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
       <ChatComposerArea product={isProductSurface} className={inputPadX}>
         <ChatComposerForm product={isProductSurface} onSubmit={handleSubmit} aboveCard={<>
           {activeTabId && <BtwPanel tabId={activeTabId} onAddToChat={text => { void routeSubmit(text, 'queue') }} />}
+          {activeTabId && <LimitsPanel tabId={activeTabId} busy={isTurnInFlight} />}
           {nextSteps.steps && activeTabId && <NextStepsSlot tabId={activeTabId}><NextStepsCard steps={nextSteps.steps} shortcut={composerIdle} onDismiss={nextSteps.dismiss} modes={nextModes} onPick={pickNextOption} onTurnOff={tabSessionId ? () => { void changeChatContext(tabSessionId, { next_steps: false }) } : undefined} onTurnOn={tabSessionId ? () => { void changeChatContext(tabSessionId, { next_steps: true }) } : undefined} /></NextStepsSlot>}
           <div ref={setMicBannerHost} className="empty:hidden" />
           {requestedSkillId && <div className="mx-3 my-1 flex items-center gap-2 text-xs">

@@ -313,6 +313,8 @@ export interface AccountLimitsView {
   name: string
   owner: string
   shared_server: boolean
+  accent_color?: string
+  paused?: boolean
   snapshot?: { checked_at: string; source: 'probe' | 'event'; windows: Array<{ label: string; used_percent: number; resets_at?: string }> }
   /** Set by the server while turns on this account are rejected for their login. */
   sign_in?: { needed: boolean; since?: string; failed_at?: string; reason?: string }

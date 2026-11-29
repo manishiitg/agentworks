@@ -1,27 +1,136 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import { ChevronDown } from 'lucide-react'
 import { useQueuedMessageControlsStore } from '../../stores/useQueuedMessageControlsStore'
+import { openWorkspaceSettings } from '../../utils/workspaceSettingsNavigation'
+import type { UsageLimitFallbackAccount } from '../../../shared/session/types'
 
-/** Same current-chat queue projection/actions as the composer; no extra request or timer. */
+/** Same current-chat queue projection/actions as the composer; no extra timer. */
 export function UsageLimitRecoveryNotice({ sessionId, eventId }: { sessionId: string; eventId: string }) {
   const controls = useQueuedMessageControlsStore(state => state.bySession[sessionId])
   const [busy, setBusy] = useState(false)
+  const [switching, setSwitching] = useState(false)
+  const [switchedTo, setSwitchedTo] = useState<string | null>(null)
+  const [menuOpen, setMenuOpen] = useState(false)
   const [error, setError] = useState('')
+  const fetchedFallbacksRef = useRef<string | null>(null)
+
+  const recovery = controls?.recovery
+  // When a quota error had no reset time (state === 'not_scheduled'), fetch fallback accounts once on mount.
+  useEffect(() => {
+    if (!controls?.loadFallbacks || recovery?.state !== 'not_scheduled' || recovery.can_switch !== undefined) return
+    if (fetchedFallbacksRef.current === eventId) return
+    fetchedFallbacksRef.current = eventId
+    void controls.loadFallbacks().catch(() => undefined)
+  }, [controls, recovery?.state, recovery?.can_switch, eventId])
+
   if (!controls) return null // Inspectors do not host the current-chat queue.
-  const recovery = controls.recovery
   if (recovery?.event_id && recovery.event_id !== eventId) return null
+
   const reset = recovery?.retry_at ? new Date(recovery.retry_at) : null
-  const message = recovery?.state === 'scheduled'
-    ? `Will resume automatically${reset && Number.isFinite(reset.getTime()) ? ` at ${reset.toLocaleString()}` : ' when the limit resets'}.`
-    : recovery?.state === 'started' ? 'Automatic continuation started.'
-    : recovery?.state === 'not_scheduled' ? 'No automatic continuation is scheduled.'
-    : 'Automatic continuation status is unavailable.'
-  return <div data-testid="usage-limit-recovery-status" className="mt-2 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-    <span role="status">{message}</span>
-    {recovery?.state === 'scheduled' && recovery.can_cancel && controls.cancelRecovery && <button type="button" disabled={busy} className="underline disabled:opacity-50" onClick={async () => {
-      setBusy(true); setError('')
-      try { await controls.cancelRecovery?.() } catch { setError('Could not cancel automatic continuation. Refresh its status and try again.') }
-      finally { setBusy(false) }
-    }}>{busy ? 'Cancelling…' : 'Cancel auto-resume'}</button>}
-    {error && <span role="alert">{error}</span>}
+  const resetText = reset && Number.isFinite(reset.getTime()) ? reset.toLocaleString() : ''
+  const message = switchedTo
+    ? `Switched to ${switchedTo} — continuing…`
+    : recovery?.state === 'scheduled'
+      ? `Will resume automatically${resetText ? ` at ${resetText}` : ' when the limit resets'}.`
+      : recovery?.state === 'started' ? 'Automatic continuation started.'
+      : recovery?.state === 'not_scheduled' ? 'No automatic continuation is scheduled.'
+      : 'Automatic continuation status is unavailable.'
+
+  const fallbacks = recovery?.fallback_accounts ?? []
+  const primary = fallbacks[0]
+  const others = fallbacks.slice(1)
+  const showSwitchSection = !switchedTo && recovery?.state !== 'started' && recovery?.can_switch !== undefined
+
+  const handleSwitch = async (account: UsageLimitFallbackAccount) => {
+    if (!controls.switchAndContinue || switching) return
+    setSwitching(true)
+    setMenuOpen(false)
+    setError('')
+    try {
+      await controls.switchAndContinue(account)
+      setSwitchedTo(account.display_name)
+    } catch (cause) {
+      setError(cause instanceof Error && cause.message ? cause.message : 'Could not switch to that account. Try another account or open AI accounts.')
+    } finally {
+      setSwitching(false)
+    }
+  }
+
+  return <div data-testid="usage-limit-recovery-status" className="mt-2 space-y-2 text-xs text-muted-foreground">
+    <div className="flex flex-wrap items-center gap-2">
+      <span role="status">{message}</span>
+      {!switchedTo && recovery?.state === 'scheduled' && recovery.can_cancel && controls.cancelRecovery && <button type="button" disabled={busy || switching} className="underline disabled:opacity-50" onClick={async () => {
+        setBusy(true); setError('')
+        try { await controls.cancelRecovery?.() } catch { setError('Could not cancel automatic continuation. Refresh its status and try again.') }
+        finally { setBusy(false) }
+      }}>{busy ? 'Cancelling…' : 'Cancel auto-resume'}</button>}
+    </div>
+
+    {showSwitchSection && recovery?.can_switch && controls.switchAndContinue && (
+      <div className="flex flex-wrap items-center gap-2 border-t border-destructive/20 pt-2">
+        {primary ? <>
+          <button
+            type="button"
+            data-testid="usage-limit-switch-primary"
+            disabled={switching || busy}
+            onClick={() => void handleSwitch(primary)}
+            className="inline-flex max-w-full items-center gap-1.5 rounded-md bg-primary px-2.5 py-1 text-xs font-medium text-primary-foreground transition-opacity hover:opacity-90 disabled:opacity-50"
+          >
+            {primary.accent_color && <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: primary.accent_color }} aria-hidden="true" />}
+            <span className="truncate">{switching ? 'Switching & continuing…' : `Continue on ${primary.display_name}`}</span>
+            {!switching && primary.quota_summary && <span className="shrink-0 opacity-80 tabular-nums">· {primary.quota_summary}</span>}
+          </button>
+
+          {others.length > 0 && <div className="relative">
+            <button
+              type="button"
+              data-testid="usage-limit-switch-more"
+              disabled={switching || busy}
+              aria-expanded={menuOpen}
+              onClick={() => setMenuOpen(open => !open)}
+              className="inline-flex items-center gap-1 rounded-md border border-border bg-card px-2 py-1 text-xs font-medium text-foreground hover:bg-muted disabled:opacity-50"
+            >
+              Other account
+              <ChevronDown className="h-3 w-3" aria-hidden="true" />
+            </button>
+            {menuOpen && <div role="menu" className="absolute left-0 top-full z-30 mt-1 min-w-[230px] max-w-[300px] rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-md">
+              {others.map(account => <button
+                key={`${account.engine}:${account.connection_id}`}
+                type="button"
+                role="menuitem"
+                onClick={() => void handleSwitch(account)}
+                className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs hover:bg-muted"
+              >
+                {account.accent_color && <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: account.accent_color }} aria-hidden="true" />}
+                <span className="min-w-0 flex-1 truncate font-medium">{account.display_name}</span>
+                {account.quota_summary && <span className="shrink-0 text-[11px] tabular-nums text-muted-foreground">{account.quota_summary}</span>}
+              </button>)}
+            </div>}
+          </div>}
+
+          {!primary.same_provider && <span className="text-[11px] text-muted-foreground">Switches CLI; recent context carries over.</span>}
+        </> : <>
+          <span>No other ready account right now.</span>
+          <button
+            type="button"
+            onClick={() => openWorkspaceSettings('providers')}
+            className="rounded border border-border px-2 py-0.5 text-[11px] font-medium text-foreground hover:bg-muted"
+          >
+            Open AI accounts
+          </button>
+        </>}
+      </div>
+    )}
+
+    {showSwitchSection && recovery?.can_switch === false && recovery?.state === 'scheduled' && (
+      <div className="border-t border-destructive/20 pt-1.5 text-[11px] text-muted-foreground">
+        Only this chat&apos;s owner can switch its account. Wait for the reset or ask the owner to switch accounts.
+      </div>
+    )}
+
+    {error && <div role="alert" className="flex flex-wrap items-center gap-2 text-destructive">
+      <span>{error}</span>
+      <button type="button" onClick={() => openWorkspaceSettings('providers')} className="underline">Open AI accounts</button>
+    </div>}
   </div>
 }
