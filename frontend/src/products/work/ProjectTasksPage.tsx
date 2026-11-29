@@ -1,4 +1,5 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
+import { openCrewAccess } from './MacSharedAgents'
 import { ArrowLeft } from 'lucide-react'
 import { useAuthStore } from '../../stores/useAuthStore'
 import { useWorkspaceConnectionStore } from '../../stores/useWorkspaceConnectionStore'
@@ -11,6 +12,15 @@ import { ProjectTasksItem, ProjectTasksPanel, projectTasksItemTitle } from './Pr
 // side panel's open button: the lead's focus, Needs you and the lead's groups
 // side by side on wide screens; a task opens its page here too. The data is the
 // same project panel read the side panel uses, so both show the same list.
+// Clicking a task or goal in the side panel opens it here, at full width
+// (owner, 29 Nov); there is no page in between in the side panel.
+let pendingItem: { projectId: string; id: string } | undefined
+export function openProjectTasksItem(projectId: string, id: string) {
+  pendingItem = { projectId, id }
+  openCrewAccess(projectId, '', 'tasks')
+  window.dispatchEvent(new CustomEvent('agentworks:open-project-task', { detail: { projectId, id } }))
+}
+
 export function ProjectTasksPage({ projectId, workspacePath = '', onBack }: { projectId: string; workspacePath?: string; onBack?: () => void }) {
   const user = useAuthStore(state => state.user)
   const server = useWorkspaceConnectionStore(state => state.activeWorkspaceId)
@@ -18,10 +28,25 @@ export function ProjectTasksPage({ projectId, workspacePath = '', onBack }: { pr
   const { data, error } = useCrewPanel(scope, projectId, workspacePath)
   const draft = useWorkspacePanelChatDraft()
   const onAgent = (message: string) => { void draft(message).catch(() => undefined) }
-  const [taskId, setTaskId] = useState<string>()
-  const row = data?.sections.find(section => section.id === 'activity')?.rows.find(item => item.group === 'project-tasks')
   // A goal's tasks open their own page; back from it returns to the goal.
   const [trail, setTrail] = useState<string[]>([])
+  const [taskId, setTaskId] = useState<string | undefined>(() => {
+    const item = pendingItem?.projectId === projectId ? pendingItem.id : undefined
+    pendingItem = undefined
+    return item
+  })
+  useEffect(() => {
+    const open = (event: Event) => {
+      const detail = (event as CustomEvent<{ projectId: string; id: string }>).detail
+      if (detail?.projectId !== projectId) return
+      pendingItem = undefined
+      setTrail([])
+      setTaskId(detail.id)
+    }
+    window.addEventListener('agentworks:open-project-task', open)
+    return () => window.removeEventListener('agentworks:open-project-task', open)
+  }, [projectId])
+  const row = data?.sections.find(section => section.id === 'activity')?.rows.find(item => item.group === 'project-tasks')
   const title = row && taskId ? projectTasksItemTitle(row, taskId) : undefined
   const open = (id: string) => { if (taskId) setTrail(t => [...t, taskId]); setTaskId(id) }
   const back = title ? () => { setTaskId(trail[trail.length - 1]); setTrail(t => t.slice(0, -1)) } : onBack

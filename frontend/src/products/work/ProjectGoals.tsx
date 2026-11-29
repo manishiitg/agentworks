@@ -26,51 +26,36 @@ function progress(g: ProjectGoal, v: number) {
   return span ? Math.max(0, Math.min(100, (v - g.start) / span * 100)) : 0
 }
 
-function Spark({ g, w = 84, h = 24 }: { g: ProjectGoal; w?: number; h?: number }) {
-  const pts = g.points || []
-  if (pts.length < 2) return null
-  const lo = Math.min(g.start, g.target, ...pts.map(p => p.value)), hi = Math.max(g.start, g.target, ...pts.map(p => p.value))
-  const y = (v: number) => hi === lo ? h / 2 : h - (v - lo) / (hi - lo) * h
-  const line = pts.map((p, i) => `${(i / (pts.length - 1) * w).toFixed(1)},${y(p.value).toFixed(1)}`).join(' ')
-  return <svg aria-hidden="true" width={w} height={h} className="shrink-0 overflow-visible"><polyline points={line} fill="none" strokeWidth={2} className={lineTone(g)}/></svg>
-}
-
 export function GoalStatus({ g }: { g: ProjectGoal }) {
   return g.status ? <span className={`shrink-0 rounded-full px-1.5 text-[10px] ${statusTone[g.status]}`}>{statusWords[g.status]}</span> : null
 }
 
-// One goal card: name, status, the number against the target, a trend, a bar
-// with a mark where it should be today, and what the lead is trying now.
-export function GoalCard({ g, onOpen }: { g: ProjectGoal; onOpen: () => void }) {
+// Goals sit apart from tasks (owner, 29 Nov): a compact band, one line per
+// goal with the number against the target and on track or behind, a thin bar
+// with a mark where it should be today. Clicking one opens it wide.
+export function GoalLine({ g, onOpen }: { g: ProjectGoal; onOpen: () => void }) {
   const done = g.status === 'reached' || g.status === 'dropped'
-  return <button type="button" onClick={onOpen} className={`block w-full rounded-lg border border-border bg-background/60 px-2 py-1.5 text-left hover:border-foreground/30 ${ring}`}>
+  return <button type="button" onClick={onOpen} className={`block w-full rounded-md px-1.5 py-1 text-left hover:bg-background/60 ${ring}`}>
     <span className="flex items-center gap-1.5 text-[11.5px]">
-      <Target aria-hidden="true" className="h-3 w-3 shrink-0 text-muted-foreground"/>
-      <span className="min-w-0 flex-1 truncate font-semibold text-foreground">{g.name}</span>
+      <Target aria-hidden="true" className="h-3 w-3 shrink-0 text-primary"/>
+      <span className="min-w-0 flex-1 truncate text-foreground">{g.name}</span>
+      <span className="shrink-0 tabular-nums text-[11px]"><span className="font-semibold text-foreground">{num(g.now)}</span><span className="text-muted-foreground"> / {num(g.target)}{g.unit ? ` ${g.unit}` : ''}</span></span>
       <GoalStatus g={g}/>
-      {g.due && !done ? <span className="shrink-0 text-[10px] text-muted-foreground">by {g.due}</span> : null}
     </span>
-    <span className="mt-0.5 flex items-end gap-1.5">
-      <span className="text-[14px] font-semibold tabular-nums text-foreground">{num(g.now)}</span>
-      <span className="pb-px text-[10.5px] tabular-nums text-muted-foreground">/ {num(g.target)}{g.unit ? ` ${g.unit}` : ''}</span>
-      <span className="flex-1"/>
-      <Spark g={g}/>
-    </span>
-    <span className="relative mt-1 block h-1 rounded-full bg-muted">
+    <span className="relative mt-1 block h-0.5 rounded-full bg-muted">
       <span className={`block h-full rounded-full ${g.status === 'behind' ? 'bg-amber-500' : 'bg-emerald-500'}`} style={{ width: `${progress(g, g.now)}%` }}/>
-      {g.expected !== undefined && !done ? <span title="Where it should be today" className="absolute -top-0.5 h-2 w-0.5 bg-foreground/50" style={{ left: `${progress(g, g.expected)}%` }}/> : null}
+      {g.expected !== undefined && !done ? <span title="Where it should be today" className="absolute -top-0.5 h-1.5 w-0.5 bg-foreground/50" style={{ left: `${progress(g, g.expected)}%` }}/> : null}
     </span>
-    {g.trying ? <span className="mt-1 block truncate text-[10.5px] text-muted-foreground"><span className="font-medium text-foreground">Now:</span> {g.trying}</span> : null}
   </button>
 }
 
-export function GoalCards({ row, onAgent, onOpen }: { row: CrewPanelRow; onAgent?: Draft; onOpen: (id: string) => void }) {
+export function GoalCards({ row, onAgent, onOpen, wide = false }: { row: CrewPanelRow; onAgent?: Draft; onOpen: (id: string) => void; wide?: boolean }) {
   const goals = row.goals || []
   if (!goals.length) return null
-  return <section aria-label="Goals" className="space-y-1">
-    <p className="flex items-center px-1 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">Goals
+  return <section aria-label="Goals" className="rounded-lg border border-primary/25 bg-primary/5 p-1">
+    <p className="flex items-center px-1.5 pb-0.5 pt-0.5 text-[10px] font-semibold uppercase tracking-wide text-primary">Goals <span className="ml-1 font-normal normal-case tracking-normal text-muted-foreground">what the work should move</span>
       {onAgent && <button type="button" onClick={() => onAgent(goalNewMessage)} className="ml-auto text-[10.5px] font-normal normal-case tracking-normal text-primary hover:underline">+ Add</button>}</p>
-    {goals.map(g => <GoalCard key={g.id} g={g} onOpen={() => onOpen(`goal:${g.id}`)}/>)}
+    <div className={wide ? 'gap-x-3 lg:grid lg:grid-cols-2' : ''}>{goals.map(g => <GoalLine key={g.id} g={g} onOpen={() => onOpen(`goal:${g.id}`)}/>)}</div>
   </section>
 }
 
