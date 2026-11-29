@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/common"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/conditiontrigger"
+	"github.com/manishiitg/coding-agent-loop/workspace/crewroot"
 	wf "github.com/manishiitg/coding-agent-loop/workspace/workflowfiles"
 	mcpagent "github.com/manishiitg/mcpagent/agent"
 	"github.com/manishiitg/multi-llm-provider-go/llmtypes"
@@ -2005,6 +2006,14 @@ func (api *StreamingAPI) registerAgentMessagingTools(registrar definitionToolReg
 				}
 			}
 			var out map[string]any
+			if IsLocalMode() && strings.HasPrefix(target, "agent:") {
+				// A Mac app chat reads its Crew's Team agents through that Team's server, as its asks go (#4839).
+				if project := agentCallerCrewProject(caller); project != "" {
+					if b, err := crewroot.ReadSync(project); err == nil && b != nil && b.Side == "local" && b.ConnectionID != "" {
+						target = "network:" + b.ConnectionID + ":" + target
+					}
+				}
+			}
 			if IsLocalMode() && strings.HasPrefix(target, "network:") {
 				out, err = api.desktopAgentNetworkMessage(ctx, userID, caller, target, desktopAgentNetworkRequest{History: history})
 			} else {

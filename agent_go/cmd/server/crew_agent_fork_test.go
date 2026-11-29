@@ -309,6 +309,32 @@ func TestCrewAgentSelfForkSourceAndHiddenBoundary(t *testing.T) {
 	if notes, err := readCrewOfflineReturns(dir, b); err != nil || len(notes.Pending) != 1 || notes.Pending[0].Asker != "other" {
 		t.Fatal("the maker is not told who read the chat", err)
 	}
+	// #4839: numbering a large active chat took longer than a read may wait, and every new sync started it again. A read
+	// after a newer sync answers at once from the last copy, saying the newest messages may be missing, and a later
+	// read finds the newer messages.
+	more, _ := json.Marshal(llmtypes.TextPart(llmtypes.ChatMessageTypeHuman, "newer marker"))
+	more = append(more, '\n')
+	if h, err = readCrewOfflineHistory(dir, b); err != nil {
+		t.Fatal(err)
+	}
+	if delta, err = chunkReader(bytes.NewReader(more), int64(len(more)), false, func(id string, data []byte) error { return putChunk(filepath.Join(dir, "chunks"), id, data) }); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = commitCrewOfflineDelta(team.ProjectID, source.ID, dir, h, crewOfflineDelta{crewOfflineBinding: b, BaseRevision: h.Revision, Offset: int64(len(raw)), PreviousTailHash: h.TailHash, Delta: delta, SourceSize: int64(len(raw) + len(more))}); err != nil {
+		t.Fatal(err)
+	}
+	if read, err = crewTeamReadChat(otherCtx, "other", address, map[string]any{"query": "newer marker"}); err != nil || read["notice"] == nil {
+		t.Fatalf("a read after a newer sync did not answer from the last copy: %v %v", read, err)
+	}
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		read, err = crewTeamReadChat(otherCtx, "other", address, map[string]any{"query": "newer marker"})
+		if found, _ := read["result"].(chatHistorySearchResult); err == nil && len(found.Matches) == 1 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the newer messages never became readable: %v %v", read, err)
+		}
+	}
 	hidden := saved
 	hidden.Agents = maps.Clone(saved.Agents)
 	hiddenAgent := hidden.Agents[source.ID]

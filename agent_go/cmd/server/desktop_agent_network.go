@@ -188,6 +188,8 @@ func (api *StreamingAPI) desktopAgentNetworkMessage(ctx context.Context, owner s
 		args["action"], args["after"], args["limit"] = "read", in.After, in.Limit
 	}
 	if in.History != nil {
+		// Numbering a large chat the first time takes the server tens of seconds; the usual 20 s wait gave up on it (#4839).
+		ctx = context.WithValue(ctx, crewTeamTransportKey{}, http.DefaultTransport)
 		args["action"] = crewTeamChatReadAction
 		for k, v := range in.History {
 			args[k] = v
