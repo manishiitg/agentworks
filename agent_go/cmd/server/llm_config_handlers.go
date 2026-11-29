@@ -428,6 +428,8 @@ func providerDisplayLabel(provider string) string {
 		return "Muse"
 	case "claude-code":
 		return "Claude"
+	case "agy-cli":
+		return "Antigravity"
 	default:
 		return provider
 	}

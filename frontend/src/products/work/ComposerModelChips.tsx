@@ -18,6 +18,7 @@ import { SharedTokenUsageItems } from '../../components/providers/SharedTokenUsa
 import { sharedAccountProvider } from '../../utils/tokenLimits'
 import { ACCOUNT_LISTED_PROVIDERS, ownDefaultConnectionId, useWorkModelChoices, useWorkModelSources } from './useWorkModelChoices'
 import { fetchChatContextShared, useChatContextView } from './useChatContextView'
+import { agyEffortChoices, agyModelId, agyModelName, agyModelParts } from '../../utils/agyModels'
 
 import { changeChatContext, chatContextChangedEvent, menuLabelClass, menuRowClass, openChatContextMenuEvent } from './ChatContextItems'
 import { openChatContextPanelEvent } from '../../components/workspace/ChatContextSection'
@@ -194,7 +195,11 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
   const levels = levelsForModel(currentModel)
   const currentEffort = effortForModel(currentModel, meta?.agentProfileReasoningEffort)
   const effortLabel = levels.find(level => level.id === currentEffort)?.label
-  const modelLabel = models.find(model => model.id === currentModel)?.label || label
+  // Antigravity puts the effort in the model id: the chip names the model and Effort picks the id's ending, as for Claude.
+  const agyModel = selectedOption.provider === 'agy-cli' ? agyModelParts(currentModel || '') : null
+  const modelLabel = agyModel && currentModel
+    ? agyModelName(currentModel, models.find(model => model.id === currentModel)?.label)
+    : models.find(model => model.id === currentModel)?.label || label
   const currentAccountId = connectionId || meta?.agentProfileChatConnectionID || ownDefaultConnectionId(sources.accounts, selectedOption.provider) || `global:${selectedOption.provider}`
   const groups = [{ option: selectedOption, current: true, models }]
   const cliGroups = sources.options.filter(option => option.id === selectedOption.id || workProviderIds.includes(option.provider || option.id)).map(option => ({
@@ -288,10 +293,18 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
   if (workProviderIds.length < 2 && groups.length < 2 && models.length < 2 && levels.length < 2 && !sessionId) return <>{fallbackMenu}</>
   // The chip names the model; effort is its own dropdown beside it, so changing it is one click (owner, 25 Nov).
   const chipLabel = modelLabel
-  const effortChip = levels.length > 1 && effortLabel
-    ? <Chip label={effortLabel} ariaLabel={`Effort: ${effortLabel}`} disabled={saving}>
-      <ChoiceItems title="Effort" choices={levels} value={currentEffort} onPick={pickEffort} />
-    </Chip> : null
+  const shownEffortLabel = agyModel ? agyEffortChoices(models, currentModel).find(choice => choice.id === agyModel.effort)?.label : effortLabel
+  const agyEfforts = agyModel?.effort ? agyEffortChoices(models, currentModel) : []
+  const agyEffortLabel = agyEfforts.find(choice => choice.id === agyModel?.effort)?.label
+  const effortChip = agyModel
+    ? agyEfforts.length > 1 && agyEffortLabel
+      ? <Chip label={agyEffortLabel} ariaLabel={`Effort: ${agyEffortLabel}`} disabled={saving}>
+        <ChoiceItems title="Effort" choices={agyEfforts} value={agyModel.effort} onPick={effort => void save(selectedOption, agyModelId(models, agyModel.base, effort), effort)} />
+      </Chip> : null
+    : levels.length > 1 && effortLabel
+      ? <Chip label={effortLabel} ariaLabel={`Effort: ${effortLabel}`} disabled={saving}>
+        <ChoiceItems title="Effort" choices={levels} value={currentEffort} onPick={pickEffort} />
+      </Chip> : null
   // One composer trigger; the main list keeps the current model and account visible.
   const sourceText = sourceTag ? (sourceTag === 'Mac' ? 'Runs on this Mac' : `Runs on ${sourceTag} (company account)`) : ''
   const changesCLI = Boolean(pendingSwitch && pendingSwitch.option.id !== selectedOption.id)
@@ -318,7 +331,7 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
   const fieldClass = 'flex items-center justify-between gap-3 border-b border-border px-2.5 py-2 text-xs last:border-0'
   const selectClass = 'min-w-0 max-w-[190px] rounded bg-popover p-1 text-right text-popover-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring'
   const switchActionClass = 'flex cursor-pointer items-center rounded-md border px-3 py-2.5 text-left text-[13px] font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring'
-  return <>{attach}<Chip label={chipLabel} ariaLabel={`Model: ${chipLabel}${effortLabel ? `, effort ${effortLabel}` : ''}${sourceText ? `. ${sourceText}` : ''}`} disabled={saving} open={menuOpen} onOpenChange={onMenuOpen} onCloseAutoFocus={onMenuClose}
+  return <>{attach}<Chip label={chipLabel} ariaLabel={`Model: ${chipLabel}${shownEffortLabel ? `, effort ${shownEffortLabel}` : ''}${sourceText ? `. ${sourceText}` : ''}`} disabled={saving} open={menuOpen} onOpenChange={onMenuOpen} onCloseAutoFocus={onMenuClose}
     triggerExtra={triggerExtra} wide tag={sourceTag ? (sourceTag === 'Mac' ? 'mac' : 'server') : undefined}>
     {pendingSwitch ? <div className="min-w-0 p-2.5" aria-label="Finish changing the model">
       <Menu.Label className="mb-1 text-base font-semibold leading-snug">Switch to {changesCLI ? pendingCLI : pendingModelLabel}?</Menu.Label>
