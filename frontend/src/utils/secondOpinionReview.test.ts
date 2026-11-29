@@ -1,0 +1,120 @@
+import { describe, expect, it, vi } from 'vitest'
+vi.mock('../services/api', () => ({ default: {}, agentApi: {} }))
+vi.mock('../stores/useChatStore', () => ({ useChatStore: { getState: () => ({ chatTabs: {}, addToast: () => {} }) } }))
+vi.mock('./forkChatTab', () => ({ forkChatTab: async () => true }))
+
+import {
+  buildReviewModelOptions,
+  formatReviewFindingsForChat,
+  parseReviewFindings,
+  parseReviewSlashArgs,
+  REVIEW_PROMPT_ANCHOR,
+  reviewAnswerFromEvents,
+} from './secondOpinionReview'
+import type { AgentProfileProviderOption } from './agentProfileCapabilities'
+import type { PollingEvent } from '../services/api-types'
+import type { ProviderConnection, ProviderManifestEntry } from '../services/llm-config-api'
+
+const event = (id: string, type: string, data: Record<string, unknown>): PollingEvent =>
+  ({ id, type, timestamp: '2026-11-30T00:00:00Z', data: { data } } as unknown as PollingEvent)
+
+describe('secondOpinionReview', () => {
+  it('parses fenced review-findings JSON and checks issues by default', () => {
+    const raw = `\`\`\`review-findings
+{
+  "summary": "Found one billing bug and one wording suggestion.",
+  "findings": [
+    {
+      "severity": "must_fix",
+      "title": "Annual accounts billed twice",
+      "where": "Section: Billing rollout",
+      "detail": "Missing filter for already renewed accounts.",
+      "suggested_fix": "Skip accounts with next_invoice_at > 2026-12-31."
+    },
+    {
+      "severity": "suggestion",
+      "title": "Add pro-ration example",
+      "where": "Customer notice",
+      "detail": "Clarifies credit math.",
+      "suggested_fix": "Include a $20 -> $10 example."
+    }
+  ]
+}
+\`\`\``
+    const parsed = parseReviewFindings(raw)
+    expect(parsed.structured).toBe(true)
+    expect(parsed.summary).toBe('Found one billing bug and one wording suggestion.')
+    expect(parsed.findings).toHaveLength(2)
+    expect(parsed.findings[0]).toMatchObject({ severity: 'must_fix', checked: true, where: 'Section: Billing rollout' })
+    expect(parsed.findings[1]).toMatchObject({ severity: 'suggestion', checked: false })
+  })
+
+  it('falls back cleanly when the reviewer answers in plain prose', () => {
+    const parsed = parseReviewFindings('Looks solid overall, no blockers found.')
+    expect(parsed).toEqual({ summary: '', findings: [], structured: false })
+  })
+
+  it('reads only the reviewer reply after the anchored review prompt', () => {
+    const events = [
+      event('1', 'user_message', { content: 'Draft pricing rollout' }),
+      event('2', 'unified_completion', { content: 'Original assistant reply' }),
+      event('3', 'user_message', { content: `${REVIEW_PROMPT_ANCHOR} Review the latest assistant reply.` }),
+      event('4', 'unified_completion', { content: '{"summary":"Clean","findings":[]}' }),
+    ]
+    expect(reviewAnswerFromEvents(events, `${REVIEW_PROMPT_ANCHOR} Review the latest assistant reply.`)).toEqual({
+      answer: '{"summary":"Clean","findings":[]}',
+      error: '',
+      asked: true,
+    })
+    expect(reviewAnswerFromEvents(events.slice(0, 2), REVIEW_PROMPT_ANCHOR)).toEqual({
+      answer: '',
+      error: '',
+      asked: false,
+    })
+  })
+
+  it('lists different providers first and keeps the current provider as a fresh-chat fallback', () => {
+    const profileOptions: AgentProfileProviderOption[] = [
+      { id: 'claude-code', label: 'Claude', provider: 'claude-code', model_id: 'claude-opus-4-6' },
+      { id: 'codex-cli', label: 'Codex', provider: 'codex-cli', model_id: 'gpt-5.3' },
+      { id: 'agy-cli', label: 'Antigravity', provider: 'agy-cli', model_id: 'gemini-2.5-pro' },
+    ]
+    const manifest: ProviderManifestEntry[] = [
+      { id: 'claude-code', display_name: 'Claude', integration_kind: 'coding_agent', runtime_available: true, usable: true, models: [{ provider: 'claude-code', model_id: 'claude-opus-4-6', model_name: 'Opus 4.6' }] } as ProviderManifestEntry,
+      { id: 'codex-cli', display_name: 'Codex', integration_kind: 'coding_agent', runtime_available: true, usable: true, models: [{ provider: 'codex-cli', model_id: 'gpt-5.3', model_name: 'GPT-5.3' }] } as ProviderManifestEntry,
+      { id: 'agy-cli', display_name: 'Antigravity', integration_kind: 'coding_agent', runtime_available: true, usable: true, models: [{ provider: 'agy-cli', model_id: 'gemini-2.5-pro', model_name: 'Gemini 2.5 Pro' }] } as ProviderManifestEntry,
+    ]
+    const accounts: ProviderConnection[] = [
+      { id: 'global:claude-code', provider: 'claude-code', scope: 'global', usable: true, configured: true } as ProviderConnection,
+      { id: 'global:codex-cli', provider: 'codex-cli', scope: 'global', usable: true, configured: true } as ProviderConnection,
+      { id: 'global:agy-cli', provider: 'agy-cli', scope: 'global', usable: true, configured: true } as ProviderConnection,
+    ]
+    const result = buildReviewModelOptions(profileOptions, accounts, 'claude-code', 'claude-opus-4-6', manifest)
+    expect(result.hasDifferentProvider).toBe(true)
+    expect(result.options.map(o => o.engine)).toEqual(['codex-cli', 'agy-cli', 'claude-code'])
+    expect(result.options[0].recommended).toBe(true)
+    expect(result.options[2].isDifferentProvider).toBe(false)
+    expect(result.options[2].label).toContain('(fresh chat)')
+
+    const parsed = parseReviewSlashArgs('codex check rollback steps', result.options)
+    expect(parsed.option?.engine).toBe('codex-cli')
+    expect(parsed.focus).toBe('check rollback steps')
+  })
+
+  it('formats checked findings into a concise numbered chat message', () => {
+    const msg = formatReviewFindingsForChat({
+      modelLabel: 'Codex · GPT-5.3',
+      target: 'plan',
+      structured: true,
+      rawAnswer: '',
+      findings: [
+        { id: '1', severity: 'must_fix', title: 'Keep v1 webhook active', where: 'Step 2', detail: 'Breaks partners', suggestedFix: 'Deprecate before removal.', checked: true },
+        { id: '2', severity: 'suggestion', title: 'Minor copy tweak', detail: 'Optional', checked: false },
+      ],
+    })
+    expect(msg).toBe(
+      'Please address this finding from Codex · GPT-5.3 for the proposed plan:\n' +
+      '1. [Must fix] Keep v1 webhook active (Step 2) — Deprecate before removal.',
+    )
+  })
+})

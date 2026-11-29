@@ -1,0 +1,192 @@
+// @vitest-environment happy-dom
+import { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+const mockSources = {
+  options: [
+    { id: 'claude-code', label: 'Claude', provider: 'claude-code', model_id: 'claude-opus-4-6' },
+    { id: 'codex-cli', label: 'Codex', provider: 'codex-cli', model_id: 'gpt-5.3' },
+  ],
+  accounts: [
+    { id: 'global:claude-code', provider: 'claude-code', scope: 'global', usable: true, configured: true },
+    { id: 'global:codex-cli', provider: 'codex-cli', scope: 'global', usable: true, configured: true },
+  ],
+  providerManifest: [
+    { id: 'claude-code', display_name: 'Claude', integration_kind: 'coding_agent', runtime_available: true, usable: true, models: [{ provider: 'claude-code', model_id: 'claude-opus-4-6', model_name: 'Opus 4.6' }] },
+    { id: 'codex-cli', display_name: 'Codex', integration_kind: 'coding_agent', runtime_available: true, usable: true, models: [{ provider: 'codex-cli', model_id: 'gpt-5.3', model_name: 'GPT-5.3' }] },
+  ],
+  refresh: vi.fn(),
+}
+
+const mockPost = vi.fn()
+
+vi.mock('../../services/api', () => ({
+  default: { post: (...args: unknown[]) => mockPost(...args) },
+  getApiBaseUrl: () => 'http://localhost:8000',
+  getAuthToken: () => '',
+  agentApi: {
+    getRecentSessionEvents: vi.fn(),
+    stopSession: vi.fn().mockResolvedValue(undefined),
+    previewAgentRemoval: vi.fn().mockResolvedValue({ confirmation: 'ok' }),
+    closeAgentProfileSideChat: vi.fn().mockResolvedValue(undefined),
+  },
+}))
+
+vi.mock('../ui/MarkdownRenderer', () => ({
+  MarkdownRenderer: ({ content }: { content: string }) => <div>{content}</div>,
+}))
+
+vi.mock('../../stores/useChatStore', () => {
+  const state = {
+    chatTabs: {
+      'tab-1': {
+        tabId: 'tab-1',
+        sessionId: 'sess-1',
+        metadata: {
+          agentProfileId: 'work',
+          agentProfileConversationKey: 'proj:chat:main',
+          agentProfileEngine: 'claude-code',
+          agentProfileChatProvider: 'claude-code',
+          agentProfileModelID: 'claude-opus-4-6',
+          agentProfileTabCanWrite: true,
+        },
+      },
+    },
+    addToast: vi.fn(),
+  }
+  const useChatStore = (selector: (s: typeof state) => unknown) => selector(state)
+  useChatStore.getState = () => state
+  return { useChatStore }
+})
+
+vi.mock('../../products/work/useWorkModelChoices', () => ({
+  useWorkModelSources: () => mockSources,
+}))
+
+vi.mock('../../utils/workspaceSettingsNavigation', () => ({
+  openWorkspaceSettings: vi.fn(),
+}))
+
+vi.mock('../../utils/forkChatTab', () => ({
+  forkChatTab: vi.fn().mockResolvedValue(true),
+}))
+
+import { SecondOpinionPanel } from './SecondOpinionPanel'
+import { useSecondOpinionStore } from '../../utils/secondOpinionReview'
+
+describe('SecondOpinionPanel', () => {
+  let host: HTMLDivElement
+  let root: Root
+
+  beforeEach(() => {
+    ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+    host = document.createElement('div')
+    document.body.appendChild(host)
+    root = createRoot(host)
+    mockPost.mockReset()
+    useSecondOpinionStore.setState({ byTab: {} })
+    mockSources.accounts = [
+      { id: 'global:claude-code', provider: 'claude-code', scope: 'global', usable: true, configured: true },
+      { id: 'global:codex-cli', provider: 'codex-cli', scope: 'global', usable: true, configured: true },
+    ]
+  })
+
+  afterEach(() => {
+    act(() => { root.unmount() })
+    host.remove()
+  })
+
+  it('shows connected different models first in the picker and starts a review on click', async () => {
+    mockPost.mockResolvedValue({ data: { conversation_key: 'proj:chat:review-1', session_id: 'sess-rev-1', name: 'Review', prompt: '[Second-model review]' } })
+    useSecondOpinionStore.setState({
+      byTab: { 'tab-1': { items: [], open: null, picker: { target: 'reply', nonce: 1 } } },
+    })
+
+    await act(async () => {
+      root.render(<SecondOpinionPanel tabId="tab-1" workspacePath="Crew/demo" onAddToChat={() => {}} />)
+    })
+
+    expect(host.textContent).toContain('Second opinion on this reply')
+    const items = host.querySelectorAll('[role="listitem"]')
+    expect(items).toHaveLength(2)
+    expect(items[0].textContent).toContain('Codex · GPT-5.3')
+    expect(items[0].textContent).toContain('Recommended')
+    expect(items[1].textContent).toContain('(fresh chat)')
+
+    await act(async () => {
+      ;(items[0] as HTMLButtonElement).click()
+    })
+
+    expect(mockPost).toHaveBeenCalledWith('/api/agent-profiles/work/conversation/fork', expect.objectContaining({
+      conversation_key: 'proj:chat:main',
+      review: expect.objectContaining({ engine: 'codex-cli', model_id: 'gpt-5.3', target: 'reply' }),
+    }))
+    expect(host.querySelector('[data-testid="second-opinion-panel"]')?.getAttribute('data-status')).toBe('reviewing')
+  })
+
+  it('shows the single-provider refusal state when no second provider is connected', async () => {
+    mockSources.accounts = [
+      { id: 'global:claude-code', provider: 'claude-code', scope: 'global', usable: true, configured: true },
+    ]
+    useSecondOpinionStore.setState({
+      byTab: { 'tab-1': { items: [], open: null, picker: { target: 'reply', nonce: 2 } } },
+    })
+
+    await act(async () => {
+      root.render(<SecondOpinionPanel tabId="tab-1" workspacePath="Crew/demo" onAddToChat={() => {}} />)
+    })
+
+    expect(host.querySelector('[data-testid="second-opinion-single-provider"]')?.textContent).toContain('Only one AI provider is connected')
+    expect(host.textContent).toContain('AI accounts / Sign in')
+    expect(host.textContent).toContain('Run clean-slate check')
+  })
+
+  it('lets the user toggle findings and sends selected items to chat', async () => {
+    const sent: string[] = []
+    useSecondOpinionStore.setState({
+      byTab: {
+        'tab-1': {
+          open: 'rev-1',
+          picker: null,
+          items: [{
+            id: 'rev-1',
+            target: 'reply',
+            focus: '',
+            modelLabel: 'Codex · GPT-5.3',
+            engine: 'codex-cli',
+            provider: 'codex-cli',
+            modelId: 'gpt-5.3',
+            status: 'done',
+            summary: 'Found two items.',
+            structured: true,
+            rawAnswer: '',
+            at: 1,
+            findings: [
+              { id: 'f1', severity: 'must_fix', title: 'Duplicate billing', where: 'Section: Billing', detail: 'Double charge', suggestedFix: 'Filter renewed accounts.', checked: true },
+              { id: 'f2', severity: 'suggestion', title: 'Add example', detail: 'Clarifies math', suggestedFix: 'Add $20 -> $10 example.', checked: false },
+            ],
+          }],
+        },
+      },
+    })
+
+    await act(async () => {
+      root.render(<SecondOpinionPanel tabId="tab-1" workspacePath="Crew/demo" onAddToChat={text => sent.push(text)} />)
+    })
+
+    const sendBtn = Array.from(host.querySelectorAll('button')).find(b => b.textContent?.includes('Send 1 finding to chat')) as HTMLButtonElement
+    expect(sendBtn).toBeTruthy()
+
+    const selectAll = Array.from(host.querySelectorAll('button')).find(b => b.textContent === 'Select all') as HTMLButtonElement
+    await act(async () => { selectAll.click() })
+
+    const send2 = Array.from(host.querySelectorAll('button')).find(b => b.textContent?.includes('Send 2 findings to chat')) as HTMLButtonElement
+    expect(send2).toBeTruthy()
+    await act(async () => { send2.click() })
+
+    expect(sent).toHaveLength(1)
+    expect(sent[0]).toContain('1. [Must fix] Duplicate billing (Section: Billing) — Filter renewed accounts.')
+    expect(sent[0]).toContain('2. [Suggestion] Add example — Add $20 -> $10 example.')
+  })
+})

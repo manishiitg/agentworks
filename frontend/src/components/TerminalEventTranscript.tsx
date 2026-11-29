@@ -538,12 +538,28 @@ const AssistantTurnHeader = memo(function AssistantTurnHeader({ label = 'Agent' 
 // "✻ Brewed for 1m 12s · done 8:05 PM": one muted line closing a finished turn. The duration and the finish time are the
 // server's own (the reply event's duration and timestamp); with no duration only "done 8:05 PM" is shown. The word is
 // fixed per turn (from its event id), so it never changes on a redraw.
-const TurnDoneSummary = memo(function TurnDoneSummary({ done }: { done: TurnDone }) {
+const TurnDoneSummary = memo(function TurnDoneSummary({ done, onReview }: { done: TurnDone; onReview?: () => void }) {
   const finished = formatChatClock(done.at)
   const text = done.durationNs > 0
     ? `${turnDoneWord(done.key)} for ${formatElapsed(done.durationNs / 1_000_000)} · done ${finished}`
     : `done ${finished}`
-  return <div data-testid="terminal-clear-turn-done" className="mt-2 text-[11px] text-muted-foreground">✻&#xFE0E; {text}</div>
+  return (
+    <div data-testid="terminal-clear-turn-done" className="mt-2 flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
+      <span>✻&#xFE0E; {text}</span>
+      {onReview && (
+        <>
+          <span aria-hidden="true">·</span>
+          <button
+            type="button"
+            onClick={onReview}
+            className="rounded px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            Review with…
+          </button>
+        </>
+      )}
+    </div>
+  )
 })
 
 // Keep the shared AgentWorks/Work conversation rail close to the pane edge.
@@ -1364,6 +1380,8 @@ interface TerminalEventTranscriptProps {
   onGoalCommand?: (command: string) => void
   /** Edit and resend on the person's own messages (#3134); only the owner's own chat passes it. */
   messageEdit?: MessageEditActions
+  /** Ask another connected model to review the latest finished turn (#4909). */
+  onReviewTurn?: () => void
 }
 
 const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { readingState: TranscriptReadingState; readingKey?: string }> = ({
@@ -1372,6 +1390,7 @@ const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { re
   siblingTerminals,
   onSendMessage,
   onGoalCommand,
+  onReviewTurn,
   onAnswerCodingAgentQuestion,
   closedCodingAgentQuestions,
   dockedCodingAgentQuestion,
@@ -1752,7 +1771,7 @@ const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { re
                   {displayedBody}
                 </ChatElementDisclosureContext.Provider>
                 {/* The server's active turn also owns replies before a queued user bubble. */}
-                {slot.last && slot.done && !(turnActivity && Date.parse(slot.done.at) >= turnActivity.turnStartedAt) && !(workingNow && index === turnSlots.length - 1) && <TurnDoneSummary done={slot.done} />}
+                {slot.last && slot.done && !(turnActivity && Date.parse(slot.done.at) >= turnActivity.turnStartedAt) && !(workingNow && index === turnSlots.length - 1) && <TurnDoneSummary done={slot.done} onReview={onReviewTurn} />}
               </div>
             </div>
           )

@@ -38,6 +38,9 @@ func (api *StreamingAPI) handleForkCrewChat(w http.ResponseWriter, r *http.Reque
 		// SideQuestion makes a /btw side question: a hidden copy that answers it in one read-only turn while the
 		// source chat keeps working (chat_btw.go).
 		SideQuestion string `json:"side_question"`
+		// Review makes a /review second-model pass: a fresh hidden copy running on a chosen model in one read-only
+		// turn while the source chat keeps working (chat_second_opinion.go).
+		Review *chatReviewRequest `json:"review,omitempty"`
 	}
 	decoder := json.NewDecoder(io.LimitReader(r.Body, maxAgentProfileRequestBytes))
 	decoder.DisallowUnknownFields()
@@ -46,9 +49,24 @@ func (api *StreamingAPI) handleForkCrewChat(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	sideQuestion := strings.TrimSpace(input.SideQuestion)
+	reviewReq := input.Review
+	if sideQuestion != "" && reviewReq != nil {
+		externalError(w, 400, "invalid_request", "Choose either a side question or a review, not both.")
+		return
+	}
 	if len([]rune(sideQuestion)) > btwQuestionMaxRunes {
 		externalError(w, 400, "invalid_request", "Keep a side question under 4,000 characters.")
 		return
+	}
+	if reviewReq != nil {
+		if len([]rune(strings.TrimSpace(reviewReq.Focus))) > reviewFocusMaxRunes {
+			externalError(w, 400, "invalid_request", "Keep a review focus under 2,000 characters.")
+			return
+		}
+		if len([]rune(strings.TrimSpace(reviewReq.PlanText))) > reviewPlanMaxRunes {
+			externalError(w, 400, "invalid_request", "The plan text is too long to review at once.")
+			return
+		}
 	}
 	requestedName := strings.TrimSpace(input.Name)
 	if requestedName != "" {
@@ -103,10 +121,26 @@ func (api *StreamingAPI) handleForkCrewChat(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	log.Printf("[CHAT_FORK_PHASE] phase=history source=%s elapsed_ms=%d success=true", source.Record.SessionID, time.Since(phaseStarted).Milliseconds())
-	choice, err := effectiveProfileChatModel(slot.profile, slot.binding, source.Record, source.Identity)
+	sourceChoice, err := effectiveProfileChatModel(slot.profile, slot.binding, source.Record, source.Identity)
 	if err != nil {
 		externalFailure(w, err)
 		return
+	}
+	choice := sourceChoice
+	if reviewReq != nil && strings.TrimSpace(reviewReq.Engine) != "" {
+		// Resolve the requested reviewer engine/model/account without inheriting the source chat's provider connection.
+		cleanRecord := source.Record
+		cleanRecord.Provider, cleanRecord.ModelID, cleanRecord.ConnectionID = "", "", ""
+		overrideIdentity := ProductAgentIdentity{
+			Engine:       strings.TrimSpace(reviewReq.Engine),
+			ModelID:      strings.TrimSpace(reviewReq.ModelID),
+			ConnectionID: strings.TrimSpace(reviewReq.ConnectionID),
+		}
+		choice, err = effectiveProfileChatModel(slot.profile, slot.binding, cleanRecord, overrideIdentity)
+		if err != nil {
+			externalError(w, 422, "model_unavailable", err.Error())
+			return
+		}
 	}
 	query := QueryRequest{Provider: choice.Provider, ModelID: choice.ModelID, ConnectionID: choice.ConnectionID}
 	if err := constrainProductChatModel(r.Context(), &query); err != nil {
@@ -121,6 +155,10 @@ func (api *StreamingAPI) handleForkCrewChat(w http.ResponseWriter, r *http.Reque
 	if crossProject {
 		if sideQuestion != "" {
 			externalError(w, 400, "invalid_request", "A side question stays in the current project.")
+			return
+		}
+		if reviewReq != nil {
+			externalError(w, 400, "invalid_request", "A review stays in the current project.")
 			return
 		}
 		if strings.Contains(targetProject, codeChatSideMarker) || strings.ContainsAny(targetProject, "/\\") {
@@ -151,6 +189,9 @@ func (api *StreamingAPI) handleForkCrewChat(w http.ResponseWriter, r *http.Reque
 	if sideQuestion != "" {
 		key = project + codeChatSideMarker + btwChatPrefix + uuid.NewString()
 		requestedName = btwChatName(sideQuestion)
+	} else if reviewReq != nil {
+		key = project + codeChatSideMarker + reviewChatPrefix + uuid.NewString()
+		requestedName = reviewChatName(firstNonEmptyTrimmed(query.ModelID, choice.Engine), reviewReq.Target, reviewReq.Focus)
 	}
 	baseName := []rune(firstNonEmptyTrimmed(source.Identity.Name, source.Record.Title, "Chat"))
 	if len(baseName) > productAgentNameMaxRunes-7 {
@@ -175,8 +216,8 @@ func (api *StreamingAPI) handleForkCrewChat(w http.ResponseWriter, r *http.Reque
 	// Across projects it starts as its own top-level agent in the destination project.
 	parent := source.Record.ConversationKey
 	parentName := firstNonEmptyTrimmed(source.Identity.Name, source.Record.Title, "Chat")
-	// A kept side question ("Open as tab") is a fork of its hidden copy; it belongs under the chat it was asked in.
-	if !crossProject && isBtwConversationKey(parent) && strings.TrimSpace(source.Identity.ForkedFrom) != "" {
+	// A kept side question or review ("Open as tab") is a fork of its hidden copy; it belongs under the chat it was asked in.
+	if !crossProject && (isBtwConversationKey(parent) || isReviewConversationKey(parent)) && strings.TrimSpace(source.Identity.ForkedFrom) != "" {
 		parent = strings.TrimSpace(source.Identity.ForkedFrom)
 	}
 	sourceProjectName, sourceFolder := crewForkProjectInfo(r.Context(), sourceProject, source.Record.WorkspacePath)
@@ -190,12 +231,14 @@ func (api *StreamingAPI) handleForkCrewChat(w http.ResponseWriter, r *http.Reque
 		forkNote = forkCrossProjectFirstTurnNote(parentName, name, source.Identity.Purpose, sourceProjectName, sourceFolder, destProjectName, destFolder, sourceProject)
 	} else if sideQuestion != "" {
 		forkNote = btwFirstTurnNote(parentName)
+	} else if reviewReq != nil {
+		forkNote = reviewFirstTurnNote(parentName, firstNonEmptyTrimmed(sourceChoice.ModelID, sourceChoice.Engine), reviewReq.Target)
 	}
 	change := chatContextChange{ForkNote: &forkNote}
 	if !crossProject {
 		change.ForkedFrom = &parent
 	}
-	if source.Identity.ClaudeTerminal && query.Provider == "claude-code" {
+	if reviewReq == nil && source.Identity.ClaudeTerminal && query.Provider == "claude-code" {
 		terminal := true
 		change.ClaudeTerminal = &terminal
 	}
@@ -205,7 +248,13 @@ func (api *StreamingAPI) handleForkCrewChat(w http.ResponseWriter, r *http.Reque
 	}
 	log.Printf("[CHAT_FORK_PHASE] phase=register_chat source=%s session=%s elapsed_ms=%d success=true", source.Record.SessionID, destination.SessionID, time.Since(phaseStarted).Milliseconds())
 	destination.Provider, destination.ModelID, destination.ConnectionID = query.Provider, query.ModelID, query.ConnectionID
-	runtime, nativeErr := api.forkCrewNativeRuntime(r, source.Record, destination)
+	// A second-model review intentionally starts a fresh native session (no native history copy) so even a same-model
+	// clean-slate check reviews with fresh eyes while still receiving the saved conversation history.
+	var runtime *ChatHistoryAgentRuntime
+	var nativeErr error
+	if reviewReq == nil {
+		runtime, nativeErr = api.forkCrewNativeRuntime(r, source.Record, destination)
+	}
 	note := "Conversation copied into an independent chat."
 	if crossProject {
 		note = fmt.Sprintf("Conversation copied into %s. Files, memory and logins stayed in %s.", destProjectName, sourceProjectName)
@@ -266,6 +315,16 @@ func (api *StreamingAPI) handleForkCrewChat(w http.ResponseWriter, r *http.Reque
 		}
 		log.Printf("[CHAT_BTW] project=%s source=%s session=%s native=%t", project, source.Record.SessionID, destination.SessionID, runtime != nil)
 		writeAgentProfileJSON(w, 200, map[string]any{"chat_id": strings.TrimPrefix(key, project+codeChatSideMarker), "project_id": project, "project_name": destProjectName, "conversation_key": key, "conversation_id": destination.ConversationID, "session_id": destination.SessionID, "name": name, "engine": choice.Engine, "provider": query.Provider, "model_id": query.ModelID, "connection_id": query.ConnectionID, "reasoning_effort": choice.ReasoningEffort, "native_resume": runtime != nil, "forked_from": parent, "side_question": true})
+		return
+	}
+	if reviewReq != nil {
+		reviewPrompt := reviewTurnMessage(reviewReq.Target, reviewReq.Focus, reviewReq.PlanText)
+		if err := api.startReviewTurn(r, slot.profile.ID, key, reviewPrompt, choice, query); err != nil {
+			externalError(w, 502, "review_failed", err.Error())
+			return
+		}
+		log.Printf("[CHAT_REVIEW] project=%s source=%s session=%s engine=%s provider=%s model=%s target=%s", project, source.Record.SessionID, destination.SessionID, choice.Engine, query.Provider, query.ModelID, normalizeReviewTarget(reviewReq.Target))
+		writeAgentProfileJSON(w, 200, map[string]any{"chat_id": strings.TrimPrefix(key, project+codeChatSideMarker), "project_id": project, "project_name": destProjectName, "conversation_key": key, "conversation_id": destination.ConversationID, "session_id": destination.SessionID, "name": name, "engine": choice.Engine, "provider": query.Provider, "model_id": query.ModelID, "connection_id": query.ConnectionID, "reasoning_effort": choice.ReasoningEffort, "native_resume": false, "forked_from": parent, "review": true, "prompt": reviewPrompt})
 		return
 	}
 	api.noteForkCreatedWithProject(user, source.Record, key, name, destLabelForBanner, strings.TrimSpace(input.Task))
