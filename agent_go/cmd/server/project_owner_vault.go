@@ -116,11 +116,17 @@ func (api *StreamingAPI) runSecretsOwner(ctx context.Context, person, workspace 
 // A selected secret the owner may no longer use stops the run.
 // A server Crew's workflows use only its Crew vault's keys (crew_vault.go).
 func (api *StreamingAPI) projectRunSecrets(ctx context.Context, person, workspace string, selection *[]string) ([]resolvedSecret, error) {
-	if project := serverCrewForPath(workspace); project != "" {
+	project := serverCrewForPath(workspace)
+	if project != "" {
+		ctx = withCrewVaultScope(ctx, crewVaultID(project))
 		names := api.crewVaultSecretNames(ctx, project)
 		selection = &names
+		log.Printf("[CREW_VAULT] workspace=%s project=%s vault=%s person=%s keys=%d event=project_run_secrets", workspace, project, crewVaultID(project), person, len(names))
 	}
 	owner := api.runSecretsOwner(ctx, person, workspace)
+	if owner == "" && project != "" {
+		owner = ownerOfCrewProjectID(project)
+	}
 	if err := validateVaultSecretSelection(ctx, owner, selection); err != nil {
 		return nil, err
 	}

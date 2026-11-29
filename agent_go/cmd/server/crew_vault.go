@@ -488,6 +488,20 @@ func crewVaultProjectIDs() []string {
 	return ids
 }
 
+// crewProjectIDForVault maps a Crew vault ID back to its Crew project ID, or "".
+func crewProjectIDForVault(vaultID string) string {
+	vaultID = strings.TrimSpace(vaultID)
+	if vaultID == "" {
+		return ""
+	}
+	for _, id := range crewVaultProjectIDs() {
+		if crewVaultID(id) == vaultID {
+			return id
+		}
+	}
+	return ""
+}
+
 // crewVaultReader is whose access a turn reads its server Crew vault with. A User of that Crew works with its keys and
 // apps but is not one of the vault's owners (crewVaultOwners), so their turn reads it as the Crew's main owner; the
 // scope still limits the read to this one Crew vault and the turn takes only the Crew's own selection from it. Everyone
@@ -497,13 +511,7 @@ func crewVaultReader(ctx context.Context, person string) string {
 	if scope == "" || person == "" {
 		return person
 	}
-	project := ""
-	for _, id := range crewVaultProjectIDs() {
-		if crewVaultID(id) == scope {
-			project = id
-			break
-		}
-	}
+	project := crewProjectIDForVault(scope)
 	if project == "" {
 		return person
 	}
@@ -515,6 +523,64 @@ func crewVaultReader(ctx context.Context, person string) string {
 		return owner
 	}
 	return person
+}
+
+// crewVaultCoOwnerFallbackReader returns the server Crew's main owner when person is an active co-owner
+// whose gateway vault-owner sync has not completed yet. Callers must still filter results with
+// crewVaultRowsOnly / crewVaultAppRowsOnly so only the Crew vault's own items (and company keys) are read.
+func crewVaultCoOwnerFallbackReader(ctx context.Context, person string) (string, string, bool) {
+	scope := crewVaultScope(ctx)
+	if scope == "" || strings.TrimSpace(person) == "" {
+		return "", "", false
+	}
+	project := crewProjectIDForVault(scope)
+	if project == "" || !crewLivesOnServer(project) {
+		return "", "", false
+	}
+	root := crewProjectRootByID(project)
+	if root == "" || !crewIsCoOwnerOnly(root, person) {
+		return "", "", false
+	}
+	mainOwner := ownerOfCrewProjectID(project)
+	if mainOwner == "" || sanitizeUserIDForPath(mainOwner) == sanitizeUserIDForPath(person) {
+		return "", "", false
+	}
+	return project, mainOwner, true
+}
+
+// crewVaultMissingSecret reports whether wanted asks for any secret inside the scoped Crew vault
+// that is absent from rows (for example, a newly added co-owner before gateway owner sync finishes).
+func crewVaultMissingSecret(scope string, rows []globalSecretEntry, wanted map[string]bool) bool {
+	prefix, err := vaultSecretName(scope, "x")
+	if err != nil {
+		return false
+	}
+	prefix = strings.TrimSuffix(prefix, "x")
+	visible := make(map[string]bool, len(rows))
+	for _, row := range rows {
+		visible[row.Name] = true
+	}
+	for name := range wanted {
+		if strings.HasPrefix(name, prefix) && !visible[name] {
+			return true
+		}
+	}
+	return false
+}
+
+// crewVaultHasMissingApp reports whether picks asks for any vault_* app that is absent from rows.
+func crewVaultHasMissingApp(rows []vaultRuntimeServer, picks []string) bool {
+	visible := make(map[string]bool, len(rows))
+	for _, row := range rows {
+		visible[vaultServerName(row.ID)] = true
+	}
+	for _, name := range picks {
+		sel := vaultSelectionName(strings.TrimSpace(name))
+		if strings.HasPrefix(sel, "vault_") && !visible[sel] {
+			return true
+		}
+	}
+	return false
 }
 
 // crewVaultRowsOnly keeps the rows that are in the scoped Crew vault itself, and company keys, so a User's turn that

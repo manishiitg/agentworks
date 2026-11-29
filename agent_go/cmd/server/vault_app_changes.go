@@ -37,25 +37,48 @@ var (
 // vaultAppCandidates applies the default rule of scopeAgentMCP to a Vault inventory: picked apps when the product
 // picked some, none on an explicit none, otherwise every authorized app (and, on a linked Mac, the server's).
 func (api *StreamingAPI) vaultAppCandidates(ctx context.Context, person, lender, sessionID string, names []string) (context.Context, []string, []vaultRuntimeServer, []vaultRuntimeServer, error) {
-	if root := api.projectRootForSession(sessionID); serverCrewForPath(root) != "" {
-		project := serverCrewForPath(root)
+	root := api.projectRootForSession(sessionID)
+	project := serverCrewForPath(root)
+	if project != "" {
 		ctx = withCrewVaultScope(ctx, crewVaultID(project)) // a server Crew's turn sees its own Crew vault, and no other
 		api.ensureCrewVaultForTurn(ctx, root)
 		// The turn takes the vault's apps as they are now (it may have been made just above), not the binding's earlier copy.
 		names = api.crewVaultServers(ctx, project, names)
 	}
 	// A User of a server Crew uses its apps but is not one of the vault's owners: the turn reads the Crew vault as the
-	// main owner and keeps only that vault's own apps (crewVaultReader), never one of the owner's personal apps.
+	// main owner. For all server Crew turns (owner, co-owner, and User alike), base rows are strictly that Crew vault's
+	// apps so a 0-tool project app can never fall back to a personal app or leak into schedules, workflows, or asks.
 	reader := crewVaultReader(ctx, lender)
-	rows, inventoryErr := vaultServersFor(ctx, reader)
-	if reader != lender {
-		rows = crewVaultAppRowsOnly(rows, names)
+	allRows, inventoryErr := vaultServersFor(ctx, reader)
+	rows := allRows
+	if project != "" {
+		rows = crewVaultAppRowsOnly(allRows, names)
+		if inventoryErr == nil && reader == lender && crewVaultHasMissingApp(rows, names) {
+			if _, mainOwner, ok := crewVaultCoOwnerFallbackReader(ctx, lender); ok {
+				if fallbackAll, fallbackErr := vaultServersFor(ctx, mainOwner); fallbackErr == nil {
+					fallbackRows := crewVaultAppRowsOnly(fallbackAll, names)
+					if len(fallbackRows) > len(rows) {
+						log.Printf("[CREW_VAULT] session=%s project=%s vault=%s user=%s delegate=%s event=co_owner_app_fallback_main_owner rows=%d", sessionID, project, crewVaultID(project), lender, mainOwner, len(fallbackRows))
+						reader = mainOwner
+						rows = fallbackRows
+						api.requestCrewVault(project)
+					}
+				}
+			}
+		}
+		if inventoryErr == nil && len(rows) < len(allRows) {
+			log.Printf("[CREW_VAULT] session=%s project=%s vault=%s reader=%s event=app_rows_scoped total=%d crew_vault=%d", sessionID, project, crewVaultID(project), reader, len(allRows), len(rows))
+		}
+	}
+	names = append([]string(nil), names...)
+	if inventoryErr == nil && project != "" && !isWorkflowWorkspaceRoot(root) && strings.TrimSpace(person) != "" && !isScheduledSessionIdentity(sessionID, "") {
+		var ownInventory []vaultRuntimeServer
+		if reader == person {
+			ownInventory = allRows
+		}
+		ctx, rows, names = addOwnChatAppsForPerson(ctx, sessionID, person, reader, rows, ownInventory, names) // your own apps in your own chat (#4165), gated per turn (#4560)
 	}
 	ctx = context.WithValue(ctx, vaultInventoryKey{}, vaultInventory{reader, rows, inventoryErr})
-	names = append([]string(nil), names...)
-	if inventoryErr == nil && serverCrewForPath(api.projectRootForSession(sessionID)) != "" && strings.TrimSpace(person) != "" && !isScheduledSessionIdentity(sessionID, "") {
-		ctx, rows, names = addOwnChatAppsForPerson(ctx, sessionID, person, reader, rows, names) // your own apps in your own chat (#4165), gated per turn (#4560)
-	}
 	picksVault := slices.ContainsFunc(names, func(name string) bool { return strings.HasPrefix(strings.TrimSpace(name), "vault_") })
 	explicitNone := slices.Contains(names, mcpclient.NoServers)
 	if inventoryErr == nil && !picksVault && !explicitNone {
@@ -63,7 +86,7 @@ func (api *StreamingAPI) vaultAppCandidates(ctx context.Context, person, lender,
 			names = append(names, vaultServerName(row.ID))
 		}
 	}
-	if inventoryErr == nil && picksVault {
+	if inventoryErr == nil && picksVault && project == "" {
 		names = actingVaultPicks(ctx, rows, names)
 	}
 	ctx, remote := api.withServerVaultInventory(ctx, lender, sessionID)

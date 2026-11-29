@@ -169,25 +169,43 @@ func (api *StreamingAPI) vaultBridgeToolName(ctx context.Context, session, serve
 		server = resolved.Name
 	}
 	reader := crewVaultReader(ctx, lender)
-	rows, err := vaultServersFor(ctx, reader)
+	allRows, err := vaultServersFor(ctx, reader)
 	if err != nil {
 		if vaultPath || legacyReportPath {
 			return ctx, server, "", err
 		}
 		return ctx, server, tool, nil // Not a Vault name; the resolver decides as usual.
 	}
-	if reader != lender && project != "" {
-		rows = crewVaultAppRowsOnly(rows, api.crewVaultServers(ctx, project, nil))
-	}
-	ctx = context.WithValue(ctx, vaultInventoryKey{}, vaultInventory{person: reader, servers: rows})
-	matchRows := rows
+	rows := allRows
 	if project != "" {
+		picks := api.crewVaultServers(ctx, project, nil)
+		rows = crewVaultAppRowsOnly(allRows, picks)
+		if reader == lender && crewVaultHasMissingApp(rows, picks) {
+			if _, mainOwner, ok := crewVaultCoOwnerFallbackReader(ctx, lender); ok {
+				if fallbackAll, fallbackErr := vaultServersFor(ctx, mainOwner); fallbackErr == nil {
+					fallbackRows := crewVaultAppRowsOnly(fallbackAll, picks)
+					if len(fallbackRows) > len(rows) {
+						log.Printf("[CREW_VAULT] session=%s project=%s vault=%s user=%s delegate=%s event=co_owner_bridge_lookup_fallback rows=%d", session, project, crewVaultID(project), lender, mainOwner, len(fallbackRows))
+						reader = mainOwner
+						rows = fallbackRows
+					}
+				}
+			}
+		}
+	}
+	matchRows := rows
+	if project != "" && !isWorkflowWorkspaceRoot(root) {
 		names := make([]string, 0, len(rows))
 		for _, row := range rows {
 			names = append(names, vaultServerName(row.ID))
 		}
-		ctx, matchRows, _ = addOwnChatApps(ctx, session, reader, rows, names)
+		var ownInventory []vaultRuntimeServer
+		if reader == ownChatTurnPerson(session) {
+			ownInventory = allRows
+		}
+		ctx, matchRows, _ = addOwnChatApps(ctx, session, reader, rows, ownInventory, names)
 	}
+	ctx = context.WithValue(ctx, vaultInventoryKey{}, vaultInventory{person: reader, servers: matchRows})
 	realServer, realTool, err := vaultBridgeMatch(matchRows, server, tool)
 	if err != nil {
 		return ctx, server, "", err
@@ -556,35 +574,76 @@ func (api *StreamingAPI) handleVaultRuntimeMCP(w http.ResponseWriter, r *http.Re
 	}
 	if in.OwnApp {
 		if in.Session == "" || ownChatTurnPerson(in.Session) != in.Person {
+			log.Printf("[VAULT_RUNTIME] session=%s person=%s connector=%s event=refused reason=own_app_non_typed_turn", in.Session, in.Person, in.Connector)
 			http.Error(w, "personal Vault apps are only available on turns you typed in your own chat", http.StatusForbidden)
 			return
 		}
 	}
 	if in.Session != "" {
-		if root := api.projectRootForSession(in.Session); root != "" && !in.OwnApp {
-			selected, chosenOnly, err := projectAppSelection(r.Context(), root)
-			if err != nil {
-				http.Error(w, "project connection selection unavailable", 403)
-				return
-			}
-			if !projectVaultAppInUse(r.Context(), selected, chosenOnly, in.Connector) {
-				http.Error(w, "this Vault connection is not selected for the project", 403)
-				return
+		root := api.projectRootForSession(in.Session)
+		if root != "" && !in.OwnApp {
+			if project := serverCrewForPath(root); project != "" {
+				expectedVault := crewVaultID(project)
+				if in.CrewVault != expectedVault {
+					log.Printf("[VAULT_RUNTIME] session=%s person=%s connector=%s project=%s got_vault=%s want_vault=%s event=refused reason=crew_vault_mismatch", in.Session, in.Person, in.Connector, project, in.CrewVault, expectedVault)
+					http.Error(w, "this Vault connection is not selected for the project", 403)
+					return
+				}
+				contents, err := api.readCrewVault(r.Context(), project)
+				if err != nil {
+					log.Printf("[VAULT_RUNTIME] session=%s person=%s connector=%s project=%s vault=%s event=refused reason=crew_vault_unavailable err=%v", in.Session, in.Person, in.Connector, project, expectedVault, err)
+					http.Error(w, "project connection selection unavailable", 403)
+					return
+				}
+				inVault := false
+				for _, app := range contents.Apps {
+					if app.ID == in.Connector {
+						inVault = true
+						break
+					}
+				}
+				if !inVault {
+					log.Printf("[VAULT_RUNTIME] session=%s person=%s connector=%s project=%s vault=%s event=refused reason=not_in_crew_vault", in.Session, in.Person, in.Connector, project, expectedVault)
+					http.Error(w, "this Vault connection is not selected for the project", 403)
+					return
+				}
+			} else {
+				selected, chosenOnly, err := projectAppSelection(r.Context(), root)
+				if err != nil {
+					log.Printf("[VAULT_RUNTIME] session=%s person=%s connector=%s root=%s event=refused reason=selection_unavailable", in.Session, in.Person, in.Connector, root)
+					http.Error(w, "project connection selection unavailable", 403)
+					return
+				}
+				if !projectVaultAppInUse(r.Context(), selected, chosenOnly, in.Connector) {
+					log.Printf("[VAULT_RUNTIME] session=%s person=%s connector=%s root=%s event=refused reason=not_selected", in.Session, in.Person, in.Connector, root)
+					http.Error(w, "this Vault connection is not selected for the project", 403)
+					return
+				}
 			}
 		}
 
-		// The session's own person, or the creator of its Goal lending that Goal's Vault MCPs (projectSecretsOwner).
+		// The session's own person, the creator of its Goal lending that Goal's Vault MCPs (projectSecretsOwner),
+		// or a server Crew's main owner delegating its own Crew vault to an active User (or unsynced co-owner).
 		owner := api.mcpSessionPerson(in.Session)
 		if owner != in.Person {
-			root := api.projectRootForSession(in.Session)
-			if owner == "" || root == "" || api.turnSecretsOwner(in.Session, owner, root) != in.Person {
+			if owner == "" || root == "" {
+				log.Printf("[VAULT_RUNTIME] session=%s token_person=%s session_owner=%s connector=%s crew_vault=%s event=refused reason=session_ownership_changed", in.Session, in.Person, owner, in.Connector, in.CrewVault)
 				http.Error(w, "session ownership changed", 403)
 				return
 			}
-			// Every lent Vault call passes here, so the personal-Slack rule lives here once.
-			if refusal := api.lentVaultSlackRefusal(r, in, owner, root); refusal != "" {
-				http.Error(w, refusal, 403)
-				return
+			if api.isCrewVaultDelegationAllowed(owner, root, in) {
+				log.Printf("[VAULT_RUNTIME] session=%s project=%s vault=%s session_owner=%s delegate_person=%s connector=%s event=crew_vault_delegated", in.Session, serverCrewForPath(root), in.CrewVault, owner, in.Person, in.Connector)
+			} else {
+				if api.turnSecretsOwner(in.Session, owner, root) != in.Person {
+					log.Printf("[VAULT_RUNTIME] session=%s token_person=%s session_owner=%s connector=%s crew_vault=%s event=refused reason=session_ownership_changed", in.Session, in.Person, owner, in.Connector, in.CrewVault)
+					http.Error(w, "session ownership changed", 403)
+					return
+				}
+				// Every lent Vault call passes here, so the personal-Slack rule lives here once.
+				if refusal := api.lentVaultSlackRefusal(r, in, owner, root); refusal != "" {
+					http.Error(w, refusal, 403)
+					return
+				}
 			}
 		}
 	}
@@ -597,6 +656,55 @@ func (api *StreamingAPI) handleVaultRuntimeMCP(w http.ResponseWriter, r *http.Re
 		runtimePath = "/api/admin/runtime/builder/mcp"
 	}
 	vaultGatewayMCPProxy(target, secret, runtimePath, in).ServeHTTP(w, r)
+}
+
+// isCrewVaultDelegationAllowed reports whether a server Crew's main owner may serve as the Vault reader
+// for sessionOwner's call to that Crew's own Crew vault (an active User of the project, or an active
+// co-owner before gateway vault-owner sync completes). Personal apps (OwnApp) are never delegated.
+func (api *StreamingAPI) isCrewVaultDelegationAllowed(sessionOwner, root string, in vaultDelegation) bool {
+	if in.OwnApp || in.CrewVault == "" || strings.TrimSpace(sessionOwner) == "" {
+		return false
+	}
+	project := serverCrewForPath(root)
+	if project == "" || in.CrewVault != crewVaultID(project) {
+		return false
+	}
+	mainOwner := ownerOfCrewProjectID(project)
+	if mainOwner == "" || in.Person != mainOwner {
+		return false
+	}
+	crewRoot := crewProjectRootByID(project)
+	if crewRoot == "" {
+		return false
+	}
+	return crewIsProjectUser(crewRoot, sessionOwner) || crewIsCoOwnerOnly(crewRoot, sessionOwner)
+}
+
+// markResolvedVaultOwnApp tags a bridge-resolved personal Vault app with OwnApp=true (and clears CrewVault)
+// so /internal/vault/mcp enforces the per-turn typed-chat gate.
+func markResolvedVaultOwnApp(resolved *executor.ResolvedMCPServer) error {
+	if resolved == nil || !strings.HasPrefix(vaultSelectionName(resolved.Name), "vault_") {
+		return nil
+	}
+	_, secret, err := gatewayAdminServiceConfig()
+	if err != nil {
+		return err
+	}
+	rawToken := strings.TrimPrefix(resolved.Config.Headers["Authorization"], "Bearer ")
+	in, err := verifyVaultDelegation(secret, rawToken)
+	if err != nil {
+		return err
+	}
+	in.OwnApp = true
+	in.CrewVault = ""
+	headers := make(map[string]string, len(resolved.Config.Headers))
+	for k, v := range resolved.Config.Headers {
+		headers[k] = v
+	}
+	headers["Authorization"] = "Bearer " + signVaultDelegation(secret, in)
+	resolved.Config.Headers = headers
+	resolved.Name = vaultRuntimeName(vaultSelectionName(resolved.Name), resolved.Config)
+	return nil
 }
 
 // vaultGatewayMCPProxy forwards one MCP request to the gateway as in.Person for in.Connector. Callers check who may
@@ -790,9 +898,14 @@ func (api *StreamingAPI) scopeAgentMCP(ctx context.Context, sessionID string, na
 	ctx, names, rows, remote, inventoryErr := api.vaultAppCandidates(ctx, person, lender, sessionID, names)
 	own := ownChatAppsFrom(ctx)
 	recordLaunchedVaultApps(sessionID, person, lender, picks, vaultAppLabels(names, rows, remote), len(own.ids) > 0, inventoryErr)
-	// A User of a server Crew starts and calls the Crew vault's apps as its main owner (crewVaultReader); the rows are
-	// already only that vault's apps. Apps from the typing person's own vault are always started and called as them.
-	lender = crewVaultReader(ctx, lender)
+	// A User of a server Crew (or an unsynced co-owner falling back to the main owner) starts and calls the Crew
+	// vault's apps as the reader vaultAppCandidates resolved; the rows are already only that vault's apps.
+	// Apps from the typing person's own vault are always started and called as them.
+	if inv, ok := ctx.Value(vaultInventoryKey{}).(vaultInventory); ok && inv.person != "" {
+		lender = inv.person
+	} else {
+		lender = crewVaultReader(ctx, lender)
+	}
 	aliasRows := make([]vaultRuntimeServer, 0, len(rows)+len(remote))
 	for _, row := range rows {
 		row.Name = vaultServerName(row.ID)

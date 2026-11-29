@@ -3,11 +3,13 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"log"
 	"net/http"
 	"sort"
 	"strings"
 
 	workflow "github.com/manishiitg/coding-agent-loop/agent_go/pkg/orchestrator/agents/workflow/step_based_workflow"
+	"github.com/manishiitg/mcpagent/mcpclient"
 )
 
 // workflowRunSecretSelection is which Vault secrets a workflow run uses: the workflow's saved selection when it has
@@ -96,6 +98,61 @@ func (api *StreamingAPI) crewWorkflowUsesFor(ctx context.Context, person string,
 func (api *StreamingAPI) crewWorkflowApps(ctx context.Context, person, root string, caps WorkflowCapabilities) []crewWorkflowUsesItem {
 	apps := []crewWorkflowUsesItem{}
 	labels := map[string]string{}
+	if project := serverCrewForPath(root); project != "" {
+		contents, err := api.readCrewVault(ctx, project)
+		if err != nil {
+			log.Printf("[CREW_VAULT] workflow=%s project=%s event=workflow_uses_apps_unavailable err=%v", root, project, err)
+		}
+		vaultCtx := withCrewVaultScope(ctx, crewVaultID(project))
+		actor := api.runSecretsOwner(ctx, person, root)
+		if actor == "" {
+			actor = ownerOfCrewProjectID(project)
+		}
+		reader := crewVaultReader(vaultCtx, actor)
+		access, accessErr := vaultAccessFor(vaultCtx, reader)
+		picks := make([]string, 0, len(contents.Apps))
+		for _, app := range contents.Apps {
+			picks = append(picks, vaultServerName(app.ID))
+		}
+		if accessErr == nil {
+			scopedRows := crewVaultAppRowsOnly(access.Servers, picks)
+			if reader == actor && crewVaultHasMissingApp(scopedRows, picks) {
+				if _, mainOwner, ok := crewVaultCoOwnerFallbackReader(vaultCtx, actor); ok {
+					if fallbackAccess, fallbackErr := vaultAccessFor(vaultCtx, mainOwner); fallbackErr == nil {
+						fallbackRows := crewVaultAppRowsOnly(fallbackAccess.Servers, picks)
+						if len(fallbackRows) > len(scopedRows) {
+							scopedRows = fallbackRows
+						}
+					}
+				}
+			}
+			for _, server := range scopedRows {
+				labels[vaultServerName(server.ID)] = firstNonEmptyTrimmed(server.Label, server.Name, server.Provider)
+			}
+		}
+		seen := map[string]bool{}
+		for _, app := range contents.Apps {
+			name := vaultServerName(app.ID)
+			if seen[name] {
+				continue
+			}
+			seen[name] = true
+			label, ready := labels[name]
+			if !ready {
+				label = firstNonEmptyTrimmed(app.Label, app.Provider, "An app no longer in Vault")
+			}
+			apps = append(apps, crewWorkflowUsesItem{Name: label, Ready: ready})
+		}
+		for _, server := range caps.RuntimeServers() {
+			if server == mcpclient.NoServers || governedVaultName(server) || seen[server] {
+				continue
+			}
+			seen[server] = true
+			apps = append(apps, crewWorkflowUsesItem{Name: server, Ready: true})
+		}
+		sort.SliceStable(apps, func(i, j int) bool { return strings.ToLower(apps[i].Name) < strings.ToLower(apps[j].Name) })
+		return apps
+	}
 	access, accessErr := vaultAccessFor(ctx, api.runSecretsOwner(ctx, person, root))
 	if accessErr == nil {
 		for _, server := range access.Servers {
