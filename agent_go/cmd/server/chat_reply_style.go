@@ -15,13 +15,12 @@ import (
 // compaction, when the card stopped being followed, after a long break, or every 20 messages. The screen hides it
 // (chatMessageContent.ts, the "⚙️ Chat settings" marker).
 //   - ReplyStyle: "" (Default) or one of chatReplyStyles.
-//   - NextSteps: off unless "on" (owner, 27 Nov: opt-in; was on by default). On a turn the person sends from the app, the agent may end its reply with a short
+//   - NextSteps: on by default unless "off" (owner, 29 Nov; was opt-in from 27 Nov). On a turn the person sends from the app, the agent may end its reply with a short
 //     summary, one question and two or three answers as a ```next block; the screen shows it as a card with one-click
 //     answers instead of as text.
 //   - UnrelatedTask (owner, 26 Nov, like Claude Desktop's "When you ask for an unrelated task"): what the agent does
-//     when the person asks in this chat for a different piece of work. "" (here, the default since owner 27 Nov: opt-in)
-//     adds nothing (the coding app's usual way); ask asks them (new tab or here), a note on the person's app turns;
-//     new_tab is a standing rule in the prompt.
+//     when the person asks in this chat for a different piece of work. "" / "ask" (the default since owner 29 Nov)
+//     asks them (new tab or here); new_tab opens a new tab; here adds nothing (the coding app's usual way).
 
 var chatReplyStyles = []string{"default", "concise", "explanatory", "learning", "proactive"}
 
@@ -52,9 +51,9 @@ const chatUnrelatedNewTabPrompt = "\n\nUnrelated work (the person's choice): do 
 func normalizeChatUnrelatedTask(value string) (string, error) {
 	choice := strings.ToLower(strings.TrimSpace(value))
 	switch choice {
-	case "", "here":
-		return "", nil
-	case "ask", "new_tab":
+	case "", "ask":
+		return "ask", nil
+	case "new_tab", "here":
 		return choice, nil
 	}
 	return "", fmt.Errorf("unrelated_task must be one of %s", strings.Join(chatUnrelatedTaskChoices, ", "))
@@ -92,7 +91,7 @@ func chatRepliesViewFor(identity ProductAgentIdentity) *chatRepliesView {
 	}
 	unrelated, _ := normalizeChatUnrelatedTask(identity.UnrelatedTask)
 	if unrelated == "" {
-		unrelated = "here"
+		unrelated = "ask"
 	}
 	return &chatRepliesView{Style: style, Styles: chatReplyStyles, NextSteps: chatNextStepsOn(identity), UnrelatedTask: unrelated, UnrelatedTasks: chatUnrelatedTaskChoices, GoalPlan: !identity.GoalPlanOff}
 }
@@ -197,8 +196,7 @@ func chatPersonAppTurn(ctx context.Context, req *QueryRequest, sessionID string)
 	return codingAgentTurnAttended(GetUserFromContext(ctx), req, sessionID) && personTypedChatTurn(ctx, *req, sessionID, false)
 }
 
-// chatNextStepsOn: the card is opt-in per chat (owner, 27 Nov). Chats that never chose ("") and chats turned off
-// ("off") get no card note.
+// chatNextStepsOn: the card is on by default (owner, 29 Nov). Only chats explicitly turned off ("off") omit it.
 func chatNextStepsOn(identity ProductAgentIdentity) bool {
-	return identity.NextSteps == "on"
+	return strings.ToLower(strings.TrimSpace(identity.NextSteps)) != "off"
 }
