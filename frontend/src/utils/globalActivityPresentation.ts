@@ -12,10 +12,17 @@ export const activityTypeLabels: Record<ActivityType, string> = {
   Chat: 'Chat with a person',
 }
 
-export function crewActivityTitle(tab: ChatTab | undefined, fallback: string): string {
+export function crewProjectLabel(tab: ChatTab | undefined): string {
   return tab?.metadata?.agentProfileIdentityName?.trim() ||
     tab?.metadata?.agentProfileProjectTitle?.trim() ||
-    fallback
+    ''
+}
+
+export function crewActivityTitle(tab: ChatTab | undefined, fallback: string): string {
+  const tabName = tab?.name?.trim() || ''
+  if (tabName && tabName.toLowerCase() !== 'chat') return tabName
+  if (tab?.metadata?.agentProfileIsDefaultAgent) return 'Main'
+  return fallback || crewProjectLabel(tab) || 'Agent'
 }
 
 const botPlatformNames: Record<string, string> = { slack: 'Slack', whatsapp: 'WhatsApp', telegram: 'Telegram', discord: 'Discord', teams: 'Teams' }
