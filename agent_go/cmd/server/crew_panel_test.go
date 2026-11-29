@@ -252,17 +252,18 @@ func TestCrewPanelHTTPAndNoticesUseCurrentCrewAccess(t *testing.T) {
 	if !found {
 		t.Fatalf("native catalog lost: %s", w.Body.String())
 	}
-	// The dashboard sits in the Share tree (owner, 5 Nov), opening the listed document.
+	// The Share tree has the Artifacts line; live dashboards are in the left menu, not counted or listed here
+	// (owner, 29 Nov).
 	dashboardLine := false
 	for _, section := range result.Sections {
 		if section.ID == "access" && section.Access != nil {
 			for _, line := range section.Access.Tree {
-				dashboardLine = dashboardLine || (line.Kind == "dashboard" && strings.HasSuffix(line.Path, "example.html"))
+				dashboardLine = dashboardLine || (line.Kind == "dashboard" && line.Title == "Artifacts" && line.Count == 0 && line.Path == "")
 			}
 		}
 	}
 	if !dashboardLine {
-		t.Fatalf("Share tree lacks the dashboard line: %s", w.Body.String())
+		t.Fatalf("Share tree lacks the Artifacts line: %s", w.Body.String())
 	}
 	if strings.Contains(w.Body.String(), "selected_secrets") || strings.Contains(w.Body.String(), "private-chat") {
 		t.Fatal("non-display state leaked")

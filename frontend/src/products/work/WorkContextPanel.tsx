@@ -1,4 +1,4 @@
-import { useCallback, useContext, useEffect, useState } from 'react'
+import { useCallback, useContext, useState } from 'react'
 import { Activity, CalendarClock, Mail, Plus, RefreshCw, Route, Zap } from 'lucide-react'
 import { WorkspacePanelVisibilityContext } from '../../components/workspace/WorkspacePanelToggle'
 import { useCrewPanel } from './useCrewPanel'
@@ -94,14 +94,6 @@ export function WorkContextPanel({ workspacePath, projectId = '', profileId = 'w
   const integrations = inventory.filter(item => item.id === 'browser' || item.group === 'Integrations' || (item.view === 'mcp' && item.group === 'Use'))
   const [menu, setMenu] = useState<{ scope: string; view: 'full' | 'integrations' }>()
 
-  // Open or closed, remembered per Crew in this browser (a per-person convenience; open by default).
-  const dashboardsKey = `agentworks.menu-dashboards-closed:${projectId}`
-  const [dashboardsOpen, setDashboardsOpen] = useState(() => { try { return localStorage.getItem(dashboardsKey) !== '1' } catch { return true } })
-  useEffect(() => { try { setDashboardsOpen(localStorage.getItem(dashboardsKey) !== '1') } catch { setDashboardsOpen(true) } }, [dashboardsKey])
-  const toggleDashboards = () => setDashboardsOpen(current => {
-    try { if (current) localStorage.setItem(dashboardsKey, '1'); else localStorage.removeItem(dashboardsKey) } catch { /* kept for this visit only */ }
-    return !current
-  })
   const [activityHidden, hideActivity] = useSetupPromptHidden(`agentworks.project-activity-hidden:${projectId}`)
   const [teamHidden, hideTeam] = useSetupPromptHidden(`agentworks.team-prompt-hidden:${projectId}`)
   const [remoteHidden, hideRemote, showRemote] = useSetupPromptHidden(`agentworks.remote-control-hidden:${projectId}`)
@@ -220,7 +212,6 @@ export function WorkContextPanel({ workspacePath, projectId = '', profileId = 'w
       noTeamYet={noTeamYet}
       teamHidden={teamHidden}
       remoteHidden={remoteHidden}
-      dashboardsOpen={dashboardsOpen}
       setupsCount={setups.data?.setups.length ?? 0}
       setupsToDo={setups.data?.to_do}
       onOpen={open}
@@ -229,7 +220,6 @@ export function WorkContextPanel({ workspacePath, projectId = '', profileId = 'w
       onOpenTeamPane={openTeamPane}
       onHideTeam={() => { hideTeam(); addToast('Team hidden. Start one any time from Connections.', 'info') }}
       onHideRemote={() => { hideRemote(); addToast('Remote Control hidden. Find it in Connections.', 'info') }}
-      onToggleDashboards={toggleDashboards}
     />}
   >
     {activitySection}
