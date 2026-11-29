@@ -205,7 +205,11 @@ func saveWorktreeApproval(ctx context.Context, user, mainCheckout, text string) 
 	worktreeApprovalsMu.Lock()
 	defer worktreeApprovalsMu.Unlock()
 	all := loadWorktreeApprovals(ctx, user)
-	all[worktreeApprovalKey(mainCheckout)] = worktreeApproval{Hash: worktreeConfigHash(text), Text: text, ApprovedAt: time.Now().UTC().Format(time.RFC3339)}
+	if text == "" {
+		delete(all, worktreeApprovalKey(mainCheckout)) // revoke
+	} else {
+		all[worktreeApprovalKey(mainCheckout)] = worktreeApproval{Hash: worktreeConfigHash(text), Text: text, ApprovedAt: time.Now().UTC().Format(time.RFC3339)}
+	}
 	raw, _ := json.Marshal(all)
 	return writeRawFileToWorkspace(ctx, worktreeApprovalsPath(user), string(raw))
 }
@@ -280,21 +284,29 @@ func resolveWorktreeTarget(projectFolder, path string) (worktreeTarget, error) {
 		return t, errors.New("git does not list this folder as a worktree of its repository")
 	}
 	t.Worktree, t.Main = top, main
-	for _, ref := range worktreeMainRefs(main) {
-		raw, err := worktreeGit(main, "show", ref+":"+worktreeConfigFile)
+	if err := t.readConfig(); err != nil {
+		return t, err
+	}
+	return t, nil
+}
+
+// readConfig reads the repository's commands from its main branch into t (NoFile when it lists none).
+func (t *worktreeTarget) readConfig() error {
+	for _, ref := range worktreeMainRefs(t.Main) {
+		raw, err := worktreeGit(t.Main, "show", ref+":"+worktreeConfigFile)
 		if err != nil {
 			continue
 		}
 		t.Ref = ref
 		t.Config, err = parseWorktreeConfig([]byte(raw))
 		if err != nil {
-			return t, err
+			return err
 		}
 		t.Text = t.Config.text()
-		return t, nil
+		return nil
 	}
 	t.NoFile = true
-	return t, nil
+	return nil
 }
 
 func worktreeMainRefs(main string) []string {
@@ -651,6 +663,7 @@ func (d worktreeToolDeps) run(ctx context.Context, args map[string]any) (string,
 		out := map[string]any{"worktree": t.Worktree, "main_checkout": t.Main}
 		if t.NoFile {
 			out["file"] = "none"
+			out["repository"] = filepath.Base(t.Main)
 		} else {
 			out["read_from"], out["commands"] = t.Ref, t.Text
 			a, had := d.approval(ctx, t.Main)
@@ -862,4 +875,118 @@ func worktreePaneAction(ctx context.Context, d worktreeToolDeps, realBase, repoD
 		return "", http.StatusBadRequest, err
 	}
 	return out, http.StatusOK, nil
+}
+
+// worktreeRepoInfo is one repository in Project settings › Repositories.
+type worktreeRepoInfo struct {
+	Root       string `json:"root"`
+	Name       string `json:"name"`
+	HasFile    bool   `json:"has_file"`
+	Commands   string `json:"commands,omitempty"`
+	ReadFrom   string `json:"read_from,omitempty"`
+	Hash       string `json:"hash,omitempty"`
+	Approval   string `json:"approval"` // approved, changed, not_approved, none
+	ApprovedAt string `json:"approved_at,omitempty"`
+	Approved   string `json:"approved_commands,omitempty"`
+	Copies     int    `json:"copies"`
+	Error      string `json:"error,omitempty"`
+}
+
+// worktreeRepoInfoFor describes the main checkout main (Root relative to the project folder).
+func worktreeRepoInfoFor(ctx context.Context, d worktreeToolDeps, root, main string) worktreeRepoInfo {
+	info := worktreeRepoInfo{Root: root, Name: filepath.Base(main), Approval: "none"}
+	if listed, err := worktreeGit(main, "worktree", "list", "--porcelain"); err == nil {
+		info.Copies = strings.Count(listed, "worktree ") - 1
+	}
+	t := worktreeTarget{Main: main}
+	if err := t.readConfig(); err != nil {
+		info.Error = err.Error()
+		return info
+	}
+	if t.NoFile {
+		return info
+	}
+	info.HasFile, info.Commands, info.ReadFrom, info.Hash, info.Approval = true, t.Text, t.Ref, worktreeConfigHash(t.Text), "not_approved"
+	if a, ok := d.approval(ctx, main); ok {
+		info.ApprovedAt = a.ApprovedAt
+		if a.Hash == info.Hash {
+			info.Approval = "approved"
+		} else {
+			info.Approval, info.Approved = "changed", a.Text
+		}
+	}
+	return info
+}
+
+// worktreeRepoAction serves Repositories: list the project's repositories, approve the shown commands or revoke.
+func worktreeRepoAction(ctx context.Context, d worktreeToolDeps, realBase string, roots []string, req workspaceGitActionRequest) (any, int, error) {
+	if req.Op == "worktree_repos" {
+		out := []worktreeRepoInfo{}
+		for _, root := range roots {
+			main := filepath.Join(realBase, filepath.FromSlash(root))
+			out = append(out, worktreeRepoInfoFor(ctx, d, root, main))
+		}
+		return map[string]any{"repos": out}, http.StatusOK, nil
+	}
+	main, status, message := workspaceGitResolveRepo(realBase, req.Repo)
+	if status != 0 {
+		return nil, status, errors.New(message)
+	}
+	info := worktreeRepoInfoFor(ctx, d, req.Repo, main)
+	switch req.Op {
+	case "worktree_approve":
+		if !info.HasFile || strings.TrimSpace(req.ApproveHash) != info.Hash {
+			return nil, http.StatusConflict, errors.New("The commands changed since you opened them. Review them again.")
+		}
+		t := worktreeTarget{Main: main}
+		_ = t.readConfig()
+		if err := d.save(ctx, main, t.Text); err != nil {
+			return nil, http.StatusInternalServerError, errors.New("The approval could not be saved.")
+		}
+		log.Printf("[WORKTREE_SCRIPTS] main=%q approval=approved source=settings hash=%s", main, info.Hash[:12])
+	case "worktree_revoke":
+		if err := d.save(ctx, main, ""); err != nil {
+			return nil, http.StatusInternalServerError, errors.New("The approval could not be removed.")
+		}
+		log.Printf("[WORKTREE_SCRIPTS] main=%q approval=revoked source=settings", main)
+	default:
+		return nil, http.StatusBadRequest, errors.New("unknown repository action")
+	}
+	return worktreeRepoInfoFor(ctx, d, req.Repo, main), http.StatusOK, nil
+}
+
+// serveWorktreeRepoAction serves Project settings › Repositories (POST /api/workspace-git, op=worktree_repos,
+// worktree_approve or worktree_revoke). The workspace need not be a repository itself.
+func serveWorktreeRepoAction(w http.ResponseWriter, r *http.Request, claims *UserClaims, canonical, realBase string, req workspaceGitActionRequest) {
+	if _, bound, err := localCrewRoots(canonical); err != nil || !bound || claims == nil || claims.UserID == "" {
+		writeWorkspaceGitJSON(w, http.StatusForbidden, map[string]string{"error": "Repo setup commands run only in a project that works in a folder on this computer."})
+		return
+	}
+	user := claims.UserID
+	d := worktreeToolDeps{user: user, projectFolder: realBase,
+		approval: func(ctx context.Context, main string) (worktreeApproval, bool) {
+			return worktreeApprovalFor(ctx, user, main)
+		},
+		save: func(ctx context.Context, main, text string) error { return saveWorktreeApproval(ctx, user, main, text) },
+	}
+	var roots []string
+	if req.Op == "worktree_repos" {
+		res, status, err := workspaceGitStatusForWorkspace(r.Context(), r, canonical)
+		if err != nil {
+			writeWorkspaceGitJSON(w, status, map[string]string{"error": err.Error()})
+			return
+		}
+		for _, repo := range res.Repos {
+			if !repo.Worktree {
+				roots = append(roots, repo.Root)
+			}
+		}
+	}
+	out, status, err := worktreeRepoAction(r.Context(), d, realBase, roots, req)
+	log.Printf("[WORKTREE_SCRIPTS] settings op=%s user=%s success=%t", req.Op, user, err == nil)
+	if err != nil {
+		writeWorkspaceGitJSON(w, status, map[string]string{"error": err.Error()})
+		return
+	}
+	writeWorkspaceGitJSON(w, http.StatusOK, out)
 }

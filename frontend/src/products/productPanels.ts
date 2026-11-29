@@ -84,6 +84,7 @@ export const WORK_IDENTITY_SECTIONS: PanelSection[] = [
   { id: 'general', label: 'General', keywords: 'name soul persona identity' },
   // Code only (WorkWorkspacePane drops it for Crews).
   { id: 'location', label: 'Location', keywords: 'files location computer laptop local server cli folder connection start' },
+  { id: 'repositories', label: 'Repositories', keywords: 'git repo worktree setup commands copy approve' },
 ]
 export const AUTOMATION_SECTIONS: PanelSection[] = [
   { id: 'schedules', label: 'Schedules', keywords: 'cron schedule timer' },

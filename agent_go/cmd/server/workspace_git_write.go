@@ -254,6 +254,11 @@ func (api *StreamingAPI) handleWorkspaceGitAction(w http.ResponseWriter, r *http
 		writeWorkspaceGitJSON(w, http.StatusNotFound, map[string]string{"error": "workspace not found"})
 		return
 	}
+	switch req.Op {
+	case "worktree_repos", "worktree_approve", "worktree_revoke":
+		serveWorktreeRepoAction(w, r, claims, canonical, realBase, req)
+		return
+	}
 	repoDir, status, message := workspaceGitResolveRepo(realBase, req.Repo)
 	if status != 0 {
 		writeWorkspaceGitJSON(w, status, map[string]string{"error": message})
