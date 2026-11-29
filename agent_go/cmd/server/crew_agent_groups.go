@@ -11,6 +11,8 @@ import (
 	"strings"
 
 	"github.com/gorilla/mux"
+
+	"github.com/manishiitg/coding-agent-loop/agent_go/internal/livefeed"
 )
 
 // A person's own left-menu groups of a Crew's agents (#3288, owner 19 Nov). They are layout only: a group never
@@ -176,6 +178,8 @@ func (store productConversationRegistryStore) editAgentGroups(ctx context.Contex
 		return nil, err
 	}
 	log.Printf("[AGENT_GROUPS] person=%s project=%s op=%s members=%d", userID, projectID, strings.TrimSpace(edit.Op), len(members))
+	// The menu read its groups when a new agent appeared, before a fork's group was saved here; tell it to read again.
+	livefeed.Default.PublishProjectToUser(livefeed.AgentGroups, projectID, userID)
 	return members, nil
 }
 

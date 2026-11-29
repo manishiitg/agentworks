@@ -49,6 +49,9 @@ const (
 	// disconnected, selected, tab count). Owner-only (PublishToUser); the client
 	// refetches /api/browser/extension instead of polling it.
 	Browser Kind = "browser"
+	// AgentGroups: a person's own left-menu groups of a project's agents changed (a chat or tool put a new fork in
+	// a group, say). Owner-only (PublishProjectToUser); the menu re-reads its groups.
+	AgentGroups Kind = "agent_groups"
 )
 
 // Notice is one change. Workflow is the workspace path ("Workflow/<folder>")
@@ -159,6 +162,14 @@ func (b *Bus) PublishToUser(kind Kind, user, session string) {
 
 func (b *Bus) PublishProject(kind Kind, project string) {
 	b.publish(Notice{Kind: kind, Project: project})
+}
+
+// PublishProjectToUser is a project notice only that user's streams receive.
+func (b *Bus) PublishProjectToUser(kind Kind, project, user string) {
+	if user == "" {
+		return
+	}
+	b.publish(Notice{Kind: kind, Project: project, User: user})
 }
 
 func (b *Bus) publish(n Notice) {

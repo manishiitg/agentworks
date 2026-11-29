@@ -4,9 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	storeevents "github.com/manishiitg/coding-agent-loop/agent_go/internal/events"
+	"github.com/manishiitg/coding-agent-loop/agent_go/internal/livefeed"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -117,8 +119,14 @@ func TestProjectBoundForkKeepsHistoryWithoutPersonalMenuDependency(t *testing.T)
 		t.Fatalf("fork not filed under its maker: %+v", identity)
 	}
 	store := defaultProductConversationRegistryStore()
+	live := livefeed.Default.Subscribe()
+	defer livefeed.Default.Unsubscribe(live)
 	if _, err := store.editAgentGroups(ctx, "owner", "work", "team", agentGroupEdit{Op: "new", Key: parent.ConversationKey, Name: "Design"}); err != nil {
 		t.Fatal(err)
+	}
+	// The menu is told its groups changed: a fork put in a group after it appeared would otherwise show ungrouped.
+	if notices, _ := live.Drain(); !slices.Contains(notices, livefeed.Notice{Kind: livefeed.AgentGroups, Project: "team", User: "owner"}) {
+		t.Fatalf("no agent_groups notice for the owner: %+v", notices)
 	}
 	for _, refused := range []agentGroupEdit{
 		{Op: "new", Key: "team:chat:other", Name: "design"},  // the name is taken, whatever its case
