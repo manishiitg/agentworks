@@ -26,10 +26,10 @@ describe('AgentInTeamMark and describeAgentShare', () => {
       expect(host.innerHTML).toBe('')
 
       await act(async () => root.render(<AgentInTeamMark on share={{ inTeam: true, audience: 'whole_team', chatShare: 'agent' }} />))
-      expect(host.innerHTML).toBe('')
+      expect(host.querySelector('[role="img"]')?.getAttribute('aria-label')).toBe('Agent only: everyone on the Team can ask it and hand it work, not read its chat')
 
       await act(async () => root.render(<AgentInTeamMark on share={{ inTeam: true, audience: 'chosen', chosenPeople: ['Ana'], chatShare: 'agent' }} />))
-      expect(host.innerHTML).toBe('')
+      expect(host.querySelector('[role="img"]')?.getAttribute('aria-label')).toBe('Shared with Ana · Agent only')
 
       await act(async () => root.render(<AgentInTeamMark on share={{ inTeam: true, audience: 'whole_team', chatShare: 'live' }} />))
       expect(host.querySelector('[role="img"]')?.getAttribute('aria-label')).toBe('Full chat: everyone on the Team can ask it and read its chat')
