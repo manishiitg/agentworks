@@ -1,6 +1,7 @@
 import { useEffect } from 'react'
 import { create } from 'zustand'
 import { agentApi } from '../../services/api'
+import { liveFeed } from '../../services/liveFeed'
 
 /** The person's own left-menu groups of one Crew's agents (#3288): conversation key → group name, as the server saved
  * them. Layout only; the server decides names (a new group may not reuse one, a rename may not take another's). */
@@ -38,7 +39,10 @@ export function useAgentGroups(projectId: string | undefined, roster = ''): Grou
     const load = () => { void useAgentGroupsStore.getState().load(projectId) }
     load()
     window.addEventListener('focus', load)
-    return () => window.removeEventListener('focus', load)
+    // The server says when this person's groups change, e.g. a chat put its new fork in a group just after the
+    // fork appeared in the menu (which read the groups too early).
+    const unlive = liveFeed.subscribe(['agent_groups'], null, load, projectId)
+    return () => { window.removeEventListener('focus', load); unlive() }
   }, [projectId, roster])
   return groups
 }
