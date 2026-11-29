@@ -81,11 +81,13 @@ function ShareAgents({ page, target, projectId, onPeople }: { page: CrewSharePag
       {shared.map(person => <div key={person.name} className="rounded-xl border border-border">
         <div className="flex items-center gap-2 border-b border-border px-3 py-2"><Avatar {...person} name={person.name} connection={target.connection} className="h-6 w-6 text-xs" /><span className="text-sm font-medium">{person.name}</span>{person.where && <span className="text-xs text-muted-foreground">· {person.where}</span>}</div>
         {person.items.map(item => {
-          const watch = item.terminal_agent_id ? () => openTerminalConversation(projectId, target, { id: item.terminal_agent_id!, name: item.name }) : item.key ? () => openTeammateAgent(projectId, item.key!, item.owner_id) : undefined
+          // The row opens the agent's chat (#4730): its conversation when shared live, else its Ask box; its purpose is under the name.
+          const open = item.terminal_agent_id ? () => openTerminalConversation(projectId, target, { id: item.terminal_agent_id!, name: item.name }) : item.key ? () => openTeammateAgent(projectId, item.key!, item.owner_id) : undefined
           const ask = item.address ? () => toOwnAgent(projectId, `Ask ${person.name}'s ${item.name} (${item.address}): `) : undefined
+          const status = <><span className="font-medium text-foreground">{item.name}</span> <span className={`text-xs ${item.working ? 'text-emerald-600 dark:text-emerald-400' : 'text-muted-foreground'}`}>· {item.line}</span>{!!item.copy_bytes && <span className="text-xs text-muted-foreground" title="Size of its conversation copy online"> · {copySize(item.copy_bytes)} online</span>}</>
+          const about = <><span className="block truncate">{status}</span>{item.purpose && <span className="block truncate text-xs text-muted-foreground" title={item.purpose}>{item.purpose}</span>}</>
           return <div key={person.name + item.name + item.line} className="flex items-center gap-2 px-3 py-1.5 text-sm hover:bg-muted/50">
-            <span className="min-w-0 flex-1 truncate"><span className="font-medium">{item.name}</span> <span className={`text-xs ${item.working ? 'text-emerald-600 dark:text-emerald-400' : 'text-muted-foreground'}`}>· {item.line}</span>{!!item.copy_bytes && <span className="text-xs text-muted-foreground" title="Size of its conversation copy online"> · {copySize(item.copy_bytes)} online</span>}</span>
-            {item.watch && watch && <button type="button" title={`Watch ${person.name}'s ${item.name}`} onClick={watch} className="shrink-0 text-xs text-muted-foreground hover:text-primary">Watch</button>}
+            {open ? <button type="button" title={`Open ${person.name}'s ${item.name}`} onClick={open} className="min-w-0 flex-1 text-left">{about}</button> : <span className="min-w-0 flex-1">{about}</span>}
             {item.agent_id && <ForkTeammateAgent target={target} agent={item.agent_id} name={item.name} label="Fork" />}
             {ask && <button type="button" title={`Ask ${person.name}'s ${item.name} from your agent`} onClick={ask} className="shrink-0 text-xs text-primary hover:underline">Ask</button>}
           </div>

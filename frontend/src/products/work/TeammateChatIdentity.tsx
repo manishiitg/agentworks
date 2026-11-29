@@ -18,7 +18,7 @@ export function useTeammateChatIdentity(tabId?:string|null) {
  const reach=team.view?.reachable?.find(row=>row.agent_id===agent?.id)
  if(!watching)return null
  const person=ownerShortName(agent?.owner_name||tab?.metadata?.agentProfileTabOwnerName||'another person')
- return {runtime:{cli:reach?.cli||agent?.cli,engine:reach?.engine||agent?.engine,model_id:reach?.model_id||agent?.model_id,reasoning_effort:reach?.reasoning_effort||agent?.reasoning_effort},avatar:{avatar_url:agent?.avatar_url,avatar_icon:agent?.avatar_icon,avatar_color:agent?.avatar_color} as AvatarFields,connection:team.target?.connection,fork:agent?.can_fork&&team.target?{target:team.target,agent:agent.id}:undefined,name:agent?.name||tab?.name||'Agent',person,place:agent?.place==='mac'?`${person}'s Mac`:agent?.place==='server'?'the server':'another computer',online:reach?.online,working:agent?.activity==='running',hidden:agent?.chat_share==='agent'||!!agent?.chat_private_line,
+ return {runtime:{cli:reach?.cli||agent?.cli,engine:reach?.engine||agent?.engine,model_id:reach?.model_id||agent?.model_id,reasoning_effort:reach?.reasoning_effort||agent?.reasoning_effort},avatar:{avatar_url:agent?.avatar_url,avatar_icon:agent?.avatar_icon,avatar_color:agent?.avatar_color} as AvatarFields,connection:team.target?.connection,fork:agent?.can_fork&&team.target?{target:team.target,agent:agent.id}:undefined,name:agent?.name||tab?.name||'Agent',purpose:agent?.purpose,person,place:agent?.place==='mac'?`${person}'s Mac`:agent?.place==='server'?'the server':'another computer',online:reach?.online,working:agent?.activity==='running',hidden:agent?.chat_share==='agent'||!!agent?.chat_private_line,
   ask:{target:team.target,address:reach?.address,enabled:!!reach&&!!team.target&&!!team.view?.team.on&&!team.error},
   // The chat backup (#3577): the agent's ID for its server copy, and whether that copy may be read (Live chat, synced).
   agentId:agent?.id,readable:!!reach?.chat_readable,project:tab?.metadata?.agentProfileProjectId,
@@ -52,12 +52,18 @@ export function TeammateChatIdentity({tabId}:{tabId?:string|null}) {
  </div>
 }
 
-export function TeammateAgentIdentity({identity}:{identity:{name:string;person:string;place:string;online?:boolean;working?:boolean;hidden?:boolean;avatar?:AvatarFields;connection?:string}}) {
- const {name,person,place,online,working,hidden,avatar,connection}=identity
+export function TeammateAgentIdentity({identity}:{identity:{name:string;purpose?:string;person:string;place:string;online?:boolean;working?:boolean;hidden?:boolean;avatar?:AvatarFields;connection?:string}}) {
+ const {name,purpose,person,place,online,working,hidden,avatar,connection}=identity
  const state=working?'Working':online===true?'Online':online===false?'Offline':''
  return <div data-agent-header aria-label="Teammate agent" className="flex min-w-0 items-center gap-2 px-1 py-1 text-sm">
   <span aria-hidden="true" className="relative h-7 w-7 shrink-0"><Avatar name={person} {...avatar} connection={connection} className="h-7 w-7 text-xs font-semibold"/><span className={`absolute -bottom-0.5 -right-0.5 h-2 w-2 rounded-full border border-background ${online?'bg-emerald-500':'bg-muted-foreground/50'}`}/></span>
-  <span className="min-w-0 shrink truncate font-semibold">{name}</span>
-  <span className="min-w-0 truncate text-xs text-muted-foreground">{place}{state&&<> · <span className={working?'text-emerald-600 dark:text-emerald-400':undefined}>{state}</span></>}{hidden&&<> · <span className="rounded-full bg-muted/70 px-1.5 py-0.5 text-[10px] font-medium">Agent only</span></>}</span>
+  {/* Its purpose under the name (#4730), so whoever opens it knows what to ask it. */}
+  <span className="flex min-w-0 flex-col">
+   <span className="flex min-w-0 items-center gap-2">
+    <span className="min-w-0 shrink truncate font-semibold">{name}</span>
+    <span className="min-w-0 truncate text-xs text-muted-foreground">{place}{state&&<> · <span className={working?'text-emerald-600 dark:text-emerald-400':undefined}>{state}</span></>}{hidden&&<> · <span className="rounded-full bg-muted/70 px-1.5 py-0.5 text-[10px] font-medium">Agent only</span></>}</span>
+   </span>
+   {purpose&&<span className="min-w-0 truncate text-[11px] leading-tight text-muted-foreground" title={purpose}>{purpose}</span>}
+  </span>
  </div>
 }

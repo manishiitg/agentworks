@@ -13,7 +13,7 @@ import (
 
 // The Monitor's Team view (PLAT-746-926): names, identity, the server's live
 // state, each teammate's presence and an agent's own Doing post (the same post
-// Team › Activity shows them). A last-message excerpt is included only for a
+// teammates read). A last-message excerpt is included only for a
 // current In-team agent whose chat is Live, never Only me or Just-the-agent.
 // Excerpts are visible text only, secret-redacted before shortening.
 type crewTeamLiveAgent struct {
