@@ -583,9 +583,12 @@ func (api *StreamingAPI) resolveAgentProfileForQuery(ctx context.Context, req *Q
 			return nil, fmt.Errorf("agent_profile_context.project_title is required")
 		}
 	}
+	slashCommand := isSlashCommandQuery(req.Query)
+	turnLocalTime := ""
 	if strings.TrimSpace(promptContext.LocalDateTime) == "" {
 		// Date-only context stays stable across turns so no template can bust
-		// the prompt cache on every minute boundary.
+		// the prompt cache on every minute boundary; wall-clock time goes in the
+		// trailing turn context block so agents still know the time of day.
 		now := time.Now()
 		_, offsetSeconds := now.Zone()
 		offsetSign := "+"
@@ -594,6 +597,7 @@ func (api *StreamingAPI) resolveAgentProfileForQuery(ctx context.Context, req *Q
 			offsetSeconds = -offsetSeconds
 		}
 		promptContext.LocalDateTime = fmt.Sprintf("%s (UTC%s%02d:%02d)", now.Format("Monday, 2 January 2006"), offsetSign, offsetSeconds/3600, (offsetSeconds%3600)/60)
+		turnLocalTime = formatTurnLocalTime(now)
 	}
 	// Product prompt variables are computed here from trusted state; never
 	// from the request body.
@@ -654,10 +658,12 @@ func (api *StreamingAPI) resolveAgentProfileForQuery(ctx context.Context, req *Q
 		rendered += agentRole
 		identityKey += agentRole
 		// The owner's own turn reads a Team-settings change made since its last one (crew_team_agent_notice.go).
-		// Deliver one-time turn notices in the user message rather than mutating the cached system prompt.
+		// Deliver one-time turn notices in the trailing turn context block rather than mutating the cached system prompt.
 		if othersAsking == "" {
-			if line := takeCrewTeamAgentNotice(sessionID); line != "" {
-				req.Query = "[" + line + "]\n\n" + req.Query
+			if !slashCommand {
+				if line := takeCrewTeamAgentNotice(sessionID); line != "" {
+					req.Query = appendTurnContextNote(req.Query, line)
+				}
 			}
 			// A fork's first turn learns it is a fork, not its parent.
 			if line := defaultProductConversationRegistryStore().takeForkNote(ctx, userID, profile.ID, strings.TrimSpace(req.AgentProfileConversationKey)); line != "" {
@@ -849,9 +855,15 @@ func (api *StreamingAPI) resolveAgentProfileForQuery(ctx context.Context, req *Q
 	if err := validateWorkspaceSecretSelection(ctx, api.turnSecretsOwner(sessionID, userID, req.SelectedFolder), req.SelectedFolder, req.SelectedGlobalSecrets); err != nil {
 		return nil, err
 	}
-	if skippedNote := strings.TrimSpace(crewSkippedSecretsNote(ctx, api.turnSecretsOwner(sessionID, userID, req.SelectedFolder), req.SelectedFolder, req.SelectedGlobalSecrets)); skippedNote != "" {
-		// Caller-specific note goes in the turn message so block 0 of the system prompt stays cached across callers.
-		req.Query = skippedNote + "\n\n" + req.Query
+	if !slashCommand {
+		if turnLocalTime != "" {
+			req.Query = appendTurnContextNote(req.Query, turnLocalTime)
+		}
+		if skippedNote := takeCrewSkippedSecretsNote(sessionID, ctx, api.turnSecretsOwner(sessionID, userID, req.SelectedFolder), req.SelectedFolder, req.SelectedGlobalSecrets); skippedNote != "" {
+			// Caller-specific note goes in the trailing turn context block (once per missing-secret set)
+			// so block 0 of the system prompt stays cached across callers without growing history.
+			req.Query = appendTurnContextNote(req.Query, skippedNote)
+		}
 	}
 	mark("mcp")
 	connections := chatMCPConnections(ctx, profile.ID, secretsPerson, req.SelectedFolder)

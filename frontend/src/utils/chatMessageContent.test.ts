@@ -49,3 +49,8 @@ it('keeps a first-turn fork, copy or helper note out of the person\'s message', 
 it('hides the chat settings note from the person message', () => {
   expect(getDisplaySafeUserMessageContent('Which next?\n\n⚙️ Chat settings: Reply concisely: lead with the result.')).toBe('Which next?')
 })
+
+it('hides trailing turn context notes from the person message', () => {
+  expect(getDisplaySafeUserMessageContent('Remind me in 2 hours\n\n⚙️ Turn context: Current local time: Sunday, 29 November 2026 15:30 (UTC+05:30)')).toBe('Remind me in 2 hours')
+  expect(getDisplaySafeUserMessageContent('Check status\n\n⚙️ Chat settings: This message is not from the person.\n\n⚙️ Turn context: Current local time: 15:30')).toBe('Check status')
+})

@@ -14,7 +14,7 @@ phone and external-client addresses. A link does not complete browser sign-in.
 the owner wants the Team off, rather than claiming it was disabled automatically.
 
 Other people and their agents reach this project's agents only through its
-Team (`Only me`, `Agent only`, or `Full chat`).
+Team (`Only me`, `Agent only` — teammates can ask it, or `Full chat` — they can also read the chat).
 
 ## Keep work running while the Mac is off
 
@@ -42,7 +42,7 @@ installed packages, Git internals and caches; do not promise a complete disk cop
 The owner can use `manage_crew_sync team` for the Mac's Team switch. With several
 networks, choose the requested connection before turning it on. Use its admitted
 `share`/`unshare` actions for an own agent, respecting default-agent/last-shared-agent
-rules. Use `team_sync agent_rule` for sharing (`only_me`, `agent_only`, `full_chat`), who it is shared with (whole Team or chosen people), and its limits when teammates ask.
+rules. Use `team_sync agent_rule` for sharing (`only_me`, `agent_only`, `full_chat`), who it is shared with (whole Team or chosen people), and its limits when teammates ask (or `team_sync agent_visibility` with `in_team` for a quick Shared with team / Only me toggle).
 There is no `team_all` action in this tool; do not invent one.
 
 In a project everyone uses their own Vault (personal and shared vaults), the owner

@@ -629,8 +629,12 @@ func initializeOpenRouter(config Config) (llmtypes.Model, error) {
 
 	client := openaisdk.NewClient(clientOptions...)
 
-	// Create OpenAI adapter with OpenRouter configuration
-	llm := openaiadapter.NewOpenAIAdapter(&client, modelID, logger)
+	// Create OpenAI adapter with explicit OpenRouter configuration so
+	// OpenAI-only parameters (like prompt_cache_key) are never sent to OpenRouter.
+	llm := openaiadapter.NewCompatibleOpenAIAdapter(&client, modelID, logger, openaiadapter.OpenAICompatibilityConfig{
+		ProviderName:      "openrouter",
+		TreatAsOpenRouter: true,
+	})
 
 	// 🆕 POST-INITIALIZATION LOGGING
 	logger.Infof("🔧 [DEBUG] OpenRouter LLM creation completed - LLM: %v", llm != nil)

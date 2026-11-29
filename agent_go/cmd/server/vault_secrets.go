@@ -11,6 +11,7 @@ import (
 	"os"
 	"sort"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 )
@@ -347,6 +348,42 @@ func crewSkippedSecretsNote(ctx context.Context, userID, workspacePath string, s
 	}
 	names := strings.Join(missing, ", ")
 	return "\n\n[This project uses the secret(s) " + names + ", which are not in the vault of the person you are working for, so their $SECRET_ variables are empty in this chat. When a task needs one, or something fails for lack of it, tell the person once in plain words: this project uses NAME, which isn't in your vault, so I ran without it; add your own NAME in Vault (My accounts), or ask someone to put it in a shared vault you are in.]"
+}
+
+var crewSkippedSecretsSent = struct {
+	mu   sync.Mutex
+	last map[string]string
+}{last: map[string]string{}}
+
+func rememberCrewSkippedSecretsNote(sessionID, note string) string {
+	trimmed := strings.TrimSpace(note)
+	if sessionID == "" {
+		return trimmed
+	}
+	crewSkippedSecretsSent.mu.Lock()
+	defer crewSkippedSecretsSent.mu.Unlock()
+	if trimmed == "" {
+		delete(crewSkippedSecretsSent.last, sessionID)
+		return ""
+	}
+	if crewSkippedSecretsSent.last[sessionID] == trimmed {
+		return ""
+	}
+	crewSkippedSecretsSent.last[sessionID] = trimmed
+	return trimmed
+}
+
+func resetCrewSkippedSecretsSentForTest() {
+	crewSkippedSecretsSent.mu.Lock()
+	defer crewSkippedSecretsSent.mu.Unlock()
+	clear(crewSkippedSecretsSent.last)
+}
+
+// takeCrewSkippedSecretsNote returns crewSkippedSecretsNote only when the set
+// of missing secrets for this session is new or changed, preventing the same
+// notice from repeating into conversation history on every turn.
+func takeCrewSkippedSecretsNote(sessionID string, ctx context.Context, userID, workspacePath string, selection *[]string) string {
+	return rememberCrewSkippedSecretsNote(sessionID, crewSkippedSecretsNote(ctx, userID, workspacePath, selection))
 }
 
 // missingVaultSecrets lists the short names of selected secrets the person cannot use. A name with no stored value

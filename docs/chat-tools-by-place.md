@@ -19,8 +19,8 @@ files); **catalog** tools are found with `search_tools` and run with
 | `manage_crew_sync` | present | absent | either | either | — | `registerCrewSyncChatTool`, `cmd/server/crew_sync_tools.go` |
 | `list_server_apps`, `call_server_app` | present when linked | absent | either | either | Crew linked to a server | `pairedServerCrewFor`, `cmd/server/paired_server_crew.go` |
 | `worktree` | present (local-folder project, Builder) | absent | either | either | project bound to a local folder | `registerWorktreeScriptsTool`, `cmd/server/worktree_scripts.go` |
-| `bots` | present (use shared bots) | present (create & use) | either | either | Builder mode | `registerCrewBotsChatTool`, `cmd/server/crew_bots.go` |
-| `server_project_files` (incl. `continue_online_*`) | present | absent | either | either | Mac connected to a server | `registerServerProjectFilesTool`, `cmd/server/server_project_files.go` |
+| `bots` | present (Builder; list/ask/read/call against signed-in servers) | present (Builder; create & use) | either | either | project `bots` feature; Builder mode (absent in Run) | `registerCrewBotsChatTool` (`cmd/server/crew_bots.go`), `registerMacProjectBotsTool` (`cmd/server/crew_bots_mac.go`) |
+| `server_project_files` (incl. `continue_online_*`) | present (owner/Builder, not Run) | absent | either | either | Mac connected to a server (project profile, non-read-only) | `registerServerProjectFilesTool`, `cmd/server/server_project_files.go` (`agent_profile_runtime.go`) |
 | Agent email inbox tools | absent | present | either | either | — | `registerAgentInboxTools`, `cmd/server/agent_email_inbox.go` |
 | Brain tools and the `brain` guide | absent (Brain runs only on servers, owner 22 Nov) | present | either | either | Brain mode not off | `productpolicy.InstallationAvailable`, `cmd/server/knowledgebase_runtime.go` |
 | ui tools and the `work-ui-control` guide | present | present | either | either | the person's own chat in the app; absent for Slack/WhatsApp replies and other people's agents | `registerWorkUIAllowed`, `skillWithoutItsTools`, `cmd/server/work_ui_tools.go` |

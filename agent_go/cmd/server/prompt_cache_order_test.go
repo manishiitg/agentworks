@@ -7,7 +7,14 @@ func TestPromptSectionsPlaceStableBeforeVolatile(t *testing.T) {
 	for i, section := range promptSections {
 		indexOf[section.Name] = i
 	}
-	for _, stable := range []string{"workspace-map", "project-memory", "product-features", "browser-pointer", "crew-agent-tabs"} {
+	for _, static := range []string{"product-features", "browser-pointer", "crew-agent-tabs"} {
+		for _, project := range []string{"workspace-map", "project-memory"} {
+			if indexOf[static] >= indexOf[project] {
+				t.Fatalf("static section %q (idx %d) must precede project section %q (idx %d) for prompt cache reuse", static, indexOf[static], project, indexOf[project])
+			}
+		}
+	}
+	for _, stable := range []string{"product-features", "browser-pointer", "crew-agent-tabs", "workspace-map", "project-memory"} {
 		for _, volatile := range []string{"work-folders", "connected-tools", "authenticated-user"} {
 			if indexOf[stable] >= indexOf[volatile] {
 				t.Fatalf("stable section %q (idx %d) must precede volatile section %q (idx %d) for prompt cache reuse", stable, indexOf[stable], volatile, indexOf[volatile])
