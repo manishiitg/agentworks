@@ -794,11 +794,21 @@ func (api *StreamingAPI) deriveSessionUserInputState(sessionID string) (bool, st
 
 	// Only the newest 300 events are looked at, so only those are copied.
 	events := api.eventStore.LastEventsRaw(sessionID, 300)
+	settledMuse := map[string]bool{}
 	for i, scanned := len(events)-1, 0; i >= 0 && scanned < 300; i, scanned = i-1, scanned+1 {
 		event := events[i]
 		switch event.Type {
 		case "workflow_error", "conversation_end", "context_cancelled":
 			return false, "", nil, ""
+		case "coding_agent_question":
+			if question, ok := museQuestionEvent(event); ok {
+				if question.Kind == "settled" {
+					settledMuse[question.PromptID] = true
+				} else if question.Kind == "requested" && !settledMuse[question.PromptID] {
+					waitingSince := event.Timestamp
+					return true, event.Type, &waitingSince, museQuestionText(question)
+				}
+			}
 		case "request_human_feedback", "blocking_human_feedback", "plan_approval":
 			waitingSince := event.Timestamp
 			return true, event.Type, &waitingSince, summarizeWaitingEvent(event)

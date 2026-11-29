@@ -1,7 +1,9 @@
 package musecli
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -34,6 +36,7 @@ type museMSPSubagentItem struct {
 type museMSPChild struct {
 	parentSessionID string
 	childSessionID  string
+	subagentID      string
 	dataHome        string
 	name            string
 	state           string
@@ -120,6 +123,9 @@ func observeMuseMSPSubagent(s *museMSPSession, msg museRPCMessage) {
 	if item.ChildSessionID != "" {
 		child.childSessionID = item.ChildSessionID
 	}
+	if item.SubagentID != "" {
+		child.subagentID = item.SubagentID
+	}
 	if name := museMSPSubagentName(item); name != "" {
 		child.name = name
 	}
@@ -197,4 +203,47 @@ func MuseSubagentConversation(owner, itemID string) (llmtypes.NativeSubagentTran
 		name = "Helper agent"
 	}
 	return llmtypes.NativeSubagentTranscript{ID: child.childSessionID, ParentID: child.parentSessionID, ToolUseID: itemID, Name: name, Provider: "muse-cli", Status: status, StartedAt: child.started, UpdatedAt: updated, Messages: messages}, true
+}
+
+// museMSPRunningChild is a helper of this chat that is still running in its
+// live `muse serve` session, with that session.
+func museMSPRunningChild(owner, itemID string) (*museMSPSession, string, bool) {
+	owner, itemID = strings.TrimSpace(owner), strings.TrimSpace(itemID)
+	museMSPChildren.Lock()
+	child := museMSPChildren.m[owner+"\x00"+itemID]
+	var parent, subagentID, state string
+	if child != nil {
+		parent, subagentID, state = child.parentSessionID, child.subagentID, child.state
+	}
+	museMSPChildren.Unlock()
+	if child == nil || subagentID == "" || state != "started" {
+		return nil, "", false
+	}
+	museMSPSessions.Lock()
+	s := museMSPSessions.m[owner]
+	museMSPSessions.Unlock()
+	if s == nil || s.rpc == nil {
+		return nil, "", false
+	}
+	s.mu.Lock()
+	same := s.sessionID == parent
+	s.mu.Unlock()
+	return s, subagentID, same
+}
+
+// MuseSubagentCanStop says whether the chat's Stop can stop this one helper
+// on its own: it still runs in the chat's live `muse serve` session.
+func MuseSubagentCanStop(owner, itemID string) bool {
+	_, _, ok := museMSPRunningChild(owner, itemID)
+	return ok
+}
+
+// StopMuseSubagent stops one helper this chat's Muse started (subagent/stop),
+// without stopping the chat. Muse then reports the helper as stopped.
+func StopMuseSubagent(ctx context.Context, owner, itemID string) error {
+	s, subagentID, ok := museMSPRunningChild(owner, itemID)
+	if !ok {
+		return fmt.Errorf("this helper is not running")
+	}
+	return s.rpc.call(ctx, "subagent/stop", map[string]any{"commandId": museCommandID(), "sessionId": s.sessionID, "subagentId": subagentID, "reason": "Stopped from the chat"}, nil)
 }

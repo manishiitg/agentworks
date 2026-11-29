@@ -209,6 +209,9 @@ func (api *StreamingAPI) stopSessionBackgroundWorkItem(sessionID, execID string)
 	if strings.HasPrefix(execID, codexHelperWorkPrefix) {
 		return stopCodexHelperBackgroundWork(sessionID, execID)
 	}
+	if strings.HasPrefix(execID, museHelperWorkPrefix) {
+		return stopMuseHelperBackgroundWork(sessionID, execID)
+	}
 	if api == nil || api.bgAgentRegistry == nil {
 		return false
 	}
