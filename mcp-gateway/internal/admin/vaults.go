@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"log"
 	"net/http"
 	"strings"
 	"time"
@@ -125,6 +126,33 @@ func (a *Admin) vaultRoutes(mux *http.ServeMux) {
 			return
 		}
 		writeJSON(w, 200, map[string]any{"id": id, "created": created})
+	}))
+	// A Team vault's membership follows its Team roster, for the host only (never reachable by browser/admin actors).
+	mux.HandleFunc("/api/admin/team-vaults/{id}/members", a.requireAuth(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Vault-Platform-User") == "1" || strings.TrimSpace(r.Header.Get("X-CapLayer-Actor")) != "" {
+			writeErr(w, http.StatusForbidden, errors.New("host only"))
+			return
+		}
+		if r.Method != http.MethodPost {
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			return
+		}
+		var in struct {
+			Owner   string   `json:"owner"`
+			Members []string `json:"members"`
+		}
+		if !decode(w, r, &in) {
+			return
+		}
+		vaultID := strings.TrimSpace(r.PathValue("id"))
+		members, err := a.Store.SyncTeamVaultMembers(a.WorkspaceID, vaultID, strings.TrimSpace(in.Owner), in.Members)
+		if err != nil {
+			writeErr(w, 400, err)
+			return
+		}
+		a.Store.AppendPolicyEvent(a.WorkspaceID, store.PolicyEvent{At: time.Now().UTC(), Actor: "host", Action: "sync_team_vault_members", GroupID: vaultID})
+		log.Printf("[VAULT_ADMIN] action=sync_team_vault_members vault=%s owner=%s members=%d", vaultID, strings.TrimSpace(in.Owner), len(members))
+		writeJSON(w, 200, map[string]any{"members": members})
 	}))
 	// One-off conversion of person-created vaults (PLAT-856-400), for the administrator: list them, then apply a plan.
 	mux.HandleFunc("/api/admin/person-vaults", a.requireAuth(func(w http.ResponseWriter, r *http.Request) {

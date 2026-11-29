@@ -252,10 +252,20 @@ func TestCrewTeamMemberBuildsLikeCoOwnerOnlyWhileJoined(t *testing.T) {
 	// message or someone else's ask does not. The project's key wins on the same name; the person's own key wins over a
 	// company key.
 	for _, tc := range []struct {
-		trigger, session, bot string
-		askOnly, want         bool
-	}{{"", "chat-1", "", false, true}, {"manual", "chat-1", "", false, true}, {"cron", "chat-1", "", false, false}, {"", "schedule-1", "", false, false}, {"agent_message", "chat-1", "", false, false}, {"", "chat-1", "slack", false, false}, {"", "chat-1", "", true, false}} {
-		if got := personTypedChatTurn(context.Background(), QueryRequest{TriggeredBy: tc.trigger, BotPlatform: tc.bot}, tc.session, tc.askOnly); got != tc.want {
+		trigger, session, bot, sharedSender string
+		askOnly, want                       bool
+	}{
+		{"", "chat-1", "", "", false, true},
+		{"manual", "chat-1", "", "", false, true},
+		{"cron", "chat-1", "", "", false, false},
+		{"", "schedule-1", "", "", false, false},
+		{"agent_message", "chat-1", "", "", false, false},
+		{"", "chat-1", "slack", "", false, false},
+		{"", "chat-1", "", "", true, false},
+		{"", "chat-1", "", "teammate-1", false, false},
+		{"manual", "chat-1", "", "teammate-1", false, false},
+	} {
+		if got := personTypedChatTurn(context.Background(), QueryRequest{TriggeredBy: tc.trigger, BotPlatform: tc.bot, SharedAgentSender: tc.sharedSender}, tc.session, tc.askOnly); got != tc.want {
 			t.Fatalf("typed turn %+v = %v, want %v", tc, got, tc.want)
 		}
 	}

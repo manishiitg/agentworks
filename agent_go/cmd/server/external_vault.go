@@ -254,6 +254,9 @@ func (api *StreamingAPI) vaultManagementCall(w http.ResponseWriter, r *http.Requ
 				// Explicit projection excludes sealed values and host credentials.
 				rows := []map[string]any{}
 				for _, entry := range getGlobalSecrets() {
+					if isVaultSecretName(entry.Name) {
+						continue
+					}
 					rows = append(rows, map[string]any{"name": entry.Name, "managed": entry.Managed})
 				}
 				externalJSON(w, map[string]any{"secrets": rows})

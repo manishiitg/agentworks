@@ -57,7 +57,8 @@ func queuedBatchScope(turn queuedConversationTurn) string {
 	}
 	request.Query, request.Message = "", ""
 	request.PendingAttachments = nil
-	request.AgentMessageInbox, request.TriggeredBy, request.TriggeredByLabel = "", "", ""
+	request.AgentMessageInbox, request.TriggeredByLabel = "", ""
+	request.TriggeredBy = strings.ToLower(strings.TrimSpace(request.TriggeredBy))
 	request.IsAutoNotification = false
 	request.DeliveryMode = ""
 	request.DisableLiveInputDelivery = false

@@ -324,3 +324,81 @@ func TestCapLayerRuntimeEnablesNativeToolsWithoutInheritedSecrets(t *testing.T) 
 		})
 	}
 }
+
+func TestCapLayerVaultReaderAllowlistPathCanonicalizationAndCompanyKeysBlock(t *testing.T) {
+	t.Setenv("MULTI_USER_MODE", "true")
+	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
+	withMemoryUserDirectory(t, `{"users":[{"id":"admin","username":"admin","role":"admin","products":[]},{"id":"reader","username":"reader","role":"creator","vault_reader":true,"products":["mcp-gateway"]}]}`)
+	upstreamHits := []string{}
+	service := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		upstreamHits = append(upstreamHits, r.Method+" "+r.URL.Path)
+		w.Write([]byte(`{"ok":true}`))
+	}))
+	defer service.Close()
+	t.Setenv("CAPLAYER_SERVICE_URL", service.URL)
+	t.Setenv("CAPLAYER_SERVICE_TOKEN", strings.Repeat("s", 32))
+	t.Setenv("CAPLAYER_SERVICE_TOKEN_FILE", "")
+	api := &StreamingAPI{}
+	adminClaims := &UserClaims{UserID: "admin", Username: "admin"}
+	readerClaims := &UserClaims{UserID: "reader", Username: "reader"}
+
+	// VaultReader can GET allowlisted UI views.
+	for _, p := range []string{"/api/caplayer/api/admin/groups", "/api/caplayer/api/admin/audit", "/api/caplayer/api/admin/groups/g1/members"} {
+		rec := httptest.NewRecorder()
+		api.handleCapLayerAdmin(rec, adminRequest("GET", p, "", readerClaims, nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("reader GET %s = %d %s, want 200", p, rec.Code, rec.Body.String())
+		}
+	}
+	// VaultReader is refused non-allowlisted admin GET paths, and host-only/traversal paths return 404 even for admins.
+	for _, tc := range []struct {
+		claims *UserClaims
+		path   string
+		want   int
+	}{
+		{readerClaims, "/api/caplayer/api/admin/person-vaults", http.StatusForbidden},
+		{readerClaims, "/api/caplayer/api/admin/database/query", http.StatusForbidden},
+		{readerClaims, "/api/caplayer/api/admin/crew-vaults", http.StatusNotFound},
+		{adminClaims, "/api/caplayer/api/admin/crew-vaults", http.StatusNotFound},
+		{adminClaims, "/api/caplayer/api/admin/team-vaults/v-1/members", http.StatusNotFound},
+		{adminClaims, "/api/caplayer/api/admin/runtime/servers", http.StatusNotFound},
+		{adminClaims, "/api/caplayer/api/admin/groups/../person-vaults", http.StatusNotFound},
+		{adminClaims, "/api/caplayer/api/admin/groups/%2e%2e/person-vaults", http.StatusNotFound},
+	} {
+		rec := httptest.NewRecorder()
+		api.handleCapLayerAdmin(rec, adminRequest("GET", tc.path, "", tc.claims, nil))
+		if rec.Code != tc.want {
+			t.Fatalf("GET %s as %s = %d %s, want %d", tc.path, tc.claims.UserID, rec.Code, rec.Body.String(), tc.want)
+		}
+	}
+
+	// When company keys are on, per-group secret grant mutations through the admin console proxy are refused.
+	markCompanyKeysMoved("test")
+	rec := httptest.NewRecorder()
+	api.handleCapLayerAdmin(rec, adminRequest("POST", "/api/caplayer/api/admin/groups/g1/secrets", `{"name":"KEY","allowed":true}`, adminClaims, nil))
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), errCompanyKeysGroups.Error()) {
+		t.Fatalf("company-keys group secret grant = %d %s, want 400", rec.Code, rec.Body.String())
+	}
+	if len(upstreamHits) != 3 {
+		t.Fatalf("blocked requests reached gateway: %v", upstreamHits)
+	}
+}
+
+func TestTurnSelectedSecretEnvRespectsProfileDisabled(t *testing.T) {
+	api := managedGlobalTestAPI(t)
+	if err := api.saveManagedGlobalSecret(context.Background(), "admin", "MANAGED_TOKEN", "secret-val", false); err != nil {
+		t.Fatal(err)
+	}
+	sel := []string{"MANAGED_TOKEN"}
+	req := QueryRequest{SelectedGlobalSecrets: &sel}
+	disabledProfile := &resolvedAgentProfile{Definition: caplayerproduct.BuiltinAgentProfile()}
+	if got := api.turnSelectedSecretEnv(context.Background(), "sess-1", "admin", req, disabledProfile, false, nil); len(got) != 0 {
+		t.Fatalf("profile with secrets disabled leaked env keys: %v", got)
+	}
+	if got := api.turnSelectedSecretEnv(context.Background(), "sess-1", "admin", req, nil, true, nil); len(got) != 0 {
+		t.Fatalf("crewAskOnly leaked env keys: %v", got)
+	}
+	if got := api.turnSelectedSecretEnv(context.Background(), "sess-1", "admin", req, nil, false, nil); got["SECRET_MANAGED_TOKEN"] != "secret-val" {
+		t.Fatalf("enabled turn did not receive selected secret: %v", got)
+	}
+}

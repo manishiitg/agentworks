@@ -72,7 +72,7 @@ func TestQueuedBatchKeepsPrincipalBoundariesAgentReplyAndAttachments(t *testing.
 	other.ID = "second"
 	other.SubmissionID = "typed-second"
 	other.CreatedAt = now.Add(-2 * time.Minute)
-	for _, kind := range []string{"guest", "token", "different_owner", "reply_grant", "runtime", "restart", "quota", "steer"} {
+	for _, kind := range []string{"guest", "token", "different_owner", "reply_grant", "runtime", "restart", "quota", "steer", "triggered_by", "shared_sender"} {
 		t.Run(kind, func(t *testing.T) {
 			first, next := base, other
 			switch kind {
@@ -96,6 +96,10 @@ func TestQueuedBatchKeepsPrincipalBoundariesAgentReplyAndAttachments(t *testing.
 				next.RetryAt = &at
 			case "steer":
 				next.Steering = true
+			case "triggered_by":
+				next.Request.TriggeredBy = "cron"
+			case "shared_sender":
+				next.Request.SharedAgentSender = "visitor"
 			}
 			claimed, _ := api.claimQueuedBatch([]queuedConversationTurn{first, next}, first, nil, now)
 			if len(claimed.Batch) != 0 {

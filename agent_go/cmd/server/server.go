@@ -3872,25 +3872,19 @@ func (api *StreamingAPI) handleQuery(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		endSpeedSpan5926 := events.TurnSpeedSpan(sessionID, "secrets")
-		codingAgentSecrets := api.mergeGlobalSecretsFor(context.Background(), api.turnSecretsOwner(sessionID, currentUserID, req.SelectedFolder), req.SelectedGlobalSecrets)
-		endSpeedSpan5926()
-		// On the Mac, a selected secret its Vault lacks comes from the lender's Vault on the Crew's company server.
-		endSpeedSpan5928 := events.TurnSpeedSpan(sessionID, "server_secrets")
-		codingAgentSecrets = api.addServerVaultSecrets(serverVaultRound, currentUserID, req.SelectedFolder, codingAgentSecrets, req.SelectedGlobalSecrets)
-		endSpeedSpan5928()
-		for _, secret := range codingAgentSecrets {
-			codingAgentSecretEnvironment["SECRET_"+secret.Name] = secret.Value
-		}
-		// A shared agent's turn for someone else keeps them (owner, 4 Nov: "whatever the main agent has access to the
-		// other users will have access if i share it").
-		if crewAskOnly {
-			// A guest's free-text ask gets no secrets (856-59).
+		if crewAskOnly || secretsTurnDisabled(resolvedProfile) {
 			for name := range codingAgentSecretEnvironment {
 				if strings.HasPrefix(name, "SECRET_") {
 					delete(codingAgentSecretEnvironment, name)
 				}
 			}
+			log.Printf("[SECRETS] session=%s coding_cli_secrets=skipped crew_ask_only=%t profile_disabled=%t", sessionID, crewAskOnly, secretsTurnDisabled(resolvedProfile))
+		} else {
+			for name, value := range api.turnSelectedSecretEnv(r.Context(), sessionID, currentUserID, req, resolvedProfile, crewAskOnly, serverVaultRound) {
+				codingAgentSecretEnvironment[name] = value
+			}
 		}
+		endSpeedSpan5926()
 		// `mcpbridge secret NAME` resolves this same selection again when a command needs a value (session_value_read.go).
 		secretSource := sessionSecretSource{User: currentUserID, Folder: req.SelectedFolder, WorkspacePath: req.secretsWorkspacePath,
 			RunMode: crewAskOnly, Disabled: secretsTurnDisabled(resolvedProfile), Globals: req.SelectedGlobalSecrets}
