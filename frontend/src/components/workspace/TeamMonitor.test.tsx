@@ -4,7 +4,7 @@ import {createPortal} from 'react-dom'
 import {createRoot} from 'react-dom/client'
 import {expect,it,vi} from 'vitest'
 import {TeamMonitor} from './TeamMonitor'
-const f=vi.hoisted(()=>({list:vi.fn(),request:vi.fn(),draft:vi.fn(()=>true),openTeam:vi.fn(),openProject:vi.fn(),page:vi.fn(),ownSummary:{working:0,needsInput:0}}))
+const f=vi.hoisted(()=>({list:vi.fn(),request:vi.fn(),draft:vi.fn(()=>true),openTeam:vi.fn(),openProject:vi.fn(),page:vi.fn(),ownSummary:{working:0,needsInput:0,stuck:0,totalCount:0}}))
 vi.mock('../../stores/useAppStore',()=>({useAppStore:{getState:()=>({setAdminPage:f.page})}}))
 vi.mock('../../services/api',()=>({default:{get:f.list},getAuthToken:()=>'',getDesktopApiBaseUrl:()=>'',getLocalApiBaseUrl:()=>'',agentApi:{listWorkspaceNavigation:vi.fn()}}))
 vi.mock('../../stores/useAuthStore',()=>({useAuthStore:(select:(s:unknown)=>unknown)=>select({user:{id:'viewer',allowed_products:['work']}})}))
@@ -90,20 +90,22 @@ it('lists active Teams under their server and folds the quiet ones into one line
  }finally{await act(async()=>root.unmount());host.remove()}
 })
 
-it('shows a separate compact active work pill next to Team when own sessions are running or waiting, and works solo (#4861)',async()=>{
- f.ownSummary={working:2,needsInput:1}
+it('shows a separate compact active work pill next to Team when own sessions are running, waiting, or stuck, and expands for 4+ agents (#4861, #4895)',async()=>{
+ f.ownSummary={working:4,needsInput:1,stuck:1,totalCount:5}
  f.list.mockResolvedValue({data:{connections:[]}})
  const host=document.createElement('div'),root=createRoot(host);document.body.append(host)
  try{
   await act(async()=>{root.render(<TeamMonitor/>);await Promise.resolve()})
   const pill=host.querySelector<HTMLButtonElement>('[aria-label="Open active work monitor"]')!
   expect(pill).toBeTruthy()
-  expect(pill.textContent).toContain('2 running')
+  expect(pill.textContent).toContain('4 running')
   expect(pill.textContent).toContain('1 waiting')
+  expect(pill.textContent).toContain('1 stuck')
   expect(host.querySelector('[aria-label="Open Team monitor"]')).toBeNull()
   await act(async()=>pill.click())
   const dialog=document.querySelector('[aria-label="Your active work"]')!
   expect(dialog).toBeTruthy()
+  expect(dialog.className).toContain('w-[46rem]')
   expect(dialog.textContent).toContain('Own active list')
- }finally{f.ownSummary={working:0,needsInput:0};await act(async()=>root.unmount());host.remove()}
+ }finally{f.ownSummary={working:0,needsInput:0,stuck:0,totalCount:0};await act(async()=>root.unmount());host.remove()}
 })

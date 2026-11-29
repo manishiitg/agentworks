@@ -1,0 +1,53 @@
+import type { ActiveSessionInfo } from '../services/api-types'
+
+/** A running session with no progress for 3+ minutes is flagged as stuck. */
+export const STUCK_IDLE_MS = 3 * 60_000
+
+export function formatElapsed(iso?: string, now = Date.now()): string {
+  if (!iso) return ''
+  const started = Date.parse(iso)
+  if (!Number.isFinite(started) || started <= 0) return ''
+  const sec = Math.max(0, Math.floor((now - started) / 1000))
+  if (sec < 60) return `${sec}s`
+  const min = Math.floor(sec / 60)
+  if (min < 60) return `${min}m`
+  const hours = Math.floor(min / 60)
+  const remMin = min % 60
+  return remMin > 0 ? `${hours}h ${remMin}m` : `${hours}h`
+}
+
+export function formatTokensShort(tokens: number): string {
+  if (tokens >= 1_000_000) return `${(tokens / 1_000_000).toFixed(1)}M tok`
+  if (tokens >= 1_000) return `${Math.round(tokens / 1_000)}k tok`
+  return `${Math.round(tokens)} tok`
+}
+
+/** Shows dollar cost when priced (> 0), otherwise falls back to token count for subscription CLIs. */
+export function formatBurn(costUsd?: number, totalTokens?: number): { label: string; isCost: boolean; title: string } | null {
+  const hasCost = typeof costUsd === 'number' && Number.isFinite(costUsd) && costUsd > 0
+  const hasTokens = typeof totalTokens === 'number' && Number.isFinite(totalTokens) && totalTokens > 0
+  if (hasCost) {
+    const costLabel = costUsd < 0.01 ? '<$0.01' : `$${costUsd.toFixed(2)}`
+    const title = hasTokens ? `${costLabel} (${formatTokensShort(totalTokens)})` : costLabel
+    return { label: costLabel, isCost: true, title }
+  }
+  if (hasTokens) {
+    const tokLabel = formatTokensShort(totalTokens)
+    return { label: tokLabel, isCost: false, title: `Subscription / unpriced (${tokLabel})` }
+  }
+  return null
+}
+
+/** Uses the server's stuck_reason when present; otherwise flags running sessions idle past STUCK_IDLE_MS. */
+export function deriveStuckReason(session: ActiveSessionInfo, tone: string, now = Date.now()): string | null {
+  if (session.stuck_reason?.trim()) return session.stuck_reason.trim()
+  if (tone !== 'running' && tone !== 'background') return null
+  const progressIso = session.runtime_state?.last_progress_at || session.last_activity
+  const lastMs = Date.parse(progressIso || '')
+  if (!Number.isFinite(lastMs) || lastMs <= 0) return null
+  if (now - lastMs >= STUCK_IDLE_MS) {
+    const mins = Math.floor((now - lastMs) / 60_000)
+    return `Stuck · idle ${mins}m`
+  }
+  return null
+}
