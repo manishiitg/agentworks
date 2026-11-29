@@ -399,5 +399,7 @@ if [[ "$first_install" == 1 ]]; then
   echo "(saved in /root/agentworks-admin.txt; change it after you sign in)"
 fi
 echo
-echo "Next: sign in, connect an AI account (Claude, Codex or an API key) and add your teammates."
+echo "Next: sign in and connect an AI account (Claude, Codex or an API key)."
+echo "Add a teammate (creates their account and their own Linux account), then set their password in the app's Users page:"
+echo "  sudo PRODUCT=$PRODUCT SLOT_COUNT=$SLOT_COUNT bash /usr/local/libexec/agentworks-slot-repair-$PRODUCT.sh adduser teammate@example.com"
 echo "Update later by running this installer again. Logs: $APP/logs/"

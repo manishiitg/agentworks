@@ -27,6 +27,13 @@ It downloads the newest published server build (nothing is compiled), sets up HT
 `<ip>.sslip.io` name), creates one admin account and prints its password. Each person gets their own Linux account for their
 agents' commands. Run it again to update. Settings are listed at the top of [`server/install.sh`](server/install.sh).
 
+Add a teammate on the server (it creates their account and their own Linux account), then set their password in the app's
+Users page:
+
+```
+sudo PRODUCT=agentworks SLOT_COUNT=20 bash /usr/local/libexec/agentworks-slot-repair-agentworks.sh adduser teammate@example.com
+```
+
 ## Managed servers
 
 | Target | Path | Description |
