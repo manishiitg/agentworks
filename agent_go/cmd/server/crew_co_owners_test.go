@@ -484,3 +484,92 @@ func TestServerCrewTeamsMigrationMovesMembersToCoOwners(t *testing.T) {
 		t.Fatalf("a Mac Crew's Team was changed: %+v %v", team, err)
 	}
 }
+
+// #4774 (owner, 29 Nov): in a server project the owner and a co-owner message each other's agents shown in the menu,
+// with no Team; a User does not, and losing the seat ends an existing thread's delivery and replies.
+func TestServerCoOwnersReachEachOthersAgents(t *testing.T) {
+	f, _ := newExternalCrewCommandFixture(t)
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
+	withMemoryUserDirectory(t, `{"users":[{"id":"owner","username":"owner","role":"editor","products":["work"]},{"id":"other","username":"other","role":"editor","products":["work"]}]}`)
+	activateTestAccounts(t, "other")
+	if _, err := defaultProjectOwners().AddCoOwner("work", "test-team", "other"); err != nil {
+		t.Fatal(err)
+	}
+	resetCrewOwnerCache()
+	profile, err := f.api.agentProfiles.Resolve("work", 0, "owner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	chat := func(person, key string) ProductConversationRecord {
+		t.Helper()
+		ctx := internalBotRequestContext(t.Context(), person)
+		binding, _, err := resolveConversationBindingForUser(ctx, person, profile, key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		record, err := defaultProductConversationRegistryStore().resolveOrCreate(ctx, person, profile, binding, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return record
+	}
+	ownerChat, otherChat := chat("owner", "team:chat:lead"), chat("other", "team:chat:helper")
+	ownerCtx, otherCtx := internalBotRequestContext(t.Context(), "owner"), internalBotRequestContext(t.Context(), "other")
+	ownerAddress := bridgeChatAddress("owner", "work", "team", ownerChat.ConversationKey)
+	// A co-owner's own chat is a hosted agent like the owner's (its project is the owner's).
+	otherAgent, err := f.api.registerHostedBridgeChat(otherCtx, "other", hostedBridgeBinding{Profile: crewProfileID, Project: "team", Chat: otherChat.ConversationKey})
+	if err != nil {
+		t.Fatalf("a co-owner's own chat is not a hosted agent: %v", err)
+	}
+	if _, err := currentHostedBridgeRecord(otherCtx, "other", *otherAgent.Hosted); err != nil {
+		t.Fatalf("a co-owner's hosted chat is refused: %v", err)
+	}
+	// The co-owner's list offers the owner's agent by address, and the address resolves to a seat grant.
+	listed := false
+	out, err := listAgentDirectory(otherCtx, &UserClaims{UserID: "other", Username: "other"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range out["agents"].([]map[string]interface{}) {
+		if row["target"] == ownerAddress && row["yours"] == false {
+			listed = true
+		}
+	}
+	if !listed {
+		t.Fatal("the co-owner's list has no row for the owner's agent")
+	}
+	target, err := f.api.resolveBridgeMessageAgent(otherCtx, &UserClaims{UserID: "other", Username: "other"}, ownerAddress, otherAgent.ID)
+	if err != nil || !crewSeatShare(target.ShareID) || target.ShareOwnerUserID != "owner" {
+		t.Fatalf("co-owner to owner's agent: %+v %v", target, err)
+	}
+	// Delivery and the reply both pass the share fence, rechecked from the current seats.
+	src := agentMessageEndpoint{UserID: "other", Kind: triggerCallerUser, ID: "other", External: true, NamedAgentID: otherAgent.ID, Hosted: otherAgent.Hosted}
+	dest := targetMessageEndpoint("other", target)
+	src.ShareID, src.ShareVersion = dest.ShareID, dest.ShareVersion
+	thread := agentConversation{ID: "seat-thread", Endpoints: [2]agentMessageEndpoint{src, dest}}
+	for from := 0; from < 2; from++ {
+		if err := f.api.recheckAgentMessageAdmission(ownerCtx, thread, agentMessage{From: from}); err != nil {
+			t.Fatalf("seat thread refused (from %d): %v", from, err)
+		}
+	}
+	// The owner reaches the co-owner's agent the same way.
+	if back, err := f.api.resolveBridgeMessageAgent(ownerCtx, &UserClaims{UserID: "owner", Username: "owner"}, bridgeChatAddress("other", "work", "team", otherChat.ConversationKey), ""); err != nil || back.ShareOwnerUserID != "other" {
+		t.Fatalf("owner to co-owner's agent: %+v %v", back, err)
+	}
+	// As a User the same person reaches nobody else's agent, and the old thread stops both ways.
+	if _, err := defaultProjectOwners().RemoveCoOwner("work", "test-team", "other"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := defaultProjectOwners().AddUser("work", "test-team", "other"); err != nil {
+		t.Fatal(err)
+	}
+	resetCrewOwnerCache()
+	if _, err := f.api.resolveBridgeMessageAgent(otherCtx, &UserClaims{UserID: "other", Username: "other"}, ownerAddress, otherAgent.ID); err == nil {
+		t.Fatal("a User reached the owner's agent")
+	}
+	for from := 0; from < 2; from++ {
+		if err := f.api.recheckAgentMessageAdmission(ownerCtx, thread, agentMessage{From: from}); err == nil {
+			t.Fatalf("a thread outlived the co-owner seat (from %d)", from)
+		}
+	}
+}
