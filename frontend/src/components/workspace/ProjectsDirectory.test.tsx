@@ -131,14 +131,11 @@ it('opens Projects from the sidebar and keeps browsing, pins and recent shortcut
       useProductSurfaceStore.setState({ productSurface: 'work', selectedWorkProjectId: 'a' })
       openAppProduct({ surface: 'work', id: 'a' })
     })
-    expect(side().querySelector('#recent-projects-heading')?.textContent).toBe('Recent')
-    expect(side().textContent).toContain('Alpha')
-    expect(side().textContent).not.toContain('Beta')
-    // New section control sits above Recent, and remaining projects stay tucked in a collapsed More projects disclosure.
+    // Sidebar keeps Pinned, Sections, and More projects — no Recent section (#4872).
+    expect(side().querySelector('#recent-projects-heading')).toBeNull()
     const newSectionBtn = button('New section', side())
-    const recentHeading = side().querySelector('#recent-projects-heading')!
-    expect(newSectionBtn.compareDocumentPosition(recentHeading) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     const moreToggle = [...side().querySelectorAll('button')].find(b => b.textContent?.includes('More projects'))!
+    expect(newSectionBtn.compareDocumentPosition(moreToggle) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
     expect(moreToggle.getAttribute('aria-expanded')).toBe('false')
     await act(async () => moreToggle.click())
     expect(moreToggle.getAttribute('aria-expanded')).toBe('true')
@@ -147,6 +144,7 @@ it('opens Projects from the sidebar and keeps browsing, pins and recent shortcut
     expect(macGroupToggle.getAttribute('aria-expanded')).toBe('false')
     expect(serverGroupToggle.getAttribute('aria-expanded')).toBe('false')
     await act(async () => macGroupToggle.click())
+    expect(side().textContent).toContain('Alpha')
     expect(side().textContent).toContain('Beta')
     expect(side().textContent).not.toContain('Gamma')
     await act(async () => serverGroupToggle.click())
@@ -160,8 +158,7 @@ it('opens Projects from the sidebar and keeps browsing, pins and recent shortcut
     expect(page().textContent).not.toContain('Alpha')
     await click('Pin Beta', page())
     expect(side().textContent).toContain('Beta')
-    // Recent stays next to pins (owner, 24 Nov): Alpha was opened, so it is listed under Recent.
-    expect(side().querySelector('[aria-labelledby="recent-projects-heading"]')?.textContent).toContain('Alpha')
+    expect(side().querySelector('#recent-projects-heading')).toBeNull()
     expect(useProjectMenuHistoryStore.getState().pinned[scope]).toEqual([key('b')])
     const openBeta = [...page().querySelectorAll<HTMLButtonElement>('li button')].find(row => row.title === 'Beta')!
     await act(async () => openBeta.click())

@@ -119,7 +119,7 @@ function ProjectMenu({ children, top, projects, directory }: ProjectMenuProps & 
   const [creatingSection, setCreatingSection] = useState<{ assignKey?: string } | null>(null)
   const [newSectionName, setNewSectionName] = useState('')
   const [pinnedDragOver, setPinnedDragOver] = useState(false)
-  const [recentDragOver, setRecentDragOver] = useState(false)
+  const [moreDragOver, setMoreDragOver] = useState(false)
   const [moreProjectsOpen, setMoreProjectsOpen] = useState(false)
   const [openMoreSources, setOpenMoreSources] = useState<Record<string, boolean>>({})
   const [sidebarMode, setSidebarMode] = useState<SidebarViewMode>(() => readSidebarViewMode(historyScope))
@@ -277,13 +277,14 @@ function ProjectMenu({ children, top, projects, directory }: ProjectMenuProps & 
       if (projectsInSection.some(project => waitingProjectIds.has(project.id))) return 'waiting'
       return undefined
     }
-    const moreActivity = sectionActivity(moreRows)
+    const allMoreRows = [...recentRows, ...moreRows]
+    const moreActivity = sectionActivity(allMoreRows)
     const moreSourceGroups = connections
       .map(connection => ({
         id: connection.id,
         name: connection.id === 'local' ? 'This Mac' : (connection.name || 'Server'),
         isLocal: connection.id === 'local',
-        projects: moreRows.filter(project => project.connection.id === connection.id),
+        projects: allMoreRows.filter(project => project.connection.id === connection.id),
       }))
       .filter(group => group.projects.length > 0)
     return <div className="flex min-h-0 flex-1 flex-col" aria-label="Connected work">
@@ -371,33 +372,26 @@ function ProjectMenu({ children, top, projects, directory }: ProjectMenuProps & 
             )
           )}
 
-          {recentRows.length > 0 && <section
-            aria-labelledby="recent-projects-heading"
+          {/* Sidebar keeps Pinned, custom Sections, and More projects — no Recent section (owner, 29 Nov; #4872). */}
+          {allMoreRows.length > 0 && <section
+            aria-label="More projects"
             onDragOver={event => {
               if (!hasDraggedProject(event)) return
               event.preventDefault()
               event.dataTransfer.dropEffect = 'move'
-              if (!recentDragOver) setRecentDragOver(true)
+              if (!moreDragOver) setMoreDragOver(true)
             }}
-            onDragLeave={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setRecentDragOver(false) }}
+            onDragLeave={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setMoreDragOver(false) }}
             onDrop={event => {
               const dropped = readDraggedProjectKey(event)
-              setRecentDragOver(false)
+              setMoreDragOver(false)
               if (!dropped) return
               event.preventDefault()
               assignProjectToSection(dropped, null)
               setPinned(dropped, false)
             }}
-            className={`mb-2.5 shrink-0 space-y-1 rounded-lg border transition-colors ${recentDragOver ? 'border-primary/60 bg-primary/10' : 'border-transparent'}`}
+            className={`mb-3 shrink-0 space-y-1 rounded-lg border transition-colors ${moreDragOver ? 'border-primary/60 bg-primary/10' : 'border-transparent'}`}
           >
-            <div className="flex items-center justify-between px-2 pb-1 pt-2">
-              <h2 id="recent-projects-heading" className="text-xs font-medium text-muted-foreground">Recent</h2>
-              {pinnedRows.length === 0 && resolvedSections.length === 0 && headerControls}
-            </div>
-            {recentRows.map(project => renderProject(project, false))}
-          </section>}
-
-          {moreRows.length > 0 && <section aria-label="More projects" className="mb-3 shrink-0 space-y-1">
             <div className="flex items-center justify-between px-1 pb-0.5 pt-1">
               <button
                 type="button"
@@ -407,15 +401,15 @@ function ProjectMenu({ children, top, projects, directory }: ProjectMenuProps & 
               >
                 <ChevronRight className={`h-3 w-3 shrink-0 transition-transform ${moreProjectsOpen ? 'rotate-90' : ''}`} aria-hidden="true" />
                 <span className="truncate">More projects</span>
-                <span className="shrink-0 text-[11px] tabular-nums opacity-70">{moreRows.length}</span>
+                <span className="shrink-0 text-[11px] tabular-nums opacity-70">{allMoreRows.length}</span>
                 {!moreProjectsOpen && moreActivity && (
                   <span
                     aria-label={moreActivity === 'running' ? 'Running' : 'Needs your input'}
-                    className={`ml-0.5 h-1.5 w-1.5 shrink-0 rounded-full ${moreActivity === 'running' ? 'bg-blue-500' : 'bg-amber-500'}`}
+                    className={`ml-0.5 h-1.5 w-1.5 shrink-0 rounded-full ${moreActivity === 'running' ? 'bg-info' : 'bg-[hsl(var(--warning))]'}`}
                   />
                 )}
               </button>
-              {pinnedRows.length === 0 && resolvedSections.length === 0 && recentRows.length === 0 && headerControls}
+              {pinnedRows.length === 0 && resolvedSections.length === 0 && headerControls}
             </div>
             {moreProjectsOpen && <div className="space-y-1">
               {moreSourceGroups.length > 1 ? moreSourceGroups.map(group => {
@@ -437,7 +431,7 @@ function ProjectMenu({ children, top, projects, directory }: ProjectMenuProps & 
                     {!sourceOpen && sourceActivity && (
                       <span
                         aria-label={sourceActivity === 'running' ? 'Running' : 'Needs your input'}
-                        className={`ml-0.5 h-1.5 w-1.5 shrink-0 rounded-full ${sourceActivity === 'running' ? 'bg-blue-500' : 'bg-amber-500'}`}
+                        className={`ml-0.5 h-1.5 w-1.5 shrink-0 rounded-full ${sourceActivity === 'running' ? 'bg-info' : 'bg-[hsl(var(--warning))]'}`}
                       />
                     )}
                   </button>
@@ -445,11 +439,11 @@ function ProjectMenu({ children, top, projects, directory }: ProjectMenuProps & 
                     {group.projects.map(project => renderProject(project, false))}
                   </div>}
                 </div>
-              }) : moreRows.map(project => renderProject(project, false))}
+              }) : allMoreRows.map(project => renderProject(project, false))}
             </div>}
           </section>}
 
-          {pinnedRows.length === 0 && resolvedSections.length === 0 && recentRows.length === 0 && moreRows.length === 0 && headerControls && <div className="flex justify-end px-2 pt-2">{headerControls}</div>}
+          {pinnedRows.length === 0 && resolvedSections.length === 0 && allMoreRows.length === 0 && headerControls && <div className="flex justify-end px-2 pt-2">{headerControls}</div>}
         </>}
       </div>
     </div>
