@@ -12,6 +12,7 @@ import {
 } from '../../services/workspaceGit'
 import { useChatStore } from '../../stores/useChatStore'
 import { WorktreeLogDrawer, jobStatusDotClass, latestJobsByName } from './WorktreeLogDrawer'
+import { isLocalPreviewWorkspace } from './previewEnvironment'
 
 type Pending = { op: WorktreeOp; name?: string; label: string }
 
@@ -152,6 +153,7 @@ export function WorktreeScripts({
   }
 
   const repoDisplayLabel = worktreeLabel || repo || scripts.repository || 'main'
+  const isLocal = isLocalPreviewWorkspace(workspacePath)
 
   return <div className={`${className} overflow-hidden rounded-md border border-border bg-muted/30 text-[11px]`} data-testid="worktree-scripts">
     <div className="space-y-1.5 px-2 py-1.5">
@@ -181,16 +183,18 @@ export function WorktreeScripts({
                 <span className={`h-1.5 w-1.5 rounded-full ${jobStatusDotClass(job)}`} aria-hidden="true" />
                 {job.url.replace(/^https?:\/\//, '')} · Preview
               </button>
-              <a
-                href={job.url}
-                target="_blank"
-                rel="noreferrer"
-                aria-label={`Open ${job.url} in browser`}
-                title={`Open ${job.url} in browser`}
-                className="inline-flex h-5 w-5 items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground"
-              >
-                <ExternalLink className="h-3 w-3" aria-hidden="true" />
-              </a>
+              {isLocal && (
+                <a
+                  href={job.url}
+                  target="_blank"
+                  rel="noreferrer"
+                  aria-label={`Open ${job.url} in browser`}
+                  title={`Open ${job.url} in browser`}
+                  className="inline-flex h-5 w-5 items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground"
+                >
+                  <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                </a>
+              )}
             </>}
           </span>
         })}

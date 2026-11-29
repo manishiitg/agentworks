@@ -25,12 +25,47 @@ vi.mock('../../stores/useChatStore', () => ({
     { getState: () => ({ activeTabId: 'tab-1' }) },
   ),
 }))
+vi.mock('../workflow/WorkflowLiveBrowser', () => ({
+  default: ({
+    targetUrl,
+    embeddedLabel,
+    navigationNonce,
+    viewportSize,
+    embedded,
+    autoStart,
+  }: {
+    targetUrl?: string
+    embeddedLabel?: string
+    navigationNonce?: number
+    viewportSize?: { width: number; height: number } | null
+    embedded?: boolean
+    autoStart?: boolean
+  }) => (
+    <div
+      data-testid="mock-live-browser"
+      data-url={targetUrl || ''}
+      data-label={embeddedLabel || ''}
+      data-nav={String(navigationNonce ?? 0)}
+      data-viewport={viewportSize ? `${viewportSize.width}x${viewportSize.height}` : 'fit'}
+      data-embedded={String(Boolean(embedded))}
+      data-autostart={String(Boolean(autoStart))}
+    />
+  ),
+}))
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
 
+function setDeploymentMode(mode: 'local' | 'server') {
+  ;(window as Window & { __APP_RUNTIME_CONFIG__?: { deploymentMode?: string } }).__APP_RUNTIME_CONFIG__ = {
+    deploymentMode: mode,
+  }
+}
+
 describe('DevPreviewPanel and WorktreeLogDrawer', () => {
   beforeEach(() => {
+    setDeploymentMode('local')
     vi.mocked(api.post).mockReset()
+    vi.mocked(api.get).mockReset()
     sendToChat.mockClear()
   })
 
@@ -86,6 +121,7 @@ describe('DevPreviewPanel and WorktreeLogDrawer', () => {
       expect(iframe).not.toBeNull()
       expect(iframe.src).toBe('http://localhost:5174/')
       expect(host.querySelector('[data-testid="worktree-log-drawer"]')?.textContent).toContain('Local: http://localhost:5174/')
+      expect(host.textContent).toContain('Blocked or login needed? Switch to Live Browser')
 
       // Navigate to /checkout via URL form.
       const input = host.querySelector('input[aria-label="Preview URL path"]') as HTMLInputElement
@@ -105,6 +141,141 @@ describe('DevPreviewPanel and WorktreeLogDrawer', () => {
       const mobileBtn = [...host.querySelectorAll('button')].find(b => b.textContent?.includes('Mobile')) as HTMLButtonElement
       await act(async () => mobileBtn.click())
       expect(mobileBtn.getAttribute('aria-pressed')).toBe('true')
+    } finally {
+      act(() => root.unmount())
+      host.remove()
+    }
+  })
+
+  it('switches local Preview to Live Browser, handles setup card, and syncs viewport and navigation', async () => {
+    vi.mocked(api.get).mockResolvedValue({ data: { mode: 'extension', port: 9222 } } as never)
+    vi.mocked(api.post).mockImplementation(async (path, body) => {
+      if (path === '/api/browser/workspace') return { data: { mode: 'cdp', port: 9222 } } as never
+      const req = body as Record<string, unknown>
+      if (req.op === 'worktree_logs') return { data: { job: null, output: 'VITE ready', lines: 200 } } as never
+      throw new Error(`unexpected post ${path}`)
+    })
+
+    const onOpenBrowser = vi.fn()
+    const jobs: ProjectWorktreeJob[] = [
+      {
+        id: 'j1',
+        name: 'dev',
+        state: 'running',
+        background: true,
+        port: 5174,
+        ready: true,
+        url: 'http://localhost:5174',
+        repo: 'wt-checkout-ui',
+        worktree_name: 'wt-checkout-ui',
+      },
+    ]
+
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    const root = createRoot(host)
+    try {
+      await act(async () => {
+        root.render(
+          <DevPreviewPanel
+            workspacePath="Crew/example"
+            tabId="tab-1"
+            jobs={jobs}
+            onRefreshJobs={() => {}}
+            onOpenBrowser={onOpenBrowser}
+          />,
+        )
+      })
+      expect(host.querySelector('[data-testid="dev-preview-iframe"]')).not.toBeNull()
+
+      const liveBtn = [...host.querySelectorAll('[aria-label="Preview mode"] button')].find(b => b.textContent?.includes('Live Browser')) as HTMLButtonElement
+      await act(async () => liveBtn.click())
+      expect(host.querySelector('[data-testid="dev-preview-browser-setup"]')?.textContent).toContain('AgentWorks’ own Chrome isn’t enabled')
+
+      const enableBtn = [...host.querySelectorAll('[data-testid="dev-preview-browser-setup"] button')].find(b => b.textContent?.includes('Use AgentWorks’ own Chrome')) as HTMLButtonElement
+      await act(async () => enableBtn.click())
+      expect(vi.mocked(api.post)).toHaveBeenCalledWith(
+        '/api/browser/workspace',
+        { action: 'save', mode: 'cdp', port: 9222 },
+        { params: { workspace_path: 'Crew/example', profile_id: 'work' } },
+      )
+
+      const liveViewer = host.querySelector('[data-testid="mock-live-browser"]') as HTMLElement
+      expect(liveViewer).not.toBeNull()
+      expect(liveViewer.dataset.url).toBe('http://localhost:5174/')
+      expect(liveViewer.dataset.label).toBe('AgentWorks’ own Chrome')
+      expect(liveViewer.dataset.embedded).toBe('true')
+      expect(liveViewer.dataset.autostart).toBe('true')
+
+      const mobileBtn = [...host.querySelectorAll('button')].find(b => b.textContent?.includes('Mobile')) as HTMLButtonElement
+      await act(async () => mobileBtn.click())
+      expect(host.querySelector<HTMLElement>('[data-testid="mock-live-browser"]')?.dataset.viewport).toBe('390x844')
+
+      const fullBrowserBtn = [...host.querySelectorAll('button')].find(b => b.textContent?.includes('Full Browser')) as HTMLButtonElement
+      await act(async () => fullBrowserBtn.click())
+      expect(onOpenBrowser).toHaveBeenCalledTimes(1)
+    } finally {
+      act(() => root.unmount())
+      host.remove()
+    }
+  })
+
+  it('defaults hosted server Preview directly to Browser on the server without local iframe or external link', async () => {
+    setDeploymentMode('server')
+    vi.mocked(api.get).mockResolvedValue({ data: { mode: 'none', port: 9222 } } as never)
+    vi.mocked(api.post).mockImplementation(async (path, body) => {
+      if (path === '/api/browser/workspace') return { data: { mode: 'headless', port: 9222 } } as never
+      const req = body as Record<string, unknown>
+      if (req.op === 'worktree_logs') return { data: { job: null, output: 'VITE ready', lines: 200 } } as never
+      throw new Error(`unexpected post ${path}`)
+    })
+
+    const jobs: ProjectWorktreeJob[] = [
+      {
+        id: 'j1',
+        name: 'dev',
+        state: 'running',
+        background: true,
+        port: 5174,
+        ready: true,
+        url: 'http://localhost:5174',
+        repo: 'wt-checkout-ui',
+        worktree_name: 'wt-checkout-ui',
+      },
+    ]
+
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    const root = createRoot(host)
+    try {
+      await act(async () => {
+        root.render(
+          <DevPreviewPanel
+            workspacePath="Crew/example"
+            tabId="tab-1"
+            jobs={jobs}
+            onRefreshJobs={() => {}}
+            onOpenBrowser={() => {}}
+          />,
+        )
+      })
+      expect(host.querySelector('[data-testid="dev-preview-iframe"]')).toBeNull()
+      expect(host.querySelector('[aria-label="Preview mode"]')).toBeNull()
+      expect(host.querySelector('[data-testid="dev-preview-server-badge"]')?.textContent).toContain('Server · Live Browser')
+      expect([...host.querySelectorAll('button')].some(b => b.title === 'Open in default browser')).toBe(false)
+      expect(host.querySelector('[data-testid="dev-preview-browser-setup"]')?.textContent).toContain('Browser on the server isn’t enabled')
+
+      const enableBtn = [...host.querySelectorAll('[data-testid="dev-preview-browser-setup"] button')].find(b => b.textContent?.includes('Enable & open Browser on the server')) as HTMLButtonElement
+      await act(async () => enableBtn.click())
+      expect(vi.mocked(api.post)).toHaveBeenCalledWith(
+        '/api/browser/workspace',
+        { action: 'save', mode: 'headless', port: 9222 },
+        { params: { workspace_path: 'Crew/example', profile_id: 'work' } },
+      )
+      const liveViewer = host.querySelector('[data-testid="mock-live-browser"]') as HTMLElement
+      expect(liveViewer).not.toBeNull()
+      expect(liveViewer.dataset.label).toBe('Browser on the server')
+      expect(liveViewer.dataset.url).toBe('http://localhost:5174/')
     } finally {
       act(() => root.unmount())
       host.remove()

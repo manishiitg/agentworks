@@ -107,8 +107,41 @@ export type BrowserEmptyStateActions = {
   canStart: boolean
 }
 
-export default function WorkflowLiveBrowser({ workspacePath, scopeNoun = 'workflow', minimal = false, profileId, emptyContent, browserSelection, overview, overviewFooter, chatContextTabId }: { chatContextTabId?: string; workspacePath: string | null; scopeNoun?: 'workflow' | 'project'; minimal?: boolean; profileId?: string; browserSelection?: ReactNode; overview?: (actions: BrowserEmptyStateActions) => ReactNode; overviewFooter?: ReactNode; emptyContent?: ReactNode | ((actions: BrowserEmptyStateActions) => ReactNode) }) {
-  const hasOverview = Boolean(overview)
+export default function WorkflowLiveBrowser({
+  workspacePath,
+  scopeNoun = 'workflow',
+  minimal = false,
+  embedded = false,
+  embeddedLabel,
+  targetUrl,
+  navigationNonce = 0,
+  viewportSize = null,
+  autoStart = false,
+  profileId,
+  emptyContent,
+  browserSelection,
+  overview,
+  overviewFooter,
+  chatContextTabId,
+}: {
+  chatContextTabId?: string
+  workspacePath: string | null
+  scopeNoun?: 'workflow' | 'project'
+  minimal?: boolean
+  embedded?: boolean
+  embeddedLabel?: string
+  targetUrl?: string
+  navigationNonce?: number
+  viewportSize?: { width: number; height: number } | null
+  autoStart?: boolean
+  profileId?: string
+  browserSelection?: ReactNode
+  overview?: (actions: BrowserEmptyStateActions) => ReactNode
+  overviewFooter?: ReactNode
+  emptyContent?: ReactNode | ((actions: BrowserEmptyStateActions) => ReactNode)
+}) {
+  const compactMode = minimal || embedded
+  const hasOverview = !embedded && Boolean(overview)
   const [overviewOpen, setOverviewOpen] = useState(hasOverview)
   const viewerVisible = !hasOverview || !overviewOpen
   const [sessions, setSessions] = useState<BrowserSession[]>([])
@@ -256,9 +289,8 @@ export default function WorkflowLiveBrowser({ workspacePath, scopeNoun = 'workfl
     setLastPlaywrightFrame(null)
     try { selectedBrowser.current = sessionStorage.getItem(`browser-selection:${workspacePath}`) || '' }
     catch { selectedBrowser.current = '' }
-    // Minimal mode (agent_browser only, no Playwright fixture)
-    // never follows Playwright, even a selection stored by a prior session.
-    if (minimal && selectedBrowser.current === AUTO_BROWSER) selectedBrowser.current = ''
+    // Minimal/embedded modes never follow Playwright, even a selection stored by a prior session.
+    if (compactMode && (selectedBrowser.current === AUTO_BROWSER || selectedBrowser.current.startsWith('pw-'))) selectedBrowser.current = ''
     setSelection(selectedBrowser.current)
     let polling = false
     const poll = async () => {
@@ -278,15 +310,19 @@ export default function WorkflowLiveBrowser({ workspacePath, scopeNoun = 'workfl
         const activeTests = tests.filter(item => item.state !== 'completed')
         let choice = selectedBrowser.current
         if (choice && choice !== AUTO_BROWSER && !nextSessions.some(item => item.browser_session === choice)) {
-          choice = choice.startsWith('pw-') ? AUTO_BROWSER : ''
+          choice = !compactMode && choice.startsWith('pw-') ? AUTO_BROWSER : ''
         }
         // Follow tests as they start, including when the always-present shared
         // browser was selected by default. An explicit browser choice wins.
-        if (!minimal && !choice && tests.length) choice = AUTO_BROWSER
+        if (!compactMode && !choice && tests.length) choice = AUTO_BROWSER
         selectedBrowser.current = choice
         setSelection(choice)
         setSession(current => {
-          if (choice !== AUTO_BROWSER) return choice || nextSessions[0]?.browser_session || ''
+          if (choice !== AUTO_BROWSER) {
+            if (choice) return choice
+            if (embedded) return nextSessions.find(item => item.kind !== 'playwright')?.browser_session || ''
+            return nextSessions[0]?.browser_session || ''
+          }
           const test = activeTests.find(item => item.browser_session === current)
             || activeTests[0]
             || tests.find(item => item.browser_session === current)
@@ -305,7 +341,7 @@ export default function WorkflowLiveBrowser({ workspacePath, scopeNoun = 'workfl
     void poll()
     const timer = window.setInterval(() => { void poll() }, 1000)
     return () => { cancelled = true; controller.abort(); window.clearInterval(timer) }
-  }, [scopeNoun, workspacePath, minimal, hasOverview])
+  }, [scopeNoun, workspacePath, compactMode, embedded, hasOverview])
 
   useEffect(() => {
     screencast.current = undefined
@@ -512,6 +548,40 @@ export default function WorkflowLiveBrowser({ workspacePath, scopeNoun = 'workfl
     if (interactive && message.type !== 'ping') recovery.current.used = true
     if (socket.current?.readyState === WebSocket.OPEN) socket.current.send(JSON.stringify(message))
   }
+
+  // Embedded preview helpers: optionally start the workspace browser once when none
+  // is running, navigate to the dev server URL, and sync viewport presets.
+  const autoStartedRef = useRef(false)
+  useEffect(() => { autoStartedRef.current = false }, [workspacePath, autoStart])
+  useEffect(() => {
+    if (!autoStart || !sessionsLoaded || session || startingBrowser || !canWrite || error || autoStartedRef.current) return
+    autoStartedRef.current = true
+    void startBrowser()
+  }, [autoStart, sessionsLoaded, session, startingBrowser, canWrite, error])
+
+  const lastNavKeyRef = useRef('')
+  useEffect(() => {
+    if (!connected || !interactive) lastNavKeyRef.current = ''
+  }, [connected, interactive, session])
+  useEffect(() => {
+    if (!targetUrl || !connected || !interactive || !canControl || !session) return
+    const key = `${session}:${targetUrl}:${navigationNonce}`
+    if (lastNavKeyRef.current === key) return
+    lastNavKeyRef.current = key
+    send({ type: 'navigate', url: targetUrl })
+  }, [targetUrl, navigationNonce, connected, interactive, canControl, session])
+
+  const lastViewportKeyRef = useRef('')
+  useEffect(() => {
+    if (!connected || !interactive) lastViewportKeyRef.current = ''
+  }, [connected, interactive, session])
+  useEffect(() => {
+    if (!viewportSize || !connected || !interactive || !canControl || !session) return
+    const key = `${session}:${viewportSize.width}x${viewportSize.height}`
+    if (lastViewportKeyRef.current === key) return
+    lastViewportKeyRef.current = key
+    send({ type: 'resize_viewport', width: viewportSize.width, height: viewportSize.height })
+  }, [viewportSize?.width, viewportSize?.height, connected, interactive, canControl, session])
   // The frame is drawn with object-contain, so the element box includes any
   // letterbox bars. Map pointer positions through the actually painted area.
   function point(clientX: number, clientY: number) {
@@ -740,27 +810,41 @@ export default function WorkflowLiveBrowser({ workspacePath, scopeNoun = 'workfl
   }
 
   return (
-    <section className={`live-browser flex min-h-0 flex-1 flex-col overflow-hidden bg-background ${expanded ? 'fixed inset-0 z-50' : 'relative'}`} aria-label={`Live ${scopeNoun} browser`}>
-      <WorkspaceViewHeader
-          className="live-browser-bar"
-          local={expanded}
-          icon={Monitor}
-          title="Browser"
-          context={<>{browserPicker}<span className="inline-flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground" role="status" title={singleBrowserLabel}><span className={`h-2 w-2 rounded-full ${statusDot}`} aria-hidden="true" />{statusLabel}</span>{lastAction}</>}
-          actions={<>
-            {overview && <button type="button" className={tertiaryButtonClass} onClick={() => { setOverviewOpen(true); setExpanded(false); setMenuOpen(false) }}><ArrowLeft className="mr-1 h-3.5 w-3.5" />Browser</button>}
+    <section className={`live-browser flex min-h-0 flex-1 flex-col overflow-hidden bg-background ${expanded ? 'fixed inset-0 z-50' : 'relative'}`} aria-label={`Live ${scopeNoun} browser`} data-testid={embedded ? 'dev-preview-live-browser' : undefined}>
+      {embedded ? (
+        <div className="flex flex-wrap items-center gap-2 border-b border-border bg-muted/40 px-2.5 py-1 text-[11px] text-muted-foreground">
+          <span className="inline-flex shrink-0 items-center gap-1.5 font-medium text-foreground" role="status" title={singleBrowserLabel}>
+            <span className={`h-2 w-2 rounded-full ${statusDot}`} aria-hidden="true" />
+            {embeddedLabel || 'Live Browser'} · {statusLabel}
+          </span>
+          {targetUrl && <span className="min-w-0 truncate">Streaming <code className="font-mono text-[10.5px] text-foreground">{targetUrl}</code></span>}
+          <div className="ml-auto flex items-center gap-1.5">
             {startToggle}
-            {recordingIndicator}
             {contextPicker.button}
-            {pageSizeToggle}
-            {replayURL && <a href={replayURL} download="playwright-replay.mp4" className={tertiaryButtonClass}>Download video</a>}
-            {recordingNote}
-            {expandToggle}
-            {overflowMenu}
-          </>}
-      />
-      {browserSelection}
-      {slim && <BrowserChrome tabs={tabs} canSelect={canControl} interactive={interactive} address={address} onAddress={setAddress} onNavigate={navigateAddress} onHistory={action => send({ type: 'history', action })} onSelect={tab => { if (!tab.active) send({ type: 'switch_tab', tab: tab.tabId }) }} onClose={closeTab} onNew={() => send({ type: 'new_tab', url: 'about:blank' })} />}
+          </div>
+        </div>
+      ) : (
+        <WorkspaceViewHeader
+            className="live-browser-bar"
+            local={expanded}
+            icon={Monitor}
+            title="Browser"
+            context={<>{browserPicker}<span className="inline-flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground" role="status" title={singleBrowserLabel}><span className={`h-2 w-2 rounded-full ${statusDot}`} aria-hidden="true" />{statusLabel}</span>{lastAction}</>}
+            actions={<>
+              {overview && <button type="button" className={tertiaryButtonClass} onClick={() => { setOverviewOpen(true); setExpanded(false); setMenuOpen(false) }}><ArrowLeft className="mr-1 h-3.5 w-3.5" />Browser</button>}
+              {startToggle}
+              {recordingIndicator}
+              {contextPicker.button}
+              {pageSizeToggle}
+              {replayURL && <a href={replayURL} download="playwright-replay.mp4" className={tertiaryButtonClass}>Download video</a>}
+              {recordingNote}
+              {expandToggle}
+              {overflowMenu}
+            </>}
+        />
+      )}
+      {!embedded && browserSelection}
+      {!embedded && slim && <BrowserChrome tabs={tabs} canSelect={canControl} interactive={interactive} address={address} onAddress={setAddress} onNavigate={navigateAddress} onHistory={action => send({ type: 'history', action })} onSelect={tab => { if (!tab.active) send({ type: 'switch_tab', tab: tab.tabId }) }} onClose={closeTab} onNew={() => send({ type: 'new_tab', url: 'about:blank' })} />}
       {error && <p className="px-3 py-1.5 text-xs text-destructive" role="alert">{error}</p>}
 
       {replayURL ? <video controls preload="metadata" src={replayURL} poster={lastPlaywrightFrame?.workspace === workspacePath && lastPlaywrightFrame.session === session ? lastPlaywrightFrame.frame : undefined} aria-label="Playwright test recording" className="min-h-0 w-full flex-1 bg-black object-contain" /> : displayFrame ? <div className="live-browser-viewport relative min-h-0 flex-1 bg-black/90">
