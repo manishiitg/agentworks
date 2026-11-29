@@ -40,7 +40,22 @@ async function saveFilter(change: Partial<Saved>) {
 
 export function useMenuFilter(enabled = true) {
   const state = useMenuFilterStore()
-  useEffect(() => enabled ? liveFeed.subscribe(['menu_filter'], null, () => { void loadFilter() }) : undefined, [enabled])
+  useEffect(() => {
+    if (!enabled) return
+    let dirtyWhileHidden = false
+    const onVisible = () => {
+      if (!document.hidden && dirtyWhileHidden) {
+        dirtyWhileHidden = false
+        void loadFilter()
+      }
+    }
+    const unsubscribe = liveFeed.subscribe(['menu_filter'], null, () => {
+      if (document.hidden) { dirtyWhileHidden = true; return }
+      void loadFilter()
+    })
+    document.addEventListener('visibilitychange', onVisible)
+    return () => { unsubscribe(); document.removeEventListener('visibilitychange', onVisible) }
+  }, [enabled])
   useEffect(() => { if (enabled && !state.loaded) void loadFilter() }, [enabled, state.loaded])
   return { error: state.error, filter: state.filter, network: state.network, pick: (next: MenuFilter, network?: string) => void saveFilter({ filter: next, ...(network === undefined ? {} : { network }) }) }
 }

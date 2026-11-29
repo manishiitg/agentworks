@@ -5,6 +5,7 @@ export { APPLE_MONO_FONT, codeFontFamily } from './appearanceTheme'
 export type { AppearanceProfile } from './appearanceTheme'
 
 let requestVersion = 0
+let inFlightLoad: { scope: string; version: number; promise: Promise<void> } | null = null
 
 /** The server's document as sent: the server decides what a valid theme is. */
 export function readDocument(data: AppearanceRead): AppearanceDocument & { preview: AppearanceTheme | null } {
@@ -36,7 +37,7 @@ export const shownMode = (state: Pick<State, 'display' | 'profile'>) => state.di
 
 export const useAppearanceStore = create<State>((set, get) => ({
   current: defaultAppearance(), saved: [], profile: 'dark', preview: null, display: null, background: null, scope: '', loaded: false, loadedAt: 0, saving: false, error: '',
-  resetScope: scope => { requestVersion++; set({ scope, current: defaultAppearance(), saved: [], preview: null, display: null, profile: 'dark', loaded: false, loadedAt: 0, saving: false, error: '', guide: undefined }) },
+  resetScope: scope => { requestVersion++; inFlightLoad = null; set({ scope, current: defaultAppearance(), saved: [], preview: null, display: null, profile: 'dark', loaded: false, loadedAt: 0, saving: false, error: '', guide: undefined }) },
   setPreview: preview => set({ preview, profile: (preview ?? get().current).mode, error: '' }),
   setDisplay: display => set({ display }),
   setBackground: background => {
@@ -51,13 +52,19 @@ export const useAppearanceStore = create<State>((set, get) => ({
   load: async (scope, options) => {
     if (get().preview || get().saving) return
     if (!options?.force && get().loaded && Date.now() - get().loadedAt < FRESH_MS) return
+    if (inFlightLoad && inFlightLoad.scope === scope) return inFlightLoad.promise
     const version = ++requestVersion
-    try {
-      const { data } = await api.get<AppearanceDocument>('/api/appearance', { skipSessionContext: true })
-      if (get().scope !== scope || requestVersion !== version || get().preview || get().saving) return
-      const { current, saved, guide } = readDocument(data)
-      set({ current, saved, guide, profile: current.mode, loaded: true, loadedAt: Date.now(), error: '' })
-    } catch { if (get().scope === scope && requestVersion === version) set({ error: 'Could not load your appearance. The server may need an update; try again.', loaded: false }) }
+    const promise = (async () => {
+      try {
+        const { data } = await api.get<AppearanceDocument>('/api/appearance', { skipSessionContext: true })
+        if (get().scope !== scope || requestVersion !== version || get().preview || get().saving) return
+        const { current, saved, guide } = readDocument(data)
+        set({ current, saved, guide, profile: current.mode, loaded: true, loadedAt: Date.now(), error: '' })
+      } catch { if (get().scope === scope && requestVersion === version) set({ error: 'Could not load your appearance. The server may need an update; try again.', loaded: false }) }
+      finally { if (inFlightLoad?.version === version) inFlightLoad = null }
+    })()
+    inFlightLoad = { scope, version, promise }
+    return promise
   },
   change: async (operation, theme, name, replace = true) => {
     if (get().saving) return false

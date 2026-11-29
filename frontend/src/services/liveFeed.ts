@@ -3,10 +3,11 @@
 // The server sends "X changed" notices, never data; panels refetch through
 // their normal endpoints. Chat conversations keep their own per-session
 // streams and never use this. See docs/design/live_update_feed.md.
-import { connectionApiBase, getApiBaseUrl, getAuthToken } from './api'
+import { connectionApiBase, getApiBaseUrl, getAuthToken, onAuthTokenChange, setAuthToken } from './api'
 import { remoteProjectConnection } from '../utils/remoteSessions'
 import { getRawActiveWorkspaceId } from '../utils/desktopConnection'
 import { readEventStream } from '../../shared/session/eventStream'
+import { onChatIdentityInvalidate } from '../utils/chatIdentity'
 
 // Keep in sync with agent_go/internal/livefeed/livefeed.go.
 export type LiveFeedKind = 'account_limits' | 'vault_connections' | 'menu_filter' | 'appearance' | 'sessions' | 'schedules' | 'notifications' | 'human_inputs' | 'report' | 'plan' | 'ui_control' | 'browser' | 'crew_panel' | 'agent_groups'
@@ -32,7 +33,15 @@ type Listener = {
 // After this many consecutive failed connects the feed reports 'offline' so
 // panels fall back to their timers, and retries slowly in the background.
 const MAX_FAST_RETRIES = 3
+const FAST_RETRY_MS = 1_000
 const SLOW_RETRY_MS = 60_000
+// Server sends `: heartbeat` every 15s; 45s of silence catches half-open TCP/NAT drops.
+const SILENCE_WATCHDOG_MS = 45_000
+const WATCHDOG_CHECK_MS = 5_000
+
+function jitteredDelayMs(baseMs: number): number {
+  return Math.max(100, Math.round(baseMs * (0.75 + Math.random() * 0.5)))
+}
 
 // "Workflow/<folder>/anything" -> "Workflow/<folder>" (and "Crew/<id>/…" ->
 // "Crew/<id>" for shared crews), matching the server.
@@ -45,7 +54,12 @@ export function liveFeedWorkflowRoot(path: string | null | undefined): string | 
 class LiveFeed {
   private readonly baseUrl: () => string
   private readonly followsRemoteProjects: boolean
-  constructor(baseUrl: () => string, followsRemoteProjects = false) { this.baseUrl = baseUrl; this.followsRemoteProjects = followsRemoteProjects }
+  private readonly onDispose?: () => void
+  constructor(baseUrl: () => string, followsRemoteProjects = false, onDispose?: () => void) {
+    this.baseUrl = baseUrl
+    this.followsRemoteProjects = followsRemoteProjects
+    this.onDispose = onDispose
+  }
   private source: AbortController | null = null
   private connectionKey = ''
   private listeners = new Set<Listener>()
@@ -54,6 +68,53 @@ class LiveFeed {
   private failures = 0
   private everConnected = false
   private retryTimer: ReturnType<typeof setTimeout> | null = null
+  // Set to the rejected token value on HTTP 401/403 so we stop hammering until auth changes.
+  private authBlockedToken: string | null | undefined = undefined
+  private networkListenersBound = false
+
+  private readonly onOnline = () => {
+    if (this.listeners.size === 0 || this.authBlockedToken !== undefined) return
+    if (this.retryTimer) {
+      clearTimeout(this.retryTimer)
+      this.retryTimer = null
+    }
+    if (!this.source) {
+      this.failures = 0
+      void this.open()
+    }
+  }
+
+  private readonly onOffline = () => {
+    if (this.retryTimer) {
+      clearTimeout(this.retryTimer)
+      this.retryTimer = null
+    }
+    if (this.source) {
+      this.source.abort()
+      this.source = null
+    }
+    this.setStatus('offline')
+  }
+
+  private bindNetworkListeners() {
+    if (this.networkListenersBound || typeof window === 'undefined') return
+    window.addEventListener('online', this.onOnline)
+    window.addEventListener('offline', this.onOffline)
+    this.networkListenersBound = true
+  }
+
+  private unbindNetworkListeners() {
+    if (!this.networkListenersBound || typeof window === 'undefined') return
+    window.removeEventListener('online', this.onOnline)
+    window.removeEventListener('offline', this.onOffline)
+    this.networkListenersBound = false
+  }
+
+  forProject(project?: string | null): LiveFeed {
+    const remote = this.followsRemoteProjects ? remoteProjectConnection(project) : undefined
+    if (remote && remote !== getRawActiveWorkspaceId()) return connectionLiveFeed(connectionApiBase(remote))
+    return this
+  }
 
   getStatus(): LiveFeedStatus {
     return this.status
@@ -66,10 +127,11 @@ class LiveFeed {
 
   subscribe(kinds: readonly LiveFeedKind[], workflow: string | null, onChange: (notice?: LiveFeedNotice) => void, project: string | null = null): () => void {
     // A server project opened in place (#3383) hears about its changes from its own server.
-    const remote = this.followsRemoteProjects ? remoteProjectConnection(project) : undefined
-    if (remote && remote !== getRawActiveWorkspaceId()) return connectionLiveFeed(connectionApiBase(remote)).subscribe(kinds, workflow, onChange, project)
+    const target = this.forProject(project)
+    if (target !== this) return target.subscribe(kinds, workflow, onChange, project)
     const listener: Listener = { kinds: new Set(kinds), workflow: liveFeedWorkflowRoot(workflow) ?? workflow, project, onChange }
     this.listeners.add(listener)
+    this.bindNetworkListeners()
     this.ensureOpen()
     return () => {
       this.listeners.delete(listener)
@@ -77,28 +139,79 @@ class LiveFeed {
     }
   }
 
+  reset(options?: { reopen?: boolean }) {
+    this.authBlockedToken = undefined
+    this.everConnected = false
+    this.connectionKey = ''
+    if (this.retryTimer) clearTimeout(this.retryTimer)
+    this.retryTimer = null
+    this.source?.abort()
+    this.source = null
+    this.failures = 0
+    this.setStatus('offline')
+    if (this.listeners.size === 0) {
+      this.unbindNetworkListeners()
+      this.onDispose?.()
+      return
+    }
+    if (options?.reopen !== false) this.ensureOpen()
+  }
+
+  handleAuthTokenChange(token: string | null) {
+    if (!token) {
+      this.reset({ reopen: false })
+      return
+    }
+    // Silent same-user token renewal keeps the existing live stream open.
+    if (this.source && this.authBlockedToken === undefined) return
+    if (this.authBlockedToken !== undefined && this.authBlockedToken === token) return
+    this.authBlockedToken = undefined
+    if (this.listeners.size > 0) {
+      if (this.retryTimer) {
+        clearTimeout(this.retryTimer)
+        this.retryTimer = null
+      }
+      this.failures = 0
+      this.ensureOpen()
+    }
+  }
+
   private setStatus(status: LiveFeedStatus) {
     if (this.status === status) return
     this.status = status
-    for (const cb of this.statusListeners) cb(status)
+    for (const cb of [...this.statusListeners]) {
+      try { cb(status) } catch (error) { console.error('[liveFeed] status listener failed:', error) }
+    }
   }
 
   private ensureOpen() {
-    const key = `${this.baseUrl()}\n${getAuthToken() ?? ''}`
-    if (this.connectionKey && this.connectionKey !== key) this.close()
+    const key = this.baseUrl()
+    if (this.connectionKey && this.connectionKey !== key) this.close(false)
     this.connectionKey = key
     if (this.source || this.retryTimer || typeof fetch === 'undefined') return
-    this.open()
+    const token = getAuthToken()
+    if (this.authBlockedToken !== undefined && this.authBlockedToken === token) {
+      this.setStatus('offline')
+      return
+    }
+    void this.open()
   }
 
   private async open() {
     this.retryTimer = null
     if (this.listeners.size === 0) return
-    const url = `${this.baseUrl().replace(/\/+$/, '')}/api/live`
     const token = getAuthToken()
+    if (this.authBlockedToken !== undefined && this.authBlockedToken === token) {
+      this.setStatus('offline')
+      return
+    }
+    const url = `${this.baseUrl().replace(/\/+$/, '')}/api/live`
     if (this.status !== 'offline' || !this.everConnected) this.setStatus('connecting')
     const source = new AbortController()
     this.source = source
+    let watchdogAborted = false
+    let authRejected = false
+    let watchdog: ReturnType<typeof setInterval> | null = null
     try {
       const response = await fetch(url, {
         headers: { Accept: 'text/event-stream', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
@@ -106,8 +219,28 @@ class LiveFeed {
         cache: 'no-store',
         signal: source.signal,
       })
+      const renewed = response.headers?.get?.('x-renewed-token')
+      if (renewed && token && token === getAuthToken()) {
+        setAuthToken(renewed)
+      }
+      if (response.status === 401 || response.status === 403) {
+        authRejected = true
+        this.authBlockedToken = token
+        this.setStatus('offline')
+        return
+      }
       if (!response.ok || !response.body) throw new Error(`live stream HTTP ${response.status}`)
+      this.authBlockedToken = undefined
+      let lastActivityAt = Date.now()
+      const markActivity = () => { lastActivityAt = Date.now() }
+      watchdog = setInterval(() => {
+        if (Date.now() - lastActivityAt > SILENCE_WATCHDOG_MS) {
+          watchdogAborted = true
+          source.abort()
+        }
+      }, WATCHDOG_CHECK_MS)
       await readEventStream(response.body, source.signal, ({ event, data }) => {
+        markActivity()
         if (event === 'resync') {
           this.failures = 0
           this.setStatus('live')
@@ -118,39 +251,50 @@ class LiveFeed {
         } else if (event === 'change') {
           let notice: LiveFeedNotice
           try { notice = JSON.parse(data) } catch { return }
-          for (const listener of this.listeners) {
+          for (const listener of [...this.listeners]) {
             if (!listener.kinds.has(notice.kind)) continue
             if (notice.workflow && listener.workflow && listener.workflow !== notice.workflow) continue
             if (notice.project && listener.project && listener.project !== notice.project) continue
-            listener.onChange(notice)
+            try { listener.onChange(notice) } catch (error) { console.error('[liveFeed] listener failed:', error) }
           }
         }
-      })
+      }, markActivity)
     } catch {
       // The existing panels poll while offline; retry the stream below.
     } finally {
-      if (this.source === source && !source.signal.aborted) {
-        source.abort()
+      if (watchdog) clearInterval(watchdog)
+      if (this.source === source) {
+        const shouldRetry = !authRejected && this.listeners.size > 0 && (!source.signal.aborted || watchdogAborted)
+        if (!source.signal.aborted) source.abort()
         this.source = null
-        this.failures += 1
-        const offline = this.failures >= MAX_FAST_RETRIES
-        this.setStatus(offline ? 'offline' : 'connecting')
-        this.retryTimer = setTimeout(() => { void this.open() }, offline ? SLOW_RETRY_MS : 1000)
+        if (shouldRetry) {
+          this.failures += 1
+          const offline = this.failures >= MAX_FAST_RETRIES
+          this.setStatus(offline ? 'offline' : 'connecting')
+          const delay = jitteredDelayMs(offline ? SLOW_RETRY_MS : FAST_RETRY_MS)
+          this.retryTimer = setTimeout(() => { void this.open() }, delay)
+        }
       }
     }
   }
 
   private notifyAll() {
-    for (const listener of this.listeners) listener.onChange()
+    for (const listener of [...this.listeners]) {
+      try { listener.onChange() } catch (error) { console.error('[liveFeed] resync listener failed:', error) }
+    }
   }
 
-  private close() {
+  private close(dispose = true) {
     if (this.retryTimer) clearTimeout(this.retryTimer)
     this.retryTimer = null
     this.source?.abort()
     this.source = null
     this.failures = 0
     this.setStatus('offline')
+    if (dispose) {
+      this.unbindNetworkListeners()
+      this.onDispose?.()
+    }
   }
 }
 
@@ -161,6 +305,34 @@ const connectionFeeds = new Map<string, LiveFeed>()
  * server sends the same "changed" notices as on its own site; the stream closes when nothing listens. */
 export function connectionLiveFeed(base: string): LiveFeed {
   let feed = connectionFeeds.get(base)
-  if (!feed) connectionFeeds.set(base, feed = new LiveFeed(() => base))
+  if (!feed) {
+    const created: LiveFeed = new LiveFeed(() => base, false, () => {
+      if (connectionFeeds.get(base) === created) connectionFeeds.delete(base)
+    })
+    connectionFeeds.set(base, created)
+    feed = created
+  }
   return feed
 }
+
+export function liveFeedForProject(project?: string | null): LiveFeed {
+  return liveFeed.forProject(project)
+}
+
+export function resetLiveFeeds(options?: { reopen?: boolean }): void {
+  liveFeed.reset(options)
+  for (const feed of [...connectionFeeds.values()]) {
+    feed.reset(options)
+  }
+}
+
+onAuthTokenChange(token => {
+  liveFeed.handleAuthTokenChange(token)
+  for (const feed of [...connectionFeeds.values()]) {
+    feed.handleAuthTokenChange(token)
+  }
+})
+
+onChatIdentityInvalidate(() => {
+  resetLiveFeeds({ reopen: false })
+})
