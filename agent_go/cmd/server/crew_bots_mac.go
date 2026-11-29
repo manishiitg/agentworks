@@ -93,18 +93,8 @@ func macBotServer(ctx context.Context, owner string, bot string) (desktopConnect
 	return desktopConnection{}, fmt.Errorf("This bot is not shared with you on any server this Mac is signed in to. See bots action=list.")
 }
 
-// handleMacProjectBots serves the bots routes on a Mac. A project here makes no bots, so its right menu lists none.
-// GET  /api/bots/project?project_id=           the bots made from a project here: none
+// handleMacProjectBots answers the bots routes on a Mac: bots live on servers, which the app reads through its sign-ins.
 func (api *StreamingAPI) handleMacProjectBots(w http.ResponseWriter, r *http.Request) {
-	claims := GetUserFromContext(r.Context())
-	if claims == nil || claims.UserID == "" {
-		externalError(w, 401, "authentication_required", "Sign in to use bots.")
-		return
-	}
-	if r.Method == http.MethodGet && strings.HasSuffix(strings.TrimSuffix(r.URL.Path, "/"), "/bots/project") {
-		externalJSON(w, map[string]any{"bots": []crewMadeBot{}})
-		return
-	}
 	externalError(w, 404, "server_only", "Bots are made and used on the server; this Mac's agents use them through your sign-in.")
 }
 

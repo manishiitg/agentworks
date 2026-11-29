@@ -294,40 +294,6 @@ func crewBotRecordByID(bot string) (projectOwnerRecord, bool) {
 	return rec, isBot
 }
 
-// crewMadeBot is one of a project's own agents that is a bot, as the project's right menu lists it ("Bots made here").
-type crewMadeBot struct {
-	userAvatarFields
-	ID   string `json:"id"`
-	Name string `json:"name"`
-	Icon string `json:"icon,omitempty"`
-	// Line is who may use it and what it offers, worded by the server (the audience only for its maker).
-	Line string `json:"line"`
-}
-
-// crewProjectMadeBots are the bots made from a project's own agents (#4545, owner 29 Nov: bots are used anywhere by
-// the people they are shared with, and a project lists only the bots made from it). Only people who work in the project
-// see the list.
-func crewProjectMadeBots(ctx context.Context, caller, projectID string) ([]crewMadeBot, error) {
-	rec, ok := crewOwnerRecordAt(crewProjectRootByID(projectID))
-	if !ok {
-		return nil, fmt.Errorf("Project not found.")
-	}
-	if caller != rec.OwnerID && !containsID(rec.CoOwners, caller) && !crewIsProjectUser(crewBotRoot(rec), caller) {
-		return nil, fmt.Errorf("Only people who work in this project see its bots.")
-	}
-	out := []crewMadeBot{}
-	for _, key := range crewBotKeys(rec) {
-		tab, found := crewBotAgent(ctx, rec, key)
-		if !found {
-			continue
-		}
-		bot := rec.Bots[key]
-		line := crewTabBotFor(key, bot, caller).Line
-		out = append(out, crewMadeBot{userAvatarFields: crewBotAvatarFields(key, bot), ID: key, Name: firstNonEmptyTrimmed(tab.Identity.Name, tab.Record.Title, "Agent"), Icon: bot.Icon, Line: line})
-	}
-	return out, nil
-}
-
 // crewBotChange is the maker's edit of one agent's bot. Nil fields keep what is saved.
 type crewBotChange struct {
 	Workspace string    `json:"workspace"`
@@ -718,7 +684,6 @@ func crewBotWorkflowCallReadable(claims *UserClaims, call *crewFunctionCall) boo
 // POST /api/bots/ask                      ask a bot (a Mac project's agents, through the Mac's sign-in)
 // GET  /api/bots/read?inbox_id=           read the bot's answer to an ask
 // GET  /api/bots/avatar?bot=&revision=   the bot's photo, for someone it admits
-// GET  /api/bots/project?project_id=      the bots made from a project's own agents (its right menu)
 func (api *StreamingAPI) handleCrewBots(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	if IsLocalMode() && !IsMultiUserMode() {
@@ -754,13 +719,6 @@ func (api *StreamingAPI) handleCrewBots(w http.ResponseWriter, r *http.Request) 
 		api.externalBotsCall(w, r, map[string]any{"action": "read", "inbox_id": r.URL.Query().Get("inbox_id")})
 	case r.Method == http.MethodGet && strings.HasSuffix(path, "/bots"):
 		externalJSON(w, map[string]any{"bots": crewBotsFor(r.Context(), caller)})
-	case r.Method == http.MethodGet && strings.HasSuffix(path, "/bots/project"):
-		bots, err := crewProjectMadeBots(r.Context(), caller, r.URL.Query().Get("project_id"))
-		if err != nil {
-			externalError(w, 403, "not_allowed", err.Error())
-			return
-		}
-		externalJSON(w, map[string]any{"bots": bots})
 	case r.Method == http.MethodGet && strings.HasSuffix(path, "/bots/agent"):
 		state, err := crewBotState(r.Context(), caller, r.URL.Query().Get("workspace"), r.URL.Query().Get("agent"))
 		if err != nil {
