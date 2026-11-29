@@ -14,7 +14,7 @@ type Tracer interface {
 	// EmitLLMEvent emits a typed LLM event from providers
 	EmitLLMEvent(event LLMEvent) error
 
-	// Trace management methods for Langfuse hierarchy
+	// Trace management
 	StartTrace(name string, input interface{}) TraceID
 	EndTrace(traceID TraceID, output interface{})
 }

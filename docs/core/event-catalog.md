@@ -221,7 +221,6 @@ Producers (corrected 2026-09-22; previously misattributed to `cache_hit`):
 - `mcpagent/agent/conversation.go` (`NewCacheHitEvent`, `NewCacheOperationStartEvent` → `emitTypedEvent`)
 All `CacheEvent` constructors return wire type `cache_event` via `GetEventType() → GenericCache`; the `cache_hit`/`cache_miss`/`cache_write`/`cache_expired`/`cache_cleanup`/`cache_error`/`cache_operation_start` wire strings are never produced.
 Consumers:
-- `mcpagent/observability/*` tracers (Langfuse/LangSmith spans)
 Dropped at `BaseEventBridge.SKIP_EVENTS` + `EventStore.NEVER_SHOW_EVENTS`, so never reaches polling/SSE; dedicated renderer (`CacheEvent.tsx`) deleted 2026-09-22 and the type added to `NON_TRANSCRIPT_TYPES` as defense-in-depth (mirrors `streaming_*`), covered by `terminalEventTranscript.test.ts`.
 
 ## `cache_expired` — REMOVED
@@ -587,13 +586,12 @@ Deleted 2026-09-22 (batch 4, bare name only): the carrier struct + constructor s
 
 ## `mcp_server_connection_end` — OBSERVABILITY-ONLY
 
-Kept 2026-09-22: emitted per MCP connect (`connection_session.go`, via `ag.tracers` incl. the streaming tracer) and consumed by Langfuse + LangSmith connection-span handlers — a genuine backend purpose. Never had a frontend consumer, so on 2026-09-22 it was added to bridge `SKIP_EVENTS`, store `NEVER_SHOW_EVENTS`, and frontend `NON_TRANSCRIPT_TYPES` (covered by `terminalEventTranscript.test.ts`) to stop it rendering as an "Unknown Event Type" card. Tracers receive it before the bridge, so spans are unaffected.
+Kept 2026-09-22: emitted per MCP connect (`connection_session.go`, via `ag.tracers` incl. the streaming tracer) (the Langfuse and LangSmith tracers that turned it into spans were removed on 2026-11-29). Never had a frontend consumer, so on 2026-09-22 it was added to bridge `SKIP_EVENTS`, store `NEVER_SHOW_EVENTS`, and frontend `NON_TRANSCRIPT_TYPES` (covered by `terminalEventTranscript.test.ts`) to stop it rendering as an "Unknown Event Type" card. Tracers receive it before the bridge, so spans are unaffected.
 
 Producers:
 - `mcpagent/agent/connection_session.go`
 - `mcp-agent-builder-go/agent_go/cmd/schema-gen/main.go`
 Consumers:
-- `mcpagent/observability/langfuse_tracer.go`, `langsmith_tracer.go` (connection spans)
 
 ## `mcp_server_connection_error` — REMOVED
 
@@ -601,13 +599,12 @@ Deleted 2026-09-22: const (`mcpagent/events/types.go`), struct (`mcpagent/events
 
 ## `mcp_server_connection_start` — OBSERVABILITY-ONLY
 
-Kept 2026-09-22: emitted per MCP connect (`connection_session.go`, via `ag.tracers` incl. the streaming tracer) and consumed by Langfuse + LangSmith connection-span handlers — a genuine backend purpose. Never had a frontend consumer, so on 2026-09-22 it was added to bridge `SKIP_EVENTS`, store `NEVER_SHOW_EVENTS`, and frontend `NON_TRANSCRIPT_TYPES` (covered by `terminalEventTranscript.test.ts`) to stop it rendering as an "Unknown Event Type" card. Tracers receive it before the bridge, so spans are unaffected.
+Kept 2026-09-22: emitted per MCP connect (`connection_session.go`, via `ag.tracers` incl. the streaming tracer) (the Langfuse and LangSmith tracers that turned it into spans were removed on 2026-11-29). Never had a frontend consumer, so on 2026-09-22 it was added to bridge `SKIP_EVENTS`, store `NEVER_SHOW_EVENTS`, and frontend `NON_TRANSCRIPT_TYPES` (covered by `terminalEventTranscript.test.ts`) to stop it rendering as an "Unknown Event Type" card. Tracers receive it before the bridge, so spans are unaffected.
 
 Producers:
 - `mcpagent/agent/connection_session.go`
 - `mcp-agent-builder-go/agent_go/cmd/schema-gen/main.go`
 Consumers:
-- `mcpagent/observability/langfuse_tracer.go`, `langsmith_tracer.go` (connection spans)
 
 ## `mcp_server_discovery` — REMOVED
 

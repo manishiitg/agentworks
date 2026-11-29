@@ -26,7 +26,7 @@ Integrate the Claude Code CLI adapter into the MCP Agent system (`mcpagent`), en
 | `Ask` / `AskWithHistory` | **Works** | Core chat functionality |
 | Streaming | **Auto-enabled** | Required for tool call observability events |
 | Tool Call Events (start/end) | **Works** | Parsed from CLI stream events with args, result, duration |
-| Langfuse/LangSmith Tracing | **Works** | Events use standard `ToolCallStartEvent`/`ToolCallEndEvent` |
+| Tracer events | **Works** | Events use standard `ToolCallStartEvent`/`ToolCallEndEvent` |
 | Context Offloading | **Silently disabled** | CLI handles natively |
 | Context Summarization | **Error if enabled** | CLI handles natively |
 | Context Editing | **Error if enabled** | CLI handles natively |
@@ -96,7 +96,7 @@ In both `NewAgent` and `NewAgentWithObservability`:
 *   `StreamChunkTypeToolCallStart` → Emits `ToolCallStartEvent` via `EmitTypedEvent` with turn, tool name, correlation IDs.
 *   `StreamChunkTypeToolCallEnd` → Emits `ToolCallEndEvent` via `EmitTypedEvent` with tool name, result, duration, model ID, and ToolCallID for correlation.
 
-These events use the exact same `AgentEvent` structures as native tool execution, so all downstream consumers (Langfuse spans, event listeners, frontend EventDisplay) work without changes.
+These events use the exact same `AgentEvent` structures as native tool execution, so all downstream consumers (event listeners, frontend EventDisplay) work without changes.
 
 #### MCP Config Injection (`agent/llm_generation.go`)
 *   `executeLLM` injects the MCP config via `WithMCPConfig` call option.

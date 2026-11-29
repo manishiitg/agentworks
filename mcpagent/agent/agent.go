@@ -80,7 +80,7 @@ func withCodingAgentSecretEnvironment(environment map[string]string) agentOption
 // event streaming. Multiple tracers can be added by calling this option multiple times.
 //
 // Parameters:
-//   - tracer: The observability tracer implementation (e.g., Langfuse, Console, etc.).
+//   - tracer: The observability tracer implementation (e.g. the streaming tracer).
 //
 // Default: No tracers (unless newAgentWithObservability is used)
 func withTracer(tracer observability.Tracer) agentOption {
@@ -1878,7 +1878,6 @@ func newAgent(ctx context.Context, llm llmtypes.Model, configPath string, option
 		loggerv2.Int("client_count", len(ag.clients)))
 
 	// No more event listeners - events go directly to tracer
-	// Langfuse tracing is handled by the tracer itself
 
 	// 🔧 CLAUDE CODE INTEGRATION: Auto-disable incompatible features
 	logger.Debug("Checking provider for auto-disable",

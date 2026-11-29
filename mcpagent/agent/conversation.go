@@ -476,7 +476,7 @@ func askWithHistory(a *Agent, ctx context.Context, messages []llmtypes.MessageCo
 		cacheStartEvent := events.NewCacheOperationStartEvent("all-servers", "conversation_cache_validation")
 		a.emitTypedEvent(ctx, cacheStartEvent)
 
-		// Also emit to tracers for observability (Langfuse, etc.)
+		// Also emit to tracers for observability
 		mcpcache.EmitComprehensiveCacheEvent(
 			a.tracers,
 			"validation",

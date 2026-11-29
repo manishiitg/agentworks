@@ -1208,7 +1208,7 @@ if [ -n "${AGENTWORKS_ENV_FILE:-}" ]; then
 elif [ -f "$ENV_FILE_PATH" ]; then
     dev_detail "🔧 Loading environment variables from $ENV_FILE_PATH..."
     source_exported_env_file "$ENV_FILE_PATH"
-    dev_detail "✅ Environment variables loaded (including Langfuse configuration)"
+    dev_detail "✅ Environment variables loaded"
 else
     dev_detail "ℹ️  First local run: creating a minimal .env with a secure AUTH_SECRET."
 fi

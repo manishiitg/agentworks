@@ -10,9 +10,8 @@ type TraceID string
 // SpanID represents a unique identifier for a span inside a trace.
 type SpanID string
 
-// UsageMetrics holds token usage information for LLM calls (mirrors Langfuse schema).
+// UsageMetrics holds token usage information for LLM calls .
 // All fields are optional; zero-values mean unavailable.
-// Langfuse will automatically calculate costs based on model name and token usage.
 type UsageMetrics struct {
 	InputTokens  int    `json:"input,omitempty"`
 	OutputTokens int    `json:"output,omitempty"`
@@ -46,7 +45,7 @@ type Tracer interface {
 	// EmitLLMEvent emits a typed LLM event from providers
 	EmitLLMEvent(event LLMEvent) error
 
-	// Trace management methods for Langfuse hierarchy
+	// Trace management
 	StartTrace(name string, input interface{}) TraceID
 	EndTrace(traceID TraceID, output interface{})
 }
