@@ -76,6 +76,24 @@ func TestMacSharedAgentMessagingConnectionUsesCurrentAudience(t *testing.T) {
 			}
 		})
 	}
+	// Quick answer refused the owner's ask to their own In team Mac agent (reason=owner): the person themself is admitted
+	// by the Team; their attached agent still is not.
+	team := crewTeam{ProjectID: "p", OwnerID: "owner", On: true, People: []crewTeamPerson{{UserID: "member"}}}
+	team.Agents = crewTeamAgentFixtures("p", map[string]map[string]bool{"owner": {"team01": true}})
+	if err := writeCrewTeamAgentFixture(team); err != nil {
+		t.Fatal(err)
+	}
+	var ownTeamAgent string
+	for id := range team.Agents {
+		ownTeamAgent = id
+	}
+	own := agentMessageEndpoint{Kind: triggerCallerCrew, ID: "p", UserID: "owner", TeamAgentID: ownTeamAgent, ChatKey: macSharedAgentChatKey("p", "team01")}
+	if err := api.externalAuthorizeMessagePeer(t.Context(), &UserClaims{UserID: "owner"}, own, true); err != nil {
+		t.Fatalf("the owner's own ask to their In team Mac agent was refused: %v", err)
+	}
+	if err := api.externalAuthorizeMessagePeer(t.Context(), &UserClaims{UserID: "owner", AccessToken: &accesstokens.Token{BoundAgentID: "attached-agent", Scopes: []string{"messages:send"}}}, own, true); err == nil {
+		t.Fatal("the owner's attached agent reached their Mac agent through the server")
+	}
 	// Private pair-based network replies were removed in PLAT-746-890. Only
 	// the login-owned named-agent inbox may carry this private conversation.
 	private := agentMessageEndpoint{Kind: triggerCallerCrew, ID: "p", UserID: "owner", ChatKey: macSharedAgentChatKey("p", "private01")}

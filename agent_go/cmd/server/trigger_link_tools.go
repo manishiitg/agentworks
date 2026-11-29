@@ -77,8 +77,8 @@ type triggerLinkCaller struct {
 	// OwnerAuthority is true only for the person's own unrestricted external connection, decided from the validated
 	// token when the message is sent (externalOwnerAuthority); never set from arguments or a label.
 	OwnerAuthority bool
-	// TeamPanel is true only when the signed-in person answers a Needs-you card in their own Team panel (#2853); set by
-	// that server route, never from arguments. It lets the person reach their own In team agents, as their website does.
+	// TeamPanel is true only when the signed-in person answers a Needs-you card in their own Team panel (#2853) or asks
+	// from their own Ask box without an agent identity; set by those server routes, never from arguments. It lets the person reach their own In team agents, as their website does.
 	TeamPanel bool
 	Stamp     triggerCaller
 	Label     string

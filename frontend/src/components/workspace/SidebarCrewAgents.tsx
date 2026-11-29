@@ -439,8 +439,9 @@ function AgentRow({ agent, status, active, dragging, onDrag, popup, reordering, 
   // The program the chat runs now, as the agent card shows it.
   const provider = useChatStore(store => { const meta = store.chatTabs[agent.tabId]?.metadata; return meta?.agentProfileEngine || meta?.agentProfileChatProvider })
   const markUnread = useChatStore(store => store.markTabUnread)
-  // Only a quiet or failed agent can go back on the to-read list; working, needs-you and unread rows already show a mark.
-  const canMarkUnread = state === null || state === 'failed'
+  // Only your own quiet or failed agent can go back on the to-read list; working, needs-you and unread rows already
+  // show a mark, and a teammate's agent is not on your to-read list.
+  const canMarkUnread = !agent.ownerId && (state === null || state === 'failed')
   const [menu, setMenu] = useState(false)
   const [pickingParent, setPickingParent] = useState(false)
   const [dropState, setDropState] = useState<{ mode: RowDropMode; reason?: string }>({ mode: null })
