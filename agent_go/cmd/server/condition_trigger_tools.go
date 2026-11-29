@@ -141,7 +141,7 @@ func (c *conditionService) manage(ctx context.Context, owner, profile, project s
 		includeCompleted, _ := args["include_completed"].(bool)
 		var jobs []productScheduleJob
 		var err error
-		if summary && base.Profile.ID == crewProfileID {
+		if base.Profile.ID == crewProfileID && base.WatcherSource != nil {
 			jobs, err = c.summaryJobs(ctx, base)
 		} else {
 			jobs, err = c.s.JobsForUser(ctx, owner)
