@@ -11,6 +11,8 @@ export const useSidebarExpansionStore = create<{
   setConnectionIcon: (id: string, icon: string) => void
   renameConnection: (id: string, name: string) => void
   toggle: (key: string, initiallyExpanded?: boolean) => void
+  /** Expand one item while collapsing sibling items sharing the same scope prefix (owner, 29 Nov). */
+  openExclusive: (prefix: string, key: string) => void
 }>()(persist((set) => ({
   expanded: {},
   connectionNames: {},
@@ -18,6 +20,14 @@ export const useSidebarExpansionStore = create<{
   setConnectionIcon: (id, icon) => set(state => ({ connectionIcons: { ...state.connectionIcons, [id]: icon } })),
   renameConnection: (id, name) => set(state => ({ connectionNames: { ...state.connectionNames, [id]: name.trim().slice(0, 24) } })),
   toggle: (key, initiallyExpanded = false) => set(state => ({ expanded: { ...state.expanded, [key]: !(state.expanded[key] ?? initiallyExpanded) } })),
+  openExclusive: (prefix, key) => set(state => {
+    const next = { ...state.expanded }
+    for (const existing of Object.keys(next)) {
+      if (existing.startsWith(prefix) && existing !== key) next[existing] = false
+    }
+    next[key] = true
+    return { expanded: next }
+  }),
 }), {
   name: 'sidebar-expansion-v1',
   storage: createJSONStorage(() => ({

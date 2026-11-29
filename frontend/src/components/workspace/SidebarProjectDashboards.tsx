@@ -4,15 +4,17 @@ import api from '../../services/api'
 import { crewDashboardsTab } from '../../products/work/teamApi'
 import { useProjectDashboardPage } from '../../products/work/projectDashboardOpen'
 import { useBotsPageStore } from '../../products/work/bots/botsPageStore'
-import { sidebarAgentRowClass, sidebarGroupHeaderClass } from './sidebarAgentLayout'
+import { sidebarAgentDisclosureClass, sidebarAgentRowClass } from './sidebarAgentLayout'
 
 type Row = { key: string; title: string; workspace: string; path?: string }
 
-/** A project's dashboards in the left menu (owner, 29 Nov: "dashboards for a project in the left menu itself"): a
- * fold under its agents, closed until opened, listing the project's own published dashboards and its workflows'.
- * Artifacts stay on the Artifacts page. A click opens that dashboard full width in the main area. */
+const INLINE_DASHBOARD_LIMIT = 5
+
+/** A project's dashboards in the left menu (owner, 29 Nov): a quiet footer disclosure matching Archived/Offline,
+ * capped to 5 inline rows with an "All N dashboards…" toggle so large lists never flood the sidebar. */
 export function SidebarProjectDashboards({ projectId }: { projectId: string }) {
   const [open, setOpen] = useState(false)
+  const [showAll, setShowAll] = useState(false)
   const [rows, setRows] = useState<Row[]>([])
   const current = useProjectDashboardPage(state => state.page?.projectId === projectId ? state.page.path || state.page.workspace : undefined)
   useEffect(() => {
@@ -35,17 +37,21 @@ export function SidebarProjectDashboards({ projectId }: { projectId: string }) {
     useProjectDashboardPage.getState().open({ projectId, workspace: row.workspace, path: row.path, title: row.title })
     window.dispatchEvent(new Event('close-app-sidebar'))
   }
-  // Shown like the project's agent groups (TEAM 6): a small grey heading, here with the dashboard icon.
-  return <div role="group" aria-label="Dashboards">
-    <button type="button" aria-expanded={open} onClick={() => setOpen(value => !value)} className={sidebarGroupHeaderClass}>
+  const visibleRows = showAll ? rows : rows.slice(0, INLINE_DASHBOARD_LIMIT)
+  const hasMore = rows.length > INLINE_DASHBOARD_LIMIT
+  return <div role="group" aria-label="Dashboards" className="mt-1 border-t border-dashed border-border/70 pt-1">
+    <button type="button" aria-expanded={open} onClick={() => setOpen(value => !value)} className={sidebarAgentDisclosureClass}>
+      <ChevronRight aria-hidden="true" className={`h-3 w-3 shrink-0 transition-transform ${open ? 'rotate-90' : ''}`} />
       <LayoutDashboard aria-hidden="true" className="h-3 w-3 shrink-0" />
-      <span className="min-w-0 truncate">Dashboards</span><span className="shrink-0 font-normal tracking-normal">{rows.length}</span>
-      <span className="flex-1" /><ChevronRight aria-hidden="true" className={`h-3 w-3 shrink-0 transition-transform ${open ? 'rotate-90' : ''}`} />
+      <span className="truncate">Dashboards · {rows.length}</span>
     </button>
     {open && <div role="list" className="ml-2 border-l border-dashed border-border pl-1">
-      {rows.map(row => <button key={row.key} role="listitem" type="button" title={row.title} onClick={() => show(row)} aria-current={current === row.key ? 'page' : undefined} className={`${sidebarAgentRowClass} hover:bg-muted hover:text-foreground ${current === row.key ? 'bg-muted text-foreground' : 'text-muted-foreground'}`}>
+      {visibleRows.map(row => <button key={row.key} role="listitem" type="button" title={row.title} onClick={() => show(row)} aria-current={current === row.key ? 'page' : undefined} className={`${sidebarAgentRowClass} hover:bg-muted hover:text-foreground ${current === row.key ? 'bg-muted text-foreground' : 'text-muted-foreground'}`}>
         <span className="truncate">{row.title}</span>
       </button>)}
+      {hasMore && <button type="button" onClick={() => setShowAll(value => !value)} className={`${sidebarAgentRowClass} font-medium text-primary hover:bg-muted`}>
+        <span>{showAll ? 'Show fewer' : `All ${rows.length} dashboards…`}</span>
+      </button>}
     </div>}
   </div>
 }

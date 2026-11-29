@@ -51,6 +51,7 @@ vi.mock('./SidebarServerGroup', () => ({
 vi.mock('../../products/work/teamApi', () => ({
   useTeamTab: () => null, teamSideChats: async () => [],
   agentSetupForTab: () => null, teamAgentForTab: () => null,
+  crewDashboardsTab: async () => ({ workspace: '', items: [] }),
 }))
 vi.mock('../../products/work/OwnTerminalAgents', () => ({ OwnTerminalAgents: () => null }))
 vi.mock('../../services/llm-config-api', () => ({

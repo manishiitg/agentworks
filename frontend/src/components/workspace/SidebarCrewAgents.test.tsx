@@ -97,13 +97,13 @@ it('shows sharing marks only on shared agents and leaves private agents clean', 
  try {
   await act(async () => root.render(<SidebarCrewAgents projectId="crew" />))
   // Private and chat-hidden agents stay clean in the left menu (owner, 26 Nov);
-  // shared agents whose chat is visible always show the sharing icon (owner, 28 Nov).
+  // shared agents whose chat is visible keep their sharing icon hidden until hover/focus so names stay readable (owner, 29 Nov).
   expect(host.querySelector('[aria-current="page"] [aria-label="Only you"]')).toBeNull()
   expect(host.querySelector('[aria-label*="Agent only"]')).toBeNull()
   const chosenMark = host.querySelector('[aria-label="Shared with Ana, Sam · Full chat"]')
   expect(chosenMark).not.toBeNull()
-  expect(chosenMark?.className).toContain('inline-flex')
-  expect(chosenMark?.className).not.toContain('hidden')
+  expect(chosenMark?.className).toContain('group-hover:inline-flex')
+  expect(chosenMark?.className).toContain('hidden')
   expect(host.querySelector('[aria-label="Full chat: everyone on the Team can ask it and read its chat"]')).not.toBeNull()
   expect(host.textContent).not.toMatch(/In team unless marked with a lock|All in team/)
  } finally { f.extra = []; await act(async () => root.unmount()) }

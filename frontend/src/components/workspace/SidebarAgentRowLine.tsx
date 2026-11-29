@@ -39,21 +39,20 @@ export function AgentRowLine({ name, title, person, inTeam, setup, place, status
   onClick: () => void
 }) {
   const ago = shortAgo(lastAt)
-  const recent = Date.now() - Date.parse(lastAt || '') < RECENT_AGO_MS
   return <button type="button" role="listitem" title={title || undefined} aria-current={active ? 'page' : undefined} onClick={onClick}
-    className={`${sidebarAgentRowClass} gap-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:pr-11 ${active ? 'bg-foreground/[0.06] font-medium text-foreground' : 'text-foreground/90 hover:bg-muted hover:text-foreground'}`}>
+    className={`group ${sidebarAgentRowClass} gap-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:pr-11 ${active ? 'bg-foreground/[0.06] font-medium text-foreground' : 'text-foreground/90 hover:bg-muted hover:text-foreground'}`}>
     {grip && <GripVertical aria-hidden="true" className="h-3 w-3 shrink-0 cursor-grab text-muted-foreground" />}
     {person && <PersonInitial name={person} />}
     <span className="block min-w-0 truncate">{name}</span>
-    {/* A shared agent always shows its Team pill (owner, 28 Nov, replacing hover-only). */}
-    {inTeam && <AgentInTeamMark on={inTeam.on} share={inTeam.share} />}
+    {/* Passive metadata (Team mark, coding CLI icon, idle age) reveals on hover/focus so names stay readable at rest (owner, 29 Nov). */}
+    {inTeam && <AgentInTeamMark on={inTeam.on} share={inTeam.share} className="hidden group-hover:inline-flex group-focus-within:inline-flex" />}
     <AgentSetupMark setup={setup} />
     {/* Where it runs (owner, 15 Nov); terminal sessions keep their program mark. */}
     <AgentPlaceMark place={place} />
     {status && <span className="shrink-0 text-[10px] text-muted-foreground">{status}</span>}
     <span className="flex-1" />
     <CodingCliIcon provider={provider} className="hidden shrink-0 items-center group-hover:inline-flex group-focus-within:inline-flex" />
-    {ago && <span className={`shrink-0 text-[11px] text-muted-foreground ${recent ? '' : 'hidden group-hover:inline group-focus-within:inline'}`}>{ago}</span>}
+    {ago && <span className="hidden shrink-0 text-[11px] text-muted-foreground group-hover:inline group-focus-within:inline">{ago}</span>}
     <AgentMark state={state} asking={asking} dot />
   </button>
 }
