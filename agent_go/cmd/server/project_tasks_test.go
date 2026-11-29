@@ -4,6 +4,7 @@ import (
 	"context"
 	"strconv"
 	"testing"
+	"time"
 )
 
 // The shared Project tasks list keeps every open task however many finished
@@ -115,5 +116,34 @@ func TestProjectTaskGroupsAndDue(t *testing.T) {
 	}
 	if _, err := projectTaskGroups([]interface{}{map[string]interface{}{"name": "Other"}}); err == nil {
 		t.Fatal("a group named Other was accepted")
+	}
+}
+
+// Goals: the server, not the panel, decides on track or behind from the due
+// date, and a second reading the same day replaces the first.
+func TestProjectGoalProgress(t *testing.T) {
+	list := projectTaskList{}
+	now := time.Now()
+	created := now.Add(-10 * 24 * time.Hour).Unix()
+	due := now.Add(9 * 24 * time.Hour).Format("2006-01-02")
+	if _, err := projectGoalSet(&list, map[string]interface{}{"name": "Followers", "target": 2000.0, "start": 1000.0, "due": due}, "Lead", created); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := projectGoalSet(&list, map[string]interface{}{"name": "followers", "value": 1200.0}, "Lead", now.Unix()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := projectGoalSet(&list, map[string]interface{}{"id": "g1", "value": 1300.0}, "Lead", now.Unix()); err != nil {
+		t.Fatal(err)
+	}
+	g := projectGoalView(list, list.Goals[0], now)
+	if len(list.Goals) != 1 || len(g.Points) != 1 || g.Now != 1300 || g.Status != "behind" {
+		t.Fatalf("halfway in time at 30%%: goals %d points %d now %v status %q", len(list.Goals), len(g.Points), g.Now, g.Status)
+	}
+	list.Goals[0].Points[0].Value = 2000
+	if g := projectGoalView(list, list.Goals[0], now); g.Status != "reached" {
+		t.Fatalf("at target: status %q", g.Status)
+	}
+	if _, err := projectGoalOf(list, "g9"); err == nil {
+		t.Fatal("a task was tied to a goal that doesn't exist")
 	}
 }

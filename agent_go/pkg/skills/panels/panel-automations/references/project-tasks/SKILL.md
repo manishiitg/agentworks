@@ -76,6 +76,18 @@ The panel shows the list the way you arrange it; it is yours to keep readable.
 
 Act, don't report: a review run changes tasks and sends asks; it doesn't post a summary unless something now needs the person. Nudge a task at most once per review, and never nudge a task with `waiting` set (it is the person's turn).
 
+### Goals: drive toward a number
+
+When the person gives the project a target ("X followers to 5,000 by 31 March", "20 paying customers this quarter"), save it as a goal: `task_settings {goal: {name, target, start, due, measured, rules}}` (at most 6 at once). Then:
+
+- **Measure it:** set up a schedule (`references/project-activity/SKILL.md`, a review schedule in your own chat) that reads the number once a day and records it with `task_settings {goal: {id, value}}`. Say in `measured` where it comes from ("X profile, every morning 9:00"). The server works out on track or behind against the due date; don't judge it yourself.
+- **Plan for it:** add tasks that move the number, each with `goal_id`, and group them by goal when there is more than one. Your review runs look at the goal's status and pace before deciding what to do next.
+- **Learn:** keep `trying` to one line on what you're trying now, and `tries` to what you tried with its result and keep, testing or stopped ("Link posts: +2/post, stopped"). Drop what doesn't move the number.
+- **Posts and messages:** in mode ask, or when the goal's `rules` say to check first, put the full text in `draft`, set `waiting` ("Post this on X?") with `choices: ["Approve & post", "Edit"]`, and send it once they approve. In mode auto, post within the goal's `rules` (topics to avoid, how often).
+- **Finish:** when the number reaches the target the panel shows it as reached; confirm with `state: "reached"`, or `state: "dropped"` when the person drops it.
+
+The person adds a goal by telling any agent in chat; if no lead drives the list yet, suggest one.
+
 ## Good practice
 
 - **Titles:** say what needs doing in a few plain words, not where it came from. "Watcher list cuts off long names", not "Slack message from #bugs".
@@ -88,7 +100,7 @@ Act, don't report: a review run changes tasks and sends asks; it doesn't post a 
 
 ## Controls in the panel
 
-The side panel shows a Project tasks row with the counts; it expands in place, and a small icon inside the open list opens it wide. The list starts with "Run by an agent" (Off, Ask me, Auto), a strip saying what the lead is doing (with Pause or Resume) and ⋯ (Change setup); then the focus line, Needs you, the lead's groups (foldable, each with a done bar), Other, the done list and What the lead did. Clicking a task opens its page: what you need to do with its answer buttons, the checklist, who is working on it, linked items, what's happening and history, with Approve, Reassign, Don't chase and Move. Each button, answer and checklist tick drafts a message in the project chat; the agent who gets it makes the change:
+The side panel shows a Project tasks row with the counts; it expands in place, and a small icon inside the open list opens it wide. The list starts with "Run by an agent" (Off, Ask me, Auto), a strip saying what the lead is doing (with Pause or Resume) and ⋯ (Change setup); then the focus line, the goals (number against target, on track or behind; clicking one opens its chart, what the lead is trying and its tasks), Needs you, the lead's groups (foldable, each with a done bar), Other, the done list and What the lead did. Clicking a task opens its page: what you need to do with its answer buttons, the checklist, who is working on it, linked items, what's happening and history, with Approve, Reassign, Don't chase and Move. Each button, answer and checklist tick drafts a message in the project chat; the agent who gets it makes the change:
 
 - Pause or resume: `task_settings {paused: true|false}`. While paused, Watchers sending to the lead's chat keep their events and deliver them on resume, and the lead's schedules skip their timed runs.
 - Off, Ask me or Auto: `task_settings {mode: off|ask|auto}`.
