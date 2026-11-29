@@ -1,0 +1,217 @@
+// @vitest-environment happy-dom
+import { act } from 'react'
+import { createRoot } from 'react-dom/client'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import api from '../../services/api'
+import type { GitRepo } from '../../services/workspaceGit'
+import { GitReview } from './GitReview'
+
+vi.mock('../../services/api', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../services/api')>()
+  return {
+    ...actual,
+    default: { post: vi.fn(), get: vi.fn() },
+  }
+})
+vi.mock('./ChangesCommit', () => ({ ChangesCommit: () => null }))
+vi.mock('./ReplyFileViewer', () => ({ ReplyFileViewer: () => null }))
+vi.mock('./DiffReviewBatch', () => ({
+  DiffReviewBatchTray: () => null,
+  FileCommentCountBadge: () => null,
+}))
+vi.mock('../../stores/useChatStore', () => ({
+  useChatStore: Object.assign(
+    (selector: (s: { activeTabId: string | null; chatTabs: Record<string, unknown> }) => unknown) =>
+      selector({ activeTabId: 'tab-1', chatTabs: {} }),
+    { getState: () => ({ activeTabId: 'tab-1', chatTabs: {} }) },
+  ),
+}))
+
+Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
+
+const mainRepo: GitRepo = {
+  root: 'web-app',
+  branch: 'main',
+  ahead: 0,
+  behind: 0,
+  files: [],
+}
+
+const worktreeA: GitRepo = {
+  root: 'wt-feature-a',
+  branch: 'feat/a',
+  repository: 'web-app',
+  worktree: true,
+  ahead: 0,
+  behind: 0,
+  files: [],
+}
+
+const worktreeB: GitRepo = {
+  root: 'wt-feature-b',
+  branch: 'feat/b',
+  repository: 'web-app',
+  worktree: true,
+  ahead: 0,
+  behind: 0,
+  files: [],
+}
+
+describe('GitReview WorktreeScripts integration', () => {
+  beforeEach(() => {
+    vi.mocked(api.post).mockReset()
+    vi.mocked(api.get).mockReset()
+    window.localStorage.clear()
+  })
+
+  it('shows WorktreeScripts when viewing a worktree checkout and refreshes after Finish', async () => {
+    const onRefresh = vi.fn()
+    vi.mocked(api.post).mockImplementation(async (_path, body) => {
+      const req = body as Record<string, unknown>
+      if (req.op === 'worktree_status') {
+        return {
+          data: {
+            read_from: 'main',
+            commands: 'Setup:\n  npm ci\nActions:\n  dev: npm run dev',
+            hash: 'h-wt',
+            approval: 'approved 2026-11-29',
+            has_setup: true,
+            action_list: [{ name: 'dev', background: true }],
+            jobs: [],
+          },
+        } as never
+      }
+      if (req.op === 'worktree_finish') {
+        return { data: { status: 'removed' } } as never
+      }
+      throw new Error(`unexpected op ${String(req.op)}`)
+    })
+
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    const root = createRoot(host)
+    try {
+      await act(async () => {
+        root.render(
+          <GitReview
+            workspacePath="Crew/example"
+            sessionId="sess-1"
+            tabId="tab-1"
+            repos={[mainRepo, worktreeA]}
+            recentRepos={[]}
+            initialRepoRoot="wt-feature-a"
+            onRefresh={onRefresh}
+            onBrowse={() => {}}
+            renderChat={() => null}
+          />,
+        )
+      })
+      const strip = host.querySelector('[data-testid="worktree-scripts"]')
+      expect(strip).not.toBeNull()
+      expect(strip?.textContent).toContain('Repo setup')
+      expect(strip?.textContent).toContain('Set up')
+      expect(strip?.textContent).toContain('dev')
+
+      const finish = [...host.querySelectorAll('button')].find((b) => b.textContent === 'Finish') as HTMLButtonElement
+      await act(async () => finish.click())
+      const remove = [...host.querySelectorAll('button')].find((b) => b.textContent === 'Remove copy') as HTMLButtonElement
+      await act(async () => remove.click())
+
+      expect(vi.mocked(api.post)).toHaveBeenCalledWith(
+        '/api/workspace-git',
+        expect.objectContaining({ op: 'worktree_finish', repo: 'wt-feature-a' }),
+      )
+      expect(onRefresh).toHaveBeenCalled()
+    } finally {
+      act(() => root.unmount())
+      host.remove()
+    }
+  })
+
+  it('shows WorktreeScripts with copy label when All worktrees has one worktree alongside main', async () => {
+    vi.mocked(api.post).mockResolvedValue({
+      data: {
+        read_from: 'main',
+        commands: 'Actions:\n  checks: npm test',
+        hash: 'h-1',
+        approval: 'approved 2026-11-29',
+        action_list: [{ name: 'checks', background: false }],
+        jobs: [],
+      },
+    } as never)
+
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    const root = createRoot(host)
+    try {
+      await act(async () => {
+        root.render(
+          <GitReview
+            workspacePath="Crew/example"
+            sessionId="sess-1"
+            tabId="tab-1"
+            repos={[mainRepo, worktreeA]}
+            recentRepos={[]}
+            onRefresh={() => {}}
+            onBrowse={() => {}}
+            renderChat={() => null}
+          />,
+        )
+      })
+      const strip = host.querySelector('[data-testid="worktree-scripts"]')
+      expect(strip).not.toBeNull()
+      expect(strip?.textContent).toContain('wt-feature-a')
+    } finally {
+      act(() => root.unmount())
+      host.remove()
+    }
+  })
+
+  it('hides WorktreeScripts on a main checkout and when multiple worktrees are ambiguous under All worktrees', async () => {
+    vi.mocked(api.post).mockResolvedValue({ data: { file: 'none', repository: 'web-app' } } as never)
+
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    const root = createRoot(host)
+    try {
+      await act(async () => {
+        root.render(
+          <GitReview
+            workspacePath="Crew/example"
+            sessionId="sess-1"
+            tabId="tab-1"
+            repos={[mainRepo]}
+            recentRepos={[]}
+            onRefresh={() => {}}
+            onBrowse={() => {}}
+            renderChat={() => null}
+          />,
+        )
+      })
+      expect(host.querySelector('[data-testid="worktree-scripts"]')).toBeNull()
+      expect(host.querySelector('[data-testid="worktree-hint"]')).toBeNull()
+      expect(vi.mocked(api.post)).not.toHaveBeenCalled()
+
+      await act(async () => {
+        root.render(
+          <GitReview
+            workspacePath="Crew/example"
+            sessionId="sess-1"
+            tabId="tab-1"
+            repos={[mainRepo, worktreeA, worktreeB]}
+            recentRepos={[]}
+            onRefresh={() => {}}
+            onBrowse={() => {}}
+            renderChat={() => null}
+          />,
+        )
+      })
+      expect(host.querySelector('[data-testid="worktree-scripts"]')).toBeNull()
+      expect(host.querySelector('[data-testid="worktree-hint"]')).toBeNull()
+      expect(vi.mocked(api.post)).not.toHaveBeenCalled()
+    } finally {
+      act(() => root.unmount())
+      host.remove()
+    }
+  })
+})

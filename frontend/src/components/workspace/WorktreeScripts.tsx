@@ -15,14 +15,14 @@ export function draftInActiveChat(message: string): Promise<unknown> {
 }
 
 /** On a copy whose repository lists no setup commands: what the feature is, and Add asks the agent to write them. */
-function WorktreeHint({ repository }: { repository: string }) {
+function WorktreeHint({ repository, className = 'mx-2 mb-2' }: { repository: string; className?: string }) {
   const [hidden, setHidden] = useState(() => {
     try { return window.localStorage.getItem(hintKey(repository)) === '1' } catch { return false }
   })
   const [explain, setExplain] = useState(false)
   if (hidden) return null
   const link = 'text-primary underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
-  return <div className="mx-2 mb-2 text-[11px] text-muted-foreground" data-testid="worktree-hint">
+  return <div className={`${className} text-[11px] text-muted-foreground`} data-testid="worktree-hint">
     <div className="flex items-center gap-1.5">
       <Settings2 className="h-3 w-3 shrink-0" aria-hidden="true" />
       <span>No setup commands for copies.</span>
@@ -43,7 +43,7 @@ const button = 'inline-flex items-center gap-1 rounded-md border border-border b
  * .agentworks/worktree.json (GitHub #4749). Nothing runs until the person approves the exact commands shown here
  * or in chat; a change to them asks again.
  */
-export function WorktreeScripts({ workspacePath, repo, onChanged }: { workspacePath: string; repo: string; onChanged?: () => void }) {
+export function WorktreeScripts({ workspacePath, repo, onChanged, worktreeLabel, className = 'mx-2 mb-2' }: { workspacePath: string; repo: string; onChanged?: () => void; worktreeLabel?: string; className?: string }) {
   const [scripts, setScripts] = useState<Scripts | null>(null)
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
@@ -67,7 +67,7 @@ export function WorktreeScripts({ workspacePath, repo, onChanged }: { workspaceP
   }, [running.length, load])
 
   if (!scripts) return null
-  if (scripts.file === 'none') return scripts.repository ? <WorktreeHint repository={scripts.repository} /> : null
+  if (scripts.file === 'none') return scripts.repository ? <WorktreeHint repository={scripts.repository} className={className} /> : null
   const approved = scripts.approval?.startsWith('approved')
   const act = async (pending: Pending, approveHash?: string) => {
     setBusy(pending.label)
@@ -92,11 +92,12 @@ export function WorktreeScripts({ workspacePath, repo, onChanged }: { workspaceP
   const start = (pending: Pending) => approved ? void act(pending) : setReview(pending)
   const runningJob = (name: string) => running.find(job => job.name === name)
 
-  return <div className="mx-2 mb-2 space-y-1.5 rounded-md border border-border bg-muted/30 px-2 py-1.5 text-[11px]" data-testid="worktree-scripts">
-    <div className="flex items-center gap-1.5">
+  return <div className={`${className} space-y-1.5 rounded-md border border-border bg-muted/30 px-2 py-1.5 text-[11px]`} data-testid="worktree-scripts">
+    <div className="flex min-w-0 items-center gap-1.5">
       <Wrench className="h-3 w-3 shrink-0 text-muted-foreground" aria-hidden="true" />
-      <span className="font-medium">Repo setup</span>
-      <span className={approved ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600 dark:text-amber-400'}>
+      <span className="shrink-0 font-medium">Repo setup</span>
+      {worktreeLabel && <span className="min-w-0 truncate text-muted-foreground" title={worktreeLabel}>· {worktreeLabel}</span>}
+      <span className={`shrink-0 ${approved ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600 dark:text-amber-400'}`}>
         {approved ? 'Approved on this computer' : scripts.approval === 'changed since approved' ? 'Changed since you approved' : 'Not approved'}
       </span>
     </div>
