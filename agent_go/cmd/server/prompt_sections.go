@@ -95,15 +95,10 @@ type promptContext struct {
 	FeatureExtensions []string
 }
 
-// promptSections is the assembly order. Order is the slice order — previously
-// it was "wherever the if happened to sit".
+// promptSections is the assembly order. Stable platform sections come first
+// and per-project / per-caller sections come last so changes invalidate as
+// little of the cached prompt prefix as possible.
 var promptSections = []promptSection{
-	{
-		Name: "authenticated-user",
-		// Workflow Builder/Run append this identity through phaseAdditions.
-		Applies: func(c promptContext) bool { return !c.IsWorkflowPhase && strings.TrimSpace(c.AuthenticatedUser) != "" },
-		Build:   func(c promptContext) string { return c.AuthenticatedUser },
-	},
 	{
 		// Compact folder listing with absolute paths and access levels. One of
 		// three variants; every session gets exactly one.
@@ -153,43 +148,11 @@ var promptSections = []promptSection{
 		Build:   func(c promptContext) string { return c.CapabilitySection },
 	},
 	{
-		Name:    "workflow-context",
-		Applies: func(promptContext) bool { return true },
-		Build:   func(c promptContext) string { return c.WorkflowContext },
-	},
-	{
-		// Owner-attached external folders for Work sessions (aliases +
-		// WORK_FOLDER_<ALIAS> env). Empty for every other surface.
-		Name:    "work-folders",
-		Applies: func(c promptContext) bool { return isProjectProfileID(c.ProfileID) },
-		Build:   func(c promptContext) string { return c.WorkFolders },
-	},
-	{
-		// Compact local-only summary of integrations connected to this project
-		// (GitHub, Slack as me, Google apps, Computer use, server Slack bot).
-		Name:    "connected-tools",
-		Applies: func(c promptContext) bool { return isProjectProfileID(c.ProfileID) },
-		Build:   func(c promptContext) string { return c.ConnectedTools },
-	},
-	{
-		// Which markup subset the bot platform renders, so replies do not arrive
-		// with "## Headers" that WhatsApp/Slack display literally. Empty for the
-		// chat UI.
-		Name:    "channel-formatting",
-		Applies: func(promptContext) bool { return true },
-		Build:   func(c promptContext) string { return c.ChannelFormatting },
-	},
-	{
 		// A one-line pointer, not the full guide: the browser reference is a
 		// ~10KB skill loaded on demand rather than paid for every turn.
 		Name:    "browser-pointer",
 		Applies: func(promptContext) bool { return true },
 		Build:   func(c promptContext) string { return c.BrowserPointer },
-	},
-	{
-		Name:    "grants",
-		Applies: func(c promptContext) bool { return len(c.GrantSections) > 0 },
-		Build:   func(c promptContext) string { return strings.Join(c.GrantSections, "\n") },
 	},
 	{
 		// Bridge-only by construction: it asserts the CLI's native tools are
@@ -223,6 +186,43 @@ var promptSections = []promptSection{
 		Name:    "crew-agent-tabs",
 		Applies: func(c promptContext) bool { return !c.CrewReadOnly },
 		Build:   func(promptContext) string { return crewAgentTabsGuidance },
+	}, {
+		// Which markup subset the bot platform renders, so replies do not arrive
+		// with "## Headers" that WhatsApp/Slack display literally. Empty for the
+		// chat UI.
+		Name:    "channel-formatting",
+		Applies: func(promptContext) bool { return true },
+		Build:   func(c promptContext) string { return c.ChannelFormatting },
+	},
+	{
+		Name:    "workflow-context",
+		Applies: func(promptContext) bool { return true },
+		Build:   func(c promptContext) string { return c.WorkflowContext },
+	},
+	{
+		// Owner-attached external folders for Work sessions (aliases +
+		// WORK_FOLDER_<ALIAS> env). Empty for every other surface.
+		Name:    "work-folders",
+		Applies: func(c promptContext) bool { return isProjectProfileID(c.ProfileID) },
+		Build:   func(c promptContext) string { return c.WorkFolders },
+	},
+	{
+		// Compact local-only summary of integrations connected to this project
+		// (GitHub, Slack as me, Google apps, Computer use, server Slack bot).
+		Name:    "connected-tools",
+		Applies: func(c promptContext) bool { return isProjectProfileID(c.ProfileID) },
+		Build:   func(c promptContext) string { return c.ConnectedTools },
+	},
+	{
+		Name:    "grants",
+		Applies: func(c promptContext) bool { return len(c.GrantSections) > 0 },
+		Build:   func(c promptContext) string { return strings.Join(c.GrantSections, "\n") },
+	},
+	{
+		Name: "authenticated-user",
+		// Workflow Builder/Run append this identity through phaseAdditions.
+		Applies: func(c promptContext) bool { return !c.IsWorkflowPhase && strings.TrimSpace(c.AuthenticatedUser) != "" },
+		Build:   func(c promptContext) string { return c.AuthenticatedUser },
 	},
 }
 

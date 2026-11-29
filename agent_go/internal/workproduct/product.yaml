@@ -234,18 +234,18 @@ workflows:
 # Shared runtime instruction sections admitted by this product.
 # A new section must be declared here before it is attached to chat.
 instruction_sections:
-  - authenticated-user
   - workspace-map
   - project-memory
   - product-features
   - llm-capability
+  - browser-pointer
+  - cli-tool-environment
+  - native-shell-off
+  - native-shell-on
+  - crew-agent-tabs
+  - channel-formatting
   - workflow-context
   - work-folders
   - connected-tools
-  - channel-formatting
-  - browser-pointer
   - grants
-  - cli-tool-environment
-  - crew-agent-tabs
-  - native-shell-off
-  - native-shell-on
+  - authenticated-user

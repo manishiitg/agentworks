@@ -107,6 +107,14 @@ func WithTools(tools []Tool) CallOption {
 	}
 }
 
+// WithPromptCacheKey sets a stable conversation/session key for providers that
+// accept explicit prompt-cache routing keys (e.g. OpenAI prompt_cache_key).
+func WithPromptCacheKey(key string) CallOption {
+	return func(opts *CallOptions) {
+		opts.PromptCacheKey = strings.TrimSpace(key)
+	}
+}
+
 // WithToolChoice sets the tool choice strategy
 func WithToolChoice(toolChoice *ToolChoice) CallOption {
 	return func(opts *CallOptions) {

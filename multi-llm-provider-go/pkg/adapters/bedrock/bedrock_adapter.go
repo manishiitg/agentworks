@@ -178,6 +178,13 @@ func (b *BedrockAdapter) generateContentInner(ctx context.Context, opts *llmtype
 		}
 	}
 
+	// Apply Bedrock Converse prompt caching (system, tools, and rolling
+	// conversation breakpoints) for models that support CachePoint blocks.
+	systemMessage, tools, converseMessages = applyBedrockPromptCaching(modelID, systemMessage, tools, converseMessages)
+	if toolConfig != nil {
+		toolConfig.Tools = tools
+	}
+
 	// Build Converse API input
 	converseInput := &bedrockruntime.ConverseInput{
 		ModelId:         aws.String(modelID),
@@ -555,6 +562,18 @@ func (b *BedrockAdapter) generateContentStreaming(ctx context.Context, modelID s
 		genInfo.TotalTokens = &totalTokens
 		genInfo.PromptTokens = &inputTokens
 		genInfo.CompletionTokens = &outputTokens
+
+		cacheRead := int(aws.ToInt32(usage.CacheReadInputTokens))
+		cacheWrite := int(aws.ToInt32(usage.CacheWriteInputTokens))
+		if cacheRead > 0 || cacheWrite > 0 {
+			genInfo.Additional = map[string]interface{}{
+				"cache_read_input_tokens":     cacheRead,
+				"cache_creation_input_tokens": cacheWrite,
+			}
+			if cacheRead > 0 {
+				genInfo.CachedContentTokens = &cacheRead
+			}
+		}
 		choice.GenerationInfo = genInfo
 	}
 
@@ -924,6 +943,18 @@ func (b *BedrockAdapter) processRecordedEvents(ctx context.Context, recordedEven
 		genInfo.TotalTokens = &totalTokens
 		genInfo.PromptTokens = &inputTokens
 		genInfo.CompletionTokens = &outputTokens
+
+		cacheRead := int(aws.ToInt32(usage.CacheReadInputTokens))
+		cacheWrite := int(aws.ToInt32(usage.CacheWriteInputTokens))
+		if cacheRead > 0 || cacheWrite > 0 {
+			genInfo.Additional = map[string]interface{}{
+				"cache_read_input_tokens":     cacheRead,
+				"cache_creation_input_tokens": cacheWrite,
+			}
+			if cacheRead > 0 {
+				genInfo.CachedContentTokens = &cacheRead
+			}
+		}
 		choice.GenerationInfo = genInfo
 	}
 

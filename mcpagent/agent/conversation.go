@@ -658,6 +658,9 @@ func askWithHistory(a *Agent, ctx context.Context, messages []llmtypes.MessageCo
 			turn+1, time.Since(conversationStartTime).Milliseconds(), len(llmMessages), len(a.filteredTools))
 
 		opts := []llmtypes.CallOption{}
+		if key := strings.TrimSpace(a.sessionID); key != "" {
+			opts = append(opts, llmtypes.WithPromptCacheKey(key))
+		}
 		if !llm.IsO3O4Model(a.modelID) {
 			opts = append(opts, llmtypes.WithTemperature(a.temperature))
 		}

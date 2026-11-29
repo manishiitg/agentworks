@@ -91,6 +91,7 @@ func (a *AnthropicAdapter) generateContentInner(ctx context.Context, opts *llmty
 
 	// Convert messages from llm format to Anthropic format
 	anthropicMessages, systemMessage := convertMessages(messages)
+	cacheTTL := anthropicCacheTTL(opts)
 
 	// Build MessageNewParams from options
 	params := anthropic.MessageNewParams{
@@ -106,21 +107,19 @@ func (a *AnthropicAdapter) generateContentInner(ctx context.Context, opts *llmty
 			systemMessage = systemMessage + "\n\nYou must respond with valid JSON only, no other text. Return a JSON object."
 		}
 
-		// Apply cache control to system prompts if they're large enough
-		// Anthropic requires at least 1024 tokens for Claude 3.5 Sonnet/Opus, but 2048 tokens for Claude Haiku
-		// We estimate ~4 chars per token, so 8000+ chars ≈ 2000+ tokens (safe for all models)
+		// Apply cache control to the system prompt whenever it meets the minimum
+		// caching size or is paired with tool definitions (Anthropic evaluates
+		// cumulative prefix size across tools -> system -> messages and safely
+		// ignores breakpoints below a model's minimum threshold).
 		estimatedTokens := len(systemMessage) / 4
-		shouldCache := estimatedTokens >= 2000 // Ensure we meet Anthropic's 2048 token minimum for Haiku
+		shouldCache := estimatedTokens >= 1024 || len(opts.Tools) > 0
 
 		systemBlock := anthropic.TextBlockParam{
 			Text: systemMessage,
 		}
 
 		if shouldCache {
-			// Apply cache control to system prompt for large contexts
-			cacheControl := anthropic.NewCacheControlEphemeralParam()
-			cacheControl.TTL = anthropic.CacheControlEphemeralTTLTTL5m // Set TTL to 5 minutes
-			systemBlock.CacheControl = cacheControl
+			systemBlock.CacheControl = newAnthropicCacheControl(cacheTTL)
 		}
 
 		params.System = []anthropic.TextBlockParam{
@@ -163,6 +162,7 @@ func (a *AnthropicAdapter) generateContentInner(ctx context.Context, opts *llmty
 	// Convert tools if provided
 	if len(opts.Tools) > 0 {
 		tools := convertTools(opts.Tools)
+		applyAnthropicToolCacheBreakpoint(tools, cacheTTL)
 		params.Tools = tools
 
 		// Handle tool choice
@@ -171,6 +171,10 @@ func (a *AnthropicAdapter) generateContentInner(ctx context.Context, opts *llmty
 			params.ToolChoice = toolChoice
 		}
 	}
+
+	// Apply rolling cache breakpoints to conversation messages (at most 2, so
+	// tools + system + messages stays within Anthropic's 4-breakpoint limit).
+	applyAnthropicMessageCacheBreakpoints(params.Messages, cacheTTL)
 
 	// Extended thinking (Claude 4 family). Anthropic requires
 	//   budget_tokens >= 1024 AND budget_tokens < max_tokens.
@@ -501,16 +505,93 @@ func (a *AnthropicAdapter) Call(ctx context.Context, prompt string, options ...l
 	return resp.Choices[0].Content, nil
 }
 
+// anthropicCacheTTL resolves the prompt-cache TTL from CallOptions metadata
+// (default 5m; "1h" opts into Anthropic's extended-cache-ttl beta).
+func anthropicCacheTTL(opts *llmtypes.CallOptions) anthropic.CacheControlEphemeralTTL {
+	if opts != nil && opts.Metadata != nil && opts.Metadata.Custom != nil {
+		if raw, ok := opts.Metadata.Custom["anthropic_cache_ttl"].(string); ok && strings.EqualFold(strings.TrimSpace(raw), "1h") {
+			return anthropic.CacheControlEphemeralTTLTTL1h
+		}
+	}
+	return anthropic.CacheControlEphemeralTTLTTL5m
+}
+
+func newAnthropicCacheControl(ttl anthropic.CacheControlEphemeralTTL) anthropic.CacheControlEphemeralParam {
+	cc := anthropic.NewCacheControlEphemeralParam()
+	cc.TTL = ttl
+	return cc
+}
+
+// applyAnthropicToolCacheBreakpoint places one ephemeral cache breakpoint on the
+// last tool definition so tool schemas are cached independently of system and
+// conversation changes.
+func applyAnthropicToolCacheBreakpoint(tools []anthropic.ToolUnionParam, ttl anthropic.CacheControlEphemeralTTL) {
+	for i := len(tools) - 1; i >= 0; i-- {
+		if tools[i].OfTool != nil {
+			tools[i].OfTool.CacheControl = newAnthropicCacheControl(ttl)
+			return
+		}
+	}
+}
+
+// applyAnthropicMessageCacheBreakpoints places up to two rolling cache
+// breakpoints on the latest user-role messages (including tool_result turns) so
+// multi-turn chats and tool-calling loops reuse the cached conversation prefix.
+// Total breakpoints across tools (1) + system (1) + messages (<=2) never exceed
+// Anthropic's 4-breakpoint cap.
+func applyAnthropicMessageCacheBreakpoints(messages []anthropic.MessageParam, ttl anthropic.CacheControlEphemeralTTL) {
+	if len(messages) == 0 {
+		return
+	}
+	if len(messages) == 1 {
+		// Single-turn call: only mark when large enough to benefit from caching.
+		totalChars := 0
+		for _, block := range messages[0].Content {
+			if block.OfText != nil {
+				totalChars += len(block.OfText.Text)
+			}
+		}
+		if totalChars/4 < 1024 {
+			return
+		}
+	}
+	placed := 0
+	for i := len(messages) - 1; i >= 0 && placed < 2; i-- {
+		if messages[i].Role != anthropic.MessageParamRoleUser {
+			continue
+		}
+		if attachAnthropicMessageBreakpoint(&messages[i], ttl) {
+			placed++
+		}
+	}
+}
+
+func attachAnthropicMessageBreakpoint(msg *anthropic.MessageParam, ttl anthropic.CacheControlEphemeralTTL) bool {
+	for j := len(msg.Content) - 1; j >= 0; j-- {
+		block := &msg.Content[j]
+		switch {
+		case block.OfText != nil && block.OfText.Text != "":
+			block.OfText.CacheControl = newAnthropicCacheControl(ttl)
+			return true
+		case block.OfToolResult != nil:
+			block.OfToolResult.CacheControl = newAnthropicCacheControl(ttl)
+			return true
+		case block.OfImage != nil:
+			block.OfImage.CacheControl = newAnthropicCacheControl(ttl)
+			return true
+		case block.OfDocument != nil:
+			block.OfDocument.CacheControl = newAnthropicCacheControl(ttl)
+			return true
+		}
+	}
+	return false
+}
+
 // convertMessages converts llmtypes messages to Anthropic message format
 // Returns messages and system message (if present)
 func convertMessages(langMessages []llmtypes.MessageContent) ([]anthropic.MessageParam, string) {
 	anthropicMessages := make([]anthropic.MessageParam, 0, len(langMessages))
 	var systemMessage string
-
-	// Track if we've seen any tool calls/responses - if so, don't cache user messages
-	// Only cache the first static user message (before any tool interactions)
-	hasSeenToolInteraction := false
-	isFirstUserMessage := true
 
 	for _, msg := range langMessages {
 		// Extract content parts
@@ -559,39 +640,8 @@ func convertMessages(langMessages []llmtypes.MessageContent) ([]anthropic.Messag
 			// Add text content if present
 			if len(contentParts) > 0 {
 				content := strings.Join(contentParts, "\n")
-
-				// Only cache user messages if:
-				// 1. It's the first user message in the conversation
-				// 2. No tool interactions have occurred yet (static conversation)
-				// 3. The content is large enough (>= 2000 tokens)
-				// Never cache user messages after tool calls/responses (they're part of dynamic conversation flow)
-				estimatedTokens := len(content) / 4
-				shouldCache := !hasSeenToolInteraction && isFirstUserMessage && estimatedTokens >= 2000
-
-				if shouldCache {
-					// For large static content, we apply cache control to the entire block
-					// Cache control marks the END of cacheable content
-					// This tells Anthropic to cache everything up to this point
-					// IMPORTANT: The cache_control parameter must be on a text block that contains
-					// at least 2048 tokens for Claude Haiku (or 1024 for other models)
-					// Use the constructor function to properly initialize CacheControlEphemeralParam
-					cacheControl := anthropic.NewCacheControlEphemeralParam()
-					cacheControl.TTL = anthropic.CacheControlEphemeralTTLTTL5m // Set TTL to 5 minutes
-					textBlock := anthropic.TextBlockParam{
-						Text:         content,
-						CacheControl: cacheControl,
-					}
-					contentBlocks = append(contentBlocks, anthropic.ContentBlockParamUnion{OfText: &textBlock})
-					// Cache control is now applied - this will be sent to Anthropic API
-					// The entire content block will be cached and can be reused in subsequent requests
-				} else {
-					// Use standard text block (no caching for dynamic content or small messages)
-					contentBlocks = append(contentBlocks, anthropic.NewTextBlock(content))
-				}
+				contentBlocks = append(contentBlocks, anthropic.NewTextBlock(content))
 			}
-
-			// Mark that we've seen a user message (so subsequent ones won't be cached)
-			isFirstUserMessage = false
 
 			// Add image content blocks if present
 			for _, img := range imageParts {
@@ -621,11 +671,6 @@ func convertMessages(langMessages []llmtypes.MessageContent) ([]anthropic.Messag
 			}
 		case string(llmtypes.ChatMessageTypeAI):
 			// Assistant message can have text content or tool calls
-			// If there are tool calls, mark that we've seen tool interactions
-			if len(toolCalls) > 0 {
-				hasSeenToolInteraction = true
-			}
-
 			content := ""
 			if len(contentParts) > 0 {
 				content = strings.Join(contentParts, "\n")
@@ -670,9 +715,7 @@ func convertMessages(langMessages []llmtypes.MessageContent) ([]anthropic.Messag
 			}
 		case string(llmtypes.ChatMessageTypeTool):
 			// Tool message - handle tool responses
-			// Mark that we've seen tool interactions (tool responses are dynamic)
 			if toolCallID != "" {
-				hasSeenToolInteraction = true
 				contentBlock := buildToolResultBlock(toolCallID, toolResponseContent, toolResponseIsError, toolResponseImages)
 				anthropicMessages = append(anthropicMessages, anthropic.MessageParam{
 					Role:    anthropic.MessageParamRoleUser,
