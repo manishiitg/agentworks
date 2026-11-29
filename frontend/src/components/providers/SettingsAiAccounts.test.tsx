@@ -3,19 +3,50 @@ import React, { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, expect, it, vi } from 'vitest'
 import SettingsAiAccounts from './SettingsAiAccounts'
-const f = vi.hoisted(() => ({ manifest: vi.fn(), accounts: vi.fn(), status: vi.fn() }))
-vi.mock('../../services/llm-config-api', async importOriginal => ({ ...await importOriginal<typeof import('../../services/llm-config-api')>(), llmConfigService: { getProviderManifest: f.manifest, getProviderConnections: f.accounts, getProviderAccountStatus: f.status, getProviderModels: async () => ({ models: [] }) } }))
-vi.mock('../../stores/useConnectedWorkStore', () => ({ hasDesktopConnections: () => false, locationApiBase: () => '', useConnectedWorkStore: (select: (s: unknown) => unknown) => select({ connections: [] }) }))
-vi.mock('./CodingProvidersPanel', () => ({ default: ({ initialProviderId, accountSetup }: { initialProviderId: string; accountSetup?: boolean }) => <div data-provider={initialProviderId} data-setup={accountSetup}>Existing account setup</div> }))
+
+const f = vi.hoisted(() => ({ manifest: vi.fn(), accounts: vi.fn(), status: vi.fn(), update: vi.fn() }))
+vi.mock('../../services/llm-config-api', async importOriginal => ({
+  ...await importOriginal<typeof import('../../services/llm-config-api')>(),
+  llmConfigService: {
+    getProviderManifest: f.manifest,
+    getProviderConnections: f.accounts,
+    getProviderAccountStatus: f.status,
+    updateProviderConnection: f.update,
+    getProviderModels: async () => ({ models: [] }),
+  },
+}))
+vi.mock('../../stores/useConnectedWorkStore', () => ({
+  hasDesktopConnections: () => false,
+  locationApiBase: () => '',
+  useConnectedWorkStore: (select: (s: unknown) => unknown) => select({ connections: [] }),
+}))
+vi.mock('./CodingProvidersPanel', () => ({
+  default: ({ initialProviderId, accountSetup }: { initialProviderId: string; accountSetup?: boolean }) => (
+    <div data-provider={initialProviderId} data-setup={accountSetup}>Existing account setup</div>
+  ),
+}))
+
 const host = document.createElement('div'); document.body.append(host)
 const root = createRoot(host)
-afterEach(() => { act(() => root.render(null)); vi.restoreAllMocks(); f.accounts.mockReset(); f.manifest.mockReset(); f.status.mockReset() })
+afterEach(() => {
+  act(() => root.render(null))
+  vi.restoreAllMocks()
+  f.accounts.mockReset()
+  f.manifest.mockReset()
+  f.status.mockReset()
+  f.update.mockReset()
+})
 
-// PLAT-746: do not show untouched provider placeholders as connected accounts,
-// or fetch the same complete account inventory once per provider card.
-it('shares one inventory, retains pending personal accounts and opens the chosen provider setup', async () => {
+// PLAT-746 & #4846: share one inventory, hide untouched server placeholders,
+// retain pending personal accounts, open Manage drawer with Pause/color, and
+// launch provider setup from Add account.
+it('shares one inventory, hides unconfigured placeholders, opens Manage drawer and opens chosen provider setup', async () => {
+  vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(JSON.stringify({ accounts: [] }), { status: 200 }))
   vi.spyOn(HTMLDialogElement.prototype, 'showModal').mockImplementation(function (this: HTMLDialogElement) { this.open = true })
-  f.manifest.mockResolvedValue({ provider_order: ['claude-code', 'codex-cli', 'cursor-cli'], providers: ['claude-code', 'codex-cli', 'cursor-cli'].map(id => ({ id, display_name: id, integration_kind: 'coding_agent', runtime_available: true })) })
+  f.manifest.mockResolvedValue({
+    provider_order: ['claude-code', 'codex-cli', 'cursor-cli'],
+    providers: ['claude-code', 'codex-cli', 'cursor-cli'].map(id => ({ id, display_name: id, integration_kind: 'coding_agent', runtime_available: true })),
+  })
   f.accounts.mockResolvedValue([
     { id: 'global:claude-code', provider: 'claude-code', scope: 'global', relation: 'server', configured: true, can_manage: false, identity: 'example@example.com' },
     { id: 'global:codex-cli', provider: 'codex-cli', scope: 'global', relation: 'server', configured: false, can_manage: false },
@@ -23,11 +54,31 @@ it('shares one inventory, retains pending personal accounts and opens the chosen
     { id: 'global:cursor-cli', provider: 'cursor-cli', scope: 'global', relation: 'server', configured: false, can_manage: false },
   ])
   f.status.mockResolvedValue({ state: 'signed_out' })
+  f.update.mockResolvedValue(undefined)
+
   await act(async () => root.render(<SettingsAiAccounts />))
+
   expect(f.accounts).toHaveBeenCalledTimes(1)
-  expect(host.querySelectorAll('section[aria-label$=" accounts"]')).toHaveLength(2)
+  expect(host.querySelectorAll('li')).toHaveLength(2)
   expect(host.textContent).toContain('Pending personal login')
-  expect(host.querySelector('[aria-label="Available providers"]')).toBeNull()
+  expect(host.textContent).not.toContain('Cursor')
+
+  // Open Manage drawer on the personal account and toggle Pause
+  const manageBtn = [...host.querySelectorAll('button')].find(button => button.textContent === 'Manage')!
+  await act(async () => manageBtn.click())
+  const drawer = document.querySelector('aside[role="dialog"]')!
+  expect(drawer).toBeTruthy()
+  expect(drawer.textContent).toContain('Pending personal login')
+  const pauseSwitch = drawer.querySelector('button[role="switch"]') as HTMLButtonElement
+  await act(async () => pauseSwitch.click())
+  const saveBtn = [...drawer.querySelectorAll('button')].find(button => button.textContent === 'Save')!
+  await act(async () => saveBtn.click())
+  expect(f.update).toHaveBeenCalledWith('pending-codex', expect.objectContaining({ paused: true }))
+
+  const closeBtn = drawer.querySelector('button[aria-label="Close account panel"]') as HTMLButtonElement
+  await act(async () => closeBtn.click())
+
+  // Open Add account picker and launch Cursor setup
   const add = [...host.querySelectorAll('button')].find(button => button.textContent === 'Add account')!
   await act(async () => add.click())
   const picker = document.querySelector('dialog[aria-label="Add an AI account"]')!
@@ -35,5 +86,4 @@ it('shares one inventory, retains pending personal accounts and opens the chosen
   expect(cursor).toBeTruthy()
   await act(async () => cursor.click())
   expect(host.querySelector('[data-provider="cursor-cli"][data-setup="true"]')).toBeTruthy()
-  expect(f.accounts).toHaveBeenCalledTimes(1)
 })

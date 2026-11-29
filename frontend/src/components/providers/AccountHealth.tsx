@@ -29,28 +29,30 @@ function load(place: string) {
 /** Ask every place again (the page's Refresh button). */
 export function refreshAccountHealth() { for (const place of places.keys()) load(place); changed() }
 
-function useAccountLimits(placeIds: string[]): Map<string, PlaceLimits> {
+export function useAccountLimits(placeIds: string[]): Map<string, PlaceLimits> {
   useSyncExternalStore(listener => { listeners.add(listener); return () => listeners.delete(listener) }, () => version)
   const key = placeIds.join(',')
   useEffect(() => { for (const place of key.split(',').filter(Boolean)) if (!places.has(place)) load(place) }, [key])
   return places
 }
 
-type Health = { tone: 'ok' | 'warning' | 'bad' | 'none'; text: string }
+export type AccountHealthState = { tone: 'ok' | 'warning' | 'bad' | 'none'; text: string }
+type Health = AccountHealthState
 const pct = (value: number) => Math.min(100, Math.max(0, Math.round(value)))
-const when = (iso?: string) => {
+export const formatResetWhen = (iso?: string) => {
   if (!iso) return ''
   const date = new Date(iso), today = new Date()
   const time = date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
   if (date.toDateString() === today.toDateString()) return `today ${time}`
   return `${date.toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' })} ${time}`
 }
+const when = formatResetWhen
 const ago = (iso: string) => {
   const minutes = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 60_000))
   return minutes < 1 ? 'just now' : minutes < 60 ? `${minutes} min ago` : minutes < 48 * 60 ? `${Math.round(minutes / 60)} h ago` : `${Math.round(minutes / 1440)} days ago`
 }
 
-function healthOf(view: AccountLimitsView): Health {
+export function accountHealthOf(view: AccountLimitsView): Health {
   if (view.sign_in?.needed) return { tone: 'bad', text: `Sign-in expired${view.sign_in.since ? ` ${when(view.sign_in.since)}` : ''} · chats on this account fail until someone signs in again` }
   const windows = view.snapshot?.windows ?? []
   const full = windows.find(window => window.used_percent >= 100)
@@ -60,6 +62,7 @@ function healthOf(view: AccountLimitsView): Health {
   if (view.snapshot || view.billing === 'api_key') return { tone: 'ok', text: `Working${checked}` }
   return { tone: 'none', text: 'Plan use not reported by this app' }
 }
+const healthOf = accountHealthOf
 const usd = (value: number) => `$${value.toFixed(value < 100 ? 2 : 0)}`
 const dot = { ok: 'bg-emerald-500', warning: 'bg-warning', bad: 'bg-destructive', none: 'bg-muted-foreground/50' }
 const textTone = { ok: 'text-muted-foreground', warning: 'font-medium text-warning', bad: 'font-medium text-destructive', none: 'text-muted-foreground' }
