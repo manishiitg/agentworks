@@ -1,9 +1,10 @@
 // @vitest-environment happy-dom
-import React,{act} from 'react'
+import React,{act,useEffect} from 'react'
+import {createPortal} from 'react-dom'
 import {createRoot} from 'react-dom/client'
 import {expect,it,vi} from 'vitest'
 import {TeamMonitor} from './TeamMonitor'
-const f=vi.hoisted(()=>({list:vi.fn(),request:vi.fn(),draft:vi.fn(()=>true),openTeam:vi.fn(),openProject:vi.fn(),page:vi.fn()}))
+const f=vi.hoisted(()=>({list:vi.fn(),request:vi.fn(),draft:vi.fn(()=>true),openTeam:vi.fn(),openProject:vi.fn(),page:vi.fn(),ownSummary:{working:0,needsInput:0}}))
 vi.mock('../../stores/useAppStore',()=>({useAppStore:{getState:()=>({setAdminPage:f.page})}}))
 vi.mock('../../services/api',()=>({default:{get:f.list},getAuthToken:()=>'',getDesktopApiBaseUrl:()=>'',getLocalApiBaseUrl:()=>'',agentApi:{listWorkspaceNavigation:vi.fn()}}))
 vi.mock('../../stores/useAuthStore',()=>({useAuthStore:(select:(s:unknown)=>unknown)=>select({user:{id:'viewer',allowed_products:['work']}})}))
@@ -14,7 +15,7 @@ vi.mock('../../stores/useChatStore',()=>({useChatStore:{getState:()=>({addToast:
 vi.mock('../../stores/useWorkspaceConnectionStore',()=>({getRawActiveWorkspaceId:()=> 'local',getWorkspaceScopedStorageKey:(key:string)=>key,useWorkspaceConnectionStore:(select:(s:unknown)=>unknown)=>select({activeWorkspaceId:'local'})}))
 vi.mock('../../utils/desktopConnection',()=>({getRawActiveWorkspaceId:()=> 'local'}))
 vi.mock('../../utils/agentPurposeDraft',()=>({fillLastAgentDraft:f.draft}))
-vi.mock('../GlobalActivityMonitor',()=>({GlobalActivityMonitor:()=>null}))
+vi.mock('../GlobalActivityMonitor',()=>({GlobalActivityMonitor:({slot,onSummary}:{slot:HTMLElement|null;onSummary:(s:{working:number;needsInput:number})=>void})=>{useEffect(()=>{onSummary(f.ownSummary)},[onSummary]);return slot?createPortal(<div data-testid="own-activity">Own active list</div>,slot):null}}))
 vi.mock('./SidebarServerGroup',()=>({openSidebarProject:f.openProject}))
 // bbf072fb13: another server's project opens in place; this test opens local projects only.
 vi.mock('../../utils/openProjectInPlace',()=>({openProjectInPlace:vi.fn()}))
@@ -87,4 +88,22 @@ it('lists active Teams under their server and folds the quiet ones into one line
   // Accounts with no work this week fold into one line instead of a row each.
   expect(section().textContent).toContain('1 quiet this week')
  }finally{await act(async()=>root.unmount());host.remove()}
+})
+
+it('shows a separate compact active work pill next to Team when own sessions are running or waiting, and works solo (#4861)',async()=>{
+ f.ownSummary={working:2,needsInput:1}
+ f.list.mockResolvedValue({data:{connections:[]}})
+ const host=document.createElement('div'),root=createRoot(host);document.body.append(host)
+ try{
+  await act(async()=>{root.render(<TeamMonitor/>);await Promise.resolve()})
+  const pill=host.querySelector<HTMLButtonElement>('[aria-label="Open active work monitor"]')!
+  expect(pill).toBeTruthy()
+  expect(pill.textContent).toContain('2 running')
+  expect(pill.textContent).toContain('1 waiting')
+  expect(host.querySelector('[aria-label="Open Team monitor"]')).toBeNull()
+  await act(async()=>pill.click())
+  const dialog=document.querySelector('[aria-label="Your active work"]')!
+  expect(dialog).toBeTruthy()
+  expect(dialog.textContent).toContain('Own active list')
+ }finally{f.ownSummary={working:0,needsInput:0};await act(async()=>root.unmount());host.remove()}
 })
