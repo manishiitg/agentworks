@@ -21,8 +21,8 @@ export function AgentSetupMark({ setup, chosen }: { setup?: TeamTabSetup; chosen
   return <span role="img" aria-label={label} title={label} className="inline-flex shrink-0 items-center gap-1.5">
     {showReach && <span className="relative inline-flex"><Users aria-hidden="true" className="h-3 w-3 text-primary" />
 </span>}
-    {/* One clock for every automation (schedule, Watcher, webhook), shown on hover or keyboard focus; the title names each (owner, 18 Nov). */}
-    {active.length > 0 && <Clock aria-hidden="true" className="invisible h-3 w-3 text-[hsl(var(--warning))] group-hover:visible group-focus-within:visible" />}
+    {/* One clock for every enabled automation (schedule, Watcher, webhook), always visible so scheduled agents stand out at a glance (owner, 29 Nov). */}
+    {active.length > 0 && <Clock aria-hidden="true" className="h-3 w-3 text-[hsl(var(--warning))]" />}
   </span>
 }
 

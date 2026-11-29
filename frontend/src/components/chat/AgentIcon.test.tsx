@@ -13,6 +13,7 @@ it('shows one clock for any automation on private and shared agents', () => {
     for (const automations of [[schedule], [trigger], [schedule, trigger]]) {
       const mark = draw(reach, automations)
       expect(mark.match(/lucide-clock/g)).toHaveLength(1)
+      expect(mark).not.toContain('invisible')
       for (const item of automations) expect(mark).toContain(item.name)
     }
   }
