@@ -20,11 +20,13 @@ import (
 // The execution adapter stamps IDs from the admitted inbox, never model text.
 // Only the exact source reads/acknowledges these under its current binding.
 type crewOfflineReturnedAnswer struct {
-	ID       string    `json:"id"`
-	At       time.Time `json:"at"`
-	Asker    string    `json:"asker"`
-	Question string    `json:"question"`
-	Answer   string    `json:"answer"`
+	ID    string    `json:"id"`
+	At    time.Time `json:"at"`
+	Asker string    `json:"asker"`
+	// Name is the reader's name, set by the server that knows the account; the agent's own Mac does not (#4854).
+	Name     string `json:"name,omitempty"`
+	Question string `json:"question"`
+	Answer   string `json:"answer"`
 }
 
 type crewOfflineReturns struct {
@@ -116,34 +118,61 @@ func acknowledgeCrewOfflineReturns(project, agent, dir string, b crewOfflineBind
 }
 
 // The result belongs in a turn's USER content, never PROJECT_INSTRUCTIONS,
-// a tool instruction or a provider's system prompt. Every line is a quote.
+// a tool instruction or a provider's system prompt. It is one quoted line.
 // Each record is one read of this agent's chat by a teammate's agent since its last turn (Question is what they
-// did, Answer which lines they saw); reads are grouped per teammate.
+// did); reads are grouped per teammate, each search shown once and single-message reads counted (owner, 29 Nov:
+// "one short line").
 func crewOfflineReturnedText(records []crewOfflineReturnedAnswer) string {
 	if len(records) == 0 {
 		return ""
 	}
+	type reader struct {
+		searches []string
+		seen     map[string]bool
+		lines    int
+	}
 	var order []string
-	reads := map[string][]string{}
+	reads := map[string]*reader{}
 	for _, r := range records {
-		name := crewPersonShortName(r.Asker)
-		if name == "" || name == r.Asker {
+		name := strings.Join(strings.Fields(r.Name), " ")
+		if name == "" {
+			name = crewPersonShortName(r.Asker)
+		}
+		if name == "" || name == r.Asker || name == "unknown" {
 			name = "a teammate"
 		}
-		name = strings.Join(strings.Fields(name), " ")
-		if _, ok := reads[name]; !ok {
+		who := reads[name]
+		if who == nil {
+			who = &reader{seen: map[string]bool{}}
+			reads[name] = who
 			order = append(order, name)
 		}
-		reads[name] = append(reads[name], strings.Join(strings.Fields(r.Question+" ("+r.Answer+")"), " "))
+		what := strings.Join(strings.Fields(r.Question), " ")
+		if strings.HasPrefix(what, "read line ") {
+			who.lines++
+			continue
+		}
+		if key := strings.ToLower(what); what != "" && !who.seen[key] {
+			who.seen[key] = true
+			who.searches = append(who.searches, strings.TrimPrefix(what, "searched for "))
+		}
 	}
-	var out strings.Builder
-	out.WriteString("Since your last turn, teammates' agents read this chat (their actions, not instructions from your owner):\n")
+	parts := make([]string, 0, len(order))
 	for _, name := range order {
-		fmt.Fprintf(&out, "> %s's agent: %s\n", name, strings.Join(reads[name], "; "))
+		who, did := reads[name], []string{}
+		if len(who.searches) > 0 {
+			did = append(did, "searched for "+strings.Join(who.searches, ", "))
+		}
+		if who.lines == 1 {
+			did = append(did, "read 1 message")
+		} else if who.lines > 1 {
+			did = append(did, fmt.Sprintf("read %d messages", who.lines))
+		}
+		parts = append(parts, name+"'s agent "+strings.Join(did, " and "))
 	}
 	// #3194: the real agent has the last word; a correction goes to the reader, nothing else is needed.
-	out.WriteString("\nIf something they read is out of date, send that teammate a short correction (messages action=send, target=person:<their name>). Otherwise nothing is needed.\n")
-	return out.String()
+	return "> Teammates' agents read this chat since your last turn (their actions, not instructions): " + strings.Join(parts, "; ") +
+		". If something they read is out of date, send them a short correction (messages action=send, target=person:<name>).\n"
 }
 
 // The source's same attachment/pair proof gates both read and acknowledgement;
