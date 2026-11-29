@@ -1310,7 +1310,7 @@
     "family": "sessions",
     "name": "open",
     "member": "open_project_chat",
-    "description": "Open a named agent tab for separate work (name required); with task it starts at once and answers you, place=beside makes it its own agent that does not report back, group puts it in a named group of the person's, purpose and instructions set it up in the same call. Use new only to start a fresh conversation in an existing Main.",
+    "description": "Open a named agent tab for separate work (name required); with task it starts at once and answers you, place=beside makes it its own agent that does not report back, group puts it in a named group of the person's, purpose and instructions set it up in the same call. Use new only to start a fresh conversation in the existing default agent.",
     "external_members": "sessions_open_crew"
   },
   {
@@ -1351,7 +1351,7 @@
     "family": "sessions",
     "name": "new",
     "member": "sessions_new_crew",
-    "description": "Archive the existing Main conversation and start a fresh one in that same agent. This does not create Main or a named agent; use open with name to create an agent tab.",
+    "description": "Archive the existing default agent conversation and start a fresh one in that same agent. This does not create a default agent or a named agent; use open with name to create an agent tab.",
     "source": "manage_crew_chats",
     "source_action": "new"
   },
@@ -1367,7 +1367,7 @@
     "family": "sessions",
     "name": "open",
     "member": "sessions_open_crew",
-    "description": "Open a named agent tab for separate work (name required). Use new only to start a fresh conversation in an existing Main.",
+    "description": "Open a named agent tab for separate work (name required). Use new only to start a fresh conversation in the existing default agent.",
     "source": "manage_crew_chats",
     "source_action": "side_open"
   },

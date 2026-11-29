@@ -1243,7 +1243,7 @@
     "family": "workspace",
     "name": "open_chat",
     "member": "workspace__open_chat",
-    "description": "Create a new named agent tab in this project (name required), even when the project has no Main. Use ask with the returned chat_id to talk to it.",
+    "description": "Create a new named agent tab in this project (name required), even when the project has no default agent. Use ask with the returned chat_id to talk to it.",
     "source": "workspace",
     "source_action": "open_chat"
   },
@@ -1267,7 +1267,7 @@
     "family": "workspace",
     "name": "new_chat",
     "member": "workspace__new_chat",
-    "description": "Reset an existing Main conversation, keeping the project. This does not create a named agent. To create an agent use open_chat with name.",
+    "description": "Reset an existing default agent conversation, keeping the project. This does not create a named agent. To create an agent use open_chat with name.",
     "source": "workspace",
     "source_action": "new_chat"
   },

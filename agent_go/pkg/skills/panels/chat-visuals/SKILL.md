@@ -100,7 +100,7 @@ with a letter, unique in their list.
 {"op":"add","path":"/root","value":"visual"}
 {"op":"add","path":"/elements/visual","value":{"type":"swimlane","props":{"title":"From request to result","lanes":[],"steps":[]},"children":[]}}
 {"op":"add","path":"/elements/visual/props/lanes/-","value":{"id":"person","title":"Person"}}
-{"op":"add","path":"/elements/visual/props/lanes/-","value":{"id":"agent","title":"AI teammate"}}
+{"op":"add","path":"/elements/visual/props/lanes/-","value":{"id":"agent","title":"Project agent"}}
 {"op":"add","path":"/elements/visual/props/steps/-","value":{"id":"ask","lane":"person","title":"Send request"}}
 {"op":"add","path":"/elements/visual/props/steps/-","value":{"id":"prepare","lane":"agent","title":"Prepare the work"}}
 ```

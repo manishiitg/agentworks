@@ -156,7 +156,7 @@
     "family": "database",
     "name": "query",
     "member": "query_workflow_db",
-    "description": "Read the current managed database with its existing query and row limits.",
+    "description": "Read the current managed database (or another accessible project's database read-only via from_project) with its existing query and row limits.",
     "source": "query_workflow_db",
     "source_action": "query",
     "external_members": "read_database_rows"
@@ -165,7 +165,7 @@
     "family": "database",
     "name": "query",
     "member": "read_database_rows",
-    "description": "Read the current managed database with its existing query and row limits.",
+    "description": "Read the current managed database (or another accessible project's database read-only via from_project) with its existing query and row limits.",
     "source": "query_database",
     "source_action": "query",
     "external_members": "read_database_rows"
@@ -174,7 +174,7 @@
     "family": "database",
     "name": "describe",
     "member": "describe_workflow_db",
-    "description": "Read allowed database tables and columns.",
+    "description": "Read allowed database tables and columns (or another accessible project's schema read-only via from_project).",
     "source": "query_workflow_db",
     "source_action": "describe",
     "external_members": "describe_database"
@@ -183,7 +183,7 @@
     "family": "database",
     "name": "describe",
     "member": "describe_database",
-    "description": "Read allowed database tables and columns.",
+    "description": "Read allowed database tables and columns (or another accessible project's schema read-only via from_project).",
     "source": "query_database",
     "source_action": "describe",
     "external_members": "describe_database"
