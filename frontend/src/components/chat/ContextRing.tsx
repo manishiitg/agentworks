@@ -1,6 +1,7 @@
 import type { ChatMessageLimitView } from '../../services/api-types'
 import { useChatContextView } from '../../products/work/useChatContextView'
 import { openChatContextPanelEvent } from '../workspace/ChatContextSection'
+import { openMessageLimitEvent } from './ChatModeMenu'
 
 /**
  * How full the chat's context is, as a small ring beside the model (like Claude Code's status line). Neutral, amber
@@ -36,14 +37,34 @@ export function ContextRing({ sessionId, busy = false }: { sessionId: string; bu
 function MessageLimitChip({ sessionId, limit }: { sessionId: string; limit?: ChatMessageLimitView }) {
   const turn = limit?.turn
   if (!limit || !turn) return null
-  const usdShare = !limit.steps_only && limit.usd > 0 ? turn.usd / limit.usd : 0
-  const stepShare = limit.steps > 0 ? turn.steps / limit.steps : 0
+  const usdLimit = !limit.steps_only ? turn.usd_limit : 0
+  const usdShare = usdLimit > 0 ? turn.usd / usdLimit : 0
+  const stepShare = turn.step_limit > 0 ? turn.steps / turn.step_limit : 0
   if (!turn.paused && Math.max(usdShare, stepShare) < 0.8) return null
   const text = turn.paused ? 'Paused at limit'
-    : usdShare >= stepShare ? `$${turn.usd.toFixed(2)} of $${limit.usd.toFixed(2)} this message` : `${turn.steps} of ${limit.steps} steps`
-  return <button type="button" data-testid="message-limit-chip" title="Limit for each message. Click for details."
+    : usdShare >= stepShare ? `$${turn.usd.toFixed(2)} of $${usdLimit.toFixed(2)} this message` : `${turn.steps} of ${turn.step_limit} steps`
+  return <button type="button" data-testid="message-limit-chip" title="Limit for this message. Click for details."
     onClick={() => window.dispatchEvent(new CustomEvent(openChatContextPanelEvent, { detail: { sessionId } }))}
     className={`rounded-full border px-2 text-[11px] tabular-nums ${turn.paused ? 'border-diff-del text-diff-del' : 'border-amber-500 text-amber-600 dark:text-amber-400'}`}>
     {text}
   </button>
+}
+
+/**
+ * Limit for each message (#4897), on the person's latest message beside its time: "12 / 50 steps" (and "$0.40 / $5.00")
+ * while it runs and after; red "Paused at 50 steps" when the server stopped it. The limit is the chat's own or the one
+ * picked with ⌥↵ for this message. Click opens the chat's limit in the Mode menu.
+ */
+export function MessageLimitTag({ sessionId }: { sessionId: string }) {
+  const limit = useChatContextView(sessionId)?.message_limit
+  const turn = limit?.turn
+  if (!limit || !turn) return null
+  const usdLimit = !limit.steps_only ? turn.usd_limit : 0
+  if (!(usdLimit > 0) && !(turn.step_limit > 0)) return null
+  const text = turn.paused === 'usd' ? `Paused at $${usdLimit.toFixed(2)}`
+    : turn.paused === 'steps' ? `Paused at ${turn.step_limit} steps`
+      : [usdLimit > 0 ? `$${turn.usd.toFixed(2)} / $${usdLimit.toFixed(2)}` : '', turn.step_limit > 0 ? `${turn.steps} / ${turn.step_limit} steps` : ''].filter(Boolean).join(' · ')
+  return <button type="button" data-testid="message-limit-tag" title={turn.once ? 'Limit for this message only.' : 'Limit for each message in this chat. Click to change it.'}
+    onClick={() => window.dispatchEvent(new CustomEvent(openMessageLimitEvent, { detail: { sessionId } }))}
+    className={`tabular-nums hover:underline ${turn.paused ? 'text-diff-del' : ''}`}>{text}</button>
 }

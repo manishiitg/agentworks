@@ -6,6 +6,7 @@ import { BackgroundWakeNotice, isAutomaticContinueNotice } from './chat/Backgrou
 import { thinkingSummary } from '../utils/thinkingSummary'
 import { useChatDisplayStore } from '../stores/useChatDisplayStore'
 import { ReplyFileChanges } from './chat/ReplyFileChanges'
+import { MessageLimitTag } from './chat/ContextRing'
 import { EditMessageButton, EditResendEditor, MessageEditContext, type MessageEditActions } from './chat/EditResendMessage'
 import { replyFileChangesByMessage, replyPullRequestsByMessage } from '../utils/replyFileChanges'
 import { ReplyLinkedPullRequests } from './chat/ReplyLinkedPullRequests'
@@ -310,7 +311,9 @@ const TranscriptEvent: React.FC<{
   assistantIcon?: React.ReactNode
   /** The turn's clock is shown elsewhere or not at all; draw no time on this row. */
   hideTimestamp?: boolean
-}> = ({ event, onSendMessage, onRetryLastMessage, onResendMessage, onFixVisual, compactUserBottom = false, inTurn = false, renderInteraction, assistantLabel, assistantIcon, hideTimestamp = false }) => {
+  /** The person's latest message: its row shows the message's count against the limit for each message. */
+  latestUser?: boolean
+}> = ({ event, onSendMessage, onRetryLastMessage, onResendMessage, onFixVisual, compactUserBottom = false, inTurn = false, renderInteraction, assistantLabel, assistantIcon, hideTimestamp = false, latestUser = false }) => {
   if (event.type === 'product_interaction') {
     const interaction = parseProductInteraction(event)
     return interaction && renderInteraction ? <>{renderInteraction(interaction, event)}</> : null
@@ -393,12 +396,12 @@ const TranscriptEvent: React.FC<{
   if (isConversationContinuityNotice(content)) {
     const notice = <ConversationContinuityNotice content={content} timestamp={timestamp} />
     if (!displayContent) return notice
-    return <>{notice}<UserTranscriptMessage content={displayContent} timestamp={timestamp} metadata={metadata} compactBottom={compactUserBottom} onResend={onResendMessage} sessionId={event.session_id} editEventId={event.id} editSequence={event.sequence} /></>
+    return <>{notice}<UserTranscriptMessage content={displayContent} timestamp={timestamp} metadata={metadata} compactBottom={compactUserBottom} onResend={onResendMessage} sessionId={event.session_id} editEventId={event.id} editSequence={event.sequence} limitTag={latestUser} /></>
   }
   // A message another agent sent into this chat (Pulse messaging the Builder
   // chat) shows who sent it, with that agent's icon, on the agent side.
 
-  return <UserTranscriptMessage content={displayContent || content || (messageAttachmentPaths(metadata).length > 0 ? '' : 'Message')} timestamp={timestamp} metadata={metadata} compactBottom={compactUserBottom} onResend={onResendMessage} sessionId={event.session_id} editEventId={event.id} editSequence={event.sequence} />
+  return <UserTranscriptMessage content={displayContent || content || (messageAttachmentPaths(metadata).length > 0 ? '' : 'Message')} timestamp={timestamp} metadata={metadata} compactBottom={compactUserBottom} onResend={onResendMessage} sessionId={event.session_id} editEventId={event.id} editSequence={event.sequence} limitTag={latestUser} />
 }
 
 
@@ -439,7 +442,7 @@ function messageAttachmentPaths(metadata?: Record<string, unknown>): string[] {
   return paths.filter(path => path.trim() !== '')
 }
 
-const UserTranscriptMessage: React.FC<{ content: string; timestamp: string; metadata?: Record<string, unknown>; compactBottom?: boolean; onResend?: (text: string) => void; sessionId?: string; editEventId?: string; editSequence?: number }> = ({ content: rawContent, timestamp, metadata, compactBottom = false, onResend, sessionId, editEventId, editSequence }) => {
+const UserTranscriptMessage: React.FC<{ content: string; timestamp: string; metadata?: Record<string, unknown>; compactBottom?: boolean; onResend?: (text: string) => void; sessionId?: string; editEventId?: string; editSequence?: number; limitTag?: boolean }> = ({ content: rawContent, timestamp, metadata, compactBottom = false, onResend, sessionId, editEventId, editSequence, limitTag = false }) => {
   const isTeamPair = metadata?.source === 'team_pair'
   const pairSender = isTeamPair && typeof metadata?.sender_label === 'string' && metadata.sender_label.trim() ? metadata.sender_label.trim() : ''
   const effectiveRaw = isTeamPair && typeof metadata?.display_content === 'string' ? metadata.display_content : rawContent
@@ -478,6 +481,7 @@ const UserTranscriptMessage: React.FC<{ content: string; timestamp: string; meta
             {(metadata?.source === 'owner_app' || metadata?.source === 'agent_message') && typeof metadata.sender_label === 'string' && <AgentMessageIdentity inboxID={typeof metadata.agent_message_inbox === 'string' ? metadata.agent_message_inbox : undefined} messageID={typeof metadata.message_id === 'string' ? metadata.message_id : undefined} sessionID={sessionId} fallback={metadata.sender_label} />}
             {isVoiceMessage(metadata?.client_message_id) && <Mic aria-label="Sent by voice" className="h-3 w-3" />}
             {timestamp && <span className="tabular-nums">{timestamp}</span>}
+            {limitTag && sessionId && <MessageLimitTag sessionId={sessionId} />}
             <span className="inline-flex items-center gap-1"><QueuedProviderLabel metadata={metadata} /><DeliveryTick metadata={metadata} sessionId={sessionId} /></span>
             <QueuedMessageControls sessionId={sessionId} metadata={metadata} />
             {editButton}
@@ -506,6 +510,7 @@ const UserTranscriptMessage: React.FC<{ content: string; timestamp: string; meta
           {(metadata?.source === 'owner_app' || metadata?.source === 'agent_message') && typeof metadata.sender_label === 'string' && <AgentMessageIdentity inboxID={typeof metadata.agent_message_inbox === 'string' ? metadata.agent_message_inbox : undefined} messageID={typeof metadata.message_id === 'string' ? metadata.message_id : undefined} sessionID={sessionId} fallback={metadata.sender_label} />}
             {isVoiceMessage(metadata?.client_message_id) && <Mic aria-label="Sent by voice" className="h-3 w-3" />}
           {timestamp && <span className="tabular-nums">{timestamp}</span>}
+          {limitTag && sessionId && <MessageLimitTag sessionId={sessionId} />}
           <span className="inline-flex items-center gap-1"><QueuedProviderLabel metadata={metadata} /><DeliveryTick metadata={metadata} sessionId={sessionId} /></span>
             <QueuedMessageControls sessionId={sessionId} metadata={metadata} />
             {editButton}
@@ -1498,6 +1503,14 @@ const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { re
     })
     return at < 0 ? [...items, live] : [...items.slice(0, at), live, ...items.slice(at)]
   }, [items, streamingGeneration, streamingStatus, streamingText, runtimeActivity?.state])
+  // The person's latest message carries the limit-for-each-message count (#4897).
+  const latestUserKey = useMemo(() => {
+    for (let i = listData.length - 1; i >= 0; i--) {
+      const item = listData[i]
+      if (item.kind === 'event' && item.event.type === 'user_message') return item.key
+    }
+    return undefined
+  }, [listData])
   const searchRows = useCallback(() => listData.map(item => ({ key: item.key, text: item.kind === 'working'
     ? item.steps.map(transcriptSearchText).join('\n')
     : item.kind === 'shell_group' ? item.rows.map(transcriptSearchText).join('\n')
@@ -1717,6 +1730,7 @@ const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { re
                   assistantLabel={assistantLabel}
                   assistantIcon={assistantIcon}
                   hideTimestamp={!(slot?.showTime ?? true)}
+                  latestUser={item.key === latestUserKey}
                 />
               )
           const match = searchMatch?.key === item.key ? searchMatch.query : null

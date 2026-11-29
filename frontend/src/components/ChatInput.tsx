@@ -151,7 +151,7 @@ import { isMainAgentTerminal } from '../utils/terminalIdentity'
 import { loadProfileAtFiles } from '../utils/profileAtFiles'
 import { proxyCrewFileClient, sharedCrewFileClient } from '../products/work/sharedCrewFiles'
 import { changeChatContext, chatSendMessageEvent } from '../products/work/ChatContextItems'
-import { ChatModeMenu, messageLimitHint, openMessageLimitEvent } from './chat/ChatModeMenu'
+import { ChatModeMenu, composerKeyHint, SendWithLimitMenu } from './chat/ChatModeMenu'
 import { useChatContextView } from '../products/work/useChatContextView'
 import { ContextRing } from './chat/ContextRing'
 import { isPlanToggleKey, PLAN_START_MESSAGE, planNeedsStartButton } from '../utils/planMode'
@@ -635,8 +635,10 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
   const isTurnShownInFlight = useHeldTurnInFlight(foregroundTurnActive, activeTab?.isCompleted ?? false, activeTabId ?? null)
   const canSteer = activeTab?.canSteer ?? false
   const tabSessionId = activeTab?.sessionId ?? null
-  // Limit for each message (#4897): ⌥L opens it, and the empty box's hint says how to set or change it.
+  // Limit for each message (#4897): the chat's own is in the Mode menu; ⌥↵ sends one message with its own limit.
   const messageLimit = useChatContextView(agentProfileId === 'work' ? tabSessionId || '' : '', isTurnInFlight)?.message_limit
+  // ⌥↵: the picker for this message's own limit; picking one sets it on the server and sends the message.
+  const [limitPickOpen, setLimitPickOpen] = useState(false)
   // Another person's chat with a shared agent is read here; the viewer's own one keeps its chat box.
   const isViewOnly = activeTab?.metadata?.isViewOnly ?? false
   const viewOnlyWriter = activeTab?.metadata?.viewOnlyWriter
@@ -2307,11 +2309,12 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
       return
     }
 
-    // ⌥L opens Limit for each message (e.code: Option+L types a character on a Mac keyboard).
-    if (messageLimit && tabSessionId && e.altKey && !e.metaKey && !e.ctrlKey && e.nativeEvent.code === 'KeyL') {
+    // ⌥↵ sends with a limit for this message only (owner, 30 Nov: beside ↵ send and ⌘↵ queue): it opens the picker.
+    if (messageLimit && tabSessionId && e.key === 'Enter' && e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey) {
       e.preventDefault()
       e.stopPropagation()
-      window.dispatchEvent(new CustomEvent(openMessageLimitEvent, { detail: { sessionId: tabSessionId } }))
+      if (!queryToSubmit.trim()) { addToast('Type your message, then press ⌥↵ to send it with a limit.', 'info'); return }
+      setLimitPickOpen(true)
       return
     }
 
@@ -3240,7 +3243,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
               onDragLeave={handleTextareaDragLeave}
               onDrop={handleTextareaDrop}
               rows={isProductSurface ? 1 : undefined}
-              placeholder={nextPrompt.text || (messageLimit && !isViewOnly && !pendingNativeChoice && !typedAnswer ? `${placeholder}   ·   ${messageLimitHint(messageLimit)}` : placeholder)}
+              placeholder={nextPrompt.text || (!isViewOnly && !pendingNativeChoice && !typedAnswer ? composerKeyHint(placeholder, isTurnInFlight, messageLimit) : placeholder)}
               title={nextPrompt.text ? 'Suggested next message. Tab to use; Escape to dismiss.' : undefined}
               className={isDraggingFiles ? 'ring-2 ring-blue-500 border-blue-500 bg-blue-50/30 dark:bg-blue-900/10' : undefined}
               disabled={inputDisabled}
@@ -3633,6 +3636,14 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
                 {/* The connected laptop is named after the model, so the line reads: model, then where commands run. */}
                 {/* Like Claude Code's status line: model · effort, then the mode (Auto / Plan; Shift+Tab switches) and how full the context is (#3711). */}
                 {/* The mode menu (#3885): Auto / Auto-review / Plan, and what the chat can reach with Change. */}
+                {messageLimit && tabSessionId && <SendWithLimitMenu open={limitPickOpen} onOpenChange={setLimitPickOpen} stepsOnly={messageLimit.steps_only}
+                  onClosed={() => textareaRef.current?.focus()}
+                  onPick={limit => { void (async () => {
+                    const query = latestInputTextRef.current
+                    if (!query.trim() || !await changeChatContext(tabSessionId, { next_message_limit: limit })) return
+                    // While work runs it goes as its own queued message, so the limit is that message's alone.
+                    await routeSubmit(query, isTurnInFlight ? 'queue' : undefined)
+                  })() }} />}
                 {(nativePlanSupported || (nativeGoalSupported && !isViewOnly) || (agentProfileId === 'work' && tabSessionId)) && <ChatModeMenu key={tabSessionId || activeTabId || 'chat-mode'} sessionId={agentProfileId === 'work' ? tabSessionId || undefined : undefined} projectId={agentProfileId === 'work' ? agentProfileProjectId || undefined : undefined}
                   plan={nativePlanSupported ? { on: planOn } : undefined} planReady={planReady} onPlanToggle={togglePlanMode} onStart={startPlannedWork}
                   goal={nativeGoalSupported && !isViewOnly ? { on: goalOn, running: chatGoal?.goal?.status === 'active' ? { objective: chatGoal.goal.objective, stopOnly: chatGoal.provider === 'agy-cli' } : undefined } : undefined}

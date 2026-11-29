@@ -1367,7 +1367,7 @@ export const EventDispatcher: React.FC<EventDispatcherProps> = React.memo(({
   }
 
   // Limit for each message (#4897): the server stopped this message at the chat's limit. Continue sends a new
-  // message, whose count starts from zero; the limit itself is changed in the Mode menu (⌥L).
+  // message, whose count starts from zero; the limit itself is changed in the Mode menu.
   if (event.type === 'message_limit_notice') {
     const envelope = event.data as unknown as Record<string, unknown> | undefined
     const inner = (envelope?.data ?? envelope ?? {}) as Record<string, unknown>
@@ -1377,7 +1377,7 @@ export const EventDispatcher: React.FC<EventDispatcherProps> = React.memo(({
     return <CompactWrapper compact={compact}>
       <div role="status" data-testid="message-limit-notice" className="max-w-xl rounded-lg border border-amber-500/60 bg-card px-3 py-2 text-sm">
         <p className="font-medium">⏸ {message}</p>
-        <p className="text-xs text-muted-foreground">Continue sends a new message with a fresh limit. Change the limit in the mode menu (⌥L).</p>
+        <p className="text-xs text-muted-foreground">Continue sends a new message with a fresh limit. Change the limit in the Mode menu.</p>
         {sessionId && <div className="mt-2 flex gap-2">
           <button type="button" className="rounded-md bg-primary px-2.5 py-1 text-xs text-primary-foreground hover:opacity-90"
             onClick={() => window.dispatchEvent(new CustomEvent(chatSendMessageEvent, { detail: { sessionId, text: 'Continue where you left off.' } }))}>Continue</button>

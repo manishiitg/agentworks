@@ -32,13 +32,17 @@ type messageLimitTurn struct {
 	// statusBase is the coding app's cumulative cost when the message started.
 	statusBase float64
 	Paused     string // "usd" or "steps" once stopped at the limit
+	// Once: the limit came from ⌥↵ for this message only, not the chat's own.
+	Once bool
 }
 
 var messageLimits = struct {
 	sync.Mutex
 	turns      map[string]*messageLimitTurn
 	statusCost map[string]float64 // last cumulative status-line cost per session
-}{turns: map[string]*messageLimitTurn{}, statusCost: map[string]float64{}}
+	// next is ⌥↵'s limit for the session's next message only; the next message to start takes it.
+	next map[string]chatMessageLimitRequest
+}{turns: map[string]*messageLimitTurn{}, statusCost: map[string]float64{}, next: map[string]chatMessageLimitRequest{}}
 
 // startMessageLimitTurn resets the session's count for a new message and reads the chat's limit once.
 func startMessageLimitTurn(executionID, sessionID, owner string) {
@@ -51,6 +55,10 @@ func startMessageLimitTurn(executionID, sessionID, owner string) {
 		turn.USDLimit, turn.StepLimit = tab.Identity.MessageLimitUSD, tab.Identity.MessageLimitSteps
 	}
 	messageLimits.Lock()
+	if next, ok := messageLimits.next[sessionID]; ok {
+		delete(messageLimits.next, sessionID)
+		turn.USDLimit, turn.StepLimit, turn.Once = next.USD, next.Steps, true
+	}
 	turn.statusBase = messageLimits.statusCost[sessionID]
 	messageLimits.turns[sessionID] = turn
 	messageLimits.Unlock()
@@ -71,7 +79,7 @@ func messageLimitTurnFor(sessionID string) (messageLimitTurn, bool) {
 func setMessageLimitForRunningTurn(sessionID string, usd float64, steps int) {
 	messageLimits.Lock()
 	defer messageLimits.Unlock()
-	if turn, ok := messageLimits.turns[strings.TrimSpace(sessionID)]; ok && turn.Paused == "" {
+	if turn, ok := messageLimits.turns[strings.TrimSpace(sessionID)]; ok && turn.Paused == "" && !turn.Once {
 		turn.USDLimit, turn.StepLimit = usd, steps
 	}
 }
@@ -172,12 +180,16 @@ type chatMessageLimitTurn struct {
 	USD    float64 `json:"usd"`
 	Steps  int     `json:"steps"`
 	Paused string  `json:"paused,omitempty"`
+	// The limits this message runs under: the chat's own, or ⌥↵'s for this message (Once).
+	USDLimit  float64 `json:"usd_limit"`
+	StepLimit int     `json:"step_limit"`
+	Once      bool    `json:"once,omitempty"`
 }
 
 func chatMessageLimitViewFor(sessionID string, identity ProductAgentIdentity, stepsOnly bool) *chatMessageLimitView {
 	view := &chatMessageLimitView{USD: identity.MessageLimitUSD, Steps: identity.MessageLimitSteps, StepsOnly: stepsOnly}
 	if turn, ok := messageLimitTurnFor(sessionID); ok {
-		view.Turn = &chatMessageLimitTurn{USD: turn.USD, Steps: turn.Steps, Paused: turn.Paused}
+		view.Turn = &chatMessageLimitTurn{USD: turn.USD, Steps: turn.Steps, Paused: turn.Paused, USDLimit: turn.USDLimit, StepLimit: turn.StepLimit, Once: turn.Once}
 	}
 	return view
 }
@@ -186,6 +198,22 @@ func chatMessageLimitViewFor(sessionID string, identity ProductAgentIdentity, st
 type chatMessageLimitRequest struct {
 	USD   float64 `json:"usd"`
 	Steps int     `json:"steps"`
+}
+
+// setNextMessageLimit saves ⌥↵'s limit; the person's next message in this chat starts with it.
+func setNextMessageLimit(owner, sessionID string, limit chatMessageLimitRequest) error {
+	if limit.USD < 0 || limit.Steps < 0 {
+		return fmt.Errorf("a limit cannot be negative; use 0 for no limit")
+	}
+	sessionID = strings.TrimSpace(sessionID)
+	if sessionID == "" {
+		return fmt.Errorf("this chat has not started yet; send a first message, then set a limit")
+	}
+	messageLimits.Lock()
+	messageLimits.next[sessionID] = limit
+	messageLimits.Unlock()
+	log.Printf("[MESSAGE_LIMIT] owner=%s session=%s action=set_next usd=%.2f steps=%d", owner, sessionID, limit.USD, limit.Steps)
+	return nil
 }
 
 func setChatMessageLimit(ctx context.Context, owner string, tab chatContextTab, limit chatMessageLimitRequest) (chatContextTab, error) {
