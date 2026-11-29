@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -330,5 +331,73 @@ func TestCrewDashboardIgnoresRetiredMacSnapshot(t *testing.T) {
 	data, err := f.api.reportPreviewWorkspaceClient(ctx, claims, externalCommandCrewRoot).DownloadFile(ctx, mapped)
 	if err != nil || !strings.Contains(string(data), "current authoritative page") || strings.Contains(string(data), "retired snapshot") {
 		t.Fatalf("canonical workspace read: %q %v", data, err)
+	}
+}
+
+// Regression (#4866): team_sync agent_rule must return the saved purpose and persist it to the tab identity so a later
+// Team agents/tab read does not overwrite team.json back to the tab's old purpose.
+func TestCrewTeamAgentRulePersistsAndReturnsPurpose(t *testing.T) {
+	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
+	t.Setenv("MULTI_USER_MODE", "true")
+	withMemoryUserDirectory(t, `{"users":[{"id":"owner","username":"owner","products":["work"]},{"id":"member","username":"member","products":["work"]}]}`)
+	if err := defaultProjectOwners().Register(projectOwnerRecord{Product: "work", Folder: "rule-purpose", OwnerID: "owner", ProjectID: "rule-purpose"}); err != nil {
+		t.Fatal(err)
+	}
+	ws, documents := newFakeWorkspaceServer(t)
+	t.Setenv("WORKSPACE_API_URL", ws.URL)
+	ownerMain := crewOwnerDefaultChatKey("rule-purpose", "owner")
+	key := "rule-purpose:chat:helper"
+	documents.mu.Lock()
+	documents.files["Crew/rule-purpose/product.json"] = `{"schema_version":1,"product":"work","id":"rule-purpose","default_agent_key":"` + ownerMain + `"}`
+	documents.mu.Unlock()
+	store := defaultProductConversationRegistryStore()
+	doc := productConversationRegistryDocument{Entries: map[string]ProductConversationRecord{
+		productConversationRegistryEntryKey(crewProfileID, key): {ProfileID: crewProfileID, ConversationKey: key, Title: "Helper", SessionID: "helper-session"},
+	}}
+	if err := store.writeDocument(t.Context(), productConversationRegistryPath("member"), doc); err != nil {
+		t.Fatal(err)
+	}
+	oldName, oldPurpose := "Helper", "Old purpose"
+	if _, err := store.setAgentIdentity(t.Context(), "member", crewProfileID, key, &oldName, &oldPurpose, "test"); err != nil {
+		t.Fatal(err)
+	}
+	team := crewTeam{ProjectID: "rule-purpose", OwnerID: "owner", Name: "Example", On: true, People: []crewTeamPerson{{UserID: "member"}}}
+	team.Agents = crewTeamAgentFixtures(team.ProjectID, map[string]map[string]bool{"member": {key: false}})
+	if err := writeCrewTeamAgentFixture(team); err != nil {
+		t.Fatal(err)
+	}
+	api := &StreamingAPI{}
+	router := mux.NewRouter()
+	api.registerCrewTeamRoutes(router.PathPrefix("/api").Subrouter())
+	r := httptest.NewRequest("POST", "/api/crew-teams/rule-purpose/agent-rule", strings.NewReader(`{"agent_key":"`+key+`","share":"agent_only","purpose":"New purpose for helper","when_others_ask":"Answer questions only."}`))
+	r = r.WithContext(context.WithValue(r.Context(), UserContextKey, &UserClaims{UserID: "member", Username: "member"}))
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, r)
+	if w.Code != 200 {
+		t.Fatalf("agent-rule failed: %d %s", w.Code, w.Body.String())
+	}
+	var reply struct {
+		Purpose string `json:"purpose"`
+		Tab     string `json:"tab"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &reply); err != nil || reply.Purpose != "New purpose for helper" || reply.Tab != "helper" {
+		t.Fatalf("agent-rule reply missing purpose/tab: %s", w.Body.String())
+	}
+	savedTeam, err := readCrewTeam("rule-purpose")
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, agent := range crewTeamTabFor(t.Context(), savedTeam, "member").Agents {
+		if agent.WatchKey == key {
+			found = true
+			if agent.Purpose != "New purpose for helper" {
+				t.Fatalf("purpose reverted after tab read: got %q", agent.Purpose)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("member agent missing from Team tab")
 	}
 }

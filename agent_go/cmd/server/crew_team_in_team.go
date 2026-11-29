@@ -167,7 +167,7 @@ func crewTeamAgentSetupMissing(purpose, limits string) string {
 // setCrewTeamAgentPurpose saves the agent's current purpose on its registry row, sent by its own chat when it shares
 // itself, so the share check sees a purpose saved a moment ago (discovery copies the same identity later).
 func setCrewTeamAgentPurpose(ctx context.Context, project, person, key, purpose string) error {
-	purpose = strings.TrimSpace(purpose)
+	purpose = strings.Join(strings.Fields(purpose), " ")
 	if len([]rune(purpose)) > productAgentPurposeMaxRunes {
 		return fmt.Errorf("keep the purpose under %d characters", productAgentPurposeMaxRunes)
 	}
@@ -180,11 +180,26 @@ func setCrewTeamAgentPurpose(ctx context.Context, project, person, key, purpose 
 		return err
 	}
 	defer unlock()
-	_, stored, err := crewTeamOwnAgent(ctx, project, person, key)
+	t, stored, err := crewTeamOwnAgent(ctx, project, person, key)
 	if err != nil {
 		return err
 	}
-	return updateCrewTeamRegisteredAgent(project, person, stored, func(a *crewTeamRegisteredAgent) { a.Purpose = purpose })
+	if err := updateCrewTeamRegisteredAgent(project, person, stored, func(a *crewTeamRegisteredAgent) { a.Purpose = purpose }); err != nil {
+		return err
+	}
+	// Keep a server tab's saved identity in step so the next discovery read does not overwrite team.json with the old purpose (#4866).
+	if !IsLocalMode() {
+		if a := t.Agents[stored]; a.Place != "mac" && a.Kind != "terminal" && strings.TrimSpace(a.ChatKey) != "" {
+			owner := a.OwnerID
+			if maker := crewTeamProjectMaker(owner); maker != "" {
+				owner = maker
+			}
+			if owner != "" {
+				_, _ = defaultProductConversationRegistryStore().setAgentIdentity(ctx, owner, crewProfileID, a.ChatKey, nil, &purpose, "team agent_rule")
+			}
+		}
+	}
+	return nil
 }
 
 // crewTeamRuleKey is the registry identity for a native binding.

@@ -40,6 +40,7 @@ func externalCrewTeamSyncDefinition(add func(string, string, bool, bool, map[str
 		"audience":         map[string]any{"type": "string", "enum": []any{crewTeamAudienceWholeTeam, crewTeamAudienceChosen}, "description": "agent_rule: who your own In-team agent is shared with: whole_team (the default) or chosen (only chosen_people)."},
 		"chosen_people":    map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "agent_rule: the complete chosen list, user IDs of people in this Team (from directory); used with audience=chosen."},
 		"when_others_ask":  map[string]any{"type": "string", "maxLength": whenOthersAskMaxRunes, "description": "agent_rule: what your own agent may do when someone else asks it (empty clears it). An instruction, not a lock."},
+		"purpose":          map[string]any{"type": "string", "maxLength": productAgentPurposeMaxRunes, "description": "agent_rule: your own agent's one-line purpose, saved with the share (sharing needs it)."},
 		"share":            map[string]any{"type": "string", "enum": []any{crewShareOnlyMe, crewShareAgentOnly, crewShareFullChat}, "description": "agent_rule: how your own agent is shared: only_me, agent_only (teammates and their agents ask it and hand it work; your chat stays yours) or full_chat (they can also read the chat live, and its copy while your Mac is off)."},
 		"path":             externalString("resolve: the clashed file's path in the shared folder."),
 		"clash_id":         externalString("resolve: the clash's id from clashes."),
@@ -231,7 +232,7 @@ func (api *StreamingAPI) externalCrewTeamSyncCall(w http.ResponseWriter, r *http
 		return
 	case "agent_rule":
 		in := map[string]any{"agent_key": externalArg(args, "agent_key")}
-		for _, key := range []string{"in_team", "share", "audience", "chosen_people", "when_others_ask"} {
+		for _, key := range []string{"in_team", "share", "audience", "chosen_people", "when_others_ask", "purpose"} {
 			if value, ok := args[key]; ok {
 				in[key] = value
 			}

@@ -239,8 +239,9 @@ func handleCrewTeamAgentRule(w http.ResponseWriter, r *http.Request, project, pe
 		refuse(err)
 		return
 	}
-	rule := t.agentRule(person, stored)
-	externalJSON(w, map[string]any{"in_team": t.agentInTeam(person, stored), "audience": rule.audienceName(), "chosen_people": t.audiencePeople(rule), "when_others_ask": rule.WhenOthersAsk, "has_rule": rule.WhenOthersAsk != "", "chat_share": rule.ChatShare, "share": crewShareMode(t.agentInTeam(person, stored), rule.ChatShare)})
+	reg := t.Agents[stored]
+	rule := reg.Rule
+	externalJSON(w, map[string]any{"in_team": t.agentInTeam(person, stored), "audience": rule.audienceName(), "chosen_people": t.audiencePeople(rule), "when_others_ask": rule.WhenOthersAsk, "has_rule": rule.WhenOthersAsk != "", "chat_share": rule.ChatShare, "share": crewShareMode(t.agentInTeam(person, stored), rule.ChatShare), "purpose": reg.Purpose, "tab": reg.Tab})
 }
 
 // setOwnAgentTeam is an agent's own Team settings from its chat (set_my_agent_identity): its purpose, limits and how
