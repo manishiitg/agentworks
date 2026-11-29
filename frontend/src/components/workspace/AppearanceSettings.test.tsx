@@ -165,6 +165,10 @@ it('changes text size and local font through apply in both pickers without repla
     expect(useAppearanceStore.getState().current.css).toBe('[data-app-main]{color:inherit}')
     expect(useAppearanceStore.getState().saved[0].interface_size).toBe(size + 1)
     expect(useAppearanceStore.getState().saved[0].interface_font).toBe('avenir-next')
+    await click('Detailed')
+    expect(fixture.put).toHaveBeenLastCalledWith('/api/appearance', { operation: 'apply', theme: { layout: { sidebar_icons: 'detailed' } }, replace: false }, { skipSessionContext: true })
+    await click('Calm')
+    expect(fixture.put).toHaveBeenLastCalledWith('/api/appearance', { operation: 'apply', theme: { layout: { sidebar_icons: 'calm' } }, replace: false }, { skipSessionContext: true })
   }
   fixture.put.mockRejectedValueOnce(new Error('server refused'))
   await act(async () => {

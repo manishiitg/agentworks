@@ -11,18 +11,17 @@ export function enabledAgentAutomations(setup?: TeamTabSetup) {
   return setup?.starts_on_own ? setup.automations.filter(item => item.on) : []
 }
 /** The one sharing mark per agent: shared with the team, plus chosen people when only they can ask. */
-export function AgentSetupMark({ setup, chosen }: { setup?: TeamTabSetup; chosen?: boolean }) {
+export function AgentSetupMark({ setup, chosen, className = 'inline-flex', clockClassName = 'text-[hsl(var(--warning))]' }: { setup?: TeamTabSetup; chosen?: boolean; className?: string; clockClassName?: string }) {
   if (!setup) return null
   const active = enabledAgentAutomations(setup)
   const showReach = !!setup.reach
   if (!showReach && !active.length) return null
   const reach = setup.reach === 'team' ? `Shared with team${chosen ? ' · chosen people' : ''}` : 'Only you'
   const label = [...(showReach ? [reach] : []), ...active.map(item => `${item.kind}: ${item.name} · ${item.line}`)].join('\n')
-  return <span role="img" aria-label={label} title={label} className="inline-flex shrink-0 items-center gap-1.5">
+  return <span role="img" aria-label={label} title={label} className={`${className} shrink-0 items-center gap-1.5`}>
     {showReach && <span className="relative inline-flex"><Users aria-hidden="true" className="h-3 w-3 text-primary" />
 </span>}
-    {/* One clock for every enabled automation (schedule, Watcher, webhook), always visible so scheduled agents stand out at a glance (owner, 29 Nov). */}
-    {active.length > 0 && <Clock aria-hidden="true" className="h-3 w-3 text-[hsl(var(--warning))]" />}
+    {active.length > 0 && <Clock aria-hidden="true" className={`h-3 w-3 ${clockClassName}`} />}
   </span>
 }
 
