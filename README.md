@@ -111,7 +111,13 @@ Make changes in your own git worktree per task, started from `origin/main`, then
 
 ## Self-hosting
 
-Run AgentWorks on your Mac, or on your own Linux server with the rootless deployer. See the [deployment overview](deploy/README.md). For a managed or private-cloud deployment with SSO, audit logs, and support, [talk to us](https://calendly.com/manishiitg/15min).
+Run AgentWorks on your Mac, or on your own Linux server (AWS, GCP, Hetzner or any Ubuntu/Debian x86_64 VM) with one command:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/manishiitg/agentworks/main/deploy/server/install.sh | sudo bash
+```
+
+It sets up HTTPS, an admin account and your team's accounts. See the [deployment overview](deploy/README.md). For a managed or private-cloud deployment with SSO, audit logs, and support, [talk to us](https://calendly.com/manishiitg/15min).
 
 ## Contributing
 
