@@ -179,3 +179,20 @@ it('changes text size and local font through apply in both pickers without repla
     expect(host.querySelector<HTMLButtonElement>(`[aria-label="${label}"]`)?.disabled).toBe(true)
   }
 })
+
+it('preserves personal font and text size when toggling Default Light and Dark (#4848)', async () => {
+  let doc: AppearanceDocument = { current: { ...defaultAppearance(), mode: 'dark', interface_font: 'avenir-next', interface_size: 16 }, saved: [] }
+  fixture.get.mockImplementation(async () => ({ data: structuredClone(doc) }))
+  fixture.put.mockImplementation(async (_: string, body: { theme?: AppearanceDocument['current'] }) => {
+    if (body.theme) doc.current = body.theme
+    return { data: structuredClone(doc) }
+  })
+  host = document.createElement('div'); document.body.append(host); root = createRoot(host)
+  await act(async () => root.render(<ThemeProvider><AppearanceSettings /></ThemeProvider>))
+  await click('Light')
+  expect(fixture.put).toHaveBeenLastCalledWith('/api/appearance', {
+    operation: 'apply',
+    theme: { ...defaultAppearance(), mode: 'light', interface_font: 'avenir-next', interface_size: 16 },
+    replace: true,
+  }, { skipSessionContext: true })
+})

@@ -1,6 +1,5 @@
-/* Import VS Code Themes */
+/* Import VS Code Light Theme (dark mode overrides live below without duplicating vscode-dark.css) */
 @import './themes/vscode-light.css';
-@import './themes/vscode-dark.css';
 @import './assets/chat-fonts/fonts.css';
 @import './themes/app-tokens.css';
 @import './themes/loading-indicator.css';
@@ -265,19 +264,19 @@
 }
 
 .dark .bg-gray-400 {
-  background-color: hsl(var(--muted-foreground)) !important;
+  background-color: hsl(var(--border)) !important;
 }
 
 .dark .bg-gray-500 {
-  background-color: hsl(var(--muted-foreground)) !important;
+  background-color: hsl(var(--border)) !important;
 }
 
 .dark .bg-gray-600 {
-  background-color: hsl(var(--muted-foreground)) !important;
+  background-color: hsl(var(--muted)) !important;
 }
 
 .dark .bg-gray-700 {
-  background-color: hsl(var(--muted-foreground)) !important;
+  background-color: hsl(var(--muted)) !important;
 }
 
 .dark .bg-gray-800 {
@@ -413,19 +412,19 @@
 }
 
 .dark .border-gray-400 {
-  border-color: hsl(var(--muted-foreground)) !important;
+  border-color: hsl(var(--border)) !important;
 }
 
 .dark .border-gray-500 {
-  border-color: hsl(var(--muted-foreground)) !important;
+  border-color: hsl(var(--border)) !important;
 }
 
 .dark .border-gray-600 {
-  border-color: hsl(var(--muted-foreground)) !important;
+  border-color: hsl(var(--border)) !important;
 }
 
 .dark .border-gray-700 {
-  border-color: hsl(var(--muted-foreground)) !important;
+  border-color: hsl(var(--border)) !important;
 }
 
 .dark .border-gray-800 {
@@ -458,19 +457,19 @@
 }
 
 .dark .bg-slate-400 {
-  background-color: hsl(var(--muted-foreground)) !important;
+  background-color: hsl(var(--border)) !important;
 }
 
 .dark .bg-slate-500 {
-  background-color: hsl(var(--muted-foreground)) !important;
+  background-color: hsl(var(--border)) !important;
 }
 
 .dark .bg-slate-600 {
-  background-color: hsl(var(--muted-foreground)) !important;
+  background-color: hsl(var(--muted)) !important;
 }
 
 .dark .bg-slate-700 {
-  background-color: hsl(var(--muted-foreground)) !important;
+  background-color: hsl(var(--muted)) !important;
 }
 
 .dark .bg-slate-800 {
@@ -520,19 +519,19 @@
 }
 
 .dark .border-slate-400 {
-  border-color: hsl(var(--muted-foreground)) !important;
+  border-color: hsl(var(--border)) !important;
 }
 
 .dark .border-slate-500 {
-  border-color: hsl(var(--muted-foreground)) !important;
+  border-color: hsl(var(--border)) !important;
 }
 
 .dark .border-slate-600 {
-  border-color: hsl(var(--muted-foreground)) !important;
+  border-color: hsl(var(--border)) !important;
 }
 
 .dark .border-slate-700 {
-  border-color: hsl(var(--muted-foreground)) !important;
+  border-color: hsl(var(--border)) !important;
 }
 
 .dark .border-slate-800 {
