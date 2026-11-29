@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"log"
 	"net"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -662,6 +663,13 @@ func (d worktreeToolDeps) run(ctx context.Context, args map[string]any) (string,
 				out["approval"] = "not approved"
 			}
 			out["actions"] = t.Config.actionNames()
+			out["hash"] = worktreeConfigHash(t.Text)
+			var list []map[string]any
+			for _, name := range t.Config.actionNames() {
+				list = append(list, map[string]any{"name": name, "background": t.Config.Actions[name].Background})
+			}
+			out["action_list"] = list
+			out["has_setup"], out["has_teardown"] = len(t.Config.Setup) > 0, len(t.Config.Teardown) > 0
 		}
 		var jobs []map[string]any
 		for _, j := range worktreeJobsFor(t.Worktree) {
@@ -807,4 +815,51 @@ func (api *StreamingAPI) registerWorktreeScriptsTool(reg definitionToolRegistrar
 		}()
 		return d.run(ctx, args)
 	}, codingtimeout.LongRunningMCPToolTimeout(), "workspace_advanced")
+}
+
+// serveWorktreeScriptsAction serves the Changes pane's buttons on a copy (POST /api/workspace-git, op=worktree_*).
+// The click is the person's own: approve_hash, when it names the commands' current text, approves them first.
+func serveWorktreeScriptsAction(w http.ResponseWriter, r *http.Request, claims *UserClaims, canonical, realBase, repoDir string, req workspaceGitActionRequest) {
+	if _, bound, err := localCrewRoots(canonical); err != nil || !bound || claims == nil || claims.UserID == "" {
+		writeWorkspaceGitJSON(w, http.StatusForbidden, map[string]string{"error": "Repo setup commands run only in a project that works in a folder on this computer."})
+		return
+	}
+	user := claims.UserID
+	d := worktreeToolDeps{user: user, projectFolder: realBase,
+		approval: func(ctx context.Context, main string) (worktreeApproval, bool) {
+			return worktreeApprovalFor(ctx, user, main)
+		},
+		save: func(ctx context.Context, main, text string) error { return saveWorktreeApproval(ctx, user, main, text) },
+	}
+	out, status, err := worktreePaneAction(r.Context(), d, realBase, repoDir, req)
+	log.Printf("[WORKTREE_SCRIPTS] pane op=%s user=%s success=%t", req.Op, user, err == nil)
+	if err != nil {
+		writeWorkspaceGitJSON(w, status, map[string]string{"error": err.Error()})
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	_, _ = w.Write([]byte(out))
+}
+
+// worktreePaneAction approves the shown text when approve_hash names it, then runs the action like the tool does.
+func worktreePaneAction(ctx context.Context, d worktreeToolDeps, realBase, repoDir string, req workspaceGitActionRequest) (string, int, error) {
+	action := strings.TrimPrefix(req.Op, "worktree_")
+	if hash := strings.TrimSpace(req.ApproveHash); hash != "" && action != "status" {
+		t, err := resolveWorktreeTarget(realBase, repoDir)
+		if err != nil {
+			return "", http.StatusBadRequest, err
+		}
+		if t.NoFile || hash != worktreeConfigHash(t.Text) {
+			return "", http.StatusConflict, errors.New("The commands changed since you opened them. Review them again.")
+		}
+		if err := d.save(ctx, t.Main, t.Text); err != nil {
+			return "", http.StatusInternalServerError, errors.New("The approval could not be saved.")
+		}
+		log.Printf("[WORKTREE_SCRIPTS] main=%q approval=approved source=changes_pane hash=%s", t.Main, hash[:min(12, len(hash))])
+	}
+	out, err := d.run(ctx, map[string]any{"action": action, "worktree": repoDir, "name": req.Name})
+	if err != nil {
+		return "", http.StatusBadRequest, err
+	}
+	return out, http.StatusOK, nil
 }

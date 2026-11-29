@@ -208,3 +208,30 @@ func TestWorktreeConfigAcceptsStringAndObjectActions(t *testing.T) {
 		t.Fatal("empty file accepted")
 	}
 }
+
+func TestWorktreePaneApprovesOnlyTheTextItShowed(t *testing.T) {
+	project, _, copyDir := worktreeTestRepo(t, `{"actions":{"checks":"echo checked"}}`)
+	store := &worktreeTestStore{m: map[string]worktreeApproval{}}
+	d, _ := store.deps(project, worktreeApprove, false)
+	d.attended, d.ask = false, nil
+	// Without approval the pane gets the commands and their hash, and nothing runs.
+	raw, _, err := worktreePaneAction(context.Background(), d, project, copyDir, workspaceGitActionRequest{Op: "worktree_run", Name: "checks"})
+	if err != nil || !strings.Contains(raw, "needs_approval") {
+		t.Fatalf("unapproved = %s %v", raw, err)
+	}
+	raw, _, _ = worktreePaneAction(context.Background(), d, project, copyDir, workspaceGitActionRequest{Op: "worktree_status"})
+	var status map[string]any
+	_ = json.Unmarshal([]byte(raw), &status)
+	hash, _ := status["hash"].(string)
+	if hash == "" || status["approval"] != "not approved" {
+		t.Fatalf("status = %s", raw)
+	}
+	// A stale hash is refused; the shown one approves and runs.
+	if _, code, err := worktreePaneAction(context.Background(), d, project, copyDir, workspaceGitActionRequest{Op: "worktree_run", Name: "checks", ApproveHash: "stale"}); err == nil || code != 409 {
+		t.Fatalf("stale hash = %d %v", code, err)
+	}
+	raw, _, err = worktreePaneAction(context.Background(), d, project, copyDir, workspaceGitActionRequest{Op: "worktree_run", Name: "checks", ApproveHash: hash})
+	if err != nil || !strings.Contains(raw, "checked") || len(store.m) != 1 {
+		t.Fatalf("approved run = %s %v", raw, err)
+	}
+}
