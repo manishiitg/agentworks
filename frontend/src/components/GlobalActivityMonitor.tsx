@@ -411,12 +411,12 @@ export const GlobalActivityMonitor: React.FC<{ representedSessionIds?: readonly 
   const count = activityItems.length
   const checkingActivity = desktop && connections.some(connection => !remoteActivity[connection.id])
   return createPortal(
-        <div data-testid="own-activity">
-          <div className="flex items-center justify-between gap-2 px-3 pb-1 pt-1 text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
-            <span>You · {count}</span>
+        <div data-testid="own-activity" className="flex flex-col gap-1">
+          <div className="flex items-center justify-between gap-2 px-2 pb-0.5 pt-1 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
+            <span>Your active work · {count}</span>
             {desktop && <LocationFilter label="Activity location" value={locationFilter} onChange={setLocationFilter} connections={connections} />}
           </div>
-          <div className="min-h-0 max-h-96 overflow-y-auto pb-1">
+          <div className="min-h-0 max-h-96 space-y-0.5 overflow-y-auto pb-1">
             {filteredActivity.map(item => {
               if (item.type === 'builder-tab') {
                 const builderBusy = item.tab.isStreaming || item.tab.isSyntheticTurn
@@ -433,16 +433,16 @@ export const GlobalActivityMonitor: React.FC<{ representedSessionIds?: readonly 
                     role="menuitem"
                     onClick={() => selectBuilderTab(item.tab.tabId)}
                     title={builderBusy ? 'Builder is processing — wait before sending a message' : 'Builder is idle — ready for your next message'}
-                    className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm transition-colors hover:bg-gray-100 dark:hover:bg-gray-800"
+                    className="flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-sm transition-colors hover:bg-muted"
                   >
                     {item.stale ? <AlertCircle className="h-3.5 w-3.5 shrink-0 text-muted-foreground" /> : builderBusy
-                      ? <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-blue-500 dark:text-blue-400" />
-                      : <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-500 dark:bg-emerald-400" />}
+                      ? <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-info" />
+                      : <span className="h-2 w-2 shrink-0 rounded-full bg-[hsl(var(--success))]" />}
                     {isCrewBuilder
                       ? <EntityIdentityIcon icon={item.tab.metadata?.agentProfileProjectIcon} label={builderTitle} />
                       : <WorkflowIcon icon={builderPreset?.icon} label={builderTitle} />}
-                    <span className="min-w-0 flex-1 truncate text-gray-800 dark:text-gray-200">{builderTitle}{item.locationName && <span className="block truncate text-[10px] text-muted-foreground">{item.locationName}</span>}</span>
-                    <span className="whitespace-nowrap text-xs text-gray-500 dark:text-gray-400">
+                    <span className="min-w-0 flex-1 truncate text-foreground">{builderTitle}{item.locationName && <span className="block truncate text-[11px] text-muted-foreground">{item.locationName}</span>}</span>
+                    <span className="whitespace-nowrap text-[11px] text-muted-foreground">
                       {timeAgo(item.tab.lastStreamingStartedAt ?? item.tab.lastAccessedAt)}
                     </span>
                   </button>
@@ -469,31 +469,36 @@ export const GlobalActivityMonitor: React.FC<{ representedSessionIds?: readonly 
                   role="menuitem"
                   onClick={() => { if (item.locationId === activeLocation) selectSession(session); else { onClose(); void openConnectedActivity(item.locationId, session.session_id, session.crew_project_id) } }}
                   title={`${title} · ${origin} · ${statusLabel}${waitingTitle}`}
-                  className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm transition-colors hover:bg-gray-100 dark:hover:bg-gray-800"
+                  className="flex w-full items-start gap-2 rounded-lg px-2 py-2 text-left text-sm transition-colors hover:bg-muted"
                 >
-                  {item.stale ? <AlertCircle className="h-3.5 w-3.5 shrink-0 text-muted-foreground" /> : tone === 'needs-input'
-                    ? <AlertCircle className="h-3.5 w-3.5 shrink-0 text-amber-500 dark:text-amber-400" />
-                    : tone === 'running' || tone === 'background'
-                      ? <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-blue-500 dark:text-blue-400 opacity-80" />
-                      : tone === 'paused'
-                        ? <Pause className="h-3.5 w-3.5 shrink-0 opacity-50" />
-                        : <Clock className="h-3.5 w-3.5 shrink-0 opacity-50" />}
+                  <span className="mt-0.5 shrink-0">
+                    {item.stale ? <AlertCircle className="h-3.5 w-3.5 text-muted-foreground" /> : tone === 'needs-input'
+                      ? <AlertCircle className="h-3.5 w-3.5 text-[hsl(var(--warning))]" />
+                      : tone === 'running' || tone === 'background'
+                        ? <Loader2 className="h-3.5 w-3.5 animate-spin text-info" />
+                        : tone === 'paused'
+                          ? <Pause className="h-3.5 w-3.5 text-muted-foreground" />
+                          : <Clock className="h-3.5 w-3.5 text-muted-foreground" />}
+                  </span>
                   {isWorkflowSession(session)
                     ? <WorkflowIcon icon={workflowPreset?.icon} label={title} />
                     : crewSession
                       ? <EntityIdentityIcon icon={tab?.metadata?.agentProfileProjectIcon} label={tab?.metadata?.agentProfileIdentityName || title} />
                       : null}
                   <span className="flex min-w-0 flex-1 flex-col">
-                    <span className="truncate text-gray-800 dark:text-gray-200">{title}</span>
-                    <span className="truncate text-[11px] leading-tight text-gray-500 dark:text-gray-400">{[item.locationName, item.stale ? 'Last known activity' : origin].filter(Boolean).join(' · ')}</span>
+                    <span className="truncate font-medium text-foreground">{title}</span>
+                    <span className="truncate text-[11px] leading-tight text-muted-foreground">{[item.locationName, item.stale ? 'Last known activity' : origin].filter(Boolean).join(' · ')}</span>
+                    {tone === 'needs-input' && session.waiting_message && (
+                      <span className="mt-0.5 truncate text-[11px] leading-tight text-[hsl(var(--warning))]">{session.waiting_message}</span>
+                    )}
                   </span>
                   <ActivityTypeIcon type={type} platform={type === 'Bot' ? botPlatformLabel(session.bot_platform, session.session_id) : undefined} />
-                  <span className="whitespace-nowrap text-xs text-gray-500 dark:text-gray-400">{timeAgo(session.last_activity)}</span>
+                  <span className="mt-0.5 whitespace-nowrap text-[11px] text-muted-foreground">{timeAgo(session.last_activity)}</span>
                 </button>
               )
             })}
-            {!filteredActivity.length && <p className="px-3 py-4 text-xs text-muted-foreground">{checkingActivity ? 'Loading activity…' : 'No active work in this location.'}</p>}
-            {unavailable.filter(connection => locationFilter === 'all' || connection.id === locationFilter).map(connection => <button key={connection.id} role="menuitem" className="block w-full px-3 py-2 text-left text-xs text-muted-foreground" onClick={() => void useConnectedWorkStore.getState().refreshActivity()}>
+            {!filteredActivity.length && <p className="px-2 py-4 text-xs text-muted-foreground">{checkingActivity ? 'Loading activity…' : 'No active work in this location.'}</p>}
+            {unavailable.filter(connection => locationFilter === 'all' || connection.id === locationFilter).map(connection => <button key={connection.id} role="menuitem" className="block w-full rounded-lg border-t border-border px-2 py-2 text-left text-[11px] text-muted-foreground hover:bg-muted" onClick={() => void useConnectedWorkStore.getState().refreshActivity()}>
               {connection.name} · {remoteActivity[connection.id].status === 'sign_in' ? 'Sign in again in Connections' : 'Disconnected · Retry'}
               {remoteActivity[connection.id].updatedAt && <span className="block">Last updated {timeAgo(remoteActivity[connection.id].updatedAt)}</span>}
             </button>)}
@@ -501,9 +506,9 @@ export const GlobalActivityMonitor: React.FC<{ representedSessionIds?: readonly 
           <button
             type="button"
             onClick={showQuickSwitcher}
-            className="w-full px-3 py-1.5 text-left text-[11px] text-muted-foreground transition-colors hover:text-foreground"
+            className="w-full border-t border-border px-2 pb-1 pt-1.5 text-left text-[11px] text-muted-foreground transition-colors hover:text-foreground"
           >
-            {desktop ? `Search ${locationName} in Ctrl+K` : 'Show all in Ctrl+K'}
+            {desktop ? `Search ${locationName} in ⌘K →` : 'Show all in ⌘K →'}
           </button>
         </div>,
         slot,
