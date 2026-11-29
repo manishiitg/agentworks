@@ -431,6 +431,37 @@ func (api *StreamingAPI) registerCrewTeamChatTool(reg definitionToolRegistrar, g
 			if res.StatusCode >= 300 {
 				return "", fmt.Errorf("%s", laptopActionErrorText(string(data)))
 			}
+			// On a Mac, agent_rule with purpose must also update the local tab's saved identity and shared roster,
+			// otherwise the next discovery/agents call overwrites the server's team.json with the old Mac purpose (#4866).
+			if action == "agent_rule" {
+				if _, hasPurpose := args["purpose"].(string); hasPurpose {
+					var saved struct {
+						Purpose string `json:"purpose"`
+						Tab     string `json:"tab"`
+					}
+					if json.Unmarshal(data, &saved) == nil && saved.Tab != "" {
+						macCtx := context.WithValue(ctx, UserContextKey, caller)
+						if tabs, main, err := api.macCrewAgents(macCtx, caller, manifest.ID); err == nil {
+							localKey := ""
+							if saved.Tab == macDefaultTab {
+								localKey = main.ConversationKey
+							} else {
+								for _, tab := range tabs {
+									if _, id, ok := strings.Cut(tab.ConversationKey, codeChatSideMarker); ok && id == saved.Tab {
+										localKey = tab.ConversationKey
+										break
+									}
+								}
+							}
+							if localKey != "" {
+								if _, err := defaultProductConversationRegistryStore().setAgentIdentity(macCtx, caller.UserID, crewProfileID, localKey, nil, &saved.Purpose, "team agent_rule"); err == nil {
+									api.refreshMacSharedPurposes(macCtx, manifest.ID)
+								}
+							}
+						}
+					}
+				}
+			}
 		} else {
 			if route == "/api/crew-teams" {
 				project = ""
