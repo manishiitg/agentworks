@@ -95,42 +95,11 @@ type promptContext struct {
 	FeatureExtensions []string
 }
 
-// promptSections is the assembly order. Stable platform sections come first
-// and per-project / per-caller sections come last so changes invalidate as
-// little of the cached prompt prefix as possible.
+// promptSections is the assembly order. Strictly static platform sections come
+// first, followed by per-project sections (workspace-map, project-memory) and
+// per-caller / per-turn sections last so changes invalidate as little of the
+// cached prompt prefix as possible.
 var promptSections = []promptSection{
-	{
-		// Compact folder listing with absolute paths and access levels. One of
-		// three variants; every session gets exactly one.
-		Name:    "workspace-map",
-		Applies: func(c promptContext) bool { return !c.WorkspaceFilesDisabled },
-		Build: func(c promptContext) string {
-			switch {
-			case c.IsWorkflowPhase:
-				return getWorkflowPhaseWorkspaceMapForMode(c.ShellRoot, c.WorkflowPhaseFolder, c.WorkflowMode)
-			case isProjectProfileID(c.ProfileID):
-				chatHistory := newWorkspacePaths(c.ShellRoot, c.PerUserChatsFolder).ChatHistory
-				return GetWorkWorkspaceMap(resolveWorkspacePath(c.ShellRoot, c.ProfileWorkspace), chatHistory)
-			case c.HasProfile:
-				return GetWorkspaceMap(c.ShellRoot, c.ProfileWorkspace)
-			default:
-				return GetWorkspaceMap(c.ShellRoot, c.PerUserChatsFolder)
-			}
-		},
-	},
-	{
-		// Product and workflow sessions share one visible project-level memory
-		// contract regardless of provider. Plain unscoped chats have no project
-		// root and therefore do not receive a misleading persistence promise.
-		Name: "project-memory",
-
-		Applies: func(c promptContext) bool {
-			return !c.WorkspaceFilesDisabled && !c.ProjectMemoryDisabled && (c.HasProfile || c.IsWorkflowPhase)
-		},
-		Build: func(c promptContext) string {
-			return instructions.ProjectMemoryPrompt(c.MemoryReadOnly || c.CrewReadOnly || (c.IsWorkflowPhase && c.WorkflowMode == "run"))
-		},
-	},
 	{
 		Name:    "product-features",
 		Applies: func(c promptContext) bool { return c.HasProfile && !c.CrewReadOnly && len(c.FeatureExtensions) > 0 },
@@ -186,6 +155,38 @@ var promptSections = []promptSection{
 		Name:    "crew-agent-tabs",
 		Applies: func(c promptContext) bool { return !c.CrewReadOnly },
 		Build:   func(promptContext) string { return crewAgentTabsGuidance },
+	},
+	{
+		// Compact folder listing with absolute paths and access levels. One of
+		// three variants; every session gets exactly one. Placed after the
+		// static platform sections so per-project paths don't break cross-project prefix sharing.
+		Name:    "workspace-map",
+		Applies: func(c promptContext) bool { return !c.WorkspaceFilesDisabled },
+		Build: func(c promptContext) string {
+			switch {
+			case c.IsWorkflowPhase:
+				return getWorkflowPhaseWorkspaceMapForMode(c.ShellRoot, c.WorkflowPhaseFolder, c.WorkflowMode)
+			case isProjectProfileID(c.ProfileID):
+				chatHistory := newWorkspacePaths(c.ShellRoot, c.PerUserChatsFolder).ChatHistory
+				return GetWorkWorkspaceMap(resolveWorkspacePath(c.ShellRoot, c.ProfileWorkspace), chatHistory)
+			case c.HasProfile:
+				return GetWorkspaceMap(c.ShellRoot, c.ProfileWorkspace)
+			default:
+				return GetWorkspaceMap(c.ShellRoot, c.PerUserChatsFolder)
+			}
+		},
+	},
+	{
+		// Product and workflow sessions share one visible project-level memory
+		// contract regardless of provider. Placed after the static platform sections.
+		Name: "project-memory",
+
+		Applies: func(c promptContext) bool {
+			return !c.WorkspaceFilesDisabled && !c.ProjectMemoryDisabled && (c.HasProfile || c.IsWorkflowPhase)
+		},
+		Build: func(c promptContext) string {
+			return instructions.ProjectMemoryPrompt(c.MemoryReadOnly || c.CrewReadOnly || (c.IsWorkflowPhase && c.WorkflowMode == "run"))
+		},
 	}, {
 		// Which markup subset the bot platform renders, so replies do not arrive
 		// with "## Headers" that WhatsApp/Slack display literally. Empty for the
@@ -233,7 +234,7 @@ const nativeShellOnGuidance = `## Shared server
 You share this server with other people: only stop processes you started, and never touch other accounts' files or the CLI's sign-in files.`
 
 const crewAgentTabsGuidance = `## Other agents in this project
-Project agents are chat tabs (` + "`sessions`" + ` to list/open/fork; ` + "`messages`" + ` ` + "`action=list_agents`" + ` to find and message any agent, replying in its ` + "`inbox_id`" + `). Reuse fitting tabs and ask before splitting work unless requested. ` + "`sessions action=fork`" + ` copies context, ` + "`open`" + ` starts fresh; ` + "`place=under`" + ` (default) reports back to you, ` + "`place=beside`" + ` or ` + "`group`" + ` creates an independent agent; ` + "`task`" + ` starts it immediately; ` + "`engine=<app>`" + ` picks another coding app. See ` + "`crew-agents`" + `.`
+Project agents are chat tabs, not your app's built-in helpers (` + "`sessions`" + ` to list/open/fork; ` + "`messages`" + ` ` + "`action=list_agents`" + ` to find and message any agent, replying in its ` + "`inbox_id`" + `). Reuse fitting tabs and ask before splitting work unless requested. ` + "`sessions action=fork`" + ` copies context, ` + "`open`" + ` starts fresh; ` + "`place=under`" + ` (default) reports back to you, ` + "`place=beside`" + ` or ` + "`group`" + ` creates an independent agent; ` + "`task`" + ` starts it immediately; ` + "`engine=<app>`" + ` picks another coding app. See ` + "`crew-agents`" + `.`
 
 // instructionAppender is the slice of the agent this assembly needs. Narrow so
 // the registry can be tested without constructing an agent.

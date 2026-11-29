@@ -46,9 +46,29 @@ func TestBedrockPromptCachingAddsCachePointsWithinLimit(t *testing.T) {
 		t.Fatalf("expected 2 rolling message CachePoints, got %d", msgCachePoints)
 	}
 
-	// Unsupported models must remain untouched.
-	uSys, uTools, uMsgs := applyBedrockPromptCaching("meta.llama3-3-70b-instruct-v1:0", sys, tools, msgs)
-	if len(uSys) != len(sys) || len(uTools) != len(tools) || len(uMsgs[4].Content) != 1 {
-		t.Fatal("unsupported Bedrock model must not receive CachePoint blocks")
+	// Amazon Nova supports system & message cache points, but must NOT receive a tool CachePoint.
+	nSys, nTools, nMsgs := applyBedrockPromptCaching("us.amazon.nova-pro-v1:0", sys, tools, msgs)
+	if len(nSys) != 2 {
+		t.Fatalf("expected Nova system CachePoint appended, got len=%d", len(nSys))
+	}
+	if len(nTools) != len(tools) {
+		t.Fatalf("Nova must not receive a tool CachePoint, got len=%d", len(nTools))
+	}
+	if len(nMsgs[4].Content) != 2 {
+		t.Fatalf("expected Nova user message CachePoint, got len=%d", len(nMsgs[4].Content))
+	}
+
+	// Unsupported models (including older Claude models without cachePoint support) must remain untouched.
+	for _, modelID := range []string{
+		"meta.llama3-3-70b-instruct-v1:0",
+		"anthropic.claude-v2:1",
+		"anthropic.claude-instant-v1",
+		"anthropic.claude-3-opus-20240229-v1:0",
+		"anthropic.claude-3-sonnet-20240229-v1:0",
+	} {
+		uSys, uTools, uMsgs := applyBedrockPromptCaching(modelID, sys, tools, msgs)
+		if len(uSys) != len(sys) || len(uTools) != len(tools) || len(uMsgs[4].Content) != 1 {
+			t.Fatalf("unsupported Bedrock model %q must not receive CachePoint blocks", modelID)
+		}
 	}
 }

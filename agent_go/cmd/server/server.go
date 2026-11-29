@@ -5228,9 +5228,9 @@ func (api *StreamingAPI) handleQuery(w http.ResponseWriter, r *http.Request) {
 					attachedFolders = "\n### Attached Folders\n" // not "No folders are attached": the computer's folders follow
 				}
 				promptCtx.WorkFolders = crewTeamFilesLine(GetUserFromContext(r.Context())) + attachedFolders + macFolders
-				if notice := strings.TrimSpace(turnFolderNotice); notice != "" && !strings.Contains(req.Query, notice) {
-					// Transient per-turn folder grant notices belong in the turn message, not the cached system prompt.
-					req.Query = "[" + notice + "]\n\n" + req.Query
+				if notice := strings.TrimSpace(turnFolderNotice); notice != "" {
+					// Transient per-turn folder grant notices belong in the trailing turn context block, not the cached system prompt.
+					req.Query = appendTurnContextNote(req.Query, notice)
 				}
 				promptCtx.ConnectedTools = api.buildConnectedToolsPrompt(r.Context(), resolvedProfile.Definition.ID, GetUserFromContext(r.Context()), req.SelectedFolder, crewAskOnly, crewReaderCLI)
 			}

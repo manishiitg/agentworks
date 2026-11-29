@@ -231,6 +231,7 @@ Workflow `ask_agent("Crew", ...)` remains a product Ask call as the caller perso
   online** on the card. If the online agent asks a follow-up question, answer
   with `server_project_files action=continue_online_answer` (copying any missing
   file first with `action=write`).
-- **Continue in my terminal:** for the person's own Claude chat, call
+- **Continue in my terminal:** Claude chats only, and only on the person's own
+  chat (other providers and other people's tabs are refused). Call
   `sessions action=terminal chat_id=<id>` to show the command that opens a copy
   in their local terminal while this chat keeps working.

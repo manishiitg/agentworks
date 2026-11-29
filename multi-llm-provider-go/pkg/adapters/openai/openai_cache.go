@@ -24,13 +24,14 @@ func normalizePromptCacheKey(raw string) string {
 }
 
 // isNativeOpenAI reports whether this adapter talks directly to OpenAI (rather
-// than OpenRouter or a third-party OpenAI-compatible provider).
+// than OpenRouter or a third-party OpenAI-compatible provider). Require an
+// explicit "openai" ProviderName so third-party compatible endpoints never
+// receive an unknown prompt_cache_key parameter.
 func (o *OpenAIAdapter) isNativeOpenAI(isOpenRouter bool) bool {
 	if isOpenRouter {
 		return false
 	}
-	name := strings.ToLower(strings.TrimSpace(o.compatibility.ProviderName))
-	return name == "" || name == "openai"
+	return strings.EqualFold(strings.TrimSpace(o.compatibility.ProviderName), "openai")
 }
 
 // openRouterUsesExplicitCacheControl reports whether an OpenRouter model routes
@@ -62,12 +63,15 @@ func applyOpenRouterCacheControl(modelID string, messages []openai.ChatCompletio
 
 	multiTurn := len(out) >= 2
 
-	// 1. Mark system message(s) when multi-turn or large enough to cache.
-	for i := range out {
+	// 1. Mark only the last non-empty system message when multi-turn or large
+	// enough to cache, so multiple system messages never push total breakpoints
+	// past Anthropic's 4-breakpoint cap (1 system + <=2 turns <= 3).
+	for i := len(out) - 1; i >= 0; i-- {
 		if out[i].OfSystem == nil {
 			continue
 		}
 		sys := *out[i].OfSystem
+		marked := false
 		if !param.IsOmitted(sys.Content.OfString) {
 			text := sys.Content.OfString.Value
 			if text != "" && (multiTurn || len(text)/4 >= 1024) {
@@ -77,6 +81,7 @@ func applyOpenRouterCacheControl(modelID string, messages []openai.ChatCompletio
 					},
 				}
 				out[i].OfSystem = &sys
+				marked = true
 			}
 		} else if len(sys.Content.OfArrayOfContentParts) > 0 {
 			parts := append([]openai.ChatCompletionContentPartTextParam(nil), sys.Content.OfArrayOfContentParts...)
@@ -85,9 +90,13 @@ func applyOpenRouterCacheControl(modelID string, messages []openai.ChatCompletio
 					parts[j] = openRouterEphemeralTextPart(parts[j].Text)
 					sys.Content.OfArrayOfContentParts = parts
 					out[i].OfSystem = &sys
+					marked = true
 					break
 				}
 			}
+		}
+		if marked {
+			break
 		}
 	}
 

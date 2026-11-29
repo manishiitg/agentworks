@@ -36,7 +36,7 @@ var chatReplyStyleNotes = map[string]string{
 // turned Suggest Goal or Plan first off. The block's format is read by the screen (nextSteps.ts); keep them in step.
 const chatNextStepsNote = chatNextStepsBlock + chatNextStepsModes + chatNextStepsEnd
 
-const chatNextStepsBlock = "When a reply waits on a clear choice, end with a ```next block containing one JSON line: {\"summary\":\"1-2 sentences on status\",\"question\":\"short question\",\"options\":[\"most likely answer\",\"other answer\"]} (2-3 short user-phrased answers)."
+const chatNextStepsBlock = "When a reply waits on a clear choice, end with a block: a line ```next, then one line of JSON {\"summary\":\"1-2 sentences on status\",\"question\":\"short question\",\"options\":[\"most likely answer\",\"other answer\"]} (2-3 short user-phrased answers), then a line ```."
 
 const chatNextStepsModes = " For multi-step work only, an option may be {\"goal\":\"clear done check\",\"label\":\"plain answer\"} (Start as goal) or {\"plan\":\"what to plan\",\"label\":\"...\"} (Plan first)."
 
@@ -148,7 +148,7 @@ func chatReplyStylePrompt(identity ProductAgentIdentity) string {
 }
 
 // chatRulesOnlyPersonTurns limits the card and the unrelated-work question to the person's own messages.
-const chatRulesOnlyPersonTurns = " App turns typed by the person only; never an agent message, schedule, Slack message, or automated event."
+const chatRulesOnlyPersonTurns = " This rule applies only when answering a message the person typed in the app; never an agent message, schedule, Slack message, or automated event."
 
 const chatUnrelatedAskPrompt = "\n\nUnrelated work (the person's choice): before starting unrelated work, ask whether to open a new tab or do it here, then follow the answer (" + chatNewTabHow + ")." + chatRulesOnlyPersonTurns
 

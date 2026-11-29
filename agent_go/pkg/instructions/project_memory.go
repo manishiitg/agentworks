@@ -17,18 +17,18 @@ const ProjectMemorySkillName = "project-memory"
 func ProjectMemoryPrompt(readOnly bool) string {
 	core := `## Persistent project memory
 
-Project root ` + "`MEMORY.md`" + ` (` + "`project/MEMORY.md`" + ` in linked CLIs) is the sole durable memory store; read it before repeating research or claiming facts unknown. Skills hold procedures, not facts. Never store secrets, guesses, transient logs, or unapproved PII; do not use provider-native memory or edit skills without an explicit request.
+Project root ` + "`MEMORY.md`" + ` (` + "`project/MEMORY.md`" + ` in linked CLIs) is the sole durable memory store; read it before repeating research or claiming facts unknown. Skills hold procedures, not facts. Never store secrets, guesses, transient logs, or unapproved PII; do not edit projected provider instructions, use provider-native memory, or create/change skills without an explicit request.
 `
 	if readOnly {
 		return core + "Run mode is read-only; read `project-memory` and route requested updates to the owner.\n"
 	}
-	return core + "Save stable verified facts proactively; read `project-memory` before editing.\n"
+	return core + "Save stable verified facts proactively; read `project-memory` before editing, follow its format, and report material changes.\n"
 }
 
 // ProjectMemorySkill returns a fresh mode-specific skill for each session. Run
 // never receives the writer procedure, even when the account is the owner.
 func ProjectMemorySkill(readOnly bool) *llmtypes.Skill {
-	description := "Read, update, or prune the project's MEMORY.md (procedures only, not a fact store)."
+	description := "Procedures for reading, updating, or pruning MEMORY.md (this skill holds procedures, not project facts)."
 	content := projectMemoryBody
 	if readOnly {
 		description = "Read permitted MEMORY.md entries in Run mode; route updates to the owner."

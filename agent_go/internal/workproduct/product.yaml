@@ -234,8 +234,6 @@ workflows:
 # Shared runtime instruction sections admitted by this product.
 # A new section must be declared here before it is attached to chat.
 instruction_sections:
-  - workspace-map
-  - project-memory
   - product-features
   - llm-capability
   - browser-pointer
@@ -243,6 +241,8 @@ instruction_sections:
   - native-shell-off
   - native-shell-on
   - crew-agent-tabs
+  - workspace-map
+  - project-memory
   - channel-formatting
   - workflow-context
   - work-folders

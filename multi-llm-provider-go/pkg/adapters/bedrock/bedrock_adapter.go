@@ -566,10 +566,11 @@ func (b *BedrockAdapter) generateContentStreaming(ctx context.Context, modelID s
 		cacheRead := int(aws.ToInt32(usage.CacheReadInputTokens))
 		cacheWrite := int(aws.ToInt32(usage.CacheWriteInputTokens))
 		if cacheRead > 0 || cacheWrite > 0 {
-			genInfo.Additional = map[string]interface{}{
-				"cache_read_input_tokens":     cacheRead,
-				"cache_creation_input_tokens": cacheWrite,
+			if genInfo.Additional == nil {
+				genInfo.Additional = map[string]interface{}{}
 			}
+			genInfo.Additional["cache_read_input_tokens"] = cacheRead
+			genInfo.Additional["cache_creation_input_tokens"] = cacheWrite
 			if cacheRead > 0 {
 				genInfo.CachedContentTokens = &cacheRead
 			}
@@ -947,10 +948,11 @@ func (b *BedrockAdapter) processRecordedEvents(ctx context.Context, recordedEven
 		cacheRead := int(aws.ToInt32(usage.CacheReadInputTokens))
 		cacheWrite := int(aws.ToInt32(usage.CacheWriteInputTokens))
 		if cacheRead > 0 || cacheWrite > 0 {
-			genInfo.Additional = map[string]interface{}{
-				"cache_read_input_tokens":     cacheRead,
-				"cache_creation_input_tokens": cacheWrite,
+			if genInfo.Additional == nil {
+				genInfo.Additional = map[string]interface{}{}
 			}
+			genInfo.Additional["cache_read_input_tokens"] = cacheRead
+			genInfo.Additional["cache_creation_input_tokens"] = cacheWrite
 			if cacheRead > 0 {
 				genInfo.CachedContentTokens = &cacheRead
 			}

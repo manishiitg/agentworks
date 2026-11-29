@@ -41,6 +41,34 @@ func TestOpenRouterExplicitCacheControl(t *testing.T) {
 		t.Fatalf("expected 3 cache_control markers (system + user + tool), got %d in %s", count, string(raw))
 	}
 
+	// Multiple system messages: only the last system message may be marked so
+	// total breakpoints stay within Anthropic's 4-breakpoint cap (<=3 here).
+	multiSys := []openai.ChatCompletionMessageParamUnion{
+		openai.SystemMessage("System part 1."),
+		openai.SystemMessage("System part 2."),
+		openai.SystemMessage("System part 3."),
+		openai.UserMessage("first"),
+		openai.AssistantMessage("calling tool"),
+		openai.ToolMessage("tool output", "call-1"),
+	}
+	cachedMulti := applyOpenRouterCacheControl("anthropic/claude-sonnet-4.5", multiSys)
+	rawMulti, err := json.Marshal(cachedMulti)
+	if err != nil {
+		t.Fatalf("marshal multi-system cached messages: %v", err)
+	}
+	if got := strings.Count(string(rawMulti), `"cache_control":{"type":"ephemeral"}`); got != 3 {
+		t.Fatalf("expected 3 cache_control markers (only last system + 2 turns), got %d in %s", got, string(rawMulti))
+	}
+	rawFirstSys, _ := json.Marshal(cachedMulti[0])
+	rawSecondSys, _ := json.Marshal(cachedMulti[1])
+	rawThirdSys, _ := json.Marshal(cachedMulti[2])
+	if strings.Contains(string(rawFirstSys), "cache_control") || strings.Contains(string(rawSecondSys), "cache_control") {
+		t.Fatalf("earlier system messages must not be marked: sys0=%s sys1=%s", string(rawFirstSys), string(rawSecondSys))
+	}
+	if !strings.Contains(string(rawThirdSys), "cache_control") {
+		t.Fatalf("last system message must be marked: sys2=%s", string(rawThirdSys))
+	}
+
 	// Non-Anthropic/Gemini OpenRouter models should stay unchanged.
 	unchanged := applyOpenRouterCacheControl("openai/gpt-5", msgs)
 	rawUnchanged, err := json.Marshal(unchanged)
@@ -49,5 +77,21 @@ func TestOpenRouterExplicitCacheControl(t *testing.T) {
 	}
 	if strings.Contains(string(rawUnchanged), "cache_control") {
 		t.Fatalf("did not expect cache_control on openai/gpt-5: %s", string(rawUnchanged))
+	}
+}
+
+func TestIsNativeOpenAI(t *testing.T) {
+	native := &OpenAIAdapter{compatibility: OpenAICompatibilityConfig{ProviderName: "openai"}}
+	if !native.isNativeOpenAI(false) {
+		t.Fatal("expected native openai adapter to report isNativeOpenAI=true")
+	}
+	if native.isNativeOpenAI(true) {
+		t.Fatal("openrouter must report isNativeOpenAI=false")
+	}
+	for _, name := range []string{"", "z-ai", "kimi", "openrouter", "vllm", "deepseek"} {
+		a := &OpenAIAdapter{compatibility: OpenAICompatibilityConfig{ProviderName: name}}
+		if a.isNativeOpenAI(false) {
+			t.Fatalf("ProviderName=%q must report isNativeOpenAI=false", name)
+		}
 	}
 }

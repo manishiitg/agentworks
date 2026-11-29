@@ -3,6 +3,8 @@ const TRANSPORT_CONTEXT_MARKERS = [
   'Previous workflow-builder conversation file:',
   // The chat's reply style and summary-card note (chat_reply_style.go): for the agent, not the person.
   '⚙️ Chat settings:',
+  // Per-turn runtime context (turn_context_note.go: local time, one-time notices): for the agent, not the person.
+  '⚙️ Turn context:',
 ]
 
 
