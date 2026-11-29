@@ -1,12 +1,14 @@
 package server
 
 import (
+	"compress/gzip"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"log"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/gorilla/mux"
@@ -221,14 +223,30 @@ func (api *StreamingAPI) handleCrewAgentFork(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	if download {
-		payload, err := downloadCrewAgentFork(team, offer, claims.UserID, now)
-		if err != nil {
-			fail(409, "Could not read this fork's conversation.")
+		if op == "download" {
+			f, err := openCrewAgentForkDownload(team, offer, claims.UserID, now)
+			if err != nil {
+				fail(409, "Could not read this fork's conversation.")
+				return
+			}
+			defer f.Close()
+			log.Printf("[AGENT_FORK] project=%s fork=%s actor=%s event=downloaded", project, id, claims.UserID)
+			w.Header().Set("Content-Type", "application/json")
+			w.Header().Set("Vary", "Accept-Encoding")
+			var dst io.Writer = w
+			if strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") {
+				if gz, gerr := gzip.NewWriterLevel(w, gzip.BestSpeed); gerr == nil {
+					w.Header().Set("Content-Encoding", "gzip")
+					defer gz.Close()
+					dst = gz
+				}
+			}
+			_, _ = io.Copy(dst, f)
 			return
 		}
-		if op == "download" {
-			log.Printf("[AGENT_FORK] project=%s fork=%s actor=%s event=downloaded", project, id, claims.UserID)
-			externalJSON(w, payload)
+		nativeFiles, err := readCrewAgentForkNativeFiles(team, offer, claims.UserID, now)
+		if err != nil {
+			fail(409, "Could not read this fork's conversation.")
 			return
 		}
 		store, err := crewAgentForkChunkStore(offer)
@@ -238,7 +256,7 @@ func (api *StreamingAPI) handleCrewAgentFork(w http.ResponseWriter, r *http.Requ
 		}
 		serveChunks(w, r, store, func() (map[string]bool, error) {
 			allowed := map[string]bool{}
-			for _, file := range payload.NativeFiles {
+			for _, file := range nativeFiles {
 				for _, chunk := range file.Chunks {
 					allowed[chunk.ID] = true
 				}

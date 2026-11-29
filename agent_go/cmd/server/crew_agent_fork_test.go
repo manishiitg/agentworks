@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"errors"
@@ -9,6 +10,7 @@ import (
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/fsutil"
 	"github.com/manishiitg/coding-agent-loop/workspace/crewroot"
 	"github.com/manishiitg/multi-llm-provider-go/llmtypes"
+	"io"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -294,6 +296,23 @@ func TestCrewAgentSelfForkSourceAndHiddenBoundary(t *testing.T) {
 	exported, _ := json.Marshal(payload)
 	if !offer.SelfFork || !offer.Ready || offer.SnapshotAt.IsZero() || !bytes.Contains(exported, []byte("source-only marker")) {
 		t.Fatalf("wrong source copy: %s", exported)
+	}
+	// #4890: /download streams conversation.json with gzip when the client accepts it.
+	dlReq := mux.SetURLVars(sharedSecretsRequest(http.MethodPost, "/api/crew-teams/team/agent-forks/"+offer.ID+"/download?pair=recipient-pair", "other", nil), map[string]string{"project": "team", "fork": offer.ID, "op": "download"})
+	dlReq.Header.Set("Accept-Encoding", "gzip")
+	dlResp := httptest.NewRecorder()
+	f.api.handleCrewAgentFork(dlResp, dlReq)
+	if dlResp.Code != 200 || dlResp.Header().Get("Content-Encoding") != "gzip" {
+		t.Fatalf("gzipped fork download failed: %d encoding=%q", dlResp.Code, dlResp.Header().Get("Content-Encoding"))
+	}
+	gzr, err := gzip.NewReader(bytes.NewReader(dlResp.Body.Bytes()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rawDownloaded, err := io.ReadAll(gzr)
+	_ = gzr.Close()
+	if err != nil || !bytes.Contains(rawDownloaded, []byte("source-only marker")) {
+		t.Fatalf("gzipped fork download did not decode to staged payload: %v", err)
 	}
 	// #3194: the teammate's agent reads this same synced Live chat whether the maker's agent is online or not (owner,
 	// 23 Nov), and the maker is told who read it; a Hidden chat is refused.

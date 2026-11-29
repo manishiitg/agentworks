@@ -130,6 +130,48 @@ func downloadCrewAgentFork(team crewTeam, offer crewAgentFork, person string, no
 	return payload, validateCrewAgentForkPayload(payload)
 }
 
+// openCrewAgentForkDownload admits the recipient and opens the staged conversation.json for direct streaming
+// without loading or re-encoding the whole conversation in RAM (#4890).
+func openCrewAgentForkDownload(team crewTeam, offer crewAgentFork, person string, now time.Time) (*os.File, error) {
+	if err := offer.admit(team, person, true, now); err != nil {
+		return nil, err
+	}
+	dir, err := crewAgentForkDirectory(offer.Project, offer.ID)
+	if err != nil {
+		return nil, err
+	}
+	f, err := os.Open(filepath.Join(dir, "conversation.json"))
+	if err != nil {
+		return nil, err
+	}
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() || info.Size() > crewHandoffHistoryLimit {
+		f.Close()
+		if err != nil {
+			return nil, err
+		}
+		return nil, fmt.Errorf("the staged conversation is too large")
+	}
+	return f, nil
+}
+
+// readCrewAgentForkNativeFiles reads only the native_files manifest from conversation.json so /chunks batches
+// don't unmarshal the whole conversation history on every batch (#4890).
+func readCrewAgentForkNativeFiles(team crewTeam, offer crewAgentFork, person string, now time.Time) (map[string]chunkedFile, error) {
+	f, err := openCrewAgentForkDownload(team, offer, person, now)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	var meta struct {
+		NativeFiles map[string]chunkedFile `json:"native_files,omitempty"`
+	}
+	if err := json.NewDecoder(f).Decode(&meta); err != nil {
+		return nil, err
+	}
+	return meta.NativeFiles, nil
+}
+
 func cancelCrewAgentFork(team crewTeam, offer crewAgentFork, person string, now time.Time) error {
 	if err := offer.admit(team, person, false, now); err != nil {
 		return err

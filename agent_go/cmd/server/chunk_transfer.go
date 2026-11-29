@@ -10,6 +10,7 @@ package server
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -22,6 +23,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -144,13 +146,38 @@ func readChunkSource(root string, source chunkSource, id string) ([]byte, error)
 // fetchChunks asks the server for chunks until all have arrived (each reply holds at most chunkBatchBytes
 // bytes) and stages each, checked, by its id. It returns the chunks the server no longer serves: their file's version
 // moved on since the page was read. progress, when set, gets the bytes received so far.
+// Already-staged chunks are reused and transient batch errors retry so multi-GB downloads survive brief drops (#4890).
 func fetchChunks(ctx context.Context, owner string, c desktopConnection, route, query, stage string, chunks []transferChunk, progress func(received int64)) (map[string]bool, error) {
 	var received int64
 	moved := map[string]bool{}
+	remaining := make([]transferChunk, 0, len(chunks))
+	for _, ch := range chunks {
+		if info, err := os.Stat(filepath.Join(stage, ch.ID)); err == nil && info.Mode().IsRegular() && info.Size() == ch.Len {
+			received += ch.Len
+			continue
+		}
+		remaining = append(remaining, ch)
+	}
+	if received > 0 && progress != nil {
+		progress(received)
+	}
+	chunks = remaining
+	const maxBatchRetries = 3
+	retries := 0
 	for len(chunks) > 0 {
 		body, _ := json.Marshal(map[string]any{"chunks": chunks})
 		resp, err := crewTeamRemoteDo(ctx, owner, c, http.MethodPost, route+"/chunks"+query, "application/json", bytes.NewReader(body))
 		if err != nil {
+			var httpErr *crewRemoteHTTPError
+			if !errors.As(err, &httpErr) && ctx.Err() == nil && retries < maxBatchRetries {
+				retries++
+				select {
+				case <-ctx.Done():
+					return moved, crewTeamStep("receive", ctx.Err())
+				case <-time.After(time.Duration(retries) * time.Second):
+					continue
+				}
+			}
 			return moved, crewTeamStep("receive", err)
 		}
 		got := map[string]bool{}
@@ -166,7 +193,20 @@ func fetchChunks(ctx context.Context, owner string, c desktopConnection, route, 
 			return os.WriteFile(filepath.Join(stage, id), data, 0o600)
 		})
 		resp.Body.Close()
+		if len(got) > 0 {
+			chunks = slices.DeleteFunc(chunks, func(ch transferChunk) bool { return got[ch.ID] })
+			retries = 0
+		}
 		if err != nil {
+			if ctx.Err() == nil && retries < maxBatchRetries {
+				retries++
+				select {
+				case <-ctx.Done():
+					return moved, crewTeamStep("receive", ctx.Err())
+				case <-time.After(time.Duration(retries) * time.Second):
+					continue
+				}
+			}
 			return moved, crewTeamStep("receive", err)
 		}
 		if len(got) == 0 {
@@ -175,7 +215,6 @@ func fetchChunks(ctx context.Context, owner string, c desktopConnection, route, 
 			}
 			return moved, nil
 		}
-		chunks = slices.DeleteFunc(chunks, func(ch transferChunk) bool { return got[ch.ID] })
 	}
 	return moved, nil
 }
@@ -334,6 +373,15 @@ func serveChunks(w http.ResponseWriter, r *http.Request, store string, readable 
 		return 0, 0, false
 	}
 	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set("Vary", "Accept-Encoding")
+	var dst io.Writer = w
+	if strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") {
+		if gz, gerr := gzip.NewWriterLevel(w, gzip.BestSpeed); gerr == nil {
+			w.Header().Set("Content-Encoding", "gzip")
+			defer gz.Close()
+			dst = gz
+		}
+	}
 	for _, c := range in.Chunks {
 		if !validCrewTeamHash(c.ID) || !allowed[c.ID] {
 			continue // not part of a file the caller may read now (its version moved on): the caller skips that file
@@ -345,7 +393,7 @@ func serveChunks(w http.ResponseWriter, r *http.Request, store string, readable 
 		if err != nil {
 			break // the caller asks again for what did not arrive
 		}
-		if err = writeChunkFrame(w, c.ID, data); err != nil {
+		if err = writeChunkFrame(dst, c.ID, data); err != nil {
 			return sent, size, true
 		}
 		sent, size = sent+1, size+int64(len(data))
