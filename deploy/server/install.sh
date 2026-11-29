@@ -55,7 +55,7 @@ command -v apt-get >/dev/null || die "an apt-based system (Ubuntu or Debian) is 
 say "Installing system packages"
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
-apt-get install -y -qq curl ca-certificates tar gzip xz-utils python3 file openssl git tmux jq acl sudo logrotate \
+apt-get install -y -qq curl ca-certificates tar gzip xz-utils python3 python3-venv file openssl git tmux jq acl sudo logrotate \
   gnupg apparmor >/dev/null
 if ! command -v caddy >/dev/null; then
   if ! apt-get install -y -qq caddy >/dev/null 2>&1; then
