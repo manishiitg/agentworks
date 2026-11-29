@@ -8,7 +8,7 @@ One bot is one agent chat. A project with five agents has five bots only if all 
 project-level bot. Projects on a Mac do not make bots; their agents use bots from the servers the Mac is signed in to.
 
 A bot shared with a person works for them and all their agents in every project and over MCP; there is nothing to
-add to a project first. A project lists only the bots made from its own agents (right menu, Bots made here).
+add to a project first. The left menu's Bots page lists them; an agent that is a bot shows a Bot chip in its header.
 
 Use the `bots` tool (in a project chat, `get` and `set` default to this project).
 

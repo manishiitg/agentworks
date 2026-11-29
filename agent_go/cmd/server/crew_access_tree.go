@@ -105,8 +105,8 @@ func crewAccessTreeLines(f crewAccessFacts) []crewAccessLine {
 	}
 	if f.CoOwners != nil {
 		// Sharing is three things (owner, 28 Nov, #4545): People work in the project, Bots are its agents others use
-		// without joining it, and the dashboard is shared by link like a Drive file. Bots have their own right-menu group,
-		// "Bots made here" (owner, 29 Nov: one bot row, not two).
+		// without joining it, and the dashboard is shared by link like a Drive file. Bots are not in the right menu (owner,
+		// 29 Nov): an agent that is a bot shows it on its header's Bot chip, and the left menu's Bots page lists them.
 		lines = append(lines, crewAccessLine{Kind: "team", Title: "People", Detail: crewAccessPeopleDetail(f), Count: len(f.CoOwners)})
 		if f.Dashboard != "" {
 			lines = append(lines, crewAccessLine{Kind: "share", Title: "Dashboard", Detail: f.Dashboard})

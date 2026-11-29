@@ -1,6 +1,6 @@
 import api from '../../../services/api'
 import type { AvatarFields } from '../../../components/ui/Avatar'
-import { folderConnection, remoteProjectConnection } from '../../../utils/remoteSessions'
+import { folderConnection } from '../../../utils/remoteSessions'
 import { isLocalDeployment } from '../../productSurfaceConfig'
 import { connectedLocations, useConnectedWorkStore } from '../../../stores/useConnectedWorkStore'
 
@@ -17,9 +17,6 @@ export function botsServers(): BotServer[] | undefined {
     .map(connection => ({ id: connection.id, name: connection.name }))
 }
 
-/** Where a project's bot requests go: its own server. On a Mac, a server project goes to that server through the
- * saved sign-in, and a project on this Mac to this Mac (it makes no bots). */
-const projectConnection = (projectId: string) => isLocalDeployment() ? remoteProjectConnection(projectId) : undefined
 
 /** A function of a bot: other agents call it by name ("ask", its chat, is always first). */
 export type BotFunction = { name: string; description?: string; /** The project workflow it runs, for a workflow function. */ workflow?: string; input_schema?: { properties?: Record<string, { type?: string; description?: string }>; required?: string[] } }
@@ -34,7 +31,7 @@ export type Bot = AvatarFields & {
   server?: BotServer
 }
 
-/** Bots changed (made, changed or stopped): the Bots page and the right menu read them again. */
+/** Bots changed (made, changed or stopped): the Bots page reads them again. */
 export const BOTS_CHANGED_EVENT = 'agentworks:bots-changed'
 export const botsChanged = () => window.dispatchEvent(new Event(BOTS_CHANGED_EVENT))
 
@@ -63,15 +60,6 @@ export async function listBots(): Promise<Bot[]> {
   const loaded = lists.flatMap(item => item.status === 'fulfilled' ? [item.value] : [])
   if (servers.length && !loaded.length) throw (lists.find(item => item.status === 'rejected') as PromiseRejectedResult).reason
   return loaded.flatMap(({ server, data }) => (data.bots ?? []).map(bot => ({ ...bot, server })))
-}
-
-/** One of a project's own agents that is a bot, as its right menu lists it. `line` is worded by the server. */
-export type MadeBot = AvatarFields & { id: string; name: string; icon?: string; line: string }
-
-/** The bots made from a project's own agents ("Bots made here"); a project on a Mac makes none. */
-export async function readMadeBots(projectId: string): Promise<MadeBot[]> {
-  const { data } = await api.get<{ bots?: MadeBot[] }>('/api/bots/project', { params: { project_id: projectId }, connection: projectConnection(projectId) })
-  return data.bots ?? []
 }
 
 export async function readBotState(workspace: string, agent: string): Promise<BotState> {

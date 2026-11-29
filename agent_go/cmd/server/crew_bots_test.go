@@ -1,9 +1,6 @@
 package server
 
-import (
-	"context"
-	"testing"
-)
+import "testing"
 
 // A bot opens its project only to its audience (#4545): chosen people, or anyone at the company with the projects
 // product; a private project stays closed to everyone else, and stopping the bot closes it again.
@@ -47,15 +44,6 @@ func TestCrewBotAdmitsOnlyItsAudience(t *testing.T) {
 		t.Fatal(err)
 	}
 	check("everyone", map[string]bool{"ann": true, "bob": true, "nowork": false})
-
-	// The project's "Bots made here" (#4545, owner 29 Nov): its own people see it; someone the bot is shared with uses
-	// the bot but does not see the project's list.
-	if _, err := crewProjectMadeBots(context.Background(), "ann", "botproj"); err == nil {
-		t.Fatal("someone the bot is shared with read the project's list of bots made there")
-	}
-	if _, err := crewProjectMadeBots(context.Background(), "owner", "botproj"); err != nil {
-		t.Fatalf("the project's owner could not read its bots made there: %v", err)
-	}
 
 	if err := writeCrewBot(root, key, nil); err != nil {
 		t.Fatal(err)
