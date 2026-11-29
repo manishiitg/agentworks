@@ -69,7 +69,8 @@ func agyErrorText(message string) string {
 
 // agyResumableError is a failure the native conversation can carry on from: the turn sends "continue" once into the
 // same conversation before it fails (T3 Code #39869: a 404 after the model already answered in this turn is a
-// transient edge error, not an unknown model).
+// transient edge error, not an unknown model). A bare 400 INVALID_ARGUMENT after the model answered is treated the
+// same way: Google rejected one model request mid-turn, and "continue" in the same conversation carried on.
 type agyResumableError struct{ failure *llmerrors.Error }
 
 func (e agyResumableError) Error() string      { return e.failure.Error() }
@@ -102,8 +103,10 @@ func agyACPOutcomeErrorAfter(model, stop, carrier string, now time.Time, reached
 			}
 			message = fmt.Sprintf("Antigravity stopped this turn: %s (%s).", strings.TrimRight(text, "."), label)
 		}
-		// A 404 before the model answered is an unknown or unentitled model; after, a transient edge error.
-		transientNotFound = status == 404 && reachedModel
+		// A 404 before the model answered is an unknown or unentitled model; after, a transient edge error. A bare
+		// 400 INVALID_ARGUMENT after the model answered is the same kind of one-off rejection (not a bad key).
+		transientNotFound = reachedModel && (status == 404 ||
+			status == 400 && strings.Contains(carrier, "INVALID_ARGUMENT") && !strings.Contains(carrier, "API_KEY_INVALID"))
 		switch {
 		case transientNotFound:
 			kind = llmerrors.KindServerError
