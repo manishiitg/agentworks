@@ -106,6 +106,30 @@ func TestAgyResumeNeverStartsAFreshConversation(t *testing.T) {
 	peer.wait(t)
 }
 
+// When agy no longer has the chat's conversation (agy 1.5.20 answers session/load with -32002) and the host gave
+// the chat's recovered context, the turn runs in a fresh conversation that starts with that context (T3 Code #44172),
+// and the session handle names the new conversation.
+func TestAgyLostConversationRecoversWithHandoff(t *testing.T) {
+	withAgyLaunch(t)
+	workdir, owner := t.TempDir(), "chat-agy-recover"
+	peer := installReplay(t, "agy_resume_recovered", workdir)
+	ctx := llmtypes.WithCodingAgentResumeFallback(context.Background(), owner, func(prompt string) string {
+		return "[RECOVERED CONTEXT]\n\n[USER MESSAGE]\n" + prompt
+	})
+	resp, err := Generate(ctx, "agy", "gemini-4-pro-high", human("hello"), agyCall(owner, workdir, "", WithResumeSessionID("agy_old")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.Choices[0].Content != "ok" {
+		t.Fatalf("answer = %q", resp.Choices[0].Content)
+	}
+	if handle, ok := llmtypes.ExtractCodingProviderSessionHandle(resp.Choices[0].GenerationInfo); !ok || handle.NativeSessionID != "agy_new" {
+		t.Fatalf("session handle = %+v", handle)
+	}
+	CloseAgentSession(owner, "agy")
+	peer.wait(t)
+}
+
 // A chat in Auto-review runs agy in its own Auto mode: the session is switched to "auto" before the prompt and
 // nothing approves on agy's behalf. Its request for one of the chat's own AgentWorks tools is allowed without
 // asking; any other request it sends goes to the person (here no one answers, so it is not allowed).

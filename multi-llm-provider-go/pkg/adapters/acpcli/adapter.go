@@ -3,6 +3,7 @@ package acpcli
 import (
 	"context"
 	"fmt"
+	"log"
 	"os"
 	"strings"
 
@@ -188,6 +189,14 @@ func generate(ctx context.Context, agent Agent, model string, messages []llmtype
 	// A slash command (agy's /compact) must reach the agent first in the prompt;
 	// the instructions then wait for the next ordinary prompt.
 	command := strings.HasPrefix(strings.TrimSpace(prompt), "/")
+	if s.lostResume != "" && !command {
+		// The fresh conversation that replaced a lost one starts with the chat's recovered context.
+		if handoff := llmtypes.CodingAgentResumeFallbackForSession(ctx, owner); handoff != nil {
+			prompt = handoff(prompt)
+			log.Printf("[ACP_CLI] session=%s agent=%s action=recovered_context lost=%s native_session=%s", owner, agent.ID, s.lostResume, s.currentSessionID())
+			s.lostResume = ""
+		}
+	}
 	var deliveredInstructions func()
 	if !command {
 		var delivery instructions.Delivery

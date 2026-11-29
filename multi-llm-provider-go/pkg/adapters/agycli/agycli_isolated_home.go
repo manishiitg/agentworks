@@ -41,14 +41,17 @@ func agyLoginFor(opts *llmtypes.CallOptions) agyLogin {
 // agyAccountEnv makes an account's agy keep its Google sign-in in a file in that account's home. agy 1.5 otherwise
 // keeps every Google sign-in in one system keychain entry, so two accounts would share one login; it writes the file
 // only when it believes it runs over SSH (the same settings T3 Code uses).
+//
+// Every launch also turns agy's self-update off: an agy that updates itself in place mid-session swaps the binary a
+// running chat uses. agy's docs name the value "true"; the interactive CLI keeps updating with "1" (T3 Code #42545).
 func agyAccountEnv(env []string, opts *llmtypes.CallOptions) []string {
 	if agyLoginFor(opts).home == "" {
-		return env
+		return agyNoAutoUpdate(env)
 	}
-	out := make([]string, 0, len(env)+2)
+	out := make([]string, 0, len(env)+3)
 	ssh := ""
 	for _, entry := range env {
-		if strings.HasPrefix(entry, "AGY_ACP_FORCE_FILE_STORAGE=") {
+		if strings.HasPrefix(entry, "AGY_ACP_FORCE_FILE_STORAGE=") || strings.HasPrefix(entry, agyDisableAutoUpdateEnv+"=") {
 			continue
 		}
 		if value, ok := strings.CutPrefix(entry, "SSH_CONNECTION="); ok {
@@ -60,7 +63,36 @@ func agyAccountEnv(env []string, opts *llmtypes.CallOptions) []string {
 	if ssh == "" {
 		ssh = AgyFileLoginSSHConnection
 	}
-	return append(out, "SSH_CONNECTION="+ssh, "AGY_ACP_FORCE_FILE_STORAGE=1")
+	return append(out, "SSH_CONNECTION="+ssh, "AGY_ACP_FORCE_FILE_STORAGE=1", agyDisableAutoUpdateEnv+"=true")
+}
+
+const agyDisableAutoUpdateEnv = "AGY_CLI_DISABLE_AUTO_UPDATE"
+
+func agyNoAutoUpdate(env []string) []string {
+	out := make([]string, 0, len(env)+1)
+	for _, entry := range env {
+		if !strings.HasPrefix(entry, agyDisableAutoUpdateEnv+"=") {
+			out = append(out, entry)
+		}
+	}
+	return append(out, agyDisableAutoUpdateEnv+"=true")
+}
+
+// agyUserRuleFiles are the person's global agy rules in their real ~/.gemini; a private home gets a copy so a chat
+// follows them as agy in their terminal does (T3 Code #39531 links the same two files).
+var agyUserRuleFiles = []string{"AGENTS.md", "GEMINI.md"}
+
+func agyCopyUserRules(userGemini, privateGemini string) error {
+	for _, name := range agyUserRuleFiles {
+		raw, err := os.ReadFile(filepath.Join(userGemini, name))
+		if err != nil {
+			continue
+		}
+		if err := os.WriteFile(filepath.Join(privateGemini, name), raw, 0o600); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // AgyFileLoginSSHConnection is the SSH_CONNECTION value that makes agy keep its Google sign-in in a file.
@@ -163,6 +195,10 @@ func agyIsolatedHomeIn(servers []agyMCPServer, conversationHome string, login ag
 	}
 	privateRuntime := filepath.Join(privateGemini, "antigravity-cli")
 	if err := os.MkdirAll(privateRuntime, 0o700); err != nil {
+		cleanup()
+		return "", nil, err
+	}
+	if err := agyCopyUserRules(filepath.Join(base, ".gemini"), privateGemini); err != nil {
 		cleanup()
 		return "", nil, err
 	}

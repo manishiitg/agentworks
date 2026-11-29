@@ -72,8 +72,9 @@ type Agent struct {
 	// StepsTool names a tool the agent keeps its checklist with (its rawInput.steps, each a title and a status)
 	// instead of ACP plan updates. Its calls become the chat's task list, not tool rows.
 	StepsTool string
-	// StrictResume fails a turn whose session/load fails instead of opening
-	// a new conversation.
+	// StrictResume never silently opens a new conversation when session/load fails: the turn fails, unless the host
+	// gave the chat's recovered context (llmtypes.WithCodingAgentResumeFallback), which the fresh conversation
+	// then receives with the next prompt.
 	StrictResume bool
 	// AutoReviewMode is the agent's own session mode in which its reviewer approves each action (agy's "auto").
 	// A chat in Auto-review runs in it; empty means the agent has none and the chat runs as Auto.
