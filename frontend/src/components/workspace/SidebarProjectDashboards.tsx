@@ -39,11 +39,11 @@ export function SidebarProjectDashboards({ projectId }: { projectId: string }) {
   }
   const visibleRows = showAll ? rows : rows.slice(0, INLINE_DASHBOARD_LIMIT)
   const hasMore = rows.length > INLINE_DASHBOARD_LIMIT
-  return <div role="group" aria-label="Dashboards" className="-mt-2 mb-2 pl-2">
+  return <div role="group" aria-label="Dashboards" className="-mt-2 mb-2">
     <button type="button" aria-expanded={open} onClick={() => setOpen(value => !value)} className={sidebarAgentDisclosureClass}>
-      <ChevronRight aria-hidden="true" className={`h-3 w-3 shrink-0 transition-transform ${open ? 'rotate-90' : ''}`} />
       <LayoutDashboard aria-hidden="true" className="h-3 w-3 shrink-0" />
       <span className="truncate">Dashboards · {rows.length}</span>
+      <ChevronRight aria-hidden="true" className={`ml-auto h-3 w-3 shrink-0 transition-transform ${open ? 'rotate-90' : ''}`} />
     </button>
     {open && <div role="list" className="ml-2 border-l border-dashed border-border pl-1">
       {visibleRows.map(row => <button key={row.key} role="listitem" type="button" title={row.title} onClick={() => show(row)} aria-current={current === row.key ? 'page' : undefined} className={`${sidebarAgentRowClass} hover:bg-muted hover:text-foreground ${current === row.key ? 'bg-muted text-foreground' : 'text-muted-foreground'}`}>
