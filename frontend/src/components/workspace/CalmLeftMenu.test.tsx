@@ -1,0 +1,107 @@
+// @vitest-environment happy-dom
+import React, { act } from 'react'
+import { createRoot } from 'react-dom/client'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { AgentRowLine } from './SidebarAgentRowLine'
+import { SidebarProjectDashboards } from './SidebarProjectDashboards'
+import { sidebarExpansionKey, useSidebarExpansionStore } from '../../stores/useSidebarExpansionStore'
+
+const mocks = vi.hoisted(() => ({
+  crewDashboardsTab: vi.fn(),
+  apiGet: vi.fn(),
+}))
+
+vi.mock('../../products/work/teamApi', () => ({
+  crewDashboardsTab: (...args: unknown[]) => mocks.crewDashboardsTab(...args),
+}))
+vi.mock('../../services/api', () => ({
+  default: { get: (...args: unknown[]) => mocks.apiGet(...args) },
+}))
+
+Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
+const host = document.createElement('div')
+document.body.append(host)
+const root = createRoot(host)
+
+afterEach(async () => {
+  await act(async () => root.render(null))
+  vi.clearAllMocks()
+  useSidebarExpansionStore.setState({ expanded: {} })
+})
+
+describe('Calm left menu (#4797)', () => {
+  it('openExclusive collapses sibling projects in the same scope while leaving other scopes intact', () => {
+    const k1 = sidebarExpansionKey('local', 'crew', 'local', 'proj-1')
+    const k2 = sidebarExpansionKey('local', 'crew', 'local', 'proj-2')
+    const other = sidebarExpansionKey('other', 'crew', 'remote', 'proj-3')
+    useSidebarExpansionStore.setState({ expanded: { [k1]: true, [other]: true } })
+
+    const prefix = JSON.stringify(['local', 'crew']).slice(0, -1) + ','
+    useSidebarExpansionStore.getState().openExclusive(prefix, k2)
+
+    const { expanded } = useSidebarExpansionStore.getState()
+    expect(expanded[k1]).toBe(false)
+    expect(expanded[k2]).toBe(true)
+    expect(expanded[other]).toBe(true)
+  })
+
+  it('AgentRowLine keeps schedule clock and unread dot visible at rest while hiding passive metadata until hover', async () => {
+    const recentIso = new Date(Date.now() - 5 * 60_000).toISOString()
+    await act(async () => root.render(
+      <AgentRowLine
+        name="chat & coding agents"
+        inTeam={{ on: true, share: { inTeam: true, chatShare: 'live' } }}
+        setup={{ reach: '', starts_on_own: true, automations: [{ kind: 'Schedule', name: 'Daily', line: '9 AM', on: true }] }}
+        lastAt={recentIso}
+        provider="claude-code"
+        state="done"
+        onClick={() => {}}
+      />
+    ))
+    const button = host.querySelector('button')!
+    expect(button.className).toContain('group')
+
+    const teamMark = host.querySelector('[aria-label*="Full chat"]')!
+    expect(teamMark.className).toContain('hidden')
+    expect(teamMark.className).toContain('group-hover:inline-flex')
+
+    const agoSpan = [...host.querySelectorAll('span')].find(el => el.textContent === '5m')!
+    expect(agoSpan.className).toContain('hidden')
+    expect(agoSpan.className).toContain('group-hover:inline')
+
+    // Actionable signals stay visible at rest.
+    const scheduleMark = host.querySelector('[aria-label*="Daily"]')!
+    expect(scheduleMark.className).not.toContain('hidden')
+    const doneMark = host.querySelector('[data-theme-agent-state="done"]')!
+    expect(doneMark.className).not.toContain('hidden')
+  })
+
+  it('SidebarProjectDashboards uses quiet disclosure and caps inline rows at 5 with an All N dashboards toggle', async () => {
+    const items = Array.from({ length: 8 }, (_, idx) => ({
+      kind: 'dashboard',
+      path: `db/reports/d-${idx + 1}.html`,
+      title: `Dashboard ${idx + 1}`,
+      workspace: 'Crew/demo',
+      from_team: false,
+    }))
+    mocks.crewDashboardsTab.mockResolvedValue({ workspace: 'Crew/demo', items })
+    mocks.apiGet.mockResolvedValue({ data: { dashboards: [] } })
+
+    await act(async () => root.render(<SidebarProjectDashboards projectId="demo" />))
+    const toggle = [...host.querySelectorAll('button')].find(b => b.textContent?.includes('Dashboards · 8'))!
+    expect(toggle).toBeTruthy()
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+
+    await act(async () => toggle.click())
+    const rowsBefore = host.querySelectorAll('[role="listitem"]')
+    expect(rowsBefore).toHaveLength(5)
+    expect(host.textContent).toContain('Dashboard 5')
+    expect(host.textContent).not.toContain('Dashboard 6')
+
+    const showAllBtn = [...host.querySelectorAll('button')].find(b => b.textContent?.includes('All 8 dashboards…'))!
+    expect(showAllBtn).toBeTruthy()
+    await act(async () => showAllBtn.click())
+    expect(host.querySelectorAll('[role="listitem"]')).toHaveLength(8)
+    expect(host.textContent).toContain('Show fewer')
+  })
+})
