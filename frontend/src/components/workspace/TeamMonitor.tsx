@@ -73,7 +73,7 @@ export const openTeamsOverview=()=>useAppStore.getState().setAdminPage('teams')
 /** The header's Team (owner, 12 Nov, mockup "Monitor with Team" v4): the faces of teammates across every Crew, a
  * ring on those whose agents work or wait, and a panel of who is working where. The server decides every state and
  * word; this only gathers each Crew's reply. The left menu keeps only the person's own agents (PLAT-746-926). */
-export function TeamMonitor({ representedSessionIds }: { representedSessionIds?: readonly string[] } = {}) {
+export function TeamMonitor() {
  const {sources,notice,people,summary}=useTeamCrews()
  const [byPerson,setByPerson]=useState(false)
  const [open,setOpen]=useState(false),[only,setOnly]=useState(''),[revision,setRevision]=useState(0)
@@ -120,7 +120,7 @@ export function TeamMonitor({ representedSessionIds }: { representedSessionIds?:
  const ownStuck=mine.stuck||0
  const ownWideActive=ownWide&&(mine.totalCount||0)>=4
  // Non-Team own work stays in its own compact header pill next to Team (owner, 29 Nov; #4861, #4895).
- const own=<GlobalActivityMonitor representedSessionIds={representedSessionIds} slot={ownOpen?ownSlot:null} onSummary={setMine} onClose={closeOwn} wide={ownWideActive} onToggleWide={()=>setOwnWide(v=>!v)}/>
+ const own=<GlobalActivityMonitor slot={ownOpen?ownSlot:null} onSummary={setMine} onClose={closeOwn} wide={ownWideActive} onToggleWide={()=>setOwnWide(v=>!v)}/>
  useEffect(()=>{if(!hasOwn)setOwnOpen(false)},[hasOwn])
  useEffect(()=>{if((mine.totalCount||0)>=4)setOwnWide(true)},[mine.totalCount])
  useEffect(()=>{

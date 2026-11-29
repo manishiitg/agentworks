@@ -9,7 +9,6 @@ import { WorkContextPanel } from './WorkContextPanel'
 import { WorkspacePanelHeader } from '../../components/workspace/WorkspacePanelHeader'
 import { WorkspacePanelNavigationProvider } from '../../components/workspace/WorkspacePanelNavigation'
 import { Suspense, lazy, memo, useCallback, useEffect, useMemo, useState } from 'react'
-import { useShallow } from 'zustand/react/shallow'
 import { DashboardCreateDraftButton } from '../../components/workflow/DashboardEmptyState'
 import { TooltipProvider } from '../../components/ui/tooltip'
 import { TeamMonitor } from '../../components/workspace/TeamMonitor'
@@ -68,11 +67,6 @@ function sendWorkProjectPaneMessage(projectId: string, message: string, profileI
 export const WorkWorkspaceToolbar = memo(function WorkWorkspaceToolbar({ projectId = '', workspacePath, onViewChange, enabledPanels, readOnly, showShell = false, showActivityMonitor = true }: { sessionId?: string; projectId?: string; tabId?: string; onOpenChat?: () => void; workspacePath: string; view: WorkWorkspaceView; onViewChange: (view: WorkWorkspaceView) => void; enabledPanels?: Set<string>; readOnly?: boolean; showShell?: boolean; showActivityMonitor?: boolean }) {
   // Both legacy origins use the merged Crew suggestion feature.
   const product = useProjectProduct()
-  // Open Crew chats already show activity in the sidebar, across projects.
-  // PLAT-746: do not repeat another open project's agent in the global monitor.
-  const representedSessionIds = useChatStore(useShallow(state => Object.values(state.chatTabs)
-    .filter(tab => tab.metadata?.agentProfileId === 'work' && !tab.metadata?.isViewOnly)
-    .map(tab => tab.sessionId).filter((id): id is string => Boolean(id))))
   const incomingEmail = useAgentInboxEnabled()
   const user = useAuthStore(state => state.user)
   const server = useWorkspaceConnectionStore(state => state.activeWorkspaceId)
@@ -100,7 +94,7 @@ export const WorkWorkspaceToolbar = memo(function WorkWorkspaceToolbar({ project
 
   return <div data-tour="work-tools" className="order-last ml-auto flex shrink-0 items-center gap-1">
     <TooltipProvider delayDuration={150}>
-      {showActivityMonitor && <TeamMonitor representedSessionIds={representedSessionIds} />}
+      {showActivityMonitor && <TeamMonitor />}
     </TooltipProvider>
   </div>
 })

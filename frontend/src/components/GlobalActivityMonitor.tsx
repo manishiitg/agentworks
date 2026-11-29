@@ -1,11 +1,9 @@
 import { LocationFilter } from './workspace/LocationFilter'
-import { useLLMStore } from '../stores/useLLMStore'
 import React, { useCallback, useEffect, useMemo, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { AlertCircle, Bot, CalendarClock, Clock, Loader2, MessageSquare, Pause, Play, Webhook } from 'lucide-react'
 import type { ActiveSessionInfo, RunningWorkflowInfo } from '../services/api-types'
 import { useChatStore, type ChatTab } from '../stores/useChatStore'
-import { useModeStore } from '../stores/useModeStore'
 import { useGlobalPresetStore } from '../stores/useGlobalPresetStore'
 import {
   isScheduledWorkflowSession,
@@ -14,11 +12,9 @@ import { isLocalActivityFallbackTab } from '../utils/activityFallback'
 import { hasLiveBackgroundAgents, isProductProjectSession, isVisibleActivitySession, nonWorkflowActivityTitle } from '../utils/activitySessions'
 import { runtimeNeedsUserInput } from '../utils/runtimeActivity'
 import {
-  currentSessionId as resolveCurrentSessionId,
   GLOBAL_ACTIVITY_REFRESH_MS,
   headerStatusLabel,
   statusTone,
-  visibleActivitySessions,
 } from '../utils/globalActivityMonitorStatus'
 import { workflowTriggerLabel, isInternalChildSession } from '../utils/workflowSessionKinds'
 import { isWorkProductSession, openGlobalActivitySession, openGlobalTab } from '../utils/globalProductNavigation'
@@ -198,12 +194,11 @@ function workflowPresetForActivity(
   return undefined
 }
 
-const noRepresentedSessions: readonly string[] = []
-/** Your own running work, as the "You" part of the header's Team panel (owner, 12 Nov: one header button for your work
- * and the Team). It stays mounted for the dock count and reports its summary; its list renders into the panel's slot
- * while the panel is open. */
+/** Your own running work, rendered in the header's Agent Process Monitor pill (#4861, #4895).
+ * Stays mounted for the dock count and reports its summary; its list renders into the pill's
+ * popover slot while open. Includes all running/waiting project agents, including open tabs. */
 export type OwnActivitySummary = { working: number; needsInput: number; stuck?: number; totalCount?: number }
-export const GlobalActivityMonitor: React.FC<{ representedSessionIds?: readonly string[]; slot: HTMLElement | null; onSummary: (summary: OwnActivitySummary) => void; onClose: () => void; wide?: boolean; onToggleWide?: () => void }> = ({ representedSessionIds = noRepresentedSessions, slot, onSummary, onClose, wide = false, onToggleWide }) => {
+export const GlobalActivityMonitor: React.FC<{ slot: HTMLElement | null; onSummary: (summary: OwnActivitySummary) => void; onClose: () => void; wide?: boolean; onToggleWide?: () => void }> = ({ slot, onSummary, onClose, wide = false, onToggleWide }) => {
   const desktop = hasDesktopConnections()
   const activeLocation = getRawActiveWorkspaceId()
   const connections = useConnectedWorkStore(connectedLocations)
@@ -219,10 +214,7 @@ export const GlobalActivityMonitor: React.FC<{ representedSessionIds?: readonly 
   useConnectedWorkPolling(desktop)
   const activeSessionsCache = useChatStore(state => state.activeSessionsCache)
   const getActiveSessions = useChatStore(state => state.getActiveSessions)
-  const activeTabId = useChatStore(state => state.activeTabId)
   const chatTabs = useChatStore(state => state.chatTabs)
-  const selectedModeCategory = useModeStore(state => state.selectedModeCategory)
-  const showProviders = useLLMStore(state => state.showLLMModal)
   const workflowPresets = useGlobalPresetStore(state => state.workflowPresets)
   const currentWorkflowPreset = useGlobalPresetStore(state => {
     const presetId = state.activePresetIds.workflow
@@ -256,16 +248,9 @@ export const GlobalActivityMonitor: React.FC<{ representedSessionIds?: readonly 
     )
   }, [currentSessions])
 
-  // Shared with ModePresetBar's current-workflow selector, so the two agree
-  // on which session is "current" — see globalActivityMonitorStatus.ts.
-  const currentSessionId = useMemo(
-    () => resolveCurrentSessionId(activeTabId, chatTabs, selectedModeCategory, showProviders),
-    [activeTabId, chatTabs, selectedModeCategory, showProviders],
-  )
-  const visibleSessions = useMemo(
-    () => visibleActivitySessions(activeSessions, currentSessionId, representedSessionIds),
-    [activeSessions, currentSessionId, representedSessionIds],
-  )
+  // Include all running/waiting agents (including open project tabs and the active chat)
+  // so the Process Monitor pill always reflects the full parallel workload (#4895).
+  const visibleSessions = activeSessions
 
   const visibleActivityKeys = useMemo(() => {
     const keys = new Set<string>()
@@ -280,13 +265,11 @@ export const GlobalActivityMonitor: React.FC<{ representedSessionIds?: readonly 
   // exposes the same session/preset/workflow, render the backend-backed item once.
   const fallbackBuilderTabs = useMemo(
     () => Object.values(chatTabs).filter(tab =>
-      tab.tabId !== activeTabId &&
-      (!tab.sessionId || !representedSessionIds.includes(tab.sessionId)) &&
       (!tab.metadata?.agentProfileId || tab.metadata.agentProfileId === 'work') &&
       isLocalActivityFallbackTab(tab) &&
       !activityKeysForTab(tab).some(key => visibleActivityKeys.has(key))
     ),
-    [chatTabs, activeTabId, visibleActivityKeys, representedSessionIds],
+    [chatTabs, visibleActivityKeys],
   )
 
   const sortedSessions = useMemo(() => {
