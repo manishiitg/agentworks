@@ -1,0 +1,218 @@
+package server
+
+import (
+	"net/url"
+	"strings"
+	"testing"
+	"time"
+)
+
+func drainNotifyQueue() {
+	for {
+		select {
+		case <-notifyQueue:
+		default:
+			return
+		}
+	}
+}
+
+func TestNotifyMacRelayTurnTransitionsAndWebOnly(t *testing.T) {
+	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
+	t.Setenv("MULTI_USER_MODE", "true")
+	drainNotifyQueue()
+	t.Cleanup(drainNotifyQueue)
+
+	// Transition running -> waiting enqueues a privacy-safe Needs-you webOnly notification.
+	notifyMacRelayTurn("owner-1", "proj-alpha", "conv-1", "running", "waiting")
+	select {
+	case job := <-notifyQueue:
+		if job.event != notifyEventNeedsYou {
+			t.Fatalf("event = %q, want %q", job.event, notifyEventNeedsYou)
+		}
+		if len(job.direct) != 1 || !job.direct[0].webOnly || job.direct[0].user != "owner-1" {
+			t.Fatalf("unexpected direct target: %+v", job.direct)
+		}
+		if job.direct[0].msg.Route != "/projects/proj-alpha?mobile_tab=needs" {
+			t.Fatalf("route = %q, want /projects/proj-alpha?mobile_tab=needs", job.direct[0].msg.Route)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("expected needs_you notification on running -> waiting")
+	}
+
+	// Duplicate waiting -> waiting must not re-notify.
+	notifyMacRelayTurn("owner-1", "proj-alpha", "conv-1", "waiting", "waiting")
+	select {
+	case extra := <-notifyQueue:
+		t.Fatalf("unexpected duplicate notification on waiting -> waiting: %+v", extra)
+	default:
+	}
+
+	// Transition running -> idle enqueues a finished webOnly notification pointing at mobile chat.
+	notifyMacRelayTurn("owner-1", "proj-alpha", "conv-1", "running", "idle")
+	select {
+	case job := <-notifyQueue:
+		if job.event != notifyEventFinished {
+			t.Fatalf("event = %q, want %q", job.event, notifyEventFinished)
+		}
+		if len(job.direct) != 1 || !job.direct[0].webOnly {
+			t.Fatalf("expected single webOnly direct target, got %+v", job.direct)
+		}
+		if job.direct[0].msg.Route != "/projects/proj-alpha?mobile_tab=chat" {
+			t.Fatalf("route = %q, want /projects/proj-alpha?mobile_tab=chat", job.direct[0].msg.Route)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("expected finished notification on running -> idle")
+	}
+
+	// Idle -> idle sends nothing.
+	notifyMacRelayTurn("owner-1", "proj-alpha", "conv-1", "idle", "idle")
+	select {
+	case extra := <-notifyQueue:
+		t.Fatalf("unexpected notification on idle -> idle: %+v", extra)
+	default:
+	}
+
+	// Verify notifySend skips Mac devices when webOnly=true and respects NeedsMeOff.
+	const macDevice = "mac-device-1"
+	ch, stop := notifyStreamListen(macDevice)
+	defer stop()
+
+	if err := writeNotifyRecord(notifyRecord{
+		UserID: "owner-1",
+		Devices: []notifyDevice{{
+			ID:   macDevice,
+			Kind: notifyKindMac,
+		}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	api := &StreamingAPI{}
+	api.notifySend(t.Context(), notifyJob{
+		event:   notifyEventNeedsYou,
+		session: "paired-mac-proj-alpha",
+		direct: []notifyDirect{{
+			user:    "owner-1",
+			webOnly: true,
+			msg:     notifyMessage{Title: "Mac needs you", Body: "Waiting", Route: "/projects/proj-alpha?mobile_tab=needs"},
+		}},
+	})
+	select {
+	case got := <-ch:
+		t.Fatalf("webOnly direct notification leaked to Mac stream: %+v", got)
+	default:
+	}
+
+	// When webOnly=false and NeedsMeOff=true, Needs-you is suppressed even for Mac devices.
+	if err := writeNotifyRecord(notifyRecord{
+		UserID: "owner-1",
+		Prefs:  notifyPrefs{NeedsMeOff: true},
+		Devices: []notifyDevice{{
+			ID:   macDevice,
+			Kind: notifyKindMac,
+		}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	api.notifySend(t.Context(), notifyJob{
+		event:   notifyEventNeedsYou,
+		session: "team-need:proj-alpha",
+		direct: []notifyDirect{{
+			user: "owner-1",
+			msg:  notifyMessage{Title: "Agent needs you", Body: "Tap", Route: "/projects/proj-alpha?mobile_tab=needs"},
+		}},
+	})
+	select {
+	case got := <-ch:
+		t.Fatalf("NeedsMeOff did not suppress direct needs_you notification: %+v", got)
+	default:
+	}
+
+	// When NeedsMeOff=false and webOnly=false, Mac stream receives it.
+	if err := writeNotifyRecord(notifyRecord{
+		UserID: "owner-1",
+		Devices: []notifyDevice{{
+			ID:   macDevice,
+			Kind: notifyKindMac,
+		}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	api.notifySend(t.Context(), notifyJob{
+		event:   notifyEventNeedsYou,
+		session: "team-need:proj-alpha",
+		direct: []notifyDirect{{
+			user: "owner-1",
+			msg:  notifyMessage{Title: "Agent needs you", Body: "Tap", Route: "/projects/proj-alpha?mobile_tab=needs"},
+		}},
+	})
+	select {
+	case got := <-ch:
+		if got.Event != notifyEventNeedsYou || got.Route != "/projects/proj-alpha?mobile_tab=needs" {
+			t.Fatalf("unexpected delivered message: %+v", got)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("expected Mac device to receive non-webOnly needs_you notification")
+	}
+}
+
+func TestNotifyTeamNeedCreated(t *testing.T) {
+	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
+	drainNotifyQueue()
+	t.Cleanup(drainNotifyQueue)
+
+	notifyTeamNeedCreated("person-2", "crew-beta", "Release Helper")
+	select {
+	case job := <-notifyQueue:
+		if job.event != notifyEventNeedsYou {
+			t.Fatalf("event = %q, want %q", job.event, notifyEventNeedsYou)
+		}
+		if len(job.direct) != 1 || job.direct[0].user != "person-2" || job.direct[0].webOnly {
+			t.Fatalf("unexpected direct target: %+v", job.direct)
+		}
+		msg := job.direct[0].msg
+		if !strings.HasPrefix(msg.Title, "Release Helper needs you") {
+			t.Fatalf("unexpected title: %q", msg.Title)
+		}
+		if msg.Route != "/projects/crew-beta?mobile_tab=needs" {
+			t.Fatalf("route = %q, want /projects/crew-beta?mobile_tab=needs", msg.Route)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("expected team need notification to be enqueued")
+	}
+}
+
+func TestDesktopCrewChangesRelayReadOnly(t *testing.T) {
+	// Verify query allowlisting drops non-read parameters such as workspace_path or commit message.
+	raw := url.Values{
+		"op":             []string{"diff"},
+		"repo":           []string{"sub"},
+		"file":           []string{"main.go"},
+		"workspace_path": []string{"/etc/passwd"},
+		"message":        []string{"should-drop"},
+	}
+	filtered := crewChatChangesQuery(raw)
+	if filtered.Get("op") != "diff" || filtered.Get("repo") != "sub" || filtered.Get("file") != "main.go" {
+		t.Fatalf("allowed query keys lost: %v", filtered)
+	}
+	if filtered.Get("workspace_path") != "" || filtered.Get("message") != "" {
+		t.Fatalf("disallowed query keys were forwarded: %v", filtered)
+	}
+
+	// Verify crewSyncRoots failure returns 403 and disallowed ops are rejected before hitting git.
+	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "local")
+	t.Setenv("DEFAULT_USER_ID", "owner")
+	api := &StreamingAPI{}
+	denied := api.desktopCrewChanges(t.Context(), &UserClaims{UserID: "other", Username: "other"}, "missing-project", crewChatCall{
+		ID:        "c1",
+		Operation: "changes",
+		Query:     url.Values{"op": []string{"status"}},
+	})
+	if denied.Status != 403 {
+		t.Fatalf("missing/unauthorized project status = %d, want 403", denied.Status)
+	}
+}

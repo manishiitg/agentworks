@@ -334,11 +334,17 @@ func (api *StreamingAPI) crewChatRelayMiddleware(next http.Handler) http.Handler
 			operation = "answer"
 		case r.Method == "GET" && suffix == "file":
 			operation = "file"
+		case r.Method == "GET" && suffix == "changes":
+			operation = "changes"
 		default:
 			externalError(w, 409, "mac_chat_action", "Use your Mac for this action. Messages, replies and Stop are available here.")
 			return
 		}
-		call := crewChatCall{Operation: operation, ConversationID: generation, Query: crewChatEventQuery(r.URL.Query()), Path: r.URL.Query().Get("path")}
+		query := crewChatEventQuery(r.URL.Query())
+		if operation == "changes" {
+			query = crewChatChangesQuery(r.URL.Query())
+		}
+		call := crewChatCall{Operation: operation, ConversationID: generation, Query: query, Path: r.URL.Query().Get("path")}
 		if operation == "answer" {
 			call.Answer, _ = io.ReadAll(http.MaxBytesReader(w, r.Body, 128<<10))
 			if !json.Valid(call.Answer) {
@@ -391,6 +397,16 @@ func (api *StreamingAPI) crewMacOffRead(owner, project, generation, operation st
 func crewChatEventQuery(in url.Values) url.Values {
 	out := url.Values{}
 	for _, name := range []string{"since", "limit", "offset", "before_sequence", "cursor_only", "durable_chat", "sync_native_transcript", "view", "working_set"} {
+		if v := in.Get(name); v != "" {
+			out.Set(name, v)
+		}
+	}
+	return out
+}
+
+func crewChatChangesQuery(in url.Values) url.Values {
+	out := url.Values{}
+	for _, name := range []string{"op", "repo", "file"} {
 		if v := in.Get(name); v != "" {
 			out.Set(name, v)
 		}

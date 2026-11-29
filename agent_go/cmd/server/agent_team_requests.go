@@ -158,6 +158,7 @@ func (api *StreamingAPI) sendAgentTeamRequest(ctx context.Context, userID string
 	}
 	log.Printf("[AGENT_TASK] inbox=%s request=%s reply= state=new->open title=%q ref=%q to=%s team=%s asker_agent_id=%s", c.ID, m.ID, m.Title, m.Ref, dest.Kind, t.ProjectID, row.ID)
 	agentTeamRequestChanged(t)
+	go notifyTeamNeedCreated(forID, t.ProjectID, firstNonEmptyTrimmed(row.Name, asker.Label, "An agent"))
 	out := agentMessageReceipt(c.ID, m)
 	out["next"] = fmt.Sprintf("%s sees this pinned in the Team panel with your buttons. Their answer comes back to you in this inbox as a reply; carry on with other work until then.", firstNonEmptyTrimmed(dest.Label, "They"))
 	return out, nil

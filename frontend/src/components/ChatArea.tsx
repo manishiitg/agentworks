@@ -34,6 +34,7 @@ import { ChatToolChanges } from './chat/ChatToolChanges'
 import { ChatLinkStatus } from './chat/ChatLinkStatus'
 import { NotifyNudge } from './chat/NotifyNudge'
 import { ComposerPendingPrompt } from './chat/ComposerPendingPrompt'
+import { extractLastStepStats } from '../utils/mobileCompanion'
 import { ContinueOnlinePlanCard } from './chat/ContinueOnline'
 import { currentTurnActivity } from '../utils/turnStart'
 import { codingAgentQuestionCards, questionsOfThisTurn, takesTypedAnswer, typedAnswers, withClosedQuestions, type CodingAgentQuestionAnswerHandler } from '../utils/codingAgentQuestions'
@@ -1125,6 +1126,11 @@ const ChatAreaInner = forwardRef((props: ChatAreaProps, ref: ForwardedRef<ChatAr
   // Dock a pending prompt above the message box only where this person can answer it and the
   // message box is shown; otherwise it stays in the transcript as before.
   const canDockCodingAgentQuestion = !hideInput && !observingOwnerTab && !activeTab?.metadata?.isViewOnly && !isReadOnlyRunView
+  const dockedPromptStepStat = useMemo(() => {
+    if (!canDockCodingAgentQuestion || !dockedCodingAgentPrompt) return null
+    const currentSession = activeSessionId ? activeSessionsCache.find(session => session.session_id === activeSessionId) : undefined
+    return extractLastStepStats(transcriptEvents, currentSession)
+  }, [canDockCodingAgentQuestion, dockedCodingAgentPrompt, activeSessionId, activeSessionsCache, transcriptEvents])
   // While a plan or a question waits, the message box answers it in the person's own words instead of being
   // locked (#3711): changes to a plan, or a typed answer to every question.
   const typedAnswerPrompt = canDockCodingAgentQuestion && dockedCodingAgentPrompt && takesTypedAnswer(dockedCodingAgentPrompt) ? dockedCodingAgentPrompt : undefined
@@ -3928,7 +3934,7 @@ const ChatAreaInner = forwardRef((props: ChatAreaProps, ref: ForwardedRef<ChatAr
           this composer on its one persistent Chat; Workshop history is rendered
           outside ChatArea and therefore never exposes a composer. */}
       {canDockCodingAgentQuestion && dockedCodingAgentPrompt && (
-        <ComposerPendingPrompt key={`${dockedCodingAgentPrompt.provider}:${dockedCodingAgentPrompt.promptId}`} prompt={dockedCodingAgentPrompt} onAnswer={answerCodingAgentQuestion} />
+        <ComposerPendingPrompt key={`${dockedCodingAgentPrompt.provider}:${dockedCodingAgentPrompt.promptId}`} prompt={dockedCodingAgentPrompt} onAnswer={answerCodingAgentQuestion} stepStat={dockedPromptStepStat} />
       )}
       {/* Continue online (#4520 v3): the Mac agent's plan, moved from here. The card belongs to the chat session that
           proposed it; the Mac's backend answers with nothing for every other chat. */}

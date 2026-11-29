@@ -561,16 +561,26 @@ func (s *crewRelayStreamSet) get(key string) *crewRelayStream {
 // someone watches it).
 func (s *crewRelayStreamSet) setTurnState(owner, project, conversation, state string) {
 	s.Lock()
-	defer s.Unlock()
 	stream := s.get(owner + "/" + project + "/" + conversation)
 	stream.last = time.Now()
 	stream.activityAt = stream.last
+	prevState := "idle"
+	if stream.waiting {
+		prevState = "waiting"
+	} else if stream.running {
+		prevState = "running"
+	}
 	running, waiting := state == "running", state == "waiting"
-	if stream.running != running || stream.waiting != waiting {
+	changed := stream.running != running || stream.waiting != waiting
+	if changed {
 		stream.running, stream.waiting, stream.since = running, waiting, time.Now()
+	}
+	s.Unlock()
+	if changed {
 		log.Printf("[CREW_RELAY] turn owner=%s project=%s conversation=%s state=%s", sanitizeUserIDForPath(owner), project, conversation, state)
 		go publishCrewPanelChanged(project)
 		go pushCrewTeamBusy(project)
+		go notifyMacRelayTurn(owner, project, conversation, prevState, state)
 	}
 }
 
