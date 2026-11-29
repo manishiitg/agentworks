@@ -304,6 +304,10 @@ func appAgentPeerAllowed(ctx context.Context, user string, peer agentMessageEndp
 	if err != nil {
 		return false
 	}
+	if crewSeatShare(peer.ShareID) {
+		_, err := store.authorizeShare(peer.ShareID, peer.ShareVersion, time.Now().UTC())
+		return err == nil
+	}
 	for _, share := range store.Shares {
 		if share.ID == peer.ShareID && share.serverScope() {
 			_, err := store.authorizeShare(share.ID, peer.ShareVersion, time.Now().UTC())

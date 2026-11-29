@@ -152,7 +152,8 @@ func (api *StreamingAPI) resolveBridgeMessageAgent(ctx context.Context, claims *
 		id, _ := project["id"].(string)
 		profile, _ := project["profile_id"].(string)
 		root, _ := project["workspace_path"].(string)
-		if crewProjectOwnedByCallerStrict(claims.UserID, root) {
+		// The main owner, and in a server project its co-owners (#4774); a User's turn never resolves here.
+		if crewProjectOwnedByCallerStrict(claims.UserID, root) || crewLivesOnServer(id) && crewSeatBuilder(root, claims.UserID) {
 			tabs, e := crewOwnerChatRecords(ctx, claims.UserID, profile, id, root)
 			if e != nil {
 				return triggerTarget{}, e
@@ -162,12 +163,21 @@ func (api *StreamingAPI) resolveBridgeMessageAgent(ctx context.Context, claims *
 				if bridgeChatAddress(tab.OwnerID, profile, id, record.ConversationKey) != address {
 					continue
 				}
-				if tab.OwnerID != claims.UserID || hiddenFromTabStrip(record.ConversationKey) || crewFunctionTabKey(record.ConversationKey) {
+				if hiddenFromTabStrip(record.ConversationKey) || crewFunctionTabKey(record.ConversationKey) {
 					continue
 				}
-				agent, err := api.registerHostedBridgeChat(ctx, tab.OwnerID, hostedBridgeBinding{Profile: profile, Project: id, Chat: record.ConversationKey})
+				binding := hostedBridgeBinding{Profile: profile, Project: id, Chat: record.ConversationKey}
+				own := tab.OwnerID == claims.UserID
+				// Another builder's agent: check the seat before registering anything in their name.
+				if !own && !crewSeatReaches(ctx, claims.UserID, namedMessageAgent{UserID: tab.OwnerID, Hosted: &binding}) {
+					continue
+				}
+				agent, err := api.registerHostedBridgeChat(ctx, tab.OwnerID, binding)
 				if err != nil {
 					return triggerTarget{}, err
+				}
+				if !own {
+					return crewSeatTarget(claims.UserID, agent), nil
 				}
 				return triggerTarget{NamedAgentID: agent.ID, Hosted: agent.Hosted, Kind: triggerCallerUser, Label: agentLabel(agent)}, nil
 			}

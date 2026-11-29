@@ -173,8 +173,15 @@ func currentHostedBridgeRecord(ctx context.Context, owner string, binding hosted
 		return ProductConversationRecord{}, err
 	}
 	for _, record := range records {
-		if record.ConversationKey == binding.Chat && record.SessionID != "" && !hiddenFromTabStrip(record.ConversationKey) && !crewFunctionTabKey(record.ConversationKey) && crewProjectOwnedByCallerStrict(owner, record.WorkspacePath) {
-			live, checkErr := currentOwnedAppCrew(internalBotRequestContext(ctx, owner), owner, record)
+		if record.ConversationKey == binding.Chat && record.SessionID != "" && !hiddenFromTabStrip(record.ConversationKey) && !crewFunctionTabKey(record.ConversationKey) && crewProjectOwnedByCaller(owner, record.WorkspacePath) {
+			// A co-owner's own chat in the project is a hosted agent too (#4774); the project itself is the main owner's.
+			main := owner
+			if !crewProjectOwnedByCallerStrict(owner, record.WorkspacePath) {
+				if id, ok := crewProjectOwnerID(record.WorkspacePath); ok {
+					main = id
+				}
+			}
+			live, checkErr := currentOwnedAppCrew(internalBotRequestContext(ctx, main), main, record)
 			if checkErr != nil {
 				return ProductConversationRecord{}, checkErr
 			}

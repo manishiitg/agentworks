@@ -128,6 +128,9 @@ func (sh agentShare) live(now time.Time) bool {
 // check calls: the grant exists with the same revocation version, is not
 // revoked or expired, the sender is not blocked, and neither account is disabled.
 func (s agentMessageStore) authorizeShare(shareID string, version int, now time.Time) (agentShare, error) {
+	if crewSeatShare(shareID) {
+		return s.authorizeSeatShare(shareID, version, now)
+	}
 	denied := errAgentNotPublished
 	for _, sh := range s.Shares {
 		if sh.ID != shareID {
@@ -394,6 +397,10 @@ func resolveSharedMessageAgent(ctx context.Context, subjectID, senderAgentID, re
 		} else if crewTeamReachReason(teamErr) == "binding_changed" {
 			log.Printf("[TEAM_AGENT_REACH] caller=%s agent=%s event=send outcome=refused reason=binding_changed", subjectID, a.ID)
 			return triggerTarget{}, teamErr
+		}
+		// The owner and co-owners of a server project reach each other's agents shown in its menu (#4774).
+		if crewSeatReaches(ctx, subjectID, a) {
+			return crewSeatTarget(subjectID, a), nil
 		}
 		if _, _, joined, e := terminalCrewForNamed(a.ID); e != nil || joined {
 			log.Printf("[TEAM_AGENT_REACH] caller=%s agent=%s event=send outcome=refused reason=crew_joined", subjectID, a.ID)

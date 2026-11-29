@@ -134,9 +134,11 @@ func listAgentDirectory(ctx context.Context, claims *UserClaims, apis ...*Stream
 			"reach": crewDirectoryReach(false),
 		}
 		owned := crewProjectOwnedByCallerStrict(claims.UserID, crewPath)
+		// A co-owner of a server project lists its chats like the main owner (#4774); Users do not.
+		builds := owned || profileID == crewProfileID && crewLivesOnServer(id) && crewSeatBuilder(crewPath, claims.UserID)
 		team, teamErr := readCrewTeam(id)
 		inTeam := !IsLocalMode() && teamErr == nil && crewTeamAgentsVisible(team, claims.UserID) && team.OwnerID == owner
-		if reach != nil && (owned || inTeam) && !reach.crew(crewPath, id) {
+		if reach != nil && (builds || inTeam) && !reach.crew(crewPath, id) {
 			continue
 		}
 		// How this Crew relates to the person (backend decides): the Crew the asking agent works in, one they own, one whose
@@ -154,7 +156,7 @@ func listAgentDirectory(ctx context.Context, claims *UserClaims, apis ...*Stream
 		row["relation"] = relation
 		// Team reach filters other people, never the owner's own ordinary tabs.
 		// Otherwise an unregistered/Only-me tab disappears before lazy binding.
-		if inTeam && !owned {
+		if inTeam && !builds {
 			chats := []map[string]interface{}{}
 			for _, agent := range crewTeamReachableIn(ctx, team, claims.UserID) {
 				chats = append(chats, map[string]interface{}{"chat_id": agent.ID, "name": agent.Name, "target": agent.Address, "owner_name": agent.Person, "place": agent.Place, "can_write": false})
@@ -163,7 +165,7 @@ func listAgentDirectory(ctx context.Context, claims *UserClaims, apis ...*Stream
 			agents = append(agents, row)
 			continue
 		}
-		if owned {
+		if builds {
 			tabs, err := crewOwnerChatRecords(ctx, claims.UserID, profileID, id, crewPath)
 			if err != nil {
 				return nil, err
@@ -189,6 +191,12 @@ func listAgentDirectory(ctx context.Context, claims *UserClaims, apis ...*Stream
 					} else {
 						hostedHidden++
 					}
+				} else if builds && tab.OwnerID != claims.UserID && !hiddenFromTabStrip(tab.Record.ConversationKey) && !crewFunctionTabKey(tab.Record.ConversationKey) &&
+					tab.Record.SessionID != "" && crewLivesOnServer(id) && crewSeatBuilder(crewPath, tab.OwnerID) {
+					// The same rule as crewSeatReaches, from the menu rows already read for this person.
+					// Another builder's agent this person sees in the menu: messageable by its address (#4774).
+					address := bridgeChatAddress(tab.OwnerID, profileID, id, tab.Record.ConversationKey)
+					agents = append(agents, map[string]interface{}{"kind": "connected_agent", "id": address, "target": address, "owner_id": tab.OwnerID, "owner": crewOwnerDisplayName(tab.OwnerID), "chat_id": tab.Record.ConversationKey, "crew_id": id, "crew_name": name, "name": crewDirectoryChatName(tab), "purpose": tab.Identity.Purpose, "examples": tab.Identity.Examples, "yours": false, "presence": "Runs when called", "delivery_mode": "on_request", "reach": "messages action=send(target=<id>); it answers in the returned inbox_id"})
 				}
 				chats = append(chats, map[string]interface{}{"target": bridgeChatAddress(tab.OwnerID, profileID, id, tab.Record.ConversationKey), "chat_id": tab.Record.ConversationKey, "name": crewDirectoryChatName(tab), "purpose": tab.Identity.Purpose, "examples": tab.Identity.Examples, "owner_name": shareOwnerLabel(tab.OwnerID), "can_write": tab.OwnerID == claims.UserID, "is_default_agent": tab.Record.IsDefaultAgent, "shared_by": crewPersonShortName(tab.OwnerID), "yours": tab.OwnerID == claims.UserID, "function_agent": crewFunctionTabKey(tab.Record.ConversationKey)})
 			}
@@ -203,7 +211,7 @@ func listAgentDirectory(ctx context.Context, claims *UserClaims, apis ...*Stream
 		}
 		row["reach"] = crewDirectoryReach(true)
 		agents = append(agents, row)
-		if !owned {
+		if !builds {
 			for _, agent := range row["chats"].([]sharedCrewAgent) {
 				agents = append(agents, map[string]any{"kind": "crew_agent", "type": "Project agent", "id": "workspace:" + profileID + ":" + id + "/agent/" + agent.ChatID, "target": "", "crew_id": id, "chat_id": agent.ChatID, "name": agent.Name, "crew_name": name, "relation": relation, "shared_by": crewPersonShortName(agent.tab.OwnerID), "purpose": agent.Purpose, "examples": agent.Examples, "presence": "Runs when called", "your_access": "run", "reach": "Use the product Ask entry point, or discover this agent's AgentBridge address for a peer message."})
 			}
