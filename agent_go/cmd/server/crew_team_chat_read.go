@@ -109,12 +109,34 @@ func crewTeamSyncedChatLines(t crewTeam, a crewTeamRegisteredAgent) (crewTeamCha
 	now := time.Now()
 	sweepCrewTeamChatCache(now)
 	if cached, ok := crewTeamChatLineCache.Load(key); ok {
-		if c := cached.(crewTeamChatLines); c.revision == h.Revision && sameCrewOfflineSource(c.binding, b) {
+		if c := cached.(crewTeamChatLines); sameCrewOfflineSource(c.binding, b) {
 			c.used = now
 			crewTeamChatLineCache.Store(key, c)
+			if c.revision == h.Revision {
+				return c, nil
+			}
+			// An active agent syncs every few seconds and numbering a large chat takes tens of seconds, so a read
+			// rebuilt on every sync timed out (#4839). Answer from the last copy, marked as missing the newest
+			// messages, while the newer one is numbered in the background.
+			if _, building := crewTeamChatBuilding.LoadOrStore(key, true); !building {
+				go func() {
+					defer crewTeamChatBuilding.Delete(key)
+					if _, err := buildCrewTeamChatLines(dir, b, h, key, time.Now()); err != nil {
+						log.Printf("[TEAM_CHAT_READ] project=%s agent=%s event=refresh_failed error=%q", t.ProjectID, a.ID, err.Error())
+					}
+				}()
+			}
+			c.partial = true
 			return c, nil
 		}
 	}
+	return buildCrewTeamChatLines(dir, b, h, key, now)
+}
+
+// crewTeamChatBuilding marks a chat whose newer copy is being numbered in the background, so reads start only one.
+var crewTeamChatBuilding sync.Map
+
+func buildCrewTeamChatLines(dir string, b crewOfflineBinding, h crewOfflineHistory, key string, now time.Time) (crewTeamChatLines, error) {
 	stage, err := os.MkdirTemp(dir, "read-")
 	if err != nil {
 		return crewTeamChatLines{}, err
