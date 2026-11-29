@@ -63,12 +63,20 @@ type claudeStreamEvent struct {
 	ControlID    string   `json:"id,omitempty"`
 	Errors       []string `json:"errors,omitempty"`
 	// TerminalReason is why the SDK ended the turn (prompt_too_long, blocking_limit, aborted_tools, ...).
-	TerminalReason string          `json:"terminal_reason,omitempty"`
-	RequestID      string          `json:"request_id,omitempty"`
-	ToolName       string          `json:"tool_name,omitempty"`
-	Input          json.RawMessage `json:"input,omitempty"`
-	Suggestions    json.RawMessage `json:"suggestions,omitempty"`
-	Event          *struct {
+	// system/informational lines (Agent SDK): content is a plain string there,
+	// so it stays raw to keep other events with a non-string content decodable.
+	NoticeContent json.RawMessage `json:"content,omitempty"`
+	NoticeLevel   string          `json:"level,omitempty"`
+	NoticeTag     string          `json:"tag,omitempty"`
+	// sdk_permission_mode: the mode asked for and the one Claude is in.
+	PermissionModeWanted   string          `json:"permission_mode_wanted,omitempty"`
+	PermissionModeInEffect string          `json:"permission_mode_in_effect,omitempty"`
+	TerminalReason         string          `json:"terminal_reason,omitempty"`
+	RequestID              string          `json:"request_id,omitempty"`
+	ToolName               string          `json:"tool_name,omitempty"`
+	Input                  json.RawMessage `json:"input,omitempty"`
+	Suggestions            json.RawMessage `json:"suggestions,omitempty"`
+	Event                  *struct {
 		Type         string                    `json:"type"`
 		Index        int                       `json:"index"`
 		Message      *claudeStreamMessage      `json:"message,omitempty"`
@@ -727,6 +735,7 @@ func (c *ClaudeCodeInteractiveAdapter) generateContentStructured(ctx context.Con
 	}{}
 	scannerDone := make(chan struct{})
 	var compaction claudeStructuredCompaction
+	var notices claudeNotices
 	var idle claudeIdleCompactObserved
 	liveUsage := &claudeLiveUsage{}
 	usageThrottle := &llmtypes.LiveUsageThrottle{}
@@ -856,7 +865,16 @@ func (c *ClaudeCodeInteractiveAdapter) generateContentStructured(ctx context.Con
 					c.logger.Infof("[SDK_STEER] session=%s action=background_subagents moved=%d unmatched=%d failed=%d timed_out=%t", owner, moved.Moved, moved.Unmatched, moved.Failed, moved.TimedOut)
 				}
 
+			case "sdk_permission_mode":
+				for _, chunk := range claudePermissionModeNotice(ev.PermissionModeWanted, ev.PermissionModeInEffect) {
+					emitChunk(chunk)
+				}
 			case "system":
+				if chunks := notices.warning(ev); chunks != nil {
+					for _, chunk := range chunks {
+						emitChunk(chunk)
+					}
+				}
 				if ev.Subtype == "api_retry" && ev.Attempt > 0 {
 					if c.logger != nil {
 						c.logger.Infof("[CLAUDE_RETRY] session=%s attempt=%d max=%d delay_ms=%d action=waiting", owner, ev.Attempt, ev.MaxRetries, ev.RetryDelayMS)

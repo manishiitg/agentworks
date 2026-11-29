@@ -621,3 +621,18 @@ test('#3699 a mode Claude reports (it entered plan mode itself) is tracked so th
   assert.deepEqual(await applySDKTurnSettings(run, current, { model: 'm', permission_mode: 'dontAsk', effort: null }), ['permission_mode']);
   assert.deepEqual(calls, ['dontAsk']);
 });
+
+test('a mode the settings refuse is kept as the mode in effect (Agent SDK 0.3.332 setPermissionMode reply)', async () => {
+  const { applySDKTurnSettings } = require('./claude_sdk_bridge.cjs');
+  const run = { setModel: async () => {}, setPermissionMode: async () => ({ mode: 'default' }), applyFlagSettings: async () => {} };
+  const current = { model: 'm', permission_mode: 'default', effort: null };
+  assert.deepEqual(await applySDKTurnSettings(run, current, { model: 'm', permission_mode: 'auto', effort: null }), ['permission_mode']);
+  assert.equal(current.permission_mode, 'default');
+  const older = { setModel: async () => {}, setPermissionMode: async () => undefined, applyFlagSettings: async () => {} };
+  await applySDKTurnSettings(older, current, { model: 'm', permission_mode: 'plan', effort: null });
+  assert.equal(current.permission_mode, 'plan');
+  const refusing = { setModel: async () => {}, setPermissionMode: async () => { throw new Error('Cannot set permission mode to auto: auto mode disabled by settings'); }, applyFlagSettings: async () => {} };
+  const refused = await applySDKTurnSettings(refusing, current, { model: 'm', permission_mode: 'auto', effort: null }).catch(error => error);
+  assert.equal(refused.refusedMode, 'Cannot set permission mode to auto: auto mode disabled by settings');
+  assert.equal(current.permission_mode, 'plan');
+});

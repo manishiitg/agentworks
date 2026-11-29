@@ -286,8 +286,17 @@ async function applySDKTurnSettings(run, current, wanted) {
   for (const [key, method] of [['model', 'setModel'], ['permission_mode', 'setPermissionMode']]) {
     if (wanted[key] !== current[key]) {
       if (typeof run?.[method] !== 'function') throw new Error('unsupported_turn_setting');
-      await run[method](wanted[key] || (key === 'model' ? undefined : 'default'));
-      current[key] = wanted[key];
+      const asked = wanted[key] || (key === 'model' ? undefined : 'default');
+      let reply;
+      try { reply = await run[method](asked); }
+      catch (error) {
+        // Settings that block a mode (a company's disableAutoMode, say) refuse the switch: say why.
+        if (key === 'permission_mode') error.refusedMode = String(error?.message || 'refused');
+        throw error;
+      }
+      // Agent SDK 0.3.332+ answers setPermissionMode with the mode now in effect,
+      // which differs when settings (for example a company's) refuse the one asked for.
+      current[key] = key === 'permission_mode' && typeof reply?.mode === 'string' && reply.mode ? reply.mode : wanted[key];
       changed.push(key);
     }
   }
@@ -361,6 +370,8 @@ async function main() {
   }
   let run, wake, ended = false, keepWarm = false;
   const turnSettings = { model: options.model || '', permission_mode: options.permissionMode || 'default', effort: options.effort || null };
+  const launchMode = options.permissionMode || '';
+  let launchModeChecked = false;
   let planExitMode = '';
   let nextPromptCapable = false, nextPromptTurn = '', settledPromptTurn = '';
   let suggestionNearLimit = false;
@@ -516,11 +527,17 @@ async function main() {
         planExitMode = next.settings?.permission_mode === 'plan' ? next.settings.plan_exit_mode || 'default' : next.settings?.permission_mode || '';
         const fields = await applySDKTurnSettings(run, turnSettings, next.settings);
         if (fields.length) emit({type:'sdk_turn_settings', settings_fields:fields});
+        const askedMode = next.settings?.permission_mode;
+        if (fields.includes('permission_mode') && askedMode && turnSettings.permission_mode !== askedMode) {
+          emit({type:'sdk_permission_mode', permission_mode_wanted:askedMode, permission_mode_in_effect:turnSettings.permission_mode});
+        }
       }
-      catch {
+      catch (error) {
         nativeErrorReported = true;
         emit({type:'sdk_turn_settings', settings_failed:true});
-        emit({type:'result', is_error:true, result:'Claude could not apply the requested turn settings. No new input was sent.'});
+        emit({type:'result', is_error:true, result: error?.refusedMode ?
+          `Claude Code would not switch modes (${error.refusedMode}). Choose another mode and send your message again; it was not sent.` :
+          'Claude could not apply the requested turn settings. No new input was sent.'});
         finishInput();
         return;
       }
@@ -567,6 +584,11 @@ async function main() {
       // settings set the chat's mode again instead of leaving the session in plan mode.
       const nativeMode = sdkReportedPermissionMode(event);
       if (nativeMode) turnSettings.permission_mode = nativeMode;
+      // The launch mode: init names the mode Claude actually started in.
+      if (event.type === 'system' && event.subtype === 'init' && !launchModeChecked) {
+        launchModeChecked = true;
+        if (nativeMode && launchMode && nativeMode !== launchMode) emit({type:'sdk_permission_mode', permission_mode_wanted:launchMode, permission_mode_in_effect:nativeMode});
+      }
       helpers.observe(event);
       taskOutput.observe(event);
       const wakeAt = scheduledWake(event);
