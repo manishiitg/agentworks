@@ -27,7 +27,7 @@ import { CrewTeamPanel } from './CrewTeamPanel'
 import { CrewActivitySection } from './ActivitySection'
 import { useTeamSetupsList } from './useTeamSetupsList'
 import { ProjectActivityRows, projectActivityLine, projectActivitySetupMessage } from './ProjectActivityRows'
-import { ProjectTaskPage } from './ProjectTasksRow'
+import { ProjectTasksItem, projectTasksItemTitle } from './ProjectTasksRow'
 import { ProjectBotsSection } from './bots/ProjectBotsSection'
 import { openCrewAccess } from './MacSharedAgents'
 import { useSetupPromptHidden } from '../../components/workspace/SetupPrompt'
@@ -68,7 +68,7 @@ export function WorkContextPanel({ workspacePath, projectId = '', profileId = 'w
   const [needs, setNeeds] = useState<{ key: string; count: number }>()
   const onNeedsCount = useCallback((count: number) => setNeeds(current => current?.key === collapseKey && current.count === count ? current : { key: collapseKey, count }), [collapseKey])
   const [teamPane, setTeamPane] = useState<{ scope: string; view: TeamPanelView; agent?: string }>()
-  const [taskPage, setTaskPage] = useState<{ scope: string; id: string }>()
+  const [taskPage, setTaskPage] = useState<{ scope: string; id: string; from?: string }>()
   const teamView = teamPane?.scope === scope ? teamPane.view : 'live'
   const [teamPerson, setTeamPerson] = useState<{ scope: string; id?: string }>()
   const selectedPerson = teamPerson?.scope === scope ? teamPerson.id : undefined
@@ -180,8 +180,10 @@ export function WorkContextPanel({ workspacePath, projectId = '', profileId = 'w
 
   // A Project task opens its own page in the side panel (#3788), like a Team person.
   const tasksRow = section('activity')?.rows.find(row => row.group === 'project-tasks')
-  const openTask = taskPage?.scope === scope ? tasksRow?.tasks?.find(task => task.id === taskPage.id) : undefined
-  if (tasksRow && openTask) return <WorkspaceContextCard title="Project tasks" onBack={() => setTaskPage(undefined)}><ProjectTaskPage row={tasksRow} task={openTask} onAgent={activityAgent}/></WorkspaceContextCard>
+  // A task's or a goal's page (#goals); back from a goal's task returns to the goal.
+  const pageId = taskPage?.scope === scope ? taskPage.id : undefined
+  if (tasksRow && pageId && projectTasksItemTitle(tasksRow, pageId)) return <WorkspaceContextCard title="Project tasks" onBack={() => setTaskPage(taskPage?.from ? { scope, id: taskPage.from } : undefined)}>
+    <ProjectTasksItem row={tasksRow} id={pageId} onAgent={activityAgent} onOpenTask={id => setTaskPage({ scope, id, from: pageId })}/></WorkspaceContextCard>
   if (teamView !== 'live' && teamState.view?.team.on) return <WorkspaceContextCard><CrewTeamPanel projectId={projectId} scope={scope} team={teamState} panelView={teamView} onPanelView={openTeamPane} askAgent={askAgent}/></WorkspaceContextCard>
 
   const teamLines = accessTree.filter(line => line.group === 'team' && line.kind !== 'team' && line.kind !== 'team_live')

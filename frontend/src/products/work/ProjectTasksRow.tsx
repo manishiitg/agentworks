@@ -4,6 +4,7 @@ import { ChevronRight, ExternalLink, ListChecks, Maximize2, MoreHorizontal, Pin 
 import type { CrewPanelRow, ProjectTask, ProjectTaskGroup, ProjectTaskMove, ProjectTaskRef } from './useCrewPanel'
 import { CodingCliIcon } from '../../components/chat/CodingCliIcon'
 import { formatRelativeSeconds } from '../../utils/relativeTime'
+import { GoalCards, GoalPage } from './ProjectGoals'
 
 // Project tasks (approved mockups 24 Nov; tidy list and task page #3788): one
 // shared, curated list per project. The list shows Needs you first, then the
@@ -103,10 +104,12 @@ function TaskLine({ task, onOpen, onAgent, answers = false }: { task: ProjectTas
           : !task.done && !task.needs_you && task.from ? <span className="text-muted-foreground">↻ from {task.from}</span> : null}
         {task.due && !task.done ? <span className={`rounded px-1 text-[10px] ${task.overdue ? 'bg-amber-500/15 font-medium text-amber-700 dark:text-amber-300' : 'bg-muted text-muted-foreground'}`} title={`Due ${task.due}`}>{task.overdue ? 'overdue · ' : 'due '}{dueLabel(task.due)}</span> : null}
         {checks.length ? <span className="inline-flex items-center gap-1 text-[10px] text-muted-foreground" title="Checklist done">☑ {ticked}/{checks.length}<span className="h-1 w-6 overflow-hidden rounded-full bg-muted"><span className="block h-full rounded-full bg-emerald-500" style={{ width: `${Math.round(ticked / checks.length * 100)}%` }}/></span></span> : null}
+        {task.goal_name ? <span className="rounded bg-primary/10 px-1 text-[10px] text-primary" title="Works toward this goal">◎ {task.goal_name}</span> : null}
         {task.links?.length ? <span className="text-muted-foreground">{task.links.length} linked</span> : null}
         {fresh ? <span className="text-sky-600 dark:text-sky-400">{fresh} new</span> : null}
       </span>
     </button>
+    {answers && task.draft && task.needs_you ? <p className="mx-1.5 mb-1 line-clamp-4 whitespace-pre-line rounded-r-md border-l-2 border-border bg-muted/50 px-2 py-1 text-[11px] text-foreground">{task.draft}</p> : null}
     {quick ? <div className="flex flex-wrap gap-1 px-1.5 pb-1">
       {task.proposed && !task.held && <button type="button" onClick={() => onAgent!(projectTaskMessage('approve', task))} className={`${button} border-transparent bg-primary font-medium text-primary-foreground hover:bg-primary/90`}>Approve</button>}
       {task.choices?.map((choice, i) => <button key={choice} type="button" onClick={() => onAgent!(projectTaskAnswer(task, choice))} className={i === 0 && !task.proposed ? `${button} border-transparent bg-primary font-medium text-primary-foreground hover:bg-primary/90` : button}>{choice}</button>)}
@@ -188,6 +191,7 @@ export function ProjectTasksPanel({ row, storageKey, onAgent, onOpenTask, onOpen
   return <div className="space-y-1.5 px-0.5 pb-2 text-[11.5px]">
     <Drive row={row} onAgent={onAgent} onOpenWide={onOpenWide}/>
     {row.focus ? <p className="rounded-md bg-muted/60 px-2 py-1 text-[11.5px] text-foreground">{row.focus}</p> : null}
+    <GoalCards row={row} onAgent={onAgent} onOpen={onOpenTask}/>
     {needsYou.length ? <section aria-label="Needs you" className="rounded-lg border border-amber-500/40 bg-amber-500/5 p-1">
       <p className="px-1.5 pb-0.5 pt-0.5 text-[10px] font-semibold uppercase tracking-wide text-amber-600 dark:text-amber-400">Needs you <span className="font-normal">{needsYou.length}</span></p>
       {needsYou.map(task => line(task, true))}
@@ -251,7 +255,7 @@ function Drive({ row, onAgent, onOpenWide }: { row: CrewPanelRow; onAgent?: Draf
   </>
 }
 
-const moveMark: Record<string, string> = { gave: '→', moved: '↻', nudged: '⏰', stuck: '!', suggested: '?', asked: '?', closed: '✓', step: '▸' }
+const moveMark: Record<string, string> = { goal: '◎', gave: '→', moved: '↻', nudged: '⏰', stuck: '!', suggested: '?', asked: '?', closed: '✓', step: '▸' }
 
 // "What the lead did": the server records each hand-out, nudge, move, question and close.
 function LeadMoves({ row, shown }: { row: CrewPanelRow; shown: number }) {
@@ -291,6 +295,7 @@ export function ProjectTaskPage({ row, task, onAgent }: { row: CrewPanelRow; tas
       {task.held && <span className="rounded bg-muted px-1 text-muted-foreground">not chased</span>}
       {!task.done && task.chase && <span className={`rounded px-1 ${task.chase === 'stuck' ? 'bg-red-500/15 text-red-700 dark:text-red-300' : 'bg-amber-500/15 text-amber-700 dark:text-amber-300'}`}>{task.chase === 'stuck' ? 'stuck' : 'nudged'}{task.chase_at ? ` ${formatRelativeSeconds(task.chase_at)}` : ''}</span>}
       {task.from && <span>· moved from {task.from}</span>}
+      {task.goal_name && <span className="rounded bg-primary/10 px-1 text-primary">◎ {task.goal_name}</span>}
     </p>
     <ol aria-label="Steps" className="flex flex-wrap gap-1 pt-1.5 text-[10.5px]">
       {steps.map((step, index) => <li key={step} aria-current={index === at ? 'step' : undefined}
@@ -298,6 +303,7 @@ export function ProjectTaskPage({ row, task, onAgent }: { row: CrewPanelRow; tas
     </ol>
     {task.needs_you && <div className="mt-2 rounded-lg border border-amber-500/40 bg-amber-500/5 px-2.5 py-2">
       <p><span className="font-semibold text-amber-600 dark:text-amber-400">Needs you:</span> <span className="text-foreground">{task.needs_you}</span></p>
+      {task.draft ? <p className="mt-1.5 whitespace-pre-line rounded-r-md border-l-2 border-border bg-background/70 px-2 py-1.5 text-foreground">{task.draft}</p> : null}
       {onAgent && <div className="mt-1.5 flex flex-wrap gap-1.5">
         {task.proposed && !task.held && <button type="button" onClick={() => onAgent(projectTaskMessage('approve', task))} className={`${button} border-transparent bg-primary font-medium text-primary-foreground hover:bg-primary/90`}>Approve → {task.proposed}</button>}
         {task.choices?.map((choice, i) => <button key={choice} type="button" onClick={() => onAgent(projectTaskAnswer(task, choice))} className={i === 0 ? `${button} border-transparent bg-primary font-medium text-primary-foreground hover:bg-primary/90` : button}>{choice}</button>)}
@@ -345,4 +351,25 @@ export function ProjectTaskPage({ row, task, onAgent }: { row: CrewPanelRow; tas
       <button type="button" onClick={() => onAgent(projectTaskMessage('move', task))} className={button}>Move…</button>
     </div>}
   </div>
+}
+
+// What a Project tasks page id opens: a task, or a goal ("goal:<id>") with its tasks.
+export function projectTasksItemTitle(row: CrewPanelRow, id: string): string | undefined {
+  if (id.startsWith('goal:')) return row.goals?.find(g => g.id === id.slice(5))?.name
+  return row.tasks?.find(t => t.id === id)?.title
+}
+
+export function ProjectTasksItem({ row, id, onAgent, onOpenTask }: { row: CrewPanelRow; id: string; onAgent?: Draft; onOpenTask: (id: string) => void }) {
+  if (id.startsWith('goal:')) {
+    const goal = row.goals?.find(g => g.id === id.slice(5))
+    if (!goal) return null
+    const tasks = (row.tasks || []).filter(t => t.goal === goal.id && !t.done)
+    return <GoalPage g={goal} onAgent={onAgent}>
+      <p className="mb-1 mt-3 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">Tasks for this goal <span className="font-normal normal-case tracking-normal">{tasks.length}</span></p>
+      {tasks.length ? tasks.map(t => <TaskLine key={t.id} task={t} onAgent={onAgent} answers onOpen={() => t.id && onOpenTask(t.id)}/>)
+        : <p className="text-[10.5px] text-muted-foreground">No open tasks yet; the lead plans them at its next review.</p>}
+    </GoalPage>
+  }
+  const task = row.tasks?.find(t => t.id === id)
+  return task ? <ProjectTaskPage row={row} task={task} onAgent={onAgent}/> : null
 }

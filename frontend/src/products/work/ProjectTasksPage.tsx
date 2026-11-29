@@ -5,7 +5,7 @@ import { useWorkspaceConnectionStore } from '../../stores/useWorkspaceConnection
 import { projectMenuHistoryScope } from '../../stores/useProjectMenuHistoryStore'
 import { useWorkspacePanelChatDraft } from '../../components/workspace/WorkspacePanelNavigation'
 import { useCrewPanel } from './useCrewPanel'
-import { ProjectTaskPage, ProjectTasksPanel } from './ProjectTasksRow'
+import { ProjectTasksItem, ProjectTasksPanel, projectTasksItemTitle } from './ProjectTasksRow'
 
 // Project tasks at full width (#4314), opened like the Team page from the
 // side panel's open button: the lead's focus, Needs you and the lead's groups
@@ -20,16 +20,19 @@ export function ProjectTasksPage({ projectId, workspacePath = '', onBack }: { pr
   const onAgent = (message: string) => { void draft(message).catch(() => undefined) }
   const [taskId, setTaskId] = useState<string>()
   const row = data?.sections.find(section => section.id === 'activity')?.rows.find(item => item.group === 'project-tasks')
-  const task = taskId ? row?.tasks?.find(item => item.id === taskId) : undefined
-  const back = task ? () => setTaskId(undefined) : onBack
+  // A goal's tasks open their own page; back from it returns to the goal.
+  const [trail, setTrail] = useState<string[]>([])
+  const title = row && taskId ? projectTasksItemTitle(row, taskId) : undefined
+  const open = (id: string) => { if (taskId) setTrail(t => [...t, taskId]); setTaskId(id) }
+  const back = title ? () => { setTaskId(trail[trail.length - 1]); setTrail(t => t.slice(0, -1)) } : onBack
   return <section aria-label="Project tasks" className="mx-auto max-w-5xl space-y-3 text-sm">
     <div className="flex items-center gap-2">
-      {back && <button type="button" aria-label={task ? 'Back to Project tasks' : 'Back to workspace'} title="Back" onClick={back}
+      {back && <button type="button" aria-label={title ? 'Back' : 'Back to workspace'} title="Back" onClick={back}
         className="grid h-8 w-8 shrink-0 place-items-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"><ArrowLeft aria-hidden="true" className="h-4 w-4"/></button>}
-      <h2 className="min-w-0 flex-1 truncate text-base font-semibold text-foreground">{task ? task.title : 'Project tasks'}</h2>
+      <h2 className="min-w-0 flex-1 truncate text-base font-semibold text-foreground">{title || 'Project tasks'}</h2>
     </div>
     {!row ? <p role="status" className="text-sm text-muted-foreground">{error || (data ? 'This project has no task list yet. Set up Project activity from the side panel.' : 'Loading…')}</p>
-      : task ? <div className="max-w-2xl"><ProjectTaskPage row={row} task={task} onAgent={onAgent}/></div>
-      : <ProjectTasksPanel wide row={row} storageKey={`agentworks.task-groups-folded:${projectId || workspacePath}`} onAgent={onAgent} onOpenTask={setTaskId}/>}
+      : title && taskId ? <div className="max-w-2xl"><ProjectTasksItem row={row} id={taskId} onAgent={onAgent} onOpenTask={open}/></div>
+      : <ProjectTasksPanel wide row={row} storageKey={`agentworks.task-groups-folded:${projectId || workspacePath}`} onAgent={onAgent} onOpenTask={open}/>}
   </section>
 }

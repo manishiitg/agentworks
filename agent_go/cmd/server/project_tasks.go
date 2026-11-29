@@ -89,6 +89,8 @@ type projectTask struct {
 	Held     bool     `json:"held,omitempty"`     // the person put it on hold; the lead leaves it alone
 	// Chase (owner, 27 Nov): where the lead's chasing stands, "nudged" or "stuck";
 	// handing the task to someone clears it. From is who had it before a move.
+	Goal     string              `json:"goal,omitempty"`  // the goal it works toward (a goal id)
+	Draft    string              `json:"draft,omitempty"` // what the lead wants to send or post, shown in full for approval
 	Chase    string              `json:"chase,omitempty"`
 	ChaseAt  int64               `json:"chase_at,omitempty"`
 	From     string              `json:"from,omitempty"`
@@ -137,6 +139,8 @@ type projectTaskList struct {
 	Tasks    []projectTask       `json:"tasks"`
 	Sorted   []projectTaskSorted `json:"sorted,omitempty"`
 	Moves    []projectTaskMove   `json:"moves,omitempty"`
+	Goals    []projectGoal       `json:"goals,omitempty"`
+	NextGoal int                 `json:"next_goal,omitempty"`
 }
 
 func (l projectTaskList) steps() []string {
@@ -207,6 +211,25 @@ func projectTaskDue(v string) (string, error) {
 
 // projectTaskPlace applies group, pinned and due from task_add or task_update.
 func projectTaskPlace(list projectTaskList, t *projectTask, args map[string]interface{}) (bool, error) {
+	changed := false
+	if v, ok := args["goal_id"].(string); ok {
+		goal, err := projectGoalOf(list, strings.TrimSpace(v))
+		if err != nil {
+			return false, err
+		}
+		t.Goal, changed = goal, true
+	}
+	if v, ok := args["draft"].(string); ok {
+		if len([]rune(v)) > 2000 {
+			return false, errors.New("draft can be at most 2000 characters")
+		}
+		t.Draft, changed = strings.TrimSpace(v), true
+	}
+	placed, err := projectTaskPlaceGroup(list, t, args)
+	return changed || placed, err
+}
+
+func projectTaskPlaceGroup(list projectTaskList, t *projectTask, args map[string]interface{}) (bool, error) {
 	changed := false
 	if v, ok := args["group"].(string); ok {
 		name := strings.TrimSpace(v)
@@ -336,6 +359,9 @@ type crewPanelProjectTask struct {
 	Checks      []projectTaskCheck `json:"checklist,omitempty"`
 	Proposed    string             `json:"proposed,omitempty"`
 	Held        bool               `json:"held,omitempty"`
+	Goal        string             `json:"goal,omitempty"`
+	GoalName    string             `json:"goal_name,omitempty"`
+	Draft       string             `json:"draft,omitempty"`
 	Chase       string             `json:"chase,omitempty"`
 	ChaseAt     int64              `json:"chase_at,omitempty"`
 	From        string             `json:"from,omitempty"`
@@ -386,7 +412,15 @@ func projectTaskView(list projectTaskList, t projectTask, tasks *conditionFeedTa
 		}
 	}
 	view.Proposed, view.Held, view.Checks = t.Proposed, t.Held, t.Checks
-	view.From = t.From
+	view.From, view.Goal, view.Draft = t.From, t.Goal, t.Draft
+	for _, g := range list.Goals {
+		if g.ID == t.Goal {
+			view.GoalName = g.Name
+		}
+	}
+	if view.Done {
+		view.Draft = ""
+	}
 	if !view.Done && !t.Held && list.mode() != "off" {
 		view.Chase, view.ChaseAt = t.Chase, t.ChaseAt
 	}
@@ -493,6 +527,7 @@ func (c *conditionService) projectTasksRow(ctx context.Context, viewer, project 
 	// What the lead sorted stays in the tasks read for agents; the panel doesn't list it (owner, 24 Nov).
 	row.Lead, row.TasksMode, row.Paused = list.Lead, list.mode(), list.Paused
 	row.TaskGroups, row.Focus = list.Groups, list.Focus
+	row.Goals = projectGoalViews(list, false)
 	for i := len(list.Moves) - 1; i >= 0 && len(row.TaskMoves) < projectTaskMovesShown; i-- {
 		row.TaskMoves = append(row.TaskMoves, list.Moves[i])
 	}
@@ -539,7 +574,7 @@ func (c *conditionService) projectTasksAction(ctx context.Context, actor, profil
 		if len(sorted) > 20 {
 			sorted = sorted[len(sorted)-20:]
 		}
-		return map[string]interface{}{"steps": list.steps(), "rules": list.Rules, "lead": list.Lead, "lead_chat": list.LeadChat, "mode": list.mode(), "paused": list.Paused, "groups": list.Groups, "focus": list.Focus, "tasks": out, "recently_sorted": sorted}, nil
+		return map[string]interface{}{"steps": list.steps(), "rules": list.Rules, "lead": list.Lead, "lead_chat": list.LeadChat, "mode": list.mode(), "paused": list.Paused, "groups": list.Groups, "focus": list.Focus, "goals": projectGoalViews(list, false), "tasks": out, "recently_sorted": sorted}, nil
 	}
 
 	by := feedText(args["by"], 60)
@@ -619,6 +654,11 @@ func (c *conditionService) projectTasksAction(ctx context.Context, actor, profil
 		if v, ok := args["focus"].(string); ok {
 			list.Focus = feedText(v, 120)
 		}
+		if raw, ok := args["goal"].(map[string]interface{}); ok {
+			if _, err := projectGoalSet(&list, raw, firstNonEmptyTrimmed(feedText(args["by"], 60), list.Lead, "The lead"), time.Now().Unix()); err != nil {
+				return nil, err
+			}
+		}
 		if v, ok := args["paused"].(bool); ok {
 			if v && list.LeadChat == "" {
 				return nil, errors.New("set lead_chat (the lead's chat id from sessions list) before pausing, so its Watchers know to wait")
@@ -629,7 +669,7 @@ func (c *conditionService) projectTasksAction(ctx context.Context, actor, profil
 			return nil, err
 		}
 		log.Printf("[PROJECT_TASKS] settings mode=%s paused=%t", list.mode(), list.Paused)
-		return map[string]interface{}{"steps": list.steps(), "rules": list.Rules, "lead": list.Lead, "lead_chat": list.LeadChat, "mode": list.mode(), "paused": list.Paused, "groups": list.Groups, "focus": list.Focus}, nil
+		return map[string]interface{}{"steps": list.steps(), "rules": list.Rules, "lead": list.Lead, "lead_chat": list.LeadChat, "mode": list.mode(), "paused": list.Paused, "groups": list.Groups, "focus": list.Focus, "goals": projectGoalViews(list, true)}, nil
 	case "task_sorted":
 		kind := feedText(args["kind"], 10)
 		if kind != "dropped" && kind != "added" {
@@ -835,7 +875,7 @@ func (c *conditionService) projectTasksAction(ctx context.Context, actor, profil
 		changed = true
 	}
 	if !changed {
-		return nil, errors.New("task_update needs something to change: step, title, assignee, chase, proposed, waiting, choices, held, group, pinned, due, task, source, link, activity, checklist_add, checklist_done, checklist_open, checklist_remove or note")
+		return nil, errors.New("task_update needs something to change: step, title, assignee, chase, goal_id, draft, proposed, waiting, choices, held, group, pinned, due, task, source, link, activity, checklist_add, checklist_done, checklist_open, checklist_remove or note")
 	}
 	t.Updated = now
 	saved := *t
