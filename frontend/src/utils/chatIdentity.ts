@@ -3,9 +3,19 @@ import { getWorkspaceScopedStorageKey } from '../stores/useWorkspaceConnectionSt
 // Captured by every asynchronous chat operation. An identity change invalidates
 // callbacks even when the next account happens to have a tab with the same ID.
 let generation = 0
+const invalidationListeners = new Set<() => void>()
 export function captureChatIdentity(): number { return generation }
 export function isChatIdentityCurrent(captured: number): boolean { return captured === generation }
-export function invalidateChatIdentity(): void { generation += 1 }
+export function onChatIdentityInvalidate(cb: () => void): () => void {
+  invalidationListeners.add(cb)
+  return () => { invalidationListeners.delete(cb) }
+}
+export function invalidateChatIdentity(): void {
+  generation += 1
+  for (const cb of [...invalidationListeners]) {
+    try { cb() } catch (error) { console.error('[chatIdentity] invalidation listener failed:', error) }
+  }
+}
 export function assertChatIdentityCurrent(captured: number): void {
   if (!isChatIdentityCurrent(captured)) throw new Error('Chat account changed; operation cancelled')
 }

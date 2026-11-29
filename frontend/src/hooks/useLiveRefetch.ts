@@ -23,9 +23,13 @@ export interface LiveRefetchOptions {
 
 const DEFAULT_SAFETY_MS = 5 * 60_000
 
-export function useLiveFeedStatus(): LiveFeedStatus {
-  const [status, setStatus] = useState(liveFeed.getStatus())
-  useEffect(() => liveFeed.onStatus(setStatus), [])
+export function useLiveFeedStatus(project?: string | null): LiveFeedStatus {
+  const feed = liveFeed.forProject?.(project) ?? liveFeed
+  const [status, setStatus] = useState<LiveFeedStatus>(() => feed.getStatus())
+  useEffect(() => {
+    setStatus(feed.getStatus())
+    return feed.onStatus(setStatus)
+  }, [feed])
   return status
 }
 
@@ -39,7 +43,9 @@ export function useLiveRefetch(refetch: () => void, options: LiveRefetchOptions)
   const { kinds, workflow = null, project = null, scopeKey, refreshOnFocus = false, fallbackMs, safetyMs = DEFAULT_SAFETY_MS, minIntervalMs = 0, enabled = true } = options
   const refetchRef = useRef(refetch)
   refetchRef.current = refetch
-  const status = useLiveFeedStatus()
+  const status = useLiveFeedStatus(project)
+  const statusRef = useRef(status)
+  statusRef.current = status
   const kindsKey = kinds.join(',')
 
   useEffect(() => {
@@ -64,7 +70,8 @@ export function useLiveRefetch(refetch: () => void, options: LiveRefetchOptions)
 
     const unsubscribe = liveFeed.subscribe(kindsKey.split(',') as LiveFeedKind[], workflow, run, project)
     const onVisible = () => {
-      if (!document.hidden && (dirtyWhileHidden || refreshOnFocus)) {
+      if (document.hidden) return
+      if (dirtyWhileHidden || refreshOnFocus || statusRef.current !== 'live') {
         dirtyWhileHidden = false
         run()
       }
@@ -80,18 +87,12 @@ export function useLiveRefetch(refetch: () => void, options: LiveRefetchOptions)
   }, [enabled, kindsKey, workflow, project, scopeKey, refreshOnFocus, minIntervalMs])
 
   // Timer: the old poll rate while the feed is down, a slow safety check
-  // while it is live. Hidden tabs skip ticks; returning to the tab refetches
-  // once if the feed was down (changes may have been missed).
+  // while it is live. Hidden tabs skip ticks.
   const intervalMs = status === 'live' ? safetyMs : fallbackMs
   useEffect(() => {
     if (!enabled || intervalMs <= 0) return
     const tick = () => { if (!document.hidden) refetchRef.current() }
     const timer = window.setInterval(tick, intervalMs)
-    const onVisible = () => { if (!document.hidden && status !== 'live') refetchRef.current() }
-    document.addEventListener('visibilitychange', onVisible)
-    return () => {
-      window.clearInterval(timer)
-      document.removeEventListener('visibilitychange', onVisible)
-    }
-  }, [enabled, intervalMs, status])
+    return () => { window.clearInterval(timer) }
+  }, [enabled, intervalMs])
 }

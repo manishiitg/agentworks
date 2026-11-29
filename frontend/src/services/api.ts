@@ -539,15 +539,33 @@ export function setSessionId(sessionId: string): void {
 
 // --- Auth token management ---
 const AUTH_TOKEN_KEY = 'auth_token'
+const authTokenListeners = new Set<(token: string | null) => void>()
+
+export function onAuthTokenChange(cb: (token: string | null) => void): () => void {
+  authTokenListeners.add(cb)
+  return () => { authTokenListeners.delete(cb) }
+}
+
+function notifyAuthTokenChange(token: string | null): void {
+  for (const cb of [...authTokenListeners]) {
+    try { cb(token) } catch (error) { console.error('[auth] token listener failed:', error) }
+  }
+}
 
 export function getAuthToken(): string | null {
   // Every desktop request authenticates the local owner. Only the backend
   // substitutes a saved remote session, after checking the app proof.
   return localStorage.getItem(AUTH_TOKEN_KEY)
 }
-export function setAuthToken(token: string): void { localStorage.setItem(AUTH_TOKEN_KEY, token) }
+export function setAuthToken(token: string): void {
+  localStorage.setItem(AUTH_TOKEN_KEY, token)
+  notifyAuthTokenChange(token)
+}
 export function clearAuthToken(): void {
-  if (getRawActiveWorkspaceId() === 'local') localStorage.removeItem(AUTH_TOKEN_KEY)
+  if (getRawActiveWorkspaceId() === 'local') {
+    localStorage.removeItem(AUTH_TOKEN_KEY)
+    notifyAuthTokenChange(null)
+  }
 }
 
 // --- Axios request interceptor to inject session ID and auth token ---

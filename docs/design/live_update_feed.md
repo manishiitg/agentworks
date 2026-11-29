@@ -105,16 +105,20 @@ These are the kinds, and the refetch each one triggers:
 
 | kind | Scope | Surface | Client refetches |
 |---|---|---|---|
-| `sessions` | user | Header: activity monitor | `header-summary` |
-| `schedules` | global | Header: activity monitor | `header-summary` (schedule summary) |
-| `notifications` | workflow | Header: activity buttons; right pane: notifications | org-dashboard notifications |
-| `human_inputs` | workflow | Header: pending count; right pane: decisions | `report-human-inputs` and the aggregate |
-| `scheduler_config` | global | Header: scheduler-paused indicator | `scheduler/config` |
-| `pulse_state` | workflow | Right pane: Pulse (only while open) | `pulse-module-state` |
+| `sessions` | user / project | Header activity monitor, sidebar projects, Team views | `header-summary`, `workspace-navigation`, Crew/Team status |
+| `crew_panel` | project / user | Right pane (`useCrewPanel`), Team tabs & activity | `/api/crews/{project}/panel`, Team endpoints |
+| `schedules` | global | Header activity monitor, right pane | `header-summary` (schedule summary), schedule runs |
+| `notifications` | workflow | Header activity buttons; right pane: notifications | org-dashboard notifications |
+| `human_inputs` | workflow | Header pending count; right pane: decisions | `report-human-inputs` and the aggregate |
 | `report` | workflow | Right pane: Report dashboard | re-run the dashboard (`ReportViewer` `refresh()`: document catalog + HTML) |
 | `plan` | workflow, shared crew, or path-free legacy project | Right pane: Graph/Plan while open | refetch `plan.json`, `step_config.json`, and graph triggers |
 | `ui_control` | session owner only (`"session":"<id>"`) | Right pane: the tab bound to that chat session | ui-control `sync`, which claims any queued view action |
 | `browser` | the browser's owner only | Toolbar browser indicator, Chrome extension connect panel | `GET /api/browser/extension` (PLAT-730; replaces the 2.5 s poll) |
+| `appearance` | owner only | `ThemeProvider` | `GET /api/appearance` |
+| `menu_filter` | owner only | Projects page filter tabs (`ProjectFilter`) | `GET /api/menu-filter` |
+| `account_limits` | global | `AccountLimits`, `AccountSignInBadge` | provider account limits / sign-in needed |
+| `vault_connections` | owner only | `useVaultMcpConnections` | Vault MCP connection inventory |
+| `agent_groups` | owner + project (`PublishProjectToUser`) | Left menu agent groups (`agentGroups.ts`) | project agent groups |
 
 A notice never contains the changed data. The client always refetches through
 the existing endpoint, which applies its own access rules. This keeps the

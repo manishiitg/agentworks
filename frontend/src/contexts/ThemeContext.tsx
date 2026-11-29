@@ -30,13 +30,21 @@ export function ThemeProvider({ children }: { children: React.ReactNode }) {
     store.resetScope(scope)
     if (!actor) return
     const load = (force: boolean) => () => { void useAppearanceStore.getState().load(scope, { force }) }
+    let dirtyWhileHidden = false
     load(true)()
-    const unsubscribe = liveFeed.subscribe(['appearance'], null, load(true))
-    // Coming back to the window reloads only a document that has gone stale.
+    const unsubscribe = liveFeed.subscribe(['appearance'], null, () => {
+      if (document.visibilityState !== 'visible') { dirtyWhileHidden = true; return }
+      load(true)()
+    })
+    // Coming back to the window reloads if a change arrived while hidden or the document is stale.
     const focus = () => {
       const visible = document.visibilityState === 'visible'
       document.documentElement.dataset.appearanceVisible = String(visible)
-      if (visible) load(false)()
+      if (visible) {
+        const force = dirtyWhileHidden
+        dirtyWhileHidden = false
+        load(force)()
+      }
     }
     document.documentElement.dataset.appearanceVisible = String(document.visibilityState === 'visible')
     document.addEventListener('visibilitychange', focus)
