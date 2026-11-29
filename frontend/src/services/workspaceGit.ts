@@ -127,6 +127,8 @@ export function gitActionError(error: unknown): string {
 export type WorktreeJob = { id: string; name: string; state: 'running' | 'done' | 'failed' | 'stopped'; url?: string; log?: string; exit_code?: number; output?: string; note?: string }
 export type WorktreeScripts = {
   file?: 'none'
+  /** The repository's folder name (with file 'none'). */
+  repository?: string
   read_from?: string
   commands?: string
   approval?: string
@@ -135,6 +137,20 @@ export type WorktreeScripts = {
   has_setup?: boolean
   has_teardown?: boolean
   jobs?: WorktreeJob[] | null
+}
+/** A repository in Project settings › Repositories. */
+export type WorktreeRepo = {
+  root: string
+  name: string
+  has_file: boolean
+  commands?: string
+  read_from?: string
+  hash?: string
+  approval: 'approved' | 'changed' | 'not_approved' | 'none'
+  approved_at?: string
+  approved_commands?: string
+  copies: number
+  error?: string
 }
 /** A button's answer: a job, or status needs_approval / removed / kept / no_file with a message. */
 export type WorktreeResult = Partial<WorktreeJob> & { status?: string; message?: string; stopped?: string[] }
@@ -156,6 +172,16 @@ export const workspaceGitApi = {
   async worktreeStatus(workspacePath: string, repo: string): Promise<WorktreeScripts> {
     const response = await api.post(ENDPOINT, { workspace_path: workspacePath, repo, op: 'worktree_status' })
     return (response.data ?? {}) as WorktreeScripts
+  },
+  /** The project's repositories with their setup commands and this person's approval on this computer. */
+  async worktreeRepos(workspacePath: string): Promise<WorktreeRepo[]> {
+    const response = await api.post(ENDPOINT, { workspace_path: workspacePath, repo: '', op: 'worktree_repos' })
+    return (response.data?.repos ?? []) as WorktreeRepo[]
+  },
+  /** Approves the commands shown (hash) or revokes the approval; resolves with the repository's new state. */
+  async worktreeRepoAction(workspacePath: string, repo: string, op: 'worktree_approve' | 'worktree_revoke', approveHash?: string): Promise<WorktreeRepo> {
+    const response = await api.post(ENDPOINT, { workspace_path: workspacePath, repo, op, approve_hash: approveHash })
+    return response.data as WorktreeRepo
   },
   /** Runs a copy's setup, an action, stop or finish; approveHash approves the commands the person was shown. */
   async worktree(workspacePath: string, repo: string, op: WorktreeOp, options: { name?: string; approveHash?: string } = {}): Promise<WorktreeResult> {
@@ -204,4 +230,9 @@ export const workspaceGitApi = {
     const response = await api.get(ENDPOINT, { params: { workspace_path: workspacePath, op: 'show', repo, file, commit } })
     return { diff: String(response.data?.diff ?? ''), truncated: !!response.data?.truncated }
   },
+}
+
+/** What Add asks the agent: write the repository's setup commands from its own instructions and land them on main. */
+export function worktreeAddPrompt(repository: string): string {
+  return `Add worktree setup commands for ${repository} (.agentworks/worktree.json): setup for a new copy, actions such as running the app and the checks, and teardown if needed, from its AGENTS.md / CLAUDE.md. Land them on main.`
 }

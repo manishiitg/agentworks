@@ -1,8 +1,40 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Play, Square, Trash2, Wrench } from 'lucide-react'
-import { gitActionError, workspaceGitApi, type WorktreeOp, type WorktreeScripts as Scripts } from '../../services/workspaceGit'
+import { Play, Settings2, Square, Trash2, Wrench, X } from 'lucide-react'
+import { gitActionError, workspaceGitApi, worktreeAddPrompt, type WorktreeOp, type WorktreeScripts as Scripts } from '../../services/workspaceGit'
+import { useChatStore } from '../../stores/useChatStore'
+import { openWorkspacePaneChatWithDraft } from '../../utils/workspacePaneChat'
 
 type Pending = { op: WorktreeOp; name?: string; label: string }
+
+const hintKey = (repository: string) => `agentworks:worktree-hint-hidden:${repository}`
+
+/** Puts a message in the chat on screen for the person to edit and send. */
+export function draftInActiveChat(message: string): Promise<unknown> {
+  const tabId = useChatStore.getState().activeTabId
+  return tabId ? openWorkspacePaneChatWithDraft({ tabId, message }) : Promise.resolve()
+}
+
+/** On a copy whose repository lists no setup commands: what the feature is, and Add asks the agent to write them. */
+function WorktreeHint({ repository }: { repository: string }) {
+  const [hidden, setHidden] = useState(() => {
+    try { return window.localStorage.getItem(hintKey(repository)) === '1' } catch { return false }
+  })
+  const [explain, setExplain] = useState(false)
+  if (hidden) return null
+  const link = 'text-primary underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
+  return <div className="mx-2 mb-2 text-[11px] text-muted-foreground" data-testid="worktree-hint">
+    <div className="flex items-center gap-1.5">
+      <Settings2 className="h-3 w-3 shrink-0" aria-hidden="true" />
+      <span>No setup commands for copies.</span>
+      <button type="button" className={link} onClick={() => void draftInActiveChat(worktreeAddPrompt(repository))}>Add</button>
+      <span aria-hidden="true">·</span>
+      <button type="button" className={link} aria-expanded={explain} onClick={() => setExplain(open => !open)}>What's this?</button>
+      <button type="button" className="ml-auto rounded p-0.5 hover:bg-muted hover:text-foreground" aria-label={`Don't show for ${repository}`} title="Don't show for this repository"
+        onClick={() => { setHidden(true); try { window.localStorage.setItem(hintKey(repository), '1') } catch { /* Optional viewer preference. */ } }}><X className="h-3 w-3" /></button>
+    </div>
+    {explain && <p className="mt-1 pl-4">A repository can list the commands that set up an agent's copy (its own worktree), run its app and checks, and remove it. They run only after you approve them. Add asks the agent to write them from the repository's instructions.</p>}
+  </div>
+}
 
 const button = 'inline-flex items-center gap-1 rounded-md border border-border bg-background px-2 py-0.5 text-[11px] hover:bg-muted disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
 
@@ -34,7 +66,8 @@ export function WorktreeScripts({ workspacePath, repo, onChanged }: { workspaceP
     return () => window.clearInterval(timer)
   }, [running.length, load])
 
-  if (!scripts || scripts.file === 'none') return null
+  if (!scripts) return null
+  if (scripts.file === 'none') return scripts.repository ? <WorktreeHint repository={scripts.repository} /> : null
   const approved = scripts.approval?.startsWith('approved')
   const act = async (pending: Pending, approveHash?: string) => {
     setBusy(pending.label)

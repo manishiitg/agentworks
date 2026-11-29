@@ -67,6 +67,10 @@ func (s *worktreeTestStore) deps(project string, answer string, auto bool) (work
 		save: func(_ context.Context, main, text string) error {
 			s.mu.Lock()
 			defer s.mu.Unlock()
+			if text == "" {
+				delete(s.m, main)
+				return nil
+			}
 			s.m[main] = worktreeApproval{Hash: worktreeConfigHash(text), Text: text, ApprovedAt: "2026-11-29T00:00:00Z"}
 			return nil
 		},
@@ -233,5 +237,44 @@ func TestWorktreePaneApprovesOnlyTheTextItShowed(t *testing.T) {
 	raw, _, err = worktreePaneAction(context.Background(), d, project, copyDir, workspaceGitActionRequest{Op: "worktree_run", Name: "checks", ApproveHash: hash})
 	if err != nil || !strings.Contains(raw, "checked") || len(store.m) != 1 {
 		t.Fatalf("approved run = %s %v", raw, err)
+	}
+}
+
+func TestWorktreeRepositoriesListApproveAndRevoke(t *testing.T) {
+	project, main, _ := worktreeTestRepo(t, `{"actions":{"checks":"echo checked"}}`)
+	store := &worktreeTestStore{m: map[string]worktreeApproval{}}
+	d, _ := store.deps(project, worktreeApprove, false)
+	list := func() worktreeRepoInfo {
+		t.Helper()
+		out, _, err := worktreeRepoAction(context.Background(), d, project, []string{"repo"}, workspaceGitActionRequest{Op: "worktree_repos"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		repos := out.(map[string]any)["repos"].([]worktreeRepoInfo)
+		if len(repos) != 1 {
+			t.Fatalf("repos = %+v", repos)
+		}
+		return repos[0]
+	}
+	info := list()
+	if !info.HasFile || info.Approval != "not_approved" || info.Copies != 1 || info.Name != "repo" || !strings.Contains(info.Commands, "checks: echo checked") {
+		t.Fatalf("info = %+v", info)
+	}
+	if _, code, err := worktreeRepoAction(context.Background(), d, project, nil, workspaceGitActionRequest{Op: "worktree_approve", Repo: "repo", ApproveHash: "stale"}); err == nil || code != 409 {
+		t.Fatalf("stale approve = %d %v", code, err)
+	}
+	if _, _, err := worktreeRepoAction(context.Background(), d, project, nil, workspaceGitActionRequest{Op: "worktree_approve", Repo: "repo", ApproveHash: info.Hash}); err != nil || list().Approval != "approved" {
+		t.Fatalf("approve: %v %+v", err, list())
+	}
+	// A change on main shows as changed, with what was approved.
+	if err := os.WriteFile(filepath.Join(main, worktreeConfigFile), []byte(`{"actions":{"checks":"echo other"}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	worktreeTestGit(t, main, "commit", "-qam", "change")
+	if now := list(); now.Approval != "changed" || !strings.Contains(now.Approved, "echo checked") {
+		t.Fatalf("changed = %+v", now)
+	}
+	if _, _, err := worktreeRepoAction(context.Background(), d, project, nil, workspaceGitActionRequest{Op: "worktree_revoke", Repo: "repo"}); err != nil || list().Approval != "not_approved" {
+		t.Fatalf("revoke: %v %+v", err, list())
 	}
 }

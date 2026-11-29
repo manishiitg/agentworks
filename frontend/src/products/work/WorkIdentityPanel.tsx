@@ -22,14 +22,17 @@ import { useChatStore } from '../../stores/useChatStore'
 import { localFileError } from './codeLocalFiles'
 import { isLocalDeployment } from '../productSurfaceConfig'
 
+const WorkRepositoriesSettings = lazy(() => import('./WorkRepositoriesSettings').then(module => ({ default: module.WorkRepositoriesSettings })))
 const CodeLocalFilesSettings = lazy(() => import('./CodeFilesPanel').then(module => ({ default: module.CodeLocalFilesSettings })))
 
-export type WorkIdentityTab = 'general' | 'skills' | 'memory' | 'location'
+export type WorkIdentityTab = 'general' | 'skills' | 'memory' | 'location' | 'repositories'
 
 const IDENTITY_TABS: Array<{ value: WorkIdentityTab; label: string }> = [
   { value: 'general', label: 'Settings' },
   { value: 'skills', label: 'Skills' },
   { value: 'memory', label: 'Memory' },
+  // Projects in a folder on this computer: each repository's commands for an agent's copy (GitHub #4749).
+  { value: 'repositories', label: 'Repositories' },
   // Code only: where this chat's files and commands live (the server, or your own computer through the CLI).
   { value: 'location', label: 'Laptop access' },
 ]
@@ -246,7 +249,7 @@ export function WorkIdentityPanel({ workspacePath, projectId, shared, projectTit
 }) {
   const product = useProjectProduct()
   const sessionId = useChatStore(state => state.chatTabs[tabId]?.sessionId || '')
-  const visibleTabs = IDENTITY_TABS.filter(option => (option.value !== 'skills' || skillsPanel != null) && (option.value !== 'memory' || memoryPanel != null) && isWorkIdentityTabEnabled(option.value, enabledPanels))
+  const visibleTabs = IDENTITY_TABS.filter(option => (option.value !== 'skills' || skillsPanel != null) && (option.value !== 'memory' || memoryPanel != null) && (option.value !== 'repositories' || (isLocalDeployment() && !shared)) && isWorkIdentityTabEnabled(option.value, enabledPanels))
   const [tab, setTab] = useState<WorkIdentityTab>(settingsView === 'memory' ? 'memory' : 'general')
   useEffect(() => { setTab(settingsView === 'memory' ? 'memory' : 'general') }, [settingsView])
   useEffect(() => {
@@ -257,8 +260,8 @@ export function WorkIdentityPanel({ workspacePath, projectId, shared, projectTit
   const activeTab = visibleTabs.some(option => option.value === tab) ? tab : (settingsView === 'memory' ? visibleTabs.find(option => option.value === 'memory' || option.value === 'skills') : undefined)?.value ?? visibleTabs[0].value
   useWorkspaceViewTarget('identity', target => { if (visibleTabs.some(option => option.value === target)) setTab(target as WorkIdentityTab) })
   useWorkspaceViewTarget('memory', target => { if ((target === 'memory' || target === 'skills') && visibleTabs.some(option => option.value === target)) setTab(target) })
-  const settingsTabs = visibleTabs.filter(option => option.value === 'general' || option.value === 'skills' || option.value === 'memory')
-  const isSettingsTab = activeTab === 'general' || activeTab === 'skills' || activeTab === 'memory'
+  const settingsTabs = visibleTabs.filter(option => option.value === 'general' || option.value === 'skills' || option.value === 'memory' || option.value === 'repositories')
+  const isSettingsTab = activeTab === 'general' || activeTab === 'skills' || activeTab === 'memory' || activeTab === 'repositories'
   // Every tab loads on mount, so Refresh always remounts.
   const [tabNonce, setTabNonce] = useState(0)
 
@@ -278,9 +281,9 @@ export function WorkIdentityPanel({ workspacePath, projectId, shared, projectTit
           options: settingsTabs,
           ariaLabel: 'Project settings',
           onChange: value => {
-            if (value !== 'general' && value !== 'skills' && value !== 'memory') return
+            if (value !== 'general' && value !== 'skills' && value !== 'memory' && value !== 'repositories') return
             setTab(value)
-            onSettingsTabChange?.(value)
+            if (value !== 'repositories') onSettingsTabChange?.(value)
           },
         } : undefined}
       />
@@ -307,6 +310,7 @@ export function WorkIdentityPanel({ workspacePath, projectId, shared, projectTit
             </div>
           </SettingsCard>
         </div>}
+        {activeTab === 'repositories' && <Suspense fallback={<p className="text-sm text-muted-foreground">Loading repositories…</p>}><WorkRepositoriesSettings workspacePath={workspacePath} /></Suspense>}
         {activeTab === 'location' && <Suspense fallback={<p className="text-sm text-muted-foreground">Loading connection settings…</p>}><CodeLocalFilesSettings sessionId={sessionId} workspaceName={projectIdentity?.name?.trim() || projectTitle} /></Suspense>}
       </div>
     </div>

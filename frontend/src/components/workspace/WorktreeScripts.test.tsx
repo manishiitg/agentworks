@@ -6,6 +6,9 @@ import api from '../../services/api'
 import { WorktreeScripts } from './WorktreeScripts'
 
 vi.mock('../../services/api', () => ({ default: { post: vi.fn(), get: vi.fn() } }))
+const draft = vi.hoisted(() => vi.fn().mockResolvedValue({ tabId: 'chat' }))
+vi.mock('../../utils/workspacePaneChat', () => ({ openWorkspacePaneChatWithDraft: draft }))
+vi.mock('../../stores/useChatStore', () => ({ useChatStore: { getState: () => ({ activeTabId: 'chat' }) } }))
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
 
 it('asks to approve the exact commands before a button runs them, then runs with their hash', async () => {
@@ -47,4 +50,23 @@ it('hides itself when the repository lists no commands', async () => {
   await act(async () => root.render(<WorktreeScripts workspacePath="Crew/example" repo=".worktrees/agent" />))
   expect(host.querySelector('[data-testid="worktree-scripts"]')).toBeNull()
   act(() => root.unmount())
+})
+
+it('on a copy without commands, explains the feature and Add drafts the ask in the chat', async () => {
+  window.localStorage.clear()
+  vi.mocked(api.post).mockResolvedValue({ data: { file: 'none', repository: 'web-app' } } as never)
+  const host = document.createElement('div'), root = createRoot(host)
+  await act(async () => root.render(<WorktreeScripts workspacePath="Crew/example" repo=".worktrees/agent" />))
+  expect(host.querySelector('[data-testid="worktree-hint"]')?.textContent).toContain('No setup commands for copies.')
+  const add = [...host.querySelectorAll('button')].find(b => b.textContent === 'Add') as HTMLButtonElement
+  await act(async () => add.click())
+  expect(draft).toHaveBeenCalledWith({ tabId: 'chat', message: expect.stringContaining('web-app (.agentworks/worktree.json)') })
+  // × hides it for that repository, also after a reload.
+  await act(async () => (host.querySelector('[aria-label="Don\'t show for web-app"]') as HTMLButtonElement).click())
+  expect(host.querySelector('[data-testid="worktree-hint"]')).toBeNull()
+  act(() => root.unmount())
+  const again = createRoot(host)
+  await act(async () => again.render(<WorktreeScripts workspacePath="Crew/example" repo=".worktrees/agent" />))
+  expect(host.querySelector('[data-testid="worktree-hint"]')).toBeNull()
+  act(() => again.unmount())
 })
