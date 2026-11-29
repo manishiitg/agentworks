@@ -3930,10 +3930,10 @@ const ChatAreaInner = forwardRef((props: ChatAreaProps, ref: ForwardedRef<ChatAr
       {canDockCodingAgentQuestion && dockedCodingAgentPrompt && (
         <ComposerPendingPrompt key={`${dockedCodingAgentPrompt.provider}:${dockedCodingAgentPrompt.promptId}`} prompt={dockedCodingAgentPrompt} onAnswer={answerCodingAgentQuestion} />
       )}
-      {/* Continue online (#4520 v3): the Mac agent's plan, moved from here. Only a chat running on this Mac has one;
-          the Mac's backend answers with nothing for every other chat. */}
-      {!hideInput && !observingOwnerTab && activeTab?.metadata?.agentProfileProjectId && activeTab.metadata.agentProfileChatLocation !== 'mac' && (
-        <ContinueOnlinePlanCard key={activeTab.tabId} project={activeTab.metadata.agentProfileProjectId} chatKey={activeTab.metadata.agentProfileConversationKey || activeTab.metadata.agentProfileProjectId} tabId={activeTab.tabId} streaming={activeTabIsStreaming} />
+      {/* Continue online (#4520 v3): the Mac agent's plan, moved from here. The card belongs to the chat session that
+          proposed it; the Mac's backend answers with nothing for every other chat. */}
+      {!hideInput && !observingOwnerTab && activeSessionId && activeTab?.metadata?.agentProfileProjectId && activeTab.metadata.agentProfileChatLocation !== 'mac' && (
+        <ContinueOnlinePlanCard key={`${activeTab.tabId}:${activeSessionId}`} project={activeTab.metadata.agentProfileProjectId} chatKey={activeSessionId} tabId={activeTab.tabId} streaming={activeTabIsStreaming} />
       )}
       {sentHere && !hideInput && !observingOwnerTab && <NotifyNudge agentName={activeTab?.name || 'the agent'} />}
       {!hideInput && !observingOwnerTab && activeSessionId && <ChatAgentsStrip sessionId={activeSessionId} tabId={activeTab?.tabId} helpers={chatHelpers} turnStartedAt={activeTabIsStreaming ? lastUserMessageAt : undefined} />}

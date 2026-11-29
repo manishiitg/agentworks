@@ -78,7 +78,21 @@ export function ContinueOnlineDialog({ project, chatKey, tabId, name, close }: {
 
 /** Continue online, the plan card (#4520 v3): the Mac agent's checked plan above this chat's message box. Move online
  * runs the move on the Mac, in code; the card shows its steps. Everything shown comes from the Mac's backend. */
+// One card per chat on screen: a chat mounted in more than one place shows its card only in the first.
+const mountedCards = new Map<string, symbol>()
+
 export function ContinueOnlinePlanCard({ project, chatKey, tabId, streaming }: { project: string; chatKey: string; tabId: string; streaming: boolean }) {
+  const [owner] = useState(() => Symbol(chatKey))
+  const [shown, setShown] = useState(false)
+  useEffect(() => {
+    if (mountedCards.has(chatKey)) return
+    mountedCards.set(chatKey, owner); setShown(true)
+    return () => { if (mountedCards.get(chatKey) === owner) mountedCards.delete(chatKey) }
+  }, [chatKey, owner])
+  return shown ? <PlanCard project={project} chatKey={chatKey} tabId={tabId} streaming={streaming} /> : null
+}
+
+function PlanCard({ project, chatKey, tabId, streaming }: { project: string; chatKey: string; tabId: string; streaming: boolean }) {
   const [plan, setPlan] = useState<ContinueOnlinePlan | null>(null)
   const [editing, setEditing] = useState(false)
   const [send, setSend] = useState<Record<string, boolean>>({})

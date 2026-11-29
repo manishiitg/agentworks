@@ -28,8 +28,13 @@ var continueOnlineCards = struct {
 	plans map[string]*continueOnlinePlan
 }{plans: map[string]*continueOnlinePlan{}}
 
-func continueOnlineCardKey(userID, macProject, chatKey string) string {
-	return userID + "\x00" + firstNonEmptyTrimmed(chatKey, macProject)
+// continueOnlineCardKey is the chat session that proposed the plan: its card shows in that chat only, never in the
+// project's other chats (#4520: a key falling back to the project showed one card in every chat).
+func continueOnlineCardKey(userID, sessionID string) string {
+	if strings.TrimSpace(sessionID) == "" {
+		return ""
+	}
+	return userID + "\x00" + strings.TrimSpace(sessionID)
 }
 
 // continueOnlineAgentView is what continue_online_plan and continue_online_propose return to the Mac agent: short,
@@ -81,11 +86,14 @@ func (api *StreamingAPI) continueOnlinePlanTool(ctx context.Context, userID, mac
 
 // continueOnlinePropose is continue_online_propose: code's plan with the Mac agent's changes, checked against the
 // rules, saved as this chat's card.
-func (api *StreamingAPI) continueOnlinePropose(ctx context.Context, userID, macProject, chatKey, chatName, note string, changes []any) (map[string]any, error) {
+func (api *StreamingAPI) continueOnlinePropose(ctx context.Context, userID, sessionID, macProject, chatKey, chatName, note string, changes []any) (map[string]any, error) {
 	if strings.TrimSpace(note) == "" {
 		return nil, fmt.Errorf("pass handoff_note: what the online agent needs to carry on (the task, where it stands, decisions made, what is next, keys it needs by name)")
 	}
-	key := continueOnlineCardKey(userID, macProject, chatKey)
+	key := continueOnlineCardKey(userID, sessionID)
+	if key == "" {
+		return nil, fmt.Errorf("this chat can't be identified; continue online from the project chat you want to move")
+	}
 	continueOnlineCards.Lock()
 	current := continueOnlineCards.plans[key]
 	moving := current != nil && current.Status == "moving"
@@ -219,9 +227,12 @@ func (api *StreamingAPI) handleContinueOnlineCard(w http.ResponseWriter, r *http
 		externalError(w, 400, "invalid_arguments", "Send the chat and what to do.")
 		return
 	}
-	key := continueOnlineCardKey(claims.UserID, project, in.Key)
+	key := continueOnlineCardKey(claims.UserID, in.Key)
 	continueOnlineCards.Lock()
 	plan := continueOnlineCards.plans[key]
+	if plan != nil && plan.macProject != project {
+		plan = nil
+	}
 	if r.Method == http.MethodGet || plan == nil {
 		defer continueOnlineCards.Unlock()
 		if plan == nil {
