@@ -40,6 +40,9 @@ INSTALL_ENV=$APP/install.env   # what this script chose on the first run (domain
 say() { printf '\n==> %s\n' "$*"; }
 die() { printf 'error: %s\n' "$*" >&2; exit 1; }
 
+# Commands run as the service account; it cannot enter the caller's folder (find and others fail there).
+cd /
+
 # --- 0. Checks -------------------------------------------------------------------------------------------------
 [[ $EUID -eq 0 ]] || die "run as root (sudo bash)."
 [[ "$(uname -sm)" == "Linux x86_64" ]] || die "this installer supports Linux x86_64 only for now."
