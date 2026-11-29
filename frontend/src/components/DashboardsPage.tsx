@@ -113,7 +113,7 @@ export function DashboardsPage({ navigationActive = true }: { navigationActive?:
               <h3 className="text-base font-semibold">{product.label}</h3>
               <span className="rounded-md bg-muted px-1.5 py-0.5 text-xs tabular-nums text-muted-foreground">{productItems.length}</span>
             </div>
-            <div className="space-y-5">{Array.from(projects, ([workspace, items]) => {
+            <div className="space-y-5">{Array.from(projects).sort(([, a], [, b]) => Number(b[0].shared_with_me) - Number(a[0].shared_with_me)).map(([workspace, items]) => {
               const projectName = items[0].project_title?.trim() || 'Untitled project'
               // Discovery assigns one audience to every dashboard in a project.
               const shared = items[0].shared_with_me
