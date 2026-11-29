@@ -2239,6 +2239,10 @@ export const useChatStore = create<ChatState>()(
             get().setTabEvents(sessionId, snapshot.events as PollingEvent[])
             get().setTabLastEventIndex(sessionId, snapshot.last_seq)
           },
+          onPresence: msg => {
+            if (!isChatIdentityCurrent(identity)) return
+            window.dispatchEvent(new CustomEvent('agentworks:chat-presence', { detail: { sessionId, people: Array.isArray(msg?.people) ? msg.people : [] } }))
+          },
         }, durableChat)
         set((s) => ({
           sseConnections: { ...s.sseConnections, [sessionId]: conn },

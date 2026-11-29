@@ -440,9 +440,12 @@ function messageAttachmentPaths(metadata?: Record<string, unknown>): string[] {
 }
 
 const UserTranscriptMessage: React.FC<{ content: string; timestamp: string; metadata?: Record<string, unknown>; compactBottom?: boolean; onResend?: (text: string) => void; sessionId?: string; editEventId?: string; editSequence?: number }> = ({ content: rawContent, timestamp, metadata, compactBottom = false, onResend, sessionId, editEventId, editSequence }) => {
-  const content = getDisplaySafeUserMessageContent(rawContent)
-  // Edit and resend (#3134): only a saved row of the person's own message.
-  const canEdit = Boolean(editEventId && typeof editSequence === 'number' && editSequence > 0 && content.trim())
+  const isTeamPair = metadata?.source === 'team_pair'
+  const pairSender = isTeamPair && typeof metadata?.sender_label === 'string' && metadata.sender_label.trim() ? metadata.sender_label.trim() : ''
+  const effectiveRaw = isTeamPair && typeof metadata?.display_content === 'string' && metadata.display_content.trim() ? metadata.display_content : rawContent
+  const content = getDisplaySafeUserMessageContent(effectiveRaw)
+  // Edit and resend (#3134): only a saved row of the person's own message (never a teammate's Chat together message, #4863).
+  const canEdit = Boolean(!isTeamPair && editEventId && typeof editSequence === 'number' && editSequence > 0 && content.trim())
   const [editing, setEditing] = useState(false)
   const editButton = canEdit && !editing ? <EditMessageButton onEdit={() => setEditing(true)} /> : null
   const editor = canEdit && editing ? <EditResendEditor eventId={editEventId!} sequence={editSequence!} text={content} onClose={() => setEditing(false)} /> : null
@@ -466,6 +469,7 @@ const UserTranscriptMessage: React.FC<{ content: string; timestamp: string; meta
   if (!collapsible) {
     return (
       <div data-theme-message-role="user" className={`ml-auto mt-2 flex max-w-[90%] flex-col items-end text-right md:max-w-[75%] ${compactBottom ? 'mb-1' : 'mb-2'}`}>
+        {pairSender && <div className="mb-0.5 px-1 text-[11px] font-medium text-muted-foreground">{pairSender}</div>}
         {attachments.length > 0 && <UserAttachments paths={attachments} />}
         {editor ? <div className="w-full rounded-2xl bg-muted px-4 py-3">{editor}</div> : shown !== '' && <div data-theme-message-body="" data-testid="transcript-user-bubble" className="max-w-full whitespace-pre-wrap break-words rounded-2xl bg-muted px-4 py-3 text-left text-[length:calc(14px*var(--chat-scale,1))] leading-[calc(20px*var(--chat-scale,1))] text-foreground"><ChatFilePathText text={shown} /></div>}
         {showReceipt && (
@@ -486,6 +490,7 @@ const UserTranscriptMessage: React.FC<{ content: string; timestamp: string; meta
 
   return (
     <article data-theme-message-role="user" className={`ml-auto mt-4 w-[min(92%,52rem)] rounded-lg border border-border bg-muted/30 px-4 py-3 text-left ${compactBottom ? 'mb-1' : 'mb-4'}`}>
+      {pairSender && <div className="mb-1 text-[11px] font-medium text-muted-foreground">{pairSender}</div>}
       {attachments.length > 0 && <UserAttachments paths={attachments} />}
       {editor ?? <div data-theme-message-body="" className="whitespace-pre-wrap break-words text-[length:calc(13px*var(--chat-scale,1))] leading-[calc(24px*var(--chat-scale,1))] text-foreground/90"><ChatFilePathText text={shown} /></div>}
       <div className="mt-1 flex items-center gap-2">

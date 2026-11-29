@@ -37,6 +37,7 @@ export function agentTeamShareFromRow(row?: {
 export function describeAgentShare(share?: AgentTeamShare): AgentShareDisplay | null {
   if (!share?.inTeam) return null
   const hidden = share.chatShare === 'agent'
+  const pairWrite = share.chatShare === 'write'
   const knownChat = Boolean(share.chatShare)
   if (share.audience === 'chosen') {
     const names = (share.chosenPeople || []).filter(Boolean)
@@ -44,10 +45,10 @@ export function describeAgentShare(share?: AgentTeamShare): AgentShareDisplay | 
     const who = count ? names.join(', ') : 'nobody selected'
     const shortWho = count === 1 ? names[0] : count > 1 ? `${count} people` : 'Chosen people'
     const compactWho = count === 1 ? names[0] : count > 1 ? `${count} ppl` : 'Chosen'
-    const vis = knownChat ? (hidden ? 'Agent only' : 'Full chat') : ''
+    const vis = pairWrite ? 'Chat together' : knownChat ? (hidden ? 'Agent only' : 'Full chat') : ''
     return {
       headerLabel: vis ? `${shortWho} · ${vis}` : shortWho,
-      shortLabel: hidden ? `${compactWho} · agent only` : compactWho,
+      shortLabel: pairWrite ? `${compactWho} · together` : hidden ? `${compactWho} · agent only` : compactWho,
       tooltip: vis ? `Shared with ${who} · ${vis}` : `Shared with ${who}`,
       tone: 'chosen',
       chosen: true,
@@ -59,6 +60,16 @@ export function describeAgentShare(share?: AgentTeamShare): AgentShareDisplay | 
       headerLabel: 'Team',
       shortLabel: 'Team',
       tooltip: 'In team',
+      tone: 'team-visible',
+      chosen: false,
+      hidden: false,
+    }
+  }
+  if (pairWrite) {
+    return {
+      headerLabel: 'Team · Chat together',
+      shortLabel: 'Chat together',
+      tooltip: 'Chat together: everyone on the Team can read and send messages directly in this chat while it is online',
       tone: 'team-visible',
       chosen: false,
       hidden: false,

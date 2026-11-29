@@ -21,6 +21,8 @@ export interface SSECallbacks {
   onMessageState?: (msg: SSEMessageState) => void
   /** The cursor fell behind the server cache: replace the view, never append. */
   onSnapshot?: (msg: SSESnapshot) => void
+  /** Live viewers currently in this shared chat (#4863). */
+  onPresence?: (msg: { people: unknown[] }) => void
   /** What this device saw on the connection, for the server's log only (PLAT-856-509). Codes, never content. */
   onDiagnostic?: (kind: 'network_offline' | 'network_online' | 'page_hidden' | 'page_visible' | 'reconnect_attempt' | 'reconnect_gave_up', detail?: string) => void
 }
@@ -176,6 +178,7 @@ export class SSEConnection {
             if (Number.isFinite(snapshot.last_seq)) this.sinceIndex = snapshot.last_seq
             this.opts.callbacks.onSnapshot?.(snapshot)
           })
+          else if (event === 'presence') this.handleJSON(data, msg => this.opts.callbacks.onPresence?.(msg as { people: unknown[] }))
           else if (event === 'cursor' && id !== undefined) {
             const cursor = Number.parseInt(id, 10)
             if (!Number.isNaN(cursor)) this.sinceIndex = cursor

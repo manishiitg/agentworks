@@ -153,7 +153,7 @@ func (api *StreamingAPI) desktopCrewTeamMessagePreviews(ctx context.Context, own
 		}
 		allowed := false
 		for _, agent := range team.Agents {
-			if agent.OwnerID == connection.User.ID && agent.Tab == tab && agent.InTeam && agent.Rule.ChatShare == crewChatShareLive {
+			if agent.OwnerID == connection.User.ID && agent.Tab == tab && agent.InTeam && crewChatShareReadable(agent.Rule.ChatShare) {
 				allowed = true
 				break
 			}
@@ -245,7 +245,7 @@ func crewTeamAgentMessagePreviews(ctx context.Context, team crewTeam, posts crew
 			}
 			return crewTeamMessagePreview{LastMessage: crewTeamMessageLine(post.Line), LastMessageAt: post.At.UTC().Format(time.RFC3339Nano)}
 		}
-		if registered.Rule.ChatShare != crewChatShareLive {
+		if !crewChatShareReadable(registered.Rule.ChatShare) {
 			return crewTeamMessagePreview{}
 		}
 		preview := agent.lastMessage

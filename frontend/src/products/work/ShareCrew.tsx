@@ -191,6 +191,7 @@ export function ShareAgentCard({ agent, target, projectId, compact = false, defa
   const summary = ask?.summary && <p role="note" className={`${compact ? "mb-2 px-1" : "my-2"} text-xs leading-relaxed text-muted-foreground`}>{ask.summary}</p>
   const settings = <>
     {ask?.copy_line && <p className="mb-1 text-[11px] text-muted-foreground">{ask.copy_line}</p>}
+    {ask?.share === 'chat_together' && <p role="note" className="my-1.5 rounded-lg border border-amber-500/40 bg-amber-500/10 px-2.5 py-1.5 text-[11px] leading-snug text-amber-800 dark:text-amber-300">Runs with your files, tools and sign-ins. Only you can approve commands, change settings or use Vault secrets.</p>}
     {ask?.setup_ask&&<button type="button" onClick={explain} className="text-[11px] text-primary hover:underline">✦ Ask AI to explain</button>}
     {ask && (ask.note || (!ask.can_change && ask.fixed)) && <p className="mt-1.5 text-xs text-amber-600 dark:text-amber-400">{ask.note || ask.fixed}</p>}
     {ask?.can_edit && <div className="mt-2 min-w-0 divide-y divide-border/50">
@@ -198,13 +199,13 @@ export function ShareAgentCard({ agent, target, projectId, compact = false, defa
         <p className="text-[11px] text-muted-foreground">Teammates and their agents read this to decide what to ask it.</p>
       </section>
       <section aria-label="Limits when teammates ask" className="min-w-0 space-y-0.5 py-2"><div className="flex min-w-0 items-center gap-3"><span className="max-w-[45%] shrink-0 text-xs text-muted-foreground">Limits when teammates ask</span><span className="min-w-0 flex-1 truncate text-right" title={ask.limits}>{ask.limits || 'None yet'}</span></div>
-        <p className="text-[11px] text-muted-foreground">Your agent follows this when a teammate asks. It's an instruction, not a lock: their requests still run with your files, tools and sign-ins.</p>
+        <p className="text-[11px] text-muted-foreground">{ask.share === 'chat_together' ? 'Applies when teammates ask on the side — not on direct Chat together messages.' : 'Your agent follows this when a teammate asks. It\'s an instruction, not a lock: their requests still run with your files, tools and sign-ins.'}</p>
       </section>
       {ask.change_ask && <div className="py-1.5"><button type="button" disabled={busy} className="text-[11px] text-primary hover:underline" onClick={() => inChat(ask.change_ask)}>{ask.needs_setup ? 'Set up in chat' : 'Change in chat'}</button></div>}
     </div>}
     {ask?.can_edit && <div className={ask.on ? '' : 'pointer-events-none opacity-40'} aria-disabled={!ask.on || undefined}>
       <div className={"min-w-0 divide-y divide-border/50"}>
-        {row?.audience && <AgentSetting compact name="Asking audience" label="Who can ask" value={row.audience === 'chosen' ? (row.chosen_people?.map(person => person.name).join(', ') || 'Only people I pick · nobody selected') : 'Everyone on the team'}>
+        {row?.audience && <AgentSetting compact name="Asking audience" label={ask.share === 'chat_together' ? 'Who can join' : 'Who can ask'} value={row.audience === 'chosen' ? (row.chosen_people?.map(person => person.name).join(', ') || 'Only people I pick · nobody selected') : 'Everyone on the team'}>
           <span className="flex items-center gap-2">
             <span role="radiogroup" aria-label="Who can ask" className={`inline-flex min-w-0 max-w-full flex-wrap overflow-hidden rounded-lg border border-border`}>
               {([['whole_team', 'Everyone on the team'], ['chosen', 'Only people I pick']] as const).map(([value, label]) => <button key={value} type="button" role="radio" aria-checked={row.audience === value} disabled={busy || !ask.on}

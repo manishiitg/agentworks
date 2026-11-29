@@ -1,0 +1,355 @@
+package server
+
+import (
+	"encoding/json"
+	"net/http"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/gorilla/mux"
+)
+
+// Live presence ("Here now") for shared Crew chats (#4863). Kept purely in memory on the server and driven by active
+// SSE subscribers (events/stream) on both Mac relay streams and server chat streams; a short leave grace prevents
+// flicker on quick reconnects.
+
+type crewChatPresencePerson struct {
+	UserID      string `json:"user_id"`
+	Name        string `json:"name"`
+	AvatarURL   string `json:"avatar_url,omitempty"`
+	AvatarIcon  string `json:"avatar_icon,omitempty"`
+	AvatarColor string `json:"avatar_color,omitempty"`
+	Role        string `json:"role"` // "owner", "can_message", or "watching"
+}
+
+type crewChatPresencePayload struct {
+	People []crewChatPresencePerson `json:"people"`
+}
+
+type crewChatPresenceEntry struct {
+	person crewChatPresencePerson
+	count  int
+	timer  *time.Timer
+}
+
+type crewChatPresenceSub struct {
+	userID string
+	ch     chan []crewChatPresencePerson
+}
+
+type crewChatPresenceRoom struct {
+	entries map[string]*crewChatPresenceEntry
+	subs    map[*crewChatPresenceSub]struct{}
+}
+
+type crewChatPresenceHub struct {
+	mu         sync.Mutex
+	rooms      map[string]*crewChatPresenceRoom
+	leaveGrace time.Duration
+}
+
+var crewChatPresence = &crewChatPresenceHub{
+	rooms:      map[string]*crewChatPresenceRoom{},
+	leaveGrace: 2 * time.Second,
+}
+
+func crewChatPresenceKey(project, agentID string) string {
+	return strings.TrimSpace(project) + "\x00" + strings.TrimSpace(agentID)
+}
+
+func (h *crewChatPresenceHub) join(project, agentID string, person crewChatPresencePerson) (<-chan []crewChatPresencePerson, func()) {
+	key := crewChatPresenceKey(project, agentID)
+	if strings.TrimSpace(project) == "" || strings.TrimSpace(agentID) == "" || strings.TrimSpace(person.UserID) == "" {
+		return nil, func() {}
+	}
+	sub := &crewChatPresenceSub{userID: person.UserID, ch: make(chan []crewChatPresencePerson, 4)}
+	h.mu.Lock()
+	room := h.rooms[key]
+	if room == nil {
+		room = &crewChatPresenceRoom{entries: map[string]*crewChatPresenceEntry{}, subs: map[*crewChatPresenceSub]struct{}{}}
+		h.rooms[key] = room
+	}
+	entry := room.entries[person.UserID]
+	changed := false
+	if entry == nil {
+		entry = &crewChatPresenceEntry{person: person, count: 1}
+		room.entries[person.UserID] = entry
+		changed = true
+	} else {
+		if entry.timer != nil {
+			entry.timer.Stop()
+			entry.timer = nil
+		}
+		entry.count++
+		if entry.person != person {
+			entry.person = person
+			changed = true
+		}
+	}
+	room.subs[sub] = struct{}{}
+	// Always send the initial snapshot to the joining subscriber, and broadcast if the room changed.
+	if changed {
+		h.broadcastLocked(room)
+	} else {
+		h.pushSubLocked(room, sub)
+	}
+	h.mu.Unlock()
+
+	var once sync.Once
+	leave := func() {
+		once.Do(func() {
+			h.mu.Lock()
+			defer h.mu.Unlock()
+			room := h.rooms[key]
+			if room == nil {
+				return
+			}
+			delete(room.subs, sub)
+			entry := room.entries[person.UserID]
+			if entry == nil {
+				if len(room.entries) == 0 && len(room.subs) == 0 {
+					delete(h.rooms, key)
+				}
+				return
+			}
+			entry.count--
+			if entry.count > 0 {
+				return
+			}
+			grace := h.leaveGrace
+			if grace <= 0 {
+				delete(room.entries, person.UserID)
+				if len(room.entries) == 0 && len(room.subs) == 0 {
+					delete(h.rooms, key)
+				} else {
+					h.broadcastLocked(room)
+				}
+				return
+			}
+			userID := person.UserID
+			entry.timer = time.AfterFunc(grace, func() {
+				h.mu.Lock()
+				defer h.mu.Unlock()
+				r := h.rooms[key]
+				if r == nil {
+					return
+				}
+				e := r.entries[userID]
+				if e == nil || e.count > 0 {
+					return
+				}
+				delete(r.entries, userID)
+				if len(r.entries) == 0 && len(r.subs) == 0 {
+					delete(h.rooms, key)
+					return
+				}
+				h.broadcastLocked(r)
+			})
+		})
+	}
+	return sub.ch, leave
+}
+
+func (h *crewChatPresenceHub) snapshotFor(project, agentID, excludeUserID string) []crewChatPresencePerson {
+	key := crewChatPresenceKey(project, agentID)
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	room := h.rooms[key]
+	if room == nil {
+		return []crewChatPresencePerson{}
+	}
+	return roomSnapshot(room, excludeUserID)
+}
+
+func roomSnapshot(room *crewChatPresenceRoom, excludeUserID string) []crewChatPresencePerson {
+	out := make([]crewChatPresencePerson, 0, len(room.entries))
+	for uid, e := range room.entries {
+		if uid == excludeUserID {
+			continue
+		}
+		out = append(out, e.person)
+	}
+	slices.SortFunc(out, func(a, b crewChatPresencePerson) int {
+		if (a.Role == "owner") != (b.Role == "owner") {
+			if a.Role == "owner" {
+				return -1
+			}
+			return 1
+		}
+		if c := strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)); c != 0 {
+			return c
+		}
+		return strings.Compare(a.UserID, b.UserID)
+	})
+	return out
+}
+
+func (h *crewChatPresenceHub) pushSubLocked(room *crewChatPresenceRoom, sub *crewChatPresenceSub) {
+	snap := roomSnapshot(room, sub.userID)
+	select {
+	case sub.ch <- snap:
+	default:
+		select {
+		case <-sub.ch:
+		default:
+		}
+		select {
+		case sub.ch <- snap:
+		default:
+		}
+	}
+}
+
+func (h *crewChatPresenceHub) broadcastLocked(room *crewChatPresenceRoom) {
+	for sub := range room.subs {
+		h.pushSubLocked(room, sub)
+	}
+}
+
+func crewPresencePersonFor(t crewTeam, a crewTeamRegisteredAgent, viewer string) crewChatPresencePerson {
+	owner := a.OwnerID
+	if maker := crewTeamProjectMaker(owner); maker != "" {
+		owner = maker
+	}
+	role := "watching"
+	switch {
+	case viewer == owner:
+		role = "owner"
+	case a.InTeam && a.Kind != "terminal" && a.Rule.chosen(viewer) && crewChatShareWritable(a.Rule.ChatShare):
+		role = "can_message"
+	}
+	av := avatarFieldsFor(viewer, t.ProjectID)
+	return crewChatPresencePerson{
+		UserID:      viewer,
+		Name:        firstNonEmptyTrimmed(crewPersonShortName(viewer), viewer),
+		AvatarURL:   av.AvatarURL,
+		AvatarIcon:  av.AvatarIcon,
+		AvatarColor: av.AvatarColor,
+		Role:        role,
+	}
+}
+
+// crewMacStreamPresence resolves (project, agentID, person) for a Mac relay SSE subscriber.
+func crewMacStreamPresence(r *http.Request, project, generation string) (string, crewChatPresencePerson, bool) {
+	if IsLocalMode() || strings.TrimSpace(project) == "" || strings.TrimSpace(generation) == "" {
+		return "", crewChatPresencePerson{}, false
+	}
+	viewer := GetUserIDFromContext(r.Context())
+	if watch, ok := r.Context().Value(crewMacTeamWatchKey{}).(crewMacTeamWatch); ok && watch.viewer != nil {
+		viewer = watch.viewer.UserID
+	}
+	if viewer == "" {
+		return "", crewChatPresencePerson{}, false
+	}
+	t, err := readCrewTeam(project)
+	if err != nil || !t.On {
+		return "", crewChatPresencePerson{}, false
+	}
+	person, tab := crewMacTeamConversation(r.Context(), project, generation)
+	if person == "" {
+		return "", crewChatPresencePerson{}, false
+	}
+	a, ok := t.registeredAgent(person, tab)
+	if !ok || a.ID == "" {
+		return "", crewChatPresencePerson{}, false
+	}
+	return a.ID, crewPresencePersonFor(t, a, viewer), true
+}
+
+// crewServerStreamPresence resolves (project, agentID, person) for a server-side Crew SSE subscriber.
+func (api *StreamingAPI) crewServerStreamPresence(r *http.Request, sessionID string) (string, string, crewChatPresencePerson, bool) {
+	if IsLocalMode() || strings.TrimSpace(sessionID) == "" {
+		return "", "", crewChatPresencePerson{}, false
+	}
+	viewer := GetUserIDFromContext(r.Context())
+	if viewer == "" {
+		return "", "", crewChatPresencePerson{}, false
+	}
+	owner := api.crewSessionRecordedOwner(sessionID)
+	if owner == "" {
+		return "", "", crewChatPresencePerson{}, false
+	}
+	doc, err := defaultProductConversationRegistryStore().loadDocument(r.Context(), productConversationRegistryPath(owner))
+	if err != nil {
+		return "", "", crewChatPresencePerson{}, false
+	}
+	for _, record := range doc.Entries {
+		if record.SessionID != sessionID || record.ProfileID != crewProfileID {
+			continue
+		}
+		project := crewResourceProjectID(record.ConversationKey)
+		if project == "" {
+			continue
+		}
+		t, err := readCrewTeam(project)
+		if err != nil || !t.On {
+			continue
+		}
+		if a, ok := t.registeredAgent(owner, record.ConversationKey); ok && a.ID != "" {
+			return project, a.ID, crewPresencePersonFor(t, a, viewer), true
+		}
+		// Online project joined to another Team: check joining Teams too.
+		for _, jt := range crewTeamsJoinedBy(project) {
+			makerID := crewTeamProjectMakerID(project, owner)
+			if a, ok := jt.registeredAgent(makerID, record.ConversationKey); ok && a.ID != "" {
+				return jt.ProjectID, a.ID, crewPresencePersonFor(jt, a, viewer), true
+			}
+		}
+	}
+	return "", "", crewChatPresencePerson{}, false
+}
+
+// handleCrewTeamChatPresence is GET /api/crew-teams/{project}/chat-presence?agent_id=<id>.
+// Returns the teammates currently watching this chat (excluding the caller), so both the Mac app's own header and the
+// website header stay in sync.
+func (api *StreamingAPI) handleCrewTeamChatPresence(w http.ResponseWriter, r *http.Request) {
+	claims := GetUserFromContext(r.Context())
+	if !crewChatWebsiteClaims(claims) {
+		externalError(w, http.StatusForbidden, "chat_signin_required", "Sign in to see who is in this chat.")
+		return
+	}
+	project := strings.TrimSpace(mux.Vars(r)["project"])
+	agentID := strings.TrimSpace(r.URL.Query().Get("agent_id"))
+	if project == "" || agentID == "" {
+		externalError(w, http.StatusBadRequest, "invalid_agent", "Choose an agent first.")
+		return
+	}
+	t, err := readCrewTeam(project)
+	if err != nil || !t.On || !t.member(claims.UserID) {
+		externalError(w, http.StatusForbidden, "team_forbidden", "This Team is not available to you.")
+		return
+	}
+	a, ok := t.Agents[agentID]
+	if !ok {
+		// Also accept a tab/chat key or name for the caller's own agent.
+		if stored := crewTeamAgentKey(r.Context(), t, claims.UserID, agentID); stored != "" {
+			a, ok = t.Agents[stored]
+		}
+	}
+	if !ok {
+		externalJSON(w, crewChatPresencePayload{People: []crewChatPresencePerson{}})
+		return
+	}
+	owner := a.OwnerID
+	if maker := crewTeamProjectMaker(owner); maker != "" {
+		owner = maker
+	}
+	if claims.UserID != owner {
+		if !a.InTeam || !a.Rule.chosen(claims.UserID) || !crewChatShareReadable(a.Rule.ChatShare) {
+			externalError(w, http.StatusForbidden, "chat_private", crewChatPrivateLine(owner))
+			return
+		}
+	}
+	people := crewChatPresence.snapshotFor(project, a.ID, claims.UserID)
+	externalJSON(w, crewChatPresencePayload{People: people})
+}
+
+func marshalCrewPresenceJSON(people []crewChatPresencePerson) []byte {
+	if people == nil {
+		people = []crewChatPresencePerson{}
+	}
+	data, _ := json.Marshal(crewChatPresencePayload{People: people})
+	return data
+}

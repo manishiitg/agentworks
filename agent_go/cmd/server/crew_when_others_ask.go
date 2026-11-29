@@ -71,7 +71,7 @@ var errWhenOthersAskTooLong = fmt.Errorf("keep the rule under %d characters", wh
 var errCrewTeamLimitsNeeded = errors.New("a shared agent needs limits: change them, or set it to Only me first")
 
 // errCrewChatShareUnknown refuses anything but the two choices.
-var errCrewChatShareUnknown = errors.New("choose Full chat or Agent only")
+var errCrewChatShareUnknown = errors.New("choose Full chat, Agent only or Chat together")
 
 // setCrewTeamAgentRule saves the person's own rule and/or Teammates see for one of their agents (nil leaves that part
 // as it is). Only the agent's own person may (crewTeamOwnAgent).
@@ -144,7 +144,7 @@ func (c crewTeamAgentRuleChange) empty() bool {
 }
 
 // errCrewShareUnknown refuses a share other than the three choices.
-var errCrewShareUnknown = errors.New("choose only_me, agent_only or full_chat")
+var errCrewShareUnknown = errors.New("choose only_me, agent_only, full_chat or chat_together")
 
 // applyCrewTeamAgentRule saves one change in a fixed order: the purpose first (sharing checks it), Only me before the
 // limits (a shared agent keeps its limits), what teammates see before the agent is shared (Only me -> Agent only never
@@ -215,13 +215,13 @@ func handleCrewTeamAgentRule(w http.ResponseWriter, r *http.Request, project, pe
 		case errors.Is(err, errCrewTeamAgentNotYours):
 			externalError(w, 403, "agent_not_yours", "Only the agent's own person changes its Team settings. Choose one of your own agents.")
 		case errors.Is(err, errCrewShareUnknown):
-			externalError(w, 400, "invalid_share", "Choose only_me, agent_only or full_chat.")
+			externalError(w, 400, "invalid_share", "Choose only_me, agent_only, full_chat or chat_together.")
 		case errors.Is(err, errWhenOthersAskTooLong):
 			externalError(w, 400, "rule_too_long", "Keep the limits under 1000 characters.")
 		case errors.Is(err, errCrewTeamLimitsNeeded):
 			externalError(w, 409, "limits_needed", "A shared agent needs limits. Change them, or set it to Only me first.")
 		case errors.Is(err, errCrewChatShareUnknown):
-			externalError(w, 400, "invalid_chat_share", "Choose Full chat or Agent only.")
+			externalError(w, 400, "invalid_chat_share", "Choose Full chat, Agent only or Chat together.")
 		case errors.Is(err, errCrewTeamAudienceUnknown):
 			externalError(w, 400, "invalid_audience", "Choose the whole Team (whole_team) or chosen people (chosen).")
 		case errors.Is(err, errCrewTeamAudiencePerson):

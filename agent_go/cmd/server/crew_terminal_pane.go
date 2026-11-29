@@ -260,8 +260,8 @@ func (api *StreamingAPI) teamPaneAppAgentChat(ctx context.Context, t crewTeam, v
 		}
 		for _, r := range api.reachableAgentRuntimeInfo(ctx, viewer) {
 			if r.Reach.ID == id && r.Reach.Team == t.ProjectID {
-				live := r.Reach.ChatShare == crewChatShareLive && registered.Rule.ChatShare == crewChatShareLive &&
-					current.agentChatShareFor(ctx, viewer, registered.OwnerID, registered.Tab) == crewChatShareLive
+				live := crewChatShareReadable(r.Reach.ChatShare) && crewChatShareReadable(registered.Rule.ChatShare) &&
+					crewChatShareReadable(current.agentChatShareFor(ctx, viewer, registered.OwnerID, registered.Tab))
 				if post, ok := crewTeamActivityPostsFor(current, viewer).Doing[id]; ok {
 					out.Doing = crewTeamMessageLine(post.Line)
 				}

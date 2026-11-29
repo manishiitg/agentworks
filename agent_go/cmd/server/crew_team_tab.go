@@ -94,6 +94,8 @@ type crewTeamTabAgent struct {
 	// What teammates see (crew_team_chat_private.go): on someone else's Agent only agent, ChatPrivateLine replaces the chat.
 	ChatShare       string `json:"chat_share"`
 	ChatPrivateLine string `json:"chat_private_line,omitempty"`
+	// CanPairWrite: the viewer may send messages directly into this teammate's live chat (#4863, Chat together).
+	CanPairWrite bool `json:"can_pair_write,omitempty"`
 	// Who it is shared with, on the viewer's own agent only: whole_team or chosen, and the chosen current members.
 	Audience string                   `json:"audience,omitempty"`
 	People   []crewTeamAudiencePerson `json:"chosen_people,omitempty"`
@@ -463,6 +465,7 @@ func crewTeamTabFor(ctx context.Context, t crewTeam, viewer string) crewTeamTabR
 				}
 				if registered, ok := t.Agents[a.ID]; ok {
 					row.CanFork = crewAgentSelfForkAdmit(t, viewer, registered) == nil
+					row.CanPairWrite = a.InTeam && crewChatShareWritable(row.ChatShare) && registered.Kind != "terminal"
 				}
 				if p.Owner && onMac && a.Tab == macDefaultTab {
 					row.WatchKey = crewMacTabRow(t.ProjectID, crewMacTeamTab{Person: p.UserID, Tab: macDefaultTab}).ConversationKey

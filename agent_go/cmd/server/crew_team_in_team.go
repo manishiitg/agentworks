@@ -147,6 +147,8 @@ func crewTeamSetupAsk(share, purpose, limits string) string {
 		return "I want to share you with the team as Agent only (teammates and their agents can ask you; our chat stays mine). First help me set what you're for and your limits when teammates ask: " + steps + " Then save both and share yourself in the same step (share agent_only)." + now
 	case crewShareFullChat:
 		return "I want to share you with the team as Full chat (teammates and their agents can ask you and read our chat). First help me set what you're for and your limits when teammates ask: " + steps + " Then save both and share yourself in the same step (share full_chat)." + now
+	case crewShareChatTogether:
+		return "I want to share you with the team as Chat together (teammates can read and send messages directly in our live chat). First help me set what you're for and your limits when teammates ask on the side: " + steps + " Then save both and share yourself in the same step (share chat_together)." + now
 	}
 	return "Help me change what you're for and your limits when teammates ask: " + steps + " Then save both; keep how you're shared as it is." + now
 }

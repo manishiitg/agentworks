@@ -451,7 +451,7 @@ func crewTeamOverviewTitleShared(t crewTeam, row crewTeamLiveAgent) bool {
 		return true
 	}
 	registered, ok := t.Agents[row.ID]
-	return ok && registered.InTeam && registered.Kind != "terminal" && registered.Rule.ChatShare == crewChatShareLive
+	return ok && registered.InTeam && registered.Kind != "terminal" && crewChatShareReadable(registered.Rule.ChatShare)
 }
 
 type crewTeamChatSession struct {

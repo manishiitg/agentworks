@@ -43,9 +43,10 @@ type crewChatCall struct {
 	Answer             json.RawMessage         `json:"answer,omitempty"`
 	Path               string                  `json:"path,omitempty"`
 	// Workspace: the owner's own AI app call (ask, read_chat, reply_input), run on the Mac as its named tab.
-	Action string          `json:"action,omitempty"`
-	Args   json.RawMessage `json:"args,omitempty"`
-	Caller string          `json:"caller,omitempty"`
+	Action     string          `json:"action,omitempty"`
+	Args       json.RawMessage `json:"args,omitempty"`
+	Caller     string          `json:"caller,omitempty"`
+	SenderName string          `json:"sender_name,omitempty"`
 	// Tab: one of the Mac Crew's own side tabs (the <id> of "<project>:chat:<id>"); empty is the default agent. Name names a new one.
 	Tab  string `json:"tab,omitempty"`
 	Name string `json:"name,omitempty"`
@@ -511,6 +512,12 @@ func (api *StreamingAPI) serveCrewMacEvents(w http.ResponseWriter, r *http.Reque
 		}
 	}
 	resume()
+	var presenceCh <-chan []crewChatPresencePerson
+	if presenceAgent, presencePerson, ok := crewMacStreamPresence(r, project, generation); ok {
+		var leavePresence func()
+		presenceCh, leavePresence = crewChatPresence.join(project, presenceAgent, presencePerson)
+		defer leavePresence()
+	}
 	heartbeat := time.NewTicker(15 * time.Second)
 	defer heartbeat.Stop()
 	refresh := time.NewTicker(3 * time.Minute)
@@ -519,6 +526,10 @@ func (api *StreamingAPI) serveCrewMacEvents(w http.ResponseWriter, r *http.Reque
 		select {
 		case <-r.Context().Done():
 			return
+		case people := <-presenceCh:
+			if !write("presence", last, marshalCrewPresenceJSON(people)) {
+				return
+			}
 		case batch := <-sub:
 			if batch.Kind == "event" && batch.Seq <= last {
 				continue

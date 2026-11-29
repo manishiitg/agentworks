@@ -1,0 +1,180 @@
+package server
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/accesstokens"
+)
+
+// Protects #4863 access rules: Chat together admits only chosen Team members with interactive website claims, refuses
+// Full chat / Agent only / Only me / non-chosen / owner-only slash commands / terminal agents, and enforces own-only
+// queued cancellation.
+func TestCrewTeamPairChatAdmissionAndOwnQueueCancel(t *testing.T) {
+	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
+	t.Setenv("MULTI_USER_MODE", "true")
+	withMemoryUserDirectory(t, `{"users":[
+		{"id":"owner","username":"alex","role":"creator","products":["work"]},
+		{"id":"priya","username":"priya","role":"creator","products":["work"]},
+		{"id":"sam","username":"sam","role":"creator","products":["work"]},
+		{"id":"outsider","username":"outsider","role":"creator","products":["work"]}
+	]}`)
+	if err := defaultProjectOwners().Register(projectOwnerRecord{Product: "work", Folder: "pair-proj", OwnerID: "owner", ProjectID: "pair-proj"}); err != nil {
+		t.Fatal(err)
+	}
+	team := crewTeam{
+		ProjectID: "pair-proj",
+		OwnerID:   "owner",
+		Name:      "Example",
+		On:        true,
+		People:    []crewTeamPerson{{UserID: "priya"}, {UserID: "sam"}},
+		Agents: map[string]crewTeamRegisteredAgent{
+			"team-agent-pair": {
+				ID:      "team-agent-pair",
+				OwnerID: "owner",
+				Tab:     "helper",
+				ChatKey: "pair-proj:chat:helper",
+				Name:    "Checkout refactor",
+				Place:   "server",
+				InTeam:  true,
+				Rule:    crewTeamAgentRule{ChatShare: crewChatShareWrite, Audience: crewTeamAudienceChosen, People: []string{"priya"}},
+			},
+			"team-agent-full": {
+				ID:      "team-agent-full",
+				OwnerID: "owner",
+				Tab:     "reader",
+				ChatKey: "pair-proj:chat:reader",
+				Name:    "Reader",
+				Place:   "server",
+				InTeam:  true,
+				Rule:    crewTeamAgentRule{ChatShare: crewChatShareLive},
+			},
+			"team-agent-term": {
+				ID:      "team-agent-term",
+				OwnerID: "owner",
+				Tab:     "term",
+				ChatKey: "pair-proj:chat:term",
+				Name:    "Terminal",
+				Kind:    "terminal",
+				Place:   "mac",
+				InTeam:  true,
+				Rule:    crewTeamAgentRule{ChatShare: crewChatShareWrite},
+			},
+		},
+	}
+	if err := writeCrewTeamAgentFixture(team); err != nil {
+		t.Fatal(err)
+	}
+	reqAs := func(uid, username string, token bool) *http.Request {
+		r := httptest.NewRequest(http.MethodPost, "/api/crew-teams/pair-proj/pair-send", nil)
+		claims := &UserClaims{UserID: uid, Username: username, Provider: "web"}
+		if token {
+			claims.AccessToken = &accesstokens.Token{}
+		}
+		return r.WithContext(context.WithValue(r.Context(), UserContextKey, claims))
+	}
+
+	// Chosen teammate admitted on Chat together.
+	admitted, status, code, reason := admitCrewPairChat(reqAs("priya", "priya", false), "pair-proj", "team-agent-pair")
+	if status != 0 || admitted.senderID != "priya" || admitted.ownerID != "owner" {
+		t.Fatalf("expected chosen teammate admitted, got status=%d code=%s reason=%q admitted=%+v", status, code, reason, admitted)
+	}
+	// API token refused.
+	if _, status, code, _ := admitCrewPairChat(reqAs("priya", "priya", true), "pair-proj", "team-agent-pair"); status != 403 || code != "chat_signin_required" {
+		t.Fatalf("expected token refused, got %d %s", status, code)
+	}
+	// Non-chosen teammate refused.
+	if _, status, code, _ := admitCrewPairChat(reqAs("sam", "sam", false), "pair-proj", "team-agent-pair"); status != 403 || code != "chat_not_shared" {
+		t.Fatalf("expected non-chosen refused, got %d %s", status, code)
+	}
+	// Full chat (not Chat together) refused for direct write.
+	if _, status, code, _ := admitCrewPairChat(reqAs("priya", "priya", false), "pair-proj", "team-agent-full"); status != 403 || code != "chat_not_writable" {
+		t.Fatalf("expected full_chat write refused, got %d %s", status, code)
+	}
+	// Terminal agent refused.
+	if _, status, code, _ := admitCrewPairChat(reqAs("priya", "priya", false), "pair-proj", "team-agent-term"); status != 403 || code != "pair_unsupported" {
+		t.Fatalf("expected terminal agent refused, got %d %s", status, code)
+	}
+	// Owner-only slash commands refused.
+	if !crewPairChatOwnerOnlySlash("/compact") || !crewPairChatOwnerOnlySlash("/model sonnet") || crewPairChatOwnerOnlySlash("check /api/orders") {
+		t.Fatal("owner-only slash command filter mismatch")
+	}
+
+	// Own-queue cancel: Priya cancels only her own unstarted queued pair message, never Sam's or started turns.
+	ws, _ := newFakeWorkspaceServer(t)
+	t.Setenv("WORKSPACE_API_URL", ws.URL)
+	api := &StreamingAPI{}
+	now := time.Now().UTC()
+	turns := []queuedConversationTurn{
+		{
+			ID: "q-priya", UserID: "owner", SessionID: "sess-1", CreatedAt: now,
+			Request: QueryRequest{Query: "priya msg"},
+			Principal: queuedConversationPrincipal{
+				DeliveredMessageSession: "sess-1", DeliveredMessageUser: "owner",
+				DeliveredMessage: map[string]interface{}{"source": "team_pair", "sender_user_id": "priya", "sender_label": "priya", "display_content": "priya msg"},
+			},
+		},
+		{
+			ID: "q-sam", UserID: "owner", SessionID: "sess-1", CreatedAt: now,
+			Request: QueryRequest{Query: "sam msg"},
+			Principal: queuedConversationPrincipal{
+				DeliveredMessageSession: "sess-1", DeliveredMessageUser: "owner",
+				DeliveredMessage: map[string]interface{}{"source": "team_pair", "sender_user_id": "sam", "sender_label": "sam", "display_content": "sam msg"},
+			},
+		},
+		{
+			ID: "q-started", UserID: "owner", SessionID: "sess-1", CreatedAt: now, StartedAt: &now,
+			Request: QueryRequest{Query: "running"},
+			Principal: queuedConversationPrincipal{
+				DeliveredMessageSession: "sess-1", DeliveredMessageUser: "owner",
+				DeliveredMessage: map[string]interface{}{"source": "team_pair", "sender_user_id": "priya", "sender_label": "priya", "display_content": "running"},
+			},
+		},
+	}
+	if err := api.writeConversationTurnQueue(t.Context(), "owner", turns); err != nil {
+		t.Fatal(err)
+	}
+	if code, err := api.cancelOwnPairQueuedMessage(t.Context(), "owner", "sess-1", "priya", "q-sam"); code != http.StatusForbidden || err == nil {
+		t.Fatalf("priya cancelled sam's queued msg: code=%d err=%v", code, err)
+	}
+	if code, err := api.cancelOwnPairQueuedMessage(t.Context(), "owner", "sess-1", "priya", "q-started"); code != http.StatusConflict || err == nil {
+		t.Fatalf("priya cancelled started msg: code=%d err=%v", code, err)
+	}
+	if code, err := api.cancelOwnPairQueuedMessage(t.Context(), "owner", "sess-1", "priya", "q-priya"); code != http.StatusOK || err != nil {
+		t.Fatalf("priya failed to cancel own queued msg: code=%d err=%v", code, err)
+	}
+	rows := api.crewPairQueuedMessages(t.Context(), "owner", "sess-1", "sam")
+	if len(rows) != 2 || !rows[0].CanCancel || rows[0].ID != "q-sam" {
+		t.Fatalf("unexpected remaining pair queue rows: %+v", rows)
+	}
+}
+
+// Protects #4863 live presence: excludes self, sorts owner first, and refcounts multiple connections per user.
+func TestCrewChatPresenceHubJoinLeaveAndSorting(t *testing.T) {
+	hub := &crewChatPresenceHub{rooms: map[string]*crewChatPresenceRoom{}, leaveGrace: 0}
+	chOwner, leaveOwner := hub.join("p1", "a1", crewChatPresencePerson{UserID: "owner", Name: "Alex", Role: "owner"})
+	if snap := <-chOwner; len(snap) != 0 {
+		t.Fatalf("solo owner should see 0 others, got %+v", snap)
+	}
+	chPriya, leavePriya1 := hub.join("p1", "a1", crewChatPresencePerson{UserID: "priya", Name: "Priya", Role: "can_message"})
+	if snap := <-chOwner; len(snap) != 1 || snap[0].UserID != "priya" {
+		t.Fatalf("owner should see Priya, got %+v", snap)
+	}
+	if snap := <-chPriya; len(snap) != 1 || snap[0].UserID != "owner" {
+		t.Fatalf("Priya should see Alex, got %+v", snap)
+	}
+	_, leavePriya2 := hub.join("p1", "a1", crewChatPresencePerson{UserID: "priya", Name: "Priya", Role: "can_message"})
+	leavePriya1()
+	if snap := hub.snapshotFor("p1", "a1", "owner"); len(snap) != 1 {
+		t.Fatalf("Priya still has second tab open, got %+v", snap)
+	}
+	leavePriya2()
+	if snap := hub.snapshotFor("p1", "a1", "owner"); len(snap) != 0 {
+		t.Fatalf("Priya left both tabs, expected empty, got %+v", snap)
+	}
+	leaveOwner()
+}

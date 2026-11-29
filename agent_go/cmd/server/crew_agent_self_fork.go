@@ -26,7 +26,7 @@ func crewAgentSelfForkAdmit(t crewTeam, viewer string, a crewTeamRegisteredAgent
 	if a.ID == "" || a.OwnerID == viewer || !t.On || !t.member(viewer) || !t.member(a.OwnerID) || !crewTeamSourceRowAdmits(t, viewer, a) {
 		return crewAgentCopyRefusal("This agent is not shared with you now.")
 	}
-	if a.Rule.ChatShare != crewChatShareLive {
+	if !crewChatShareReadable(a.Rule.ChatShare) {
 		return crewAgentCopyRefusal("This chat is hidden. You can't fork it.")
 	}
 	if a.Place == "server" {

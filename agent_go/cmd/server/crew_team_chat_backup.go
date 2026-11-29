@@ -44,7 +44,7 @@ func (api *StreamingAPI) handleCrewTeamChatBackup(w http.ResponseWriter, r *http
 		externalError(w, http.StatusForbidden, "not_reachable", "This agent is not shared with you in this Team.")
 		return
 	}
-	if a.Rule.ChatShare != crewChatShareLive {
+	if !crewChatShareReadable(a.Rule.ChatShare) {
 		log.Printf("[TEAM_CHAT_READ] project=%s agent=%s caller=%s event=refused reason=chat_private view=backup", t.ProjectID, a.ID, viewer)
 		externalError(w, http.StatusForbidden, "chat_private", crewChatPrivateLine(a.OwnerID))
 		return
