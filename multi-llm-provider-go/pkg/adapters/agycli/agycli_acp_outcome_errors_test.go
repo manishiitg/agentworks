@@ -95,3 +95,25 @@ func TestAgyACPMidTurn404IsResumable(t *testing.T) {
 		t.Fatalf("mid-turn 404 lost its message: %v", mid)
 	}
 }
+
+// A bare 400 INVALID_ARGUMENT after the model already answered in this turn is a one-off rejection: resent once as
+// "continue". Before any answer, and a rejected API key, it fails as before.
+func TestAgyACPMidTurnInvalidArgumentIsResumable(t *testing.T) {
+	const invalid = "Error 400, Message: Request contains an invalid argument., Status: INVALID_ARGUMENT, Details: []"
+	now := time.Now()
+	var resumable acpcli.ResumableFailure
+	if early := agyACPOutcomeErrorAfter("example-model", "end_turn", invalid, now, false); errors.As(early, &resumable) || llmerrors.KindOf(early) != llmerrors.KindInvalidRequest {
+		t.Fatalf("400 before the model answered = %v, want a plain request error", early)
+	}
+	mid := agyACPOutcomeErrorAfter("example-model", "end_turn", invalid, now, true)
+	if !errors.As(mid, &resumable) || resumable.ResumeWith() != "continue" || !llmerrors.IsRetryable(mid) {
+		t.Fatalf("mid-turn 400 INVALID_ARGUMENT = %v, want resumable and retryable", mid)
+	}
+	if !strings.Contains(mid.Error(), "Request contains an invalid argument") {
+		t.Fatalf("mid-turn 400 lost its message: %v", mid)
+	}
+	key := "Error 400, Message: API key not valid. Please pass a valid API key., Status: INVALID_ARGUMENT, Details: [reason:API_KEY_INVALID]"
+	if failure := agyACPOutcomeErrorAfter("example-model", "end_turn", key, now, true); errors.As(failure, &resumable) || llmerrors.KindOf(failure) != llmerrors.KindAuth {
+		t.Fatalf("rejected key mid-turn = %v, want an auth error that is not resent", failure)
+	}
+}
