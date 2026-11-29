@@ -414,6 +414,11 @@ func (api *StreamingAPI) desktopCrewRelaySession(ctx context.Context, connection
 			if local := crewLocalCopyOf(msg.Project); local != "" {
 				markCrewAccessCacheStale(local, msg.Project)
 				publishCrewPanelChanged(local)
+				if msg.State == "team" {
+					// The Team record changed (an agent switched to Full chat, say): its chat goes to the server now,
+					// not after its next turn, so Fork and the offline copy work at once.
+					api.queueCrewOfflineAppProject(owner, local)
+				}
 			}
 		case "team.busy":
 			// Team presence or an explicit activity post changed: refresh its existing views.

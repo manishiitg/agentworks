@@ -12,7 +12,7 @@ import { registerRemoteProject, unregisterRemoteProject } from '../../utils/remo
 import type { ProductPanel } from '../productPanels'
 import type { WorkWorkspaceView } from './WorkWorkspacePane'
 
-vi.mock('../../services/api', () => ({ default: { get: vi.fn() }, getAuthToken: () => '', getDesktopApiBaseUrl: () => '', getLocalApiBaseUrl: () => '' }))
+vi.mock('../../services/api', () => ({ default: { get: vi.fn() }, getAuthToken: () => '', getDesktopApiBaseUrl: () => '', getLocalApiBaseUrl: () => '', onAuthTokenChange: () => () => {} }))
 vi.mock('../../services/desktopConnections', () => ({ desktopRequest: vi.fn() }))
 vi.mock('../../stores/useChatStore', () => ({ useChatStore: { getState: () => ({ chatTabs: {} }) } }))
 vi.mock('../../utils/sessionRestore', () => ({ hydrateTabEvents: vi.fn() }))

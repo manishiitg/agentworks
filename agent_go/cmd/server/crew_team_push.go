@@ -14,7 +14,7 @@ import (
 
 // A Team changed: tell its people's Macs at once over the relay connection each already keeps open, so they sync now
 // instead of on their next timed check (crew_team_client.go keeps a slow check for a missed note). The note carries no
-// file names or content, only the Crew and a revision.
+// file names or content, only the Crew, a revision and what changed (State: "files" or "team").
 
 var crewTeamPushed sync.Map // "files/<project>" or "team/<project>" -> last revision announced
 
@@ -61,7 +61,7 @@ func pushCrewTeamNote(project, kind string, revision uint64, everyone bool) {
 	crewMacSockets.Unlock()
 	sent := 0
 	for _, sock := range targets {
-		if sock.send(crewRelayMessage{Type: "team.changed", Project: project, Seq: int(revision)}) == nil {
+		if sock.send(crewRelayMessage{Type: "team.changed", Project: project, Seq: int(revision), State: kind}) == nil {
 			sent++
 		}
 	}

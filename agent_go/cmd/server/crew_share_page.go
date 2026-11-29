@@ -4,10 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io/fs"
 	"log"
 	"net/http"
 	"net/url"
+	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -69,6 +69,8 @@ type crewShareAsk struct {
 	Limits     string `json:"limits"`
 	NeedsSetup bool   `json:"needs_setup"`
 	ChangeAsk  string `json:"change_ask,omitempty"`
+	// CopyLine is the state of the agent's chat copy on the server (crewOfflineCopyLine), for its owner.
+	CopyLine string `json:"copy_line,omitempty"`
 }
 
 type crewShareChatOption struct {
@@ -276,10 +278,10 @@ type crewShareSharedEntry struct {
 	// agent (owner, 12 Nov); empty for an action. OwnerID picks that person's view of the chat.
 	Key     string `json:"key,omitempty"`
 	OwnerID string `json:"owner_id,omitempty"`
-	// AgentID is the Team agent's ID for Fork, set only when the viewer may fork it now (its chat is Live); CopyBytes
-	// is the size of its conversation copy on this server.
-	AgentID   string `json:"agent_id,omitempty"`
-	CopyBytes int64  `json:"copy_bytes,omitempty"`
+	// AgentID is the Team agent's ID for Fork, set only when the viewer may fork it now (its chat is Live); CopyLine
+	// is the state and size of its chat copy on this server (crewOfflineCopyLine).
+	AgentID  string `json:"agent_id,omitempty"`
+	CopyLine string `json:"copy_line,omitempty"`
 }
 
 // crewShareSharedWithYou lists the agents other people share with the viewer, from the Team tab's own rows, and the
@@ -338,7 +340,7 @@ func crewShareSharedWithYou(t crewTeam, viewer string, rows []crewTeamTabAgent, 
 			if crewAgentSelfForkAdmit(t, viewer, registered) == nil {
 				entry.AgentID = registered.ID
 			}
-			entry.CopyBytes = crewOfflineCopyBytes(t.ProjectID, registered.ID)
+			entry.CopyLine = crewOfflineCopyLine(t, registered, viewer, time.Now())
 		}
 		if registered, ok := t.Agents[a.Key]; ok && registered.Kind == "terminal" {
 			entry.TerminalAgentID = registered.ID
@@ -860,22 +862,52 @@ func crewShareAgentUses(a crewTeamTabAgent) string {
 	return line
 }
 
-// crewOfflineCopyBytes is the size of an agent's conversation copy on this server; 0 when it has none.
-func crewOfflineCopyBytes(project, agent string) int64 {
-	dir, err := crewOfflineDirectory(project, agent)
-	if err != nil {
-		return 0
-	}
-	var total int64
-	_ = filepath.WalkDir(dir, func(_ string, d fs.DirEntry, err error) error {
-		if err == nil && !d.IsDir() {
-			if info, e := d.Info(); e == nil {
-				total += info.Size()
-			}
+// crewOfflineCopyLine says where an agent's chat copy on this server stands (owner, 29 Nov: "status of sync and size"),
+// for its owner and teammates: it is what Fork and the chat while the agent is off read. "" when the agent isn't shared.
+func crewOfflineCopyLine(t crewTeam, a crewTeamRegisteredAgent, viewer string, now time.Time) string {
+	if wanted, err := crewOfflineAppWanted(t, a); err != nil || !wanted {
+		if t.On && a.InTeam && a.Rule.ChatShare == crewChatShareAgent {
+			return "Chat not copied to the server (Agent only)"
 		}
-		return nil
-	})
-	return total
+		return ""
+	}
+	whose := crewPersonShortName(a.OwnerID) + "'s"
+	if a.OwnerID == viewer {
+		whose = "your"
+	}
+	waiting := "Chat not on the server yet · " + whose + " Mac sends it while it is on"
+	if a.Place != "mac" {
+		waiting = "Chat not on the server yet · it is sent after the agent's next reply"
+	}
+	dir, err := crewOfflineDirectory(t.ProjectID, a.ID)
+	if err != nil {
+		return waiting
+	}
+	path := filepath.Join(dir, "history.json")
+	info, err := os.Stat(path)
+	if err != nil {
+		return waiting
+	}
+	raw, err := os.ReadFile(path)
+	var h crewOfflineHistory
+	if err != nil || json.Unmarshal(raw, &h) != nil || h.Revision == 0 || h.SourceSize <= 0 {
+		return waiting
+	}
+	if h.Offset < h.SourceSize {
+		return fmt.Sprintf("Copying chat to the server · %d%% of %s", h.Offset*100/h.SourceSize, crewCopySize(h.SourceSize))
+	}
+	return "Chat on the server · " + crewCopySize(h.SourceSize) + " · updated " + crewTeamAgo(now.Sub(info.ModTime()))
+}
+
+// crewCopySize is a chat size in plain units.
+func crewCopySize(n int64) string {
+	switch {
+	case n < 1<<20:
+		return fmt.Sprintf("%d KB", max(1, n>>10))
+	case n < 1<<30:
+		return fmt.Sprintf("%.1f MB", float64(n)/(1<<20))
+	}
+	return fmt.Sprintf("%.1f GB", float64(n)/(1<<30))
 }
 
 // crewShareAgentCard is one of the viewer's own agents on the Share page and in its header menu, with its Team settings.
@@ -885,6 +917,9 @@ func crewShareAgentCard(t crewTeam, a crewTeamTabAgent, onMac bool) crewShareAge
 		ChatShare: a.ChatShare, Share: crewShareMode(a.InTeam, a.ChatShare), ShareOptions: crewShareModeOptions(a.Place == "mac" || a.Kind == "terminal"),
 		RulesLabel: "Permissions…"}
 	ask.Purpose, ask.Limits = strings.TrimSpace(a.Purpose), strings.TrimSpace(a.WhenOthersAsk)
+	if registered, ok := t.Agents[a.Key]; ok {
+		ask.CopyLine = crewOfflineCopyLine(t, registered, registered.OwnerID, time.Now())
+	}
 	if ask.CanEdit {
 		ask.NeedsSetup = crewTeamAgentSetupMissing(ask.Purpose, ask.Limits) != ""
 		ask.ChangeAsk = crewTeamSetupAsk("", ask.Purpose, ask.Limits)

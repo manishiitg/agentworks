@@ -214,15 +214,18 @@ func crewTeamFirstName(name string) string {
 }
 
 // crewAccessDashboardLine is the Crew's dashboards in the Online tree (owner, 5 Nov: one place for Share and the
-// dashboard): who it is shared with, or, with none, an Ask to make one. Nothing creates a dashboard on its own.
-// One header (owner, 9 Nov mock): "Dashboards", how many and who can open them, then each dashboard by name.
-func crewAccessDashboardLine(items []crewAccessDashboard) crewAccessLine {
-	if len(items) == 0 {
-		return crewAccessLine{Kind: "dashboard", Group: "online", Title: "No artifacts yet · ask AI to make one", Ask: "Help me make an artifact for this project", Target: "dashboards"}
+// dashboard). One header (owner, 9 Nov mock): "Dashboards" and how many, then each dashboard by name. Artifacts are
+// not listed (owner, 29 Nov): with no dashboard but some artifacts, the header says "Artifacts" and opens their page;
+// with neither, an Ask to make a dashboard. Nothing creates a dashboard on its own.
+func crewAccessDashboardLine(items []crewAccessDashboard, artifacts int) crewAccessLine {
+	switch {
+	case len(items) > 0:
+		// No who-can-open tag on the header (owner, 19 Nov, #2993).
+		return crewAccessLine{Kind: "dashboard", Group: "online", Title: "Dashboards", Count: len(items), Path: items[0].Path, Target: "dashboards", Dashboards: items}
+	case artifacts > 0:
+		return crewAccessLine{Kind: "dashboard", Group: "online", Title: "Artifacts", Detail: crewPanelCount(artifacts, "artifact") + " · no dashboards yet", Count: artifacts, Target: "dashboards"}
 	}
-	// A header "Artifacts  N", then one row per artifact. No who-can-open tag on the header (owner, 19 Nov, #2993):
-	// each row says itself whether it is on the Team.
-	return crewAccessLine{Kind: "dashboard", Group: "online", Title: "Artifacts", Count: len(items), Path: items[0].Path, Target: "dashboards", Dashboards: items}
+	return crewAccessLine{Kind: "dashboard", Group: "online", Title: "No dashboards yet · ask AI to make one", Ask: "Help me make a dashboard for this project", Target: "dashboards"}
 }
 
 // crewAccessDashboard is one dashboard under the dashboard line: its name, the document it opens and its ID.
