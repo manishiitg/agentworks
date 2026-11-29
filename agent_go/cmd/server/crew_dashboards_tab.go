@@ -47,9 +47,9 @@ type crewDashboardsTabFilter struct {
 }
 
 // The three kinds a Crew publishes, always listed (owner, 9 Nov: "show motion dashboards zero"), each with its hint.
+// Live dashboards are not on this page (owner, 29 Nov): they sit under the project in the left menu, which reads
+// them with kind=dashboard. The page ("all") lists artifacts and motion.
 var crewDashboardsTabKinds = []struct{ key, label, hint, ask string }{
-	{"dashboard", "Dashboards", "Live pages built from this project's results, with Ask and buttons. They stay up to date as the project works.",
-		"Make a dashboard for this project from its results, so people can look at them without changing anything. Show me before you publish it."},
 	{"artifact", "Artifacts", "A finished page made in a chat to show one idea: a proposal, plan or comparison. No live data.",
 		"Make an artifact: one page that sums up this project's latest results. Show me before you publish it."},
 	{"motion", "Motion", "Plays changes over time, or walks through an explanation one step at a time. Same link and sharing as a dashboard.",
@@ -152,14 +152,14 @@ func (api *StreamingAPI) crewDashboardsTabFor(w http.ResponseWriter, r *http.Req
 	default:
 		filter = "all"
 	}
-	tab := crewDashboardsTab{Workspace: root, Intro: "Everything published from this project.", CanChange: owner && !crewOwnerOnlineOfMacCrew(r, t.ProjectID, GetUserIDFromContext(r.Context())), OnMac: onMac, PutOnline: owner && onMac, Filter: filter, Items: []crewDashboardsTabItem{}}
+	shown := func(key string) bool { return filter == key || filter == "all" && key != "dashboard" }
+	tab := crewDashboardsTab{Workspace: root, Intro: "Artifacts and motion published from this project.", CanChange: owner && !crewOwnerOnlineOfMacCrew(r, t.ProjectID, GetUserIDFromContext(r.Context())), OnMac: onMac, PutOnline: owner && onMac, Filter: filter, Items: []crewDashboardsTabItem{}}
 	who := api.crewDashboardsTabWho(r, root, owner && !onMac)
 	counts := map[string]int{}
-	teamItems := 0
 	for _, row := range rows {
 		key, label := crewDashboardKind(row)
 		counts[key]++
-		if filter != "all" && filter != key {
+		if !shown(key) {
 			continue
 		}
 		var updated time.Time
@@ -193,8 +193,7 @@ func (api *StreamingAPI) crewDashboardsTabFor(w http.ResponseWriter, r *http.Req
 				continue // this project's own page, filtered out of view
 			}
 			counts["artifact"]++
-			teamItems++
-			if filter != "all" && filter != "artifact" {
+			if !shown("artifact") {
 				continue
 			}
 			line, when := "Artifact · shared with the Team", ""
@@ -215,7 +214,7 @@ func (api *StreamingAPI) crewDashboardsTabFor(w http.ResponseWriter, r *http.Req
 		}
 	}
 	if len(tab.Filters) > 1 {
-		tab.Filters = append([]crewDashboardsTabFilter{{Key: "all", Label: "All", Count: len(rows) + teamItems}}, tab.Filters...)
+		tab.Filters = append([]crewDashboardsTabFilter{{Key: "all", Label: "All", Count: counts["artifact"] + counts["motion"]}}, tab.Filters...)
 	} else {
 		tab.Filters = []crewDashboardsTabFilter{}
 	}
@@ -227,7 +226,7 @@ func (api *StreamingAPI) crewDashboardsTabFor(w http.ResponseWriter, r *http.Req
 	case onMac:
 		tab.Note = crewDashboardsMacOwnerNote
 	}
-	if len(rows) == 0 && teamItems == 0 {
+	if len(tab.Items) == 0 {
 		// Nothing to open: no lines about items that are not there, and one line for a teammate.
 		tab.Intro, tab.Note, tab.PutOnline = "", "", false
 		tab.Empty = &crewDashboardsTabEmpty{Line: crewPersonShortName(t.OwnerID) + " hasn't published anything from this project yet."}

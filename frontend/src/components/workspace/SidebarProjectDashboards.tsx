@@ -2,20 +2,19 @@ import { useEffect, useState } from 'react'
 import { ChevronRight, LayoutDashboard } from 'lucide-react'
 import api from '../../services/api'
 import { crewDashboardsTab } from '../../products/work/teamApi'
-import { requestProjectDashboard } from '../../products/work/projectDashboardOpen'
-import { useProductSurfaceStore } from '../../stores/useProductSurfaceStore'
-import { openAppProduct } from '../../utils/appNavigation'
-import { sidebarAgentDisclosureClass, sidebarAgentRowClass, sidebarGroupHeaderClass } from './sidebarAgentLayout'
+import { useProjectDashboardPage } from '../../products/work/projectDashboardOpen'
+import { useBotsPageStore } from '../../products/work/bots/botsPageStore'
+import { sidebarAgentRowClass, sidebarGroupHeaderClass } from './sidebarAgentLayout'
 
 type Row = { key: string; title: string; workspace: string; path?: string }
-const shownAtMost = 5
 
 /** A project's dashboards in the left menu (owner, 29 Nov: "dashboards for a project in the left menu itself"): a
  * fold under its agents, closed until opened, listing the project's own published dashboards and its workflows'.
- * Artifacts stay on the Artifacts page. A click opens the project on its Dashboard view with that dashboard. */
+ * Artifacts stay on the Artifacts page. A click opens that dashboard full width in the main area. */
 export function SidebarProjectDashboards({ projectId }: { projectId: string }) {
   const [open, setOpen] = useState(false)
   const [rows, setRows] = useState<Row[]>([])
+  const current = useProjectDashboardPage(state => state.page?.projectId === projectId ? state.page.path || state.page.workspace : undefined)
   useEffect(() => {
     let active = true
     void Promise.allSettled([
@@ -31,9 +30,9 @@ export function SidebarProjectDashboards({ projectId }: { projectId: string }) {
     return () => { active = false }
   }, [projectId, open])
   if (!rows.length) return null
-  const show = (row?: Row) => {
-    if (row) requestProjectDashboard(projectId, row.workspace, row.path)
-    if (useProductSurfaceStore.getState().selectedWorkProjectId !== projectId) openAppProduct({ surface: 'work', id: projectId })
+  const show = (row: Row) => {
+    useBotsPageStore.getState().setOpen(false)
+    useProjectDashboardPage.getState().open({ projectId, workspace: row.workspace, path: row.path, title: row.title })
     window.dispatchEvent(new Event('close-app-sidebar'))
   }
   // Shown like the project's agent groups (TEAM 6): a small grey heading, here with the dashboard icon.
@@ -44,10 +43,9 @@ export function SidebarProjectDashboards({ projectId }: { projectId: string }) {
       <span className="flex-1" /><ChevronRight aria-hidden="true" className={`h-3 w-3 shrink-0 transition-transform ${open ? 'rotate-90' : ''}`} />
     </button>
     {open && <div role="list" className="ml-2 border-l border-dashed border-border pl-1">
-      {rows.slice(0, shownAtMost).map(row => <button key={row.key} role="listitem" type="button" title={row.title} onClick={() => show(row)} className={`${sidebarAgentRowClass} text-muted-foreground hover:bg-muted hover:text-foreground`}>
+      {rows.map(row => <button key={row.key} role="listitem" type="button" title={row.title} onClick={() => show(row)} aria-current={current === row.key ? 'page' : undefined} className={`${sidebarAgentRowClass} hover:bg-muted hover:text-foreground ${current === row.key ? 'bg-muted text-foreground' : 'text-muted-foreground'}`}>
         <span className="truncate">{row.title}</span>
       </button>)}
-      {rows.length > shownAtMost && <button type="button" onClick={() => show(rows[0])} className={sidebarAgentDisclosureClass}>All dashboards →</button>}
     </div>}
   </div>
 }
