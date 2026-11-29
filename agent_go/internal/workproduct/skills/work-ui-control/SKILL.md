@@ -11,7 +11,9 @@ In the app's own chat the tools are `perform_ui_action(view="report", action="op
 chat (Claude Code, Codex) the same actions are one tool, `ui`: `action="open"`
 (`view="report"`), `action="refresh"`, `action="get"` and `action="capabilities"`.
 Find it with `search_tools(query="ui")`. The Dashboard is the one view an agent
-opens; in the project menu it is called Artifacts.
+opens. People also find the project's live dashboards in the left menu, in the
+project's Dashboards group, where one opens full width; the right menu's
+Artifacts page lists only Artifacts and motion pages.
 
 - `applied` means the panel showed the Dashboard. `accepted`, `applying`,
   `expired` and other results are not success; say so instead of claiming it opened.

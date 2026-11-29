@@ -17,7 +17,7 @@ controls, styling or placement.
 
 For an interactive playback page, set `motion: true` with dashboard action=create or
 dashboard action=update (MCP: dashboard action=create/update), then publish the revision.
-This puts it under **Motion dashboards** in the project menu. It is the same
+This puts it under **Motion** on the project's Artifacts page. It is the same
 dashboard and live link, with the same Share and access rules. The flag is a
 label; it does not create animation or a video. Omit it on ordinary updates to
 keep the saved label; use false and publish to move the page back. For an
