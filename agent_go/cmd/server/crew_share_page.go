@@ -62,12 +62,21 @@ type crewShareAsk struct {
 	RulesLabel string `json:"rules_label"`
 	// SetupAsk is the draft "✦ Ask AI to configure" opens in the viewer's own agent for this card.
 	SetupAsk string `json:"setup_ask,omitempty"`
+	// Purpose and Limits (#4715): an agent is shared only with both, set up in its own chat. NeedsSetup: one is
+	// missing, so a share option opens "Set up in chat" (its option's SetupAsk) instead of saving; ChangeAsk is what
+	// "Change in chat" sends to the agent's own chat.
+	Purpose    string `json:"purpose"`
+	Limits     string `json:"limits"`
+	NeedsSetup bool   `json:"needs_setup"`
+	ChangeAsk  string `json:"change_ask,omitempty"`
 }
 
 type crewShareChatOption struct {
 	Value string `json:"value"`
 	Label string `json:"label"`
 	Line  string `json:"line"`
+	// SetupAsk: what choosing it sends to the agent's own chat while the agent still needs a purpose or limits.
+	SetupAsk string `json:"setup_ask,omitempty"`
 }
 
 // crewShareAction is one action (a Crew function the owner declared): its name (sent
@@ -873,7 +882,15 @@ func crewShareAgentCard(t crewTeam, a crewTeamTabAgent, onMac bool) crewShareAge
 		Title: "Share with the team", Line: "Not shared: only you and your agents can reach it.",
 		ChatShare: a.ChatShare, Share: crewShareMode(a.InTeam, a.ChatShare), ShareOptions: crewShareModeOptions(a.Place == "mac" || a.Kind == "terminal"),
 		RulesLabel: "Permissions…"}
+	ask.Purpose, ask.Limits = strings.TrimSpace(a.Purpose), strings.TrimSpace(a.WhenOthersAsk)
 	if ask.CanEdit {
+		ask.NeedsSetup = crewTeamAgentSetupMissing(ask.Purpose, ask.Limits) != ""
+		ask.ChangeAsk = crewTeamSetupAsk("", ask.Purpose, ask.Limits)
+		for i, option := range ask.ShareOptions {
+			if ask.NeedsSetup && option.Value != crewShareOnlyMe {
+				ask.ShareOptions[i].SetupAsk = crewTeamSetupAsk(option.Value, ask.Purpose, ask.Limits)
+			}
+		}
 		ask.SetupAsk = "Explain your current Team sharing settings in plain words: who can ask you, whether you may act as me, and what they see of our chat. Offer changes that would help, but do not change anything unless I ask. "
 	}
 	if a.InTeam {

@@ -5,12 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"net/http"
-	"net/url"
 	"os"
 	"strings"
 
-	"github.com/manishiitg/coding-agent-loop/workspace/crewroot"
 	wf "github.com/manishiitg/coding-agent-loop/workspace/workflowfiles"
 )
 
@@ -122,6 +119,74 @@ func crewTeamAgentKey(ctx context.Context, t crewTeam, person, key string) strin
 // errCrewTeamAgentNotYours: the agent is not one of the caller's own in this Team (or they are not in it).
 var errCrewTeamAgentNotYours = errors.New("choose one of your own agents in this Team")
 
+// crewTeamNeedsSetupError: an agent is shared with the Team only once it has a purpose and limits when teammates ask
+// (owner, 29 Nov, #4715), so teammates and their agents know what to ask it and it knows what to do for them. The
+// text is for the agent or tool that tried, with what to do instead.
+type crewTeamNeedsSetupError struct{ missing string }
+
+func (e crewTeamNeedsSetupError) Error() string {
+	return "Before this agent is shared it needs " + e.missing + ". Set them up with its person in the agent's own chat: " + crewTeamSetupSteps + " Then share again, passing purpose and when_others_ask with share in the same call."
+}
+
+// crewTeamSetupSteps is how an agent sets up its purpose and limits with its person, the same for every way in.
+const crewTeamSetupSteps = "propose a one-line purpose from your work and ask them to confirm it; then ask what teammates may ask you to do, as clickable choices where you can (Questions only; Small tasks, ask me before changes; Anything I can do; or their own words), and write the limits in one or two plain sentences for your work."
+
+// crewTeamSetupAsk is what "Set up in chat" sends to the agent's own chat, in its person's words: set up its purpose
+// and limits with them, then share it as chosen. share "" changes them and keeps how it is shared.
+func crewTeamSetupAsk(share, purpose, limits string) string {
+	steps := "propose a one-line purpose from your work for me to confirm; then ask me what teammates may ask you to do, with clickable choices (Questions only; Small tasks, ask me before changes; Anything I can do; or my own words), and write the limits in one or two plain sentences for your work."
+	now := ""
+	if purpose = strings.TrimSpace(purpose); purpose != "" {
+		now += " Your purpose now: " + purpose + "."
+	}
+	if limits = strings.TrimSpace(limits); limits != "" {
+		now += " Your limits now: " + limits
+	}
+	switch share {
+	case crewShareAgentOnly:
+		return "I want to share you with the team as Agent only (teammates and their agents can ask you; our chat stays mine). First help me set what you're for and your limits when teammates ask: " + steps + " Then save both and share yourself in the same step (share agent_only)." + now
+	case crewShareFullChat:
+		return "I want to share you with the team as Full chat (teammates and their agents can ask you and read our chat). First help me set what you're for and your limits when teammates ask: " + steps + " Then save both and share yourself in the same step (share full_chat)." + now
+	}
+	return "Help me change what you're for and your limits when teammates ask: " + steps + " Then save both; keep how you're shared as it is." + now
+}
+
+// crewTeamAgentSetupMissing names what a registered agent still needs before it can be shared ("" when nothing).
+func crewTeamAgentSetupMissing(purpose, limits string) string {
+	switch p, l := strings.TrimSpace(purpose) == "", strings.TrimSpace(limits) == ""; {
+	case p && l:
+		return "a purpose and limits"
+	case p:
+		return "a purpose"
+	case l:
+		return "limits"
+	}
+	return ""
+}
+
+// setCrewTeamAgentPurpose saves the agent's current purpose on its registry row, sent by its own chat when it shares
+// itself, so the share check sees a purpose saved a moment ago (discovery copies the same identity later).
+func setCrewTeamAgentPurpose(ctx context.Context, project, person, key, purpose string) error {
+	purpose = strings.TrimSpace(purpose)
+	if len([]rune(purpose)) > productAgentPurposeMaxRunes {
+		return fmt.Errorf("keep the purpose under %d characters", productAgentPurposeMaxRunes)
+	}
+	dir, err := crewTeamDir(project)
+	if err != nil {
+		return err
+	}
+	unlock, err := wf.LockWorkspace(ctx, dir)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	_, stored, err := crewTeamOwnAgent(ctx, project, person, key)
+	if err != nil {
+		return err
+	}
+	return updateCrewTeamRegisteredAgent(project, person, stored, func(a *crewTeamRegisteredAgent) { a.Purpose = purpose })
+}
+
 // crewTeamRuleKey is the registry identity for a native binding.
 func crewTeamRuleKey(ctx context.Context, t crewTeam, person, rowKey string) string {
 	if stored := crewTeamAgentKey(ctx, t, person, rowKey); stored != "" {
@@ -201,6 +266,14 @@ func setCrewTeamAgentChoice(ctx context.Context, project, person, key string, in
 		return err
 	}
 	was := t.agentInTeam(person, stored)
+	if inTeam && !was {
+		if a, ok := t.registeredAgent(person, stored); ok {
+			if missing := crewTeamAgentSetupMissing(a.Purpose, a.Rule.WhenOthersAsk); missing != "" {
+				log.Printf("[CREW_TEAM] project=%s event=agent_share_refused user=%s agent=%s missing=%q", project, logUsernameForUserID(person), stored, missing)
+				return crewTeamNeedsSetupError{missing}
+			}
+		}
+	}
 	if err = updateCrewTeamRegisteredAgent(project, person, stored, func(a *crewTeamRegisteredAgent) { a.InTeam = inTeam }); err != nil {
 		return err
 	}
@@ -210,27 +283,4 @@ func setCrewTeamAgentChoice(ctx context.Context, project, person, key string, in
 	crewMacTeamTabsCache.Delete(project + "\x00" + person)
 	log.Printf("[CREW_TEAM] project=%s event=agent_visibility user=%s agent=%s in_team=%t revision=%d", project, logUsernameForUserID(person), stored, inTeam, t.Revision)
 	return nil
-}
-
-// setOwnAgentInTeam is an agent's own In team / Only me from its chat (set_my_agent_identity in_team). On a Mac the
-// Team record is on the company server, reached through this Crew's Mac online connection; the agent is its Mac tab.
-func (api *StreamingAPI) setOwnAgentInTeam(ctx context.Context, user, chatKey string, inTeam bool) error {
-	project := crewResourceProjectID(chatKey)
-	if !IsLocalMode() {
-		return setCrewTeamAgentChoice(ctx, project, user, chatKey, inTeam)
-	}
-	b, err := crewroot.ReadSync(project)
-	if err != nil || b == nil || b.Side != "local" {
-		return fmt.Errorf("turn on this project's Team first (it needs Remote Control on)")
-	}
-	c, err := desktopConnectionFor(user, b.ConnectionID)
-	if err != nil {
-		return err
-	}
-	tab := macSharedAgentTab(project, chatKey)
-	if tab == "" {
-		return fmt.Errorf("choose one of this project's agents")
-	}
-	body := map[string]any{"agent_key": macSharedAgentChatKey(b.PeerProjectID, tab), "in_team": inTeam}
-	return crewTeamRemoteJSON(ctx, user, c, http.MethodPost, "/api/crew-teams/"+url.PathEscape(b.PeerProjectID)+"/agent-visibility", body, nil)
 }

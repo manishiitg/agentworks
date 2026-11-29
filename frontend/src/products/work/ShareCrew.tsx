@@ -8,7 +8,7 @@ import { Switch } from '../../components/ui/Switch'
 import { Button } from '../../components/ui/Button'
 import ModalPortal from '../../components/ui/ModalPortal'
 import { useChatStore } from '../../stores/useChatStore'
-import { fillLastAgentDraft, fillOwnTabDraft, setUpAgentPurpose } from '../../utils/agentPurposeDraft'
+import { fillLastAgentDraft, fillOwnTabDraft, sendAgentSetup } from '../../utils/agentPurposeDraft'
 import { teamAgentChatTab } from './AgentSharingRow'
 import { openTeammateAgent } from './openTeammateAgent'
 import { AgentDetails, Saving, TeamTab, teamSettlingServer, type TeamGoOnline } from './TeamTab'
@@ -121,8 +121,7 @@ export function ShareAgentCard({ agent, target, projectId, compact = false, defa
   const [pending, setPending] = useState('')
   const [error, setError] = useState('')
   const [rules, setRules] = useState(false)
-  const [noteOpen, setNoteOpen] = useState(false)
-  const [note, setNote] = useState('')
+  const [setupFor, setSetupFor] = useState('')
   const [open, setOpen] = useState(false)
   // An online project's agent is shared in the Team the project is in: its changes go there, by that Team's key.
   const where = { project: agent.team || target.project, connection: target.connection }
@@ -134,7 +133,7 @@ export function ShareAgentCard({ agent, target, projectId, compact = false, defa
   const updated = teamChanged
   // One choice (owner, 28 Nov): Only me / Agent only / Full chat. The server maps it to sharing and chat visibility.
   const share = (value: string) => run('ask', async () => { await teamRequest(where, '/agent-rule', 'POST', { agent_key: key, share: value }); updated() })
-  const rule = (field: string, change: { audience?: 'whole_team' | 'chosen'; chosen_people?: string[]; when_others_ask?: string }) => run(field, async () => { await teamRequest(where, '/agent-rule', 'POST', { agent_key: key, ...change }); updated() })
+  const rule = (field: string, change: { audience?: 'whole_team' | 'chosen'; chosen_people?: string[] }) => run(field, async () => { await teamRequest(where, '/agent-rule', 'POST', { agent_key: key, ...change }); updated() })
   const ask = agent.ask
   // The rule editor (When others ask) stays one click away, on the viewer's own agent.
   const row = agent.row || view?.agents.find(item => item.key === agent.key && item.mine)
@@ -147,11 +146,20 @@ export function ShareAgentCard({ agent, target, projectId, compact = false, defa
   const members = (agent.members || view?.people || []).filter(person => !person.you && person.note !== 'you' && person.note !== 'invited')
   const picked = (row?.chosen_people || []).map(person => person.user_id)
   const togglePerson = (id: string) => void rule('who', { audience: 'chosen', chosen_people: picked.includes(id) ? picked.filter(item => item !== id) : [...picked, id] })
-  // Purpose lives here, with the Team (owner, 28 Nov): the agent proposes it in its own chat, as in Setup before.
-  const setPurpose=()=>{
-   const tab=teamAgentChatTab(team,projectId,agent.key)
-   if(tab)setUpAgentPurpose(tab.tabId);else useChatStore.getState().addToast(`Open ${agent.name}'s own chat to set its purpose.`,'info')
+  // Purpose and limits are set up in the agent's own chat, never typed here (owner, 29 Nov, #4715): the server writes
+  // the request and refuses a share until both are saved.
+  const inChat = (prompt?: string) => {
+    const tab = teamAgentChatTab(team, projectId, agent.key)
+    if (tab && prompt && sendAgentSetup(tab.tabId, prompt)) { setSetupFor(''); return }
+    useChatStore.getState().addToast(`Open ${agent.name}'s own chat and ask it to set up its purpose and limits.`, 'info')
   }
+  const choose = (value: string) => {
+    if (ask?.share === value) return
+    const option = ask?.share_options.find(item => item.value === value)
+    if (option?.setup_ask) setSetupFor(value)
+    else void share(value)
+  }
+  const setupOption = ask?.share_options.find(item => item.value === setupFor && item.setup_ask)
   const explain=()=>{
    const tab=teamAgentChatTab(team,projectId,agent.key)
    if(!tab||!ask?.setup_ask||!fillOwnTabDraft(tab.tabId,ask.setup_ask))useChatStore.getState().addToast(`Open ${agent.name}'s own chat to explain these settings.`,'info')
@@ -164,25 +172,35 @@ export function ShareAgentCard({ agent, target, projectId, compact = false, defa
   const shareChoice = ask && <div role="radiogroup" aria-label={ask.title} title={ask.fixed || undefined} className="w-full space-y-1">
     <div className="flex items-center gap-2 text-xs text-muted-foreground">{ask.title}<Saving on={pending === 'ask'}>{null}</Saving></div>
     {ask.share_options.map(option => <button key={option.value} type="button" role="radio" aria-checked={ask.share === option.value} disabled={!ask.can_change || busy}
-      onClick={() => { if (ask.share !== option.value) void share(option.value) }}
+      onClick={() => choose(option.value)}
       className={`flex w-full items-start gap-2 rounded-lg border px-2.5 py-2 text-left ${ask.share === option.value ? 'border-primary bg-primary/5' : 'border-border hover:bg-muted/50'} disabled:cursor-not-allowed disabled:opacity-60`}>
       <span aria-hidden className={`mt-0.5 h-3 w-3 shrink-0 rounded-full border ${ask.share === option.value ? 'border-[3.5px] border-primary' : 'border-muted-foreground/50'}`} />
       <span className="min-w-0"><span className="block text-xs font-medium text-foreground">{option.label}</span><span className="block text-[11px] leading-snug text-muted-foreground">{option.line}</span></span>
     </button>)}
+    {setupOption && <div role="group" aria-label="Set up before sharing" className="rounded-lg border border-primary/40 bg-primary/5 p-2.5">
+      <p className="text-xs font-medium text-foreground">First, tell teammates what it's for</p>
+      <p className="mt-0.5 text-[11px] leading-snug text-muted-foreground">{agent.name} needs a purpose and limits before it's shared. It will suggest them in its own chat; you just pick.</p>
+      <div className="mt-2 flex items-center gap-2">
+        <Button size="sm" onClick={() => inChat(setupOption.setup_ask)}>Set up in chat</Button>
+        <Button size="sm" variant="ghost" onClick={() => setSetupFor('')}>Cancel</Button>
+      </div>
+    </div>}
   </div>
   const summary = ask?.summary && <p role="note" className={`${compact ? "mb-2 px-1" : "my-2"} text-xs leading-relaxed text-muted-foreground`}>{ask.summary}</p>
   const settings = <>
     {ask?.setup_ask&&<button type="button" onClick={explain} className="text-[11px] text-primary hover:underline">✦ Ask AI to explain</button>}
     {ask && (ask.note || (!ask.can_change && ask.fixed)) && <p className="mt-1.5 text-xs text-amber-600 dark:text-amber-400">{ask.note || ask.fixed}</p>}
+    {ask?.can_edit && <div className="mt-2 min-w-0 divide-y divide-border/50">
+      <section aria-label="Purpose" className="min-w-0 space-y-0.5 py-2"><div className="flex min-w-0 items-center gap-3"><span className="max-w-[45%] shrink-0 text-xs text-muted-foreground">Purpose</span><span className="min-w-0 flex-1 truncate text-right" title={ask.purpose}>{ask.purpose || 'None yet'}</span></div>
+        <p className="text-[11px] text-muted-foreground">Teammates and their agents read this to decide what to ask it.</p>
+      </section>
+      <section aria-label="Limits when teammates ask" className="min-w-0 space-y-0.5 py-2"><div className="flex min-w-0 items-center gap-3"><span className="max-w-[45%] shrink-0 text-xs text-muted-foreground">Limits when teammates ask</span><span className="min-w-0 flex-1 truncate text-right" title={ask.limits}>{ask.limits || 'None yet'}</span></div>
+        <p className="text-[11px] text-muted-foreground">Your agent follows this when a teammate asks. It's an instruction, not a lock: their requests still run with your files, tools and sign-ins.</p>
+      </section>
+      {ask.change_ask && <div className="py-1.5"><button type="button" disabled={busy} className="text-[11px] text-primary hover:underline" onClick={() => inChat(ask.change_ask)}>{ask.needs_setup ? 'Set up in chat' : 'Change in chat'}</button></div>}
+    </div>}
     {ask?.can_edit && <div className={ask.on ? '' : 'pointer-events-none opacity-40'} aria-disabled={!ask.on || undefined}>
-      <div className={"mt-2 min-w-0 divide-y divide-border/50"}>
-        {row && <section aria-label="Purpose" className="min-w-0 space-y-0.5 py-2"><div className="flex min-w-0 items-center gap-3"><span className="max-w-[45%] shrink-0 text-xs text-muted-foreground">Purpose</span><span className="min-w-0 flex-1 truncate text-right" title={row.purpose}>{row.purpose || 'None yet'}</span><button type="button" disabled={busy} className="text-primary hover:underline" onClick={setPurpose}>{row.purpose ? 'Edit' : 'Set up'}</button></div>
-          <p className="text-[11px] text-muted-foreground">Teammates and their agents read this to decide what to ask it.</p>
-        </section>}
-        {row && <section aria-label="Limits when teammates ask" className={"min-w-0 space-y-1 py-2"}><div className="flex min-w-0 items-center gap-3"><span className="max-w-[45%] shrink-0 text-xs text-muted-foreground">Limits when teammates ask</span><span className="min-w-0 flex-1 truncate text-right" title={row.when_others_ask}>{row.when_others_ask || 'None'}</span><button type="button" disabled={busy || !ask.on} aria-expanded={noteOpen} className="text-primary hover:underline" onClick={() => { setNote(row.when_others_ask || ''); setNoteOpen(!noteOpen) }}>Edit</button></div>
-          <p className="text-[11px] text-muted-foreground">Your agent follows this when a teammate asks. It's an instruction, not a lock: their requests still run with your files, tools and sign-ins.</p>
-          {noteOpen && <div><textarea aria-label="Limits when teammates ask" placeholder="e.g. Answer questions only. Don't change files, push code, spend money or message anyone without asking me first." disabled={busy || !ask.on} value={note} maxLength={1000} onChange={event => setNote(event.target.value)} className="w-full rounded border border-border bg-background p-2" /><button type="button" disabled={busy || !ask.on} className="text-primary hover:underline" onClick={() => void rule('note', { when_others_ask: note }).then(saved => { if (saved) setNoteOpen(false) })}>Save</button></div>}
-        </section>}
+      <div className={"min-w-0 divide-y divide-border/50"}>
         {row?.audience && <AgentSetting compact name="Asking audience" label="Who can ask" value={row.audience === 'chosen' ? (row.chosen_people?.map(person => person.name).join(', ') || 'Only people I pick · nobody selected') : 'Everyone on the team'}>
           <span className="flex items-center gap-2">
             <span role="radiogroup" aria-label="Who can ask" className={`inline-flex min-w-0 max-w-full flex-wrap overflow-hidden rounded-lg border border-border`}>
@@ -210,7 +228,7 @@ export function ShareAgentCard({ agent, target, projectId, compact = false, defa
     </div>}
     {ask?.can_edit && row && !((row.place === 'mac' || row.kind === 'terminal') && !row.uses?.length && !row.uses_note && (!ask.uses_line || ask.uses_line === 'No connections selected')) && <>
       <button type="button" aria-expanded={rules} className="mt-2 flex w-full items-center justify-between gap-2 text-xs" onClick={() => setRules(!rules)}><span className="text-muted-foreground">Uses</span><span className="min-w-0 truncate">{ask.uses_line || row.uses_note || 'No connections selected'}</span><span className="shrink-0 text-primary">{rules ? 'Done' : 'See all ›'}</span></button>
-      {ask.on && rules && <div className="mt-2 border-t border-border pt-2"><AgentDetails agent={row} target={{ ...target, project: where.project }} projectId={projectId} showNote={false} /></div>}
+      {ask.on && rules && <div className="mt-2 border-t border-border pt-2"><AgentDetails agent={row} /></div>}
     </>}
     {status}
   </>
@@ -223,7 +241,7 @@ export function ShareAgentCard({ agent, target, projectId, compact = false, defa
     {failure}
   </div>
   if (compact) return <div id={`header-agent-card-${agent.team ? `${agent.team}-` : ''}${agent.key}`} className="text-xs">
-    <AgentDetailSection title={agent.team_name ? `Sharing · ${agent.team_name}` : 'Sharing'} value={choice?.label} summary={summary} defaultOpen={defaultOpen}>
+    <AgentDetailSection title={agent.team_name ? `Sharing · ${agent.team_name}` : 'Sharing'} value={ask?.on && ask.needs_setup ? `${choice?.label} · Needs setup` : choice?.label} summary={summary} defaultOpen={defaultOpen}>
       {shareChoice}
       {settings}
     </AgentDetailSection>
@@ -236,6 +254,7 @@ export function ShareAgentCard({ agent, target, projectId, compact = false, defa
         <span className="shrink-0 truncate font-semibold">{agent.name}</span>
         {rowLine && <span title={agent.hint || undefined} className="min-w-0 truncate text-xs text-muted-foreground">{rowLine}</span>}
       </button>
+      {ask?.on && ask.needs_setup && <span title="Shared without a purpose or limits: set them up in its own chat" className="shrink-0 rounded-full bg-amber-500/15 px-2 py-0.5 text-[11px] font-medium text-amber-700 dark:text-amber-400">Needs setup</span>}
       {choice && <span className="shrink-0 rounded-full bg-muted/70 px-2 py-0.5 text-[11px] font-medium text-muted-foreground">{choice.label}</span>}
     </div>
     {open && <div className="mt-1 min-w-0 pl-5 text-xs">{summary}{shareChoice}{settings}</div>}

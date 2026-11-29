@@ -63,6 +63,9 @@ func setCrewTeamOnlineAgentsSharing(ctx context.Context, team, project, maker, n
 			if a.OwnerID != owner || a.InTeam == share && (!share || a.Rule.Audience == "") {
 				continue
 			}
+			if share && !a.InTeam && crewTeamAgentSetupMissing(a.Purpose, a.Rule.WhenOthersAsk) != "" {
+				continue // sharing needs a purpose and limits, set up in the agent's own chat (#4715)
+			}
 			a.InTeam = share
 			if share {
 				a.Rule.Audience, a.Rule.People = "", nil

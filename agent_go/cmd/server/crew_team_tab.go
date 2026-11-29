@@ -99,8 +99,8 @@ type crewTeamTabAgent struct {
 	People   []crewTeamAudiencePerson `json:"chosen_people,omitempty"`
 	// WatchKey is the key of its tab for someone else, where that differs from Key: the Crew owner's Mac default agent.
 	WatchKey string `json:"watch_key,omitempty"`
-	// PermissionsPrompt is what its rule editor's "Ask AI to set this up" sends to the viewer's own agent.
-	PermissionsPrompt string `json:"permissions_prompt,omitempty"`
+	// NeedsSetup: the viewer's own agent is shared without a purpose or limits (#4715); its share card offers Set up in chat.
+	NeedsSetup bool `json:"needs_setup,omitempty"`
 	// The agent sharing list (owner, 6 Nov, approved mockup): its one-line purpose and whether the viewer edits it in
 	// the row (their own agent; POST agent-rule {purpose}).
 	Purpose       string   `json:"purpose"`
@@ -452,7 +452,7 @@ func crewTeamTabFor(ctx context.Context, t crewTeam, viewer string) crewTeamTabR
 			row.ChatShare = t.agentChatShareFor(ctx, viewer, p.UserID, a.ChatKey)
 			if mine {
 				row.Audience, row.People = rule.audienceName(), t.audiencePeople(rule)
-				row.PermissionsPrompt = crewTeamPermissionsPrompt(a.Name)
+				row.NeedsSetup = a.InTeam && crewTeamAgentSetupMissing(a.Purpose, rule.WhenOthersAsk) != ""
 			} else {
 				if row.ChatShare == crewChatShareAgent {
 					row.ChatPrivateLine = crewChatPrivateLine(p.UserID)

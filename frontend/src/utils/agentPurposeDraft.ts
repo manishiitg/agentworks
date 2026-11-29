@@ -31,6 +31,15 @@ function sendSetup(tabId: string, prompt: string) {
   void sendWorkspacePaneMessageToChat({ tabId, message: prompt }).catch(error => console.warn('[AgentSetup] could not send the setup request', error))
 }
 
+/** Sends the server's setup request (purpose and limits before sharing, #4715) to that agent's own chat; false when
+ * it is not one of the viewer's own chats here. */
+export function sendAgentSetup(tabId: string, prompt: string): boolean {
+  if (!prompt.trim() || !ownWritableTabs().some(tab => tab.tabId === tabId)) return false
+  sendSetup(tabId, prompt)
+  activateTab(tabId)
+  return true
+}
+
 /** Asks the agent to propose its own instructions. */
 export function setUpAgentInstructions(tabId: string) { sendSetup(tabId, AGENT_INSTRUCTIONS_PROMPT) }
 

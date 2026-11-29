@@ -101,7 +101,7 @@ func (out *crewTeamTabReply) changeOnMac() {
 	for i := range out.Agents {
 		agent := &out.Agents[i]
 		agent.CanChange, agent.CanEditRule, agent.CanSetPurpose = false, false, false
-		agent.Fixed, agent.PermissionsPrompt = crewChangeOnMacLine, ""
+		agent.Fixed = crewChangeOnMacLine
 	}
 }
 
