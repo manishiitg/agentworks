@@ -23,14 +23,17 @@ func TestChatRulesLiveInThePromptNotTheMessage(t *testing.T) {
 	if note := chatRulesTurnNote(on, false, false); !strings.Contains(note, "not from the person") {
 		t.Fatalf("an agent/schedule/Slack turn is told the rules don't apply, got %q", note)
 	}
-	if note := chatRulesTurnNote(ProductAgentIdentity{ReplyStyle: "concise"}, false, true); note != "" {
+	if note := chatRulesTurnNote(ProductAgentIdentity{ReplyStyle: "concise", NextSteps: "off", UnrelatedTask: "here"}, false, true); note != "" {
 		t.Fatalf("with no card or question on, nothing is ever added, got %q", note)
 	}
 	if line := chatReplyStylePrompt(ProductAgentIdentity{ReplyStyle: "Learning"}); !strings.Contains(line, "Teach as you go") {
 		t.Fatalf("the style is a prompt line, got %q", line)
 	}
-	if line := chatReplyStylePrompt(ProductAgentIdentity{}); line != "" {
-		t.Fatalf("Default adds nothing to the prompt, got %q", line)
+	if line := chatReplyStylePrompt(ProductAgentIdentity{NextSteps: "off", UnrelatedTask: "here"}); line != "" {
+		t.Fatalf("Default style with card and unrelated-ask off adds nothing to the prompt, got %q", line)
+	}
+	if line := chatReplyStylePrompt(ProductAgentIdentity{}); !strings.Contains(line, "```next") || !strings.Contains(line, "Plan first") || !strings.Contains(line, "ask whether to open a new tab") {
+		t.Fatalf("new chats default to Ask me, Summary and next steps, and Suggest Goal or Plan first, got %q", line)
 	}
 }
 
@@ -44,17 +47,17 @@ func TestChatReplyStyleAcceptsOnlyOfferedStyles(t *testing.T) {
 		t.Fatal("an unknown style must be refused")
 	}
 	view := chatRepliesViewFor(ProductAgentIdentity{})
-	if view.Style != "default" || view.NextSteps {
-		t.Fatalf("a new chat shows Default with the card off, got %+v", view)
+	if view.Style != "default" || !view.NextSteps || !view.GoalPlan || view.UnrelatedTask != "ask" {
+		t.Fatalf("a new chat defaults to Default style with Ask me, Summary and next steps, and Suggest Goal or Plan first on, got %+v", view)
 	}
-	if !chatRepliesViewFor(ProductAgentIdentity{NextSteps: "on"}).NextSteps {
-		t.Fatal("a chat that turned the card on shows it on")
+	if chatRepliesViewFor(ProductAgentIdentity{NextSteps: "off"}).NextSteps {
+		t.Fatal("a chat that turned the card off shows it off")
 	}
 }
 
-func TestChatUnrelatedTaskAskIsOptIn(t *testing.T) {
-	if line := chatReplyStylePrompt(ProductAgentIdentity{}); strings.Contains(line, "unrelated") {
-		t.Fatalf("a new chat has no unrelated-work rule: asking is opt-in, got %q", line)
+func TestChatUnrelatedTaskDefaultsToAsk(t *testing.T) {
+	if line := chatReplyStylePrompt(ProductAgentIdentity{}); !strings.Contains(line, "ask whether to open a new tab") {
+		t.Fatalf("a new chat defaults to Ask me for unrelated work, got %q", line)
 	}
 	if line := chatReplyStylePrompt(ProductAgentIdentity{UnrelatedTask: "ask"}); !strings.Contains(line, "ask whether to open a new tab") {
 		t.Fatalf("Ask me is a prompt rule, got %q", line)
@@ -62,15 +65,21 @@ func TestChatUnrelatedTaskAskIsOptIn(t *testing.T) {
 	if line := chatReplyStylePrompt(ProductAgentIdentity{UnrelatedTask: "new_tab"}); !strings.Contains(line, "open a new tab") || !strings.Contains(line, "`sessions` action=open") {
 		t.Fatalf("new_tab is a prompt line naming how to open the tab, got %q", line)
 	}
-	if line := chatReplyStylePrompt(ProductAgentIdentity{UnrelatedTask: "here"}); line != "" {
-		t.Fatalf("here adds nothing to the prompt, got %q", line)
+	if line := chatReplyStylePrompt(ProductAgentIdentity{UnrelatedTask: "here", NextSteps: "off"}); line != "" {
+		t.Fatalf("here with card off adds nothing to the prompt, got %q", line)
 	}
 	if _, err := normalizeChatUnrelatedTask("sometimes"); err == nil {
 		t.Fatal("an unknown choice must be refused")
 	}
+	if got, err := normalizeChatUnrelatedTask("here"); err != nil || got != "here" {
+		t.Fatalf("explicit here must persist as \"here\" so turning Ask me off sticks, got %q (%v)", got, err)
+	}
 	view := chatRepliesViewFor(ProductAgentIdentity{})
-	if view.UnrelatedTask != "here" || len(view.UnrelatedTasks) != 3 {
-		t.Fatalf("a new chat shows Do it here, got %+v", view)
+	if view.UnrelatedTask != "ask" || len(view.UnrelatedTasks) != 3 {
+		t.Fatalf("a new chat shows Ask me, got %+v", view)
+	}
+	if view := chatRepliesViewFor(ProductAgentIdentity{UnrelatedTask: "here"}); view.UnrelatedTask != "here" {
+		t.Fatalf("explicit here shows Do it here, got %+v", view)
 	}
 }
 
