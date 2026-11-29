@@ -1,11 +1,8 @@
 package musecli
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
-	"fmt"
-	"io"
 	"testing"
 	"time"
 )
@@ -13,35 +10,13 @@ import (
 // The chat's Stop on a Muse helper row stops that one helper (subagent/stop
 // with Muse's own child id), and only while it runs (#4701).
 func TestMuseMSPHelperStopsOnItsOwn(t *testing.T) {
-	toHost, hostIn := io.Pipe()
-	fromHost, hostOut := io.Pipe()
-	rpc := &museRPC{stdin: hostIn, pending: map[string]chan museRPCMessage{}, events: make(chan museRPCMessage, 8), done: make(chan struct{}), exited: make(chan struct{}), stop: func() {}}
-	go rpc.read(fromHost)
-	t.Cleanup(func() { rpc.finish(fmt.Errorf("test over")); _ = hostOut.Close() })
 	stops := make(chan map[string]any, 1)
-	go func() {
-		in := bufio.NewScanner(toHost)
-		for in.Scan() {
-			var req struct {
-				ID     json.RawMessage `json:"id"`
-				Method string          `json:"method"`
-				Params map[string]any  `json:"params"`
-			}
-			if json.Unmarshal(in.Bytes(), &req) != nil || len(req.ID) == 0 {
-				continue
-			}
-			if req.Method == "subagent/stop" {
-				stops <- req.Params
-			}
-			raw, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": map[string]any{"status": "accepted"}})
-			_, _ = hostOut.Write(append(raw, '\n'))
+	s := museMSPTestSession(t, "chat-stop", museMSPTestHost(t, func(method string, params map[string]any) any {
+		if method == "subagent/stop" {
+			stops <- params
 		}
-	}()
-	s := &museMSPSession{owner: "chat-stop", sessionID: "parent-1", rpc: rpc}
-	museMSPSessions.Lock()
-	museMSPSessions.m["chat-stop"] = s
-	museMSPSessions.Unlock()
-	t.Cleanup(func() { museMSPSessions.Lock(); delete(museMSPSessions.m, "chat-stop"); museMSPSessions.Unlock() })
+		return map[string]any{"status": "accepted"}
+	}))
 	send := func(status string) {
 		params, _ := json.Marshal(map[string]any{"sessionId": "parent-1", "item": map[string]any{"itemId": "item-1", "kind": "subagent", "subagentId": "subagent-1", "objective": "check the logs", "status": "inProgress", "controlStatus": status}})
 		observeMuseMSPSubagent(s, museRPCMessage{Method: "item/updated", Params: params})

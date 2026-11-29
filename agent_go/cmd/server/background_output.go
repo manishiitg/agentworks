@@ -12,6 +12,7 @@ import (
 	"github.com/manishiitg/multi-llm-provider-go/llmtypes"
 	"github.com/manishiitg/multi-llm-provider-go/pkg/adapters/codexcli"
 	"github.com/manishiitg/multi-llm-provider-go/pkg/adapters/cursorcli"
+	"github.com/manishiitg/multi-llm-provider-go/pkg/adapters/musecli"
 	"github.com/manishiitg/multi-llm-provider-go/pkg/commandlabel"
 )
 
@@ -31,11 +32,16 @@ const codexCommandWorkPrefix = "codex-command:"
 // cursorShellWorkPrefix marks a Cursor background shell in the chat's background work.
 const cursorShellWorkPrefix = "cursor-shell:"
 
+// museCommandWorkPrefix marks a Muse background command in the chat's background work (#4711).
+const museCommandWorkPrefix = "muse-command:"
+
 var (
 	codexBackgroundCommands    = codexcli.CodexBackgroundCommands
 	stopCodexBackgroundCommand = codexcli.StopCodexBackgroundCommand
 	cursorBackgroundShells     = cursorcli.CursorBackgroundCommands
 	stopCursorBackgroundShell  = cursorcli.StopCursorBackgroundCommand
+	museBackgroundCommands     = musecli.MuseBackgroundCommands
+	stopMuseBackgroundCommand  = musecli.StopMuseBackgroundCommand
 )
 
 type backgroundOutputTail struct {
@@ -205,5 +211,28 @@ func stopCursorShellBackgroundWork(sessionID, execID string) bool {
 		return false
 	}
 	log.Printf("[CURSOR_BACKGROUND] stop from background work session=%s shell=%s", sessionID, id)
+	return true
+}
+
+// museCommandBackgroundWork lists the chat's Muse commands running in the
+// background, each with its own Stop.
+func museCommandBackgroundWork(sessionID string) []SessionBackgroundWorkItem {
+	items := []SessionBackgroundWorkItem{}
+	for _, command := range museBackgroundCommands(sessionID) {
+		label := commandlabel.Label(command.Label)
+		if label == "" {
+			label = "Background command"
+		}
+		items = append(items, SessionBackgroundWorkItem{ID: museCommandWorkPrefix + command.ID, Kind: "native_command", Label: label, StartedAt: command.StartedAt, CanStop: true})
+	}
+	return items
+}
+
+func stopMuseCommandBackgroundWork(sessionID, execID string) bool {
+	id := strings.TrimPrefix(execID, museCommandWorkPrefix)
+	if id == "" || !stopMuseBackgroundCommand(sessionID, id) {
+		return false
+	}
+	log.Printf("[MUSE_BACKGROUND] stop from background work session=%s task=%s", sessionID, id)
 	return true
 }
