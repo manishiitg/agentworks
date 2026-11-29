@@ -41,6 +41,16 @@ func TestCrewOfflineHandbackExactSourceAndAcknowledgement(t *testing.T) {
 			t.Fatal("teammate text escaped quote")
 		}
 	}
+	// #4854: the agent's own Mac can't name a server account ("unknown's agent"), and the notice listed every line
+	// number seen. It names the reader the server recorded and is one line, each search once.
+	notice := crewOfflineReturnedText([]crewOfflineReturnedAnswer{
+		{Asker: "server-account-id", Name: "Teammate", Question: `searched for "x"`, Answer: "saw lines 101, 102"},
+		{Asker: "server-account-id", Name: "Teammate", Question: `searched for "X"`, Answer: "saw lines 101, 102"},
+		{Asker: "server-account-id", Name: "Teammate", Question: "read line 102", Answer: "saw lines 102"},
+	})
+	if strings.Count(notice, "\n") != 1 || !strings.Contains(notice, "Teammate's agent") || strings.Contains(notice, "unknown") || strings.Contains(notice, "101") || strings.Count(strings.ToLower(notice), `"x"`) != 1 {
+		t.Fatalf("read notice is not one short line naming the reader: %q", notice)
+	}
 	changed := binding
 	changed.Attachment = "new-current-lease"
 	continued, err := readCrewOfflineReturns(dir, changed)

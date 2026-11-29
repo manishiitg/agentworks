@@ -324,7 +324,7 @@ func recordCrewTeamChatRead(t crewTeam, a crewTeamRegisteredAgent, b crewOffline
 		defer mu.Unlock()
 		var dir string
 		if dir, err = crewOfflineDirectory(t.ProjectID, a.ID); err == nil {
-			err = appendCrewOfflineReturn(t.ProjectID, a.ID, dir, b, crewOfflineReturnedAnswer{ID: "read-" + uuid.NewString(), At: time.Now().UTC(), Asker: reader, Question: what, Answer: saw})
+			err = appendCrewOfflineReturn(t.ProjectID, a.ID, dir, b, crewOfflineReturnedAnswer{ID: "read-" + uuid.NewString(), At: time.Now().UTC(), Asker: reader, Name: crewPersonShortName(reader), Question: what, Answer: saw})
 		}
 	}
 	if err != nil {
