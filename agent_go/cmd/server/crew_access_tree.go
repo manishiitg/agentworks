@@ -29,7 +29,6 @@ type crewAccessLine struct {
 	Ask    string `json:"ask,omitempty"`    // dashboard: none yet; the words put in the person's Main chat box
 	Target string `json:"target,omitempty"` // dashboard: the Share tab the line opens ("dashboards")
 	// Dashboards (dashboard line): each dashboard the viewer may open, by name; each opens that dashboard.
-	Dashboards []crewAccessDashboard `json:"dashboards,omitempty"`
 	Count      int                   `json:"count,omitempty"` // agents or dashboards: how many
 	Tag        string                `json:"tag,omitempty"`   // dashboard: who can open them ("not shared", "your team", ...)
 	Progress   *crewTeamRound        `json:"progress,omitempty"`
@@ -213,26 +212,11 @@ func crewTeamFirstName(name string) string {
 	return string(runes)
 }
 
-// crewAccessDashboardLine is the Crew's dashboards in the Online tree (owner, 5 Nov: one place for Share and the
-// dashboard). One header (owner, 9 Nov mock): "Dashboards" and how many, then each dashboard by name. Artifacts are
-// not listed (owner, 29 Nov): with no dashboard but some artifacts, the header says "Artifacts" and opens their page;
-// with neither, an Ask to make a dashboard. Nothing creates a dashboard on its own.
-func crewAccessDashboardLine(items []crewAccessDashboard, artifacts int) crewAccessLine {
-	switch {
-	case len(items) > 0:
-		// No who-can-open tag on the header (owner, 19 Nov, #2993).
-		return crewAccessLine{Kind: "dashboard", Group: "online", Title: "Dashboards", Count: len(items), Path: items[0].Path, Target: "dashboards", Dashboards: items}
-	case artifacts > 0:
-		return crewAccessLine{Kind: "dashboard", Group: "online", Title: "Artifacts", Detail: crewPanelCount(artifacts, "artifact") + " · no dashboards yet", Count: artifacts, Target: "dashboards"}
-	}
-	return crewAccessLine{Kind: "dashboard", Group: "online", Title: "No dashboards yet · ask AI to make one", Ask: "Help me make a dashboard for this project", Target: "dashboards"}
-}
-
-// crewAccessDashboard is one dashboard under the dashboard line: its name, the document it opens and its ID.
-type crewAccessDashboard struct {
-	ID   string `json:"id,omitempty"`
-	Name string `json:"name"`
-	Path string `json:"path"`
+// crewAccessDashboardLine is the project's Artifacts line in the Online tree: "Artifacts" and how many (Artifacts and
+// motion pages), opening the Artifacts page. Live dashboards are listed in the left menu under the project and open
+// full width (owner, 29 Nov), so this line no longer lists them. With none the menu hides the row.
+func crewAccessDashboardLine(artifacts int) crewAccessLine {
+	return crewAccessLine{Kind: "dashboard", Group: "online", Title: "Artifacts", Count: artifacts, Target: "dashboards"}
 }
 
 // crewAccessWithDashboard puts the dashboard line after "Shared with the team" (or after the Mac and Team lines when

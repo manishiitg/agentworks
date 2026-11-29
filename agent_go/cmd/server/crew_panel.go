@@ -647,12 +647,12 @@ func (api *StreamingAPI) handleCrewPanel(w http.ResponseWriter, r *http.Request)
 	externalJSON(w, out)
 }
 
-// crewPanelDashboardLine adds the Crew's dashboards to the Online tree, from the panel's own dashboards read
-// (owner, 5 Nov: the side menu's separate Dashboards item moved here).
+// crewPanelDashboardLine adds the project's Artifacts line to the Online tree, counted from the panel's own dashboards
+// read: Artifacts and motion pages, the ones the Artifacts page lists. Live dashboards are in the left menu.
 func crewPanelDashboardLine(sections []crewPanelSection) {
 	var access *crewPanelAccess
 	accessAt := -1
-	listed, items, artifacts := false, []crewAccessDashboard{}, 0
+	listed, artifacts := false, 0
 	for i := range sections {
 		switch s := &sections[i]; s.ID {
 		case "access":
@@ -660,12 +660,8 @@ func crewPanelDashboardLine(sections []crewPanelSection) {
 		case "dashboards":
 			listed = s.Error == ""
 			for _, row := range s.Rows {
-				// The project's list is its dashboards only (owner, 29 Nov: "dashboards and artifacts are different");
-				// artifacts stay on the Artifacts page the header opens.
-				if row.Artifact {
+				if row.Artifact || row.Motion {
 					artifacts++
-				} else if row.Path != "" {
-					items = append(items, crewAccessDashboard{ID: row.ID, Name: firstNonEmptyTrimmed(row.Label, "Dashboard"), Path: row.Path})
 				}
 			}
 		}
@@ -675,7 +671,7 @@ func crewPanelDashboardLine(sections []crewPanelSection) {
 	}
 	// A copy: the cached section shares its Access, and adding the line in place would add it again on every read.
 	shown := *access
-	shown.Tree = crewAccessWithDashboard(access.Tree, crewAccessDashboardLine(items, artifacts))
+	shown.Tree = crewAccessWithDashboard(access.Tree, crewAccessDashboardLine(artifacts))
 	sections[accessAt].Access = &shown
 }
 

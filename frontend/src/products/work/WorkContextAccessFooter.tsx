@@ -1,4 +1,4 @@
-import { ChevronRight, FolderSync, X, Globe, LayoutDashboard, Link2, ListChecks, TriangleAlert, Users, type LucideIcon } from 'lucide-react'
+import { FolderSync, X, Globe, LayoutDashboard, Link2, ListChecks, TriangleAlert, Users, type LucideIcon } from 'lucide-react'
 import { PendingAgentForks } from '../../components/chat/PendingAgentForks'
 import { SetupPrompt } from '../../components/workspace/SetupPrompt'
 import { WorkspaceContextRow as Row } from '../../components/workspace/WorkspaceContextCard'
@@ -46,7 +46,6 @@ export function WorkContextAccessFooter({
   noTeamYet,
   teamHidden,
   remoteHidden,
-  dashboardsOpen,
   setupsCount,
   setupsToDo,
   onOpen,
@@ -55,7 +54,6 @@ export function WorkContextAccessFooter({
   onOpenTeamPane,
   onHideTeam,
   onHideRemote,
-  onToggleDashboards,
 }: {
   projectId: string
   scope: string
@@ -70,7 +68,6 @@ export function WorkContextAccessFooter({
   noTeamYet: boolean
   teamHidden: boolean
   remoteHidden: boolean
-  dashboardsOpen: boolean
   setupsCount: number
   setupsToDo?: number
   onOpen: (item: CrewMenuItem) => void
@@ -79,7 +76,6 @@ export function WorkContextAccessFooter({
   onOpenTeamPane: (view: TeamPanelView, agent?: string) => void
   onHideTeam: () => void
   onHideRemote: () => void
-  onToggleDashboards: () => void
 }) {
   if (accessItems.length === 0) return null
 
@@ -108,29 +104,14 @@ export function WorkContextAccessFooter({
   // folder's line, then who asked; each opens Access at its place.
   const renderTreeLines = (lines: CrewAccessLine[]) => lines.map((line, index) => {
     const Icon = lineIcon[line.kind] || Globe
-    // Dashboards (owner, 9 Nov mock): a header that opens and closes the list, each dashboard on one line (no
-    // "Manage dashboards" link, owner 10 Nov). With none, the server's one line and its Ask, as before.
-    if (line.kind === 'dashboard' && line.dashboards?.length) {
-      const own = line.dashboards || []
-      const dashboard = byId.get('dashboard')
+    // Artifacts (owner, 29 Nov): one row with how many, opening the Artifacts page. Live dashboards are in the left
+    // menu under the project.
+    if (line.kind === 'dashboard') {
       return <div key={`${line.kind}:${index}`} role="listitem">
-        {/* Owner, 15 Nov: the label opens the Artifacts pane like the other rows; only the caret, at the right end
-            as elsewhere in this panel, opens or closes the list. */}
-        <div className="flex items-center">
-          <button type="button" onClick={() => { const artifacts = byId.get('mcp:artifacts'); if (artifacts) onOpen(artifacts); else openLine(line) }} className={`${lineButton} min-w-0 flex-1 items-center`}>
-            <span className="font-medium text-foreground">{line.title}</span>
-            {line.count ? <span className="text-muted-foreground">{line.count}</span> : null}
-          </button>
-          <button type="button" aria-label={dashboardsOpen ? 'Hide dashboards' : 'Show dashboards'} aria-expanded={dashboardsOpen} onClick={onToggleDashboards} className="flex h-8 w-6 shrink-0 items-center justify-center rounded text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-            <ChevronRight aria-hidden="true" className={`h-3 w-3 transition-transform ${dashboardsOpen ? 'rotate-90' : ''}`} />
-          </button>
-        </div>
-        {dashboardsOpen && <div className="ml-3 border-l border-border pl-1.5">
-          {dashboard && own.map(item => <button key={item.path} type="button" title={item.name} onClick={() => onOpen({ ...dashboard, reportPath: item.path })} className={`${lineButton} items-center`}>
-            <span aria-hidden="true" className="h-1.5 w-1.5 shrink-0 rounded-sm bg-muted-foreground/60" />
-            <span className="min-w-0 flex-1 truncate text-foreground">{item.name}</span>
-          </button>)}
-        </div>}
+        <button type="button" onClick={() => { const artifacts = byId.get('mcp:artifacts'); if (artifacts) onOpen(artifacts); else openLine(line) }} className={`${lineButton} items-center`}>
+          <span className="font-medium text-foreground">{line.title}</span>
+          {line.count ? <span className="text-muted-foreground">{line.count}</span> : null}
+        </button>
       </div>
     }
     return <div key={`${line.kind}:${index}`} role="listitem">
@@ -162,7 +143,7 @@ export function WorkContextAccessFooter({
 
   const teamTree = (teamLines.length > 0 || teamState.view?.team.on || !!teamState.error) && <div role="list" aria-label="Team details" className={showTeam ? 'pb-1' : undefined}><CrewTeamPanel projectId={projectId} scope={scope} team={teamState} collapsed={!showTeam} selectedPerson={selectedPerson} onPersonSelect={onSelectPerson} onPanelView={onOpenTeamPane} askAgent={askAgent} />{!teamState.view?.team.on && renderTreeLines(teamLines)}</div>
 
-  const visibleItems = accessItems.filter(item => (item.id !== 'mcp:artifacts' || artifactLines.some(line => (line.dashboards?.length || 0) > 0 || (line.count || 0) > 0)) 
+  const visibleItems = accessItems.filter(item => (item.id !== 'mcp:artifacts' || artifactLines.some(line => (line.count || 0) > 0)) 
     && !(item.id === 'mcp:online' && remoteHidden))
 
   return <div className="space-y-0.5">
