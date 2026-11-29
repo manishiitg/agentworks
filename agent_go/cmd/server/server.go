@@ -195,8 +195,11 @@ type StreamingAPI struct {
 	guidanceStoreMu     sync.Mutex
 	guidanceStore       *guidancesessions.Store
 	guidanceStorePath   string
-	uiControlOnce       sync.Once
-	uiControl           *uiControlBroker
+	uiControlOnce          sync.Once
+	uiControl              *uiControlBroker
+	liveFeedShutdownMu     sync.Mutex
+	liveFeedShutdownCh     chan struct{}
+	liveFeedShutdownClosed bool
 	config              ServerConfig
 	cliSecurityStore    *clisecurity.Store
 	agentProfiles       *agentprofiles.Registry

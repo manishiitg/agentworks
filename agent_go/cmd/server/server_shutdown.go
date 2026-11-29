@@ -131,4 +131,6 @@ func (api *StreamingAPI) cancelActiveWorkForShutdown() {
 		api.workshopChatSessions.Delete(key)
 		return true
 	})
+
+	api.closeLiveFeedStreamsForShutdown()
 }

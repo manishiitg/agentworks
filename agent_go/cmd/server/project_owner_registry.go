@@ -248,6 +248,21 @@ func (r *projectOwnerRegistry) FindByProjectID(product, projectID string) (proje
 	return projectOwnerRecord{}, false
 }
 
+// FindAllByProjectID returns every registered record matching product and projectID without copying the full registry map.
+func (r *projectOwnerRegistry) FindAllByProjectID(product, projectID string) ([]projectOwnerRecord, error) {
+	projects, err := r.load()
+	if err != nil {
+		return nil, err
+	}
+	var matches []projectOwnerRecord
+	for _, record := range projects {
+		if record.Product == product && record.ProjectID == projectID {
+			matches = append(matches, record)
+		}
+	}
+	return matches, nil
+}
+
 // All returns a copy of every registered project.
 func (r *projectOwnerRegistry) All() (map[string]projectOwnerRecord, error) {
 	projects, err := r.load()

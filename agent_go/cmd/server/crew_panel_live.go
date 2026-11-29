@@ -26,24 +26,20 @@ func (api *StreamingAPI) crewPanelNoticeAllowed(ctx context.Context, claims *Use
 	if !workspaceOriginAllowed(claims, crewProfileID) || claims.AccessToken != nil && !workspaceDashboardTokenAllows(claims, crewProfileID, id) {
 		return false
 	}
-	if _, err := api.agentProfiles.Resolve(crewProfileID, 0, claims.UserID); err != nil {
-		return false
-	}
 	// #2989: notices carry only an issued project ID. Resolving a conversation
 	// binding here scanned metadata and expanded all jobs for every notice.
-	// Locate its registered root, then recheck current admission and metadata;
+	// Locate its registered root without copying the full registry map, short-circuit
+	// non-owners when sharing is off, then recheck current admission and metadata;
 	// never cache a person's access on this long-lived stream.
-	records, err := defaultProjectOwners().All()
-	if err != nil {
+	records, err := defaultProjectOwners().FindAllByProjectID(crewProfileID, id)
+	if err != nil || len(records) == 0 {
 		return false
 	}
+	callerSanitized := sanitizeUserIDForPath(claims.UserID)
 	owned, shared := []string{}, []string{}
 	for _, record := range records {
-		if record.Product != crewProfileID || record.ProjectID != id {
-			continue
-		}
 		root := firstNonEmptyTrimmed(record.CanonicalRoot, "Crew/"+record.Folder)
-		if record.OwnerID == sanitizeUserIDForPath(claims.UserID) {
+		if record.OwnerID == callerSanitized {
 			owned = append(owned, root)
 		} else {
 			shared = append(shared, root)
@@ -55,6 +51,9 @@ func (api *StreamingAPI) crewPanelNoticeAllowed(ctx context.Context, claims *Use
 	}
 	if len(roots) != 1 {
 		return false // absent or ambiguous identity
+	}
+	if _, err := api.agentProfiles.Resolve(crewProfileID, 0, claims.UserID); err != nil {
+		return false
 	}
 	ref, ok := resolveCrewPath(ctx, claims.UserID, roots[0])
 	if !ok || crewAccessFor(claims, ref) == crewAccessNone {

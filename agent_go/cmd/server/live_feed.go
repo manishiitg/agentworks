@@ -2,9 +2,12 @@ package server
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
+	"net"
 	"net/http"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -17,10 +20,50 @@ import (
 // refetches through the normal read endpoints. Chat conversations keep their
 // own per-session streams. See docs/design/live_update_feed.md.
 
-const (
+var (
 	liveFeedFlushInterval     = 250 * time.Millisecond
 	liveFeedHeartbeatInterval = 15 * time.Second // Cloudflare drops idle streams at 100s
+	liveFeedWriteTimeout      = 10 * time.Second // Bound blocked writes on dead TCP sockets
 )
+
+func (api *StreamingAPI) liveFeedShutdownChan() <-chan struct{} {
+	if api == nil {
+		return nil
+	}
+	api.liveFeedShutdownMu.Lock()
+	defer api.liveFeedShutdownMu.Unlock()
+	if api.liveFeedShutdownCh == nil {
+		api.liveFeedShutdownCh = make(chan struct{})
+	}
+	return api.liveFeedShutdownCh
+}
+
+func (api *StreamingAPI) closeLiveFeedStreamsForShutdown() {
+	if api == nil {
+		return
+	}
+	api.liveFeedShutdownMu.Lock()
+	defer api.liveFeedShutdownMu.Unlock()
+	if api.liveFeedShutdownClosed {
+		return
+	}
+	if api.liveFeedShutdownCh == nil {
+		api.liveFeedShutdownCh = make(chan struct{})
+	}
+	close(api.liveFeedShutdownCh)
+	api.liveFeedShutdownClosed = true
+}
+
+func liveFeedWriteErrorReason(err error) string {
+	if errors.Is(err, os.ErrDeadlineExceeded) {
+		return "write_timeout"
+	}
+	var netErr net.Error
+	if errors.As(err, &netErr) && netErr.Timeout() {
+		return "write_timeout"
+	}
+	return "write_error"
+}
 
 func (api *StreamingAPI) handleLiveFeed(w http.ResponseWriter, r *http.Request) {
 	flusher, ok := w.(http.Flusher)
@@ -29,7 +72,7 @@ func (api *StreamingAPI) handleLiveFeed(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	rc := http.NewResponseController(w)
-	if err := rc.SetWriteDeadline(time.Time{}); err != nil {
+	if err := rc.SetWriteDeadline(time.Time{}); err != nil && !errors.Is(err, http.ErrNotSupported) {
 		log.Printf("[LIVE_FEED] could not disable write deadline: %v", err)
 	}
 	w.Header().Set("Content-Type", "text/event-stream")
@@ -40,22 +83,53 @@ func (api *StreamingAPI) handleLiveFeed(w http.ResponseWriter, r *http.Request) 
 	ctx := r.Context()
 	claims := GetUserFromContext(ctx)
 	access := newLiveFeedAccess(claims)
+	shutdownCh := api.liveFeedShutdownChan()
+
+	startedAt := time.Now()
+	closeReason := "client_gone"
+	sentNotices := 0
+	resyncsSent := 0
+	userID := "-"
+	if claims != nil && claims.UserID != "" {
+		userID = claims.UserID
+	}
+	defer func() {
+		log.Printf("[LIVE_FEED] close user=%s reason=%s duration=%s sent=%d resyncs=%d",
+			userID, closeReason, time.Since(startedAt).Round(time.Millisecond), sentNotices, resyncsSent)
+	}()
 
 	sub := livefeed.Default.Subscribe()
 	defer livefeed.Default.Unsubscribe(sub)
+	where := ""
 	if claims != nil {
 		// The Team's "active now" dot (crew_team_active.go).
-		where := clientWhere(r.UserAgent())
+		where = clientWhere(r.UserAgent())
 		noteWebOpen(claims.UserID, where, 1)
 		defer noteWebOpen(claims.UserID, where, -1)
 	}
 
+	writeFrame := func(fn func() error) error {
+		if liveFeedWriteTimeout > 0 {
+			_ = rc.SetWriteDeadline(time.Now().Add(liveFeedWriteTimeout))
+		}
+		err := fn()
+		if err != nil {
+			closeReason = liveFeedWriteErrorReason(err)
+			return err
+		}
+		flusher.Flush()
+		if liveFeedWriteTimeout > 0 {
+			_ = rc.SetWriteDeadline(time.Time{})
+		}
+		return nil
+	}
+
 	// Subscribe before telling the client to resync, so nothing published
 	// between its refetch and our first flush is lost.
-	if err := writeSSEEvent(w, "resync", -1, struct{}{}); err != nil {
+	if err := writeFrame(func() error { return writeSSEEvent(w, "resync", -1, struct{}{}) }); err != nil {
 		return
 	}
-	flusher.Flush()
+	resyncsSent++
 
 	flush := time.NewTicker(liveFeedFlushInterval)
 	defer flush.Stop()
@@ -67,6 +141,9 @@ func (api *StreamingAPI) handleLiveFeed(w http.ResponseWriter, r *http.Request) 
 		select {
 		case <-ctx.Done():
 			return
+		case <-shutdownCh:
+			closeReason = "server_shutdown"
+			return
 		case <-sub.Wake:
 			pending = true
 		case <-flush.C:
@@ -76,13 +153,13 @@ func (api *StreamingAPI) handleLiveFeed(w http.ResponseWriter, r *http.Request) 
 			pending = false
 			notices, resync := sub.Drain()
 			if resync {
-				if err := writeSSEEvent(w, "resync", -1, struct{}{}); err != nil {
+				if err := writeFrame(func() error { return writeSSEEvent(w, "resync", -1, struct{}{}) }); err != nil {
 					return
 				}
-				flusher.Flush()
+				resyncsSent++
 				continue
 			}
-			wrote := false
+			var allowed []livefeed.Notice
 			for _, n := range notices {
 				if !liveFeedNoticeForUser(n, claims) {
 					continue
@@ -93,22 +170,32 @@ func (api *StreamingAPI) handleLiveFeed(w http.ResponseWriter, r *http.Request) 
 				if n.Workflow != "" && !access.visible(ctx, n.Workflow) {
 					continue
 				}
-				if err := writeSSEEvent(w, "change", -1, n); err != nil {
-					return
-				}
-				wrote = true
+				allowed = append(allowed, n)
 			}
-			if wrote {
-				flusher.Flush()
+			if len(allowed) == 0 {
+				continue
+			}
+			if err := writeFrame(func() error {
+				for _, n := range allowed {
+					if err := writeSSEEvent(w, "change", -1, n); err != nil {
+						return err
+					}
+					sentNotices++
+				}
+				return nil
+			}); err != nil {
+				return
 			}
 		case <-heartbeat.C:
-			if _, err := fmt.Fprintf(w, ": heartbeat\n\n"); err != nil {
+			if err := writeFrame(func() error {
+				_, err := fmt.Fprintf(w, ": heartbeat\n\n")
+				return err
+			}); err != nil {
 				return
 			}
 			if claims != nil {
-				noteWebOpen(claims.UserID, clientWhere(r.UserAgent()), 0)
+				noteWebOpen(claims.UserID, where, 0)
 			}
-			flusher.Flush()
 		}
 	}
 }
@@ -146,6 +233,16 @@ func newLiveFeedAccess(claims *UserClaims) *liveFeedAccess {
 
 func (a *liveFeedAccess) visible(ctx context.Context, workflow string) bool {
 	workflow = strings.Trim(strings.TrimSpace(workflow), "/")
+	callerID := ""
+	if a.claims != nil {
+		callerID = a.claims.UserID
+	}
+	// Never cache Crew visibility on a long-lived stream: sharing/co-owner
+	// revocation does not bump manifestMutationGeneration (PLAT-442).
+	if strings.HasPrefix(workflow, "Crew/") {
+		ref, isCrew := resolveCrewPath(ctx, callerID, workflow)
+		return isCrew && crewAccessFor(a.claims, ref) != crewAccessNone
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if gen := manifestMutationGeneration.Load(); gen != a.gen {
@@ -155,17 +252,11 @@ func (a *liveFeedAccess) visible(ctx context.Context, workflow string) bool {
 	if ok, cached := a.seen[workflow]; cached {
 		return ok
 	}
-	var ok bool
-	callerID := ""
-	if a.claims != nil {
-		callerID = a.claims.UserID
-	}
 	if ref, isCrew := resolveCrewPath(ctx, callerID, workflow); isCrew {
-		ok = crewAccessFor(a.claims, ref) != crewAccessNone
-	} else {
-		level, _ := workflowAccessForWorkspacePath(ctx, a.claims, workflow)
-		ok = level != WorkflowAccessNone
+		return crewAccessFor(a.claims, ref) != crewAccessNone
 	}
+	level, _ := workflowAccessForWorkspacePath(ctx, a.claims, workflow)
+	ok := level != WorkflowAccessNone
 	a.seen[workflow] = ok
 	return ok
 }
