@@ -1,11 +1,10 @@
-import { Bot, ChevronRight, FolderSync, X, Globe, LayoutDashboard, Link2, ListChecks, TriangleAlert, Users, type LucideIcon } from 'lucide-react'
+import { ChevronRight, FolderSync, X, Globe, LayoutDashboard, Link2, ListChecks, TriangleAlert, Users, type LucideIcon } from 'lucide-react'
 import { PendingAgentForks } from '../../components/chat/PendingAgentForks'
 import { SetupPrompt } from '../../components/workspace/SetupPrompt'
 import { WorkspaceContextRow as Row } from '../../components/workspace/WorkspaceContextCard'
 import { CrewOnlineRow } from './CrewOnlineRow'
 import { CrewTeamPanel } from './CrewTeamPanel'
 import { openCrewAccess } from './MacSharedAgents'
-import { useBotsPageStore } from './bots/botsPageStore'
 import type { TeamPanelView } from './TeamPanel'
 import { TeamPanelHeader } from './TeamPanelHeader'
 import type { CrewMenuItem } from './crewProjectMenu'
@@ -24,7 +23,6 @@ const lineIcon: Record<CrewAccessLine['kind'], LucideIcon> = {
   public: Link2,
   folder: FolderSync,
   clash: TriangleAlert,
-  bots: Bot,
   share: Link2,
 }
 
@@ -98,9 +96,8 @@ export function WorkContextAccessFooter({
     // The dashboard line (owner, 6 Nov) opens the Artifacts page, where the server lists them, or says
     // there are none and offers its Ask.
     if (line.kind === 'team_live') { openCrewAccess(projectId, '', 'team', 'activity'); return }
-    // A server project's Bots and Dashboard lines (#4545): Bots opens the Bots page; Dashboard opens the Artifacts page,
-    // whose Share sets who can open the dashboard (people added, plus general access).
-    if (line.kind === 'bots') { useBotsPageStore.getState().show(); return }
+    // A server project's Dashboard line (#4545) opens the Artifacts page, whose Share sets who can open the dashboard
+    // (people added, plus general access).
     if (line.kind === 'share') { openCrewAccess(projectId, '', 'artifacts'); return }
     if (line.kind === 'dashboard') { openCrewAccess(projectId, '', 'artifacts'); return }
     if (line.kind === 'folder' || line.kind === 'clash') openCrewAccess(projectId, '', 'team', 'sync')
