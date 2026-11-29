@@ -14,13 +14,27 @@ Licensed Work:        multi-llm-provider-go
                       available under the MIT License under which they were
                       released.
 
-Additional Use Grant: You may make production use of the Licensed Work only for
-                      personal, non-commercial use by an individual, and for
-                      educational or academic research use. Use of the
-                      Licensed Work in the operation of a business or
-                      organization, or to provide the Licensed Work or a
-                      service based on it to third parties, requires a
-                      commercial license from the Licensor.
+Additional Use Grant: You may make production use of the Licensed Work,
+                      including in the operation of a business or other
+                      organization, on infrastructure you own, control or
+                      rent, for your own use and the use of your employees
+                      and contractors. This includes modifying the Licensed
+                      Work for that use.
+
+                      You may not, without a commercial license from the
+                      Licensor: (a) sell, license, distribute or otherwise
+                      make available the Licensed Work, or a modified
+                      version or derivative work of it, to third parties;
+                      or (b) offer the Licensed Work, or a modified version
+                      or derivative work of it, to third parties as a hosted
+                      or managed service, meaning a commercial offering that
+                      gives third parties access to a substantial set of
+                      the features of the Licensed Work. Sharing the source
+                      code publicly under this License, without charge, is
+                      permitted.
+
+                      This grant applies to every version of the Licensed
+                      Work published under this License.
 
 Change Date:          2029-10-09
 
