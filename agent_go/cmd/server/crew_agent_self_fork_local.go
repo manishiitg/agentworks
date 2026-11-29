@@ -208,9 +208,7 @@ func (api *StreamingAPI) runCrewAgentSelfForkLocal(r *http.Request, claims *User
 		return nil, fail(409, "The shared copy changed. Try forking again.", "server", nil)
 	}
 	step("download", "Downloading the conversation to your Mac…", 40)
-	result, err := api.acceptCrewAgentForkOnMac(r, project, connection, binding.PeerProjectID, offer.ID, base, query, func() {
-		step("import", "Adding the copy to your project…", 80)
-	})
+	result, err := api.acceptCrewAgentForkOnMac(r, project, connection, binding.PeerProjectID, offer.ID, base, query, job)
 	if err != nil {
 		return nil, fail(409, "Your copy is ready but wasn't added to your Mac: "+laptopActionErrorText(err.Error()), "import", err)
 	}

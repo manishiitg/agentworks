@@ -73,9 +73,7 @@ func (api *StreamingAPI) handleCrewAgentForkLocal(w http.ResponseWriter, r *http
 		if r.URL.Query().Get("async") == "1" {
 			job := &crewSelfForkJob{Project: project, Fork: in.Fork, Name: in.Name, Stage: "download", Line: "Downloading the conversation to your Mac…", Percent: 20}
 			startCrewForkJob(w, r, claims, job, func(detached *http.Request) (map[string]any, error) {
-				out, err := api.acceptCrewAgentForkOnMac(detached, project, connection, binding.PeerProjectID, in.Fork, base, query, func() {
-					job.set("import", "Adding the copy to your project…", 80)
-				})
+				out, err := api.acceptCrewAgentForkOnMac(detached, project, connection, binding.PeerProjectID, in.Fork, base, query, job)
 				if err != nil {
 					log.Printf("[AGENT_FORK] project=%s event=local_failed operation=accept fork=%s reason=%q", project, in.Fork, err)
 					return nil, &crewSelfForkFailure{status: 409, line: "The copy wasn't added to your Mac: " + crewForkFailureLine(err), cause: err}
@@ -85,7 +83,7 @@ func (api *StreamingAPI) handleCrewAgentForkLocal(w http.ResponseWriter, r *http
 			})
 			return
 		}
-		result, err = api.acceptCrewAgentForkOnMac(r, project, connection, binding.PeerProjectID, in.Fork, base, query)
+		result, err = api.acceptCrewAgentForkOnMac(r, project, connection, binding.PeerProjectID, in.Fork, base, query, nil)
 	default:
 		externalError(w, 400, "agent_fork_unavailable", "Choose send or accept.")
 		return
@@ -111,7 +109,7 @@ func crewForkFailureLine(err error) string {
 	return "Could not copy this conversation through your project's Team. Check the connection and try again."
 }
 
-func (api *StreamingAPI) acceptCrewAgentForkOnMac(r *http.Request, project string, connection desktopConnection, remoteProject, id, base, query string, downloaded ...func()) (any, error) {
+func (api *StreamingAPI) acceptCrewAgentForkOnMac(r *http.Request, project string, connection desktopConnection, remoteProject, id, base, query string, job *crewSelfForkJob) (any, error) {
 	claims := GetUserFromContext(r.Context())
 	transferCtx := context.WithValue(r.Context(), crewTeamTimeoutKey{}, crewForkTransferTimeout)
 	// Fetch the exact pending record rather than accepting a browser's descriptor.
@@ -166,18 +164,30 @@ func (api *StreamingAPI) acceptCrewAgentForkOnMac(r *http.Request, project strin
 			}
 		}
 		needed := []transferChunk{}
+		var totalBytes int64
 		for _, chunk := range chunks {
 			needed = append(needed, chunk)
+			totalBytes += chunk.Len
 		}
-		if _, err = fetchChunks(transferCtx, claims.UserID, connection, route, query, dir, needed, nil); err != nil {
+		var progress func(int64)
+		if job != nil && totalBytes > 0 {
+			progress = func(received int64) {
+				pct := 40 + int(received*40/totalBytes)
+				if pct > 80 {
+					pct = 80
+				}
+				job.set("download", fmt.Sprintf("Downloading the conversation (%s / %s)…", crewCopySize(received), crewCopySize(totalBytes)), pct)
+			}
+		}
+		if _, err = fetchChunks(transferCtx, claims.UserID, connection, route, query, dir, needed, progress); err != nil {
 			return nil, err
 		}
 		if err = crewNativeAssembleInto(filepath.Join(dir, "native"), payload.NativeFiles, func(chunk transferChunk) ([]byte, error) { return os.ReadFile(filepath.Join(dir, chunk.ID)) }); err != nil {
 			return nil, err
 		}
 	}
-	for _, done := range downloaded {
-		done()
+	if job != nil {
+		job.set("import", "Adding the copy to your project…", 80)
 	}
 	request := r.Clone(r.Context())
 	request.Header = r.Header.Clone()
