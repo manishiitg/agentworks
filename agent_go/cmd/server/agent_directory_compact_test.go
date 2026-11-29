@@ -14,7 +14,7 @@ func TestAgentDirectoryToolOutputIsBoundedAndSearchable(t *testing.T) {
 	_ = newTriggerLinkEnv(t)
 	rows := []map[string]any{}
 	for i := 0; i < 110; i++ {
-		rows = append(rows, map[string]any{"kind": "team_agent", "agent_id": fmt.Sprint(i), "name": fmt.Sprintf("Helper %d", i), "target": fmt.Sprintf("network:connection:agent:peer/helper-%d", i), "team_name": fmt.Sprintf("Team %d", i), "purpose": strings.Repeat("<long description>", 1000), "examples": []string{strings.Repeat("x", 5000)}, "chats": []string{strings.Repeat("nested", 5000)}})
+		rows = append(rows, map[string]any{"kind": "team_agent", "agent_id": fmt.Sprint(i), "name": fmt.Sprintf("Helper %d", i), "target": fmt.Sprintf("network:connection:agent:peer/helper-%d", i), "team_name": fmt.Sprintf("Team %d", i), "purpose": strings.Repeat("<long description>", 1000), "examples": []string{strings.Repeat("x", 5000)}, "chats": []string{strings.Repeat("nested", 5000)}, "can_read_chat": i == 109})
 	}
 	original := map[string]any{"agents": rows, "chats_inside_agentworks": rows, "note": strings.Repeat("note", 10000)}
 	for _, query := range []string{"", "Team 109", "network:connection:agent:peer/helper-109", "Helper"} {
@@ -32,8 +32,8 @@ func TestAgentDirectoryToolOutputIsBoundedAndSearchable(t *testing.T) {
 				t.Fatal("nested inventory leaked into tool output")
 			}
 		}
-		if strings.Contains(query, "109") && (len(got) != 1 || got[0]["target"] != rows[109]["target"]) {
-			t.Fatalf("lost exact target beyond default list: %v", got)
+		if strings.Contains(query, "109") && (len(got) != 1 || got[0]["target"] != rows[109]["target"] || got[0]["can_read_chat"] != true) {
+			t.Fatalf("lost exact target or can_read_chat beyond default list: %v", got)
 		}
 	}
 	// Oversized addresses are omitted intact, never turned into plausible but
