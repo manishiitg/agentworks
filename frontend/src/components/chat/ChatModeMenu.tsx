@@ -56,7 +56,7 @@ function useReach(open: boolean, reloadTick: number) {
 }
 
 export const openCrewMacFoldersEvent = 'agentworks:open-crew-mac-folders'
-/** ⌥L in a chat box ({ sessionId }): opens this menu at Limit for each message (#4897). */
+/** Opens this menu at Limit for each message ({ sessionId }) (#4897), e.g. from the Context section. */
 export const openMessageLimitEvent = 'agentworks:open-message-limit'
 
 const LIMIT_USD = [1, 5, 10, 0]
@@ -68,11 +68,51 @@ export function messageLimitText(limit: Pick<ChatMessageLimitView, 'usd' | 'step
   return parts.filter(Boolean).join(' · ') || 'None'
 }
 
-/** The hint text after the chat box's placeholder: how to set or change the limit. */
-export function messageLimitHint(limit?: ChatMessageLimitView): string {
-  if (!limit) return ''
-  const text = messageLimitText(limit)
-  return text === 'None' ? '⌥L to set a limit' : `limit ${text} each message (⌥L to change)`
+const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform)
+/** ⌥↵ (Alt+↵): send this message with a limit for it alone (owner, 30 Nov). */
+export const messageLimitKey = isMac ? '⌥↵' : 'Alt+↵'
+
+/** The empty chat box's placeholder with its keys: ⌘↵ queues while work is running; in project chats ⌥↵ sends with a
+ * limit, and the chat's own limit for every message is named. */
+export function composerKeyHint(placeholder: string, busy: boolean, limit?: ChatMessageLimitView): string {
+  const parts = [placeholder]
+  if (busy) parts.push(`${isMac ? '⌘↵' : 'Ctrl+↵'} to queue`)
+  if (limit) {
+    const text = messageLimitText(limit)
+    if (text !== 'None') parts.push(`limit ${text} each message`)
+    parts.push(`${messageLimitKey} to send with a limit`)
+  }
+  return parts.join('   ·   ')
+}
+
+/**
+ * ⌥↵ (owner, 30 Nov): pick a limit and the message is sent with it, for that message only; it replaces the chat's own
+ * limit (Mode menu) for that one message. Opened by the chat box; picking calls onPick, which sets it and sends.
+ */
+export function SendWithLimitMenu({ open, onOpenChange, stepsOnly, onPick, onClosed }: {
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  stepsOnly?: boolean
+  onPick: (limit: { usd: number; steps: number }) => void
+  onClosed?: () => void
+}) {
+  const item = (key: string, label: string, limit: { usd: number; steps: number }) => <Menu.Item key={key} data-testid={`send-with-limit-${key}`}
+    onSelect={() => onPick(limit)} className={menuRowClass}><span className="min-w-0 flex-1">{label}</span></Menu.Item>
+  return <Menu.Root modal={false} open={open} onOpenChange={onOpenChange}>
+    <Menu.Trigger asChild><span aria-hidden="true" className="pointer-events-none inline-block h-0 w-0" /></Menu.Trigger>
+    <Menu.Portal><Menu.Content side="top" align="start" sideOffset={8} collisionPadding={12} data-testid="send-with-limit-menu"
+      onCloseAutoFocus={event => { event.preventDefault(); onClosed?.() }}
+      className="z-[101] w-[min(260px,calc(100vw-24px))] rounded-xl border border-border bg-popover p-1.5 text-popover-foreground shadow-lg">
+      <p className="px-2.5 pb-1 pt-1 text-xs text-muted-foreground">Send with a limit for this message only. It pauses and asks you at the limit.</p>
+      <Menu.Label className={menuLabelClass}>Steps</Menu.Label>
+      {LIMIT_STEPS.filter(Boolean).map(steps => item(`steps-${steps}`, `${steps} steps`, { usd: 0, steps }))}
+      {!stepsOnly && <>
+        <Menu.Label className={menuLabelClass}>Spend</Menu.Label>
+        {LIMIT_USD.filter(Boolean).map(usd => item(`usd-${usd}`, `$${usd}`, { usd, steps: 0 }))}
+      </>}
+      <p className="px-2.5 pb-1 pt-1.5 text-[11px] text-muted-foreground">A limit for every message in this chat is in the Mode menu.</p>
+    </Menu.Content></Menu.Portal>
+  </Menu.Root>
 }
 
 export function ChatModeMenu({ sessionId, projectId, plan, planReady, onPlanToggle, goal, onGoalToggle, onGoalCommand, onStart }: {
@@ -222,13 +262,13 @@ export function ChatModeMenu({ sessionId, projectId, plan, planReady, onPlanTogg
           <Menu.Separator className="my-1 h-px bg-border" />
           <Menu.Label className={`${menuLabelClass} flex items-center justify-between gap-2`}>
             <span>Limit</span>
-            <span className="rounded-full border border-border px-1.5 text-[10px] font-normal">This chat</span>
+            <span className="rounded-full border border-border px-1.5 text-[10px] font-normal">Each message</span>
           </Menu.Label>
           <Menu.Sub open={limitOpen} onOpenChange={setLimitOpen}>
             <Menu.SubTrigger className={`${menuRowClass} items-start data-[state=open]:bg-muted`} data-testid="chat-message-limit">
               <span className="min-w-0 flex-1">
                 <span className="block">Limit for each message</span>
-                <span className="block text-xs text-muted-foreground">Pauses and asks when one message spends or steps past it. <kbd className="font-mono">⌥L</kbd></span>
+                <span className="block text-xs text-muted-foreground">Pauses and asks when one message spends or steps past it.</span>
               </span>
               <span className="shrink-0 pt-0.5 text-xs text-muted-foreground" data-testid="chat-message-limit-value">{messageLimitText(limit)}</span>
               <ChevronRight className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />

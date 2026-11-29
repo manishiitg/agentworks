@@ -289,7 +289,11 @@ export interface ChatMessageLimitView {
   /** Subscription chats cost nothing extra: only the step limit applies. */
   steps_only?: boolean
   /** The current or last message: what it spent and how many steps it took; paused says which limit stopped it. */
-  turn?: { usd: number; steps: number; paused?: 'usd' | 'steps' }
+  turn?: {
+    usd: number; steps: number; paused?: 'usd' | 'steps'
+    /** The limits this message runs under: the chat's own, or ⌥↵'s for this message only (once). */
+    usd_limit: number; step_limit: number; once?: boolean
+  }
 }
 
 /** The chat's mode: project (Auto, works without asking) or auto_review (the coding app's reviewer approves). Reach is the project's access. */

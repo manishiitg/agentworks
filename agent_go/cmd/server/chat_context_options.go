@@ -686,7 +686,9 @@ type chatContextRequest struct {
 	GoalPlan *bool `json:"goal_plan,omitempty"`
 	// MessageLimit is this chat's limit for each message (message_limit.go); 0 is no limit.
 	MessageLimit *chatMessageLimitRequest `json:"message_limit,omitempty"`
-	Action       string                   `json:"action,omitempty"` // "compact", "switch_after_reply", "cancel_switch"
+	// NextMessageLimit is ⌥↵: a limit for the next message only, which replaces the chat's own for that message.
+	NextMessageLimit *chatMessageLimitRequest `json:"next_message_limit,omitempty"`
+	Action           string                   `json:"action,omitempty"` // "compact", "switch_after_reply", "cancel_switch"
 	// Switch is the model for action switch_after_reply (chat_model_switch_after_reply.go).
 	Switch *chatModelSwitchRequest `json:"switch,omitempty"`
 	// fromTool marks an agent tool's call (chatContextArgs): it can lower the chat's access, never raise it.
@@ -740,6 +742,11 @@ func (api *StreamingAPI) applyChatContext(ctx context.Context, owner string, inp
 			return http.StatusUnprocessableEntity, map[string]any{"error": err.Error()}
 		}
 		tab = changed
+	}
+	if input.NextMessageLimit != nil {
+		if err := setNextMessageLimit(owner, tab.Record.SessionID, *input.NextMessageLimit); err != nil {
+			return http.StatusUnprocessableEntity, map[string]any{"error": err.Error()}
+		}
 	}
 	if runtimeChanged && !afterTurn {
 		// The next message launches Claude on the chosen transport and resumes the same conversation; a change

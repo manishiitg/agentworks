@@ -6,7 +6,7 @@ import { changeChatContext, chatLimitsPercent, chatLimitsText, resetDate, type C
 import { openSubscriptionLimits } from '../../utils/subscriptionLimitsNavigation'
 import { ContextMeter } from '../chat/ContextMeter'
 import { formatTokens } from '../../utils/formatTokens'
-import { messageLimitText, openMessageLimitEvent } from '../chat/ChatModeMenu'
+import { messageLimitKey, messageLimitText, openMessageLimitEvent } from '../chat/ChatModeMenu'
 import type { ChatMessageLimitView, ChatContextCost, ChatContextCostPeriod, ChatContextModelCost, ChatContextPart, ChatContextPartItem, ChatContextTokens, ChatContextView } from '../../services/api-types'
 import { agentApi } from '../../services/api'
 
@@ -236,7 +236,7 @@ function DetailsBlock({ sessionId, view, used }: { sessionId: string; view: Chat
   </details>
 }
 
-/** Limit for each message (#4897): what this message used against it; the setting itself is in the Mode menu (⌥L). */
+/** Limit for each message (#4897): what this message used against it; the chat's own is in the Mode menu, ⌥↵ sets one for a single message. */
 function MessageLimitBlock({ sessionId, limit }: { sessionId: string; limit: ChatMessageLimitView }) {
   const turn = limit.turn
   const meter = (label: string, used: number, max: number, text: string) => {
@@ -248,14 +248,17 @@ function MessageLimitBlock({ sessionId, limit }: { sessionId: string; limit: Cha
     </div>
   }
   const none = messageLimitText(limit) === 'None'
+  const usdLimit = turn && !limit.steps_only ? turn.usd_limit : 0
+  const turnLimited = Boolean(turn && (usdLimit > 0 || turn.step_limit > 0))
   return <div className="space-y-1.5" data-testid="chat-message-limit-block">
     <div className="flex items-baseline gap-2 text-[11px]">
       <span className="min-w-0 flex-1 text-muted-foreground">Limit for each message</span>
-      <button type="button" className="shrink-0 text-xs text-primary hover:underline" onClick={() => window.dispatchEvent(new CustomEvent(openMessageLimitEvent, { detail: { sessionId } }))}>{none ? 'Set (⌥L)' : `${messageLimitText(limit)} · Change`}</button>
+      <button type="button" className="shrink-0 text-xs text-primary hover:underline" onClick={() => window.dispatchEvent(new CustomEvent(openMessageLimitEvent, { detail: { sessionId } }))}>{none ? 'Set' : `${messageLimitText(limit)} · Change`}</button>
     </div>
-    {none && <p className="text-[11px] text-muted-foreground">None. Each reply runs until it finishes or you stop it.</p>}
-    {!none && turn && !limit.steps_only && limit.usd > 0 && meter('This message', turn.usd, limit.usd, `$${turn.usd.toFixed(2)} of $${limit.usd.toFixed(2)}`)}
-    {!none && turn && limit.steps > 0 && meter('Steps this message', turn.steps, limit.steps, `${turn.steps} of ${limit.steps}`)}
+    {none && !turnLimited && <p className="text-[11px] text-muted-foreground">None. Each reply runs until it finishes or you stop it. {messageLimitKey} sends one message with a limit.</p>}
+    {turn?.once && <p className="text-[11px] text-muted-foreground">This message has its own limit ({messageLimitKey}).</p>}
+    {turn && usdLimit > 0 && meter('This message', turn.usd, usdLimit, `$${turn.usd.toFixed(2)} of $${usdLimit.toFixed(2)}`)}
+    {turn && turn.step_limit > 0 && meter('Steps this message', turn.steps, turn.step_limit, `${turn.steps} of ${turn.step_limit}`)}
     {turn?.paused && <p className="text-[11px] text-diff-del">Paused at the {turn.paused === 'usd' ? 'spending' : 'step'} limit. Send a message to continue; the count starts again.</p>}
   </div>
 }
