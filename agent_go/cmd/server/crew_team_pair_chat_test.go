@@ -2,12 +2,15 @@ package server
 
 import (
 	"context"
+	"encoding/base64"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 	"time"
 
+	"github.com/manishiitg/coding-agent-loop/agent_go/internal/events"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/accesstokens"
+	unifiedevents "github.com/manishiitg/mcpagent/events"
 )
 
 // Protects #4863 access rules: Chat together admits only chosen Team members with interactive website claims, refuses
@@ -177,4 +180,42 @@ func TestCrewChatPresenceHubJoinLeaveAndSorting(t *testing.T) {
 		t.Fatalf("Priya left both tabs, expected empty, got %+v", snap)
 	}
 	leaveOwner()
+}
+
+// Regression for #4863 live test: idle-chat pair_send sets Idempotency-Key, so stampExpectedClientUserMessage writes
+// client_message_id before stampExpectedSender runs. crewPairAttribution must include the same client_message_id so
+// EventStore stamps source=team_pair, sender_label and clean display_content instead of leaking the raw wrapper prefix.
+func TestCrewTeamPairChatAttributionStampsWithClientMessageID(t *testing.T) {
+	store := events.NewEventStore(64)
+	sessionID := "sess-pair-stamp"
+	submissionID := "pair-sub-1"
+	wrapped := crewPairPromptWithAttachments("Priya", "looks good", []string{"Crew/demo/uploads/u1-shot.png"})
+	store.ExpectClientUserMessage(sessionID, submissionID, wrapped)
+	clear := store.ExpectAgentMessageSender(sessionID, wrapped, crewPairAttribution("priya", "Priya", "looks good", submissionID))
+	defer clear()
+
+	ev := events.Event{
+		Type:      string(unifiedevents.UserMessage),
+		SessionID: sessionID,
+		Data:      unifiedevents.NewAgentEvent(unifiedevents.NewUserMessageEvent(0, wrapped, "user")),
+	}
+	store.AddEvent(sessionID, ev)
+
+	got := store.GetEvents(sessionID, events.GetEventsOptions{}).Events
+	if len(got) != 1 {
+		t.Fatalf("expected 1 event, got %d", len(got))
+	}
+	msg, ok := got[0].Data.Data.(*unifiedevents.UserMessageEvent)
+	if !ok || msg == nil {
+		t.Fatalf("expected UserMessageEvent, got %T", got[0].Data.Data)
+	}
+	if msg.Metadata["source"] != "team_pair" || msg.Metadata["sender_label"] != "Priya" || msg.Metadata["display_content"] != "looks good" {
+		t.Fatalf("pair attribution not stamped: %#v", msg.Metadata)
+	}
+	if err := validateCrewPairAttachments([]crewPairAttachment{{FileName: "shot.png", FileBase64: base64.StdEncoding.EncodeToString([]byte("png"))}}); err != nil {
+		t.Fatalf("valid attachment rejected: %v", err)
+	}
+	if err := validateCrewPairAttachments([]crewPairAttachment{{FileName: "bad.png", FileBase64: "%%%not-base64%%%"}}); err == nil {
+		t.Fatal("invalid base64 attachment should fail")
+	}
 }

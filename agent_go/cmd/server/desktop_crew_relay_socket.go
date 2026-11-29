@@ -273,7 +273,7 @@ func (api *StreamingAPI) desktopCrewRelaySession(ctx context.Context, connection
 		<-session.Done()
 		_ = conn.Close()
 	}()
-	conn.SetReadLimit(4 << 20)
+	conn.SetReadLimit(crewChatMaxReply + 64<<10)
 	var writeMu sync.Mutex
 	send := func(msg crewRelayMessage) error {
 		writeMu.Lock()

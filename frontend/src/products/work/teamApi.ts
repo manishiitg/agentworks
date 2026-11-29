@@ -425,13 +425,19 @@ export function crewSharePage(target: TeamTarget): Promise<CrewSharePage> {
 }
 export type ChatPresencePerson = AvatarFields & { user_id: string; name: string; role: 'owner' | 'can_message' | 'watching' }
 export type PairQueuedMessage = { id: string; message: string; sender_label: string; can_cancel: boolean; started?: boolean }
+export type PairAttachment = { file_name: string; file_base64: string }
 /** Live people currently watching this shared chat (#4863), excluding the caller. */
 export function crewChatPresence(target: TeamTarget, agentId: string): Promise<{ people: ChatPresencePerson[] }> {
   return teamRequest<{ people: ChatPresencePerson[] }>({ project: target.project, connection: target.connection }, `/chat-presence?agent_id=${encodeURIComponent(agentId)}`)
 }
-/** Send a message directly into a teammate's Chat together session (#4863). */
-export function crewPairSend(target: TeamTarget, agentId: string, message: string, submissionId?: string): Promise<unknown> {
-  return teamRequest<unknown>({ project: target.project, connection: target.connection }, '/pair-send', 'POST', { agent_id: agentId, message, ...(submissionId ? { submission_id: submissionId } : {}) })
+/** Send a message (and optional attachments) directly into a teammate's Chat together session (#4863). */
+export function crewPairSend(target: TeamTarget, agentId: string, message: string, submissionId?: string, attachments?: PairAttachment[]): Promise<unknown> {
+  return teamRequest<unknown>({ project: target.project, connection: target.connection }, '/pair-send', 'POST', {
+    agent_id: agentId,
+    message,
+    ...(submissionId ? { submission_id: submissionId } : {}),
+    ...(attachments?.length ? { attachments } : {}),
+  })
 }
 /** Queued messages for a Chat together session (#4863); only the sender's own unstarted rows have can_cancel=true. */
 export function crewPairQueue(target: TeamTarget, agentId: string): Promise<{ messages: PairQueuedMessage[] }> {
