@@ -1,6 +1,6 @@
 import { randomUUID } from '../../utils/randomUUID'
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import { ArrowUp, Loader2, Square } from 'lucide-react'
+import { ArrowUp, Copy, Loader2, Square } from 'lucide-react'
 import { Button } from '../../components/ui/Button'
 import { ChatComposerArea, ChatComposerAttachmentTiles, ChatComposerBand, ChatComposerControls, ChatComposerForm, ChatComposerTextarea, resizeChatComposerTextarea } from '../../components/chat/ChatComposer'
 import { ComposerAttachButton } from '../../components/chat/ComposerActionsMenu'
@@ -8,6 +8,7 @@ import { getClipboardImageFiles } from '../../components/clipboardImages'
 import { CodingCliIcon } from '../../components/chat/CodingCliIcon'
 import { MarkdownRenderer } from '../../components/ui/MarkdownRenderer'
 import { cn } from '../../lib/utils'
+import { copyToClipboard } from '../../utils/textUtils'
 import axios from 'axios'
 import api, { getAuthToken, getDesktopApiBaseUrl } from '../../services/api'
 import { captureChatIdentity, isChatIdentityCurrent } from '../../utils/chatIdentity'
@@ -44,7 +45,8 @@ const fileBase64=(file:File)=>new Promise<string>((resolve,reject)=>{const reade
 // answersAbove: the agent's live chat is shown above this box and already has the answer, so the box lists nothing twice.
 // thread: which conversation the box is in (who is asked); changing it starts a new one but keeps what you typed.
 // wrap: the words actually sent (Quick answer sends your question inside an instruction to your own agent).
-export function AgentAskThread({target,address,label,scope,thread='',enabled,sender,agent,children,answersAbove=false,top,chip,placeholder,wrap,onQuick,note}:{target?:TeamTarget;address?:string;label:string;scope:string;thread?:string;enabled:boolean;sender?:string;agent?:AskAgentRuntime;children?:ReactNode;answersAbove?:boolean;top?:ReactNode;chip?:ReactNode;placeholder?:string;wrap?:(text:string)=>string;onQuick?:()=>void;note?:string}) {
+// copy: nothing is sent; the button copies copy(text) for the person to paste into an agent of their own.
+export function AgentAskThread({target,address,label,scope,thread='',enabled,sender,agent,children,answersAbove=false,top,chip,placeholder,wrap,onQuick,note,copy}:{target?:TeamTarget;address?:string;label:string;scope:string;thread?:string;enabled:boolean;sender?:string;agent?:AskAgentRuntime;children?:ReactNode;answersAbove?:boolean;top?:ReactNode;chip?:ReactNode;placeholder?:string;wrap?:(text:string)=>string;onQuick?:()=>void;note?:string;copy?:(text:string)=>string}) {
  const [threadScope,setThreadScope]=useState(scope)
  const [draft,setDraft]=useState(''),[error,setError]=useState(''),[status,setStatus]=useState(''),[busy,setBusy]=useState(false)
  const [replies,setReplies]=useState<Reply[]>([]),[inbox,setInbox]=useState('')
@@ -83,6 +85,12 @@ export function AgentAskThread({target,address,label,scope,thread='',enabled,sen
  const value=threadScope===scope?draft:''
  useLayoutEffect(()=>{if(box.current)resizeChatComposerTextarea(box.current,true)},[value])
  useEffect(()=>{list.current?.scrollTo({top:list.current.scrollHeight})},[replies.length])
+ const copyOut=async()=>{
+  if(!copy)return
+  setError('');setOffline(null)
+  if(await copyToClipboard(copy(draft.trim()))){setDraft('');setStatus('Copied. Paste it into your agent\'s chat (Claude Code, Codex or another agent connected to AgentWorks). The answers come back there.')}
+  else setError('Could not copy. Try again.')
+ }
  const send=async(wait=false)=>{
   if(!admitted||busy||running||(!draft.trim()&&!files.length)||!target||!address)return
   const identity=captureChatIdentity(),sendScope=scope,text=draft.trim(),sending=files
@@ -114,7 +122,7 @@ export function AgentAskThread({target,address,label,scope,thread='',enabled,sen
  }
  const addFiles=(more:File[])=>{if(more.length){setFiles(old=>[...old,...more]);setError('')}}
  const runtime=[agent?.cli||agent?.engine,agent?.model_id,agent?.reasoning_effort].filter(Boolean).join(' · ')
- const canSend=admitted&&!busy&&(!!draft.trim()||files.length>0)
+ const canSend=copy?!!address:admitted&&!busy&&(!!draft.trim()||files.length>0)
  const shown=!answersAbove&&admitted&&threadScope===scope&&replies.length>0
  return <section aria-label="Ask this agent" className={note?'relative flex min-h-0 flex-1 flex-col':'relative shrink-0'}
   onDragOver={event=>{if(admitted&&!running&&event.dataTransfer?.types?.includes('Files')){event.preventDefault();setDragging(true)}}}
@@ -147,19 +155,21 @@ export function AgentAskThread({target,address,label,scope,thread='',enabled,sen
      {onQuick&&offline.readable&&<Button type="button" variant="outline" size="xs" onClick={()=>{setOffline(null);onQuick()}}>Quick answer now</Button>}
     </div>}
     {top}
-    <ChatComposerForm product onSubmit={event=>{event.preventDefault();if(running)void stop();else void send()}}>
+    <ChatComposerForm product onSubmit={event=>{event.preventDefault();if(copy)void copyOut();else if(running)void stop();else void send()}}>
      {files.length>0&&<ChatComposerAttachmentTiles files={files} onRemove={index=>setFiles(old=>old.filter((_,at)=>at!==index))}/>}
-     <ChatComposerTextarea product className="!min-h-[52px]" ref={box} aria-label={label} placeholder={placeholder||`${label}…`} value={value} disabled={!admitted||busy}
+     <ChatComposerTextarea product className="!min-h-[52px]" ref={box} aria-label={label} placeholder={placeholder||`${label}…`} value={value} disabled={copy?!address:!admitted||busy}
       onChange={event=>{setDraft(event.target.value);if(offline)setOffline(null)}}
       onPaste={event=>{const images=getClipboardImageFiles(event.clipboardData);if(images.length&&admitted){event.preventDefault();addFiles(images)}}}
-      onKeyDown={event=>{if(event.key==='Enter'&&!event.shiftKey&&!event.nativeEvent.isComposing){event.preventDefault();if(!running)void send()}}}/>
+      onKeyDown={event=>{if(event.key==='Enter'&&!event.shiftKey&&!event.nativeEvent.isComposing){event.preventDefault();if(copy)void copyOut();else if(!running)void send()}}}/>
      <ChatComposerControls>
       <span className="flex min-w-0 max-w-full flex-wrap items-center gap-1">
-       <ComposerAttachButton uploading={busy&&files.length>0} onAttach={()=>{if(admitted&&!running)picker.current?.click()}}/>
+       {!copy&&<ComposerAttachButton uploading={busy&&files.length>0} onAttach={()=>{if(admitted&&!running)picker.current?.click()}}/>}
        {chip??(runtime&&<span title="This is their agent, so its AI is their choice" className="inline-flex min-w-0 max-w-48 items-center gap-1 truncate px-1 text-[11px] text-muted-foreground"><CodingCliIcon provider={agent?.cli||agent?.engine||'terminal'} className="inline-flex h-3 w-3 shrink-0 items-center"/><span className="truncate">{runtime}</span></span>)}
       </span>
       <span className="flex shrink-0 items-center gap-1">
-      {running
+      {copy
+       ?<Button type="submit" variant="ghost" size="xs" aria-label="Copy for your agent" title="Copy for your agent" disabled={!canSend} className="gap-1 border border-border px-2 text-primary hover:bg-muted [&_svg]:size-3.5"><Copy className="h-3.5 w-3.5" aria-hidden="true"/>Copy</Button>
+       :running
        ?<Button type="submit" variant="ghost" size="icon" aria-label="Stop your ask" title="Stop your ask" disabled={stopping} className="h-7 w-7 rounded-full p-0 bg-diff-del/15 text-diff-del hover:bg-diff-del/25 hover:text-diff-del">{stopping?<Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true"/>:<Square className="h-3.5 w-3.5" fill="currentColor" aria-hidden="true"/>}</Button>
        :<Button type="submit" variant="ghost" size="xs" aria-label={busy?'Sending':'Send'} title="Send (Enter)" disabled={!canSend} className="w-6 border border-border px-0 text-primary hover:bg-muted [&_svg]:size-3.5">{busy?<Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true"/>:<ArrowUp className="h-3.5 w-3.5" aria-hidden="true"/>}</Button>}
       </span>
@@ -191,17 +201,24 @@ export function TeammateAsk({target,address,name,where,online,enabled,scope,agen
  const offline=online===false,canQuick=!!quick?.agents.length
  // Opens on Quick answer whenever you have an agent for it (owner, 26 Nov: "just ask the offline copies, not real time");
  // Ask <agent> is one click away.
- const [mode,setMode]=useState<'agent'|'quick'>(canQuick?'quick':'agent')
+ const [mode,setMode]=useState<'agent'|'quick'|'copy'>(canQuick?'quick':'agent')
  useEffect(()=>{setMode(canQuick?'quick':'agent')},[scope,canQuick])
  const [picked,setPicked]=useState(()=>{try{return localStorage.getItem(QUICK_AGENT)||''}catch{return ''}})
  const helper=quick?.agents.find(row=>row.address===picked)||quick?.agents[0]
- const quickAgent=mode==='quick'?helper:undefined,isQuick=!!quickAgent
+ const quickAgent=mode==='quick'?helper:undefined,isQuick=!!quickAgent,isCopy=mode==='copy'&&!!address
  const choose=(address:string)=>{setPicked(address);try{localStorage.setItem(QUICK_AGENT,address)}catch{/* kept for this view only */}}
- const top=canQuick?<div role="radiogroup" aria-label="How to ask" className="mb-1 ml-0.5 inline-flex rounded-full border border-border bg-background p-0.5 text-xs">
-  {([['agent',`Ask ${name}`],['quick','Quick answer']] as const).map(([value,text])=><button key={value} type="button" role="radio" aria-checked={mode===value} onClick={()=>setMode(value)}
-   title={value==='quick'?`One of your own agents answers from what ${name} already said. ${name} isn't messaged.`:`Your message goes to ${name}.`}
+ // Use my agent (owner, 29 Nov): copy what an agent of your own needs to talk to this one, to paste into its chat.
+ const modes:ReadonlyArray<readonly ['agent'|'quick'|'copy',string]>=[['agent',`Ask ${name}`],...(canQuick?[['quick','Quick answer'] as const]:[]),...(address?[['copy','Use my agent'] as const]:[])]
+ const tips={agent:`Your message goes to ${name}.`,quick:`One of your own agents answers from what ${name} already said. ${name} isn't messaged.`,copy:`Copy a message for an agent of your own (Claude Code, Codex…) so it can talk to ${name} for you.`}
+ const top=modes.length>1?<div role="radiogroup" aria-label="How to ask" className="mb-1 ml-0.5 inline-flex rounded-full border border-border bg-background p-0.5 text-xs">
+  {modes.map(([value,text])=><button key={value} type="button" role="radio" aria-checked={mode===value} onClick={()=>setMode(value)} title={tips[value]}
    className={cn('rounded-full px-2.5 py-0.5 text-muted-foreground hover:text-foreground',mode===value&&'bg-muted font-semibold text-foreground')}>{text}</button>)}
  </div>:undefined
+ const copyText=(text:string)=>[`Talk to ${name}, a Team agent on ${where}, for me through AgentWorks.`,
+  `- Send it messages with your AgentWorks messages tool: action "ask", target "${address}". Its answers come back to this chat.`,
+  '- Keep using the same conversation for follow-ups, so we can go back and forth with it.',
+  '- If you don\'t have the AgentWorks messages tool, tell me: this chat needs to be connected to AgentWorks and this Team first (Team kit, "Connect your agent chat").',
+  '',text?`My first message to it: ${text}`:'Ask me what to send it.'].join('\n')
  const helperRuntime=quickAgent?[quickAgent.runtime.cli||quickAgent.runtime.engine,quickAgent.runtime.model_id].filter(Boolean).join(' · '):''
  const chip=quickAgent?<label title="Which of your agents answers" className="inline-flex min-w-0 max-w-64 items-center gap-1 rounded px-1 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground">
   <CodingCliIcon provider={quickAgent.runtime.cli||quickAgent.runtime.engine||'terminal'} className="inline-flex h-3 w-3 shrink-0 items-center"/>
@@ -209,10 +226,10 @@ export function TeammateAsk({target,address,name,where,online,enabled,scope,agen
    {quick!.agents.map(row=><option key={row.address} value={row.address}>{row.name}{row.address===quickAgent.address&&helperRuntime?` · ${helperRuntime}`:''}</option>)}
   </select>
  </label>:undefined
- const placeholder=quickAgent?`Your ${quickAgent.name} answers from what ${name} already said. ${name} isn't messaged.`
+ const placeholder=isCopy?`Type what to ask ${name}, then Copy and paste it into your own agent's chat.`:quickAgent?`Your ${quickAgent.name} answers from what ${name} already said. ${name} isn't messaged.`
   :offline?`Message ${name}. It answers when it's back online.`:`Message ${name}. It answers ${answersAbove?'in its chat above':'here'}.`
- return <AgentAskThread target={target} address={quickAgent?quickAgent.address:address} label={`Ask ${name}`} scope={scope} thread={quickAgent?`quick:${quickAgent.address}`:'agent'} enabled={enabled} sender={quickAgent?quickAgent.name:name}
-  agent={isQuick?undefined:agent} answersAbove={!isQuick&&answersAbove} top={top} chip={chip} placeholder={placeholder} wrap={quickAgent&&quick?quick.prompt:undefined} onQuick={canQuick?()=>setMode('quick'):undefined} note={note}>
+ return <AgentAskThread target={target} address={quickAgent?quickAgent.address:address} label={`Ask ${name}`} scope={scope} thread={isCopy?'copy':quickAgent?`quick:${quickAgent.address}`:'agent'} enabled={enabled} sender={quickAgent?quickAgent.name:name}
+  agent={isQuick?undefined:agent} answersAbove={!isQuick&&answersAbove} top={top} chip={chip} placeholder={placeholder} wrap={quickAgent&&quick?quick.prompt:undefined} onQuick={canQuick?()=>setMode('quick'):undefined} note={note} copy={isCopy?copyText:undefined}>
   {!enabled?`You can't ask ${name} right now.`:offline&&!isQuick?`${where.charAt(0).toUpperCase()}${where.slice(1)} is offline. Your message reaches it when it's back.`:undefined}
  </AgentAskThread>
 }
