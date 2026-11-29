@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/manishiitg/llm-provider-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/manishiitg/llm-provider-mcp/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/manishiitg/llm-provider-mcp)](https://github.com/manishiitg/llm-provider-mcp/releases)
-[![License: BSL 1.1](https://img.shields.io/badge/license-BSL%201.1-blue.svg)](LICENSE)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 
 `multi-llm-provider-go` is a Go library for using hosted LLM APIs and local
 coding agents through a shared set of provider interfaces.
@@ -414,4 +414,4 @@ security issues using [SECURITY.md](SECURITY.md), not a public issue.
 
 ## License
 
-multi-llm-provider-go is source-available under the [Business Source License 1.1](LICENSE), from 2026-10-09. Any person or company may read, modify and run it for their own use, at work too. Selling, licensing or distributing it or a fork of it to others, or offering it to others as a hosted service, needs a commercial license: contact us through [agentworkshq.com/about](https://agentworkshq.com/about/). Each version converts to the Apache License 2.0 on the Change Date in the license. Versions published before 2026-10-09 remain available under the MIT License.
+multi-llm-provider-go is open source under the [MIT License](LICENSE).
