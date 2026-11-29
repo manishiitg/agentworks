@@ -126,3 +126,91 @@ func quoteJSON(s string) string {
 	raw, _ := json.Marshal(s)
 	return string(raw)
 }
+
+// Regression test: across an OS reboot (e.g. macOS APFS) or remount, st_dev
+// (folder_dev) can change while st_ino (folder_ino) stays the same. A dev-only
+// change must preserve the stored record and update folder_dev instead of
+// re-importing the already-deleted legacy file and wiping the record.
+func TestAutomationRecordsSurviveDeviceChangeAcrossReboot(t *testing.T) {
+	base := t.TempDir()
+	docs, state := filepath.Join(base, "docs"), filepath.Join(base, "state")
+	t.Setenv("WORKSPACE_DOCS_PATH", docs)
+	t.Setenv("AGENTWORKS_STATE_ROOT", state)
+	folder := filepath.Join(docs, "Workflow", "goal")
+	if err := os.MkdirAll(folder, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	var workspaceCalls atomic.Int32
+	workspace := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		workspaceCalls.Add(1)
+		http.NotFound(w, r)
+	}))
+	defer workspace.Close()
+	t.Setenv("WORKSPACE_API_URL", workspace.URL)
+
+	ctx := context.Background()
+	const virtual = "Workflow/goal/schedules.json"
+	const saved = `{"schedules":[{"id":"reboot-safe"}]}`
+	if err := writeFileToWorkspace(ctx, virtual, saved); err != nil {
+		t.Fatal(err)
+	}
+	callsAfterSave := workspaceCalls.Load()
+
+	// Simulate an OS reboot where the folder's device ID changed in the DB
+	// while its inode stayed identical, and the server process restarted
+	// (empty in-memory cache).
+	db, err := serverStateHandle(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	physical, ok := automationRecordPath(virtual)
+	if !ok {
+		t.Fatalf("automationRecordPath(%q) = false", virtual)
+	}
+	dev, ino, ok := folderIdentity(filepath.Dir(physical))
+	if !ok || ino == 0 {
+		t.Fatalf("folderIdentity failed: dev=%d ino=%d ok=%v", dev, ino, ok)
+	}
+	if _, err := db.ExecContext(ctx, `UPDATE automation_records SET folder_dev = ? WHERE file = ?`, int64(dev+1), physical); err != nil {
+		t.Fatal(err)
+	}
+	automationRecords.Lock()
+	automationRecords.rows = nil
+	automationRecords.Unlock()
+
+	raw, found, err := readFileFromWorkspace(ctx, virtual)
+	if err != nil || !found || raw != saved {
+		t.Fatalf("read after dev change: got (%q, %v, %v), want (%q, true, nil)", raw, found, err, saved)
+	}
+	if got := workspaceCalls.Load(); got != callsAfterSave {
+		t.Fatalf("dev-only change called workspace %d extra times, want 0", got-callsAfterSave)
+	}
+	var storedDev int64
+	if err := db.QueryRowContext(ctx, `SELECT folder_dev FROM automation_records WHERE file = ?`, physical).Scan(&storedDev); err != nil {
+		t.Fatal(err)
+	}
+	if uint64(storedDev) != dev {
+		t.Fatalf("stored folder_dev = %d, want updated %d", storedDev, dev)
+	}
+
+	// Simulate an out-of-band folder recreation (different inode): the old
+	// record is backed up before the recreated folder starts empty.
+	if _, err := db.ExecContext(ctx, `UPDATE automation_records SET folder_ino = ? WHERE file = ?`, int64(ino+999), physical); err != nil {
+		t.Fatal(err)
+	}
+	automationRecords.Lock()
+	automationRecords.rows = nil
+	automationRecords.Unlock()
+
+	raw, found, err = readFileFromWorkspace(ctx, virtual)
+	if err != nil || found {
+		t.Fatalf("read after ino change: got (%q, %v, %v), want empty/not-found", raw, found, err)
+	}
+	dbFile, err := serverStateDatabasePath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if backup, err := os.ReadFile(filepath.Join(filepath.Dir(dbFile), "automation-records.imported.jsonl")); err != nil || !strings.Contains(string(backup), "reboot-safe") {
+		t.Fatalf("replaced document not backed up: %q %v", backup, err)
+	}
+}

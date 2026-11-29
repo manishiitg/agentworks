@@ -222,12 +222,34 @@ func backupAutomationFile(file, physical, raw string) error {
 
 // currentAutomationRowLocked returns the folder's row, moving its old file in
 // first when the folder has none yet (or was recreated).
+//
+// Only folder_ino identifies a recreated folder when ino != 0: on macOS APFS
+// and Linux remounts/containers, st_dev (folder_dev) can change across reboots
+// while st_ino stays constant. Treating a dev-only change as a recreated folder
+// re-imports the already-deleted legacy file and wipes the stored record.
 func currentAutomationRowLocked(ctx context.Context, db *sql.DB, file, physical string, dev, ino uint64) (automationRow, error) {
 	if err := automationRowsLocked(ctx, db); err != nil {
 		return automationRow{}, err
 	}
-	if row, exists := automationRecords.rows[physical]; exists && row.dev == dev && row.ino == ino {
-		return row, nil
+	if row, exists := automationRecords.rows[physical]; exists {
+		if row.dev == dev && row.ino == ino {
+			return row, nil
+		}
+		if ino != 0 && row.ino == ino {
+			oldDev := row.dev
+			row.dev = dev
+			if err := saveAutomationRowLocked(ctx, db, physical, row); err != nil {
+				return automationRow{}, err
+			}
+			log.Printf("[SERVER_STATE] event=dev_updated table=automation_records file=%s old_dev=%d new_dev=%d ino=%d", file, oldDev, dev, ino)
+			return row, nil
+		}
+		if row.document.Valid {
+			if err := backupAutomationFile(file, physical, row.document.String); err != nil {
+				return automationRow{}, err
+			}
+		}
+		log.Printf("[SERVER_STATE] event=reimport table=automation_records file=%s old_dev=%d new_dev=%d old_ino=%d new_ino=%d had_document=%v", file, row.dev, dev, row.ino, ino, row.document.Valid)
 	}
 	return importAutomationFileLocked(ctx, db, file, physical, dev, ino)
 }
