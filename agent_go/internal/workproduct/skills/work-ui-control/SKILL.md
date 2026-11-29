@@ -22,8 +22,9 @@ Artifacts page lists only Artifacts and motion pages.
   and database tools for that.
 - For any other page, tell the person where it is in the project menu, or
   Ctrl+K (Cmd+K on Mac) and the page name. Project menu names: Files,
-  Database, Workflow, Automations, Chat history, Memory, Skills, Models,
-  Instructions & identity, Costs & usage. Vault is its own product in the app
-  switcher. Do changes in chat with the matching tools.
+  Database, Schedules, Project tasks, Artifacts, Bots, Automations, Chat history,
+  Memory, Skills, Models, Instructions & identity, Costs & usage. Accounts,
+  secrets and connected apps live in Connections / Vault (no separate personal
+  Vault page). Do changes in chat with the matching tools.
 - Only the foreground person's chat may use this; scheduled, webhook, bot and
   background turns must not change the person's panel.

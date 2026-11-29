@@ -5,12 +5,11 @@ description: "Work with project agent tabs: list, open, fork, group, message, co
 
 # Agents in this project
 
-Each chat (tab) is its own named agent with the same skills, memory, Brain,
-tools and access, and its own conversation. `sessions action=list` lists them
-with their purposes, marks which tab is you and which is the default agent (Main
-until renamed).
-"All agents" (a status round, a broadcast) means the tabs it lists: tabs the
-person hid are left out, and removed ones are gone. Include hidden tabs only
+Each chat (tab) is its own named agent with the same skills, memory, Brain
+(on server projects), tools and access, and its own conversation. `sessions action=list` lists them
+with their purposes, marks which tab is you and which is the default agent.
+"All agents" (a status round, a broadcast) means the tabs it lists: archived tabs
+are left out, and removed ones are gone. Include archived tabs only
 when the person asks for them (`include_hidden`).
 
 ## Project tabs versus a CLI's own subagents
@@ -33,10 +32,9 @@ operations; do not describe one as the other.
 
 ## Who coordinates
 
-Every agent is equal, the first one (Main) included: it is simply the project's
-default agent, which gets work nobody addressed to an agent. Chat IDs stay fixed.
-`main` addresses the calling owner's default agent; use a listed ID to keep
-addressing the same agent.
+Every agent is equal, the default agent included: it simply receives work nobody
+addressed to a specific agent. Chat IDs stay fixed. `main` addresses the calling
+owner's default agent; use a listed ID to keep addressing the same agent.
 
 When work spans several areas, the agent the person asked coordinates it (or the
 one the person names): it keeps the overall request and decisions, hands off
@@ -223,3 +221,16 @@ starting the run.
 Every agent-to-agent message, including between tabs in this project, uses AgentBridge. Discover the exact address with messages action=list_agents; use ask or queue for a task and send for a notice, and reply/read in the exact returned inbox_id. If a Team agent is offline, follow the Team guide (`panel-access`, `references/team/SKILL.md`). Never send through sessions ask/message, workspace ask/message_chat, a Crew/product ID or a guessed name. Tab creation, history copies and a person typing in their own chats are not agent messages. Declared functions and execution callbacks keep their own execution path.
 
 Workflow `ask_agent("Crew", ...)` remains a product Ask call as the caller person in Run mode, not an agent-to-agent message. Use the product Ask service and declared functions for product use; never substitute a product ID for a peer AgentBridge address.
+
+## Continue online and Continue in my terminal
+
+- **Continue a Mac chat online:** call `server_project_files action=continue_online_plan`
+  to inspect what code proposes to move, review it against what the online agent
+  needs, then call `server_project_files action=continue_online_propose` with
+  your `changes` and `handoff_note`. Nothing moves until the person clicks **Move
+  online** on the card. If the online agent asks a follow-up question, answer
+  with `server_project_files action=continue_online_answer` (copying any missing
+  file first with `action=write`).
+- **Continue in my terminal:** for the person's own Claude chat, call
+  `sessions action=terminal chat_id=<id>` to show the command that opens a copy
+  in their local terminal while this chat keeps working.

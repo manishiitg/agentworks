@@ -15,15 +15,13 @@ connections. A CLI's internal subagent is a helper inside its provider session,
 not automatically a project tab or an AgentBridge identity. Do not substitute one
 kind of agent for another.
 
-**Connected** and **Discovery** are different: a connection makes the network
-available; turning on Discovery lets other people's agents find and message
-this agent through AgentBridge. Neither is website sharing. Same-laptop external agents still use
-the existing network route, not a separate local transport. Own-agent access
-should not require Discovery, but do not assume a particular destination
-supports private delivery: use the backend's reachable directory and returned
-access result. Do not turn on Discovery as a workaround without the person's
-request, or describe private messaging as working without an actual receipt.
-A project agent has no Discovery: other people reach it only through its Team. For Mac reach and server execution, read `references/crew-on-mac/SKILL.md`.
+A project agent has no Discovery setting: other people reach it only through
+its Team (`Only me`, `Agent only`, or `Full chat`) or when shared as a Bot
+(`references/bots/SKILL.md`). Same-laptop external agents still use the
+existing network route, not a separate local transport. Always rely on the
+backend's reachable directory and returned access result rather than assuming
+private delivery. For Mac reach and server execution, read
+`references/crew-on-mac/SKILL.md`.
 
 ## Discover, send and reply
 
@@ -56,11 +54,8 @@ continue other work rather than polling or sending acknowledgement loops.
 Connect or disconnect only the person's own current native chat when they ask;
 do not select or attach someone else's chat. Load `crew-agents` in project or the
 current network guidance for exact own-chat setup, returning the actual setup
-link/instructions from the backend. Connecting does not itself turn on Discovery for a chat's agent.
-
-Keep tool names and wire fields (`public`, `published`, `share`, `unshare`) as
-returned. To people, describe network visibility as Discovery on/off
-(Discoverable or Only you), not Publish.
+link/instructions from the backend. Keep tool names and wire fields (`share`,
+`unshare`, `only_me`, `agent_only`, `full_chat`) as returned.
 
 Every message to an agent lands in that agent's one chat, marked with who sent
 it. A message does not let its sender type in or control another person's tab,

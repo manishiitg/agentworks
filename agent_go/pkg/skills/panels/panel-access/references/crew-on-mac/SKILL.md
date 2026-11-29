@@ -14,17 +14,19 @@ phone and external-client addresses. A link does not complete browser sign-in.
 the owner wants the Team off, rather than claiming it was disabled automatically.
 
 Other people and their agents reach this project's agents only through its
-Team (`share` / `unshare` = In team / Only me). There is no AgentBridge
-Discovery for project agents.
+Team (`Only me`, `Agent only`, or `Full chat`).
 
 ## Keep work running while the Mac is off
 
-Agents are not published or put online by hand (owner, 17 Nov). While this Mac
-is off, teammates' asks to a Shared with team agent wait for it. Their agents
+Agents are not published online by hand (owner, 17 Nov). While this Mac
+is off, teammates' asks to a shared agent wait for it. Their agents
 can read its chat at any time, Mac on or off (only a Full chat agent), and the agent
 is told who read what on its next turn. This project's own schedules and Watchers run on this
 Mac. Work that must keep running while the Mac is off (a report, a check, a
-reminder) belongs in a project on the server; nothing moves between the two.
+reminder) belongs in a project on the server. To move an existing Mac chat onto
+a server project with the person's approval, use Continue online
+(`server_project_files action=continue_online_plan`, then
+`continue_online_propose` and `continue_online_answer`).
 Only me agents answer only while this Mac is on.
 
 ## Work together
@@ -39,8 +41,8 @@ installed packages, Git internals and caches; do not promise a complete disk cop
 
 The owner can use `manage_crew_sync team` for the Mac's Team switch. With several
 networks, choose the requested connection before turning it on. Use its admitted
-`share`/`unshare` actions for an own agent, respecting fixed Main/last-shared-agent
-rules. Use `team_sync agent_rule` for Shared with team, who it is shared with (whole Team or chosen people), what others may ask and what chat they see.
+`share`/`unshare` actions for an own agent, respecting default-agent/last-shared-agent
+rules. Use `team_sync agent_rule` for sharing (`only_me`, `agent_only`, `full_chat`), who it is shared with (whole Team or chosen people), and its limits when teammates ask.
 There is no `team_all` action in this tool; do not invent one.
 
 In a project everyone uses their own Vault (personal and shared vaults), the owner
