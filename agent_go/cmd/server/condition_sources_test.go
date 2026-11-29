@@ -14,6 +14,7 @@ import (
 // scheduler state, then restart discovery and use the same function dispatcher.
 // Creating the caller must not alter the product it watches.
 func TestConditionProductCallerOwnsDetectorAndCallsOwnCrew(t *testing.T) {
+	t.Setenv("WORKSPACE_DOCS_PATH", t.TempDir())
 	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
 	env, ctx, root := agentEmailCrewFixture(t)
 	target := triggerTarget{Kind: triggerCallerCrew, Path: root, CrewID: "mail-checks", CrewProfile: "work", CrewOwner: "owner"}
@@ -114,6 +115,20 @@ func TestConditionProductCallerOwnsDetectorAndCallsOwnCrew(t *testing.T) {
 	archive := archived.(map[string]interface{})
 	if len(archive["triggers"].([]interface{})) != 1 || len(archive["callers"].([]map[string]interface{})) != 1 {
 		t.Fatal("completed watcher history lost", archived)
+	}
+	// Project-scoped list (without summary=true) must not read unrelated projects' schedules.
+	otherRoot := "Crew/unrelated-other"
+	env.mock.mu.Lock()
+	env.mock.files[otherRoot+"/product.json"] = `{"id":"unrelated-other","title":"Other"}`
+	env.mock.files[otherRoot+"/schedules.json"] = `{invalid json that would fail if JobsForUser scanned other projects}`
+	env.mock.mu.Unlock()
+	scopedList, err := c.manage(ctx, "owner", "work", "mail-checks", map[string]interface{}{"action": "list", "include_completed": true})
+	if err != nil {
+		t.Fatalf("project-scoped list failed when unrelated project has unreadable schedules: %v", err)
+	}
+	scoped := scopedList.(map[string]interface{})
+	if len(scoped["triggers"].([]interface{})) != 1 || len(scoped["callers"].([]map[string]interface{})) != 1 {
+		t.Fatalf("project-scoped list lost triggers/callers: %+v", scoped)
 	}
 	history, err := c.manage(ctx, "owner", "work", "mail-checks", map[string]interface{}{"action": "history", "id": id})
 	if err != nil || len(history.(map[string]interface{})["events"].([]conditiontrigger.Row)) != 1 {

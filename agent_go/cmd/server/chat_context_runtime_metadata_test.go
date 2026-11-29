@@ -53,3 +53,58 @@ func TestChatContextReadsRuntimeWithoutResolvingFullHistory(t *testing.T) {
 		t.Fatal("exposed owner's Builder runtime to another person")
 	}
 }
+
+func TestChatContextRuntimeMetadataCacheAndInvalidation(t *testing.T) {
+	t.Setenv("WORKSPACE_DOCS_PATH", t.TempDir())
+	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
+	crew := registerTestCrew(t, "demo-context-cache", "owner", true)
+	private, ok := resolveLocalWorkflowDir(crew)
+	if !ok {
+		t.Fatal("Crew storage missing")
+	}
+	dir := filepath.Join(private, "builder", "conversation", "2026-11-29")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	sessionID := "ctx-cache-chat"
+	invalidateChatContextRuntimeMetadataCache(sessionID)
+	record := ProductConversationRecord{SessionID: sessionID, WorkspacePath: crew}
+
+	// 1. Negative hit is cached across repeated calls in the same GET /api/chat-context.
+	before := chatContextRuntimeCacheLookups.Load()
+	for range 4 {
+		if rt := chatContextRuntimeMetadata("owner", record); rt != nil {
+			t.Fatalf("expected nil before conversation exists, got %+v", rt)
+		}
+	}
+	if got := chatContextRuntimeCacheLookups.Load() - before; got != 1 {
+		t.Fatalf("expected 1 lookup for 4 negative calls, got %d", got)
+	}
+
+	// 2. Saving a conversation + invalidating immediately makes runtime visible and caches it.
+	path := filepath.Join(dir, chatHistoryConversationFileName(sessionID))
+	if err := chatlog.Save(path, []byte(`{"session_id":"ctx-cache-chat","user_id":"owner","conversation_history":[],"runtime":{"kind":"coding_agent","provider":"claude-code","model_id":"m1","transport":"sdk"}}`)); err != nil {
+		t.Fatal(err)
+	}
+	invalidateChatContextRuntimeMetadataCache(sessionID)
+
+	before = chatContextRuntimeCacheLookups.Load()
+	for range 4 {
+		rt := chatContextRuntimeMetadata("owner", record)
+		if rt == nil || rt.Provider != "claude-code" || rt.ModelID != "m1" {
+			t.Fatalf("unexpected runtime: %+v", rt)
+		}
+	}
+	if got := chatContextRuntimeCacheLookups.Load() - before; got != 1 {
+		t.Fatalf("expected 1 lookup for 4 warm calls, got %d", got)
+	}
+
+	// 3. Updating the file on disk (different size/mtime) invalidates automatically.
+	if err := chatlog.Save(path, []byte(`{"session_id":"ctx-cache-chat","user_id":"owner","conversation_history":[],"runtime":{"kind":"coding_agent","provider":"cursor-cli","model_id":"m2-updated","transport":"sdk"}}`)); err != nil {
+		t.Fatal(err)
+	}
+	rt := chatContextRuntimeMetadata("owner", record)
+	if rt == nil || rt.Provider != "cursor-cli" || rt.ModelID != "m2-updated" {
+		t.Fatalf("expected updated runtime after disk change, got %+v", rt)
+	}
+}

@@ -719,6 +719,7 @@ func updatePersistedChatHistoryIndexWithWriter(userID, sessionID, agentMode stri
 		runtime = &trimmed
 	}
 	conversationPath = chatHistoryStoragePath(conversationPath)
+	invalidateChatContextRuntimeMetadataCache(sessionID)
 	indexPath := chatHistoryIndexWorkspacePath(userID, conversationPath)
 	if indexPath == "" {
 		return fmt.Errorf("cannot derive chat index path from %q", conversationPath)
@@ -3117,6 +3118,7 @@ func RenameChatHistorySession(userID, sessionID, workspacePath, title string) er
 
 func persistChatHistoryTitleInIndex(userID, sessionID, conversationPath, title string, sourceSize int64, create bool) error {
 	conversationPath = chatHistoryStoragePath(conversationPath)
+	invalidateChatContextRuntimeMetadataCache(sessionID)
 	indexPath := chatHistoryIndexWorkspacePath(userID, conversationPath)
 	if indexPath == "" {
 		return nil

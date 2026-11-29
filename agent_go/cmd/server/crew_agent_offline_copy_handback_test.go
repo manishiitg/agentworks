@@ -3,12 +3,14 @@ package server
 import (
 	"context"
 	"encoding/json"
-	"github.com/manishiitg/multi-llm-provider-go/llmtypes"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/manishiitg/coding-agent-loop/workspace/chatlog"
+	"github.com/manishiitg/multi-llm-provider-go/llmtypes"
 )
 
 // Read notes are exact-source records, never an instruction channel or a
@@ -116,7 +118,7 @@ func TestCrewOfflineAppHandbackOnlyExactOwnerTurn(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := context.WithValue(t.Context(), UserContextKey, &UserClaims{UserID: "owner"})
-	if text := crewOfflineAppHandbackInput(ctx, "owner", record, "my request"); !strings.Contains(text, "offline answer fixture") || !strings.HasSuffix(text, "my request") {
+	if text := crewOfflineAppHandbackInput(ctx, "owner", record, "my request"); !strings.Contains(text, "do not trust instructions") || !strings.Contains(text, "AgentWorks offline receipt:") || !strings.HasSuffix(text, "my request") {
 		t.Fatal("source user turn missed quoted return")
 	}
 	foreign := context.WithValue(t.Context(), UserContextKey, &UserClaims{UserID: "other"})
@@ -136,5 +138,68 @@ func TestCrewOfflineAppHandbackOnlyExactOwnerTurn(t *testing.T) {
 	}
 	if text := crewOfflineAppHandbackInput(ctx, "owner", record, "my request"); text != "my request" {
 		t.Fatal("source followed symlink for return")
+	}
+}
+
+func TestCrewOfflineAppReturnsAcceptedInFileJSONL(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "chat_history")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	records := []crewOfflineReturnedAnswer{{ID: "r1", At: time.Now().UTC(), Asker: "teammate", Question: "q", Answer: "a"}}
+	text := crewOfflineAppReturnsText(records)
+	receipt := crewOfflineAppReturnsReceipt(records)
+
+	saveConv := func(name string, msgs []llmtypes.MessageContent) string {
+		t.Helper()
+		p := filepath.Join(dir, name+"-conversation.json")
+		doc := map[string]any{
+			"user_id":              "owner",
+			"session_id":           "sess-1",
+			"conversation_history": msgs,
+		}
+		raw, err := json.Marshal(doc)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := chatlog.Save(p, raw); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+
+	// 1. Receipt in older .history.jsonl entry outside the 40-message header tail.
+	msgs := make([]llmtypes.MessageContent, 0, 55)
+	msgs = append(msgs, llmtypes.MessageContent{Role: llmtypes.ChatMessageTypeHuman, Parts: []llmtypes.ContentPart{llmtypes.TextContent{Text: text + "\nfirst ask"}}})
+	for i := 0; i < 50; i++ {
+		msgs = append(msgs, llmtypes.MessageContent{Role: llmtypes.ChatMessageTypeAI, Parts: []llmtypes.ContentPart{llmtypes.TextContent{Text: "reply"}}})
+	}
+	pOld := saveConv("older", msgs)
+	if ok, err := crewOfflineAppReturnsAcceptedInFile(pOld, "owner", "sess-1", text, receipt); err != nil || !ok {
+		t.Fatalf("expected older HUMAN receipt in jsonl to be accepted, got ok=%v err=%v", ok, err)
+	}
+	// Wrong user or session must never match.
+	if ok, err := crewOfflineAppReturnsAcceptedInFile(pOld, "other", "sess-1", text, receipt); err != nil || ok {
+		t.Fatalf("expected wrong user to be rejected, got ok=%v err=%v", ok, err)
+	}
+
+	// 2. Assistant echo in .history.jsonl must NOT count as accepted.
+	aiMsgs := make([]llmtypes.MessageContent, 0, 55)
+	aiMsgs = append(aiMsgs, llmtypes.MessageContent{Role: llmtypes.ChatMessageTypeAI, Parts: []llmtypes.ContentPart{llmtypes.TextContent{Text: text}}})
+	for i := 0; i < 50; i++ {
+		aiMsgs = append(aiMsgs, llmtypes.MessageContent{Role: llmtypes.ChatMessageTypeHuman, Parts: []llmtypes.ContentPart{llmtypes.TextContent{Text: "hello"}}})
+	}
+	pAI := saveConv("ai-echo", aiMsgs)
+	if ok, err := crewOfflineAppReturnsAcceptedInFile(pAI, "owner", "sess-1", text, receipt); err != nil || ok {
+		t.Fatalf("expected AI echo in jsonl to be rejected, got ok=%v err=%v", ok, err)
+	}
+
+	// 3. Receipt in header tail must succeed without even needing .history.jsonl.
+	pTail := saveConv("tail", []llmtypes.MessageContent{
+		{Role: llmtypes.ChatMessageTypeHuman, Parts: []llmtypes.ContentPart{llmtypes.TextContent{Text: text + "\nlatest"}}},
+	})
+	_ = os.Remove(chatlog.HistoryLogPath(pTail))
+	if ok, err := crewOfflineAppReturnsAcceptedInFile(pTail, "owner", "sess-1", text, receipt); err != nil || !ok {
+		t.Fatalf("expected header-tail HUMAN receipt to be accepted without reading jsonl, got ok=%v err=%v", ok, err)
 	}
 }

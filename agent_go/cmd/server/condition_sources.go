@@ -198,10 +198,11 @@ func (c *conditionService) summaryJobs(ctx context.Context, source productSchedu
 func (c *conditionService) callersForProduct(ctx context.Context, source productScheduleJob, includeCompleted bool) ([]map[string]interface{}, error) {
 	var out []map[string]interface{}
 	for _, owner := range conditionCallerOwners() {
-		jobs, err := c.s.JobsForUser(internalBotRequestContext(ctx, owner), owner)
+		states, err := c.s.loadState(internalBotRequestContext(ctx, owner), owner)
 		if err != nil {
 			return nil, err
 		}
+		jobs := conditionCallerJobs(owner, states)
 		for _, job := range jobs {
 			cfg := job.Schedule.Condition
 			// Agent and feed Watchers are the person's own; only callers of shared entry points are listed.

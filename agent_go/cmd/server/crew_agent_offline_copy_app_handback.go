@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -13,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/fsutil"
+	"github.com/manishiitg/coding-agent-loop/workspace/chatlog"
 	"github.com/manishiitg/multi-llm-provider-go/llmtypes"
 )
 
@@ -49,14 +51,22 @@ func crewOfflineAppReturnsPathIn(dir string, record ProductConversationRecord) (
 	return path, nil
 }
 
-func crewOfflineAppReturnsText(records []crewOfflineReturnedAnswer) string {
+func crewOfflineAppReturnsReceipt(records []crewOfflineReturnedAnswer) string {
 	if len(records) == 0 {
 		return ""
 	}
 	raw, _ := json.Marshal(records)
 	sum := sha256.Sum256(raw)
+	return "AgentWorks offline receipt: " + hex.EncodeToString(sum[:])
+}
+
+func crewOfflineAppReturnsText(records []crewOfflineReturnedAnswer) string {
+	receipt := crewOfflineAppReturnsReceipt(records)
+	if receipt == "" {
+		return ""
+	}
 	// A later saved HUMAN record, not hook output or an assistant echo, is the receipt.
-	return crewOfflineReturnedText(records) + "\n> AgentWorks offline receipt: " + hex.EncodeToString(sum[:]) + "\n"
+	return crewOfflineReturnedText(records) + "\n> " + receipt + "\n"
 }
 
 func readCrewOfflineAppReturns(path string, b crewOfflineBinding) (crewOfflineAppReturns, error) {
@@ -96,16 +106,110 @@ func crewOfflineAppHandbackInput(ctx context.Context, user string, record Produc
 	if err != nil || len(state.Records) == 0 {
 		return message
 	}
+	text := crewOfflineAppReturnsText(state.Records)
+	receipt := crewOfflineAppReturnsReceipt(state.Records)
+	if crewOfflineAppReturnsSavedInHistory(user, record, text, receipt) {
+		return message
+	}
+	log.Printf("[AGENT_OFFLINE_COPY] session=%s event=handback_injected count=%d", record.SessionID, len(state.Records))
+	return text + "\n" + message
+}
+
+// crewOfflineAppReturnsSavedInHistory checks whether the handback receipt text is
+// already stored in a saved HUMAN message without reassembling or JSON-decoding
+// the entire .history.jsonl on every turn.
+func crewOfflineAppReturnsSavedInHistory(user string, record ProductConversationRecord, text, receipt string) bool {
+	if text == "" {
+		return false
+	}
+	checkedDirect := false
+	acceptedDirect := false
+	raw, err := readChatHistoryConversation(user, record.SessionID, record.WorkspacePath, func(fullPath string) ([]byte, error) {
+		checkedDirect = true
+		accepted, e := crewOfflineAppReturnsAcceptedInFile(fullPath, user, record.SessionID, text, receipt)
+		if e != nil {
+			return nil, e
+		}
+		acceptedDirect = accepted
+		return []byte("{}"), nil
+	})
+	if checkedDirect {
+		return err == nil && acceptedDirect
+	}
+	if err != nil {
+		return false
+	}
 	var saved struct {
 		UserID  string                    `json:"user_id"`
 		Session string                    `json:"session_id"`
 		History []llmtypes.MessageContent `json:"conversation_history"`
 	}
-	if raw, e := ReadChatHistoryConversation(user, record.SessionID, record.WorkspacePath); e == nil && json.Unmarshal(raw, &saved) == nil && saved.UserID == user && saved.Session == record.SessionID && crewOfflineAppReturnsAccepted(saved.History, crewOfflineAppReturnsText(state.Records)) {
-		return message
+	return json.Unmarshal(raw, &saved) == nil &&
+		saved.UserID == user &&
+		saved.Session == record.SessionID &&
+		crewOfflineAppReturnsAccepted(saved.History, text)
+}
+
+func crewOfflineAppReturnsAcceptedInFile(fullPath, user, sessionID, text, receipt string) (bool, error) {
+	headerRaw, err := chatlog.LoadHeader(fullPath)
+	if err != nil {
+		return false, err
 	}
-	log.Printf("[AGENT_OFFLINE_COPY] session=%s event=handback_injected count=%d", record.SessionID, len(state.Records))
-	return crewOfflineAppReturnsText(state.Records) + "\n" + message
+	var saved struct {
+		UserID       string                    `json:"user_id"`
+		Session      string                    `json:"session_id"`
+		HistoryLog   string                    `json:"history_log"`
+		HistoryCount int                       `json:"history_count"`
+		HistoryTail  bool                      `json:"history_tail"`
+		History      []llmtypes.MessageContent `json:"conversation_history"`
+	}
+	if err := json.Unmarshal(headerRaw, &saved); err != nil {
+		return false, nil
+	}
+	if saved.UserID != user || saved.Session != sessionID {
+		return false, nil
+	}
+	if crewOfflineAppReturnsAccepted(saved.History, text) {
+		return true, nil
+	}
+	if saved.HistoryLog != "jsonl-v1" || !saved.HistoryTail || saved.HistoryCount <= 0 {
+		return false, nil
+	}
+	logBytes, err := os.ReadFile(chatlog.HistoryLogPath(fullPath))
+	if err != nil {
+		if os.IsNotExist(err) {
+			return false, nil
+		}
+		return false, err
+	}
+	receiptBytes := []byte(receipt)
+	if len(receiptBytes) > 0 && !bytes.Contains(logBytes, receiptBytes) {
+		return false, nil
+	}
+	remaining := logBytes
+	for seen := 0; seen < saved.HistoryCount && len(remaining) > 0; {
+		var line []byte
+		if nl := bytes.IndexByte(remaining, '\n'); nl >= 0 {
+			line = remaining[:nl]
+			remaining = remaining[nl+1:]
+		} else {
+			line = remaining
+			remaining = nil
+		}
+		line = bytes.TrimSpace(line)
+		if len(line) == 0 {
+			continue
+		}
+		seen++
+		if len(receiptBytes) > 0 && !bytes.Contains(line, receiptBytes) {
+			continue
+		}
+		var msg llmtypes.MessageContent
+		if json.Unmarshal(line, &msg) == nil && crewOfflineAppReturnsAccepted([]llmtypes.MessageContent{msg}, text) {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 func syncCrewOfflineAppReturns(ctx context.Context, user string, c desktopConnection, route string, record ProductConversationRecord, history []llmtypes.MessageContent) error {
