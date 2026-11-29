@@ -756,6 +756,7 @@ func (api *StreamingAPI) buildActiveSessionInfoSummary(session *ActiveSessionInf
 			enriched.TriggeredByLabel = "Workflow run"
 		}
 	}
+	api.populateProcessMonitorTelemetry(&enriched)
 	return &enriched
 }
 

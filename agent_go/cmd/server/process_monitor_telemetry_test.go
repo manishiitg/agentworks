@@ -1,0 +1,155 @@
+package server
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/manishiitg/coding-agent-loop/agent_go/internal/events"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/costledger"
+)
+
+func resetProcessMonitorCachesForTest() {
+	processMonitorCostCache.Range(func(k, _ any) bool {
+		processMonitorCostCache.Delete(k)
+		return true
+	})
+	processMonitorGitCache.Range(func(k, _ any) bool {
+		processMonitorGitCache.Delete(k)
+		return true
+	})
+}
+
+func TestProcessMonitorTelemetry_CostTokensAndTurns(t *testing.T) {
+	resetProcessMonitorCachesForTest()
+	ledger, err := costledger.NewSQLiteLedger(filepath.Join(t.TempDir(), "costs.db"))
+	if err != nil {
+		t.Fatalf("NewSQLiteLedger: %v", err)
+	}
+	defer ledger.Close()
+
+	now := time.Now().UTC()
+	if err := ledger.Append(costledger.Entry{
+		EventID:           "pm-cost-1",
+		IdempotencyKey:    "pm-cost-1",
+		Timestamp:         now,
+		SessionID:        "sess-cost-1",
+		UserID:           "user-1",
+		Provider:         "anthropic",
+		ModelID:          "claude-sonnet-4-5",
+		PromptTokens:     12000,
+		CompletionTokens: 3000,
+		LLMCallCount:     4,
+		TotalCostUSD:     0.42,
+		BillingBasis:     "provider_actual",
+	}); err != nil {
+		t.Fatalf("ledger.Append: %v", err)
+	}
+
+	api := &StreamingAPI{costLedger: ledger}
+	info := &ActiveSessionInfo{
+		SessionID:    "sess-cost-1",
+		Status:       "running",
+		LastActivity: now,
+	}
+	api.populateProcessMonitorTelemetry(info)
+
+	if info.TurnCount != 4 {
+		t.Fatalf("TurnCount = %d, want 4", info.TurnCount)
+	}
+	if info.TotalTokens != 15000 {
+		t.Fatalf("TotalTokens = %d, want 15000", info.TotalTokens)
+	}
+	if info.CostUSD < 0.419 || info.CostUSD > 0.421 {
+		t.Fatalf("CostUSD = %v, want ~0.42", info.CostUSD)
+	}
+	if info.StuckReason != "" {
+		t.Fatalf("StuckReason = %q, want empty", info.StuckReason)
+	}
+}
+
+func TestProcessMonitorTelemetry_GitBranchAndTouchedFiles(t *testing.T) {
+	resetProcessMonitorCachesForTest()
+	dir := t.TempDir()
+	runGit := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v failed: %v\n%s", args, err, string(out))
+		}
+	}
+	runGit("init", "-b", "feat/process-monitor")
+	runGit("config", "user.email", "test@example.com")
+	runGit("config", "user.name", "Test")
+	if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte("one\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit("add", "a.txt")
+	runGit("commit", "-m", "init")
+	if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte("two\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "b.txt"), []byte("new\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	api := &StreamingAPI{}
+	info := &ActiveSessionInfo{
+		SessionID:     "sess-git-1",
+		WorkspacePath: dir,
+		Status:        "running",
+		LastActivity:  time.Now(),
+	}
+	api.populateProcessMonitorTelemetry(info)
+
+	if info.GitBranch != "feat/process-monitor" {
+		t.Fatalf("GitBranch = %q, want feat/process-monitor", info.GitBranch)
+	}
+	if info.TouchedFilesCount != 2 {
+		t.Fatalf("TouchedFilesCount = %d, want 2", info.TouchedFilesCount)
+	}
+}
+
+func TestProcessMonitorTelemetry_StuckAndLoopDetection(t *testing.T) {
+	resetProcessMonitorCachesForTest()
+	api := &StreamingAPI{}
+	now := time.Now()
+
+	stalled := &ActiveSessionInfo{
+		SessionID:     "sess-stalled",
+		Status:        "running",
+		DisplayStatus: "busy",
+		LastWorkedAt:  now.Add(-5 * time.Minute),
+		LastActivity:  now,
+	}
+	if got := api.deriveSessionStuckReason(stalled, now); got != "No progress >3m" {
+		t.Fatalf("deriveSessionStuckReason(stalled) = %q, want No progress >3m", got)
+	}
+
+	waiting := &ActiveSessionInfo{
+		SessionID:      "sess-waiting",
+		Status:         "running",
+		NeedsUserInput: true,
+		LastWorkedAt:   now.Add(-10 * time.Minute),
+	}
+	if got := api.deriveSessionStuckReason(waiting, now); got != "" {
+		t.Fatalf("deriveSessionStuckReason(waiting) = %q, want empty", got)
+	}
+
+	loopingEvents := []events.Event{
+		{Type: "tool_call_error", Error: "permission denied"},
+		{Type: "tool_call_error", Error: "permission denied"},
+		{Type: "tool_call_error", Error: "permission denied"},
+		{Type: "tool_call_error", Error: "permission denied"},
+	}
+	if !detectToolCallLoop(loopingEvents) {
+		t.Fatalf("detectToolCallLoop = false, want true")
+	}
+	resetEvents := append(loopingEvents, events.Event{Type: "user_message"})
+	if detectToolCallLoop(resetEvents) {
+		t.Fatalf("detectToolCallLoop after user_message = true, want false")
+	}
+}

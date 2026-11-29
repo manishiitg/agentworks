@@ -1,0 +1,255 @@
+package server
+
+import (
+	"context"
+	"os"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/manishiitg/coding-agent-loop/agent_go/internal/events"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/common"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/costledger"
+)
+
+const (
+	processMonitorCostCacheTTL    = 5 * time.Second
+	processMonitorGitCacheTTL     = 10 * time.Second
+	processMonitorGitProbeTimeout = 400 * time.Millisecond
+	processMonitorStuckThreshold  = 3 * time.Minute
+	processMonitorLoopTailEvents  = 40
+	processMonitorLoopRepeatLimit = 4
+)
+
+type processMonitorCostSnapshot struct {
+	turnCount   int
+	totalTokens int64
+	costUSD     float64
+	fetchedAt   time.Time
+}
+
+type processMonitorGitSnapshot struct {
+	branch       string
+	touchedFiles int
+	fetchedAt    time.Time
+}
+
+var (
+	processMonitorCostCache sync.Map // sessionID -> processMonitorCostSnapshot
+	processMonitorGitCache  sync.Map // dir -> processMonitorGitSnapshot
+)
+
+// populateProcessMonitorTelemetry fills the live Process Monitor fields on
+// ActiveSessionInfo (#4895): turns, tokens, cost, git branch / touched files,
+// and stuck/looping status. Every lookup is bounded and short-TTL cached so
+// polling stays cheap even with 10+ parallel agents.
+func (api *StreamingAPI) populateProcessMonitorTelemetry(info *ActiveSessionInfo) {
+	if api == nil || info == nil || strings.TrimSpace(info.SessionID) == "" {
+		return
+	}
+	now := time.Now()
+	api.populateSessionCostTelemetry(info, now)
+	if sessionNeedsLiveProcessMetrics(info) {
+		populateSessionGitTelemetry(info, now)
+		info.StuckReason = api.deriveSessionStuckReason(info, now)
+	}
+}
+
+func sessionNeedsLiveProcessMetrics(info *ActiveSessionInfo) bool {
+	if info == nil {
+		return false
+	}
+	if info.NeedsUserInput || info.HasRunningBackgroundAgents {
+		return true
+	}
+	switch strings.ToLower(strings.TrimSpace(info.DisplayStatus)) {
+	case "busy":
+		return true
+	}
+	switch strings.ToLower(strings.TrimSpace(info.Status)) {
+	case "running", "active", "in_progress", "waiting", "waiting_feedback":
+		return true
+	default:
+		return false
+	}
+}
+
+func sumCostSessionTokens(t costledger.SessionTokens) int64 {
+	return t.NewInput + t.CacheRead + t.CacheWrite + t.Output + t.Thinking
+}
+
+func (api *StreamingAPI) populateSessionCostTelemetry(info *ActiveSessionInfo, now time.Time) {
+	sessionID := strings.TrimSpace(info.SessionID)
+	if cached, ok := processMonitorCostCache.Load(sessionID); ok {
+		snap := cached.(processMonitorCostSnapshot)
+		if now.Sub(snap.fetchedAt) < processMonitorCostCacheTTL {
+			info.TurnCount = snap.turnCount
+			info.TotalTokens = snap.totalTokens
+			info.CostUSD = snap.costUSD
+			return
+		}
+	}
+
+	var snap processMonitorCostSnapshot
+	snap.fetchedAt = now
+
+	if api.costLedger != nil {
+		if cost, err := api.costLedger.SessionCost(sessionID); err == nil && cost != nil {
+			snap.costUSD = cost.TotalUSD
+			snap.totalTokens = sumCostSessionTokens(cost.Current.Tokens)
+			snap.turnCount = cost.Current.Calls
+			if cost.Earlier != nil {
+				snap.totalTokens += sumCostSessionTokens(cost.Earlier.Tokens)
+				snap.turnCount += cost.Earlier.Calls
+			}
+		}
+	}
+
+	if snap.turnCount == 0 && api.eventStore != nil {
+		snap.turnCount = countSessionTurnsFromEvents(api.eventStore.GetAllEventsRaw(sessionID))
+	}
+
+	processMonitorCostCache.Store(sessionID, snap)
+	info.TurnCount = snap.turnCount
+	info.TotalTokens = snap.totalTokens
+	info.CostUSD = snap.costUSD
+}
+
+func countSessionTurnsFromEvents(raw []events.Event) int {
+	turns := 0
+	for _, ev := range raw {
+		switch strings.ToLower(strings.TrimSpace(ev.Type)) {
+		case "user_message", "llm_generation_end":
+			turns++
+		}
+	}
+	return turns
+}
+
+func resolveSessionGitDir(info *ActiveSessionInfo) string {
+	if info == nil {
+		return ""
+	}
+	if cfg := common.GetSessionShellConfig(info.SessionID); cfg != nil {
+		if dir := strings.TrimSpace(cfg.WorkingDir); dir != "" {
+			if st, err := os.Stat(dir); err == nil && st.IsDir() {
+				return dir
+			}
+		}
+	}
+	if dir := strings.TrimSpace(info.WorkspacePath); dir != "" {
+		if st, err := os.Stat(dir); err == nil && st.IsDir() {
+			return dir
+		}
+	}
+	return ""
+}
+
+func populateSessionGitTelemetry(info *ActiveSessionInfo, now time.Time) {
+	dir := resolveSessionGitDir(info)
+	if dir == "" {
+		return
+	}
+	if cached, ok := processMonitorGitCache.Load(dir); ok {
+		snap := cached.(processMonitorGitSnapshot)
+		if now.Sub(snap.fetchedAt) < processMonitorGitCacheTTL {
+			info.GitBranch = snap.branch
+			info.TouchedFilesCount = snap.touchedFiles
+			return
+		}
+	}
+
+	snap := processMonitorGitSnapshot{fetchedAt: now}
+	ctx, cancel := context.WithTimeout(context.Background(), processMonitorGitProbeTimeout)
+	defer cancel()
+	if out, err := workspaceGitCommand(ctx, dir, "status", "--porcelain=v2", "--branch", "-z").Output(); err == nil {
+		repo := parseWorkspaceGitStatus(out)
+		branch := strings.TrimSpace(repo.Branch)
+		if branch == "(detached)" && len(repo.oid) >= 7 {
+			branch = repo.oid[:7]
+		}
+		if branch != "" && branch != "(detached)" {
+			snap.branch = branch
+		}
+		snap.touchedFiles = len(repo.Files)
+	}
+
+	processMonitorGitCache.Store(dir, snap)
+	info.GitBranch = snap.branch
+	info.TouchedFilesCount = snap.touchedFiles
+}
+
+func (api *StreamingAPI) deriveSessionStuckReason(info *ActiveSessionInfo, now time.Time) string {
+	if info == nil || info.NeedsUserInput {
+		return ""
+	}
+	running := strings.EqualFold(info.DisplayStatus, "busy") ||
+		strings.EqualFold(info.Status, "running") ||
+		strings.EqualFold(info.Status, "active") ||
+		strings.EqualFold(info.Status, "in_progress")
+	if !running {
+		return ""
+	}
+
+	if api.eventStore != nil {
+		if detectToolCallLoop(api.eventStore.GetAllEventsRaw(info.SessionID)) {
+			return "Looping"
+		}
+	}
+
+	var lastProgress time.Time
+	switch {
+	case info.RuntimeState != nil && !info.RuntimeState.LastProgressAt.IsZero():
+		lastProgress = info.RuntimeState.LastProgressAt
+	case !info.LastWorkedAt.IsZero():
+		lastProgress = info.LastWorkedAt
+	case !info.LastActivity.IsZero():
+		lastProgress = info.LastActivity
+	}
+	if !lastProgress.IsZero() && now.Sub(lastProgress) >= processMonitorStuckThreshold {
+		return "No progress >3m"
+	}
+	return ""
+}
+
+// detectToolCallLoop returns true when the tail of a session's events shows the
+// same tool failing or repeating consecutively without other progress.
+func detectToolCallLoop(raw []events.Event) bool {
+	if len(raw) == 0 {
+		return false
+	}
+	start := len(raw) - processMonitorLoopTailEvents
+	if start < 0 {
+		start = 0
+	}
+	lastTool := ""
+	streak := 0
+	for _, ev := range raw[start:] {
+		evType := strings.ToLower(strings.TrimSpace(ev.Type))
+		if evType == "user_message" || evType == "turn_complete" || evType == "agent_end" {
+			lastTool = ""
+			streak = 0
+			continue
+		}
+		if evType != "tool_call_error" {
+			continue
+		}
+		name := ""
+		if ev.Data != nil {
+			name = strings.TrimSpace(ev.Data.Component)
+		}
+		if name == "" {
+			name = strings.TrimSpace(ev.Error)
+		}
+		if name == "" {
+			name = "tool"
+		}
+		if name == lastTool {
+			streak++
+		} else {
+			lastTool = name
+			streak = 1
+		}
+	}
+	return streak >= processMonitorLoopRepeatLimit
+}
