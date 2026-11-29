@@ -270,32 +270,23 @@ as_app() {
 
 # --- 4. Download the build -------------------------------------------------------------------------------------
 say "Finding the newest server build"
-release_json="$(mktemp)"
-trap 'rm -f "$release_json"' EXIT
-if [[ -n "${BUILD_TAG:-}" ]]; then
-  curl -fsSL "https://api.github.com/repos/$BUILDS_REPO/releases/tags/$BUILD_TAG" > "$release_json"
+builds_download="https://github.com/$BUILDS_REPO/releases/download"
+if [[ -z "${BUILD_TAG:-}" ]]; then
+  # The build host keeps this pointer at the newest x86_64 build (deploy/common/publish-build.sh).
+  read -r BUILD_TAG BUILD_NAME MANIFEST_SHA < <(curl -fsSL "$builds_download/server-latest/latest.json" | python3 -c '
+import json, sys
+d = json.load(sys.stdin)
+print(d["tag"], d["build"], d["manifest_sha256"])') || die "could not read the newest build from $builds_download/server-latest/latest.json"
 else
-  curl -fsSL "https://api.github.com/repos/$BUILDS_REPO/releases?per_page=40" > "$release_json"
-fi
-read -r BUILD_TAG BUILD_NAME MANIFEST_SHA < <(python3 - "$release_json" <<'PY'
+  read -r BUILD_NAME MANIFEST_SHA < <(curl -fsSL "https://api.github.com/repos/$BUILDS_REPO/releases/tags/$BUILD_TAG" | python3 -c '
 import json, re, sys
-data = json.load(open(sys.argv[1]))
-for release in data if isinstance(data, list) else [data]:
-    tag = release.get("tag_name", "")
-    if not re.fullmatch(r"build-[0-9a-f]{8}", tag):
-        continue
-    if not any(a.get("name") == "build.tar.gz" for a in release.get("assets", [])):
-        continue
-    body = release.get("body") or ""
-    name = re.search(r"^build:\s*([0-9a-f]{8}-[0-9]{14})\s*$", body, re.M)
-    sha = re.search(r"^manifest-sha256:\s*([0-9a-f]{64})\s*$", body, re.M)
-    if name and sha:
-        print(tag, name.group(1), sha.group(1))
-        break
-else:
-    sys.exit("no published x86_64 server build was found")
-PY
-)
+body = json.load(sys.stdin).get("body") or ""
+name = re.search(r"^build:\s*(\S+)\s*$", body, re.M)
+sha = re.search(r"^manifest-sha256:\s*([0-9a-f]{64})\s*$", body, re.M)
+print(name.group(1), sha.group(1))') || die "could not read build $BUILD_TAG"
+fi
+[[ "$BUILD_TAG" =~ ^build-[0-9a-f]{8}$ && "$BUILD_NAME" =~ ^[0-9a-f]{8}-[0-9]{14}$ && "$MANIFEST_SHA" =~ ^[0-9a-f]{64}$ ]] \
+  || die "the build pointer is not valid ($BUILD_TAG)."
 PREBUILT="$APP/prebuilt/$BUILD_NAME"
 echo "Build: $BUILD_TAG ($BUILD_NAME)"
 if [[ ! -d "$PREBUILT" ]]; then

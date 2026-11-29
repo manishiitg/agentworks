@@ -130,7 +130,11 @@ class PublishTest(Base):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("already published", r.stdout)
         self.assertEqual([e for e in self.gh.log if e[0] == "POST" and "/upload/" in e[1]], uploads)
-        self.assertEqual(len(self.gh.releases), 2)
+        self.assertEqual(len(self.gh.releases), 3)  # the build, its CLI and the server-latest pointer
+        # The one-command server installer finds the newest build only through this pointer.
+        latest = next(a["data"] for a in self.gh.assets.values() if a["name"] == "latest.json")
+        manifest_sha = hashlib.sha256((self.build / "manifest.json").read_bytes()).hexdigest()
+        self.assertEqual(json.loads(latest), {"tag": TAG, "build": self.build.name, "manifest_sha256": manifest_sha})
 
     def test_arm_release_does_not_replace_or_prune_the_x86_release(self):
         self.env_file()
@@ -140,7 +144,7 @@ class PublishTest(Base):
         result = self.publish(arm, env={"BUILDS_KEEP_RELEASES": "1"})
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn(f"RELEASE_TAG={TAG}-arm64", result.stdout)
-        self.assertEqual({r["tag_name"] for r in self.gh.releases}, {TAG, TAG + "-arm64", "cli-" + self.build.name, "cli-" + arm.name})
+        self.assertEqual({r["tag_name"] for r in self.gh.releases}, {TAG, TAG + "-arm64", "cli-" + self.build.name, "cli-" + arm.name, "server-latest"})
         self.assertTrue(all(self.gh.assets[key]["data"] == data for key, data in x86_assets.items()))
         # Downloading an ARM tag must also pass the transport's tag validation.
         fetched = self.root / "fetched-arm"
@@ -163,7 +167,7 @@ class PublishTest(Base):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertNotIn(f"build {self.build.name} is already published", r.stdout)
         self.assertEqual(self.names(), ["SHA256SUMS", "build-trimmed.tar.gz", "build.tar.gz", "manifest.json"])
-        self.assertEqual(len(self.gh.releases), 2)
+        self.assertEqual(len(self.gh.releases), 3)
         self.assertEqual(rel["id"], next(r["id"] for r in self.gh.releases if r["tag_name"] == TAG))
         # A missing CLI archive is repaired without replacing the server bundle.
         cli = next(r for r in self.gh.releases if r["tag_name"] == "cli-" + self.build.name)
@@ -183,7 +187,7 @@ class PublishTest(Base):
         self.assertEqual(r.returncode, 0, r.stderr)
         manifest = next(a["data"] for a in self.gh.assets.values() if a["name"] == "manifest.json")
         self.assertEqual(manifest, (other / "manifest.json").read_bytes())
-        self.assertEqual(len(self.gh.releases), 3)
+        self.assertEqual(len(self.gh.releases), 4)
         self.assertEqual(len(self.names("cli-" + self.build.name)), 7)
         self.assertEqual(len(self.names("cli-" + other.name)), 7)
 

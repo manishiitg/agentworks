@@ -23,6 +23,7 @@ API = os.environ.get("GH_API_URL", "https://api.github.com").rstrip("/")
 UPLOAD = os.environ.get("GH_UPLOAD_URL", "https://uploads.github.com").rstrip("/")
 KEEP = int(os.environ.get("BUILDS_KEEP_RELEASES", "8"))
 TAG_RE = re.compile(r"^build-[0-9a-f]{8}(-arm64)?$")
+LATEST_TAG = "server-latest"
 ASSETS = ("build.tar.gz", "build-trimmed.tar.gz", "manifest.json", "SHA256SUMS")
 CLI_ASSETS = tuple("agentworks-" + target + (".exe" if target.startswith("windows-") else "") + ".gz"
                    for target in ("darwin-amd64", "darwin-arm64", "linux-amd64", "linux-arm64", "windows-amd64", "windows-arm64")) + ("SHA256SUMS",)
@@ -102,7 +103,10 @@ class Github:
     def releases(self):
         out, page = [], 1
         while True:
-            _, chunk = self.call("GET", f"/repos/{REPO}/releases?per_page=100&page={page}")
+            # GitHub lists at most 1000 releases and refuses a page past that with 422: stop there instead of failing.
+            status, chunk = self.call("GET", f"/repos/{REPO}/releases?per_page=100&page={page}", allow=(422,))
+            if status == 422:
+                return out
             out += chunk
             if len(chunk) < 100:
                 return out
@@ -307,8 +311,35 @@ def publish(build, cli_only=False):
                 raise Fatal(f"release {tag} is not complete after the upload")
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
+    if not tag.endswith("-arm64"):
+        point_server_latest(gh, tag, name, manifest_sha)
     prune(gh, tag)
     say(f"RELEASE_TAG={tag}")
+
+
+def point_server_latest(gh, tag, name, manifest_sha):
+    """The one-command server installer (deploy/server/install.sh) downloads server-latest/latest.json to find the newest x86_64 build:
+    the release list is sorted by tag, not date, and capped at 1000, so it cannot find the newest build itself."""
+    body = f"Points at the newest x86_64 server build (latest.json).\npoints-at: {tag} {manifest_sha}\n"
+    status, release = gh.call("GET", f"/repos/{REPO}/releases/tags/{LATEST_TAG}", allow=(404,))
+    if status == 200 and release.get("body") == body and any(a["name"] == "latest.json" and a.get("state") == "uploaded" for a in release.get("assets", [])):
+        return
+    if status == 404:
+        _, release = gh.call("POST", f"/repos/{REPO}/releases", {
+            "tag_name": LATEST_TAG, "name": LATEST_TAG, "body": body, "draft": False, "prerelease": True, "make_latest": "false"})
+    else:
+        gh.call("PATCH", f"/repos/{REPO}/releases/{release['id']}", {"body": body, "prerelease": True, "make_latest": "false"})
+    tmp = tempfile.mkdtemp(prefix=".publish-latest.")
+    try:
+        path = os.path.join(tmp, "latest.json")
+        with open(path, "w") as handle:
+            json.dump({"tag": tag, "build": name, "manifest_sha256": manifest_sha}, handle)
+            handle.write("\n")
+        gh.drop_assets(release["id"], only="latest.json")
+        gh.upload(release["id"], path, "latest.json")
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    say(f"{LATEST_TAG}/latest.json -> {tag}")
 
 
 def prune(gh, current):
