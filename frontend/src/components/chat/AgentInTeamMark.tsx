@@ -88,7 +88,7 @@ export function describeAgentShare(share?: AgentTeamShare): AgentShareDisplay | 
   return {
     headerLabel: 'Team · Full chat',
     shortLabel: 'Team',
-    tooltip: 'Full chat: everyone on the Team can ask it and read its chat',
+    tooltip: 'Full chat: everyone on the Team can read its chat and use Quick answer',
     tone: 'team-visible',
     chosen: false,
     hidden: false,

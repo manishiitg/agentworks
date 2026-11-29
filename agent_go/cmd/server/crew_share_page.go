@@ -410,16 +410,17 @@ const (
 	crewSharePublishedAction  = "This action comes from published source. Change its source and publish again."
 )
 
-// crewShareModeOptions are the four choices with their plain lines (#4863 adds Chat together). An agent on a Mac
+// crewShareModeOptions are the four choices with their plain lines (#4863 adds Chat together; owner, 30 Nov:
+// Full chat is read + Quick answer only, Chat together is direct messaging in chat). An agent on a Mac
 // answers only while that Mac is on, so its lines say what happens while it is off; an online agent is always on.
 func crewShareModeOptions(onMac, canPair bool) []crewShareChatOption {
 	agentOnly := "Teammates and their agents can ask it questions and hand it work. Your chat stays yours."
-	fullChat := "They can also read your whole chat live."
-	chatTogether := "They can also send messages directly into this chat, using this project's files and tools."
+	fullChat := "Teammates can read your whole chat live and use Quick answer without interrupting it."
+	chatTogether := "Teammates can read the chat and send messages directly in it, using this project's files and tools."
 	if onMac {
 		agentOnly += " It answers while your Mac is on."
-		fullChat = "They can also read your whole chat live, and read it even while your Mac is off."
-		chatTogether = "They can also send messages directly into this chat while your Mac is on. When your Mac is off, they can still read its copy."
+		fullChat = "Teammates can read your whole chat live, and use Quick answer even while your Mac is off."
+		chatTogether = "Teammates can read and send messages directly in this chat while your Mac is on. When your Mac is off, they can still read it and use Quick answer."
 	}
 	opts := []crewShareChatOption{
 		{Value: crewShareOnlyMe, Label: "Only me", Line: "Nobody else can ask it or see its chat."},

@@ -311,8 +311,10 @@ function TeamPairComposer({
  </section>
 }
 
-/** The bottom of a teammate's agent view (owner, 20 Nov): one consistent mode strip across Full chat and
- * Chat together (#4863: Message in chat replaces Ask <agent> while online, falling back to Quick answer offline). */
+/** The bottom of a teammate's agent view (owner, 30 Nov):
+ * - Chat together (online): Message in chat (with Quick answer / Use my agent in one strip); offline falls back to Quick answer.
+ * - Full chat: read + Quick answer only (no direct Ask <agent> box).
+ * - Agent only: Ask <agent> (and Use my agent) on the side. */
 export function TeamAgentAsk({tabId,note}:{tabId:string;note?:string}) {
  const identity=useTeammateChatIdentity(tabId)
  const canPairLive = Boolean(identity?.canPairWrite && identity.online !== false && identity.ask.target && identity.agentId)
@@ -320,7 +322,7 @@ export function TeamAgentAsk({tabId,note}:{tabId:string;note?:string}) {
  const [pairPrefill, setPairPrefill] = useState<{ text: string; n: number }>()
  useEffect(() => { setPairMode('pair') }, [tabId, identity?.agentId, canPairLive])
  if(!identity)return null
- const {name,person,place,online,working,ask,runtime,readable,own,canPairWrite,agentId}=identity
+ const {name,person,place,online,working,ask,runtime,readable,own,canPairWrite,agentId,hidden}=identity
  const canQuick = Boolean(readable && ask.address && own.length)
  const pairModes: ReadonlyArray<readonly ['pair' | 'quick' | 'copy', string]> = [
   ['pair', 'Message in chat'],
@@ -344,7 +346,10 @@ export function TeamAgentAsk({tabId,note}:{tabId:string;note?:string}) {
  const offlinePairNote = canPairWrite && online === false
   ? `${person}'s Mac is offline. You can read the saved copy or use Quick answer; messaging here resumes when ${person}'s Mac is back online.`
   : undefined
- return <TeammateAsk target={ask.target} address={ask.address} name={name} where={place} online={online} enabled={ask.enabled} agent={runtime} scope={`${tabId}:${ask.address||''}`} quick={quick} answersAbove={online!==false&&readable} note={offlinePairNote || note}
+ // Owner decision (30 Nov): Full chat is read + Quick answer only; direct Ask <agent> stays for Agent only.
+ const allowDirectAsk = Boolean(hidden || (!readable && !canPairWrite))
+ return <TeammateAsk target={ask.target} address={ask.address} name={name} person={person} where={place} online={online} enabled={ask.enabled} agent={runtime} scope={`${tabId}:${ask.address||''}`} quick={quick} answersAbove={online!==false&&readable} note={offlinePairNote || note}
+  allowDirectAsk={allowDirectAsk}
   forcedMode={canPairLive ? (pairMode === 'copy' ? 'copy' : 'quick') : undefined}
   customTop={canPairLive ? (extra => renderPairTop(pairMode, extra)) : undefined}
   onPairAsk={canPairLive ? (question => { setPairPrefill(old => ({ text: question, n: (old?.n || 0) + 1 })); setPairMode('pair') }) : undefined}/>
@@ -353,13 +358,13 @@ export function TeamAgentAsk({tabId,note}:{tabId:string;note?:string}) {
 export type OwnAskAgent={name:string;address:string;runtime:AskAgentRuntime}
 const QUICK_AGENT='agentworks:quick-answer-agent'
 
-export function TeammateAsk({target,address,name,where,online,enabled,scope,agent,quick,answersAbove,note,forcedMode,customTop,onPairAsk}:{target?:TeamTarget;address?:string;name:string;where:string;online?:boolean;enabled:boolean;scope:string;agent?:AskAgentRuntime;quick?:{agents:OwnAskAgent[];prompt:(question:string)=>string};answersAbove?:boolean;note?:string;forcedMode?:'quick'|'copy';customTop?:(extra?:ReactNode)=>ReactNode;onPairAsk?:(question:string)=>void}) {
+export function TeammateAsk({target,address,name,person,where,online,enabled,scope,agent,quick,answersAbove,note,allowDirectAsk=true,forcedMode,customTop,onPairAsk}:{target?:TeamTarget;address?:string;name:string;person?:string;where:string;online?:boolean;enabled:boolean;scope:string;agent?:AskAgentRuntime;quick?:{agents:OwnAskAgent[];prompt:(question:string)=>string};answersAbove?:boolean;note?:string;allowDirectAsk?:boolean;forcedMode?:'quick'|'copy';customTop?:(extra?:ReactNode)=>ReactNode;onPairAsk?:(question:string)=>void}) {
  const offline=online===false,canQuick=!!quick?.agents.length
- // Opens on Quick answer whenever you have an agent for it (owner, 26 Nov: "just ask the offline copies, not real time");
- // Ask <agent> is one click away.
- const [localMode,setMode]=useState<'agent'|'quick'|'copy'>(canQuick?'quick':'agent')
- useEffect(()=>{setMode(canQuick?'quick':'agent')},[scope,canQuick])
- const mode = forcedMode ?? localMode
+ // Full chat (allowDirectAsk=false) stays strictly on Quick answer; Agent only uses Ask <agent> (+ Use my agent).
+ const defaultMode: 'agent' | 'quick' = !allowDirectAsk || canQuick ? 'quick' : 'agent'
+ const [localMode,setMode]=useState<'agent'|'quick'|'copy'>(defaultMode)
+ useEffect(()=>{setMode(defaultMode)},[scope,defaultMode])
+ const mode = forcedMode ?? (!allowDirectAsk ? 'quick' : localMode)
  const [picked,setPicked]=useState(()=>{try{return localStorage.getItem(QUICK_AGENT)||''}catch{return ''}})
  const helper=quick?.agents.find(row=>row.address===picked)||quick?.agents[0]
  const quickAgent=mode==='quick'?helper:undefined,isQuick=!!quickAgent,isCopy=mode==='copy'&&!!address
@@ -378,17 +383,20 @@ export function TeammateAsk({target,address,name,where,online,enabled,scope,agen
   setAnswers(saveQuickAnswer(about.current,item));setOpenAnswer(item);setEarlierOpen(false)
  }
  const askAgent=(question:string)=>{dismiss();if(onPairAsk){onPairAsk(question);return}setMode('agent');setPrefill(old=>({text:question,n:(old?.n||0)+1}))}
+ const panelAsk = onPairAsk || allowDirectAsk ? askAgent : undefined
  // Shown whatever the mode: a Team view reload that briefly drops this agent's address also drops Quick answer.
  const above=earlierOpen&&answers.length?<QuickAnswerHistory name={name} items={answers} onOpen={item=>{setOpenAnswer(item);setEarlierOpen(false)}} onClose={dismiss}/>
-  :openAnswer?<QuickAnswerPanel target={target} read={teamAgentMail} name={name} item={openAnswer} earlier={answers.length} onDismiss={dismiss} onEarlier={()=>setEarlierOpen(true)} onAskAgent={askAgent}/>:undefined
+  :openAnswer?<QuickAnswerPanel target={target} read={teamAgentMail} name={name} item={openAnswer} earlier={answers.length} onDismiss={dismiss} onEarlier={()=>setEarlierOpen(true)} onAskAgent={panelAsk} askLabel={onPairAsk?'Send in chat':undefined}/>:undefined
  // Use my agent (owner, 29 Nov): copy what an agent of your own needs to talk to this one, to paste into its chat.
- const modes:ReadonlyArray<readonly ['agent'|'quick'|'copy',string]>=[['agent',`Ask ${name}`],...(canQuick?[['quick','Quick answer'] as const]:[]),...(address?[['copy','Use my agent'] as const]:[])]
+ const modes:ReadonlyArray<readonly ['agent'|'quick'|'copy',string]>=allowDirectAsk
+  ?[['agent',`Ask ${name}`],...(canQuick?[['quick','Quick answer'] as const]:[]),...(address?[['copy','Use my agent'] as const]:[])]
+  :[]
  const tips={agent:`Your message goes to ${name}.`,quick:`One of your own agents answers from what ${name} already said. ${name} isn't messaged.`,copy:`Copy a message for an agent of your own (Claude Code, Codex…) so it can talk to ${name} for you.`}
  const earlierButton = isQuick&&!above&&answers.length>0?<button type="button" className="text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline" onClick={()=>setEarlierOpen(true)}>Earlier quick answers ({answers.length})</button>:undefined
  const top=customTop?customTop(earlierButton):modes.length>1?<div className="mb-1 ml-0.5 flex items-center gap-2"><div role="radiogroup" aria-label="How to ask" className="inline-flex rounded-full border border-border bg-background p-0.5 text-xs">
   {modes.map(([value,text])=><button key={value} type="button" role="radio" aria-checked={mode===value} onClick={()=>setMode(value)} title={tips[value]}
    className={cn('rounded-full px-2.5 py-0.5 text-muted-foreground hover:text-foreground',mode===value&&'bg-muted font-semibold text-foreground')}>{text}</button>)}
- </div>{earlierButton}</div>:undefined
+ </div>{earlierButton}</div>:earlierButton?<div className="mb-1 ml-0.5 flex items-center gap-2">{earlierButton}</div>:undefined
  const copyText=(text:string)=>[`Talk to ${name}, a Team agent on ${where}, for me through AgentWorks.`,
   `- Send it messages with your AgentWorks messages tool: action "ask", target "${address}". Its answers come back to this chat.`,
   '- Keep using the same conversation for follow-ups, so we can go back and forth with it.',
@@ -401,11 +409,17 @@ export function TeammateAsk({target,address,name,where,online,enabled,scope,agen
    {quick!.agents.map(row=><option key={row.address} value={row.address}>{row.name}{row.address===quickAgent.address&&helperRuntime?` · ${helperRuntime}`:''}</option>)}
   </select>
  </label>:undefined
- const placeholder=isCopy?`Type what to ask ${name}, then Copy and paste it into your own agent's chat.`:quickAgent?`Your ${quickAgent.name} answers from what ${name} already said. ${name} isn't messaged.`
+ const quickOnlyUnavailable = !allowDirectAsk && !isQuick && !isCopy
+ const placeholder=isCopy?`Type what to ask ${name}, then Copy and paste it into your own agent's chat.`
+  :quickAgent?`Quick answer: your ${quickAgent.name} answers from what ${name} already said (${name} isn't messaged).`
+  :quickOnlyUnavailable?`Quick answer needs one of your own agents in this Team.`
   :offline?`Message ${name}. It answers when it's back online.`:`Message ${name}. It answers ${answersAbove?'in its chat above':'here'}.`
- return <AgentAskThread target={target} address={quickAgent?quickAgent.address:address} label={`Ask ${name}`} scope={scope} thread={isCopy?'copy':quickAgent?`quick:${quickAgent.address}`:'agent'} enabled={enabled} sender={quickAgent?quickAgent.name:name}
-  agent={isQuick?undefined:agent} answersAbove={!isQuick&&answersAbove} top={top} chip={chip} placeholder={placeholder} wrap={quickAgent&&quick?quick.prompt:undefined} onQuick={canQuick?()=>setMode('quick'):undefined} note={note} copy={isCopy?copyText:undefined}
+ const footerNote = !allowDirectAsk
+  ? (isCopy ? undefined : quickOnlyUnavailable ? `Full chat is read and Quick answer only. Add an agent in this Team for Quick answer, or ask ${person || 'the owner'} to turn on Chat together to message here.` : `Quick answer reads what ${name} already said without interrupting it.`)
+  : (!enabled?`You can't ask ${name} right now.`:offline&&!isQuick?`${where.charAt(0).toUpperCase()}${where.slice(1)} is offline. Your message reaches it when it's back.`:undefined)
+ return <AgentAskThread target={target} address={quickAgent?quickAgent.address:(allowDirectAsk||isCopy?address:undefined)} label={allowDirectAsk?`Ask ${name}`:`Quick answer about ${name}`} scope={scope} thread={isCopy?'copy':quickAgent?`quick:${quickAgent.address}`:'agent'} enabled={allowDirectAsk||isCopy?enabled:enabled&&isQuick} sender={quickAgent?quickAgent.name:name}
+  agent={isQuick||!allowDirectAsk?undefined:agent} answersAbove={allowDirectAsk&&!isQuick&&answersAbove} top={top} chip={chip} placeholder={placeholder} wrap={quickAgent&&quick?quick.prompt:undefined} onQuick={canQuick?()=>setMode('quick'):undefined} note={note} copy={isCopy?copyText:undefined}
   onSent={isQuick?sent:undefined} above={above} prefill={prefill}>
-  {!enabled?`You can't ask ${name} right now.`:offline&&!isQuick?`${where.charAt(0).toUpperCase()}${where.slice(1)} is offline. Your message reaches it when it's back.`:undefined}
+  {footerNote}
  </AgentAskThread>
 }
