@@ -340,23 +340,7 @@ slots() { env PRODUCT="$PRODUCT" SLOT_PREFIX=slot SLOT_COUNT="$SLOT_COUNT" bash 
 slots userns
 slots ensure
 
-# --- 7. Activate -------------------------------------------------------------------------------------------------
-say "Activating the release (copy, checks, restart)"
-as_app env PRODUCT="$PRODUCT" EXPECTED_PUBLIC_URL="$PUBLIC_URL" python3 "$SRC/deploy/rootless-linux/deployment_checks.py" preflight
-as_app env PRODUCT_CONFIG_DIR="$CONFIG" DRAIN_TIMEOUT_SECONDS=0 \
-  bash "$SRC/deploy/rootless-linux/build-and-activate.sh" "$PREBUILT/source" "$PRODUCT" --prebuilt "$PREBUILT"
-
-say "Finishing per-person accounts"
-slots native-session
-repair=/usr/local/libexec/agentworks-slot-repair-$PRODUCT.sh
-install -d -o root -g root -m 755 /usr/local/libexec
-install -o root -g root -m 700 "$SRC/deploy/common/provision-slots.sh" "$repair"
-env PRODUCT="$PRODUCT" SLOT_PREFIX=slot SLOT_COUNT="$SLOT_COUNT" bash "$repair" install-timer
-slots ensure
-slots userns-retire >/dev/null 2>&1 || true
-as_app env PRODUCT="$PRODUCT" EXPECTED_PUBLIC_URL="$PUBLIC_URL" python3 "$SRC/deploy/rootless-linux/deployment_checks.py" running
-
-# --- 8. HTTPS ------------------------------------------------------------------------------------------------------
+# --- 7. HTTPS (before the activation: its last check calls the public site) ------------------------------------------------------------------------------------------------------
 say "Configuring HTTPS for $DOMAIN"
 caddyfile=/etc/caddy/Caddyfile
 site="$DOMAIN {
@@ -376,6 +360,22 @@ if ! grep -q "^$DOMAIN {" "$caddyfile" 2>/dev/null; then
 fi
 systemctl enable caddy >/dev/null 2>&1 || true
 systemctl reload-or-restart caddy
+
+# --- 8. Activate -------------------------------------------------------------------------------------------------
+say "Activating the release (copy, checks, restart)"
+as_app env PRODUCT="$PRODUCT" EXPECTED_PUBLIC_URL="$PUBLIC_URL" python3 "$SRC/deploy/rootless-linux/deployment_checks.py" preflight
+as_app env PRODUCT_CONFIG_DIR="$CONFIG" DRAIN_TIMEOUT_SECONDS=0 \
+  bash "$SRC/deploy/rootless-linux/build-and-activate.sh" "$PREBUILT/source" "$PRODUCT" --prebuilt "$PREBUILT"
+
+say "Finishing per-person accounts"
+slots native-session
+repair=/usr/local/libexec/agentworks-slot-repair-$PRODUCT.sh
+install -d -o root -g root -m 755 /usr/local/libexec
+install -o root -g root -m 700 "$SRC/deploy/common/provision-slots.sh" "$repair"
+env PRODUCT="$PRODUCT" SLOT_PREFIX=slot SLOT_COUNT="$SLOT_COUNT" bash "$repair" install-timer
+slots ensure
+slots userns-retire >/dev/null 2>&1 || true
+as_app env PRODUCT="$PRODUCT" EXPECTED_PUBLIC_URL="$PUBLIC_URL" python3 "$SRC/deploy/rootless-linux/deployment_checks.py" running
 
 say "Waiting for $PUBLIC_URL"
 ok=0
