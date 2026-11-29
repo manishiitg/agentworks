@@ -1516,6 +1516,11 @@ export interface CostAggregate {
   unpriced_call_count?: number
   // Subset of unpriced calls with neither usage nor cost reported.
   missing_usage_call_count?: number
+  unpriced_prompt_tokens?: number
+  unpriced_completion_tokens?: number
+  unpriced_reasoning_tokens?: number
+  unpriced_cache_read_tokens?: number
+  unpriced_cache_write_tokens?: number
   // Sum of time spent waiting for LLM generations. This deliberately excludes
   // tool execution and queue time, so it is not a workflow wall-clock duration.
   llm_generation_duration_ms?: number
@@ -1612,6 +1617,7 @@ export interface CostOverviewItem extends CostOverviewAggregate {
 export interface CostOverviewUser extends CostOverviewAggregate {
   id: string
   name: string
+  kind?: 'user' | 'team' | 'bot' | 'unattributed'
   by_scope?: Record<string, CostAggregate>
   by_model?: Record<string, CostAggregate>
   by_work?: CostOverviewWork[]
@@ -1620,6 +1626,7 @@ export interface CostOverviewUser extends CostOverviewAggregate {
 export interface CostOverviewActor extends CostOverviewAggregate {
   id: string
   name: string
+  kind?: 'user' | 'team' | 'bot' | 'unattributed'
   by_scope?: Record<string, CostAggregate>
   by_model?: Record<string, CostAggregate>
 }
@@ -1653,6 +1660,8 @@ export interface CostOverview {
   from?: string
   to?: string
   total: CostOverviewAggregate
+  prev_total?: CostOverviewAggregate
+  by_date?: Record<string, CostOverviewAggregate>
   by_provider: Record<string, CostAggregate>
   by_model: Record<string, CostAggregate>
   items: CostOverviewItem[]

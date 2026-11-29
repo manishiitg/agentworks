@@ -20,11 +20,26 @@ export const inputTokens = (usage?: Partial<CostAggregate>) => {
 }
 
 // Cached input (context the AI re-reads each step) is shown apart from fresh input: it is most of the total
-// and costs about a tenth as much.
+// and costs about a tenth as much. Uses inputBreakdown so fresh input matches CostTokenBreakdown and KPI cards.
 export const tokenSummary = (usage: CostAggregate) => {
-  const cached = usage.cache_read_tokens ?? 0
-  const fresh = Math.max(0, inputTokens(usage) - cached)
-  return `${formatTokens(fresh)} fresh input · ${formatTokens(cached)} cached input · ${formatTokens(usage.completion_tokens ?? 0)} output`
+  const { fresh, cached, writes } = inputBreakdown(usage)
+  const parts = [`${formatTokens(fresh)} fresh input`]
+  if (writes > 0) parts.push(`${formatTokens(writes)} cache write`)
+  parts.push(`${formatTokens(cached)} cached input`)
+  parts.push(`${formatTokens(usage.completion_tokens ?? 0)} output`)
+  return parts.join(' · ')
+}
+
+export const billedPerUseUSD = (usage?: Partial<CostAggregate>) =>
+  (usage?.provider_actual_cost_usd ?? 0) + (usage?.token_estimate_cost_usd ?? 0)
+
+export const planEquivalentUSD = (usage?: Partial<CostAggregate>) =>
+  usage?.subscription_shadow_cost_usd ?? 0
+
+export const cacheHitPercent = (usage?: Partial<CostAggregate>): number | null => {
+  const { total, cached } = inputBreakdown(usage)
+  if (total <= 0) return null
+  return Math.min(100, (cached / total) * 100)
 }
 
 export const pricingCoverageText = (usage: CostAggregate) => {

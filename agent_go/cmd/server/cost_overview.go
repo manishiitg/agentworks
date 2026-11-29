@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/costledger"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/workspaceref"
@@ -40,6 +41,7 @@ type costOverviewItem struct {
 type costOverviewUser struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
+	Kind string `json:"kind,omitempty"`
 	costledger.UserAggregate
 	ByWork []*costOverviewWork `json:"by_work,omitempty"`
 }
@@ -47,6 +49,7 @@ type costOverviewUser struct {
 type costOverviewActor struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
+	Kind string `json:"kind,omitempty"`
 	costledger.UserAggregate
 }
 
@@ -82,6 +85,8 @@ type costOverviewResponse struct {
 	From           string                              `json:"from,omitempty"`
 	To             string                              `json:"to,omitempty"`
 	Total          costledger.Aggregate                `json:"total"`
+	PrevTotal      *costledger.Aggregate               `json:"prev_total,omitempty"`
+	ByDate         map[string]*costledger.Aggregate    `json:"by_date,omitempty"`
 	ByProvider     map[string]*costledger.Aggregate    `json:"by_provider"`
 	ByModel        map[string]*costledger.Aggregate    `json:"by_model"`
 	Items          []*costOverviewItem                 `json:"items"`
@@ -242,12 +247,35 @@ func costOverviewOwnerEmail(userID string) string {
 	return ""
 }
 
+func costOverviewUserKind(userID string) string {
+	if userID == "" {
+		return "unattributed"
+	}
+	if strings.HasPrefix(userID, "bot-") {
+		return "bot"
+	}
+	if strings.HasPrefix(userID, "team-") {
+		return "team"
+	}
+	return "user"
+}
+
 func costOverviewUserName(userID string) string {
 	if userID == "" {
 		return "Unattributed"
 	}
 	if strings.HasPrefix(userID, "bot-") {
 		return "Bot · " + userID
+	}
+	if projectID, ok := strings.CutPrefix(userID, "team-"); ok && projectID != "" {
+		if name := strings.TrimSpace(crewTeamProjectName(projectID)); name != "" && name != "Project" {
+			return "Team · " + name
+		}
+		short := projectID
+		if len(short) > 8 {
+			short = short[:8]
+		}
+		return "Team · " + short
 	}
 	return logUsernameForUserID(userID)
 }
@@ -257,6 +285,7 @@ func costOverviewUserName(userID string) string {
 // unattributed spend.
 func buildCostOverview(summary *costledger.Summary, visible func(id, kind string) bool, includeOther bool) *costOverviewResponse {
 	resp := &costOverviewResponse{
+		ByDate:        make(map[string]*costledger.Aggregate),
 		ByProvider:    make(map[string]*costledger.Aggregate),
 		ByModel:       make(map[string]*costledger.Aggregate),
 		Items:         []*costOverviewItem{},
@@ -313,6 +342,13 @@ func buildCostOverview(summary *costledger.Summary, visible func(id, kind string
 		}
 		return a.SessionID < b.SessionID
 	})
+	for workflowID, byDate := range summary.ByWorkflowDate {
+		root, _, _, _ := costOverviewRoot(workflowID)
+		if !allowed[root] {
+			continue
+		}
+		mergeAggregateMap(resp.ByDate, byDate)
+	}
 	for workflowID, byUser := range summary.ByWorkflowUser {
 		id, kind, name, _ := costOverviewRoot(workflowID)
 		if !allowed[id] {
@@ -324,7 +360,7 @@ func buildCostOverview(summary *costledger.Summary, visible func(id, kind string
 			}
 			user := users[userID]
 			if user == nil {
-				user = &costOverviewUser{ID: userID, Name: costOverviewUserName(userID)}
+				user = &costOverviewUser{ID: userID, Name: costOverviewUserName(userID), Kind: costOverviewUserKind(userID)}
 				users[userID] = user
 			}
 			mergeUserAggregate(&user.UserAggregate, aggregate)
@@ -333,7 +369,7 @@ func buildCostOverview(summary *costledger.Summary, visible func(id, kind string
 			}
 			actor := itemUsers[id][userID]
 			if actor == nil {
-				actor = &costOverviewActor{ID: userID, Name: user.Name}
+				actor = &costOverviewActor{ID: userID, Name: user.Name, Kind: user.Kind}
 				itemUsers[id][userID] = actor
 			}
 			mergeUserAggregate(&actor.UserAggregate, aggregate)
@@ -499,8 +535,28 @@ func buildCostOverview(summary *costledger.Summary, visible func(id, kind string
 	return resp
 }
 
+// costOverviewPreviousBounds returns the immediately preceding equal-length
+// YYYY-MM-DD range for a bounded [from, to] window.
+func costOverviewPreviousBounds(from, to string) (string, string, bool) {
+	start, err := time.Parse("2006-01-02", strings.TrimSpace(from))
+	if err != nil {
+		return "", "", false
+	}
+	end, err := time.Parse("2006-01-02", strings.TrimSpace(to))
+	if err != nil || end.Before(start) {
+		return "", "", false
+	}
+	days := int(end.Sub(start)/(24*time.Hour)) + 1
+	if days <= 0 || days > 366 {
+		return "", "", false
+	}
+	prevEnd := start.AddDate(0, 0, -1)
+	prevStart := prevEnd.AddDate(0, 0, -(days - 1))
+	return prevStart.Format("2006-01-02"), prevEnd.Format("2006-01-02"), true
+}
+
 // handleCostOverview is GET /api/cost/overview. Optional `from` and `to`
-// (YYYY-MM-DD, UTC) bound the range, as for /api/cost/summary.
+// (YYYY-MM-DD, display timezone) bound the range, as for /api/cost/summary.
 func (api *StreamingAPI) handleCostOverview(w http.ResponseWriter, r *http.Request) {
 	if !currentUserCanReviewCode(r) {
 		writeWorkflowPermissionDenied(w, "admin or project reviewer")
@@ -510,7 +566,9 @@ func (api *StreamingAPI) handleCostOverview(w http.ResponseWriter, r *http.Reque
 		http.Error(w, `{"error":"cost ledger not initialized"}`, http.StatusServiceUnavailable)
 		return
 	}
-	summary, err := api.costLedger.Summarize(r.URL.Query().Get("from"), r.URL.Query().Get("to"))
+	from := r.URL.Query().Get("from")
+	to := r.URL.Query().Get("to")
+	summary, err := api.costLedger.Summarize(from, to)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)
 		return
@@ -525,13 +583,21 @@ func (api *StreamingAPI) handleCostOverview(w http.ResponseWriter, r *http.Reque
 		}
 		return currentUserWorkflowAccess(r, id) != WorkflowAccessNone
 	}
-	resp := buildCostOverview(summary, visible, currentUserIsAdmin(r))
+	includeOther := currentUserIsAdmin(r)
+	resp := buildCostOverview(summary, visible, includeOther)
+	nameCostConversationRows(r.Context(), resp.ByConversation)
+	if prevFrom, prevTo, ok := costOverviewPreviousBounds(from, to); ok {
+		if prevSummary, prevErr := api.costLedger.Summarize(prevFrom, prevTo); prevErr == nil && prevSummary != nil {
+			prev := buildCostOverview(prevSummary, visible, includeOther)
+			total := prev.Total
+			resp.PrevTotal = &total
+		}
+	}
 	accounts, err := providerAccountsByID(r.Context())
 	if err != nil {
 		http.Error(w, "cannot load provider accounts", http.StatusInternalServerError)
 		return
 	}
-	includeOther := currentUserIsAdmin(r)
 	includedWork := func(id, kind string) bool {
 		if kind == costOverviewKindOther {
 			return includeOther

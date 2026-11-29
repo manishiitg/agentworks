@@ -103,7 +103,10 @@ func NativeEntry(base costledger.Entry, provider string, r nativeusage.Record) c
 		}
 	}
 	if err == nil && meta != nil {
-		if meta.ModelID != model {
+		// Accept exact model matches or explicit Claude Code retired-model replacements,
+		// while still rejecting generic default-model fallbacks for unknown IDs.
+		matched := meta.ModelID == model || (provider == "claude-code" && meta.ModelID == claudecode.CurrentClaudeCodeModel(model))
+		if !matched {
 			return e
 		}
 		prompt, out, cache := e.PromptTokens, e.CompletionTokens, e.CacheReadTokens

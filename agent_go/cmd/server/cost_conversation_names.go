@@ -11,9 +11,9 @@ import (
 // chat in its person's registry still holds the session, so there is no name left to show.
 const closedChatTitle = "Closed chat"
 
-// nameCostConversations gives each Crew conversation on a cost page the name people know it by: its tab's name (or
-// "Default agent"), the same name for a tab's earlier chats, or "Closed chat" when the tab is gone. Rows outside Crew
-// chats keep no title and the page falls back to the chat history title.
+// nameCostConversations gives each conversation on a cost page the name people know it by:
+// for Crew chats, its tab's name (or "Default agent"), the same name for a tab's earlier chats,
+// a saved chat-history title, or "Closed chat" when the tab is gone.
 func nameCostConversations(ctx context.Context, summary *costledger.Summary) {
 	if summary == nil {
 		return
@@ -30,24 +30,67 @@ func nameCostConversations(ctx context.Context, summary *costledger.Summary) {
 			rows = append(rows, row)
 		}
 	}
+	nameCostConversationRows(ctx, rows)
+}
+
+func nameCostConversationRows(ctx context.Context, rows []*costledger.ConversationAggregate) {
+	if len(rows) == 0 {
+		return
+	}
 	names := map[string]map[string]string{}
+	historyTitles := map[string]map[string]string{}
 	store := defaultProductConversationRegistryStore()
-	for _, row := range rows {
-		if row == nil || !strings.HasPrefix(row.SessionID, "product-") {
-			continue
+	lookupHistoryTitle := func(userID, workflowID, sessionID string) string {
+		if strings.TrimSpace(sessionID) == "" {
+			return ""
 		}
-		byUser, ok := names[row.UserID]
+		cacheKey := userID + "\x00" + workflowID
+		bySession, ok := historyTitles[cacheKey]
 		if !ok {
-			byUser = costConversationNames(ctx, store, row.UserID)
-			names[row.UserID] = byUser
+			bySession = map[string]string{}
+			if sessions, err := ListChatHistorySessions(userID, 200, 0, workflowID); err == nil {
+				for _, session := range sessions {
+					title := strings.TrimSpace(session.Title)
+					if title != "" && title != session.SessionID {
+						bySession[session.SessionID] = title
+					}
+				}
+			}
+			historyTitles[cacheKey] = bySession
 		}
-		if byUser == nil {
+		return bySession[sessionID]
+	}
+	for _, row := range rows {
+		if row == nil || strings.TrimSpace(row.Title) != "" {
 			continue
 		}
-		if name := byUser[row.SessionID]; name != "" {
-			row.Title = name
-		} else {
-			row.Title = closedChatTitle
+		if strings.HasPrefix(row.SessionID, "product-") {
+			byUser, ok := names[row.UserID]
+			if !ok {
+				byUser = costConversationNames(ctx, store, row.UserID)
+				names[row.UserID] = byUser
+			}
+			if byUser != nil {
+				if name := byUser[row.SessionID]; name != "" {
+					row.Title = name
+					continue
+				}
+			}
+			if title := lookupHistoryTitle(row.UserID, row.WorkflowID, row.SessionID); title != "" {
+				row.Title = title
+				continue
+			}
+			if byUser != nil {
+				row.Title = closedChatTitle
+			}
+			continue
+		}
+		if strings.HasPrefix(row.SessionID, "work:project:") {
+			row.Title = "Default agent"
+			continue
+		}
+		if title := lookupHistoryTitle(row.UserID, row.WorkflowID, row.SessionID); title != "" {
+			row.Title = title
 		}
 	}
 }

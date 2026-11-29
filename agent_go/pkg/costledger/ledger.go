@@ -333,6 +333,9 @@ type Summary struct {
 	// workflow access. Keep it out of the general summary response: that route
 	// has no per-workflow permission filter.
 	ByWorkflowUser map[string]map[string]*UserAggregate `json:"-"`
+	// ByWorkflowDate preserves daily totals per raw workflow_id so overview views
+	// can expose visibility-filtered daily trends without leaking private work.
+	ByWorkflowDate map[string]map[string]*Aggregate `json:"-"`
 	// These dimensions are internal until the cost overview has applied the
 	// caller's workflow access rules.
 	ByWorkflowBot map[string]map[string]*BotAggregate `json:"-"`
@@ -993,6 +996,7 @@ func addEntryToSummary(summary *Summary, date string, e Entry) {
 	addEntryToWorkflowBucket(summary, scope, e)
 	addEntryToSourceBucket(summary, scope, e)
 	addEntryToWorkflowUserBucket(summary, scope, e)
+	addEntryToWorkflowDateBucket(summary, date, e)
 	addEntryToBotAndMCPBuckets(summary, e)
 	addEntryToAccountSplit(summary, e)
 	executionID := strings.TrimSpace(e.ExecutionID)
@@ -1122,6 +1126,27 @@ func addEntryToBotAndMCPBuckets(summary *Summary, e Entry) {
 		}
 		actor.RecordedCostUSD += e.TotalCostUSD
 	}
+}
+
+func addEntryToWorkflowDateBucket(summary *Summary, date string, e Entry) {
+	if date == "" {
+		return
+	}
+	if summary.ByWorkflowDate == nil {
+		summary.ByWorkflowDate = make(map[string]map[string]*Aggregate)
+	}
+	workflowID := strings.TrimSpace(e.WorkflowID)
+	days := summary.ByWorkflowDate[workflowID]
+	if days == nil {
+		days = make(map[string]*Aggregate)
+		summary.ByWorkflowDate[workflowID] = days
+	}
+	bucket := days[date]
+	if bucket == nil {
+		bucket = &Aggregate{}
+		days[date] = bucket
+	}
+	bucket.add(e)
 }
 
 func addEntryToWorkflowUserBucket(summary *Summary, scope string, e Entry) {
