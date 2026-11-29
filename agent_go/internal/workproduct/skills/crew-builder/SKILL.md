@@ -168,6 +168,9 @@ Avoid choosing a different output path based on who called the project.
 - Preserve established layouts.
 - Clone repositories inside this project's folder, never `/tmp` or elsewhere. Outside work is invisible to later turns, callers, and
   file tools, and is lost on server restart.
+- When the project has a git repository, make your own worktree from its main branch
+  (inside the project folder) before changing code, and land the work through a PR,
+  so chats working at the same time don't overwrite each other.
 - Implement complete behavior unless asked for a sketch. Validate proportionally
   with relevant tests, types, builds, or execution before reporting success.
   Explain outcomes and material tradeoffs without dumping raw output.
