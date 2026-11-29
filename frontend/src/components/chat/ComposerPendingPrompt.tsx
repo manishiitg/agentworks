@@ -12,10 +12,11 @@ const BUTTON_TEXT: Record<string, string> = { Allow: 'Approve', Deny: 'Decline' 
 
 // A pending approval or question, docked just above the message box until it is answered, so it
 // cannot scroll away. The answered record stays in the conversation as before.
-export function ComposerPendingPrompt({ prompt, onAnswer, stepStat }: {
+export function ComposerPendingPrompt({ prompt, onAnswer, stepStat, onReviewPlan }: {
   prompt: CodingAgentQuestionPrompt
   onAnswer: CodingAgentQuestionAnswerHandler
   stepStat?: StepUsageBadge | null
+  onReviewPlan?: (plan: string) => void
 }) {
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState('')
@@ -38,8 +39,14 @@ export function ComposerPendingPrompt({ prompt, onAnswer, stepStat }: {
   }
   if (planOptions?.approve && planOptions.reject) {
     const { approve, reject } = planOptions
+    const planText = planFromQuestion(question.question)
     return <section className="mb-2 w-full px-3" data-testid="composer-pending-prompt" aria-live="polite">
-      <PlanLine plan={planFromQuestion(question.question)} typeChanges={question.allowOther} answer={{ busy: submitting, approve: () => void answer(approve.label), reject: () => void answer(reject.label) }} />
+      <PlanLine
+        plan={planText}
+        typeChanges={question.allowOther}
+        onReview={onReviewPlan ? () => onReviewPlan(planText) : undefined}
+        answer={{ busy: submitting, approve: () => void answer(approve.label), reject: () => void answer(reject.label) }}
+      />
       {error && <p role="alert" className="mt-1 text-xs text-destructive">{error}</p>}
     </section>
   }

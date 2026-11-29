@@ -35,6 +35,7 @@ import { ChatLinkStatus } from './chat/ChatLinkStatus'
 import { NotifyNudge } from './chat/NotifyNudge'
 import { ComposerPendingPrompt } from './chat/ComposerPendingPrompt'
 import { extractLastStepStats } from '../utils/mobileCompanion'
+import { openReviewPicker } from '../utils/secondOpinionReview'
 import { ContinueOnlinePlanCard } from './chat/ContinueOnline'
 import { currentTurnActivity } from '../utils/turnStart'
 import { codingAgentQuestionCards, questionsOfThisTurn, takesTypedAnswer, typedAnswers, withClosedQuestions, type CodingAgentQuestionAnswerHandler } from '../utils/codingAgentQuestions'
@@ -3842,6 +3843,7 @@ const ChatAreaInner = forwardRef((props: ChatAreaProps, ref: ForwardedRef<ChatAr
                     messageEdit={messageEdit}
                     onFixVisual={canFixVisual ? fixChatVisual : undefined}
                     onGoalCommand={activeTab?.metadata?.isViewOnly || observingOwnerTab || isReadOnlyRunView ? undefined : resendProductMessage}
+                    onReviewTurn={activeTab?.tabId && activeTab?.metadata?.agentProfileId === 'work' && activeTab.metadata.agentProfileConversationKey && activeTab.metadata.agentProfileTabCanWrite !== false && !activeTab.metadata.isViewOnly && !activeTab.metadata.isScheduledRun && !activeTab.metadata.isBotRun && !observingOwnerTab && !isReadOnlyRunView ? () => openReviewPicker(activeTab.tabId, { target: 'reply' }) : undefined}
                     streamingText={activeStreamingText}
                     streamingGeneration={streamingGeneration}
                     streamingChatUIMode={streamingChatUIMode}
@@ -3909,6 +3911,7 @@ const ChatAreaInner = forwardRef((props: ChatAreaProps, ref: ForwardedRef<ChatAr
                     messageEdit={messageEdit}
                     onFixVisual={canFixVisual ? fixChatVisual : undefined}
                     onGoalCommand={activeTab?.metadata?.isViewOnly || observingOwnerTab || isReadOnlyRunView ? undefined : resendProductMessage}
+                    onReviewTurn={activeTab?.tabId && activeTab?.metadata?.agentProfileId === 'work' && activeTab.metadata.agentProfileConversationKey && activeTab.metadata.agentProfileTabCanWrite !== false && !activeTab.metadata.isViewOnly && !activeTab.metadata.isScheduledRun && !activeTab.metadata.isBotRun && !observingOwnerTab && !isReadOnlyRunView ? () => openReviewPicker(activeTab.tabId, { target: 'reply' }) : undefined}
                     streamingText={activeStreamingText}
                     streamingGeneration={streamingGeneration}
                     streamingChatUIMode={streamingChatUIMode}
@@ -3934,7 +3937,13 @@ const ChatAreaInner = forwardRef((props: ChatAreaProps, ref: ForwardedRef<ChatAr
           this composer on its one persistent Chat; Workshop history is rendered
           outside ChatArea and therefore never exposes a composer. */}
       {canDockCodingAgentQuestion && dockedCodingAgentPrompt && (
-        <ComposerPendingPrompt key={`${dockedCodingAgentPrompt.provider}:${dockedCodingAgentPrompt.promptId}`} prompt={dockedCodingAgentPrompt} onAnswer={answerCodingAgentQuestion} stepStat={dockedPromptStepStat} />
+        <ComposerPendingPrompt
+          key={`${dockedCodingAgentPrompt.provider}:${dockedCodingAgentPrompt.promptId}`}
+          prompt={dockedCodingAgentPrompt}
+          onAnswer={answerCodingAgentQuestion}
+          stepStat={dockedPromptStepStat}
+          onReviewPlan={activeTab?.tabId && activeTab?.metadata?.agentProfileId === 'work' && activeTab.metadata.agentProfileConversationKey && activeTab.metadata.agentProfileTabCanWrite !== false && !activeTab.metadata.isViewOnly && !activeTab.metadata.isScheduledRun && !activeTab.metadata.isBotRun && !observingOwnerTab && !isReadOnlyRunView ? (planText) => openReviewPicker(activeTab.tabId, { target: 'plan', planText }) : undefined}
+        />
       )}
       {/* Continue online (#4520 v3): the Mac agent's plan, moved from here. The card belongs to the chat session that
           proposed it; the Mac's backend answers with nothing for every other chat. */}

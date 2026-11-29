@@ -8,6 +8,8 @@ import { NextStepsCard, NextStepsSlot, nextOptionMode, useNextSteps } from './ch
 import type { NextOption } from '../utils/nextSteps'
 import { BtwPanel } from './chat/BtwPanel'
 import { LimitsPanel } from './chat/LimitsPanel'
+import { SecondOpinionPanel } from './chat/SecondOpinionPanel'
+import { openReviewPicker } from '../utils/secondOpinionReview'
 import { TerminalCommandPopup } from './chat/TerminalResume'
 import { supportsNativeGoal } from '../utils/nativeGoalCapability'
 import type { NativeGoalUpdate } from '../../shared/session/transcript/nativeGoal'
@@ -3151,6 +3153,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
         <ChatComposerForm product={isProductSurface} onSubmit={handleSubmit} aboveCard={<>
           {activeTabId && <BtwPanel tabId={activeTabId} onAddToChat={text => { void routeSubmit(text, 'queue') }} />}
           {activeTabId && <LimitsPanel tabId={activeTabId} busy={isTurnInFlight} />}
+          {activeTabId && <SecondOpinionPanel tabId={activeTabId} workspacePath={agentProfileWorkspace || ''} onAddToChat={text => { void routeSubmit(text, 'queue') }} />}
           {nextSteps.steps && activeTabId && <NextStepsSlot tabId={activeTabId}><NextStepsCard steps={nextSteps.steps} shortcut={composerIdle} onDismiss={nextSteps.dismiss} modes={nextModes} onPick={pickNextOption} onTurnOff={tabSessionId ? () => { void changeChatContext(tabSessionId, { next_steps: false }) } : undefined} onTurnOn={tabSessionId ? () => { void changeChatContext(tabSessionId, { next_steps: true }) } : undefined} /></NextStepsSlot>}
           <div ref={setMicBannerHost} className="empty:hidden" />
           {requestedSkillId && <div className="mx-3 my-1 flex items-center gap-2 text-xs">
@@ -3651,6 +3654,17 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
                   goal={nativeGoalSupported && !isViewOnly ? { on: goalOn, running: chatGoal?.goal?.status === 'active' ? { objective: chatGoal.goal.objective, stopOnly: chatGoal.provider === 'agy-cli' } : undefined } : undefined}
                   onGoalToggle={toggleGoalMode} onGoalCommand={onGoalCommand} />}
                 {agentProfileId === 'work' && tabSessionId && <ContextRing sessionId={tabSessionId} busy={isTurnInFlight} />}
+                {agentProfileId === 'work' && activeTabId && tabSessionId && !isViewOnly && activeTab?.metadata?.agentProfileTabCanWrite !== false && activeTab?.metadata?.agentProfileConversationKey && !activeTab.metadata.isScheduledRun && !activeTab.metadata.isBotRun && (
+                  <button
+                    type="button"
+                    data-testid="composer-review-with-button"
+                    title="Ask another connected model to review the latest reply (/review)"
+                    onClick={() => openReviewPicker(activeTabId, { target: 'reply' })}
+                    className="rounded px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    Review with…
+                  </button>
+                )}
                 {agentProfileId === 'work' && <CodeChatConnectionStatus sessionId={activeTab?.sessionId || ''} />}
                 {/* A Code/Crew tab names its account: global:<provider> (or empty: the selected provider's server account) is a shared account with its own limit; anything else is the person's own. */}
                 <SharedTokenUsageChip accountProvider={sharedAccountProvider(activeTab?.metadata?.agentProfileConnectionID

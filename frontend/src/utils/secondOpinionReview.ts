@@ -1,0 +1,529 @@
+import { useMemo } from 'react'
+import { create } from 'zustand'
+import api, { agentApi } from '../services/api'
+import { useChatStore } from '../stores/useChatStore'
+import { buildCleanConversationItems } from './cleanConversation'
+import { forkChatTab } from './forkChatTab'
+import { readyCodingProviders } from './providerCatalogFilter'
+import type { AgentProfileProviderOption } from './agentProfileCapabilities'
+import type { ProviderConnection, ProviderManifestEntry } from '../services/llm-config-api'
+import type { PollingEvent } from '../services/api-types'
+
+// Second-model adversarial review ("Review with…" / /review).
+// Runs one fresh, read-only turn on a hidden copy of the chat (review- key) using another connected model
+// (or a clean-slate copy of the current model when only one provider is connected). The main chat keeps
+// working uninterrupted; the person picks which findings matter and clicks "Send findings to chat".
+
+export type ReviewSeverity = 'must_fix' | 'risk' | 'suggestion'
+export type ReviewTarget = 'reply' | 'plan'
+export type ReviewStatus = 'starting' | 'reviewing' | 'done' | 'failed'
+
+export interface ReviewFinding {
+  id: string
+  severity: ReviewSeverity
+  title: string
+  where?: string
+  detail: string
+  suggestedFix?: string
+  checked: boolean
+}
+
+export interface ReviewModelOption {
+  id: string
+  engine: string
+  provider: string
+  modelId: string
+  connectionId?: string
+  label: string
+  subtitle: string
+  isDifferentProvider: boolean
+  recommended: boolean
+}
+
+export interface ReviewItem {
+  id: string
+  target: ReviewTarget
+  focus: string
+  planText?: string
+  modelLabel: string
+  engine: string
+  provider: string
+  modelId: string
+  connectionId?: string
+  status: ReviewStatus
+  summary: string
+  findings: ReviewFinding[]
+  structured: boolean
+  rawAnswer: string
+  error?: string
+  at: number
+  conversationKey?: string
+  sessionId?: string
+  name?: string
+  prompt?: string
+}
+
+export interface ReviewPickerRequest {
+  target: ReviewTarget
+  planText?: string
+  initialFocus?: string
+  nonce: number
+}
+
+interface ReviewTabState {
+  items: ReviewItem[]
+  open: string | null
+  picker: ReviewPickerRequest | null
+}
+
+type ReviewView =
+  | { kind: 'picker'; picker: ReviewPickerRequest }
+  | { kind: 'item'; item: ReviewItem }
+  | null
+
+export const REVIEW_PROMPT_ANCHOR = '[Second-model review]'
+
+export const useSecondOpinionStore = create<{ byTab: Record<string, ReviewTabState> }>(() => ({ byTab: {} }))
+
+const EMPTY: ReviewTabState = { items: [], open: null, picker: null }
+const MAX_KEPT = 15
+const RUNNING = new Set(['active', 'running'])
+
+function updateTab(tabId: string, change: (tab: ReviewTabState) => ReviewTabState) {
+  useSecondOpinionStore.setState(state => ({ byTab: { ...state.byTab, [tabId]: change(state.byTab[tabId] ?? EMPTY) } }))
+}
+
+function updateItem(tabId: string, id: string, change: Partial<ReviewItem>) {
+  updateTab(tabId, tab => ({ ...tab, items: tab.items.map(item => item.id === id ? { ...item, ...change } : item) }))
+}
+
+export function secondOpinionView(tab: ReviewTabState | undefined): ReviewView {
+  if (!tab) return null
+  if (tab.picker) return { kind: 'picker', picker: tab.picker }
+  if (!tab.open) return null
+  const item = tab.items.find(entry => entry.id === tab.open)
+  return item ? { kind: 'item', item } : null
+}
+
+export function useSecondOpinionView(tabId: string | null): ReviewView {
+  const tab = useSecondOpinionStore(state => tabId ? state.byTab[tabId] : undefined)
+  return useMemo(() => secondOpinionView(tab), [tab])
+}
+
+function sourceTab(tabId: string) {
+  const tab = useChatStore.getState().chatTabs[tabId]
+  const usable = tab?.metadata?.agentProfileId === 'work'
+    && tab.metadata.agentProfileConversationKey
+    && tab.metadata.agentProfileTabCanWrite !== false
+    && !tab.metadata.isViewOnly
+    && !tab.metadata.isScheduledRun
+    && !tab.metadata.isBotRun
+  return usable ? tab : undefined
+}
+
+export function reviewUnavailableReason(tabId: string): string | null {
+  return sourceTab(tabId) ? null : 'Open one of your own project chats to ask another model to review it.'
+}
+
+export function openReviewPicker(tabId: string, opts?: { target?: ReviewTarget; planText?: string; initialFocus?: string }) {
+  const reason = reviewUnavailableReason(tabId)
+  if (reason) {
+    useChatStore.getState().addToast(reason, 'info')
+    return
+  }
+  updateTab(tabId, tab => ({
+    ...tab,
+    picker: {
+      target: opts?.target ?? 'reply',
+      planText: opts?.planText,
+      initialFocus: opts?.initialFocus,
+      nonce: Date.now(),
+    },
+  }))
+}
+
+export function closeReviewPicker(tabId: string) {
+  updateTab(tabId, tab => ({ ...tab, picker: null }))
+}
+
+function providerShortLabel(option: AgentProfileProviderOption, manifestEntry?: ProviderManifestEntry): string {
+  const raw = (option.label || manifestEntry?.display_name || option.provider || option.id || '').trim()
+  return raw || option.id
+}
+
+function ownDefaultConnection(accounts: ProviderConnection[] | null, provider: string): string | undefined {
+  return accounts
+    ?.filter(account => account.provider === provider
+      && (account.relation ?? (account.scope === 'global' ? 'server' : 'own')) === 'own'
+      && account.usable !== false && account.configured !== false)
+    .sort((a, b) => String(b.updated_at || '').localeCompare(String(a.updated_at || '')))[0]?.id
+}
+
+function preferredProviderRank(provider: string, currentProvider: string | undefined): number {
+  const cur = (currentProvider || '').toLowerCase()
+  const p = provider.toLowerCase()
+  if (cur.includes('claude')) {
+    if (p.includes('codex')) return 0
+    if (p.includes('agy') || p.includes('gemini')) return 1
+    if (p.includes('cursor')) return 2
+    return 3
+  }
+  if (p.includes('claude')) return 0
+  if (p.includes('codex')) return 1
+  if (p.includes('agy') || p.includes('gemini')) return 2
+  return 3
+}
+
+/**
+ * Builds the reviewer model list from the profile's options, live provider manifest, and usable accounts.
+ * Different providers are listed first (with the top one marked recommended); the current provider is kept
+ * last as a clean-slate fresh-chat fallback.
+ */
+export function buildReviewModelOptions(
+  profileOptions: AgentProfileProviderOption[],
+  accounts: ProviderConnection[] | null,
+  currentProvider: string | undefined,
+  currentModelId: string | undefined,
+  providerManifest: ProviderManifestEntry[],
+): { options: ReviewModelOption[]; hasDifferentProvider: boolean } {
+  const ready = accounts === null ? [] : readyCodingProviders(providerManifest, accounts)
+  const readyById = new Map(ready.map(entry => [entry.id, entry]))
+  const usableProviders = new Set(
+    accounts === null
+      ? []
+      : profileOptions
+        .map(option => option.provider || option.id)
+        .filter(provider => readyById.has(provider) && accounts.some(a => a.provider === provider && a.usable !== false && a.configured !== false)),
+  )
+
+  const seenProviders = new Set<string>()
+  const different: ReviewModelOption[] = []
+  let sameProviderOption: ReviewModelOption | null = null
+
+  for (const option of profileOptions) {
+    const provider = (option.provider || option.id || '').trim()
+    if (!provider || seenProviders.has(provider)) continue
+    if (accounts !== null && !usableProviders.has(provider)) continue
+    seenProviders.add(provider)
+
+    const manifestEntry = readyById.get(provider) ?? providerManifest.find(entry => entry.id === provider)
+    const isSame = Boolean(currentProvider && provider === currentProvider)
+    const modelId = isSame
+      ? (currentModelId || option.model_id || manifestEntry?.models?.[0]?.model_id || '')
+      : (option.model_id || manifestEntry?.models?.[0]?.model_id || '')
+    const modelName = manifestEntry?.models?.find(m => m.model_id === modelId)?.model_name || modelId
+    const baseLabel = providerShortLabel(option, manifestEntry)
+    const displayLabel = modelName && !baseLabel.toLowerCase().includes(modelName.toLowerCase())
+      ? `${baseLabel} · ${modelName}`
+      : baseLabel
+    const connectionId = ownDefaultConnection(accounts, provider)
+
+    if (isSame) {
+      sameProviderOption = {
+        id: `${option.id}:fresh`,
+        engine: option.id,
+        provider,
+        modelId,
+        connectionId,
+        label: `${displayLabel} (fresh chat)`,
+        subtitle: 'Same provider, clean slate without earlier momentum',
+        isDifferentProvider: false,
+        recommended: false,
+      }
+    } else {
+      different.push({
+        id: option.id,
+        engine: option.id,
+        provider,
+        modelId,
+        connectionId,
+        label: displayLabel,
+        subtitle: 'Different provider · independent second look',
+        isDifferentProvider: true,
+        recommended: false,
+      })
+    }
+  }
+
+  different.sort((a, b) => preferredProviderRank(a.provider, currentProvider) - preferredProviderRank(b.provider, currentProvider))
+  if (different.length > 0) different[0] = { ...different[0], recommended: true }
+
+  const combined = sameProviderOption ? [...different, sameProviderOption] : different
+  return { options: combined, hasDifferentProvider: different.length > 0 }
+}
+
+/** Matches `/review codex check edge cases` or `/review check edge cases` against available reviewer options. */
+export function parseReviewSlashArgs(
+  rawArgs: string,
+  options: ReviewModelOption[],
+): { option?: ReviewModelOption; focus: string } {
+  const trimmed = rawArgs.trim()
+  if (!trimmed) return { option: options[0], focus: '' }
+  const space = trimmed.indexOf(' ')
+  const first = (space >= 0 ? trimmed.slice(0, space) : trimmed).toLowerCase()
+  const rest = space >= 0 ? trimmed.slice(space + 1).trim() : ''
+
+  const matched = options.find(opt => {
+    const tokens = [opt.engine, opt.provider, opt.label, opt.modelId].join(' ').toLowerCase()
+    return first.length >= 3 && tokens.includes(first)
+  })
+  if (matched) return { option: matched, focus: rest }
+  return { option: options[0], focus: trimmed }
+}
+
+function normalizeSeverity(raw: unknown): ReviewSeverity {
+  const value = String(raw ?? '').trim().toLowerCase().replace(/[\s-]+/g, '_')
+  if (value === 'must_fix' || value === 'critical' || value === 'high' || value === 'blocker' || value === 'error' || value === 'bug') {
+    return 'must_fix'
+  }
+  if (value === 'risk' || value === 'medium' || value === 'warning' || value === 'warn') {
+    return 'risk'
+  }
+  return 'suggestion'
+}
+
+export function severityLabel(severity: ReviewSeverity): string {
+  if (severity === 'must_fix') return 'Must fix'
+  if (severity === 'risk') return 'Risk'
+  return 'Suggestion'
+}
+
+/**
+ * Parses the fenced ```review-findings JSON block (or fallback JSON object) from a reviewer reply.
+ * Returns structured:false when the model responded in plain prose so the UI can render Markdown cleanly.
+ */
+export function parseReviewFindings(raw: string): { summary: string; findings: ReviewFinding[]; structured: boolean } {
+  const text = raw.trim()
+  if (!text) return { summary: '', findings: [], structured: false }
+
+  const candidates: string[] = []
+  const fenced = text.match(/```(?:review-findings|json)\s*([\s\S]*?)```/i)
+  if (fenced?.[1]) candidates.push(fenced[1].trim())
+  const firstBrace = text.indexOf('{')
+  const lastBrace = text.lastIndexOf('}')
+  if (firstBrace >= 0 && lastBrace > firstBrace) candidates.push(text.slice(firstBrace, lastBrace + 1))
+
+  for (const candidate of candidates) {
+    try {
+      const parsed = JSON.parse(candidate) as { summary?: unknown; findings?: unknown }
+      if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.findings)) continue
+      const summary = typeof parsed.summary === 'string' ? parsed.summary.trim() : ''
+      const findings: ReviewFinding[] = []
+      parsed.findings.forEach((entry, index) => {
+        if (!entry || typeof entry !== 'object') return
+        const row = entry as Record<string, unknown>
+        const title = String(row.title ?? '').trim()
+        const detail = String(row.detail ?? row.description ?? '').trim()
+        if (!title && !detail) return
+        const severity = normalizeSeverity(row.severity)
+        const where = String(row.where ?? row.location ?? '').trim() || undefined
+        const suggestedFix = String(row.suggested_fix ?? row.suggestedFix ?? row.fix ?? '').trim() || undefined
+        findings.push({
+          id: `finding-${index + 1}`,
+          severity,
+          title: title || detail.slice(0, 90),
+          where,
+          detail: detail || title,
+          suggestedFix,
+          checked: severity !== 'suggestion',
+        })
+      })
+      return { summary, findings, structured: true }
+    } catch {
+      // Try next candidate or fall back to raw prose.
+    }
+  }
+  return { summary: '', findings: [], structured: false }
+}
+
+/** Reads only the reviewer's reply after the anchored review prompt in the hidden copy's events. */
+export function reviewAnswerFromEvents(events: PollingEvent[], anchorPrompt: string): { answer: string; error: string; asked: boolean } {
+  const items = buildCleanConversationItems(events)
+  const wanted = anchorPrompt.trim() || REVIEW_PROMPT_ANCHOR
+  let anchor = -1
+  items.forEach((item, index) => {
+    if ((item.role === 'user' || item.role === 'continuity') && (item.content.includes(wanted) || item.content.includes(REVIEW_PROMPT_ANCHOR))) {
+      anchor = index
+    }
+  })
+  if (anchor < 0) return { answer: '', error: '', asked: false }
+  const after = items.slice(anchor + 1)
+  const answer = after.filter(item => item.role === 'assistant').map(item => item.content.trim()).filter(Boolean).join('\n\n')
+  const error = after.filter(item => item.role === 'error').map(item => item.content.trim()).filter(Boolean).at(-1) ?? ''
+  return { answer, error, asked: true }
+}
+
+function errorText(cause: unknown, fallback: string): string {
+  const detail = (cause as { response?: { data?: { error?: string | { message?: string } } } })?.response?.data?.error
+  const message = typeof detail === 'string' ? detail : detail?.message
+  return message || fallback
+}
+
+export async function startSecondOpinion(
+  tabId: string,
+  pick: ReviewModelOption,
+  opts?: { target?: ReviewTarget; focus?: string; planText?: string },
+): Promise<void> {
+  const sourceKey = sourceTab(tabId)?.metadata?.agentProfileConversationKey
+  if (!sourceKey) return
+  const target: ReviewTarget = opts?.target ?? 'reply'
+  const focus = (opts?.focus ?? '').trim()
+  const planText = opts?.planText
+  const id = `review-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+  const item: ReviewItem = {
+    id,
+    target,
+    focus,
+    planText,
+    modelLabel: pick.label,
+    engine: pick.engine,
+    provider: pick.provider,
+    modelId: pick.modelId,
+    connectionId: pick.connectionId,
+    status: 'starting',
+    summary: '',
+    findings: [],
+    structured: false,
+    rawAnswer: '',
+    at: Date.now(),
+  }
+  updateTab(tabId, tab => ({ items: [item, ...tab.items].slice(0, MAX_KEPT), open: id, picker: null }))
+
+  try {
+    const { data } = await api.post<{
+      conversation_key: string
+      session_id: string
+      name: string
+      prompt?: string
+      model_id?: string
+      provider?: string
+    }>('/api/agent-profiles/work/conversation/fork', {
+      conversation_key: sourceKey,
+      review: {
+        engine: pick.engine,
+        model_id: pick.modelId || undefined,
+        connection_id: pick.connectionId || undefined,
+        focus: focus || undefined,
+        target,
+        plan_text: target === 'plan' ? planText : undefined,
+      },
+    })
+    updateItem(tabId, id, {
+      status: 'reviewing',
+      conversationKey: data.conversation_key,
+      sessionId: data.session_id,
+      name: data.name,
+      prompt: data.prompt || REVIEW_PROMPT_ANCHOR,
+      ...(data.model_id ? { modelId: data.model_id } : {}),
+      ...(data.provider ? { provider: data.provider } : {}),
+    })
+  } catch (cause) {
+    updateItem(tabId, id, {
+      status: 'failed',
+      error: errorText(cause, `Could not start review with ${pick.label}. Try another model or retry.`),
+    })
+  }
+}
+
+export async function pollSecondOpinion(tabId: string, item: ReviewItem): Promise<boolean> {
+  if (!item.sessionId || item.status !== 'reviewing') return false
+  const response = await agentApi.getRecentSessionEvents(item.sessionId)
+  const { answer, error, asked } = reviewAnswerFromEvents(response.events ?? [], item.prompt || REVIEW_PROMPT_ANCHOR)
+  if (!asked) return true
+  const running = RUNNING.has(String(response.session_status ?? ''))
+  if (!running && (answer || error)) {
+    if (answer) {
+      const parsed = parseReviewFindings(answer)
+      updateItem(tabId, item.id, {
+        status: 'done',
+        rawAnswer: answer,
+        summary: parsed.summary,
+        findings: parsed.findings,
+        structured: parsed.structured,
+      })
+    } else {
+      updateItem(tabId, item.id, { status: 'failed', error })
+    }
+    return false
+  }
+  if (answer && answer !== item.rawAnswer) updateItem(tabId, item.id, { rawAnswer: answer })
+  return true
+}
+
+export function toggleReviewFinding(tabId: string, reviewId: string, findingId: string) {
+  updateTab(tabId, tab => ({
+    ...tab,
+    items: tab.items.map(item => item.id !== reviewId ? item : {
+      ...item,
+      findings: item.findings.map(f => f.id === findingId ? { ...f, checked: !f.checked } : f),
+    }),
+  }))
+}
+
+export function selectReviewFindings(tabId: string, reviewId: string, mode: 'all' | 'issues' | 'none') {
+  updateTab(tabId, tab => ({
+    ...tab,
+    items: tab.items.map(item => item.id !== reviewId ? item : {
+      ...item,
+      findings: item.findings.map(f => ({
+        ...f,
+        checked: mode === 'all' ? true : mode === 'issues' ? f.severity !== 'suggestion' : false,
+      })),
+    }),
+  }))
+}
+
+async function removeReviewCopy(conversationKey: string, sessionId?: string) {
+  if (sessionId) await agentApi.stopSession(sessionId).catch(() => undefined)
+  for (let attempt = 0; attempt < 6; attempt += 1) {
+    try {
+      const preview = await agentApi.previewAgentRemoval('work', conversationKey)
+      await agentApi.closeAgentProfileSideChat('work', conversationKey, preview.confirmation, {})
+      return
+    } catch {
+      await new Promise(resolve => setTimeout(resolve, 1000))
+    }
+  }
+}
+
+export function dismissSecondOpinion(tabId: string, id: string) {
+  const item = useSecondOpinionStore.getState().byTab[tabId]?.items.find(entry => entry.id === id)
+  updateTab(tabId, tab => ({ ...tab, open: tab.open === id ? null : tab.open }))
+  if (!item?.conversationKey) return
+  const { conversationKey, sessionId } = item
+  updateItem(tabId, id, {
+    conversationKey: undefined,
+    sessionId: undefined,
+    ...(item.status === 'reviewing' ? { status: 'failed', error: 'Cancelled before the review finished.' } : {}),
+  })
+  void removeReviewCopy(conversationKey, item.status === 'reviewing' ? sessionId : undefined)
+}
+
+export async function keepSecondOpinionAsTab(tabId: string, id: string): Promise<void> {
+  const item = useSecondOpinionStore.getState().byTab[tabId]?.items.find(entry => entry.id === id)
+  if (!item?.conversationKey || item.status !== 'done') return
+  const kept = await forkChatTab(tabId, {
+    conversationKey: item.conversationKey,
+    name: item.name || `Review (${item.modelLabel})`,
+  })
+  if (kept) dismissSecondOpinion(tabId, id)
+}
+
+/** Formats selected findings (or the raw prose review) into one clear follow-up message for the main chat. */
+export function formatReviewFindingsForChat(
+  item: Pick<ReviewItem, 'modelLabel' | 'target' | 'findings' | 'structured' | 'rawAnswer'>,
+): string {
+  const chosen = item.findings.filter(f => f.checked)
+  if (item.structured && chosen.length > 0) {
+    const scope = item.target === 'plan' ? 'for the proposed plan' : ''
+    const header = `Please address ${chosen.length === 1 ? 'this finding' : `these ${chosen.length} findings`} from ${item.modelLabel}${scope ? ` ${scope}` : ''}:`
+    const lines = chosen.map((f, index) => {
+      const where = f.where ? ` (${f.where})` : ''
+      const fix = f.suggestedFix ? ` — ${f.suggestedFix}` : f.detail && f.detail !== f.title ? ` — ${f.detail}` : ''
+      return `${index + 1}. [${severityLabel(f.severity)}] ${f.title}${where}${fix}`
+    })
+    return `${header}\n${lines.join('\n')}`
+  }
+  const quote = item.rawAnswer.trim().split('\n').map(line => `> ${line}`).join('\n')
+  return `Second-model review from ${item.modelLabel}:\n${quote}\n\nPlease address any valid points above.`
+}

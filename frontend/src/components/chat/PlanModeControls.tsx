@@ -9,7 +9,7 @@ type PlanAnswer = { approve: () => void; reject: () => void; busy?: boolean }
 const buttonClass = 'rounded-md px-2.5 py-1 text-xs font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50'
 
 /** One slim line for a plan: title, step count, its first line and the answer buttons. */
-export function PlanLine({ plan, agent, answer, outcome, typeChanges, start }: {
+export function PlanLine({ plan, agent, answer, outcome, typeChanges, start, onReview }: {
   plan: string
   agent?: string
   answer?: PlanAnswer
@@ -19,12 +19,14 @@ export function PlanLine({ plan, agent, answer, outcome, typeChanges, start }: {
   typeChanges?: boolean
   // Codex and Cursor: their plan is a reply; one step starts the work.
   start?: () => void
+  // Optional second-model review trigger before approving or rejecting the plan.
+  onReview?: () => void
 }) {
   const [open, setOpen] = useState(false)
   const summary = summarizePlan(plan)
   const meta = [summary.steps ? `${summary.steps} step${summary.steps === 1 ? '' : 's'}` : '', agent || ''].filter(Boolean).join(' · ')
   const view = <button type="button" onClick={() => setOpen(true)} className="rounded px-1.5 py-1 text-xs font-medium text-primary hover:bg-primary/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">View plan</button>
-  const pane = open && <PlanPane plan={summary.body} title={summary.title} meta={meta} answer={outcome ? undefined : answer} typeChanges={typeChanges} onClose={() => setOpen(false)} />
+  const pane = open && <PlanPane plan={summary.body} title={summary.title} meta={meta} answer={outcome ? undefined : answer} typeChanges={typeChanges} onReview={outcome ? undefined : onReview} onClose={() => setOpen(false)} />
   if (outcome) {
     return <div className="flex w-full min-w-0 items-center gap-2 rounded-lg border border-border bg-card px-2.5 py-1 text-xs" data-testid="plan-line" data-outcome={outcome}>
       {outcome === 'approved' ? <Check className="h-3.5 w-3.5 shrink-0 text-green-600 dark:text-green-400" aria-hidden="true" /> : <X className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />}
@@ -43,6 +45,7 @@ export function PlanLine({ plan, agent, answer, outcome, typeChanges, start }: {
       {meta && <span className="shrink-0 text-xs text-muted-foreground">{meta}</span>}
       <span className="ml-auto flex shrink-0 items-center gap-1.5">
         {view}
+        {onReview && <button type="button" onClick={onReview} className={`${buttonClass} border border-border bg-background hover:bg-muted`}>Review with…</button>}
         {start && <button type="button" onClick={start} className={`${buttonClass} bg-primary text-primary-foreground hover:bg-primary/90`}>Start</button>}
         {answer && <>
           <button type="button" disabled={answer.busy} onClick={answer.reject} className={`${buttonClass} border border-border bg-background hover:bg-muted`}>Reject</button>
@@ -57,7 +60,7 @@ export function PlanLine({ plan, agent, answer, outcome, typeChanges, start }: {
 }
 
 /** The full plan beside the chat, so the conversation stays where it is. Narrow windows get it over the chat. */
-export function PlanPane({ plan, title, meta, answer, typeChanges, onClose }: { plan: string; title: string; meta?: string; answer?: PlanAnswer; typeChanges?: boolean; onClose: () => void }) {
+export function PlanPane({ plan, title, meta, answer, typeChanges, onReview, onClose }: { plan: string; title: string; meta?: string; answer?: PlanAnswer; typeChanges?: boolean; onReview?: () => void; onClose: () => void }) {
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') onClose() }
     window.addEventListener('keydown', onKey)
@@ -75,10 +78,13 @@ export function PlanPane({ plan, title, meta, answer, typeChanges, onClose }: { 
     <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
       <MarkdownRenderer content={plan} className="text-sm" />
     </div>
-    {answer && <footer className="flex items-center justify-end gap-2 border-t border-border px-3 py-2.5">
+    {(answer || onReview) && <footer className="flex items-center justify-end gap-2 border-t border-border px-3 py-2.5">
       <span className="mr-auto text-[11px] text-muted-foreground">{typeChanges ? 'Or type changes in the message box' : 'Reject, then say what to change'}</span>
-      <button type="button" disabled={answer.busy} onClick={done(answer.reject)} className={`${buttonClass} border border-border bg-background hover:bg-muted`}>Reject</button>
-      <button type="button" disabled={answer.busy} onClick={done(answer.approve)} className={`${buttonClass} bg-primary text-primary-foreground hover:bg-primary/90`}>Approve</button>
+      {onReview && <button type="button" onClick={done(onReview)} className={`${buttonClass} border border-border bg-background hover:bg-muted`}>Review with…</button>}
+      {answer && <>
+        <button type="button" disabled={answer.busy} onClick={done(answer.reject)} className={`${buttonClass} border border-border bg-background hover:bg-muted`}>Reject</button>
+        <button type="button" disabled={answer.busy} onClick={done(answer.approve)} className={`${buttonClass} bg-primary text-primary-foreground hover:bg-primary/90`}>Approve</button>
+      </>}
     </footer>}
   </aside>, document.body)
 }

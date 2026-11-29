@@ -1,7 +1,8 @@
-import { Gauge, GitFork, Layers, MessageCircleQuestion } from 'lucide-react'
+import { Gauge, GitFork, Layers, MessageCircleQuestion, Sparkles } from 'lucide-react'
 import { forkChatTab } from '../utils/forkChatTab'
 import { askBtw, btwUnavailableReason, showBtwHistory } from '../utils/btwSideQuestion'
 import { openLimitsPanel } from '../utils/chatLimitsPanel'
+import { openReviewPicker, reviewUnavailableReason } from '../utils/secondOpinionReview'
 import { useChatStore } from '../stores/useChatStore'
 import type { CommandDefinition } from './types'
 import { changeChatContext } from '../products/work/ChatContextItems'
@@ -48,5 +49,17 @@ export const sessionCommands: CommandDefinition[] = [{
     // /btw alone lists earlier side questions and leaves "/btw " in the box to type the next one.
     showBtwHistory(ctx.activeTabId)
     ctx.setInputText('/btw ')
+  },
+}, {
+  // Independent second-model review on a fresh hidden copy of this chat (secondOpinionReview.ts).
+  command: 'review',
+  description: 'Ask another connected model to review the latest reply or plan',
+  icon: <Sparkles className="h-4 w-4" />,
+  modes: ['multi-agent'],
+  source: 'builtin',
+  validate: ctx => ctx.tabSessionId ? reviewUnavailableReason(ctx.activeTabId) : 'Send a message first to start this chat.',
+  execute: ctx => {
+    const focus = ctx.beforeSlash.trim()
+    openReviewPicker(ctx.activeTabId, { target: 'reply', initialFocus: focus || undefined })
   },
 }]
