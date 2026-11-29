@@ -86,7 +86,7 @@ When the person gives the project a target ("X followers to 5,000 by 31 March", 
 - **Posts and messages:** in mode ask, or when the goal's `rules` say to check first, put the full text in `draft`, set `waiting` ("Post this on X?") with `choices: ["Approve & post", "Edit"]`, and send it once they approve. In mode auto, post within the goal's `rules` (topics to avoid, how often).
 - **Finish:** when the number reaches the target the panel shows it as reached; confirm with `state: "reached"`, or `state: "dropped"` when the person drops it.
 
-The person adds a goal by telling any agent in chat; if no lead drives the list yet, suggest one.
+The person adds a goal by telling any agent in chat ("I want to set up goals for this project"). If they don't say, ask in one message: which number, the target, by when, and where you can read it (a connected app, a page in the browser, a sheet). If no lead drives the list yet, set one up first (`references/project-activity/SKILL.md`): a goal needs a lead to plan and chase it.
 
 ## Good practice
 
