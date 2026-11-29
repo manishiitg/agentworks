@@ -71,7 +71,12 @@ func (api *StreamingAPI) sendCrewAgentFromSyncedCopy(t crewTeam, maker, recipien
 func (api *StreamingAPI) forkCrewAgentFromSyncedCopy(t crewTeam, a crewTeamRegisteredAgent, recipient string, self bool, now time.Time) (offer crewAgentFork, err error) {
 	binding, ok := crewOfflineRowBinding(t, a)
 	if !ok {
-		return offer, crewAgentCopyRefusal("This agent's chat is not on the server yet. It is copied after sharing; try again in a minute.")
+		who := crewPersonShortName(a.OwnerID)
+		if a.InTeam && a.Rule.ChatShare == crewChatShareAgent {
+			// Agent only keeps the chat on its person's Mac: there is nothing on the server to copy.
+			return offer, crewAgentCopyRefusal(who + " shares this agent, not its chat, so it can't be copied. Ask " + who + " to switch it to Full chat.")
+		}
+		return offer, crewAgentCopyRefusal("This agent's chat hasn't reached the server yet. " + who + "'s Mac sends it while it is on; try again in a minute.")
 	}
 	dir, err := crewOfflineDirectory(t.ProjectID, a.ID)
 	if err != nil {

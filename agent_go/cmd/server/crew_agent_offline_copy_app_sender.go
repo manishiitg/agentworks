@@ -88,6 +88,46 @@ func (api *StreamingAPI) syncCrewOfflineAppProjectNow(ctx context.Context, user,
 	return nil
 }
 
+// crewOfflineAppProjectJobs coalesces Team record changes per Mac Crew: one project sync at a time, plus one more if
+// the record changed again meanwhile.
+var crewOfflineAppProjectJobs sync.Map // project -> *crewOfflineAppJob
+
+// queueCrewOfflineAppProject brings this Mac Crew's shared chats up to date on the server after its Team record
+// changed. A chat that just became Full chat was never sent (a copy only followed a finished turn), so Fork refused
+// it as "not on the server yet" until the agent next answered. Unshared chats cost one status call each.
+func (api *StreamingAPI) queueCrewOfflineAppProject(user, project string) {
+	if user == "" || project == "" {
+		return
+	}
+	job := &crewOfflineAppJob{}
+	if current, busy := crewOfflineAppProjectJobs.LoadOrStore(project, job); busy {
+		crewOfflineAppJobs.Lock()
+		current.(*crewOfflineAppJob).again = true
+		crewOfflineAppJobs.Unlock()
+		return
+	}
+	go func() {
+		for {
+			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
+			err := api.syncCrewOfflineAppProjectNow(ctx, user, project)
+			cancel()
+			if err != nil {
+				log.Printf("[AGENT_OFFLINE_COPY] project=%s event=team_change_sync_failed error_type=%T", project, err)
+			}
+			crewOfflineAppJobs.Lock()
+			again := job.again
+			job.again = false
+			if !again {
+				crewOfflineAppProjectJobs.Delete(project)
+			}
+			crewOfflineAppJobs.Unlock()
+			if !again {
+				return
+			}
+		}
+	}()
+}
+
 func (api *StreamingAPI) syncCrewOfflineAppNow(ctx context.Context, user, session, workspace string) error {
 	key := user + "\x00" + session
 	job := &crewOfflineAppJob{}

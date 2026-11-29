@@ -68,7 +68,6 @@ export function ShareCrew({ projectId, onBack, goOnline }: { projectId: string; 
 }
 
 /** Team › Agents: teammates first, then own sharing cards and actions, then "Who can use these". */
-const copySize = (bytes: number) => bytes < 1 << 20 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / (1 << 20)).toFixed(bytes < 10 << 20 ? 1 : 0)} MB`
 
 function ShareAgents({ page, target, projectId, onPeople }: { page: CrewSharePage; target: TeamTarget; projectId: string; onPeople: () => void }) {
   const [wizard, setWizard] = useState('')
@@ -84,8 +83,9 @@ function ShareAgents({ page, target, projectId, onPeople }: { page: CrewSharePag
           // The row opens the agent's chat (#4730): its conversation when shared live, else its Ask box; its purpose is under the name.
           const open = item.terminal_agent_id ? () => openTerminalConversation(projectId, target, { id: item.terminal_agent_id!, name: item.name }) : item.key ? () => openTeammateAgent(projectId, item.key!, item.owner_id) : undefined
           const ask = item.address ? () => toOwnAgent(projectId, `Ask ${person.name}'s ${item.name} (${item.address}): `) : undefined
-          const status = <><span className="font-medium text-foreground">{item.name}</span> <span className={`text-xs ${item.working ? 'text-emerald-600 dark:text-emerald-400' : 'text-muted-foreground'}`}>· {item.line}</span>{!!item.copy_bytes && <span className="text-xs text-muted-foreground" title="Size of its conversation copy online"> · {copySize(item.copy_bytes)} online</span>}</>
-          const about = <><span className="block truncate">{status}</span>{item.purpose && <span className="block truncate text-xs text-muted-foreground" title={item.purpose}>{item.purpose}</span>}</>
+          const status = <><span className="font-medium text-foreground">{item.name}</span> <span className={`text-xs ${item.working ? 'text-emerald-600 dark:text-emerald-400' : 'text-muted-foreground'}`}>· {item.line}</span></>
+          // Its chat copy on the server (the server's line: copied, size and when, or still copying): what Fork reads.
+          const about = <><span className="block truncate">{status}</span>{item.purpose && <span className="block truncate text-xs text-muted-foreground" title={item.purpose}>{item.purpose}</span>}{item.copy_line && <span className="block truncate text-[11px] text-muted-foreground" title={item.copy_line}>{item.copy_line}</span>}</>
           return <div key={person.name + item.name + item.line} className="flex items-center gap-2 px-3 py-1.5 text-sm hover:bg-muted/50">
             {open ? <button type="button" title={`Open ${person.name}'s ${item.name}`} onClick={open} className="min-w-0 flex-1 text-left">{about}</button> : <span className="min-w-0 flex-1">{about}</span>}
             {item.agent_id && <ForkTeammateAgent target={target} agent={item.agent_id} name={item.name} label="Fork" />}
@@ -190,6 +190,7 @@ export function ShareAgentCard({ agent, target, projectId, compact = false, defa
   </div>
   const summary = ask?.summary && <p role="note" className={`${compact ? "mb-2 px-1" : "my-2"} text-xs leading-relaxed text-muted-foreground`}>{ask.summary}</p>
   const settings = <>
+    {ask?.copy_line && <p className="mb-1 text-[11px] text-muted-foreground">{ask.copy_line}</p>}
     {ask?.setup_ask&&<button type="button" onClick={explain} className="text-[11px] text-primary hover:underline">✦ Ask AI to explain</button>}
     {ask && (ask.note || (!ask.can_change && ask.fixed)) && <p className="mt-1.5 text-xs text-amber-600 dark:text-amber-400">{ask.note || ask.fixed}</p>}
     {ask?.can_edit && <div className="mt-2 min-w-0 divide-y divide-border/50">

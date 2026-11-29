@@ -359,14 +359,16 @@ export type CrewShareAsk = { on: boolean; can_change: boolean; fixed?: string; n
   title: string; line: string; summary?: string; uses_line?: string;
   chat_share: string; share: string; share_options: { value: string; label: string; line: string; setup_ask?: string }[]; rules_label: string; setup_ask?: string
   /** #4715: sharing needs both; needs_setup sends a share option's setup_ask to the agent's own chat instead of saving. */
-  purpose: string; limits: string; needs_setup: boolean; change_ask?: string }
+  purpose: string; limits: string; needs_setup: boolean; change_ask?: string
+  /** Its chat copy on the server: copied (size, when), copying, or why not (crew_share_page.go crewOfflineCopyLine). */
+  copy_line?: string }
 export type CrewShareAction = { name: string; title: string; line?: string; inputs: string[]; on: boolean; can_change: boolean; fixed?: string; starts: string; who: string }
 /** team/team_key/row/members: an online project's agent, shared in the Team the project is in (crew_share_page.go). */
 export type CrewShareAgent = { key: string; name: string; line?: string; hint?: string; ask?: CrewShareAsk; team?: string; team_key?: string; team_name?: string; row?: TeamTabAgent; members?: TeamTabPerson[] }
 /** The one "Actions" group (crew_share_page.go crewShareActionsGroup). */
 export type CrewShareActionsGroup = { hidden?: boolean; title: string; line: string; rows: CrewShareAction[]; setup_ask?: string; wizard_for?: string }
 /** What other people share with the viewer (crew_share_page.go crewShareSharedWithYou): people, then their agents and actions. */
-export type CrewShareShared = AvatarFields & { name: string; role: string; where?: string; items: { name: string; line: string; purpose?: string; working?: boolean; watch?: boolean; address?: string; key?: string; owner_id?: string; terminal_agent_id?: string; agent_id?: string; copy_bytes?: number }[] }
+export type CrewShareShared = AvatarFields & { name: string; role: string; where?: string; items: { name: string; line: string; purpose?: string; working?: boolean; watch?: boolean; address?: string; key?: string; owner_id?: string; terminal_agent_id?: string; agent_id?: string; copy_line?: string }[] }
 /** Share › Slack's Who can talk to it (crew_share_page.go crewShareSlack): one line per rule, then a note. */
 export type CrewShareSlack = { rules: { allowed: boolean; where?: string; line: string }[]; note?: string }
 export type CrewSharePage = { options: CrewShareOption[]; slack?: CrewShareSlack; agents: CrewShareAgent[]; agents_intro: string; agents_empty?: string; agents_setup_ask?: string; who_can_use: string; actions_group: CrewShareActionsGroup; shared_with_you: CrewShareShared[] }

@@ -84,7 +84,7 @@ export function WorkContextPanel({ workspacePath, projectId = '', profileId = 'w
   const access = section('access')?.access
   const accessTree = access?.tree || []
   const apps = (data?.sections || []).flatMap(item => item.rows).filter(row => row.destination?.startsWith('mcp:'))
-  const documents = (section('dashboards')?.rows || []).map((row, order) => ({ id: row.id, title: row.label, path: row.path!, order, motion: row.motion, artifact: row.artifact }))
+  const documents = (section('dashboards')?.rows || []).filter(row => !row.artifact).map((row, order) => ({ id: row.id, title: row.label, path: row.path!, order, motion: row.motion, artifact: row.artifact }))
   const browserRow = section('browser')?.rows[0]
   const browser = { connected: browserRow?.connected === true, name: browserRow?.label === 'Browser' ? undefined : browserRow?.label, label: browserRow?.detail || (section('browser')?.error ? 'Unable to check' : 'Checking…') }
   const menuOptions = { panels, enabledPanels, projectId }

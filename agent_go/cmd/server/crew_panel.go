@@ -652,7 +652,7 @@ func (api *StreamingAPI) handleCrewPanel(w http.ResponseWriter, r *http.Request)
 func crewPanelDashboardLine(sections []crewPanelSection) {
 	var access *crewPanelAccess
 	accessAt := -1
-	listed, items := false, []crewAccessDashboard{}
+	listed, items, artifacts := false, []crewAccessDashboard{}, 0
 	for i := range sections {
 		switch s := &sections[i]; s.ID {
 		case "access":
@@ -660,7 +660,11 @@ func crewPanelDashboardLine(sections []crewPanelSection) {
 		case "dashboards":
 			listed = s.Error == ""
 			for _, row := range s.Rows {
-				if row.Path != "" {
+				// The project's list is its dashboards only (owner, 29 Nov: "dashboards and artifacts are different");
+				// artifacts stay on the Artifacts page the header opens.
+				if row.Artifact {
+					artifacts++
+				} else if row.Path != "" {
 					items = append(items, crewAccessDashboard{ID: row.ID, Name: firstNonEmptyTrimmed(row.Label, "Dashboard"), Path: row.Path})
 				}
 			}
@@ -671,7 +675,7 @@ func crewPanelDashboardLine(sections []crewPanelSection) {
 	}
 	// A copy: the cached section shares its Access, and adding the line in place would add it again on every read.
 	shown := *access
-	shown.Tree = crewAccessWithDashboard(access.Tree, crewAccessDashboardLine(items))
+	shown.Tree = crewAccessWithDashboard(access.Tree, crewAccessDashboardLine(items, artifacts))
 	sections[accessAt].Access = &shown
 }
 
