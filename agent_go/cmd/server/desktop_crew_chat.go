@@ -428,6 +428,22 @@ func (api *StreamingAPI) desktopCrewChatSessions(ctx context.Context, project, p
 	return out, nil
 }
 
+// desktopCrewConversationSessionID resolves the local session ID for one relayed
+// conversation so desktopRelayFollowers can subscribe directly to eventStore
+// push notifications instead of polling on a 700 ms timer (#5070).
+func (api *StreamingAPI) desktopCrewConversationSessionID(ctx context.Context, project, pair, conversation string) string {
+	tabs, err := api.desktopCrewChatSessions(ctx, project, pair)
+	if err != nil {
+		return ""
+	}
+	for sessionID, tab := range tabs {
+		if tab.Record.ConversationID == conversation {
+			return sessionID
+		}
+	}
+	return ""
+}
+
 // desktopCrewExistingChatStatus reads only existing, currently admitted local tabs.
 // PLAT-746-876: a polling read must not initialize the default agent or another conversation.
 func (api *StreamingAPI) desktopCrewExistingChatStatus(ctx context.Context, claims *UserClaims, profile agentprofiles.Profile, project string, call crewChatCall) crewChatResult {
