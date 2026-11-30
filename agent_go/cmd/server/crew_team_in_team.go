@@ -244,7 +244,8 @@ func crewTeamOwnAgent(ctx context.Context, project, person, key string) (crewTea
 		if !crewTeamSourceRowAdmits(t, person, t.Agents[row.ID]) {
 			continue
 		}
-		if row.ID == key || row.ChatKey == key || row.Tab == key || main && row.Tab == macDefaultTab {
+		if by := crewTeamOwnAgentMatch(row, key, main); by != "" {
+			log.Printf("[CREW_TEAM] project=%s event=agent_matched user=%s key=%q agent=%s by=%s", project, logUsernameForUserID(person), key, row.ID, by)
 			return t, row.ID, nil
 		}
 	}
@@ -258,13 +259,34 @@ func crewTeamOwnAgent(ctx context.Context, project, person, key string) (crewTea
 		}
 	}
 	if len(named) == 1 {
+		log.Printf("[CREW_TEAM] project=%s event=agent_matched user=%s key=%q agent=%s by=name", project, logUsernameForUserID(person), key, named[0].ID)
 		return t, named[0].ID, nil
 	}
 	if crewServerProjectBuilder(project, person) {
 		return crewServerEnsureOwnAgent(ctx, project, person, key)
 	}
-	log.Printf("[CREW_TEAM] project=%s event=agent_rule_refused user=%s agent=%q on_mac=%t own_agents=%d same_name=%d", project, logUsernameForUserID(person), key, crewTeamAgentOnMac(t, person), len(rows), len(named))
+	tabs := []string{}
+	for _, row := range rows {
+		tabs = append(tabs, row.Tab)
+	}
+	// own_tabs: the tabs the key was compared with, so a key in an unknown form shows next to the ones it missed.
+	log.Printf("[CREW_TEAM] project=%s event=agent_rule_refused user=%s agent=%q on_mac=%t own_agents=%d same_name=%d own_tabs=%q reason=%q", project, logUsernameForUserID(person), key, crewTeamAgentOnMac(t, person), len(rows), len(named), strings.Join(tabs, ","), "no own agent has this ID, chat, tab or name")
 	return t, "", errCrewTeamAgentNotYours
+}
+
+// crewTeamOwnAgentMatch says which of the row's identities the key named ("" when none), for the agent_matched line.
+func crewTeamOwnAgentMatch(row crewTeamAgent, key string, main bool) string {
+	switch {
+	case row.ID == key:
+		return "id"
+	case row.ChatKey == key:
+		return "chat"
+	case row.Tab == key:
+		return "tab"
+	case main && row.Tab == macDefaultTab:
+		return "default"
+	}
+	return ""
 }
 
 // setCrewTeamAgentChoice saves the person's own In team / Only me for one of their agents. Only the agent's own

@@ -152,7 +152,7 @@ func (api *StreamingAPI) crewRelayRegister(ctx context.Context, claims *UserClai
 		old.mu.Unlock()
 		old.close()
 	}
-	log.Printf("[CREW_RELAY] connect owner=%s device=%s mac=%q crews=%d", sanitizeUserIDForPath(claims.UserID), hello.DeviceID, sock.name, len(sock.twins))
+	log.Printf("[CREW_RELAY] connect owner=%s device=%s mac=%q app_version=%q crews=%d", sanitizeUserIDForPath(claims.UserID), hello.DeviceID, sock.name, sock.version, len(sock.twins))
 	sock.mu.Lock()
 	for project := range sock.twins {
 		publishCrewPanelChanged(project)

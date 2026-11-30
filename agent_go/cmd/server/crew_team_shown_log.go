@@ -1,0 +1,47 @@
+package server
+
+import (
+	"fmt"
+	"log"
+	"strings"
+	"sync"
+)
+
+// crewTeamShownRows remembers, per Team, viewer and agent, the sharing state last served for the viewer's own agent,
+// so a row is logged when what the person sees changes, not on every poll.
+var crewTeamShownRows sync.Map
+
+// logCrewTeamShownRows logs what the Team tab, the share card and the agent header show for the viewer's own agents
+// (Team decision logging, owner 30 Nov): the shown sharing next to the saved record, with mismatch= naming any field
+// the screen shows differently from what is saved. One line per change; nothing on an unchanged read.
+func logCrewTeamShownRows(t crewTeam, viewer string, rows []crewTeamTabAgent) {
+	for _, row := range rows {
+		if !row.Mine || row.ID == "" {
+			continue
+		}
+		purposeSet, limitsSet := strings.TrimSpace(row.Purpose) != "", strings.TrimSpace(row.WhenOthersAsk) != ""
+		shown := fmt.Sprintf("in_team=%t chat_share=%q needs_setup=%t purpose_set=%t limits_set=%t can_change=%t place=%s",
+			row.InTeam, row.ChatShare, row.NeedsSetup, purposeSet, limitsSet, row.CanChange, row.Place)
+		saved, mismatch := "saved=none", []string{}
+		if a, ok := t.Agents[row.ID]; ok {
+			savedPurpose := strings.TrimSpace(a.Purpose) != ""
+			saved = fmt.Sprintf("saved_in_team=%t saved_chat_share=%q saved_purpose_set=%t", a.InTeam, a.Rule.ChatShare, savedPurpose)
+			if a.InTeam != row.InTeam {
+				mismatch = append(mismatch, "in_team")
+			}
+			if a.Rule.ChatShare != row.ChatShare {
+				mismatch = append(mismatch, "chat_share")
+			}
+			if savedPurpose != purposeSet {
+				mismatch = append(mismatch, "purpose")
+			}
+		}
+		line := shown + " " + saved
+		key := t.ProjectID + "|" + viewer + "|" + row.ID
+		if previous, ok := crewTeamShownRows.Load(key); ok && previous == line {
+			continue
+		}
+		crewTeamShownRows.Store(key, line)
+		log.Printf("[CREW_TEAM] project=%s event=agent_row_shown user=%s agent=%s tab=%s %s mismatch=%q", t.ProjectID, logUsernameForUserID(viewer), row.ID, row.Tab, line, strings.Join(mismatch, ","))
+	}
+}
