@@ -60,6 +60,31 @@ var allowedClientChatTelemetryPhases = map[string]bool{
 	"terminal_ready":   true, // one of the terminal view's own loads (metadata, history)
 }
 
+const clientChatTimelineSlowMS = 2000
+
+// shouldLogClientChatTimelineEvent keeps server logs quiet on routine happy-path
+// per-event client beacons (sse_received, poll_received, painted, etc.) while
+// logging every failure, blocked send, delivery receipt, stuck tab mark, tab
+// reorder, and slow (>2s) delivery (#5024, #5046).
+func shouldLogClientChatTimelineEvent(event clientChatTelemetryEvent) bool {
+	switch event.Phase {
+	case "api_failed", "receipt_shown", "tab_mark", "tab_reorder":
+		return true
+	case "send_decision":
+		if strings.EqualFold(strings.TrimSpace(event.Transport), "blocked") {
+			return true
+		}
+	}
+	status := strings.ToLower(strings.TrimSpace(event.DeliveryStatus))
+	if status != "" && status != "ok" && status != "sent" && status != "delivered" && status != "accepted" && status != "drop" {
+		return true
+	}
+	if event.ElapsedMS >= clientChatTimelineSlowMS || event.ServerToCLIMs >= clientChatTimelineSlowMS {
+		return true
+	}
+	return false
+}
+
 func boundedTelemetryField(value string, max int) string {
 	value = strings.TrimSpace(value)
 	if len(value) > max {
@@ -95,6 +120,9 @@ func (api *StreamingAPI) handleClientChatTelemetry(w http.ResponseWriter, r *htt
 		if !allowedClientChatTelemetryPhases[event.Phase] {
 			http.Error(w, "invalid telemetry phase", http.StatusBadRequest)
 			return
+		}
+		if !shouldLogClientChatTimelineEvent(event) {
+			continue
 		}
 		entry := map[string]interface{}{
 			"server_time":        serverTime,

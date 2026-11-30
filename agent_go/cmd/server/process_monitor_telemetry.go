@@ -54,6 +54,9 @@ func (api *StreamingAPI) populateProcessMonitorTelemetry(info *ActiveSessionInfo
 	if sessionNeedsLiveProcessMetrics(info) {
 		populateSessionGitTelemetry(info, now)
 		info.StuckReason = api.deriveSessionStuckReason(info, now)
+		if info.StuckReason != "" {
+			logOnChange("process_monitor|stuck|"+info.SessionID, "[PROCESS_MONITOR] event=stuck_detected session=%s reason=%q", info.SessionID, info.StuckReason)
+		}
 		if strings.TrimSpace(info.CurrentExecutionName) == "" && api.eventStore != nil {
 			info.CurrentExecutionName = deriveLiveExecutionStep(api.eventStore.GetAllEventsRaw(info.SessionID))
 		}
