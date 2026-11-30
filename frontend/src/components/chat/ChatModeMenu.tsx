@@ -1,6 +1,6 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import * as Menu from '@radix-ui/react-dropdown-menu'
-import { Check, ChevronDown, ChevronRight, ListChecks } from 'lucide-react'
+import { Check, ChevronDown, ChevronRight, ListChecks, Sparkles } from 'lucide-react'
 import { useChatContextView } from '../../products/work/useChatContextView'
 import { changeChatContext, menuLabelClass, menuRowClass } from '../../products/work/ChatContextItems'
 import api, { workFolderApi } from '../../services/api'
@@ -115,7 +115,7 @@ export function SendWithLimitMenu({ open, onOpenChange, stepsOnly, onPick, onClo
   </Menu.Root>
 }
 
-export function ChatModeMenu({ sessionId, projectId, plan, planReady, onPlanToggle, goal, onGoalToggle, onGoalCommand, onStart }: {
+export function ChatModeMenu({ sessionId, projectId, plan, planReady, onPlanToggle, goal, onGoalToggle, onGoalCommand, onStart, onReviewWith }: {
   sessionId?: string
   // The Crew project this chat belongs to: its side panel opens Folders on this Mac.
   projectId?: string
@@ -130,6 +130,8 @@ export function ChatModeMenu({ sessionId, projectId, plan, planReady, onPlanTogg
   // Sends the same /goal command the goal bar sends.
   onGoalCommand?: (command: string) => void
   onStart?: () => void
+  // Opens the second-model review picker above the composer (/review).
+  onReviewWith?: () => void
 }) {
   const view = useChatContextView(sessionId || '')
   const access = view?.access
@@ -138,6 +140,7 @@ export function ChatModeMenu({ sessionId, projectId, plan, planReady, onPlanTogg
   const [granting, setGranting] = useState(false)
   const [reachReload, setReachReload] = useState(0)
   const [limitOpen, setLimitOpen] = useState(false)
+  const skipCloseAutoFocusRef = useRef(false)
   useEffect(() => {
     const listener = (event: Event) => {
       if (!sessionId || (event as CustomEvent<{ sessionId?: string }>).detail?.sessionId !== sessionId) return
@@ -167,7 +170,7 @@ export function ChatModeMenu({ sessionId, projectId, plan, planReady, onPlanTogg
     )
   }
   const replies = view?.replies
-  if (!access && !plan && !goal && !view?.message_limit) return null
+  if (!access && !plan && !goal && !view?.message_limit && !onReviewWith) return null
 
   const pick = async (id: string) => {
     if (id === 'plan') {
@@ -231,6 +234,12 @@ export function ChatModeMenu({ sessionId, projectId, plan, planReady, onPlanTogg
     </Menu.Trigger>
     <Menu.Portal>
       <Menu.Content side="top" align="start" sideOffset={8} collisionPadding={12} data-testid="chat-mode-menu"
+        onCloseAutoFocus={event => {
+          if (skipCloseAutoFocusRef.current) {
+            skipCloseAutoFocusRef.current = false
+            event.preventDefault()
+          }
+        }}
         className="z-[100] w-[min(320px,calc(100vw-24px))] rounded-xl border border-border bg-popover p-1.5 text-popover-foreground shadow-lg">
         <Menu.Label className={menuLabelClass}>Mode</Menu.Label>
         <Menu.RadioGroup value={current} onValueChange={id => void pick(id)}>
@@ -258,6 +267,24 @@ export function ChatModeMenu({ sessionId, projectId, plan, planReady, onPlanTogg
           <span className="pt-1 text-emerald-600" aria-hidden="true">●</span>
         </div>}
         {fallback && <p className="px-2.5 pt-1 text-xs text-amber-700 dark:text-amber-400" data-testid="chat-mode-fallback">This coding app has no reviewer that works here, so this chat runs as Auto.</p>}
+        {onReviewWith && <>
+          {(rows.length > 0 || running || fallback) && <Menu.Separator className="my-1 h-px bg-border" />}
+          <Menu.Item
+            className={`${menuRowClass} items-start`}
+            data-testid="chat-mode-review-with"
+            onSelect={() => {
+              skipCloseAutoFocusRef.current = true
+              onReviewWith()
+            }}
+          >
+            <Sparkles className="mt-0.5 h-3.5 w-3.5 shrink-0 text-primary" aria-hidden="true" />
+            <span className="min-w-0 flex-1">
+              <span className="block font-medium">Review with…</span>
+              <span className="block text-xs text-muted-foreground">Ask another connected model for a fresh second opinion on the latest reply.</span>
+            </span>
+            <span className="shrink-0 pt-0.5 text-[11px] text-muted-foreground">/review</span>
+          </Menu.Item>
+        </>}
         {limit && <>
           <Menu.Separator className="my-1 h-px bg-border" />
           <Menu.Label className={`${menuLabelClass} flex items-center justify-between gap-2`}>

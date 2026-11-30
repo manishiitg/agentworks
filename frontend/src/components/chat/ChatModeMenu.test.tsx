@@ -166,3 +166,22 @@ it('shows a running goal with Pause and Clear goal, sending the same /goal comma
   await act(async () => { (document.querySelector('[data-testid="chat-mode-goal-pause"]') as HTMLElement).click() })
   expect(command).toHaveBeenCalledWith('/goal pause')
 })
+
+// #4920: Review with… lives inside the Auto (Mode) menu so the composer footer stays compact.
+it('offers Review with… inside the Mode menu when enabled and triggers the picker', async () => {
+  view = codexView('project')
+  const reviewWith = vi.fn()
+  await openMenu(<ChatModeMenu sessionId="s1" onPlanToggle={() => {}} onReviewWith={reviewWith} />)
+  const item = document.querySelector('[data-testid="chat-mode-review-with"]') as HTMLElement
+  expect(item).not.toBeNull()
+  expect(item.textContent).toContain('Review with…')
+  expect(item.textContent).toContain('/review')
+  await act(async () => { item.click() })
+  expect(reviewWith).toHaveBeenCalledTimes(1)
+})
+
+it('omits Review with… when onReviewWith is not provided', async () => {
+  view = codexView('project')
+  await openMenu(<ChatModeMenu sessionId="s1" onPlanToggle={() => {}} />)
+  expect(document.querySelector('[data-testid="chat-mode-review-with"]')).toBeNull()
+})
