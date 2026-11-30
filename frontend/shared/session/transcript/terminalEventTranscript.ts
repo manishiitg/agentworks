@@ -782,6 +782,15 @@ const TURN_FAILURE_EVENT_TYPES = new Set(['llm_generation_error', 'conversation_
  * unified_completion whose status is error) that all carry the same text.
  */
 export function turnFailureText(event: PollingEvent): string {
+  const text = rawTurnFailureText(event)
+  // A cancelled turn is Stop (the person's, or the limit for each message): the "Stopped" row or the pause card already
+  // says so, so a "context canceled" left by the stopped request is not shown as a provider failure (#4914).
+  return text && CANCELLED_TURN.test(text) ? '' : text
+}
+
+const CANCELLED_TURN = /\bcontext cancell?ed\b/i
+
+function rawTurnFailureText(event: PollingEvent): string {
   const envelope = event.data as Record<string, unknown> | undefined
   const inner = envelope?.data as Record<string, unknown> | undefined
   const payload = inner && typeof inner === 'object' ? inner : (envelope ?? {})
