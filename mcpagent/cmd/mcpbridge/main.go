@@ -338,6 +338,9 @@ func main() {
 				bridgeLogf("mcpbridge: call_tool target type=%s server=%s tool=%s session=%s", target.Type, target.Server, target.Name, sessionID)
 				def, args = target, callArgs
 			}
+			if args != nil {
+				args, _ = unquoteArgumentKeys(args).(map[string]any)
+			}
 			// Build endpoint URL based on tool type
 			var url string
 			switch def.Type {
