@@ -50,6 +50,7 @@ type crewRelayMessage struct {
 	At           string          `json:"at,omitempty"`
 	Call         *crewChatCall   `json:"call,omitempty"`
 	Result       *crewChatResult `json:"result,omitempty"`
+	Logs         []string        `json:"logs,omitempty"` // "log": the Mac's decision lines and screen errors (desktop_client_log.go)
 }
 
 type crewMacSocket struct {
@@ -360,6 +361,9 @@ func (api *StreamingAPI) crewRelayHandle(ctx context.Context, sock *crewMacSocke
 	case "hello":
 		api.crewRelayOffer(ctx, sock, msg.Crews)
 		api.deliverCrewMacWaitingAll(sock)
+		return
+	case "log":
+		crewRelayMacLog(sock, msg.Logs)
 		return
 	case "ack":
 		if msg.Result == nil {
@@ -897,4 +901,30 @@ func crewRelaySince(r *http.Request) int {
 	}
 	since, _ := strconv.Atoi(value)
 	return since
+}
+
+// crewRelayMacLog writes a Mac's decision lines and screen errors into this server's log as [MAC_LOG], with who sent
+// them and their app version, so one log explains both ends. A line about a project this Mac does not offer here is
+// dropped (the Mac sends only its own projects' lines; this keeps it so).
+func crewRelayMacLog(sock *crewMacSocket, lines []string) {
+	sock.mu.Lock()
+	offered := make(map[string]bool, len(sock.twins))
+	for project := range sock.twins {
+		offered[project] = true
+	}
+	sock.mu.Unlock()
+	for i, line := range lines {
+		if i >= desktopClientLogBatch {
+			break
+		}
+		// The Mac's own username= is its local account; the server names the person from the connection (user=).
+		line = strings.NewReplacer("\n", " ", "\r", " ", "username=", "mac_username=").Replace(line)
+		if len(line) > desktopClientLogMax {
+			line = line[:desktopClientLogMax]
+		}
+		if m := desktopClientLogProject.FindStringSubmatch(line); m != nil && m[1] != missingServerLogContextValue && !offered[m[1]] {
+			continue
+		}
+		log.Printf("[MAC_LOG] user=%s device=%s mac=%q app_version=%q %s", logUsernameForUserID(sock.owner), sock.device, sock.name, sock.version, line)
+	}
 }

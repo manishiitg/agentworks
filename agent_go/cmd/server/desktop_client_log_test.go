@@ -1,0 +1,27 @@
+package server
+
+import "testing"
+
+// A Mac line about a project paired with another server must not reach this one; this server's projects go under its
+// own ID, and lines naming no project go to every server.
+func TestDesktopClientLogRouteSendsOnlyThisServersProjects(t *testing.T) {
+	projects := map[string]string{"mac-1": "srv-1", "srv-1": "srv-1"}
+	for _, c := range []struct{ in, want string }{
+		{"[CREW_TEAM] project=mac-1 event=x", "[CREW_TEAM] project=srv-1 event=x"},
+		{"[CREW_TEAM] project=srv-1 event=x", "[CREW_TEAM] project=srv-1 event=x"},
+		{"[CLIENT_EVENT] project=- kind=screen_error", "[CLIENT_EVENT] project=- kind=screen_error"},
+		{"[CREW_RELAY] drop reason=x", "[CREW_RELAY] drop reason=x"},
+		{"[CREW_TEAM] project=mac-2 event=x", ""},
+	} {
+		got, ok := desktopClientLogRoute(c.in, projects)
+		if c.want == "" {
+			if ok {
+				t.Fatalf("%q was sent as %q; another server's project must stay on the Mac", c.in, got)
+			}
+			continue
+		}
+		if !ok || got != c.want {
+			t.Fatalf("%q -> %q (%v), want %q", c.in, got, ok, c.want)
+		}
+	}
+}
