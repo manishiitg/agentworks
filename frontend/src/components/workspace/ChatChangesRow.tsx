@@ -201,13 +201,10 @@ export function ChatChangesRow({ section, storageKey, onOpen, onTerminal, worksp
     }
   }
 
-  const renderProjectModeRow = (variant: 'inset' | 'strip') => {
+  const renderProjectModeRow = () => {
     if (!projectMode?.onChange) return null
-    const wrapClass = variant === 'inset'
-      ? 'border-t border-border pt-2'
-      : 'ml-3 mt-1 rounded-md border border-border bg-muted/40 px-2 py-1'
     return (
-      <div data-testid="rm-project-mode" className={wrapClass}>
+      <div data-testid="rm-project-mode" className="border-t border-border pt-2">
         <div className="flex items-center justify-between gap-2 text-[11px]">
           <span className="text-muted-foreground">Mode</span>
           <div role="radiogroup" aria-label="Project mode" className="inline-flex overflow-hidden rounded-md border border-border bg-background text-[11px]">
@@ -354,7 +351,7 @@ export function ChatChangesRow({ section, storageKey, onOpen, onTerminal, worksp
             >View changes</button>
           </div>
           {vhNote && <p role={vhNote.failed ? 'alert' : 'status'} className={`text-[11px] ${vhNote.failed ? 'text-destructive' : 'text-emerald-600 dark:text-emerald-400'}`}>{vhNote.text}</p>}
-          {renderProjectModeRow('inset')}
+          {renderProjectModeRow()}
         </div>
       )}
 
@@ -366,7 +363,7 @@ export function ChatChangesRow({ section, storageKey, onOpen, onTerminal, worksp
             onClick={() => openHistoryPane('unsaved')}
             className="rounded-md border border-border bg-background px-2 py-0.5 text-[11px] hover:bg-muted"
           >View this chat’s changes</button>
-          {renderProjectModeRow('inset')}
+          {renderProjectModeRow()}
         </div>
       )}
 
@@ -446,7 +443,7 @@ export function ChatChangesRow({ section, storageKey, onOpen, onTerminal, worksp
             </span>
           </div>
           {vhNote && <p role={vhNote.failed ? 'alert' : 'status'} className={`px-1 text-[11px] ${vhNote.failed ? 'text-destructive' : 'text-emerald-600 dark:text-emerald-400'}`}>{vhNote.text}</p>}
-          {renderProjectModeRow('inset')}
+          {renderProjectModeRow()}
         </div>
       )}
     </div>
@@ -524,7 +521,6 @@ export function ChatChangesRow({ section, storageKey, onOpen, onTerminal, worksp
     </div>
     {open && section.file_limit?.over && <FileLimitBox key={`${section.file_limit.checked_at}:${section.file_limit.can_fix}`} limit={section.file_limit} workspacePath={workspacePath} onAskAgent={onAskAgent} onOpenFolder={path => onOpen(path, false)} />}
     {open && githubStrip}
-    {open && renderProjectModeRow('strip')}
     {open && rows.length > 0 && <div className="mt-1 space-y-0.5 pl-3">{rows}</div>}
   </div>
 }

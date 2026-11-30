@@ -352,7 +352,7 @@ it('#4970: shows Standard / Developer mode toggle inside Backup & history and Gi
   })
   expect(changed).toEqual(['on'])
 
-  // Also appears inside expanded Git drawer and switches to Standard.
+  // Never appears inside expanded Git drawer (Git projects stay clean; mode still lives in Settings).
   act(() => root.render(
     <ChatChangesRow
       section={section}
@@ -361,10 +361,7 @@ it('#4970: shows Standard / Developer mode toggle inside Backup & history and Gi
       projectMode={{ active: true, onChange: async mode => { changed.push(mode) } }}
     />,
   ))
-  expect(host.querySelector('[data-testid="rm-project-mode"]')).not.toBeNull()
-  await act(async () => {
-    host.querySelector<HTMLButtonElement>('[data-testid="rm-mode-standard"]')!.click()
-  })
-  expect(changed).toEqual(['on', 'off'])
+  expect(host.querySelector('[data-testid="rm-project-mode"]')).toBeNull()
+  expect(changed).toEqual(['on'])
   act(() => root.unmount())
 })
