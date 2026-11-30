@@ -199,7 +199,7 @@ function workflowPresetForActivity(
  * Stays mounted for the dock count and reports its summary; its list renders into the pill's
  * popover slot while open. Includes all running/waiting project agents, including open tabs. */
 export type OwnActivitySummary = { working: number; needsInput: number; stuck?: number; totalCount?: number }
-export const GlobalActivityMonitor: React.FC<{ slot: HTMLElement | null; onSummary: (summary: OwnActivitySummary) => void; onClose: () => void; wide?: boolean; onToggleWide?: () => void }> = ({ slot, onSummary, onClose, wide = false, onToggleWide }) => {
+export const GlobalActivityMonitor: React.FC<{ slot: HTMLElement | null; onSummary: (summary: OwnActivitySummary) => void; onClose: () => void }> = ({ slot, onSummary, onClose }) => {
   const desktop = hasDesktopConnections()
   const activeLocation = getRawActiveWorkspaceId()
   const connections = useConnectedWorkStore(connectedLocations)
@@ -479,15 +479,6 @@ export const GlobalActivityMonitor: React.FC<{ slot: HTMLElement | null; onSumma
             </div>
             <div className="flex shrink-0 items-center gap-1.5">
               {desktop && <LocationFilter label="Activity location" value={locationFilter} onChange={setLocationFilter} connections={connections} />}
-              {onToggleWide && count >= 4 && (
-                <button
-                  type="button"
-                  onClick={onToggleWide}
-                  className="rounded-md border border-border px-2 py-0.5 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground"
-                >
-                  {wide ? 'Compact' : 'Expand'}
-                </button>
-              )}
             </div>
           </div>
           {attentionCount > 0 && (
@@ -588,25 +579,22 @@ export const GlobalActivityMonitor: React.FC<{ slot: HTMLElement | null; onSumma
                   title={`${title} · ${origin} · ${statusLabel}${waitingTitle}`}
                   className={`group flex w-full cursor-pointer items-start gap-2 rounded-lg px-2 py-2 text-left text-sm transition-colors ${stuckReason ? 'bg-[hsl(var(--destructive)/0.06)] hover:bg-[hsl(var(--destructive)/0.12)]' : 'hover:bg-muted'}`}
                 >
-                  <span className="mt-1 shrink-0">
-                    {item.stale ? <AlertCircle className="h-3.5 w-3.5 text-muted-foreground" /> : stuckReason
-                      ? <span className="block h-2 w-2 rounded-full bg-destructive" aria-label="Stuck" />
-                      : tone === 'needs-input'
-                        ? <span className="block h-2 w-2 rounded-full bg-[hsl(var(--warning))]" aria-label="Waiting" />
-                        : tone === 'running' || tone === 'background'
-                          ? <span className="block h-2 w-2 rounded-full bg-info motion-safe:animate-pulse" aria-label="Running" />
-                          : tone === 'paused'
-                            ? <Pause className="h-3.5 w-3.5 text-muted-foreground" />
-                            : <Clock className="h-3.5 w-3.5 text-muted-foreground" />}
-                  </span>
-                  <span className="mt-0.5 shrink-0">
-                    {isWorkflowSession(session)
-                      ? <WorkflowIcon icon={workflowPreset?.icon} label={title} />
-                      : cliProvider
-                        ? <CodingCliIcon provider={cliProvider} />
-                        : crewSession
-                          ? <EntityIdentityIcon icon={tab?.metadata?.agentProfileProjectIcon} label={tab?.metadata?.agentProfileIdentityName || title} />
-                          : null}
+                  <span className="relative mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center">
+                    {item.stale ? <AlertCircle className="h-3.5 w-3.5 text-muted-foreground" />
+                      : tone === 'paused' ? <Pause className="h-3.5 w-3.5 text-muted-foreground" />
+                        : isWorkflowSession(session)
+                          ? <WorkflowIcon icon={workflowPreset?.icon} label={title} />
+                          : cliProvider
+                            ? <CodingCliIcon provider={cliProvider} />
+                            : crewSession
+                              ? <EntityIdentityIcon icon={tab?.metadata?.agentProfileProjectIcon} label={tab?.metadata?.agentProfileIdentityName || title} />
+                              : <Clock className="h-3.5 w-3.5 text-muted-foreground" />}
+                    {!item.stale && (stuckReason || tone === 'needs-input') && (
+                      <span
+                        aria-label={stuckReason ? 'Stuck' : 'Waiting'}
+                        className={`absolute -bottom-0.5 -right-0.5 h-2 w-2 rounded-full border border-popover ${stuckReason ? 'bg-destructive' : 'bg-[hsl(var(--warning))]'}`}
+                      />
+                    )}
                   </span>
                   <div className="flex min-w-0 flex-1 flex-col gap-0.5">
                     <div className="flex min-w-0 items-center gap-2">

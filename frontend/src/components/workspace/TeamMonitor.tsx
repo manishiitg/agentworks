@@ -78,7 +78,7 @@ export function TeamMonitor() {
  const [byPerson,setByPerson]=useState(false)
  const [open,setOpen]=useState(false),[only,setOnly]=useState(''),[revision,setRevision]=useState(0)
  const [mine,setMine]=useState<OwnActivitySummary>({working:0,needsInput:0,stuck:0,totalCount:0})
- const [ownOpen,setOwnOpen]=useState(false),[ownSlot,setOwnSlot]=useState<HTMLDivElement|null>(null),[ownWide,setOwnWide]=useState(false)
+ const [ownOpen,setOwnOpen]=useState(false),[ownSlot,setOwnSlot]=useState<HTMLDivElement|null>(null)
  const rootRef=useRef<HTMLDivElement>(null),panelRef=useRef<HTMLDivElement>(null)
  const ownBtnRef=useRef<HTMLButtonElement>(null),ownPanelRef=useRef<HTMLDivElement>(null)
  const [position,setPosition]=useState({left:0,top:0}),[ownPosition,setOwnPosition]=useState({left:0,top:0})
@@ -118,11 +118,9 @@ export function TeamMonitor() {
  const needsInput=needs.length
  const hasOwn=mine.working>0||mine.needsInput>0
  const ownStuck=mine.stuck||0
- const ownWideActive=ownWide&&(mine.totalCount||0)>=4
  // Non-Team own work stays in its own compact header pill next to Team (owner, 29 Nov; #4861, #4895).
- const own=<GlobalActivityMonitor slot={ownOpen?ownSlot:null} onSummary={setMine} onClose={closeOwn} wide={ownWideActive} onToggleWide={()=>setOwnWide(v=>!v)}/>
+ const own=<GlobalActivityMonitor slot={ownOpen?ownSlot:null} onSummary={setMine} onClose={closeOwn}/>
  useEffect(()=>{if(!hasOwn)setOwnOpen(false)},[hasOwn])
- useEffect(()=>{if((mine.totalCount||0)>=4)setOwnWide(true)},[mine.totalCount])
  useEffect(()=>{
   if(!open&&!ownOpen)return
   const outside=(event:PointerEvent)=>{const target=event.target as Node;if(open&&!rootRef.current?.contains(target)&&!panelRef.current?.contains(target))setOpen(false);if(ownOpen&&!ownBtnRef.current?.contains(target)&&!ownPanelRef.current?.contains(target))setOwnOpen(false)}
@@ -139,7 +137,7 @@ export function TeamMonitor() {
   if(!ownOpen)return
   const place=()=>{const trigger=ownBtnRef.current?.getBoundingClientRect(),panel=ownPanelRef.current?.getBoundingClientRect();if(trigger&&panel)setOwnPosition({left:Math.max(12,Math.min(trigger.right-panel.width,window.innerWidth-panel.width-12)),top:trigger.bottom+8})}
   place();window.addEventListener('resize',place);return()=>window.removeEventListener('resize',place)
- },[ownOpen,ownWideActive,mine.working,mine.needsInput,ownStuck])
+ },[ownOpen,mine.working,mine.needsInput,ownStuck])
  const avatar=(face:Face)=><button key={face.key} type="button" title={`${face.name} · ${face.line}`} aria-label={`Show ${face.name}'s agents`} onClick={()=>setOnly(face.key)} className="relative inline-flex h-5 w-5 shrink-0 rounded-full"><Avatar {...face} name={face.name} connection={face.connection} className="h-5 w-5 shrink-0 rounded-full text-[9px]"/>{face.online&&<span aria-label="Mac online" className="absolute -bottom-px -right-px h-1.5 w-1.5 rounded-full border border-background bg-emerald-500"/>}</button>
  const rowView=(row:Row)=>{const face=faces.find(face=>face.key===row.personKey);return <div key={row.key} className="flex min-w-0 items-center"><TeamMonitorAgentRow name={row.agent} purpose={row.purpose} examples={row.examples} cli={row.cli||row.engine} activity={row.activity} line={row.last_message||row.doing||row.waiting} team={row.crew} server={multi?row.network:undefined} onOpen={()=>{setOpen(false);row.open()}}/>{row.can_fork&&row.id&&row.target&&<ForkTeammateAgent target={row.target} agent={row.id} name={row.agent} compact/>}{!selected&&face&&avatar(face)}</div>}
  const askPerson=()=>{if(!selected)return;if(fillLastAgentDraft('',`Ask ${selected.name}’s agents in their Teams: `))setOpen(false);else useChatStore.getState().addToast('Open one of your own agents first.','info')}
@@ -204,7 +202,7 @@ export function TeamMonitor() {
    {(mine.working>0||mine.needsInput>0)&&ownStuck>0&&<span aria-hidden="true">·</span>}
    {ownStuck>0&&<span className="text-destructive">{ownStuck} stuck</span>}
   </button>
-  {ownOpen&&createPortal(<div ref={ownPanelRef} role="dialog" aria-label="Your active work" style={ownPosition} className={`fixed z-50 flex max-h-[75vh] max-w-[calc(100vw-1.5rem)] flex-col overflow-hidden rounded-xl border border-border bg-popover p-1.5 shadow-xl transition-[width] ${ownWideActive?'w-[46rem]':'w-[28rem]'}`}><div ref={setOwnSlot}/></div>,document.body)}
+  {ownOpen&&createPortal(<div ref={ownPanelRef} role="dialog" aria-label="Your active work" style={ownPosition} className="fixed z-50 flex max-h-[75vh] w-[34rem] max-w-[calc(100vw-1.5rem)] flex-col overflow-hidden rounded-xl border border-border bg-popover p-1.5 shadow-xl"><div ref={setOwnSlot}/></div>,document.body)}
  </>
  if(!notice&&!teams.length&&!adminView.length)return <div ref={rootRef} className="flex items-center gap-1.5">{own}{ownPill}</div>
  return <div ref={rootRef} className="relative flex items-center gap-1.5" data-theme-team-working={workingRows.length>0?'true':'false'} data-theme-team-waiting={needsInput>0?'true':'false'}>
