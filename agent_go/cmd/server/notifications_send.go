@@ -18,6 +18,7 @@ import (
 	webpush "github.com/SherClockHolmes/webpush-go"
 
 	"github.com/manishiitg/coding-agent-loop/agent_go/internal/events"
+	"github.com/manishiitg/coding-agent-loop/agent_go/internal/livefeed"
 )
 
 // What the server notifies about, decided here and only here (notifications.go).
@@ -187,11 +188,13 @@ func (api *StreamingAPI) notifySend(ctx context.Context, job notifyJob) {
 	if len(job.direct) > 0 {
 		for _, d := range job.direct {
 			rec, err := readNotifyRecord(d.user)
-			if err != nil {
+			if err == nil && job.event == notifyEventNeedsYou && rec.Prefs.NeedsMeOff {
+				log.Printf("[NOTIFY] user=%s event=%s session=%s result=skipped reason=needs_me_off", logUsernameForUserID(d.user), job.event, job.session)
 				continue
 			}
-			if job.event == notifyEventNeedsYou && rec.Prefs.NeedsMeOff {
-				log.Printf("[NOTIFY] user=%s event=%s session=%s result=skipped reason=needs_me_off", logUsernameForUserID(d.user), job.event, job.session)
+			// Always emit a lightweight in-app sound alert to the user's live stream, even when OS/Web Push is off.
+			livefeed.Default.PublishSoundAlert(d.user, job.session, "", job.event)
+			if err != nil {
 				continue
 			}
 			for _, device := range rec.Devices {
@@ -207,6 +210,13 @@ func (api *StreamingAPI) notifySend(ctx context.Context, job notifyJob) {
 	}
 	chat := api.notifyChatFor(ctx, job)
 	title, body := notifyText(job.event, chat)
+	// Emit in-app sound alert to the chat owner's live stream regardless of whether OS/Web Push devices are registered.
+	if chat.owner != "" {
+		ownerRec, err := readNotifyRecord(chat.owner)
+		if err != nil || job.event != notifyEventNeedsYou || !ownerRec.Prefs.NeedsMeOff {
+			livefeed.Default.PublishSoundAlert(chat.owner, job.session, chat.project, job.event)
+		}
+	}
 	for _, rec := range notifyRecordsWithDevices() {
 		user := rec.UserID
 		if user != chat.owner && rec.Prefs.Chats != "all" {
@@ -221,6 +231,9 @@ func (api *StreamingAPI) notifySend(ctx context.Context, job notifyJob) {
 				log.Printf("[NOTIFY] user=%s event=%s session=%s result=skipped reason=no_access", logUsernameForUserID(user), job.event, job.session)
 			}
 			continue
+		}
+		if user != chat.owner {
+			livefeed.Default.PublishSoundAlert(user, job.session, chat.project, job.event)
 		}
 		for _, device := range rec.Devices {
 			api.notifyDeliver(ctx, user, device, job, notifyMessage{Title: title, Body: body, Route: chat.route, Session: job.session, Event: job.event, Sound: device.Sound})

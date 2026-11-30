@@ -10,14 +10,16 @@ import { readEventStream } from '../../shared/session/eventStream'
 import { onChatIdentityInvalidate } from '../utils/chatIdentity'
 
 // Keep in sync with agent_go/internal/livefeed/livefeed.go.
-export type LiveFeedKind = 'account_limits' | 'vault_connections' | 'menu_filter' | 'appearance' | 'sessions' | 'schedules' | 'notifications' | 'human_inputs' | 'report' | 'plan' | 'ui_control' | 'browser' | 'crew_panel' | 'agent_groups'
+export type LiveFeedKind = 'account_limits' | 'vault_connections' | 'menu_filter' | 'appearance' | 'sessions' | 'schedules' | 'notifications' | 'human_inputs' | 'report' | 'plan' | 'ui_control' | 'browser' | 'crew_panel' | 'agent_groups' | 'sound_alert'
 
 export interface LiveFeedNotice {
   kind: LiveFeedKind
   workflow?: string
   project?: string
-  // Chat session for session-scoped kinds (ui_control); sent to its owner only.
+  // Chat session for session-scoped kinds (ui_control, sound_alert); sent to its owner only.
   session?: string
+  // Alert event for sound_alert notices ('finished' | 'failed' | 'needs_you').
+  event?: string
 }
 
 export type LiveFeedStatus = 'connecting' | 'live' | 'offline'

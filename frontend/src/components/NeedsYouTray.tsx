@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
+import { Volume2, VolumeX } from 'lucide-react'
 import api, { agentApi } from '../services/api'
 import type { ActiveSessionInfo, PollingEvent } from '../services/api-types'
 import { useAuthStore } from '../stores/useAuthStore'
@@ -14,6 +15,7 @@ import { openSidebarProject } from './workspace/SidebarServerGroup'
 import { fillLastAgentDraft } from '../utils/agentPurposeDraft'
 import { openGlobalTab } from '../utils/globalProductNavigation'
 import { formatRelativeSeconds } from '../utils/relativeTime'
+import { playAlertSound, useNotificationSoundPrefs } from '../utils/sound'
 import { collectLocalPromptNeeds, type LocalPromptNeed, type SoloNeedItem } from './MonitorNeedsYouSection'
 
 export type TrayTeamNeedEntry = {
@@ -115,6 +117,23 @@ export const NeedsYouTray: React.FC<{
   const chatTabs = useChatStore(state => state.chatTabs)
   const tabEvents = useChatStore(state => state.tabEvents) as Record<string, PollingEvent[]>
   const { soloNeeds, taskGroups, answerSoloNeed } = useNeedsYouFeed()
+  const [soundPrefs, updateSoundPrefs] = useNotificationSoundPrefs()
+  const soundMuted = !soundPrefs.enabled || soundPrefs.style === 'off'
+  const seenTeamNeedIdsRef = useRef<Set<string> | null>(null)
+
+  useEffect(() => {
+    const ids = teamNeeds.map(entry => entry.need.id)
+    if (seenTeamNeedIdsRef.current === null) {
+      seenTeamNeedIdsRef.current = new Set(ids)
+      return
+    }
+    const prev = seenTeamNeedIdsRef.current
+    const newest = ids.find(id => !prev.has(id))
+    seenTeamNeedIdsRef.current = new Set(ids)
+    if (newest) {
+      playAlertSound('needs_you', { dedupeKey: `team-need:${newest}` })
+    }
+  }, [teamNeeds])
 
   const localPrompts = useMemo(
     () => collectLocalPromptNeeds(chatTabs, tabEvents, activeSessionsCache, closedPromptIds),
@@ -256,12 +275,28 @@ export const NeedsYouTray: React.FC<{
             <span className="text-[11px] font-bold uppercase tracking-wide text-[hsl(var(--warning))]">
               Needs you
             </span>
-            <span className="text-[11px] text-muted-foreground">
-              {[
-                urgentCount > 0 ? `${urgentCount} urgent` : '',
-                taskCount > 0 ? `${taskCount} project ${taskCount === 1 ? 'task' : 'tasks'}` : '',
-              ].filter(Boolean).join(' · ')}
-            </span>
+            <div className="flex items-center gap-2">
+              <span className="text-[11px] text-muted-foreground">
+                {[
+                  urgentCount > 0 ? `${urgentCount} urgent` : '',
+                  taskCount > 0 ? `${taskCount} project ${taskCount === 1 ? 'task' : 'tasks'}` : '',
+                ].filter(Boolean).join(' · ')}
+              </span>
+              <button
+                type="button"
+                onClick={() => updateSoundPrefs(cur => {
+                  const nextEnabled = !cur.enabled || cur.style === 'off'
+                  return { ...cur, enabled: nextEnabled, style: nextEnabled && cur.style === 'off' ? 'subtle' : cur.style }
+                })}
+                aria-label={soundMuted ? 'Unmute alert sounds' : 'Mute alert sounds'}
+                title={soundMuted ? 'Alert sounds muted — click to unmute' : 'Mute alert sounds'}
+                className="inline-flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
+              >
+                {soundMuted
+                  ? <VolumeX className="h-3.5 w-3.5" aria-hidden="true" />
+                  : <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />}
+              </button>
+            </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5 border-b border-border bg-muted/20 px-3 py-2">

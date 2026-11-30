@@ -120,3 +120,19 @@ func TestDashboardDeclarationNoticesKeepPrivatePathsOutOfTheFeed(t *testing.T) {
 		t.Fatalf("declaration notices = %v, want %v", got, want)
 	}
 }
+
+func TestPublishSoundAlert(t *testing.T) {
+	b := NewBus()
+	sub := b.Subscribe()
+	defer b.Unsubscribe(sub)
+
+	b.PublishSoundAlert("", "sess-1", "proj-1", "finished")
+	b.PublishSoundAlert("alice", "sess-1", "proj-1", "")
+	b.PublishSoundAlert("alice", "sess-1", "proj-1", "needs_you")
+
+	got, _ := sub.Drain()
+	want := []Notice{{Kind: SoundAlert, Session: "sess-1", Project: "proj-1", Event: "needs_you", User: "alice"}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("sound alert notices = %+v, want %+v", got, want)
+	}
+}

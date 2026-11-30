@@ -52,6 +52,9 @@ const (
 	// AgentGroups: a person's own left-menu groups of a project's agents changed (a chat or tool put a new fork in
 	// a group, say). Owner-only (PublishProjectToUser); the menu re-reads its groups.
 	AgentGroups Kind = "agent_groups"
+	// SoundAlert: lightweight owner-only audio alert notice (finished | failed | needs_you) so in-app chimes work
+	// reliably on desktop and browser even without OS/Web Push permission.
+	SoundAlert Kind = "sound_alert"
 )
 
 // Notice is one change. Workflow is the workspace path ("Workflow/<folder>")
@@ -60,8 +63,10 @@ type Notice struct {
 	Project  string `json:"project,omitempty"`
 	Kind     Kind   `json:"kind"`
 	Workflow string `json:"workflow,omitempty"`
-	// Session names a chat session for session-scoped kinds (ui_control).
+	// Session names a chat session for session-scoped kinds (ui_control, sound_alert).
 	Session string `json:"session,omitempty"`
+	// Event names the alert type for sound_alert notices ("finished" | "failed" | "needs_you").
+	Event string `json:"event,omitempty"`
 	// User, when set, limits delivery to that user's streams. Never sent.
 	User string `json:"-"`
 }
@@ -170,6 +175,14 @@ func (b *Bus) PublishProjectToUser(kind Kind, project, user string) {
 		return
 	}
 	b.publish(Notice{Kind: kind, Project: project, User: user})
+}
+
+// PublishSoundAlert publishes a lightweight sound-alert notice only to streams for user.
+func (b *Bus) PublishSoundAlert(user, session, project, event string) {
+	if user == "" || event == "" {
+		return
+	}
+	b.publish(Notice{Kind: SoundAlert, Session: session, Project: project, Event: event, User: user})
 }
 
 func (b *Bus) publish(n Notice) {

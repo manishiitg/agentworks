@@ -18,6 +18,12 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.on('notification-window-active-changed', handler);
     return () => ipcRenderer.removeListener('notification-window-active-changed', handler);
   },
+  onNotifySound: (callback) => {
+    const handler = (_event, payload) => callback(payload);
+    ipcRenderer.on('notify-sound', handler);
+    return () => ipcRenderer.removeListener('notify-sound', handler);
+  },
+  setNotifyUseSystemSound: (useSystem) => ipcRenderer.send('set-notify-use-system-sound', useSystem === true),
   getDesktopApiBaseUrl: () => ipcRenderer.sendSync('get-desktop-api-origin'),
   openDesktopConnection: (id, route) => ipcRenderer.invoke('open-desktop-connection', id, route),
   onOpenProjectInPlace: (callback) => {

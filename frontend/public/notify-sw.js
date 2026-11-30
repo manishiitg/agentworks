@@ -6,11 +6,16 @@ self.addEventListener('push', event => {
   const title = msg.title || 'AgentWorks'
   event.waitUntil((async () => {
     const tabs = await self.clients.matchAll({ type: 'window', includeUncontrolled: true })
-    if (msg.sound) for (const tab of tabs) tab.postMessage({ type: 'agentworks-notify-sound' })
+    if (msg.sound) {
+      for (const tab of tabs) {
+        tab.postMessage({ type: 'agentworks-notify-sound', event: msg.event, session: msg.session })
+      }
+    }
     await self.registration.showNotification(title, {
       body: msg.body || '',
       icon: '/icon-192.png',
       badge: '/icon-192.png',
+      silent: tabs.length > 0 && Boolean(msg.sound),
       tag: msg.session || undefined,
       data: { route: typeof msg.route === 'string' && msg.route.startsWith('/') ? msg.route : '/' },
     })
