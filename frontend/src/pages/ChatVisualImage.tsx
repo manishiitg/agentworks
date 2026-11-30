@@ -7,11 +7,12 @@ import { CHAT_VISUAL_IMAGE_WIDTH, decodeChatVisualImageFragment } from './chatVi
 const PADDING = 24
 const MAX_WIDTH = 2400
 
-// Copy buttons and scroll limits belong to the chat, not to the saved picture.
+// Copy buttons, value toggles and scroll limits belong to the chat, not to the saved picture.
 const imageStyles = `
   html, body { margin: 0; overflow: hidden; background: hsl(var(--background)); }
   [data-chat-visual-image] [data-diagram-export-controls] { display: none !important; }
   [data-chat-visual-image] [data-diagram-viewport] { max-height: none !important; overflow: visible !important; }
+  [data-chat-visual-image] [data-chat-element="chart"] > details { display: none !important; }
   [data-chat-visual-image] figure, [data-chat-visual-image] section { margin-top: 0 !important; margin-bottom: 0 !important; }
 `
 
@@ -46,7 +47,10 @@ export default function ChatVisualImage() {
     const element = inner.current
     if (!element) return
     const measure = () => {
-      const { offsetWidth: width, offsetHeight: height } = element
+      // Narrow widgets (charts, cards) keep their chat width: crop the empty right side.
+      const widget = element.querySelector<HTMLElement>('[data-chat-element]')
+      const width = widget ? Math.min(element.offsetWidth, widget.offsetWidth + PADDING * 2) : element.offsetWidth
+      const height = element.offsetHeight
       if (!width || !height) return
       const scale = Math.min(window.innerWidth / width, window.innerHeight / height)
       setBox({ scale, width: Math.floor(width * scale), height: Math.floor(height * scale) })
