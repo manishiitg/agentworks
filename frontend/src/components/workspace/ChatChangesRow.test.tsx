@@ -308,3 +308,63 @@ it('#4941: renders Version history in the right menu for non-git and simple-mode
 
   act(() => root.unmount())
 })
+
+it('#4970: shows Standard / Developer mode toggle inside Backup & history and Git drawers (not in main menu)', async () => {
+  ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+  localStorage.clear()
+  const changed: string[] = []
+  const host = document.createElement('div')
+  document.body.appendChild(host)
+  const root = createRoot(host)
+
+  const offSection = {
+    id: 'changes',
+    title: 'Uncommitted',
+    rows: [],
+    version_history: {
+      state: 'off',
+      folder_name: 'Docs',
+      auto_save: false,
+      version_count: 0,
+      unsaved_count: 0,
+      github_connected: false,
+      can_write: true,
+    },
+  } as unknown as CrewPanelSection
+
+  act(() => root.render(
+    <ChatChangesRow
+      section={offSection}
+      workspacePath="Crew/docs"
+      storageKey="test.mode-vh"
+      onOpen={() => {}}
+      projectMode={{ active: false, onChange: async mode => { changed.push(mode) } }}
+    />,
+  ))
+  // Hidden while Backup & history drawer is closed by default.
+  expect(host.querySelector('[data-testid="rm-project-mode"]')).toBeNull()
+  const toggle = [...host.querySelectorAll('button')].find(b => b.textContent?.includes('Backup & history'))!
+  act(() => toggle.click())
+  expect(host.querySelector('[data-testid="rm-project-mode"]')).not.toBeNull()
+  expect(host.querySelectorAll('[data-testid="rm-project-mode"] button[role="radio"]').length).toBe(2)
+  await act(async () => {
+    host.querySelector<HTMLButtonElement>('[data-testid="rm-mode-developer"]')!.click()
+  })
+  expect(changed).toEqual(['on'])
+
+  // Also appears inside expanded Git drawer and switches to Standard.
+  act(() => root.render(
+    <ChatChangesRow
+      section={section}
+      storageKey="test.mode-git"
+      onOpen={() => {}}
+      projectMode={{ active: true, onChange: async mode => { changed.push(mode) } }}
+    />,
+  ))
+  expect(host.querySelector('[data-testid="rm-project-mode"]')).not.toBeNull()
+  await act(async () => {
+    host.querySelector<HTMLButtonElement>('[data-testid="rm-mode-standard"]')!.click()
+  })
+  expect(changed).toEqual(['on', 'off'])
+  act(() => root.unmount())
+})

@@ -161,7 +161,12 @@ export type ChatChangesGitHub = {
   onOpen?: () => void
 }
 
-export function ChatChangesRow({ section, storageKey, onOpen, onTerminal, workspacePath, onAskAgent, github, onOpenFiles, onOpenVersionHistory, onRefresh }: {
+export type ChatChangesProjectMode = {
+  active: boolean
+  onChange?: (mode: 'on' | 'off') => Promise<unknown>
+}
+
+export function ChatChangesRow({ section, storageKey, onOpen, onTerminal, workspacePath, onAskAgent, github, onOpenFiles, onOpenVersionHistory, onRefresh, projectMode }: {
   section?: CrewPanelSection
   storageKey: string
   onOpen: (repoRoot?: string, changed?: boolean) => void
@@ -172,12 +177,72 @@ export function ChatChangesRow({ section, storageKey, onOpen, onTerminal, worksp
   onOpenFiles?: () => void
   onOpenVersionHistory?: (tab?: 'unsaved' | 'history' | 'backup') => void
   onRefresh?: () => void
+  projectMode?: ChatChangesProjectMode
 }) {
   const [state, setState] = usePersistentTab(storageKey, 'open', states)
   const [vhOffState, setVhOffState] = usePersistentTab(`${storageKey}:vh-off`, 'closed', states)
   const [vhBusy, setVhBusy] = useState('')
   const [vhNote, setVhNote] = useState<{ text: string; failed?: boolean } | null>(null)
+  const [modeBusy, setModeBusy] = useState<'on' | 'off' | null>(null)
+  const [modeError, setModeError] = useState('')
   const vh: VersionHistoryStatus | undefined = section?.version_history
+
+  const switchProjectMode = async (next: 'on' | 'off') => {
+    if (!projectMode?.onChange || modeBusy) return
+    if ((next === 'on') === projectMode.active) return
+    setModeBusy(next)
+    setModeError('')
+    try {
+      await projectMode.onChange(next)
+    } catch (cause) {
+      setModeError(cause instanceof Error ? cause.message : 'Could not update project mode.')
+    } finally {
+      setModeBusy(null)
+    }
+  }
+
+  const renderProjectModeRow = (variant: 'inset' | 'strip') => {
+    if (!projectMode?.onChange) return null
+    const wrapClass = variant === 'inset'
+      ? 'border-t border-border pt-2'
+      : 'ml-3 mt-1 rounded-md border border-border bg-muted/40 px-2 py-1'
+    return (
+      <div data-testid="rm-project-mode" className={wrapClass}>
+        <div className="flex items-center justify-between gap-2 text-[11px]">
+          <span className="text-muted-foreground">Mode</span>
+          <div role="radiogroup" aria-label="Project mode" className="inline-flex overflow-hidden rounded-md border border-border bg-background text-[11px]">
+            <button
+              type="button"
+              role="radio"
+              aria-checked={!projectMode.active}
+              data-testid="rm-mode-standard"
+              disabled={modeBusy !== null}
+              onClick={() => void switchProjectMode('off')}
+              className={`px-2 py-0.5 font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 ${
+                !projectMode.active ? 'bg-primary/15 text-primary' : 'text-muted-foreground hover:bg-muted hover:text-foreground'
+              }`}
+            >
+              Standard
+            </button>
+            <button
+              type="button"
+              role="radio"
+              aria-checked={projectMode.active}
+              data-testid="rm-mode-developer"
+              disabled={modeBusy !== null}
+              onClick={() => void switchProjectMode('on')}
+              className={`border-l border-border px-2 py-0.5 font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 ${
+                projectMode.active ? 'bg-primary/15 text-primary' : 'text-muted-foreground hover:bg-muted hover:text-foreground'
+              }`}
+            >
+              Developer
+            </button>
+          </div>
+        </div>
+        {modeError && <p role="alert" className="mt-1 text-[11px] text-destructive">{modeError}</p>}
+      </div>
+    )
+  }
 
   const runVhAction = async (kind: string, fn: () => Promise<void>, successText?: string) => {
     if (vhBusy) return
@@ -252,6 +317,17 @@ export function ChatChangesRow({ section, storageKey, onOpen, onTerminal, worksp
             <FolderOpen className="h-3.5 w-3.5" aria-hidden="true" />
           </button>
         )}
+        {onTerminal && (
+          <button
+            type="button"
+            onClick={onTerminal}
+            aria-label="Open terminal"
+            title="Open a terminal in this project folder (Ctrl+`)"
+            className="flex h-8 w-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-background/40 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <SquareTerminal className="h-3.5 w-3.5" aria-hidden="true" />
+          </button>
+        )}
       </div>
 
       {vhOpen && vh.state === 'off' && (
@@ -278,6 +354,7 @@ export function ChatChangesRow({ section, storageKey, onOpen, onTerminal, worksp
             >View changes</button>
           </div>
           {vhNote && <p role={vhNote.failed ? 'alert' : 'status'} className={`text-[11px] ${vhNote.failed ? 'text-destructive' : 'text-emerald-600 dark:text-emerald-400'}`}>{vhNote.text}</p>}
+          {renderProjectModeRow('inset')}
         </div>
       )}
 
@@ -289,6 +366,7 @@ export function ChatChangesRow({ section, storageKey, onOpen, onTerminal, worksp
             onClick={() => openHistoryPane('unsaved')}
             className="rounded-md border border-border bg-background px-2 py-0.5 text-[11px] hover:bg-muted"
           >View this chat’s changes</button>
+          {renderProjectModeRow('inset')}
         </div>
       )}
 
@@ -368,6 +446,7 @@ export function ChatChangesRow({ section, storageKey, onOpen, onTerminal, worksp
             </span>
           </div>
           {vhNote && <p role={vhNote.failed ? 'alert' : 'status'} className={`px-1 text-[11px] ${vhNote.failed ? 'text-destructive' : 'text-emerald-600 dark:text-emerald-400'}`}>{vhNote.text}</p>}
+          {renderProjectModeRow('inset')}
         </div>
       )}
     </div>
@@ -445,6 +524,7 @@ export function ChatChangesRow({ section, storageKey, onOpen, onTerminal, worksp
     </div>
     {open && section.file_limit?.over && <FileLimitBox key={`${section.file_limit.checked_at}:${section.file_limit.can_fix}`} limit={section.file_limit} workspacePath={workspacePath} onAskAgent={onAskAgent} onOpenFolder={path => onOpen(path, false)} />}
     {open && githubStrip}
+    {open && renderProjectModeRow('strip')}
     {open && rows.length > 0 && <div className="mt-1 space-y-0.5 pl-3">{rows}</div>}
   </div>
 }
