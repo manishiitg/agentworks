@@ -147,6 +147,10 @@ type agentMessage struct {
 	Submission           string    `json:"submission_id,omitempty"`
 	SenderWebsiteSession string    `json:"sender_website_session,omitempty"`
 	SenderNonOwnerTurn   bool      `json:"sender_non_owner_turn,omitempty"`
+	// OwnerOriginated is set server-side on send only when the message started from the same owner
+	// (an interactive turn, own schedule, non-webhook Watcher, or an own-agent chain from one of those).
+	// Never populated from HTTP JSON fields.
+	OwnerOriginated      bool      `json:"owner_originated,omitempty"`
 	SenderConnectionID   string    `json:"sender_connection_id,omitempty"`
 	Delivery             string    `json:"delivery"`
 	Error                string    `json:"delivery_error,omitempty"`
@@ -769,6 +773,16 @@ func (api *StreamingAPI) sendAgentMessage(ctx context.Context, userID string, ca
 	}
 
 	m.SenderNonOwnerTurn, _ = ctx.Value(appNonOwnerMessageKey{}).(bool)
+	if source := c.Endpoints[side]; !m.SenderNonOwnerTurn && source.ShareID == "" && dest.ShareID == "" &&
+		source.FunctionCallID == "" && dest.FunctionCallID == "" &&
+		source.UserID != "" && source.UserID == dest.UserID && crossPersonOwner(source, dest.UserID) == "" {
+		switch {
+		case source.ConditionJob != "":
+			m.OwnerOriginated = isOwnerWatcherDispatch(ctx)
+		case source.Session != "":
+			m.OwnerOriginated = isOwnerOriginatedTurn(source.Session, source.UserID)
+		}
+	}
 	if len(files) > 0 {
 		m.Attachments, err = storeMessageFiles(ctx, userID, files)
 		if err != nil {
@@ -1382,6 +1396,9 @@ func agentMessageMaySteer(c agentConversation, m agentMessage) bool {
 		return false
 	}
 	dest, source := c.Endpoints[1-m.From], c.Endpoints[m.From]
+	if !m.OwnerOriginated && ownChatTurnPerson(dest.Session) != "" {
+		return false
+	}
 	return crewOwnAgentMessage(dest, source) && dest.Session != "" && !dest.External &&
 		dest.ShareID == "" && source.ShareID == "" &&
 		dest.FunctionCallID == "" && dest.ConditionJob == "" && source.FunctionCallID == "" && source.ConditionJob == "" &&
@@ -1770,6 +1787,8 @@ func (api *StreamingAPI) deliverNativeAgentMessage(ctx context.Context, c agentC
 			reqMap["delivery_mode"] = "queue"
 			reqMap["agent_message_from_other_person"] = true
 			reqMap["asked_by"] = firstNonEmptyTrimmed(source.UserID, source.Label)
+		} else if !runMode && source.UserID != "" && m.OwnerOriginated && !m.SenderNonOwnerTurn && crossPersonOwner(source, dest.UserID) == "" {
+			ctx = withOwnerOriginatedAgentMessage(ctx)
 		}
 	}
 	// Bind the receiving address before its turn: it can explicitly reply from

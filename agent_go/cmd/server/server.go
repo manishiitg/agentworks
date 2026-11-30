@@ -2212,8 +2212,9 @@ func (api *StreamingAPI) handleQuery(w http.ResponseWriter, r *http.Request) {
 		log.Printf("[CHAT_HISTORY] Provider changed for session %s: the retained CLI is not %s; relaunching on the selected provider", sessionID, api.effectiveProviderOf(r.Context(), req))
 		retainedProfileCompatible = false
 	}
-	// Whether this turn is one the person typed in their own chat decides if it gets their own apps (#4165).
-	markOwnChatTurn(sessionID, currentUserID, req.SelectedFolder, personTypedChatTurn(r.Context(), req, sessionID, crewAskOnly))
+	// Whether this turn belongs to the person (typed, own schedule, own Watcher, or owner-originated own-agent message)
+	// decides if it gets their own personal Vault apps (#4165, #4966).
+	markOwnChatTurn(sessionID, currentUserID, req.SelectedFolder, personOwnVaultTurn(r.Context(), req, sessionID, crewAskOnly))
 	// Vault apps changed since the chat started and it is time to pick them up (#3528): rebuild like a runtime change.
 	vaultReload := !req.IsAutoNotification && retainedProfileCompatible && api.vaultAppsReloadDue(r.Context(), sessionID, req)
 	if vaultReload {
@@ -5665,7 +5666,7 @@ func (api *StreamingAPI) handleQuery(w http.ResponseWriter, r *http.Request) {
 
 		endSpeedSpan7603 := events.TurnSpeedSpan(sessionID, "secrets")
 		allChatSecrets := api.mergeGlobalSecretsFor(context.Background(), api.turnSecretsOwner(sessionID, currentUserID, req.SelectedFolder), req.SelectedGlobalSecrets)
-		allChatSecrets = api.withOwnChatKeys(context.Background(), currentUserID, req.SelectedFolder, personTypedChatTurn(r.Context(), req, sessionID, crewAskOnly), allChatSecrets)
+		allChatSecrets = api.withOwnChatKeys(context.Background(), currentUserID, req.SelectedFolder, personOwnVaultTurn(r.Context(), req, sessionID, crewAskOnly), allChatSecrets)
 		endSpeedSpan7603()
 		{
 			endSpeedSpan7605 := events.TurnSpeedSpan(sessionID, "server_secrets")

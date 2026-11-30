@@ -10,13 +10,43 @@ import (
 	"github.com/manishiitg/mcpagent/agent/codeexec"
 )
 
-// Your own keys in your own chat (owner, 26 Nov, #4165): in an online project the person typing also gets the keys in
-// their own personal vault, beside the project's vault and company keys. The project's key wins on a name clash, and
-// the person's own key wins over a company key. Schedules, workflows, webhooks, bots and other people's asks to a
-// shared agent keep the project's and company keys only. A User gets only their own keys, never the main owner's.
+// Your own keys in your own chat (owner, 26 Nov, #4165; updated 30 Nov, #4966): in an online project the person's
+// own turns (turns they typed in their own chat, schedules and Watchers they own, and messages from their own agents
+// when the work started with them) also get the keys and sign-in apps in their own personal vault, beside the project's
+// vault and company keys. The project's key/app wins on a name/provider clash, and the person's own key wins over a
+// company key. Requests from teammates or Users, bots, webhooks, workflows, and any agent message passed on from a
+// non-owner/bot/webhook turn keep the project's and company keys only. A User gets only their own keys, never the main
+// owner's.
 
-// personTypedChatTurn is a turn a person typed in their own chat: not a schedule or other automation, not a bot or
-// webhook delivery, not an agent message or an ask from someone else, not an automatic notification.
+type ownerOriginatedAgentMessageKey struct{}
+type ownerWatcherDispatchKey struct{}
+
+// withOwnerOriginatedAgentMessage marks an internal agent-message turn whose provenance is verified
+// server-side as originating from the same user (an interactive turn, schedule, or non-webhook Watcher).
+// Never populated from HTTP JSON fields.
+func withOwnerOriginatedAgentMessage(ctx context.Context) context.Context {
+	return context.WithValue(ctx, ownerOriginatedAgentMessageKey{}, true)
+}
+
+func isOwnerOriginatedAgentMessage(ctx context.Context) bool {
+	ok, _ := ctx.Value(ownerOriginatedAgentMessageKey{}).(bool)
+	return ok
+}
+
+// withOwnerWatcherDispatch marks an internal sendAgentMessage call originating from a non-webhook
+// Watcher owned by the same user. Never populated from HTTP JSON fields.
+func withOwnerWatcherDispatch(ctx context.Context) context.Context {
+	return context.WithValue(ctx, ownerWatcherDispatchKey{}, true)
+}
+
+func isOwnerWatcherDispatch(ctx context.Context) bool {
+	ok, _ := ctx.Value(ownerWatcherDispatchKey{}).(bool)
+	return ok
+}
+
+// personTypedChatTurn is a turn a person typed in their own chat (used for reply-style UI and next-step cards):
+// not a schedule or other automation, not a bot or webhook delivery, not an agent message or an ask from someone else,
+// not an automatic notification.
 func personTypedChatTurn(ctx context.Context, req QueryRequest, sessionID string, askOnly bool) bool {
 	if sender := strings.TrimSpace(req.SharedAgentSender); sender != "" {
 		log.Printf("[CREW_OWN_KEYS] session=%s skipped=shared_agent_sender sender=%s", sessionID, logUsernameForUserID(sender))
@@ -31,6 +61,66 @@ func personTypedChatTurn(ctx context.Context, req QueryRequest, sessionID string
 		return true
 	}
 	return false
+}
+
+// personOwnVaultTurn reports whether this turn may use the acting person's own personal Vault keys and
+// sign-in apps in an online project (#4966):
+//   - Allowed: turns the person typed in their own chat, schedules they own, non-webhook Watchers they own,
+//     and messages from their own agents when server-verified provenance shows the work started with them.
+//   - Blocked: requests from teammates/Users (SharedAgentSender, AgentMessageFromOtherPerson, CrewGuestCaller,
+//     askOnly/PinRunMode), bots (BotPlatform), webhooks/API/function triggers, and any agent message passed on
+//     from a blocked turn.
+func personOwnVaultTurn(ctx context.Context, req QueryRequest, sessionID string, askOnly bool) bool {
+	if sender := strings.TrimSpace(req.SharedAgentSender); sender != "" {
+		log.Printf("[CREW_OWN_KEYS] session=%s skipped=shared_agent_sender sender=%s", sessionID, logUsernameForUserID(sender))
+		return false
+	}
+	if req.AgentMessageFromOtherPerson {
+		log.Printf("[CREW_OWN_KEYS] session=%s skipped=other_person_agent_message", sessionID)
+		return false
+	}
+	if askOnly || req.PinRunMode || strings.TrimSpace(req.CrewGuestCaller) != "" ||
+		strings.TrimSpace(req.BotPlatform) != "" || ctx.Value(directWebhookExecutionKey{}) != nil {
+		return false
+	}
+	if askedBy := strings.TrimSpace(req.AskedBy); askedBy != "" {
+		if actor := mcpCaller(ctx); actor == "" || askedBy != actor {
+			log.Printf("[CREW_OWN_KEYS] session=%s skipped=asked_by_other asked_by=%s", sessionID, logUsernameForUserID(askedBy))
+			return false
+		}
+	}
+	if strings.HasPrefix(sessionID, "bot-") ||
+		strings.HasPrefix(sessionID, "schedule-api--") ||
+		strings.HasPrefix(sessionID, "schedule-internal--") ||
+		strings.HasPrefix(sessionID, "schedule-webhook--") {
+		return false
+	}
+	trigger := strings.ToLower(strings.TrimSpace(req.TriggeredBy))
+	switch trigger {
+	case "webhook", "api", "internal", "trigger", "function":
+		return false
+	case "agent_message":
+		if isOwnerOriginatedAgentMessage(ctx) {
+			return true
+		}
+		log.Printf("[CREW_OWN_KEYS] session=%s skipped=non_owner_origin_agent_message", sessionID)
+		return false
+	case "cron", "schedule", "workflow_schedule":
+		return true
+	case "", "manual", "interactive", "workflow_builder":
+		if isScheduledCrewChatDelivery(ctx) {
+			return true
+		}
+		if req.IsAutoNotification {
+			return false
+		}
+		return true
+	default:
+		if isScheduledCrewChatDelivery(ctx) {
+			return true
+		}
+		return false
+	}
 }
 
 // personalVaultSecrets are the keys in the person's own personal vault ("My accounts"), under the names they gave
@@ -118,17 +208,35 @@ func (api *StreamingAPI) withOwnChatKeys(ctx context.Context, person, workspaceP
 // not type — without restarting the coding CLI or losing the prompt cache (#4560). The project's app wins over one of
 // yours for the same service, and your own apps are always started and called as you, never as the project's owner.
 
-var ownChatTurns sync.Map // session -> person, while the current turn is one they typed in an online project
+var (
+	ownChatTurns         sync.Map // session -> person, while the current turn may use their personal Vault apps in an online project
+	ownerOriginatedTurns sync.Map // session -> person, while the current turn started with that person (for own-agent message propagation)
+)
 
-func markOwnChatTurn(sessionID, person, workspacePath string, typed bool) {
+func markOwnChatTurn(sessionID, person, workspacePath string, allowed bool) {
 	if strings.TrimSpace(sessionID) == "" {
 		return
 	}
-	if typed && serverCrewForPath(workspacePath) != "" && !isWorkflowWorkspaceRoot(workspacePath) && strings.TrimSpace(person) != "" {
-		ownChatTurns.Store(sessionID, person)
+	if allowed && !isWorkflowWorkspaceRoot(workspacePath) && strings.TrimSpace(person) != "" {
+		ownerOriginatedTurns.Store(sessionID, person)
+		if serverCrewForPath(workspacePath) != "" {
+			ownChatTurns.Store(sessionID, person)
+			return
+		}
+		ownChatTurns.Delete(sessionID)
 		return
 	}
+	ownerOriginatedTurns.Delete(sessionID)
 	ownChatTurns.Delete(sessionID)
+}
+
+func isOwnerOriginatedTurn(sessionID, person string) bool {
+	if strings.TrimSpace(sessionID) == "" || strings.TrimSpace(person) == "" {
+		return false
+	}
+	got, _ := ownerOriginatedTurns.Load(sessionID)
+	s, _ := got.(string)
+	return s == person
 }
 
 func ownChatTurnPerson(sessionID string) string {

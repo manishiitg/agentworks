@@ -132,8 +132,9 @@ type queuedConversationPrincipal struct {
 	DeliveredMessageSession string                   `json:"delivered_message_session,omitempty"`
 	DeliveredMessageUser    string                   `json:"delivered_message_user,omitempty"`
 	// Display attribution only; never reconstructed from request JSON or used as admission.
-	DeliveredMessage        map[string]interface{} `json:"delivered_message,omitempty"`
-	CrewAskInput            *crewAskInputScope     `json:"crew_ask_input,omitempty"`
+	DeliveredMessage            map[string]interface{} `json:"delivered_message,omitempty"`
+	OwnerOriginatedAgentMessage bool                   `json:"owner_originated_agent_message,omitempty"`
+	CrewAskInput                *crewAskInputScope     `json:"crew_ask_input,omitempty"`
 	CostAttribution         costledger.Attribution `json:"cost_attribution,omitempty"`
 	FeedbackOperationID     string                 `json:"feedback_operation_id,omitempty"`
 	Provider                string                 `json:"provider,omitempty"`
@@ -189,9 +190,10 @@ func queuedPrincipalFromContext(ctx context.Context) queuedConversationPrincipal
 	delivery, _ := ctx.Value(deliveredAgentMessageKey{}).(map[string]interface{})
 	principal := queuedConversationPrincipal{
 		Attachments:          admittedChatAttachmentsFromContext(ctx),
-		DeliveredMessage:     maps.Clone(delivery),
-		DeliveredMessageUser: claims.UserID,
-		CrewAskInput:         crewAskInputFromContext(ctx),
+		DeliveredMessage:            maps.Clone(delivery),
+		DeliveredMessageUser:        claims.UserID,
+		OwnerOriginatedAgentMessage: isOwnerOriginatedAgentMessage(ctx),
+		CrewAskInput:                crewAskInputFromContext(ctx),
 		CostAttribution:      costobserver.AttributionFromContext(ctx),
 		FeedbackOperationID:  virtualtools.FeedbackOperationFromContext(ctx),
 		Provider:             claims.Provider, SlackTrustedApp: claims.SlackTrustedApp,
@@ -1122,6 +1124,9 @@ func (api *StreamingAPI) queuedConversationTurnContext(turn queuedConversationTu
 			stamp["client_message_id"] = displayID
 		}
 		ctx = context.WithValue(ctx, deliveredAgentMessageKey{}, stamp)
+		if turn.Principal.OwnerOriginatedAgentMessage {
+			ctx = withOwnerOriginatedAgentMessage(ctx)
+		}
 	}
 	ctx = withAdmittedChatAttachments(ctx, turn.Principal.Attachments)
 	ctx = costobserver.ContextWithAttribution(ctx, turn.Principal.CostAttribution)

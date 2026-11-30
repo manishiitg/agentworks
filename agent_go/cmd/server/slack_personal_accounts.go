@@ -10,7 +10,7 @@ import (
 	"strings"
 )
 
-const slackAccountNotice = "Messages sent with your Slack show as from you. Anyone who can use this item can send as you through it, but only you can read or search your Slack."
+const slackAccountNotice = "Messages sent with your Slack show as from you. In online projects, your personal Slack is only used on your own turns (your chats, schedules, Watchers, and own-agent messages) — teammates and project Users cannot read or send messages as you through it."
 
 // Slack uses the existing sealed personal MCP login and explicit attachment
 // index. No tokens are copied into a product, tool reply or chat.

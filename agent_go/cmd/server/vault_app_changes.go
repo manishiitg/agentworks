@@ -71,7 +71,7 @@ func (api *StreamingAPI) vaultAppCandidates(ctx context.Context, person, lender,
 		}
 	}
 	names = append([]string(nil), names...)
-	if inventoryErr == nil && project != "" && !isWorkflowWorkspaceRoot(root) && strings.TrimSpace(person) != "" && !isScheduledSessionIdentity(sessionID, "") {
+	if inventoryErr == nil && project != "" && !isWorkflowWorkspaceRoot(root) && strings.TrimSpace(person) != "" && !strings.HasPrefix(sessionID, "bot-") {
 		var ownInventory []vaultRuntimeServer
 		if reader == person {
 			ownInventory = allRows

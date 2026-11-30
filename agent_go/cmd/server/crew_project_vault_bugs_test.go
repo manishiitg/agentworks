@@ -443,22 +443,44 @@ func TestServerCrewZeroToolAppNeverFallsBackToPersonalApp(t *testing.T) {
 	log.SetOutput(&logs)
 	defer log.SetOutput(os.Stderr)
 
-	// 1. Schedule session: must NEVER receive owner's personal Notion.
+	// 1. Bot session: must NEVER receive owner's personal Notion.
+	f.setSession(t, "bot-slack-1", "owner", f.crewRoot)
+	botNames, botOverrides, _, err := f.api.scopeAgentMCP(personContext("owner"), "bot-slack-1", []string{"none"}, nil)
+	if err != nil {
+		t.Fatalf("scopeAgentMCP(bot) failed: %v", err)
+	}
+	for _, n := range botNames {
+		if strings.Contains(n, "c-owner-notion") {
+			t.Fatalf("owner personal Notion leaked into bot session: %v", botNames)
+		}
+	}
+	if len(botOverrides) != 0 {
+		t.Fatalf("expected 0 overrides for bot with 0-tool Crew app, got %v", botOverrides)
+	}
+	if !strings.Contains(logs.String(), "event=app_rows_scoped") {
+		t.Fatalf("expected app_rows_scoped log, got:\n%s", logs.String())
+	}
+
+	// 1b. Schedule session: if personal Notion is wired, it MUST be OwnApp=true (never an un-gated project app).
 	f.setSession(t, "schedule-crew-1", "owner", f.crewRoot)
+	t.Cleanup(func() {
+		codeexec.SetSessionServerGuard("schedule-crew-1", nil)
+		ownChatTurns.Delete("schedule-crew-1")
+		ownerOriginatedTurns.Delete("schedule-crew-1")
+	})
 	schedNames, schedOverrides, _, err := f.api.scopeAgentMCP(personContext("owner"), "schedule-crew-1", []string{"none"}, nil)
 	if err != nil {
 		t.Fatalf("scopeAgentMCP(schedule) failed: %v", err)
 	}
 	for _, n := range schedNames {
-		if strings.Contains(n, "c-owner-notion") {
-			t.Fatalf("owner personal Notion leaked into schedule: %v", schedNames)
+		if vaultSelectionName(n) != "vault_c-owner-notion" {
+			continue
 		}
-	}
-	if len(schedOverrides) != 0 {
-		t.Fatalf("expected 0 overrides for schedule with 0-tool Crew app, got %v", schedOverrides)
-	}
-	if !strings.Contains(logs.String(), "event=app_rows_scoped") {
-		t.Fatalf("expected app_rows_scoped log, got:\n%s", logs.String())
+		tok := strings.TrimPrefix(schedOverrides[n].Server.Headers["Authorization"], "Bearer ")
+		del, verifyErr := verifyVaultDelegation(f.secretToken, tok)
+		if verifyErr != nil || !del.OwnApp || del.CrewVault != "" {
+			t.Fatalf("schedule personal Notion was NOT gated as OwnApp: %+v err=%v", del, verifyErr)
+		}
 	}
 
 	// 2. Owner's own chat: if personal Notion is attached via addOwnChatAppsForPerson, it MUST be OwnApp=true
@@ -606,5 +628,247 @@ func TestNewCoOwnerNeverGetsPersonalKeyStandInAndFallsBackToCrewVault(t *testing
 	}
 	if rec := f.callRuntimeMCP(annTok); rec.Code != http.StatusForbidden {
 		t.Fatalf("removed co-owner kept Crew vault app access: status=%d body=%q", rec.Code, rec.Body.String())
+	}
+}
+
+// Regression for #4966: a legacy pinned server Crew session (code:project:<id>) and direct /api/mcp/execute or
+// alias/sanitized/provider-prefixed calls must resolve personal Vault apps with OwnApp=true, CrewVault=""
+// on owner turns (never falling into resolveCodeMCPServer or resolveScopedGovernedMCP with CrewVault set and
+// failing with 403 not_in_crew_vault), and must return an explicit refusal (not "is not in your vault") on
+// blocked turns (teammate asks, bots, webhooks).
+func TestServerCrewPinnedCodeSessionAndBridgeOwnAppResolution(t *testing.T) {
+	f := newServerCrewVaultTestFixture(t)
+	if _, err := f.registry.AddUser("work", f.crewFolder, "cara"); err != nil {
+		t.Fatal(err)
+	}
+	// Crew vault has an unauthenticated/0-tool Slack placeholder; owner has active personal Slack.
+	f.crewVaultApps = []map[string]any{
+		{"id": "c-crew-slack-zero", "label": "Project Slack", "provider": "slack", "status": "needs_auth"},
+	}
+	f.personalApps["owner"] = []map[string]any{
+		{"id": "c-owner-slack", "label": "Owner Slack", "provider": "slack", "status": "active"},
+	}
+	rememberVaultConnectionProvider("c-crew-slack-zero", "slack")
+	rememberVaultConnectionProvider("c-owner-slack", "slack")
+	ownerSlack := vaultRuntimeServer{
+		ID:       "c-owner-slack",
+		Label:    "Owner Slack",
+		Provider: "slack",
+		Tools:    []vaultRuntimeTool{{Name: "slack_c-owner-slack__slack_read_channel", InputSchema: json.RawMessage(`{"type":"object"}`)}},
+	}
+	f.runtimeServers["owner|"+f.crewVault] = []vaultRuntimeServer{ownerSlack}
+	f.runtimeServers["owner|"] = []vaultRuntimeServer{ownerSlack}
+
+	// Pin a legacy code:project:<id> session to the server Crew root (exact RTS failure shape).
+	const pinnedSession = "code:project:proj-vault-bugs"
+	if err := pinCodeSession(pinnedSession, "owner", f.crewRoot); err != nil {
+		t.Fatalf("pinCodeSession failed: %v", err)
+	}
+	f.setSession(t, pinnedSession, "owner", f.crewRoot)
+	t.Cleanup(func() {
+		deleteCodeSessionPin(pinnedSession)
+		ownChatTurns.Delete(pinnedSession)
+		ownerOriginatedTurns.Delete(pinnedSession)
+	})
+
+	var logs bytes.Buffer
+	log.SetOutput(&logs)
+	defer log.SetOutput(os.Stderr)
+
+	// 1. Owner-allowed turn: bridge calls with alias, provider-prefixed ID, exact vault ID, sanitized ID,
+	//    and direct resolveMCPServer without vaultBridgeToolName (/api/mcp/execute) must all mint
+	//    OwnApp=true, CrewVault="" and succeed through handleVaultRuntimeMCP (200 OK).
+	markOwnChatTurn(pinnedSession, "owner", f.crewRoot, true)
+	for _, tc := range []struct {
+		name       string
+		server     string
+		tool       string
+		withBridge bool
+	}{
+		{"alias_via_bridge", "slack", "slack__slack_read_channel", true},
+		{"provider_prefixed_via_bridge", "slack_c-owner-slack", "slack_c-owner-slack__slack_read_channel", true},
+		{"exact_vault_id_via_bridge", "vault_c-owner-slack", "slack_read_channel", true},
+		{"sanitized_vault_id_direct", "vault_c_owner_slack", "slack_read_channel", false},
+		{"alias_direct_execute", "slack", "slack_read_channel", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := personContext("owner")
+			srv, tool := tc.server, tc.tool
+			if tc.withBridge {
+				var err error
+				ctx, srv, tool, err = f.api.vaultBridgeToolName(ctx, pinnedSession, srv, tool)
+				if err != nil {
+					t.Fatalf("vaultBridgeToolName(%q) failed: %v", tc.server, err)
+				}
+			}
+			resolved, err := f.api.resolveMCPServer(ctx, pinnedSession, srv, tool)
+			if err != nil {
+				t.Fatalf("resolveMCPServer(%q) failed: %v", srv, err)
+			}
+			rawTok := strings.TrimPrefix(resolved.Config.Headers["Authorization"], "Bearer ")
+			del, err := verifyVaultDelegation(f.secretToken, rawTok)
+			if err != nil {
+				t.Fatalf("invalid delegation token: %v", err)
+			}
+			if !del.OwnApp || del.CrewVault != "" || del.Connector != "c-owner-slack" || del.Session != pinnedSession {
+				t.Fatalf("wrong OwnApp delegation: %+v", del)
+			}
+			rec := f.callRuntimeMCP(rawTok)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("handleVaultRuntimeMCP refused OwnApp call on owner turn: status=%d body=%q", rec.Code, rec.Body.String())
+			}
+		})
+	}
+	if !strings.Contains(logs.String(), "event=own_app_resolved") {
+		t.Fatalf("expected own_app_resolved log, got:\n%s", logs.String())
+	}
+
+	// 2. Blocked turn (teammate ask / bot / webhook): must return the explicit personal-app refusal
+	//    instead of the misleading "is not in your vault" error.
+	logs.Reset()
+	markOwnChatTurn(pinnedSession, "owner", f.crewRoot, false)
+	for _, srv := range []string{"slack", "slack_c-owner-slack", "vault_c-owner-slack"} {
+		ctx, realSrv, realTool, err := f.api.vaultBridgeToolName(personContext("owner"), pinnedSession, srv, "slack_read_channel")
+		if err != nil {
+			t.Fatalf("vaultBridgeToolName(%q) error = %v", srv, err)
+		}
+		_, err = f.api.resolveMCPServer(ctx, pinnedSession, realSrv, realTool)
+		if err == nil {
+			t.Fatalf("blocked turn resolved owner personal Slack (%q)", srv)
+		}
+		if strings.Contains(err.Error(), "is not in your vault") {
+			t.Fatalf("blocked turn returned misleading 'is not in your vault' error: %v", err)
+		}
+		if !strings.Contains(err.Error(), "personal Vault apps") {
+			t.Fatalf("blocked turn error = %q, want personal Vault apps explanation", err.Error())
+		}
+	}
+	if !strings.Contains(logs.String(), "reason=own_app_blocked_on_turn") {
+		t.Fatalf("expected own_app_blocked_on_turn log, got:\n%s", logs.String())
+	}
+
+	// 3. Another project User ("cara") with no personal Slack must NOT see owner's personal Slack or
+	//    receive owner's own_app_blocked_on_turn message.
+	f.setSession(t, "cara-slack-chat", "cara", f.crewRoot)
+	_, err := f.api.resolveMCPServer(personContext("cara"), "cara-slack-chat", "slack", "slack_read_channel")
+	if err == nil {
+		t.Fatal("User cara resolved owner's personal Slack")
+	}
+	if strings.Contains(err.Error(), "personal Vault apps") {
+		t.Fatalf("User cara leaked owner's personal app existence: %v", err)
+	}
+
+	// 4. When the Crew vault has an active project Slack connector, the project app wins over personal Slack.
+	f.crewVaultApps = []map[string]any{
+		{"id": "c-crew-slack-live", "label": "Project Slack", "provider": "slack", "status": "active"},
+	}
+	forgetCrewVaultContents(f.projectID)
+	rememberVaultConnectionProvider("c-crew-slack-live", "slack")
+	crewSlack := vaultRuntimeServer{
+		ID:       "c-crew-slack-live",
+		Label:    "Project Slack",
+		Provider: "slack",
+		Tools:    []vaultRuntimeTool{{Name: "slack_c-crew-slack-live__slack_read_channel", InputSchema: json.RawMessage(`{"type":"object"}`)}},
+	}
+	f.runtimeServers["owner|"+f.crewVault] = []vaultRuntimeServer{crewSlack, ownerSlack}
+	markOwnChatTurn(pinnedSession, "owner", f.crewRoot, true)
+	ctx, realSrv, realTool, err := f.api.vaultBridgeToolName(personContext("owner"), pinnedSession, "slack", "slack_read_channel")
+	if err != nil {
+		t.Fatalf("vaultBridgeToolName(project slack) failed: %v", err)
+	}
+	resolved, err := f.api.resolveMCPServer(ctx, pinnedSession, realSrv, realTool)
+	if err != nil {
+		t.Fatalf("resolveMCPServer(project slack) failed: %v", err)
+	}
+	del, err := verifyVaultDelegation(f.secretToken, strings.TrimPrefix(resolved.Config.Headers["Authorization"], "Bearer "))
+	if err != nil || del.OwnApp || del.CrewVault != f.crewVault || del.Connector != "c-crew-slack-live" {
+		t.Fatalf("project Slack should win over personal Slack: %+v err=%v", del, err)
+	}
+}
+
+// Regression for #4966: owner turns (typed chat, own schedules, non-webhook Watchers, and server-verified
+// owner-originated own-agent messages) can use personal Vault keys/apps in online projects, while teammates,
+// Users, bots, webhooks, and non-owner-originated agent messages stay strictly blocked.
+func TestPersonOwnVaultTurnMatrixAndAgentMessageOrigin(t *testing.T) {
+	t.Setenv("MULTI_USER_MODE", "true")
+	withMemoryUserDirectory(t, `{"users":[{"id":"owner","username":"owner","role":"editor","products":["work"]}]}`)
+	ownerCtx := personContext("owner")
+	schedCtx := context.WithValue(ownerCtx, scheduledCrewChatDeliveryKey{}, true)
+	ownMsgCtx := withOwnerOriginatedAgentMessage(ownerCtx)
+	webhookCtx := context.WithValue(ownerCtx, directWebhookExecutionKey{}, true)
+
+	for _, tc := range []struct {
+		name    string
+		ctx     context.Context
+		req     QueryRequest
+		session string
+		askOnly bool
+		want    bool
+	}{
+		{"typed_empty", ownerCtx, QueryRequest{}, "chat-1", false, true},
+		{"typed_manual", ownerCtx, QueryRequest{TriggeredBy: "manual"}, "chat-1", false, true},
+		{"typed_interactive", ownerCtx, QueryRequest{TriggeredBy: "interactive"}, "chat-1", false, true},
+		{"owner_cron_schedule", ownerCtx, QueryRequest{TriggeredBy: "cron"}, "schedule-cron--daily", false, true},
+		{"owner_crew_chat_schedule", schedCtx, QueryRequest{TriggeredBy: "cron", IsAutoNotification: true}, "chat-1", false, true},
+		{"owner_schedule_trigger", ownerCtx, QueryRequest{TriggeredBy: "schedule"}, "chat-1", false, true},
+		{"owner_originated_agent_message", ownMsgCtx, QueryRequest{TriggeredBy: "agent_message", IsAutoNotification: true}, "chat-1", false, true},
+		// Blocked cases:
+		{"unverified_agent_message_json", ownerCtx, QueryRequest{TriggeredBy: "agent_message", IsAutoNotification: true}, "chat-1", false, false},
+		{"teammate_shared_sender", ownMsgCtx, QueryRequest{TriggeredBy: "agent_message", SharedAgentSender: "teammate-1"}, "chat-1", false, false},
+		{"other_person_agent_message", ownMsgCtx, QueryRequest{TriggeredBy: "agent_message", AgentMessageFromOtherPerson: true}, "chat-1", false, false},
+		{"guest_caller", ownerCtx, QueryRequest{CrewGuestCaller: "guest-1"}, "chat-1", false, false},
+		{"ask_only", ownerCtx, QueryRequest{}, "chat-1", true, false},
+		{"pin_run_mode", ownerCtx, QueryRequest{PinRunMode: true}, "chat-1", false, false},
+		{"asked_by_other", ownerCtx, QueryRequest{AskedBy: "teammate-1"}, "chat-1", false, false},
+		{"bot_platform_slack", ownerCtx, QueryRequest{BotPlatform: "slack"}, "chat-1", false, false},
+		{"bot_session_prefix", ownerCtx, QueryRequest{}, "bot-slack-1", false, false},
+		{"direct_webhook_ctx", webhookCtx, QueryRequest{TriggeredBy: "manual"}, "chat-1", false, false},
+		{"webhook_trigger", ownerCtx, QueryRequest{TriggeredBy: "webhook"}, "chat-1", false, false},
+		{"api_trigger", ownerCtx, QueryRequest{TriggeredBy: "api"}, "chat-1", false, false},
+		{"internal_trigger", ownerCtx, QueryRequest{TriggeredBy: "internal"}, "chat-1", false, false},
+		{"function_trigger", ownerCtx, QueryRequest{TriggeredBy: "function"}, "chat-1", false, false},
+		{"schedule_webhook_session", ownerCtx, QueryRequest{TriggeredBy: "cron"}, "schedule-webhook--hook1", false, false},
+		{"schedule_api_session", ownerCtx, QueryRequest{TriggeredBy: "cron"}, "schedule-api--hook1", false, false},
+		{"auto_notification_without_origin", ownerCtx, QueryRequest{IsAutoNotification: true}, "chat-1", false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := personOwnVaultTurn(tc.ctx, tc.req, tc.session, tc.askOnly); got != tc.want {
+				t.Fatalf("personOwnVaultTurn(%s) = %v, want %v", tc.name, got, tc.want)
+			}
+		})
+	}
+
+	// Non-owner-originated message must not steer into an active owner-originated turn.
+	conv := agentConversation{
+		ID: "inbox-steer-check",
+		Endpoints: [2]agentMessageEndpoint{
+			{Kind: triggerCallerCrew, ID: "proj-1", UserID: "owner", Session: "sess-a"},
+			{Kind: triggerCallerCrew, ID: "proj-1", UserID: "owner", Session: "sess-b"},
+		},
+	}
+	ownChatTurns.Store("sess-b", "owner")
+	t.Cleanup(func() { ownChatTurns.Delete("sess-b") })
+	if agentMessageMaySteer(conv, agentMessage{From: 0, OwnerOriginated: false}) {
+		t.Fatal("non-owner-originated message was allowed to steer into an active owner-originated turn")
+	}
+	if !agentMessageMaySteer(conv, agentMessage{From: 0, OwnerOriginated: true}) {
+		t.Fatal("owner-originated message was blocked from steering into own chat")
+	}
+
+	// Queued conversation turn preserves OwnerOriginatedAgentMessage only for the same user & session.
+	withClaims := context.WithValue(ownMsgCtx, UserContextKey, &UserClaims{UserID: "owner", Username: "owner"})
+	withDelivery := context.WithValue(withClaims, deliveredAgentMessageKey{}, map[string]interface{}{"source": "agent_message", "sender_user_id": "owner"})
+	principal := queuedPrincipalFromContext(withDelivery)
+	principal.DeliveredMessageSession = "sess-b"
+	if !principal.OwnerOriginatedAgentMessage {
+		t.Fatal("queuedPrincipalFromContext dropped OwnerOriginatedAgentMessage")
+	}
+	turn := queuedConversationTurn{ID: "turn-1", UserID: "owner", SessionID: "sess-b", Principal: principal}
+	restoredCtx, err := (&StreamingAPI{}).queuedConversationTurnContext(turn, map[string]interface{}{})
+	if err != nil {
+		t.Fatalf("queuedConversationTurnContext failed: %v", err)
+	}
+	if !isOwnerOriginatedAgentMessage(restoredCtx) {
+		t.Fatal("queuedConversationTurnContext did not restore ownerOriginatedAgentMessageKey")
 	}
 }

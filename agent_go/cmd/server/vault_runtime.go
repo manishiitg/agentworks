@@ -101,19 +101,42 @@ func vaultRowToolName(rows []vaultRuntimeServer, row vaultRuntimeServer, tool st
 	return real, nil
 }
 
+// vaultRowMatchesServer reports whether an agent-supplied server identifier refers to row:
+// exact vault_<id>, sanitized vault_<id>, the short tool alias (e.g. "slack"), or a
+// provider-prefixed gateway connector prefix (e.g. "slack_c-35605...").
+func vaultRowMatchesServer(rows []vaultRuntimeServer, row vaultRuntimeServer, server string) bool {
+	selection := vaultSelectionName(server)
+	name := row.Name
+	if name == "" {
+		name = vaultServerName(row.ID)
+	}
+	if selection == name || selection == openapi.SanitizePathSegment(name) {
+		return true
+	}
+	key := mcpclient.NormalizeToolName(selection)
+	if key == "" {
+		return false
+	}
+	if key == mcpclient.NormalizeToolName(vaultToolAlias(rows, row)) {
+		return true
+	}
+	if row.Provider != "" && row.ID != "" && key == mcpclient.NormalizeToolName(row.Provider+"_"+row.ID) {
+		return true
+	}
+	return false
+}
+
 // vaultBridgeMatch finds the connection and real tool behind a server and tool name in these rows. server may be the
 // short alias, the connection's name (with or without an old credential scope) or a route's sanitized form of it.
 // Nothing matching returns empty names. Names only: the gateway still decides every call.
 func vaultBridgeMatch(rows []vaultRuntimeServer, server, tool string) (string, string, error) {
-	selection := vaultSelectionName(server)
-	key := mcpclient.NormalizeToolName(selection)
 	matchedServer, matchedTool := "", ""
 	for _, row := range rows {
 		name := row.Name
 		if name == "" {
 			name = vaultServerName(row.ID)
 		}
-		if selection != name && selection != openapi.SanitizePathSegment(name) && key != mcpclient.NormalizeToolName(vaultToolAlias(rows, row)) {
+		if !vaultRowMatchesServer(rows, row, server) {
 			continue
 		}
 		real, err := vaultRowToolName(rows, row, tool)
@@ -560,6 +583,8 @@ func (api *StreamingAPI) vaultServerConfigForCrewVault(person, connector, crewVa
 	// Shell-facing host.docker.internal URLs cannot be used for this connection.
 	return mcpclient.MCPServerConfig{URL: api.GetAPIURL() + "/internal/vault/mcp", Protocol: mcpclient.ProtocolHTTP, Headers: map[string]string{"Authorization": "Bearer " + token}}, nil
 }
+const ownAppBlockedTurnError = "personal Vault apps are only available on your own chat turns, schedules, Watchers, and own-agent messages"
+
 func (api *StreamingAPI) handleVaultRuntimeMCP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	target, secret, err := gatewayAdminServiceConfig()
@@ -575,7 +600,7 @@ func (api *StreamingAPI) handleVaultRuntimeMCP(w http.ResponseWriter, r *http.Re
 	if in.OwnApp {
 		if in.Session == "" || ownChatTurnPerson(in.Session) != in.Person {
 			log.Printf("[VAULT_RUNTIME] session=%s person=%s connector=%s event=refused reason=own_app_non_typed_turn", in.Session, in.Person, in.Connector)
-			http.Error(w, "personal Vault apps are only available on turns you typed in your own chat", http.StatusForbidden)
+			http.Error(w, ownAppBlockedTurnError, http.StatusForbidden)
 			return
 		}
 	}
@@ -681,7 +706,7 @@ func (api *StreamingAPI) isCrewVaultDelegationAllowed(sessionOwner, root string,
 }
 
 // markResolvedVaultOwnApp tags a bridge-resolved personal Vault app with OwnApp=true (and clears CrewVault)
-// so /internal/vault/mcp enforces the per-turn typed-chat gate.
+// so /internal/vault/mcp enforces the per-turn owner-origin gate.
 func markResolvedVaultOwnApp(resolved *executor.ResolvedMCPServer) error {
 	if resolved == nil || !strings.HasPrefix(vaultSelectionName(resolved.Name), "vault_") {
 		return nil
@@ -705,6 +730,111 @@ func markResolvedVaultOwnApp(resolved *executor.ResolvedMCPServer) error {
 	resolved.Config.Headers = headers
 	resolved.Name = vaultRuntimeName(vaultSelectionName(resolved.Name), resolved.Config)
 	return nil
+}
+
+// resolveCrewOwnAppMCP resolves a server Crew bridge call targeting one of person's own personal Vault apps.
+// It handles both /tools/mcp (where vaultBridgeToolName may have populated ownChatAppsFrom) and /api/mcp/execute
+// or alias/sanitized/provider-prefixed server names ("slack", "slack_c-...", "vault_c_..."). Active project-vault
+// apps of the same provider still take precedence over personal apps. When the requested server is one of person's
+// personal Vault apps but this turn is blocked from personal apps (teammate ask, bot, webhook), it returns an
+// explicit refusal instead of falling through to the misleading "is not in your vault" error.
+func (api *StreamingAPI) resolveCrewOwnAppMCP(ctx context.Context, sessionID, project, person, server string) (*executor.ResolvedMCPServer, bool, error) {
+	person = strings.TrimSpace(person)
+	server = strings.TrimSpace(server)
+	if person == "" || server == "" || strings.HasPrefix(vaultSelectionName(server), serverVaultPrefix) {
+		return nil, false, nil
+	}
+
+	own := ownChatAppsFrom(ctx)
+	ownIDs := own.ids
+	ownPerson := own.person
+	var allRows []vaultRuntimeServer
+	var crewRows []vaultRuntimeServer
+
+	if len(ownIDs) > 0 && ownPerson == person {
+		if inv, ok := ctx.Value(vaultInventoryKey{}).(vaultInventory); ok && inv.err == nil && len(inv.servers) > 0 {
+			for _, row := range inv.servers {
+				if ownIDs[row.ID] {
+					allRows = append(allRows, row)
+				} else {
+					crewRows = append(crewRows, row)
+				}
+			}
+		}
+	}
+	if len(ownIDs) == 0 || ownPerson != person {
+		ownPerson = person
+		ownIDs = personalVaultAppIDs(ctx, person)
+		if len(ownIDs) == 0 {
+			return nil, false, nil
+		}
+	}
+	if len(allRows) == 0 {
+		// Read live inventory (bypassing any empty vaultInventoryKey cached on a blocked turn) so we can
+		// distinguish "personal app blocked on this turn" from "not in your vault", and also support
+		// /api/mcp/execute calls that never ran vaultBridgeToolName.
+		access, err := vaultAccessFor(withCrewVaultScope(ctx, crewVaultID(project)), person)
+		if err != nil {
+			return nil, false, nil
+		}
+		picks := api.crewVaultServers(ctx, project, nil)
+		crewRows = crewVaultAppRowsOnly(access.Servers, picks)
+		for _, row := range access.Servers {
+			if ownIDs[row.ID] {
+				allRows = append(allRows, row)
+			}
+		}
+	}
+	if len(allRows) == 0 {
+		return nil, false, nil
+	}
+
+	// If an active Crew vault app already matches the requested server or provider, the project app wins.
+	projectProviders := map[string]bool{}
+	for _, row := range crewRows {
+		if vaultRowMatchesServer(crewRows, row, server) {
+			return nil, false, nil
+		}
+		if row.Provider != "" {
+			projectProviders[strings.ToLower(row.Provider)] = true
+		}
+	}
+
+	var matched []vaultRuntimeServer
+	for _, row := range allRows {
+		if projectProviders[strings.ToLower(row.Provider)] {
+			continue
+		}
+		if vaultRowMatchesServer(allRows, row, server) || strings.EqualFold(server, row.Label) || strings.EqualFold(server, row.Provider) {
+			matched = append(matched, row)
+		}
+	}
+	if len(matched) == 0 {
+		return nil, false, nil
+	}
+	if len(matched) > 1 {
+		options := make([]string, 0, len(matched))
+		for _, row := range matched {
+			options = append(options, vaultToolAlias(allRows, row))
+		}
+		return nil, true, fmt.Errorf("%q could mean more than one connected app: %s. Use one of these names.", server, strings.Join(options, ", "))
+	}
+
+	v := matched[0]
+	if ownChatTurnPerson(sessionID) != person {
+		log.Printf("[VAULT_RUNTIME] session=%s project=%s person=%s connector=%s event=refused reason=own_app_blocked_on_turn", sessionID, project, person, v.ID)
+		return nil, true, errors.New(ownAppBlockedTurnError)
+	}
+	ownCtx := context.WithValue(withCrewVaultScope(ctx, ""), vaultInventoryKey{}, vaultInventory{person: person, servers: allRows})
+	resolved, err := api.resolveGovernedMCP(ownCtx, person, vaultServerName(v.ID))
+	if err != nil {
+		return nil, true, err
+	}
+	if err := markResolvedVaultOwnApp(resolved); err != nil {
+		return nil, true, err
+	}
+	log.Printf("[VAULT_RUNTIME] session=%s project=%s person=%s connector=%s event=own_app_resolved", sessionID, project, person, v.ID)
+	return resolved, true, nil
 }
 
 // vaultGatewayMCPProxy forwards one MCP request to the gateway as in.Person for in.Connector. Callers check who may
@@ -759,8 +889,7 @@ func (api *StreamingAPI) resolveGovernedMCP(ctx context.Context, person, server 
 	for _, v := range rows {
 		// Generated bridge paths normalize hyphens to underscores. Compare the
 		// forward-normalized live ID, never guess an ID by replacing underscores.
-		selection := vaultSelectionName(server)
-		if selection == vaultServerName(v.ID) || selection == openapi.SanitizePathSegment(vaultServerName(v.ID)) || strings.EqualFold(server, v.Label) || strings.EqualFold(server, v.Provider) || mcpclient.NormalizeToolName(server) == mcpclient.NormalizeToolName(vaultToolAlias(rows, v)) {
+		if vaultRowMatchesServer(rows, v, server) || strings.EqualFold(server, v.Label) || strings.EqualFold(server, v.Provider) {
 			matches = append(matches, v)
 		}
 	}
@@ -1092,7 +1221,7 @@ func (api *StreamingAPI) resolveScopedGovernedMCP(ctx context.Context, catalog *
 		}
 	}
 	resolvedID, resolvedVault := strings.CutPrefix(vaultSelectionName(resolved.Name), "vault_")
-	if !allowed && resolvedVault {
+	if !allowed && resolvedVault && crewVaultScope(ctx) == "" {
 		allowed = vaultAppChosen(ctx, selected, resolvedID)
 	}
 	if !allowed {

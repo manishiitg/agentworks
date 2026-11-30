@@ -213,12 +213,24 @@ func (api *StreamingAPI) crewPanelSources(r *http.Request, project, workspace st
 			}
 			// Slack as me is always listed, like WhatsApp: "Not set up" when this server has no Slack sign-in app yet
 			// (owner, 11 Nov: it was missing on the Mac), so people see it exists and where to set it up.
+			// On a server Crew, the person's own personal Slack joins their own turns directly (#4165, #4966), so
+			// reflect their active personal Vault Slack here instead of showing "Not connected".
 			if !slackSelected {
 				detail := "Not connected"
-				if !api.slackSignInReady() {
+				connectedSlack := false
+				if serverCrewForPath(workspace) != "" && vaultConfigured() {
+					if own, ok, ownErr := ownVaultSlack(ctx, claims.UserID); ownErr == nil && ok && own.Status == "active" {
+						connectedSlack = true
+						detail = "Connected"
+						if id := formatSlackIdentity(api.vaultSlackIdentityCached(ctx, own.ID, true)); id != "" {
+							detail = id + " · Connected"
+						}
+					}
+				}
+				if !connectedSlack && !api.slackSignInReady() {
 					detail = "Not set up"
 				}
-				section.Rows = append(section.Rows, crewPanelRow{ID: "slack-account", Label: "Slack as me", Detail: detail, Destination: "mcp:slack-account"})
+				section.Rows = append(section.Rows, crewPanelRow{ID: "slack-account", Label: "Slack as me", Detail: detail, Destination: "mcp:slack-account", Connected: connectedSlack})
 			}
 			section.Detail = "None selected"
 			if mcps > 0 {
