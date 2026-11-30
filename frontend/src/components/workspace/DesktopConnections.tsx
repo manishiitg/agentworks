@@ -278,6 +278,9 @@ function ProjectMenu({ children, top, projects, directory }: ProjectMenuProps & 
       return undefined
     }
     const allMoreRows = [...recentRows, ...moreRows]
+    // The open project always shows with its chats, even while More projects or its server group is folded (#4872 removed Recent).
+    const openMoreRow = allMoreRows.find(isOpenProject)
+    const foldedMoreRows = allMoreRows.filter(project => project !== openMoreRow)
     // Start More projects expanded when nothing is pinned/sectioned or there are <= 5 projects (owner, 30 Nov).
     const moreProjectsOpen = moreProjectsOpenOverride ?? ((pinnedRows.length === 0 && resolvedSections.length === 0) || allMoreRows.length <= 5)
     const moreActivity = sectionActivity(allMoreRows)
@@ -286,7 +289,7 @@ function ProjectMenu({ children, top, projects, directory }: ProjectMenuProps & 
         id: connection.id,
         name: connection.id === 'local' ? 'This Mac' : (connection.name || 'Server'),
         isLocal: connection.id === 'local',
-        projects: allMoreRows.filter(project => project.connection.id === connection.id),
+        projects: foldedMoreRows.filter(project => project.connection.id === connection.id),
       }))
       .filter(group => group.projects.length > 0)
     return <div className="flex min-h-0 flex-1 flex-col" aria-label="Connected work">
@@ -413,6 +416,7 @@ function ProjectMenu({ children, top, projects, directory }: ProjectMenuProps & 
               </button>
               {pinnedRows.length === 0 && resolvedSections.length === 0 && headerControls}
             </div>
+            {openMoreRow && renderProject(openMoreRow, false)}
             {moreProjectsOpen && <div className="space-y-1">
               {moreSourceGroups.length > 1 ? moreSourceGroups.map(group => {
                 const sourceOpen = Boolean(openMoreSources[group.id])
@@ -441,7 +445,7 @@ function ProjectMenu({ children, top, projects, directory }: ProjectMenuProps & 
                     {group.projects.map(project => renderProject(project, false))}
                   </div>}
                 </div>
-              }) : allMoreRows.map(project => renderProject(project, false))}
+              }) : foldedMoreRows.map(project => renderProject(project, false))}
             </div>}
           </section>}
 
