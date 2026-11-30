@@ -44,6 +44,8 @@ type sessionConnections struct {
 	clients sync.Map
 	// serverName -> MCPServerConfig (for lazy on-demand connection)
 	pendingConfigs sync.Map
+	// serverName -> []SessionSkillEntry (lightweight MCP server skills catalog)
+	skills sync.Map
 	// Track creation time for debugging
 	createdAt time.Time
 }
@@ -687,7 +689,97 @@ func (r *SessionConnectionRegistry) CloseServerConnections(serverName string) {
 	r.sessions.Range(func(key, value interface{}) bool {
 		conns := value.(*sessionConnections)
 		conns.pendingConfigs.Delete(serverName)
+		conns.skills.Delete(serverName)
 		r.CloseSessionServer(key.(string), serverName)
 		return true
 	})
+}
+
+// SetSessionSkills stores lightweight discovered MCP skill entries for one server in a session.
+func (r *SessionConnectionRegistry) SetSessionSkills(sessionID, serverName, serverAlias string, entries []SkillEntry) {
+	if sessionID == "" || serverName == "" {
+		return
+	}
+	alias := strings.TrimSpace(serverAlias)
+	if alias == "" {
+		alias = serverName
+	}
+	sessionConnsRaw, _ := r.sessions.LoadOrStore(sessionID, &sessionConnections{
+		createdAt: time.Now(),
+	})
+	sessionConns := sessionConnsRaw.(*sessionConnections)
+	if len(entries) == 0 {
+		sessionConns.skills.Delete(serverName)
+		return
+	}
+	out := make([]SessionSkillEntry, 0, len(entries))
+	for _, entry := range entries {
+		if entry.Name == "" || entry.URI == "" {
+			continue
+		}
+		out = append(out, SessionSkillEntry{
+			ServerName:    serverName,
+			ServerAlias:   alias,
+			QualifiedName: alias + ":" + entry.Name,
+			Entry:         entry,
+		})
+	}
+	if len(out) == 0 {
+		sessionConns.skills.Delete(serverName)
+		return
+	}
+	sessionConns.skills.Store(serverName, out)
+}
+
+// GetSessionSkills returns all lightweight MCP server skill entries discovered for sessionID.
+func (r *SessionConnectionRegistry) GetSessionSkills(sessionID string) []SessionSkillEntry {
+	if sessionID == "" {
+		return nil
+	}
+	return r.collectSessionSkills([]string{sessionID})
+}
+
+// GetAllSessionSkills returns lightweight MCP server skill entries for sessionID and any
+// child MCP sessions registered under it via RegisterHTTPSession.
+func (r *SessionConnectionRegistry) GetAllSessionSkills(httpOrMCPSessionID string) []SessionSkillEntry {
+	if httpOrMCPSessionID == "" {
+		return nil
+	}
+	ids := []string{httpOrMCPSessionID}
+	for _, child := range r.MCPSessionsForHTTPSession(httpOrMCPSessionID) {
+		if child != "" && child != httpOrMCPSessionID {
+			ids = append(ids, child)
+		}
+	}
+	return r.collectSessionSkills(ids)
+}
+
+func (r *SessionConnectionRegistry) collectSessionSkills(sessionIDs []string) []SessionSkillEntry {
+	seen := make(map[string]bool)
+	var out []SessionSkillEntry
+	for _, sid := range sessionIDs {
+		raw, ok := r.sessions.Load(sid)
+		if !ok {
+			continue
+		}
+		conns := raw.(*sessionConnections)
+		conns.skills.Range(func(_, val interface{}) bool {
+			list, ok := val.([]SessionSkillEntry)
+			if !ok {
+				return true
+			}
+			for _, item := range list {
+				if item.QualifiedName == "" || seen[item.QualifiedName] {
+					continue
+				}
+				seen[item.QualifiedName] = true
+				out = append(out, item)
+			}
+			return true
+		})
+	}
+	sort.Slice(out, func(i, j int) bool {
+		return out[i].QualifiedName < out[j].QualifiedName
+	})
+	return out
 }

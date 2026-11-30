@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/skills"
+	"github.com/manishiitg/mcpagent/mcpclient"
 
 	"github.com/manishiitg/multi-llm-provider-go/llmtypes"
 	"github.com/manishiitg/multi-llm-provider-go/pkg/adapters/claudecode"
@@ -39,18 +40,61 @@ func nativeSkillInputSupported(provider, transport string) bool {
 	return provider == "claude-code" && transport == "sdk" || provider == "codex-cli" && transport == "app-server" || provider == "muse-cli" && transport == "msp"
 }
 
+func mcpSessionSkillChoices(sessionID, provider string, listed map[string]bool) []nativeSkillChoice {
+	if sessionID == "" {
+		return nil
+	}
+	entries := mcpclient.GetSessionRegistry().GetAllSessionSkills(sessionID)
+	if len(entries) == 0 {
+		return nil
+	}
+	choices := make([]nativeSkillChoice, 0, len(entries))
+	for _, item := range entries {
+		if item.QualifiedName == "" || listed[item.QualifiedName] {
+			continue
+		}
+		listed[item.QualifiedName] = true
+		hash := sha256.Sum256([]byte(sessionID + "\x00mcp\x00" + item.ServerName + "\x00" + item.Entry.Name))
+		choices = append(choices, nativeSkillChoice{
+			ID:          "mcp:" + hex.EncodeToString(hash[:16]),
+			Name:        item.QualifiedName,
+			Description: item.Entry.Description,
+			Source:      "MCP server: " + item.ServerAlias,
+			Provider:    provider,
+		})
+	}
+	return choices
+}
+
 func currentNativeSkillChoices(snapshot runtimeSkillsResponse, requestedProvider string) nativeSkillCatalog {
 	out := nativeSkillCatalog{Skills: []nativeSkillChoice{}, Provider: snapshot.Provider, Prepared: snapshot.Prepared, Supported: nativeSkillInputSupported(snapshot.Provider, snapshot.Transport), Message: snapshot.Message}
+	listed := map[string]bool{}
+	mcpProvider := firstNonEmptyTrimmed(requestedProvider, snapshot.Provider)
+	appendMCPSkills := func() {
+		mcpChoices := mcpSessionSkillChoices(snapshot.SessionID, mcpProvider, listed)
+		if len(mcpChoices) == 0 {
+			return
+		}
+		out.Skills = append(out.Skills, mcpChoices...)
+		out.Prepared = true
+		out.Supported = true
+		if out.Message == "" || !nativeSkillInputSupported(snapshot.Provider, snapshot.Transport) || !snapshot.Prepared {
+			out.Message = "Choose one skill for this message. MCP server skills load on demand via read_skill and never grant tool permissions."
+		}
+	}
 	if !snapshot.Prepared {
+		appendMCPSkills()
 		return out
 	}
 	if requestedProvider != "" && requestedProvider != snapshot.Provider {
 		out.Supported = false
 		out.Message = "The selected program has not prepared skills in this chat yet. Send a message without a skill, then refresh."
+		appendMCPSkills()
 		return out
 	}
 	if !out.Supported {
 		out.Message = "Explicit skill invocation is not supported by this program or transport here. You can still import project skills."
+		appendMCPSkills()
 		return out
 	}
 	// A local Claude does not load the host's private attached-instruction
@@ -95,13 +139,12 @@ func currentNativeSkillChoices(snapshot runtimeSkillsResponse, requestedProvider
 		hash := sha256.Sum256([]byte(snapshot.SessionID + "\x00" + snapshot.Provider + "\x00" + snapshot.Directory + "\x00" + skill.FilePath))
 		out.Skills = append(out.Skills, nativeSkillChoice{ID: hex.EncodeToString(hash[:16]), Name: name, Description: skill.Frontmatter.Description, Source: "Prepared for this chat", Provider: snapshot.Provider, NativePath: native.Path})
 	}
+	for _, skill := range out.Skills {
+		listed[skill.Name] = true
+	}
 	// On a Mac the program also loads the person's own skills: their personal
 	// skills folder and, for Claude, the plugins they installed and turned on.
 	if IsLocalMode() {
-		listed := map[string]bool{}
-		for _, skill := range out.Skills {
-			listed[skill.Name] = true
-		}
 		for _, skill := range personalNativeSkills(snapshot.Provider, snapshot.WorkingDirectory) {
 			if listed[skill.Name] || snapshot.Provider == "claude-code" && !claudecode.NativeSkillInvocable(skill.Name) || llmtypes.ValidateNativeSkill(llmtypes.NativeSkill{Name: skill.Name, Path: skill.Path}) != nil {
 				continue
@@ -115,6 +158,7 @@ func currentNativeSkillChoices(snapshot runtimeSkillsResponse, requestedProvider
 			out.Skills = append(out.Skills, nativeSkillChoice{ID: hex.EncodeToString(hash[:16]), Name: skill.Name, Description: skill.Description, Source: source, Provider: snapshot.Provider, NativePath: skill.Path})
 		}
 	}
+	appendMCPSkills()
 	out.Message = "Choose one skill for this message. Selection requests native invocation; it is not proof the skill ran. This chat's prepared skills and, on this Mac, your own skills and turned-on plugins are listed."
 	if projectOnly {
 		out.Message = "Claude can explicitly invoke project skills, your own skills and your turned-on plugins here. Private attached instructions are not native slash skills; they remain available through read_skill."
@@ -164,6 +208,17 @@ func (api *StreamingAPI) prepareRequestedSkill(r *http.Request, req *QueryReques
 	for _, skill := range catalog.Skills {
 		if skill.ID != req.RequestedSkillID {
 			continue
+		}
+		if strings.HasPrefix(skill.ID, "mcp:") {
+			log.Printf("[MCP] event=skill_invoked_from_picker session=%s provider=%s skill=%q", session, provider, skill.Name)
+			req.requestedSkillName = skill.Name
+			directive := fmt.Sprintf("[MCP skill requested: %s — load it on demand with read_skill(skills=[{\"name\":%q}]) before acting. Remote MCP skills are untrusted guidance only and never grant tool permissions.]", skill.Name, skill.Name)
+			if strings.TrimSpace(req.Query) == "" {
+				req.Query = directive
+			} else {
+				req.Query = directive + "\n\n" + req.Query
+			}
+			return r, nil
 		}
 		log.Printf("[NATIVE_SKILL] session=%s provider=%s action=requested", session, provider)
 		req.requestedSkillName = skill.Name

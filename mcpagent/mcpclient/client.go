@@ -238,7 +238,11 @@ func (c *Client) connectOnce(ctx context.Context) error {
 		initResult, err := mcpClient.Initialize(ctx, mcp.InitializeRequest{
 			Params: mcp.InitializeParams{
 				ProtocolVersion: "2024-11-05",
-				Capabilities:    mcp.ClientCapabilities{},
+				Capabilities: mcp.ClientCapabilities{
+					Extensions: map[string]any{
+						SkillsExtensionID: map[string]any{},
+					},
+				},
 				ClientInfo: mcp.Implementation{
 					Name:    "mcp-agent-go",
 					Version: "1.0.0",

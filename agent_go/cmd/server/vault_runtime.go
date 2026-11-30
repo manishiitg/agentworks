@@ -27,6 +27,7 @@ import (
 	"github.com/manishiitg/mcpagent/executor"
 	loggerv2 "github.com/manishiitg/mcpagent/logger/v2"
 	"github.com/manishiitg/mcpagent/mcpclient"
+	"github.com/manishiitg/multi-llm-provider-go/llmtypes"
 	"github.com/mark3labs/mcp-go/mcp"
 )
 
@@ -36,11 +37,12 @@ type vaultRuntimeTool struct {
 	InputSchema json.RawMessage `json:"input_schema"`
 }
 type vaultRuntimeServer struct {
-	Name     string             `json:"name"`
-	ID       string             `json:"id"`
-	Label    string             `json:"label"`
-	Provider string             `json:"provider"`
-	Tools    []vaultRuntimeTool `json:"tools"`
+	Name     string                 `json:"name"`
+	ID       string                 `json:"id"`
+	Label    string                 `json:"label"`
+	Provider string                 `json:"provider"`
+	Tools    []vaultRuntimeTool     `json:"tools"`
+	Skills   []mcpclient.SkillEntry `json:"skills,omitempty"`
 }
 
 func vaultServerName(id string) string { return "vault_" + id }
@@ -1112,7 +1114,7 @@ func (api *StreamingAPI) scopeAgentMCP(ctx context.Context, sessionID string, na
 				if row.Name != vaultSelectionName(runtimeName) {
 					continue
 				}
-				seedVaultRuntimeToolsCache(api.logger, runtimeName, cfg, row.Tools)
+				seedVaultRuntimeToolsCache(api.logger, runtimeName, cfg, row.Tools, row.Skills)
 				for _, tool := range row.Tools {
 					_, short, ok := strings.Cut(tool.Name, "__")
 					if ok {
@@ -1135,33 +1137,39 @@ func (api *StreamingAPI) scopeAgentMCP(ctx context.Context, sessionID string, na
 // lazily defer the HTTP MCP handshake until the first actual tool call instead
 // of re-running initialize + tools/list on every turn. Live tool calls still
 // recheck grants and argument rules at the gateway.
-func seedVaultRuntimeToolsCache(logger loggerv2.Logger, runtimeName string, cfg mcpclient.MCPServerConfig, tools []vaultRuntimeTool) {
-	if runtimeName == "" || len(tools) == 0 {
+func seedVaultRuntimeToolsCache(logger loggerv2.Logger, runtimeName string, cfg mcpclient.MCPServerConfig, tools []vaultRuntimeTool, skills []mcpclient.SkillEntry) {
+	if runtimeName == "" || (len(tools) == 0 && len(skills) == 0) {
 		return
 	}
-	mcpTools := make([]mcp.Tool, 0, len(tools))
-	for _, t := range tools {
-		if strings.TrimSpace(t.Name) == "" {
-			continue
+	var llmTools []llmtypes.Tool
+	if len(tools) > 0 {
+		mcpTools := make([]mcp.Tool, 0, len(tools))
+		for _, t := range tools {
+			if strings.TrimSpace(t.Name) == "" {
+				continue
+			}
+			var inputSchema mcp.ToolInputSchema
+			if len(t.InputSchema) > 0 {
+				_ = json.Unmarshal(t.InputSchema, &inputSchema)
+			}
+			if inputSchema.Type == "" {
+				inputSchema.Type = "object"
+			}
+			mcpTools = append(mcpTools, mcp.Tool{
+				Name:        t.Name,
+				Description: t.Description,
+				InputSchema: inputSchema,
+			})
 		}
-		var inputSchema mcp.ToolInputSchema
-		if len(t.InputSchema) > 0 {
-			_ = json.Unmarshal(t.InputSchema, &inputSchema)
+		if len(mcpTools) > 0 {
+			converted, err := mcpclient.ToolsAsLLM(mcpTools)
+			if err == nil {
+				llmTools = converted
+			}
 		}
-		if inputSchema.Type == "" {
-			inputSchema.Type = "object"
-		}
-		mcpTools = append(mcpTools, mcp.Tool{
-			Name:        t.Name,
-			Description: t.Description,
-			InputSchema: inputSchema,
-		})
 	}
-	if len(mcpTools) == 0 {
-		return
-	}
-	llmTools, err := mcpclient.ToolsAsLLM(mcpTools)
-	if err != nil || len(llmTools) == 0 {
+	normSkills := mcpclient.NormalizeSkillEntries(runtimeName, skills)
+	if len(llmTools) == 0 && len(normSkills) == 0 {
 		return
 	}
 	if logger == nil {
@@ -1171,6 +1179,7 @@ func seedVaultRuntimeToolsCache(logger loggerv2.Logger, runtimeName string, cfg 
 	cache.PutMemory(&mcpcache.CacheEntry{
 		ServerName: runtimeName,
 		Tools:      llmTools,
+		Skills:     normSkills,
 		CreatedAt:  time.Now(),
 		TTLMinutes: cache.GetTTL(),
 		Protocol:   string(cfg.GetProtocol()),

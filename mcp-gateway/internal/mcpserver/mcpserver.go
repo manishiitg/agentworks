@@ -47,7 +47,8 @@ type Gateway struct {
 	operationsMu    sync.Mutex // guards per-connector operation locks and their reference counts
 	operations      map[string]*connectorOperation
 	mu              sync.RWMutex
-	upstreams       map[string]*upstream.Client // connector ID -> session
+	upstreams       map[string]*upstream.Client      // connector ID -> session
+	connectorSkills map[string][]upstream.SkillEntry // connector ID -> lightweight SEP-2640 skills
 	oauth           *mcpoauth.Server
 	mcp             *server.MCPServer
 	upstreamOptions upstream.DialOptions
@@ -174,6 +175,8 @@ func New(st *store.MemoryStore, a auth.Authenticator, ups map[string]*upstream.C
 	})
 	g.mcp = server.NewMCPServer("mcp-gateway", "0.1.0",
 		server.WithToolCapabilities(true),
+		server.WithResourceCapabilities(false, false),
+		server.WithExtensions(map[string]any{upstream.SkillsExtensionID: map[string]any{}}),
 		server.WithHooks(hooks),
 		// SEP-2549 (MCP 2026-07-28): tools/list is shaped per caller identity, so
 		// advertise a brief private cache TTL; execution-time Authorize stays live.
@@ -298,6 +301,13 @@ func (g *Gateway) syncConnector(ctx context.Context, c store.Connector) error {
 	}
 	for i, snap := range committed {
 		g.register(snap, tools[i])
+	}
+	// Best-effort discovery of lightweight SEP-2640 MCP Server Skills.
+	// Never fails tool sync and never caches skill body text.
+	if skills, skillErr := up.DiscoverSkills(ctx); skillErr != nil {
+		log.Printf("[MCP] event=gateway_skills_discovery_refused connector=%q reason=%q", c.ID, safeUpstreamErrorDetail(skillErr))
+	} else {
+		g.setConnectorSkills(c.ID, skills)
 	}
 	return nil
 }
@@ -544,6 +554,7 @@ func (g *Gateway) RemoveConnector(id string) {
 	if ok {
 		up.Close()
 	}
+	g.deleteConnectorSkills(id)
 	g.store.DeleteConnector(id)
 }
 
@@ -759,7 +770,7 @@ func (g *Gateway) Handler() *http.ServeMux {
 		}),
 	)
 	mux := http.NewServeMux()
-	mux.Handle("/mcp", g.requireAuth(httpSrv))
+	mux.Handle("/mcp", g.requireAuth(g.wrapSkillsHTTP(httpSrv)))
 	mux.HandleFunc(OAuthProtectedResourcePath, g.oauth.HandleProtectedResource)
 	mux.HandleFunc(OAuthMetadataPath, g.oauth.HandleMetadata)
 	mux.HandleFunc(OAuthRegisterPath, g.oauth.HandleRegister)
@@ -983,6 +994,7 @@ func (g *Gateway) ExternalProductHandler(identity func(*http.Request) (auth.Iden
 func (g *Gateway) productHandler(path string, identity func(*http.Request) (auth.Identity, string, bool)) http.Handler {
 	transport := server.NewStreamableHTTPServer(g.mcp, server.WithEndpointPath(path), server.WithStateLess(true),
 		server.WithHTTPContextFunc(func(ctx context.Context, r *http.Request) context.Context { return r.Context() }))
+	wrapped := g.wrapSkillsHTTP(transport)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		id, connector, ok := identity(r)
 		if !ok {
@@ -996,6 +1008,6 @@ func (g *Gateway) productHandler(path string, identity func(*http.Request) (auth
 		if connector != "" {
 			ctx = context.WithValue(ctx, connectorKey{}, connector)
 		}
-		transport.ServeHTTP(w, r.WithContext(ctx))
+		wrapped.ServeHTTP(w, r.WithContext(ctx))
 	})
 }

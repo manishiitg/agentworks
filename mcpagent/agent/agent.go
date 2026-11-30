@@ -1063,6 +1063,10 @@ type Agent struct {
 	// value type lives in llmtypes so adapters can reference it without
 	// importing mcpagent.
 	attachedSkills []*llmtypes.Skill
+	// Lightweight MCP Server Skills (io.modelcontextprotocol/skills, SEP-2640)
+	// keyed by non-shadowing "<server>:<skill>" qualified name. Skill bodies are
+	// never cached here and are fetched lazily via read_skill with SHA-256 checks.
+	mcpSkills map[string]mcpclient.SessionSkillEntry
 	// Fallback for read_skill when a requested skill is installed in the host's
 	// workspace but not attached. Nil leaves read_skill attached-only.
 	installedSkillResolver InstalledSkillResolver
@@ -1615,6 +1619,10 @@ func newAgent(ctx context.Context, llm llmtypes.Model, configPath string, option
 	}
 	ag.servers = servers
 	ag.configPath = configPath
+
+	// Surface lightweight MCP Server Skills (SEP-2640) discovered for this agent's
+	// connected/lazy servers under their non-shadowing <server>:<skill> names.
+	ag.loadSessionMCPSkills(servers)
 
 	// In code execution mode, OpenAPI specs are generated on-demand per server
 	// when the LLM calls get_api_spec(server_name=...) — no upfront code generation needed
