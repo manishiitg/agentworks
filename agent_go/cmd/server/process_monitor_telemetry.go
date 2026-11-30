@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"os"
 	"strings"
 	"sync"
@@ -53,6 +54,9 @@ func (api *StreamingAPI) populateProcessMonitorTelemetry(info *ActiveSessionInfo
 	if sessionNeedsLiveProcessMetrics(info) {
 		populateSessionGitTelemetry(info, now)
 		info.StuckReason = api.deriveSessionStuckReason(info, now)
+		if strings.TrimSpace(info.CurrentExecutionName) == "" && api.eventStore != nil {
+			info.CurrentExecutionName = deriveLiveExecutionStep(api.eventStore.GetAllEventsRaw(info.SessionID))
+		}
 	}
 }
 
@@ -258,4 +262,87 @@ func detectToolCallLoop(raw []events.Event) bool {
 		}
 	}
 	return streak >= processMonitorLoopRepeatLimit
+}
+
+// deriveLiveExecutionStep extracts a short single-line label of what an active
+// session is currently doing (latest tool call or current turn prompt) from the
+// tail of its in-memory event stream.
+func deriveLiveExecutionStep(raw []events.Event) string {
+	if len(raw) == 0 {
+		return ""
+	}
+	start := len(raw) - processMonitorLoopTailEvents
+	if start < 0 {
+		start = 0
+	}
+	for i := len(raw) - 1; i >= start; i-- {
+		ev := raw[i]
+		evType := strings.ToLower(strings.TrimSpace(ev.Type))
+		switch evType {
+		case "turn_complete", "agent_end":
+			return ""
+		case "tool_call_start":
+			if name := extractToolNameFromEvent(ev); name != "" {
+				return "Running " + name + "…"
+			}
+		case "user_message":
+			if snippet := extractContentSnippetFromEvent(ev, 72); snippet != "" {
+				return snippet
+			}
+		}
+	}
+	return ""
+}
+
+func extractToolNameFromEvent(ev events.Event) string {
+	if ev.Data != nil && ev.Data.Data != nil {
+		if b, err := json.Marshal(ev.Data.Data); err == nil {
+			var payload struct {
+				ToolName string `json:"tool_name"`
+				Name     string `json:"name"`
+			}
+			if json.Unmarshal(b, &payload) == nil {
+				if s := strings.TrimSpace(payload.ToolName); s != "" {
+					return s
+				}
+				if s := strings.TrimSpace(payload.Name); s != "" {
+					return s
+				}
+			}
+		}
+	}
+	if ev.Data != nil {
+		return strings.TrimSpace(ev.Data.Component)
+	}
+	return ""
+}
+
+func extractContentSnippetFromEvent(ev events.Event, maxLen int) string {
+	if ev.Data == nil || ev.Data.Data == nil {
+		return ""
+	}
+	b, err := json.Marshal(ev.Data.Data)
+	if err != nil {
+		return ""
+	}
+	var payload struct {
+		Content string `json:"content"`
+		Message string `json:"message"`
+	}
+	if json.Unmarshal(b, &payload) != nil {
+		return ""
+	}
+	text := strings.TrimSpace(payload.Content)
+	if text == "" {
+		text = strings.TrimSpace(payload.Message)
+	}
+	if text == "" {
+		return ""
+	}
+	text = strings.Join(strings.Fields(text), " ")
+	runes := []rune(text)
+	if len(runes) > maxLen {
+		return string(runes[:maxLen-1]) + "…"
+	}
+	return text
 }

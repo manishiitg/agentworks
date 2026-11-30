@@ -21,6 +21,7 @@ import { isWorkProductSession, openGlobalActivitySession, openGlobalTab } from '
 import { WorkflowIcon } from './workflow/WorkflowIcon'
 import type { CustomPreset } from '../types/preset'
 import { EntityIdentityIcon } from './ui/EntityIdentityIcon'
+import { CodingCliIcon } from './chat/CodingCliIcon'
 import { activityTypeLabels, botPlatformLabel, crewActivityTitle, crewProjectLabel, sessionOriginLabel, titleWithoutOrigin, type ActivityType } from '../utils/globalActivityPresentation'
 import { connectedLocations, connectedActivity, hasDesktopConnections, useConnectedWorkPolling, useConnectedWorkStore } from '../stores/useConnectedWorkStore'
 import { getRawActiveWorkspaceId } from '../utils/desktopConnection'
@@ -519,7 +520,8 @@ export const GlobalActivityMonitor: React.FC<{ slot: HTMLElement | null; onSumma
               const type = activityType(session)
               const crewSession = isWorkProductSession(session)
               const projectLabel = crewSession ? crewProjectLabel(tab) : ''
-              const showLocationBadge = Boolean(item.locationName) && (connections.length > 1 || item.locationId !== activeLocation)
+              const cliProvider = tab?.metadata?.agentProfileEngine || tab?.metadata?.agentProfileChatProvider || session.runtime?.provider || ''
+              const showRemoteLocation = Boolean(item.locationName) && item.locationId !== activeLocation
               const statusLabel = headerStatusLabel(session)
               const waitingTitle = session.waiting_message ? ` · ${session.waiting_message}` : ''
               const stuckReason = item.stale ? null : deriveStuckReason(session, tone, nowMs)
@@ -532,9 +534,17 @@ export const GlobalActivityMonitor: React.FC<{ slot: HTMLElement | null; onSumma
               const canStop = !item.stale && (tone === 'running' || tone === 'background' || tone === 'needs-input')
               const isConfirming = confirmingStopId === item.id
               const isStopping = stoppingId === item.id
-              const stepText = tone === 'needs-input' && session.waiting_message
+              const querySnippet = (session.query || '').replace(/\s+/g, ' ').trim()
+              const liveAction = tone === 'needs-input' && session.waiting_message
                 ? session.waiting_message
-                : session.current_execution_name || (item.stale ? 'Last known activity' : origin)
+                : session.current_execution_name
+                  || (querySnippet && querySnippet !== title ? querySnippet : '')
+                  || (item.stale ? 'Last known activity' : origin !== 'Chat' ? origin : 'Working…')
+              const metaPrefix = [
+                projectLabel && projectLabel !== title ? projectLabel : '',
+                showRemoteLocation ? item.locationName : '',
+              ].filter(Boolean).join(' · ')
+              const stepText = metaPrefix ? `${metaPrefix} · ${liveAction}` : liveAction
               const jumpToRow = () => {
                 if (item.locationId === activeLocation) selectSession(session)
                 else { onClose(); void openConnectedActivity(item.locationId, session.session_id, session.crew_project_id) }
@@ -560,18 +570,20 @@ export const GlobalActivityMonitor: React.FC<{ slot: HTMLElement | null; onSumma
                             ? <Pause className="h-3.5 w-3.5 text-muted-foreground" />
                             : <Clock className="h-3.5 w-3.5 text-muted-foreground" />}
                   </span>
-                  {isWorkflowSession(session)
-                    ? <WorkflowIcon icon={workflowPreset?.icon} label={title} />
-                    : crewSession
-                      ? <EntityIdentityIcon icon={tab?.metadata?.agentProfileProjectIcon} label={tab?.metadata?.agentProfileIdentityName || title} />
-                      : null}
+                  <span className="mt-0.5 shrink-0">
+                    {isWorkflowSession(session)
+                      ? <WorkflowIcon icon={workflowPreset?.icon} label={title} />
+                      : cliProvider
+                        ? <CodingCliIcon provider={cliProvider} />
+                        : crewSession
+                          ? <EntityIdentityIcon icon={tab?.metadata?.agentProfileProjectIcon} label={tab?.metadata?.agentProfileIdentityName || title} />
+                          : null}
+                  </span>
                   <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-                    <div className="flex min-w-0 items-center gap-1.5">
-                      <span className="min-w-0 truncate text-[13px] font-medium text-foreground">{title}</span>
-                      {projectLabel && projectLabel !== title && <span className="shrink-0 rounded-full bg-muted px-1.5 py-px text-[10px] text-muted-foreground">{projectLabel}</span>}
-                      {showLocationBadge && <span className="shrink-0 rounded-full bg-muted px-1.5 py-px text-[10px] text-muted-foreground">{item.locationName}</span>}
-                      {gitLabel && <span className="hidden min-w-0 max-w-[140px] truncate font-mono text-[10.5px] text-muted-foreground sm:inline" title={gitLabel}>{gitLabel}</span>}
-                      <span className="ml-auto flex shrink-0 items-center gap-2 text-[11px] tabular-nums text-muted-foreground">
+                    <div className="flex min-w-0 items-center gap-2">
+                      <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-foreground">{title}</span>
+                      {gitLabel && <span className="hidden max-w-[140px] shrink-0 truncate font-mono text-[10.5px] text-muted-foreground sm:inline" title={gitLabel}>{gitLabel}</span>}
+                      <span className="flex shrink-0 items-center gap-2 text-[11px] tabular-nums text-muted-foreground">
                         {(elapsed || turnsLabel) && <span>{[elapsed, turnsLabel].filter(Boolean).join(' · ')}</span>}
                         {burn && <span title={burn.title} className={burn.isCost ? 'font-medium text-foreground' : 'text-muted-foreground'}>{burn.label}</span>}
                       </span>
@@ -579,7 +591,7 @@ export const GlobalActivityMonitor: React.FC<{ slot: HTMLElement | null; onSumma
                     <div className="flex min-w-0 items-center gap-1.5">
                       {stuckReason && <span className="shrink-0 rounded-full bg-[hsl(var(--destructive)/0.14)] px-1.5 py-px text-[10px] font-semibold text-destructive">{stuckReason}</span>}
                       <span className={`min-w-0 flex-1 truncate text-[11px] leading-tight ${tone === 'needs-input' ? 'text-[hsl(var(--warning))]' : 'text-muted-foreground'}`}>{stepText}</span>
-                      <ActivityTypeIcon type={type} platform={type === 'Bot' ? botPlatformLabel(session.bot_platform, session.session_id) : undefined} />
+                      {type !== 'Chat' && <ActivityTypeIcon type={type} platform={type === 'Bot' ? botPlatformLabel(session.bot_platform, session.session_id) : undefined} />}
                       {(tone === 'needs-input' || canStop) && (
                         <span className="flex shrink-0 items-center gap-1">
                           {tone === 'needs-input' && (
@@ -604,7 +616,7 @@ export const GlobalActivityMonitor: React.FC<{ slot: HTMLElement | null; onSumma
                             <button
                               type="button"
                               onClick={event => { event.stopPropagation(); setConfirmingStopId(item.id) }}
-                              className="rounded-md border border-border bg-card px-1.5 py-0.5 text-[10.5px] font-medium text-muted-foreground hover:border-destructive/50 hover:bg-[hsl(var(--destructive)/0.1)] hover:text-destructive"
+                              className="rounded-md px-1.5 py-0.5 text-[10.5px] font-medium text-muted-foreground/75 transition-colors hover:bg-[hsl(var(--destructive)/0.12)] hover:text-destructive"
                             >
                               Stop
                             </button>
