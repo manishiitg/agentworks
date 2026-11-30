@@ -384,8 +384,6 @@ func crewTeamMonitorPeople(connections []crewTeamMonitorConnection) ([]crewTeamO
 					m.Teams = append(m.Teams, team.Name)
 				}
 				m.Counts.Chats += p.Counts.Chats
-				m.Counts.Files += p.Counts.Files
-				m.Counts.Commits += p.Counts.Commits
 				m.Counts.Decisions += p.Counts.Decisions
 				m.Counts.Tokens += p.Counts.Tokens
 				if p.Last != nil && (m.Last == nil || p.Last.At.After(m.Last.At)) {
