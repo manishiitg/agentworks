@@ -3,6 +3,7 @@ import { Activity, CalendarClock, Mail, Plus, RefreshCw, Route, Zap } from 'luci
 import { WorkspacePanelVisibilityContext } from '../../components/workspace/WorkspacePanelToggle'
 import { useCrewPanel } from './useCrewPanel'
 import { ChatChangesRow } from '../../components/workspace/ChatChangesRow'
+import { ProjectActionsRow } from '../../components/workspace/ProjectActionsRow'
 import { ChatContextSection } from '../../components/workspace/ChatContextSection'
 import { WorkspaceContextCard, WorkspaceContextRow as Row } from '../../components/workspace/WorkspaceContextCard'
 import { WorkspaceDashboardMenu } from '../../components/workspace/WorkspaceDashboardMenu'
@@ -34,7 +35,7 @@ import { WorkContextSubmenu } from './WorkContextSubmenu'
 import { crewTeamTitle, TEAM_SETUP_LINE, WorkContextAccessFooter } from './WorkContextAccessFooter'
 import { LINKED_PROJECTS_CHANGED_EVENT } from './WorkLinkedProjectsPanel'
 
-export function WorkContextPanel({ workspacePath, projectId = '', profileId = 'work', panels, onOpen, enabledPanels, developerToolsActive, onDeveloperToolsChange, dashboardChatTarget, reviewSessionId }: {
+export function WorkContextPanel({ workspacePath, projectId = '', profileId = 'work', panels, onOpen, enabledPanels, developerToolsActive, onDeveloperToolsChange, showProjectActions = false, dashboardChatTarget, reviewSessionId }: {
   workspacePath: string
   reviewSessionId?: string
   projectId?: string
@@ -45,6 +46,7 @@ export function WorkContextPanel({ workspacePath, projectId = '', profileId = 'w
   enabledPanels?: Set<string>
   developerToolsActive?: boolean
   onDeveloperToolsChange?: (mode: 'on' | 'off') => Promise<unknown>
+  showProjectActions?: boolean
 }) {
   const panelVisibility = useContext(WorkspacePanelVisibilityContext)
   const panelVisible = panelVisibility ? panelVisibility.open : true
@@ -190,6 +192,7 @@ export function WorkContextPanel({ workspacePath, projectId = '', profileId = 'w
   const remoteItem = accessItems.find(item => item.id === 'mcp:online')
   const githubRow = section('github')?.rows[0]
   const changesStorageKey = JSON.stringify(['agentworks.changes-panel', server || 'local', user?.id || 'pending', workspacePath])
+  const actionsStorageKey = JSON.stringify(['agentworks.actions-panel', server || 'local', user?.id || 'pending', workspacePath])
   const changes = reviewSessionId && allowed('files') ? <ChatChangesRow
     key={`${scope}:${reviewSessionId}`}
     workspacePath={workspacePath}
@@ -253,6 +256,20 @@ export function WorkContextPanel({ workspacePath, projectId = '', profileId = 'w
       <p>Artifacts work in projects on the server.</p>
     </div> : <>
       {changes}
+      {showProjectActions && (
+        <ProjectActionsRow
+          key={`${scope}:actions`}
+          workspacePath={workspacePath}
+          storageKey={actionsStorageKey}
+          enabled={panelVisible}
+          tabId={dashboardChatTarget && 'tabId' in dashboardChatTarget ? dashboardChatTarget.tabId : undefined}
+          onOpenRepositories={byId.has('identity:general') ? () => {
+            if (!isSameRightPanelScope(user?.id, server)) return
+            setWorkspaceViewTarget('identity', 'repositories')
+            onOpen('identity')
+          } : undefined}
+        />
+      )}
       {/* Project activity sits right under Git (owner, 21 Nov, #3476). */}
       <ProjectActivityRows key={`${scope}:activity`} section={section('activity')} onAgent={activityAgent} onWatchers={() => openAutomation('conditions')} onOpenTask={id => openProjectTasksItem(projectId, id)} onOpenTasks={() => openCrewAccess(projectId, '', 'tasks')} tasksStorageKey={`agentworks.task-groups-folded:${projectId || workspacePath}`} hidden={activityHidden} onHide={() => { hideActivity(); addToast('Project activity hidden. Set it up any time from Connections.', 'info') }}/>
       {/* Artifacts has its own top-level footer row (owner, 14 Nov); Run mode keeps this menu. */}
