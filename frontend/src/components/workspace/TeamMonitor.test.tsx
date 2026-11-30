@@ -4,21 +4,23 @@ import {createPortal} from 'react-dom'
 import {createRoot} from 'react-dom/client'
 import {expect,it,vi} from 'vitest'
 import {TeamMonitor} from './TeamMonitor'
-const f=vi.hoisted(()=>({list:vi.fn(),request:vi.fn(),draft:vi.fn(()=>true),openTeam:vi.fn(),openProject:vi.fn(),page:vi.fn(),ownSummary:{working:0,needsInput:0,stuck:0,totalCount:0}}))
+const f=vi.hoisted(()=>({list:vi.fn(),request:vi.fn(),draft:vi.fn(()=>true),openTeam:vi.fn(),openProject:vi.fn(),openInPlace:vi.fn(),openTeammate:vi.fn(),queueTeammate:vi.fn(),page:vi.fn(),ownSummary:{working:0,needsInput:0,stuck:0,totalCount:0},surface:{productSurface:'work',selectedWorkProjectId:'' as string|null}}))
 vi.mock('../../stores/useAppStore',()=>({useAppStore:{getState:()=>({setAdminPage:f.page})}}))
+vi.mock('../../stores/useProductSurfaceStore',()=>({useProductSurfaceStore:{getState:()=>f.surface}}))
 vi.mock('../../services/api',()=>({default:{get:f.list},getAuthToken:()=>'',getDesktopApiBaseUrl:()=>'',getLocalApiBaseUrl:()=>'',agentApi:{listWorkspaceNavigation:vi.fn()}}))
 vi.mock('../../stores/useAuthStore',()=>({useAuthStore:(select:(s:unknown)=>unknown)=>select({user:{id:'viewer',allowed_products:['work']}})}))
 vi.mock('../../stores/useConnectedWorkStore',()=>({hasDesktopConnections:()=>false,useConnectedWorkPolling:()=>{},connectedLocations:()=>[],useConnectedWorkStore:()=>({connections:[]})}))
 vi.mock('../../hooks/useLiveRefetch',()=>({useLiveRefetch:()=>{}}))
 vi.mock('../../utils/chatIdentity',()=>({captureChatIdentity:()=>1,isChatIdentityCurrent:()=>true}))
-vi.mock('../../stores/useChatStore',()=>({useChatStore:{getState:()=>({addToast:vi.fn()})}}))
+vi.mock('../../stores/useChatStore',()=>({useChatStore:{getState:()=>({addToast:vi.fn(),chatTabs:{},activeTabId:''}),subscribe:()=>()=>{}}}))
 vi.mock('../../stores/useWorkspaceConnectionStore',()=>({getRawActiveWorkspaceId:()=> 'local',getWorkspaceScopedStorageKey:(key:string)=>key,useWorkspaceConnectionStore:(select:(s:unknown)=>unknown)=>select({activeWorkspaceId:'local'})}))
 vi.mock('../../utils/desktopConnection',()=>({getRawActiveWorkspaceId:()=> 'local'}))
 vi.mock('../../utils/agentPurposeDraft',()=>({fillLastAgentDraft:f.draft}))
 vi.mock('../GlobalActivityMonitor',()=>({GlobalActivityMonitor:({slot,onSummary}:{slot:HTMLElement|null;onSummary:(s:{working:number;needsInput:number})=>void})=>{useEffect(()=>{onSummary(f.ownSummary)},[onSummary]);return slot?createPortal(<div data-testid="own-activity">Own active list</div>,slot):null}}))
 vi.mock('./SidebarServerGroup',()=>({openSidebarProject:f.openProject}))
 // bbf072fb13: another server's project opens in place; this test opens local projects only.
-vi.mock('../../utils/openProjectInPlace',()=>({openProjectInPlace:vi.fn()}))
+vi.mock('../../utils/openProjectInPlace',()=>({openProjectInPlace:f.openInPlace}))
+vi.mock('../../products/work/openTeammateAgent',()=>({findTeammateAgentTab:()=>undefined,openTeammateAgent:f.openTeammate,queueTeammateAgent:f.queueTeammate}))
 vi.mock('../../products/work/MacSharedAgents',()=>({openCrewAccess:f.openTeam}))
 vi.mock('../../products/work/teamApi',()=>({teamRequest:f.request,teamError:(e:unknown)=>String(e)}))
 Object.assign(globalThis,{IS_REACT_ACT_ENVIRONMENT:true})
@@ -140,8 +142,40 @@ it('shows the top-bar Chat together Join pill, multi-session popover, and one-ti
   expect(pop.textContent).toContain('Checkout refactor')
   expect(pop.textContent).toContain('1 here')
   await act(async()=>{[...toast.querySelectorAll<HTMLButtonElement>('button')].find(b=>b.textContent==='Join now')!.click()})
+  expect(f.queueTeammate).toHaveBeenLastCalledWith({projectId:'crew',key:'crew:chat:pair-2',owner:'peer'})
   expect(f.openProject).toHaveBeenCalledWith('crew','crew')
   expect(document.querySelector('[aria-label="Chat together invitation"]')).toBeNull()
+
+  // When already viewing that project (#4968), clicking Join switches tabs directly without reloading the project route.
+  f.openProject.mockClear();f.openTeammate.mockClear()
+  f.surface.selectedWorkProjectId='crew'
+  await act(async()=>multiPill.click())
+  await act(async()=>{[...document.querySelectorAll<HTMLButtonElement>('[aria-label="Live Chat together sessions"] button')].find(b=>b.textContent?.includes('Checkout refactor'))!.click()})
+  expect(f.openProject).not.toHaveBeenCalled()
+  expect(f.openTeammate).toHaveBeenCalledWith('crew','crew:chat:pair-1','peer')
+ }finally{f.surface.selectedWorkProjectId='';await act(async()=>root.unmount());host.remove()}
+})
+
+it('shows the owner Chat together hosting pill and lets the owner switch back to Full chat (#4968)',async()=>{
+ f.request.mockResolvedValueOnce({ok:true})
+ const ownPair={id:'team-agent-own',you:true,owner_id:'viewer',tab:'pair-tab',chat_key:'crew:chat:pair-tab',watch_key:'crew:chat:pair-tab',name:'Multiplayer Test',person:'You',activity:'idle',can_pair_write:true,online:true,presence_count:1}
+ f.list.mockResolvedValue({data:{connections:[{connection:'local',teams:[{project_id:'crew',name:'Checkout Team',people:[{user_id:'viewer',name:'You',you:true,online:true,line:'Online'}],agents:[],idle:[ownPair],needs:[]}]}]}})
+ const host=document.createElement('div'),root=createRoot(host);document.body.append(host)
+ try{
+  await act(async()=>{root.render(<TeamMonitor/>);await Promise.resolve()})
+  const pill=host.querySelector<HTMLButtonElement>('[aria-label="Your live Chat together: Multiplayer Test"]')!
+  expect(pill).toBeTruthy()
+  expect(pill.textContent).toContain('Chat together · Multiplayer Test · 1 here')
+  // Own sessions never trigger the teammate Join pill or Join toast.
+  expect(host.querySelector('[aria-label*="Join "]')).toBeNull()
+  expect(document.querySelector('[aria-label="Chat together invitation"]')).toBeNull()
+  await act(async()=>pill.click())
+  const dialog=document.querySelector('[aria-label="Your live Chat together sessions"]')!
+  expect(dialog).toBeTruthy()
+  expect(dialog.textContent).toContain('Switch to Full chat')
+  await act(async()=>{[...dialog.querySelectorAll<HTMLButtonElement>('button')].find(b=>b.textContent==='Switch to Full chat')!.click();await Promise.resolve()})
+  expect(f.request).toHaveBeenCalledWith({project:'crew',connection:undefined},'/agent-rule','POST',{agent_key:'team-agent-own',share:'full_chat'})
+  expect(host.querySelector('[aria-label="Your live Chat together: Multiplayer Test"]')).toBeNull()
  }finally{await act(async()=>root.unmount());host.remove()}
 })
 

@@ -65,8 +65,9 @@ type crewTeamLiveView struct {
 	lastWorkedAt time.Time
 	Work         *crewTeamMonitorWork `json:"work,omitempty"`
 	Overview     *crewTeamOverview    `json:"overview,omitempty"`
-	ProjectID    string               `json:"project_id"`
-	Connection   string               `json:"connection,omitempty"`
+	ProjectID      string               `json:"project_id"`
+	LocalProjectID string               `json:"local_project_id,omitempty"`
+	Connection     string               `json:"connection,omitempty"`
 	Name         string               `json:"name"`
 	Needs        []*crewWorkNeed      `json:"needs"`
 	Recent       *crewTeamFeedItem    `json:"recent"`
@@ -165,16 +166,22 @@ func crewTeamLiveFrom(ctx context.Context, t crewTeam, people []crewTeamAgentsPe
 			if row.ID == "" {
 				row.ID = row.ChatKey
 			}
-			if registered, ok := t.Agents[agent.ID]; ok && !own {
-				row.CanFork = crewAgentSelfForkAdmit(t, viewer, registered) == nil
+			if registered, ok := t.Agents[agent.ID]; ok {
+				if !own {
+					row.CanFork = crewAgentSelfForkAdmit(t, viewer, registered) == nil
+					if rRow, ok := reachByID[agent.ID]; ok {
+						row.Online, row.Place = rRow.Online, rRow.Place
+					}
+					row.WatchKey = agent.ChatKey
+					if person.Owner && onMac && agent.Tab == macDefaultTab {
+						row.WatchKey = crewMacTabRow(t.ProjectID, crewMacTeamTab{Person: person.UserID, Tab: macDefaultTab}).ConversationKey
+					}
+				} else {
+					row.Place = agent.Place
+					row.Online = agent.Place != "mac" || person.MacOn
+					row.WatchKey = agent.ChatKey
+				}
 				row.CanPairWrite = agent.InTeam && crewChatShareWritable(t.agentChatShareFor(ctx, viewer, person.UserID, agent.ChatKey)) && registered.Kind != "terminal"
-				if rRow, ok := reachByID[agent.ID]; ok {
-					row.Online, row.Place = rRow.Online, rRow.Place
-				}
-				row.WatchKey = agent.ChatKey
-				if person.Owner && onMac && agent.Tab == macDefaultTab {
-					row.WatchKey = crewMacTabRow(t.ProjectID, crewMacTeamTab{Person: person.UserID, Tab: macDefaultTab}).ConversationKey
-				}
 				if row.CanPairWrite {
 					row.PresenceCount = len(crewChatPresence.snapshotFor(project, agent.ID, viewer))
 				}

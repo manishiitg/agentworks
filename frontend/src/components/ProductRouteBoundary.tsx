@@ -18,6 +18,7 @@ import { useWorkspaceReturnStore } from '../stores/useWorkspaceReturnStore'
 import { installWorkspaceStateFlush, queueWorkspaceState } from '../hooks/useWorkspaceReturn'
 import { restoreWorkspaceChat } from '../utils/restoreWorkspaceChat'
 import { workConversationKey } from '../utils/workConversationKey'
+import { hasQueuedTeammateAgent, retargetQueuedTeammateAgent } from '../products/work/queuedTeammateAgent'
 const ChatMessagePage = lazy(() => import('./chat/ChatMessagePage').then(module => ({ default: module.ChatMessagePage })))
 
 type Status = 'loading' | 'ready' | 'disabled' | 'unavailable' | 'error'
@@ -104,6 +105,7 @@ export function ProductRouteBoundary({ children, account, allowedProducts }: { c
         }
         if (controller.signal.aborted) return
         if (member?.project_id && member.project_id !== route.id) {
+          retargetQueuedTeammateAgent(route.id, member.project_id)
           await window.electronAPI.openDesktopConnection?.('local', productRoutePath({ ...route, id: member.project_id }))
           return
         }
@@ -147,7 +149,7 @@ export function ProductRouteBoundary({ children, account, allowedProducts }: { c
         if (controller.signal.aborted) return
         activate()
         markViewSwitchAdmitted()
-        if (saved && !destination.agent) {
+        if (saved && !destination.agent && !hasQueuedTeammateAgent(destination.id)) {
           await restoreWorkspaceChat(saved, controller.signal).catch(() => {
             if (!controller.signal.aborted) useWorkspaceReturnStore.setState({ note: 'Your workspace opened, but its saved chat could not be restored.' })
           })
