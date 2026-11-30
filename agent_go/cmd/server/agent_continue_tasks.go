@@ -49,7 +49,8 @@ func agentTaskLatestReply(c agentConversation, task agentMessage) (agentMessage,
 		if m.TaskReplyTo != "" && m.TaskReplyTo != task.ID || m.TaskReplyTo == "" && m.MessageType == "request" {
 			continue
 		}
-		if m.Sequence > task.Sequence && m.From != task.From && m.Kind == "" && !m.QueuedRequest {
+		isAskerWithdraw := m.From == task.From && agentTeamEndpoint(c.Endpoints[1]) && m.TaskReplyTo == task.ID && agentReplyStatus(m.ReplyStatus) == "done"
+		if m.Sequence > task.Sequence && (m.From != task.From || isAskerWithdraw) && m.Kind == "" && !m.QueuedRequest {
 			if !found || m.Sequence > latest.Sequence {
 				latest, found = m, true
 			}
