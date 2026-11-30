@@ -7,6 +7,7 @@ import (
 	"log"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"sort"
 	"strings"
 
@@ -295,6 +296,12 @@ func (api *StreamingAPI) registerCodeChatTools(registrar definitionToolRegistrar
 		return string(encoded), err
 	}
 	describe := func(project codeChatProject) []map[string]interface{} {
+		childrenByParent := map[string][]string{}
+		for _, chat := range project.Chats {
+			if chat.forkedFromKey != "" && chat.Name != "" && !slices.Contains(childrenByParent[chat.forkedFromKey], chat.Name) {
+				childrenByParent[chat.forkedFromKey] = append(childrenByParent[chat.forkedFromKey], chat.Name)
+			}
+		}
 		out := make([]map[string]interface{}, 0, len(project.Chats))
 		for _, chat := range project.Chats {
 			// Names as the header shows them (owner, 10 Nov: a person's chip said "admin" while this list said their
@@ -317,7 +324,13 @@ func (api *StreamingAPI) registerCodeChatTools(registrar definitionToolRegistrar
 				item["group"] = chat.Group
 			}
 			if chat.ForkedFrom != "" {
+				item["parent"] = chat.ForkedFrom
 				item["forked_from"] = chat.ForkedFrom
+			}
+			if kids := childrenByParent[chat.Key]; len(kids) > 0 {
+				sorted := append([]string(nil), kids...)
+				sort.Strings(sorted)
+				item["children"] = sorted
 			}
 			if chat.Key == project.Self.Key || chat.SessionID == project.Self.SessionID {
 				item["this_chat"] = true
@@ -331,7 +344,7 @@ func (api *StreamingAPI) registerCodeChatTools(registrar definitionToolRegistrar
 		parameters        map[string]interface{}
 		execute           func(context.Context, map[string]interface{}) (string, error)
 	}{
-		{"list_project_chats", "List the agents of this project (its tabs; main = the default agent), with id, name, purpose when it has one, whether each is working now, and which one is this chat. group is the person's own left-menu group holding it (agents in one group usually work together; ask each other first), forked_from the agent it was forked from; neither changes access. To hand work to an agent, discover its admitted address with messages action=list_agents and send through AgentBridge. All agents means these: tabs the person hid are left out unless include_hidden is true.", map[string]interface{}{"type": "object", "properties": map[string]interface{}{
+		{"list_project_chats", "List the agents of this project (its tabs; main = the default agent), with id, name, purpose when it has one, whether each is working now, and which one is this chat. parent/forked_from and children show nested hierarchy (a child is a sub-agent reporting to its parent supervisor), and group is the person's own left-menu group (siblings with the same parent or same group are working equals who usually collaborate); neither changes access. To hand work to an agent, discover its admitted address with messages action=list_agents and send through AgentBridge. All agents means these: tabs the person hid are left out unless include_hidden is true.", map[string]interface{}{"type": "object", "properties": map[string]interface{}{
 			"include_hidden": map[string]interface{}{"type": "boolean", "description": "Also list tabs the person hid. Only when they ask for hidden agents."},
 		}},
 			func(ctx context.Context, args map[string]interface{}) (string, error) {
