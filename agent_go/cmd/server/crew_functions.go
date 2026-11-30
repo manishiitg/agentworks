@@ -937,7 +937,52 @@ func crewFunctionPlaceText(call *crewFunctionCall) string {
 
 // startCrewFunctionCall validates, records and dispatches one call and
 // starts its supervisor.
+// startCrewFunctionCall is every function call's one entry (agent tool, MCP, dashboard, bot): it logs one line for
+// each call admitted or refused, with reason=, so a "my call failed" report is answerable from the log (#5024).
 func (api *StreamingAPI) startCrewFunctionCall(ctx context.Context, userID string, caller triggerLinkCaller, target triggerTarget, fn crewFunction, args map[string]interface{}, timeout time.Duration, submissionIDs ...string) (*crewFunctionCall, error) {
+	call, err := api.startCrewFunctionCallChecked(ctx, userID, caller, target, fn, args, timeout, submissionIDs...)
+	bot, _ := ctx.Value(crewBotCallKey{}).(string)
+	if err != nil {
+		log.Printf("[CREW_FUNCTION] event=call_refused function=%q caller_kind=%s caller=%s target_kind=%s target=%s user=%s bot=%s reason=%s",
+			fn.Name, caller.Stamp.Type, caller.Stamp.ID, target.Kind, target.stampID(), logUsernameForUserID(userID), bot, crewFunctionRefusalReason(err))
+		return call, err
+	}
+	if call != nil {
+		log.Printf("[CREW_FUNCTION] event=call_admitted call=%s function=%q caller_kind=%s caller=%s target_kind=%s target=%s user=%s bot=%s run_mode=%t",
+			call.ID, fn.Name, caller.Stamp.Type, caller.Stamp.ID, target.Kind, target.stampID(), logUsernameForUserID(userID), bot, call.RunMode)
+	}
+	return call, nil
+}
+
+// crewFunctionRefusalReason names a refusal for the log without its detail: argument problems can quote the
+// caller's values, which stay out of the log.
+func crewFunctionRefusalReason(err error) string {
+	msg := err.Error()
+	for _, r := range []struct{ match, reason string }{
+		{"input schema", "bad_arguments"},
+		{"function input", "bad_arguments"},
+		{"input \"", "bad_arguments"},
+		{"cannot call its own function", "own_function"},
+		{"conversations use messages", "conversation_target"},
+		{"already took part in this exchange", "call_loop"},
+		{"already in this call chain", "call_loop"},
+		{"call depth limit", "depth_limit"},
+		{"call chain already made", "chain_budget"},
+		{"no saved identity", "function_unsaved"},
+		{"submission_id", "bad_submission_id"},
+		{"busy", "busy"},
+	} {
+		if strings.Contains(msg, r.match) {
+			return r.reason
+		}
+	}
+	if len(msg) > 120 {
+		msg = msg[:120]
+	}
+	return fmt.Sprintf("%q", msg)
+}
+
+func (api *StreamingAPI) startCrewFunctionCallChecked(ctx context.Context, userID string, caller triggerLinkCaller, target triggerTarget, fn crewFunction, args map[string]interface{}, timeout time.Duration, submissionIDs ...string) (*crewFunctionCall, error) {
 	if err := requireServerInteractive("function_call"); err != nil {
 		return nil, err
 	}

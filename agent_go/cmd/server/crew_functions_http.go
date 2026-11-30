@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"log"
 	"net/http"
 	"sort"
 	"strings"
@@ -48,9 +49,12 @@ func (s *ProjectActionDispatcher) crewFunctionTarget(r *http.Request, manage boo
 	}
 	project, err := resolveCrewProjectBinding(r.Context(), userID, profile, projectID, "")
 	if err != nil {
+		// The functions panel reads this on every open: a refusal is logged once per change (#5024).
+		logOnChange("crew_function_target|"+projectID+"|"+userID, "[CREW_FUNCTION] event=panel_refused project=%s user=%s manage=%t reason=project_not_resolved", projectID, logUsernameForUserID(userID), manage)
 		return triggerTarget{}, false, http.StatusNotFound, "Project not found"
 	}
 	if manage && !project.OwnedByCaller {
+		log.Printf("[CREW_FUNCTION] event=change_refused project=%s user=%s owner=%s reason=not_owner", projectID, logUsernameForUserID(userID), project.OwnerID)
 		return triggerTarget{}, false, http.StatusForbidden, "Only the project's owner can change its functions."
 	}
 	return triggerTarget{Kind: triggerCallerCrew, Path: project.Binding.WorkspacePath, CrewID: projectID, CrewProfile: profileID, CrewOwner: project.OwnerID}, project.OwnedByCaller, 0, ""
