@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"os/exec"
 	"strings"
@@ -13,7 +14,7 @@ func TestChatVisualToolAuthorsCanonicalBlockAndReturnsFieldErrors(t *testing.T) 
 		t.Skip("the chat formatter uses the deployed Node runtime")
 	}
 	reg := &singleToolCaptureRegistrar{}
-	if err := registerChatVisualTool(reg, func() string { return "https://app.example.com/" }); err != nil {
+	if err := registerChatVisualTool(reg, func() string { return "https://app.example.com/" }, ""); err != nil {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct {
@@ -42,7 +43,7 @@ func TestChatVisualToolAuthorsCanonicalBlockAndReturnsFieldErrors(t *testing.T) 
 		}
 	}
 
-	// #4984: the image page decodes exactly this fragment (chatVisualImage.test.ts pins the same string).
+	// #4984: the image page link carries the visual and the person's look (default dark here, no saved appearance).
 	out, err := reg.exec(context.Background(), map[string]any{"image_link": true, "chart": map[string]any{
 		"title": "Café → visits", "style": "bar", "data": []any{map[string]any{"label": "Mon", "value": 12}},
 	}})
@@ -50,8 +51,23 @@ func TestChatVisualToolAuthorsCanonicalBlockAndReturnsFieldErrors(t *testing.T) 
 		ChatBlock string `json:"chat_block"`
 		ImagePage string `json:"image_page"`
 	}
-	if err != nil || json.Unmarshal([]byte(out), &result) != nil || !strings.HasPrefix(result.ChatBlock, "```chat-ui\n") ||
-		result.ImagePage != "https://app.example.com/render/chat-visual#eyJjaGFydCI6eyJkYXRhIjpbeyJsYWJlbCI6Ik1vbiIsInZhbHVlIjoxMn1dLCJzdHlsZSI6ImJhciIsInRpdGxlIjoiQ2Fmw6kg4oaSIHZpc2l0cyJ9fQ" {
+	const page = "https://app.example.com/render/chat-visual#"
+	if err != nil || json.Unmarshal([]byte(out), &result) != nil || !strings.HasPrefix(result.ChatBlock, "```chat-ui\n") || !strings.HasPrefix(result.ImagePage, page) {
 		t.Fatalf("expected a chat block and the image page link, got %q, %v", out, err)
+	}
+	var link struct {
+		Visual struct {
+			Chart struct {
+				Title string `json:"title"`
+			} `json:"chart"`
+		} `json:"visual"`
+		Theme struct {
+			Mode string `json:"mode"`
+			CSS  string `json:"css"`
+		} `json:"theme"`
+	}
+	data, err := base64.RawURLEncoding.DecodeString(strings.TrimPrefix(result.ImagePage, page))
+	if err != nil || json.Unmarshal(data, &link) != nil || link.Visual.Chart.Title != "Café → visits" || link.Theme.Mode != "dark" {
+		t.Fatalf("expected the visual and a dark look in the fragment, got %s, %v", data, err)
 	}
 }

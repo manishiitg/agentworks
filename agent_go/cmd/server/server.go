@@ -4731,7 +4731,7 @@ func (api *StreamingAPI) handleQuery(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 			if chatVisual {
-				if err := registerChatVisualTool(llmAgent, api.reportPreviewResultBaseURL); err != nil {
+				if err := registerChatVisualTool(llmAgent, api.reportPreviewResultBaseURL, currentUserID); err != nil {
 					sendError(fmt.Sprintf("Failed to register visual authoring tool: %v", err), true)
 					return
 				}
