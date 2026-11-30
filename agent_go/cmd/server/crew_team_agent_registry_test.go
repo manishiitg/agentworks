@@ -72,6 +72,16 @@ func TestCrewTeamAgentIdentitySurvivesDefaultKeyChangeAndSeparatesOwners(t *test
 	if people[0].Agents[0].ID != ownerID || people[1].Agents[0].ID != memberID {
 		t.Fatal("changing place or a Main chat key must preserve identity")
 	}
+	// A teammate's Mac reports no purpose for an agent shared from the Team tab: the row still shows the saved one,
+	// or the share card asks for setup again however often it is done (Mac teammate report, 30 Nov).
+	people[1].Agents[0].Purpose = "Answers questions about the project."
+	if err := assignCrewTeamAgentIDs(team, people); err != nil {
+		t.Fatal(err)
+	}
+	people[1].Agents[0].Purpose = ""
+	if err := assignCrewTeamAgentIDs(team, people); err != nil || people[1].Agents[0].Purpose != "Answers questions about the project." {
+		t.Fatalf("saved purpose missing from the row: %q %v", people[1].Agents[0].Purpose, err)
+	}
 	dir, err := crewTeamDir(team.ProjectID)
 	if err != nil {
 		t.Fatal(err)
