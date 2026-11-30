@@ -107,6 +107,9 @@ func crewAccessTreeLines(f crewAccessFacts) []crewAccessLine {
 		// without joining it, and the dashboard is shared by link like a Drive file. Bots are not in the right menu (owner,
 		// 29 Nov): an agent that is a bot shows it on its header's Bot chip, and the left menu's Bots page lists them.
 		lines = append(lines, crewAccessLine{Kind: "team", Title: "People", Detail: crewAccessPeopleDetail(f), Count: len(f.CoOwners)})
+		for _, in := range f.InTeams {
+			lines = append(lines, crewAccessLine{Kind: "in_team", Title: "In Team · " + in.Name, Detail: in.Owner + "'s Team"})
+		}
 		if f.Dashboard != "" {
 			lines = append(lines, crewAccessLine{Kind: "share", Title: "Dashboard", Detail: f.Dashboard})
 		}
@@ -520,7 +523,7 @@ func markCrewAccessCacheStale(project, peer string) {
 	crewTeamRefusals.Delete(peer)
 }
 
-// crewAccessPeopleDetail is the People line's summary: the co-owners, then the Users and the Teams working in it.
+// crewAccessPeopleDetail is the People line's summary: the co-owners and Users count (linked Teams have their own In Team rows).
 func crewAccessPeopleDetail(f crewAccessFacts) string {
 	parts := []string{"Only you build it"}
 	if len(f.CoOwners) > 0 {
@@ -528,9 +531,6 @@ func crewAccessPeopleDetail(f crewAccessFacts) string {
 	}
 	if f.Users > 0 {
 		parts = append(parts, fmt.Sprintf("%d %s", f.Users, plural(f.Users, "User", "Users")))
-	}
-	for _, team := range f.InTeams {
-		parts = append(parts, team.Name)
 	}
 	return strings.Join(parts, " · ")
 }

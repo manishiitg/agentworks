@@ -22,7 +22,7 @@ export function useTeammateChatIdentity(tabId?:string|null) {
  return {runtime:{cli:reach?.cli||agent?.cli,engine:reach?.engine||agent?.engine,model_id:reach?.model_id||agent?.model_id,reasoning_effort:reach?.reasoning_effort||agent?.reasoning_effort},avatar:{avatar_url:agent?.avatar_url,avatar_icon:agent?.avatar_icon,avatar_color:agent?.avatar_color} as AvatarFields,connection:team.target?.connection,fork:agent?.can_fork&&team.target?{target:team.target,agent:agent.id}:undefined,name:agent?.name||tab?.name||'Agent',purpose:agent?.purpose,person,place:agent?.place==='mac'?`${person}'s Mac`:agent?.place==='server'?'the server':'another computer',online:reach?.online,working:agent?.activity==='running',hidden:agent?.chat_share==='agent'||!!agent?.chat_private_line,
   canPairWrite:Boolean(agent?.can_pair_write),
   sessionId:tab?.sessionId ?? undefined,
-  ask:{target:team.target,address:reach?.address,enabled:!!reach&&!!team.target&&!!team.view?.team.on&&!team.error},
+  ask:{target:team.target,address:reach?.address,enabled:!!reach&&!!team.target&&(Boolean(team.view?.team.on)||Boolean(agent?.in_team))&&!team.error},
   // The chat backup (#3577): the agent's ID for its server copy, and whether that copy may be read (Live chat, synced).
   agentId:agent?.id,readable:!!reach?.chat_readable,project:tab?.metadata?.agentProfileProjectId,
   // Your own agents in this Team, for Quick answer: one of them answers from what this agent already said.

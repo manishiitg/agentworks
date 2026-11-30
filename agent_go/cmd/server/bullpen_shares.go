@@ -167,7 +167,10 @@ func (s agentMessageStore) conversationShareErr(c agentConversation, now time.Ti
 		return nil
 	}
 	denied := errAgentNotPublished
-	if a.ShareID != b.ShareID || a.ShareVersion != b.ShareVersion || !a.External || !b.External || a.NamedAgentID == "" || b.NamedAgentID == "" {
+	if a.ShareID != b.ShareID || a.ShareVersion != b.ShareVersion || !a.External || !b.External {
+		return denied
+	}
+	if !crewSeatShare(a.ShareID) && (a.NamedAgentID == "" || b.NamedAgentID == "") {
 		return denied
 	}
 	sh, err := s.authorizeShare(a.ShareID, a.ShareVersion, now)
@@ -180,6 +183,9 @@ func (s agentMessageStore) conversationShareErr(c agentConversation, now time.Ti
 	}
 	if owner.UserID != sh.OwnerUserID || !s.shareAllows(sh, subject.UserID) || owner.NamedAgentID != sh.AgentID {
 		return denied
+	}
+	if crewSeatShare(a.ShareID) && subject.NamedAgentID == "" {
+		return nil
 	}
 	for _, ag := range s.Agents {
 		if ag.ID == subject.NamedAgentID && ag.UserID == subject.UserID {

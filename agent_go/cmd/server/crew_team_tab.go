@@ -348,10 +348,15 @@ func crewTeamTabFor(ctx context.Context, t crewTeam, viewer string) crewTeamTabR
 	}
 	out.NewTeam = crewTeamIsNew(t, viewer)
 	if !t.On {
-		// Team off: the owner's own agents, all Only you.
+		// Server project with unified 4-level sharing (#4940): owner and co-owners get own agents + other builders'
+		// visible agents and unified sharing controls with no separate Team needed.
+		if crewServerProjectBuilder(t.ProjectID, viewer) {
+			crewServerTeamTabFor(ctx, t, viewer, setups, defaultKey, &out)
+			return out
+		}
+		// Team off on a Mac project: the owner's own agents, all Only you.
 		if viewer == t.OwnerID {
 			out.Agents = crewTeamSoloAgents(ctx, t, setups, defaultKey)
-			out.SharedIn = crewTeamJoinedSharing(ctx, t, viewer, out.Agents)
 		}
 		return out
 	}

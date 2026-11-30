@@ -71,9 +71,15 @@ func crewOwnerChatRecords(ctx context.Context, caller, profile, project, workspa
 			if crewOfflineCopyHomeKey(project, record.ConversationKey) {
 				continue
 			}
-			// Only me: another person who builds this Crew does not see the agent at all.
-			if person != caller && !crewAgentInTeam(project, person, record.ConversationKey) {
-				continue
+			// Only me / Chosen people: another person who builds this Crew does not see the agent unless admitted.
+			if person != caller {
+				if !IsLocalMode() && crewLivesOnServer(project) {
+					if admitted, _ := crewServerCoOwnerAdmits(project, person, record.ConversationKey, caller); !admitted {
+						continue
+					}
+				} else if !crewAgentInTeam(project, person, record.ConversationKey) {
+					continue
+				}
 			}
 			claimed[record.SessionID] = true
 			out = append(out, crewOwnerChat{record, identities[record.ConversationKey], person})

@@ -304,7 +304,11 @@ func crewTeamProjectAgents(ctx context.Context, t crewTeam, project, maker strin
 			activity, label = "waiting", crewTeamWaitingLabel("its maker", false)
 		}
 		onlyMe := false // a new agent in an online project starts as Only me; its maker shares it (owner, 26 Nov)
-		out = append(out, crewTeamAgent{initialInTeam: &onlyMe, Tab: tab, Name: name, Purpose: identity.Purpose, Examples: identity.Examples, Place: "server", ChatKey: record.ConversationKey, sessionID: record.SessionID, lastWorkedAt: crewServerChatLastWorkedAt(record.SessionID), InTeam: t.agentInTeam(member, record.ConversationKey), Activity: activity, waitingSince: since, StatusLabel: label, PlaceLabel: crewServerAgentPlaceLabel})
+		inTeam := t.agentInTeam(member, record.ConversationKey)
+		if canonInTeam, _, hasCanon := crewServerLinkedTeamRule(project, maker, record.ConversationKey); hasCanon {
+			inTeam = canonInTeam
+		}
+		out = append(out, crewTeamAgent{initialInTeam: &onlyMe, Tab: tab, Name: name, Purpose: identity.Purpose, Examples: identity.Examples, Place: "server", ChatKey: record.ConversationKey, sessionID: record.SessionID, lastWorkedAt: crewServerChatLastWorkedAt(record.SessionID), InTeam: inTeam, Activity: activity, waitingSince: since, StatusLabel: label, PlaceLabel: crewServerAgentPlaceLabel})
 	}
 	return out
 }
