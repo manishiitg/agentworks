@@ -1,7 +1,6 @@
-import { LocationFilter } from './workspace/LocationFilter'
 import React, { useCallback, useEffect, useMemo, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { AlertCircle, Bot, CalendarClock, CheckCircle2, Clock, Loader2, MessageSquare, Pause, Play, Square, Webhook, XCircle } from 'lucide-react'
+import { Bot, CalendarClock, CheckCircle2, Clock, Loader2, MessageSquare, Pause, Play, Square, Webhook, XCircle } from 'lucide-react'
 import type { ActiveSessionInfo, RunningWorkflowInfo } from '../services/api-types'
 import { useChatStore, type ChatTab } from '../stores/useChatStore'
 import { useGlobalPresetStore } from '../stores/useGlobalPresetStore'
@@ -23,17 +22,13 @@ import type { CustomPreset } from '../types/preset'
 import { EntityIdentityIcon } from './ui/EntityIdentityIcon'
 import { CodingCliIcon } from './chat/CodingCliIcon'
 import { activityTypeLabels, botPlatformLabel, crewActivityTitle, crewProjectLabel, sessionOriginLabel, titleWithoutOrigin, type ActivityType } from '../utils/globalActivityPresentation'
-import { connectedLocations, connectedActivity, hasDesktopConnections, useConnectedWorkPolling, useConnectedWorkStore } from '../stores/useConnectedWorkStore'
-import { getRawActiveWorkspaceId } from '../utils/desktopConnection'
-import { openConnectedActivity, restoreConnectedActivity } from '../utils/connectedActivityNavigation'
-import api, { agentApi } from '../services/api'
+import { agentApi } from '../services/api'
 import { deriveStuckReason, finishedAtMs, finishedStatusKind, formatBurn, formatElapsed, formatLiveStepLabel, RECENTLY_FINISHED_LIMIT, RECENTLY_FINISHED_WINDOW_MS } from '../utils/processMonitorFormat'
 import { useLiveRefetch } from '../hooks/useLiveRefetch'
 
-type ActivityLocation = { locationId: string; locationName?: string; stale?: boolean }
-type ActivityMonitorItem = ActivityLocation & (
+type ActivityMonitorItem =
   | { type: 'session'; id: string; session: ActiveSessionInfo }
-  | { type: 'builder-tab'; id: string; tab: ChatTab })
+  | { type: 'builder-tab'; id: string; tab: ChatTab }
 
 function activityType(session: ActiveSessionInfo): ActivityType {
   const triggerLabel = workflowTriggerLabel({ sessionId: session.session_id, triggeredBy: session.triggered_by })
@@ -200,19 +195,10 @@ function workflowPresetForActivity(
  * popover slot while open. Includes all running/waiting project agents, including open tabs. */
 export type OwnActivitySummary = { working: number; needsInput: number; stuck?: number; totalCount?: number }
 export const GlobalActivityMonitor: React.FC<{ slot: HTMLElement | null; onSummary: (summary: OwnActivitySummary) => void; onClose: () => void }> = ({ slot, onSummary, onClose }) => {
-  const desktop = hasDesktopConnections()
-  const activeLocation = getRawActiveWorkspaceId()
-  const connections = useConnectedWorkStore(connectedLocations)
-  const remoteActivity = useConnectedWorkStore(connectedActivity)
-  const [locationFilter, setLocationFilter] = useState('all')
   const [stateFilter, setStateFilter] = useState<'all' | 'attention'>('all')
   const [confirmingStopId, setConfirmingStopId] = useState<string | null>(null)
   const [stoppingId, setStoppingId] = useState<string | null>(null)
   useEffect(() => { if (!slot) setConfirmingStopId(null) }, [slot])
-  useEffect(() => { if (locationFilter !== 'all' && !connections.some(connection => connection.id === locationFilter)) setLocationFilter('all') }, [connections, locationFilter])
-  const locationName = connections.find(connection => connection.id === activeLocation)?.name || (activeLocation === 'local' ? 'Local' : 'Server')
-  useEffect(() => { if (desktop) void restoreConnectedActivity() }, [desktop, activeLocation])
-  useConnectedWorkPolling(desktop)
   const activeSessionsCache = useChatStore(state => state.activeSessionsCache)
   const getActiveSessions = useChatStore(state => state.getActiveSessions)
   const chatTabs = useChatStore(state => state.chatTabs)
@@ -235,9 +221,8 @@ export const GlobalActivityMonitor: React.FC<{ slot: HTMLElement | null; onSumma
     fallbackMs: GLOBAL_ACTIVITY_REFRESH_MS,
   })
 
-  const currentActivity = desktop ? remoteActivity[activeLocation] : undefined
-  const currentLocationStale = Boolean(currentActivity && currentActivity.status !== 'connected')
-  const currentSessions = currentLocationStale ? currentActivity!.sessions : activeSessionsCache
+  // Process Monitor tracks the current Mac / workspace only (owner, 30 Nov).
+  const currentSessions = activeSessionsCache
   const activeSessions = useMemo(() => {
     return currentSessions.filter(session =>
       !isInternalChildSession({
@@ -288,58 +273,38 @@ export const GlobalActivityMonitor: React.FC<{ slot: HTMLElement | null; onSumma
   const activityItems = useMemo<ActivityMonitorItem[]>(() => [
     ...sortedSessions.map(session => ({
       type: 'session' as const,
-      id: `${activeLocation}:session:${session.session_id}`,
-      locationId: activeLocation, locationName: desktop ? locationName : undefined, stale: currentLocationStale,
+      id: `session:${session.session_id}`,
       session,
     })),
     ...fallbackBuilderTabs.map(tab => ({
       type: 'builder-tab' as const,
-      id: `${activeLocation}:builder-tab:${tab.tabId}`,
-      locationId: activeLocation, locationName: desktop ? locationName : undefined, stale: currentLocationStale,
+      id: `builder-tab:${tab.tabId}`,
       tab,
     })),
-    ...(!desktop ? [] : connections.filter(connection => connection.id !== activeLocation).flatMap(connection =>
-      (remoteActivity[connection.id]?.sessions || []).filter(session =>
-        !isInternalChildSession({ parentSessionId: session.parent_session_id, sessionKind: session.session_kind }) &&
-        (!isProductProjectSession(session) || isWorkProductSession(session)) && isVisibleActivitySession(session))
-        .map(session => ({ type: 'session' as const, id: `${connection.id}:session:${session.session_id}`, session,
-          locationId: connection.id, locationName: connection.name, stale: remoteActivity[connection.id]?.status !== 'connected',
-        })))),
   ].sort((a, b) => {
-    const rank = (item: ActivityMonitorItem) => item.stale ? 3 : item.type === 'session' && runtimeNeedsUserInput(item.session) ? 0 : 1
+    const rank = (item: ActivityMonitorItem) => item.type === 'session' && runtimeNeedsUserInput(item.session) ? 0 : 1
     return rank(a) - rank(b)
-  }), [sortedSessions, fallbackBuilderTabs, desktop, connections, remoteActivity, activeLocation, locationName, currentLocationStale])
-  const filteredActivity = activityItems.filter(item => locationFilter === 'all' || item.locationId === locationFilter)
-  const unavailable = desktop ? connections.filter(connection => remoteActivity[connection.id]?.status && remoteActivity[connection.id].status !== 'connected') : []
+  }), [sortedSessions, fallbackBuilderTabs])
   const recentlyFinishedItems = useMemo(() => {
-    const activeIds = new Set(activityItems.filter(item => item.type === 'session').map(item => `${item.locationId}:${item.session.session_id}`))
+    const activeIds = new Set(activityItems.filter(item => item.type === 'session').map(item => item.session.session_id))
     const now = Date.now()
-    const collect = (sessions: ActiveSessionInfo[], locationId: string, locationNameValue?: string, stale?: boolean) =>
-      sessions.filter(session => {
-        if (stale) return false
-        if (activeIds.has(`${locationId}:${session.session_id}`)) return false
+    return currentSessions
+      .filter(session => {
+        if (activeIds.has(session.session_id)) return false
         if (isInternalChildSession({ parentSessionId: session.parent_session_id, sessionKind: session.session_kind })) return false
         if (isProductProjectSession(session) && !isWorkProductSession(session)) return false
         if (isVisibleActivitySession(session)) return false
         const doneAt = finishedAtMs(session)
         return doneAt > 0 && now - doneAt <= RECENTLY_FINISHED_WINDOW_MS
-      }).map(session => ({
-        id: `${locationId}:recent:${session.session_id}`,
-        locationId,
-        locationName: locationNameValue,
+      })
+      .map(session => ({
+        id: `recent:${session.session_id}`,
         session,
         doneAt: finishedAtMs(session),
       }))
-    const all = [
-      ...collect(currentSessions, activeLocation, desktop ? locationName : undefined, currentLocationStale),
-      ...(!desktop ? [] : connections.filter(connection => connection.id !== activeLocation).flatMap(connection =>
-        collect(remoteActivity[connection.id]?.sessions || [], connection.id, connection.name, remoteActivity[connection.id]?.status !== 'connected'))),
-    ]
-    return all
-      .filter(item => locationFilter === 'all' || item.locationId === locationFilter)
       .sort((a, b) => b.doneAt - a.doneAt)
       .slice(0, RECENTLY_FINISHED_LIMIT)
-  }, [activityItems, currentSessions, activeLocation, desktop, locationName, currentLocationStale, connections, remoteActivity, locationFilter])
+  }, [activityItems, currentSessions])
 
   const dockRunningActivityCount = useMemo(() => {
     const busySessionIds = new Set<string>()
@@ -357,9 +322,8 @@ export const GlobalActivityMonitor: React.FC<{ slot: HTMLElement | null; onSumma
       localBusyTabCount += 1
     }
 
-    const remoteBusy = activityItems.filter(item => item.locationId !== activeLocation && !item.stale && item.type === 'session' && ['running', 'background', 'needs-input'].includes(statusTone(item.session))).length
-    return (currentLocationStale ? 0 : busySessionIds.size + localBusyTabCount) + remoteBusy
-  }, [activeSessions, chatTabs, activityItems, activeLocation, currentLocationStale])
+    return busySessionIds.size + localBusyTabCount
+  }, [activeSessions, chatTabs])
 
   useEffect(() => {
     const api = (window as Window & { electronAPI?: { setRunningActivity?: (value: { count: number }) => void } }).electronAPI
@@ -398,7 +362,6 @@ export const GlobalActivityMonitor: React.FC<{ slot: HTMLElement | null; onSumma
     let totalCost = 0
     const now = Date.now()
     for (const item of activityItems) {
-      if (item.stale) continue
       if (item.type === 'builder-tab') {
         if (item.tab.isStreaming || item.tab.isSyntheticTurn) working += 1
         continue
@@ -424,15 +387,8 @@ export const GlobalActivityMonitor: React.FC<{ slot: HTMLElement | null; onSumma
   const stopSessionTurn = useCallback(async (item: Extract<ActivityMonitorItem, { type: 'session' }>, label: string) => {
     setStoppingId(item.id)
     try {
-      if (item.locationId === activeLocation) {
-        await agentApi.cancelCurrentTurn(item.session.session_id)
-        void getActiveSessions(true).catch(() => [])
-      } else {
-        await api.post(`/api/connections/${encodeURIComponent(item.locationId)}/api/session/cancel-turn`, {}, {
-          headers: { 'X-Session-ID': item.session.session_id },
-        })
-        void useConnectedWorkStore.getState().refreshActivity()
-      }
+      await agentApi.cancelCurrentTurn(item.session.session_id)
+      void getActiveSessions(true).catch(() => [])
       useChatStore.getState().addToast(`Stopped ${label}`, 'info')
     } catch {
       useChatStore.getState().addToast(`Could not stop ${label}`, 'error')
@@ -440,7 +396,7 @@ export const GlobalActivityMonitor: React.FC<{ slot: HTMLElement | null; onSumma
       setStoppingId(null)
       setConfirmingStopId(null)
     }
-  }, [activeLocation, getActiveSessions])
+  }, [getActiveSessions])
 
   const selectSession = useCallback((session: ActiveSessionInfo) => {
     onClose()
@@ -461,24 +417,20 @@ export const GlobalActivityMonitor: React.FC<{ slot: HTMLElement | null; onSumma
 
   const count = activityItems.length
   const attentionCount = aggregate.needsInput + aggregate.stuck
-  const checkingActivity = desktop && connections.some(connection => !remoteActivity[connection.id])
   const nowMs = Date.now()
   const displayedActivity = stateFilter === 'attention'
-    ? filteredActivity.filter(item => {
-      if (item.type !== 'session' || item.stale) return false
+    ? activityItems.filter(item => {
+      if (item.type !== 'session') return false
       const t = statusTone(item.session)
       return t === 'needs-input' || Boolean(deriveStuckReason(item.session, t, nowMs))
     })
-    : filteredActivity
+    : activityItems
   return createPortal(
         <div data-testid="own-activity" className="flex flex-col gap-1">
           <div className="flex items-center justify-between gap-2 px-2 pb-0.5 pt-1">
             <div className="flex min-w-0 items-center gap-2">
               <span className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">Active agents · {count}</span>
               {aggregate.totalCost > 0 && <span className="text-[11px] tabular-nums text-muted-foreground">Burn ${aggregate.totalCost.toFixed(2)}</span>}
-            </div>
-            <div className="flex shrink-0 items-center gap-1.5">
-              {desktop && <LocationFilter label="Activity location" value={locationFilter} onChange={setLocationFilter} connections={connections} />}
             </div>
           </div>
           {attentionCount > 0 && (
@@ -514,13 +466,13 @@ export const GlobalActivityMonitor: React.FC<{ slot: HTMLElement | null; onSumma
                     title={builderBusy ? 'Builder is processing — wait before sending a message' : 'Builder is idle — ready for your next message'}
                     className="flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-sm transition-colors hover:bg-muted"
                   >
-                    {item.stale ? <AlertCircle className="h-3.5 w-3.5 shrink-0 text-muted-foreground" /> : builderBusy
+                    {builderBusy
                       ? <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-info" />
                       : <span className="h-2 w-2 shrink-0 rounded-full bg-[hsl(var(--success))]" />}
                     {isCrewBuilder
                       ? <EntityIdentityIcon icon={item.tab.metadata?.agentProfileProjectIcon} label={builderTitle} />
                       : <WorkflowIcon icon={builderPreset?.icon} label={builderTitle} />}
-                    <span className="min-w-0 flex-1 truncate text-foreground">{builderTitle}{item.locationName && <span className="block truncate text-[11px] text-muted-foreground">{item.locationName}</span>}</span>
+                    <span className="min-w-0 flex-1 truncate text-foreground">{builderTitle}</span>
                     <span className="whitespace-nowrap text-[11px] text-muted-foreground">
                       {timeAgo(item.tab.lastStreamingStartedAt ?? item.tab.lastAccessedAt)}
                     </span>
@@ -529,8 +481,8 @@ export const GlobalActivityMonitor: React.FC<{ slot: HTMLElement | null; onSumma
               }
 
               const session = item.session
-              const tab = item.locationId === activeLocation ? Object.values(chatTabs).find(t => t.sessionId === session.session_id) : undefined
-              const workflowPreset = item.locationId === activeLocation && isWorkflowSession(session)
+              const tab = Object.values(chatTabs).find(t => t.sessionId === session.session_id)
+              const workflowPreset = isWorkflowSession(session)
                 ? workflowPresetForActivity(workflowPresets, session, tab)
                 : undefined
               const fallbackName = workflowPreset?.label || null
@@ -541,17 +493,16 @@ export const GlobalActivityMonitor: React.FC<{ slot: HTMLElement | null; onSumma
               const crewSession = isWorkProductSession(session)
               const projectLabel = crewSession ? crewProjectLabel(tab) : ''
               const cliProvider = tab?.metadata?.agentProfileEngine || tab?.metadata?.agentProfileChatProvider || session.runtime?.provider || ''
-              const showRemoteLocation = Boolean(item.locationName) && item.locationId !== activeLocation
               const statusLabel = headerStatusLabel(session)
               const waitingTitle = session.waiting_message ? ` · ${session.waiting_message}` : ''
-              const stuckReason = item.stale ? null : deriveStuckReason(session, tone, nowMs)
+              const stuckReason = deriveStuckReason(session, tone, nowMs)
               const elapsed = formatElapsed(session.runtime_state?.started_at || session.created_at, nowMs)
               const turnsLabel = typeof session.turn_count === 'number' && session.turn_count > 0 ? `${session.turn_count}t` : ''
               const burn = formatBurn(session.cost_usd, session.total_tokens)
               const gitLabel = session.git_branch
                 ? `${session.git_branch}${typeof session.touched_files_count === 'number' && session.touched_files_count > 0 ? ` · ${session.touched_files_count}f` : ''}`
                 : ''
-              const canStop = !item.stale && (tone === 'running' || tone === 'background' || tone === 'needs-input')
+              const canStop = tone === 'running' || tone === 'background' || tone === 'needs-input'
               const isConfirming = confirmingStopId === item.id
               const isStopping = stoppingId === item.id
               const querySnippet = (session.query || '').replace(/\s+/g, ' ').trim()
@@ -559,16 +510,9 @@ export const GlobalActivityMonitor: React.FC<{ slot: HTMLElement | null; onSumma
                 ? session.waiting_message
                 : formatLiveStepLabel(session.current_execution_name)
                   || (querySnippet && querySnippet !== title ? querySnippet : '')
-                  || (item.stale ? 'Last known activity' : origin !== 'Chat' ? origin : 'Working…')
-              const metaPrefix = [
-                projectLabel && projectLabel !== title ? projectLabel : '',
-                showRemoteLocation ? item.locationName : '',
-              ].filter(Boolean).join(' · ')
-              const stepText = metaPrefix ? `${metaPrefix} · ${liveAction}` : liveAction
-              const jumpToRow = () => {
-                if (item.locationId === activeLocation) selectSession(session)
-                else { onClose(); void openConnectedActivity(item.locationId, session.session_id, session.crew_project_id) }
-              }
+                  || (origin !== 'Chat' ? origin : 'Working…')
+              const stepText = projectLabel && projectLabel !== title ? `${projectLabel} · ${liveAction}` : liveAction
+              const jumpToRow = () => { selectSession(session) }
               return (
                 <div
                   key={item.id}
@@ -580,16 +524,15 @@ export const GlobalActivityMonitor: React.FC<{ slot: HTMLElement | null; onSumma
                   className={`group flex w-full cursor-pointer items-start gap-2 rounded-lg px-2 py-2 text-left text-sm transition-colors ${stuckReason ? 'bg-[hsl(var(--destructive)/0.06)] hover:bg-[hsl(var(--destructive)/0.12)]' : 'hover:bg-muted'}`}
                 >
                   <span className="relative mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center">
-                    {item.stale ? <AlertCircle className="h-3.5 w-3.5 text-muted-foreground" />
-                      : tone === 'paused' ? <Pause className="h-3.5 w-3.5 text-muted-foreground" />
-                        : isWorkflowSession(session)
-                          ? <WorkflowIcon icon={workflowPreset?.icon} label={title} />
-                          : cliProvider
-                            ? <CodingCliIcon provider={cliProvider} />
-                            : crewSession
-                              ? <EntityIdentityIcon icon={tab?.metadata?.agentProfileProjectIcon} label={tab?.metadata?.agentProfileIdentityName || title} />
-                              : <Clock className="h-3.5 w-3.5 text-muted-foreground" />}
-                    {!item.stale && (stuckReason || tone === 'needs-input') && (
+                    {tone === 'paused' ? <Pause className="h-3.5 w-3.5 text-muted-foreground" />
+                      : isWorkflowSession(session)
+                        ? <WorkflowIcon icon={workflowPreset?.icon} label={title} />
+                        : cliProvider
+                          ? <CodingCliIcon provider={cliProvider} />
+                          : crewSession
+                            ? <EntityIdentityIcon icon={tab?.metadata?.agentProfileProjectIcon} label={tab?.metadata?.agentProfileIdentityName || title} />
+                            : <Clock className="h-3.5 w-3.5 text-muted-foreground" />}
+                    {(stuckReason || tone === 'needs-input') && (
                       <span
                         aria-label={stuckReason ? 'Stuck' : 'Waiting'}
                         className={`absolute -bottom-0.5 -right-0.5 h-2 w-2 rounded-full border border-popover ${stuckReason ? 'bg-destructive' : 'bg-[hsl(var(--warning))]'}`}
@@ -645,7 +588,7 @@ export const GlobalActivityMonitor: React.FC<{ slot: HTMLElement | null; onSumma
                 </div>
               )
             })}
-            {!displayedActivity.length && <p className="px-2 py-4 text-xs text-muted-foreground">{checkingActivity ? 'Loading activity…' : 'No active agents match this filter.'}</p>}
+            {!displayedActivity.length && <p className="px-2 py-4 text-xs text-muted-foreground">No active agents match this filter.</p>}
             {stateFilter === 'all' && recentlyFinishedItems.length > 0 && (
               <div className="mt-1 border-t border-border pt-1.5">
                 <div className="px-2 pb-1 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
@@ -653,8 +596,8 @@ export const GlobalActivityMonitor: React.FC<{ slot: HTMLElement | null; onSumma
                 </div>
                 {recentlyFinishedItems.map(item => {
                   const session = item.session
-                  const tab = item.locationId === activeLocation ? Object.values(chatTabs).find(t => t.sessionId === session.session_id) : undefined
-                  const workflowPreset = item.locationId === activeLocation && isWorkflowSession(session)
+                  const tab = Object.values(chatTabs).find(t => t.sessionId === session.session_id)
+                  const workflowPreset = isWorkflowSession(session)
                     ? workflowPresetForActivity(workflowPresets, session, tab)
                     : undefined
                   const origin = sessionOriginLabel(session)
@@ -664,10 +607,7 @@ export const GlobalActivityMonitor: React.FC<{ slot: HTMLElement | null; onSumma
                   const cliProvider = tab?.metadata?.agentProfileEngine || tab?.metadata?.agentProfileChatProvider || session.runtime?.provider || ''
                   const kind = finishedStatusKind(session)
                   const burn = formatBurn(session.cost_usd, session.total_tokens)
-                  const jumpToFinished = () => {
-                    if (item.locationId === activeLocation) selectSession(session)
-                    else { onClose(); void openConnectedActivity(item.locationId, session.session_id, session.crew_project_id) }
-                  }
+                  const jumpToFinished = () => { selectSession(session) }
                   return (
                     <button
                       key={item.id}
@@ -698,17 +638,13 @@ export const GlobalActivityMonitor: React.FC<{ slot: HTMLElement | null; onSumma
                 })}
               </div>
             )}
-            {unavailable.filter(connection => locationFilter === 'all' || connection.id === locationFilter).map(connection => <button key={connection.id} role="menuitem" className="block w-full rounded-lg border-t border-border px-2 py-2 text-left text-[11px] text-muted-foreground hover:bg-muted" onClick={() => void useConnectedWorkStore.getState().refreshActivity()}>
-              {connection.name} · {remoteActivity[connection.id].status === 'sign_in' ? 'Sign in again in Connections' : 'Disconnected · Retry'}
-              {remoteActivity[connection.id].updatedAt && <span className="block">Last updated {timeAgo(remoteActivity[connection.id].updatedAt)}</span>}
-            </button>)}
           </div>
           <button
             type="button"
             onClick={showQuickSwitcher}
             className="w-full border-t border-border px-2 pb-1 pt-1.5 text-left text-[11px] text-muted-foreground transition-colors hover:text-foreground"
           >
-            {desktop ? `Search ${locationName} in ⌘K →` : 'Show all in ⌘K →'}
+            Show all in ⌘K →
           </button>
         </div>,
         slot,
