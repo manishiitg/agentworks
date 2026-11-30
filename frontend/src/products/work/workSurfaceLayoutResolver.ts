@@ -87,3 +87,17 @@ export function clampWorkSplitRatio(ratio: number, width: number): number {
   const minRatio = Math.max(0.15, Math.min(0.5, minPaneWidth / Math.max(width, minPaneWidth * 2)))
   return Math.max(minRatio, Math.min(Math.min(0.85, 1 - minRatio), ratio))
 }
+
+/** Default chat share when the Code pane (Changes, Files, Terminal, Preview) is open: 50/50 split. */
+export const DEFAULT_CODE_SPLIT_RATIO = 0.5
+/** Minimum chat share for the Code pane so the right pane never exceeds 50% of the split (#4925). */
+export const MIN_CODE_CHAT_RATIO = 0.5
+/** Maximum chat share when dragging the Code pane narrower (right pane stays at least 25% / 240px). */
+export const MAX_CODE_CHAT_RATIO = 0.75
+
+/** Keep the Code pane at most 50% wide (left chat >= 50%) while still letting the user drag it narrower. */
+export function clampCodeSplitRatio(ratio: number, width: number): number {
+  const minPaneWidth = 240
+  const maxRatio = Math.max(MIN_CODE_CHAT_RATIO, Math.min(MAX_CODE_CHAT_RATIO, 1 - minPaneWidth / Math.max(width, minPaneWidth * 2)))
+  return Math.max(MIN_CODE_CHAT_RATIO, Math.min(maxRatio, ratio))
+}

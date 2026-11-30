@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { CONTEXT_PANE_COLUMN, SIDE_PANE_COLUMN } from '../../components/workflow/workspaceLayoutResolver'
-import { isCompactSidePaneView, isWideCodePaneView, resolveWorkSurfaceLayout } from './workSurfaceLayoutResolver'
+import { clampCodeSplitRatio, DEFAULT_CODE_SPLIT_RATIO, isCompactSidePaneView, isWideCodePaneView, resolveWorkSurfaceLayout } from './workSurfaceLayoutResolver'
 
 describe('resolveWorkSurfaceLayout', () => {
   it('uses wide split for Dashboard, Workflow, and Code pane views (files, shell) and compact side pane for the rest', () => {
@@ -33,5 +33,16 @@ describe('resolveWorkSurfaceLayout', () => {
 
     const dash = resolveWorkSurfaceLayout({ chatOpen: true, panelOpen: true, splitRatio: 0.4 })
     expect((dash.gridStyle as Record<string, string>)['--work-split-columns']).toBe('minmax(240px, 0.4fr) minmax(240px, 0.6fr)')
+  })
+
+  it('caps the Code pane at 50% width max while allowing narrower resizing', () => {
+    expect(DEFAULT_CODE_SPLIT_RATIO).toBe(0.5)
+    expect(clampCodeSplitRatio(0.2, 1400)).toBe(0.5)
+    expect(clampCodeSplitRatio(0.38, 1400)).toBe(0.5)
+    expect(clampCodeSplitRatio(0.5, 1400)).toBe(0.5)
+    expect(clampCodeSplitRatio(0.65, 1400)).toBe(0.65)
+    expect(clampCodeSplitRatio(0.9, 1400)).toBe(0.75)
+    // On a narrow split (e.g. 600px), keep at least 240px for the right pane (left <= 0.6).
+    expect(clampCodeSplitRatio(0.75, 600)).toBeCloseTo(0.6, 5)
   })
 })
