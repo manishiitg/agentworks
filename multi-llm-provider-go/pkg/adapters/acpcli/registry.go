@@ -168,6 +168,12 @@ type RetryWatch interface {
 	BeginRetries(sessionID string) func() int
 }
 
+// StallReporter is an optional part of an Outcome: a short description of the newest steps in the agent's own
+// record, logged when a turn is stopped so a hung turn leaves evidence after its process is gone.
+type StallReporter interface {
+	DescribeRecord(sessionID string) string
+}
+
 // ExecutedModelReader is an optional part of an Outcome: the model the agent's own record says answered the
 // session's latest turn ("" when it does not say). The turn's cost is priced at that model.
 type ExecutedModelReader interface {

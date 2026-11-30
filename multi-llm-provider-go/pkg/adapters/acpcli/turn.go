@@ -515,12 +515,21 @@ func (s *session) turn(ctx context.Context, prompt string, emit func(llmtypes.St
 					// and the process stays for the next message (T3 Code #38916).
 					return nil, context.Canceled
 				}
+				if reporter, ok := s.outcome.(StallReporter); ok {
+					// What the agent's own record shows at the stop, kept in our log: a hung turn leaves no other trace.
+					log.Printf("[ACP_CLI] session=%s agent=%s action=cancel_requested record=%q", s.rpc.owner, s.agent.ID, reporter.DescribeRecord(sessionID))
+				}
+				// The kill is for this turn only: once the turn has ended (the agent answered the cancel), a later turn
+				// on the same process must not be killed by it.
+				turnOver := make(chan struct{})
+				defer close(turnOver)
 				go func() {
 					select {
 					case <-time.After(cancelWait):
 						log.Printf("[ACP_CLI] session=%s agent=%s action=killed reason=cancel_timeout", s.rpc.owner, s.agent.ID)
 						s.rpc.finish(errors.New("agent did not stop in time"))
 					case <-s.rpc.done:
+					case <-turnOver:
 					}
 				}()
 			}

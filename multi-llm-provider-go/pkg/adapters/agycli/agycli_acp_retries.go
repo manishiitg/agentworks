@@ -2,9 +2,11 @@ package agycli
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"regexp"
 	"strconv"
+	"strings"
 )
 
 // agy retries a failed model request by itself (a network timeout, a dropped stream) and says so only in its own
@@ -51,3 +53,43 @@ func (o agyACPOutcome) BeginRetries(sessionID string) func() int {
 		return n
 	}
 }
+
+// DescribeRecord lists agy's newest steps as idx:type:status (14 user, 15 reply, 17 error, 132 tool call; status 3
+// done), with the text of a newest error step, for the log when a turn is stopped.
+func (o agyACPOutcome) DescribeRecord(sessionID string) string {
+	path, info, err := agyACPConversationFile(o.home, sessionID)
+	if err != nil || info == nil {
+		return "unavailable"
+	}
+	db, err := agyACPOpenLog(path)
+	if err != nil {
+		return "unavailable"
+	}
+	defer db.Close()
+	rows, err := db.QueryContext(context.Background(), `SELECT idx,step_type,COALESCE(status,-1),step_payload FROM steps ORDER BY idx DESC LIMIT 5`)
+	if err != nil {
+		return "unavailable"
+	}
+	defer rows.Close()
+	var parts []string
+	detail := ""
+	for rows.Next() {
+		var idx, typ, status int
+		var payload []byte
+		if rows.Scan(&idx, &typ, &status, &payload) != nil {
+			return "unavailable"
+		}
+		if len(parts) == 0 && typ == agyStepExecutorError {
+			if m := agyRecordErrorText.Find(payload); m != nil {
+				detail = " error=" + string(m)
+			}
+		}
+		parts = append(parts, fmt.Sprintf("%d:%d:%d", idx, typ, status))
+	}
+	if len(parts) == 0 {
+		return "empty"
+	}
+	return strings.Join(parts, ",") + detail
+}
+
+var agyRecordErrorText = regexp.MustCompile(`API error[^\x00-\x1f]{0,200}`)
