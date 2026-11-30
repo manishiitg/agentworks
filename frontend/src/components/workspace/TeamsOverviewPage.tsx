@@ -44,7 +44,7 @@ function TeamCard({ c, period }: { c: Card; period: 'day' | 'week' }) {
   const [open, setOpen] = useState(false)
   const o = c.live.overview, work = c.live.work
   const target = { project: c.live.project_id || c.crewId, connection: c.live.connection || c.source.connectionId }
-  // An opened card takes the whole row, so its chats, commits, files and tokens have room.
+  // An opened card takes the whole row, so its chats and tokens have room.
   return <div className={`${card} ${open ? 'col-span-full' : ''}`}>
     <div className="flex min-w-0 items-baseline gap-2"><button type="button" onClick={() => openCrewTeam(c.source.connectionId, c.crewId)} className="min-w-0 flex-1 truncate text-left text-sm font-semibold hover:underline">{c.live.name || 'Team'}</button><Status working={work?.working ? work.label : undefined} quiet={work?.last_worked_label} /></div>
     {o?.done && <p className={sub} title={o.done}>{capital(o.label)}: {o.done}</p>}

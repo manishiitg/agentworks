@@ -5,15 +5,13 @@ import { timeAgo } from '../../components/scheduler/scheduleRuns/helpers'
 import { teamFailure, teamRequest, type TeamTarget } from './teamApi'
 
 // What a Team is doing now and got done (#3900). The server builds every line, count and grouping; this only shows them.
-export type TeamOverviewCounts = { chats: number; files: number; commits: number; decisions: number; tokens: number }
+export type TeamOverviewCounts = { chats: number; decisions: number; tokens: number }
 export type TeamOverviewNow = { agent: string; person: string; user_id?: string; title?: string; team?: string }
 export type TeamOverviewItem = { kind: string; person: string; user_id?: string; line: string; at: string }
 export type TeamOverviewPerson = { user_id: string; person: string; network?: string; working: number; now: TeamOverviewNow[]; teams: string[]; counts: TeamOverviewCounts; done?: string; last?: TeamOverviewItem | null }
 export type TeamOverview = {
   period: 'day' | 'week'; label: string; now: TeamOverviewNow[]; now_more?: number; quiet?: boolean; counts: TeamOverviewCounts; done?: string; last?: TeamOverviewItem | null
   chats?: { title?: string; agent: string; person: string; messages?: number; at: string }[]
-  files?: { person: string; folder: string; line: string; files: number; saves: number; paths?: { path: string; saves: number }[]; at: string }[]
-  commits?: { title: string; author: string; repo?: string; at: string }[]
   decisions?: TeamOverviewItem[]
   tokens?: { person: string; tokens: number; agents?: { agent: string; tokens: number }[] }[]
   people: TeamOverviewPerson[]
@@ -28,7 +26,7 @@ const sub = 'text-[11px] text-muted-foreground'
 const shown = 10 // each list shows its newest 10; the count says how many there were
 const row = 'flex gap-2 border-t border-border/50 py-1 text-xs first:border-t-0'
 
-/** One Team's chats, files, commits, tokens and decisions in the period, opened from its card on the Teams overview
+/** One Team's chats, tokens and decisions in the period, opened from its card on the Teams overview
  * page (owner, 25 Nov: the overview is one page for every Team, not a tab in each Team's panel). */
 export function TeamOverviewDetails({ target, period }: { target: TeamTarget; period: 'day' | 'week' }) {
   const [data, setData] = useState<TeamOverview>()
@@ -46,16 +44,9 @@ export function TeamOverviewDetails({ target, period }: { target: TeamTarget; pe
   if (!data) return <p role="status" className={sub}>Loading details…</p>
   const top = data.tokens?.[0]?.tokens || 1
   const more = (n: number, listed?: number) => n > Math.min(listed || 0, shown) ? <p className={`pt-1 ${sub}`}>+{n - Math.min(listed || 0, shown)} more</p> : null
-  return <div className="mt-2 grid gap-2 border-t border-border pt-2 sm:grid-cols-2 xl:grid-cols-4">
+  return <div className="mt-2 grid gap-2 border-t border-border pt-2 sm:grid-cols-2">
     <div className={box}><div className={head}>Chats<small className="font-normal">{data.counts.chats}</small></div>
       {data.chats?.length ? data.chats.slice(0, shown).map((c, i) => <div key={i} className={row}><div className="min-w-0 flex-1 truncate">{c.title ? `“${c.title}”` : <span className="text-muted-foreground">A chat</span>}<p className={`truncate ${sub}`}>{c.agent} · {c.person}{c.messages ? ` · ${c.messages} messages` : ''}</p></div><time className={sub}>{timeAgo(c.at)}</time></div>) : <p className={sub}>No chats.</p>}{more(data.counts.chats, data.chats?.length)}
-    </div>
-    <div className={box}><div className={head}>Commits<small className="font-normal">{data.counts.commits}</small></div>
-      {data.commits?.length ? data.commits.slice(0, shown).map((c, i) => <div key={i} className={row}><div className="min-w-0 flex-1 truncate">{c.title}<p className={`truncate ${sub}`}>{c.author}{c.repo ? ` · ${c.repo}` : ''}</p></div><time className={sub}>{timeAgo(c.at)}</time></div>) : <p className={sub}>No commits.</p>}{more(data.counts.commits, data.commits?.length)}
-    </div>
-    <div className={box}><div className={head}>Files changed<small className="font-normal">{data.counts.files}</small></div>
-      {data.files?.length ? data.files.slice(0, shown).map((f, i) => <details key={i} className={row}><summary className="flex min-w-0 flex-1 cursor-pointer list-none gap-2"><div className="min-w-0 flex-1 truncate"><b>{f.person}</b> {f.line}</div><time className={sub}>{timeAgo(f.at)}</time></summary>
-        <div className="mt-1 space-y-0.5 pl-2">{f.paths?.map(p => <p key={p.path} className={`truncate ${sub}`}>{p.path}{p.saves > 1 ? ` · ${p.saves} saves` : ''}</p>)}{f.files > (f.paths?.length || 0) && <p className={sub}>+{f.files - (f.paths?.length || 0)} more</p>}</div></details>) : <p className={sub}>No Team file changes.</p>}{more(data.files?.length || 0, data.files?.length)}
     </div>
     <div className={box}><div className={head}>Tokens<small className="font-normal">{tokensLabel(data.counts.tokens)}</small></div>
       {data.tokens?.length ? data.tokens.map((t, i) => <div key={i} className={row}><div className="min-w-0 flex-1">{t.person} · {tokensLabel(t.tokens)}<div className="mt-1 h-1.5 rounded bg-muted"><div className="h-1.5 rounded bg-primary" style={{ width: `${Math.max(2, Math.round(t.tokens / top * 100))}%` }} /></div>{t.agents?.length ? <p className={`truncate ${sub}`}>{t.agents.map(a => `${a.agent} ${tokensLabel(a.tokens)}`).join(' · ')}</p> : null}</div></div>) : <p className={sub}>No tokens recorded.</p>}

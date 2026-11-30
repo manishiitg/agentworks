@@ -169,14 +169,12 @@ func (api *StreamingAPI) runDesktopCrewChat(ctx context.Context, project, pair s
 			previews = api.desktopCrewTeamMessagePreviews(ctx, claims.UserID, project, b.PeerProjectID, connection, tabs)
 		}
 		var usage map[string][2]int64
-		var commits []crewTeamOverviewCommit
-		var commitCounts [2]int
 		if metadata {
 			keys := []string{}
 			for _, tab := range tabs {
 				keys = append(keys, tab.ConversationKey)
 			}
-			usage, commits, commitCounts = macCrewTeamUsage(ctx, claims.UserID, project, keys)
+			usage = macCrewTeamUsage(ctx, claims.UserID, project, keys)
 		}
 		type tabRow struct {
 			crewTeamMessagePreview
@@ -193,10 +191,6 @@ func (api *StreamingAPI) runDesktopCrewChat(ctx context.Context, project, pair s
 		rows := []tabRow{}
 		for _, tab := range tabs {
 			use := crewMacTabUsage{TokensDay: usage[tab.ConversationKey][0], TokensWeek: usage[tab.ConversationKey][1]}
-			if len(rows) == 0 {
-				use.Commits = commits // the project folder's commits, once per answer
-				use.CommitsDay, use.CommitsWeek = commitCounts[0], commitCounts[1]
-			}
 			preview := previews[tab.ConversationKey]
 			if preview.LastMessageAt == "" {
 				preview.LastMessageAt = tab.LastMessageAt
