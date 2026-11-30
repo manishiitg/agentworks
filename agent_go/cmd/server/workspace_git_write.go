@@ -150,6 +150,11 @@ type workspaceGitActionRequest struct {
 	ApproveHash string `json:"approve_hash,omitempty"`
 	JobID       string `json:"job_id,omitempty"`
 	Lines       int    `json:"lines,omitempty"`
+	// Version history settings and sync (op=version_history_*).
+	AutoSave     *bool  `json:"auto_save,omitempty"`
+	Mode         string `json:"mode,omitempty"`
+	BackupPaused *bool  `json:"backup_paused,omitempty"`
+	Sync         bool   `json:"sync,omitempty"`
 }
 
 var (
@@ -235,7 +240,7 @@ func (api *StreamingAPI) handleWorkspaceGitAction(w http.ResponseWriter, r *http
 		writeWorkspaceGitJSON(w, http.StatusForbidden, map[string]string{"error": "you do not have permission to change files here"})
 		return
 	}
-	if req.Op == "commit" || req.Op == "push" || req.Op == "open_pr" || req.Op == "prepare_pr" || req.Op == "draft_pr" || req.Op == "draft_commit" || req.Op == "delivery_capabilities" {
+	if req.Op == "commit" || req.Op == "push" || req.Op == "open_pr" || req.Op == "prepare_pr" || req.Op == "draft_pr" || req.Op == "draft_commit" || req.Op == "delivery_capabilities" || req.Op == "version_history_backup_enable" || req.Op == "version_history_backup_sync" {
 		if !workspaceGitDeliveryTokenAllowed(r, canonical) {
 			writeWorkspaceGitJSON(w, 403, map[string]string{"error": "This connection cannot draft or publish a whole repository."})
 			return
@@ -262,6 +267,9 @@ func (api *StreamingAPI) handleWorkspaceGitAction(w http.ResponseWriter, r *http
 		return
 	case "worktree_jobs":
 		serveWorktreeJobsAction(w, r, claims, canonical, realBase)
+		return
+	case "version_history_init", "version_history_save", "version_history_restore", "version_history_settings", "version_history_backup_enable", "version_history_backup_sync":
+		serveVersionHistoryAction(w, r, canonical, realBase, req, claims)
 		return
 	}
 	repoDir, status, message := workspaceGitResolveRepo(realBase, req.Repo)

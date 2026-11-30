@@ -710,6 +710,15 @@ func (api *StreamingAPI) handleWorkspaceGit(w http.ResponseWriter, r *http.Reque
 		serveWorkspaceGitFind(w, ctx, realBase, query.Get("q"), query.Get("mode"), limit)
 		return
 	}
+	if op == "version_history_status" {
+		canonical, ok := workspaceGitCanonicalPath(r, requestWorkflowWorkspacePath(r))
+		if !ok {
+			writeWorkspaceGitJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid workspace_path"})
+			return
+		}
+		serveVersionHistoryStatus(w, r, ctx, canonical, realBase)
+		return
+	}
 
 	// diff and log name one repo (relative to workspace_path).
 	repoDir, status, message := workspaceGitResolveRepo(realBase, query.Get("repo"))

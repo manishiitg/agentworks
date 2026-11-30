@@ -272,6 +272,20 @@ func (w *workspaceGitWatch) overflow() {
 	w.logWide("dropped_events", w.root, len(w.repos))
 }
 
+// workspaceGitListChanged forces a folder's checkout list to be rescanned (for
+// example when Version history initializes a new repository inside a non-git folder).
+func workspaceGitListChanged(dir string) {
+	workspaceGitWatches.Range(func(_, v any) bool {
+		w := v.(*workspaceGitWatch)
+		w.mu.Lock()
+		if workspaceGitUnder(dir, w.root) || workspaceGitUnder(w.root, dir) {
+			w.listChanges++
+		}
+		w.mu.Unlock()
+		return true
+	})
+}
+
 // workspaceGitStatusChanged marks a checkout, and every checkout sharing its repository, changed: called after a Git
 // action from the app so the next status shows it without waiting for the watcher.
 func workspaceGitStatusChanged(dir string) {

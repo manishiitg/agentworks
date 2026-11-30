@@ -11,8 +11,9 @@ import { HideTestsSwitch } from './HideTestsSwitch'
 import { chatFileDragProps } from '../../utils/chatFileDrag'
 import { isTestPath, useHideTests } from '../../utils/hideTests'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '../ui/tooltip'
-import { workspaceGitApi, type GitRepo } from '../../services/workspaceGit'
+import { gitActionError, workspaceGitApi, type GitRepo, type VersionHistoryStatus } from '../../services/workspaceGit'
 import { GitReview } from './GitReview'
+import { VersionHistoryPanel } from './VersionHistoryPanel'
 import { WorkspaceViewHeader } from '../workflow/WorkspaceViewHeader'
 import { shownFilePath } from '../../utils/replyFileChanges'
 import api from '../../services/api'
@@ -32,29 +33,110 @@ const startedFrom = (message?: { text: string; at?: string }) => {
 
 const iconButton = 'rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
 
-type ReviewProps = { projectHistory?: boolean; initialCheckoutId?: string; initialRepoRoot?: string; toolbar?: ReactNode; reply?: ReplyFileChangesRef; allChat?: boolean; outsideGit?: boolean; workspacePath: string; sessionId: string; tabId: string; onBrowse: () => void; onAsk?: (message: string) => void | Promise<unknown> }
+type ReviewProps = { projectHistory?: boolean; initialCheckoutId?: string; initialRepoRoot?: string; initialHistoryTab?: 'unsaved' | 'history' | 'backup'; toolbar?: ReactNode; reply?: ReplyFileChangesRef; allChat?: boolean; outsideGit?: boolean; workspacePath: string; sessionId: string; tabId: string; onBrowse: () => void; onAsk?: (message: string) => void | Promise<unknown> }
 
 /** Mounted with an account/server/chat key by its owner. A folder holding Git
- * repositories is reviewed with Git (This chat, Not committed or Branch); any other
- * folder keeps "Changes in this chat" from the chat's saved copies. Git is
- * never set up here. */
+ * repositories is reviewed with Git (This chat, Not committed or Branch), or
+ * with simple Version history when turned on for a non-git project (#4941);
+ * any other folder keeps "Changes in this chat" plus an opt-in Version history banner. */
 export function ChatFileReview(props: ReviewProps) {
   if (props.projectHistory) return <ProjectChangesPanel {...props} />
   return <CheckoutFileReview {...props} />
 }
 
+function VersionHistoryOptInBanner({
+  workspacePath,
+  status,
+  onEnabled,
+}: {
+  workspacePath: string
+  status: VersionHistoryStatus
+  onEnabled: (next: VersionHistoryStatus) => void
+}) {
+  const [busy, setBusy] = useState(false)
+  const [showDetails, setShowDetails] = useState(false)
+  const [error, setError] = useState('')
+
+  if (status.state === 'blocked') {
+    return (
+      <div data-testid="vh-safety-guard-banner" className="mx-2.5 mt-2 rounded-lg border border-amber-500/40 bg-amber-500/10 p-2.5 text-xs">
+        <div className="flex flex-wrap items-center gap-1.5 font-medium">
+          <span>Version history unavailable for {status.folder_name}</span>
+          <span className="rounded-full bg-amber-500/20 px-2 py-0.5 text-[10px] text-amber-700 dark:text-amber-300">Safety check</span>
+        </div>
+        <p className="mt-1 text-[11.5px] text-muted-foreground">{status.blocked_reason}</p>
+      </div>
+    )
+  }
+
+  if (status.state !== 'off' || !status.can_write) return null
+
+  const turnOn = async () => {
+    setBusy(true)
+    setError('')
+    try {
+      const result = await workspaceGitApi.versionHistoryInit(workspacePath)
+      if (result.version_history) onEnabled(result.version_history)
+    } catch (cause) {
+      setError(gitActionError(cause))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div data-testid="vh-optin-banner" className="mx-2.5 mt-2 rounded-lg border border-primary/30 bg-primary/5 p-2.5 text-xs">
+      <div className="flex flex-wrap items-center gap-1.5 font-medium">
+        <span>Turn on Version history</span>
+        <span className="rounded-full bg-primary/15 px-2 py-0.5 text-[10px] text-primary">Optional backup</span>
+      </div>
+      <p className="mt-1 text-[11.5px] text-muted-foreground">
+        Save restore points of your project files across chats so you can see what changed, undo back to any version, and optionally back up privately online.
+      </p>
+      <div className="mt-2 flex flex-wrap items-center gap-1.5">
+        <button
+          type="button"
+          data-testid="vh-optin-turn-on"
+          disabled={busy}
+          onClick={() => void turnOn()}
+          className="rounded-md bg-primary px-2.5 py-1 text-[11px] font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50"
+        >
+          {busy ? 'Turning on…' : 'Turn on Version history'}
+        </button>
+        <button
+          type="button"
+          onClick={() => setShowDetails(open => !open)}
+          className="rounded-md border border-border bg-background px-2 py-1 text-[11px] hover:bg-muted"
+        >
+          {showDetails ? 'Hide details' : 'How it works'}
+        </button>
+      </div>
+      {showDetails && (
+        <ul className="mt-2 list-disc space-y-0.5 pl-4 text-[11px] text-muted-foreground">
+          <li>Saves lightweight snapshots inside this project folder (no cloud account required unless you turn on Private online backup).</li>
+          <li>Automatically skips secrets (<code>.env</code>), temporary files, and large files over 25 MB.</li>
+          <li>Never modifies files outside this project folder.</li>
+        </ul>
+      )}
+      {error && <p role="alert" className="mt-1.5 text-[11px] text-destructive">{error}</p>}
+    </div>
+  )
+}
+
 function CheckoutFileReview(props: ReviewProps) {
   const [repos, setRepos] = useState<GitRepo[] | null>(null)
   const [recentRepos, setRecentRepos] = useState<string[]>([])
+  const [vhStatus, setVhStatus] = useState<VersionHistoryStatus | null>(null)
   const [revision, setRevision] = useState(0)
   useEffect(() => {
     let live = true
-    if (props.outsideGit || props.reply) { setRepos([]); setRecentRepos([]); return }
+    if (props.outsideGit || props.reply) { setRepos([]); setRecentRepos([]); setVhStatus(null); return }
     void Promise.all([
       workspaceGitApi.status(props.workspacePath),
       api.get<ReviewHistory>(endpoint, { params: { workspace_path: props.workspacePath, session_id: props.sessionId, op: 'snapshots' } })
         .then(({ data }) => data.recent_repos ?? []).catch(() => [] as string[]),
-    ]).then(([found, recent]) => { if (live) { setRecentRepos(recent); setRepos(found) } })
+      workspaceGitApi.versionHistoryStatus(props.workspacePath).catch(() => null),
+    ]).then(([found, recent, vh]) => { if (live) { setRecentRepos(recent); setRepos(found); setVhStatus(vh) } })
       .catch(() => { if (live) setRepos(current => current ?? []) })
     return () => { live = false }
   }, [props.workspacePath, props.sessionId, revision, props.outsideGit, props.reply?.snapshotId])
@@ -62,11 +144,41 @@ function CheckoutFileReview(props: ReviewProps) {
   if (!repos) return <section className="flex h-full min-h-0 flex-col" aria-label="Review changes">
     <p className="p-3 text-sm text-muted-foreground">Loading…</p>
   </section>
+
+  const rootRepo = repos.find(r => r.root === '')
+  if (vhStatus?.state === 'simple' && rootRepo && !props.outsideGit) {
+    return (
+      <VersionHistoryPanel
+        workspacePath={props.workspacePath}
+        sessionId={props.sessionId}
+        tabId={props.tabId}
+        repo={rootRepo}
+        status={vhStatus}
+        initialTab={props.initialHistoryTab}
+        onStatusChange={next => {
+          setVhStatus(next)
+          if (next.state !== 'simple') setRevision(v => v + 1)
+        }}
+        onRefresh={() => setRevision(value => value + 1)}
+        onBrowse={props.onBrowse}
+        renderChat={bar => <SnapshotReview {...props} allChat bar={bar} />}
+      />
+    )
+  }
+
+  const switchToSimple = vhStatus?.has_history_config && vhStatus.can_write
+    ? async () => {
+        const res = await workspaceGitApi.versionHistorySettings(props.workspacePath, { mode: 'simple' })
+        if (res.version_history) setVhStatus(res.version_history)
+        setRevision(value => value + 1)
+      }
+    : undefined
+
   // The Changes tab always has the same bar (This chat · Not committed · Branch, Commit), owner 20 Nov.
   return repos.length && !props.outsideGit
-    ? <GitReview initialRepoRoot={props.initialRepoRoot} workspacePath={props.workspacePath} sessionId={props.sessionId} tabId={props.tabId} repos={repos} recentRepos={recentRepos} onRefresh={() => setRevision(value => value + 1)} onBrowse={props.onBrowse} onAsk={props.onAsk}
+    ? <GitReview initialRepoRoot={props.initialRepoRoot} workspacePath={props.workspacePath} sessionId={props.sessionId} tabId={props.tabId} repos={repos} recentRepos={recentRepos} onRefresh={() => setRevision(value => value + 1)} onBrowse={props.onBrowse} onAsk={props.onAsk} onSwitchToSimpleHistory={switchToSimple}
       renderChat={bar => <SnapshotReview {...props} allChat bar={bar} />} />
-    : <SnapshotReview {...props} />
+    : <SnapshotReview {...props} toolbar={vhStatus && !props.outsideGit ? <VersionHistoryOptInBanner workspacePath={props.workspacePath} status={vhStatus} onEnabled={next => { setVhStatus(next); setRevision(value => value + 1) }} /> : props.toolbar} />
 }
 
 /** All requests and sends stay with that chat; the server resolves and

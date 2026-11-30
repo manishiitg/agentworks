@@ -1,10 +1,11 @@
 import { useState, type ReactNode } from 'react'
-import { ChevronRight, Clock, FileDiff, FileText, Folder, FolderOpen, Github, GitBranch, SquareTerminal, TriangleAlert } from 'lucide-react'
+import { ChevronRight, Clock, FileDiff, FileText, Folder, FolderOpen, Github, GitBranch, History, SquareTerminal, TriangleAlert } from 'lucide-react'
 import api from '../../services/api'
 import type { CrewFileLimit, CrewPanelSection, CrewPanelRow } from '../../products/work/useCrewPanel'
 import { usePersistentTab } from '../../hooks/usePersistentTab'
 import { formatRelativeSeconds } from '../../utils/relativeTime'
 import { WorkspaceContextRow } from './WorkspaceContextCard'
+import { gitActionError, workspaceGitApi, type VersionHistoryStatus } from '../../services/workspaceGit'
 
 const states = ['open', 'closed'] as const
 const DAY = 24 * 60 * 60
@@ -160,10 +161,232 @@ export type ChatChangesGitHub = {
   onOpen?: () => void
 }
 
-export function ChatChangesRow({ section, storageKey, onOpen, onTerminal, workspacePath, onAskAgent, github }: { section?: CrewPanelSection; storageKey: string; onOpen: (repoRoot?: string, changed?: boolean) => void; onTerminal?: () => void; workspacePath?: string; onAskAgent?: (message: string) => Promise<void>; github?: ChatChangesGitHub }) {
+export function ChatChangesRow({ section, storageKey, onOpen, onTerminal, workspacePath, onAskAgent, github, onOpenFiles, onOpenVersionHistory, onRefresh }: {
+  section?: CrewPanelSection
+  storageKey: string
+  onOpen: (repoRoot?: string, changed?: boolean) => void
+  onTerminal?: () => void
+  workspacePath?: string
+  onAskAgent?: (message: string) => Promise<void>
+  github?: ChatChangesGitHub
+  onOpenFiles?: () => void
+  onOpenVersionHistory?: (tab?: 'unsaved' | 'history' | 'backup') => void
+  onRefresh?: () => void
+}) {
   const [state, setState] = usePersistentTab(storageKey, 'open', states)
-  if (!section || (!section.error && !section.rows.length)) return null
+  const [vhPromptHidden, setVhPromptHidden] = useState(() => {
+    try { return localStorage.getItem(`${storageKey}:vh-hidden`) === '1' } catch { return false }
+  })
+  const [vhBusy, setVhBusy] = useState('')
+  const [vhNote, setVhNote] = useState<{ text: string; failed?: boolean } | null>(null)
+  const vh: VersionHistoryStatus | undefined = section?.version_history
+
+  const hideVhPrompt = (hidden: boolean) => {
+    setVhPromptHidden(hidden)
+    try { localStorage.setItem(`${storageKey}:vh-hidden`, hidden ? '1' : '0') } catch { /* Optional view preference. */ }
+  }
+
+  const runVhAction = async (kind: string, fn: () => Promise<void>, successText?: string) => {
+    if (vhBusy) return
+    setVhBusy(kind)
+    setVhNote(null)
+    try {
+      await fn()
+      if (successText) setVhNote({ text: successText })
+      onRefresh?.()
+    } catch (cause) {
+      setVhNote({ text: gitActionError(cause), failed: true })
+    } finally {
+      setVhBusy('')
+    }
+  }
+
+  if (!section) return null
   const open = state === 'open'
+
+  // Simple Version history block for non-git folders or folders in simple Version history mode (#4941).
+  if (vh && vh.state !== 'git') {
+    const unsaved = vh.unsaved_count ?? 0
+    const pendingBackup = vh.backup_pending ?? 0
+    const openHistoryPane = (tab?: 'unsaved' | 'history' | 'backup') => {
+      if (onOpenVersionHistory) onOpenVersionHistory(tab)
+      else onOpen(undefined, true)
+    }
+    const detail = vh.state === 'blocked'
+      ? 'Unavailable'
+      : vh.state === 'off'
+        ? 'Off'
+        : vh.backup_repo
+          ? (vh.backup_paused ? 'Backup paused' : pendingBackup > 0 ? `${pendingBackup} waiting backup` : 'Backed up')
+          : `${vh.version_count} saved`
+
+    return <div data-testid="right-menu-version-history">
+      <div className="flex items-center">
+        <div className="min-w-0 flex-1">
+          <WorkspaceContextRow
+            icon={History}
+            hint="Save restore points and optional private online backup for this project folder."
+            onClick={() => {
+              if (vh.state === 'off' && vhPromptHidden) {
+                hideVhPrompt(false)
+                setState('open')
+                return
+              }
+              setState(open ? 'closed' : 'open')
+            }}
+            detail={<span className="inline-flex max-w-full items-center justify-end gap-1.5">
+              <span className="min-w-0 truncate" title={detail}>{detail}</span>
+              <ChevronRight className={`h-3 w-3 shrink-0 transition-transform ${open && !(vh.state === 'off' && vhPromptHidden) ? 'rotate-90' : ''}`} aria-label={open ? 'Hide version history' : 'Show version history'} />
+            </span>}
+          >Version history</WorkspaceContextRow>
+        </div>
+        {unsaved > 0 && (
+          <button
+            type="button"
+            onClick={() => openHistoryPane('unsaved')}
+            aria-label={`${unsaved} unsaved ${unsaved === 1 ? 'file' : 'files'}: review them`}
+            title={`${unsaved} unsaved ${unsaved === 1 ? 'file' : 'files'}. Click to review.`}
+            className="shrink-0 whitespace-nowrap rounded px-1 py-0.5 font-mono text-[11px] font-medium tabular-nums text-amber-600 underline-offset-2 hover:bg-background/40 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring dark:text-amber-400"
+          >±{unsaved}</button>
+        )}
+        {onOpenFiles && (
+          <button
+            type="button"
+            onClick={onOpenFiles}
+            aria-label="Open files"
+            title="Open project files"
+            className="flex h-8 w-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-background/40 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <FolderOpen className="h-3.5 w-3.5" aria-hidden="true" />
+          </button>
+        )}
+      </div>
+
+      {open && vh.state === 'off' && !vhPromptHidden && (
+        <div data-testid="rm-vh-optin" className="ml-3 mt-1 space-y-2 rounded-lg border border-border bg-background/60 p-2 text-xs">
+          <p className="text-[11px] leading-4 text-muted-foreground">
+            Save restore points across chats &amp; optionally back up this folder privately.
+          </p>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {vh.can_write && workspacePath && (
+              <button
+                type="button"
+                data-testid="rm-vh-turn-on"
+                disabled={Boolean(vhBusy)}
+                onClick={() => void runVhAction('init', async () => { await workspaceGitApi.versionHistoryInit(workspacePath) }, 'Version history turned on.')}
+                className="rounded-md bg-primary px-2 py-0.5 text-[11px] font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50"
+              >
+                {vhBusy === 'init' ? 'Turning on…' : 'Turn on'}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => openHistoryPane('unsaved')}
+              className="rounded-md border border-border bg-background px-2 py-0.5 text-[11px] hover:bg-muted"
+            >View changes</button>
+            <button
+              type="button"
+              onClick={() => hideVhPrompt(true)}
+              className="ml-auto rounded px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground"
+            >Hide</button>
+          </div>
+          {vhNote && <p role={vhNote.failed ? 'alert' : 'status'} className={`text-[11px] ${vhNote.failed ? 'text-destructive' : 'text-emerald-600 dark:text-emerald-400'}`}>{vhNote.text}</p>}
+        </div>
+      )}
+
+      {open && vh.state === 'blocked' && (
+        <div data-testid="rm-vh-blocked" className="ml-3 mt-1 space-y-1.5 rounded-lg border border-amber-500/35 bg-amber-500/10 p-2 text-xs">
+          <p className="text-[11px] leading-4 text-muted-foreground">{vh.blocked_reason}</p>
+          <button
+            type="button"
+            onClick={() => openHistoryPane('unsaved')}
+            className="rounded-md border border-border bg-background px-2 py-0.5 text-[11px] hover:bg-muted"
+          >View this chat’s changes</button>
+        </div>
+      )}
+
+      {open && vh.state === 'simple' && (
+        <div data-testid="rm-vh-active" className="ml-3 mt-1 space-y-1">
+          <button
+            type="button"
+            onClick={() => openHistoryPane(unsaved > 0 ? 'unsaved' : 'history')}
+            className="group/vh flex w-full min-w-0 items-start gap-2 rounded-lg px-1.5 py-1.5 text-left hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <FileText className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+            <span className="min-w-0 flex-1 space-y-0.5">
+              <span className="flex min-w-0 items-baseline gap-2">
+                <span className="min-w-0 flex-1 truncate text-xs font-medium">{vh.folder_name}</span>
+                <span className={`shrink-0 whitespace-nowrap text-[11px] font-medium ${unsaved > 0 ? 'text-amber-600 dark:text-amber-400' : 'text-emerald-600 dark:text-emerald-400'}`}>
+                  {unsaved > 0 ? `${unsaved} unsaved` : 'All saved'}
+                </span>
+              </span>
+              <span className="block truncate text-[11px] text-muted-foreground">
+                {[vh.auto_save ? 'Auto-save on' : 'Manual save', vh.latest_at ? gitAgo(vh.latest_at) : ''].filter(Boolean).join(' · ')}
+              </span>
+              {vh.latest_title && (
+                <span title={vh.latest_title} className="block truncate text-[11px] italic text-muted-foreground/80">
+                  “{vh.latest_title}”
+                </span>
+              )}
+            </span>
+            {unsaved > 0
+              ? <FileDiff className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" aria-label="Unsaved changes" />
+              : <History className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground/60" aria-label="History" />}
+          </button>
+
+          <div className="flex items-center justify-between gap-2 rounded-md border border-border bg-muted/40 px-2 py-1 text-[11px] text-muted-foreground">
+            <span className="flex min-w-0 items-center gap-1.5 truncate">
+              <span aria-hidden="true" className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                !vh.backup_repo
+                  ? 'bg-muted-foreground/50'
+                  : vh.backup_paused || pendingBackup > 0
+                    ? 'bg-amber-500'
+                    : 'bg-emerald-500'
+              }`} />
+              {vh.backup_repo
+                ? <span className="truncate">Backup: <strong className="font-medium text-foreground">Private</strong>{pendingBackup > 0 && !vh.backup_paused ? ` · ${pendingBackup} waiting` : ''}</span>
+                : <span className="truncate">Backup: Local only</span>}
+            </span>
+            <span className="flex shrink-0 items-center gap-1">
+              {vh.can_write && workspacePath && unsaved > 0 && (
+                <button
+                  type="button"
+                  data-testid="rm-vh-save-now"
+                  disabled={Boolean(vhBusy)}
+                  onClick={() => void runVhAction(
+                    'save',
+                    async () => { await workspaceGitApi.versionHistorySave(workspacePath, { sync: Boolean(vh.backup_repo && !vh.backup_paused && vh.github_connected) }) },
+                    'Version saved.',
+                  )}
+                  className="rounded bg-primary/10 px-1.5 py-0.5 text-[11px] font-medium text-primary hover:bg-primary/20 disabled:opacity-50"
+                >
+                  {vhBusy === 'save' ? 'Saving…' : 'Save'}
+                </button>
+              )}
+              <button
+                type="button"
+                data-testid="rm-vh-backup-action"
+                disabled={Boolean(vhBusy)}
+                onClick={() => {
+                  if (vh.backup_repo && !vh.backup_paused && pendingBackup > 0 && vh.can_write && workspacePath) {
+                    void runVhAction('sync', async () => { await workspaceGitApi.versionHistoryBackupSync(workspacePath, unsaved > 0) }, 'Backed up online.')
+                    return
+                  }
+                  openHistoryPane('backup')
+                }}
+                className="rounded px-1.5 py-0.5 text-[11px] font-medium text-foreground hover:bg-background/70 disabled:opacity-50"
+              >
+                {vhBusy === 'sync' ? 'Syncing…' : vh.backup_repo ? (pendingBackup > 0 && !vh.backup_paused ? 'Sync' : 'Manage') : 'Back up'}
+              </button>
+            </span>
+          </div>
+          {vhNote && <p role={vhNote.failed ? 'alert' : 'status'} className={`px-1 text-[11px] ${vhNote.failed ? 'text-destructive' : 'text-emerald-600 dark:text-emerald-400'}`}>{vhNote.text}</p>}
+        </div>
+      )}
+    </div>
+  }
+
+  if (!section.error && !section.rows.length) return null
   const stale = (repo: CrewPanelRow) => gitStaleDays(repo.fetched_at)
   const repoRow = (repo: CrewPanelRow) => {
     return <button type="button" key={repo.id} onClick={() => onOpen(repo.path || '', Boolean(repo.changed) || !repo.path)} title={repo.changed ? `Review the edits not committed yet in ${repo.path || repo.label}` : `Open the folder ${repo.path || repo.label}`}
@@ -196,7 +419,18 @@ export function ChatChangesRow({ section, storageKey, onOpen, onTerminal, worksp
         ? <span title={`GitHub: @${github.login}`} className="truncate">GitHub: <strong className="font-medium text-foreground">@{github.login}</strong></span>
         : <span className="truncate">GitHub: Not connected</span>}
     </span>
-    {github.onOpen && <button type="button" onClick={github.onOpen} className="shrink-0 rounded px-1.5 py-0.5 text-[11px] font-medium text-foreground hover:bg-background/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{github.connected ? 'Switch' : 'Connect'}</button>}
+    <span className="flex shrink-0 items-center gap-1">
+      {vh?.has_history_config && vh.can_write && workspacePath && (
+        <button
+          type="button"
+          data-testid="rm-vh-simple-view"
+          disabled={Boolean(vhBusy)}
+          onClick={() => void runVhAction('simple', async () => { await workspaceGitApi.versionHistorySettings(workspacePath, { mode: 'simple' }) })}
+          className="rounded px-1.5 py-0.5 text-[11px] font-medium text-primary hover:bg-background/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+        >Simple view</button>
+      )}
+      {github.onOpen && <button type="button" onClick={github.onOpen} className="shrink-0 rounded px-1.5 py-0.5 text-[11px] font-medium text-foreground hover:bg-background/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{github.connected ? 'Switch' : 'Connect'}</button>}
+    </span>
   </div>
   const rows: ReactNode[] = []
   const sorted = sortGitRows(section.rows)

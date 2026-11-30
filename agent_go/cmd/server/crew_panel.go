@@ -111,6 +111,8 @@ type crewPanelSection struct {
 	Access  *crewPanelAccess `json:"access,omitempty"`
 	// FileLimit: the project folder has too many files to track every reply's changes (Git only, #3878).
 	FileLimit *crewPanelFileLimit `json:"file_limit,omitempty"`
+	// VersionHistory: simple Git-backed save points & private online backup state for non-git or simple-mode projects (#4941).
+	VersionHistory *versionHistoryStatus `json:"version_history,omitempty"`
 	// shared is the dashboard's audience in the Share tree's words (the sharing section only).
 	shared    string
 	refreshAt time.Time // Server-only: a cached/in-flight snapshot needs one later read.

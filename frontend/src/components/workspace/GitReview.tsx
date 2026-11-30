@@ -35,9 +35,9 @@ function splitFilePath(path: string): { name: string; dir: string } {
  * latest commit. Branch / PR: what the branch adds on top of its base, as a pull
  * request shows it. Uses one compact toolbar and a collapsible side-by-side file rail
  * next to a full-height diff when wide. */
-export function GitReview({ workspacePath, sessionId, tabId, repos, recentRepos, onRefresh, onBrowse, onAsk, renderChat, initialRepoRoot }: {
+export function GitReview({ workspacePath, sessionId, tabId, repos, recentRepos, onRefresh, onBrowse, onAsk, renderChat, initialRepoRoot, onSwitchToSimpleHistory }: {
   workspacePath: string; sessionId: string; tabId: string; repos: GitRepo[]; recentRepos: string[]; onRefresh: () => void; onBrowse: () => void; onAsk?: AskAgent
-  initialRepoRoot?: string; renderChat: (bar: ReactNode) => ReactNode
+  initialRepoRoot?: string; onSwitchToSimpleHistory?: () => void | Promise<void>; renderChat: (bar: ReactNode) => ReactNode
 }) {
   // Opens on Not committed, the same files the Git row counts (owner, 20 Nov: This chat also lists committed files).
   const [scope, setScope] = useState<Scope>('uncommitted')
@@ -169,7 +169,17 @@ export function GitReview({ workspacePath, sessionId, tabId, repos, recentRepos,
     return renderChat(
       <div className="flex flex-wrap items-center gap-2 border-b border-border bg-card px-2.5 py-1.5">
         {scopeSwitch}
-        <div className="ml-auto flex items-center gap-2">
+        {onSwitchToSimpleHistory && (
+        <button
+          type="button"
+          data-testid="git-back-to-simple-vh"
+          onClick={() => void onSwitchToSimpleHistory()}
+          className="inline-flex items-center gap-1 rounded border border-primary/35 bg-primary/10 px-1.5 py-0.5 text-[11px] font-medium text-primary hover:bg-primary/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          Simple Version history
+        </button>
+      )}
+      <div className="ml-auto flex items-center gap-2">
           <HideTestsSwitch hide={hideTests} onChange={setHideTests} />
           {commit}
         </div>
@@ -227,6 +237,16 @@ export function GitReview({ workspacePath, sessionId, tabId, repos, recentRepos,
         >
           <Wrench className="h-3 w-3" aria-hidden="true" />
           Setup &amp; actions
+        </button>
+      )}
+      {onSwitchToSimpleHistory && (
+        <button
+          type="button"
+          data-testid="git-back-to-simple-vh"
+          onClick={() => void onSwitchToSimpleHistory()}
+          className="inline-flex items-center gap-1 rounded border border-primary/35 bg-primary/10 px-1.5 py-0.5 text-[11px] font-medium text-primary hover:bg-primary/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          Simple Version history
         </button>
       )}
       <div className="ml-auto flex items-center gap-2">

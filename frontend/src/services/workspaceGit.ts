@@ -180,6 +180,37 @@ export type WorktreeRepo = {
 export type WorktreeResult = Partial<WorktreeJob> & { status?: string; message?: string; stopped?: string[] }
 export type WorktreeOp = 'worktree_setup' | 'worktree_run' | 'worktree_stop' | 'worktree_finish'
 
+export type VersionHistoryState = 'off' | 'blocked' | 'simple' | 'git'
+
+export interface VersionHistoryStatus {
+  state: VersionHistoryState
+  blocked_reason?: string
+  folder_name: string
+  auto_save: boolean
+  version_count: number
+  unsaved_count: number
+  latest_title?: string
+  latest_at?: number
+  backup_repo?: string
+  backup_paused?: boolean
+  backup_pending?: number
+  last_backup_at?: number
+  github_connected: boolean
+  github_login?: string
+  can_write: boolean
+  has_history_config?: boolean
+  skipped_large_files?: string[]
+}
+
+export interface VersionHistoryActionResult {
+  ok: boolean
+  version_history?: VersionHistoryStatus
+  repo?: GitRepo
+  skipped_large_files?: string[]
+  backup_synced?: boolean
+  backup_note?: string
+}
+
 export const workspaceGitApi = {
   /** Stage, unstage, discard or commit in one repo; resolves with the repo's new state. */
   async act(workspacePath: string, repo: string, action: GitAction): Promise<GitRepo | null> {
@@ -283,11 +314,74 @@ export const workspaceGitApi = {
     const response = await api.get(ENDPOINT, { params: { workspace_path: workspacePath, op: 'show', repo, file, commit } })
     return { diff: String(response.data?.diff ?? ''), truncated: !!response.data?.truncated }
   },
+  async versionHistoryStatus(workspacePath: string): Promise<VersionHistoryStatus> {
+    const response = await api.get(ENDPOINT, { params: { workspace_path: workspacePath, op: 'version_history_status' } })
+    return response.data as VersionHistoryStatus
+  },
+  async versionHistoryInit(workspacePath: string): Promise<VersionHistoryActionResult> {
+    const response = await api.post(ENDPOINT, { workspace_path: workspacePath, op: 'version_history_init' })
+    notifyVersionHistoryChanged()
+    return response.data as VersionHistoryActionResult
+  },
+  async versionHistorySave(workspacePath: string, options: { message?: string; sync?: boolean } = {}): Promise<VersionHistoryActionResult> {
+    const response = await api.post(ENDPOINT, {
+      workspace_path: workspacePath,
+      op: 'version_history_save',
+      message: options.message,
+      sync: options.sync,
+    })
+    notifyVersionHistoryChanged()
+    return response.data as VersionHistoryActionResult
+  },
+  async versionHistoryRestore(workspacePath: string, ref: string, file?: string): Promise<VersionHistoryActionResult> {
+    const response = await api.post(ENDPOINT, {
+      workspace_path: workspacePath,
+      op: 'version_history_restore',
+      ref,
+      files: file ? [file] : undefined,
+    })
+    notifyVersionHistoryChanged()
+    return response.data as VersionHistoryActionResult
+  },
+  async versionHistorySettings(workspacePath: string, patch: { auto_save?: boolean; mode?: 'simple' | 'git'; backup_paused?: boolean }): Promise<VersionHistoryActionResult> {
+    const response = await api.post(ENDPOINT, {
+      workspace_path: workspacePath,
+      op: 'version_history_settings',
+      ...patch,
+    })
+    notifyVersionHistoryChanged()
+    return response.data as VersionHistoryActionResult
+  },
+  async versionHistoryBackupEnable(workspacePath: string, name?: string): Promise<VersionHistoryActionResult> {
+    const response = await api.post(ENDPOINT, {
+      workspace_path: workspacePath,
+      op: 'version_history_backup_enable',
+      name,
+    })
+    notifyVersionHistoryChanged()
+    return response.data as VersionHistoryActionResult
+  },
+  async versionHistoryBackupSync(workspacePath: string, saveUnsaved = false): Promise<VersionHistoryActionResult> {
+    const response = await api.post(ENDPOINT, {
+      workspace_path: workspacePath,
+      op: 'version_history_backup_sync',
+      all: saveUnsaved,
+    })
+    notifyVersionHistoryChanged()
+    return response.data as VersionHistoryActionResult
+  },
 }
 
 /** What Add asks the agent: write the repository's setup commands from its own instructions and land them on main. */
 export const WORKTREE_JOBS_CHANGED_EVENT = 'agentworks:worktree-jobs-changed'
 export const OPEN_DEV_PREVIEW_EVENT = 'agentworks:open-dev-preview'
+export const VERSION_HISTORY_CHANGED_EVENT = 'agentworks:version-history-changed'
+
+export function notifyVersionHistoryChanged() {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new Event(VERSION_HISTORY_CHANGED_EVENT))
+  }
+}
 
 export function notifyWorktreeJobsChanged() {
   if (typeof window !== 'undefined') {
