@@ -31,10 +31,27 @@ func TestProcessMonitorTelemetry_CostTokensAndTurns(t *testing.T) {
 	defer ledger.Close()
 
 	now := time.Now().UTC()
+	// Older lifetime spend from yesterday should not be included in the current run.
 	if err := ledger.Append(costledger.Entry{
-		EventID:           "pm-cost-1",
-		IdempotencyKey:    "pm-cost-1",
-		Timestamp:         now,
+		EventID:          "pm-cost-old",
+		IdempotencyKey:   "pm-cost-old",
+		Timestamp:        now.Add(-26 * time.Hour),
+		SessionID:        "sess-cost-1",
+		UserID:           "user-1",
+		Provider:         "anthropic",
+		ModelID:          "claude-sonnet-4-5",
+		PromptTokens:     500000,
+		CompletionTokens: 100000,
+		LLMCallCount:     120,
+		TotalCostUSD:     45.00,
+		BillingBasis:     "provider_actual",
+	}); err != nil {
+		t.Fatalf("ledger.Append(old): %v", err)
+	}
+	if err := ledger.Append(costledger.Entry{
+		EventID:          "pm-cost-1",
+		IdempotencyKey:   "pm-cost-1",
+		Timestamp:        now,
 		SessionID:        "sess-cost-1",
 		UserID:           "user-1",
 		Provider:         "anthropic",
@@ -53,6 +70,7 @@ func TestProcessMonitorTelemetry_CostTokensAndTurns(t *testing.T) {
 		SessionID:    "sess-cost-1",
 		Status:       "running",
 		LastActivity: now,
+		RuntimeState: &RuntimeSnapshot{StartedAt: now.Add(-1 * time.Minute)},
 	}
 	api.populateProcessMonitorTelemetry(info)
 

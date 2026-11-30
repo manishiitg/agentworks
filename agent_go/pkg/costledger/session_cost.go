@@ -237,6 +237,49 @@ func sessionSwitchPoint(db *sql.DB, sessionID string) (float64, error) {
 	return last.Float64, nil
 }
 
+// SessionActivitySummary holds lightweight burn and call totals for one session
+// since a cutoff time (such as the current turn start or local midnight).
+type SessionActivitySummary struct {
+	Calls       int
+	TotalTokens int64
+	TotalUSD    float64
+}
+
+// SessionActivitySince totals one chat's calls, tokens, and priced USD since
+// the given timestamp (helpers included).
+func (l *Ledger) SessionActivitySince(sessionID string, since time.Time) (SessionActivitySummary, error) {
+	sessionID = strings.TrimSpace(sessionID)
+	if l == nil || sessionID == "" {
+		return SessionActivitySummary{}, fmt.Errorf("costledger: ledger and session id required")
+	}
+	store, ok := l.db.(*sqliteLedger)
+	if !ok || store == nil {
+		return SessionActivitySummary{}, fmt.Errorf("costledger: session activity requires SQLite")
+	}
+	cutoff := since.UTC().Format(time.RFC3339Nano)
+	var calls, tokens sql.NullInt64
+	var usd sql.NullFloat64
+	err := store.db.QueryRow(`SELECT
+		COALESCE(SUM(llm_call_count), 0),
+		COALESCE(SUM(
+			MAX(0, CASE WHEN json_extract(operation_metadata_json, '$.prompt_tokens_include_cache') = 1
+				THEN prompt_tokens - cache_read_tokens - cache_write_tokens ELSE prompt_tokens END)
+			+ cache_read_tokens + cache_write_tokens + completion_tokens + reasoning_tokens
+		), 0),
+		COALESCE(SUM(CASE WHEN billing_basis != 'unpriced' THEN total_cost_usd ELSE 0 END), 0)
+		FROM cost_events
+		WHERE (session_id = ? OR parent_session_id = ?)
+		AND julianday(occurred_at) >= julianday(?)`, sessionID, sessionID, cutoff).Scan(&calls, &tokens, &usd)
+	if err != nil {
+		return SessionActivitySummary{}, fmt.Errorf("costledger: session activity since: %w", err)
+	}
+	return SessionActivitySummary{
+		Calls:       int(calls.Int64),
+		TotalTokens: tokens.Int64,
+		TotalUSD:    usd.Float64,
+	}, nil
+}
+
 func widenPeriod(p *SessionCostPeriod, first, last string) {
 	if at, err := time.Parse(time.RFC3339Nano, first); err == nil && (p.From.IsZero() || at.Before(p.From)) {
 		p.From = at

@@ -22,6 +22,7 @@ const (
 )
 
 type processMonitorCostSnapshot struct {
+	since       time.Time
 	turnCount   int
 	totalTokens int64
 	costUSD     float64
@@ -74,15 +75,20 @@ func sessionNeedsLiveProcessMetrics(info *ActiveSessionInfo) bool {
 	}
 }
 
-func sumCostSessionTokens(t costledger.SessionTokens) int64 {
-	return t.NewInput + t.CacheRead + t.CacheWrite + t.Output + t.Thinking
+func sessionTelemetryWindowStart(info *ActiveSessionInfo, now time.Time) time.Time {
+	if info != nil && info.RuntimeState != nil && !info.RuntimeState.StartedAt.IsZero() {
+		return info.RuntimeState.StartedAt
+	}
+	local := now.In(costledger.DayLocation())
+	return time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, local.Location())
 }
 
 func (api *StreamingAPI) populateSessionCostTelemetry(info *ActiveSessionInfo, now time.Time) {
 	sessionID := strings.TrimSpace(info.SessionID)
+	since := sessionTelemetryWindowStart(info, now)
 	if cached, ok := processMonitorCostCache.Load(sessionID); ok {
 		snap := cached.(processMonitorCostSnapshot)
-		if now.Sub(snap.fetchedAt) < processMonitorCostCacheTTL {
+		if snap.since.Equal(since) && now.Sub(snap.fetchedAt) < processMonitorCostCacheTTL {
 			info.TurnCount = snap.turnCount
 			info.TotalTokens = snap.totalTokens
 			info.CostUSD = snap.costUSD
@@ -91,22 +97,19 @@ func (api *StreamingAPI) populateSessionCostTelemetry(info *ActiveSessionInfo, n
 	}
 
 	var snap processMonitorCostSnapshot
+	snap.since = since
 	snap.fetchedAt = now
 
 	if api.costLedger != nil {
-		if cost, err := api.costLedger.SessionCost(sessionID); err == nil && cost != nil {
-			snap.costUSD = cost.TotalUSD
-			snap.totalTokens = sumCostSessionTokens(cost.Current.Tokens)
-			snap.turnCount = cost.Current.Calls
-			if cost.Earlier != nil {
-				snap.totalTokens += sumCostSessionTokens(cost.Earlier.Tokens)
-				snap.turnCount += cost.Earlier.Calls
-			}
+		if activity, err := api.costLedger.SessionActivitySince(sessionID, since); err == nil {
+			snap.costUSD = activity.TotalUSD
+			snap.totalTokens = activity.TotalTokens
+			snap.turnCount = activity.Calls
 		}
 	}
 
 	if snap.turnCount == 0 && api.eventStore != nil {
-		snap.turnCount = countSessionTurnsFromEvents(api.eventStore.GetAllEventsRaw(sessionID))
+		snap.turnCount = countSessionTurnsFromEvents(api.eventStore.GetAllEventsRaw(sessionID), since)
 	}
 
 	processMonitorCostCache.Store(sessionID, snap)
@@ -115,9 +118,12 @@ func (api *StreamingAPI) populateSessionCostTelemetry(info *ActiveSessionInfo, n
 	info.CostUSD = snap.costUSD
 }
 
-func countSessionTurnsFromEvents(raw []events.Event) int {
+func countSessionTurnsFromEvents(raw []events.Event, since time.Time) int {
 	turns := 0
 	for _, ev := range raw {
+		if !since.IsZero() && !ev.Timestamp.IsZero() && ev.Timestamp.Before(since) {
+			continue
+		}
 		switch strings.ToLower(strings.TrimSpace(ev.Type)) {
 		case "user_message", "llm_generation_end":
 			turns++
