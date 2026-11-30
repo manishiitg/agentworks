@@ -228,9 +228,9 @@ export function ChatChangesRow({ section, storageKey, onOpen, onTerminal, worksp
             onClick={toggleVhOpen}
             detail={<span className="inline-flex max-w-full items-center justify-end gap-1.5">
               <span className="min-w-0 truncate" title={detail}>{detail}</span>
-              <ChevronRight className={`h-3 w-3 shrink-0 transition-transform ${vhOpen ? 'rotate-90' : ''}`} aria-label={vhOpen ? 'Hide version history' : 'Show version history'} />
+              <ChevronRight className={`h-3 w-3 shrink-0 transition-transform ${vhOpen ? 'rotate-90' : ''}`} aria-label={vhOpen ? 'Hide backup and history' : 'Show backup and history'} />
             </span>}
-          >Version history</WorkspaceContextRow>
+          >Backup &amp; history</WorkspaceContextRow>
         </div>
         {unsaved > 0 && (
           <button
@@ -265,7 +265,7 @@ export function ChatChangesRow({ section, storageKey, onOpen, onTerminal, worksp
                 type="button"
                 data-testid="rm-vh-turn-on"
                 disabled={Boolean(vhBusy)}
-                onClick={() => void runVhAction('init', async () => { await workspaceGitApi.versionHistoryInit(workspacePath) }, 'Version history turned on.')}
+                onClick={() => void runVhAction('init', async () => { await workspaceGitApi.versionHistoryInit(workspacePath) }, 'Backup & history turned on.')}
                 className="rounded-md bg-primary px-2 py-0.5 text-[11px] font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50"
               >
                 {vhBusy === 'init' ? 'Turning on…' : 'Turn on'}

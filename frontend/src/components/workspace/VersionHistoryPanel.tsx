@@ -285,7 +285,7 @@ export function VersionHistoryPanel({
     try {
       const result = await workspaceGitApi.versionHistorySettings(workspacePath, { backup_paused: !status.backup_paused })
       if (result.version_history) onStatusChange(result.version_history)
-      setNotice(!status.backup_paused ? 'Online backup paused. Local version history continues.' : 'Online backup resumed.')
+      setNotice(!status.backup_paused ? 'Online backup paused. Local backup & history continues.' : 'Online backup resumed.')
     } catch (cause) {
       setError(gitActionError(cause))
     } finally {
@@ -307,7 +307,7 @@ export function VersionHistoryPanel({
       data-testid="version-history-toolbar"
       className="flex flex-wrap items-center gap-1.5 border-b border-border bg-card px-2.5 py-1.5 text-xs"
     >
-      <div role="group" aria-label="Version history view" className="inline-flex rounded-md border border-border bg-muted/40 p-0.5 text-[11px]">
+      <div role="group" aria-label="Backup and history view" className="inline-flex rounded-md border border-border bg-muted/40 p-0.5 text-[11px]">
         <button
           type="button"
           aria-pressed={tab === 'unsaved'}
@@ -379,7 +379,7 @@ export function VersionHistoryPanel({
             Settings
           </button>
         )}
-        <button type="button" aria-label="Refresh version history" title="Refresh" onClick={refreshAll} className={iconButton}>
+        <button type="button" aria-label="Refresh backup and history" title="Refresh" onClick={refreshAll} className={iconButton}>
           <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
         </button>
       </div>
@@ -407,7 +407,7 @@ export function VersionHistoryPanel({
   const activeHistoryFile = commitDetail?.files.find(f => f.path === selectedHistoryFile) ?? commitDetail?.files[0]
 
   return (
-    <section className="flex h-full min-h-0 flex-col bg-background" aria-label="Version history">
+    <section className="flex h-full min-h-0 flex-col bg-background" aria-label="Backup & history">
       {toolbar}
 
       {saveOpen && (
