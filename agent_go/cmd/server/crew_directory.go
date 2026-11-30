@@ -210,9 +210,9 @@ func (api *StreamingAPI) handleListOwnSharedProjects(w http.ResponseWriter, r *h
 		FilesPath     string `json:"files_path"`
 	}
 	rows := []ownProject{}
-	for _, project := range listProjectsForOwner(r.Context(), claims, profile, claims.UserID, false) {
-		rows = append(rows, ownProject{ID: project.ID, Title: project.Title, WorkspacePath: project.WorkspacePath, FilesPath: crewFilesPath(project.WorkspacePath)})
-	}
+	forEachProjectOfOwner(r.Context(), claims, profile, claims.UserID, false, readCrewProjectMetadata, func(root string, project productProjectManifest) {
+		rows = append(rows, ownProject{ID: project.ID, Title: project.Title, WorkspacePath: root, FilesPath: crewFilesPath(root)})
+	})
 
 	sort.SliceStable(rows, func(i, j int) bool { return rows[i].WorkspacePath < rows[j].WorkspacePath })
 	writeAgentProfileJSON(w, http.StatusOK, map[string]interface{}{"projects": rows})
@@ -382,8 +382,8 @@ func readCrewProjectMetadata(ctx context.Context, profileID, projectRoot string)
 	return manifest, nil
 }
 
-// readCrewProjectManifests also expands runtime actions for callers that need them.
-func readCrewProjectManifests(ctx context.Context, profileID, projectRoot string) (productProjectManifest, error) {
+// readCrewProjectCapabilities reads identity and runtime capabilities without loading entry/timer actions.
+func readCrewProjectCapabilities(ctx context.Context, profileID, projectRoot string) (productProjectManifest, error) {
 	manifest, err := readCrewProjectMetadata(ctx, profileID, projectRoot)
 	if err != nil {
 		return productProjectManifest{}, err
@@ -400,6 +400,15 @@ func readCrewProjectManifests(ctx context.Context, profileID, projectRoot string
 				manifest.WorkflowContextPaths = runtime.WorkflowContextPaths
 			}
 		}
+	}
+	return manifest, nil
+}
+
+// readCrewProjectManifests also expands runtime actions for callers that need them.
+func readCrewProjectManifests(ctx context.Context, profileID, projectRoot string) (productProjectManifest, error) {
+	manifest, err := readCrewProjectCapabilities(ctx, profileID, projectRoot)
+	if err != nil {
+		return productProjectManifest{}, err
 	}
 	if isProjectProfileID(profileID) {
 		if err := loadCrewEntryActions(ctx, projectRoot, &manifest); err != nil {

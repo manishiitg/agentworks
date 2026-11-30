@@ -547,7 +547,7 @@ func (api *StreamingAPI) collectRuntimeSnapshot(sessionID string) RuntimeSnapsho
 
 	if api.terminalStore != nil {
 		snapshot.TerminalBusy = api.terminalStore.SessionHasBusyCodingTmux(sessionID)
-		for _, terminal := range api.terminalStore.ListMetadata(sessionID) {
+		for _, terminal := range api.terminalStore.ListRuntimeMetadata(sessionID) {
 			snapshot.Terminals = append(snapshot.Terminals, RuntimeTerminalSnapshot{
 				TerminalID:  terminal.TerminalID,
 				ExecutionID: terminal.ExecutionID,

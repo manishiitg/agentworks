@@ -361,6 +361,10 @@ func (s *ProjectActionDispatcher) profilesWithProjectSchedules() []agentprofiles
 }
 
 func (s *ProjectActionDispatcher) projectJobsForUser(ctx context.Context, userID string, profile agentprofiles.Profile, states map[string]productScheduleUserState) ([]productScheduleJob, error) {
+	return s.projectJobsForUserFiltered(ctx, userID, profile, states, "", "")
+}
+
+func (s *ProjectActionDispatcher) projectJobsForUserFiltered(ctx context.Context, userID string, profile agentprofiles.Profile, states map[string]productScheduleUserState, workspaceFilter, projectIDFilter string) ([]productScheduleJob, error) {
 	// The user's own projects root and, for a Crew, the Crew/ shared root (PLAT-442 step 4): a migrated Crew's
 	// schedules must keep firing for its owner.
 	store := defaultProductProjectStore()
@@ -368,8 +372,19 @@ func (s *ProjectActionDispatcher) projectJobsForUser(ctx context.Context, userID
 	if err != nil || !exists {
 		return nil, err
 	}
+	workspaceFilter = strings.TrimRight(strings.TrimSpace(workspaceFilter), "/")
+	projectIDFilter = strings.TrimSpace(projectIDFilter)
 	var jobs []productScheduleJob
 	for _, candidate := range paths {
+		candidateDir := strings.TrimRight(filepath.ToSlash(filepath.Dir(candidate)), "/")
+		if workspaceFilter != "" && candidateDir != workspaceFilter {
+			continue
+		}
+		if projectIDFilter != "" && isProjectProfileID(profile.ID) {
+			if rec, found := defaultProjectOwners().sharedRootRecord(filepath.Base(candidateDir)); found && rec.ProjectID != "" && rec.ProjectID != projectIDFilter {
+				continue
+			}
+		}
 		raw, found, readErr := store.read(ctx, candidate)
 		if readErr != nil {
 			log.Printf("[SCHEDULES] skipping project manifest=%q: %v", candidate, readErr)
@@ -464,28 +479,42 @@ func (s *ProjectActionDispatcher) loadState(ctx context.Context, userID string) 
 
 // JobsForUser lists every product schedule visible to one user.
 func (s *ProjectActionDispatcher) JobsForUser(ctx context.Context, userID string) ([]productScheduleJob, error) {
+	return s.jobsForUserFiltered(ctx, userID, "", "")
+}
+
+// JobsForUserProject lists the caller's project schedules for a single project ID
+// without reading manifests and schedule stores for every other project.
+func (s *ProjectActionDispatcher) JobsForUserProject(ctx context.Context, userID, projectID string) ([]productScheduleJob, error) {
+	return s.jobsForUserFiltered(ctx, userID, "", strings.TrimSpace(projectID))
+}
+
+func (s *ProjectActionDispatcher) jobsForUserFiltered(ctx context.Context, userID, workspaceFilter, projectIDFilter string) ([]productScheduleJob, error) {
 	if s == nil || strings.TrimSpace(userID) == "" {
 		return nil, nil
 	}
+	workspaceFilter = strings.TrimRight(strings.TrimSpace(workspaceFilter), "/")
+	projectIDFilter = strings.TrimSpace(projectIDFilter)
 	var jobs []productScheduleJob
 	var states map[string]productScheduleUserState
-	for _, profile := range s.profilesWithSchedules() {
-		if !containsUserID(s.users(productAccessName(profile)), userID) {
-			continue
-		}
-		if states == nil {
-			var err error
-			if states, err = s.loadState(ctx, userID); err != nil {
-				return nil, err
+	if workspaceFilter == "" && projectIDFilter == "" {
+		for _, profile := range s.profilesWithSchedules() {
+			if !containsUserID(s.users(productAccessName(profile)), userID) {
+				continue
 			}
-		}
-		for _, sched := range profile.Schedules {
-			jobs = append(jobs, productScheduleJob{
-				UserID:   userID,
-				Profile:  profile,
-				Schedule: sched,
-				State:    states[productScheduleStateKey(profile.ID, sched.ID)],
-			})
+			if states == nil {
+				var err error
+				if states, err = s.loadState(ctx, userID); err != nil {
+					return nil, err
+				}
+			}
+			for _, sched := range profile.Schedules {
+				jobs = append(jobs, productScheduleJob{
+					UserID:   userID,
+					Profile:  profile,
+					Schedule: sched,
+					State:    states[productScheduleStateKey(profile.ID, sched.ID)],
+				})
+			}
 		}
 	}
 	for _, profile := range s.profilesWithProjectSchedules() {
@@ -498,7 +527,7 @@ func (s *ProjectActionDispatcher) JobsForUser(ctx context.Context, userID string
 				return nil, err
 			}
 		}
-		projectJobs, err := s.projectJobsForUser(ctx, userID, profile, states)
+		projectJobs, err := s.projectJobsForUserFiltered(ctx, userID, profile, states, workspaceFilter, projectIDFilter)
 		if err != nil {
 			return nil, err
 		}
@@ -511,7 +540,19 @@ func (s *ProjectActionDispatcher) JobsForUser(ctx context.Context, userID string
 			return nil, err
 		}
 	}
-	jobs = append(jobs, conditionCallerJobs(userID, states)...)
+	for _, job := range conditionCallerJobs(userID, states) {
+		jobWorkspace := job.WorkspacePath
+		if job.WatcherSource != nil && strings.TrimSpace(job.WatcherSource.Path) != "" {
+			jobWorkspace = job.WatcherSource.Path
+		}
+		if workspaceFilter != "" && strings.TrimRight(jobWorkspace, "/") != workspaceFilter {
+			continue
+		}
+		if projectIDFilter != "" && job.ProjectID != projectIDFilter {
+			continue
+		}
+		jobs = append(jobs, job)
+	}
 	return jobs, nil
 }
 
@@ -522,6 +563,43 @@ func containsUserID(list []string, v string) bool {
 		}
 	}
 	return false
+}
+
+// JobsForBuilderWorkspace narrows JobsForBuilder to one project workspace when
+// workspaceFilter is non-empty, avoiding scanning every other project on the server
+// (e.g. from the Crew side panel's schedules section).
+func (s *ProjectActionDispatcher) JobsForBuilderWorkspace(ctx context.Context, userID, workspaceFilter string) ([]productScheduleJob, error) {
+	workspaceFilter = strings.TrimRight(strings.TrimSpace(workspaceFilter), "/")
+	if workspaceFilter == "" {
+		return s.JobsForBuilder(ctx, userID)
+	}
+	all, err := s.jobsForUserFiltered(ctx, userID, workspaceFilter, "")
+	if err != nil {
+		return nil, err
+	}
+	var jobs []productScheduleJob
+	for _, job := range all {
+		if crewScheduleVisibleTo(job, userID) {
+			jobs = append(jobs, job)
+		}
+	}
+	if owner, ok := crewProjectOwnerID(workspaceFilter); ok && owner != "" && owner != userID && crewIsCoOwner(workspaceFilter, userID) {
+		other, err := s.jobsForUserFiltered(ctx, owner, workspaceFilter, "")
+		if err != nil {
+			log.Printf("[SCHEDULES] skipping the project owner's schedules for a Team member: %v", err)
+		} else {
+			for _, job := range other {
+				workspace := job.WorkspacePath
+				if job.WatcherSource != nil {
+					workspace = job.WatcherSource.Path
+				}
+				if job.ProjectID != "" && isProjectProfileID(job.Profile.ID) && crewIsCoOwner(workspace, userID) && crewScheduleVisibleTo(job, userID) {
+					jobs = append(jobs, job)
+				}
+			}
+		}
+	}
+	return jobs, nil
 }
 
 // UI and Builder discovery include co-owned project configuration. The scheduler

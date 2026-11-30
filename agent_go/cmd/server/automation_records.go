@@ -59,12 +59,37 @@ func automationRecordPath(file string) (string, bool) {
 		return "", false
 	}
 	docs := fsutil.WorkspaceDocsRoot()
+	parts := strings.Split(file, "/")
+	if len(parts) == 3 && parts[0] == "Workflow" && !strings.HasPrefix(parts[1], ".") {
+		physical, err := workspaceutils.ResolveUserPath(docs, file, "")
+		if err != nil {
+			return "", false
+		}
+		return physical, true // a Goal or Relay outside any Crew
+	}
+	// Resolve and check the Crew root using a single crewroot.Resolver so
+	// rootsForOperation (EvalSymlinks + ReadSync + Lstat) runs once instead of
+	// twice (ResolveUserPath + crewroot.Reverse).
+	if q, err := crewroot.NewResolver(docs); err == nil {
+		if physical, bound, resolveErr := q.Resolve(file); resolveErr == nil && bound {
+			if len(parts) >= 2 && strings.EqualFold(parts[0], "Crew") {
+				if roots, ok, lookupErr := q.Lookup(file); lookupErr == nil && ok {
+					if roots.SettingsDir() != "" && crewroot.Within(roots.SettingsDir(), physical) {
+						return physical, true
+					}
+					return "", false
+				}
+			}
+			_, roots, revBound, revErr := q.Reverse(physical)
+			if revErr != nil || !revBound || roots.SettingsDir() == "" || !crewroot.Within(roots.SettingsDir(), physical) {
+				return "", false
+			}
+			return physical, true
+		}
+	}
 	physical, err := workspaceutils.ResolveUserPath(docs, file, "")
 	if err != nil {
 		return "", false
-	}
-	if parts := strings.Split(file, "/"); len(parts) == 3 && parts[0] == "Workflow" && !strings.HasPrefix(parts[1], ".") {
-		return physical, true // a Goal or Relay outside any Crew
 	}
 	_, roots, bound, err := crewroot.Reverse(docs, physical)
 	if err != nil || !bound || roots.SettingsDir() == "" || !crewroot.Within(roots.SettingsDir(), physical) {

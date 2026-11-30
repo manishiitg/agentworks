@@ -43,7 +43,12 @@ type runProblem struct {
 func (p runProblem) id() string { return p.Kind + ":" + p.ScheduleID }
 
 type runProblemStore struct {
-	mu sync.Mutex
+	mu            sync.Mutex
+	cachedPath    string
+	cachedStamp   hotDocumentStamp
+	cachedMissing bool
+	cachedValid   bool
+	cached        map[string]runProblem
 }
 
 var runProblems = &runProblemStore{}
@@ -56,9 +61,38 @@ func (s *runProblemStore) path() (string, error) {
 	return filepath.Join(root, "run-problems.json"), nil
 }
 
+// snapshotLocked returns the current run-problems map without writing disk.
+// A stat-validated in-memory cache avoids re-reading and re-parsing on every
+// project switch while detecting external updates immediately.
+func (s *runProblemStore) snapshotLocked() (map[string]runProblem, error) {
+	path, err := s.path()
+	if err != nil {
+		return nil, err
+	}
+	stamp, state := statHotDocument(path)
+	if state != hotIneligible && s.cachedValid && s.cachedPath == path && s.cachedMissing == (state == hotMissing) && sameHotStamp(s.cachedStamp, stamp) {
+		return s.cached, nil
+	}
+	all := map[string]runProblem{}
+	if raw, err := os.ReadFile(path); err == nil {
+		if err := json.Unmarshal(raw, &all); err != nil {
+			return nil, err
+		}
+	} else if !os.IsNotExist(err) {
+		return nil, err
+	}
+	if after, afterState := statHotDocument(path); afterState != hotIneligible && afterState == state && sameHotStamp(stamp, after) {
+		s.cachedPath, s.cachedStamp, s.cachedMissing, s.cachedValid, s.cached = path, after, afterState == hotMissing, true, all
+	} else {
+		s.cachedValid, s.cached = false, nil
+	}
+	return all, nil
+}
+
 func (s *runProblemStore) update(change func(map[string]runProblem)) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.cachedValid, s.cached = false, nil
 	path, err := s.path()
 	if err != nil {
 		return err
@@ -83,7 +117,13 @@ func (s *runProblemStore) update(change func(map[string]runProblem)) error {
 	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
 		return err
 	}
-	return os.Rename(tmp, path)
+	if err := os.Rename(tmp, path); err != nil {
+		return err
+	}
+	if stamp, state := statHotDocument(path); state == hotPresent {
+		s.cachedPath, s.cachedStamp, s.cachedMissing, s.cachedValid, s.cached = path, stamp, false, true, all
+	}
+	return nil
 }
 
 func runProblemKey(crewID, id string) string { return crewID + "/" + id }
@@ -202,30 +242,47 @@ func (p runProblem) card(keepAwake string) runProblemCard {
 	return c
 }
 
+// listFor returns the owner's raw run problems for one Crew without rewriting disk.
+func (s *runProblemStore) listFor(crewID, viewer string) []runProblem {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	all, err := s.snapshotLocked()
+	if err != nil {
+		return nil
+	}
+	var out []runProblem
+	prefix := crewID + "/"
+	for key, p := range all {
+		if !strings.HasPrefix(key, prefix) || p.Owner != viewer {
+			continue
+		}
+		out = append(out, p)
+	}
+	return out
+}
+
 // cardsFor lists the owner's cards for one Crew, newest first.
 func (s *runProblemStore) cardsFor(crewID, viewer string, keepAwake func(scheduleID string) string) []runProblemCard {
-	cards := []runProblemCard{}
-	_ = s.update(func(all map[string]runProblem) {
-		for key, p := range all {
-			if !strings.HasPrefix(key, crewID+"/") || p.Owner != viewer {
-				continue
-			}
-			cards = append(cards, p.card(keepAwake(p.ScheduleID)))
-		}
-	})
+	problems := s.listFor(crewID, viewer)
+	cards := make([]runProblemCard, 0, len(problems))
+	for _, p := range problems {
+		cards = append(cards, p.card(keepAwake(p.ScheduleID)))
+	}
 	sort.SliceStable(cards, func(i, j int) bool { return cards[i].At > cards[j].At })
 	return cards
 }
 
 func (s *runProblemStore) take(crewID, id, viewer string) (runProblem, bool) {
-	var found runProblem
-	ok := false
-	_ = s.update(func(all map[string]runProblem) {
-		if p, exists := all[runProblemKey(crewID, id)]; exists && p.Owner == viewer {
-			found, ok = p, true
-		}
-	})
-	return found, ok
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	all, err := s.snapshotLocked()
+	if err != nil {
+		return runProblem{}, false
+	}
+	if p, exists := all[runProblemKey(crewID, id)]; exists && p.Owner == viewer {
+		return p, true
+	}
+	return runProblem{}, false
 }
 
 func (s *runProblemStore) dismiss(crewID, id string) error {
@@ -242,18 +299,45 @@ func (api *StreamingAPI) handleCrewRunProblems(w http.ResponseWriter, r *http.Re
 		return
 	}
 	project := mux.Vars(r)["project"]
-	jobs := map[string]productScheduleJob{}
-	if api.projectActions != nil {
-		if all, err := api.projectActions.JobsForUser(r.Context(), claims.UserID); err == nil {
+	loadProjectJobs := func() map[string]productScheduleJob {
+		jobs := map[string]productScheduleJob{}
+		if api.projectActions == nil {
+			return jobs
+		}
+		if all, err := api.projectActions.JobsForUserProject(r.Context(), claims.UserID, project); err == nil {
 			for _, job := range all {
 				if job.ProjectID == project {
 					jobs[job.Schedule.ID] = job
 				}
 			}
 		}
+		return jobs
 	}
 	if r.Method == http.MethodGet {
-		externalJSON(w, map[string]any{"cards": runProblems.cardsFor(project, claims.UserID, func(id string) string { return jobs[id].Schedule.KeepAwake })})
+		problems := runProblems.listFor(project, claims.UserID)
+		if len(problems) == 0 {
+			externalJSON(w, map[string]any{"cards": []runProblemCard{}})
+			return
+		}
+		var jobs map[string]productScheduleJob
+		if IsLocalMode() {
+			for _, p := range problems {
+				if p.Kind == runProblemMissed {
+					jobs = loadProjectJobs()
+					break
+				}
+			}
+		}
+		cards := make([]runProblemCard, 0, len(problems))
+		for _, p := range problems {
+			keepAwake := ""
+			if jobs != nil {
+				keepAwake = jobs[p.ScheduleID].Schedule.KeepAwake
+			}
+			cards = append(cards, p.card(keepAwake))
+		}
+		sort.SliceStable(cards, func(i, j int) bool { return cards[i].At > cards[j].At })
+		externalJSON(w, map[string]any{"cards": cards})
 		return
 	}
 	id := mux.Vars(r)["id"]
@@ -278,6 +362,7 @@ func (api *StreamingAPI) handleCrewRunProblems(w http.ResponseWriter, r *http.Re
 			return
 		}
 	case "Run now":
+		jobs := loadProjectJobs()
 		job, found := jobs[p.ScheduleID]
 		if !found {
 			externalError(w, http.StatusNotFound, "schedule_gone", "This schedule is gone. Ask the project's agent to run the workflow.")
@@ -290,6 +375,7 @@ func (api *StreamingAPI) handleCrewRunProblems(w http.ResponseWriter, r *http.Re
 		_ = runProblems.dismiss(project, id)
 		reply["note"] = name + " is running now."
 	case "Keep Mac awake for this":
+		jobs := loadProjectJobs()
 		job, found := jobs[p.ScheduleID]
 		if !found || !IsLocalMode() {
 			externalError(w, http.StatusNotFound, "schedule_gone", "This schedule is gone, or this isn't a Mac.")

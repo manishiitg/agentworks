@@ -9,10 +9,14 @@ import (
 	"net/http"
 	"path"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/fsutil"
+	workspaceutils "github.com/manishiitg/coding-agent-loop/workspace/utils"
 )
 
 // The header-summary poll (every 5s per open tab) used to re-read every
@@ -50,7 +54,19 @@ func noteWorkspaceMutation(filePath string, folder bool) {
 			manifestDirtyAll.Store(true)
 		}
 	case path.Base(clean) == "workflow.json" || path.Base(clean) == "script.json":
-		manifestDirtyFolders.Store(path.Dir(clean), struct{}{})
+		dir := path.Dir(clean)
+		manifestDirtyFolders.Store(dir, struct{}{})
+		// Crew Python scripts live at Workflow/<id>/code/script.json while the
+		// manifest index keys them by Workflow/<id>.
+		if path.Base(clean) == "script.json" && path.Base(dir) == "code" {
+			manifestDirtyFolders.Store(path.Dir(dir), struct{}{})
+		}
+	case automationRecordNames[path.Base(clean)]:
+		if parts := strings.Split(clean, "/"); len(parts) >= 2 && parts[0] == "Workflow" {
+			manifestDirtyFolders.Store(strings.Join(parts[:2], "/"), struct{}{})
+		} else {
+			return
+		}
 	default:
 		return
 	}
@@ -211,15 +227,86 @@ func listWorkflowFoldersWithManifestStamps(ctx context.Context) ([]string, map[s
 	if err != nil {
 		return nil, nil, err
 	}
+	var autoStamp string
+	var hasAutoStamp bool
+	if len(bindings) > 0 && colocatedWorkspace() {
+		autoStamp, hasAutoStamp = crewPanelAutomationStamp(ctx)
+	}
 	for _, binding := range bindings {
 		if binding.Kind == "script" {
 			if !slices.Contains(folders, binding.Root) {
 				folders = append(folders, binding.Root)
 			}
-			stamps[binding.Root] = manifestStamp{present: true}
+			stamps[binding.Root] = crewScriptManifestStamp(binding, autoStamp, hasAutoStamp)
 		}
 	}
 	return folders, stamps, nil
+}
+
+// crewScriptManifestStamp computes a stat-based change stamp for a Crew Python
+// script manifest on a colocated workspace. Without a known stamp, every 5s
+// discovery expiry re-read every script's script.json and parent Crew manifest
+// while holding workflowManifests.mu.
+func crewScriptManifestStamp(binding crewExecutableBinding, autoStamp string, hasAutoStamp bool) manifestStamp {
+	if !hasAutoStamp || !colocatedWorkspace() {
+		return manifestStamp{present: true}
+	}
+	docs := fsutil.WorkspaceDocsRoot()
+	fileToken := func(virtual string, required bool) (string, int64, bool) {
+		physical, err := workspaceutils.ResolveUserPath(docs, virtual, "")
+		if err != nil {
+			return "", 0, false
+		}
+		st, state := statHotDocument(physical)
+		switch state {
+		case hotPresent:
+			ct, ok := hotChangeTime(st.file)
+			if !ok {
+				return "", 0, false
+			}
+			return fmt.Sprintf("p:%d:%d:%d:%d", st.file.Size(), st.file.ModTime().UnixNano(), ct[0], ct[1]), st.file.Size(), true
+		case hotMissing:
+			if required {
+				return "", 0, false
+			}
+			ct, ok := hotChangeTime(st.file)
+			if !ok {
+				return "", 0, false
+			}
+			return fmt.Sprintf("m:%d:%d:%d", st.file.ModTime().UnixNano(), ct[0], ct[1]), 0, true
+		default:
+			return "", 0, false
+		}
+	}
+	scriptTok, scriptSize, ok := fileToken(path.Join(binding.Root, "code/script.json"), true)
+	if !ok {
+		return manifestStamp{present: true}
+	}
+	productTok, _, ok := fileToken(path.Join(binding.CrewRoot, "product.json"), false)
+	if !ok {
+		return manifestStamp{present: true}
+	}
+	runtimeTok, _, ok := fileToken(path.Join(binding.CrewRoot, "workflow.json"), false)
+	if !ok {
+		return manifestStamp{present: true}
+	}
+	owner, _ := crewProjectOwnerID(binding.CrewRoot)
+	var b strings.Builder
+	b.Grow(len(scriptTok) + len(productTok) + len(runtimeTok) + len(autoStamp) + len(owner) + len(binding.ID) + 16)
+	b.WriteString(binding.ID)
+	b.WriteByte('|')
+	b.WriteString(owner)
+	b.WriteByte('|')
+	b.WriteString(strconv.FormatInt(scriptSize, 10))
+	b.WriteByte('|')
+	b.WriteString(scriptTok)
+	b.WriteByte('|')
+	b.WriteString(productTok)
+	b.WriteByte('|')
+	b.WriteString(runtimeTok)
+	b.WriteByte('|')
+	b.WriteString(autoStamp)
+	return manifestStamp{known: true, present: true, size: scriptSize, modified: b.String()}
 }
 
 type workflowListingNode struct {

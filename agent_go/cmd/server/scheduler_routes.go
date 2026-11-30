@@ -1459,7 +1459,7 @@ func productScheduleJobResponses(r *http.Request, svc *SchedulerService, enabled
 	}
 	ps := svc.api.projectActions
 	userID := productWorkspaceUserID(r.Context())
-	jobs, err := ps.JobsForBuilder(r.Context(), userID)
+	jobs, err := ps.JobsForBuilderWorkspace(r.Context(), userID, workspaceFilter)
 	if err != nil {
 		return nil, err
 	}
