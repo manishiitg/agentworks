@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/gorilla/mux"
 
@@ -318,8 +320,22 @@ func forEachProjectOfOwner(ctx context.Context, claims *UserClaims, profile agen
 			continue
 		}
 
+		// A caller that gave up would fail every remaining read and report each project as unreadable.
+		if ctx.Err() != nil {
+			return
+		}
+		if projectManifestRecentlyMissing(projectRoot) {
+			continue
+		}
+
 		manifest, err := read(ctx, profile.ID, projectRoot)
 		if err != nil {
+			if ctx.Err() != nil {
+				return
+			}
+			if projectSkipReason(err) == "no_manifest" {
+				missingProjectManifests.Store(projectRoot, time.Now())
+			}
 			// Listed on every directory poll: a leftover folder (no product.json) logged 130 lines a minute (#5024).
 			logOnChange("crew_list|"+projectRoot, "[CREW_LIST] event=project_skipped root=%q owner=%s reason=%s", projectRoot, ownerID, projectSkipReason(err))
 			continue
@@ -330,6 +346,17 @@ func forEachProjectOfOwner(ctx context.Context, claims *UserClaims, profile agen
 		seenProjects[manifest.ID] = true
 		use(projectRoot, manifest)
 	}
+}
+
+// A registry entry whose folder has no product.json is not read again for this long, so leftovers are not read on
+// every directory poll. It is short because a project being created can be listed before its file is written.
+const missingProjectManifestRetry = time.Minute
+
+var missingProjectManifests sync.Map
+
+func projectManifestRecentlyMissing(root string) bool {
+	at, ok := missingProjectManifests.Load(root)
+	return ok && time.Since(at.(time.Time)) < missingProjectManifestRetry
 }
 
 // readCrewProjectMetadata reads identity and the Main pointer without loading runtime actions.
