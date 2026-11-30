@@ -1,6 +1,6 @@
 {
   "name": "runloop-desktop",
-  "version": "1.25.168",
+  "version": "1.25.169",
   "description": "Standalone Mac app for AgentWorks",
   "repository": "github:manishiitg/agentworks",
   "main": "main.js",
