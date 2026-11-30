@@ -25,6 +25,7 @@ import { activityTypeLabels, botPlatformLabel, crewActivityTitle, crewProjectLab
 import { agentApi } from '../services/api'
 import { deriveStuckReason, finishedAtMs, finishedStatusKind, formatBurn, formatElapsed, formatLiveStepLabel, RECENTLY_FINISHED_LIMIT, RECENTLY_FINISHED_WINDOW_MS } from '../utils/processMonitorFormat'
 import { useLiveRefetch } from '../hooks/useLiveRefetch'
+import { collectLocalPromptNeeds, MonitorNeedsYouSection, useSoloNeedsYou, type MonitorTeamNeedEntry } from './MonitorNeedsYouSection'
 
 type ActivityMonitorItem =
   | { type: 'session'; id: string; session: ActiveSessionInfo }
@@ -194,14 +195,22 @@ function workflowPresetForActivity(
  * Stays mounted for the dock count and reports its summary; its list renders into the pill's
  * popover slot while open. Includes all running/waiting project agents, including open tabs. */
 export type OwnActivitySummary = { working: number; needsInput: number; stuck?: number; totalCount?: number }
-export const GlobalActivityMonitor: React.FC<{ slot: HTMLElement | null; onSummary: (summary: OwnActivitySummary) => void; onClose: () => void }> = ({ slot, onSummary, onClose }) => {
+export const GlobalActivityMonitor: React.FC<{
+  slot: HTMLElement | null
+  onSummary: (summary: OwnActivitySummary) => void
+  onClose: () => void
+  teamNeeds?: MonitorTeamNeedEntry[]
+}> = ({ slot, onSummary, onClose, teamNeeds = [] }) => {
   const [stateFilter, setStateFilter] = useState<'all' | 'attention'>('all')
   const [confirmingStopId, setConfirmingStopId] = useState<string | null>(null)
   const [stoppingId, setStoppingId] = useState<string | null>(null)
+  const [closedPromptIds, setClosedPromptIds] = useState<Set<string>>(() => new Set())
   useEffect(() => { if (!slot) setConfirmingStopId(null) }, [slot])
   const activeSessionsCache = useChatStore(state => state.activeSessionsCache)
   const getActiveSessions = useChatStore(state => state.getActiveSessions)
   const chatTabs = useChatStore(state => state.chatTabs)
+  const tabEvents = useChatStore(state => state.tabEvents)
+  const { soloNeeds, answerSoloNeed } = useSoloNeedsYou()
   const workflowPresets = useGlobalPresetStore(state => state.workflowPresets)
   const currentWorkflowPreset = useGlobalPresetStore(state => {
     const presetId = state.activePresetIds.workflow
@@ -355,8 +364,17 @@ export const GlobalActivityMonitor: React.FC<{ slot: HTMLElement | null; onSumma
     })
   }, [workflowPresets])
 
+  const localPrompts = useMemo(
+    () => collectLocalPromptNeeds(chatTabs, tabEvents, visibleSessions, closedPromptIds),
+    [chatTabs, tabEvents, visibleSessions, closedPromptIds],
+  )
+  const coveredPromptSessionIds = useMemo(
+    () => new Set(localPrompts.map(item => item.sessionId)),
+    [localPrompts],
+  )
+
   const aggregate = useMemo(() => {
-    let needsInput = 0
+    let uncoveredWaiting = 0
     let working = 0
     let stuck = 0
     let totalCost = 0
@@ -370,19 +388,30 @@ export const GlobalActivityMonitor: React.FC<{ slot: HTMLElement | null; onSumma
       if (typeof item.session.cost_usd === 'number' && Number.isFinite(item.session.cost_usd) && item.session.cost_usd > 0) {
         totalCost += item.session.cost_usd
       }
-      if (tone === 'needs-input') needsInput += 1
-      else if (tone === 'running' || tone === 'background') {
+      if (tone === 'needs-input') {
+        if (!coveredPromptSessionIds.has(item.session.session_id)) uncoveredWaiting += 1
+      } else if (tone === 'running' || tone === 'background') {
         working += 1
         if (deriveStuckReason(item.session, tone, now)) stuck += 1
       }
     }
-    return { needsInput, working, stuck, totalCount: activityItems.length, totalCost }
-  }, [activityItems])
+    const needsCards = localPrompts.length + soloNeeds.length + teamNeeds.length
+    const needsInput = needsCards + uncoveredWaiting
+    return { needsInput, needsCards, uncoveredWaiting, working, stuck, totalCount: activityItems.length, totalCost }
+  }, [activityItems, coveredPromptSessionIds, localPrompts.length, soloNeeds.length, teamNeeds.length])
 
   const hasActiveWork = aggregate.working > 0 || aggregate.needsInput > 0
   useEffect(() => {
     onSummary({ working: aggregate.working, needsInput: aggregate.needsInput, stuck: aggregate.stuck, totalCount: aggregate.totalCount })
   }, [aggregate.working, aggregate.needsInput, aggregate.stuck, aggregate.totalCount, onSummary])
+
+  const markPromptClosed = useCallback((promptId: string) => {
+    setClosedPromptIds(prev => {
+      const next = new Set(prev)
+      next.add(promptId)
+      return next
+    })
+  }, [])
 
   const stopSessionTurn = useCallback(async (item: Extract<ActivityMonitorItem, { type: 'session' }>, label: string) => {
     setStoppingId(item.id)
@@ -416,7 +445,7 @@ export const GlobalActivityMonitor: React.FC<{ slot: HTMLElement | null; onSumma
   if (!hasActiveWork || !slot) return null
 
   const count = activityItems.length
-  const attentionCount = aggregate.needsInput + aggregate.stuck
+  const attentionCount = aggregate.uncoveredWaiting + aggregate.stuck
   const nowMs = Date.now()
   const displayedActivity = stateFilter === 'attention'
     ? activityItems.filter(item => {
@@ -427,27 +456,39 @@ export const GlobalActivityMonitor: React.FC<{ slot: HTMLElement | null; onSumma
     : activityItems
   return createPortal(
         <div data-testid="own-activity" className="flex flex-col gap-1">
-          <div className="flex items-center justify-between gap-2 px-2 pb-0.5 pt-1">
-            <div className="flex min-w-0 items-center gap-2">
-              <span className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">Active agents · {count}</span>
-              {aggregate.totalCost > 0 && <span className="text-[11px] tabular-nums text-muted-foreground">Burn ${aggregate.totalCost.toFixed(2)}</span>}
-            </div>
-          </div>
-          {attentionCount > 0 && (
-            <div className="flex items-center gap-1 px-2 pb-0.5">
-              {([['all', `All (${count})`], ['attention', `Needs attention (${attentionCount})`]] as const).map(([key, label]) => (
-                <button
-                  key={key}
-                  type="button"
-                  onClick={() => setStateFilter(key)}
-                  className={`rounded-full px-2 py-0.5 text-[11px] transition-colors ${stateFilter === key ? 'bg-muted font-medium text-foreground' : 'border border-border text-muted-foreground hover:text-foreground'}`}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-          )}
-          <div className="min-h-0 max-h-96 space-y-0.5 overflow-y-auto pb-1">
+          <div className="min-h-0 max-h-[30rem] space-y-0.5 overflow-y-auto pb-1">
+            <MonitorNeedsYouSection
+              localPrompts={localPrompts}
+              soloNeeds={soloNeeds}
+              teamNeeds={teamNeeds}
+              onAnswerSoloNeed={answerSoloNeed}
+              onOpenTab={selectBuilderTab}
+              onPromptClosed={markPromptClosed}
+            />
+            {count > 0 && (
+              <>
+                <div className="flex items-center justify-between gap-2 px-2 pb-0.5 pt-1">
+                  <div className="flex min-w-0 items-center gap-2">
+                    <span className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">Active agents · {count}</span>
+                    {aggregate.totalCost > 0 && <span className="text-[11px] tabular-nums text-muted-foreground">Burn ${aggregate.totalCost.toFixed(2)}</span>}
+                  </div>
+                </div>
+                {attentionCount > 0 && (
+                  <div className="flex items-center gap-1 px-2 pb-0.5">
+                    {([['all', `All (${count})`], ['attention', `Needs attention (${attentionCount})`]] as const).map(([key, label]) => (
+                      <button
+                        key={key}
+                        type="button"
+                        onClick={() => setStateFilter(key)}
+                        className={`rounded-full px-2 py-0.5 text-[11px] transition-colors ${stateFilter === key ? 'bg-muted font-medium text-foreground' : 'border border-border text-muted-foreground hover:text-foreground'}`}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </>
+            )}
             {displayedActivity.map(item => {
               if (item.type === 'builder-tab') {
                 const builderBusy = item.tab.isStreaming || item.tab.isSyntheticTurn
@@ -591,7 +632,7 @@ export const GlobalActivityMonitor: React.FC<{ slot: HTMLElement | null; onSumma
                 </div>
               )
             })}
-            {!displayedActivity.length && <p className="px-2 py-4 text-xs text-muted-foreground">No active agents match this filter.</p>}
+            {count > 0 && !displayedActivity.length && <p className="px-2 py-4 text-xs text-muted-foreground">No active agents match this filter.</p>}
             {stateFilter === 'all' && recentlyFinishedItems.length > 0 && (
               <div className="mt-1 border-t border-border pt-1.5">
                 <div className="px-2 pb-1 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
