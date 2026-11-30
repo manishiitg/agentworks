@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -217,5 +218,30 @@ func TestCrewTeamPairChatAttributionStampsWithClientMessageID(t *testing.T) {
 	}
 	if err := validateCrewPairAttachments([]crewPairAttachment{{FileName: "bad.png", FileBase64: "%%%not-base64%%%"}}); err == nil {
 		t.Fatal("invalid base64 attachment should fail")
+	}
+
+	// Live-steer recording (#4924) preserves team_pair sender attribution instead of overwriting source=coding_agent_live_input.
+	steerSession := "sess-pair-steer"
+	api := &StreamingAPI{eventStore: store}
+	api.recordAttributedCodingAgentUserMessageAt(time.Now(), steerSession, wrapped, "claude-code", "steer-1", "sent_to_cli", "pair-steer-1", crewPairAttribution("priya", "Priya", "looks good", "pair-steer-1"))
+	steerEvents := store.GetEvents(steerSession, events.GetEventsOptions{}).Events
+	if len(steerEvents) != 1 {
+		t.Fatalf("expected 1 steered event, got %d", len(steerEvents))
+	}
+	steerMsg, ok := steerEvents[0].Data.Data.(*unifiedevents.UserMessageEvent)
+	if !ok || steerMsg == nil {
+		t.Fatalf("expected steered UserMessageEvent, got %T", steerEvents[0].Data.Data)
+	}
+	if steerMsg.Metadata["source"] != "team_pair" || steerMsg.Metadata["sender_label"] != "Priya" || steerMsg.Metadata["sender_user_id"] != "priya" || steerMsg.Metadata["display_content"] != "looks good" {
+		t.Fatalf("steered pair attribution not preserved: %#v", steerMsg.Metadata)
+	}
+
+	// Invalid delivery_mode is rejected before dispatch.
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/api/crew-teams/pair-proj/pair-send", strings.NewReader(`{"agent_id":"team-agent-pair","message":"hi","delivery_mode":"invalid"}`))
+	api.handleCrewTeamPairSend(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for invalid delivery_mode, got %d: %s", rec.Code, rec.Body.String())
 	}
 }
