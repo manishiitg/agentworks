@@ -128,6 +128,7 @@ function CheckoutFileReview(props: ReviewProps) {
   const [recentRepos, setRecentRepos] = useState<string[]>([])
   const [vhStatus, setVhStatus] = useState<VersionHistoryStatus | null>(null)
   const [revision, setRevision] = useState(0)
+  const [vhBannerOpen, setVhBannerOpen] = useState(false)
   useEffect(() => {
     let live = true
     if (props.outsideGit || props.reply) { setRepos([]); setRecentRepos([]); setVhStatus(null); return }
@@ -174,7 +175,6 @@ function CheckoutFileReview(props: ReviewProps) {
       }
     : undefined
 
-  const [vhBannerOpen, setVhBannerOpen] = useState(false)
   const canShowVhOptIn = Boolean(
     vhStatus &&
       !props.outsideGit &&
