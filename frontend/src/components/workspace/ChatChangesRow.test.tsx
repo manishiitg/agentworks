@@ -365,3 +365,22 @@ it('#4970: shows Standard / Developer mode toggle inside Backup & history and Gi
   expect(changed).toEqual(['on'])
   act(() => root.unmount())
 })
+
+it('#5100: renders gitActions only while the Git drawer is expanded', () => {
+  localStorage.clear()
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  act(() => root.render(
+    <ChatChangesRow
+      section={section}
+      storageKey="test.git-actions-drawer"
+      onOpen={() => {}}
+      gitActions={<div data-testid="nested-actions">Actions inside Git</div>}
+    />,
+  ))
+  expect(host.querySelector('[data-testid="nested-actions"]')).not.toBeNull()
+  const gitToggle = [...host.querySelectorAll('button')].find(b => b.textContent?.includes('Git'))!
+  act(() => gitToggle.click())
+  expect(host.querySelector('[data-testid="nested-actions"]')).toBeNull()
+  act(() => root.unmount())
+})
