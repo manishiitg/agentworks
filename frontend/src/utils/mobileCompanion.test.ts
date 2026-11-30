@@ -201,4 +201,48 @@ describe('mobileCompanion utilities', () => {
     expect(items[1].stepStat?.heavy).toBe(true)
     expect(items.some(i => i.id === 'team:need-other')).toBe(false)
   })
+
+  it('excludes archived and read-only teammate tabs from unified needs', () => {
+    const archivedTab: ChatTab = {
+      tabId: 'tab-archived',
+      name: 'Archived chat',
+      sessionId: 'session-archived',
+      isStreaming: false,
+      metadata: { agentProfileTabPinned: false },
+      createdAt: 1,
+      lastAccessedAt: 1,
+    } as ChatTab
+
+    const teammateTab: ChatTab = {
+      tabId: 'tab-teammate',
+      name: 'Teammate chat',
+      sessionId: 'session-teammate',
+      isStreaming: false,
+      metadata: { agentProfileTabCanWrite: false },
+      createdAt: 1,
+      lastAccessedAt: 1,
+    } as ChatTab
+
+    const choiceEvents: PollingEvent[] = [
+      { id: 'u1', type: 'user_message', timestamp: '2026-11-30T00:00:00Z', data: { data: { content: 'Check' } } },
+      {
+        id: 'c1',
+        type: 'unified_completion',
+        timestamp: '2026-11-30T00:01:00Z',
+        data: {
+          data: {
+            content: 'Done.\n```next\n{"summary":"Done.","question":"Continue?","options":["Yes","No"]}\n```',
+          },
+        },
+      },
+    ]
+
+    const items = collectUnifiedNeeds({
+      chatTabs: { 'tab-archived': archivedTab, 'tab-teammate': teammateTab },
+      tabEvents: { 'session-archived': choiceEvents, 'session-teammate': choiceEvents },
+      activeSessions: [],
+      teamNeeds: [],
+    })
+    expect(items).toEqual([])
+  })
 })

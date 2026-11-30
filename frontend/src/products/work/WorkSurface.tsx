@@ -2043,7 +2043,7 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
                     {(chatOnly || projectUser) && chatOnlyLine ? <p role="note" className="shrink-0 border-b border-border px-4 py-2 text-xs text-muted-foreground">{chatOnlyLine}</p> : null}
                     <ChatFilePaths.Provider value={chatFileScope}>
                     <ConversationImageRoot.Provider value={selected.filesPath || selected.workspacePath}>
-                    {!chatPrivateLine && <div data-teammate-transcript={teammateIdentity ? true : undefined} className="min-h-0 flex-1">
+                    {!chatPrivateLine && <div data-teammate-transcript={teammateIdentity ? true : undefined} className="flex min-h-0 flex-1 flex-col overflow-hidden">
                     {teammateIdentity?.online === false && !teammateIdentity.hidden && teammateIdentity.ask.target && teammateIdentity.agentId ? <TeammateChatBackup target={teammateIdentity.ask.target} agentId={teammateIdentity.agentId} /> : worksElsewhere ? <CrewWorksElsewhere projectId={selected.id} /> : <ChatArea
                       tabId={tabId}
                       compact

@@ -245,7 +245,13 @@ export function collectUnifiedNeeds(input: CollectUnifiedNeedsInput): UnifiedNee
   for (const tab of Object.values(input.chatTabs)) {
     if (!tab.sessionId) continue
     tabBySessionId.set(tab.sessionId, tab)
-    if (tab.metadata?.isViewOnly || tab.metadata?.agentProfileTabCanWrite === false) continue
+    if (
+      tab.metadata?.isViewOnly ||
+      tab.metadata?.agentProfileTabCanWrite === false ||
+      tab.metadata?.agentProfileTabPinned === false
+    ) {
+      continue
+    }
 
     const events = input.tabEvents[tab.sessionId] || []
     const session = sessionById.get(tab.sessionId)

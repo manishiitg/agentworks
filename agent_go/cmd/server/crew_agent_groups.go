@@ -222,7 +222,23 @@ func (api *StreamingAPI) handleAgentGroups(w http.ResponseWriter, r *http.Reques
 			writeAgentProfileError(w, http.StatusConflict, "Arrange this project's agents on your Mac.")
 			return
 		}
-		writeAgentProfileJSON(w, http.StatusOK, map[string]any{"groups": map[string]string{}})
+		groups := map[string]string{}
+		if b, err := api.crewChatPair(r, projectID, ""); err == nil && b.Mode == "relay" && crewMacSocketFor(GetUserIDFromContext(r.Context()), projectID, b.PairID) != nil {
+			result := api.callCrewMac(r, projectID, crewChatCall{Operation: "agent_groups"})
+			var payload struct {
+				Groups map[string]string `json:"groups"`
+			}
+			if result.Status == http.StatusOK && json.Unmarshal(result.Body, &payload) == nil {
+				for rawKey, group := range payload.Groups {
+					if rawKey == b.PeerProjectID {
+						groups[projectID] = group
+					} else if base, id, ok := strings.Cut(rawKey, codeChatSideMarker); ok && base == b.PeerProjectID && crewMacTabID(id) {
+						groups[projectID+codeChatSideMarker+id] = group
+					}
+				}
+			}
+		}
+		writeAgentProfileJSON(w, http.StatusOK, map[string]any{"groups": groups})
 		return
 	}
 	userID, slot, ok := api.agentProfileConversationSlot(w, r, projectID)

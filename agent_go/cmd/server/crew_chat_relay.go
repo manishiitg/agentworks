@@ -650,7 +650,19 @@ func (api *StreamingAPI) routeCrewMacTabs(w http.ResponseWriter, r *http.Request
 			log.Printf("[CREW_CHAT_RELAY] project=%s event=mac_tabs_unavailable status=%d", project, result.Status)
 			rows = nil
 		}
+		withDefault := r.URL.Query().Get("with_default") == "1"
 		for _, row := range rows {
+			if row.IsDefaultAgent && row.ConversationID != "" && row.ConversationKey == b.PeerProjectID {
+				if withDefault {
+					tabs = append(tabs, AgentProfileSideChat{
+						IsDefaultAgent: true, TabOwnerID: owner, TabOwnerName: GetUserFromContext(r.Context()).Username, CanWrite: true,
+						ConversationKey: project, ConversationID: row.ConversationID, SessionID: crewChatSessionID(project, row.ConversationID),
+						ChatLocation: "mac", Name: crewMacTabName(row.Name), Purpose: row.Purpose, Position: row.Position, Pinned: row.Pinned,
+						crewTeamMessagePreview: crewTeamMessagePreview{LastMessageAt: row.LastMessageAt},
+					})
+				}
+				continue
+			}
 			base, id, ok := strings.Cut(row.ConversationKey, codeChatSideMarker)
 			if !ok || base != b.PeerProjectID || !crewMacTabID(id) || row.ConversationID == "" {
 				continue
@@ -662,7 +674,8 @@ func (api *StreamingAPI) routeCrewMacTabs(w http.ResponseWriter, r *http.Request
 			}
 			tabs = append(tabs, AgentProfileSideChat{TabOwnerID: owner, TabOwnerName: GetUserFromContext(r.Context()).Username, CanWrite: true,
 				ConversationKey: project + codeChatSideMarker + id, ConversationID: row.ConversationID, SessionID: crewChatSessionID(project, row.ConversationID),
-				ChatLocation: "mac", Name: crewMacTabName(row.Name), Position: row.Position, Pinned: row.Pinned, ForkedFrom: parent})
+				ChatLocation: "mac", Name: crewMacTabName(row.Name), Purpose: row.Purpose, Position: row.Position, Pinned: row.Pinned, ForkedFrom: parent,
+				crewTeamMessagePreview: crewTeamMessagePreview{LastMessageAt: row.LastMessageAt}})
 		}
 	}
 	// The Team's members' own agents (owner, 5 Nov: "I need to see the other user's agent"): watch-only for the owner.
