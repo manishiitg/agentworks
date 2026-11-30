@@ -218,8 +218,10 @@ function watchTeamTab(project: string, key: string, workspace: string, listener:
     void created.load()
   }
   const watched = entry
+  const retryErrored = watched.listeners.size > 0 && Boolean(watched.state.error)
   watched.listeners.add(listener)
   listener(watched.state)
+  if (retryErrored) void watched.load()
   return () => {
     watched.listeners.delete(listener)
     if (watched.listeners.size) return

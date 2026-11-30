@@ -394,12 +394,30 @@ export const QuickSwitcher: React.FC<QuickSwitcherProps> = ({
     const controller = new AbortController()
     setFileSearch({ key: fileKey, items: [], loading: true, error: false })
     const timer = window.setTimeout(() => {
-      // Git's file lists answer at once; a project with no repository falls back to the folder search.
+      // Git's file lists answer at once, but skip non-repo and gitignored folders (e.g. reports/).
+      // When git returns fewer than 30 matches, also search the workspace folder and merge results (#5004).
       const search = async (): Promise<string[]> => {
-        const found = await workspaceGitApi.find(filesFolder, query.trim(), 'name', 30, controller.signal)
-        if (found.repos > 0) return found.files.map(file => `${filesFolder}/${file.path}`)
-        const response = await agentApi.searchDocuments({ query: query.trim(), search_type: 'filename', folder: filesFolder, limit: 30 }, undefined, controller.signal)
-        return ((response?.data?.results ?? []) as { filepath: string; type?: string }[]).filter(result => result.type !== 'folder').map(result => result.filepath)
+        const trimmed = query.trim()
+        const found = await workspaceGitApi.find(filesFolder, trimmed, 'name', 30, controller.signal).catch(err => {
+          if (controller.signal.aborted) throw err
+          return { repos: 0, files: [] as { path: string }[] }
+        })
+        const gitPaths = found.repos > 0 ? found.files.map(file => `${filesFolder}/${file.path}`) : []
+        if (gitPaths.length >= 30) return gitPaths
+        const response = await agentApi.searchDocuments({ query: trimmed, search_type: 'filename', folder: filesFolder, limit: 30 }, undefined, controller.signal)
+        const folderPaths = ((response?.data?.results ?? []) as { filepath: string; type?: string }[])
+          .filter(result => result.type !== 'folder')
+          .map(result => result.filepath)
+        if (!gitPaths.length) return folderPaths
+        const seen = new Set(gitPaths)
+        const merged = [...gitPaths]
+        for (const path of folderPaths) {
+          if (seen.has(path)) continue
+          seen.add(path)
+          merged.push(path)
+          if (merged.length >= 30) break
+        }
+        return merged
       }
       void search()
         .then(paths => {
