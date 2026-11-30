@@ -4,7 +4,7 @@ import { openAgentTab } from '../../utils/openAgentTab'
 
 /** Reuse the existing observed teammate tab, never a maker's writable tab or their own agent's draft. */
 export function openTeammateAgent(projectId: string, key: string, owner?: string) {
-  const tab = Object.values(useChatStore.getState().chatTabs).find(item => item.metadata?.agentProfileProjectId === projectId
+  const tab = Object.values(useChatStore.getState()?.chatTabs || {}).find(item => item.metadata?.agentProfileProjectId === projectId
     && item.metadata.agentProfileTabCanWrite === false && (!owner || item.metadata.agentProfileTabOwnerID === owner)
     && (item.metadata.agentProfileConversationKey === key || item.metadata.agentProfileConversationKey?.endsWith(`:team:${key}`)))
   if (tab) { openAgentTab(tab.tabId); return }

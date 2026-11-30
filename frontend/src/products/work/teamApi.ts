@@ -105,7 +105,7 @@ export type TeamTabAgent = AvatarFields & { kind?: string; client_build?:string;
   uses: { name: string; kind: string; personal?: boolean }[]; uses_note?: string; when_others_ask: string; has_rule: boolean; can_edit_rule: boolean; when_others_line: string
   // Teammates see (crew_team_chat_private.go): on someone else's Agent only agent, chat_private_line replaces the chat. watch_key is its
   // tab's key where that differs. can_pair_write: server admits this viewer to send messages directly in Chat together (#4863).
-  chat_share: string; chat_private_line?: string; can_pair_write?: boolean; can_fork?: boolean; watch_key?: string
+  chat_share: string; chat_private_line?: string; can_pair_write?: boolean; presence_count?: number; can_fork?: boolean; watch_key?: string
   /** The viewer's own agent is shared without a purpose or limits (#4715). */
   needs_setup?: boolean
   // The sharing list (crew_team_tab.go): its purpose and whether the viewer edits it (POST agent-rule {purpose}).

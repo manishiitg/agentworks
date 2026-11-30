@@ -21,7 +21,10 @@ export function CrewTeamPanel({ scope, projectId, team, panelView='live', onPane
  if(collapsed)return null
  if(team.error) return <p role="alert" className="px-1 text-[11px] text-muted-foreground">Could not load this Team. Try again.</p>
  if(!enabled || !team.view) return null
- const rows:TeamPanelAgent[]=(team.view.reachable||[]).map(row=>({...row,connection:target?.connection,id:row.agent_id,name:row.name,person:row.person||'Team',mine:false,online:row.online,place:row.place,activity:row.activity,last_message:row.last_message,last_message_at:row.last_message_at,typing:row.typing,cli:row.cli||team.view!.agents.find(agent=>agent.id===row.agent_id)?.cli,engine:row.engine||team.view!.agents.find(agent=>agent.id===row.agent_id)?.engine,model_id:row.model_id,reasoning_effort:row.reasoning_effort}))
+ const rows:TeamPanelAgent[]=(team.view.reachable||[]).map(row=>{
+  const match=team.view!.agents.find(agent=>agent.id===row.agent_id)
+  return {...row,connection:target?.connection,id:row.agent_id,name:row.name,person:row.person||'Team',mine:false,online:row.online,place:row.place,activity:row.activity,last_message:row.last_message,last_message_at:row.last_message_at,typing:row.typing,cli:row.cli||match?.cli,engine:row.engine||match?.engine,model_id:row.model_id,reasoning_effort:row.reasoning_effort,chat_share:row.chat_share||match?.chat_share,can_pair_write:Boolean(match?.can_pair_write),presence_count:match?.presence_count}
+ })
  // Own rows come only from the own-agent Team projection, and remain out of the default teammate list.
  for(const agent of team.view.agents.filter(row=>row.mine)) rows.push({...agent,id:agent.id||agent.key,person_id:agent.owner_id,person:agent.owner_name,mine:true,online:agent.activity==='running'||agent.activity==='waiting',activity:agent.activity,place:agent.place})
  const direct = !!askAgent

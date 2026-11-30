@@ -27,8 +27,14 @@ type crewTeamLiveAgent struct {
 	Engine  string `json:"engine,omitempty"`
 	Private bool   `json:"private,omitempty"`
 	// CanFork: the viewer may fork this teammate's agent now (its chat is Live); the server's fork check decides.
-	CanFork  bool   `json:"can_fork,omitempty"`
-	ID       string `json:"id"`
+	CanFork bool `json:"can_fork,omitempty"`
+	// CanPairWrite: the viewer may join and message directly in this teammate's Chat together session (#4863, #4952).
+	CanPairWrite  bool   `json:"can_pair_write,omitempty"`
+	Online        bool   `json:"online,omitempty"`
+	Place         string `json:"place,omitempty"`
+	WatchKey      string `json:"watch_key,omitempty"`
+	PresenceCount int    `json:"presence_count,omitempty"`
+	ID            string `json:"id"`
 	OwnerID  string `json:"owner_id"`
 	Tab      string `json:"tab"`
 	ChatKey  string `json:"chat_key"`
@@ -96,6 +102,7 @@ func crewTeamLiveFrom(ctx context.Context, t crewTeam, people []crewTeamAgentsPe
 	// Teammates' agents come only from the one reach answer (the right panel, bridge discovery and admission use the
 	// same rows), so the header can never count an agent the panel or AgentBridge would refuse.
 	reach := map[string]bool{}
+	reachByID := map[string]crewTeamReachableAgent{}
 	reachable, terminals := 0, 0
 	runtime := crewTeamTabReply{Team: t}
 	if reachRows == nil {
@@ -106,6 +113,7 @@ func crewTeamLiveFrom(ctx context.Context, t crewTeam, people []crewTeamAgentsPe
 		reachable++
 		if row.Kind == "agent" {
 			reach[row.ID] = true
+			reachByID[row.ID] = row
 			if a, ok := t.Agents[row.ID]; ok && a.Kind == "terminal" {
 				terminals++
 			}
@@ -128,6 +136,7 @@ func crewTeamLiveFrom(ctx context.Context, t crewTeam, people []crewTeamAgentsPe
 	}
 	for _, person := range people {
 		own := person.UserID == viewer
+		onMac := crewTeamAgentOnMac(t, person.UserID)
 		face := crewTeamLivePerson{userAvatarFields: avatarFieldsFor(person.UserID, project), UserID: person.UserID, Name: person.Name, Online: person.Active, Line: person.ActiveLabel, You: own}
 		if own {
 			face.Name = "You"
@@ -158,6 +167,17 @@ func crewTeamLiveFrom(ctx context.Context, t crewTeam, people []crewTeamAgentsPe
 			}
 			if registered, ok := t.Agents[agent.ID]; ok && !own {
 				row.CanFork = crewAgentSelfForkAdmit(t, viewer, registered) == nil
+				row.CanPairWrite = agent.InTeam && crewChatShareWritable(t.agentChatShareFor(ctx, viewer, person.UserID, agent.ChatKey)) && registered.Kind != "terminal"
+				if rRow, ok := reachByID[agent.ID]; ok {
+					row.Online, row.Place = rRow.Online, rRow.Place
+				}
+				row.WatchKey = agent.ChatKey
+				if person.Owner && onMac && agent.Tab == macDefaultTab {
+					row.WatchKey = crewMacTabRow(t.ProjectID, crewMacTeamTab{Person: person.UserID, Tab: macDefaultTab}).ConversationKey
+				}
+				if row.CanPairWrite {
+					row.PresenceCount = len(crewChatPresence.snapshotFor(project, agent.ID, viewer))
+				}
 			}
 			row.Label = row.Person + " · " + row.Name
 			row.crewTeamMessagePreview = preview(person.UserID, agent)

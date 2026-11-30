@@ -1,4 +1,5 @@
 import { ForkTeammateAgent } from '../../products/work/ForkTeammateAgent'
+import { openTeammateAgent, queueTeammateAgent } from '../../products/work/openTeammateAgent'
 import { openProjectInPlace } from '../../utils/openProjectInPlace'
 import { TeamMonitorAgentRow } from './TeamMonitorAgentRow'
 import { fillLastAgentDraft } from '../../utils/agentPurposeDraft'
@@ -25,7 +26,7 @@ import { teamRequest, type TeamTarget } from '../../products/work/teamApi'
 import { GlobalActivityMonitor, type OwnActivitySummary } from '../GlobalActivityMonitor'
 
 type Crew = { id: string; name: string; team_live?: TeamLiveView }
-type Row = { you?:boolean; id?:string; target?:TeamTarget; purpose?: string; examples?: string[]; cli?:string; engine?:string; typing?: boolean; last_message?: string; last_message_at?: string; private?: boolean; can_fork?: boolean; key: string; personKey: string; person: string; network: string; agent: string; crew: string; activity: string; doing?: string; waiting?: string; open: () => void }
+type Row = AvatarFields & { you?:boolean; id?:string; owner_id?:string; chat_key?:string; watch_key?:string; can_pair_write?:boolean; online?:boolean; place?:string; presence_count?:number; projectId:string; connectionId:string; target?:TeamTarget; purpose?: string; examples?: string[]; cli?:string; engine?:string; typing?: boolean; last_message?: string; last_message_at?: string; private?: boolean; can_fork?: boolean; key: string; personKey: string; person: string; network: string; agent: string; crew: string; activity: string; doing?: string; waiting?: string; open: () => void }
 type Face = AvatarFields & { connection?: string; key: string; name: string; network: string; online: boolean; line: string; working: number; waiting: number; idle: number }
 
 
@@ -74,14 +75,18 @@ export const openTeamsOverview=()=>useAppStore.getState().setAdminPage('teams')
  * ring on those whose agents work or wait, and a panel of who is working where. The server decides every state and
  * word; this only gathers each Crew's reply. The left menu keeps only the person's own agents (PLAT-746-926). */
 export function TeamMonitor() {
- const {sources,notice,people,summary}=useTeamCrews()
+ const viewerId=useAuthStore(state=>state.user?.id||'')
+ const {sources,notice,people,summary,loading}=useTeamCrews()
  const [byPerson,setByPerson]=useState(false)
  const [open,setOpen]=useState(false),[only,setOnly]=useState(''),[revision,setRevision]=useState(0)
+ const [pairOpen,setPairOpen]=useState(false),[pairToast,setPairToast]=useState<Row|null>(null)
  const [mine,setMine]=useState<OwnActivitySummary>({working:0,needsInput:0,stuck:0,totalCount:0})
  const [ownOpen,setOwnOpen]=useState(false),[ownSlot,setOwnSlot]=useState<HTMLDivElement|null>(null),[ownWide,setOwnWide]=useState(false)
  const rootRef=useRef<HTMLDivElement>(null),panelRef=useRef<HTMLDivElement>(null)
  const ownBtnRef=useRef<HTMLButtonElement>(null),ownPanelRef=useRef<HTMLDivElement>(null)
- const [position,setPosition]=useState({left:0,top:0}),[ownPosition,setOwnPosition]=useState({left:0,top:0})
+ const pairBtnRef=useRef<HTMLButtonElement>(null),pairPanelRef=useRef<HTMLDivElement>(null)
+ const seenPairKeysRef=useRef<Set<string>|null>(null)
+ const [position,setPosition]=useState({left:0,top:0}),[ownPosition,setOwnPosition]=useState({left:0,top:0}),[pairPosition,setPairPosition]=useState({left:0,top:0})
  const closeOwn=useCallback(()=>setOwnOpen(false),[])
  const teams=useMemo(()=>{
   const found=new Map<string,MonitorTeam>()
@@ -100,7 +105,7 @@ export function TeamMonitor() {
     const face=faces.get(pk)||{...agent,connection:source.connectionId,key:pk,name:agent.person,network,online:false,line:'',working:0,waiting:0,idle:0}
     if(agent.activity==='running')face.working++;else if(agent.activity==='waiting')face.waiting++;else face.idle++
     if(!agent.you)faces.set(pk,face)
-    rows.push({...agent,target:{project:live.project_id||crew.id,connection:source.connectionId==='local'?undefined:source.connectionId},key:`${key}:${agent.id}`,personKey:pk,person:agent.person,network,agent:agent.name,crew:live.name||crew.name,activity:agent.activity||'idle',open:()=>openCrewTeam(source.connectionId,crew.id)})
+    rows.push({...agent,projectId:live.project_id||crew.id,connectionId:source.connectionId,target:{project:live.project_id||crew.id,connection:source.connectionId==='local'?undefined:source.connectionId},key:`${key}:${agent.id}`,personKey:pk,person:agent.person,network,agent:agent.name,crew:live.name||crew.name,activity:agent.activity||'idle',open:()=>openCrewTeam(source.connectionId,crew.id)})
    }
    const members=new Map<string,Member>()
    for(const p of live.people||[])if(!members.has(p.user_id))members.set(p.user_id,{...p,connection:source.connectionId,faceKey:p.you?undefined:personKey(p.user_id,p.device)})
@@ -109,6 +114,24 @@ export function TeamMonitor() {
   return [...found.values()].sort((a,b)=>Number((b.work?.working||0)>0)-Number((a.work?.working||0)>0)||newestTime(b)-newestTime(a)||a.name.localeCompare(b.name))
  },[sources,revision])
  const rows=teams.flatMap(team=>team.rows),workingRows=rows.filter(workingRow)
+ const pairRows=rows.filter(row=>!row.you&&row.can_pair_write&&row.online)
+ const pairKeySig=pairRows.map(row=>row.key).join('|')
+ const isPairActive=(row:Row)=>{
+  const state=useChatStore.getState?.()
+  const active=state?.activeTabId?state.chatTabs?.[state.activeTabId]:undefined
+  const watchKey=row.watch_key||row.chat_key
+  if(!active||!watchKey)return false
+  return active.metadata?.agentProfileProjectId===row.projectId&&active.metadata.agentProfileTabCanWrite===false&&(!row.owner_id||active.metadata.agentProfileTabOwnerID===row.owner_id)&&(active.metadata.agentProfileConversationKey===watchKey||active.metadata.agentProfileConversationKey?.endsWith(`:team:${watchKey}`))
+ }
+ const joinPair=(row:Row)=>{
+  setPairOpen(false);setOpen(false);setOwnOpen(false)
+  setPairToast(current=>current?.key===row.key?null:current)
+  const watchKey=row.watch_key||row.chat_key
+  if(watchKey)queueTeammateAgent({projectId:row.projectId,key:watchKey,owner:row.owner_id})
+  if(row.connectionId===getRawActiveWorkspaceId())openSidebarProject('crew',row.projectId)
+  else openProjectInPlace(row.connectionId,{surface:'work',id:row.projectId})
+  if(watchKey)openTeammateAgent(row.projectId,watchKey,row.owner_id)
+ }
  // People, not agents (owner, 27 Nov): someone running four agents is one person working.
  const workingPeople=new Set(workingRows.map(row=>row.personKey.slice(0,row.personKey.lastIndexOf(':')))).size
  const faces=[...new Map(teams.flatMap(team=>team.faces).map(face=>[face.key,face])).values()]
@@ -122,14 +145,28 @@ export function TeamMonitor() {
  // Non-Team own work stays in its own compact header pill next to Team (owner, 29 Nov; #4861, #4895).
  const own=<GlobalActivityMonitor slot={ownOpen?ownSlot:null} onSummary={setMine} onClose={closeOwn} wide={ownWideActive} onToggleWide={()=>setOwnWide(v=>!v)}/>
  useEffect(()=>{if(!hasOwn)setOwnOpen(false)},[hasOwn])
+ useEffect(()=>{if(pairRows.length<2)setPairOpen(false)},[pairRows.length])
+ useEffect(()=>{seenPairKeysRef.current=null;setPairToast(null)},[viewerId])
+ useEffect(()=>{
+  if(loading)return
+  if(seenPairKeysRef.current===null){seenPairKeysRef.current=new Set(pairRows.map(row=>row.key));return}
+  const fresh=pairRows.find(row=>!seenPairKeysRef.current!.has(row.key)&&!isPairActive(row))
+  for(const row of pairRows)seenPairKeysRef.current.add(row.key)
+  setPairToast(current=>fresh||(current&&pairRows.some(row=>row.key===current.key)&&!isPairActive(current)?current:null))
+ },[loading,pairKeySig]) // eslint-disable-line react-hooks/exhaustive-deps
  useEffect(()=>{if((mine.totalCount||0)>=4)setOwnWide(true)},[mine.totalCount])
  useEffect(()=>{
-  if(!open&&!ownOpen)return
-  const outside=(event:PointerEvent)=>{const target=event.target as Node;if(open&&!rootRef.current?.contains(target)&&!panelRef.current?.contains(target))setOpen(false);if(ownOpen&&!ownBtnRef.current?.contains(target)&&!ownPanelRef.current?.contains(target))setOwnOpen(false)}
-  const escape=(event:KeyboardEvent)=>{if(event.key==='Escape'){setOpen(false);setOwnOpen(false)}}
+  if(!open&&!ownOpen&&!pairOpen)return
+  const outside=(event:PointerEvent)=>{const target=event.target as Node;if(open&&!rootRef.current?.contains(target)&&!panelRef.current?.contains(target))setOpen(false);if(ownOpen&&!ownBtnRef.current?.contains(target)&&!ownPanelRef.current?.contains(target))setOwnOpen(false);if(pairOpen&&!pairBtnRef.current?.contains(target)&&!pairPanelRef.current?.contains(target))setPairOpen(false)}
+  const escape=(event:KeyboardEvent)=>{if(event.key==='Escape'){setOpen(false);setOwnOpen(false);setPairOpen(false)}}
   document.addEventListener('pointerdown',outside);document.addEventListener('keydown',escape)
   return()=>{document.removeEventListener('pointerdown',outside);document.removeEventListener('keydown',escape)}
- },[open,ownOpen])
+ },[open,ownOpen,pairOpen])
+ useLayoutEffect(()=>{
+  if(!pairOpen)return
+  const place=()=>{const trigger=pairBtnRef.current?.getBoundingClientRect(),panel=pairPanelRef.current?.getBoundingClientRect();if(trigger&&panel)setPairPosition({left:Math.max(12,Math.min(trigger.right-panel.width,window.innerWidth-panel.width-12)),top:trigger.bottom+8})}
+  place();window.addEventListener('resize',place);return()=>window.removeEventListener('resize',place)
+ },[pairOpen,pairRows.length])
  useLayoutEffect(()=>{
   if(!open)return
   const place=()=>{const trigger=rootRef.current?.getBoundingClientRect(),panel=panelRef.current?.getBoundingClientRect();if(trigger&&panel)setPosition({left:Math.max(12,Math.min(trigger.right-panel.width,window.innerWidth-panel.width-12)),top:trigger.bottom+8})}
@@ -196,7 +233,7 @@ export function TeamMonitor() {
  const [lead,...rest]=summary.split(' · ')
  const ownAttention=mine.needsInput>0||ownStuck>0
  const ownPill=hasOwn&&<>
-  <button ref={ownBtnRef} type="button" onClick={()=>{setOpen(false);setOwnOpen(v=>!v)}} aria-expanded={ownOpen} aria-label="Open active work monitor" className={`flex h-8 items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium transition-colors ${ownAttention?'border-[hsl(var(--warning)/0.45)] bg-[hsl(var(--warning)/0.12)] text-foreground hover:bg-[hsl(var(--warning)/0.18)]':'border-border text-muted-foreground hover:bg-muted hover:text-foreground'}`}>
+  <button ref={ownBtnRef} type="button" onClick={()=>{setOpen(false);setPairOpen(false);setOwnOpen(v=>!v)}} aria-expanded={ownOpen} aria-label="Open active work monitor" className={`flex h-8 items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium transition-colors ${ownAttention?'border-[hsl(var(--warning)/0.45)] bg-[hsl(var(--warning)/0.12)] text-foreground hover:bg-[hsl(var(--warning)/0.18)]':'border-border text-muted-foreground hover:bg-muted hover:text-foreground'}`}>
    <span aria-hidden="true" className={`h-2 w-2 shrink-0 rounded-full ${ownStuck>0?'bg-destructive':mine.needsInput>0?'bg-[hsl(var(--warning))]':'bg-info motion-safe:animate-pulse'}`}/>
    {mine.working>0&&<span>{mine.working} running</span>}
    {mine.working>0&&mine.needsInput>0&&<span aria-hidden="true">·</span>}
@@ -206,11 +243,60 @@ export function TeamMonitor() {
   </button>
   {ownOpen&&createPortal(<div ref={ownPanelRef} role="dialog" aria-label="Your active work" style={ownPosition} className={`fixed z-50 flex max-h-[75vh] max-w-[calc(100vw-1.5rem)] flex-col overflow-hidden rounded-xl border border-border bg-popover p-1.5 shadow-xl transition-[width] ${ownWideActive?'w-[46rem]':'w-[28rem]'}`}><div ref={setOwnSlot}/></div>,document.body)}
  </>
+ // Top-bar Join pill (#4952): shown only when 1+ live Chat together session is open for you.
+ const soloPair=pairRows.length===1?pairRows[0]:undefined
+ const soloPairInChat=soloPair?isPairActive(soloPair):false
+ const pairPill=pairRows.length>0&&<>
+  {soloPair
+   ?<button type="button" onClick={()=>joinPair(soloPair)} aria-label={soloPairInChat?`In ${soloPair.person}'s ${soloPair.agent}`:`Join ${soloPair.person}'s ${soloPair.agent}`} title={soloPairInChat?`You are in ${soloPair.person}'s Chat together session`:`Join ${soloPair.person}'s Chat together session`} className={`hidden h-8 max-w-56 items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium transition-colors md:flex ${soloPairInChat?'border-primary/40 bg-primary/10 text-primary':'border-emerald-500/40 bg-emerald-500/10 text-foreground hover:bg-emerald-500/15'}`}>
+    <span aria-hidden="true" className="h-2 w-2 shrink-0 rounded-full bg-emerald-500 motion-safe:animate-pulse"/>
+    <Avatar {...soloPair} name={soloPair.person} connection={soloPair.target?.connection} className="h-4 w-4 shrink-0 rounded-full text-[8px]"/>
+    <span className="truncate">{soloPairInChat?`In ${soloPair.agent}`:`Join · ${soloPair.agent}`}</span>
+   </button>
+   :<button ref={pairBtnRef} type="button" onClick={()=>{setOpen(false);setOwnOpen(false);setPairOpen(v=>!v)}} aria-expanded={pairOpen} aria-label="Open live Chat together sessions" className="hidden h-8 items-center gap-1.5 rounded-full border border-emerald-500/40 bg-emerald-500/10 px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-emerald-500/15 md:flex">
+    <span aria-hidden="true" className="h-2 w-2 shrink-0 rounded-full bg-emerald-500 motion-safe:animate-pulse"/>
+    <span>{pairRows.length} Chat together · Join ▾</span>
+   </button>}
+  {pairOpen&&pairRows.length>1&&createPortal(<div ref={pairPanelRef} role="dialog" aria-label="Live Chat together sessions" style={pairPosition} className="fixed z-50 flex max-h-[75vh] w-80 max-w-[calc(100vw-1.5rem)] flex-col gap-1.5 overflow-y-auto rounded-xl border border-border bg-popover p-2 shadow-xl">
+   <div className="flex items-center justify-between px-1 text-xs font-semibold">
+    <span>Chat together · Live now</span>
+    <button type="button" aria-label="Close Chat together list" onClick={()=>setPairOpen(false)} className="text-muted-foreground hover:text-foreground">×</button>
+   </div>
+   {pairRows.map(row=>{
+    const inIt=isPairActive(row)
+    return <button key={row.key} type="button" onClick={()=>joinPair(row)} className="flex w-full min-w-0 flex-col gap-1 rounded-lg border border-border bg-card px-2.5 py-2 text-left transition-colors hover:border-emerald-500/40">
+     <span className="flex w-full min-w-0 items-center gap-2">
+      <Avatar {...row} name={row.person} connection={row.target?.connection} className="h-4 w-4 shrink-0 rounded-full text-[8px]"/>
+      <span className="min-w-0 flex-1 truncate text-xs font-semibold text-foreground">{row.agent}</span>
+      <span className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-semibold leading-none ${inIt?'border border-primary/35 bg-primary/10 text-primary':'border border-emerald-500/40 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'}`}>{inIt?'Joined':'Join'}</span>
+     </span>
+     <span className="flex w-full min-w-0 items-center gap-1.5 text-[11px] text-muted-foreground">
+      <span className="min-w-0 flex-1 truncate">{row.person} · {row.crew}{row.activity==='running'?' · working':''}</span>
+      {!!row.presence_count&&<span className="shrink-0 text-[10px] font-medium text-emerald-700 dark:text-emerald-400">{row.presence_count} here</span>}
+     </span>
+    </button>
+   })}
+  </div>,document.body)}
+ </>
+ const pairInviteToast=pairToast&&createPortal(<div role="status" aria-label="Chat together invitation" className="fixed bottom-4 right-4 z-50 flex w-80 max-w-[calc(100vw-2rem)] items-start gap-2.5 rounded-xl border border-emerald-500/40 bg-popover p-3 shadow-xl">
+  <span className="relative mt-0.5 inline-flex shrink-0">
+   <Avatar {...pairToast} name={pairToast.person} connection={pairToast.target?.connection} className="h-6 w-6 shrink-0 rounded-full text-[10px]"/>
+   <span aria-hidden="true" className="absolute -bottom-px -right-px h-2 w-2 rounded-full border border-popover bg-emerald-500"/>
+  </span>
+  <div className="min-w-0 flex-1">
+   <p className="truncate text-xs font-semibold text-foreground">{pairToast.person} started Chat together</p>
+   <p className="mt-0.5 truncate text-[11px] text-muted-foreground">{pairToast.agent} · {pairToast.crew}</p>
+   <div className="mt-2 flex items-center gap-1.5">
+    <button type="button" onClick={()=>joinPair(pairToast)} className="rounded-md border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-500/20 dark:text-emerald-300">Join now</button>
+    <button type="button" onClick={()=>setPairToast(null)} className="rounded-md border border-border bg-muted px-2.5 py-1 text-[11px] font-medium text-foreground hover:bg-muted/80">Not now</button>
+   </div>
+  </div>
+ </div>,document.body)
  if(!notice&&!teams.length&&!adminView.length)return <div ref={rootRef} className="flex items-center gap-1.5">{own}{ownPill}</div>
  return <div ref={rootRef} className="relative flex items-center gap-1.5" data-theme-team-working={workingRows.length>0?'true':'false'} data-theme-team-waiting={needsInput>0?'true':'false'}>
-  {own}{ownPill}
+  {own}{ownPill}{pairPill}{pairInviteToast}
   {/* Not on phones (owner, 27 Nov): the Team panel stays in each project. */}
-  <button type="button" onClick={()=>{setOwnOpen(false);setOpen(v=>!v)}} aria-expanded={open} aria-label="Open Team monitor" className="hidden h-8 items-center gap-1.5 rounded-full border border-border px-2 text-xs text-muted-foreground hover:bg-muted md:flex">Team · <span>{workingPeople} working</span>{needsInput>0&&<span className="text-warning">· {needsInput} needs you</span>}</button>
+  <button type="button" onClick={()=>{setOwnOpen(false);setPairOpen(false);setOpen(v=>!v)}} aria-expanded={open} aria-label="Open Team monitor" className="hidden h-8 items-center gap-1.5 rounded-full border border-border px-2 text-xs text-muted-foreground hover:bg-muted md:flex">Team · <span>{workingPeople} working</span>{needsInput>0&&<span className="text-warning">· {needsInput} needs you</span>}</button>
   {open&&createPortal(<div ref={panelRef} role="dialog" aria-label="Team monitor" style={position} className="fixed z-50 flex max-h-[75vh] w-[25rem] max-w-[calc(100vw-1.5rem)] flex-col overflow-y-auto rounded-xl border border-border bg-popover p-2 shadow-xl">
    {selected?<><div className="flex items-center gap-2 border-b border-border px-1 pb-1">{avatar(selected)}<b className="text-xs">{selected.name}</b><span className="text-[10px] text-muted-foreground">{listed.length} agents</span><button type="button" aria-label="Back to all Teams" className="ml-auto text-xs" onClick={()=>setOnly('')}>×</button></div>{listed.map(rowView)}{!listed.length&&<p className="p-2 text-xs text-muted-foreground">{selected.name} hasn't added an agent to this Team yet.</p>}{listed.length>0&&<button type="button" onClick={askPerson} className="px-2 py-1 text-left text-xs text-primary">✦ Ask my agent to ask {selected.name}’s agents…</button>}</>:<>
     {needs.length>0&&<section aria-label="Needs you"><h3 className={section}>Needs you</h3><ol className="divide-y divide-amber-500/20 rounded-lg border border-amber-500/40 bg-amber-50/60 dark:bg-amber-500/5">{needs.map(({team,need})=><NeedCard key={`${team.key}:${need.id}`} need={need} onAnswer={answer(team)} openFile={(need,file)=>teamRequest<TaskFileContent>(team.target,`/activity?task=${encodeURIComponent(need)}&file=${encodeURIComponent(file.id)}`)}/>)}</ol></section>}
