@@ -186,7 +186,7 @@ func TestProcessMonitorTelemetry_StuckAndLoopDetection(t *testing.T) {
 		SessionID: "sess-bg-step",
 		Name:      "Wait for a prod deploy containing #786",
 		Status:    BGAgentRunning,
-		StartedAt: now.Add(-15 * time.Minute),
+		CreatedAt: now.Add(-15 * time.Minute),
 	})
 	bgAPI := &StreamingAPI{bgAgentRegistry: reg}
 	bgInfo := &ActiveSessionInfo{
