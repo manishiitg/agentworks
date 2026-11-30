@@ -544,12 +544,13 @@ export const GlobalActivityMonitor: React.FC<{
               const canStop = tone === 'running' || tone === 'background' || tone === 'needs-input'
               const isConfirming = confirmingStopId === item.id
               const isStopping = stoppingId === item.id
-              const querySnippet = (session.query || '').replace(/\s+/g, ' ').trim()
+              const rawQuerySnippet = (session.query || '').replace(/\s+/g, ' ').trim()
+              const querySnippet = /^\[(?:Background command stopped|App restarted)/i.test(rawQuerySnippet) ? '' : rawQuerySnippet
               const liveAction = tone === 'needs-input' && session.waiting_message
                 ? session.waiting_message
                 : formatLiveStepLabel(session.current_execution_name)
                   || (querySnippet && querySnippet !== title ? querySnippet : '')
-                  || (origin !== 'Chat' ? origin : 'Working…')
+                  || (tone === 'background' || session.has_running_background_agents ? 'Background task running…' : (origin !== 'Chat' ? origin : 'Working…'))
               const stepText = liveAction
               const jumpToRow = () => { selectSession(session) }
               return (

@@ -57,7 +57,12 @@ func (api *StreamingAPI) populateProcessMonitorTelemetry(info *ActiveSessionInfo
 		if info.StuckReason != "" {
 			logOnChange("process_monitor|stuck|"+info.SessionID, "[PROCESS_MONITOR] event=stuck_detected session=%s reason=%q", info.SessionID, info.StuckReason)
 		}
-		if strings.TrimSpace(info.CurrentExecutionName) == "" && api.eventStore != nil {
+		if info.HasRunningBackgroundAgents {
+			if bgStep := api.runningBackgroundAgentStep(info.SessionID); bgStep != "" && (strings.TrimSpace(info.CurrentExecutionName) == "" || isSyntheticRestartNotice(info.CurrentExecutionName)) {
+				info.CurrentExecutionName = bgStep
+			}
+		}
+		if (strings.TrimSpace(info.CurrentExecutionName) == "" || isSyntheticRestartNotice(info.CurrentExecutionName)) && api.eventStore != nil {
 			info.CurrentExecutionName = deriveLiveExecutionStep(api.eventStore.GetAllEventsRaw(info.SessionID))
 		}
 	}
@@ -210,6 +215,12 @@ func (api *StreamingAPI) deriveSessionStuckReason(info *ActiveSessionInfo, now t
 		}
 	}
 
+	// Sessions intentionally waiting on a running background agent/watcher (e.g. a
+	// deploy watcher) are not stuck just because the parent turn is idle (#5067).
+	if info.HasRunningBackgroundAgents {
+		return ""
+	}
+
 	var lastProgress time.Time
 	switch {
 	case info.RuntimeState != nil && !info.RuntimeState.LastProgressAt.IsZero():
@@ -264,6 +275,38 @@ func detectToolCallLoop(raw []events.Event) bool {
 	return streak >= processMonitorLoopRepeatLimit
 }
 
+func isSyntheticRestartNotice(text string) bool {
+	trimmed := strings.TrimSpace(text)
+	return strings.HasPrefix(trimmed, "[Background command stopped]") ||
+		strings.HasPrefix(trimmed, "[App restarted")
+}
+
+func (api *StreamingAPI) runningBackgroundAgentStep(sessionID string) string {
+	if api == nil || api.bgAgentRegistry == nil || strings.TrimSpace(sessionID) == "" {
+		return ""
+	}
+	var bestName string
+	var bestStarted time.Time
+	for _, agent := range api.bgAgentRegistry.GetAll(sessionID) {
+		if agent == nil {
+			continue
+		}
+		snap := agent.GetSnapshot()
+		if !strings.EqualFold(strings.TrimSpace(string(snap.Status)), "running") {
+			continue
+		}
+		name := strings.TrimSpace(snap.Name)
+		if name == "" {
+			continue
+		}
+		if bestName == "" || snap.StartedAt.After(bestStarted) {
+			bestName = name
+			bestStarted = snap.StartedAt
+		}
+	}
+	return bestName
+}
+
 // deriveLiveExecutionStep extracts a short single-line label of what an active
 // session is currently doing (latest tool call or current turn prompt) from the
 // tail of its in-memory event stream.
@@ -286,7 +329,7 @@ func deriveLiveExecutionStep(raw []events.Event) string {
 				return "Running " + name + "…"
 			}
 		case "user_message":
-			if snippet := extractContentSnippetFromEvent(ev, 72); snippet != "" {
+			if snippet := extractContentSnippetFromEvent(ev, 72); snippet != "" && !isSyntheticRestartNotice(snippet) {
 				return snippet
 			}
 		}

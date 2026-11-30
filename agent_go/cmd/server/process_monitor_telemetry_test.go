@@ -168,6 +168,44 @@ func TestProcessMonitorTelemetry_StuckAndLoopDetection(t *testing.T) {
 		t.Fatalf("deriveSessionStuckReason(waiting) = %q, want empty", got)
 	}
 
+	bgWaiting := &ActiveSessionInfo{
+		SessionID:                  "sess-bg-wait",
+		Status:                     "running",
+		DisplayStatus:              "busy",
+		HasRunningBackgroundAgents: true,
+		LastWorkedAt:               now.Add(-28 * time.Minute),
+		LastActivity:               now,
+	}
+	if got := api.deriveSessionStuckReason(bgWaiting, now); got != "" {
+		t.Fatalf("deriveSessionStuckReason(background wait) = %q, want empty", got)
+	}
+
+	reg := NewBackgroundAgentRegistry()
+	reg.Register("sess-bg-step", &BackgroundAgent{
+		ID:        "bg-1",
+		SessionID: "sess-bg-step",
+		Name:      "Wait for a prod deploy containing #786",
+		Status:    BGAgentRunning,
+		StartedAt: now.Add(-15 * time.Minute),
+	})
+	bgAPI := &StreamingAPI{bgAgentRegistry: reg}
+	bgInfo := &ActiveSessionInfo{
+		SessionID:                  "sess-bg-step",
+		Status:                     "running",
+		DisplayStatus:              "busy",
+		HasRunningBackgroundAgents: true,
+		CurrentExecutionName:       "[Background command stopped] The app restarted and stopped the watcher.",
+		LastWorkedAt:               now.Add(-15 * time.Minute),
+		LastActivity:               now,
+	}
+	bgAPI.populateProcessMonitorTelemetry(bgInfo)
+	if bgInfo.StuckReason != "" {
+		t.Fatalf("bgInfo.StuckReason = %q, want empty", bgInfo.StuckReason)
+	}
+	if bgInfo.CurrentExecutionName != "Wait for a prod deploy containing #786" {
+		t.Fatalf("bgInfo.CurrentExecutionName = %q, want live background task name", bgInfo.CurrentExecutionName)
+	}
+
 	loopingEvents := []events.Event{
 		{Type: "tool_call_error", Error: "permission denied"},
 		{Type: "tool_call_error", Error: "permission denied"},
