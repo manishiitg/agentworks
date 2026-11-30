@@ -33,7 +33,7 @@ import { useSetupPromptHidden } from '../../components/workspace/SetupPrompt'
 import { WorkContextSubmenu } from './WorkContextSubmenu'
 import { crewTeamTitle, TEAM_SETUP_LINE, WorkContextAccessFooter } from './WorkContextAccessFooter'
 
-export function WorkContextPanel({ workspacePath, projectId = '', profileId = 'work', panels, onOpen, enabledPanels, dashboardChatTarget, reviewSessionId }: {
+export function WorkContextPanel({ workspacePath, projectId = '', profileId = 'work', panels, onOpen, enabledPanels, developerToolsActive, dashboardChatTarget, reviewSessionId }: {
   workspacePath: string
   reviewSessionId?: string
   projectId?: string
@@ -42,6 +42,7 @@ export function WorkContextPanel({ workspacePath, projectId = '', profileId = 'w
   onOpen: (view: WorkWorkspaceView) => void
   dashboardChatTarget?: DashboardChatTarget
   enabledPanels?: Set<string>
+  developerToolsActive?: boolean
 }) {
   const panelVisibility = useContext(WorkspacePanelVisibilityContext)
   const panelVisible = panelVisibility ? panelVisibility.open : true
@@ -162,6 +163,8 @@ export function WorkContextPanel({ workspacePath, projectId = '', profileId = 'w
       dashboardChatTarget={dashboardChatTarget}
       workflowMenuRow={workflowMenuRow}
       hasInboxRow={Boolean(inboxRow)}
+      developerToolsHidden={developerToolsActive === false}
+      onOpenDeveloperToolsSettings={byId.has('identity:general') ? () => openID('identity:general') : undefined}
       onOpen={open}
       onOpenAutomation={openAutomation}
       onBack={() => setMenu(undefined)}

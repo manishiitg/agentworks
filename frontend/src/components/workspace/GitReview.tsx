@@ -109,6 +109,7 @@ export function GitReview({ workspacePath, sessionId, tabId, repos, recentRepos,
   const allRows: Row[] = scope === 'uncommitted'
     ? visibleRepos.flatMap(item => item.files.map(file => ({ repo: item.root, path: file.path, label: file.path.endsWith('/') ? 'New folder' : uncommittedLabel[file.status] ?? '' })))
     : (compare?.files ?? []).map(file => ({ repo: repo.root, path: file.path, label: file.status === 'added' ? 'Added' : file.status === 'deleted' ? 'Deleted' : '', added: file.added, removed: file.removed, binary: file.binary }))
+  const testRowCount = allRows.filter(row => isTestPath(row.path)).length
   const rows = hideTests ? allRows.filter(row => !isTestPath(row.path)) : allRows
   const hiddenTests = allRows.length - rows.length
   const current = rows.find(row => row.repo === selected?.repo && row.path === selected?.path) ?? rows[0]
@@ -180,7 +181,6 @@ export function GitReview({ workspacePath, sessionId, tabId, repos, recentRepos,
         </button>
       )}
       <div className="ml-auto flex items-center gap-2">
-          <HideTestsSwitch hide={hideTests} onChange={setHideTests} />
           {commit}
         </div>
       </div>,
@@ -250,7 +250,7 @@ export function GitReview({ workspacePath, sessionId, tabId, repos, recentRepos,
         </button>
       )}
       <div className="ml-auto flex items-center gap-2">
-        <HideTestsSwitch hide={hideTests} onChange={setHideTests} />
+        <HideTestsSwitch hide={hideTests} count={testRowCount} onChange={setHideTests} />
         {commit}
         {refreshButton}
       </div>
@@ -346,7 +346,17 @@ export function GitReview({ workspacePath, sessionId, tabId, repos, recentRepos,
           : scope === 'uncommitted' && uncommittedCount === 0
             ? 'Nothing to commit: every file matches the latest commit.'
             : hiddenTests > 0
-              ? `All ${plural(hiddenTests, 'changed file')} hidden by Hide tests.`
+              ? <div className="space-y-2">
+                  <p className="font-medium text-foreground">{plural(hiddenTests, 'test file')} {hiddenTests === 1 ? 'is' : 'are'} hidden</p>
+                  <p>Every changed file in this diff is a code test file.</p>
+                  <button
+                    type="button"
+                    onClick={() => setHideTests(false)}
+                    className="rounded-md bg-primary px-2.5 py-1 text-xs font-medium text-primary-foreground hover:opacity-90"
+                  >
+                    Show test files
+                  </button>
+                </div>
               : 'No file changes to show.'}
       </div>
     )}

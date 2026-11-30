@@ -1,6 +1,6 @@
 import { randomUUID } from '../../utils/randomUUID'
 import { agentApi } from '../../services/api'
-import type { PresetLLMConfig, SharedProjectSchedule, SharedProjectTrigger } from '../../services/api-types'
+import type { DeveloperToolsMode, PresetLLMConfig, SharedProjectSchedule, SharedProjectTrigger } from '../../services/api-types'
 import { dedupeByFilepath, flattenFiles, responseContent, responseFiles, slugifyTitle } from '../../utils/plannerFiles'
 import { nativeAgentToolsEnabled } from '../../utils/nativeAgentTools'
 
@@ -28,6 +28,8 @@ export type ProductProject<P extends string = string> = {
   workflowContextPaths: string[]
   /** Crew "Native agent tools": capabilities.native_agent_tools in workflow.json, on unless explicitly false. */
   nativeAgentTools?: boolean
+  /** Per-project Developer tools visibility: capabilities.developer_tools in workflow.json ("auto" when omitted). */
+  developerTools?: DeveloperToolsMode
   /** Set by the server only: "agentworks" marks the person's own AgentWorks Crew. */
   role?: 'agentworks'
   creationWarnings?: string[]
@@ -155,6 +157,7 @@ export function parseProductProjectManifest<P extends string>(
     selectedGlobalSecrets: manifestGlobalSecretSelection(raw),
     workflowContextPaths: manifestStringList(raw, 'workflow_context_paths'),
     nativeAgentTools: manifestNativeAgentTools(raw),
+    developerTools: manifestDeveloperTools(raw),
     ...(raw.role === 'agentworks' ? { role: 'agentworks' as const } : {}),
     selectionConfigInitialized: manifestHasSelectionConfig(raw),
     runtimeConfigInitialized: true,
@@ -177,6 +180,18 @@ function manifestNativeAgentTools(raw: ProductManifest): boolean {
   return nativeAgentToolsEnabled(setting)
 }
 
+export function normalizeDeveloperToolsMode(value: unknown): DeveloperToolsMode {
+  return value === 'on' || value === 'off' ? value : 'auto'
+}
+
+function manifestDeveloperTools(raw: ProductManifest): DeveloperToolsMode {
+  const capabilities = raw.capabilities
+  const setting = capabilities && typeof capabilities === 'object'
+    ? (capabilities as { developer_tools?: unknown }).developer_tools
+    : undefined
+  return normalizeDeveloperToolsMode(setting)
+}
+
 function applyRuntimeManifest<P extends string>(project: ProductProject<P>, content: string): ProductProject<P> {
   let raw: ProductManifest
   try {
@@ -192,6 +207,7 @@ function applyRuntimeManifest<P extends string>(project: ProductProject<P>, cont
     selectedGlobalSecrets: manifestGlobalSecretSelection(raw),
     workflowContextPaths: manifestStringList(raw, 'workflow_context_paths'),
     nativeAgentTools: manifestNativeAgentTools(raw),
+    developerTools: manifestDeveloperTools(raw),
     selectionConfigInitialized: manifestHasSelectionConfig(raw),
     runtimeConfigInitialized: true,
   }
@@ -477,6 +493,36 @@ export async function updateProductProjectNativeAgentTools<P extends string>(
   manifest.updated_at = updatedAt
   await agentApi.updatePlannerFile(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, commitLabel)
   return { ...project, nativeAgentTools: enabled, updatedAt }
+}
+
+/** Sets the project's "Developer tools" mode (capabilities.developer_tools: auto | on | off, #4970). */
+export async function updateProductProjectDeveloperTools<P extends string>(
+  project: ProductProject<P>,
+  mode: DeveloperToolsMode,
+  commitLabel: string,
+  runtimeManifestName?: string,
+): Promise<ProductProject<P>> {
+  let manifestPath: string
+  let manifest: Record<string, unknown>
+  try {
+    ({ path: manifestPath, manifest } = await readProjectRuntimeManifest(project, runtimeManifestName))
+  } catch {
+    throw new Error('Project configuration is invalid JSON.')
+  }
+  const capabilities = manifest.capabilities && typeof manifest.capabilities === 'object'
+    ? { ...(manifest.capabilities as Record<string, unknown>) }
+    : {}
+  const normalized = normalizeDeveloperToolsMode(mode)
+  if (normalized === 'auto') {
+    delete capabilities.developer_tools
+  } else {
+    capabilities.developer_tools = normalized
+  }
+  const updatedAt = new Date().toISOString()
+  manifest.capabilities = capabilities
+  manifest.updated_at = updatedAt
+  await agentApi.updatePlannerFile(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, commitLabel)
+  return { ...project, developerTools: normalized, updatedAt }
 }
 
 export async function updateProductProjectSelections<P extends string>(

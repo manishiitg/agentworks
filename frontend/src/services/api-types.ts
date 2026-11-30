@@ -2864,7 +2864,12 @@ export interface WorkflowCapabilities {
   // todos and subagents (agent_tools hybrid). Steps and automations never do.
   // On unless explicitly false (see utils/nativeAgentTools).
   native_agent_tools?: boolean
+  // Per-project developer surfaces (Terminal, Preview, Repositories settings):
+  // "auto" (default when omitted), "on", or "off" (#4970).
+  developer_tools?: DeveloperToolsMode
 }
+
+export type DeveloperToolsMode = 'auto' | 'on' | 'off'
 
 export interface WorkflowOwnership {
   employee_id: string | null

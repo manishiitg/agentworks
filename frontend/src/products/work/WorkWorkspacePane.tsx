@@ -15,7 +15,7 @@ import { TeamMonitor } from '../../components/workspace/TeamMonitor'
 import { setWorkspaceViewTarget, useWorkspaceViewTarget } from '../../hooks/useWorkspaceViewTarget'
 import { useRegisterPanelSwitcher } from '../../stores/usePanelSwitcherStore'
 import api, { agentApi } from '../../services/api'
-import type { PresetLLMConfig } from '../../services/api-types'
+import type { DeveloperToolsMode, PresetLLMConfig } from '../../services/api-types'
 import { useChatStore } from '../../stores/useChatStore'
 import { useWorkspaceStore } from '../../stores/useWorkspaceStore'
 import { BrowserWorkspacePanel } from '../../components/workflow/BrowserWorkspacePanel'
@@ -38,6 +38,7 @@ import { useProjectProduct } from './projectProduct'
 import { useWorkFilesView } from './useWorkFilesView'
 import { CodePaneTabs, codePaneTab, type CodePaneTab } from './CodePaneTabs'
 import { useDevPreviewJobs } from './useDevPreviewJobs'
+import type { DeveloperToolsState } from './useDeveloperTools'
 import { OPEN_DEV_PREVIEW_EVENT } from '../../services/workspaceGit'
 import { WorkflowCodeFolders } from './WorkflowCodeFolders'
 
@@ -232,7 +233,7 @@ function WorkHistoryPane({
   /></div>
 }
 
-export const WorkWorkspacePane = memo(function WorkWorkspacePane({ workspacePath, filesPath, filesName, projectId, projectTitle, projectIdentity, tabId, view, enabledPanels, projectLLMConfig, selectedGlobalSecrets, onViewChange, nativeAgentTools, onNativeAgentToolsChange, onAppsSaved, onSelectedServersChange, onSelectedSkillsChange, onSelectedGlobalSecretsChange, onUpdateIdentity, onDeleteRequest, shared, onOpenChat, showShell = false }: { showShell?: boolean; workspacePath: string; filesPath?: string; filesName?: string; projectId: string; projectTitle: string; projectIdentity?: ProductIdentity; tabId: string; view: WorkWorkspaceView; enabledPanels?: Set<string>; projectLLMConfig?: PresetLLMConfig; selectedGlobalSecrets: string[]; onViewChange: (view: WorkWorkspaceView) => void; nativeAgentTools?: boolean; onNativeAgentToolsChange?: (enabled: boolean) => Promise<unknown>; onAppsSaved?: () => void; onSelectedServersChange: (servers: string[]) => Promise<unknown>; onSelectedSkillsChange: (skills: string[]) => Promise<unknown>; onSelectedGlobalSecretsChange: (secrets: string[]) => Promise<unknown>; onUpdateIdentity: (patch: ProductIdentityPatch) => Promise<unknown>; onDeleteRequest: () => void; onOpenChat?: () => void; shared?: { ownerId: string; ownerUsername?: string } }) {
+export const WorkWorkspacePane = memo(function WorkWorkspacePane({ workspacePath, filesPath, filesName, projectId, projectTitle, projectIdentity, tabId, view, enabledPanels, projectLLMConfig, selectedGlobalSecrets, onViewChange, nativeAgentTools, onNativeAgentToolsChange, developerTools, onDeveloperToolsChange, onAppsSaved, onSelectedServersChange, onSelectedSkillsChange, onSelectedGlobalSecretsChange, onUpdateIdentity, onDeleteRequest, shared, onOpenChat, showShell = false }: { showShell?: boolean; workspacePath: string; filesPath?: string; filesName?: string; projectId: string; projectTitle: string; projectIdentity?: ProductIdentity; tabId: string; view: WorkWorkspaceView; enabledPanels?: Set<string>; projectLLMConfig?: PresetLLMConfig; selectedGlobalSecrets: string[]; onViewChange: (view: WorkWorkspaceView) => void; nativeAgentTools?: boolean; onNativeAgentToolsChange?: (enabled: boolean) => Promise<unknown>; developerTools?: DeveloperToolsState; onDeveloperToolsChange?: (mode: DeveloperToolsMode) => Promise<unknown>; onAppsSaved?: () => void; onSelectedServersChange: (servers: string[]) => Promise<unknown>; onSelectedSkillsChange: (skills: string[]) => Promise<unknown>; onSelectedGlobalSecretsChange: (secrets: string[]) => Promise<unknown>; onUpdateIdentity: (patch: ProductIdentityPatch) => Promise<unknown>; onDeleteRequest: () => void; onOpenChat?: () => void; shared?: { ownerId: string; ownerUsername?: string } }) {
   const readOnly = Boolean(shared)
   const accountKey = useAuthStore(state => `${state.user?.id || ''}:${state.user?.can_edit}`)
   const serverKey = useWorkspaceConnectionStore(state => state.activeWorkspaceId)
@@ -271,12 +272,19 @@ export const WorkWorkspacePane = memo(function WorkWorkspacePane({ workspacePath
   const [filesView, selectFilesView] = useWorkFilesView(accessKey, workspacePath, activeSessionId || '', view === 'files')
   useWorkspaceViewTarget('files', selectFilesView, view === 'files' && !!activeSessionId)
   const paneTab = product.profileId === 'work' && activeSessionId ? codePaneTab(view, filesView) : null
-  const devPreview = useDevPreviewJobs(workspacePath, product.profileId === 'work' && !readOnly && Boolean(activeSessionId) && paneTab !== null, paneTab === 'preview')
+  const developerToolsActive = developerTools ? developerTools.active : true
+  const devPreview = useDevPreviewJobs(workspacePath, product.profileId === 'work' && !readOnly && Boolean(activeSessionId) && paneTab !== null && developerToolsActive, paneTab === 'preview')
+  useEffect(() => {
+    if (!developerToolsActive && !developerTools?.loading && view === 'files' && filesView.kind === 'dev_preview') {
+      selectFilesView('review')
+    }
+  }, [developerToolsActive, developerTools?.loading, view, filesView.kind, selectFilesView])
   useEffect(() => {
     if (product.profileId !== 'work' || readOnly || !activeSessionId) return
     const onOpenPreview = (event: Event) => {
       const detail = (event as CustomEvent<{ repo?: string; jobId?: string }>).detail
       const target = detail ? `dev-preview:${JSON.stringify({ repo: detail.repo, jobId: detail.jobId })}` : 'dev-preview'
+      void developerTools?.refresh()
       void devPreview.refresh()
       if (view === 'files') { selectFilesView(target); return }
       setWorkspaceViewTarget('files', target)
@@ -284,7 +292,7 @@ export const WorkWorkspacePane = memo(function WorkWorkspacePane({ workspacePath
     }
     window.addEventListener(OPEN_DEV_PREVIEW_EVENT, onOpenPreview)
     return () => window.removeEventListener(OPEN_DEV_PREVIEW_EVENT, onOpenPreview)
-  }, [product.profileId, readOnly, activeSessionId, view, selectFilesView, onViewChange, devPreview.refresh])
+  }, [product.profileId, readOnly, activeSessionId, view, selectFilesView, onViewChange, devPreview.refresh, developerTools?.refresh])
   const selectPaneTab = (tab: CodePaneTab) => {
     if (tab === 'terminal') { onViewChange('shell'); return }
     const target = tab === 'changes' ? 'review' : tab === 'preview' ? 'dev-preview' : 'browse'
@@ -353,7 +361,7 @@ export const WorkWorkspacePane = memo(function WorkWorkspacePane({ workspacePath
       {paneTab && <CodePaneTabs active={paneTab} showTerminal={showShell} showPreview={devPreview.showPreviewTab} previewStatus={devPreview.indicator} onSelect={selectPaneTab} onClose={() => onViewChange('context')} />}
       {!(view === 'mcp' && accessPage) && !ownHeaderView && <WorkspacePanelHeader workspacePath={workspacePath} view={view} title={view === 'context' ? 'Project menu' : admittedPanels.find(panel => panel.id === view)?.label ?? view} contextAllowed={!readOnly && !paneTab} onBack={() => onViewChange('context')} />}
       <div className="min-h-0 flex-1 overflow-hidden">
-        {view==='context' && <WorkContextPanel reviewSessionId={activeSessionId} workspacePath={workspacePath} projectId={projectId} profileId={product.profileId} panels={admittedPanels} onOpen={onViewChange} enabledPanels={enabledPanels} dashboardChatTarget={product.profileId === 'work' ? { tabId } : { profileId: product.profileId, conversationKey: projectId }}/>}
+        {view==='context' && <WorkContextPanel reviewSessionId={activeSessionId} workspacePath={workspacePath} projectId={projectId} profileId={product.profileId} panels={admittedPanels} onOpen={onViewChange} enabledPanels={enabledPanels} developerToolsActive={developerTools ? developerToolsActive : undefined} dashboardChatTarget={product.profileId === 'work' ? { tabId } : { profileId: product.profileId, conversationKey: projectId }}/>}
         {view === 'files' && <Suspense fallback={<div className="grid h-full place-items-center text-sm text-muted-foreground">Loading…</div>}>{filesView.kind === 'dev_preview' ? <DevPreviewPanel workspacePath={workspacePath} tabId={tabId} jobs={devPreview.jobs} jobsLoading={devPreview.loading} jobsError={devPreview.error} initialRepo={filesView.repo} initialJobId={filesView.jobId} onRefreshJobs={devPreview.refresh} onOpenBrowser={() => onViewChange('browser')} /> : filesView.kind === 'preview' ? <div className="h-full min-w-0 overflow-auto"><SharedFilePreview key={filesView.path} previewWorkspace={workspacePath} encodedPath={encodeSharedAssetPath(filesView.path)} onBack={() => selectFilesView('browse')} /></div> : filesView.kind === 'pr' && activeSessionId ? <PullRequestPanel key={`${accessKey}:${activeSessionId}:${filesView.repository}#${filesView.number}`} target={filesView} workspacePath={workspacePath} sessionId={activeSessionId} tabId={tabId} onBack={() => selectFilesView('review')} /> : filesView.kind === 'saved' ? <ReplyFileViewer key={JSON.stringify(filesView.selection)} selection={filesView.selection} tabId={tabId} onBack={() => selectFilesView('review')} /> : filesView.kind === 'reply' ? <ReplyChangesPanel key={`${accessKey}:${activeSessionId}:${filesView.reference.snapshotId}:${filesView.reference.checkoutId || ''}:${filesView.reference.historyScope || ''}`} reference={filesView.reference} tabId={tabId} onBrowse={() => selectFilesView('browse')} /> : filesView.kind === 'folder' ? <FileWorkspacePane key={`${accessKey}:folder:${filesView.repoRoot}`} showGit sourceControl={false} editorWorkspace={readOnly ? undefined : workspacePath} workspacePath={`${filesPath || workspacePath}/${filesView.repoRoot}`} onAsk={async message => { await ask(message) }} hiddenRootFolders={['.git', 'node_modules']} rootName={filesView.repoRoot.split('/').pop() || filesView.repoRoot} title={filesView.repoRoot} headerAction={<button type="button" onClick={() => selectFilesView('browse')} className="rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-foreground">All files</button>} hideAddToChat hideRootActions editable testId="work-files-folder" /> : filesView.kind === 'changes' && activeSessionId ? <ChatFileReview onAsk={async message => { await ask(message) }} key={`${accessKey}:${activeSessionId}:${filesView.outsideGit}:${filesView.uncommitted}:${filesView.repoRoot}:${filesView.project}:${filesView.checkoutId}:${filesView.historyTab || ''}`} projectHistory={filesView.project} allChat={!filesView.project && !filesView.outsideGit && !filesView.uncommitted} initialCheckoutId={filesView.checkoutId} outsideGit={filesView.outsideGit} initialRepoRoot={filesView.repoRoot} initialHistoryTab={filesView.historyTab} workspacePath={workspacePath} sessionId={activeSessionId} tabId={tabId} onBrowse={() => selectFilesView('browse')} /> : product.profileId === 'work' ? <CodeFilesPanel key={activeSessionId || workspacePath} sessionId={activeSessionId || ''} serverFiles={renderServerFiles()} onAsk={async message => { await ask(message) }} /> : renderServerFiles()}</Suspense>}
         {view === 'shell' && showShell && <Suspense fallback={<div className="grid h-full place-items-center text-sm text-muted-foreground">Loading…</div>}><div className="flex h-full min-h-0 flex-col"><div className="min-h-0 flex-1"><CodeShellPanel projectId={projectId} chatContextTabId={product.profileId === 'work' ? tabId : undefined} /></div></div></Suspense>}
         {(view === 'identity' || view === 'memory') && <WorkIdentityPanel
@@ -385,6 +393,8 @@ export const WorkWorkspacePane = memo(function WorkWorkspacePane({ workspacePath
           enabledPanels={enabledPanels}
           nativeAgentTools={nativeAgentTools}
           onNativeAgentToolsChange={shared ? undefined : onNativeAgentToolsChange}
+          developerTools={developerTools}
+          onDeveloperToolsChange={shared ? undefined : onDeveloperToolsChange}
           onSelectedGlobalSecretsChange={onSelectedGlobalSecretsChange}
           onUpdateIdentity={onUpdateIdentity}
           onDeleteRequest={onDeleteRequest}

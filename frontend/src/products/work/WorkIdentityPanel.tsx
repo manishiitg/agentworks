@@ -13,7 +13,9 @@ import { StatusBanner } from '../../components/workflow/bots/StatusBanner'
 import type { ProductIdentity } from '../../platform/chat/productProjects'
 import type { ProductIdentityPatch } from '../../platform/chat/productProjects'
 import api, { workFolderApi } from '../../services/api'
-import type { PresetLLMConfig, WorkFolderGrant } from '../../services/api-types'
+import type { DeveloperToolsMode, PresetLLMConfig, WorkFolderGrant } from '../../services/api-types'
+import { DeveloperToolsSetting } from './DeveloperToolsSetting'
+import type { DeveloperToolsState } from './useDeveloperTools'
 import { useProjectProduct } from './projectProduct'
 import { isWorkIdentityTabEnabled } from './workViewGating'
 import { ProjectInstructionsCard } from './ProjectInstructionsCard'
@@ -222,7 +224,7 @@ export function WorkFoldersSection({ workspacePath, onOpenComputer }: {
   )
 }
 
-export function WorkIdentityPanel({ workspacePath, projectId, shared, projectTitle, projectIdentity, tabId, openLocalFilesSettings, onLocalFilesSettingsOpened, selectedGlobalSecrets, projectLLMConfig, enabledPanels, nativeAgentTools, onNativeAgentToolsChange, onSelectedGlobalSecretsChange, onUpdateIdentity, onDeleteRequest, settingsView = 'identity', skillsPanel, memoryPanel, onSettingsTabChange }: {
+export function WorkIdentityPanel({ workspacePath, projectId, shared, projectTitle, projectIdentity, tabId, openLocalFilesSettings, onLocalFilesSettingsOpened, selectedGlobalSecrets, projectLLMConfig, enabledPanels, nativeAgentTools, onNativeAgentToolsChange, developerTools, onDeveloperToolsChange, onSelectedGlobalSecretsChange, onUpdateIdentity, onDeleteRequest, settingsView = 'identity', skillsPanel, memoryPanel, onSettingsTabChange }: {
   workspacePath: string
   /** A Crew opened by a reader: the project instructions editor is the owner's. */
   shared?: boolean
@@ -243,13 +245,16 @@ export function WorkIdentityPanel({ workspacePath, projectId, shared, projectTit
   nativeAgentTools?: boolean
   /** Omitted for readers: only the Crew owner can change it. */
   onNativeAgentToolsChange?: (enabled: boolean) => Promise<unknown>
+  developerTools?: DeveloperToolsState
+  onDeveloperToolsChange?: (mode: DeveloperToolsMode) => Promise<unknown>
   onSelectedGlobalSecretsChange: (secrets: string[]) => Promise<unknown>
   onUpdateIdentity: (patch: ProductIdentityPatch) => Promise<unknown>
   onDeleteRequest: () => void
 }) {
   const product = useProjectProduct()
   const sessionId = useChatStore(state => state.chatTabs[tabId]?.sessionId || '')
-  const visibleTabs = IDENTITY_TABS.filter(option => (option.value !== 'skills' || skillsPanel != null) && (option.value !== 'memory' || memoryPanel != null) && (option.value !== 'repositories' || (isLocalDeployment() && !shared)) && isWorkIdentityTabEnabled(option.value, enabledPanels))
+  const showRepositoriesTab = isLocalDeployment() && !shared && (developerTools ? developerTools.active : true)
+  const visibleTabs = IDENTITY_TABS.filter(option => (option.value !== 'skills' || skillsPanel != null) && (option.value !== 'memory' || memoryPanel != null) && (option.value !== 'repositories' || showRepositoriesTab) && isWorkIdentityTabEnabled(option.value, enabledPanels))
   const [tab, setTab] = useState<WorkIdentityTab>(settingsView === 'memory' ? 'memory' : 'general')
   useEffect(() => { setTab(settingsView === 'memory' ? 'memory' : 'general') }, [settingsView])
   useEffect(() => {
@@ -296,6 +301,7 @@ export function WorkIdentityPanel({ workspacePath, projectId, shared, projectTit
           onUpdateIdentity={onUpdateIdentity}
         />}
         {activeTab === 'general' && !shared && <div className="mt-4"><ProjectInstructionsCard workspacePath={workspacePath} projectId={projectId} provider={projectLLMConfig?.mode === 'explicit' ? projectLLMConfig.builder_llm?.provider : projectLLMConfig?.provider} model={projectLLMConfig?.builder_llm?.model_id} /></div>}
+        {activeTab === 'general' && developerTools && <div className="mt-4"><DeveloperToolsSetting state={developerTools} onChange={shared ? undefined : onDeveloperToolsChange} shared={shared} /></div>}
         {activeTab === 'general' && product.hasNativeAgentToolsSetting && <div className="mt-4"><NativeAgentToolsSetting enabled={!!nativeAgentTools} onChange={onNativeAgentToolsChange} /></div>}
         {activeTab === 'general' && product.hasIdentity && <div className="mt-4">
           <SettingsCard

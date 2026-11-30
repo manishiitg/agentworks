@@ -36,6 +36,8 @@ export function WorkContextSubmenu({
   dashboardChatTarget,
   workflowMenuRow,
   hasInboxRow,
+  developerToolsHidden = false,
+  onOpenDeveloperToolsSettings,
   onOpen,
   onOpenAutomation,
   onBack,
@@ -53,6 +55,8 @@ export function WorkContextSubmenu({
   dashboardChatTarget?: DashboardChatTarget
   workflowMenuRow: ReactNode
   hasInboxRow: boolean
+  developerToolsHidden?: boolean
+  onOpenDeveloperToolsSettings?: () => void
   onOpen: (item: CrewMenuItem) => void
   onOpenAutomation: (target: string) => void
   onBack: () => void
@@ -75,6 +79,20 @@ export function WorkContextSubmenu({
     {view === 'integrations' ? <div className="space-y-0.5">{integrations.map(renderItem)}</div> : crewFullMenuGroups(inventory).map(({ title, items }, index) =>
       <Group key={`${scope}:${title}`} title={title} count={items.length + (hasInboxRow && items.some(item => item.id === 'schedules') ? 1 : 0)} collapsed defaultOpen={index === 0}>
         {items.map(renderItem)}
+        {title === 'Files & data' && developerToolsHidden && (
+          <p className="px-2 py-1.5 text-[11px] leading-snug text-muted-foreground" data-testid="full-menu-dev-tools-hint">
+            Terminal &amp; Preview are hidden for non-code projects.{' '}
+            {onOpenDeveloperToolsSettings && (
+              <button
+                type="button"
+                onClick={onOpenDeveloperToolsSettings}
+                className="font-medium text-primary underline-offset-2 hover:underline"
+              >
+                Turn on in Settings
+              </button>
+            )}
+          </p>
+        )}
       </Group>
     )}
   </WorkspaceContextCard>
