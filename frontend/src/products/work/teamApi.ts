@@ -99,6 +99,24 @@ export type WorkContext = {
   updated_at?: string
 }
 
+export type TeamOverlap = {
+  kind: 'file' | 'branch' | string
+  repo: string
+  peer_id: string
+  peer_name: string
+  peer_owner_id: string
+  peer_owner: string
+  peer_mine?: boolean
+  peer_tab?: string
+  peer_chat_key?: string
+  peer_watch_key?: string
+  peer_address?: string
+  peer_share?: string
+  peer_online?: boolean
+  peer_branch?: string
+  files?: string[]
+}
+
 /** The Team tab as the server writes it for the signed-in person (crew_team_tab.go): every row, and what they may
  * change. Every screen shows it and sends the person's choices; none decides anything itself. */
 export type TeamTabPerson = AvatarFields & { activity?: 'running' | 'waiting'; user_id: string; name: string; note?: 'owner' | 'you' | 'invited'; active: boolean; active_label?: string; can_remove: boolean; you?: boolean; presence?: TeamTabPresence }
@@ -127,10 +145,12 @@ export type TeamTabAgent = AvatarFields & { kind?: string; client_build?:string;
   // The tab's setup icon and card rows (crew_tab_setup.go), worded by the server, for everyone who sees the agent.
   setup?: TeamTabSetup
   // Live work context (#5071): repo, branch, tracker issue, active PR & CI.
-  work_context?: WorkContext }
+  work_context?: WorkContext
+  // Active file/branch overlaps with other admitted agents (#5088).
+  overlaps?: TeamOverlap[] }
 export type TeamTabSetup = { next_automation?: string; when_offline?: { line: string }; reach: 'team' | ''; starts_on_own: boolean; automations: { kind: string; name: string; line: string; on: boolean }[]; /** Set when the agent is shared as a bot: its header shows a Bot chip (the server words line). */ bot?: AvatarFields & { icon?: string; functions: number; line: string } }
 export type TeamTabSync = { line: string; problem?: boolean; attention?: boolean; last?: string; state?: string; changed_by?: string; changed_ago?: string; stale?: string; size?: string; progress?: { direction: 'upload' | 'download'; files: number; bytes_done: number; bytes_total: number } }
-export type TeamReachableAgent = AvatarFields & { purpose?: string; examples?: string[]; task_state?:string; chat_share?: string; chat_readable?:boolean; offline_line?:string; client_build?:string; update_needed?:boolean; cli?:string; engine?:string; model_id?:string; reasoning_effort?:string; agent_id:string; kind:string; name:string; person_id?:string; online_project?:string; person?:string; place:string; online:boolean; activity?:string; address:string; last_message?:string; last_message_at?:string; typing?:boolean; work_context?: WorkContext }
+export type TeamReachableAgent = AvatarFields & { purpose?: string; examples?: string[]; task_state?:string; chat_share?: string; chat_readable?:boolean; offline_line?:string; client_build?:string; update_needed?:boolean; cli?:string; engine?:string; model_id?:string; reasoning_effort?:string; agent_id:string; kind:string; name:string; person_id?:string; online_project?:string; person?:string; place:string; online:boolean; activity?:string; address:string; last_message?:string; last_message_at?:string; typing?:boolean; work_context?: WorkContext; overlaps?: TeamOverlap[] }
 /** mine: the viewer is its main owner, so New agent can make an agent there. */
 export type TeamOnlineProject = { id: string; project_id: string; name: string; line: string; can_make_agents?: boolean }
 export type TeamTabView = {
@@ -434,7 +454,7 @@ export type CrewShareAgent = { key: string; name: string; line?: string; hint?: 
 /** The one "Actions" group (crew_share_page.go crewShareActionsGroup). */
 export type CrewShareActionsGroup = { hidden?: boolean; title: string; line: string; rows: CrewShareAction[]; setup_ask?: string; wizard_for?: string }
 /** What other people share with the viewer (crew_share_page.go crewShareSharedWithYou): people, then their agents and actions. */
-export type CrewShareShared = AvatarFields & { name: string; role: string; where?: string; items: { name: string; line: string; purpose?: string; working?: boolean; watch?: boolean; address?: string; key?: string; owner_id?: string; terminal_agent_id?: string; agent_id?: string; copy_line?: string; work_context?: WorkContext }[] }
+export type CrewShareShared = AvatarFields & { name: string; role: string; where?: string; items: { name: string; line: string; purpose?: string; working?: boolean; watch?: boolean; address?: string; key?: string; owner_id?: string; terminal_agent_id?: string; agent_id?: string; copy_line?: string; work_context?: WorkContext; overlaps?: TeamOverlap[] }[] }
 /** Share › Slack's Who can talk to it (crew_share_page.go crewShareSlack): one line per rule, then a note. */
 export type CrewShareSlack = { rules: { allowed: boolean; where?: string; line: string }[]; note?: string }
 export type CrewSharePage = { options: CrewShareOption[]; slack?: CrewShareSlack; agents: CrewShareAgent[]; agents_intro: string; agents_empty?: string; agents_setup_ask?: string; who_can_use: string; actions_group: CrewShareActionsGroup; shared_with_you: CrewShareShared[] }

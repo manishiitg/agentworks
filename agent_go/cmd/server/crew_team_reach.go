@@ -309,6 +309,7 @@ type crewTeamPanelReach struct {
 	crewTeamReachableAgent
 	crewTeamMessagePreview
 	WorkContext *crewTeamWorkContext `json:"work_context,omitempty"`
+	Overlaps    []crewTeamOverlap    `json:"overlaps,omitempty"`
 }
 
 // crewTeamPanelReachFrom projects reach rows already resolved in this request; nil resolves them.
@@ -319,6 +320,7 @@ func crewTeamPanelReachFrom(ctx context.Context, t crewTeam, viewer string, peop
 	}
 	preview := crewTeamAgentMessagePreviews(ctx, t, crewTeamActivityPostsFor(t, viewer))
 	workContext := crewTeamAgentWorkContexts(ctx, t, viewer)
+	overlaps := crewTeamComputeOverlaps(ctx, t, people, viewer, workContext)
 	byID := map[string]crewTeamAgent{}
 	for _, person := range people {
 		for _, agent := range person.Agents {
@@ -333,6 +335,7 @@ func crewTeamPanelReachFrom(ctx context.Context, t crewTeam, viewer string, peop
 		if agent, ok := byID[row.ID]; ok {
 			projected.crewTeamMessagePreview = preview(row.PersonID, agent)
 			projected.WorkContext = workContext(row.PersonID, agent)
+			projected.Overlaps = overlaps[row.ID]
 		}
 		out = append(out, projected)
 	}

@@ -283,6 +283,7 @@ type crewShareSharedEntry struct {
 	AgentID     string               `json:"agent_id,omitempty"`
 	CopyLine    string               `json:"copy_line,omitempty"`
 	WorkContext *crewTeamWorkContext `json:"work_context,omitempty"`
+	Overlaps    []crewTeamOverlap    `json:"overlaps,omitempty"`
 }
 
 // crewShareSharedWithYou lists the agents other people share with the viewer, from the Team tab's own rows, and the
@@ -336,7 +337,7 @@ func crewShareSharedWithYou(t crewTeam, viewer string, rows []crewTeamTabAgent, 
 		case a.Place != "mac" && p.Where == "":
 			p.Where = "agents on the server"
 		}
-		entry := crewShareSharedEntry{Name: a.Name, Line: line, Purpose: strings.TrimSpace(a.Purpose), Working: a.Activity == "running", Watch: crewChatShareReadable(a.ChatShare), Address: a.Address, Key: firstNonEmptyTrimmed(a.WatchKey, a.Key), OwnerID: a.OwnerID, WorkContext: a.WorkContext}
+		entry := crewShareSharedEntry{Name: a.Name, Line: line, Purpose: strings.TrimSpace(a.Purpose), Working: a.Activity == "running", Watch: crewChatShareReadable(a.ChatShare), Address: a.Address, Key: firstNonEmptyTrimmed(a.WatchKey, a.Key), OwnerID: a.OwnerID, WorkContext: a.WorkContext, Overlaps: a.Overlaps}
 		if registered, ok := t.Agents[a.Key]; ok {
 			if crewAgentSelfForkAdmit(t, viewer, registered) == nil {
 				entry.AgentID = registered.ID

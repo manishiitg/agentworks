@@ -4,6 +4,7 @@ import { remoteProjectConnection } from '../../utils/remoteSessions'
 import { hasDesktopConnections, useConnectedWorkStore } from '../../stores/useConnectedWorkStore'
 import { TeammateChatIdentity } from '../../products/work/TeammateChatIdentity'
 import { ChatPresencePills } from '../../products/work/ChatPresencePills'
+import { OverlapChip } from '../../products/work/OverlapChip'
 import { OnlineAgentLine } from '../../products/work/OnlineAgentLine'
 import { PendingAgentForks } from './PendingAgentForks'
 import { LocalMcpImportDialog } from '../../products/work/LocalMcpImport'
@@ -712,8 +713,14 @@ export function ProjectAgentTabs({ tabs, listed, canonicalTabId, projectName, al
       <div className="ml-auto flex shrink-0 items-center gap-1.5">
         {surface === 'work' && !watchingOther && openTab && teamState.target && (() => {
           const ownTeamRow = teamAgentForTab(teamState, openTab.metadata?.agentProfileConversationKey, openTab.tabId === canonicalTabId, true)
-          if (!ownTeamRow?.in_team || ownTeamRow.chat_share === 'agent') return null
-          return <ChatPresencePills target={teamState.target} agentId={ownTeamRow.id} sessionId={openTab.sessionId ?? undefined} isOwner chatTogether={ownTeamRow.chat_share === 'write'} />
+          if (!ownTeamRow) return null
+          const showPresence = ownTeamRow.in_team && ownTeamRow.chat_share !== 'agent'
+          const showOverlap = Boolean(ownTeamRow.overlaps?.length)
+          if (!showPresence && !showOverlap) return null
+          return <>
+            {showOverlap && <OverlapChip overlaps={ownTeamRow.overlaps} interactive target={teamState.target} team={teamState} projectId={openTab.metadata?.agentProfileProjectId} myBranch={ownTeamRow.work_context?.branch} hasOwnAgent={(teamState.view?.agents || []).some(a => a.mine && Boolean(a.address))} />}
+            {showPresence && <ChatPresencePills target={teamState.target} agentId={ownTeamRow.id} sessionId={openTab.sessionId ?? undefined} isOwner chatTogether={ownTeamRow.chat_share === 'write'} />}
+          </>
         })()}
         <PendingAgentForks state={teamState} />
       </div>

@@ -29,7 +29,8 @@ import (
 type crewMacTeamTab struct {
 	InitialInTeam *bool
 	crewTeamMessagePreview
-	WorkContext    *crewTeamWorkContext `json:"work_context,omitempty"`
+	WorkContext    *crewTeamWorkContext  `json:"work_context,omitempty"`
+	WorkFiles      []crewTeamWorkFileSet `json:"-"` // ephemeral in-memory only; never written to *-mac-tabs.json
 	Person         string               // whose Mac it is
 	Tab            string // "main" or the Mac tab id
 	ConversationID string // the Mac conversation, as the relay addresses it
@@ -271,6 +272,7 @@ func readPersonMacTabsNow(ctx context.Context, person, project, pair string, wit
 				InitialInTeam:          row.TeamNewInTeam,
 				crewTeamMessagePreview: row.crewTeamMessagePreview,
 				WorkContext:            row.WorkContext.sanitize(),
+				WorkFiles:              sanitizeWorkFileSets(row.WorkFiles, time.Now()),
 				Person:                 person,
 				Tab:                    id,
 				ConversationID:         row.ConversationID,
@@ -324,16 +326,22 @@ func saveCrewMacTabs(project, person string, tabs []crewMacTeamTab) {
 	if err != nil {
 		return
 	}
+	// Strip ephemeral WorkFiles before comparing or writing so active-file churn
+	// never touches disk (and *-mac-tabs.json never stores file paths).
+	cleanTabs := slices.Clone(tabs)
+	for i := range cleanTabs {
+		cleanTabs[i].WorkFiles = nil
+	}
 	crewMacTabsSaveMu.Lock()
 	defer crewMacTabsSaveMu.Unlock()
 	saved := map[string][]crewMacTeamTab{}
 	if raw, err := os.ReadFile(p); err == nil {
 		_ = json.Unmarshal(raw, &saved)
 	}
-	if old, ok := saved[person]; ok && reflect.DeepEqual(old, tabs) {
+	if old, ok := saved[person]; ok && reflect.DeepEqual(old, cleanTabs) {
 		return
 	}
-	saved[person] = tabs
+	saved[person] = cleanTabs
 	if err = fsutil.WriteJSONAtomic(p, saved, 0o600); err != nil {
 		log.Printf("[CREW_TEAM] project=%s event=mac_tabs_not_saved reason=%q", project, err)
 	}

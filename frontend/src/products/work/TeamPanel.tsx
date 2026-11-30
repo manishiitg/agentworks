@@ -1,6 +1,7 @@
 import { agentPurposeTooltip } from '../../utils/agentPurposeTooltip'
-import type { TeamOnlineProject, TeamTabPerson, WorkContext } from './teamApi'
+import type { TeamOnlineProject, TeamOverlap, TeamTabPerson, WorkContext } from './teamApi'
 import { WorkContextChip } from './WorkContextChip'
+import { OverlapChip } from './OverlapChip'
 import { CodingCliIcon } from '../../components/chat/CodingCliIcon'
 import { AgentPlaceMark } from '../../components/chat/AgentIcon'
 import { Avatar, type AvatarFields } from '../../components/ui/Avatar'
@@ -16,6 +17,7 @@ export type TeamPanelAgent = AvatarFields & {
  online: boolean; place: string; activity?: string; last_message?: string; last_message_at?: string; typing?: boolean
  task_state?: string; chat_readable?: boolean; offline_line?: string; chat_share?: string; can_pair_write?: boolean; presence_count?: number
  work_context?: WorkContext
+ overlaps?: TeamOverlap[]
 }
 export type TeamPanelShared = { key: string; name: string; chosen?: number }
 export type TeamPanelEvent = { id: string; kind: string; at: string; title: string; verb: string; line?: string; private?: boolean; unseen?:boolean;today?:boolean; cli?:string; bridge?:{thread_id:string;can_open:boolean}; task?:string; task_title?:string; task_state?:string }
@@ -61,7 +63,7 @@ export function TeamPanel({scope,connection,agents,onAsk,people=[],selectedPerso
   <Avatar {...row} name={person(row)} className="mt-0.5 h-6 w-6 shrink-0 text-[10px]"/><AgentPlaceMark place={row.place==='server'?'server':'mac'}/>
   <span className="min-w-0 flex-1"><span className="flex min-w-0 items-center gap-1.5"><span className="truncate text-xs font-medium">{name(row)}{row.update_needed&&<span> · Update needed</span>}</span>{!row.mine&&row.can_pair_write&&<span title="Chat together: join and send messages directly in this chat" className="shrink-0 rounded-full border border-emerald-500/35 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-medium leading-none text-emerald-700 dark:text-emerald-400">Chat together</span>}{!row.mine&&row.chat_share==='agent'&&<span title="Agent only: ask it or hand it work; its chat stays with its person" className="shrink-0 rounded-full bg-muted/70 px-1.5 py-0.5 text-[10px] font-medium leading-none text-muted-foreground">Agent only</span>}</span>
    {row.purpose && <span className="block text-xs text-muted-foreground">{row.purpose}</span>}
-   {row.work_context && <span className="mt-0.5 block"><WorkContextChip workContext={row.work_context} compact /></span>}
+   {(row.work_context || !!row.overlaps?.length) && <span className="mt-0.5 flex flex-wrap items-center gap-1">{row.work_context && <WorkContextChip workContext={row.work_context} compact />}{!!row.overlaps?.length && <OverlapChip overlaps={row.overlaps} compact />}</span>}
    {!!row.examples?.length && <span className="block text-xs text-muted-foreground">Ask me to: {row.examples.join(' · ')}</span>}
    <span className="block truncate text-[10px] text-muted-foreground">{runtime(row)}</span>
    <span className={`block truncate text-[11px] ${row.activity==='waiting'?'text-amber-600 dark:text-amber-400':working(row)?'text-emerald-600 dark:text-emerald-400':'text-muted-foreground'}`}>
@@ -86,7 +88,7 @@ export function TeamPanel({scope,connection,agents,onAsk,people=[],selectedPerso
     <AgentPlaceMark place={row.place==='server'?'server':'mac'}/>
    </span>
    <span className="block w-full min-w-0 truncate pl-3 text-[11px] text-muted-foreground">{primaryLine}</span>
-   {row.work_context&&<span className="block w-full min-w-0 pl-3 pt-0.5"><WorkContextChip workContext={row.work_context} compact/></span>}
+   {(row.work_context||!!row.overlaps?.length)&&<span className="flex w-full min-w-0 flex-wrap items-center gap-1 pl-3 pt-0.5">{row.work_context&&<WorkContextChip workContext={row.work_context} compact/>}{!!row.overlaps?.length&&<OverlapChip overlaps={row.overlaps} compact/>}</span>}
    {secondaryPurpose&&<span className="block w-full min-w-0 truncate pl-3 text-[10.5px] text-muted-foreground/75">{secondaryPurpose}</span>}
   </button>
  }
@@ -137,7 +139,7 @@ export function TeamPanel({scope,connection,agents,onAsk,people=[],selectedPerso
        <span className="min-w-0 flex-1 truncate">{person(row)} · {row.online?(working(row)?status(row):'waiting to chat'):'offline'}</span>
        {!!row.presence_count&&row.online&&<span className="shrink-0 text-[10px] font-medium text-emerald-700 dark:text-emerald-400">{row.presence_count} here</span>}
       </span>
-      {row.work_context&&<span className="block w-full min-w-0"><WorkContextChip workContext={row.work_context} compact/></span>}
+      {(row.work_context||!!row.overlaps?.length)&&<span className="flex w-full min-w-0 flex-wrap items-center gap-1">{row.work_context&&<WorkContextChip workContext={row.work_context} compact/>}{!!row.overlaps?.length&&<OverlapChip overlaps={row.overlaps} compact/>}</span>}
      </button>)}
     </section>}
     {workingGroups.length>0?<section aria-label="Working now" className="space-y-2">

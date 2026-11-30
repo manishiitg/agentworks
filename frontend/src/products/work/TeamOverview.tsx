@@ -2,11 +2,11 @@ import { useEffect, useState } from 'react'
 import { useLiveRefetch } from '../../hooks/useLiveRefetch'
 import { captureChatIdentity, isChatIdentityCurrent } from '../../utils/chatIdentity'
 import { timeAgo } from '../../components/scheduler/scheduleRuns/helpers'
-import { teamFailure, teamRequest, type TeamTarget, type WorkContext } from './teamApi'
+import { teamFailure, teamRequest, type TeamOverlap, type TeamTarget, type WorkContext } from './teamApi'
 
 // What a Team is doing now and got done (#3900). The server builds every line, count and grouping; this only shows them.
 export type TeamOverviewCounts = { chats: number; decisions: number; tokens: number }
-export type TeamOverviewNow = { agent: string; person: string; user_id?: string; title?: string; team?: string; work_context?: WorkContext }
+export type TeamOverviewNow = { agent: string; person: string; user_id?: string; title?: string; team?: string; work_context?: WorkContext; overlaps?: TeamOverlap[] }
 export type TeamOverviewItem = { kind: string; person: string; user_id?: string; line: string; at: string }
 export type TeamOverviewPerson = { user_id: string; person: string; network?: string; working: number; now: TeamOverviewNow[]; teams: string[]; counts: TeamOverviewCounts; done?: string; last?: TeamOverviewItem | null }
 export type TeamOverview = {
