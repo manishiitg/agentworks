@@ -52,6 +52,23 @@ describe('protected deep-link boundary', () => {
     } finally { await act(async () => root.unmount()); host.remove() }
   })
 
+  it('switches a window on this Mac to the member Mac copy without reloading it', async () => {
+    // Opening a Team project from the Team monitor reloaded the whole app window (#5030).
+    window.__APP_RUNTIME_CONFIG__ = { enabledProductSurfaces: ['work'] }
+    const open = vi.fn().mockResolvedValue(undefined)
+    window.electronAPI = { getDesktopConnection: () => 'local', openDesktopConnection: open } as unknown as typeof window.electronAPI
+    mocks.member.mockResolvedValue({ project_id: 'member-local' })
+    mocks.resolve.mockResolvedValue(vi.fn())
+    window.history.replaceState({}, '', '/projects/team-online')
+    const host = document.createElement('div'); document.body.append(host)
+    const root = createRoot(host)
+    try {
+      await act(async () => root.render(<ProductRouteBoundary account="member" allowedProducts={['work']}>Mac copy</ProductRouteBoundary>))
+      expect(open).not.toHaveBeenCalled()
+      expect(window.location.pathname).toBe('/projects/member-local')
+    } finally { await act(async () => root.unmount()); host.remove() }
+  })
+
   it('falls through a failed member lookup but still requires ordinary route admission', async () => {
     // PLAT-746-865: a local lookup failure must not block an otherwise available Crew.
     window.__APP_RUNTIME_CONFIG__ = { enabledProductSurfaces: ['work'] }

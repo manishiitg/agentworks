@@ -19,6 +19,7 @@ import { installWorkspaceStateFlush, queueWorkspaceState } from '../hooks/useWor
 import { restoreWorkspaceChat } from '../utils/restoreWorkspaceChat'
 import { workConversationKey } from '../utils/workConversationKey'
 import { hasQueuedTeammateAgent, retargetQueuedTeammateAgent } from '../products/work/queuedTeammateAgent'
+import { unregisterRemoteProject } from '../utils/remoteSessions'
 const ChatMessagePage = lazy(() => import('./chat/ChatMessagePage').then(module => ({ default: module.ChatMessagePage })))
 
 type Status = 'loading' | 'ready' | 'disabled' | 'unavailable' | 'error'
@@ -106,7 +107,15 @@ export function ProductRouteBoundary({ children, account, allowedProducts }: { c
         if (controller.signal.aborted) return
         if (member?.project_id && member.project_id !== route.id) {
           retargetQueuedTeammateAgent(route.id, member.project_id)
-          await window.electronAPI.openDesktopConnection?.('local', productRoutePath({ ...route, id: member.project_id }))
+          const memberPath = productRoutePath({ ...route, id: member.project_id })
+          // A window already on this Mac switches to the Mac copy in place; reloading the window felt like the app restarting.
+          if (window.electronAPI.getDesktopConnection?.() === 'local') {
+            unregisterRemoteProject(member.project_id)
+            window.history.replaceState({}, '', memberPath)
+            window.dispatchEvent(new PopStateEvent('popstate'))
+            return
+          }
+          await window.electronAPI.openDesktopConnection?.('local', memberPath)
           return
         }
       }
