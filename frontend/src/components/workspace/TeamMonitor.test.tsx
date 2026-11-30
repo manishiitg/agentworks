@@ -90,7 +90,7 @@ it('lists active Teams under their server and folds the quiet ones into one line
  }finally{await act(async()=>root.unmount());host.remove()}
 })
 
-it('shows a separate compact active work pill next to Team when own sessions are running, waiting, or stuck, and expands for 4+ agents (#4861, #4895)',async()=>{
+it('shows a separate compact active work pill next to Team when own sessions are running, waiting, or stuck (#4861, #4895)',async()=>{
  f.ownSummary={working:4,needsInput:1,stuck:1,totalCount:5}
  f.list.mockResolvedValue({data:{connections:[]}})
  const host=document.createElement('div'),root=createRoot(host);document.body.append(host)
@@ -105,7 +105,7 @@ it('shows a separate compact active work pill next to Team when own sessions are
   await act(async()=>pill.click())
   const dialog=document.querySelector('[aria-label="Your active work"]')!
   expect(dialog).toBeTruthy()
-  expect(dialog.className).toContain('w-[46rem]')
+  expect(dialog.className).toContain('w-[34rem]')
   expect(dialog.textContent).toContain('Own active list')
  }finally{f.ownSummary={working:0,needsInput:0,stuck:0,totalCount:0};await act(async()=>root.unmount());host.remove()}
 })
