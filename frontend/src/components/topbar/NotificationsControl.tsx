@@ -13,7 +13,8 @@ export default function NotificationsControl() {
   const sidebar = useProductNavigationSidebar()
   const inSettings = useProductSettingsMenu()
   const user = useAuthStore(state => state.user)
-  const active = useAppStore(state => state.adminPage === 'notifications')
+  const adminPage = useAppStore(state => state.adminPage)
+  const active = adminPage === 'notifications' || (adminPage === 'connections' && new URLSearchParams(window.location.search).get('section') === 'notifications')
   const [enabled, setEnabled] = useState<boolean | null>(null)
   useEffect(() => {
     if (!user) return
@@ -45,7 +46,7 @@ export default function NotificationsControl() {
           type="button"
           role={inSettings ? 'menuitem' : undefined}
           data-product-navigation-action
-          onClick={() => openWorkspaceSettings('notifications')}
+          onClick={() => openWorkspaceSettings('connections', 'notifications')}
           aria-label={`Notifications${status ? ` · ${status} on this device` : ''}`}
           aria-pressed={active}
           className={`relative rounded-md p-1.5 transition-colors ${active ? 'bg-primary/10 text-primary' : 'text-muted-foreground hover:bg-muted hover:text-foreground'}`}
