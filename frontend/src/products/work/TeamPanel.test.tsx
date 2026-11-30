@@ -149,27 +149,35 @@ it('shows a selected person in place, working first and idle dimmed, and clears 
  expect(host.querySelector('[aria-label="Working now"]')).toBeNull()
 })
 
-// #4806 & #4809: calm Team section — grouped by person, CLI + Agent-only lock icon, purpose visible, clean Online projects.
-it('renders grouped working rows with Agent-only lock icon, CLI icon, purpose, and clean Online projects',async()=>{
- const openProject=vi.fn()
+// #4806, #4809 & #4929: unified Team section — online projects follow the same Working now + selectable view as teammates.
+it('renders grouped working rows (people + online projects) and opens an online project view like a teammate',async()=>{
+ const openProject=vi.fn(),select=vi.fn()
+ const online=[{id:'project:proj-online',project_id:'proj-online',name:'design-ops online',line:'Online 24/7 on the server'}]
  const rows:TeamPanelAgent[]=[
   {...agents[1],id:'agent-only',name:'perf-monitor',chat_share:'agent',purpose:'Monitors build and server speed',last_message:''},
   {...agents[1],id:'agent-2',name:'release-bot',chat_share:'full',purpose:'Tracks releases',last_message:'Checking release build'},
+  {id:'online-idle',name:'docs-helper',person:'Project: design-ops online',person_id:'project:proj-online/maker',online_project:'proj-online',mine:false,online:true,place:'server',purpose:'Maintains docs',cli:'Claude Code'},
+  {id:'online-run',name:'sync-worker',person:'Project: design-ops online',person_id:'project:proj-online/maker',online_project:'proj-online',mine:false,online:true,place:'server',activity:'running',last_message:'Running check',cli:'Claude Code'},
  ]
  await act(async()=>root.render(
   <TeamPanel
    scope="calm"
    agents={rows}
-   onlineProjects={[{id:'online-1',project_id:'proj-online',name:'design-ops online',line:'Online 24/7 on the server'}]}
+   onlineProjects={online}
    onOpenProject={openProject}
+   onPersonSelect={select}
    onAsk={ask}
    onNavigate={navigate}
   />
  ))
  const workingSection=host.querySelector('[aria-label="Working now"]')!
  expect(workingSection.querySelectorAll('[title="Colleague"]')).toHaveLength(1)
- const workingBtns=workingSection.querySelectorAll('button')
- expect(workingBtns).toHaveLength(2)
+ expect(workingSection.querySelector('[title="design-ops online · Online 24/7 on the server"]')).toBeTruthy()
+ // Online project idle agents stay out of the default live view, matching people.
+ expect(host.querySelector('[aria-label="Online projects this Team uses"]')).toBeNull()
+ expect(host.textContent).not.toContain('docs-helper')
+ const workingBtns=workingSection.querySelectorAll('button[aria-label^="Open"]')
+ expect(workingBtns).toHaveLength(3)
  expect(workingBtns[0].className).toContain('flex-col')
  expect(workingBtns[0].textContent).toContain('perf-monitor')
  expect(workingBtns[0].textContent).toContain('Monitors build and server speed')
@@ -177,13 +185,32 @@ it('renders grouped working rows with Agent-only lock icon, CLI icon, purpose, a
  expect(workingBtns[0].textContent).not.toContain('Agent only')
  expect(workingBtns[1].textContent).toContain('Checking release build')
  expect(workingBtns[1].textContent).toContain('Tracks releases')
- const onlineSection=host.querySelector('[aria-label="Online projects this Team uses"]')!
- expect(onlineSection.textContent).toContain('Online projects')
- expect(onlineSection.textContent).toContain('design-ops online')
- expect(onlineSection.textContent).not.toContain('Online 24/7 on the server')
- expect(onlineSection.textContent).not.toContain('No agents shared with the Team yet.')
- expect(onlineSection.querySelector('[title*="Online 24/7 on the server"]')).toBeTruthy()
+ expect(workingBtns[2].textContent).toContain('sync-worker')
+ expect(workingBtns[2].querySelector('[role="img"][aria-label="Claude Code"]')).toBeTruthy()
  await click('Open ↗')
- expect(openProject).toHaveBeenCalledWith('online-1')
+ expect(openProject).toHaveBeenCalledWith('project:proj-online')
+
+ // Selecting the online project from the header globe shows Working first, then Idle, plus Open ↗ and back.
+ await act(async()=>root.render(
+  <TeamPanel
+   scope="calm"
+   agents={rows}
+   onlineProjects={online}
+   selectedPerson="project:proj-online"
+   onOpenProject={openProject}
+   onPersonSelect={select}
+   onAsk={ask}
+   onNavigate={navigate}
+  />
+ ))
+ const list=host.querySelector('[aria-label="design-ops online\'s agents"]')!
+ const projectBtns=list.querySelectorAll('button[aria-label^="Open"]')
+ expect(projectBtns).toHaveLength(2)
+ expect(projectBtns[0].textContent).toContain('sync-worker')
+ expect(projectBtns[1].textContent).toContain('docs-helper')
+ expect(projectBtns[1].classList.contains('opacity-65')).toBe(true)
+ expect(list.textContent).toContain('Idle')
+ await click('Open ↗');expect(openProject).toHaveBeenCalledTimes(2)
+ await click('Back to working agents');expect(select).toHaveBeenCalledWith(undefined)
 })
 

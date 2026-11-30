@@ -65,17 +65,23 @@ func (api *StreamingAPI) runtimeInfoForAdmittedReach(ctx context.Context, reache
 				}
 			}
 		} else {
-			doc, loaded := docs[owner]
-			if !loaded {
-				source, _ := api.agentDirectorySource(ctx, owner)
-				doc = source.Document
-				docs[owner] = doc
+			registryOwner := owner
+			if project, isProject := crewTeamMemberProjectID(owner); isProject {
+				registryOwner = firstNonEmptyTrimmed(crewTeamProjectMaker(owner), ownerOfCrewProjectID(project))
 			}
-			key := productConversationRegistryEntryKey(crewProfileID, registered.ChatKey)
-			if record, found := doc.Entries[key]; found {
-				row.Info = api.runtimeInfoForRecord(ctx, owner, record, doc.Agents[key])
-				row.Record = &record
-				row.Owner = owner
+			if registryOwner != "" {
+				doc, loaded := docs[registryOwner]
+				if !loaded {
+					source, _ := api.agentDirectorySource(ctx, registryOwner)
+					doc = source.Document
+					docs[registryOwner] = doc
+				}
+				key := productConversationRegistryEntryKey(crewProfileID, registered.ChatKey)
+				if record, found := doc.Entries[key]; found {
+					row.Info = api.runtimeInfoForRecord(ctx, registryOwner, record, doc.Agents[key])
+					row.Record = &record
+					row.Owner = registryOwner
+				}
 			}
 		}
 

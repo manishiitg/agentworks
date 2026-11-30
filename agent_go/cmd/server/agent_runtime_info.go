@@ -220,6 +220,15 @@ func (api *StreamingAPI) runtimeInfoForRecord(ctx context.Context, owner string,
 	if record.ConversationKey == crewOwnerDefaultChatKey(record.ResourceID, owner) || record.ConversationKey == crewOwnerDefaultAgentKey(record.ResourceID) {
 		info.TeamTab = macDefaultTab
 	}
+	if record.Provider != "" {
+		info.CLI, info.Engine = providerAccountProductName(record.Provider), record.Provider
+	}
+	if record.ModelID != "" {
+		info.ModelID = record.ModelID
+	}
+	if record.ReasoningEffort != "" {
+		info.ReasoningEffort = record.ReasoningEffort
+	}
 	if api.agentProfiles == nil && api.projectActions == nil {
 		return info
 	}

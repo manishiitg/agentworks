@@ -33,6 +33,14 @@ it('keeps a many-person Team header bounded to three avatars and counts, with fu
   await act(async()=>root.render(<TeamPanelHeader view={view} onName={name} onToggle={toggle}/>))
   await act(async()=>host.querySelector<HTMLButtonElement>('[title="Open Design workspace"]')!.click());expect(name).toHaveBeenCalledOnce();expect(toggle).not.toHaveBeenCalled()
   await act(async()=>host.querySelector<HTMLButtonElement>('[aria-label="Collapse Team"]')!.click());expect(toggle).toHaveBeenCalledOnce()
+  // #4929: online project globe icons in the header select the project's agents like a teammate avatar.
+  const onlineView={...view,online_projects:[{id:'project:proj-1',project_id:'proj-1',name:'Server Ops',line:'Online 24/7 on the server'}]}
+  await act(async()=>root.render(<TeamPanelHeader view={onlineView} selectedPerson="project:proj-1" onPersonSelect={select}/>))
+  const globe=host.querySelector<HTMLButtonElement>('[aria-label="Show Server Ops\'s agents"]')!
+  expect(globe.getAttribute('aria-pressed')).toBe('true')
+  await act(async()=>globe.click());expect(select).toHaveBeenLastCalledWith(undefined)
+  await act(async()=>root.render(<TeamPanelHeader view={onlineView} onPersonSelect={select}/>))
+  await act(async()=>host.querySelector<HTMLButtonElement>('[aria-label="Show Server Ops\'s agents"]')!.click());expect(select).toHaveBeenLastCalledWith('project:proj-1')
   await act(async()=>root.render(<TeamPanelHeader fallback="Team off"/>))
   expect(host.textContent).toBe('Team off');expect(host.querySelector('[role="img"]')).toBeNull()
  } finally {await act(async()=>root.unmount())}

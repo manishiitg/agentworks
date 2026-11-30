@@ -114,3 +114,73 @@ func TestAgentRuntimeInfoUsesCanonicalTeamReachForInternalNames(t *testing.T) {
 		}
 	}
 }
+
+// #4929: online project agents are registered under project:<id>/<maker>, so
+// runtime projection must read the maker's conversation registry to populate CLI/engine.
+func TestAgentRuntimeInfoResolvesOnlineProjectMakerRegistry(t *testing.T) {
+	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
+	_, _ = newExternalCrewCommandFixture(t)
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
+	chatKey := "online-proj:chat:side-1"
+	makerID := crewTeamProjectMakerID("online-proj", "maker")
+	agentID := "team-agent-online-1"
+	address := crewTeamAgentBridgeAddress(makerID, agentID)
+	team := crewTeam{
+		ProjectID: "team",
+		Name:      "Example Team",
+		OwnerID:   "owner",
+		On:        true,
+		People:    []crewTeamPerson{{UserID: "other"}},
+		Projects:  []crewTeamProject{{ProjectID: "online-proj", Name: "Online"}},
+		Agents: map[string]crewTeamRegisteredAgent{
+			agentID: {
+				ID:      agentID,
+				OwnerID: makerID,
+				Tab:     "side-1",
+				Place:   "server",
+				ChatKey: chatKey,
+				Name:    "Online Worker",
+				InTeam:  true,
+			},
+		},
+	}
+	if err := writeCrewTeamAgentFixture(team); err != nil {
+		t.Fatal(err)
+	}
+	store := defaultProductConversationRegistryStore()
+	entryKey := productConversationRegistryEntryKey(crewProfileID, chatKey)
+	if err := store.writeDocument(t.Context(), productConversationRegistryPath("maker"), productConversationRegistryDocument{
+		Version: productConversationRegistryVersion,
+		Entries: map[string]ProductConversationRecord{
+			entryKey: {
+				ConversationID:  "conv-online-1",
+				ConversationKey: chatKey,
+				ProfileID:       crewProfileID,
+				SessionID:       "sess-online-1",
+				ResourceID:      "online-proj",
+				Provider:        "claude-code",
+				ModelID:         "example-model",
+			},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	api := &StreamingAPI{}
+	got := api.runtimeInfoForAdmittedReach(t.Context(), []crewTeamReachableAgent{{
+		Team:          "team",
+		TeamName:      "Example Team",
+		ID:            agentID,
+		PersonID:      makerID,
+		OnlineProject: "online-proj",
+		Place:         "server",
+		Address:       address,
+		Online:        true,
+	}})
+	row, ok := got[address]
+	if !ok || row.Record == nil || row.Owner != "maker" {
+		t.Fatalf("online project agent did not resolve maker registry: %+v", got)
+	}
+	if row.Info == nil || row.Info.CLI != "Claude Code" || row.Info.Engine != "claude-code" || row.Info.ModelID != "example-model" {
+		t.Fatalf("online project runtime info = %+v, want Claude Code / claude-code / example-model", row.Info)
+	}
+}
