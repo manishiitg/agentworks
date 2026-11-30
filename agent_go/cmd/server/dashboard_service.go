@@ -11,8 +11,11 @@ import (
 	"net/http"
 	"os"
 	"path"
+	"strconv"
 	"strings"
 	"time"
+
+	"golang.org/x/sync/singleflight"
 
 	workshop "github.com/manishiitg/coding-agent-loop/agent_go/pkg/orchestrator/agents/workflow/step_based_workflow"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/workspace"
@@ -188,14 +191,45 @@ func (api *StreamingAPI) dashboardTarget(ctx context.Context, claims *UserClaims
 	}
 	return dashboardTarget{Root: clean, Kind: kind, ID: manifest.ID, Title: manifest.Label, Edit: (access == WorkflowAccessOwner || access == WorkflowAccessWrite) && userAccessForClaims(claims).CanEdit}, nil
 }
+var dashboardListFlight singleflight.Group
+
+func cloneDashboardResult(in dashboards.Result) dashboards.Result {
+	if in.Dashboards != nil {
+		in.Dashboards = append([]dashboards.Dashboard(nil), in.Dashboards...)
+	}
+	return in
+}
+
 func dashboardWorkspaceRequest(ctx context.Context, req dashboards.Request) (dashboards.Result, error) {
-	if !dashboardMutation(req.Action) {
+	isMut := dashboardMutation(req.Action)
+	if !isMut {
 		if publication, e := readPublishedProject(ctx, req.Root); e != nil {
 			return dashboards.Result{}, e
 		} else if publishedDashboardSource(publication) {
 			req.Root = publication.sourceRoot()
 		}
 	}
+	if isMut || (req.Action != "list" && req.Action != "has_published") || req.Guard != nil {
+		return dashboardWorkspaceRequestUncached(ctx, req)
+	}
+	flightKey := getWorkspaceAPIURL() + "\x00" + req.Action + "\x00" + req.Root + "\x00" + strconv.FormatBool(req.IncludeDraft)
+	ch := dashboardListFlight.DoChan(flightKey, func() (any, error) {
+		fetchCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+		defer cancel()
+		return dashboardWorkspaceRequestUncached(fetchCtx, req)
+	})
+	select {
+	case <-ctx.Done():
+		return dashboards.Result{}, ctx.Err()
+	case res := <-ch:
+		if res.Err != nil {
+			return dashboards.Result{}, res.Err
+		}
+		return cloneDashboardResult(res.Val.(dashboards.Result)), nil
+	}
+}
+
+func dashboardWorkspaceRequestUncached(ctx context.Context, req dashboards.Request) (dashboards.Result, error) {
 	var out dashboards.Result
 	data, err := json.Marshal(req)
 	if err != nil {

@@ -810,7 +810,7 @@ func workspaceGitStatusReposUncached(ctx context.Context, realBase string) (_ []
 		cut  bool
 	}
 	results := make([]result, len(dirs))
-	jobs := make(chan struct{}, 4)
+	jobs := make(chan struct{}, 8)
 	var wg sync.WaitGroup
 	for i, dir := range dirs {
 		select {

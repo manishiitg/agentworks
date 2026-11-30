@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/manishiitg/coding-agent-loop/workspace/dashboards"
 	wf "github.com/manishiitg/coding-agent-loop/workspace/workflowfiles"
@@ -49,40 +50,71 @@ func (api *StreamingAPI) handleCrewDashboards(w http.ResponseWriter, r *http.Req
 		WorkspacePath string `json:"workspace_path"`
 		Name          string `json:"name"`
 	}
-	dashboards := []dashboard{}
-	parentReport, err := crewPublishedDashboardExists(r.Context(), root)
-	if err != nil {
-		log.Printf("[CREW_DASHBOARDS] project=%s list failed: %v", root, err)
+	scriptRoots := make([]string, 0, len(records))
+	for _, binding := range records {
+		if binding.CrewRoot == root && binding.Kind == "script" {
+			scriptRoots = append(scriptRoots, binding.Root)
+		}
+	}
+
+	var (
+		parentReport bool
+		parentErr    error
+		results      = make([]*dashboard, len(scriptRoots))
+		errs         = make([]error, len(scriptRoots))
+		wg           sync.WaitGroup
+		sem          = make(chan struct{}, 6)
+	)
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		parentReport, parentErr = crewPublishedDashboardExists(r.Context(), root)
+	}()
+	for i, scriptRoot := range scriptRoots {
+		wg.Add(1)
+		go func(idx int, bRoot string) {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			exists, err := crewPublishedDashboardExists(r.Context(), bRoot)
+			if err != nil {
+				errs[idx] = err
+				return
+			}
+			if !exists {
+				return
+			}
+			manifest, found, err := ReadWorkflowManifest(r.Context(), bRoot)
+			if err != nil {
+				errs[idx] = err
+				return
+			}
+			if !found {
+				return
+			}
+			name := strings.TrimSpace(manifest.Label)
+			if name == "" {
+				name = "Workflow dashboard"
+			}
+			results[idx] = &dashboard{bRoot, name}
+		}(i, scriptRoot)
+	}
+	wg.Wait()
+	if parentErr != nil {
+		log.Printf("[CREW_DASHBOARDS] project=%s list failed: %v", root, parentErr)
 		http.Error(w, "Could not load dashboards.", 500)
 		return
 	}
-	for _, binding := range records {
-		if binding.CrewRoot != root || binding.Kind != "script" {
-			continue
-		}
-		exists, err := crewPublishedDashboardExists(r.Context(), binding.Root)
-		if err != nil {
-			log.Printf("[CREW_DASHBOARDS] project=%s list failed: %v", root, err)
+	dashboards := []dashboard{}
+	for i, res := range results {
+		if errs[i] != nil {
+			log.Printf("[CREW_DASHBOARDS] project=%s list failed: %v", root, errs[i])
 			http.Error(w, "Could not load dashboards.", 500)
 			return
 		}
-		if !exists {
-			continue
+		if res != nil {
+			dashboards = append(dashboards, *res)
 		}
-		manifest, found, err := ReadWorkflowManifest(r.Context(), binding.Root)
-		if err != nil {
-			log.Printf("[CREW_DASHBOARDS] project=%s list failed: %v", root, err)
-			http.Error(w, "Could not load dashboards.", 500)
-			return
-		}
-		if !found {
-			continue
-		}
-		name := strings.TrimSpace(manifest.Label)
-		if name == "" {
-			name = "Workflow dashboard"
-		}
-		dashboards = append(dashboards, dashboard{binding.Root, name})
 	}
 	sort.Slice(dashboards, func(i, j int) bool {
 		if dashboards[i].Name == dashboards[j].Name {

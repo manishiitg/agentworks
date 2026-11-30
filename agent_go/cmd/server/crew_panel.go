@@ -297,19 +297,29 @@ func (c *crewPanelCache) aged(key crewPanelCacheKey) (crewPanelSection, time.Dur
 	return v.section, time.Since(v.at), true
 }
 
+// crewPanelDirtyFastWait bounds how long a dirty background section (such as
+// changes after a file edit) waits synchronously for a fresh read before
+// returning the prior snapshot while the refresh completes in the background.
+var crewPanelDirtyFastWait = 250 * time.Millisecond
+
 // refreshInBackground re-reads one section off the request and stores a good answer. A read already in flight for the
 // section is not repeated. base carries the caller's identity but not the request's cancellation.
 func (c *crewPanelCache) refreshInBackground(base context.Context, key crewPanelCacheKey, source crewPanelSource, limit time.Duration) {
+	c.refreshInBackgroundNotify(base, key, source, limit)
+}
+
+func (c *crewPanelCache) refreshInBackgroundNotify(base context.Context, key crewPanelCacheKey, source crewPanelSource, limit time.Duration) <-chan struct{} {
 	c.mu.Lock()
 	if c.refreshing == nil {
 		c.refreshing = map[crewPanelCacheKey]bool{}
 	}
 	if c.refreshing[key] {
 		c.mu.Unlock()
-		return
+		return nil
 	}
 	c.refreshing[key] = true
 	c.mu.Unlock()
+	done := make(chan struct{})
 	go func() {
 		started := time.Now()
 		var err error
@@ -321,6 +331,7 @@ func (c *crewPanelCache) refreshInBackground(base context.Context, key crewPanel
 			c.mu.Lock()
 			delete(c.refreshing, key)
 			c.mu.Unlock()
+			close(done)
 			log.Printf("[CREW_PANEL] project=%s section=%s background_refresh ok=%t ms=%d", key.project, source.id, err == nil, time.Since(started).Milliseconds())
 		}()
 		ctx, cancel := context.WithTimeout(base, limit)
@@ -340,6 +351,7 @@ func (c *crewPanelCache) refreshInBackground(base context.Context, key crewPanel
 			c.putAt(key, section, started)
 		}
 	}()
+	return done
 }
 
 // dropBefore forgets a snapshot taken before at, so the next read waits for a current one.
@@ -410,9 +422,14 @@ func (c *crewPanelCache) collect(ctx context.Context, key crewPanelCacheKey, sou
 				stamps[i] = stamp
 			}
 		}
+		var dirtyFallback *crewPanelSection
 		if !source.noCache && source.refreshFor > 0 {
 			if source.id == "changes" {
 				if marked, ok := crewPanelChangesDirty.Load(key.project); ok && source.background {
+					if old, age, held := c.aged(k); held && age < crewPanelBackgroundKeep {
+						old.refreshAt = time.Time{}
+						dirtyFallback = &old
+					}
 					c.dropBefore(k, marked.(time.Time))
 				}
 			}
@@ -425,7 +442,7 @@ func (c *crewPanelCache) collect(ctx context.Context, key crewPanelCacheKey, sou
 				out[i] = previous
 				continue
 			}
-			if source.background {
+			if source.background && dirtyFallback == nil {
 				// Older than refreshFor but still held: show it now and read the new one in the background.
 				if old, age, held := c.aged(k); held && age < crewPanelBackgroundKeep {
 					old.refreshAt = time.Time{}
@@ -434,6 +451,31 @@ func (c *crewPanelCache) collect(ctx context.Context, key crewPanelCacheKey, sou
 					continue
 				}
 			}
+		}
+		if dirtyFallback != nil {
+			fallback := *dirtyFallback
+			pending[i] = true
+			go func(i int, source crewPanelSource, secKey crewPanelCacheKey, fallback crewPanelSection) {
+				began := time.Now()
+				done := c.refreshInBackgroundNotify(base, secKey, source, firstPositive(source.timeout, timeout))
+				if done != nil && crewPanelDirtyFastWait > 0 {
+					timer := time.NewTimer(crewPanelDirtyFastWait)
+					select {
+					case <-done:
+						timer.Stop()
+						if fresh, found := c.previous(secKey, source.refreshFor); found {
+							fresh.refreshAt = time.Time{}
+							results <- result{i, fresh, nil, time.Since(began)}
+							return
+						}
+					case <-timer.C:
+					case <-ctx.Done():
+						timer.Stop()
+					}
+				}
+				results <- result{i, fallback, nil, time.Since(began)}
+			}(i, source, k, fallback)
+			continue
 		}
 		pending[i] = true
 		go func(i int, source crewPanelSource) {
