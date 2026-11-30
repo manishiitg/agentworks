@@ -9,13 +9,17 @@ import { UpdateAvailableBar } from './components/UpdateAvailableBar'
 import { applyRuntimeBranding } from './runtime-branding'
 import { useCapabilitiesStore } from './stores/useCapabilitiesStore'
 import { clearStaleChunkReloadFlag, reloadOnceForStaleChunk } from './utils/staleChunkReload'
+import { lazy, Suspense } from 'react'
+import { CHAT_VISUAL_IMAGE_PATH } from './pages/chatVisualImageLink'
 
 applyRuntimeBranding(window.__APP_RUNTIME_CONFIG__ as Parameters<typeof applyRuntimeBranding>[0])
 
 // Kick off the capabilities load at app entry (this always runs on a full load),
 // independent of any component mount. The store retries until the backend answers,
 // so capabilities can't be left empty by frontend-faster-than-backend startup timing.
-void useCapabilitiesStore.getState().fetchCapabilities()
+// The chat visual image page (#4984) draws one visual from its link and needs no server or sign-in.
+const chatVisualImage = window.location.pathname === CHAT_VISUAL_IMAGE_PATH
+if (!chatVisualImage) void useCapabilitiesStore.getState().fetchCapabilities()
 
 // "ResizeObserver loop completed with undelivered notifications." is a
 // Chromium-only diagnostic, not a real failure: it fires whenever a
@@ -61,7 +65,9 @@ window.addEventListener('load', () => clearStaleChunkReloadFlag())
 window.addEventListener('error', (e) => reportRendererError('window.error', e.error ?? e.message))
 window.addEventListener('unhandledrejection', (e) => reportRendererError('unhandledrejection', e.reason))
 
-createRoot(document.getElementById('root')!).render(
+const ChatVisualImage = lazy(() => import('./pages/ChatVisualImage'))
+
+createRoot(document.getElementById('root')!).render(chatVisualImage ? <Suspense fallback={null}><ChatVisualImage /></Suspense> :
   <ErrorBoundary onError={(error) => reportRendererError('react', error)}>
     <ServerConnectionStatus>
       <UpdateAvailableBar />
