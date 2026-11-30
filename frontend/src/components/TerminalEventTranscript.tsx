@@ -41,6 +41,7 @@ import {
   transcriptServerPosition,
   collapseTurnFailures,
   turnFailureText,
+  isCancelledTurnFailure,
   internalTranscriptMessageTitle,
   isExecutionPromptTranscriptMessage,
   isInternalTranscriptMessage,
@@ -340,6 +341,7 @@ const TranscriptEvent: React.FC<{
   // A failed turn: one card, in plain words, with the raw error behind a
   // disclosure. collapseTurnFailures already reduced the server's three
   // failure events to the last one.
+  if (isCancelledTurnFailure(event)) return null
   const failureText = turnFailureText(event)
   if (failureText) {
     return <TurnFailureMessage sessionId={event.session_id || ''} eventId={event.id} failure={normalizeProductChatFailure(failureText, failureHints(payload))} timestamp={timestamp} onRetry={onRetryLastMessage} />
