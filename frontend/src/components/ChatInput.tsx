@@ -3652,19 +3652,11 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
                 {(nativePlanSupported || (nativeGoalSupported && !isViewOnly) || (agentProfileId === 'work' && tabSessionId)) && <ChatModeMenu key={tabSessionId || activeTabId || 'chat-mode'} sessionId={agentProfileId === 'work' ? tabSessionId || undefined : undefined} projectId={agentProfileId === 'work' ? agentProfileProjectId || undefined : undefined}
                   plan={nativePlanSupported ? { on: planOn } : undefined} planReady={planReady} onPlanToggle={togglePlanMode} onStart={startPlannedWork}
                   goal={nativeGoalSupported && !isViewOnly ? { on: goalOn, running: chatGoal?.goal?.status === 'active' ? { objective: chatGoal.goal.objective, stopOnly: chatGoal.provider === 'agy-cli' } : undefined } : undefined}
-                  onGoalToggle={toggleGoalMode} onGoalCommand={onGoalCommand} />}
+                  onGoalToggle={toggleGoalMode} onGoalCommand={onGoalCommand}
+                  onReviewWith={agentProfileId === 'work' && activeTabId && tabSessionId && !isViewOnly && activeTab?.metadata?.agentProfileTabCanWrite !== false && activeTab?.metadata?.agentProfileConversationKey && !activeTab.metadata.isScheduledRun && !activeTab.metadata.isBotRun
+                    ? () => openReviewPicker(activeTabId, { target: 'reply' })
+                    : undefined} />}
                 {agentProfileId === 'work' && tabSessionId && <ContextRing sessionId={tabSessionId} busy={isTurnInFlight} />}
-                {agentProfileId === 'work' && activeTabId && tabSessionId && !isViewOnly && activeTab?.metadata?.agentProfileTabCanWrite !== false && activeTab?.metadata?.agentProfileConversationKey && !activeTab.metadata.isScheduledRun && !activeTab.metadata.isBotRun && (
-                  <button
-                    type="button"
-                    data-testid="composer-review-with-button"
-                    title="Ask another connected model to review the latest reply (/review)"
-                    onClick={() => openReviewPicker(activeTabId, { target: 'reply' })}
-                    className="rounded px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                  >
-                    Review with…
-                  </button>
-                )}
                 {agentProfileId === 'work' && <CodeChatConnectionStatus sessionId={activeTab?.sessionId || ''} />}
                 {/* A Code/Crew tab names its account: global:<provider> (or empty: the selected provider's server account) is a shared account with its own limit; anything else is the person's own. */}
                 <SharedTokenUsageChip accountProvider={sharedAccountProvider(activeTab?.metadata?.agentProfileConnectionID
