@@ -395,10 +395,10 @@ func loadProviderAccountSettings(ctx context.Context) (providerAccountSettings, 
 // turn reads them; a failure here only means the first use reads them.
 func preloadProviderAccountSettings() {
 	if _, err := loadProviderAccountSettings(context.Background()); err != nil {
-		log.Printf("[PROVIDER_ACCOUNT] settings not loaded at start (will load on first use): %v", err)
+		log.Printf("[PROVIDER_ACCOUNT] event=load_failed target=settings reason=startup_read error=%v", err)
 	}
 	if _, err := loadProviderConnections(context.Background()); err != nil {
-		log.Printf("[PROVIDER_ACCOUNT] account registry not loaded at start (will load on first use): %v", err)
+		log.Printf("[PROVIDER_ACCOUNT] event=load_failed target=registry reason=startup_read error=%v", err)
 	}
 }
 
@@ -443,7 +443,7 @@ func effectiveServerAccountAvailability(ctx context.Context, provider string) (s
 		// one) applies, so a deployment with no settings never fails a turn.
 		settings, settingsErr := loadProviderAccountSettings(ctx)
 		if settingsErr != nil {
-			log.Printf("[PROVIDER_ACCOUNT] admin settings unreadable, using the installation policy for %s: %v", provider, settingsErr)
+			log.Printf("[PROVIDER_ACCOUNT] event=settings_fallback provider=%s reason=settings_unreadable error=%v", provider, settingsErr)
 		}
 		if override := settings.AvailableTo[provider]; override != nil {
 			result.AvailableTo, result.Source = *override, "admin"
@@ -582,7 +582,7 @@ func (api *StreamingAPI) describeProviderAccountRun(ctx context.Context, scope p
 // Users saw only "provider connection does not match selected provider" (server B 2026-10-09, Pi key accounts) and the
 // server logged nothing, so the pairing could not be seen. It logs both providers and says what to do.
 func providerAccountMismatch(principal, id, turnProvider, accountProvider string, run providerAccountRun) error {
-	log.Printf("[PROVIDER_ACCOUNT] provider mismatch for %q (%s): account %s belongs to %s, the turn runs on %s", principal, run.Label, id, accountProvider, turnProvider)
+	log.Printf("[PROVIDER_ACCOUNT] event=refused provider=%s account=%s account_provider=%s person=%s run=%s reason=provider_mismatch", turnProvider, id, accountProvider, principal, run.Label)
 	return fmt.Errorf("this chat is set to a %s account but is running on %s. Pick the account again in the model menu in the message box; your next message uses it", providerAccountProductName(accountProvider), providerAccountProductName(turnProvider))
 }
 
@@ -634,7 +634,8 @@ func (api *StreamingAPI) admitProviderAccount(ctx context.Context, scope provide
 	// A model that names no account keeps today's provider rules; an account
 	// named explicitly must belong to an enabled provider.
 	if !strings.HasPrefix(id, llmguard.ServerDefaultConnectionPrefix) && !providerEnabled(provider) {
-		log.Printf("[PROVIDER_ACCOUNT] %s refused for %q: provider not enabled on this server", provider, scope.Principal)
+		logOnChange("provider_account|refused|disabled|"+provider+"|"+scope.Principal,
+			"[PROVIDER_ACCOUNT] event=refused provider=%s person=%s reason=provider_disabled", provider, scope.Principal)
 		return nil, fmt.Errorf("provider is not enabled")
 	}
 	run := api.describeProviderAccountRun(ctx, scope)
@@ -644,20 +645,24 @@ func (api *StreamingAPI) admitProviderAccount(ctx context.Context, scope provide
 		}
 		availability, err := effectiveServerAccountAvailability(ctx, provider)
 		if err != nil {
-			log.Printf("[PROVIDER_ACCOUNT] %s server account denied for %q: %v", provider, scope.Principal, err)
+			log.Printf("[PROVIDER_ACCOUNT] event=denied provider=%s account=global:%s person=%s reason=policy_unreadable error=%v", provider, provider, scope.Principal, err)
 			return nil, fmt.Errorf("the %s server account policy cannot be read", provider)
 		}
 		if !availability.AvailableTo.admits(scope.Principal) {
-			log.Printf("[PROVIDER_ACCOUNT] %s server account denied for %q (%s): available to %s", provider, scope.Principal, run.Product, availability.Text)
-			name, audience := providerAccountProductName(provider), "chosen people"
+			name, audience, reason := providerAccountProductName(provider), "chosen people", "not_chosen"
 			if len(availability.AvailableTo.Users) == 0 {
-				audience = "admins"
+				audience, reason = "admins", "admins_only"
 			}
+			logOnChange("provider_account|denied|"+provider+"|"+scope.Principal,
+				"[PROVIDER_ACCOUNT] event=denied provider=%s account=global:%s person=%s product=%s reason=%s",
+				provider, provider, scope.Principal, run.Product, reason)
 			return nil, fmt.Errorf("The company %s sign-in is only for %s, and you are not one of them. Sign in with your own %s account (Settings → AI accounts → Add your account), or pick another AI program for this chat in Models", name, audience, name)
 		}
 		if settings, err := loadProviderAccountSettings(ctx); err == nil && settings.Paused[provider] {
 			name := providerAccountProductName(provider)
-			log.Printf("[PROVIDER_ACCOUNT] %s server account refused for %q (%s): paused", provider, scope.Principal, run.Product)
+			logOnChange("provider_account|refused|paused|global:"+provider+"|"+scope.Principal,
+				"[PROVIDER_ACCOUNT] event=refused provider=%s account=global:%s person=%s product=%s reason=paused",
+				provider, provider, scope.Principal, run.Product)
 			return nil, fmt.Errorf("The company %s account is paused. Resume it in Settings → AI accounts, or pick another account for this chat", name)
 		}
 		// Per-user token limits count and cap server accounts only: this
@@ -665,11 +670,11 @@ func (api *StreamingAPI) admitProviderAccount(ctx context.Context, scope provide
 		// A Slack channel turn is limited by its target's owner (PLAT-698).
 		if owner := tokenLimitOwnerForScope(ctx, scope); owner != scope.Principal {
 			if err := api.botRouteTokenLimitRefusal(ctx, owner, provider, run); err != nil {
-				log.Printf("[PROVIDER_ACCOUNT] %s server account refused for %q (%s): owner %q is at a token limit", provider, scope.Principal, run.Product, owner)
+				log.Printf("[PROVIDER_ACCOUNT] event=refused provider=%s account=global:%s person=%s owner=%s product=%s reason=owner_token_limit", provider, provider, scope.Principal, owner, run.Product)
 				return nil, err
 			}
 		} else if err := api.sharedAccountTokenLimitRefusal(ctx, scope.Principal, provider); err != nil {
-			log.Printf("[PROVIDER_ACCOUNT] %s server account refused for %q (%s): token limit reached", provider, scope.Principal, run.Product)
+			log.Printf("[PROVIDER_ACCOUNT] event=refused provider=%s account=global:%s person=%s product=%s reason=token_limit", provider, provider, scope.Principal, run.Product)
 			return nil, err
 		}
 		return nil, nil
@@ -693,24 +698,35 @@ func (api *StreamingAPI) admitProviderAccount(ctx context.Context, scope provide
 			return nil, providerAccountMismatch(principal, record.ID, provider, record.Provider, run)
 		}
 		if personalProviderConnectionsLocked(provider) {
+			logOnChange("provider_account|refused|locked|"+provider+"|"+principal,
+				"[PROVIDER_ACCOUNT] event=refused provider=%s account=%s person=%s run=%s reason=personal_locked",
+				provider, record.ID, principal, run.Label)
 			return nil, fmt.Errorf("personal provider connections are locked by administrator")
 		}
 		if record.Paused {
-			log.Printf("[PROVIDER_ACCOUNT] account %s (owner %s) refused for %s (%s): paused", record.ID, record.OwnerUserID, principal, run.Label)
+			logOnChange("provider_account|refused|paused|"+record.ID+"|"+principal,
+				"[PROVIDER_ACCOUNT] event=refused provider=%s account=%s owner=%s person=%s run=%s reason=paused",
+				provider, record.ID, record.OwnerUserID, principal, run.Label)
 			return nil, fmt.Errorf("%s is paused. Resume it in Settings → AI accounts, or pick another account for this chat", record.DisplayName)
 		}
 		if how := api.userAccountAdmission(ctx, record, principal, run); how != "" {
 			if how != "owner" {
-				log.Printf("[PROVIDER_ACCOUNT] account %s (owner %s) admitted for %s via %s (%s)", record.ID, record.OwnerUserID, principal, how, run.Label)
+				logOnChange("provider_account|admitted|"+record.ID+"|"+principal+"|"+how,
+					"[PROVIDER_ACCOUNT] event=admitted provider=%s account=%s owner=%s person=%s via=%s run=%s",
+					provider, record.ID, record.OwnerUserID, principal, how, run.Label)
 			}
 			return &record, nil
 		}
-		log.Printf("[PROVIDER_ACCOUNT] account %s (owner %s) denied for %s (%s)", record.ID, record.OwnerUserID, principal, run.Label)
+		logOnChange("provider_account|denied|"+record.ID+"|"+principal,
+			"[PROVIDER_ACCOUNT] event=denied provider=%s account=%s owner=%s person=%s run=%s reason=not_shared",
+			provider, record.ID, record.OwnerUserID, principal, run.Label)
 		return nil, providerAccountNotShared(run, record)
 	}
 	// The chat or project still names an account that was removed (a re-added key gets a new ID). Logged, since the
 	// refusal was otherwise silent on the server (server B 2026-10-08).
-	log.Printf("[PROVIDER_ACCOUNT] account %s (%s) not found for %s (%s): removed or never existed", id, provider, principal, run.Label)
+	logOnChange("provider_account|refused|not_found|"+id+"|"+principal,
+		"[PROVIDER_ACCOUNT] event=refused provider=%s account=%s person=%s run=%s reason=not_found",
+		provider, id, principal, run.Label)
 	return nil, providerAccountUnavailable(run)
 }
 

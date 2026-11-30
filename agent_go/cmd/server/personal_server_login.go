@@ -201,7 +201,7 @@ func (api *StreamingAPI) forwardToPersonalProxy(w http.ResponseWriter, r *http.R
 	started := time.Now()
 	resp, err := companyProxyClient.Do(req)
 	if err != nil {
-		log.Printf("[SERVER_LOGIN] %s %s %s from the %s: proxy unreachable: %v", record.OwnerUserID, record.Provider, path, where, err)
+		log.Printf("[SERVER_LOGIN] event=proxy_failed owner=%s provider=%s path=%s source=%s reason=proxy_unreachable error=%v", record.OwnerUserID, record.Provider, path, where, err)
 		desktopJSONError(w, 502, "The server's model proxy is not answering.")
 		return
 	}

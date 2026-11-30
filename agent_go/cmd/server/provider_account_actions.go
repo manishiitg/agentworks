@@ -466,7 +466,7 @@ func (api *StreamingAPI) handleProviderAccountSignOut(w http.ResponseWriter, r *
 		closed := api.closeSessionsOnProviderAccount(target.ID)
 		modelProxyFor(target.Record.OwnerUserID).signOut(target.Provider)
 		if err := rotateServerLoginPlaceholder(r.Context(), target.ID); err != nil {
-			log.Printf("[SERVER_LOGIN] account %s: placeholder not rotated on sign-out: %v", target.ID, err)
+			log.Printf("[SERVER_LOGIN] event=sign_out_warning account=%s reason=placeholder_rotate_failed error=%v", target.ID, err)
 		}
 		log.Printf("[SERVER_LOGIN] %s signed out %s's own %s login (account %s, stopped %d session(s))", caller, target.Record.OwnerUserID, target.Provider, target.ID, closed)
 		status := serverLoginStatus(*target.Record)
