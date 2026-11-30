@@ -492,9 +492,16 @@ export async function onlineAgentSideChats(profileId: string, projectId: string,
       if (!row.session_id || !row.conversation_key) continue
       if (row.can_write === false) {
         // Teammates' shared agents in a linked online project open as read-only watch tabs (#5061).
+        // Server Team rows own these as project:<projectID>/<maker> (crewTeamProjectMakerID), so match that owner ID.
         if (!row.on_your_mac && row.tab_owner_id && row.conversation_key.includes(':chat:')) {
           registerRemoteSession(row.session_id, binding.connection)
-          out.push({ ...row, conversation_key: `${projectId}:team:${row.conversation_key}`, chat_location: undefined, agent_id: undefined })
+          out.push({
+            ...row,
+            conversation_key: `${projectId}:team:${row.conversation_key}`,
+            chat_location: undefined,
+            agent_id: undefined,
+            tab_owner_id: `project:${online.project_id}/${row.tab_owner_id}`,
+          })
         }
         continue
       }
