@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -312,16 +313,21 @@ type crewBotChange struct {
 
 // crewBotEditable is the agent at key in the project at root when caller made it there (the main owner or a co-owner).
 func crewBotEditable(ctx context.Context, caller, root, key string) (projectOwnerRecord, crewOwnerChat, error) {
+	// The maker's card reads this on every open, so a refusal is logged once per change (#5024).
+	refuse := func(rec projectOwnerRecord, reason, msg string) (projectOwnerRecord, crewOwnerChat, error) {
+		logOnChange("crew_bot_edit|"+caller+"|"+root+"|"+key, "[CREW_BOT] event=edit_refused actor=%s project=%s agent=%s reason=%s", caller, rec.ProjectID, key, reason)
+		return rec, crewOwnerChat{}, errors.New(msg)
+	}
 	rec, ok := crewOwnerRecordAt(root)
 	if !ok || !crewLivesOnServer(rec.ProjectID) {
-		return rec, crewOwnerChat{}, fmt.Errorf("Bots are for projects on the server. A project on a Mac shares its agents through its Team.")
+		return refuse(rec, fmt.Sprintf("not_server_project record=%t", ok), "Bots are for projects on the server. A project on a Mac shares its agents through its Team.")
 	}
 	if caller != rec.OwnerID && !containsID(rec.CoOwners, caller) {
-		return rec, crewOwnerChat{}, fmt.Errorf("Only the person who made this agent can make it a bot.")
+		return refuse(rec, "not_owner_or_co_owner", "Only the person who made this agent can make it a bot.")
 	}
 	short, side := strings.CutPrefix(key, rec.ProjectID+codeChatSideMarker)
 	if !side || short == "" || strings.Contains(short, ":") || hiddenFromTabStrip(key) || crewFunctionTabKey(key) {
-		return rec, crewOwnerChat{}, fmt.Errorf("Choose one of the project's own agents.")
+		return refuse(rec, "not_project_agent", "Choose one of the project's own agents.")
 	}
 	store := defaultProductConversationRegistryStore()
 	records, err := store.projectChats(ctx, caller, rec.Product, rec.ProjectID)
@@ -334,7 +340,7 @@ func crewBotEditable(ctx context.Context, caller, root, key string) (projectOwne
 			return rec, crewOwnerChat{Record: record, Identity: identities[key], OwnerID: caller}, nil
 		}
 	}
-	return rec, crewOwnerChat{}, fmt.Errorf("Only the person who made this agent can make it a bot.")
+	return refuse(rec, fmt.Sprintf("not_callers_agent chats=%d", len(records)), "Only the person who made this agent can make it a bot.")
 }
 
 func crewBotTeamChoices(user string) []map[string]string {
@@ -350,6 +356,14 @@ func crewBotTeamChoices(user string) []map[string]string {
 
 // applyCrewBotChange validates and saves the maker's change, then returns the bot as its maker sees it.
 func applyCrewBotChange(ctx context.Context, caller string, change crewBotChange) (map[string]any, error) {
+	state, err := applyCrewBotChangeChecked(ctx, caller, change)
+	if err != nil {
+		log.Printf("[CREW_BOT] event=save_refused actor=%s workspace=%q agent=%s reason=%q", caller, change.Workspace, change.Agent, err.Error())
+	}
+	return state, err
+}
+
+func applyCrewBotChangeChecked(ctx context.Context, caller string, change crewBotChange) (map[string]any, error) {
 	root, key := strings.TrimSpace(change.Workspace), strings.TrimSpace(change.Agent)
 	rec, tab, err := crewBotEditable(ctx, caller, root, key)
 	if err != nil {
@@ -610,10 +624,12 @@ func (api *StreamingAPI) crewBotCall(w http.ResponseWriter, r *http.Request, cal
 	root := crewProjectRootByID(projectID)
 	rec, ok := crewOwnerRecordAt(root)
 	if root == "" || !ok || !crewBotAdmits(rec, botID, caller) {
+		log.Printf("[CREW_BOT] event=call_refused bot=%s user=%s function=%q reason=not_shared project_found=%t record=%t", botID, caller, function, root != "", ok)
 		externalError(w, 404, "not_found", "This bot is not shared with you.")
 		return
 	}
 	if !containsID(rec.Bots[botID].Functions, function) {
+		log.Printf("[CREW_BOT] event=call_refused bot=%s user=%s function=%q reason=function_not_offered offered=%d", botID, caller, function, len(rec.Bots[botID].Functions))
 		externalError(w, 404, "not_found", "This bot has no such function. Ask it in its chat instead.")
 		return
 	}
@@ -638,17 +654,25 @@ func (api *StreamingAPI) crewBotCall(w http.ResponseWriter, r *http.Request, cal
 // caller list still decides, the call and its cost are theirs, and the workflow runs with typed inputs, no agent turn
 // in between. Being admitted by the bot is the access; the caller is not given the workflow itself.
 func (api *StreamingAPI) crewBotWorkflowCall(w http.ResponseWriter, ctx context.Context, target triggerTarget, fn crewFunction, args map[string]any, submissionID string) {
+	bot, _ := ctx.Value(crewBotCallKey{}).(string)
 	claims := GetUserFromContext(ctx)
 	if claims == nil {
+		log.Printf("[CREW_BOT] event=call_refused bot=%s workflow=%s function=%q reason=signed_out", bot, target.stampID(), fn.Name)
 		externalError(w, 401, "unauthorized", "Sign in again to use this bot.")
 		return
 	}
 	if token := claims.AccessToken; token != nil && !token.Allows("runs:execute") {
+		log.Printf("[CREW_BOT] event=call_refused bot=%s user=%s workflow=%s function=%q reason=token_scope need=runs:execute", bot, logUsernameForUserID(claims.UserID), target.stampID(), fn.Name)
 		externalError(w, 403, "forbidden", "This connection cannot run functions.")
 		return
 	}
 	schedule, err := findWorkflowFunctionTrigger(target.Manifest, fn.Name)
 	if err != nil || !sharedFunctionCallerAllowed(target.Manifest, schedule.Function, externalCrewCaller(claims).Stamp) {
+		reason := "caller_not_in_function_callers"
+		if err != nil {
+			reason = "workflow_function_missing"
+		}
+		log.Printf("[CREW_BOT] event=call_refused bot=%s user=%s workflow=%s function=%q reason=%s", bot, logUsernameForUserID(claims.UserID), target.stampID(), fn.Name, reason)
 		externalError(w, 403, "forbidden", "This function does not allow you to call it.")
 		return
 	}
@@ -735,6 +759,7 @@ func (api *StreamingAPI) handleCrewBots(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 		if !userAccessForClaims(claims).CanEdit {
+			log.Printf("[CREW_BOT] event=save_refused actor=%s reason=account_cannot_edit", caller)
 			externalError(w, 403, "not_allowed", "Your account cannot change projects.")
 			return
 		}
@@ -833,17 +858,20 @@ func (api *StreamingAPI) externalBotsCall(w http.ResponseWriter, r *http.Request
 	case "list":
 		externalJSON(w, map[string]any{"bots": crewBotsFor(r.Context(), caller)})
 	case "ask":
+		bot := str("bot")
 		if token != nil && !token.Allows("crews:run") {
+			log.Printf("[CREW_BOT] event=ask_refused bot=%s user=%s reason=token_scope need=crews:run", bot, caller)
 			externalError(w, 403, "insufficient_scope", "Asking a bot needs a connection that may run projects.")
 			return
 		}
-		bot := str("bot")
 		projectID, _, _ := strings.Cut(bot, codeChatSideMarker)
 		rec, ok := crewOwnerRecordAt(crewProjectRootByID(projectID))
 		if !ok || !crewBotAdmits(rec, bot, caller) {
+			log.Printf("[CREW_BOT] event=ask_refused bot=%s user=%s reason=not_shared record=%t", bot, caller, ok)
 			externalError(w, 404, "not_found", "This bot is not shared with you. See bots action=list.")
 			return
 		}
+		log.Printf("[CREW_BOT] event=ask_admitted bot=%s user=%s project=%s everyone=%t", bot, caller, rec.ProjectID, rec.Bots[bot].Everyone)
 		// Asking a bot is a question: it expects an answer, so the bot's chat is told a reply is wanted.
 		call := map[string]any{"crew_id": projectID, "chat_id": bot, "message": str("message"), "expects_reply": true}
 		for _, key := range []string{"inbox_id", "submission_id"} {
@@ -861,6 +889,7 @@ func (api *StreamingAPI) externalBotsCall(w http.ResponseWriter, r *http.Request
 		api.externalAgentMessages(w, r, map[string]any{"action": "read", "inbox_id": str("inbox_id")})
 	case "call":
 		if token != nil && !token.Allows("crews:run") {
+			log.Printf("[CREW_BOT] event=call_refused bot=%s user=%s function=%q reason=token_scope need=crews:run", str("bot"), caller, str("function"))
 			externalError(w, 403, "insufficient_scope", "Calling a bot's function needs a connection that may run projects.")
 			return
 		}
@@ -883,6 +912,7 @@ func (api *StreamingAPI) externalBotsCall(w http.ResponseWriter, r *http.Request
 			return
 		}
 		if (token != nil && !token.Allows("crews:write")) || !userAccessForClaims(claims).CanEdit {
+			log.Printf("[CREW_BOT] event=save_refused actor=%s project=%s reason=token_or_account_scope token=%t", caller, str("crew_id"), token != nil)
 			externalError(w, 403, "insufficient_scope", "Changing a bot needs a connection that may change projects.")
 			return
 		}

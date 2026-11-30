@@ -3,6 +3,8 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"log"
 	"net/http"
@@ -318,7 +320,8 @@ func forEachProjectOfOwner(ctx context.Context, claims *UserClaims, profile agen
 
 		manifest, err := read(ctx, profile.ID, projectRoot)
 		if err != nil {
-			log.Printf("[CREW_LIST] stage=directory root=%q cause=%v", projectRoot, err)
+			// Listed on every directory poll: a leftover folder (no product.json) logged 130 lines a minute (#5024).
+			logOnChange("crew_list|"+projectRoot, "[CREW_LIST] event=project_skipped root=%q owner=%s reason=%s", projectRoot, ownerID, projectSkipReason(err))
 			continue
 		}
 		if seenProjects[manifest.ID] {
@@ -335,15 +338,19 @@ func readCrewProjectMetadata(ctx context.Context, profileID, projectRoot string)
 	if err != nil || !found {
 		if err != nil {
 			log.Printf("[CREW_MANIFEST] stage=read root=%q cause=%v", projectRoot, err)
+			return productProjectManifest{}, sharedProjectNotFoundError{"manifest_unreadable"}
 		}
-		return productProjectManifest{}, errSharedProjectNotFound
+		return productProjectManifest{}, sharedProjectNotFoundError{"no_manifest"}
 	}
 	var manifest productProjectManifest
 	if err := json.Unmarshal([]byte(raw), &manifest); err != nil {
-		return productProjectManifest{}, errSharedProjectNotFound
+		return productProjectManifest{}, sharedProjectNotFoundError{"manifest_invalid"}
 	}
-	if !strings.EqualFold(strings.TrimSpace(manifest.Product), strings.TrimSpace(profileID)) || strings.TrimSpace(manifest.ID) == "" {
-		return productProjectManifest{}, errSharedProjectNotFound
+	if !strings.EqualFold(strings.TrimSpace(manifest.Product), strings.TrimSpace(profileID)) {
+		return productProjectManifest{}, sharedProjectNotFoundError{"other_product"}
+	}
+	if strings.TrimSpace(manifest.ID) == "" {
+		return productProjectManifest{}, sharedProjectNotFoundError{"no_project_id"}
 	}
 	return manifest, nil
 }
@@ -379,11 +386,19 @@ func readCrewProjectManifests(ctx context.Context, profileID, projectRoot string
 	return manifest, nil
 }
 
-type sharedProjectNotFoundError struct{}
+// sharedProjectNotFoundError says why a folder is not a project (no_manifest, other_product, ...), for the log only;
+// people see "shared project not found".
+type sharedProjectNotFoundError struct{ why string }
 
 func (sharedProjectNotFoundError) Error() string { return "shared project not found" }
 
-var errSharedProjectNotFound error = sharedProjectNotFoundError{}
+func projectSkipReason(err error) string {
+	var notFound sharedProjectNotFoundError
+	if errors.As(err, &notFound) && notFound.why != "" {
+		return notFound.why
+	}
+	return fmt.Sprintf("%q", err.Error())
+}
 
 func summarizeSharedProject(ctx context.Context, claims *UserClaims, ownerID, projectRoot string, manifest productProjectManifest) sharedProjectSummary {
 	row := sharedProjectSummary{
