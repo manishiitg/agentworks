@@ -35,6 +35,9 @@ type crewMacTeamTab struct {
 	Name           string
 	Examples       []string
 	Purpose        string // its one line, from the Mac's tab
+	Position       int    // sidebar/tab order on the Mac
+	Pinned         *bool  // nil defaults to true (older snapshots); false = archived on the Mac
+	ForkedFrom     string // parent tab id on the Mac ("main" or side tab id)
 	OnlyMe         bool   // a member's agent they keep to themselves: only they see it
 }
 
@@ -256,7 +259,28 @@ func readPersonMacTabsNow(ctx context.Context, person, project, pair string, wit
 			}
 		}
 		if ok && crewMacTabID(id) && row.ConversationID != "" {
-			tabs = append(tabs, crewMacTeamTab{InitialInTeam: row.TeamNewInTeam, crewTeamMessagePreview: row.crewTeamMessagePreview, Person: person, Tab: id, ConversationID: row.ConversationID, Name: crewMacTabName(row.Name), Examples: row.Examples, Purpose: strings.TrimSpace(row.Purpose)})
+			parentTab := ""
+			if row.ForkedFrom != "" {
+				if _, parentID, hasSide := strings.Cut(row.ForkedFrom, codeChatSideMarker); hasSide && crewMacTabID(parentID) {
+					parentTab = parentID
+				} else if !strings.Contains(row.ForkedFrom, codeChatSideMarker) {
+					parentTab = macDefaultTab
+				}
+			}
+			pinned := row.Pinned
+			tabs = append(tabs, crewMacTeamTab{
+				InitialInTeam:          row.TeamNewInTeam,
+				crewTeamMessagePreview: row.crewTeamMessagePreview,
+				Person:                 person,
+				Tab:                    id,
+				ConversationID:         row.ConversationID,
+				Name:                   crewMacTabName(row.Name),
+				Examples:               row.Examples,
+				Purpose:                strings.TrimSpace(row.Purpose),
+				Position:               row.Position,
+				Pinned:                 &pinned,
+				ForkedFrom:             parentTab,
+			})
 		}
 	}
 	crewMacTeamUsageCache.Store(project+"\x00"+person, usage)
@@ -421,8 +445,47 @@ func crewTeamMacMemberTabs(ctx context.Context, project, viewer string) []AgentP
 	return out
 }
 
-// routeCrewMemberMacTabs answers a member's tab list of a Mac Crew's online copy: their own tabs (on their Mac, their
-// Mac agents, watch only here), the owner's In team Mac agents, and the other members' agents, wherever they work.
+// crewMemberOwnMacTabRow is one of the calling Team member's own Mac agents on web/phone (owner, 30 Nov, #4947):
+// writable via Remote Control and carrying their Mac's archived state, order, fork parent, purpose and last-active time.
+func crewMemberOwnMacTabRow(project string, tab crewMacTeamTab) AgentProfileSideChat {
+	row := crewMacTabRow(project, tab)
+	row.CanWrite = true
+	row.OnYourMac = true
+	row.Purpose = tab.Purpose
+	row.Examples = tab.Examples
+	row.Position = tab.Position
+	row.Pinned = tab.Pinned == nil || *tab.Pinned
+	row.crewTeamMessagePreview = tab.crewTeamMessagePreview
+	if tab.ForkedFrom != "" {
+		parent := crewMacTabRow(project, crewMacTeamTab{Person: tab.Person, Tab: tab.ForkedFrom})
+		row.ForkedFrom = parent.ConversationKey
+	}
+	return row
+}
+
+func sortOwnMacTabs(tabs []crewMacTeamTab) []crewMacTeamTab {
+	ordered := slices.Clone(tabs)
+	slices.SortStableFunc(ordered, func(a, b crewMacTeamTab) int {
+		if a.Tab == macDefaultTab && b.Tab != macDefaultTab {
+			return -1
+		}
+		if b.Tab == macDefaultTab && a.Tab != macDefaultTab {
+			return 1
+		}
+		if a.Position != b.Position {
+			if a.Position < b.Position {
+				return -1
+			}
+			return 1
+		}
+		return 0
+	})
+	return ordered
+}
+
+// routeCrewMemberMacTabs answers a member's tab list of a Mac Crew's online copy: their own tabs (on their Mac,
+// writable over Remote Control with Mac archived state/order/forks), the owner's In team Mac agents, and the other
+// members' agents, wherever they work.
 func (api *StreamingAPI) routeCrewMemberMacTabs(w http.ResponseWriter, r *http.Request, project string) bool {
 	caller := GetUserIDFromContext(r.Context())
 	owner, ok := crewMacTeamMember(project, caller)
@@ -455,15 +518,13 @@ func (api *StreamingAPI) routeCrewMemberMacTabs(w http.ResponseWriter, r *http.R
 			out = append(out, row)
 		}
 	}
+	if onMac {
+		for _, tab := range sortOwnMacTabs(personMacTabs(r.Context(), caller, project)) {
+			add(crewMemberOwnMacTabRow(project, tab))
+		}
+	}
 	for _, tab := range personMacTabs(r.Context(), owner, project) {
 		add(crewMacTabRow(project, tab))
-	}
-	if onMac {
-		for _, tab := range personMacTabs(r.Context(), caller, project) {
-			row := crewMacTabRow(project, tab)
-			row.OnYourMac = true
-			add(row)
-		}
 	}
 	for _, row := range crewTeamMacMemberTabs(r.Context(), project, caller) {
 		add(row)
@@ -634,10 +695,15 @@ func withServerCrewMacTabs(ctx context.Context, project, viewer string, rows []A
 		return slices.Contains(onMac, firstNonEmptyTrimmed(row.TabOwnerID, viewer))
 	})
 	for _, person := range onMac {
-		for _, tab := range crewMacTabsFor(ctx, person, project, viewer) {
-			row := crewMacTabRow(project, tab)
-			row.OnYourMac = person == viewer
-			out = append(out, row)
+		tabs := crewMacTabsFor(ctx, person, project, viewer)
+		if person == viewer {
+			for _, tab := range sortOwnMacTabs(tabs) {
+				out = append(out, crewMemberOwnMacTabRow(project, tab))
+			}
+			continue
+		}
+		for _, tab := range tabs {
+			out = append(out, crewMacTabRow(project, tab))
 		}
 	}
 	return out

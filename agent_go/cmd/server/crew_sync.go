@@ -195,7 +195,15 @@ func (api *StreamingAPI) handleCrewSync(w http.ResponseWriter, r *http.Request) 
 			// The side panel's Access row gets the same short tree as the owner (owner, 5 Nov: a long one-line summary was
 			// cut off), written for the member.
 			b, _ := crewroot.ReadSync(project)
-			reply := crewSyncReply{ProjectID: project, Place: "online", Role: "member", AccessView: "team", AccessSummary: crewMemberAccessSummary(t),
+			place := "online"
+			if pair, onMac := t.memberMac(caller); onMac {
+				if crewMacSocketFor(caller, project, pair) != nil {
+					place = "mac"
+				} else {
+					place = "mac_off"
+				}
+			}
+			reply := crewSyncReply{ProjectID: project, Place: place, Role: "member", AccessView: "team", AccessSummary: crewMemberAccessSummary(t),
 				AccessTree: api.crewAccessTreeFor(r.Context(), GetUserFromContext(r.Context()), project, b), Where: crewTeamWhereFor(project, caller)}
 			crewAccessPage(&reply)
 			externalJSON(w, reply)

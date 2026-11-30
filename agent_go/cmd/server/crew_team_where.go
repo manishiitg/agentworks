@@ -129,16 +129,26 @@ func (api *StreamingAPI) handleCrewTeamWhere(w http.ResponseWriter, r *http.Requ
 // crewRelayReadKey marks a relay request that only reads a Mac chat (its events, status or queue).
 type crewRelayReadKey struct{}
 
+// crewTeamMemberMacPair is the member's Mac pair when their own agents in this Crew work on their Mac and both the
+// Crew owner and the member are active accounts. Used for the member's own Remote Control relay (chat, answer, cancel,
+// read-only changes and agent groups) on web/phone (owner, 30 Nov, #4947).
+func crewTeamMemberMacPair(project, user string) (string, bool) {
+	if IsLocalMode() || user == "" {
+		return "", false
+	}
+	t, err := readCrewTeam(project)
+	if err != nil || ownerOfCrewProjectID(project) != t.OwnerID || !crewTeamAccountActive(t.OwnerID) || !crewTeamAccountActive(user) {
+		return "", false
+	}
+	return t.memberMac(user)
+}
+
 // crewTeamMemberMacRead is the member's Mac pair for a read-only relay request of their own Mac chats.
 func crewTeamMemberMacRead(r *http.Request, project, user string) (string, bool) {
 	if read, _ := r.Context().Value(crewRelayReadKey{}).(bool); !read {
 		return "", false
 	}
-	t, err := readCrewTeam(project)
-	if err != nil || ownerOfCrewProjectID(project) != t.OwnerID {
-		return "", false
-	}
-	return t.memberMac(user)
+	return crewTeamMemberMacPair(project, user)
 }
 
 // crewTeamMemberCopy finds this Mac's working copy of a Team's Crew (the online copy project), if it has one.
