@@ -3843,7 +3843,6 @@ const ChatAreaInner = forwardRef((props: ChatAreaProps, ref: ForwardedRef<ChatAr
                     messageEdit={messageEdit}
                     onFixVisual={canFixVisual ? fixChatVisual : undefined}
                     onGoalCommand={activeTab?.metadata?.isViewOnly || observingOwnerTab || isReadOnlyRunView ? undefined : resendProductMessage}
-                    onReviewTurn={activeTab?.tabId && activeTab?.metadata?.agentProfileId === 'work' && activeTab.metadata.agentProfileConversationKey && activeTab.metadata.agentProfileTabCanWrite !== false && !activeTab.metadata.isViewOnly && !activeTab.metadata.isScheduledRun && !activeTab.metadata.isBotRun && !observingOwnerTab && !isReadOnlyRunView ? () => openReviewPicker(activeTab.tabId, { target: 'reply' }) : undefined}
                     streamingText={activeStreamingText}
                     streamingGeneration={streamingGeneration}
                     streamingChatUIMode={streamingChatUIMode}
@@ -3911,7 +3910,6 @@ const ChatAreaInner = forwardRef((props: ChatAreaProps, ref: ForwardedRef<ChatAr
                     messageEdit={messageEdit}
                     onFixVisual={canFixVisual ? fixChatVisual : undefined}
                     onGoalCommand={activeTab?.metadata?.isViewOnly || observingOwnerTab || isReadOnlyRunView ? undefined : resendProductMessage}
-                    onReviewTurn={activeTab?.tabId && activeTab?.metadata?.agentProfileId === 'work' && activeTab.metadata.agentProfileConversationKey && activeTab.metadata.agentProfileTabCanWrite !== false && !activeTab.metadata.isViewOnly && !activeTab.metadata.isScheduledRun && !activeTab.metadata.isBotRun && !observingOwnerTab && !isReadOnlyRunView ? () => openReviewPicker(activeTab.tabId, { target: 'reply' }) : undefined}
                     streamingText={activeStreamingText}
                     streamingGeneration={streamingGeneration}
                     streamingChatUIMode={streamingChatUIMode}
