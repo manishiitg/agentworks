@@ -659,6 +659,7 @@ func (api *StreamingAPI) kickConversationTurnQueue(sessionID string) {
 	}
 	// Paired with the turn's user row timestamp, this shows how long a message sat between the queue and the chat.
 	logTurnQueue("handing queued message %s to its turn in session %s after %s in the queue", turn.ID, sessionID, time.Since(turn.CreatedAt).Round(time.Millisecond))
+	log.Printf("[TURN_QUEUE] event=started session=%s turn=%s submission=%s waited_ms=%d", sessionID, turn.ID, queuedTurnDisplayID(turn), time.Since(turn.CreatedAt).Milliseconds())
 	go func() {
 		// The resumed turn ended, failed or was cancelled: free its startup slot.
 		defer api.releaseStartupResume(turn.SessionID, "turn_ended")
@@ -1002,6 +1003,7 @@ func (api *StreamingAPI) finishQueuedConversationTurn(turn queuedConversationTur
 	if err == nil {
 		api.recordLiveInputConfirmed(turn.SessionID, turn.ID, outcome, proof, turn.Request.Provider, time.Since(turn.CreatedAt).Milliseconds(), queuedTurnDisplayID(turn))
 	}
+	log.Printf("[TURN_QUEUE] event=finished session=%s turn=%s submission=%s outcome=%s", turn.SessionID, turn.ID, queuedTurnDisplayID(turn), outcome)
 	if command, known, _ := parseNativeGoalCommand(turn.Request.Query, turn.SessionID); known {
 		log.Printf("[AGENT_GOAL] session=%s event=command command=%s outcome=%s", turn.SessionID, command.Action, map[bool]string{true: "failed", false: "done"}[err != nil])
 	}

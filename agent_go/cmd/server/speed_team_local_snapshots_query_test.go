@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/manishiitg/coding-agent-loop/agent_go/internal/filesnapshots"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/agentprofiles"
 	"github.com/manishiitg/coding-agent-loop/workspace/crewroot"
 	"github.com/manishiitg/multi-llm-provider-go/llmtypes"
 )
@@ -289,5 +290,46 @@ func TestIdleCompactionHoldsTurnQueueAndSendWaitBoundsRun(t *testing.T) {
 	case <-canceled:
 	case <-time.After(2 * time.Second):
 		t.Fatal("ensureIdleCompactionSendWaitBound did not cancel stalled compaction")
+	}
+}
+
+// GitHub #5069: a send during a running compaction was queued before its
+// submission was keyed, so the chat showed the browser's queued bubble, a server
+// "Queued" row and the started turn's message. The queued turn must carry the
+// browser's key so its started message replaces that one bubble.
+func TestSendDuringCompactionQueuesWithItsSubmissionKey(t *testing.T) {
+	const sid = "compaction-queued-send"
+	f, _ := newExternalCrewCommandFixture(t)
+	api := f.api
+	queue := map[string]string{}
+	api.internalTurnQueueRead = func(_ context.Context, path string) (string, bool, error) {
+		value, ok := queue[path]
+		return value, ok, nil
+	}
+	api.internalTurnQueueWrite = func(_ context.Context, path, value string) error {
+		queue[path] = value
+		return nil
+	}
+	api.internalChatSubmissionStore = newTestChatSubmissionStore()
+	api.activeSessions = map[string]*ActiveSessionInfo{sid: {UserID: "owner", WorkspacePath: externalCommandCrewRoot}}
+	run := newIdleCompactRun()
+	if !idleCompacts.start(sid, run, 10, time.Now()) || !run.begin(func() {}) {
+		t.Fatal("could not start idle compaction")
+	}
+	t.Cleanup(func() {
+		run.finish(llmtypes.IdleCompactResult{}, nil)
+		idleCompacts.end(sid, run)
+	})
+	req := QueryRequest{Query: "why?", AgentMode: "multi-agent", AgentProfileID: crewProfileID, AgentProfileConversationKey: "team", SelectedFolder: externalCommandCrewRoot, AgentProfileContext: agentprofiles.PromptContext{ProjectTitle: "Fixture Crew"}, Provider: "claude-code", ModelID: "claude-sonnet-4-6"}
+	r := sharedSecretsRequest(http.MethodPost, "/api/query", "owner", req)
+	r.Header.Set("X-Session-ID", sid)
+	r.Header.Set("Idempotency-Key", "browser-bubble")
+	w := httptest.NewRecorder()
+	api.handleQuery(w, r)
+	var resp QueryResponse
+	_ = json.Unmarshal(w.Body.Bytes(), &resp)
+	turns := api.mustReadTurnQueueForTest(t, "owner")
+	if w.Code != http.StatusOK || resp.DeliveryStatus != "queued_for_turn" || len(turns) != 1 || turns[0].SubmissionID != "browser-bubble" {
+		t.Fatalf("send behind compaction lost its key: status=%d body=%s turns=%+v", w.Code, w.Body.String(), turns)
 	}
 }

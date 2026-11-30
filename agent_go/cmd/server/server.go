@@ -2104,14 +2104,13 @@ func (api *StreamingAPI) handleQuery(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "turn_running", http.StatusConflict)
 		return
 	}
+	var queueBehindCompaction *idleCompactRun
 	if idleRun == nil && !req.IsAutoNotification {
 		if run := idleCompacts.running(sessionID); run != nil && run.isStarted() && !isQueuedMessageSteer(r.Context()) && !conversationTurnQueueExecution(r.Context()) && shouldUseDurableConversationTurnQueue(req) {
-			api.ensureIdleCompactionSendWaitBound(sessionID, run, 0)
-			log.Printf("[IDLE_COMPACT] session=%s send queued behind running compaction source=query", sessionID)
-			api.queueConversationTurnResponse(w, r, currentUserID, sessionID, req)
-			return
+			queueBehindCompaction = run
+		} else {
+			api.waitForIdleCompaction(r.Context(), sessionID, "query")
 		}
-		api.waitForIdleCompaction(r.Context(), sessionID, "query")
 	}
 	if idleRun == nil && !req.IsAutoNotification && !isScheduledSessionIdentity(sessionID, req.TriggeredBy) {
 		var finishSubmission func()
@@ -2121,6 +2120,16 @@ func (api *StreamingAPI) handleQuery(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		defer finishSubmission()
+	}
+	if queueBehindCompaction != nil {
+		// Queue only after the submission is keyed (GitHub #5069). Unkeyed, the
+		// queue added its own "Queued" row and the started turn a fresh id, so
+		// the browser's own queued bubble was never replaced: three copies.
+		api.ensureIdleCompactionSendWaitBound(sessionID, queueBehindCompaction, 0)
+		submission, _ := r.Context().Value(chatSubmissionContextKey{}).(chatSubmissionContext)
+		log.Printf("[IDLE_COMPACT] session=%s send queued behind running compaction source=query submission=%s", sessionID, submission.ID)
+		api.queueConversationTurnResponse(w, r, currentUserID, sessionID, req)
+		return
 	}
 	qIdleMS = time.Since(idleStageStart).Milliseconds()
 	retainedStageStart := time.Now()
