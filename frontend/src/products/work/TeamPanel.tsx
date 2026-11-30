@@ -6,7 +6,7 @@ import { CodingCliIcon } from '../../components/chat/CodingCliIcon'
 import { AgentPlaceMark } from '../../components/chat/AgentIcon'
 import { Avatar, type AvatarFields } from '../../components/ui/Avatar'
 import { useEffect, useState, type ReactNode } from 'react'
-import { ArrowLeft, Globe, Lock, Pencil, Users, X } from 'lucide-react'
+import { ArrowLeft, Globe, Lock, Pencil, Sparkles, Users, X } from 'lucide-react'
 import { formatRelativeIso } from '../../utils/relativeTime'
 
 /** All rows and live lines are already admitted/filtered by the server. */
@@ -30,13 +30,15 @@ const status = (row:TeamPanelAgent) => row.task_state==='needs_you' ? 'needs you
 const runtime = (row:TeamPanelAgent, includeHelper=false) => [person(row),row.place==='mac'?'Mac':'Server',row.cli||row.engine,includeHelper&&row.client_build&&`AgentWorks ${row.client_build}${row.update_needed?' · Update needed':''}`,row.model_id,row.reasoning_effort].filter(Boolean).join(' · ')
 
 /** Shared Mac/web live panel; detail views replace the right panel, not inline disclosures. */
-export function TeamPanel({scope,connection,agents,onAsk,people=[],selectedPerson,onPersonSelect,onNavigate,view='live',shared=[],onShared,teamAgentAsk,askLabel,files,onlineProjects=[],onOpenProject}: {
+export function TeamPanel({scope,connection,agents,onAsk,people=[],selectedPerson,onPersonSelect,onNavigate,view='live',shared=[],onShared,teamAgentAsk,askLabel,files,onlineProjects=[],onOpenProject,onCatchUp}: {
  connection?:string
  people?:TeamTabPerson[]; selectedPerson?:string; onPersonSelect?:(id?:string)=>void
  /** Server projects with this Team in their Users (from the server); their agents are the rows whose online_project is the project. */
  onlineProjects?:TeamOnlineProject[]
  /** Opens the online project on its server's website. */
  onOpenProject?:(id:string)=>void
+ /** Opens Person / Multi-person / Entire-team Catch me up (#5110). */
+ onCatchUp?:(userIds?:string[])=>void
  scope:string; agents:TeamPanelAgent[]; onAsk:(row:TeamPanelAgent)=>void
  view?:TeamPanelView; onNavigate:(view:TeamPanelView)=>void; shared?:TeamPanelShared[]; onShared?:(row:TeamPanelShared)=>void
  teamAgentAsk?:ReactNode; askLabel?:string
@@ -113,6 +115,7 @@ export function TeamPanel({scope,connection,agents,onAsk,people=[],selectedPerso
     <div className="flex items-center gap-1.5 border-t border-border/60 px-1.5 pt-2 pb-1" title={selectedProject?`${selectedProject.name} · ${selectedProject.line}`:selected.name}>
      {selectedProject?globeBadge:<Avatar {...selectedUser!} name={selectedUser!.name} connection={avatarConnection} className="h-4 w-4 shrink-0 aspect-square leading-none text-[8px]"/>}
      <span className="min-w-0 flex-1 truncate text-xs font-medium text-foreground">{selected.name}</span>
+     {selectedUser&&onCatchUp&&<button type="button" onClick={()=>onCatchUp([selectedUser.user_id])} title={`Catch me up on ${selectedUser.name}'s work`} className="inline-flex shrink-0 items-center gap-1 rounded-md border border-border bg-background px-1.5 py-0.5 text-[10.5px] font-medium text-foreground hover:bg-muted"><Sparkles aria-hidden="true" className="h-2.5 w-2.5 text-primary"/><span>Catch up</span></button>}
      {selectedProject&&onOpenProject&&<button type="button" onClick={()=>onOpenProject(selectedProject.id)} className="shrink-0 text-[11px] font-medium text-primary hover:underline">Open ↗</button>}
      <button type="button" aria-label="Back to working agents" onClick={()=>onPersonSelect?.(undefined)} className="rounded p-0.5 text-muted-foreground hover:bg-background/40 hover:text-foreground"><X className="h-3.5 w-3.5"/></button>
     </div>
@@ -153,6 +156,7 @@ export function TeamPanel({scope,connection,agents,onAsk,people=[],selectedPerso
      </div>)}
     </section>:null}
    </>}
+   {!selected&&onCatchUp&&<div className="flex items-center justify-end px-0.5"><button type="button" onClick={()=>onCatchUp(undefined)} title="Catch me up on 1 person, chosen teammates, or the entire Team" className="inline-flex items-center gap-1 rounded-md border border-border bg-background px-2 py-1 text-[11px] font-medium text-foreground hover:bg-muted"><Sparkles aria-hidden="true" className="h-3 w-3 text-primary"/><span>Catch me up</span></button></div>}
    {!selected&&files&&<div className={busy.length>0||pairChats.length>0?'border-t border-border/60 pt-2':undefined}>{files}</div>}
   </>}
   {view==='agents'&&<><input type="search" aria-label="Search Team agents" placeholder="Search agents or people…" value={query} onChange={e=>setQuery(e.target.value)} className="w-full rounded border border-border bg-background px-2 py-1.5 text-xs"/><div aria-label="All Team agents" className="space-y-0.5">{results.map(row=>agent(row))}{!results.length&&<p className="text-xs text-muted-foreground">No matching agents.</p>}</div></>}

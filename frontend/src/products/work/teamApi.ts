@@ -117,6 +117,61 @@ export type TeamOverlap = {
   files?: string[]
 }
 
+export type TeamCatchUpAgent = {
+  id: string
+  name: string
+  activity?: string
+  doing?: string
+  online?: boolean
+  place?: string
+  chat_share?: string
+  readable?: boolean
+  address?: string
+  last_message?: string
+  last_message_at?: string
+  work_context?: WorkContext
+  overlaps?: TeamOverlap[]
+}
+
+export type TeamCatchUpPerson = {
+  user_id: string
+  name: string
+  you?: boolean
+  online?: boolean
+  meta_only?: boolean
+  quiet?: boolean
+  agents?: TeamCatchUpAgent[]
+  chats?: { title?: string; agent: string; person: string; messages?: number; at: string }[]
+  decisions?: { kind: string; person: string; user_id?: string; line: string; at: string }[]
+}
+
+export type TeamCatchUpOwnAgent = {
+  id: string
+  name: string
+  address: string
+}
+
+export type TeamCatchUpBrief = {
+  project_id: string
+  team_name: string
+  period: 'day' | 'week'
+  label: string
+  scope_label: string
+  generated_at: string
+  total_people: number
+  active_count: number
+  people: TeamCatchUpPerson[]
+  own_agents?: TeamCatchUpOwnAgent[]
+  prompt: string
+}
+
+export function teamCatchUp(target: TeamTarget, period: 'day' | 'week', userIds?: string[]): Promise<TeamCatchUpBrief> {
+  const params = new URLSearchParams()
+  params.set('period', period)
+  if (userIds && userIds.length > 0) params.set('users', userIds.join(','))
+  return teamRequest<TeamCatchUpBrief>(target, `/catch-up?${params.toString()}`)
+}
+
 /** The Team tab as the server writes it for the signed-in person (crew_team_tab.go): every row, and what they may
  * change. Every screen shows it and sends the person's choices; none decides anything itself. */
 export type TeamTabPerson = AvatarFields & { activity?: 'running' | 'waiting'; user_id: string; name: string; note?: 'owner' | 'you' | 'invited'; active: boolean; active_label?: string; can_remove: boolean; you?: boolean; presence?: TeamTabPresence }
