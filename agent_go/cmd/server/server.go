@@ -6142,7 +6142,7 @@ func (api *StreamingAPI) handleQuery(w http.ResponseWriter, r *http.Request) {
 		api.conversationMux.Unlock()
 		// The answer is in and the history above is current: stop showing the chat as running while the
 		// transcript is written to disk (it can take a minute on a large chat).
-		api.markChatTurnDoneBeforeSave(sessionID, agentCtx.Err(), streamWaitStartedAt)
+		api.markChatTurnDoneBeforeSave(sessionID, context.Cause(agentCtx), streamWaitStartedAt)
 
 		runtimeWorkspacePath := strings.TrimSpace(req.SelectedFolder)
 
