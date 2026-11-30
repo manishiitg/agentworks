@@ -72,7 +72,10 @@ func agentMailboxReadCaller() string {
 	}
 	count.calls++
 	if elapsed := now.Sub(count.since); elapsed >= time.Minute {
-		log.Printf("[AGENT-MAILBOX-READS] caller=%s calls=%d window_ms=%d", caller, count.calls, elapsed.Milliseconds())
+		// Only a caller reading more than once a second is worth a line; normal polling stays quiet.
+		if count.calls >= 60 {
+			log.Printf("[AGENT-MAILBOX-READS] caller=%s calls=%d window_ms=%d", caller, count.calls, elapsed.Milliseconds())
+		}
 		count.since, count.calls = now, 0
 	}
 	agentMailboxReaders.counts[caller] = count

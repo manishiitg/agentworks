@@ -508,9 +508,8 @@ func desktopAppAgentRecipient(ctx context.Context, owner string, expected Produc
 // continues to call the uncached standalone desktopAppAgentRecords reader.
 func (api *StreamingAPI) desktopAppAgentRecords(ctx context.Context, owner string) (map[string]ProductConversationRecord, error) {
 	return agentInfoCached(ctx, agentInfoCacheKey{api, owner, "registrations", ""}, func() (map[string]ProductConversationRecord, error) {
-		started := time.Now()
 		rows, err := api.loadDesktopAppAgentRecords(ctx, owner)
-		log.Printf("[AGENT_ACTIVITY] caller=%s action=batch source=registrations rows=%d failed=%t elapsed_ms=%d", owner, len(rows), err != nil, time.Since(started).Milliseconds())
+		logOnChange("agent_activity|registrations|"+owner, "[AGENT_ACTIVITY] caller=%s action=batch source=registrations rows=%d failed=%t err=%q", owner, len(rows), err != nil, crewTeamErrText(err))
 		return rows, err
 	})
 }

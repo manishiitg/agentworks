@@ -32,7 +32,6 @@ func (api *StreamingAPI) annotateAgentRuntimeInfoFromReach(ctx context.Context, 
 }
 
 func (api *StreamingAPI) annotateAgentRuntimeInfoFrom(ctx context.Context, caller string, rows []map[string]interface{}, reach func() map[string]reachableAgentRuntime) {
-	started := time.Now()
 	// Metadata is optional: an unavailable model catalog must not hide the
 	// already-authorized directory or prevent people messaging an agent.
 	if api.agentProfiles == nil && api.projectActions == nil {
@@ -141,7 +140,8 @@ func (api *StreamingAPI) annotateAgentRuntimeInfoFrom(ctx context.Context, calle
 	for _, row := range rows {
 		annotate(row)
 	}
-	log.Printf("[AGENT_ACTIVITY] caller=%s action=batch source=directory rows=%d enriched=%d elapsed_ms=%d", caller, len(rows), count, time.Since(started).Milliseconds())
+	// The agent list polls; log the batch only when it changes (log_on_change.go). Slow ones are in [API] slow.
+	logOnChange("agent_activity|directory|"+caller, "[AGENT_ACTIVITY] caller=%s action=batch source=directory rows=%d enriched=%d", caller, len(rows), count)
 }
 
 // Runtime facts are public to callers who already see the agent. Project
