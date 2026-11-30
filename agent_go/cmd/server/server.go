@@ -1826,11 +1826,11 @@ func (api *StreamingAPI) handleQuery(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var qPreAcceptMS, qAcceptMS, qIdleMS, qRetainedMS, qLiveDeliverMS, qLaneMS int64
+	var qPreAcceptMS, qAcceptMS, qIdleMS, qRetainedMS, qRetainedPolicyMS, qRetainedSecretsMS, qLiveDeliverMS, qLaneMS int64
 	defer func() {
 		if totalMS := time.Since(startTime).Milliseconds(); totalMS >= 300 {
-			log.Printf("[QUERY_HANDLE_SLOW] session=%s total_ms=%d pre_accept_ms=%d accept_ms=%d idle_ms=%d retained_ms=%d live_deliver_ms=%d lane_ms=%d",
-				sessionID, totalMS, qPreAcceptMS, qAcceptMS, qIdleMS, qRetainedMS, qLiveDeliverMS, qLaneMS)
+			log.Printf("[QUERY_HANDLE_SLOW] session=%s total_ms=%d pre_accept_ms=%d accept_ms=%d idle_ms=%d retained_ms=%d retained_policy_ms=%d retained_secrets_ms=%d live_deliver_ms=%d lane_ms=%d",
+				sessionID, totalMS, qPreAcceptMS, qAcceptMS, qIdleMS, qRetainedMS, qRetainedPolicyMS, qRetainedSecretsMS, qLiveDeliverMS, qLaneMS)
 		}
 	}()
 
@@ -2243,7 +2243,9 @@ func (api *StreamingAPI) handleQuery(w http.ResponseWriter, r *http.Request) {
 	// so a stale target surfaces as "no live target" below and starts a
 	// normal new turn instead of hanging behind one.
 	retainedDeliveryEligible := preferRetainedDelivery && retainedProfileCompatible
-	retainedWorkflowCompatible, runtimeChanged, policyErr := api.prepareWorkflowRetainedDelivery(r.Context(), sessionID, req, retainedDeliveryEligible)
+	retainedPolicyStart := time.Now()
+	retainedWorkflowCompatible, runtimeChanged, policyErr := api.prepareWorkflowRetainedDeliveryWithProfile(r.Context(), sessionID, req, resolvedProfile, retainedDeliveryEligible)
+	qRetainedPolicyMS = time.Since(retainedPolicyStart).Milliseconds()
 	if policyErr != nil {
 		if writeWorkspaceAdmissionUnavailable(w, policyErr) {
 			return
@@ -2278,8 +2280,10 @@ func (api *StreamingAPI) handleQuery(w http.ResponseWriter, r *http.Request) {
 			// Refresh this turn's selected SECRET_* keys so retained coding CLIs
 			// see newly selected/saved keys (and Run/Ask turns see none) in
 			// shell and browser secret typing without a relaunch.
+			retainedSecretsStart := time.Now()
 			turnSecrets := api.turnSelectedSecretEnv(r.Context(), sessionID, currentUserID, req, resolvedProfile, crewAskOnly, nil)
 			virtualtools.ReplaceSessionShellSecrets(sessionID, turnSecrets)
+			qRetainedSecretsMS = time.Since(retainedSecretsStart).Milliseconds()
 		}
 	}
 	r = r.WithContext(context.WithValue(r.Context(), retainedQueueInputKey{}, retainedQueueInput{Request: req}))

@@ -246,8 +246,16 @@ func closeWorkflowPolicyCLI(session, provider, reason string) {
 // Synthetic notifications and explicit new turns must wait for their normal
 // lane; they cannot interrupt a foreground turn merely to try warm delivery.
 func (api *StreamingAPI) prepareWorkflowRetainedDelivery(ctx context.Context, session string, req QueryRequest, eligible bool) (bool, bool, error) {
+	return api.prepareWorkflowRetainedDeliveryWithProfile(ctx, session, req, nil, eligible)
+}
+
+func (api *StreamingAPI) prepareWorkflowRetainedDeliveryWithProfile(ctx context.Context, session string, req QueryRequest, resolvedProfile *resolvedAgentProfile, eligible bool) (bool, bool, error) {
 	if !eligible {
 		return false, false, nil
+	}
+	if req.AgentProfileID != "" && resolvedProfile != nil {
+		compatible, err := api.agentProfileRetainedPolicyCompatibleWithProfile(ctx, session, req, resolvedProfile)
+		return compatible, false, err
 	}
 	return api.workflowRetainedCompatibility(ctx, session, req)
 }
@@ -260,9 +268,14 @@ func (api *StreamingAPI) agentProfileRetainedPolicyCompatible(ctx context.Contex
 	if admissionErr != nil {
 		return false, admissionErr
 	}
+	return api.agentProfileRetainedPolicyCompatibleWithProfile(ctx, session, req, profile)
+}
+
+func (api *StreamingAPI) agentProfileRetainedPolicyCompatibleWithProfile(ctx context.Context, session string, req QueryRequest, profile *resolvedAgentProfile) (bool, error) {
 	if profile == nil {
 		return false, fmt.Errorf("product profile is unavailable")
 	}
+	user := GetUserIDFromContext(ctx)
 	key := agentProfileSessionKey(profile)
 	api.conversationMux.RLock()
 	launched, known := api.launchedAgentProfileKeyBySession[session]

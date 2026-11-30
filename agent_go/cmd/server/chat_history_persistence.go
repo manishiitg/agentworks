@@ -616,14 +616,29 @@ func (api *StreamingAPI) persistChatConversationToPathWithTerminalSession(sessio
 			if fallback == "no_source" {
 				logfWithContext(logCtx, "[CHAT_PERSIST_TAIL] session=%s persist_session=%s fallback=no_source existing_file=true", snapshotSessionID, sessionID)
 			}
-			var previous map[string]interface{}
+			var previous map[string]json.RawMessage
 			if json.Unmarshal([]byte(existing), &previous) != nil {
 				return
 			}
-			if owner := stringFromRecord(previous, "user_id"); owner != "" && owner != userID {
+			existing = ""
+			var owner string
+			if rawOwner, ok := previous["user_id"]; ok {
+				_ = json.Unmarshal(rawOwner, &owner)
+			}
+			if owner != "" && owner != userID {
 				return
 			}
-			merged, err := mergeChatConversationSnapshots(previous, convData)
+			var oldRaw []json.RawMessage
+			if rawHist, ok := previous["conversation_history"]; !ok || json.Unmarshal(rawHist, &oldRaw) != nil {
+				logfWithContext(logCtx, "[CHAT_HISTORY] Refusing invalid snapshot merge for %s: invalid canonical conversation history", convPath)
+				return
+			}
+			nextRaw, ok := builderConversationRawHistory(convData)
+			if !ok {
+				logfWithContext(logCtx, "[CHAT_HISTORY] Refusing invalid snapshot merge for %s: invalid incoming conversation history", convPath)
+				return
+			}
+			merged, err := alignChatHistories(oldRaw, nextRaw)
 			if err != nil {
 				logfWithContext(logCtx, "[CHAT_HISTORY] Refusing invalid snapshot merge for %s: %v", convPath, err)
 				return
@@ -632,13 +647,14 @@ func (api *StreamingAPI) persistChatConversationToPathWithTerminalSession(sessio
 			if err != nil || json.Unmarshal(encoded, &persistedHistory) != nil {
 				return
 			}
-			convData["conversation_history"] = persistedHistory
+			convData["conversation_history"] = merged
 			// Preserve metadata unknown to this writer, including pending submissions.
 			for key, value := range previous {
 				if _, exists := convData[key]; !exists {
 					convData[key] = value
 				}
 			}
+			previous = nil
 		}
 	}
 	// A Work tab can be named as soon as the backend assigns its session ID,
@@ -661,7 +677,7 @@ func (api *StreamingAPI) persistChatConversationToPathWithTerminalSession(sessio
 	}
 
 	advanceChatConversationRevision(convData)
-	convJSON, err := json.MarshalIndent(convData, "", "  ")
+	convJSON, err := json.Marshal(convData)
 	if err != nil {
 		logfWithContext(logCtx, "[CHAT_HISTORY] Failed to marshal conversation for %s: %v", sessionID, err)
 		return
