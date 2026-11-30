@@ -72,7 +72,7 @@ func copyProxyResponse(w http.ResponseWriter, resp *http.Response, tap io.Writer
 		// is not blind.
 		head := make([]byte, 300)
 		n, _ := io.ReadFull(resp.Body, head)
-		log.Printf("[MODEL_PROXY] %s refused %d: %s", resp.Request.URL.Host, resp.StatusCode, strings.TrimSpace(string(head[:n])))
+		log.Printf("[MODEL_PROXY] event=upstream_refused host=%s status=%d reason=upstream_error detail=%q", resp.Request.URL.Host, resp.StatusCode, strings.TrimSpace(string(head[:n])))
 		_, _ = w.Write(head[:n])
 	}
 	flusher, _ := w.(http.Flusher)
@@ -278,7 +278,7 @@ func (api *StreamingAPI) handleCompanyModelProxy(w http.ResponseWriter, r *http.
 	}
 	body, model, err := readProxyRequest(r, provider)
 	if err != nil {
-		log.Printf("[MODEL_PROXY] %s %s request refused: %v", caller, provider, err)
+		log.Printf("[MODEL_PROXY] event=request_refused person=%s provider=%s reason=invalid_request error=%v", caller, provider, err)
 		desktopJSONError(w, 400, err.Error())
 		return
 	}
@@ -290,11 +290,13 @@ func (api *StreamingAPI) handleCompanyModelProxy(w http.ResponseWriter, r *http.
 		substitute := allowedSubstitute(model, allowed)
 		rewritten, rewriteErr := withProxyModel(body, substitute)
 		if substitute == "" || rewriteErr != nil {
-			log.Printf("[MODEL_PROXY] %s %s model refused: %v", caller, provider, err)
+			log.Printf("[MODEL_PROXY] event=model_refused person=%s provider=%s model=%s reason=model_not_allowed error=%v", caller, provider, model, err)
 			desktopJSONError(w, 400, err.Error())
 			return
 		}
-		log.Printf("[MODEL_PROXY] %s %s: %s is not allowed, using %s", caller, provider, model, substitute)
+		logOnChange("model_proxy|substituted|"+caller+"|"+provider+"|"+model+"|"+substitute,
+			"[MODEL_PROXY] event=model_substituted person=%s provider=%s requested=%s substituted=%s reason=model_not_allowed",
+			caller, provider, model, substitute)
 		body, model = rewritten, substitute
 	}
 	// A model whose own token limit the person has used up is refused like on the server (a chat there is moved to
@@ -318,7 +320,7 @@ func (api *StreamingAPI) handleCompanyModelProxy(w http.ResponseWriter, r *http.
 	started := time.Now()
 	resp, err := companyProxyClient.Do(req)
 	if err != nil {
-		log.Printf("[MODEL_PROXY] %s %s %s: proxy unreachable: %v", caller, provider, path, err)
+		log.Printf("[MODEL_PROXY] event=upstream_failed person=%s provider=%s path=%s reason=proxy_unreachable error=%v", caller, provider, path, err)
 		desktopJSONError(w, 502, "The server's model proxy is not answering.")
 		return
 	}
@@ -372,7 +374,7 @@ func (api *StreamingAPI) handleCompanyModelCatalog(w http.ResponseWriter, r *htt
 	}
 	raw, err := modelProxyCatalog(r.Context(), provider)
 	if err != nil && raw == nil {
-		log.Printf("[MODEL_PROXY] %s catalog unavailable: %v", provider, err)
+		log.Printf("[MODEL_PROXY] event=catalog_unavailable provider=%s reason=read_failed error=%v", provider, err)
 		desktopJSONError(w, 503, "The server has no model list for this program yet.")
 		return
 	}
@@ -519,10 +521,16 @@ func companyAccountOffered(ctx context.Context, owner string, c desktopConnectio
 		return len(answer.Data) > 0, true, resp.Header.Get(serverLoginAccountHeader) == "own"
 	case resp.StatusCode == http.StatusNotFound, resp.StatusCode == http.StatusForbidden:
 		// 404: the server does not lend it; 403: it no longer lets this person use it. Either way it goes.
-		log.Printf("[MODEL_PROXY] event=not_offered connection=%s provider=%s status=%d", c.ID, provider, resp.StatusCode)
+		reason := "not_lent"
+		if resp.StatusCode == http.StatusForbidden {
+			reason = "forbidden"
+		}
+		logOnChange("model_proxy|not_offered|"+c.ID+"|"+provider,
+			"[MODEL_PROXY] event=not_offered connection=%s provider=%s status=%d reason=%s", c.ID, provider, resp.StatusCode, reason)
 		return false, true, false
 	}
-	log.Printf("[DESKTOP_ACCOUNT] %s on %s: answered %d, company account left as it is", provider, c.Name, resp.StatusCode)
+	logOnChange("desktop_account|sync_deferred|"+c.ID+"|"+provider,
+		"[DESKTOP_ACCOUNT] event=sync_deferred connection=%s provider=%s status=%d reason=transient_status", c.ID, provider, resp.StatusCode)
 	// A refusal for now (a limit reached, the proxy down, a sign-in expired) leaves the account as it is.
 	return false, false, false
 }
@@ -697,7 +705,7 @@ func (api *StreamingAPI) syncCompanyAccounts(ctx context.Context, owner string) 
 	}
 	if changed {
 		if err := saveProviderConnections(ctx, next); err != nil {
-			log.Printf("[DESKTOP_ACCOUNT] %s: company accounts not saved: %v", owner, err)
+			log.Printf("[DESKTOP_ACCOUNT] event=save_failed owner=%s reason=write_error error=%v", owner, err)
 		}
 	}
 }

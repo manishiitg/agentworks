@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"log"
 	"net/http"
 	"os/exec"
 	"path/filepath"
@@ -1272,7 +1271,8 @@ func limitManifestModelsToAccount(r *http.Request, entries []providerManifestEnt
 			}
 		}
 		entries[i].Models = models
-		log.Printf("[MODEL_LIMIT] manifest person=%s provider=%s limited to %d model(s)", person, provider, len(models))
+		logOnChange("model_limit|manifest|"+person+"|"+provider,
+			"[MODEL_LIMIT] event=limited surface=manifest person=%s provider=%s models=%d", person, provider, len(models))
 	}
 	return entries
 }

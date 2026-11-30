@@ -290,13 +290,13 @@ func (api *StreamingAPI) handleMoveLoginToServer(w http.ResponseWriter, r *http.
 		if message == "" {
 			message = fmt.Sprintf("%s answered %d.", c.Name, resp.StatusCode)
 		}
-		log.Printf("[SERVER_LOGIN] %s: moving the %s login of account %s to %s failed: %d", caller, target.Provider, id, c.ID, resp.StatusCode)
+		log.Printf("[SERVER_LOGIN] event=move_failed caller=%s provider=%s account=%s connection=%s status=%d reason=server_rejected", caller, target.Provider, id, c.ID, resp.StatusCode)
 		desktopJSONError(w, 502, message+" Nothing was moved.")
 		return
 	}
 	// Exactly one copy from here on: the server's.
 	if err := os.Remove(file); err != nil {
-		log.Printf("[SERVER_LOGIN] %s: login moved to %s but the Mac copy of account %s was not removed: %v", caller, c.ID, id, err)
+		log.Printf("[SERVER_LOGIN] event=cleanup_failed caller=%s account=%s connection=%s reason=remove_local_failed error=%v", caller, id, c.ID, err)
 	}
 	if target.Record != nil {
 		removeMovedMacAccount(r.Context(), id)

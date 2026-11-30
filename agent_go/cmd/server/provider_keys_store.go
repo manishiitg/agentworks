@@ -11,7 +11,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"log"
 	"net/http"
 	"strings"
 	"sync"
@@ -243,11 +242,11 @@ func LoadProviderKeys(ctx context.Context) (*StoredProviderKeys, error) {
 func LoadProviderKeysAsLLMKeys(ctx context.Context) *llm.ProviderAPIKeys {
 	keys, err := LoadProviderKeys(ctx)
 	if err != nil {
-		log.Printf("[PROVIDER_KEYS] Failed to load workspace provider keys: %v", err)
+		logOnChange("provider_keys|load", "[PROVIDER_KEYS] event=load_failed reason=read_error error=%v", err)
 		return &llm.ProviderAPIKeys{}
 	}
 	if keys == nil {
-		log.Printf("[PROVIDER_KEYS] No workspace provider keys file found")
+		logOnChange("provider_keys|load", "[PROVIDER_KEYS] event=not_found")
 		return &llm.ProviderAPIKeys{}
 	}
 	result := &llm.ProviderAPIKeys{}
@@ -328,7 +327,7 @@ func LoadProviderKeysAsLLMKeys(ctx context.Context) *llm.ProviderAPIKeys {
 			loaded = append(loaded, "pi:"+provider)
 		}
 	}
-	log.Printf("[PROVIDER_KEYS] Loaded workspace keys for providers: %v", loaded)
+	logOnChange("provider_keys|load", "[PROVIDER_KEYS] event=loaded providers=%v", loaded)
 
 	return result
 }

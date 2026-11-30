@@ -142,9 +142,9 @@ type GmailConfig struct {
 // GmailService implements NotificationConnector (and UserNotificationConnector)
 // by invoking `gws gmail +send`.
 type GmailService struct {
-	mu      sync.RWMutex
-	writeMu sync.Mutex // serializes config read-modify-write; always acquire before mu
-	config  *GmailConfig
+	mu        sync.RWMutex
+	writeMu   sync.Mutex // serializes config read-modify-write; always acquire before mu
+	config    *GmailConfig
 	enabled   bool
 	defaultTo string
 	gwsPath   string
@@ -168,10 +168,12 @@ type GmailService struct {
 
 // gmailAuthCacheEntry is one connection's cached auth status.
 type gmailAuthCacheEntry struct {
-	status     *GmailAuthStatus
-	cachedAt   time.Time
-	verifiedAt time.Time // Last definitive result, never extended by a failed probe.
-	refreshing bool      // a background refresh is already in flight for this key
+	status       *GmailAuthStatus
+	cachedAt     time.Time
+	verifiedAt   time.Time // Last definitive result, never extended by a failed probe.
+	refreshing   bool      // a background refresh is already in flight for this key
+	lastLogState string    // dedupes unchanged polled [GOOGLE_AUTH] lines for 10m
+	lastLogAt    time.Time
 }
 
 // gmailAuthCacheTTL bounds how stale a cached auth status may be. Short enough
@@ -371,6 +373,42 @@ type GmailAuthStatus struct {
 	probeUnavailable bool // A transport failure, not a definitive OAuth refusal.
 }
 
+const googleAuthLogRepeat = 10 * time.Minute
+
+func googleAuthReason(outcome string, reused bool, detail string) string {
+	d := strings.ToLower(strings.TrimSpace(detail))
+	switch outcome {
+	case "verified":
+		if strings.Contains(d, "no gmail send scope") || strings.Contains(d, "not granted a gmail send scope") {
+			return "missing_send_scope"
+		}
+		return "ok"
+	case "probe_unavailable":
+		if reused {
+			return "probe_unavailable_reused_cache"
+		}
+		if strings.Contains(d, "decode") {
+			return "probe_decode_failed"
+		}
+		return "probe_unavailable"
+	default:
+		switch {
+		case strings.Contains(d, "binary not found"):
+			return "binary_missing"
+		case strings.Contains(d, "no access token"):
+			return "no_credentials"
+		case strings.Contains(d, "needs reconnecting"):
+			return "oauth_reconnect_needed"
+		case strings.Contains(d, "not found"), strings.Contains(d, "no account"):
+			return "account_not_found"
+		case strings.Contains(d, "not authenticated"):
+			return "token_rejected"
+		default:
+			return "unauthenticated"
+		}
+	}
+}
+
 // Called under g.mu at both synchronous and asynchronous cache writes. The
 // connection's existing cache identity/invalidation stays the authority; this
 // never borrows another account or treats requested services as granted scopes.
@@ -382,6 +420,7 @@ func keepVerifiedGoogleStatus(key string, entry *gmailAuthCacheEntry, observed G
 	}
 	reused := false
 	outcome := "verified"
+	detail := observed.Detail
 	if observed.probeUnavailable {
 		outcome = "probe_unavailable"
 		if entry.status != nil && entry.status.Authenticated && len(entry.status.Scopes) > 0 && age >= 0 && age <= gmailAuthVerifiedMaxAge {
@@ -397,7 +436,13 @@ func keepVerifiedGoogleStatus(key string, entry *gmailAuthCacheEntry, observed G
 		}
 	}
 	if observed.Backend == "gog" {
-		log.Printf("[GOOGLE_AUTH] connection=%s outcome=%s reused=%t verified_age_ms=%d probe_ms=%d scope_count=%d", key, outcome, reused, age.Milliseconds(), now.Sub(started).Milliseconds(), len(observed.Scopes))
+		reason := googleAuthReason(outcome, reused, detail)
+		stateKey := fmt.Sprintf("%s|%s|%t|%d", outcome, reason, reused, len(observed.Scopes))
+		if entry.lastLogState != stateKey || now.Sub(entry.lastLogAt) >= googleAuthLogRepeat {
+			entry.lastLogState = stateKey
+			entry.lastLogAt = now
+			log.Printf("[GOOGLE_AUTH] event=auth_check connection=%s outcome=%s reason=%s reused=%t verified_age_ms=%d probe_ms=%d scope_count=%d", key, outcome, reason, reused, age.Milliseconds(), now.Sub(started).Milliseconds(), len(observed.Scopes))
+		}
 	}
 	return observed
 }

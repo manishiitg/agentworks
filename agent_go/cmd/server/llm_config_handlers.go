@@ -777,7 +777,7 @@ func (api *StreamingAPI) handleGetLLMDefaults(w http.ResponseWriter, r *http.Req
 	primaryProvider, primaryModelID := getPrimaryProviderAndModelFromDefaults()
 	productDefaults, productDefaultsErr := effectiveProductDefaults(r.Context())
 	if productDefaultsErr != nil {
-		log.Printf("[PROVIDER_ACCOUNT] product defaults unavailable: %v", productDefaultsErr)
+		log.Printf("[PROVIDER_ACCOUNT] event=defaults_unavailable reason=load_failed error=%v", productDefaultsErr)
 	}
 	// A new workflow starts with the workflows product default when the
 	// installation or an admin set one.

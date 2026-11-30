@@ -3,7 +3,6 @@ package server
 import (
 	"context"
 	"fmt"
-	"log"
 	"sort"
 	"strings"
 
@@ -238,7 +237,7 @@ func resolveAccountModel(ctx context.Context, provider, connectionID, model stri
 
 func resolveAllowedModel(ctx context.Context, provider, connectionID, model string) (resolved string, changed bool, err error) {
 	model = strings.TrimSpace(model)
-	allowed, name, err := accountAllowedModels(ctx, provider, connectionID)
+	allowed, _, err := accountAllowedModels(ctx, provider, connectionID)
 	if err != nil {
 		return model, false, fmt.Errorf("cannot read the allowed models of the account: %w", err)
 	}
@@ -246,7 +245,10 @@ func resolveAllowedModel(ctx context.Context, provider, connectionID, model stri
 		return model, false, nil
 	}
 	if model != "" {
-		log.Printf("[PROVIDER_ACCOUNT] %s: %v; running on %s instead", provider, disallowedModelError(model, name, allowed), allowed[0])
+		accountID := canonicalProviderConnectionID(provider, connectionID)
+		logOnChange("provider_account|substituted|"+provider+"|"+accountID+"|"+model+"|"+allowed[0],
+			"[PROVIDER_ACCOUNT] event=model_substituted provider=%s account=%s requested=%s substituted=%s reason=model_not_allowed",
+			provider, accountID, model, allowed[0])
 	}
 	return allowed[0], true, nil
 }
@@ -407,16 +409,24 @@ func limitProfileModelsToAccount(ctx context.Context, person string, profile age
 		provider := strings.TrimSpace(options[i].Provider)
 		if provider == "" || own[provider] {
 			if provider != "" {
-				log.Printf("[MODEL_LIMIT] profile person=%s provider=%s not limited: the person has an account of their own", person, provider)
+				logOnChange("model_limit|profile|"+person+"|"+provider,
+					"[MODEL_LIMIT] event=unlimited surface=profile person=%s provider=%s reason=own_account", person, provider)
 			}
 			continue
 		}
 		allowed, _, err := accountAllowedModels(ctx, provider, "")
 		if err != nil || len(allowed) == 0 {
-			log.Printf("[MODEL_LIMIT] profile person=%s provider=%s not limited: allowed=%d err=%v", person, provider, len(allowed), err)
+			if err != nil {
+				logOnChange("model_limit|profile|"+person+"|"+provider,
+					"[MODEL_LIMIT] event=unlimited surface=profile person=%s provider=%s allowed=%d reason=read_error error=%v", person, provider, len(allowed), err)
+			} else {
+				logOnChange("model_limit|profile|"+person+"|"+provider,
+					"[MODEL_LIMIT] event=unlimited surface=profile person=%s provider=%s allowed=0 reason=none", person, provider)
+			}
 			continue
 		}
-		log.Printf("[MODEL_LIMIT] profile person=%s provider=%s limited to %d model(s)", person, provider, len(allowed))
+		logOnChange("model_limit|profile|"+person+"|"+provider,
+			"[MODEL_LIMIT] event=limited surface=profile person=%s provider=%s models=%d", person, provider, len(allowed))
 		var models []string
 		if len(options[i].Models) > 0 {
 			for _, model := range options[i].Models {
