@@ -8,7 +8,7 @@ import type { AgentProfileSideChat } from '../../services/api-types'
 import { desktopRequest } from '../../services/desktopConnections'
 import { liveFeed } from '../../services/liveFeed'
 import { getRawActiveWorkspaceId } from '../../utils/desktopConnection'
-import { registerRemoteProject, registerRemoteSession } from '../../utils/remoteSessions'
+import { registerRemoteProject, registerRemoteSession, remoteProjectConnection } from '../../utils/remoteSessions'
 import { hasDesktopConnections, useConnectedWorkStore } from '../../stores/useConnectedWorkStore'
 import { useAuthStore } from '../../stores/useAuthStore'
 import { useWorkspaceConnectionStore } from '../../stores/useWorkspaceConnectionStore'
@@ -79,9 +79,10 @@ export async function crewTerminalTarget(project: string, workspace = getRawActi
 /** Where this Crew's Team is kept: on the website the Crew itself; in the Mac app its online copy, through the Mac's
  * saved sign-in (undefined until Mac online pairs it). */
 async function teamTarget(project: string, workspace = getRawActiveWorkspaceId()): Promise<TeamTarget | undefined> {
+  const resolved = workspace === 'local' ? (remoteProjectConnection(project) ?? workspace) : workspace
   const local = useCapabilitiesStore.getState().capabilities?.local_mode ?? isLocalDeployment()
-  if (!(local && workspace === 'local')) return { project, ...(workspace !== getRawActiveWorkspaceId() ? { connection: workspace } : {}) }
-  const binding = await macBinding(project, workspace)
+  if (!(local && resolved === 'local')) return { project, ...(resolved !== getRawActiveWorkspaceId() ? { connection: resolved } : {}) }
+  const binding = await macBinding(project, resolved)
   return binding ? { connection: binding.connection, project: binding.peer, localProject: project } : undefined
 }
 
@@ -230,7 +231,7 @@ function watchTeamTab(project: string, key: string, workspace: string, listener:
 export function useTeamTab(project?: string, connection?: string): TeamTabState & { retry: () => void } {
   const workspace = useWorkspaceConnectionStore(s => s.activeWorkspaceId)
   const user = useAuthStore(s => s.user?.id)
-  const source = connection ?? workspace
+  const source = connection ?? (workspace === 'local' ? remoteProjectConnection(project) : undefined) ?? workspace
   const key = `${workspace}\x00${source}\x00${user}\x00${project}`
   const [loaded, setLoaded] = useState<{ key: string; state: TeamTabState }>()
   useEffect(() => {
@@ -246,7 +247,7 @@ export function useTeamTab(project?: string, connection?: string): TeamTabState 
 export function useTeamTabs(projects: ReadonlyArray<{ id: string; connectionId?: string }>): Record<string, TeamTabState> {
   const workspace = useWorkspaceConnectionStore(s => s.activeWorkspaceId)
   const user = useAuthStore(s => s.user?.id)
-  const spec = projects.map(project => `${project.id}\x01${project.connectionId ?? workspace}`).join('\x02')
+  const spec = projects.map(project => `${project.id}\x01${project.connectionId ?? (workspace === 'local' ? remoteProjectConnection(project.id) : undefined) ?? workspace}`).join('\x02')
   const [byProject, setByProject] = useState<Record<string, TeamTabState>>({})
   useEffect(() => {
     if (!user || !spec) {
