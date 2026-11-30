@@ -7,10 +7,11 @@ import (
 	"time"
 )
 
-// Polled reads (the Team tab, activity feed, menus, Team lists, sync checks) used to log a line on every poll, about a
-// third of the server log, which buried the lines that explain a report. logOnChange writes such a line only when it
-// differs from the last one for the same key, and repeats an unchanged one at most every logOnChangeRepeat so the log
-// still shows the screen is polling. Keys are per area, project and person, so the map stays small.
+// logOnChange is the one way to log anything a screen or client polls (lists, menus, live views, empty sync checks):
+// the line is written only when it differs from the last one for the same key, and an unchanged one at most every
+// logOnChangeRepeat, so the log still shows the poll is happening. Leave out values that change on every call (ms=,
+// timestamps) or every poll looks like a change. Key = area|project|person (or similar), so the map stays small.
+// Polled Team lines were a third of the server log before this (PLAT-746-2041).
 const logOnChangeRepeat = 10 * time.Minute
 
 type logOnChangeEntry struct {
