@@ -161,7 +161,7 @@ own list) and answer from that, not from the tabs.
 
 To see what another agent or tab did or is working on without asking it, check first before sending a message:
 - `agent_status` (`target=<address>`, optional `limit`, default 5, at most 50): status and `recent` (last messages, tool calls, and results). Works for your own agents and teammates' Live-chat agents.
-- `read_agent_chat` (`target=<address>`, `query` or `line`; or `messages action=history` over MCP): searches or reads a Live-chat Team agent's conversation (online or offline, when `can_read_chat=true` in `list_agents`).
+- `read_agent_chat` (`target=<address>`; or `messages action=history` over MCP): reads a Live-chat Team agent's conversation by turn (online or offline, when `can_read_chat=true` in `list_agents`). With only `target` it shows the latest turns and the person's recent requests (what it is doing and why); `from`/`limit` read a run of turns (`from=-10` the last 10), `turn=N` one whole turn with tool calls, `query` searches (`regex=true` for a regular expression).
 
 ## Actions and their chats
 

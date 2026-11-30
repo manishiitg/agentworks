@@ -81,8 +81,11 @@ type LocalBridgeRequest struct {
 	UnreadOnly    bool     `json:"unread_only,omitempty"`
 	// Offset pages list_agents (next_offset from the previous reply) and continues a long history line.
 	Offset int `json:"offset,omitempty"`
-	// Line reads one message of an offline Team agent's chat (history).
-	Line int `json:"line,omitempty"`
+	// Turn, From and Regex read a Team agent's chat by turn (history): one whole turn, a run of turns from From
+	// (negative counts back from the newest, with Limit), or Query as a regular expression.
+	Turn  int  `json:"turn,omitempty"`
+	From  int  `json:"from,omitempty"`
+	Regex bool `json:"regex,omitempty"`
 	// Offline is the caller's choice for an ask to a long-offline Team agent ("wait").
 	Offline string `json:"offline,omitempty"`
 	// ExpectsReply marks a plain send as a request that needs a reply.
@@ -2252,8 +2255,17 @@ func (b *localBridge) mailboxCall(callCtx context.Context, s *localSession, in L
 		if in.Query != "" {
 			args["query"] = in.Query
 		}
-		if in.Line > 0 {
-			args["line"] = in.Line
+		if in.Turn > 0 {
+			args["turn"] = in.Turn
+		}
+		if in.From != 0 {
+			args["from"] = in.From
+		}
+		if in.Limit > 0 {
+			args["limit"] = in.Limit
+		}
+		if in.Regex {
+			args["regex"] = true
 		}
 		if in.Offset > 0 {
 			args["offset"] = in.Offset

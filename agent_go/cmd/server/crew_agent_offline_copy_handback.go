@@ -148,7 +148,7 @@ func crewOfflineReturnedText(records []crewOfflineReturnedAnswer) string {
 			order = append(order, name)
 		}
 		what := strings.Join(strings.Fields(r.Question), " ")
-		if strings.HasPrefix(what, "read line ") {
+		if strings.HasPrefix(what, "read ") || strings.HasPrefix(what, "opened ") {
 			who.lines++
 			continue
 		}
@@ -164,9 +164,9 @@ func crewOfflineReturnedText(records []crewOfflineReturnedAnswer) string {
 			did = append(did, "searched for "+strings.Join(who.searches, ", "))
 		}
 		if who.lines == 1 {
-			did = append(did, "read 1 message")
+			did = append(did, "read it once")
 		} else if who.lines > 1 {
-			did = append(did, fmt.Sprintf("read %d messages", who.lines))
+			did = append(did, fmt.Sprintf("read it %d times", who.lines))
 		}
 		parts = append(parts, name+"'s agent "+strings.Join(did, " and "))
 	}

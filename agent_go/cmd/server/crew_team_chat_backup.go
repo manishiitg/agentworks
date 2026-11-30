@@ -99,11 +99,11 @@ func (api *StreamingAPI) handleCrewTeamChatBackup(w http.ResponseWriter, r *http
 		shown[i] = line
 	}
 	out["lines"] = shown
-	seen := []string{}
+	saw := "no messages"
 	if len(shown) > 0 {
-		seen = append(seen, fmt.Sprintf("%d-%d", shown[0].Line, shown[len(shown)-1].Line))
+		saw = fmt.Sprintf("saw lines %d-%d", shown[0].Line, shown[len(shown)-1].Line)
 	}
-	recordCrewTeamChatRead(t, a, chat.binding, viewer, "opened its chat backup", seen)
+	recordCrewTeamChatRead(t, a, chat.binding, viewer, "opened its chat backup", saw)
 	log.Printf("[TEAM_CHAT_READ] project=%s agent=%s caller=%s event=read view=backup online=%t lines_shown=%d revision=%d", t.ProjectID, a.ID, viewer, row.Online, len(shown), chat.revision)
 	writeAgentProfileJSON(w, http.StatusOK, out)
 }
