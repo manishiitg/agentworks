@@ -166,16 +166,17 @@ function ProjectMenu({ children, top, projects, directory }: ProjectMenuProps & 
   // The window's own list also carries a server project opened in place; that network's own list has the same ID, so
   // it is listed there, not here. This Mac's projects are never dropped (a stale in-place note must not hide them).
   const elsewhere = new Set(connections.filter(connection => connection.id !== active).flatMap(connection => ((inventory[connection.id]?.projects || []) as SidebarProject[]).map(project => project.id)))
-  const rows = connections.flatMap(connection => (connection.id === active ? projects.filter(project => !elsewhere.has(project.id)) : (inventory[connection.id]?.projects || []) as SidebarProject[])
-    .filter(project => project.kind === 'crew' && menuListed(project))
-    .map(project => ({ ...project, connection })))
-    .sort((a, b) => a.name.localeCompare(b.name) || a.connection.name.localeCompare(b.connection.name) || a.connection.id.localeCompare(b.connection.id) || a.id.localeCompare(b.id))
-  const keyFor = (project: typeof rows[number]) => connectedProjectKey(project.connection.id, project.kind, project.id)
   // The open project: this window's selected one, or a project on another connection opened in place (#3383).
   const selectedWorkProjectId = useProductSurfaceStore(state => state.selectedWorkProjectId)
-  const isOpenProject = (project: typeof rows[number]) => project.connection.id === active
+  const isOpenProject = (project: SidebarProject & { connection: { id: string } }) => project.connection.id === active
     ? Boolean(project.selected) && remoteProjectConnection(selectedWorkProjectId) === undefined
     : project.kind === 'crew' && project.id === selectedWorkProjectId && remoteProjectConnection(project.id) === project.connection.id
+  // Someone else's project you only use is left out, except while it is open, so its chats stay in reach (#5012).
+  const rows = connections.flatMap(connection => (connection.id === active ? projects.filter(project => !elsewhere.has(project.id)) : (inventory[connection.id]?.projects || []) as SidebarProject[])
+    .map(project => ({ ...project, connection }))
+    .filter(project => project.kind === 'crew' && (menuListed(project) || isOpenProject(project))))
+    .sort((a, b) => a.name.localeCompare(b.name) || a.connection.name.localeCompare(b.connection.name) || a.connection.id.localeCompare(b.connection.id) || a.id.localeCompare(b.id))
+  const keyFor = (project: typeof rows[number]) => connectedProjectKey(project.connection.id, project.kind, project.id)
   const sectionList = sections ?? []
   const sectionedKeys = new Set(sectionList.flatMap(sec => sec.items))
   const sectionByProjectKey = new Map<string, string>()
