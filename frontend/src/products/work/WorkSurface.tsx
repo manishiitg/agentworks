@@ -76,7 +76,7 @@ import { openChatContextPanelEvent } from '../../components/workspace/ChatContex
 import { localFileError } from './codeLocalFiles'
 import { useProductCreateRequest } from '../../hooks/useProductCreateRequest'
 import { DashboardLayoutControls, DashboardLayoutProvider } from '../../components/workflow/DashboardLayoutControls'
-import { clampWorkSplitRatio, isCompactSidePaneView, isWideCodePaneView } from './workSurfaceLayoutResolver'
+import { clampCodeSplitRatio, clampWorkSplitRatio, DEFAULT_CODE_SPLIT_RATIO, isCompactSidePaneView, isWideCodePaneView, MAX_CODE_CHAT_RATIO, MIN_CODE_CHAT_RATIO } from './workSurfaceLayoutResolver'
 import { ProductWorkspaceShell } from '../../components/workspace/ProductWorkspaceShell'
 import { loadAgentProfileInteractionKinds, loadAgentProfileUIPanels } from '../../utils/agentProfileCapabilities'
 import { parseProductInteraction } from '../../../shared/session/interactions'
@@ -1434,13 +1434,11 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
     setSidePaneWidth(null)
     try { window.localStorage.removeItem('work_side_pane_width_v1') } catch { /* ignore */ }
   }, [])
-  const DEFAULT_CODE_SPLIT_RATIO = 0.38
-  const EXPANDED_CODE_SPLIT_RATIO = 0.22
   const [codeSplitRatio, setCodeSplitRatio] = useState<number>(() => {
     try {
       const raw = window.localStorage.getItem('work_code_split_ratio_v1')
       const n = raw ? Number(raw) : NaN
-      return Number.isFinite(n) && n >= 0.15 && n <= 0.7 ? n : DEFAULT_CODE_SPLIT_RATIO
+      return Number.isFinite(n) && n >= MIN_CODE_CHAT_RATIO && n <= MAX_CODE_CHAT_RATIO ? n : DEFAULT_CODE_SPLIT_RATIO
     } catch { return DEFAULT_CODE_SPLIT_RATIO }
   })
   const startCodePaneResize = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
@@ -1449,7 +1447,7 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
     event.preventDefault()
     const rect = container.getBoundingClientRect()
     const onMove = (moveEvent: PointerEvent) => {
-      const next = clampWorkSplitRatio((moveEvent.clientX - rect.left) / Math.max(rect.width, 1), rect.width)
+      const next = clampCodeSplitRatio((moveEvent.clientX - rect.left) / Math.max(rect.width, 1), rect.width)
       setCodeSplitRatio(next)
       try { window.localStorage.setItem('work_code_split_ratio_v1', String(next)) } catch { /* ignore */ }
     }
@@ -1465,13 +1463,6 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
   const resetCodePaneWidth = useCallback(() => {
     setCodeSplitRatio(DEFAULT_CODE_SPLIT_RATIO)
     try { window.localStorage.removeItem('work_code_split_ratio_v1') } catch { /* ignore */ }
-  }, [])
-  const toggleCodePaneExpand = useCallback(() => {
-    setCodeSplitRatio(current => {
-      const next = current <= 0.28 ? DEFAULT_CODE_SPLIT_RATIO : EXPANDED_CODE_SPLIT_RATIO
-      try { window.localStorage.setItem('work_code_split_ratio_v1', String(next)) } catch { /* ignore */ }
-      return next
-    })
   }, [])
   const [mobilePaneWidth, setMobilePaneWidthState] = useState<number | null>(() => readMobilePaneWidth(selected?.id))
   const mobilePaneWidthRef = useRef(mobilePaneWidth)
@@ -2154,8 +2145,6 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
                         enabledPanels={workspacePanels}
                         shared={sharedWorkspaceOwner}
                         showShell={showShell}
-                        codePaneExpanded={codeSplitRatio <= 0.28}
-                        onToggleCodePaneExpand={!isWorkSessionRun(selected) && chatOpen ? toggleCodePaneExpand : undefined}
                         projectLLMConfig={selected.llmConfig}
                         selectedGlobalSecrets={selected.selectedGlobalSecrets}
                         nativeAgentTools={!!selected.nativeAgentTools}
