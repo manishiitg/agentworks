@@ -48,10 +48,11 @@ export function nextOptionMode(option: NextOption, modes: { goal?: boolean; plan
 }
 
 export function NextStepsCard({ steps, onPick, onDismiss, onTurnOff, onTurnOn, shortcut = true, modes = {} }: { steps: NextSteps; shortcut?: boolean; modes?: { goal?: boolean; plan?: boolean }; onPick: (option: NextOption) => void; onDismiss: () => void; onTurnOff?: () => void; onTurnOn?: () => void }) {
-  const ref = useRef<HTMLElement>(null)
   const [off, setOff] = useState(false)
-  // It appears as the reply ends; bring it into view the way the reply itself was.
-  useEffect(() => { ref.current?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' }) }, [])
+  // Do not call scrollIntoView({ behavior: 'smooth' }) on mount: the card lives
+  // inside Virtuoso's footer (where useTranscriptScroll already tracks footer
+  // height changes) or pinned above the composer. Smooth-scrolling on mount
+  // fights Virtuoso's initialTopMostItemIndex when opening a large chat.
   // Owner, 26 Nov: after Turn off, say briefly where it turns back on (with Undo), then hide.
   const dismissRef = useRef(onDismiss)
   dismissRef.current = onDismiss
@@ -65,7 +66,7 @@ export function NextStepsCard({ steps, onPick, onDismiss, onTurnOff, onTurnOn, s
     {onTurnOn && <button type="button" onClick={() => { setOff(false); onTurnOn() }} data-testid="next-steps-undo-off"
       className="rounded px-1 text-foreground underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">Undo</button>}
   </p>
-  return <section ref={ref} aria-label="Summary and next steps" data-testid="next-steps-card"
+  return <section aria-label="Summary and next steps" data-testid="next-steps-card"
     className="my-3 rounded-xl border border-border bg-background px-3.5 py-3 text-sm shadow-sm">
     <div className="flex items-start gap-2">
       <div className="min-w-0 flex-1 space-y-2">

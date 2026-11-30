@@ -16,7 +16,7 @@ vi.mock('react-virtuoso', () => ({ Virtuoso: ({ data, itemContent, computeItemKe
 }) => <>{data.map((item, index) => <React.Fragment key={computeItemKey(index, item)}>{itemContent(firstItemIndex + index, item)}</React.Fragment>)}</> }))
 vi.mock('./useTranscriptScroll', async original => ({
   ...await original<typeof import('./useTranscriptScroll')>(),
-  useTranscriptScroll: () => ({ following: true, settled: true, scrollerRef: vi.fn(), layoutChanged: vi.fn(), jumpToLatest: vi.fn(), jumpToKey: vi.fn(), preserveDisclosure: vi.fn(), preserveReadingPosition: vi.fn() }),
+  useTranscriptScroll: () => ({ following: true, settled: true, scrollerRef: vi.fn(), layoutChanged: vi.fn(), heightChanged: vi.fn(), jumpToLatest: vi.fn(), jumpToKey: vi.fn(), preserveDisclosure: vi.fn(), preserveReadingPosition: vi.fn() }),
 }))
 vi.mock('./events/EventDispatcher', () => ({ EventDispatcher: () => null }))
 vi.mock('./ui/MarkdownRenderer', () => ({ ConversationMarkdownRenderer: ({ content }: { content: string }) => <span>{content}</span> }))
