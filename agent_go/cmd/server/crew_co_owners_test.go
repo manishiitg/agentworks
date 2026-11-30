@@ -639,6 +639,18 @@ func TestServerUnifiedAgentSharingAndInTeamRow(t *testing.T) {
 	if !sawOwn || !sawOwner {
 		t.Fatalf("co-owner tab missing own (%v) or owner's agent (%v): %+v", sawOwn, sawOwner, otherTab.Agents)
 	}
+	// Server-project sharing card must keep CanChange=true and show active summary even though t.On is false.
+	for _, a := range otherTab.Agents {
+		if a.Mine && a.WatchKey == otherChat.ConversationKey {
+			card := crewShareAgentCard(teamRecord, a, false)
+			if card.Ask == nil || !card.Ask.CanChange {
+				t.Fatalf("server project sharing card disabled CanChange when t.On is false: %+v", card.Ask)
+			}
+			if strings.Contains(card.Ask.Summary, "Only you and your agents") {
+				t.Fatalf("server project sharing card showed Team-off summary for shared agent: %q", card.Ask.Summary)
+			}
+		}
+	}
 	if len(otherTab.Reachable) == 0 || !otherTab.Reachable[0].Online || !otherTab.Reachable[0].ChatReadable {
 		t.Fatalf("co-owner tab missing online readable reach row: %+v", otherTab.Reachable)
 	}

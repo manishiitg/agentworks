@@ -927,13 +927,14 @@ func crewShareAgentCard(t crewTeam, a crewTeamTabAgent, onMac bool) crewShareAge
 	if a.InTeam {
 		ask.Line = "Teammates can ask " + a.Name + " for anything, as you would."
 	}
+	serverSharing := !IsLocalMode() && crewLivesOnServer(t.ProjectID)
 	switch {
 	case onMac:
 		ask.Fixed = crewChangeOnMacLine
-	case !t.On:
+	case !t.On && !serverSharing:
 		ask.Line, ask.CanChange = "Turn on Team to share", false
 	}
-	ask.Summary = crewShareAgentSummary(t.On, a)
+	ask.Summary = crewShareAgentSummary(t.On || serverSharing, a)
 	ask.UsesLine = crewShareAgentUses(a)
 	if ask.SetupAsk != "" {
 		ask.SetupAsk += "Current settings: " + ask.Summary
