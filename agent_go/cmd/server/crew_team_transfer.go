@@ -143,7 +143,7 @@ func (api *StreamingAPI) handleCrewTeamSync(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	done := func(status int, files, chunks int) {
-		// An empty successful check is a poll: logged only when it changes (team_log_quiet.go).
+		// An empty successful check is a poll: logged only when it changes (log_on_change.go).
 		if status == http.StatusOK && files == 0 && chunks == 0 {
 			logOnChange("sync|"+project+"|"+claims.UserID+"|"+op, "[CREW_TEAM_SYNC] project=%s actor=%s action=%s files=0 chunks=0 status=200", project, logUsernameForUserID(claims.UserID), op)
 			return

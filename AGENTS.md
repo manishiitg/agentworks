@@ -210,7 +210,10 @@ sees ships with its log lines:
    values that decided it (booleans, modes, counts). Every refusal carries
    `reason=`.
 2. Log what a screen will show when it changes or when it differs from the
-   saved record, not on every poll. Successful polled reads stay quiet.
+   saved record, not on every poll. Successful polled reads stay quiet: use
+   `logOnChange` (`agent_go/cmd/server/log_on_change.go`), which writes a line
+   only when it changes. A refusal that repeats on every poll goes through it
+   too, so it is logged once, not every few seconds.
 3. Every client that connects (desktop app, CLI) logs its version.
 4. Never log secret values, chat or file text, prompts or tokens. IDs and
    names are fine.
