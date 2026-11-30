@@ -135,15 +135,24 @@ func crewTeamMessagePreviewsFor(ctx context.Context, owner, project string, incl
 // The paired Mac applies the current server-owned rule before sending metadata.
 // A failed policy read sends no excerpts, never a last-good permission grant.
 func (api *StreamingAPI) desktopCrewTeamMessagePreviews(ctx context.Context, owner, localProject, serverProject string, connection desktopConnection, rows []AgentProfileSideChat) map[string]crewTeamMessagePreview {
+	previews, _ := api.desktopCrewTeamTabMetadata(ctx, owner, localProject, serverProject, connection, rows)
+	return previews
+}
+
+// desktopCrewTeamTabMetadata reads the paired Team record once and returns:
+//   - redacted last-message previews (Full chat / Chat together only), and
+//   - metadata-only work_context (all In-team agents, including Agent only; never Only me).
+func (api *StreamingAPI) desktopCrewTeamTabMetadata(ctx context.Context, owner, localProject, serverProject string, connection desktopConnection, rows []AgentProfileSideChat) (map[string]crewTeamMessagePreview, map[string]*crewTeamWorkContext) {
 	out := map[string]crewTeamMessagePreview{}
+	workContexts := map[string]*crewTeamWorkContext{}
 	var team crewTeam
 	if crewTeamRefusedRecently(serverProject) {
-		return out
+		return out, workContexts
 	}
 	err := crewTeamRemoteJSON(ctx, owner, connection, http.MethodGet, "/api/crew-teams/"+url.PathEscape(serverProject), nil, &team)
 	noteCrewTeamRead(serverProject, err)
 	if err != nil || !team.On || !team.member(connection.User.ID) {
-		return out
+		return out, workContexts
 	}
 	var previews map[string]crewTeamMessagePreview
 	for _, row := range rows {
@@ -166,7 +175,8 @@ func (api *StreamingAPI) desktopCrewTeamMessagePreviews(ctx context.Context, own
 		}
 		out[row.ConversationKey] = previews[row.ConversationKey]
 	}
-	return out
+	workContexts = desktopCrewTeamWorkContextsForTeam(ctx, owner, localProject, team, connection.User.ID, rows)
+	return out, workContexts
 }
 
 func crewTeamMessageTimeAfter(a, b string) bool {

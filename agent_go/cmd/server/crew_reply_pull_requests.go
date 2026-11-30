@@ -200,9 +200,6 @@ func (api *StreamingAPI) linkTurnPullRequests(snapshot *crewTurnSnapshot, roots 
 	}
 	texts := api.replyTurnToolTexts(snapshot.sessionID, snapshot.startSequence, end)
 	repos := replyTurnRepos(texts)
-	if len(repos) == 0 {
-		return // no tool call named a GitHub repository: nothing to ask GitHub
-	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	rec, _ := projectGitHubConnection(ctx, roots.Owner, roots.Virtual)
@@ -210,12 +207,18 @@ func (api *StreamingAPI) linkTurnPullRequests(snapshot *crewTurnSnapshot, roots 
 	if rec != nil {
 		token = githubTokenValue(rec)
 	}
+	if len(repos) == 0 {
+		api.captureTurnWorkContext(ctx, snapshot, roots, end, nil, nil, token)
+		return // no tool call named a GitHub repository: nothing to ask GitHub
+	}
 	if token == "" {
 		log.Printf("[REPLY_PR] session=%s execution=%s repos=%s skipped=no_github_connection", snapshot.sessionID, snapshot.executionID, strings.Join(repos, ","))
+		api.captureTurnWorkContext(ctx, snapshot, roots, end, nil, nil, "")
 		return
 	}
 	since := snapshot.sentAt.Add(-replyPRClockSlack)
 	var linked []linkedPullRequest
+	prBodies := map[string]string{}
 	seen := map[string]bool{}
 	candidates := 0
 	for _, repo := range repos {
@@ -223,6 +226,7 @@ func (api *StreamingAPI) linkTurnPullRequests(snapshot *crewTurnSnapshot, roots 
 			Number    int       `json:"number"`
 			URL       string    `json:"html_url"`
 			Title     string    `json:"title"`
+			Body      string    `json:"body"`
 			State     string    `json:"state"`
 			MergedAt  *string   `json:"merged_at"`
 			UpdatedAt time.Time `json:"updated_at"`
@@ -274,6 +278,9 @@ func (api *StreamingAPI) linkTurnPullRequests(snapshot *crewTurnSnapshot, roots 
 				continue
 			}
 			seen[key] = true
+			if pr.Body != "" {
+				prBodies[key] = pr.Body
+			}
 			linked = append(linked, linkedPullRequest{Repository: name, Number: pr.Number, URL: pr.URL, Title: pr.Title, Branch: pr.Head.Ref, State: state})
 		}
 	}
@@ -282,6 +289,7 @@ func (api *StreamingAPI) linkTurnPullRequests(snapshot *crewTurnSnapshot, roots 
 		names = append(names, pr.Repository+"#"+strconv.Itoa(pr.Number)+":"+pr.State)
 	}
 	log.Printf("[REPLY_PR] session=%s execution=%s repos=%s updated_in_turn=%d linked=%s start_sequence=%d end_sequence=%d", snapshot.sessionID, snapshot.executionID, strings.Join(repos, ","), candidates, firstNonEmptyString(strings.Join(names, ","), "none"), snapshot.startSequence, end)
+	api.captureTurnWorkContext(ctx, snapshot, roots, end, linked, prBodies, token)
 	if len(linked) == 0 {
 		return
 	}

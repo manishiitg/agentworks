@@ -31,9 +31,10 @@ type crewTeamOverviewNow struct {
 	Agent  string `json:"agent"`
 	Person string `json:"person"`
 	// UserID lets the menu show the person's face next to the line.
-	UserID string `json:"user_id,omitempty"`
-	Title  string `json:"title,omitempty"`
-	Team   string `json:"team,omitempty"`
+	UserID      string               `json:"user_id,omitempty"`
+	Title       string               `json:"title,omitempty"`
+	Team        string               `json:"team,omitempty"`
+	WorkContext *crewTeamWorkContext `json:"work_context,omitempty"`
 }
 
 type crewTeamOverviewItem struct {
@@ -121,7 +122,7 @@ func crewTeamOverviewOf(ctx context.Context, t crewTeam, live crewTeamLiveView, 
 	now := time.Now()
 	out := crewTeamOverview{Period: period, Label: label, Now: []crewTeamOverviewNow{}, People: []crewTeamOverviewPerson{}}
 	for _, row := range crewTeamWorkingPeople(live) {
-		out.Now = append(out.Now, crewTeamOverviewNow{Agent: row.Name, Person: crewTeamOverviewWho(row), UserID: row.OwnerID, Title: row.Title})
+		out.Now = append(out.Now, crewTeamOverviewNow{Agent: row.Name, Person: crewTeamOverviewWho(row), UserID: row.OwnerID, Title: row.Title, WorkContext: row.WorkContext})
 	}
 	if v, ok := crewTeamOverviewCache.Load(key); ok && now.Sub(v.(crewTeamOverviewCached).at) < crewTeamOverviewFor {
 		cached := v.(crewTeamOverviewCached).out
@@ -179,7 +180,7 @@ func crewTeamOverviewOf(ctx context.Context, t crewTeam, live crewTeamLiveView, 
 	for _, row := range crewTeamWorkingPeople(live) {
 		p := person(row.OwnerID)
 		p.Working = 1
-		p.Now = append(p.Now, crewTeamOverviewNow{Agent: row.Name, Person: p.Person, UserID: row.OwnerID, Title: row.Title, Team: live.Name})
+		p.Now = append(p.Now, crewTeamOverviewNow{Agent: row.Name, Person: p.Person, UserID: row.OwnerID, Title: row.Title, Team: live.Name, WorkContext: row.WorkContext})
 	}
 	personItems := map[string][]crewTeamOverviewItem{}
 	for _, c := range chats {
@@ -212,7 +213,7 @@ func crewTeamOverviewOf(ctx context.Context, t crewTeam, live crewTeamLiveView, 
 func crewTeamOverviewFinish(out crewTeamOverview, live crewTeamLiveView, detail bool) crewTeamOverview {
 	working := map[string][]crewTeamOverviewNow{}
 	for _, row := range crewTeamWorkingPeople(live) {
-		working[row.OwnerID] = append(working[row.OwnerID], crewTeamOverviewNow{Agent: row.Name, Person: crewTeamOverviewWho(row), UserID: row.OwnerID, Title: row.Title, Team: live.Name})
+		working[row.OwnerID] = append(working[row.OwnerID], crewTeamOverviewNow{Agent: row.Name, Person: crewTeamOverviewWho(row), UserID: row.OwnerID, Title: row.Title, Team: live.Name, WorkContext: row.WorkContext})
 	}
 	people := slices.Clone(out.People)
 	for i := range people {

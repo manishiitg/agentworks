@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { Loader2, X } from 'lucide-react'
 import { MarkdownRenderer } from '../../components/ui/MarkdownRenderer'
 import { copyToClipboard } from '../../utils/textUtils'
@@ -40,7 +40,7 @@ const closeButton = 'rounded p-0.5 text-muted-foreground hover:bg-muted'
 
 /** The /btw panel's look above the Ask box: the question, "<helper> is reading <agent>'s chat…", then the answer, which
  * stays until dismissed. Its answer is read from its own conversation, so a Team view reload never hides it. */
-export function QuickAnswerPanel({target,read,name,item,earlier,onDismiss,onEarlier,onAskAgent,askLabel}:{target?:TeamTarget;read:Read;name:string;item:QuickAnswerItem;earlier:number;onDismiss:()=>void;onEarlier:()=>void;onAskAgent?:(question:string)=>void;askLabel?:string}) {
+export function QuickAnswerPanel({target,read,name,item,earlier,onDismiss,onEarlier,onAskAgent,askLabel,extraAction}:{target?:TeamTarget;read:Read;name:string;item:QuickAnswerItem;earlier:number;onDismiss:()=>void;onEarlier:()=>void;onAskAgent?:(question:string)=>void;askLabel?:string;extraAction?:ReactNode}) {
  const [answer,setAnswer]=useState(''),[error,setError]=useState(''),[copied,setCopied]=useState(false)
  useEffect(()=>{setAnswer('');setError('');setCopied(false)},[item.inbox])
  useEffect(()=>{
@@ -83,6 +83,7 @@ export function QuickAnswerPanel({target,read,name,item,earlier,onDismiss,onEarl
    <button type="button" className={small} onClick={onDismiss}>Dismiss</button>
    {onAskAgent && <button type="button" className={`${small} border-blue-200 text-blue-700 dark:border-blue-900 dark:text-blue-300`} onClick={()=>onAskAgent(item.question)}>{askLabel || `Ask ${name} this`}</button>}
    {answer&&<button type="button" className={small} onClick={async()=>setCopied(await copyToClipboard(answer))}>{copied?'Copied':'Copy'}</button>}
+   {extraAction}
    <span className="ml-auto text-[11px] text-muted-foreground">Esc to dismiss</span>
   </div>
  </div>

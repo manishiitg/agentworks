@@ -6,6 +6,7 @@ import { timeAgo } from '../scheduler/scheduleRuns/helpers'
 import { openCrewTeam, useTeamCrews, type AdminPerson, type MonitorSource } from './TeamMonitor'
 import type { TeamLiveView } from './TeamLiveAgents'
 import { TeamOverviewDetails, type TeamOverviewPerson } from '../../products/work/TeamOverview'
+import { WorkContextChip } from '../../products/work/WorkContextChip'
 
 // The Teams overview (owner, 25 Nov, mockup "Teams overview page"): every Team and person on every connected server
 // on one page, opened from the Team menu's "Open overview". The server words every line, count and status.
@@ -48,7 +49,7 @@ function TeamCard({ c, period }: { c: Card; period: 'day' | 'week' }) {
   return <div className={`${card} ${open ? 'col-span-full' : ''}`}>
     <div className="flex min-w-0 items-baseline gap-2"><button type="button" onClick={() => openCrewTeam(c.source.connectionId, c.crewId)} className="min-w-0 flex-1 truncate text-left text-sm font-semibold hover:underline">{c.live.name || 'Team'}</button><Status working={work?.working ? work.label : undefined} quiet={work?.last_worked_label} /></div>
     {o?.done && <p className={sub} title={o.done}>{capital(o.label)}: {o.done}</p>}
-    {o?.now.map((n, i) => <p key={i} title={`${n.person} · ${n.agent}`} className="mt-1.5 flex min-w-0 items-center gap-1.5 text-xs"><Face name={n.person} working /><span className="shrink-0 font-medium">{n.person}</span><span className="min-w-0 flex-1 truncate text-muted-foreground">{n.agent}{n.title ? ` — “${n.title}”` : ''}</span><span className="shrink-0 text-[11px] text-muted-foreground">now</span></p>)}
+    {o?.now.map((n, i) => <p key={i} title={`${n.person} · ${n.agent}`} className="mt-1.5 flex min-w-0 items-center gap-1.5 text-xs"><Face name={n.person} working /><span className="shrink-0 font-medium">{n.person}</span><span className="min-w-0 flex-1 truncate text-muted-foreground">{n.agent}{n.title ? ` — “${n.title}”` : ''}</span>{n.work_context && <WorkContextChip workContext={n.work_context} compact />}<span className="shrink-0 text-[11px] text-muted-foreground">now</span></p>)}
     {o && !o.now.length && o.last && <p className="mt-1.5 flex min-w-0 items-center gap-1.5 text-xs"><Face name={o.last.person} /><span className="shrink-0 font-medium">{o.last.person}</span><span className="min-w-0 flex-1 truncate text-muted-foreground">{o.last.line}</span><span className="shrink-0 text-[11px] text-muted-foreground">{short(o.last.at)}</span></p>}
     <button type="button" aria-expanded={open} onClick={() => setOpen(v => !v)} className="mt-2 text-xs text-emerald-700 dark:text-emerald-400">{o?.now_more ? `+${o.now_more} more working · ` : ''}{open ? 'Hide details' : 'Details ›'}</button>
     {open && <TeamOverviewDetails target={target} period={period} />}
@@ -59,7 +60,7 @@ function PersonCard({ p, multi }: { p: TeamOverviewPerson; multi: boolean }) {
   return <div className={card}>
     <div className="flex min-w-0 items-center gap-2"><Face name={p.person} working={p.working > 0} /><span className="min-w-0 flex-1 truncate text-sm font-semibold">{p.person}{multi && p.network ? <span className="font-normal text-muted-foreground"> · {p.network}</span> : null}</span><Status working={p.working ? 'working' : undefined} quiet={p.last ? timeAgo(p.last.at) : undefined} /></div>
     {(p.done || p.teams.length > 0) && <p className={`ml-6 ${sub}`}>{[p.done, p.teams.join(', ')].filter(Boolean).join(' · ')}</p>}
-    {p.now.map((n, i) => <p key={i} className={`ml-6 ${sub}`}>{`${n.agent}${n.title ? ` — “${n.title}”` : ''}${n.team ? ` · ${n.team}` : ''}`}</p>)}
+    {p.now.map((n, i) => <p key={i} className={`ml-6 mt-0.5 flex min-w-0 items-center gap-1.5 ${sub}`}><span className="min-w-0 truncate">{`${n.agent}${n.title ? ` — “${n.title}”` : ''}${n.team ? ` · ${n.team}` : ''}`}</span>{n.work_context && <WorkContextChip workContext={n.work_context} compact />}</p>)}
   </div>
 }
 

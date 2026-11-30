@@ -280,8 +280,9 @@ type crewShareSharedEntry struct {
 	OwnerID string `json:"owner_id,omitempty"`
 	// AgentID is the Team agent's ID for Fork, set only when the viewer may fork it now (its chat is Live); CopyLine
 	// is the state and size of its chat copy on this server (crewOfflineCopyLine).
-	AgentID  string `json:"agent_id,omitempty"`
-	CopyLine string `json:"copy_line,omitempty"`
+	AgentID     string               `json:"agent_id,omitempty"`
+	CopyLine    string               `json:"copy_line,omitempty"`
+	WorkContext *crewTeamWorkContext `json:"work_context,omitempty"`
 }
 
 // crewShareSharedWithYou lists the agents other people share with the viewer, from the Team tab's own rows, and the
@@ -335,7 +336,7 @@ func crewShareSharedWithYou(t crewTeam, viewer string, rows []crewTeamTabAgent, 
 		case a.Place != "mac" && p.Where == "":
 			p.Where = "agents on the server"
 		}
-		entry := crewShareSharedEntry{Name: a.Name, Line: line, Purpose: strings.TrimSpace(a.Purpose), Working: a.Activity == "running", Watch: crewChatShareReadable(a.ChatShare), Address: a.Address, Key: firstNonEmptyTrimmed(a.WatchKey, a.Key), OwnerID: a.OwnerID}
+		entry := crewShareSharedEntry{Name: a.Name, Line: line, Purpose: strings.TrimSpace(a.Purpose), Working: a.Activity == "running", Watch: crewChatShareReadable(a.ChatShare), Address: a.Address, Key: firstNonEmptyTrimmed(a.WatchKey, a.Key), OwnerID: a.OwnerID, WorkContext: a.WorkContext}
 		if registered, ok := t.Agents[a.Key]; ok {
 			if crewAgentSelfForkAdmit(t, viewer, registered) == nil {
 				entry.AgentID = registered.ID

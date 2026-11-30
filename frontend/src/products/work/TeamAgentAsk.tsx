@@ -17,8 +17,10 @@ import { useChatStore } from '../../stores/useChatStore'
 import { captureChatIdentity, isChatIdentityCurrent } from '../../utils/chatIdentity'
 import { createUserMessageEvent, withoutOptimisticUserMessage } from '../../utils/chatSubmitHelpers'
 import { clientMessageEventId } from '../../utils/clientMessageIdentity'
-import { crewPairCancelQueued, crewPairQueue, crewPairSend, teamFailure, type PairQueuedMessage, type TeamTarget } from './teamApi'
-import { useTeammateChatIdentity } from './TeammateChatIdentity'
+import { crewPairCancelQueued, crewPairQueue, crewPairSend, teamFailure, type PairQueuedMessage, type TeamTarget, type WorkContext } from './teamApi'
+import { CATCH_ME_UP_EVENT, useTeammateChatIdentity } from './TeammateChatIdentity'
+import { ForkTeammateAgent } from './ForkTeammateAgent'
+import { formatWorkContextSummary } from './WorkContextChip'
 import { QuickAnswerHistory, QuickAnswerPanel, keepQuickAnswerOpen, openQuickAnswer, quickAnswers, saveQuickAnswer, type QuickAnswerItem } from './QuickAnswerPanel'
 
 type Reply = { message_id:string; message:string; sender?:string; files?:string[] }
@@ -430,6 +432,21 @@ function TeamPairComposer({
  </section>
 }
 
+function buildCatchMeUpPrompt(person: string, name: string, address: string, workContext?: WorkContext): string {
+ const ctx = formatWorkContextSummary(workContext)
+ return [
+  `Catch me up on what ${person}'s agent ${name} is working on so I can review or take over, without messaging ${name} or ${person}.`,
+  ctx ? `Known live work context: ${ctx}.` : '',
+  `Read its chat with read_agent_chat, or with your AgentWorks messages tool action "history" if you have no read_agent_chat (target ${address}; read the latest turns).`,
+  'Reply concisely with:',
+  '1. Current work (issue, branch, PR and CI status if any)',
+  '2. What is done so far',
+  '3. Blockers or open questions',
+  '4. Suggested next step',
+  `Say the summary comes from what ${name} said earlier, so the last few minutes may be missing.`,
+ ].filter(Boolean).join('\n')
+}
+
 /** The bottom of a teammate's agent view (owner, 30 Nov):
  * - Chat together (online): direct live chat composer only (no Quick answer / Use my agent); offline falls back to Quick answer.
  * - Full chat: read + Quick answer only (no direct Ask <agent> box).
@@ -437,10 +454,17 @@ function TeamPairComposer({
 export function TeamAgentAsk({tabId,note}:{tabId:string;note?:string}) {
  const identity=useTeammateChatIdentity(tabId)
  const [pairEnded, setPairEnded] = useState<{ scope: string; message: string; revoked?: boolean } | null>(null)
+ const [quickRefresh, setQuickRefresh] = useState(0)
+ const [pairCatchUp, setPairCatchUp] = useState<QuickAnswerItem | null>(null)
+ const catchingUpRef = useRef(false)
  const wasPairScopeRef = useRef<string>('')
  const pairScope = `${tabId}:${identity?.agentId || ''}`
  const canPairWriteNow = Boolean(identity?.canPairWrite)
  const pairRevokedNow = Boolean(pairEnded && pairEnded.scope === pairScope && pairEnded.revoked)
+
+ useEffect(() => {
+  setPairCatchUp(null)
+ }, [pairScope])
 
  useEffect(() => {
   if (canPairWriteNow) {
@@ -462,15 +486,72 @@ export function TeamAgentAsk({tabId,note}:{tabId:string;note?:string}) {
   }
  }, [canPairWriteNow, pairScope, identity?.person, identity?.readable]) // eslint-disable-line react-hooks/exhaustive-deps
 
+ // One-click Catch me up (#5071): triggered from TeammateChatIdentity header on readable chats (Full chat & Chat together).
+ useEffect(() => {
+  const onCatchMeUp = (event: Event) => {
+   const detail = (event as CustomEvent<{ tabId?: string }>).detail
+   if (!detail || detail.tabId !== tabId || !identity || catchingUpRef.current) return
+   if (identity.hidden || !identity.readable || !identity.ask.target || !identity.ask.address || !identity.own.length) return
+   let saved = ''
+   try { saved = localStorage.getItem(QUICK_AGENT) || '' } catch { /* ignore */ }
+   const helper = identity.own.find(row => row.address === saved) || identity.own[0]
+   if (!helper) return
+   const target = identity.ask.target
+   const aboutAddress = identity.ask.address
+   const chatIdentity = captureChatIdentity()
+   catchingUpRef.current = true
+   void teamAgentMail(target, {
+    action: 'ask',
+    target: helper.address,
+    message: buildCatchMeUpPrompt(identity.person, identity.name, aboutAddress, identity.workContext),
+    submission_id: randomUUID(),
+   }).then(data => {
+    if (!isChatIdentityCurrent(chatIdentity)) return
+    if (!data.inbox_id) throw new Error('No conversation receipt was returned. Try again.')
+    const item: QuickAnswerItem = { inbox: data.inbox_id, message: data.message_id, question: 'Catch me up', helper: helper.name, at: Date.now() }
+    saveQuickAnswer(aboutAddress, item)
+    keepQuickAnswerOpen(aboutAddress, item)
+    setPairCatchUp(item)
+    setQuickRefresh(n => n + 1)
+   }).catch(cause => {
+    if (isChatIdentityCurrent(chatIdentity)) {
+     useChatStore.getState().addToast(cause instanceof Error ? cause.message : 'Could not run Catch me up.', 'error')
+    }
+   }).finally(() => {
+    catchingUpRef.current = false
+   })
+  }
+  window.addEventListener(CATCH_ME_UP_EVENT, onCatchMeUp)
+  return () => window.removeEventListener(CATCH_ME_UP_EVENT, onCatchMeUp)
+ }, [tabId, identity])
+
  if(!identity)return null
- const {name,person,place,online,working,ask,runtime,readable,own,canPairWrite,agentId,hidden}=identity
+ const {name,person,place,online,working,ask,runtime,readable,own,canPairWrite,agentId,hidden,fork}=identity
+ const forkAction = fork ? <ForkTeammateAgent compact target={fork.target} agent={fork.agent} name={name} /> : undefined
  const canPairLive = Boolean(canPairWrite && !pairRevokedNow && online !== false && ask.target && agentId)
  if (canPairLive && ask.target && agentId) {
-  return <TeamPairComposer tabId={tabId} target={ask.target} agentId={agentId} name={name} person={person} place={place} working={Boolean(working)} runtime={runtime}
-   onPairEnded={message => {
-    wasPairScopeRef.current = ''
-    setPairEnded({ scope: pairScope, message: message || `${person || 'The owner'} ended Chat together.`, revoked: true })
-   }} />
+  return <>
+   {pairCatchUp && (
+    <QuickAnswerPanel
+     target={ask.target}
+     read={teamAgentMail}
+     name={name}
+     item={pairCatchUp}
+     earlier={0}
+     onDismiss={() => {
+      setPairCatchUp(null)
+      if (ask.address) keepQuickAnswerOpen(ask.address, null)
+     }}
+     onEarlier={() => {}}
+     extraAction={forkAction}
+    />
+   )}
+   <TeamPairComposer tabId={tabId} target={ask.target} agentId={agentId} name={name} person={person} place={place} working={Boolean(working)} runtime={runtime}
+    onPairEnded={message => {
+     wasPairScopeRef.current = ''
+     setPairEnded({ scope: pairScope, message: message || `${person || 'The owner'} ended Chat together.`, revoked: true })
+    }} />
+  </>
  }
  const activePairEnded = pairEnded && pairEnded.scope === pairScope ? pairEnded : null
  const canQuick = Boolean(readable && ask.address && own.length)
@@ -487,14 +568,14 @@ export function TeamAgentAsk({tabId,note}:{tabId:string;note?:string}) {
    <span className="min-w-0 flex-1 font-medium">{activePairEnded.message}</span>
    <button type="button" onClick={() => setPairEnded(null)} className="shrink-0 text-[11px] text-muted-foreground hover:text-foreground">Dismiss</button>
   </div>}
-  <TeammateAsk target={ask.target} address={ask.address} name={name} person={person} where={place} online={online} enabled={ask.enabled} agent={runtime} scope={`${tabId}:${ask.address||''}`} quick={quick} answersAbove={online!==false&&readable} note={offlinePairNote || note} allowDirectAsk={allowDirectAsk}/>
+  <TeammateAsk target={ask.target} address={ask.address} name={name} person={person} where={place} online={online} enabled={ask.enabled} agent={runtime} scope={`${tabId}:${ask.address||''}`} quick={quick} answersAbove={online!==false&&readable} note={offlinePairNote || note} allowDirectAsk={allowDirectAsk} quickRefresh={quickRefresh} extraQuickAction={forkAction}/>
  </>
 }
 
 export type OwnAskAgent={name:string;address:string;runtime:AskAgentRuntime}
 const QUICK_AGENT='agentworks:quick-answer-agent'
 
-export function TeammateAsk({target,address,name,person,where,online,enabled,scope,agent,quick,answersAbove,note,allowDirectAsk=true}:{target?:TeamTarget;address?:string;name:string;person?:string;where:string;online?:boolean;enabled:boolean;scope:string;agent?:AskAgentRuntime;quick?:{agents:OwnAskAgent[];prompt:(question:string)=>string};answersAbove?:boolean;note?:string;allowDirectAsk?:boolean}) {
+export function TeammateAsk({target,address,name,person,where,online,enabled,scope,agent,quick,answersAbove,note,allowDirectAsk=true,quickRefresh=0,extraQuickAction}:{target?:TeamTarget;address?:string;name:string;person?:string;where:string;online?:boolean;enabled:boolean;scope:string;agent?:AskAgentRuntime;quick?:{agents:OwnAskAgent[];prompt:(question:string)=>string};answersAbove?:boolean;note?:string;allowDirectAsk?:boolean;quickRefresh?:number;extraQuickAction?:ReactNode}) {
  const offline=online===false,canQuick=!!quick?.agents.length
  // Full chat (allowDirectAsk=false) stays strictly on Quick answer; Agent only uses Ask <agent> (+ Use my agent).
  const defaultMode: 'agent' | 'quick' = !allowDirectAsk || canQuick ? 'quick' : 'agent'
@@ -510,7 +591,7 @@ export function TeammateAsk({target,address,name,person,where,online,enabled,sco
  const about=useRef(address||'');if(address)about.current=address
  const [answers,setAnswers]=useState<QuickAnswerItem[]>(()=>about.current?quickAnswers(about.current):[])
  const [openAnswer,setOpen]=useState<QuickAnswerItem|null>(()=>about.current?openQuickAnswer(about.current):null),[earlierOpen,setEarlierOpen]=useState(false),[prefill,setPrefill]=useState<{text:string;n:number}>()
- useEffect(()=>{setAnswers(about.current?quickAnswers(about.current):[]);setOpen(about.current?openQuickAnswer(about.current):null);setEarlierOpen(false)},[about.current]) // eslint-disable-line react-hooks/exhaustive-deps
+ useEffect(()=>{setAnswers(about.current?quickAnswers(about.current):[]);setOpen(about.current?openQuickAnswer(about.current):null);setEarlierOpen(false)},[about.current,quickRefresh]) // eslint-disable-line react-hooks/exhaustive-deps
  const setOpenAnswer=useCallback((item:QuickAnswerItem|null)=>{setOpen(item);if(about.current)keepQuickAnswerOpen(about.current,item)},[])
  const dismiss=useCallback(()=>{setOpenAnswer(null);setEarlierOpen(false)},[setOpenAnswer])
  const sent=(inbox:string,question:string,message?:string)=>{
@@ -522,7 +603,7 @@ export function TeammateAsk({target,address,name,person,where,online,enabled,sco
  const panelAsk = allowDirectAsk ? askAgent : undefined
  // Shown whatever the mode: a Team view reload that briefly drops this agent's address also drops Quick answer.
  const above=earlierOpen&&answers.length?<QuickAnswerHistory name={name} items={answers} onOpen={item=>{setOpenAnswer(item);setEarlierOpen(false)}} onClose={dismiss}/>
-  :openAnswer?<QuickAnswerPanel target={target} read={teamAgentMail} name={name} item={openAnswer} earlier={answers.length} onDismiss={dismiss} onEarlier={()=>setEarlierOpen(true)} onAskAgent={panelAsk}/>:undefined
+  :openAnswer?<QuickAnswerPanel target={target} read={teamAgentMail} name={name} item={openAnswer} earlier={answers.length} onDismiss={dismiss} onEarlier={()=>setEarlierOpen(true)} onAskAgent={panelAsk} extraAction={extraQuickAction}/>:undefined
  // Use my agent (owner, 29 Nov): copy what an agent of your own needs to talk to this one, to paste into its chat.
  const modes:ReadonlyArray<readonly ['agent'|'quick'|'copy',string]>=allowDirectAsk
   ?[['agent',`Ask ${name}`],...(canQuick?[['quick','Quick answer'] as const]:[]),...(address?[['copy','Use my agent'] as const]:[])]

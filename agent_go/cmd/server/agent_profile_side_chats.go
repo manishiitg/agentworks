@@ -26,7 +26,8 @@ import (
 type AgentProfileSideChat struct {
 	TeamNewInTeam *bool `json:"team_new_in_team,omitempty"`
 	crewTeamMessagePreview
-	ChatLocation    string `json:"chat_location,omitempty"`
+	WorkContext     *crewTeamWorkContext `json:"work_context,omitempty"`
+	ChatLocation    string               `json:"chat_location,omitempty"`
 	TabOwnerID      string `json:"tab_owner_id,omitempty"`
 	TabOwnerName    string `json:"tab_owner_name,omitempty"`
 	CanWrite        bool   `json:"can_write"`

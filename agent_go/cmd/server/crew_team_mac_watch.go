@@ -29,7 +29,8 @@ import (
 type crewMacTeamTab struct {
 	InitialInTeam *bool
 	crewTeamMessagePreview
-	Person         string // whose Mac it is
+	WorkContext    *crewTeamWorkContext `json:"work_context,omitempty"`
+	Person         string               // whose Mac it is
 	Tab            string // "main" or the Mac tab id
 	ConversationID string // the Mac conversation, as the relay addresses it
 	Name           string
@@ -269,6 +270,7 @@ func readPersonMacTabsNow(ctx context.Context, person, project, pair string, wit
 			tabs = append(tabs, crewMacTeamTab{
 				InitialInTeam:          row.TeamNewInTeam,
 				crewTeamMessagePreview: row.crewTeamMessagePreview,
+				WorkContext:            row.WorkContext.sanitize(),
 				Person:                 person,
 				Tab:                    id,
 				ConversationID:         row.ConversationID,
