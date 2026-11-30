@@ -132,8 +132,10 @@ export function CrewReferencePicker({
     return filtered
   }, [allReferences, query])
 
-  // Keep an explicit selection by Crew ID when the refreshed list arrives.
-  const selectedIndex = filteredCrews.findIndex(item => referenceRowKey(item) === selectedPresetId)
+  // Keep an explicit selection by Crew ID when the refreshed list arrives,
+  // and auto-select the sole visible match so pressing Enter selects it directly.
+  const explicitIndex = filteredCrews.findIndex(item => referenceRowKey(item) === selectedPresetId)
+  const selectedIndex = explicitIndex >= 0 ? explicitIndex : filteredCrews.length === 1 ? 0 : -1
   const selectedCrew = filteredCrews[selectedIndex]
   const activeOption = isOpen && selectedCrew ? rowID(selectedCrew) : undefined
   useLayoutEffect(() => { onActiveOptionChange(activeOption) }, [activeOption, onActiveOptionChange])

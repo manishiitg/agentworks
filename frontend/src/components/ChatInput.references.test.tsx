@@ -38,6 +38,9 @@ const list = () => host.querySelector('[role="listbox"][aria-label="References"]
 const crew = productProjects.parseProductProjectManifest(
   JSON.stringify({ schema_version: 1, product: 'work', id: 'launch', title: 'Launch plan' }), 'Crew/launch', 'work',
 )!
+const secondCrew = productProjects.parseProductProjectManifest(
+  JSON.stringify({ schema_version: 1, product: 'work', id: 'launch-reviews', title: 'Launch reviews' }), 'Crew/launch-reviews', 'work',
+)!
 const oldGoal = { workspace_path: 'Workflow/old-goal', manifest: { id: 'old-goal', label: 'Old Goal' } }
 const workflowList = { success: true, total: 1, workflows: [oldGoal] } as Awaited<ReturnType<typeof workflowManifestApi.listWorkflowManifests>>
 
@@ -106,8 +109,9 @@ it('shows only Crews without a product badge and still sends literal # text', as
   await press('Enter')
   expect(send).toHaveBeenLastCalledWith('# Heading', expect.any(Object))
 
+  vi.mocked(productProjects.loadProductProjects).mockResolvedValueOnce([crew, secondCrew])
   await edit('Check #launch')
-  expect(list()?.querySelector('[role="option"]')).not.toBeNull()
+  expect(list()?.querySelectorAll('[role="option"]')).toHaveLength(2)
   expect(input.hasAttribute('aria-activedescendant')).toBe(false)
   await press('Enter')
   expect(send).toHaveBeenLastCalledWith('Check #launch', expect.any(Object))
@@ -118,7 +122,7 @@ it('shows only Crews without a product badge and still sends literal # text', as
   expect(input.value).toBe('Check #old-goal')
 })
 
-it('dismisses without editing and only adds a reference after arrow selection or a click', async () => {
+it('auto-selects a sole visible match for Enter while still supporting Escape, arrows, and click', async () => {
   await edit('See #lau')
   await press('Escape')
   expect(list()).toBeNull()
@@ -127,11 +131,12 @@ it('dismisses without editing and only adds a reference after arrow selection or
   await edit('See #launch')
   expect(list()).toBeNull()
 
+  // Sole visible match is pre-selected so pressing Enter inserts it directly.
   await edit('See #launch please')
   await edit('See #launcher please', 'See #lau'.length)
   const option = list()?.querySelector<HTMLElement>('[role="option"]')
   expect(option).toBeDefined()
-  await press('ArrowDown')
+  expect(option?.getAttribute('aria-selected')).toBe('true')
   expect(input.getAttribute('aria-activedescendant')).toBe(option?.id)
   await press('Enter')
   expect(input.value).toBe('See #crew:Launch plan please')
@@ -140,6 +145,18 @@ it('dismisses without editing and only adds a reference after arrow selection or
   expect(useChatStore.getState().getTabConfig(tab.tabId)?.workflowContext).toEqual([
     { presetId: 'crew:launch', label: 'Launch plan', workspacePath: 'Crew/launch' },
   ])
+
+  // Multiple matches require arrow selection (or narrowing to one match) before Enter selects.
+  vi.mocked(productProjects.loadProductProjects).mockResolvedValueOnce([crew, secondCrew])
+  await edit('Pick #lau')
+  const multiOptions = [...(list()?.querySelectorAll<HTMLElement>('[role="option"]') ?? [])]
+  expect(multiOptions).toHaveLength(2)
+  expect(input.hasAttribute('aria-activedescendant')).toBe(false)
+  await press('ArrowDown')
+  expect(input.getAttribute('aria-activedescendant')).toBe(multiOptions[0]?.id)
+  await press('Enter')
+  expect(input.value).toBe('Pick #crew:Launch plan ')
+  expect(send).not.toHaveBeenCalled()
 
   await edit('And #lau')
   const clickable = list()?.querySelector<HTMLElement>('[role="option"]')
