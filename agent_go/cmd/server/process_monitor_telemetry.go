@@ -299,9 +299,9 @@ func (api *StreamingAPI) runningBackgroundAgentStep(sessionID string) string {
 		if name == "" {
 			continue
 		}
-		if bestName == "" || snap.StartedAt.After(bestStarted) {
+		if bestName == "" || snap.CreatedAt.After(bestStarted) {
 			bestName = name
-			bestStarted = snap.StartedAt
+			bestStarted = snap.CreatedAt
 		}
 	}
 	return bestName

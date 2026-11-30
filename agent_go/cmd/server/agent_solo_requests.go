@@ -301,6 +301,78 @@ func (api *StreamingAPI) answerAgentSoloRequest(ctx context.Context, person, mes
 	}, nil
 }
 
+type projectTaskNeedGroup struct {
+	ProjectID   string                 `json:"project_id"`
+	ProjectName string                 `json:"project_name"`
+	Lead        string                 `json:"lead,omitempty"`
+	NeedsCount  int                    `json:"needs_count"`
+	Tasks       []crewPanelProjectTask `json:"tasks"`
+}
+
+func (api *StreamingAPI) projectTaskNeedsForUser(ctx context.Context, viewer string) []projectTaskNeedGroup {
+	out := []projectTaskNeedGroup{}
+	if api == nil || api.projectActions == nil || strings.TrimSpace(viewer) == "" {
+		return out
+	}
+	projects, err := listAccessibleCrewProjects(ctx, viewer, "")
+	if err != nil || len(projects) == 0 {
+		return out
+	}
+	svc := api.projectActions.conditionService()
+	seen := make(map[string]struct{}, len(projects))
+	for _, item := range projects {
+		projectID := strings.TrimSpace(fmt.Sprint(item["id"]))
+		if projectID == "" {
+			continue
+		}
+		if _, dup := seen[projectID]; dup {
+			continue
+		}
+		seen[projectID] = struct{}{}
+		projectName := strings.TrimSpace(fmt.Sprint(item["name"]))
+		if projectName == "" {
+			projectName = projectID
+		}
+		row, ok, err := svc.projectTasksRow(ctx, viewer, projectID)
+		if err != nil || !ok || len(row.Tasks) == 0 {
+			continue
+		}
+		var needing []crewPanelProjectTask
+		for _, t := range row.Tasks {
+			if !t.Done && strings.TrimSpace(t.NeedsYou) != "" {
+				needing = append(needing, t)
+			}
+		}
+		if len(needing) == 0 {
+			continue
+		}
+		out = append(out, projectTaskNeedGroup{
+			ProjectID:   projectID,
+			ProjectName: projectName,
+			Lead:        row.Lead,
+			NeedsCount:  len(needing),
+			Tasks:       needing,
+		})
+	}
+	slices.SortFunc(out, func(a, b projectTaskNeedGroup) int {
+		aAt, bAt := int64(0), int64(0)
+		if len(a.Tasks) > 0 {
+			aAt = a.Tasks[0].At
+		}
+		if len(b.Tasks) > 0 {
+			bAt = b.Tasks[0].At
+		}
+		if bAt != aAt {
+			if bAt > aAt {
+				return 1
+			}
+			return -1
+		}
+		return strings.Compare(strings.ToLower(a.ProjectName), strings.ToLower(b.ProjectName))
+	})
+	return out
+}
+
 func (api *StreamingAPI) handleNeedsYouList(w http.ResponseWriter, r *http.Request) {
 	claims := GetUserFromContext(r.Context())
 	if !crewTeamClaims(claims, "", false) || claims.AccessToken != nil || claims.Scope != "" {
@@ -311,7 +383,8 @@ func (api *StreamingAPI) handleNeedsYouList(w http.ResponseWriter, r *http.Reque
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]any{
-		"needs": soloNeedsForUser(r.Context(), claims.UserID),
+		"needs":         soloNeedsForUser(r.Context(), claims.UserID),
+		"project_tasks": api.projectTaskNeedsForUser(r.Context(), claims.UserID),
 	})
 }
 
