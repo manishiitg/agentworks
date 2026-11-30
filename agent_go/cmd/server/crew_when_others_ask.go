@@ -204,8 +204,18 @@ func handleCrewTeamAgentRule(w http.ResponseWriter, r *http.Request, project, pe
 		externalError(w, 400, "invalid_agent", "Choose your agent and give what to change: how it is shared, who it is shared with, its purpose or its limits.")
 		return
 	}
+	targetProject := project
 	if t, err := readCrewTeam(project); err == nil {
 		person = crewTeamRuleActor(t, person, in.Key)
+		// Single source of truth (#4940): editing a server project's agent from a linked Team writes to the server
+		// project's team.json by (maker, ChatKey), then mirrors to linked Teams.
+		if onlineProject, isProject := crewTeamMemberProjectID(person); isProject {
+			if maker := crewTeamProjectMaker(person); maker != "" && crewServerProjectBuilder(onlineProject, maker) {
+				if reg, ok := t.registeredAgent(person, in.Key); ok && reg.ChatKey != "" {
+					targetProject, person, in.Key = onlineProject, maker, reg.ChatKey
+				}
+			}
+		}
 	}
 	refuse := func(err error) {
 		var setup crewTeamNeedsSetupError
@@ -230,18 +240,26 @@ func handleCrewTeamAgentRule(w http.ResponseWriter, r *http.Request, project, pe
 			externalError(w, 409, "agent_update_failed", "It was not saved. Try again.")
 		}
 	}
-	if err := applyCrewTeamAgentRule(r.Context(), project, person, in); err != nil {
+	if err := applyCrewTeamAgentRule(r.Context(), targetProject, person, in); err != nil {
 		refuse(err)
 		return
 	}
-	t, stored, err := crewTeamOwnAgent(r.Context(), project, person, in.Key)
+	t, stored, err := crewTeamOwnAgent(r.Context(), targetProject, person, in.Key)
 	if err != nil {
 		refuse(err)
 		return
 	}
 	reg := t.Agents[stored]
 	rule := reg.Rule
-	externalJSON(w, map[string]any{"in_team": t.agentInTeam(person, stored), "audience": rule.audienceName(), "chosen_people": t.audiencePeople(rule), "when_others_ask": rule.WhenOthersAsk, "has_rule": rule.WhenOthersAsk != "", "chat_share": rule.ChatShare, "share": crewShareMode(t.agentInTeam(person, stored), rule.ChatShare), "purpose": reg.Purpose, "tab": reg.Tab})
+	inTeam := t.agentInTeam(person, stored)
+	if !IsLocalMode() && crewLivesOnServer(targetProject) && reg.ChatKey != "" {
+		crewServerSyncLinkedTeamRule(targetProject, person, reg.ChatKey, inTeam, rule)
+	}
+	people := t.audiencePeople(rule)
+	if !IsLocalMode() && crewLivesOnServer(targetProject) {
+		people = crewServerAudiencePeople(rule)
+	}
+	externalJSON(w, map[string]any{"in_team": inTeam, "audience": rule.audienceName(), "chosen_people": people, "when_others_ask": rule.WhenOthersAsk, "has_rule": rule.WhenOthersAsk != "", "chat_share": rule.ChatShare, "share": crewShareMode(inTeam, rule.ChatShare), "purpose": reg.Purpose, "tab": reg.Tab})
 }
 
 // setOwnAgentTeam is an agent's own Team settings from its chat (set_my_agent_identity): its purpose, limits and how

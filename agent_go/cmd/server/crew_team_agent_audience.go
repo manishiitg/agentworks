@@ -107,7 +107,7 @@ func setCrewTeamAgentAudience(ctx context.Context, project, person, key, audienc
 			if id == "" || id == person || id == crewTeamRowRunsAs(person) || slices.Contains(list, id) {
 				continue
 			}
-			if !t.member(id) {
+			if !t.member(id) && !(crewLivesOnServer(project) && crewServerProjectAudienceAllows(project, id)) {
 				return crewTeamAgentRule{}, errCrewTeamAudiencePerson
 			}
 			list = append(list, id)

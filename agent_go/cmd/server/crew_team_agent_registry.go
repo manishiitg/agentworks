@@ -113,7 +113,7 @@ func assignCrewTeamAgentIDsWithDefault(t crewTeam, people []crewTeamAgentsPerson
 		byChat[chat] = id
 	}
 	for i := range people {
-		if !current.memberOrProject(people[i].UserID) {
+		if !current.memberOrProject(people[i].UserID) && !crewServerProjectBuilder(current.ProjectID, people[i].UserID) {
 			people[i].Agents = nil
 			continue
 		}

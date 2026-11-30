@@ -770,6 +770,9 @@ func (api *StreamingAPI) registerCodeChatTools(registrar definitionToolRegistrar
 							api.startOnOpenerModel(ctx, userID, profile, binding, chat.Key, project.Self.Key)
 						}
 					}
+					if project.ProfileID == crewProfileID {
+						crewServerRegisterNewAgentOnlyMe(ctx, projectID, userID, chat.Key, chat.Name)
+					}
 				}
 				if !reused && project.Self.Key != "" {
 					// The helper is nested under the agent that opened it (or beside it, when asked) and told once, on

@@ -315,7 +315,7 @@ func (api *StreamingAPI) externalSendMessage(w http.ResponseWriter, r *http.Requ
 			externalCommunicationError(w, 409, "ask_unavailable", err)
 			return
 		}
-		teamAsk = target.TeamAgentID != ""
+		teamAsk = target.TeamAgentID != "" || crewSeatShare(target.ShareID)
 	}
 	if externalArg(args, "inbox_id") == "" && refuseUnnamed() {
 		return
@@ -330,7 +330,9 @@ func (api *StreamingAPI) externalSendMessage(w http.ResponseWriter, r *http.Requ
 			return
 		}
 		if caller.NamedAgentID == "" && !productAskChannel {
-			if address, err := crewTeamEndpointAddress(r.Context(), peer); err == nil {
+			if crewSeatShare(peer.ShareID) {
+				teamAsk = true
+			} else if address, err := crewTeamEndpointAddress(r.Context(), peer); err == nil {
 				_, _, err = crewTeamAdmitAddress(r.Context(), claims.UserID, address)
 				teamAsk = err == nil
 			}

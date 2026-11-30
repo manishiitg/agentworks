@@ -631,42 +631,26 @@ func (api *StreamingAPI) crewSharePageFor(r *http.Request, t crewTeam, viewer st
 		groups, _ = crewShareActionsFor(ctx, src, canActions)
 		dashWorkspace = src.workspace
 	}
-	watch := map[string]int{}
+	serverProject := !IsLocalMode() && crewLivesOnServer(t.ProjectID)
+	serverSharedLine := ""
+	if serverProject {
+		if label := crewServerProjectSharedInLabel(t.ProjectID); label != "" {
+			serverSharedLine = "Shared with " + label
+		}
+	}
 	for _, a := range tab.Agents {
 		if !a.Mine {
 			continue
 		}
-		watch[a.WatchKey] = len(page.Agents)
-		page.Agents = append(page.Agents, crewShareAgentCard(t, a, onMac))
-	}
-	// A server project's agents are shared through the Teams in its Users: each of the viewer's agents shows one card per
-	// Team with that Team's settings, the same card a Mac agent has (owner, 26 Nov: "make this ui similar to mac teams
-	// agents sharing"; several Teams may use one project). Every card of one agent keeps the agent's own key.
-	if !IsLocalMode() && crewLivesOnServer(t.ProjectID) {
-		for _, jt := range crewTeamsJoinedBy(t.ProjectID) {
-			jtab := crewTeamTabFor(ctx, jt, viewer)
-			name := crewTeamDisplayName(jt)
-			for _, a := range jtab.Agents {
-				if !a.Mine || a.OnlineProject != t.ProjectID {
-					continue
-				}
-				card := crewShareAgentCard(jt, a, false)
-				row := a
-				card.Team, card.TeamKey, card.TeamName, card.Line, card.Row, card.Members = jt.ProjectID, a.Key, name, "Shared in the "+name+" Team", &row, jtab.People
-				i, ok := watch[a.WatchKey]
-				switch {
-				case ok && page.Agents[i].Team == "":
-					card.Key = page.Agents[i].Key
-					page.Agents[i] = card
-				case ok:
-					card.Key = page.Agents[i].Key
-					page.Agents = append(page.Agents, card)
-				default:
-					watch[a.WatchKey] = len(page.Agents)
-					page.Agents = append(page.Agents, card)
-				}
+		card := crewShareAgentCard(t, a, onMac)
+		if serverProject {
+			row := a
+			card.Row, card.Members = &row, tab.People
+			if serverSharedLine != "" {
+				card.Line = serverSharedLine
 			}
 		}
+		page.Agents = append(page.Agents, card)
 	}
 	for _, card := range page.Agents {
 		if card.Ask != nil && card.Ask.CanEdit {

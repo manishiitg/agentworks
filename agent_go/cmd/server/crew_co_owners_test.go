@@ -583,3 +583,135 @@ func TestServerCoOwnersReachEachOthersAgents(t *testing.T) {
 		}
 	}
 }
+
+// #4940 (owner, 30 Nov): server projects use the same 4-level agent sharing model as Mac Teams (Only me, Agent only,
+// Full chat, Chat together), co-owners see each other's shared chats and own header sharing controls, new agents start
+// Only me, browser Ask over seat: is admitted for co-owners, and linked Teams appear as In Team rows under People.
+func TestServerUnifiedAgentSharingAndInTeamRow(t *testing.T) {
+	f, _ := newExternalCrewCommandFixture(t)
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
+	withMemoryUserDirectory(t, `{"users":[{"id":"owner","username":"owner","role":"editor","products":["work"]},{"id":"other","username":"other","role":"editor","products":["work"]}]}`)
+	activateTestAccounts(t, "other")
+	if _, err := defaultProjectOwners().AddCoOwner("work", "test-team", "other"); err != nil {
+		t.Fatal(err)
+	}
+	resetCrewOwnerCache()
+	profile, err := f.api.agentProfiles.Resolve("work", 0, "owner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	chat := func(person, key string) ProductConversationRecord {
+		t.Helper()
+		ctx := internalBotRequestContext(t.Context(), person)
+		binding, _, err := resolveConversationBindingForUser(ctx, person, profile, key)
+		if err != nil {
+			t.Fatal(err)
+		}
+		record, err := defaultProductConversationRegistryStore().resolveOrCreate(ctx, person, profile, binding, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return record
+	}
+	ownerChat, otherChat := chat("owner", "team:chat:lead"), chat("other", "team:chat:helper")
+	newPrivateChat := chat("other", "team:chat:fresh")
+	crewServerRegisterNewAgentOnlyMe(t.Context(), "team", "other", newPrivateChat.ConversationKey, "Fresh")
+
+	ownerCtx, otherCtx := internalBotRequestContext(t.Context(), "owner"), internalBotRequestContext(t.Context(), "other")
+	teamRecord, err := readCrewTeamOrNew("team", "owner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Co-owner gets own agents + owner's existing unconfigured agent as Full chat + SharedIn = "Co-owners".
+	otherTab := crewTeamTabFor(otherCtx, teamRecord, "other")
+	if otherTab.SharedIn != "Co-owners" {
+		t.Fatalf("expected SharedIn=Co-owners, got %q", otherTab.SharedIn)
+	}
+	sawOwn, sawOwner := false, false
+	for _, a := range otherTab.Agents {
+		if a.Mine && a.WatchKey == otherChat.ConversationKey && a.CanChange {
+			sawOwn = true
+		}
+		if !a.Mine && a.WatchKey == ownerChat.ConversationKey && a.InTeam && a.Place == "server" && a.ChatShare == crewChatShareLive {
+			sawOwner = true
+		}
+	}
+	if !sawOwn || !sawOwner {
+		t.Fatalf("co-owner tab missing own (%v) or owner's agent (%v): %+v", sawOwn, sawOwner, otherTab.Agents)
+	}
+	if len(otherTab.Reachable) == 0 || !otherTab.Reachable[0].Online || !otherTab.Reachable[0].ChatReadable {
+		t.Fatalf("co-owner tab missing online readable reach row: %+v", otherTab.Reachable)
+	}
+	// New agent registered as Only me is hidden from the owner.
+	ownerTab := crewTeamTabFor(ownerCtx, teamRecord, "owner")
+	for _, a := range ownerTab.Agents {
+		if !a.Mine && a.WatchKey == newPrivateChat.ConversationKey {
+			t.Fatalf("new Only me agent leaked to owner: %+v", a)
+		}
+	}
+	// Co-owner changes their own agent to Chat together; owner sees CanPairWrite=true and pair-agent resolves.
+	shareWrite := "chat_together"
+	purpose := "Helps with debugging"
+	limits := "Answer questions only"
+	if err := applyCrewTeamAgentRule(otherCtx, "team", "other", crewTeamAgentRuleChange{
+		Key:           otherChat.ConversationKey,
+		Share:         &shareWrite,
+		Purpose:       &purpose,
+		WhenOthersAsk: &limits,
+	}); err != nil {
+		t.Fatalf("co-owner agent-rule update failed: %v", err)
+	}
+	teamRecord, err = readCrewTeam("team")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ownerTab = crewTeamTabFor(ownerCtx, teamRecord, "owner")
+	sawPair := false
+	for _, a := range ownerTab.Agents {
+		if !a.Mine && a.WatchKey == otherChat.ConversationKey && a.ChatShare == crewChatShareWrite && a.CanPairWrite {
+			sawPair = true
+		}
+	}
+	if !sawPair {
+		t.Fatalf("owner did not see Chat together on co-owner agent: %+v", ownerTab.Agents)
+	}
+	if _, a, _, ok := crewServerPairAgent(ownerCtx, "team", "owner", otherChat.ConversationKey); !ok || !crewChatShareWritable(a.Rule.ChatShare) {
+		t.Fatalf("crewServerPairAgent refused Chat together co-owner: ok=%v rule=%+v", ok, a.Rule)
+	}
+	// Browser-style unnamed Ask over seat: passes bridgeOrProductConversation and conversationShareErr.
+	otherAgent, err := f.api.registerHostedBridgeChat(otherCtx, "other", hostedBridgeBinding{Profile: crewProfileID, Project: "team", Chat: otherChat.ConversationKey})
+	if err != nil {
+		t.Fatal(err)
+	}
+	seatTarget := crewSeatTarget("owner", otherAgent)
+	dest := targetMessageEndpoint("owner", seatTarget)
+	personSrc := agentMessageEndpoint{UserID: "owner", Kind: triggerCallerUser, ID: "owner", External: true, ShareID: dest.ShareID, ShareVersion: dest.ShareVersion}
+	askConv := agentConversation{ID: "seat-browser-ask", Endpoints: [2]agentMessageEndpoint{personSrc, dest}}
+	if !bridgeOrProductConversation(askConv) {
+		t.Fatal("bridgeOrProductConversation rejected unnamed co-owner seat ask")
+	}
+	store, err := readAgentMessageSnapshot(ownerCtx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.conversationShareErr(askConv, time.Now().UTC()); err != nil {
+		t.Fatalf("conversationShareErr rejected unnamed co-owner seat ask: %v", err)
+	}
+	// Visible In Team row under People in server project access tree.
+	lines := crewAccessTreeLines(crewAccessFacts{
+		CoOwners: []string{"other"},
+		InTeams:  []crewProjectInTeam{{TeamID: "t1", Name: "sde-testing", Owner: "owner"}},
+	})
+	sawInTeam := false
+	for _, line := range lines {
+		if line.Kind == "team" && strings.Contains(line.Detail, "sde-testing") {
+			t.Fatalf("People detail should not duplicate Team name: %q", line.Detail)
+		}
+		if line.Kind == "in_team" && line.Title == "In Team · sde-testing" {
+			sawInTeam = true
+		}
+	}
+	if !sawInTeam {
+		t.Fatalf("expected In Team row under People, got: %+v", lines)
+	}
+}
