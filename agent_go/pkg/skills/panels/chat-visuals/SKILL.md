@@ -165,7 +165,10 @@ Drive, Notion or an email), call `author_chat_visual` with the same fields plus
    before the `#`.
 2. `wait` for the selector `html[data-chat-visual-ready=true]`. If it reads
    `error`, the link is incomplete: call the tool again.
-3. `screenshot outputs/visuals/<short-name>.png --full`.
+3. `screenshot <project>/outputs/visuals/<short-name>.png --full`, where
+   `<project>` is the project folder the browser `status` lists under
+   `screenshot_write_paths` (such as `Crew/<project id>`). A bare relative
+   path can land outside the project.
 
 The page needs no sign-in and sends the visual nowhere: it lives in the link's
 `#` part, which browsers keep to themselves. To post the PNG, use the

@@ -54,7 +54,7 @@ func registerChatVisualTool(reg definitionToolRegistrar, appURL func() string) e
 			err = encoder.Encode(map[string]string{
 				"chat_block": block,
 				"image_page": link,
-				"save_image": "Open image_page with your browser tool, wait for the selector html[data-chat-visual-ready=true], then take a full-page screenshot to outputs/visuals/<name>.png. Paste chat_block in your reply only if the visual should also appear in the chat.",
+				"save_image": "Open image_page with your browser tool, wait for the selector html[data-chat-visual-ready=true], then take a full-page screenshot to outputs/visuals/<name>.png under the project folder your browser tool may write to. Paste chat_block in your reply only if the visual should also appear in the chat.",
 			})
 			return strings.TrimSpace(out.String()), err
 		}, "presentation")
