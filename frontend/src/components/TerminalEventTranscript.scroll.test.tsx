@@ -11,7 +11,7 @@ const scroll = vi.hoisted(() => ({ jump: vi.fn(), rows: [] as { key: string }[] 
 vi.mock('react-virtuoso', () => ({ Virtuoso: ({ data }: { data: { key: string }[] }) => { scroll.rows = data; return <div /> } }))
 vi.mock('./useTranscriptScroll', async original => ({
   ...await original<typeof import('./useTranscriptScroll')>(),
-  useTranscriptScroll: () => ({ following: false, settled: true, scrollerRef: vi.fn(), layoutChanged: vi.fn(), jumpToLatest: scroll.jump, jumpToKey: vi.fn(), preserveDisclosure: vi.fn(), preserveReadingPosition: vi.fn() }),
+  useTranscriptScroll: () => ({ following: false, settled: true, scrollerRef: vi.fn(), layoutChanged: vi.fn(), heightChanged: vi.fn(), jumpToLatest: scroll.jump, jumpToKey: vi.fn(), preserveDisclosure: vi.fn(), preserveReadingPosition: vi.fn() }),
 }))
 // Rendering rich row bodies is independent of deciding whether history may scroll.
 vi.mock('./events/EventDispatcher', () => ({ EventDispatcher: () => null }))
@@ -144,5 +144,50 @@ it('does not interrupt initial positioning with scrollTo and recovers if reveal 
   await wait(120)
   await act(async () => triggerLayout?.())
   await wait(180)
+  expect(scrollToIndex).toHaveBeenCalledWith({ index: 'LAST', align: 'end', behavior: 'auto' })
+})
+
+it('pins scrollTop synchronously on heightChanged and uses scrollToIndex when more than a viewport away', async () => {
+  const actual = await vi.importActual<typeof import('./useTranscriptScroll')>('./useTranscriptScroll')
+  if (!('ResizeObserver' in window)) vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  const saved: TranscriptReadingState = { following: true, disclosures: new Map() }
+  const scrollTo = vi.fn()
+  const scrollToIndex = vi.fn()
+  const scroller = document.createElement('div')
+  let top = 1000, height = 1500
+  Object.defineProperty(scroller, 'scrollTop', { get: () => top, set: (value: number) => { top = value } })
+  Object.defineProperty(scroller, 'scrollHeight', { get: () => height })
+  Object.defineProperty(scroller, 'clientHeight', { get: () => 500 })
+  scroller.getBoundingClientRect = () => new DOMRect(0, 0, 480, 500)
+  const row = document.createElement('div')
+  row.dataset.transcriptKey = 'b'
+  row.getBoundingClientRect = () => new DOMRect(0, 1200 - top, 480, 200)
+  scroller.append(row)
+  let triggerHeight: (() => void) | null = null
+  function Reader() {
+    const ref = useRef<VirtuosoHandle | null>({ scrollTo, scrollToIndex } as unknown as VirtuosoHandle)
+    const view = actual.useTranscriptScroll(['a', 'b'], saved, ref)
+    triggerHeight = view.heightChanged
+    const attach = view.scrollerRef
+    return <div ref={() => attach(scroller)} data-positioned={String(view.positioned)} />
+  }
+  const wait = (ms: number) => act(async () => { await new Promise(resolve => setTimeout(resolve, ms)) })
+  await act(async () => root.render(<Reader />))
+  await wait(150)
+  expect(host.firstElementChild?.getAttribute('data-positioned')).toBe('true')
+
+  // Small row/footer growth while following: pin scrollTop synchronously before
+  // paint without queuing an async Virtuoso scrollTo.
+  height = 1720
+  await act(async () => triggerHeight?.())
+  expect(top).toBe(1220)
+  expect(scrollTo).not.toHaveBeenCalled()
+  expect(scrollToIndex).not.toHaveBeenCalled()
+
+  // Large jump (> 1 viewport away on an unmeasured large history): delegate to
+  // scrollToIndex('LAST') instead of snapping raw scrollTop into blank space.
+  height = 5000
+  await act(async () => triggerHeight?.())
+  expect(top).toBe(1220)
   expect(scrollToIndex).toHaveBeenCalledWith({ index: 'LAST', align: 'end', behavior: 'auto' })
 })

@@ -178,36 +178,52 @@ export function useTranscriptScroll(
   const recoveringUntilRef = useRef(0)
   const [settled, setSettled] = useState(false)
   const blankCheck = useRef<number | null>(null)
-  const [controller] = useState(() => new TranscriptScrollController(
-    saved.following,
-    () => {
-      const element = scrollerElement.current
-      if (!element) return
-      // Let Virtuoso finish initialTopMostItemIndex (or an in-flight blank
-      // recovery) before raw scrollTo(bottom) takes over: jumping to an
-      // unmeasured scrollHeight - clientHeight overrides Virtuoso and can land
-      // in blank space (#4255).
-      if (!positionedRef.current || Date.now() < recoveringUntilRef.current) return
-      const bottom = Math.max(0, element.scrollHeight - element.clientHeight)
-      // Stop once we reach the physical end. scrollToIndex retries while rows
-      // are measured; starting that process on each resize can fight itself.
-      if (bottom - element.scrollTop > 1) virtuoso.current?.scrollTo({ top: bottom, behavior: 'auto' })
-      // Blank-transcript recovery: the bottom is read before the list re-measures a new or
-      // replaced row, so the scroller can land where Virtuoso drew no rows. Virtuoso draws
-      // rows a frame or two after a scroll, so only act on a blank that persists, once at a
-      // time, and only while still following the latest message. Do not reset a pending
-      // timer while the viewport is already blank, or streaming updates starve recovery.
-      if (blankCheck.current !== null) {
-        if (transcriptBlank(element)) return
-        window.clearTimeout(blankCheck.current)
-      }
-      blankCheck.current = window.setTimeout(() => {
-        blankCheck.current = null
-        if (!saved.following || !transcriptBlank(element)) return
+  const pinBottom = useCallback((immediate: boolean) => {
+    const element = scrollerElement.current
+    if (!element) return
+    // Let Virtuoso finish initialTopMostItemIndex (or an in-flight blank
+    // recovery) before raw scrollTo(bottom) takes over: jumping to an
+    // unmeasured scrollHeight - clientHeight overrides Virtuoso and can land
+    // in blank space (#4255).
+    if (!positionedRef.current || Date.now() < recoveringUntilRef.current) return
+    const bottom = Math.max(0, element.scrollHeight - element.clientHeight)
+    const gap = bottom - element.scrollTop
+    // Stop once we reach the physical end. scrollToIndex retries while rows
+    // are measured; starting that process on each resize can fight itself.
+    // However, if we are more than a full viewport away from the end (for
+    // example after the reveal cap fires mid-measurement on a very large
+    // history), ask Virtuoso to land on LAST instead of jumping raw scrollTop
+    // into unmeasured blank space.
+    if (gap > 1) {
+      if (gap > element.clientHeight && currentKeys.current.length > 0) {
         recoveringUntilRef.current = Date.now() + BLANK_RECOVERY_GRACE_MS
         virtuoso.current?.scrollToIndex({ index: 'LAST', align: 'end', behavior: 'auto' })
-      }, 350)
-    },
+        return
+      }
+      if (immediate) element.scrollTop = bottom
+      else virtuoso.current?.scrollTo({ top: bottom, behavior: 'auto' })
+    }
+    // Blank-transcript recovery: the bottom is read before the list re-measures a new or
+    // replaced row, so the scroller can land where Virtuoso drew no rows. Virtuoso draws
+    // rows a frame or two after a scroll, so only act on a blank that persists, once at a
+    // time, and only while still following the latest message. Do not reset a pending
+    // timer while the viewport is already blank, or streaming updates starve recovery.
+    if (blankCheck.current !== null) {
+      if (transcriptBlank(element)) return
+      window.clearTimeout(blankCheck.current)
+    }
+    blankCheck.current = window.setTimeout(() => {
+      blankCheck.current = null
+      if (!saved.following || !transcriptBlank(element)) return
+      recoveringUntilRef.current = Date.now() + BLANK_RECOVERY_GRACE_MS
+      virtuoso.current?.scrollToIndex({ index: 'LAST', align: 'end', behavior: 'auto' })
+    }, 350)
+  }, [saved, virtuoso])
+  const pinBottomRef = useRef(pinBottom)
+  pinBottomRef.current = pinBottom
+  const [controller] = useState(() => new TranscriptScrollController(
+    saved.following,
+    () => { pinBottomRef.current(false) },
     (value) => { saved.following = value; setFollowing(value) },
   ))
   useEffect(() => { currentKeys.current = keys }, [keys])
@@ -265,6 +281,17 @@ export function useTranscriptScroll(
       }
     })
   }, [controller, virtuoso])
+  // Called synchronously by Virtuoso's totalListHeightChanged (inside
+  // ResizeObserver, before browser paint). Pinning scrollTop here prevents a
+  // 1-frame jump/flicker whenever rows in the overscan or footer change height
+  // on a large chat; waiting for rAF drew one frame at the old offset first.
+  const heightChanged = useCallback(() => {
+    if (controller.following) {
+      pinBottom(true)
+      return
+    }
+    layoutChanged()
+  }, [controller, layoutChanged, pinBottom])
   const remember = useCallback(() => {
     if (!scroller?.isConnected) return
     if (!deliberateRef.current && !settledRef.current) return
@@ -438,7 +465,7 @@ export function useTranscriptScroll(
         recoveringUntilRef.current = Date.now() + BLANK_RECOVERY_GRACE_MS
         virtuoso.current?.scrollToIndex({ index: 'LAST', align: 'end', behavior: 'auto' })
       } else if (controller.following) {
-        layoutChanged()
+        pinBottom(true)
       }
     }
     const check = () => {
@@ -450,7 +477,9 @@ export function useTranscriptScroll(
       // Before Virtuoso measures its first rows the scroller can be the same
       // height as the viewport for several frames. That's not a short chat
       // ready to show: revealing it now exposes the subsequent start-up jump.
-      if (inPlace && still >= 2 && (currentKeys.current.length === 0 ||
+      // Require 4 steady frames (~64ms) so two idle frames between Virtuoso
+      // measurement passes on a large history don't uncover the list mid-settle.
+      if (inPlace && still >= 4 && (currentKeys.current.length === 0 ||
         (scroller.querySelector('[data-transcript-key]') && !transcriptBlank(scroller)))) show(false)
       else frame = requestAnimationFrame(check)
     }
@@ -458,7 +487,7 @@ export function useTranscriptScroll(
     scroller.addEventListener('scroll', onScroll, { passive: true })
     frame = requestAnimationFrame(check)
     return () => { positionedRef.current = false; stop() }
-  }, [scroller, controller, layoutChanged, virtuoso])
+  }, [scroller, controller, pinBottom, virtuoso])
   const positioned = scroller !== null && positionedScroller === scroller
-  return { following, settled, positioned, scrollerRef, layoutChanged, jumpToLatest, jumpToKey, pause, preserveDisclosure, preserveReadingPosition }
+  return { following, settled, positioned, scrollerRef, layoutChanged, heightChanged, jumpToLatest, jumpToKey, pause, preserveDisclosure, preserveReadingPosition }
 }

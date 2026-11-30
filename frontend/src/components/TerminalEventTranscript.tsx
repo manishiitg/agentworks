@@ -1701,14 +1701,14 @@ const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { re
         data={listData}
         components={transcriptComponents}
         context={historyContext}
-        className="custom-scrollbar min-h-0 flex-1"
+        className="custom-scrollbar min-h-0 flex-1 [overflow-anchor:none]"
         style={scroll.positioned ? undefined : { visibility: 'hidden' }}
         scrollerRef={scroll.scrollerRef}
         atBottomStateChange={setIsAtTranscriptEnd}
         atBottomThreshold={24}
         firstItemIndex={firstItemIndex}
         followOutput={false}
-        totalListHeightChanged={scroll.layoutChanged}
+        totalListHeightChanged={scroll.heightChanged}
         tabIndex={0}
         aria-label="Conversation messages"
         // Render well beyond the viewport so scrolling reveals rows that are
