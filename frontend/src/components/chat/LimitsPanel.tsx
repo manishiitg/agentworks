@@ -6,6 +6,7 @@ import { llmConfigService, type AccountLimitsView } from '../../services/llm-con
 import { useChatStore } from '../../stores/useChatStore'
 import { closeLimitsPanel, useLimitsPanelOpen } from '../../utils/chatLimitsPanel'
 import { openWorkspaceSettings } from '../../utils/workspaceSettingsNavigation'
+import { ADMIN_MANAGED_ACCOUNT_LABEL } from '../../utils/providerAccountLabels'
 import { changeChatContext } from '../../products/work/ChatContextItems'
 import { workChatModelsQueryKey } from '../../products/work/useWorkChatModels'
 import { ownDefaultConnectionId, useWorkModelSources } from '../../products/work/useWorkModelChoices'
@@ -13,6 +14,43 @@ import { accountConfigured, accountUsable } from '../providers/ProviderAccounts'
 import type { AgentProfileProviderOption } from '../../utils/agentProfileCapabilities'
 
 const usd = (n: number) => `$${n.toFixed(2)}`
+
+const PROVIDER_DISPLAY_NAMES: Record<string, string> = {
+  'claude-code': 'Claude Code',
+  'codex-cli': 'Codex',
+  'cursor-cli': 'Cursor',
+  'muse-cli': 'Muse',
+  'pi-cli': 'Pi',
+  'agy-cli': 'Antigravity',
+  'gemini-cli': 'Gemini CLI',
+  anthropic: 'Anthropic',
+  openai: 'OpenAI',
+  openrouter: 'OpenRouter',
+  vertex: 'Vertex AI',
+  bedrock: 'Bedrock',
+  azure: 'Azure OpenAI',
+  'z-ai': 'Z.AI',
+  minimax: 'MiniMax',
+  'minimax-coding-plan': 'MiniMax',
+}
+
+function providerDisplayName(provider: string, optionLabel?: string, manifestLabel?: string): string {
+  if (optionLabel) return optionLabel
+  if (manifestLabel) return manifestLabel
+  const key = provider.trim().toLowerCase()
+  return PROVIDER_DISPLAY_NAMES[key] || provider
+}
+
+function formatWindowLabel(raw: string): string {
+  const trimmed = raw.trim()
+  const lower = trimmed.toLowerCase()
+  if (lower === 'five_hour' || lower === '5-hour limit' || lower === '5-hour' || lower === '5h') return '5h'
+  if (lower === 'seven_day' || lower === 'weekly limit' || lower === '7-day' || lower === '7d') return '7d'
+  if (lower === 'monthly' || lower === 'monthly limit') return 'Monthly'
+  if (lower.startsWith('weekly · ')) return `7d · ${trimmed.slice('Weekly · '.length)}`
+  if (lower.startsWith('seven_day_')) return `7d · ${trimmed.slice('seven_day_'.length).replace(/_/g, ' ')}`
+  return trimmed.replace(/_/g, ' ')
+}
 
 function formatReset(iso?: string): string {
   if (!iso) return ''
@@ -31,12 +69,13 @@ function accountStatusLabel(account: AccountLimitsView): string {
   const windows = account.snapshot?.windows ?? []
   if (windows.some(w => w.used_percent >= 100) || account.status === 'Limit reached') return 'Limit reached'
   if (windows.some(w => w.used_percent >= 80)) return 'Near limit'
+  if (account.billing === 'api_key') return 'API key'
   if (account.status) return account.status
   return 'Ready'
 }
 
 function badgeToneClass(status: string): string {
-  if (status === 'Ready') return 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+  if (status === 'Ready' || status === 'API key') return 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
   if (status === 'Near limit') return 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
   if (status === 'Limit reached' || status === 'Sign-in needed') return 'bg-destructive/15 text-destructive'
   return 'bg-muted text-muted-foreground'
@@ -48,12 +87,17 @@ function barToneClass(percent: number): string {
   return 'bg-emerald-500'
 }
 
-function displayAccountName(account: AccountLimitsView, providerLabel?: string, onThisMac = false): string {
-  const label = providerLabel || account.provider
-  if (account.shared_server && (!account.name || account.name === 'Shared server account')) {
-    return `${label} · ${onThisMac ? 'This Mac' : 'Company'}`
+function displayAccountName(account: AccountLimitsView, providerLabel: string, onThisMac = false): string {
+  const name = (account.name || '').trim()
+  if (account.shared_server && (!name || name === ADMIN_MANAGED_ACCOUNT_LABEL || name === 'Shared server account')) {
+    return `${providerLabel} · ${onThisMac ? 'This Mac' : 'Company'}`
   }
-  return account.name || label
+  return name || providerLabel
+}
+
+function tightestWindow(windows: Array<{ label: string; used_percent: number; resets_at?: string }>) {
+  if (windows.length === 0) return null
+  return windows.reduce((best, w) => (w.used_percent > best.used_percent ? w : best), windows[0])
 }
 
 function pickModelForOption(option: AgentProfileProviderOption, allowedModels: string[] | undefined, currentProvider: string | undefined, currentModel: string | undefined): string {
@@ -78,6 +122,15 @@ function pickModelForOption(option: AgentProfileProviderOption, allowedModels: s
     if (match) return match
   }
   return option.model_id || ''
+}
+
+function statusSortRank(status: string, sameProvider: boolean): number {
+  const ready = status === 'Ready' || status === 'API key' || status === 'Near limit'
+  if (ready && sameProvider) return 0
+  if (ready) return 1
+  if (status === 'Sign-in needed' || status === 'Limit reached') return 2
+  if (status === 'Not checked yet') return 3
+  return 4
 }
 
 /** Zero-token /limits panel rendered above the message box (like /btw); Escape closes it (#4859). */
@@ -149,6 +202,15 @@ export const LimitsPanel: React.FC<{ tabId: string; busy?: boolean }> = ({ tabId
     return map
   }, [sources.options])
 
+  const manifestLabelsByProvider = useMemo(() => {
+    const map = new Map<string, string>()
+    for (const entry of sources.providerManifest ?? []) {
+      const provider = (entry.id || '').toLowerCase()
+      if (provider && entry.display_name) map.set(provider, entry.display_name)
+    }
+    return map
+  }, [sources.providerManifest])
+
   const connectionsById = useMemo(() => {
     const map = new Map<string, NonNullable<typeof sources.accounts>[number]>()
     for (const conn of sources.accounts ?? []) map.set(conn.id, conn)
@@ -164,23 +226,50 @@ export const LimitsPanel: React.FC<{ tabId: string; busy?: boolean }> = ({ tabId
 
   if (!open) return null
 
+  const labelFor = (account: AccountLimitsView) => {
+    const providerKey = account.provider.toLowerCase()
+    const provLabel = providerDisplayName(account.provider, optionsByProvider.get(providerKey)?.label, manifestLabelsByProvider.get(providerKey))
+    return { provLabel, name: displayAccountName(account, provLabel, onThisMac) }
+  }
+
   const list = accounts ?? []
   const currentAccount = currentAccountId ? list.find(a => a.account_id === currentAccountId) : undefined
-  const otherAccountsAll = list.filter(a => a.account_id !== currentAccount?.account_id)
+  const otherAccountsVisible = list
+    .filter(a => {
+      if (a.account_id === currentAccount?.account_id) return false
+      const conn = connectionsById.get(a.account_id)
+      // Hide unconfigured local placeholders unless they explicitly report sign-in needed.
+      if (conn && !accountConfigured(conn) && !a.sign_in?.needed) return false
+      return true
+    })
+    .sort((a, b) => {
+      const sa = accountStatusLabel(a)
+      const sb = accountStatusLabel(b)
+      const sameA = Boolean(currentProvider && a.provider.toLowerCase() === currentProvider.toLowerCase())
+      const sameB = Boolean(currentProvider && b.provider.toLowerCase() === currentProvider.toLowerCase())
+      const ra = statusSortRank(sa, sameA)
+      const rb = statusSortRank(sb, sameB)
+      if (ra !== rb) return ra - rb
+      const maxA = tightestWindow(a.snapshot?.windows ?? [])?.used_percent ?? 50
+      const maxB = tightestWindow(b.snapshot?.windows ?? [])?.used_percent ?? 50
+      if (maxA !== maxB) return maxA - maxB
+      return labelFor(a).name.localeCompare(labelFor(b).name)
+    })
+
   const query = search.trim().toLowerCase()
   const otherAccounts = query
-    ? otherAccountsAll.filter(a => {
-      const label = displayAccountName(a, optionsByProvider.get(a.provider.toLowerCase())?.label, onThisMac)
-      return label.toLowerCase().includes(query) || a.provider.toLowerCase().includes(query) || a.owner.toLowerCase().includes(query)
+    ? otherAccountsVisible.filter(a => {
+      const { provLabel, name } = labelFor(a)
+      return name.toLowerCase().includes(query) || provLabel.toLowerCase().includes(query) || a.provider.toLowerCase().includes(query) || a.owner.toLowerCase().includes(query)
     })
-    : otherAccountsAll
+    : otherAccountsVisible
 
   const handleSwitch = async (account: AccountLimitsView) => {
     if (!canSwitch || switchingId) return
     const option = optionsByProvider.get(account.provider.toLowerCase())
     if (!option) return
     const conn = connectionsById.get(account.account_id)
-    const displayLabel = displayAccountName(account, option.label, onThisMac)
+    const { name: displayLabel } = labelFor(account)
     const targetModel = pickModelForOption(option, conn?.allowed_models, currentProvider, meta?.agentProfileModelID)
     setSwitchingId(account.account_id)
     try {
@@ -215,11 +304,11 @@ export const LimitsPanel: React.FC<{ tabId: string; busy?: boolean }> = ({ tabId
   }
 
   return (
-    <div data-testid="limits-panel" role="region" aria-label="Account limits" className="mx-3 mb-2 flex max-h-[50vh] flex-col overflow-hidden rounded-xl border border-border bg-card text-foreground shadow-sm">
-      <div className="flex shrink-0 items-center gap-2 border-b border-border bg-muted/40 px-3 py-2 text-xs">
-        <span className="font-semibold text-foreground">Account limits</span>
-        <span className="text-muted-foreground">· /limits · zero tokens</span>
-        <div className="ml-auto flex items-center gap-1.5">
+    <div data-testid="limits-panel" role="region" aria-label="Account limits" className="mb-2 flex max-h-[min(440px,58vh)] w-full min-w-0 max-w-full flex-col overflow-hidden rounded-xl border border-border bg-card text-foreground shadow-sm">
+      <div className="flex min-w-0 shrink-0 items-center gap-2 border-b border-border bg-muted/40 px-3 py-2 text-xs">
+        <span className="shrink-0 font-semibold text-foreground">Account limits</span>
+        <span className="min-w-0 truncate text-muted-foreground">· /limits · zero tokens</span>
+        <div className="ml-auto flex shrink-0 items-center gap-1.5">
           <button
             type="button"
             disabled={loading}
@@ -241,7 +330,55 @@ export const LimitsPanel: React.FC<{ tabId: string; busy?: boolean }> = ({ tabId
         </div>
       </div>
 
-      <div className="flex-1 space-y-3 overflow-y-auto px-3 py-2.5 text-xs">
+      {currentAccount && !error && !(loading && accounts === null) && (() => {
+        const status = accountStatusLabel(currentAccount)
+        const { provLabel, name } = labelFor(currentAccount)
+        const showProvTag = !name.toLowerCase().includes(provLabel.toLowerCase())
+        const windows = currentAccount.snapshot?.windows ?? []
+        return (
+          <div className="min-w-0 shrink-0 border-b border-border bg-muted/20 px-3 py-2 text-xs">
+            <div className="mb-1 flex items-center justify-between gap-2 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
+              <span>This chat</span>
+              {refreshedAt && <span className="font-normal normal-case">Checked {refreshedAt}</span>}
+            </div>
+            <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+              {currentAccount.accent_color && <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: currentAccount.accent_color }} aria-hidden="true" />}
+              <span className="min-w-0 truncate font-semibold text-foreground" title={name}>{name}</span>
+              {showProvTag && <span className="shrink-0 text-[11px] text-muted-foreground">· {provLabel}</span>}
+              <span className={`ml-auto shrink-0 rounded-full px-2 py-0.5 text-[10px] font-medium ${badgeToneClass(status)}`}>{status}</span>
+            </div>
+            {currentAccount.billing === 'api_key' && currentAccount.spend ? (
+              <p className="mt-1 text-[11px] tabular-nums text-muted-foreground">
+                Today <strong className="text-foreground">{usd(currentAccount.spend.today_usd)}</strong> · This week <strong className="text-foreground">{usd(currentAccount.spend.week_usd)}</strong>
+              </p>
+            ) : windows.length > 0 ? (
+              <div className="mt-1.5 grid grid-cols-1 gap-2 sm:grid-cols-2">
+                {windows.map(w => {
+                  const pct = Math.max(0, Math.min(100, Math.round(w.used_percent)))
+                  const reset = formatReset(w.resets_at)
+                  return (
+                    <div key={w.label} className="min-w-0 space-y-1">
+                      <div className="flex justify-between gap-2 text-[11px] tabular-nums">
+                        <span className="truncate">{formatWindowLabel(w.label)} · <strong>{pct}%</strong></span>
+                        {reset && <span className="shrink-0 text-muted-foreground">Resets {reset}</span>}
+                      </div>
+                      <div className="h-1.5 overflow-hidden rounded-full bg-muted">
+                        <div className={`h-full rounded-full ${barToneClass(pct)}`} style={{ width: `${pct}%` }} />
+                      </div>
+                    </div>
+                  )
+                })}
+              </div>
+            ) : (
+              <p className="mt-1 text-[11px] text-muted-foreground">
+                {status === 'Sign-in needed' ? 'Needs browser sign-in in AI accounts.' : status === 'Paused' ? 'Paused in AI accounts.' : 'No quota windows reported yet.'}
+              </p>
+            )}
+          </div>
+        )
+      })()}
+
+      <div className="min-w-0 flex-1 space-y-2 overflow-y-auto px-3 py-2 text-xs">
         {loading && accounts === null ? (
           <div className="space-y-2 py-1" data-testid="limits-panel-loading">
             <div className="h-14 animate-pulse rounded-lg bg-muted" />
@@ -259,63 +396,13 @@ export const LimitsPanel: React.FC<{ tabId: string; busy?: boolean }> = ({ tabId
           </div>
         ) : list.length === 0 ? (
           <p className="py-2 text-muted-foreground">No AI accounts found yet. Add one in Settings → AI accounts.</p>
-        ) : <>
-          {currentAccount && (() => {
-            const status = accountStatusLabel(currentAccount)
-            const opt = optionsByProvider.get(currentAccount.provider.toLowerCase())
-            const name = displayAccountName(currentAccount, opt?.label, onThisMac)
-            const windows = currentAccount.snapshot?.windows ?? []
-            return (
-              <div>
-                <div className="mb-1 flex items-center justify-between text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
-                  <span>This chat</span>
-                  {refreshedAt && <span className="font-normal normal-case">Checked {refreshedAt}</span>}
-                </div>
-                <div className="rounded-lg border border-border bg-muted/30 p-2.5">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    {currentAccount.accent_color && <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: currentAccount.accent_color }} aria-hidden="true" />}
-                    <span className="min-w-0 truncate font-semibold text-foreground">{name}</span>
-                    <span className="text-[11px] text-muted-foreground">{currentAccount.owner}</span>
-                    <span className={`ml-auto rounded-full px-2 py-0.5 text-[10px] font-medium ${badgeToneClass(status)}`}>{status}</span>
-                  </div>
-                  {currentAccount.billing === 'api_key' && currentAccount.spend ? (
-                    <p className="mt-1.5 text-[11px] tabular-nums text-muted-foreground">
-                      API key · Today <strong className="text-foreground">{usd(currentAccount.spend.today_usd)}</strong> · This week <strong className="text-foreground">{usd(currentAccount.spend.week_usd)}</strong>
-                    </p>
-                  ) : windows.length > 0 ? (
-                    <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2">
-                      {windows.map(w => {
-                        const pct = Math.max(0, Math.min(100, Math.round(w.used_percent)))
-                        const reset = formatReset(w.resets_at)
-                        return (
-                          <div key={w.label} className="space-y-1">
-                            <div className="flex justify-between gap-2 text-[11px] tabular-nums">
-                              <span>{w.label} · <strong>{pct}%</strong></span>
-                              {reset && <span className="text-muted-foreground">Resets {reset}</span>}
-                            </div>
-                            <div className="h-1.5 overflow-hidden rounded-full bg-muted">
-                              <div className={`h-full rounded-full ${barToneClass(pct)}`} style={{ width: `${pct}%` }} />
-                            </div>
-                          </div>
-                        )
-                      })}
-                    </div>
-                  ) : (
-                    <p className="mt-1.5 text-[11px] text-muted-foreground">
-                      {status === 'Sign-in needed' ? 'Needs browser sign-in in AI accounts.' : status === 'Paused' ? 'Paused in AI accounts.' : 'No quota windows reported yet.'}
-                    </p>
-                  )}
-                </div>
-              </div>
-            )
-          })()}
-
-          <div>
-            <div className="mb-1 flex items-center justify-between text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
-              <span>{currentAccount ? `Other accounts (${otherAccountsAll.length})` : `AI accounts (${otherAccountsAll.length})`}</span>
+        ) : (
+          <div className="min-w-0">
+            <div className="mb-1 flex items-center justify-between gap-2 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
+              <span>{currentAccount ? `Other accounts (${otherAccountsVisible.length})` : `AI accounts (${otherAccountsVisible.length})`}</span>
               {!canSwitch && <span className="font-normal normal-case">View only</span>}
             </div>
-            {otherAccountsAll.length > 5 && (
+            {otherAccountsVisible.length > 5 && (
               <input
                 type="search"
                 value={search}
@@ -331,36 +418,41 @@ export const LimitsPanel: React.FC<{ tabId: string; busy?: boolean }> = ({ tabId
                 {otherAccounts.map(account => {
                   const status = accountStatusLabel(account)
                   const opt = optionsByProvider.get(account.provider.toLowerCase())
-                  const name = displayAccountName(account, opt?.label, onThisMac)
+                  const { provLabel, name } = labelFor(account)
+                  const showProvTag = !name.toLowerCase().includes(provLabel.toLowerCase())
                   const conn = connectionsById.get(account.account_id)
                   const usable = conn ? accountUsable(conn) && accountConfigured(conn) : !account.paused
                   const ready = usable && status !== 'Paused' && status !== 'Sign-in needed' && status !== 'Limit reached'
                   const windows = account.snapshot?.windows ?? []
-                  const firstPct = windows.length > 0 ? Math.max(0, Math.min(100, Math.round(windows[0].used_percent))) : null
+                  const tight = tightestWindow(windows)
+                  const tightPct = tight ? Math.max(0, Math.min(100, Math.round(tight.used_percent))) : null
+                  const resetIso = tight?.resets_at || windows.find(w => w.resets_at)?.resets_at
+                  const resetText = formatReset(resetIso)
                   const summary = status === 'Sign-in needed'
                     ? 'Needs browser sign-in'
                     : status === 'Paused'
                       ? 'Paused in AI accounts'
                       : account.billing === 'api_key' && account.spend
-                        ? `API key · ${usd(account.spend.today_usd)} today · ${usd(account.spend.week_usd)} week`
+                        ? `${usd(account.spend.today_usd)} today · ${usd(account.spend.week_usd)} week`
                         : windows.length > 0
-                          ? windows.map(w => `${w.label} ${Math.round(w.used_percent)}%`).join(' · ') + (formatReset(windows[0].resets_at) ? ` · resets ${formatReset(windows[0].resets_at)}` : '')
+                          ? windows.map(w => `${formatWindowLabel(w.label)} ${Math.round(w.used_percent)}%`).join(' · ') + (resetText ? ` · resets ${resetText}` : '')
                           : 'No quota reported yet'
                   return (
-                    <div key={account.account_id} className="flex items-center gap-2 rounded-lg border border-border bg-background px-2.5 py-1.5">
+                    <div key={account.account_id} className="flex min-w-0 items-center gap-2 rounded-lg border border-border bg-background px-2.5 py-1.5">
                       <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-1.5">
+                        <div className="flex min-w-0 items-center gap-1.5">
                           {account.accent_color && <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: account.accent_color }} aria-hidden="true" />}
                           <span className="min-w-0 truncate font-medium text-foreground" title={name}>{name}</span>
+                          {showProvTag && <span className="shrink-0 text-[11px] text-muted-foreground">· {provLabel}</span>}
                           <span className={`shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-medium ${badgeToneClass(status)}`}>{status}</span>
                         </div>
-                        <div className="mt-0.5 flex items-center gap-1.5 text-[11px] tabular-nums text-muted-foreground">
-                          {firstPct !== null && status !== 'Sign-in needed' && status !== 'Paused' && (
-                            <span className="inline-block h-1 w-10 shrink-0 overflow-hidden rounded-full bg-muted">
-                              <span className={`block h-full rounded-full ${barToneClass(firstPct)}`} style={{ width: `${firstPct}%` }} />
+                        <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[11px] tabular-nums text-muted-foreground">
+                          {tightPct !== null && status !== 'Sign-in needed' && status !== 'Paused' && (
+                            <span className="inline-block h-1.5 w-10 shrink-0 overflow-hidden rounded-full bg-muted">
+                              <span data-testid={`limits-bar-${account.account_id}`} className={`block h-full rounded-full ${barToneClass(tightPct)}`} style={{ width: `${tightPct}%` }} />
                             </span>
                           )}
-                          <span className="truncate">{summary}</span>
+                          <span className="min-w-0 truncate">{summary}</span>
                         </div>
                       </div>
                       {status === 'Sign-in needed' ? (
@@ -389,14 +481,14 @@ export const LimitsPanel: React.FC<{ tabId: string; busy?: boolean }> = ({ tabId
               </div>
             )}
           </div>
-        </>}
+        )}
       </div>
 
-      <div className="flex shrink-0 items-center justify-between border-t border-border bg-muted/40 px-3 py-1.5 text-[11px] text-muted-foreground">
-        <button type="button" onClick={() => openWorkspaceSettings('providers')} className="underline underline-offset-2 hover:text-foreground">
+      <div className="flex min-w-0 shrink-0 items-center justify-between gap-2 border-t border-border bg-muted/40 px-3 py-1.5 text-[11px] text-muted-foreground">
+        <button type="button" onClick={() => openWorkspaceSettings('providers')} className="truncate underline underline-offset-2 hover:text-foreground">
           Manage AI accounts →
         </button>
-        <span>Esc to close</span>
+        <span className="shrink-0">Esc to close</span>
       </div>
     </div>
   )

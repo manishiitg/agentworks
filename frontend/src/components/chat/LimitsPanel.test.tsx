@@ -13,12 +13,15 @@ vi.mock('../../products/work/useWorkModelChoices', () => ({
   ownDefaultConnectionId: () => undefined,
   useWorkModelSources: () => ({
     options: [
-      { id: 'claude-code', label: 'Claude Code', provider: 'claude-code', model_id: 'claude-sonnet-4-6' },
-      { id: 'codex-cli', label: 'Codex', provider: 'codex-cli', model_id: 'gpt-5.4' },
+      { id: 'claude-code', label: 'Claude Code', provider: 'claude-code', model_id: 'claude-sonnet-5-5' },
+      { id: 'codex-cli', label: 'Codex', provider: 'codex-cli', model_id: 'gpt-6-astra' },
+      { id: 'muse-cli', label: 'Muse', provider: 'muse-cli', model_id: 'muse-spark-1.3-contributor' },
     ],
     accounts: [
       { id: 'acc-work', provider: 'claude-code', display_name: 'Claude Work', usable: true, configured: true },
       { id: 'acc-personal', provider: 'claude-code', display_name: 'Claude Personal', usable: true, configured: true },
+      { id: 'global:codex-cli', provider: 'codex-cli', display_name: 'Admin-managed account', usable: true, configured: true },
+      { id: 'global:muse-cli', provider: 'muse-cli', display_name: 'Admin-managed account', usable: true, configured: false },
     ],
     providerManifest: [],
   }),
@@ -29,18 +32,32 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-// #4859: /limits opens the zero-token panel, displays current + other accounts, switches chat on click, and closes on Esc.
-it('shows account limits, switches this chat to a ready account, and closes on Escape', async () => {
+// #4859: /limits shows provider names instead of bare "Admin-managed account", humanizes window labels,
+// plots the tightest window on the bar, labels API keys cleanly, hides unconfigured accounts, switches chat, and closes on Esc.
+it('renders readable provider names, humanized limits, tightest bar, switches chat, and closes on Escape', async () => {
   vi.spyOn(llmConfigService, 'getAccountLimits').mockResolvedValue([
     {
       account_id: 'acc-work', provider: 'claude-code', name: 'Claude Work', owner: 'owner', shared_server: false,
       accent_color: '#7c3aed', status: 'Limit reached',
-      snapshot: { checked_at: '2026-11-30T00:00:00Z', source: 'probe', windows: [{ label: '5h', used_percent: 100 }] },
+      snapshot: { checked_at: '2026-11-30T00:00:00Z', source: 'probe', windows: [{ label: 'five_hour', used_percent: 100 }] },
     },
     {
       account_id: 'acc-personal', provider: 'claude-code', name: 'Claude Personal', owner: 'owner', shared_server: false,
       accent_color: '#059669', status: 'Ready',
-      snapshot: { checked_at: '2026-11-30T00:00:00Z', source: 'probe', windows: [{ label: '5h', used_percent: 18 }] },
+      snapshot: { checked_at: '2026-11-30T00:00:00Z', source: 'probe', windows: [{ label: 'five_hour', used_percent: 18 }] },
+    },
+    {
+      account_id: 'global:codex-cli', provider: 'codex-cli', name: 'Admin-managed account', owner: 'Shared server account', shared_server: true,
+      status: 'Limit reached',
+      snapshot: { checked_at: '2026-11-30T00:00:00Z', source: 'probe', windows: [{ label: 'five_hour', used_percent: 0 }, { label: 'seven_day', used_percent: 100 }] },
+    },
+    {
+      account_id: 'global:openrouter', provider: 'openrouter', name: 'Admin-managed account', owner: 'Shared server account', shared_server: true,
+      status: 'Not checked yet', billing: 'api_key', spend: { today_usd: 1.5, week_usd: 4.25, own_share: false },
+    },
+    {
+      account_id: 'global:muse-cli', provider: 'muse-cli', name: 'Admin-managed account', owner: 'Shared server account', shared_server: true,
+      status: 'Not checked yet',
     },
   ])
   const setModel = vi.spyOn(agentApi, 'setAgentProfileChatModel').mockResolvedValue({} as never)
@@ -56,7 +73,7 @@ it('shows account limits, switches this chat to a ready account, and closes on E
           agentProfileProjectId: 'proj-1',
           agentProfileConversationKey: 'proj-1',
           agentProfileEngine: 'claude-code',
-          agentProfileModelID: 'claude-sonnet-4-6',
+          agentProfileModelID: 'claude-sonnet-5-5',
           agentProfileConnectionID: 'acc-work',
           agentProfileCanOpenModels: true,
         },
@@ -74,9 +91,20 @@ it('shows account limits, switches this chat to a ready account, and closes on E
       for (let i = 0; i < 6; i++) await Promise.resolve()
     })
     expect(host.querySelector('[data-testid="limits-panel"]')).not.toBeNull()
-    expect(host.textContent).toContain('Claude Work')
-    expect(host.textContent).toContain('Claude Personal')
-    expect(host.textContent).toContain('18%')
+    // Bare "Admin-managed account" must never appear; providers are named explicitly.
+    expect(host.textContent).not.toContain('Admin-managed account')
+    expect(host.textContent).toContain('Codex · Company')
+    expect(host.textContent).toContain('OpenRouter · Company')
+    // Unconfigured Muse account is hidden.
+    expect(host.textContent).not.toContain('Muse · Company')
+    // Raw internal window names are humanized and the tightest window (100%) drives the bar width.
+    expect(host.textContent).not.toContain('five_hour')
+    expect(host.textContent).not.toContain('seven_day')
+    expect(host.textContent).toContain('5h 0% · 7d 100%')
+    expect(host.querySelector<HTMLElement>('[data-testid="limits-bar-global:codex-cli"]')?.style.width).toBe('100%')
+    // API key account shows API key badge instead of "Not checked yet".
+    expect(host.textContent).toContain('API key')
+    expect(host.textContent).not.toContain('Not checked yet')
 
     const switchBtn = Array.from(host.querySelectorAll('button')).find(b => b.textContent?.includes('Switch chat'))
     expect(switchBtn).toBeDefined()
