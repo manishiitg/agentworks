@@ -71,7 +71,7 @@ func (api *StreamingAPI) noteForkCopyAnswered(ctx context.Context, offer crewAge
 			return
 		}
 		if err := api.eventStore.AddEventChecked(record.SessionID, storeevents.Event{ID: "fork-answer:" + uuid.NewString(), Type: "chat_fork_created", Timestamp: time.Now(), SessionID: record.SessionID, Data: event}); err != nil {
-			log.Printf("[AGENT_FORK] project=%s fork=%s event=maker_notice_failed", offer.Project, offer.ID)
+			log.Printf("[AGENT_FORK] project=%s fork=%s event=maker_notice_failed err=%q", offer.Project, offer.ID, err.Error())
 		}
 		return
 	}

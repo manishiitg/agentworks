@@ -647,11 +647,11 @@ func (api *StreamingAPI) noteForkCreatedWithProject(user string, source ProductC
 	event.SessionID = source.SessionID
 	api.eventStore.SetSessionOwner(source.SessionID, user)
 	if err := api.eventStore.SetSessionPersistenceClass(source.SessionID, storeevents.SessionPersistenceInteractiveChat); err != nil {
-		log.Printf("[CHAT_FORK] session=%s parent notice skipped: %v", source.SessionID, err)
+		log.Printf("[CHAT_FORK] session=%s event=parent_notice_skipped reason=%q", source.SessionID, err.Error())
 		return
 	}
 	if err := api.eventStore.AddEventChecked(source.SessionID, storeevents.Event{ID: "fork-created:" + uuid.NewString(), Type: "chat_fork_created", Timestamp: time.Now(), SessionID: source.SessionID, Data: event}); err != nil {
-		log.Printf("[CHAT_FORK] session=%s parent notice failed: %v", source.SessionID, err)
+		log.Printf("[CHAT_FORK] session=%s event=parent_notice_failed err=%q", source.SessionID, err.Error())
 	}
 }
 

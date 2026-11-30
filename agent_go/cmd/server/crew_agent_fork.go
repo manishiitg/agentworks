@@ -114,7 +114,7 @@ func removeCrewAgentFork(offer crewAgentFork) error {
 		return err
 	}
 	if err := os.RemoveAll(dir); err != nil {
-		log.Printf("[AGENT_FORK] project=%s fork=%s event=remove_failed", offer.Project, offer.ID)
+		log.Printf("[AGENT_FORK] project=%s fork=%s event=remove_failed err=%q", offer.Project, offer.ID, err.Error())
 		return err
 	}
 	log.Printf("[AGENT_FORK] project=%s fork=%s event=removed", offer.Project, offer.ID)

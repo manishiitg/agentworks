@@ -107,9 +107,9 @@ func (api *StreamingAPI) carryAgentSessionsIntoSave(userID, sessionID, workspace
 	before := len(next.OtherAgentSessions)
 	carryOtherAgentSessions(prev, next)
 	if p := runtimeProvider(prev); p != "" && p != runtimeProvider(next) {
-		logfWithContext(newServerLogContext("", "", "", userID, "", sessionID), "[CONVERSATION_HANDOFF] action=kept_previous_session from=%s to=%s kept_sessions=%d", p, runtimeProvider(next), len(next.OtherAgentSessions))
+		logfWithContext(newServerLogContext("", "", "", userID, "", sessionID), "[CONVERSATION_HANDOFF] event=kept_previous_session action=kept_previous_session from=%s to=%s kept_sessions=%d", p, runtimeProvider(next), len(next.OtherAgentSessions))
 	} else if before != len(next.OtherAgentSessions) && len(next.OtherAgentSessions) > 0 {
-		logfWithContext(newServerLogContext("", "", "", userID, "", sessionID), "[CONVERSATION_HANDOFF] action=carried_sessions kept_sessions=%d", len(next.OtherAgentSessions))
+		logOnChange("handoff_carried|"+userID+"|"+sessionID, "[CONVERSATION_HANDOFF] user=%s session=%s event=carried_sessions action=carried_sessions kept_sessions=%d", userID, sessionID, len(next.OtherAgentSessions))
 	}
 	lastSavedAgentRuntimes.Store(key, next)
 }

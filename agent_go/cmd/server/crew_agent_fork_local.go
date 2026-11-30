@@ -61,7 +61,7 @@ func (api *StreamingAPI) handleCrewAgentForkLocal(w http.ResponseWriter, r *http
 		err = api.syncCrewOfflineAppProjectNow(syncCtx, claims.UserID, project)
 		cancel()
 		if err != nil {
-			log.Printf("[AGENT_FORK] project=%s event=send_sync_failed agent=%s error_type=%T", project, in.Agent, err)
+			log.Printf("[AGENT_FORK] project=%s event=send_sync_failed agent=%s reason=%s error_type=%T", project, in.Agent, crewOfflineErrorReason(err), err)
 		}
 		var offer crewAgentFork
 		err = crewTeamRemoteJSON(context.WithValue(r.Context(), crewTeamTimeoutKey{}, crewForkTransferTimeout), claims.UserID, connection, http.MethodPost, base+query, map[string]string{"agent_id": in.Agent, "recipient_id": in.Recipient}, &offer)
