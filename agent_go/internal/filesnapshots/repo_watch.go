@@ -30,8 +30,8 @@ type RepoWatch interface {
 // Only the oldest few are redone per capture: checkouts first read together
 // would otherwise all be redone by one reply (#3878 proof run).
 const (
-	repoReuseFor       = 30 * time.Minute
-	repoRedoPerCapture = 2
+	repoReuseFor       = 60 * time.Minute
+	repoRedoPerCapture = 1
 )
 
 type repoReads struct {
