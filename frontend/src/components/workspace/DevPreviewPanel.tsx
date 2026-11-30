@@ -95,6 +95,12 @@ function requestErrorMessage(err: unknown, fallback: string): string {
   return fallback
 }
 
+function isLocalFolderOnlyError(err: unknown): boolean {
+  const status = (err as { response?: { status?: number } })?.response?.status
+  const msg = requestErrorMessage(err, '')
+  return status === 403 && /folder on this computer/i.test(msg)
+}
+
 export function DevPreviewPanel({
   workspacePath,
   tabId,
@@ -104,6 +110,7 @@ export function DevPreviewPanel({
   initialRepo,
   initialJobId,
   isLocalWorkspace,
+  managedReposSupported = true,
   onRefreshJobs,
   onStoppedAll,
   onOpenBrowser,
@@ -116,6 +123,7 @@ export function DevPreviewPanel({
   initialRepo?: string
   initialJobId?: string
   isLocalWorkspace?: boolean
+  managedReposSupported?: boolean
   onRefreshJobs: () => Promise<void> | void
   onStoppedAll?: () => void
   onOpenBrowser?: () => void
@@ -205,22 +213,36 @@ export function DevPreviewPanel({
   const [repos, setRepos] = useState<WorktreeRepo[]>([])
   const [reposLoading, setReposLoading] = useState(false)
   const [reposError, setReposError] = useState('')
+  const [managedReposUnavailable, setManagedReposUnavailable] = useState(!managedReposSupported)
   const [selectedSetupRepo, setSelectedSetupRepo] = useState('')
   const [showSample, setShowSample] = useState(false)
 
   const loadRepos = useCallback(async () => {
+    if (!managedReposSupported) {
+      setRepos([])
+      setReposError('')
+      setManagedReposUnavailable(true)
+      setReposLoading(false)
+      return
+    }
     setReposLoading(true)
     setReposError('')
+    setManagedReposUnavailable(false)
     try {
       const list = await workspaceGitApi.worktreeRepos(workspacePath)
       setRepos(list)
     } catch (err) {
       setRepos([])
-      setReposError(requestErrorMessage(err, 'Could not load project repositories.'))
+      if (isLocalFolderOnlyError(err)) {
+        setManagedReposUnavailable(true)
+        setReposError('')
+      } else {
+        setReposError(requestErrorMessage(err, 'Could not load project repositories.'))
+      }
     } finally {
       setReposLoading(false)
     }
-  }, [workspacePath])
+  }, [workspacePath, managedReposSupported])
 
   const showStartScreen = !activeServer && !customTarget
   useEffect(() => {
@@ -392,6 +414,17 @@ export function DevPreviewPanel({
                   <RefreshCw className="h-3 w-3" aria-hidden="true" />Retry
                 </button>
               </div>
+            </div>
+          ) : managedReposUnavailable ? (
+            <div className="rounded-lg border border-border bg-card p-3.5 text-xs shadow-sm" data-testid="dev-preview-local-folder-only">
+              <div className="flex flex-wrap items-center gap-2">
+                <Wrench className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />
+                <h3 className="text-xs font-semibold text-foreground">Repo actions &amp; dev servers</h3>
+                <span className="rounded-full bg-muted px-2 py-0.5 text-[10px] font-medium text-muted-foreground">Linked folder only</span>
+              </div>
+              <p className="mt-1 text-xs text-muted-foreground">
+                Managed repo setup commands (<code className="rounded bg-muted px-1">.agentworks/worktree.json</code>) run in projects linked to a folder on your computer. You can still preview any running localhost URL above.
+              </p>
             </div>
           ) : configuredRepos.length > 0 && chosenRepo ? (
             <div className="rounded-lg border border-border bg-card p-3.5 shadow-sm" data-testid="dev-preview-configured-card">

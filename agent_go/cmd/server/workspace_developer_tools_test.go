@@ -28,7 +28,7 @@ func TestDetectWorkspaceDeveloperTools(t *testing.T) {
 		writeFile(t, filepath.Join(dir, "NOTES.md"), "# Notes\n")
 		writeFile(t, filepath.Join(dir, "CHECKLIST.md"), "- [ ] Item\n")
 
-		st := detectWorkspaceDeveloperTools(dir)
+		st := detectWorkspaceDeveloperTools(dir, true)
 		if st.Detected || st.HasGitRepo || len(st.Markers) != 0 {
 			t.Fatalf("expected non-developer project, got %+v", st)
 		}
@@ -37,7 +37,7 @@ func TestDetectWorkspaceDeveloperTools(t *testing.T) {
 		}
 	})
 
-	t.Run("simple Version history folder stays non-developer", func(t *testing.T) {
+	t.Run("simple Backup & history folder stays non-developer", func(t *testing.T) {
 		dir := t.TempDir()
 		if err := os.MkdirAll(filepath.Join(dir, ".git"), 0o755); err != nil {
 			t.Fatal(err)
@@ -48,13 +48,13 @@ func TestDetectWorkspaceDeveloperTools(t *testing.T) {
 		}
 		writeFile(t, filepath.Join(dir, "proposal.md"), "Draft\n")
 
-		st := detectWorkspaceDeveloperTools(dir)
+		st := detectWorkspaceDeveloperTools(dir, true)
 		if st.Detected || st.HasGitRepo {
-			t.Fatalf("simple Version history repo should not auto-enable developer tools, got %+v", st)
+			t.Fatalf("simple Backup & history repo should not auto-enable developer tools, got %+v", st)
 		}
 	})
 
-	t.Run("Version history switched to git mode enables developer tools", func(t *testing.T) {
+	t.Run("Backup & history switched to git mode enables developer tools", func(t *testing.T) {
 		dir := t.TempDir()
 		if err := os.MkdirAll(filepath.Join(dir, ".git"), 0o755); err != nil {
 			t.Fatal(err)
@@ -64,22 +64,33 @@ func TestDetectWorkspaceDeveloperTools(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		st := detectWorkspaceDeveloperTools(dir)
+		st := detectWorkspaceDeveloperTools(dir, false)
 		if !st.Detected || !st.HasGitRepo {
-			t.Fatalf("expected detected=true when Version history mode=git, got %+v", st)
+			t.Fatalf("expected detected=true when mode=git, got %+v", st)
 		}
 	})
 
-	t.Run("root code marker detects developer project without git", func(t *testing.T) {
+	t.Run("linked local folder with code marker detects developer project without git", func(t *testing.T) {
 		dir := t.TempDir()
 		writeFile(t, filepath.Join(dir, "package.json"), `{"name":"demo"}`+"\n")
 
-		st := detectWorkspaceDeveloperTools(dir)
+		st := detectWorkspaceDeveloperTools(dir, true)
 		if !st.Detected || st.HasGitRepo {
-			t.Fatalf("expected detected=true from package.json, got %+v", st)
+			t.Fatalf("expected detected=true from package.json on linked folder, got %+v", st)
 		}
 		if !strings.Contains(st.Reason, "package.json") {
 			t.Fatalf("expected package.json in reason, got %q", st.Reason)
+		}
+	})
+
+	t.Run("managed Crew folder without git ignores stray child package.json", func(t *testing.T) {
+		dir := t.TempDir()
+		writeFile(t, filepath.Join(dir, "NOTES.md"), "# Ops\n")
+		writeFile(t, filepath.Join(dir, "frontend", "package.json"), `{"name":"scratch"}`+"\n")
+
+		st := detectWorkspaceDeveloperTools(dir, false)
+		if st.Detected || st.HasGitRepo || len(st.Markers) != 0 {
+			t.Fatalf("managed Crew folder without git should stay non-developer, got %+v", st)
 		}
 	})
 
@@ -92,7 +103,7 @@ func TestDetectWorkspaceDeveloperTools(t *testing.T) {
 		writeFile(t, filepath.Join(child, ".git", "HEAD"), "ref: refs/heads/main\n")
 		writeFile(t, filepath.Join(child, "go.mod"), "module example.com/demo\n")
 
-		st := detectWorkspaceDeveloperTools(dir)
+		st := detectWorkspaceDeveloperTools(dir, false)
 		if !st.Detected || !st.HasGitRepo {
 			t.Fatalf("expected detected=true for child repo, got %+v", st)
 		}
@@ -101,11 +112,11 @@ func TestDetectWorkspaceDeveloperTools(t *testing.T) {
 		}
 	})
 
-	t.Run("worktree.json marker detects developer project", func(t *testing.T) {
+	t.Run("worktree.json marker detects developer project on linked local folder", func(t *testing.T) {
 		dir := t.TempDir()
 		writeFile(t, filepath.Join(dir, ".agentworks", "worktree.json"), `{"setup":"npm install"}`+"\n")
 
-		st := detectWorkspaceDeveloperTools(dir)
+		st := detectWorkspaceDeveloperTools(dir, true)
 		if !st.Detected {
 			t.Fatalf("expected detected=true for worktree.json, got %+v", st)
 		}
@@ -129,16 +140,30 @@ func TestDeveloperToolsStatusEndpoint(t *testing.T) {
 		t.Fatalf("expected detected=false on docs project, got %v", out)
 	}
 
-	writeFile(t, filepath.Join(projectDir, "pyproject.toml"), "[project]\nname = \"demo\"\n")
+	// Stray code marker inside a managed Crew folder without Git stays off.
+	writeFile(t, filepath.Join(projectDir, "frontend", "package.json"), `{"name":"scratch"}`+"\n")
+	code, out = devToolsGet(t, "owner", externalCommandCrewRoot)
+	if code != http.StatusOK {
+		t.Fatalf("expected 200, got %d %v", code, out)
+	}
+	if out["detected"] != false {
+		t.Fatalf("expected detected=false on managed Crew folder without git, got %v", out)
+	}
+
+	// Adding a real Git repository turns auto-detect on.
+	if err := os.MkdirAll(filepath.Join(projectDir, "app", ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(projectDir, "app", ".git", "HEAD"), "ref: refs/heads/main\n")
 	code, out = devToolsGet(t, "owner", externalCommandCrewRoot)
 	if code != http.StatusOK {
 		t.Fatalf("expected 200, got %d %v", code, out)
 	}
 	if out["detected"] != true {
-		t.Fatalf("expected detected=true after adding pyproject.toml, got %v", out)
+		t.Fatalf("expected detected=true after adding a Git repo, got %v", out)
 	}
 	reason, _ := out["reason"].(string)
-	if !strings.Contains(reason, "pyproject.toml") {
-		t.Fatalf("expected pyproject.toml in reason, got %q", reason)
+	if !strings.Contains(reason, "Git repository") {
+		t.Fatalf("expected Git repository in reason, got %q", reason)
 	}
 }

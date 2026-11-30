@@ -452,4 +452,51 @@ describe('DevPreviewPanel and WorktreeLogDrawer', () => {
       host.remove()
     }
   })
+
+  it('shows a quiet info note instead of an API error when managed repo scripts require a linked local folder', async () => {
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    const root = createRoot(host)
+    try {
+      // Case 1: Caller knows the workspace is a managed Crew folder (not linked to a local folder).
+      await act(async () => {
+        root.render(
+          <DevPreviewPanel
+            workspacePath="Crew/managed-ops"
+            tabId="tab-1"
+            jobs={[]}
+            managedReposSupported={false}
+            onRefreshJobs={() => {}}
+          />,
+        )
+      })
+      expect(vi.mocked(api.post)).not.toHaveBeenCalled()
+      expect(host.querySelector('[data-testid="dev-preview-api-error"]')).toBeNull()
+      expect(host.querySelector('[data-testid="dev-preview-local-folder-only"]')?.textContent).toContain('Linked folder only')
+
+      // Case 2: Defensive fallback if backend returns 403 for non-linked projects.
+      vi.mocked(api.post).mockRejectedValueOnce({
+        response: {
+          status: 403,
+          data: { error: 'Repo setup commands run only in a project that works in a folder on this computer.' },
+        },
+      })
+      await act(async () => {
+        root.render(
+          <DevPreviewPanel
+            workspacePath="Crew/managed-ops-2"
+            tabId="tab-1"
+            jobs={[]}
+            managedReposSupported
+            onRefreshJobs={() => {}}
+          />,
+        )
+      })
+      expect(host.querySelector('[data-testid="dev-preview-api-error"]')).toBeNull()
+      expect(host.querySelector('[data-testid="dev-preview-local-folder-only"]')?.textContent).toContain('Linked folder only')
+    } finally {
+      act(() => root.unmount())
+      host.remove()
+    }
+  })
 })

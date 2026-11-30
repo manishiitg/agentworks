@@ -45,7 +45,7 @@ var developerProjectMarkerFiles = []string{
 
 const developerToolsMaxChildDirScan = 40
 
-func detectWorkspaceDeveloperTools(realBase string) workspaceDeveloperToolsStatus {
+func detectWorkspaceDeveloperTools(realBase string, boundLocal bool) workspaceDeveloperToolsStatus {
 	if realBase == "" {
 		return workspaceDeveloperToolsStatus{
 			Detected: false,
@@ -70,7 +70,7 @@ func detectWorkspaceDeveloperTools(realBase string) workspaceDeveloperToolsStatu
 	cleanBase := filepath.Clean(realBase)
 	for _, repoDir := range repos {
 		if filepath.Clean(repoDir) == cleanBase && hasVH && vhCfg.Mode == "simple" {
-			// A folder initialized purely for simple Version history is not a
+			// A folder initialized purely for simple Backup & history is not a
 			// developer Git repo unless the user switches it to full Git view.
 			continue
 		}
@@ -78,10 +78,20 @@ func detectWorkspaceDeveloperTools(realBase string) workspaceDeveloperToolsStatu
 		break
 	}
 
-	markers := findDeveloperProjectMarkers(realBase)
-	detected := hasGitRepo || hasRunningServer || len(markers) > 0
+	// Code marker files (package.json, go.mod, etc.) only auto-enable Developer
+	// tools for projects linked to a folder on this computer (or alongside a full
+	// Git repo). Managed Crew folders without Git stay non-developer even if a
+	// subfolder happens to contain a package.json or script helper (#4970).
+	var markers []string
+	if boundLocal || hasGitRepo {
+		markers = findDeveloperProjectMarkers(realBase)
+	}
+	detected := hasGitRepo || hasRunningServer || (boundLocal && len(markers) > 0)
 
 	reason := "No Git repository or code project files detected"
+	if !boundLocal && !detected {
+		reason = "No Git repository detected"
+	}
 	switch {
 	case hasGitRepo && len(markers) > 0:
 		reason = fmt.Sprintf("Git repository & %s detected", markers[0])
@@ -89,9 +99,9 @@ func detectWorkspaceDeveloperTools(realBase string) workspaceDeveloperToolsStatu
 		reason = "Git repository detected"
 	case hasRunningServer:
 		reason = "Running dev server detected"
-	case len(markers) == 1:
+	case boundLocal && len(markers) == 1:
 		reason = fmt.Sprintf("%s detected", markers[0])
-	case len(markers) > 1:
+	case boundLocal && len(markers) > 1:
 		reason = fmt.Sprintf("%s & %s detected", markers[0], markers[1])
 	}
 
@@ -160,6 +170,6 @@ func findDeveloperProjectMarkers(realBase string) []string {
 	return found
 }
 
-func serveDeveloperToolsStatus(w http.ResponseWriter, realBase string) {
-	writeWorkspaceGitJSON(w, http.StatusOK, detectWorkspaceDeveloperTools(realBase))
+func serveDeveloperToolsStatus(w http.ResponseWriter, realBase string, boundLocal bool) {
+	writeWorkspaceGitJSON(w, http.StatusOK, detectWorkspaceDeveloperTools(realBase, boundLocal))
 }
