@@ -126,17 +126,20 @@ func mintThisMacToken(ctx context.Context, owner string, c desktopConnection) (s
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := desktopServerDo(desktopHTTPClient(), owner, c, req)
 	if err != nil {
+		log.Printf("[CREW_THIS_MAC] event=mint_token_failed connection=%s err=%v", c.ID, err)
 		return "", err
 	}
 	defer resp.Body.Close()
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
 	if resp.StatusCode != http.StatusCreated && resp.StatusCode != http.StatusOK {
+		log.Printf("[CREW_THIS_MAC] event=mint_token_failed connection=%s status=%d reason=server_refused", c.ID, resp.StatusCode)
 		return "", fmt.Errorf("the server refused a computer connection (%d)", resp.StatusCode)
 	}
 	var out struct {
 		Token string `json:"token"`
 	}
 	if err := json.Unmarshal(raw, &out); err != nil || out.Token == "" {
+		log.Printf("[CREW_THIS_MAC] event=mint_token_failed connection=%s reason=empty_token", c.ID)
 		return "", errors.New("the server returned no computer connection")
 	}
 	return out.Token, nil
@@ -162,6 +165,7 @@ func (api *StreamingAPI) ensureThisMac(ctx context.Context, owner, connection st
 			return "", err
 		}
 		if err := saveThisMacToken(owner, connection, token); err != nil {
+			log.Printf("[CREW_THIS_MAC] event=save_token_failed connection=%s err=%v", connection, err)
 			return "", err
 		}
 		c.DeviceToken = token
@@ -185,6 +189,7 @@ func (api *StreamingAPI) startThisMac(owner string, c desktopConnection, device 
 func (api *StreamingAPI) runThisMac(ctx context.Context, owner string, c desktopConnection, device string) {
 	root, err := workflowCLIStateRoot()
 	if err != nil {
+		log.Printf("[CREW_THIS_MAC] event=open_failed connection=%s device=%s reason=state_root err=%v", c.ID, device, err)
 		setThisMacStatus(c.ID, "offline")
 		return
 	}
@@ -194,13 +199,14 @@ func (api *StreamingAPI) runThisMac(ctx context.Context, owner string, c desktop
 	}
 	executor, err := localfiles.OpenSettings(device, filepath.Join(root, "this-mac", c.ID), private)
 	if err != nil {
-		log.Printf("[THIS_MAC] connection=%s event=open_failed err=%v", c.ID, err)
+		log.Printf("[CREW_THIS_MAC] event=open_failed connection=%s device=%s reason=open_settings err=%v", c.ID, device, err)
 		setThisMacStatus(c.ID, "offline")
 		return
 	}
 	defer executor.Close()
 	client, err := agentworksclient.New(c.Server, c.DeviceToken)
 	if err != nil {
+		log.Printf("[CREW_THIS_MAC] event=open_failed connection=%s device=%s reason=client_init err=%v", c.ID, device, err)
 		setThisMacStatus(c.ID, "offline")
 		return
 	}
@@ -210,7 +216,7 @@ func (api *StreamingAPI) runThisMac(ctx context.Context, owner string, c desktop
 		err := client.ServeExecutor(ctx, executor, func() {
 			delay = time.Second
 			setThisMacStatus(c.ID, "online")
-			log.Printf("[THIS_MAC] connection=%s device=%s event=online", c.ID, device)
+			log.Printf("[CREW_THIS_MAC] event=online connection=%s device=%s app_version=%q", c.ID, device, os.Getenv("AGENTWORKS_APP_VERSION"))
 		})
 		if ctx.Err() != nil {
 			return
@@ -218,11 +224,12 @@ func (api *StreamingAPI) runThisMac(ctx context.Context, owner string, c desktop
 		var apiErr *agentworksclient.APIError
 		if errors.As(err, &apiErr) && (apiErr.Status == http.StatusUnauthorized || apiErr.Status == http.StatusForbidden) {
 			// The computer connection expired or was revoked: forget it, so the next open asks for a new one.
-			log.Printf("[THIS_MAC] connection=%s event=signed_out status=%d", c.ID, apiErr.Status)
+			log.Printf("[CREW_THIS_MAC] event=signed_out connection=%s device=%s status=%d reason=unauthorized", c.ID, device, apiErr.Status)
 			_ = saveThisMacToken(owner, c.ID, "")
 			stopThisMac(c.ID)
 			return
 		}
+		logOnChange("this_mac_offline|"+c.ID, "[CREW_THIS_MAC] event=offline connection=%s device=%s err=%v", c.ID, device, err)
 		setThisMacStatus(c.ID, "offline")
 		wait := delay + time.Duration(rand.Int64N(int64(delay/4)+1))
 		timer := time.NewTimer(wait)
@@ -276,6 +283,7 @@ func (api *StreamingAPI) handleThisMac(w http.ResponseWriter, r *http.Request) {
 	connection := mux.Vars(r)["connection"]
 	device, err := thisMacDeviceID()
 	if err != nil {
+		log.Printf("[CREW_THIS_MAC] event=device_id_failed connection=%s err=%v", connection, err)
 		http.Error(w, `{"error":"This Mac's name could not be read."}`, 500)
 		return
 	}
@@ -283,6 +291,7 @@ func (api *StreamingAPI) handleThisMac(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 		defer cancel()
 		if device, err = api.ensureThisMac(ctx, owner, connection); err != nil {
+			log.Printf("[CREW_THIS_MAC] event=connect_failed connection=%s err=%v", connection, err)
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusBadGateway)
 			_ = json.NewEncoder(w).Encode(map[string]string{"error": "This Mac could not connect to that server: " + err.Error()})
@@ -308,6 +317,7 @@ func (api *StreamingAPI) handleThisMacDownloads(w http.ResponseWriter, r *http.R
 	connection := mux.Vars(r)["connection"]
 	project := strings.TrimSpace(r.URL.Query().Get("project"))
 	if !localfiles.ValidID(project) {
+		log.Printf("[CREW_THIS_MAC] event=downloads_refused connection=%s reason=invalid_project", connection)
 		http.Error(w, `{"error":"Name a project."}`, 400)
 		return
 	}
@@ -315,7 +325,7 @@ func (api *StreamingAPI) handleThisMacDownloads(w http.ResponseWriter, r *http.R
 	defer cancel()
 	linked, err := api.linkThisMacDownloads(ctx, owner, connection, project)
 	if err != nil {
-		log.Printf("[THIS_MAC] connection=%s project=%s event=downloads_not_linked err=%v", connection, project, err)
+		log.Printf("[CREW_THIS_MAC] event=downloads_not_linked connection=%s project=%s err=%v", connection, project, err)
 	}
 	desktopJSON(w, map[string]bool{"linked": linked})
 }
@@ -327,9 +337,11 @@ func (api *StreamingAPI) linkThisMacDownloads(ctx context.Context, owner, connec
 	}
 	downloads := filepath.Join(home, "Downloads")
 	if common.HostDownloadsRemoved.Load() {
+		logOnChange("this_mac_dl|"+connection+"|"+project, "[CREW_THIS_MAC] event=downloads_skipped connection=%s project=%s reason=downloads_removed", connection, project)
 		return false, nil
 	}
 	if info, err := os.Stat(downloads); err != nil || !info.IsDir() {
+		logOnChange("this_mac_dl|"+connection+"|"+project, "[CREW_THIS_MAC] event=downloads_skipped connection=%s project=%s reason=no_downloads_dir", connection, project)
 		return false, nil
 	}
 	c, err := desktopConnectionFor(owner, connection)
@@ -362,12 +374,14 @@ func (api *StreamingAPI) linkThisMacDownloads(ctx context.Context, owner, connec
 	}
 	saved, status, err := call(http.MethodGet, nil)
 	if status == http.StatusForbidden || status == http.StatusNotFound {
+		logOnChange("this_mac_dl|"+connection+"|"+project, "[CREW_THIS_MAC] event=downloads_skipped connection=%s project=%s status=%d reason=not_owner_or_not_found", connection, project, status)
 		return false, nil // not this person's project to connect a computer to
 	}
 	if err != nil {
 		return false, err
 	}
 	if saved.DeviceID != "" || len(saved.Folders) > 0 {
+		logOnChange("this_mac_dl|"+connection+"|"+project, "[CREW_THIS_MAC] event=downloads_skipped connection=%s project=%s device=%s folders=%d reason=already_configured", connection, project, saved.DeviceID, len(saved.Folders))
 		return false, nil
 	}
 	device, err := api.ensureThisMac(ctx, owner, connection)
@@ -385,7 +399,7 @@ func (api *StreamingAPI) linkThisMacDownloads(ctx context.Context, owner, connec
 	if _, _, err := call(http.MethodPut, crewLaptopSettings{DeviceID: device, Folders: []localfiles.FolderSelection{{Path: downloads, Access: "read"}}}); err != nil {
 		return false, err
 	}
-	log.Printf("[THIS_MAC] connection=%s project=%s device=%s event=downloads_linked", connection, project, device)
+	log.Printf("[CREW_THIS_MAC] event=downloads_linked connection=%s project=%s device=%s", connection, project, device)
 	return true, nil
 }
 

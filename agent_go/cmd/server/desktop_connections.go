@@ -124,6 +124,7 @@ func desktopConnectionGate(w http.ResponseWriter, r *http.Request) bool {
 	// without a password. Never admit PAT/MCP callers to these saved web sessions.
 	if secret == "" || host == "" || r.Host != host || u == nil || u.AccessToken != nil || (r.Header.Get("Authorization") == "" && !(desktopProjectStreamUpgrade(r) && r.URL.Query().Get("token") != "")) ||
 		!hmac.Equal([]byte(secret), []byte(r.Header.Get("X-AgentWorks-Desktop"))) {
+		logOnChange("desktop_gate|"+r.URL.Path, "[CREW_CONNECTION] event=gate_refused path=%s reason=missing_desktop_proof", r.URL.Path)
 		http.Error(w, `{"error":"Open this connection in the Mac app."}`, http.StatusForbidden)
 		return false
 	}
@@ -131,10 +132,12 @@ func desktopConnectionGate(w http.ResponseWriter, r *http.Request) bool {
 		appOrigin = "http://" + host
 	}
 	if origin := r.Header.Get("Origin"); origin != "" && origin != appOrigin {
+		logOnChange("desktop_gate|"+r.URL.Path, "[CREW_CONNECTION] event=gate_refused path=%s reason=origin_mismatch", r.URL.Path)
 		http.Error(w, `{"error":"Use the app window."}`, http.StatusForbidden)
 		return false
 	}
 	if site := r.Header.Get("Sec-Fetch-Site"); site != "" && site != "same-origin" && site != "none" && r.Header.Get("Origin") != appOrigin {
+		logOnChange("desktop_gate|"+r.URL.Path, "[CREW_CONNECTION] event=gate_refused path=%s reason=fetch_site_mismatch", r.URL.Path)
 		http.Error(w, `{"error":"Use the app window."}`, http.StatusForbidden)
 		return false
 	}
@@ -244,11 +247,11 @@ func keepRenewedDesktopToken(owner string, c desktopConnection, header http.Head
 	}
 	header.Del(renewedTokenHeader)
 	if owner == "" {
-		log.Printf("[DESKTOP_CONNECTION] connection=%s event=renewed_sign_in_not_kept reason=no_owner", c.ID)
+		log.Printf("[CREW_CONNECTION] event=renewed_sign_in_not_kept connection=%s reason=no_owner", c.ID)
 		return
 	}
 	if err := saveRenewedDesktopToken(owner, c, renewed); err != nil {
-		log.Printf("[DESKTOP_CONNECTION] connection=%s event=renewed_sign_in_not_kept err=%v", c.ID, err)
+		log.Printf("[CREW_CONNECTION] event=renewed_sign_in_not_kept connection=%s err=%v", c.ID, err)
 	}
 }
 
@@ -282,10 +285,12 @@ func (api *StreamingAPI) handleDesktopConnections(w http.ResponseWriter, r *http
 			}
 		}
 		if err := writeDesktopConnections(owner, next); err != nil {
+			log.Printf("[CREW_CONNECTION] event=disconnect_failed connection=%s err=%v", id, err)
 			http.Error(w, `{"error":"Cannot remove connection."}`, 500)
 			return
 		}
 		stopThisMac(id)
+		log.Printf("[CREW_CONNECTION] event=disconnected connection=%s", id)
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
@@ -417,9 +422,11 @@ func (api *StreamingAPI) beginDesktopSignIn(w http.ResponseWriter, r *http.Reque
 			}
 			desktopSignIns.Unlock()
 			if e != nil {
+				log.Printf("[CREW_CONNECTION] event=sign_in_failed server=%s err=%v", server.Host, e)
 				http.Error(out, "Sign-in could not finish. Return to the app and try again.", 400)
 				return
 			}
+			log.Printf("[CREW_CONNECTION] event=sign_in_complete connection=%s server=%s user=%s", id, server.Host, auth.User.ID)
 			out.Header().Set("Content-Type", "text/plain; charset=utf-8")
 			_, _ = io.WriteString(out, "Connected. You can close this tab and return to AgentWorks.")
 		})
@@ -583,8 +590,10 @@ func (api *StreamingAPI) handleDesktopConnectionProxy(w http.ResponseWriter, r *
 		return
 	}
 	owner := GetUserFromContext(r.Context()).UserID
-	c, err := desktopConnectionFor(owner, mux.Vars(r)["connection"])
+	connID := mux.Vars(r)["connection"]
+	c, err := desktopConnectionFor(owner, connID)
 	if err != nil {
+		logOnChange("proxy_not_found|"+connID, "[CREW_CONNECTION] event=proxy_refused connection=%s reason=connection_not_found", connID)
 		http.Error(w, `{"error":"Connection is unavailable. Connect to the server again."}`, 404)
 		return
 	}
@@ -592,17 +601,20 @@ func (api *StreamingAPI) handleDesktopConnectionProxy(w http.ResponseWriter, r *
 	// A saved origin plus API-only clean paths. Never forward local auth, cookies,
 	// app credentials, identity assertions or URL credentials to a remote host.
 	if !strings.HasPrefix(path, "/api/") || strings.ContainsAny(path, "\\%") || strings.Contains(path, "//") {
+		log.Printf("[CREW_CONNECTION] event=proxy_refused connection=%s path=%q reason=invalid_path", c.ID, path)
 		http.Error(w, "Invalid server path", 400)
 		return
 	}
 	for _, part := range strings.Split(path, "/") {
 		if part == "." || part == ".." {
+			log.Printf("[CREW_CONNECTION] event=proxy_refused connection=%s path=%q reason=invalid_path", c.ID, path)
 			http.Error(w, "Invalid server path", 400)
 			return
 		}
 	}
 	streamUpgrade := desktopProjectStreamUpgrade(r)
 	if strings.HasPrefix(path, "/api/connections") || strings.HasPrefix(path, "/api/desktop-connections") || (r.URL.Query().Has("token") && !streamUpgrade) {
+		log.Printf("[CREW_CONNECTION] event=proxy_refused connection=%s path=%q reason=disallowed_path", c.ID, path)
 		http.Error(w, "Invalid server path", 400)
 		return
 	}
@@ -610,6 +622,7 @@ func (api *StreamingAPI) handleDesktopConnectionProxy(w http.ResponseWriter, r *
 	if !isStream {
 		allowed, releaseProbe := desktopProxyTryAcquire(c.ID)
 		if !allowed {
+			logOnChange("proxy_cooldown|"+c.ID, "[CREW_CONNECTION] event=proxy_cooldown connection=%s reason=unreachable_cooldown", c.ID)
 			http.Error(w, `{"error":"Cannot reach this server. Your other connections are still available."}`, 502)
 			return
 		}
@@ -668,6 +681,7 @@ func (api *StreamingAPI) handleDesktopConnectionProxy(w http.ResponseWriter, r *
 			resp.Header.Del("X-AgentWorks-Login")
 			// Redirect responses are not followed with a saved credential.
 			if resp.StatusCode >= 300 && resp.StatusCode < 400 {
+				log.Printf("[CREW_CONNECTION] event=proxy_refused connection=%s path=%q status=%d reason=redirect_refused", c.ID, path, resp.StatusCode)
 				return fmt.Errorf("remote redirect refused")
 			}
 			return nil
@@ -675,6 +689,7 @@ func (api *StreamingAPI) handleDesktopConnectionProxy(w http.ResponseWriter, r *
 		ErrorHandler: func(out http.ResponseWriter, req *http.Request, proxyErr error) {
 			if !isStream && proxyErr != nil && req.Context().Err() == nil && !errors.Is(proxyErr, context.Canceled) {
 				markDesktopProxyUnreachable(c.ID)
+				logOnChange("proxy_err|"+c.ID, "[CREW_CONNECTION] event=proxy_failed connection=%s path=%q err=%v", c.ID, path, proxyErr)
 			}
 			http.Error(out, `{"error":"Cannot reach this server. Your other connections are still available."}`, 502)
 		},
@@ -851,8 +866,12 @@ func (api *StreamingAPI) fetchDesktopConnectionInventory(ctx context.Context, id
 		status   int
 	}
 	results := make(chan result, 2)
-	failed := func(kind string, status int) {
-		log.Printf("[DESKTOP_INVENTORY] connection=%s list=%s status=%d", id, kind, status)
+	failed := func(kind string, status int, reason string, err error) {
+		if err != nil {
+			logOnChange("desktop_inventory|"+id+"|"+kind, "[CREW_CONNECTION] event=inventory_failed connection=%s list=%s status=%d reason=%s err=%v", id, kind, status, reason, err)
+			return
+		}
+		logOnChange("desktop_inventory|"+id+"|"+kind, "[CREW_CONNECTION] event=inventory_failed connection=%s list=%s status=%d reason=%s", id, kind, status, reason)
 	}
 	client := desktopHTTPClient()
 	if id != "local" {
@@ -875,7 +894,7 @@ func (api *StreamingAPI) fetchDesktopConnectionInventory(ctx context.Context, id
 			}
 			req, err := http.NewRequestWithContext(ctx, method, base+path, strings.NewReader(body))
 			if err != nil {
-				failed(kind, 502)
+				failed(kind, 502, "request_build", err)
 				results <- result{status: 502}
 				return
 			}
@@ -883,13 +902,13 @@ func (api *StreamingAPI) fetchDesktopConnectionInventory(ctx context.Context, id
 			req.Header.Set("Content-Type", "application/json")
 			resp, err := client.Do(req)
 			if err != nil {
-				failed(kind, 502)
+				failed(kind, 502, "request_failed", err)
 				results <- result{status: 502}
 				return
 			}
 			defer resp.Body.Close()
 			if resp.StatusCode != 200 {
-				failed(kind, resp.StatusCode)
+				failed(kind, resp.StatusCode, "http_status", nil)
 				results <- result{status: resp.StatusCode}
 				return
 			}
@@ -913,8 +932,8 @@ func (api *StreamingAPI) fetchDesktopConnectionInventory(ctx context.Context, id
 					} `json:"manifest"`
 				} `json:"workflows"`
 			}
-			if json.NewDecoder(io.LimitReader(resp.Body, 8<<20)).Decode(&inventory) != nil {
-				failed(kind, 502)
+			if err := json.NewDecoder(io.LimitReader(resp.Body, 8<<20)).Decode(&inventory); err != nil {
+				failed(kind, 502, "decode_failed", err)
 				results <- result{status: 502}
 				return
 			}

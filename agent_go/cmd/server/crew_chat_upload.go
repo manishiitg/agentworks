@@ -32,7 +32,7 @@ func (api *StreamingAPI) handleCrewChatUpload(w http.ResponseWriter, r *http.Req
 		// A crash sends nothing here: net/http drops the connection, so the
 		// browser sees a failed upload, never an empty 200 it would accept.
 		if crash := recover(); crash != nil {
-			log.Printf("[CREW_CHAT_UPLOAD] request_id=%q actor=%q crew=%q status=500 reason=upload_crashed", requestLogID(r), GetUserIDFromContext(r.Context()), mux.Vars(r)["project_id"])
+			log.Printf("[CREW_CHAT_UPLOAD] event=upload_crashed request_id=%q actor=%q crew=%q status=500 reason=upload_crashed", requestLogID(r), GetUserIDFromContext(r.Context()), mux.Vars(r)["project_id"])
 			panic(crash)
 		}
 		if receipt.status >= 400 {
@@ -49,7 +49,7 @@ func (api *StreamingAPI) handleCrewChatUpload(w http.ResponseWriter, r *http.Req
 					reason = "upload_refused"
 				}
 			}
-			log.Printf("[CREW_CHAT_UPLOAD] request_id=%q actor=%q crew=%q status=%d reason=%s", requestLogID(r), GetUserIDFromContext(r.Context()), mux.Vars(r)["project_id"], receipt.status, reason)
+			log.Printf("[CREW_CHAT_UPLOAD] event=upload_refused request_id=%q actor=%q crew=%q status=%d reason=%s", requestLogID(r), GetUserIDFromContext(r.Context()), mux.Vars(r)["project_id"], receipt.status, reason)
 		}
 		for k, values := range receipt.Header() {
 			out.Header()[k] = values
@@ -114,7 +114,7 @@ func (api *StreamingAPI) handleCrewChatUpload(w http.ResponseWriter, r *http.Req
 			status, reason = http.StatusRequestEntityTooLarge, "multipart_too_large"
 			message = fmt.Sprintf("This file is too large. Choose a file smaller than %d MB and attach it again.", limit>>20)
 		}
-		log.Printf("[CREW_CHAT_UPLOAD] request_id=%q actor=%q owner=%q crew=%q mode=%s status=%d reason=%s content_type=%q content_length=%d error=%q", requestLogID(r), claims.UserID, crew.OwnerID, projectID, mode, status, reason, r.Header.Get("Content-Type"), r.ContentLength, err.Error())
+		log.Printf("[CREW_CHAT_UPLOAD] event=upload_refused request_id=%q actor=%q owner=%q crew=%q mode=%s status=%d reason=%s content_type=%q content_length=%d error=%q", requestLogID(r), claims.UserID, crew.OwnerID, projectID, mode, status, reason, r.Header.Get("Content-Type"), r.ContentLength, err.Error())
 		writeAgentProfileError(w, status, message)
 		return
 	}
@@ -133,7 +133,7 @@ func (api *StreamingAPI) handleCrewChatUpload(w http.ResponseWriter, r *http.Req
 		return
 	}
 	if int64(len(data)) > limit {
-		log.Printf("[CREW_CHAT_UPLOAD] request_id=%q actor=%q owner=%q crew=%q mode=%s status=413 reason=file_too_large limit=%d", requestLogID(r), claims.UserID, crew.OwnerID, projectID, mode, limit)
+		log.Printf("[CREW_CHAT_UPLOAD] event=upload_refused request_id=%q actor=%q owner=%q crew=%q mode=%s status=413 reason=file_too_large limit=%d", requestLogID(r), claims.UserID, crew.OwnerID, projectID, mode, limit)
 		writeAgentProfileError(w, http.StatusRequestEntityTooLarge, fmt.Sprintf("This file is too large. Choose a file smaller than %d MB and attach it again.", limit>>20))
 		return
 	}
@@ -143,7 +143,7 @@ func (api *StreamingAPI) handleCrewChatUpload(w http.ResponseWriter, r *http.Req
 	api.externalWriteCrewFile(buffer, r, claims, map[string]any{
 		"crew_id": projectID, "path": rel, "content_base64": base64.StdEncoding.EncodeToString(data),
 	})
-	log.Printf("[CREW_CHAT_UPLOAD] request_id=%q actor=%q owner=%q crew=%q mode=%s path=%q bytes=%d status=%d", requestLogID(r), claims.UserID, crew.OwnerID, projectID, mode, crew.Binding.WorkspacePath+"/"+rel, len(data), buffer.status)
+	log.Printf("[CREW_CHAT_UPLOAD] event=upload_complete request_id=%q actor=%q owner=%q crew=%q mode=%s path=%q bytes=%d status=%d", requestLogID(r), claims.UserID, crew.OwnerID, projectID, mode, crew.Binding.WorkspacePath+"/"+rel, len(data), buffer.status)
 	if buffer.status != http.StatusOK {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(buffer.status)
@@ -196,7 +196,7 @@ func (api *StreamingAPI) crewChunkedUpload(w http.ResponseWriter, r *http.Reques
 			writeAgentProfileError(w, http.StatusBadRequest, "The upload was interrupted. Attach the file again.")
 			return
 		}
-		log.Printf("[CREW_CHAT_UPLOAD] request_id=%q actor=%q crew=%q mode=%s op=send chunks=%d bytes=%d", requestLogID(r), claims.UserID, project, mode, stored, size)
+		log.Printf("[CREW_CHAT_UPLOAD] event=upload_chunks request_id=%q actor=%q crew=%q mode=%s chunks=%d bytes=%d", requestLogID(r), claims.UserID, project, mode, stored, size)
 		writeAgentProfileJSON(w, http.StatusOK, map[string]int{"stored": stored})
 		return
 	}
@@ -268,7 +268,7 @@ func (api *StreamingAPI) crewChunkedUpload(w http.ResponseWriter, r *http.Reques
 		defer f.Close()
 		externalPostSharedFileUpload(buffer, r, req, f)
 	}
-	log.Printf("[CREW_CHAT_UPLOAD] request_id=%q actor=%q crew=%q mode=%s path=%q bytes=%d status=%d", requestLogID(r), claims.UserID, project, mode, workspace+"/"+rel, in.File.Size, buffer.status)
+	log.Printf("[CREW_CHAT_UPLOAD] event=upload_complete request_id=%q actor=%q crew=%q mode=%s path=%q bytes=%d status=%d", requestLogID(r), claims.UserID, project, mode, workspace+"/"+rel, in.File.Size, buffer.status)
 	if buffer.status != http.StatusOK {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(buffer.status)

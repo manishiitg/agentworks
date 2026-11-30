@@ -1,4 +1,5 @@
 import { randomUUID } from '../utils/randomUUID'
+import { reportClientEvent } from '../services/clientEvents'
 import { TERMINAL_FILE_DROP_EVENT, type TerminalFileDrop } from '../utils/terminalFileDrop'
 import { LoadingIndicator } from './ui/LoadingIndicator'
 import { contextAttachmentRemoval } from '../utils/chatContextAttachment'
@@ -2583,9 +2584,10 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
       if (!response?.success || typeof response.data?.content !== 'string') throw new Error('unreadable')
       await uploadFilesToChatRef.current?.([new File([response.data.content], name)])
     } catch {
+      reportClientEvent('file_open_failed', { project: onlineProject?.id, detail: 'online_tab_mac_copy_failed' })
       addToast(`${name} could not be read on this Mac. Attach it with the paperclip instead.`, 'error')
     }
-  }, [addToast])
+  }, [addToast, onlineProject?.id])
 
   const handleFileSelect = useCallback((file: PlannerFile) => {
     const trigger = composerTriggerRef.current
