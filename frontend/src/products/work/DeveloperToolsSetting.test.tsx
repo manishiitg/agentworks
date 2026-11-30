@@ -34,29 +34,29 @@ function makeState(overrides: Partial<DeveloperToolsState> = {}): DeveloperTools
 }
 
 describe('DeveloperToolsSetting', () => {
-  it('displays auto-detected Off state and lets owner switch to On', async () => {
+  it('displays Standard by default on non-code projects and lets owner switch to Developer', async () => {
     const host = document.createElement('div')
     const root = createRoot(host)
     const onChange = vi.fn().mockResolvedValue(undefined)
     act(() => root.render(<DeveloperToolsSetting state={makeState()} onChange={onChange} />))
 
-    expect(host.querySelector('[data-testid="developer-tools-status-badge"]')?.textContent).toBe('Currently Off')
-    expect(host.querySelector('[data-testid="developer-tools-reason"]')?.textContent).toContain('Auto-detected Off')
+    expect(host.querySelector('[data-testid="developer-tools-status-badge"]')?.textContent).toBe('Standard')
+    expect(host.querySelector('[data-testid="developer-tools-reason"]')?.textContent).toContain('Defaulted to Standard')
 
-    const onBtn = host.querySelector('[data-testid="developer-tools-mode-on"]') as HTMLButtonElement
-    await act(async () => { onBtn.click() })
+    const devBtn = host.querySelector('[data-testid="developer-tools-mode-on"]') as HTMLButtonElement
+    await act(async () => { devBtn.click() })
     expect(onChange).toHaveBeenCalledWith('on')
     act(() => root.unmount())
   })
 
-  it('shows refusal note and disables radio controls for shared non-owners', () => {
+  it('shows refusal note and disables the two radio controls for shared non-owners', () => {
     const host = document.createElement('div')
     const root = createRoot(host)
     act(() => root.render(<DeveloperToolsSetting state={makeState()} shared />))
 
-    expect(host.textContent).toContain('Only the project owner can change Developer tools.')
+    expect(host.textContent).toContain('Only the project owner can change Project mode.')
     const buttons = Array.from(host.querySelectorAll('button[role="radio"]')) as HTMLButtonElement[]
-    expect(buttons.length).toBe(3)
+    expect(buttons.length).toBe(2)
     expect(buttons.every(b => b.disabled)).toBe(true)
     act(() => root.unmount())
   })
@@ -69,9 +69,9 @@ describe('DeveloperToolsSetting', () => {
       .mockResolvedValueOnce(undefined)
     act(() => root.render(<DeveloperToolsSetting state={makeState()} onChange={onChange} />))
 
-    const onBtn = host.querySelector('[data-testid="developer-tools-mode-on"]') as HTMLButtonElement
-    await act(async () => { onBtn.click() })
-    expect(host.textContent).toContain('Could not save Developer tools setting.')
+    const devBtn = host.querySelector('[data-testid="developer-tools-mode-on"]') as HTMLButtonElement
+    await act(async () => { devBtn.click() })
+    expect(host.textContent).toContain('Could not save project mode.')
     expect(host.textContent).toContain('Disk full')
 
     const retryBtn = Array.from(host.querySelectorAll('button')).find(b => b.textContent?.includes('Retry')) as HTMLButtonElement

@@ -33,7 +33,7 @@ import { useSetupPromptHidden } from '../../components/workspace/SetupPrompt'
 import { WorkContextSubmenu } from './WorkContextSubmenu'
 import { crewTeamTitle, TEAM_SETUP_LINE, WorkContextAccessFooter } from './WorkContextAccessFooter'
 
-export function WorkContextPanel({ workspacePath, projectId = '', profileId = 'work', panels, onOpen, enabledPanels, developerToolsActive, dashboardChatTarget, reviewSessionId }: {
+export function WorkContextPanel({ workspacePath, projectId = '', profileId = 'work', panels, onOpen, enabledPanels, developerToolsActive, onDeveloperToolsChange, dashboardChatTarget, reviewSessionId }: {
   workspacePath: string
   reviewSessionId?: string
   projectId?: string
@@ -43,6 +43,7 @@ export function WorkContextPanel({ workspacePath, projectId = '', profileId = 'w
   dashboardChatTarget?: DashboardChatTarget
   enabledPanels?: Set<string>
   developerToolsActive?: boolean
+  onDeveloperToolsChange?: (mode: 'on' | 'off') => Promise<unknown>
 }) {
   const panelVisibility = useContext(WorkspacePanelVisibilityContext)
   const panelVisible = panelVisibility ? panelVisibility.open : true
@@ -199,6 +200,7 @@ export function WorkContextPanel({ workspacePath, projectId = '', profileId = 'w
       onOpen('files')
     }}
     onRefresh={refresh}
+    projectMode={developerToolsActive !== undefined && onDeveloperToolsChange ? { active: developerToolsActive, onChange: onDeveloperToolsChange } : undefined}
     onOpen={(repoRoot, changed) => {
       if (!isSameRightPanelScope(user?.id, server)) return
       setWorkspaceViewTarget('files', repoRoot === undefined ? 'review-uncommitted' : changed === false ? `folder:${encodeURIComponent(repoRoot)}` : `review-uncommitted:${encodeURIComponent(repoRoot)}`)

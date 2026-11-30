@@ -5,15 +5,14 @@ import { SettingsCard } from '../../components/ui/SettingsCard'
 import type { DeveloperToolsMode } from '../../services/api-types'
 import type { DeveloperToolsState } from './useDeveloperTools'
 
-const MODE_OPTIONS: Array<{ value: DeveloperToolsMode; label: string; description: string }> = [
-  { value: 'auto', label: 'Auto', description: 'Detect code & Git repos' },
-  { value: 'on', label: 'On', description: 'Always show dev tools' },
-  { value: 'off', label: 'Off', description: 'Simpler workspace' },
+const MODE_OPTIONS: Array<{ value: 'off' | 'on'; label: string; description: string }> = [
+  { value: 'off', label: 'Standard', description: 'Simpler workspace (hides Terminal & Preview)' },
+  { value: 'on', label: 'Developer', description: 'Show Terminal, Preview & Repositories' },
 ]
 
 /**
- * Per-project Developer tools visibility control (workflow.json capabilities.developer_tools).
- * Auto-detects code/Git repos on the backend and lets the owner override to On or Off (#4970).
+ * Per-project mode control (workflow.json capabilities.developer_tools).
+ * Defaults automatically from Git / linked code folders until the owner picks Standard or Developer (#4970).
  */
 export function DeveloperToolsSetting({
   state,
@@ -24,11 +23,11 @@ export function DeveloperToolsSetting({
   onChange?: (mode: DeveloperToolsMode) => Promise<unknown>
   shared?: boolean
 }) {
-  const [savingMode, setSavingMode] = useState<DeveloperToolsMode | null>(null)
-  const [failedMode, setFailedMode] = useState<DeveloperToolsMode | null>(null)
+  const [savingMode, setSavingMode] = useState<'on' | 'off' | null>(null)
+  const [failedMode, setFailedMode] = useState<'on' | 'off' | null>(null)
   const [error, setError] = useState('')
 
-  const save = async (next: DeveloperToolsMode) => {
+  const save = async (next: 'on' | 'off') => {
     if (!onChange || savingMode) return
     setSavingMode(next)
     setError('')
@@ -37,7 +36,7 @@ export function DeveloperToolsSetting({
       await onChange(next)
     } catch (err) {
       setFailedMode(next)
-      setError(err instanceof Error ? err.message : 'Could not save Developer tools setting.')
+      setError(err instanceof Error ? err.message : 'Could not save project mode.')
     } finally {
       setSavingMode(null)
     }
@@ -45,13 +44,14 @@ export function DeveloperToolsSetting({
 
   const disabled = !onChange || shared || savingMode !== null || state.loading
   const detectedReason = state.status?.reason || 'No Git repository or code project files detected'
+  const effectiveValue: 'on' | 'off' = state.active ? 'on' : 'off'
 
   return (
     <SettingsCard
       icon={<Wrench aria-hidden="true" className="h-4 w-4 text-primary" />}
-      title="Developer tools"
-      description="Show or hide coding tools in this project. Auto keeps non-code projects uncluttered while showing full tools for software repos."
-      ariaLabel="Developer tools"
+      title="Project mode"
+      description="Choose Standard for docs and everyday work, or Developer for coding tools like Terminal, Preview, and Repositories."
+      ariaLabel="Project mode"
       actions={
         <span
           data-testid="developer-tools-status-badge"
@@ -63,13 +63,13 @@ export function DeveloperToolsSetting({
                 : 'border-border bg-muted text-muted-foreground'
           }`}
         >
-          {state.loading ? 'Checking…' : state.active ? 'Currently On' : 'Currently Off'}
+          {state.loading ? 'Checking…' : state.active ? 'Developer' : 'Standard'}
         </span>
       }
     >
-      <div className="grid grid-cols-1 gap-2 sm:grid-cols-3" role="radiogroup" aria-label="Developer tools mode">
+      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2" role="radiogroup" aria-label="Project mode">
         {MODE_OPTIONS.map(option => {
-          const selected = state.mode === option.value
+          const selected = effectiveValue === option.value
           const busy = savingMode === option.value
           return (
             <button
@@ -102,12 +102,12 @@ export function DeveloperToolsSetting({
 
       {state.loading ? (
         <div className="rounded-md border border-border bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
-          Checking project folder for Git repositories and code markers…
+          Checking project folder…
         </div>
       ) : error ? (
         <div role="alert" className="flex items-start justify-between gap-2 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">
           <div>
-            <p className="font-medium">Could not save Developer tools setting.</p>
+            <p className="font-medium">Could not save project mode.</p>
             <p className="mt-0.5 opacity-90">{error}</p>
           </div>
           {failedMode && onChange && (
@@ -118,7 +118,7 @@ export function DeveloperToolsSetting({
         </div>
       ) : shared || !onChange ? (
         <div role="note" className="rounded-md border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs">
-          <p className="font-medium text-foreground">Only the project owner can change Developer tools.</p>
+          <p className="font-medium text-foreground">Only the project owner can change Project mode.</p>
           <p className="mt-0.5 text-muted-foreground">Ask the project owner if you need Terminal or Preview turned on here.</p>
         </div>
       ) : (
@@ -132,11 +132,11 @@ export function DeveloperToolsSetting({
         >
           {state.mode === 'auto' ? (
             <>
-              Auto-detected <strong className="font-semibold text-foreground">{state.active ? 'On' : 'Off'}</strong>: {detectedReason}.
+              Defaulted to <strong className="font-semibold text-foreground">{state.active ? 'Developer' : 'Standard'}</strong>: {detectedReason}.
             </>
           ) : (
             <>
-              Manually set to <strong className="font-semibold text-foreground">{state.mode === 'on' ? 'On' : 'Off'}</strong> for this project (overrides auto-detect).
+              Set to <strong className="font-semibold text-foreground">{state.mode === 'on' ? 'Developer' : 'Standard'}</strong> for this project.
             </>
           )}
         </div>
