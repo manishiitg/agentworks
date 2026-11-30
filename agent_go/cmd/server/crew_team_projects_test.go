@@ -286,7 +286,7 @@ func TestCrewTeamOnlineProjectAgentReach(t *testing.T) {
 	if err := setCrewTeamAgentChoice(ctx, "mac", made, id, true); !errors.As(err, &setup) {
 		t.Fatalf("an agent with no purpose or limits was shared: %v", err)
 	}
-	purpose, limits, share, cleared := "Builds the app", "Answer questions only.", crewShareAgentOnly, ""
+	purpose, limits, share, cleared := "Builds the app", "Answer questions only.", crewShareTeam, ""
 	if err := applyCrewTeamAgentRule(ctx, "mac", made, crewTeamAgentRuleChange{Key: id, Purpose: &purpose, WhenOthersAsk: &limits, Share: &share}); err != nil {
 		t.Fatalf("sharing with a purpose and limits in the same change: %v", err)
 	}

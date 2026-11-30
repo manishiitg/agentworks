@@ -95,9 +95,9 @@ func TestCrewTeamPairChatAdmissionAndOwnQueueCancel(t *testing.T) {
 	if _, status, code, _ := admitCrewPairChat(reqAs("sam", "sam", false), "pair-proj", "team-agent-pair"); status != 403 || code != "chat_not_shared" {
 		t.Fatalf("expected non-chosen refused, got %d %s", status, code)
 	}
-	// Full chat (not Chat together) refused for direct write.
+	// Team, readable (not Chat together), refused for direct write.
 	if _, status, code, _ := admitCrewPairChat(reqAs("priya", "priya", false), "pair-proj", "team-agent-full"); status != 403 || code != "chat_not_writable" {
-		t.Fatalf("expected full_chat write refused, got %d %s", status, code)
+		t.Fatalf("expected readable (not Chat together) write refused, got %d %s", status, code)
 	}
 	// Terminal agent refused.
 	if _, status, code, _ := admitCrewPairChat(reqAs("priya", "priya", false), "pair-proj", "team-agent-term"); status != 403 || code != "pair_unsupported" {

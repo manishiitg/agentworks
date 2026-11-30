@@ -96,15 +96,15 @@ it('shows sharing marks only on shared agents and leaves private agents clean', 
  }))
  try {
   await act(async () => root.render(<SidebarCrewAgents projectId="crew" />))
-  // Private and chat-hidden agents stay clean in the left menu (owner, 26 Nov);
-  // shared agents whose chat is visible keep their sharing icon hidden until hover/focus so names stay readable (owner, 29 Nov).
+  // Only-me agents stay clean in the left menu (owner, 26 Nov); every shared agent, private chat included, keeps its
+  // sharing icon hidden until hover/focus so names stay readable (owner, 29 Nov, #4889).
   expect(host.querySelector('[aria-current="page"] [aria-label="Only you"]')).toBeNull()
-  expect(host.querySelector('[aria-label*="Agent only"]')).toBeNull()
-  const chosenMark = host.querySelector('[aria-label="Shared with Ana, Sam · Full chat"]')
+  expect(host.querySelector('[aria-label*="Private chat"]')?.className).toContain('group-hover:inline-flex')
+  const chosenMark = host.querySelector('[aria-label="Shared with Ana, Sam · Chat readable"]')
   expect(chosenMark).not.toBeNull()
   expect(chosenMark?.className).toContain('group-hover:inline-flex')
   expect(chosenMark?.className).toContain('hidden')
-  expect(host.querySelector('[aria-label="Full chat: everyone on the Team can ask it and read its chat"]')).not.toBeNull()
+  expect(host.querySelector('[aria-label="Team: everyone on the Team can ask it, hand it work and read its chat"]')).not.toBeNull()
   expect(host.textContent).not.toMatch(/In team unless marked with a lock|All in team/)
  } finally { f.extra = []; await act(async () => root.unmount()) }
 })
@@ -218,7 +218,7 @@ it('shows groups with their agents, forks under their parent without claiming mi
   await click('Take out of Design')
   expect(f.edit).toHaveBeenLastCalledWith({ op: 'move', key: 'crew:chat:parent', group: '' })
   // The teammate picker had no way out but a Close button below a long list: a click outside closes it.
-  // An Agent only teammate agent is listed but can't be added (owner, 28 Nov).
+  // A teammate agent with a private chat is listed but can't be added (owner, 28 Nov).
   f.extra.push({ tabId: 'ask-only', key: 'crew:chat:ask-only', name: 'Ask-only agent', ownerId: 'teammate', owner: 'Ana', messageOnly: true })
   await act(async () => root.render(<SidebarCrewAgents projectId="crew" onSelect={f.select}/>))
   await click('More for group Design')

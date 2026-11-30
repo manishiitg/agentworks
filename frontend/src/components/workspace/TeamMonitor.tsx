@@ -190,7 +190,7 @@ export function TeamMonitor() {
   if(!row.target||!row.id||endingPairKeys.has(row.key))return
   setEndingPairKeys(current=>new Set(current).add(row.key))
   try{
-   await teamRequest(row.target,'/agent-rule','POST',{agent_key:row.id,share:'full_chat'})
+   await teamRequest(row.target,'/agent-rule','POST',{agent_key:row.id,share:'team'})
    setEndedPairKeys(current=>new Set(current).add(row.key))
    if(ownPairRows.length<=1)setOwnPairOpen(false)
    window.dispatchEvent(new Event('agentworks:team-updated'))
@@ -327,7 +327,7 @@ export function TeamMonitor() {
   {ownOpen&&createPortal(<div ref={ownPanelRef} role="dialog" aria-label="Your active work" style={ownPosition} className="fixed z-50 flex max-h-[75vh] w-[34rem] max-w-[calc(100vw-1.5rem)] flex-col overflow-hidden rounded-xl border border-border bg-popover p-1.5 shadow-xl"><div ref={setOwnSlot}/></div>,document.body)}
  </>
  // Owner's live Chat together pill (#4968): mirrors the teammate Join pill so the owner sees what is open for
- // teammates and can switch it back to Full chat in one click.
+ // teammates and can end it (back to Team) in one click.
  const soloOwnPair=ownPairRows.length===1?ownPairRows[0]:undefined
  const ownPairPill=ownPairRows.length>0&&<>
   <button ref={ownPairBtnRef} type="button" onClick={()=>{setOpen(false);setOwnOpen(false);setPairOpen(false);setOwnPairOpen(v=>!v)}} aria-expanded={ownPairOpen} aria-label={soloOwnPair?`Your live Chat together: ${soloOwnPair.agent}`:'Your live Chat together sessions'} title="Your chat is live in Chat together — click to open or switch back to Full chat" className="hidden h-8 max-w-64 items-center gap-1.5 rounded-full border border-emerald-500/40 bg-emerald-500/10 px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-emerald-500/15 md:flex">
@@ -354,7 +354,7 @@ export function TeamMonitor() {
      <p className="truncate text-[11px] text-muted-foreground">{row.crew}{row.activity==='running'?' · working':''}</p>
      <div className="flex items-center gap-1.5">
       <button type="button" onClick={()=>openOwnPair(row)} className="rounded-md border border-border bg-muted px-2.5 py-1 text-[11px] font-medium text-foreground hover:bg-muted/80">Open</button>
-      <button type="button" disabled={ending} onClick={()=>{void endOwnPair(row)}} className="rounded-md border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-1 text-[11px] font-medium text-emerald-700 hover:bg-emerald-500/20 disabled:opacity-50 dark:text-emerald-300">{ending?'Switching…':'Switch to Full chat'}</button>
+      <button type="button" disabled={ending} onClick={()=>{void endOwnPair(row)}} className="rounded-md border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-1 text-[11px] font-medium text-emerald-700 hover:bg-emerald-500/20 disabled:opacity-50 dark:text-emerald-300">{ending?'Switching…':'End Chat together'}</button>
      </div>
     </div>
    })}

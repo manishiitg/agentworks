@@ -135,8 +135,10 @@ export function ShareAgentCard({ agent, target, projectId, compact = false, defa
     try { await save(); return true } catch (e) { setError(teamFailure(e).message); return false } finally { setPending('') }
   }
   const updated = teamChanged
-  // One choice (owner, 28 Nov): Only me / Agent only / Full chat. The server maps it to sharing and chat visibility.
+  // Two switches (owner, 1 Dec): who can ask it (Only me / Team; Chat together until Pair replaces it) and Keep my chat
+  // private. The server maps them to sharing and chat visibility.
   const share = (value: string) => run('ask', async () => { await teamRequest(where, '/agent-rule', 'POST', { agent_key: key, share: value }); updated() })
+  const keepPrivate = (value: boolean) => run('private', async () => { await teamRequest(where, '/agent-rule', 'POST', { agent_key: key, keep_chat_private: value }); updated() })
   const rule = (field: string, change: { audience?: 'whole_team' | 'chosen'; chosen_people?: string[] }) => run(field, async () => { await teamRequest(where, '/agent-rule', 'POST', { agent_key: key, ...change }); updated() })
   const ask = agent.ask
   // The rule editor (When others ask) stays one click away, on the viewer's own agent.
@@ -173,7 +175,7 @@ export function ShareAgentCard({ agent, target, projectId, compact = false, defa
   // each. The header keeps the summary visible and groups the controls under Sharing.
   const audienceLine = row?.audience === 'chosen' ? 'chosen people' : 'everyone'
   const rowLine = [agent.line, ask ? (ask.on ? audienceLine : '') : ''].filter(Boolean).join(' · ')
-  const shareChoice = ask && <div role="radiogroup" aria-label={ask.title} title={ask.fixed || undefined} className="w-full space-y-1">
+  const shareChoice = ask && <><div role="radiogroup" aria-label={ask.title} title={ask.fixed || undefined} className="w-full space-y-1">
     <div className="flex items-center gap-2 text-xs text-muted-foreground">{ask.title}<Saving on={pending === 'ask'}>{null}</Saving></div>
     {ask.share_options.map(option => <button key={option.value} type="button" role="radio" aria-checked={ask.share === option.value} disabled={!ask.can_change || busy}
       onClick={() => choose(option.value)}
@@ -190,6 +192,10 @@ export function ShareAgentCard({ agent, target, projectId, compact = false, defa
       </div>
     </div>}
   </div>
+  {ask.share === 'team' && <label className="mt-1 flex w-full items-start gap-2 rounded-lg border border-border px-2.5 py-2 text-left">
+      <input type="checkbox" checked={Boolean(ask.chat_private)} disabled={!ask.can_change || busy} onChange={event => void keepPrivate(event.target.checked)} className="mt-0.5 h-3 w-3 shrink-0 accent-primary" />
+      <span className="min-w-0"><span className="flex items-center gap-2 text-xs font-medium text-foreground">Keep my chat private<Saving on={pending === 'private'}>{null}</Saving></span>{ask.private_line && <span className="block text-[11px] leading-snug text-muted-foreground">{ask.private_line}</span>}</span>
+    </label>}</>
   const summary = ask?.summary && <p role="note" className={`${compact ? "mb-2 px-1" : "my-2"} text-xs leading-relaxed text-muted-foreground`}>{ask.summary}</p>
   const settings = <>
     {ask?.copy_line && <p className="mb-1 text-[11px] text-muted-foreground">{ask.copy_line}</p>}
@@ -201,7 +207,7 @@ export function ShareAgentCard({ agent, target, projectId, compact = false, defa
         <p className="text-[11px] text-muted-foreground">Teammates and their agents read this to decide what to ask it.</p>
       </section>
       <section aria-label="Limits when teammates ask" className="min-w-0 space-y-0.5 py-2"><div className="flex min-w-0 items-center gap-3"><span className="max-w-[45%] shrink-0 text-xs text-muted-foreground">Limits when teammates ask</span><span className="min-w-0 flex-1 truncate text-right" title={ask.limits}>{ask.limits || 'None yet'}</span></div>
-        <p className="text-[11px] text-muted-foreground">{ask.share === 'chat_together' ? 'Applies when teammates ask on the side — not on direct Chat together messages.' : 'Your agent follows this when a teammate asks. It\'s an instruction, not a lock: their requests still run with your files, tools and sign-ins.'}</p>
+        <p className="text-[11px] text-muted-foreground">{ask.share === 'chat_together' ? 'Applies when teammates ask on the side — not on direct Chat together messages.' : 'Your agent follows this when a teammate asks, and it goes with every read of your chat as guidance. It\'s an instruction, not a lock: to keep something from teammates, keep the chat private.'}</p>
       </section>
       {ask.change_ask && <div className="py-1.5"><button type="button" disabled={busy} className="text-[11px] text-primary hover:underline" onClick={() => inChat(ask.change_ask)}>{ask.needs_setup ? 'Set up in chat' : 'Change in chat'}</button></div>}
     </div>}

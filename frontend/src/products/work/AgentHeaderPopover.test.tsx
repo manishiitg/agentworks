@@ -19,7 +19,7 @@ vi.mock('./openTeammateAgent', () => ({ openTeammateAgent: vi.fn() }))
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
 afterEach(() => vi.clearAllMocks())
 
-const agent: any = { key: 'agent-1', name: 'Reviewer', ask: { on: true, can_change: true, can_edit: true, title: 'Share with the team', summary:'SERVER CURRENT CHOICES', setup_ask:'Explain these saved choices, and offer changes.', uses_line:'Example app (1 connection)', chat_share: 'agent', share: 'agent_only', share_options: [{ value: 'only_me', label: 'Only me', line: 'Nobody else.' }, { value: 'agent_only', label: 'Agent only', line: 'Ask it.' }, { value: 'full_chat', label: 'Full chat', line: 'Read it too.' }], line: 'Only you', purpose: 'Reviews layouts.', limits: 'Answer theme questions.', needs_setup: false, change_ask: 'CHANGE IN CHAT' } }
+const agent: any = { key: 'agent-1', name: 'Reviewer', ask: { on: true, can_change: true, can_edit: true, title: 'Share with the team', summary:'SERVER CURRENT CHOICES', setup_ask:'Explain these saved choices, and offer changes.', uses_line:'Example app (1 connection)', chat_share: 'agent', share: 'team', chat_private: true, private_line: 'Teammates can ask it, not read it.', share_options: [{ value: 'only_me', label: 'Only me', line: 'Nobody else.' }, { value: 'team', label: 'Team', line: 'Ask it.' }, { value: 'chat_together', label: 'Chat together', line: 'Write in it too.' }], line: 'Only you', purpose: 'Reviews layouts.', limits: 'Answer theme questions.', needs_setup: false, change_ask: 'CHANGE IN CHAT' } }
 
 it('uses the same admitted agent-rule payloads in the header and right panel', async () => {
  const host = document.createElement('div'); document.body.append(host); const root = createRoot(host)
@@ -50,9 +50,11 @@ it('uses the same admitted agent-rule payloads in the header and right panel', a
    expect(fillOwnTabDraft).toHaveBeenLastCalledWith('exact-own-agent','Explain these saved choices, and offer changes.')
    await act(async () => host.querySelector<HTMLButtonElement>('[role="radiogroup"][aria-label="Who can ask"] [role="radio"]:last-child')!.click())
    expect(teamRequest).toHaveBeenLastCalledWith({project:'crew',connection:undefined},'/agent-rule','POST',{agent_key:'agent-1',audience:'chosen',chosen_people:[]})
-   // One choice (owner, 28 Nov): Full chat sends the share mode; the server maps it.
+   // Two switches (owner, 1 Dec): Keep my chat private sends only that; the server maps it.
+   await act(async () => host.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click())
+   expect(teamRequest).toHaveBeenLastCalledWith({project:'crew',connection:undefined},'/agent-rule','POST',{agent_key:'agent-1',keep_chat_private:false})
    await act(async () => host.querySelector<HTMLButtonElement>('[role="radiogroup"][aria-label="Share with the team"] [role="radio"]:last-child')!.click())
-   expect(teamRequest).toHaveBeenLastCalledWith({project:'crew',connection:undefined},'/agent-rule','POST',{agent_key:'agent-1',share:'full_chat'})
+   expect(teamRequest).toHaveBeenLastCalledWith({project:'crew',connection:undefined},'/agent-rule','POST',{agent_key:'agent-1',share:'chat_together'})
    // #4715: purpose and limits are changed in the agent's own chat, never typed on the card.
    expect(host.querySelector('textarea')).toBeNull()
    await act(async () => [...host.querySelectorAll('button')].find(button => button.textContent === 'Change in chat')!.click())
@@ -67,7 +69,7 @@ it('uses the same admitted agent-rule payloads in the header and right panel', a
   expect(teamRequest).not.toHaveBeenCalled()
   expect(host.textContent).toContain("First, tell teammates what it's for")
   await act(async () => [...host.querySelectorAll('button')].find(button => button.textContent === 'Set up in chat' && button.closest('[aria-label="Set up before sharing"]'))!.click())
-  expect(sendAgentSetup).toHaveBeenLastCalledWith('exact-own-agent', 'SET UP AS agent_only')
+  expect(sendAgentSetup).toHaveBeenLastCalledWith('exact-own-agent', 'SET UP AS team')
   expect(host.textContent).not.toContain("First, tell teammates what it's for")
   await act(async () => root.render(<ShareAgentCard agent={{...agent,ask:{...agent.ask,can_change:false,fixed:'Keep one shared'}}} target={{project:'crew'}} projectId="crew" compact />))
   for(const button of host.querySelectorAll<HTMLButtonElement>('[role="radiogroup"][aria-label="Share with the team"] [role="radio"]')) expect(button.disabled).toBe(true)
@@ -76,7 +78,7 @@ it('uses the same admitted agent-rule payloads in the header and right panel', a
   await act(async () => openSharing().click())
   await act(async () => host.querySelector<HTMLButtonElement>('section[aria-label="Asking audience"] button[aria-expanded]')!.click())
   for(const button of host.querySelectorAll<HTMLButtonElement>('section[aria-label="Asking audience"] [role="radio"]')) expect(button.disabled).toBe(true)
-  // Only me still lets the person pick Agent only or Full chat.
+  // Only me still lets the person pick Team or Chat together.
   expect(host.querySelector<HTMLButtonElement>('[role="radiogroup"][aria-label="Share with the team"] [role="radio"]:last-child')!.disabled).toBe(false)
 
   // Mac agents keep their connections locally: hide the misleading empty Uses row.

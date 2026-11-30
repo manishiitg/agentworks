@@ -449,8 +449,8 @@ function buildCatchMeUpPrompt(person: string, name: string, address: string, wor
 
 /** The bottom of a teammate's agent view (owner, 30 Nov):
  * - Chat together (online): direct live chat composer only (no Quick answer / Use my agent); offline falls back to Quick answer.
- * - Full chat: read + Quick answer only (no direct Ask <agent> box).
- * - Agent only: Ask <agent> (and Use my agent) on the side. */
+ * - Shared with the Team (owner, 1 Dec): always Ask <agent>; a readable chat also offers Quick answer, the default
+ *   only while the agent is offline (prefer asking it live). */
 export function TeamAgentAsk({tabId,note}:{tabId:string;note?:string}) {
  const identity=useTeammateChatIdentity(tabId)
  const [pairEnded, setPairEnded] = useState<{ scope: string; message: string; revoked?: boolean } | null>(null)
@@ -476,7 +476,7 @@ export function TeamAgentAsk({tabId,note}:{tabId:string;note?:string}) {
    wasPairScopeRef.current = ''
    const owner = identity.person || 'The owner'
    const message = identity.readable
-    ? `${owner} ended Chat together — you're now in Full chat (read and Quick answer only).`
+    ? `${owner} ended Chat together — you can still read it and ask it.`
     : `${owner} ended Chat together.`
    setPairEnded(old => (old && old.scope === pairScope ? { scope: pairScope, message: old.message } : { scope: pairScope, message }))
   } else if (pairEnded && pairEnded.scope === pairScope && pairEnded.revoked) {
@@ -486,7 +486,7 @@ export function TeamAgentAsk({tabId,note}:{tabId:string;note?:string}) {
   }
  }, [canPairWriteNow, pairScope, identity?.person, identity?.readable]) // eslint-disable-line react-hooks/exhaustive-deps
 
- // One-click Catch me up (#5071): triggered from TeammateChatIdentity header on readable chats (Full chat & Chat together).
+ // One-click Catch me up (#5071): triggered from TeammateChatIdentity header on readable chats (Team, not private, and Chat together).
  useEffect(() => {
   const onCatchMeUp = (event: Event) => {
    const detail = (event as CustomEvent<{ tabId?: string }>).detail
@@ -526,7 +526,7 @@ export function TeamAgentAsk({tabId,note}:{tabId:string;note?:string}) {
  }, [tabId, identity])
 
  if(!identity)return null
- const {name,person,place,online,working,ask,runtime,readable,own,canPairWrite,agentId,hidden,fork}=identity
+ const {name,person,place,online,working,ask,runtime,readable,own,canPairWrite,agentId,fork}=identity
  const forkAction = fork ? <ForkTeammateAgent compact target={fork.target} agent={fork.agent} name={name} /> : undefined
  const canPairLive = Boolean(canPairWrite && !pairRevokedNow && online !== false && ask.target && agentId)
  if (canPairLive && ask.target && agentId) {
@@ -560,8 +560,8 @@ export function TeamAgentAsk({tabId,note}:{tabId:string;note?:string}) {
  const offlinePairNote = canPairWrite && !pairRevokedNow && online === false
   ? `${person}'s Mac is offline. You can read the saved copy or use Quick answer; messaging here resumes when ${person}'s Mac is back online.`
   : undefined
- // Owner decision (30 Nov): Full chat is read + Quick answer only; direct Ask <agent> stays for Agent only.
- const allowDirectAsk = Boolean(hidden || (!readable && !canPairWrite))
+ // Owner decision (1 Dec, replacing 30 Nov): a shared agent can always be asked. Only Chat together uses its own box.
+ const allowDirectAsk = !canPairWrite
  return <>
   {activePairEnded && <div role="status" className="mx-3 mt-2 flex items-center gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-foreground">
    <span className="h-2 w-2 shrink-0 rounded-full bg-amber-500" aria-hidden="true" />
@@ -577,8 +577,8 @@ const QUICK_AGENT='agentworks:quick-answer-agent'
 
 export function TeammateAsk({target,address,name,person,where,online,enabled,scope,agent,quick,answersAbove,note,allowDirectAsk=true,quickRefresh=0,extraQuickAction}:{target?:TeamTarget;address?:string;name:string;person?:string;where:string;online?:boolean;enabled:boolean;scope:string;agent?:AskAgentRuntime;quick?:{agents:OwnAskAgent[];prompt:(question:string)=>string};answersAbove?:boolean;note?:string;allowDirectAsk?:boolean;quickRefresh?:number;extraQuickAction?:ReactNode}) {
  const offline=online===false,canQuick=!!quick?.agents.length
- // Full chat (allowDirectAsk=false) stays strictly on Quick answer; Agent only uses Ask <agent> (+ Use my agent).
- const defaultMode: 'agent' | 'quick' = !allowDirectAsk || canQuick ? 'quick' : 'agent'
+ // Chat together offline (allowDirectAsk=false) stays on Quick answer; otherwise ask the agent live, Quick answer while offline.
+ const defaultMode: 'agent' | 'quick' = !allowDirectAsk || (canQuick && offline) ? 'quick' : 'agent'
  const [localMode,setMode]=useState<'agent'|'quick'|'copy'>(defaultMode)
  useEffect(()=>{setMode(defaultMode)},[scope,defaultMode])
  const mode = !allowDirectAsk ? 'quick' : localMode
@@ -632,7 +632,7 @@ export function TeammateAsk({target,address,name,person,where,online,enabled,sco
   :quickOnlyUnavailable?`Quick answer needs one of your own agents in this Team.`
   :offline?`Message ${name}. It answers when it's back online.`:`Message ${name}. It answers ${answersAbove?'in its chat above':'here'}.`
  const footerNote = !allowDirectAsk
-  ? (isCopy ? undefined : quickOnlyUnavailable ? `Full chat is read and Quick answer only. Add an agent in this Team for Quick answer, or ask ${person || 'the owner'} to turn on Chat together to message here.` : `Quick answer reads what ${name} already said without interrupting it.`)
+  ? (isCopy ? undefined : quickOnlyUnavailable ? `Messaging here resumes when ${person || 'the owner'}'s Mac is back. Add an agent in this Team for Quick answer meanwhile.` : `Quick answer reads what ${name} already said without interrupting it.`)
   : (!enabled?`You can't ask ${name} right now.`:offline&&!isQuick?`${where.charAt(0).toUpperCase()}${where.slice(1)} is offline. Your message reaches it when it's back.`:undefined)
  return <AgentAskThread target={target} address={quickAgent?quickAgent.address:(allowDirectAsk||isCopy?address:undefined)} label={allowDirectAsk?`Ask ${name}`:`Quick answer about ${name}`} scope={scope} thread={isCopy?'copy':quickAgent?`quick:${quickAgent.address}`:'agent'} enabled={allowDirectAsk||isCopy?enabled:enabled&&isQuick} sender={quickAgent?quickAgent.name:name}
   agent={isQuick||!allowDirectAsk?undefined:agent} answersAbove={allowDirectAsk&&!isQuick&&answersAbove} top={top} chip={chip} placeholder={placeholder} wrap={quickAgent&&quick?quick.prompt:undefined} onQuick={canQuick?()=>setMode('quick'):undefined} note={note} copy={isCopy?copyText:undefined}

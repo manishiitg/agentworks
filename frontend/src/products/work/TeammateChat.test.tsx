@@ -71,20 +71,21 @@ it('identifies the observed person and Mac in one line and asks the agent direct
  await act(async()=>host.querySelector<HTMLButtonElement>('[aria-label="Stop your ask"]')!.click())
  expect(f.post).toHaveBeenLastCalledWith('/api/external/v1/call',expect.objectContaining({arguments:{action:'stop',inbox_id:'inbox-1',message_id:'m1'}}),expect.anything())
  expect(host.querySelector('[aria-label="Stop your ask"]')).toBeNull()
- // Quick answer (owner, 25 Nov mockup; owner, 30 Nov: Full chat is read + Quick answer only, no Ask <agent> box).
+ // Quick answer (owner, 25 Nov mockup; owner, 1 Dec: a shared agent can always be asked; Quick answer is offered beside Ask).
  f.team.view.agents.push({id:'helper',name:'Helper',mine:true,in_team:true,address:'agent:viewer/helper'});f.team.view.reachable[0].chat_readable=true
  f.post.mockReset();f.post.mockResolvedValue({data:{inbox_id:'inbox-2',message_id:'m2',delivery:'delivered'}})
  await act(async()=>root.render(null));await render()
- expect(host.querySelector('[role="radiogroup"]')).toBeNull()
- expect(host.textContent).not.toContain('Ask Peer agent')
+ // Online, asking the agent live is the default (owner, 1 Dec); Quick answer is one click away.
+ const how=()=>[...host.querySelectorAll<HTMLButtonElement>('[role="radiogroup"][aria-label="How to ask"] [role="radio"]')]
+ expect(how().find(button=>button.getAttribute('aria-checked')==='true')?.textContent).toBe('Ask Peer agent')
+ await act(async()=>how().find(button=>button.textContent==='Quick answer')!.click())
  await type('What did it work on last?')
  await act(async()=>host.querySelector('form')!.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true})))
  expect(f.post).toHaveBeenCalledWith('/api/external/v1/call',expect.objectContaining({arguments:expect.objectContaining({action:'ask',target:'agent:viewer/helper',message:expect.stringContaining('What did it work on last?')})}),expect.anything())
  expect(JSON.stringify(f.post.mock.calls)).not.toContain('"target":"agent:colleague/review"')
- // The answer shows in a panel above the box (with no Ask Peer agent button) and stays through a Team view reload.
+ // The answer shows in a panel above the box and stays through a Team view reload.
  const panel=()=>host.querySelector('[data-testid="quick-answer-panel"]')
  expect(panel()!.textContent).toContain('What did it work on last?')
- expect(panel()!.textContent).not.toContain('Ask Peer agent this')
  const reach=f.team.view.reachable;f.team.view.reachable=[];await render();expect(panel()).not.toBeNull();f.team.view.reachable=reach
  // It also stays open when the Team view draws this box again from scratch, until dismissed.
  await act(async()=>root.render(null));await render();expect(panel()).not.toBeNull()
@@ -155,7 +156,7 @@ it('hides Quick answer and Use my agent while Chat together is live and announce
  expect(host.textContent).toContain('everyone here sees them')
  expect(host.textContent).not.toContain('Quick answer')
  expect(host.textContent).not.toContain('Use my agent')
- // Owner turns Chat together off -> Full chat: teammate sees a clear ended notice.
+ // Owner turns Chat together off -> Team: teammate sees a clear ended notice.
  f.team={...f.team,view:{...f.team.view,agents:[{...f.team.view.agents[0],can_pair_write:false,chat_share:'live'},f.team.view.agents[1]],reachable:[{...f.team.view.reachable[0],can_pair_write:false}]}}
  await render()
  expect(host.querySelector('[role="status"]')?.textContent).toContain('Colleague ended Chat together')

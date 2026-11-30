@@ -58,7 +58,7 @@ describe('Calm left menu (#4797)', () => {
     const button = host.querySelector('button')!
     expect(button.className).toContain('group')
 
-    const teamMark = host.querySelector('[aria-label*="Full chat"]')!
+    const teamMark = host.querySelector('[aria-label*="Team: everyone"]')!
     expect(teamMark.className).toContain('hidden')
     expect(teamMark.className).toContain('group-hover:inline-flex')
 

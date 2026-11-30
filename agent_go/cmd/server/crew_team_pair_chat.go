@@ -197,7 +197,7 @@ func admitCrewPairChat(r *http.Request, project, agentID string) (crewPairAdmitt
 	}
 	if !crewChatShareWritable(a.Rule.ChatShare) {
 		if crewChatShareReadable(a.Rule.ChatShare) {
-			return crewPairAdmitted{}, http.StatusForbidden, "chat_not_writable", ownerName + " changed sharing to Full chat. You can still read live and use Quick answer."
+			return crewPairAdmitted{}, http.StatusForbidden, "chat_not_writable", ownerName + " ended Chat together. You can still read live and use Quick answer."
 		}
 		return crewPairAdmitted{}, http.StatusForbidden, "chat_private", crewChatPrivateLine(owner)
 	}

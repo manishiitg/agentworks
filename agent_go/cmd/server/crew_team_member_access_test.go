@@ -152,7 +152,7 @@ func TestCrewTeamMemberAccessChangesOnlyOwnParticipation(t *testing.T) {
 	if w := call("member", "agent-visibility", `{"agent_key":"`+key+`","in_team":true}`); w.Code != 409 || !strings.Contains(w.Body.String(), "needs_setup") {
 		t.Fatalf("shared without a purpose or limits: %d %s", w.Code, w.Body.String())
 	}
-	if w := call("member", "agent-rule", `{"agent_key":"`+key+`","share":"agent_only","purpose":"Builds the website","when_others_ask":"Answer questions; ask me before changes."}`); w.Code != 200 {
+	if w := call("member", "agent-rule", `{"agent_key":"`+key+`","share":"team","purpose":"Builds the website","when_others_ask":"Answer questions; ask me before changes."}`); w.Code != 200 {
 		t.Fatalf("back in team with a purpose and limits: %d %s", w.Code, w.Body.String())
 	}
 	// A tool names an agent by the name the Team tab shows ("Main"), among the caller's own agents only.
@@ -370,7 +370,7 @@ func TestCrewTeamAgentRulePersistsAndReturnsPurpose(t *testing.T) {
 	api := &StreamingAPI{}
 	router := mux.NewRouter()
 	api.registerCrewTeamRoutes(router.PathPrefix("/api").Subrouter())
-	r := httptest.NewRequest("POST", "/api/crew-teams/rule-purpose/agent-rule", strings.NewReader(`{"agent_key":"`+key+`","share":"agent_only","purpose":"New purpose for helper","when_others_ask":"Answer questions only."}`))
+	r := httptest.NewRequest("POST", "/api/crew-teams/rule-purpose/agent-rule", strings.NewReader(`{"agent_key":"`+key+`","share":"team","purpose":"New purpose for helper","when_others_ask":"Answer questions only."}`))
 	r = r.WithContext(context.WithValue(r.Context(), UserContextKey, &UserClaims{UserID: "member", Username: "member"}))
 	w := httptest.NewRecorder()
 	router.ServeHTTP(w, r)

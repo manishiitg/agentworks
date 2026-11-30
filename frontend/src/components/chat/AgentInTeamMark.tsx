@@ -45,10 +45,10 @@ export function describeAgentShare(share?: AgentTeamShare): AgentShareDisplay | 
     const who = count ? names.join(', ') : 'nobody selected'
     const shortWho = count === 1 ? names[0] : count > 1 ? `${count} people` : 'Chosen people'
     const compactWho = count === 1 ? names[0] : count > 1 ? `${count} ppl` : 'Chosen'
-    const vis = pairWrite ? 'Chat together' : knownChat ? (hidden ? 'Agent only' : 'Full chat') : ''
+    const vis = pairWrite ? 'Chat together' : knownChat ? (hidden ? 'Private chat' : 'Chat readable') : ''
     return {
       headerLabel: vis ? `${shortWho} · ${vis}` : shortWho,
-      shortLabel: pairWrite ? `${compactWho} · together` : hidden ? `${compactWho} · agent only` : compactWho,
+      shortLabel: pairWrite ? `${compactWho} · together` : hidden ? `${compactWho} · private` : compactWho,
       tooltip: vis ? `Shared with ${who} · ${vis}` : `Shared with ${who}`,
       tone: 'chosen',
       chosen: true,
@@ -77,18 +77,18 @@ export function describeAgentShare(share?: AgentTeamShare): AgentShareDisplay | 
   }
   if (hidden) {
     return {
-      headerLabel: 'Team · Agent only',
-      shortLabel: 'Agent only',
-      tooltip: 'Agent only: everyone on the Team can ask it and hand it work, not read its chat',
+      headerLabel: 'Team · Private chat',
+      shortLabel: 'Private chat',
+      tooltip: 'Private chat: everyone on the Team can ask it and hand it work, not read its chat',
       tone: 'team-hidden',
       chosen: false,
       hidden: true,
     }
   }
   return {
-    headerLabel: 'Team · Full chat',
+    headerLabel: 'Team',
     shortLabel: 'Team',
-    tooltip: 'Full chat: everyone on the Team can read its chat and use Quick answer',
+    tooltip: 'Team: everyone on the Team can ask it, hand it work and read its chat',
     tone: 'team-visible',
     chosen: false,
     hidden: false,
@@ -121,7 +121,7 @@ export function AgentShareIcon({ info, className = 'h-3.5 w-3.5 shrink-0' }: { i
 }
 
 /** Only display the server's admitted own-row sharing state; this is not an access gate.
- * Private (Only me) agents stay clean; shared agents (Full chat, Chat together, and Agent only)
+ * Private (Only me) agents stay clean; shared agents (Team, private or not, and Chat together)
  * render a crisp icon (revealed on hover in the Calm left menu, owner 29 Nov; #4889). */
 export function AgentInTeamMark({ on, share, className = 'inline-flex' }: { on?: boolean; share?: AgentTeamShare; className?: string }) {
   const info = describeAgentShare(share ?? (on ? { inTeam: true } : undefined))

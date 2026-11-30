@@ -38,7 +38,7 @@ type crewShareOption struct {
 	Open bool `json:"open"`
 }
 
-// crewShareAsk is an agent's share part: one choice, Only me / Agent only / Full chat (owner, 28 Nov); the owner's own rule is the only limit on what it does for them. Every line is
+// crewShareAsk is an agent's share part: who can ask it and "Keep my chat private" (owner, 1 Dec); the owner's own rule is the only limit on what it does for them. Every line is
 // the server's; the page prints them.
 type crewShareAsk struct {
 	On        bool `json:"on"`
@@ -54,10 +54,13 @@ type crewShareAsk struct {
 	// CanEdit: the viewer sets the permissions (their own agent).
 	CanEdit   bool   `json:"can_edit"`
 	ChatShare string `json:"chat_share"`
-	// Share is the one choice (crewShareMode): only_me, agent_only or full_chat; ShareOptions are its three options,
-	// each with its plain line. Saving one sends agent-rule {share}.
+	// Share is who can ask it (crewShareMode): only_me, team or chat_together; ShareOptions are its options, each with
+	// its plain line. Saving one sends agent-rule {share}. ChatPrivate is "Keep my chat private" (agent-rule
+	// {keep_chat_private}); PrivateLine says what it means now.
 	Share        string                `json:"share"`
 	ShareOptions []crewShareChatOption `json:"share_options"`
+	ChatPrivate  bool                  `json:"chat_private"`
+	PrivateLine  string                `json:"private_line"`
 	// RulesLabel is the link to the agent's permissions ("Permissions…").
 	RulesLabel string `json:"rules_label"`
 	// SetupAsk is the draft "✦ Ask AI to configure" opens in the viewer's own agent for this card.
@@ -412,27 +415,36 @@ const (
 	crewSharePublishedAction  = "This action comes from published source. Change its source and publish again."
 )
 
-// crewShareModeOptions are the four choices with their plain lines (#4863 adds Chat together; owner, 30 Nov:
-// Full chat is read + Quick answer only, Chat together is direct messaging in chat). An agent on a Mac
-// answers only while that Mac is on, so its lines say what happens while it is off; an online agent is always on.
+// crewShareModeOptions are who can ask the agent, with their plain lines (owner, 1 Dec: a shared agent can always be
+// asked; reading the chat is the separate "Keep my chat private" switch, crewSharePrivateLine). Chat together stays
+// until Pair replaces it. An agent on a Mac answers only while that Mac is on, so its lines say so.
 func crewShareModeOptions(onMac, canPair bool) []crewShareChatOption {
-	agentOnly := "Teammates and their agents can ask it questions and hand it work. Your chat stays yours."
-	fullChat := "Teammates can read your whole chat live and use Quick answer without interrupting it."
+	team := "Teammates and their agents can ask it questions and hand it work."
 	chatTogether := "Teammates can read the chat and send messages directly in it, using this project's files and tools."
 	if onMac {
-		agentOnly += " It answers while your Mac is on."
-		fullChat = "Teammates can read your whole chat live, and use Quick answer even while your Mac is off."
-		chatTogether = "Teammates can read and send messages directly in this chat while your Mac is on. When your Mac is off, they can still read it and use Quick answer."
+		team += " It answers while your Mac is on."
+		chatTogether = "Teammates can read and send messages directly in this chat while your Mac is on. When your Mac is off, they can still read it."
 	}
 	opts := []crewShareChatOption{
-		{Value: crewShareOnlyMe, Label: "Only me", Line: "Nobody else can ask it or see its chat."},
-		{Value: crewShareAgentOnly, Label: "Agent only", Line: agentOnly},
-		{Value: crewShareFullChat, Label: "Full chat", Line: fullChat},
+		{Value: crewShareOnlyMe, Label: "Only me", Line: "Nobody else can ask it or read its chat."},
+		{Value: crewShareTeam, Label: "Team", Line: team},
 	}
 	if canPair {
 		opts = append(opts, crewShareChatOption{Value: crewShareChatTogether, Label: "Chat together", Line: chatTogether})
 	}
 	return opts
+}
+
+// crewSharePrivateLine explains "Keep my chat private" as it is now.
+func crewSharePrivateLine(private, onMac bool) string {
+	if private {
+		return "Teammates can ask it, but can't read, catch up on or fork its chat. The server keeps no copy."
+	}
+	line := "Teammates can also read the chat, catch up on it and fork it. Your limits go with every read as your guidance."
+	if onMac {
+		line = "Teammates can also read the chat, catch up on it and fork it, even while your Mac is off. Your limits go with every read as your guidance."
+	}
+	return line
 }
 
 // crewShareSource is where this Crew's actions are read: its function target and its workspace path (which its
@@ -830,9 +842,9 @@ func crewShareAgentSummary(teamOn bool, a crewTeamTabAgent) string {
 	case crewChatShareWrite:
 		line += "They can read and send messages directly in your chat while it's online. Only you can approve commands or change settings."
 	case crewChatShareLive:
-		line += "They can read your chat live."
+		line += "They can also read your chat."
 	default:
-		line += "Your chat stays yours."
+		line += "Your chat is private."
 	}
 	return line
 }
@@ -863,7 +875,7 @@ func crewShareAgentUses(a crewTeamTabAgent) string {
 func crewOfflineCopyLine(t crewTeam, a crewTeamRegisteredAgent, viewer string, now time.Time) string {
 	if wanted, err := crewOfflineAppWanted(t, a); err != nil || !wanted {
 		if t.On && a.InTeam && a.Rule.ChatShare == crewChatShareAgent {
-			return "Chat not copied to the server (Agent only)"
+			return "Chat not copied to the server (private)"
 		}
 		return ""
 	}
@@ -911,6 +923,7 @@ func crewShareAgentCard(t crewTeam, a crewTeamTabAgent, onMac bool) crewShareAge
 	ask := &crewShareAsk{On: a.InTeam, CanChange: a.CanChange && !onMac, CanEdit: a.CanEditRule && !onMac,
 		Title: "Share with the team", Line: "Not shared: only you and your agents can reach it.",
 		ChatShare: a.ChatShare, Share: crewShareMode(a.InTeam, a.ChatShare), ShareOptions: crewShareModeOptions(a.Place == "mac" || a.Kind == "terminal", a.Kind != "terminal"),
+		ChatPrivate: crewChatSharePrivate(a.ChatShare), PrivateLine: crewSharePrivateLine(crewChatSharePrivate(a.ChatShare), a.Place == "mac" || a.Kind == "terminal"),
 		RulesLabel: "Permissions…"}
 	ask.Purpose, ask.Limits = strings.TrimSpace(a.Purpose), strings.TrimSpace(a.WhenOthersAsk)
 	if registered, ok := t.Agents[a.Key]; ok {
