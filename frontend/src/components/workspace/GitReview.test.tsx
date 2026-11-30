@@ -297,4 +297,40 @@ describe('GitReview WorktreeScripts integration', () => {
       host.remove()
     }
   })
+
+  it('opens discoverable Setup & actions on main checkouts and multi-repo All worktrees via toolbar button', async () => {
+    vi.mocked(api.post).mockResolvedValue({ data: { file: 'none', is_main: true, repository: 'web-app' } } as never)
+    const secondMain: GitRepo = { root: 'docs-repo', branch: 'main', ahead: 0, behind: 0, files: [] }
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    const root = createRoot(host)
+    try {
+      await act(async () => {
+        root.render(
+          <GitReview
+            workspacePath="Crew/example"
+            sessionId="sess-1"
+            tabId="tab-1"
+            repos={[mainRepo, secondMain]}
+            recentRepos={[]}
+            onRefresh={() => {}}
+            onBrowse={() => {}}
+            renderChat={() => null}
+          />,
+        )
+      })
+      // Calm at rest before clicking Setup & actions
+      expect(host.querySelector('[data-testid="worktree-setup-empty"]')).toBeNull()
+
+      const setupBtn = host.querySelector('[data-testid="changes-setup-actions-button"]') as HTMLButtonElement
+      expect(setupBtn).not.toBeNull()
+      await act(async () => setupBtn.click())
+
+      expect(host.querySelector('[data-testid="worktree-setup-empty"]')).not.toBeNull()
+      expect(host.querySelector('select[aria-label="Choose repo for setup"]')).not.toBeNull()
+    } finally {
+      act(() => root.unmount())
+      host.remove()
+    }
+  })
 })

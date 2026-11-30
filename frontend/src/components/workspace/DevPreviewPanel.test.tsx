@@ -4,7 +4,7 @@ import { createRoot } from 'react-dom/client'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import api from '../../services/api'
 import type { ProjectWorktreeJob } from '../../services/workspaceGit'
-import { DevPreviewPanel } from './DevPreviewPanel'
+import { DevPreviewPanel, parseManualPreviewUrl } from './DevPreviewPanel'
 import { stripAnsi } from './WorktreeLogDrawer'
 
 vi.mock('../../services/api', async (importOriginal) => {
@@ -367,6 +367,86 @@ describe('DevPreviewPanel and WorktreeLogDrawer', () => {
       await act(async () => restartBtn.click())
       expect(vi.mocked(api.post)).toHaveBeenCalledWith('/api/workspace-git', expect.objectContaining({ op: 'worktree_run', repo: 'wt-checkout-ui', name: 'dev' }))
       expect(onRefreshJobs).toHaveBeenCalled()
+    } finally {
+      act(() => root.unmount())
+      host.remove()
+    }
+  })
+
+  it('parses manual loopback URLs and ports while rejecting external hosts', () => {
+    expect(parseManualPreviewUrl('5173')).toEqual({ origin: 'http://localhost:5173', path: '/' })
+    expect(parseManualPreviewUrl('localhost:3000/dashboard?tab=1')).toEqual({ origin: 'http://localhost:3000', path: '/dashboard?tab=1' })
+    expect(parseManualPreviewUrl('http://127.0.0.1:8080/health')).toEqual({ origin: 'http://127.0.0.1:8080', path: '/health' })
+    expect(parseManualPreviewUrl('http://[::1]:4000')).toEqual({ origin: 'http://[::1]:4000', path: '/' })
+    expect(parseManualPreviewUrl('https://example.com')).toEqual({
+      error: 'Preview only opens loopback dev servers (localhost, 127.0.0.1, or ::1). Use the Browser panel for external sites.',
+    })
+  })
+
+  it('distinguishes loading, API error, and missing config on the Preview start screen and opens manual local URLs', async () => {
+    const onRefreshJobs = vi.fn()
+    vi.mocked(api.post).mockResolvedValue({ data: { repos: [{ root: 'app-repo', name: 'app-repo', has_file: false, approval: 'none', copies: 0 }] } } as never)
+
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    const root = createRoot(host)
+    try {
+      // Loading state
+      await act(async () => {
+        root.render(<DevPreviewPanel workspacePath="Crew/example" tabId="tab-1" jobs={[]} jobsLoading onRefreshJobs={onRefreshJobs} />)
+      })
+      expect(host.querySelector('[data-testid="dev-preview-jobs-loading"]')).not.toBeNull()
+      expect(host.querySelector('[data-testid="dev-preview-no-config-card"]')).toBeNull()
+
+      // API error state (never mislabeled as missing .agentworks/worktree.json)
+      await act(async () => {
+        root.render(<DevPreviewPanel workspacePath="Crew/example" tabId="tab-1" jobs={[]} jobsError="unknown git op: worktree_jobs" onRefreshJobs={onRefreshJobs} />)
+      })
+      const errCard = host.querySelector('[data-testid="dev-preview-api-error"]')
+      expect(errCard).not.toBeNull()
+      expect(errCard?.textContent).toContain('unknown git op: worktree_jobs')
+      expect(host.querySelector('[data-testid="dev-preview-no-config-card"]')).toBeNull()
+      const retryBtn = [...host.querySelectorAll('[data-testid="dev-preview-api-error"] button')].find(b => b.textContent?.includes('Retry')) as HTMLButtonElement
+      await act(async () => retryBtn.click())
+      expect(onRefreshJobs).toHaveBeenCalled()
+
+      // Confirmed no_config state + opening a manual local port in Embed iframe
+      await act(async () => {
+        root.render(<DevPreviewPanel workspacePath="Crew/example" tabId="tab-1" jobs={[]} onRefreshJobs={onRefreshJobs} />)
+      })
+      expect(host.querySelector('[data-testid="dev-preview-no-config-card"]')?.textContent).toContain('.agentworks/worktree.json')
+      const port3000 = [...host.querySelectorAll('button')].find(b => b.textContent?.includes(':3000')) as HTMLButtonElement
+      await act(async () => port3000.click())
+      const iframe = host.querySelector('[data-testid="dev-preview-iframe"]') as HTMLIFrameElement
+      expect(iframe).not.toBeNull()
+      expect(iframe.src).toBe('http://localhost:3000/')
+      expect(host.querySelector('[data-testid="dev-preview-custom-badge"]')?.textContent).toContain('localhost:3000')
+    } finally {
+      act(() => root.unmount())
+      host.remove()
+    }
+  })
+
+  it('routes manual localhost URLs on remote server workspaces through Server · Live Browser with its setup card', async () => {
+    setDeploymentMode('server')
+    vi.mocked(api.get).mockResolvedValue({ data: { mode: 'none', port: 9222 } } as never)
+    vi.mocked(api.post).mockResolvedValue({ data: { repos: [] } } as never)
+
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    const root = createRoot(host)
+    try {
+      await act(async () => {
+        root.render(<DevPreviewPanel workspacePath="Crew/example" tabId="tab-1" jobs={[]} onRefreshJobs={() => {}} onOpenBrowser={() => {}} />)
+      })
+      expect(host.querySelector('[data-testid="dev-preview-routing-hint"]')?.textContent).toContain('Routes via Server · Live Browser')
+      const port5173 = [...host.querySelectorAll('button')].find(b => b.textContent?.includes(':5173')) as HTMLButtonElement
+      await act(async () => port5173.click())
+
+      expect(host.querySelector('[data-testid="dev-preview-iframe"]')).toBeNull()
+      expect(host.querySelector('[aria-label="Preview mode"]')).toBeNull()
+      expect(host.querySelector('[data-testid="dev-preview-server-badge"]')?.textContent).toContain('Server · Live Browser')
+      expect(host.querySelector('[data-testid="dev-preview-browser-setup"]')?.textContent).toContain('Browser on the server isn’t enabled')
     } finally {
       act(() => root.unmount())
       host.remove()

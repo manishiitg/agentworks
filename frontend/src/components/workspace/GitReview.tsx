@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
-import { PanelLeft, RefreshCw } from 'lucide-react'
+import { PanelLeft, RefreshCw, Wrench } from 'lucide-react'
 import { ChangesCommit } from './ChangesCommit'
 import { chatFileDragProps } from '../../utils/chatFileDrag'
 import { HideTestsSwitch } from './HideTestsSwitch'
@@ -7,7 +7,7 @@ import { isTestPath, useHideTests } from '../../utils/hideTests'
 import { ReplyFileViewer } from './ReplyFileViewer'
 import { ConflictSection, type AskAgent, type RunAction } from './GitExtras'
 import { WorktreeScripts } from './WorktreeScripts'
-import { gitActionError, workspaceGitApi, type GitBranchCompare, type GitChangedFile, type GitRepo } from '../../services/workspaceGit'
+import { gitActionError, requestOpenDevPreview, workspaceGitApi, type GitBranchCompare, type GitChangedFile, type GitRepo } from '../../services/workspaceGit'
 import { shownFilePath } from '../../utils/replyFileChanges'
 import type { DiffLineAnchor } from '../ui/DiffRenderer'
 import { selectDiffReviewBatch, useDiffReviewBatchStore } from '../../stores/useDiffReviewBatchStore'
@@ -81,17 +81,31 @@ export function GitReview({ workspacePath, sessionId, tabId, repos, recentRepos,
 
   const visibleRepos = repoRoot === null ? repos : repos.filter(item => item.root === repoRoot)
   const [hideTests, setHideTests] = useHideTests()
+  const [actionsOpen, setActionsOpen] = useState(false)
+  const [setupRepoRoot, setSetupRepoRoot] = useState<string>('')
   // Commit acts on one repository: the chosen one, or the only one with changes.
   const changedRepos = repos.filter(item => item.files.length > 0)
   const commitRepo = repoRoot !== null || scope === 'branch' ? repo : changedRepos.length === 1 ? changedRepos[0] : repos.length === 1 ? repos[0] : null
   // Repo setup / actions strip acts on the checkout being reviewed (worktree or main checkout).
-  // Main checkouts stay quiet when no .agentworks/worktree.json exists and never show Set up / Finish.
+  // At rest, main checkouts stay quiet when no .agentworks/worktree.json exists; clicking "Setup & actions"
+  // opens the panel explicitly on any checkout (including multi-repo All worktrees with a repo picker, #4926).
   const visibleWorktrees = visibleRepos.filter(item => item.worktree)
   const activeScriptsRepo = scope === 'branch'
     ? repo
     : repoRoot !== null
       ? repo
       : commitRepo ?? (visibleWorktrees.length === 1 ? visibleWorktrees[0] : visibleRepos.length === 1 ? visibleRepos[0] : null)
+  const effectiveScriptsRepo = activeScriptsRepo ?? (actionsOpen ? (repos.find(item => item.root === setupRepoRoot) ?? repos[0] ?? null) : null)
+  const multiRepoSetupPicker = actionsOpen && !activeScriptsRepo && repos.length > 1 && effectiveScriptsRepo ? (
+    <select
+      aria-label="Choose repo for setup"
+      value={effectiveScriptsRepo.root}
+      onChange={event => setSetupRepoRoot(event.target.value)}
+      className="rounded border border-border bg-background px-1.5 py-0.5 text-[11px] text-foreground"
+    >
+      {repos.map(item => <option key={item.root} value={item.root}>{checkoutLabel(item)}</option>)}
+    </select>
+  ) : undefined
   const allRows: Row[] = scope === 'uncommitted'
     ? visibleRepos.flatMap(item => item.files.map(file => ({ repo: item.root, path: file.path, label: file.path.endsWith('/') ? 'New folder' : uncommittedLabel[file.status] ?? '' })))
     : (compare?.files ?? []).map(file => ({ repo: repo.root, path: file.path, label: file.status === 'added' ? 'Added' : file.status === 'deleted' ? 'Deleted' : '', added: file.added, removed: file.removed, binary: file.binary }))
@@ -198,6 +212,23 @@ export function GitReview({ workspacePath, sessionId, tabId, repos, recentRepos,
         )}
       </>}
       {compactMeta && <span className="truncate text-[11px] text-muted-foreground">{compactMeta}</span>}
+      {repos.length > 0 && (
+        <button
+          type="button"
+          data-testid="changes-setup-actions-button"
+          aria-expanded={actionsOpen}
+          title="View, run, or configure repo actions and worktree setup (.agentworks/worktree.json)"
+          onClick={() => setActionsOpen(open => !open)}
+          className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[11px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+            actionsOpen
+              ? 'border-primary/40 bg-primary/10 text-primary'
+              : 'border-border bg-background text-muted-foreground hover:bg-muted hover:text-foreground'
+          }`}
+        >
+          <Wrench className="h-3 w-3" aria-hidden="true" />
+          Setup &amp; actions
+        </button>
+      )}
       <div className="ml-auto flex items-center gap-2">
         <HideTestsSwitch hide={hideTests} onChange={setHideTests} />
         {commit}
@@ -205,15 +236,18 @@ export function GitReview({ workspacePath, sessionId, tabId, repos, recentRepos,
       </div>
     </div>
 
-    {activeScriptsRepo && <WorktreeScripts
-      key={activeScriptsRepo.root}
+    {effectiveScriptsRepo && <WorktreeScripts
+      key={effectiveScriptsRepo.root}
       workspacePath={workspacePath}
-      repo={activeScriptsRepo.root}
+      repo={effectiveScriptsRepo.root}
       tabId={tabId}
-      worktreeLabel={scope === 'uncommitted' && repoRoot === null && visibleRepos.length > 1 ? repoName(activeScriptsRepo.root) : undefined}
+      showWhenEmpty={actionsOpen}
+      repoPicker={multiRepoSetupPicker}
+      onOpenPreviewTab={() => requestOpenDevPreview({ repo: effectiveScriptsRepo.root })}
+      worktreeLabel={scope === 'uncommitted' && repoRoot === null && visibleRepos.length > 1 ? repoName(effectiveScriptsRepo.root) : undefined}
       className="mx-2.5 mt-2"
       onChanged={() => {
-        if (repoRoot === activeScriptsRepo.root) setRepoRoot(null)
+        if (repoRoot === effectiveScriptsRepo.root) setRepoRoot(null)
         setSelected(null)
         refresh()
       }}
