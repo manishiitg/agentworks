@@ -6,7 +6,6 @@ import { useChatStore, type ChatTab } from '../stores/useChatStore'
 import { useLiveRefetch } from '../hooks/useLiveRefetch'
 import { NeedCard } from '../products/work/ActivitySection'
 import type { TeamNeed, TeamNeedAnswer } from '../products/work/TeamActivity'
-import type { TaskFileContent } from '../products/work/TaskAttachments'
 import { codingAgentQuestionCards, questionsOfThisTurn, withClosedQuestions, type CodingAgentQuestionPrompt } from '../utils/codingAgentQuestions'
 import { runtimeNeedsUserInput, sessionRuntimeStatus } from '../utils/runtimeActivity'
 import { crewProjectLabel } from '../utils/globalActivityPresentation'
@@ -27,14 +26,6 @@ export type LocalPromptNeed = {
   agentName: string
   projectName: string
   prompt: CodingAgentQuestionPrompt
-}
-
-export type MonitorTeamNeedEntry = {
-  key: string
-  teamName: string
-  need: TeamNeed
-  onAnswer: (need: string, button: string, helper?: string, comment?: string) => Promise<TeamNeedAnswer>
-  openFile?: (need: string, file: { id: string; name: string }) => Promise<TaskFileContent>
 }
 
 const APPROVAL_LABELS: Record<string, string> = {
@@ -136,14 +127,13 @@ export function useSoloNeedsYou() {
 export const MonitorNeedsYouSection: React.FC<{
   localPrompts: LocalPromptNeed[]
   soloNeeds: SoloNeedItem[]
-  teamNeeds: MonitorTeamNeedEntry[]
   onAnswerSoloNeed: (need: string, button: string, helper?: string, comment?: string) => Promise<TeamNeedAnswer>
   onOpenTab: (tabId: string) => void
   onPromptClosed: (promptId: string) => void
-}> = ({ localPrompts, soloNeeds, teamNeeds, onAnswerSoloNeed, onOpenTab, onPromptClosed }) => {
+}> = ({ localPrompts, soloNeeds, onAnswerSoloNeed, onOpenTab, onPromptClosed }) => {
   const [busyId, setBusyId] = useState<string | null>(null)
   const [promptErrors, setPromptErrors] = useState<Record<string, string>>({})
-  const totalCount = localPrompts.length + soloNeeds.length + teamNeeds.length
+  const totalCount = localPrompts.length + soloNeeds.length
   if (totalCount === 0) return null
 
   const answerPrompt = async (item: LocalPromptNeed, rawLabel: string) => {
@@ -231,14 +221,6 @@ export const MonitorNeedsYouSection: React.FC<{
             key={`solo:${need.id}`}
             need={need}
             onAnswer={onAnswerSoloNeed}
-          />
-        ))}
-        {teamNeeds.map(entry => (
-          <NeedCard
-            key={`team:${entry.key}`}
-            need={entry.need}
-            onAnswer={entry.onAnswer}
-            openFile={entry.openFile}
           />
         ))}
       </ol>
