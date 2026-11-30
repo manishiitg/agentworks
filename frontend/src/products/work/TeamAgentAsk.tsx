@@ -224,7 +224,7 @@ function TeamPairComposer({
   setError('')
  }
 
- const send = async () => {
+ const send = async (deliveryMode: 'steer' | 'queue' = 'steer') => {
   const text = draft.trim()
   if ((!text && !files.length) || sending) return
   setSending(true)
@@ -233,7 +233,7 @@ function TeamPairComposer({
    const attachments = files.length
     ? await Promise.all(files.map(async file => ({ file_name: file.name, file_base64: await fileBase64(file) })))
     : undefined
-   await crewPairSend(target, agentId, text, `pair-${randomUUID()}`, attachments)
+   await crewPairSend(target, agentId, text, `pair-${randomUUID()}`, attachments, deliveryMode)
    setDraft('')
    setFiles([])
    loadQueue()
@@ -287,8 +287,19 @@ function TeamPairComposer({
       value={draft}
       onChange={event => setDraft(event.target.value)}
       onPaste={event => { const images = getClipboardImageFiles(event.clipboardData); if (images.length && !sending) { event.preventDefault(); addFiles(images) } }}
-      onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void send() } }}
-      placeholder={working ? `Queue a message in ${name}…` : `Message in ${name}… (everyone here sees it)`}
+      onKeyDown={event => {
+       if (event.key !== 'Enter' || event.nativeEvent.isComposing) return
+       if ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && working) {
+        event.preventDefault()
+        void send('queue')
+        return
+       }
+       if (!event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey) {
+        event.preventDefault()
+        void send('steer')
+       }
+      }}
+      placeholder={working ? `Message in ${name}… (↵ steer · ⌘↵ queue)` : `Message in ${name}… (everyone here sees it)`}
       aria-label={`Message in ${name}`}
       disabled={sending}
      />
@@ -298,7 +309,7 @@ function TeamPairComposer({
        {runtimeLabel && <span title={`Only ${person} can change engine, model or settings`} className="inline-flex min-w-0 max-w-48 items-center gap-1 truncate px-1 text-[11px] text-muted-foreground"><CodingCliIcon provider={runtime?.cli || runtime?.engine || 'terminal'} className="inline-flex h-3 w-3 shrink-0 items-center" /><span className="truncate">{runtimeLabel}</span></span>}
       </span>
       <span className="flex shrink-0 items-center gap-1">
-       <Button type="submit" variant="ghost" size="xs" aria-label={sending ? 'Sending' : working ? 'Queue' : 'Send'} title={working ? 'Queue (Enter)' : 'Send (Enter)'} disabled={!canSend} className="w-6 border border-border px-0 text-primary hover:bg-muted [&_svg]:size-3.5">
+       <Button type="submit" variant="ghost" size="xs" aria-label={sending ? 'Sending' : 'Send'} title={working ? 'Send (Enter to steer, ⌘↵ to queue)' : 'Send (Enter)'} disabled={!canSend} className="w-6 border border-border px-0 text-primary hover:bg-muted [&_svg]:size-3.5">
         {sending ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" /> : <ArrowUp className="h-3.5 w-3.5" aria-hidden="true" />}
        </Button>
       </span>

@@ -215,7 +215,7 @@ func crewPairMacSocket(t crewTeam, project, ownerID string) *crewMacSocket {
 }
 
 // handleCrewTeamPairSend is POST /api/crew-teams/{project}/pair-send.
-// Accepts {agent_id, message, submission_id, attachments} ONLY — never model, mode, approval or setting overrides.
+// Accepts {agent_id, message, submission_id, delivery_mode, attachments} ONLY — never model, mode, approval or setting overrides.
 func (api *StreamingAPI) handleCrewTeamPairSend(w http.ResponseWriter, r *http.Request) {
 	if IsLocalMode() {
 		externalError(w, http.StatusConflict, "server_only", "Chat together runs through your company server.")
@@ -226,12 +226,18 @@ func (api *StreamingAPI) handleCrewTeamPairSend(w http.ResponseWriter, r *http.R
 		AgentID      string               `json:"agent_id"`
 		Message      string               `json:"message"`
 		SubmissionID string               `json:"submission_id,omitempty"`
+		DeliveryMode string               `json:"delivery_mode,omitempty"`
 		Attachments  []crewPairAttachment `json:"attachments,omitempty"`
 	}
 	decoder := json.NewDecoder(io.LimitReader(r.Body, crewPairMaxRequestBytes))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&in); err != nil {
 		externalError(w, http.StatusBadRequest, "invalid_request", "Write a message or attach a file to send in this chat.")
+		return
+	}
+	deliveryMode := strings.TrimSpace(in.DeliveryMode)
+	if !validChatDeliveryMode(deliveryMode) {
+		externalError(w, http.StatusBadRequest, "invalid_request", "delivery_mode must be steer or queue.")
 		return
 	}
 	msg := strings.TrimSpace(in.Message)
@@ -279,6 +285,7 @@ func (api *StreamingAPI) handleCrewTeamPairSend(w http.ResponseWriter, r *http.R
 			Operation:       "pair_send",
 			Tab:             tab,
 			Message:         msg,
+			DeliveryMode:    deliveryMode,
 			PairAttachments: in.Attachments,
 			SubmissionID:    submissionID,
 			Caller:          admitted.senderID,
@@ -313,7 +320,7 @@ func (api *StreamingAPI) handleCrewTeamPairSend(w http.ResponseWriter, r *http.R
 	attribution := crewPairAttribution(admitted.senderID, admitted.senderName, msg, submissionID)
 	payload, _ := json.Marshal(AgentProfileChatRequest{
 		Message:         crewPairPromptWithAttachments(admitted.senderName, msg, attachmentPaths),
-		DeliveryMode:    "queue",
+		DeliveryMode:    deliveryMode,
 		ConversationKey: admitted.agent.ChatKey,
 	})
 	ctx := context.WithValue(r.Context(), UserContextKey, ownerClaims)

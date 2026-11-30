@@ -431,11 +431,12 @@ export function crewChatPresence(target: TeamTarget, agentId: string): Promise<{
   return teamRequest<{ people: ChatPresencePerson[] }>({ project: target.project, connection: target.connection }, `/chat-presence?agent_id=${encodeURIComponent(agentId)}`)
 }
 /** Send a message (and optional attachments) directly into a teammate's Chat together session (#4863). */
-export function crewPairSend(target: TeamTarget, agentId: string, message: string, submissionId?: string, attachments?: PairAttachment[]): Promise<unknown> {
+export function crewPairSend(target: TeamTarget, agentId: string, message: string, submissionId?: string, attachments?: PairAttachment[], deliveryMode?: 'steer' | 'queue'): Promise<unknown> {
   return teamRequest<unknown>({ project: target.project, connection: target.connection }, '/pair-send', 'POST', {
     agent_id: agentId,
     message,
     ...(submissionId ? { submission_id: submissionId } : {}),
+    ...(deliveryMode ? { delivery_mode: deliveryMode } : {}),
     ...(attachments?.length ? { attachments } : {}),
   })
 }

@@ -423,12 +423,17 @@ func (api *StreamingAPI) deliverQueryAsLiveInputNow(w http.ResponseWriter, r *ht
 			}
 			// The capture is bounded on its own; it must not use up the delivery time.
 			sessionInputCtx, sessionInputCancel := context.WithTimeout(r.Context(), liveCodingAgentDeliveryTimeout)
+			clearExpectedSender := func() {}
+			if len(attribution) > 0 && api.eventStore != nil {
+				clearExpectedSender = api.eventStore.ExpectAgentMessageSender(sessionID, message, attribution)
+			}
 			// The message's identity goes with it: if it has to wait for the turn's next step, the turn records it
 			// once under this identity, matching the person's bubble (PLAT-872-59).
 			delivery, err := retainedSession.SendIdentified(sessionInputCtx, withSessionMode(sessionModeFromContext(r.Context()), message),
 				mcpagent.QueuedMessageIdentity{ID: newSteerMessageID(), ClientID: clientMessageIDFromContext(r.Context())})
 			sessionInputCancel()
 			if err != nil {
+				clearExpectedSender()
 				if api.queueDeferredChatImage(w, r, sessionID, err) {
 					return true
 				}
@@ -444,6 +449,7 @@ func (api *StreamingAPI) deliverQueryAsLiveInputNow(w http.ResponseWriter, r *ht
 				writeLiveInputUncertain(w, r.Header.Get("Idempotency-Key"), err)
 				return true
 			} else if delivery.Status == mcpagent.UserMessageDeliveryStatusSentToCLI {
+				clearExpectedSender()
 				provider := string(delivery.Provider)
 				noteLiveInputDelivered(sessionID, string(delivery.Provider), message, withSessionMode(sessionModeFromContext(r.Context()), message))
 				messageID := api.recordAttributedRetainedLiveInput(attribution, sessionID, message, provider, clientMessageIDFromContext(r.Context()), true, delivery.TurnID, deliveryStartedAt, queryID)

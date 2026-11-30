@@ -251,6 +251,10 @@ func (api *StreamingAPI) runDesktopCrewChat(ctx context.Context, project, pair s
 			if msg == "" && len(call.PairAttachments) == 0 {
 				return fail(400, "Write a message or attach a file first.")
 			}
+			deliveryMode := strings.TrimSpace(call.DeliveryMode)
+			if !validChatDeliveryMode(deliveryMode) {
+				return fail(400, "delivery_mode must be steer or queue.")
+			}
 			senderName := firstNonEmptyTrimmed(call.SenderName, call.Caller)
 			submissionID := firstNonEmptyTrimmed(call.SubmissionID, "pair-"+call.ID)
 			attachmentPaths, err := api.saveCrewPairAttachments(ctx, claims, project, conversation.WorkspacePath, call.PairAttachments)
@@ -261,7 +265,7 @@ func (api *StreamingAPI) runDesktopCrewChat(ctx context.Context, project, pair s
 			ctx = context.WithValue(ctx, deliveredAgentMessageKey{}, attribution)
 			body, _ := json.Marshal(AgentProfileChatRequest{
 				Message:         crewPairPromptWithAttachments(senderName, msg, attachmentPaths),
-				DeliveryMode:    "queue",
+				DeliveryMode:    deliveryMode,
 				ConversationKey: conversation.ConversationKey,
 			})
 			req, _ := http.NewRequestWithContext(ctx, http.MethodPost, "http://localhost/api/agent-profiles/work/query", bytes.NewReader(body))
