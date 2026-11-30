@@ -695,7 +695,7 @@ func (api *StreamingAPI) routeCrewMacTabs(w http.ResponseWriter, r *http.Request
 		result := api.callCrewMac(r, project, crewChatCall{Operation: "tabs"})
 		var rows []AgentProfileSideChat
 		if result.Status != http.StatusOK || json.Unmarshal(result.Body, &rows) != nil {
-			log.Printf("[CREW_CHAT_RELAY] project=%s event=mac_tabs_unavailable status=%d", project, result.Status)
+			log.Printf("[CREW_CHAT_RELAY] project=%s event=mac_tabs_unavailable status=%d reason=%q", project, result.Status, crewChatRelayReason(result))
 			rows = nil
 		}
 		withDefault := r.URL.Query().Get("with_default") == "1"
@@ -758,4 +758,22 @@ func crewChatRequestSource(source string) string {
 func refuseCrewChatRead(w http.ResponseWriter, r *http.Request, project, session, code, reason string) {
 	log.Printf("[CHAT_ACCESS] event=refused project=%s session=%s viewer=%s reason=%s", project, session, GetUserIDFromContext(r.Context()), reason)
 	externalError(w, http.StatusForbidden, code, "You no longer have access to this chat.")
+}
+
+// crewChatRelayReason is the short why of a failed Mac call: the error the Mac or the relay gave, or that its reply was
+// not the expected JSON.
+func crewChatRelayReason(result crewChatResult) string {
+	var body struct {
+		Error string `json:"error"`
+	}
+	if result.Status == http.StatusOK {
+		return "reply not readable"
+	}
+	if json.Unmarshal(result.Body, &body) == nil && body.Error != "" {
+		if len(body.Error) > 160 {
+			return body.Error[:160]
+		}
+		return body.Error
+	}
+	return "no error given"
 }
