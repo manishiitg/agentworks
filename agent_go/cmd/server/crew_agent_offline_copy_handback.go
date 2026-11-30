@@ -220,7 +220,7 @@ func (api *StreamingAPI) handleCrewOfflineHandback(w http.ResponseWriter, r *htt
 		if len(pending) > 200 {
 			pending = pending[:200]
 		}
-		log.Printf("[AGENT_OFFLINE_COPY] project=%s agent=%s event=handback_read count=%d", project, agent, len(pending))
+		logOnChange("offline_handback_read|"+project+"|"+agent, "[AGENT_OFFLINE_COPY] project=%s agent=%s event=handback_read count=%d", project, agent, len(pending))
 		externalJSON(w, map[string]any{"records": pending, "text": crewOfflineReturnedText(pending)})
 	case "handback-ack":
 		if err := acknowledgeCrewOfflineReturns(project, agent, dir, in.crewOfflineBinding, in.IDs); err != nil {

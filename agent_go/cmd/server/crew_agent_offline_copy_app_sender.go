@@ -112,7 +112,7 @@ func (api *StreamingAPI) queueCrewOfflineAppProject(user, project string) {
 			err := api.syncCrewOfflineAppProjectNow(ctx, user, project)
 			cancel()
 			if err != nil {
-				log.Printf("[AGENT_OFFLINE_COPY] project=%s event=team_change_sync_failed error_type=%T", project, err)
+				log.Printf("[AGENT_OFFLINE_COPY] project=%s event=team_change_sync_failed reason=%s error_type=%T", project, crewOfflineErrorReason(err), err)
 			}
 			crewOfflineAppJobs.Lock()
 			again := job.again
@@ -170,23 +170,10 @@ func (api *StreamingAPI) syncCrewOfflineAppTurn(ctx context.Context, user, sessi
 			if errors.As(retErr, &remote) {
 				status = remote.Status
 			}
-			reason := "operation_failed"
-			switch {
-			case errors.Is(retErr, context.DeadlineExceeded):
-				reason = "deadline_exceeded"
-			case errors.Is(retErr, context.Canceled):
-				reason = "canceled"
-			case os.IsNotExist(retErr):
-				reason = "not_found"
-			case os.IsPermission(retErr):
-				reason = "permission_denied"
-			case remote != nil:
-				reason = "remote_refused"
-			}
 			// No raw error text: remote bodies, transcript/parser errors and
-			// OS paths may hold private content. Stage/status are enough to
+			// OS paths may hold private content. Stage/status/reason are enough to
 			// locate the failing boundary without logging that content.
-			log.Printf("[AGENT_OFFLINE_COPY] session=%s event=source_sync_failed stage=%s status=%d reason=%s error_type=%T retry=next_finished_turn", session, stage, status, reason, retErr)
+			log.Printf("[AGENT_OFFLINE_COPY] session=%s event=source_sync_failed stage=%s status=%d reason=%s error_type=%T retry=next_finished_turn", session, stage, status, crewOfflineErrorReason(retErr), retErr)
 		}
 	}()
 	records, err := defaultProductConversationRegistryStore().crewWorkspaceChats(ctx, user, workspace)
@@ -368,7 +355,7 @@ func sendCrewOfflineAppDelta(ctx context.Context, user string, c desktopConnecti
 			if errors.As(e, &remote) {
 				status = remote.Status
 			}
-			log.Printf("[AGENT_OFFLINE_COPY] session=%s event=chunks_upload_failed bytes=%d limit=%d status=%d revision=%d offset=%d retry=next_finished_turn", b.Session, frames.Len(), chunkBatchBytes, status, cursor.Revision, cursor.Offset)
+			log.Printf("[AGENT_OFFLINE_COPY] session=%s event=chunks_upload_failed bytes=%d limit=%d status=%d revision=%d offset=%d reason=%s retry=next_finished_turn", b.Session, frames.Len(), chunkBatchBytes, status, cursor.Revision, cursor.Offset, crewOfflineErrorReason(e))
 		}
 		frames.Reset()
 		return e
@@ -393,4 +380,26 @@ func sendCrewOfflineAppDelta(ctx context.Context, user string, c desktopConnecti
 	var ack crewOfflineCursor
 	err = crewTeamRemoteJSON(ctx, user, c, http.MethodPost, route+"commit", in, &ack)
 	return ack, err
+}
+
+// crewOfflineErrorReason classifies an offline-copy failure into a safe reason label without logging raw error text
+// (which can include remote bodies, transcript parser snippets, or OS paths).
+func crewOfflineErrorReason(err error) string {
+	var remote *crewRemoteHTTPError
+	switch {
+	case err == nil:
+		return "none"
+	case errors.Is(err, context.DeadlineExceeded):
+		return "deadline_exceeded"
+	case errors.Is(err, context.Canceled):
+		return "canceled"
+	case os.IsNotExist(err):
+		return "not_found"
+	case os.IsPermission(err):
+		return "permission_denied"
+	case errors.As(err, &remote):
+		return "remote_refused"
+	default:
+		return "operation_failed"
+	}
 }

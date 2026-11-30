@@ -69,7 +69,7 @@ func (api *StreamingAPI) captureCrewHandoffConversation(ctx context.Context, cla
 		if strict {
 			return nil, fmt.Errorf("cannot publish this native session: %w", captureErr)
 		}
-		log.Printf("[CREW_HANDOFF] project=%s phase=capture mode=archive native_unavailable=%q", roots.ID, captureErr)
+		log.Printf("[CREW_HANDOFF] project=%s event=capture phase=capture mode=archive reason=%q", roots.ID, captureErr.Error())
 	} else {
 		out.Native = candidate
 		if validateCrewHandoffConversation(out) != nil {
@@ -86,7 +86,7 @@ func (api *StreamingAPI) captureCrewHandoffConversation(ctx context.Context, cla
 	if out.Native != nil {
 		mode = "native_candidate"
 	}
-	log.Printf("[CREW_HANDOFF] project=%s phase=capture mode=%s conversation=%s messages=%d", roots.ID, mode, out.ConversationID, len(out.History))
+	log.Printf("[CREW_HANDOFF] project=%s event=capture phase=capture mode=%s conversation=%s messages=%d", roots.ID, mode, out.ConversationID, len(out.History))
 	return out, nil
 }
 

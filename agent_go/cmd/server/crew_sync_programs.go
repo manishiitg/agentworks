@@ -379,7 +379,7 @@ func (api *StreamingAPI) importCrewNativeInto(ctx context.Context, claims *UserC
 	if e != nil {
 		return nil, e
 	}
-	log.Printf("[CREW_HANDOFF] project=%s phase=import mode=native_candidate provider=%s transport=%s native_session=%s", roots.ID, b.Provider, b.Transport, b.SessionID)
+	log.Printf("[CREW_HANDOFF] project=%s event=import phase=import mode=native_candidate provider=%s transport=%s native_session=%s", roots.ID, b.Provider, b.Transport, b.SessionID)
 	return crewNativeRuntime(current, session, b, cwd, runtimeDir), nil
 }
 

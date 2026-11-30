@@ -68,7 +68,7 @@ func (api *StreamingAPI) syncCrewOfflineServerTurn(ctx context.Context, user, se
 	// This never provisions a home or captures an otherwise private source.
 	if _, e := crewOfflineServerOwner(ctx, user, record, t); e == nil {
 		if _, e := crewOfflineCloudHandback(ctx, user, record); e != nil {
-			log.Printf("[AGENT_OFFLINE_COPY] project=%s session=%s event=handback_skipped reason=cloud_source_unavailable", project, session)
+			logOnChange("offline_handback_skip|"+project+"|"+session, "[AGENT_OFFLINE_COPY] project=%s session=%s event=handback_skipped reason=cloud_source_unavailable", project, session)
 		}
 	}
 	a, err := crewOfflineServerSource(ctx, user, record, t)
@@ -79,7 +79,7 @@ func (api *StreamingAPI) syncCrewOfflineServerTurn(ctx context.Context, user, se
 	log.Printf("[AGENT_OFFLINE_COPY] project=%s agent=%s session=%s event=server_capture_started", project, a.ID, session)
 	defer func() {
 		if retErr != nil {
-			log.Printf("[AGENT_OFFLINE_COPY] project=%s agent=%s session=%s event=server_capture_failed stage=%s", project, a.ID, session, stage)
+			log.Printf("[AGENT_OFFLINE_COPY] project=%s agent=%s session=%s event=server_capture_failed stage=%s reason=%s error_type=%T", project, a.ID, session, stage, crewOfflineErrorReason(retErr), retErr)
 		} else {
 			log.Printf("[AGENT_OFFLINE_COPY] project=%s agent=%s session=%s event=server_capture_finished", project, a.ID, session)
 		}

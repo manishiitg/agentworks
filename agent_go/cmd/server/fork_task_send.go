@@ -59,7 +59,7 @@ func placeBesideMaker(ctx context.Context, userID string, project codeChatProjec
 	store := defaultProductConversationRegistryStore()
 	parent := project.Self.forkedFromKey
 	if _, err := store.setChatContextOptions(ctx, userID, project.ProfileID, key, chatContextChange{ForkedFrom: &parent}, userID); err != nil {
-		log.Printf("[CHAT_FORK] %s: could not place it beside %s: %v", key, project.Self.Key, err)
+		log.Printf("[CHAT_FORK] key=%s maker=%s event=place_beside_failed err=%q", key, project.Self.Key, err.Error())
 		return
 	}
 	if parent != "" {
@@ -67,7 +67,7 @@ func placeBesideMaker(ctx context.Context, userID string, project codeChatProjec
 	}
 	if groups, err := store.agentGroups(ctx, userID, project.ProfileID, project.ProjectID); err == nil && groups[project.Self.Key] != "" {
 		if _, err := store.editAgentGroups(ctx, userID, project.ProfileID, project.ProjectID, agentGroupEdit{Op: "move", Key: key, Group: groups[project.Self.Key]}); err != nil {
-			log.Printf("[CHAT_FORK] %s: could not put it in %s's group: %v", key, project.Self.Key, err)
+			log.Printf("[CHAT_FORK] key=%s maker=%s event=place_group_failed err=%q", key, project.Self.Key, err.Error())
 		}
 	}
 }
@@ -99,7 +99,7 @@ func (api *StreamingAPI) sendStartTask(ctx context.Context, userID string, proje
 		if _, err := api.registerHostedBridgeChat(ctx, userID, hostedBridgeBinding{Profile: project.ProfileID, Project: project.ProjectID, Chat: key}); err == nil {
 			address = bridgeChatAddress(userID, project.ProfileID, project.ProjectID, key)
 		} else {
-			log.Printf("[CHAT_FORK] %s: task not sent, address unavailable: %v", key, err)
+			log.Printf("[CHAT_FORK] key=%s event=task_send_failed reason=address_unavailable err=%q", key, err.Error())
 		}
 	}
 	if address != "" && messages != nil && messages.send != nil {
@@ -111,7 +111,7 @@ func (api *StreamingAPI) sendStartTask(ctx context.Context, userID string, proje
 		if err == nil && own {
 			out["task_sent"] = true
 			out["next"] = "It is working on the task as its own agent and does not report back to you. Tell the person it has started and where to find it."
-			log.Printf("[CHAT_FORK] %s: task sent to its own agent, no reply expected", key)
+			log.Printf("[CHAT_FORK] key=%s event=task_sent own=true", key)
 			return out
 		}
 		if err == nil {
@@ -121,10 +121,10 @@ func (api *StreamingAPI) sendStartTask(ctx context.Context, userID string, proje
 			}
 			out["task_sent"] = true
 			out["next"] = "It is working on the task; its answer comes back to you in that inbox. Tell the person it has started."
-			log.Printf("[CHAT_FORK] %s: task sent as an ask", key)
+			log.Printf("[CHAT_FORK] key=%s event=task_sent own=false", key)
 			return out
 		}
-		log.Printf("[CHAT_FORK] %s: task not sent: %v", key, err)
+		log.Printf("[CHAT_FORK] key=%s event=task_send_failed err=%q", key, err.Error())
 		out["task_error"] = err.Error()
 	}
 	out["task_sent"] = false
@@ -229,7 +229,7 @@ func placeInGroup(ctx context.Context, userID string, project codeChatProject, k
 	store := defaultProductConversationRegistryStore()
 	top := ""
 	if _, err := store.setChatContextOptions(ctx, userID, project.ProfileID, key, chatContextChange{ForkedFrom: &top}, userID); err != nil {
-		log.Printf("[CHAT_FORK] %s: could not take it out from under its maker for group %q: %v", key, group, err)
+		log.Printf("[CHAT_FORK] key=%s group=%q event=group_unparent_failed err=%q", key, group, err.Error())
 		out["group_error"] = "It was made, but could not be put in the group; use sessions action=group."
 		return
 	}
@@ -240,7 +240,7 @@ func placeInGroup(ctx context.Context, userID string, project codeChatProject, k
 		}
 	}
 	if _, err := store.editAgentGroups(ctx, userID, project.ProfileID, project.ProjectID, edit); err != nil {
-		log.Printf("[CHAT_FORK] %s: could not put it in group %q: %v", key, group, err)
+		log.Printf("[CHAT_FORK] key=%s group=%q event=group_move_failed err=%q", key, group, err.Error())
 		out["group_error"] = err.Error()
 		return
 	}
@@ -272,6 +272,6 @@ func setFirstTurnNote(ctx context.Context, userID string, project codeChatProjec
 		return
 	}
 	if _, err := defaultProductConversationRegistryStore().setChatContextOptions(ctx, userID, project.ProfileID, key, chatContextChange{ForkNote: &note}, userID); err != nil {
-		log.Printf("[CHAT_FORK] %s: could not set its first-turn note: %v", key, err)
+		log.Printf("[CHAT_FORK] key=%s event=first_turn_note_failed err=%q", key, err.Error())
 	}
 }
