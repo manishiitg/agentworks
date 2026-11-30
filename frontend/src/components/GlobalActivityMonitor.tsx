@@ -511,7 +511,7 @@ export const GlobalActivityMonitor: React.FC<{ slot: HTMLElement | null; onSumma
                 : formatLiveStepLabel(session.current_execution_name)
                   || (querySnippet && querySnippet !== title ? querySnippet : '')
                   || (origin !== 'Chat' ? origin : 'Working…')
-              const stepText = projectLabel && projectLabel !== title ? `${projectLabel} · ${liveAction}` : liveAction
+              const stepText = liveAction
               const jumpToRow = () => { selectSession(session) }
               return (
                 <div
@@ -541,7 +541,10 @@ export const GlobalActivityMonitor: React.FC<{ slot: HTMLElement | null; onSumma
                   </span>
                   <div className="flex min-w-0 flex-1 flex-col gap-0.5">
                     <div className="flex min-w-0 items-center gap-2">
-                      <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-foreground">{title}</span>
+                      <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-foreground">
+                        {title}
+                        {projectLabel && projectLabel !== title && <span className="ml-1.5 text-[11.5px] font-normal text-muted-foreground">{projectLabel}</span>}
+                      </span>
                       {gitLabel && <span className="hidden max-w-[140px] shrink-0 truncate font-mono text-[10.5px] text-muted-foreground sm:inline" title={gitLabel}>{gitLabel}</span>}
                       <span className="flex shrink-0 items-center gap-2 text-[11px] tabular-nums text-muted-foreground">
                         {(elapsed || turnsLabel) && <span>{[elapsed, turnsLabel].filter(Boolean).join(' · ')}</span>}
