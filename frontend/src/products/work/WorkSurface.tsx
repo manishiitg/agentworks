@@ -1,6 +1,7 @@
 import { randomUUID } from '../../utils/randomUUID'
 import { remoteProjectConnection } from '../../utils/remoteSessions'
 import { takeQueuedTeammateAgent } from './openTeammateAgent'
+import { hasQueuedWorkSession, takeQueuedWorkSession } from './queuedWorkSession'
 import { captureChatIdentity, isChatIdentityCurrent } from '../../utils/chatIdentity'
 import { getRawActiveWorkspaceId } from '../../utils/desktopConnection'
 import { TerminalConversation, TerminalConversationHeader } from './TerminalConversation'
@@ -1032,7 +1033,7 @@ export function WorkChatTabs({ projectId, projectName, canonicalTabId, profileId
         const recent = [...listed].filter(chat => chat.can_write !== false)
           .sort((a, b) => (b.last_message_at || '').localeCompare(a.last_message_at || ''))[0] ?? listed[0]
         const recentTab = recent && Object.values(currentState.chatTabs).find(tab => tab.metadata?.agentProfileConversationKey === recent.conversation_key)
-        if (!canonicalTabId && (!active || !belongsToWorkProject(active, projectId)) && destination?.id === projectId && !destination.agent) {
+        if (!canonicalTabId && !hasQueuedWorkSession(projectId) && (!active || !belongsToWorkProject(active, projectId)) && destination?.id === projectId && !destination.agent) {
           if (recentTab) activateTab(recentTab.tabId)
         }
         // A different Crew's link can be checking access while this strip is
@@ -1059,6 +1060,14 @@ export function WorkChatTabs({ projectId, projectName, canonicalTabId, profileId
           const tab = Object.values(useChatStore.getState().chatTabs).find(item => item.metadata?.agentProfileProjectId === projectId && (item.metadata.agentProfileTabCanWrite === false || !!item.metadata.agentProfileOnlineProject) && (!detail.owner || item.metadata.agentProfileTabOwnerID === detail.owner) && (item.metadata.agentProfileConversationKey === detail.key || item.metadata.agentProfileConversationKey?.endsWith(`:team:${detail.key}`)))
           if (tab) openAgentTab(tab.tabId)
           else useChatStore.getState().addToast('This agent’s chat is not available. Refresh the Team and try again.', 'error')
+        }
+
+        const queuedSession = takeQueuedWorkSession(projectId)
+        if (queuedSession) {
+          const tab = Object.values(useChatStore.getState().chatTabs).find(
+            item => belongsToWorkProject(item, projectId) && !item.metadata?.isViewOnly && item.sessionId === queuedSession.sessionId,
+          )
+          if (tab) openAgentTab(tab.tabId)
         }
 
       } catch {

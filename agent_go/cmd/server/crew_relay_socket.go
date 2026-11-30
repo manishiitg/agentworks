@@ -15,6 +15,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/gorilla/websocket"
+	"github.com/manishiitg/coding-agent-loop/agent_go/internal/livefeed"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/fsutil"
 	"github.com/manishiitg/coding-agent-loop/workspace/crewroot"
 )
@@ -41,6 +42,10 @@ type crewRelayMessage struct {
 	Since        int             `json:"since,omitempty"`
 	Event        json.RawMessage `json:"event,omitempty"`
 	State        string          `json:"state,omitempty"`
+	AgentName    string          `json:"agent_name,omitempty"`
+	Outcome      string          `json:"outcome,omitempty"`
+	TurnCount    int             `json:"turn_count,omitempty"`
+	CostUSD      float64         `json:"cost_usd,omitempty"`
 	LastLine     string          `json:"last_line,omitempty"`
 	At           string          `json:"at,omitempty"`
 	Call         *crewChatCall   `json:"call,omitempty"`
@@ -379,7 +384,13 @@ func (api *StreamingAPI) crewRelayHandle(ctx context.Context, sock *crewMacSocke
 	case "running":
 		// The Mac's own report that a turn started or ended in one of its chats (desktop_crew_relay_socket.go).
 		if msg.Conversation != "" && (msg.State == "running" || msg.State == "waiting" || msg.State == "idle") {
-			crewRelayStreams.setTurnState(sock.owner, msg.Project, msg.Conversation, msg.State)
+			crewRelayStreams.setTurnStateWithMeta(sock.owner, msg.Project, msg.Conversation, msg.State, crewRelayTurnMeta{
+				agentName: msg.AgentName,
+				outcome:   msg.Outcome,
+				lastLine:  msg.LastLine,
+				turnCount: msg.TurnCount,
+				costUSD:   msg.CostUSD,
+			})
 		}
 	case "event":
 		if msg.Conversation != "" && json.Valid(msg.Event) {
@@ -534,7 +545,48 @@ type crewRelayStream struct {
 	since   time.Time
 	// activityAt is the last actual activity report, separate from the start of a wait.
 	activityAt time.Time
-	subs       map[chan crewRelayBatch]struct{}
+	// finishedAt/finishedOutcome record the most recent natural turn finish (running/waiting -> idle),
+	// never fabricated on disconnect, so mobile Recently finished shows cross-project Mac completions (#4973).
+	finishedAt      time.Time
+	finishedOutcome string
+	agentName       string
+	lastLine        string
+	turnCount       int
+	costUSD         float64
+	subs            map[chan crewRelayBatch]struct{}
+}
+
+type crewRelayTurnMeta struct {
+	agentName string
+	outcome   string
+	lastLine  string
+	turnCount int
+	costUSD   float64
+}
+
+const crewRelayFinishedRetention = 24 * time.Hour
+
+func clampCrewRelayText(s string, maxRunes int) string {
+	s = strings.TrimSpace(s)
+	if s == "" || maxRunes <= 0 {
+		return ""
+	}
+	runes := []rune(s)
+	if len(runes) <= maxRunes {
+		return s
+	}
+	return string(runes[:maxRunes-1]) + "…"
+}
+
+func normalizeCrewRelayOutcome(outcome string) string {
+	switch strings.ToLower(strings.TrimSpace(outcome)) {
+	case "failed", "error":
+		return "failed"
+	case "stopped", "canceled", "cancelled":
+		return "stopped"
+	default:
+		return "completed"
+	}
 }
 
 type crewRelayStreamSet struct {
@@ -560,10 +612,27 @@ func (s *crewRelayStreamSet) get(key string) *crewRelayStream {
 // working or waiting for its person without anyone having it open (a chat's events reach the server only while
 // someone watches it).
 func (s *crewRelayStreamSet) setTurnState(owner, project, conversation, state string) {
+	s.setTurnStateWithMeta(owner, project, conversation, state, crewRelayTurnMeta{})
+}
+
+func (s *crewRelayStreamSet) setTurnStateWithMeta(owner, project, conversation, state string, meta crewRelayTurnMeta) {
 	s.Lock()
+	now := time.Now()
 	stream := s.get(owner + "/" + project + "/" + conversation)
-	stream.last = time.Now()
-	stream.activityAt = stream.last
+	stream.last = now
+	stream.activityAt = now
+	if name := clampCrewRelayText(meta.agentName, 120); name != "" {
+		stream.agentName = name
+	}
+	if line := clampCrewRelayText(meta.lastLine, 280); line != "" {
+		stream.lastLine = line
+	}
+	if meta.turnCount > 0 {
+		stream.turnCount = meta.turnCount
+	}
+	if meta.costUSD > 0 {
+		stream.costUSD = meta.costUSD
+	}
 	prevState := "idle"
 	if stream.waiting {
 		prevState = "waiting"
@@ -572,13 +641,21 @@ func (s *crewRelayStreamSet) setTurnState(owner, project, conversation, state st
 	}
 	running, waiting := state == "running", state == "waiting"
 	changed := stream.running != running || stream.waiting != waiting
+	if running || waiting {
+		stream.finishedAt = time.Time{}
+		stream.finishedOutcome = ""
+	} else if state == "idle" && (prevState == "running" || prevState == "waiting") {
+		stream.finishedAt = now
+		stream.finishedOutcome = normalizeCrewRelayOutcome(meta.outcome)
+	}
 	if changed {
-		stream.running, stream.waiting, stream.since = running, waiting, time.Now()
+		stream.running, stream.waiting, stream.since = running, waiting, now
 	}
 	s.Unlock()
 	if changed {
 		log.Printf("[CREW_RELAY] turn owner=%s project=%s conversation=%s state=%s", sanitizeUserIDForPath(owner), project, conversation, state)
 		go publishCrewPanelChanged(project)
+		go livefeed.Default.PublishProject(livefeed.Sessions, project)
 		go pushCrewTeamBusy(project)
 		go notifyMacRelayTurn(owner, project, conversation, prevState, state)
 	}
@@ -599,26 +676,38 @@ func (s *crewRelayStreamSet) clearRunning(owner, project string) bool {
 }
 
 type crewRelayActiveTurn struct {
-	project      string
-	conversation string
-	running      bool
-	waiting      bool
-	since        time.Time
-	activityAt   time.Time
+	project         string
+	conversation    string
+	running         bool
+	waiting         bool
+	since           time.Time
+	activityAt      time.Time
+	finishedAt      time.Time
+	finishedOutcome string
+	agentName       string
+	lastLine        string
+	turnCount       int
+	costUSD         float64
 }
 
-// activeForOwner returns live running or waiting relayed Mac turns belonging strictly to owner,
-// so mobile Active and Needs-you views reflect pending Mac turns without opening each chat first (#4936).
+// activeForOwner returns live running/waiting and recently finished (24h) relayed Mac turns belonging strictly to owner,
+// so mobile Active, Needs-you, and Recently finished views reflect cross-project Mac work without opening each chat (#4936, #4973).
 func (s *crewRelayStreamSet) activeForOwner(owner string) []crewRelayActiveTurn {
 	if owner == "" {
 		return nil
 	}
 	s.Lock()
 	defer s.Unlock()
+	now := time.Now()
 	prefix := owner + "/"
 	var out []crewRelayActiveTurn
 	for key, stream := range s.streams {
-		if (!stream.running && !stream.waiting) || !strings.HasPrefix(key, prefix) {
+		if !strings.HasPrefix(key, prefix) {
+			continue
+		}
+		live := stream.running || stream.waiting
+		recentlyFinished := !live && !stream.finishedAt.IsZero() && now.Sub(stream.finishedAt) <= crewRelayFinishedRetention
+		if !live && !recentlyFinished {
 			continue
 		}
 		rest := strings.TrimPrefix(key, prefix)
@@ -627,12 +716,18 @@ func (s *crewRelayStreamSet) activeForOwner(owner string) []crewRelayActiveTurn 
 			continue
 		}
 		out = append(out, crewRelayActiveTurn{
-			project:      project,
-			conversation: conversation,
-			running:      stream.running,
-			waiting:      stream.waiting,
-			since:        stream.since,
-			activityAt:   stream.activityAt,
+			project:         project,
+			conversation:    conversation,
+			running:         stream.running,
+			waiting:         stream.waiting,
+			since:           stream.since,
+			activityAt:      stream.activityAt,
+			finishedAt:      stream.finishedAt,
+			finishedOutcome: stream.finishedOutcome,
+			agentName:       stream.agentName,
+			lastLine:        stream.lastLine,
+			turnCount:       stream.turnCount,
+			costUSD:         stream.costUSD,
 		})
 	}
 	return out

@@ -9,9 +9,16 @@ import {
   type CodingAgentQuestionPrompt,
 } from './codingAgentQuestions'
 import { currentNextStepsEvent, nextStepsOf, type NextSteps } from './nextSteps'
+import { isProductProjectSession, isVisibleActivitySession } from './activitySessions'
+import { finishedAtMs, finishedStatusKind } from './processMonitorFormat'
 import { runtimeNeedsUserInput, sessionRuntimeStatus } from './runtimeActivity'
+import { isInternalChildSession } from './workflowSessionKinds'
 
 export type MobileCompanionTab = 'needs' | 'active' | 'chat' | 'changes'
+export type MobileProjectScope = 'all' | 'current'
+
+export const MOBILE_RECENTLY_FINISHED_WINDOW_MS = 24 * 60 * 60_000
+export const MOBILE_RECENTLY_FINISHED_INITIAL_LIMIT = 5
 
 export interface StepUsageBadge {
   /** Full text shown on Need cards and approval headers, e.g. "Last step: 6 turns · $0.14". */
@@ -34,6 +41,7 @@ export type UnifiedNeedItem =
       tabId: string
       sessionId: string
       agentName: string
+      projectId?: string
       projectName: string
       cli?: string
       prompt: CodingAgentQuestionPrompt
@@ -45,6 +53,7 @@ export type UnifiedNeedItem =
       tabId?: string
       sessionId: string
       agentName: string
+      projectId?: string
       projectName: string
       cli?: string
       waitingMessage: string
@@ -58,6 +67,7 @@ export type UnifiedNeedItem =
       sessionId: string
       eventId: string
       agentName: string
+      projectId?: string
       projectName: string
       cli?: string
       steps: NextSteps
@@ -70,9 +80,47 @@ export type UnifiedNeedItem =
       teamTarget: TeamTarget
       teamName: string
       agentName: string
+      projectId?: string
       projectName: string
       stepStat: StepUsageBadge | null
     }
+
+export interface RecentlyFinishedItem {
+  id: string
+  sessionId: string
+  tabId?: string
+  projectId?: string
+  projectName: string
+  agentName: string
+  cli?: string
+  outcome: 'completed' | 'failed' | 'stopped'
+  finishedAtMs: number
+  summary: string
+  stepStat: StepUsageBadge | null
+  unread: boolean
+  session?: ActiveSessionInfo
+}
+
+export function matchesMobileScope(
+  itemProjectId: string | undefined | null,
+  scope: MobileProjectScope,
+  currentProjectId?: string | null,
+): boolean {
+  if (scope === 'all' || !currentProjectId) return true
+  return itemProjectId === currentProjectId
+}
+
+export function formatRelativeTimeShort(timestampMs: number, now = Date.now()): string {
+  if (!Number.isFinite(timestampMs) || timestampMs <= 0) return ''
+  const diffSec = Math.max(0, Math.floor((now - timestampMs) / 1000))
+  if (diffSec < 45) return 'just now'
+  const mins = Math.floor(diffSec / 60)
+  if (mins < 60) return `${mins}m ago`
+  const hours = Math.floor(mins / 60)
+  if (hours < 24) return `${hours}h ago`
+  const days = Math.floor(hours / 24)
+  return `${days}d ago`
+}
 
 const VALID_TABS: ReadonlySet<string> = new Set(['needs', 'active', 'chat', 'changes'])
 
@@ -202,7 +250,67 @@ export interface CollectUnifiedNeedsInput {
   teamNeeds: TeamNeedSource[]
   closedQuestionIds?: ReadonlySet<string>
   dismissedChoiceIds?: ReadonlySet<string>
+  currentProjectId?: string
   defaultProjectName?: string
+  projectNamesById?: ReadonlyMap<string, string>
+}
+
+export function mobileTabProjectId(tab?: Pick<ChatTab, 'metadata'> | null): string | undefined {
+  const explicit = tab?.metadata?.agentProfileProjectId?.trim()
+  if (explicit) return explicit
+  const key = tab?.metadata?.agentProfileConversationKey?.trim()
+  if (!key) return undefined
+  return key.split(':')[0]?.trim() || undefined
+}
+
+export function mobileSessionProjectId(
+  session?: Pick<ActiveSessionInfo, 'session_id' | 'preset_query_id' | 'crew_project_id'> | null,
+  tab?: Pick<ChatTab, 'metadata'> | null,
+): string | undefined {
+  if (session?.crew_project_id?.trim()) return session.crew_project_id.trim()
+  const fromTab = mobileTabProjectId(tab)
+  if (fromTab) return fromTab
+  const preset = session?.preset_query_id?.trim()
+  if (preset) return preset
+  if (session?.session_id?.startsWith('work:project:')) {
+    return session.session_id.slice('work:project:'.length).split(':')[0]?.trim() || undefined
+  }
+  return undefined
+}
+
+function isWorkLikeSession(session: Pick<ActiveSessionInfo, 'session_id' | 'workspace_path' | 'crew_project_id'>): boolean {
+  if (session.crew_project_id) return true
+  if (session.session_id.startsWith('work:project:')) return true
+  const workspace = (session.workspace_path || '').trim().replace(/\\/g, '/').replace(/^\/+|\/+$/g, '')
+  return /^Crew\/[^/]+(?:\/|$)/i.test(workspace)
+}
+
+function resolveProjectName(
+  projectId: string | undefined,
+  session: ActiveSessionInfo | undefined,
+  projectNamesById: ReadonlyMap<string, string> | undefined,
+  currentProjectId: string | undefined,
+  defaultProjectName: string | undefined,
+): string {
+  const preset = session?.preset_name?.trim()
+  if (preset) return preset
+  if (projectId) {
+    const mapped = projectNamesById?.get(projectId)?.trim()
+    if (mapped) return mapped
+    if (projectId === currentProjectId && defaultProjectName?.trim()) return defaultProjectName.trim()
+  }
+  return defaultProjectName?.trim() || 'Project'
+}
+
+function isExcludedMobileTab(tab: ChatTab): boolean {
+  return Boolean(
+    tab.metadata?.isViewOnly ||
+      tab.metadata?.isScheduledRun ||
+      tab.metadata?.isBotRun ||
+      tab.metadata?.isExecutionRun ||
+      tab.metadata?.agentProfileTabCanWrite === false ||
+      tab.metadata?.agentProfileTabPinned === false,
+  )
 }
 
 function tabCliLabel(tab?: ChatTab, session?: ActiveSessionInfo): string | undefined {
@@ -257,7 +365,8 @@ export function collectUnifiedNeeds(input: CollectUnifiedNeedsInput): UnifiedNee
     const session = sessionById.get(tab.sessionId)
     const stepStat = extractLastStepStats(events, session)
     const agentName = tab.name?.trim() || session?.title?.trim() || 'Agent'
-    const projectName = input.defaultProjectName || 'Project'
+    const projectId = mobileSessionProjectId(session, tab) || input.currentProjectId
+    const projectName = resolveProjectName(projectId, session, input.projectNamesById, input.currentProjectId, input.defaultProjectName)
     const cli = tabCliLabel(tab, session)
 
     // 1. Pending coding_agent_question prompt when the tab/session is active or waiting.
@@ -285,6 +394,7 @@ export function collectUnifiedNeeds(input: CollectUnifiedNeedsInput): UnifiedNee
           tabId: tab.tabId,
           sessionId: tab.sessionId,
           agentName,
+          projectId,
           projectName,
           cli,
           prompt: pending,
@@ -306,6 +416,7 @@ export function collectUnifiedNeeds(input: CollectUnifiedNeedsInput): UnifiedNee
           sessionId: tab.sessionId,
           eventId: nextEvent.id,
           agentName,
+          projectId,
           projectName,
           cli,
           steps,
@@ -321,13 +432,15 @@ export function collectUnifiedNeeds(input: CollectUnifiedNeedsInput): UnifiedNee
     if (!runtimeNeedsUserInput(session)) continue
     const tab = tabBySessionId.get(session.session_id)
     const events = input.tabEvents[session.session_id]
+    const projectId = mobileSessionProjectId(session, tab)
     items.push({
       id: `waiting:${session.session_id}`,
       kind: 'waiting',
       tabId: tab?.tabId,
       sessionId: session.session_id,
       agentName: tab?.name?.trim() || session.title?.trim() || 'Agent',
-      projectName: session.preset_name?.trim() || input.defaultProjectName || 'Project',
+      projectId,
+      projectName: resolveProjectName(projectId, session, input.projectNamesById, input.currentProjectId, input.defaultProjectName),
       cli: tabCliLabel(tab, session),
       waitingMessage: session.waiting_message?.trim() || 'Waiting for your response in chat.',
       session,
@@ -347,10 +460,190 @@ export function collectUnifiedNeeds(input: CollectUnifiedNeedsInput): UnifiedNee
       teamTarget: entry.teamTarget,
       teamName: entry.teamName,
       agentName: entry.need.agent || 'Team agent',
+      projectId: entry.teamTarget.project,
       projectName: entry.teamName || input.defaultProjectName || 'Team',
       stepStat: null,
     })
   }
 
   return items.sort((a, b) => KIND_PRIORITY[a.kind] - KIND_PRIORITY[b.kind])
+}
+
+const TERMINAL_EVENT_TYPES = new Set([
+  'unified_completion',
+  'conversation_end',
+  'agent_end',
+  'conversation_error',
+  'agent_error',
+])
+
+function extractEventText(value: unknown, depth = 0): string {
+  if (depth > 3) return ''
+  const rec = asRecord(value)
+  if (!rec) return ''
+  for (const key of ['final_result', 'content', 'display_content', 'error', 'message', 'text']) {
+    const raw = rec[key]
+    if (typeof raw === 'string' && raw.trim()) return raw
+  }
+  for (const key of ['data', 'result', 'response']) {
+    const nested = extractEventText(rec[key], depth + 1)
+    if (nested) return nested
+  }
+  return ''
+}
+
+function cleanOneLineSummary(raw: string): string {
+  // Strip fenced ```next ... ``` blocks and markdown formatting noise to keep a crisp 1-line preview.
+  const withoutNext = raw.replace(/```next[\s\S]*?(?:```|$)/gi, '').trim()
+  if (!withoutNext) return ''
+  const firstLine =
+    withoutNext
+      .split(/\r?\n/)
+      .map(line => line.replace(/^#+\s*/, '').replace(/^[-*]\s+/, '').trim())
+      .find(Boolean) || ''
+  if (firstLine.length <= 140) return firstLine
+  return `${firstLine.slice(0, 139).trimEnd()}…`
+}
+
+export function extractLatestAssistantSummary(
+  events?: PollingEvent[],
+  session?: Pick<ActiveSessionInfo, 'last_line'> | null,
+  outcome: 'completed' | 'failed' | 'stopped' = 'completed',
+): string {
+  if (events && events.length > 0) {
+    for (let i = events.length - 1; i >= 0; i--) {
+      const event = events[i]
+      if (event.type === 'user_message') break
+      if (!event.type || !TERMINAL_EVENT_TYPES.has(event.type)) continue
+      const summary = cleanOneLineSummary(extractEventText(event.data))
+      if (summary) return summary
+    }
+  }
+  const fromSession = cleanOneLineSummary(session?.last_line || '')
+  if (fromSession) return fromSession
+  if (outcome === 'failed') return 'Turn stopped with an error. Tap to inspect.'
+  if (outcome === 'stopped') return 'Stopped before finishing.'
+  return 'Finished turn. Tap to open chat.'
+}
+
+export interface CollectRecentlyFinishedInput {
+  chatTabs: Record<string, ChatTab>
+  tabEvents: Record<string, PollingEvent[]>
+  activeSessions: ActiveSessionInfo[]
+  excludeSessionIds?: ReadonlySet<string>
+  seenFinishedAt?: Readonly<Record<string, number>>
+  scope: MobileProjectScope
+  currentProjectId?: string
+  defaultProjectName?: string
+  projectNamesById?: ReadonlyMap<string, string>
+  now?: number
+  windowMs?: number
+}
+
+/**
+ * Collects recently completed, failed, or stopped turns for the mobile Recently finished section.
+ * Works across all projects by default (combining backend activeSessionsCache — including relayed
+ * Mac turns — with any open non-archived writable tabs), strictly excluding running, waiting,
+ * teammate, archived, and internal child sessions.
+ */
+export function collectRecentlyFinished(input: CollectRecentlyFinishedInput): RecentlyFinishedItem[] {
+  const now = input.now ?? Date.now()
+  const windowMs = input.windowMs ?? MOBILE_RECENTLY_FINISHED_WINDOW_MS
+  const tabBySessionId = new Map<string, ChatTab>()
+  for (const tab of Object.values(input.chatTabs)) {
+    if (tab.sessionId) tabBySessionId.set(tab.sessionId, tab)
+  }
+
+  const bySession = new Map<string, RecentlyFinishedItem>()
+
+  // 1. Backend session cache (covers all projects + Mac relay turns even when tabs aren't mounted).
+  for (const session of input.activeSessions) {
+    const sid = session.session_id
+    if (!sid || input.excludeSessionIds?.has(sid)) continue
+    if (
+      isInternalChildSession({
+        parentSessionId: session.parent_session_id,
+        sessionKind: session.session_kind,
+      })
+    ) {
+      continue
+    }
+    if (isProductProjectSession(session) && !isWorkLikeSession(session)) continue
+    if (isVisibleActivitySession(session, now)) continue
+
+    const tab = tabBySessionId.get(sid)
+    if (tab && (tab.isStreaming || isExcludedMobileTab(tab))) continue
+
+    const doneAt = finishedAtMs(session)
+    if (doneAt <= 0 || now - doneAt > windowMs) continue
+
+    const projectId = mobileSessionProjectId(session, tab)
+    if (!matchesMobileScope(projectId, input.scope, input.currentProjectId)) continue
+
+    const outcome = finishedStatusKind(session)
+    const events = input.tabEvents[sid]
+    const seenAt = input.seenFinishedAt?.[sid] || 0
+    bySession.set(sid, {
+      id: `recent:${sid}`,
+      sessionId: sid,
+      tabId: tab?.tabId,
+      projectId,
+      projectName: resolveProjectName(projectId, session, input.projectNamesById, input.currentProjectId, input.defaultProjectName),
+      agentName: tab?.name?.trim() || session.title?.trim() || 'Agent',
+      cli: tabCliLabel(tab, session),
+      outcome,
+      finishedAtMs: doneAt,
+      summary: extractLatestAssistantSummary(events, session, outcome),
+      stepStat: extractLastStepStats(events, session),
+      unread: doneAt > seenAt,
+      session,
+    })
+  }
+
+  // 2. Open writable non-archived tabs with a recent terminal transcript event (fallback when cache doesn't have it).
+  for (const tab of Object.values(input.chatTabs)) {
+    const sid = tab.sessionId
+    if (!sid || tab.isStreaming || input.excludeSessionIds?.has(sid) || bySession.has(sid)) continue
+    if (isExcludedMobileTab(tab)) continue
+
+    const events = input.tabEvents[sid]
+    if (!events || events.length === 0) continue
+
+    let terminalEvent: PollingEvent | undefined
+    for (let i = events.length - 1; i >= 0; i--) {
+      const ev = events[i]
+      if (ev.type === 'user_message') break
+      if (ev.type && TERMINAL_EVENT_TYPES.has(ev.type)) {
+        terminalEvent = ev
+        break
+      }
+    }
+    if (!terminalEvent?.timestamp) continue
+    const doneAt = Date.parse(terminalEvent.timestamp)
+    if (!Number.isFinite(doneAt) || doneAt <= 0 || now - doneAt > windowMs) continue
+
+    const projectId = mobileTabProjectId(tab) || input.currentProjectId
+    if (!matchesMobileScope(projectId, input.scope, input.currentProjectId)) continue
+
+    const outcome: 'completed' | 'failed' =
+      terminalEvent.type === 'conversation_error' || terminalEvent.type === 'agent_error' ? 'failed' : 'completed'
+    const seenAt = input.seenFinishedAt?.[sid] || 0
+
+    bySession.set(sid, {
+      id: `recent:${sid}`,
+      sessionId: sid,
+      tabId: tab.tabId,
+      projectId,
+      projectName: resolveProjectName(projectId, undefined, input.projectNamesById, input.currentProjectId, input.defaultProjectName),
+      agentName: tab.name?.trim() || 'Agent',
+      cli: tabCliLabel(tab, undefined),
+      outcome,
+      finishedAtMs: doneAt,
+      summary: extractLatestAssistantSummary(events, undefined, outcome),
+      stepStat: extractLastStepStats(events, undefined),
+      unread: doneAt > seenAt,
+    })
+  }
+
+  return [...bySession.values()].sort((a, b) => b.finishedAtMs - a.finishedAtMs)
 }

@@ -267,3 +267,97 @@ func TestCollectActiveSessionsIncludesOwnerMacRelayTurns(t *testing.T) {
 		}
 	}
 }
+
+func TestCollectActiveSessionsIncludesOwnerMacRecentlyFinishedTurns(t *testing.T) {
+	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
+	t.Setenv("MULTI_USER_MODE", "true")
+	drainNotifyQueue()
+	t.Cleanup(func() {
+		crewRelayStreams.forget("owner-a", "proj-alpha")
+		crewRelayStreams.forget("owner-a", "proj-beta")
+		crewRelayStreams.forget("owner-b", "proj-foreign")
+		drainNotifyQueue()
+	})
+
+	// Cross-project completed turn with rich metadata.
+	crewRelayStreams.setTurnStateWithMeta("owner-a", "proj-alpha", "conv-ok", "running", crewRelayTurnMeta{
+		agentName: "Mobile & Remote Control",
+	})
+	crewRelayStreams.setTurnStateWithMeta("owner-a", "proj-alpha", "conv-ok", "idle", crewRelayTurnMeta{
+		agentName: "Mobile & Remote Control",
+		outcome:   "completed",
+		lastLine:  "Published mockup for review.",
+		turnCount: 4,
+		costUSD:   0.18,
+	})
+
+	// Second project failed turn.
+	crewRelayStreams.setTurnStateWithMeta("owner-a", "proj-beta", "conv-fail", "running", crewRelayTurnMeta{
+		agentName: "Deploy Watcher",
+	})
+	crewRelayStreams.setTurnStateWithMeta("owner-a", "proj-beta", "conv-fail", "idle", crewRelayTurnMeta{
+		agentName: "Deploy Watcher",
+		outcome:   "failed",
+		lastLine:  "Build exited with status 1.",
+		turnCount: 2,
+	})
+
+	// Foreign user's finished turn must never leak.
+	crewRelayStreams.setTurnState("owner-b", "proj-foreign", "conv-secret", "running")
+	crewRelayStreams.setTurnStateWithMeta("owner-b", "proj-foreign", "conv-secret", "idle", crewRelayTurnMeta{
+		agentName: "Secret Agent",
+		lastLine:  "Private summary",
+	})
+
+	// Disconnected running turn must NOT fabricate a finished turn.
+	crewRelayStreams.setTurnState("owner-a", "proj-beta", "conv-drop", "running")
+	crewRelayStreams.clearRunning("owner-a", "proj-beta")
+
+	api := &StreamingAPI{}
+	ctx := context.WithValue(t.Context(), UserContextKey, &UserClaims{UserID: "owner-a", Username: "owner-a"})
+	sessions := api.collectActiveSessions(ctx)
+
+	var foundOK, foundFail bool
+	for _, s := range sessions {
+		if s.SessionID == crewChatSessionID("proj-foreign", "conv-secret") {
+			t.Fatalf("leaked foreign owner's finished Mac turn: %+v", s)
+		}
+		if s.SessionID == crewChatSessionID("proj-beta", "conv-drop") {
+			t.Fatalf("disconnect fabricated a recently finished turn: %+v", s)
+		}
+		if s.SessionID == crewChatSessionID("proj-alpha", "conv-ok") {
+			foundOK = true
+			if s.Status != "completed" || s.DisplayStatus != "idle" || s.Title != "Mobile & Remote Control" || s.LastLine != "Published mockup for review." || s.TurnCount != 4 || s.CostUSD != 0.18 {
+				t.Fatalf("unexpected completed Mac session: %+v", s)
+			}
+			if s.RuntimeState == nil || s.RuntimeState.Phase != runtimePhaseCompleted || s.RuntimeState.CompletedAt == nil {
+				t.Fatalf("expected completed RuntimeState with CompletedAt, got %+v", s.RuntimeState)
+			}
+		}
+		if s.SessionID == crewChatSessionID("proj-beta", "conv-fail") {
+			foundFail = true
+			if s.Status != "failed" || s.Title != "Deploy Watcher" || s.LastLine != "Build exited with status 1." || s.TurnCount != 2 {
+				t.Fatalf("unexpected failed Mac session: %+v", s)
+			}
+			if s.RuntimeState == nil || s.RuntimeState.Phase != runtimePhaseFailed || s.RuntimeState.CompletedAt == nil {
+				t.Fatalf("expected failed RuntimeState with CompletedAt, got %+v", s.RuntimeState)
+			}
+		}
+	}
+	if !foundOK || !foundFail {
+		t.Fatalf("expected both completed (%t) and failed (%t) cross-project Mac turns", foundOK, foundFail)
+	}
+
+	// Starting a new turn clears finishedAt and returns status=running.
+	crewRelayStreams.setTurnStateWithMeta("owner-a", "proj-alpha", "conv-ok", "running", crewRelayTurnMeta{
+		agentName: "Mobile & Remote Control",
+	})
+	for _, s := range api.collectActiveSessions(ctx) {
+		if s.SessionID == crewChatSessionID("proj-alpha", "conv-ok") {
+			if s.Status != "running" || s.RuntimeState == nil || s.RuntimeState.Phase != runtimePhaseRunning || s.RuntimeState.CompletedAt != nil {
+				t.Fatalf("restarted turn should clear CompletedAt and return running, got %+v", s)
+			}
+		}
+	}
+}

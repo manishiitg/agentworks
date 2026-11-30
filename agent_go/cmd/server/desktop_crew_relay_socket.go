@@ -497,10 +497,21 @@ func (f *desktopRelayFollowers) watch(ctx context.Context, project, local, pair,
 // desktopCrewLastLine is the last line of the main chat's latest reply (or the
 // person's last message), for the phone's Crew list.
 func (api *StreamingAPI) desktopCrewLastLine(ctx context.Context, local, pair string) string {
+	return api.desktopCrewConversationLastLine(ctx, local, pair, "")
+}
+
+// desktopCrewConversationLastLine is the last line of one local Crew conversation's
+// latest reply (main chat when conversation is empty).
+func (api *StreamingAPI) desktopCrewConversationLastLine(ctx context.Context, local, pair, conversation string) string {
 	if local == "" {
 		return ""
 	}
-	result := api.runDesktopCrewChat(ctx, local, pair, crewChatCall{ID: "last-line", Operation: "events", Query: url.Values{"view": {"messages"}, "durable_chat": {"1"}, "limit": {"2"}}})
+	result := api.runDesktopCrewChat(ctx, local, pair, crewChatCall{
+		ID:             "last-line",
+		Operation:      "events",
+		ConversationID: conversation,
+		Query:          url.Values{"view": {"messages"}, "durable_chat": {"1"}, "limit": {"2"}},
+	})
 	if result.Status != 200 {
 		return ""
 	}

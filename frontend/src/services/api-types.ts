@@ -983,6 +983,7 @@ export interface ActiveSessionInfo {
   created_at: string
   query?: string
   title?: string
+  last_line?: string
   workflow_name?: string
   workflow_label?: string
   workspace_path?: string
