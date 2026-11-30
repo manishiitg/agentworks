@@ -86,6 +86,7 @@ import { ChatEmptyState, startInChat, useChatShareLines } from './ChatEmptyState
 import { chatSendMessageEvent } from './ChatContextItems'
 import { ProjectWelcome, useProjectWelcome } from './ProjectWelcome'
 import { onlineAgentSideChats, teamSideChats } from './teamApi'
+import { reportClientEvent } from '../../services/clientEvents'
 import { useTeammateChatIdentity } from './TeammateChatIdentity'
 import { TeamAgentAsk } from './TeamAgentAsk'
 import { TeammateChatBackup } from './TeammateChatBackup'
@@ -1057,9 +1058,12 @@ export function WorkChatTabs({ projectId, projectName, canonicalTabId, profileId
         const detail = pendingTeamAgent || takeQueuedTeammateAgent(projectId)
         if (detail) {
           pendingTeamAgent = undefined
-          const tab = Object.values(useChatStore.getState().chatTabs).find(item => item.metadata?.agentProfileProjectId === projectId && (item.metadata.agentProfileTabCanWrite === false || !!item.metadata.agentProfileOnlineProject) && (!detail.owner || item.metadata.agentProfileTabOwnerID === detail.owner) && (item.metadata.agentProfileConversationKey === detail.key || item.metadata.agentProfileConversationKey?.endsWith(`:team:${detail.key}`)))
+          const tab = Object.values(useChatStore.getState().chatTabs).find(item => item.metadata?.agentProfileProjectId === projectId && (item.metadata.agentProfileTabCanWrite === false || !!item.metadata.agentProfileOnlineProject) && (!detail.owner || item.metadata.agentProfileTabOwnerID === detail.owner || (!!item.metadata.agentProfileOnlineProject && detail.owner.startsWith(`${item.metadata.agentProfileTabOwnerID}/`))) && (item.metadata.agentProfileConversationKey === detail.key || item.metadata.agentProfileConversationKey?.endsWith(`:team:${detail.key}`)))
           if (tab) openAgentTab(tab.tabId)
-          else useChatStore.getState().addToast('This agent’s chat is not available. Refresh the Team and try again.', 'error')
+          else {
+            reportClientEvent('screen_error', { project: projectId, conversation: detail.key, detail: `team_agent_unavailable owner=${detail.owner || 'none'}` })
+            useChatStore.getState().addToast('This agent’s chat is not available. Refresh the Team and try again.', 'error')
+          }
         }
 
         const queuedSession = takeQueuedWorkSession(projectId)
