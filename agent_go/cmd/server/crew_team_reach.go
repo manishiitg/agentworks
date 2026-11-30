@@ -308,6 +308,7 @@ type crewTeamPanelReach struct {
 	crewTeamPanelRuntime
 	crewTeamReachableAgent
 	crewTeamMessagePreview
+	WorkContext *crewTeamWorkContext `json:"work_context,omitempty"`
 }
 
 // crewTeamPanelReachFrom projects reach rows already resolved in this request; nil resolves them.
@@ -317,6 +318,7 @@ func crewTeamPanelReachFrom(ctx context.Context, t crewTeam, viewer string, peop
 		return out
 	}
 	preview := crewTeamAgentMessagePreviews(ctx, t, crewTeamActivityPostsFor(t, viewer))
+	workContext := crewTeamAgentWorkContexts(ctx, t, viewer)
 	byID := map[string]crewTeamAgent{}
 	for _, person := range people {
 		for _, agent := range person.Agents {
@@ -330,6 +332,7 @@ func crewTeamPanelReachFrom(ctx context.Context, t crewTeam, viewer string, peop
 		projected := crewTeamPanelReach{crewTeamReachableAgent: row}
 		if agent, ok := byID[row.ID]; ok {
 			projected.crewTeamMessagePreview = preview(row.PersonID, agent)
+			projected.WorkContext = workContext(row.PersonID, agent)
 		}
 		out = append(out, projected)
 	}

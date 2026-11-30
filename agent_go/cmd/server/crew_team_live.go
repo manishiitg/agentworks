@@ -45,7 +45,8 @@ type crewTeamLiveAgent struct {
 	// Doing is the agent's latest Team "Doing" post, only while it works or waits.
 	Doing string `json:"doing,omitempty"`
 	// Waiting says who a waiting agent waits on ("Waiting for Laxmi's reply"), only while it waits.
-	Waiting string `json:"waiting,omitempty"`
+	Waiting     string               `json:"waiting,omitempty"`
+	WorkContext *crewTeamWorkContext `json:"work_context,omitempty"`
 	crewTeamMessagePreview
 }
 
@@ -100,6 +101,7 @@ func crewTeamLiveFrom(ctx context.Context, t crewTeam, people []crewTeamAgentsPe
 	posts := crewTeamActivityPostsFor(t, viewer)
 	doing := posts.Doing
 	preview := crewTeamAgentMessagePreviews(ctx, t, posts)
+	workContext := crewTeamAgentWorkContexts(ctx, t, viewer)
 	// Teammates' agents come only from the one reach answer (the right panel, bridge discovery and admission use the
 	// same rows), so the header can never count an agent the panel or AgentBridge would refuse.
 	reach := map[string]bool{}
@@ -188,6 +190,7 @@ func crewTeamLiveFrom(ctx context.Context, t crewTeam, people []crewTeamAgentsPe
 			}
 			row.Label = row.Person + " · " + row.Name
 			row.crewTeamMessagePreview = preview(person.UserID, agent)
+			row.WorkContext = workContext(person.UserID, agent)
 			// Only admitted agents contribute work recency. No presence or file mtimes.
 			for _, at := range []time.Time{agent.lastWorkedAt, post.At, agent.waitingSince} {
 				if at.After(out.lastWorkedAt) {

@@ -111,6 +111,8 @@ type crewTeamTabAgent struct {
 	CanSetPurpose bool     `json:"can_set_purpose"`
 	// Setup is the tab's setup icon and its card rows (crew_tab_setup.go), for everyone who sees the agent.
 	Setup *crewTabSetup `json:"setup,omitempty"`
+	// WorkContext is the agent's current live work item (repo, branch, tracker issue, active PR & CI, #5071).
+	WorkContext *crewTeamWorkContext `json:"work_context,omitempty"`
 }
 
 // crewTeamTabSync is the shared folder's state as this server sees it for the viewer.
@@ -494,6 +496,7 @@ func crewTeamTabFor(ctx context.Context, t crewTeam, viewer string) crewTeamTabR
 	// teammate list, so resolve those once here without exposing any native chat.
 	lap("rows")
 	ownPreview := crewTeamAgentMessagePreviews(ctx, t, crewTeamActivityPostsFor(t, viewer))
+	ownWorkContext := crewTeamAgentWorkContexts(ctx, t, viewer)
 	lap("previews")
 	for i := range out.Agents {
 		row := &out.Agents[i]
@@ -506,6 +509,7 @@ func crewTeamTabFor(ctx context.Context, t crewTeam, viewer string) crewTeamTabR
 			for _, agent := range p.Agents {
 				if agent.ID == row.ID {
 					row.crewTeamMessagePreview = ownPreview(p.UserID, agent)
+					row.WorkContext = ownWorkContext(p.UserID, agent)
 					break
 				}
 			}
@@ -514,6 +518,7 @@ func crewTeamTabFor(ctx context.Context, t crewTeam, viewer string) crewTeamTabR
 				for _, live := range rows {
 					if live.ID == row.ID {
 						row.crewTeamMessagePreview = live.crewTeamMessagePreview
+						row.WorkContext = live.WorkContext
 					}
 				}
 			}

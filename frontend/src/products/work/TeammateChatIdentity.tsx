@@ -1,13 +1,16 @@
-import { ArrowLeft } from 'lucide-react'
+import { ArrowLeft, Sparkles } from 'lucide-react'
 import { ForkTeammateAgent } from './ForkTeammateAgent'
 import { ChatPresencePills } from './ChatPresencePills'
+import { WorkContextChip } from './WorkContextChip'
 import { useAuthStore } from '../../stores/useAuthStore'
 import { useChatStore } from '../../stores/useChatStore'
 import { ownerShortName } from '../../components/chat/chatTabName'
 import { openAgentTab } from '../../utils/openAgentTab'
 import { openAppProduct } from '../../utils/appNavigation'
-import { teamAgentFor, useTeamTab } from './teamApi'
+import { teamAgentFor, useTeamTab, type WorkContext } from './teamApi'
 import { Avatar, type AvatarFields } from '../../components/ui/Avatar'
+
+export const CATCH_ME_UP_EVENT = 'agentworks:catch-me-up'
 
 /** Display only the observed tab and its server row, never the last own tab. */
 export function useTeammateChatIdentity(tabId?:string|null) {
@@ -25,11 +28,12 @@ export function useTeammateChatIdentity(tabId?:string|null) {
   ask:{target:team.target,address:reach?.address,enabled:!!reach&&!!team.target&&(Boolean(team.view?.team.on)||Boolean(agent?.in_team))&&!team.error},
   // The chat backup (#3577): the agent's ID for its server copy, and whether that copy may be read (Live chat, synced).
   agentId:agent?.id,readable:!!reach?.chat_readable,project:tab?.metadata?.agentProfileProjectId,
+  workContext:reach?.work_context||agent?.work_context,
   // Your own agents in this Team, for Quick answer: one of them answers from what this agent already said.
   own:(team.view?.agents||[]).filter(row=>row.mine&&!!row.address).map(row=>({name:row.name,address:row.address!,runtime:{cli:row.cli,engine:row.engine,model_id:row.model_id,reasoning_effort:row.reasoning_effort}}))}
 }
 
-/** One header line for a teammate's agent (owner, 20 Nov): back, the agent, whose computer and its state, presence, Fork.
+/** One header line for a teammate's agent (owner, 20 Nov): back, the agent, whose computer and its state, work context, presence, Catch me up, Fork.
  * No banner or Back row; the Ask / Chat together box sits at the bottom of the conversation. */
 export function TeammateChatIdentity({tabId}:{tabId?:string|null}) {
  const identity=useTeammateChatIdentity(tabId)
@@ -48,15 +52,24 @@ export function TeammateChatIdentity({tabId}:{tabId?:string|null}) {
  // The last agent you used, else your first agent here (owner, 25 Nov, #4046: the default agent is not special).
  const back=previous||own.find(tab=>tab.metadata?.agentProfileProjectId===project)
  if(!identity)return null
- return <div className="flex min-w-0 flex-1 items-center gap-1">
+ const catchMeUp=()=>{
+  if(!identity.own.length||!identity.ask.target||!identity.ask.address){
+   useChatStore.getState().addToast('Add one of your own agents to this Team to use Catch me up.','info')
+   return
+  }
+  window.dispatchEvent(new CustomEvent(CATCH_ME_UP_EVENT,{detail:{tabId}}))
+ }
+ return <div className="flex min-w-0 flex-1 items-center gap-1.5">
   {project&&<button type="button" aria-label={back?`Back to ${back.name}`:'Back'} title={back?`Back to ${back.name}`:'Back'} onClick={()=>back?openAgentTab(back.tabId):openAppProduct({surface:'work',id:project})} className="shrink-0 rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"><ArrowLeft className="h-4 w-4"/></button>}
   <TeammateAgentIdentity identity={identity}/>
+  {identity.workContext&&<WorkContextChip workContext={identity.workContext} interactive/>}
   {!identity.hidden&&identity.ask.target&&identity.agentId&&<ChatPresencePills target={identity.ask.target} agentId={identity.agentId} sessionId={identity.sessionId}/>}
+  {!identity.hidden&&identity.readable&&<button type="button" onClick={catchMeUp} title={identity.own.length?`Summarize ${identity.name}'s current progress using your own agent without interrupting it`:'Add one of your own agents to this Team to use Catch me up'} className="inline-flex shrink-0 items-center gap-1 rounded-md border border-border bg-background px-2 py-1 text-xs font-medium text-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"><Sparkles aria-hidden="true" className="h-3 w-3 text-primary"/><span>Catch me up</span></button>}
   {identity.fork&&<ForkTeammateAgent compact target={identity.fork.target} agent={identity.fork.agent} name={identity.name}/>}
  </div>
 }
 
-export function TeammateAgentIdentity({identity}:{identity:{name:string;projectName?:string;purpose?:string;person:string;place:string;online?:boolean;working?:boolean;hidden?:boolean;canPairWrite?:boolean;avatar?:AvatarFields;connection?:string}}) {
+export function TeammateAgentIdentity({identity}:{identity:{name:string;projectName?:string;purpose?:string;person:string;place:string;online?:boolean;working?:boolean;hidden?:boolean;canPairWrite?:boolean;avatar?:AvatarFields;connection?:string;workContext?:WorkContext}}) {
  const {name,projectName,purpose,person,place,online,working,hidden,canPairWrite,avatar,connection}=identity
  const state=working?'Working':online===true?'Online':online===false?'Offline':''
  return <div data-agent-header aria-label="Teammate agent" className="flex min-w-0 items-center gap-2 px-1 py-1 text-sm">
