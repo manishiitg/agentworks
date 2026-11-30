@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Avatar } from '../../components/ui/Avatar'
-import { crewChatPresence, teamChanged, teamRequest, type ChatPresencePerson, type TeamTarget } from './teamApi'
+import { crewChatPresence, crewPairManage, type ChatPresencePerson, type TeamTarget } from './teamApi'
 
 const ROLE_LABELS: Record<ChatPresencePerson['role'], string> = {
   owner: 'Owner',
@@ -79,8 +79,7 @@ export function ChatPresencePills({
     if (!target || !agentId || switching) return
     setSwitching(true)
     try {
-      await teamRequest(target, '/agent-rule', 'POST', { agent_key: agentId, share: 'team' })
-      teamChanged()
+      await crewPairManage(target, { agent_id: agentId, action: 'stop' })
       setOpen(false)
     } finally {
       setSwitching(false)
@@ -147,14 +146,14 @@ export function ChatPresencePills({
           </div>
           {isOwner && chatTogether && (
             <div className="mt-2 flex items-center justify-between gap-2 border-t border-border pt-2">
-              <span className="text-[11px] text-muted-foreground">Teammates can message</span>
+              <span className="text-[11px] text-muted-foreground">Pairing live</span>
               <button
                 type="button"
                 disabled={switching}
                 onClick={() => void stopChatTogether()}
-                className="shrink-0 text-[11px] font-medium text-primary hover:underline disabled:opacity-50"
+                className="shrink-0 text-[11px] font-medium text-destructive hover:underline disabled:opacity-50"
               >
-                {switching ? 'Switching…' : 'End Chat together'}
+                {switching ? 'Stopping…' : 'Stop pairing'}
               </button>
             </div>
           )}

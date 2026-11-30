@@ -1,6 +1,7 @@
 import { ArrowLeft, Sparkles } from 'lucide-react'
 import { ForkTeammateAgent } from './ForkTeammateAgent'
 import { ChatPresencePills } from './ChatPresencePills'
+import { AskToPairButton } from './PairButton'
 import { WorkContextChip } from './WorkContextChip'
 import { OverlapChip } from './OverlapChip'
 import { useAuthStore } from '../../stores/useAuthStore'
@@ -23,12 +24,16 @@ export function useTeammateChatIdentity(tabId?:string|null) {
  const reach=team.view?.reachable?.find(row=>row.agent_id===agent?.id)
  if(!watching)return null
  const person=ownerShortName(agent?.owner_name||tab?.metadata?.agentProfileTabOwnerName||'another person')
- return {runtime:{cli:reach?.cli||agent?.cli,engine:reach?.engine||agent?.engine,model_id:reach?.model_id||agent?.model_id,reasoning_effort:reach?.reasoning_effort||agent?.reasoning_effort},avatar:{avatar_url:agent?.avatar_url,avatar_icon:agent?.avatar_icon,avatar_color:agent?.avatar_color} as AvatarFields,connection:team.target?.connection,fork:agent?.can_fork&&team.target?{target:team.target,agent:agent.id}:undefined,name:agent?.name||tab?.name||'Agent',projectName:team.view?.team?.name||team.view?.shared_in||undefined,purpose:agent?.purpose,person,place:agent?.place==='mac'?`${person}'s Mac`:agent?.place==='server'?'the server':'another computer',online:reach?.online,working:agent?.activity==='running',hidden:agent?.chat_share==='agent'||!!agent?.chat_private_line,
+ return {runtime:{cli:reach?.cli||agent?.cli,engine:reach?.engine||agent?.engine,model_id:reach?.model_id||agent?.model_id,reasoning_effort:reach?.reasoning_effort||agent?.reasoning_effort},avatar:{avatar_url:agent?.avatar_url,avatar_icon:agent?.avatar_icon,avatar_color:agent?.avatar_color} as AvatarFields,connection:team.target?.connection,fork:agent?.can_fork&&team.target?{target:team.target,agent:agent.id}:undefined,name:agent?.name||tab?.name||'Agent',projectName:team.view?.team?.name||team.view?.shared_in||undefined,purpose:agent?.purpose,person,place:agent?.place==='mac'?`${person}'s Mac`:agent?.place==='server'?'the server':'another computer',online:reach?.online??agent?.online,working:agent?.activity==='running',hidden:!agent?.can_pair_write&&(agent?.chat_share==='agent'||!!agent?.chat_private_line),
+  inTeam:Boolean(agent?.in_team),
+  terminal:agent?.kind==='terminal',
   canPairWrite:Boolean(agent?.can_pair_write),
+  pair:agent?.pair,
+  pairRequest:agent?.pair_request,
   sessionId:tab?.sessionId ?? undefined,
-  ask:{target:team.target,address:reach?.address,enabled:!!reach&&!!team.target&&(Boolean(team.view?.team.on)||Boolean(agent?.in_team))&&!team.error},
+  ask:{target:team.target,address:reach?.address,enabled:!!reach&&!!team.target&&(Boolean(team.view?.team?.on)||Boolean(agent?.in_team))&&!team.error},
   // The chat backup (#3577): the agent's ID for its server copy, and whether that copy may be read (Live chat, synced).
-  agentId:agent?.id,readable:!!reach?.chat_readable,project:tab?.metadata?.agentProfileProjectId,
+  agentId:agent?.id,readable:!!reach?.chat_readable||Boolean(agent?.can_pair_write),project:tab?.metadata?.agentProfileProjectId,
   workContext:reach?.work_context||agent?.work_context,
   overlaps:reach?.overlaps||agent?.overlaps,
   teamState:team,
@@ -67,7 +72,8 @@ export function TeammateChatIdentity({tabId}:{tabId?:string|null}) {
   <TeammateAgentIdentity identity={identity}/>
   {identity.workContext&&<WorkContextChip workContext={identity.workContext} interactive/>}
   {!!identity.overlaps?.length&&<OverlapChip overlaps={identity.overlaps} interactive target={identity.ask.target} team={identity.teamState} projectId={identity.project} myBranch={identity.workContext?.branch} hasOwnAgent={identity.own.length>0}/>}
-  {!identity.hidden&&identity.ask.target&&identity.agentId&&<ChatPresencePills target={identity.ask.target} agentId={identity.agentId} sessionId={identity.sessionId}/>}
+  {(identity.canPairWrite||!identity.hidden)&&identity.ask.target&&identity.agentId&&<ChatPresencePills target={identity.ask.target} agentId={identity.agentId} sessionId={identity.sessionId}/>}
+  {!identity.canPairWrite&&identity.inTeam&&!identity.terminal&&identity.ask.target&&identity.agentId&&<AskToPairButton target={identity.ask.target} agentId={identity.agentId} ownerName={identity.person} request={identity.pairRequest}/>}
   {!identity.hidden&&identity.readable&&<button type="button" onClick={catchMeUp} title={identity.own.length?`Summarize ${identity.name}'s current progress using your own agent without interrupting it`:'Add one of your own agents to this Team to use Catch me up'} className="inline-flex shrink-0 items-center gap-1 rounded-md border border-border bg-background px-2 py-1 text-xs font-medium text-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"><Sparkles aria-hidden="true" className="h-3 w-3 text-primary"/><span>Catch me up</span></button>}
   {identity.fork&&<ForkTeammateAgent compact target={identity.fork.target} agent={identity.fork.agent} name={identity.name}/>}
  </div>
@@ -82,7 +88,7 @@ export function TeammateAgentIdentity({identity}:{identity:{name:string;projectN
   <span className="flex min-w-0 flex-col">
    <span className="flex min-w-0 items-center gap-2">
     <span className="min-w-0 shrink truncate font-semibold">{name}</span>
-    <span className="min-w-0 truncate text-xs text-muted-foreground">{projectName&&<>{projectName} · </>}{place}{state&&<> · <span className={working?'text-emerald-600 dark:text-emerald-400':undefined}>{state}</span></>}{hidden&&<> · <span className="rounded-full bg-muted/70 px-1.5 py-0.5 text-[10px] font-medium">Agent only</span></>}{!hidden&&canPairWrite&&<> · <span className="rounded-full bg-primary/10 px-1.5 py-0.5 text-[10px] font-medium text-primary">{online===false?'Chat together · Offline':'Chat together'}</span></>}</span>
+    <span className="min-w-0 truncate text-xs text-muted-foreground">{projectName&&<>{projectName} · </>}{place}{state&&<> · <span className={working?'text-emerald-600 dark:text-emerald-400':undefined}>{state}</span></>}{hidden&&<> · <span className="rounded-full bg-muted/70 px-1.5 py-0.5 text-[10px] font-medium">Private chat</span></>}{canPairWrite&&<> · <span className="rounded-full border border-emerald-500/35 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700 dark:text-emerald-400">{online===false?'Pairing · Offline':'Pairing'}</span></>}</span>
    </span>
    {purpose&&<span className="min-w-0 truncate text-[11px] leading-tight text-muted-foreground" title={purpose}>{purpose}</span>}
   </span>

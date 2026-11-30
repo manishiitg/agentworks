@@ -145,8 +145,6 @@ func crewTeamSetupAsk(share, purpose, limits string) string {
 	switch share {
 	case crewShareTeam:
 		return "I want to share you with the team (teammates and their agents can ask you and hand you work). First help me set what you're for and your limits when teammates ask: " + steps + " Then save both and share yourself in the same step (share team)." + now
-	case crewShareChatTogether:
-		return "I want to share you with the team as Chat together (teammates can read and send messages directly in our live chat). First help me set what you're for and your limits when teammates ask on the side: " + steps + " Then save both and share yourself in the same step (share chat_together)." + now
 	}
 	return "Help me change what you're for and your limits when teammates ask: " + steps + " Then save both; keep how you're shared as it is." + now
 }

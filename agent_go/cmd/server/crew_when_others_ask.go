@@ -71,7 +71,7 @@ var errWhenOthersAskTooLong = fmt.Errorf("keep the rule under %d characters", wh
 var errCrewTeamLimitsNeeded = errors.New("a shared agent needs limits: change them, or set it to Only me first")
 
 // errCrewChatShareUnknown refuses anything but the known choices.
-var errCrewChatShareUnknown = errors.New("choose Only me, Team or Chat together, and whether to keep the chat private")
+var errCrewChatShareUnknown = errors.New("choose Only me or Team, and whether to keep the chat private")
 
 // setCrewTeamAgentRule saves the person's own rule and/or Teammates see for one of their agents (nil leaves that part
 // as it is). Only the agent's own person may (crewTeamOwnAgent).
@@ -144,11 +144,8 @@ func (c crewTeamAgentRuleChange) empty() bool {
 	return c.InTeam == nil && c.Audience == nil && c.People == nil && c.WhenOthersAsk == nil && c.ChatShare == nil && c.Share == nil && c.KeepChatPrivate == nil && c.Purpose == nil
 }
 
-// errCrewShareUnknown refuses a share other than the three choices.
-var errCrewShareUnknown = errors.New("choose only_me, team or chat_together")
-
-// errCrewChatTogetherPrivate: Chat together shows the chat, so it can't be kept private.
-var errCrewChatTogetherPrivate = errors.New("chat together shows the chat, so it can't be kept private")
+// errCrewShareUnknown refuses a share other than the two choices.
+var errCrewShareUnknown = errors.New("choose only_me or team")
 
 // applyCrewTeamAgentRule saves one change in a fixed order: the purpose first (sharing checks it), Only me before the
 // limits (a shared agent keeps its limits), whether the chat is private before the agent is shared (Only me -> Team with a
@@ -160,17 +157,11 @@ func applyCrewTeamAgentRule(ctx context.Context, project, person string, in crew
 		case crewShareOnlyMe:
 			inTeam = false
 		case crewShareTeam:
-			// Leaving Chat together keeps the chat readable unless the change also asks to keep it private.
+			// Normalize any legacy "write" value to readable unless the change also asks to keep it private.
 			if t, stored, err := crewTeamOwnAgent(ctx, project, person, in.Key); err == nil && in.KeepChatPrivate == nil && t.Agents[stored].Rule.ChatShare == crewChatShareWrite {
 				live := crewChatShareLive
 				in.ChatShare = &live
 			}
-		case crewShareChatTogether:
-			if in.KeepChatPrivate != nil && *in.KeepChatPrivate {
-				return errCrewChatTogetherPrivate
-			}
-			write := crewChatShareWrite
-			in.ChatShare = &write
 		default:
 			return errCrewShareUnknown
 		}
@@ -248,9 +239,7 @@ func handleCrewTeamAgentRule(w http.ResponseWriter, r *http.Request, project, pe
 		case errors.Is(err, errCrewTeamAgentNotYours):
 			externalError(w, 403, "agent_not_yours", "Only the agent's own person changes its Team settings. Choose one of your own agents.")
 		case errors.Is(err, errCrewShareUnknown):
-			externalError(w, 400, "invalid_share", "Choose who can ask it: only_me, team or chat_together.")
-		case errors.Is(err, errCrewChatTogetherPrivate):
-			externalError(w, 400, "invalid_share", "Chat together shows the chat, so it can't be kept private. Choose team with keep_chat_private, or Chat together without it.")
+			externalError(w, 400, "invalid_share", "Choose who can ask it: only_me or team.")
 		case errors.Is(err, errWhenOthersAskTooLong):
 			externalError(w, 400, "rule_too_long", "Keep the limits under 1000 characters.")
 		case errors.Is(err, errCrewTeamLimitsNeeded):

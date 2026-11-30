@@ -190,16 +190,17 @@ func admitCrewPairChat(r *http.Request, project, agentID string) (crewPairAdmitt
 		return crewPairAdmitted{}, http.StatusBadRequest, "own_agent", "Use your own message box for your own agent."
 	}
 	if a.Kind == "terminal" {
-		return crewPairAdmitted{}, http.StatusForbidden, "pair_unsupported", "Chat together is not available for terminal agents. Ask it on the side instead."
+		return crewPairAdmitted{}, http.StatusForbidden, "pair_unsupported", "Pair is not available for terminal agents. Ask it on the side instead."
 	}
-	if !a.InTeam || !a.Rule.chosen(caller) {
-		return crewPairAdmitted{}, http.StatusForbidden, "chat_not_shared", ownerName + " stopped sharing this chat with you. Ask " + ownerName + " to share it again."
-	}
-	if !crewChatShareWritable(a.Rule.ChatShare) {
-		if crewChatShareReadable(a.Rule.ChatShare) {
-			return crewPairAdmitted{}, http.StatusForbidden, "chat_not_writable", ownerName + " ended Chat together. You can still read live and use Quick answer."
+	now := time.Now().UTC()
+	if !t.pairAllows(a.ID, caller, now) {
+		if a.InTeam && a.Rule.chosen(caller) {
+			if crewChatShareReadable(a.Rule.ChatShare) {
+				return crewPairAdmitted{}, http.StatusForbidden, "pair_ended_shared", ownerName + " stopped pairing — teammates can still ask and read this chat."
+			}
+			return crewPairAdmitted{}, http.StatusForbidden, "pair_ended_shared", ownerName + " stopped pairing. " + crewChatPrivateLine(owner)
 		}
-		return crewPairAdmitted{}, http.StatusForbidden, "chat_private", crewChatPrivateLine(owner)
+		return crewPairAdmitted{}, http.StatusForbidden, "pair_ended_private", ownerName + " stopped pairing. This chat is private again."
 	}
 	senderName := firstNonEmptyTrimmed(crewPersonShortName(caller), claims.Username, caller)
 	return crewPairAdmitted{team: t, agent: a, ownerID: owner, ownerName: ownerName, senderID: caller, senderName: senderName}, 0, "", ""
@@ -223,7 +224,7 @@ func crewPairMacSocket(t crewTeam, project, ownerID string) *crewMacSocket {
 // Accepts {agent_id, message, submission_id, delivery_mode, attachments} ONLY — never model, mode, approval or setting overrides.
 func (api *StreamingAPI) handleCrewTeamPairSend(w http.ResponseWriter, r *http.Request) {
 	if IsLocalMode() {
-		externalError(w, http.StatusConflict, "server_only", "Chat together runs through your company server.")
+		externalError(w, http.StatusConflict, "server_only", "Pair runs through your company server.")
 		return
 	}
 	project := strings.TrimSpace(mux.Vars(r)["project"])
@@ -271,6 +272,7 @@ func (api *StreamingAPI) handleCrewTeamPairSend(w http.ResponseWriter, r *http.R
 	if submissionID == "" {
 		submissionID = "pair-" + uuid.NewString()
 	}
+	touchCrewTeamPairActivity(r.Context(), project, admitted.agent.ID)
 	log.Printf("[CREW_PAIR] project=%s agent=%s sender=%s owner=%s place=%s attachments=%d event=send", project, admitted.agent.ID, logUsernameForUserID(admitted.senderID), logUsernameForUserID(admitted.ownerID), admitted.agent.Place, len(in.Attachments))
 
 	if admitted.agent.Place == "mac" {
@@ -460,7 +462,7 @@ func (api *StreamingAPI) handleCrewTeamPairQueue(w http.ResponseWriter, r *http.
 // handleCrewTeamPairCancelQueued is DELETE /api/crew-teams/{project}/pair-queue/{message_id}?agent_id=<id>.
 func (api *StreamingAPI) handleCrewTeamPairCancelQueued(w http.ResponseWriter, r *http.Request) {
 	if IsLocalMode() {
-		externalError(w, http.StatusConflict, "server_only", "Chat together runs through your company server.")
+		externalError(w, http.StatusConflict, "server_only", "Pair runs through your company server.")
 		return
 	}
 	project := strings.TrimSpace(mux.Vars(r)["project"])

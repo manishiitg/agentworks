@@ -236,8 +236,9 @@ func teamAgentsByPersonWithDefault(ctx context.Context, t crewTeam, caller, defa
 			seen[a.ID] = true
 		}
 		missing := []crewTeamRegisteredAgent{}
+		pairNow := time.Now().UTC()
 		for _, a := range t.Agents {
-			if a.OwnerID == out[i].UserID && !seen[a.ID] && (a.InTeam || a.OwnerID == caller) && !crewFunctionTabKey(a.ChatKey) {
+			if a.OwnerID == out[i].UserID && !seen[a.ID] && (a.InTeam || a.OwnerID == caller || t.pairAllows(a.ID, caller, pairNow)) && !crewFunctionTabKey(a.ChatKey) {
 				missing = append(missing, a)
 			}
 		}
@@ -307,7 +308,11 @@ func teamAgentsByPersonWithDefault(ctx context.Context, t crewTeam, caller, defa
 		}
 		if out[i].UserID != caller {
 			person := out[i].UserID
+			pairNow := now.UTC()
 			out[i].Agents = slices.DeleteFunc(out[i].Agents, func(a crewTeamAgent) bool {
+				if t.pairAllows(a.ID, caller, pairNow) {
+					return false
+				}
 				return !a.InTeam || !t.agentRule(person, crewTeamRuleKey(ctx, t, person, a.ChatKey)).chosen(caller)
 			})
 		}

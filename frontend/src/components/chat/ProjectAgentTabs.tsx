@@ -4,6 +4,7 @@ import { remoteProjectConnection } from '../../utils/remoteSessions'
 import { hasDesktopConnections, useConnectedWorkStore } from '../../stores/useConnectedWorkStore'
 import { TeammateChatIdentity } from '../../products/work/TeammateChatIdentity'
 import { ChatPresencePills } from '../../products/work/ChatPresencePills'
+import { OwnerPairButton } from '../../products/work/PairButton'
 import { OverlapChip } from '../../products/work/OverlapChip'
 import { OnlineAgentLine } from '../../products/work/OnlineAgentLine'
 import { PendingAgentForks } from './PendingAgentForks'
@@ -711,15 +712,17 @@ export function ProjectAgentTabs({ tabs, listed, canonicalTabId, projectName, al
       </>}
       {/* Agent copies waiting for you and live teammates here sit at the header's right end (#4863). */}
       <div className="ml-auto flex shrink-0 items-center gap-1.5">
-        {surface === 'work' && !watchingOther && openTab && teamState.target && (() => {
+        {surface === 'work' && !watchingOther && openTab && (() => {
           const ownTeamRow = teamAgentForTab(teamState, openTab.metadata?.agentProfileConversationKey, openTab.tabId === canonicalTabId, true)
           if (!ownTeamRow) return null
-          const showPresence = ownTeamRow.in_team && ownTeamRow.chat_share !== 'agent'
-          const showOverlap = Boolean(ownTeamRow.overlaps?.length)
-          if (!showPresence && !showOverlap) return null
+          const showPair = ownTeamRow.kind !== 'terminal'
+          const showPresence = Boolean(teamState.target && (ownTeamRow.can_pair_write || (ownTeamRow.in_team && ownTeamRow.chat_share !== 'agent')))
+          const showOverlap = Boolean(teamState.target && ownTeamRow.overlaps?.length)
+          if (!showPair && !showPresence && !showOverlap) return null
           return <>
-            {showOverlap && <OverlapChip overlaps={ownTeamRow.overlaps} interactive target={teamState.target} team={teamState} projectId={openTab.metadata?.agentProfileProjectId} myBranch={ownTeamRow.work_context?.branch} hasOwnAgent={(teamState.view?.agents || []).some(a => a.mine && Boolean(a.address))} />}
-            {showPresence && <ChatPresencePills target={teamState.target} agentId={ownTeamRow.id} sessionId={openTab.sessionId ?? undefined} isOwner chatTogether={ownTeamRow.chat_share === 'write'} />}
+            {showOverlap && teamState.target && <OverlapChip overlaps={ownTeamRow.overlaps} interactive target={teamState.target} team={teamState} projectId={openTab.metadata?.agentProfileProjectId} myBranch={ownTeamRow.work_context?.branch} hasOwnAgent={(teamState.view?.agents || []).some(a => a.mine && Boolean(a.address))} />}
+            {showPresence && teamState.target && <ChatPresencePills target={teamState.target} agentId={ownTeamRow.id} sessionId={openTab.sessionId ?? undefined} isOwner chatTogether={Boolean(ownTeamRow.can_pair_write)} />}
+            {showPair && <OwnerPairButton target={teamState.target} projectId={openTab.metadata?.agentProfileProjectId} agent={ownTeamRow} people={teamState.view?.people || []} teamOn={Boolean(teamState.view?.team?.on)} sharedIn={teamState.view?.shared_in} requests={teamState.view?.pair_requests} />}
           </>
         })()}
         <PendingAgentForks state={teamState} />

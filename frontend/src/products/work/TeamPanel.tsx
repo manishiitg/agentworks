@@ -63,7 +63,7 @@ export function TeamPanel({scope,connection,agents,onAsk,people=[],selectedPerso
  const button='flex w-full min-w-0 items-start gap-2 rounded-md px-1 py-1.5 text-left hover:bg-background/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
  const agent=(row:TeamPanelAgent)=><button key={row.id} type="button" aria-label={`Open ${row.person}'s ${row.name}`} onClick={()=>onAsk(row)} className={button} title={agentPurposeTooltip(row,runtime(row,true))}>
   <Avatar {...row} name={person(row)} className="mt-0.5 h-6 w-6 shrink-0 text-[10px]"/><AgentPlaceMark place={row.place==='server'?'server':'mac'}/>
-  <span className="min-w-0 flex-1"><span className="flex min-w-0 items-center gap-1.5"><span className="truncate text-xs font-medium">{name(row)}{row.update_needed&&<span> · Update needed</span>}</span>{!row.mine&&row.can_pair_write&&<span title="Chat together: join and send messages directly in this chat" className="shrink-0 rounded-full border border-emerald-500/35 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-medium leading-none text-emerald-700 dark:text-emerald-400">Chat together</span>}{!row.mine&&row.chat_share==='agent'&&<span title="Agent only: ask it or hand it work; its chat stays with its person" className="shrink-0 rounded-full bg-muted/70 px-1.5 py-0.5 text-[10px] font-medium leading-none text-muted-foreground">Agent only</span>}</span>
+  <span className="min-w-0 flex-1"><span className="flex min-w-0 items-center gap-1.5"><span className="truncate text-xs font-medium">{name(row)}{row.update_needed&&<span> · Update needed</span>}</span>{!row.mine&&row.can_pair_write&&<span title="Pairing: join and send messages directly in this chat" className="shrink-0 rounded-full border border-emerald-500/35 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-medium leading-none text-emerald-700 dark:text-emerald-400">Pairing</span>}{!row.mine&&!row.can_pair_write&&row.chat_share==='agent'&&<span title="Private chat: ask this agent or hand it work; its chat stays with its person" className="shrink-0 rounded-full bg-muted/70 px-1.5 py-0.5 text-[10px] font-medium leading-none text-muted-foreground">Private chat</span>}</span>
    {row.purpose && <span className="block text-xs text-muted-foreground">{row.purpose}</span>}
    {(row.work_context || !!row.overlaps?.length) && <span className="mt-0.5 flex flex-wrap items-center gap-1">{row.work_context && <WorkContextChip workContext={row.work_context} compact />}{!!row.overlaps?.length && <OverlapChip overlaps={row.overlaps} compact />}</span>}
    {!!row.examples?.length && <span className="block text-xs text-muted-foreground">Ask me to: {row.examples.join(' · ')}</span>}
@@ -84,7 +84,7 @@ export function TeamPanel({scope,connection,agents,onAsk,people=[],selectedPerso
    <span className="flex w-full min-w-0 items-center gap-1.5">
     <span role="img" aria-label={state} title={state} className={`h-1.5 w-1.5 shrink-0 rounded-full ${state==='waiting'?'bg-amber-500':state==='running'?'bg-emerald-500':'bg-muted-foreground/50'}`}/>
     <span className="min-w-0 flex-1 truncate text-xs font-medium text-foreground">{name(row)}</span>
-    {!row.mine&&row.can_pair_write&&<span title="Chat together: join and send messages directly in this chat" className="shrink-0 rounded-full border border-emerald-500/35 bg-emerald-500/10 px-1.5 py-0.5 text-[9.5px] font-medium leading-none text-emerald-700 dark:text-emerald-400">Chat together</span>}
+    {!row.mine&&row.can_pair_write&&<span title="Pairing: join and send messages directly in this chat" className="shrink-0 rounded-full border border-emerald-500/35 bg-emerald-500/10 px-1.5 py-0.5 text-[9.5px] font-medium leading-none text-emerald-700 dark:text-emerald-400">Pairing</span>}
     {!row.mine&&row.chat_share==='agent'&&<span role="img" aria-label="Private chat" title="Private chat: ask it or hand it work; its chat stays with its person" className="inline-flex shrink-0 items-center text-muted-foreground/75"><Lock aria-hidden="true" className="h-3 w-3"/></span>}
     <CodingCliIcon provider={row.cli||row.engine||'terminal'} className="inline-flex h-3.5 w-3.5 shrink-0 items-center opacity-80"/>
     <AgentPlaceMark place={row.place==='server'?'server':'mac'}/>
@@ -124,10 +124,10 @@ export function TeamPanel({scope,connection,agents,onAsk,people=[],selectedPerso
     {personalIdle.map(row=>compactAgent(row))}
     {!personal.length&&<p className="px-1.5 py-2 text-xs text-muted-foreground">{selectedProject?'No agents shared with this Team yet.':`${selectedUser!.name} hasn't added an agent to this Team yet.`}</p>}
    </section>:<>
-    {pairChats.length>0&&<section aria-label="Chat together sessions" className="space-y-1.5 rounded-lg border border-emerald-500/35 bg-emerald-500/10 p-2">
+    {pairChats.length>0&&<section aria-label="Pairing sessions" className="space-y-1.5 rounded-lg border border-emerald-500/35 bg-emerald-500/10 p-2">
      <div className="flex items-center gap-1.5 px-0.5 text-[10px] font-semibold uppercase tracking-wide text-emerald-700 dark:text-emerald-400">
       <span aria-hidden="true" className={`h-1.5 w-1.5 shrink-0 rounded-full ${pairLiveCount>0?'bg-emerald-500 motion-safe:animate-pulse':'bg-muted-foreground/50'}`}/>
-      <span>Chat together{pairLiveCount>0?` · ${pairLiveCount} live`:' · Offline'}</span>
+      <span>Pairing{pairLiveCount>0?` · ${pairLiveCount} live`:' · Offline'}</span>
      </div>
      {pairChats.map(row=><button key={row.id} type="button" aria-label={`${row.online?'Join':'Read saved'} ${row.person}'s ${row.name}`} onClick={()=>onAsk(row)} className="flex w-full min-w-0 flex-col gap-1 rounded-md border border-border bg-card px-2 py-1.5 text-left transition-colors hover:border-emerald-500/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
       <span className="flex w-full min-w-0 items-center gap-1.5">
