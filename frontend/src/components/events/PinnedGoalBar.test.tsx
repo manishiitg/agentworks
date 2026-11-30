@@ -113,3 +113,59 @@ it('shows progress and now/next for a Muse goal', async () => {
     await act(async () => root.unmount())
   }
 })
+
+// #4951: live ticking elapsed time and token delta while a goal runs across every CLI provider.
+it('ticks elapsed time live and derives goal token delta from live usage events across providers', async () => {
+  vi.useFakeTimers()
+  vi.setSystemTime(new Date('2026-11-30T10:01:05.000Z'))
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  const events: PollingEvent[] = [
+    // Pre-goal baseline usage must be subtracted so only this goal's tokens are counted.
+    { id: 'pre-status', type: 'status_line', timestamp: '2026-11-30T09:59:00.000Z', data: { data: { total_input_tokens: 1000, total_output_tokens: 500 } } } as PollingEvent,
+    { id: 'g1', type: 'native_goal_updated', timestamp: '2026-11-30T10:00:00.000Z', data: { update: { provider: 'claude-code', native_session_id: 'claude_1', goal: { objective: 'fix all lint errors', status: 'active' } } } } as PollingEvent,
+    { id: 'live-status', type: 'status_line', timestamp: '2026-11-30T10:00:30.000Z', data: { data: { total_input_tokens: 3400, total_output_tokens: 1100 } } } as PollingEvent,
+    // Overlapping llm_generation_end with smaller total must not double-count on top of status_line.
+    { id: 'llm1', type: 'llm_generation_end', timestamp: '2026-11-30T10:00:40.000Z', data: { data: { usage_metrics: { total_tokens: 1200 } } } } as PollingEvent,
+  ]
+  try {
+    await act(async () => root.render(<PinnedGoalBar events={events} onCommand={vi.fn()} />))
+    expect(host.querySelector('[data-testid="pinned-goal-stats"]')?.textContent).toBe('1m 5s · 3,000 tokens')
+
+    await act(async () => { vi.advanceTimersByTime(5000) })
+    expect(host.querySelector('[data-testid="pinned-goal-stats"]')?.textContent).toBe('1m 10s · 3,000 tokens')
+
+    // Pausing stops the live clock and locks elapsed seconds at pause time.
+    const pausedEvents: PollingEvent[] = [
+      ...events,
+      { id: 'g2', type: 'native_goal_updated', timestamp: '2026-11-30T10:01:10.000Z', data: { update: { provider: 'claude-code', native_session_id: 'claude_1', goal: { objective: 'fix all lint errors', status: 'paused' } } } } as PollingEvent,
+    ]
+    await act(async () => root.render(<PinnedGoalBar events={pausedEvents} onCommand={vi.fn()} />))
+    await act(async () => { vi.advanceTimersByTime(10000) })
+    expect(host.querySelector('[data-testid="pinned-goal-stats"]')?.textContent).toBe('1m 10s · 3,000 tokens')
+  } finally {
+    await act(async () => root.unmount())
+    vi.useRealTimers()
+  }
+})
+
+it('accumulates per-step llm_generation_end tokens when status_line is absent and ticks server time_used_seconds', async () => {
+  vi.useFakeTimers()
+  vi.setSystemTime(new Date('2026-11-30T10:00:15.000Z'))
+  const host = document.createElement('div')
+  const root = createRoot(host)
+  const events: PollingEvent[] = [
+    { id: 'g1', type: 'native_goal_updated', timestamp: '2026-11-30T10:00:00.000Z', data: { update: { provider: 'codex-cli', native_session_id: 'codex_1', goal: { objective: 'ship release', status: 'active', time_used_seconds: 60 } } } } as PollingEvent,
+    { id: 'l1', type: 'llm_generation_end', timestamp: '2026-11-30T10:00:05.000Z', data: { data: { usage_metrics: { prompt_tokens: 1500, completion_tokens: 500 } } } } as PollingEvent,
+    { id: 'l2', type: 'llm_generation_end', timestamp: '2026-11-30T10:00:10.000Z', data: { data: { usage_metrics: { total_tokens: 2500 } } } } as PollingEvent,
+  ]
+  try {
+    await act(async () => root.render(<PinnedGoalBar events={events} onCommand={vi.fn()} />))
+    expect(host.querySelector('[data-testid="pinned-goal-stats"]')?.textContent).toBe('1m 15s · 4,500 tokens')
+    await act(async () => { vi.advanceTimersByTime(3000) })
+    expect(host.querySelector('[data-testid="pinned-goal-stats"]')?.textContent).toBe('1m 18s · 4,500 tokens')
+  } finally {
+    await act(async () => root.unmount())
+    vi.useRealTimers()
+  }
+})
