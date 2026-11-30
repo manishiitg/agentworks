@@ -59,7 +59,8 @@ export function WorkContextPanel({ workspacePath, projectId = '', profileId = 'w
   const readCollapsed = () => { try { return localStorage.getItem(collapseKey) === '1' } catch { return false } }
   const [collapse, setCollapse] = useState<{ key: string; value: boolean }>(() => ({ key: collapseKey, value: readCollapsed() }))
   const collapsed = collapse.key === collapseKey ? collapse.value : readCollapsed()
-  const showTeam = !teamState.view?.team.on || !collapsed
+  const teamActive = Boolean(teamState.view?.team.on || teamState.view?.shared_in)
+  const showTeam = !teamActive || !collapsed
   const saveCollapsed = (value: boolean) => {
     setCollapse({ key: collapseKey, value })
     try { localStorage.setItem(collapseKey, value ? '1' : '0') } catch { /* Optional view preference. */ }
@@ -171,10 +172,10 @@ export function WorkContextPanel({ workspacePath, projectId = '', profileId = 'w
     />
   }
 
-  if (teamView !== 'live' && teamState.view?.team.on) return <WorkspaceContextCard><CrewTeamPanel projectId={projectId} scope={scope} team={teamState} panelView={teamView} onPanelView={openTeamPane} askAgent={askAgent}/></WorkspaceContextCard>
+  if (teamView !== 'live' && teamActive) return <WorkspaceContextCard><CrewTeamPanel projectId={projectId} scope={scope} team={teamState} panelView={teamView} onPanelView={openTeamPane} askAgent={askAgent}/></WorkspaceContextCard>
 
   const teamLines = accessTree.filter(line => line.group === 'team' && line.kind !== 'team' && line.kind !== 'team_live')
-  const noTeamYet = !teamState.view?.team.on && !access?.co_owners && !teamState.error && !teamLines.length
+  const noTeamYet = !teamActive && !access?.co_owners && !teamState.error && !teamLines.length
   const teamItem = accessItems.find(item => item.id === 'mcp:team')
   const remoteItem = accessItems.find(item => item.id === 'mcp:online')
   const githubRow = section('github')?.rows[0]

@@ -17,7 +17,7 @@ export function CrewTeamPanel({ scope, projectId, team, panelView='live', onPane
  const user = useAuthStore(state => state.user?.id)
  const server = useWorkspaceConnectionStore(state => state.activeWorkspaceId)
  const target = team.target
- const enabled = !!target && !!team.view?.team.on && !team.error
+ const enabled = !!target && Boolean(team.view?.team.on || team.view?.shared_in) && !team.error
  if(collapsed)return null
  if(team.error) return <p role="alert" className="px-1 text-[11px] text-muted-foreground">Could not load this Team. Try again.</p>
  if(!enabled || !team.view) return null

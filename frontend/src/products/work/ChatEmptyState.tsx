@@ -31,7 +31,7 @@ export function ChatEmptyState({ tabId }: { tabId?: string | null }) {
   const own = tab?.metadata?.agentProfileTabCanWrite !== false
   const team = useTeamTab(tab?.metadata?.agentProfileProjectId)
   const agent = own ? teamAgentForTab(team, tab?.metadata?.agentProfileConversationKey, isDefault, own) : undefined
-  const shared = Boolean(team.view?.team.on && agent?.in_team)
+  const shared = Boolean((team.view?.team.on || team.view?.shared_in) && agent?.in_team)
   // The project's welcome page, when it has one, replaces the line in your own new chats (owner, 25 Nov).
   const welcome = useProjectWelcome(own ? tab?.metadata?.agentProfileProjectId : undefined)
   if (welcome && tabId) return <div className="flex flex-1 flex-col overflow-y-auto">
