@@ -2,6 +2,8 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { authorChatVisual } from '../components/ui/chatVisualAuthoring'
 import { ChatElementBlock } from '../components/ui/ChatElement'
 import { MarkdownRenderer } from '../components/ui/MarkdownRenderer'
+import { applyAppearanceTokens } from '../contexts/appThemeTokens'
+import { readTheme } from '../stores/appearanceTheme'
 import { CHAT_VISUAL_IMAGE_WIDTH, decodeChatVisualImageFragment } from './chatVisualImageLink'
 
 const PADDING = 24
@@ -19,27 +21,31 @@ const imageStyles = `
 /**
  * One chat visual alone, scaled to fit the window and centred, so a plain
  * window screenshot is the whole image (#4984): the Chrome extension captures
- * only the visible window, never the full page. It reads only its URL fragment and saves nothing.
+ * only the visible window, never the full page. It reads only its URL fragment
+ * ({visual, theme}: the visual plus the person's mode, colours and fonts) and saves nothing.
  * `data-chat-visual-ready` on <html> reads "true" once drawn, "error" if not.
  */
 export default function ChatVisualImage() {
-  const theme = new URLSearchParams(window.location.search).get('theme') === 'dark' ? 'dark' : 'light'
-  const result = useMemo(() => {
-    const input = decodeChatVisualImageFragment(window.location.hash)
-    return input == null ? { error: 'This image link is incomplete. Ask the agent for a new one.' } : authorChatVisual(input)
+  const { result, theme } = useMemo(() => {
+    const link = decodeChatVisualImageFragment(window.location.hash) as { visual?: unknown; theme?: unknown } | null
+    const result = link?.visual == null ? { error: 'This image link is incomplete. Ask the agent for a new one.' } : authorChatVisual(link.visual)
+    return { result, theme: readTheme(link?.theme) }
   }, [])
   const source = 'markdown' in result ? result.markdown.replace(/^```chat-ui\n/, '').replace(/\n```$/, '') : ''
   const inner = useRef<HTMLDivElement>(null)
   const [layoutWidth, setLayoutWidth] = useState(CHAT_VISUAL_IMAGE_WIDTH)
   const [box, setBox] = useState({ scale: 1, width: 0, height: 0 })
 
+  // The same mode class and colour tokens the app's ThemeProvider sets.
   useLayoutEffect(() => {
     const root = document.documentElement
-    root.classList.toggle('dark', theme === 'dark')
-    root.dataset.theme = theme
-    root.style.colorScheme = theme
+    const mode = theme?.mode ?? 'light'
+    root.classList.remove('light', 'dark'); root.classList.add(mode)
+    root.dataset.theme = mode
+    root.style.colorScheme = mode
     root.dataset.chatVisualReady = 'false'
     document.title = 'error' in result ? 'Visual unavailable' : 'Chat visual'
+    return theme ? applyAppearanceTokens(root, theme, mode) : undefined
   }, [theme, result])
 
   // Fit the whole visual inside the window; offset sizes ignore the transform.

@@ -161,8 +161,8 @@ Drive, Notion or an email), call `author_chat_visual` with the same fields plus
 `"image_link": true`. It returns `chat_block`, the usual block, and
 `image_page`, a page showing only that visual. Then use your browser tool:
 
-1. `open` the `image_page` link. For the dark theme, insert `?theme=dark`
-   before the `#`.
+1. `open` the `image_page` link. It already carries the person's current
+   light or dark look and theme colours.
 2. `wait` for the selector `html[data-chat-visual-ready=true]`. If it reads
    `error`, the link is incomplete: call the tool again.
 3. `screenshot <project>/outputs/visuals/<short-name>.png`, where

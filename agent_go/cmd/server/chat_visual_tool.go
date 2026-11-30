@@ -5,9 +5,11 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"path/filepath"
 	"strings"
 
 	"github.com/manishiitg/coding-agent-loop/agent_go/internal/chatvisuals"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/workspaceref"
 )
 
 const (
@@ -18,8 +20,9 @@ const (
 )
 
 // registerChatVisualTool adds the visual tool. appURL is the address people
-// open this app at; the image page lives there (#4984).
-func registerChatVisualTool(reg definitionToolRegistrar, appURL func() string) error {
+// open this app at; the image page lives there (#4984). userID is the person
+// chatting: the image keeps their light or dark look and colours.
+func registerChatVisualTool(reg definitionToolRegistrar, appURL func() string, userID string) error {
 	schema, err := chatvisuals.AuthorSchema()
 	if err != nil {
 		return err
@@ -44,7 +47,7 @@ func registerChatVisualTool(reg definitionToolRegistrar, appURL func() string) e
 			if err != nil || !imageLink {
 				return block, err
 			}
-			link, err := chatVisualImageLink(appURL(), fields)
+			link, err := chatVisualImageLink(appURL(), fields, chatVisualLook(ctx, userID))
 			if err != nil {
 				return "", err
 			}
@@ -60,10 +63,33 @@ func registerChatVisualTool(reg definitionToolRegistrar, appURL func() string) e
 		}, "presentation")
 }
 
-// chatVisualImageLink puts the validated visual in the URL fragment, which
-// browsers never send to the server: the page needs no sign-in and reads nothing.
-func chatVisualImageLink(appURL string, fields map[string]any) (string, error) {
-	data, err := json.Marshal(fields)
+// chatVisualLook is the person's current mode, colours, borders and fonts, so the
+// picture looks like their chat. Custom CSS and backgrounds stay out of the link.
+func chatVisualLook(ctx context.Context, userID string) appearanceTheme {
+	current := defaultAppearanceTheme()
+	if userID != "" {
+		path := filepath.ToSlash(filepath.Join(workspaceref.PhysicalPath(userID, "preferences"), "appearance.json"))
+		var doc appearanceDocument
+		if raw, exists, err := readFileFromWorkspace(ctx, path); err == nil && exists && json.Unmarshal([]byte(raw), &doc) == nil && doc.Current.Mode != "" {
+			current = doc.Current
+		}
+	}
+	return appearanceTheme{
+		Name: current.Name, Mode: current.Mode,
+		InterfaceFont: current.InterfaceFont, CodeFont: current.CodeFont,
+		InterfaceSize: current.InterfaceSize, CodeSize: current.CodeSize,
+		Colors:  map[string]map[string]string{current.Mode: current.Colors[current.Mode]},
+		Borders: current.Borders,
+	}
+}
+
+// chatVisualImageLink puts the validated visual and the look in the URL fragment,
+// which browsers never send to the server: the page needs no sign-in and reads nothing.
+func chatVisualImageLink(appURL string, fields map[string]any, look appearanceTheme) (string, error) {
+	data, err := json.Marshal(struct {
+		Visual map[string]any  `json:"visual"`
+		Theme  appearanceTheme `json:"theme"`
+	}{fields, look})
 	if err != nil {
 		return "", errors.New("visual input could not be read")
 	}
