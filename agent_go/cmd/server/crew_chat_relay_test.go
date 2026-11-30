@@ -653,3 +653,242 @@ func TestTeamMemberWorkspaceUsesOwnMacPair(t *testing.T) {
 		t.Fatalf("web member could not create their own named tab without Main: %d %s", w.Code, w.Body.String())
 	}
 }
+
+// #4947: a Team member who joined a Crew with "Add to my Mac" gets full Remote Control and left-menu parity on
+// web/phone for their own Mac agents via their own pair, while teammates' agents stay strictly watch-only.
+func TestTeamMemberOnMacRemoteControlAndLeftMenuParity(t *testing.T) {
+	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
+	f, _ := newExternalCrewCommandFixture(t)
+	withMemoryUserDirectory(t, `{"users":[{"id":"owner","username":"owner","role":"editor","products":["work"]},{"id":"other","username":"other","role":"editor","products":["work"]},{"id":"peer","username":"peer","role":"editor","products":["work"]}]}`)
+	team := crewTeam{
+		ProjectID: "team",
+		OwnerID:   "owner",
+		On:        true,
+		People: []crewTeamPerson{
+			{UserID: "other", Where: "mac", MacPair: "member-pair"},
+			{UserID: "peer", Where: "mac", MacPair: "peer-pair"},
+		},
+		Agents: crewTeamAgentFixtures("team", map[string]map[string]bool{
+			"owner": {macDefaultTab: true},
+			"other": {macDefaultTab: true, "active11": true, "arch2222": false},
+			"peer":  {"peertab1": true},
+		}),
+	}
+	if err := writeCrewTeamAgentFixture(team); err != nil {
+		t.Fatal(err)
+	}
+	if err := crewroot.WriteSync("team", crewroot.SyncBinding{Side: "server", Editing: "local", Mode: "relay", PairID: "owner-pair", PeerProjectID: "owner-local"}); err != nil {
+		t.Fatal(err)
+	}
+	pinnedTrue, pinnedFalse := true, false
+	crewMacTeamTabsCache.Store("team\x00owner", crewMacTeamTabsRead{
+		at:   time.Now(),
+		tabs: []crewMacTeamTab{{Person: "owner", Tab: macDefaultTab, ConversationID: "owner-conv", Name: "Owner Main", Pinned: &pinnedTrue}},
+	})
+	crewMacTeamTabsCache.Store("team\x00peer", crewMacTeamTabsRead{
+		at:   time.Now(),
+		tabs: []crewMacTeamTab{{Person: "peer", Tab: "peertab1", ConversationID: "peer-conv", Name: "Peer Helper", Pinned: &pinnedTrue}},
+	})
+	crewMacTeamTabsCache.Store("team\x00other", crewMacTeamTabsRead{
+		at: time.Now(),
+		tabs: []crewMacTeamTab{
+			{Person: "other", Tab: "arch2222", ConversationID: "member-arch", Name: "Archived", Position: 2, Pinned: &pinnedFalse, ForkedFrom: macDefaultTab, Purpose: "Old work", crewTeamMessagePreview: crewTeamMessagePreview{LastMessageAt: "2026-11-29T10:00:00Z"}},
+			{Person: "other", Tab: "active11", ConversationID: "member-active", Name: "Active", Position: 1, Pinned: &pinnedTrue, ForkedFrom: macDefaultTab, Purpose: "Current work", crewTeamMessagePreview: crewTeamMessagePreview{LastMessageAt: "2026-11-30T10:00:00Z"}},
+			{Person: "other", Tab: macDefaultTab, ConversationID: "member-main", Name: "Main", Position: 0, Pinned: &pinnedTrue},
+		},
+	})
+	t.Cleanup(func() {
+		crewMacTeamTabsCache.Delete("team\x00owner")
+		crewMacTeamTabsCache.Delete("team\x00peer")
+		crewMacTeamTabsCache.Delete("team\x00other")
+	})
+
+	member := &UserClaims{UserID: "other", Username: "other"}
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+
+	// 1. Left-menu parity: member's own Mac tabs come first (Main then Position), writable, with archived/fork/purpose preserved;
+	// owner's and peer's tabs remain watch-only.
+	tabsReq := httptest.NewRequest(http.MethodGet, "/api/agent-profiles/work/side-chats?project_id=team", nil).
+		WithContext(context.WithValue(ctx, UserContextKey, member))
+	tabsReq = mux.SetURLVars(tabsReq, map[string]string{"id": "work"})
+	tabsRec := httptest.NewRecorder()
+	if !f.api.routeCrewMemberMacTabs(tabsRec, tabsReq, "team") || tabsRec.Code != http.StatusOK {
+		t.Fatalf("routeCrewMemberMacTabs failed: %d %s", tabsRec.Code, tabsRec.Body.String())
+	}
+	var rows []AgentProfileSideChat
+	if err := json.Unmarshal(tabsRec.Body.Bytes(), &rows); err != nil {
+		t.Fatalf("unmarshal tabs: %v", err)
+	}
+	if len(rows) != 5 {
+		t.Fatalf("expected 5 tabs (3 own + 1 owner + 1 peer), got %d: %+v", len(rows), rows)
+	}
+	if rows[0].ConversationKey != "team:chat:mac-other-mac-main" || !rows[0].CanWrite || !rows[0].OnYourMac || !rows[0].Pinned {
+		t.Fatalf("first row should be writable Main on Mac: %+v", rows[0])
+	}
+	if rows[1].ConversationKey != "team:chat:mac-other-active11" || !rows[1].CanWrite || !rows[1].Pinned || rows[1].Position != 1 || rows[1].ForkedFrom != "team:chat:mac-other-mac-main" || rows[1].Purpose != "Current work" || rows[1].LastMessageAt != "2026-11-30T10:00:00Z" {
+		t.Fatalf("active own Mac tab lost parity fields: %+v", rows[1])
+	}
+	if rows[2].ConversationKey != "team:chat:mac-other-arch2222" || !rows[2].CanWrite || rows[2].Pinned || rows[2].Position != 2 {
+		t.Fatalf("archived own Mac tab should keep Pinned=false and CanWrite=true: %+v", rows[2])
+	}
+	if rows[3].CanWrite || rows[4].CanWrite {
+		t.Fatalf("teammate/owner tabs must stay read-only: owner=%+v peer=%+v", rows[3], rows[4])
+	}
+
+	// 2. Pair isolation, owner-only route guard & read-only watch guard.
+	memberReq := httptest.NewRequest(http.MethodPost, "/", nil).WithContext(context.WithValue(ctx, UserContextKey, member))
+	if f.api.crewMacTwinForOwner(memberReq, "team") {
+		t.Fatal("crewMacTwinForOwner returned true for a Team member")
+	}
+	if f.api.routeCrewMacTabs(httptest.NewRecorder(), memberReq, "team") {
+		t.Fatal("routeCrewMacTabs intercepted a Team member")
+	}
+	if b, err := f.api.crewChatPair(memberReq, "team", ""); err != nil || b.PairID != "member-pair" {
+		t.Fatalf("member crewChatPair should return member-pair: %+v %v", b, err)
+	}
+	if _, err := f.api.crewChatPair(memberReq, "team", "owner-pair"); err == nil {
+		t.Fatal("member crewChatPair accepted owner-pair")
+	}
+	watchReq := memberReq.WithContext(context.WithValue(
+		context.WithValue(memberReq.Context(), crewMacTeamWatchKey{}, crewMacTeamWatch{viewer: member, project: "team", conversation: "owner-conv", person: "owner", tab: macDefaultTab, share: crewChatShareLive}),
+		UserContextKey, &UserClaims{UserID: "owner", Username: "owner"},
+	))
+	if _, err := f.api.crewChatPair(watchReq, "team", ""); err == nil {
+		t.Fatal("teammate watch without crewRelayReadKey was admitted for writes")
+	}
+
+	// 3. Connect member's own Mac socket and verify resolve, send, cancel, answer, file, changes, agent_groups, and sync place.
+	commands := make(chan crewRelayMessage, 16)
+	sock, err := f.api.crewRelayRegister(ctx, member, crewRelayMessage{Type: "hello", DeviceID: "member-mac", Crews: []crewRelayCrew{{Project: "team", Pair: "member-pair"}}}, func(m crewRelayMessage) error {
+		if m.Type == "command" {
+			commands <- m
+		}
+		return nil
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sock.unregister()
+
+	// Helper to expect one command on member's socket and ack it.
+	expectCmd := func(wantOp string, body string) chan crewChatCall {
+		got := make(chan crewChatCall, 1)
+		go func() {
+			for {
+				select {
+				case m := <-commands:
+					if m.Call == nil {
+						continue
+					}
+					if m.Call.Operation == wantOp {
+						f.api.crewRelayHandle(ctx, sock, crewRelayMessage{Type: "ack", Result: &crewChatResult{ID: m.Call.ID, Status: 200, Body: json.RawMessage(body)}})
+						got <- *m.Call
+						return
+					}
+					// Answer any incidental tabs refresh.
+					f.api.crewRelayHandle(ctx, sock, crewRelayMessage{Type: "ack", Result: &crewChatResult{ID: m.Call.ID, Status: 200, Body: json.RawMessage(`[]`)}})
+				case <-ctx.Done():
+					return
+				}
+			}
+		}()
+		return got
+	}
+
+	// routeCrewMainChat refuses another member's mac- key, routes own new side tab and normalizes conversation_key.
+	peerRec := httptest.NewRecorder()
+	if f.api.routeCrewMainChat(peerRec, memberReq, "work", "team:chat:mac-peer-peertab1", crewChatCall{Operation: "resolve"}) {
+		t.Fatal("routeCrewMainChat routed another member's mac tab")
+	}
+	cmdCh := expectCmd("resolve", `{"conversation_id":"new-conv-1","session_id":"local-sess"}`)
+	resolveRec := httptest.NewRecorder()
+	if !f.api.routeCrewMainChat(resolveRec, memberReq, "work", "team:chat:newtab01", crewChatCall{Operation: "resolve", Name: "Research"}) || resolveRec.Code != http.StatusOK {
+		t.Fatalf("member resolve new side tab failed: %d %s", resolveRec.Code, resolveRec.Body.String())
+	}
+	if cmd := <-cmdCh; cmd.Tab != "newtab01" {
+		t.Fatalf("unexpected resolve tab: %+v", cmd)
+	}
+	var resolved map[string]any
+	if err := json.Unmarshal(resolveRec.Body.Bytes(), &resolved); err != nil || resolved["conversation_key"] != "team:chat:mac-other-newtab01" || resolved["chat_location"] != "mac" {
+		t.Fatalf("resolved member tab missing normalized key/location: %s", resolveRec.Body.String())
+	}
+
+	// Relay middleware admits cancel, answer, file, and changes for member's own Mac session.
+	handler := f.api.crewChatRelayMiddleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Error("member Mac relay route escaped to local handler")
+		w.WriteHeader(500)
+	}))
+	memberSession := crewChatSessionID("team", "member-active")
+	for _, tc := range []struct {
+		method, path, body, wantOp string
+	}{
+		{http.MethodPost, "/api/session/cancel-turn", `{}`, "cancel"},
+		{http.MethodPost, "/api/sessions/" + memberSession + "/coding-agent-question/answer", `{"answer":"approve"}`, "answer"},
+		{http.MethodGet, "/api/sessions/" + memberSession + "/file?path=README.md", "", "file"},
+		{http.MethodGet, "/api/sessions/" + memberSession + "/changes?view=summary", "", "changes"},
+	} {
+		ch := expectCmd(tc.wantOp, `{"ok":true}`)
+		r := httptest.NewRequest(tc.method, tc.path, strings.NewReader(tc.body)).WithContext(context.WithValue(ctx, UserContextKey, member))
+		r.Header.Set("X-Session-ID", memberSession)
+		if strings.HasPrefix(tc.path, "/api/sessions/") {
+			r = mux.SetURLVars(r, map[string]string{"session_id": memberSession})
+		}
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r)
+		if w.Code != http.StatusOK {
+			t.Fatalf("%s %s refused for member on Mac: %d %s", tc.method, tc.path, w.Code, w.Body.String())
+		}
+		if cmd := <-ch; cmd.Operation != tc.wantOp || cmd.ConversationID != "member-active" {
+			t.Fatalf("unexpected relayed command for %s: %+v", tc.wantOp, cmd)
+		}
+	}
+
+	// Agent groups: GET relays tab_groups (and legacy groups fallback); POST returns 409.
+	for _, tc := range []struct {
+		name, reply string
+	}{
+		{"tab_groups", `{"tab_groups":{"main":"Core","active11":"CLIAGENTS","team:team:chat:mac-peer-peertab1":"CLIAGENTS"}}`},
+		{"legacy_groups", `{"groups":{"local-copy":"Core","local-copy:chat:active11":"CLIAGENTS","local-copy:team:team:chat:mac-peer-peertab1":"CLIAGENTS"}}`},
+	} {
+		ch := expectCmd("agent_groups", tc.reply)
+		r := httptest.NewRequest(http.MethodGet, "/api/agent-profiles/work/side-chats/groups?project_id=team", nil).WithContext(context.WithValue(ctx, UserContextKey, member))
+		r = mux.SetURLVars(r, map[string]string{"id": "work"})
+		w := httptest.NewRecorder()
+		f.api.handleAgentGroups(w, r)
+		<-ch
+		var out struct {
+			Groups map[string]string `json:"groups"`
+		}
+		if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &out) != nil {
+			t.Fatalf("%s GET groups failed: %d %s", tc.name, w.Code, w.Body.String())
+		}
+		if out.Groups["team:chat:mac-other-mac-main"] != "Core" || out.Groups["team:chat:mac-other-active11"] != "CLIAGENTS" || out.Groups["team:chat:mac-peer-peertab1"] != "CLIAGENTS" {
+			t.Fatalf("%s mapped groups unexpectedly: %+v", tc.name, out.Groups)
+		}
+	}
+	postGroups := httptest.NewRequest(http.MethodPost, "/api/agent-profiles/work/side-chats/groups", strings.NewReader(`{"project_id":"team","op":"create","group":"CLIAGENTS"}`)).WithContext(context.WithValue(ctx, UserContextKey, member))
+	postGroups = mux.SetURLVars(postGroups, map[string]string{"id": "work"})
+	postGroupsRec := httptest.NewRecorder()
+	f.api.handleAgentGroups(postGroupsRec, postGroups)
+	if postGroupsRec.Code != http.StatusConflict {
+		t.Fatalf("POST groups for member on Mac should return 409: %d %s", postGroupsRec.Code, postGroupsRec.Body.String())
+	}
+
+	// Sync place reports "mac" while online and "mac_off" after disconnect.
+	checkSyncPlace := func(want string) {
+		t.Helper()
+		r := httptest.NewRequest(http.MethodGet, "/api/crews/team/sync", nil).WithContext(context.WithValue(ctx, UserContextKey, member))
+		r = mux.SetURLVars(r, map[string]string{"project": "team"})
+		w := httptest.NewRecorder()
+		f.api.handleCrewSync(w, r)
+		var reply crewSyncReply
+		if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &reply) != nil || reply.Place != want {
+			t.Fatalf("handleCrewSync place=%q want=%q (status=%d body=%s)", reply.Place, want, w.Code, w.Body.String())
+		}
+	}
+	checkSyncPlace("mac")
+	sock.unregister()
+	checkSyncPlace("mac_off")
+}

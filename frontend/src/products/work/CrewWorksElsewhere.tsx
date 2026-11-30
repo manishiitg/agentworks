@@ -8,12 +8,16 @@ import { teamRequest, useTeamTab } from './teamApi'
  * their Mac. The server says which (team.where); in the other place the Crew is one plain screen with one button that
  * moves the working copy there. */
 export function useCrewWorksElsewhere(projectId: string, tabId?: string | null) {
-  // Placement describes the viewer's own working copy, never a watched agent.
-  const observed = useChatStore(s => !!tabId && s.chatTabs[tabId]?.metadata?.agentProfileTabCanWrite === false)
+  // Placement describes the viewer's own working copy, never a watched agent or a live Mac-relayed chat (#4947).
+  const skipElsewhere = useChatStore(s => {
+    if (!tabId) return false
+    const meta = s.chatTabs[tabId]?.metadata
+    return meta?.agentProfileTabCanWrite === false || meta?.agentProfileChatLocation === 'mac'
+  })
   const { view, target } = useTeamTab(projectId)
   const team = view?.team
   const onMacApp = Boolean(target?.connection)
-  const elsewhere: 'mac' | 'web' | undefined = observed || !team?.where ? undefined
+  const elsewhere: 'mac' | 'web' | undefined = skipElsewhere || !team?.where ? undefined
     : onMacApp && team.where === 'web' ? 'web'
     : !onMacApp && team.where === 'mac' ? 'mac'
     : undefined

@@ -88,8 +88,17 @@ func (api *StreamingAPI) crewChatPair(r *http.Request, project, pair string) (*c
 	if !crewChatWebsiteClaims(c) || !crewMacTeamWatchAllowed(r, project) {
 		return nil, fmt.Errorf("Open this project using its owner's website sign-in.")
 	}
-	// A Team member whose agents work on their Mac reads (only reads) their own Mac's chats here, through their pair.
-	if pair, ok := crewTeamMemberMacRead(r, project, c.UserID); ok {
+	// A Team member watching someone else's Mac agent is strictly read-only.
+	if _, watching := r.Context().Value(crewMacTeamWatchKey{}).(crewMacTeamWatch); watching {
+		if read, _ := r.Context().Value(crewRelayReadKey{}).(bool); !read {
+			return nil, fmt.Errorf("You can only watch a teammate's Mac agent here.")
+		}
+	}
+	// A Team member whose own agents work on their Mac relays their own Mac chats through their own pair (#4947).
+	if memberPair, ok := crewTeamMemberMacPair(project, c.UserID); ok {
+		if pair != "" && memberPair != pair {
+			return nil, fmt.Errorf("This project is not currently connected to its Mac conversation. Reopen the project.")
+		}
 		b, err := crewroot.ReadSync(project)
 		if err == nil && b == nil {
 			b = &crewroot.SyncBinding{Mode: "relay", Side: "server", Editing: "local"} // a Crew on the server
@@ -98,7 +107,7 @@ func (api *StreamingAPI) crewChatPair(r *http.Request, project, pair string) (*c
 			return nil, fmt.Errorf("This project is not currently connected to its Mac conversation. Reopen the project.")
 		}
 		member := *b
-		member.PairID = pair
+		member.PairID = memberPair
 		return &member, nil
 	}
 	if _, err := api.crewSyncRoots(r.Context(), c, project); err != nil {
@@ -156,8 +165,8 @@ func writeCrewChatResult(w http.ResponseWriter, result crewChatResult) {
 	_, _ = w.Write(result.Body)
 }
 
-// Only the owner's main website chat routes to the Mac. Side chats and every
-// unattended/token-based caller keep their existing server execution path.
+// The Crew owner's website chats and a Team member's own Mac-paired chats route to their Mac (#4947).
+// Teammates' watched agents and unattended/token-based callers keep their existing paths.
 func (api *StreamingAPI) routeCrewMainChat(w http.ResponseWriter, r *http.Request, profile, key string, call crewChatCall) bool {
 	if IsLocalMode() || profile != "work" || !crewChatWebsiteClaims(GetUserFromContext(r.Context())) {
 		return false
@@ -166,34 +175,65 @@ func (api *StreamingAPI) routeCrewMainChat(w http.ResponseWriter, r *http.Reques
 	if project == "" {
 		return false
 	}
-	if _, err := api.crewSyncRoots(r.Context(), GetUserFromContext(r.Context()), project); err != nil {
-		return false
-	}
-	b, err := crewroot.ReadSync(project)
-	if err != nil || b == nil || b.Side != "server" || b.Editing != "local" {
-		return false
-	}
-	// A side tab of a Crew that lives on the Mac is the Mac's own tab (PLAT-856-509); the server keeps none. The owner's
-	// The default agent under its physical key is the Mac's default agent.
-	if base, side, ok := strings.Cut(strings.TrimSpace(key), codeChatSideMarker); ok {
-		if base != project || !crewMacTabID(side) {
-			externalError(w, 400, "invalid_tab", "This tab is unavailable.")
-			return true
-		}
-		if crewMacAgentTabForKey(project, key) != macDefaultTab {
+	caller := GetUserIDFromContext(r.Context())
+	_, memberOnMac := crewTeamMemberMacPair(project, caller)
+	if memberOnMac {
+		trimmed := strings.TrimSpace(key)
+		if person, tab, ok := crewMemberMacTarget(project, trimmed); ok {
+			if person != caller {
+				return false
+			}
+			if tab != macDefaultTab {
+				call.Tab = tab
+				if call.Operation == "resolve" {
+					call.Name = crewMacTabName(call.Name)
+				}
+			}
+		} else if base, side, ok := strings.Cut(trimmed, codeChatSideMarker); ok {
+			if base != project || !crewMacTabID(side) {
+				externalError(w, 400, "invalid_tab", "This tab is unavailable.")
+				return true
+			}
+			if strings.HasPrefix(side, "mac-") {
+				return false
+			}
 			call.Tab = side
 			if call.Operation == "resolve" {
 				call.Name = crewMacTabName(call.Name)
 			}
+		} else if trimmed != project {
+			return false
 		}
 	} else {
-		resolved, err := api.agentProfiles.Resolve(profile, 0, GetUserIDFromContext(r.Context()))
-		if err != nil {
+		if _, err := api.crewSyncRoots(r.Context(), GetUserFromContext(r.Context()), project); err != nil {
 			return false
 		}
-		binding, _, err := resolveConversationBindingForUser(r.Context(), GetUserIDFromContext(r.Context()), resolved, key)
-		if err != nil || binding.ConversationKey != binding.ProjectDefaultAgentKey {
+		b, err := crewroot.ReadSync(project)
+		if err != nil || b == nil || b.Side != "server" || b.Editing != "local" {
 			return false
+		}
+		// A side tab of a Crew that lives on the Mac is the Mac's own tab (PLAT-856-509); the server keeps none. The owner's
+		// default agent under its physical key is the Mac's default agent.
+		if base, side, ok := strings.Cut(strings.TrimSpace(key), codeChatSideMarker); ok {
+			if base != project || !crewMacTabID(side) {
+				externalError(w, 400, "invalid_tab", "This tab is unavailable.")
+				return true
+			}
+			if crewMacAgentTabForKey(project, key) != macDefaultTab {
+				call.Tab = side
+				if call.Operation == "resolve" {
+					call.Name = crewMacTabName(call.Name)
+				}
+			}
+		} else {
+			resolved, err := api.agentProfiles.Resolve(profile, 0, caller)
+			if err != nil {
+				return false
+			}
+			binding, _, err := resolveConversationBindingForUser(r.Context(), caller, resolved, key)
+			if err != nil || binding.ConversationKey != binding.ProjectDefaultAgentKey {
+				return false
+			}
 		}
 	}
 	if call.Operation == "rotate" {
@@ -226,7 +266,15 @@ func (api *StreamingAPI) routeCrewMainChat(w http.ResponseWriter, r *http.Reques
 		var out map[string]any
 		if json.Unmarshal(result.Body, &out) == nil {
 			out["session_id"] = crewChatSessionID(project, fmt.Sprint(out["conversation_id"]))
-			out["conversation_key"] = strings.TrimSpace(key)
+			conversationKey := strings.TrimSpace(key)
+			if memberOnMac {
+				tab := call.Tab
+				if tab == "" {
+					tab = macDefaultTab
+				}
+				conversationKey = crewMacTabRow(project, crewMacTeamTab{Person: caller, Tab: tab}).ConversationKey
+			}
+			out["conversation_key"] = conversationKey
 			out["tab_owner_id"] = GetUserIDFromContext(r.Context())
 			out["tab_owner_name"] = GetUserFromContext(r.Context()).Username
 			out["chat_location"] = "mac"
@@ -312,9 +360,6 @@ func (api *StreamingAPI) crewChatRelayMiddleware(next http.Handler) http.Handler
 		read := r.Method == "GET" && (suffix == "events/stream" || suffix == "events" || suffix == "status" || suffix == "queued-messages")
 		if read {
 			r = r.WithContext(context.WithValue(r.Context(), crewRelayReadKey{}, true))
-		} else if crewTeamMemberOnMac(project, GetUserIDFromContext(r.Context())) {
-			externalError(w, 409, "mac_chat_action", "This project works on your Mac. Open it in the AgentWorks app on your Mac to send, answer or stop.")
-			return
 		}
 		switch {
 		case r.Method == "GET" && suffix == "events/stream":
@@ -637,11 +682,14 @@ func (api *StreamingAPI) routeCrewMacTabs(w http.ResponseWriter, r *http.Request
 	if IsLocalMode() || !crewChatWebsiteClaims(GetUserFromContext(r.Context())) {
 		return false
 	}
+	owner := GetUserIDFromContext(r.Context())
+	if owner == "" || owner != ownerOfCrewProjectID(project) {
+		return false
+	}
 	b, err := api.crewChatPair(r, project, "")
 	if err != nil || b.Mode != "relay" {
 		return false
 	}
-	owner := GetUserIDFromContext(r.Context())
 	tabs := []AgentProfileSideChat{}
 	if crewMacSocketFor(owner, project, b.PairID) != nil {
 		result := api.callCrewMac(r, project, crewChatCall{Operation: "tabs"})
@@ -687,6 +735,10 @@ func (api *StreamingAPI) routeCrewMacTabs(w http.ResponseWriter, r *http.Request
 // crewMacTwinForOwner: the owner's website copy of a Crew that lives on the Mac, whose tabs are the Mac's.
 func (api *StreamingAPI) crewMacTwinForOwner(r *http.Request, project string) bool {
 	if IsLocalMode() || !crewChatWebsiteClaims(GetUserFromContext(r.Context())) {
+		return false
+	}
+	caller := GetUserIDFromContext(r.Context())
+	if caller == "" || caller != ownerOfCrewProjectID(project) {
 		return false
 	}
 	b, err := api.crewChatPair(r, project, "")

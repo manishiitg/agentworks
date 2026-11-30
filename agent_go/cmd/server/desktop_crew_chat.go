@@ -136,7 +136,17 @@ func (api *StreamingAPI) runDesktopCrewChat(ctx context.Context, project, pair s
 		if err != nil {
 			return fail(503, "Groups are temporarily unavailable on your Mac.")
 		}
-		data, _ := json.Marshal(map[string]any{"groups": groups})
+		tabGroups := map[string]string{}
+		for rawKey, group := range groups {
+			if rawKey == project {
+				tabGroups[macDefaultTab] = group
+			} else if base, teamKey, ok := strings.Cut(rawKey, ":team:"); ok && base == project && teamKey != "" {
+				tabGroups["team:"+teamKey] = group
+			} else if base, id, ok := strings.Cut(rawKey, codeChatSideMarker); ok && base == project && crewMacTabID(id) {
+				tabGroups[id] = group
+			}
+		}
+		data, _ := json.Marshal(map[string]any{"groups": groups, "tab_groups": tabGroups})
 		return crewChatResult{ID: call.ID, Status: 200, Body: data}
 	}
 	if call.Operation == "workspace" {

@@ -121,7 +121,7 @@ func (api *StreamingAPI) handleOrderAgentProfileSideChats(w http.ResponseWriter,
 		return
 	}
 	projectID := strings.TrimSpace(input.ProjectID)
-	if api.crewMacTwinForOwner(r, projectID) {
+	if api.crewMacTwinForOwner(r, projectID) || crewTeamMemberOnMac(projectID, GetUserIDFromContext(r.Context())) {
 		writeAgentProfileError(w, http.StatusConflict, "Arrange this project's tabs on your Mac.")
 		return
 	}
@@ -162,7 +162,7 @@ func (api *StreamingAPI) handlePinAgentProfileSideChat(w http.ResponseWriter, r 
 		return
 	}
 	projectID := strings.TrimSpace(input.ProjectID)
-	if api.crewMacTwinForOwner(r, projectID) {
+	if api.crewMacTwinForOwner(r, projectID) || crewTeamMemberOnMac(projectID, GetUserIDFromContext(r.Context())) {
 		writeAgentProfileError(w, http.StatusConflict, "Arrange this project's tabs on your Mac.")
 		return
 	}

@@ -217,23 +217,66 @@ func (api *StreamingAPI) handleAgentGroups(w http.ResponseWriter, r *http.Reques
 		input.ProjectID = r.URL.Query().Get("project_id")
 	}
 	projectID := strings.TrimSpace(input.ProjectID)
-	if api.crewMacTwinForOwner(r, projectID) {
+	caller := GetUserIDFromContext(r.Context())
+	ownerRelay := api.crewMacTwinForOwner(r, projectID)
+	memberPair, memberRelay := "", false
+	if !ownerRelay && !IsLocalMode() && crewChatWebsiteClaims(GetUserFromContext(r.Context())) {
+		memberPair, memberRelay = crewTeamMemberMacPair(projectID, caller)
+	}
+	if ownerRelay || memberRelay {
 		if r.Method == http.MethodPost {
 			writeAgentProfileError(w, http.StatusConflict, "Arrange this project's agents on your Mac.")
 			return
 		}
 		groups := map[string]string{}
-		if b, err := api.crewChatPair(r, projectID, ""); err == nil && b.Mode == "relay" && crewMacSocketFor(GetUserIDFromContext(r.Context()), projectID, b.PairID) != nil {
+		if b, err := api.crewChatPair(r, projectID, memberPair); err == nil && b.Mode == "relay" && crewMacSocketFor(caller, projectID, b.PairID) != nil {
 			result := api.callCrewMac(r, projectID, crewChatCall{Operation: "agent_groups"})
 			var payload struct {
-				Groups map[string]string `json:"groups"`
+				Groups    map[string]string `json:"groups"`
+				TabGroups map[string]string `json:"tab_groups"`
 			}
 			if result.Status == http.StatusOK && json.Unmarshal(result.Body, &payload) == nil {
-				for rawKey, group := range payload.Groups {
-					if rawKey == b.PeerProjectID {
-						groups[projectID] = group
-					} else if base, id, ok := strings.Cut(rawKey, codeChatSideMarker); ok && base == b.PeerProjectID && crewMacTabID(id) {
-						groups[projectID+codeChatSideMarker+id] = group
+				if len(payload.TabGroups) > 0 {
+					for tabKey, group := range payload.TabGroups {
+						if strings.HasPrefix(tabKey, "team:") {
+							serverKey := strings.TrimPrefix(tabKey, "team:")
+							if strings.HasPrefix(serverKey, projectID+codeChatSideMarker) {
+								groups[serverKey] = group
+							}
+							continue
+						}
+						if ownerRelay {
+							if tabKey == macDefaultTab {
+								groups[projectID] = group
+							} else if crewMacTabID(tabKey) {
+								groups[projectID+codeChatSideMarker+tabKey] = group
+							}
+						} else if tabKey == macDefaultTab || crewMacTabID(tabKey) {
+							row := crewMacTabRow(projectID, crewMacTeamTab{Person: caller, Tab: tabKey})
+							groups[row.ConversationKey] = group
+						}
+					}
+				} else {
+					for rawKey, group := range payload.Groups {
+						if ownerRelay && b.PeerProjectID != "" {
+							if rawKey == b.PeerProjectID {
+								groups[projectID] = group
+							} else if base, id, ok := strings.Cut(rawKey, codeChatSideMarker); ok && base == b.PeerProjectID && crewMacTabID(id) {
+								groups[projectID+codeChatSideMarker+id] = group
+							} else if base, serverKey, ok := strings.Cut(rawKey, ":team:"); ok && base == b.PeerProjectID && strings.HasPrefix(serverKey, projectID+codeChatSideMarker) {
+								groups[serverKey] = group
+							}
+						} else if memberRelay {
+							if _, serverKey, ok := strings.Cut(rawKey, ":team:"); ok && strings.HasPrefix(serverKey, projectID+codeChatSideMarker) {
+								groups[serverKey] = group
+							} else if _, id, ok := strings.Cut(rawKey, codeChatSideMarker); ok && crewMacTabID(id) {
+								row := crewMacTabRow(projectID, crewMacTeamTab{Person: caller, Tab: id})
+								groups[row.ConversationKey] = group
+							} else if rawKey != "" && !strings.Contains(rawKey, ":") {
+								row := crewMacTabRow(projectID, crewMacTeamTab{Person: caller, Tab: macDefaultTab})
+								groups[row.ConversationKey] = group
+							}
+						}
 					}
 				}
 			}

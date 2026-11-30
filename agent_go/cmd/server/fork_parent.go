@@ -88,7 +88,7 @@ func (api *StreamingAPI) handleAgentForkParent(w http.ResponseWriter, r *http.Re
 		return
 	}
 	projectID := strings.TrimSpace(input.ProjectID)
-	if api.crewMacTwinForOwner(r, projectID) {
+	if api.crewMacTwinForOwner(r, projectID) || crewTeamMemberOnMac(projectID, GetUserIDFromContext(r.Context())) {
 		writeAgentProfileError(w, http.StatusConflict, "Arrange this project's agents on your Mac.")
 		return
 	}

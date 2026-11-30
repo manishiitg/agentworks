@@ -91,18 +91,19 @@ it('identifies the observed person and Mac in one line and asks the agent direct
  f.team.view.reachable=[];await act(async()=>root.render(null));await render();expect(textbox().disabled).toBe(true)
 })
 
-// #2758: a teammate's observed transcript must not be replaced by the
+// #2758 & #4947: a teammate's observed transcript or a live Mac-relayed chat must not be replaced by the
 // viewer's own Mac/web working-copy gate or its move button.
-it('does not apply my working-copy move gate to a teammate I am watching',async()=>{
+it('does not apply my working-copy move gate to a teammate I am watching or my live Mac-relayed chat',async()=>{
  f.tabs.watch={metadata:{agentProfileTabCanWrite:false,agentProfileTabOwnerID:'colleague'}}
  f.tabs.own={metadata:{agentProfileTabCanWrite:true,agentProfileTabOwnerID:'viewer'}}
+ f.tabs.macOwn={metadata:{agentProfileTabCanWrite:true,agentProfileTabOwnerID:'viewer',agentProfileChatLocation:'mac'}}
  f.team={view:{team:{where:'mac'}},target:{project:'crew'}}
- function Gate(){const peer=useCrewWorksElsewhere('crew','watch');const own=useCrewWorksElsewhere('crew','own');return <span>{peer.elsewhere||'peer-history'} / {own.elsewhere||'own-history'}</span>}
+ function Gate(){const peer=useCrewWorksElsewhere('crew','watch');const own=useCrewWorksElsewhere('crew','own');const macOwn=useCrewWorksElsewhere('crew','macOwn');return <span>{peer.elsewhere||'peer-history'} / {own.elsewhere||'own-history'} / {macOwn.elsewhere||'mac-live'}</span>}
  await act(async()=>root.render(<Gate/>))
- expect(host.textContent).toBe('peer-history / mac')
+ expect(host.textContent).toBe('peer-history / mac / mac-live')
  f.team.view.team.where='web';f.team.target.connection='saved'
  await act(async()=>root.render(<Gate/>))
- expect(host.textContent).toBe('peer-history / web')
+ expect(host.textContent).toBe('peer-history / web / mac-live')
 })
 
 // Owner, 28 Nov (replacing #2975's "Hidden still offers Fork"): Fork shows only when the server says the viewer may
