@@ -188,13 +188,15 @@ export function AgentAskThread({target,address,label,scope,thread='',enabled,sen
  </section>
 }
 
+const PAIR_ENDED_CODES = new Set(['chat_not_writable', 'chat_not_shared', 'chat_private', 'agent_not_found'])
+
 /** Direct live composer for a teammate in a Chat together session (#4863): matches the normal chat composer
  * (attachments, image paste/drop, compact Send button) and lets the teammate cancel only their own unstarted queued
  * messages. Owner controls stay locked/hidden. */
 function TeamPairComposer({
- target, agentId, name, person, place, working, runtime, top, prefill,
+ target, agentId, name, person, place, working, runtime, onPairEnded,
 }: {
- target: TeamTarget; agentId: string; name: string; person: string; place: string; working: boolean; runtime?: AskAgentRuntime; top?: ReactNode; prefill?: { text: string; n: number }
+ target: TeamTarget; agentId: string; name: string; person: string; place: string; working: boolean; runtime?: AskAgentRuntime; onPairEnded: (message: string) => void
 }) {
  const [draft, setDraft] = useState('')
  const [files, setFiles] = useState<File[]>([])
@@ -205,16 +207,29 @@ function TeamPairComposer({
  const [cancelling, setCancelling] = useState('')
  const inputRef = useRef<HTMLTextAreaElement>(null)
  const picker = useRef<HTMLInputElement>(null)
+ const endedRef = useRef(onPairEnded)
+ endedRef.current = onPairEnded
  useLayoutEffect(() => { if (inputRef.current) resizeChatComposerTextarea(inputRef.current, true) }, [draft])
- useEffect(() => { if (prefill?.text) { setDraft(prefill.text); inputRef.current?.focus() } }, [prefill?.n]) // eslint-disable-line react-hooks/exhaustive-deps
+
+ const handlePairFailure = useCallback((cause: unknown) => {
+  const failure = teamFailure(cause)
+  if (PAIR_ENDED_CODES.has(failure.code)) {
+   endedRef.current(failure.message)
+   if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('agentworks:team-updated', { detail: { own: true } }))
+   return true
+  }
+  return false
+ }, [])
 
  const loadQueue = useCallback(() => {
-  void crewPairQueue(target, agentId).then(res => setQueued(res.messages || [])).catch(() => { /* quiet */ })
- }, [target.project, target.connection, agentId])
+  void crewPairQueue(target, agentId)
+   .then(res => setQueued(res.messages || []))
+   .catch(cause => { handlePairFailure(cause) })
+ }, [target.project, target.connection, agentId, handlePairFailure])
 
  useEffect(() => {
   loadQueue()
-  const timer = window.setInterval(loadQueue, working ? 3500 : 12000)
+  const timer = window.setInterval(() => { if (!document.hidden) loadQueue() }, working ? 3000 : 4000)
   return () => window.clearInterval(timer)
  }, [loadQueue, working])
 
@@ -238,7 +253,7 @@ function TeamPairComposer({
    setFiles([])
    loadQueue()
   } catch (cause) {
-   setError(teamFailure(cause).message)
+   if (!handlePairFailure(cause)) setError(teamFailure(cause).message)
   } finally {
    setSending(false)
    inputRef.current?.focus()
@@ -277,7 +292,13 @@ function TeamPairComposer({
   <ChatComposerBand product className="shadow-none">
    <ChatComposerArea product className="px-3">
     {error && <p role="alert" className="mb-1 px-1 text-xs text-destructive">{error}</p>}
-    {top}
+    <div className="mb-1.5 flex items-center gap-1.5 px-0.5 text-[11px] text-muted-foreground">
+     <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-emerald-500/35 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-medium leading-none text-emerald-700 dark:text-emerald-400">
+      <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" aria-hidden="true" />
+      Chat together
+     </span>
+     <span className="min-w-0 truncate">Messages go straight into {person ? `${person}'s` : 'this'} live chat — everyone here sees them</span>
+    </div>
     <ChatComposerForm product onSubmit={event => { event.preventDefault(); void send() }}>
      {files.length > 0 && <ChatComposerAttachmentTiles files={files} onRemove={index => setFiles(old => old.filter((_, at) => at !== index))} />}
      <ChatComposerTextarea
@@ -316,66 +337,83 @@ function TeamPairComposer({
      </ChatComposerControls>
     </ChatComposerForm>
     <input ref={picker} type="file" multiple className="hidden" onChange={event => { addFiles(Array.from(event.target.files || [])); event.target.value = '' }} />
-    <p className="mt-0.5 truncate px-1.5 text-[11px] text-muted-foreground">Runs on {place} with {person}&apos;s files · Everyone here sees your message</p>
+    <p className="mt-0.5 truncate px-1.5 text-[11px] text-muted-foreground">Runs on {place} with {person}&apos;s files</p>
    </ChatComposerArea>
   </ChatComposerBand>
  </section>
 }
 
 /** The bottom of a teammate's agent view (owner, 30 Nov):
- * - Chat together (online): Message in chat (with Quick answer / Use my agent in one strip); offline falls back to Quick answer.
+ * - Chat together (online): direct live chat composer only (no Quick answer / Use my agent); offline falls back to Quick answer.
  * - Full chat: read + Quick answer only (no direct Ask <agent> box).
  * - Agent only: Ask <agent> (and Use my agent) on the side. */
 export function TeamAgentAsk({tabId,note}:{tabId:string;note?:string}) {
  const identity=useTeammateChatIdentity(tabId)
- const canPairLive = Boolean(identity?.canPairWrite && identity.online !== false && identity.ask.target && identity.agentId)
- const [pairMode, setPairMode] = useState<'pair' | 'quick' | 'copy'>('pair')
- const [pairPrefill, setPairPrefill] = useState<{ text: string; n: number }>()
- useEffect(() => { setPairMode('pair') }, [tabId, identity?.agentId, canPairLive])
+ const [pairEnded, setPairEnded] = useState<{ scope: string; message: string; revoked?: boolean } | null>(null)
+ const wasPairScopeRef = useRef<string>('')
+ const pairScope = `${tabId}:${identity?.agentId || ''}`
+ const canPairWriteNow = Boolean(identity?.canPairWrite)
+ const pairRevokedNow = Boolean(pairEnded && pairEnded.scope === pairScope && pairEnded.revoked)
+
+ useEffect(() => {
+  if (canPairWriteNow) {
+   wasPairScopeRef.current = pairScope
+   setPairEnded(old => (old && old.scope === pairScope && !old.revoked ? null : old))
+   return
+  }
+  if (identity && wasPairScopeRef.current === pairScope) {
+   wasPairScopeRef.current = ''
+   const owner = identity.person || 'The owner'
+   const message = identity.readable
+    ? `${owner} ended Chat together — you're now in Full chat (read and Quick answer only).`
+    : `${owner} ended Chat together.`
+   setPairEnded(old => (old && old.scope === pairScope ? { scope: pairScope, message: old.message } : { scope: pairScope, message }))
+  } else if (pairEnded && pairEnded.scope === pairScope && pairEnded.revoked) {
+   setPairEnded({ scope: pairScope, message: pairEnded.message })
+  } else if (pairEnded && pairEnded.scope !== pairScope) {
+   setPairEnded(null)
+  }
+ }, [canPairWriteNow, pairScope, identity?.person, identity?.readable]) // eslint-disable-line react-hooks/exhaustive-deps
+
  if(!identity)return null
  const {name,person,place,online,working,ask,runtime,readable,own,canPairWrite,agentId,hidden}=identity
+ const canPairLive = Boolean(canPairWrite && !pairRevokedNow && online !== false && ask.target && agentId)
+ if (canPairLive && ask.target && agentId) {
+  return <TeamPairComposer target={ask.target} agentId={agentId} name={name} person={person} place={place} working={Boolean(working)} runtime={runtime}
+   onPairEnded={message => {
+    wasPairScopeRef.current = ''
+    setPairEnded({ scope: pairScope, message: message || `${person || 'The owner'} ended Chat together.`, revoked: true })
+   }} />
+ }
+ const activePairEnded = pairEnded && pairEnded.scope === pairScope ? pairEnded : null
  const canQuick = Boolean(readable && ask.address && own.length)
- const pairModes: ReadonlyArray<readonly ['pair' | 'quick' | 'copy', string]> = [
-  ['pair', 'Message in chat'],
-  ...(canQuick ? [['quick', 'Quick answer'] as const] : []),
-  ...(ask.address ? [['copy', 'Use my agent'] as const] : []),
- ]
- const pairTips = {
-  pair: `Send directly into ${name}'s live chat. Everyone here sees it.`,
-  quick: `One of your own agents answers from what ${name} already said. ${name} isn't messaged.`,
-  copy: `Copy a message for an agent of your own (Claude Code, Codex…) so it can talk to ${name} for you.`,
- }
- const renderPairTop = (active: 'pair' | 'quick' | 'copy', extra?: ReactNode) => pairModes.length > 1 ? <div className="mb-1 ml-0.5 flex items-center gap-2"><div role="radiogroup" aria-label="How to message" className="inline-flex rounded-full border border-border bg-background p-0.5 text-xs">
-  {pairModes.map(([value, text]) => <button key={value} type="button" role="radio" aria-checked={active === value} onClick={() => setPairMode(value)} title={pairTips[value]}
-   className={cn('rounded-full px-2.5 py-0.5 text-muted-foreground hover:text-foreground', active === value && 'bg-muted font-semibold text-foreground')}>{text}</button>)}
- </div>{extra}</div> : undefined
- if (canPairLive && pairMode === 'pair' && ask.target && agentId) {
-  return <TeamPairComposer target={ask.target} agentId={agentId} name={name} person={person} place={place} working={Boolean(working)} runtime={runtime} top={renderPairTop('pair')} prefill={pairPrefill} />
- }
  // Its chat can be read (Live chat, on the server), online or offline, and you have an agent of your own in this Team (#3577).
  const quick=canQuick?{agents:own,prompt:(question:string)=>`Answer my question from what ${person}'s agent ${name} has already said, without messaging that agent or ${person}: read its chat with read_agent_chat, or with your AgentWorks messages tool action "history" if you have no read_agent_chat (target ${ask.address}; search a few key words with query, then read the matching lines with line), answer in plain words, and say the answer comes from what ${name} said earlier, so the last few minutes may be missing. My question: ${question}`}:undefined
- const offlinePairNote = canPairWrite && online === false
+ const offlinePairNote = canPairWrite && !pairRevokedNow && online === false
   ? `${person}'s Mac is offline. You can read the saved copy or use Quick answer; messaging here resumes when ${person}'s Mac is back online.`
   : undefined
  // Owner decision (30 Nov): Full chat is read + Quick answer only; direct Ask <agent> stays for Agent only.
  const allowDirectAsk = Boolean(hidden || (!readable && !canPairWrite))
- return <TeammateAsk target={ask.target} address={ask.address} name={name} person={person} where={place} online={online} enabled={ask.enabled} agent={runtime} scope={`${tabId}:${ask.address||''}`} quick={quick} answersAbove={online!==false&&readable} note={offlinePairNote || note}
-  allowDirectAsk={allowDirectAsk}
-  forcedMode={canPairLive ? (pairMode === 'copy' ? 'copy' : 'quick') : undefined}
-  customTop={canPairLive ? (extra => renderPairTop(pairMode, extra)) : undefined}
-  onPairAsk={canPairLive ? (question => { setPairPrefill(old => ({ text: question, n: (old?.n || 0) + 1 })); setPairMode('pair') }) : undefined}/>
+ return <>
+  {activePairEnded && <div role="status" className="mx-3 mt-2 flex items-center gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-foreground">
+   <span className="h-2 w-2 shrink-0 rounded-full bg-amber-500" aria-hidden="true" />
+   <span className="min-w-0 flex-1 font-medium">{activePairEnded.message}</span>
+   <button type="button" onClick={() => setPairEnded(null)} className="shrink-0 text-[11px] text-muted-foreground hover:text-foreground">Dismiss</button>
+  </div>}
+  <TeammateAsk target={ask.target} address={ask.address} name={name} person={person} where={place} online={online} enabled={ask.enabled} agent={runtime} scope={`${tabId}:${ask.address||''}`} quick={quick} answersAbove={online!==false&&readable} note={offlinePairNote || note} allowDirectAsk={allowDirectAsk}/>
+ </>
 }
 
 export type OwnAskAgent={name:string;address:string;runtime:AskAgentRuntime}
 const QUICK_AGENT='agentworks:quick-answer-agent'
 
-export function TeammateAsk({target,address,name,person,where,online,enabled,scope,agent,quick,answersAbove,note,allowDirectAsk=true,forcedMode,customTop,onPairAsk}:{target?:TeamTarget;address?:string;name:string;person?:string;where:string;online?:boolean;enabled:boolean;scope:string;agent?:AskAgentRuntime;quick?:{agents:OwnAskAgent[];prompt:(question:string)=>string};answersAbove?:boolean;note?:string;allowDirectAsk?:boolean;forcedMode?:'quick'|'copy';customTop?:(extra?:ReactNode)=>ReactNode;onPairAsk?:(question:string)=>void}) {
+export function TeammateAsk({target,address,name,person,where,online,enabled,scope,agent,quick,answersAbove,note,allowDirectAsk=true}:{target?:TeamTarget;address?:string;name:string;person?:string;where:string;online?:boolean;enabled:boolean;scope:string;agent?:AskAgentRuntime;quick?:{agents:OwnAskAgent[];prompt:(question:string)=>string};answersAbove?:boolean;note?:string;allowDirectAsk?:boolean}) {
  const offline=online===false,canQuick=!!quick?.agents.length
  // Full chat (allowDirectAsk=false) stays strictly on Quick answer; Agent only uses Ask <agent> (+ Use my agent).
  const defaultMode: 'agent' | 'quick' = !allowDirectAsk || canQuick ? 'quick' : 'agent'
  const [localMode,setMode]=useState<'agent'|'quick'|'copy'>(defaultMode)
  useEffect(()=>{setMode(defaultMode)},[scope,defaultMode])
- const mode = forcedMode ?? (!allowDirectAsk ? 'quick' : localMode)
+ const mode = !allowDirectAsk ? 'quick' : localMode
  const [picked,setPicked]=useState(()=>{try{return localStorage.getItem(QUICK_AGENT)||''}catch{return ''}})
  const helper=quick?.agents.find(row=>row.address===picked)||quick?.agents[0]
  const quickAgent=mode==='quick'?helper:undefined,isQuick=!!quickAgent,isCopy=mode==='copy'&&!!address
@@ -393,18 +431,18 @@ export function TeammateAsk({target,address,name,person,where,online,enabled,sco
   const item={inbox,message,question,helper:quickAgent.name,at:Date.now()}
   setAnswers(saveQuickAnswer(about.current,item));setOpenAnswer(item);setEarlierOpen(false)
  }
- const askAgent=(question:string)=>{dismiss();if(onPairAsk){onPairAsk(question);return}setMode('agent');setPrefill(old=>({text:question,n:(old?.n||0)+1}))}
- const panelAsk = onPairAsk || allowDirectAsk ? askAgent : undefined
+ const askAgent=(question:string)=>{dismiss();setMode('agent');setPrefill(old=>({text:question,n:(old?.n||0)+1}))}
+ const panelAsk = allowDirectAsk ? askAgent : undefined
  // Shown whatever the mode: a Team view reload that briefly drops this agent's address also drops Quick answer.
  const above=earlierOpen&&answers.length?<QuickAnswerHistory name={name} items={answers} onOpen={item=>{setOpenAnswer(item);setEarlierOpen(false)}} onClose={dismiss}/>
-  :openAnswer?<QuickAnswerPanel target={target} read={teamAgentMail} name={name} item={openAnswer} earlier={answers.length} onDismiss={dismiss} onEarlier={()=>setEarlierOpen(true)} onAskAgent={panelAsk} askLabel={onPairAsk?'Send in chat':undefined}/>:undefined
+  :openAnswer?<QuickAnswerPanel target={target} read={teamAgentMail} name={name} item={openAnswer} earlier={answers.length} onDismiss={dismiss} onEarlier={()=>setEarlierOpen(true)} onAskAgent={panelAsk}/>:undefined
  // Use my agent (owner, 29 Nov): copy what an agent of your own needs to talk to this one, to paste into its chat.
  const modes:ReadonlyArray<readonly ['agent'|'quick'|'copy',string]>=allowDirectAsk
   ?[['agent',`Ask ${name}`],...(canQuick?[['quick','Quick answer'] as const]:[]),...(address?[['copy','Use my agent'] as const]:[])]
   :[]
  const tips={agent:`Your message goes to ${name}.`,quick:`One of your own agents answers from what ${name} already said. ${name} isn't messaged.`,copy:`Copy a message for an agent of your own (Claude Code, Codex…) so it can talk to ${name} for you.`}
  const earlierButton = isQuick&&!above&&answers.length>0?<button type="button" className="text-xs text-muted-foreground underline-offset-2 hover:text-foreground hover:underline" onClick={()=>setEarlierOpen(true)}>Earlier quick answers ({answers.length})</button>:undefined
- const top=customTop?customTop(earlierButton):modes.length>1?<div className="mb-1 ml-0.5 flex items-center gap-2"><div role="radiogroup" aria-label="How to ask" className="inline-flex rounded-full border border-border bg-background p-0.5 text-xs">
+ const top=modes.length>1?<div className="mb-1 ml-0.5 flex items-center gap-2"><div role="radiogroup" aria-label="How to ask" className="inline-flex rounded-full border border-border bg-background p-0.5 text-xs">
   {modes.map(([value,text])=><button key={value} type="button" role="radio" aria-checked={mode===value} onClick={()=>setMode(value)} title={tips[value]}
    className={cn('rounded-full px-2.5 py-0.5 text-muted-foreground hover:text-foreground',mode===value&&'bg-muted font-semibold text-foreground')}>{text}</button>)}
  </div>{earlierButton}</div>:earlierButton?<div className="mb-1 ml-0.5 flex items-center gap-2">{earlierButton}</div>:undefined

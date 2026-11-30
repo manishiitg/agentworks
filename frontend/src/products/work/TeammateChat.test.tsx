@@ -143,3 +143,25 @@ it('shows a server-project co-owner chat when team.on is false and backend admit
  expect(host.textContent).not.toContain('another computer')
  expect(textbox().disabled).toBe(false)
 })
+
+// #4976: Chat together (online) hides Quick answer / Use my agent, shows a clear Chat together strip,
+// and shows a clear notice when the owner turns Chat together off.
+it('hides Quick answer and Use my agent while Chat together is live and announces when the owner ends it',async()=>{
+ f.tabs.watch={name:'Peer agent',metadata:{agentProfileId:'work',agentProfileProjectId:'crew',agentProfileTabCanWrite:false,agentProfileTabOwnerID:'colleague',agentProfileTabOwnerName:'Colleague',agentProfileConversationKey:'peer-native'}}
+ f.team={target:{project:'crew'},view:{team:{on:true},agents:[{id:'peer',name:'Peer agent',owner_name:'Colleague',place:'mac',activity:'idle',in_team:true,can_pair_write:true,chat_share:'write'},{id:'helper',name:'Helper',mine:true,in_team:true,address:'agent:viewer/helper'}],reachable:[{agent_id:'peer',online:true,chat_readable:true,address:'agent:colleague/review',can_pair_write:true}]}}
+ await render()
+ expect(host.querySelector('[role="radiogroup"]')).toBeNull()
+ expect(host.textContent).toContain('Chat together')
+ expect(host.textContent).toContain('everyone here sees them')
+ expect(host.textContent).not.toContain('Quick answer')
+ expect(host.textContent).not.toContain('Use my agent')
+ // Owner turns Chat together off -> Full chat: teammate sees a clear ended notice.
+ f.team={...f.team,view:{...f.team.view,agents:[{...f.team.view.agents[0],can_pair_write:false,chat_share:'live'},f.team.view.agents[1]],reachable:[{...f.team.view.reachable[0],can_pair_write:false}]}}
+ await render()
+ expect(host.querySelector('[role="status"]')?.textContent).toContain('Colleague ended Chat together')
+ // Owner turns Chat together back on: notice clears and live composer returns.
+ f.team={...f.team,view:{...f.team.view,agents:[{...f.team.view.agents[0],can_pair_write:true,chat_share:'write'},f.team.view.agents[1]],reachable:[{...f.team.view.reachable[0],can_pair_write:true}]}}
+ await render()
+ expect(host.querySelector('[role="status"]')).toBeNull()
+ expect(host.textContent).toContain('Chat together')
+})
