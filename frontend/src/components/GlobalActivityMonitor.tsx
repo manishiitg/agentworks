@@ -1,7 +1,7 @@
 import { LocationFilter } from './workspace/LocationFilter'
 import React, { useCallback, useEffect, useMemo, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { AlertCircle, Bot, CalendarClock, Clock, Loader2, MessageSquare, Pause, Play, Webhook } from 'lucide-react'
+import { AlertCircle, Bot, CalendarClock, CheckCircle2, Clock, Loader2, MessageSquare, Pause, Play, Square, Webhook, XCircle } from 'lucide-react'
 import type { ActiveSessionInfo, RunningWorkflowInfo } from '../services/api-types'
 import { useChatStore, type ChatTab } from '../stores/useChatStore'
 import { useGlobalPresetStore } from '../stores/useGlobalPresetStore'
@@ -27,7 +27,7 @@ import { connectedLocations, connectedActivity, hasDesktopConnections, useConnec
 import { getRawActiveWorkspaceId } from '../utils/desktopConnection'
 import { openConnectedActivity, restoreConnectedActivity } from '../utils/connectedActivityNavigation'
 import api, { agentApi } from '../services/api'
-import { deriveStuckReason, formatBurn, formatElapsed } from '../utils/processMonitorFormat'
+import { deriveStuckReason, finishedAtMs, finishedStatusKind, formatBurn, formatElapsed, formatLiveStepLabel, RECENTLY_FINISHED_LIMIT, RECENTLY_FINISHED_WINDOW_MS } from '../utils/processMonitorFormat'
 import { useLiveRefetch } from '../hooks/useLiveRefetch'
 
 type ActivityLocation = { locationId: string; locationName?: string; stale?: boolean }
@@ -311,6 +311,35 @@ export const GlobalActivityMonitor: React.FC<{ slot: HTMLElement | null; onSumma
   }), [sortedSessions, fallbackBuilderTabs, desktop, connections, remoteActivity, activeLocation, locationName, currentLocationStale])
   const filteredActivity = activityItems.filter(item => locationFilter === 'all' || item.locationId === locationFilter)
   const unavailable = desktop ? connections.filter(connection => remoteActivity[connection.id]?.status && remoteActivity[connection.id].status !== 'connected') : []
+  const recentlyFinishedItems = useMemo(() => {
+    const activeIds = new Set(activityItems.filter(item => item.type === 'session').map(item => `${item.locationId}:${item.session.session_id}`))
+    const now = Date.now()
+    const collect = (sessions: ActiveSessionInfo[], locationId: string, locationNameValue?: string, stale?: boolean) =>
+      sessions.filter(session => {
+        if (stale) return false
+        if (activeIds.has(`${locationId}:${session.session_id}`)) return false
+        if (isInternalChildSession({ parentSessionId: session.parent_session_id, sessionKind: session.session_kind })) return false
+        if (isProductProjectSession(session) && !isWorkProductSession(session)) return false
+        if (isVisibleActivitySession(session)) return false
+        const doneAt = finishedAtMs(session)
+        return doneAt > 0 && now - doneAt <= RECENTLY_FINISHED_WINDOW_MS
+      }).map(session => ({
+        id: `${locationId}:recent:${session.session_id}`,
+        locationId,
+        locationName: locationNameValue,
+        session,
+        doneAt: finishedAtMs(session),
+      }))
+    const all = [
+      ...collect(currentSessions, activeLocation, desktop ? locationName : undefined, currentLocationStale),
+      ...(!desktop ? [] : connections.filter(connection => connection.id !== activeLocation).flatMap(connection =>
+        collect(remoteActivity[connection.id]?.sessions || [], connection.id, connection.name, remoteActivity[connection.id]?.status !== 'connected'))),
+    ]
+    return all
+      .filter(item => locationFilter === 'all' || item.locationId === locationFilter)
+      .sort((a, b) => b.doneAt - a.doneAt)
+      .slice(0, RECENTLY_FINISHED_LIMIT)
+  }, [activityItems, currentSessions, activeLocation, desktop, locationName, currentLocationStale, connections, remoteActivity, locationFilter])
 
   const dockRunningActivityCount = useMemo(() => {
     const busySessionIds = new Set<string>()
@@ -537,7 +566,7 @@ export const GlobalActivityMonitor: React.FC<{ slot: HTMLElement | null; onSumma
               const querySnippet = (session.query || '').replace(/\s+/g, ' ').trim()
               const liveAction = tone === 'needs-input' && session.waiting_message
                 ? session.waiting_message
-                : session.current_execution_name
+                : formatLiveStepLabel(session.current_execution_name)
                   || (querySnippet && querySnippet !== title ? querySnippet : '')
                   || (item.stale ? 'Last known activity' : origin !== 'Chat' ? origin : 'Working…')
               const metaPrefix = [
@@ -629,6 +658,58 @@ export const GlobalActivityMonitor: React.FC<{ slot: HTMLElement | null; onSumma
               )
             })}
             {!displayedActivity.length && <p className="px-2 py-4 text-xs text-muted-foreground">{checkingActivity ? 'Loading activity…' : 'No active agents match this filter.'}</p>}
+            {stateFilter === 'all' && recentlyFinishedItems.length > 0 && (
+              <div className="mt-1 border-t border-border pt-1.5">
+                <div className="px-2 pb-1 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
+                  Recently finished · {recentlyFinishedItems.length}
+                </div>
+                {recentlyFinishedItems.map(item => {
+                  const session = item.session
+                  const tab = item.locationId === activeLocation ? Object.values(chatTabs).find(t => t.sessionId === session.session_id) : undefined
+                  const workflowPreset = item.locationId === activeLocation && isWorkflowSession(session)
+                    ? workflowPresetForActivity(workflowPresets, session, tab)
+                    : undefined
+                  const origin = sessionOriginLabel(session)
+                  const title = titleWithoutOrigin(displaySessionTitle(session, tab, undefined, workflowPreset?.label || null), origin)
+                  const crewSession = isWorkProductSession(session)
+                  const projectLabel = crewSession ? crewProjectLabel(tab) : ''
+                  const cliProvider = tab?.metadata?.agentProfileEngine || tab?.metadata?.agentProfileChatProvider || session.runtime?.provider || ''
+                  const kind = finishedStatusKind(session)
+                  const burn = formatBurn(session.cost_usd, session.total_tokens)
+                  const jumpToFinished = () => {
+                    if (item.locationId === activeLocation) selectSession(session)
+                    else { onClose(); void openConnectedActivity(item.locationId, session.session_id, session.crew_project_id) }
+                  }
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      role="menuitem"
+                      onClick={jumpToFinished}
+                      title={`${title} · ${kind} ${timeAgo(item.doneAt)}`}
+                      className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs transition-colors hover:bg-muted"
+                    >
+                      <span className="shrink-0">
+                        {kind === 'failed'
+                          ? <XCircle className="h-3.5 w-3.5 text-destructive" aria-label="Failed" />
+                          : kind === 'stopped'
+                            ? <Square className="h-3 w-3 text-muted-foreground" aria-label="Stopped" />
+                            : <CheckCircle2 className="h-3.5 w-3.5 text-[hsl(var(--success))]" aria-label="Completed" />}
+                      </span>
+                      {cliProvider && <CodingCliIcon provider={cliProvider} />}
+                      <span className="min-w-0 flex-1 truncate font-medium text-foreground/85">
+                        {title}
+                        {projectLabel && projectLabel !== title && <span className="ml-1.5 font-normal text-muted-foreground">{projectLabel}</span>}
+                      </span>
+                      <span className="flex shrink-0 items-center gap-2 text-[11px] tabular-nums text-muted-foreground">
+                        <span>{timeAgo(item.doneAt)}</span>
+                        {burn && <span title={burn.title}>{burn.label}</span>}
+                      </span>
+                    </button>
+                  )
+                })}
+              </div>
+            )}
             {unavailable.filter(connection => locationFilter === 'all' || connection.id === locationFilter).map(connection => <button key={connection.id} role="menuitem" className="block w-full rounded-lg border-t border-border px-2 py-2 text-left text-[11px] text-muted-foreground hover:bg-muted" onClick={() => void useConnectedWorkStore.getState().refreshActivity()}>
               {connection.name} · {remoteActivity[connection.id].status === 'sign_in' ? 'Sign in again in Connections' : 'Disconnected · Retry'}
               {remoteActivity[connection.id].updatedAt && <span className="block">Last updated {timeAgo(remoteActivity[connection.id].updatedAt)}</span>}

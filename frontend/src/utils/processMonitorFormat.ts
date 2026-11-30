@@ -3,6 +3,31 @@ import type { ActiveSessionInfo } from '../services/api-types'
 /** A running session with no progress for 3+ minutes is flagged as stuck. */
 export const STUCK_IDLE_MS = 3 * 60_000
 
+/** Show finished/failed/stopped sessions from the last 30 minutes (up to 5 rows). */
+export const RECENTLY_FINISHED_WINDOW_MS = 30 * 60_000
+export const RECENTLY_FINISHED_LIMIT = 5
+
+/** Strips noisy MCP server prefixes (e.g. mcp__api-bridge__wait_for_bg -> wait_for_bg). */
+export function formatLiveStepLabel(step?: string | null): string {
+  const trimmed = (step || '').trim()
+  if (!trimmed) return ''
+  return trimmed.replace(/\bmcp__[a-z0-9-]+__/gi, '')
+}
+
+export function finishedAtMs(session: Pick<ActiveSessionInfo, 'runtime_state' | 'last_activity'>): number {
+  const iso = session.runtime_state?.completed_at || session.last_activity
+  const ms = Date.parse(iso || '')
+  return Number.isFinite(ms) && ms > 0 ? ms : 0
+}
+
+export function finishedStatusKind(session: Pick<ActiveSessionInfo, 'status' | 'runtime_state'>): 'completed' | 'failed' | 'stopped' {
+  const phase = (session.runtime_state?.phase || '').toLowerCase().trim()
+  const status = (session.status || '').toLowerCase().trim()
+  if (phase === 'failed' || status === 'failed' || status === 'error') return 'failed'
+  if (phase === 'canceled' || status === 'stopped' || status === 'canceled' || status === 'cancelled') return 'stopped'
+  return 'completed'
+}
+
 export function formatElapsed(iso?: string, now = Date.now()): string {
   if (!iso) return ''
   const started = Date.parse(iso)
