@@ -478,6 +478,10 @@ function withDesktopVersionCacheBust(url) {
 // IPC Handlers for Settings
 ipcMain.handle('get-settings', () => loadSettings());
 ipcMain.handle('get-app-version', () => app.getVersion());
+let notifyUseSystemSound = false;
+ipcMain.on('set-notify-use-system-sound', (_event, useSystem) => {
+  notifyUseSystemSound = useSystem === true;
+});
 ipcMain.on('get-notification-window-active', event => {
   const window = BrowserWindow.fromWebContents(event.sender);
   event.returnValue = window === mainWindow && require('./lib/notify').notificationWindowActive(window, process.platform);
@@ -1742,25 +1746,31 @@ function startNotifications() {
       : { 'X-AgentWorks-Notify': notifySecret, Authorization: `Bearer ${sessionToken(developmentAuthSecret || process.env.AUTH_SECRET, process.env.DEFAULT_USER_ID || 'default')}` },
     log: diagLog,
     show: msg => {
-      // In-app indicators handle every agent while the Mac window is visible.
+      // In-app indicators handle OS banners while the Mac window is visible.
       // Recheck at delivery time: renderer heartbeats can lag hide/minimize.
       const activeWindow = require('./lib/notify').notificationWindowActive(mainWindow, process.platform);
+      const event = ['finished', 'failed', 'needs_you', 'team_clash'].includes(msg.event) ? msg.event : 'finished';
+      const session = typeof msg.session === 'string' ? msg.session : '';
+      const showOsBanner = !(process.platform === 'darwin' && activeWindow) && Notification.isSupported() && typeof msg.title === 'string';
+      // Always forward to renderer for our distinct Web Audio chime (renderer suppresses only if that exact chat has keyboard focus, and deduplicates with livefeed).
+      if (mainWindow && !mainWindow.isDestroyed() && mainWindow.webContents && !mainWindow.webContents.isDestroyed()) {
+        mainWindow.webContents.send('notify-sound', { event, session, viaOsNotification: showOsBanner });
+      }
       if (process.platform === 'darwin' && activeWindow) {
         diagLog('[notify] delivery=skipped reason=app_visible');
         return;
       }
-      diagLog(`[notify] delivery=checking notification_window_active=${activeWindow} session=${typeof msg.session === 'string' ? msg.session : ''}`);
+      diagLog(`[notify] delivery=checking notification_window_active=${activeWindow} session=${session}`);
       if (!Notification.isSupported()) { diagLog('[notify] delivery=skipped reason=unsupported'); return; }
       if (typeof msg.title !== 'string') return;
-      const notice = new Notification({ title: msg.title, body: typeof msg.body === 'string' ? msg.body : '', silent: !msg.sound });
+      const notice = new Notification({ title: msg.title, body: typeof msg.body === 'string' ? msg.body : '', silent: !(msg.sound && notifyUseSystemSound) });
       notice.on('click', () => {
         const connection = typeof msg.connection === 'string' && /^[a-f0-9]{32}$/.test(msg.connection) ? msg.connection : 'local';
         openMainWindow();
         const route = notifyRoute(msg.route, connection !== 'local');
-        diagLog(`[notify] click connection=${connection} route=${route} session=${typeof msg.session === 'string' ? msg.session : ''}`);
+        diagLog(`[notify] click connection=${connection} route=${route} session=${session}`);
         desktopConnectionsApi?.open(connection, route).catch(err => diagLog('[notify] could not open the chat:', err.message));
       });
-      const event = ['finished', 'failed', 'needs_you', 'team_clash'].includes(msg.event) ? msg.event : 'notification';
       notice.on('show', () => diagLog(`[notify] delivery=shown event=${event}`));
       notice.on('failed', (_event, error) => diagLog(`[notify] delivery=failed event=${event} reason=${String(error)}`));
       diagLog(`[notify] delivery=requested event=${event}`);

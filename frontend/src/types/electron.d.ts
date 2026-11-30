@@ -12,6 +12,8 @@ interface ElectronBridge {
   getDesktopConnection?: () => string | null
   isNotificationWindowActive?: () => boolean
   onNotificationWindowActiveChanged?: (callback: (focused: boolean) => void) => () => void
+  onNotifySound?: (callback: (payload: { event?: string; session?: string; viaOsNotification?: boolean }) => void) => () => void
+  setNotifyUseSystemSound?: (useSystem: boolean) => void
   openDesktopConnection?: (id: string, route: string) => Promise<void>
   onOpenProjectInPlace?: (callback: (target: { connection: string; route: string }) => void) => () => void
   isWalkthroughDismissed?: (key: string) => boolean
