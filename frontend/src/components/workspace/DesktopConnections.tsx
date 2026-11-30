@@ -709,7 +709,7 @@ function ExpandableCrew({ projectId, connectionId, selected, initialOpen, childr
   }))
   const openKeys = new Set(Object.keys(openPins))
   const orderedOwn = [...own.filter(chat => chat.is_default_agent), ...own.filter(chat => !chat.is_default_agent)]
-  const isHidden = (chat: AgentProfileSideChat) => !chat.is_default_agent && (openPins[chat.conversation_key] ?? chat.pinned) === false
+  const isHidden = (chat: AgentProfileSideChat) => chat.pinned === false || openPins[chat.conversation_key] === false
   const visible = orderedOwn.filter(chat => !isHidden(chat))
   const hidden = orderedOwn.filter(isHidden)
   // Another network's project has no tabs here: its visible agents stay listed as before.

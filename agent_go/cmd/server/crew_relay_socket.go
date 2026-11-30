@@ -598,6 +598,46 @@ func (s *crewRelayStreamSet) clearRunning(owner, project string) bool {
 	return cleared
 }
 
+type crewRelayActiveTurn struct {
+	project      string
+	conversation string
+	running      bool
+	waiting      bool
+	since        time.Time
+	activityAt   time.Time
+}
+
+// activeForOwner returns live running or waiting relayed Mac turns belonging strictly to owner,
+// so mobile Active and Needs-you views reflect pending Mac turns without opening each chat first (#4936).
+func (s *crewRelayStreamSet) activeForOwner(owner string) []crewRelayActiveTurn {
+	if owner == "" {
+		return nil
+	}
+	s.Lock()
+	defer s.Unlock()
+	prefix := owner + "/"
+	var out []crewRelayActiveTurn
+	for key, stream := range s.streams {
+		if (!stream.running && !stream.waiting) || !strings.HasPrefix(key, prefix) {
+			continue
+		}
+		rest := strings.TrimPrefix(key, prefix)
+		project, conversation, ok := strings.Cut(rest, "/")
+		if !ok || project == "" || conversation == "" {
+			continue
+		}
+		out = append(out, crewRelayActiveTurn{
+			project:      project,
+			conversation: conversation,
+			running:      stream.running,
+			waiting:      stream.waiting,
+			since:        stream.since,
+			activityAt:   stream.activityAt,
+		})
+	}
+	return out
+}
+
 func (s *crewRelayStreamSet) append(owner, project, conversation string, batch crewRelayBatch) {
 	s.Lock()
 	defer s.Unlock()

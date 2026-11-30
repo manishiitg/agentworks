@@ -3701,7 +3701,7 @@ const ChatAreaInner = forwardRef((props: ChatAreaProps, ref: ForwardedRef<ChatAr
   if (accessNotice) return <div role="alert" className="flex h-full items-center justify-center p-6 text-sm text-muted-foreground">{accessNotice}</div>
 
   return (
-    <div className="flex flex-col h-full min-w-0" data-testid="chat-area-container" data-chat-find-scope>
+    <div className="flex min-h-0 flex-1 flex-col h-full min-w-0" data-testid="chat-area-container" data-chat-find-scope>
       {activeTab?.metadata?.agentProfileConversationKey?.includes(':chat:import-') && activeTab.metadata.agentProfileConversationKey.endsWith('-recent') && <p className="px-4 py-2 text-xs text-muted-foreground">Recent messages imported into a new chat. Older context remains in the original chat.</p>}
       {/* Chat Content - Separated to prevent input re-renders.
           In terminal mode the inner pane owns its own scrolling

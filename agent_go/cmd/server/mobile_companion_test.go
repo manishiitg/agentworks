@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"net/url"
 	"strings"
 	"testing"
@@ -214,5 +215,55 @@ func TestDesktopCrewChangesRelayReadOnly(t *testing.T) {
 	})
 	if denied.Status != 403 {
 		t.Fatalf("missing/unauthorized project status = %d, want 403", denied.Status)
+	}
+}
+
+func TestCollectActiveSessionsIncludesOwnerMacRelayTurns(t *testing.T) {
+	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
+	t.Setenv("MULTI_USER_MODE", "true")
+	drainNotifyQueue()
+	t.Cleanup(func() {
+		crewRelayStreams.clearRunning("owner-a", "proj-mac")
+		crewRelayStreams.clearRunning("owner-b", "proj-other")
+		drainNotifyQueue()
+	})
+
+	crewRelayStreams.setTurnState("owner-a", "proj-mac", "conv-run", "running")
+	crewRelayStreams.setTurnState("owner-a", "proj-mac", "conv-wait", "waiting")
+	crewRelayStreams.setTurnState("owner-b", "proj-other", "conv-foreign", "running")
+
+	api := &StreamingAPI{}
+	ctx := context.WithValue(t.Context(), UserContextKey, &UserClaims{UserID: "owner-a", Username: "owner-a"})
+	sessions := api.collectActiveSessions(ctx)
+
+	var foundRun, foundWait bool
+	for _, s := range sessions {
+		if s.SessionID == crewChatSessionID("proj-other", "conv-foreign") {
+			t.Fatalf("leaked another owner's Mac relay turn: %+v", s)
+		}
+		if s.SessionID == crewChatSessionID("proj-mac", "conv-run") {
+			foundRun = true
+			if s.Status != "running" || s.NeedsUserInput || s.RuntimeState == nil || s.RuntimeState.Phase != runtimePhaseRunning {
+				t.Fatalf("unexpected running session: %+v", s)
+			}
+		}
+		if s.SessionID == crewChatSessionID("proj-mac", "conv-wait") {
+			foundWait = true
+			if !s.NeedsUserInput || s.RuntimeState == nil || s.RuntimeState.Phase != runtimePhaseWaiting || !s.RuntimeState.WaitingForUser {
+				t.Fatalf("unexpected waiting session: %+v", s)
+			}
+		}
+	}
+	if !foundRun || !foundWait {
+		t.Fatalf("expected both running (%t) and waiting (%t) owner Mac relay turns in collectActiveSessions", foundRun, foundWait)
+	}
+
+	crewRelayStreams.clearRunning("owner-a", "proj-mac")
+	after := api.collectActiveSessions(ctx)
+	for _, s := range after {
+		if s.CrewProjectID == "proj-mac" {
+			t.Fatalf("expected cleared Mac relay turn to disappear, got %+v", s)
+		}
 	}
 }

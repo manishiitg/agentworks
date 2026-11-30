@@ -43,11 +43,13 @@ import {
   type NotifySettings,
 } from '../../services/notifications'
 import { useChatStore, type ChatTab } from '../../stores/useChatStore'
+import { useCrewAgentsStore } from '../chat/AgentCard'
 import { useProductNavigationToolbarStore } from '../../stores/useProductNavigationToolbarStore'
 import { useLiveRefetch } from '../../hooks/useLiveRefetch'
 import { activateTab } from '../../utils/activateTab'
 import { fillLastAgentDraft, fillOwnTabDraft } from '../../utils/agentPurposeDraft'
-import { openGlobalActivitySession } from '../../utils/globalProductNavigation'
+import { isProductProjectSession, isVisibleActivitySession } from '../../utils/activitySessions'
+import { isWorkProductSession, openGlobalActivitySession } from '../../utils/globalProductNavigation'
 import { runtimeNeedsUserInput, sessionRuntimeStatus } from '../../utils/runtimeActivity'
 import { sendWorkspacePaneMessageToChat } from '../../utils/workspacePaneChat'
 import { isInternalChildSession } from '../../utils/workflowSessionKinds'
@@ -334,7 +336,8 @@ export function MobileCompanion({
     }
   }
 
-  // Visible active sessions (excluding internal child sessions).
+  // Visible active sessions: match GlobalActivityMonitor's exact visibility predicate so
+  // old idle/completed server sessions never flood the phone's Active or Switcher lists (#4936).
   const visibleSessions = useMemo(
     () =>
       activeSessionsCache.filter(
@@ -342,10 +345,36 @@ export function MobileCompanion({
           !isInternalChildSession({
             parentSessionId: session.parent_session_id,
             sessionKind: session.session_kind,
-          }),
+          }) &&
+          (!isProductProjectSession(session) || isWorkProductSession(session)) &&
+          isVisibleActivitySession(session),
       ),
     [activeSessionsCache],
   )
+
+  const crewAgentsState = useCrewAgentsStore()
+
+  // Live own Mac/Team agent activity reported via TeamMonitor (immediate fallback for running/waiting Mac turns).
+  const ownTeamLiveActivity = useMemo(() => {
+    const byName = new Map<string, { activity: 'running' | 'waiting'; line?: string }>()
+    for (const source of teamSources) {
+      for (const crew of source.crews) {
+        const live = crew.team_live
+        if (!live?.agents?.length) continue
+        if ((live.project_id || crew.id) !== projectId) continue
+        for (const agent of live.agents) {
+          if (!agent.you) continue
+          if (agent.activity === 'running' || agent.activity === 'waiting') {
+            byName.set(agent.name.trim().toLowerCase(), {
+              activity: agent.activity,
+              line: agent.waiting || agent.doing || agent.last_message,
+            })
+          }
+        }
+      }
+    }
+    return byName
+  }, [teamSources, projectId])
 
   // Unified Needs-you inbox.
   const unifiedNeeds = useMemo(
@@ -371,7 +400,8 @@ export function MobileCompanion({
     return unifiedNeeds.filter(item => item.kind === 'team')
   }, [unifiedNeeds, needFilter])
 
-  // Agent roster for Active tab and Switcher sheet.
+  // Agent roster for Active tab and Switcher sheet: live running/waiting sessions across work +
+  // this project's own non-archived agents in the laptop's exact left-menu order (#4936).
   const agentRoster = useMemo(() => {
     const bySession = new Map<
       string,
@@ -385,6 +415,7 @@ export function MobileCompanion({
         subtitle: string
         stepStat: StepUsageBadge | null
         isCurrent: boolean
+        order: number
       }
     >()
 
@@ -418,29 +449,67 @@ export function MobileCompanion({
               : 'Ready',
         stepStat: extractLastStepStats(events, session),
         isCurrent: Boolean(matchingTab && matchingTab.tabId === activeTabId) || session.session_id === activeSessionId,
+        order: -1,
       })
     }
 
-    for (const t of Object.values(chatTabs)) {
-      if (!t.sessionId || bySession.has(t.sessionId)) continue
-      if (t.metadata?.isScheduledRun || t.metadata?.isBotRun || t.metadata?.isExecutionRun) continue
-      const needs = needSessions.has(t.sessionId)
-      const running = Boolean(t.isStreaming)
-      bySession.set(t.sessionId, {
-        key: t.sessionId,
+    // Add this project's own non-archived agents in the exact order shown in the laptop left menu.
+    const projectOwnTabs: Array<{ tab: ChatTab; name: string; order: number; activity?: 'running' | 'waiting' | null }> = []
+    if (crewAgentsState.projectId === projectId && crewAgentsState.agents.length > 0) {
+      for (const [idx, agent] of crewAgentsState.agents.entries()) {
+        if (agent.ownerId || agent.sidebarHidden) continue
+        const tab = chatTabs[agent.tabId]
+        if (!tab?.sessionId) continue
+        projectOwnTabs.push({
+          tab,
+          name: agent.name || tab.name?.trim() || 'Agent',
+          order: agent.sidebarOrder ?? idx,
+          activity: agent.activity,
+        })
+      }
+    } else {
+      for (const t of Object.values(chatTabs)) {
+        if (!t.sessionId) continue
+        if (t.metadata?.agentProfileProjectId !== projectId) continue
+        if (t.metadata?.isViewOnly || t.metadata?.isScheduledRun || t.metadata?.isBotRun || t.metadata?.isExecutionRun) continue
+        if (t.metadata?.agentProfileTabCanWrite === false || t.metadata?.agentProfileTabPinned === false) continue
+        projectOwnTabs.push({
+          tab: t,
+          name: t.name?.trim() || 'Agent',
+          order: t.metadata?.agentProfileTabPosition || 9999,
+        })
+      }
+    }
+
+    for (const entry of projectOwnTabs) {
+      const t = entry.tab
+      const sessionId = t.sessionId!
+      if (bySession.has(sessionId)) continue
+      const liveHint = ownTeamLiveActivity.get(entry.name.trim().toLowerCase())
+      const needs = needSessions.has(sessionId) || entry.activity === 'waiting' || liveHint?.activity === 'waiting'
+      const running = Boolean(t.isStreaming) || entry.activity === 'running' || liveHint?.activity === 'running'
+      bySession.set(sessionId, {
+        key: sessionId,
         tab: t,
-        name: t.name?.trim() || 'Agent',
+        name: entry.name,
         project: projectName,
         status: needs ? 'needs' : running ? 'running' : 'idle',
-        subtitle: needs ? 'Waiting for you' : running ? 'Working…' : 'Open tab',
-        stepStat: extractLastStepStats(tabEvents[t.sessionId], null),
+        subtitle: needs
+          ? liveHint?.line || 'Waiting for you'
+          : running
+            ? liveHint?.line || 'Working…'
+            : 'Ready',
+        stepStat: extractLastStepStats(tabEvents[sessionId], null),
         isCurrent: t.tabId === activeTabId,
+        order: entry.order,
       })
     }
 
     const rank = { needs: 0, running: 1, idle: 2 }
-    return [...bySession.values()].sort((a, b) => rank[a.status] - rank[b.status] || Number(b.isCurrent) - Number(a.isCurrent))
-  }, [visibleSessions, chatTabs, tabEvents, unifiedNeeds, projectName, activeTabId, activeSessionId])
+    return [...bySession.values()].sort(
+      (a, b) => rank[a.status] - rank[b.status] || Number(b.isCurrent) - Number(a.isCurrent) || a.order - b.order,
+    )
+  }, [visibleSessions, chatTabs, tabEvents, unifiedNeeds, projectName, projectId, activeTabId, activeSessionId, crewAgentsState, ownTeamLiveActivity])
 
   const runningCount = useMemo(() => agentRoster.filter(a => a.status === 'running').length, [agentRoster])
   const currentTab = activeTabId ? chatTabs[activeTabId] : undefined
@@ -595,7 +664,12 @@ export function MobileCompanion({
           : []
       setRepos(data)
     } catch (err) {
-      setChangesError(gitActionError(err))
+      const msg = gitActionError(err)
+      setChangesError(
+        /doesn't have this feature|needs an update|not supported|unsupported/i.test(msg)
+          ? 'Restart or update the AgentWorks app on your Mac to view uncommitted changes from your phone.'
+          : msg,
+      )
     } finally {
       setChangesLoading(false)
     }
@@ -643,7 +717,7 @@ export function MobileCompanion({
   const totalChangedFiles = useMemo(() => repos.reduce((sum, r) => sum + (r.files?.length || 0), 0), [repos])
 
   return (
-    <div className="flex h-full min-h-0 w-full flex-col bg-background" data-testid="mobile-companion">
+    <div className="flex flex-1 h-full min-h-0 w-full flex-col overflow-hidden bg-background" data-testid="mobile-companion">
       {/* Compact single-row mobile companion header */}
       <header className="z-30 flex shrink-0 items-center gap-1.5 border-b border-border bg-background/95 px-2.5 py-2 backdrop-blur-sm">
         <div ref={registerLeading} data-product-navigation-leading-slot className="contents empty:hidden" />
@@ -715,7 +789,7 @@ export function MobileCompanion({
 
       {/* Main content area — Chat stays mounted so SSE streams and drafts never drop */}
       <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
-        <div className={tab === 'chat' ? 'flex min-h-0 flex-1 flex-col' : 'hidden'} aria-hidden={tab !== 'chat'}>
+        <div className={tab === 'chat' ? 'flex min-h-0 flex-1 flex-col overflow-hidden' : 'hidden'} aria-hidden={tab !== 'chat'}>
           {chat}
         </div>
 
@@ -1060,7 +1134,7 @@ export function MobileCompanion({
                   [
                     ['needs', 'Needs you'],
                     ['running', 'Running'],
-                    ['idle', 'Recent'],
+                    ['idle', 'This project'],
                   ] as const
                 ).map(([groupKey, heading]) => {
                   const rows = agentRoster.filter(item => item.status === groupKey)

@@ -131,6 +131,14 @@ func (api *StreamingAPI) runDesktopCrewChat(ctx context.Context, project, pair s
 	if call.Operation == "changes" {
 		return api.desktopCrewChanges(ctx, claims, project, call)
 	}
+	if call.Operation == "agent_groups" {
+		groups, err := defaultProductConversationRegistryStore().agentGroups(ctx, claims.UserID, crewProfileID, project)
+		if err != nil {
+			return fail(503, "Groups are temporarily unavailable on your Mac.")
+		}
+		data, _ := json.Marshal(map[string]any{"groups": groups})
+		return crewChatResult{ID: call.ID, Status: 200, Body: data}
+	}
 	if call.Operation == "workspace" {
 		return api.desktopCrewWorkspace(ctx, claims, project, call)
 	}
@@ -140,7 +148,7 @@ func (api *StreamingAPI) runDesktopCrewChat(ctx context.Context, project, pair s
 	if call.Operation == "tabs" {
 		tabs, main, err := api.macCrewAgents(ctx, claims, project)
 		metadata := call.Query.Get("team_preview") == "1"
-		if metadata && main.ConversationID != "" {
+		if main.ConversationID != "" {
 			tabs = append(tabs, main)
 		}
 		if err != nil {
@@ -179,7 +187,11 @@ func (api *StreamingAPI) runDesktopCrewChat(ctx context.Context, project, pair s
 				use.Commits = commits // the project folder's commits, once per answer
 				use.CommitsDay, use.CommitsWeek = commitCounts[0], commitCounts[1]
 			}
-			rows = append(rows, tabRow{crewTeamMessagePreview: previews[tab.ConversationKey], crewMacTabUsage: use, IsDefaultAgent: metadata && tab.IsDefaultAgent, ConversationKey: tab.ConversationKey, ConversationID: tab.ConversationID, Name: tab.Name, Purpose: tab.Purpose, Position: tab.Position, Pinned: tab.Pinned, ForkedFrom: tab.ForkedFrom})
+			preview := previews[tab.ConversationKey]
+			if preview.LastMessageAt == "" {
+				preview.LastMessageAt = tab.LastMessageAt
+			}
+			rows = append(rows, tabRow{crewTeamMessagePreview: preview, crewMacTabUsage: use, IsDefaultAgent: tab.IsDefaultAgent, ConversationKey: tab.ConversationKey, ConversationID: tab.ConversationID, Name: tab.Name, Purpose: tab.Purpose, Position: tab.Position, Pinned: tab.Pinned, ForkedFrom: tab.ForkedFrom})
 		}
 		data, _ := json.Marshal(rows)
 		return crewChatResult{ID: call.ID, Status: 200, Body: data}

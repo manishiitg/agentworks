@@ -607,6 +607,66 @@ func (api *StreamingAPI) collectActiveSessions(ctx context.Context) []*ActiveSes
 		seenSessionIDs[workflow.SessionID] = struct{}{}
 	}
 
+	// Synthesize live running/waiting relayed Mac turns belonging strictly to currentUserID so
+	// phone/web Active and Needs-you tabs reflect local Mac work immediately (#4936).
+	if !IsLocalMode() && currentUserID != "" {
+		for _, turn := range crewRelayStreams.activeForOwner(currentUserID) {
+			sessionID := crewChatSessionID(turn.project, turn.conversation)
+			if _, exists := seenSessionIDs[sessionID]; exists {
+				continue
+			}
+			phase := runtimePhaseRunning
+			status := "running"
+			displayStatus := "busy"
+			waitingMsg := ""
+			var waitingSince *time.Time
+			if turn.waiting {
+				phase = runtimePhaseWaiting
+				status = "waiting"
+				displayStatus = "idle"
+				waitingMsg = "Waiting for your response on your Mac."
+				since := turn.since
+				if since.IsZero() {
+					since = time.Now().UTC()
+				}
+				waitingSince = &since
+			}
+			activityAt := turn.activityAt
+			if activityAt.IsZero() {
+				activityAt = turn.since
+			}
+			if activityAt.IsZero() {
+				activityAt = time.Now().UTC()
+			}
+			projectTitle := crewProjectDisplayName(ctx, turn.project)
+			activeSessions = append(activeSessions, &ActiveSessionInfo{
+				SessionID:      sessionID,
+				UserID:         currentUserID,
+				AgentMode:      "multi-agent",
+				Status:         status,
+				DisplayStatus:  displayStatus,
+				CrewProjectID:  turn.project,
+				PresetName:     projectTitle,
+				Title:          firstNonEmptyTrimmed(projectTitle, "Mac agent"),
+				CreatedAt:      turn.since,
+				LastActivity:   activityAt,
+				NeedsUserInput: turn.waiting,
+				WaitingMessage: waitingMsg,
+				WaitingSince:   waitingSince,
+				RuntimeState: &RuntimeSnapshot{
+					SessionID:      sessionID,
+					Phase:          phase,
+					WaitingForUser: turn.waiting,
+					WaitingMessage: waitingMsg,
+					LastProgressAt: activityAt,
+					StartedAt:      turn.since,
+					ObservedAt:     time.Now().UTC(),
+				},
+			})
+			seenSessionIDs[sessionID] = struct{}{}
+		}
+	}
+
 	return activeSessions
 }
 
