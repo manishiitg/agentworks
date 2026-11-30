@@ -16,6 +16,7 @@ import (
 
 	"github.com/gorilla/mux"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/costledger"
+	"golang.org/x/sync/singleflight"
 )
 
 // The Team overview says what a Team is doing now and what it got done, from what really happened: its agents'
@@ -732,6 +733,8 @@ type crewMacUsageCached struct {
 
 var crewMacUsageLocal sync.Map // owner\x00project -> crewMacUsageCached
 
+var crewMacUsageFlight singleflight.Group
+
 // macCrewTeamUsage is, on the Mac, the tokens of each of this Crew's chats (by conversation key) in the last day and
 // week, and the commits of the last week in the project folder. Read at most once a minute.
 func macCrewTeamUsage(ctx context.Context, owner, project string, keys []string) (map[string][2]int64, []crewTeamOverviewCommit, [2]int) {
@@ -740,46 +743,49 @@ func macCrewTeamUsage(ctx context.Context, owner, project string, keys []string)
 		c := v.(crewMacUsageCached)
 		return c.tokens, c.commits, c.counts
 	}
-	now := time.Now()
-	weekAgo, dayAgo := now.Add(-7*24*time.Hour), now.Add(-24*time.Hour)
-	wanted := map[string]bool{}
-	for _, k := range keys {
-		wanted[k] = true
-	}
-	keyOf := map[string]string{}
-	for _, s := range crewTeamChatSessions(ctx, owner, project, func(key string) bool { return wanted[key] }) {
-		keyOf[s.SessionID] = s.key
-	}
-	tokens := map[string][2]int64{}
-	if api := runningServerAPI; api != nil && api.costLedger != nil && len(keyOf) > 0 {
-		loc := costledger.DayLocation()
-		_ = api.costLedger.VisitEntries(ctx, weekAgo.In(loc).Format("2006-01-02"), now.In(loc).Format("2006-01-02"), func(e costledger.Entry) error {
-			key := keyOf[e.SessionID]
-			if key == "" || e.ProductKind != "crew" || e.ProductID != project || e.Timestamp.Before(weekAgo) {
-				return nil
-			}
-			var a costledger.Aggregate
-			a.AddEntry(e)
-			n := crewTeamWorkTokens(a)
-			row := tokens[key]
-			row[1] += n
-			if !e.Timestamp.Before(dayAgo) {
-				row[0] += n
-			}
-			tokens[key] = row
-			return nil
-		})
-	}
-	commits := crewTeamOverviewCommits(ctx, project, weekAgo)
-	counts := [2]int{0, len(commits)}
-	for _, c := range commits {
-		if !c.At.Before(dayAgo) {
-			counts[0]++
+	v, _, _ := crewMacUsageFlight.Do(cacheKey, func() (any, error) {
+		if cached, ok := crewMacUsageLocal.Load(cacheKey); ok && time.Since(cached.(crewMacUsageCached).at) < time.Minute {
+			return cached.(crewMacUsageCached), nil
 		}
-	}
-	commits = commits[:min(len(commits), 100)]
-	crewMacUsageLocal.Store(cacheKey, crewMacUsageCached{at: now, tokens: tokens, commits: commits, counts: counts})
-	return tokens, commits, counts
+		now := time.Now()
+		weekAgo, dayAgo := now.Add(-7*24*time.Hour), now.Add(-24*time.Hour)
+		wanted := map[string]bool{}
+		for _, k := range keys {
+			wanted[k] = true
+		}
+		keyOf := map[string]string{}
+		for _, s := range crewTeamChatSessions(ctx, owner, project, func(key string) bool { return wanted[key] }) {
+			keyOf[s.SessionID] = s.key
+		}
+		tokens := map[string][2]int64{}
+		if api := runningServerAPI; api != nil && api.costLedger != nil && len(keyOf) > 0 {
+			if bySession, err := api.costLedger.CrewSessionWorkTokens(ctx, project, dayAgo, weekAgo); err == nil {
+				for sessionID, pair := range bySession {
+					key := keyOf[sessionID]
+					if key == "" {
+						continue
+					}
+					row := tokens[key]
+					row[0] += pair[0]
+					row[1] += pair[1]
+					tokens[key] = row
+				}
+			}
+		}
+		commits := crewTeamOverviewCommits(ctx, project, weekAgo)
+		counts := [2]int{0, len(commits)}
+		for _, c := range commits {
+			if !c.At.Before(dayAgo) {
+				counts[0]++
+			}
+		}
+		commits = commits[:min(len(commits), 100)]
+		entry := crewMacUsageCached{at: now, tokens: tokens, commits: commits, counts: counts}
+		crewMacUsageLocal.Store(cacheKey, entry)
+		return entry, nil
+	})
+	c := v.(crewMacUsageCached)
+	return c.tokens, c.commits, c.counts
 }
 
 // crewTeamOverviewMacUsage is, for the agents the viewer sees in the live view, the tokens each used on its Mac in the

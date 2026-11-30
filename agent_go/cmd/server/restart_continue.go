@@ -390,26 +390,30 @@ func (api *StreamingAPI) restartContinueSuperseded(sessionID string) bool {
 	if api.eventStore == nil {
 		return false
 	}
-	rows := api.eventStore.LastEventsRaw(sessionID, 300)
-	for i := len(rows) - 1; i >= 0; i-- {
-		switch rows[i].Type {
+	superseded := false
+	api.eventStore.VisitLastEventsNoHydrate(sessionID, 300, func(row storeevents.Event) bool {
+		switch row.Type {
 		case "unified_completion":
-			if rows[i].Data != nil {
+			if row.Data != nil {
 				// Journal replay restores typed payloads as GenericEventData.
 				var payload struct {
 					Metadata map[string]interface{} `json:"metadata"`
 				}
-				raw, err := json.Marshal(rows[i].Data.Data)
+				raw, err := json.Marshal(row.Data.Data)
 				if err == nil && json.Unmarshal(raw, &payload) == nil {
-					return payload.Metadata["source"] != "app_restart"
+					superseded = payload.Metadata["source"] != "app_restart"
+					return false
 				}
 			}
-			return true
+			superseded = true
+			return false
 		case "conversation_error", "agent_error", "context_cancelled", "conversation_end":
-			return true
+			superseded = true
+			return false
 		}
-	}
-	return false
+		return true
+	})
+	return superseded
 }
 
 func (api *StreamingAPI) pruneRestartContinues(turns []queuedConversationTurn) ([]queuedConversationTurn, bool) {
@@ -481,14 +485,16 @@ func (o *restartAwareEventObserver) HandleEvent(ctx context.Context, event *unif
 // Read the newest whole-turn marker, including generic JSONL/SQLite replay.
 // A later Stop/error/finish/new input supersedes any earlier restart marker.
 func (api *StreamingAPI) storedRestartInterruption(sessionID string) bool {
-	rows := api.eventStore.LastEventsRaw(sessionID, 300)
-	for i := len(rows) - 1; i >= 0; i-- {
-		row := rows[i]
+	if api.eventStore == nil {
+		return false
+	}
+	interrupted := false
+	api.eventStore.VisitLastEventsNoHydrate(sessionID, 300, func(row storeevents.Event) bool {
 		if row.Type == "user_message" {
 			return false
 		}
 		if !storeevents.IsTurnEndType(row.Type) {
-			continue
+			return true
 		}
 		if row.Data == nil {
 			return false
@@ -497,9 +503,10 @@ func (api *StreamingAPI) storedRestartInterruption(sessionID string) bool {
 			Metadata map[string]interface{} `json:"metadata"`
 		}
 		raw, err := json.Marshal(row.Data.Data)
-		return err == nil && json.Unmarshal(raw, &payload) == nil && payload.Metadata["source"] == "app_restart"
-	}
-	return false
+		interrupted = err == nil && json.Unmarshal(raw, &payload) == nil && payload.Metadata["source"] == "app_restart"
+		return false
+	})
+	return interrupted
 }
 
 // A goal the person left running is "active"; a person's pause or clear is saved as paused or cleared.

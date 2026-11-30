@@ -51,7 +51,7 @@ var macCompanyKeysRefreshing sync.Map // owner|connection -> macCompanyKeysCache
 
 const (
 	macCompanyKeysFresh    = time.Minute
-	macCompanyKeysStaleMax = 10 * time.Minute
+	macCompanyKeysStaleMax = 30 * time.Minute
 )
 
 // addServerCompanyKeys adds, on a Mac, the company keys from the project owner's company server to a turn's keys. A
