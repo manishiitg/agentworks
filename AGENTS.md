@@ -198,6 +198,26 @@ tokens as possible:
 4. When you add to a prompt, say in the pull request what it costs per turn and
    when it changes.
 
+## Logs: every decision can be explained from the server log
+
+While features stabilise, a bug report must be answerable from the logs alone,
+without the reporter's screen. Every change that decides something a person
+sees ships with its log lines:
+
+1. Log each decision where it is made: access, sharing, routing, which record
+   or agent a request matched, and whether setup is needed. One line,
+   `[AREA] event=<name>`, with stable IDs (project, agent, tab, person) and the
+   values that decided it (booleans, modes, counts). Every refusal carries
+   `reason=`.
+2. Log what a screen will show when it changes or when it differs from the
+   saved record, not on every poll. Successful polled reads stay quiet.
+3. Every client that connects (desktop app, CLI) logs its version.
+4. Never log secret values, chat or file text, prompts or tokens. IDs and
+   names are fine.
+5. A step the logs cannot explain is a bug: add the missing line in the fix
+   and say which step was blind. Once an area is stable, remove lines that
+   never helped; keep refusals and mismatches.
+
 ## Tests
 
 1. Keep unit tests minimal and focused. Add one only to protect a concrete

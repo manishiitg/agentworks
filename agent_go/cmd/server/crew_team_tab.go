@@ -521,6 +521,7 @@ func crewTeamTabFor(ctx context.Context, t crewTeam, viewer string) crewTeamTabR
 	}
 	crewTeamPanelRuntimeFor(ctx, viewer, &out)
 	lap("runtime")
+	logCrewTeamShownRows(t, viewer, out.Agents)
 	return out
 }
 
