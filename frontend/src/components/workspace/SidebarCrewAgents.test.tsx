@@ -3,7 +3,6 @@ import React, { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
 import { SidebarAgentLayout, SidebarCrewAgents } from './SidebarCrewAgents'
-import { registerRemoteProject, unregisterRemoteProject } from '../../utils/remoteSessions'
 const f = vi.hoisted(() => ({ remove: vi.fn(), select: vi.fn(), open: vi.fn(), markUnread: vi.fn(), copy: vi.fn(), fork: vi.fn(), setSidebarHidden: vi.fn(), hidden: new Set<string>(), active: 'a', canHide: false, extra: [] as Record<string, unknown>[], closedExtra: [] as Record<string, unknown>[], groups: {} as Record<string, string>, edit: vi.fn(async (..._args: unknown[]) => {}) }))
 vi.mock('../chat/AgentCard', async importOriginal => ({
  ...await importOriginal<typeof import('../chat/AgentCard')>(),
@@ -199,26 +198,9 @@ it('shows groups with their agents, forks under their parent without claiming mi
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
   await act(async () => root.render(<SidebarCrewAgents projectId="crew" onSelect={f.select}/>))
   expect(names('[aria-label="Group Design"]')).toEqual(['Parent', 'Parent (fork)', 'ATheir agent'])
-  // On online projects, other people's ungrouped chats are collapsed behind a toggle (owner, 26 Nov).
-  expect(names('[aria-label="Agents"] > div:not([aria-label^="Group"])')).toEqual(['Second', 'First', 'Third'])
-  await click('Teammates’ chats (1)')
-  expect(names('[aria-label="Agents"] > div:not([aria-label^="Group"])')).toEqual(['Second', 'First', 'Third', 'BOther agent'])
-  // A local Mac project hides them completely: Team members' agents stay in groups and the Team view.
-  const runtimeWindow = window as Window & { __APP_RUNTIME_CONFIG__?: { deploymentMode?: string } }
-  runtimeWindow.__APP_RUNTIME_CONFIG__ = { deploymentMode: 'local' }
-  await act(async () => root.render(<SidebarCrewAgents projectId="crew" onSelect={f.select} key="local"/>))
+  // Ungrouped teammates' chats live in the Team panel on both Mac Teams and online server projects (owner, 30 Nov).
   expect(names('[aria-label="Agents"] > div:not([aria-label^="Group"])')).toEqual(['Second', 'First', 'Third'])
   expect(host.textContent).not.toContain('Teammates’ chats')
-  // An online server project opened in-place in the Mac app still shows Teammates' chats (#4940).
-  registerRemoteProject('crew', 'server')
-  try {
-    await act(async () => root.render(<SidebarCrewAgents projectId="crew" onSelect={f.select} key="local-remote"/>))
-    expect(host.textContent).toContain('Teammates’ chats (1)')
-  } finally {
-    unregisterRemoteProject('crew')
-  }
-  delete runtimeWindow.__APP_RUNTIME_CONFIG__
-  await act(async () => root.render(<SidebarCrewAgents projectId="crew" onSelect={f.select}/>))
   // #3389: even a prolonged roster gap does not prove sharing was revoked.
   expect(host.textContent).not.toContain('no longer shared with you')
   await act(async () => { vi.advanceTimersByTime(3000) })

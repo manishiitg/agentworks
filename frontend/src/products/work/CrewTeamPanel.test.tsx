@@ -50,3 +50,17 @@ it('opens a server-marked native peer in the main transcript even when its chat 
 
 })
 
+// #4940 (owner, 30 Nov): online server projects with co-owners / linked Teams (team.on=false, shared_in set)
+// render the same Team panel UI as regular Teams instead of a separate sidebar toggle.
+it('renders the Team panel for a server project with shared_in when team.on is false',async()=>{
+ const peer={agent_id:'peer-1',kind:'agent',name:'Lead',person:'Owner',person_id:'owner',address:'seat:owner/lead',chat_share:'live',place:'server',online:true,activity:'running'}
+ const team:any={target:{project:'crew',connection:'server'},view:{team:{on:false,name:'Project'},shared_in:'Co-owners',agents:[{id:'peer-1',key:'crew:chat:lead',mine:false,owner_id:'owner',chat_share:'live'}],reachable:[peer]}}
+ const host=document.createElement('div'),root=createRoot(host)
+ try {
+  await act(async()=>root.render(<CrewTeamPanel scope="s" projectId="crew" team={team} onPanelView={f.view}/>))
+  expect(host.textContent).toContain('Lead')
+  await act(async()=>host.querySelector('button')!.click())
+  expect(openTeammateAgent).toHaveBeenCalledWith('crew','crew:chat:lead','owner')
+ } finally {await act(async()=>root.unmount())}
+})
+

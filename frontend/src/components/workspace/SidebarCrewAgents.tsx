@@ -1,5 +1,3 @@
-import { isLocalDeployment } from '../../products/productSurfaceConfig'
-import { remoteProjectConnection } from '../../utils/remoteSessions'
 import { OwnTerminalAgents } from '../../products/work/OwnTerminalAgents'
 import { Fragment, useEffect, useRef, useState, type DragEvent, type ReactNode } from 'react'
 import { ChevronRight, MoreHorizontal, Search, X } from 'lucide-react'
@@ -80,7 +78,6 @@ export function SidebarCrewAgents({ projectId, popup = false, reordering = false
   const localHiddenExpansion = useState(false)
   const [showHidden, setShowHidden] = hiddenExpansion ?? localHiddenExpansion
   const [showClosed, setShowClosed] = useState(false)
-  const [showTeammates, setShowTeammates] = useState(false)
   const [dragging, setDragging] = useState<string | null>(null)
   const [draggingGroup, setDraggingGroup] = useState<string | null>(null)
   const [dropOn, setDropOn] = useState('')
@@ -382,12 +379,9 @@ export function SidebarCrewAgents({ projectId, popup = false, reordering = false
   }
   const draggedGrouped = dragging ? grouped.has(dragging) : false
   const draggedParent = dragging && byKey.get(dragging)?.actions?.forkParent ? nestedParent(dragging) : undefined
-  const localMacProject = isLocalDeployment() && !remoteProjectConnection(projectId)
-  const ungroupedTeammates = localMacProject ? [] : teammates.filter(agent => !groupOf(agent))
-  const ungroupedPairTeammates = ungroupedTeammates.filter(agent => Boolean(pairJoinFor(agent)))
-  const ungroupedReadTeammates = ungroupedTeammates.filter(agent => !pairJoinFor(agent))
-  const ungroupedTheirClosed = localMacProject ? [] : theirClosed.filter(agent => !groups[agent.key])
-  const teammateCount = ungroupedReadTeammates.length + ungroupedTheirClosed.length
+  // Teammates' agents live in the Team panel and in groups across both Mac Teams and online server projects (owner, 30 Nov).
+  // Active Chat together sessions stay visible in the sidebar so teammates spot joinable pair chats immediately (#4952).
+  const ungroupedPairTeammates = teammates.filter(agent => !groupOf(agent) && Boolean(pairJoinFor(agent)))
   return <div role="list" aria-label="Agents" className={popup ? 'space-y-0.5 pb-1' : sidebarAgentListClass}>
     {naming?.kind === 'new' && nameBox('New group name', draft => edit({ op: 'new', key: naming.key, name: draft }))}
     {top.map(({ id, value }) => <Fragment key={id}>{between(id)}{typeof value === 'string' ? groupBlock(value) : tree(value)}</Fragment>)}
@@ -399,19 +393,10 @@ export function SidebarCrewAgents({ projectId, popup = false, reordering = false
     {failed && !naming && <p role="alert" className="px-2 py-1 text-[11px] text-destructive">{failed}</p>}
     {forkFailed && <p role="alert" className="px-2 py-1 text-[11px] text-destructive">{forkFailed.message}{' '}
       <button type="button" className="font-medium underline" onClick={forkFailed.retry}>Try again</button></p>}
-    {/* Chat together sessions stay visible above the Teammates' chats disclosure so teammates spot joinable pair chats immediately (#4952). */}
     {ungroupedPairTeammates.length > 0 && <div aria-label="Chat together" className="mt-1 space-y-0.5">
       <p className="px-2 pt-1 text-[10px] font-medium uppercase tracking-wide text-emerald-700 dark:text-emerald-400">Chat together</p>
       {ungroupedPairTeammates.map(agent => <div key={agent.tabId}>{row(agent, true)}</div>)}
     </div>}
-    {/* An online project keeps other people's ungrouped chats behind a toggle (owner, 26 Nov),
-        so they don't flood the left menu. A local Mac project keeps Team members' agents in groups and the Team view. */}
-    {teammateCount > 0 && <button type="button" aria-expanded={showTeammates} onClick={() => setShowTeammates(value => !value)}
-      className={sidebarAgentDisclosureClass}>
-      <ChevronRight aria-hidden="true" className={`h-3 w-3 transition-transform ${showTeammates ? 'rotate-90' : ''}`} />Teammates’ chats ({teammateCount})
-    </button>}
-    {showTeammates && ungroupedReadTeammates.map(agent => <div key={agent.tabId}>{row(agent, true)}</div>)}
-    {showTeammates && ungroupedTheirClosed.map(closedRow)}
     {/* Closed agents (no tab here) open again from this list. */}
     {closed.length > 0 && <button type="button" aria-expanded={showClosed} onClick={() => setShowClosed(value => !value)}
       className={sidebarAgentDisclosureClass}>
