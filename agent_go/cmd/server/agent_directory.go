@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"log"
 	"net/http"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -279,7 +280,6 @@ func listAgentDirectory(ctx context.Context, claims *UserClaims, apis ...*Stream
 	registryMu.Unlock()
 	if preferenceErr == nil {
 		annotateDirectoryHiddenAgents(agents, preferences, desktopMachineID())
-		annotateDirectoryAgentGroups(agents, preferences)
 	}
 	appCrews := map[string]string{}
 	if len(apis) > 0 && apis[0] != nil {
@@ -306,6 +306,9 @@ func listAgentDirectory(ctx context.Context, claims *UserClaims, apis ...*Stream
 		}
 		agents = kept
 	}
+	if preferenceErr == nil {
+		annotateDirectoryAgentGroups(agents, preferences, desktopMachineID())
+	}
 	sort.SliceStable(agents, func(i, j int) bool {
 		rank := func(row map[string]interface{}) int {
 			relation, _ := row["relation"].(string)
@@ -319,7 +322,7 @@ func listAgentDirectory(ctx context.Context, claims *UserClaims, apis ...*Stream
 	out := map[string]interface{}{
 		"signed_in_as": firstNonEmptyTrimmed(claims.Email, claims.Username, claims.UserID),
 		"agents":       agents,
-		"note":         "Every agent you own or that is shared with you. hidden=true means hidden by you and used less often, not disabled or private. group is your own left-menu group holding the agent (agents in one group usually work together, so ask them first) and forked_from the agent it was forked from; neither is access. Prefer visible agents unless a hidden agent is named or specifically relevant; schedules and messages remain unchanged. Show name, type, cli, model_id, reasoning_effort, presence and last_seen_at when supplied; internal project names are projected only for their authorized audience; include last_delivered_at when supplied. Builder/Run describes access, not connection or delivery. Projects run when called and have no laptop heartbeat. Each project row says how it relates to you in relation: this_crew (the project you are working in), yours (you own it and tagged it with # in this turn), team (you are in its Team) or shared (shared with you); chats say who shared them (shared_by) and function_agent marks a function's own agent, which only its owner talks to. Last seen is connection activity, not proof that the model read a message. Missing timestamps are unknown, never zero activity. Use the id; a name works only when unique.",
+		"note":         "Every agent you own or that is shared with you. hidden=true means hidden by you and used less often, not disabled or private. parent/children show nested hierarchy (a child is a sub-agent reporting to its parent supervisor) and group is your own left-menu group holding the agent (siblings with the same parent or same group are working equals who usually collaborate); neither is access. Prefer visible agents unless a hidden agent is named or specifically relevant; schedules and messages remain unchanged. Show name, type, cli, model_id, reasoning_effort, presence and last_seen_at when supplied; internal project names are projected only for their authorized audience; include last_delivered_at when supplied. Builder/Run describes access, not connection or delivery. Projects run when called and have no laptop heartbeat. Each project row says how it relates to you in relation: this_crew (the project you are working in), yours (you own it and tagged it with # in this turn), team (you are in its Team) or shared (shared with you); chats say who shared them (shared_by) and function_agent marks a function's own agent, which only its owner talks to. Last seen is connection activity, not proof that the model read a message. Missing timestamps are unknown, never zero activity. Use the id; a name works only when unique.",
 	}
 	if networkError != "" {
 		out["network_error"] = networkError
@@ -412,7 +415,7 @@ func filterAgentDirectory(directory map[string]any, query string) {
 				filtered = append(filtered, row)
 				continue
 			}
-			for _, field := range []string{"agent_name", "name", "label", "purpose", "description", "display", "id", "target", "team_name", "crew_name", "owner"} {
+			for _, field := range []string{"agent_name", "name", "label", "purpose", "description", "display", "id", "target", "team_name", "crew_name", "owner", "group", "parent"} {
 				value, _ := row[field].(string)
 				if field == "purpose" {
 					if row["examples"] != nil {
@@ -501,16 +504,58 @@ func annotateDirectoryHiddenAgents(rows []map[string]interface{}, preferences pr
 	}
 }
 
-// annotateDirectoryAgentGroups adds the caller's own left-menu group and, for a fork, the agent it came from (#3288,
-// owner 19 Nov: agents are told about groups and forks). It only decorates rows already admitted to the caller.
-func annotateDirectoryAgentGroups(rows []map[string]interface{}, preferences productConversationRegistryDocument) {
+// annotateDirectoryAgentGroups adds the caller's own left-menu group and nested parent/children hierarchy (#3288,
+// #4946). It only decorates rows already admitted to the caller and never matches another person's app agent name.
+func annotateDirectoryAgentGroups(rows []map[string]interface{}, preferences productConversationRegistryDocument, device string) {
 	groups := map[string]string{}
 	for _, members := range preferences.AgentGroups {
 		for key, group := range members {
 			groups[key] = group
 		}
 	}
+	appKeys := map[string]string{}
+	if device != "" {
+		for _, record := range preferences.Entries {
+			if record.ProfileID == crewProfileID && record.ConversationID != "" && record.ConversationKey != "" {
+				appKeys[desktopAppAgentName(device, record.ConversationID)] = record.ConversationKey
+			}
+		}
+	}
+	chatKeyFor := func(row map[string]interface{}) string {
+		if chat, _ := row["chat_id"].(string); chat != "" {
+			return chat
+		}
+		if yours, _ := row["yours"].(bool); yours {
+			if name, _ := row["agent_name"].(string); name != "" {
+				return appKeys[name]
+			}
+		}
+		return ""
+	}
+	visit := func(fn func(row map[string]interface{})) {
+		for _, row := range rows {
+			fn(row)
+			if chats, ok := row["chats"].([]map[string]interface{}); ok {
+				for _, child := range chats {
+					fn(child)
+				}
+			}
+		}
+	}
+	liveNames := map[string]string{}
+	visit(func(row map[string]interface{}) {
+		key := chatKeyFor(row)
+		if key == "" {
+			return
+		}
+		if name := firstNonEmptyTrimmed(stringField(row["name"]), stringField(row["label"])); name != "" {
+			liveNames[key] = name
+		}
+	})
 	parentName := func(parent string) string {
+		if name := liveNames[parent]; name != "" {
+			return name
+		}
 		if identity, ok := preferences.Agents[productConversationRegistryEntryKey(crewProfileID, parent)]; ok && strings.TrimSpace(identity.Name) != "" {
 			return strings.TrimSpace(identity.Name)
 		}
@@ -519,26 +564,39 @@ func annotateDirectoryAgentGroups(rows []map[string]interface{}, preferences pro
 		}
 		return parent[strings.LastIndex(parent, codeChatSideMarker)+len(codeChatSideMarker):]
 	}
-	annotate := func(row map[string]interface{}) {
-		chat, _ := row["chat_id"].(string)
+	childrenByParent := map[string][]string{}
+	visit(func(row map[string]interface{}) {
+		chat := chatKeyFor(row)
 		if chat == "" {
 			return
 		}
 		if group := groups[chat]; group != "" {
 			row["group"] = group
 		}
-		if identity, ok := preferences.Agents[productConversationRegistryEntryKey(crewProfileID, chat)]; ok && identity.ForkedFrom != "" {
-			row["forked_from"] = parentName(identity.ForkedFrom)
-		}
-	}
-	for _, row := range rows {
-		annotate(row)
-		if chats, ok := row["chats"].([]map[string]interface{}); ok {
-			for _, child := range chats {
-				annotate(child)
+		if identity, ok := preferences.Agents[productConversationRegistryEntryKey(crewProfileID, chat)]; ok && strings.TrimSpace(identity.ForkedFrom) != "" {
+			parentKey := strings.TrimSpace(identity.ForkedFrom)
+			parentLabel := parentName(parentKey)
+			row["parent"] = parentLabel
+			row["forked_from"] = parentLabel
+			if row["hidden"] != true {
+				childLabel := firstNonEmptyTrimmed(stringField(row["name"]), stringField(row["label"]), strings.TrimSpace(identity.Name))
+				if childLabel != "" && !slices.Contains(childrenByParent[parentKey], childLabel) {
+					childrenByParent[parentKey] = append(childrenByParent[parentKey], childLabel)
+				}
 			}
 		}
-	}
+	})
+	visit(func(row map[string]interface{}) {
+		chat := chatKeyFor(row)
+		if chat == "" {
+			return
+		}
+		if kids := childrenByParent[chat]; len(kids) > 0 {
+			sorted := append([]string(nil), kids...)
+			sort.Strings(sorted)
+			row["children"] = sorted
+		}
+	})
 }
 
 var teamAgentReachLogged sync.Map
