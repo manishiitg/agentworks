@@ -742,10 +742,13 @@ func (api *StreamingAPI) routeCrewMacTabs(w http.ResponseWriter, r *http.Request
 	}
 	tabs := []AgentProfileSideChat{}
 	if crewMacSocketFor(owner, project, b.PairID) != nil {
+		started := time.Now()
 		result := api.callCrewMac(r, project, crewChatCall{Operation: "tabs"})
 		var rows []AgentProfileSideChat
 		if result.Status != http.StatusOK || json.Unmarshal(result.Body, &rows) != nil {
-			log.Printf("[CREW_CHAT_RELAY] project=%s event=mac_tabs_unavailable status=%d reason=%q", project, result.Status, crewChatRelayReason(result))
+			// Who asked and how long the Mac had: a timeout right after the Mac app starts (its first full scan) reads
+			// differently from a Mac that never answers.
+			log.Printf("[CREW_CHAT_RELAY] project=%s event=mac_tabs_unavailable user=%s status=%d waited_ms=%d reason=%q", project, logUsernameForUserID(owner), result.Status, time.Since(started).Milliseconds(), crewChatRelayReason(result))
 			rows = nil
 		}
 		withDefault := r.URL.Query().Get("with_default") == "1"
