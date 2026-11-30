@@ -52,7 +52,11 @@ type SidebarProject = { team_live?: TeamLiveView; id: string; name: string; shar
 
 /** Crews you build or work on. Dashboards shared with you are not listed here: they have their own page (owner,
  * 10 Nov). */
-const menuListed = (project: SidebarProject) => !(project.owned_by_caller === false && project.mode === 'run')
+// Projects you build or work in (owner, co-owner, Team member) are listed; a dashboard shared with you is not (owner,
+// 10 Nov). The server's role says which; without one, fall back to owned or Builder (#5012).
+const menuListed = (project: SidebarProject) => project.role
+  ? project.role !== 'none' && project.role !== 'reader'
+  : !(project.owned_by_caller === false && project.mode === 'run')
 function useWorkHistory() {
   const historyScope = connectedWorkHistoryScope()
   const pinned = useProjectMenuHistoryStore(state => state.pinned[historyScope])
