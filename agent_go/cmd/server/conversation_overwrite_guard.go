@@ -52,6 +52,43 @@ func messageUserTurnCount(history []llmtypes.MessageContent) int {
 // Refusing the write is the right failure. A stale-but-complete record is
 // strictly better than a fresh-but-empty one: the next successful turn rewrites
 // it correctly, whereas a lost conversation does not come back.
+// conversationRoleEntry holds only the role field so the overwrite guard can
+// count human turns without allocating full message bodies, tool calls, or
+// nested content parts on the heap.
+type conversationRoleEntry struct {
+	Role string `json:"role"`
+}
+
+func conversationRoleTurnCount(history []conversationRoleEntry) int {
+	count := 0
+	for _, entry := range history {
+		switch strings.TrimSpace(strings.ToLower(entry.Role)) {
+		case "human", "user":
+			count++
+		}
+	}
+	return count
+}
+
+// conversationOverwriteWouldLoseTurnsFromBytes checks whether writing next over
+// existingRaw would drop user turns, decoding only each message's role field.
+func conversationOverwriteWouldLoseTurnsFromBytes(existingRaw []byte, next []llmtypes.MessageContent) (bool, int, int) {
+	if len(existingRaw) == 0 {
+		return false, 0, 0
+	}
+	var existing struct {
+		ConversationHistory []conversationRoleEntry `json:"conversation_history"`
+	}
+	if err := json.Unmarshal(existingRaw, &existing); err != nil {
+		// An unreadable record cannot be compared, and refusing to write would
+		// mean a corrupt file could never be replaced.
+		return false, 0, 0
+	}
+	existingTurns := conversationRoleTurnCount(existing.ConversationHistory)
+	nextTurns := messageUserTurnCount(next)
+	return nextTurns < existingTurns, existingTurns, nextTurns
+}
+
 func conversationOverwriteWouldLoseTurns(ctx context.Context, conversationPath string, next []llmtypes.MessageContent) (bool, int, int) {
 	if strings.TrimSpace(conversationPath) == "" {
 		return false, 0, 0
@@ -60,17 +97,7 @@ func conversationOverwriteWouldLoseTurns(ctx context.Context, conversationPath s
 	if err != nil || !exists || strings.TrimSpace(content) == "" {
 		return false, 0, 0
 	}
-	var existing struct {
-		ConversationHistory []map[string]interface{} `json:"conversation_history"`
-	}
-	if err := json.Unmarshal([]byte(content), &existing); err != nil {
-		// An unreadable record cannot be compared, and refusing to write would
-		// mean a corrupt file could never be replaced.
-		return false, 0, 0
-	}
-	existingTurns := conversationUserTurnCount(existing.ConversationHistory)
-	nextTurns := messageUserTurnCount(next)
-	return nextTurns < existingTurns, existingTurns, nextTurns
+	return conversationOverwriteWouldLoseTurnsFromBytes([]byte(content), next)
 }
 
 // refuseConversationOverwrite logs the refusal in the terms that matter: what

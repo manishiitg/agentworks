@@ -678,6 +678,7 @@ func (api *StreamingAPI) persistChatConversationToPathWithTerminalSession(sessio
 
 	advanceChatConversationRevision(convData)
 	convJSON, err := json.Marshal(convData)
+	convData = nil
 	if err != nil {
 		logfWithContext(logCtx, "[CHAT_HISTORY] Failed to marshal conversation for %s: %v", sessionID, err)
 		return
