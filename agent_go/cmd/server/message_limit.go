@@ -155,9 +155,16 @@ func statusLineCost(event storeevents.Event) (float64, bool) {
 func (api *StreamingAPI) pauseMessageAtLimit(sessionID string, turn messageLimitTurn) {
 	log.Printf("[MESSAGE_LIMIT] session=%s execution=%s action=stop reason=%s usd=%.4f usd_limit=%.2f steps=%d step_limit=%d", sessionID, turn.ExecutionID, turn.Paused, turn.USD, turn.USDLimit, turn.Steps, turn.StepLimit)
 	api.stopCurrentTurn(sessionID, false)
-	message := fmt.Sprintf("Paused at the %d-step limit for each message (%s so far).", turn.StepLimit, messageLimitUSDText(turn.USD))
+	scope := "for each message"
+	if turn.Once {
+		scope = "for this message"
+	}
+	message := fmt.Sprintf("Paused at the %d-step limit %s.", turn.StepLimit, scope)
+	if turn.USD > 0 {
+		message = fmt.Sprintf("Paused at the %d-step limit %s (%s so far).", turn.StepLimit, scope, messageLimitUSDText(turn.USD))
+	}
 	if turn.Paused == "usd" {
-		message = fmt.Sprintf("Paused at the %s spending limit for each message: this message spent %s over %d steps.", messageLimitUSDText(turn.USDLimit), messageLimitUSDText(turn.USD), turn.Steps)
+		message = fmt.Sprintf("Paused at the %s spending limit %s: this message spent %s over %d steps.", messageLimitUSDText(turn.USDLimit), scope, messageLimitUSDText(turn.USD), turn.Steps)
 	}
 	if api.eventStore == nil {
 		return
