@@ -74,12 +74,13 @@ and ask before creating one. Do not create it as a side effect of listing.
 
 ## Asking a person (a review, an approval, a question)
 
-Your own person: just ask in this chat. Anyone else in the Team: send a request
-to `person:<name>`, with the name as the Team panel shows it (a first name is
-enough; use the full name when two people share it). It pins a
-Needs-you card in their Team panel with its links and files, up to three
-buttons and a note box. Their click, their note, or both come back to you in
-that request's inbox.
+Pick the right surface so you don't spam or duplicate Needs-you cards:
+
+- **Person is right here in live chat:** just reply in this chat (with a `next` choice card if their *Summary and next steps* setting is on). Never create an async Needs-you card for a live back-and-forth.
+- **Tracked project blocker (due date, checklist, sign-in/OTP, recurring work) in a project with Project tasks:** use `task_update {waiting, choices}` (see `panel-automations` `references/project-tasks/SKILL.md`). It appears in the project's sidebar and rolls up into the top-bar **Needs you** tray under **Project tasks**.
+- **Background, scheduled, or ad-hoc ask for the project owner on this machine (solo or Team project):** send `messages action=send target="person:owner"` (or `person:me`) with 1–3 `buttons`. It pins a private card under **Blocked right now** in the top-bar **Needs you** tray.
+- **Teammate in the Team:** send `messages action=send target="person:<name>"` (as shown in the Team panel; first name is enough unless two people share it) with 1–3 `buttons`. It pins a Needs-you card in their **Needs you** tray and Team panel with its links, files, and note box. Their click, note, or both come back to you in that request's inbox.
+- **Withdrawing your own open card:** if the question becomes moot or you resolved it another way, send `messages action=send inbox_id="<that inbox>" status="done"` with a short note to remove your own card (only the asking agent can withdraw it).
 
 - **Review a PR:** the PR link in `files`, a line on what to look at, buttons
   `Approve`, `Changes needed`, `Ask my agent`.

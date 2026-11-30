@@ -96,12 +96,21 @@ or `needs_you` (a person must act; stop reminders and say what they must do).
 Track work, progress and decisions in the project's own issue tracker (GitHub,
 Jira or its files) with your own tools; AgentBridge only carries the asks.
 
-In a Team, a request can also go to a person: `target=person:<name>` with one to
-three `buttons` (for example Approve, Changes needed, Ask my agent) pins a
-Needs-you card for that person in the Team panel, showing the request's links and
-files (a PR, a plan `.md`) and a note box. Their click, their note, or both come
-back to you as the reply in the same inbox. Use it for reviews, approvals and
-questions; the Team guide has the patterns.
+A request can also go to a person with one to three `buttons` (for example
+Approve, Changes needed, Ask my agent):
+- **Project owner (any project, solo or Team):** `target=person:owner` (or
+  `person:me`) pins a local Needs-you card under **Blocked right now** in the
+  top-bar **Needs you** tray. Use this for background/scheduled/ad-hoc asks
+  that need an immediate owner decision (when the person is right here in live
+  chat, just reply in chat; for tracked ongoing project blockers with due dates
+  or checklists, use Project tasks `waiting`/`choices` instead).
+- **Teammate in a Team:** `target=person:<name>` pins a Needs-you card for that
+  person in their **Needs you** tray and Team panel, showing links, attached
+  files (a PR, a plan `.md`) and a note box.
+- **Replies and withdrawal:** their click, their note, or both come back to you
+  as a reply in the same inbox. If the request becomes moot before they answer,
+  the asking agent can withdraw its own open card with `inbox_id=<that inbox>`
+  and `status=done`. See the Team guide for patterns.
 
 Plain final chat text does not reply to the thread. An open request continues after each turn so the agent does the next step.
 An open task wakes its agent at most 12 times an hour and stops after two
