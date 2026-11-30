@@ -1,7 +1,7 @@
 import type { ActiveSessionInfo } from '../services/api-types'
 
-/** A running session with no progress for 3+ minutes is flagged as stuck. */
-export const STUCK_IDLE_MS = 3 * 60_000
+/** A running session with no progress for 10+ minutes is flagged as stuck. */
+export const STUCK_IDLE_MS = 10 * 60_000
 
 /** Show finished/failed/stopped sessions from the last 30 minutes (up to 5 rows). */
 export const RECENTLY_FINISHED_WINDOW_MS = 30 * 60_000

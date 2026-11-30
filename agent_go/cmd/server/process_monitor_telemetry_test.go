@@ -140,11 +140,22 @@ func TestProcessMonitorTelemetry_StuckAndLoopDetection(t *testing.T) {
 		SessionID:     "sess-stalled",
 		Status:        "running",
 		DisplayStatus: "busy",
+		LastWorkedAt:  now.Add(-12 * time.Minute),
+		LastActivity:  now,
+	}
+	if got := api.deriveSessionStuckReason(stalled, now); got != "No progress >10m" {
+		t.Fatalf("deriveSessionStuckReason(stalled) = %q, want No progress >10m", got)
+	}
+
+	normalBuild := &ActiveSessionInfo{
+		SessionID:     "sess-build",
+		Status:        "running",
+		DisplayStatus: "busy",
 		LastWorkedAt:  now.Add(-5 * time.Minute),
 		LastActivity:  now,
 	}
-	if got := api.deriveSessionStuckReason(stalled, now); got != "No progress >3m" {
-		t.Fatalf("deriveSessionStuckReason(stalled) = %q, want No progress >3m", got)
+	if got := api.deriveSessionStuckReason(normalBuild, now); got != "" {
+		t.Fatalf("deriveSessionStuckReason(5m build) = %q, want empty", got)
 	}
 
 	waiting := &ActiveSessionInfo{
@@ -169,6 +180,16 @@ func TestProcessMonitorTelemetry_StuckAndLoopDetection(t *testing.T) {
 	resetEvents := append(loopingEvents, events.Event{Type: "user_message"})
 	if detectToolCallLoop(resetEvents) {
 		t.Fatalf("detectToolCallLoop after user_message = true, want false")
+	}
+	spacedEvents := []events.Event{
+		{Type: "tool_call_error", Error: "timeout"},
+		{Type: "tool_call_error", Error: "timeout"},
+		{Type: "tool_call_end"},
+		{Type: "tool_call_error", Error: "timeout"},
+		{Type: "tool_call_error", Error: "timeout"},
+	}
+	if detectToolCallLoop(spacedEvents) {
+		t.Fatalf("detectToolCallLoop with tool_call_end between errors = true, want false")
 	}
 
 	stepEvents := []events.Event{

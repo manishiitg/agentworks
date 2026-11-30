@@ -17,7 +17,7 @@ const (
 	processMonitorCostCacheTTL    = 5 * time.Second
 	processMonitorGitCacheTTL     = 10 * time.Second
 	processMonitorGitProbeTimeout = 400 * time.Millisecond
-	processMonitorStuckThreshold  = 3 * time.Minute
+	processMonitorStuckThreshold  = 10 * time.Minute
 	processMonitorLoopTailEvents  = 40
 	processMonitorLoopRepeatLimit = 4
 )
@@ -217,13 +217,13 @@ func (api *StreamingAPI) deriveSessionStuckReason(info *ActiveSessionInfo, now t
 		lastProgress = info.LastActivity
 	}
 	if !lastProgress.IsZero() && now.Sub(lastProgress) >= processMonitorStuckThreshold {
-		return "No progress >3m"
+		return "No progress >10m"
 	}
 	return ""
 }
 
 // detectToolCallLoop returns true when the tail of a session's events shows the
-// same tool failing or repeating consecutively without other progress.
+// same tool failing consecutively without a successful tool_call_end or turn reset.
 func detectToolCallLoop(raw []events.Event) bool {
 	if len(raw) == 0 {
 		return false
@@ -236,7 +236,7 @@ func detectToolCallLoop(raw []events.Event) bool {
 	streak := 0
 	for _, ev := range raw[start:] {
 		evType := strings.ToLower(strings.TrimSpace(ev.Type))
-		if evType == "user_message" || evType == "turn_complete" || evType == "agent_end" {
+		if evType == "tool_call_end" || evType == "user_message" || evType == "turn_complete" || evType == "agent_end" {
 			lastTool = ""
 			streak = 0
 			continue
@@ -244,10 +244,7 @@ func detectToolCallLoop(raw []events.Event) bool {
 		if evType != "tool_call_error" {
 			continue
 		}
-		name := ""
-		if ev.Data != nil {
-			name = strings.TrimSpace(ev.Data.Component)
-		}
+		name := extractToolNameFromEvent(ev)
 		if name == "" {
 			name = strings.TrimSpace(ev.Error)
 		}
