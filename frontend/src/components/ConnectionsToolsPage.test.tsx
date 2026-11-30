@@ -15,6 +15,7 @@ vi.mock('./integrations/AccountConnectionPanels', () => ({ AccountWhatsAppPanel:
 vi.mock('./secrets/SecretSelectionSection', () => ({ default: ({ mode }: { mode: string }) => <div data-vault-mode={mode}>Vault secrets manager</div> }))
 vi.mock('./UsersPage', () => ({ UsersPageContent: () => <div>User management</div> }))
 vi.mock('./McpConnectPage', () => ({ McpConnectPageContent: () => <div>AI tool connection setup</div> }))
+vi.mock('./NotificationsPage', () => ({ NotificationsPageContent: () => <div>Notification &amp; alert sound settings</div> }))
 vi.mock('./providers/SettingsAiAccounts', () => ({ default: () => <div>Compact AI account list</div> }))
 vi.mock('./BrowserConnectionsDialog', () => ({ BrowserConnectionsPanel: () => null }))
 const host = document.createElement('div')
@@ -100,5 +101,15 @@ it('opens the Appearance section directly from the account menu route', async ()
     await act(async()=>root.render(<ConnectionsToolsPage/>))
     expect(host.textContent).toContain('Choose a look, or ask an agent to make it yours.')
     expect(host.querySelector('nav button[aria-current="page"]')?.textContent).toBe('Appearance')
+  } finally {window.history.replaceState({},'',previous)}
+})
+
+it('opens the Notifications section directly in Settings', async () => {
+  const previous=window.location.href
+  window.history.replaceState({},'', '/settings/connections?section=notifications')
+  try {
+    await act(async()=>root.render(<ConnectionsToolsPage/>))
+    expect(host.textContent).toContain('Notification & alert sound settings')
+    expect(host.querySelector('nav button[aria-current="page"]')?.textContent).toBe('Notifications')
   } finally {window.history.replaceState({},'',previous)}
 })

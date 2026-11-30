@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useState } from 'react'
-import { Blocks, Cpu, Globe, KeyRound, Plug, Sparkles, Users, Terminal, Info, RotateCcw, DollarSign, Server, Palette } from 'lucide-react'
+import { Bell, Blocks, Cpu, Globe, KeyRound, Plug, Sparkles, Users, Terminal, Info, RotateCcw, DollarSign, Server, Palette } from 'lucide-react'
 import { WorkspacePageHeader } from './workspace/WorkspacePageHeader'
 import { AccountWhatsAppPanel, AccountGitHubPanel, AccountComputerUsePanel } from './integrations/AccountConnectionPanels'
 import { AccountSlackOverview } from './integrations/AccountSlackOverview'
@@ -18,6 +18,7 @@ import { useWorkspaceConnectionStore } from '../stores/useWorkspaceConnectionSto
 
 const UsersContent = lazy(() => import('./UsersPage').then(module => ({ default: module.UsersPageContent })))
 const ConnectContent = lazy(() => import('./McpConnectPage').then(module => ({ default: module.McpConnectPageContent })))
+const NotificationsContent = lazy(() => import('./NotificationsPage').then(module => ({ default: module.NotificationsPageContent })))
 const SettingsAiAccounts = lazy(() => import('./providers/SettingsAiAccounts'))
 const CostsOverview = lazy(() => import('./providers/CostsOverview'))
 const VaultSecrets = lazy(() => import('./secrets/SecretSelectionSection'))
@@ -34,27 +35,33 @@ const categories = [
   { id: 'servers', label: 'Connected servers', icon: Server },
   { id: 'costs', label: 'Costs', icon: DollarSign },
   { id: 'connect', label: 'Connect AI tools', icon: Terminal },
+  { id: 'notifications', label: 'Notifications', icon: Bell },
   { id: 'appearance', label: 'Appearance', icon: Palette },
   { id: 'about', label: 'About', icon: Info },
 ] as const
 type Category = typeof categories[number]['id']
 
 /** Account setup only: never pass a Crew path or alter a project's selections. */
-export default function ConnectionsToolsPage() {
+export default function ConnectionsToolsPage({ initialSection }: { initialSection?: Category } = {}) {
   const actor = useAuthStore(state => state.user?.id)
   const workspace = useWorkspaceConnectionStore(state => state.activeWorkspaceId)
   // Remount personal inventories on account/network changes; no previous account's rows survive.
-  return <ConnectionsToolsContent key={JSON.stringify([workspace, actor])} />
+  return <ConnectionsToolsContent key={JSON.stringify([workspace, actor])} initialSection={initialSection} />
 }
 
-function ConnectionsToolsContent() {
+function ConnectionsToolsContent({ initialSection }: { initialSection?: Category }) {
   const user = useAuthStore(state => state.user)
   const canReview = useCanReviewCode()
   const localMac = window.electronAPI?.getDesktopConnection?.() === 'local'
   const availableCategories = categories.filter(item => item.id === 'users' ? user?.is_admin === true : item.id === 'servers' ? localMac : item.id === 'costs' ? canReview : item.id !== 'connect' || Boolean(user))
-  const readSection = (): Category => new URLSearchParams(window.location.search).get('section') === 'appearance' ? 'appearance' : 'apps'
+  const readSection = (): Category => {
+    const section = new URLSearchParams(window.location.search).get('section')
+    if (section === 'appearance' || section === 'notifications') return section
+    return initialSection ?? 'apps'
+  }
   const [category, setCategory] = useState<Category>(readSection)
-  useEffect(() => { const read = () => setCategory(readSection()); window.addEventListener('popstate', read); return () => window.removeEventListener('popstate', read) }, [])
+  useEffect(() => { setCategory(readSection()) }, [initialSection])
+  useEffect(() => { const read = () => setCategory(readSection()); window.addEventListener('popstate', read); return () => window.removeEventListener('popstate', read) }, [initialSection])
   const current = availableCategories.find(item => item.id === category) || availableCategories[0]
   const choose = (next: Category) => setCategory(next)
   return <section aria-label="Settings" className="flex h-full min-h-0 flex-col bg-background">
@@ -84,6 +91,7 @@ function ConnectionsToolsContent() {
             {current.id === 'users' && user?.is_admin && <UsersContent />}
             {current.id === 'connect' && user && <ConnectContent />}
             {current.id === 'profile' && <ProfileSettings />}
+            {current.id === 'notifications' && <NotificationsContent />}
             {current.id === 'appearance' && <AppearanceSettings />}
             {current.id === 'about' && <div className="space-y-4"><div><h3 className="text-sm font-medium">AgentWorks</h3><p className="text-sm text-muted-foreground">Version {APP_VERSION}</p></div>{window.electronAPI?.getDesktopConnection?.() === 'local' && <Button variant="outline" size="sm" onClick={openLocalSetup}><RotateCcw className="h-4 w-4" />Run setup again</Button>}</div>}
           </Suspense>

@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { Volume2, VolumeX } from 'lucide-react'
+import { Settings, Volume2, VolumeX } from 'lucide-react'
+import { openWorkspaceSettings } from '../utils/workspaceSettingsNavigation'
 import api, { agentApi } from '../services/api'
 import type { ActiveSessionInfo, PollingEvent } from '../services/api-types'
 import { useAuthStore } from '../stores/useAuthStore'
@@ -295,6 +296,15 @@ export const NeedsYouTray: React.FC<{
                 {soundMuted
                   ? <VolumeX className="h-3.5 w-3.5" aria-hidden="true" />
                   : <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />}
+              </button>
+              <button
+                type="button"
+                onClick={() => { onClose(); openWorkspaceSettings('connections', 'notifications') }}
+                aria-label="Notification settings"
+                title="Notification & sound settings"
+                className="inline-flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
+              >
+                <Settings className="h-3.5 w-3.5" aria-hidden="true" />
               </button>
             </div>
           </div>
