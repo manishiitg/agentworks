@@ -2107,14 +2107,11 @@ func logStreamingChunkTelemetry(sessionID string, event Event) {
 		streamingStatsMu.Lock()
 		streamingStats[sessionID] = &streamingTurnStats{startedAt: time.Now()}
 		streamingStatsMu.Unlock()
-		log.Printf("[STREAM] session=%s turn started", sessionID)
+		log.Printf("[STREAM] event=turn_start session=%s", sessionID)
 	case "streaming_chunk":
 		source, isDelta, contentLen := streamingChunkFields(event)
 		if source == events.StreamingChunkSourcePromptAccepted {
 			return // a signal, not output: it must not change the chunk counts the stall heartbeat reports
-		}
-		if source == "" {
-			source = "unset"
 		}
 		streamingStatsMu.Lock()
 		stats := streamingStats[sessionID]
@@ -2137,18 +2134,14 @@ func logStreamingChunkTelemetry(sessionID string, event Event) {
 		} else {
 			stats.clean++
 		}
-		index := stats.chunks
-		sinceStart := now.Sub(stats.startedAt)
 		streamingStatsMu.Unlock()
-		log.Printf("[STREAM] session=%s chunk=%d source=%s is_delta=%t chars=%d t+%dms",
-			sessionID, index, source, isDelta, contentLen, sinceStart.Milliseconds())
 	case "streaming_end":
 		streamingStatsMu.Lock()
 		stats := streamingStats[sessionID]
 		delete(streamingStats, sessionID)
 		streamingStatsMu.Unlock()
 		if stats == nil {
-			log.Printf("[STREAM] session=%s turn ended with NO streaming chunks", sessionID)
+			log.Printf("[STREAM] event=turn_end session=%s chunks=0 chars=0", sessionID)
 			return
 		}
 		var firstMS, spreadMS int64
@@ -2158,7 +2151,7 @@ func logStreamingChunkTelemetry(sessionID string, event Event) {
 		}
 		// spread_ms is the tell: a turn whose chunks all land within a few ms
 		// did not stream, it just delivered late, however many chunks it had.
-		log.Printf("[STREAM] session=%s turn ended chunks=%d clean=%d terminal=%d deltas=%d chars=%d first_chunk_ms=%d spread_ms=%d",
+		log.Printf("[STREAM] event=turn_end session=%s chunks=%d clean=%d terminal=%d deltas=%d chars=%d first_chunk_ms=%d spread_ms=%d",
 			sessionID, stats.chunks, stats.clean, stats.terminal, stats.deltas, stats.chars, firstMS, spreadMS)
 	}
 }

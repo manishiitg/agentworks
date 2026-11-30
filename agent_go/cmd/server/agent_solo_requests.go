@@ -296,6 +296,7 @@ func (api *StreamingAPI) answerAgentSoloRequest(ctx context.Context, person, mes
 func (api *StreamingAPI) handleNeedsYouList(w http.ResponseWriter, r *http.Request) {
 	claims := GetUserFromContext(r.Context())
 	if !crewTeamClaims(claims, "", false) || claims.AccessToken != nil || claims.Scope != "" {
+		log.Printf("[NEEDS_YOU] event=http_refused endpoint=list reason=forbidden")
 		externalError(w, http.StatusForbidden, "needs_you_forbidden", "Sign in to your own AgentWorks account to view Needs you.")
 		return
 	}
@@ -309,6 +310,7 @@ func (api *StreamingAPI) handleNeedsYouList(w http.ResponseWriter, r *http.Reque
 func (api *StreamingAPI) handleNeedsYouAnswer(w http.ResponseWriter, r *http.Request) {
 	claims := GetUserFromContext(r.Context())
 	if !crewTeamClaims(claims, "", false) || claims.AccessToken != nil || claims.Scope != "" {
+		log.Printf("[NEEDS_YOU] event=http_refused endpoint=answer reason=forbidden")
 		externalError(w, http.StatusForbidden, "needs_you_forbidden", "Sign in to your own AgentWorks account to answer Needs you.")
 		return
 	}

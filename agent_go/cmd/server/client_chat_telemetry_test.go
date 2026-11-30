@@ -82,3 +82,24 @@ func TestClientChatTelemetryAcceptsTabGestureIDs(t *testing.T) {
 		t.Fatalf("status=%d body=%s", w.Code, w.Body.String())
 	}
 }
+
+func TestShouldLogClientChatTimelineEventFiltersRoutineNoise(t *testing.T) {
+	if shouldLogClientChatTimelineEvent(clientChatTelemetryEvent{Phase: "sse_received", ElapsedMS: 45}) {
+		t.Fatal("routine fast sse_received should stay quiet")
+	}
+	if shouldLogClientChatTimelineEvent(clientChatTelemetryEvent{Phase: "painted", ElapsedMS: 120}) {
+		t.Fatal("routine fast painted should stay quiet")
+	}
+	if !shouldLogClientChatTimelineEvent(clientChatTelemetryEvent{Phase: "painted", ElapsedMS: 2500}) {
+		t.Fatal("slow painted (>=2s) should be logged")
+	}
+	if !shouldLogClientChatTimelineEvent(clientChatTelemetryEvent{Phase: "api_failed"}) {
+		t.Fatal("api_failed must always be logged")
+	}
+	if !shouldLogClientChatTimelineEvent(clientChatTelemetryEvent{Phase: "send_decision", Transport: "blocked"}) {
+		t.Fatal("blocked send_decision must always be logged")
+	}
+	if !shouldLogClientChatTimelineEvent(clientChatTelemetryEvent{Phase: "receipt_shown", DeliveryStatus: "failed"}) {
+		t.Fatal("receipt_shown must always be logged")
+	}
+}
