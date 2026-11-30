@@ -174,17 +174,10 @@ export function ChatChangesRow({ section, storageKey, onOpen, onTerminal, worksp
   onRefresh?: () => void
 }) {
   const [state, setState] = usePersistentTab(storageKey, 'open', states)
-  const [vhPromptHidden, setVhPromptHidden] = useState(() => {
-    try { return localStorage.getItem(`${storageKey}:vh-hidden`) === '1' } catch { return false }
-  })
+  const [vhOffState, setVhOffState] = usePersistentTab(`${storageKey}:vh-off`, 'closed', states)
   const [vhBusy, setVhBusy] = useState('')
   const [vhNote, setVhNote] = useState<{ text: string; failed?: boolean } | null>(null)
   const vh: VersionHistoryStatus | undefined = section?.version_history
-
-  const hideVhPrompt = (hidden: boolean) => {
-    setVhPromptHidden(hidden)
-    try { localStorage.setItem(`${storageKey}:vh-hidden`, hidden ? '1' : '0') } catch { /* Optional view preference. */ }
-  }
 
   const runVhAction = async (kind: string, fn: () => Promise<void>, successText?: string) => {
     if (vhBusy) return
@@ -206,6 +199,12 @@ export function ChatChangesRow({ section, storageKey, onOpen, onTerminal, worksp
 
   // Simple Version history block for non-git folders or folders in simple Version history mode (#4941).
   if (vh && vh.state !== 'git') {
+    const isInactive = vh.state === 'off' || vh.state === 'blocked'
+    const vhOpen = isInactive ? vhOffState === 'open' : open
+    const toggleVhOpen = () => {
+      if (isInactive) setVhOffState(vhOpen ? 'closed' : 'open')
+      else setState(open ? 'closed' : 'open')
+    }
     const unsaved = vh.unsaved_count ?? 0
     const pendingBackup = vh.backup_pending ?? 0
     const openHistoryPane = (tab?: 'unsaved' | 'history' | 'backup') => {
@@ -226,17 +225,10 @@ export function ChatChangesRow({ section, storageKey, onOpen, onTerminal, worksp
           <WorkspaceContextRow
             icon={History}
             hint="Save restore points and optional private online backup for this project folder."
-            onClick={() => {
-              if (vh.state === 'off' && vhPromptHidden) {
-                hideVhPrompt(false)
-                setState('open')
-                return
-              }
-              setState(open ? 'closed' : 'open')
-            }}
+            onClick={toggleVhOpen}
             detail={<span className="inline-flex max-w-full items-center justify-end gap-1.5">
               <span className="min-w-0 truncate" title={detail}>{detail}</span>
-              <ChevronRight className={`h-3 w-3 shrink-0 transition-transform ${open && !(vh.state === 'off' && vhPromptHidden) ? 'rotate-90' : ''}`} aria-label={open ? 'Hide version history' : 'Show version history'} />
+              <ChevronRight className={`h-3 w-3 shrink-0 transition-transform ${vhOpen ? 'rotate-90' : ''}`} aria-label={vhOpen ? 'Hide version history' : 'Show version history'} />
             </span>}
           >Version history</WorkspaceContextRow>
         </div>
@@ -262,7 +254,7 @@ export function ChatChangesRow({ section, storageKey, onOpen, onTerminal, worksp
         )}
       </div>
 
-      {open && vh.state === 'off' && !vhPromptHidden && (
+      {vhOpen && vh.state === 'off' && (
         <div data-testid="rm-vh-optin" className="ml-3 mt-1 space-y-2 rounded-lg border border-border bg-background/60 p-2 text-xs">
           <p className="text-[11px] leading-4 text-muted-foreground">
             Save restore points across chats &amp; optionally back up this folder privately.
@@ -284,17 +276,12 @@ export function ChatChangesRow({ section, storageKey, onOpen, onTerminal, worksp
               onClick={() => openHistoryPane('unsaved')}
               className="rounded-md border border-border bg-background px-2 py-0.5 text-[11px] hover:bg-muted"
             >View changes</button>
-            <button
-              type="button"
-              onClick={() => hideVhPrompt(true)}
-              className="ml-auto rounded px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground"
-            >Hide</button>
           </div>
           {vhNote && <p role={vhNote.failed ? 'alert' : 'status'} className={`text-[11px] ${vhNote.failed ? 'text-destructive' : 'text-emerald-600 dark:text-emerald-400'}`}>{vhNote.text}</p>}
         </div>
       )}
 
-      {open && vh.state === 'blocked' && (
+      {vhOpen && vh.state === 'blocked' && (
         <div data-testid="rm-vh-blocked" className="ml-3 mt-1 space-y-1.5 rounded-lg border border-amber-500/35 bg-amber-500/10 p-2 text-xs">
           <p className="text-[11px] leading-4 text-muted-foreground">{vh.blocked_reason}</p>
           <button
@@ -305,7 +292,7 @@ export function ChatChangesRow({ section, storageKey, onOpen, onTerminal, worksp
         </div>
       )}
 
-      {open && vh.state === 'simple' && (
+      {vhOpen && vh.state === 'simple' && (
         <div data-testid="rm-vh-active" className="ml-3 mt-1 space-y-1">
           <button
             type="button"
