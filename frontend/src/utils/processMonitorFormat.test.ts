@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ActiveSessionInfo } from '../services/api-types'
-import { deriveStuckReason, formatBurn, formatElapsed, STUCK_IDLE_MS } from './processMonitorFormat'
+import { deriveStuckReason, finishedAtMs, finishedStatusKind, formatBurn, formatElapsed, formatLiveStepLabel, STUCK_IDLE_MS } from './processMonitorFormat'
 
 const baseSession = (overrides: Partial<ActiveSessionInfo> = {}): ActiveSessionInfo => ({
   session_id: 's1',
@@ -37,5 +37,14 @@ describe('processMonitorFormat (#4895)', () => {
     const freshIso = new Date(now - 30_000).toISOString()
     expect(deriveStuckReason(baseSession({ last_activity: freshIso }), 'running', now)).toBeNull()
     expect(deriveStuckReason(baseSession({ last_activity: idleIso }), 'needs-input', now)).toBeNull()
+  })
+
+  it('strips MCP prefixes from live step labels and classifies finished sessions', () => {
+    expect(formatLiveStepLabel('Running mcp__api-bridge__wait_for_background…')).toBe('Running wait_for_background…')
+    expect(formatLiveStepLabel('Running run_command…')).toBe('Running run_command…')
+    expect(finishedStatusKind(baseSession({ status: 'completed' }))).toBe('completed')
+    expect(finishedStatusKind(baseSession({ status: 'error' }))).toBe('failed')
+    expect(finishedStatusKind(baseSession({ status: 'stopped' }))).toBe('stopped')
+    expect(finishedAtMs(baseSession({ last_activity: '2026-11-30T01:00:00Z' }))).toBe(Date.parse('2026-11-30T01:00:00Z'))
   })
 })
