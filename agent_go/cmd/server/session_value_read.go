@@ -182,7 +182,7 @@ func (api *StreamingAPI) turnSelectedSecretEnv(
 		serverVaultRound = withServerVaultSecretRound(context.Background())
 	}
 	secrets := api.mergeGlobalSecretsFor(context.Background(), api.turnSecretsOwner(sessionID, currentUserID, req.SelectedFolder), selection)
-	secrets = api.withOwnChatKeys(context.Background(), currentUserID, req.SelectedFolder, personTypedChatTurn(ctx, req, sessionID, crewAskOnly), secrets)
+	secrets = api.withOwnChatKeys(context.Background(), currentUserID, req.SelectedFolder, personOwnVaultTurn(ctx, req, sessionID, crewAskOnly), secrets)
 	secrets = api.addServerVaultSecrets(serverVaultRound, currentUserID, req.SelectedFolder, secrets, selection)
 	out := make(map[string]string, len(secrets))
 	for _, s := range secrets {

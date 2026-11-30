@@ -68,21 +68,18 @@ func (api *StreamingAPI) resolveMCPServer(ctx context.Context, sessionID, server
 		}
 		if project := serverCrewForPath(root); project != "" {
 			if !isWorkflowWorkspaceRoot(root) {
-				own := ownChatAppsFrom(ctx)
-				if id, ok := strings.CutPrefix(vaultSelectionName(server), "vault_"); ok && own.ids[id] && own.person != "" && ownChatTurnPerson(sessionID) == own.person {
-					resolved, err := api.resolveGovernedMCP(withCrewVaultScope(ctx, ""), own.person, server)
-					if err != nil {
-						return nil, err
-					}
-					if err := markResolvedVaultOwnApp(resolved); err != nil {
-						return nil, err
-					}
-					return resolved, nil
+				if resolved, handled, err := api.resolveCrewOwnAppMCP(ctx, sessionID, project, person, server); handled {
+					return resolved, err
 				}
 			}
 			ctx = withCrewVaultScope(ctx, crewVaultID(project))
 			selected := api.crewVaultServers(ctx, project, manifest.Capabilities.SelectedServers)
 			reader := crewVaultReader(ctx, lender)
+			// Never let a personal app cached in vaultInventoryKey (or returned by a live gateway read)
+			// resolve under the Crew vault scope; Crew vault calls must resolve strictly to Crew vault connectors.
+			if inv, ok := ctx.Value(vaultInventoryKey{}).(vaultInventory); ok && inv.person == reader {
+				ctx = context.WithValue(ctx, vaultInventoryKey{}, vaultInventory{person: inv.person, servers: crewVaultAppRowsOnly(inv.servers, selected), err: inv.err})
+			}
 			resolved, err := api.resolveScopedGovernedMCP(ctx, nil, selected, manifest.Capabilities.SelectedTools, reader, server, tool)
 			if err != nil && reader == lender {
 				if _, mainOwner, ok := crewVaultCoOwnerFallbackReader(ctx, lender); ok {
@@ -105,6 +102,12 @@ func (api *StreamingAPI) resolveCodeMCPServer(ctx context.Context, sessionID, se
 		return nil, true, fmt.Errorf("MCP scope unavailable for this project chat")
 	}
 	if !pinned {
+		return nil, false, nil
+	}
+	// A pinned session whose root is a server Crew (e.g. legacy code:project:<id> pins) must use
+	// the server Crew vault + OwnApp path in resolveMCPServer instead of the legacy Code resolver,
+	// which would omit OwnApp tagging and leave CrewVault set on personal connectors.
+	if serverCrewForPath(pin.CodeRoot) != "" {
 		return nil, false, nil
 	}
 	server = strings.TrimSpace(server)

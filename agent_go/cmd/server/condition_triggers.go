@@ -599,7 +599,11 @@ func (c *conditionService) dispatch(ctx context.Context, cfg conditiontrigger.Co
 	}
 	text := cfg.Target.Message + "\n\n[Condition event " + ev.ID + "; " + kind + "]\n" + string(payload)
 
-	receipt, err := c.s.api.sendAgentMessage(ctx, job.UserID, caller, target, text, "", key)
+	sendCtx := ctx
+	if !cfg.WakesOnEvents() {
+		sendCtx = withOwnerWatcherDispatch(ctx)
+	}
+	receipt, err := c.s.api.sendAgentMessage(sendCtx, job.UserID, caller, target, text, "", key)
 	if err != nil {
 		return "", err
 	}
