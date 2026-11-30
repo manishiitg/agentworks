@@ -185,3 +185,16 @@ it('omits Review with… when onReviewWith is not provided', async () => {
   await openMenu(<ChatModeMenu sessionId="s1" onPlanToggle={() => {}} />)
   expect(document.querySelector('[data-testid="chat-mode-review-with"]')).toBeNull()
 })
+
+// #4955: Plan ready never hijacks the Mode menu; the menu stays openable and offers a one-click exit (×).
+it('keeps the Mode menu openable and shows a quick Exit button when Plan is active or ready', async () => {
+  view = codexView('project')
+  const toggle = vi.fn()
+  const trigger = await openMenu(<ChatModeMenu sessionId="s1" plan={{ on: true }} planReady onPlanToggle={toggle} />)
+  expect(trigger.textContent).toContain('Plan ready')
+  expect(document.querySelector('[data-testid="chat-mode-menu"]')).not.toBeNull()
+  const exit = document.querySelector('[data-testid="plan-mode-exit"]') as HTMLButtonElement
+  expect(exit).not.toBeNull()
+  await act(async () => { exit.click() })
+  expect(toggle).toHaveBeenCalledTimes(1)
+})
