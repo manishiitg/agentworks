@@ -167,7 +167,7 @@ func (api *StreamingAPI) crewRelayOffer(ctx context.Context, sock *crewMacSocket
 	twins := map[string]string{}
 	for _, crew := range crews {
 		if err := api.crewRelayAdmit(ctx, sock.claims, crew); err != nil {
-			log.Printf("[CREW_RELAY] refused owner=%s device=%s project=%s reason=%q", sock.owner, sock.device, crew.Project, err.Error())
+			crewRelayRefusedLog(sock, crew.Project, err.Error())
 			// The online copy is not this account's (the Mac signed in again as someone else, or it was removed):
 			// tell the Mac, which starts a new online copy for this account. The old one is never touched.
 			if sock.send != nil {
@@ -381,7 +381,7 @@ func (api *StreamingAPI) crewRelayHandle(ctx context.Context, sock *crewMacSocke
 		return
 	}
 	if !offered {
-		log.Printf("[CREW_RELAY] refused owner=%s device=%s project=%s reason=%q", sock.owner, sock.device, msg.Project, "not offered by this connection")
+		crewRelayRefusedLog(sock, msg.Project, "not offered by this connection")
 		return
 	}
 	switch msg.Type {
@@ -927,4 +927,15 @@ func crewRelayMacLog(sock *crewMacSocket, lines []string) {
 		}
 		log.Printf("[MAC_LOG] user=%s device=%s mac=%q app_version=%q %s", logUsernameForUserID(sock.owner), sock.device, sock.name, sock.version, line)
 	}
+}
+
+// crewRelayRefusedLog logs a refused project once per hour per Mac, project and reason: a Mac re-offers a refused
+// project on every ping, which filled the log with the same line every two minutes.
+func crewRelayRefusedLog(sock *crewMacSocket, project, reason string) {
+	key := "relay_refused|" + sock.device + "|" + project + "|" + reason
+	if v, ok := logOnChangeLast.Load(key); ok && time.Since(v.(logOnChangeEntry).at) < time.Hour {
+		return
+	}
+	logOnChangeLast.Store(key, logOnChangeEntry{at: time.Now()})
+	log.Printf("[CREW_RELAY] refused owner=%s device=%s mac=%q app_version=%q project=%s reason=%q", sock.owner, sock.device, sock.name, sock.version, project, reason)
 }

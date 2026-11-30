@@ -126,7 +126,7 @@ func (api *StreamingAPI) handleCrewOwnTerminalAgents(w http.ResponseWriter, r *h
 		}
 	}
 	sort.Slice(rows, func(i, j int) bool { return rows[i].Name < rows[j].Name })
-	log.Printf("[TEAM_TERMINAL_AGENT] project=%s actor=%s outcome=menu_state rows=%d working=%d waiting=%d idle=%d offline=%d", current.ProjectID, claims.UserID, len(rows), counts["Working"], counts["Waiting for you"], counts["Idle"], counts["Offline"])
+	logOnChange("menu|"+current.ProjectID+"|"+claims.UserID, "[TEAM_TERMINAL_AGENT] project=%s actor=%s outcome=menu_state rows=%d working=%d waiting=%d idle=%d offline=%d", current.ProjectID, claims.UserID, len(rows), counts["Working"], counts["Waiting for you"], counts["Idle"], counts["Offline"])
 	w.Header().Set("Cache-Control", "no-store")
 	externalJSON(w, map[string]any{"agents": rows})
 }
