@@ -46,7 +46,6 @@ export function WorkContextAccessFooter({
   noTeamYet,
   teamHidden,
   remoteHidden,
-  setupsCount,
   setupsToDo,
   onOpen,
   onSelectPerson,
@@ -68,7 +67,6 @@ export function WorkContextAccessFooter({
   noTeamYet: boolean
   teamHidden: boolean
   remoteHidden: boolean
-  setupsCount: number
   setupsToDo?: number
   onOpen: (item: CrewMenuItem) => void
   onSelectPerson: (id?: string) => void
@@ -150,7 +148,7 @@ export function WorkContextAccessFooter({
     {visibleItems.map(item => <div key={item.id}>
       {item.id === 'mcp:artifacts' && artifactLines.length ? renderTreeLines(artifactLines) : renderAccessRow(item)}
       {item.id === 'mcp:team' ? (access?.co_owners ? renderTreeLines(teamLines) : teamTree) : null}
-      {item.id === 'mcp:team' && !access?.co_owners && !selectedPerson && setupsCount > 0 ? <Row icon={ListChecks} detail={setupsToDo ? `${setupsToDo} to do` : 'All done'} onClick={() => { console.info('[TEAM_SETUP]', { event: 'open', project: projectId }); openCrewAccess(projectId, '', 'team', 'setups') }}>Team kit</Row> : null}
+      {item.id === 'mcp:team' && !access?.co_owners && !selectedPerson && (setupsToDo ?? 0) > 0 ? <Row icon={ListChecks} detail={`${setupsToDo} to do`} onClick={() => { console.info('[TEAM_SETUP]', { event: 'open', project: projectId }); openCrewAccess(projectId, '', 'team', 'setups') }}>Team kit</Row> : null}
     </div>)}
   </div>
 }
