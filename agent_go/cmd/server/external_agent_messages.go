@@ -471,7 +471,7 @@ func (api *StreamingAPI) externalAgentMessages(w http.ResponseWriter, r *http.Re
 		// #3194: read an offline teammate agent's synced chat, as this signed-in person.
 		out, err := crewTeamReadChat(r.Context(), claims.UserID, externalArg(args, "target"), args)
 		if err != nil {
-			externalCommunicationError(w, 403, "history_refused", err)
+			externalCommunicationError(w, crewTeamChatReadStatus(err), "history_refused", err)
 			return
 		}
 		externalJSON(w, out)
@@ -591,6 +591,9 @@ func externalAgentMessageDefinition(add func(string, string, bool, bool, map[str
 		"turn":                   map[string]any{"type": "integer", "minimum": 1, "description": "history: read this one whole turn of the agent's chat, with its tool calls and results."},
 		"from":                   map[string]any{"type": "integer", "description": "history: read turns starting here, up to limit (default 10, at most 30); negative counts back from the newest."},
 		"regex":                  map[string]any{"type": "boolean", "description": "history: query is a regular expression."},
+		"since":                  map[string]any{"type": "string", "description": "history: Only turns asked at or after this: an age back from now (90m, 36h, 7d), a date (2026-11-24) or a time (RFC 3339)."},
+		"until":                  map[string]any{"type": "string", "description": "history: Only turns asked before this; same forms as since."},
+		"requests":               map[string]any{"type": "boolean", "description": "history: List every request the person typed (in since/until, else the whole chat), one line each with its time; a short answer (\"yes, do it\") also shows the end of the reply it answered. For \"what did they decide or work on lately\"."},
 		"expects_reply":          map[string]any{"type": "boolean", "description": "Send a request that expects a reply. action=ask is always a request; ordinary send is an FYI notification."},
 		"attachments":            map[string]any{"type": "array", "maxItems": agentMessageFilesMax, "description": "Files sent with the message (send, ask, queue, also a reply): up to 10, 5 MB each. The receiver saves each with action=get_file.", "items": map[string]any{"type": "object", "required": []string{"file_name", "file_base64"}, "properties": map[string]any{"file_name": map[string]any{"type": "string"}, "file_base64": map[string]any{"type": "string", "description": "The file's bytes, base64 encoded."}}}},
 		"file_id":                externalString("File ID from a received message's file note; action=get_file with its inbox_id returns file_name and content_base64 (and content for small text files)."),

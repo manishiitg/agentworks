@@ -1119,7 +1119,7 @@
     "family": "messages",
     "name": "history",
     "member": "messages__history",
-    "description": "Read a teammate agent's chat, online or offline, without interrupting it: search it (query) or read one line (line).",
+    "description": "Read a teammate agent's chat by turn, online or offline, without interrupting it: latest turns and requests (target only), a run of turns (from, limit), one whole turn (turn), a search (query, regex), a period (since, until) or every request in it (requests).",
     "source": "messages",
     "source_action": "history"
   },

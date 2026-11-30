@@ -42,6 +42,9 @@ func messagingRequest(bound LocalBridgeRequest) (LocalBridgeRequest, error) {
 		Turn          int      `json:"turn"`
 		From          int      `json:"from"`
 		Regex         bool     `json:"regex"`
+		Since         string   `json:"since"`
+		Until         string   `json:"until"`
+		Requests      bool     `json:"requests"`
 		WaitSeconds   int      `json:"wait_seconds"`
 		Offline       string   `json:"offline"`
 		ExpectsReply  bool     `json:"expects_reply"`
@@ -71,7 +74,7 @@ func messagingRequest(bound LocalBridgeRequest) (LocalBridgeRequest, error) {
 		Target: args.Target, Message: args.Message, SubmissionID: args.SubmissionID,
 		InboxID: args.InboxID, MessageID: args.MessageID, Delivery: args.Delivery,
 		Purpose: args.Purpose, Examples: args.Examples, Query: args.Query, Network: args.Network, Cursor: args.After, Limit: args.Limit,
-		Offset: args.Offset, Turn: args.Turn, From: args.From, Regex: args.Regex, WaitSeconds: args.WaitSeconds, Offline: args.Offline, ExpectsReply: args.ExpectsReply,
+		Offset: args.Offset, Turn: args.Turn, From: args.From, Regex: args.Regex, Since: args.Since, Until: args.Until, Requests: args.Requests, WaitSeconds: args.WaitSeconds, Offline: args.Offline, ExpectsReply: args.ExpectsReply,
 		OlderThan: args.OlderThan, FromAgent: args.FromAgent, DeliveredOnly: args.DeliveredOnly, UnreadOnly: args.UnreadOnly,
 		FileName: args.FileName, FileBase64: args.FileBase64, FileID: args.FileID,
 	}, nil

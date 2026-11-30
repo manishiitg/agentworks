@@ -150,19 +150,19 @@ type agentMessage struct {
 	// OwnerOriginated is set server-side on send only when the message started from the same owner
 	// (an interactive turn, own schedule, non-webhook Watcher, or an own-agent chain from one of those).
 	// Never populated from HTTP JSON fields.
-	OwnerOriginated      bool      `json:"owner_originated,omitempty"`
-	SenderConnectionID   string    `json:"sender_connection_id,omitempty"`
-	Delivery             string    `json:"delivery"`
-	Error                string    `json:"delivery_error,omitempty"`
-	LiveTransport        string    `json:"live_transport,omitempty"`
-	LiveSession          string    `json:"live_session,omitempty"`
-	LiveAttachment       string    `json:"live_attachment,omitempty"`
-	QueuedRequest        bool      `json:"queued_request,omitempty"`
-	Kind                 string    `json:"kind,omitempty"` // "ping": a server-authored person notification, not a peer message
-	DeliveredAt          time.Time `json:"delivered_at,omitempty"`
-	PingedAt             time.Time `json:"pinged_at,omitempty"`   // the sender pinged the person once for this message
-	PingSender           string    `json:"ping_sender,omitempty"` // on a ping line: the agent that pinged
-	PingCount            int       `json:"ping_count,omitempty"`  // on a ping line: messages it is waiting on
+	OwnerOriginated    bool      `json:"owner_originated,omitempty"`
+	SenderConnectionID string    `json:"sender_connection_id,omitempty"`
+	Delivery           string    `json:"delivery"`
+	Error              string    `json:"delivery_error,omitempty"`
+	LiveTransport      string    `json:"live_transport,omitempty"`
+	LiveSession        string    `json:"live_session,omitempty"`
+	LiveAttachment     string    `json:"live_attachment,omitempty"`
+	QueuedRequest      bool      `json:"queued_request,omitempty"`
+	Kind               string    `json:"kind,omitempty"` // "ping": a server-authored person notification, not a peer message
+	DeliveredAt        time.Time `json:"delivered_at,omitempty"`
+	PingedAt           time.Time `json:"pinged_at,omitempty"`   // the sender pinged the person once for this message
+	PingSender         string    `json:"ping_sender,omitempty"` // on a ping line: the agent that pinged
+	PingCount          int       `json:"ping_count,omitempty"`  // on a ping line: messages it is waiting on
 	// DeliveryAttempts counts deliveries that failed for a reason that may pass; the message waits and retries.
 	DeliveryAttempts int `json:"delivery_attempts,omitempty"`
 
@@ -2006,14 +2006,17 @@ func (api *StreamingAPI) registerAgentMessagingTools(registrar definitionToolReg
 			raw, err := json.Marshal(out)
 			return string(raw), err
 		}},
-		{"read_agent_chat", "Read a teammate agent's chat by turn, online or offline (when can_read_chat=true in list_agents), without interrupting it. With only target it shows the latest turns and the person's recent requests: what it is doing and why. from and limit read a run of turns, turn reads one whole turn with its tool calls, query searches (regex=true for a regular expression). Use it before asking to find what it did or decided. Only chats the teammate shows as Live chat can be read; the last few minutes may be missing, and the teammate sees what you read on their next turn.", map[string]interface{}{"type": "object", "required": []string{"target"}, "properties": map[string]interface{}{
-			"target": map[string]interface{}{"type": "string", "description": "The teammate agent's address from list_agents (the same one you asked)."},
-			"query":  map[string]interface{}{"type": "string", "description": "Words to find in its chat (2 to 200 characters); newest matches first."},
-			"regex":  map[string]interface{}{"type": "boolean", "description": "query is a regular expression."},
-			"from":   map[string]interface{}{"type": "integer", "description": "Read turns starting at this one, short (what was asked, the reply, the tools used); negative counts back from the newest (-10 is the last 10)."},
-			"limit":  map[string]interface{}{"type": "integer", "minimum": 1, "maximum": crewTeamTurnRangeMax, "description": "With from: how many turns (default 10)."},
-			"turn":   map[string]interface{}{"type": "integer", "minimum": 1, "description": "Read this one whole turn, with its tool calls and results."},
-			"offset": map[string]interface{}{"type": "integer", "minimum": 0, "description": "With turn: where to continue a long turn, from next_offset."},
+		{"read_agent_chat", "Read a teammate agent's chat by turn, online or offline (when can_read_chat=true in list_agents), without interrupting it. With only target it shows the latest turns and the person's recent requests: what it is doing and why. from and limit read a run of turns, turn reads one whole turn with its tool calls, query searches (regex=true for a regular expression); since/until (7d, a date) limit any of these to a period and requests=true lists every request in it. Every turn has its time. Use it before asking to find what it did or decided. Only chats the teammate shows as Live chat can be read; the last few minutes may be missing, and the teammate sees what you read on their next turn.", map[string]interface{}{"type": "object", "required": []string{"target"}, "properties": map[string]interface{}{
+			"target":   map[string]interface{}{"type": "string", "description": "The teammate agent's address from list_agents (the same one you asked)."},
+			"query":    map[string]interface{}{"type": "string", "description": "Words to find in its chat (2 to 200 characters); newest matches first."},
+			"regex":    map[string]interface{}{"type": "boolean", "description": "query is a regular expression."},
+			"from":     map[string]interface{}{"type": "integer", "description": "Read turns starting at this one, short (what was asked, the reply, the tools used); negative counts back from the newest (-10 is the last 10)."},
+			"limit":    map[string]interface{}{"type": "integer", "minimum": 1, "maximum": crewTeamTurnRangeMax, "description": "With from: how many turns (default 10)."},
+			"turn":     map[string]interface{}{"type": "integer", "minimum": 1, "description": "Read this one whole turn, with its tool calls and results."},
+			"offset":   map[string]interface{}{"type": "integer", "minimum": 0, "description": "With turn: where to continue a long turn, from next_offset."},
+			"since":    map[string]interface{}{"type": "string", "description": "Only turns asked at or after this: an age back from now (90m, 36h, 7d), a date (2026-11-24) or a time (RFC 3339)."},
+			"until":    map[string]interface{}{"type": "string", "description": "Only turns asked before this; same forms as since."},
+			"requests": map[string]interface{}{"type": "boolean", "description": "List every request the person typed (in since/until, else the whole chat), one line each with its time; a short answer (\"yes, do it\") also shows the end of the reply it answered. For \"what did they decide or work on lately\"."},
 		}}, func(ctx context.Context, args map[string]interface{}) (string, error) {
 			ctx = internalBotRequestContext(ctx, userID)
 			caller, err := callerFor(ctx, args)
@@ -2022,7 +2025,7 @@ func (api *StreamingAPI) registerAgentMessagingTools(registrar definitionToolReg
 			}
 			target := stringToolArg(args, "target")
 			history := map[string]any{}
-			for _, key := range []string{"query", "regex", "from", "limit", "turn", "offset"} {
+			for _, key := range []string{"query", "regex", "from", "limit", "turn", "offset", "since", "until", "requests"} {
 				if v, ok := args[key]; ok {
 					history[key] = v
 				}

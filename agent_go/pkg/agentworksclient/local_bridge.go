@@ -86,6 +86,10 @@ type LocalBridgeRequest struct {
 	Turn  int  `json:"turn,omitempty"`
 	From  int  `json:"from,omitempty"`
 	Regex bool `json:"regex,omitempty"`
+	// Since and Until limit a history read to a period (7d, a date); Requests lists every request the person typed.
+	Since    string `json:"since,omitempty"`
+	Until    string `json:"until,omitempty"`
+	Requests bool   `json:"requests,omitempty"`
 	// Offline is the caller's choice for an ask to a long-offline Team agent ("wait").
 	Offline string `json:"offline,omitempty"`
 	// ExpectsReply marks a plain send as a request that needs a reply.
@@ -2266,6 +2270,15 @@ func (b *localBridge) mailboxCall(callCtx context.Context, s *localSession, in L
 		}
 		if in.Regex {
 			args["regex"] = true
+		}
+		if in.Since != "" {
+			args["since"] = in.Since
+		}
+		if in.Until != "" {
+			args["until"] = in.Until
+		}
+		if in.Requests {
+			args["requests"] = true
 		}
 		if in.Offset > 0 {
 			args["offset"] = in.Offset

@@ -6,11 +6,13 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/manishiitg/coding-agent-loop/agent_go/internal/redaction"
 	"github.com/manishiitg/coding-agent-loop/workspace/crewroot"
@@ -145,9 +147,16 @@ func crewOfflineAppJournal(roots crewroot.Roots, record ProductConversationRecor
 	if seen.Size < 0 || int64(seen.Size) != journalBytes {
 		return "", fmt.Errorf("private source journal too large")
 	}
-	// With no coverage metadata, use the file length, never read accumulated history.
-	if journalBytes <= int64(len(raw)) {
-		seen.Size = int(journalBytes)
+	// With no coverage metadata, count the journal's rows (rows carry a time stamp, so its length is not the
+	// history's), never parse accumulated history.
+	if _, e := os.Stat(statePath); os.IsNotExist(e) {
+		rows := 0
+		if journalBytes > 0 {
+			if rows, err = crewOfflineAppRowCount(path); err != nil {
+				return "", err
+			}
+		}
+		seen.Size = crewOfflineAppRowsEnd(raw, rows)
 		seen.Digest = crewOfflineAppDigest(raw[:seen.Size])
 	}
 	if b, e := os.ReadFile(statePath); e == nil {
@@ -177,7 +186,7 @@ func crewOfflineAppJournal(roots crewroot.Roots, record ProductConversationRecor
 		err = fmt.Errorf("private source journal changed")
 	}
 	if err == nil {
-		_, err = f.Write(tail)
+		_, err = f.Write(crewOfflineAppStamp(tail, time.Now().UTC()))
 	}
 	if err == nil {
 		st, err = f.Stat()
@@ -197,6 +206,62 @@ func crewOfflineAppJournal(roots crewroot.Roots, record ProductConversationRecor
 		return "", err
 	}
 	return path, nil
+}
+
+// crewOfflineAppRowCount counts a journal's rows without decoding them.
+func crewOfflineAppRowCount(path string) (int, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return 0, err
+	}
+	defer f.Close()
+	rows, buf := 0, make([]byte, 64<<10)
+	for {
+		n, err := f.Read(buf)
+		rows += bytes.Count(buf[:n], []byte{'\n'})
+		if err == io.EOF {
+			return rows, nil
+		}
+		if err != nil {
+			return 0, err
+		}
+	}
+}
+
+// crewOfflineAppRowsEnd is the byte offset in raw after its first rows lines (all of raw when it has fewer).
+func crewOfflineAppRowsEnd(raw []byte, rows int) int {
+	at := 0
+	for ; rows > 0 && at < len(raw); rows-- {
+		end := bytes.IndexByte(raw[at:], '\n')
+		if end < 0 {
+			return len(raw)
+		}
+		at += end + 1
+	}
+	return at
+}
+
+// crewOfflineAppStamp puts the time a turn's new messages were saved on each appended row ("At"), so a teammate
+// reading the chat can tell when things happened (owner, 30 Nov). Coverage in source.json stays on the unstamped
+// history; readers of MessageContent ignore the field.
+func crewOfflineAppStamp(tail []byte, at time.Time) []byte {
+	stamp := []byte(`{"At":"` + at.Format(time.RFC3339) + `",`)
+	var out bytes.Buffer
+	for len(tail) > 0 {
+		end := bytes.IndexByte(tail, '\n') + 1
+		if end == 0 {
+			end = len(tail)
+		}
+		line := tail[:end]
+		if len(line) > 2 && line[0] == '{' && line[1] != '}' {
+			out.Write(stamp)
+			out.Write(line[1:])
+		} else {
+			out.Write(line)
+		}
+		tail = tail[end:]
+	}
+	return out.Bytes()
 }
 
 type crewOfflineAppSource struct {

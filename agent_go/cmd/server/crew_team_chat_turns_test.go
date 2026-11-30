@@ -1,8 +1,10 @@
 package server
 
 import (
+	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/manishiitg/multi-llm-provider-go/llmtypes"
 )
@@ -27,7 +29,12 @@ func TestCrewTeamChatReadsByTurn(t *testing.T) {
 		llmtypes.TextPart(llmtypes.ChatMessageTypeHuman, "[Image: original 2644x1862, displayed at 2296x1617. Multiply coordinates by 1.15 to map to original image.]"),
 		llmtypes.TextPart(llmtypes.ChatMessageTypeAI, "Run the stop command."),
 	}
-	lines, turns := chatHistoryLines(history), crewTeamChatTurns(history)
+	day := func(d int) time.Time { return time.Date(2026, 11, d, 9, 0, 0, 0, time.UTC) }
+	times := make([]time.Time, len(history))
+	for i := range times {
+		times[i] = day(map[bool]int{true: 24, false: 22}[i >= 11])
+	}
+	lines, turns := chatHistoryLines(history), crewTeamChatTurns(history, times)
 	if len(turns) != 3 {
 		t.Fatalf("want 3 turns (a CLI notice, a pasted screenshot and tool rows start none), got %d", len(turns))
 	}
@@ -41,14 +48,33 @@ func TestCrewTeamChatReadsByTurn(t *testing.T) {
 	if len(now) != 3 || len(requests) != 2 || requests[0].Turn != 1 || requests[1].Turn != 3 {
 		t.Fatalf("overview: now=%d requests=%+v", len(now), requests)
 	}
-	if last, err := crewTeamChatRange(turns, -1, 0); err != nil || len(last) != 1 || last[0].Turn != 3 {
+	if last, err := crewTeamChatRange(turns, -1, 0, crewTeamChatWindow{}); err != nil || len(last) != 1 || last[0].Turn != 3 {
 		t.Fatalf("from=-1 is not the newest turn: %+v %v", last, err)
 	}
 	if full, err := crewTeamChatTurnText(lines, turns, 1, 0); err != nil || !strings.Contains(full.Text, "deploy log ok") {
 		t.Fatalf("a whole turn lacks its tool results: %+v %v", full, err)
 	}
-	found, err := crewTeamChatSearch(lines, turns, "stop|ledger", true)
+	found, err := crewTeamChatSearch(lines, turns, "stop|ledger", true, crewTeamChatWindow{})
 	if err != nil || len(found.Matches) != 2 || found.Matches[0].Turn != 3 || found.Matches[1].Turn != 1 {
 		t.Fatalf("regex search: %+v %v", found, err)
+	}
+	// "What did they decide in the last X days": each request has its time, and a short answer ("yes, do it") shows
+	// the end of the reply it answered.
+	since, err := crewTeamChatTime("2026-11-23", day(30))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if list, _ := crewTeamChatRequests(turns, crewTeamChatWindow{since: since}); len(list) != 1 || list[0].Turn != 3 || list[0].At != "2026-11-24T09:00:00Z" || list[0].Before != "Checked." {
+		t.Fatalf("requests since a date: %+v", list)
+	}
+	if week, _ := crewTeamChatTime("7d", day(30)); !week.Equal(day(23)) {
+		t.Fatalf("7d back from the 30th is %v", week)
+	}
+	// Live (30 Nov): a bad regex or an offset past the turn's end came back as an access refusal, or as page one.
+	if _, err = crewTeamChatSearch(lines, turns, "(", true, crewTeamChatWindow{}); crewTeamChatReadStatus(err) != http.StatusBadRequest {
+		t.Fatalf("bad regex: %v", err)
+	}
+	if _, err = crewTeamChatTurnText(lines, turns, 1, 1<<20); crewTeamChatReadStatus(err) != http.StatusBadRequest {
+		t.Fatalf("offset past the end: %v", err)
 	}
 }

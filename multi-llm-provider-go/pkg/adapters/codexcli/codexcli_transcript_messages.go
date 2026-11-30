@@ -371,9 +371,15 @@ func normalizeCodexFinalAssistantText(raw string) string {
 }
 
 func readCodexTranscriptMessagesFile(path string, turnStart time.Time, includeInputs ...bool) ([]llmtypes.MessageContent, string) {
+	out, _, cwd := readCodexTranscriptMessagesFileTimed(path, turnStart, includeInputs...)
+	return out, cwd
+}
+
+// readCodexTranscriptMessagesFileTimed also returns when each message was written (zero when the row has no time).
+func readCodexTranscriptMessagesFileTimed(path string, turnStart time.Time, includeInputs ...bool) ([]llmtypes.MessageContent, []time.Time, string) {
 	f, err := os.Open(path)
 	if err != nil {
-		return nil, ""
+		return nil, nil, ""
 	}
 	defer f.Close()
 
@@ -408,6 +414,7 @@ func readCodexTranscriptMessagesFile(path string, turnStart time.Time, includeIn
 
 	var sessionCWD string
 	var out []llmtypes.MessageContent
+	var times []time.Time
 
 	scanner := bufio.NewScanner(f)
 	scanner.Buffer(make([]byte, 64*1024), 32*1024*1024)
@@ -416,10 +423,12 @@ func readCodexTranscriptMessagesFile(path string, turnStart time.Time, includeIn
 		if err := json.Unmarshal(scanner.Bytes(), &e); err != nil {
 			continue
 		}
+		at, _ := time.Parse(time.RFC3339Nano, e.Timestamp)
 		if e.Type == "session_meta" && e.Payload.CWD != "" {
 			sessionCWD = e.Payload.CWD
 			if len(includeInputs) > 0 && includeInputs[0] && e.Payload.BaseInstructions.Text != "" {
 				out = append(out, llmtypes.MessageContent{Role: llmtypes.ChatMessageTypeSystem, Parts: []llmtypes.ContentPart{llmtypes.TextContent{Text: e.Payload.BaseInstructions.Text}}})
+				times = append(times, at)
 			}
 		}
 		if !turnStart.IsZero() && e.Timestamp != "" {
@@ -461,6 +470,7 @@ func readCodexTranscriptMessagesFile(path string, turnStart time.Time, includeIn
 				role = llmtypes.ChatMessageTypeSystem
 			}
 			out = append(out, llmtypes.MessageContent{Role: role, Parts: parts})
+			times = append(times, at)
 
 		case "function_call":
 			args := e.Payload.Arguments
@@ -480,6 +490,7 @@ func readCodexTranscriptMessagesFile(path string, turnStart time.Time, includeIn
 					},
 				},
 			})
+			times = append(times, at)
 
 		case "custom_tool_call":
 			// codex's custom tools (e.g., apply_patch) use a raw
@@ -510,6 +521,7 @@ func readCodexTranscriptMessagesFile(path string, turnStart time.Time, includeIn
 					},
 				},
 			})
+			times = append(times, at)
 
 		case "function_call_output", "custom_tool_call_output":
 			out = append(out, llmtypes.MessageContent{
@@ -521,9 +533,10 @@ func readCodexTranscriptMessagesFile(path string, turnStart time.Time, includeIn
 					},
 				},
 			})
+			times = append(times, at)
 		}
 	}
-	return out, sessionCWD
+	return out, times, sessionCWD
 }
 
 func looksLikeJSON(s string) bool {
@@ -544,4 +557,13 @@ func ReadTranscriptFile(path string) ([]llmtypes.MessageContent, error) {
 	}
 	messages, _ := readCodexTranscriptMessagesFile(path, time.Time{}, true)
 	return messages, nil
+}
+
+// ReadTranscriptFileTimed is ReadTranscriptFile plus when each message was written (zero when unknown).
+func ReadTranscriptFileTimed(path string) ([]llmtypes.MessageContent, []time.Time, error) {
+	if _, err := os.Stat(path); err != nil {
+		return nil, nil, err
+	}
+	messages, times, _ := readCodexTranscriptMessagesFileTimed(path, time.Time{}, true)
+	return messages, times, nil
 }
