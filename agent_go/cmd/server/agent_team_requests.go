@@ -20,7 +20,9 @@ import (
 // 19 Nov), so "self" and "team" are not targets.
 const agentTeamPersonKind = "team_person"
 
-func agentTeamEndpoint(e agentMessageEndpoint) bool { return e.Kind == agentTeamPersonKind }
+func agentTeamEndpoint(e agentMessageEndpoint) bool {
+	return e.Kind == agentTeamPersonKind || e.Kind == agentSoloPersonKind
+}
 
 // agentTeamTarget reads "person:<name>" from a send target.
 func agentTeamTarget(raw string) (who string, ok bool) {
@@ -446,9 +448,15 @@ func (api *StreamingAPI) agentTeamToolSend(ctx context.Context, userID string, c
 			out, err := api.desktopAgentNetworkMessage(ctx, userID, caller, "network:"+b.ConnectionID+":"+target, desktopAgentNetworkRequest{Message: message, SubmissionID: submission, Status: stringToolArg(args, "status"), ExpectsReply: true, TaskArgs: agentTaskArgs(args)})
 			return out, true, err
 		}
-		return nil, true, fmt.Errorf("This project isn't joined to a Team on a server, so there is no person to ask here")
+		// Solo Mac project (no Team): allow asking the owner directly with a Needs-you button card (#5026).
+		out, err := api.sendAgentSoloRequest(ctx, userID, caller, target, message, submission, args)
+		return out, true, err
 	}
 	if inbox == "" {
+		if _, _, _, teamErr := api.agentTeamOfCaller(ctx, userID, caller); teamErr != nil {
+			out, err := api.sendAgentSoloRequest(ctx, userID, caller, target, message, submission, args)
+			return out, true, err
+		}
 		out, err := api.sendAgentTeamRequest(ctx, userID, caller, target, message, submission, args)
 		return out, true, err
 	}
@@ -496,6 +504,9 @@ func agentCallerCrewProject(caller triggerLinkCaller) string {
 // teamPersonPeerAllowed: a person asked in a Team request answers in that thread, and the asking agent hears the
 // answer (and may read the thread) while both are still in the Team.
 func teamPersonPeerAllowed(user string, peer agentMessageEndpoint) bool {
+	if peer.Kind == agentSoloPersonKind {
+		return peer.UserID == user
+	}
 	if peer.Kind != agentTeamPersonKind {
 		return false
 	}

@@ -7,7 +7,7 @@ import {TeamMonitor} from './TeamMonitor'
 const f=vi.hoisted(()=>({list:vi.fn(),request:vi.fn(),draft:vi.fn(()=>true),openTeam:vi.fn(),openProject:vi.fn(),openInPlace:vi.fn(),openTeammate:vi.fn(),queueTeammate:vi.fn(),page:vi.fn(),ownSummary:{working:0,needsInput:0,stuck:0,totalCount:0},surface:{productSurface:'work',selectedWorkProjectId:'' as string|null}}))
 vi.mock('../../stores/useAppStore',()=>({useAppStore:{getState:()=>({setAdminPage:f.page})}}))
 vi.mock('../../stores/useProductSurfaceStore',()=>({useProductSurfaceStore:{getState:()=>f.surface}}))
-vi.mock('../../services/api',()=>({default:{get:f.list},getAuthToken:()=>'',getDesktopApiBaseUrl:()=>'',getLocalApiBaseUrl:()=>'',agentApi:{listWorkspaceNavigation:vi.fn()}}))
+vi.mock('../../services/api',()=>({default:{get:f.list},getApiBaseUrl:()=>'',getAuthToken:()=>'',getDesktopApiBaseUrl:()=>'',getLocalApiBaseUrl:()=>'',agentApi:{listWorkspaceNavigation:vi.fn()}}))
 vi.mock('../../stores/useAuthStore',()=>({useAuthStore:(select:(s:unknown)=>unknown)=>select({user:{id:'viewer',allowed_products:['work']}})}))
 vi.mock('../../stores/useConnectedWorkStore',()=>({hasDesktopConnections:()=>false,useConnectedWorkPolling:()=>{},connectedLocations:()=>[],useConnectedWorkStore:()=>({connections:[]})}))
 vi.mock('../../hooks/useLiveRefetch',()=>({useLiveRefetch:()=>{}}))
@@ -101,7 +101,7 @@ it('shows a separate compact active work pill next to Team when own sessions are
   const pill=host.querySelector<HTMLButtonElement>('[aria-label="Open active work monitor"]')!
   expect(pill).toBeTruthy()
   expect(pill.textContent).toContain('4 running')
-  expect(pill.textContent).toContain('1 waiting')
+  expect(pill.textContent).toContain('1 needs you')
   expect(pill.textContent).toContain('1 stuck')
   expect(host.querySelector('[aria-label="Open Team monitor"]')).toBeNull()
   await act(async()=>pill.click())

@@ -143,7 +143,7 @@ func (api *StreamingAPI) handleCrewTeamSync(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	done := func(status int, files, chunks int) {
-		// An empty successful check is a poll: logged only when it changes (log_on_change.go).
+		// An empty successful check is a poll: logged only when it changes (team_log_quiet.go).
 		if status == http.StatusOK && files == 0 && chunks == 0 {
 			logOnChange("sync|"+project+"|"+claims.UserID+"|"+op, "[CREW_TEAM_SYNC] project=%s actor=%s action=%s files=0 chunks=0 status=200", project, logUsernameForUserID(claims.UserID), op)
 			return
@@ -357,6 +357,8 @@ func (api *StreamingAPI) registerCrewTeamRoutes(r *mux.Router) {
 		startCrewSyncedChatPruner()
 	}
 	r.HandleFunc("/crew-team-monitor", api.handleCrewTeamMonitor).Methods("GET")
+	r.HandleFunc("/needs-you", api.handleNeedsYouList).Methods("GET")
+	r.HandleFunc("/needs-you/{id}/answer", api.handleNeedsYouAnswer).Methods("POST")
 	r.HandleFunc("/crew-teams", api.handleCrewTeam).Methods("GET")
 	r.HandleFunc("/crew-team-reach", api.handleCrewTeamReach).Methods("GET")
 	r.HandleFunc("/crew-teams/{project}", api.handleCrewTeam).Methods("GET", "PUT", "DELETE")
