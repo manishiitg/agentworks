@@ -192,7 +192,7 @@ func teamAgentsByPersonWithDefault(ctx context.Context, t crewTeam, caller, defa
 				if tab.Tab == macDefaultTab {
 					name = defaultAgentName(tab.Name, false)
 				}
-				row := crewTeamAgent{initialInTeam: tab.InitialInTeam, lastMessage: tab.crewTeamMessagePreview, Tab: tab.Tab, Name: name, Place: "mac", ChatKey: crewMacTabRow(t.ProjectID, tab).ConversationKey, InTeam: !tab.OnlyMe}
+				row := crewTeamAgent{initialInTeam: tab.InitialInTeam, lastMessage: tab.crewTeamMessagePreview, Tab: tab.Tab, Name: name, Purpose: tab.Purpose, Examples: tab.Examples, Place: "mac", ChatKey: crewMacTabRow(t.ProjectID, tab).ConversationKey, InTeam: !tab.OnlyMe}
 				// The same chip as the owner's Mac agents (owner, 6 Nov: Team members are equal).
 				row.PlaceLabel, row.PlaceTone = crewMacPlaceLabel(person.MacOn, caller == p.UserID)
 				row.PlaceServer = row.PlaceTone == "server"

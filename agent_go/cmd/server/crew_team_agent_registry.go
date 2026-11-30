@@ -180,7 +180,9 @@ func assignCrewTeamAgentIDsWithDefault(t crewTeam, people []crewTeamAgentsPerson
 			}
 			record.Examples = a.Examples
 			current.Agents[id] = record
-			a.ID, a.InTeam, a.Address = id, record.InTeam, crewTeamAgentBridgeAddress(record.OwnerID, id)
+			// The row shows the saved purpose: a teammate's Mac often reports none for an agent shared from the Team
+			// tab, and without it the share card asks for setup again however often it is done.
+			a.ID, a.InTeam, a.Purpose, a.Address = id, record.InTeam, record.Purpose, crewTeamAgentBridgeAddress(record.OwnerID, id)
 			accepted = append(accepted, *a)
 		}
 		people[i].Agents = accepted
