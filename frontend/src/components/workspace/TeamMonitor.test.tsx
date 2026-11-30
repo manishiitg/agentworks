@@ -157,7 +157,7 @@ it('shows the top-bar Chat together Join pill, multi-session popover, and one-ti
  }finally{f.surface.selectedWorkProjectId='';await act(async()=>root.unmount());host.remove()}
 })
 
-it('shows the owner Chat together hosting pill and lets the owner switch back to Full chat (#4968)',async()=>{
+it('shows the owner Chat together hosting pill and lets the owner end it, back to Team (#4968)',async()=>{
  f.request.mockResolvedValueOnce({ok:true})
  const ownPair={id:'team-agent-own',you:true,owner_id:'viewer',tab:'pair-tab',chat_key:'crew:chat:pair-tab',watch_key:'crew:chat:pair-tab',name:'Multiplayer Test',person:'You',activity:'idle',can_pair_write:true,online:true,presence_count:1}
  f.list.mockResolvedValue({data:{connections:[{connection:'local',teams:[{project_id:'crew',name:'Checkout Team',people:[{user_id:'viewer',name:'You',you:true,online:true,line:'Online'}],agents:[],idle:[ownPair],needs:[]}]}]}})
@@ -173,9 +173,9 @@ it('shows the owner Chat together hosting pill and lets the owner switch back to
   await act(async()=>pill.click())
   const dialog=document.querySelector('[aria-label="Your live Chat together sessions"]')!
   expect(dialog).toBeTruthy()
-  expect(dialog.textContent).toContain('Switch to Full chat')
-  await act(async()=>{[...dialog.querySelectorAll<HTMLButtonElement>('button')].find(b=>b.textContent==='Switch to Full chat')!.click();await Promise.resolve()})
-  expect(f.request).toHaveBeenCalledWith({project:'crew',connection:undefined},'/agent-rule','POST',{agent_key:'team-agent-own',share:'full_chat'})
+  expect(dialog.textContent).toContain('End Chat together')
+  await act(async()=>{[...dialog.querySelectorAll<HTMLButtonElement>('button')].find(b=>b.textContent==='End Chat together')!.click();await Promise.resolve()})
+  expect(f.request).toHaveBeenCalledWith({project:'crew',connection:undefined},'/agent-rule','POST',{agent_key:'team-agent-own',share:'team'})
   expect(host.querySelector('[aria-label="Your live Chat together: Multiplayer Test"]')).toBeNull()
  }finally{await act(async()=>root.unmount());host.remove()}
 })

@@ -113,7 +113,7 @@ export function TerminalConversationHeader({ selection, close }: { selection: Te
   </div>
 }
 
-/** Conversation above, one Ask box below. When the chat can't be shown (Agent only, or its Mac offline) the Ask thread
+/** Conversation above, one Ask box below. When the chat can't be shown (a private chat, or its Mac offline) the Ask thread
  * takes the whole space, with the note in it, instead of a 288px box under an empty note. */
 export function TerminalConversation({ selection }: { selection: TerminalConversationSelection }) {
   const { team: { view, error }, agent, reachable, hidden, privateLine, place } = useNativeIdentity(selection)

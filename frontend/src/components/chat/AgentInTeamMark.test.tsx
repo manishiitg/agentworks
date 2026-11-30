@@ -26,13 +26,13 @@ describe('AgentInTeamMark and describeAgentShare', () => {
       expect(host.innerHTML).toBe('')
 
       await act(async () => root.render(<AgentInTeamMark on share={{ inTeam: true, audience: 'whole_team', chatShare: 'agent' }} />))
-      expect(host.querySelector('[role="img"]')?.getAttribute('aria-label')).toBe('Agent only: everyone on the Team can ask it and hand it work, not read its chat')
+      expect(host.querySelector('[role="img"]')?.getAttribute('aria-label')).toBe('Private chat: everyone on the Team can ask it and hand it work, not read its chat')
 
       await act(async () => root.render(<AgentInTeamMark on share={{ inTeam: true, audience: 'chosen', chosenPeople: ['Ana'], chatShare: 'agent' }} />))
-      expect(host.querySelector('[role="img"]')?.getAttribute('aria-label')).toBe('Shared with Ana · Agent only')
+      expect(host.querySelector('[role="img"]')?.getAttribute('aria-label')).toBe('Shared with Ana · Private chat')
 
       await act(async () => root.render(<AgentInTeamMark on share={{ inTeam: true, audience: 'whole_team', chatShare: 'live' }} />))
-      expect(host.querySelector('[role="img"]')?.getAttribute('aria-label')).toBe('Full chat: everyone on the Team can ask it and read its chat')
+      expect(host.querySelector('[role="img"]')?.getAttribute('aria-label')).toBe('Team: everyone on the Team can ask it, hand it work and read its chat')
     } finally {
       await act(async () => root.unmount())
     }
@@ -40,33 +40,33 @@ describe('AgentInTeamMark and describeAgentShare', () => {
 
   it('distinguishes everyone vs chosen people and chat visible vs hidden', () => {
     expect(describeAgentShare({ inTeam: true, audience: 'whole_team', chatShare: 'live' })).toEqual({
-      headerLabel: 'Team · Full chat',
+      headerLabel: 'Team',
       shortLabel: 'Team',
-      tooltip: 'Full chat: everyone on the Team can ask it and read its chat',
+      tooltip: 'Team: everyone on the Team can ask it, hand it work and read its chat',
       tone: 'team-visible',
       chosen: false,
       hidden: false,
     })
     expect(describeAgentShare({ inTeam: true, audience: 'whole_team', chatShare: 'agent' })).toEqual({
-      headerLabel: 'Team · Agent only',
-      shortLabel: 'Agent only',
-      tooltip: 'Agent only: everyone on the Team can ask it and hand it work, not read its chat',
+      headerLabel: 'Team · Private chat',
+      shortLabel: 'Private chat',
+      tooltip: 'Private chat: everyone on the Team can ask it and hand it work, not read its chat',
       tone: 'team-hidden',
       chosen: false,
       hidden: true,
     })
     expect(describeAgentShare({ inTeam: true, audience: 'chosen', chosenPeople: ['Ana', 'Sam'], chatShare: 'agent' })).toEqual({
-      headerLabel: '2 people · Agent only',
-      shortLabel: '2 ppl · agent only',
-      tooltip: 'Shared with Ana, Sam · Agent only',
+      headerLabel: '2 people · Private chat',
+      shortLabel: '2 ppl · private',
+      tooltip: 'Shared with Ana, Sam · Private chat',
       tone: 'chosen',
       chosen: true,
       hidden: true,
     })
     expect(describeAgentShare({ inTeam: true, audience: 'chosen', chosenPeople: ['Ana'], chatShare: 'live' })).toEqual({
-      headerLabel: 'Ana · Full chat',
+      headerLabel: 'Ana · Chat readable',
       shortLabel: 'Ana',
-      tooltip: 'Shared with Ana · Full chat',
+      tooltip: 'Shared with Ana · Chat readable',
       tone: 'chosen',
       chosen: true,
       hidden: false,
@@ -178,10 +178,10 @@ describe('AgentHeaderLine sharing pill', () => {
       })
       expect(rename).toHaveBeenCalledWith('Design')
 
-      const pill = host.querySelector<HTMLButtonElement>('button[aria-label*="Agent only"]')
+      const pill = host.querySelector<HTMLButtonElement>('button[aria-label*="Private chat"]')
       expect(pill).not.toBeNull()
       expect(pill?.textContent).toBe('')
-      expect(pill?.getAttribute('title')).toContain('Agent only')
+      expect(pill?.getAttribute('title')).toContain('Private chat')
 
       await act(async () => pill!.click())
       const dialog = document.body.querySelector('[role="dialog"][aria-label="Sharing for Design"]')

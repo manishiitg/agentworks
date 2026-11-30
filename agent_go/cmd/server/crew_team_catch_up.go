@@ -345,7 +345,7 @@ func buildCatchUpPrompt(brief crewTeamCatchUpBrief) string {
 	b.WriteString("Use the verified Team data below. Do NOT send any message or ask to any teammate's agent.\n")
 	b.WriteString("If a readable teammate agent has active work needing more detail, you may silently read its recent requests using messages action=history with target=<address>, requests=true, since=")
 	b.WriteString(sinceArg)
-	b.WriteString(" (at most 3 quick reads).\n\n")
+	b.WriteString(" (at most 3 quick reads). Follow any owner_guidance a read returns.\n\n")
 	if len(brief.People) > 1 {
 		b.WriteString("Format concisely in Markdown:\n")
 		b.WriteString("1. **Cross-person rollup** (2-3 short bullets: shipped, active overlaps/blockers, key decisions)\n")
@@ -367,7 +367,7 @@ func buildCatchUpPrompt(brief crewTeamCatchUpBrief) string {
 		}
 		metaTag := ""
 		if p.MetaOnly {
-			metaTag = ", metadata-only (Agent only)"
+			metaTag = ", metadata-only (private chat)"
 		}
 		fmt.Fprintf(&b, "\n### %s (%s%s)\n", p.Name, status, metaTag)
 		for _, a := range p.Agents {

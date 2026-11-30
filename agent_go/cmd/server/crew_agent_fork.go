@@ -18,7 +18,10 @@ import (
 const crewAgentForkLifetime = 7 * 24 * time.Hour
 
 type crewAgentFork struct {
-	SelfFork      bool                    `json:"self_fork,omitempty"`
+	SelfFork bool `json:"self_fork,omitempty"`
+	// Guidance is the maker's "When others ask" text when a teammate takes the copy (owner, 1 Dec): the copy's first
+	// turn follows it as the owner's guidance for this chat.
+	Guidance      string                  `json:"guidance,omitempty"`
 	SourceBinding *crewOfflineBinding     `json:"source_binding,omitempty"`
 	SnapshotAt    time.Time               `json:"snapshot_at,omitempty"`
 	ID            string                  `json:"id"`

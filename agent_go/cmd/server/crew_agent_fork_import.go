@@ -72,7 +72,7 @@ func (api *StreamingAPI) saveCrewAgentForkCopy(r *http.Request, offer crewAgentF
 		return err
 	}
 	// The copy's first turn learns it is a copy of someone else's agent, not that agent.
-	note := forkCopyFirstTurnNote(offer.Agent.Name, crewOwnerDisplayName(offer.Sender))
+	note := forkCopyFirstTurnNote(offer.Agent.Name, crewOwnerDisplayName(offer.Sender), offer.Guidance)
 	if _, noteErr := defaultProductConversationRegistryStore().setChatContextOptions(r.Context(), claims.UserID, crewProfileID, destination.ConversationKey, chatContextChange{ForkNote: &note}, claims.UserID); noteErr != nil {
 		log.Printf("[AGENT_FORK] project=%s fork=%s event=copy_note_failed err=%q", offer.Project, offer.ID, noteErr.Error())
 	}

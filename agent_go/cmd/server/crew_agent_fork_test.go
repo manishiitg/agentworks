@@ -325,8 +325,9 @@ func TestCrewAgentSelfForkSourceAndHiddenBoundary(t *testing.T) {
 	if found, _ := read["result"].(crewTeamChatSearchResult); err != nil || len(found.Matches) != 1 {
 		t.Fatalf("a Live chat was not readable: %v %v", read, err)
 	}
-	if notes, err := readCrewOfflineReturns(dir, b); err != nil || len(notes.Pending) != 1 || notes.Pending[0].Asker != "other" {
-		t.Fatal("the maker is not told who read the chat", err)
+	// The maker is told about the fork above too, like a read (owner, 1 Dec).
+	if notes, err := readCrewOfflineReturns(dir, b); err != nil || len(notes.Pending) != 2 || notes.Pending[0].Question != "forked its chat" || notes.Pending[1].Asker != "other" {
+		t.Fatal("the maker is not told who forked and read the chat", err)
 	}
 	// #4839: numbering a large active chat took longer than a read may wait, and every new sync started it again. A read
 	// after a newer sync answers at once from the last copy, saying the newest messages may be missing, and a later
@@ -408,7 +409,7 @@ func TestCrewAgentSelfForkSourceAndHiddenBoundary(t *testing.T) {
 				t.Fatal("completion bypassed new source rule")
 			}
 			if change == "hidden" {
-				if err := crewAgentSelfForkAdmit(current, "other", a); err == nil || !strings.Contains(err.Error(), "chat is hidden") {
+				if err := crewAgentSelfForkAdmit(current, "other", a); err == nil || !strings.Contains(err.Error(), "chat is private") {
 					t.Fatal("Hidden did not explain why copying is refused")
 				}
 			}

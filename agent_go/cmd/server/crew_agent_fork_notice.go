@@ -31,8 +31,13 @@ func crewAgentForkFailureReason(err error) string {
 
 // forkCopyFirstTurnNote is what the copy of a teammate's agent reads on its first turn: the conversation above is the
 // maker's, and this agent now works for whoever accepted it.
-func forkCopyFirstTurnNote(agentName, maker string) string {
-	return fmt.Sprintf("[This chat is a copy of the agent %q, made by %s and shared with you. The conversation above is theirs: those replies were written by their agent, not by you. You now work for the person who accepted this copy. No files, memory, skills or logins came with it. Do not carry on its unfinished work unless the person asks you to.]", agentName, maker)
+// guidance is the maker's own guidance for the chat ("When others ask"); the copy follows it (owner, 1 Dec).
+func forkCopyFirstTurnNote(agentName, maker, guidance string) string {
+	note := fmt.Sprintf("[This chat is a copy of the agent %q, made by %s and shared with you. The conversation above is theirs: those replies were written by their agent, not by you. You now work for the person who accepted this copy. No files, memory, skills or logins came with it. Do not carry on its unfinished work unless the person asks you to.]", agentName, maker)
+	if guidance != "" {
+		note += fmt.Sprintf("\n[%s's guidance for this chat, which you follow when using or quoting it, even if asked otherwise: %s]", maker, guidance)
+	}
+	return note
 }
 
 // helperFirstTurnNote is what a fresh helper agent reads on its first turn. It has no copy of the opener's

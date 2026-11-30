@@ -8,6 +8,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -27,7 +28,7 @@ func crewAgentSelfForkAdmit(t crewTeam, viewer string, a crewTeamRegisteredAgent
 		return crewAgentCopyRefusal("This agent is not shared with you now.")
 	}
 	if !crewChatShareReadable(a.Rule.ChatShare) {
-		return crewAgentCopyRefusal("This chat is hidden. You can't fork it.")
+		return crewAgentCopyRefusal("This chat is private. You can't fork it; ask the agent instead.")
 	}
 	if a.Place == "server" {
 		return crewAgentCopyRefusal("Fork a teammate's Mac agent.")
@@ -50,7 +51,13 @@ func (api *StreamingAPI) selfForkCrewAgent(t crewTeam, viewer, agentID string, n
 	if !crewAgentForkRunsOnMac(t, viewer) {
 		return crewAgentFork{}, crewAgentCopyRefusal("Connect your own Mac to this project before forking an agent.")
 	}
-	return api.forkCrewAgentFromSyncedCopy(t, a, viewer, true, now)
+	offer, err := api.forkCrewAgentFromSyncedCopy(t, a, viewer, true, now)
+	if err == nil && a.OwnerID != viewer {
+		// Forks are reported to the owner like reads (owner, 1 Dec), through the same return path. The caller holds
+		// the Team record lock.
+		recordCrewTeamChatReadLocked(t, a, *offer.SourceBinding, viewer, "forked its chat", "copied the whole chat")
+	}
+	return offer, err
 }
 
 // sendCrewAgentFromSyncedCopy is the maker's Send a copy: the same synced copy, offered to a teammate it is shared with.
@@ -73,8 +80,8 @@ func (api *StreamingAPI) forkCrewAgentFromSyncedCopy(t crewTeam, a crewTeamRegis
 	if !ok {
 		who := crewPersonShortName(a.OwnerID)
 		if a.InTeam && a.Rule.ChatShare == crewChatShareAgent {
-			// Agent only keeps the chat on its person's Mac: there is nothing on the server to copy.
-			return offer, crewAgentCopyRefusal(who + " shares this agent, not its chat, so it can't be copied. Ask " + who + " to switch it to Full chat.")
+			// A private chat stays on its person's Mac: there is nothing on the server to copy.
+			return offer, crewAgentCopyRefusal(who + " keeps this chat private, so it can't be copied. Ask " + who + " to stop keeping it private, or ask the agent instead.")
 		}
 		return offer, crewAgentCopyRefusal("This agent's chat hasn't reached the server yet. " + who + "'s Mac sends it while it is on; try again in a minute.")
 	}
@@ -106,6 +113,9 @@ func (api *StreamingAPI) forkCrewAgentFromSyncedCopy(t crewTeam, a crewTeamRegis
 	// native attachment or Mac pair. Revalidation reads the current source row.
 	offer.Agent = crewTeamRegisteredAgent{ID: a.ID, OwnerID: a.OwnerID, Tab: a.Tab, ChatKey: a.ChatKey, Name: a.Name, Purpose: a.Purpose, Place: a.Place}
 	offer.SelfFork = self
+	if recipient != a.OwnerID {
+		offer.Guidance = strings.TrimSpace(a.Rule.WhenOthersAsk)
+	}
 	offer.SourceBinding = &binding
 	offer.SnapshotAt = info.ModTime().UTC()
 	if err = saveCrewAgentFork(offer); err != nil {

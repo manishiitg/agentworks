@@ -31,47 +31,32 @@ type crewChatShareOption struct {
 	Label string `json:"label"`
 }
 
-var crewChatShareOptions = []crewChatShareOption{{crewChatShareLive, "Full chat"}, {crewChatShareAgent, "Agent only"}, {crewChatShareWrite, "Chat together"}}
+var crewChatShareOptions = []crewChatShareOption{{crewChatShareLive, "Team can read"}, {crewChatShareAgent, "Private"}, {crewChatShareWrite, "Chat together"}}
 
-// An agent's sharing is one choice (owner, 28 Nov, extended 29 Nov #4863): Only me, Agent only (teammates and their
-// agents can ask it and hand it work; the chat stays its person's and is not copied to the server), Full chat (they can
-// also read the chat live, and its server copy while the Mac is off) or Chat together (they can also send messages
-// directly into the live chat). Saved as the two existing fields: shared with the Team (InTeam) and Rule.ChatShare.
+// Sharing is two switches (owner, 1 Dec, replacing the 28 Nov four-way choice): who can ask the agent (Only me or the
+// Team, or Chat together until Pair replaces it) and "Keep my chat private". A shared agent can always be asked; its
+// chat is readable by default (read, catch up, fork, also while its Mac is off), and a private chat keeps no copy on
+// the server. Saved as the two existing fields: shared with the Team (InTeam) and Rule.ChatShare.
 const (
 	crewShareOnlyMe       = "only_me"
-	crewShareAgentOnly    = "agent_only"
-	crewShareFullChat     = "full_chat"
+	crewShareTeam         = "team"
 	crewShareChatTogether = "chat_together"
 )
 
-// crewShareMode is the one choice an agent's two saved fields make.
+// crewShareMode is who can ask the agent, from its two saved fields.
 func crewShareMode(inTeam bool, chatShare string) string {
 	switch {
 	case !inTeam:
 		return crewShareOnlyMe
-	case chatShare == crewChatShareAgent:
-		return crewShareAgentOnly
 	case chatShare == crewChatShareWrite:
 		return crewShareChatTogether
 	default:
-		return crewShareFullChat
+		return crewShareTeam
 	}
 }
 
-// crewShareModeFields is what saving a choice writes; ok is false for anything but the four choices.
-func crewShareModeFields(mode string) (inTeam bool, chatShare string, ok bool) {
-	switch strings.TrimSpace(mode) {
-	case crewShareOnlyMe:
-		return false, "", true
-	case crewShareAgentOnly:
-		return true, crewChatShareAgent, true
-	case crewShareFullChat:
-		return true, crewChatShareLive, true
-	case crewShareChatTogether:
-		return true, crewChatShareWrite, true
-	}
-	return false, "", false
-}
+// crewChatSharePrivate: "Keep my chat private" is on.
+func crewChatSharePrivate(chatShare string) bool { return chatShare == crewChatShareAgent }
 
 // crewChatShareName is a share's plain name, as the choice shows it; "" when it is not one of the two.
 func crewChatShareName(share string) string {

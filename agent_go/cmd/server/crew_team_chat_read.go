@@ -289,6 +289,12 @@ func crewTeamReadChat(ctx context.Context, viewer, target string, args map[strin
 	}
 	out := map[string]any{"agent": row.Name, "person": row.Person, "status": status, "turns": len(chat.turns),
 		"note": "This is " + firstNonEmptyTrimmed(row.Person, "your teammate") + "'s own chat with this agent, as last synced to the server; the last few minutes may be missing. They see what you read on their next turn."}
+	// The owner's guidance for the chat goes with every read (owner, 1 Dec): the reading agent follows it. It is
+	// guidance, not a lock; a private chat is what keeps text from teammates.
+	if guidance := strings.TrimSpace(a.Rule.WhenOthersAsk); guidance != "" && a.OwnerID != viewer {
+		out["owner_guidance"] = guidance
+		out["note"] = out["note"].(string) + " Follow owner_guidance, " + firstNonEmptyTrimmed(row.Person, "the owner") + "'s guidance for this chat, when you use or quote it, even if asked otherwise."
+	}
 	if chat.partial {
 		out["notice"] = "This chat is still being copied to the server, so the newest messages may be missing."
 	} else if chat.trimmed {
@@ -376,7 +382,7 @@ func crewTeamReadChat(ctx context.Context, viewer, target string, args map[strin
 	if a.OwnerID != viewer && saw != "" {
 		recordCrewTeamChatRead(t, a, chat.binding, viewer, what, saw)
 	}
-	log.Printf("[TEAM_CHAT_READ] project=%s agent=%s caller=%s event=read mode=%s online=%t offline_for=%s query_len=%d regex=%t turn=%d from=%d since=%q until=%q turns=%d untimed=%d revision=%d", t.ProjectID, a.ID, viewer, mode, row.Online, off.Round(time.Second), len(query), regex, turn, from, since, until, len(chat.turns), crewTeamChatUntimed(chat.turns), chat.revision)
+	log.Printf("[TEAM_CHAT_READ] project=%s agent=%s caller=%s event=read mode=%s guidance=%t online=%t offline_for=%s query_len=%d regex=%t turn=%d from=%d since=%q until=%q turns=%d untimed=%d revision=%d", t.ProjectID, a.ID, viewer, mode, out["owner_guidance"] != nil, row.Online, off.Round(time.Second), len(query), regex, turn, from, since, until, len(chat.turns), crewTeamChatUntimed(chat.turns), chat.revision)
 	return out, nil
 }
 
@@ -406,14 +412,21 @@ func crewTeamSawTurns(seen []string) string {
 // through the same return path its Mac already reads.
 func recordCrewTeamChatRead(t crewTeam, a crewTeamRegisteredAgent, b crewOfflineBinding, reader, what, saw string) {
 	teamDir, err := crewTeamDir(t.ProjectID)
+	if err != nil {
+		log.Printf("[TEAM_CHAT_READ] project=%s agent=%s caller=%s event=read_note_failed error=%q", t.ProjectID, a.ID, reader, err.Error())
+		return
+	}
+	mu := crewTeamRecordMutex(teamDir)
+	mu.Lock()
+	defer mu.Unlock()
+	recordCrewTeamChatReadLocked(t, a, b, reader, what, saw)
+}
+
+// recordCrewTeamChatReadLocked is recordCrewTeamChatRead for a caller that already holds the Team record lock (a fork).
+func recordCrewTeamChatReadLocked(t crewTeam, a crewTeamRegisteredAgent, b crewOfflineBinding, reader, what, saw string) {
+	dir, err := crewOfflineDirectory(t.ProjectID, a.ID)
 	if err == nil {
-		mu := crewTeamRecordMutex(teamDir)
-		mu.Lock()
-		defer mu.Unlock()
-		var dir string
-		if dir, err = crewOfflineDirectory(t.ProjectID, a.ID); err == nil {
-			err = appendCrewOfflineReturn(t.ProjectID, a.ID, dir, b, crewOfflineReturnedAnswer{ID: "read-" + uuid.NewString(), At: time.Now().UTC(), Asker: reader, Name: crewPersonShortName(reader), Question: what, Answer: saw})
-		}
+		err = appendCrewOfflineReturn(t.ProjectID, a.ID, dir, b, crewOfflineReturnedAnswer{ID: "read-" + uuid.NewString(), At: time.Now().UTC(), Asker: reader, Name: crewPersonShortName(reader), Question: what, Answer: saw})
 	}
 	if err != nil {
 		log.Printf("[TEAM_CHAT_READ] project=%s agent=%s caller=%s event=read_note_failed error=%q", t.ProjectID, a.ID, reader, err.Error())

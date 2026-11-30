@@ -190,7 +190,7 @@ export type TeamTabAgent = AvatarFields & { kind?: string; client_build?:string;
   activity?: 'running' | 'waiting' | ''
   // When others ask (crew_when_others_ask.go): names only; personal marks the viewer's own sign-ins (sent only to them).
   uses: { name: string; kind: string; personal?: boolean }[]; uses_note?: string; when_others_ask: string; has_rule: boolean; can_edit_rule: boolean; when_others_line: string
-  // Teammates see (crew_team_chat_private.go): on someone else's Agent only agent, chat_private_line replaces the chat. watch_key is its
+  // Teammates see (crew_team_chat_private.go): on someone else's agent with a private chat, chat_private_line replaces the chat. watch_key is its
   // tab's key where that differs. can_pair_write: server admits this viewer to send messages directly in Chat together (#4863).
   chat_share: string; chat_private_line?: string; can_pair_write?: boolean; presence_count?: number; can_fork?: boolean; watch_key?: string
   /** The viewer's own agent is shared without a purpose or limits (#4715). */
@@ -502,7 +502,9 @@ export type CrewShareAsk = { on: boolean; can_change: boolean; fixed?: string; n
   /** #4715: sharing needs both; needs_setup sends a share option's setup_ask to the agent's own chat instead of saving. */
   purpose: string; limits: string; needs_setup: boolean; change_ask?: string
   /** Its chat copy on the server: copied (size, when), copying, or why not (crew_share_page.go crewOfflineCopyLine). */
-  copy_line?: string }
+  copy_line?: string
+  /** "Keep my chat private" (owner, 1 Dec): teammates can ask it but not read or fork its chat; private_line explains it as it is now. */
+  chat_private?: boolean; private_line?: string }
 export type CrewShareAction = { name: string; title: string; line?: string; inputs: string[]; on: boolean; can_change: boolean; fixed?: string; starts: string; who: string }
 /** team/team_key/row/members: an online project's agent, shared in the Team the project is in (crew_share_page.go). */
 export type CrewShareAgent = { key: string; name: string; line?: string; hint?: string; ask?: CrewShareAsk; team?: string; team_key?: string; team_name?: string; row?: TeamTabAgent; members?: TeamTabPerson[] }

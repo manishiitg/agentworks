@@ -79,7 +79,7 @@ export function ChatPresencePills({
     if (!target || !agentId || switching) return
     setSwitching(true)
     try {
-      await teamRequest(target, '/agent-rule', 'POST', { agent_key: agentId, share: 'full_chat' })
+      await teamRequest(target, '/agent-rule', 'POST', { agent_key: agentId, share: 'team' })
       teamChanged()
       setOpen(false)
     } finally {
@@ -154,7 +154,7 @@ export function ChatPresencePills({
                 onClick={() => void stopChatTogether()}
                 className="shrink-0 text-[11px] font-medium text-primary hover:underline disabled:opacity-50"
               >
-                {switching ? 'Switching…' : 'Switch to Full chat'}
+                {switching ? 'Switching…' : 'End Chat together'}
               </button>
             </div>
           )}

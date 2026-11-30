@@ -553,10 +553,10 @@ function TeammateAgentPicker({ group, agents, onPick, onClose }: { group: string
         : [...byOwner].map(([owner, list]) => <div key={owner} role="group" aria-label={owner}>
           <p className="flex items-center gap-1.5 px-2 pb-0.5 pt-1.5 text-[11px] font-medium text-muted-foreground"><PersonInitial name={owner} />{owner}</p>
           {list.map(agent => agent.messageOnly
-            // Agent only (owner, 28 Nov): its person shares the agent, not its chat, so it can't sit in your menu.
+            // A private chat (owner, 28 Nov; 1 Dec): its person shares the agent, not its chat, so it can't sit in your menu.
             ? <button key={agent.tabId} type="button" disabled aria-disabled="true" title={`${owner} shares this agent, not its chat. Ask it from the Team panel.`} className={`${menuItem} pl-8 cursor-not-allowed opacity-50 hover:bg-transparent`}>
               <span className="min-w-0 flex-1 truncate text-foreground">{agent.name}</span>
-              <span className="shrink-0 rounded-full bg-muted px-1.5 py-0.5 text-[10px] font-medium leading-none text-muted-foreground">Agent only</span>
+              <span className="shrink-0 rounded-full bg-muted px-1.5 py-0.5 text-[10px] font-medium leading-none text-muted-foreground">Private chat</span>
             </button>
             : <button key={agent.tabId} type="button" className={`${menuItem} pl-8`} onClick={() => onPick(agent)}>
               <span className="min-w-0 flex-1 truncate text-foreground">{agent.name}</span>
