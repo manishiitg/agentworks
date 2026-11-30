@@ -627,9 +627,33 @@ func (api *StreamingAPI) addServerVaultSecrets(ctx context.Context, userID, fold
 	return api.addServerCompanyKeys(ctx, userID, folder, api.addServerVaultSelected(ctx, userID, folder, have, selection))
 }
 
-const serverVaultRefusedCacheTTL = 30 * time.Second
+const (
+	serverVaultSecretFresh     = 30 * time.Second
+	serverVaultRefusedFresh    = time.Minute
+	serverVaultRefusedStaleMax = 10 * time.Minute
+)
 
-var serverVaultRefusedCache sync.Map // key: owner|connID|name -> time.Time
+type serverVaultSecretCached struct {
+	at     time.Time
+	result string // "ok" or "refused"
+	value  string
+}
+
+var (
+	serverVaultSecretCache      sync.Map // key: owner|connID|name -> serverVaultSecretCached
+	serverVaultSecretRefreshing sync.Map // key: owner|connID|name -> struct{}
+)
+
+func resetServerVaultSecretCache() {
+	serverVaultSecretCache.Range(func(k, _ any) bool {
+		serverVaultSecretCache.Delete(k)
+		return true
+	})
+	serverVaultSecretRefreshing.Range(func(k, _ any) bool {
+		serverVaultSecretRefreshing.Delete(k)
+		return true
+	})
+}
 
 func (api *StreamingAPI) addServerVaultSelected(ctx context.Context, userID, folder string, have []resolvedSecret, selection *[]string) []resolvedSecret {
 	if !IsLocalMode() || selection == nil || len(*selection) == 0 || strings.TrimSpace(folder) == "" {
@@ -669,11 +693,47 @@ func (api *StreamingAPI) addServerVaultSelected(ctx context.Context, userID, fol
 	answers, _ := ctx.Value(serverVaultSecretRoundKey{}).(*serverVaultSecretRound)
 	for _, name := range missing {
 		cacheKey := owner + "|" + p.conn.ID + "|" + name
-		if refusedAt, ok := serverVaultRefusedCache.Load(cacheKey); ok {
-			if time.Since(refusedAt.(time.Time)) < serverVaultRefusedCacheTTL {
+		short := vaultSecretShortName(name)
+		if cached, ok := serverVaultSecretCache.Load(cacheKey); ok {
+			entry := cached.(serverVaultSecretCached)
+			age := time.Since(entry.at)
+			if entry.result == "ok" && age < serverVaultSecretFresh {
+				if !got[short] {
+					got[short] = true
+					have = append(have, resolvedSecret{Name: short, Value: entry.value})
+				}
 				continue
 			}
-			serverVaultRefusedCache.Delete(cacheKey)
+			if entry.result == "refused" && age < serverVaultRefusedStaleMax {
+				// Refusals carry no secret value; serve stale-while-revalidate so
+				// message send does not block on repeated remote 403/404 round-trips.
+				if age >= serverVaultRefusedFresh {
+					if _, already := serverVaultSecretRefreshing.LoadOrStore(cacheKey, struct{}{}); !already {
+						go func(owner, cacheKey, name string, conn desktopConnection) {
+							defer serverVaultSecretRefreshing.Delete(cacheKey)
+							bgRound, bgCancel := context.WithTimeout(context.Background(), serverVaultRequestTimeout)
+							started := time.Now()
+							body, result := serverVaultGet(bgRound, owner, conn, "/api/vault/me/secret/"+url.PathEscape(name))
+							bgCancel()
+							logServerVault(owner, conn, "secret", name, result, started)
+							var out struct {
+								Value string `json:"value"`
+							}
+							if result == "ok" && (json.Unmarshal(body, &out) != nil || out.Value == "") {
+								result = "refused"
+							}
+							switch result {
+							case "ok":
+								serverVaultSecretCache.Store(cacheKey, serverVaultSecretCached{at: time.Now(), result: "ok", value: out.Value})
+							case "refused":
+								serverVaultSecretCache.Store(cacheKey, serverVaultSecretCached{at: time.Now(), result: "refused"})
+							}
+						}(owner, cacheKey, name, p.conn)
+					}
+				}
+				continue
+			}
+			serverVaultSecretCache.Delete(cacheKey)
 		}
 		body, result := answers.get(cacheKey, func() ([]byte, string) {
 			started := time.Now()
@@ -687,16 +747,15 @@ func (api *StreamingAPI) addServerVaultSelected(ctx context.Context, userID, fol
 		if result == "ok" && (json.Unmarshal(body, &out) != nil || out.Value == "") {
 			result = "refused"
 		}
-		if result == "refused" {
-			serverVaultRefusedCache.Store(cacheKey, time.Now())
-		}
-		short := vaultSecretShortName(name)
 		switch result {
 		case "ok":
+			serverVaultSecretCache.Store(cacheKey, serverVaultSecretCached{at: time.Now(), result: "ok", value: out.Value})
 			if !got[short] {
 				got[short] = true
 				have = append(have, resolvedSecret{Name: short, Value: out.Value})
 			}
+		case "refused":
+			serverVaultSecretCache.Store(cacheKey, serverVaultSecretCached{at: time.Now(), result: "refused"})
 		case "unreachable":
 			if misses != nil {
 				misses[short] = name + " comes from your company's server, which can't be reached right now. Try again when this Mac is online."
