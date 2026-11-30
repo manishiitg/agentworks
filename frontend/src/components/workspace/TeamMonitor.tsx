@@ -208,15 +208,8 @@ export function TeamMonitor() {
  const needsInput=needs.length
  const hasOwn=mine.working>0||mine.needsInput>0
  const ownStuck=mine.stuck||0
- const ownTeamNeeds=useMemo(()=>needs.filter(({need})=>need.for_me).map(({team,need})=>({
-  key:`${team.key}:${need.id}`,
-  teamName:team.name,
-  need,
-  onAnswer:(needId:string,button:string,helper?:string,comment?:string)=>answer(team)(needId,button,helper,comment),
-  openFile:(needId:string,file:{id:string;name:string})=>teamRequest<TaskFileContent>(team.target,`/activity?task=${encodeURIComponent(needId)}&file=${encodeURIComponent(file.id)}`),
- })),[needs]) // eslint-disable-line react-hooks/exhaustive-deps
- // Non-Team own work + unified Needs you stay in the compact header pill next to Team (owner, 29-30 Nov; #4861, #4895, #5026).
- const own=<GlobalActivityMonitor slot={ownOpen?ownSlot:null} onSummary={setMine} onClose={closeOwn} teamNeeds={ownTeamNeeds}/>
+ // Local own work + local Needs you stay in the compact header pill next to Team; Team Needs-you cards stay in Team Monitor (owner, 30 Nov; #5026).
+ const own=<GlobalActivityMonitor slot={ownOpen?ownSlot:null} onSummary={setMine} onClose={closeOwn}/>
  useEffect(()=>{if(!hasOwn)setOwnOpen(false)},[hasOwn])
  useEffect(()=>{if(pairRows.length<2)setPairOpen(false)},[pairRows.length])
  useEffect(()=>{if(!ownPairRows.length)setOwnPairOpen(false)},[ownPairRows.length])

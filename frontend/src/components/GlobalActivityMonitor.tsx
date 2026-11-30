@@ -25,7 +25,7 @@ import { activityTypeLabels, botPlatformLabel, crewActivityTitle, crewProjectLab
 import { agentApi } from '../services/api'
 import { deriveStuckReason, finishedAtMs, finishedStatusKind, formatBurn, formatElapsed, formatLiveStepLabel, RECENTLY_FINISHED_LIMIT, RECENTLY_FINISHED_WINDOW_MS } from '../utils/processMonitorFormat'
 import { useLiveRefetch } from '../hooks/useLiveRefetch'
-import { collectLocalPromptNeeds, MonitorNeedsYouSection, useSoloNeedsYou, type MonitorTeamNeedEntry } from './MonitorNeedsYouSection'
+import { collectLocalPromptNeeds, MonitorNeedsYouSection, useSoloNeedsYou } from './MonitorNeedsYouSection'
 
 type ActivityMonitorItem =
   | { type: 'session'; id: string; session: ActiveSessionInfo }
@@ -199,8 +199,7 @@ export const GlobalActivityMonitor: React.FC<{
   slot: HTMLElement | null
   onSummary: (summary: OwnActivitySummary) => void
   onClose: () => void
-  teamNeeds?: MonitorTeamNeedEntry[]
-}> = ({ slot, onSummary, onClose, teamNeeds = [] }) => {
+}> = ({ slot, onSummary, onClose }) => {
   const [stateFilter, setStateFilter] = useState<'all' | 'attention'>('all')
   const [confirmingStopId, setConfirmingStopId] = useState<string | null>(null)
   const [stoppingId, setStoppingId] = useState<string | null>(null)
@@ -395,10 +394,10 @@ export const GlobalActivityMonitor: React.FC<{
         if (deriveStuckReason(item.session, tone, now)) stuck += 1
       }
     }
-    const needsCards = localPrompts.length + soloNeeds.length + teamNeeds.length
+    const needsCards = localPrompts.length + soloNeeds.length
     const needsInput = needsCards + uncoveredWaiting
     return { needsInput, needsCards, uncoveredWaiting, working, stuck, totalCount: activityItems.length, totalCost }
-  }, [activityItems, coveredPromptSessionIds, localPrompts.length, soloNeeds.length, teamNeeds.length])
+  }, [activityItems, coveredPromptSessionIds, localPrompts.length, soloNeeds.length])
 
   const hasActiveWork = aggregate.working > 0 || aggregate.needsInput > 0
   useEffect(() => {
@@ -460,7 +459,6 @@ export const GlobalActivityMonitor: React.FC<{
             <MonitorNeedsYouSection
               localPrompts={localPrompts}
               soloNeeds={soloNeeds}
-              teamNeeds={teamNeeds}
               onAnswerSoloNeed={answerSoloNeed}
               onOpenTab={selectBuilderTab}
               onPromptClosed={markPromptClosed}
