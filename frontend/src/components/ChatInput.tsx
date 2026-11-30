@@ -159,6 +159,7 @@ import { PlanModeBanner, PlanReadyBar } from './chat/PlanModeControls'
 import { useChatContextView } from '../products/work/useChatContextView'
 import { ContextRing } from './chat/ContextRing'
 import { isPlanToggleKey, PLAN_START_MESSAGE, planNeedsStartButton } from '../utils/planMode'
+import { latestPlanReplyEvent, planReplyText } from '../utils/planSummary'
 
 // The person's chat/terminal choice for this tab. Not remembered: every
 // Crew, Code or workflow opens in the chat view.
@@ -2276,6 +2277,14 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
     void onSubmit(PLAN_START_MESSAGE, { sourceTabId: activeTabId, deliveryMode: 'steer', submissionId: randomUUID() })
   }, [activeTabId, setTabConfig, onSubmit])
 
+  // "Make changes" from PlanReadyBar / PlanPane: send revision instructions while keeping Plan mode active.
+  const sendPlanChanges = useCallback((changes: string) => {
+    const trimmed = changes.trim()
+    if (!activeTabId || !trimmed) return
+    setTabConfig(activeTabId, { planMode: true, planAwaitingStart: true })
+    void onSubmit(trimmed, { sourceTabId: activeTabId, planMode: true, deliveryMode: 'steer', submissionId: randomUUID() })
+  }, [activeTabId, setTabConfig, onSubmit])
+
   const composerIdle = !isTurnInFlight && !inputText.length && !requestedSkillId && !showNativeSkillPicker && !isViewOnly && !pendingNativeChoice && !micActive && !isUploadingFiles && !chatFileContext.length && !pendingComposerAttachments.length && !showCommandDialog && !showFileDialog && !showCrewReferences && !showSkillPopup && !showServerPopup
   // The summary and next-steps card replaces the grey suggestion while it shows, as in Claude Desktop.
   // Like Claude Desktop: the card stays while the person types and goes when they send; typing only drops its Cmd+Enter shortcut.
@@ -2975,8 +2984,10 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
   const submitButtonDisabled = pendingNativeChoice || !hasValidQuery || !hasSubmitTarget || isViewOnly || isCdpDisconnected || (isUploadingFiles && !uploadingFiles?.canSend && !pendingUploadBatchRef.current?.submitted)
   const sendButtonLabel = isStreaming || transcriptTurnActive ? 'Steer' : 'Send'
 
-  // A plan reply is waiting to be started: the Plan tag offers Start (no bar above the box).
+  // A plan reply is waiting to be started: PlanReadyBar lets the user read, revise, exit, or start.
   const planReady = planOn && tabConfig?.planAwaitingStart === true && !isTurnInFlight && !pendingNativeChoice && planNeedsStartButton(effectiveProviderForSteer)
+  const latestPlanEvent = useChatStore(state => (tabConfig?.planAwaitingStart && tabSessionId) ? latestPlanReplyEvent(state.tabEvents[tabSessionId]) : undefined)
+  const latestPlanText = useMemo(() => planReplyText(latestPlanEvent), [latestPlanEvent])
 
   // Memoized placeholder
   const placeholder = useMemo(() => {
@@ -2984,10 +2995,10 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
     if (typedAnswer) return typedAnswer.plan ? 'Type changes to the plan, or approve it above…' : 'Type your answer, or choose above…'
     if (isViewOnly && viewOnlyWriter) return `This is ${viewOnlyWriter}'s chat. Only they can write here.`
     if (isViewOnly) return "View only — cannot continue this conversation"
-    if (placeholderOverride) return placeholderOverride
-    if (planReady) return 'Type changes to the plan, or press Start…'
+    if (planReady) return 'Describe changes to the plan, or click Approve & start…'
     if (planOn) return 'Describe what to plan… (nothing changes until you approve)'
     if (goalOn) return 'Describe the goal: when is the work done?'
+    if (placeholderOverride) return placeholderOverride
     if (isProductSurface || activeTab?.metadata?.agentProfileId === 'work') return 'Ask anything…'
     if (agentProfileWorkspace) return 'Describe the video you want to make…'
     if (isWorkflowPhaseChat) {
@@ -3154,7 +3165,9 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
         <ChatComposerForm product={isProductSurface} onSubmit={handleSubmit} aboveCard={<>
           {planReady && (
             <PlanReadyBar
+              plan={latestPlanText || undefined}
               onStart={startPlannedWork}
+              onSendChanges={sendPlanChanges}
               onMakeChanges={() => textareaRef.current?.focus()}
               onExit={togglePlanMode}
               onReview={agentProfileId === 'work' && activeTabId && tabSessionId && !isViewOnly && activeTab?.metadata?.agentProfileTabCanWrite !== false && activeTab?.metadata?.agentProfileConversationKey && !activeTab.metadata.isScheduledRun && !activeTab.metadata.isBotRun

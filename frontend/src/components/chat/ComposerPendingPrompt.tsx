@@ -3,7 +3,7 @@ import { CircleHelp, ShieldQuestion } from 'lucide-react'
 import { CodingAgentQuestionCard } from '../CodingAgentQuestionCard'
 import { PlanLine } from './PlanModeControls'
 import { planFromQuestion } from '../../utils/planSummary'
-import type { CodingAgentQuestionAnswerHandler, CodingAgentQuestionPrompt } from '../../utils/codingAgentQuestions'
+import { typedAnswers, type CodingAgentQuestionAnswerHandler, type CodingAgentQuestionPrompt } from '../../utils/codingAgentQuestions'
 import type { StepUsageBadge } from '../../utils/mobileCompanion'
 
 // The backend's command approval asks "Deny" / "Allow" (allow this command once). The buttons say
@@ -37,6 +37,18 @@ export function ComposerPendingPrompt({ prompt, onAnswer, stepStat, onReviewPlan
       setSubmitting(false)
     }
   }
+  const sendChanges = async (changes: string) => {
+    const trimmed = changes.trim()
+    if (submitting || !trimmed) return
+    setSubmitting(true)
+    setError('')
+    try {
+      await onAnswer(prompt.provider, prompt.promptId, typedAnswers(prompt, trimmed))
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not send your changes. Try again.')
+      setSubmitting(false)
+    }
+  }
   if (planOptions?.approve && planOptions.reject) {
     const { approve, reject } = planOptions
     const planText = planFromQuestion(question.question)
@@ -44,6 +56,7 @@ export function ComposerPendingPrompt({ prompt, onAnswer, stepStat, onReviewPlan
       <PlanLine
         plan={planText}
         typeChanges={question.allowOther}
+        onSendChanges={question.allowOther ? (changes) => { void sendChanges(changes) } : undefined}
         onReview={onReviewPlan ? () => onReviewPlan(planText) : undefined}
         answer={{ busy: submitting, approve: () => void answer(approve.label), reject: () => void answer(reject.label) }}
       />

@@ -3,7 +3,9 @@ import React, { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { expect, it } from 'vitest'
 import { ComposerPendingPrompt } from './ComposerPendingPrompt'
+import { PlanReadyBar } from './PlanModeControls'
 import { codingAgentQuestionCards, questionsOfThisTurn, SKIPPED_QUESTION_ANSWER } from '../../utils/codingAgentQuestions'
+import { latestPlanReplyEvent, planReplyText } from '../../utils/planSummary'
 import type { PollingEvent } from '../../services/api-types'
 import type { CodingAgentChoiceAnswer, CodingAgentQuestionPrompt } from '../../utils/codingAgentQuestions'
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
@@ -153,4 +155,86 @@ it('pins only questions from the running turn or reloaded after a restart', () =
     { id: 'u', type: 'user_message', timestamp: '2026-01-02T10:00:00Z', data: {} } as PollingEvent,
   ], undefined)
   expect([...early]).toEqual([])
+})
+
+// #4982: PlanReadyBar lets the user read the reply-based plan inline or in the side pane and submit changes directly.
+it('PlanReadyBar previews/opens the plan and submits inline change requests', async () => {
+  const plan = '# Ship search filters\n\n1. Add filter chips.\n2. Wire query params.'
+  const changesSent: string[] = []
+  let started = 0
+  const host = document.createElement('div'), root = createRoot(host)
+  document.body.append(host)
+  const setTextarea = (el: HTMLTextAreaElement, value: string) => {
+    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!
+    setter.call(el, value)
+    el.dispatchEvent(new Event('input', { bubbles: true }))
+  }
+  try {
+    await act(async () => root.render(
+      <PlanReadyBar
+        plan={plan}
+        onStart={() => { started += 1 }}
+        onSendChanges={(text) => { changesSent.push(text) }}
+        onExit={() => {}}
+      />
+    ))
+    expect(host.textContent).toContain('Ship search filters')
+    expect(host.textContent).toContain('2 steps')
+    expect(host.querySelector('[data-testid="plan-ready-inline-body"]')).toBeNull()
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="plan-ready-inline-toggle"]')!.click())
+    expect(host.querySelector('[data-testid="plan-ready-inline-body"]')?.textContent).toContain('Wire query params')
+    // Make changes opens inline composer and sends changes.
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="plan-ready-changes"]')!.click())
+    const input = host.querySelector<HTMLTextAreaElement>('[data-testid="plan-changes-input"]')!
+    expect(input).not.toBeNull()
+    await act(async () => setTextarea(input, 'Also persist filter state in URL'))
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="plan-changes-submit"]')!.click())
+    expect(changesSent).toEqual(['Also persist filter state in URL'])
+    expect(host.querySelector('[data-testid="plan-changes-composer"]')).toBeNull()
+    // View plan opens the side drawer with Approve & start.
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="plan-ready-view"]')!.click())
+    const pane = document.querySelector('[data-testid="plan-pane"]')!
+    expect(pane.textContent).toContain('Add filter chips')
+    await act(async () => [...pane.querySelectorAll('button')].find(b => b.textContent?.includes('Approve & start'))!.click())
+    expect(started).toBe(1)
+    expect(document.querySelector('[data-testid="plan-pane"]')).toBeNull()
+  } finally {
+    await act(async () => root.unmount()); host.remove()
+  }
+})
+
+// #4982: Clicking Make changes on a pending Claude plan card submits otherText directly.
+it('PlanLine Make changes submits typed changes directly to plan approval prompt', async () => {
+  const prompt: CodingAgentQuestionPrompt = { provider: 'claude-code', promptId: 'plan:2', state: 'pending', requestKind: 'plan_approval', answers: [], questions: [
+    { id: 'plan', header: '', question: 'Approve this plan?\n# Refactor auth\n\n1. Split middleware.', multiSelect: false, allowOther: true, options: [{ label: 'Approve', description: '' }, { label: 'Reject', description: '' }] },
+  ] }
+  const replies: CodingAgentChoiceAnswer[][] = []
+  const host = document.createElement('div'), root = createRoot(host)
+  document.body.append(host)
+  const setTextarea = (el: HTMLTextAreaElement, value: string) => {
+    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!
+    setter.call(el, value)
+    el.dispatchEvent(new Event('input', { bubbles: true }))
+  }
+  try {
+    await act(async () => root.render(<ComposerPendingPrompt prompt={prompt} onAnswer={async (_p, _id, answers) => { replies.push(answers) }} />))
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="plan-make-changes"]')!.click())
+    const input = host.querySelector<HTMLTextAreaElement>('[data-testid="plan-changes-input"]')!
+    await act(async () => setTextarea(input, 'Keep legacy token fallback'))
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="plan-changes-submit"]')!.click())
+    expect(replies).toEqual([[{ id: 'plan', selectedLabels: [], otherText: 'Keep legacy token fallback' }]])
+  } finally {
+    await act(async () => root.unmount()); host.remove()
+  }
+})
+
+it('latestPlanReplyEvent extracts latest assistant plan reply and stops at user_message', () => {
+  const events: PollingEvent[] = [
+    { id: 'u1', type: 'user_message', session_id: 's1', data: {} } as PollingEvent,
+    { id: 'a1', type: 'unified_completion', session_id: 's1', data: { data: { final_result: '# My Plan\n\n1. Step one.\n```next\n{"summary":"s","question":"q","options":["a"]}\n```' } } } as PollingEvent,
+  ]
+  const found = latestPlanReplyEvent(events)
+  expect(found?.id).toBe('a1')
+  expect(planReplyText(found)).toBe('# My Plan\n\n1. Step one.')
+  expect(latestPlanReplyEvent([...events, { id: 'u2', type: 'user_message', session_id: 's1', data: {} } as PollingEvent])).toBeUndefined()
 })
