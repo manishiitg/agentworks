@@ -106,3 +106,28 @@ it('shows external localhost link only on local workspaces while keeping Preview
     host.remove()
   }
 })
+
+it('distinguishes API errors from missing config when showWhenEmpty is enabled', async () => {
+  vi.mocked(api.post).mockRejectedValueOnce({ response: { data: { error: 'backend restart required' } } })
+  const host = document.createElement('div')
+  document.body.appendChild(host)
+  const root = createRoot(host)
+  try {
+    await act(async () => root.render(<WorktreeScripts workspacePath="Crew/example" repo="web-app" showWhenEmpty />))
+    expect(host.querySelector('[data-testid="worktree-scripts-error"]')?.textContent).toContain('backend restart required')
+    expect(host.querySelector('[data-testid="worktree-setup-empty"]')).toBeNull()
+
+    vi.mocked(api.post).mockResolvedValueOnce({ data: { file: 'none', is_main: true, repository: 'web-app' } } as never)
+    const retry = [...host.querySelectorAll('[data-testid="worktree-scripts-error"] button')].find(b => b.textContent?.includes('Retry')) as HTMLButtonElement
+    await act(async () => retry.click())
+    const emptyCard = host.querySelector('[data-testid="worktree-setup-empty"]')
+    expect(emptyCard).not.toBeNull()
+    expect(emptyCard?.textContent).toContain('No .agentworks/worktree.json yet')
+    const askBtn = [...host.querySelectorAll('[data-testid="worktree-setup-empty"] button')].find(b => b.textContent?.includes('Ask agent to set up')) as HTMLButtonElement
+    await act(async () => askBtn.click())
+    expect(draft).toHaveBeenCalledWith({ tabId: 'chat', message: expect.stringContaining('web-app (.agentworks/worktree.json)') })
+  } finally {
+    act(() => root.unmount())
+    host.remove()
+  }
+})

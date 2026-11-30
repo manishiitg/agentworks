@@ -1,10 +1,11 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
-import { ChevronDown, ChevronRight, ExternalLink, Globe, Loader2, Maximize2, Monitor, Play, RefreshCw, Send, Settings, Smartphone, Square } from 'lucide-react'
+import { ChevronDown, ChevronRight, ExternalLink, Globe, Loader2, Maximize2, Monitor, Play, RefreshCw, Send, Settings, Smartphone, Square, Wrench } from 'lucide-react'
 import api from '../../services/api'
-import { gitActionError, workspaceGitApi, type ProjectWorktreeJob } from '../../services/workspaceGit'
+import { gitActionError, workspaceGitApi, worktreeAddPrompt, type ProjectWorktreeJob, type WorktreeRepo } from '../../services/workspaceGit'
 import { useChatStore } from '../../stores/useChatStore'
 import { sendWorkspacePaneMessageToChat } from '../../utils/workspacePaneChat'
 import { WorktreeLogDrawer, jobStatusDotClass, latestJobsByName, stripAnsi } from './WorktreeLogDrawer'
+import { WorktreeScripts, WORKTREE_SAMPLE_CONFIG, draftInActiveChat } from './WorktreeScripts'
 import { isLocalPreviewWorkspace } from './previewEnvironment'
 
 const LazyWorkflowLiveBrowser = lazy(() => import('../workflow/WorkflowLiveBrowser'))
@@ -19,10 +20,60 @@ type WorkspaceBrowserSettings = {
   error: string
 }
 
+type ManualPreviewTarget = {
+  origin: string
+  path: string
+}
+
+const QUICK_PORTS = [
+  { port: 5173, label: ':5173 (Vite)' },
+  { port: 3000, label: ':3000 (Next/React)' },
+  { port: 8080, label: ':8080 (API/App)' },
+]
+
 function normalizePath(input: string): string {
   const trimmed = input.trim()
   if (!trimmed) return '/'
   return trimmed.startsWith('/') ? trimmed : `/${trimmed}`
+}
+
+/**
+ * Parses a manual localhost URL or plain port (e.g. "5173", "localhost:3000/app",
+ * "http://127.0.0.1:8080"). Rejects non-loopback hosts so Preview stays scoped to
+ * dev servers while external sites continue to use the Browser panel (#4926).
+ */
+export function parseManualPreviewUrl(raw: string): { origin: string; path: string } | { error: string } {
+  const trimmed = raw.trim()
+  if (!trimmed) {
+    return { error: 'Enter a localhost URL or port (for example 5173 or localhost:3000).' }
+  }
+  let candidate = trimmed
+  if (/^\d{2,5}$/.test(trimmed)) {
+    const port = Number(trimmed)
+    if (port < 1 || port > 65535) {
+      return { error: 'Port must be between 1 and 65535.' }
+    }
+    candidate = `http://localhost:${port}`
+  } else if (!/^https?:\/\//i.test(trimmed)) {
+    candidate = `http://${trimmed}`
+  }
+  try {
+    const parsed = new URL(candidate)
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return { error: 'Use http:// or https:// for a localhost dev server.' }
+    }
+    const host = parsed.hostname.toLowerCase()
+    const isLoopback = host === 'localhost' || host === '127.0.0.1' || host === '::1' || host === '[::1]'
+    if (!isLoopback) {
+      return { error: 'Preview only opens loopback dev servers (localhost, 127.0.0.1, or ::1). Use the Browser panel for external sites.' }
+    }
+    return {
+      origin: parsed.origin,
+      path: `${parsed.pathname || '/'}${parsed.search}${parsed.hash}`,
+    }
+  } catch {
+    return { error: 'Enter a valid localhost URL or port (for example 5173 or http://localhost:3000).' }
+  }
 }
 
 function serverLabel(job: ProjectWorktreeJob): string {
@@ -37,10 +88,19 @@ function liveViewportSize(viewport: ViewportMode): { width: number; height: numb
   return null
 }
 
+function requestErrorMessage(err: unknown, fallback: string): string {
+  const gitMsg = gitActionError(err)
+  if (gitMsg && gitMsg !== 'Git could not do that.') return gitMsg
+  if (err instanceof Error && err.message) return err.message
+  return fallback
+}
+
 export function DevPreviewPanel({
   workspacePath,
   tabId,
   jobs,
+  jobsLoading = false,
+  jobsError = '',
   initialRepo,
   initialJobId,
   isLocalWorkspace,
@@ -51,6 +111,8 @@ export function DevPreviewPanel({
   workspacePath: string
   tabId?: string
   jobs: ProjectWorktreeJob[]
+  jobsLoading?: boolean
+  jobsError?: string
   initialRepo?: string
   initialJobId?: string
   isLocalWorkspace?: boolean
@@ -84,11 +146,16 @@ export function DevPreviewPanel({
   }, [jobs])
 
   const [selectedKey, setSelectedKey] = useState('')
+  const [customTarget, setCustomTarget] = useState<ManualPreviewTarget | null>(null)
+  const [manualInput, setManualInput] = useState('http://localhost:5173')
+  const [manualError, setManualError] = useState('')
+
   useEffect(() => {
     if (initialJobId) {
       const match = servers.find(s => s.id === initialJobId)
       if (match) {
         setSelectedKey(`${match.repo}:${match.name}`)
+        setCustomTarget(null)
         return
       }
     }
@@ -96,12 +163,17 @@ export function DevPreviewPanel({
       const match = servers.find(s => s.repo === initialRepo)
       if (match) {
         setSelectedKey(`${match.repo}:${match.name}`)
+        setCustomTarget(null)
       }
     }
   }, [initialRepo, initialJobId, servers])
 
-  const activeServer = servers.find(s => `${s.repo}:${s.name}` === selectedKey) ?? servers[0] ?? null
-  const activeKey = activeServer ? `${activeServer.repo}:${activeServer.name}` : ''
+  const activeServer = customTarget ? null : (servers.find(s => `${s.repo}:${s.name}` === selectedKey) ?? servers[0] ?? null)
+  const activeKey = customTarget
+    ? `custom:${customTarget.origin}`
+    : activeServer
+      ? `${activeServer.repo}:${activeServer.name}`
+      : ''
 
   const [mode, setMode] = useState<PreviewMode>(() => (isLocal ? 'embed' : 'live'))
   useEffect(() => {
@@ -110,7 +182,11 @@ export function DevPreviewPanel({
   const effectiveMode: PreviewMode = isLocal ? mode : 'live'
 
   const [pathsByServer, setPathsByServer] = useState<Record<string, string>>({})
-  const currentPath = activeKey ? (pathsByServer[activeKey] ?? '/') : '/'
+  const currentPath = customTarget
+    ? (pathsByServer[activeKey] ?? customTarget.path)
+    : activeKey
+      ? (pathsByServer[activeKey] ?? '/')
+      : '/'
   const [pathDraft, setPathDraft] = useState(currentPath)
   useEffect(() => { setPathDraft(currentPath) }, [currentPath, activeKey])
 
@@ -124,6 +200,37 @@ export function DevPreviewPanel({
   const [sendNote, setSendNote] = useState('')
   const [sendIncludeLogs, setSendIncludeLogs] = useState(true)
   const [sendingNote, setSendingNote] = useState(false)
+
+  // Repo discovery for the Preview start screen (only loaded when neither a managed server nor a manual URL is active).
+  const [repos, setRepos] = useState<WorktreeRepo[]>([])
+  const [reposLoading, setReposLoading] = useState(false)
+  const [reposError, setReposError] = useState('')
+  const [selectedSetupRepo, setSelectedSetupRepo] = useState('')
+  const [showSample, setShowSample] = useState(false)
+
+  const loadRepos = useCallback(async () => {
+    setReposLoading(true)
+    setReposError('')
+    try {
+      const list = await workspaceGitApi.worktreeRepos(workspacePath)
+      setRepos(list)
+    } catch (err) {
+      setRepos([])
+      setReposError(requestErrorMessage(err, 'Could not load project repositories.'))
+    } finally {
+      setReposLoading(false)
+    }
+  }, [workspacePath])
+
+  const showStartScreen = !activeServer && !customTarget
+  useEffect(() => {
+    if (!showStartScreen) return
+    void loadRepos()
+  }, [showStartScreen, loadRepos])
+
+  const configuredRepos = useMemo(() => repos.filter(r => r.has_file), [repos])
+  const setupRepoOptions = configuredRepos.length > 0 ? configuredRepos : repos
+  const chosenRepo = setupRepoOptions.find(r => r.root === selectedSetupRepo) ?? setupRepoOptions[0] ?? null
 
   const [browserSettings, setBrowserSettings] = useState<WorkspaceBrowserSettings>({
     loading: false,
@@ -156,9 +263,9 @@ export function DevPreviewPanel({
   }, [workspacePath])
 
   useEffect(() => {
-    if (effectiveMode !== 'live') return
+    if (showStartScreen || effectiveMode !== 'live') return
     void loadBrowserSettings()
-  }, [effectiveMode, loadBrowserSettings])
+  }, [showStartScreen, effectiveMode, loadBrowserSettings])
 
   useEffect(() => {
     if (activeServer) setActiveLogJobName(activeServer.name)
@@ -170,23 +277,212 @@ export function DevPreviewPanel({
   )
   const dedupedCheckoutJobs = useMemo(() => latestJobsByName(checkoutJobs), [checkoutJobs])
 
-  if (!activeServer) {
+  const openManualPreview = (raw: string) => {
+    const parsed = parseManualPreviewUrl(raw)
+    if ('error' in parsed) {
+      setManualError(parsed.error)
+      return
+    }
+    setManualError('')
+    setCustomTarget(parsed)
+    setPathsByServer(prev => ({ ...prev, [`custom:${parsed.origin}`]: parsed.path }))
+    setPathDraft(parsed.path)
+    setReloadNonce(n => n + 1)
+  }
+
+  const submitManualUrl = (event: FormEvent) => {
+    event.preventDefault()
+    openManualPreview(manualInput)
+  }
+
+  const retryManagedStatus = () => {
+    void onRefreshJobs()
+    void loadRepos()
+  }
+
+  const toolbarBtn = 'inline-flex items-center gap-1 rounded-md border border-border bg-background px-2 py-1 text-[11px] hover:bg-muted disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
+
+  if (showStartScreen) {
+    const apiError = jobsError || reposError
+    const checking = jobsLoading || reposLoading
+    const repoPromptTarget = chosenRepo ? (chosenRepo.name || chosenRepo.root || 'this repository') : 'this repository'
+
     return (
-      <section className="flex h-full min-h-0 flex-col items-center justify-center gap-2 bg-background p-6 text-center" data-testid="dev-preview-empty">
-        <p className="text-sm font-medium text-foreground">No dev server running</p>
-        <p className="max-w-xs text-xs text-muted-foreground">
-          Start a background action (such as <code className="rounded bg-muted px-1">dev</code>) from the Changes pane to preview it here alongside chat.
-        </p>
+      <section className="flex h-full min-h-0 flex-col overflow-auto bg-background p-4" aria-label="Dev server preview start" data-testid="dev-preview-empty">
+        <div className="mx-auto flex w-full max-w-xl flex-col gap-3">
+          {/* Card 1: Direct loopback URL preview (zero config) */}
+          <div className="rounded-lg border border-border bg-card p-3.5 shadow-sm" data-testid="dev-preview-manual-card">
+            <div className="flex flex-wrap items-center gap-2">
+              <h3 className="text-xs font-semibold text-foreground">
+                Open any running {isLocal ? 'local' : 'server'} dev server
+              </h3>
+              <span
+                className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${
+                  isLocal
+                    ? 'bg-muted text-muted-foreground'
+                    : 'border border-primary/40 bg-primary/10 text-primary'
+                }`}
+                data-testid="dev-preview-routing-hint"
+              >
+                {isLocal ? 'Embed + Live Browser fallback' : 'Routes via Server · Live Browser'}
+              </span>
+            </div>
+            <p className="mt-1 text-xs text-muted-foreground">
+              {isLocal
+                ? 'Already running a dev server in your terminal? Paste its localhost URL or port to preview it beside chat — no config file needed.'
+                : 'This project runs on a remote server. Enter a localhost URL or port running on that server to stream it through Browser on the server.'}
+            </p>
+            <form onSubmit={submitManualUrl} className="mt-2.5 flex items-center gap-1.5">
+              <input
+                type="text"
+                aria-label="Localhost URL or port"
+                value={manualInput}
+                onChange={e => { setManualInput(e.target.value); if (manualError) setManualError('') }}
+                placeholder="localhost:5173 or 3000"
+                className="h-8 min-w-0 flex-1 rounded-md border border-input bg-background px-2.5 font-mono text-xs text-foreground outline-none focus-visible:ring-1 focus-visible:ring-ring"
+              />
+              <button
+                type="submit"
+                className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md bg-primary px-3 text-xs font-medium text-primary-foreground hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                {isLocal ? 'Open preview' : 'Open in Live Browser'}
+              </button>
+            </form>
+            {manualError && (
+              <p role="alert" className="mt-1.5 text-xs text-destructive" data-testid="dev-preview-manual-error">{manualError}</p>
+            )}
+            <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
+              <span>Quick ports:</span>
+              {QUICK_PORTS.map(item => (
+                <button
+                  key={item.port}
+                  type="button"
+                  onClick={() => {
+                    const nextUrl = `http://localhost:${item.port}`
+                    setManualInput(nextUrl)
+                    openManualPreview(nextUrl)
+                  }}
+                  className="rounded-full border border-border bg-muted/40 px-2 py-0.5 font-mono text-[11px] text-foreground hover:border-primary/50 hover:text-primary"
+                >
+                  {item.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Card 2: Managed repo actions & dev servers (.agentworks/worktree.json) */}
+          {checking ? (
+            <div className="flex items-center gap-2 rounded-lg border border-border bg-card p-3.5 text-xs text-muted-foreground" data-testid="dev-preview-jobs-loading">
+              <Loader2 className="h-3.5 w-3.5 animate-spin text-primary" aria-hidden="true" />
+              <span>Checking running dev servers and repo actions…</span>
+            </div>
+          ) : apiError ? (
+            <div className="rounded-lg border border-destructive/40 bg-destructive/10 p-3.5 text-xs" role="alert" data-testid="dev-preview-api-error">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-semibold text-foreground">Could not check managed dev servers</span>
+                <span className="rounded-full bg-destructive/15 px-2 py-0.5 text-[10px] font-semibold text-destructive">API error</span>
+              </div>
+              <p className="mt-1 text-xs text-foreground/90">{apiError}</p>
+              <div className="mt-2.5 flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={retryManagedStatus}
+                  className="inline-flex items-center gap-1.5 rounded-md bg-primary px-2.5 py-1 text-xs font-medium text-primary-foreground hover:bg-primary/90"
+                >
+                  <RefreshCw className="h-3 w-3" aria-hidden="true" />Retry
+                </button>
+              </div>
+            </div>
+          ) : configuredRepos.length > 0 && chosenRepo ? (
+            <div className="rounded-lg border border-border bg-card p-3.5 shadow-sm" data-testid="dev-preview-configured-card">
+              <div className="mb-2 flex flex-wrap items-center gap-2">
+                <Wrench className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />
+                <h3 className="text-xs font-semibold text-foreground">Repo actions &amp; dev servers</h3>
+                <code className="rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">.agentworks/worktree.json</code>
+                {configuredRepos.length > 1 && (
+                  <select
+                    aria-label="Repository actions"
+                    value={chosenRepo.root}
+                    onChange={e => setSelectedSetupRepo(e.target.value)}
+                    className="ml-auto rounded border border-border bg-background px-1.5 py-0.5 text-[11px] text-foreground"
+                  >
+                    {configuredRepos.map(r => (
+                      <option key={r.root} value={r.root}>{r.name || r.root || 'main'}</option>
+                    ))}
+                  </select>
+                )}
+              </div>
+              <WorktreeScripts
+                key={chosenRepo.root}
+                workspacePath={workspacePath}
+                repo={chosenRepo.root}
+                tabId={tabId}
+                showWhenEmpty
+                className="m-0"
+                onChanged={() => { void onRefreshJobs() }}
+              />
+            </div>
+          ) : (
+            <div className="rounded-lg border border-border bg-card p-3.5 shadow-sm" data-testid="dev-preview-no-config-card">
+              <div className="flex flex-wrap items-center gap-2">
+                <Wrench className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />
+                <h3 className="text-xs font-semibold text-foreground">Repo actions &amp; dev servers</h3>
+                <code className="rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">.agentworks/worktree.json</code>
+              </div>
+              <p className="mt-1 text-xs text-muted-foreground">
+                No <code className="rounded bg-muted px-1">.agentworks/worktree.json</code> found yet. Add one to start dev servers with live logs and set up or clean up agent worktrees in one click. Nothing runs until you approve the commands.
+              </p>
+              <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                {repos.length > 1 && (
+                  <select
+                    aria-label="Repository for setup"
+                    value={chosenRepo?.root ?? ''}
+                    onChange={e => setSelectedSetupRepo(e.target.value)}
+                    className="rounded-md border border-border bg-background px-2 py-1 text-xs text-foreground"
+                  >
+                    {repos.map(r => (
+                      <option key={r.root} value={r.root}>{r.name || r.root || 'main'}</option>
+                    ))}
+                  </select>
+                )}
+                <button
+                  type="button"
+                  onClick={() => void draftInActiveChat(worktreeAddPrompt(repoPromptTarget))}
+                  className="inline-flex items-center gap-1.5 rounded-md bg-primary px-2.5 py-1 text-xs font-medium text-primary-foreground hover:bg-primary/90"
+                >
+                  Ask agent to set up
+                </button>
+                <button
+                  type="button"
+                  aria-expanded={showSample}
+                  onClick={() => setShowSample(v => !v)}
+                  className={toolbarBtn}
+                >
+                  {showSample ? 'Hide example' : 'View example'}
+                </button>
+              </div>
+              {showSample && (
+                <pre className="mt-2.5 overflow-x-auto rounded-md border border-border bg-muted/40 p-2 font-mono text-[11px] text-foreground">{WORKTREE_SAMPLE_CONFIG}</pre>
+              )}
+            </div>
+          )}
+        </div>
       </section>
     )
   }
 
-  const origin = activeServer.url || (activeServer.port ? `http://localhost:${activeServer.port}` : '')
+  const isCustom = Boolean(customTarget)
+  const origin = customTarget
+    ? customTarget.origin
+    : (activeServer?.url || (activeServer?.port ? `http://localhost:${activeServer.port}` : ''))
   const fullUrl = origin ? `${origin}${currentPath}` : ''
-  const isBooting = activeServer.state === 'running' && activeServer.ready === false
-  const isFailed = activeServer.state === 'failed'
-  const isStopped = activeServer.state === 'stopped' || activeServer.state === 'done'
-  const repoLabel = activeServer.worktree_name || activeServer.repo || 'main'
+  const isBooting = !isCustom && activeServer?.state === 'running' && activeServer.ready === false
+  const isFailed = !isCustom && activeServer?.state === 'failed'
+  const isStopped = !isCustom && (activeServer?.state === 'stopped' || activeServer?.state === 'done')
+  const isRunning = isCustom || activeServer?.state === 'running'
+  const repoLabel = customTarget
+    ? `Custom URL · ${origin.replace(/^https?:\/\//, '')}`
+    : (activeServer?.worktree_name || activeServer?.repo || 'main')
   const browserReady = browserSettings.mode === 'headless' || browserSettings.mode === 'cdp'
 
   const submitPath = (event: FormEvent) => {
@@ -233,6 +529,7 @@ export function DevPreviewPanel({
   }
 
   const stopServer = async () => {
+    if (!activeServer) return
     setBusy('stop')
     setActionError('')
     try {
@@ -248,6 +545,7 @@ export function DevPreviewPanel({
   }
 
   const restartServer = async () => {
+    if (!activeServer) return
     setBusy('restart')
     setActionError('')
     try {
@@ -274,7 +572,7 @@ export function DevPreviewPanel({
     setActionError('')
     try {
       let logTail = ''
-      if (kind === 'error' || sendIncludeLogs) {
+      if (activeServer && (kind === 'error' || sendIncludeLogs)) {
         try {
           const logRes = await workspaceGitApi.worktreeLogs(workspacePath, activeServer.repo, {
             jobId: activeServer.id,
@@ -287,7 +585,7 @@ export function DevPreviewPanel({
         }
       }
       const modeTag = !isLocal ? 'server · Live Browser' : effectiveMode === 'live' ? 'Live Browser' : 'iframe'
-      const header = kind === 'error'
+      const header = kind === 'error' && activeServer
         ? `The "${activeServer.name}" server in ${repoLabel}${fullUrl ? ` (${fullUrl})` : ''} exited with code ${activeServer.exit_code ?? 1}. Please fix this error:`
         : `Preview (${repoLabel}${fullUrl ? ` · ${fullUrl}` : ''} · ${modeTag} · ${viewport} viewport):\n${sendNote.trim() || `Inspect ${currentPath} in ${repoLabel}.`}`
       const message = logTail ? `${header}\n\n\`\`\`\n${logTail}\n\`\`\`` : header
@@ -301,7 +599,6 @@ export function DevPreviewPanel({
     }
   }
 
-  const toolbarBtn = 'inline-flex items-center gap-1 rounded-md border border-border bg-background px-2 py-1 text-[11px] hover:bg-muted disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
   const footerModeText = !isLocal
     ? `${repoLabel} · server · Live Browser`
     : effectiveMode === 'live'
@@ -312,25 +609,32 @@ export function DevPreviewPanel({
     <section className="flex h-full min-h-0 flex-col bg-background" aria-label="Dev server preview" data-testid="dev-preview-panel">
       {/* Top browser toolbar */}
       <div className="flex flex-wrap items-center gap-1.5 border-b border-border bg-card px-2.5 py-1.5 text-xs">
-        <label className="inline-flex max-w-[190px] items-center gap-1.5 rounded-md border border-border bg-background px-2 py-1 text-[11px]">
-          <span className={`h-2 w-2 shrink-0 rounded-full ${jobStatusDotClass(activeServer)}`} aria-hidden="true" />
-          <select
-            aria-label="Running dev server"
-            value={activeKey}
-            onChange={e => setSelectedKey(e.target.value)}
-            className="min-w-0 truncate bg-transparent text-[11px] font-medium text-foreground outline-none"
-          >
-            {servers.map(s => (
-              <option key={`${s.repo}:${s.name}`} value={`${s.repo}:${s.name}`}>{serverLabel(s)}</option>
-            ))}
-          </select>
-        </label>
+        {isCustom ? (
+          <span className="inline-flex max-w-[200px] items-center gap-1.5 rounded-md border border-border bg-background px-2 py-1 text-[11px] font-medium text-foreground" data-testid="dev-preview-custom-badge">
+            <span className="h-2 w-2 shrink-0 rounded-full bg-emerald-500" aria-hidden="true" />
+            <span className="truncate">{repoLabel}</span>
+          </span>
+        ) : activeServer ? (
+          <label className="inline-flex max-w-[190px] items-center gap-1.5 rounded-md border border-border bg-background px-2 py-1 text-[11px]">
+            <span className={`h-2 w-2 shrink-0 rounded-full ${jobStatusDotClass(activeServer)}`} aria-hidden="true" />
+            <select
+              aria-label="Running dev server"
+              value={activeKey}
+              onChange={e => setSelectedKey(e.target.value)}
+              className="min-w-0 truncate bg-transparent text-[11px] font-medium text-foreground outline-none"
+            >
+              {servers.map(s => (
+                <option key={`${s.repo}:${s.name}`} value={`${s.repo}:${s.name}`}>{serverLabel(s)}</option>
+              ))}
+            </select>
+          </label>
+        ) : null}
 
         <button
           type="button"
           aria-label="Reload preview"
           title="Reload preview"
-          disabled={activeServer.state !== 'running'}
+          disabled={!isRunning}
           onClick={() => setReloadNonce(n => n + 1)}
           className="inline-flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-40"
         >
@@ -403,15 +707,19 @@ export function DevPreviewPanel({
           </button>
         )}
 
-        {activeServer.state === 'running' ? (
+        {isCustom ? (
+          <button type="button" className={toolbarBtn} onClick={() => setCustomTarget(null)}>
+            Change URL
+          </button>
+        ) : activeServer?.state === 'running' ? (
           <button type="button" className={`${toolbarBtn} text-destructive hover:bg-destructive/10`} disabled={Boolean(busy)} onClick={() => void stopServer()}>
             <Square className="h-3 w-3" aria-hidden="true" />{busy === 'stop' ? 'Stopping…' : 'Stop'}
           </button>
-        ) : (
+        ) : activeServer ? (
           <button type="button" className={toolbarBtn} disabled={Boolean(busy)} onClick={() => void restartServer()}>
             <Play className="h-3 w-3" aria-hidden="true" />{busy === 'restart' ? 'Starting…' : `Restart ${activeServer.name}`}
           </button>
-        )}
+        ) : null}
       </div>
 
       {actionError && <p role="alert" className="border-b border-border bg-destructive/10 px-3 py-1.5 text-xs text-destructive">{actionError}</p>}
@@ -425,13 +733,13 @@ export function DevPreviewPanel({
             viewport === 'mobile' ? 'w-full max-w-[390px]' : viewport === 'desktop' && effectiveMode === 'embed' ? 'w-full min-w-[960px] max-w-[1280px]' : 'w-full'
           }`}
         >
-          {isBooting ? (
+          {isBooting && activeServer ? (
             <div className="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-center" data-testid="dev-preview-booting">
               <Loader2 className="h-5 w-5 animate-spin text-primary" aria-hidden="true" />
               <p className="text-sm font-medium text-foreground">Starting {activeServer.name} on {origin.replace(/^https?:\/\//, '')}…</p>
               <p className="max-w-sm text-xs text-muted-foreground">Waiting for port {activeServer.port} to accept connections. Startup logs are streaming below.</p>
             </div>
-          ) : isFailed || isStopped ? (
+          ) : (isFailed || isStopped) && activeServer ? (
             <div className="flex flex-1 flex-col items-center justify-center gap-2.5 p-6 text-center" data-testid="dev-preview-stopped">
               {isFailed && <span className="rounded-full bg-destructive/15 px-2.5 py-0.5 text-[11px] font-medium text-destructive">{activeServer.name} exited with code {activeServer.exit_code ?? 1}</span>}
               <p className="text-sm font-medium text-foreground">{isFailed ? 'Dev server stopped with an error' : 'Dev server is stopped'}</p>
@@ -564,25 +872,29 @@ export function DevPreviewPanel({
               </button>
               <button type="button" onClick={() => setSendOpen(false)} className={toolbarBtn}>Cancel</button>
             </div>
-            <label className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
-              <input type="checkbox" checked={sendIncludeLogs} onChange={e => setSendIncludeLogs(e.target.checked)} />
-              Include URL ({fullUrl || origin}) and recent <code className="rounded bg-muted px-1">{activeServer.name}</code> logs
-            </label>
+            {activeServer && (
+              <label className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
+                <input type="checkbox" checked={sendIncludeLogs} onChange={e => setSendIncludeLogs(e.target.checked)} />
+                Include URL ({fullUrl || origin}) and recent <code className="rounded bg-muted px-1">{activeServer.name}</code> logs
+              </label>
+            )}
           </div>
         )}
 
         <div className="flex flex-wrap items-center gap-2 px-2.5 py-1.5 text-[11px]">
-          <button
-            type="button"
-            aria-expanded={logsOpen}
-            onClick={() => setLogsOpen(v => !v)}
-            className="inline-flex items-center gap-1.5 rounded-md border border-border bg-background px-2 py-0.5 font-medium text-foreground hover:bg-muted"
-          >
-            <span className={`h-1.5 w-1.5 rounded-full ${jobStatusDotClass(activeServer)}`} aria-hidden="true" />
-            <span>Logs · {activeLogJobName || activeServer.name}</span>
-            {isFailed && <span className="rounded-full bg-destructive/15 px-1.5 text-[10px] font-semibold text-destructive">failed</span>}
-            {logsOpen ? <ChevronDown className="h-3 w-3 text-muted-foreground" aria-hidden="true" /> : <ChevronRight className="h-3 w-3 text-muted-foreground" aria-hidden="true" />}
-          </button>
+          {activeServer && (
+            <button
+              type="button"
+              aria-expanded={logsOpen}
+              onClick={() => setLogsOpen(v => !v)}
+              className="inline-flex items-center gap-1.5 rounded-md border border-border bg-background px-2 py-0.5 font-medium text-foreground hover:bg-muted"
+            >
+              <span className={`h-1.5 w-1.5 rounded-full ${jobStatusDotClass(activeServer)}`} aria-hidden="true" />
+              <span>Logs · {activeLogJobName || activeServer.name}</span>
+              {isFailed && <span className="rounded-full bg-destructive/15 px-1.5 text-[10px] font-semibold text-destructive">failed</span>}
+              {logsOpen ? <ChevronDown className="h-3 w-3 text-muted-foreground" aria-hidden="true" /> : <ChevronRight className="h-3 w-3 text-muted-foreground" aria-hidden="true" />}
+            </button>
+          )}
           <span className="min-w-0 truncate text-muted-foreground">{footerModeText}</span>
           {isLocal && effectiveMode === 'embed' && (
             <button
@@ -598,7 +910,7 @@ export function DevPreviewPanel({
           </button>
         </div>
 
-        {logsOpen && (
+        {activeServer && logsOpen && (
           <WorktreeLogDrawer
             workspacePath={workspacePath}
             repo={activeServer.repo}

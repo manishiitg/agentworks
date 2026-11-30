@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
-import { ExternalLink, Play, Settings2, Square, Terminal, Trash2, Wrench, X } from 'lucide-react'
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { ExternalLink, Loader2, Play, RefreshCw, Settings2, Square, Terminal, Trash2, Wrench, X } from 'lucide-react'
 import {
   WORKTREE_JOBS_CHANGED_EVENT,
   gitActionError,
@@ -17,6 +17,22 @@ import { isLocalPreviewWorkspace } from './previewEnvironment'
 type Pending = { op: WorktreeOp; name?: string; label: string }
 
 const hintKey = (repository: string) => `agentworks:worktree-hint-hidden:${repository}`
+
+export const WORKTREE_SAMPLE_CONFIG = `{
+  "setup": ["npm install"],
+  "actions": [
+    { "name": "dev", "command": "npm run dev", "background": true, "port": 5173 },
+    { "name": "test", "command": "npm test" }
+  ],
+  "teardown": ["rm -rf .vite"]
+}`
+
+function statusErrorMessage(err: unknown): string {
+  const gitMsg = gitActionError(err)
+  if (gitMsg && gitMsg !== 'Git could not do that.') return gitMsg
+  if (err instanceof Error && err.message) return err.message
+  return 'Could not load repo setup commands.'
+}
 
 /** Puts a message in the chat on screen for the person to edit and send. */
 export async function draftInActiveChat(message: string): Promise<unknown> {
@@ -52,8 +68,9 @@ const button = 'inline-flex items-center gap-1 rounded-md border border-border b
 
 /**
  * Set up, Run, Stop, live logs, in-app Preview link, and Finish for a repository checkout whose main branch
- * lists commands in .agentworks/worktree.json (#4749, #4869). On the main checkout, only actions run (Set up
- * and Finish stay worktree-only). Nothing runs until the person approves the exact commands shown here or in chat.
+ * lists commands in .agentworks/worktree.json (#4749, #4869, #4926). On the main checkout, only actions run
+ * (Set up and Finish stay worktree-only). When `showWhenEmpty` is true (e.g. opened via "Setup & actions" or
+ * Preview), explicitly distinguishes loading, API errors (with Retry), and missing .agentworks/worktree.json.
  */
 export function WorktreeScripts({
   workspacePath,
@@ -61,7 +78,10 @@ export function WorktreeScripts({
   tabId,
   onChanged,
   onOpenPreview,
+  onOpenPreviewTab,
   worktreeLabel,
+  repoPicker,
+  showWhenEmpty = false,
   className = 'mx-2 mb-2',
 }: {
   workspacePath: string
@@ -69,10 +89,15 @@ export function WorktreeScripts({
   tabId?: string
   onChanged?: () => void
   onOpenPreview?: (job: WorktreeJob) => void
+  onOpenPreviewTab?: () => void
   worktreeLabel?: string
+  repoPicker?: ReactNode
+  showWhenEmpty?: boolean
   className?: string
 }) {
   const [scripts, setScripts] = useState<Scripts | null>(null)
+  const [loadState, setLoadState] = useState<'loading' | 'ready' | 'error'>('loading')
+  const [loadError, setLoadError] = useState('')
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
   const [output, setOutput] = useState('')
@@ -80,18 +105,25 @@ export function WorktreeScripts({
   const [confirmFinish, setConfirmFinish] = useState(false)
   const [logsOpen, setLogsOpen] = useState(false)
   const [selectedLogJob, setSelectedLogJob] = useState<string | undefined>(undefined)
+  const [showExample, setShowExample] = useState(false)
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (showSpinner = false) => {
+    if (showSpinner) setLoadState('loading')
     try {
-      setScripts(await workspaceGitApi.worktreeStatus(workspacePath, repo))
-    } catch {
-      setScripts(null) // No access or not a local project: the strip stays hidden.
+      const next = await workspaceGitApi.worktreeStatus(workspacePath, repo)
+      setScripts(next)
+      setLoadError('')
+      setLoadState('ready')
+    } catch (err) {
+      setScripts(null)
+      setLoadError(statusErrorMessage(err))
+      setLoadState('error')
     }
   }, [workspacePath, repo])
 
-  useEffect(() => { void load() }, [load])
+  useEffect(() => { void load(true) }, [load])
   useEffect(() => {
-    const onJobsChanged = () => { void load() }
+    const onJobsChanged = () => { void load(false) }
     window.addEventListener(WORKTREE_JOBS_CHANGED_EVENT, onJobsChanged)
     return () => window.removeEventListener(WORKTREE_JOBS_CHANGED_EVENT, onJobsChanged)
   }, [load])
@@ -102,18 +134,89 @@ export function WorktreeScripts({
 
   useEffect(() => {
     if (!running.length) return
-    const timer = window.setInterval(() => { void load() }, 3000)
+    const timer = window.setInterval(() => { void load(false) }, 3000)
     return () => window.clearInterval(timer)
   }, [running.length, load])
 
-  if (!scripts) return null
-  if (scripts.file === 'none') {
-    if (scripts.is_main) return null
-    return scripts.repository ? <WorktreeHint repository={scripts.repository} className={className} /> : null
+  if (loadState === 'loading') {
+    if (!showWhenEmpty) return null
+    return (
+      <div className={`${className} flex items-center gap-2 rounded-md border border-border bg-muted/30 px-2.5 py-2 text-[11px] text-muted-foreground`} data-testid="worktree-scripts-loading">
+        <Loader2 className="h-3 w-3 animate-spin text-primary" aria-hidden="true" />
+        <span>Checking repo actions and worktree setup…</span>
+      </div>
+    )
   }
+
+  if (loadState === 'error') {
+    if (!showWhenEmpty) return null
+    return (
+      <div className={`${className} space-y-1.5 rounded-md border border-destructive/40 bg-destructive/10 px-2.5 py-2 text-[11px]`} role="alert" data-testid="worktree-scripts-error">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="font-semibold text-foreground">Could not load repo actions</span>
+          <span className="rounded-full bg-destructive/15 px-1.5 text-[10px] font-semibold text-destructive">API error</span>
+          {repoPicker}
+        </div>
+        <p className="text-foreground/90">{loadError}</p>
+        <div className="flex items-center gap-1.5">
+          <button type="button" onClick={() => void load(true)} className="inline-flex items-center gap-1 rounded-md bg-primary px-2 py-0.5 text-[11px] font-medium text-primary-foreground hover:bg-primary/90">
+            <RefreshCw className="h-3 w-3" aria-hidden="true" />Retry
+          </button>
+        </div>
+      </div>
+    )
+  }
+
+  if (!scripts) return null
+
   const isMain = Boolean(scripts.is_main)
   const actions = scripts.action_list ?? []
-  if (isMain && actions.length === 0) return null
+  const missingConfig = scripts.file === 'none' || (isMain && actions.length === 0)
+
+  if (missingConfig) {
+    if (!showWhenEmpty) {
+      if (scripts.file === 'none' && !isMain && scripts.repository) {
+        return <WorktreeHint repository={scripts.repository} className={className} />
+      }
+      return null
+    }
+    const repoPromptTarget = scripts.repository || repo || 'this repository'
+    return (
+      <div className={`${className} space-y-1.5 rounded-md border border-border bg-muted/30 px-2.5 py-2 text-[11px]`} data-testid="worktree-setup-empty">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <Wrench className="h-3 w-3 shrink-0 text-muted-foreground" aria-hidden="true" />
+          <span className="font-medium text-foreground">Repo actions &amp; worktree setup</span>
+          {repoPicker ?? (repoPromptTarget && <span className="rounded-full bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">{repoPromptTarget}</span>)}
+          <span className="rounded-full bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
+            {scripts.file === 'none' ? 'No .agentworks/worktree.json yet' : 'No main-checkout actions'}
+          </span>
+        </div>
+        <p className="text-muted-foreground">
+          Define reusable commands (like <code className="rounded bg-muted px-1">dev</code>, <code className="rounded bg-muted px-1">test</code>, and worktree <code className="rounded bg-muted px-1">setup</code>/<code className="rounded bg-muted px-1">teardown</code>) in <code className="rounded bg-muted px-1">.agentworks/worktree.json</code> so you can start dev servers and prepare agent worktrees in one click. Nothing runs until you approve the commands.
+        </p>
+        <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => void draftInActiveChat(worktreeAddPrompt(repoPromptTarget))}
+            className="inline-flex items-center gap-1 rounded-md bg-primary px-2 py-0.5 text-[11px] font-medium text-primary-foreground hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            Ask agent to set up
+          </button>
+          <button type="button" aria-expanded={showExample} onClick={() => setShowExample(open => !open)} className={button}>
+            {showExample ? 'Hide example' : 'View example'}
+          </button>
+          {onOpenPreviewTab && (
+            <button type="button" onClick={onOpenPreviewTab} className={button}>
+              Open Preview tab
+            </button>
+          )}
+        </div>
+        {showExample && (
+          <pre className="overflow-x-auto rounded border border-border bg-background p-2 font-mono text-[11px] text-foreground">{WORKTREE_SAMPLE_CONFIG}</pre>
+        )}
+      </div>
+    )
+  }
 
   const approved = scripts.approval?.startsWith('approved')
   const act = async (pending: Pending, approveHash?: string) => {
@@ -133,7 +236,7 @@ export function WorktreeScripts({
       }
       if (result.message && result.status !== 'removed') setError(result.message)
       if (result.status === 'removed') onChanged?.()
-      await load()
+      await load(false)
     } catch (err) {
       setError(gitActionError(err))
     } finally {
@@ -157,10 +260,11 @@ export function WorktreeScripts({
 
   return <div className={`${className} overflow-hidden rounded-md border border-border bg-muted/30 text-[11px]`} data-testid="worktree-scripts">
     <div className="space-y-1.5 px-2 py-1.5">
-      <div className="flex min-w-0 items-center gap-1.5">
+      <div className="flex min-w-0 flex-wrap items-center gap-1.5">
         <Wrench className="h-3 w-3 shrink-0 text-muted-foreground" aria-hidden="true" />
         <span className="shrink-0 font-medium">{isMain ? 'Repo actions' : 'Repo setup'}</span>
-        {worktreeLabel && <span className="min-w-0 truncate text-muted-foreground" title={worktreeLabel}>· {worktreeLabel}</span>}
+        {repoPicker}
+        {worktreeLabel && !repoPicker && <span className="min-w-0 truncate text-muted-foreground" title={worktreeLabel}>· {worktreeLabel}</span>}
         <span className={`shrink-0 ${approved ? 'text-emerald-600 dark:text-emerald-400' : 'text-amber-600 dark:text-amber-400'}`}>
           {approved ? 'Approved on this computer' : scripts.approval === 'changed since approved' ? 'Changed since you approved' : 'Not approved'}
         </span>
@@ -239,8 +343,6 @@ export function WorktreeScripts({
         selectedJobName={selectedLogJob}
         onSelectJobName={setSelectedLogJob}
         tabId={tabId}
-        compact
-        onClose={() => setLogsOpen(false)}
       />
     )}
   </div>
