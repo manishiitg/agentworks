@@ -592,20 +592,33 @@ func (api *StreamingAPI) desktopCrewFile(ctx context.Context, claims *UserClaims
 		return fail(403, "This project is unavailable on your Mac.")
 	}
 	rel := strings.TrimPrefix(filepath.ToSlash(filepath.Clean("/"+call.Path)), "/")
-	// Reply cards name files relative to the Crew's files, with "_files/" in front when they live
-	// in a chosen folder (crew_file_snapshots.go); accept them exactly as the card gives them.
-	if roots.SeparateFiles() {
+	baseDir := roots.Files
+	if attachment, ok := crewSharedChatAttachmentPath(call.Path); ok {
+		rel = attachment
+		// Chat uploads live in roots.Resources (.agentworks/uploads for custom-folder Crews, #5051).
+		if roots.Resources != "" {
+			baseDir = roots.Resources
+		}
+	} else if roots.SeparateFiles() {
+		// Reply cards name files relative to the Crew's files, with "_files/" in front when they live
+		// in a chosen folder (crew_file_snapshots.go); accept them exactly as the card gives them.
 		rel = strings.TrimPrefix(rel, crewroot.FilesSegment+"/")
 	}
 	if rel == "" || rel == "." {
 		return fail(400, "Choose a file.")
 	}
-	root, err := os.OpenRoot(roots.Files)
-	if err != nil {
-		return fail(404, "The project's folder is unavailable on your Mac.")
+	openRel := func(dir string) (*os.File, error) {
+		root, err := os.OpenRoot(dir)
+		if err != nil {
+			return nil, err
+		}
+		defer root.Close()
+		return root.Open(rel)
 	}
-	defer root.Close()
-	file, err := root.Open(rel)
+	file, err := openRel(baseDir)
+	if err != nil && baseDir != roots.Files {
+		file, err = openRel(roots.Files)
+	}
 	if err != nil {
 		return fail(404, "That file is not in this project's folder.")
 	}
