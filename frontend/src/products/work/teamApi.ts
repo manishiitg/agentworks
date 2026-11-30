@@ -478,7 +478,7 @@ export async function onlineAgentSideChats(profileId: string, projectId: string,
     // The server knows the Team by its server copy (binding.peer), not by this Mac project.
     const reply = await fetch(`${base}/api/crew-teams/${encodeURIComponent(binding.peer)}/tab`, { headers })
     const view = reply.ok ? await reply.json() as TeamTabView : undefined
-    seen = { at: Date.now(), projects: (view?.online_projects || []).filter(item => item.can_make_agents && item.project_id) }
+    seen = { at: Date.now(), projects: (view?.online_projects || []).filter(item => !!item.project_id) }
     onlineProjectsSeen.set(projectId, seen)
   }
   const out: AgentProfileSideChat[] = []
@@ -489,7 +489,16 @@ export async function onlineAgentSideChats(profileId: string, projectId: string,
     if (!response.ok) continue
     const rows = await response.json() as AgentProfileSideChat[]
     for (const row of rows || []) {
-      if (row.can_write === false || !row.session_id || !row.conversation_key) continue
+      if (!row.session_id || !row.conversation_key) continue
+      if (row.can_write === false) {
+        // Teammates' shared agents in a linked online project open as read-only watch tabs (#5061).
+        if (!row.on_your_mac && row.tab_owner_id && row.conversation_key.includes(':chat:')) {
+          registerRemoteSession(row.session_id, binding.connection)
+          out.push({ ...row, conversation_key: `${projectId}:team:${row.conversation_key}`, chat_location: undefined, agent_id: undefined })
+        }
+        continue
+      }
+      if (!online.can_make_agents) continue
       registerRemoteSession(row.session_id, binding.connection)
       out.push({ ...row, is_default_agent: false, chat_location: undefined, agent_id: undefined, tab_owner_id: `project:${online.project_id}`, tab_owner_name: `${online.name} · online`,
         online_project: { id: online.project_id, name: online.name, connection: binding.connection } })
