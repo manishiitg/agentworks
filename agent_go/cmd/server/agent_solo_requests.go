@@ -43,12 +43,20 @@ type soloWorkNeed struct {
 	ChatKey     string             `json:"chat_key,omitempty"`
 }
 
+func isLocalOwnerAlias(rawWho string) bool {
+	switch strings.ToLower(strings.TrimSpace(rawWho)) {
+	case "owner", "me", "user":
+		return true
+	}
+	return false
+}
+
 func isSoloOwnerTarget(rawWho, userID string) bool {
 	who := strings.ToLower(strings.TrimSpace(rawWho))
 	if who == "" {
 		return false
 	}
-	if who == "owner" || who == "me" || who == "user" {
+	if isLocalOwnerAlias(who) {
 		return true
 	}
 	if who == strings.ToLower(strings.TrimSpace(userID)) {

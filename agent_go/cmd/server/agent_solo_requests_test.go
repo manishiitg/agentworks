@@ -106,3 +106,76 @@ func TestSoloNeedsYouLifecycleAndAuth(t *testing.T) {
 		t.Fatalf("expected 409 on duplicate answer, got %d body=%s", dupRec.Code, dupRec.Body.String())
 	}
 }
+
+func TestAgentWithdrawsOwnNeedsYouCard(t *testing.T) {
+	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "local")
+
+	f, _ := newExternalCrewCommandFixture(t)
+	ctx := context.WithValue(t.Context(), UserContextKey, &UserClaims{UserID: "owner", Username: "owner"})
+	asker := triggerLinkCaller{
+		Stamp: triggerCaller{Type: triggerCallerCrew, ID: "solo-project"},
+		Label: "Planner",
+		Chat:  &codeChat{Key: "tab-planner", SessionID: "session-planner", Name: "Planner"},
+	}
+	otherAgent := triggerLinkCaller{
+		Stamp: triggerCaller{Type: triggerCallerCrew, ID: "solo-project"},
+		Label: "Other",
+		Chat:  &codeChat{Key: "tab-other", SessionID: "session-other", Name: "Other"},
+	}
+
+	out, handled, err := f.api.agentTeamToolSend(ctx, "owner", asker, map[string]any{
+		"target":  "person:owner",
+		"message": "Ship this now?",
+		"buttons": []any{"Approve", "Not now"},
+	})
+	if err != nil || !handled {
+		t.Fatalf("send solo request failed: handled=%v err=%v", handled, err)
+	}
+	inboxID, _ := out["inbox_id"].(string)
+	if inboxID == "" {
+		t.Fatalf("missing inbox_id: %#v", out)
+	}
+	if got := soloNeedsForUser(ctx, "owner"); len(got) != 1 {
+		t.Fatalf("expected 1 open solo need, got %#v", got)
+	}
+
+	// Non-done follow-up message in the thread is still refused.
+	if _, handled, err := f.api.agentTeamToolSend(ctx, "owner", asker, map[string]any{
+		"inbox_id": inboxID,
+		"message":  "Any update?",
+	}); !handled || err == nil {
+		t.Fatalf("expected refusal for non-done message in needs-you thread, got handled=%v err=%v", handled, err)
+	}
+
+	// A different agent cannot withdraw the asker's card.
+	if _, handled, err := f.api.agentTeamToolSend(ctx, "owner", otherAgent, map[string]any{
+		"inbox_id": inboxID,
+		"message":  "Never mind",
+		"status":   "done",
+	}); !handled || err == nil {
+		t.Fatalf("expected refusal when another agent tries to withdraw, got handled=%v err=%v", handled, err)
+	}
+
+	// The asking agent withdraws its own card with status=done.
+	withdrawn, handled, err := f.api.agentTeamToolSend(ctx, "owner", asker, map[string]any{
+		"inbox_id": inboxID,
+		"message":  "Resolved automatically; no longer needed.",
+		"status":   "done",
+	})
+	if err != nil || !handled || withdrawn["withdrawn"] != true {
+		t.Fatalf("expected asker withdraw to succeed, got handled=%v out=%#v err=%v", handled, withdrawn, err)
+	}
+	if got := soloNeedsForUser(ctx, "owner"); len(got) != 0 {
+		t.Fatalf("expected 0 open solo needs after withdraw, got %#v", got)
+	}
+
+	// Second withdrawal fails cleanly because the card is already closed.
+	if _, handled, err := f.api.agentTeamToolSend(ctx, "owner", asker, map[string]any{
+		"inbox_id": inboxID,
+		"message":  "Withdraw again",
+		"status":   "done",
+	}); !handled || err == nil {
+		t.Fatalf("expected error on duplicate withdraw, got handled=%v err=%v", handled, err)
+	}
+}

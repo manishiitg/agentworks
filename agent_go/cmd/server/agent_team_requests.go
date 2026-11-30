@@ -167,7 +167,8 @@ func (api *StreamingAPI) sendAgentTeamRequest(ctx context.Context, userID string
 }
 
 // agentTeamThreadRefusal answers a send into a request to a person: the person
-// answers from the Team panel, and nobody else writes in that thread.
+// answers from the Team panel, and nobody else writes in that thread (except the
+// asking agent withdrawing its own open card with status=done).
 func agentTeamThreadRefusal(ctx context.Context, userID string, caller triggerLinkCaller, inbox string) error {
 	s, err := readAgentMessageSnapshot(ctx)
 	if err != nil {
@@ -175,10 +176,87 @@ func agentTeamThreadRefusal(ctx context.Context, userID string, caller triggerLi
 	}
 	for _, c := range s.Conversations {
 		if c.ID == inbox && messageEndpointMatches(c.Endpoints[0], userID, caller) {
-			return fmt.Errorf("%s answers this from the Team panel; their answer comes back here", firstNonEmptyTrimmed(c.Endpoints[1].Label, "The person"))
+			return fmt.Errorf("%s answers this from the Team panel; their answer comes back here (or send status=done to withdraw your card)", firstNonEmptyTrimmed(c.Endpoints[1].Label, "The person"))
 		}
 	}
 	return fmt.Errorf("conversation unavailable or access denied")
+}
+
+// withdrawAgentPersonRequest lets the asking agent withdraw/dismiss its own
+// open Needs-you card (solo or Team) by sending status=done into the card's inbox.
+func (api *StreamingAPI) withdrawAgentPersonRequest(ctx context.Context, userID string, caller triggerLinkCaller, inbox, message string) (map[string]interface{}, error) {
+	agentMessageMu.Lock()
+	s, err := readAgentMessageStore(ctx)
+	if err != nil {
+		agentMessageMu.Unlock()
+		return nil, err
+	}
+	index := slices.IndexFunc(s.Conversations, func(c agentConversation) bool {
+		return c.ID == inbox && len(c.Messages) > 0 && agentTeamEndpoint(c.Endpoints[1])
+	})
+	if index < 0 {
+		agentMessageMu.Unlock()
+		log.Printf("[NEEDS_YOU] event=withdraw_refused reason=not_found inbox=%s user=%s", inbox, userID)
+		return nil, fmt.Errorf("conversation unavailable or access denied")
+	}
+	c := &s.Conversations[index]
+	if !messageEndpointMatches(c.Endpoints[0], userID, caller) {
+		agentMessageMu.Unlock()
+		log.Printf("[NEEDS_YOU] event=withdraw_refused reason=not_asker inbox=%s user=%s", inbox, userID)
+		return nil, fmt.Errorf("conversation unavailable or access denied")
+	}
+	request := c.Messages[0]
+	now := time.Now().UTC()
+	before, _ := agentTaskState(*c, request, now)
+	if before != "open" {
+		agentMessageMu.Unlock()
+		log.Printf("[NEEDS_YOU] event=withdraw_refused reason=not_waiting inbox=%s request=%s state=%s", inbox, request.ID, before)
+		return nil, fmt.Errorf("That request is already closed")
+	}
+	note := strings.TrimSpace(message)
+	if note == "" {
+		note = "Withdrawn by asking agent."
+	}
+	c.Next++
+	reply := agentMessage{
+		ID:          "msg-" + uuid.NewString(),
+		Sequence:    c.Next,
+		From:        0,
+		SentAt:      now,
+		Submission:  "withdraw-" + request.ID,
+		MessageType: "notification",
+		ReplyStatus: "done",
+		TaskReplyTo: request.ID,
+		Delivery:    "delivered",
+		DeliveredAt: now,
+		Text:        note,
+	}
+	c.Messages = append(c.Messages, reply)
+	conversation := *c
+	dest := c.Endpoints[1]
+	err = saveAgentMessageStore(ctx, s)
+	agentMessageMu.Unlock()
+	if err != nil {
+		return nil, err
+	}
+	after, _ := agentTaskState(conversation, request, now)
+	logAgentTask(conversation, request, before, after, reply)
+	mode := "team"
+	if dest.Kind == agentSoloPersonKind {
+		mode = "solo"
+	}
+	log.Printf("[NEEDS_YOU] event=withdrawn mode=%s inbox=%s request=%s project=%s agent=%q", mode, conversation.ID, request.ID, dest.ID, conversation.Endpoints[0].Label)
+	if dest.Kind == agentTeamPersonKind && dest.ID != "" {
+		if t, readErr := readCrewTeam(dest.ID); readErr == nil {
+			agentTeamRequestChanged(t)
+		}
+	} else if dest.ID != "" {
+		publishCrewPanelChanged(dest.ID)
+	}
+	out := agentMessageReceipt(conversation.ID, reply)
+	out["withdrawn"] = true
+	out["next"] = "Withdrawn. The Needs-you card has been removed."
+	return out, nil
 }
 
 // agentTeamDeliveryFor sets a reply's delivery the way sendAgentMessage does
@@ -429,7 +507,7 @@ func (api *StreamingAPI) handAgentPersonRequest(ctx context.Context, t crewTeam,
 // is "person:<name>", or its inbox is a request to a person.
 func (api *StreamingAPI) agentTeamToolSend(ctx context.Context, userID string, caller triggerLinkCaller, args map[string]interface{}) (map[string]interface{}, bool, error) {
 	inbox, target := stringToolArg(args, "inbox_id"), stringToolArg(args, "target")
-	_, teamTarget := agentTeamTarget(target)
+	who, teamTarget := agentTeamTarget(target)
 	if inbox == "" && !teamTarget || inbox != "" && !agentTeamInbox(ctx, inbox, userID, caller) {
 		return nil, false, nil
 	}
@@ -437,6 +515,12 @@ func (api *StreamingAPI) agentTeamToolSend(ctx context.Context, userID string, c
 	// Someone else's request running in this chat may answer in its own thread, never ask this person's Team.
 	if inbox == "" && caller.BridgeOrigin != nil && !caller.OwnerAuthority {
 		return nil, true, admissionRefused("Another person's request can't ask your teammates. Ask in your own chat.")
+	}
+	// Explicit local-owner aliases (person:owner / person:me / person:user) always create a private
+	// local Needs-you card on this machine/server, even when the project is joined to a Team (#5060).
+	if inbox == "" && isLocalOwnerAlias(who) {
+		out, err := api.sendAgentSoloRequest(ctx, userID, caller, target, message, submission, args)
+		return out, true, err
 	}
 	if IsLocalMode() && inbox == "" {
 		// A Mac app chat asks through its Crew's Team server, as its own app agent there.
@@ -458,6 +542,10 @@ func (api *StreamingAPI) agentTeamToolSend(ctx context.Context, userID string, c
 			return out, true, err
 		}
 		out, err := api.sendAgentTeamRequest(ctx, userID, caller, target, message, submission, args)
+		return out, true, err
+	}
+	if strings.EqualFold(strings.TrimSpace(stringToolArg(args, "status")), "done") {
+		out, err := api.withdrawAgentPersonRequest(ctx, userID, caller, inbox, message)
 		return out, true, err
 	}
 	return nil, true, agentTeamThreadRefusal(ctx, userID, caller, inbox)
