@@ -94,7 +94,7 @@ func checkSavedScriptTriggerAndSchedule(t *testing.T, docs string, binding crewE
 	if err != nil || !found {
 		t.Fatal(err)
 	}
-	manifest.Schedules = []WorkflowSchedule{{ID: "fixture-timer", Name: "Script fixture", ScheduleType: "cron", CronExpression: "0 0 1 1 *", Timezone: "UTC", Enabled: true, ChatID: "main", InputPreset: "Saved", Inputs: map[string]string{"count": "6"}}}
+	manifest.Schedules = []WorkflowSchedule{{ID: "fixture-timer", Name: "Script fixture", ScheduleType: "cron", CronExpression: "0 0 1 1 *", Timezone: "UTC", Enabled: true, InputPreset: "Saved", Inputs: map[string]string{"count": "6"}}}
 	if err := WriteWorkflowManifest(ctx, binding.Root, manifest); err != nil {
 		t.Fatal(err)
 	}
@@ -229,15 +229,18 @@ func checkSavedScriptTriggerAndSchedule(t *testing.T, docs string, binding crewE
 				}
 				// The Python helper uses this existing chat append service. Its
 				// progress must appear without starting an AI turn or using an
-				// external notification destination.
+				// external notification destination. A run no chat started (a
+				// workflow timer has no chat, #4046) keeps it in the run log.
 				resources := newCrewWorkflowResources(api.projectActions, "owner")
 				destination, err := resources.NotifyScript(ctx, binding.Root, run.SessionID, "notify-"+run.ID, "Python helper fixture progress")
-				if err != nil || destination == "" {
+				if err != nil {
 					t.Fatalf("script progress destination: %q %v", destination, err)
 				}
-				progress, _ := json.Marshal(api.eventStore.GetAllEventsRaw(destination))
-				if !bytes.Contains(progress, []byte("Python helper fixture progress")) {
-					t.Fatal("script notification missing from the real chat journal")
+				if destination != "" {
+					progress, _ := json.Marshal(api.eventStore.GetAllEventsRaw(destination))
+					if !bytes.Contains(progress, []byte("Python helper fixture progress")) {
+						t.Fatal("script notification missing from the real chat journal")
+					}
 				}
 				t.Logf("script entrance schedule=%s run=%s real_python=true private_run_folder=%s", run.ScheduleID, run.ID, run.RunFolder)
 				return
