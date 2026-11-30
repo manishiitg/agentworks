@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	stdlog "log"
 	"maps"
 	"path/filepath"
 	"sort"
@@ -496,6 +497,17 @@ func (hcpo *StepBasedWorkflowOrchestrator) pythonAutomationHandler(parent contex
 				}
 			}
 
+		}
+		// One server line per failed helper call, so a run's refusal can be
+		// explained from the server log without its run folder. A failed
+		// check logs its name only: its detail is the script's own text.
+		if !call.Reply.OK {
+			reason := pythonHelperPreview(call.Reply.Error)
+			if action == "check" {
+				name, _ := arguments["name"].(string)
+				reason = "check_failed name=" + pythonHelperPreview(name)
+			}
+			stdlog.Printf("[PYTHON_HELPER] event=failed action=%s workflow=%s run=%s call=%s reason=%q", action, hcpo.GetWorkspacePath(), hcpo.selectedRunFolder, id, reason)
 		}
 		// This activity event precedes closing the log. Final log evidence
 		// belongs only in the flushed response and durable result receipt.

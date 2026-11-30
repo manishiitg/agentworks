@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"fmt"
+	"log"
 	"strings"
 
 	virtualtools "github.com/manishiitg/coding-agent-loop/agent_go/cmd/server/virtual-tools"
@@ -76,10 +77,13 @@ func (r *crewWorkflowResources) NotifyScript(ctx context.Context, workspace, ses
 	// No originating agent means progress stays in the automation's run log.
 	// A notification never creates Main or chooses another agent on its own.
 	if target == nil || strings.TrimSpace(target.SessionID) == "" {
+		log.Printf("[PYTHON_NOTIFY] event=kept_in_log workflow=%s crew=%s caller=%s reason=no_originating_chat", workspace, binding.CrewID, caller)
 		return "", nil
 	}
 	if err := scheduler.appendCrewAutomationMessage(ctx, sctx, target, receiptID, "update", text); err != nil {
+		log.Printf("[PYTHON_NOTIFY] event=failed workflow=%s crew=%s session=%s err=%v", workspace, binding.CrewID, target.SessionID, err)
 		return "", err
 	}
+	log.Printf("[PYTHON_NOTIFY] event=delivered workflow=%s crew=%s session=%s receipt=%s", workspace, binding.CrewID, target.SessionID, receiptID)
 	return target.SessionID, nil
 }
