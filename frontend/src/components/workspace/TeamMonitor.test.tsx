@@ -17,6 +17,7 @@ vi.mock('../../stores/useWorkspaceConnectionStore',()=>({getRawActiveWorkspaceId
 vi.mock('../../utils/desktopConnection',()=>({getRawActiveWorkspaceId:()=> 'local'}))
 vi.mock('../../utils/agentPurposeDraft',()=>({fillLastAgentDraft:f.draft}))
 vi.mock('../GlobalActivityMonitor',()=>({GlobalActivityMonitor:({slot,onSummary}:{slot:HTMLElement|null;onSummary:(s:{working:number;needsInput:number})=>void})=>{useEffect(()=>{onSummary(f.ownSummary)},[onSummary]);return slot?createPortal(<div data-testid="own-activity">Own active list</div>,slot):null}}))
+vi.mock('../NeedsYouTray',()=>({NeedsYouTray:()=>null}))
 vi.mock('./SidebarServerGroup',()=>({openSidebarProject:f.openProject}))
 // bbf072fb13: another server's project opens in place; this test opens local projects only.
 vi.mock('../../utils/openProjectInPlace',()=>({openProjectInPlace:f.openInPlace}))

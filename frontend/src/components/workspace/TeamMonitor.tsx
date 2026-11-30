@@ -27,6 +27,7 @@ import type { TeamNeed, TeamNeedAnswer } from '../../products/work/TeamActivity'
 import type { TaskFileContent } from '../../products/work/TaskAttachments'
 import { teamError, teamRequest, type TeamTarget } from '../../products/work/teamApi'
 import { GlobalActivityMonitor, type OwnActivitySummary } from '../GlobalActivityMonitor'
+import { NeedsYouTray, type TrayTeamNeedEntry } from '../NeedsYouTray'
 
 type Crew = { id: string; name: string; team_live?: TeamLiveView }
 type Row = AvatarFields & { you?:boolean; id?:string; owner_id?:string; tab?:string; chat_key?:string; watch_key?:string; can_pair_write?:boolean; online?:boolean; place?:string; presence_count?:number; projectId:string; localProjectId?:string; connectionId:string; target?:TeamTarget; purpose?: string; examples?: string[]; cli?:string; engine?:string; typing?: boolean; last_message?: string; last_message_at?: string; private?: boolean; can_fork?: boolean; key: string; personKey: string; person: string; network: string; agent: string; crew: string; activity: string; doing?: string; waiting?: string; open: () => void }
@@ -87,6 +88,7 @@ export function TeamMonitor() {
  const [activeTabId,setActiveTabId]=useState(()=>useChatStore.getState?.()?.activeTabId||'')
  const [mine,setMine]=useState<OwnActivitySummary>({working:0,needsInput:0,stuck:0,totalCount:0})
  const [ownOpen,setOwnOpen]=useState(false),[ownSlot,setOwnSlot]=useState<HTMLDivElement|null>(null)
+ const [needsOpen,setNeedsOpen]=useState(false)
  const rootRef=useRef<HTMLDivElement>(null),panelRef=useRef<HTMLDivElement>(null)
  const ownBtnRef=useRef<HTMLButtonElement>(null),ownPanelRef=useRef<HTMLDivElement>(null)
  const pairBtnRef=useRef<HTMLButtonElement>(null),pairPanelRef=useRef<HTMLDivElement>(null)
@@ -208,8 +210,18 @@ export function TeamMonitor() {
  const needsInput=needs.length
  const hasOwn=mine.working>0||mine.needsInput>0
  const ownStuck=mine.stuck||0
- // Local own work + local Needs you stay in the compact header pill next to Team; Team Needs-you cards stay in Team Monitor (owner, 30 Nov; #5026).
+ const ownTeamNeeds=useMemo<TrayTeamNeedEntry[]>(()=>needs.filter(({need})=>need.for_me).map(({team,need})=>({
+  key:`${team.key}:${need.id}`,
+  teamName:team.name,
+  need,
+  onAnswer:(needId,button,helper,comment)=>answer(team)(needId,button,helper,comment),
+  openFile:(needId,file)=>teamRequest<TaskFileContent>(team.target,`/activity?task=${encodeURIComponent(needId)}&file=${encodeURIComponent(file.id)}`),
+ })),[needs]) // eslint-disable-line react-hooks/exhaustive-deps
+ const toggleNeeds=useCallback(()=>{setOpen(false);setOwnOpen(false);setPairOpen(false);setOwnPairOpen(false);setNeedsOpen(v=>!v)},[])
+ const closeNeeds=useCallback(()=>setNeedsOpen(false),[])
+ // Process Monitor stays strictly live-only; NeedsYouTray owns all items waiting on the user (#5073).
  const own=<GlobalActivityMonitor slot={ownOpen?ownSlot:null} onSummary={setMine} onClose={closeOwn}/>
+ const needsTray=<NeedsYouTray teamNeeds={ownTeamNeeds} open={needsOpen} onToggle={toggleNeeds} onClose={closeNeeds}/>
  useEffect(()=>{if(!hasOwn)setOwnOpen(false)},[hasOwn])
  useEffect(()=>{if(pairRows.length<2)setPairOpen(false)},[pairRows.length])
  useEffect(()=>{if(!ownPairRows.length)setOwnPairOpen(false)},[ownPairRows.length])
@@ -304,7 +316,7 @@ export function TeamMonitor() {
  const [lead,...rest]=summary.split(' · ')
  const ownAttention=mine.needsInput>0||ownStuck>0
  const ownPill=hasOwn&&<>
-  <button ref={ownBtnRef} type="button" onClick={()=>{setOpen(false);setPairOpen(false);setOwnPairOpen(false);setOwnOpen(v=>!v)}} aria-expanded={ownOpen} aria-label="Open active work monitor" className={`flex h-8 items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium transition-colors ${ownAttention?'border-[hsl(var(--warning)/0.45)] bg-[hsl(var(--warning)/0.12)] text-foreground hover:bg-[hsl(var(--warning)/0.18)]':'border-border text-muted-foreground hover:bg-muted hover:text-foreground'}`}>
+  <button ref={ownBtnRef} type="button" onClick={()=>{setOpen(false);setNeedsOpen(false);setPairOpen(false);setOwnPairOpen(false);setOwnOpen(v=>!v)}} aria-expanded={ownOpen} aria-label="Open active work monitor" className={`flex h-8 items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium transition-colors ${ownAttention?'border-[hsl(var(--warning)/0.45)] bg-[hsl(var(--warning)/0.12)] text-foreground hover:bg-[hsl(var(--warning)/0.18)]':'border-border text-muted-foreground hover:bg-muted hover:text-foreground'}`}>
    <span aria-hidden="true" className={`h-2 w-2 shrink-0 rounded-full ${ownStuck>0?'bg-destructive':mine.needsInput>0?'bg-[hsl(var(--warning))]':'bg-info motion-safe:animate-pulse'}`}/>
    {mine.working>0&&<span>{mine.working} running</span>}
    {mine.working>0&&mine.needsInput>0&&<span aria-hidden="true">·</span>}
@@ -397,11 +409,11 @@ export function TeamMonitor() {
    </div>
   </div>
  </div>,document.body)
- if(!notice&&!teams.length&&!adminView.length)return <div ref={rootRef} className="flex items-center gap-1.5">{own}{ownPill}</div>
+ if(!notice&&!teams.length&&!adminView.length)return <div ref={rootRef} className="flex items-center gap-1.5">{own}{ownPill}{needsTray}</div>
  return <div ref={rootRef} className="relative flex items-center gap-1.5" data-theme-team-working={workingRows.length>0?'true':'false'} data-theme-team-waiting={needsInput>0?'true':'false'}>
-  {own}{ownPill}{ownPairPill}{pairPill}{pairInviteToast}
+  {own}{ownPill}{needsTray}{ownPairPill}{pairPill}{pairInviteToast}
   {/* Not on phones (owner, 27 Nov): the Team panel stays in each project. */}
-  <button type="button" onClick={()=>{setOwnOpen(false);setPairOpen(false);setOwnPairOpen(false);setOpen(v=>!v)}} aria-expanded={open} aria-label="Open Team monitor" className="hidden h-8 items-center gap-1.5 rounded-full border border-border px-2 text-xs text-muted-foreground hover:bg-muted md:flex">Team · <span>{workingPeople} working</span>{needsInput>0&&<span className="text-warning">· {needsInput} needs you</span>}</button>
+  <button type="button" onClick={()=>{setOwnOpen(false);setNeedsOpen(false);setPairOpen(false);setOwnPairOpen(false);setOpen(v=>!v)}} aria-expanded={open} aria-label="Open Team monitor" className="hidden h-8 items-center gap-1.5 rounded-full border border-border px-2 text-xs text-muted-foreground hover:bg-muted md:flex">Team · <span>{workingPeople} working</span>{needsInput>0&&<span className="text-warning">· {needsInput} needs you</span>}</button>
   {open&&createPortal(<div ref={panelRef} role="dialog" aria-label="Team monitor" style={position} className="fixed z-50 flex max-h-[75vh] w-[25rem] max-w-[calc(100vw-1.5rem)] flex-col overflow-y-auto rounded-xl border border-border bg-popover p-2 shadow-xl">
    {selected?<><div className="flex items-center gap-2 border-b border-border px-1 pb-1">{avatar(selected)}<b className="text-xs">{selected.name}</b><span className="text-[10px] text-muted-foreground">{listed.length} agents</span><button type="button" aria-label="Back to all Teams" className="ml-auto text-xs" onClick={()=>setOnly('')}>×</button></div>{listed.map(rowView)}{!listed.length&&<p className="p-2 text-xs text-muted-foreground">{selected.name} hasn't added an agent to this Team yet.</p>}{listed.length>0&&<button type="button" onClick={askPerson} className="px-2 py-1 text-left text-xs text-primary">✦ Ask my agent to ask {selected.name}’s agents…</button>}</>:<>
     {needs.length>0&&<section aria-label="Needs you"><h3 className={section}>Needs you</h3><ol className="divide-y divide-amber-500/20 rounded-lg border border-amber-500/40 bg-amber-50/60 dark:bg-amber-500/5">{needs.map(({team,need})=><NeedCard key={`${team.key}:${need.id}`} need={need} onAnswer={answer(team)} openFile={(need,file)=>teamRequest<TaskFileContent>(team.target,`/activity?task=${encodeURIComponent(need)}&file=${encodeURIComponent(file.id)}`)}/>)}</ol></section>}

@@ -25,7 +25,6 @@ import { activityTypeLabels, botPlatformLabel, crewActivityTitle, crewProjectLab
 import { agentApi } from '../services/api'
 import { deriveStuckReason, finishedAtMs, finishedStatusKind, formatBurn, formatElapsed, formatLiveStepLabel, RECENTLY_FINISHED_LIMIT, RECENTLY_FINISHED_WINDOW_MS } from '../utils/processMonitorFormat'
 import { useLiveRefetch } from '../hooks/useLiveRefetch'
-import { collectLocalPromptNeeds, MonitorNeedsYouSection, useSoloNeedsYou } from './MonitorNeedsYouSection'
 
 type ActivityMonitorItem =
   | { type: 'session'; id: string; session: ActiveSessionInfo }
@@ -203,13 +202,10 @@ export const GlobalActivityMonitor: React.FC<{
   const [stateFilter, setStateFilter] = useState<'all' | 'attention'>('all')
   const [confirmingStopId, setConfirmingStopId] = useState<string | null>(null)
   const [stoppingId, setStoppingId] = useState<string | null>(null)
-  const [closedPromptIds, setClosedPromptIds] = useState<Set<string>>(() => new Set())
   useEffect(() => { if (!slot) setConfirmingStopId(null) }, [slot])
   const activeSessionsCache = useChatStore(state => state.activeSessionsCache)
   const getActiveSessions = useChatStore(state => state.getActiveSessions)
   const chatTabs = useChatStore(state => state.chatTabs)
-  const tabEvents = useChatStore(state => state.tabEvents)
-  const { soloNeeds, answerSoloNeed } = useSoloNeedsYou()
   const workflowPresets = useGlobalPresetStore(state => state.workflowPresets)
   const currentWorkflowPreset = useGlobalPresetStore(state => {
     const presetId = state.activePresetIds.workflow
@@ -363,15 +359,6 @@ export const GlobalActivityMonitor: React.FC<{
     })
   }, [workflowPresets])
 
-  const localPrompts = useMemo(
-    () => collectLocalPromptNeeds(chatTabs, tabEvents, visibleSessions, closedPromptIds),
-    [chatTabs, tabEvents, visibleSessions, closedPromptIds],
-  )
-  const coveredPromptSessionIds = useMemo(
-    () => new Set(localPrompts.map(item => item.sessionId)),
-    [localPrompts],
-  )
-
   const aggregate = useMemo(() => {
     let uncoveredWaiting = 0
     let working = 0
@@ -388,29 +375,19 @@ export const GlobalActivityMonitor: React.FC<{
         totalCost += item.session.cost_usd
       }
       if (tone === 'needs-input') {
-        if (!coveredPromptSessionIds.has(item.session.session_id)) uncoveredWaiting += 1
+        uncoveredWaiting += 1
       } else if (tone === 'running' || tone === 'background') {
         working += 1
         if (deriveStuckReason(item.session, tone, now)) stuck += 1
       }
     }
-    const needsCards = localPrompts.length + soloNeeds.length
-    const needsInput = needsCards + uncoveredWaiting
-    return { needsInput, needsCards, uncoveredWaiting, working, stuck, totalCount: activityItems.length, totalCost }
-  }, [activityItems, coveredPromptSessionIds, localPrompts.length, soloNeeds.length])
+    return { needsInput: uncoveredWaiting, uncoveredWaiting, working, stuck, totalCount: activityItems.length, totalCost }
+  }, [activityItems])
 
   const hasActiveWork = aggregate.working > 0 || aggregate.needsInput > 0
   useEffect(() => {
     onSummary({ working: aggregate.working, needsInput: aggregate.needsInput, stuck: aggregate.stuck, totalCount: aggregate.totalCount })
   }, [aggregate.working, aggregate.needsInput, aggregate.stuck, aggregate.totalCount, onSummary])
-
-  const markPromptClosed = useCallback((promptId: string) => {
-    setClosedPromptIds(prev => {
-      const next = new Set(prev)
-      next.add(promptId)
-      return next
-    })
-  }, [])
 
   const stopSessionTurn = useCallback(async (item: Extract<ActivityMonitorItem, { type: 'session' }>, label: string) => {
     setStoppingId(item.id)
@@ -456,13 +433,6 @@ export const GlobalActivityMonitor: React.FC<{
   return createPortal(
         <div data-testid="own-activity" className="flex flex-col gap-1">
           <div className="min-h-0 max-h-[30rem] space-y-0.5 overflow-y-auto pb-1">
-            <MonitorNeedsYouSection
-              localPrompts={localPrompts}
-              soloNeeds={soloNeeds}
-              onAnswerSoloNeed={answerSoloNeed}
-              onOpenTab={selectBuilderTab}
-              onPromptClosed={markPromptClosed}
-            />
             {count > 0 && (
               <>
                 <div className="flex items-center justify-between gap-2 px-2 pb-0.5 pt-1">
