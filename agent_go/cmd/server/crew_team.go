@@ -195,12 +195,12 @@ func readCrewTeam(project string) (crewTeam, error) {
 	if err != nil {
 		return crewTeam{}, err
 	}
-	var t crewTeam
-	b, err := os.ReadFile(filepath.Join(dir, "team.json"))
+	path := filepath.Join(dir, "team.json")
+	b, err := os.ReadFile(path)
 	if err != nil {
-		return t, err
+		return crewTeam{}, err
 	}
-	err = json.Unmarshal(b, &t)
+	t, err := decodeCrewTeamRecord(path, b)
 	if err == nil && (t.RegistryVersion != 1 || t.ProjectID != project || t.OwnerID == "") {
 		err = fmt.Errorf("team record is unavailable")
 	}
