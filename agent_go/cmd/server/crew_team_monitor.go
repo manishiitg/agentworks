@@ -158,7 +158,7 @@ func (api *StreamingAPI) handleCrewTeamMonitor(w http.ResponseWriter, r *http.Re
 		if source.Error != "" {
 			outcome = "unavailable"
 		}
-		log.Printf("[TEAM_MONITOR] connection=%s viewer=%s teams=%d dropped_no_live=0 outcome=%s", source.Connection, claims.UserID, len(source.Teams), outcome)
+		logOnChange("monitor|"+source.Connection+"|"+claims.UserID, "[TEAM_MONITOR] connection=%s viewer=%s teams=%d dropped_no_live=0 outcome=%s", source.Connection, claims.UserID, len(source.Teams), outcome)
 	}
 	// Name each server and its real reason; a count alone is not actionable.
 	slices.Sort(failed)

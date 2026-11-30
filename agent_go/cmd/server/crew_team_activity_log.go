@@ -33,7 +33,6 @@ func crewTeamActivityFor(ctx context.Context, t crewTeam, caller string) crewTea
 	return crewTeamActivityPage(ctx, t, caller, "")
 }
 func crewTeamActivityPage(ctx context.Context, t crewTeam, caller, before string) crewTeamActivityView {
-	start := time.Now()
 	posts := crewTeamActivityPostsFor(t, caller)
 	out := crewTeamActivityView{Decisions: posts.Decisions, Findings: posts.Findings, Work: posts.Work, Needs: crewWorkNeedsView(t, caller)}
 	if store, err := readAgentMessageSnapshot(ctx); err == nil {
@@ -70,7 +69,7 @@ func crewTeamActivityPage(ctx context.Context, t crewTeam, caller, before string
 		}
 	}
 	out.Feed, out.NextCursor = crewTeamFeedPage(rows, before)
-	log.Printf("[CREW_TEAM_ACTIVITY] project=%s caller=%s event=listed messages=%d decisions=%d unseen=%d ms=%d", t.ProjectID, caller, messages, decisions, out.Unseen, time.Since(start).Milliseconds())
+	logOnChange("activity|"+t.ProjectID+"|"+caller, "[CREW_TEAM_ACTIVITY] project=%s caller=%s event=listed messages=%d decisions=%d unseen=%d", t.ProjectID, caller, messages, decisions, out.Unseen)
 	return out
 }
 

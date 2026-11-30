@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"log"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -37,7 +36,8 @@ func crewTeamForTab(w http.ResponseWriter, r *http.Request, write bool) (crewTea
 		t.OwnerID = owner
 	}
 	if err != nil || (!crewTeamCanManage(t, claims.UserID) && !serverBuilder) || t.OwnerID != owner || !crewTeamAccountActive(owner) {
-		log.Printf("[CREW_TEAM] project=%s event=tab_refused read_err=%t can_manage=%t owner_match=%t owner_active=%t", project, err != nil, err == nil && crewTeamCanManage(t, claims.UserID), t.OwnerID == owner, crewTeamAccountActive(owner))
+		// err names why the Team could not be read (it was only read_err=true, and stayed unexplained for days).
+		logOnChange("tab_refused|"+project+"|"+claims.UserID, "[CREW_TEAM] project=%s event=tab_refused user=%s read_err=%t err=%q can_manage=%t owner_match=%t owner_active=%t", project, claims.UserID, err != nil, crewTeamErrText(err), err == nil && crewTeamCanManage(t, claims.UserID), t.OwnerID == owner, crewTeamAccountActive(owner))
 		externalError(w, 403, "team_forbidden", "The Team tab is for people in this project's Team. Ask its owner to add you.")
 		return crewTeam{}, nil, false
 	}
@@ -168,4 +168,11 @@ func (api *StreamingAPI) desktopCrewTeamFolders(ctx context.Context, claims *Use
 		return reply(status, map[string]string{"error": err.Error()})
 	}
 	return reply(200, out)
+}
+
+func crewTeamErrText(err error) string {
+	if err == nil {
+		return ""
+	}
+	return err.Error()
 }

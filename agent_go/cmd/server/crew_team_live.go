@@ -246,7 +246,7 @@ func crewTeamLiveLog(project, viewer string, live crewTeamLiveView, reachable, t
 			}
 		}
 	}
-	log.Printf("[CREW_TEAM_LIVE] project=%s viewer=%s reachable=%d terminals=%d working=%d waiting=%d idle=%d previews=%d", project, viewer, reachable, terminals, len(live.Agents)-waiting, waiting, len(live.Idle), previews)
+	logOnChange("live|"+project+"|"+viewer, "[CREW_TEAM_LIVE] project=%s viewer=%s reachable=%d terminals=%d working=%d waiting=%d idle=%d previews=%d", project, viewer, reachable, terminals, len(live.Agents)-waiting, waiting, len(live.Idle), previews)
 }
 
 // Only metadata from admitted Team-to-Team conversations affects the live line.

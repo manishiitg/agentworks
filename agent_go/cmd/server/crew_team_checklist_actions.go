@@ -61,7 +61,7 @@ func (api *StreamingAPI) crewChecklistAction(ctx context.Context, claims *UserCl
 	case "setup_targets":
 		targets, err := crewChecklistTargets(ctx, claims, project)
 		if err == nil {
-			log.Printf("[TEAM_SETUP] project=%q person=%q operation=targets outcome=done count=%d", project, claims.UserID, len(targets))
+			logOnChange("setup_targets|"+project+"|"+claims.UserID, "[TEAM_SETUP] project=%q person=%q operation=targets outcome=done count=%d", project, claims.UserID, len(targets))
 		}
 		return map[string]any{"agents": targets}, err
 	case "setup_apply":
@@ -234,7 +234,7 @@ func (api *StreamingAPI) crewChecklistAction(ctx context.Context, claims *UserCl
 		if action == "setup_get" {
 			return nil, fmt.Errorf("That Team setup is unavailable")
 		}
-		log.Printf("[TEAM_SETUP] project=%q person=%q operation=list outcome=done count=%d", project, claims.UserID, len(list))
+		logOnChange("setup_list|"+project+"|"+claims.UserID, "[TEAM_SETUP] project=%q person=%q operation=list outcome=done count=%d", project, claims.UserID, len(list))
 		return map[string]any{"setups": list, "to_do": todo}, nil
 	}
 	return nil, fmt.Errorf("Choose list, get, share, edit or update checklist")
