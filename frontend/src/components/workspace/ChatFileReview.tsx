@@ -6,7 +6,7 @@ import { pullRequestClick } from './chatFileNavigation'
 import { PRWatcherControls } from '../chat/PRWatcherControls'
 import type { ReplyCardAction, ReplyFileChangesRef, ReplyFileGroup } from '../../utils/replyFileChanges'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
-import { AlertTriangle, ChevronLeft, ChevronRight, Info, PanelLeft, RefreshCw } from 'lucide-react'
+import { AlertTriangle, ChevronDown, ChevronLeft, ChevronRight, History, Info, PanelLeft, RefreshCw } from 'lucide-react'
 import { HideTestsSwitch } from './HideTestsSwitch'
 import { chatFileDragProps } from '../../utils/chatFileDrag'
 import { isTestPath, useHideTests } from '../../utils/hideTests'
@@ -61,7 +61,7 @@ function VersionHistoryOptInBanner({
     return (
       <div data-testid="vh-safety-guard-banner" className="mx-2.5 mt-2 rounded-lg border border-amber-500/40 bg-amber-500/10 p-2.5 text-xs">
         <div className="flex flex-wrap items-center gap-1.5 font-medium">
-          <span>Version history unavailable for {status.folder_name}</span>
+          <span>Backup &amp; history unavailable for {status.folder_name}</span>
           <span className="rounded-full bg-amber-500/20 px-2 py-0.5 text-[10px] text-amber-700 dark:text-amber-300">Safety check</span>
         </div>
         <p className="mt-1 text-[11.5px] text-muted-foreground">{status.blocked_reason}</p>
@@ -87,7 +87,7 @@ function VersionHistoryOptInBanner({
   return (
     <div data-testid="vh-optin-banner" className="mx-2.5 mt-2 rounded-lg border border-primary/30 bg-primary/5 p-2.5 text-xs">
       <div className="flex flex-wrap items-center gap-1.5 font-medium">
-        <span>Turn on Version history</span>
+        <span>Turn on Backup &amp; history</span>
         <span className="rounded-full bg-primary/15 px-2 py-0.5 text-[10px] text-primary">Optional backup</span>
       </div>
       <p className="mt-1 text-[11.5px] text-muted-foreground">
@@ -101,7 +101,7 @@ function VersionHistoryOptInBanner({
           onClick={() => void turnOn()}
           className="rounded-md bg-primary px-2.5 py-1 text-[11px] font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50"
         >
-          {busy ? 'Turning on…' : 'Turn on Version history'}
+          {busy ? 'Turning on…' : 'Turn on Backup & history'}
         </button>
         <button
           type="button"
@@ -174,16 +174,45 @@ function CheckoutFileReview(props: ReviewProps) {
       }
     : undefined
 
+  const [vhBannerOpen, setVhBannerOpen] = useState(false)
+  const canShowVhOptIn = Boolean(
+    vhStatus &&
+      !props.outsideGit &&
+      (vhStatus.state === 'blocked' || (vhStatus.state === 'off' && vhStatus.can_write)),
+  )
+  const vhHeaderToggle = canShowVhOptIn && vhStatus ? (
+    <button
+      type="button"
+      data-testid="vh-optin-toggle"
+      aria-expanded={vhBannerOpen}
+      onClick={() => setVhBannerOpen(open => !open)}
+      title="Save restore points and optional private online backup"
+      className={`inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+        vhBannerOpen
+          ? 'border-primary/40 bg-primary/10 text-primary'
+          : 'border-border bg-background text-muted-foreground hover:bg-muted hover:text-foreground'
+      }`}
+    >
+      <History className="h-3 w-3 shrink-0" aria-hidden="true" />
+      <span>Backup &amp; history · {vhStatus.state === 'blocked' ? 'Unavailable' : 'Off'}</span>
+      <ChevronDown className={`h-3 w-3 shrink-0 transition-transform ${vhBannerOpen ? 'rotate-180' : ''}`} aria-hidden="true" />
+    </button>
+  ) : null
+
   // The Changes tab always has the same bar (This chat · Not committed · Branch, Commit), owner 20 Nov.
   return repos.length && !props.outsideGit
     ? <GitReview initialRepoRoot={props.initialRepoRoot} workspacePath={props.workspacePath} sessionId={props.sessionId} tabId={props.tabId} repos={repos} recentRepos={recentRepos} onRefresh={() => setRevision(value => value + 1)} onBrowse={props.onBrowse} onAsk={props.onAsk} onSwitchToSimpleHistory={switchToSimple}
       renderChat={bar => <SnapshotReview {...props} allChat bar={bar} />} />
-    : <SnapshotReview {...props} toolbar={vhStatus && !props.outsideGit ? <VersionHistoryOptInBanner workspacePath={props.workspacePath} status={vhStatus} onEnabled={next => { setVhStatus(next); setRevision(value => value + 1) }} /> : props.toolbar} />
+    : <SnapshotReview
+        {...props}
+        headerExtra={vhHeaderToggle}
+        toolbar={canShowVhOptIn && vhBannerOpen && vhStatus ? <VersionHistoryOptInBanner workspacePath={props.workspacePath} status={vhStatus} onEnabled={next => { setVhBannerOpen(false); setVhStatus(next); setRevision(value => value + 1) }} /> : props.toolbar}
+      />
 }
 
 /** All requests and sends stay with that chat; the server resolves and
  * authorizes its saved boundaries. */
-function SnapshotReview({ reply, allChat = false, outsideGit = false, workspacePath, sessionId, tabId, onBrowse, bar, toolbar }: ReviewProps & { bar?: ReactNode }) {
+function SnapshotReview({ reply, allChat = false, outsideGit = false, workspacePath, sessionId, tabId, onBrowse, bar, toolbar, headerExtra }: ReviewProps & { bar?: ReactNode; headerExtra?: ReactNode }) {
   const reviewId = ''
   const [result, setResult] = useState<Result | null>(null)
   const [revision, refresh] = useReviewRevision()
@@ -291,6 +320,7 @@ function SnapshotReview({ reply, allChat = false, outsideGit = false, workspaceP
       <TooltipTrigger asChild><button type="button" aria-label="About saved changes" className={iconButton}><Info className="h-3.5 w-3.5" aria-hidden="true" /></button></TooltipTrigger>
       <TooltipContent side="bottom" align="start" className="max-w-64 text-xs">Saved project differences. Edits made outside AgentWorks at the same time can also appear.</TooltipContent>
     </Tooltip></TooltipProvider>} subtitle={reply ? (reply.historyScope ? 'Project changes' : 'During this turn') : outsideGit ? 'Files outside Git' : 'Changes in this chat'} actions={<>
+      {headerExtra}
       <HideTestsSwitch hide={hideTests} count={testFileCount} onChange={setHideTests} />
       <button type="button" aria-label="Refresh changes" title="Refresh" onClick={refresh} className={iconButton}><RefreshCw className="h-3.5 w-3.5" aria-hidden="true" /></button>
     </>} />}

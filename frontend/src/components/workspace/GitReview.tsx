@@ -177,7 +177,7 @@ export function GitReview({ workspacePath, sessionId, tabId, repos, recentRepos,
           onClick={() => void onSwitchToSimpleHistory()}
           className="inline-flex items-center gap-1 rounded border border-primary/35 bg-primary/10 px-1.5 py-0.5 text-[11px] font-medium text-primary hover:bg-primary/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
-          Simple Version history
+          Simple Backup &amp; history
         </button>
       )}
       <div className="ml-auto flex items-center gap-2">
@@ -246,7 +246,7 @@ export function GitReview({ workspacePath, sessionId, tabId, repos, recentRepos,
           onClick={() => void onSwitchToSimpleHistory()}
           className="inline-flex items-center gap-1 rounded border border-primary/35 bg-primary/10 px-1.5 py-0.5 text-[11px] font-medium text-primary hover:bg-primary/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
-          Simple Version history
+          Simple Backup &amp; history
         </button>
       )}
       <div className="ml-auto flex items-center gap-2">

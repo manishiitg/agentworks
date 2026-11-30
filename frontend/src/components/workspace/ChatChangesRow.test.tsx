@@ -227,11 +227,11 @@ it('#4941: renders Version history in the right menu for non-git and simple-mode
       onOpenVersionHistory={tab => openedTabs.push(tab || 'unsaved')}
     />,
   ))
-  expect(host.textContent).toContain('Version history')
+  expect(host.textContent).toContain('Backup & history')
   expect(host.textContent).toContain('Off')
   // Closed by default until clicked.
   expect(host.querySelector('[data-testid="rm-vh-optin"]')).toBeNull()
-  const toggleOff = [...host.querySelectorAll('button')].find(b => b.textContent?.includes('Version history'))!
+  const toggleOff = [...host.querySelectorAll('button')].find(b => b.textContent?.includes('Backup & history'))!
   act(() => toggleOff.click())
   expect(host.querySelector('[data-testid="rm-vh-optin"]')).not.toBeNull()
   await act(async () => {
@@ -301,7 +301,7 @@ it('#4941: renders Version history in the right menu for non-git and simple-mode
   } as unknown as CrewPanelSection
   act(() => root.render(<ChatChangesRow section={blockedSection} workspacePath="Crew/desktop" storageKey="test.vh-blocked" onOpen={() => {}} />))
   expect(host.querySelector('[data-testid="rm-vh-blocked"]')).toBeNull()
-  const toggleBlocked = [...host.querySelectorAll('button')].find(b => b.textContent?.includes('Version history'))!
+  const toggleBlocked = [...host.querySelectorAll('button')].find(b => b.textContent?.includes('Backup & history'))!
   act(() => toggleBlocked.click())
   expect(host.querySelector('[data-testid="rm-vh-blocked"]')?.textContent).toContain('Desktop folder')
   expect(host.querySelector('[data-testid="rm-vh-turn-on"]')).toBeNull()

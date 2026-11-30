@@ -159,7 +159,7 @@ export function DeveloperToolsSetting({
           <span className="min-w-11 rounded bg-emerald-500/15 px-1.5 py-0.5 text-center text-[10px] font-semibold text-emerald-600 dark:text-emerald-400">
             Always
           </span>
-          <span><strong className="font-medium text-foreground">Changes</strong>, <strong className="font-medium text-foreground">Files</strong>, and <strong className="font-medium text-foreground">Version history</strong></span>
+          <span><strong className="font-medium text-foreground">Changes</strong>, <strong className="font-medium text-foreground">Files</strong>, and <strong className="font-medium text-foreground">Backup &amp; history</strong></span>
         </li>
       </ul>
     </SettingsCard>
