@@ -1,13 +1,16 @@
 package server
 
 import (
-	"github.com/manishiitg/coding-agent-loop/agent_go/internal/filesnapshots"
+	"context"
 	"log"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/manishiitg/coding-agent-loop/agent_go/internal/filesnapshots"
 )
 
 // The Changes view asks for every checkout's status when it opens, on window focus and after each file tree reload.
@@ -20,11 +23,12 @@ import (
 // servers) read every checkout each time, as before.
 
 const (
-	workspaceGitReuseFor  = 3 * time.Minute
+	workspaceGitReuseFor  = 30 * time.Minute
 	workspaceGitWatchIdle = 10 * time.Minute
 	// A create, remove or rename this many folders below the watched folder or less can add or drop a checkout
 	// (search depth plus an agent worktree folder like .claude/worktrees/<name>).
-	workspaceGitListDepth = workspaceGitSearchDepth + 3
+	workspaceGitListDepth      = workspaceGitSearchDepth + 3
+	workspaceGitIgnoreCacheMax = 2048
 )
 
 // workspaceGitWatches: real folder the Changes view shows -> its watch.
@@ -51,12 +55,80 @@ type workspaceGitWatch struct {
 }
 
 type workspaceGitCached struct {
-	repo          workspaceGitRepo
-	gitDir        string
-	common        string
-	changes, read uint64 // fresh while read == changes
-	at            time.Time
-	has           bool
+	repo             workspaceGitRepo
+	gitDir           string
+	common           string
+	changes, read    uint64 // fresh while read == changes
+	at               time.Time
+	has              bool
+	ignored          map[string]bool // working-tree rel paths known gitignored and untracked
+	notIgnored       map[string]bool // working-tree rel paths known tracked or not gitignored
+	ignoredRescanDir map[string]bool // working-tree rel dirs known gitignored with zero tracked files
+}
+
+func (c *workspaceGitCached) clearIgnoreCache() {
+	c.ignored = nil
+	c.notIgnored = nil
+	c.ignoredRescanDir = nil
+}
+
+func (c *workspaceGitCached) rememberIgnoredPath(rel string, ignored bool) {
+	if ignored {
+		if len(c.ignored) >= workspaceGitIgnoreCacheMax {
+			c.ignored = nil
+		}
+		if c.ignored == nil {
+			c.ignored = make(map[string]bool)
+		}
+		c.ignored[rel] = true
+		delete(c.notIgnored, rel)
+		return
+	}
+	if len(c.notIgnored) >= workspaceGitIgnoreCacheMax {
+		c.notIgnored = nil
+	}
+	if c.notIgnored == nil {
+		c.notIgnored = make(map[string]bool)
+	}
+	c.notIgnored[rel] = true
+	delete(c.ignored, rel)
+}
+
+func (c *workspaceGitCached) rememberIgnoredRescanDir(rel string, ignored bool) {
+	if !ignored {
+		delete(c.ignoredRescanDir, rel)
+		return
+	}
+	if len(c.ignoredRescanDir) >= workspaceGitIgnoreCacheMax {
+		c.ignoredRescanDir = nil
+	}
+	if c.ignoredRescanDir == nil {
+		c.ignoredRescanDir = make(map[string]bool)
+	}
+	c.ignoredRescanDir[rel] = true
+}
+
+// workspaceGitPathIgnored reports whether rel inside git checkout dir is
+// gitignored AND untracked (git check-ignore -q without --no-index exits 0
+// only for ignored, untracked paths). Any error conservatively returns false.
+var workspaceGitPathIgnored = func(dir, rel string) bool {
+	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "git", "-C", dir, "check-ignore", "-q", "--", rel)
+	return cmd.Run() == nil
+}
+
+// workspaceGitDirIgnoredAndUntracked reports whether rel (a directory inside
+// git checkout dir) is gitignored AND contains zero tracked files. Any error
+// conservatively returns false.
+var workspaceGitDirIgnoredAndUntracked = func(dir, rel string) bool {
+	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	defer cancel()
+	if exec.CommandContext(ctx, "git", "-C", dir, "check-ignore", "-q", "--", rel+"/").Run() != nil {
+		return false
+	}
+	out, err := exec.CommandContext(ctx, "git", "-C", dir, "ls-files", "-z", "--", rel).Output()
+	return err == nil && len(out) == 0
 }
 
 // workspaceGitWatchFor is the watch of the folder at root, started on first use; nil when this system has no tree
@@ -168,10 +240,17 @@ func workspaceGitCloneRepo(repo workspaceGitRepo) workspaceGitRepo {
 }
 
 // note: a change at name (a full path under the watched folder) makes stale the checkouts it can affect.
+// Gitignored, untracked working-tree writes (for example server logs or build caches inside a checkout)
+// are skipped so continuous background noise does not invalidate cached Git status or reply snapshots.
 func (w *workspaceGitWatch) note(name string, structural bool) {
 	name = filepath.Clean(name)
+	type ignoreProbe struct {
+		dir string
+		rel string
+	}
+	var probes []ignoreProbe
+
 	w.mu.Lock()
-	defer w.mu.Unlock()
 	if structural {
 		if rel, err := filepath.Rel(w.root, name); err == nil && strings.Count(filepath.ToSlash(rel), "/") < workspaceGitListDepth {
 			w.listChanges++
@@ -179,7 +258,67 @@ func (w *workspaceGitWatch) note(name string, structural bool) {
 	}
 	marked := 0
 	for dir, c := range w.repos {
-		if workspaceGitChangeAffects(dir, c, name) {
+		if !workspaceGitChangeAffects(dir, c, name) {
+			continue
+		}
+		inGitMeta := (c.common != "" && workspaceGitUnder(name, c.common)) || (c.gitDir != "" && workspaceGitUnder(name, c.gitDir))
+		if inGitMeta {
+			base := filepath.Base(name)
+			if base == "index" || base == "exclude" || base == "config" {
+				c.clearIgnoreCache()
+			}
+			c.changes++
+			marked++
+			continue
+		}
+		if filepath.Base(name) == ".gitignore" {
+			c.clearIgnoreCache()
+			c.changes++
+			marked++
+			continue
+		}
+		if c.common == "" || name == dir {
+			c.changes++
+			marked++
+			continue
+		}
+		rel, err := filepath.Rel(dir, name)
+		if err != nil || rel == "." || strings.HasPrefix(rel, "..") {
+			c.changes++
+			marked++
+			continue
+		}
+		rel = filepath.ToSlash(rel)
+		if c.ignored[rel] {
+			continue
+		}
+		if c.notIgnored[rel] {
+			c.changes++
+			marked++
+			continue
+		}
+		probes = append(probes, ignoreProbe{dir: dir, rel: rel})
+	}
+	if marked > 3 {
+		w.logWide("change", name, marked)
+	}
+	w.mu.Unlock()
+
+	if len(probes) == 0 {
+		return
+	}
+	results := make([]bool, len(probes))
+	for i, p := range probes {
+		results[i] = workspaceGitPathIgnored(p.dir, p.rel)
+	}
+	w.mu.Lock()
+	for i, p := range probes {
+		c := w.repos[p.dir]
+		if c == nil {
+			continue
+		}
+		c.rememberIgnoredPath(p.rel, results[i])
+		if !results[i] {
 			c.changes++
 			marked++
 		}
@@ -187,6 +326,7 @@ func (w *workspaceGitWatch) note(name string, structural bool) {
 	if marked > 3 {
 		w.logWide("change", name, marked)
 	}
+	w.mu.Unlock()
 }
 
 // logWide names a change that made several checkouts read again (#3878 proof run: every checkout lost its reuse at
@@ -240,18 +380,66 @@ func workspaceGitUnder(name, dir string) bool {
 }
 
 // rescan: everything below name may have changed. The checkouts at, below or around it are read again; a folder
-// that holds no checkout's files leaves the others alone.
+// that holds no checkout's files (or is completely gitignored with zero tracked files) leaves the others alone.
 func (w *workspaceGitWatch) rescan(name string) {
 	name = filepath.Clean(name)
+	type dirProbe struct {
+		dir string
+		rel string
+	}
+	var probes []dirProbe
+
 	w.mu.Lock()
-	defer w.mu.Unlock()
 	if rel, err := filepath.Rel(w.root, name); err == nil && strings.Count(filepath.ToSlash(rel), "/") < workspaceGitListDepth {
 		w.listChanges++ // a checkout may have been added or removed below it
 	}
 	marked := 0
 	for dir, c := range w.repos {
-		if workspaceGitUnder(dir, name) || workspaceGitChangeAffects(dir, c, name) ||
-			(c.common != "" && workspaceGitUnder(c.common, name)) || (c.gitDir != "" && workspaceGitUnder(c.gitDir, name)) {
+		affects := workspaceGitUnder(dir, name) || workspaceGitChangeAffects(dir, c, name) ||
+			(c.common != "" && workspaceGitUnder(c.common, name)) || (c.gitDir != "" && workspaceGitUnder(c.gitDir, name))
+		if !affects {
+			continue
+		}
+		// Only skip a rescan strictly inside a checkout's working tree (not the
+		// checkout root or its Git metadata) when that subdirectory is gitignored
+		// with no tracked files.
+		inGitMeta := (c.common != "" && (workspaceGitUnder(name, c.common) || workspaceGitUnder(c.common, name))) ||
+			(c.gitDir != "" && (workspaceGitUnder(name, c.gitDir) || workspaceGitUnder(c.gitDir, name)))
+		if !inGitMeta && c.common != "" && name != dir && workspaceGitUnder(name, dir) {
+			if rel, err := filepath.Rel(dir, name); err == nil && rel != "." && !strings.HasPrefix(rel, "..") {
+				rel = filepath.ToSlash(rel)
+				if c.ignoredRescanDir[rel] {
+					continue
+				}
+				probes = append(probes, dirProbe{dir: dir, rel: rel})
+				continue
+			}
+		}
+		c.clearIgnoreCache()
+		c.changes++
+		marked++
+	}
+	if marked > 3 {
+		w.logWide("rescan", name, marked)
+	}
+	w.mu.Unlock()
+
+	if len(probes) == 0 {
+		return
+	}
+	results := make([]bool, len(probes))
+	for i, p := range probes {
+		results[i] = workspaceGitDirIgnoredAndUntracked(p.dir, p.rel)
+	}
+	w.mu.Lock()
+	for i, p := range probes {
+		c := w.repos[p.dir]
+		if c == nil {
+			continue
+		}
+		c.rememberIgnoredRescanDir(p.rel, results[i])
+		if !results[i] {
+			c.clearIgnoreCache()
 			c.changes++
 			marked++
 		}
@@ -259,6 +447,7 @@ func (w *workspaceGitWatch) rescan(name string) {
 	if marked > 3 {
 		w.logWide("rescan", name, marked)
 	}
+	w.mu.Unlock()
 }
 
 // overflow: the system dropped events, so every checkout is read again.
@@ -267,6 +456,7 @@ func (w *workspaceGitWatch) overflow() {
 	defer w.mu.Unlock()
 	w.listChanges++
 	for _, c := range w.repos {
+		c.clearIgnoreCache()
 		c.changes++
 	}
 	w.logWide("dropped_events", w.root, len(w.repos))

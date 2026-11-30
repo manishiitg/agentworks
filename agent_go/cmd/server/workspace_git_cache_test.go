@@ -2,8 +2,11 @@ package server
 
 import (
 	"encoding/json"
+	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
 
@@ -112,5 +115,116 @@ func TestWorkspaceGitReusedCleanCheckoutKeepsEmptyFileList(t *testing.T) {
 	out, err := json.Marshal(workspaceGitCloneRepo(workspaceGitRepo{Files: []workspaceGitFile{}}))
 	if err != nil || !strings.Contains(string(out), `"files":[]`) {
 		t.Fatalf("clean checkout: %s %v", out, err)
+	}
+}
+
+func TestWorkspaceGitWatchIgnoresGitignoredUntrackedNoise(t *testing.T) {
+	root := t.TempDir()
+	if real, err := filepath.EvalSymlinks(root); err == nil {
+		root = real
+	}
+	repo := filepath.Join(root, "app")
+	if err := os.MkdirAll(filepath.Join(repo, "logs"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(repo, "cache"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	runGit := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", repo}, args...)...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	runGit("init", "-q")
+	runGit("config", "user.email", "test@example.com")
+	runGit("config", "user.name", "Test")
+	if err := os.WriteFile(filepath.Join(repo, ".gitignore"), []byte("logs/\ncache/\n*.tmp\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "app.go"), []byte("package app\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "logs", "tracked.log"), []byte("tracked\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runGit("add", ".gitignore", "app.go")
+	runGit("add", "-f", "logs/tracked.log")
+	runGit("commit", "-q", "-m", "init")
+
+	gitDir := filepath.Join(repo, ".git")
+	w := &workspaceGitWatch{root: root, gen: 1, repos: map[string]*workspaceGitCached{}}
+	w.store(repo, w.begin(repo), workspaceGitRepo{Branch: "main"}, gitDir, gitDir)
+	snapWatch := crewSnapshotWatch{w: w}
+	tok0, ok := snapWatch.Token(repo)
+	if !ok {
+		t.Fatal("expected snapshot watch token")
+	}
+
+	var probes atomic.Int32
+	origIgnore := workspaceGitPathIgnored
+	workspaceGitPathIgnored = func(dir, rel string) bool {
+		probes.Add(1)
+		return origIgnore(dir, rel)
+	}
+	t.Cleanup(func() { workspaceGitPathIgnored = origIgnore })
+
+	// 1. Repeated writes to a gitignored untracked log file probe git once and never invalidate.
+	logFile := filepath.Join(repo, "logs", "server_debug.log")
+	w.note(logFile, false)
+	w.note(logFile, false)
+	w.note(logFile, false)
+	if probes.Load() != 1 {
+		t.Fatalf("expected 1 git check-ignore probe (cached after first), got %d", probes.Load())
+	}
+	if _, ok := w.cached(repo); !ok {
+		t.Fatal("gitignored untracked log write invalidated cached status")
+	}
+	if tok1, _ := snapWatch.Token(repo); tok1 != tok0 {
+		t.Fatalf("gitignored untracked log write changed snapshot token: %d -> %d", tok0, tok1)
+	}
+
+	// 2. Rescan of a completely ignored directory with zero tracked files (cache/) does not invalidate.
+	w.rescan(filepath.Join(repo, "cache"))
+	if _, ok := w.cached(repo); !ok {
+		t.Fatal("rescan of completely ignored untracked dir invalidated cached status")
+	}
+
+	// 3. Rescan of an ignored directory that contains a force-tracked file (logs/) MUST invalidate.
+	w.rescan(filepath.Join(repo, "logs"))
+	if _, ok := w.cached(repo); ok {
+		t.Fatal("rescan of ignored dir containing tracked file failed to invalidate")
+	}
+
+	// Re-store fresh cache and verify tracked file inside ignored dir invalidates via note().
+	w.store(repo, w.begin(repo), workspaceGitRepo{Branch: "main"}, gitDir, gitDir)
+	w.note(filepath.Join(repo, "logs", "tracked.log"), false)
+	if _, ok := w.cached(repo); ok {
+		t.Fatal("edit to force-tracked file inside ignored dir failed to invalidate")
+	}
+
+	// Re-store fresh cache and verify normal source edit invalidates.
+	w.store(repo, w.begin(repo), workspaceGitRepo{Branch: "main"}, gitDir, gitDir)
+	w.note(filepath.Join(repo, "app.go"), false)
+	if _, ok := w.cached(repo); ok {
+		t.Fatal("edit to tracked source file failed to invalidate")
+	}
+
+	// Re-store fresh cache, warm ignore cache for scratch.tmp, then edit .gitignore -> clears cache & invalidates.
+	w.store(repo, w.begin(repo), workspaceGitRepo{Branch: "main"}, gitDir, gitDir)
+	w.note(filepath.Join(repo, "scratch.tmp"), false)
+	if _, ok := w.cached(repo); !ok {
+		t.Fatal("gitignored *.tmp write invalidated cached status")
+	}
+	w.note(filepath.Join(repo, ".gitignore"), false)
+	if _, ok := w.cached(repo); ok {
+		t.Fatal("editing .gitignore failed to invalidate cached status")
+	}
+	w.mu.Lock()
+	cleared := len(w.repos[repo].ignored) == 0 && len(w.repos[repo].notIgnored) == 0
+	w.mu.Unlock()
+	if !cleared {
+		t.Fatal("editing .gitignore did not clear ignore cache")
 	}
 }

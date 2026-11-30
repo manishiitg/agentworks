@@ -716,6 +716,11 @@ type EventStore struct {
 	sessionBytes map[string]int64
 	// byteBudget is the per-session cap on estimated payload bytes; 0 means no byte cap.
 	byteBudget int64
+	// idleEvictAfter is how long a hydrated durable session may stay idle before
+	// its in-memory event slice is evicted back to SQLite; 0 disables eviction.
+	idleEvictAfter time.Duration
+	// lastActivity maps sessionID -> int64 UnixNano of the last read/write/subscribe.
+	lastActivity sync.Map
 	// turnPhaseEnabled turns on the server's turn-phase announcements (turn_phase.go). Off in a bare store, so code and tests that
 	// count a session's events see only the events they added; the server enables it on its own store.
 	turnPhaseEnabled bool
@@ -768,6 +773,7 @@ func NewEventStoreWithActivityCallback(maxEvents int, activityCallback ActivityC
 		thinkingRuns:        make(map[string]*thinkingRun),
 		maxEvents:           maxEvents,
 		byteBudget:          sessionEventByteBudget(),
+		idleEvictAfter:      sessionIdleEvictAfter(),
 		cleanupTicker:       time.NewTicker(5 * time.Minute), // Cleanup every 5 minutes
 		stopCh:              make(chan struct{}),
 		activityCallback:    activityCallback,
@@ -842,6 +848,14 @@ func (es *EventStore) hydrateSession(sessionID string) {
 		es.events[sessionID] = make([]Event, 0)
 	}
 	es.hydratedSessions[sessionID] = true
+	es.touchSessionActivity(sessionID)
+}
+
+func (es *EventStore) touchSessionActivity(sessionID string) {
+	if es == nil || sessionID == "" {
+		return
+	}
+	es.lastActivity.Store(sessionID, time.Now().UnixNano())
 }
 
 // SetSessionOwner records the user that owns a session's in-memory events.
@@ -913,6 +927,7 @@ func (es *EventStore) Subscribe(sessionID string) *Subscriber {
 	es.subscribersMu.Lock()
 	es.subscribers[sessionID] = append(es.subscribers[sessionID], sub)
 	es.subscribersMu.Unlock()
+	es.touchSessionActivity(sessionID)
 	return sub
 }
 
@@ -1095,6 +1110,7 @@ func (es *EventStore) appendEventUnheldWithRelease(sessionID string, event Event
 		es.events[sessionID] = make([]Event, 0)
 		es.sessionStartIndices[sessionID] = 0
 	}
+	es.touchSessionActivity(sessionID)
 	event.ensureExecutionOwnership(sessionID, es.events[sessionID])
 	es.stampExpectedClientUserMessage(sessionID, &event)
 	es.stampExpectedSender(sessionID, &event)
@@ -1447,23 +1463,45 @@ func (es *EventStore) VisitLastEventsNoHydrate(sessionID string, n int, visit fu
 	return false, seq
 }
 
-// LastEventsRaw is GetAllEventsRaw for callers that only look at the end of a session: it copies at most n of the newest
-// events, in order. A busy session holds tens of thousands of events, and the status polls ask about every session every
-// second, so copying all of them each time was most of the cost of a poll.
+// LastEventsRaw returns up to n of the newest events for sessionID in
+// chronological order without hydrating a cold durable session into EventStore
+// memory. Active/already-hydrated sessions are sliced directly from RAM; cold
+// durable sessions read only the bounded tail from the journal so GC can
+// immediately reclaim it.
 func (es *EventStore) LastEventsRaw(sessionID string, n int) []Event {
-	es.hydrateSession(sessionID)
-	es.mu.RLock()
-	defer es.mu.RUnlock()
-	src, ok := es.events[sessionID]
-	if !ok || n <= 0 {
+	if es == nil || strings.TrimSpace(sessionID) == "" || n <= 0 {
 		return nil
 	}
-	if n > len(src) {
-		n = len(src)
+	es.mu.RLock()
+	if es.hydratedSessions[sessionID] || len(es.events[sessionID]) > 0 {
+		src := es.events[sessionID]
+		if len(src) == 0 {
+			es.mu.RUnlock()
+			return nil
+		}
+		if n > len(src) {
+			n = len(src)
+		}
+		out := make([]Event, n)
+		copy(out, src[len(src)-n:])
+		es.mu.RUnlock()
+		return out
 	}
-	out := make([]Event, n)
-	copy(out, src[len(src)-n:])
-	return out
+	journal := es.durableJournal
+	es.mu.RUnlock()
+
+	if journal == nil {
+		return nil
+	}
+	es.adoptJournaledSession(sessionID)
+	if !es.sessionUsesDurableChatJournal(sessionID) {
+		return nil
+	}
+	persisted, err := journal.LoadTail(sessionID, n)
+	if err != nil || len(persisted) == 0 {
+		return nil
+	}
+	return persisted
 }
 
 // InitializeSession creates an empty event list for a session
@@ -1519,6 +1557,7 @@ type GetTerminalEventsResult struct {
 // Supports both forward polling (sinceIndex) and backward pagination (limit/offset)
 func (es *EventStore) GetEvents(sessionID string, opts GetEventsOptions) GetEventsResult {
 	es.hydrateSession(sessionID)
+	es.touchSessionActivity(sessionID)
 	es.mu.RLock()
 	defer es.mu.RUnlock()
 
@@ -1872,22 +1911,83 @@ func (es *EventStore) cleanupRoutine() {
 	}
 }
 
-// cleanupInactiveSessions removes sessions that haven't been active recently
+// cleanupInactiveSessions removes empty session entries and evicts hydrated
+// durable chat sessions that have been idle with no active subscribers.
 func (es *EventStore) cleanupInactiveSessions() {
-	// For now, we'll implement a simple cleanup based on event count
-	// In a real implementation, you might track last activity time
+	es.EvictIdleSessions(es.idleEvictAfter)
+}
+
+// EvictIdleSessions drops empty in-memory sessions and evicts hydrated durable
+// interactive chat sessions that have been idle for at least maxIdle with no
+// live SSE subscribers, no open turn, no unflushed thinking run, and no
+// in-flight append. Durable events remain safely in SQLite and re-hydrate on
+// demand if the session is later reopened.
+func (es *EventStore) EvictIdleSessions(maxIdle time.Duration) int {
+	if es == nil {
+		return 0
+	}
+	es.hydrateMu.Lock()
+	defer es.hydrateMu.Unlock()
+
+	es.appendLocksMu.Lock()
+	appending := make(map[string]bool, len(es.appendLocks))
+	for sid := range es.appendLocks {
+		appending[sid] = true
+	}
+	es.appendLocksMu.Unlock()
+
 	es.mu.Lock()
 	defer es.mu.Unlock()
+	es.subscribersMu.RLock()
+	defer es.subscribersMu.RUnlock()
+
+	now := time.Now()
+	evicted := 0
+	var freedBytes int64
+	hasJournal := es.durableJournal != nil
 
 	for sessionID, events := range es.events {
-		// Remove sessions with no events (inactive)
 		if len(events) == 0 {
 			delete(es.events, sessionID)
+			delete(es.hydratedSessions, sessionID)
 			delete(es.terminalEvents, sessionID)
+			delete(es.terminalEventsDirty, sessionID)
+			delete(es.sessionBytes, sessionID)
+			delete(es.sessionStartIndices, sessionID)
 			delete(es.nextSequence, sessionID)
 			delete(es.generationPositions, sessionID)
+			es.lastActivity.Delete(sessionID)
+			continue
 		}
+		if maxIdle <= 0 || !hasJournal {
+			continue
+		}
+		if es.persistenceClasses[sessionID] != SessionPersistenceInteractiveChat || !es.hydratedSessions[sessionID] {
+			continue
+		}
+		if len(es.subscribers[sessionID]) > 0 || es.thinkingRuns[sessionID] != nil || appending[sessionID] || es.TurnInProgress(sessionID) {
+			continue
+		}
+		if v, ok := es.lastActivity.Load(sessionID); ok {
+			if lastNano, ok := v.(int64); ok && now.Sub(time.Unix(0, lastNano)) < maxIdle {
+				continue
+			}
+		}
+		freedBytes += es.sessionBytes[sessionID]
+		delete(es.events, sessionID)
+		delete(es.hydratedSessions, sessionID)
+		delete(es.terminalEvents, sessionID)
+		delete(es.terminalEventsDirty, sessionID)
+		delete(es.sessionBytes, sessionID)
+		delete(es.sessionStartIndices, sessionID)
+		delete(es.generationPositions, sessionID)
+		es.lastActivity.Delete(sessionID)
+		evicted++
 	}
+	if evicted > 0 {
+		log.Printf("[MEM] event=evict_idle_sessions sessions=%d bytes_freed=%d remaining_sessions=%d", evicted, freedBytes, len(es.events))
+	}
+	return evicted
 }
 
 // Stop stops the event store and cleanup routine

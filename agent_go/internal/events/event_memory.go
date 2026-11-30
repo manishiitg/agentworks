@@ -5,6 +5,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/manishiitg/mcpagent/events"
 )
@@ -22,6 +23,12 @@ import (
 // 0 turns the byte cap off).
 const defaultSessionEventByteBudget = 32 << 20
 
+// defaultSessionIdleEvict is how long a hydrated durable chat session may sit
+// untouched with no live SSE subscribers before its in-memory event slice is
+// evicted back to SQLite (AGENTWORKS_EVENT_IDLE_EVICT_MINUTES overrides; 0
+// turns idle eviction off).
+const defaultSessionIdleEvict = 15 * time.Minute
+
 func sessionEventByteBudget() int64 {
 	if raw := strings.TrimSpace(os.Getenv("AGENTWORKS_EVENT_SESSION_MAX_MB")); raw != "" {
 		if mb, err := strconv.Atoi(raw); err == nil && mb >= 0 {
@@ -31,8 +38,18 @@ func sessionEventByteBudget() int64 {
 	return defaultSessionEventByteBudget
 }
 
+func sessionIdleEvictAfter() time.Duration {
+	if raw := strings.TrimSpace(os.Getenv("AGENTWORKS_EVENT_IDLE_EVICT_MINUTES")); raw != "" {
+		if mins, err := strconv.Atoi(raw); err == nil && mins >= 0 {
+			return time.Duration(mins) * time.Minute
+		}
+	}
+	return defaultSessionIdleEvict
+}
+
 // estimateEventBytes is a cheap estimate of the heap an event holds: the text it carries plus a fixed overhead. The heavy
-// payloads (terminal snapshots, tool results, messages) are measured; every other event counts as a small constant.
+// payloads (terminal snapshots, tool results, messages, and SQLite-replayed GenericEventData maps) are measured; every
+// other event counts as a small constant.
 func estimateEventBytes(event Event) int64 {
 	size := int64(512 + len(event.ID) + len(event.Type) + len(event.Error))
 	if event.Data == nil {
@@ -54,11 +71,46 @@ func estimateEventBytes(event Event) int64 {
 	case *events.LLMGenerationEndEvent:
 		size += int64(len(d.Content))
 	case *events.GenericEventData:
-		size += 1024
+		size += max(int64(1024), estimateGenericValueBytes(d.Data, 0))
 	default:
 		size += 1024
 	}
 	return size
+}
+
+func estimateGenericValueBytes(v any, depth int) int64 {
+	if v == nil || depth > 4 {
+		return 16
+	}
+	switch val := v.(type) {
+	case string:
+		return int64(len(val) + 16)
+	case []byte:
+		return int64(len(val) + 24)
+	case map[string]interface{}:
+		total := int64(64)
+		count := 0
+		for k, elem := range val {
+			total += int64(len(k)+24) + estimateGenericValueBytes(elem, depth+1)
+			count++
+			if count >= 256 {
+				break
+			}
+		}
+		return total
+	case []interface{}:
+		total := int64(24)
+		limit := len(val)
+		if limit > 256 {
+			limit = 256
+		}
+		for i := 0; i < limit; i++ {
+			total += estimateGenericValueBytes(val[i], depth+1)
+		}
+		return total
+	default:
+		return 24
+	}
 }
 
 // isReplaceTerminalSnapshot reports a terminal-pane snapshot that replaces the previous one of its terminal.
