@@ -1,0 +1,795 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"log"
+	"net/http"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/gorilla/mux"
+)
+
+// Pair work (#5108, owner 30 Nov): a temporary live session that the chat's owner starts
+// with chosen teammate(s) or Everyone on the Team, and stops manually (or auto-stops after
+// 2 hours of no messages). Completely separate from Share: works even on Only-me / Private
+// chats, and stopping Pair immediately reverts access to the chat's Share setting.
+const (
+	crewTeamPairIdleTimeout    = 2 * time.Hour
+	crewTeamPairRequestTTL     = 30 * time.Minute
+	crewTeamPairRequestMaxNote = 240
+	crewTeamPairTouchDebounce  = time.Minute
+)
+
+var (
+	errCrewPairForbidden    = errors.New("only the chat's owner can start or stop Pair")
+	errCrewPairTeamOff      = errors.New("turn on Team for this project first to Pair with teammates")
+	errCrewPairTerminal     = errors.New("Pair is not available for terminal agents")
+	errCrewPairEmptyPeople  = errors.New("choose at least one teammate or pick Everyone on Team")
+	errCrewPairInvalidScope = errors.New("scope must be chosen or whole_team")
+	errCrewPairNotVisible   = errors.New("this agent is not shared with you")
+)
+
+type crewTeamPairSession struct {
+	AgentID        string    `json:"agent_id"`
+	OwnerID        string    `json:"owner_id"`
+	Scope          string    `json:"scope"`            // "chosen" or "whole_team"
+	People         []string  `json:"people,omitempty"` // Team member user IDs when Scope == "chosen"
+	StartedAt      time.Time `json:"started_at"`
+	LastActivityAt time.Time `json:"last_activity_at"`
+}
+
+type crewTeamPairRequest struct {
+	ID          string    `json:"id"`
+	AgentID     string    `json:"agent_id"`
+	OwnerID     string    `json:"owner_id"`
+	RequesterID string    `json:"requester_id"`
+	Note        string    `json:"note,omitempty"`
+	CreatedAt   time.Time `json:"created_at"`
+	Status      string    `json:"status"` // "pending" or "declined"
+}
+
+// crewTeamTabPair is the active Pair state shown to the chat's owner and paired teammates.
+type crewTeamTabPair struct {
+	Active         bool                     `json:"active"`
+	Scope          string                   `json:"scope"`
+	People         []crewTeamAudiencePerson `json:"people,omitempty"`
+	StartedAt      string                   `json:"started_at,omitempty"`
+	LastActivityAt string                   `json:"last_activity_at,omitempty"`
+	ExpiresAt      string                   `json:"expires_at,omitempty"`
+}
+
+// crewTeamPairRequestView is a pending or declined Pair request projected for owner or requester.
+type crewTeamPairRequestView struct {
+	ID            string `json:"id"`
+	AgentID       string `json:"agent_id"`
+	AgentName     string `json:"agent_name,omitempty"`
+	OwnerID       string `json:"owner_id"`
+	RequesterID   string `json:"requester_id"`
+	RequesterName string `json:"requester_name,omitempty"`
+	Note          string `json:"note,omitempty"`
+	Status        string `json:"status"`
+	CreatedAt     string `json:"created_at,omitempty"`
+}
+
+func (p crewTeamPairSession) lastActivity() time.Time {
+	if !p.LastActivityAt.IsZero() {
+		return p.LastActivityAt
+	}
+	return p.StartedAt
+}
+
+func (p crewTeamPairSession) active(now time.Time) bool {
+	if strings.TrimSpace(p.AgentID) == "" || strings.TrimSpace(p.OwnerID) == "" {
+		return false
+	}
+	if p.Scope != crewTeamAudienceWholeTeam && len(p.People) == 0 {
+		return false
+	}
+	last := p.lastActivity()
+	if last.IsZero() {
+		return false
+	}
+	return now.Sub(last) < crewTeamPairIdleTimeout
+}
+
+func (p crewTeamPairSession) expiresAt() time.Time {
+	return p.lastActivity().Add(crewTeamPairIdleTimeout)
+}
+
+func (p crewTeamPairSession) allows(t crewTeam, viewer string, now time.Time) bool {
+	viewer = strings.TrimSpace(viewer)
+	if !p.active(now) || viewer == "" || viewer == p.OwnerID {
+		return false
+	}
+	if !crewPairViewerInScope(t, viewer) {
+		return false
+	}
+	if p.Scope == crewTeamAudienceWholeTeam {
+		return true
+	}
+	return slices.Contains(p.People, viewer)
+}
+
+func crewPairViewerInScope(t crewTeam, viewer string) bool {
+	if t.On && t.member(viewer) {
+		return true
+	}
+	if crewLivesOnServer(t.ProjectID) && (crewServerProjectBuilder(t.ProjectID, viewer) || crewServerProjectAudienceAllows(t.ProjectID, viewer)) {
+		return true
+	}
+	return false
+}
+
+func (t crewTeam) activePairForAgent(agentID string, now time.Time) (crewTeamPairSession, bool) {
+	if len(t.Pairs) == 0 || strings.TrimSpace(agentID) == "" {
+		return crewTeamPairSession{}, false
+	}
+	p, ok := t.Pairs[agentID]
+	if !ok || !p.active(now) {
+		return crewTeamPairSession{}, false
+	}
+	return p, true
+}
+
+func (t crewTeam) pairAllows(agentID, viewer string, now time.Time) bool {
+	p, ok := t.activePairForAgent(agentID, now)
+	if !ok {
+		return false
+	}
+	return p.allows(t, viewer, now)
+}
+
+func (t crewTeam) pairAllowsByOwnerTab(person, tab, viewer string, now time.Time) bool {
+	if len(t.Pairs) == 0 || strings.TrimSpace(viewer) == "" || viewer == person {
+		return false
+	}
+	reg, ok := t.registeredAgent(person, tab)
+	if !ok || reg.ID == "" {
+		return false
+	}
+	return t.pairAllows(reg.ID, viewer, now)
+}
+
+func (t crewTeam) hasActivePairForOwnerTab(person, tab string, now time.Time) bool {
+	if len(t.Pairs) == 0 {
+		return false
+	}
+	reg, ok := t.registeredAgent(person, tab)
+	if !ok || reg.ID == "" {
+		return false
+	}
+	_, active := t.activePairForAgent(reg.ID, now)
+	return active
+}
+
+func (t crewTeam) pairAllowsByOwnerKey(ctx context.Context, person, key, viewer string, now time.Time) bool {
+	if len(t.Pairs) == 0 || strings.TrimSpace(viewer) == "" || viewer == person {
+		return false
+	}
+	k := crewTeamRuleKey(ctx, t, person, strings.TrimSpace(key))
+	if reg, ok := t.registeredAgent(person, k); ok && reg.ID != "" {
+		return t.pairAllows(reg.ID, viewer, now)
+	}
+	return t.pairAllows(strings.TrimSpace(key), viewer, now)
+}
+
+// crewTeamPairAllowsFor checks whether viewer has an active Pair session on owner's chatKey in project.
+func crewTeamPairAllowsFor(ctx context.Context, project, owner, chatKey, viewer string) bool {
+	if IsLocalMode() || strings.TrimSpace(project) == "" || strings.TrimSpace(viewer) == "" || viewer == owner {
+		return false
+	}
+	t, err := readCrewTeam(project)
+	if err != nil {
+		return false
+	}
+	return t.pairAllowsByOwnerKey(ctx, owner, chatKey, viewer, time.Now().UTC())
+}
+
+func (t crewTeam) pairViewFor(agentID string, now time.Time) *crewTeamTabPair {
+	p, ok := t.activePairForAgent(agentID, now)
+	if !ok {
+		return nil
+	}
+	scope := p.Scope
+	if scope != crewTeamAudienceWholeTeam {
+		scope = crewTeamAudienceChosen
+	}
+	labels := crewTeamPersonLabels(t)
+	people := []crewTeamAudiencePerson{}
+	if scope == crewTeamAudienceChosen {
+		for _, id := range p.People {
+			if crewPairViewerInScope(t, id) {
+				people = append(people, crewTeamAudiencePerson{
+					UserID: id,
+					Name:   firstNonEmptyTrimmed(labels[id], crewPersonShortName(id)),
+				})
+			}
+		}
+		if len(people) == 0 {
+			return nil
+		}
+	}
+	return &crewTeamTabPair{
+		Active:         true,
+		Scope:          scope,
+		People:         people,
+		StartedAt:      p.StartedAt.UTC().Format(time.RFC3339),
+		LastActivityAt: p.lastActivity().UTC().Format(time.RFC3339),
+		ExpiresAt:      p.expiresAt().UTC().Format(time.RFC3339),
+	}
+}
+
+func (t crewTeam) pairDisplayNames(agentID string, now time.Time) (string, []string) {
+	v := t.pairViewFor(agentID, now)
+	if v == nil || !v.Active {
+		return "", nil
+	}
+	if v.Scope == crewTeamAudienceWholeTeam {
+		return crewTeamAudienceWholeTeam, nil
+	}
+	names := make([]string, 0, len(v.People))
+	for _, p := range v.People {
+		if p.Name != "" {
+			names = append(names, p.Name)
+		}
+	}
+	return crewTeamAudienceChosen, names
+}
+
+func (t crewTeam) pendingPairRequestsForOwner(ownerID string, now time.Time) []crewTeamPairRequestView {
+	if len(t.PairRequests) == 0 || strings.TrimSpace(ownerID) == "" {
+		return nil
+	}
+	labels := crewTeamPersonLabels(t)
+	out := []crewTeamPairRequestView{}
+	for _, req := range t.PairRequests {
+		if req.Status != "pending" || req.OwnerID != ownerID {
+			continue
+		}
+		if now.Sub(req.CreatedAt) > crewTeamPairRequestTTL {
+			continue
+		}
+		if !crewPairViewerInScope(t, req.RequesterID) {
+			continue
+		}
+		name := ""
+		if a, ok := t.Agents[req.AgentID]; ok {
+			name = a.Name
+		}
+		out = append(out, crewTeamPairRequestView{
+			ID:            req.ID,
+			AgentID:       req.AgentID,
+			AgentName:     name,
+			OwnerID:       req.OwnerID,
+			RequesterID:   req.RequesterID,
+			RequesterName: firstNonEmptyTrimmed(labels[req.RequesterID], crewPersonShortName(req.RequesterID)),
+			Note:          req.Note,
+			Status:        req.Status,
+			CreatedAt:     req.CreatedAt.UTC().Format(time.RFC3339),
+		})
+	}
+	return out
+}
+
+func (t crewTeam) pairRequestForTeammate(agentID, viewer string, now time.Time) *crewTeamPairRequestView {
+	if len(t.PairRequests) == 0 || strings.TrimSpace(agentID) == "" || strings.TrimSpace(viewer) == "" {
+		return nil
+	}
+	for _, req := range t.PairRequests {
+		if req.AgentID != agentID || req.RequesterID != viewer {
+			continue
+		}
+		if now.Sub(req.CreatedAt) > crewTeamPairRequestTTL {
+			continue
+		}
+		return &crewTeamPairRequestView{
+			ID:          req.ID,
+			AgentID:     req.AgentID,
+			OwnerID:     req.OwnerID,
+			RequesterID: req.RequesterID,
+			Note:        req.Note,
+			Status:      req.Status,
+			CreatedAt:   req.CreatedAt.UTC().Format(time.RFC3339),
+		}
+	}
+	return nil
+}
+
+func (t *crewTeam) pruneExpiredPairs(now time.Time) bool {
+	changed := false
+	for id, p := range t.Pairs {
+		if !p.active(now) {
+			delete(t.Pairs, id)
+			changed = true
+		}
+	}
+	if len(t.PairRequests) > 0 {
+		kept := t.PairRequests[:0]
+		for _, req := range t.PairRequests {
+			if now.Sub(req.CreatedAt) <= crewTeamPairRequestTTL {
+				kept = append(kept, req)
+			} else {
+				changed = true
+			}
+		}
+		t.PairRequests = kept
+	}
+	return changed
+}
+
+func sanitizePairPeople(t crewTeam, owner string, people []string) ([]string, error) {
+	out := []string{}
+	for _, id := range people {
+		id = strings.TrimSpace(id)
+		if id == "" || id == owner || id == crewTeamRowRunsAs(owner) || slices.Contains(out, id) {
+			continue
+		}
+		if !crewPairViewerInScope(t, id) {
+			return nil, errCrewTeamAudiencePerson
+		}
+		out = append(out, id)
+	}
+	if len(out) > crewTeamAudienceMaxPeople {
+		return nil, errCrewTeamAudiencePerson
+	}
+	return out, nil
+}
+
+var crewPairTouchLast sync.Map // key: project+"\x00"+agentID -> time.Time
+
+// touchCrewTeamPairActivity refreshes LastActivityAt on an active Pair session (debounced
+// to once per minute) so the 2-hour idle auto-stop timer resets on every message.
+func touchCrewTeamPairActivity(ctx context.Context, project, agentID string) {
+	if IsLocalMode() || strings.TrimSpace(project) == "" || strings.TrimSpace(agentID) == "" {
+		return
+	}
+	now := time.Now().UTC()
+	cacheKey := project + "\x00" + agentID
+	if prev, ok := crewPairTouchLast.Load(cacheKey); ok {
+		if last, ok := prev.(time.Time); ok && now.Sub(last) < crewTeamPairTouchDebounce {
+			return
+		}
+	}
+	_, err := updateCrewTeam(project, func(t *crewTeam) (bool, error) {
+		p, ok := t.activePairForAgent(agentID, now)
+		if !ok {
+			return false, nil
+		}
+		p.LastActivityAt = now
+		if t.Pairs == nil {
+			t.Pairs = map[string]crewTeamPairSession{}
+		}
+		t.Pairs[agentID] = p
+		return true, nil
+	})
+	if err == nil {
+		crewPairTouchLast.Store(cacheKey, now)
+	}
+}
+
+// setCrewTeamPairSession starts, updates, or stops a standalone Pair session on one of the
+// caller's own agents. Never modifies Share (InTeam / Rule).
+func setCrewTeamPairSession(ctx context.Context, project, owner, agentKey, action, scope string, people []string) (crewTeam, string, *crewTeamTabPair, error) {
+	action = strings.TrimSpace(strings.ToLower(action))
+	if action == "" {
+		action = "start"
+	}
+	if action != "start" && action != "stop" && action != "add" && action != "remove" {
+		return crewTeam{}, "", nil, errors.New("action must be start, stop, add, or remove")
+	}
+
+	actor := owner
+	if existing, err := readCrewTeam(project); err == nil {
+		actor = crewTeamRuleActor(existing, owner, agentKey)
+	}
+	_, agentID, err := crewTeamOwnAgent(ctx, project, actor, agentKey)
+	if err != nil {
+		return crewTeam{}, "", nil, errCrewPairForbidden
+	}
+
+	now := time.Now().UTC()
+	var view *crewTeamTabPair
+	saved, err := updateCrewTeam(project, func(t *crewTeam) (bool, error) {
+		if !t.On && !(crewLivesOnServer(project) && crewServerProjectBuilder(project, owner)) {
+			return false, errCrewPairTeamOff
+		}
+		if a, ok := t.Agents[agentID]; ok && a.Kind == "terminal" {
+			return false, errCrewPairTerminal
+		}
+		t.pruneExpiredPairs(now)
+		if t.Pairs == nil {
+			t.Pairs = map[string]crewTeamPairSession{}
+		}
+
+		switch action {
+		case "stop":
+			delete(t.Pairs, agentID)
+			log.Printf("[CREW_PAIR] project=%s event=pair_stop agent=%s owner=%s", project, agentID, logUsernameForUserID(owner))
+
+		case "start":
+			s := strings.TrimSpace(scope)
+			if s == "" {
+				if len(people) > 0 {
+					s = crewTeamAudienceChosen
+				} else {
+					s = crewTeamAudienceWholeTeam
+				}
+			}
+			if s != crewTeamAudienceChosen && s != crewTeamAudienceWholeTeam {
+				return false, errCrewPairInvalidScope
+			}
+			var list []string
+			if s == crewTeamAudienceChosen {
+				list, err = sanitizePairPeople(*t, owner, people)
+				if err != nil {
+					return false, err
+				}
+				if len(list) == 0 {
+					return false, errCrewPairEmptyPeople
+				}
+			}
+			prev, had := t.activePairForAgent(agentID, now)
+			startedAt := now
+			if had {
+				startedAt = prev.StartedAt
+			}
+			t.Pairs[agentID] = crewTeamPairSession{
+				AgentID:        agentID,
+				OwnerID:        owner,
+				Scope:          s,
+				People:         list,
+				StartedAt:      startedAt,
+				LastActivityAt: now,
+			}
+			// Starting Pair with matching requester(s) fulfills their pending Pair requests.
+			kept := t.PairRequests[:0]
+			for _, req := range t.PairRequests {
+				if req.AgentID == agentID && (s == crewTeamAudienceWholeTeam || slices.Contains(list, req.RequesterID)) {
+					continue
+				}
+				kept = append(kept, req)
+			}
+			t.PairRequests = kept
+			log.Printf("[CREW_PAIR] project=%s event=pair_start agent=%s owner=%s scope=%s people=%d", project, agentID, logUsernameForUserID(owner), s, len(list))
+
+		case "add":
+			addList, err := sanitizePairPeople(*t, owner, people)
+			if err != nil {
+				return false, err
+			}
+			if len(addList) == 0 {
+				return false, errCrewPairEmptyPeople
+			}
+			prev, had := t.activePairForAgent(agentID, now)
+			merged := []string{}
+			startedAt := now
+			if had {
+				startedAt = prev.StartedAt
+				merged = append(merged, prev.People...)
+			}
+			for _, id := range addList {
+				if !slices.Contains(merged, id) {
+					merged = append(merged, id)
+				}
+			}
+			t.Pairs[agentID] = crewTeamPairSession{
+				AgentID:        agentID,
+				OwnerID:        owner,
+				Scope:          crewTeamAudienceChosen,
+				People:         merged,
+				StartedAt:      startedAt,
+				LastActivityAt: now,
+			}
+			kept := t.PairRequests[:0]
+			for _, req := range t.PairRequests {
+				if req.AgentID == agentID && slices.Contains(merged, req.RequesterID) {
+					continue
+				}
+				kept = append(kept, req)
+			}
+			t.PairRequests = kept
+			log.Printf("[CREW_PAIR] project=%s event=pair_add agent=%s owner=%s people=%d", project, agentID, logUsernameForUserID(owner), len(merged))
+
+		case "remove":
+			prev, had := t.activePairForAgent(agentID, now)
+			if !had {
+				return false, nil
+			}
+			removeSet := map[string]bool{}
+			for _, id := range people {
+				removeSet[strings.TrimSpace(id)] = true
+			}
+			next := []string{}
+			for _, id := range prev.People {
+				if !removeSet[id] {
+					next = append(next, id)
+				}
+			}
+			if len(next) == 0 {
+				delete(t.Pairs, agentID)
+			} else {
+				prev.Scope = crewTeamAudienceChosen
+				prev.People = next
+				prev.LastActivityAt = now
+				t.Pairs[agentID] = prev
+			}
+			log.Printf("[CREW_PAIR] project=%s event=pair_remove agent=%s owner=%s remaining=%d", project, agentID, logUsernameForUserID(owner), len(next))
+		}
+		view = t.pairViewFor(agentID, now)
+		return true, nil
+	})
+	if err != nil {
+		return crewTeam{}, "", nil, err
+	}
+	return saved, agentID, view, nil
+}
+
+type crewPairRequestInput struct {
+	AgentID     string `json:"agent_id"`
+	Action      string `json:"action"` // request | cancel | approve | approve_everyone | decline
+	RequestID   string `json:"request_id,omitempty"`
+	RequesterID string `json:"requester_id,omitempty"`
+	Note        string `json:"note,omitempty"`
+}
+
+func mutateCrewTeamPairRequest(ctx context.Context, project, caller string, in crewPairRequestInput) (crewTeam, *crewTeamTabPair, *crewTeamPairRequestView, error) {
+	action := strings.TrimSpace(strings.ToLower(in.Action))
+	if action == "" {
+		action = "request"
+	}
+
+	// For a server project whose co-owner's agent isn't in team.json yet, register it first when requesting Pair.
+	if action == "request" && !IsLocalMode() && crewLivesOnServer(project) && crewServerProjectBuilder(project, caller) {
+		if _, sa, agentOwner, found := crewServerPairAgent(ctx, project, caller, strings.TrimSpace(in.AgentID)); found && agentOwner != "" && agentOwner != caller {
+			if _, ensuredID, err := crewServerEnsureOwnAgent(ctx, project, agentOwner, sa.ChatKey); err == nil && ensuredID != "" {
+				in.AgentID = ensuredID
+			}
+		}
+	}
+
+	now := time.Now().UTC()
+	var outPair *crewTeamTabPair
+	var outReq *crewTeamPairRequestView
+
+	saved, err := updateCrewTeam(project, func(t *crewTeam) (bool, error) {
+		if !crewPairViewerInScope(*t, caller) {
+			return false, errCrewPairNotVisible
+		}
+		t.pruneExpiredPairs(now)
+
+		switch action {
+		case "request":
+			agentID := strings.TrimSpace(in.AgentID)
+			a, ok := t.Agents[agentID]
+			if !ok || a.ID == "" || !a.InTeam || !a.Rule.chosen(caller) {
+				return false, errCrewPairNotVisible
+			}
+			if a.Kind == "terminal" {
+				return false, errCrewPairTerminal
+			}
+			owner := a.OwnerID
+			if maker := crewTeamProjectMaker(owner); maker != "" {
+				owner = maker
+			}
+			if owner == caller {
+				return false, errors.New("use Pair directly on your own chat")
+			}
+			note := strings.TrimSpace(in.Note)
+			if runes := []rune(note); len(runes) > crewTeamPairRequestMaxNote {
+				note = string(runes[:crewTeamPairRequestMaxNote])
+			}
+			req := crewTeamPairRequest{
+				ID:          "pair-req-" + uuid.NewString()[:8],
+				AgentID:     agentID,
+				OwnerID:     owner,
+				RequesterID: caller,
+				Note:        note,
+				CreatedAt:   now,
+				Status:      "pending",
+			}
+			replaced := false
+			for i := range t.PairRequests {
+				if t.PairRequests[i].AgentID == agentID && t.PairRequests[i].RequesterID == caller {
+					req.ID = t.PairRequests[i].ID
+					t.PairRequests[i] = req
+					replaced = true
+					break
+				}
+			}
+			if !replaced {
+				t.PairRequests = append(t.PairRequests, req)
+			}
+			outReq = t.pairRequestForTeammate(agentID, caller, now)
+			log.Printf("[CREW_PAIR] project=%s event=pair_request agent=%s requester=%s owner=%s", project, agentID, logUsernameForUserID(caller), logUsernameForUserID(owner))
+			return true, nil
+
+		case "cancel":
+			agentID := strings.TrimSpace(in.AgentID)
+			kept := t.PairRequests[:0]
+			changed := false
+			for _, req := range t.PairRequests {
+				if req.RequesterID == caller && (req.AgentID == agentID || (in.RequestID != "" && req.ID == in.RequestID)) {
+					changed = true
+					continue
+				}
+				kept = append(kept, req)
+			}
+			t.PairRequests = kept
+			if changed {
+				log.Printf("[CREW_PAIR] project=%s event=pair_request_cancel agent=%s requester=%s", project, agentID, logUsernameForUserID(caller))
+			}
+			return changed, nil
+
+		case "approve", "approve_everyone", "decline":
+			idx := -1
+			for i, req := range t.PairRequests {
+				if req.OwnerID != caller {
+					continue
+				}
+				if in.RequestID != "" && req.ID == in.RequestID {
+					idx = i
+					break
+				}
+				if in.AgentID != "" && req.AgentID == strings.TrimSpace(in.AgentID) && (in.RequesterID == "" || req.RequesterID == strings.TrimSpace(in.RequesterID)) {
+					idx = i
+					break
+				}
+			}
+			if idx < 0 {
+				return false, errors.New("pair request not found")
+			}
+			req := t.PairRequests[idx]
+			if action == "decline" {
+				t.PairRequests[idx].Status = "declined"
+				t.PairRequests[idx].CreatedAt = now
+				log.Printf("[CREW_PAIR] project=%s event=pair_request_declined agent=%s requester=%s owner=%s", project, req.AgentID, logUsernameForUserID(req.RequesterID), logUsernameForUserID(caller))
+				return true, nil
+			}
+			if t.Pairs == nil {
+				t.Pairs = map[string]crewTeamPairSession{}
+			}
+			prev, had := t.activePairForAgent(req.AgentID, now)
+			startedAt := now
+			if had {
+				startedAt = prev.StartedAt
+			}
+			if action == "approve_everyone" {
+				t.Pairs[req.AgentID] = crewTeamPairSession{
+					AgentID:        req.AgentID,
+					OwnerID:        caller,
+					Scope:          crewTeamAudienceWholeTeam,
+					StartedAt:      startedAt,
+					LastActivityAt: now,
+				}
+			} else {
+				people := []string{}
+				if had && prev.Scope == crewTeamAudienceChosen {
+					people = append(people, prev.People...)
+				}
+				if !slices.Contains(people, req.RequesterID) {
+					people = append(people, req.RequesterID)
+				}
+				scope := crewTeamAudienceChosen
+				if had && prev.Scope == crewTeamAudienceWholeTeam {
+					scope = crewTeamAudienceWholeTeam
+					people = nil
+				}
+				t.Pairs[req.AgentID] = crewTeamPairSession{
+					AgentID:        req.AgentID,
+					OwnerID:        caller,
+					Scope:          scope,
+					People:         people,
+					StartedAt:      startedAt,
+					LastActivityAt: now,
+				}
+			}
+			kept := t.PairRequests[:0]
+			for _, r := range t.PairRequests {
+				if r.AgentID == req.AgentID && (action == "approve_everyone" || r.RequesterID == req.RequesterID) {
+					continue
+				}
+				kept = append(kept, r)
+			}
+			t.PairRequests = kept
+			outPair = t.pairViewFor(req.AgentID, now)
+			log.Printf("[CREW_PAIR] project=%s event=pair_request_approved action=%s agent=%s requester=%s owner=%s", project, action, req.AgentID, logUsernameForUserID(req.RequesterID), logUsernameForUserID(caller))
+			return true, nil
+		}
+		return false, errors.New("unknown pair-request action")
+	})
+	if err != nil {
+		return crewTeam{}, nil, nil, err
+	}
+	return saved, outPair, outReq, nil
+}
+
+// handleCrewTeamPair is POST /api/crew-teams/{project}/pair.
+func (api *StreamingAPI) handleCrewTeamPair(w http.ResponseWriter, r *http.Request) {
+	if IsLocalMode() {
+		externalError(w, http.StatusConflict, "pair_needs_server", "Pair runs through your Team's server.")
+		return
+	}
+	claims := GetUserFromContext(r.Context())
+	if !crewChatWebsiteClaims(claims) {
+		externalError(w, http.StatusForbidden, "chat_signin_required", "Sign in through the app or website to manage Pair.")
+		return
+	}
+	project := strings.TrimSpace(mux.Vars(r)["project"])
+	var in struct {
+		AgentID  string   `json:"agent_id"`
+		AgentKey string   `json:"agent_key"`
+		Action   string   `json:"action"`
+		Scope    string   `json:"scope"`
+		People   []string `json:"people"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 32*1024)).Decode(&in); err != nil {
+		externalError(w, http.StatusBadRequest, "invalid_json", "Send a valid Pair request.")
+		return
+	}
+	key := firstNonEmptyTrimmed(in.AgentID, in.AgentKey)
+	if key == "" {
+		externalError(w, http.StatusBadRequest, "missing_agent", "Choose which chat to Pair.")
+		return
+	}
+	_, agentID, pair, err := setCrewTeamPairSession(r.Context(), project, claims.UserID, key, in.Action, in.Scope, in.People)
+	if err != nil {
+		status := http.StatusBadRequest
+		code := "pair_invalid"
+		switch {
+		case errors.Is(err, errCrewPairForbidden):
+			status, code = http.StatusForbidden, "pair_forbidden"
+		case errors.Is(err, errCrewPairTeamOff):
+			status, code = http.StatusConflict, "team_off"
+		case errors.Is(err, errCrewPairTerminal):
+			status, code = http.StatusForbidden, "pair_unsupported"
+		}
+		log.Printf("[CREW_PAIR] project=%s event=pair_refused user=%s agent=%q action=%s reason=%s", project, logUsernameForUserID(claims.UserID), key, in.Action, code)
+		externalError(w, status, code, err.Error())
+		return
+	}
+	externalJSON(w, map[string]any{
+		"ok":       true,
+		"agent_id": agentID,
+		"pair":     pair,
+	})
+}
+
+// handleCrewTeamPairRequest is POST /api/crew-teams/{project}/pair-request.
+func (api *StreamingAPI) handleCrewTeamPairRequest(w http.ResponseWriter, r *http.Request) {
+	if IsLocalMode() {
+		externalError(w, http.StatusConflict, "pair_needs_server", "Pair requests run through your Team's server.")
+		return
+	}
+	claims := GetUserFromContext(r.Context())
+	if !crewChatWebsiteClaims(claims) {
+		externalError(w, http.StatusForbidden, "chat_signin_required", "Sign in through the app or website to request Pair.")
+		return
+	}
+	project := strings.TrimSpace(mux.Vars(r)["project"])
+	var in crewPairRequestInput
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16*1024)).Decode(&in); err != nil {
+		externalError(w, http.StatusBadRequest, "invalid_json", "Send a valid Pair request.")
+		return
+	}
+	_, pair, reqView, err := mutateCrewTeamPairRequest(r.Context(), project, claims.UserID, in)
+	if err != nil {
+		status := http.StatusBadRequest
+		code := "pair_request_invalid"
+		if errors.Is(err, errCrewPairNotVisible) || errors.Is(err, errCrewPairTerminal) {
+			status, code = http.StatusForbidden, "pair_request_forbidden"
+		}
+		externalError(w, status, code, err.Error())
+		return
+	}
+	externalJSON(w, map[string]any{
+		"ok":      true,
+		"pair":    pair,
+		"request": reqView,
+	})
+}

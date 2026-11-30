@@ -25,7 +25,7 @@ import { timeAgo } from '../scheduler/scheduleRuns/helpers'
 import { NeedCard } from '../../products/work/ActivitySection'
 import type { TeamNeed, TeamNeedAnswer } from '../../products/work/TeamActivity'
 import type { TaskFileContent } from '../../products/work/TaskAttachments'
-import { teamError, teamRequest, type TeamTarget } from '../../products/work/teamApi'
+import { crewPairManage, crewPairRequest, teamError, teamRequest, type TeamPairRequest, type TeamTarget } from '../../products/work/teamApi'
 import { GlobalActivityMonitor, type OwnActivitySummary } from '../GlobalActivityMonitor'
 import { NeedsYouTray, type TrayTeamNeedEntry } from '../NeedsYouTray'
 
@@ -35,7 +35,7 @@ type Face = AvatarFields & { connection?: string; key: string; name: string; net
 
 
 type Member=AvatarFields&{name:string;connection?:string;faceKey?:string}
-type MonitorTeam={members:Map<string,Member>;overview?:TeamOverview;work?:TeamMonitorWork;key:string;name:string;network:string;networkId:string;faces:Face[];rows:Row[];needs:TeamNeed[];target:TeamTarget;open:()=>void}
+type MonitorTeam={members:Map<string,Member>;overview?:TeamOverview;work?:TeamMonitorWork;key:string;name:string;network:string;networkId:string;faces:Face[];rows:Row[];needs:TeamNeed[];pairRequests:TeamPairRequest[];target:TeamTarget;open:()=>void}
 const workingRow=(row:Row)=>row.activity==='running'||row.activity==='waiting'
 const newestTime=(team:MonitorTeam)=>Date.parse(team.work?.last_worked_at||'')||0
 
@@ -84,6 +84,8 @@ export function TeamMonitor() {
  const [byPerson,setByPerson]=useState(false)
  const [open,setOpen]=useState(false),[only,setOnly]=useState(''),[revision,setRevision]=useState(0)
  const [pairOpen,setPairOpen]=useState(false),[ownPairOpen,setOwnPairOpen]=useState(false),[pairToast,setPairToast]=useState<Row|null>(null)
+ const [pairReqToast,setPairReqToast]=useState<{key:string;team:MonitorTeam;req:TeamPairRequest}|null>(null)
+ const [answeringPairReqKeys,setAnsweringPairReqKeys]=useState<Set<string>>(()=>new Set()),[answeredPairReqKeys,setAnsweredPairReqKeys]=useState<Set<string>>(()=>new Set())
  const [endingPairKeys,setEndingPairKeys]=useState<Set<string>>(()=>new Set()),[endedPairKeys,setEndedPairKeys]=useState<Set<string>>(()=>new Set())
  const [activeTabId,setActiveTabId]=useState(()=>useChatStore.getState?.()?.activeTabId||'')
  const [mine,setMine]=useState<OwnActivitySummary>({working:0,needsInput:0,stuck:0,totalCount:0})
@@ -94,6 +96,7 @@ export function TeamMonitor() {
  const pairBtnRef=useRef<HTMLButtonElement>(null),pairPanelRef=useRef<HTMLDivElement>(null)
  const ownPairBtnRef=useRef<HTMLButtonElement>(null),ownPairPanelRef=useRef<HTMLDivElement>(null)
  const seenPairKeysRef=useRef<Set<string>|null>(null)
+ const seenPairReqKeysRef=useRef<Set<string>|null>(null)
  const [position,setPosition]=useState({left:0,top:0}),[ownPosition,setOwnPosition]=useState({left:0,top:0}),[pairPosition,setPairPosition]=useState({left:0,top:0}),[ownPairPosition,setOwnPairPosition]=useState({left:0,top:0})
  const closeOwn=useCallback(()=>setOwnOpen(false),[])
  useEffect(()=>useChatStore.subscribe?.((state,prev)=>{if(state.activeTabId!==prev.activeTabId)setActiveTabId(state.activeTabId||'')}),[])
@@ -118,7 +121,7 @@ export function TeamMonitor() {
    }
    const members=new Map<string,Member>()
    for(const p of live.people||[])if(!members.has(p.user_id))members.set(p.user_id,{...p,connection:source.connectionId,faceKey:p.you?undefined:personKey(p.user_id,p.device)})
-   found.set(key,{members,overview:live.overview,work:live.work,key,name:live.name||crew.name,network,networkId,faces:[...faces.values()],rows,needs:live.needs||[],target:{project:live.project_id||crew.id,connection:live.connection||source.connectionId},open:()=>openCrewTeam(source.connectionId,crew.id)})
+   found.set(key,{members,overview:live.overview,work:live.work,key,name:live.name||crew.name,network,networkId,faces:[...faces.values()],rows,needs:live.needs||[],pairRequests:(live.pair_requests||[]).filter(req=>req.status==='pending'),target:{project:live.project_id||crew.id,connection:live.connection||source.connectionId},open:()=>openCrewTeam(source.connectionId,crew.id)})
   }
   return [...found.values()].sort((a,b)=>Number((b.work?.working||0)>0)-Number((a.work?.working||0)>0)||newestTime(b)-newestTime(a)||a.name.localeCompare(b.name))
  },[sources,revision])
@@ -190,10 +193,9 @@ export function TeamMonitor() {
   if(!row.target||!row.id||endingPairKeys.has(row.key))return
   setEndingPairKeys(current=>new Set(current).add(row.key))
   try{
-   await teamRequest(row.target,'/agent-rule','POST',{agent_key:row.id,share:'team'})
+   await crewPairManage(row.target,{agent_id:row.id,action:'stop'})
    setEndedPairKeys(current=>new Set(current).add(row.key))
    if(ownPairRows.length<=1)setOwnPairOpen(false)
-   window.dispatchEvent(new Event('agentworks:team-updated'))
    window.setTimeout(()=>window.dispatchEvent(new Event('agentworks:team-updated')),1500)
   }catch(cause){
    useChatStore.getState?.()?.addToast?.(teamError(cause),'error')
@@ -201,13 +203,29 @@ export function TeamMonitor() {
    setEndingPairKeys(current=>{const next=new Set(current);next.delete(row.key);return next})
   }
  }
+ const answerPairReq=async(entry:{key:string;team:MonitorTeam;req:TeamPairRequest},action:'approve'|'approve_everyone'|'decline')=>{
+  if(answeringPairReqKeys.has(entry.key))return
+  setAnsweringPairReqKeys(current=>new Set(current).add(entry.key))
+  try{
+   await crewPairRequest(entry.team.target,{request_id:entry.req.id,agent_id:entry.req.agent_id,requester_id:entry.req.requester_id,action})
+   setAnsweredPairReqKeys(current=>new Set(current).add(entry.key))
+   setPairReqToast(current=>current?.key===entry.key?null:current)
+   window.setTimeout(()=>window.dispatchEvent(new Event('agentworks:team-updated')),1500)
+  }catch(cause){
+   useChatStore.getState?.()?.addToast?.(teamError(cause),'error')
+  }finally{
+   setAnsweringPairReqKeys(current=>{const next=new Set(current);next.delete(entry.key);return next})
+  }
+ }
  // People, not agents (owner, 27 Nov): someone running four agents is one person working.
  const workingPeople=new Set(workingRows.map(row=>row.personKey.slice(0,row.personKey.lastIndexOf(':')))).size
  const faces=[...new Map(teams.flatMap(team=>team.faces).map(face=>[face.key,face])).values()]
  const selected=faces.find(face=>face.key===only)
  const needs=teams.flatMap(team=>team.needs.map(need=>({team,need})))
+ const pairReqs=teams.flatMap(team=>team.pairRequests.map(req=>({key:`${team.key}:${req.id}`,team,req}))).filter(entry=>!answeredPairReqKeys.has(entry.key))
+ const pairReqSig=pairReqs.map(entry=>entry.key).join('|')
  const multi=new Set(teams.map(team=>team.networkId)).size>1
- const needsInput=needs.length
+ const needsInput=needs.length+pairReqs.length
  const hasOwn=mine.working>0||mine.needsInput>0
  const ownStuck=mine.stuck||0
  const ownTeamNeeds=useMemo<TrayTeamNeedEntry[]>(()=>needs.filter(({need})=>need.for_me).map(({team,need})=>({
@@ -225,7 +243,7 @@ export function TeamMonitor() {
  useEffect(()=>{if(!hasOwn)setOwnOpen(false)},[hasOwn])
  useEffect(()=>{if(pairRows.length<2)setPairOpen(false)},[pairRows.length])
  useEffect(()=>{if(!ownPairRows.length)setOwnPairOpen(false)},[ownPairRows.length])
- useEffect(()=>{seenPairKeysRef.current=null;setPairToast(null);setEndedPairKeys(new Set())},[viewerId])
+ useEffect(()=>{seenPairKeysRef.current=null;seenPairReqKeysRef.current=null;setPairToast(null);setPairReqToast(null);setEndedPairKeys(new Set());setAnsweredPairReqKeys(new Set())},[viewerId])
  useEffect(()=>{
   if(loading)return
   if(seenPairKeysRef.current===null){seenPairKeysRef.current=new Set(pairRows.map(row=>row.key));return}
@@ -233,6 +251,13 @@ export function TeamMonitor() {
   for(const row of pairRows)seenPairKeysRef.current.add(row.key)
   setPairToast(current=>fresh||(current&&pairRows.some(row=>row.key===current.key)&&!isPairActive(current)?current:null))
  },[loading,pairKeySig]) // eslint-disable-line react-hooks/exhaustive-deps
+ useEffect(()=>{
+  if(loading)return
+  if(seenPairReqKeysRef.current===null){seenPairReqKeysRef.current=new Set(pairReqs.map(entry=>entry.key));return}
+  const fresh=pairReqs.find(entry=>!seenPairReqKeysRef.current!.has(entry.key))
+  for(const entry of pairReqs)seenPairReqKeysRef.current.add(entry.key)
+  setPairReqToast(current=>fresh||(current&&pairReqs.some(entry=>entry.key===current.key)?current:null))
+ },[loading,pairReqSig]) // eslint-disable-line react-hooks/exhaustive-deps
  useEffect(()=>{
   if(!open&&!ownOpen&&!pairOpen&&!ownPairOpen)return
   const outside=(event:PointerEvent)=>{const target=event.target as Node;if(open&&!rootRef.current?.contains(target)&&!panelRef.current?.contains(target))setOpen(false);if(ownOpen&&!ownBtnRef.current?.contains(target)&&!ownPanelRef.current?.contains(target))setOwnOpen(false);if(pairOpen&&!pairBtnRef.current?.contains(target)&&!pairPanelRef.current?.contains(target))setPairOpen(false);if(ownPairOpen&&!ownPairBtnRef.current?.contains(target)&&!ownPairPanelRef.current?.contains(target))setOwnPairOpen(false)}
@@ -327,21 +352,21 @@ export function TeamMonitor() {
   {ownOpen&&createPortal(<div ref={ownPanelRef} role="dialog" aria-label="Your active work" style={ownPosition} className="fixed z-50 flex max-h-[75vh] w-[34rem] max-w-[calc(100vw-1.5rem)] flex-col overflow-hidden rounded-xl border border-border bg-popover p-1.5 shadow-xl"><div ref={setOwnSlot}/></div>,document.body)}
  </>
  // Owner's live Chat together pill (#4968): mirrors the teammate Join pill so the owner sees what is open for
- // teammates and can end it (back to Team) in one click.
+ // teammates and can switch it back to Full chat in one click.
  const soloOwnPair=ownPairRows.length===1?ownPairRows[0]:undefined
  const ownPairPill=ownPairRows.length>0&&<>
-  <button ref={ownPairBtnRef} type="button" onClick={()=>{setOpen(false);setOwnOpen(false);setPairOpen(false);setOwnPairOpen(v=>!v)}} aria-expanded={ownPairOpen} aria-label={soloOwnPair?`Your live Chat together: ${soloOwnPair.agent}`:'Your live Chat together sessions'} title="Your chat is live in Chat together — click to open or switch back to Full chat" className="hidden h-8 max-w-64 items-center gap-1.5 rounded-full border border-emerald-500/40 bg-emerald-500/10 px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-emerald-500/15 md:flex">
+  <button ref={ownPairBtnRef} type="button" onClick={()=>{setOpen(false);setOwnOpen(false);setPairOpen(false);setOwnPairOpen(v=>!v)}} aria-expanded={ownPairOpen} aria-label={soloOwnPair?`Your live Pairing: ${soloOwnPair.agent}`:'Your live Pairing sessions'} title="Your chat is live in Pair — click to open or stop pairing" className="hidden h-8 max-w-64 items-center gap-1.5 rounded-full border border-emerald-500/40 bg-emerald-500/10 px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-emerald-500/15 md:flex">
    <span aria-hidden="true" className="h-2 w-2 shrink-0 rounded-full bg-emerald-500 motion-safe:animate-pulse"/>
-   <span className="truncate">{soloOwnPair?`Chat together · ${soloOwnPair.agent}${soloOwnPair.presence_count?` · ${soloOwnPair.presence_count} here`:''}`:`${ownPairRows.length} Chat together live`}</span>
+   <span className="truncate">{soloOwnPair?`Pairing · ${soloOwnPair.agent}${soloOwnPair.presence_count?` · ${soloOwnPair.presence_count} here`:''}`:`${ownPairRows.length} Pairing live`}</span>
    <span aria-hidden="true" className="text-[10px] text-muted-foreground">▾</span>
   </button>
-  {ownPairOpen&&createPortal(<div ref={ownPairPanelRef} role="dialog" aria-label="Your live Chat together sessions" style={ownPairPosition} className="fixed z-50 flex max-h-[75vh] w-80 max-w-[calc(100vw-1.5rem)] flex-col gap-2 overflow-y-auto rounded-xl border border-border bg-popover p-2.5 shadow-xl">
+  {ownPairOpen&&createPortal(<div ref={ownPairPanelRef} role="dialog" aria-label="Your live Pairing sessions" style={ownPairPosition} className="fixed z-50 flex max-h-[75vh] w-80 max-w-[calc(100vw-1.5rem)] flex-col gap-2 overflow-y-auto rounded-xl border border-border bg-popover p-2.5 shadow-xl">
    <div className="flex items-start justify-between gap-2 px-0.5">
     <div>
-     <p className="text-xs font-semibold text-foreground">Chat together · Live</p>
-     <p className="text-[11px] text-muted-foreground">Teammates can message directly in these chats.</p>
+     <p className="text-xs font-semibold text-foreground">Pairing · Live</p>
+     <p className="text-[11px] text-muted-foreground">Auto-stops after 2 h idle. Stopping reverts to Share.</p>
     </div>
-    <button type="button" aria-label="Close your Chat together sessions" onClick={()=>setOwnPairOpen(false)} className="text-muted-foreground hover:text-foreground">×</button>
+    <button type="button" aria-label="Close your Pairing sessions" onClick={()=>setOwnPairOpen(false)} className="text-muted-foreground hover:text-foreground">×</button>
    </div>
    {ownPairRows.map(row=>{
     const ending=endingPairKeys.has(row.key)
@@ -354,30 +379,30 @@ export function TeamMonitor() {
      <p className="truncate text-[11px] text-muted-foreground">{row.crew}{row.activity==='running'?' · working':''}</p>
      <div className="flex items-center gap-1.5">
       <button type="button" onClick={()=>openOwnPair(row)} className="rounded-md border border-border bg-muted px-2.5 py-1 text-[11px] font-medium text-foreground hover:bg-muted/80">Open</button>
-      <button type="button" disabled={ending} onClick={()=>{void endOwnPair(row)}} className="rounded-md border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-1 text-[11px] font-medium text-emerald-700 hover:bg-emerald-500/20 disabled:opacity-50 dark:text-emerald-300">{ending?'Switching…':'End Chat together'}</button>
+      <button type="button" disabled={ending} onClick={()=>{void endOwnPair(row)}} className="rounded-md border border-destructive/40 bg-destructive/10 px-2.5 py-1 text-[11px] font-medium text-destructive hover:bg-destructive/15 disabled:opacity-50">{ending?'Stopping…':'Stop pairing'}</button>
      </div>
     </div>
    })}
   </div>,document.body)}
  </>
- // Top-bar Join pill (#4952): shown only when 1+ live Chat together session is open for you.
+ // Top-bar Join pill (#4952, #5108): shown only when 1+ live Pair session is open for you.
  const soloPair=pairRows.length===1?pairRows[0]:undefined
  const soloPairInChat=soloPair?isPairActive(soloPair):false
  const pairPill=pairRows.length>0&&<>
   {soloPair
-   ?<button type="button" onClick={()=>joinPair(soloPair)} aria-label={soloPairInChat?`In ${soloPair.person}'s ${soloPair.agent}`:`Join ${soloPair.person}'s ${soloPair.agent}`} title={soloPairInChat?`You are in ${soloPair.person}'s Chat together session`:`Join ${soloPair.person}'s Chat together session`} className={`hidden h-8 max-w-56 items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium transition-colors md:flex ${soloPairInChat?'border-primary/40 bg-primary/10 text-primary':'border-emerald-500/40 bg-emerald-500/10 text-foreground hover:bg-emerald-500/15'}`}>
+   ?<button type="button" onClick={()=>joinPair(soloPair)} aria-label={soloPairInChat?`In ${soloPair.person}'s ${soloPair.agent}`:`Join ${soloPair.person}'s ${soloPair.agent}`} title={soloPairInChat?`You are pairing in ${soloPair.person}'s chat`:`Join ${soloPair.person}'s Pair session`} className={`hidden h-8 max-w-56 items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium transition-colors md:flex ${soloPairInChat?'border-primary/40 bg-primary/10 text-primary':'border-emerald-500/40 bg-emerald-500/10 text-foreground hover:bg-emerald-500/15'}`}>
     <span aria-hidden="true" className="h-2 w-2 shrink-0 rounded-full bg-emerald-500 motion-safe:animate-pulse"/>
     <Avatar {...soloPair} name={soloPair.person} connection={soloPair.target?.connection} className="h-4 w-4 shrink-0 rounded-full text-[8px]"/>
     <span className="truncate">{soloPairInChat?`In ${soloPair.agent}`:`Join · ${soloPair.agent}`}</span>
    </button>
-   :<button ref={pairBtnRef} type="button" onClick={()=>{setOpen(false);setOwnOpen(false);setOwnPairOpen(false);setPairOpen(v=>!v)}} aria-expanded={pairOpen} aria-label="Open live Chat together sessions" className="hidden h-8 items-center gap-1.5 rounded-full border border-emerald-500/40 bg-emerald-500/10 px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-emerald-500/15 md:flex">
+   :<button ref={pairBtnRef} type="button" onClick={()=>{setOpen(false);setOwnOpen(false);setOwnPairOpen(false);setPairOpen(v=>!v)}} aria-expanded={pairOpen} aria-label="Open live Pairing sessions" className="hidden h-8 items-center gap-1.5 rounded-full border border-emerald-500/40 bg-emerald-500/10 px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-emerald-500/15 md:flex">
     <span aria-hidden="true" className="h-2 w-2 shrink-0 rounded-full bg-emerald-500 motion-safe:animate-pulse"/>
-    <span>{pairRows.length} Chat together · Join ▾</span>
+    <span>{pairRows.length} Pairing · Join ▾</span>
    </button>}
-  {pairOpen&&pairRows.length>1&&createPortal(<div ref={pairPanelRef} role="dialog" aria-label="Live Chat together sessions" style={pairPosition} className="fixed z-50 flex max-h-[75vh] w-80 max-w-[calc(100vw-1.5rem)] flex-col gap-1.5 overflow-y-auto rounded-xl border border-border bg-popover p-2 shadow-xl">
+  {pairOpen&&pairRows.length>1&&createPortal(<div ref={pairPanelRef} role="dialog" aria-label="Live Pairing sessions" style={pairPosition} className="fixed z-50 flex max-h-[75vh] w-80 max-w-[calc(100vw-1.5rem)] flex-col gap-1.5 overflow-y-auto rounded-xl border border-border bg-popover p-2 shadow-xl">
    <div className="flex items-center justify-between px-1 text-xs font-semibold">
-    <span>Chat together · Live now</span>
-    <button type="button" aria-label="Close Chat together list" onClick={()=>setPairOpen(false)} className="text-muted-foreground hover:text-foreground">×</button>
+    <span>Pairing · Live now</span>
+    <button type="button" aria-label="Close Pairing list" onClick={()=>setPairOpen(false)} className="text-muted-foreground hover:text-foreground">×</button>
    </div>
    {pairRows.map(row=>{
     const inIt=isPairActive(row)
@@ -395,13 +420,13 @@ export function TeamMonitor() {
    })}
   </div>,document.body)}
  </>
- const pairInviteToast=pairToast&&createPortal(<div role="status" aria-label="Chat together invitation" className="fixed bottom-4 right-4 z-50 flex w-80 max-w-[calc(100vw-2rem)] items-start gap-2.5 rounded-xl border border-emerald-500/40 bg-popover p-3 shadow-xl">
+ const pairInviteToast=pairToast&&createPortal(<div role="status" aria-label="Pairing invitation" className="fixed bottom-4 right-4 z-50 flex w-80 max-w-[calc(100vw-2rem)] items-start gap-2.5 rounded-xl border border-emerald-500/40 bg-popover p-3 shadow-xl">
   <span className="relative mt-0.5 inline-flex shrink-0">
    <Avatar {...pairToast} name={pairToast.person} connection={pairToast.target?.connection} className="h-6 w-6 shrink-0 rounded-full text-[10px]"/>
    <span aria-hidden="true" className="absolute -bottom-px -right-px h-2 w-2 rounded-full border border-popover bg-emerald-500"/>
   </span>
   <div className="min-w-0 flex-1">
-   <p className="truncate text-xs font-semibold text-foreground">{pairToast.person} started Chat together</p>
+   <p className="truncate text-xs font-semibold text-foreground">{pairToast.person} started pairing</p>
    <p className="mt-0.5 truncate text-[11px] text-muted-foreground">{pairToast.agent} · {pairToast.crew}</p>
    <div className="mt-2 flex items-center gap-1.5">
     <button type="button" onClick={()=>joinPair(pairToast)} className="rounded-md border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-500/20 dark:text-emerald-300">Join now</button>
@@ -409,14 +434,40 @@ export function TeamMonitor() {
    </div>
   </div>
  </div>,document.body)
+ const pairRequestToast=!pairToast&&pairReqToast&&createPortal(<div role="status" aria-label="Pair request" className="fixed bottom-4 right-4 z-50 flex w-80 max-w-[calc(100vw-2rem)] items-start gap-2.5 rounded-xl border border-amber-500/40 bg-popover p-3 shadow-xl">
+  <div className="min-w-0 flex-1">
+   <p className="truncate text-xs font-semibold text-foreground">{pairReqToast.req.requester_name||'A teammate'} asked to pair</p>
+   <p className="mt-0.5 truncate text-[11px] text-muted-foreground">{pairReqToast.req.agent_name||'Your chat'} · {pairReqToast.team.name}</p>
+   {pairReqToast.req.note&&<p className="mt-1 truncate text-[11px] text-foreground/90">“{pairReqToast.req.note}”</p>}
+   <div className="mt-2 flex flex-wrap items-center gap-1.5">
+    <button type="button" disabled={answeringPairReqKeys.has(pairReqToast.key)} onClick={()=>void answerPairReq(pairReqToast,'approve')} className="rounded-md border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-500/20 disabled:opacity-50 dark:text-emerald-300">Pair with {pairReqToast.req.requester_name||'them'}</button>
+    <button type="button" disabled={answeringPairReqKeys.has(pairReqToast.key)} onClick={()=>void answerPairReq(pairReqToast,'approve_everyone')} className="rounded-md border border-border bg-muted px-2 py-1 text-[11px] font-medium text-foreground hover:bg-muted/80 disabled:opacity-50">Everyone</button>
+    <button type="button" disabled={answeringPairReqKeys.has(pairReqToast.key)} onClick={()=>void answerPairReq(pairReqToast,'decline')} className="rounded-md px-2 py-1 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50">Not now</button>
+   </div>
+  </div>
+ </div>,document.body)
  if(!notice&&!teams.length&&!adminView.length)return <div ref={rootRef} className="flex items-center gap-1.5">{own}{ownPill}{needsTray}</div>
  return <div ref={rootRef} className="relative flex items-center gap-1.5" data-theme-team-working={workingRows.length>0?'true':'false'} data-theme-team-waiting={needsInput>0?'true':'false'}>
-  {own}{ownPill}{needsTray}{ownPairPill}{pairPill}{pairInviteToast}
+  {own}{ownPill}{needsTray}{ownPairPill}{pairPill}{pairInviteToast}{pairRequestToast}
   {/* Not on phones (owner, 27 Nov): the Team panel stays in each project. */}
   <button type="button" onClick={()=>{setOwnOpen(false);setNeedsOpen(false);setPairOpen(false);setOwnPairOpen(false);setOpen(v=>!v)}} aria-expanded={open} aria-label="Open Team monitor" className="hidden h-8 items-center gap-1.5 rounded-full border border-border px-2 text-xs text-muted-foreground hover:bg-muted md:flex">Team · <span>{workingPeople} working</span>{needsInput>0&&<span className="text-warning">· {needsInput} needs you</span>}</button>
   {open&&createPortal(<div ref={panelRef} role="dialog" aria-label="Team monitor" style={position} className="fixed z-50 flex max-h-[75vh] w-[25rem] max-w-[calc(100vw-1.5rem)] flex-col overflow-y-auto rounded-xl border border-border bg-popover p-2 shadow-xl">
    {selected?<><div className="flex items-center gap-2 border-b border-border px-1 pb-1">{avatar(selected)}<b className="text-xs">{selected.name}</b><span className="text-[10px] text-muted-foreground">{listed.length} agents</span><button type="button" aria-label="Back to all Teams" className="ml-auto text-xs" onClick={()=>setOnly('')}>×</button></div>{listed.map(rowView)}{!listed.length&&<p className="p-2 text-xs text-muted-foreground">{selected.name} hasn't added an agent to this Team yet.</p>}{listed.length>0&&<button type="button" onClick={askPerson} className="px-2 py-1 text-left text-xs text-primary">✦ Ask my agent to ask {selected.name}’s agents…</button>}</>:<>
-    {needs.length>0&&<section aria-label="Needs you"><h3 className={section}>Needs you</h3><ol className="divide-y divide-amber-500/20 rounded-lg border border-amber-500/40 bg-amber-50/60 dark:bg-amber-500/5">{needs.map(({team,need})=><NeedCard key={`${team.key}:${need.id}`} need={need} onAnswer={answer(team)} openFile={(need,file)=>teamRequest<TaskFileContent>(team.target,`/activity?task=${encodeURIComponent(need)}&file=${encodeURIComponent(file.id)}`)}/>)}</ol></section>}
+    {(needs.length>0||pairReqs.length>0)&&<section aria-label="Needs you"><h3 className={section}>Needs you</h3><ol className="divide-y divide-amber-500/20 rounded-lg border border-amber-500/40 bg-amber-50/60 dark:bg-amber-500/5">
+     {pairReqs.map(entry=>{
+      const busy=answeringPairReqKeys.has(entry.key)
+      return <li key={entry.key} className="p-2.5 text-xs">
+       <p className="font-semibold text-foreground">{entry.req.requester_name||'A teammate'} asked to pair on {entry.req.agent_name||'your chat'}</p>
+       <p className="mt-0.5 text-[11px] text-muted-foreground">{entry.team.name}{entry.req.note?` · “${entry.req.note}”`:''}</p>
+       <div className="mt-2 flex flex-wrap items-center gap-1.5">
+        <button type="button" disabled={busy} onClick={()=>void answerPairReq(entry,'approve')} className="rounded-md border border-emerald-500/40 bg-emerald-500/15 px-2 py-1 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-500/20 disabled:opacity-50 dark:text-emerald-300">Pair with {entry.req.requester_name||'them'}</button>
+        <button type="button" disabled={busy} onClick={()=>void answerPairReq(entry,'approve_everyone')} className="rounded-md border border-border bg-background px-2 py-1 text-[11px] font-medium text-foreground hover:bg-muted disabled:opacity-50">Everyone</button>
+        <button type="button" disabled={busy} onClick={()=>void answerPairReq(entry,'decline')} className="rounded-md px-2 py-1 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50">Not now</button>
+       </div>
+      </li>
+     })}
+     {needs.map(({team,need})=><NeedCard key={`${team.key}:${need.id}`} need={need} onAnswer={answer(team)} openFile={(need,file)=>teamRequest<TaskFileContent>(team.target,`/activity?task=${encodeURIComponent(need)}&file=${encodeURIComponent(file.id)}`)}/>)}
+    </ol></section>}
     <section aria-label="Your Teams">
      <div className="flex items-center px-2 pt-1"><h3 className="flex-1 text-[13px] font-semibold">Your Teams</h3><span role="radiogroup" aria-label="Group" className="inline-flex rounded-md bg-muted p-0.5 text-[11px]">{([[false,'By Team'],[true,'By person']] as const).map(([value,label])=><button key={label} type="button" role="radio" aria-checked={byPerson===value} onClick={()=>setByPerson(value)} className={`rounded px-2 py-0.5 ${byPerson===value?'bg-background text-foreground shadow-sm':'text-muted-foreground'}`}>{label}</button>)}</span></div>
      {summary&&<p className="px-2 pb-1 text-[11px] text-muted-foreground">{lead.includes('working')?<b className="font-semibold text-emerald-700 dark:text-emerald-400">{lead}</b>:lead}{rest.map(part=>` · ${part}`).join('')}</p>}

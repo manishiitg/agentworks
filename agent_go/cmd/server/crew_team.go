@@ -160,7 +160,11 @@ type crewTeam struct {
 	// On is the Team tab's switch (owner, 4 Nov): off, the roster stays saved but only the owner is in the team.
 	On     bool                               `json:"on"`
 	Agents map[string]crewTeamRegisteredAgent `json:"agents,omitempty"`
-	People []crewTeamPerson                   `json:"people"`
+	// Pairs and PairRequests store standalone live Pair sessions (#5108), separate from Share.
+	// Never exposed directly in viewLedger; projected per viewer via Agents/Live/PairRequests.
+	Pairs        map[string]crewTeamPairSession `json:"pairs,omitempty"`
+	PairRequests []crewTeamPairRequest          `json:"pair_requests,omitempty"`
+	People       []crewTeamPerson               `json:"people"`
 	// Projects are the online projects in this Team (#3664, crew_team_projects.go), changed only by their own route.
 	Projects []crewTeamProject `json:"projects,omitempty"`
 	// AgentDefaults is how a maker's new agents in an online project start, by their row owner
@@ -216,9 +220,26 @@ func pruneRemovedCrewTeamAgents(t *crewTeam) {
 		if online && t.hasProject(project) {
 			continue // an online project's agents stay while it is in the Team (#3664)
 		}
+		if crewServerProjectBuilder(t.ProjectID, a.OwnerID) {
+			continue // co-owners of a server project keep their agents even when Team is off (#4940, #5108)
+		}
 		if a.OwnerID != t.OwnerID && !slices.ContainsFunc(t.People, func(p crewTeamPerson) bool { return p.UserID == a.OwnerID }) {
 			delete(t.Agents, id)
 		}
+	}
+	for id, p := range t.Pairs {
+		if _, ok := t.Agents[id]; !ok || !p.active(time.Now().UTC()) {
+			delete(t.Pairs, id)
+		}
+	}
+	if len(t.PairRequests) > 0 {
+		kept := t.PairRequests[:0]
+		for _, req := range t.PairRequests {
+			if _, ok := t.Agents[req.AgentID]; ok {
+				kept = append(kept, req)
+			}
+		}
+		t.PairRequests = kept
 	}
 }
 
@@ -322,6 +343,7 @@ func writeCrewTeamWithAgents(t crewTeam, choices func(map[string]crewTeamRegiste
 			} else {
 				t.OnlineHome, t.RosterSource = latest.OnlineHome, latest.RosterSource
 				t.Agents = latest.Agents
+				t.Pairs, t.PairRequests = latest.Pairs, latest.PairRequests
 				if t.Revision <= latest.Revision {
 					t.Revision = latest.Revision + 1
 				}
@@ -445,6 +467,8 @@ func (t crewTeam) viewLedger(user string, writerLocked bool) crewTeam {
 		}
 	}
 	t.Agents = visible
+	t.Pairs = nil
+	t.PairRequests = nil
 	// The Mac pair is only the person's own routing fence.
 	t.People = slices.Clone(t.People)
 	for i := range t.People {

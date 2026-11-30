@@ -191,8 +191,8 @@ export type TeamTabAgent = AvatarFields & { kind?: string; client_build?:string;
   // When others ask (crew_when_others_ask.go): names only; personal marks the viewer's own sign-ins (sent only to them).
   uses: { name: string; kind: string; personal?: boolean }[]; uses_note?: string; when_others_ask: string; has_rule: boolean; can_edit_rule: boolean; when_others_line: string
   // Teammates see (crew_team_chat_private.go): on someone else's agent with a private chat, chat_private_line replaces the chat. watch_key is its
-  // tab's key where that differs. can_pair_write: server admits this viewer to send messages directly in Chat together (#4863).
-  chat_share: string; chat_private_line?: string; can_pair_write?: boolean; presence_count?: number; can_fork?: boolean; watch_key?: string
+  // tab's key where that differs. can_pair_write: server admits this viewer in an active Pair session (#5108).
+  chat_share: string; chat_private_line?: string; can_pair_write?: boolean; pair?: TeamPairState; pair_request?: TeamPairRequest; presence_count?: number; can_fork?: boolean; watch_key?: string
   /** The viewer's own agent is shared without a purpose or limits (#4715). */
   needs_setup?: boolean
   // The sharing list (crew_team_tab.go): its purpose and whether the viewer edits it (POST agent-rule {purpose}).
@@ -224,6 +224,8 @@ export type TeamTabView = {
   help?: { title: string; text: string }[]; help_ask?: string
   // The Team this server project's agents are shared through while its own Team is off (crew_team_tab.go).
   shared_in?: string
+  // Incoming Pair requests from teammates for this viewer's own agents (#5108).
+  pair_requests?: TeamPairRequest[]
 }
 /** unbound: the Mac app's own Crew before Mac online pairs it, so there is no Team on a server yet (Team is off). */
 export type TeamTabState = { view?: TeamTabView; target?: TeamTarget; unbound?: boolean; localSetups?: Record<string, TeamTabSetup>; error: string }
@@ -518,9 +520,46 @@ export type CrewSharePage = { options: CrewShareOption[]; slack?: CrewShareSlack
 export function crewSharePage(target: TeamTarget): Promise<CrewSharePage> {
   return teamRequest<CrewSharePage>({ project: target.project, connection: target.connection }, '/share')
 }
+export type TeamPairState = {
+  active: boolean
+  scope: 'chosen' | 'whole_team'
+  people?: { user_id: string; name: string }[]
+  started_at?: string
+  last_activity_at?: string
+  expires_at?: string
+}
+export type TeamPairRequest = {
+  id: string
+  agent_id: string
+  agent_name?: string
+  owner_id: string
+  requester_id: string
+  requester_name?: string
+  note?: string
+  status: 'pending' | 'declined'
+  created_at?: string
+}
 export type ChatPresencePerson = AvatarFields & { user_id: string; name: string; role: 'owner' | 'can_message' | 'watching' }
 export type PairQueuedMessage = { id: string; message: string; sender_label: string; can_cancel: boolean; started?: boolean }
 export type PairAttachment = { file_name: string; file_base64: string }
+/** Start, update, or stop a standalone Pair session on one of your own chats (#5108). Never changes Share. */
+export async function crewPairManage(
+  target: TeamTarget,
+  body: { agent_id?: string; agent_key?: string; action: 'start' | 'stop' | 'add' | 'remove'; scope?: 'chosen' | 'whole_team'; people?: string[] },
+): Promise<{ ok: boolean; agent_id: string; pair?: TeamPairState | null }> {
+  const res = await teamRequest<{ ok: boolean; agent_id: string; pair?: TeamPairState | null }>({ project: target.project, connection: target.connection }, '/pair', 'POST', body)
+  changed()
+  return res
+}
+/** Ask a teammate to Pair on a shared agent, cancel a pending request, or approve/decline an incoming request (#5108). */
+export async function crewPairRequest(
+  target: TeamTarget,
+  body: { agent_id?: string; action: 'request' | 'cancel' | 'approve' | 'approve_everyone' | 'decline'; request_id?: string; requester_id?: string; note?: string },
+): Promise<{ ok: boolean; pair?: TeamPairState | null; request?: TeamPairRequest | null }> {
+  const res = await teamRequest<{ ok: boolean; pair?: TeamPairState | null; request?: TeamPairRequest | null }>({ project: target.project, connection: target.connection }, '/pair-request', 'POST', body)
+  changed()
+  return res
+}
 /** Live people currently watching this shared chat (#4863), excluding the caller. */
 export function crewChatPresence(target: TeamTarget, agentId: string): Promise<{ people: ChatPresencePerson[] }> {
   return teamRequest<{ people: ChatPresencePerson[] }>({ project: target.project, connection: target.connection }, `/chat-presence?agent_id=${encodeURIComponent(agentId)}`)

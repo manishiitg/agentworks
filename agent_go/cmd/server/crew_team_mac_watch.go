@@ -347,10 +347,28 @@ func saveCrewMacTabs(project, person string, tabs []crewMacTeamTab) {
 	}
 }
 
-// crewMacTabsFor are this person's Mac agents as the viewer may see them: all of their own, never another person's
-// Only me ones.
+// crewMacTabsFor are this person's Mac agents as the viewer may see them: all of their own,
+// shared (non-Only-me) tabs, plus any Only-me tab that currently has an active Pair session
+// admitting viewer (or any active Pair session when viewer == "" for relay routing lookup).
 func crewMacTabsFor(ctx context.Context, person, project, viewer string) []crewMacTeamTab {
-	return slices.DeleteFunc(personMacTabs(ctx, person, project), func(t crewMacTeamTab) bool { return t.OnlyMe && viewer != person })
+	tabs := personMacTabs(ctx, person, project)
+	if viewer == person {
+		return tabs
+	}
+	team, teamErr := readCrewTeam(project)
+	now := time.Now().UTC()
+	return slices.DeleteFunc(tabs, func(tab crewMacTeamTab) bool {
+		if !tab.OnlyMe {
+			return false
+		}
+		if teamErr != nil {
+			return true
+		}
+		if viewer != "" {
+			return !team.pairAllowsByOwnerTab(person, tab.Tab, viewer, now)
+		}
+		return !team.hasActivePairForOwnerTab(person, tab.Tab, now)
+	})
 }
 
 // crewMacPeople are the people whose Mac holds agents of this Crew: its owner, and members on their Mac.
@@ -531,7 +549,7 @@ func (api *StreamingAPI) routeCrewMemberMacTabs(w http.ResponseWriter, r *http.R
 			add(crewMemberOwnMacTabRow(project, tab))
 		}
 	}
-	for _, tab := range personMacTabs(r.Context(), owner, project) {
+	for _, tab := range crewMacTabsFor(r.Context(), owner, project, caller) {
 		add(crewMacTabRow(project, tab))
 	}
 	for _, row := range crewTeamMacMemberTabs(r.Context(), project, caller) {
@@ -548,6 +566,7 @@ type crewMacTeamWatchKey struct{}
 type crewMacTeamWatch struct {
 	viewer                                    *UserClaims
 	project, conversation, person, tab, share string // share: what the person shared when this read began
+	paired                                    bool   // true when an active Pair session admitted this read
 }
 
 // Retain the original viewer for the lifetime of a relay read. Switching the
@@ -565,8 +584,19 @@ func crewMacTeamWatchAllowed(r *http.Request, project string) bool {
 		return false
 	}
 	person, tab := crewMacTeamConversation(r.Context(), project, watch.conversation)
+	if person != watch.person || tab != watch.tab {
+		return false
+	}
+	now := time.Now().UTC()
+	if t.pairAllowsByOwnerTab(person, tab, watch.viewer.UserID, now) {
+		return true
+	}
 	share := t.agentChatShareFor(r.Context(), watch.viewer.UserID, person, tab)
-	return person == watch.person && tab == watch.tab && share == watch.share && share != crewChatShareAgent
+	if watch.paired {
+		// Pair ended or expired: keep stream open only if Share itself allows reading this chat.
+		return t.agentInTeam(person, tab) && t.agentRule(person, tab).chosen(watch.viewer.UserID) && share != crewChatShareAgent
+	}
+	return t.agentInTeam(person, tab) && share == watch.share && share != crewChatShareAgent
 }
 
 func (api *StreamingAPI) crewMacTeamWatchContext(r *http.Request, project, conversation string) (*http.Request, bool) {
@@ -583,8 +613,12 @@ func (api *StreamingAPI) crewMacTeamWatchContext(r *http.Request, project, conve
 	if person == "" || person == viewer {
 		return r, false
 	}
-	log.Printf("[CREW_TEAM] project=%s event=member_watch user=%s of=%s tab=%s read=%s", project, logUsernameForUserID(viewer), logUsernameForUserID(person), tab, strings.TrimPrefix(r.URL.Path, "/api/sessions/"))
-	ctx := context.WithValue(r.Context(), crewMacTeamWatchKey{}, crewMacTeamWatch{viewer: claims, project: project, conversation: conversation, person: person, tab: tab, share: t.agentChatShare(r.Context(), person, tab)})
+	paired := t.pairAllowsByOwnerTab(person, tab, viewer, time.Now().UTC())
+	if !paired && (!t.agentInTeam(person, tab) || !t.agentRule(person, tab).chosen(viewer)) {
+		return r, false
+	}
+	log.Printf("[CREW_TEAM] project=%s event=member_watch user=%s of=%s tab=%s paired=%t read=%s", project, logUsernameForUserID(viewer), logUsernameForUserID(person), tab, paired, strings.TrimPrefix(r.URL.Path, "/api/sessions/"))
+	ctx := context.WithValue(r.Context(), crewMacTeamWatchKey{}, crewMacTeamWatch{viewer: claims, project: project, conversation: conversation, person: person, tab: tab, share: t.agentChatShare(r.Context(), person, tab), paired: paired})
 	return r.WithContext(context.WithValue(ctx, UserContextKey, &UserClaims{UserID: person, Username: person})), true
 }
 

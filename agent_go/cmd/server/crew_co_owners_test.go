@@ -661,17 +661,20 @@ func TestServerUnifiedAgentSharingAndInTeamRow(t *testing.T) {
 			t.Fatalf("new Only me agent leaked to owner: %+v", a)
 		}
 	}
-	// Co-owner changes their own agent to Chat together; owner sees CanPairWrite=true and pair-agent resolves.
-	shareWrite := "chat_together"
+	// Co-owner shares their agent with Team and starts a standalone Pair session (#5108); owner sees CanPairWrite=true.
+	shareTeam := "team"
 	purpose := "Helps with debugging"
 	limits := "Answer questions only"
 	if err := applyCrewTeamAgentRule(otherCtx, "team", "other", crewTeamAgentRuleChange{
 		Key:           otherChat.ConversationKey,
-		Share:         &shareWrite,
+		Share:         &shareTeam,
 		Purpose:       &purpose,
 		WhenOthersAsk: &limits,
 	}); err != nil {
 		t.Fatalf("co-owner agent-rule update failed: %v", err)
+	}
+	if _, _, pairView, err := setCrewTeamPairSession(otherCtx, "team", "other", otherChat.ConversationKey, "start", crewTeamAudienceWholeTeam, nil); err != nil || pairView == nil || !pairView.Active {
+		t.Fatalf("co-owner Pair start failed: err=%v pair=%+v", err, pairView)
 	}
 	teamRecord, err = readCrewTeam("team")
 	if err != nil {
@@ -684,15 +687,15 @@ func TestServerUnifiedAgentSharingAndInTeamRow(t *testing.T) {
 	ownerTab = crewTeamTabFor(ownerCtx, teamRecord, "owner")
 	sawPair := false
 	for _, a := range ownerTab.Agents {
-		if !a.Mine && a.WatchKey == otherChat.ConversationKey && a.ChatShare == crewChatShareWrite && a.CanPairWrite {
+		if !a.Mine && a.WatchKey == otherChat.ConversationKey && a.CanPairWrite && a.Pair != nil && a.Pair.Active {
 			sawPair = true
 		}
 	}
 	if !sawPair {
-		t.Fatalf("owner did not see Chat together on co-owner agent: %+v", ownerTab.Agents)
+		t.Fatalf("owner did not see active Pair on co-owner agent: %+v", ownerTab.Agents)
 	}
-	if _, a, _, ok := crewServerPairAgent(ownerCtx, "team", "owner", otherChat.ConversationKey); !ok || !crewChatShareWritable(a.Rule.ChatShare) {
-		t.Fatalf("crewServerPairAgent refused Chat together co-owner: ok=%v rule=%+v", ok, a.Rule)
+	if st, a, _, ok := crewServerPairAgent(ownerCtx, "team", "owner", otherChat.ConversationKey); !ok || !st.pairAllows(a.ID, "owner", time.Now().UTC()) {
+		t.Fatalf("crewServerPairAgent refused paired co-owner: ok=%v agent=%+v", ok, a)
 	}
 	// Browser-style unnamed Ask over seat: passes bridgeOrProductConversation and conversationShareErr.
 	otherAgent, err := f.api.registerHostedBridgeChat(otherCtx, "other", hostedBridgeBinding{Profile: crewProfileID, Project: "team", Chat: otherChat.ConversationKey})

@@ -1,6 +1,7 @@
 import { randomUUID } from '../../utils/randomUUID'
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
-import { ArrowUp, Copy, Loader2, Square } from 'lucide-react'
+import { ArrowUp, Copy, Loader2, Lock, Square } from 'lucide-react'
+import { openAppProduct } from '../../utils/appNavigation'
 import { Button } from '../../components/ui/Button'
 import { ChatComposerArea, ChatComposerAttachmentTiles, ChatComposerBand, ChatComposerControls, ChatComposerForm, ChatComposerTextarea, resizeChatComposerTextarea } from '../../components/chat/ChatComposer'
 import { ComposerAttachButton } from '../../components/chat/ComposerActionsMenu'
@@ -195,7 +196,7 @@ export function AgentAskThread({target,address,label,scope,thread='',enabled,sen
  </section>
 }
 
-const PAIR_ENDED_CODES = new Set(['chat_not_writable', 'chat_not_shared', 'chat_private', 'agent_not_found'])
+const PAIR_ENDED_CODES = new Set(['pair_ended_private', 'pair_ended_shared', 'chat_not_writable', 'chat_not_shared', 'chat_private', 'agent_not_found'])
 
 /** Optimistic user bubble for Chat together (#5070): shares the exact client_message_id the server stamps on
  * the durable team_pair event so useChatStore.reconcileDurableUserEchoes swaps it cleanly with zero duplicates. */
@@ -249,7 +250,7 @@ function createOptimisticPairUserMessage(
 function TeamPairComposer({
  tabId, target, agentId, name, person, place, working, runtime, onPairEnded,
 }: {
- tabId: string; target: TeamTarget; agentId: string; name: string; person: string; place: string; working: boolean; runtime?: AskAgentRuntime; onPairEnded: (message: string) => void
+ tabId: string; target: TeamTarget; agentId: string; name: string; person: string; place: string; working: boolean; runtime?: AskAgentRuntime; onPairEnded: (message: string, code?: string) => void
 }) {
  const authUser = useAuthStore(s => s.user)
  const viewerLabel = (authUser?.username || authUser?.email || 'You').split('@')[0].trim() || 'You'
@@ -269,7 +270,7 @@ function TeamPairComposer({
  const handlePairFailure = useCallback((cause: unknown) => {
   const failure = teamFailure(cause)
   if (PAIR_ENDED_CODES.has(failure.code)) {
-   endedRef.current(failure.message)
+   endedRef.current(failure.message, failure.code)
    if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent('agentworks:team-updated', { detail: { own: true } }))
    return true
   }
@@ -385,9 +386,9 @@ function TeamPairComposer({
     <div className="mb-1.5 flex items-center gap-1.5 px-0.5 text-[11px] text-muted-foreground">
      <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-emerald-500/35 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-medium leading-none text-emerald-700 dark:text-emerald-400">
       <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" aria-hidden="true" />
-      Chat together
+      Pairing
      </span>
-     <span className="min-w-0 truncate">Messages go straight into {person ? `${person}'s` : 'this'} live chat — everyone here sees them</span>
+     <span className="min-w-0 truncate">Messages go straight into {person ? `${person}'s` : 'this'} live chat · auto-stops after 2 h idle</span>
     </div>
     <ChatComposerForm product onSubmit={event => { event.preventDefault(); void send() }}>
      {files.length > 0 && <ChatComposerAttachmentTiles files={files} onRemove={index => setFiles(old => old.filter((_, at) => at !== index))} />}
@@ -453,7 +454,7 @@ function buildCatchMeUpPrompt(person: string, name: string, address: string, wor
  *   only while the agent is offline (prefer asking it live). */
 export function TeamAgentAsk({tabId,note}:{tabId:string;note?:string}) {
  const identity=useTeammateChatIdentity(tabId)
- const [pairEnded, setPairEnded] = useState<{ scope: string; message: string; revoked?: boolean } | null>(null)
+ const [pairEnded, setPairEnded] = useState<{ scope: string; message: string; revoked?: boolean; isPrivate?: boolean } | null>(null)
  const [quickRefresh, setQuickRefresh] = useState(0)
  const [pairCatchUp, setPairCatchUp] = useState<QuickAnswerItem | null>(null)
  const catchingUpRef = useRef(false)
@@ -475,16 +476,19 @@ export function TeamAgentAsk({tabId,note}:{tabId:string;note?:string}) {
   if (identity && wasPairScopeRef.current === pairScope) {
    wasPairScopeRef.current = ''
    const owner = identity.person || 'The owner'
-   const message = identity.readable
-    ? `${owner} ended Chat together — you can still read it and ask it.`
-    : `${owner} ended Chat together.`
-   setPairEnded(old => (old && old.scope === pairScope ? { scope: pairScope, message: old.message } : { scope: pairScope, message }))
+   const isPrivate = !identity.inTeam
+   const message = isPrivate
+    ? `${owner} stopped pairing. This chat is private again.`
+    : identity.readable
+     ? `${owner} stopped pairing — teammates can still ask and read this chat.`
+     : `${owner} stopped pairing.`
+   setPairEnded(old => (old && old.scope === pairScope ? { scope: pairScope, message: old.message, isPrivate: old.isPrivate ?? isPrivate } : { scope: pairScope, message, isPrivate }))
   } else if (pairEnded && pairEnded.scope === pairScope && pairEnded.revoked) {
-   setPairEnded({ scope: pairScope, message: pairEnded.message })
+   setPairEnded({ scope: pairScope, message: pairEnded.message, isPrivate: pairEnded.isPrivate })
   } else if (pairEnded && pairEnded.scope !== pairScope) {
    setPairEnded(null)
   }
- }, [canPairWriteNow, pairScope, identity?.person, identity?.readable]) // eslint-disable-line react-hooks/exhaustive-deps
+ }, [canPairWriteNow, pairScope, identity?.person, identity?.readable, identity?.inTeam]) // eslint-disable-line react-hooks/exhaustive-deps
 
  // One-click Catch me up (#5071): triggered from TeammateChatIdentity header on readable chats (Team, not private, and Chat together).
  useEffect(() => {
@@ -547,13 +551,21 @@ export function TeamAgentAsk({tabId,note}:{tabId:string;note?:string}) {
     />
    )}
    <TeamPairComposer tabId={tabId} target={ask.target} agentId={agentId} name={name} person={person} place={place} working={Boolean(working)} runtime={runtime}
-    onPairEnded={message => {
+    onPairEnded={(message, code) => {
      wasPairScopeRef.current = ''
-     setPairEnded({ scope: pairScope, message: message || `${person || 'The owner'} ended Chat together.`, revoked: true })
+     const isPrivate = code === 'pair_ended_private' || !identity.inTeam
+     setPairEnded({ scope: pairScope, message: message || (isPrivate ? `${person || 'The owner'} stopped pairing. This chat is private again.` : `${person || 'The owner'} stopped pairing — teammates can still ask and read this chat.`), revoked: true, isPrivate })
     }} />
   </>
  }
  const activePairEnded = pairEnded && pairEnded.scope === pairScope ? pairEnded : null
+ if (activePairEnded?.isPrivate || (!identity.inTeam && !canPairWrite && !readable)) {
+  return <div role="status" className="mx-3 my-3 flex items-center gap-3 rounded-xl border border-border bg-muted/40 px-4 py-3 text-xs text-foreground">
+   <Lock aria-hidden="true" className="h-4 w-4 shrink-0 text-muted-foreground" />
+   <span className="min-w-0 flex-1 font-medium">{activePairEnded?.message || `${person || 'The owner'} stopped pairing. This chat is private again.`}</span>
+   {identity.project && <button type="button" onClick={() => openAppProduct({ surface: 'work', id: identity.project! })} className="shrink-0 rounded-md border border-border bg-background px-2.5 py-1 text-xs font-medium text-foreground hover:bg-muted">Back to my chat</button>}
+  </div>
+ }
  const canQuick = Boolean(readable && ask.address && own.length)
  // Its chat can be read (Live chat, on the server), online or offline, and you have an agent of your own in this Team (#3577).
  const quick=canQuick?{agents:own,prompt:(question:string)=>`Answer my question from what ${person}'s agent ${name} has already said, without messaging that agent or ${person}: read its chat with read_agent_chat, or with your AgentWorks messages tool action "history" if you have no read_agent_chat (target ${ask.address}; search a few key words with query, then read the matching lines with line), answer in plain words, and say the answer comes from what ${name} said earlier, so the last few minutes may be missing. My question: ${question}`}:undefined

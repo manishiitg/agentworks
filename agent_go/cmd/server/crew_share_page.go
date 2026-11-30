@@ -418,21 +418,15 @@ const (
 // crewShareModeOptions are who can ask the agent, with their plain lines (owner, 1 Dec: a shared agent can always be
 // asked; reading the chat is the separate "Keep my chat private" switch, crewSharePrivateLine). Chat together stays
 // until Pair replaces it. An agent on a Mac answers only while that Mac is on, so its lines say so.
-func crewShareModeOptions(onMac, canPair bool) []crewShareChatOption {
+func crewShareModeOptions(onMac, _ bool) []crewShareChatOption {
 	team := "Teammates and their agents can ask it questions and hand it work."
-	chatTogether := "Teammates can read the chat and send messages directly in it, using this project's files and tools."
 	if onMac {
 		team += " It answers while your Mac is on."
-		chatTogether = "Teammates can read and send messages directly in this chat while your Mac is on. When your Mac is off, they can still read it."
 	}
-	opts := []crewShareChatOption{
+	return []crewShareChatOption{
 		{Value: crewShareOnlyMe, Label: "Only me", Line: "Nobody else can ask it or read its chat."},
 		{Value: crewShareTeam, Label: "Team", Line: team},
 	}
-	if canPair {
-		opts = append(opts, crewShareChatOption{Value: crewShareChatTogether, Label: "Chat together", Line: chatTogether})
-	}
-	return opts
 }
 
 // crewSharePrivateLine explains "Keep my chat private" as it is now.
@@ -838,12 +832,9 @@ func crewShareAgentSummary(teamOn bool, a crewTeamTabAgent) string {
 	} else {
 		line += "It helps them as it helps you, using your files, tools and signed-in apps, personal ones included. "
 	}
-	switch a.ChatShare {
-	case crewChatShareWrite:
-		line += "They can read and send messages directly in your chat while it's online. Only you can approve commands or change settings."
-	case crewChatShareLive:
+	if crewChatShareReadable(a.ChatShare) {
 		line += "They can also read your chat."
-	default:
+	} else {
 		line += "Your chat is private."
 	}
 	return line

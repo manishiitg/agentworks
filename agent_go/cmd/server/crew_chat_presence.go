@@ -217,7 +217,7 @@ func crewPresencePersonFor(t crewTeam, a crewTeamRegisteredAgent, viewer string)
 	switch {
 	case viewer == owner:
 		role = "owner"
-	case a.InTeam && a.Kind != "terminal" && a.Rule.chosen(viewer) && crewChatShareWritable(a.Rule.ChatShare):
+	case a.Kind != "terminal" && t.pairAllows(a.ID, viewer, time.Now().UTC()):
 		role = "can_message"
 	}
 	av := avatarFieldsFor(viewer, t.ProjectID)
@@ -355,7 +355,8 @@ func (api *StreamingAPI) handleCrewTeamChatPresence(w http.ResponseWriter, r *ht
 		owner = maker
 	}
 	if claims.UserID != owner {
-		if !a.InTeam || !a.Rule.chosen(claims.UserID) || !crewChatShareReadable(a.Rule.ChatShare) {
+		paired := t.pairAllows(a.ID, claims.UserID, time.Now().UTC())
+		if !paired && (!a.InTeam || !a.Rule.chosen(claims.UserID) || !crewChatShareReadable(a.Rule.ChatShare)) {
 			externalError(w, http.StatusForbidden, "chat_private", crewChatPrivateLine(owner))
 			return
 		}

@@ -94,9 +94,11 @@ type crewTeamTabAgent struct {
 	// What teammates see (crew_team_chat_private.go): on someone else's Agent only agent, ChatPrivateLine replaces the chat.
 	ChatShare       string `json:"chat_share"`
 	ChatPrivateLine string `json:"chat_private_line,omitempty"`
-	// CanPairWrite: the viewer may send messages directly into this teammate's live chat (#4863, Chat together).
-	CanPairWrite  bool `json:"can_pair_write,omitempty"`
-	PresenceCount int  `json:"presence_count,omitempty"`
+	// CanPairWrite: the viewer is currently in an active Pair session on this live chat (#5108).
+	CanPairWrite  bool                     `json:"can_pair_write,omitempty"`
+	Pair          *crewTeamTabPair         `json:"pair,omitempty"`
+	PairRequest   *crewTeamPairRequestView `json:"pair_request,omitempty"`
+	PresenceCount int                      `json:"presence_count,omitempty"`
 	// Who it is shared with, on the viewer's own agent only: whole_team or chosen, and the chosen current members.
 	Audience string                   `json:"audience,omitempty"`
 	People   []crewTeamAudiencePerson `json:"chosen_people,omitempty"`
@@ -176,6 +178,8 @@ type crewTeamTabReply struct {
 	// SharedIn names the Team a server project's agents are shared through when its own Team is off: the project is in
 	// that Team's Users, and the rows carry that Team's sharing, so the header shows it like a Mac Team agent's.
 	SharedIn string `json:"shared_in,omitempty"`
+	// PairRequests lists pending incoming Pair requests from teammates for this viewer's own agents (#5108).
+	PairRequests []crewTeamPairRequestView `json:"pair_requests,omitempty"`
 }
 
 type crewTeamTabOnlineProject struct {
@@ -466,18 +470,30 @@ func crewTeamTabFor(ctx context.Context, t crewTeam, viewer string) crewTeamTabR
 			row.WhenOthersAsk, row.HasRule, row.CanEditRule = rule.WhenOthersAsk, rule.WhenOthersAsk != "", mine
 			row.WhenOthersLine = crewTeamWhenOthersLine(rule, p.Name, mine)
 			row.ChatShare = t.agentChatShareFor(ctx, viewer, p.UserID, a.ChatKey)
+			pairNow := time.Now().UTC()
 			if mine {
 				row.Audience, row.People = rule.audienceName(), t.audiencePeople(rule)
 				row.NeedsSetup = a.InTeam && crewTeamAgentSetupMissing(a.Purpose, rule.WhenOthersAsk) != ""
+				if registered, ok := t.Agents[a.ID]; ok && registered.Kind != "terminal" {
+					row.Pair = t.pairViewFor(a.ID, pairNow)
+					row.CanPairWrite = row.Pair != nil
+					if row.CanPairWrite {
+						row.PresenceCount = len(crewChatPresence.snapshotFor(t.ProjectID, a.ID, viewer))
+					}
+				}
 			} else {
-				if row.ChatShare == crewChatShareAgent {
+				paired := t.pairAllows(a.ID, viewer, pairNow)
+				if row.ChatShare == crewChatShareAgent && !paired {
 					row.ChatPrivateLine = crewChatPrivateLine(p.UserID)
 				}
 				if registered, ok := t.Agents[a.ID]; ok {
 					row.CanFork = crewAgentSelfForkAdmit(t, viewer, registered) == nil
-					row.CanPairWrite = a.InTeam && crewChatShareWritable(row.ChatShare) && registered.Kind != "terminal"
+					row.CanPairWrite = paired && registered.Kind != "terminal"
 					if row.CanPairWrite {
+						row.Pair = t.pairViewFor(a.ID, pairNow)
 						row.PresenceCount = len(crewChatPresence.snapshotFor(t.ProjectID, a.ID, viewer))
+					} else if a.InTeam && registered.Kind != "terminal" {
+						row.PairRequest = t.pairRequestForTeammate(a.ID, viewer, pairNow)
 					}
 				}
 				if p.Owner && onMac && a.Tab == macDefaultTab {
@@ -491,6 +507,7 @@ func crewTeamTabFor(ctx context.Context, t crewTeam, viewer string) crewTeamTabR
 		}
 	}
 	out.Sync = crewTeamTabSyncFor(t, viewer)
+	out.PairRequests = t.pendingPairRequestsForOwner(viewer, time.Now().UTC())
 	out.CanAddFolder = view.CanManage
 	out.CanRemoveFolder = view.CanManage && viewer == t.OwnerID && len(t.Folder.Folders) > 1
 

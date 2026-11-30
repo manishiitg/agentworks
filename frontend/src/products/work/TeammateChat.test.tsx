@@ -145,26 +145,31 @@ it('shows a server-project co-owner chat when team.on is false and backend admit
  expect(textbox().disabled).toBe(false)
 })
 
-// #4976: Chat together (online) hides Quick answer / Use my agent, shows a clear Chat together strip,
-// and shows a clear notice when the owner turns Chat together off.
-it('hides Quick answer and Use my agent while Chat together is live and announces when the owner ends it',async()=>{
+// #4976 & #5108: Pairing (online) hides Quick answer / Use my agent, shows a clear Pairing strip,
+// announces when the owner stops pairing on a shared chat, and locks cleanly on a private chat.
+it('hides Quick answer and Use my agent while Pairing is live and announces when the owner stops it',async()=>{
  f.tabs.watch={name:'Peer agent',metadata:{agentProfileId:'work',agentProfileProjectId:'crew',agentProfileTabCanWrite:false,agentProfileTabOwnerID:'colleague',agentProfileTabOwnerName:'Colleague',agentProfileConversationKey:'peer-native'}}
- f.team={target:{project:'crew'},view:{team:{on:true},agents:[{id:'peer',name:'Peer agent',owner_name:'Colleague',place:'mac',activity:'idle',in_team:true,can_pair_write:true,chat_share:'write'},{id:'helper',name:'Helper',mine:true,in_team:true,address:'agent:viewer/helper'}],reachable:[{agent_id:'peer',online:true,chat_readable:true,address:'agent:colleague/review',can_pair_write:true}]}}
+ f.team={target:{project:'crew'},view:{team:{on:true},agents:[{id:'peer',name:'Peer agent',owner_name:'Colleague',place:'mac',activity:'idle',in_team:true,can_pair_write:true,chat_share:''},{id:'helper',name:'Helper',mine:true,in_team:true,address:'agent:viewer/helper'}],reachable:[{agent_id:'peer',online:true,chat_readable:true,address:'agent:colleague/review'}]}}
  await render()
  expect(host.querySelector('[role="radiogroup"]')).toBeNull()
- expect(host.textContent).toContain('Chat together')
- expect(host.textContent).toContain('everyone here sees them')
+ expect(host.textContent).toContain('Pairing')
+ expect(host.textContent).toContain('auto-stops after 2 h idle')
  expect(host.textContent).not.toContain('Quick answer')
  expect(host.textContent).not.toContain('Use my agent')
- // Owner turns Chat together off -> Team: teammate sees a clear ended notice.
- f.team={...f.team,view:{...f.team.view,agents:[{...f.team.view.agents[0],can_pair_write:false,chat_share:'live'},f.team.view.agents[1]],reachable:[{...f.team.view.reachable[0],can_pair_write:false}]}}
+ // Owner stops Pairing on shared chat: teammate sees aligned revert notice.
+ f.team={...f.team,view:{...f.team.view,agents:[{...f.team.view.agents[0],can_pair_write:false,chat_share:''},f.team.view.agents[1]],reachable:[{...f.team.view.reachable[0]}]}}
  await render()
- expect(host.querySelector('[role="status"]')?.textContent).toContain('Colleague ended Chat together')
- // Owner turns Chat together back on: notice clears and live composer returns.
- f.team={...f.team,view:{...f.team.view,agents:[{...f.team.view.agents[0],can_pair_write:true,chat_share:'write'},f.team.view.agents[1]],reachable:[{...f.team.view.reachable[0],can_pair_write:true}]}}
+ expect(host.querySelector('[role="status"]')?.textContent).toContain('Colleague stopped pairing — teammates can still ask and read this chat.')
+ // Owner starts Pairing back on: notice clears and live composer returns.
+ f.team={...f.team,view:{...f.team.view,agents:[{...f.team.view.agents[0],can_pair_write:true,chat_share:''},f.team.view.agents[1]],reachable:[{...f.team.view.reachable[0]}]}}
  await render()
  expect(host.querySelector('[role="status"]')).toBeNull()
- expect(host.textContent).toContain('Chat together')
+ expect(host.textContent).toContain('Pairing')
+ // Owner stops Pairing on a private (not in_team) chat: teammate sees locked private card instead of Ask box.
+ f.team={...f.team,view:{...f.team.view,agents:[{...f.team.view.agents[0],in_team:false,can_pair_write:false,chat_share:''},f.team.view.agents[1]],reachable:[]}}
+ await render()
+ expect(host.querySelector('[role="status"]')?.textContent).toContain('This chat is private again')
+ expect(host.textContent).toContain('Back to my chat')
 })
 
 // #5070: Chat together clears the box and paints an optimistic team_pair bubble immediately on send

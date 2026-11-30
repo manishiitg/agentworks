@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/manishiitg/coding-agent-loop/workspace/crewroot"
 )
@@ -297,6 +298,14 @@ func crewServerTeamTabFor(ctx context.Context, t crewTeam, viewer string, setups
 		if !inTeam {
 			row.NotSharedLine = crewTeamNotSharedLine(false)
 		}
+		pairNow := time.Now().UTC()
+		if reg.Kind != "terminal" {
+			row.Pair = t.pairViewFor(id, pairNow)
+			row.CanPairWrite = row.Pair != nil
+			if row.CanPairWrite {
+				row.PresenceCount = len(crewChatPresence.snapshotFor(t.ProjectID, id, viewer))
+			}
+		}
 		row.Setup = setups.setup(t, a, viewer, viewer, false)
 		out.Agents = append(out.Agents, row)
 	}
@@ -306,18 +315,21 @@ func crewServerTeamTabFor(ctx context.Context, t crewTeam, viewer string, setups
 	if err != nil {
 		return
 	}
+	pairNow := time.Now().UTC()
+	out.PairRequests = t.pendingPairRequestsForOwner(viewer, pairNow)
 	for _, tab := range tabs {
 		if tab.OwnerID == viewer || hiddenFromTabStrip(tab.Record.ConversationKey) || crewFunctionTabKey(tab.Record.ConversationKey) {
-			continue
-		}
-		admitted, rule := crewServerCoOwnerAdmits(t.ProjectID, tab.OwnerID, tab.Record.ConversationKey, viewer)
-		if !admitted {
 			continue
 		}
 		reg, registered := t.registeredAgent(tab.OwnerID, tab.Record.ConversationKey)
 		id := tab.Record.ConversationKey
 		if registered && reg.ID != "" {
 			id = reg.ID
+		}
+		admitted, rule := crewServerCoOwnerAdmits(t.ProjectID, tab.OwnerID, tab.Record.ConversationKey, viewer)
+		paired := t.pairAllows(id, viewer, pairNow)
+		if !admitted && !paired {
+			continue
 		}
 		ownerName := crewPersonShortName(tab.OwnerID)
 		name := crewDirectoryChatName(tab)
@@ -338,7 +350,7 @@ func crewServerTeamTabFor(ctx context.Context, t crewTeam, viewer string, setups
 			WatchKey:         tab.Record.ConversationKey,
 			Name:             name,
 			Detail:           ownerName,
-			InTeam:           true,
+			InTeam:           admitted,
 			OwnerID:          tab.OwnerID,
 			OwnerName:        ownerName,
 			Mine:             false,
@@ -353,34 +365,42 @@ func crewServerTeamTabFor(ctx context.Context, t crewTeam, viewer string, setups
 			Purpose:          tab.Identity.Purpose,
 			Examples:         tab.Identity.Examples,
 			ChatShare:        chatShare,
-			CanPairWrite:     crewChatShareWritable(chatShare) && reg.Kind != "terminal",
+			CanPairWrite:     paired && reg.Kind != "terminal",
 			Activity:         activity,
 			PlaceLabel:       crewServerAgentPlaceLabel,
 		}
-		if chatShare == crewChatShareAgent {
+		if row.CanPairWrite {
+			row.Pair = t.pairViewFor(id, pairNow)
+			row.PresenceCount = len(crewChatPresence.snapshotFor(t.ProjectID, id, viewer))
+		} else if admitted && reg.Kind != "terminal" {
+			row.PairRequest = t.pairRequestForTeammate(id, viewer, pairNow)
+		}
+		if chatShare == crewChatShareAgent && !paired {
 			row.ChatPrivateLine = crewChatPrivateLine(tab.OwnerID)
 		}
 		out.Agents = append(out.Agents, row)
-		out.Reachable = append(out.Reachable, crewTeamPanelReach{
-			crewTeamReachableAgent: crewTeamReachableAgent{
-				Purpose:          tab.Identity.Purpose,
-				Examples:         tab.Identity.Examples,
-				userAvatarFields: avatarFieldsFor(tab.OwnerID, t.ProjectID),
-				Team:             t.ProjectID,
-				ID:               id,
-				Kind:             "agent",
-				Name:             name,
-				PersonID:         tab.OwnerID,
-				Person:           ownerName,
-				Place:            "server",
-				Online:           true,
-				Activity:         activity,
-				ChatShare:        chatShare,
-				Audience:         rule.audienceName(),
-				Address:          address,
-				ChatReadable:     crewChatShareReadable(chatShare),
-			},
-		})
+		if admitted {
+			out.Reachable = append(out.Reachable, crewTeamPanelReach{
+				crewTeamReachableAgent: crewTeamReachableAgent{
+					Purpose:          tab.Identity.Purpose,
+					Examples:         tab.Identity.Examples,
+					userAvatarFields: avatarFieldsFor(tab.OwnerID, t.ProjectID),
+					Team:             t.ProjectID,
+					ID:               id,
+					Kind:             "agent",
+					Name:             name,
+					PersonID:         tab.OwnerID,
+					Person:           ownerName,
+					Place:            "server",
+					Online:           true,
+					Activity:         activity,
+					ChatShare:        chatShare,
+					Audience:         rule.audienceName(),
+					Address:          address,
+					ChatReadable:     crewChatShareReadable(chatShare),
+				},
+			})
+		}
 	}
 }
 

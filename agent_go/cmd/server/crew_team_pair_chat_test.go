@@ -30,6 +30,7 @@ func TestCrewTeamPairChatAdmissionAndOwnQueueCancel(t *testing.T) {
 	if err := defaultProjectOwners().Register(projectOwnerRecord{Product: "work", Folder: "pair-proj", OwnerID: "owner", ProjectID: "pair-proj"}); err != nil {
 		t.Fatal(err)
 	}
+	now := time.Now().UTC()
 	team := crewTeam{
 		ProjectID: "pair-proj",
 		OwnerID:   "owner",
@@ -45,7 +46,7 @@ func TestCrewTeamPairChatAdmissionAndOwnQueueCancel(t *testing.T) {
 				Name:    "Checkout refactor",
 				Place:   "server",
 				InTeam:  true,
-				Rule:    crewTeamAgentRule{ChatShare: crewChatShareWrite, Audience: crewTeamAudienceChosen, People: []string{"priya"}},
+				Rule:    crewTeamAgentRule{ChatShare: crewChatShareLive, Audience: crewTeamAudienceChosen, People: []string{"priya"}},
 			},
 			"team-agent-full": {
 				ID:      "team-agent-full",
@@ -66,7 +67,24 @@ func TestCrewTeamPairChatAdmissionAndOwnQueueCancel(t *testing.T) {
 				Kind:    "terminal",
 				Place:   "mac",
 				InTeam:  true,
-				Rule:    crewTeamAgentRule{ChatShare: crewChatShareWrite},
+				Rule:    crewTeamAgentRule{ChatShare: crewChatShareLive},
+			},
+		},
+		Pairs: map[string]crewTeamPairSession{
+			"team-agent-pair": {
+				AgentID:        "team-agent-pair",
+				OwnerID:        "owner",
+				Scope:          crewTeamAudienceChosen,
+				People:         []string{"priya"},
+				StartedAt:      now,
+				LastActivityAt: now,
+			},
+			"team-agent-term": {
+				AgentID:        "team-agent-term",
+				OwnerID:        "owner",
+				Scope:          crewTeamAudienceWholeTeam,
+				StartedAt:      now,
+				LastActivityAt: now,
 			},
 		},
 	}
@@ -92,12 +110,12 @@ func TestCrewTeamPairChatAdmissionAndOwnQueueCancel(t *testing.T) {
 		t.Fatalf("expected token refused, got %d %s", status, code)
 	}
 	// Non-chosen teammate refused.
-	if _, status, code, _ := admitCrewPairChat(reqAs("sam", "sam", false), "pair-proj", "team-agent-pair"); status != 403 || code != "chat_not_shared" {
+	if _, status, code, _ := admitCrewPairChat(reqAs("sam", "sam", false), "pair-proj", "team-agent-pair"); status != 403 || code != "pair_ended_private" {
 		t.Fatalf("expected non-chosen refused, got %d %s", status, code)
 	}
-	// Team, readable (not Chat together), refused for direct write.
-	if _, status, code, _ := admitCrewPairChat(reqAs("priya", "priya", false), "pair-proj", "team-agent-full"); status != 403 || code != "chat_not_writable" {
-		t.Fatalf("expected readable (not Chat together) write refused, got %d %s", status, code)
+	// Shared agent without active Pair refused for direct write with pair_ended_shared.
+	if _, status, code, _ := admitCrewPairChat(reqAs("priya", "priya", false), "pair-proj", "team-agent-full"); status != 403 || code != "pair_ended_shared" {
+		t.Fatalf("expected non-paired shared agent refused, got %d %s", status, code)
 	}
 	// Terminal agent refused.
 	if _, status, code, _ := admitCrewPairChat(reqAs("priya", "priya", false), "pair-proj", "team-agent-term"); status != 403 || code != "pair_unsupported" {
@@ -112,7 +130,6 @@ func TestCrewTeamPairChatAdmissionAndOwnQueueCancel(t *testing.T) {
 	ws, _ := newFakeWorkspaceServer(t)
 	t.Setenv("WORKSPACE_API_URL", ws.URL)
 	api := &StreamingAPI{}
-	now := time.Now().UTC()
 	turns := []queuedConversationTurn{
 		{
 			ID: "q-priya", UserID: "owner", SessionID: "sess-1", CreatedAt: now,
@@ -171,9 +188,9 @@ func TestCrewTeamPairChatAdmissionAndOwnQueueCancel(t *testing.T) {
 		{UserID: "sam", Name: "Sam", Active: true},
 	}
 	reachPriya := []crewTeamReachableAgent{
-		{ID: "team-agent-pair", Kind: "agent", Name: "Checkout refactor", Place: "server", Online: true, ChatShare: crewChatShareWrite},
+		{ID: "team-agent-pair", Kind: "agent", Name: "Checkout refactor", Place: "server", Online: true, ChatShare: crewChatShareLive},
 		{ID: "team-agent-full", Kind: "agent", Name: "Reader", Place: "server", Online: true, ChatShare: crewChatShareLive},
-		{ID: "team-agent-term", Kind: "agent", Name: "Terminal", Place: "mac", Online: true, ChatShare: crewChatShareWrite},
+		{ID: "team-agent-term", Kind: "agent", Name: "Terminal", Place: "mac", Online: true, ChatShare: crewChatShareLive},
 	}
 	livePriya := crewTeamLiveFrom(t.Context(), team, people, "priya", reachPriya)
 	byID := map[string]crewTeamLiveAgent{}
@@ -293,5 +310,139 @@ func TestCrewTeamPairChatAttributionStampsWithClientMessageID(t *testing.T) {
 	api.handleCrewTeamPairSend(rec, req)
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400 for invalid delivery_mode, got %d: %s", rec.Code, rec.Body.String())
+	}
+}
+
+// Protects #5108 standalone Pair session rules: pairing on an Only-me private chat admits only chosen teammate(s)
+// without changing Share, immediately revokes on stop or 2h idle expiry, and handles teammate Ask to pair requests.
+func TestCrewTeamPairSessionsPrivateExpiryAndRequests(t *testing.T) {
+	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
+	t.Setenv("MULTI_USER_MODE", "true")
+	withMemoryUserDirectory(t, `{"users":[
+		{"id":"owner","username":"alex","role":"creator","products":["work"]},
+		{"id":"priya","username":"priya","role":"creator","products":["work"]},
+		{"id":"sam","username":"sam","role":"creator","products":["work"]}
+	]}`)
+	if err := defaultProjectOwners().Register(projectOwnerRecord{Product: "work", Folder: "pair-priv", OwnerID: "owner", ProjectID: "pair-priv"}); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	team := crewTeam{
+		RegistryVersion: 1,
+		ProjectID:       "pair-priv",
+		OwnerID:         "owner",
+		Name:            "Private Pair",
+		On:              true,
+		People:          []crewTeamPerson{{UserID: "priya"}, {UserID: "sam"}},
+		Agents: map[string]crewTeamRegisteredAgent{
+			"team-agent-priv": {
+				ID:      "team-agent-priv",
+				OwnerID: "owner",
+				Tab:     "priv",
+				ChatKey: "pair-priv:chat:priv",
+				Name:    "Private scratch",
+				Place:   "server",
+				InTeam:  false,
+			},
+			"team-agent-shared": {
+				ID:      "team-agent-shared",
+				OwnerID: "owner",
+				Tab:     "shared",
+				ChatKey: "pair-priv:chat:shared",
+				Name:    "Shared helper",
+				Place:   "server",
+				InTeam:  true,
+				Rule:    crewTeamAgentRule{ChatShare: crewChatShareLive},
+			},
+		},
+		Pairs: map[string]crewTeamPairSession{
+			"team-agent-priv": {
+				AgentID:        "team-agent-priv",
+				OwnerID:        "owner",
+				Scope:          crewTeamAudienceChosen,
+				People:         []string{"priya"},
+				StartedAt:      now,
+				LastActivityAt: now,
+			},
+		},
+	}
+	if err := writeCrewTeamAgentFixture(team); err != nil {
+		t.Fatal(err)
+	}
+	reqAs := func(uid string) *http.Request {
+		r := httptest.NewRequest(http.MethodPost, "/api/crew-teams/pair-priv/pair-send", nil)
+		return r.WithContext(context.WithValue(r.Context(), UserContextKey, &UserClaims{UserID: uid, Username: uid, Provider: "web"}))
+	}
+
+	// Private Only-me chat paired with Priya admits Priya, refuses Sam, and leaves InTeam == false untouched.
+	if _, status, code, _ := admitCrewPairChat(reqAs("priya"), "pair-priv", "team-agent-priv"); status != 0 {
+		t.Fatalf("expected Priya admitted on paired private chat, got %d %s", status, code)
+	}
+	if _, status, code, _ := admitCrewPairChat(reqAs("sam"), "pair-priv", "team-agent-priv"); status != 403 || code != "pair_ended_private" {
+		t.Fatalf("expected Sam refused on private paired chat, got %d %s", status, code)
+	}
+	// Live projection includes the paired private chat for Priya (and owner) but never for Sam.
+	people := []crewTeamAgentsPerson{
+		{
+			UserID: "owner", Name: "Alex", Owner: true, Active: true,
+			Agents: []crewTeamAgent{
+				{ID: "team-agent-priv", Name: "Private scratch", ChatKey: "pair-priv:chat:priv", Tab: "priv", Place: "server", InTeam: false},
+				{ID: "team-agent-shared", Name: "Shared helper", ChatKey: "pair-priv:chat:shared", Tab: "shared", Place: "server", InTeam: true},
+			},
+		},
+		{UserID: "priya", Name: "Priya", Active: true},
+		{UserID: "sam", Name: "Sam", Active: true},
+	}
+	livePriya := crewTeamLiveFrom(t.Context(), team, people, "priya", nil)
+	foundPriv := false
+	for _, r := range append(livePriya.Agents, livePriya.Idle...) {
+		if r.ID == "team-agent-priv" && r.CanPairWrite {
+			foundPriv = true
+		}
+	}
+	if !foundPriv {
+		t.Fatalf("Priya should see paired private chat in live view, got %+v", livePriya)
+	}
+	liveSam := crewTeamLiveFrom(t.Context(), team, people, "sam", nil)
+	for _, r := range append(liveSam.Agents, liveSam.Idle...) {
+		if r.ID == "team-agent-priv" {
+			t.Fatalf("Sam must never see private paired chat, got %+v", r)
+		}
+	}
+	// 2-hour idle expiry immediately revokes access.
+	if _, err := updateCrewTeam("pair-priv", func(cur *crewTeam) (bool, error) {
+		p := cur.Pairs["team-agent-priv"]
+		p.StartedAt = now.Add(-3 * time.Hour)
+		p.LastActivityAt = now.Add(-crewTeamPairIdleTimeout - time.Minute)
+		cur.Pairs["team-agent-priv"] = p
+		return true, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, status, code, _ := admitCrewPairChat(reqAs("priya"), "pair-priv", "team-agent-priv"); status != 403 || code != "pair_ended_private" {
+		t.Fatalf("expected 2h idle expiry to revoke Priya with pair_ended_private, got %d %s", status, code)
+	}
+
+	// Teammate Ask to pair: refused on Only-me private agent, allowed on shared agent, and owner approve starts Pair.
+	if _, _, _, err := mutateCrewTeamPairRequest(t.Context(), "pair-priv", "sam", crewPairRequestInput{AgentID: "team-agent-priv", Action: "request"}); err == nil {
+		t.Fatal("expected pair request on private Only-me agent to be refused")
+	}
+	saved, _, reqView, err := mutateCrewTeamPairRequest(t.Context(), "pair-priv", "sam", crewPairRequestInput{AgentID: "team-agent-shared", Action: "request", Note: "debug checkout"})
+	if err != nil || reqView == nil || reqView.Status != "pending" || reqView.Note != "debug checkout" {
+		t.Fatalf("expected pending pair request, got err=%v view=%+v", err, reqView)
+	}
+	if pending := saved.pendingPairRequestsForOwner("owner", time.Now().UTC()); len(pending) != 1 || pending[0].RequesterID != "sam" {
+		t.Fatalf("owner should see 1 pending request from sam, got %+v", pending)
+	}
+	saved, pairView, _, err := mutateCrewTeamPairRequest(t.Context(), "pair-priv", "owner", crewPairRequestInput{RequestID: reqView.ID, Action: "approve"})
+	if err != nil || pairView == nil || !pairView.Active || pairView.Scope != crewTeamAudienceChosen {
+		t.Fatalf("expected owner approve to start Pair with sam, got err=%v pair=%+v", err, pairView)
+	}
+	if !saved.pairAllows("team-agent-shared", "sam", time.Now().UTC()) || saved.pairAllows("team-agent-shared", "priya", time.Now().UTC()) {
+		t.Fatalf("approved Pair should admit only sam, got %+v", saved.Pairs["team-agent-shared"])
+	}
+	if saved.Agents["team-agent-shared"].Rule.ChatShare != crewChatShareLive {
+		t.Fatalf("approving Pair must not alter Share rule, got %+v", saved.Agents["team-agent-shared"].Rule)
 	}
 }

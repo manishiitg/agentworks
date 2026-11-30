@@ -28,9 +28,13 @@ type crewTeamLiveAgent struct {
 	Private bool   `json:"private,omitempty"`
 	// CanFork: the viewer may fork this teammate's agent now (its chat is Live); the server's fork check decides.
 	CanFork bool `json:"can_fork,omitempty"`
-	// CanPairWrite: the viewer may join and message directly in this teammate's Chat together session (#4863, #4952).
-	CanPairWrite  bool   `json:"can_pair_write,omitempty"`
-	Online        bool   `json:"online,omitempty"`
+	// CanPairWrite: the viewer is currently in an active Pair session on this live chat (#5108).
+	CanPairWrite  bool             `json:"can_pair_write,omitempty"`
+	Pair          *crewTeamTabPair `json:"pair,omitempty"`
+	PairScope     string           `json:"pair_scope,omitempty"`
+	PairNames     []string         `json:"pair_names,omitempty"`
+	PairExpiresAt string           `json:"pair_expires_at,omitempty"`
+	Online        bool             `json:"online,omitempty"`
 	Place         string `json:"place,omitempty"`
 	WatchKey      string `json:"watch_key,omitempty"`
 	PresenceCount int    `json:"presence_count,omitempty"`
@@ -70,9 +74,10 @@ type crewTeamLiveView struct {
 	ProjectID      string               `json:"project_id"`
 	LocalProjectID string               `json:"local_project_id,omitempty"`
 	Connection     string               `json:"connection,omitempty"`
-	Name         string               `json:"name"`
-	Needs        []*crewWorkNeed      `json:"needs"`
-	Recent       *crewTeamFeedItem    `json:"recent"`
+	Name         string                    `json:"name"`
+	Needs        []*crewWorkNeed           `json:"needs"`
+	PairRequests []crewTeamPairRequestView `json:"pair_requests,omitempty"`
+	Recent       *crewTeamFeedItem         `json:"recent"`
 	Network      string               `json:"network,omitempty"`
 	NetworkID    string               `json:"network_id,omitempty"`
 	Agents       []crewTeamLiveAgent  `json:"agents"`
@@ -99,6 +104,8 @@ func crewTeamLiveFrom(ctx context.Context, t crewTeam, people []crewTeamAgentsPe
 	activity := crewTeamActivityFor(ctx, t, viewer)
 	out.Recent = activity.CollapsedItem
 	out.Needs = activity.Needs
+	pairNow := time.Now().UTC()
+	out.PairRequests = t.pendingPairRequestsForOwner(viewer, pairNow)
 	posts := crewTeamActivityPostsFor(t, viewer)
 	doing := posts.Doing
 	preview := crewTeamAgentMessagePreviews(ctx, t, posts)
@@ -163,7 +170,8 @@ func crewTeamLiveFrom(ctx context.Context, t crewTeam, people []crewTeamAgentsPe
 			if agent.ID == "" {
 				post = doing[agent.ChatKey]
 			}
-			if !own && (!agent.InTeam || !reach[agent.ID]) {
+			pairedForViewer := !own && t.pairAllows(agent.ID, viewer, pairNow)
+			if !own && !pairedForViewer && (!agent.InTeam || !reach[agent.ID]) {
 				continue
 			}
 			row := crewTeamLiveAgent{Purpose: agent.Purpose, Examples: agent.Examples, You: own, Device: face.Device, MacName: face.MacName, CLI: labels[agent.ID].CLI, Engine: labels[agent.ID].Engine, userAvatarFields: avatarFieldsFor(person.UserID, project), Private: post.Private, ID: agent.ID, OwnerID: person.UserID, Tab: agent.Tab, ChatKey: agent.ChatKey, Name: agent.Name, Person: face.Name, Activity: agent.Activity}
@@ -175,18 +183,27 @@ func crewTeamLiveFrom(ctx context.Context, t crewTeam, people []crewTeamAgentsPe
 					row.CanFork = crewAgentSelfForkAdmit(t, viewer, registered) == nil
 					if rRow, ok := reachByID[agent.ID]; ok {
 						row.Online, row.Place = rRow.Online, rRow.Place
+					} else if pairedForViewer {
+						row.Place = agent.Place
+						row.Online = agent.Place != "mac" || person.MacOn
 					}
 					row.WatchKey = agent.ChatKey
 					if person.Owner && onMac && agent.Tab == macDefaultTab {
 						row.WatchKey = crewMacTabRow(t.ProjectID, crewMacTeamTab{Person: person.UserID, Tab: macDefaultTab}).ConversationKey
 					}
+					row.CanPairWrite = pairedForViewer && registered.Kind != "terminal"
 				} else {
 					row.Place = agent.Place
 					row.Online = agent.Place != "mac" || person.MacOn
 					row.WatchKey = agent.ChatKey
+					row.CanPairWrite = registered.Kind != "terminal" && t.pairViewFor(agent.ID, pairNow) != nil
 				}
-				row.CanPairWrite = agent.InTeam && crewChatShareWritable(t.agentChatShareFor(ctx, viewer, person.UserID, agent.ChatKey)) && registered.Kind != "terminal"
 				if row.CanPairWrite {
+					row.Pair = t.pairViewFor(agent.ID, pairNow)
+					row.PairScope, row.PairNames = t.pairDisplayNames(agent.ID, pairNow)
+					if row.Pair != nil {
+						row.PairExpiresAt = row.Pair.ExpiresAt
+					}
 					row.PresenceCount = len(crewChatPresence.snapshotFor(project, agent.ID, viewer))
 				}
 			}

@@ -393,8 +393,8 @@ export function SidebarCrewAgents({ projectId, popup = false, reordering = false
     {failed && !naming && <p role="alert" className="px-2 py-1 text-[11px] text-destructive">{failed}</p>}
     {forkFailed && <p role="alert" className="px-2 py-1 text-[11px] text-destructive">{forkFailed.message}{' '}
       <button type="button" className="font-medium underline" onClick={forkFailed.retry}>Try again</button></p>}
-    {ungroupedPairTeammates.length > 0 && <div aria-label="Chat together" className="mt-1 space-y-0.5">
-      <p className="px-2 pt-1 text-[10px] font-medium uppercase tracking-wide text-emerald-700 dark:text-emerald-400">Chat together</p>
+    {ungroupedPairTeammates.length > 0 && <div aria-label="Pairing" className="mt-1 space-y-0.5">
+      <p className="px-2 pt-1 text-[10px] font-medium uppercase tracking-wide text-emerald-700 dark:text-emerald-400">Pairing</p>
       {ungroupedPairTeammates.map(agent => <div key={agent.tabId}>{row(agent, true)}</div>)}
     </div>}
     {/* Closed agents (no tab here) open again from this list. */}

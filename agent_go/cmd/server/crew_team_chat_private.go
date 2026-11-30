@@ -6,24 +6,19 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"time"
 )
 
-// What teammates see of an agent's chat (owner, 6 Nov; Chat together added 29 Nov, #4863): an agent can stay shared
-// while its chat is private, live-readable, or live pair-writable. The agent's own person chooses, per agent:
-//
-//	Live (default, unset)  history and live updates while the agent works
-//	Hidden ("agent")       listed with its status and askable; the chat is refused
-//	Write ("write")        live updates plus permitted teammates can send messages directly into this chat
-//
-// Every reader asks agentChatShare / crewChatShareReadable; every writer asks crewChatShareWritable.
+// What teammates see of an agent's chat (owner, 6 Nov; Pair split into its own session 30 Nov, #5108):
+// Share controls who can ask this agent (Only me / Team) and whether the chat stays private ("agent") or readable ("").
+// Live pair messaging is a separate start/stop session in crew_team_pair_sessions.go.
 const (
 	crewChatShareLive  = ""
 	crewChatShareAgent = "agent"
-	crewChatShareWrite = "write"
+	crewChatShareWrite = "write" // legacy value in older team.json; treated as readable
 )
 
 func crewChatShareReadable(chatShare string) bool { return chatShare != crewChatShareAgent }
-func crewChatShareWritable(chatShare string) bool { return chatShare == crewChatShareWrite }
 
 // crewChatShareOptions name the chat shares, as the share choice shows them.
 type crewChatShareOption struct {
@@ -31,28 +26,23 @@ type crewChatShareOption struct {
 	Label string `json:"label"`
 }
 
-var crewChatShareOptions = []crewChatShareOption{{crewChatShareLive, "Team can read"}, {crewChatShareAgent, "Private"}, {crewChatShareWrite, "Chat together"}}
+var crewChatShareOptions = []crewChatShareOption{{crewChatShareLive, "Team can read"}, {crewChatShareAgent, "Private"}}
 
-// Sharing is two switches (owner, 1 Dec, replacing the 28 Nov four-way choice): who can ask the agent (Only me or the
-// Team, or Chat together until Pair replaces it) and "Keep my chat private". A shared agent can always be asked; its
-// chat is readable by default (read, catch up, fork, also while its Mac is off), and a private chat keeps no copy on
-// the server. Saved as the two existing fields: shared with the Team (InTeam) and Rule.ChatShare.
+// Sharing is two switches (owner, 1 Dec; Pair split out into its own session #5108): who can ask the agent
+// (Only me or Team) and "Keep my chat private". A shared agent can always be asked; its chat is readable by default
+// (read, catch up, fork, also while its Mac is off), and a private chat keeps no copy on the server.
+// Saved as the two existing fields: shared with the Team (InTeam) and Rule.ChatShare.
 const (
-	crewShareOnlyMe       = "only_me"
-	crewShareTeam         = "team"
-	crewShareChatTogether = "chat_together"
+	crewShareOnlyMe = "only_me"
+	crewShareTeam   = "team"
 )
 
 // crewShareMode is who can ask the agent, from its two saved fields.
-func crewShareMode(inTeam bool, chatShare string) string {
-	switch {
-	case !inTeam:
+func crewShareMode(inTeam bool, _ string) string {
+	if !inTeam {
 		return crewShareOnlyMe
-	case chatShare == crewChatShareWrite:
-		return crewShareChatTogether
-	default:
-		return crewShareTeam
 	}
+	return crewShareTeam
 }
 
 // crewChatSharePrivate: "Keep my chat private" is on.
@@ -81,7 +71,7 @@ func (t crewTeam) agentChatShare(ctx context.Context, person, key string) string
 
 func (t crewTeam) anyChatLimit() bool {
 	for _, a := range t.Agents {
-		if !crewChatShareReadable(a.Rule.ChatShare) || a.Rule.Audience == crewTeamAudienceChosen {
+		if !a.InTeam || !crewChatShareReadable(a.Rule.ChatShare) || a.Rule.Audience == crewTeamAudienceChosen {
 			return true
 		}
 	}
@@ -111,10 +101,14 @@ func (api *StreamingAPI) crewMacChatLimit(r *http.Request, project, conversation
 		return &crewChatRefusal{project: project, person: ownerOfCrewProjectID(project), agent: conversation}
 	}
 	person, tab := crewMacTeamConversation(r.Context(), project, conversation)
-	if person == "" || person == GetUserIDFromContext(r.Context()) {
+	viewer := GetUserIDFromContext(r.Context())
+	if person == "" || person == viewer {
 		return nil
 	}
-	if !crewChatShareReadable(t.agentChatShareFor(r.Context(), GetUserIDFromContext(r.Context()), person, tab)) {
+	if t.pairAllowsByOwnerTab(person, tab, viewer, time.Now().UTC()) {
+		return nil
+	}
+	if !t.agentInTeam(person, tab) || !crewChatShareReadable(t.agentChatShareFor(r.Context(), viewer, person, tab)) {
 		return &crewChatRefusal{project: project, person: person, agent: tab}
 	}
 	return nil
@@ -160,7 +154,10 @@ func (api *StreamingAPI) crewSessionChatLimit(r *http.Request, session string) *
 		if crewTeamAgentOnMac(t, owner) {
 			key = firstNonEmptyTrimmed(crewMacAgentTabForKey(project, key), key)
 		}
-		if !crewChatShareReadable(t.agentChatShareFor(r.Context(), caller, owner, key)) {
+		if t.pairAllowsByOwnerKey(r.Context(), owner, key, caller, time.Now().UTC()) {
+			continue
+		}
+		if !t.agentInTeam(owner, key) || !crewChatShareReadable(t.agentChatShareFor(r.Context(), caller, owner, key)) {
 			return &crewChatRefusal{project: project, person: owner, agent: key}
 		}
 	}

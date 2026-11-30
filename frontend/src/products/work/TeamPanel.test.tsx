@@ -214,13 +214,13 @@ it('renders grouped working rows (people + online projects) and opens an online 
  await click('Back to working agents');expect(select).toHaveBeenCalledWith(undefined)
 })
 
-it('pins Chat together sessions at the top of Team live view even when idle and distinguishes offline copies (#4952)',async()=>{
- const pairLive:TeamPanelAgent={...agents[1],id:'pair-live',name:'Checkout refactor',person:'Alex',online:true,activity:'',can_pair_write:true,chat_share:'write',presence_count:2}
- const pairOff:TeamPanelAgent={...agents[1],id:'pair-off',name:'Legacy audit',person:'Priya',online:false,activity:'',can_pair_write:true,chat_share:'write'}
+it('pins Pairing sessions at the top of Team live view even when idle and distinguishes offline copies (#4952, #5108)',async()=>{
+ const pairLive:TeamPanelAgent={...agents[1],id:'pair-live',name:'Checkout refactor',person:'Alex',online:true,activity:'',can_pair_write:true,chat_share:'',presence_count:2}
+ const pairOff:TeamPanelAgent={...agents[1],id:'pair-off',name:'Legacy audit',person:'Priya',online:false,activity:'',can_pair_write:true,chat_share:''}
  await render('live',[pairOff,pairLive],'pair-live-test')
- const strip=host.querySelector('[aria-label="Chat together sessions"]')!
+ const strip=host.querySelector('[aria-label="Pairing sessions"]')!
  expect(strip).toBeTruthy()
- expect(strip.textContent).toContain('Chat together · 1 live')
+ expect(strip.textContent).toContain('Pairing · 1 live')
  expect(strip.textContent).toContain('Checkout refactor')
  expect(strip.textContent).toContain('2 here')
  const joinBtn=strip.querySelector<HTMLButtonElement>('button[aria-label="Join Alex\'s Checkout refactor"]')!
