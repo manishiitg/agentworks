@@ -2,6 +2,7 @@ import { ArrowLeft, Sparkles } from 'lucide-react'
 import { ForkTeammateAgent } from './ForkTeammateAgent'
 import { ChatPresencePills } from './ChatPresencePills'
 import { WorkContextChip } from './WorkContextChip'
+import { OverlapChip } from './OverlapChip'
 import { useAuthStore } from '../../stores/useAuthStore'
 import { useChatStore } from '../../stores/useChatStore'
 import { ownerShortName } from '../../components/chat/chatTabName'
@@ -29,6 +30,8 @@ export function useTeammateChatIdentity(tabId?:string|null) {
   // The chat backup (#3577): the agent's ID for its server copy, and whether that copy may be read (Live chat, synced).
   agentId:agent?.id,readable:!!reach?.chat_readable,project:tab?.metadata?.agentProfileProjectId,
   workContext:reach?.work_context||agent?.work_context,
+  overlaps:reach?.overlaps||agent?.overlaps,
+  teamState:team,
   // Your own agents in this Team, for Quick answer: one of them answers from what this agent already said.
   own:(team.view?.agents||[]).filter(row=>row.mine&&!!row.address).map(row=>({name:row.name,address:row.address!,runtime:{cli:row.cli,engine:row.engine,model_id:row.model_id,reasoning_effort:row.reasoning_effort}}))}
 }
@@ -63,6 +66,7 @@ export function TeammateChatIdentity({tabId}:{tabId?:string|null}) {
   {project&&<button type="button" aria-label={back?`Back to ${back.name}`:'Back'} title={back?`Back to ${back.name}`:'Back'} onClick={()=>back?openAgentTab(back.tabId):openAppProduct({surface:'work',id:project})} className="shrink-0 rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"><ArrowLeft className="h-4 w-4"/></button>}
   <TeammateAgentIdentity identity={identity}/>
   {identity.workContext&&<WorkContextChip workContext={identity.workContext} interactive/>}
+  {!!identity.overlaps?.length&&<OverlapChip overlaps={identity.overlaps} interactive target={identity.ask.target} team={identity.teamState} projectId={identity.project} myBranch={identity.workContext?.branch} hasOwnAgent={identity.own.length>0}/>}
   {!identity.hidden&&identity.ask.target&&identity.agentId&&<ChatPresencePills target={identity.ask.target} agentId={identity.agentId} sessionId={identity.sessionId}/>}
   {!identity.hidden&&identity.readable&&<button type="button" onClick={catchMeUp} title={identity.own.length?`Summarize ${identity.name}'s current progress using your own agent without interrupting it`:'Add one of your own agents to this Team to use Catch me up'} className="inline-flex shrink-0 items-center gap-1 rounded-md border border-border bg-background px-2 py-1 text-xs font-medium text-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"><Sparkles aria-hidden="true" className="h-3 w-3 text-primary"/><span>Catch me up</span></button>}
   {identity.fork&&<ForkTeammateAgent compact target={identity.fork.target} agent={identity.fork.agent} name={identity.name}/>}

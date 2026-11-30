@@ -394,7 +394,6 @@ func humanizeNotionSlug(slug string) string {
 
 var (
 	reAbsUnixPath = regexp.MustCompile(`(/[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)+)`)
-	reGitOrigin   = regexp.MustCompile(`(?i)github\.com[/:]([A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9_.-]+?)(?:\.git)?(?:\s|$)`)
 )
 
 // detectTurnGitBranch inspects paths touched by THIS turn's tool calls (file
@@ -403,116 +402,22 @@ var (
 // linked worktrees). Main/master branches are ignored so parallel worktree tabs
 // never collide on the project root.
 func detectTurnGitBranch(rawToolTexts []string, rootDir string) (repo, branch string) {
-	seenDirs := map[string]bool{}
-	candidates := []string{}
-	cleanRoot := ""
-	if rootDir != "" {
-		cleanRoot = filepath.Clean(rootDir)
+	checkouts := detectTurnGitCheckouts(rawToolTexts, rootDir)
+	if len(checkouts) == 0 {
+		return "", ""
 	}
-	addCandidate := func(p string) {
-		p = strings.TrimRight(strings.TrimSpace(p), ".,;:!?)\"'`]>}")
-		if p == "" || !filepath.IsAbs(p) {
-			return
-		}
-		p = filepath.Clean(p)
-		inRoot := cleanRoot != "" && (p == cleanRoot || strings.HasPrefix(p, cleanRoot+string(os.PathSeparator)))
-		// Skip system/temp/cache paths outside the project root so we only inspect real code checkouts.
-		if !inRoot && (strings.HasPrefix(p, "/var/") || strings.HasPrefix(p, "/tmp/") || strings.HasPrefix(p, "/usr/") || strings.HasPrefix(p, "/etc/") || strings.HasPrefix(p, "/dev/") || strings.HasPrefix(p, "/proc/") || strings.HasPrefix(p, "/sys/") || strings.HasPrefix(p, "/System/") || strings.HasPrefix(p, "/Library/")) {
-			return
-		}
-		dir := p
-		if info, err := os.Stat(p); err == nil {
-			if !info.IsDir() {
-				dir = filepath.Dir(p)
-			}
-		} else {
-			dir = filepath.Dir(p)
-		}
-		if seenDirs[dir] {
-			return
-		}
-		seenDirs[dir] = true
-		candidates = append(candidates, dir)
-	}
-	// Walk tool texts newest-first so the last worktree the agent worked in wins.
-	for i := len(rawToolTexts) - 1; i >= 0 && len(candidates) < workContextMaxGitWalks; i-- {
-		for _, m := range reAbsUnixPath.FindAllString(rawToolTexts[i], -1) {
-			addCandidate(m)
-			if len(candidates) >= workContextMaxGitWalks {
-				break
-			}
-		}
-	}
-	if rootDir != "" && len(candidates) < workContextMaxGitWalks {
-		addCandidate(rootDir)
-	}
-	for _, dir := range candidates {
-		r, b := readGitCheckoutBranchAndRepo(dir)
-		if !isDefaultGitBranch(b) {
-			return r, b
-		}
-	}
-	return "", ""
+	return checkouts[0].repo, checkouts[0].branch
 }
 
 // readGitCheckoutBranchAndRepo walks up from dir (at most workContextMaxWalkDepth
 // levels) to locate .git (directory or linked-worktree file) and reads HEAD +
 // remote origin URL directly from disk.
 func readGitCheckoutBranchAndRepo(dir string) (repo, branch string) {
-	cur := filepath.Clean(dir)
-	for depth := 0; depth <= workContextMaxWalkDepth; depth++ {
-		gitPath := filepath.Join(cur, ".git")
-		info, err := os.Stat(gitPath)
-		if err == nil {
-			gitDir := gitPath
-			commonDir := gitPath
-			if !info.IsDir() {
-				raw, err := os.ReadFile(gitPath)
-				if err != nil {
-					return "", ""
-				}
-				line := strings.TrimSpace(string(raw))
-				if !strings.HasPrefix(line, "gitdir:") {
-					return "", ""
-				}
-				target := strings.TrimSpace(strings.TrimPrefix(line, "gitdir:"))
-				if !filepath.IsAbs(target) {
-					target = filepath.Clean(filepath.Join(cur, target))
-				}
-				gitDir = target
-				if cd, err := os.ReadFile(filepath.Join(gitDir, "commondir")); err == nil {
-					rel := strings.TrimSpace(string(cd))
-					if rel != "" {
-						if filepath.IsAbs(rel) {
-							commonDir = filepath.Clean(rel)
-						} else {
-							commonDir = filepath.Clean(filepath.Join(gitDir, rel))
-						}
-					}
-				}
-			}
-			headRaw, err := os.ReadFile(filepath.Join(gitDir, "HEAD"))
-			if err != nil {
-				return "", ""
-			}
-			head := strings.TrimSpace(string(headRaw))
-			if strings.HasPrefix(head, "ref: refs/heads/") {
-				branch = strings.TrimSpace(strings.TrimPrefix(head, "ref: refs/heads/"))
-			}
-			if cfgRaw, err := os.ReadFile(filepath.Join(commonDir, "config")); err == nil {
-				if m := reGitOrigin.FindStringSubmatch(string(cfgRaw)); len(m) == 2 {
-					repo = strings.TrimSuffix(m[1], ".git")
-				}
-			}
-			return repo, branch
-		}
-		parent := filepath.Dir(cur)
-		if parent == cur {
-			break
-		}
-		cur = parent
+	co, ok := inspectGitCheckout(dir)
+	if !ok {
+		return "", ""
 	}
-	return "", ""
+	return co.repo, co.branch
 }
 
 // replyTurnRawTexts returns the turn's user message and tool call payloads with
@@ -573,7 +478,10 @@ func (api *StreamingAPI) captureTurnWorkContext(ctx context.Context, snapshot *c
 		next = prev.clone()
 	}
 
-	// 2. Apply PR signal (authoritative when a PR was created/updated in this turn).
+	// 2. Detect non-default checkouts touched by THIS turn's tool calls once (shared by #5071 and #5088).
+	checkouts := detectTurnGitCheckouts(toolTexts, roots.Files)
+
+	// 3. Apply PR signal (authoritative when a PR was created/updated in this turn).
 	branchChanged := false
 	if chosen != nil {
 		if next.Branch != "" && chosen.Branch != "" && !strings.EqualFold(next.Branch, chosen.Branch) {
@@ -596,9 +504,9 @@ func (api *StreamingAPI) captureTurnWorkContext(ctx context.Context, snapshot *c
 				next.CIState = workContextCIStateFromChecks(status.Checks)
 			}
 		}
-	} else {
-		// 3. No PR in this turn: detect worktree / feature branch touched by THIS chat's tool calls.
-		repo, branch := detectTurnGitBranch(toolTexts, roots.Files)
+	} else if len(checkouts) > 0 {
+		// No PR in this turn: use the newest non-default worktree/feature branch touched by THIS chat.
+		repo, branch := checkouts[0].repo, checkouts[0].branch
 		if branch != "" {
 			if next.Branch != "" && !strings.EqualFold(next.Branch, branch) {
 				branchChanged = true
@@ -624,6 +532,13 @@ func (api *StreamingAPI) captureTurnWorkContext(ctx context.Context, snapshot *c
 			}
 		}
 	}
+
+	// Update unified local checkout -> touched files cache (ephemeral in-memory only).
+	settledRepo := ""
+	if next.PRState == "merged" || next.PRState == "closed" {
+		settledRepo = next.Repo
+	}
+	recordSessionTurnCheckouts(ctx, snapshot.sessionID, roots.Files, checkouts, settledRepo, now)
 
 	// 4. Tracker-agnostic issue link (user message + tool calls + PR title/body).
 	linkSources := make([]string, 0, len(userTexts)+len(toolTexts)+2)

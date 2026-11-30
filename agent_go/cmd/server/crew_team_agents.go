@@ -26,6 +26,7 @@ type crewTeamAgent struct {
 	sessionID     string
 	lastMessage   crewTeamMessagePreview
 	WorkContext   *crewTeamWorkContext `json:"work_context,omitempty"`
+	workFiles     []crewTeamWorkFileSet
 	Tab           string               `json:"tab"`
 	Name          string   `json:"name"`
 	Purpose       string   `json:"purpose,omitempty"`
@@ -138,11 +139,13 @@ func teamAgentsByPersonWithDefault(ctx context.Context, t crewTeam, caller, defa
 	ownerConversations := map[string]string{}
 	ownerPreviews := map[string]crewTeamMessagePreview{}
 	ownerWorkContexts := map[string]*crewTeamWorkContext{}
+	ownerWorkFiles := map[string][]crewTeamWorkFileSet{}
 	if onMac {
 		for _, tab := range crewMacTabsFor(ctx, t.OwnerID, t.ProjectID, caller) {
 			ownerConversations[tab.Tab] = tab.ConversationID
 			ownerPreviews[tab.Tab] = tab.crewTeamMessagePreview
 			ownerWorkContexts[tab.Tab] = tab.WorkContext
+			ownerWorkFiles[tab.Tab] = tab.WorkFiles
 		}
 	}
 	for _, agent := range readMacSharedAgents(t.ProjectID) {
@@ -155,7 +158,7 @@ func teamAgentsByPersonWithDefault(ctx context.Context, t crewTeam, caller, defa
 		if agent.Tab == macDefaultTab {
 			name = defaultAgentName(agent.Name, false)
 		}
-		row := crewTeamAgent{lastMessage: ownerPreviews[agent.Tab], WorkContext: ownerWorkContexts[agent.Tab], Tab: agent.Tab, Name: name, Purpose: agent.Purpose, Examples: agent.Examples, Place: place, ChatKey: macSharedAgentChatKey(t.ProjectID, agent.Tab), InTeam: t.agentInTeam(t.OwnerID, agent.Tab)}
+		row := crewTeamAgent{lastMessage: ownerPreviews[agent.Tab], WorkContext: ownerWorkContexts[agent.Tab], workFiles: ownerWorkFiles[agent.Tab], Tab: agent.Tab, Name: name, Purpose: agent.Purpose, Examples: agent.Examples, Place: place, ChatKey: macSharedAgentChatKey(t.ProjectID, agent.Tab), InTeam: t.agentInTeam(t.OwnerID, agent.Tab)}
 		if agent.Tab == macDefaultTab {
 			row.ChatKey = defaultKey
 		}
@@ -195,7 +198,7 @@ func teamAgentsByPersonWithDefault(ctx context.Context, t crewTeam, caller, defa
 				if tab.Tab == macDefaultTab {
 					name = defaultAgentName(tab.Name, false)
 				}
-				row := crewTeamAgent{initialInTeam: tab.InitialInTeam, lastMessage: tab.crewTeamMessagePreview, WorkContext: tab.WorkContext, Tab: tab.Tab, Name: name, Purpose: tab.Purpose, Examples: tab.Examples, Place: "mac", ChatKey: crewMacTabRow(t.ProjectID, tab).ConversationKey, InTeam: !tab.OnlyMe}
+				row := crewTeamAgent{initialInTeam: tab.InitialInTeam, lastMessage: tab.crewTeamMessagePreview, WorkContext: tab.WorkContext, workFiles: tab.WorkFiles, Tab: tab.Tab, Name: name, Purpose: tab.Purpose, Examples: tab.Examples, Place: "mac", ChatKey: crewMacTabRow(t.ProjectID, tab).ConversationKey, InTeam: !tab.OnlyMe}
 				// The same chip as the owner's Mac agents (owner, 6 Nov: Team members are equal).
 				row.PlaceLabel, row.PlaceTone = crewMacPlaceLabel(person.MacOn, caller == p.UserID)
 				row.PlaceServer = row.PlaceTone == "server"

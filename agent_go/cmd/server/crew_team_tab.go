@@ -113,6 +113,8 @@ type crewTeamTabAgent struct {
 	Setup *crewTabSetup `json:"setup,omitempty"`
 	// WorkContext is the agent's current live work item (repo, branch, tracker issue, active PR & CI, #5071).
 	WorkContext *crewTeamWorkContext `json:"work_context,omitempty"`
+	// Overlaps lists active file or branch collisions with other admitted agents in the same repo (#5088).
+	Overlaps []crewTeamOverlap `json:"overlaps,omitempty"`
 }
 
 // crewTeamTabSync is the shared folder's state as this server sees it for the viewer.
@@ -497,6 +499,12 @@ func crewTeamTabFor(ctx context.Context, t crewTeam, viewer string) crewTeamTabR
 	lap("rows")
 	ownPreview := crewTeamAgentMessagePreviews(ctx, t, crewTeamActivityPostsFor(t, viewer))
 	ownWorkContext := crewTeamAgentWorkContexts(ctx, t, viewer)
+	liveByID := map[string]crewTeamLiveAgent{}
+	for _, rows := range [][]crewTeamLiveAgent{out.Live.Agents, out.Live.Idle} {
+		for _, live := range rows {
+			liveByID[live.ID] = live
+		}
+	}
 	lap("previews")
 	for i := range out.Agents {
 		row := &out.Agents[i]
@@ -513,15 +521,13 @@ func crewTeamTabFor(ctx context.Context, t crewTeam, viewer string) crewTeamTabR
 					break
 				}
 			}
-		} else {
-			for _, rows := range [][]crewTeamLiveAgent{out.Live.Agents, out.Live.Idle} {
-				for _, live := range rows {
-					if live.ID == row.ID {
-						row.crewTeamMessagePreview = live.crewTeamMessagePreview
-						row.WorkContext = live.WorkContext
-					}
-				}
+			if live, ok := liveByID[row.ID]; ok {
+				row.Overlaps = live.Overlaps
 			}
+		} else if live, ok := liveByID[row.ID]; ok {
+			row.crewTeamMessagePreview = live.crewTeamMessagePreview
+			row.WorkContext = live.WorkContext
+			row.Overlaps = live.Overlaps
 		}
 	}
 	crewTeamPanelRuntimeFor(ctx, viewer, &out)

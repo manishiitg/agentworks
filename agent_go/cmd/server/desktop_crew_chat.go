@@ -166,8 +166,9 @@ func (api *StreamingAPI) runDesktopCrewChat(ctx context.Context, project, pair s
 		}
 		previews := map[string]crewTeamMessagePreview{}
 		workContexts := map[string]*crewTeamWorkContext{}
+		workFiles := map[string][]crewTeamWorkFileSet{}
 		if metadata {
-			previews, workContexts = api.desktopCrewTeamTabMetadata(ctx, claims.UserID, project, b.PeerProjectID, connection, tabs)
+			previews, workContexts, workFiles = api.desktopCrewTeamTabMetadata(ctx, claims.UserID, project, b.PeerProjectID, connection, tabs)
 		}
 		var usage map[string][2]int64
 		if metadata {
@@ -180,15 +181,16 @@ func (api *StreamingAPI) runDesktopCrewChat(ctx context.Context, project, pair s
 		type tabRow struct {
 			crewTeamMessagePreview
 			crewMacTabUsage
-			WorkContext     *crewTeamWorkContext `json:"work_context,omitempty"`
-			IsDefaultAgent  bool                 `json:"is_default_agent,omitempty"`
-			ConversationKey string               `json:"conversation_key"`
-			ConversationID  string               `json:"conversation_id"`
-			Name            string               `json:"name"`
-			Purpose         string               `json:"purpose,omitempty"`
-			Position        int                  `json:"position,omitempty"`
-			Pinned          bool                 `json:"pinned"`
-			ForkedFrom      string               `json:"forked_from,omitempty"`
+			WorkContext     *crewTeamWorkContext  `json:"work_context,omitempty"`
+			WorkFiles       []crewTeamWorkFileSet `json:"work_files,omitempty"`
+			IsDefaultAgent  bool                  `json:"is_default_agent,omitempty"`
+			ConversationKey string                `json:"conversation_key"`
+			ConversationID  string                `json:"conversation_id"`
+			Name            string                `json:"name"`
+			Purpose         string                `json:"purpose,omitempty"`
+			Position        int                   `json:"position,omitempty"`
+			Pinned          bool                  `json:"pinned"`
+			ForkedFrom      string                `json:"forked_from,omitempty"`
 		}
 		rows := []tabRow{}
 		for _, tab := range tabs {
@@ -197,7 +199,7 @@ func (api *StreamingAPI) runDesktopCrewChat(ctx context.Context, project, pair s
 			if preview.LastMessageAt == "" {
 				preview.LastMessageAt = tab.LastMessageAt
 			}
-			rows = append(rows, tabRow{crewTeamMessagePreview: preview, crewMacTabUsage: use, WorkContext: workContexts[tab.ConversationKey], IsDefaultAgent: tab.IsDefaultAgent, ConversationKey: tab.ConversationKey, ConversationID: tab.ConversationID, Name: tab.Name, Purpose: tab.Purpose, Position: tab.Position, Pinned: tab.Pinned, ForkedFrom: tab.ForkedFrom})
+			rows = append(rows, tabRow{crewTeamMessagePreview: preview, crewMacTabUsage: use, WorkContext: workContexts[tab.ConversationKey], WorkFiles: workFiles[tab.ConversationKey], IsDefaultAgent: tab.IsDefaultAgent, ConversationKey: tab.ConversationKey, ConversationID: tab.ConversationID, Name: tab.Name, Purpose: tab.Purpose, Position: tab.Position, Pinned: tab.Pinned, ForkedFrom: tab.ForkedFrom})
 		}
 		data, _ := json.Marshal(rows)
 		return crewChatResult{ID: call.ID, Status: 200, Body: data}
