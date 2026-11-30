@@ -27,6 +27,10 @@ func TestCrewTeamChatReadsByTurn(t *testing.T) {
 		llmtypes.TextPart(llmtypes.ChatMessageTypeAI, "Checked."),
 		llmtypes.TextPart(llmtypes.ChatMessageTypeHuman, "how do I stop the local server"),
 		llmtypes.TextPart(llmtypes.ChatMessageTypeHuman, "[Image: original 2644x1862, displayed at 2296x1617. Multiply coordinates by 1.15 to map to original image.]"),
+		llmtypes.TextPart(llmtypes.ChatMessageTypeHuman, "<bash-input>agentworks attach</bash-input>"),
+		llmtypes.TextPart(llmtypes.ChatMessageTypeHuman, "<bash-stdout>attached</bash-stdout><bash-stderr></bash-stderr>"),
+		llmtypes.TextPart(llmtypes.ChatMessageTypeHuman, "Base directory for this skill: /example/skills/crew"),
+		llmtypes.TextPart(llmtypes.ChatMessageTypeHuman, "[Request interrupted by user for tool use]"),
 		llmtypes.TextPart(llmtypes.ChatMessageTypeAI, "Run the stop command."),
 	}
 	day := func(d int) time.Time { return time.Date(2026, 11, d, 9, 0, 0, 0, time.UTC) }
@@ -36,7 +40,7 @@ func TestCrewTeamChatReadsByTurn(t *testing.T) {
 	}
 	lines, turns := chatHistoryLines(history), crewTeamChatTurns(history, times)
 	if len(turns) != 3 {
-		t.Fatalf("want 3 turns (a CLI notice, a pasted screenshot and tool rows start none), got %d", len(turns))
+		t.Fatalf("want 3 turns (CLI notices, shell rows, skill text, a pasted screenshot and tool rows start none), got %d", len(turns))
 	}
 	if v := turns[0].view(1); v.From != "person" || v.Tools != "Bash ×2, Read ×1" || v.Reply != "It reads only this Mac's ledger." {
 		t.Fatalf("first turn summary: %+v", v)

@@ -153,13 +153,25 @@ func crewTeamTurnAsk(role, text string) (string, bool) {
 		return "", false
 	}
 	text = cleanChatHistoryQuery(text)
-	if text == "" || shouldSkipChatHistoryPreviewText(text) || isClaudeLocalCommandMessage(role, text) {
+	if text == "" || shouldSkipChatHistoryPreviewText(text) || isClaudeLocalCommandMessage(role, text) || crewTeamCLIRow(text) {
 		return "", false
 	}
 	// Claude Code saves a pasted screenshot as its own message, "[Image: original 2644x1862, …]", next to the typed
 	// words; it is part of that ask, not a new request.
 	text = strings.TrimSpace(crewTeamImageNote.ReplaceAllString(text, ""))
 	return text, text != ""
+}
+
+// crewTeamCLIRow is a row Claude Code saves as the person's though it is no request to the agent: a shell command the
+// person ran with ! and its output, a skill's text loaded by a slash command, or the note left by pressing Esc (live,
+// 30 Nov: these filled a teammate's request list).
+func crewTeamCLIRow(text string) bool {
+	for _, prefix := range []string{"<bash-input>", "<bash-stdout>", "<bash-stderr>", "Base directory for this skill:", "[Request interrupted by user"} {
+		if strings.HasPrefix(text, prefix) {
+			return true
+		}
+	}
+	return false
 }
 
 var crewTeamImageNote = regexp.MustCompile(`(?m)^\[Image(?: #\d+)?(?::[^\]\n]*)?\]\s*$`)
