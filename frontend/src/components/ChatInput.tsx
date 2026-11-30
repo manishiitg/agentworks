@@ -162,6 +162,7 @@ import { useChatContextView } from '../products/work/useChatContextView'
 import { ContextRing } from './chat/ContextRing'
 import { isPlanToggleKey, PLAN_START_MESSAGE, planNeedsStartButton } from '../utils/planMode'
 import { latestPlanReplyEvent, planReplyText } from '../utils/planSummary'
+import { restorableEarlyCancelPrompt } from '../utils/earlyCancelRestore'
 
 // The person's chat/terminal choice for this tab. Not remembered: every
 // Crew, Code or workflow opens in the chat view.
@@ -2134,6 +2135,8 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
     return null
   }, [hasComposerContent, isViewOnly, isCdpDisconnected, isStreaming, tabSessionId, hasSubmitTarget])
 
+  const lastSubmittedPromptRef = useRef<{ tabId: string; text: string; at: number } | null>(null)
+
   // routeSubmit is the single send-routing decision shared by Enter (handleKeyDown)
   // and the Send button (handleSubmit).
   //
@@ -2196,6 +2199,9 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
           inputText, requestedSkillId,
           fileContext: [...(useChatStore.getState().getTabConfig(submittedTabId || '')?.fileContext || [])],
         }
+        if (submittedTabId && submittedDraft.inputText.trim() && deliveryOverride !== 'queue') {
+          lastSubmittedPromptRef.current = { tabId: submittedTabId, text: submittedDraft.inputText, at: Date.now() }
+        }
         // Live-input acknowledgement can lag while the retained CLI wakes up.
         // The conversation adds an optimistic user row immediately, so release
         // the composer now instead of leaving the submitted text looking stuck.
@@ -2230,6 +2236,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
           // flight, and do not restore a draft into a tab they navigated away
           // from. Otherwise put the original text/attachments back for retry.
           if (restoreRefusedDraft && updateOwnedChatDraft(clearedDraft, submittedDraft) && composerMountedRef.current) {
+            lastSubmittedPromptRef.current = null
             latestInputTextRef.current = submittedDraft.inputText
             setLocalInputText(submittedDraft.inputText)
           }
@@ -2248,6 +2255,9 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
     if (canSubmitImmediately) {
       const submittedTabId = activeTabId || undefined
       const submittedDraft = { inputText, requestedSkillId, fileContext: [...(useChatStore.getState().getTabConfig(submittedTabId || '')?.fileContext || [])] }
+      if (submittedTabId && submittedDraft.inputText.trim()) {
+        lastSubmittedPromptRef.current = { tabId: submittedTabId, text: submittedDraft.inputText, at: Date.now() }
+      }
       clearInputState(true)
       const clearedDraft = captureChatDraft(submittedTabId)
       let accepted: boolean | void
@@ -2262,6 +2272,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
         accepted = false
       }
       if (accepted === false && restoreRefusedDraft && updateOwnedChatDraft(clearedDraft, submittedDraft) && composerMountedRef.current) {
+        lastSubmittedPromptRef.current = null
         latestInputTextRef.current = submittedDraft.inputText
         setLocalInputText(submittedDraft.inputText)
         addToast('Message was not accepted. Your draft was kept.', 'warning')
@@ -2271,6 +2282,35 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
       if (reason) addToast(reason, 'info')
     }
   }, [routeLiveInputToCLI, tabSessionId, hasSubmitTarget, activeTabId, inputText, onSubmit, clearInputState, closeComposerPickers, setTabConfig, getSubmitBlockReason, addToast, canSubmitImmediately, isUploadingFiles, pendingNativeChoice, typedAnswer, chatFileContext, pendingComposerAttachments, requestedSkillId, planOn, goalOn])
+
+  useEffect(() => {
+    if (lastSubmittedPromptRef.current && lastSubmittedPromptRef.current.tabId !== activeTabId) {
+      lastSubmittedPromptRef.current = null
+    }
+  }, [activeTabId])
+
+  // Restore the just-sent prompt into an empty composer if the user cancels (Esc / Stop)
+  // before the agent emits visible reply text or starts a tool call (#5094).
+  const restoreEarlyCancelDraft = useCallback(() => {
+    if (latestInputTextRef.current.trim() || requestedSkillId || chatFileContext.length > 0) return
+    const events = tabSessionId ? useChatStore.getState().tabEvents[tabSessionId] : undefined
+    const recent = lastSubmittedPromptRef.current?.tabId === activeTabId ? lastSubmittedPromptRef.current : null
+    const restored = restorableEarlyCancelPrompt(events, recent)
+    lastSubmittedPromptRef.current = null
+    if (!restored) return
+    writeComposerText(restored)
+    setTimeout(() => {
+      const el = textareaRef.current
+      if (!el) return
+      el.focus()
+      el.setSelectionRange(restored.length, restored.length)
+    }, 0)
+  }, [activeTabId, tabSessionId, requestedSkillId, chatFileContext.length, writeComposerText])
+
+  const handleStopTurn = useCallback(() => {
+    onStopStreaming()
+    restoreEarlyCancelDraft()
+  }, [onStopStreaming, restoreEarlyCancelDraft])
 
   // "Start the work" after a Codex/Cursor plan: Plan goes off and the go-ahead is an ordinary message.
   const startPlannedWork = useCallback(() => {
@@ -2365,7 +2405,10 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
       void sendLiveCodingAgentControlKey(liveCliKey, { showToast: false }).then((delivered) => {
         // Escape retains its old non-tmux cancellation fallback while a turn is
         // streaming. Other navigation keys have no meaningful chat fallback.
-        if (!delivered && liveCliKey === 'Escape' && isStreaming) onStopStreaming()
+        if (liveCliKey === 'Escape') {
+          if (!delivered && isStreaming) handleStopTurn()
+          else if (delivered && (isStreaming || isTurnInFlight)) restoreEarlyCancelDraft()
+        }
       })
       return
     }
@@ -2373,7 +2416,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
     // Non-tmux/API providers retain the previous Escape behavior.
     if (e.key === 'Escape' && isStreaming) {
       e.preventDefault()
-      onStopStreaming()
+      handleStopTurn()
       return
     }
 
@@ -2419,7 +2462,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
         textarea.selectionStart = textarea.selectionEnd = start + 1
       }, 0)
     }
-  }, [nextPrompt, nextSteps, showFileDialog, showCommandDialog, showCrewReferences, showSkillPopup, showServerPopup, isStreaming, isTurnInFlight, onStopStreaming, queryToSubmit, executeSlashCommandFromQuery, tabSessionId, routeSubmit, supportsLiveCodingAgentInput, sendLiveCodingAgentControlKey, inputText, writeComposerText, closeComposerPickers, chatFileContext, uploadingFiles, activeTabId, requestedSkillId, nativePlanSupported, togglePlanMode, pickNextOption, messageLimit])
+  }, [nextPrompt, nextSteps, showFileDialog, showCommandDialog, showCrewReferences, showSkillPopup, showServerPopup, isStreaming, isTurnInFlight, handleStopTurn, restoreEarlyCancelDraft, queryToSubmit, executeSlashCommandFromQuery, tabSessionId, routeSubmit, supportsLiveCodingAgentInput, sendLiveCodingAgentControlKey, inputText, writeComposerText, closeComposerPickers, chatFileContext, uploadingFiles, activeTabId, requestedSkillId, nativePlanSupported, togglePlanMode, pickNextOption, messageLimit])
 
   // A message the app sends for the person in this chat (the terminal's starter message), through the same send path.
   useEffect(() => {
@@ -3704,7 +3747,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
                 <div className="flex items-center gap-1">
                     <div data-tour="chat-send-controls" data-testid="tour-chat-send-controls" className="flex items-center gap-1">
                       {/* A visible Stop while the turn runs; the menus kept it out of sight (owner pressed Escape looking for it). */}
-                      {showStopButton && foregroundTurnActive && <Button type="button" variant="ghost" size="icon" onClick={onStopStreaming}
+                      {showStopButton && foregroundTurnActive && <Button type="button" variant="ghost" size="icon" onClick={handleStopTurn}
                         aria-label="Stop the current turn" title="Stop the current turn (Esc)" data-testid="chat-stop-button"
                         className="h-7 w-7 rounded-full p-0 bg-diff-del/15 text-diff-del hover:bg-diff-del/25 hover:text-diff-del">
                         <Square className="h-3.5 w-3.5" fill="currentColor" aria-hidden="true" />
