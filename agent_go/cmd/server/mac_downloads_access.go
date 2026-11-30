@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/json"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -46,6 +47,7 @@ func (api *StreamingAPI) handleMacDownloadsAccess(w http.ResponseWriter, r *http
 	if r.Method == http.MethodPut {
 		claims := GetUserFromContext(r.Context())
 		if claims == nil || !userAccessForClaims(claims).CanEdit {
+			log.Printf("[CREW_THIS_MAC] event=downloads_access_refused reason=forbidden")
 			externalError(w, 403, "forbidden", "Only the person using this Mac can change this.")
 			return
 		}
@@ -53,6 +55,7 @@ func (api *StreamingAPI) handleMacDownloadsAccess(w http.ResponseWriter, r *http
 			Removed bool `json:"removed"`
 		}
 		if json.NewDecoder(r.Body).Decode(&input) != nil {
+			log.Printf("[CREW_THIS_MAC] event=downloads_access_refused reason=invalid_request")
 			externalError(w, 400, "invalid_request", "Say whether Downloads is removed.")
 			return
 		}
@@ -63,10 +66,12 @@ func (api *StreamingAPI) handleMacDownloadsAccess(w http.ResponseWriter, r *http
 			err = os.WriteFile(p, raw, 0o600)
 		}
 		if err != nil {
+			log.Printf("[CREW_THIS_MAC] event=downloads_access_failed reason=save_failed err=%v", err)
 			externalError(w, 500, "save_failed", "Could not save this setting.")
 			return
 		}
 		common.HostDownloadsRemoved.Store(input.Removed)
+		log.Printf("[CREW_THIS_MAC] event=downloads_access_changed removed=%t", input.Removed)
 	}
 	// home: the person's home folder, which the Folders screen offers as "Your whole Mac" (owner, 4 Nov). Attaching it is
 	// an ordinary folder grant through /api/work/folders; nothing here grants access.

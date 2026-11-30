@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"strings"
 	"time"
@@ -50,6 +51,7 @@ func (c *laptopToolCallRegistrar) RegisterCustomToolWithTimeout(name, _ string, 
 func (api *StreamingAPI) externalLaptopToolCall(w http.ResponseWriter, r *http.Request, name string, args map[string]any) {
 	c := GetUserFromContext(r.Context())
 	if !personalLaptopSettingsClaims(c) {
+		log.Printf("[CREW_LAPTOP] event=tool_refused tool=%s actor=%s reason=not_personal_builder", name, logUsernameForUserID(GetUserIDFromContext(r.Context())))
 		externalError(w, 403, "forbidden", "Use your own Builder connection and choose laptop folders with manage_laptop_access first.")
 		return
 	}
@@ -59,6 +61,7 @@ func (api *StreamingAPI) externalLaptopToolCall(w http.ResponseWriter, r *http.R
 	}
 	settings, err := readLaptopSettings(c.UserID, root)
 	if err != nil || settings.DeviceID == "" || len(settings.Folders) == 0 {
+		log.Printf("[CREW_LAPTOP] event=tool_refused tool=%s crew=%q actor=%s device=%q folders=%d reason=laptop_unavailable", name, root, logUsernameForUserID(c.UserID), settings.DeviceID, len(settings.Folders))
 		externalError(w, 400, "laptop_unavailable", "Choose your computer and folders with manage_laptop_access, or connect a computer in the project's Local laptop panel or in chat and select it in the project’s Local laptop panel.")
 		return
 	}
@@ -78,15 +81,18 @@ func (api *StreamingAPI) externalLaptopToolCall(w http.ResponseWriter, r *http.R
 		return c, nil
 	}
 	if _, err := check(r.Context()); err != nil {
+		log.Printf("[CREW_LAPTOP] event=tool_refused tool=%s crew=%q actor=%s device=%q reason=check_failed err=%v", name, root, logUsernameForUserID(c.UserID), settings.DeviceID, err)
 		externalError(w, 403, "forbidden", err.Error())
 		return
 	}
 	registrar := &laptopToolCallRegistrar{name: name}
 	if err := api.registerGrantedLaptopTools(registrar, newProductToolGate(nil), "", root, settings, check); err != nil {
+		log.Printf("[CREW_LAPTOP] event=tool_failed tool=%s crew=%q actor=%s device=%q reason=register_failed err=%v", name, root, logUsernameForUserID(c.UserID), settings.DeviceID, err)
 		externalError(w, 500, "tool_unavailable", "Laptop tool could not be prepared.")
 		return
 	}
 	if registrar.execute == nil {
+		log.Printf("[CREW_LAPTOP] event=tool_refused tool=%s crew=%q actor=%s device=%q commands=%t reason=commands_not_allowed", name, root, logUsernameForUserID(c.UserID), settings.DeviceID, settings.Commands)
 		externalError(w, 403, "folder_access", "Commands need the Run terminal commands switch on and a Read & write folder. Change them with manage_laptop_access or in project settings.")
 		return
 	}
@@ -94,6 +100,7 @@ func (api *StreamingAPI) externalLaptopToolCall(w http.ResponseWriter, r *http.R
 	defer cancel()
 	result, err := registrar.execute(ctx, args)
 	if err != nil {
+		log.Printf("[CREW_LAPTOP] event=tool_failed tool=%s crew=%q actor=%s device=%q err=%v", name, root, logUsernameForUserID(c.UserID), settings.DeviceID, err)
 		externalError(w, 400, "laptop_operation_failed", err.Error())
 		return
 	}
