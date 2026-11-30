@@ -60,7 +60,7 @@ export const openCrewMacFoldersEvent = 'agentworks:open-crew-mac-folders'
 export const openMessageLimitEvent = 'agentworks:open-message-limit'
 
 const LIMIT_USD = [1, 5, 10, 0]
-const LIMIT_STEPS = [50, 200, 500, 0]
+const LIMIT_STEPS = [10, 50, 200, 500, 0]
 
 /** "$5.00 · 200 steps", or "None". */
 export function messageLimitText(limit: Pick<ChatMessageLimitView, 'usd' | 'steps' | 'steps_only'>): string {
