@@ -1,6 +1,7 @@
 package server
 
 import (
+	"errors"
 	"log"
 	"time"
 )
@@ -16,8 +17,18 @@ func (api *StreamingAPI) markChatTurnDoneBeforeSave(sessionID string, ctxErr err
 	if !exists {
 		return false
 	}
+	// A turn Stop cancelled (the person's Stop or the limit for each message, #4914) also stops spinning now; a
+	// stopped session, an inactive turn (a failure) and scheduled runs keep the checks after the save.
+	if ctxErr != nil {
+		if errors.Is(ctxErr, errTurnInactive) || api.isSessionMarkedStopped(sessionID) || liveFeedScheduledSession(sessionID, info.TriggeredBy) {
+			return false
+		}
+		log.Printf("[COMPLETION] Session %s stopped; marking canceled before the transcript save", sessionID)
+		api.updateSessionStatus(sessionID, "canceled")
+		return true
+	}
 	failure := ""
-	if ctxErr == nil && !api.isSessionMarkedStopped(sessionID) {
+	if !api.isSessionMarkedStopped(sessionID) {
 		failure = scheduledTurnFailure(api.eventStore, sessionID, since)
 	}
 	if !chatTurnDoneBeforeSave(ctxErr, api.isSessionMarkedStopped(sessionID), info.Status, liveFeedScheduledSession(sessionID, info.TriggeredBy), failure) {
