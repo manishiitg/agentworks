@@ -235,6 +235,11 @@ func crewTeamMonitorRead(ctx context.Context, viewer string, c desktopConnection
 		for _, live := range source.Teams {
 			crewTeamLiveLocalSelf(&live, c)
 			live.Connection = c.ID
+			if local := crewLocalCopyOf(live.ProjectID); local != "" {
+				if b, err := crewroot.ReadSync(local); err == nil && b != nil && b.ConnectionID == c.ID {
+					live.LocalProjectID = local
+				}
+			}
 			teams = append(teams, live)
 		}
 	}

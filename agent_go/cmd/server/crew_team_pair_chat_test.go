@@ -156,8 +156,8 @@ func TestCrewTeamPairChatAdmissionAndOwnQueueCancel(t *testing.T) {
 		t.Fatalf("unexpected remaining pair queue rows: %+v", rows)
 	}
 
-	// Live monitor projection (#4952): exposes CanPairWrite + Online + WatchKey only to chosen teammates on Chat together,
-	// never Full chat, terminal agents, non-chosen members, or own agents.
+	// Live monitor projection (#4952, #4968): exposes CanPairWrite + Online + WatchKey to chosen teammates and to the
+	// owner's own row (for the owner hosting pill), never Full chat, terminal agents, or non-chosen members.
 	people := []crewTeamAgentsPerson{
 		{
 			UserID: "owner", Name: "Alex", Owner: true, Active: true,
@@ -185,6 +185,17 @@ func TestCrewTeamPairChatAdmissionAndOwnQueueCancel(t *testing.T) {
 	}
 	if byID["team-agent-full"].CanPairWrite || byID["team-agent-term"].CanPairWrite {
 		t.Fatalf("Full chat and terminal agents must not be joinable: full=%+v term=%+v", byID["team-agent-full"], byID["team-agent-term"])
+	}
+	liveOwner := crewTeamLiveFrom(t.Context(), team, people, "owner", nil)
+	ownerByID := map[string]crewTeamLiveAgent{}
+	for _, r := range append(liveOwner.Agents, liveOwner.Idle...) {
+		ownerByID[r.ID] = r
+	}
+	if !ownerByID["team-agent-pair"].You || !ownerByID["team-agent-pair"].CanPairWrite || !ownerByID["team-agent-pair"].Online || ownerByID["team-agent-pair"].CanFork {
+		t.Fatalf("owner should see own live Chat together agent for the hosting pill (without CanFork), got %+v", ownerByID["team-agent-pair"])
+	}
+	if ownerByID["team-agent-full"].CanPairWrite || ownerByID["team-agent-term"].CanPairWrite {
+		t.Fatalf("owner's Full chat and terminal agents must not show as Chat together: full=%+v term=%+v", ownerByID["team-agent-full"], ownerByID["team-agent-term"])
 	}
 	liveSam := crewTeamLiveFrom(t.Context(), team, people, "sam", []crewTeamReachableAgent{
 		{ID: "team-agent-full", Kind: "agent", Name: "Reader", Place: "server", Online: true, ChatShare: crewChatShareLive},

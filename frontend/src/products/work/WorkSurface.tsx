@@ -936,7 +936,7 @@ export function WorkChatTabs({ projectId, projectName, canonicalTabId, profileId
     let cancelled = false
     let busy = false
     let refreshRequested = false
-    let pendingTeamAgent: {projectId:string;key:string;owner?:string} | undefined = takeQueuedTeammateAgent(projectId)
+    let pendingTeamAgent: {projectId:string;key:string;owner?:string} | undefined
     const sync = async (force = false) => {
       if (busy) { refreshRequested = true; return }
       if (openingRef.current || document.visibilityState === 'hidden') return
@@ -1039,8 +1039,8 @@ export function WorkChatTabs({ projectId, projectName, canonicalTabId, profileId
           }
         }
 
-        if (pendingTeamAgent) {
-          const detail = pendingTeamAgent
+        const detail = pendingTeamAgent || takeQueuedTeammateAgent(projectId)
+        if (detail) {
           pendingTeamAgent = undefined
           const tab = Object.values(useChatStore.getState().chatTabs).find(item => item.metadata?.agentProfileProjectId === projectId && (item.metadata.agentProfileTabCanWrite === false || !!item.metadata.agentProfileOnlineProject) && (!detail.owner || item.metadata.agentProfileTabOwnerID === detail.owner) && (item.metadata.agentProfileConversationKey === detail.key || item.metadata.agentProfileConversationKey?.endsWith(`:team:${detail.key}`)))
           if (tab) openAgentTab(tab.tabId)

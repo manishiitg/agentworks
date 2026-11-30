@@ -1,9 +1,12 @@
 import { ForkTeammateAgent } from '../../products/work/ForkTeammateAgent'
-import { openTeammateAgent, queueTeammateAgent } from '../../products/work/openTeammateAgent'
+import { findTeammateAgentTab, openTeammateAgent, queueTeammateAgent } from '../../products/work/openTeammateAgent'
+import { openAgentTab } from '../../utils/openAgentTab'
 import { openProjectInPlace } from '../../utils/openProjectInPlace'
+import { workspaceSettingsPage } from '../../utils/workspaceSettingsRoutes'
 import { TeamMonitorAgentRow } from './TeamMonitorAgentRow'
 import { fillLastAgentDraft } from '../../utils/agentPurposeDraft'
 import { useChatStore } from '../../stores/useChatStore'
+import { useProductSurfaceStore } from '../../stores/useProductSurfaceStore'
 import { Avatar, type AvatarFields } from '../ui/Avatar'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
@@ -22,11 +25,11 @@ import { timeAgo } from '../scheduler/scheduleRuns/helpers'
 import { NeedCard } from '../../products/work/ActivitySection'
 import type { TeamNeed, TeamNeedAnswer } from '../../products/work/TeamActivity'
 import type { TaskFileContent } from '../../products/work/TaskAttachments'
-import { teamRequest, type TeamTarget } from '../../products/work/teamApi'
+import { teamError, teamRequest, type TeamTarget } from '../../products/work/teamApi'
 import { GlobalActivityMonitor, type OwnActivitySummary } from '../GlobalActivityMonitor'
 
 type Crew = { id: string; name: string; team_live?: TeamLiveView }
-type Row = AvatarFields & { you?:boolean; id?:string; owner_id?:string; chat_key?:string; watch_key?:string; can_pair_write?:boolean; online?:boolean; place?:string; presence_count?:number; projectId:string; connectionId:string; target?:TeamTarget; purpose?: string; examples?: string[]; cli?:string; engine?:string; typing?: boolean; last_message?: string; last_message_at?: string; private?: boolean; can_fork?: boolean; key: string; personKey: string; person: string; network: string; agent: string; crew: string; activity: string; doing?: string; waiting?: string; open: () => void }
+type Row = AvatarFields & { you?:boolean; id?:string; owner_id?:string; tab?:string; chat_key?:string; watch_key?:string; can_pair_write?:boolean; online?:boolean; place?:string; presence_count?:number; projectId:string; localProjectId?:string; connectionId:string; target?:TeamTarget; purpose?: string; examples?: string[]; cli?:string; engine?:string; typing?: boolean; last_message?: string; last_message_at?: string; private?: boolean; can_fork?: boolean; key: string; personKey: string; person: string; network: string; agent: string; crew: string; activity: string; doing?: string; waiting?: string; open: () => void }
 type Face = AvatarFields & { connection?: string; key: string; name: string; network: string; online: boolean; line: string; working: number; waiting: number; idle: number }
 
 
@@ -79,15 +82,19 @@ export function TeamMonitor() {
  const {sources,notice,people,summary,loading}=useTeamCrews()
  const [byPerson,setByPerson]=useState(false)
  const [open,setOpen]=useState(false),[only,setOnly]=useState(''),[revision,setRevision]=useState(0)
- const [pairOpen,setPairOpen]=useState(false),[pairToast,setPairToast]=useState<Row|null>(null)
+ const [pairOpen,setPairOpen]=useState(false),[ownPairOpen,setOwnPairOpen]=useState(false),[pairToast,setPairToast]=useState<Row|null>(null)
+ const [endingPairKeys,setEndingPairKeys]=useState<Set<string>>(()=>new Set()),[endedPairKeys,setEndedPairKeys]=useState<Set<string>>(()=>new Set())
+ const [activeTabId,setActiveTabId]=useState(()=>useChatStore.getState?.()?.activeTabId||'')
  const [mine,setMine]=useState<OwnActivitySummary>({working:0,needsInput:0,stuck:0,totalCount:0})
  const [ownOpen,setOwnOpen]=useState(false),[ownSlot,setOwnSlot]=useState<HTMLDivElement|null>(null)
  const rootRef=useRef<HTMLDivElement>(null),panelRef=useRef<HTMLDivElement>(null)
  const ownBtnRef=useRef<HTMLButtonElement>(null),ownPanelRef=useRef<HTMLDivElement>(null)
  const pairBtnRef=useRef<HTMLButtonElement>(null),pairPanelRef=useRef<HTMLDivElement>(null)
+ const ownPairBtnRef=useRef<HTMLButtonElement>(null),ownPairPanelRef=useRef<HTMLDivElement>(null)
  const seenPairKeysRef=useRef<Set<string>|null>(null)
- const [position,setPosition]=useState({left:0,top:0}),[ownPosition,setOwnPosition]=useState({left:0,top:0}),[pairPosition,setPairPosition]=useState({left:0,top:0})
+ const [position,setPosition]=useState({left:0,top:0}),[ownPosition,setOwnPosition]=useState({left:0,top:0}),[pairPosition,setPairPosition]=useState({left:0,top:0}),[ownPairPosition,setOwnPairPosition]=useState({left:0,top:0})
  const closeOwn=useCallback(()=>setOwnOpen(false),[])
+ useEffect(()=>useChatStore.subscribe?.((state,prev)=>{if(state.activeTabId!==prev.activeTabId)setActiveTabId(state.activeTabId||'')}),[])
  const teams=useMemo(()=>{
   const found=new Map<string,MonitorTeam>()
   for(const source of sources)for(const crew of source.crews){
@@ -105,7 +112,7 @@ export function TeamMonitor() {
     const face=faces.get(pk)||{...agent,connection:source.connectionId,key:pk,name:agent.person,network,online:false,line:'',working:0,waiting:0,idle:0}
     if(agent.activity==='running')face.working++;else if(agent.activity==='waiting')face.waiting++;else face.idle++
     if(!agent.you)faces.set(pk,face)
-    rows.push({...agent,projectId:live.project_id||crew.id,connectionId:source.connectionId,target:{project:live.project_id||crew.id,connection:source.connectionId==='local'?undefined:source.connectionId},key:`${key}:${agent.id}`,personKey:pk,person:agent.person,network,agent:agent.name,crew:live.name||crew.name,activity:agent.activity||'idle',open:()=>openCrewTeam(source.connectionId,crew.id)})
+    rows.push({...agent,projectId:live.project_id||crew.id,localProjectId:live.local_project_id,connectionId:source.connectionId,target:{project:live.project_id||crew.id,connection:source.connectionId==='local'?undefined:source.connectionId},key:`${key}:${agent.id}`,personKey:pk,person:agent.person,network,agent:agent.name,crew:live.name||crew.name,activity:agent.activity||'idle',open:()=>openCrewTeam(source.connectionId,crew.id)})
    }
    const members=new Map<string,Member>()
    for(const p of live.people||[])if(!members.has(p.user_id))members.set(p.user_id,{...p,connection:source.connectionId,faceKey:p.you?undefined:personKey(p.user_id,p.device)})
@@ -115,22 +122,82 @@ export function TeamMonitor() {
  },[sources,revision])
  const rows=teams.flatMap(team=>team.rows),workingRows=rows.filter(workingRow)
  const pairRows=rows.filter(row=>!row.you&&row.can_pair_write&&row.online)
+ const rawOwnPairRows=rows.filter(row=>row.you&&row.can_pair_write&&row.online)
+ const ownPairRows=rawOwnPairRows.filter(row=>!endedPairKeys.has(row.key))
  const pairKeySig=pairRows.map(row=>row.key).join('|')
+ const rawOwnPairSig=rawOwnPairRows.map(row=>row.key).join('|')
+ useEffect(()=>{
+  setEndedPairKeys(current=>{
+   if(!current.size)return current
+   const live=new Set(rawOwnPairRows.map(row=>row.key))
+   const next=new Set([...current].filter(key=>live.has(key)))
+   return next.size===current.size?current:next
+  })
+ },[rawOwnPairSig]) // eslint-disable-line react-hooks/exhaustive-deps
+ const findOwnPairTab=(row:Row)=>{
+  const tabs=Object.values(useChatStore.getState?.()?.chatTabs||{})
+  const watchKey=row.watch_key||row.chat_key
+  const preferredProject=row.localProjectId||row.projectId
+  return tabs.find(item=>item.metadata?.agentProfileTabCanWrite!==false
+   &&(!preferredProject||item.metadata?.agentProfileProjectId===preferredProject||item.metadata?.agentProfileProjectId===row.projectId)
+   &&((watchKey&&item.metadata?.agentProfileConversationKey===watchKey)
+    ||(row.tab==='main'&&item.metadata?.agentProfileIsDefaultAgent===true)
+    ||(Boolean(row.tab)&&item.metadata?.agentProfileConversationKey?.endsWith(`:chat:${row.tab}`))))
+ }
+ const isViewingProject=(projectId:string)=>{
+  const surface=useProductSurfaceStore.getState?.()
+  const app=useAppStore.getState?.() as {adminPage?:unknown;showSchedulesOverview?:boolean}|undefined
+  return surface?.productSurface==='work'&&surface.selectedWorkProjectId===projectId&&!app?.adminPage&&!app?.showSchedulesOverview&&window.location.pathname!=='/projects'&&window.location.pathname!=='/dashboards'&&!workspaceSettingsPage()
+ }
  const isPairActive=(row:Row)=>{
   const state=useChatStore.getState?.()
-  const active=state?.activeTabId?state.chatTabs?.[state.activeTabId]:undefined
+  const active=(activeTabId||state?.activeTabId)?state?.chatTabs?.[activeTabId||state?.activeTabId||'']:undefined
   const watchKey=row.watch_key||row.chat_key
   if(!active||!watchKey)return false
-  return active.metadata?.agentProfileProjectId===row.projectId&&active.metadata.agentProfileTabCanWrite===false&&(!row.owner_id||active.metadata.agentProfileTabOwnerID===row.owner_id)&&(active.metadata.agentProfileConversationKey===watchKey||active.metadata.agentProfileConversationKey?.endsWith(`:team:${watchKey}`))
+  return active.metadata?.agentProfileTabCanWrite===false&&(!row.owner_id||active.metadata.agentProfileTabOwnerID===row.owner_id)
+   &&(((active.metadata.agentProfileProjectId===row.projectId||active.metadata.agentProfileProjectId===row.localProjectId)&&active.metadata.agentProfileConversationKey===watchKey)
+    ||active.metadata.agentProfileConversationKey?.endsWith(`:team:${watchKey}`))
  }
+ // Join a teammate's Chat together session (#4952, #4968): switch directly when already in the project to avoid
+ // triggering a full route reload and restoreWorkspaceChat snap-back; queue cleanly when navigating across projects.
  const joinPair=(row:Row)=>{
-  setPairOpen(false);setOpen(false);setOwnOpen(false)
+  setPairOpen(false);setOwnPairOpen(false);setOpen(false);setOwnOpen(false)
   setPairToast(current=>current?.key===row.key?null:current)
   const watchKey=row.watch_key||row.chat_key
-  if(watchKey)queueTeammateAgent({projectId:row.projectId,key:watchKey,owner:row.owner_id})
-  if(row.connectionId===getRawActiveWorkspaceId())openSidebarProject('crew',row.projectId)
-  else openProjectInPlace(row.connectionId,{surface:'work',id:row.projectId})
-  if(watchKey)openTeammateAgent(row.projectId,watchKey,row.owner_id)
+  const existingTab=watchKey?findTeammateAgentTab(row.localProjectId||row.projectId,watchKey,row.owner_id):undefined
+  const targetProjectId=existingTab?.metadata?.agentProfileProjectId||row.localProjectId||row.projectId
+  const isLocal=Boolean(row.localProjectId||existingTab?.metadata?.agentProfileConversationKey?.includes(':team:'))||row.connectionId===getRawActiveWorkspaceId()
+  if(watchKey&&isViewingProject(targetProjectId)){
+   openTeammateAgent(targetProjectId,watchKey,row.owner_id)
+   return
+  }
+  if(watchKey)queueTeammateAgent({projectId:targetProjectId,key:watchKey,owner:row.owner_id})
+  if(isLocal)openSidebarProject('crew',targetProjectId)
+  else openProjectInPlace(row.connectionId,{surface:'work',id:targetProjectId})
+ }
+ const openOwnPair=(row:Row)=>{
+  setOwnPairOpen(false);setPairOpen(false);setOpen(false);setOwnOpen(false)
+  const existing=findOwnPairTab(row)
+  const targetProjectId=existing?.metadata?.agentProfileProjectId||row.localProjectId||row.projectId
+  if(existing&&isViewingProject(targetProjectId)){openAgentTab(existing.tabId);return}
+  const agent=row.tab==='main'?'main':row.tab||undefined
+  const isLocal=Boolean(row.localProjectId)||row.connectionId===getRawActiveWorkspaceId()||(Boolean(existing)&&existing!.metadata?.agentProfileProjectId!==row.projectId)
+  openProjectInPlace(isLocal?getRawActiveWorkspaceId():row.connectionId,{surface:'work',id:targetProjectId,...(agent?{agent}:{})})
+ }
+ const endOwnPair=async(row:Row)=>{
+  if(!row.target||!row.id||endingPairKeys.has(row.key))return
+  setEndingPairKeys(current=>new Set(current).add(row.key))
+  try{
+   await teamRequest(row.target,'/agent-rule','POST',{agent_key:row.id,share:'full_chat'})
+   setEndedPairKeys(current=>new Set(current).add(row.key))
+   if(ownPairRows.length<=1)setOwnPairOpen(false)
+   window.dispatchEvent(new Event('agentworks:team-updated'))
+   window.setTimeout(()=>window.dispatchEvent(new Event('agentworks:team-updated')),1500)
+  }catch(cause){
+   useChatStore.getState?.()?.addToast?.(teamError(cause),'error')
+  }finally{
+   setEndingPairKeys(current=>{const next=new Set(current);next.delete(row.key);return next})
+  }
  }
  // People, not agents (owner, 27 Nov): someone running four agents is one person working.
  const workingPeople=new Set(workingRows.map(row=>row.personKey.slice(0,row.personKey.lastIndexOf(':')))).size
@@ -145,7 +212,8 @@ export function TeamMonitor() {
  const own=<GlobalActivityMonitor slot={ownOpen?ownSlot:null} onSummary={setMine} onClose={closeOwn}/>
  useEffect(()=>{if(!hasOwn)setOwnOpen(false)},[hasOwn])
  useEffect(()=>{if(pairRows.length<2)setPairOpen(false)},[pairRows.length])
- useEffect(()=>{seenPairKeysRef.current=null;setPairToast(null)},[viewerId])
+ useEffect(()=>{if(!ownPairRows.length)setOwnPairOpen(false)},[ownPairRows.length])
+ useEffect(()=>{seenPairKeysRef.current=null;setPairToast(null);setEndedPairKeys(new Set())},[viewerId])
  useEffect(()=>{
   if(loading)return
   if(seenPairKeysRef.current===null){seenPairKeysRef.current=new Set(pairRows.map(row=>row.key));return}
@@ -154,17 +222,22 @@ export function TeamMonitor() {
   setPairToast(current=>fresh||(current&&pairRows.some(row=>row.key===current.key)&&!isPairActive(current)?current:null))
  },[loading,pairKeySig]) // eslint-disable-line react-hooks/exhaustive-deps
  useEffect(()=>{
-  if(!open&&!ownOpen&&!pairOpen)return
-  const outside=(event:PointerEvent)=>{const target=event.target as Node;if(open&&!rootRef.current?.contains(target)&&!panelRef.current?.contains(target))setOpen(false);if(ownOpen&&!ownBtnRef.current?.contains(target)&&!ownPanelRef.current?.contains(target))setOwnOpen(false);if(pairOpen&&!pairBtnRef.current?.contains(target)&&!pairPanelRef.current?.contains(target))setPairOpen(false)}
-  const escape=(event:KeyboardEvent)=>{if(event.key==='Escape'){setOpen(false);setOwnOpen(false);setPairOpen(false)}}
+  if(!open&&!ownOpen&&!pairOpen&&!ownPairOpen)return
+  const outside=(event:PointerEvent)=>{const target=event.target as Node;if(open&&!rootRef.current?.contains(target)&&!panelRef.current?.contains(target))setOpen(false);if(ownOpen&&!ownBtnRef.current?.contains(target)&&!ownPanelRef.current?.contains(target))setOwnOpen(false);if(pairOpen&&!pairBtnRef.current?.contains(target)&&!pairPanelRef.current?.contains(target))setPairOpen(false);if(ownPairOpen&&!ownPairBtnRef.current?.contains(target)&&!ownPairPanelRef.current?.contains(target))setOwnPairOpen(false)}
+  const escape=(event:KeyboardEvent)=>{if(event.key==='Escape'){setOpen(false);setOwnOpen(false);setPairOpen(false);setOwnPairOpen(false)}}
   document.addEventListener('pointerdown',outside);document.addEventListener('keydown',escape)
   return()=>{document.removeEventListener('pointerdown',outside);document.removeEventListener('keydown',escape)}
- },[open,ownOpen,pairOpen])
+ },[open,ownOpen,pairOpen,ownPairOpen])
  useLayoutEffect(()=>{
   if(!pairOpen)return
   const place=()=>{const trigger=pairBtnRef.current?.getBoundingClientRect(),panel=pairPanelRef.current?.getBoundingClientRect();if(trigger&&panel)setPairPosition({left:Math.max(12,Math.min(trigger.right-panel.width,window.innerWidth-panel.width-12)),top:trigger.bottom+8})}
   place();window.addEventListener('resize',place);return()=>window.removeEventListener('resize',place)
  },[pairOpen,pairRows.length])
+ useLayoutEffect(()=>{
+  if(!ownPairOpen)return
+  const place=()=>{const trigger=ownPairBtnRef.current?.getBoundingClientRect(),panel=ownPairPanelRef.current?.getBoundingClientRect();if(trigger&&panel)setOwnPairPosition({left:Math.max(12,Math.min(trigger.right-panel.width,window.innerWidth-panel.width-12)),top:trigger.bottom+8})}
+  place();window.addEventListener('resize',place);return()=>window.removeEventListener('resize',place)
+ },[ownPairOpen,ownPairRows.length])
  useLayoutEffect(()=>{
   if(!open)return
   const place=()=>{const trigger=rootRef.current?.getBoundingClientRect(),panel=panelRef.current?.getBoundingClientRect();if(trigger&&panel)setPosition({left:Math.max(12,Math.min(trigger.right-panel.width,window.innerWidth-panel.width-12)),top:trigger.bottom+8})}
@@ -231,7 +304,7 @@ export function TeamMonitor() {
  const [lead,...rest]=summary.split(' · ')
  const ownAttention=mine.needsInput>0||ownStuck>0
  const ownPill=hasOwn&&<>
-  <button ref={ownBtnRef} type="button" onClick={()=>{setOpen(false);setPairOpen(false);setOwnOpen(v=>!v)}} aria-expanded={ownOpen} aria-label="Open active work monitor" className={`flex h-8 items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium transition-colors ${ownAttention?'border-[hsl(var(--warning)/0.45)] bg-[hsl(var(--warning)/0.12)] text-foreground hover:bg-[hsl(var(--warning)/0.18)]':'border-border text-muted-foreground hover:bg-muted hover:text-foreground'}`}>
+  <button ref={ownBtnRef} type="button" onClick={()=>{setOpen(false);setPairOpen(false);setOwnPairOpen(false);setOwnOpen(v=>!v)}} aria-expanded={ownOpen} aria-label="Open active work monitor" className={`flex h-8 items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium transition-colors ${ownAttention?'border-[hsl(var(--warning)/0.45)] bg-[hsl(var(--warning)/0.12)] text-foreground hover:bg-[hsl(var(--warning)/0.18)]':'border-border text-muted-foreground hover:bg-muted hover:text-foreground'}`}>
    <span aria-hidden="true" className={`h-2 w-2 shrink-0 rounded-full ${ownStuck>0?'bg-destructive':mine.needsInput>0?'bg-[hsl(var(--warning))]':'bg-info motion-safe:animate-pulse'}`}/>
    {mine.working>0&&<span>{mine.working} running</span>}
    {mine.working>0&&mine.needsInput>0&&<span aria-hidden="true">·</span>}
@@ -240,6 +313,40 @@ export function TeamMonitor() {
    {ownStuck>0&&<span className="text-destructive">{ownStuck} stuck</span>}
   </button>
   {ownOpen&&createPortal(<div ref={ownPanelRef} role="dialog" aria-label="Your active work" style={ownPosition} className="fixed z-50 flex max-h-[75vh] w-[34rem] max-w-[calc(100vw-1.5rem)] flex-col overflow-hidden rounded-xl border border-border bg-popover p-1.5 shadow-xl"><div ref={setOwnSlot}/></div>,document.body)}
+ </>
+ // Owner's live Chat together pill (#4968): mirrors the teammate Join pill so the owner sees what is open for
+ // teammates and can switch it back to Full chat in one click.
+ const soloOwnPair=ownPairRows.length===1?ownPairRows[0]:undefined
+ const ownPairPill=ownPairRows.length>0&&<>
+  <button ref={ownPairBtnRef} type="button" onClick={()=>{setOpen(false);setOwnOpen(false);setPairOpen(false);setOwnPairOpen(v=>!v)}} aria-expanded={ownPairOpen} aria-label={soloOwnPair?`Your live Chat together: ${soloOwnPair.agent}`:'Your live Chat together sessions'} title="Your chat is live in Chat together — click to open or switch back to Full chat" className="hidden h-8 max-w-64 items-center gap-1.5 rounded-full border border-emerald-500/40 bg-emerald-500/10 px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-emerald-500/15 md:flex">
+   <span aria-hidden="true" className="h-2 w-2 shrink-0 rounded-full bg-emerald-500 motion-safe:animate-pulse"/>
+   <span className="truncate">{soloOwnPair?`Chat together · ${soloOwnPair.agent}${soloOwnPair.presence_count?` · ${soloOwnPair.presence_count} here`:''}`:`${ownPairRows.length} Chat together live`}</span>
+   <span aria-hidden="true" className="text-[10px] text-muted-foreground">▾</span>
+  </button>
+  {ownPairOpen&&createPortal(<div ref={ownPairPanelRef} role="dialog" aria-label="Your live Chat together sessions" style={ownPairPosition} className="fixed z-50 flex max-h-[75vh] w-80 max-w-[calc(100vw-1.5rem)] flex-col gap-2 overflow-y-auto rounded-xl border border-border bg-popover p-2.5 shadow-xl">
+   <div className="flex items-start justify-between gap-2 px-0.5">
+    <div>
+     <p className="text-xs font-semibold text-foreground">Chat together · Live</p>
+     <p className="text-[11px] text-muted-foreground">Teammates can message directly in these chats.</p>
+    </div>
+    <button type="button" aria-label="Close your Chat together sessions" onClick={()=>setOwnPairOpen(false)} className="text-muted-foreground hover:text-foreground">×</button>
+   </div>
+   {ownPairRows.map(row=>{
+    const ending=endingPairKeys.has(row.key)
+    return <div key={row.key} className="flex flex-col gap-2 rounded-lg border border-border bg-card p-2.5">
+     <div className="flex min-w-0 items-center gap-1.5">
+      <span aria-hidden="true" className="h-2 w-2 shrink-0 rounded-full bg-emerald-500"/>
+      <span className="min-w-0 flex-1 truncate text-xs font-semibold text-foreground">{row.agent}</span>
+      <span className="shrink-0 text-[10px] font-medium text-emerald-700 dark:text-emerald-400">{row.presence_count?`${row.presence_count} here`:'Live'}</span>
+     </div>
+     <p className="truncate text-[11px] text-muted-foreground">{row.crew}{row.activity==='running'?' · working':''}</p>
+     <div className="flex items-center gap-1.5">
+      <button type="button" onClick={()=>openOwnPair(row)} className="rounded-md border border-border bg-muted px-2.5 py-1 text-[11px] font-medium text-foreground hover:bg-muted/80">Open</button>
+      <button type="button" disabled={ending} onClick={()=>{void endOwnPair(row)}} className="rounded-md border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-1 text-[11px] font-medium text-emerald-700 hover:bg-emerald-500/20 disabled:opacity-50 dark:text-emerald-300">{ending?'Switching…':'Switch to Full chat'}</button>
+     </div>
+    </div>
+   })}
+  </div>,document.body)}
  </>
  // Top-bar Join pill (#4952): shown only when 1+ live Chat together session is open for you.
  const soloPair=pairRows.length===1?pairRows[0]:undefined
@@ -251,7 +358,7 @@ export function TeamMonitor() {
     <Avatar {...soloPair} name={soloPair.person} connection={soloPair.target?.connection} className="h-4 w-4 shrink-0 rounded-full text-[8px]"/>
     <span className="truncate">{soloPairInChat?`In ${soloPair.agent}`:`Join · ${soloPair.agent}`}</span>
    </button>
-   :<button ref={pairBtnRef} type="button" onClick={()=>{setOpen(false);setOwnOpen(false);setPairOpen(v=>!v)}} aria-expanded={pairOpen} aria-label="Open live Chat together sessions" className="hidden h-8 items-center gap-1.5 rounded-full border border-emerald-500/40 bg-emerald-500/10 px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-emerald-500/15 md:flex">
+   :<button ref={pairBtnRef} type="button" onClick={()=>{setOpen(false);setOwnOpen(false);setOwnPairOpen(false);setPairOpen(v=>!v)}} aria-expanded={pairOpen} aria-label="Open live Chat together sessions" className="hidden h-8 items-center gap-1.5 rounded-full border border-emerald-500/40 bg-emerald-500/10 px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-emerald-500/15 md:flex">
     <span aria-hidden="true" className="h-2 w-2 shrink-0 rounded-full bg-emerald-500 motion-safe:animate-pulse"/>
     <span>{pairRows.length} Chat together · Join ▾</span>
    </button>}
@@ -292,9 +399,9 @@ export function TeamMonitor() {
  </div>,document.body)
  if(!notice&&!teams.length&&!adminView.length)return <div ref={rootRef} className="flex items-center gap-1.5">{own}{ownPill}</div>
  return <div ref={rootRef} className="relative flex items-center gap-1.5" data-theme-team-working={workingRows.length>0?'true':'false'} data-theme-team-waiting={needsInput>0?'true':'false'}>
-  {own}{ownPill}{pairPill}{pairInviteToast}
+  {own}{ownPill}{ownPairPill}{pairPill}{pairInviteToast}
   {/* Not on phones (owner, 27 Nov): the Team panel stays in each project. */}
-  <button type="button" onClick={()=>{setOwnOpen(false);setPairOpen(false);setOpen(v=>!v)}} aria-expanded={open} aria-label="Open Team monitor" className="hidden h-8 items-center gap-1.5 rounded-full border border-border px-2 text-xs text-muted-foreground hover:bg-muted md:flex">Team · <span>{workingPeople} working</span>{needsInput>0&&<span className="text-warning">· {needsInput} needs you</span>}</button>
+  <button type="button" onClick={()=>{setOwnOpen(false);setPairOpen(false);setOwnPairOpen(false);setOpen(v=>!v)}} aria-expanded={open} aria-label="Open Team monitor" className="hidden h-8 items-center gap-1.5 rounded-full border border-border px-2 text-xs text-muted-foreground hover:bg-muted md:flex">Team · <span>{workingPeople} working</span>{needsInput>0&&<span className="text-warning">· {needsInput} needs you</span>}</button>
   {open&&createPortal(<div ref={panelRef} role="dialog" aria-label="Team monitor" style={position} className="fixed z-50 flex max-h-[75vh] w-[25rem] max-w-[calc(100vw-1.5rem)] flex-col overflow-y-auto rounded-xl border border-border bg-popover p-2 shadow-xl">
    {selected?<><div className="flex items-center gap-2 border-b border-border px-1 pb-1">{avatar(selected)}<b className="text-xs">{selected.name}</b><span className="text-[10px] text-muted-foreground">{listed.length} agents</span><button type="button" aria-label="Back to all Teams" className="ml-auto text-xs" onClick={()=>setOnly('')}>×</button></div>{listed.map(rowView)}{!listed.length&&<p className="p-2 text-xs text-muted-foreground">{selected.name} hasn't added an agent to this Team yet.</p>}{listed.length>0&&<button type="button" onClick={askPerson} className="px-2 py-1 text-left text-xs text-primary">✦ Ask my agent to ask {selected.name}’s agents…</button>}</>:<>
     {needs.length>0&&<section aria-label="Needs you"><h3 className={section}>Needs you</h3><ol className="divide-y divide-amber-500/20 rounded-lg border border-amber-500/40 bg-amber-50/60 dark:bg-amber-500/5">{needs.map(({team,need})=><NeedCard key={`${team.key}:${need.id}`} need={need} onAnswer={answer(team)} openFile={(need,file)=>teamRequest<TaskFileContent>(team.target,`/activity?task=${encodeURIComponent(need)}&file=${encodeURIComponent(file.id)}`)}/>)}</ol></section>}
