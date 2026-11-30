@@ -109,7 +109,7 @@ func (e crewTeamOfflineChoiceNeeded) Error() string {
 	if !e.Readable {
 		return line + "."
 	}
-	return line + fmt.Sprintf(", or read its chat now with messages action=%s target=%s and query=\"words\" (it may not have the latest).", crewTeamChatReadAction, e.Address)
+	return line + fmt.Sprintf(", or see what it is doing and why now with messages action=%s target=%s (it may not have the latest).", crewTeamChatReadAction, e.Address)
 }
 
 // writeCrewTeamOfflineChoice answers an external ask with the offline choice: the agent text in message, and for a

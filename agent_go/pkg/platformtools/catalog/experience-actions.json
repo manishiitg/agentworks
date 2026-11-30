@@ -148,7 +148,7 @@
     "family": "messages",
     "name": "history",
     "member": "read_agent_chat",
-    "description": "Read a teammate agent's chat, online or offline, without interrupting it: search it or read one line.",
+    "description": "Read a teammate agent's chat by turn, online or offline, without interrupting it: its latest turns and recent requests, a run of turns, one whole turn, or a search.",
     "external_members": "messages__history"
   },
   {

@@ -41,6 +41,7 @@ type crewTeamChatLines struct {
 	binding  crewOfflineBinding
 	revision uint64
 	lines    []chatHistoryLine
+	turns    []crewTeamChatTurn
 	partial  bool // the Mac is still copying it; the newest messages may be missing
 	trimmed  bool // over crewTeamChatReadLimit; only the newest part is numbered
 	used     time.Time
@@ -176,7 +177,7 @@ func buildCrewTeamChatLines(dir string, b crewOfflineBinding, h crewOfflineHisto
 	for i := range lines {
 		lines[i].Text = redaction.Text(lines[i].Text)
 	}
-	c := crewTeamChatLines{binding: b, revision: h.Revision, lines: lines, partial: h.Offset != h.SourceSize, trimmed: out.dropped, used: now}
+	c := crewTeamChatLines{binding: b, revision: h.Revision, lines: lines, turns: crewTeamChatTurns(history), partial: h.Offset != h.SourceSize, trimmed: out.dropped, used: now}
 	crewTeamChatLineCache.Store(key, c)
 	return c, nil
 }
@@ -275,48 +276,73 @@ func crewTeamReadChat(ctx context.Context, viewer, target string, args map[strin
 		off = time.Since(row.OfflineSince)
 		status = "offline for " + crewTeamOfflineFor(off)
 	}
-	out := map[string]any{"agent": row.Name, "person": row.Person, "status": status, "lines": len(chat.lines),
+	out := map[string]any{"agent": row.Name, "person": row.Person, "status": status, "turns": len(chat.turns),
 		"note": "This is " + firstNonEmptyTrimmed(row.Person, "your teammate") + "'s own chat with this agent, as last synced to the server; the last few minutes may be missing. They see what you read on their next turn."}
 	if chat.partial {
 		out["notice"] = "This chat is still being copied to the server, so the newest messages may be missing."
 	} else if chat.trimmed {
 		out["notice"] = "This chat is very large: only its newest part can be read."
 	}
-	query, line := chatHistoryQueryArg(args), chatHistoryIntArg(args, "line")
-	if query == "" && line == 0 {
-		out["next"] = fmt.Sprintf("Search it with query=\"words\" (newest matches first), or read one message with line=N (1 to %d).", len(chat.lines))
-		return out, nil
-	}
-	result, err := readChatHistoryLines(chat.lines, args)
-	if err != nil {
-		return nil, err
-	}
-	out["result"] = result
-	what, seen := "", []string{}
-	switch r := result.(type) {
-	case chatHistorySearchResult:
-		what = fmt.Sprintf("searched for %q", query)
-		for _, m := range r.Matches {
-			seen = append(seen, strconv.Itoa(m.Line))
+	query, turn, from := chatHistoryQueryArg(args), chatHistoryIntArg(args, "turn"), chatHistoryIntArg(args, "from")
+	regex, _ := args["regex"].(bool)
+	var what, saw, mode string
+	switch {
+	case query != "":
+		found, err := crewTeamChatSearch(chat.lines, chat.turns, query, regex)
+		if err != nil {
+			return nil, err
 		}
-	case chatHistoryLine:
-		what = "read line " + strconv.Itoa(r.Line)
-		seen = append(seen, strconv.Itoa(r.Line))
+		out["result"], mode = found, "search"
+		what = fmt.Sprintf("searched for %q", query)
+		seen := []string{}
+		for _, m := range found.Matches {
+			seen = append(seen, strconv.Itoa(m.Turn))
+		}
+		saw = crewTeamSawTurns(seen)
+	case turn != 0:
+		full, err := crewTeamChatTurnText(chat.lines, chat.turns, turn, chatHistoryIntArg(args, "offset"))
+		if err != nil {
+			return nil, err
+		}
+		out["result"], mode = full, "turn"
+		what, saw = "read turn "+strconv.Itoa(turn), "saw turn "+strconv.Itoa(turn)
+	case from != 0:
+		views, err := crewTeamChatRange(chat.turns, from, chatHistoryIntArg(args, "limit"))
+		if err != nil {
+			return nil, err
+		}
+		out["result"], mode = views, "range"
+		span := fmt.Sprintf("%d-%d", views[0].Turn, views[len(views)-1].Turn)
+		what, saw = "read turns "+span, "saw turns "+span
+		if last := views[len(views)-1].Turn; last < len(chat.turns) {
+			out["next"] = fmt.Sprintf("More: from=%d.", last+1)
+		}
+	default:
+		now, requests := crewTeamChatOverview(chat.turns)
+		out["now"], out["requests"], mode = now, requests, "overview"
+		out["next"] = fmt.Sprintf("now is the latest turns; requests is what %s asked most recently, one line each. Read a run of turns with from=N and limit (from=-10 is the last 10), one whole turn with tool calls and results with turn=N, or search with query (regex=true for a regular expression).", firstNonEmptyTrimmed(row.Person, "the person"))
+		what = "read its latest turns"
+		if len(now) > 0 {
+			saw = fmt.Sprintf("saw turns %d-%d", now[0].Turn, now[len(now)-1].Turn)
+		}
 	}
-	if a.OwnerID != viewer {
-		recordCrewTeamChatRead(t, a, chat.binding, viewer, what, seen)
+	if a.OwnerID != viewer && saw != "" {
+		recordCrewTeamChatRead(t, a, chat.binding, viewer, what, saw)
 	}
-	log.Printf("[TEAM_CHAT_READ] project=%s agent=%s caller=%s event=read online=%t offline_for=%s query_len=%d line=%d lines_seen=%d revision=%d", t.ProjectID, a.ID, viewer, row.Online, off.Round(time.Second), len(query), line, len(seen), chat.revision)
+	log.Printf("[TEAM_CHAT_READ] project=%s agent=%s caller=%s event=read mode=%s online=%t offline_for=%s query_len=%d regex=%t turn=%d from=%d turns=%d revision=%d", t.ProjectID, a.ID, viewer, mode, row.Online, off.Round(time.Second), len(query), regex, turn, from, len(chat.turns), chat.revision)
 	return out, nil
+}
+
+func crewTeamSawTurns(seen []string) string {
+	if len(seen) == 0 {
+		return "no matches"
+	}
+	return "saw turns " + strings.Join(seen, ", ")
 }
 
 // recordCrewTeamChatRead queues "who read what" for the agent's own person; it reaches the agent on its next turn,
 // through the same return path its Mac already reads.
-func recordCrewTeamChatRead(t crewTeam, a crewTeamRegisteredAgent, b crewOfflineBinding, reader, what string, seen []string) {
-	saw := "no matches"
-	if len(seen) > 0 {
-		saw = "saw lines " + strings.Join(seen, ", ")
-	}
+func recordCrewTeamChatRead(t crewTeam, a crewTeamRegisteredAgent, b crewOfflineBinding, reader, what, saw string) {
 	teamDir, err := crewTeamDir(t.ProjectID)
 	if err == nil {
 		mu := crewTeamRecordMutex(teamDir)

@@ -322,7 +322,7 @@ func TestCrewAgentSelfForkSourceAndHiddenBoundary(t *testing.T) {
 	otherCtx := context.WithValue(t.Context(), UserContextKey, &UserClaims{UserID: "other"})
 	address := crewTeamAgentAddress(team.ProjectID, source.ID)
 	read, err := crewTeamReadChat(otherCtx, "other", address, map[string]any{"query": "source-only"})
-	if found, _ := read["result"].(chatHistorySearchResult); err != nil || len(found.Matches) != 1 {
+	if found, _ := read["result"].(crewTeamChatSearchResult); err != nil || len(found.Matches) != 1 {
 		t.Fatalf("a Live chat was not readable: %v %v", read, err)
 	}
 	if notes, err := readCrewOfflineReturns(dir, b); err != nil || len(notes.Pending) != 1 || notes.Pending[0].Asker != "other" {
@@ -347,7 +347,7 @@ func TestCrewAgentSelfForkSourceAndHiddenBoundary(t *testing.T) {
 	}
 	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
 		read, err = crewTeamReadChat(otherCtx, "other", address, map[string]any{"query": "newer marker"})
-		if found, _ := read["result"].(chatHistorySearchResult); err == nil && len(found.Matches) == 1 {
+		if found, _ := read["result"].(crewTeamChatSearchResult); err == nil && len(found.Matches) == 1 {
 			break
 		}
 		if time.Now().After(deadline) {

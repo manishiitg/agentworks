@@ -2006,11 +2006,14 @@ func (api *StreamingAPI) registerAgentMessagingTools(registrar definitionToolReg
 			raw, err := json.Marshal(out)
 			return string(raw), err
 		}},
-		{"read_agent_chat", "Read a teammate agent's chat, online or offline (when can_read_chat=true in list_agents), without interrupting it: search it (query) or read one message (line). Use it before asking to find what it did or decided. Only chats the teammate shows as Live chat can be read; the last few minutes may be missing, and the teammate sees what you read on their next turn.", map[string]interface{}{"type": "object", "required": []string{"target"}, "properties": map[string]interface{}{
+		{"read_agent_chat", "Read a teammate agent's chat by turn, online or offline (when can_read_chat=true in list_agents), without interrupting it. With only target it shows the latest turns and the person's recent requests: what it is doing and why. from and limit read a run of turns, turn reads one whole turn with its tool calls, query searches (regex=true for a regular expression). Use it before asking to find what it did or decided. Only chats the teammate shows as Live chat can be read; the last few minutes may be missing, and the teammate sees what you read on their next turn.", map[string]interface{}{"type": "object", "required": []string{"target"}, "properties": map[string]interface{}{
 			"target": map[string]interface{}{"type": "string", "description": "The teammate agent's address from list_agents (the same one you asked)."},
 			"query":  map[string]interface{}{"type": "string", "description": "Words to find in its chat (2 to 200 characters); newest matches first."},
-			"line":   map[string]interface{}{"type": "integer", "minimum": 1, "description": "Read this one message, from a search result's line."},
-			"offset": map[string]interface{}{"type": "integer", "minimum": 0, "description": "With line: where to continue a long message, from next_offset."},
+			"regex":  map[string]interface{}{"type": "boolean", "description": "query is a regular expression."},
+			"from":   map[string]interface{}{"type": "integer", "description": "Read turns starting at this one, short (what was asked, the reply, the tools used); negative counts back from the newest (-10 is the last 10)."},
+			"limit":  map[string]interface{}{"type": "integer", "minimum": 1, "maximum": crewTeamTurnRangeMax, "description": "With from: how many turns (default 10)."},
+			"turn":   map[string]interface{}{"type": "integer", "minimum": 1, "description": "Read this one whole turn, with its tool calls and results."},
+			"offset": map[string]interface{}{"type": "integer", "minimum": 0, "description": "With turn: where to continue a long turn, from next_offset."},
 		}}, func(ctx context.Context, args map[string]interface{}) (string, error) {
 			ctx = internalBotRequestContext(ctx, userID)
 			caller, err := callerFor(ctx, args)
@@ -2019,7 +2022,7 @@ func (api *StreamingAPI) registerAgentMessagingTools(registrar definitionToolReg
 			}
 			target := stringToolArg(args, "target")
 			history := map[string]any{}
-			for _, key := range []string{"query", "line", "offset"} {
+			for _, key := range []string{"query", "regex", "from", "limit", "turn", "offset"} {
 				if v, ok := args[key]; ok {
 					history[key] = v
 				}
