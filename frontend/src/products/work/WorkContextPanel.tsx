@@ -226,7 +226,6 @@ export function WorkContextPanel({ workspacePath, projectId = '', profileId = 'w
       noTeamYet={noTeamYet}
       teamHidden={teamHidden}
       remoteHidden={remoteHidden}
-      setupsCount={setups.data?.setups.length ?? 0}
       setupsToDo={setups.data?.to_do}
       onOpen={open}
       onSelectPerson={selectPerson}
