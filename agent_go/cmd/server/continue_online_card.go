@@ -88,10 +88,12 @@ func (api *StreamingAPI) continueOnlinePlanTool(ctx context.Context, userID, mac
 // rules, saved as this chat's card.
 func (api *StreamingAPI) continueOnlinePropose(ctx context.Context, userID, sessionID, macProject, chatKey, chatName, note string, changes []any) (map[string]any, error) {
 	if strings.TrimSpace(note) == "" {
+		log.Printf("[CONTINUE_ONLINE] event=propose_refused project=%s reason=empty_handoff_note", macProject)
 		return nil, fmt.Errorf("pass handoff_note: what the online agent needs to carry on (the task, where it stands, decisions made, what is next, keys it needs by name)")
 	}
 	key := continueOnlineCardKey(userID, sessionID)
 	if key == "" {
+		log.Printf("[CONTINUE_ONLINE] event=propose_refused project=%s reason=missing_session", macProject)
 		return nil, fmt.Errorf("this chat can't be identified; continue online from the project chat you want to move")
 	}
 	continueOnlineCards.Lock()
@@ -99,16 +101,19 @@ func (api *StreamingAPI) continueOnlinePropose(ctx context.Context, userID, sess
 	moving := current != nil && current.Status == "moving"
 	continueOnlineCards.Unlock()
 	if moving {
+		log.Printf("[CONTINUE_ONLINE] event=propose_refused project=%s reason=moving", macProject)
 		return nil, fmt.Errorf("this chat is moving online now; wait for the card to finish")
 	}
 	plan, err := api.collectContinueOnline(ctx, userID, macProject, chatKey)
 	if err != nil {
+		log.Printf("[CONTINUE_ONLINE] event=propose_failed project=%s reason=%q", macProject, err)
 		return nil, err
 	}
 	if chatName != "" {
 		plan.Chat = chatName
 	}
 	if plan.Problem != "" {
+		log.Printf("[CONTINUE_ONLINE] event=propose_refused project=%s reason=%q", macProject, plan.Problem)
 		return nil, fmt.Errorf("%s", plan.Problem)
 	}
 	roots := crewroot.Roots{Files: plan.files}
@@ -132,13 +137,14 @@ func (api *StreamingAPI) continueOnlinePropose(ctx context.Context, userID, sess
 		}
 	}
 	if len(problems) > 0 {
+		log.Printf("[CONTINUE_ONLINE] event=propose_refused project=%s problems=%d reason=invalid_changes", macProject, len(problems))
 		return nil, fmt.Errorf("nothing saved; fix these and propose again:\n- %s", strings.Join(problems, "\n- "))
 	}
 	plan.ID, plan.Status, plan.Note, plan.Ready = uuid.NewString(), "proposed", strings.TrimSpace(note), true
 	continueOnlineCards.Lock()
 	continueOnlineCards.plans[key] = plan
 	continueOnlineCards.Unlock()
-	log.Printf("[CONTINUE_ONLINE] project=%s event=proposed repos=%d files=%d changes=%d", macProject, len(plan.Repos), len(plan.Files), len(changes))
+	log.Printf("[CONTINUE_ONLINE] event=proposed project=%s online_project=%s new_project=%t repos=%d files=%d changes=%d", macProject, plan.ProjectID, plan.NewProject, len(plan.Repos), len(plan.Files), len(changes))
 	out := continueOnlineAgentView(plan)
 	out["card"] = "shown above the message box"
 	out["next"] = "The plan card is in this chat now. Tell the person in one line to check it and click Move online. Do not move anything yourself; if they ask for a change, propose again."
@@ -224,6 +230,7 @@ func (api *StreamingAPI) handleContinueOnlineCard(w http.ResponseWriter, r *http
 	if r.Method == http.MethodGet {
 		in.Key = r.URL.Query().Get("key")
 	} else if json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&in) != nil {
+		log.Printf("[CONTINUE_ONLINE] event=card_refused project=%s reason=invalid_arguments", project)
 		externalError(w, 400, "invalid_arguments", "Send the chat and what to do.")
 		return
 	}
@@ -237,6 +244,7 @@ func (api *StreamingAPI) handleContinueOnlineCard(w http.ResponseWriter, r *http
 		defer continueOnlineCards.Unlock()
 		if plan == nil {
 			if r.Method != http.MethodGet {
+				log.Printf("[CONTINUE_ONLINE] event=card_refused project=%s action=%q reason=no_plan", project, in.Action)
 				externalError(w, 404, "no_plan", "This chat has no plan to move now. Ask its agent to continue it online.")
 				return
 			}
@@ -248,6 +256,7 @@ func (api *StreamingAPI) handleContinueOnlineCard(w http.ResponseWriter, r *http
 	}
 	if in.ID != plan.ID {
 		continueOnlineCards.Unlock()
+		log.Printf("[CONTINUE_ONLINE] event=card_refused project=%s action=%q reason=plan_changed", project, in.Action)
 		externalError(w, 409, "plan_changed", "The agent proposed a newer plan; check the card again.")
 		return
 	}
@@ -255,15 +264,20 @@ func (api *StreamingAPI) handleContinueOnlineCard(w http.ResponseWriter, r *http
 	case "cancel":
 		if plan.Status == "moving" {
 			continueOnlineCards.Unlock()
+			log.Printf("[CONTINUE_ONLINE] event=cancel_refused project=%s reason=moving", project)
 			externalError(w, 409, "moving", "The move is running; it can't be cancelled now.")
 			return
 		}
+		onlineProject := plan.ProjectID
 		delete(continueOnlineCards.plans, key)
 		continueOnlineCards.Unlock()
+		log.Printf("[CONTINUE_ONLINE] event=cancelled project=%s online_project=%s", project, onlineProject)
 		externalJSON(w, map[string]any{})
 	case "move":
 		if plan.Status != "proposed" && plan.Status != "failed" {
+			status := plan.Status
 			continueOnlineCards.Unlock()
+			log.Printf("[CONTINUE_ONLINE] event=move_refused project=%s status=%s reason=not_ready", project, status)
 			externalError(w, 409, "not_ready", "This plan is not waiting to move.")
 			return
 		}
@@ -271,7 +285,9 @@ func (api *StreamingAPI) handleContinueOnlineCard(w http.ResponseWriter, r *http
 			plan.setLine(path, send, map[bool]string{true: "You ticked it.", false: "You unticked it."}[send], "you")
 		}
 		plan.Status, plan.Steps, plan.Done = "moving", nil, nil
+		onlineProject, newProject, serverName := plan.ProjectID, plan.NewProject, plan.Server
 		continueOnlineCards.Unlock()
+		log.Printf("[CONTINUE_ONLINE] event=move_started project=%s online_project=%s new_project=%t server=%s overrides=%d", project, onlineProject, newProject, serverName, len(in.Send))
 		go api.continueOnlineMove(claims.UserID, key)
 		continueOnlineCards.Lock()
 		externalJSON(w, plan)
@@ -279,6 +295,7 @@ func (api *StreamingAPI) handleContinueOnlineCard(w http.ResponseWriter, r *http
 	case "add_key":
 		continueOnlineCards.Unlock()
 		if err := api.continueOnlineAddKey(r.Context(), claims.UserID, plan); err != nil {
+			log.Printf("[CONTINUE_ONLINE] event=github_key_failed project=%s online_project=%s reason=%q", project, plan.ProjectID, err)
 			externalError(w, 409, "key_not_added", err.Error())
 			return
 		}
@@ -292,6 +309,7 @@ func (api *StreamingAPI) handleContinueOnlineCard(w http.ResponseWriter, r *http
 		continueOnlineCards.Unlock()
 	default:
 		continueOnlineCards.Unlock()
+		log.Printf("[CONTINUE_ONLINE] event=card_refused project=%s action=%q reason=invalid_action", project, in.Action)
 		externalError(w, 400, "invalid_arguments", "action must be move, cancel or add_key.")
 	}
 }
@@ -352,9 +370,9 @@ func (api *StreamingAPI) continueOnlineMove(userID, key string) {
 			plan.Steps[n].State, plan.Steps[n].Text = "done", firstNonEmptyTrimmed(text, plan.Steps[n].Text)
 		})
 	}
-	fail := func(n int, text string) {
+	fail := func(n int, reason, errDetail, text string) {
 		update(func() { plan.Steps[n].State, plan.Steps[n].Text, plan.Status = "failed", text, "failed" })
-		log.Printf("[CONTINUE_ONLINE] project=%s event=move_failed step=%d", plan.macProject, n)
+		log.Printf("[CONTINUE_ONLINE] event=move_failed project=%s online_project=%s step=%d reason=%s err=%q", plan.macProject, plan.ProjectID, n, reason, errDetail)
 	}
 	if plan.NewProject && plan.ProjectID == "" {
 		n := step("Making " + plan.ProjectName)
@@ -370,13 +388,14 @@ func (api *StreamingAPI) continueOnlineMove(userID, key string) {
 			if err != nil {
 				why = laptopActionErrorText(err.Error())
 			}
-			fail(n, "The online project could not be made: "+why+". Try again.")
+			fail(n, "create_project_failed", why, "The online project could not be made: "+why+". Try again.")
 			return
 		}
 		if created.Team != "in its Users" {
 			// The online agent starts only in a project the Team is in: stop here, not two steps later. Try again makes
 			// the same call, which returns the same project and adds the Team again.
-			fail(n, "Made "+plan.ProjectName+", but the Team could not be added to it ("+strings.TrimPrefix(created.Team, "not added: ")+"). Try again, or add the Team on its Access page (Users).")
+			teamErr := strings.TrimPrefix(created.Team, "not added: ")
+			fail(n, "team_not_added", teamErr, "Made "+plan.ProjectName+", but the Team could not be added to it ("+teamErr+"). Try again, or add the Team on its Access page (Users).")
 			return
 		}
 		update(func() {
@@ -395,7 +414,7 @@ func (api *StreamingAPI) continueOnlineMove(userID, key string) {
 			_, err = continueOnlineGitErr(repo.Root, 2*time.Minute, "push", "origin", "+"+sha+":refs/heads/"+repo.Branch) // the branch is this move's own; trying again replaces it
 		}
 		if err != nil {
-			fail(n, repo.Name+": push failed ("+err.Error()+"). Check you can push to "+repo.Remote+", then try again.")
+			fail(n, "push_failed", repo.Name+": "+err.Error(), repo.Name+": push failed ("+err.Error()+"). Check you can push to "+repo.Remote+", then try again.")
 			return
 		}
 		finish(n, "Pushed "+repo.Branch+" ("+repo.Name+"); your other uncommitted work stays as it is")
@@ -440,7 +459,8 @@ func (api *StreamingAPI) continueOnlineMove(userID, key string) {
 	var reply continueOnlineReply
 	err := api.continueOnlineRemote(ctx, userID, plan.conn, plan.team, map[string]any{"project_id": plan.ProjectID, "name": plan.Chat, "source": plan.macName, "source_key": plan.sourceKey, "message": continueOnlineFirstMessage(plan, branches, copied, problems), "history": history}, &reply)
 	if err != nil {
-		fail(n, "The online agent could not be started: "+laptopActionErrorText(err.Error())+". Try again.")
+		errDetail := laptopActionErrorText(err.Error())
+		fail(n, "start_agent_failed", errDetail, "The online agent could not be started: "+errDetail+". Try again.")
 		return
 	}
 	done := &continueOnlineDone{Project: plan.ProjectID, ProjectName: plan.ProjectName, Agent: reply.Name, ChatID: reply.ChatID, Reply: reply.Reply, StillWorking: reply.StillWorking}
@@ -456,5 +476,5 @@ func (api *StreamingAPI) continueOnlineMove(userID, key string) {
 	}
 	update(func() { plan.Done, plan.Status = done, "moved" })
 	finish(n, text)
-	log.Printf("[CONTINUE_ONLINE] project=%s server=%s online_project=%s chat=%s new_project=%t branches=%d files=%d problems=%d", plan.macProject, plan.conn.Name, plan.ProjectID, reply.ChatID, plan.NewProject, len(branches), len(copied), len(problems))
+	log.Printf("[CONTINUE_ONLINE] event=move_finished project=%s server=%s online_project=%s chat=%s new_project=%t branches=%d files=%d problems=%d still_working=%t follow_up=%t", plan.macProject, plan.conn.Name, plan.ProjectID, reply.ChatID, plan.NewProject, len(branches), len(copied), len(problems), reply.StillWorking, done.FollowUp != "")
 }
