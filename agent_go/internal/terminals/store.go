@@ -347,6 +347,46 @@ func (s *Store) ListMetadata(sessionID string) []Snapshot {
 	return out
 }
 
+// ListRuntimeMetadata returns lightweight lifecycle metadata for one session
+// under a shared read lock without pruning expired entries or materializing
+// structured views. Used by runtime snapshot / header-summary polls so they
+// never contend on the store's exclusive write lock with streaming terminals.
+func (s *Store) ListRuntimeMetadata(sessionID string) []Snapshot {
+	if s == nil {
+		return nil
+	}
+	sessionID = strings.TrimSpace(sessionID)
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	stripHeavy := func(snapshot Snapshot) Snapshot {
+		snapshot.Content = ""
+		snapshot.Rows = nil
+		return snapshot
+	}
+	var out []Snapshot
+	if sessionID != "" {
+		out = make([]Snapshot, 0, len(s.bySession[sessionID]))
+		for terminalID := range s.bySession[sessionID] {
+			if _, dismissed := s.dismissed[terminalID]; dismissed {
+				continue
+			}
+			if snapshot, ok := s.byID[terminalID]; ok {
+				out = append(out, stripHeavy(snapshot))
+			}
+		}
+	} else {
+		out = make([]Snapshot, 0, len(s.byID))
+		for terminalID, snapshot := range s.byID {
+			if _, dismissed := s.dismissed[terminalID]; dismissed {
+				continue
+			}
+			out = append(out, stripHeavy(snapshot))
+		}
+	}
+	return dedupeCurrentMainAgentSnapshots(out)
+}
+
 // ListRaw returns ownership-bearing snapshots without pruning expired or
 // dismissed UI entries. Process cleanup must use this path rather than List:
 // hiding or expiring a rendered snapshot cannot erase knowledge of a live tmux

@@ -35,6 +35,25 @@ type SyncBinding struct {
 
 var syncSettingsMu sync.Mutex
 
+type cachedSyncEntry struct {
+	stamp   os.FileInfo
+	present bool
+	binding SyncBinding
+}
+
+var syncReadCache = struct {
+	sync.Mutex
+	entries map[string]cachedSyncEntry
+}{entries: map[string]cachedSyncEntry{}}
+
+const syncReadCacheMaxEntries = 2048
+
+func invalidateSyncReadCache(p string) {
+	syncReadCache.Lock()
+	delete(syncReadCache.entries, p)
+	syncReadCache.Unlock()
+}
+
 func syncPath(id string) (string, error) {
 	if id == "" || id == "." || id == ".." || strings.ContainsAny(id, "/\\") {
 		return "", fmt.Errorf("invalid project identity")
@@ -48,6 +67,36 @@ func ReadSync(id string) (*SyncBinding, error) {
 	if err != nil {
 		return nil, err
 	}
+	info, statErr := os.Stat(p)
+	if statErr == nil {
+		syncReadCache.Lock()
+		if cached, ok := syncReadCache.entries[p]; ok && cached.present && sameRegistryFile(cached.stamp, info) {
+			cp := cached.binding
+			syncReadCache.Unlock()
+			return &cp, nil
+		}
+		syncReadCache.Unlock()
+	} else if os.IsNotExist(statErr) {
+		dirInfo, dirErr := os.Stat(filepath.Dir(p))
+		if dirErr != nil {
+			if os.IsNotExist(dirErr) {
+				return nil, nil
+			}
+		} else {
+			syncReadCache.Lock()
+			if cached, ok := syncReadCache.entries[p]; ok && !cached.present && sameRegistryFile(cached.stamp, dirInfo) {
+				syncReadCache.Unlock()
+				return nil, nil
+			}
+			if len(syncReadCache.entries) >= syncReadCacheMaxEntries {
+				syncReadCache.entries = map[string]cachedSyncEntry{}
+			}
+			syncReadCache.entries[p] = cachedSyncEntry{stamp: dirInfo, present: false}
+			syncReadCache.Unlock()
+			return nil, nil
+		}
+	}
+
 	b, err := os.ReadFile(p)
 	if os.IsNotExist(err) {
 		return nil, nil
@@ -59,6 +108,16 @@ func ReadSync(id string) (*SyncBinding, error) {
 	if json.Unmarshal(b, &binding) != nil || binding.PairID == "" || binding.PeerProjectID == "" ||
 		(binding.Side != "local" && binding.Side != "server") || (binding.Editing != "local" && binding.Editing != "server") {
 		return nil, fmt.Errorf("this project's sync settings are unavailable")
+	}
+	if statErr == nil {
+		if after, afterErr := os.Stat(p); afterErr == nil && sameRegistryFile(info, after) {
+			syncReadCache.Lock()
+			if len(syncReadCache.entries) >= syncReadCacheMaxEntries {
+				syncReadCache.entries = map[string]cachedSyncEntry{}
+			}
+			syncReadCache.entries[p] = cachedSyncEntry{stamp: after, present: true, binding: binding}
+			syncReadCache.Unlock()
+		}
 	}
 	return &binding, nil
 }
@@ -100,7 +159,11 @@ func writeSync(id string, binding SyncBinding) error {
 	if err = f.Close(); err != nil {
 		return err
 	}
-	return os.Rename(f.Name(), p)
+	if err = os.Rename(f.Name(), p); err != nil {
+		return err
+	}
+	invalidateSyncReadCache(p)
+	return nil
 }
 
 func (r Roots) SeparateFiles() bool { return r.Files != r.Resources }

@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	storeEvents "github.com/manishiitg/coding-agent-loop/agent_go/internal/events"
@@ -79,43 +80,96 @@ func crewTeamMessagePreviews(ctx context.Context, owner, project string) map[str
 	return crewTeamMessagePreviewsFor(ctx, owner, project, func(string) bool { return true })
 }
 
+type cachedChatIndexSessions struct {
+	raw       string
+	bySession map[string]ChatHistorySession
+}
+
+var chatIndexPreviewCache = struct {
+	sync.Mutex
+	entries map[string]cachedChatIndexSessions
+	bytes   int
+}{entries: map[string]cachedChatIndexSessions{}}
+
+const chatIndexPreviewCacheBudget = 32 << 20
+
+// readChatIndexSessionsByID decodes a chat-index.json once per exact raw content
+// snapshot and indexes it by session_id so side-chat previews avoid repeated full
+// JSON unmarshals and O(tabs * entries) scans on every project switch.
+func readChatIndexSessionsByID(ctx context.Context, indexPath string) map[string]ChatHistorySession {
+	data, exists, err := readFileFromWorkspace(ctx, indexPath)
+	if err != nil || !exists || strings.TrimSpace(data) == "" {
+		return nil
+	}
+	chatIndexPreviewCache.Lock()
+	if prior, ok := chatIndexPreviewCache.entries[indexPath]; ok && prior.raw == data {
+		chatIndexPreviewCache.Unlock()
+		return prior.bySession
+	}
+	chatIndexPreviewCache.Unlock()
+
+	index := newChatHistoryIndex()
+	if err := json.Unmarshal([]byte(data), &index); err != nil {
+		return nil
+	}
+	bySession := make(map[string]ChatHistorySession, len(index.Entries))
+	for _, entry := range index.Entries {
+		session := entry.Session
+		if session.SessionID == "" {
+			continue
+		}
+		if prev, found := bySession[session.SessionID]; !found || crewTeamMessageTimeAfter(session.LastMessageAt, prev.LastMessageAt) {
+			bySession[session.SessionID] = session
+		}
+	}
+
+	chatIndexPreviewCache.Lock()
+	if old, found := chatIndexPreviewCache.entries[indexPath]; found {
+		chatIndexPreviewCache.bytes -= len(old.raw)
+		delete(chatIndexPreviewCache.entries, indexPath)
+	}
+	if len(data) <= chatIndexPreviewCacheBudget {
+		if chatIndexPreviewCache.bytes+len(data) > chatIndexPreviewCacheBudget {
+			chatIndexPreviewCache.entries = map[string]cachedChatIndexSessions{}
+			chatIndexPreviewCache.bytes = 0
+		}
+		chatIndexPreviewCache.entries[indexPath] = cachedChatIndexSessions{raw: data, bySession: bySession}
+		chatIndexPreviewCache.bytes += len(data)
+	}
+	chatIndexPreviewCache.Unlock()
+	return bySession
+}
+
 // crewTeamMessagePreviewsFor is crewTeamMessagePreviews for the chats include admits, keyed by chat key.
 func crewTeamMessagePreviewsFor(ctx context.Context, owner, project string, include func(key string) bool) map[string]crewTeamMessagePreview {
 	out := map[string]crewTeamMessagePreview{}
 	path := productConversationRegistryPath(owner)
 	mu := productConversationRegistryMutex(path)
-	mu.Lock()
-	doc, err := defaultProductConversationRegistryStore().loadDocument(ctx, path)
-	mu.Unlock()
+	mu.RLock()
+	doc, err := defaultProductConversationRegistryStore().directoryReadDocument(ctx, path)
+	mu.RUnlock()
 	if err != nil {
 		return out
 	}
-	indexes := map[string]chatHistoryIndex{}
+	indexes := map[string]map[string]ChatHistorySession{}
+	now := time.Now()
 	for _, record := range doc.Entries {
 		if record.ProfileID != crewProfileID || crewResourceProjectID(record.ConversationKey) != project || !include(record.ConversationKey) || record.SessionID == "" {
 			continue
 		}
-		conv, ok := workProjectChatHistoryConversationPath(owner, record.WorkspacePath, record.SessionID, time.Now())
+		conv, ok := workProjectChatHistoryConversationPath(owner, record.WorkspacePath, record.SessionID, now)
 		if !ok {
-			conv = chatHistoryConversationPath(owner, record.SessionID, time.Now())
+			conv = chatHistoryConversationPath(owner, record.SessionID, now)
 		}
 		indexPath := chatHistoryIndexWorkspacePath(owner, conv)
-		index, loaded := indexes[indexPath]
+		bySession, loaded := indexes[indexPath]
 		if !loaded {
-			index = newChatHistoryIndex()
-			data, exists, e := readFileFromWorkspace(ctx, indexPath)
-			if e == nil && exists {
-				_ = json.Unmarshal([]byte(data), &index)
-			}
-			indexes[indexPath] = index
+			bySession = readChatIndexSessionsByID(ctx, indexPath)
+			indexes[indexPath] = bySession
 		}
-		for _, entry := range index.Entries {
-			session := entry.Session
-			if session.SessionID != record.SessionID {
-				continue
-			}
+		if session, found := bySession[record.SessionID]; found {
 			preview := crewTeamMessagePreview{Title: crewTeamMessageLine(firstNonEmptyTrimmed(session.Title, record.Title)), LastMessage: crewTeamMessageLine(session.LastMessage), LastMessageAt: session.LastMessageAt}
-			if old, found := out[record.ConversationKey]; !found || crewTeamMessageTimeAfter(preview.LastMessageAt, old.LastMessageAt) {
+			if old, exists := out[record.ConversationKey]; !exists || crewTeamMessageTimeAfter(preview.LastMessageAt, old.LastMessageAt) {
 				out[record.ConversationKey] = preview
 			}
 		}

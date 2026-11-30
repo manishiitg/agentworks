@@ -81,3 +81,43 @@ func TestTeamCopyHiddenUsesThePathSafeMemberFolder(t *testing.T) {
 		t.Fatal("another member's copy is listed")
 	}
 }
+
+func TestReadSyncCacheRefreshesOnWriteAndRemove(t *testing.T) {
+	state := t.TempDir()
+	t.Setenv("AGENTWORKS_STATE_ROOT", state)
+	const id = "cache-sync-crew"
+
+	if got, err := ReadSync(id); err != nil || got != nil {
+		t.Fatalf("missing sync read: got=%+v err=%v", got, err)
+	}
+	if err := WriteSync(id, SyncBinding{PairID: "pair-1", PeerProjectID: "peer-1", Side: "local", Editing: "local"}); err != nil {
+		t.Fatal(err)
+	}
+	first, err := ReadSync(id)
+	if err != nil || first == nil || first.PairID != "pair-1" {
+		t.Fatalf("first ReadSync: got=%+v err=%v", first, err)
+	}
+	// Mutating the returned copy must not poison the cache.
+	first.PairID = "mutated"
+	second, err := ReadSync(id)
+	if err != nil || second == nil || second.PairID != "pair-1" {
+		t.Fatalf("cached ReadSync poisoned by caller mutation: got=%+v err=%v", second, err)
+	}
+	if err := WriteSync(id, SyncBinding{PairID: "pair-2", PeerProjectID: "peer-2", Side: "local", Editing: "server"}); err != nil {
+		t.Fatal(err)
+	}
+	third, err := ReadSync(id)
+	if err != nil || third == nil || third.PairID != "pair-2" || third.Editing != "server" {
+		t.Fatalf("updated ReadSync: got=%+v err=%v", third, err)
+	}
+	p, err := syncPath(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(p); err != nil {
+		t.Fatal(err)
+	}
+	if afterRemove, err := ReadSync(id); err != nil || afterRemove != nil {
+		t.Fatalf("ReadSync after remove: got=%+v err=%v", afterRemove, err)
+	}
+}

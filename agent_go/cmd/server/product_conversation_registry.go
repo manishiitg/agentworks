@@ -27,7 +27,7 @@ const (
 
 var (
 	productConversationKeyPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:-]{0,255}$`)
-	productConversationLocks      sync.Map // Exact key -> *sync.Mutex, retained for the process lifetime.
+	productConversationLocks      sync.Map // Exact key -> *sync.RWMutex, retained for the process lifetime.
 )
 
 // ProductConversationRecord is the durable identity binding for one product
@@ -541,8 +541,8 @@ func (store productConversationRegistryStore) setSideChatPinned(ctx context.Cont
 func (store productConversationRegistryStore) agentIdentities(ctx context.Context, userID, profileID, projectID string) (map[string]ProductAgentIdentity, error) {
 	path := productConversationRegistryPath(userID)
 	mutex := productConversationRegistryMutex(path)
-	mutex.Lock()
-	defer mutex.Unlock()
+	mutex.RLock()
+	defer mutex.RUnlock()
 	document, err := store.directoryReadDocument(ctx, path)
 	if err != nil {
 		return nil, err
@@ -762,8 +762,8 @@ func (store productConversationRegistryStore) projectChats(ctx context.Context, 
 	}
 	path := productConversationRegistryPath(userID)
 	mutex := productConversationRegistryMutex(path)
-	mutex.Lock()
-	defer mutex.Unlock()
+	mutex.RLock()
+	defer mutex.RUnlock()
 	document, err := store.directoryReadDocument(ctx, path)
 	if err != nil {
 		return nil, err
@@ -819,9 +819,9 @@ func (store productConversationRegistryStore) scheduleOwnChats(ctx context.Conte
 	}
 	path := productConversationRegistryPath(userID)
 	mutex := productConversationRegistryMutex(path)
-	mutex.Lock()
-	defer mutex.Unlock()
-	document, err := store.loadDocument(ctx, path)
+	mutex.RLock()
+	defer mutex.RUnlock()
+	document, err := store.directoryReadDocument(ctx, path)
 	if err != nil {
 		return nil, err
 	}
@@ -832,7 +832,7 @@ func (store productConversationRegistryStore) scheduleOwnChats(ctx context.Conte
 		if strings.TrimSpace(record.SessionID) == "" || !strings.HasPrefix(entryKey, prefix) || !isScheduleOwnChatKey(key) {
 			continue
 		}
-		out[key] = record
+		out[key] = copyDirectoryConversation(record)
 	}
 	return out, nil
 }
@@ -1017,13 +1017,13 @@ func productConversationRegistryEntryKey(profileID, conversationKey string) stri
 	return strings.TrimSpace(profileID) + "/" + strings.TrimSpace(conversationKey)
 }
 
-func productConversationRegistryMutex(path string) *sync.Mutex {
+func productConversationRegistryMutex(path string) *sync.RWMutex {
 	// Callers can hold a Builder reservation while reading the registry or
 	// enqueueing a turn. Distinct keys must never share a mutex: hash buckets
 	// made those nested operations deadlock against their own reservation.
 	// Never acquire another registry key lock while holding one.
-	lock, _ := productConversationLocks.LoadOrStore(path, &sync.Mutex{})
-	return lock.(*sync.Mutex)
+	lock, _ := productConversationLocks.LoadOrStore(path, &sync.RWMutex{})
+	return lock.(*sync.RWMutex)
 }
 
 func (store productConversationRegistryStore) resolveOrCreate(

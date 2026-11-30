@@ -16,6 +16,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"net/http/httputil"
 	"net/url"
 	"os"
@@ -834,8 +835,108 @@ func (api *StreamingAPI) readDesktopConnectionInventory(w http.ResponseWriter, r
 		desktopJSON(w, map[string]any{"projects": projects, "status": status})
 		return
 	}
+	if api != nil && api.agentProfiles != nil {
+		projects, status := api.fetchLocalDesktopInventory(r, clientSwitchID(r))
+		desktopJSON(w, map[string]any{"projects": projects, "status": status})
+		return
+	}
 	projects, status := api.fetchDesktopConnectionInventory(r.Context(), id, user, base, token, selfConnection, clientSwitchID(r))
 	desktopJSON(w, map[string]any{"projects": projects, "status": status})
+}
+
+// fetchLocalDesktopInventory serves GET /api/desktop-connections/local/inventory
+// directly in-process instead of making two loopback HTTP requests to itself.
+// Calling handleWorkspaces reuses writeSharedRead so concurrent sidebar calls
+// coalesce into one list, and workflowManifests.discover avoids JSON encoding
+// and decoding every workflow manifest on localhost.
+func (api *StreamingAPI) fetchLocalDesktopInventory(r *http.Request, switchID string) ([]desktopProject, string) {
+	type result struct {
+		projects []desktopProject
+		status   int
+	}
+	results := make(chan result, 2)
+	ctx := r.Context()
+	claims := GetUserFromContext(ctx)
+	failed := func(kind string, status int, reason string, err error) {
+		if err != nil {
+			logOnChange("desktop_inventory|local|"+kind, "[CREW_CONNECTION] event=inventory_failed connection=local list=%s status=%d reason=%s err=%v", kind, status, reason, err)
+			return
+		}
+		logOnChange("desktop_inventory|local|"+kind, "[CREW_CONNECTION] event=inventory_failed connection=local list=%s status=%d reason=%s", kind, status, reason)
+	}
+	go func() {
+		started := time.Now()
+		defer func() {
+			if switchID != "" {
+				log.Printf("[SWITCH_INVENTORY] switch=%q kind=crew duration=%s", switchID, time.Since(started).Round(time.Millisecond))
+			}
+		}()
+		subReq := httptest.NewRequest(http.MethodPost, "/api/workspaces", strings.NewReader(`{"action":"list","detail":"navigation"}`)).WithContext(ctx)
+		subReq.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		api.handleWorkspaces(rec, subReq)
+		if rec.Code != http.StatusOK {
+			failed("crew", rec.Code, "http_status", nil)
+			results <- result{status: rec.Code}
+			return
+		}
+		var inventory struct {
+			Workspaces []struct {
+				TeamLive      *crewTeamLiveView `json:"team_live"`
+				OwnedByCaller *bool             `json:"owned_by_caller"`
+				OwnerName     string            `json:"owner_name"`
+				SharedLine    string            `json:"shared_line"`
+				ID            string            `json:"id"`
+				Name          string            `json:"name"`
+				Mode          string            `json:"mode"`
+				Role          string            `json:"role"`
+			} `json:"workspaces"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &inventory); err != nil {
+			failed("crew", http.StatusBadGateway, "decode_failed", err)
+			results <- result{status: http.StatusBadGateway}
+			return
+		}
+		projects := make([]desktopProject, 0, len(inventory.Workspaces))
+		for _, p := range inventory.Workspaces {
+			projects = append(projects, desktopProject{TeamLive: p.TeamLive, ID: p.ID, Name: p.Name, Kind: "crew", Mode: p.Mode, Role: p.Role, OwnedByCaller: p.OwnedByCaller, OwnerName: p.OwnerName, SharedLine: p.SharedLine})
+		}
+		results <- result{projects: projects, status: http.StatusOK}
+	}()
+	go func() {
+		started := time.Now()
+		defer func() {
+			if switchID != "" {
+				log.Printf("[SWITCH_INVENTORY] switch=%q kind=goal duration=%s", switchID, time.Since(started).Round(time.Millisecond))
+			}
+		}()
+		discovered, err := workflowManifests.discover(ctx, 5*time.Second)
+		if err != nil {
+			failed("goal", http.StatusInternalServerError, "discover_failed", err)
+			results <- result{status: http.StatusInternalServerError}
+			return
+		}
+		discovered = filterWorkflowManifestsForUser(claims, discovered)
+		projects := make([]desktopProject, 0, len(discovered))
+		for _, dw := range discovered {
+			if dw.Manifest != nil && dw.Manifest.Kind != "relay" {
+				projects = append(projects, desktopProject{ID: dw.Manifest.ID, Name: dw.Manifest.Label, Kind: "goal", Icon: dw.Manifest.Icon})
+			}
+		}
+		results <- result{projects: projects, status: http.StatusOK}
+	}()
+	projects := []desktopProject{}
+	status := "connected"
+	for range 2 {
+		res := <-results
+		projects = append(projects, res.projects...)
+		if res.status == http.StatusUnauthorized {
+			status = "sign_in"
+		} else if res.status != http.StatusOK && status != "sign_in" {
+			status = "unavailable"
+		}
+	}
+	return projects, status
 }
 
 func (api *StreamingAPI) storeDesktopInventoryCache(cacheKey, connID string, projects []desktopProject, status string) {

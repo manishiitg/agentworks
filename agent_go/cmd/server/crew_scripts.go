@@ -85,7 +85,7 @@ func crewScriptManifest(ctx context.Context, binding *crewExecutableBinding) (*W
 // the same capability schema and validation as workflows, not a new authority.
 func crewScriptCapabilities(ctx context.Context, crewRoot string, definition *workflow.CrewScriptDefinition) (WorkflowCapabilities, error) {
 	candidate := NewWorkflowManifest(definition.Name)
-	if parent, err := readCrewProjectManifests(ctx, "work", crewRoot); err == nil {
+	if parent, err := readCrewProjectCapabilities(ctx, "work", crewRoot); err == nil {
 		raw, err := json.Marshal(parent.Capabilities)
 		if err != nil {
 			return WorkflowCapabilities{}, err

@@ -322,11 +322,19 @@ func (api *StreamingAPI) listExternalWorkspaces(w http.ResponseWriter, r *http.R
 			continue
 		}
 		// The list shows only IDs, names and access, so neither read below loads settings, functions or schedules.
-		rows := []productProjectManifest{}
-		forEachProjectOfOwner(r.Context(), claims, profile, owner, owner != claims.UserID, readCrewProjectMetadata, func(_ string, row productProjectManifest) {
-			rows = append(rows, row)
+		type discoveredProject struct {
+			root     string
+			manifest productProjectManifest
+		}
+		rows := []discoveredProject{}
+		forEachProjectOfOwner(r.Context(), claims, profile, owner, owner != claims.UserID, readCrewProjectMetadata, func(root string, row productProjectManifest) {
+			rows = append(rows, discoveredProject{root: root, manifest: row})
 		})
-		for _, row := range rows {
+		callerOwnerID := sanitizeUserIDForPath(claims.UserID)
+		ownerPathID := sanitizeUserIDForPath(owner)
+		for _, entry := range rows {
+			row := entry.manifest
+			projectRoot := entry.root
 			if q := strings.ToLower(strings.TrimSpace(externalArg(args, "query"))); q != "" && !strings.Contains(strings.ToLower(row.Title), q) {
 				continue
 			}
@@ -334,10 +342,44 @@ func (api *StreamingAPI) listExternalWorkspaces(w http.ResponseWriter, r *http.R
 			if seen[key] {
 				continue
 			}
-			binding, doc, ok := api.externalWorkspaceBinding(r.Context(), claims, key, resolveCrewProjectBinding, readCrewProjectMetadata)
-			if !ok {
+			if token := claims.AccessToken; token != nil && !workspaceDashboardTokenAllows(claims, crewProfileID, row.ID) {
 				continue
 			}
+			if strings.TrimSpace(row.Title) == "" {
+				continue
+			}
+			// Admit directly from the manifest already read for this owner instead of
+			// re-scanning the full registry and re-reading product.json/workflow.json
+			// per project via resolveCrewProjectBinding (O(N^2) on project switches).
+			var binding crewProjectBinding
+			if owner == claims.UserID {
+				if id, ok := projectIdentityOf(projectRoot); ok {
+					if registered, conflict := registeredOwnerConflict(id, claims.UserID); conflict {
+						log.Printf("[OWNER_MISMATCH] %s: %s/%s is registered to %q, not %q; refusing to open it as theirs", projectRoot, id.Product, id.Folder, registered, claims.UserID)
+						continue
+					}
+				}
+				binding = crewProjectBinding{
+					OwnerID:       callerOwnerID,
+					OwnedByCaller: true,
+					Binding:       productConversationBinding{WorkspacePath: projectRoot, ResourceID: row.ID, Title: row.Title},
+				}
+			} else {
+				if !projectSharingEnabled() {
+					continue
+				}
+				coOwner := crewIsCoOwner(projectRoot, claims.UserID)
+				if !coOwner && !crewBotAdmitsAny(projectRoot, callerOwnerID) {
+					continue
+				}
+				binding = crewProjectBinding{
+					OwnerID:       ownerPathID,
+					OwnedByCaller: coOwner,
+					CoOwner:       coOwner,
+					Binding:       productConversationBinding{WorkspacePath: projectRoot, ResourceID: row.ID, Title: row.Title},
+				}
+			}
+			doc := row
 			// The Builder sidebar lists work this person builds. Run-only
 			// shares are discovered through Dashboards and ordinary MCP lists.
 			if navigation && !binding.OwnedByCaller {
@@ -442,20 +484,30 @@ func (api *StreamingAPI) handleWorkspaces(w http.ResponseWriter, r *http.Request
 		externalError(w, 400, "invalid_arguments", "Send a workspace action.")
 		return
 	}
-	if externalArg(args, "action") == "list" && externalArg(args, "detail") == "navigation" {
+	if externalArg(args, "action") == "list" {
 		claims := GetUserFromContext(r.Context())
-		if claims == nil || strings.TrimSpace(claims.UserID) == "" || claims.AccessToken != nil || claims.Scope != "" ||
-			claims.ExecutionPrincipal != nil || claims.BotRouteGrant != "" ||
-			claims.Provider == "bot_owner" || claims.Provider == "bot_route" || claims.Provider == slackDMProvider || !externalWorkspaceAllowed(claims) {
-			externalError(w, http.StatusForbidden, "forbidden", "Sign in to browse projects.")
+		isStandardUser := claims != nil && strings.TrimSpace(claims.UserID) != "" && claims.AccessToken == nil && claims.Scope == "" &&
+			claims.ExecutionPrincipal == nil && claims.BotRouteGrant == "" &&
+			claims.Provider != "bot_owner" && claims.Provider != "bot_route" && claims.Provider != slackDMProvider && externalWorkspaceAllowed(claims)
+		if externalArg(args, "detail") == "navigation" {
+			if !isStandardUser {
+				externalError(w, http.StatusForbidden, "forbidden", "Sign in to browse projects.")
+				return
+			}
+			w.Header().Set("Cache-Control", "no-store")
+			encoded, _ := json.Marshal(args)
+			writeSharedRead(w, r, "workspaces\x00"+claims.UserID+"\x00"+string(encoded), func(w http.ResponseWriter, r *http.Request) {
+				api.listExternalWorkspaces(w, r, args, true)
+			})
 			return
 		}
-		w.Header().Set("Cache-Control", "no-store")
-		encoded, _ := json.Marshal(args)
-		writeSharedRead(w, r, "workspaces\x00"+claims.UserID+"\x00"+string(encoded), func(w http.ResponseWriter, r *http.Request) {
-			api.listExternalWorkspaces(w, r, args, true)
-		})
-		return
+		if isStandardUser {
+			encoded, _ := json.Marshal(args)
+			writeSharedRead(w, r, "workspaces\x00"+claims.UserID+"\x00"+string(encoded), func(w http.ResponseWriter, r *http.Request) {
+				api.listExternalWorkspaces(w, r, args, false)
+			})
+			return
+		}
 	}
 	api.externalWorkspaceCall(w, r, args)
 }
