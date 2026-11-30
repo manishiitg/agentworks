@@ -13,18 +13,18 @@ import { TeammateChatIdentity } from './TeammateChatIdentity'
 import { TeamAgentAsk } from './TeamAgentAsk'
 import { useChatShareLines } from './ChatEmptyState'
 import { useCrewWorksElsewhere } from './CrewWorksElsewhere'
-const f=vi.hoisted(()=>({tabs:{} as Record<string,any>,open:vi.fn(),navigate:vi.fn(),ask:vi.fn(),post:vi.fn(),toast:vi.fn(),refresh:vi.fn().mockResolvedValue(undefined),team:{} as any,identity:1}))
-vi.mock('../../stores/useChatStore',()=>({useChatStore:Object.assign((select:any)=>select({chatTabs:f.tabs}),{getState:()=>({chatTabs:f.tabs,addToast:f.toast})})}))
+const f=vi.hoisted(()=>({tabs:{} as Record<string,any>,events:{} as Record<string,any[]>,open:vi.fn(),navigate:vi.fn(),ask:vi.fn(),post:vi.fn(),pairSend:vi.fn().mockResolvedValue({}),toast:vi.fn(),refresh:vi.fn().mockResolvedValue(undefined),team:{} as any,identity:1}))
+vi.mock('../../stores/useChatStore',()=>({useChatStore:Object.assign((select:any)=>select({chatTabs:f.tabs}),{getState:()=>({chatTabs:f.tabs,addToast:f.toast,getTabEvents:(sid:string)=>f.events[sid]||[],addTabEvents:(sid:string,rows:any[])=>{f.events[sid]=[...(f.events[sid]||[]),...rows]},patchTabEvents:(sid:string,fn:(rows:any[])=>any[])=>{f.events[sid]=fn(f.events[sid]||[])}})})}))
 vi.mock('../../components/chat/AgentCard',()=>({useCrewAgentsStore:{getState:()=>({projectId:'crew',closed:[]})}}))
-vi.mock('../../stores/useAuthStore',()=>({useAuthStore:(select:any)=>select({user:{id:'viewer'}})}))
+vi.mock('../../stores/useAuthStore',()=>({useAuthStore:(select:any)=>select({user:{id:'viewer',username:'priya'}})}))
 vi.mock('../../utils/agentPurposeDraft',()=>({fillLastAgentDraft:()=>true,fillAskFromMyAgentDraft:(...args:unknown[])=>{f.ask(...args);return true}}))
 vi.mock('../../utils/appNavigation',()=>({openAppProduct:(...args:unknown[])=>f.navigate(...args)}))
 vi.mock('../../utils/openAgentTab',()=>({openAgentTab:(id:string)=>f.open(id)}))
 vi.mock('../../utils/chatIdentity',()=>({captureChatIdentity:()=>f.identity,isChatIdentityCurrent:(value:number)=>value===f.identity}))
 vi.mock('../../stores/useConnectedWorkStore',()=>({hasDesktopConnections:()=>true,useConnectedWorkStore:{getState:()=>({refresh:f.refresh})}}))
 vi.mock('../../services/api',()=>({default:{post:(...args:unknown[])=>f.post(...args)},getAuthToken:()=>'',getApiBaseUrl:()=>'',getDesktopApiBaseUrl:()=>''}))
-vi.mock('./teamApi',()=>({useTeamTab:()=>f.team,teamAgentFor:(rows:any[])=>rows?.find(row=>row.id==='peer'),crewChatPresence:vi.fn().mockResolvedValue({people:[]}),crewPairQueue:vi.fn().mockResolvedValue({messages:[]}),crewPairSend:vi.fn().mockResolvedValue({}),crewPairCancelQueued:vi.fn().mockResolvedValue({cancelled:true}),teamFailure:(e:unknown)=>e instanceof Error?e:new Error('failed')}))
-afterEach(async()=>{await act(async()=>root.render(null));vi.clearAllMocks();f.tabs={};f.team={};f.identity=1;vi.unstubAllGlobals()})
+vi.mock('./teamApi',()=>({useTeamTab:()=>f.team,teamAgentFor:(rows:any[])=>rows?.find(row=>row.id==='peer'),crewChatPresence:vi.fn().mockResolvedValue({people:[]}),crewPairQueue:vi.fn().mockResolvedValue({messages:[]}),crewPairSend:(...args:unknown[])=>f.pairSend(...args),crewPairCancelQueued:vi.fn().mockResolvedValue({cancelled:true}),teamFailure:(e:unknown)=>({code:'',message:e instanceof Error?e.message:'failed'})}))
+afterEach(async()=>{await act(async()=>root.render(null));vi.clearAllMocks();f.tabs={};f.events={};f.team={};f.identity=1;f.pairSend.mockReset().mockResolvedValue({});vi.unstubAllGlobals()})
 it('opens the exact observed teammate tab rather than Main or a different Crew with the same key',()=>{
  f.tabs={wrong:{tabId:'wrong',metadata:{agentProfileProjectId:'other',agentProfileConversationKey:'native',agentProfileTabCanWrite:false}},main:{tabId:'main',metadata:{agentProfileProjectId:'crew',agentProfileConversationKey:'native',agentProfileTabCanWrite:true}},peer:{tabId:'peer-tab',metadata:{agentProfileProjectId:'crew',agentProfileConversationKey:'crew:team:native',agentProfileTabCanWrite:false,agentProfileTabOwnerID:'colleague'}}}
  openTeammateAgent('crew','native','colleague');expect(f.open).toHaveBeenCalledWith('peer-tab')
@@ -164,4 +164,31 @@ it('hides Quick answer and Use my agent while Chat together is live and announce
  await render()
  expect(host.querySelector('[role="status"]')).toBeNull()
  expect(host.textContent).toContain('Chat together')
+})
+
+// #5070: Chat together clears the box and paints an optimistic team_pair bubble immediately on send
+// (deduped by client_message_id), and rolls back + restores the draft if the send fails.
+it('paints an optimistic Chat together bubble immediately on send and rolls back on failure',async()=>{
+ let rejectSend!: (reason?: unknown) => void
+ f.pairSend.mockImplementationOnce(() => new Promise((_resolve, reject) => { rejectSend = reject }))
+ f.tabs.watch={name:'Peer agent',sessionId:'sess-pair',metadata:{agentProfileId:'work',agentProfileProjectId:'crew',agentProfileTabCanWrite:false,agentProfileTabOwnerID:'colleague',agentProfileTabOwnerName:'Colleague',agentProfileConversationKey:'peer-native'}}
+ f.team={target:{project:'crew'},view:{team:{on:true},agents:[{id:'peer',name:'Peer agent',owner_name:'Colleague',place:'mac',activity:'idle',in_team:true,can_pair_write:true,chat_share:'write'}],reachable:[{agent_id:'peer',online:true,chat_readable:true,address:'agent:colleague/review',can_pair_write:true}]}}
+ await render()
+ await type('Ship it')
+ await act(async()=>{host.querySelector('form')!.dispatchEvent(new Event('submit',{bubbles:true,cancelable:true}))})
+ // Immediately cleared and staged in the tab transcript before crewPairSend settles.
+ expect(textbox().value).toBe('')
+ expect(textbox().disabled).toBe(false)
+ expect(f.events['sess-pair']).toHaveLength(1)
+ const staged=f.events['sess-pair'][0]
+ const meta=staged.data.data.metadata
+ expect(meta.source).toBe('team_pair')
+ expect(meta.sender_label).toBe('priya')
+ expect(meta.provisional).toBe(true)
+ expect(f.pairSend).toHaveBeenCalledWith({project:'crew'},'peer','Ship it',meta.client_message_id,undefined,'steer')
+ // On failure, provisional bubble is removed and draft is restored.
+ await act(async()=>{rejectSend(new Error('Mac offline'))})
+ expect(f.events['sess-pair']).toHaveLength(0)
+ expect(textbox().value).toBe('Ship it')
+ expect(host.querySelector('[role="alert"]')?.textContent).toContain('Mac offline')
 })

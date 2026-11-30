@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
+	"github.com/manishiitg/coding-agent-loop/agent_go/internal/events"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/agentworksclient"
 	"github.com/manishiitg/coding-agent-loop/workspace/crewroot"
 )
@@ -452,6 +453,12 @@ type desktopRelayFollowers struct {
 	active map[string]*desktopRelayFollower
 }
 
+const (
+	desktopRelayCoalesceWindow = 35 * time.Millisecond
+	desktopRelayFallbackPoll   = 2 * time.Second
+	desktopRelayUnresolvedPoll = 500 * time.Millisecond
+)
+
 func (f *desktopRelayFollowers) watch(ctx context.Context, project, local, pair, conversation string, since int) {
 	key := project + "/" + conversation
 	f.Lock()
@@ -469,6 +476,27 @@ func (f *desktopRelayFollowers) watch(ctx context.Context, project, local, pair,
 			delete(f.active, key)
 			f.Unlock()
 		}()
+		var subSession string
+		var sub *events.Subscriber
+		var subCh <-chan events.Event
+		unsubscribe := func() {
+			if sub != nil && f.api.eventStore != nil {
+				f.api.eventStore.Unsubscribe(subSession, sub)
+			}
+			sub, subSession, subCh = nil, "", nil
+		}
+		defer unsubscribe()
+		ensureSubscribed := func() {
+			if sub != nil || f.api.eventStore == nil {
+				return
+			}
+			if sid := f.api.desktopCrewConversationSessionID(ctx, local, pair, conversation); sid != "" {
+				subSession = sid
+				sub = f.api.eventStore.Subscribe(sid)
+				subCh = sub.Ch
+			}
+		}
+		ensureSubscribed()
 		for ctx.Err() == nil {
 			f.Lock()
 			expired := time.Now().After(follower.until)
@@ -494,10 +522,42 @@ func (f *desktopRelayFollowers) watch(ctx context.Context, project, local, pair,
 					since = envelope.LastProcessedIndex
 				}
 			}
+			ensureSubscribed()
+			waitFor := desktopRelayFallbackPoll
+			if sub == nil {
+				waitFor = desktopRelayUnresolvedPoll
+			}
+			waitTimer := time.NewTimer(waitFor)
 			select {
 			case <-ctx.Done():
+				waitTimer.Stop()
 				return
-			case <-time.After(700 * time.Millisecond):
+			case _, ok := <-subCh:
+				waitTimer.Stop()
+				if !ok {
+					sub, subSession, subCh = nil, "", nil
+					continue
+				}
+				// Coalesce rapid bursts over a short window so user messages, tool steps,
+				// and replies push within ~35 ms instead of waiting for a 700 ms poll (#5070).
+				coalesce := time.NewTimer(desktopRelayCoalesceWindow)
+			drain:
+				for {
+					select {
+					case <-ctx.Done():
+						coalesce.Stop()
+						return
+					case _, ok := <-subCh:
+						if !ok {
+							sub, subSession, subCh = nil, "", nil
+							break drain
+						}
+					case <-coalesce.C:
+						break drain
+					}
+				}
+				coalesce.Stop()
+			case <-waitTimer.C:
 			}
 		}
 	}()

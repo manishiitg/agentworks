@@ -11,7 +11,12 @@ import { cn } from '../../lib/utils'
 import { copyToClipboard } from '../../utils/textUtils'
 import axios from 'axios'
 import api, { getAuthToken, getDesktopApiBaseUrl } from '../../services/api'
+import type { PollingEvent } from '../../services/api-types'
+import { useAuthStore } from '../../stores/useAuthStore'
+import { useChatStore } from '../../stores/useChatStore'
 import { captureChatIdentity, isChatIdentityCurrent } from '../../utils/chatIdentity'
+import { createUserMessageEvent, withoutOptimisticUserMessage } from '../../utils/chatSubmitHelpers'
+import { clientMessageEventId } from '../../utils/clientMessageIdentity'
 import { crewPairCancelQueued, crewPairQueue, crewPairSend, teamFailure, type PairQueuedMessage, type TeamTarget } from './teamApi'
 import { useTeammateChatIdentity } from './TeammateChatIdentity'
 import { QuickAnswerHistory, QuickAnswerPanel, keepQuickAnswerOpen, openQuickAnswer, quickAnswers, saveQuickAnswer, type QuickAnswerItem } from './QuickAnswerPanel'
@@ -190,18 +195,66 @@ export function AgentAskThread({target,address,label,scope,thread='',enabled,sen
 
 const PAIR_ENDED_CODES = new Set(['chat_not_writable', 'chat_not_shared', 'chat_private', 'agent_not_found'])
 
+/** Optimistic user bubble for Chat together (#5070): shares the exact client_message_id the server stamps on
+ * the durable team_pair event so useChatStore.reconcileDurableUserEchoes swaps it cleanly with zero duplicates. */
+function createOptimisticPairUserMessage(
+ sessionId: string,
+ content: string,
+ existing: PollingEvent[],
+ clientMessageId: string,
+ senderLabel: string,
+ attachments: string[] = [],
+): PollingEvent {
+ const indexed = existing.filter(event => typeof event.event_index === 'number')
+ const eventIndex = indexed.length > 0
+  ? indexed.reduce((maxIndex, event) => Math.max(maxIndex, event.event_index as number), -1) + 1
+  : undefined
+ const latestTimestamp = existing.reduce((latest, event) => {
+  const ts = event.timestamp ? Date.parse(event.timestamp) : NaN
+  return Number.isFinite(ts) ? Math.max(latest, ts) : latest
+ }, 0)
+ const event = createUserMessageEvent(
+  content,
+  eventIndex,
+  new Date(Math.max(Date.now(), latestTimestamp + 1)).toISOString(),
+  sessionId,
+ )
+ const outer = event.data as unknown as Record<string, unknown>
+ const inner = (outer.data ?? {}) as Record<string, unknown>
+ return {
+  ...event,
+  id: clientMessageEventId(clientMessageId),
+  data: {
+   ...outer,
+   data: {
+    ...inner,
+    metadata: {
+     client_message_id: clientMessageId,
+     provisional: true,
+     source: 'team_pair',
+     sender_label: senderLabel,
+     display_content: content,
+     ...(attachments.length > 0 ? { attachments } : {}),
+    },
+   },
+  } as PollingEvent['data'],
+ }
+}
+
 /** Direct live composer for a teammate in a Chat together session (#4863): matches the normal chat composer
- * (attachments, image paste/drop, compact Send button) and lets the teammate cancel only their own unstarted queued
- * messages. Owner controls stay locked/hidden. */
+ * (instant optimistic send, attachments, image paste/drop, compact Send button) and lets the teammate cancel only
+ * their own unstarted queued messages. Owner controls stay locked/hidden. */
 function TeamPairComposer({
- target, agentId, name, person, place, working, runtime, onPairEnded,
+ tabId, target, agentId, name, person, place, working, runtime, onPairEnded,
 }: {
- target: TeamTarget; agentId: string; name: string; person: string; place: string; working: boolean; runtime?: AskAgentRuntime; onPairEnded: (message: string) => void
+ tabId: string; target: TeamTarget; agentId: string; name: string; person: string; place: string; working: boolean; runtime?: AskAgentRuntime; onPairEnded: (message: string) => void
 }) {
+ const authUser = useAuthStore(s => s.user)
+ const viewerLabel = (authUser?.username || authUser?.email || 'You').split('@')[0].trim() || 'You'
  const [draft, setDraft] = useState('')
  const [files, setFiles] = useState<File[]>([])
  const [dragging, setDragging] = useState(false)
- const [sending, setSending] = useState(false)
+ const [uploadingFiles, setUploadingFiles] = useState(0)
  const [error, setError] = useState('')
  const [queued, setQueued] = useState<PairQueuedMessage[]>([])
  const [cancelling, setCancelling] = useState('')
@@ -241,22 +294,57 @@ function TeamPairComposer({
 
  const send = async (deliveryMode: 'steer' | 'queue' = 'steer') => {
   const text = draft.trim()
-  if ((!text && !files.length) || sending) return
-  setSending(true)
+  const pendingFiles = files
+  if (!text && !pendingFiles.length) return
+  const submissionId = `pair-${randomUUID()}`
+  const displayText = text || pendingFiles.map(file => file.name).join(', ')
+  const store = useChatStore.getState()
+  const sessionId = store.chatTabs?.[tabId]?.sessionId || ''
+  let optimisticId = ''
+
+  // Clear immediately and paint an optimistic bubble so typing feels instant (#5070).
+  setDraft('')
+  setFiles([])
   setError('')
+  if (pendingFiles.length) setUploadingFiles(n => n + 1)
+  if (deliveryMode === 'steer' && sessionId && store.addTabEvents) {
+   const existing = store.getTabEvents?.(sessionId) ?? []
+   const optimistic = createOptimisticPairUserMessage(
+    sessionId,
+    displayText,
+    existing,
+    submissionId,
+    viewerLabel,
+    pendingFiles.map(file => file.name),
+   )
+   optimisticId = optimistic.id || ''
+   store.addTabEvents(sessionId, [optimistic])
+  } else if (deliveryMode === 'queue') {
+   setQueued(old => [...old, { id: submissionId, message: displayText, sender_label: viewerLabel, can_cancel: false, started: false }])
+  }
+  inputRef.current?.focus()
+
   try {
-   const attachments = files.length
-    ? await Promise.all(files.map(async file => ({ file_name: file.name, file_base64: await fileBase64(file) })))
+   const attachments = pendingFiles.length
+    ? await Promise.all(pendingFiles.map(async file => ({ file_name: file.name, file_base64: await fileBase64(file) })))
     : undefined
-   await crewPairSend(target, agentId, text, `pair-${randomUUID()}`, attachments, deliveryMode)
-   setDraft('')
-   setFiles([])
+   const res = await crewPairSend(target, agentId, text, submissionId, attachments, deliveryMode) as { delivery_status?: string } | null
+   if (optimisticId && sessionId && res?.delivery_status === 'queued_for_turn') {
+    useChatStore.getState().patchTabEvents?.(sessionId, events => withoutOptimisticUserMessage(events, optimisticId))
+   }
    loadQueue()
   } catch (cause) {
+   if (optimisticId && sessionId) {
+    useChatStore.getState().patchTabEvents?.(sessionId, events => withoutOptimisticUserMessage(events, optimisticId))
+   }
+   if (deliveryMode === 'queue') {
+    setQueued(old => old.filter(row => row.id !== submissionId))
+   }
+   if (text) setDraft(current => (current ? current : text))
+   if (pendingFiles.length) setFiles(current => (current.length ? current : pendingFiles))
    if (!handlePairFailure(cause)) setError(teamFailure(cause).message)
   } finally {
-   setSending(false)
-   inputRef.current?.focus()
+   if (pendingFiles.length) setUploadingFiles(n => Math.max(0, n - 1))
   }
  }
 
@@ -275,11 +363,11 @@ function TeamPairComposer({
  }
 
  const runtimeLabel = [runtime?.cli || runtime?.engine, runtime?.model_id, runtime?.reasoning_effort].filter(Boolean).join(' · ')
- const canSend = !sending && (Boolean(draft.trim()) || files.length > 0)
+ const canSend = Boolean(draft.trim()) || files.length > 0
  return <section aria-label={`Message in ${name}`} className="relative shrink-0"
-  onDragOver={event => { if (!sending && event.dataTransfer?.types?.includes('Files')) { event.preventDefault(); setDragging(true) } }}
+  onDragOver={event => { if (event.dataTransfer?.types?.includes('Files')) { event.preventDefault(); setDragging(true) } }}
   onDragLeave={event => { if (!event.currentTarget.contains(event.relatedTarget as Node)) setDragging(false) }}
-  onDrop={event => { if (!event.dataTransfer?.files?.length) return; event.preventDefault(); setDragging(false); if (!sending) addFiles(Array.from(event.dataTransfer.files)) }}>
+  onDrop={event => { if (!event.dataTransfer?.files?.length) return; event.preventDefault(); setDragging(false); addFiles(Array.from(event.dataTransfer.files)) }}>
   {dragging && <div aria-hidden="true" className="pointer-events-none absolute inset-0 z-10 grid place-items-center rounded-xl border-2 border-dashed border-primary bg-primary/10 text-sm font-medium text-primary">Drop files to attach to your message</div>}
   {queued.length > 0 && <div className="border-t border-border bg-muted/40 px-3 py-1.5 text-xs">
    {queued.map(row => <div key={row.id} className="flex items-center gap-2 py-0.5">
@@ -307,7 +395,7 @@ function TeamPairComposer({
       ref={inputRef}
       value={draft}
       onChange={event => setDraft(event.target.value)}
-      onPaste={event => { const images = getClipboardImageFiles(event.clipboardData); if (images.length && !sending) { event.preventDefault(); addFiles(images) } }}
+      onPaste={event => { const images = getClipboardImageFiles(event.clipboardData); if (images.length) { event.preventDefault(); addFiles(images) } }}
       onKeyDown={event => {
        if (event.key !== 'Enter' || event.nativeEvent.isComposing) return
        if ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && working) {
@@ -322,16 +410,15 @@ function TeamPairComposer({
       }}
       placeholder={working ? `Message in ${name}… (↵ steer · ⌘↵ queue)` : `Message in ${name}… (everyone here sees it)`}
       aria-label={`Message in ${name}`}
-      disabled={sending}
      />
      <ChatComposerControls>
       <span className="flex min-w-0 max-w-full flex-wrap items-center gap-1">
-       <ComposerAttachButton uploading={sending && files.length > 0} onAttach={() => { if (!sending) picker.current?.click() }} />
+       <ComposerAttachButton uploading={uploadingFiles > 0} onAttach={() => { picker.current?.click() }} />
        {runtimeLabel && <span title={`Only ${person} can change engine, model or settings`} className="inline-flex min-w-0 max-w-48 items-center gap-1 truncate px-1 text-[11px] text-muted-foreground"><CodingCliIcon provider={runtime?.cli || runtime?.engine || 'terminal'} className="inline-flex h-3 w-3 shrink-0 items-center" /><span className="truncate">{runtimeLabel}</span></span>}
       </span>
       <span className="flex shrink-0 items-center gap-1">
-       <Button type="submit" variant="ghost" size="xs" aria-label={sending ? 'Sending' : 'Send'} title={working ? 'Send (Enter to steer, ⌘↵ to queue)' : 'Send (Enter)'} disabled={!canSend} className="w-6 border border-border px-0 text-primary hover:bg-muted [&_svg]:size-3.5">
-        {sending ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" /> : <ArrowUp className="h-3.5 w-3.5" aria-hidden="true" />}
+       <Button type="submit" variant="ghost" size="xs" aria-label={uploadingFiles > 0 ? 'Sending' : 'Send'} title={working ? 'Send (Enter to steer, ⌘↵ to queue)' : 'Send (Enter)'} disabled={!canSend} className="w-6 border border-border px-0 text-primary hover:bg-muted [&_svg]:size-3.5">
+        {uploadingFiles > 0 && !canSend ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" /> : <ArrowUp className="h-3.5 w-3.5" aria-hidden="true" />}
        </Button>
       </span>
      </ChatComposerControls>
@@ -379,7 +466,7 @@ export function TeamAgentAsk({tabId,note}:{tabId:string;note?:string}) {
  const {name,person,place,online,working,ask,runtime,readable,own,canPairWrite,agentId,hidden}=identity
  const canPairLive = Boolean(canPairWrite && !pairRevokedNow && online !== false && ask.target && agentId)
  if (canPairLive && ask.target && agentId) {
-  return <TeamPairComposer target={ask.target} agentId={agentId} name={name} person={person} place={place} working={Boolean(working)} runtime={runtime}
+  return <TeamPairComposer tabId={tabId} target={ask.target} agentId={agentId} name={name} person={person} place={place} working={Boolean(working)} runtime={runtime}
    onPairEnded={message => {
     wasPairScopeRef.current = ''
     setPairEnded({ scope: pairScope, message: message || `${person || 'The owner'} ended Chat together.`, revoked: true })
