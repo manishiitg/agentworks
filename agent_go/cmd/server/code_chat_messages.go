@@ -500,7 +500,7 @@ func (api *StreamingAPI) registerCodeChatTools(registrar definitionToolRegistrar
 				destProjectID := project.ProjectID
 				if crossProject {
 					if reach, reachErr := crewReachFrom(ctx, workspacePath); reachErr != nil || (reach != nil && !reach.projects[targetProject]) {
-						return "", fmt.Errorf("tag that project with # in your message first to fork an agent into it, or fork from the app menu")
+						return "", fmt.Errorf("link that project (or tag it with # in your message first) to fork an agent into it, or fork from the app menu")
 					}
 					destProjectID = targetProject
 				}

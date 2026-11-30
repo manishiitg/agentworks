@@ -11,15 +11,16 @@ import (
 )
 
 // crewReach is what an agent inside a Crew may list and start a message or function call to: its own
-// Crew, that Crew's Team, and any Crew tagged with # in the current turn (with their agents and Team agents).
+// Crew, that Crew's Team, any Crew saved in linked_projects (one-way, agents-only, re-checked for live access),
+// and any Crew tagged with # in the current turn (with their agents and Team agents).
 // The person's other Crews and other Teams stay hidden and refused; other people's shared agents and Relays are unchanged.
 type crewReach struct {
-	roots    map[string]bool // this Crew and this turn's #-referenced Crews
+	roots    map[string]bool // this Crew, saved linked_projects, and this turn's #-referenced Crews
 	projects map[string]bool // their project IDs, each one's paired copy (Mac or server) and the Team a home belongs to
 }
 
 // crewReachNote is the one refusal line.
-const crewReachNote = "This agent isn't in this project or its Team. Tag its project with # in your message to reach it for that turn, or ask from that project."
+const crewReachNote = "This agent isn't in this project, its Team, or a linked project. Link its project (or tag it with # in your message for one turn), or ask from that project."
 
 type turnReachRefsKey struct{}
 
@@ -46,8 +47,24 @@ func crewReachFrom(ctx context.Context, here string) (*crewReach, error) {
 	if here == "" {
 		return nil, nil
 	}
+	savedLinks, err := readSavedLinkedProjects(ctx, here)
+	if err != nil {
+		return nil, err
+	}
+	roots := make([]string, 0, 1+len(savedLinks)+len(turnReachReferences(ctx)))
+	roots = append(roots, here)
+	for _, saved := range savedLinks {
+		resolved, allowed, reason := savedLinkedProjectAccessible(ctx, here, saved)
+		if !allowed {
+			log.Printf("[CREW_LINK] event=saved_link_skipped source=%s target=%s reason=%s", canonicalCrewWorkspaceRoot(here), saved, reason)
+			continue
+		}
+		roots = append(roots, resolved)
+	}
+	roots = append(roots, turnReachReferences(ctx)...)
+
 	r := &crewReach{roots: map[string]bool{}, projects: map[string]bool{}}
-	for _, root := range append([]string{here}, turnReachReferences(ctx)...) {
+	for _, root := range roots {
 		root = canonicalCrewWorkspaceRoot(root)
 		if root == "" {
 			continue

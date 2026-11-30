@@ -21,6 +21,7 @@ import { resolveSlashCommandInput } from '../commands/commandPrompt'
 import type { ComposerCatalogOptions } from '../commands/composerCatalog'
 import { presetDraftChange, type AppliedPreset } from './presetDraft'
 import { CodeChatConnectionStatus } from '../products/work/CodeChatConnectionStatus'
+import { ComposerProjectLinkButton } from '../products/work/WorkLinkedProjectsPanel'
 import { ComposerAccountButton, ComposerActionsMenu } from './chat/ComposerActionsMenu'
 import { referenceTag, removeReferenceTags, textMentionsReference } from '../utils/referenceTags'
 import { CHAT_FOCUS_COMPOSER_EVENT } from '../utils/workspacePaneChat'
@@ -3103,17 +3104,25 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
       {/* Read-only workflow/Crew references — same style as FileContextDisplay */}
       {(tabConfig?.workflowContext?.length ?? 0) > 0 && (
         <div className={inputPadX}>
-          <div className="border rounded px-1.5 py-0.5 mb-1 bg-gray-50 dark:bg-gray-800 border-gray-200 dark:border-gray-700">
+          <div className="border rounded px-1.5 py-0.5 mb-1 bg-muted/60 border-border">
             <div className="flex items-center gap-1.5 flex-wrap">
-              <span className="text-xs font-medium text-gray-600 dark:text-gray-400">
+              <span className="text-xs font-medium text-muted-foreground">
                 <Layers className="w-3 h-3 inline-block mr-0.5 -mt-0.5" />
                 References:
               </span>
               {tabConfig!.workflowContext.map((w, index) => (
                 <div key={w.presetId} className="flex items-center gap-0.5">
-                  <span className="text-xs text-gray-700 dark:text-gray-300 font-mono">
+                  <span className="text-xs text-foreground font-mono">
                     {w.label}
                   </span>
+                  {agentProfileId === 'work' && agentProfileProjectId && !isViewOnly && w.presetId.startsWith('crew:') && w.workspacePath && (
+                    <ComposerProjectLinkButton
+                      projectId={agentProfileProjectId}
+                      targetWorkspacePath={w.workspacePath}
+                      targetLabel={w.label}
+                      onLinked={label => addToast(`Linked ${label} — agents here can reach its agents without #`, 'info')}
+                    />
+                  )}
                   <button
                     type="button"
                     onClick={() => {
@@ -3128,13 +3137,13 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
                         }
                       }
                     }}
-                    className="p-0.5 hover:bg-red-100 dark:hover:bg-red-900/20 rounded text-red-500 hover:text-red-700 dark:hover:text-red-400"
+                    className="p-0.5 hover:bg-destructive/10 rounded text-destructive"
                     title="Remove reference context"
                   >
                     <X className="w-2 h-2" />
                   </button>
                   {index < tabConfig!.workflowContext.length - 1 && (
-                    <span className="text-xs text-gray-400">&bull;</span>
+                    <span className="text-xs text-muted-foreground">&bull;</span>
                   )}
                 </div>
               ))}
@@ -3151,7 +3160,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
                     setTabConfig(activeTabId, { inputText: newText })
                   }
                 }}
-                className="text-xs text-gray-500 hover:text-gray-700 dark:text-gray-400 dark:hover:text-gray-200 hover:underline ml-0.5"
+                className="text-xs text-muted-foreground hover:text-foreground hover:underline ml-0.5"
               >
                 Clear
               </button>

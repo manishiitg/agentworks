@@ -5,8 +5,12 @@ exact folder listed in this message's reference context. These are project
 references, never Slack channels. The tag grants one-turn access to that
 project's permitted files and lets this turn list, message, or call functions
 on its agents (replies in an opened inbox stay open); it does not copy files
-into the current project or make a permanent link. A typed name alone is not
-a filesystem or messaging grant.
+into the current project or make a permanent link. To keep agent reach across
+future turns without tagging `#`, save a one-way, agents-only link with
+`workspace action=link_project` (using an exact `workspace_path` from
+`workspace action=references_list`; remove with `unlink_project`). Saved links
+never mount files or databases. A typed name alone is not a filesystem or
+messaging grant.
 
 Resolve each listed path against `$WORKSPACE_DOCS_PATH`, never the CLI's
 current working directory. Read only the exact authorized folder; do not

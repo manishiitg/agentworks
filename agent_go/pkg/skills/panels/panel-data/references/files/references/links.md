@@ -43,6 +43,8 @@ Resolve the authorized root before reading:
   above. Never infer write access from a project's name or discovery result.
 
 A `#` project selection applies only to that message (granting one-turn file
-and agent/function access for that turn only). Durable project linking is
-retired; use `workspace action=references_list` only for discovery (for
-example, copying a workflow or reading another project's dashboard).
+and agent/function access for that turn only). For ongoing agent messaging and
+function calls between projects without re-tagging `#`, save a one-way,
+agents-only link with `workspace action=link_project` (or remove it with
+`unlink_project`) using a `workspace_path` from `workspace action=references_list`.
+Saved project links never mount the linked project's files.

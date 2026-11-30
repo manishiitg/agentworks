@@ -1,4 +1,4 @@
-import { useCallback, useContext, useState } from 'react'
+import { useCallback, useContext, useEffect, useState } from 'react'
 import { Activity, CalendarClock, Mail, Plus, RefreshCw, Route, Zap } from 'lucide-react'
 import { WorkspacePanelVisibilityContext } from '../../components/workspace/WorkspacePanelToggle'
 import { useCrewPanel } from './useCrewPanel'
@@ -32,6 +32,7 @@ import { openCrewAccess } from './MacSharedAgents'
 import { useSetupPromptHidden } from '../../components/workspace/SetupPrompt'
 import { WorkContextSubmenu } from './WorkContextSubmenu'
 import { crewTeamTitle, TEAM_SETUP_LINE, WorkContextAccessFooter } from './WorkContextAccessFooter'
+import { LINKED_PROJECTS_CHANGED_EVENT } from './WorkLinkedProjectsPanel'
 
 export function WorkContextPanel({ workspacePath, projectId = '', profileId = 'work', panels, onOpen, enabledPanels, developerToolsActive, onDeveloperToolsChange, dashboardChatTarget, reviewSessionId }: {
   workspacePath: string
@@ -52,6 +53,14 @@ export function WorkContextPanel({ workspacePath, projectId = '', profileId = 'w
   const scope = projectMenuHistoryScope(server || 'local', user?.id || 'pending', profileId, projectId || workspacePath)
   const allowed = (view: WorkWorkspaceView) => panels.some(item => item.id === view)
   const { data, error, refresh } = useCrewPanel(scope, projectId, workspacePath, panelVisible)
+  useEffect(() => {
+    const onLinkedChanged = (event: Event) => {
+      const detail = (event as CustomEvent<{ projectId?: string }>).detail
+      if (!detail?.projectId || detail.projectId === projectId) refresh()
+    }
+    window.addEventListener(LINKED_PROJECTS_CHANGED_EVENT, onLinkedChanged)
+    return () => window.removeEventListener(LINKED_PROJECTS_CHANGED_EVENT, onLinkedChanged)
+  }, [projectId, refresh])
   // Teammates' shared agents, from the same Team read every screen shares (teamApi watchTeamTab).
   const teamState = useTeamTab(panelVisible ? (projectId || undefined) : undefined)
   const setups = useTeamSetupsList(teamState.target, projectId, panelVisible && !!teamState.target && !!teamState.view?.team.on && !teamState.error)

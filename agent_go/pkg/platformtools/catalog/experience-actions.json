@@ -106,6 +106,18 @@
     "description": "Use the current workspace references list operation."
   },
   {
+    "family": "workspace",
+    "name": "link_project",
+    "member": "link_project",
+    "description": "Save a one-way agent-only link to another accessible project."
+  },
+  {
+    "family": "workspace",
+    "name": "unlink_project",
+    "member": "unlink_project",
+    "description": "Remove a saved project link from this project."
+  },
+  {
     "family": "messages",
     "name": "list_agents",
     "member": "list_agents",
@@ -576,6 +588,22 @@
     "description": "Use the current workspace references list operation.",
     "source": "crew_references",
     "source_action": "list"
+  },
+  {
+    "family": "workspace",
+    "name": "link_project",
+    "member": "crew_references__link",
+    "description": "Save a one-way agent-only link to another accessible project.",
+    "source": "crew_references",
+    "source_action": "link"
+  },
+  {
+    "family": "workspace",
+    "name": "unlink_project",
+    "member": "crew_references__unlink",
+    "description": "Remove a saved project link from this project.",
+    "source": "crew_references",
+    "source_action": "unlink"
   },
   {
     "family": "integrations",
