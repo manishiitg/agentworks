@@ -139,13 +139,26 @@ func (api *StreamingAPI) handleContinueOnlinePlan(w http.ResponseWriter, r *http
 	claims := GetUserFromContext(r.Context())
 	project := mux.Vars(r)["project"]
 	if !IsLocalMode() || claims == nil || ownerOfCrewProjectID(project) != claims.UserID {
+		reason := "not_owner"
+		if !IsLocalMode() {
+			reason = "not_local"
+		} else if claims == nil {
+			reason = "not_signed_in"
+		}
+		log.Printf("[CONTINUE_ONLINE] event=plan_refused project=%s reason=%s", project, reason)
 		externalError(w, 403, "continue_online_unavailable", "Continue online works from your own project on your Mac.")
 		return
 	}
 	plan, err := api.collectContinueOnline(r.Context(), claims.UserID, project, r.URL.Query().Get("key"))
 	if err != nil {
+		log.Printf("[CONTINUE_ONLINE] event=plan_failed project=%s reason=%q", project, err)
 		externalError(w, 409, "continue_online_unavailable", err.Error())
 		return
+	}
+	if !plan.Ready {
+		log.Printf("[CONTINUE_ONLINE] event=plan_offered project=%s online_project=%s new_project=%t ready=false repos=%d files=%d messages=%d reason=%q", project, plan.ProjectID, plan.NewProject, len(plan.Repos), len(plan.Files), plan.Messages, plan.Problem)
+	} else {
+		log.Printf("[CONTINUE_ONLINE] event=plan_offered project=%s online_project=%s new_project=%t ready=true repos=%d files=%d messages=%d", project, plan.ProjectID, plan.NewProject, len(plan.Repos), len(plan.Files), plan.Messages)
 	}
 	externalJSON(w, plan)
 }
@@ -722,16 +735,20 @@ func continueOnlineGitRaw(dir string, timeout time.Duration, env []string, args 
 // continueOnlineAnswer sends the Mac agent's answer to the online agent's question during the handoff.
 func (api *StreamingAPI) continueOnlineAnswer(ctx context.Context, userID, macProject, project, chatID, message string) (map[string]any, error) {
 	if strings.TrimSpace(project) == "" || strings.TrimSpace(chatID) == "" || strings.TrimSpace(message) == "" {
+		log.Printf("[CONTINUE_ONLINE] event=answer_refused project=%s online_project=%s chat=%s reason=missing_arguments", macProject, strings.TrimSpace(project), strings.TrimSpace(chatID))
 		return nil, fmt.Errorf("pass project and chat_id from the message about the online agent's question, and message")
 	}
 	_, binding, conn, err := api.desktopCrewChatBinding(ctx, macProject)
 	if err != nil {
+		log.Printf("[CONTINUE_ONLINE] event=answer_refused project=%s online_project=%s chat=%s reason=no_team_binding err=%q", macProject, project, chatID, err)
 		return nil, fmt.Errorf("turn on this project's Team and sign in to its server first")
 	}
 	var reply continueOnlineReply
 	if err := api.continueOnlineRemote(ctx, userID, conn, binding.PeerProjectID, map[string]any{"project_id": project, "chat_id": chatID, "message": message}, &reply); err != nil {
+		log.Printf("[CONTINUE_ONLINE] event=answer_failed project=%s server=%s online_project=%s chat=%s reason=%q", macProject, conn.Name, project, chatID, err)
 		return nil, fmt.Errorf("the online agent could not be reached: %s", laptopActionErrorText(err.Error()))
 	}
+	log.Printf("[CONTINUE_ONLINE] event=answered project=%s server=%s online_project=%s chat=%s still_working=%t", macProject, conn.Name, project, chatID, reply.StillWorking)
 	return continueOnlineReplyOut(map[string]any{"server": conn.Name, "project": project, "chat_id": chatID}, reply, conn.Name), nil
 }
 
@@ -814,13 +831,20 @@ func (api *StreamingAPI) handleContinueFromMac(w http.ResponseWriter, r *http.Re
 	claims := GetUserFromContext(r.Context())
 	team := mux.Vars(r)["project"]
 	if IsLocalMode() {
+		log.Printf("[CONTINUE_ONLINE] event=handoff_refused team=%s reason=server_only", team)
 		externalError(w, 409, "server_only", "The online agent is made on the server; this Mac sends the request there.")
 		return
 	}
 	if !crewTeamClaims(claims, team, true) {
+		actor := ""
+		if claims != nil {
+			actor = logUsernameForUserID(claims.UserID)
+		}
+		log.Printf("[CONTINUE_ONLINE] event=handoff_refused team=%s actor=%s reason=team_forbidden", team, actor)
 		externalError(w, 403, "team_forbidden", "Use your own account for this.")
 		return
 	}
+	actor := logUsernameForUserID(claims.UserID)
 	var in struct {
 		ProjectID string                    `json:"project_id"`
 		ChatID    string                    `json:"chat_id"`
@@ -832,20 +856,23 @@ func (api *StreamingAPI) handleContinueFromMac(w http.ResponseWriter, r *http.Re
 	}
 	// The conversation can take longer to upload than the server's 30-second read limit (as a Crew sync does).
 	if err := http.NewResponseController(w).SetReadDeadline(time.Now().Add(10 * time.Minute)); err != nil {
-		log.Printf("[CONTINUE_ONLINE] team=%s read deadline not extended: %v", team, err)
+		log.Printf("[CONTINUE_ONLINE] event=deadline_failed team=%s actor=%s reason=%q", team, actor, err)
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, continueOnlineRequestLimit)
 	if json.NewDecoder(r.Body).Decode(&in) != nil || strings.TrimSpace(in.ProjectID) == "" || strings.TrimSpace(in.Message) == "" {
+		log.Printf("[CONTINUE_ONLINE] event=handoff_refused team=%s actor=%s reason=invalid_arguments", team, actor)
 		externalError(w, 400, "invalid_arguments", "Send the online project and the message for its agent.")
 		return
 	}
 	project := strings.TrimSpace(in.ProjectID)
 	t, err := readCrewTeam(team)
 	if err != nil || !t.On || !t.member(claims.UserID) || !t.hasProject(project) {
+		log.Printf("[CONTINUE_ONLINE] event=handoff_refused team=%s actor=%s project=%s reason=project_not_in_team read_err=%t team_on=%t member=%t has_project=%t", team, actor, project, err != nil, err == nil && t.On, err == nil && t.member(claims.UserID), err == nil && t.hasProject(project))
 		externalError(w, 404, "project_not_in_team", "That online project isn't used by this Team now.")
 		return
 	}
 	if !crewTeamProjectMakerAllowed(t, project, claims.UserID) {
+		log.Printf("[CONTINUE_ONLINE] event=handoff_refused team=%s actor=%s project=%s reason=not_in_project", team, actor, project)
 		externalError(w, 403, "not_in_project", "Only people who work in that project make agents there. Ask "+crewOwnerDisplayName(ownerOfCrewProjectID(project))+" to add you.")
 		return
 	}
@@ -862,8 +889,10 @@ func (api *StreamingAPI) handleContinueFromMac(w http.ResponseWriter, r *http.Re
 			Name   string `json:"name"`
 		}
 		if rec.Code >= 300 || json.Unmarshal(rec.Body.Bytes(), &opened) != nil || opened.ChatID == "" {
+			status := max(rec.Code, 409)
+			log.Printf("[CONTINUE_ONLINE] event=side_open_failed team=%s actor=%s project=%s status=%d reason=side_open_failed", team, actor, project, status)
 			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(max(rec.Code, 409))
+			w.WriteHeader(status)
 			_, _ = w.Write(rec.Body.Bytes())
 			return
 		}
@@ -873,11 +902,13 @@ func (api *StreamingAPI) handleContinueFromMac(w http.ResponseWriter, r *http.Re
 	key := project + codeChatSideMarker + chatID
 	doc, err := defaultProductConversationRegistryStore().loadDocument(ctx, productConversationRegistryPath(claims.UserID))
 	if err != nil {
+		log.Printf("[CONTINUE_ONLINE] event=handoff_failed team=%s actor=%s project=%s chat=%s reason=%q", team, actor, project, chatID, err)
 		externalError(w, 500, "continue_online_failed", "The online agent's chat could not be read.")
 		return
 	}
 	record, ok := doc.Entries[productConversationRegistryEntryKey(crewProfileID, key)]
 	if !ok || record.ConversationKey != key {
+		log.Printf("[CONTINUE_ONLINE] event=handoff_refused team=%s actor=%s project=%s chat=%s reason=chat_not_found", team, actor, project, chatID)
 		externalError(w, 404, "chat_not_found", "That online agent is not one of yours in this project.")
 		return
 	}
@@ -899,7 +930,7 @@ func (api *StreamingAPI) handleContinueFromMac(w http.ResponseWriter, r *http.Re
 			change.ForkedFrom = &source
 		}
 		if _, err := defaultProductConversationRegistryStore().setChatContextOptions(ctx, claims.UserID, crewProfileID, key, change, claims.UserID); err != nil {
-			log.Printf("[CONTINUE_ONLINE] team=%s project=%s chat=%s event=note_failed", team, project, chatID)
+			log.Printf("[CONTINUE_ONLINE] team=%s project=%s chat=%s event=note_failed reason=%q", team, project, chatID, err)
 		}
 	}
 	answer := make(chan string, 1)
@@ -931,15 +962,23 @@ func (api *StreamingAPI) handleContinueFromMacCheck(w http.ResponseWriter, r *ht
 	claims := GetUserFromContext(r.Context())
 	team, project := mux.Vars(r)["project"], strings.TrimSpace(r.URL.Query().Get("project"))
 	if IsLocalMode() {
+		logOnChange("continue_online_check_refused|local|"+team+"|"+project, "[CONTINUE_ONLINE] event=check_refused team=%s project=%s reason=server_only", team, project)
 		externalError(w, 409, "server_only", "The online project is on the server; this Mac asks there.")
 		return
 	}
 	if !crewTeamClaims(claims, team, false) {
+		actor := ""
+		if claims != nil {
+			actor = logUsernameForUserID(claims.UserID)
+		}
+		logOnChange("continue_online_check_refused|forbidden|"+team+"|"+project+"|"+actor, "[CONTINUE_ONLINE] event=check_refused team=%s actor=%s project=%s reason=team_forbidden", team, actor, project)
 		externalError(w, 403, "team_forbidden", "Use your own account for this.")
 		return
 	}
+	actor := logUsernameForUserID(claims.UserID)
 	t, err := readCrewTeam(team)
 	if err != nil || !t.On || !t.member(claims.UserID) || !t.hasProject(project) {
+		logOnChange("continue_online_check_refused|project|"+team+"|"+project+"|"+claims.UserID, "[CONTINUE_ONLINE] event=check_refused team=%s actor=%s project=%s reason=project_not_in_team read_err=%t team_on=%t member=%t has_project=%t", team, actor, project, err != nil, err == nil && t.On, err == nil && t.member(claims.UserID), err == nil && t.hasProject(project))
 		externalError(w, 404, "project_not_in_team", "That online project isn't used by this Team now.")
 		return
 	}
@@ -949,7 +988,9 @@ func (api *StreamingAPI) handleContinueFromMacCheck(w http.ResponseWriter, r *ht
 			hasKey = true
 		}
 	}
-	externalJSON(w, map[string]any{"github_token": hasKey, "can_add_keys": slices.Contains(crewVaultOwners(project), claims.UserID), "owner_name": crewOwnerDisplayName(ownerOfCrewProjectID(project))})
+	canAddKeys := slices.Contains(crewVaultOwners(project), claims.UserID)
+	logOnChange("continue_online_check|"+team+"|"+project+"|"+claims.UserID, "[CONTINUE_ONLINE] event=check team=%s actor=%s project=%s github_token=%t can_add_keys=%t", team, actor, project, hasKey, canAddKeys)
+	externalJSON(w, map[string]any{"github_token": hasKey, "can_add_keys": canAddKeys, "owner_name": crewOwnerDisplayName(ownerOfCrewProjectID(project))})
 }
 
 // continueOnlineTurn runs one turn in the person's own online agent, like a message typed in it.
