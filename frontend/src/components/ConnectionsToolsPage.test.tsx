@@ -28,6 +28,8 @@ it('embeds Vault directly and removes it on account changes without management a
   const click = async (label: string) => { await act(async () => { const button = [...host.querySelectorAll('button')].find(node => node.textContent === label); expect(button).toBeTruthy(); button!.click() }) }
   expect(state.personal.mock.calls.map(([props]) => props.provider)).toEqual(expect.arrayContaining(['slack', 'google']))
   expect(state.personal.mock.calls.every(([props]) => props.workspacePath === undefined)).toBe(true)
+  // #4974: WhatsApp is local-only and hidden in web/server deployments.
+  expect(host.textContent).not.toContain('WhatsApp connection')
   await click('Secrets')
   expect(host.querySelector('[data-vault-mode="vault"]')).toBeTruthy()
   expect(host.textContent).not.toContain('Open Vault')

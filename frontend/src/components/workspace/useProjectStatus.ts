@@ -49,7 +49,7 @@ export function useProjectStatus({ kind, workspacePath, profileId, projectId, en
           if (list.some(item => item.selected && item.connected)) return 'On'
           return list.some(item => item.connected) ? 'Not used here' : 'Not set up'
         }),
-        agentApi.getWhatsAppStatus().then(result => (result.connected ? 'Connected' : result.paired ? 'Not connected' : 'Not set up')),
+        isLocalDeployment() ? agentApi.getWhatsAppStatus().then(result => (result.connected ? 'Connected' : result.paired ? 'Not connected' : 'Not set up')) : Promise.reject(new Error('not listed')),
         inboxEnabled ? agentApi.getAgentInbox(workspacePath).then(result => result.inbox.address) : Promise.resolve(''),
         vaultConnectionsApi.list(workspacePath).then(servers => servers.length),
         kind === 'crew' ? api.post<{ agents: unknown[] }>('/api/workspaces', { action: 'agents', workspace_id: `${profileId}:${projectId}` }).then(({ data }) => (data.agents || []).length) : Promise.reject(new Error('not listed')),

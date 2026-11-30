@@ -1359,7 +1359,9 @@ func runServer(cmd *cobra.Command, args []string) {
 	// protocol-state cache than a "database" in the architectural sense.
 	// Deleting the file and re-pairing via QR fully restores functionality.
 	whatsappEnabled := strings.ToLower(strings.TrimSpace(os.Getenv("WHATSAPP_ENABLED")))
-	if whatsappEnabled != "false" && whatsappEnabled != "0" {
+	// WhatsApp is for the local Mac app only (owner, 30 Nov): a server runs no WhatsApp service, so it offers
+	// no routes, panel row or chat tool.
+	if IsLocalMode() && whatsappEnabled != "false" && whatsappEnabled != "0" {
 		sessionDir := os.Getenv("WHATSAPP_SESSION_DIR")
 		if sessionDir == "" {
 			if legacyDBPath := strings.TrimSpace(os.Getenv("WHATSAPP_SESSION_DB")); legacyDBPath != "" {

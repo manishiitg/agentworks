@@ -7,6 +7,7 @@ import PersonalAccountsPanel from './integrations/PersonalAccountsPanel'
 import { BrowserConnectionsPanel } from './BrowserConnectionsDialog'
 import { useCanManageVault } from './integrations/OpenVaultButton'
 import { APP_VERSION } from '../version'
+import { isLocalDeployment } from '../products/productSurfaceConfig'
 import { openLocalSetup } from '../utils/localSetupNavigation'
 import AppearanceSettings from './workspace/AppearanceSettings'
 import ProfileSettings from './workspace/ProfileSettings'
@@ -69,7 +70,7 @@ function ConnectionsToolsContent() {
             {current.id === 'apps' && <div className="space-y-4">
               <AccountSlackOverview />
               <PersonalAccountsPanel provider="google" hideHeading />
-              <AccountWhatsAppPanel />
+              {isLocalDeployment() && <AccountWhatsAppPanel />}
               <AccountGitHubPanel />
               <AccountComputerUsePanel />
             </div>}

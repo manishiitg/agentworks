@@ -164,11 +164,19 @@ type projectVaultGroup struct {
 type projectVaultInventory struct {
 	Vaults  []projectVaultGroup `json:"vaults"`
 	Notices []string            `json:"notices"`
+	// Incomplete is set when a lookup failed. A notice alone may only explain something.
+	Incomplete bool `json:"-"`
 	Servers []string            `json:"selected_servers"`
 	// UseAllVaultApps is "Use all my apps automatically" (PLAT-856-394).
 	UseAllVaultApps bool               `json:"use_all_vault_apps"`
 	Shared          []string           `json:"selected_global_secret_names"`
 	Computer        crewLaptopSettings `json:"-"`
+}
+
+// couldNotCheck adds the notice for a lookup that failed.
+func (out *projectVaultInventory) couldNotCheck(line string) {
+	out.Notices = append(out.Notices, line)
+	out.Incomplete = true
 }
 
 func (api *StreamingAPI) projectVaultInventory(ctx context.Context, person, workspace string) (projectVaultInventory, error) {
@@ -217,7 +225,7 @@ func (api *StreamingAPI) projectVaultInventory(ctx context.Context, person, work
 		})
 	}
 	if lenderErr != nil {
-		out.Notices = append(out.Notices, "Project app access could not be checked.")
+		out.couldNotCheck("Project app access could not be checked.")
 	}
 	var list struct {
 		Vaults []struct {
@@ -263,7 +271,7 @@ func (api *StreamingAPI) projectVaultInventory(ctx context.Context, person, work
 			groups[group.ID] = group
 		}
 	} else {
-		out.Notices = append(out.Notices, "Vaults could not be loaded. Ask in chat to check the connection.")
+		out.couldNotCheck("Vaults could not be loaded. Ask in chat to check the connection.")
 	}
 	// Company and other shared grants are included even when they are not
 	// person-owned vaults. Runtime metadata contains no credential values.
@@ -296,7 +304,7 @@ func (api *StreamingAPI) projectVaultInventory(ctx context.Context, person, work
 			}
 		}
 	} else {
-		out.Notices = append(out.Notices, "Shared Vault access could not be checked.")
+		out.couldNotCheck("Shared Vault access could not be checked.")
 	}
 	if lender != person {
 		project := &projectVaultGroup{ID: "project-apps", Name: "the project's owner", Project: true, Items: []projectVaultItem{}}
@@ -362,7 +370,7 @@ func (api *StreamingAPI) projectVaultInventory(ctx context.Context, person, work
 			}
 		}
 	} else {
-		out.Notices = append(out.Notices, "Google account status could not be checked.")
+		out.couldNotCheck("Google account status could not be checked.")
 	}
 	if data, e := api.personalSlackOperation(r, root, map[string]any{"action": "list_saved"}); e == nil {
 		encoded, _ := json.Marshal(data)
@@ -391,11 +399,11 @@ func (api *StreamingAPI) projectVaultInventory(ctx context.Context, person, work
 			}
 		}
 	} else {
-		out.Notices = append(out.Notices, "Slack account status could not be checked.")
+		out.couldNotCheck("Slack account status could not be checked.")
 	}
 	if caller := GetUserFromContext(ctx); caller != nil && laptopProjectAllowed(ctx, caller, root) {
 		if out.Computer, err = readLaptopSettings(person, root); err != nil {
-			out.Notices = append(out.Notices, "Computer selection could not be checked.")
+			out.couldNotCheck("Computer selection could not be checked.")
 		}
 		for _, device := range api.localDeviceListForOwner(caller) {
 			rememberVaultComputer(person, device.DeviceID)

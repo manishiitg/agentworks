@@ -241,7 +241,7 @@ func (api *StreamingAPI) crewPanelSources(r *http.Request, project, workspace st
 				}
 			}
 			// Inventory notices mean a partial lookup, not a confirmed empty selection.
-			if err == nil && len(data.Notices) > 0 {
+			if err == nil && data.Incomplete {
 				section.Error = "Some connections could not be checked."
 			}
 			return section, err
