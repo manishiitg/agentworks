@@ -182,3 +182,19 @@ func TestProjectVaultGoalBuilderAccess(t *testing.T) {
 		}
 	}
 }
+
+// #4974: informational notices (such as the company-keys notice) must not mark the inventory Incomplete,
+// while a real lookup failure (couldNotCheck) must set Incomplete so crewPanelSources surfaces the error.
+func TestProjectVaultInventoryIncompleteOnlyOnLookupFailure(t *testing.T) {
+	inv := projectVaultInventory{Notices: []string{"Company keys are used here automatically."}}
+	if inv.Incomplete {
+		t.Fatal("informational notice should not mark inventory Incomplete")
+	}
+	inv.couldNotCheck("Vaults could not be loaded.")
+	if !inv.Incomplete {
+		t.Fatal("couldNotCheck must mark inventory Incomplete")
+	}
+	if len(inv.Notices) != 2 {
+		t.Fatalf("expected 2 notices, got %d", len(inv.Notices))
+	}
+}

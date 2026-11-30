@@ -1,5 +1,5 @@
 import { AppWindow, Blocks, Brain, FolderOpen, Grid2X2, MessageCircle, Slack, type LucideIcon } from 'lucide-react'
-import { visibleProductSurfaceIDs, type ProductSurface } from '../../products/productSurfaceConfig'
+import { isLocalDeployment, visibleProductSurfaceIDs, type ProductSurface } from '../../products/productSurfaceConfig'
 
 export interface IntegrationSectionOption {
   value: 'apps' | 'brain' | 'folders' | 'slack' | 'whatsapp' | 'gmail' | 'cli'
@@ -28,5 +28,7 @@ export function integrationProductAvailable(requiredProduct: ProductSurface | un
 export function projectIntegrationSections(allowedProducts?: string[] | null): IntegrationSectionOption[] {
   const vaultAvailable = integrationProductAvailable('mcp-gateway', allowedProducts)
   return PROJECT_INTEGRATION_SECTIONS.filter(option => integrationProductAvailable(option.requiredProduct, allowedProducts))
+    // WhatsApp is for the local Mac app only.
+    .filter(option => option.value !== 'whatsapp' || isLocalDeployment())
     .map(option => option.value === 'apps' && !vaultAvailable ? { ...option, description: 'MCPs and project secrets.' } : option)
 }

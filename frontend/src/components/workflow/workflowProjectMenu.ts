@@ -2,7 +2,7 @@ import { ArrowUpCircle, BookOpen, Cable, Cpu, Database, DollarSign, Files, FileT
 import { projectAutomationSections, projectConnectionSections } from '../workspace/WorkspaceProjectNavigation'
 import { PROJECT_MENU_GROUPS, type ProjectMenuGroup } from '../workspace/projectMenuGroups'
 import type { WorkspaceViewId } from './workspaceViews'
-import { visibleProductSurfaceIDs } from '../../products/productSurfaceConfig'
+import { isLocalDeployment, visibleProductSurfaceIDs } from '../../products/productSurfaceConfig'
 
 export type WorkflowMenuItem = {
   id: string; label: string; icon: LucideIcon; group: ProjectMenuGroup; subgroup?: string
@@ -32,7 +32,7 @@ export function workflowProjectMenuItems({ isMultiUser = false, allowedProducts,
   // Retain the existing Slack destination.
   add('mcp', 'Integrations', 'Slack bot', MessageSquareText, 'slack')
   items[items.length - 1].id = 'mcp:slack-bot'
-  add('mcp', 'Use', 'WhatsApp', MessageSquareText, 'whatsapp', 'Use from other apps')
+  if (isLocalDeployment()) add('mcp', 'Use', 'WhatsApp', MessageSquareText, 'whatsapp', 'Use from other apps')
   add('mcp', 'Use', 'MCP access', Cable, 'cli', 'Use from other apps')
   if (canShare) add('mcp', 'Share', 'Access & sharing', ShieldCheck, 'share')
   if (isMultiUser) add('access', 'Share', 'Team', ShieldCheck, 'workflow')
