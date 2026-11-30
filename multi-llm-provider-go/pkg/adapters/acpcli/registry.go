@@ -161,6 +161,13 @@ type PendingWorkCheck interface {
 	PendingWork(sessionID string, toolCallIDs []string) (wake, childrenAtWork bool)
 }
 
+// RetryWatch is an optional part of an Outcome. BeginRetries is called before a prompt; the returned check, run
+// every retryCheckEvery during the turn, reports a model request the agent is retrying by itself (its attempt
+// number, 0 for none). The chat shows it like Claude's own retries until the agent's output resumes.
+type RetryWatch interface {
+	BeginRetries(sessionID string) func() int
+}
+
 // ExecutedModelReader is an optional part of an Outcome: the model the agent's own record says answered the
 // session's latest turn ("" when it does not say). The turn's cost is priced at that model.
 type ExecutedModelReader interface {
