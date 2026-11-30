@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import * as Menu from '@radix-ui/react-dropdown-menu'
-import { Check, ChevronDown, ChevronRight, ListChecks, Sparkles } from 'lucide-react'
+import { Check, ChevronDown, ChevronRight, ListChecks, Sparkles, X } from 'lucide-react'
 import { useChatContextView } from '../../products/work/useChatContextView'
 import { changeChatContext, menuLabelClass, menuRowClass } from '../../products/work/ChatContextItems'
 import api, { workFolderApi } from '../../services/api'
@@ -115,7 +115,7 @@ export function SendWithLimitMenu({ open, onOpenChange, stepsOnly, onPick, onClo
   </Menu.Root>
 }
 
-export function ChatModeMenu({ sessionId, projectId, plan, planReady, onPlanToggle, goal, onGoalToggle, onGoalCommand, onStart, onReviewWith }: {
+export function ChatModeMenu({ sessionId, projectId, plan, planReady, onPlanToggle, goal, onGoalToggle, onGoalCommand, onReviewWith }: {
   sessionId?: string
   // The Crew project this chat belongs to: its side panel opens Folders on this Mac.
   projectId?: string
@@ -154,21 +154,6 @@ export function ChatModeMenu({ sessionId, projectId, plan, planReady, onPlanTogg
   const mode: ChatAccessMode = access?.mode || 'project'
   const current: Row['id'] = plan?.on ? 'plan' : goal?.on ? 'goal' : mode
   const row = ROWS.find(item => item.id === current) || ROWS[0]
-
-  if (plan?.on && planReady && onStart) {
-    // Codex and Cursor answer a plan as a reply, so the tag offers the one step that starts the work and turns
-    // Plan off. Typing still sends changes.
-    return (
-      <span className="inline-flex items-center gap-1 rounded px-1 py-0.5 text-[11px] text-muted-foreground" data-testid="plan-mode-chip" title="The plan is ready. Start runs it; or type changes.">
-        <ListChecks className="h-3 w-3" aria-hidden="true" />
-        Plan ready ·
-        <button type="button" onClick={onStart} data-testid="plan-start-button"
-          className="rounded px-0.5 font-medium text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-          Start
-        </button>
-      </span>
-    )
-  }
   const replies = view?.replies
   if (!access && !plan && !goal && !view?.message_limit && !onReviewWith) return null
 
@@ -224,12 +209,15 @@ export function ChatModeMenu({ sessionId, projectId, plan, planReady, onPlanTogg
     try { await changeChatContext(sessionId, { message_limit: { usd: change.usd ?? limit.usd, steps: change.steps ?? limit.steps } }) } finally { setSaving(false) }
   }
 
-  return <Menu.Root modal={false} open={open} onOpenChange={next => { setOpen(next); if (!next) setLimitOpen(false) }}>
-    <Menu.Trigger type="button" data-testid="plan-mode-chip" aria-pressed={plan?.on} aria-label={`Mode: ${row.label}. ${row.detail}`} title={`${row.label}: ${row.detail}${plan ? ' Shift+Tab switches Plan.' : ''}`} className={chipClass}>
+  const planChip = current === 'plan' ? (planReady ? 'Plan ready' : 'Plan') : ''
+  return <span className="inline-flex items-center gap-0.5"><Menu.Root modal={false} open={open} onOpenChange={next => { setOpen(next); if (!next) setLimitOpen(false) }}>
+    <Menu.Trigger type="button" data-testid="plan-mode-chip" aria-pressed={plan?.on} aria-label={`Mode: ${row.label}. ${row.detail}`} title={`${row.label}: ${row.detail}${plan ? ' Shift+Tab switches Plan.' : ''}`} className={`${chipClass} ${current === 'plan' ? 'bg-sky-500/12 text-sky-700 hover:bg-sky-500/20 hover:text-sky-800 dark:text-sky-400 dark:hover:text-sky-300' : ''}`}>
       {current === 'plan' && <ListChecks className="h-3 w-3" aria-hidden="true" />}
       {goalChip
         ? <span className="font-medium text-emerald-700 dark:text-emerald-400" data-testid="chat-mode-goal-chip">{goalChip}</span>
-        : <span className={fallback ? 'line-through decoration-muted-foreground/60' : undefined}>{row.chip}</span>}
+        : planChip
+          ? <span className="font-medium">{planChip}</span>
+          : <span className={fallback ? 'line-through decoration-muted-foreground/60' : undefined}>{row.chip}</span>}
       <ChevronDown className="h-3 w-3 shrink-0" aria-hidden="true" />
     </Menu.Trigger>
     <Menu.Portal>
@@ -409,5 +397,5 @@ export function ChatModeMenu({ sessionId, projectId, plan, planReady, onPlanTogg
         </>}
       </Menu.Content>
     </Menu.Portal>
-  </Menu.Root>
+  </Menu.Root>{current === 'plan' && <button type="button" onClick={onPlanToggle} data-testid="plan-mode-exit" aria-label="Exit plan mode" title="Exit plan mode (Shift+Tab)" className="inline-flex h-5 w-5 items-center justify-center rounded text-sky-700 hover:bg-sky-500/15 hover:text-sky-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring dark:text-sky-400 dark:hover:text-sky-200"><X className="h-3 w-3" aria-hidden="true" /></button>}</span>
 }

@@ -70,29 +70,36 @@ it('shows a restored ordinary question without treating its id as a permission a
   } finally { await act(async () => root.unmount()) }
 })
 
-// #3711: a plan is one slim line; the whole plan opens in the plan pane, and the answered record shrinks.
-it('shows a pending plan as one line, opens the full plan in the pane, and shrinks once approved', async () => {
-  const plan = '# Add rate limiting\n\nUploads have no limit.\n\n1. Add a limiter.\n2. Wire it in.\n3. Last step only in the pane.'
+// #3711 & #4955: a pending plan renders readable inline with Approve & start / Make changes / Reject and opens full side view with backdrop dismiss; the answered record shrinks to one slim line.
+it('shows a pending plan readable inline, opens the full plan in the pane, and shrinks once approved', async () => {
+  const plan = '# Add rate limiting\n\nUploads have no limit.\n\n1. Add a limiter.\n2. Wire it in.\n3. Last step visible inline and in pane.'
   const prompt: CodingAgentQuestionPrompt = { provider: 'claude-code', promptId: 'plan:1', state: 'pending', requestKind: 'plan_approval', answers: [], questions: [
     { id: 'plan', header: '', question: `Approve this plan?\n${plan}`, multiSelect: false, allowOther: true, options: [{ label: 'Approve', description: '' }, { label: 'Reject', description: '' }] },
   ] }
   const replies: CodingAgentChoiceAnswer[][] = []
   const host = document.createElement('div'), root = createRoot(host)
   document.body.append(host)
-  const button = (scope: ParentNode, text: string) => [...scope.querySelectorAll('button')].find(item => item.textContent === text)!
+  const button = (scope: ParentNode, text: string) => [...scope.querySelectorAll('button')].find(item => item.textContent?.trim() === text)!
   try {
     await act(async () => root.render(<ComposerPendingPrompt prompt={prompt} onAnswer={async (_provider, _id, answers) => { replies.push(answers) }} />))
     const line = host.querySelector('[data-testid="plan-line"]')!
+    expect(line.textContent).toContain('Plan ready')
     expect(line.textContent).toContain('Add rate limiting')
     expect(line.textContent).toContain('3 steps')
-    expect(line.textContent).toContain('Uploads have no limit.')
-    expect(host.textContent).not.toContain('Last step only in the pane')
-    // Claude's plan card takes typed changes from the message box (#3711).
-    expect(line.textContent).toContain('type changes')
+    expect(line.textContent).toContain('Last step visible inline and in pane')
+    expect(line.textContent).toContain('Make changes')
+    expect(line.textContent).toContain('Approve & start')
+    // Can collapse inline body and reopen.
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="plan-inline-toggle"]')!.click())
+    expect(host.querySelector('[data-testid="plan-inline-body"]')).toBeNull()
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="plan-inline-toggle"]')!.click())
+    expect(host.querySelector('[data-testid="plan-inline-body"]')).not.toBeNull()
+    // Full side view opens with backdrop and approves cleanly.
     await act(async () => button(host, 'View plan').click())
     const pane = document.querySelector('[data-testid="plan-pane"]')!
-    expect(pane.textContent).toContain('Last step only in the pane')
-    await act(async () => button(pane, 'Approve').click())
+    expect(document.querySelector('[data-testid="plan-pane-backdrop"]')).not.toBeNull()
+    expect(pane.textContent).toContain('Last step visible inline and in pane')
+    await act(async () => button(pane, 'Approve & start').click())
     expect(replies).toEqual([[{ id: 'plan', selectedLabels: ['Approve'] }]])
     expect(document.querySelector('[data-testid="plan-pane"]')).toBeNull()
     const { CodingAgentQuestionCard } = await import('../CodingAgentQuestionCard')

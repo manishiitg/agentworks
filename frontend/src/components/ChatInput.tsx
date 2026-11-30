@@ -155,6 +155,7 @@ import { loadProfileAtFiles } from '../utils/profileAtFiles'
 import { proxyCrewFileClient, sharedCrewFileClient } from '../products/work/sharedCrewFiles'
 import { changeChatContext, chatSendMessageEvent } from '../products/work/ChatContextItems'
 import { ChatModeMenu, composerKeyHint, SendWithLimitMenu } from './chat/ChatModeMenu'
+import { PlanModeBanner, PlanReadyBar } from './chat/PlanModeControls'
 import { useChatContextView } from '../products/work/useChatContextView'
 import { ContextRing } from './chat/ContextRing'
 import { isPlanToggleKey, PLAN_START_MESSAGE, planNeedsStartButton } from '../utils/planMode'
@@ -3151,6 +3152,19 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
           padding small so the last message and the composer read as one column. */}
       <ChatComposerArea product={isProductSurface} className={inputPadX}>
         <ChatComposerForm product={isProductSurface} onSubmit={handleSubmit} aboveCard={<>
+          {planReady && (
+            <PlanReadyBar
+              onStart={startPlannedWork}
+              onMakeChanges={() => textareaRef.current?.focus()}
+              onExit={togglePlanMode}
+              onReview={agentProfileId === 'work' && activeTabId && tabSessionId && !isViewOnly && activeTab?.metadata?.agentProfileTabCanWrite !== false && activeTab?.metadata?.agentProfileConversationKey && !activeTab.metadata.isScheduledRun && !activeTab.metadata.isBotRun
+                ? () => openReviewPicker(activeTabId, { target: 'reply' })
+                : undefined}
+            />
+          )}
+          {planOn && !planReady && !pendingNativeChoice && !typedAnswer?.plan && (
+            <PlanModeBanner onExit={togglePlanMode} />
+          )}
           {activeTabId && <BtwPanel tabId={activeTabId} onAddToChat={text => { void routeSubmit(text, 'queue') }} />}
           {activeTabId && <LimitsPanel tabId={activeTabId} busy={isTurnInFlight} />}
           {activeTabId && <SecondOpinionPanel tabId={activeTabId} workspacePath={agentProfileWorkspace || ''} onAddToChat={text => { void routeSubmit(text, 'queue') }} />}
