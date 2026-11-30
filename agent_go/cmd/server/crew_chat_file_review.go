@@ -432,7 +432,11 @@ func (api *StreamingAPI) serveChatFileReview(w http.ResponseWriter, r *http.Requ
 	}
 	if op == "reply_card" {
 		groupsStart := time.Now()
-		groups := replyFileGroupsWithPRBudget(ctx, roots, prefix, comparison, allow, lookUpPullRequests, nil, replyPRColdWaitBudget)
+		var fallbackGroups []filesnapshots.Group
+		if id != "" {
+			fallbackGroups, _ = history.summaryGroups(id)
+		}
+		groups := replyFileGroupsWithPRBudgetAndFallback(ctx, roots, prefix, comparison, allow, lookUpPullRequests, nil, replyPRColdWaitBudget, fallbackGroups)
 		groupsMS := time.Since(groupsStart).Milliseconds()
 		cardStart := time.Now()
 		card := api.replyCard(r, root, groups)

@@ -505,17 +505,7 @@ func reasoningEffortOffered(option agentprofiles.ProviderOption, effort string) 
 // provider the catalog does not know at all accepts any id: nothing to
 // check against.
 func providerOffersModel(provider, modelID string) bool {
-	known := false
-	for _, model := range allProviderModelMetadata() {
-		if model == nil || !strings.EqualFold(strings.TrimSpace(model.Provider), strings.TrimSpace(provider)) {
-			continue
-		}
-		known = true
-		if strings.EqualFold(strings.TrimSpace(model.ModelID), modelID) {
-			return true
-		}
-	}
-	return !known
+	return agentprofiles.PlatformProviderOffersModel(provider, modelID)
 }
 
 func findProviderOptionByID(options []agentprofiles.ProviderOption, id string) (agentprofiles.ProviderOption, bool) {
