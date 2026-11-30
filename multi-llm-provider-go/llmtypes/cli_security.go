@@ -189,7 +189,7 @@ func SandboxHomeEnvironment(opts *CallOptions) map[string]string {
 		return nil
 	}
 	home := filepath.Clean(opts.CLISecurity.PrivateHome)
-	return map[string]string{
+	env := map[string]string{
 		"HOME":              home,
 		"XDG_CONFIG_HOME":   filepath.Join(home, ".config"),
 		"XDG_DATA_HOME":     filepath.Join(home, ".local", "share"),
@@ -200,6 +200,12 @@ func SandboxHomeEnvironment(opts *CallOptions) map[string]string {
 		// in its private home.
 		"TMPDIR": filepath.Join(home, "tmp"),
 	}
+	if cache := SlotToolCacheDir(home); cache != "" {
+		for key, value := range slotToolCacheEnvironment(cache) {
+			env[key] = value
+		}
+	}
+	return env
 }
 
 // ConfinedModes lists the policy's mode when the CLI is confined on this

@@ -142,7 +142,25 @@ func LandlockWritePaths(policy *llmtypes.CLISecurityPolicy, workingDir string, r
 	}
 	write = append(write, policy.WorkspaceWritePaths...)
 	write = append(write, policy.HostWritePaths...)
+	if cache := llmtypes.SlotToolCacheDir(policy.PrivateHome); cache != "" {
+		write = append(write, cache)
+	}
 	return append(write, runtimeWritePaths...)
+}
+
+// ensureSlotToolCache creates the account's shared download cache, group-writable like
+// the slot state folder it sits in. Only a folder made here has its mode changed.
+func ensureSlotToolCache(dir string) error {
+	if dir == "" {
+		return nil
+	}
+	if err := os.Mkdir(dir, 0o770); err != nil {
+		if os.IsExist(err) {
+			return nil
+		}
+		return err
+	}
+	return os.Chmod(dir, os.ModeSetgid|0o770)
 }
 
 // WritableUnder reports whether path is one of the write paths or inside one.
@@ -202,6 +220,9 @@ func landlockArgs(policy *llmtypes.CLISecurityPolicy, args []string, workingDir 
 		if err := slotfs.ShareTree(home, runtime); err != nil {
 			return nil, noop, fmt.Errorf("give the user's account its CLI runtime: %w", err)
 		}
+	}
+	if err := ensureSlotToolCache(llmtypes.SlotToolCacheDir(home)); err != nil {
+		return nil, noop, fmt.Errorf("create the account's download cache: %w", err)
 	}
 	adoptResumedSession(policy, args)
 	if err := flushClaudeCredentialSync(policy); err != nil {
