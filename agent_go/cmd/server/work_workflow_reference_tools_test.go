@@ -20,6 +20,7 @@ func TestWorkWorkflowReferenceToolsDiscoverAuthorizedWorkflowsOnly(t *testing.T)
 	t.Setenv("WORKSPACE_DOCS_PATH", t.TempDir())
 	bankingRoot := registerTestCrew(t, "banking", "reader", false)
 	researchRoot := registerTestCrew(t, "research", "owner", true)
+	shareCrewBotForTest(t, researchRoot, "reader")
 	shared, _ := json.Marshal(WorkflowManifest{
 		ID: "hdfc-personal", Label: "HDFC Bank Personal Accounts",
 		Access: &WorkflowAccess{Owners: []string{"owner"}, Readers: []string{"reader"}},

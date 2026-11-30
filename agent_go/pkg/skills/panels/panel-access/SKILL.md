@@ -31,6 +31,8 @@ metadata:
     - read_agent_messages
     - files
     - list_accessible_workflows
+    - link_project
+    - unlink_project
     - database
     agentworks:
     - share

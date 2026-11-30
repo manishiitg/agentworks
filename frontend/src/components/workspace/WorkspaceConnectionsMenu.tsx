@@ -1,5 +1,5 @@
 import { Portal as TooltipPortal } from '@radix-ui/react-tooltip'
-import { Bot, Cable, ChevronRight, Chrome, Github, Grid2X2, MessageCircle, Monitor, MonitorCog, Settings2, Slack, type LucideIcon } from 'lucide-react'
+import { Bot, Cable, ChevronRight, Chrome, Github, Grid2X2, Link2, MessageCircle, Monitor, MonitorCog, Settings2, Slack, type LucideIcon } from 'lucide-react'
 import type { CrewPanelRow } from '../../products/work/useCrewPanel'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '../ui/tooltip'
 import { WorkspaceCompactGroup } from './WorkspaceCompactGroup'
@@ -30,7 +30,7 @@ export function WorkspaceConnectionsMenu({ browser, details, browserAllowed, mcp
   const browserHint = `Browser · ${browser.name ? `${browser.name} · ` : ''}${browser.label}`
   const browserIcon = browser.name?.toLowerCase().includes('chrome') ? Chrome : Monitor
   const labelFor = (item: CrewPanelRow) => item.destination === 'mcp:slack-bot' ? 'Slack bot' : item.label
-  const iconFor = (item: CrewPanelRow) => item.destination === 'mcp:computer-use' ? MonitorCog : item.destination === 'mcp:github' ? Github : item.destination === 'mcp:gmail' ? Grid2X2 : item.destination === 'mcp:slack-bot' ? Bot : item.destination === 'mcp:whatsapp' ? MessageCircle : Slack
+  const iconFor = (item: CrewPanelRow) => item.destination === 'mcp:computer-use' ? MonitorCog : item.destination === 'mcp:github' ? Github : item.destination === 'mcp:gmail' ? Grid2X2 : item.destination === 'mcp:slack-bot' ? Bot : item.destination === 'mcp:whatsapp' ? MessageCircle : item.destination === 'mcp:linked-projects' ? Link2 : Slack
   if (!browserAllowed && !mcpAllowed && !accounts.length && !onManage && !setups.length) return null
   return <TooltipProvider delayDuration={200}><WorkspaceCompactGroup title="Connections" icon={Cable} preview={<div className="isolate flex -space-x-1.5">
     {browserAllowed && browser.connected && <ConnectionIcon icon={browserIcon} hint={browserHint} onClick={() => onOpen('browser')}/>}

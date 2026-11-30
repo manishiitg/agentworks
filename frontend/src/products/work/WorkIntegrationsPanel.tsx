@@ -22,8 +22,9 @@ import { integrationProductAvailable } from '../../components/integrations/integ
 import { isLocalDeployment } from '../productSurfaceConfig'
 import { remoteProjectConnection } from '../../utils/remoteSessions'
 import { ComputerUsePanel } from './ComputerUsePanel'
+import { WorkLinkedProjectsPanel } from './WorkLinkedProjectsPanel'
 
-export type WorkIntegrationTab = 'apps' | 'brain' | 'folders' | 'mac-folders' | 'slack-bot' | 'slack' | 'whatsapp' | 'cli' | 'access' | 'computer-use' | 'message-agents'
+export type WorkIntegrationTab = 'apps' | 'brain' | 'folders' | 'mac-folders' | 'linked-projects' | 'slack-bot' | 'slack' | 'whatsapp' | 'cli' | 'access' | 'computer-use' | 'message-agents'
 
 const ACCESS_OPEN_TARGETS: Record<string, { section: CrewAccessSection; teamSection?: CrewTeamSection }> = {
   team: { section: 'team' },
@@ -63,10 +64,10 @@ export function WorkIntegrationsPanel({ accessLoading = false, onAppsSaved, canE
     if (next === 'message-agents' && !integrationProductAvailable('bullpen', allowedProducts)) return
     const accessTarget = ACCESS_OPEN_TARGETS[target]
     if (accessTarget) openCrewAccess(projectId, '', accessTarget.section, accessTarget.teamSection)
-    if (['apps', 'brain', 'folders', 'mac-folders', 'slack-bot', 'slack', 'whatsapp', 'cli', 'access', 'computer-use', 'message-agents'].includes(next)) setTab(next as WorkIntegrationTab)
+    if (['apps', 'brain', 'folders', 'mac-folders', 'linked-projects', 'slack-bot', 'slack', 'whatsapp', 'cli', 'access', 'computer-use', 'message-agents'].includes(next)) setTab(next as WorkIntegrationTab)
   })
   useEffect(() => { onAccessPage?.(tab === 'access'); return () => onAccessPage?.(false) }, [tab, onAccessPage])
-  const labels: Record<WorkIntegrationTab, string> = { apps: INTEGRATION_LABELS[integrationSection], brain: 'Brain', folders: 'Folders', 'mac-folders': 'Folders on this Mac', 'slack-bot': 'Slack bot', slack: 'Use Slack as me', whatsapp: 'WhatsApp', cli: 'MCP access', access: 'Share', 'computer-use': 'Computer use', 'message-agents': 'Message other agents' }
+  const labels: Record<WorkIntegrationTab, string> = { apps: INTEGRATION_LABELS[integrationSection], brain: 'Brain', folders: 'Folders', 'mac-folders': 'Folders on this Mac', 'linked-projects': 'Linked projects', 'slack-bot': 'Slack bot', slack: 'Use Slack as me', whatsapp: 'WhatsApp', cli: 'MCP access', access: 'Share', 'computer-use': 'Computer use', 'message-agents': 'Message other agents' }
   if (accessLoading) return <p role="status" className="p-4 text-sm text-muted-foreground">Loading project access…</p>
   return <div className="flex h-full min-h-0 flex-col bg-background">
     {/* The Access page opens straight on its tabs, without a title row (owner, 4 Nov). */}
@@ -87,6 +88,7 @@ export function WorkIntegrationsPanel({ accessLoading = false, onAppsSaved, canE
           : isLocalDeployment()
           ? <WorkFoldersSection workspacePath={workspacePath} />
           : <CodeLocalFilesSettings sessionId={sessionId} />)}
+        {tab === 'linked-projects' && <WorkLinkedProjectsPanel projectId={projectId} canEdit={canEdit} />}
         {tab === 'message-agents' && <ProjectAgentBridgePanel target={`workspace:${product.profileId}:${projectId}`} tabId={tabId} onAsk={draft} view="others" />}
         {tab === 'cli' && <ProjectMcpSetupPanel workspacePath={workspacePath} />}
         {/* Bot setup (server projects only) and personal Slack accounts keep their existing Connections entries. */}

@@ -247,7 +247,7 @@ func splitCrewReferenceFolders(folders []string) (crewWrite, readOnly []string) 
 
 // registerAccessibleWorkflowListTool gives product and Builder agents the same
 // authorization-aware project/workflow discovery surface as the AgentWorks picker.
-func (api *StreamingAPI) registerAccessibleWorkflowListTool(registrar definitionToolRegistrar, userID string) error {
+func (api *StreamingAPI) registerAccessibleWorkflowListTool(registrar definitionToolRegistrar, userID string, linkedPaths ...func(context.Context) ([]string, error)) error {
 	register := func(name, description string, parameters map[string]interface{}, execute func(context.Context, map[string]interface{}) (string, error)) error {
 		return registrar.RegisterCustomTool(name, description, parameters, execute, "workflow_discovery_tools")
 	}
@@ -263,8 +263,12 @@ func (api *StreamingAPI) registerAccessibleWorkflowListTool(registrar definition
 		copy := *claims
 		return context.WithValue(ctx, UserContextKey, &copy)
 	}
+	var readLinked func(context.Context) ([]string, error)
+	if len(linkedPaths) > 0 {
+		readLinked = linkedPaths[0]
+	}
 
-	return register("list_accessible_workflows", "Search AgentWorks workflows and projects the current user may access (each project lists its owner, name and workspace_path). An empty query lists everything accessible.", map[string]interface{}{
+	return register("list_accessible_workflows", "Search AgentWorks workflows and projects the current user may access (each project lists its owner, name, workspace_path, and whether it is saved-linked to this project). Pass an exact returned project workspace_path to link_project / unlink_project to save or remove a one-way agent-only link. An empty query lists everything accessible.", map[string]interface{}{
 		"type": "object",
 		"properties": map[string]interface{}{
 			"query": map[string]interface{}{"type": "string", "description": "Optional case-insensitive workflow or project name, identity, id, icon, or path search."},
@@ -302,16 +306,117 @@ func (api *StreamingAPI) registerAccessibleWorkflowListTool(registrar definition
 		if err != nil {
 			return "", err
 		}
+		if readLinked != nil {
+			linked, linkErr := readLinked(ctx)
+			if linkErr != nil {
+				return "", linkErr
+			}
+			linkedSet := make(map[string]bool, len(linked))
+			for _, root := range linked {
+				linkedSet[canonicalCrewWorkspaceRoot(root)] = true
+			}
+			for _, crew := range crews {
+				rawPath, _ := crew["workspace_path"].(string)
+				cand := canonicalCrewWorkspaceRoot(rawPath)
+				if ref, ok := resolveCrewPath(ctx, userID, rawPath); ok {
+					if resolved := canonicalCrewWorkspaceRoot(ref.Root); resolved != "" {
+						cand = resolved
+					}
+				}
+				crew["linked"] = linkedSet[cand]
+			}
+		}
 		out := map[string]interface{}{"workflows": items, "crews": crews}
 		encoded, err := json.MarshalIndent(out, "", "  ")
 		return string(encoded), err
 	})
 }
 
-// registerWorkWorkflowReferenceTools exposes authorized project/workflow discovery.
-// Cross-project file and agent access is per-turn via #project references; durable project linking is retired.
+// registerWorkWorkflowReferenceTools exposes authorized project/workflow discovery
+// and, in Builder mode (!readOnly), one-way agent-only project linking (saved in
+// workflow.json linked_projects; never mounts files into the sandbox).
 func (api *StreamingAPI) registerWorkWorkflowReferenceTools(registrar definitionToolRegistrar, userID, sessionID, workspacePath string, readOnly bool) error {
-	return api.registerAccessibleWorkflowListTool(registrar, userID)
+	if err := api.registerAccessibleWorkflowListTool(registrar, userID, func(ctx context.Context) ([]string, error) {
+		return readSavedLinkedProjects(ctx, workspacePath)
+	}); err != nil {
+		return err
+	}
+	if readOnly {
+		return nil
+	}
+	register := func(name, description string, parameters map[string]interface{}, execute func(context.Context, map[string]interface{}) (string, error)) error {
+		return registrar.RegisterCustomTool(name, description, parameters, execute, "work_workflow_reference_tools")
+	}
+	claims := &UserClaims{UserID: strings.TrimSpace(userID)}
+	if record := directoryUserFor(userID, "", ""); record != nil {
+		claims.Username = record.Username
+		claims.Email = record.Email
+	}
+	withClaims := func(ctx context.Context) context.Context {
+		if current := GetUserFromContext(ctx); current != nil && current.UserID == userID {
+			return ctx
+		}
+		copy := *claims
+		return context.WithValue(ctx, UserContextKey, &copy)
+	}
+	checkWriteScope := func(ctx context.Context) error {
+		if current := GetUserFromContext(ctx); current != nil && current.AccessToken != nil {
+			sourceID := crewProjectIDOfRoot(canonicalCrewWorkspaceRoot(workspacePath))
+			if !current.AccessToken.Allows("crews:write") || (sourceID != "" && !current.AccessToken.AllowsCrew(workspaceTokenProjectID(sourceID))) {
+				return fmt.Errorf("this connection does not allow changing linked projects here")
+			}
+		}
+		return nil
+	}
+	if err := register("link_project", "Save a one-way, agents-only link from this project to another accessible project so agents here can discover, message, and call functions in that project on future turns without typing # each time. Project files and databases stay separate. First call list_accessible_workflows (workspace action=references_list) and pass the exact returned workspace_path.", map[string]interface{}{
+		"type": "object",
+		"properties": map[string]interface{}{
+			"workspace_path": map[string]interface{}{"type": "string", "description": "Exact project workspace_path returned by workspace action=references_list."},
+		},
+		"required": []string{"workspace_path"},
+	}, func(ctx context.Context, args map[string]interface{}) (string, error) {
+		ctx = withClaims(ctx)
+		if err := checkWriteScope(ctx); err != nil {
+			return "", err
+		}
+		targetPath, _ := args["workspace_path"].(string)
+		item, already, err := saveLinkedProject(ctx, userID, workspacePath, targetPath)
+		if err != nil {
+			return "", err
+		}
+		encoded, err := json.MarshalIndent(map[string]interface{}{
+			"linked":         true,
+			"already_linked": already,
+			"project":        item,
+			"note":           "Agents in this project can now discover, message, and call functions in this linked project on future turns without # tagging. Project files stay separate.",
+		}, "", "  ")
+		return string(encoded), err
+	}); err != nil {
+		return err
+	}
+	return register("unlink_project", "Remove a saved project link from this project so agents here stop automatically reaching that project's agents.", map[string]interface{}{
+		"type": "object",
+		"properties": map[string]interface{}{
+			"workspace_path": map[string]interface{}{"type": "string", "description": "Exact project workspace_path returned by workspace action=references_list."},
+		},
+		"required": []string{"workspace_path"},
+	}, func(ctx context.Context, args map[string]interface{}) (string, error) {
+		ctx = withClaims(ctx)
+		if err := checkWriteScope(ctx); err != nil {
+			return "", err
+		}
+		targetPath, _ := args["workspace_path"].(string)
+		removed, err := removeLinkedProject(ctx, userID, workspacePath, targetPath)
+		if err != nil {
+			return "", err
+		}
+		encoded, err := json.MarshalIndent(map[string]interface{}{
+			"unlinked":       true,
+			"removed":        removed,
+			"workspace_path": strings.TrimSpace(targetPath),
+		}, "", "  ")
+		return string(encoded), err
+	})
 }
 
 // Project discovery shares audience rules while keeping the two origin grants.

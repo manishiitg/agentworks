@@ -59,16 +59,27 @@ func pruneDeletedCrewReferences(ctx context.Context, ownerID, workspacePath stri
 		if json.Unmarshal([]byte(raw), &doc) != nil {
 			return
 		}
-		var paths []string
-		if json.Unmarshal(doc["workflow_context_paths"], &paths) != nil || len(paths) == 0 {
+		changedAny := false
+		for _, key := range []string{"workflow_context_paths", "linked_projects"} {
+			var paths []string
+			if json.Unmarshal(doc[key], &paths) != nil || len(paths) == 0 {
+				continue
+			}
+			kept, changed := prune(paths, ownedByOwner)
+			if !changed {
+				continue
+			}
+			changedAny = true
+			if key == "linked_projects" && len(kept) == 0 {
+				delete(doc, key)
+			} else {
+				encoded, _ := json.Marshal(kept)
+				doc[key] = encoded
+			}
+		}
+		if !changedAny {
 			return
 		}
-		kept, changed := prune(paths, ownedByOwner)
-		if !changed {
-			return
-		}
-		encoded, _ := json.Marshal(kept)
-		doc["workflow_context_paths"] = encoded
 		out, err := json.MarshalIndent(doc, "", "  ")
 		if err != nil {
 			return
