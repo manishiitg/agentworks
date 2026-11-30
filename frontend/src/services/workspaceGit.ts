@@ -211,6 +211,14 @@ export interface VersionHistoryActionResult {
   backup_note?: string
 }
 
+export interface DeveloperToolsStatus {
+  detected: boolean
+  reason: string
+  markers?: string[]
+  has_git_repo: boolean
+  has_running_server: boolean
+}
+
 export const workspaceGitApi = {
   /** Stage, unstage, discard or commit in one repo; resolves with the repo's new state. */
   async act(workspacePath: string, repo: string, action: GitAction): Promise<GitRepo | null> {
@@ -370,12 +378,26 @@ export const workspaceGitApi = {
     notifyVersionHistoryChanged()
     return response.data as VersionHistoryActionResult
   },
+  async developerToolsStatus(workspacePath: string, signal?: AbortSignal): Promise<DeveloperToolsStatus> {
+    const response = await api.get(ENDPOINT, {
+      params: { workspace_path: workspacePath, op: 'developer_tools_status' },
+      signal,
+    })
+    return response.data as DeveloperToolsStatus
+  },
 }
 
 /** What Add asks the agent: write the repository's setup commands from its own instructions and land them on main. */
 export const WORKTREE_JOBS_CHANGED_EVENT = 'agentworks:worktree-jobs-changed'
 export const OPEN_DEV_PREVIEW_EVENT = 'agentworks:open-dev-preview'
 export const VERSION_HISTORY_CHANGED_EVENT = 'agentworks:version-history-changed'
+export const DEVELOPER_TOOLS_CHANGED_EVENT = 'agentworks:developer-tools-changed'
+
+export function notifyDeveloperToolsChanged() {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new Event(DEVELOPER_TOOLS_CHANGED_EVENT))
+  }
+}
 
 export function notifyVersionHistoryChanged() {
   if (typeof window !== 'undefined') {

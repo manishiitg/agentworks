@@ -694,8 +694,16 @@ func (api *StreamingAPI) handleWorkspaceGit(w http.ResponseWriter, r *http.Reque
 	}
 	realBase, ok := workspaceGitConfined(base, base)
 	if !ok {
+		if op == "developer_tools_status" {
+			serveDeveloperToolsStatus(w, "")
+			return
+		}
 		// Nothing on disk yet: not an error, just no repos.
 		writeWorkspaceGitJSON(w, http.StatusOK, map[string]any{"repos": []workspaceGitRepo{}})
+		return
+	}
+	if op == "developer_tools_status" {
+		serveDeveloperToolsStatus(w, realBase)
 		return
 	}
 	if _, err := exec.LookPath("git"); err != nil {

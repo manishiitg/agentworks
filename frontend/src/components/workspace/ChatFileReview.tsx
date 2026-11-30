@@ -243,6 +243,7 @@ function SnapshotReview({ reply, allChat = false, outsideGit = false, workspaceP
   }
   const [hideTests, setHideTests] = useHideTests()
   const allChanges: Change[] = result?.comparison?.changes ?? []
+  const testFileCount = allChanges.filter(change => isTestPath(change.path)).length
   const changes = hideTests ? allChanges.filter(change => !isTestPath(change.path)) : allChanges
   const hiddenTests = allChanges.length - changes.length
   const selected = changes.find(change => (change.key || change.path) === selectedKey) ?? changes[0]
@@ -290,7 +291,7 @@ function SnapshotReview({ reply, allChat = false, outsideGit = false, workspaceP
       <TooltipTrigger asChild><button type="button" aria-label="About saved changes" className={iconButton}><Info className="h-3.5 w-3.5" aria-hidden="true" /></button></TooltipTrigger>
       <TooltipContent side="bottom" align="start" className="max-w-64 text-xs">Saved project differences. Edits made outside AgentWorks at the same time can also appear.</TooltipContent>
     </Tooltip></TooltipProvider>} subtitle={reply ? (reply.historyScope ? 'Project changes' : 'During this turn') : outsideGit ? 'Files outside Git' : 'Changes in this chat'} actions={<>
-      <HideTestsSwitch hide={hideTests} onChange={setHideTests} />
+      <HideTestsSwitch hide={hideTests} count={testFileCount} onChange={setHideTests} />
       <button type="button" aria-label="Refresh changes" title="Refresh" onClick={refresh} className={iconButton}><RefreshCw className="h-3.5 w-3.5" aria-hidden="true" /></button>
     </>} />}
     {bar || toolbar}
@@ -300,6 +301,7 @@ function SnapshotReview({ reply, allChat = false, outsideGit = false, workspaceP
       <div className="flex items-center gap-2">
         <p className="min-w-0 flex-1 text-muted-foreground">{result.total_changes ?? changes.length} changed files{result.summary && <> <span className="text-diff-add">+{result.summary.added}</span> <span className="text-diff-del">−{result.summary.removed}</span></>}</p>
         <ReplyFileActions key={`${sessionId}:${through}:${baseline}`} actions={actions} sessionId={sessionId} />
+        {bar && <HideTestsSwitch hide={hideTests} count={testFileCount} onChange={setHideTests} />}
         {bar && <button type="button" aria-label="Refresh changes" title="Refresh" onClick={refresh} className={iconButton}><RefreshCw className="h-3.5 w-3.5" aria-hidden="true" /></button>}
       </div>
     </div>}
@@ -315,7 +317,23 @@ function SnapshotReview({ reply, allChat = false, outsideGit = false, workspaceP
     {error && <p role="alert" className="p-3 text-sm text-destructive">{error}</p>}
     {!result && !error && <p className="p-3 text-sm text-muted-foreground">Loading saved comparison…</p>}
     {result && !result.comparison && <p className="p-3 text-sm text-muted-foreground">{result.history.note}</p>}
-    {result?.comparison && changes.length === 0 && <p className="p-4 text-xs text-muted-foreground">{reply ? 'No files changed in this reply.' : 'No saved changes in this chat.'}</p>}
+    {result?.comparison && changes.length === 0 && (
+      hiddenTests > 0 ? (
+        <div className="flex flex-1 flex-col items-center justify-center gap-2 p-6 text-center text-xs text-muted-foreground">
+          <p className="font-medium text-foreground">{hiddenTests} test file{hiddenTests === 1 ? ' is' : 's are'} hidden</p>
+          <p>Every changed file in this diff is a code test file.</p>
+          <button
+            type="button"
+            onClick={() => setHideTests(false)}
+            className="mt-1 rounded-md bg-primary px-2.5 py-1 text-xs font-medium text-primary-foreground hover:opacity-90"
+          >
+            Show test files
+          </button>
+        </div>
+      ) : (
+        <p className="p-4 text-xs text-muted-foreground">{reply ? 'No files changed in this reply.' : 'No saved changes in this chat.'}</p>
+      )
+    )}
     {changes.length > 0 && (
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden md:flex-row">
         {railOpen && (

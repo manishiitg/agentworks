@@ -90,7 +90,10 @@ import { TeamAgentAsk } from './TeamAgentAsk'
 import { TeammateChatBackup } from './TeammateChatBackup'
 import { ownerShortName } from '../../components/chat/chatTabName'
 import { CrewWorksElsewhere, useCrewWorksElsewhere } from './CrewWorksElsewhere'
-import { updateProductProjectNativeAgentTools, updateProductProjectSelections, type ProductIdentityPatch } from '../../platform/chat/productProjects'
+import { updateProductProjectDeveloperTools, updateProductProjectNativeAgentTools, updateProductProjectSelections, type ProductIdentityPatch } from '../../platform/chat/productProjects'
+import type { DeveloperToolsMode } from '../../services/api-types'
+import { notifyDeveloperToolsChanged } from '../../services/workspaceGit'
+import { useDeveloperTools } from './useDeveloperTools'
 import { type RunsOnSelection } from './RunsOnPicker'
 import { rememberRunsOn } from './runsOnMemory'
 import { useWorkspaceUIControl, type WorkspaceUIControlAdapter } from '../../platform/ui-control/useWorkspaceUIControl'
@@ -397,6 +400,16 @@ function useWorkSessions(product: ProjectProductConfig) {
     return updated
   }, [product, sessions, updateSessions])
 
+  const updateDeveloperTools = useCallback(async (projectId: string, mode: DeveloperToolsMode) => {
+    const project = sessions.find(item => item.product === product.profileId && item.id === projectId)
+    if (!project) throw new Error(`This ${product.itemNoun} is no longer available.`)
+    if (isWorkSessionRun(project)) throw new Error(`Only the ${product.noun} owner can change this.`)
+    const updated = await updateProductProjectDeveloperTools(project, mode, `Set developer tools mode to ${mode} for ${product.noun} project ${project.title}`, 'workflow.json')
+    updateSessions(current => current.map(item => item.product === updated.product && item.id === projectId ? updated : item))
+    notifyDeveloperToolsChanged()
+    return updated
+  }, [product, sessions, updateSessions])
+
   const updateSelections = useCallback(async (projectId: string, patch: { selectedServers?: string[]; selectedSkills?: string[]; selectedGlobalSecrets?: string[]; workflowContextPaths?: string[] }) => {
     const project = sessions.find(item => item.product === product.profileId && item.id === projectId)
     if (!project) throw new Error(`This ${product.itemNoun} is no longer available.`)
@@ -421,6 +434,7 @@ function useWorkSessions(product: ProjectProductConfig) {
     create,
     remove,
     updateNativeAgentTools,
+    updateDeveloperTools,
     updateSelections,
     updateIdentity,
     refresh,
@@ -1270,7 +1284,7 @@ function WorkTopBarControl({
 type ProjectStartRequest = { projectId: string; kind: 'start' | 'importChat' | 'importMcp' | 'skills' }
 
 function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
-  const { sessions, selected, select, create, remove, updateNativeAgentTools, updateSelections, updateIdentity, refresh, loading: sessionsLoading, error: sessionsError } = useWorkSessions(product)
+  const { sessions, selected, select, create, remove, updateNativeAgentTools, updateDeveloperTools, updateSelections, updateIdentity, refresh, loading: sessionsLoading, error: sessionsError } = useWorkSessions(product)
   const [projectRequest, setProjectRequest] = useState<ProjectStartRequest | null>(null)
   const requestFor = useCallback((kind: ProjectStartRequest['kind']) => { if (selected) setProjectRequest({ projectId: selected.id, kind }) }, [selected])
   const clearProjectRequest = useCallback(() => setProjectRequest(null), [])
@@ -1509,7 +1523,18 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
   // workspace. People the Crew is only shared with use its dashboard.
   // A User of a server project gets their chat alone; the server says so (crew_setup_lock.go).
   const projectUser = useCrewProjectUser(product.profileId === 'work' ? selected?.id : undefined)
-  const showShell = product.hasTerminal && !isWorkSessionRun(selected) && !projectUser
+  const developerTools = useDeveloperTools(
+    selected?.workspacePath,
+    selected?.developerTools,
+    product.profileId === 'work' && !!selected && !isWorkSessionRun(selected) && !projectUser,
+  )
+  const developerToolsActive = product.profileId !== 'work' || developerTools.active
+  const showShell = product.hasTerminal && !isWorkSessionRun(selected) && !projectUser && developerToolsActive
+  useEffect(() => {
+    if (workspaceView === 'shell' && !showShell && !developerTools.loading) {
+      selectWorkspaceView('context')
+    }
+  }, [workspaceView, showShell, developerTools.loading, selectWorkspaceView])
   // Ctrl+` opens the terminal, or closes the pane when the terminal is showing, as in code editors (owner, 20 Nov).
   // Capture phase, so the key reaches here before xterm turns it into a character for the shell.
   const shellShortcutAllowed = showShell && !!selected && !selected.shared && !projectUser
@@ -1746,6 +1771,9 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
     await updateNativeAgentTools(workspaceProjectId!, enabled)
     markWorkProjectRuntimeDirty(workspaceProjectId!)
   }, [workspaceProjectId, updateNativeAgentTools])
+  const changeDeveloperTools = useCallback(async (mode: DeveloperToolsMode) => {
+    await updateDeveloperTools(workspaceProjectId!, mode)
+  }, [workspaceProjectId, updateDeveloperTools])
   const changeSelectedServers = useCallback((servers: string[]) => updateSelections(workspaceProjectId!, { selectedServers: servers }), [workspaceProjectId, updateSelections])
   const changeSelectedSkills = useCallback((skills: string[]) => updateSelections(workspaceProjectId!, { selectedSkills: skills }), [workspaceProjectId, updateSelections])
   const changeSelectedGlobalSecrets = useCallback((secrets: string[]) => updateSelections(workspaceProjectId!, { selectedGlobalSecrets: secrets }), [workspaceProjectId, updateSelections])
@@ -2149,6 +2177,8 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
                         selectedGlobalSecrets={selected.selectedGlobalSecrets}
                         nativeAgentTools={!!selected.nativeAgentTools}
                         onNativeAgentToolsChange={changeNativeAgentTools}
+                        developerTools={product.profileId === 'work' ? developerTools : undefined}
+                        onDeveloperToolsChange={product.profileId === 'work' ? changeDeveloperTools : undefined}
                         onAppsSaved={handleAppsSaved}
                         onSelectedServersChange={changeSelectedServers}
                         onSelectedSkillsChange={changeSelectedSkills}

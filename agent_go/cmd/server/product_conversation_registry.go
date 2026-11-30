@@ -1479,6 +1479,8 @@ type productProjectManifest struct {
 		// limited to the crew's folders. On by default: nil means on, only an
 		// explicit false turns it off.
 		NativeAgentTools *bool `json:"native_agent_tools,omitempty"`
+		// DeveloperTools controls per-project developer surfaces: "auto" (default), "on", or "off" (#4970).
+		DeveloperTools string `json:"developer_tools,omitempty"`
 	} `json:"capabilities,omitempty"`
 }
 

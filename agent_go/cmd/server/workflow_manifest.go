@@ -229,6 +229,9 @@ type WorkflowCapabilities struct {
 	// AgentWorks-only tools. Always on (2026-10-03): the field is kept so older
 	// manifests still load, and a stored false is ignored. Read it through NativeAgentToolsEnabled.
 	NativeAgentTools *bool `json:"native_agent_tools,omitempty"`
+	// DeveloperTools controls per-project developer surfaces (Terminal, Preview,
+	// Repositories settings): "auto" (default when omitted), "on", or "off" (#4970).
+	DeveloperTools string `json:"developer_tools,omitempty"`
 }
 
 // NativeAgentToolsEnabled reports the "Native agent tools" switch, which is on
