@@ -4,7 +4,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"sync"
+	"time"
+
+	"golang.org/x/sync/singleflight"
 )
 
 // MaxChatHelperEvents bounds one helper-list read: enough rows for the
@@ -74,7 +78,22 @@ type chatHelperRawCacheEntry struct {
 var chatHelperRawCache = struct {
 	sync.Mutex
 	entries map[string]chatHelperRawCacheEntry
+	group   singleflight.Group
 }{entries: make(map[string]chatHelperRawCacheEntry)}
+
+// chatHelperPayloadPreFilter is a strict superset of the json_extract helper
+// predicates. Using byte-level instr() on the BLOB payload in the inner WHERE
+// clause lets SQLite skip JSON parsing for streaming_chunk and other non-helper
+// rows (>90% of a chat).
+const chatHelperPayloadPreFilter = `(instr(payload, CAST('"coding_agent_native_activity"' AS BLOB)) > 0
+   OR instr(payload, CAST('"tool_call_start"' AS BLOB)) > 0
+   OR instr(payload, CAST('"tool_call_end"' AS BLOB)) > 0
+   OR instr(payload, CAST('"tool_call_error"' AS BLOB)) > 0)`
+
+type chatHelperScanResult struct {
+	payload []byte
+	maxSeq  int64
+}
 
 func encodeRawJSONArray(raws [][]byte) []byte {
 	var buf bytes.Buffer
@@ -121,104 +140,127 @@ func (j *SQLiteEventJournal) ChatHelperEventsRaw(ctx context.Context, sessionID 
 		chatHelperRawCache.Unlock()
 		return entry.payload, maxSeq, nil
 	}
-	canIncremental := hasEntry && entry.limit == limit && maxSeq > entry.maxSeq
-	prevSeq := entry.maxSeq
-	prevRaws := entry.raws
-	prevPayload := entry.payload
 	chatHelperRawCache.Unlock()
+	flightKey := fmt.Sprintf("%s\x00%d\x00%d", cacheKey, maxSeq, limit)
+	ch := chatHelperRawCache.group.DoChan(flightKey, func() (any, error) {
+		chatHelperRawCache.Lock()
+		entry, hasEntry := chatHelperRawCache.entries[cacheKey]
+		if hasEntry && entry.maxSeq == maxSeq && entry.limit == limit {
+			chatHelperRawCache.Unlock()
+			return chatHelperScanResult{payload: entry.payload, maxSeq: maxSeq}, nil
+		}
+		canIncremental := hasEntry && entry.limit == limit && maxSeq > entry.maxSeq
+		prevSeq := entry.maxSeq
+		prevRaws := entry.raws
+		prevPayload := entry.payload
+		chatHelperRawCache.Unlock()
 
-	// Incremental scan (#4576): structured_chat_events is append-only per session,
-	// so when maxSeq advances we only scan rows in (prevSeq, maxSeq] instead of
-	// running json_extract over the entire session history again.
-	if canIncremental {
-		rows, err := j.reader().QueryContext(ctx, `SELECT payload FROM (
+		scanCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+		defer cancel()
+
+		// Incremental scan (#4576): structured_chat_events is append-only per session,
+		// so when maxSeq advances we only scan rows in (prevSeq, maxSeq] instead of
+		// running json_extract over the entire session history again.
+		if canIncremental {
+			rows, err := j.reader().QueryContext(scanCtx, `SELECT payload FROM (
   SELECT sequence, payload, json_extract(payload,'$.type') AS type,
    json_extract(payload,'$.data.data.tool_name') AS tool_name,
    COALESCE(json_extract(payload,'$.data.data.record.kind'), json_extract(payload,'$.data.record.kind')) AS record_kind
-  FROM structured_chat_events WHERE session_id=? AND sequence>? AND sequence<=?)
+  FROM structured_chat_events WHERE session_id=? AND sequence>? AND sequence<=? AND `+chatHelperPayloadPreFilter+`)
  WHERE (type='coding_agent_native_activity' AND record_kind='helper')
   OR (type IN ('tool_call_start','tool_call_end','tool_call_error') AND `+chatHelperToolMatch+`)
  ORDER BY sequence ASC`, sessionID, prevSeq, maxSeq)
+			if err != nil {
+				return nil, err
+			}
+			defer rows.Close()
+			var delta [][]byte
+			for rows.Next() {
+				var payload []byte
+				if err := rows.Scan(&payload); err != nil {
+					return nil, err
+				}
+				if !json.Valid(payload) {
+					continue
+				}
+				delta = append(delta, append([]byte(nil), payload...))
+			}
+			if err := rows.Err(); err != nil {
+				return nil, err
+			}
+			if len(delta) == 0 {
+				storeChatHelperRawCache(cacheKey, chatHelperRawCacheEntry{
+					maxSeq:  maxSeq,
+					limit:   limit,
+					raws:    prevRaws,
+					payload: prevPayload,
+				})
+				return chatHelperScanResult{payload: prevPayload, maxSeq: maxSeq}, nil
+			}
+			merged := make([][]byte, 0, len(prevRaws)+len(delta))
+			merged = append(merged, prevRaws...)
+			merged = append(merged, delta...)
+			if len(merged) > limit {
+				merged = merged[len(merged)-limit:]
+			}
+			encoded := encodeRawJSONArray(merged)
+			storeChatHelperRawCache(cacheKey, chatHelperRawCacheEntry{
+				maxSeq:  maxSeq,
+				limit:   limit,
+				raws:    merged,
+				payload: encoded,
+			})
+			return chatHelperScanResult{payload: encoded, maxSeq: maxSeq}, nil
+		}
+
+		rows, err := j.reader().QueryContext(scanCtx, `SELECT payload FROM (
+  SELECT sequence, payload, json_extract(payload,'$.type') AS type,
+   json_extract(payload,'$.data.data.tool_name') AS tool_name,
+   COALESCE(json_extract(payload,'$.data.data.record.kind'), json_extract(payload,'$.data.record.kind')) AS record_kind
+  FROM structured_chat_events WHERE session_id=? AND sequence<=? AND `+chatHelperPayloadPreFilter+`)
+ WHERE (type='coding_agent_native_activity' AND record_kind='helper')
+  OR (type IN ('tool_call_start','tool_call_end','tool_call_error') AND `+chatHelperToolMatch+`)
+ ORDER BY sequence DESC LIMIT ?`, sessionID, maxSeq, limit)
 		if err != nil {
-			return nil, 0, err
+			return nil, err
 		}
 		defer rows.Close()
-		var delta [][]byte
+		raws := make([][]byte, 0, 32)
 		for rows.Next() {
 			var payload []byte
 			if err := rows.Scan(&payload); err != nil {
-				return nil, 0, err
+				return nil, err
 			}
 			if !json.Valid(payload) {
 				continue
 			}
-			delta = append(delta, append([]byte(nil), payload...))
+			raws = append(raws, append([]byte(nil), payload...))
 		}
 		if err := rows.Err(); err != nil {
-			return nil, 0, err
+			return nil, err
 		}
-		if len(delta) == 0 {
-			storeChatHelperRawCache(cacheKey, chatHelperRawCacheEntry{
-				maxSeq:  maxSeq,
-				limit:   limit,
-				raws:    prevRaws,
-				payload: prevPayload,
-			})
-			return prevPayload, maxSeq, nil
+		for left, right := 0, len(raws)-1; left < right; left, right = left+1, right-1 {
+			raws[left], raws[right] = raws[right], raws[left]
 		}
-		merged := make([][]byte, 0, len(prevRaws)+len(delta))
-		merged = append(merged, prevRaws...)
-		merged = append(merged, delta...)
-		if len(merged) > limit {
-			merged = merged[len(merged)-limit:]
-		}
-		encoded := encodeRawJSONArray(merged)
+		encoded := encodeRawJSONArray(raws)
 		storeChatHelperRawCache(cacheKey, chatHelperRawCacheEntry{
 			maxSeq:  maxSeq,
 			limit:   limit,
-			raws:    merged,
+			raws:    raws,
 			payload: encoded,
 		})
-		return encoded, maxSeq, nil
-	}
-
-	rows, err := j.reader().QueryContext(ctx, `SELECT payload FROM (
-  SELECT sequence, payload, json_extract(payload,'$.type') AS type,
-   json_extract(payload,'$.data.data.tool_name') AS tool_name,
-   COALESCE(json_extract(payload,'$.data.data.record.kind'), json_extract(payload,'$.data.record.kind')) AS record_kind
-  FROM structured_chat_events WHERE session_id=? AND sequence<=?)
- WHERE (type='coding_agent_native_activity' AND record_kind='helper')
-  OR (type IN ('tool_call_start','tool_call_end','tool_call_error') AND `+chatHelperToolMatch+`)
- ORDER BY sequence DESC LIMIT ?`, sessionID, maxSeq, limit)
-	if err != nil {
-		return nil, 0, err
-	}
-	defer rows.Close()
-	raws := make([][]byte, 0, 32)
-	for rows.Next() {
-		var payload []byte
-		if err := rows.Scan(&payload); err != nil {
-			return nil, 0, err
-		}
-		if !json.Valid(payload) {
-			continue
-		}
-		raws = append(raws, append([]byte(nil), payload...))
-	}
-	if err := rows.Err(); err != nil {
-		return nil, 0, err
-	}
-	for left, right := 0, len(raws)-1; left < right; left, right = left+1, right-1 {
-		raws[left], raws[right] = raws[right], raws[left]
-	}
-	encoded := encodeRawJSONArray(raws)
-	storeChatHelperRawCache(cacheKey, chatHelperRawCacheEntry{
-		maxSeq:  maxSeq,
-		limit:   limit,
-		raws:    raws,
-		payload: encoded,
+		return chatHelperScanResult{payload: encoded, maxSeq: maxSeq}, nil
 	})
-	return encoded, maxSeq, nil
+	select {
+	case <-ctx.Done():
+		return nil, 0, ctx.Err()
+	case res := <-ch:
+		if res.Err != nil {
+			return nil, 0, res.Err
+		}
+		scanned := res.Val.(chatHelperScanResult)
+		return scanned.payload, scanned.maxSeq, nil
+	}
 }
 
 // The tools whose steps the helper list reads (see chatHelpers.ts). The job
@@ -240,7 +282,7 @@ func (j *SQLiteEventJournal) ChatHelperEvents(ctx context.Context, sessionID str
   SELECT sequence, payload, json_extract(payload,'$.type') AS type,
    json_extract(payload,'$.data.data.tool_name') AS tool_name,
    COALESCE(json_extract(payload,'$.data.data.record.kind'), json_extract(payload,'$.data.record.kind')) AS record_kind
-  FROM structured_chat_events WHERE session_id=?)
+  FROM structured_chat_events WHERE session_id=? AND `+chatHelperPayloadPreFilter+`)
  WHERE (type='coding_agent_native_activity' AND record_kind='helper')
   OR (type IN ('tool_call_start','tool_call_end','tool_call_error') AND `+chatHelperToolMatch+`)
  ORDER BY sequence DESC LIMIT ?`, sessionID, limit)

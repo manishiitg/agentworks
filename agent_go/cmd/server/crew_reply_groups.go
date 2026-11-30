@@ -25,7 +25,7 @@ const replyGroupMaxFailingChecks = 10
 
 const (
 	replyGroupCacheTTL        = 30 * time.Second
-	replyGroupCacheStaleTTL   = 5 * time.Minute
+	replyGroupCacheStaleTTL   = 30 * time.Minute
 	replyGroupCacheMaxEntries = 256
 )
 
@@ -131,7 +131,30 @@ func storeReplyGroupCacheEntry(key string, groups []filesnapshots.Group, now tim
 	replyGroupCache.Unlock()
 }
 
+func stripReplyGroupsPrefix(groups []filesnapshots.Group, prefix string) []filesnapshots.Group {
+	cloned := cloneFileSnapshotGroups(groups)
+	if prefix == "" {
+		return cloned
+	}
+	for i := range cloned {
+		if cloned[i].Root != "" {
+			cloned[i].Root = strings.TrimPrefix(cloned[i].Root, prefix)
+		}
+		for j := range cloned[i].Files {
+			cloned[i].Files[j].Path = strings.TrimPrefix(cloned[i].Files[j].Path, prefix)
+		}
+		for j := range cloned[i].Uncommitted {
+			cloned[i].Uncommitted[j].Path = strings.TrimPrefix(cloned[i].Uncommitted[j].Path, prefix)
+		}
+	}
+	return cloned
+}
+
 func cachedReplyGroupChanges(ctx context.Context, roots crewroot.Roots, comparison filesnapshots.Comparison, allow func(string) bool) []filesnapshots.Group {
+	return cachedReplyGroupChangesWithFallback(ctx, roots, "", comparison, allow, nil)
+}
+
+func cachedReplyGroupChangesWithFallback(ctx context.Context, roots crewroot.Roots, prefix string, comparison filesnapshots.Comparison, allow func(string) bool, fallbackGroups []filesnapshots.Group) []filesnapshots.Group {
 	if comparison.Record.ID == "" {
 		return replyGroupChangesFn(ctx, roots.Files, comparison.Changes, comparison.NewRepos, allow)
 	}
@@ -173,6 +196,35 @@ func cachedReplyGroupChanges(ctx context.Context, roots crewroot.Roots, comparis
 		}
 		return cached
 	}
+	if len(fallbackGroups) > 0 {
+		stripped := stripReplyGroupsPrefix(fallbackGroups, prefix)
+		if replyGroupsAllowed(stripped, allow) {
+			startWarm := !replyGroupCache.refreshing[key]
+			if startWarm {
+				replyGroupCache.refreshing[key] = true
+			}
+			replyGroupCache.Unlock()
+			if startWarm {
+				filesRoot := roots.Files
+				changesCopy := append([]filesnapshots.Change(nil), comparison.Changes...)
+				newReposCopy := append([]string(nil), comparison.NewRepos...)
+				go func() {
+					defer func() {
+						replyGroupCache.Lock()
+						delete(replyGroupCache.refreshing, key)
+						replyGroupCache.Unlock()
+					}()
+					bgCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+					defer cancel()
+					groups := replyGroupChangesFn(bgCtx, filesRoot, changesCopy, newReposCopy, allow)
+					if bgCtx.Err() == nil {
+						storeReplyGroupCacheEntry(key, groups, time.Now())
+					}
+				}()
+			}
+			return stripped
+		}
+	}
 	replyGroupCache.Unlock()
 
 	value, _, _ := replyGroupCache.group.Do(key, func() (any, error) {
@@ -204,11 +256,15 @@ func cachedReplyGroupChanges(ctx context.Context, roots crewroot.Roots, comparis
 // login is never used. chatStarts (a chat summary only) adds each checkout's
 // uncommitted files and the commits made since the chat's starting commit.
 func replyFileGroups(ctx context.Context, roots crewroot.Roots, prefix string, comparison filesnapshots.Comparison, allow func(string) bool, pullRequests bool, chatStarts map[string]string) []filesnapshots.Group {
-	return replyFileGroupsWithPRBudget(ctx, roots, prefix, comparison, allow, pullRequests, chatStarts, 0)
+	return replyFileGroupsWithPRBudgetAndFallback(ctx, roots, prefix, comparison, allow, pullRequests, chatStarts, 0, nil)
 }
 
 func replyFileGroupsWithPRBudget(ctx context.Context, roots crewroot.Roots, prefix string, comparison filesnapshots.Comparison, allow func(string) bool, pullRequests bool, chatStarts map[string]string, prColdBudget time.Duration) []filesnapshots.Group {
-	groups := cachedReplyGroupChanges(ctx, roots, comparison, allow)
+	return replyFileGroupsWithPRBudgetAndFallback(ctx, roots, prefix, comparison, allow, pullRequests, chatStarts, prColdBudget, nil)
+}
+
+func replyFileGroupsWithPRBudgetAndFallback(ctx context.Context, roots crewroot.Roots, prefix string, comparison filesnapshots.Comparison, allow func(string) bool, pullRequests bool, chatStarts map[string]string, prColdBudget time.Duration, fallbackGroups []filesnapshots.Group) []filesnapshots.Group {
+	groups := cachedReplyGroupChangesWithFallback(ctx, roots, prefix, comparison, allow, fallbackGroups)
 	if pullRequests {
 		token, connected := "", false
 		if rec, _ := projectGitHubConnection(ctx, roots.Owner, roots.Virtual); rec != nil {
