@@ -170,4 +170,11 @@ func TestProcessMonitorTelemetry_StuckAndLoopDetection(t *testing.T) {
 	if detectToolCallLoop(resetEvents) {
 		t.Fatalf("detectToolCallLoop after user_message = true, want false")
 	}
+
+	stepEvents := []events.Event{
+		{Type: "tool_call_start", Data: nil},
+	}
+	if got := deriveLiveExecutionStep(stepEvents); got != "" {
+		t.Fatalf("deriveLiveExecutionStep(empty) = %q, want empty", got)
+	}
 }
