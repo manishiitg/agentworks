@@ -32,7 +32,8 @@ var crewTeamNotices = struct {
 func crewTeamAgentSettingsSentence(t crewTeam, person, key, name string) string {
 	rule := t.agentRule(person, key)
 	agent := crewTeamTabAgent{Name: name, InTeam: t.agentInTeam(person, key), Audience: rule.Audience, People: t.audiencePeople(rule), ChatShare: rule.ChatShare, WhenOthersAsk: rule.WhenOthersAsk}
-	sentence := "Your owner changed your Team settings. Their summary (\"you\" is your owner): " + crewShareAgentSummary(t.On, agent)
+	serverSharing := !IsLocalMode() && crewLivesOnServer(t.ProjectID)
+	sentence := "Your owner changed your Team settings. Their summary (\"you\" is your owner): " + crewShareAgentSummary(t.On || serverSharing, agent)
 	if note := strings.TrimSpace(rule.WhenOthersAsk); note != "" {
 		sentence += " Your owner's note: " + note
 	}

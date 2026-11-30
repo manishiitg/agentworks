@@ -1,4 +1,5 @@
 import { isLocalDeployment } from '../../products/productSurfaceConfig'
+import { remoteProjectConnection } from '../../utils/remoteSessions'
 import { OwnTerminalAgents } from '../../products/work/OwnTerminalAgents'
 import { Fragment, useEffect, useRef, useState, type DragEvent, type ReactNode } from 'react'
 import { ChevronRight, MoreHorizontal, Search, X } from 'lucide-react'
@@ -381,10 +382,11 @@ export function SidebarCrewAgents({ projectId, popup = false, reordering = false
   }
   const draggedGrouped = dragging ? grouped.has(dragging) : false
   const draggedParent = dragging && byKey.get(dragging)?.actions?.forkParent ? nestedParent(dragging) : undefined
-  const ungroupedTeammates = isLocalDeployment() ? [] : teammates.filter(agent => !groupOf(agent))
+  const localMacProject = isLocalDeployment() && !remoteProjectConnection(projectId)
+  const ungroupedTeammates = localMacProject ? [] : teammates.filter(agent => !groupOf(agent))
   const ungroupedPairTeammates = ungroupedTeammates.filter(agent => Boolean(pairJoinFor(agent)))
   const ungroupedReadTeammates = ungroupedTeammates.filter(agent => !pairJoinFor(agent))
-  const ungroupedTheirClosed = isLocalDeployment() ? [] : theirClosed.filter(agent => !groups[agent.key])
+  const ungroupedTheirClosed = localMacProject ? [] : theirClosed.filter(agent => !groups[agent.key])
   const teammateCount = ungroupedReadTeammates.length + ungroupedTheirClosed.length
   return <div role="list" aria-label="Agents" className={popup ? 'space-y-0.5 pb-1' : sidebarAgentListClass}>
     {naming?.kind === 'new' && nameBox('New group name', draft => edit({ op: 'new', key: naming.key, name: draft }))}

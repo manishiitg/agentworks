@@ -5,6 +5,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import api from '../../services/api'
 import { AgentSetupMark } from '../../components/chat/AgentIcon'
 import { agentSetupForTab, teamAgentForTab, useTeamTab } from './teamApi'
+import { registerRemoteProject, unregisterRemoteProject } from '../../utils/remoteSessions'
 
 const mode = vi.hoisted(() => ({ local: true as boolean | undefined }))
 const notices = vi.hoisted(() => ({ reload: () => {} }))
@@ -139,5 +140,25 @@ it('coalesces slow Team notice storms and stops automatic reads while hidden', a
     await act(async () => root.unmount())
     visible.mockRestore()
     vi.useRealTimers()
+  }
+})
+
+// #4940: an online server project opened in-place in the Mac app stays on workspace='local'
+// while remoteProjectConnection(projectId) maps it to its server connection.
+it('routes useTeamTab for an in-place remote server project in the Mac app to its server connection', async () => {
+  mode.local = true
+  registerRemoteProject('remote-server-proj', 'server')
+  const remote = vi.fn().mockResolvedValue({ ok: true, status: 200, json: async () => ({ team: { folder: { id: 'folder' } }, agents: [], shared_in: 'Co-owners' }) })
+  vi.stubGlobal('fetch', remote)
+  const host = document.createElement('div'), root = createRoot(host)
+  function Probe() { const state = useTeamTab('remote-server-proj'); return <span>{state.view?.shared_in || state.error}</span> }
+  try {
+    await act(async () => root.render(<Probe />))
+    expect(api.get).not.toHaveBeenCalled()
+    expect(remote).toHaveBeenCalledWith('/api/connections/server/api/crew-teams/remote-server-proj/tab', expect.anything())
+    expect(host.textContent).toBe('Co-owners')
+  } finally {
+    unregisterRemoteProject('remote-server-proj')
+    await act(async () => root.unmount())
   }
 })
