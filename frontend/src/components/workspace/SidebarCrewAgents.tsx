@@ -232,6 +232,13 @@ export function SidebarCrewAgents({ projectId, popup = false, reordering = false
   }
 
   const status = (agent: CrewAgentRow) => agent.ownerId ? teamAgentFor(team?.agents, teammateKeys[agent.tabId])?.status_label || '' : ''
+  const pairJoinFor = (agent: CrewAgentRow): 'live' | 'offline' | undefined => {
+    if (!agent.ownerId) return undefined
+    const row = teamAgentFor(team?.agents, teammateKeys[agent.tabId])
+    if (!row?.can_pair_write) return undefined
+    const reach = team?.reachable?.find(item => item.agent_id === row.id)
+    return reach?.online === false ? 'offline' : 'live'
+  }
   const moveMenu = (agent: CrewAgentRow) => {
     if (!agent.key) return undefined
     const current = groupOf(agent)
@@ -265,7 +272,7 @@ export function SidebarCrewAgents({ projectId, popup = false, reordering = false
     const nestTargets = !agent.ownerId && !agent.isDefault && agent.key && agent.actions?.forkParent
       ? shown.filter(candidate => canNestUnder(agent.key!, candidate).ok)
       : undefined
-    return <AgentRow key={agent.tabId} agent={dropTarget(agent)} status={status(agent)} active={agent.tabId === activeTabId}
+    return <AgentRow key={agent.tabId} agent={dropTarget(agent)} status={status(agent)} pairJoin={pairJoinFor(agent)} active={agent.tabId === activeTabId}
       dragging={dragging} onDrag={key => { setDragging(key); setDropOn('') }} popup={popup} reordering={reordering}
       person={agent.ownerId ? (agent.owner || 'Teammate') : undefined}
       groupMenu={isRoot ? moveMenu(agent) : forkMenu(agent)}
@@ -375,8 +382,10 @@ export function SidebarCrewAgents({ projectId, popup = false, reordering = false
   const draggedGrouped = dragging ? grouped.has(dragging) : false
   const draggedParent = dragging && byKey.get(dragging)?.actions?.forkParent ? nestedParent(dragging) : undefined
   const ungroupedTeammates = isLocalDeployment() ? [] : teammates.filter(agent => !groupOf(agent))
+  const ungroupedPairTeammates = ungroupedTeammates.filter(agent => Boolean(pairJoinFor(agent)))
+  const ungroupedReadTeammates = ungroupedTeammates.filter(agent => !pairJoinFor(agent))
   const ungroupedTheirClosed = isLocalDeployment() ? [] : theirClosed.filter(agent => !groups[agent.key])
-  const teammateCount = ungroupedTeammates.length + ungroupedTheirClosed.length
+  const teammateCount = ungroupedReadTeammates.length + ungroupedTheirClosed.length
   return <div role="list" aria-label="Agents" className={popup ? 'space-y-0.5 pb-1' : sidebarAgentListClass}>
     {naming?.kind === 'new' && nameBox('New group name', draft => edit({ op: 'new', key: naming.key, name: draft }))}
     {top.map(({ id, value }) => <Fragment key={id}>{between(id)}{typeof value === 'string' ? groupBlock(value) : tree(value)}</Fragment>)}
@@ -388,13 +397,18 @@ export function SidebarCrewAgents({ projectId, popup = false, reordering = false
     {failed && !naming && <p role="alert" className="px-2 py-1 text-[11px] text-destructive">{failed}</p>}
     {forkFailed && <p role="alert" className="px-2 py-1 text-[11px] text-destructive">{forkFailed.message}{' '}
       <button type="button" className="font-medium underline" onClick={forkFailed.retry}>Try again</button></p>}
+    {/* Chat together sessions stay visible above the Teammates' chats disclosure so teammates spot joinable pair chats immediately (#4952). */}
+    {ungroupedPairTeammates.length > 0 && <div aria-label="Chat together" className="mt-1 space-y-0.5">
+      <p className="px-2 pt-1 text-[10px] font-medium uppercase tracking-wide text-emerald-700 dark:text-emerald-400">Chat together</p>
+      {ungroupedPairTeammates.map(agent => <div key={agent.tabId}>{row(agent, true)}</div>)}
+    </div>}
     {/* An online project keeps other people's ungrouped chats behind a toggle (owner, 26 Nov),
         so they don't flood the left menu. A local Mac project keeps Team members' agents in groups and the Team view. */}
     {teammateCount > 0 && <button type="button" aria-expanded={showTeammates} onClick={() => setShowTeammates(value => !value)}
       className={sidebarAgentDisclosureClass}>
       <ChevronRight aria-hidden="true" className={`h-3 w-3 transition-transform ${showTeammates ? 'rotate-90' : ''}`} />Teammates’ chats ({teammateCount})
     </button>}
-    {showTeammates && ungroupedTeammates.map(agent => <div key={agent.tabId}>{row(agent, true)}</div>)}
+    {showTeammates && ungroupedReadTeammates.map(agent => <div key={agent.tabId}>{row(agent, true)}</div>)}
     {showTeammates && ungroupedTheirClosed.map(closedRow)}
     {/* Closed agents (no tab here) open again from this list. */}
     {closed.length > 0 && <button type="button" aria-expanded={showClosed} onClick={() => setShowClosed(value => !value)}
@@ -427,7 +441,7 @@ function rowDropMode(clientY: number, rect: { top: number; height: number }, can
   return canReorder ? 'before' : null
 }
 
-function AgentRow({ agent, status, active, dragging, onDrag, popup, reordering, onSelect, person, groupMenu, canNest, onNest, nestTargets, onNestUnder }: { popup: boolean; reordering: boolean; onSelect: (tabId: string) => void; agent: CrewAgentRow; status: string; active: boolean; dragging: string | null; onDrag: (key: string | null) => void; person?: string; groupMenu?: (done: () => void) => ReactNode; canNest?: (fromKey: string) => NestCheck; onNest?: (fromKey: string) => void; nestTargets?: CrewAgentRow[]; onNestUnder?: (target: CrewAgentRow) => void }) {
+function AgentRow({ agent, status, pairJoin, active, dragging, onDrag, popup, reordering, onSelect, person, groupMenu, canNest, onNest, nestTargets, onNestUnder }: { popup: boolean; reordering: boolean; onSelect: (tabId: string) => void; agent: CrewAgentRow; status: string; pairJoin?: 'live' | 'offline'; active: boolean; dragging: string | null; onDrag: (key: string | null) => void; person?: string; groupMenu?: (done: () => void) => ReactNode; canNest?: (fromKey: string) => NestCheck; onNest?: (fromKey: string) => void; nestTargets?: CrewAgentRow[]; onNestUnder?: (target: CrewAgentRow) => void }) {
   const state = useAgentMenuState(agent.tabId, agent.activity)
   // An idle row shows when it was last active, from the active-session list the app already holds (nothing new is read).
   const lastActivity = useChatStore(store => {
@@ -487,7 +501,7 @@ function AgentRow({ agent, status, active, dragging, onDrag, popup, reordering, 
       onDrag(null)
     } : undefined}>
       <AgentRowLine name={agent.name} person={person} inTeam={agent.ownerId ? undefined : { on: agent.inTeam, share: agent.teamShare }} setup={agent.info?.setup && { ...agent.info.setup, reach: '' }}
-        place={agent.place} status={status} lastAt={lastAt} provider={provider} state={state} asking={agent.asking} active={active} grip={reordering && !!agent.actions?.orderKey} onClick={() => onSelect(agent.tabId)} />
+        place={agent.place} status={status} pairJoin={pairJoin} lastAt={lastAt} provider={provider} state={state} asking={agent.asking} active={active} grip={reordering && !!agent.actions?.orderKey} onClick={() => onSelect(agent.tabId)} />
     {dragging && dragging !== targetKey && (dropState.mode === 'nest' || dropState.mode === 'refuse') && <span
       className={`pointer-events-none absolute right-1.5 top-1/2 -translate-y-1/2 rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${dropState.mode === 'nest' ? 'bg-primary text-primary-foreground' : 'bg-destructive text-destructive-foreground'}`}>
       {dropState.mode === 'nest' ? 'Make sub-chat' : (dropState.reason || 'Can’t drop')}

@@ -13,7 +13,7 @@ export type TeamPanelAgent = AvatarFields & {
  connection?: string; id: string; name: string; person: string; person_id?: string; online_project?: string; mine: boolean
  client_build?:string; update_needed?:boolean; cli?: string; engine?: string; model_id?: string; reasoning_effort?: string
  online: boolean; place: string; activity?: string; last_message?: string; last_message_at?: string; typing?: boolean
- task_state?: string; chat_readable?: boolean; offline_line?: string; chat_share?: string
+ task_state?: string; chat_readable?: boolean; offline_line?: string; chat_share?: string; can_pair_write?: boolean; presence_count?: number
 }
 export type TeamPanelShared = { key: string; name: string; chosen?: number }
 export type TeamPanelEvent = { id: string; kind: string; at: string; title: string; verb: string; line?: string; private?: boolean; unseen?:boolean;today?:boolean; cli?:string; bridge?:{thread_id:string;can_open:boolean}; task?:string; task_title?:string; task_state?:string }
@@ -43,6 +43,8 @@ export function TeamPanel({scope,connection,agents,onAsk,people=[],selectedPerso
  useEffect(()=>{setQuery('')},[scope,view])
 
  const rows=agents.filter(row=>!row.mine)
+ const pairChats=rows.filter(row=>row.can_pair_write).sort((a,b)=>Number(b.online)-Number(a.online)||Number(working(b))-Number(working(a))||a.name.localeCompare(b.name))
+ const pairLiveCount=pairChats.filter(row=>row.online).length
  const busy=rows.filter(row=>working(row))
  const selectedUser=people.find(person=>person.user_id===selectedPerson&&person.note!=='invited')
  const selectedProject=!selectedUser?onlineProjects.find(mate=>mate.id===selectedPerson):undefined
@@ -55,7 +57,7 @@ export function TeamPanel({scope,connection,agents,onAsk,people=[],selectedPerso
  const button='flex w-full min-w-0 items-start gap-2 rounded-md px-1 py-1.5 text-left hover:bg-background/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
  const agent=(row:TeamPanelAgent)=><button key={row.id} type="button" aria-label={`Open ${row.person}'s ${row.name}`} onClick={()=>onAsk(row)} className={button} title={agentPurposeTooltip(row,runtime(row,true))}>
   <Avatar {...row} name={person(row)} className="mt-0.5 h-6 w-6 shrink-0 text-[10px]"/><AgentPlaceMark place={row.place==='server'?'server':'mac'}/>
-  <span className="min-w-0 flex-1"><span className="flex min-w-0 items-center gap-1.5"><span className="truncate text-xs font-medium">{name(row)}{row.update_needed&&<span> · Update needed</span>}</span>{!row.mine&&row.chat_share==='agent'&&<span title="Agent only: ask it or hand it work; its chat stays with its person" className="shrink-0 rounded-full bg-muted/70 px-1.5 py-0.5 text-[10px] font-medium leading-none text-muted-foreground">Agent only</span>}</span>
+  <span className="min-w-0 flex-1"><span className="flex min-w-0 items-center gap-1.5"><span className="truncate text-xs font-medium">{name(row)}{row.update_needed&&<span> · Update needed</span>}</span>{!row.mine&&row.can_pair_write&&<span title="Chat together: join and send messages directly in this chat" className="shrink-0 rounded-full border border-emerald-500/35 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-medium leading-none text-emerald-700 dark:text-emerald-400">Chat together</span>}{!row.mine&&row.chat_share==='agent'&&<span title="Agent only: ask it or hand it work; its chat stays with its person" className="shrink-0 rounded-full bg-muted/70 px-1.5 py-0.5 text-[10px] font-medium leading-none text-muted-foreground">Agent only</span>}</span>
    {row.purpose && <span className="block text-xs text-muted-foreground">{row.purpose}</span>}
    {!!row.examples?.length && <span className="block text-xs text-muted-foreground">Ask me to: {row.examples.join(' · ')}</span>}
    <span className="block truncate text-[10px] text-muted-foreground">{runtime(row)}</span>
@@ -75,6 +77,7 @@ export function TeamPanel({scope,connection,agents,onAsk,people=[],selectedPerso
    <span className="flex w-full min-w-0 items-center gap-1.5">
     <span role="img" aria-label={state} title={state} className={`h-1.5 w-1.5 shrink-0 rounded-full ${state==='waiting'?'bg-amber-500':state==='running'?'bg-emerald-500':'bg-muted-foreground/50'}`}/>
     <span className="min-w-0 flex-1 truncate text-xs font-medium text-foreground">{name(row)}</span>
+    {!row.mine&&row.can_pair_write&&<span title="Chat together: join and send messages directly in this chat" className="shrink-0 rounded-full border border-emerald-500/35 bg-emerald-500/10 px-1.5 py-0.5 text-[9.5px] font-medium leading-none text-emerald-700 dark:text-emerald-400">Chat together</span>}
     {!row.mine&&row.chat_share==='agent'&&<span role="img" aria-label="Agent only" title="Agent only: ask it or hand it work; its chat stays with its person" className="inline-flex shrink-0 items-center text-muted-foreground/75"><Lock aria-hidden="true" className="h-3 w-3"/></span>}
     <CodingCliIcon provider={row.cli||row.engine||'terminal'} className="inline-flex h-3.5 w-3.5 shrink-0 items-center opacity-80"/>
     <AgentPlaceMark place={row.place==='server'?'server':'mac'}/>
@@ -111,17 +114,39 @@ export function TeamPanel({scope,connection,agents,onAsk,people=[],selectedPerso
     {personalWorking.length>0&&personalIdle.length>0&&<p className="px-1.5 pt-1.5 text-[10.5px] font-medium text-muted-foreground/80">Idle</p>}
     {personalIdle.map(row=>compactAgent(row))}
     {!personal.length&&<p className="px-1.5 py-2 text-xs text-muted-foreground">{selectedProject?'No agents shared with this Team yet.':`${selectedUser!.name} hasn't added an agent to this Team yet.`}</p>}
-   </section>:workingGroups.length>0?<section aria-label="Working now" className="space-y-2">
-    {workingGroups.map(group=><div key={group.key} className="space-y-0.5">
-     <div className="flex items-center gap-1.5 px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground" title={group.onlineProject?`${group.onlineProject.name} · ${group.onlineProject.line}`:group.person}>
-      {group.onlineProject?globeBadge:<Avatar {...group.sample} name={group.person} connection={group.sample.connection||avatarConnection} className="h-4 w-4 shrink-0 aspect-square leading-none text-[8px]"/>}
-      <span className="min-w-0 flex-1 truncate">{group.person}</span>
-      {group.onlineProject&&onOpenProject&&<button type="button" onClick={()=>onOpenProject(group.onlineProject!.id)} className="ml-auto shrink-0 text-[11px] font-medium text-primary hover:underline">Open ↗</button>}
+   </section>:<>
+    {pairChats.length>0&&<section aria-label="Chat together sessions" className="space-y-1.5 rounded-lg border border-emerald-500/35 bg-emerald-500/10 p-2">
+     <div className="flex items-center gap-1.5 px-0.5 text-[10px] font-semibold uppercase tracking-wide text-emerald-700 dark:text-emerald-400">
+      <span aria-hidden="true" className={`h-1.5 w-1.5 shrink-0 rounded-full ${pairLiveCount>0?'bg-emerald-500 motion-safe:animate-pulse':'bg-muted-foreground/50'}`}/>
+      <span>Chat together{pairLiveCount>0?` · ${pairLiveCount} live`:' · Offline'}</span>
      </div>
-     {group.rows.map(row=>compactAgent(row))}
-    </div>)}
-   </section>:null}
-   {!selected&&files&&<div className={busy.length>0?'border-t border-border/60 pt-2':undefined}>{files}</div>}
+     {pairChats.map(row=><button key={row.id} type="button" aria-label={`${row.online?'Join':'Read saved'} ${row.person}'s ${row.name}`} onClick={()=>onAsk(row)} className="flex w-full min-w-0 flex-col gap-1 rounded-md border border-border bg-card px-2 py-1.5 text-left transition-colors hover:border-emerald-500/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+      <span className="flex w-full min-w-0 items-center gap-1.5">
+       <span className="relative inline-flex shrink-0">
+        <Avatar {...row} name={person(row)} connection={row.connection||avatarConnection} className="h-4 w-4 shrink-0 aspect-square leading-none text-[8px]"/>
+        {row.online&&<span aria-hidden="true" className="absolute -bottom-px -right-px h-1.5 w-1.5 rounded-full border border-card bg-emerald-500"/>}
+       </span>
+       <span className="min-w-0 flex-1 truncate text-xs font-semibold text-foreground">{name(row)}</span>
+       <span className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-semibold leading-none ${row.online?'border border-emerald-500/40 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300':'border border-border bg-muted text-foreground'}`}>{row.online?'Join':'Read saved'}</span>
+      </span>
+      <span className="flex w-full min-w-0 items-center gap-1.5 text-[10.5px] text-muted-foreground">
+       <span className="min-w-0 flex-1 truncate">{person(row)} · {row.online?(working(row)?status(row):'waiting to chat'):'offline'}</span>
+       {!!row.presence_count&&row.online&&<span className="shrink-0 text-[10px] font-medium text-emerald-700 dark:text-emerald-400">{row.presence_count} here</span>}
+      </span>
+     </button>)}
+    </section>}
+    {workingGroups.length>0?<section aria-label="Working now" className="space-y-2">
+     {workingGroups.map(group=><div key={group.key} className="space-y-0.5">
+      <div className="flex items-center gap-1.5 px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground" title={group.onlineProject?`${group.onlineProject.name} · ${group.onlineProject.line}`:group.person}>
+       {group.onlineProject?globeBadge:<Avatar {...group.sample} name={group.person} connection={group.sample.connection||avatarConnection} className="h-4 w-4 shrink-0 aspect-square leading-none text-[8px]"/>}
+       <span className="min-w-0 flex-1 truncate">{group.person}</span>
+       {group.onlineProject&&onOpenProject&&<button type="button" onClick={()=>onOpenProject(group.onlineProject!.id)} className="ml-auto shrink-0 text-[11px] font-medium text-primary hover:underline">Open ↗</button>}
+      </div>
+      {group.rows.map(row=>compactAgent(row))}
+     </div>)}
+    </section>:null}
+   </>}
+   {!selected&&files&&<div className={busy.length>0||pairChats.length>0?'border-t border-border/60 pt-2':undefined}>{files}</div>}
   </>}
   {view==='agents'&&<><input type="search" aria-label="Search Team agents" placeholder="Search agents or people…" value={query} onChange={e=>setQuery(e.target.value)} className="w-full rounded border border-border bg-background px-2 py-1.5 text-xs"/><div aria-label="All Team agents" className="space-y-0.5">{results.map(row=>agent(row))}{!results.length&&<p className="text-xs text-muted-foreground">No matching agents.</p>}</div></>}
   {view==='shared'&&<div aria-label="Your shared agents">{shared.map(row=><button key={row.key} type="button" onClick={()=>onShared?.(row)} className={button}><Users aria-hidden="true" className="h-4 w-4 shrink-0 text-muted-foreground"/><span className="min-w-0 flex-1"><span className="block truncate text-xs">{row.name}</span><span className="block text-[10px] text-muted-foreground">{row.chosen===undefined?'Whole team':`${row.chosen} chosen`}</span></span><Pencil aria-hidden="true" className="h-3 w-3 text-muted-foreground"/></button>)}</div>}

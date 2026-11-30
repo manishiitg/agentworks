@@ -109,3 +109,39 @@ it('shows a separate compact active work pill next to Team when own sessions are
   expect(dialog.textContent).toContain('Own active list')
  }finally{f.ownSummary={working:0,needsInput:0,stuck:0,totalCount:0};await act(async()=>root.unmount());host.remove()}
 })
+
+it('shows the top-bar Chat together Join pill, multi-session popover, and one-time Join toast (#4952)',async()=>{
+ const peer={user_id:'peer',name:'Alex',online:true,line:'Online'}
+ const pair1={id:'pair-1',owner_id:'peer',tab:'pair-1',chat_key:'crew:chat:pair-1',watch_key:'crew:chat:pair-1',name:'Checkout refactor',person:'Alex',activity:'idle',can_pair_write:true,online:true,presence_count:1}
+ const pair2={id:'pair-2',owner_id:'peer',tab:'pair-2',chat_key:'crew:chat:pair-2',watch_key:'crew:chat:pair-2',name:'QA bug triage',person:'Alex',activity:'running',can_pair_write:true,online:true}
+ f.list.mockResolvedValueOnce({data:{connections:[{connection:'local',teams:[{project_id:'crew',name:'Checkout Team',people:[peer],agents:[],idle:[pair1],needs:[]}]}]}})
+ const host=document.createElement('div'),root=createRoot(host);document.body.append(host)
+ try{
+  await act(async()=>{root.render(<TeamMonitor/>);await Promise.resolve()})
+  // 1 live session: direct Join pill, no toast for sessions already open on initial load.
+  const soloPill=host.querySelector<HTMLButtonElement>('[aria-label="Join Alex\'s Checkout refactor"]')!
+  expect(soloPill).toBeTruthy()
+  expect(soloPill.textContent).toContain('Join · Checkout refactor')
+  expect(document.querySelector('[aria-label="Chat together invitation"]')).toBeNull()
+
+  // A second live session starts while the user is in the app: pill switches to multi-session popover and one-time toast appears.
+  f.list.mockResolvedValueOnce({data:{connections:[{connection:'local',teams:[{project_id:'crew',name:'Checkout Team',people:[peer],agents:[pair2],idle:[pair1],needs:[]}]}]}})
+  await act(async()=>{window.dispatchEvent(new Event('agentworks:team-updated'));await Promise.resolve()})
+  const multiPill=host.querySelector<HTMLButtonElement>('[aria-label="Open live Chat together sessions"]')!
+  expect(multiPill).toBeTruthy()
+  expect(multiPill.textContent).toContain('2 Chat together · Join')
+  const toast=document.querySelector('[aria-label="Chat together invitation"]')!
+  expect(toast).toBeTruthy()
+  expect(toast.textContent).toContain('Alex started Chat together')
+  expect(toast.textContent).toContain('QA bug triage')
+  await act(async()=>multiPill.click())
+  const pop=document.querySelector('[aria-label="Live Chat together sessions"]')!
+  expect(pop).toBeTruthy()
+  expect(pop.textContent).toContain('Checkout refactor')
+  expect(pop.textContent).toContain('1 here')
+  await act(async()=>{[...toast.querySelectorAll<HTMLButtonElement>('button')].find(b=>b.textContent==='Join now')!.click()})
+  expect(f.openProject).toHaveBeenCalledWith('crew','crew')
+  expect(document.querySelector('[aria-label="Chat together invitation"]')).toBeNull()
+ }finally{await act(async()=>root.unmount());host.remove()}
+})
+

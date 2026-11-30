@@ -20,7 +20,7 @@ export const RECENT_AGO_MS = 3 * 60 * 60_000
 
 /** One agent row for every project in the left menu, open or not, so a row looks and behaves the same
  * after switching projects. Each list passes what it knows; a mark it does not know is simply left out. */
-export function AgentRowLine({ name, title, person, inTeam, setup, place, status, lastAt, provider, state, asking, active = false, grip = false, onClick }: {
+export function AgentRowLine({ name, title, person, inTeam, setup, place, status, pairJoin, lastAt, provider, state, asking, active = false, grip = false, onClick }: {
   name: string
   title?: string
   person?: string
@@ -28,6 +28,8 @@ export function AgentRowLine({ name, title, person, inTeam, setup, place, status
   setup?: ComponentProps<typeof AgentSetupMark>['setup']
   place?: 'mac' | 'server'
   status?: string
+  /** Teammate Chat together joinability (#4952): shown at rest so pair sessions stand out from read-only chats. */
+  pairJoin?: 'live' | 'offline'
   /** When it was last active; left out while it shows a mark or status. */
   lastAt?: string
   /** Its coding program, shown on hover (owner, 20 Nov). */
@@ -49,8 +51,9 @@ export function AgentRowLine({ name, title, person, inTeam, setup, place, status
     <AgentSetupMark setup={setup} className="hidden group-hover:inline-flex group-focus-within:inline-flex" />
     {/* Where it runs (owner, 15 Nov); terminal sessions keep their program mark. */}
     <AgentPlaceMark place={place} />
-    {status && <span className="shrink-0 text-[10px] text-muted-foreground">{status}</span>}
+    {status && !pairJoin && <span className="shrink-0 text-[10px] text-muted-foreground">{status}</span>}
     <span className="flex-1" />
+    {pairJoin && <span title={pairJoin === 'live' ? 'Chat together: click to join and message directly' : 'Chat together: owner offline, saved copy available'} className={`shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-medium leading-none ${pairJoin === 'live' ? 'border border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400' : 'bg-muted text-muted-foreground'}`}>{pairJoin === 'live' ? 'Join' : 'Offline'}</span>}
     <CodingCliIcon provider={provider} className="hidden shrink-0 items-center group-hover:inline-flex group-focus-within:inline-flex" />
     {ago && <span className="hidden shrink-0 text-[11px] text-muted-foreground group-hover:inline group-focus-within:inline">{ago}</span>}
     <AgentMark state={state} asking={asking} dot />
