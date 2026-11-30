@@ -226,6 +226,11 @@ func dialCommand(ctx context.Context, opts DialOptions) (*Client, error) {
 	initReq := mcp.InitializeRequest{}
 	initReq.Params.ProtocolVersion = mcp.LATEST_PROTOCOL_VERSION
 	initReq.Params.ClientInfo = mcp.Implementation{Name: "mcp-gateway", Version: "0.1.0"}
+	initReq.Params.Capabilities = mcp.ClientCapabilities{
+		Extensions: map[string]any{
+			SkillsExtensionID: map[string]any{},
+		},
+	}
 	if _, err := c.Initialize(initCtx, initReq); err != nil {
 		_ = u.Close()
 		said := strings.Join(strings.Fields(stderr.String()), " ")

@@ -35,7 +35,8 @@ type serverConnectionResult struct {
 	client     mcpclient.ClientInterface
 	tools      []llmtypes.Tool
 	toolNames  []string // tool names in order, for toolToServer mapping
-	toolAlias  string   // alias the host declared (MCPServerConfig.ToolAlias), if any
+	skills     []mcpclient.SkillEntry
+	toolAlias  string // alias the host declared (MCPServerConfig.ToolAlias), if any
 	wasCreated bool
 	isLazy     bool // true = tools loaded from cache, connection deferred until first tool call
 	mcpCount   int  // number of MCP tools discovered (for logging)
@@ -221,8 +222,8 @@ func newAgentConnectionWithConfig(
 				var cachedEntry *mcpcache.CacheEntry
 				var exists bool
 				cachedEntry, exists = cacheManager.Get(cacheKey)
-				if exists && len(cachedEntry.Tools) > 0 {
-					logger.Info(fmt.Sprintf("💤 [LAZY] Cache hit for %s — deferring connection until first tool call (%d tools)", srvName, len(cachedEntry.Tools)))
+				if exists && (len(cachedEntry.Tools) > 0 || len(cachedEntry.Skills) > 0) {
+					logger.Info(fmt.Sprintf("💤 [LAZY] Cache hit for %s — deferring connection until first tool call (%d tools, %d skills)", srvName, len(cachedEntry.Tools), len(cachedEntry.Skills)))
 					for _, llmTool := range cachedEntry.Tools {
 						if llmTool.Function == nil {
 							continue
@@ -235,6 +236,9 @@ func newAgentConnectionWithConfig(
 						}
 						result.tools = append(result.tools, llmTool)
 						result.toolNames = append(result.toolNames, toolName)
+					}
+					if len(cachedEntry.Skills) > 0 {
+						result.skills = append([]mcpclient.SkillEntry(nil), cachedEntry.Skills...)
 					}
 					result.isLazy = true
 					// Store config so on-demand connect knows how to spawn the server
@@ -274,6 +278,17 @@ func newAgentConnectionWithConfig(
 			mcpclient.ReportConnectResult(srvName, nil)
 			result.client = client
 			result.wasCreated = wasCreated
+
+			// Discover lightweight MCP Server Skills (io.modelcontextprotocol/skills, SEP-2640).
+			// Best-effort: never fails tool discovery and never caches skill body content.
+			if skillClient, ok := client.(mcpclient.SkillClient); ok && skillClient.HasSkillsCapability() {
+				discoveredSkills, skillErr := skillClient.DiscoverSkills(ctx)
+				if skillErr != nil {
+					logger.Warn(fmt.Sprintf("Failed to discover MCP skills for %s: %v", srvName, skillErr))
+				} else if len(discoveredSkills) > 0 {
+					result.skills = discoveredSkills
+				}
+			}
 
 			// Discover tools using ListTools (correct interface method)
 			mcpTools, err := client.ListTools(ctx)
@@ -335,11 +350,12 @@ func newAgentConnectionWithConfig(
 					// the lazy cache instead of re-connecting and re-listing tools.
 					// Session-scoped Vault names stay in memory so rotating token
 					// scopes do not accumulate per-session cache files on disk.
-					if !disableCache && len(result.tools) > 0 {
+					if !disableCache && (len(result.tools) > 0 || len(result.skills) > 0) {
 						cacheManager := mcpcache.GetCacheManager(logger)
 						entry := &mcpcache.CacheEntry{
 							ServerName: srvName,
 							Tools:      append([]llmtypes.Tool(nil), result.tools...),
+							Skills:     append([]mcpclient.SkillEntry(nil), result.skills...),
 							CreatedAt:  time.Now(),
 							TTLMinutes: cacheManager.GetTTL(),
 							Protocol:   string(serverConfig.GetProtocol()),
@@ -397,6 +413,7 @@ func newAgentConnectionWithConfig(
 			clients[result.serverName] = result.client
 		}
 		connectedServers = append(connectedServers, result.serverName)
+		registry.SetSessionSkills(sessionID, result.serverName, aliases[result.serverName], result.skills)
 
 		// Merge tools with deduplication
 		visibleNames := mcpclient.ToolNames(aliases[result.serverName], result.toolNames, result.toolAlias != "")

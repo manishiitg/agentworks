@@ -26,8 +26,9 @@ type CacheEntry struct {
 	ServerName string `json:"server_name"`
 
 	// Connection data
-	Tools        []llmtypes.Tool `json:"tools"`
-	SystemPrompt string          `json:"system_prompt"`
+	Tools        []llmtypes.Tool        `json:"tools"`
+	Skills       []mcpclient.SkillEntry `json:"skills,omitempty"`
+	SystemPrompt string                 `json:"system_prompt"`
 
 	// Metadata
 	CreatedAt  time.Time              `json:"created_at"`

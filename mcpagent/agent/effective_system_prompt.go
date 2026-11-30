@@ -60,9 +60,20 @@ func (a *Agent) outgoingSystemPromptForContext(ctx context.Context) string {
 	if !llm.IsCodingAgentProvider(a.provider, a.modelID) || a.provider == llm.ProviderAgyCLI {
 		if listing := renderSkillListing(a.attachedSkills); listing != "" {
 			if systemPrompt != "" {
-				return systemPrompt + "\n\n" + listing
+				systemPrompt = systemPrompt + "\n\n" + listing
+			} else {
+				systemPrompt = listing
 			}
-			return listing
+		}
+	}
+	// Remote MCP Server Skills (io.modelcontextprotocol/skills) are never
+	// projected to disk and always lazy-loaded via intrinsic read_skill, so
+	// every provider receives their lightweight <server>:<skill> catalog.
+	if mcpListing := renderMCPSkillListing(a.mcpSkills); mcpListing != "" {
+		if systemPrompt != "" {
+			systemPrompt = systemPrompt + "\n\n" + mcpListing
+		} else {
+			systemPrompt = mcpListing
 		}
 	}
 	return systemPrompt

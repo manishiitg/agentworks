@@ -6,6 +6,7 @@ import (
 	"github.com/manishiitg/coding-agent-loop/mcp-gateway/internal/auth"
 	"github.com/manishiitg/coding-agent-loop/mcp-gateway/internal/policy"
 	"github.com/manishiitg/coding-agent-loop/mcp-gateway/internal/store"
+	"github.com/manishiitg/coding-agent-loop/mcp-gateway/internal/upstream"
 	"net/http"
 	"strings"
 )
@@ -82,10 +83,11 @@ func (a *Admin) runtimeRoutes(mux *http.ServeMux) {
 				InputSchema json.RawMessage `json:"input_schema"`
 			}
 			type row struct {
-				ID       string `json:"id"`
-				Label    string `json:"label"`
-				Provider string `json:"provider"`
-				Tools    []tool `json:"tools"`
+				ID       string                `json:"id"`
+				Label    string                `json:"label"`
+				Provider string                `json:"provider"`
+				Tools    []tool                `json:"tools"`
+				Skills   []upstream.SkillEntry `json:"skills,omitempty"`
 			}
 			type group struct {
 				MemberCount int                    `json:"member_count"`
@@ -148,9 +150,12 @@ func (a *Admin) runtimeRoutes(mux *http.ServeMux) {
 					}
 				}
 				if builder || len(item.Tools) > 0 {
+					if a.Gateway != nil {
+						item.Skills = a.Gateway.ConnectorSkills(c.ID)
+					}
 					rows = append(rows, item)
 					for i := range groups {
-						groupItem := row{ID: c.ID, Label: c.Label, Provider: c.Provider, Tools: []tool{}}
+						groupItem := row{ID: c.ID, Label: c.Label, Provider: c.Provider, Tools: []tool{}, Skills: item.Skills}
 						groupIdentity := id
 						groupIdentity.ViaGroup = groups[i].ID
 						for _, t := range item.Tools {

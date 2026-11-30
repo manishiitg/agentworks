@@ -18,6 +18,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/agentworksclient"
+	"github.com/manishiitg/mcpagent/mcpclient"
 	"github.com/mark3labs/mcp-go/mcp"
 	"github.com/mark3labs/mcp-go/server"
 )
@@ -113,6 +114,9 @@ func (api *StreamingAPI) handleExternalMCP(w http.ResponseWriter, r *http.Reques
 	if api.externalMCPTaskHTTP(w, r) {
 		return
 	}
+	if api.externalMCPSkillsHTTP(w, r) {
+		return
+	}
 	catalog, err := externalTools()
 	if err != nil {
 		externalError(w, http.StatusInternalServerError, "schema_error", err.Error())
@@ -160,7 +164,10 @@ func (api *StreamingAPI) handleExternalMCP(w http.ResponseWriter, r *http.Reques
 		server.WithToolCapabilities(false),
 		server.WithResourceCapabilities(false, false),
 		server.WithElicitation(),
-		server.WithExtensions(map[string]any{agentworksclient.MCPTasksExtension: map[string]any{}}),
+		server.WithExtensions(map[string]any{
+			agentworksclient.MCPTasksExtension: map[string]any{},
+			mcpclient.SkillsExtensionID:        map[string]any{},
+		}),
 		// SEP-2549 (MCP 2026-07-28): allow clients to cache per-principal list/discover
 		// results privately for 60s instead of revalidating on every turn. Legacy
 		// protocol versions ignore cache hints and remain byte-identical.
