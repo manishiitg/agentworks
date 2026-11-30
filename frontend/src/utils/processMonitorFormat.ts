@@ -63,10 +63,11 @@ export function formatBurn(costUsd?: number, totalTokens?: number): { label: str
   return null
 }
 
-/** Uses the server's stuck_reason when present; otherwise flags running sessions idle past STUCK_IDLE_MS. */
+/** Uses the server's stuck_reason when present; otherwise flags running sessions idle past STUCK_IDLE_MS.
+ * Sessions intentionally waiting on a background agent/watcher are not flagged as idle-stuck (#5067). */
 export function deriveStuckReason(session: ActiveSessionInfo, tone: string, now = Date.now()): string | null {
   if (session.stuck_reason?.trim()) return session.stuck_reason.trim()
-  if (tone !== 'running' && tone !== 'background') return null
+  if (tone !== 'running' || session.has_running_background_agents) return null
   const progressIso = session.runtime_state?.last_progress_at || session.last_activity
   const lastMs = Date.parse(progressIso || '')
   if (!Number.isFinite(lastMs) || lastMs <= 0) return null
