@@ -46,7 +46,8 @@ type macCompanyKeysCached struct {
 	keys []resolvedSecret
 }
 
-var macCompanyKeysCache sync.Map // owner|connection -> macCompanyKeysCached
+var macCompanyKeysCache sync.Map
+var macCompanyKeysRefreshing sync.Map // owner|connection -> macCompanyKeysCached
 
 const (
 	macCompanyKeysFresh    = time.Minute
@@ -79,6 +80,30 @@ func (api *StreamingAPI) addServerCompanyKeys(ctx context.Context, userID, folde
 		} else if time.Since(entry.at) < macCompanyKeysStaleMax {
 			staleEntry = entry
 			hasStale = true
+		}
+	}
+	if keys == nil && hasStale {
+		// Stale-while-revalidate: return recent company keys immediately so message
+		// send does not block on a remote HTTPS round-trip, and refresh in background.
+		keys = staleEntry.keys
+		if _, already := macCompanyKeysRefreshing.LoadOrStore(key, struct{}{}); !already {
+			go func(owner, key string, conn desktopConnection) {
+				defer macCompanyKeysRefreshing.Delete(key)
+				round, cancel := context.WithTimeout(context.Background(), serverVaultRequestTimeout)
+				started := time.Now()
+				body, result := serverVaultGet(round, owner, conn, "/api/vault/me/company-keys")
+				cancel()
+				logServerVault(owner, conn, "company_keys", "-", result, started)
+				if result != "ok" {
+					return
+				}
+				var out struct {
+					Keys []resolvedSecret `json:"keys"`
+				}
+				if json.Unmarshal(body, &out) == nil {
+					macCompanyKeysCache.Store(key, macCompanyKeysCached{at: time.Now(), keys: out.Keys})
+				}
+			}(owner, key, conn)
 		}
 	}
 	if keys == nil {

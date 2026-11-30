@@ -627,6 +627,10 @@ func (api *StreamingAPI) addServerVaultSecrets(ctx context.Context, userID, fold
 	return api.addServerCompanyKeys(ctx, userID, folder, api.addServerVaultSelected(ctx, userID, folder, have, selection))
 }
 
+const serverVaultRefusedCacheTTL = 30 * time.Second
+
+var serverVaultRefusedCache sync.Map // key: owner|connID|name -> time.Time
+
 func (api *StreamingAPI) addServerVaultSelected(ctx context.Context, userID, folder string, have []resolvedSecret, selection *[]string) []resolvedSecret {
 	if !IsLocalMode() || selection == nil || len(*selection) == 0 || strings.TrimSpace(folder) == "" {
 		return have
@@ -664,7 +668,14 @@ func (api *StreamingAPI) addServerVaultSelected(ctx context.Context, userID, fol
 	defer cancel()
 	answers, _ := ctx.Value(serverVaultSecretRoundKey{}).(*serverVaultSecretRound)
 	for _, name := range missing {
-		body, result := answers.get(owner+"|"+p.conn.ID+"|"+name, func() ([]byte, string) {
+		cacheKey := owner + "|" + p.conn.ID + "|" + name
+		if refusedAt, ok := serverVaultRefusedCache.Load(cacheKey); ok {
+			if time.Since(refusedAt.(time.Time)) < serverVaultRefusedCacheTTL {
+				continue
+			}
+			serverVaultRefusedCache.Delete(cacheKey)
+		}
+		body, result := answers.get(cacheKey, func() ([]byte, string) {
 			started := time.Now()
 			body, result := serverVaultGet(round, owner, p.conn, "/api/vault/me/secret/"+url.PathEscape(name))
 			logServerVault(owner, p.conn, "secret", name, result, started)
@@ -675,6 +686,9 @@ func (api *StreamingAPI) addServerVaultSelected(ctx context.Context, userID, fol
 		}
 		if result == "ok" && (json.Unmarshal(body, &out) != nil || out.Value == "") {
 			result = "refused"
+		}
+		if result == "refused" {
+			serverVaultRefusedCache.Store(cacheKey, time.Now())
 		}
 		short := vaultSecretShortName(name)
 		switch result {

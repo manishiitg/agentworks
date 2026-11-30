@@ -341,7 +341,9 @@ func (api *StreamingAPI) serveChatFileReview(w http.ResponseWriter, r *http.Requ
 		}
 		return cached, nil
 	}
+	compareStart := time.Now()
 	comparison, err := compare(first, last, side, file, r.URL.Query().Get("change_key"))
+	compareMS := time.Since(compareStart).Milliseconds()
 	if err != nil {
 		log.Printf("[FILE_REVIEW] phase=compare session=%s first=%s last=%s error=%v", sessionID, first, last, err)
 		if file != "" {
@@ -429,8 +431,16 @@ func (api *StreamingAPI) serveChatFileReview(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	if op == "reply_card" {
+		groupsStart := time.Now()
 		groups := replyFileGroupsWithPRBudget(ctx, roots, prefix, comparison, allow, lookUpPullRequests, nil, replyPRColdWaitBudget)
+		groupsMS := time.Since(groupsStart).Milliseconds()
+		cardStart := time.Now()
 		card := api.replyCard(r, root, groups)
+		cardMS := time.Since(cardStart).Milliseconds()
+		if totalMS := compareMS + groupsMS + cardMS; totalMS >= 300 {
+			log.Printf("[REPLY_CARD_SLOW] session=%s snapshot=%s pr=%t total_ms=%d compare_ms=%d groups_ms=%d card_ms=%d changes=%d groups=%d",
+				sessionID, id, lookUpPullRequests, totalMS, compareMS, groupsMS, cardMS, len(comparison.Changes), len(groups))
+		}
 		card["note"] = comparison.Note
 		externalJSON(w, card)
 		return

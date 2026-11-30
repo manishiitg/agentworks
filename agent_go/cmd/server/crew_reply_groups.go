@@ -266,15 +266,71 @@ func (api *StreamingAPI) replyCardCanEdit(r *http.Request, root string) bool {
 	return canEdit
 }
 
+const (
+	replyCardCommandsCacheTTL        = 30 * time.Second
+	replyCardCommandsCacheMaxEntries = 128
+)
+
+var replyCardCommandsDiscoverFn = commands.DiscoverCommandsAt
+
+var replyCardCommandsCache = struct {
+	sync.Mutex
+	entries map[string]replyCardCommandsCacheEntry
+	group   singleflight.Group
+}{
+	entries: make(map[string]replyCardCommandsCacheEntry),
+}
+
+type replyCardCommandsCacheEntry struct {
+	commands []commands.Command
+	expires  time.Time
+}
+
+func cachedReplyCardCommands(path string) []commands.Command {
+	apiURL := getWorkspaceAPIURL()
+	cacheKey := apiURL + "\x00" + path
+	now := time.Now()
+	replyCardCommandsCache.Lock()
+	if entry, ok := replyCardCommandsCache.entries[cacheKey]; ok && now.Before(entry.expires) {
+		cached := append([]commands.Command(nil), entry.commands...)
+		replyCardCommandsCache.Unlock()
+		return cached
+	}
+	replyCardCommandsCache.Unlock()
+
+	val, err, _ := replyCardCommandsCache.group.Do(cacheKey, func() (any, error) {
+		list, discoverErr := replyCardCommandsDiscoverFn(apiURL, path)
+		if discoverErr != nil {
+			return nil, discoverErr
+		}
+		storeNow := time.Now()
+		replyCardCommandsCache.Lock()
+		if len(replyCardCommandsCache.entries) >= replyCardCommandsCacheMaxEntries {
+			for k := range replyCardCommandsCache.entries {
+				delete(replyCardCommandsCache.entries, k)
+				break
+			}
+		}
+		replyCardCommandsCache.entries[cacheKey] = replyCardCommandsCacheEntry{
+			commands: append([]commands.Command(nil), list...),
+			expires:  storeNow.Add(replyCardCommandsCacheTTL),
+		}
+		replyCardCommandsCache.Unlock()
+		return list, nil
+	})
+	if err != nil || val == nil {
+		return nil
+	}
+	return append([]commands.Command(nil), val.([]commands.Command)...)
+}
+
 func (api *StreamingAPI) replyCard(r *http.Request, root string, groups []filesnapshots.Group) map[string]any {
 	canEdit := api.replyCardCanEdit(r, root)
 	var cardCommands []commands.Command
 	if canEdit {
 		// Same path and access rule as listing the Crew's commands.
 		if path, ok := commandPathForRequest(discardResponse{}, r, false); ok {
-			if list, err := commands.DiscoverCommandsAt(getWorkspaceAPIURL(), path); err == nil {
-				cardCommands = list
-			}
+			cardCommands = cachedReplyCardCommands(path)
 		}
 	}
 	return map[string]any{"groups": groups, "actions": filesnapshots.CardActions(groups, canEdit, cardCommands), "can_edit": canEdit}

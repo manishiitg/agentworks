@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"sort"
@@ -47,9 +48,10 @@ func alignChatHistories(old, next []json.RawMessage) ([]json.RawMessage, error) 
 			old = old[1:]
 		}
 	}
-	positions := make(map[string][]int, len(old))
+	positions := make(map[[32]byte][]int, len(old))
+	var keyBuf bytes.Buffer
 	for i, raw := range old {
-		key, err := chatSnapshotMessageKey(raw)
+		key, err := chatSnapshotMessageKey(raw, &keyBuf)
 		if err != nil {
 			return nil, err
 		}
@@ -62,7 +64,7 @@ func alignChatHistories(old, next []json.RawMessage) ([]json.RawMessage, error) 
 	pending := make([]json.RawMessage, 0)
 	cursor := 0
 	for _, raw := range next {
-		key, err := chatSnapshotMessageKey(raw)
+		key, err := chatSnapshotMessageKey(raw, &keyBuf)
 		if err != nil {
 			return nil, err
 		}
@@ -92,21 +94,49 @@ func chatSnapshotIsSystem(raw json.RawMessage) bool {
 	return json.Unmarshal(raw, &row) == nil && row.Role == string(llmtypes.ChatMessageTypeSystem)
 }
 
-func chatSnapshotMessageKey(raw json.RawMessage) (string, error) {
+func chatSnapshotMessageKey(raw json.RawMessage, buf *bytes.Buffer) ([32]byte, error) {
 	// Match structured message content, keeping full tool IDs/arguments/results.
 	// Top-level trace enrichment is not a new message; retain the canonical row
 	// including that enrichment when the runtime snapshot omits it.
-	var value map[string]interface{}
-	decoder := json.NewDecoder(bytes.NewReader(raw))
-	decoder.UseNumber()
-	if err := decoder.Decode(&value); err != nil {
-		return "", err
+	// Hash canonical compact bytes into a fixed 32-byte key instead of decoding
+	// giant Parts payloads into map[string]interface{} and holding full JSON
+	// strings in the alignment map.
+	var top map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &top); err != nil {
+		return [32]byte{}, err
 	}
-	if role, ok := value["Role"]; ok {
-		if parts, exists := value["Parts"]; exists {
-			value = map[string]interface{}{"Role": role, "Parts": parts}
+	buf.Reset()
+	if role, ok := top["Role"]; ok {
+		if parts, exists := top["Parts"]; exists {
+			buf.WriteString(`{"Role":`)
+			if err := json.Compact(buf, role); err != nil {
+				return [32]byte{}, err
+			}
+			buf.WriteString(`,"Parts":`)
+			if err := json.Compact(buf, parts); err != nil {
+				return [32]byte{}, err
+			}
+			buf.WriteByte('}')
+			return sha256.Sum256(buf.Bytes()), nil
 		}
 	}
-	encoded, err := json.Marshal(value)
-	return string(encoded), err
+	keys := make([]string, 0, len(top))
+	for k := range top {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	buf.WriteByte('{')
+	for i, k := range keys {
+		if i > 0 {
+			buf.WriteByte(',')
+		}
+		kb, _ := json.Marshal(k)
+		buf.Write(kb)
+		buf.WriteByte(':')
+		if err := json.Compact(buf, top[k]); err != nil {
+			return [32]byte{}, err
+		}
+	}
+	buf.WriteByte('}')
+	return sha256.Sum256(buf.Bytes()), nil
 }
