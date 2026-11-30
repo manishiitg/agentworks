@@ -499,6 +499,7 @@ var installDefaultServerLogContextWriterOnce sync.Once
 
 func installDefaultServerLogContextWriter() {
 	installDefaultServerLogContextWriterOnce.Do(func() {
-		log.SetOutput(newServerLogContextWriter(log.Writer()))
+		// On the Mac the decision lines are also kept for the server it is signed into (desktop_client_log.go).
+		log.SetOutput(newServerLogContextWriter(desktopClientLogTap{destination: log.Writer()}))
 	})
 }

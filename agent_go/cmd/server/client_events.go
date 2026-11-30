@@ -6,16 +6,19 @@ import (
 	"log"
 	"net/http"
 	"regexp"
+	"strings"
 	"sync"
 	"time"
 )
 
 // The website and phone report what they see on a Crew chat's connection (PLAT-856-509), so a "my phone lost the
 // chat" report can be traced from both ends. Logs only: the backend decides nothing from these. IDs and short codes,
-// never message text; rate-limited per person.
+// never message text; rate-limited per person. A screen_error also carries the error's message, the top of its stack
+// and the page path (no query), so a blank screen can be traced from the server log; the Mac app forwards its own.
 var clientEventKinds = map[string]bool{
 	"network_offline": true, "network_online": true, "page_hidden": true, "page_visible": true,
 	"reconnect_attempt": true, "reconnect_gave_up": true, "send_stuck": true, "file_open_failed": true, "mac_off_notice": true, "app_reloaded": true,
+	"screen_error": true, // a screen crash or uncaught error: detail is where it was caught; message, top of stack and page path
 }
 
 var (
@@ -53,14 +56,39 @@ func handleClientEvent(w http.ResponseWriter, r *http.Request) {
 		Conversation string `json:"conversation"`
 		Submission   string `json:"submission"`
 		Detail       string `json:"detail"`
+		Message      string `json:"message"`
+		Stack        string `json:"stack"`
+		Route        string `json:"route"`
 	}
-	if json.NewDecoder(io.LimitReader(r.Body, 2048)).Decode(&in) != nil || !clientEventKinds[in.Kind] ||
+	if json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&in) != nil || !clientEventKinds[in.Kind] ||
 		!clientEventID.MatchString(in.Project) || !clientEventID.MatchString(in.Conversation) || !clientEventID.MatchString(in.Submission) || !clientEventDetail.MatchString(in.Detail) {
 		externalError(w, 400, "invalid_event", "Send a known event kind with IDs and a short code.")
 		return
 	}
-	if clientEventAllowed(user, time.Now()) {
+	if !clientEventAllowed(user, time.Now()) {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	if in.Kind == "screen_error" {
+		log.Printf("[CLIENT_EVENT] username=%s device=%s project=%s kind=screen_error detail=%s route=%q message=%q stack=%q", logUsernameForUserID(user), clientDeviceClass(r.UserAgent()), logContextValue(in.Project), logContextValue(in.Detail), clientEventText(in.Route, 1, 200), clientEventText(in.Message, 1, 300), clientEventText(in.Stack, 4, 800))
+	} else {
 		log.Printf("[CLIENT_EVENT] username=%s device=%s project=%s conversation=%s submission=%s kind=%s detail=%s", logUsernameForUserID(user), clientDeviceClass(r.UserAgent()), logContextValue(in.Project), logContextValue(in.Conversation), logContextValue(in.Submission), in.Kind, logContextValue(in.Detail))
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// clientEventText keeps the first lines of a screen error's text, joined with " | " and cut to max characters.
+func clientEventText(text string, lines, max int) string {
+	parts := strings.Split(strings.ReplaceAll(text, "\r", ""), "\n")
+	if len(parts) > lines {
+		parts = parts[:lines]
+	}
+	for i := range parts {
+		parts[i] = strings.TrimSpace(parts[i])
+	}
+	text = strings.Join(parts, " | ")
+	if len(text) > max {
+		text = text[:max]
+	}
+	return text
 }

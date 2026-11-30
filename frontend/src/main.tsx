@@ -9,6 +9,7 @@ import { UpdateAvailableBar } from './components/UpdateAvailableBar'
 import { applyRuntimeBranding } from './runtime-branding'
 import { useCapabilitiesStore } from './stores/useCapabilitiesStore'
 import { clearStaleChunkReloadFlag, reloadOnceForStaleChunk } from './utils/staleChunkReload'
+import { reportScreenError } from './services/clientEvents'
 import { lazy, Suspense } from 'react'
 import { CHAT_VISUAL_IMAGE_PATH } from './pages/chatVisualImageLink'
 
@@ -48,6 +49,7 @@ function reportRendererError(kind: string, detail: unknown) {
     }
 
     console.error('[renderer-error]', payload)
+    reportScreenError(kind, message, payload.stack)
     ;(window as unknown as { electronAPI?: { logRendererError?: (p: unknown) => void } })
       .electronAPI?.logRendererError?.(payload)
   } catch {
