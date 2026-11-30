@@ -189,6 +189,8 @@ PY
   install -d -m 0755 "$unit_dir" "$agent_dropin" "$workspace_dropin"
   # Daily backup of the server's own databases, kept 7 days (owner, 2026-11-04; deploy/common/backup-system-data.sh).
   install -m 0755 "$REPO_ROOT/deploy/common/backup-system-data.sh" "$RELEASE_DIR/bin/backup-system-data.sh"
+  # Without sqlite3 the daily backup copies nothing, and says so only in the journal (#4961).
+  command -v sqlite3 >/dev/null || echo "WARNING: sqlite3 is not installed on this host, so the daily database backup copies nothing." >&2
   cat > "$unit_dir/$UNIT_PREFIX-system-backup.service" <<UNIT
 [Unit]
 Description=$UNIT_PREFIX daily backup of server databases

@@ -451,6 +451,8 @@ PY
   local tree
   tree="$(user_tree "$user_id")"
   getent group "$slot" >/dev/null || { echo "$slot has no account: run init." >&2; exit 1; }
+  # A fresh install may have no _users yet: create it as the service account's, never root's (#4954).
+  [[ -d "$DOCS/_users" ]] || install -d -o "$PRODUCT" -g "$PRODUCT" -m 0711 "$DOCS/_users"
   mkdir -p "$tree"
   chown "$PRODUCT:$slot" "$tree"
   chgrp -R "$slot" "$tree"
@@ -777,6 +779,8 @@ PY_STALE
   [[ -d "$DOCS/_users" ]] || return 0
   local tree group holder
   for tree in "$DOCS/_users"/*/; do
+    # An empty _users (a fresh install) leaves the pattern itself, and stat on it stopped the deploy (#4954).
+    [[ -d "$tree" ]] || continue
     tree="${tree%/}"
     group="$(stat -c %G "$tree")"
     [[ "$group" =~ ^${SLOT_PREFIX}[0-9]{2,3}$ ]] || continue
