@@ -271,6 +271,22 @@ func externalOwnerAuthority(claims *UserClaims, target triggerTarget) bool {
 		token.Allows("crews:write") && token.Allows("crews:run") && token.AllowsCrew(target.CrewID) && token.FileGuard == nil
 }
 
+func isOwnHostedCrewAgent(ctx context.Context, userID, namedAgentID string) bool {
+	if userID == "" || namedAgentID == "" {
+		return false
+	}
+	s, err := readAgentMessageSnapshot(ctx)
+	if err != nil {
+		return false
+	}
+	for _, a := range s.Agents {
+		if a.ID == namedAgentID && a.UserID == userID && a.Hosted != nil && a.Hosted.Profile == crewProfileID {
+			return true
+		}
+	}
+	return false
+}
+
 func (api *StreamingAPI) externalSendMessage(w http.ResponseWriter, r *http.Request, args map[string]any, target triggerTarget) {
 	if target.NamedAgentID != "" {
 		if err := authorizeAgentMailRequest(r, map[string]any{"action": "send", "target": "agent:resolved"}); err != nil {
@@ -300,7 +316,7 @@ func (api *StreamingAPI) externalSendMessage(w http.ResponseWriter, r *http.Requ
 		if productAskChannel || caller.NamedAgentID != "" || teamAsk {
 			return false
 		}
-		log.Printf("[AGENT_MESSAGE] action=refused reason=named_sender_required")
+		log.Printf("[AGENT_MESSAGE] action=refused actor=%s target=%s team_agent=%q hosted=%t reason=named_sender_required", logUsernameForUserID(claims.UserID), firstNonEmptyTrimmed(target.NamedAgentID, target.TeamAgentID, target.CrewID), target.TeamAgentID, target.Hosted != nil)
 		externalError(w, 403, "named_sender_required", "Use your registered AgentBridge identity to send messages.")
 		return true
 	}
@@ -315,7 +331,9 @@ func (api *StreamingAPI) externalSendMessage(w http.ResponseWriter, r *http.Requ
 			externalCommunicationError(w, 409, "ask_unavailable", err)
 			return
 		}
-		teamAsk = target.TeamAgentID != "" || crewSeatShare(target.ShareID)
+		// Quick answer in a server project asks the signed-in person's own hosted Crew agent from the app (#5051).
+		ownHostedCrewAsk := claims.AccessToken == nil && target.Hosted != nil && target.ShareOwnerUserID == "" && target.Hosted.Profile == crewProfileID
+		teamAsk = target.TeamAgentID != "" || crewSeatShare(target.ShareID) || ownHostedCrewAsk
 	}
 	if externalArg(args, "inbox_id") == "" && refuseUnnamed() {
 		return
@@ -330,7 +348,7 @@ func (api *StreamingAPI) externalSendMessage(w http.ResponseWriter, r *http.Requ
 			return
 		}
 		if caller.NamedAgentID == "" && !productAskChannel {
-			if crewSeatShare(peer.ShareID) {
+			if crewSeatShare(peer.ShareID) || (claims.AccessToken == nil && peer.NamedAgentID != "" && peer.UserID == claims.UserID && isOwnHostedCrewAgent(r.Context(), claims.UserID, peer.NamedAgentID)) {
 				teamAsk = true
 			} else if address, err := crewTeamEndpointAddress(r.Context(), peer); err == nil {
 				_, _, err = crewTeamAdmitAddress(r.Context(), claims.UserID, address)

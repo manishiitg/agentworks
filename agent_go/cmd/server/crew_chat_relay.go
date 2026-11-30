@@ -352,12 +352,24 @@ func (api *StreamingAPI) crewChatRelayMiddleware(next http.Handler) http.Handler
 			return
 		}
 		// A Team member watches the owner's In team Mac agent: reads only, and only that conversation (crew_team_mac_watch.go).
-		if r.Method == "GET" && (suffix == "events/stream" || suffix == "events" || suffix == "status") {
+		watchFile := false
+		filePath := r.URL.Query().Get("path")
+		if r.Method == "GET" && (suffix == "events/stream" || suffix == "events" || suffix == "status" || suffix == "file") {
 			if watch, ok := api.crewMacTeamWatchContext(r, project, generation); ok {
+				if suffix == "file" {
+					rel, allowed := crewSharedChatAttachmentPath(filePath)
+					if !allowed {
+						log.Printf("[CREW_CHAT_RELAY] event=watch_file_refused project=%s actor=%s reason=not_chat_upload", project, logUsernameForUserID(GetUserIDFromContext(r.Context())))
+						externalError(w, 403, "forbidden", "Only chat attachments can be opened from a teammate's shared chat.")
+						return
+					}
+					filePath = rel
+					watchFile = true
+				}
 				r = watch
 			}
 		}
-		read := r.Method == "GET" && (suffix == "events/stream" || suffix == "events" || suffix == "status" || suffix == "queued-messages")
+		read := r.Method == "GET" && (suffix == "events/stream" || suffix == "events" || suffix == "status" || suffix == "queued-messages" || watchFile)
 		if read {
 			r = r.WithContext(context.WithValue(r.Context(), crewRelayReadKey{}, true))
 		}
@@ -389,7 +401,7 @@ func (api *StreamingAPI) crewChatRelayMiddleware(next http.Handler) http.Handler
 		if operation == "changes" {
 			query = crewChatChangesQuery(r.URL.Query())
 		}
-		call := crewChatCall{Operation: operation, ConversationID: generation, Query: query, Path: r.URL.Query().Get("path")}
+		call := crewChatCall{Operation: operation, ConversationID: generation, Query: query, Path: filePath}
 		if operation == "answer" {
 			call.Answer, _ = io.ReadAll(http.MaxBytesReader(w, r.Body, 128<<10))
 			if !json.Valid(call.Answer) {
@@ -407,6 +419,32 @@ func (api *StreamingAPI) crewChatRelayMiddleware(next http.Handler) http.Handler
 		}
 		writeCrewChatResult(w, api.callCrewMac(r, project, call))
 	})
+}
+
+// crewSharedChatAttachmentPath normalizes a chat upload path (uploads/<file>, shared/<user>/<file>, or with a
+// Crew/<slug>/ prefix) and rejects any traversal or non-attachment path, so a Full-chat Team viewer can load
+// screenshots from a teammate's shared chat without reading arbitrary files from their Mac (#5051).
+func crewSharedChatAttachmentPath(raw string) (string, bool) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || strings.Contains(trimmed, "\\") || strings.HasPrefix(trimmed, "/") {
+		return "", false
+	}
+	parts := strings.Split(trimmed, "/")
+	for _, seg := range parts {
+		if seg == "" || seg == "." || seg == ".." {
+			return "", false
+		}
+	}
+	if len(parts) >= 3 && parts[0] == "Crew" {
+		parts = parts[2:]
+	}
+	if len(parts) >= 2 && parts[0] == "uploads" {
+		return strings.Join(parts, "/"), true
+	}
+	if len(parts) >= 3 && parts[0] == "shared" {
+		return strings.Join(parts, "/"), true
+	}
+	return "", false
 }
 
 // crewMacOffRead answers a read while the owner's Mac is off: the queue is empty here (it lives on the Mac), and the

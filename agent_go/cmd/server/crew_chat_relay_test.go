@@ -10,6 +10,7 @@ import (
 	"log"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -891,4 +892,77 @@ func TestTeamMemberOnMacRemoteControlAndLeftMenuParity(t *testing.T) {
 	checkSyncPlace("mac")
 	sock.unregister()
 	checkSyncPlace("mac_off")
+}
+
+// #5051: Full-chat Team viewers may load pasted chat attachments from a teammate's Mac relay,
+// never arbitrary project files, and Agent-only viewers are refused even for uploads.
+func TestCrewMacTeamWatchChatAttachmentFileAccess(t *testing.T) {
+	for _, tc := range []struct {
+		raw  string
+		want string
+		ok   bool
+	}{
+		{"uploads/shot.png", "uploads/shot.png", true},
+		{"Crew/my-proj-1234/uploads/shot.png", "uploads/shot.png", true},
+		{"shared/u1/pic.jpg", "shared/u1/pic.jpg", true},
+		{"Crew/my-proj-1234/shared/u1/pic.jpg", "shared/u1/pic.jpg", true},
+		{".env", "", false},
+		{"code/main.go", "", false},
+		{"../uploads/shot.png", "", false},
+		{"Crew/my-proj/uploads/../secret.txt", "", false},
+		{"uploads/", "", false},
+		{"shared/u1/", "", false},
+	} {
+		got, ok := crewSharedChatAttachmentPath(tc.raw)
+		if ok != tc.ok || got != tc.want {
+			t.Errorf("crewSharedChatAttachmentPath(%q) = (%q, %v), want (%q, %v)", tc.raw, got, ok, tc.want, tc.ok)
+		}
+	}
+
+	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
+	f, _ := newExternalCrewCommandFixture(t)
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
+	if err := crewroot.WriteSync("team", crewroot.SyncBinding{Mode: "relay", Side: "server", Editing: "local", PairID: "owner-pair", PeerProjectID: "mac-crew"}); err != nil {
+		t.Fatal(err)
+	}
+	team := crewTeam{ProjectID: "team", OwnerID: "owner", On: true, People: []crewTeamPerson{{UserID: "other"}}}
+	team.Agents = crewTeamAgentFixtures(team.ProjectID, map[string]map[string]bool{"owner": {macDefaultTab: true}})
+	if err := writeCrewTeamAgentFixture(team); err != nil {
+		t.Fatal(err)
+	}
+	crewMacTeamTabsCache.Store("team\x00owner", crewMacTeamTabsRead{at: time.Now(), tabs: []crewMacTeamTab{{Person: "owner", Tab: macDefaultTab, ConversationID: "conv-attach"}}})
+	t.Cleanup(func() { crewMacTeamTabsCache.Delete("team\x00owner") })
+
+	handler := f.api.crewChatRelayMiddleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Error("relay route escaped to ordinary handler")
+		w.WriteHeader(500)
+	}))
+	call := func(claims *UserClaims, rawPath string) *httptest.ResponseRecorder {
+		session := crewChatSessionID("team", "conv-attach")
+		r := httptest.NewRequest("GET", "/api/sessions/"+session+"/file?path="+url.QueryEscape(rawPath), nil)
+		r = mux.SetURLVars(r.WithContext(context.WithValue(r.Context(), UserContextKey, claims)), map[string]string{"session_id": session})
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r)
+		return w
+	}
+
+	// Non-upload project file is refused for Full-chat teammate.
+	if w := call(&UserClaims{UserID: "other"}, "code/secret.env"); w.Code != http.StatusForbidden {
+		t.Fatalf("Full-chat teammate reading non-upload got %d %s, want 403", w.Code, w.Body.String())
+	}
+	// Chat upload path is admitted for Full-chat teammate (reaches Mac relay -> 503 when Mac is offline).
+	if w := call(&UserClaims{UserID: "other"}, "Crew/some-proj/uploads/shot.png"); w.Code != http.StatusServiceUnavailable {
+		t.Fatalf("Full-chat teammate reading upload got %d %s, want 503 (admitted to relay)", w.Code, w.Body.String())
+	}
+	// Agent-only share is refused even for chat uploads.
+	for id, a := range team.Agents {
+		a.Rule.ChatShare = crewChatShareAgent
+		team.Agents[id] = a
+	}
+	if err := writeCrewTeamAgentFixture(team); err != nil {
+		t.Fatal(err)
+	}
+	if w := call(&UserClaims{UserID: "other"}, "uploads/shot.png"); w.Code != http.StatusForbidden {
+		t.Fatalf("Agent-only teammate reading upload got %d %s, want 403", w.Code, w.Body.String())
+	}
 }
