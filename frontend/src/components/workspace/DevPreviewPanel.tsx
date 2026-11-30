@@ -1,5 +1,5 @@
-import { Suspense, lazy, useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
-import { ChevronDown, ChevronRight, ExternalLink, Globe, Loader2, Maximize2, Monitor, Play, RefreshCw, Send, Settings, Smartphone, Square, Wrench } from 'lucide-react'
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
+import { Check, ChevronDown, ChevronRight, ExternalLink, Globe, Loader2, Maximize2, Monitor, MoreHorizontal, Play, RefreshCw, Send, Settings, Smartphone, Square, Wrench } from 'lucide-react'
 import api from '../../services/api'
 import { gitActionError, workspaceGitApi, worktreeAddPrompt, type ProjectWorktreeJob, type WorktreeRepo } from '../../services/workspaceGit'
 import { useChatStore } from '../../stores/useChatStore'
@@ -54,6 +54,8 @@ export function parseManualPreviewUrl(raw: string): { origin: string; path: stri
       return { error: 'Port must be between 1 and 65535.' }
     }
     candidate = `http://localhost:${port}`
+  } else if (/^:\d{2,5}(?:[/?#].*)?$/.test(trimmed)) {
+    candidate = `http://localhost${trimmed}`
   } else if (!/^https?:\/\//i.test(trimmed)) {
     candidate = `http://${trimmed}`
   }
@@ -195,10 +197,31 @@ export function DevPreviewPanel({
     : activeKey
       ? (pathsByServer[activeKey] ?? '/')
       : '/'
-  const [pathDraft, setPathDraft] = useState(currentPath)
-  useEffect(() => { setPathDraft(currentPath) }, [currentPath, activeKey])
+  const activeOrigin = customTarget
+    ? customTarget.origin
+    : (activeServer?.url || (activeServer?.port ? `http://localhost:${activeServer.port}` : ''))
+  const displayedUrl = activeOrigin ? `${activeOrigin.replace(/^https?:\/\//, '')}${currentPath}` : ''
+  const [urlDraft, setUrlDraft] = useState(displayedUrl)
+  useEffect(() => { setUrlDraft(displayedUrl) }, [displayedUrl, activeKey])
 
   const [viewport, setViewport] = useState<ViewportMode>('fit')
+  const [menuOpen, setMenuOpen] = useState(false)
+  const menuRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!menuOpen) return
+    const onDown = (event: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(event.target as Node)) setMenuOpen(false)
+    }
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setMenuOpen(false)
+    }
+    document.addEventListener('mousedown', onDown)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('mousedown', onDown)
+      document.removeEventListener('keydown', onKey)
+    }
+  }, [menuOpen])
   const [reloadNonce, setReloadNonce] = useState(0)
   const [logsOpen, setLogsOpen] = useState(true)
   const [activeLogJobName, setActiveLogJobName] = useState<string | undefined>(undefined)
@@ -306,9 +329,10 @@ export function DevPreviewPanel({
       return
     }
     setManualError('')
+    setActionError('')
     setCustomTarget(parsed)
     setPathsByServer(prev => ({ ...prev, [`custom:${parsed.origin}`]: parsed.path }))
-    setPathDraft(parsed.path)
+    setUrlDraft(`${parsed.origin.replace(/^https?:\/\//, '')}${parsed.path}`)
     setReloadNonce(n => n + 1)
   }
 
@@ -505,24 +529,42 @@ export function DevPreviewPanel({
   }
 
   const isCustom = Boolean(customTarget)
-  const origin = customTarget
-    ? customTarget.origin
-    : (activeServer?.url || (activeServer?.port ? `http://localhost:${activeServer.port}` : ''))
+  const origin = activeOrigin
   const fullUrl = origin ? `${origin}${currentPath}` : ''
   const isBooting = !isCustom && activeServer?.state === 'running' && activeServer.ready === false
   const isFailed = !isCustom && activeServer?.state === 'failed'
   const isStopped = !isCustom && (activeServer?.state === 'stopped' || activeServer?.state === 'done')
   const isRunning = isCustom || activeServer?.state === 'running'
   const repoLabel = customTarget
-    ? `Custom URL · ${origin.replace(/^https?:\/\//, '')}`
+    ? origin.replace(/^https?:\/\//, '')
     : (activeServer?.worktree_name || activeServer?.repo || 'main')
   const browserReady = browserSettings.mode === 'headless' || browserSettings.mode === 'cdp'
 
-  const submitPath = (event: FormEvent) => {
+  const submitUrl = (event: FormEvent) => {
     event.preventDefault()
-    const next = normalizePath(pathDraft)
-    setPathsByServer(prev => ({ ...prev, [activeKey]: next }))
-    setPathDraft(next)
+    const raw = urlDraft.trim()
+    setActionError('')
+    if (!raw || raw.startsWith('/')) {
+      const nextPath = normalizePath(raw)
+      setPathsByServer(prev => ({ ...prev, [activeKey]: nextPath }))
+      setUrlDraft(origin ? `${origin.replace(/^https?:\/\//, '')}${nextPath}` : nextPath)
+      setReloadNonce(n => n + 1)
+      return
+    }
+    const parsed = parseManualPreviewUrl(raw)
+    if ('error' in parsed) {
+      setActionError(parsed.error)
+      return
+    }
+    if (!isCustom && activeServer && parsed.origin === origin) {
+      setPathsByServer(prev => ({ ...prev, [activeKey]: parsed.path }))
+      setUrlDraft(`${parsed.origin.replace(/^https?:\/\//, '')}${parsed.path}`)
+      setReloadNonce(n => n + 1)
+      return
+    }
+    setCustomTarget(parsed)
+    setPathsByServer(prev => ({ ...prev, [`custom:${parsed.origin}`]: parsed.path }))
+    setUrlDraft(`${parsed.origin.replace(/^https?:\/\//, '')}${parsed.path}`)
     setReloadNonce(n => n + 1)
   }
 
@@ -638,30 +680,33 @@ export function DevPreviewPanel({
       ? `${repoLabel} · local · Live Browser`
       : `${repoLabel} · local iframe`
 
+  const showServerPicker = servers.length > 1 || (isCustom && servers.length > 0)
+  const menuItemBtn = 'flex w-full items-center justify-between gap-2 rounded px-2 py-1.5 text-left text-xs text-foreground hover:bg-muted disabled:opacity-50'
+
   return (
     <section className="flex h-full min-h-0 flex-col bg-background" aria-label="Dev server preview" data-testid="dev-preview-panel">
-      {/* Top browser toolbar */}
-      <div className="flex flex-wrap items-center gap-1.5 border-b border-border bg-card px-2.5 py-1.5 text-xs">
-        {isCustom ? (
-          <span className="inline-flex max-w-[200px] items-center gap-1.5 rounded-md border border-border bg-background px-2 py-1 text-[11px] font-medium text-foreground" data-testid="dev-preview-custom-badge">
-            <span className="h-2 w-2 shrink-0 rounded-full bg-emerald-500" aria-hidden="true" />
-            <span className="truncate">{repoLabel}</span>
-          </span>
-        ) : activeServer ? (
-          <label className="inline-flex max-w-[190px] items-center gap-1.5 rounded-md border border-border bg-background px-2 py-1 text-[11px]">
-            <span className={`h-2 w-2 shrink-0 rounded-full ${jobStatusDotClass(activeServer)}`} aria-hidden="true" />
+      {/* Single compact browser toolbar */}
+      <div className="flex items-center gap-1.5 border-b border-border bg-card px-2 py-1.5 text-xs">
+        {showServerPicker && (
+          <label className="inline-flex max-w-[160px] shrink-0 items-center gap-1.5 rounded-md border border-border bg-background px-2 py-1 text-[11px]">
+            <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${activeServer ? jobStatusDotClass(activeServer) : 'bg-emerald-500'}`} aria-hidden="true" />
             <select
               aria-label="Running dev server"
-              value={activeKey}
-              onChange={e => setSelectedKey(e.target.value)}
+              value={isCustom ? '__custom__' : activeKey}
+              onChange={e => {
+                if (e.target.value === '__custom__') return
+                setCustomTarget(null)
+                setSelectedKey(e.target.value)
+              }}
               className="min-w-0 truncate bg-transparent text-[11px] font-medium text-foreground outline-none"
             >
+              {isCustom && <option value="__custom__">Custom URL</option>}
               {servers.map(s => (
                 <option key={`${s.repo}:${s.name}`} value={`${s.repo}:${s.name}`}>{serverLabel(s)}</option>
               ))}
             </select>
           </label>
-        ) : null}
+        )}
 
         <button
           type="button"
@@ -669,90 +714,152 @@ export function DevPreviewPanel({
           title="Reload preview"
           disabled={!isRunning}
           onClick={() => setReloadNonce(n => n + 1)}
-          className="inline-flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-40"
+          className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-40"
         >
           <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
         </button>
 
-        <form onSubmit={submitPath} className="flex h-7 min-w-[140px] flex-1 items-center rounded-md border border-input bg-background px-2 font-mono text-[11px] focus-within:ring-1 focus-within:ring-ring">
-          <span className="shrink-0 select-none text-muted-foreground">{origin.replace(/^https?:\/\//, '')}</span>
+        <form onSubmit={submitUrl} className="flex h-7 min-w-0 flex-1 items-center gap-1.5 rounded-md border border-input bg-background px-2 font-mono text-[11px] focus-within:ring-1 focus-within:ring-ring">
+          <span
+            aria-hidden="true"
+            className={`h-1.5 w-1.5 shrink-0 rounded-full ${activeServer ? jobStatusDotClass(activeServer) : 'bg-emerald-500'}`}
+          />
           <input
-            aria-label="Preview URL path"
-            value={pathDraft}
-            onChange={e => setPathDraft(e.target.value)}
+            aria-label="Preview URL"
+            value={urlDraft}
+            onChange={e => setUrlDraft(e.target.value)}
+            placeholder="localhost:5173/"
             className="min-w-0 flex-1 bg-transparent font-mono text-[11px] text-foreground outline-none"
           />
         </form>
 
-        {isLocal ? (
-          <div role="group" aria-label="Preview mode" className="inline-flex overflow-hidden rounded-md border border-border text-[11px]">
-            <button
-              type="button"
-              aria-pressed={effectiveMode === 'embed'}
-              title="Fast local iframe preview"
-              onClick={() => setMode('embed')}
-              className={`px-2 py-1 ${effectiveMode === 'embed' ? 'bg-muted font-medium text-foreground' : 'text-muted-foreground hover:text-foreground'}`}
-            >
-              Embed
-            </button>
-            <button
-              type="button"
-              aria-pressed={effectiveMode === 'live'}
-              title="Stream through Live Browser (CDP) for iframe-blocked pages, OAuth, or element picking"
-              onClick={() => setMode('live')}
-              className={`border-l border-border px-2 py-1 ${effectiveMode === 'live' ? 'bg-muted font-medium text-foreground' : 'text-muted-foreground hover:text-foreground'}`}
-            >
-              Live Browser
-            </button>
-          </div>
-        ) : (
+        {!isLocal ? (
           <span
             data-testid="dev-preview-server-badge"
             title="Remote dev servers stream through Browser on the server"
-            className="inline-flex items-center gap-1.5 rounded-full border border-primary/40 bg-primary/10 px-2 py-0.5 text-[11px] font-medium text-primary"
+            className="inline-flex shrink-0 items-center gap-1 rounded-full border border-primary/40 bg-primary/10 px-2 py-0.5 text-[10.5px] font-medium text-primary"
           >
             <Globe className="h-3 w-3" aria-hidden="true" />
             Server · Live Browser
           </span>
-        )}
+        ) : effectiveMode === 'live' ? (
+          <button
+            type="button"
+            data-testid="dev-preview-live-badge"
+            onClick={() => setMode('embed')}
+            title="Using Live Browser (CDP). Click to switch back to fast local Embed."
+            className="inline-flex shrink-0 items-center gap-1 rounded-full border border-primary/40 bg-primary/10 px-2 py-0.5 text-[10.5px] font-medium text-primary hover:bg-primary/15"
+          >
+            <Globe className="h-3 w-3" aria-hidden="true" />
+            Live
+          </button>
+        ) : null}
 
-        <div role="group" aria-label="Preview viewport" className="inline-flex overflow-hidden rounded-md border border-border text-[11px]">
-          <button type="button" aria-pressed={viewport === 'fit'} title="Fit pane" onClick={() => setViewport('fit')} className={`inline-flex items-center gap-1 px-2 py-1 ${viewport === 'fit' ? 'bg-muted font-medium text-foreground' : 'text-muted-foreground hover:text-foreground'}`}>
-            <Maximize2 className="h-3 w-3" aria-hidden="true" />Fit
+        <div role="group" aria-label="Preview viewport" className="inline-flex h-7 shrink-0 overflow-hidden rounded-md border border-border">
+          <button type="button" aria-label="Fit" aria-pressed={viewport === 'fit'} title="Fit pane" onClick={() => setViewport('fit')} className={`inline-flex h-full w-7 items-center justify-center ${viewport === 'fit' ? 'bg-muted text-foreground' : 'text-muted-foreground hover:text-foreground'}`}>
+            <Maximize2 className="h-3.5 w-3.5" aria-hidden="true" />
           </button>
-          <button type="button" aria-pressed={viewport === 'desktop'} title="Desktop width" onClick={() => setViewport('desktop')} className={`inline-flex items-center gap-1 border-l border-border px-2 py-1 ${viewport === 'desktop' ? 'bg-muted font-medium text-foreground' : 'text-muted-foreground hover:text-foreground'}`}>
-            <Monitor className="h-3 w-3" aria-hidden="true" />Desktop
+          <button type="button" aria-label="Desktop" aria-pressed={viewport === 'desktop'} title="Desktop width" onClick={() => setViewport('desktop')} className={`inline-flex h-full w-7 items-center justify-center border-l border-border ${viewport === 'desktop' ? 'bg-muted text-foreground' : 'text-muted-foreground hover:text-foreground'}`}>
+            <Monitor className="h-3.5 w-3.5" aria-hidden="true" />
           </button>
-          <button type="button" aria-pressed={viewport === 'mobile'} title="Mobile width (390px)" onClick={() => setViewport('mobile')} className={`inline-flex items-center gap-1 border-l border-border px-2 py-1 ${viewport === 'mobile' ? 'bg-muted font-medium text-foreground' : 'text-muted-foreground hover:text-foreground'}`}>
-            <Smartphone className="h-3 w-3" aria-hidden="true" />Mobile
+          <button type="button" aria-label="Mobile" aria-pressed={viewport === 'mobile'} title="Mobile width (390px)" onClick={() => setViewport('mobile')} className={`inline-flex h-full w-7 items-center justify-center border-l border-border ${viewport === 'mobile' ? 'bg-muted text-foreground' : 'text-muted-foreground hover:text-foreground'}`}>
+            <Smartphone className="h-3.5 w-3.5" aria-hidden="true" />
           </button>
         </div>
 
         {isLocal && (
-          <button type="button" className={toolbarBtn} onClick={openExternal} disabled={!fullUrl} title="Open in default browser">
-            <ExternalLink className="h-3 w-3" aria-hidden="true" />Browser
+          <button type="button" aria-label="Open in default browser" className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-40" onClick={openExternal} disabled={!fullUrl} title="Open in default browser">
+            <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
           </button>
         )}
 
-        {onOpenBrowser && (!isLocal || effectiveMode === 'live') && (
-          <button type="button" className={toolbarBtn} onClick={onOpenBrowser} title="Open full Browser panel (tabs, recordings, settings)">
-            <Globe className="h-3 w-3" aria-hidden="true" />Full Browser
+        <div ref={menuRef} className="relative shrink-0">
+          <button
+            type="button"
+            data-testid="dev-preview-more-menu"
+            aria-label="Preview options"
+            aria-haspopup="menu"
+            aria-expanded={menuOpen}
+            title="Preview options"
+            onClick={() => setMenuOpen(v => !v)}
+            className={`inline-flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground ${menuOpen ? 'bg-muted text-foreground' : ''}`}
+          >
+            <MoreHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
           </button>
-        )}
+          {menuOpen && (
+            <div role="menu" aria-label="Preview options" className="absolute right-0 top-8 z-30 w-52 rounded-md border border-border bg-popover p-1 text-popover-foreground shadow-lg">
+              {isLocal && (
+                <div role="group" aria-label="Preview mode" className="border-b border-border pb-1 mb-1">
+                  <button
+                    type="button"
+                    role="menuitemradio"
+                    aria-checked={effectiveMode === 'embed'}
+                    onClick={() => { setMode('embed'); setMenuOpen(false) }}
+                    className={menuItemBtn}
+                  >
+                    <span>Embed (fast iframe)</span>
+                    {effectiveMode === 'embed' && <Check className="h-3.5 w-3.5 text-primary" aria-hidden="true" />}
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitemradio"
+                    aria-checked={effectiveMode === 'live'}
+                    onClick={() => { setMode('live'); setMenuOpen(false) }}
+                    className={menuItemBtn}
+                  >
+                    <span>Live Browser (CDP)</span>
+                    {effectiveMode === 'live' && <Check className="h-3.5 w-3.5 text-primary" aria-hidden="true" />}
+                  </button>
+                </div>
+              )}
 
-        {isCustom ? (
-          <button type="button" className={toolbarBtn} onClick={() => setCustomTarget(null)}>
-            Change URL
-          </button>
-        ) : activeServer?.state === 'running' ? (
-          <button type="button" className={`${toolbarBtn} text-destructive hover:bg-destructive/10`} disabled={Boolean(busy)} onClick={() => void stopServer()}>
-            <Square className="h-3 w-3" aria-hidden="true" />{busy === 'stop' ? 'Stopping…' : 'Stop'}
-          </button>
-        ) : activeServer ? (
-          <button type="button" className={toolbarBtn} disabled={Boolean(busy)} onClick={() => void restartServer()}>
-            <Play className="h-3 w-3" aria-hidden="true" />{busy === 'restart' ? 'Starting…' : `Restart ${activeServer.name}`}
-          </button>
-        ) : null}
+              {activeServer?.state === 'running' && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  disabled={Boolean(busy)}
+                  onClick={() => { setMenuOpen(false); void stopServer() }}
+                  className={`${menuItemBtn} text-destructive hover:bg-destructive/10`}
+                >
+                  <span className="inline-flex items-center gap-1.5"><Square className="h-3 w-3" aria-hidden="true" />{busy === 'stop' ? 'Stopping…' : `Stop ${activeServer.name}`}</span>
+                </button>
+              )}
+              {activeServer && activeServer.state !== 'running' && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  disabled={Boolean(busy)}
+                  onClick={() => { setMenuOpen(false); void restartServer() }}
+                  className={menuItemBtn}
+                >
+                  <span className="inline-flex items-center gap-1.5"><Play className="h-3 w-3" aria-hidden="true" />{busy === 'restart' ? 'Starting…' : `Restart ${activeServer.name}`}</span>
+                </button>
+              )}
+
+              {onOpenBrowser && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => { setMenuOpen(false); onOpenBrowser() }}
+                  className={menuItemBtn}
+                >
+                  <span className="inline-flex items-center gap-1.5"><Globe className="h-3.5 w-3.5" aria-hidden="true" />Full Browser</span>
+                </button>
+              )}
+
+              {isCustom && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => { setMenuOpen(false); setCustomTarget(null) }}
+                  className={menuItemBtn}
+                >
+                  <span className="inline-flex items-center gap-1.5"><Wrench className="h-3.5 w-3.5" aria-hidden="true" />Servers &amp; setup</span>
+                </button>
+              )}
+            </div>
+          )}
+        </div>
       </div>
 
       {actionError && <p role="alert" className="border-b border-border bg-destructive/10 px-3 py-1.5 text-xs text-destructive">{actionError}</p>}

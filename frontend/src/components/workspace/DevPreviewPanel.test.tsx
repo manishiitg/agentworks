@@ -123,8 +123,9 @@ describe('DevPreviewPanel and WorktreeLogDrawer', () => {
       expect(host.querySelector('[data-testid="worktree-log-drawer"]')?.textContent).toContain('Local: http://localhost:5174/')
       expect(host.textContent).toContain('Blocked or login needed? Switch to Live Browser')
 
-      // Navigate to /checkout via URL form.
-      const input = host.querySelector('input[aria-label="Preview URL path"]') as HTMLInputElement
+      // Navigate to /checkout via the single editable URL bar.
+      const input = host.querySelector('input[aria-label="Preview URL"]') as HTMLInputElement
+      expect(input.value).toBe('localhost:5174/')
       const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')?.set
       await act(async () => {
         setter?.call(input, '/checkout')
@@ -137,8 +138,18 @@ describe('DevPreviewPanel and WorktreeLogDrawer', () => {
       const updatedIframe = host.querySelector('[data-testid="dev-preview-iframe"]') as HTMLIFrameElement
       expect(updatedIframe.src).toBe('http://localhost:5174/checkout')
 
-      // Switch to Mobile viewport.
-      const mobileBtn = [...host.querySelectorAll('button')].find(b => b.textContent?.includes('Mobile')) as HTMLButtonElement
+      // Switch directly to a different localhost port from the same URL bar.
+      await act(async () => {
+        setter?.call(input, ':3000/settings')
+        input.dispatchEvent(new Event('input', { bubbles: true }))
+      })
+      await act(async () => {
+        form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }))
+      })
+      expect((host.querySelector('[data-testid="dev-preview-iframe"]') as HTMLIFrameElement).src).toBe('http://localhost:3000/settings')
+
+      // Switch to Mobile viewport (compact icon button).
+      const mobileBtn = host.querySelector('button[aria-label="Mobile"]') as HTMLButtonElement
       await act(async () => mobileBtn.click())
       expect(mobileBtn.getAttribute('aria-pressed')).toBe('true')
     } finally {
@@ -188,6 +199,9 @@ describe('DevPreviewPanel and WorktreeLogDrawer', () => {
       })
       expect(host.querySelector('[data-testid="dev-preview-iframe"]')).not.toBeNull()
 
+      // Open overflow menu and switch to Live Browser (CDP).
+      const moreBtn = host.querySelector<HTMLButtonElement>('[data-testid="dev-preview-more-menu"]')!
+      await act(async () => moreBtn.click())
       const liveBtn = [...host.querySelectorAll('[aria-label="Preview mode"] button')].find(b => b.textContent?.includes('Live Browser')) as HTMLButtonElement
       await act(async () => liveBtn.click())
       expect(host.querySelector('[data-testid="dev-preview-browser-setup"]')?.textContent).toContain('AgentWorks’ own Chrome isn’t enabled')
@@ -207,11 +221,12 @@ describe('DevPreviewPanel and WorktreeLogDrawer', () => {
       expect(liveViewer.dataset.embedded).toBe('true')
       expect(liveViewer.dataset.autostart).toBe('true')
 
-      const mobileBtn = [...host.querySelectorAll('button')].find(b => b.textContent?.includes('Mobile')) as HTMLButtonElement
+      const mobileBtn = host.querySelector('button[aria-label="Mobile"]') as HTMLButtonElement
       await act(async () => mobileBtn.click())
       expect(host.querySelector<HTMLElement>('[data-testid="mock-live-browser"]')?.dataset.viewport).toBe('390x844')
 
-      const fullBrowserBtn = [...host.querySelectorAll('button')].find(b => b.textContent?.includes('Full Browser')) as HTMLButtonElement
+      await act(async () => moreBtn.click())
+      const fullBrowserBtn = [...host.querySelectorAll('[role="menu"] button')].find(b => b.textContent?.includes('Full Browser')) as HTMLButtonElement
       await act(async () => fullBrowserBtn.click())
       expect(onOpenBrowser).toHaveBeenCalledTimes(1)
     } finally {
@@ -375,6 +390,7 @@ describe('DevPreviewPanel and WorktreeLogDrawer', () => {
 
   it('parses manual loopback URLs and ports while rejecting external hosts', () => {
     expect(parseManualPreviewUrl('5173')).toEqual({ origin: 'http://localhost:5173', path: '/' })
+    expect(parseManualPreviewUrl(':3000/app')).toEqual({ origin: 'http://localhost:3000', path: '/app' })
     expect(parseManualPreviewUrl('localhost:3000/dashboard?tab=1')).toEqual({ origin: 'http://localhost:3000', path: '/dashboard?tab=1' })
     expect(parseManualPreviewUrl('http://127.0.0.1:8080/health')).toEqual({ origin: 'http://127.0.0.1:8080', path: '/health' })
     expect(parseManualPreviewUrl('http://[::1]:4000')).toEqual({ origin: 'http://[::1]:4000', path: '/' })
@@ -420,7 +436,7 @@ describe('DevPreviewPanel and WorktreeLogDrawer', () => {
       const iframe = host.querySelector('[data-testid="dev-preview-iframe"]') as HTMLIFrameElement
       expect(iframe).not.toBeNull()
       expect(iframe.src).toBe('http://localhost:3000/')
-      expect(host.querySelector('[data-testid="dev-preview-custom-badge"]')?.textContent).toContain('localhost:3000')
+      expect((host.querySelector('input[aria-label="Preview URL"]') as HTMLInputElement).value).toBe('localhost:3000/')
     } finally {
       act(() => root.unmount())
       host.remove()
