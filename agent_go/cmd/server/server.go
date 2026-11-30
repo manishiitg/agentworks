@@ -4192,7 +4192,7 @@ func (api *StreamingAPI) handleQuery(w http.ResponseWriter, r *http.Request) {
 
 		// Set agent mode based on request
 		agentConfig.AgentMode = mcpagent.SimpleAgent
-		log.Printf("[AGENT DEBUG] Creating agent with mode: %s, servers: %s", agentConfig.AgentMode, serverList)
+		log.Printf("[AGENT_DEBUG] Creating agent with mode: %s, servers: %s", agentConfig.AgentMode, serverList)
 		events.TurnSpeedStep(sessionID, "config")
 		events.TurnSpeedProvider(sessionID, finalProvider+"/"+finalModelID)
 		logfWithContext(queryLogCtx, "[LATENCY_DEBUG] T+%dms | Agent config built, creating agent wrapper | provider=%s model=%s", time.Since(startTime).Milliseconds(), finalProvider, finalModelID)
@@ -4200,7 +4200,7 @@ func (api *StreamingAPI) handleQuery(w http.ResponseWriter, r *http.Request) {
 		// Create LLM agent wrapper with trace using streamCtx
 		llmAgent, err := agent.NewLLMAgentWrapperWithTrace(streamCtx, agentConfig, tracer, traceID, queryLogger)
 		if err != nil {
-			logfWithContext(queryLogCtx, "[AGENT DEBUG] Failed to create LLM agent wrapper: %v", err)
+			logfWithContext(queryLogCtx, "[AGENT_DEBUG] Failed to create LLM agent wrapper: %v", err)
 			sendError(fmt.Sprintf("Failed to create agent: %v", err), true)
 			return
 		}
@@ -4414,7 +4414,7 @@ func (api *StreamingAPI) handleQuery(w http.ResponseWriter, r *http.Request) {
 						// not a blocked-write root: blocked writes win in every layer and would close the folder.
 						if folder := outputFolder; folder != "" {
 							if err := createWorkspaceFolder(r.Context(), strings.TrimSuffix(folder, "/")); err != nil {
-								log.Printf("[AGENT PROFILE FOLDER GUARD] Output folder %s not created: %v", folder, err)
+								log.Printf("[AGENT_PROFILE_FOLDER_GUARD] Output folder %s not created: %v", folder, err)
 							} else {
 								crewRunOutput = folder
 								guardWrite = []string{folder}
@@ -4427,7 +4427,7 @@ func (api *StreamingAPI) handleQuery(w http.ResponseWriter, r *http.Request) {
 						// The owner's turn names the same folder, so a function saves its output in one place for everyone.
 						if folder := outputFolder; folder != "" {
 							if err := createWorkspaceFolder(r.Context(), strings.TrimSuffix(folder, "/")); err != nil {
-								log.Printf("[AGENT PROFILE FOLDER GUARD] Output folder %s not created: %v", folder, err)
+								log.Printf("[AGENT_PROFILE_FOLDER_GUARD] Output folder %s not created: %v", folder, err)
 							} else {
 								ownerOutput = folder
 							}
@@ -4553,9 +4553,9 @@ func (api *StreamingAPI) handleQuery(w http.ResponseWriter, r *http.Request) {
 						workspace.SetSessionSandbox(sessionID, true, sandbox.NetworkDisabled())
 					}
 					if hostDownloads := common.GrantSessionCDPHostDownloadsReadWrite(sessionID, hostDownloadsBrowserMode(req)); hostDownloads != "" {
-						log.Printf("[AGENT PROFILE FOLDER GUARD] Added read-write CDP host Downloads: %s", hostDownloads)
+						log.Printf("[AGENT_PROFILE_FOLDER_GUARD] Added read-write CDP host Downloads: %s", hostDownloads)
 					}
-					log.Printf("[AGENT PROFILE FOLDER GUARD] Applied project restriction (profile=%s workspace=%s read-only=%v)", resolvedProfile.Definition.ID, profileWrite, profileReadOnly)
+					log.Printf("[AGENT_PROFILE_FOLDER_GUARD] Applied project restriction (profile=%s workspace=%s read-only=%v)", resolvedProfile.Definition.ID, profileWrite, profileReadOnly)
 				} else {
 					additionalFolders := append([]string{}, resolvedGrants.WriteFolders...)
 					additionalFolders = append(additionalFolders, fileContextWriteFolders...)
@@ -4845,7 +4845,7 @@ func (api *StreamingAPI) handleQuery(w http.ResponseWriter, r *http.Request) {
 				resolvedProfile.ToolCallerClaims = GetUserFromContext(r.Context())
 			}
 			if err := api.registerAgentProfileTools(llmAgent, toolGate, resolvedProfile, currentUserID, sessionID, req.SelectedFolder, crewReadOnly, req); err != nil {
-				logfWithContext(queryLogCtx, "[AGENT PROFILE] Failed to register tools: %v", err)
+				logfWithContext(queryLogCtx, "[AGENT_PROFILE] Failed to register tools: %v", err)
 				sendError(fmt.Sprintf("Failed to register agent profile tools: %v", err), true)
 				return
 			}
@@ -4875,7 +4875,7 @@ func (api *StreamingAPI) handleQuery(w http.ResponseWriter, r *http.Request) {
 				req,
 				crewReadOnly || currentUserIsReadOnly,
 			); err != nil {
-				logfWithContext(queryLogCtx, "[AGENT PROFILE] Failed to register workflow runtime: %v", err)
+				logfWithContext(queryLogCtx, "[AGENT_PROFILE] Failed to register workflow runtime: %v", err)
 				sendError(fmt.Sprintf("Failed to register agent profile workflow runtime: %v", err), true)
 				return
 			}
@@ -5093,7 +5093,7 @@ func (api *StreamingAPI) handleQuery(w http.ResponseWriter, r *http.Request) {
 					sendError(fmt.Sprintf("Failed to apply agent profile prompt: %v", err), true)
 					return
 				}
-				logfWithContext(queryLogCtx, "[AGENT PROFILE] Applied %s@%d system prompt", resolvedProfile.Definition.ID, resolvedProfile.Definition.Version)
+				logfWithContext(queryLogCtx, "[AGENT_PROFILE] Applied %s@%d system prompt", resolvedProfile.Definition.ID, resolvedProfile.Definition.Version)
 				if isProjectProfileID(resolvedProfile.Definition.ID) && (chatWorkingDir != sharedChatWorkingDir || chatRuntimeDir != "") {
 					if err := llmAgent.AddInstructions(crewCLIWorkspaceInstructions(chatWorkingFolder)); err != nil {
 						sendError(fmt.Sprintf("Failed to apply project runtime instructions: %v", err), true)
@@ -5620,7 +5620,7 @@ func (api *StreamingAPI) handleQuery(w http.ResponseWriter, r *http.Request) {
 
 		// Note: User message is added by StreamWithEvents internally, no need to add it here
 
-		log.Printf("[AGENT DEBUG] Starting agent processing for query %s", queryID)
+		log.Printf("[AGENT_DEBUG] Starting agent processing for query %s", queryID)
 
 		// Create a cancellable context for agent execution using background context
 		// This prevents the agent from being canceled when the HTTP request ends
@@ -6027,22 +6027,21 @@ func (api *StreamingAPI) handleQuery(w http.ResponseWriter, r *http.Request) {
 		agentCtx = automaticContinuePresentation(agentCtx, req, chatQuery)
 		textChan, err := llmAgent.StreamWithEvents(agentCtx, chatQuery)
 		if err != nil {
-			logfWithContext(queryLogCtx, "[AGENT DEBUG] llmAgent.StreamWithEvents() error: %v", err)
+			logfWithContext(queryLogCtx, "[AGENT_DEBUG] llmAgent.StreamWithEvents() error: %v", err)
 			sendError(fmt.Sprintf("Failed to start streaming: %v", err), true)
 			return
 		}
 		events.TurnSpeedStep(sessionID, "history_stream")
 		logfWithContext(queryLogCtx, "[LATENCY_DEBUG] T+%dms | StreamWithEvents channel opened | queryID=%s", time.Since(startTime).Milliseconds(), queryID)
-		log.Printf("[AGENT DEBUG] llmAgent.StreamWithEvents() started successfully for query %s", queryID)
+		log.Printf("[AGENT_DEBUG] llmAgent.StreamWithEvents() started successfully for query %s", queryID)
 
 		// Stream response chunks with enhanced error handling
 		chunkCount := 0
 		streamWaitStartedAt := time.Now()
 
-		log.Printf("[AGENT DEBUG] Entering streaming loop for query %s", queryID)
+		log.Printf("[AGENT_DEBUG] Entering streaming loop for query %s", queryID)
 		log.Printf("[COMPLETION_TRACE] stage=agentworks_stream_wait_started session=%q query=%q", sessionID, queryID)
 		_, _ = drainTurnTextStream(agentCtx, textChan, func(chunk string) {
-			log.Printf("[AGENT DEBUG] raw chunk (len=%d): %s", len(chunk), chunk)
 			chunkCount++
 
 			// Note: Chunks are processed by the agent internally, no manual accumulation needed
@@ -6080,7 +6079,7 @@ func (api *StreamingAPI) handleQuery(w http.ResponseWriter, r *http.Request) {
 
 		log.Printf("[COMPLETION_TRACE] stage=agentworks_stream_closed session=%q query=%q chunks=%d elapsed=%s", sessionID, queryID, chunkCount, time.Since(streamWaitStartedAt).Round(time.Millisecond))
 		log.Printf("[STREAMING_LIFECYCLE] StreamWithEvents completed | session=%s chunks=%d duration=%dms", sessionID, chunkCount, time.Since(startTime).Milliseconds())
-		log.Printf("[AGENT DEBUG] After streaming loop, streamCtx.Err(): %v", streamCtx.Err())
+		log.Printf("[AGENT_DEBUG] After streaming loop, streamCtx.Err(): %v", streamCtx.Err())
 		if agentCtx.Err() == nil {
 			// The reply is complete: the changed-files card need not wait for
 			// the transcript save below.
@@ -6340,7 +6339,7 @@ func (api *StreamingAPI) handleQuery(w http.ResponseWriter, r *http.Request) {
 
 		// Note: Completion events are emitted by the underlying agent, no need for server-level events
 
-		log.Printf("[AGENT DEBUG] Query %s completed successfully", queryID)
+		log.Printf("[AGENT_DEBUG] Query %s completed successfully", queryID)
 	}(chatReq)
 }
 

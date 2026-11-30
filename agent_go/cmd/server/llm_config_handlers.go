@@ -754,7 +754,6 @@ func filterDefaultPublishedLLMs(list []map[string]interface{}) []map[string]inte
 // handleGetLLMDefaults returns default LLM configurations from environment variables.
 // When LLM_CONFIG_LOCKED=true (or specific provider is locked), api_key and endpoint are stripped.
 func (api *StreamingAPI) handleGetLLMDefaults(w http.ResponseWriter, r *http.Request) {
-	log.Printf("Received request for LLM defaults")
 	defaults := llm.GetLLMDefaults()
 	availableModels := make(map[string][]string, len(defaults.AvailableModels))
 	for provider, models := range defaults.AvailableModels {

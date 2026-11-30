@@ -34,12 +34,15 @@ func (m *agentMessageMutex) Unlock() {
 	hold, caller, wait := time.Since(m.acquired), m.caller, m.wait
 	m.mu.Unlock()
 	if wait > time.Second {
-		log.Printf("[AGENT-MESSAGE-LOCK] wait caller=%s duration=%s", caller, wait.Round(time.Millisecond))
+		log.Printf("[AGENT_MESSAGE_LOCK] wait caller=%s duration=%s", caller, wait.Round(time.Millisecond))
 	}
 	if hold > time.Second {
-		log.Printf("[AGENT-MESSAGE-LOCK] hold caller=%s duration=%s", caller, hold.Round(time.Millisecond))
+		log.Printf("[AGENT_MESSAGE_LOCK] hold caller=%s duration=%s", caller, hold.Round(time.Millisecond))
 	}
 }
+
+// A busy mailbox reader is reported at most once per window.
+const agentMailboxReadWindow = 10 * time.Minute
 
 // Count read callers even when warm-cache operations are below the slow-log
 // threshold. Only source function names and counts are recorded.
@@ -71,10 +74,10 @@ func agentMailboxReadCaller() string {
 		count.since = now
 	}
 	count.calls++
-	if elapsed := now.Sub(count.since); elapsed >= time.Minute {
+	if elapsed := now.Sub(count.since); elapsed >= agentMailboxReadWindow {
 		// Only a caller reading more than once a second is worth a line; normal polling stays quiet.
-		if count.calls >= 60 {
-			log.Printf("[AGENT-MAILBOX-READS] caller=%s calls=%d window_ms=%d", caller, count.calls, elapsed.Milliseconds())
+		if count.calls >= int(agentMailboxReadWindow.Seconds()) {
+			log.Printf("[AGENT_MAILBOX_READS] caller=%s calls=%d window_ms=%d", caller, count.calls, elapsed.Milliseconds())
 		}
 		count.since, count.calls = now, 0
 	}

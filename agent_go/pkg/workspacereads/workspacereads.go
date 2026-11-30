@@ -1,6 +1,6 @@
 // Package workspacereads counts reads from the workspace API so the logs show
-// which files and which code cause them (PLAT-746-853). Each minute with reads
-// logs one [WORKSPACE_READS] summary: the busiest files and the functions that
+// which files and which code cause them (PLAT-746-853). A minute in which one caller
+// reads at least busyCallerReads times logs one [WORKSPACE_READS] summary: the busiest files and the functions that
 // read them. A request's own reads are counted on its context, for the slow
 // request line.
 package workspacereads
@@ -127,7 +127,7 @@ func shortName(name string) string {
 	return name
 }
 
-// StartSummary logs a summary every interval while reads happen.
+// StartSummary logs a summary for each interval with a busy caller.
 func StartSummary(interval time.Duration, logf func(format string, args ...any)) {
 	once.Do(func() {
 		go func() {
@@ -138,7 +138,7 @@ func StartSummary(interval time.Duration, logf func(format string, args ...any))
 				snapshotFiles, snapshotCallers, snapshotTotal := files, callers, total
 				files, callers, total = map[string]*tally{}, map[string]*tally{}, tally{}
 				mu.Unlock()
-				if snapshotTotal.count == 0 {
+				if !busy(snapshotCallers) {
 					continue
 				}
 				ms := time.Duration(snapshotTotal.nanos).Milliseconds()
@@ -148,6 +148,19 @@ func StartSummary(interval time.Duration, logf func(format string, args ...any))
 			}
 		}()
 	})
+}
+
+// A summary is written only when one caller read at least this often in the interval (about the busiest tenth of
+// minutes on a busy server); ordinary polling stays quiet.
+const busyCallerReads = 100
+
+func busy(callers map[string]*tally) bool {
+	for _, t := range callers {
+		if t.count >= busyCallerReads {
+			return true
+		}
+	}
+	return false
 }
 
 func top(m map[string]*tally, n int) string {

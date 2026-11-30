@@ -128,7 +128,7 @@ func (api *StreamingAPI) handleAppAgentRegistration(w http.ResponseWriter, r *ht
 			}
 			if out, handled, err := api.externalAgentTeamSend(r, claims, args); handled {
 				if err != nil {
-					log.Printf("[AGENT-APP] team send refused caller=%s agent=%s", claims.UserID, externalArg(args, "agent_name"))
+					log.Printf("[AGENT_APP] team send refused caller=%s agent=%s", claims.UserID, externalArg(args, "agent_name"))
 					externalCommunicationError(w, 400, "message_refused", err)
 					return
 				}
@@ -153,7 +153,7 @@ func (api *StreamingAPI) handleAppAgentRegistration(w http.ResponseWriter, r *ht
 				} else if publicOnly {
 					reason = "visitor_turn"
 				}
-				log.Printf("[AGENT-APP] send refused caller=%s team_agent=%s named_agent=%s reason=%s", claims.UserID, resolved.TeamAgentID, resolved.NamedAgentID, reason)
+				log.Printf("[AGENT_APP] send refused caller=%s team_agent=%s named_agent=%s reason=%s", claims.UserID, resolved.TeamAgentID, resolved.NamedAgentID, reason)
 				externalError(w, 404, "not_found", "Named agent unavailable or access denied.")
 				return
 			}

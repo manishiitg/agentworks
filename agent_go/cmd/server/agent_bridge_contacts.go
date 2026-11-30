@@ -214,6 +214,6 @@ func requireCurrentBridgeInbox(ctx context.Context, id string) error {
 			return nil
 		}
 	}
-	log.Printf("[AGENT-MESSAGE] action=refused reason=retired_thread")
+	log.Printf("[AGENT_MESSAGE] action=refused reason=retired_thread")
 	return fmt.Errorf("This peer route is retired; use an AgentBridge address from list_agents")
 }

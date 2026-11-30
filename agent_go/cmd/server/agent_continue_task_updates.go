@@ -143,7 +143,7 @@ func (api *StreamingAPI) forwardUnsentAgentTaskFinal(session string) {
 			}
 			agentMessageMu.Unlock()
 			if saved {
-				log.Printf("[AGENT-MESSAGE] event=final_text_forwarded thread=%s task=%s message=%s", c.ID, request.ID, update.ID)
+				log.Printf("[AGENT_MESSAGE] event=final_text_forwarded thread=%s task=%s message=%s", c.ID, request.ID, update.ID)
 				api.kickAgentMessages(c.ID)
 			}
 		}

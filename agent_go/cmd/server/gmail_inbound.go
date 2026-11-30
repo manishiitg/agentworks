@@ -31,12 +31,12 @@ func (api *StreamingAPI) initGmailInbound(router *mux.Router) func() {
 	}
 	root, err := workflowCLIStateRoot()
 	if err != nil {
-		log.Printf("[AGENT-INBOX] state unavailable")
+		log.Printf("[AGENT_INBOX] state unavailable")
 		return func() {}
 	}
 	store, err := gmailinbound.Open(filepath.Join(root, "gmail-inbound", "user-agent-email.db"))
 	if err != nil {
-		log.Printf("[AGENT-INBOX] store unavailable: %v", err)
+		log.Printf("[AGENT_INBOX] store unavailable: %v", err)
 		return func() {}
 	}
 	service := &gmailinbound.Service{Store: store, Client: func(ctx context.Context, m gmailinbound.Mailbox) (gmailinbound.Client, error) {
@@ -56,7 +56,7 @@ func (api *StreamingAPI) initGmailInbound(router *mux.Router) func() {
 	ctx, cancel := context.WithCancel(context.Background())
 	// Reconcile Crew receiving settings before workers can use persisted inbox rows.
 	if err := api.syncAgentEmailInboxes(ctx); err != nil {
-		log.Printf("[AGENT-INBOX] inventory needs attention: %v", err)
+		log.Printf("[AGENT_INBOX] inventory needs attention: %v", err)
 	}
 	service.Start(ctx)
 	var wg sync.WaitGroup
@@ -67,7 +67,7 @@ func (api *StreamingAPI) initGmailInbound(router *mux.Router) func() {
 		defer ticker.Stop()
 		for {
 			if err := api.syncAgentEmailInboxes(ctx); err != nil && ctx.Err() == nil {
-				log.Printf("[AGENT-INBOX] inventory needs attention: %v", err)
+				log.Printf("[AGENT_INBOX] inventory needs attention: %v", err)
 			}
 			select {
 			case <-ctx.Done():

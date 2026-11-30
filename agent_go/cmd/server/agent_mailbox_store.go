@@ -147,7 +147,7 @@ func openAgentMailbox(docsRoot string) (*agentMailbox, error) {
 			if importErr != nil {
 				return nil, fmt.Errorf("mailbox import: %w", importErr)
 			}
-			log.Printf("[AGENT-MAILBOX-IMPORT] imported=%t conversations=%d messages=%d delivered=%d agents=%d bytes=%d renamed=%d",
+			log.Printf("[AGENT_MAILBOX_IMPORT] imported=%t conversations=%d messages=%d delivered=%d agents=%d bytes=%d renamed=%d",
 				report.Imported, report.Conversations, report.Messages, report.Delivered, report.Agents, report.Bytes, len(report.Renamed))
 		}
 	}
@@ -194,7 +194,7 @@ func closeAgentMailbox() {
 	defer agentMailboxes.Unlock()
 	if mb := agentMailboxes.opened; mb != nil {
 		if err := mb.db.Close(); err != nil {
-			log.Printf("[AGENT-MAILBOX] close failed: %v", err)
+			log.Printf("[AGENT_MAILBOX] close failed: %v", err)
 		}
 	}
 }
@@ -519,7 +519,7 @@ func agentMailboxTiming(operation string, start time.Time, rows int, ioTime time
 		if len(caller) > 0 {
 			source = caller[0]
 		}
-		log.Printf("[AGENT-MAILBOX-TIMING] operation=%s rows=%d io_ms=%d total_ms=%d caller=%s", operation, rows, ioTime.Milliseconds(), elapsed.Milliseconds(), source)
+		log.Printf("[AGENT_MAILBOX_TIMING] operation=%s rows=%d io_ms=%d total_ms=%d caller=%s", operation, rows, ioTime.Milliseconds(), elapsed.Milliseconds(), source)
 	}
 }
 

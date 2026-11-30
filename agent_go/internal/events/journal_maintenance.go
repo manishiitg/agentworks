@@ -92,7 +92,7 @@ func (es *EventStore) RunDurableJournalMaintenance(cfg JournalMaintenanceConfig,
 	}
 	if cfg.MaxBytes > 0 && used > cfg.MaxBytes {
 		report.OverCap = true
-		log.Printf("[EventStore] ALERT structured journal over size cap used_bytes=%d cap_bytes=%d; compacting oldest rows first", used, cfg.MaxBytes)
+		log.Printf("[EVENT_STORE] ALERT structured journal over size cap used_bytes=%d cap_bytes=%d; compacting oldest rows first", used, cfg.MaxBytes)
 		for _, age := range sizeGuardAges {
 			if age >= cfg.CompactAfter {
 				continue
@@ -108,7 +108,7 @@ func (es *EventStore) RunDurableJournalMaintenance(cfg JournalMaintenanceConfig,
 			}
 		}
 		if used > cfg.MaxBytes {
-			log.Printf("[EventStore] ALERT structured journal still over size cap after compaction used_bytes=%d cap_bytes=%d", used, cfg.MaxBytes)
+			log.Printf("[EVENT_STORE] ALERT structured journal still over size cap after compaction used_bytes=%d cap_bytes=%d", used, cfg.MaxBytes)
 		}
 	}
 	needsVacuum, err := journal.Reclaim()
@@ -128,9 +128,9 @@ func (es *EventStore) runJournalMaintenanceLoop(cfg JournalMaintenanceConfig) {
 		case <-timer.C:
 			report, err := es.RunDurableJournalMaintenance(cfg, time.Now())
 			if err != nil {
-				log.Printf("[EventStore] structured journal maintenance failed: %v", err)
+				log.Printf("[EVENT_STORE] structured journal maintenance failed: %v", err)
 			} else {
-				log.Printf("[EventStore] structured journal maintenance compacted=%d used_bytes=%d over_cap=%t needs_one_time_vacuum=%t",
+				log.Printf("[EVENT_STORE] structured journal maintenance compacted=%d used_bytes=%d over_cap=%t needs_one_time_vacuum=%t",
 					report.Compacted, report.UsedBytes, report.OverCap, report.NeedsFullVacuum)
 			}
 			timer.Reset(cfg.Interval)

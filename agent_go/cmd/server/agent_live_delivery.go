@@ -180,7 +180,7 @@ func recordNamedAgentActivity(ctx context.Context, agentID, attachmentID string,
 	defer cancel()
 	s, err := readAgentMessageSnapshot(ctx)
 	if err != nil {
-		log.Printf("[AGENT-PRESENCE] check=read status=failed agent=%s class=%s", agentID, agentDeliveryErrorClass(err))
+		log.Printf("[AGENT_PRESENCE] check=read status=failed agent=%s class=%s", agentID, agentDeliveryErrorClass(err))
 		return
 	}
 	for _, a := range s.Agents {
@@ -198,13 +198,13 @@ func recordNamedAgentActivity(ctx context.Context, agentID, attachmentID string,
 			return
 		}
 		if err := recordAgentPresence(ctx, agentID, now); err != nil {
-			log.Printf("[AGENT-PRESENCE] check=save status=failed agent=%s class=%s", agentID, agentDeliveryErrorClass(err))
+			log.Printf("[AGENT_PRESENCE] check=save status=failed agent=%s class=%s", agentID, agentDeliveryErrorClass(err))
 			return
 		}
 		agentLiveEvents.Lock()
 		agentLiveEvents.lastRecorded[agentID] = now
 		agentLiveEvents.Unlock()
-		log.Printf("[AGENT-PRESENCE] status=recorded agent=%s last_online_at=%s", agentID, now.Format(time.RFC3339Nano))
+		logOnChange("agent_presence|"+agentID, "[AGENT_PRESENCE] status=recorded agent=%s", agentID)
 		return
 	}
 }
@@ -446,21 +446,21 @@ func (api *StreamingAPI) externalAgentAttachment(w http.ResponseWriter, r *http.
 		go crewTeamTerminalActivityChanged(context.WithoutCancel(r.Context()), *a)
 	}
 	if d := startupDiagnostic; d != nil {
-		log.Printf("[AGENT-STARTUP] id=%s account=%s attachment=%s at=%s version=%s build=%s os=%s arch=%s cause=%s executable_sha256=%s", d.ID, a.UserID, a.Attachment.ID, d.At.Format(time.RFC3339Nano), d.Version, d.Build, d.OS, d.Arch, d.Cause, d.ExecutableSHA256)
+		log.Printf("[AGENT_STARTUP] id=%s account=%s attachment=%s at=%s version=%s build=%s os=%s arch=%s cause=%s executable_sha256=%s", d.ID, a.UserID, a.Attachment.ID, d.At.Format(time.RFC3339Nano), d.Version, d.Build, d.OS, d.Arch, d.Cause, d.ExecutableSHA256)
 	}
 	out := map[string]any{"agent_id": a.ID, "agent_name": a.Name, "label": agentLabel(*a), "purpose": a.Purpose, "examples": a.Examples, "status": externalArg(args, "action") + "ed"}
 	if externalArg(args, "action") == "attach" {
-		log.Printf("[AGENT-ATTACH] agent=%s account=%s previous=%s attachment=%s provider=%s session=%s", a.ID, a.UserID, previousAttachment, a.Attachment.ID, a.Attachment.Provider, a.Attachment.SessionID)
+		log.Printf("[AGENT_ATTACH] agent=%s account=%s previous=%s attachment=%s provider=%s session=%s", a.ID, a.UserID, previousAttachment, a.Attachment.ID, a.Attachment.Provider, a.Attachment.SessionID)
 	}
 	if externalArg(args, "action") == "label" {
-		log.Printf("[AGENT-LABEL] agent=%s attachment=%s route=%s status=updated", a.ID, a.Attachment.ID, a.Attachment.DeliveryRoute)
+		log.Printf("[AGENT_LABEL] agent=%s attachment=%s route=%s status=updated", a.ID, a.Attachment.ID, a.Attachment.DeliveryRoute)
 	}
 	if externalArg(args, "action") == "ack" {
 		out["delivery"] = ackDelivery
 		out["message_id"] = externalArg(args, "message_id")
-		log.Printf("[AGENT-MESSAGE-ACK] message=%s agent=%s attachment=%s delivery=%s transport=%s repeated=%t", externalArg(args, "message_id"), a.Name, a.Attachment.ID, ackDelivery, externalArg(args, "transport"), receiptUnchanged)
+		log.Printf("[AGENT_MESSAGE_ACK] message=%s agent=%s attachment=%s delivery=%s transport=%s repeated=%t", externalArg(args, "message_id"), a.Name, a.Attachment.ID, ackDelivery, externalArg(args, "transport"), receiptUnchanged)
 		if ackDelivery == "delivered" && !receiptUnchanged {
-			log.Printf("[AGENT-MESSAGE] action=delivered kind=%s message=%s agent=%s woke=%t", ackKind, externalArg(args, "message_id"), a.ID, ackWoke)
+			log.Printf("[AGENT_MESSAGE] action=delivered kind=%s message=%s agent=%s woke=%t", ackKind, externalArg(args, "message_id"), a.ID, ackWoke)
 		}
 	}
 	if a.Attachment != nil {
@@ -508,7 +508,7 @@ func (api *StreamingAPI) handleAgentEvents(w http.ResponseWriter, r *http.Reques
 	}
 	a, _, err := currentAgentAttachment(r.Context(), claims, name, id)
 	if err != nil {
-		log.Printf("[AGENT-STREAM] refused agent_name=%q attachment=%s reason=%q", name, id, err.Error())
+		log.Printf("[AGENT_STREAM] refused agent_name=%q attachment=%s reason=%q", name, id, err.Error())
 		externalError(w, 403, "attachment_refused", "Exact attachment unavailable or access denied.")
 		return
 	}
@@ -526,14 +526,14 @@ func (api *StreamingAPI) handleAgentEvents(w http.ResponseWriter, r *http.Reques
 	agentLiveEvents.Lock()
 	if previous := agentLiveEvents.online[a.ID]; previous != nil && previous.cancel != nil {
 		previous.cancel()
-		log.Printf("[AGENT-STREAM] replaced agent=%s old=%s new=%s", a.ID, previous.attachmentID, id)
+		log.Printf("[AGENT_STREAM] replaced agent=%s old=%s new=%s", a.ID, previous.attachmentID, id)
 	}
-	log.Printf("[AGENT-STREAM] connected agent=%s attachment=%s", a.ID, id)
+	log.Printf("[AGENT_STREAM] connected agent=%s attachment=%s", a.ID, id)
 	agentLiveEvents.online[a.ID] = stream
 	agentLiveEvents.Unlock()
 	recordNamedAgentActivity(r.Context(), a.ID, id, true)
 	defer func() {
-		log.Printf("[AGENT-STREAM] disconnected agent=%s attachment=%s", a.ID, id)
+		log.Printf("[AGENT_STREAM] disconnected agent=%s attachment=%s", a.ID, id)
 		agentLiveEvents.Lock()
 		if agentLiveEvents.online[a.ID] == stream {
 			delete(agentLiveEvents.online, a.ID)
@@ -629,7 +629,7 @@ func (api *StreamingAPI) handleAgentEvents(w http.ResponseWriter, r *http.Reques
 			}
 			lastHint = latest
 			lastQueueHint = queueReady
-			log.Printf("[AGENT-STREAM] inbox_changed agent=%s attachment=%s sequence=%d", a.ID, id, latest)
+			log.Printf("[AGENT_STREAM] inbox_changed agent=%s attachment=%s sequence=%d", a.ID, id, latest)
 		}
 		if queueReady == "" {
 			lastQueueHint = ""
@@ -699,7 +699,7 @@ func (api *StreamingAPI) validateAgentInboxMessages(w http.ResponseWriter, r *ht
 					if transientAgentInboxFailure(w, r.Context(), err) {
 						return
 					}
-					log.Printf("[AGENT-INBOX] action=refused message=%s rule=share_sender class=%s", m.ID, agentAdmissionErrorClass(err))
+					log.Printf("[AGENT_INBOX] action=refused message=%s rule=share_sender class=%s", m.ID, agentAdmissionErrorClass(err))
 					reasons[id] = "share_check_failed"
 					continue
 				}
@@ -707,7 +707,7 @@ func (api *StreamingAPI) validateAgentInboxMessages(w http.ResponseWriter, r *ht
 					if transientAgentInboxFailure(w, r.Context(), err) {
 						return
 					}
-					log.Printf("[AGENT-INBOX] action=refused message=%s rule=receiver_peer_authorization class=%s", m.ID, agentAdmissionErrorClass(err))
+					log.Printf("[AGENT_INBOX] action=refused message=%s rule=receiver_peer_authorization class=%s", m.ID, agentAdmissionErrorClass(err))
 					reasons[id] = "sender_authorization_failed"
 					continue
 				}
@@ -737,7 +737,7 @@ func (api *StreamingAPI) validateAgentInboxMessages(w http.ResponseWriter, r *ht
 		}
 		held[reason]++
 		if validateLogDue(id, reason, time.Now()) {
-			log.Printf("[AGENT-MESSAGE-VALIDATE] left out message=%s agent=%s attachment=%s reason=%s request_id=%q", id, a.Name, a.Attachment.ID, reason, r.Header.Get("X-Request-ID"))
+			log.Printf("[AGENT_MESSAGE_VALIDATE] left out message=%s agent=%s attachment=%s reason=%s request_id=%q", id, a.Name, a.Attachment.ID, reason, r.Header.Get("X-Request-ID"))
 		}
 	}
 	if _, _, err = currentAgentAttachment(r.Context(), live, a.Name, a.Attachment.ID); err != nil {

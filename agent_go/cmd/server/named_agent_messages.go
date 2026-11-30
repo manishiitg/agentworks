@@ -694,7 +694,7 @@ func (api *StreamingAPI) readNamedAgentMessages(ctx context.Context, claims *Use
 				next = items[len(items)-1]["sequence"].(int)
 			}
 			out := map[string]interface{}{"agent_name": a.Name, "messages": items, "next_cursor": next, "request_tasks": taskStates}
-			log.Printf("[AGENT-READ] scope=mailbox agent=%s after=%d returned=%d next=%d", a.ID, after, len(items), next)
+			log.Printf("[AGENT_READ] scope=mailbox agent=%s after=%d returned=%d next=%d", a.ID, after, len(items), next)
 			if agentUpdateNeeded(a) {
 				out["update_notice"] = cliUpdateNotice
 			}
