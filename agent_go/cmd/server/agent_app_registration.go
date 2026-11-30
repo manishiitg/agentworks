@@ -107,7 +107,7 @@ func (api *StreamingAPI) handleAppAgentRegistration(w http.ResponseWriter, r *ht
 		}
 		out, err := crewTeamReadChat(r.Context(), claims.UserID, externalArg(args, "target"), args)
 		if err != nil {
-			externalCommunicationError(w, 403, "history_refused", err)
+			externalCommunicationError(w, crewTeamChatReadStatus(err), "history_refused", err)
 			return
 		}
 		externalJSON(w, out)

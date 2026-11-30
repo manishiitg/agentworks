@@ -15,6 +15,12 @@ import (
 )
 
 func parseClaudeTranscriptMessages(reader io.Reader, turnStart time.Time, includeInputs bool) []llmtypes.MessageContent {
+	out, _ := parseClaudeTranscriptMessagesTimed(reader, turnStart, includeInputs)
+	return out
+}
+
+// parseClaudeTranscriptMessagesTimed also returns when each message was written (zero when the row has no time).
+func parseClaudeTranscriptMessagesTimed(reader io.Reader, turnStart time.Time, includeInputs bool) ([]llmtypes.MessageContent, []time.Time) {
 	lineage := &nativereplies.ClaudeLineage{}
 	scanner := bufio.NewScanner(reader)
 	scanner.Buffer(make([]byte, 64*1024), 16*1024*1024)
@@ -46,6 +52,7 @@ func parseClaudeTranscriptMessages(reader io.Reader, turnStart time.Time, includ
 	// MessageContent at the first sighting (preserving chronological
 	// position in `out`).
 	var out []llmtypes.MessageContent
+	var times []time.Time
 	type pendingGroup struct {
 		index int // position in out where this group's MessageContent lives
 	}
@@ -57,6 +64,7 @@ func parseClaudeTranscriptMessages(reader io.Reader, turnStart time.Time, includ
 			continue
 		}
 		root := lineage.Observe(scanner.Bytes())
+		at, _ := time.Parse(time.RFC3339Nano, e.Timestamp)
 		if !turnStart.IsZero() && e.Timestamp != "" {
 			if ts, err := time.Parse(time.RFC3339Nano, e.Timestamp); err == nil && ts.Before(turnStart) {
 				continue
@@ -86,6 +94,7 @@ func parseClaudeTranscriptMessages(reader io.Reader, turnStart time.Time, includ
 					Role:  llmtypes.ChatMessageTypeAI,
 					Parts: parts,
 				})
+				times = append(times, at)
 				continue
 			}
 			if g, ok := groups[am.ID]; ok {
@@ -100,6 +109,7 @@ func parseClaudeTranscriptMessages(reader io.Reader, turnStart time.Time, includ
 				Role:  llmtypes.ChatMessageTypeAI,
 				Parts: parts,
 			})
+			times = append(times, at)
 
 		case "user":
 			var um userMessage
@@ -116,12 +126,14 @@ func parseClaudeTranscriptMessages(reader io.Reader, turnStart time.Time, includ
 				var text string
 				if includeInputs && json.Unmarshal(um.Content, &text) == nil && text != "" {
 					out = append(out, llmtypes.MessageContent{Role: llmtypes.ChatMessageTypeHuman, Parts: []llmtypes.ContentPart{llmtypes.TextContent{Text: text}}})
+					times = append(times, at)
 				}
 				continue
 			}
 			for _, b := range blocks {
 				if includeInputs && b.Type == "text" && b.Text != "" {
 					out = append(out, llmtypes.MessageContent{Role: llmtypes.ChatMessageTypeHuman, Parts: []llmtypes.ContentPart{llmtypes.TextContent{Text: b.Text}}})
+					times = append(times, at)
 				}
 				if b.Type != "tool_result" {
 					continue
@@ -135,10 +147,11 @@ func parseClaudeTranscriptMessages(reader io.Reader, turnStart time.Time, includ
 						},
 					},
 				})
+				times = append(times, at)
 			}
 		}
 	}
-	return out
+	return out, times
 }
 
 // claudeCompletedTranscriptResponse describes whether Claude's session JSONL
@@ -462,4 +475,15 @@ func ReadTranscriptFile(path string) ([]llmtypes.MessageContent, error) {
 	}
 	defer f.Close()
 	return parseClaudeTranscriptMessages(f, time.Time{}, true), nil
+}
+
+// ReadTranscriptFileTimed is ReadTranscriptFile plus when each message was written (zero when unknown).
+func ReadTranscriptFileTimed(path string) ([]llmtypes.MessageContent, []time.Time, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer f.Close()
+	out, times := parseClaudeTranscriptMessagesTimed(f, time.Time{}, true)
+	return out, times, nil
 }

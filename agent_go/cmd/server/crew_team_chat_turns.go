@@ -4,7 +4,9 @@ import (
 	"fmt"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/manishiitg/coding-agent-loop/agent_go/internal/redaction"
 	"github.com/manishiitg/multi-llm-provider-go/llmtypes"
@@ -23,12 +25,24 @@ const (
 	crewTeamTurnReplyShort   = 800
 	crewTeamTurnRequestShort = 160
 	crewTeamTurnKeep         = 4000 // asked and reply kept per turn; the full turn is read from its lines
+	crewTeamTurnRequestsMax  = 200  // requests=true lists at most this many
+	crewTeamTurnShortAsk     = 40   // a request this short ("yes, do it") shows the end of the question it answers
+	crewTeamTurnBefore       = 200
 )
+
+// crewTeamChatArgError is a read the caller asked for wrongly (a bad regex, a turn out of range): a bad request,
+// not an access refusal.
+type crewTeamChatArgError struct{ error }
+
+func crewTeamChatArg(format string, args ...any) error {
+	return crewTeamChatArgError{fmt.Errorf(format, args...)}
+}
 
 // crewTeamChatTurn indexes one turn into the numbered lines: lines[start:end].
 type crewTeamChatTurn struct {
 	start, end int
-	agent      bool // started by another agent's message, not the person
+	agent      bool      // started by another agent's message, not the person
+	at         time.Time // when it was asked (zero when the chat kept no time for it)
 	asked      string
 	reply      string
 	tools      []string
@@ -37,6 +51,7 @@ type crewTeamChatTurn struct {
 // crewTeamChatTurnView is one turn in short: what was asked, the agent's last reply and which tools it used.
 type crewTeamChatTurnView struct {
 	Turn  int    `json:"turn"`
+	At    string `json:"at,omitempty"`
 	From  string `json:"from"`
 	Asked string `json:"asked,omitempty"`
 	Reply string `json:"reply,omitempty"`
@@ -45,11 +60,15 @@ type crewTeamChatTurnView struct {
 
 type crewTeamChatRequest struct {
 	Turn  int    `json:"turn"`
+	At    string `json:"at,omitempty"`
 	Asked string `json:"asked"`
+	// Before is the end of the agent's previous reply when the request is a short answer to it ("yes, do it").
+	Before string `json:"before,omitempty"`
 }
 
 type crewTeamChatFullTurn struct {
 	Turn       int    `json:"turn"`
+	At         string `json:"at,omitempty"`
 	From       string `json:"from"`
 	Text       string `json:"text"`
 	NextOffset int    `json:"next_offset,omitempty"`
@@ -57,6 +76,7 @@ type crewTeamChatFullTurn struct {
 
 type crewTeamChatMatch struct {
 	Turn    int    `json:"turn"`
+	At      string `json:"at,omitempty"`
 	From    string `json:"from"`
 	Asked   string `json:"asked,omitempty"`
 	Snippet string `json:"snippet"`
@@ -70,26 +90,33 @@ type crewTeamChatSearchResult struct {
 
 // crewTeamChatTurns groups a chat into turns, indexed into the lines chatHistoryLines numbers from the same history
 // (one line per non-system message).
-func crewTeamChatTurns(history []llmtypes.MessageContent) []crewTeamChatTurn {
+func crewTeamChatTurns(history []llmtypes.MessageContent, times []time.Time) []crewTeamChatTurn {
 	var turns []crewTeamChatTurn
 	line := 0
-	for _, m := range history {
+	for i, m := range history {
 		role := strings.ToLower(string(m.Role))
 		if role == "system" {
 			continue
+		}
+		var at time.Time
+		if i < len(times) {
+			at = times[i]
 		}
 		text := crewTeamMessageText(m)
 		if asked, ok := crewTeamTurnAsk(role, text); ok || len(turns) == 0 {
 			if len(turns) > 0 {
 				turns[len(turns)-1].end = line
 			}
-			turns = append(turns, crewTeamChatTurn{start: line, agent: crewTeamFromAgent(asked), asked: crewTeamKeep(asked)})
+			turns = append(turns, crewTeamChatTurn{start: line, agent: crewTeamFromAgent(asked), asked: crewTeamKeep(asked), at: at})
 			if ok {
 				line++
 				continue
 			}
 		}
 		t := &turns[len(turns)-1]
+		if t.at.IsZero() {
+			t.at = at
+		}
 		if role == "ai" || role == "assistant" {
 			if strings.TrimSpace(text) != "" {
 				t.reply = crewTeamKeep(text)
@@ -161,8 +188,15 @@ func (t crewTeamChatTurn) from() string {
 	return "person"
 }
 
+func (t crewTeamChatTurn) when() string {
+	if t.at.IsZero() {
+		return ""
+	}
+	return t.at.UTC().Format(time.RFC3339)
+}
+
 func (t crewTeamChatTurn) view(n int) crewTeamChatTurnView {
-	return crewTeamChatTurnView{Turn: n, From: t.from(), Asked: crewTeamClip(t.asked, crewTeamTurnAskedShort), Reply: crewTeamClip(t.reply, crewTeamTurnReplyShort), Tools: crewTeamToolCounts(t.tools)}
+	return crewTeamChatTurnView{Turn: n, At: t.when(), From: t.from(), Asked: crewTeamClip(t.asked, crewTeamTurnAskedShort), Reply: crewTeamClip(t.reply, crewTeamTurnReplyShort), Tools: crewTeamToolCounts(t.tools)}
 }
 
 // crewTeamToolCounts: "Bash ×8, Read ×4", most used first.
@@ -194,7 +228,7 @@ func crewTeamChatOverview(turns []crewTeamChatTurn) (now []crewTeamChatTurnView,
 	}
 	for i := len(turns) - 1; i >= 0 && len(requests) < crewTeamTurnRequests; i-- {
 		if !turns[i].agent && turns[i].asked != "" {
-			requests = append(requests, crewTeamChatRequest{Turn: i + 1, Asked: crewTeamClip(turns[i].asked, crewTeamTurnRequestShort)})
+			requests = append(requests, crewTeamChatRequest{Turn: i + 1, At: turns[i].when(), Asked: crewTeamClip(turns[i].asked, crewTeamTurnRequestShort)})
 		}
 	}
 	for i, j := 0, len(requests)-1; i < j; i, j = i+1, j-1 {
@@ -203,29 +237,104 @@ func crewTeamChatOverview(turns []crewTeamChatTurn) (now []crewTeamChatTurnView,
 	return now, requests
 }
 
-// crewTeamChatRange reads limit turns from turn from (1-based); a negative from counts back from the newest.
-func crewTeamChatRange(turns []crewTeamChatTurn, from, limit int) ([]crewTeamChatTurnView, error) {
+// crewTeamChatWindow is a since/until filter on when a turn was asked; the zero window takes every turn.
+type crewTeamChatWindow struct{ since, until time.Time }
+
+func (w crewTeamChatWindow) set() bool { return !w.since.IsZero() || !w.until.IsZero() }
+
+func (w crewTeamChatWindow) has(t crewTeamChatTurn) bool {
+	if !w.set() {
+		return true
+	}
+	return !t.at.IsZero() && (w.since.IsZero() || !t.at.Before(w.since)) && (w.until.IsZero() || t.at.Before(w.until))
+}
+
+// crewTeamChatTime reads since/until: a date (2026-11-24), a time (RFC 3339) or an age back from now (90m, 36h, 7d).
+func crewTeamChatTime(value string, now time.Time) (time.Time, error) {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return time.Time{}, nil
+	}
+	if n, unit := strings.TrimRight(value, "dhm"), strings.TrimLeft(value, "0123456789"); n != "" && len(unit) == 1 {
+		if count, err := strconv.Atoi(n); err == nil && count >= 0 {
+			step := map[string]time.Duration{"d": 24 * time.Hour, "h": time.Hour, "m": time.Minute}[unit]
+			return now.Add(-time.Duration(count) * step), nil
+		}
+	}
+	if t, err := time.Parse(time.RFC3339, value); err == nil {
+		return t, nil
+	}
+	if t, err := time.Parse("2006-01-02", value); err == nil {
+		return t, nil
+	}
+	return time.Time{}, crewTeamChatArg("%q is not a time: use a date (2026-11-24), a time (2026-11-24T09:00:00Z) or an age (36h, 7d)", value)
+}
+
+// crewTeamChatRange reads limit turns from turn from (1-based); a negative from counts back from the newest. With a
+// window and no from, it starts at the window's first turn; turns outside the window are skipped.
+func crewTeamChatRange(turns []crewTeamChatTurn, from, limit int, w crewTeamChatWindow) ([]crewTeamChatTurnView, error) {
 	if limit <= 0 {
 		limit = crewTeamTurnRangeDefault
 	}
 	limit = min(limit, crewTeamTurnRangeMax)
+	if from == 0 {
+		from = 1
+	}
 	if from < 0 {
 		from = max(1, len(turns)+from+1)
 	}
 	if from < 1 || from > len(turns) {
-		return nil, fmt.Errorf("from must be between 1 and %d, or negative to count back from the newest turn", len(turns))
+		return nil, crewTeamChatArg("from must be between 1 and %d, or negative to count back from the newest turn", len(turns))
 	}
-	var out []crewTeamChatTurnView
+	out := []crewTeamChatTurnView{}
 	for i := from - 1; i < len(turns) && len(out) < limit; i++ {
-		out = append(out, turns[i].view(i+1))
+		if w.has(turns[i]) {
+			out = append(out, turns[i].view(i+1))
+		}
 	}
 	return out, nil
+}
+
+// crewTeamChatRequests lists what the person asked, oldest first, one line each, in the window or the whole chat.
+// A short request shows the end of the agent's reply before it, which is the question it decides.
+func crewTeamChatRequests(turns []crewTeamChatTurn, w crewTeamChatWindow) (out []crewTeamChatRequest, more bool) {
+	out = []crewTeamChatRequest{}
+	for i, t := range turns {
+		if t.agent || t.asked == "" || !w.has(t) {
+			continue
+		}
+		if len(out) == crewTeamTurnRequestsMax {
+			return out, true
+		}
+		r := crewTeamChatRequest{Turn: i + 1, At: t.when(), Asked: crewTeamClip(t.asked, crewTeamTurnRequestShort)}
+		if i > 0 && len([]rune(t.asked)) <= crewTeamTurnShortAsk {
+			if reply := []rune(strings.Join(strings.Fields(turns[i-1].reply), " ")); len(reply) > 0 {
+				r.Before = string(reply[max(0, len(reply)-crewTeamTurnBefore):])
+				if len(reply) > crewTeamTurnBefore {
+					r.Before = "…" + r.Before
+				}
+			}
+		}
+		out = append(out, r)
+	}
+	return out, false
+}
+
+// crewTeamChatUntimed counts turns the chat kept no time for (saved before times were kept).
+func crewTeamChatUntimed(turns []crewTeamChatTurn) int {
+	n := 0
+	for _, t := range turns {
+		if t.at.IsZero() {
+			n++
+		}
+	}
+	return n
 }
 
 // crewTeamChatTurnText is one whole turn: every message with its tool calls and results, paged like a chat line.
 func crewTeamChatTurnText(lines []chatHistoryLine, turns []crewTeamChatTurn, n, offset int) (crewTeamChatFullTurn, error) {
 	if n < 1 || n > len(turns) {
-		return crewTeamChatFullTurn{}, fmt.Errorf("turn must be between 1 and %d", len(turns))
+		return crewTeamChatFullTurn{}, crewTeamChatArg("turn must be between 1 and %d", len(turns))
 	}
 	t := turns[n-1]
 	var parts []string
@@ -235,10 +344,10 @@ func crewTeamChatTurnText(lines []chatHistoryLine, turns []crewTeamChatTurn, n, 
 		}
 	}
 	text := strings.Join(parts, "\n\n")
-	if offset < 0 || offset > len(text) {
-		offset = 0
+	if offset < 0 || offset > 0 && offset >= len(text) {
+		return crewTeamChatFullTurn{}, crewTeamChatArg("offset must be between 0 and %d for turn %d; a read without next_offset was its last part", max(0, len(text)-1), n)
 	}
-	out := crewTeamChatFullTurn{Turn: n, From: t.from()}
+	out := crewTeamChatFullTurn{Turn: n, At: t.when(), From: t.from()}
 	text = text[offset:]
 	if len(text) > chatHistoryReadPageBytes {
 		cut := chatHistoryReadPageBytes
@@ -253,9 +362,9 @@ func crewTeamChatTurnText(lines []chatHistoryLine, turns []crewTeamChatTurn, n, 
 
 // crewTeamChatSearch finds turns whose messages match, newest first, one match per turn. A regex is RE2, so any
 // pattern runs in linear time.
-func crewTeamChatSearch(lines []chatHistoryLine, turns []crewTeamChatTurn, query string, regex bool) (crewTeamChatSearchResult, error) {
+func crewTeamChatSearch(lines []chatHistoryLine, turns []crewTeamChatTurn, query string, regex bool, w crewTeamChatWindow) (crewTeamChatSearchResult, error) {
 	if len(query) < 2 || len(query) > 200 {
-		return crewTeamChatSearchResult{}, fmt.Errorf("query must be 2 to 200 characters")
+		return crewTeamChatSearchResult{}, crewTeamChatArg("query must be 2 to 200 characters")
 	}
 	find := func(text string) (int, int) {
 		at := strings.Index(strings.ToLower(text), strings.ToLower(query))
@@ -267,7 +376,7 @@ func crewTeamChatSearch(lines []chatHistoryLine, turns []crewTeamChatTurn, query
 	if regex {
 		re, err := regexp.Compile("(?i)" + query)
 		if err != nil {
-			return crewTeamChatSearchResult{}, fmt.Errorf("query is not a valid regular expression: %v", err)
+			return crewTeamChatSearchResult{}, crewTeamChatArg("query is not a valid regular expression: %v", err)
 		}
 		find = func(text string) (int, int) {
 			if loc := re.FindStringIndex(text); loc != nil {
@@ -279,6 +388,9 @@ func crewTeamChatSearch(lines []chatHistoryLine, turns []crewTeamChatTurn, query
 	out := crewTeamChatSearchResult{Turns: len(turns), Matches: []crewTeamChatMatch{}}
 	for i := len(turns) - 1; i >= 0; i-- {
 		t := turns[i]
+		if !w.has(t) {
+			continue
+		}
 		for _, l := range lines[t.start:min(t.end, len(lines))] {
 			start, end := find(l.Text)
 			if start < 0 {
@@ -288,7 +400,7 @@ func crewTeamChatSearch(lines []chatHistoryLine, turns []crewTeamChatTurn, query
 				out.More = true
 				return out, nil
 			}
-			out.Matches = append(out.Matches, crewTeamChatMatch{Turn: i + 1, From: t.from(), Asked: crewTeamClip(t.asked, 120), Snippet: crewTeamSnippet(l.Text, start, end)})
+			out.Matches = append(out.Matches, crewTeamChatMatch{Turn: i + 1, At: t.when(), From: t.from(), Asked: crewTeamClip(t.asked, 120), Snippet: crewTeamSnippet(l.Text, start, end)})
 			break
 		}
 	}

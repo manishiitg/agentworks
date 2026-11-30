@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -162,13 +163,14 @@ func buildCrewTeamChatLines(dir string, b crewOfflineBinding, h crewOfflineHisto
 		return crewTeamChatLines{}, err
 	}
 	var history []llmtypes.MessageContent
+	var times []time.Time
 	switch b.Provider {
 	case "claude":
-		history, err = claudecode.ReadTranscriptFile(path)
+		history, times, err = claudecode.ReadTranscriptFileTimed(path)
 	case "codex":
-		history, err = codexcli.ReadTranscriptFile(path)
+		history, times, err = codexcli.ReadTranscriptFileTimed(path)
 	default:
-		history, err = readCrewTeamAppJournal(path)
+		history, times, err = readCrewTeamAppJournal(path)
 	}
 	if err != nil {
 		return crewTeamChatLines{}, err
@@ -177,7 +179,7 @@ func buildCrewTeamChatLines(dir string, b crewOfflineBinding, h crewOfflineHisto
 	for i := range lines {
 		lines[i].Text = redaction.Text(lines[i].Text)
 	}
-	c := crewTeamChatLines{binding: b, revision: h.Revision, lines: lines, turns: crewTeamChatTurns(history), partial: h.Offset != h.SourceSize, trimmed: out.dropped, used: now}
+	c := crewTeamChatLines{binding: b, revision: h.Revision, lines: lines, turns: crewTeamChatTurns(history, times), partial: h.Offset != h.SourceSize, trimmed: out.dropped, used: now}
 	crewTeamChatLineCache.Store(key, c)
 	return c, nil
 }
@@ -214,14 +216,16 @@ func (c *crewTeamTailWriter) Write(p []byte) (int, error) {
 	return n, nil
 }
 
-// readCrewTeamAppJournal decodes a synced app chat: one saved message per row.
-func readCrewTeamAppJournal(path string) ([]llmtypes.MessageContent, error) {
+// readCrewTeamAppJournal decodes a synced app chat: one saved message per row, with the time its turn was saved
+// when the row has one (crewOfflineAppStamp).
+func readCrewTeamAppJournal(path string) ([]llmtypes.MessageContent, []time.Time, error) {
 	file, err := os.Open(path)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer file.Close()
 	var out []llmtypes.MessageContent
+	var times []time.Time
 	scanner := bufio.NewScanner(file)
 	scanner.Buffer(make([]byte, 64<<10), crewOfflineDeltaLimit)
 	for scanner.Scan() {
@@ -230,11 +234,18 @@ func readCrewTeamAppJournal(path string) ([]llmtypes.MessageContent, error) {
 		}
 		var m llmtypes.MessageContent
 		if err := json.Unmarshal(scanner.Bytes(), &m); err != nil {
-			return nil, err
+			return nil, nil, err
+		}
+		var at time.Time
+		if row := scanner.Bytes(); bytes.HasPrefix(row, []byte(`{"At":"`)) {
+			if end := bytes.IndexByte(row[7:], '"'); end > 0 {
+				at, _ = time.Parse(time.RFC3339, string(row[7:7+end]))
+			}
 		}
 		out = append(out, m)
+		times = append(times, at)
 	}
-	return out, scanner.Err()
+	return out, times, scanner.Err()
 }
 
 // crewTeamReadChat is the history action: the viewer's agent reads one teammate agent's synced chat. Admission is the
@@ -285,15 +296,38 @@ func crewTeamReadChat(ctx context.Context, viewer, target string, args map[strin
 	}
 	query, turn, from := chatHistoryQueryArg(args), chatHistoryIntArg(args, "turn"), chatHistoryIntArg(args, "from")
 	regex, _ := args["regex"].(bool)
+	requestsOnly, _ := args["requests"].(bool)
+	since, _ := args["since"].(string)
+	until, _ := args["until"].(string)
 	var what, saw, mode string
+	bad := func(err error) (map[string]any, error) {
+		log.Printf("[TEAM_CHAT_READ] project=%s agent=%s caller=%s event=refused reason=bad_request query_len=%d regex=%t turn=%d from=%d since=%q until=%q requests=%t turns=%d", t.ProjectID, a.ID, viewer, len(query), regex, turn, from, since, until, requestsOnly, len(chat.turns))
+		return nil, err
+	}
+	var w crewTeamChatWindow
+	if w.since, err = crewTeamChatTime(since, time.Now()); err != nil {
+		return bad(err)
+	}
+	if w.until, err = crewTeamChatTime(until, time.Now()); err != nil {
+		return bad(err)
+	}
+	if w.set() {
+		if untimed := crewTeamChatUntimed(chat.turns); untimed > 0 {
+			out["untimed"] = fmt.Sprintf("%d of its turns were saved before times were kept, so since/until skips them; read them with from=N.", untimed)
+		}
+	}
+	window := ""
+	if w.set() {
+		window = " in " + strings.TrimSpace(strings.Join([]string{crewTeamWord("since", since), crewTeamWord("until", until)}, " "))
+	}
 	switch {
 	case query != "":
-		found, err := crewTeamChatSearch(chat.lines, chat.turns, query, regex)
+		found, err := crewTeamChatSearch(chat.lines, chat.turns, query, regex, w)
 		if err != nil {
-			return nil, err
+			return bad(err)
 		}
 		out["result"], mode = found, "search"
-		what = fmt.Sprintf("searched for %q", query)
+		what = fmt.Sprintf("searched for %q", query) + window
 		seen := []string{}
 		for _, m := range found.Matches {
 			seen = append(seen, strconv.Itoa(m.Turn))
@@ -302,16 +336,29 @@ func crewTeamReadChat(ctx context.Context, viewer, target string, args map[strin
 	case turn != 0:
 		full, err := crewTeamChatTurnText(chat.lines, chat.turns, turn, chatHistoryIntArg(args, "offset"))
 		if err != nil {
-			return nil, err
+			return bad(err)
 		}
 		out["result"], mode = full, "turn"
 		what, saw = "read turn "+strconv.Itoa(turn), "saw turn "+strconv.Itoa(turn)
-	case from != 0:
-		views, err := crewTeamChatRange(chat.turns, from, chatHistoryIntArg(args, "limit"))
+	case requestsOnly:
+		list, more := crewTeamChatRequests(chat.turns, w)
+		out["requests"], mode = list, "requests"
+		what = "read what " + firstNonEmptyTrimmed(row.Person, "the person") + " asked" + window
+		saw = fmt.Sprintf("saw %d requests", len(list))
+		out["next"] = "Each request is one line; before is the end of the agent's reply it answered. Read a whole turn with turn=N."
+		if more {
+			out["next"] = fmt.Sprintf("Only the first %d requests are listed: narrow with since/until. ", crewTeamTurnRequestsMax) + out["next"].(string)
+		}
+	case from != 0 || w.set():
+		views, err := crewTeamChatRange(chat.turns, from, chatHistoryIntArg(args, "limit"), w)
 		if err != nil {
-			return nil, err
+			return bad(err)
 		}
 		out["result"], mode = views, "range"
+		if len(views) == 0 {
+			what, saw = "read turns"+window, "no turns"
+			break
+		}
 		span := fmt.Sprintf("%d-%d", views[0].Turn, views[len(views)-1].Turn)
 		what, saw = "read turns "+span, "saw turns "+span
 		if last := views[len(views)-1].Turn; last < len(chat.turns) {
@@ -320,7 +367,7 @@ func crewTeamReadChat(ctx context.Context, viewer, target string, args map[strin
 	default:
 		now, requests := crewTeamChatOverview(chat.turns)
 		out["now"], out["requests"], mode = now, requests, "overview"
-		out["next"] = fmt.Sprintf("now is the latest turns; requests is what %s asked most recently, one line each. Read a run of turns with from=N and limit (from=-10 is the last 10), one whole turn with tool calls and results with turn=N, or search with query (regex=true for a regular expression).", firstNonEmptyTrimmed(row.Person, "the person"))
+		out["next"] = fmt.Sprintf("now is the latest turns; requests is what %s asked most recently, one line each. Read a run of turns with from=N and limit (from=-10 is the last 10), one whole turn with tool calls and results with turn=N, every request in a period with requests=true and since (7d, 36h or a date), or search with query (regex=true for a regular expression).", firstNonEmptyTrimmed(row.Person, "the person"))
 		what = "read its latest turns"
 		if len(now) > 0 {
 			saw = fmt.Sprintf("saw turns %d-%d", now[0].Turn, now[len(now)-1].Turn)
@@ -329,8 +376,23 @@ func crewTeamReadChat(ctx context.Context, viewer, target string, args map[strin
 	if a.OwnerID != viewer && saw != "" {
 		recordCrewTeamChatRead(t, a, chat.binding, viewer, what, saw)
 	}
-	log.Printf("[TEAM_CHAT_READ] project=%s agent=%s caller=%s event=read mode=%s online=%t offline_for=%s query_len=%d regex=%t turn=%d from=%d turns=%d revision=%d", t.ProjectID, a.ID, viewer, mode, row.Online, off.Round(time.Second), len(query), regex, turn, from, len(chat.turns), chat.revision)
+	log.Printf("[TEAM_CHAT_READ] project=%s agent=%s caller=%s event=read mode=%s online=%t offline_for=%s query_len=%d regex=%t turn=%d from=%d since=%q until=%q turns=%d untimed=%d revision=%d", t.ProjectID, a.ID, viewer, mode, row.Online, off.Round(time.Second), len(query), regex, turn, from, since, until, len(chat.turns), crewTeamChatUntimed(chat.turns), chat.revision)
 	return out, nil
+}
+
+func crewTeamWord(word, value string) string {
+	if value == "" {
+		return ""
+	}
+	return word + " " + value
+}
+
+// crewTeamChatReadStatus is 400 for a read asked wrongly (bad regex, turn out of range), 403 for an access refusal.
+func crewTeamChatReadStatus(err error) int {
+	if errors.As(err, new(crewTeamChatArgError)) {
+		return http.StatusBadRequest
+	}
+	return http.StatusForbidden
 }
 
 func crewTeamSawTurns(seen []string) string {
