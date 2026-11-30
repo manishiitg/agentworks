@@ -195,9 +195,11 @@ func bridgeOrProductConversation(c agentConversation) bool {
 		}
 	}
 	agent := func(e agentMessageEndpoint) bool { return e.NamedAgentID != "" || e.TeamAgentID != "" }
-	// A person's own Team ask (the Ask box) has the person on one side, with no
-	// registered agent, and a Team agent on the other (#3822).
-	personAsk := func(p, t agentMessageEndpoint) bool { return p.External && !agent(p) && t.TeamAgentID != "" }
+	// A person's own Team ask or server co-owner ask (the Ask box) has the person on one side, with no
+	// registered agent, and a Team agent or seat-shared co-owner agent on the other (#3822, #4940).
+	personAsk := func(p, t agentMessageEndpoint) bool {
+		return p.External && !agent(p) && (t.TeamAgentID != "" || crewSeatShare(t.ShareID))
+	}
 	a, b := c.Endpoints[0], c.Endpoints[1]
 	return agent(a) && agent(b) || personAsk(a, b) || personAsk(b, a)
 }

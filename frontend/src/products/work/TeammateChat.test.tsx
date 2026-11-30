@@ -129,3 +129,16 @@ it('offers Fork only when the server allows it and shows a later Hidden refusal 
  expect(f.refresh).toHaveBeenCalledWith(true)
  await act(async()=>[...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(button=>button.textContent==='Done')!.click())
 })
+
+// #4940: server-project co-owner chats (team.on=false, agent.in_team=true) show the live chat and "the server" header,
+// never "not available to you now" or "another computer".
+it('shows a server-project co-owner chat when team.on is false and backend admits the agent',async()=>{
+ f.tabs.watch={name:'Co-owner agent',metadata:{agentProfileProjectId:'crew',agentProfileTabCanWrite:false,agentProfileTabOwnerID:'colleague',agentProfileConversationKey:'crew:chat:helper'}}
+ f.team={target:{project:'crew'},view:{team:{on:false},agents:[{id:'peer',name:'Co-owner agent',owner_name:'Colleague',place:'server',in_team:true,chat_share:'live'},{id:'own',mine:true,name:'My agent',address:'agent:viewer/own'}],reachable:[{agent_id:'peer',address:'agent:colleague/peer',online:true,chat_readable:true,chat_share:'live'}]}}
+ function Probe(){const lines=useChatShareLines('watch');return <><span data-testid="private">{lines.private||'visible'}</span><TeammateChatIdentity tabId="watch"/><TeamAgentAsk tabId="watch"/></>}
+ await act(async()=>root.render(<Probe/>))
+ expect(host.querySelector('[data-testid="private"]')?.textContent).toBe('visible')
+ expect(host.textContent).toContain('the server')
+ expect(host.textContent).not.toContain('another computer')
+ expect(textbox().disabled).toBe(false)
+})

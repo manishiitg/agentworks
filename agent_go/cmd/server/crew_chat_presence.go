@@ -284,11 +284,24 @@ func (api *StreamingAPI) crewServerStreamPresence(r *http.Request, sessionID str
 			continue
 		}
 		t, err := readCrewTeam(project)
-		if err != nil || !t.On {
-			continue
+		if err == nil && t.On {
+			if a, ok := t.registeredAgent(owner, record.ConversationKey); ok && a.ID != "" {
+				return project, a.ID, crewPresencePersonFor(t, a, viewer), true
+			}
+		} else if !IsLocalMode() && crewLivesOnServer(project) && crewServerProjectBuilder(project, viewer) {
+			if st, sa, _, found := crewServerPairAgent(r.Context(), project, viewer, record.ConversationKey); found {
+				return project, sa.ID, crewPresencePersonFor(st, sa, viewer), true
+			}
 		}
-		if a, ok := t.registeredAgent(owner, record.ConversationKey); ok && a.ID != "" {
-			return project, a.ID, crewPresencePersonFor(t, a, viewer), true
+		if err != nil || !t.On {
+			// Online project joined to another Team: check joining Teams too.
+			for _, jt := range crewTeamsJoinedBy(project) {
+				makerID := crewTeamProjectMakerID(project, owner)
+				if a, ok := jt.registeredAgent(makerID, record.ConversationKey); ok && a.ID != "" {
+					return jt.ProjectID, a.ID, crewPresencePersonFor(jt, a, viewer), true
+				}
+			}
+			continue
 		}
 		// Online project joined to another Team: check joining Teams too.
 		for _, jt := range crewTeamsJoinedBy(project) {
@@ -317,16 +330,21 @@ func (api *StreamingAPI) handleCrewTeamChatPresence(w http.ResponseWriter, r *ht
 		return
 	}
 	t, err := readCrewTeam(project)
-	if err != nil || !t.On || !t.member(claims.UserID) {
+	var a crewTeamRegisteredAgent
+	var ok bool
+	if err == nil && t.On && t.member(claims.UserID) {
+		a, ok = t.Agents[agentID]
+		if !ok {
+			// Also accept a tab/chat key or name for the caller's own agent.
+			if stored := crewTeamAgentKey(r.Context(), t, claims.UserID, agentID); stored != "" {
+				a, ok = t.Agents[stored]
+			}
+		}
+	} else if st, sa, _, found := crewServerPairAgent(r.Context(), project, claims.UserID, agentID); found {
+		t, a, ok = st, sa, true
+	} else {
 		externalError(w, http.StatusForbidden, "team_forbidden", "This Team is not available to you.")
 		return
-	}
-	a, ok := t.Agents[agentID]
-	if !ok {
-		// Also accept a tab/chat key or name for the caller's own agent.
-		if stored := crewTeamAgentKey(r.Context(), t, claims.UserID, agentID); stored != "" {
-			a, ok = t.Agents[stored]
-		}
 	}
 	if !ok {
 		externalJSON(w, crewChatPresencePayload{People: []crewChatPresencePerson{}})

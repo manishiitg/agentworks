@@ -110,7 +110,7 @@ func crewTeamRowAudience(t crewTeam, a crewTeamRegisteredAgent) string {
 // only, never from another home's default agent.
 func crewTeamSourceRowAdmits(t crewTeam, viewer string, row crewTeamRegisteredAgent) bool {
 	// Team off keeps people saved; removing the maker from the Team ends their own row's copy.
-	saved := viewer == t.OwnerID || slices.ContainsFunc(t.People, func(p crewTeamPerson) bool { return p.UserID == viewer && !p.Invited })
+	saved := viewer == t.OwnerID || slices.ContainsFunc(t.People, func(p crewTeamPerson) bool { return p.UserID == viewer && !p.Invited }) || crewServerProjectBuilder(t.ProjectID, viewer)
 	if viewer != "" && viewer == row.OwnerID && saved && crewTeamAccountActive(viewer) {
 		return true
 	}
@@ -126,9 +126,21 @@ func crewTeamSourceRowAdmits(t crewTeam, viewer string, row crewTeamRegisteredAg
 // member. Discovery and every send use it. A terminal row's
 // transport check is applied separately: a changed binding refuses, while a valid disconnected stream is offline.
 func crewTeamReachRow(t crewTeam, viewer string, row crewTeamRegisteredAgent) bool {
-	_, isProject := crewTeamMemberProjectID(row.OwnerID)
-	if isProject && (crewTeamProjectMaker(row.OwnerID) == "" || crewTeamProjectMaker(row.OwnerID) == viewer) {
-		return false // an online project's agent is its maker's; the bare project identity owns none
+	project, isProject := crewTeamMemberProjectID(row.OwnerID)
+	if isProject {
+		maker := crewTeamProjectMaker(row.OwnerID)
+		if maker == "" || maker == viewer {
+			return false // an online project's agent is its maker's; the bare project identity owns none
+		}
+		if !crewTeamReachOpen(t, viewer) || !crewTeamMemberCurrent(t, row.OwnerID) {
+			return false
+		}
+		// Single source of truth (#4940): when the server project has a canonical rule for (maker, ChatKey),
+		// linked-Team admission requires BOTH active Team membership (above) AND canonical rule admission.
+		if canonInTeam, canonRule, hasCanon := crewServerLinkedTeamRule(project, maker, row.ChatKey); hasCanon {
+			return canonInTeam && canonRule.chosen(viewer)
+		}
+		return row.InTeam && row.Rule.chosen(viewer)
 	}
 	return crewTeamReachOpen(t, viewer) && row.InTeam && row.Rule.chosen(viewer) && row.OwnerID != "" && row.OwnerID != viewer && crewTeamMemberCurrent(t, row.OwnerID)
 }

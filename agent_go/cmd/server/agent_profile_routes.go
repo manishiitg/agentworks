@@ -730,6 +730,9 @@ func (api *StreamingAPI) handleResolveAgentProfileConversation(w http.ResponseWr
 	}
 	if opener := strings.TrimSpace(input.OpenedFrom); opener != "" && !conversation.IsDefaultAgent {
 		api.startOnOpenerModel(r.Context(), productWorkspaceUserID(r.Context()), profile, productConversationBinding{WorkspacePath: conversation.WorkspacePath, ProjectLLMConfig: conversation.ProjectLLMConfig}, conversation.ConversationKey, opener)
+		if profile.ID == crewProfileID {
+			crewServerRegisterNewAgentOnlyMe(r.Context(), crewResourceProjectID(conversation.ConversationKey), productWorkspaceUserID(r.Context()), conversation.ConversationKey, input.Name)
+		}
 	}
 	ownerID, ownerName, canWrite := crewConversationTabAccess(r.Context(), productWorkspaceUserID(r.Context()), profile, conversation)
 	writeAgentProfileJSON(w, http.StatusOK, AgentProfileConversationResponse{

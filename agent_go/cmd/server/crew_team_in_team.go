@@ -229,6 +229,9 @@ func crewTeamOwnRows(ctx context.Context, t crewTeam, person string) []crewTeamA
 func crewTeamOwnAgent(ctx context.Context, project, person, key string) (crewTeam, string, error) {
 	t, err := readCrewTeam(project)
 	if err != nil || ownerOfCrewProjectID(project) != t.OwnerID {
+		if crewServerProjectBuilder(project, person) {
+			return crewServerEnsureOwnAgent(ctx, project, person, key)
+		}
 		return t, "", errCrewTeamAgentNotYours
 	}
 	key = strings.TrimSpace(key)
@@ -257,6 +260,9 @@ func crewTeamOwnAgent(ctx context.Context, project, person, key string) (crewTea
 	if len(named) == 1 {
 		return t, named[0].ID, nil
 	}
+	if crewServerProjectBuilder(project, person) {
+		return crewServerEnsureOwnAgent(ctx, project, person, key)
+	}
 	log.Printf("[CREW_TEAM] project=%s event=agent_rule_refused user=%s agent=%q on_mac=%t own_agents=%d same_name=%d", project, logUsernameForUserID(person), key, crewTeamAgentOnMac(t, person), len(rows), len(named))
 	return t, "", errCrewTeamAgentNotYours
 }
@@ -274,11 +280,7 @@ func setCrewTeamAgentChoice(ctx context.Context, project, person, key string, in
 		return err
 	}
 	defer unlock()
-	t, err := readCrewTeam(project)
-	if err != nil || ownerOfCrewProjectID(project) != t.OwnerID {
-		return errCrewTeamAgentNotYours
-	}
-	_, stored, err := crewTeamOwnAgent(ctx, project, person, key)
+	t, stored, err := crewTeamOwnAgent(ctx, project, person, key)
 	if err != nil {
 		return err
 	}

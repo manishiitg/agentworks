@@ -166,12 +166,17 @@ func admitCrewPairChat(r *http.Request, project, agentID string) (crewPairAdmitt
 		return crewPairAdmitted{}, http.StatusForbidden, "account_inactive", "Your account is not active on this server."
 	}
 	t, err := readCrewTeam(project)
-	if err != nil || !t.On || !t.member(caller) {
+	var a crewTeamRegisteredAgent
+	var ok bool
+	if err == nil && t.On && t.member(caller) {
+		a, ok = t.Agents[agentID]
+		if !ok || a.ID == "" {
+			return crewPairAdmitted{}, http.StatusNotFound, "agent_not_found", "This agent is no longer available in the Team."
+		}
+	} else if st, sa, _, found := crewServerPairAgent(r.Context(), project, caller, agentID); found {
+		t, a, ok = st, sa, true
+	} else {
 		return crewPairAdmitted{}, http.StatusForbidden, "team_forbidden", "This Team is not available to you."
-	}
-	a, ok := t.Agents[agentID]
-	if !ok || a.ID == "" {
-		return crewPairAdmitted{}, http.StatusNotFound, "agent_not_found", "This agent is no longer available in the Team."
 	}
 	owner := a.OwnerID
 	if maker := crewTeamProjectMaker(owner); maker != "" {
