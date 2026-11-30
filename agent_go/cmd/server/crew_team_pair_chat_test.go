@@ -155,6 +155,45 @@ func TestCrewTeamPairChatAdmissionAndOwnQueueCancel(t *testing.T) {
 	if len(rows) != 2 || !rows[0].CanCancel || rows[0].ID != "q-sam" {
 		t.Fatalf("unexpected remaining pair queue rows: %+v", rows)
 	}
+
+	// Live monitor projection (#4952): exposes CanPairWrite + Online + WatchKey only to chosen teammates on Chat together,
+	// never Full chat, terminal agents, non-chosen members, or own agents.
+	people := []crewTeamAgentsPerson{
+		{
+			UserID: "owner", Name: "Alex", Owner: true, Active: true,
+			Agents: []crewTeamAgent{
+				{ID: "team-agent-pair", Name: "Checkout refactor", ChatKey: "pair-proj:chat:helper", Tab: "helper", Place: "server", InTeam: true},
+				{ID: "team-agent-full", Name: "Reader", ChatKey: "pair-proj:chat:reader", Tab: "reader", Place: "server", InTeam: true},
+				{ID: "team-agent-term", Name: "Terminal", ChatKey: "pair-proj:chat:term", Tab: "term", Place: "mac", InTeam: true},
+			},
+		},
+		{UserID: "priya", Name: "Priya", Active: true},
+		{UserID: "sam", Name: "Sam", Active: true},
+	}
+	reachPriya := []crewTeamReachableAgent{
+		{ID: "team-agent-pair", Kind: "agent", Name: "Checkout refactor", Place: "server", Online: true, ChatShare: crewChatShareWrite},
+		{ID: "team-agent-full", Kind: "agent", Name: "Reader", Place: "server", Online: true, ChatShare: crewChatShareLive},
+		{ID: "team-agent-term", Kind: "agent", Name: "Terminal", Place: "mac", Online: true, ChatShare: crewChatShareWrite},
+	}
+	livePriya := crewTeamLiveFrom(t.Context(), team, people, "priya", reachPriya)
+	byID := map[string]crewTeamLiveAgent{}
+	for _, r := range append(livePriya.Agents, livePriya.Idle...) {
+		byID[r.ID] = r
+	}
+	if !byID["team-agent-pair"].CanPairWrite || !byID["team-agent-pair"].Online || byID["team-agent-pair"].WatchKey != "pair-proj:chat:helper" {
+		t.Fatalf("chosen teammate should see joinable pair agent in live monitor, got %+v", byID["team-agent-pair"])
+	}
+	if byID["team-agent-full"].CanPairWrite || byID["team-agent-term"].CanPairWrite {
+		t.Fatalf("Full chat and terminal agents must not be joinable: full=%+v term=%+v", byID["team-agent-full"], byID["team-agent-term"])
+	}
+	liveSam := crewTeamLiveFrom(t.Context(), team, people, "sam", []crewTeamReachableAgent{
+		{ID: "team-agent-full", Kind: "agent", Name: "Reader", Place: "server", Online: true, ChatShare: crewChatShareLive},
+	})
+	for _, r := range append(liveSam.Agents, liveSam.Idle...) {
+		if r.CanPairWrite {
+			t.Fatalf("non-chosen teammate must not see CanPairWrite, got %+v", r)
+		}
+	}
 }
 
 // Protects #4863 live presence: excludes self, sorts owner first, and refcounts multiple connections per user.
