@@ -129,8 +129,13 @@ func crewTeamTurnAsk(role, text string) (string, bool) {
 	if text == "" || shouldSkipChatHistoryPreviewText(text) || isClaudeLocalCommandMessage(role, text) {
 		return "", false
 	}
-	return text, true
+	// Claude Code saves a pasted screenshot as its own message, "[Image: original 2644x1862, …]", next to the typed
+	// words; it is part of that ask, not a new request.
+	text = strings.TrimSpace(crewTeamImageNote.ReplaceAllString(text, ""))
+	return text, text != ""
 }
+
+var crewTeamImageNote = regexp.MustCompile(`(?m)^\[Image(?: #\d+)?(?::[^\]\n]*)?\]\s*$`)
 
 // crewTeamFromAgent: an AgentWorks message delivered into the chat, or one Claude relays from another session.
 func crewTeamFromAgent(text string) bool {

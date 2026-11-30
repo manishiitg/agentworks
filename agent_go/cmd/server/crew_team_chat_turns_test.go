@@ -24,11 +24,12 @@ func TestCrewTeamChatReadsByTurn(t *testing.T) {
 		llmtypes.TextPart(llmtypes.ChatMessageTypeHuman, "AgentWorks message from reviewer.\n<<<BEGIN msg-1>>>\nplease check\n<<<END msg-1>>>"),
 		llmtypes.TextPart(llmtypes.ChatMessageTypeAI, "Checked."),
 		llmtypes.TextPart(llmtypes.ChatMessageTypeHuman, "how do I stop the local server"),
+		llmtypes.TextPart(llmtypes.ChatMessageTypeHuman, "[Image: original 2644x1862, displayed at 2296x1617. Multiply coordinates by 1.15 to map to original image.]"),
 		llmtypes.TextPart(llmtypes.ChatMessageTypeAI, "Run the stop command."),
 	}
 	lines, turns := chatHistoryLines(history), crewTeamChatTurns(history)
 	if len(turns) != 3 {
-		t.Fatalf("want 3 turns (a CLI notice and tool rows start none), got %d", len(turns))
+		t.Fatalf("want 3 turns (a CLI notice, a pasted screenshot and tool rows start none), got %d", len(turns))
 	}
 	if v := turns[0].view(1); v.From != "person" || v.Tools != "Bash ×2, Read ×1" || v.Reply != "It reads only this Mac's ledger." {
 		t.Fatalf("first turn summary: %+v", v)
