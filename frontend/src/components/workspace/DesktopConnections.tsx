@@ -120,7 +120,7 @@ function ProjectMenu({ children, top, projects, directory }: ProjectMenuProps & 
   const [newSectionName, setNewSectionName] = useState('')
   const [pinnedDragOver, setPinnedDragOver] = useState(false)
   const [moreDragOver, setMoreDragOver] = useState(false)
-  const [moreProjectsOpen, setMoreProjectsOpen] = useState(false)
+  const [moreProjectsOpenOverride, setMoreProjectsOpenOverride] = useState<boolean | null>(null)
   const [openMoreSources, setOpenMoreSources] = useState<Record<string, boolean>>({})
   const [sidebarMode, setSidebarMode] = useState<SidebarViewMode>(() => readSidebarViewMode(historyScope))
   const selectSidebarMode = (next: SidebarViewMode) => {
@@ -278,6 +278,8 @@ function ProjectMenu({ children, top, projects, directory }: ProjectMenuProps & 
       return undefined
     }
     const allMoreRows = [...recentRows, ...moreRows]
+    // Start More projects expanded when nothing is pinned/sectioned or there are <= 5 projects (owner, 30 Nov).
+    const moreProjectsOpen = moreProjectsOpenOverride ?? ((pinnedRows.length === 0 && resolvedSections.length === 0) || allMoreRows.length <= 5)
     const moreActivity = sectionActivity(allMoreRows)
     const moreSourceGroups = connections
       .map(connection => ({
@@ -395,7 +397,7 @@ function ProjectMenu({ children, top, projects, directory }: ProjectMenuProps & 
             <div className="flex items-center justify-between px-1 pb-0.5 pt-1">
               <button
                 type="button"
-                onClick={() => setMoreProjectsOpen(openState => !openState)}
+                onClick={() => setMoreProjectsOpenOverride(!moreProjectsOpen)}
                 aria-expanded={moreProjectsOpen}
                 className="flex min-w-0 flex-1 items-center gap-1 rounded px-1 py-0.5 text-left text-xs font-medium text-muted-foreground hover:bg-muted/60 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >

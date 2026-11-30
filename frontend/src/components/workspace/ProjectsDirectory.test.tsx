@@ -132,10 +132,13 @@ it('opens Projects from the sidebar and keeps browsing, pins and recent shortcut
       openAppProduct({ surface: 'work', id: 'a' })
     })
     // Sidebar keeps Pinned, Sections, and More projects — no Recent section (#4872).
+    // More projects starts expanded when nothing is pinned/sectioned or <= 5 projects.
     expect(side().querySelector('#recent-projects-heading')).toBeNull()
     const newSectionBtn = button('New section', side())
     const moreToggle = [...side().querySelectorAll('button')].find(b => b.textContent?.includes('More projects'))!
     expect(newSectionBtn.compareDocumentPosition(moreToggle) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(moreToggle.getAttribute('aria-expanded')).toBe('true')
+    await act(async () => moreToggle.click())
     expect(moreToggle.getAttribute('aria-expanded')).toBe('false')
     await act(async () => moreToggle.click())
     expect(moreToggle.getAttribute('aria-expanded')).toBe('true')
