@@ -124,6 +124,7 @@ func (api *StreamingAPI) crewPanelSources(r *http.Request, project, workspace st
 					section.FileLimit = &crewPanelFileLimit{FileLimitReport: report, CanFix: owner && roots.Local}
 				}
 			}
+			section.VersionHistory = versionHistoryStatusForPanel(ctx, r.WithContext(ctx), workspace, data, owner)
 			return section, nil
 		}},
 		{id: "dashboards", title: "Artifacts", allowed: dashboardScopeAllowed(claims, "list"), refreshFor: 15 * time.Second, background: true, read: func(ctx context.Context) (crewPanelSection, error) {

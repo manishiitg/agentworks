@@ -3,6 +3,7 @@ import api from '../../services/api'
 import { useLiveRefetch } from '../../hooks/useLiveRefetch'
 import { useAuthStore } from '../../stores/useAuthStore'
 import { githubConnectionChanged } from '../../utils/githubConnectionEvents'
+import { VERSION_HISTORY_CHANGED_EVENT, type VersionHistoryStatus } from '../../services/workspaceGit'
 import type { CloudState, CrewAccessLine, CrewAsk } from './YourComputerPanel'
 
 export type CrewPanelRow = { id: string; label: string; detail?: string; destination?: string; connected?: boolean; attention?: boolean; path?: string; group?: string; count?: string; commit_at?: number; commit?: string; fetched_at?: number; github_repo?: string; login?: string; orgs?: string[]; changed?: boolean; changed_files?: number; motion?: boolean; artifact?: boolean; items?: CrewPanelFeedItem[]; steps?: string[]; rules?: string; done_count?: number; tasks?: ProjectTask[]; lead?: string; tasks_mode?: 'auto' | 'ask' | 'off'; task_moves?: ProjectTaskMove[]; goals?: ProjectGoal[]; paused?: boolean; needs_you_count?: number; open_count?: number; task_groups?: ProjectTaskGroup[]; focus?: string }
@@ -15,7 +16,7 @@ export type ProjectTask = CrewPanelFeedItem & { group?: string; pinned?: boolean
 export type CrewPanelFeedItem = { id?: string; title: string; sub?: string; url?: string; at: number; step?: string; done?: boolean; tasks?: { agent: string; title: string; state: string; cli?: string }[]; history?: { at: number; by?: string; step?: string; note?: string }[] }
 export type CrewFileLimit = { over: boolean; files: number; limit: number; checkouts: number; folders?: { path: string; files: number }[]; checked_at: string; can_fix: boolean }
 export type CrewPanelAccess = { where?: 'mac' | 'web'; place?: CloudState; role?: string; view?: string; summary?: string; team_detail?: string; co_owners?: boolean; tree?: CrewAccessLine[]; asking?: (CrewAsk & { label: string; detail: string })[] }
-export type CrewPanelSection = { id: string; title: string; detail?: string; changed?: number; file_limit?: CrewFileLimit; rows: CrewPanelRow[]; busy?: boolean; stale?: boolean; error?: string; access?: CrewPanelAccess }
+export type CrewPanelSection = { id: string; title: string; detail?: string; changed?: number; file_limit?: CrewFileLimit; version_history?: VersionHistoryStatus; rows: CrewPanelRow[]; busy?: boolean; stale?: boolean; error?: string; access?: CrewPanelAccess }
 export type CrewPanel = { project: string; workspace: string; busy: boolean; mac_elsewhere: boolean; sections: CrewPanelSection[]; details: Record<string, string>; refresh_after_ms?: number; refresh_attempt?: number; refresh_note?: string }
 
 // The last answer for each scope and project: the menu is mounted again every time a person comes back to it, and
@@ -80,8 +81,9 @@ export function useCrewPanel(scope: string, project: string, workspace: string, 
     refreshRef.current = () => { void read() }
     const onGitHubChanged = () => { void read() }
     window.addEventListener(githubConnectionChanged, onGitHubChanged)
+    window.addEventListener(VERSION_HISTORY_CHANGED_EVENT, onGitHubChanged)
     void read()
-    return () => { controller.abort(); clearTimeout(retryTimer); window.removeEventListener(githubConnectionChanged, onGitHubChanged); refreshRef.current = () => {} }
+    return () => { controller.abort(); clearTimeout(retryTimer); window.removeEventListener(githubConnectionChanged, onGitHubChanged); window.removeEventListener(VERSION_HISTORY_CHANGED_EVENT, onGitHubChanged); refreshRef.current = () => {} }
   }, [key, project, enabled])
   const data = state?.key === key ? state.data : lastKnown.get(key)
   // At most one read per 3s: every running chat sends 'sessions' notices, and at 0.5s several running chats kept

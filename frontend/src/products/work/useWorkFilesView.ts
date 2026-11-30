@@ -4,7 +4,7 @@ import type { SavedFileSelection } from '../../components/workspace/chatFileNavi
 
 export type WorkFilesView =
   | { kind: 'browse' }
-  | { kind: 'changes'; project?: boolean; checkoutId?: string; outsideGit?: boolean; uncommitted?: boolean; repoRoot?: string }
+  | { kind: 'changes'; project?: boolean; checkoutId?: string; outsideGit?: boolean; uncommitted?: boolean; repoRoot?: string; historyTab?: 'unsaved' | 'history' | 'backup' }
   | { kind: 'reply'; reference: ReplyFileChangesRef }
   | { kind: 'saved'; selection: SavedFileSelection }
   | { kind: 'pr'; repository: string; number: number }
@@ -30,6 +30,8 @@ export function useWorkFilesView(scope: string, workspacePath: string, sessionId
   const select = (target: string) => {
     let next: WorkFilesView = { kind: 'browse' }
     if (target === 'review') next = { kind: 'changes' }
+    else if (target === 'review-history') next = { kind: 'changes', historyTab: 'history' }
+    else if (target === 'review-backup') next = { kind: 'changes', historyTab: 'backup' }
     else if (target === 'review-project' || target.startsWith('review-project:')) next = { kind: 'changes', project: true, checkoutId: target.slice('review-project:'.length) }
     else if (target === 'review-outside-git') next = { kind: 'changes', outsideGit: true }
     else if (target.startsWith('review-uncommitted:')) next = { kind: 'changes', uncommitted: true, repoRoot: decodeURIComponent(target.slice('review-uncommitted:'.length)) }

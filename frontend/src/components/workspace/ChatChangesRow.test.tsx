@@ -4,10 +4,15 @@ import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
 
 const { posted } = vi.hoisted(() => ({ posted: [] as Record<string, string>[] }))
-vi.mock('../../services/api', () => ({ default: { post: async (_url: string, _body: unknown, config: { params: Record<string, string> }) => {
-  const { op, folder } = config.params
-  posted.push(folder ? { op, folder } : { op })
-  return { data: { report: { over: false, files: 9200, limit: 10000, checkouts: 3, folders: [], checked_at: '', can_fix: true }, moved_to: 'demo-moved/tmp' } }
+vi.mock('../../services/api', () => ({ default: { post: async (_url: string, body: unknown, config?: { params?: Record<string, string> }) => {
+  if (config?.params) {
+    const { op, folder } = config.params
+    posted.push(folder ? { op, folder } : { op })
+    return { data: { report: { over: false, files: 9200, limit: 10000, checkouts: 3, folders: [], checked_at: '', can_fix: true }, moved_to: 'demo-moved/tmp' } }
+  }
+  const req = (body ?? {}) as Record<string, string>
+  posted.push({ op: req.op })
+  return { data: { ok: true } }
 } } }))
 import { ChatChangesRow, changedLabel, gitAgo, gitStaleDays, sortGitRows } from './ChatChangesRow'
 import type { CrewPanelSection } from '../../products/work/useCrewPanel'
@@ -185,5 +190,113 @@ it('#3878: Ignore adds the folder to the project .gitignore on the server and co
   await act(async () => { ignore.click() })
   expect(posted).toEqual([{ op: 'file_limit_ignore', folder: 'reviews' }])
   expect(host.textContent).toContain(".gitignore")
+  act(() => root.unmount())
+})
+
+it('#4941: renders Version history in the right menu for non-git and simple-mode projects', async () => {
+  ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+  localStorage.clear()
+  posted.length = 0
+  const openedTabs: string[] = []
+  const host = document.createElement('div')
+  document.body.appendChild(host)
+  const root = createRoot(host)
+
+  // 1. Off state on a non-git folder: shows Turn on card and Files shortcut.
+  const offSection = {
+    id: 'changes',
+    title: 'Uncommitted',
+    rows: [],
+    version_history: {
+      state: 'off',
+      folder_name: 'Q4-Launch',
+      auto_save: false,
+      version_count: 0,
+      unsaved_count: 0,
+      github_connected: false,
+      can_write: true,
+    },
+  } as unknown as CrewPanelSection
+  act(() => root.render(
+    <ChatChangesRow
+      section={offSection}
+      workspacePath="Crew/q4"
+      storageKey="test.vh-off"
+      onOpen={() => {}}
+      onOpenFiles={() => openedTabs.push('files')}
+      onOpenVersionHistory={tab => openedTabs.push(tab || 'unsaved')}
+    />,
+  ))
+  expect(host.textContent).toContain('Version history')
+  expect(host.textContent).toContain('Off')
+  await act(async () => {
+    host.querySelector<HTMLButtonElement>('[data-testid="rm-vh-turn-on"]')!.click()
+  })
+  expect(posted).toEqual([{ op: 'version_history_init' }])
+
+  // 2. Active simple mode with unsaved changes + Private backup pending.
+  posted.length = 0
+  const activeSection = {
+    id: 'changes',
+    title: 'Uncommitted',
+    rows: [],
+    version_history: {
+      state: 'simple',
+      folder_name: 'Q4-Launch',
+      auto_save: true,
+      version_count: 3,
+      unsaved_count: 2,
+      latest_title: 'Before client review',
+      latest_at: Math.floor(Date.now() / 1000) - 300,
+      backup_repo: 'alex/q4-launch',
+      backup_pending: 1,
+      github_connected: true,
+      github_login: 'alex',
+      can_write: true,
+      has_history_config: true,
+    },
+  } as unknown as CrewPanelSection
+  act(() => root.render(
+    <ChatChangesRow
+      section={activeSection}
+      workspacePath="Crew/q4"
+      storageKey="test.vh-active"
+      onOpen={() => {}}
+      onOpenFiles={() => openedTabs.push('files')}
+      onOpenVersionHistory={tab => openedTabs.push(tab || 'unsaved')}
+    />,
+  ))
+  expect(host.textContent).toContain('Q4-Launch')
+  expect(host.textContent).toContain('2 unsaved')
+  expect(host.textContent).toContain('Backup: Private')
+  await act(async () => {
+    host.querySelector<HTMLButtonElement>('[data-testid="rm-vh-save-now"]')!.click()
+  })
+  expect(posted).toEqual([{ op: 'version_history_save' }])
+  await act(async () => {
+    host.querySelector<HTMLButtonElement>('[data-testid="rm-vh-backup-action"]')!.click()
+  })
+  expect(posted).toEqual([{ op: 'version_history_save' }, { op: 'version_history_backup_sync' }])
+
+  // 3. Blocked folder (Desktop) shows safety explanation without Turn on button.
+  const blockedSection = {
+    id: 'changes',
+    title: 'Uncommitted',
+    rows: [],
+    version_history: {
+      state: 'blocked',
+      blocked_reason: 'Version history cannot be turned on for your Desktop folder.',
+      folder_name: 'Desktop',
+      auto_save: false,
+      version_count: 0,
+      unsaved_count: 0,
+      github_connected: false,
+      can_write: true,
+    },
+  } as unknown as CrewPanelSection
+  act(() => root.render(<ChatChangesRow section={blockedSection} workspacePath="Crew/desktop" storageKey="test.vh-blocked" onOpen={() => {}} />))
+  expect(host.querySelector('[data-testid="rm-vh-blocked"]')?.textContent).toContain('Desktop folder')
+  expect(host.querySelector('[data-testid="rm-vh-turn-on"]')).toBeNull()
+
   act(() => root.unmount())
 })

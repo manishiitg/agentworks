@@ -184,6 +184,17 @@ export function WorkContextPanel({ workspacePath, projectId = '', profileId = 'w
     storageKey={changesStorageKey}
     onTerminal={allowed('shell') ? () => onOpen('shell') : undefined}
     github={byId.has('mcp:github') && githubRow ? { connected: githubRow.connected === true, login: githubRow.login, orgs: githubRow.orgs, onOpen: () => openID('mcp:github') } : undefined}
+    onOpenFiles={() => {
+      if (!isSameRightPanelScope(user?.id, server)) return
+      setWorkspaceViewTarget('files', 'browse')
+      onOpen('files')
+    }}
+    onOpenVersionHistory={tab => {
+      if (!isSameRightPanelScope(user?.id, server)) return
+      setWorkspaceViewTarget('files', tab === 'backup' ? 'review-backup' : tab === 'history' ? 'review-history' : 'review')
+      onOpen('files')
+    }}
+    onRefresh={refresh}
     onOpen={(repoRoot, changed) => {
       if (!isSameRightPanelScope(user?.id, server)) return
       setWorkspaceViewTarget('files', repoRoot === undefined ? 'review-uncommitted' : changed === false ? `folder:${encodeURIComponent(repoRoot)}` : `review-uncommitted:${encodeURIComponent(repoRoot)}`)

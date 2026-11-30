@@ -215,6 +215,7 @@ func (api *StreamingAPI) finishCrewTurnSnapshot(snapshot *crewTurnSnapshot) {
 		switch {
 		case err == nil && (record.Status == "complete" || record.Status == "partial"):
 			api.publishCrewSnapshot(snapshot, roots, record)
+			go maybeAutoSaveVersionHistory(roots, snapshot.root)
 		default:
 			api.publishCrewSnapshotUnavailable(snapshot, crewSnapshotFailureReason(err))
 		}
