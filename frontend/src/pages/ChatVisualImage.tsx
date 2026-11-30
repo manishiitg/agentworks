@@ -1,0 +1,94 @@
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { authorChatVisual } from '../components/ui/chatVisualAuthoring'
+import { ChatElementBlock } from '../components/ui/ChatElement'
+import { MarkdownRenderer } from '../components/ui/MarkdownRenderer'
+import { CHAT_VISUAL_IMAGE_WIDTH, decodeChatVisualImageFragment } from './chatVisualImageLink'
+
+const PADDING = 24
+const MAX_WIDTH = 2400
+
+// Copy buttons and scroll limits belong to the chat, not to the saved picture.
+const imageStyles = `
+  html, body { margin: 0; overflow-x: hidden; background: hsl(var(--background)); }
+  [data-chat-visual-image] [data-diagram-export-controls] { display: none !important; }
+  [data-chat-visual-image] [data-diagram-viewport] { max-height: none !important; overflow: visible !important; }
+  [data-chat-visual-image] figure, [data-chat-visual-image] section { margin-top: 0 !important; margin-bottom: 0 !important; }
+`
+
+/**
+ * One chat visual alone, scaled to fill the window, so a full-page screenshot
+ * is the image (#4984). It reads only its URL fragment and saves nothing.
+ * `data-chat-visual-ready` on <html> reads "true" once drawn, "error" if not.
+ */
+export default function ChatVisualImage() {
+  const theme = new URLSearchParams(window.location.search).get('theme') === 'dark' ? 'dark' : 'light'
+  const result = useMemo(() => {
+    const input = decodeChatVisualImageFragment(window.location.hash)
+    return input == null ? { error: 'This image link is incomplete. Ask the agent for a new one.' } : authorChatVisual(input)
+  }, [])
+  const source = 'markdown' in result ? result.markdown.replace(/^```chat-ui\n/, '').replace(/\n```$/, '') : ''
+  const inner = useRef<HTMLDivElement>(null)
+  const [layoutWidth, setLayoutWidth] = useState(CHAT_VISUAL_IMAGE_WIDTH)
+  const [box, setBox] = useState({ scale: 1, height: 0 })
+
+  useLayoutEffect(() => {
+    const root = document.documentElement
+    root.classList.toggle('dark', theme === 'dark')
+    root.dataset.theme = theme
+    root.style.colorScheme = theme
+    root.dataset.chatVisualReady = 'false'
+    document.title = 'error' in result ? 'Visual unavailable' : 'Chat visual'
+  }, [theme, result])
+
+  // Scale the fixed layout width to the window, so the picture has no side margins.
+  useEffect(() => {
+    const element = inner.current
+    if (!element) return
+    const measure = () => {
+      const scale = window.innerWidth / (layoutWidth + PADDING * 2)
+      setBox({ scale, height: Math.ceil(element.offsetHeight * scale) })
+    }
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(element)
+    window.addEventListener('resize', measure)
+    return () => { observer.disconnect(); window.removeEventListener('resize', measure) }
+  }, [layoutWidth])
+
+  // Ready once the widget is drawn, fonts are loaded and nothing still scrolls sideways.
+  useEffect(() => {
+    const root = document.documentElement
+    if ('error' in result) { root.dataset.chatVisualReady = 'error'; return }
+    let cancelled = false
+    let stableSince = 0
+    const started = Date.now()
+    const timer = window.setInterval(() => {
+      const element = inner.current
+      if (cancelled || !element) return
+      if (element.querySelector('[data-chat-element-error]')) { root.dataset.chatVisualReady = 'error'; window.clearInterval(timer); return }
+      const drawn = element.querySelector('[data-chat-element]') && !element.querySelector('[data-chat-element-pending]')
+      if (!drawn) { stableSince = 0; if (Date.now() - started > 15000) { root.dataset.chatVisualReady = 'error'; window.clearInterval(timer) } return }
+      const viewport = element.querySelector<HTMLElement>('[data-diagram-viewport]')
+      const overflow = viewport ? viewport.scrollWidth - viewport.clientWidth : 0
+      if (overflow > 1 && layoutWidth < MAX_WIDTH) { stableSince = 0; setLayoutWidth(width => Math.min(MAX_WIDTH, width + overflow + 8)); return }
+      if (!stableSince) { stableSince = Date.now(); return }
+      if (Date.now() - stableSince < 400) return
+      window.clearInterval(timer)
+      void (document.fonts?.ready ?? Promise.resolve()).then(() => requestAnimationFrame(() => requestAnimationFrame(() => {
+        if (!cancelled) root.dataset.chatVisualReady = 'true'
+      })))
+    }, 100)
+    return () => { cancelled = true; window.clearInterval(timer) }
+  }, [result, layoutWidth])
+
+  return <>
+    <style>{imageStyles}</style>
+    <main data-chat-visual-image className="bg-background text-foreground" style={{ height: box.height || undefined, overflow: 'hidden' }}>
+      <div ref={inner} style={{ width: layoutWidth, padding: PADDING, transform: `scale(${box.scale})`, transformOrigin: 'top left' }}>
+        {'error' in result
+          ? <p role="alert" className="text-sm">{result.error}</p>
+          : <ChatElementBlock source={source} renderMarkdown={body => <MarkdownRenderer content={body} untrustedContent disablePathLinking />} />}
+      </div>
+    </main>
+  </>
+}

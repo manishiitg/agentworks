@@ -153,3 +153,23 @@ live controls; in Slack use a short Markdown summary instead.
 For a reply arriving through Slack, also read [Slack delivery](references/slack.md).
 The same blocks become native Slack blocks; sending and access stay the
 platform's job.
+
+## Save or send as an image
+
+When the person wants a visual as a picture (to save, or to post in Slack,
+Drive, Notion or an email), call `author_chat_visual` with the same fields plus
+`"image_link": true`. It returns `chat_block`, the usual block, and
+`image_page`, a page showing only that visual. Then use your browser tool:
+
+1. `open` the `image_page` link. For the dark theme, insert `?theme=dark`
+   before the `#`.
+2. `wait` for the selector `html[data-chat-visual-ready=true]`. If it reads
+   `error`, the link is incomplete: call the tool again.
+3. `screenshot outputs/visuals/<short-name>.png --full`.
+
+The page needs no sign-in and sends the visual nowhere: it lives in the link's
+`#` part, which browsers keep to themselves. To post the PNG, use the
+connected app's file upload (for Slack, the upload URL then complete-upload
+tools, with the channel or thread). Paste `chat_block` in your reply only if
+the visual should also appear in the chat. Without a browser tool, say the
+image cannot be made in this chat.
