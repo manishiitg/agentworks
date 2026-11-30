@@ -15,6 +15,17 @@ import type { ProductRoute } from './productRoutes'
 
 export class ProductUnavailable extends Error {}
 
+// Projects whose shown chat the server did not confirm: the next open takes the full check.
+const unconfirmedWorkProjects = new Set<string>()
+
+function recheckWorkProject(projectId: string, path: string) {
+  console.info(`[ROUTE] event=chat_reuse_unconfirmed project=${projectId}`)
+  unconfirmedWorkProjects.add(projectId)
+  if (window.location.pathname + window.location.search !== path) return
+  window.history.replaceState({}, '', path)
+  window.dispatchEvent(new PopStateEvent('popstate'))
+}
+
 /** Resolve only through the caller's existing mediated inventories. No writes. */
 export async function resolveProductRoute(route: ProductRoute, signal: AbortSignal): Promise<() => void> {
   let activateResource = () => {}
@@ -39,31 +50,35 @@ export async function resolveProductRoute(route: ProductRoute, signal: AbortSign
     const workSurface = route.surface
     const projectId = route.id
     const project = cachedWorkSession(route.id)
-    const key = route.agent === 'main' ? route.id : route.agent ? `${route.id}:chat:${route.agent}` : undefined
-    const cached = project && (!project.shared || project.shared.canBuild) && key ? Object.values(useChatStore.getState().chatTabs).find(tab =>
+    // A project link without an agent (the left menu's default agent, a project row) opens the default agent, so it
+    // reuses that chat too; it used to reload every project on each switch.
+    const main = !route.agent || route.agent === 'main'
+    const key = main ? route.id : `${route.id}:chat:${route.agent}`
+    const cached = project && (!project.shared || project.shared.canBuild) && !unconfirmedWorkProjects.has(route.id) ? Object.values(useChatStore.getState().chatTabs).find(tab =>
       tab.metadata?.agentProfileId === 'work' && tab.metadata.agentProfileProjectId === route.id &&
-      (tab.metadata.agentProfileConversationKey === key || route.agent === 'main' && tab.metadata.agentProfileIsDefaultAgent) &&
+      (tab.metadata.agentProfileConversationKey === key || main && tab.metadata.agentProfileIsDefaultAgent) &&
       !tab.metadata.isViewOnly && !tab.metadata.isScheduledRun && !tab.metadata.isBotRun && tab.metadata.agentProfileTabCanWrite !== false && tab.sessionId) : undefined
     let reused = false
     if (cached) {
-      // Fresh project/tab admission, not a browser-side permission cache. Avoid
-      // reloading every project manifest just to show an already-open own chat.
-      const [models, chats] = await Promise.all([
-        api.get<{ can_open_models: boolean }>('/api/agent-profiles/work/chat-models', { params: { project_id: route.id, access_only: 1 }, signal, skipSessionContext: true }),
-        api.get<AgentProfileSideChat[]>('/api/agent-profiles/work/side-chats', { params: { project_id: route.id, with_default: 1 }, signal, skipSessionContext: true }),
-      ])
-      if (signal.aborted) return () => {}
-      const confirmed = Array.isArray(chats.data) && chats.data.some(chat => chat.can_write && chat.session_id === cached.sessionId && chat.conversation_key === cached.metadata?.agentProfileConversationKey)
-      if (models.data.can_open_models && confirmed) {
-        rememberWorkAgentList(route.id, chats.data)
-        const view = route.view ? normalizeWorkWorkspaceView(route.view) : null
-        if (route.view && !view) route = { ...route, view: undefined }
-        activateResource = () => {
-          useProductSurfaceStore.getState().setSelectedWorkProjectId(route.id!)
-          activateTab(cached.tabId)
-        }
-        reused = true
+      // An own chat already open in this window shows at once; the server's admission check runs right after and,
+      // if it does not confirm the chat, the route opens again through the full check (owner, 30 Nov: switching
+      // projects waited 2-6 s on "Opening project…"). The server still decides: every read of the chat is checked.
+      const view = route.view ? normalizeWorkWorkspaceView(route.view) : null
+      if (route.view && !view) route = { ...route, view: undefined }
+      const path = window.location.pathname + window.location.search
+      void Promise.all([
+        api.get<{ can_open_models: boolean }>('/api/agent-profiles/work/chat-models', { params: { project_id: projectId, access_only: 1 }, skipSessionContext: true }),
+        api.get<AgentProfileSideChat[]>('/api/agent-profiles/work/side-chats', { params: { project_id: projectId, with_default: 1 }, skipSessionContext: true }),
+      ]).then(([models, chats]) => {
+        const confirmed = models.data.can_open_models && Array.isArray(chats.data) && chats.data.some(chat => chat.can_write && chat.session_id === cached.sessionId && chat.conversation_key === cached.metadata?.agentProfileConversationKey)
+        if (confirmed) { rememberWorkAgentList(projectId, chats.data); return }
+        recheckWorkProject(projectId, path)
+      }, () => recheckWorkProject(projectId, path))
+      activateResource = () => {
+        useProductSurfaceStore.getState().setSelectedWorkProjectId(projectId)
+        activateTab(cached.tabId)
       }
+      reused = true
     }
     if (!reused) {
       const [{ loadProductProjects }, { projectProductConfig }, { loadSharedWorkSessions, loadRemoteWorkSession }] = await Promise.all([
@@ -89,6 +104,7 @@ export async function resolveProductRoute(route: ProductRoute, signal: AbortSign
         }
         throw new ProductUnavailable()
       }
+      unconfirmedWorkProjects.delete(projectId)
       // An unknown or not-allowed view name falls back to the product default
       // instead of making the whole project link "not available".
       const view = route.view ? normalizeWorkWorkspaceView(route.view) : null

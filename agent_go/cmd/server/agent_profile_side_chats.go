@@ -93,9 +93,9 @@ func (api *StreamingAPI) handleListAgentProfileSideChats(w http.ResponseWriter, 
 	}
 	// Opening another project waits on this list (PLAT-746-840): name the slow step instead of guessing.
 	if total := time.Since(started); total >= sideChatSlowAfter {
-		log.Printf("[SIDE_CHATS] slow switch=%q project=%s total=%s slot=%s records=%s identities=%s rows=%s schedules=%s mac=%s tabs=%d", clientSwitchID(r), projectID,
+		log.Printf("[SIDE_CHATS] slow switch=%q project=%s total=%s slot=%s records=%s identities=%s rows=%s schedules=%s last_message=%s mac=%s tabs=%d", clientSwitchID(r), projectID,
 			total.Round(time.Millisecond), timing.slot.Round(time.Millisecond), timing.records.Round(time.Millisecond), timing.identities.Round(time.Millisecond),
-			timing.rows.Round(time.Millisecond), timing.schedules.Round(time.Millisecond), timing.mac.Round(time.Millisecond), len(out))
+			timing.rows.Round(time.Millisecond), timing.schedules.Round(time.Millisecond), timing.lastMessage.Round(time.Millisecond), timing.mac.Round(time.Millisecond), len(out))
 	}
 	writeAgentProfileJSON(w, http.StatusOK, out)
 }
@@ -103,7 +103,7 @@ func (api *StreamingAPI) handleListAgentProfileSideChats(w http.ResponseWriter, 
 const sideChatSlowAfter = 300 * time.Millisecond
 
 // sideChatTiming is where one list of a project's agents spent its time (log only).
-type sideChatTiming struct{ slot, records, identities, rows, schedules, mac time.Duration }
+type sideChatTiming struct{ slot, records, identities, rows, schedules, lastMessage, mac time.Duration }
 
 // handleOrderAgentProfileSideChats saves the order the person dragged their side tabs into: POST
 // /api/agent-profiles/{id}/side-chats/order {"project_id": …, "conversation_keys": [first, …]}. It answers with the
@@ -295,7 +295,9 @@ func (api *StreamingAPI) sideChatsTimed(r *http.Request, userID string, slot pro
 	// Each agent's last message time, so the left menu still shows "2m" after an app restart, when no session is live
 	// yet (#3406). The time only: a teammate's message text follows their chat-sharing rule elsewhere.
 	if slot.profile.ID == crewProfileID {
+		step = time.Now()
 		withSideChatLastMessageAt(r.Context(), projectID, out, nil)
+		timing.lastMessage = time.Since(step)
 	}
 	return out, nil
 }
