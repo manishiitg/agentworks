@@ -200,7 +200,7 @@ export function NotificationsPageContent() {
             )}
           </div>
           <p className="text-muted-foreground">
-            Plays when an agent finishes or needs you in another tab, another project, or while you&apos;re in another app. Always silent for the chat you have focused.
+            Plays when an agent finishes or needs you while you&apos;re in another app or browser tab. Always silent while AgentWorks is in front.
           </p>
         </section>
       )}

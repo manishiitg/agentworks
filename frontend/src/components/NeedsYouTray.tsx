@@ -131,7 +131,7 @@ export const NeedsYouTray: React.FC<{
     const prev = seenTeamNeedIdsRef.current
     const newest = ids.find(id => !prev.has(id))
     seenTeamNeedIdsRef.current = new Set(ids)
-    if (newest) {
+    if (newest && !(document.hasFocus() && document.visibilityState === 'visible')) {
       playAlertSound('needs_you', { dedupeKey: `team-need:${newest}` })
     }
   }, [teamNeeds])

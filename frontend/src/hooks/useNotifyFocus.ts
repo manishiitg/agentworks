@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useEffect } from 'react'
 import { useChatStore } from '../stores'
 import { reportNotifyFocus } from '../services/notifications'
 import { liveFeed } from '../services/liveFeed'
@@ -12,13 +12,11 @@ import {
 
 /**
  * Reports the native notification-active state on desktop (visible on Mac), or the focused
- * visible chat on the website. Also plays distinct in-app alert chimes from livefeed,
- * Electron IPC, and Service Worker messages — silent only when that exact chat has focus.
+ * visible chat on the website. Also plays distinct alert chimes from livefeed, Electron IPC,
+ * and Service Worker messages — only while AgentWorks is not focused in front.
  */
 export function useNotifyFocus() {
   const session = useChatStore(state => (state.activeTabId ? state.chatTabs[state.activeTabId]?.sessionId : null) || null)
-  const sessionRef = useRef<string | null>(session)
-  sessionRef.current = session
 
   useEffect(() => {
     const nativeWindow = window.electronAPI
@@ -55,19 +53,13 @@ export function useNotifyFocus() {
     return () => window.removeEventListener(SOUND_PREFS_CHANGED_EVENT, syncNative)
   }, [])
 
-  // Play in-app chimes from livefeed (works even without OS/Web Push), Electron IPC, and Service Worker.
+  // Play chimes from livefeed (works even without OS/Web Push), Electron IPC, and Service Worker.
   useEffect(() => {
     const maybePlay = (rawEvent?: string, alertSession?: string, viaOsNotification = false) => {
+      // Stay silent while the person is looking at AgentWorks (window focused and visible).
+      // Plays when they're in another Mac app, another browser tab, or when AgentWorks is hidden/minimized.
+      if (document.hasFocus() && document.visibilityState === 'visible') return
       const event = normalizeSoundEvent(rawEvent)
-      // Stay silent only when the user is actively focused on that exact chat.
-      // Uses document.hasFocus() (not isVisible) so working in another Mac app or another AgentWorks tab still chimes.
-      const viewingSameSession = Boolean(
-        alertSession &&
-        sessionRef.current === alertSession &&
-        document.hasFocus() &&
-        document.visibilityState === 'visible',
-      )
-      if (viewingSameSession) return
       const dedupeKey = alertSession ? `${alertSession}:${event}` : undefined
       playAlertSound(event, { dedupeKey, viaOsNotification })
     }
