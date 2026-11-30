@@ -30,10 +30,10 @@ describe('processMonitorFormat (#4895)', () => {
   })
 
   it('detects stuck sessions from server stuck_reason or idle duration while running', () => {
-    const now = Date.parse('2026-11-30T00:10:00Z')
+    const now = Date.parse('2026-11-30T00:20:00Z')
     expect(deriveStuckReason(baseSession({ stuck_reason: 'Looping · 3 failed builds' }), 'running', now)).toBe('Looping · 3 failed builds')
     const idleIso = new Date(now - STUCK_IDLE_MS - 60_000).toISOString()
-    expect(deriveStuckReason(baseSession({ last_activity: idleIso }), 'running', now)).toBe('Stuck · idle 4m')
+    expect(deriveStuckReason(baseSession({ last_activity: idleIso }), 'running', now)).toBe('Stuck · idle 11m')
     const freshIso = new Date(now - 30_000).toISOString()
     expect(deriveStuckReason(baseSession({ last_activity: freshIso }), 'running', now)).toBeNull()
     expect(deriveStuckReason(baseSession({ last_activity: idleIso }), 'needs-input', now)).toBeNull()
