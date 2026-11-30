@@ -248,10 +248,10 @@ func (api *StreamingAPI) handleAgentWakeEvents(w http.ResponseWriter, r *http.Re
 				return
 			}
 			sent[key] = sequence
-			log.Printf("[AGENT-WAKE] agent=%s attachment=%s sequence=%d", id, attachment, sequence)
+			log.Printf("[AGENT_WAKE] agent=%s attachment=%s sequence=%d", id, attachment, sequence)
 		}
-		if time.Since(lastScanLog) >= time.Minute {
-			log.Printf("[AGENT-WAKE] scan agents=%d conversations=%d elapsed=%s", len(agents), len(store.Conversations), time.Since(scanStarted))
+		if time.Since(scanStarted) >= 250*time.Millisecond && time.Since(lastScanLog) >= time.Minute {
+			log.Printf("[AGENT_WAKE] event=slow_scan agents=%d conversations=%d elapsed=%s", len(agents), len(store.Conversations), time.Since(scanStarted))
 			lastScanLog = time.Now()
 		}
 		select {

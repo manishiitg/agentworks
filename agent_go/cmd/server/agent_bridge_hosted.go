@@ -118,7 +118,7 @@ func registerHostedBridgeRecord(ctx context.Context, owner string, binding hoste
 		if err := saveAgentMessageStore(ctx, store); err != nil {
 			return namedMessageAgent{}, err
 		}
-		log.Printf("[AGENT-MESSAGE] event=registered agent=%s chat=%s", agent.ID, chat.Key)
+		log.Printf("[AGENT_MESSAGE] event=registered agent=%s chat=%s", agent.ID, chat.Key)
 		return agent, nil
 	}()
 }
@@ -219,7 +219,7 @@ func (api *StreamingAPI) admitHostedBridgeToolTurn(caller triggerLinkCaller, ses
 	if !read && inbox == "" && target.NamedAgentID != "" && appAgentPublished(context.Background(), target.NamedAgentID) {
 		return nil
 	}
-	log.Printf("[AGENT-MESSAGE] action=refused agent=%s session=%s reason=restricted_turn", caller.NamedAgentID, session)
+	log.Printf("[AGENT_MESSAGE] action=refused agent=%s session=%s reason=restricted_turn", caller.NamedAgentID, session)
 	return admissionRefused("Another person's request may only use its admitted AgentBridge thread or a public agent")
 }
 

@@ -152,7 +152,7 @@ func (api *StreamingAPI) externalAgentInboxCleanup(w http.ResponseWriter, r *htt
 			externalFailure(w, err)
 			return
 		}
-		log.Printf("[AGENT-INBOX] action=%s agent=%s removed=%d remaining=%d", action, agent.Name, matched, total-matched)
+		log.Printf("[AGENT_INBOX] action=%s agent=%s removed=%d remaining=%d", action, agent.Name, matched, total-matched)
 	}
 	out := map[string]any{"agent_name": agent.Name, "total": total, "unread": unread, "pending": pending, "delivered": delivered, "matched": matched}
 	if action != "count" {

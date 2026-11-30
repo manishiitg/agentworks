@@ -460,7 +460,7 @@ func (api *StreamingAPI) deliverDesktopAppMessage(ctx context.Context, owner, co
 	if capture.status >= 300 {
 		return &desktopAppAdmissionError{status: capture.status, reason: reason}
 	}
-	log.Printf("[AGENT-MESSAGE] action=delivered kind=%s message=%s session=%s woke=true", message.MessageType, message.ID, record.SessionID)
+	log.Printf("[AGENT_MESSAGE] action=delivered kind=%s message=%s session=%s woke=true", message.MessageType, message.ID, record.SessionID)
 	if message.MessageType == "request" {
 		api.checkpointDesktopAgentTask(ctx, owner, connectionID, record, message)
 	}

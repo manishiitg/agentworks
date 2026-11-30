@@ -463,7 +463,7 @@ func (api *StreamingAPI) sendAgentMessage(ctx context.Context, userID string, ca
 	stage := "target_admission"
 	defer func() {
 		if retErr != nil {
-			log.Printf("[AGENT-MESSAGE] action=refused thread=%s sender=%s recipient=%s reason=%s", inboxID, firstNonEmptyTrimmed(caller.NamedAgentID, caller.Stamp.ID), firstNonEmptyTrimmed(target.NamedAgentID, target.TeamAgentID, target.CrewID), stage)
+			log.Printf("[AGENT_MESSAGE] action=refused thread=%s sender=%s recipient=%s reason=%s", inboxID, firstNonEmptyTrimmed(caller.NamedAgentID, caller.Stamp.ID), firstNonEmptyTrimmed(target.NamedAgentID, target.TeamAgentID, target.CrewID), stage)
 		}
 	}()
 	taskSend, peerSend := ctx.Value(agentTaskSendKey{}).(agentTaskSend)
@@ -654,7 +654,7 @@ func (api *StreamingAPI) sendAgentMessage(ctx context.Context, userID string, ca
 				// not part of either agent's stable conversation identity.
 				s.Conversations[index].Endpoints[side] = e
 				s.Conversations[index].Endpoints[1-side] = dest
-				log.Printf("[AGENT-MESSAGE-THREAD] inbox=%s sender=%s recipient=%s reused=true", s.Conversations[index].ID, e.NamedAgentID, dest.NamedAgentID)
+				log.Printf("[AGENT_MESSAGE_THREAD] inbox=%s sender=%s recipient=%s reused=true", s.Conversations[index].ID, e.NamedAgentID, dest.NamedAgentID)
 			}
 		} else if !e.External || e.ConditionJob != "" {
 			for i := range s.Conversations {
@@ -848,7 +848,7 @@ func (api *StreamingAPI) sendAgentMessage(ctx context.Context, userID string, ca
 	if err != nil {
 		return nil, err
 	}
-	log.Printf("[AGENT-MESSAGE] kind=%s action=queued thread=%s message=%s sender=%s recipient=%s outcome=%s", m.MessageType, c.ID, m.ID, c.Endpoints[side].ID, dest.ID, m.Delivery)
+	log.Printf("[AGENT_MESSAGE] kind=%s action=queued thread=%s message=%s sender=%s recipient=%s outcome=%s", m.MessageType, c.ID, m.ID, c.Endpoints[side].ID, dest.ID, m.Delivery)
 	if m.MessageType == "request" && m.Kind == "" {
 		logAgentTask(*c, m, "", "open", agentMessage{})
 	} else if answered.ID != "" {
@@ -953,7 +953,7 @@ func (api *StreamingAPI) readAgentMessages(ctx context.Context, userID string, c
 		if len(items) > 0 || wait <= 0 || time.Now().After(deadline) {
 			api.resumeAgentMessagesThrottled()
 			out := map[string]interface{}{"messages": items, "next_cursor": next, "inbox_id": inboxID, "request_tasks": agentRequestTaskStates(c, side)}
-			log.Printf("[AGENT-READ] filter=inbox agent=%s inbox=%s after=%d returned=%d next=%d", caller.NamedAgentID, inboxID, after, len(items), next)
+			log.Printf("[AGENT_READ] filter=inbox agent=%s inbox=%s after=%d returned=%d next=%d", caller.NamedAgentID, inboxID, after, len(items), next)
 			for side := 0; side < 2; side++ {
 				if messageEndpointMatches(c.Endpoints[side], userID, caller) {
 					out["sent"] = s.sentReceipts(ctx, c, side, 20)
@@ -1041,7 +1041,7 @@ func (api *StreamingAPI) recoverAgentMessages() {
 		}
 		if changed {
 			if saveAgentMessageStore(context.Background(), s) == nil && cleared > 0 {
-				log.Printf("[AGENT-MESSAGE-EXPIRY] cleared=%d history=retained", cleared)
+				log.Printf("[AGENT_MESSAGE_EXPIRY] cleared=%d history=retained", cleared)
 			}
 		}
 	}
@@ -1062,7 +1062,7 @@ func (api *StreamingAPI) resumeAgentMessages() {
 		if changed {
 			err = saveAgentMessageStore(context.Background(), s)
 			if err == nil && cleared > 0 {
-				log.Printf("[AGENT-MESSAGE-EXPIRY] cleared=%d history=retained", cleared)
+				log.Printf("[AGENT_MESSAGE_EXPIRY] cleared=%d history=retained", cleared)
 			}
 		}
 	}
@@ -1205,7 +1205,7 @@ func (api *StreamingAPI) kickAgentMessages(id string) {
 				continue
 			}
 			// Timing only: how long the message waited before delivery, and how often the receiver was busy.
-			log.Printf("[AGENT-MESSAGE] delivering %s in %s to %s: waited_ms=%d busy_waits=%d steer=%t", msg.ID, id, dest.Session, time.Since(msg.SentAt).Milliseconds(), busyWaits[msg.ID], steer)
+			log.Printf("[AGENT_MESSAGE] delivering %s in %s to %s: waited_ms=%d busy_waits=%d steer=%t", msg.ID, id, dest.Session, time.Since(msg.SentAt).Milliseconds(), busyWaits[msg.ID], steer)
 			if msg.QueuedRequest {
 				log.Printf("[QUERY->LIVE] session=%s message=%s action=dequeued reason=queue_kind", dest.Session, msg.ID)
 			}
@@ -1222,7 +1222,7 @@ func (api *StreamingAPI) kickAgentMessages(id string) {
 				if steered, deliveryErr = api.steerAgentMessageReply(deliveryCtx, conv, msg); !steered && deliveryErr == nil {
 					// The turn ended or cannot take input right now: put the message back and let it wait as before.
 					cancel()
-					log.Printf("[AGENT-MESSAGE] steer of reply %s in %s reopened: %s cannot take it now; it waits for its own turn", msg.ID, id, dest.Session)
+					log.Printf("[AGENT_MESSAGE] steer of reply %s in %s reopened: %s cannot take it now; it waits for its own turn", msg.ID, id, dest.Session)
 					api.reopenAgentMessage(ctx, id, msg.ID)
 					lane.Unlock()
 					time.Sleep(time.Second)
@@ -1253,16 +1253,16 @@ func (api *StreamingAPI) kickAgentMessages(id string) {
 			// a timeout during pre-turn preparation or routing falls through to retry/undeliverable.
 			stillRunning := agentDeliveryTimedOutRunning(steer, tracker.started.Load(), deliveryErr, deliveryCtx.Err())
 			cancel()
-			log.Printf("[AGENT-MESSAGE] kind=%s delivery call for %s returned after %dms (session=%s started=%t err=%v)", msg.MessageType, msg.ID, time.Since(deliveryStart).Milliseconds(), session, tracker.started.Load(), deliveryErr)
+			log.Printf("[AGENT_MESSAGE] kind=%s delivery call for %s returned after %dms (session=%s started=%t err=%v)", msg.MessageType, msg.ID, time.Since(deliveryStart).Milliseconds(), session, tracker.started.Load(), deliveryErr)
 			if stillRunning {
-				log.Printf("[AGENT-MESSAGE] delivery %s in %s: the receiving turn is still queued or running after %s; counted as delivered", msg.ID, conv.ID, agentMessageDeliveryWait)
+				log.Printf("[AGENT_MESSAGE] delivery %s in %s: the receiving turn is still queued or running after %s; counted as delivered", msg.ID, conv.ID, agentMessageDeliveryWait)
 				deliveryErr = nil
 			}
 			var held conditiontrigger.HoldError
 			hold := errors.Is(deliveryErr, conditiontrigger.ErrPaused) || errors.As(deliveryErr, &held)
 			retry := !hold && agentDeliveryRetryable(deliveryErr) && msg.DeliveryAttempts+1 < agentMessageDeliveryAttempts
 			if deliveryErr != nil && !hold {
-				log.Printf("[AGENT-MESSAGE] delivery %s in %s failed (attempt %d, retry=%t): %v", msg.ID, conv.ID, msg.DeliveryAttempts+1, retry, deliveryErr)
+				log.Printf("[AGENT_MESSAGE] delivery %s in %s failed (attempt %d, retry=%t): %v", msg.ID, conv.ID, msg.DeliveryAttempts+1, retry, deliveryErr)
 			}
 			lane.Unlock()
 			agentMessageMu.Lock()
@@ -1303,7 +1303,7 @@ func (api *StreamingAPI) kickAgentMessages(id string) {
 									}
 								}
 							}
-							log.Printf("[AGENT-MESSAGE] action=delivery thread=%s message=%s outcome=%s recipient=%s", c.ID, m.ID, m.Delivery, c.Endpoints[1-msg.From].ID)
+							log.Printf("[AGENT_MESSAGE] action=delivery thread=%s message=%s outcome=%s recipient=%s", c.ID, m.ID, m.Delivery, c.Endpoints[1-msg.From].ID)
 							break
 						}
 					}
@@ -1313,7 +1313,7 @@ func (api *StreamingAPI) kickAgentMessages(id string) {
 			}
 			agentMessageMu.Unlock()
 			if deliveryErr == nil && msg.TaskReplyTo != "" {
-				log.Printf("[AGENT-MESSAGE] event=sender_woken thread=%s task=%s message=%s", conv.ID, msg.TaskReplyTo, msg.ID)
+				log.Printf("[AGENT_MESSAGE] event=sender_woken thread=%s task=%s message=%s", conv.ID, msg.TaskReplyTo, msg.ID)
 			}
 			if deliveryErr == nil && session != "" {
 				go api.continueAgentBridgeTask(session)
@@ -1449,7 +1449,7 @@ var errAgentMessageSteerUnconfirmed = errors.New("Delivery unconfirmed. It will 
 func (api *StreamingAPI) finishAgentMessageSteer(ctx context.Context, c agentConversation, m agentMessage, messageID, text string, delivery mcpagent.UserMessageDeliveryResult, err error) (bool, error) {
 	dest, source := c.Endpoints[1-m.From], c.Endpoints[m.From]
 	if liveInputErrorProvesNoTarget(err) {
-		log.Printf("[AGENT-MESSAGE] steer %s into %s not sent: no live target; waiting for its own turn", m.ID, dest.Session)
+		log.Printf("[AGENT_MESSAGE] steer %s into %s not sent: no live target; waiting for its own turn", m.ID, dest.Session)
 		return false, nil
 	}
 	status := string(delivery.DeliveryStatus)
@@ -1465,11 +1465,11 @@ func (api *StreamingAPI) finishAgentMessageSteer(ctx context.Context, c agentCon
 		"display_content": m.Text, "agent_message_instructions": agentMessageInstructions(c.ID),
 	})
 	if unconfirmed {
-		log.Printf("[AGENT-MESSAGE] steer %s into %s unconfirmed; held without automatic resend", m.ID, dest.Session)
+		log.Printf("[AGENT_MESSAGE] steer %s into %s unconfirmed; held without automatic resend", m.ID, dest.Session)
 		return true, errAgentMessageSteerUnconfirmed
 	}
 	log.Printf("[QUERY->LIVE] session=%s message=%s action=steered source=agent_message reason=own_compatible_turn", dest.Session, m.ID)
-	log.Printf("[AGENT-MESSAGE] steered reply %s from %s into running turn of %s", m.ID, c.ID, dest.Session)
+	log.Printf("[AGENT_MESSAGE] steered reply %s from %s into running turn of %s", m.ID, c.ID, dest.Session)
 	return true, nil
 }
 
@@ -1532,7 +1532,7 @@ func markReadAgentMessagesDelivered(ctx context.Context, inboxID, session string
 				}
 			}
 			changed = true
-			log.Printf("[AGENT-MESSAGE] action=delivery thread=%s message=%s outcome=delivered reason=read_by_chat session=%s", c.ID, m.ID, session)
+			log.Printf("[AGENT_MESSAGE] action=delivery thread=%s message=%s outcome=delivered reason=read_by_chat session=%s", c.ID, m.ID, session)
 		}
 	}
 	if changed {
@@ -1830,7 +1830,7 @@ func (api *StreamingAPI) deliverNativeAgentMessage(ctx context.Context, c agentC
 	}
 	_ = result // the receiving tab replies itself; nothing is relayed on its behalf
 	if err == nil {
-		log.Printf("[AGENT-MESSAGE] action=delivered kind=%s message=%s session=%s woke=true", m.MessageType, m.ID, session)
+		log.Printf("[AGENT_MESSAGE] action=delivered kind=%s message=%s session=%s woke=true", m.MessageType, m.ID, session)
 	}
 	return session, err
 }
@@ -1862,7 +1862,7 @@ func (api *StreamingAPI) registerAgentMessagingTools(registrar definitionToolReg
 			binding := hostedBridgeBinding{Profile: normalizeInternalProfileID(c.Stamp.ProfileID), Project: c.Stamp.ID, Chat: c.Chat.Key}
 			_, current, e := api.hostedBridgeChat(ctx, userID, binding)
 			if e != nil || current.SessionID != sessionID {
-				log.Printf("[AGENT-MESSAGE] action=refused session=%s chat=%s reason=calling_chat_unavailable", sessionID, binding.Chat)
+				log.Printf("[AGENT_MESSAGE] action=refused session=%s chat=%s reason=calling_chat_unavailable", sessionID, binding.Chat)
 				return triggerLinkCaller{}, fmt.Errorf("calling app chat is no longer available")
 			}
 			agent, e := api.registerHostedBridgeChat(ctx, userID, binding)

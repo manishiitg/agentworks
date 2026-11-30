@@ -814,7 +814,7 @@ func (es *EventStore) hydrateSession(sessionID string) {
 	}
 	persisted, err := journal.LoadTail(sessionID, es.maxEvents)
 	if err != nil {
-		log.Printf("[EventStore] durable replay failed for session %s: %v", sessionID, err)
+		log.Printf("[EVENT_STORE] durable replay failed for session %s: %v", sessionID, err)
 		return
 	}
 	es.mu.Lock()
@@ -860,7 +860,7 @@ func (es *EventStore) SetSessionOwner(sessionID, userID string) {
 	if class == SessionPersistenceInteractiveChat {
 		if ownership, ok := journal.(DurableEventJournalOwnership); ok {
 			if err := ownership.RegisterOwner(sessionID, userID); err != nil {
-				log.Printf("[EventStore] durable chat owner registration failed session=%s: %v", sessionID, err)
+				log.Printf("[EVENT_STORE] durable chat owner registration failed session=%s: %v", sessionID, err)
 			}
 		}
 	}
@@ -983,7 +983,7 @@ func (es *EventStore) adoptJournaledSession(sessionID string) {
 	}
 	known, lastSequence, err := probe.KnownSession(sessionID)
 	if err != nil {
-		log.Printf("[EventStore] durable session probe failed session=%s: %v", sessionID, err)
+		log.Printf("[EVENT_STORE] durable session probe failed session=%s: %v", sessionID, err)
 		return
 	}
 	es.mu.Lock()
@@ -1010,7 +1010,7 @@ func (es *EventStore) storeThinkingRun(sessionID string, journal DurableEventJou
 		return
 	}
 	if _, _, err := journal.Append(sessionID, run.joinedThinkingEvent()); err != nil {
-		log.Printf("[EventStore] could not store joined thinking session=%s: %v", sessionID, err)
+		log.Printf("[EVENT_STORE] could not store joined thinking session=%s: %v", sessionID, err)
 	}
 }
 
@@ -1148,11 +1148,11 @@ func (es *EventStore) appendEventUnheldWithRelease(sessionID string, event Event
 		persisted, inserted, err := journal.Append(sessionID, projected)
 		elapsed := time.Since(started)
 		if elapsed >= durableAppendSlowThreshold {
-			log.Printf("[EventStore] slow durable append session=%s type=%s id=%s duration=%s", sessionID, event.Type, event.ID, elapsed.Round(time.Millisecond))
+			log.Printf("[EVENT_STORE] slow durable append session=%s type=%s id=%s duration=%s", sessionID, event.Type, event.ID, elapsed.Round(time.Millisecond))
 		}
 		if err != nil {
 			unlockSession()
-			log.Printf("[EventStore] durable append failed; event not published session=%s type=%s id=%s: %v", sessionID, event.Type, event.ID, err)
+			log.Printf("[EVENT_STORE] durable append failed; event not published session=%s type=%s id=%s: %v", sessionID, event.Type, event.ID, err)
 			return err
 		}
 		if !inserted {
@@ -1259,7 +1259,7 @@ func (es *EventStore) appendEventUnheldWithRelease(sessionID string, event Event
 		case sub.Ch <- event:
 		default:
 			// Channel full, drop event (subscriber will catch up via backfill)
-			log.Printf("[EventStore] WARNING: channel full, dropping %s for session %s", event.Type, sessionID)
+			log.Printf("[EVENT_STORE] WARNING: channel full, dropping %s for session %s", event.Type, sessionID)
 		}
 	}
 	es.subscribersMu.RUnlock()

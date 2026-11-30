@@ -62,7 +62,7 @@ func (es *EventStore) openNativeCommandIDs(sessionID string) []string {
 		if err == nil {
 			return ids
 		}
-		log.Printf("[EventStore] open native command lookup failed session=%s: %v", sessionID, err)
+		log.Printf("[EVENT_STORE] open native command lookup failed session=%s: %v", sessionID, err)
 	}
 	// Non-journal stores (including workflow execution stores) already hold their
 	// accepted events. Scan those, never trigger replay as a side effect of Stop.
@@ -112,7 +112,7 @@ func (es *EventStore) EndNativeCommandsWithoutResult(sessionID string) {
 		// Run the ordinary preparation, durable append, ownership, callbacks and SSE
 		// publication. Only historical replay hydration is omitted for this end.
 		if err := es.addEventChecked(sessionID, event, false); err != nil {
-			log.Printf("[EventStore] native command settlement failed session=%s: %v", sessionID, err)
+			log.Printf("[EVENT_STORE] native command settlement failed session=%s: %v", sessionID, err)
 		}
 	}
 }

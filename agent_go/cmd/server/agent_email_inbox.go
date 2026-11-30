@@ -120,7 +120,7 @@ func (api *StreamingAPI) configureAgentInbox(ctx context.Context, workspace stri
 			return nil, err
 		}
 	}
-	log.Printf("[AGENT-INBOX] receiving setting changed crew=%s enabled=%t", target.ProjectID, enabled)
+	log.Printf("[AGENT_INBOX] receiving setting changed crew=%s enabled=%t", target.ProjectID, enabled)
 	return api.agentEmailInboxResult(ctx, map[string]interface{}{"workspace_path": target.WorkspacePath})
 }
 func (api *StreamingAPI) syncAgentEmailInboxes(ctx context.Context) error {

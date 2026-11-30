@@ -1236,6 +1236,6 @@ func (g *GmailService) SetAgentInboxAccount(ctx context.Context, owner, id strin
 	if err != nil {
 		return err
 	}
-	log.Printf("[AGENT-INBOX] account selected owner=%s connection=%s", owner, id)
+	log.Printf("[AGENT_INBOX] account selected owner=%s connection=%s", owner, id)
 	return nil
 }

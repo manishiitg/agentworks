@@ -66,7 +66,7 @@ func (api *StreamingAPI) recheckAgentMessageAdmission(ctx context.Context, c age
 				retErr = ctx.Err()
 			}
 			retErr = agentAdmissionRuleError{Rule: check, Err: retErr}
-			log.Printf("[AGENT-MESSAGE] action=admission_failed thread=%s message=%s rule=%s class=%s", c.ID, m.ID, check, agentAdmissionErrorClass(retErr))
+			log.Printf("[AGENT_MESSAGE] action=admission_failed thread=%s message=%s rule=%s class=%s", c.ID, m.ID, check, agentAdmissionErrorClass(retErr))
 			logAgentMessageIdentityRefusal(c.ID, "delivery", check, nil, "")
 		}
 	}()

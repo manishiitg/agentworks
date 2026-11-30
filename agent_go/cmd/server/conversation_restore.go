@@ -67,7 +67,7 @@ func (api *StreamingAPI) captureChatHistoryAgentRuntime(sessionID, provider, mod
 			case "pi-cli":
 				runtime.ResumeFlag = "--session-id"
 			}
-			log.Printf("[%s] Saved native session ID %s for session %s", provider, runtime.ExternalSessionID, sessionID)
+			log.Printf("[NATIVE_SESSION] event=saved provider=%s native=%s session=%s", provider, runtime.ExternalSessionID, sessionID)
 		}
 		// Persist stable MCP server/tool selection only. Current prompts and
 		// browser availability are rebuilt for each request.
@@ -310,7 +310,7 @@ func (api *StreamingAPI) seedCodingAgentRuntimeFromRestoredConversation(sessionI
 		log.Printf("[%s] Rejected stale resume handle for session %s; using saved application history", provider, sessionID)
 		return false
 	}
-	log.Printf("[%s] Restored native runtime from chat history for session %s", provider, sessionID)
+	log.Printf("[NATIVE_SESSION] event=restored provider=%s session=%s", provider, sessionID)
 	return true
 }
 

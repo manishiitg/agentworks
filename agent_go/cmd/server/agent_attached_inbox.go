@@ -62,7 +62,7 @@ func (api *StreamingAPI) readAttachedAgentInbox(w http.ResponseWriter, r *http.R
 	hold := func(message agentMessage, source agentMessageEndpoint, reason, why string) {
 		held[reason]++
 		heldIDs = append(heldIDs, message.ID+":"+reason)
-		log.Printf("[AGENT-INBOX] action=hold agent=%s message=%s reason=%s sender_kind=%s project=%s chat=%s same_owner=%t", agent.ID, message.ID, reason, source.Kind, source.ID, source.ChatKey, source.UserID == live.UserID)
+		log.Printf("[AGENT_INBOX] action=hold agent=%s message=%s reason=%s sender_kind=%s project=%s chat=%s same_owner=%t", agent.ID, message.ID, reason, source.Kind, source.ID, source.ChatKey, source.UserID == live.UserID)
 		if len(details) < 20 {
 			details = append(details, map[string]string{"sender": store.endpointName(source, agent.UserID), "reason": why,
 				"next": "Ask the sender to send it again once access is restored. It stops waiting 24 hours after it was sent; its history is kept."})
@@ -83,7 +83,7 @@ func (api *StreamingAPI) readAttachedAgentInbox(w http.ResponseWriter, r *http.R
 				if transientAgentInboxFailure(w, r.Context(), err) {
 					return
 				}
-				log.Printf("[AGENT-INBOX] action=refused message=%s rule=share_sender class=%s", message.ID, agentAdmissionErrorClass(err))
+				log.Printf("[AGENT_INBOX] action=refused message=%s rule=share_sender class=%s", message.ID, agentAdmissionErrorClass(err))
 				hold(message, source, "share_check_failed", "Sharing with this chat has ended.")
 				continue
 			}
@@ -102,7 +102,7 @@ func (api *StreamingAPI) readAttachedAgentInbox(w http.ResponseWriter, r *http.R
 				if transientAgentInboxFailure(w, r.Context(), err) {
 					return
 				}
-				log.Printf("[AGENT-INBOX] action=refused message=%s rule=receiver_peer_authorization class=%s", message.ID, agentAdmissionErrorClass(err))
+				log.Printf("[AGENT_INBOX] action=refused message=%s rule=receiver_peer_authorization class=%s", message.ID, agentAdmissionErrorClass(err))
 				hold(message, source, "sender_authorization_failed", "This sender no longer has access to this chat.")
 				continue
 			}
@@ -149,7 +149,7 @@ func (api *StreamingAPI) readAttachedAgentInbox(w http.ResponseWriter, r *http.R
 	for _, n := range held {
 		count += n
 	}
-	log.Printf("[AGENT-INBOX] agent=%s attachment=%s after=%d messages=%d held=%d next=%d", agent.ID, id, after, len(messages), count, next)
+	log.Printf("[AGENT_INBOX] agent=%s attachment=%s after=%d messages=%d held=%d next=%d", agent.ID, id, after, len(messages), count, next)
 	revision := ""
 	if len(heldIDs) > 0 {
 		revision = fmt.Sprintf("%x", sha256.Sum256([]byte(strings.Join(heldIDs, "\n"))))
@@ -166,7 +166,7 @@ func transientAgentInboxFailure(w http.ResponseWriter, ctx context.Context, err 
 	if !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
 		return false
 	}
-	log.Printf("[AGENT-INBOX] action=retry reason=%s", agentAdmissionErrorClass(err))
+	log.Printf("[AGENT_INBOX] action=retry reason=%s", agentAdmissionErrorClass(err))
 	externalError(w, http.StatusServiceUnavailable, "admission_retry", "Delivery checks were interrupted. Retry this inbox without advancing its cursor.")
 	return true
 }

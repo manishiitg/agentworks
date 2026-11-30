@@ -15,7 +15,7 @@ func (api *StreamingAPI) externalMessagePeerForCaller(ctx context.Context, claim
 	check := "thread_identity"
 	defer func() {
 		if send && retErr != nil {
-			log.Printf("[AGENT-REPLY] check=%s status=refused inbox=%s agent=%s", check, inboxID, caller.NamedAgentID)
+			log.Printf("[AGENT_REPLY] check=%s status=refused inbox=%s agent=%s", check, inboxID, caller.NamedAgentID)
 		}
 	}()
 	store, err := readAgentMessageSnapshot(ctx)
@@ -49,7 +49,7 @@ func (api *StreamingAPI) externalMessagePeerForCaller(ctx context.Context, claim
 					return agentMessageEndpoint{}, err
 				}
 				if peerClaims != claims {
-					log.Printf("[AGENT-REPLY] check=hosted_peer_authorization status=allowed inbox=%s agent=%s peer_session=%s", conversation.ID, caller.NamedAgentID, peer.Session)
+					log.Printf("[AGENT_REPLY] check=hosted_peer_authorization status=allowed inbox=%s agent=%s peer_session=%s", conversation.ID, caller.NamedAgentID, peer.Session)
 				}
 				return peer, nil
 			}
@@ -241,7 +241,7 @@ func (api *StreamingAPI) externalMessageTarget(ctx context.Context, claims *User
 func (api *StreamingAPI) externalMessageTargetForOperation(ctx context.Context, claims *UserClaims, args map[string]any, send bool) (triggerTarget, error) {
 	name := strings.TrimSpace(externalArg(args, "target"))
 	if externalArg(args, "crew_id") != "" || externalArg(args, "workflow_id") != "" || externalArg(args, "chat_id") != "" {
-		log.Printf("[AGENT-MESSAGE] action=refused reason=retired_product_target")
+		log.Printf("[AGENT_MESSAGE] action=refused reason=retired_product_target")
 		return triggerTarget{}, fmt.Errorf("Use an agent address from list_agents, not a product or chat target")
 	}
 	if !namedAgentOperationAllowed(claims, send) {
@@ -300,7 +300,7 @@ func (api *StreamingAPI) externalSendMessage(w http.ResponseWriter, r *http.Requ
 		if productAskChannel || caller.NamedAgentID != "" || teamAsk {
 			return false
 		}
-		log.Printf("[AGENT-MESSAGE] action=refused reason=named_sender_required")
+		log.Printf("[AGENT_MESSAGE] action=refused reason=named_sender_required")
 		externalError(w, 403, "named_sender_required", "Use your registered AgentBridge identity to send messages.")
 		return true
 	}

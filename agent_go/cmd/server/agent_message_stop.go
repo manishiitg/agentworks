@@ -153,7 +153,7 @@ func (api *StreamingAPI) withdrawQueuedAgentMessageTurns(ctx context.Context, se
 		for _, turn := range turns {
 			stamped, _ := turn.Principal.DeliveredMessage["message_id"].(string)
 			if turn.SessionID == session && turn.StartedAt == nil && !turn.Steering && (ids[turn.Request.AgentMessageID] || ids[stamped]) {
-				log.Printf("[AGENT-MESSAGE] action=queued_turn_withdrawn session=%s turn=%s message=%s", session, turn.ID, turn.Request.AgentMessageID+stamped)
+				log.Printf("[AGENT_MESSAGE] action=queued_turn_withdrawn session=%s turn=%s message=%s", session, turn.ID, turn.Request.AgentMessageID+stamped)
 				removed++
 				continue
 			}

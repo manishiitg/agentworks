@@ -265,7 +265,7 @@ func (api *StreamingAPI) forwardDesktopTaskFinal(c agentConversation, request ag
 	label := record.Title
 	_, err = api.desktopAgentNetworkMessage(ctx, p.LocalOwner, desktopTaskCaller(record), c.ID, desktopAgentNetworkRequest{AutomaticFor: request.ID, Status: "in_progress", SubmissionID: "task-final:" + request.ID + ":" + event, Message: "Auto-forwarded from " + label + "'s chat (not a reply)\n\n" + text})
 	if err == nil {
-		log.Printf("[AGENT-MESSAGE] event=final_text_forwarded thread=%s task=%s", c.ID, request.ID)
+		log.Printf("[AGENT_MESSAGE] event=final_text_forwarded thread=%s task=%s", c.ID, request.ID)
 	}
 }
 
