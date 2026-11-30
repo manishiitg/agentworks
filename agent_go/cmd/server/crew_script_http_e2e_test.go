@@ -50,21 +50,21 @@ func TestSharedCrewScriptRunPersonHTTPExecutesRealPython(t *testing.T) {
 		t.Cleanup(func() { _ = os.RemoveAll(root) })
 		t.Setenv("TMPDIR", root)
 	}
-	for _, local := range []bool{false, true} {
-		for _, googleScope := range []string{"shared_default", "selected_workflow", "unselected_private"} {
-			t.Run(fmt.Sprintf("attached_project_%v/%s", local, googleScope), func(t *testing.T) { checkSharedCrewScriptHTTP(t, local, googleScope) })
-		}
+	// Only a project on the server has Run people; a project on a Mac is its owner's alone.
+	for _, googleScope := range []string{"shared_default", "selected_workflow", "unselected_private"} {
+		t.Run(googleScope, func(t *testing.T) { checkSharedCrewScriptHTTP(t, googleScope) })
 	}
 }
 
-func checkSharedCrewScriptHTTP(t *testing.T, local bool, googleScope string) {
+func checkSharedCrewScriptHTTP(t *testing.T, googleScope string) {
 
 	docs := t.TempDir()
 	docs, _ = filepath.EvalSymlinks(docs)
 	t.Setenv("WORKSPACE_DOCS_PATH", docs)
 	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
 	t.Setenv("LOCAL_MODE", "true")
-	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "local")
+	// A Run person exists only on a server: a project on a Mac has no Run people or bots.
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
 	t.Setenv("MULTI_USER_MODE", "true")
 	t.Setenv("AGENT_PRODUCTS", "work,agentworks")
 	t.Setenv("NATIVE_WORKSPACE", "true")
@@ -76,23 +76,9 @@ func checkSharedCrewScriptHTTP(t *testing.T, local bool, googleScope string) {
 	t.Cleanup(func() { viper.Set("docs-dir", previous) })
 	withMemoryUserDirectory(t, `{"users":[{"id":"owner","username":"owner","role":"creator"},{"id":"runner","username":"runner","role":"creator"}]}`)
 	registerTestCrew(t, "script-http", "owner", true)
+	// #4545: a Run person opens a project through its owner's bot, not its share flag.
+	shareCrewBotForTest(t, "Crew/script-http", "runner")
 	sourceRoot := filepath.Join(docs, "Crew/script-http/.agentworks/code/saved")
-	if local {
-		project := t.TempDir()
-		project, _ = filepath.EvalSymlinks(project)
-		if err := os.MkdirAll(filepath.Join(project, ".agentworks"), 0700); err != nil {
-			t.Fatal(err)
-		}
-		if err := defaultProjectOwners().modify(func(records map[string]projectOwnerRecord) (bool, error) {
-			rec := records["work/script-http"]
-			rec.LocalRoot = project
-			records["work/script-http"] = rec
-			return true, nil
-		}); err != nil {
-			t.Fatal(err)
-		}
-		sourceRoot = filepath.Join(project, ".agentworks/code/saved")
-	}
 
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
@@ -339,7 +325,7 @@ Path(os.environ['STEP_OUTPUT_DIR'], 'result.json').write_text(json.dumps({'count
 		// The new MCP action adds no graph renderer: it must preserve the
 		// route's exact output and current source-owner rule. Other variants
 		// above already exercise the route in managed and attached Crews.
-		if !local && googleScope == "shared_default" {
+		if googleScope == "shared_default" {
 			payload, _ := json.Marshal(map[string]any{"name": "workflow", "arguments": map[string]any{"action": "outline", "workflow_id": binding.ID}})
 			outlineRequest, _ := http.NewRequestWithContext(ctx, http.MethodPost, graphEndpoint.URL+"/api/external/v1/call", bytes.NewReader(payload))
 			outlineRequest.Header.Set("Authorization", "Bearer "+token)
@@ -601,12 +587,10 @@ Path(os.environ['STEP_OUTPUT_DIR'], 'result.json').write_text(json.dumps({'count
 	if !verified {
 		t.Fatal("no real Python result")
 	}
-	if !local {
-		// PLAT-746-500: a valid archived plan with broken old dependencies
-		// must not gate current Python timer/MCP execution or Resume.
-		seedArchivedPlanWithMissingDependency(t, docs, binding.Root)
-		checkSavedScriptTriggerAndSchedule(t, docs, binding)
-	}
+	// PLAT-746-500: a valid archived plan with broken old dependencies
+	// must not gate current Python timer/MCP execution or Resume.
+	seedArchivedPlanWithMissingDependency(t, docs, binding.Root)
+	checkSavedScriptTriggerAndSchedule(t, docs, binding)
 	var sharedExtension os.FileInfo
 	linkedRuns := 0
 	folders, err = os.ReadDir(filepath.Join(runtimeRoot, "runs"))
@@ -632,7 +616,7 @@ Path(os.environ['STEP_OUTPUT_DIR'], 'result.json').write_text(json.dumps({'count
 			t.Fatal("binary source bytes changed", readErr)
 		}
 	}
-	if !local && linkedRuns < 3 {
+	if linkedRuns < 3 {
 		t.Fatal("manual/trigger/timer binary snapshots were not all retained")
 	}
 	authored, err := os.Stat(filepath.Join(sourceRoot, "_vendor", vendorFile))
