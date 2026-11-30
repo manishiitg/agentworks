@@ -78,12 +78,14 @@ export function ProjectActionsRow({
   workspacePath,
   storageKey,
   enabled = true,
+  nested = false,
   tabId,
   onOpenRepositories,
 }: {
   workspacePath: string
   storageKey: string
   enabled?: boolean
+  nested?: boolean
   tabId?: string
   onOpenRepositories?: () => void
 }) {
@@ -252,23 +254,42 @@ export function ProjectActionsRow({
   const unconfiguredCount = (repos?.length ?? 0) - configuredRepos.length
 
   return (
-    <div data-testid="rm-project-actions">
-      <WorkspaceContextRow
-        icon={Play}
-        hint="Run approved repo actions (.agentworks/worktree.json) such as dev servers, builds, and checks."
-        onClick={toggleOpen}
-        detail={
+    <div data-testid="rm-project-actions" className={nested ? 'ml-3 mt-1' : undefined}>
+      {nested ? (
+        <button
+          type="button"
+          aria-expanded={open}
+          title="Run approved repo actions (.agentworks/worktree.json) such as dev servers, builds, and checks."
+          onClick={toggleOpen}
+          className="flex w-full items-center justify-between gap-2 rounded-md border border-border bg-muted/40 px-2 py-1 text-[11px] text-muted-foreground hover:bg-muted/70 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
+            <Play className="h-3 w-3 shrink-0 text-muted-foreground" aria-hidden="true" />
+            Actions
+          </span>
           <span className="inline-flex max-w-full items-center justify-end gap-1.5">
             {detail}
             <ChevronRight className={`h-3 w-3 shrink-0 transition-transform ${open ? 'rotate-90' : ''}`} aria-label={open ? 'Hide actions' : 'Show actions'} />
           </span>
-        }
-      >
-        Actions
-      </WorkspaceContextRow>
+        </button>
+      ) : (
+        <WorkspaceContextRow
+          icon={Play}
+          hint="Run approved repo actions (.agentworks/worktree.json) such as dev servers, builds, and checks."
+          onClick={toggleOpen}
+          detail={
+            <span className="inline-flex max-w-full items-center justify-end gap-1.5">
+              {detail}
+              <ChevronRight className={`h-3 w-3 shrink-0 transition-transform ${open ? 'rotate-90' : ''}`} aria-label={open ? 'Hide actions' : 'Show actions'} />
+            </span>
+          }
+        >
+          Actions
+        </WorkspaceContextRow>
+      )}
 
       {open && (
-        <div className="ml-3 mt-1 space-y-1.5">
+        <div className={nested ? 'mt-1.5 space-y-1.5' : 'ml-3 mt-1 space-y-1.5'}>
           {error && (
             <div role="alert" className="rounded-md border border-destructive/30 bg-destructive/5 px-2.5 py-2 text-[11px] text-destructive">
               <p>{error}</p>

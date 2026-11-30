@@ -213,6 +213,21 @@ export function WorkContextPanel({ workspacePath, projectId = '', profileId = 'w
     }}
     onRefresh={refresh}
     projectMode={developerToolsActive !== undefined && onDeveloperToolsChange ? { active: developerToolsActive, onChange: onDeveloperToolsChange } : undefined}
+    gitActions={showProjectActions ? (
+      <ProjectActionsRow
+        key={`${scope}:actions`}
+        workspacePath={workspacePath}
+        storageKey={actionsStorageKey}
+        enabled={panelVisible}
+        nested
+        tabId={dashboardChatTarget && 'tabId' in dashboardChatTarget ? dashboardChatTarget.tabId : undefined}
+        onOpenRepositories={byId.has('identity:general') ? () => {
+          if (!isSameRightPanelScope(user?.id, server)) return
+          setWorkspaceViewTarget('identity', 'repositories')
+          onOpen('identity')
+        } : undefined}
+      />
+    ) : undefined}
     onOpen={(repoRoot, changed) => {
       if (!isSameRightPanelScope(user?.id, server)) return
       setWorkspaceViewTarget('files', repoRoot === undefined ? 'review-uncommitted' : changed === false ? `folder:${encodeURIComponent(repoRoot)}` : `review-uncommitted:${encodeURIComponent(repoRoot)}`)
@@ -256,20 +271,6 @@ export function WorkContextPanel({ workspacePath, projectId = '', profileId = 'w
       <p>Artifacts work in projects on the server.</p>
     </div> : <>
       {changes}
-      {showProjectActions && (
-        <ProjectActionsRow
-          key={`${scope}:actions`}
-          workspacePath={workspacePath}
-          storageKey={actionsStorageKey}
-          enabled={panelVisible}
-          tabId={dashboardChatTarget && 'tabId' in dashboardChatTarget ? dashboardChatTarget.tabId : undefined}
-          onOpenRepositories={byId.has('identity:general') ? () => {
-            if (!isSameRightPanelScope(user?.id, server)) return
-            setWorkspaceViewTarget('identity', 'repositories')
-            onOpen('identity')
-          } : undefined}
-        />
-      )}
       {/* Project activity sits right under Git (owner, 21 Nov, #3476). */}
       <ProjectActivityRows key={`${scope}:activity`} section={section('activity')} onAgent={activityAgent} onWatchers={() => openAutomation('conditions')} onOpenTask={id => openProjectTasksItem(projectId, id)} onOpenTasks={() => openCrewAccess(projectId, '', 'tasks')} tasksStorageKey={`agentworks.task-groups-folded:${projectId || workspacePath}`} hidden={activityHidden} onHide={() => { hideActivity(); addToast('Project activity hidden. Set it up any time from Connections.', 'info') }}/>
       {/* Artifacts has its own top-level footer row (owner, 14 Nov); Run mode keeps this menu. */}

@@ -166,7 +166,7 @@ export type ChatChangesProjectMode = {
   onChange?: (mode: 'on' | 'off') => Promise<unknown>
 }
 
-export function ChatChangesRow({ section, storageKey, onOpen, onTerminal, workspacePath, onAskAgent, github, onOpenFiles, onOpenVersionHistory, onRefresh, projectMode }: {
+export function ChatChangesRow({ section, storageKey, onOpen, onTerminal, workspacePath, onAskAgent, github, onOpenFiles, onOpenVersionHistory, onRefresh, projectMode, gitActions }: {
   section?: CrewPanelSection
   storageKey: string
   onOpen: (repoRoot?: string, changed?: boolean) => void
@@ -178,6 +178,7 @@ export function ChatChangesRow({ section, storageKey, onOpen, onTerminal, worksp
   onOpenVersionHistory?: (tab?: 'unsaved' | 'history' | 'backup') => void
   onRefresh?: () => void
   projectMode?: ChatChangesProjectMode
+  gitActions?: ReactNode
 }) {
   const [state, setState] = usePersistentTab(storageKey, 'open', states)
   const [vhOffState, setVhOffState] = usePersistentTab(`${storageKey}:vh-off`, 'closed', states)
@@ -521,6 +522,7 @@ export function ChatChangesRow({ section, storageKey, onOpen, onTerminal, worksp
     </div>
     {open && section.file_limit?.over && <FileLimitBox key={`${section.file_limit.checked_at}:${section.file_limit.can_fix}`} limit={section.file_limit} workspacePath={workspacePath} onAskAgent={onAskAgent} onOpenFolder={path => onOpen(path, false)} />}
     {open && githubStrip}
+    {open && gitActions}
     {open && rows.length > 0 && <div className="mt-1 space-y-0.5 pl-3">{rows}</div>}
   </div>
 }
