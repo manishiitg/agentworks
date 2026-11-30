@@ -695,7 +695,7 @@ func (api *StreamingAPI) handleWorkspaceGit(w http.ResponseWriter, r *http.Reque
 	realBase, ok := workspaceGitConfined(base, base)
 	if !ok {
 		if op == "developer_tools_status" {
-			serveDeveloperToolsStatus(w, "")
+			serveDeveloperToolsStatus(w, "", false)
 			return
 		}
 		// Nothing on disk yet: not an error, just no repos.
@@ -703,7 +703,9 @@ func (api *StreamingAPI) handleWorkspaceGit(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	if op == "developer_tools_status" {
-		serveDeveloperToolsStatus(w, realBase)
+		canonical, _ := workspaceGitCanonicalPath(r, requestWorkflowWorkspacePath(r))
+		_, boundLocal, _ := localCrewRoots(canonical)
+		serveDeveloperToolsStatus(w, realBase, boundLocal)
 		return
 	}
 	if _, err := exec.LookPath("git"); err != nil {
