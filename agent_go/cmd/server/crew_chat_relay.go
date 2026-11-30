@@ -394,6 +394,18 @@ func (api *StreamingAPI) crewChatRelayMiddleware(next http.Handler) http.Handler
 		case r.Method == "GET" && suffix == "changes":
 			operation = "changes"
 		default:
+			// A Mac chat's side data (tool changes, helper tasks) lives on the Mac and is not served here: answer the
+			// screen's polls with "nothing" instead of a 409 it retried for hours (#5050). Anything else is refused,
+			// once per chat and action in the log, with its reason.
+			if r.Method == http.MethodGet {
+				if empty, ok := crewMacChatEmptySideData(session, suffix); ok {
+					logOnChange("mac_side_data|"+session+"|"+suffix, "[CREW_CHAT_RELAY] project=%s event=mac_side_data_empty session=%s part=%s reason=not_served_from_mac", project, session, suffix)
+					w.Header().Set("Content-Type", "application/json")
+					_, _ = w.Write(empty)
+					return
+				}
+			}
+			logOnChange("mac_chat_action|"+session+"|"+r.Method+"|"+suffix, "[CREW_CHAT_RELAY] project=%s event=mac_chat_action_refused session=%s method=%s action=%q reason=only_on_mac", project, session, r.Method, suffix)
 			externalError(w, 409, "mac_chat_action", "Use your Mac for this action. Messages, replies and Stop are available here.")
 			return
 		}
@@ -814,4 +826,21 @@ func crewChatRelayReason(result crewChatResult) string {
 		return body.Error
 	}
 	return "no error given"
+}
+
+// crewMacChatEmptySideData is the empty answer for a Mac chat's side-data reads, in each route's own shape.
+func crewMacChatEmptySideData(session, part string) ([]byte, bool) {
+	var body any
+	switch part {
+	case "tool-changes":
+		body = vaultAppChangesResponse{Added: []string{}, Removed: []string{}}
+	case "linked-helpers":
+		body = map[string]any{"session_id": session, "helpers": []any{}}
+	case "helper-events":
+		body = map[string]any{"session_id": session, "events": []any{}}
+	default:
+		return nil, false
+	}
+	out, err := json.Marshal(body)
+	return out, err == nil
 }
