@@ -511,6 +511,30 @@ ROOT_TIMER
   ssh "${SSH_OPTS[@]}" "$HOST_SETUP_USER@$HOST_IP" "sudo -n env PRODUCT=$PRODUCT SLOT_PREFIX=${SLOT_PREFIX:-slot} SLOT_COUNT=${SLOT_COUNT:-50} bash -c $(printf %q "$command")" < "$LOCAL_SCRIPT_DIR/../common/provision-slots.sh"
 }
 install_slot_repair_timer
+# Daily disk cleanup and size report for the whole host (PLAT-746-799); a server turns it on with
+# DISK_MAINTENANCE=true. Root-owned copy: never execute a service-writable release from a root timer.
+install_disk_maintenance_timer() {
+  [[ "${DISK_MAINTENANCE:-false}" == true && -n "${HOST_SETUP_USER:-}" ]] || return 0
+  local command
+  command=$(cat <<'ROOT_DISK'
+set -eu
+install -d -o root -g root -m 0755 /usr/local/libexec
+target=/usr/local/libexec/agentworks-disk-maintenance.py
+temporary=$(mktemp /usr/local/libexec/.disk-maintenance.XXXXXX)
+trap 'rm -f "$temporary"' EXIT
+cat > "$temporary"
+chmod 0700 "$temporary"
+mv -T "$temporary" "$target"
+printf '%s\n' '[Unit]' 'Description=AgentWorks daily disk cleanup and size report' '[Service]' 'Type=oneshot' 'User=root' 'Nice=19' 'IOSchedulingClass=idle' "ExecStart=/usr/bin/python3 $target --apply" > /etc/systemd/system/agentworks-disk-maintenance.service
+printf '%s\n' '[Unit]' 'Description=AgentWorks daily disk cleanup' '[Timer]' 'OnCalendar=*-*-* 03:30:00' 'Persistent=true' '[Install]' 'WantedBy=timers.target' > /etc/systemd/system/agentworks-disk-maintenance.timer
+systemctl daemon-reload
+systemctl enable --now agentworks-disk-maintenance.timer
+echo "[DISK_MAINTENANCE] event=timer_install outcome=ok"
+ROOT_DISK
+)
+  ssh "${SSH_OPTS[@]}" "$HOST_SETUP_USER@$HOST_IP" "sudo -n bash -c $(printf %q "$command")" < "$LOCAL_SCRIPT_DIR/../common/disk-maintenance.py"
+}
+install_disk_maintenance_timer
 
 "${SSH[@]}" "PRODUCT=$PRODUCT EXPECTED_PUBLIC_URL=${EXPECTED_PUBLIC_URL:-} python3 - running" < "$LOCAL_SCRIPT_DIR/deployment_checks.py"
 if [[ "${PUBLIC_CHECKS:-true}" == false ]]; then
