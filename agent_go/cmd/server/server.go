@@ -142,6 +142,7 @@ type ActiveSessionInfo struct {
 	CreatedAt                   time.Time        `json:"created_at"`
 	Query                       string           `json:"query,omitempty"`
 	Title                       string           `json:"title,omitempty"`
+	LastLine                    string           `json:"last_line,omitempty"`
 	WorkflowName                string           `json:"workflow_name,omitempty"`
 	WorkflowLabel               string           `json:"workflow_label,omitempty"`
 	WorkspacePath               string           `json:"workspace_path,omitempty"`

@@ -49,7 +49,7 @@ import { useLiveRefetch } from '../../hooks/useLiveRefetch'
 import { activateTab } from '../../utils/activateTab'
 import { fillLastAgentDraft, fillOwnTabDraft } from '../../utils/agentPurposeDraft'
 import { isProductProjectSession, isVisibleActivitySession } from '../../utils/activitySessions'
-import { isWorkProductSession, openGlobalActivitySession } from '../../utils/globalProductNavigation'
+import { isWorkProductSession, openGlobalActivitySession, openGlobalTab } from '../../utils/globalProductNavigation'
 import { runtimeNeedsUserInput, sessionRuntimeStatus } from '../../utils/runtimeActivity'
 import { sendWorkspacePaneMessageToChat } from '../../utils/workspacePaneChat'
 import { isInternalChildSession } from '../../utils/workflowSessionKinds'
@@ -59,21 +59,60 @@ import { teamRequest, type TeamTarget } from '../../products/work/teamApi'
 import type { TeamNeedAnswer } from '../../products/work/TeamActivity'
 import { useTeamCrews } from './TeamMonitor'
 import {
+  collectRecentlyFinished,
   collectUnifiedNeeds,
   extractLastStepStats,
+  formatRelativeTimeShort,
   isMacRelayedSessionId,
+  matchesMobileScope,
+  MOBILE_RECENTLY_FINISHED_INITIAL_LIMIT,
   mobileCompanionTabFromSearch,
+  mobileSessionProjectId,
+  mobileTabProjectId,
   type MobileCompanionTab,
+  type MobileProjectScope,
+  type RecentlyFinishedItem,
   type StepUsageBadge,
   type TeamNeedSource,
   type UnifiedNeedItem,
 } from '../../utils/mobileCompanion'
 
 const APPROVAL_BUTTON_TEXT: Record<string, string> = { Allow: 'Approve', Deny: 'Decline' }
+const RECENT_SEEN_STORAGE_KEY = 'agentworks:mobile-recent-seen:v1'
+const RECENT_SEEN_MAX_ENTRIES = 200
+
+function loadSeenFinishedMap(): Record<string, number> {
+  try {
+    const raw = window.localStorage.getItem(RECENT_SEEN_STORAGE_KEY)
+    if (!raw) return {}
+    const parsed = JSON.parse(raw) as unknown
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {}
+    const out: Record<string, number> = {}
+    for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
+      if (typeof v === 'number' && Number.isFinite(v) && v > 0) out[k] = v
+    }
+    return out
+  } catch {
+    return {}
+  }
+}
+
+function saveSeenFinishedMap(map: Record<string, number>) {
+  try {
+    const entries = Object.entries(map)
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, RECENT_SEEN_MAX_ENTRIES)
+    window.localStorage.setItem(RECENT_SEEN_STORAGE_KEY, JSON.stringify(Object.fromEntries(entries)))
+  } catch {
+    /* ignore storage quota / private mode */
+  }
+}
 
 interface HandledItem {
   id: string
   agentName: string
+  projectId?: string
+  projectName?: string
   summary: string
   outcome: string
 }
@@ -101,6 +140,62 @@ function StepPill({ stat, compact = false }: { stat: StepUsageBadge | null; comp
     >
       {compact ? stat.shortLabel : stat.label}
     </span>
+  )
+}
+
+function ProjectPill({ name, show }: { name?: string; show: boolean }) {
+  if (!show || !name) return null
+  return (
+    <span className="inline-flex max-w-[140px] shrink-0 items-center truncate rounded-md bg-muted px-1.5 py-0.5 text-[10.5px] font-medium leading-tight text-muted-foreground">
+      {name}
+    </span>
+  )
+}
+
+function ProjectScopeBar({
+  scope,
+  projectName,
+  onChange,
+}: {
+  scope: MobileProjectScope
+  projectName: string
+  onChange: (next: MobileProjectScope) => void
+}) {
+  return (
+    <div
+      role="tablist"
+      aria-label="Project scope"
+      className="mb-3 inline-flex max-w-full items-center rounded-lg border border-border bg-muted/40 p-0.5"
+    >
+      <button
+        type="button"
+        role="tab"
+        aria-selected={scope === 'all'}
+        data-testid="mobile-scope-all"
+        onClick={() => onChange('all')}
+        className={`shrink-0 rounded-md px-2.5 py-1 text-[11.5px] font-medium transition-colors ${
+          scope === 'all'
+            ? 'bg-background text-foreground shadow-sm'
+            : 'text-muted-foreground hover:text-foreground'
+        }`}
+      >
+        All projects
+      </button>
+      <button
+        type="button"
+        role="tab"
+        aria-selected={scope === 'current'}
+        data-testid="mobile-scope-current"
+        onClick={() => onChange('current')}
+        className={`max-w-[180px] truncate rounded-md px-2.5 py-1 text-[11.5px] font-medium transition-colors ${
+          scope === 'current'
+            ? 'bg-background text-foreground shadow-sm'
+            : 'text-muted-foreground hover:text-foreground'
+        }`}
+      >
+        {projectName}
+      </button>
+    </div>
   )
 }
 
@@ -199,7 +294,11 @@ export function MobileCompanion({
   chat,
 }: MobileCompanionProps) {
   const [tab, setTab] = useState<MobileCompanionTab>(() => mobileCompanionTabFromSearch(window.location.search) || 'chat')
+  const [projectScope, setProjectScope] = useState<MobileProjectScope>('all')
   const [needFilter, setNeedFilter] = useState<'all' | 'approvals' | 'choices' | 'team'>('all')
+  const [showAllRecent, setShowAllRecent] = useState(false)
+  const [seenFinishedAt, setSeenFinishedAt] = useState<Record<string, number>>(() => loadSeenFinishedMap())
+  const [relativeNow, setRelativeNow] = useState(() => Date.now())
   const [switcherOpen, setSwitcherOpen] = useState(false)
   const [alertsOpen, setAlertsOpen] = useState(false)
   const [macSettingsNoticeOpen, setMacSettingsNoticeOpen] = useState(false)
@@ -376,7 +475,35 @@ export function MobileCompanion({
     return byName
   }, [teamSources, projectId])
 
-  // Unified Needs-you inbox.
+  // Keep relative timestamps fresh while browsing Needs you.
+  useEffect(() => {
+    if (tab !== 'needs') return
+    setRelativeNow(Date.now())
+    const id = window.setInterval(() => setRelativeNow(Date.now()), 30_000)
+    return () => window.clearInterval(id)
+  }, [tab])
+
+  // Map project IDs -> display names from current project, Teams, and active session summaries.
+  const projectNamesById = useMemo(() => {
+    const names = new Map<string, string>()
+    if (projectId && projectName) names.set(projectId, projectName)
+    for (const source of teamSources) {
+      for (const crew of source.crews) {
+        const crewName = crew.team_live?.name || crew.name
+        if (crew.id && crewName) names.set(crew.id, crewName)
+        if (crew.team_live?.project_id && crewName) names.set(crew.team_live.project_id, crewName)
+      }
+    }
+    for (const session of activeSessionsCache) {
+      const pid = mobileSessionProjectId(session)
+      if (pid && session.preset_name?.trim() && !names.has(pid)) {
+        names.set(pid, session.preset_name.trim())
+      }
+    }
+    return names
+  }, [projectId, projectName, teamSources, activeSessionsCache])
+
+  // Unified Needs-you inbox (all projects, then filtered by scope + category).
   const unifiedNeeds = useMemo(
     () =>
       collectUnifiedNeeds({
@@ -386,19 +513,109 @@ export function MobileCompanion({
         teamNeeds,
         closedQuestionIds: closedQuestions,
         dismissedChoiceIds: dismissedChoices,
+        currentProjectId: projectId,
         defaultProjectName: projectName,
+        projectNamesById,
       }),
-    [chatTabs, tabEvents, visibleSessions, teamNeeds, closedQuestions, dismissedChoices, projectName],
+    [chatTabs, tabEvents, visibleSessions, teamNeeds, closedQuestions, dismissedChoices, projectId, projectName, projectNamesById],
+  )
+
+  const scopedNeeds = useMemo(
+    () => unifiedNeeds.filter(item => matchesMobileScope(item.projectId, projectScope, projectId)),
+    [unifiedNeeds, projectScope, projectId],
   )
 
   const filteredNeeds = useMemo(() => {
-    if (needFilter === 'all') return unifiedNeeds
+    if (needFilter === 'all') return scopedNeeds
     if (needFilter === 'approvals') {
-      return unifiedNeeds.filter(item => item.kind === 'approval' || item.kind === 'plan' || item.kind === 'question' || item.kind === 'waiting')
+      return scopedNeeds.filter(item => item.kind === 'approval' || item.kind === 'plan' || item.kind === 'question' || item.kind === 'waiting')
     }
-    if (needFilter === 'choices') return unifiedNeeds.filter(item => item.kind === 'choice')
-    return unifiedNeeds.filter(item => item.kind === 'team')
-  }, [unifiedNeeds, needFilter])
+    if (needFilter === 'choices') return scopedNeeds.filter(item => item.kind === 'choice')
+    return scopedNeeds.filter(item => item.kind === 'team')
+  }, [scopedNeeds, needFilter])
+
+  // Recently finished turns across projects (excludes anything already live or waiting in Needs you).
+  const excludeRecentSessions = useMemo(() => {
+    const ids = new Set<string>()
+    for (const item of unifiedNeeds) {
+      if (item.kind !== 'team') ids.add(item.sessionId)
+    }
+    for (const session of visibleSessions) {
+      if (session.session_id) ids.add(session.session_id)
+    }
+    for (const t of Object.values(chatTabs)) {
+      if (t.isStreaming && t.sessionId) ids.add(t.sessionId)
+    }
+    return ids
+  }, [unifiedNeeds, visibleSessions, chatTabs])
+
+  const recentlyFinished = useMemo(
+    () =>
+      collectRecentlyFinished({
+        chatTabs,
+        tabEvents,
+        activeSessions: activeSessionsCache,
+        excludeSessionIds: excludeRecentSessions,
+        seenFinishedAt,
+        scope: projectScope,
+        currentProjectId: projectId,
+        defaultProjectName: projectName,
+        projectNamesById,
+        now: relativeNow,
+      }),
+    [
+      chatTabs,
+      tabEvents,
+      activeSessionsCache,
+      excludeRecentSessions,
+      seenFinishedAt,
+      projectScope,
+      projectId,
+      projectName,
+      projectNamesById,
+      relativeNow,
+    ],
+  )
+
+  const unreadRecentCount = useMemo(() => recentlyFinished.filter(item => item.unread).length, [recentlyFinished])
+  const visibleRecentlyFinished = useMemo(
+    () => (showAllRecent ? recentlyFinished : recentlyFinished.slice(0, MOBILE_RECENTLY_FINISHED_INITIAL_LIMIT)),
+    [recentlyFinished, showAllRecent],
+  )
+
+  const markFinishedRead = useCallback((sessionId: string, finishedAtMs: number) => {
+    setSeenFinishedAt(prev => {
+      const nextStamp = Math.max(prev[sessionId] || 0, finishedAtMs, Date.now())
+      if (prev[sessionId] && prev[sessionId] >= finishedAtMs) return prev
+      const next = { ...prev, [sessionId]: nextStamp }
+      saveSeenFinishedMap(next)
+      return next
+    })
+  }, [])
+
+  const handleMarkAllRecentRead = useCallback(() => {
+    setSeenFinishedAt(prev => {
+      const next = { ...prev }
+      let changed = false
+      const nowStamp = Date.now()
+      for (const item of recentlyFinished) {
+        if (item.unread) {
+          next[item.sessionId] = Math.max(next[item.sessionId] || 0, item.finishedAtMs, nowStamp)
+          changed = true
+        }
+      }
+      if (!changed) return prev
+      saveSeenFinishedMap(next)
+      return next
+    })
+  }, [recentlyFinished])
+
+  // If the user is actively viewing a chat whose turn just finished, mark it read automatically.
+  useEffect(() => {
+    if (tab !== 'chat' || !activeSessionId) return
+    const match = recentlyFinished.find(item => item.sessionId === activeSessionId && item.unread)
+    if (match) markFinishedRead(match.sessionId, match.finishedAtMs)
+  }, [tab, activeSessionId, recentlyFinished, markFinishedRead])
 
   // Agent roster for Active tab and Switcher sheet: live running/waiting sessions across work +
   // this project's own non-archived agents in the laptop's exact left-menu order (#4936).
@@ -410,6 +627,7 @@ export function MobileCompanion({
         tab?: ChatTab
         session?: ActiveSessionInfo
         name: string
+        projectId?: string
         project: string
         status: 'needs' | 'running' | 'idle'
         subtitle: string
@@ -431,12 +649,17 @@ export function MobileCompanion({
       const needs = needSessions.has(session.session_id) || runtimeNeedsUserInput(session)
       const running = Boolean(matchingTab?.isStreaming) || sessionRuntimeStatus(session) === 'busy'
       const events = tabEvents[session.session_id]
+      const sessionProjectId = mobileSessionProjectId(session, matchingTab)
       bySession.set(session.session_id, {
         key: session.session_id,
         tab: matchingTab,
         session,
         name: matchingTab?.name?.trim() || session.title?.trim() || 'Agent',
-        project: session.preset_name?.trim() || projectName,
+        projectId: sessionProjectId,
+        project:
+          session.preset_name?.trim() ||
+          (sessionProjectId ? projectNamesById.get(sessionProjectId) : undefined) ||
+          projectName,
         status: needs ? 'needs' : running ? 'running' : 'idle',
         subtitle: needs
           ? session.waiting_message?.trim() || 'Waiting for your input'
@@ -492,6 +715,7 @@ export function MobileCompanion({
         key: sessionId,
         tab: t,
         name: entry.name,
+        projectId,
         project: projectName,
         status: needs ? 'needs' : running ? 'running' : 'idle',
         subtitle: needs
@@ -509,18 +733,40 @@ export function MobileCompanion({
     return [...bySession.values()].sort(
       (a, b) => rank[a.status] - rank[b.status] || Number(b.isCurrent) - Number(a.isCurrent) || a.order - b.order,
     )
-  }, [visibleSessions, chatTabs, tabEvents, unifiedNeeds, projectName, projectId, activeTabId, activeSessionId, crewAgentsState, ownTeamLiveActivity])
+  }, [
+    visibleSessions,
+    chatTabs,
+    tabEvents,
+    unifiedNeeds,
+    projectName,
+    projectId,
+    projectNamesById,
+    activeTabId,
+    activeSessionId,
+    crewAgentsState,
+    ownTeamLiveActivity,
+  ])
 
-  const runningCount = useMemo(() => agentRoster.filter(a => a.status === 'running').length, [agentRoster])
+  const scopedRoster = useMemo(
+    () => agentRoster.filter(row => matchesMobileScope(row.projectId, projectScope, projectId)),
+    [agentRoster, projectScope, projectId],
+  )
+
+  const runningCount = useMemo(() => scopedRoster.filter(a => a.status === 'running').length, [scopedRoster])
   const currentTab = activeTabId ? chatTabs[activeTabId] : undefined
   const currentAgentName = currentTab?.name?.trim() || agentRoster.find(a => a.isCurrent)?.name || 'Chat'
   const currentAgentStatus = agentRoster.find(a => a.isCurrent)?.status || (currentTab?.isStreaming ? 'running' : 'idle')
 
-  // Open a tab or session in Chat view.
+  // Open a tab or session in Chat view (switches projects automatically when needed).
   const openAgentInChat = useCallback(
     async (opts: { tabId?: string; session?: ActiveSessionInfo }) => {
       if (opts.tabId && chatTabs[opts.tabId]) {
-        activateTab(opts.tabId)
+        const targetProjectId = mobileTabProjectId(chatTabs[opts.tabId])
+        if (targetProjectId && targetProjectId !== projectId) {
+          openGlobalTab(opts.tabId)
+        } else {
+          activateTab(opts.tabId)
+        }
         setTab('chat')
         setSwitcherOpen(false)
         return
@@ -531,7 +777,15 @@ export function MobileCompanion({
         setSwitcherOpen(false)
       }
     },
-    [chatTabs],
+    [chatTabs, projectId],
+  )
+
+  const handleOpenRecentFinished = useCallback(
+    async (item: RecentlyFinishedItem) => {
+      markFinishedRead(item.sessionId, item.finishedAtMs)
+      await openAgentInChat({ tabId: item.tabId, session: item.session })
+    },
+    [markFinishedRead, openAgentInChat],
   )
 
   // Answer coding-agent approval/plan/question directly from Needs-you tab.
@@ -551,6 +805,8 @@ export function MobileCompanion({
         {
           id: `${item.id}:${Date.now()}`,
           agentName: item.agentName,
+          projectId: item.projectId,
+          projectName: item.projectName,
           summary: question.question.slice(0, 72),
           outcome: item.kind === 'approval' ? (APPROVAL_BUTTON_TEXT[label] || label) : label,
         },
@@ -578,13 +834,19 @@ export function MobileCompanion({
     setNeedError(prev => ({ ...prev, [item.id]: '' }))
     try {
       setDismissedChoices(prev => new Set(prev).add(item.eventId))
-      activateTab(item.tabId)
+      if (item.projectId && item.projectId !== projectId) {
+        openGlobalTab(item.tabId)
+      } else {
+        activateTab(item.tabId)
+      }
       setTab('chat')
       await sendWorkspacePaneMessageToChat({ tabId: item.tabId, message: optionText })
       setHandled(prev => [
         {
           id: `${item.id}:${Date.now()}`,
           agentName: item.agentName,
+          projectId: item.projectId,
+          projectName: item.projectName,
           summary: item.steps.question.slice(0, 72),
           outcome: optionText,
         },
@@ -618,6 +880,8 @@ export function MobileCompanion({
         {
           id: `${item.id}:${Date.now()}`,
           agentName: item.agentName,
+          projectId: item.projectId,
+          projectName: item.projectName,
           summary: item.need.line.slice(0, 72),
           outcome: button || 'Note sent',
         },
@@ -796,6 +1060,8 @@ export function MobileCompanion({
         {/* NEEDS YOU TAB */}
         {tab === 'needs' && (
           <div className="flex-1 overflow-y-auto px-3 py-3" data-testid="mobile-needs-tab">
+            <ProjectScopeBar scope={projectScope} projectName={projectName} onChange={setProjectScope} />
+
             {/* Inline push nudge when alerts are off */}
             {!pushEnabledHere && !nudgeDismissed && (
               <div className="mb-3 rounded-xl border border-amber-500/35 bg-amber-500/5 p-3">
@@ -833,11 +1099,11 @@ export function MobileCompanion({
             )}
 
             {/* Filter chips only when there are more than 3 waiting items */}
-            {unifiedNeeds.length > 3 && (
+            {scopedNeeds.length > 3 && (
               <div className="mb-3 flex gap-1.5 overflow-x-auto pb-0.5">
                 {(
                   [
-                    ['all', `All (${unifiedNeeds.length})`],
+                    ['all', `All (${scopedNeeds.length})`],
                     ['approvals', 'Approvals'],
                     ['choices', 'Choices'],
                     ['team', 'Team'],
@@ -860,16 +1126,22 @@ export function MobileCompanion({
             )}
 
             {filteredNeeds.length === 0 ? (
-              <div className="flex flex-col items-center justify-center rounded-2xl border border-dashed border-border px-5 py-10 text-center">
-                <CheckCircle2 className="mb-2.5 h-8 w-8 text-emerald-500" />
+              <div
+                className={`flex flex-col items-center justify-center rounded-2xl border border-dashed border-border px-5 text-center ${
+                  recentlyFinished.length > 0 ? 'py-6' : 'py-10'
+                }`}
+              >
+                <CheckCircle2 className="mb-2 h-7 w-7 text-emerald-500" />
                 <p className="text-sm font-semibold text-foreground">You&apos;re all caught up</p>
                 <p className="mt-1 max-w-xs text-xs text-muted-foreground">
-                  Approvals, choices, and Team requests waiting on you will appear here.
+                  {projectScope === 'all'
+                    ? 'Approvals, choices, and Team requests across your projects will appear here.'
+                    : `Nothing waiting on you in ${projectName}.`}
                 </p>
                 <button
                   type="button"
                   onClick={() => setTab('active')}
-                  className="mt-4 rounded-lg border border-border bg-background px-3.5 py-2 text-xs font-medium text-foreground hover:bg-muted"
+                  className="mt-3.5 rounded-lg border border-border bg-background px-3.5 py-1.5 text-xs font-medium text-foreground hover:bg-muted"
                 >
                   View active agents ({runningCount} running)
                 </button>
@@ -877,6 +1149,7 @@ export function MobileCompanion({
             ) : (
               <div className="space-y-3">
                 {filteredNeeds.map(item => {
+                  const showProject = projectScope === 'all' && Boolean(item.projectName)
                   if (item.kind === 'approval' || item.kind === 'plan' || item.kind === 'question') {
                     const q = item.prompt.questions[0]
                     if (!q) return null
@@ -901,6 +1174,7 @@ export function MobileCompanion({
                           </span>
                           <span className="text-muted-foreground">·</span>
                           <span className="truncate font-medium text-foreground">{item.agentName}</span>
+                          <ProjectPill name={item.projectName} show={showProject} />
                           {item.cli && (
                             <span className="rounded bg-muted px-1.5 py-px text-[10px] text-muted-foreground">
                               {item.cli}
@@ -970,6 +1244,7 @@ export function MobileCompanion({
                           </span>
                           <span className="text-muted-foreground">·</span>
                           <span className="truncate font-medium text-foreground">{item.agentName}</span>
+                          <ProjectPill name={item.projectName} show={showProject} />
                           <div className="ml-auto">
                             <StepPill stat={item.stepStat} />
                           </div>
@@ -999,6 +1274,7 @@ export function MobileCompanion({
                           </span>
                           <span className="text-muted-foreground">·</span>
                           <span className="truncate font-medium text-foreground">{item.agentName}</span>
+                          <ProjectPill name={item.projectName} show={showProject} />
                           <div className="ml-auto flex items-center gap-1.5">
                             <StepPill stat={item.stepStat} />
                             <button
@@ -1044,32 +1320,140 @@ export function MobileCompanion({
                   // Team Needs-you card
                   if (item.kind !== 'team') return null
                   return (
-                    <ul key={item.id} className="overflow-hidden rounded-xl border border-amber-400/50 bg-card shadow-sm">
-                      <NeedCard need={item.need} onAnswer={handleAnswerTeamNeed(item)} />
-                    </ul>
+                    <div key={item.id} className="overflow-hidden rounded-xl border border-amber-400/50 bg-card shadow-sm">
+                      {showProject && (
+                        <div className="flex items-center gap-1.5 border-b border-border/60 bg-muted/25 px-3 py-1.5 text-[10.5px] text-muted-foreground">
+                          <ProjectPill name={item.projectName} show />
+                          <span>Team request</span>
+                        </div>
+                      )}
+                      <ul>
+                        <NeedCard need={item.need} onAnswer={handleAnswerTeamNeed(item)} />
+                      </ul>
+                    </div>
                   )
                 })}
               </div>
             )}
 
-            {/* Handled just now */}
+            {/* Recently finished turns */}
+            {recentlyFinished.length > 0 && (
+              <section className="mt-5" data-testid="mobile-recently-finished">
+                <div className="mb-2 flex items-center justify-between gap-2 px-1">
+                  <h3 className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                    Recently finished ({recentlyFinished.length})
+                  </h3>
+                  {unreadRecentCount > 0 && (
+                    <button
+                      type="button"
+                      onClick={handleMarkAllRecentRead}
+                      className="text-[11.5px] font-medium text-primary hover:underline"
+                    >
+                      Mark all read
+                    </button>
+                  )}
+                </div>
+                <div className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-card">
+                  {visibleRecentlyFinished.map(item => {
+                    const isFailed = item.outcome === 'failed'
+                    const isStopped = item.outcome === 'stopped'
+                    const dotClass = isFailed
+                      ? 'bg-destructive'
+                      : item.unread
+                        ? 'bg-emerald-500'
+                        : 'bg-muted-foreground/35'
+                    const showMeta = projectScope === 'all' || Boolean(item.stepStat) || Boolean(item.cli)
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => void handleOpenRecentFinished(item)}
+                        className="flex w-full items-start gap-2.5 px-3 py-2.5 text-left transition-colors hover:bg-muted/40 active:bg-muted/60"
+                      >
+                        <span
+                          aria-label={isFailed ? 'Failed' : item.unread ? 'Unread' : 'Read'}
+                          className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${dotClass}`}
+                        />
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-1.5">
+                            <span
+                              className={`min-w-0 flex-1 truncate text-[13px] ${
+                                item.unread || isFailed ? 'font-semibold text-foreground' : 'font-medium text-foreground/90'
+                              }`}
+                            >
+                              {item.agentName}
+                            </span>
+                            {isFailed && (
+                              <span className="shrink-0 rounded-full bg-destructive/15 px-2 py-0.5 text-[10px] font-medium text-destructive">
+                                Couldn&apos;t finish
+                              </span>
+                            )}
+                            {isStopped && (
+                              <span className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-[10px] font-medium text-muted-foreground">
+                                Stopped
+                              </span>
+                            )}
+                            <span className="shrink-0 text-[11px] tabular-nums text-muted-foreground">
+                              {formatRelativeTimeShort(item.finishedAtMs, relativeNow)}
+                            </span>
+                          </div>
+                          <p className="mt-0.5 truncate text-xs text-muted-foreground">{item.summary}</p>
+                          {showMeta && (
+                            <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                              <ProjectPill name={item.projectName} show={projectScope === 'all'} />
+                              <StepPill stat={item.stepStat} compact />
+                              {item.cli && (
+                                <span className="rounded bg-muted px-1.5 py-px text-[10px] text-muted-foreground">
+                                  {item.cli}
+                                </span>
+                              )}
+                            </div>
+                          )}
+                        </div>
+                        <ChevronRight className="mt-1 h-4 w-4 shrink-0 text-muted-foreground/60" aria-hidden="true" />
+                      </button>
+                    )
+                  })}
+                </div>
+                {recentlyFinished.length > MOBILE_RECENTLY_FINISHED_INITIAL_LIMIT && (
+                  <button
+                    type="button"
+                    onClick={() => setShowAllRecent(prev => !prev)}
+                    className="mt-2 w-full rounded-lg border border-border bg-background py-2 text-xs font-medium text-muted-foreground hover:bg-muted hover:text-foreground"
+                  >
+                    {showAllRecent
+                      ? 'Show fewer'
+                      : `Show ${recentlyFinished.length - MOBILE_RECENTLY_FINISHED_INITIAL_LIMIT} more`}
+                  </button>
+                )}
+              </section>
+            )}
+
+            {/* Handled just now — 2-line layout so long summaries never overlap the outcome pill */}
             {handled.length > 0 && (
-              <section className="mt-5">
+              <section className="mt-5" data-testid="mobile-handled-just-now">
                 <h3 className="mb-2 px-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
                   Handled just now
                 </h3>
-                <div className="divide-y divide-border rounded-xl border border-border bg-card">
+                <div className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-card">
                   {handled.map(entry => (
-                    <div key={entry.id} className="flex items-center gap-2.5 px-3 py-2 text-xs">
-                      <Check className="h-3.5 w-3.5 shrink-0 text-emerald-500" />
-                      <div className="min-w-0 flex-1">
-                        <span className="font-medium text-foreground">{entry.agentName}</span>
-                        <span className="mx-1.5 text-muted-foreground">·</span>
-                        <span className="truncate text-muted-foreground">{entry.summary}</span>
+                    <div key={entry.id} className="px-3 py-2.5 text-xs">
+                      <div className="flex items-center gap-2">
+                        <Check className="h-3.5 w-3.5 shrink-0 text-emerald-500" />
+                        <span className="min-w-0 flex-1 truncate font-medium text-foreground">{entry.agentName}</span>
+                        <span
+                          title={entry.outcome}
+                          className="max-w-[165px] shrink-0 truncate rounded-full bg-muted px-2 py-0.5 text-[10.5px] font-medium text-foreground"
+                        >
+                          {entry.outcome}
+                        </span>
                       </div>
-                      <span className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-[10.5px] font-medium text-foreground">
-                        {entry.outcome}
-                      </span>
+                      <div className="mt-0.5 flex items-center gap-1.5 pl-6 text-[11.5px] text-muted-foreground">
+                        <span className="min-w-0 flex-1 truncate">{entry.summary}</span>
+                        {projectScope === 'all' && entry.projectId && entry.projectId !== projectId && entry.projectName && (
+                          <ProjectPill name={entry.projectName} show />
+                        )}
+                      </div>
                     </div>
                   ))}
                 </div>
@@ -1081,6 +1465,8 @@ export function MobileCompanion({
         {/* ACTIVE AGENTS TAB */}
         {tab === 'active' && (
           <div className="flex-1 overflow-y-auto px-3 py-3" data-testid="mobile-active-tab">
+            <ProjectScopeBar scope={projectScope} projectName={projectName} onChange={setProjectScope} />
+
             {/* Mac / Cloud connection status */}
             <div
               className={`mb-3 flex items-center gap-3 rounded-xl border p-3 ${
@@ -1105,9 +1491,13 @@ export function MobileCompanion({
                 <p className="truncate text-[11px] text-muted-foreground">
                   {isMacProject
                     ? macOnline
-                      ? `${projectName} · relaying live over Remote Control`
+                      ? projectScope === 'all'
+                        ? `All projects · ${runningCount} running`
+                        : `${projectName} · relaying live over Remote Control`
                       : 'Wake or open AgentWorks on your Mac to resume.'
-                    : `${projectName} · running on server`}
+                    : projectScope === 'all'
+                      ? `All projects · ${runningCount} running`
+                      : `${projectName} · running on server`}
                 </p>
               </div>
               {isMacProject && !macOnline && (
@@ -1124,7 +1514,7 @@ export function MobileCompanion({
               )}
             </div>
 
-            {agentRoster.length === 0 ? (
+            {scopedRoster.length === 0 ? (
               <div className="rounded-xl border border-dashed border-border px-4 py-8 text-center text-xs text-muted-foreground">
                 No active agents yet. Open the Chat tab to start one.
               </div>
@@ -1137,7 +1527,7 @@ export function MobileCompanion({
                     ['idle', 'This project'],
                   ] as const
                 ).map(([groupKey, heading]) => {
-                  const rows = agentRoster.filter(item => item.status === groupKey)
+                  const rows = scopedRoster.filter(item => item.status === groupKey)
                   if (!rows.length) return null
                   return (
                     <section key={groupKey}>
@@ -1170,6 +1560,10 @@ export function MobileCompanion({
                                       Open
                                     </span>
                                   )}
+                                  <ProjectPill
+                                    name={row.project}
+                                    show={projectScope === 'all' && Boolean(row.projectId && row.projectId !== projectId)}
+                                  />
                                 </div>
                                 <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
                                   <span className="truncate">{row.subtitle}</span>
@@ -1343,7 +1737,7 @@ export function MobileCompanion({
               id: 'needs' as const,
               label: 'Needs you',
               icon: ShieldQuestion,
-              badge: unifiedNeeds.length,
+              badge: scopedNeeds.length,
               badgeCls: 'bg-amber-500 text-amber-950',
             },
             {

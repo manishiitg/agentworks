@@ -8,6 +8,7 @@ import { activateTab } from './activateTab'
 import { isScheduledSession } from './workflowSessionKinds'
 import { workflowSurfaceForPreset } from './workflowNavigation'
 import { isScheduledWorkflowSession, openCanonicalActivitySession } from './workflowSessionRestore'
+import { queueWorkSession } from '../products/work/queuedWorkSession'
 
 const normalizedPath = (value?: string | null): string => (value || '')
   .trim()
@@ -119,7 +120,11 @@ async function openGlobalActivitySessionInner(
   }
   if (tab?.metadata?.agentProfileId === 'work' || isWorkProductSession(session)) {
     const surfaces = useProductSurfaceStore.getState()
-    surfaces.setSelectedWorkProjectId(workProjectIdForSession(session, tab))
+    const targetProjectId = workProjectIdForSession(session, tab)
+    if (!tab && targetProjectId && session.session_id) {
+      queueWorkSession({ projectId: targetProjectId, sessionId: session.session_id })
+    }
+    surfaces.setSelectedWorkProjectId(targetProjectId)
     if (!tab) {
       surfaces.setPendingWorkView(session.bot_platform ? 'bots' : session.triggered_by ? 'schedules' : null)
     }

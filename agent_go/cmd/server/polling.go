@@ -607,8 +607,8 @@ func (api *StreamingAPI) collectActiveSessions(ctx context.Context) []*ActiveSes
 		seenSessionIDs[workflow.SessionID] = struct{}{}
 	}
 
-	// Synthesize live running/waiting relayed Mac turns belonging strictly to currentUserID so
-	// phone/web Active and Needs-you tabs reflect local Mac work immediately (#4936).
+	// Synthesize live running/waiting and recently finished relayed Mac turns belonging strictly to currentUserID so
+	// phone/web Active, Needs-you, and Recently finished views reflect cross-project Mac work immediately (#4936, #4973).
 	if !IsLocalMode() && currentUserID != "" {
 		for _, turn := range crewRelayStreams.activeForOwner(currentUserID) {
 			sessionID := crewChatSessionID(turn.project, turn.conversation)
@@ -620,6 +620,7 @@ func (api *StreamingAPI) collectActiveSessions(ctx context.Context) []*ActiveSes
 			displayStatus := "busy"
 			waitingMsg := ""
 			var waitingSince *time.Time
+			var completedAt *time.Time
 			if turn.waiting {
 				phase = runtimePhaseWaiting
 				status = "waiting"
@@ -630,9 +631,26 @@ func (api *StreamingAPI) collectActiveSessions(ctx context.Context) []*ActiveSes
 					since = time.Now().UTC()
 				}
 				waitingSince = &since
+			} else if !turn.running && !turn.finishedAt.IsZero() {
+				displayStatus = "idle"
+				switch turn.finishedOutcome {
+				case "failed":
+					phase = runtimePhaseFailed
+					status = "failed"
+				case "stopped":
+					phase = runtimePhaseCanceled
+					status = "stopped"
+				default:
+					phase = runtimePhaseCompleted
+					status = "completed"
+				}
+				done := turn.finishedAt
+				completedAt = &done
 			}
 			activityAt := turn.activityAt
-			if activityAt.IsZero() {
+			if completedAt != nil {
+				activityAt = *completedAt
+			} else if activityAt.IsZero() {
 				activityAt = turn.since
 			}
 			if activityAt.IsZero() {
@@ -647,7 +665,10 @@ func (api *StreamingAPI) collectActiveSessions(ctx context.Context) []*ActiveSes
 				DisplayStatus:  displayStatus,
 				CrewProjectID:  turn.project,
 				PresetName:     projectTitle,
-				Title:          firstNonEmptyTrimmed(projectTitle, "Mac agent"),
+				Title:          firstNonEmptyTrimmed(turn.agentName, projectTitle, "Mac agent"),
+				LastLine:       turn.lastLine,
+				TurnCount:      turn.turnCount,
+				CostUSD:        turn.costUSD,
 				CreatedAt:      turn.since,
 				LastActivity:   activityAt,
 				NeedsUserInput: turn.waiting,
@@ -660,6 +681,7 @@ func (api *StreamingAPI) collectActiveSessions(ctx context.Context) []*ActiveSes
 					WaitingMessage: waitingMsg,
 					LastProgressAt: activityAt,
 					StartedAt:      turn.since,
+					CompletedAt:    completedAt,
 					ObservedAt:     time.Now().UTC(),
 				},
 			})

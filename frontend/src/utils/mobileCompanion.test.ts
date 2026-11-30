@@ -2,10 +2,14 @@ import { describe, expect, it } from 'vitest'
 import type { ActiveSessionInfo, PollingEvent } from '../services/api-types'
 import type { ChatTab } from '../stores/useChatStore'
 import {
+  collectRecentlyFinished,
   collectUnifiedNeeds,
   extractLastStepStats,
+  extractLatestAssistantSummary,
+  formatRelativeTimeShort,
   formatStepUsage,
   isMacRelayedSessionId,
+  matchesMobileScope,
   mobileCompanionTabFromSearch,
 } from './mobileCompanion'
 
@@ -244,5 +248,176 @@ describe('mobileCompanion utilities', () => {
       teamNeeds: [],
     })
     expect(items).toEqual([])
+  })
+
+  it('filters by project scope and formats short relative timestamps', () => {
+    expect(matchesMobileScope('proj-b', 'all', 'proj-a')).toBe(true)
+    expect(matchesMobileScope('proj-a', 'current', 'proj-a')).toBe(true)
+    expect(matchesMobileScope('proj-b', 'current', 'proj-a')).toBe(false)
+
+    const now = Date.parse('2026-11-30T12:00:00Z')
+    expect(formatRelativeTimeShort(now - 20_000, now)).toBe('just now')
+    expect(formatRelativeTimeShort(now - 5 * 60_000, now)).toBe('5m ago')
+    expect(formatRelativeTimeShort(now - 3 * 3600_000, now)).toBe('3h ago')
+    expect(formatRelativeTimeShort(now - 48 * 3600_000, now)).toBe('2d ago')
+  })
+
+  it('extracts a clean one-line summary stripping next blocks and falling back to session last_line', () => {
+    const events: PollingEvent[] = [
+      { id: 'u1', type: 'user_message', timestamp: '2026-11-30T11:00:00Z', data: { data: { content: 'Go' } } },
+      {
+        id: 'c1',
+        type: 'unified_completion',
+        timestamp: '2026-11-30T11:01:00Z',
+        data: {
+          data: {
+            content: '## Merged PR #4963 cleanly.\n\n```next\n{"summary":"Done","question":"Deploy?","options":["Yes"]}\n```',
+          },
+        },
+      },
+    ]
+    expect(extractLatestAssistantSummary(events, null, 'completed')).toBe('Merged PR #4963 cleanly.')
+    expect(extractLatestAssistantSummary([], { last_line: 'Build exited with status 1.' }, 'failed')).toBe(
+      'Build exited with status 1.',
+    )
+    expect(extractLatestAssistantSummary([], null, 'failed')).toContain('error')
+  })
+
+  it('collects recently finished turns across projects with scope filtering, unread state, and exclusions', () => {
+    const now = Date.parse('2026-11-30T12:00:00Z')
+    const twoMinsAgo = new Date(now - 2 * 60_000).toISOString()
+    const tenMinsAgo = new Date(now - 10 * 60_000).toISOString()
+    const thirtyHoursAgo = new Date(now - 30 * 3600_000).toISOString()
+
+    const archivedTab: ChatTab = {
+      tabId: 'tab-arch',
+      name: 'Old agent',
+      sessionId: 'sess-archived',
+      isStreaming: false,
+      metadata: { agentProfileProjectId: 'proj-a', agentProfileTabPinned: false },
+      createdAt: 1,
+      lastAccessedAt: 1,
+    } as ChatTab
+
+    const openTab: ChatTab = {
+      tabId: 'tab-open',
+      name: 'Mobile Companion',
+      sessionId: 'paired-mac-proj-a.conv-1',
+      isStreaming: false,
+      metadata: { agentProfileProjectId: 'proj-a', agentProfileChatLocation: 'mac' },
+      createdAt: 1,
+      lastAccessedAt: 1,
+    } as ChatTab
+
+    const sessions: ActiveSessionInfo[] = [
+      // Current project Mac completed turn (unread)
+      {
+        session_id: 'paired-mac-proj-a.conv-1',
+        crew_project_id: 'proj-a',
+        preset_name: 'Project Alpha',
+        title: 'Mobile Companion',
+        status: 'completed',
+        display_status: 'idle',
+        last_activity: twoMinsAgo,
+        last_line: 'Published mockup for review.',
+        turn_count: 4,
+        cost_usd: 0.16,
+        runtime_state: { phase: 'completed', completed_at: twoMinsAgo } as ActiveSessionInfo['runtime_state'],
+      } as ActiveSessionInfo,
+      // Second project failed turn (already read)
+      {
+        session_id: 'paired-mac-proj-b.conv-2',
+        crew_project_id: 'proj-b',
+        preset_name: 'Project Beta',
+        title: 'Deploy Watcher',
+        status: 'failed',
+        display_status: 'idle',
+        last_activity: tenMinsAgo,
+        last_line: 'Verify failed on lint step.',
+        runtime_state: { phase: 'failed', completed_at: tenMinsAgo } as ActiveSessionInfo['runtime_state'],
+      } as ActiveSessionInfo,
+      // Currently running -> must NOT appear in Recently finished
+      {
+        session_id: 'sess-running',
+        crew_project_id: 'proj-b',
+        preset_name: 'Project Beta',
+        title: 'Busy Agent',
+        status: 'running',
+        display_status: 'busy',
+        last_activity: twoMinsAgo,
+        runtime_state: { phase: 'running' } as ActiveSessionInfo['runtime_state'],
+      } as ActiveSessionInfo,
+      // Archived tab -> excluded
+      {
+        session_id: 'sess-archived',
+        crew_project_id: 'proj-a',
+        status: 'completed',
+        display_status: 'idle',
+        last_activity: twoMinsAgo,
+        runtime_state: { phase: 'completed', completed_at: twoMinsAgo } as ActiveSessionInfo['runtime_state'],
+      } as ActiveSessionInfo,
+      // Older than 24h -> excluded
+      {
+        session_id: 'sess-stale',
+        crew_project_id: 'proj-a',
+        status: 'completed',
+        display_status: 'idle',
+        last_activity: thirtyHoursAgo,
+        runtime_state: { phase: 'completed', completed_at: thirtyHoursAgo } as ActiveSessionInfo['runtime_state'],
+      } as ActiveSessionInfo,
+      // Excluded because it already has a Needs-you card
+      {
+        session_id: 'sess-in-needs',
+        crew_project_id: 'proj-a',
+        status: 'completed',
+        display_status: 'idle',
+        last_activity: twoMinsAgo,
+        runtime_state: { phase: 'completed', completed_at: twoMinsAgo } as ActiveSessionInfo['runtime_state'],
+      } as ActiveSessionInfo,
+    ]
+
+    const allScope = collectRecentlyFinished({
+      chatTabs: { 'tab-arch': archivedTab, 'tab-open': openTab },
+      tabEvents: {},
+      activeSessions: sessions,
+      excludeSessionIds: new Set(['sess-in-needs']),
+      seenFinishedAt: { 'paired-mac-proj-b.conv-2': Date.parse(tenMinsAgo) },
+      scope: 'all',
+      currentProjectId: 'proj-a',
+      defaultProjectName: 'Project Alpha',
+      now,
+    })
+
+    expect(allScope.map(i => i.sessionId)).toEqual(['paired-mac-proj-a.conv-1', 'paired-mac-proj-b.conv-2'])
+    expect(allScope[0]).toMatchObject({
+      agentName: 'Mobile Companion',
+      projectId: 'proj-a',
+      projectName: 'Project Alpha',
+      outcome: 'completed',
+      unread: true,
+      summary: 'Published mockup for review.',
+    })
+    expect(allScope[1]).toMatchObject({
+      agentName: 'Deploy Watcher',
+      projectId: 'proj-b',
+      projectName: 'Project Beta',
+      outcome: 'failed',
+      unread: false,
+      summary: 'Verify failed on lint step.',
+    })
+
+    const currentOnly = collectRecentlyFinished({
+      chatTabs: { 'tab-arch': archivedTab, 'tab-open': openTab },
+      tabEvents: {},
+      activeSessions: sessions,
+      excludeSessionIds: new Set(['sess-in-needs']),
+      seenFinishedAt: {},
+      scope: 'current',
+      currentProjectId: 'proj-a',
+      defaultProjectName: 'Project Alpha',
+      now,
+    })
+
+    expect(currentOnly.map(i => i.sessionId)).toEqual(['paired-mac-proj-a.conv-1'])
   })
 })

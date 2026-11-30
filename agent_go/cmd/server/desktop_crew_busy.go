@@ -26,8 +26,8 @@ type desktopRelayBusy struct {
 }
 
 type desktopRelayChat struct {
-	project, local, pair, conversation string
-	main                               bool
+	project, local, pair, conversation, title string
+	main                                      bool
 }
 
 func newDesktopRelayBusy(api *StreamingAPI, send func(crewRelayMessage) error) *desktopRelayBusy {
@@ -49,7 +49,14 @@ func (b *desktopRelayBusy) refresh(ctx context.Context, pairs map[string]string,
 		}
 		crews++
 		for session, tab := range tabs {
-			sessions[session] = desktopRelayChat{project: project, local: local, pair: pair, conversation: tab.Record.ConversationID, main: tab.IsDefault}
+			sessions[session] = desktopRelayChat{
+				project:      project,
+				local:        local,
+				pair:         pair,
+				conversation: tab.Record.ConversationID,
+				title:        strings.TrimSpace(tab.Record.Title),
+				main:         tab.IsDefault,
+			}
 		}
 	}
 	b.sessions, b.checked = sessions, map[string]bool{}
@@ -88,6 +95,34 @@ func (b *desktopRelayBusy) state(id string) string {
 	return runtimeTurnState(snapshot.Phase)
 }
 
+// finishedTurnDetails inspects the local session's terminal outcome and step metrics when a turn ends.
+func (b *desktopRelayBusy) finishedTurnDetails(id string) (outcome string, turnCount int, costUSD float64) {
+	outcome = "completed"
+	if b.api.runtimeCoordinator != nil {
+		if snap, ok := b.api.runtimeCoordinator.Snapshot(id); ok {
+			switch snap.Phase {
+			case runtimePhaseFailed:
+				outcome = "failed"
+			case runtimePhaseCanceled:
+				outcome = "stopped"
+			}
+		}
+	}
+	if active, ok := b.api.getActiveSession(id); ok && active != nil {
+		if outcome == "completed" {
+			switch strings.ToLower(strings.TrimSpace(active.Status)) {
+			case "failed", "error":
+				outcome = "failed"
+			case "stopped", "canceled", "cancelled":
+				outcome = "stopped"
+			}
+		}
+		turnCount = active.TurnCount
+		costUSD = active.CostUSD
+	}
+	return outcome, turnCount, costUSD
+}
+
 // report sends one chat's change (or, on a heartbeat, its busy state again) and its Crew's list state.
 func (b *desktopRelayBusy) report(ctx context.Context, id string, heartbeat bool) {
 	chat := b.sessions[id]
@@ -98,12 +133,30 @@ func (b *desktopRelayBusy) report(ctx context.Context, id string, heartbeat bool
 		if b.told[key] != state {
 			log.Printf("[CREW_RELAY] turn project=%s conversation=%s state=%s", chat.project, chat.conversation, state)
 		}
-		if b.send(crewRelayMessage{Type: "running", Project: chat.project, Conversation: chat.conversation, State: state}) == nil {
+		if b.send(crewRelayMessage{
+			Type:         "running",
+			Project:      chat.project,
+			Conversation: chat.conversation,
+			State:        state,
+			AgentName:    chat.title,
+		}) == nil {
 			b.told[key] = state
 		}
 	case state == "" && b.told[key] != "":
-		log.Printf("[CREW_RELAY] turn project=%s conversation=%s state=idle", chat.project, chat.conversation)
-		_ = b.send(crewRelayMessage{Type: "running", Project: chat.project, Conversation: chat.conversation, State: "idle"})
+		outcome, turnCount, costUSD := b.finishedTurnDetails(id)
+		lastLine := b.api.desktopCrewConversationLastLine(ctx, chat.local, chat.pair, chat.conversation)
+		log.Printf("[CREW_RELAY] turn project=%s conversation=%s state=idle outcome=%s", chat.project, chat.conversation, outcome)
+		_ = b.send(crewRelayMessage{
+			Type:         "running",
+			Project:      chat.project,
+			Conversation: chat.conversation,
+			State:        "idle",
+			AgentName:    chat.title,
+			Outcome:      outcome,
+			LastLine:     lastLine,
+			TurnCount:    turnCount,
+			CostUSD:      costUSD,
+		})
 		delete(b.told, key)
 	}
 	if chat.main {
