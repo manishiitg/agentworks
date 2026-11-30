@@ -23,6 +23,9 @@ var cancelWait = 30 * time.Second
 // agy sometimes writes its whole answer and never answers session/prompt). silentCheckEvery paces that check.
 var silentPromptAfter, silentCheckEvery = 15 * time.Minute, time.Minute
 
+// retryCheckEvery paces the check for a model request the agent is retrying by itself (RetryWatch).
+var retryCheckEvery = 10 * time.Second
+
 // pump reads every event for the life of the process: a running turn gets
 // them; between turns, requests are answered with no person attending and
 // notifications are dropped (session/load replays history this way).
@@ -138,7 +141,7 @@ type promptResult struct {
 }
 
 // turn sends one prompt and streams the agent's updates until it answers.
-func (s *session) turn(ctx context.Context, prompt string, emit func(llmtypes.StreamChunk), images turnImages) (*llmtypes.ContentResponse, error) {
+func (s *session) turn(ctx context.Context, prompt string, emit func(llmtypes.StreamChunk), images turnImages) (turnResp *llmtypes.ContentResponse, turnErr error) {
 	sessionID := s.currentSessionID()
 	meta := map[string]any{"acp_agent": s.agent.ID, s.agent.metaKey("session_id"): sessionID, s.agent.metaKey("stream_source"): "acp"}
 	events := s.listen()
@@ -322,13 +325,48 @@ func (s *session) turn(ctx context.Context, prompt string, emit func(llmtypes.St
 		log.Printf("[ACP_CLI] session=%s agent=%s action=completed reason=hold_settled", s.rpc.owner, s.agent.ID)
 		return s.response(answer, settledUsage)
 	}
+	// A model request the agent retries by itself shows in the chat like Claude's own retries, until its output
+	// resumes or the turn ends.
+	var retryTick <-chan time.Time
+	var nextRetry func() int
+	var retry *llmtypes.NativeRetry
+	if watch, ok := s.outcome.(RetryWatch); ok {
+		nextRetry = watch.BeginRetries(sessionID)
+		ticker := time.NewTicker(retryCheckEvery)
+		defer ticker.Stop()
+		retryTick = ticker.C
+	}
+	endRetry := func(success bool) {
+		if retry == nil {
+			return
+		}
+		end := *retry
+		end.Phase, end.Success = "end", success
+		retry = nil
+		turnEmit(llmtypes.StreamChunk{Type: llmtypes.StreamChunkTypeNativeRetry, NativeRetry: &end})
+	}
+	defer func() { endRetry(turnErr == nil && turnResp != nil) }()
 	cancelled := false
 	resumed := false
 	for {
 		select {
+		case <-retryTick:
+			if cancelled {
+				continue
+			}
+			if n := nextRetry(); n > 0 {
+				endRetry(false)
+				retry = &llmtypes.NativeRetry{Provider: s.agent.providerID(), NativeSessionID: sessionID, Phase: "start", Attempt: n}
+				log.Printf("[ACP_CLI] session=%s agent=%s action=native_retry attempt=%d", s.rpc.owner, s.agent.ID, n)
+				turnEmit(llmtypes.StreamChunk{Type: llmtypes.StreamChunkTypeNativeRetry, NativeRetry: retry})
+			}
 		case msg := <-events:
 			lastProgress = time.Now()
 			kind := handle(msg)
+			switch kind {
+			case "agent_message_chunk", "agent_thought_chunk", "tool_call", "tool_call_update":
+				endRetry(true)
+			}
 			if !settled {
 				continue
 			}
