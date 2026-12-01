@@ -282,3 +282,89 @@ func TestCrewLinkedProjectsHTTPRoutes(t *testing.T) {
 		t.Fatalf("unexpected DELETE response: %+v", resp)
 	}
 }
+
+func TestCrewLinkedProjectsSpecificAgents(t *testing.T) {
+	f := newMultiUserFixture(t, sharedIdentityLayout())
+	f.WithSharing(true)
+
+	alpha := f.Layout.CrewPhysical(fixtureUserA, fixtureCrewFolder)
+	beta := f.Layout.CrewPhysical(fixtureUserA, "beta-folder")
+	f.put(beta+"/product.json", `{"schema_version":1,"product":"work","id":"beta-crew","title":"Beta","session_id":"work:project:beta-crew","owner_id":"`+fixtureUserA+`"}`)
+	f.put(beta+"/workflow.json", `{"schema_version":1,"id":"beta-crew","label":"Beta","capabilities":{}}`)
+	if err := defaultProjectOwners().Register(projectOwnerRecord{Product: "work", Folder: "beta-folder", OwnerID: fixtureUserA, ProjectID: "beta-crew", Shared: false}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Register two distinct agents inside Alpha.
+	agentMessageMu.Lock()
+	store, err := readAgentMessageStore(t.Context())
+	if err == nil {
+		store.Agents = append(store.Agents,
+			namedMessageAgent{ID: "alpha-one", UserID: fixtureUserA, Name: "alpha-writer", CreatedAt: time.Now().UTC(),
+				Attachment: &namedAgentAttachment{ID: "attach-a1", Provider: "agentworks", RuntimeInfo: &agentRuntimeInfo{CrewID: fixtureCrewID}}},
+			namedMessageAgent{ID: "alpha-two", UserID: fixtureUserA, Name: "alpha-billing", CreatedAt: time.Now().UTC(),
+				Attachment: &namedAgentAttachment{ID: "attach-a2", Provider: "agentworks", RuntimeInfo: &agentRuntimeInfo{CrewID: fixtureCrewID}}},
+		)
+		err = saveAgentMessageStore(t.Context(), store)
+	}
+	agentMessageMu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ctxA := f.Ctx(fixtureUserA)
+	// Link only alpha-one from Alpha into Beta.
+	item, already, err := saveLinkedProjectWithAgents(ctxA, fixtureUserA, beta, alpha, []string{"alpha-one"}, false)
+	if err != nil || already || item.AgentMode != "specific" || len(item.SelectedAgents) != 1 {
+		t.Fatalf("saveLinkedProjectWithAgents specific failed: item=%+v already=%v err=%v", item, already, err)
+	}
+
+	reach, err := crewReachFrom(ctxA, beta)
+	if err != nil || reach == nil {
+		t.Fatalf("crewReachFrom: %v", err)
+	}
+	if !reach.allowsTarget(ctxA, fixtureUserA, triggerTarget{NamedAgentID: "alpha-one"}, "") {
+		t.Fatal("selected agent alpha-one should be reachable from Beta")
+	}
+	if reach.allowsTarget(ctxA, fixtureUserA, triggerTarget{NamedAgentID: "alpha-two"}, "") {
+		t.Fatal("unselected sibling agent alpha-two must NOT be reachable from Beta")
+	}
+
+	// Directory from Beta lists alpha-writer but hides alpha-billing.
+	dir, err := listAgentDirectory(withDirectoryThisCrew(ctxA, beta), f.Claims(fixtureUserA), f.API)
+	if err != nil {
+		t.Fatalf("listAgentDirectory: %v", err)
+	}
+	sawOne, sawTwo := false, false
+	for _, row := range dir["agents"].([]map[string]interface{}) {
+		switch stringField(row["agent_id"]) {
+		case "alpha-one":
+			sawOne = true
+		case "alpha-two":
+			sawTwo = true
+		}
+	}
+	if !sawOne || sawTwo {
+		t.Fatalf("scoped directory mismatch: sawOne=%v sawTwo=%v", sawOne, sawTwo)
+	}
+
+	// Merge alpha-two into the existing specific link.
+	item, already, err = saveLinkedProjectWithAgents(ctxA, fixtureUserA, beta, alpha, []string{"alpha-two"}, true)
+	if err != nil || !already || item.AgentMode != "specific" || len(item.SelectedAgents) != 2 {
+		t.Fatalf("merge_agents failed: item=%+v already=%v err=%v", item, already, err)
+	}
+	reach, _ = crewReachFrom(ctxA, beta)
+	if !reach.allowsTarget(ctxA, fixtureUserA, triggerTarget{NamedAgentID: "alpha-two"}, "") {
+		t.Fatal("merged agent alpha-two should now be reachable")
+	}
+
+	// Switching to all agents clears linked_project_agents.
+	item, _, err = saveLinkedProjectWithAgents(ctxA, fixtureUserA, beta, alpha, nil, false)
+	if err != nil || item.AgentMode != "all" || len(item.SelectedAgents) != 0 {
+		t.Fatalf("switch to all agents failed: item=%+v err=%v", item, err)
+	}
+	configs, err := readSavedLinkedProjectConfigs(ctxA, beta)
+	if err != nil || len(configs) != 1 || len(configs[0].Agents) != 0 {
+		t.Fatalf("expected all-agents config after switch, got %+v err=%v", configs, err)
+	}
+}

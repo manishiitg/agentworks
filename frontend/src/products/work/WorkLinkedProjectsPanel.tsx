@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { Check, Link2, Loader2, Plus, Search, Trash2 } from 'lucide-react'
+import { Check, Link2, Loader2, Plus, Search, SlidersHorizontal, Trash2 } from 'lucide-react'
 import api from '../../services/api'
 import { SettingsCard } from '../../components/ui/SettingsCard'
 import { Button } from '../../components/ui/Button'
@@ -18,6 +18,10 @@ export interface CrewLinkedProjectItem {
   shared?: boolean
   icon?: string
   agent_works?: boolean
+  agent_mode?: 'all' | 'specific'
+  selected_agents?: string[]
+  selected_agent_names?: string[]
+  agent_count?: number
 }
 
 export interface CrewLinkedProjectsResponse {
@@ -28,31 +32,94 @@ export interface CrewLinkedProjectsResponse {
   available_projects: CrewLinkedProjectItem[]
 }
 
+interface SelectableProjectAgent {
+  id: string
+  name: string
+  purpose?: string
+  online?: boolean
+}
+
+interface DirectoryAgentRow {
+  id?: string
+  target?: string
+  kind?: string
+  name?: string
+  label?: string
+  agent_name?: string
+  crew_id?: string
+  team_project_id?: string
+  chat_id?: string
+  purpose?: string
+  description?: string
+  online?: boolean
+  hidden?: boolean
+}
+
 export const LINKED_PROJECTS_CHANGED_EVENT = 'agentworks:linked-projects-changed'
 
-type LinkedSummary = { canEdit: boolean; linkedPaths: Set<string> }
+type LinkedScopeEntry = { mode: 'all' | 'specific'; agents: Set<string> }
+type LinkedSummary = { canEdit: boolean; linkedByPath: Map<string, LinkedScopeEntry> }
 const linkedSummaryCache = new Map<string, LinkedSummary>()
 
 export function notifyLinkedProjectsChanged(projectId: string, data?: CrewLinkedProjectsResponse) {
   if (data) {
-    linkedSummaryCache.set(projectId, { canEdit: data.can_edit !== false, linkedPaths: linkedPathsFromResponse(data) })
+    linkedSummaryCache.set(projectId, { canEdit: data.can_edit !== false, linkedByPath: linkedMapFromResponse(data) })
   } else {
     linkedSummaryCache.delete(projectId)
   }
   window.dispatchEvent(new CustomEvent(LINKED_PROJECTS_CHANGED_EVENT, { detail: { projectId, data } }))
 }
 
-function linkedPathsFromResponse(resp: CrewLinkedProjectsResponse): Set<string> {
-  return new Set((resp.linked_projects || []).map(item => normalizeWorkspacePath(item.workspace_path)))
+function linkedMapFromResponse(resp: CrewLinkedProjectsResponse): Map<string, LinkedScopeEntry> {
+  const map = new Map<string, LinkedScopeEntry>()
+  for (const item of resp.linked_projects || []) {
+    const key = normalizeWorkspacePath(item.workspace_path)
+    const agents = new Set((item.selected_agents || []).map(a => a.trim().toLowerCase()).filter(Boolean))
+    map.set(key, {
+      mode: item.agent_mode === 'specific' && agents.size > 0 ? 'specific' : 'all',
+      agents,
+    })
+  }
+  return map
 }
 
-export function ComposerProjectLinkButton({ projectId, targetWorkspacePath, targetLabel, onLinked }: {
+function extractSelectableProjectAgents(rows: DirectoryAgentRow[], projectId: string): SelectableProjectAgent[] {
+  const out: SelectableProjectAgent[] = []
+  const seen = new Set<string>()
+  for (const row of rows) {
+    const kind = (row.kind || '').trim()
+    if (kind === 'crew' || kind === 'goal' || kind === 'relay' || kind === 'crew_agent') continue
+    if (row.hidden === true) continue
+    if (row.crew_id !== projectId && row.team_project_id !== projectId) continue
+    const target = (row.target || row.id || '').trim()
+    if (!target) continue
+    const stableId = (row.chat_id || target).trim()
+    const dedupeKey = stableId.toLowerCase()
+    if (seen.has(dedupeKey)) continue
+    seen.add(dedupeKey)
+    out.push({
+      id: stableId,
+      name: (row.name || row.label || row.agent_name || 'Agent').trim(),
+      purpose: (row.purpose || row.description || '').trim() || undefined,
+      online: row.online === true,
+    })
+  }
+  out.sort((a, b) => {
+    if (Boolean(a.online) !== Boolean(b.online)) return a.online ? -1 : 1
+    return a.name.localeCompare(b.name)
+  })
+  return out
+}
+
+export function ComposerProjectLinkButton({ projectId, targetWorkspacePath, targetLabel, targetAgentId, onLinked }: {
   projectId: string
   targetWorkspacePath: string
   targetLabel: string
+  targetAgentId?: string
   onLinked?: (label: string) => void
 }) {
   const targetNormalized = normalizeWorkspacePath(targetWorkspacePath)
+  const normalizedAgentId = (targetAgentId || '').trim().toLowerCase()
   const [summary, setSummary] = useState<LinkedSummary | null>(() => linkedSummaryCache.get(projectId) ?? null)
   const [saving, setSaving] = useState(false)
 
@@ -65,7 +132,7 @@ export function ComposerProjectLinkButton({ projectId, targetWorkspacePath, targ
           { skipSessionContext: true },
         )
         if (cancelled) return
-        const next: LinkedSummary = { canEdit: data.can_edit !== false, linkedPaths: linkedPathsFromResponse(data) }
+        const next: LinkedSummary = { canEdit: data.can_edit !== false, linkedByPath: linkedMapFromResponse(data) }
         linkedSummaryCache.set(projectId, next)
         setSummary(next)
       } catch {
@@ -78,7 +145,7 @@ export function ComposerProjectLinkButton({ projectId, targetWorkspacePath, targ
       const detail = (event as CustomEvent<{ projectId?: string; data?: CrewLinkedProjectsResponse }>).detail
       if (detail?.projectId && detail.projectId !== projectId) return
       if (detail?.data) {
-        const next: LinkedSummary = { canEdit: detail.data.can_edit !== false, linkedPaths: linkedPathsFromResponse(detail.data) }
+        const next: LinkedSummary = { canEdit: detail.data.can_edit !== false, linkedByPath: linkedMapFromResponse(detail.data) }
         linkedSummaryCache.set(projectId, next)
         setSummary(next)
         return
@@ -93,12 +160,18 @@ export function ComposerProjectLinkButton({ projectId, targetWorkspacePath, targ
   }, [projectId])
 
   if (!summary?.canEdit) return null
-  const isLinked = summary.linkedPaths.has(targetNormalized)
+  const scope = summary.linkedByPath.get(targetNormalized)
+  const isLinked = scope
+    ? (scope.mode === 'all' || !normalizedAgentId || scope.agents.has(normalizedAgentId))
+    : false
+
   if (isLinked) {
     return (
       <span
         className="inline-flex items-center gap-0.5 rounded px-1 text-[11px] text-primary"
-        title="Saved link: agents here can reach this project's agents without # next time"
+        title={normalizedAgentId
+          ? 'Saved link: agents here can reach this agent without # next time'
+          : "Saved link: agents here can reach this project's agents without # next time"}
       >
         <Check aria-hidden="true" className="h-2.5 w-2.5" />
         Linked
@@ -110,9 +183,12 @@ export function ComposerProjectLinkButton({ projectId, targetWorkspacePath, targ
     if (saving) return
     setSaving(true)
     try {
+      const payload = normalizedAgentId
+        ? { workspace_path: targetWorkspacePath, agents: [targetAgentId!.trim()], merge_agents: true }
+        : { workspace_path: targetWorkspacePath }
       const { data } = await api.post<CrewLinkedProjectsResponse>(
         `/api/crews/${encodeURIComponent(projectId)}/linked-projects`,
-        { workspace_path: targetWorkspacePath },
+        payload,
         { skipSessionContext: true },
       )
       notifyLinkedProjectsChanged(projectId, data)
@@ -130,7 +206,9 @@ export function ComposerProjectLinkButton({ projectId, targetWorkspacePath, targ
       disabled={saving}
       onClick={() => void save()}
       className="inline-flex items-center gap-0.5 rounded px-1 py-0.5 text-[11px] text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-50"
-      title="Save link so agents here can reach this project's agents without # next time"
+      title={normalizedAgentId
+        ? 'Save link so agents here can reach this specific agent without # next time'
+        : "Save link so agents here can reach this project's agents without # next time"}
     >
       {saving ? <Loader2 className="h-2.5 w-2.5 animate-spin" /> : <Link2 aria-hidden="true" className="h-2.5 w-2.5" />}
       Link
@@ -143,6 +221,21 @@ function errorMessage(cause: unknown, fallback: string): string {
   return err?.response?.data?.message || err?.response?.data?.error || err?.message || fallback
 }
 
+function formatLinkedSummary(item: CrewLinkedProjectItem): string {
+  if (item.agent_mode === 'specific') {
+    const count = item.selected_agents?.length ?? 0
+    const names = (item.selected_agent_names || []).filter(Boolean)
+    const totalPart = item.agent_count && item.agent_count > 0
+      ? `${count} of ${item.agent_count} agents`
+      : `${count} ${count === 1 ? 'agent' : 'agents'}`
+    return names.length > 0 ? `${totalPart} · ${names.join(', ')}` : totalPart
+  }
+  if (item.agent_count && item.agent_count > 0) {
+    return `All agents (${item.agent_count})`
+  }
+  return `All agents in ${item.name}`
+}
+
 export function WorkLinkedProjectsPanel({ projectId, canEdit = false }: {
   projectId: string
   canEdit?: boolean
@@ -152,6 +245,15 @@ export function WorkLinkedProjectsPanel({ projectId, canEdit = false }: {
   const [error, setError] = useState<string | null>(null)
   const [busyPath, setBusyPath] = useState<string | null>(null)
   const [query, setQuery] = useState('')
+
+  // Inline per-agent chooser state (shared between editing a linked project and adding a new one).
+  const [chooserTarget, setChooserTarget] = useState<{ item: CrewLinkedProjectItem; isAdding: boolean } | null>(null)
+  const [chooserMode, setChooserMode] = useState<'specific' | 'all'>('specific')
+  const [chooserSelected, setChooserSelected] = useState<Set<string>>(new Set())
+  const [chooserSearch, setChooserSearch] = useState('')
+  const [chooserAgents, setChooserAgents] = useState<SelectableProjectAgent[]>([])
+  const [chooserLoading, setChooserLoading] = useState(false)
+  const [chooserError, setChooserError] = useState<string | null>(null)
 
   const load = useCallback(async () => {
     if (!projectId) return
@@ -204,20 +306,68 @@ export function WorkLinkedProjectsPanel({ projectId, canEdit = false }: {
     )
   }, [data?.available_projects, query])
 
-  const linkProject = async (item: CrewLinkedProjectItem) => {
-    if (!effectiveCanEdit || busyPath) return
+  const closeChooser = useCallback(() => {
+    setChooserTarget(null)
+    setChooserSearch('')
+    setChooserError(null)
+    setChooserAgents([])
+  }, [])
+
+  const openChooser = useCallback(async (item: CrewLinkedProjectItem, isAdding: boolean) => {
+    if (chooserTarget?.item.workspace_path === item.workspace_path && chooserTarget.isAdding === isAdding) {
+      closeChooser()
+      return
+    }
+    setChooserTarget({ item, isAdding })
+    setChooserSearch('')
+    setChooserError(null)
+    const initialMode: 'specific' | 'all' = isAdding
+      ? 'specific'
+      : (item.agent_mode === 'specific' ? 'specific' : 'all')
+    setChooserMode(initialMode)
+    const initialSelected = new Set((item.selected_agents || []).map(a => a.trim()).filter(Boolean))
+    setChooserSelected(initialSelected)
+    setChooserAgents([])
+    setChooserLoading(true)
+    try {
+      const { data: dir } = await api.get<{ agents?: DirectoryAgentRow[] }>('/api/agent-directory', {
+        skipSessionContext: true,
+        params: { view: 'message', crew: item.id },
+      })
+      const agents = extractSelectableProjectAgents(dir?.agents || [], item.id)
+      setChooserAgents(agents)
+      if (isAdding && agents.length > 0) {
+        setChooserSelected(new Set([agents[0].id]))
+      } else if (!isAdding && initialMode === 'all') {
+        setChooserSelected(new Set(agents.map(a => a.id)))
+      }
+    } catch (cause) {
+      setChooserError(errorMessage(cause, `Could not load agents in ${item.name}.`))
+    } finally {
+      setChooserLoading(false)
+    }
+  }, [chooserTarget, closeChooser])
+
+  const saveChooser = async () => {
+    if (!effectiveCanEdit || !chooserTarget || busyPath) return
+    const { item } = chooserTarget
+    if (chooserMode === 'specific' && chooserSelected.size === 0) return
     setBusyPath(item.workspace_path)
     setError(null)
     try {
+      const payload = chooserMode === 'specific'
+        ? { workspace_path: item.workspace_path, agents: Array.from(chooserSelected) }
+        : { workspace_path: item.workspace_path, agents: [] }
       const { data: resp } = await api.post<CrewLinkedProjectsResponse>(
         `/api/crews/${encodeURIComponent(projectId)}/linked-projects`,
-        { workspace_path: item.workspace_path },
+        payload,
         { skipSessionContext: true },
       )
       setData(resp)
       notifyLinkedProjectsChanged(projectId, resp)
+      closeChooser()
     } catch (cause) {
-      setError(errorMessage(cause, `Could not link ${item.name}.`))
+      setError(errorMessage(cause, `Could not save ${item.name}.`))
     } finally {
       setBusyPath(null)
     }
@@ -234,11 +384,161 @@ export function WorkLinkedProjectsPanel({ projectId, canEdit = false }: {
       )
       setData(resp)
       notifyLinkedProjectsChanged(projectId, resp)
+      if (chooserTarget?.item.workspace_path === item.workspace_path) {
+        closeChooser()
+      }
     } catch (cause) {
       setError(errorMessage(cause, `Could not remove ${item.name}.`))
     } finally {
       setBusyPath(null)
     }
+  }
+
+  const renderInlineChooser = (item: CrewLinkedProjectItem, isAdding: boolean) => {
+    const q = chooserSearch.trim().toLowerCase()
+    const filtered = chooserAgents.filter(a =>
+      !q || a.name.toLowerCase().includes(q) || (a.purpose || '').toLowerCase().includes(q),
+    )
+    const canSave = !chooserLoading && (chooserMode === 'all' || chooserSelected.size > 0)
+    const isBusy = busyPath === item.workspace_path
+
+    return (
+      <div className="mt-2.5 space-y-2.5 rounded-lg border border-border bg-muted/40 p-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="inline-flex rounded-md border border-border bg-background p-0.5 text-xs">
+            <button
+              type="button"
+              onClick={() => setChooserMode('specific')}
+              className={`rounded px-2.5 py-1 font-medium transition-colors ${
+                chooserMode === 'specific'
+                  ? 'bg-accent text-foreground'
+                  : 'text-muted-foreground hover:text-foreground'
+              }`}
+            >
+              Specific agents
+            </button>
+            <button
+              type="button"
+              onClick={() => setChooserMode('all')}
+              className={`rounded px-2.5 py-1 font-medium transition-colors ${
+                chooserMode === 'all'
+                  ? 'bg-accent text-foreground'
+                  : 'text-muted-foreground hover:text-foreground'
+              }`}
+            >
+              All agents{chooserAgents.length > 0 ? ` (${chooserAgents.length})` : ''}
+            </button>
+          </div>
+          {chooserMode === 'specific' && chooserAgents.length > 0 && (
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => setChooserSelected(new Set(chooserAgents.map(a => a.id)))}
+                className="rounded px-2 py-0.5 text-[11px] text-muted-foreground hover:bg-accent hover:text-foreground"
+              >
+                Select all
+              </button>
+              <button
+                type="button"
+                onClick={() => setChooserSelected(new Set())}
+                className="rounded px-2 py-0.5 text-[11px] text-muted-foreground hover:bg-accent hover:text-foreground"
+              >
+                Clear
+              </button>
+            </div>
+          )}
+        </div>
+
+        {chooserError && <StatusBanner tone="error">{chooserError}</StatusBanner>}
+
+        {chooserMode === 'all' ? (
+          <p className="text-xs text-muted-foreground">
+            Agents in this project can reach all current and future agents in <span className="font-medium text-foreground">{item.name}</span>. Project files and databases stay separate.
+          </p>
+        ) : chooserLoading ? (
+          <div className="flex items-center gap-2 py-2 text-xs text-muted-foreground">
+            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            <span>Loading agents in {item.name}…</span>
+          </div>
+        ) : chooserAgents.length === 0 ? (
+          <p className="text-xs text-muted-foreground">
+            No selectable agents found in {item.name}. Switch to All agents to link the project.
+          </p>
+        ) : (
+          <div className="space-y-2">
+            {chooserAgents.length > 5 && (
+              <div className="relative">
+                <Search aria-hidden="true" className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
+                <Input
+                  value={chooserSearch}
+                  onChange={e => setChooserSearch(e.target.value)}
+                  placeholder={`Filter agents in ${item.name}…`}
+                  className="h-8 pl-8 text-xs"
+                />
+              </div>
+            )}
+            <div className="max-h-48 overflow-y-auto rounded-md border border-border bg-background p-1">
+              {filtered.length === 0 ? (
+                <p className="px-2 py-2 text-xs text-muted-foreground">No matching agents.</p>
+              ) : (
+                filtered.map(agent => {
+                  const checked = chooserSelected.has(agent.id)
+                  return (
+                    <label
+                      key={agent.id}
+                      className="flex cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-xs hover:bg-accent/60"
+                    >
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() => {
+                          setChooserSelected(prev => {
+                            const next = new Set(prev)
+                            if (next.has(agent.id)) next.delete(agent.id)
+                            else next.add(agent.id)
+                            return next
+                          })
+                        }}
+                        className="h-3.5 w-3.5 rounded border-border accent-primary"
+                      />
+                      <span
+                        className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                          agent.online ? 'bg-[hsl(var(--success))]' : 'bg-muted-foreground/35'
+                        }`}
+                      />
+                      <span className="truncate font-medium text-foreground">{agent.name}</span>
+                      {agent.purpose && (
+                        <span className="ml-auto max-w-[50%] truncate text-[11px] text-muted-foreground">
+                          {agent.purpose}
+                        </span>
+                      )}
+                    </label>
+                  )
+                })
+              )}
+            </div>
+          </div>
+        )}
+
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+          <span className={`text-[11px] ${chooserMode === 'specific' && chooserSelected.size === 0 ? 'text-amber-500' : 'text-muted-foreground'}`}>
+            {chooserMode === 'all'
+              ? `All agents in ${item.name} will be reachable`
+              : chooserSelected.size > 0
+                ? `${chooserSelected.size} of ${chooserAgents.length} agents selected`
+                : 'Pick at least one agent, or remove this link'}
+          </span>
+          <div className="flex items-center gap-1.5">
+            <Button type="button" variant="outline" size="sm" onClick={closeChooser} disabled={isBusy}>
+              Cancel
+            </Button>
+            <Button type="button" size="sm" onClick={() => void saveChooser()} disabled={!canSave || isBusy}>
+              {isBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : (isAdding ? 'Link' : 'Save')}
+            </Button>
+          </div>
+        </div>
+      </div>
+    )
   }
 
   return (
@@ -258,38 +558,56 @@ export function WorkLinkedProjectsPanel({ projectId, canEdit = false }: {
           </div>
         ) : linked.length === 0 ? (
           <p className="py-1 text-sm text-muted-foreground">
-            No linked projects yet. Link one below, or click Link on any #project tag in chat.
+            No linked projects yet. Link one below, or click Link on any #project or #agent tag in chat.
           </p>
         ) : (
           <div className="divide-y divide-border">
-            {linked.map(item => (
-              <div key={item.workspace_path} className="flex items-center gap-2.5 py-2">
-                {item.agent_works ? <AgentWorksIcon /> : <EntityIdentityIcon icon={item.icon} label={item.name} />}
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-2">
-                    <span className="truncate text-sm font-medium text-foreground">{item.name}</span>
-                    {item.shared && <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">Shared</span>}
+            {linked.map(item => {
+              const isEditing = chooserTarget?.item.workspace_path === item.workspace_path && !chooserTarget.isAdding
+              return (
+                <div key={item.workspace_path} className="py-2.5">
+                  <div className="flex items-center gap-2.5">
+                    {item.agent_works ? <AgentWorksIcon /> : <EntityIdentityIcon icon={item.icon} label={item.name} />}
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-2">
+                        <span className="truncate text-sm font-medium text-foreground">{item.name}</span>
+                        {item.shared && <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">Shared</span>}
+                      </div>
+                      <p className="truncate text-xs text-muted-foreground">
+                        {formatLinkedSummary(item)}
+                      </p>
+                    </div>
+                    {effectiveCanEdit && (
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          disabled={busyPath !== null}
+                          onClick={() => void openChooser(item, false)}
+                        >
+                          <SlidersHorizontal aria-hidden="true" className="mr-1 h-3.5 w-3.5" />
+                          {isEditing ? 'Close' : 'Choose agents'}
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          disabled={busyPath !== null}
+                          onClick={() => void unlinkProject(item)}
+                          aria-label={`Remove ${item.name}`}
+                        >
+                          {busyPath === item.workspace_path
+                            ? <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            : <><Trash2 className="mr-1 h-3.5 w-3.5" />Remove</>}
+                        </Button>
+                      </div>
+                    )}
                   </div>
-                  <p className="truncate text-xs text-muted-foreground">
-                    Agents here can reach {item.name}&apos;s agents
-                  </p>
+                  {effectiveCanEdit && isEditing && renderInlineChooser(item, false)}
                 </div>
-                {effectiveCanEdit && (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    disabled={busyPath !== null}
-                    onClick={() => void unlinkProject(item)}
-                    aria-label={`Remove ${item.name}`}
-                  >
-                    {busyPath === item.workspace_path
-                      ? <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                      : <><Trash2 className="mr-1 h-3.5 w-3.5" />Remove</>}
-                  </Button>
-                )}
-              </div>
-            ))}
+              )
+            })}
           </div>
         )}
       </SettingsCard>
@@ -298,7 +616,7 @@ export function WorkLinkedProjectsPanel({ projectId, canEdit = false }: {
         <SettingsCard
           icon={<Plus aria-hidden="true" className="h-4 w-4 text-primary" />}
           title="Add a project"
-          description="Choose a project on this workspace to link."
+          description="Choose a project on this workspace, then pick specific agents or all agents."
         >
           {(data?.available_projects?.length ?? 0) === 0 ? (
             <p className="py-1 text-sm text-muted-foreground">
@@ -321,31 +639,35 @@ export function WorkLinkedProjectsPanel({ projectId, canEdit = false }: {
                 <p className="py-1 text-sm text-muted-foreground">No matching projects.</p>
               ) : (
                 <div className="divide-y divide-border">
-                  {available.map(item => (
-                    <div key={item.workspace_path} className="flex items-center gap-2.5 py-2">
-                      {item.agent_works ? <AgentWorksIcon /> : <EntityIdentityIcon icon={item.icon} label={item.name} />}
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-2">
-                          <span className="truncate text-sm font-medium text-foreground">{item.name}</span>
-                          {item.shared && <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">Shared</span>}
+                  {available.map(item => {
+                    const isAdding = chooserTarget?.item.workspace_path === item.workspace_path && chooserTarget.isAdding
+                    return (
+                      <div key={item.workspace_path} className="py-2.5">
+                        <div className="flex items-center gap-2.5">
+                          {item.agent_works ? <AgentWorksIcon /> : <EntityIdentityIcon icon={item.icon} label={item.name} />}
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-2">
+                              <span className="truncate text-sm font-medium text-foreground">{item.name}</span>
+                              {item.shared && <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">Shared</span>}
+                            </div>
+                            {item.shared && item.owner && (
+                              <p className="truncate text-xs text-muted-foreground">Owner: {item.owner}</p>
+                            )}
+                          </div>
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            disabled={busyPath !== null}
+                            onClick={() => void openChooser(item, true)}
+                          >
+                            {isAdding ? 'Close' : 'Link'}
+                          </Button>
                         </div>
-                        {item.shared && item.owner && (
-                          <p className="truncate text-xs text-muted-foreground">Owner: {item.owner}</p>
-                        )}
+                        {isAdding && renderInlineChooser(item, true)}
                       </div>
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        disabled={busyPath !== null}
-                        onClick={() => void linkProject(item)}
-                      >
-                        {busyPath === item.workspace_path
-                          ? <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                          : 'Link'}
-                      </Button>
-                    </div>
-                  ))}
+                    )
+                  })}
                 </div>
               )}
             </div>

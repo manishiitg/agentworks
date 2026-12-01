@@ -2674,7 +2674,23 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
   }, [closeComposerPickers,  tabSessionId])
   const handleFileDialogClose = closeComposerPickers
 
-  const handleCrewReferenceSelect = useCallback(({ presetId, label, workspacePath, target }: { presetId: string; label: string; workspacePath: string; target?: string }) => {
+  const handleCrewReferenceSelect = useCallback(({
+    presetId,
+    label,
+    workspacePath,
+    target,
+    projectId,
+    projectName,
+    agentId,
+  }: {
+    presetId: string
+    label: string
+    workspacePath: string
+    target?: string
+    projectId?: string
+    projectName?: string
+    agentId?: string
+  }) => {
     const trigger = composerTriggerRef.current
     const textarea = textareaRef.current
     if (!textarea || trigger?.kind !== '#' || !activeTabId) return
@@ -2684,7 +2700,15 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
     const workflowContext = currentWorkflowContext.filter(item =>
       !textMentionsReference(inputText, item) || textMentionsReference(replacement.text, item))
     if (!workflowContext.some(item => item.presetId === presetId)) {
-      workflowContext.push({ presetId, label, workspacePath, ...(target ? { target } : {}) })
+      workflowContext.push({
+        presetId,
+        label,
+        workspacePath,
+        ...(target ? { target } : {}),
+        ...(projectId ? { projectId } : {}),
+        ...(projectName ? { projectName } : {}),
+        ...(agentId ? { agentId } : {}),
+      })
     }
     writeComposerText(replacement.text, { workflowContext })
     closeComposerPickers()
@@ -3170,12 +3194,24 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
                   <span className="text-xs text-foreground font-mono">
                     {w.label}
                   </span>
+                  {w.presetId.startsWith('agent:') && w.projectName && (
+                    <span className="text-[10px] text-muted-foreground">({w.projectName})</span>
+                  )}
                   {agentProfileId === 'work' && agentProfileProjectId && !isViewOnly && w.presetId.startsWith('crew:') && w.workspacePath && (
                     <ComposerProjectLinkButton
                       projectId={agentProfileProjectId}
                       targetWorkspacePath={w.workspacePath}
                       targetLabel={w.label}
                       onLinked={label => addToast(`Linked ${label} — agents here can reach its agents without #`, 'info')}
+                    />
+                  )}
+                  {agentProfileId === 'work' && agentProfileProjectId && !isViewOnly && w.presetId.startsWith('agent:') && w.projectId && w.workspacePath && (w.agentId || w.target) && (
+                    <ComposerProjectLinkButton
+                      projectId={agentProfileProjectId}
+                      targetWorkspacePath={w.workspacePath}
+                      targetLabel={w.label}
+                      targetAgentId={w.agentId || w.target}
+                      onLinked={label => addToast(`Linked ${label} — agents here can reach it without #`, 'info')}
                     />
                   )}
                   <button

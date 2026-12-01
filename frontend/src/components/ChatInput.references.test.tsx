@@ -204,7 +204,18 @@ it('shows project, Team, and linked agents before projects without filter tabs, 
     JSON.stringify({ schema_version: 1, product: 'work', id: 'ops', title: 'Ops Desk' }), 'Crew/ops', 'work',
   )!
   vi.mocked(productProjects.loadProductProjects).mockResolvedValue([billingCrew, opsCrew])
-  vi.spyOn(api, 'get').mockImplementation(async (url: string) => {
+  vi.spyOn(api, 'get').mockImplementation(async (url: string, config?: { params?: { crew?: string } }) => {
+    if (url === '/api/agent-directory' && config?.params?.crew === 'ops') {
+      return {
+        data: {
+          this_crew: 'ops',
+          agents: [
+            { kind: 'connected_agent', name: 'Incident Lead', target: 'agent:owner/ops-incident', chat_id: 'ops-incident', crew_id: 'ops', crew_name: 'Ops Desk', purpose: 'Handles live incidents', online: true },
+            { kind: 'connected_agent', name: 'Old Ops', target: 'agent:owner/ops-old', chat_id: 'ops-old', crew_id: 'ops', crew_name: 'Ops Desk', hidden: true },
+          ],
+        },
+      } as never
+    }
     if (url === '/api/agent-directory') {
       return {
         data: {
@@ -295,4 +306,23 @@ it('shows project, Team, and linked agents before projects without filter tabs, 
   await press('Enter')
   expect(input.value).toBe('Check with #agent:Billing Analyst and #agent:agy fixes ')
   expect(send).not.toHaveBeenCalled()
+
+  // ArrowRight on a project row drills into its agents (excluding hidden), and Enter tags only that agent with project_id (no project file/DB path).
+  await edit('Ask #ops')
+  expect(labels()).toEqual(['Ops Desk'])
+  await press('ArrowRight')
+  expect(labels()).toEqual(['Incident Lead'])
+  // ArrowLeft returns to the root list.
+  await press('ArrowLeft')
+  expect(labels()).toEqual(['Ops Desk'])
+  // Drill back in and pick Incident Lead.
+  await press('ArrowRight')
+  expect(labels()).toEqual(['Incident Lead'])
+  await press('Enter')
+  expect(input.value).toBe('Ask #agent:Incident Lead ')
+  const drilledStored = useChatStore.getState().getTabConfig(crewTab.tabId)?.workflowContext ?? []
+  expect(workflowContextPaths(drilledStored)).toEqual([])
+  expect(agentContextRefs(drilledStored)).toEqual([
+    { target: 'agent:owner/ops-incident', label: 'Incident Lead', project_id: 'ops' },
+  ])
 })

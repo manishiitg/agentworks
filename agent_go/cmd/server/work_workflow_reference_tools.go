@@ -368,10 +368,11 @@ func (api *StreamingAPI) registerWorkWorkflowReferenceTools(registrar definition
 		}
 		return nil
 	}
-	if err := register("link_project", "Save a one-way, agents-only link from this project to another accessible project so agents here can discover, message, and call functions in that project on future turns without typing # each time. Project files and databases stay separate. First call list_accessible_workflows (workspace action=references_list) and pass the exact returned workspace_path.", map[string]interface{}{
+	if err := register("link_project", "Save a one-way, agents-only link from this project to another accessible project so agents here can discover, message, and call functions in that project on future turns without typing # each time. Project files and databases stay separate. Optionally pass agents (names, chat_ids, or targets) to link only specific agents instead of all agents in that project. First call list_accessible_workflows (workspace action=references_list) and pass the exact returned workspace_path.", map[string]interface{}{
 		"type": "object",
 		"properties": map[string]interface{}{
 			"workspace_path": map[string]interface{}{"type": "string", "description": "Exact project workspace_path returned by workspace action=references_list."},
+			"agents":         map[string]interface{}{"type": "array", "items": map[string]interface{}{"type": "string"}, "description": "Optional list of specific agent IDs, chat_ids, targets, or exact agent names in that project to link. Omit or pass empty to link all agents."},
 		},
 		"required": []string{"workspace_path"},
 	}, func(ctx context.Context, args map[string]interface{}) (string, error) {
@@ -380,15 +381,33 @@ func (api *StreamingAPI) registerWorkWorkflowReferenceTools(registrar definition
 			return "", err
 		}
 		targetPath, _ := args["workspace_path"].(string)
-		item, already, err := saveLinkedProject(ctx, userID, workspacePath, targetPath)
+		var requestedAgents []string
+		if rawAgents, ok := args["agents"].([]interface{}); ok {
+			for _, v := range rawAgents {
+				if s, ok := v.(string); ok && strings.TrimSpace(s) != "" {
+					requestedAgents = append(requestedAgents, strings.TrimSpace(s))
+				}
+			}
+		}
+		resolvedAgents := requestedAgents
+		if len(requestedAgents) > 0 {
+			if targetItem, targetCanonical, resolveErr := resolveLinkableCrewTarget(ctx, userID, workspacePath, targetPath); resolveErr == nil {
+				resolvedAgents = api.resolveLinkedAgentSelectors(ctx, GetUserFromContext(ctx), targetCanonical, targetItem.ID, requestedAgents)
+			}
+		}
+		item, already, err := saveLinkedProjectWithAgents(ctx, userID, workspacePath, targetPath, resolvedAgents, false)
 		if err != nil {
 			return "", err
+		}
+		note := "Agents in this project can now discover, message, and call functions in this linked project on future turns without # tagging. Project files stay separate."
+		if item.AgentMode == "specific" {
+			note = fmt.Sprintf("Agents in this project can now reach %d selected agent(s) in this linked project on future turns without # tagging. Project files stay separate.", len(item.SelectedAgents))
 		}
 		encoded, err := json.MarshalIndent(map[string]interface{}{
 			"linked":         true,
 			"already_linked": already,
 			"project":        item,
-			"note":           "Agents in this project can now discover, message, and call functions in this linked project on future turns without # tagging. Project files stay separate.",
+			"note":           note,
 		}, "", "  ")
 		return string(encoded), err
 	}); err != nil {
