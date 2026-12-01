@@ -6336,7 +6336,7 @@ func (api *StreamingAPI) handleQuery(w http.ResponseWriter, r *http.Request) {
 		if failure := scheduledTurnFailure(api.eventStore, sessionID, streamWaitStartedAt); failure != "" {
 			turnStatus = trackedExecutionStatusFailed
 			turnError = failure
-			log.Printf("[COMPLETION] Turn produced no response; marking session %s failed", sessionID)
+			log.Printf("[COMPLETION] Turn produced no response; marking session %s failed reason=%q", sessionID, truncateForLog(failure, 300))
 			api.updateSessionStatus(sessionID, "error")
 			tracer.EndTrace(traceID, map[string]interface{}{"status": "error"})
 			return

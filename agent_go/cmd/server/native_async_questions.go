@@ -112,7 +112,9 @@ func (api *StreamingAPI) restoreNativeQuestionsAfterRestart(sessionID string) er
 	started := time.Now()
 	scanned, closed := 0, 0
 	defer func() {
-		log.Printf("[HUMAN_INPUT] session=%s restart_scan_events=%d closed=%d elapsed_ms=%d", sessionID, scanned, closed, time.Since(started).Milliseconds())
+		if closed > 0 { // a scan that closes nothing is not worth a line; failures log restart_restore_failed
+			log.Printf("[HUMAN_INPUT] session=%s restart_scan_events=%d closed=%d elapsed_ms=%d", sessionID, scanned, closed, time.Since(started).Milliseconds())
+		}
 	}()
 	pending := map[string]unifiedevents.CodingAgentQuestionEvent{}
 	settled := map[string]bool{}
