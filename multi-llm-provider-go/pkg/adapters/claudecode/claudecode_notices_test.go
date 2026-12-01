@@ -61,3 +61,24 @@ func TestClaudeRefusedModeShowsNotice(t *testing.T) {
 		t.Fatalf("same mode showed %+v", rows)
 	}
 }
+
+func TestClaudeSlowHookShowsAsStep(t *testing.T) {
+	var start, end claudeStreamEvent
+	if err := json.Unmarshal([]byte(`{"type":"sdk_hook","hook_phase":"start","hook_id":"h1","hook_name":"PreToolUse:Bash","hook_event":"PreToolUse"}`), &start); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal([]byte(`{"type":"sdk_hook","hook_phase":"end","hook_id":"h1","hook_name":"PreToolUse:Bash","hook_event":"PreToolUse","hook_outcome":"error","hook_seconds":8,"hook_error":"lint failed"}`), &end); err != nil {
+		t.Fatal(err)
+	}
+	open, ok := claudeSlowHookChunk(start)
+	if !ok || open.Type != llmtypes.StreamChunkTypeToolCallStart || open.Content != "Running hook PreToolUse:Bash" || open.ToolName != claudeHookTool {
+		t.Fatalf("start = %+v", open)
+	}
+	closed, ok := claudeSlowHookChunk(end)
+	if !ok || closed.Type != llmtypes.StreamChunkTypeToolCallEnd || closed.ToolCallID != open.ToolCallID || closed.ToolResult != "Failed after 8s: lint failed" {
+		t.Fatalf("end = %+v", closed)
+	}
+	if _, ok := claudeSlowHookChunk(claudeStreamEvent{Type: "sdk_hook", HookPhase: "start"}); ok {
+		t.Fatal("a hook without an id showed")
+	}
+}
