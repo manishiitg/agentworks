@@ -291,10 +291,24 @@ func museEffortArgv(ctx context.Context) ([]string, error) {
 	return []string{"--reasoning-effort", effort}, nil
 }
 
+// museTUIArgv builds the Muse CLI flags shared by the bounded TUI launch.
+func museTUIArgv(provider, modelID, mcpJSON string, toolAllowlist []string, effortArgv []string) []string {
+	argv := []string{"--trust-workspace", "--provider", provider}
+	if model := strings.TrimSpace(modelID); model != "" && provider != "echo" {
+		argv = append(argv, "--model", model)
+	}
+	if strings.TrimSpace(mcpJSON) != "" {
+		argv = append(argv, museTUIApprovalArgv()...)
+	}
+	argv = append(argv, museToolArgv(toolAllowlist != nil)...)
+	argv = append(argv, effortArgv...)
+	return argv
+}
+
 // museLaunchTUI boots one bounded (one-turn) TUI and returns its isolated
 // config cleanup. mcpJSON mirrors the persistent lane: a mounted turn carries
 // museTUIApprovalArgv. Unmounted turns boot bare.
-func museLaunchTUI(ctx context.Context, workdir, session, provider, mcpJSON string, toolAllowlist []string) (func(), error) {
+func museLaunchTUI(ctx context.Context, workdir, session, provider, modelID, mcpJSON string, toolAllowlist []string) (func(), error) {
 	if _, err := exec.LookPath("tmux"); err != nil {
 		return nil, fmt.Errorf("tmux not found in PATH; muse-cli tmux mode requires tmux: %w", err)
 	}
@@ -305,17 +319,13 @@ func museLaunchTUI(ctx context.Context, workdir, session, provider, mcpJSON stri
 	if err != nil {
 		return nil, err
 	}
-	argv := []string{"env", "XDG_CONFIG_HOME=" + configHome, "XDG_DATA_HOME=" + museAccountDataHome(ctx), "muse", "--trust-workspace", "--provider", provider}
-	if strings.TrimSpace(mcpJSON) != "" {
-		argv = append(argv, museTUIApprovalArgv()...)
-	}
-	argv = append(argv, museToolArgv(toolAllowlist != nil)...)
 	effortArgv, err := museEffortArgv(ctx)
 	if err != nil {
 		cleanup()
 		return nil, err
 	}
-	argv = append(argv, effortArgv...)
+	argv := append([]string{"env", "XDG_CONFIG_HOME=" + configHome, "XDG_DATA_HOME=" + museAccountDataHome(ctx), "muse"},
+		museTUIArgv(provider, modelID, mcpJSON, toolAllowlist, effortArgv)...)
 	shell, cleanupLaunch, err := museAccountLaunch(ctx, argv, workdir)
 	if err != nil {
 		cleanup()

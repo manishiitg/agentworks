@@ -555,7 +555,7 @@ func (api *StreamingAPI) handleCursorRelay(w http.ResponseWriter, r *http.Reques
 		if err := ledger.Append(costledger.Entry{
 			Attribution: costledger.Attribution{AttributionVersion: costledger.AttributionVersion, ActorID: caller, Activity: "mac_app"},
 			EventID:     uuid.NewString(), Timestamp: time.Now().UTC(), UserID: caller, Scope: "chat", Component: "mac_company_account",
-			Provider: "cursor-cli", ModelID: runModel, AccountID: "global:cursor-cli", LLMCallCount: 1, BillingBasis: "unpriced",
+			Provider: "cursor-cli", ModelID: runModel, EffectiveProvider: "cursor-cli", EffectiveModelID: runModel, AccountID: "global:cursor-cli", LLMCallCount: 1, BillingBasis: "unpriced",
 			PromptTokens: input, CompletionTokens: output, CacheReadTokens: cacheRead, CacheWriteTokens: cacheWrite, ReasoningTokens: reasoning,
 			LLMGenerationDurationMS: time.Since(started).Milliseconds(),
 		}); err != nil {

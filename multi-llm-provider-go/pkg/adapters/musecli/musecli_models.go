@@ -1,16 +1,57 @@
 package musecli
 
 import (
+	"fmt"
+	"log"
 	"strings"
 
+	"github.com/manishiitg/multi-llm-provider-go/interfaces"
 	"github.com/manishiitg/multi-llm-provider-go/llmtypes"
 )
 
-// DefaultModelID tracks the CLI catalog default. Verified against the
-// on-disk provider catalog (model-catalog/…meta…json, schema_version 1)
-// on 2026-09-10: muse-spark-1.3-contributor is_default + is_current,
-// context 1007997, output 128000 for all rows.
+// DefaultModelID is the default concrete Muse model id when a caller omits one
+// or passes the provider placeholder ("muse-cli"). Always pass it explicitly
+// to the Muse CLI so Muse never falls back to its own default model.
 const DefaultModelID = "muse-spark-1.3-contributor"
+
+// museConcreteModel returns the concrete non-echo model id to request from
+// Muse. Empty values and the provider placeholder ("muse-cli") resolve to
+// DefaultModelID.
+func museConcreteModel(modelID string) string {
+	modelID = strings.TrimSpace(modelID)
+	if modelID == "" || modelID == "muse-cli" {
+		return DefaultModelID
+	}
+	return modelID
+}
+
+// resolvedModel returns the concrete model id for this turn (call option
+// override, else adapter model, else DefaultModelID).
+func (a *MuseCLIAdapter) resolvedModel(opts *llmtypes.CallOptions) string {
+	model := ""
+	if a != nil {
+		model = strings.TrimSpace(a.modelID)
+	}
+	if opts != nil && strings.TrimSpace(opts.Model) != "" {
+		model = strings.TrimSpace(opts.Model)
+	}
+	return museConcreteModel(model)
+}
+
+// logMuseModelMismatch records when Muse ran a different model than requested.
+func logMuseModelMismatch(logger interfaces.Logger, lane, sessionID, requested, actual string) {
+	requested = strings.TrimSpace(requested)
+	actual = strings.TrimSpace(actual)
+	if requested == "" || actual == "" || strings.EqualFold(requested, actual) {
+		return
+	}
+	msg := fmt.Sprintf("[MUSE] event=model_mismatch lane=%s session=%s requested=%s actual=%s", lane, sessionID, requested, actual)
+	if logger != nil {
+		logger.Infof("%s", msg)
+	} else {
+		log.Printf("%s", msg)
+	}
+}
 
 type knownMuseModel struct {
 	id      string

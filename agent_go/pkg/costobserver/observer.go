@@ -785,6 +785,7 @@ func ExtractCostAndEffectiveModel(info map[string]interface{}) (effectiveModel s
 	}
 	for _, key := range []string{
 		"cost_model_id",
+		"muse_effective_model",
 		"claude_code_model",
 		"codex_effective_model",
 		"gemini_effective_model",

@@ -143,7 +143,7 @@ func readMuseTranscriptUsage(logPath, runID string) (llmtypes.Usage, bool) {
 			continue
 		}
 		if runID != "" {
-			if sequence, _ := rec["sequence"].(float64); !museMarkUsageReported(logPath, int64(sequence)) {
+			if sequence, _ := rec["sequence"].(float64); sequence > 0 && !museMarkUsageReported(logPath, int64(sequence)) {
 				continue // a retained-turn read already reported this row: the first reporter wins
 			}
 		}
@@ -169,7 +169,91 @@ func readMuseTranscriptUsage(logPath, runID string) (llmtypes.Usage, bool) {
 	return usage, matched
 }
 
+// readMuseTranscriptModel returns the actual model id recorded by Muse for
+// runID in session.jsonl (model_completed, then run_model, falling back to
+// session_metadata.model_id when no run-level model event is present).
+func readMuseTranscriptModel(logPath, runID string) string {
+	raw, err := os.ReadFile(logPath)
+	if err != nil {
+		return ""
+	}
+	var runModel, sessionModel string
+	for _, line := range strings.Split(string(raw), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		if !strings.Contains(line, `"model_completed"`) &&
+			!strings.Contains(line, `"run_model"`) &&
+			!strings.Contains(line, `"session_metadata"`) {
+			continue
+		}
+		var rec map[string]any
+		if err := json.Unmarshal([]byte(line), &rec); err != nil {
+			continue
+		}
+		payload, _ := rec["payload"].(map[string]any)
+		if payload == nil {
+			continue
+		}
+		if m := strings.TrimSpace(museLogString(payload, "payload", "session_metadata", "model_id")); m != "" {
+			sessionModel = m
+		}
+		if m := strings.TrimSpace(museLogString(payload, "record", "command", "session_metadata", "model_id")); m != "" {
+			sessionModel = m
+		}
+		if museLogString(payload, "kind") != "run" {
+			continue
+		}
+		event, _ := payload["event"].(map[string]any)
+		if event == nil {
+			continue
+		}
+		payloadRun := museLogString(payload, "run_id")
+		switch museLogString(event, "kind") {
+		case "model_completed":
+			if runID != "" && payloadRun != runID {
+				continue
+			}
+			if m := strings.TrimSpace(museLogString(event, "model")); m != "" {
+				runModel = m
+			}
+		case "run_model":
+			recordRun := museLogString(event, "record", "run_stream", "id")
+			if runID != "" && payloadRun != runID && recordRun != runID {
+				continue
+			}
+			if m := strings.TrimSpace(museLogString(event, "record", "model_id")); m != "" {
+				runModel = m
+			}
+		}
+	}
+	if runModel != "" {
+		return runModel
+	}
+	return sessionModel
+}
+
 func museIntPtr(v int) *int { return &v }
+
+// museAttachEffectiveModel stamps the actual model Muse served onto
+// GenerationInfo.Additional so downstream usage accounting records the real
+// model even when the model is unpriced or token usage is absent.
+func museAttachEffectiveModel(gi *llmtypes.GenerationInfo, model string) {
+	if gi == nil {
+		return
+	}
+	model = strings.TrimSpace(model)
+	if model == "" {
+		return
+	}
+	if gi.Additional == nil {
+		gi.Additional = map[string]any{}
+	}
+	gi.Additional["provider"] = "muse-cli"
+	gi.Additional["cost_model_id"] = model
+	gi.Additional["muse_effective_model"] = model
+}
 
 // museAttachTurnCost maps sidecar usage onto GenerationInfo and attaches the
 // shadow USD estimate through the model rate card. Proven 2026-09-10 against
@@ -208,9 +292,8 @@ func museAttachTurnCost(gi *llmtypes.GenerationInfo, model string, usage *llmtyp
 		gi.Additional["cache_read_input_tokens"] = cache
 		gi.Additional["prompt_tokens_include_cache"] = true
 	}
-	if strings.TrimSpace(model) == "" {
-		model = DefaultModelID
-	}
+	model = museConcreteModel(model)
+	museAttachEffectiveModel(gi, model)
 	if meta, err := GetMuseModelMetadata(model); err == nil && meta != nil {
 		if cost := llmtypes.ComputeUSDCostFromMetadata(meta, gi); cost > 0 {
 			gi.Additional["cost_usd_estimated"] = cost
@@ -308,10 +391,20 @@ func readMuseTranscriptMessages(logPath, runID string, includeTools ...bool) ([]
 // museUsageForTurn resolves the session log and reads one turn's usage.
 // Best-effort by design (the cost doc's rule): never fail a turn over
 // telemetry. ok=false means "no data", not "zero usage".
-func museUsageForTurn(sessionID, runID string) (llmtypes.Usage, bool) {
-	path := museSessionLogPath(sessionID)
+func museUsageForTurn(sessionID, runID string, accountDataHome ...string) (llmtypes.Usage, bool) {
+	path := museSessionLogPath(sessionID, accountDataHome...)
 	if path == "" {
 		return llmtypes.Usage{}, false
 	}
 	return readMuseTranscriptUsage(path, runID)
+}
+
+// museModelForTurn resolves the session log and reads the actual model Muse
+// ran for runID.
+func museModelForTurn(sessionID, runID string, accountDataHome ...string) string {
+	path := museSessionLogPath(sessionID, accountDataHome...)
+	if path == "" {
+		return ""
+	}
+	return readMuseTranscriptModel(path, runID)
 }
