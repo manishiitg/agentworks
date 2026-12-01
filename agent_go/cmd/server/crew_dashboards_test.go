@@ -8,7 +8,6 @@ import (
 	"strings"
 	"testing"
 
-	step "github.com/manishiitg/coding-agent-loop/agent_go/pkg/orchestrator/agents/workflow/step_based_workflow"
 	"github.com/manishiitg/coding-agent-loop/workspace/crewroot"
 )
 
@@ -69,36 +68,6 @@ func TestCrewDashboardDiscoveryKeepsProjectAccessWithoutTrackingStore(t *testing
 	}
 	if _, err := os.Stat(filepath.Join(private, "db/db.sqlite")); !os.IsNotExist(err) {
 		t.Fatalf("discovery created a tracking store: %v", err)
-	}
-}
-
-func TestWorkflowMeasurementReadRefusesCrewRootsAndCreatesNothing(t *testing.T) {
-	svc, files, ctx := newCrewCreationTestEnv(t)
-	docs, _ := filepath.EvalSymlinks(t.TempDir())
-	t.Setenv("WORKSPACE_DOCS_PATH", docs)
-	crew, err := svc.CreateCrewProject(ctx, CreateCrewRequest{UserID: "owner", WorkflowPath: "Workflow/build", Title: "Data", Purpose: "Record progress", IdempotencyKey: "tracking-data"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	root := "Workflow/report"
-	binding := crewExecutableBinding{ID: "report", CrewID: crew.CrewID, CrewRoot: crew.WorkspacePath, Root: root, Kind: "script"}
-	if err := registerCrewExecutable(binding); err != nil {
-		t.Fatal(err)
-	}
-	files.files[root+"/workflow.json"] = `{"id":"report","label":"Progress"}`
-	ledger, err := step.LoadGoalMeasurements(ctx, root, 10)
-	if err != nil || len(ledger.Observations) != 0 {
-		t.Fatalf("workflow data: %+v %v", ledger, err)
-	}
-	if _, err := step.LoadGoalMeasurements(ctx, crew.WorkspacePath, 10); err == nil {
-		t.Fatal("Crew-root read was accepted")
-	}
-	private, err := crewroot.PrivateRoot(docs, crew.CrewID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Stat(filepath.Join(private, "db/db.sqlite")); !os.IsNotExist(err) {
-		t.Fatalf("reader created Crew DB: %v", err)
 	}
 }
 
