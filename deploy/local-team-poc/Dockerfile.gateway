@@ -1,0 +1,54 @@
+# Multi-stage image for the Local Team Tunnel POC gateway:
+#   1. Builds the production Vite frontend (same-origin relative API URLs).
+#   2. Compiles deploy/aws-ec2/server/auth-gateway.go (stdlib-only Go binary).
+#   3. Serves static frontend assets + relative runtime-config.js and proxies
+#      /api/* and /ws/* to the agent service with Host preserved.
+
+FROM node:20-alpine AS frontend-builder
+
+WORKDIR /app
+ARG VITE_API_BASE_URL=""
+ARG VITE_WORKSPACE_API_URL="/api/wp"
+ARG VITE_DESKTOP_APP_ONLY_UI=false
+ENV VITE_API_BASE_URL=$VITE_API_BASE_URL
+ENV VITE_WORKSPACE_API_URL=$VITE_WORKSPACE_API_URL
+ENV VITE_DESKTOP_APP_ONLY_UI=$VITE_DESKTOP_APP_ONLY_UI
+
+COPY frontend/package*.json ./
+RUN npm ci
+
+COPY frontend/ ./
+ENV NODE_ENV=production
+RUN npm run build
+
+FROM golang:1.25-bookworm AS gateway-builder
+
+WORKDIR /src
+COPY deploy/aws-ec2/server/auth-gateway.go ./auth-gateway.go
+RUN CGO_ENABLED=0 GOOS=linux go build -ldflags="-w -s" -o /auth-gateway ./auth-gateway.go
+
+FROM alpine:3.21
+
+RUN apk add --no-cache ca-certificates curl \
+    && addgroup -g 1001 appgroup \
+    && adduser -D -u 1001 -G appgroup appuser
+
+WORKDIR /app
+COPY --from=gateway-builder /auth-gateway /usr/local/bin/auth-gateway
+COPY --from=frontend-builder /app/dist /app/frontend
+
+RUN printf '%s\n' \
+  'window.__APP_RUNTIME_CONFIG__ = {' \
+  '  apiBaseUrl: "",' \
+  '  workspaceApiBaseUrl: "/api/wp",' \
+  '  cdpEnabled: false,' \
+  '  appName: "AgentWorks",' \
+  '  enabledProductSurfaces: ["work", "mcp-gateway", "knowledgebase", "agentworks", "bullpen"],' \
+  '  defaultProductSurface: "work"' \
+  '};' > /app/frontend/runtime-config.js \
+  && chown -R appuser:appgroup /app
+
+USER appuser
+EXPOSE 8090
+
+ENTRYPOINT ["/usr/local/bin/auth-gateway"]

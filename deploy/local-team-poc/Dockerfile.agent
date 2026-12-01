@@ -1,0 +1,79 @@
+# Lightweight, multi-arch (amd64 + arm64) AgentWorks agent image for the
+# Local Team Tunnel POC. Omits cloud-specific CLI tooling (awscli, kubectl,
+# docker-ce-cli) and amd64-only google-chrome-stable so Apple Silicon Macs and
+# x86_64 Linux hosts can build natively.
+
+FROM golang:1.25-bookworm AS builder
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    git ca-certificates gcc libc6-dev \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+ENV GOWORK=off
+
+COPY workspace/go.mod workspace/go.sum ./workspace/
+COPY mcpagent/go.mod mcpagent/go.sum ./mcpagent/
+COPY multi-llm-provider-go/go.mod multi-llm-provider-go/go.sum ./multi-llm-provider-go/
+COPY agent_go/go.mod agent_go/go.sum ./agent_go/
+COPY agent_go/pkg/mcpoauth/go.mod agent_go/pkg/mcpoauth/go.sum ./agent_go/pkg/mcpoauth/
+
+WORKDIR /app/agent_go
+RUN for i in 1 2 3; do go mod download && break || echo "Retry $i..."; sleep 5; done
+
+WORKDIR /app
+COPY workspace/ ./workspace/
+COPY mcpagent/ ./mcpagent/
+COPY multi-llm-provider-go/ ./multi-llm-provider-go/
+COPY agent_go/ ./agent_go/
+
+RUN cd /app/agent_go && CGO_ENABLED=1 GOOS=linux GOMEMLIMIT=3GiB \
+    go build -p=2 -ldflags="-w -s" -o /app/agent_go/mcp-agent .
+RUN cd /app/agent_go && CGO_ENABLED=0 GOOS=linux \
+    go build -ldflags="-w -s" -o /app/agent_go/mcpbridge github.com/manishiitg/mcpagent/cmd/mcpbridge
+
+FROM debian:bookworm-slim
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ca-certificates \
+    curl \
+    bash \
+    git \
+    tmux \
+    jq \
+    ripgrep \
+    sqlite3 \
+    python3 \
+    python3-pip \
+    python3-venv \
+    gettext-base \
+    chromium \
+    && curl -fsSL https://deb.nodesource.com/setup_20.x | bash - \
+    && apt-get install -y --no-install-recommends nodejs \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN npm install -g agent-browser@latest
+ENV AGENT_BROWSER_EXECUTABLE_PATH=/usr/bin/chromium
+
+RUN pip3 install --break-system-packages --no-cache-dir uv pypdf
+
+COPY --from=builder /app/agent_go/pkg/pythonruntime/requirements-dbos.txt /opt/dbos-requirements.txt
+RUN python3 -m venv /opt/relay-dbos \
+    && /opt/relay-dbos/bin/python -m pip install --no-cache-dir -r /opt/dbos-requirements.txt
+ENV RELAY_DBOS_PYTHON=/opt/relay-dbos/bin/python
+
+RUN groupadd -g 1001 appgroup && useradd -m -u 1001 -g appgroup appuser
+
+WORKDIR /app
+COPY --from=builder /app/agent_go/mcp-agent ./mcp-agent
+COPY --from=builder /app/agent_go/mcpbridge /usr/local/bin/mcpbridge
+COPY agent_go/scripts/extract_pdf_text.py /app/scripts/
+COPY --from=builder /app/agent_go/configs ./configs
+
+RUN mkdir -p /app/reports /app/logs /app/state /app/workspace-docs \
+    && chown -R appuser:appgroup /app
+
+USER appuser
+EXPOSE 8000
+
+CMD ["./mcp-agent", "server", "--host", "0.0.0.0", "--port", "8000", "--log-file", "/app/logs/server_debug.log", "--log-level", "info", "--mcp-config", "configs/mcp_servers_docker.json"]

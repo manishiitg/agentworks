@@ -1,0 +1,119 @@
+# Local Team Tunnel POC — isolated multi-user AgentWorks Team stack.
+#
+# Start core stack (localhost + Tailscale Serve):
+#   docker compose up -d --build
+#
+# Start with a Named Cloudflare Tunnel sidecar:
+#   docker compose --profile cloudflare up -d --build
+#
+# Ports are bound to 127.0.0.1:${GATEWAY_PORT:-18090} so this stack never
+# collides with a local desktop AgentWorks app.
+
+services:
+  workspace:
+    build:
+      context: ../../workspace
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    # CAP_SYS_ADMIN enables Linux mount namespaces for FolderGuard isolation.
+    cap_add:
+      - SYS_ADMIN
+    environment:
+      PORT: "8080"
+      DOCS_DIR: /app/workspace-docs
+      MULTI_USER_MODE: "true"
+      WORKSPACE_API_TOKEN: ${WORKSPACE_API_TOKEN:?run ./init.sh first}
+    volumes:
+      - workspace-docs:/app/workspace-docs
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://127.0.0.1:8080/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 10s
+
+  agent:
+    build:
+      context: ../..
+      dockerfile: deploy/local-team-poc/Dockerfile.agent
+    restart: unless-stopped
+    # workspace runs as root for unshare mount namespaces and creates 0700 dirs
+    # inside /app/workspace-docs. Match UID inside this isolated POC container
+    # so agent and workspace never hit EACCES on shared workspace-docs paths.
+    user: "0:0"
+    depends_on:
+      workspace:
+        condition: service_healthy
+    environment:
+      MULTI_USER_MODE: "true"
+      AUTH_PROVIDERS: simple
+      AUTH_SECRET: ${AUTH_SECRET:?run ./init.sh first}
+      AUTH_USERS: ${AUTH_USERS:?run ./init.sh first}
+      ADMIN_USERS: ${ADMIN_USERS:-alice}
+      PUBLIC_URL: ${PUBLIC_URL:-http://127.0.0.1:18090}
+      WORKSPACE_API_URL: http://workspace:8080
+      WORKSPACE_API_TOKEN: ${WORKSPACE_API_TOKEN:?run ./init.sh first}
+      WORKSPACE_DOCS_PATH: /app/workspace-docs
+      AGENTWORKS_STATE_ROOT: /app/state
+      VAULT_ENABLED: "false"
+      AGENTWORKS_CREW_SHARED_ROOT: "on"
+      AGENTWORKS_ENABLED_PRODUCT_SURFACES: work,mcp-gateway,knowledgebase,agentworks,bullpen
+      AGENTWORKS_PRODUCTS_AVAILABLE_TO_ALL: work,knowledgebase,mcp-gateway,bullpen
+      AGENTWORKS_ADMIN_ONLY_PRODUCT_SURFACES: ""
+      AGENTWORKS_DEFAULT_PRODUCT_SURFACE: work
+      AGENTWORKS_MCP_BUILDER_ENABLED: "true"
+      APP_NAME: AgentWorks
+      # Optional LLM provider keys for "Continue online" server-side turns.
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+    volumes:
+      # Must mount at the exact same path as workspace (/app/workspace-docs).
+      - workspace-docs:/app/workspace-docs
+      - agent-state:/app/state
+      - agent-logs:/app/logs
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8000/api/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 15s
+
+  gateway:
+    build:
+      context: ../..
+      dockerfile: deploy/local-team-poc/Dockerfile.gateway
+    restart: unless-stopped
+    depends_on:
+      agent:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${GATEWAY_PORT:-18090}:8090"
+    environment:
+      GATEWAY_ADDR: ":8090"
+      AGENT_API_URL: http://agent:8000
+      FRONTEND_DIR: /app/frontend
+      AUTH_SECRET: ${AUTH_SECRET:?run ./init.sh first}
+      GATEWAY_SSO_ONLY: "false"
+      GATEWAY_UPSTREAM_WAIT: 30s
+      APP_NAME: AgentWorks
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8090/api/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 5s
+
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    profiles: ["cloudflare"]
+    restart: unless-stopped
+    depends_on:
+      gateway:
+        condition: service_healthy
+    command: ["tunnel", "--no-autoupdate", "run", "--token", "${CLOUDFLARE_TUNNEL_TOKEN:?set CLOUDFLARE_TUNNEL_TOKEN in .env}"]
+
+volumes:
+  workspace-docs:
+  agent-state:
+  agent-logs:

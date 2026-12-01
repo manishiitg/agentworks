@@ -173,6 +173,10 @@ func TestSSEStreamSendsResyncSignalWhenEventStoreHasNoRecordOfSession(t *testing
 	w := httptest.NewRecorder()
 	api.handleSSEStream(w, req)
 
+	if got := w.Header().Get("Cache-Control"); got != "no-cache, no-transform" {
+		t.Fatalf("Cache-Control = %q, want %q (prevents proxy buffering/transforms on SSE)", got, "no-cache, no-transform")
+	}
+
 	body := w.Body.String()
 	if !strings.Contains(body, `"last_processed_index":-1`) {
 		t.Fatalf("expected an explicit last_processed_index:-1 resync signal when the event store has no record of the session, got:\n%s", body)
