@@ -1,9 +1,15 @@
+import { useState } from 'react'
 import { Maximize2, Minimize2, X } from 'lucide-react'
 import type { WorkFilesView } from './useWorkFilesView'
 import type { FileSearchMode } from '../../utils/fileSearchRequest'
 import type { DevPreviewIndicator } from './useDevPreviewJobs'
 
 export type CodePaneTab = 'changes' | 'files' | 'terminal' | 'preview'
+
+export type CodePaneProjectMode = {
+  active: boolean
+  onChange?: (mode: 'on' | 'off') => Promise<unknown>
+}
 
 /** Which tab a pane state belongs to: review views are Changes, browsing is Files, local servers are Preview. */
 export function codePaneTab(view: string, filesView: WorkFilesView): CodePaneTab | null {
@@ -19,6 +25,7 @@ export function CodePaneTabs({
   showTerminal,
   showPreview = false,
   previewStatus = null,
+  projectMode,
   expanded = false,
   onToggleExpand,
   onSelect,
@@ -28,11 +35,23 @@ export function CodePaneTabs({
   showTerminal: boolean
   showPreview?: boolean
   previewStatus?: DevPreviewIndicator
+  projectMode?: CodePaneProjectMode
   expanded?: boolean
   onToggleExpand?: () => void
   onSelect: (tab: CodePaneTab) => void
   onClose?: () => void
 }) {
+  const [modeBusy, setModeBusy] = useState<'on' | 'off' | null>(null)
+  const switchProjectMode = async (next: 'on' | 'off') => {
+    if (!projectMode?.onChange || modeBusy) return
+    if ((next === 'on') === projectMode.active) return
+    setModeBusy(next)
+    try {
+      await projectMode.onChange(next)
+    } finally {
+      setModeBusy(null)
+    }
+  }
   const tabs: Array<{ id: CodePaneTab; label: string }> = [
     { id: 'changes', label: 'Changes' },
     { id: 'files', label: 'Files' },
@@ -53,9 +72,46 @@ export function CodePaneTabs({
       {tab.id === 'preview' && dotClass && <span className={`h-1.5 w-1.5 rounded-full ${dotClass}`} aria-hidden="true" />}
       {tab.label}
     </button>)}
-    {/* The pane's width toggle and close control sit with its tabs so Changes needs no second header bar. */}
-    {(onToggleExpand || onClose) && (
-      <div className="my-auto ml-auto flex items-center gap-0.5">
+    {/* The project mode toggle, width toggle and close control sit with its tabs so Changes needs no second header bar. */}
+    {(projectMode?.onChange || onToggleExpand || onClose) && (
+      <div className="my-auto ml-auto flex items-center gap-1.5">
+        {projectMode?.onChange && (
+          <div
+            role="radiogroup"
+            aria-label="Project mode"
+            data-testid="code-pane-project-mode"
+            className="inline-flex overflow-hidden rounded-md border border-border bg-background text-[11px]"
+          >
+            <button
+              type="button"
+              role="radio"
+              aria-checked={!projectMode.active}
+              data-testid="code-pane-mode-standard"
+              disabled={modeBusy !== null}
+              onClick={() => void switchProjectMode('off')}
+              title="Standard mode: simple Backup & history"
+              className={`px-2 py-0.5 font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 ${
+                !projectMode.active ? 'bg-primary/15 text-primary' : 'text-muted-foreground hover:bg-muted hover:text-foreground'
+              }`}
+            >
+              Standard
+            </button>
+            <button
+              type="button"
+              role="radio"
+              aria-checked={projectMode.active}
+              data-testid="code-pane-mode-developer"
+              disabled={modeBusy !== null}
+              onClick={() => void switchProjectMode('on')}
+              title="Developer mode: full Git, Terminal, and Preview"
+              className={`border-l border-border px-2 py-0.5 font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 ${
+                projectMode.active ? 'bg-primary/15 text-primary' : 'text-muted-foreground hover:bg-muted hover:text-foreground'
+              }`}
+            >
+              Developer
+            </button>
+          </div>
+        )}
         {onToggleExpand && (
           <button
             type="button"

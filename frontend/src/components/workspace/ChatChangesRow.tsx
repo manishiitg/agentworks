@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react'
-import { ChevronRight, Clock, FileDiff, FileText, Folder, FolderOpen, Github, GitBranch, History, SquareTerminal, TriangleAlert } from 'lucide-react'
+import { ChevronRight, Clock, ExternalLink, FileDiff, FileText, Folder, FolderOpen, Github, GitBranch, History, SquareTerminal, TriangleAlert } from 'lucide-react'
 import api from '../../services/api'
 import type { CrewFileLimit, CrewPanelSection, CrewPanelRow } from '../../products/work/useCrewPanel'
 import { usePersistentTab } from '../../hooks/usePersistentTab'
@@ -189,71 +189,8 @@ export function ChatChangesRow({ section, storageKey, onOpen, onTerminal, worksp
   const [vhOffState, setVhOffState] = usePersistentTab(`${storageKey}:vh-off`, 'closed', states)
   const [vhBusy, setVhBusy] = useState('')
   const [vhNote, setVhNote] = useState<{ text: string; failed?: boolean } | null>(null)
-  const [modeBusy, setModeBusy] = useState<'on' | 'off' | null>(null)
-  const [modeError, setModeError] = useState('')
   const vh: VersionHistoryStatus | undefined = section?.version_history
   const developerMode = projectMode?.active === true
-
-  const switchProjectMode = async (next: 'on' | 'off') => {
-    if (!projectMode?.onChange || modeBusy) return
-    if ((next === 'on') === projectMode.active) return
-    setModeBusy(next)
-    setModeError('')
-    try {
-      await projectMode.onChange(next)
-      if (next === 'on' && vh?.state === 'simple' && vh.can_write && workspacePath) {
-        await workspaceGitApi.versionHistorySettings(workspacePath, { mode: 'git' }).catch(() => undefined)
-        onRefresh?.()
-      } else if (next === 'off' && vh?.has_history_config && vh.can_write && workspacePath) {
-        await workspaceGitApi.versionHistorySettings(workspacePath, { mode: 'simple' }).catch(() => undefined)
-        onRefresh?.()
-      }
-    } catch (cause) {
-      setModeError(cause instanceof Error ? cause.message : 'Could not update project mode.')
-    } finally {
-      setModeBusy(null)
-    }
-  }
-
-  const renderProjectModeRow = () => {
-    if (!projectMode?.onChange) return null
-    return (
-      <div data-testid="rm-project-mode" className="border-t border-border pt-2">
-        <div className="flex items-center justify-between gap-2 text-[11px]">
-          <span className="text-muted-foreground">Mode</span>
-          <div role="radiogroup" aria-label="Project mode" className="inline-flex overflow-hidden rounded-md border border-border bg-background text-[11px]">
-            <button
-              type="button"
-              role="radio"
-              aria-checked={!projectMode.active}
-              data-testid="rm-mode-standard"
-              disabled={modeBusy !== null}
-              onClick={() => void switchProjectMode('off')}
-              className={`px-2 py-0.5 font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 ${
-                !projectMode.active ? 'bg-primary/15 text-primary' : 'text-muted-foreground hover:bg-muted hover:text-foreground'
-              }`}
-            >
-              Standard
-            </button>
-            <button
-              type="button"
-              role="radio"
-              aria-checked={projectMode.active}
-              data-testid="rm-mode-developer"
-              disabled={modeBusy !== null}
-              onClick={() => void switchProjectMode('on')}
-              className={`border-l border-border px-2 py-0.5 font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 ${
-                projectMode.active ? 'bg-primary/15 text-primary' : 'text-muted-foreground hover:bg-muted hover:text-foreground'
-              }`}
-            >
-              Developer
-            </button>
-          </div>
-        </div>
-        {modeError && <p role="alert" className="mt-1 text-[11px] text-destructive">{modeError}</p>}
-      </div>
-    )
-  }
 
   const runVhAction = async (kind: string, fn: () => Promise<void>, successText?: string) => {
     if (vhBusy) return
@@ -300,7 +237,7 @@ export function ChatChangesRow({ section, storageKey, onOpen, onTerminal, worksp
       : vh.state === 'off'
         ? 'Off'
         : vh.backup_repo
-          ? (vh.backup_paused ? 'Backup paused' : pendingBackup > 0 ? `${pendingBackup} waiting backup` : 'Backed up')
+          ? (vh.backup_paused ? 'Backup paused' : pendingBackup > 0 ? `${pendingBackup} to sync` : 'Backed up')
           : 'Not backed up'
 
     return <div data-testid="right-menu-version-history">
@@ -373,7 +310,6 @@ export function ChatChangesRow({ section, storageKey, onOpen, onTerminal, worksp
             >View changes</button>
           </div>
           {vhNote && <p role={vhNote.failed ? 'alert' : 'status'} className={`text-[11px] ${vhNote.failed ? 'text-destructive' : 'text-emerald-600 dark:text-emerald-400'}`}>{vhNote.text}</p>}
-          {renderProjectModeRow()}
         </div>
       )}
 
@@ -385,7 +321,6 @@ export function ChatChangesRow({ section, storageKey, onOpen, onTerminal, worksp
             onClick={() => openHistoryPane('unsaved')}
             className="rounded-md border border-border bg-background px-2 py-0.5 text-[11px] hover:bg-muted"
           >View this chat’s changes</button>
-          {renderProjectModeRow()}
         </div>
       )}
 
@@ -418,54 +353,68 @@ export function ChatChangesRow({ section, storageKey, onOpen, onTerminal, worksp
               : <History className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground/60" aria-label="History" />}
           </button>
 
-          <div className="flex items-center justify-between gap-2 rounded-md border border-border bg-muted/40 px-2 py-1 text-[11px] text-muted-foreground">
-            <span className="flex min-w-0 items-center gap-1.5 truncate">
-              <span aria-hidden="true" className={`h-1.5 w-1.5 shrink-0 rounded-full ${
-                !vh.backup_repo
-                  ? 'bg-muted-foreground/50'
-                  : vh.backup_paused || pendingBackup > 0
-                    ? 'bg-amber-500'
-                    : 'bg-emerald-500'
-              }`} />
-              {vh.backup_repo
-                ? <span className="truncate">Backup: <strong className="font-medium text-foreground">Private</strong>{pendingBackup > 0 && !vh.backup_paused ? ` · ${pendingBackup} waiting` : ''}</span>
-                : <span className="truncate">Not backed up</span>}
-            </span>
-            <span className="flex shrink-0 items-center gap-1">
-              {vh.can_write && workspacePath && unsaved > 0 && (
+          <div className="rounded-md border border-border bg-muted/40 px-2 py-1 text-[11px] text-muted-foreground">
+            <div className="flex items-center justify-between gap-2">
+              <span className="flex min-w-0 items-center gap-1.5 truncate">
+                <span aria-hidden="true" className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                  !vh.backup_repo
+                    ? 'bg-muted-foreground/50'
+                    : vh.backup_paused || pendingBackup > 0
+                      ? 'bg-amber-500'
+                      : 'bg-emerald-500'
+                }`} />
+                {vh.backup_repo
+                  ? <span className="truncate">Backup: <strong className="font-medium text-foreground">Private</strong>{pendingBackup > 0 && !vh.backup_paused ? ` · ${pendingBackup} waiting` : ''}</span>
+                  : <span className="truncate">Not backed up</span>}
+              </span>
+              <span className="flex shrink-0 items-center gap-1">
+                {vh.can_write && workspacePath && unsaved > 0 && (
+                  <button
+                    type="button"
+                    data-testid="rm-vh-save-now"
+                    disabled={Boolean(vhBusy)}
+                    onClick={() => void runVhAction(
+                      'save',
+                      async () => { await workspaceGitApi.versionHistorySave(workspacePath, { sync: Boolean(vh.backup_repo && !vh.backup_paused && vh.github_connected) }) },
+                      'Version saved.',
+                    )}
+                    className="rounded bg-primary/10 px-1.5 py-0.5 text-[11px] font-medium text-primary hover:bg-primary/20 disabled:opacity-50"
+                  >
+                    {vhBusy === 'save' ? 'Saving…' : 'Save'}
+                  </button>
+                )}
                 <button
                   type="button"
-                  data-testid="rm-vh-save-now"
+                  data-testid="rm-vh-backup-action"
                   disabled={Boolean(vhBusy)}
-                  onClick={() => void runVhAction(
-                    'save',
-                    async () => { await workspaceGitApi.versionHistorySave(workspacePath, { sync: Boolean(vh.backup_repo && !vh.backup_paused && vh.github_connected) }) },
-                    'Version saved.',
-                  )}
-                  className="rounded bg-primary/10 px-1.5 py-0.5 text-[11px] font-medium text-primary hover:bg-primary/20 disabled:opacity-50"
+                  onClick={() => {
+                    if (vh.backup_repo && !vh.backup_paused && pendingBackup > 0 && vh.can_write && workspacePath) {
+                      void runVhAction('sync', async () => { await workspaceGitApi.versionHistoryBackupSync(workspacePath, unsaved > 0) }, 'Backed up online.')
+                      return
+                    }
+                    openHistoryPane('backup')
+                  }}
+                  className="rounded px-1.5 py-0.5 text-[11px] font-medium text-foreground hover:bg-background/70 disabled:opacity-50"
                 >
-                  {vhBusy === 'save' ? 'Saving…' : 'Save'}
+                  {vhBusy === 'sync' ? 'Syncing…' : vh.backup_repo ? (pendingBackup > 0 && !vh.backup_paused ? 'Sync' : 'Manage') : 'Back up'}
                 </button>
-              )}
-              <button
-                type="button"
-                data-testid="rm-vh-backup-action"
-                disabled={Boolean(vhBusy)}
-                onClick={() => {
-                  if (vh.backup_repo && !vh.backup_paused && pendingBackup > 0 && vh.can_write && workspacePath) {
-                    void runVhAction('sync', async () => { await workspaceGitApi.versionHistoryBackupSync(workspacePath, unsaved > 0) }, 'Backed up online.')
-                    return
-                  }
-                  openHistoryPane('backup')
-                }}
-                className="rounded px-1.5 py-0.5 text-[11px] font-medium text-foreground hover:bg-background/70 disabled:opacity-50"
+              </span>
+            </div>
+            {vh.backup_repo && (
+              <a
+                href={`https://github.com/${vh.backup_repo}`}
+                target="_blank"
+                rel="noopener noreferrer"
+                data-testid="rm-vh-backup-link"
+                title={`Open ${vh.backup_repo} on GitHub`}
+                className="mt-1 inline-flex max-w-full items-center gap-1 truncate text-[11px] text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
-                {vhBusy === 'sync' ? 'Syncing…' : vh.backup_repo ? (pendingBackup > 0 && !vh.backup_paused ? 'Sync' : 'Manage') : 'Back up'}
-              </button>
-            </span>
+                <span className="truncate font-mono">{vh.backup_repo}</span>
+                <ExternalLink className="h-3 w-3 shrink-0" aria-hidden="true" />
+              </a>
+            )}
           </div>
           {vhNote && <p role={vhNote.failed ? 'alert' : 'status'} className={`px-1 text-[11px] ${vhNote.failed ? 'text-destructive' : 'text-emerald-600 dark:text-emerald-400'}`}>{vhNote.text}</p>}
-          {renderProjectModeRow()}
         </div>
       )}
     </div>
@@ -581,7 +530,6 @@ export function ChatChangesRow({ section, storageKey, onOpen, onTerminal, worksp
           )}
         </div>
         {vhNote && <p role={vhNote.failed ? 'alert' : 'status'} className={`text-[11px] ${vhNote.failed ? 'text-destructive' : 'text-emerald-600 dark:text-emerald-400'}`}>{vhNote.text}</p>}
-        {renderProjectModeRow()}
       </div>
     )}
     {open && rows.length > 0 && <div className="mt-1 space-y-0.5 pl-3">{rows}</div>}

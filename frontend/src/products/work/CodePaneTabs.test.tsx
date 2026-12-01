@@ -72,3 +72,26 @@ it('renders optional expand width toggle beside close button', () => {
   expect(restoreBtn.getAttribute('aria-pressed')).toBe('true')
   act(() => root.unmount())
 })
+
+it('#5146: renders Standard / Developer project mode toggle in the tab bar', async () => {
+  const changed: string[] = []
+  const host = document.createElement('div'); document.body.append(host)
+  const root = createRoot(host)
+  act(() => root.render(
+    <CodePaneTabs
+      active="changes"
+      showTerminal={false}
+      projectMode={{ active: false, onChange: async mode => { changed.push(mode) } }}
+      onSelect={() => {}}
+      onClose={() => {}}
+    />,
+  ))
+  const group = host.querySelector('[data-testid="code-pane-project-mode"]')
+  expect(group).not.toBeNull()
+  expect(host.querySelector('[data-testid="code-pane-mode-standard"]')?.getAttribute('aria-checked')).toBe('true')
+  await act(async () => {
+    host.querySelector<HTMLButtonElement>('[data-testid="code-pane-mode-developer"]')!.click()
+  })
+  expect(changed).toEqual(['on'])
+  act(() => root.unmount())
+})
