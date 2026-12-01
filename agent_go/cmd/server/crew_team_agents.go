@@ -193,7 +193,7 @@ func teamAgentsByPersonWithDefault(ctx context.Context, t crewTeam, caller, defa
 				}
 			}
 		}
-		row.lastWorkedAt = crewMacConversationLastWorkedAt(t.OwnerID, t.ProjectID, ownerConversations[agent.Tab])
+		row.lastWorkedAt = crewTeamAgentLastWorked(crewMacConversationLastWorkedAt(t.OwnerID, t.ProjectID, ownerConversations[agent.Tab]), row.lastMessage)
 		owner.Agents = append(owner.Agents, row)
 	}
 	owner.Active, owner.ActiveLabel = teamActive(owner.UserID, owner.MacOn || (onMac && IsLocalMode()))
@@ -225,7 +225,7 @@ func teamAgentsByPersonWithDefault(ctx context.Context, t crewTeam, caller, defa
 						row.StatusLabel = crewTeamWaitingLabel(person.Name, person.You)
 					}
 				}
-				row.lastWorkedAt = crewMacConversationLastWorkedAt(p.UserID, t.ProjectID, tab.ConversationID)
+				row.lastWorkedAt = crewTeamAgentLastWorked(crewMacConversationLastWorkedAt(p.UserID, t.ProjectID, tab.ConversationID), row.lastMessage)
 				person.Agents = append(person.Agents, row)
 			}
 		} else {
@@ -462,4 +462,14 @@ func crewTeamPresenceNote(project, person string, mine bool, a crewTeamAgent) {
 		return
 	}
 	log.Printf("[TEAM_PRESENCE] project=%s person=%s agent=%s activity=%s source=%s maker_view=%t", project, logUsernameForUserID(person), firstNonEmptyTrimmed(a.ID, a.ChatKey), firstNonEmptyTrimmed(a.Activity, "idle"), source, mine)
+}
+
+// crewTeamAgentLastWorked is a Mac agent's latest work: the live stream's time, or its last message as the Mac reports it.
+// The stream is known only once watched since the server started, so right after a restart every agent tied at zero
+// and Catch me up and the digest picked the first one listed, a never-used default chat (#5273).
+func crewTeamAgentLastWorked(live time.Time, preview crewTeamMessagePreview) time.Time {
+	if at, err := time.Parse(time.RFC3339Nano, preview.LastMessageAt); err == nil && at.After(live) {
+		return at
+	}
+	return live
 }

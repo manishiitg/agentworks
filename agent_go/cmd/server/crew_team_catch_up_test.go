@@ -494,4 +494,13 @@ func TestCatchUpWriterPrefersRecentlyUsedIdleAgent(t *testing.T) {
 	if picked, reason := crewTeamCatchUpPickWriter(own, "", ""); picked == nil || picked.ID != "used-earlier" || reason != "idle" {
 		t.Fatalf("expected the most recently used idle agent, got %+v (%s)", picked, reason)
 	}
+	// Right after a server restart no Mac chat stream is known yet: the Mac's last-message time still ranks them,
+	// or the first listed (a never-used default chat) wrote and the Mac refused it.
+	afterRestart := []crewTeamCatchUpOwnAgent{
+		{ID: "unused-default", Online: true, lastWorkedAt: crewTeamAgentLastWorked(time.Time{}, crewTeamMessagePreview{})},
+		{ID: "used", Online: true, lastWorkedAt: crewTeamAgentLastWorked(time.Time{}, crewTeamMessagePreview{LastMessageAt: now.Add(-time.Hour).Format(time.RFC3339Nano)})},
+	}
+	if picked, _ := crewTeamCatchUpPickWriter(afterRestart, "", ""); picked == nil || picked.ID != "used" {
+		t.Fatalf("after a restart expected the agent with the latest message, got %+v", picked)
+	}
 }
