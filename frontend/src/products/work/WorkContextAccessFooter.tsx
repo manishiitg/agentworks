@@ -80,6 +80,7 @@ export function WorkContextAccessFooter({
   onHideTeam: () => void
   onHideRemote: () => void
 }) {
+  const [catchUp, setCatchUp] = useState<{ users?: string[] } | null>(null)
   if (accessItems.length === 0) return null
 
   const accessTree = access?.tree || []
@@ -132,7 +133,6 @@ export function WorkContextAccessFooter({
   // Crew lives (its state icon); the server words both.
   // Remote Control can be hidden into Connections (#4486), like Team and Project activity before setup. AgentBridge's
   // row and page are gone (#4510): each agent's menu says how other agents message it.
-  const [catchUp, setCatchUp] = useState<{ users?: string[] } | null>(null)
   const hideButton = (label: string, onHide: () => void) => <button type="button" onClick={onHide} aria-label={`Hide ${label}`} title={`Hide ${label}. It stays in Connections.`} className="flex h-5 w-4 shrink-0 items-center justify-center rounded text-muted-foreground opacity-0 hover:text-foreground focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring group-hover/hide:opacity-100"><X aria-hidden="true" className="h-3 w-3" /></button>
   const teamActive = Boolean(teamState.view?.team.on || teamState.view?.shared_in)
   const catchUpMembers = (teamState.view?.people || []).filter(p => p.note !== 'invited').map(p => ({ user_id: p.user_id, name: p.name, you: p.you }))

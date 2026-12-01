@@ -36,20 +36,22 @@ function isBenignRendererError(message: string): boolean {
 // Capture uncaught renderer errors so a blank screen always leaves a trace in
 // the Electron main log (<userData>/logs/main.log) — DevTools is often
 // impossible to open at the moment the window blanks out.
-function reportRendererError(kind: string, detail: unknown) {
+function reportRendererError(kind: string, detail: unknown, info?: { componentStack?: string | null }) {
   try {
     const message = detail instanceof Error ? detail.message : String(detail)
     if (isBenignRendererError(message)) return
+    const componentStack = info?.componentStack || undefined
     const payload = {
       kind,
       message,
       stack: detail instanceof Error ? detail.stack : undefined,
+      componentStack,
       url: window.location.href,
       time: new Date().toISOString(),
     }
 
     console.error('[renderer-error]', payload)
-    reportScreenError(kind, message, payload.stack)
+    reportScreenError(kind, message, payload.stack, componentStack)
     ;(window as unknown as { electronAPI?: { logRendererError?: (p: unknown) => void } })
       .electronAPI?.logRendererError?.(payload)
   } catch {
@@ -70,7 +72,7 @@ window.addEventListener('unhandledrejection', (e) => reportRendererError('unhand
 const ChatVisualImage = lazy(() => import('./pages/ChatVisualImage'))
 
 createRoot(document.getElementById('root')!).render(chatVisualImage ? <Suspense fallback={null}><ChatVisualImage /></Suspense> :
-  <ErrorBoundary onError={(error) => reportRendererError('react', error)}>
+  <ErrorBoundary onError={(error, info) => reportRendererError('react', error, info)}>
     <ServerConnectionStatus>
       <UpdateAvailableBar />
       <App />

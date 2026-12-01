@@ -1,0 +1,79 @@
+// @vitest-environment happy-dom
+import { act } from 'react'
+import { createRoot } from 'react-dom/client'
+import { describe, expect, it, vi } from 'vitest'
+import { Globe } from 'lucide-react'
+
+vi.mock('./CrewOnlineRow', () => ({ CrewOnlineRow: () => <div>Online row</div> }))
+vi.mock('./CrewTeamPanel', () => ({ CrewTeamPanel: () => <div>Team panel</div> }))
+vi.mock('./TeamPanelHeader', () => ({ TeamPanelHeader: () => <div>Team header</div> }))
+vi.mock('./TeamCatchUp', () => ({ TeamCatchUpModal: () => null }))
+vi.mock('../../components/chat/PendingAgentForks', () => ({ PendingAgentForks: () => null }))
+
+import { WorkContextAccessFooter } from './WorkContextAccessFooter'
+import type { CrewMenuItem } from './crewProjectMenu'
+import type { TeamTabState } from './teamApi'
+
+Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
+
+const emptyTeamState: TeamTabState = {
+  target: null,
+  view: null,
+  loading: false,
+  error: null,
+  reload: vi.fn(),
+} as unknown as TeamTabState
+
+const sampleItem: CrewMenuItem = {
+  id: 'mcp:team',
+  label: 'Team',
+  icon: Globe,
+  group: 'Share',
+  view: 'mcp',
+  target: 'team',
+}
+
+describe('WorkContextAccessFooter hook order', () => {
+  it('transitions between empty and non-empty accessItems without a React hook-order crash', async () => {
+    const host = document.createElement('div')
+    document.body.append(host)
+    const root = createRoot(host)
+    const baseProps = {
+      projectId: 'proj-1',
+      scope: 'Crew/example',
+      byId: new Map<string, CrewMenuItem>([[sampleItem.id, sampleItem]]),
+      teamState: emptyTeamState,
+      showTeam: false,
+      needsCount: 0,
+      noTeamYet: false,
+      teamHidden: false,
+      remoteHidden: false,
+      onOpen: vi.fn(),
+      onSelectPerson: vi.fn(),
+      onToggleTeamCollapsed: vi.fn(),
+      onOpenTeamPane: vi.fn(),
+      onHideTeam: vi.fn(),
+      onHideRemote: vi.fn(),
+    }
+
+    try {
+      await act(async () => {
+        root.render(<WorkContextAccessFooter {...baseProps} accessItems={[]} />)
+      })
+      expect(host.innerHTML).toBe('')
+
+      await act(async () => {
+        root.render(<WorkContextAccessFooter {...baseProps} accessItems={[sampleItem]} />)
+      })
+      expect(host.textContent).toContain('Team')
+
+      await act(async () => {
+        root.render(<WorkContextAccessFooter {...baseProps} accessItems={[]} />)
+      })
+      expect(host.innerHTML).toBe('')
+    } finally {
+      await act(async () => root.unmount())
+      host.remove()
+    }
+  })
+})

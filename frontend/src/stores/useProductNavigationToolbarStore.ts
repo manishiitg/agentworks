@@ -14,3 +14,11 @@ export const useProductNavigationToolbarStore = create<{
   /** Phone only: the chat scrolled toward its latest messages, so the header slides away (owner, 3 Nov). */
   phoneHeaderHidden: boolean
 }>(() => ({ target: null, targetKind: null, leadingTarget: null, workspaceTrigger: null, settingsTarget: null, sidebarSettingsTarget: null, compactSettingsTarget: null, sidebarWidth: 0, pickerOpen: false, phoneHeaderHidden: false }))
+
+// Holds live DOM portal targets shared across AppShell, AppSidebar, ProductTopBar, and
+// ProductSettingsMenu; a partial HMR reset drops mounted portal containers mid-tree.
+if (import.meta.hot) {
+  import.meta.hot.accept(() => {
+    if (typeof window !== 'undefined') window.location.reload()
+  })
+}
