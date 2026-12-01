@@ -5,15 +5,14 @@ import (
 	"fmt"
 	"log"
 	"strings"
+
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 )
 
 // agentContextRef is an agent picked from the composer's # menu. The client
 // supplies the selected target and label; the server always re-validates live
 // reach against the caller's authorized directory before injecting the target.
-type agentContextRef struct {
-	Target string `json:"target"`
-	Label  string `json:"label,omitempty"`
-}
+type agentContextRef = apicontract.AgentContextRef
 
 const maxTurnAgentContextRefs = 10
 

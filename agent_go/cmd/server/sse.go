@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/manishiitg/coding-agent-loop/agent_go/internal/events"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 
 	"github.com/gorilla/mux"
 )
@@ -27,14 +28,7 @@ type sseEventMessage struct {
 }
 
 // sseStatusMessage is sent on the "status" SSE event.
-type sseStatusMessage struct {
-	SessionStatus              string           `json:"session_status,omitempty"`
-	DisplayStatus              string           `json:"display_status,omitempty"`
-	HasRunningBackgroundAgents bool             `json:"has_running_background_agents,omitempty"`
-	IsSyntheticTurn            bool             `json:"is_synthetic_turn,omitempty"`
-	CanSteer                   bool             `json:"can_steer,omitempty"`
-	RuntimeState               *RuntimeSnapshot `json:"runtime_state,omitempty"`
-}
+type sseStatusMessage = apicontract.SSEStatusMessage
 
 // durableReplayMaxGap is how far behind a reconnecting chat may be before it reloads its history instead of replaying.
 var durableReplayMaxGap int64 = 2000
@@ -476,7 +470,7 @@ func (api *StreamingAPI) handleSSEStream(w http.ResponseWriter, r *http.Request)
 			runtimeStatus := sessionDisplayStatusFromRuntime(runtimeState)
 			msg := sseStatusMessage{
 				SessionStatus:              currentStatus,
-				DisplayStatus:              runtimeStatus.Status,
+				DisplayStatus:              apicontract.SessionDisplayStatusValue(runtimeStatus.Status),
 				HasRunningBackgroundAgents: runtimeStatus.HasRunningBackgroundAgents,
 				IsSyntheticTurn:            api.isSyntheticTurn(sessionID),
 				CanSteer:                   runtimeStatus.CanSteer,

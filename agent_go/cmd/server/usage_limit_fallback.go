@@ -12,20 +12,12 @@ import (
 	"time"
 
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/agentprofiles"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 )
 
 // usageLimitFallbackAccount is a ready account the server offers on a usage-limit
 // failure card so the person can switch and continue in one click (#4859).
-type usageLimitFallbackAccount struct {
-	Engine       string `json:"engine"`
-	Provider     string `json:"provider"`
-	ConnectionID string `json:"connection_id"`
-	ModelID      string `json:"model_id,omitempty"`
-	DisplayName  string `json:"display_name"`
-	AccentColor  string `json:"accent_color,omitempty"`
-	SameProvider bool   `json:"same_provider,omitempty"`
-	QuotaSummary string `json:"quota_summary,omitempty"`
-}
+type usageLimitFallbackAccount = apicontract.UsageLimitFallbackAccount
 
 func (api *StreamingAPI) usageLimitFallbackAccounts(ctx context.Context, userID, sessionID string) (bool, []usageLimitFallbackAccount) {
 	if api == nil || strings.TrimSpace(userID) == "" || strings.TrimSpace(sessionID) == "" || api.agentProfiles == nil {

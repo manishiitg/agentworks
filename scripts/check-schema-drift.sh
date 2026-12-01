@@ -37,6 +37,8 @@ echo -e "${BLUE}🔁 Checking schema drift (staged schema sources detected)…${
 GENERATED_FILES=(
     "agent_go/schemas/polling-event.schema.json"
     "agent_go/schemas/unified-events-complete.schema.json"
+    "agent_go/schemas/chat-queue.schema.json"
+    "agent_go/schemas/chat-submit.schema.json"
     "agent_go/schemas/livefeed.schema.json"
     "agent_go/schemas/needs-you.schema.json"
     "agent_go/schemas/notifications.schema.json"
@@ -44,6 +46,8 @@ GENERATED_FILES=(
     "agent_go/schemas/sidebar.schema.json"
     "frontend/src/generated/events.ts"
     "frontend/src/generated/events-bridge.ts"
+    "frontend/src/generated/chat-queue.ts"
+    "frontend/src/generated/chat-submit.ts"
     "frontend/src/generated/livefeed.ts"
     "frontend/src/generated/needs-you.ts"
     "frontend/src/generated/notifications.ts"

@@ -76,8 +76,8 @@ func (api *StreamingAPI) admitQueryTarget(ctx context.Context, req *QueryRequest
 	laptopWhy := fmt.Sprintf("read_only=%t website=%t builder_turn=%t project=%t", crewReadOnly, websiteDeviceClaims(caller), laptopBuilderTurn(*req, resolvedProfile), laptopProjectAllowed(ctx, caller, req.SelectedFolder))
 	if !crewReadOnly && websiteDeviceClaims(caller) && laptopBuilderTurn(*req, resolvedProfile) && laptopProjectAllowed(ctx, caller, req.SelectedFolder) {
 		settings, err := readLaptopSettings(currentUserID, req.SelectedFolder)
-		laptopWhy += fmt.Sprintf(" settings_err=%v device=%t folders=%d", err, (&laptopConnectionTarget{DeviceID: settings.DeviceID}).valid(), len(settings.Folders))
-		if err == nil && (&laptopConnectionTarget{DeviceID: settings.DeviceID}).valid() && len(settings.Folders) > 0 {
+		laptopWhy += fmt.Sprintf(" settings_err=%v device=%t folders=%d", err, laptopConnectionTargetValid(&laptopConnectionTarget{DeviceID: settings.DeviceID}), len(settings.Folders))
+		if err == nil && laptopConnectionTargetValid(&laptopConnectionTarget{DeviceID: settings.DeviceID}) && len(settings.Folders) > 0 {
 			req.LaptopConnection = &laptopConnectionTarget{DeviceID: settings.DeviceID}
 			if err := api.validateLaptopConnection(caller, req.LaptopConnection); err != nil {
 				return nil, WorkflowAccessNone, &queryAdmissionError{err: err, invalidProfile: true}

@@ -1678,13 +1678,19 @@ export const agentApi = {
     return response.data
   },
 
-  submitCodingAgentQuestion: async (sessionId: string, provider: string, promptId: string, answers: Array<{ id: string; selectedLabels: string[]; otherText?: string }>, auto = false): Promise<void> => {
-    await api.post(`/api/sessions/${sessionId}/coding-agent-question/answer`, {
+  submitCodingAgentQuestion: async (sessionId: string, provider: string, promptId: string, answers: Array<{ id: string; selectedLabels: string[]; otherText?: string }>, auto = false): Promise<import('./api-types').CodingAgentQuestionAnswerResponse> => {
+    const payload: import('./api-types').CodingAgentQuestionAnswerRequest = {
       provider,
       prompt_id: promptId,
       auto,
       answers: answers.map((answer) => ({ id: answer.id, selected_labels: answer.selectedLabels, ...(answer.otherText ? { other_text: answer.otherText } : {}) })),
-    }, { headers: { 'X-Session-ID': sessionId } })
+    }
+    const response = await api.post<import('./api-types').CodingAgentQuestionAnswerResponse>(
+      `/api/sessions/${sessionId}/coding-agent-question/answer`,
+      payload,
+      { headers: { 'X-Session-ID': sessionId } },
+    )
+    return response.data
   },
 
   // Human Feedback Management

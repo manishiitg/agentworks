@@ -142,7 +142,7 @@ async function doRestoreSession(
       })
       assertChatIdentityCurrent(identity)
       applySessionStatus(tabId, {
-        status: runtime.session_status,
+        status: runtime.session_status || '',
         hasRunningBackgroundAgents: runtime.has_running_background_agents,
         isSyntheticTurn: runtime.is_synthetic_turn,
         canSteer: runtime.can_steer,
@@ -332,7 +332,7 @@ async function loadTabEvents(
   assertChatIdentityCurrent(identity)
   if (hydrateRequestVersions.get(requestKey) !== requestVersion) {
     return {
-      status: response.session_status,
+      status: response.session_status || '',
       hasRunningBackgroundAgents: response.has_running_background_agents,
       isSyntheticTurn: response.is_synthetic_turn,
       canSteer: response.can_steer,
@@ -393,7 +393,7 @@ async function loadTabEvents(
     : null)
 
   return {
-    status: response.session_status,
+    status: response.session_status || '',
     hasRunningBackgroundAgents: response.has_running_background_agents,
     isSyntheticTurn: response.is_synthetic_turn,
     canSteer: response.can_steer,

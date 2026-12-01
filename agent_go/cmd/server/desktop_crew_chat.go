@@ -14,6 +14,7 @@ import (
 
 	"github.com/gorilla/mux"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/agentprofiles"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 	"github.com/manishiitg/coding-agent-loop/workspace/crewroot"
 )
 
@@ -285,7 +286,7 @@ func (api *StreamingAPI) runDesktopCrewChat(ctx context.Context, project, pair s
 			ctx = context.WithValue(ctx, deliveredAgentMessageKey{}, attribution)
 			body, _ := json.Marshal(AgentProfileChatRequest{
 				Message:         crewPairPromptWithAttachments(senderName, msg, attachmentPaths),
-				DeliveryMode:    deliveryMode,
+				DeliveryMode:    apicontract.ChatDeliveryMode(deliveryMode),
 				ConversationKey: conversation.ConversationKey,
 			})
 			req, _ := http.NewRequestWithContext(ctx, http.MethodPost, "http://localhost/api/agent-profiles/work/query", bytes.NewReader(body))
@@ -323,7 +324,7 @@ func (api *StreamingAPI) runDesktopCrewChat(ctx context.Context, project, pair s
 		if strings.TrimSpace(call.Message) == "" && len(call.PendingAttachments) == 0 && call.RequestedSkillID == "" {
 			return fail(400, "Write a message first.")
 		}
-		body, _ = json.Marshal(AgentProfileChatRequest{Message: call.Message, DeliveryMode: call.DeliveryMode, RequestedSkillID: call.RequestedSkillID, PlanMode: call.PlanMode, PendingAttachments: call.PendingAttachments, ConversationKey: conversation.ConversationKey})
+		body, _ = json.Marshal(AgentProfileChatRequest{Message: call.Message, DeliveryMode: apicontract.ChatDeliveryMode(call.DeliveryMode), RequestedSkillID: call.RequestedSkillID, PlanMode: call.PlanMode, PendingAttachments: call.PendingAttachments, ConversationKey: conversation.ConversationKey})
 		method, path, handler = http.MethodPost, "/api/agent-profiles/work/query", api.handleAgentProfileChatQuery
 	case "events":
 		path += "/events"

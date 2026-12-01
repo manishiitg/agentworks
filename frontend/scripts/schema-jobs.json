@@ -12,6 +12,18 @@
     "outputPath": "src/generated/events-bridge.ts"
   },
   {
+    "name": "chat-queue",
+    "kind": "api",
+    "schemaPath": "../agent_go/schemas/chat-queue.schema.json",
+    "outputPath": "src/generated/chat-queue.ts"
+  },
+  {
+    "name": "chat-submit",
+    "kind": "api",
+    "schemaPath": "../agent_go/schemas/chat-submit.schema.json",
+    "outputPath": "src/generated/chat-submit.ts"
+  },
+  {
     "name": "livefeed",
     "kind": "api",
     "schemaPath": "../agent_go/schemas/livefeed.schema.json",

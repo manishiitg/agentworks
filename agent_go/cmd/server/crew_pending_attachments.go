@@ -8,14 +8,13 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 )
 
 // Pending attachments never grant file access: only a plan admitted for this
 // caller's exact Crew conversation can be referenced by its subsequent send.
-type pendingChatAttachment struct {
-	Hash string `json:"hash"`
-	Name string `json:"name"`
-}
+type pendingChatAttachment = apicontract.PendingChatAttachment
 type pendingChatUploadKey struct{ User, Project, Conversation, Session, Hash string }
 type pendingChatUpload struct {
 	Ready   chan struct{}

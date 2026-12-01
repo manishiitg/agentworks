@@ -38,7 +38,18 @@ it('keeps the restart reason on the clock and clears stale queue presentation on
   const { useQueuedMessageControlsStore } = await import('../../stores/useQueuedMessageControlsStore')
   const { DeliveryTick } = await import('../events/system/DeliveryTick')
   const host = document.createElement('div'), root = createRoot(host)
-  const pending = { client_message_id: 'm', message_id: 'queue-m', content: 'Hello', can_manage: true, refreshing: true }
+  const pending = {
+    client_message_id: 'm',
+    message_id: 'queue-m',
+    content: 'Hello',
+    queued_at: '2026-01-01T12:00:00Z',
+    queue_position: 1,
+    queue_reason: 'refreshing' as const,
+    can_steer: false,
+    can_dismiss: true,
+    can_manage: true,
+    refreshing: true,
+  }
   const actQueue = vi.fn()
   useQueuedMessageControlsStore.getState().set('s', { messages: { m: pending }, busyMessageId: null, canEdit: true, editable: true, act: actQueue })
   const render = (receipt: Record<string, unknown>) => <><DeliveryTick sessionId="s" metadata={receipt} /><QueuedInboxStatus sessionId="s" metadata={receipt} /><QueuedMessageNotice sessionId="s" metadata={receipt} /></>
@@ -65,7 +76,7 @@ it('allows steering during a pending setup refresh when the server admits it', a
  const { QueuedMessageControls } = await import('./QueuedMessageControls')
  const { useQueuedMessageControlsStore } = await import('../../stores/useQueuedMessageControlsStore')
  const host=document.createElement('div'),root=createRoot(host),actQueue=vi.fn()
- const message={client_message_id:'m',message_id:'queued-m',content:'Continue',can_manage:true,can_steer:true,refreshing:true}
+ const message={client_message_id:'m',message_id:'queued-m',content:'Continue',queued_at:'2026-01-01T12:00:00Z',queue_position:1,queue_reason:'refreshing' as const,can_dismiss:true,can_manage:true,can_steer:true,refreshing:true}
  useQueuedMessageControlsStore.getState().set('refresh-chat',{messages:{m:message},busyMessageId:null,canEdit:true,editable:true,act:actQueue})
  try {
   await act(async()=>root.render(<QueuedMessageControls sessionId="refresh-chat" metadata={{client_message_id:'m'}}/>))

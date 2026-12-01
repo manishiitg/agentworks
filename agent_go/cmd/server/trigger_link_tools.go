@@ -537,7 +537,7 @@ func (api *StreamingAPI) sendToCrewTriggerRun(ctx context.Context, userID string
 	}
 	var response QueryResponse
 	_ = json.Unmarshal(recorder.Body.Bytes(), &response)
-	delivery := firstNonEmptyTrimmed(response.DeliveryStatus, response.Status, "accepted")
+	delivery := firstNonEmptyTrimmed(string(response.DeliveryStatus), response.Status, "accepted")
 	return map[string]interface{}{
 		"target": target.describe(), "run_id": runID, "delivery_status": delivery,
 		"note": "Delivered into the project's running conversation with you. If it was queued, it runs right after the current turn; the call's own result still arrives as usual.",

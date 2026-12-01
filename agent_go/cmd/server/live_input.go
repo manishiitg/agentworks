@@ -13,6 +13,7 @@ import (
 
 	"github.com/gorilla/mux"
 	"github.com/manishiitg/coding-agent-loop/agent_go/internal/events"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 	mcpagent "github.com/manishiitg/mcpagent/agent"
 	unifiedevents "github.com/manishiitg/mcpagent/events"
 	"github.com/manishiitg/mcpagent/llm"
@@ -458,7 +459,7 @@ func (api *StreamingAPI) deliverQueryAsLiveInputNow(w http.ResponseWriter, r *ht
 				response := QueryResponse{
 					QueryID: queryID, SessionID: sessionID,
 					Status: queryStatusLiveInputDelivered, Message: "Delivered to retained coding-agent session",
-					DeliveryStatus: string(delivery.Status), Provider: provider,
+					DeliveryStatus: apicontract.QueryDeliveryStatus(delivery.Status), Provider: provider,
 					DeliveryTransport: string(delivery.Transport), DeliverySource: queryDeliverySourceMCPAgentSession,
 					MessageID: messageID,
 				}
@@ -604,7 +605,7 @@ func (api *StreamingAPI) deliverQueryAsLiveInputNow(w http.ResponseWriter, r *ht
 		SessionID:         sessionID,
 		Status:            queryStatusLiveInputDelivered,
 		Message:           "Delivered to retained coding-agent CLI",
-		DeliveryStatus:    deliveryStatus,
+		DeliveryStatus:    apicontract.QueryDeliveryStatus(deliveryStatus),
 		Provider:          provider,
 		DeliveryTransport: "tmux",
 		DeliverySource:    queryDeliverySourceRunningAgent,

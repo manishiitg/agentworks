@@ -2092,11 +2092,10 @@ const ChatAreaInner = forwardRef((props: ChatAreaProps, ref: ForwardedRef<ChatAr
   // then process non-streaming events inline.
   const handleSSEMessage = useCallback((msg: SSEEventMessage, sid: string) => {
     const chatStore = useChatStore.getState()
-    const actualSessionId = (msg as unknown as Record<string, unknown>).session_id as string || sid
 
     const incomingEvents = msg.events
-    const matchingTabForTelemetry = Object.values(chatStore.chatTabs).find(tab => tab.sessionId === actualSessionId)
-    recordChatDeliveryTelemetry('sse_received', actualSessionId, incomingEvents, 'sse', matchingTabForTelemetry?.tabId)
+    const matchingTabForTelemetry = Object.values(chatStore.chatTabs).find(tab => tab.sessionId === sid)
+    recordChatDeliveryTelemetry('sse_received', sid, incomingEvents, 'sse', matchingTabForTelemetry?.tabId)
 
     // Streaming events are transport/progress noise for the main timeline. Keep
     // delegation and owned terminal state, but do not populate the global
@@ -2105,7 +2104,7 @@ const ChatAreaInner = forwardRef((props: ChatAreaProps, ref: ForwardedRef<ChatAr
     for (const event of incomingEvents) {
       if (isStreamingEventType(event.type)) {
         // Process streaming events immediately for real-time text display.
-        handleLiveStreamingEvent(event, actualSessionId, chatStore)
+        handleLiveStreamingEvent(event, sid, chatStore)
         // Whole-message narration from a coding CLI is also a durable
         // intermediate reply; see intermediateUpdateFromTranscriptChunk.
         const update = intermediateUpdateFromTranscriptChunk(event)
@@ -2117,9 +2116,8 @@ const ChatAreaInner = forwardRef((props: ChatAreaProps, ref: ForwardedRef<ChatAr
 
     // Process non-streaming events immediately (no batching delay)
     if (nonStreamingEvents.length > 0 || msg.session_status) {
-      const msgAny = msg as unknown as Record<string, unknown>
       const store = useChatStore.getState()
-      const matchingTab = Object.values(store.chatTabs).find(t => t.sessionId === actualSessionId) || null
+      const matchingTab = Object.values(store.chatTabs).find(t => t.sessionId === sid) || null
       processEventsResponse(
         {
           events: nonStreamingEvents,
@@ -2127,11 +2125,9 @@ const ChatAreaInner = forwardRef((props: ChatAreaProps, ref: ForwardedRef<ChatAr
           runtime_state: msg.runtime_state,
           display_status: msg.display_status,
           last_processed_index: msg.last_processed_index,
-          has_more: msgAny.has_more as boolean | undefined,
           has_running_background_agents: msg.has_running_background_agents,
-          is_synthetic_turn: (msg as unknown as Record<string, unknown>).is_synthetic_turn as boolean | undefined,
-          can_steer: (msg as unknown as Record<string, unknown>).can_steer as boolean | undefined,
-          session_id: actualSessionId !== sid ? actualSessionId : undefined,
+          is_synthetic_turn: msg.is_synthetic_turn,
+          can_steer: msg.can_steer,
         },
         sid,
         matchingTab

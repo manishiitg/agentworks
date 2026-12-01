@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/gorilla/mux"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 	"github.com/manishiitg/multi-llm-provider-go/pkg/adapters/musecli"
 )
 
@@ -23,13 +24,7 @@ func (api *StreamingAPI) handleCodingAgentQuestionAnswer(w http.ResponseWriter, 
 		http.Error(w, "Session not found", http.StatusNotFound)
 		return
 	}
-	var req struct {
-		Provider string `json:"provider"`
-		PromptID string `json:"prompt_id"`
-		// Auto is the user's explicit request to submit the first options.
-		Auto    bool                             `json:"auto"`
-		Answers []codingAgentQuestionAnswerInput `json:"answers"`
-	}
+	var req apicontract.CodingAgentQuestionAnswerRequest
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 128*1024)).Decode(&req); err != nil {
 		http.Error(w, "Invalid question answer", http.StatusBadRequest)
 		return
@@ -68,7 +63,7 @@ func (api *StreamingAPI) handleCodingAgentQuestionAnswer(w http.ResponseWriter, 
 			}
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{"success": true, "prompt_id": req.PromptID})
+		_ = json.NewEncoder(w).Encode(apicontract.CodingAgentQuestionAnswerResponse{Success: true, PromptID: req.PromptID})
 		return
 	}
 	if provider != "muse-cli" {
@@ -94,15 +89,10 @@ func (api *StreamingAPI) handleCodingAgentQuestionAnswer(w http.ResponseWriter, 
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{"success": true, "prompt_id": req.PromptID})
+	_ = json.NewEncoder(w).Encode(apicontract.CodingAgentQuestionAnswerResponse{Success: true, PromptID: req.PromptID})
 }
 
-type codingAgentQuestionAnswerInput = struct {
-	ID             string   `json:"id"`
-	SelectedLabels []string `json:"selected_labels"`
-	SelectedLabel  string   `json:"selected_label"` // Legacy Muse client.
-	OtherText      string   `json:"other_text,omitempty"`
-}
+type codingAgentQuestionAnswerInput = apicontract.CodingAgentQuestionAnswerInput
 
 // museQuestionAnswers shapes the request for the prompt's own question kinds:
 // one label for a single choice, a label list for a multi-select question.

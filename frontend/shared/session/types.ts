@@ -4,8 +4,29 @@
 // file. The generated event schema stays where the generator writes it.
 import type { PollingEventSchema } from '../../src/generated/event-types'
 import type { RuntimePhase, RuntimeSnapshot } from '../../src/generated/sessions'
+import type {
+  ChatQueueState,
+  GetEventsEnvelope,
+  PendingQueuedMessage,
+  QueueReason,
+  SSEEventEnvelope,
+  SSEStatusMessage,
+  UsageLimitFallbackAccount,
+  UsageLimitRecoveryState,
+  UsageLimitRecoveryStatus,
+} from '../../src/generated/chat-queue'
 
-export type { RuntimePhase, RuntimeSnapshot }
+export type {
+  ChatQueueState,
+  PendingQueuedMessage,
+  QueueReason,
+  RuntimePhase,
+  RuntimeSnapshot,
+  SSEStatusMessage,
+  UsageLimitFallbackAccount,
+  UsageLimitRecoveryState,
+  UsageLimitRecoveryStatus,
+}
 
 export type PollingEvent = PollingEventSchema & {
   id: string
@@ -30,50 +51,9 @@ export type PollingEvent = PollingEventSchema & {
   event_index?: number
 }
 
-export interface GetEventsResponse {
+export type GetEventsResponse = Omit<GetEventsEnvelope, 'events' | 'native_goal_snapshot'> & {
   events: PollingEvent[]
-  has_more: boolean
-  session_id: string
-  session_status: string // Session status: "running", "completed", "error", "stopped", "inactive" (required - source of truth)
-  display_status?: 'busy' | 'idle' | 'stopped'
-  last_processed_index?: number // Last index processed in unfiltered array (for correct sinceIndex tracking when filtering)
-  has_running_background_agents?: boolean // Whether background agents are still running for this session
-  is_synthetic_turn?: boolean // True when running auto-notification turn (input remains locked as normal)
-  can_steer?: boolean // True when a live foreground agent can accept steer injection
-  runtime_state?: RuntimeSnapshot
-  oldest_sequence?: number
-  latest_sequence?: number
-  // The viewer's queued messages the CLI has not taken yet (restore reads only).
-  pending_messages?: PendingQueuedMessage[]
   native_goal_snapshot?: PollingEvent
-}
-
-export interface PendingQueuedMessage {
-  requested_skill_id?: string
-  /** Present only when the server says this pending row has waited at least 15 minutes. */
-  waiting_since?: string
-  attachment_paths?: string[]
-  attachment_pending?: boolean
-  display_metadata?: Record<string, unknown>
-  message_id?: string
-  steering?: boolean
-  delivery_error?: string
-  client_message_id: string
-  content: string
-  queued_at?: string
-  queue_position?: number
-  /** The chat is being updated (new version or settings) before this message can go in. */
-  refreshing?: boolean
-  queue_reason?: 'starting' | 'running' | 'waiting' | 'refreshing' | 'provider_limit'
-  /** Server-projected source of the work this message is waiting for. */
-  queue_detail?: string
-  /** queue_detail is shown on the message itself, not only on the clock (#3920). */
-  show_detail?: boolean
-  can_manage: boolean
-  can_dismiss?: boolean
-  can_steer?: boolean
-  /** Handed to its turn; the chat shows it as being sent until the turn's user row arrives. */
-  started?: boolean
 }
 
 export interface TerminalEventsResponse {
@@ -167,24 +147,8 @@ export interface TerminalStatus {
   pre_validation_total_checks?: number
 }
 
-export interface SSEEventMessage {
+export type SSEEventMessage = Omit<SSEEventEnvelope, 'events'> & {
   events: PollingEvent[]
-  session_status?: string
-  display_status?: 'busy' | 'idle' | 'stopped'
-  last_processed_index: number
-  has_running_background_agents?: boolean
-  is_synthetic_turn?: boolean
-  can_steer?: boolean
-  runtime_state?: RuntimeSnapshot
-}
-
-export interface SSEStatusMessage {
-  session_status?: string
-  display_status?: 'busy' | 'idle' | 'stopped'
-  has_running_background_agents?: boolean
-  is_synthetic_turn?: boolean
-  can_steer?: boolean
-  runtime_state?: RuntimeSnapshot
 }
 
 // ---- persisted chat history (what /api/chat-history/sessions/{id} returns) ----
@@ -215,31 +179,4 @@ export interface RestorableConversation {
   ui_events?: PollingEventSchema[]
   history_pagination?: { has_more: boolean; next_offset: number; start_turn: number; total_turns: number }
   history_source_message_count?: number
-}
-
-/** Ready fallback account offered by the server when a chat hits its usage limit (#4859). */
-export interface UsageLimitFallbackAccount {
-  engine: string
-  provider: string
-  connection_id: string
-  model_id?: string
-  display_name: string
-  accent_color?: string
-  same_provider?: boolean
-  quota_summary?: string
-}
-
-/** Server projection of the durable usage-limit continuation, never a browser timer. */
-export interface UsageLimitRecoveryStatus {
-  state: 'scheduled' | 'started' | 'not_scheduled' | 'unavailable'
-  event_id?: string
-  retry_at?: string
-  message_id?: string
-  can_cancel: boolean
-  can_switch?: boolean
-  fallback_accounts?: UsageLimitFallbackAccount[]
-}
-export interface ChatQueueState {
-  messages: PendingQueuedMessage[]
-  usage_limit_recovery?: UsageLimitRecoveryStatus
 }

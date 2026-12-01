@@ -143,7 +143,7 @@ func TestChatDeliveryQueueReasonAndSteerEligibility(t *testing.T) {
 	check := func(reason string, canSteer bool) {
 		t.Helper()
 		messages := api.pendingQueuedMessages(ctx, "owner", "chat")
-		if len(messages) != 1 || messages[0].QueueReason != reason || messages[0].CanSteer != canSteer {
+		if len(messages) != 1 || string(messages[0].QueueReason) != reason || messages[0].CanSteer != canSteer {
 			t.Fatalf("queue = %+v, want %s / %t", messages, reason, canSteer)
 		}
 		if !canSteer {

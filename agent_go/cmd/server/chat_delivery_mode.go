@@ -13,25 +13,26 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/gorilla/mux"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 	mcpagent "github.com/manishiitg/mcpagent/agent"
 	"github.com/manishiitg/multi-llm-provider-go/pkg/adapters/agycli"
 )
 
 // This is presentation and dispatch eligibility, never an authorization grant.
 // handleQuery still revalidates the stored principal, project and provider.
-func (api *StreamingAPI) queuedMessageDeliveryState(sessionID string, req QueryRequest) (string, bool) {
+func (api *StreamingAPI) queuedMessageDeliveryState(sessionID string, req QueryRequest) (apicontract.QueueReason, bool) {
 	api.conversationTurnQueueMu.Lock()
 	refreshing := api.conversationTurnQueueRuntimeChange[sessionID]
 	api.conversationTurnQueueMu.Unlock()
 	if sessionSecretsChanged(sessionID) || api.retainedCLIProviderDiffers(sessionID, queuedRequestProvider(req)) {
-		return "refreshing", false
+		return apicontract.QueueReasonRefreshing, false
 	}
 	refreshing = refreshing || req.RestartCodingCLI || api.launchedAgentProfileDiffers(sessionID)
-	state := func(allowed bool) (string, bool) {
+	state := func(allowed bool) (apicontract.QueueReason, bool) {
 		if refreshing {
-			return "refreshing", allowed
+			return apicontract.QueueReasonRefreshing, allowed
 		}
-		return "running", allowed
+		return apicontract.QueueReasonRunning, allowed
 	}
 	api.runningAgentsMux.RLock()
 	agent := api.runningAgents[sessionID]
@@ -69,14 +70,14 @@ func (api *StreamingAPI) queuedMessageDeliveryState(sessionID string, req QueryR
 
 // PLAT-746: a busy lane or missing live-input transport is not startup evidence.
 // Keep dispatch eligibility unchanged; use the existing turn phase for its label.
-func (api *StreamingAPI) blockedQueuedTurnReason(sessionID string) string {
+func (api *StreamingAPI) blockedQueuedTurnReason(sessionID string) apicontract.QueueReason {
 	if api.eventStore != nil {
 		phase, _, _ := api.eventStore.TurnPhaseSnapshot(sessionID)
 		if phase == "starting" {
-			return "starting"
+			return apicontract.QueueReasonStarting
 		}
 	}
-	return "running"
+	return apicontract.QueueReasonRunning
 }
 
 func (api *StreamingAPI) hasRetainedQueuedSteerTurn(sessionID string) bool {
@@ -130,8 +131,8 @@ func (api *StreamingAPI) projectQueuedMessageDelivery(sessionID string, turns []
 
 // Describe the actual running root, never the waiting request or its raw prompt.
 // Queue access is already checked by pendingQueuedMessages (PLAT-746-313).
-func (api *StreamingAPI) queuedMessageWaitDetail(sessionID, reason string) string {
-	if reason == "refreshing" {
+func (api *StreamingAPI) queuedMessageWaitDetail(sessionID string, reason apicontract.QueueReason) string {
+	if reason == apicontract.QueueReasonRefreshing {
 		return "Updated setup applies next turn. You can steer into the current reply."
 	}
 	if idleCompacts.running(sessionID) != nil {
@@ -234,7 +235,11 @@ func (api *StreamingAPI) handleQueuedConversationMessages(w http.ResponseWriter,
 	api.projectQueuedMessageDelivery(sessionID, turns, messages)
 	w.Header().Set("Content-Type", "application/json")
 	includeFallbacks := r.URL.Query().Get("fallbacks") == "1"
-	_ = json.NewEncoder(w).Encode(map[string]any{"messages": messages, "usage_limit_recovery": api.usageLimitQueueStatusWithFallbacks(r.Context(), userID, sessionID, turns, includeFallbacks)})
+	recovery := api.usageLimitQueueStatusWithFallbacks(r.Context(), userID, sessionID, turns, includeFallbacks)
+	_ = json.NewEncoder(w).Encode(apicontract.ChatQueueState{
+		Messages:           messages,
+		UsageLimitRecovery: &recovery,
+	})
 }
 
 func (api *StreamingAPI) changeQueuedConversationMessage(ctx context.Context, userID, sessionID, messageID string, steer bool) (queuedConversationTurn, int, error) {

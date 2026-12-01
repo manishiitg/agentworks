@@ -12,6 +12,7 @@ import (
 	"github.com/manishiitg/coding-agent-loop/agent_go/cmd/server/services"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/agentprofiles"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/browser"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/orchestrator"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/workflowtypes"
 )
@@ -344,40 +345,7 @@ func presetPrimaryLLMForChat(preset *workflowtypes.PresetLLMConfig) *workflowtyp
 }
 
 // QueryResponse represents an agent query response
-type QueryResponse struct {
-	QueryID   string `json:"query_id"`
-	SessionID string `json:"session_id"` // The actual session ID used for conversation history
-	Status    string `json:"status"`
-	Message   string `json:"message,omitempty"`
-	// OmittedContext counts attached workflows or projects left out of this turn because the sender cannot open them.
-	OmittedContext int `json:"omitted_context,omitempty"`
-	// DeliveryStatus/Provider are populated only when handleQuery short-circuits a
-	// message into retained coding-agent CLI delivery (Status ==
-	// "live_input_delivered"). They mirror the live-input endpoint's response so the
-	// chat UI can render the same "sent to CLI" feedback without a second endpoint.
-	DeliveryStatus string `json:"delivery_status,omitempty"`
-	Provider       string `json:"provider,omitempty"`
-	// DeliveryTransport and DeliverySource make retained delivery auditable.
-	// Transport is the transport that actually accepted the message, not the
-	// provider's default. Source distinguishes the durable mcpagent Session path
-	// from the temporary cold-restart compatibility path.
-	DeliveryTransport string `json:"delivery_transport,omitempty"`
-	DeliverySource    string `json:"delivery_source,omitempty"`
-	// MessageID identifies the recorded user_message row so the chat UI
-	// can upgrade its optimistic bubble (and later its delivery tick)
-	// by backend identity instead of content matching.
-	MessageID string `json:"message_id,omitempty"`
-	// QueuePosition is populated when the durable conversation dispatcher
-	// accepts this request behind a turn that already owns the session lane.
-	QueuePosition int `json:"queue_position,omitempty"`
-	// Delivery timing is populated for coding-agent messages that reached a CLI.
-	// The browser uses its own monotonic clock for click-to-ack; these server
-	// values isolate request routing from the provider/tmux handoff.
-	SubmissionID     string  `json:"submission_id,omitempty"`
-	ServerReceivedAt string  `json:"server_received_at,omitempty"`
-	CLIAcceptedAt    string  `json:"cli_accepted_at,omitempty"`
-	ServerToCLIMs    float64 `json:"server_to_cli_ms,omitempty"`
-}
+type QueryResponse = apicontract.QueryResponse
 
 // queryStatusLiveInputDelivered is the QueryResponse.Status returned when a
 // /api/query message was delivered to a retained coding-agent CLI instead of
