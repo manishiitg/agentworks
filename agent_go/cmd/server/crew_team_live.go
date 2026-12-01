@@ -450,7 +450,7 @@ func (e *crewTeamNavLiveEntry) refresh(owner string, connection desktopConnectio
 	defer e.mu.Unlock()
 	e.loading = nil
 	if err != nil {
-		log.Printf("[CREW_TEAM_LIVE] connection=%s event=navigation_read_failed ms=%d", connection.ID, time.Since(started).Milliseconds())
+		log.Printf("[CREW_TEAM_LIVE] connection=%s event=navigation_read_failed ms=%d reason=%q", connection.ID, time.Since(started).Milliseconds(), err)
 		e.at = time.Now() // keep the last rows; try again after crewTeamNavLiveFresh
 		return
 	}

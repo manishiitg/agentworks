@@ -643,7 +643,8 @@ func syncCrewTeamRound(ctx context.Context, owner string, c desktopConnection, d
 	}
 	b.Error = ""
 	b.LastSynced = time.Now().UTC().Format(time.RFC3339Nano)
-	log.Printf("[CREW_TEAM_LOCAL] project=%s client=%s event=reconciled status=%s files=%d revision=%d", b.Project, b.Client, b.Status, len(b.Files), b.Revision)
+	// Every sync round reconciles; an unchanged result is logged on change only (log_on_change.go).
+	logOnChange("crew_team_local|reconciled|"+b.Project+"|"+b.Client, "[CREW_TEAM_LOCAL] project=%s client=%s event=reconciled status=%s files=%d revision=%d", b.Project, b.Client, b.Status, len(b.Files), b.Revision)
 	return saveCrewTeamLocal(dir, *b)
 }
 

@@ -261,6 +261,11 @@ func crewTeamAdmitTerminalEndpoint(ctx context.Context, viewer string, e agentMe
 		if errors.Is(retErr, context.Canceled) || errors.Is(retErr, context.DeadlineExceeded) {
 			outcome = "interrupted"
 		}
+		if outcome == "refused" {
+			// A sender retrying a refused terminal agent repeats this every few seconds: log the refusal when it changes.
+			logOnChange("team_reach|terminal_admit|"+viewer+"|"+e.TeamAgentID, "[TEAM_AGENT_REACH] event=terminal_admit caller=%s agent=%s named_agent=%s outcome=%s reason=%s", viewer, e.TeamAgentID, e.NamedAgentID, outcome, reason)
+			return
+		}
 		log.Printf("[TEAM_AGENT_REACH] event=terminal_admit caller=%s agent=%s named_agent=%s outcome=%s reason=%s elapsed_ms=%d", viewer, e.TeamAgentID, e.NamedAgentID, outcome, reason, time.Since(start).Milliseconds())
 	}()
 	refuse := func(why string) error {
@@ -304,7 +309,7 @@ func crewTeamConversationAdmission(ctx context.Context, c agentConversation) (bo
 		}
 		handled = true
 		if err := crewTeamAdmitEndpoint(ctx, crewTeamAskerOf(c.Endpoints[1-i]), e); err != nil {
-			log.Printf("[TEAM_AGENT_REACH] caller=%s agent=%s inbox=%s event=send outcome=refused reason=%s", crewTeamAskerOf(c.Endpoints[1-i]), e.TeamAgentID, c.ID, crewTeamReachReason(err))
+			logOnChange("team_reach|send|"+c.ID+"|"+e.TeamAgentID, "[TEAM_AGENT_REACH] caller=%s agent=%s inbox=%s event=send outcome=refused reason=%s", crewTeamAskerOf(c.Endpoints[1-i]), e.TeamAgentID, c.ID, crewTeamReachReason(err))
 			return true, err
 		}
 	}
