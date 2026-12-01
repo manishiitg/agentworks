@@ -230,6 +230,11 @@ export const NeedsYouTray: React.FC<{
   const showTeam = filter === 'all' || filter === 'team'
   const showTasks = filter === 'all' || filter === 'tasks'
 
+  const trayTitle = [
+    urgentCount > 0 ? `${urgentCount} ${urgentCount === 1 ? 'needs' : 'need'} you` : '',
+    taskCount > 0 ? `${taskCount} ${taskCount === 1 ? 'task needs' : 'tasks need'} you` : '',
+  ].filter(Boolean).join(' · ')
+
   return (
     <>
       <button
@@ -238,28 +243,23 @@ export const NeedsYouTray: React.FC<{
         onClick={onToggle}
         aria-expanded={open}
         aria-label="Open Needs you tray"
-        className={`flex h-8 items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium transition-colors ${
+        title={trayTitle}
+        className={`flex h-7 items-center gap-1 rounded-full border px-2 text-[11px] font-medium tabular-nums transition-colors ${
           urgentCount > 0
             ? 'border-[hsl(var(--warning)/0.45)] bg-[hsl(var(--warning)/0.12)] text-foreground hover:bg-[hsl(var(--warning)/0.18)]'
             : 'border-border text-muted-foreground hover:bg-muted hover:text-foreground'
         }`}
       >
-        <span aria-hidden="true" className="h-2 w-2 shrink-0 rounded-full bg-[hsl(var(--warning))]" />
+        <span aria-hidden="true" className="h-1.5 w-1.5 shrink-0 rounded-full bg-[hsl(var(--warning))]" />
         {urgentCount > 0 ? (
           <>
-            <span className="text-[hsl(var(--warning))]">
-              {urgentCount} {urgentCount === 1 ? 'needs' : 'need'} you
-            </span>
+            <span className="text-[hsl(var(--warning))]">{urgentCount}</span>
             {taskCount > 0 && (
-              <span className="rounded-full bg-muted px-1.5 py-px text-[10.5px] font-semibold text-muted-foreground">
-                +{taskCount} {taskCount === 1 ? 'task' : 'tasks'}
-              </span>
+              <span className="text-[10.5px] text-muted-foreground">+{taskCount}</span>
             )}
           </>
         ) : (
-          <span>
-            {taskCount} {taskCount === 1 ? 'task needs' : 'tasks need'} you
-          </span>
+          <span>{taskCount}</span>
         )}
       </button>
 

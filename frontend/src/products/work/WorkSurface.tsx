@@ -547,7 +547,12 @@ export function useWorkChatTab(
         const prepared = Object.values(chatStore.chatTabs).find(tab => tab.metadata?.agentProfileId === product.profileId &&
           tab.metadata?.agentProfileProjectId === target.id && tab.metadata?.agentProfileConversationKey === target.id &&
           tab.metadata?.agentProfileIsDefaultAgent && tab.metadata?.agentProfileMCPSelectionInitialized && tab.sessionId)
-        if (prepared) { setFailure(current => current?.projectId === target.id ? null : current); return }
+        const defaultAgentRow = agents.find(agent => agent.is_default_agent || agent.conversation_key === target.id)
+        if (prepared) {
+          if (defaultAgentRow?.name && prepared.name !== defaultAgentRow.name) chatStore.renameTab(prepared.tabId, defaultAgentRow.name)
+          setFailure(current => current?.projectId === target.id ? null : current)
+          return
+        }
         const savedRuntime = workLLMSelectionFromConfig(target.llmConfig)
         const savedServers = target.selectedServers.length > 0 ? target.selectedServers : ['NO_SERVERS']
         const savedSkills = target.selectedSkills
@@ -605,9 +610,9 @@ export function useWorkChatTab(
         if (matching) chatStore.setTabMetadata(matching.tabId, projectMetadata)
 
         const previousActiveTabId = useChatStore.getState().activeTabId
-        const canonicalTabId = await chatStore.createChatTab('Chat', projectMetadata, conversation.session_id, { activate: false })
-        if (cancelled) return
         const listedMain = agents.find(agent => agent.conversation_key === conversation.conversation_key || agent.is_default_agent)
+        const canonicalTabId = await chatStore.createChatTab(listedMain?.name || 'Chat', projectMetadata, conversation.session_id, { activate: false })
+        if (cancelled) return
         if (listedMain?.name) chatStore.renameTab(canonicalTabId, listedMain.name)
         // Resolve Main without activating it over a side chat the person picked (PLAT-571).
         const keepActive = !previousActiveWasMain && workTabToKeepActive(useChatStore.getState().chatTabs, previousActiveTabId, target.id, canonicalTabId)
@@ -1162,7 +1167,7 @@ export function WorkChatTabs({ projectId, projectName, canonicalTabId, profileId
     openAgentTab(tab.tabId)
     void syncRef.current()
   }
-  return <><AgentRemovalDialog projectId={projectId} />{header || <ProjectAgentTabs tabs={tabs} listed={listed || []} canonicalTabId={canonicalTabId} projectName={projectName} hideAddAgent={hideAddAgent} startChat={mine === 'start'} importMcpRequested={mine === 'importMcp'} onRequestHandled={onRequestHandled} projectId={projectId}
+  return <><AgentRemovalDialog projectId={projectId} />{header || <ProjectAgentTabs tabs={tabs} listed={listed || []} listedLoaded={listed !== null} canonicalTabId={canonicalTabId} projectName={projectName} hideAddAgent={hideAddAgent} startChat={mine === 'start'} importMcpRequested={mine === 'importMcp'} onRequestHandled={onRequestHandled} projectId={projectId}
     allowSideChats={allowSideChats} opening={opening} surface="work" onOpenIdentity={onOpenIdentity}
     onImportLocalChat={localImportProject === projectId ? () => setImportLocalChat(true) : undefined} canImportMcp={mcpImportProject === projectId} checkingLocalImport={localImportProject === null} projectActionReady={projectActionReady} projectActivity={projectActivity}
     onDiscoverSkills={allowSideChats ? () => setDiscoverSkills(true) : undefined}
