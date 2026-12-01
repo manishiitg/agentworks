@@ -184,7 +184,7 @@ it('renders grouped working rows (people + online projects) and opens an online 
  expect(workingBtns[0].textContent).not.toContain('Monitors build and server speed')
  expect(workingBtns[0].querySelector('[role="img"][aria-label="Private chat"]')).toBeTruthy()
  expect(workingBtns[0].textContent).not.toContain('Private chat')
- expect(workingBtns[1].textContent).toContain('Checking release build')
+ expect(workingBtns[1].textContent).not.toContain('Checking release build')
  expect(workingBtns[1].textContent).not.toContain('Tracks releases')
  expect(workingBtns[2].textContent).toContain('sync-worker')
  expect(workingBtns[2].querySelector('[role="img"][aria-label="Claude Code"]')).toBeTruthy()
