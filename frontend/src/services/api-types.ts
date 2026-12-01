@@ -132,6 +132,8 @@ export interface AgentQueryRequest {
   workflow_context_paths?: string[]
   // Same references with the label and kind the user saw as #crew:/#workflow: tags
   workflow_context_refs?: { path: string; label: string; kind: 'crew' | 'workflow' }[]
+  // Agents selected via # in chat; server re-verifies live reach on send
+  agent_context_refs?: { target: string; label?: string }[]
   // Conversation JSON selected from a previous chat panel. The backend
   // can use its runtime metadata for native coding-agent resume.
   restored_conversation_path?: string
@@ -221,6 +223,7 @@ export interface AgentProfileChatRequest {
   // every path and exposes it read-only.
   workflow_context_paths?: string[]
   workflow_context_refs?: { path: string; label: string; kind: 'crew' | 'workflow' }[]
+  agent_context_refs?: { target: string; label?: string }[]
 }
 
 export interface AgentProfileConversationRequest {

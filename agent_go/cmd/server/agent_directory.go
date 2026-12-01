@@ -20,9 +20,23 @@ func (api *StreamingAPI) handleAgentDirectory(w http.ResponseWriter, r *http.Req
 		return
 	}
 	ctx := r.Context()
-	if project := r.URL.Query().Get("crew"); IsLocalMode() && project != "" {
+	if project := strings.TrimSpace(r.URL.Query().Get("crew")); project != "" {
 		root := crewProjectRootByID(project)
-		if root == "" || !crewProjectOwnedByCaller(claims.UserID, root) {
+		if root == "" {
+			log.Printf("[AGENT_DIRECTORY] event=refused project=%s user=%s reason=not_found", project, sanitizeUserIDForPath(claims.UserID))
+			externalError(w, 404, "crew_unavailable", "This project is unavailable.")
+			return
+		}
+		allowed := crewProjectOwnedByCaller(claims.UserID, root)
+		if !allowed && !IsLocalMode() {
+			if ref, ok := resolveCrewPath(ctx, claims.UserID, root); ok && crewAccessFor(claims, ref) != crewAccessNone {
+				allowed = true
+			} else if team, err := readCrewTeam(project); err == nil && crewTeamAgentsVisible(team, claims.UserID) {
+				allowed = true
+			}
+		}
+		if !allowed {
+			log.Printf("[AGENT_DIRECTORY] event=refused project=%s user=%s reason=no_access", project, sanitizeUserIDForPath(claims.UserID))
 			externalError(w, 404, "crew_unavailable", "This project is unavailable.")
 			return
 		}
@@ -288,9 +302,29 @@ func listAgentDirectory(ctx context.Context, claims *UserClaims, apis ...*Stream
 			if source, err := apis[0].agentDirectorySource(ctx, claims.UserID); err == nil {
 				agents = mergeOwnAppChatRows(agents, source.Document.Entries, desktopMachineID())
 				projectAgentLabels(agents)
+				appChats := map[string]string{}
 				for _, record := range source.Document.Entries {
 					if record.ProfileID == crewProfileID && record.ConversationID != "" {
-						appCrews[desktopAppAgentName(desktopMachineID(), record.ConversationID)] = record.ResourceID
+						appName := desktopAppAgentName(desktopMachineID(), record.ConversationID)
+						appCrews[appName] = record.ResourceID
+						if record.ConversationKey != "" {
+							appChats[appName] = record.ConversationKey
+						}
+					}
+				}
+				for _, row := range agents {
+					if row["yours"] != true {
+						continue
+					}
+					appName := stringField(row["agent_name"])
+					if appName == "" {
+						continue
+					}
+					if stringField(row["crew_id"]) == "" && appCrews[appName] != "" {
+						row["crew_id"] = appCrews[appName]
+					}
+					if stringField(row["chat_id"]) == "" && appChats[appName] != "" {
+						row["chat_id"] = appChats[appName]
 					}
 				}
 			}

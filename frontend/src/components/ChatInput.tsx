@@ -2668,7 +2668,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
   }, [closeComposerPickers,  tabSessionId])
   const handleFileDialogClose = closeComposerPickers
 
-  const handleCrewReferenceSelect = useCallback(({ presetId, label, workspacePath }: { presetId: string; label: string; workspacePath: string }) => {
+  const handleCrewReferenceSelect = useCallback(({ presetId, label, workspacePath, target }: { presetId: string; label: string; workspacePath: string; target?: string }) => {
     const trigger = composerTriggerRef.current
     const textarea = textareaRef.current
     if (!textarea || trigger?.kind !== '#' || !activeTabId) return
@@ -2677,7 +2677,9 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
     const currentWorkflowContext = useChatStore.getState().getTabConfig(activeTabId)?.workflowContext || []
     const workflowContext = currentWorkflowContext.filter(item =>
       !textMentionsReference(inputText, item) || textMentionsReference(replacement.text, item))
-    if (!workflowContext.some(item => item.presetId === presetId)) workflowContext.push({ presetId, label, workspacePath })
+    if (!workflowContext.some(item => item.presetId === presetId)) {
+      workflowContext.push({ presetId, label, workspacePath, ...(target ? { target } : {}) })
+    }
     writeComposerText(replacement.text, { workflowContext })
     closeComposerPickers()
     // Selection replaced the token; a new draft at the same position can use it again.
@@ -3156,6 +3158,9 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
               </span>
               {tabConfig!.workflowContext.map((w, index) => (
                 <div key={w.presetId} className="flex items-center gap-0.5">
+                  {w.presetId.startsWith('agent:') && (
+                    <span className="text-[10px] text-muted-foreground">Agent</span>
+                  )}
                   <span className="text-xs text-foreground font-mono">
                     {w.label}
                   </span>
@@ -3844,7 +3849,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
         files={profileAtRoot ? (profileAtFiles ?? []) : undefined}
       />}
 
-      {/* Crew references (#) */}
+      {/* Crew and agent references (#) */}
       {showCrewReferences && <CrewReferencePicker
         ref={crewReferencePickerRef}
         isOpen={showCrewReferences}
@@ -3855,6 +3860,8 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
         searchQuery={crewReferenceSearch}
         position={crewReferencesPosition}
         excludeWorkspacePath={profileAtRoot}
+        projectId={onlineProject?.id || agentProfileProjectId}
+        currentConversationKey={activeTab?.metadata?.agentProfileConversationKey}
       />}
 
       {/* Inline Skill Selection Popup */}

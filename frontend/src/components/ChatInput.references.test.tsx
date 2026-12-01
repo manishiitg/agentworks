@@ -8,7 +8,8 @@ import { useChatStore, type ChatTab } from '../stores/useChatStore'
 import { useLLMStore } from '../stores/useLLMStore'
 import { useWorkspaceStore } from '../stores/useWorkspaceStore'
 import { useModeStore } from '../stores/useModeStore'
-import { agentApi, authApi, workflowManifestApi } from '../services/api'
+import api, { agentApi, authApi, workflowManifestApi } from '../services/api'
+import { agentContextRefs, workflowContextPaths, workflowContextRefs } from '../utils/referenceTags'
 import * as productProjects from '../platform/chat/productProjects'
 import { configureChatDeliveryTelemetryTransport } from '../utils/chatDeliveryTelemetry'
 
@@ -171,4 +172,92 @@ it('auto-selects a sole visible match for Enter while still supporting Escape, a
   await edit('And ') // Backspace in the textarea removes # normally.
   expect(list()).toBeNull()
   expect(useChatStore.getState().getTabConfig(tab.tabId)?.inputText).toBe('And ')
+})
+
+it('shows project, Team, and linked agents before projects, filters tabs, and lets Tab pick the top match', async () => {
+  const crewTab: ChatTab = {
+    ...tab,
+    tabId: 'crew-chat',
+    metadata: {
+      ...tab.metadata,
+      agentProfileId: 'work',
+      agentProfileProjectId: 'proj-alpha',
+      agentProfileWorkspace: 'Crew/proj-alpha',
+      agentProfileConversationKey: 'proj-alpha:chat:self',
+    },
+  }
+  useChatStore.setState({ activeTabId: crewTab.tabId, chatTabs: { [crewTab.tabId]: crewTab }, activeSessionsCache: [], tabEvents: {} })
+
+  const billingCrew = productProjects.parseProductProjectManifest(
+    JSON.stringify({ schema_version: 1, product: 'work', id: 'billing', title: 'Billing Hub' }), 'Crew/billing', 'work',
+  )!
+  const opsCrew = productProjects.parseProductProjectManifest(
+    JSON.stringify({ schema_version: 1, product: 'work', id: 'ops', title: 'Ops Desk' }), 'Crew/ops', 'work',
+  )!
+  vi.mocked(productProjects.loadProductProjects).mockResolvedValue([billingCrew, opsCrew])
+  vi.spyOn(api, 'get').mockImplementation(async (url: string) => {
+    if (url === '/api/agent-directory') {
+      return {
+        data: {
+          this_crew: 'proj-alpha',
+          agents: [
+            { kind: 'connected_agent', name: 'Self Chat', target: 'agent:owner/self', crew_id: 'proj-alpha', chat_id: 'proj-alpha:chat:self', online: true },
+            { kind: 'connected_agent', name: 'Design Lead', target: 'agent:owner/design-lead', crew_id: 'proj-alpha', chat_id: 'proj-alpha:chat:design', purpose: 'Owns UI mockups', online: true },
+            { kind: 'connected_agent', name: 'Old Helper', target: 'agent:owner/old-helper', crew_id: 'proj-alpha', chat_id: 'proj-alpha:chat:old', hidden: true },
+            { kind: 'team_agent', name: 'Issue Lead', target: 'agent:team:acme/issue-lead', owner: 'Maya', team_name: 'Acme', purpose: 'Tracks issues', online: true },
+            { kind: 'connected_agent', name: 'Billing Analyst', target: 'agent:owner/billing-analyst', crew_id: 'billing', crew_name: 'Billing Hub', purpose: 'Monthly ledger', online: false },
+            { kind: 'crew', crew_id: 'billing', name: 'Billing Hub' },
+          ],
+        },
+      } as never
+    }
+    return { data: {} } as never
+  })
+
+  await act(async () => root.render(<QueryClientProvider client={client}>
+    <ChatInput tabId={crewTab.tabId} onSubmit={send} onStopStreaming={stop} hideRuntimeStatus />
+  </QueryClientProvider>))
+  input = host.querySelector<HTMLTextAreaElement>('[data-chat-composer]')!
+
+  // Agents first (This project -> Team -> Linked & other) before Projects; self and hidden excluded at rest.
+  await edit('#')
+  const labels = () => [...(list()?.querySelectorAll('[role="option"]') ?? [])].map(el => el.getAttribute('aria-label'))
+  expect(labels()).toEqual(['Design Lead', 'Issue Lead', 'Billing Analyst', 'Billing Hub', 'Ops Desk'])
+
+  // Filter tabs narrow to Projects or Agents without losing focus.
+  const projectsTab = host.querySelector<HTMLButtonElement>('[role="tab"]:nth-of-type(3)')
+  expect(projectsTab?.textContent).toBe('Projects')
+  await act(async () => projectsTab?.click())
+  expect(labels()).toEqual(['Billing Hub', 'Ops Desk'])
+  const allTab = host.querySelector<HTMLButtonElement>('[role="tab"]:nth-of-type(1)')
+  await act(async () => allTab?.click())
+
+  // Hidden agent surfaces only when searched.
+  await edit('#old')
+  expect(labels()).toEqual(['Old Helper'])
+
+  // Tab selects the top visible match even when multiple items match (#bill -> Billing Analyst & Billing Hub).
+  await edit('Check with #bill')
+  expect(labels()).toEqual(['Billing Analyst', 'Billing Hub'])
+  await press('Tab')
+  expect(input.value).toBe('Check with #agent:Billing Analyst ')
+  expect(document.activeElement).toBe(input)
+  expect(send).not.toHaveBeenCalled()
+
+  const stored = useChatStore.getState().getTabConfig(crewTab.tabId)?.workflowContext ?? []
+  expect(stored).toEqual([
+    { presetId: 'agent:agent:owner/billing-analyst', label: 'Billing Analyst', workspacePath: '', target: 'agent:owner/billing-analyst' },
+  ])
+  expect(workflowContextPaths(stored)).toEqual([])
+  expect(workflowContextRefs(stored)).toEqual([])
+  expect(agentContextRefs(stored)).toEqual([
+    { target: 'agent:owner/billing-analyst', label: 'Billing Analyst' },
+  ])
+
+  // Sole match still auto-selects on Enter for agents too.
+  await edit('Check with #agent:Billing Analyst and #design')
+  expect(labels()).toEqual(['Design Lead'])
+  await press('Enter')
+  expect(input.value).toBe('Check with #agent:Billing Analyst and #agent:Design Lead ')
+  expect(send).not.toHaveBeenCalled()
 })

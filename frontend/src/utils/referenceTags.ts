@@ -1,17 +1,26 @@
-// Typed `#` reference tags for workflows and Crews.
+// Typed `#` reference tags for workflows, Crews, and reachable agents.
 //
 // A bare `#Name` reads like a Slack channel to the agent, so the composer
-// inserts `#crew:<label>` or `#workflow:<label>` and sends the same label with
-// the reference so the server can list it under the name the user saw.
+// inserts `#crew:<label>`, `#workflow:<label>`, or `#agent:<label>` and sends
+// the structured reference so the server can authorize and list it cleanly.
 
-export type ReferenceKind = 'crew' | 'workflow'
+export type ReferenceKind = 'crew' | 'workflow' | 'agent'
 
-export type ReferenceContextItem = { presetId: string; label: string; workspacePath: string }
+export type ReferenceContextItem = {
+  presetId: string
+  label: string
+  workspacePath: string
+  /** Set for `#agent:` picks: exact directory target, re-verified by the server on send. */
+  target?: string
+}
 
-export type WorkflowContextRef = { path: string; label: string; kind: ReferenceKind }
+export type WorkflowContextRef = { path: string; label: string; kind: 'crew' | 'workflow' }
 
-// Crew picker items use `crew:<projectId>` preset IDs; everything else is a workflow.
+export type AgentContextRef = { target: string; label: string }
+
+// Picker items use `agent:<target>` for agents, `crew:<projectId>` for Crews, and workflows otherwise.
 export function referenceKind(item: Pick<ReferenceContextItem, 'presetId'>): ReferenceKind {
+  if (item.presetId.startsWith('agent:')) return 'agent'
   return item.presetId.startsWith('crew:') ? 'crew' : 'workflow'
 }
 
@@ -35,6 +44,20 @@ export function removeReferenceTags(text: string, item: Pick<ReferenceContextIte
   return next.replace(/  +/g, ' ').trim()
 }
 
+export function workflowContextPaths(items: ReferenceContextItem[]): string[] {
+  return items
+    .filter(item => referenceKind(item) !== 'agent' && Boolean(item.workspacePath))
+    .map(item => item.workspacePath)
+}
+
 export function workflowContextRefs(items: ReferenceContextItem[]): WorkflowContextRef[] {
-  return items.map(item => ({ path: item.workspacePath, label: item.label, kind: referenceKind(item) }))
+  return items
+    .filter((item): item is ReferenceContextItem => referenceKind(item) !== 'agent' && Boolean(item.workspacePath))
+    .map(item => ({ path: item.workspacePath, label: item.label, kind: referenceKind(item) === 'crew' ? 'crew' : 'workflow' }))
+}
+
+export function agentContextRefs(items: ReferenceContextItem[]): AgentContextRef[] {
+  return items
+    .filter(item => referenceKind(item) === 'agent' && Boolean(item.target))
+    .map(item => ({ target: item.target!, label: item.label }))
 }
