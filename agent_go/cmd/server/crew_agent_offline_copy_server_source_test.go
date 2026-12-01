@@ -129,7 +129,7 @@ func TestCrewOfflineServerSourceSharedOnlyAndDeltaCapture(t *testing.T) {
 		t.Fatal(err)
 	}
 	literal := crewOfflineAppHandbackInput(ctx, "owner", record, "owner's next request")
-	if literal == "owner's next request" || !strings.Contains(literal, "cloud reply") {
+	if literal == "owner's next request" || !strings.Contains(literal, "source question") {
 		t.Fatal("cloud return not injected")
 	}
 	foreignCtx := context.WithValue(ctx, UserContextKey, &UserClaims{UserID: "other"})
@@ -150,11 +150,11 @@ func TestCrewOfflineServerSourceSharedOnlyAndDeltaCapture(t *testing.T) {
 	if err != nil || len(state.Pending) != 1 {
 		t.Fatal("assistant echo acknowledged return", err)
 	}
-	secondReturn := crewOfflineReturnedAnswer{ID: "cloud-reply-2", At: time.Now().UTC(), Asker: "other", Answer: "later cloud reply"}
+	secondReturn := crewOfflineReturnedAnswer{ID: "cloud-reply-2", At: time.Now().UTC(), Asker: "other", Question: "later source question", Answer: "later cloud reply"}
 	if err := appendCrewOfflineReturn("alpha", id, dir, binding, secondReturn); err != nil {
 		t.Fatal(err)
 	}
-	if got := crewOfflineAppHandbackInput(ctx, "owner", record, "next"); strings.Contains(got, "later cloud reply") {
+	if got := crewOfflineAppHandbackInput(ctx, "owner", record, "next"); strings.Contains(got, "later source question") {
 		t.Fatal("pending batch receipt changed under unaccepted input")
 	}
 	history = append(history, message(llmtypes.ChatMessageTypeHuman, block+"\nowner's next request"))

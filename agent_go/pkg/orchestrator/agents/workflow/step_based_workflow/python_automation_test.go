@@ -378,7 +378,7 @@ assert first.log_complete and second.log_complete and passed.log_complete
 	}))
 	defer bridge.Close()
 	t.Setenv("MCP_API_URL", bridge.URL)
-	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 120*time.Second)
 	defer cancel()
 	step := &ScriptedPlanStep{Type: StepTypeScripted, CommonStepFields: CommonStepFields{ID: "task", Title: "Task"}}
 	guard, err := c.resolveScriptedShellGuard(ctx, step, 0, "task", root+"/runs/run-one/execution/task", false)

@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/manishiitg/coding-agent-loop/workspace/crewroot"
 	storeevents "github.com/manishiitg/coding-agent-loop/agent_go/internal/events"
 	agentevents "github.com/manishiitg/mcpagent/events"
 )
@@ -36,6 +37,9 @@ func TestChatMessageSearchRechecksPrivateAndHiddenChats(t *testing.T) {
 			a.ChatKey = key
 			agents[id] = a
 		}
+	}
+	if err := crewroot.WriteSync("team", crewroot.SyncBinding{Mode: "relay", Side: "server", Editing: "local", PairID: "owner-pair", PeerProjectID: "mac-crew"}); err != nil {
+		t.Fatal(err)
 	}
 	if err := writeCrewTeamAgentFixture(crewTeam{ProjectID: "team", OwnerID: "owner", On: true, People: []crewTeamPerson{{UserID: "other"}}, Agents: agents}); err != nil {
 		t.Fatal(err)

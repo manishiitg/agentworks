@@ -109,34 +109,76 @@ func chatSnapshotMessageKey(raw json.RawMessage, buf *bytes.Buffer) ([32]byte, e
 	if role, ok := top["Role"]; ok {
 		if parts, exists := top["Parts"]; exists {
 			buf.WriteString(`{"Role":`)
-			if err := json.Compact(buf, role); err != nil {
+			if err := writeCanonicalJSON(buf, role); err != nil {
 				return [32]byte{}, err
 			}
 			buf.WriteString(`,"Parts":`)
-			if err := json.Compact(buf, parts); err != nil {
+			if err := writeCanonicalJSON(buf, parts); err != nil {
 				return [32]byte{}, err
 			}
 			buf.WriteByte('}')
 			return sha256.Sum256(buf.Bytes()), nil
 		}
 	}
-	keys := make([]string, 0, len(top))
-	for k := range top {
-		keys = append(keys, k)
+	if err := writeCanonicalJSON(buf, raw); err != nil {
+		return [32]byte{}, err
 	}
-	sort.Strings(keys)
-	buf.WriteByte('{')
-	for i, k := range keys {
-		if i > 0 {
-			buf.WriteByte(',')
-		}
-		kb, _ := json.Marshal(k)
-		buf.Write(kb)
-		buf.WriteByte(':')
-		if err := json.Compact(buf, top[k]); err != nil {
-			return [32]byte{}, err
-		}
-	}
-	buf.WriteByte('}')
 	return sha256.Sum256(buf.Bytes()), nil
+}
+
+// writeCanonicalJSON writes compact JSON with recursively sorted object keys
+// so hashes match regardless of whether a message was marshaled from a struct
+// or round-tripped through map[string]interface{}, without decoding leaf strings.
+func writeCanonicalJSON(buf *bytes.Buffer, raw json.RawMessage) error {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 {
+		return fmt.Errorf("empty json value")
+	}
+	switch trimmed[0] {
+	case '{':
+		var obj map[string]json.RawMessage
+		if err := json.Unmarshal(trimmed, &obj); err != nil {
+			return err
+		}
+		keys := make([]string, 0, len(obj))
+		for k := range obj {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		buf.WriteByte('{')
+		for i, k := range keys {
+			if i > 0 {
+				buf.WriteByte(',')
+			}
+			kb, err := json.Marshal(k)
+			if err != nil {
+				return err
+			}
+			buf.Write(kb)
+			buf.WriteByte(':')
+			if err := writeCanonicalJSON(buf, obj[k]); err != nil {
+				return err
+			}
+		}
+		buf.WriteByte('}')
+		return nil
+	case '[':
+		var arr []json.RawMessage
+		if err := json.Unmarshal(trimmed, &arr); err != nil {
+			return err
+		}
+		buf.WriteByte('[')
+		for i, elem := range arr {
+			if i > 0 {
+				buf.WriteByte(',')
+			}
+			if err := writeCanonicalJSON(buf, elem); err != nil {
+				return err
+			}
+		}
+		buf.WriteByte(']')
+		return nil
+	default:
+		return json.Compact(buf, trimmed)
+	}
 }
