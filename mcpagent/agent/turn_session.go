@@ -198,7 +198,8 @@ func (s *Session) startMuseQuestionWatcher() {
 				if s.agent.logger != nil {
 					s.agent.logger.Info(fmt.Sprintf("Muse question card event session=%s native=%s seq=%d kind=%s", s.agent.sessionID, row.NativeSessionID, row.Sequence, row.Kind))
 				}
-				s.agent.emitTypedEvent(context.Background(), codingAgentQuestionFromMuse(row))
+				// Muse's serve connection takes a typed answer (freeText) as well as an option.
+				s.agent.emitTypedEvent(context.Background(), codingAgentQuestionFromMuse(row, musecli.MuseMSPSessionActive(s.agent.sessionID)))
 			}
 			select {
 			case <-s.watchCtx.Done():
@@ -209,7 +210,7 @@ func (s *Session) startMuseQuestionWatcher() {
 	}()
 }
 
-func codingAgentQuestionFromMuse(row musecli.QuestionEvent) *events.CodingAgentQuestionEvent {
+func codingAgentQuestionFromMuse(row musecli.QuestionEvent, allowOther bool) *events.CodingAgentQuestionEvent {
 	kind := "requested"
 	if row.Kind == "user_input_prompt_settled" {
 		kind = "settled"
@@ -220,7 +221,7 @@ func codingAgentQuestionFromMuse(row musecli.QuestionEvent) *events.CodingAgentQ
 		for _, option := range question.Options {
 			options = append(options, events.CodingAgentQuestionOption{Label: option.Label, Description: option.Description})
 		}
-		prompt := events.CodingAgentQuestionPrompt{ID: question.ID, Header: question.Header, Question: question.Question, Options: options, MultiSelect: question.Multiple()}
+		prompt := events.CodingAgentQuestionPrompt{ID: question.ID, Header: question.Header, Question: question.Question, Options: options, MultiSelect: question.Multiple(), AllowOther: allowOther}
 		if question.Multiple() {
 			prompt.MinSelections, prompt.MaxSelections = question.Selection.MinSelections, question.Selection.MaxSelections
 		}
@@ -232,7 +233,7 @@ func codingAgentQuestionFromMuse(row musecli.QuestionEvent) *events.CodingAgentQ
 		if answer.SelectedLabel != "" {
 			labels = []string{answer.SelectedLabel}
 		}
-		answers = append(answers, events.CodingAgentQuestionAnswer{ID: answer.ID, SelectedLabels: labels})
+		answers = append(answers, events.CodingAgentQuestionAnswer{ID: answer.ID, SelectedLabels: labels, OtherText: answer.FreeText})
 	}
 	return &events.CodingAgentQuestionEvent{
 		BaseEventData: events.BaseEventData{EventID: fmt.Sprintf("muse:question:%s:%d", row.NativeSessionID, row.Sequence)},
