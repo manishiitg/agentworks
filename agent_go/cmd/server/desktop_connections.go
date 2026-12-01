@@ -1152,5 +1152,8 @@ func (api *StreamingAPI) fetchDesktopConnectionInventory(ctx context.Context, id
 			status = apicontract.DesktopInventoryUnavailable
 		}
 	}
+	if id != "local" && status == apicontract.DesktopInventoryConnected && selfConnection.ID != "" {
+		api.syncAvatarSoon(user, selfConnection, "reachable")
+	}
 	return projects, status
 }

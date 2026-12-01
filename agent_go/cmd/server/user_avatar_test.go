@@ -184,3 +184,30 @@ func TestUserAvatarSettingsToolUsesOwnAccountAndAdmittedImage(t *testing.T) {
 		t.Fatal("external account ID resolved to local portrait")
 	}
 }
+
+// #5229: the Mac copies the newest picture between servers. A copy must keep the time it was set, or the copy
+// would look newer than the original and bounce back; a time from the future is never trusted.
+func TestUserAvatarCopyKeepsSetTime(t *testing.T) {
+	t.Setenv("MULTI_USER_MODE", "true")
+	withMemoryUserDirectory(t, `{"users":[{"id":"me","username":"example","role":"creator","products":["work"]}]}`)
+	api := &StreamingAPI{}
+	me := &UserClaims{UserID: "me", Username: "example"}
+	put := func(body string) ownAvatarView {
+		w := httptest.NewRecorder()
+		api.handleUserAvatar(w, adminRequest(http.MethodPut, "/api/account/avatar", body, me, nil))
+		var view ownAvatarView
+		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &view) != nil {
+			t.Fatalf("put: %d %s", w.Code, w.Body.String())
+		}
+		return view
+	}
+	if got := put(`{"operation":"set","icon":"rocket","updated_at":"2026-01-02T03:04:05Z"}`).UpdatedAt; got != "2026-01-02T03:04:05Z" {
+		t.Fatalf("copied picture time = %q", got)
+	}
+	if got := put(`{"operation":"remove","updated_at":"2999-01-01T00:00:00Z"}`).UpdatedAt; got == "" || avatarNewer(got, "2999-01-01T00:00:00Z") >= 0 {
+		t.Fatalf("future time was trusted: %q", got)
+	}
+	if avatarNewer("2026-01-02T00:00:00Z", "") != 1 || avatarNewer("", "") != 0 || avatarNewer("2026-01-01T00:00:00Z", "2026-01-02T00:00:00Z") != -1 {
+		t.Fatal("newest picture order is wrong")
+	}
+}

@@ -217,6 +217,7 @@ func (api *StreamingAPI) runThisMac(ctx context.Context, owner string, c desktop
 			delay = time.Second
 			setThisMacStatus(c.ID, "online")
 			log.Printf("[CREW_THIS_MAC] event=online connection=%s device=%s app_version=%q", c.ID, device, os.Getenv("AGENTWORKS_APP_VERSION"))
+			api.syncAvatarSoon(owner, c, "online")
 		})
 		if ctx.Err() != nil {
 			return

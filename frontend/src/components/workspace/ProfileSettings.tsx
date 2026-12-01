@@ -78,7 +78,7 @@ export default function ProfileSettings({ connection }: { connection?: string } 
     } finally { if (live.current) setBusy(false) }
   }
   return <section aria-label="Profile picture" className="max-w-xl space-y-5">
-    <p className="text-sm text-muted-foreground">Your picture appears beside your name in Team, people lists, invites and agent messages. It changes only your account on this network.</p>
+    <p className="text-sm text-muted-foreground">Your picture appears beside your name in Team, people lists, invites and agent messages. Set it once: the Mac app copies it to every server you are signed in to.</p>
     <div className="flex items-center gap-3"><Avatar name={user?.username || 'You'} {...saved} className="h-14 w-14 text-xl" /><span className="font-medium">{user?.username || 'Your account'}</span></div>
     <fieldset disabled={busy || !loaded} className="space-y-4">
       <legend className="sr-only">Choose your picture</legend>
