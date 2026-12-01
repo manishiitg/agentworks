@@ -6,7 +6,7 @@ import { CodingCliIcon } from '../../components/chat/CodingCliIcon'
 import { AgentPlaceMark } from '../../components/chat/AgentIcon'
 import { Avatar, type AvatarFields } from '../../components/ui/Avatar'
 import { useEffect, useState, type ReactNode } from 'react'
-import { ArrowLeft, EyeOff, Globe, Pencil, Sparkles, Users, X } from 'lucide-react'
+import { ArrowLeft, Globe, MessageSquareLock, Pencil, Sparkles, Users, X } from 'lucide-react'
 import { formatRelativeIso } from '../../utils/relativeTime'
 
 /** All rows and live lines are already admitted/filtered by the server. */
@@ -86,7 +86,7 @@ export function TeamPanel({scope,connection,agents,onAsk,people=[],selectedPerso
     <span role="img" aria-label={state} title={state} className={`h-1.5 w-1.5 shrink-0 rounded-full ${state==='waiting'?'bg-amber-500':state==='running'?'bg-emerald-500':'bg-muted-foreground/50'}`}/>
     <span className="min-w-0 flex-1 truncate text-xs font-medium text-foreground">{name(row)}</span>
     {!row.mine&&row.can_pair_write&&<span title="Pairing: join and send messages directly in this chat" className="shrink-0 rounded-full border border-emerald-500/35 bg-emerald-500/10 px-1.5 py-0.5 text-[9.5px] font-medium leading-none text-emerald-700 dark:text-emerald-400">Pairing</span>}
-    {!row.mine&&row.chat_share==='agent'&&<span role="img" aria-label="Private chat" title="Chat not shared: you can ask it or hand it work, but only its person reads its chat" className="inline-flex shrink-0 items-center text-muted-foreground/75"><EyeOff aria-hidden="true" className="h-3 w-3"/></span>}
+    {!row.mine&&row.chat_share==='agent'&&<span role="img" aria-label="Private chat" title="Chat not shared: you can ask it or hand it work, but only its person reads its chat" className="inline-flex shrink-0 items-center text-muted-foreground/75"><MessageSquareLock aria-hidden="true" className="h-3 w-3"/></span>}
     <CodingCliIcon provider={row.cli||row.engine||'terminal'} className="inline-flex h-3.5 w-3.5 shrink-0 items-center opacity-80"/>
     <AgentPlaceMark place={row.place==='server'?'server':'mac'}/>
    </span>
