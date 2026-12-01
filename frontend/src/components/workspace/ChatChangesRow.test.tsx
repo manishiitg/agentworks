@@ -396,7 +396,7 @@ it('#5134: cleans Backup & history copy and switches Developer mode into full Gi
     },
   } as unknown as CrewPanelSection
 
-  // 1. Standard mode: uses friendly projectDisplayName, backup status ("Local only"), and normalized title.
+  // 1. Standard mode: uses friendly projectDisplayName, backup status ("Not backed up"), and normalized title.
   act(() => root.render(
     <ChatChangesRow
       section={simpleRepoSection}
@@ -408,8 +408,9 @@ it('#5134: cleans Backup & history copy and switches Developer mode into full Gi
     />,
   ))
   expect(host.textContent).toContain('Backup & history')
-  expect(host.textContent).toContain('Local only')
+  expect(host.textContent).toContain('Not backed up')
   expect(host.textContent).not.toContain('1 saved')
+  expect(host.textContent).not.toContain('Local only')
   expect(host.textContent).toContain('New project')
   expect(host.textContent).not.toContain('new-project-75db2abc')
   expect(host.textContent).toContain('Backup & history turned on')

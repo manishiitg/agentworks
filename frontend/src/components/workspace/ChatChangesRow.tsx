@@ -301,7 +301,7 @@ export function ChatChangesRow({ section, storageKey, onOpen, onTerminal, worksp
         ? 'Off'
         : vh.backup_repo
           ? (vh.backup_paused ? 'Backup paused' : pendingBackup > 0 ? `${pendingBackup} waiting backup` : 'Backed up')
-          : 'Local only'
+          : 'Not backed up'
 
     return <div data-testid="right-menu-version-history">
       <div className="flex items-center">
@@ -429,7 +429,7 @@ export function ChatChangesRow({ section, storageKey, onOpen, onTerminal, worksp
               }`} />
               {vh.backup_repo
                 ? <span className="truncate">Backup: <strong className="font-medium text-foreground">Private</strong>{pendingBackup > 0 && !vh.backup_paused ? ` · ${pendingBackup} waiting` : ''}</span>
-                : <span className="truncate">Backup: Local only</span>}
+                : <span className="truncate">Not backed up</span>}
             </span>
             <span className="flex shrink-0 items-center gap-1">
               {vh.can_write && workspacePath && unsaved > 0 && (
