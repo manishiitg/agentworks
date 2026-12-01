@@ -9,6 +9,22 @@ import { allowedModelOrFirst, filterAllowedModels } from '../../utils/allowedMod
 /** Programs whose models come from the selected account itself (`cursor-agent --list-models`, `agy models`). */
 export const ACCOUNT_LISTED_PROVIDERS = new Set(['cursor-cli', 'agy-cli'])
 
+/** Read the server's plain-text or JSON error reason from an axios failure. */
+export function accountModelLoadError(cause: unknown): string {
+  const data = (cause as { response?: { data?: unknown } })?.response?.data
+  if (typeof data === 'string' && data.trim()) {
+    return data.trim()
+  }
+  if (data && typeof data === 'object') {
+    const msg = (data as { error?: unknown; message?: unknown }).error
+      ?? (data as { message?: unknown }).message
+    if (typeof msg === 'string' && msg.trim()) {
+      return msg.trim()
+    }
+  }
+  return 'Models could not be loaded. Check this account in Settings → AI accounts, then refresh.'
+}
+
 // The server data both the Models page and the composer chips choose from:
 // the profile's provider options, the provider catalog and this person's accounts.
 export function useWorkModelSources({ profileId, profileVersion, accountProduct, workspacePath, enabled = true }: {
@@ -137,11 +153,19 @@ export function useWorkModelChoices({ options, accounts, providerManifest }: Ret
           setAccountModelsError(result.error || '')
           setAccountSelectionDisabled(result.selection_disabled === true)
         }
-      }).catch(() => { if (!cancelled) setAccountModelsError('Models could not be loaded. Check this account in Providers, then refresh.') })
+      }).catch((cause: unknown) => { if (!cancelled) setAccountModelsError(accountModelLoadError(cause)) })
         .finally(() => { if (!cancelled) setAccountModelsLoading(false) })
     }
     return () => { cancelled = true }
   }, [fetchModels, accountListedProvider, listedAccountId, workspacePath, accountProduct])
+
+  // On a Mac, a connected server's account can appear in the picker even before the CLI binary is installed locally.
+  // Surface why no models are selectable (e.g. Codex CLI not installed) instead of an empty disabled dropdown (#5246).
+  const selectedProviderManifest = providerManifest.find(provider => provider.id === selectedOption?.provider)
+  const runtimeUnavailableError = selectedProviderManifest?.runtime_available === false
+    ? `${selectedProviderManifest.display_name || selectedOption?.label || selectedOption?.provider} is not installed${window.electronAPI?.getDesktopConnection?.() === 'local' ? ' on this Mac' : ''}. Install it in Settings → AI accounts.`
+    : ''
+  const effectiveAccountModelsError = accountModelsError || runtimeUnavailableError
 
   const keyService = selectedOption?.provider === 'pi-cli' ? byokServiceOf(inUseAccount) : undefined
   const [keyModels, setKeyModels] = useState<ByokModel[]>([])
@@ -229,7 +253,7 @@ export function useWorkModelChoices({ options, accounts, providerManifest }: Ret
     : effortForModel(modelId, requested, option)
 
   return {
-    workProviderIds, inUseAccount, keyService, accountModels, accountModelsError, accountModelsLoading, accountSelectionDisabled,
+    workProviderIds, inUseAccount, keyService, accountModels, accountModelsError: effectiveAccountModelsError, accountModelsLoading, accountSelectionDisabled,
     defaultForOption, selectedAllowedModels, selectableModels, modelsForOption, switchAccountFor, levelsForModel, effortForModel, effortForPick,
   }
 }

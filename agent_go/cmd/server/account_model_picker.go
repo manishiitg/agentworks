@@ -3,7 +3,9 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
+	"net/url"
 	"regexp"
 	"slices"
 	"strconv"
@@ -70,27 +72,53 @@ func (api *StreamingAPI) handleAccountModelPicker(w http.ResponseWriter, r *http
 	}
 	scope := providerAccountScope{Principal: caller, WorkspacePath: r.URL.Query().Get("workspace_path"), Product: r.URL.Query().Get("product")}
 	if _, err := api.admitProviderAccount(r.Context(), scope, provider, id); err != nil {
-		http.Error(w, "This account is unavailable here. Choose another account.", http.StatusForbidden)
+		logOnChange("account_models|refused|not_admitted|"+provider+"|"+id+"|"+caller,
+			"[ACCOUNT_MODELS] event=refused provider=%s account=%s person=%s reason=not_admitted error=%v", provider, id, caller, err)
+		msg := strings.TrimSpace(err.Error())
+		if msg == "" {
+			msg = "This account is unavailable here. Choose another account."
+		}
+		http.Error(w, msg, http.StatusForbidden)
 		return
 	}
 	target, err := api.resolveProviderAccountTarget(r.Context(), id, provider)
 	if err != nil {
+		logOnChange("account_models|refused|target_unavailable|"+provider+"|"+id+"|"+caller,
+			"[ACCOUNT_MODELS] event=refused provider=%s account=%s person=%s reason=target_unavailable error=%v", provider, id, caller, err)
 		http.Error(w, "Account could not be loaded. Try again.", http.StatusServiceUnavailable)
 		return
 	}
 	if _, err = runtimeAvailableForProvider(provider); err != nil {
-		http.Error(w, lister.name+" is not installed. Set it up in Providers.", http.StatusServiceUnavailable)
+		via := ""
+		if target.Record != nil {
+			via = target.Record.ViaConnection
+		}
+		logOnChange("account_models|refused|runtime_not_installed|"+provider+"|"+id+"|"+caller,
+			"[ACCOUNT_MODELS] event=refused provider=%s account=%s person=%s via=%s reason=runtime_not_installed error=%v", provider, id, caller, via, err)
+		msg := lister.name + " is not installed. Install it in Settings → AI accounts."
+		if desktopBootstrapHost != "" {
+			msg = lister.name + " is not installed on this Mac. Install it in Settings → AI accounts."
+		}
+		http.Error(w, msg, http.StatusServiceUnavailable)
+		return
+	}
+	forceRefresh := r.URL.Query().Get("refresh") == "true" || r.URL.Query().Get("force") == "true"
+	// On the Mac, a connected server's company account runs on the server's own login: ask that server for its
+	// model list directly instead of running a local CLI/SDK subprocess with a placeholder token (#5246).
+	if target.Record != nil && target.Record.ViaConnection != "" && !target.Record.OwnOnServer {
+		api.handleRemoteAccountModelPicker(w, r, provider, lister, caller, *target.Record, forceRefresh)
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
 	spec, err := lister.command(ctx)
 	if err != nil {
+		logOnChange("account_models|refused|setup_incomplete|"+provider+"|"+id+"|"+caller,
+			"[ACCOUNT_MODELS] event=refused provider=%s account=%s person=%s reason=setup_incomplete error=%v", provider, id, caller, err)
 		http.Error(w, lister.name+" is still being set up. Try again shortly.", http.StatusServiceUnavailable)
 		return
 	}
 	cacheKey := id + "\x00" + target.Home + "\x00" + spec.command + "\x00" + strings.Join(spec.args, "\x00")
-	forceRefresh := r.URL.Query().Get("refresh") == "true" || r.URL.Query().Get("force") == "true"
 	accountModelCatalog.Lock()
 	cached, fetchedAt := accountModelCatalog.models[cacheKey], accountModelCatalog.fetched[cacheKey]
 	var models []dynamicModelEntry
@@ -124,6 +152,8 @@ func (api *StreamingAPI) handleAccountModelPicker(w http.ResponseWriter, r *http
 			val, _, _ := accountModelFetchGroup.Do(key, func() (any, error) {
 				out, runErr := runProviderAccountCommand(bgCtx, t, s, 20*time.Second)
 				if runErr != nil {
+					logOnChange("account_models|refused|bg_list_failed|"+provider+"|"+id,
+						"[ACCOUNT_MODELS] event=refused provider=%s account=%s reason=list_command_failed error=%v detail=%q", provider, id, runErr, safeProviderText(out))
 					return []dynamicModelEntry(nil), nil
 				}
 				return parse(out), nil
@@ -141,18 +171,28 @@ func (api *StreamingAPI) handleAccountModelPicker(w http.ResponseWriter, r *http
 		}(cacheKey, target, spec, lister.parse)
 	}
 
+	var listErr error
+	var listOutput string
 	if !usedCached {
+		type listResult struct {
+			models []dynamicModelEntry
+			out    string
+			err    error
+		}
 		val, _, _ := accountModelFetchGroup.Do(cacheKey, func() (any, error) {
 			fetchCtx, fetchCancel := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second)
 			defer fetchCancel()
 			out, runErr := runProviderAccountCommand(fetchCtx, target, spec, 20*time.Second)
 			if runErr != nil {
-				return []dynamicModelEntry(nil), nil
+				return listResult{out: out, err: runErr}, nil
 			}
-			return lister.parse(out), nil
+			return listResult{models: lister.parse(out), out: out}, nil
 		})
-		if fetched, ok := val.([]dynamicModelEntry); ok && len(fetched) > 0 {
-			models = append([]dynamicModelEntry(nil), fetched...)
+		if res, ok := val.(listResult); ok {
+			listErr, listOutput = res.err, res.out
+			if len(res.models) > 0 {
+				models = append([]dynamicModelEntry(nil), res.models...)
+			}
 		}
 	}
 	// PLAT-872-64: losing SDK authentication must not erase the account's
@@ -161,13 +201,19 @@ func (api *StreamingAPI) handleAccountModelPicker(w http.ResponseWriter, r *http
 	source, detail := "cli_account", ""
 	accountModelCatalog.Lock()
 	if selectionDisabled {
+		reason := "empty_list"
+		if listErr != nil {
+			reason = "list_command_failed"
+		}
+		logOnChange("account_models|refused|"+reason+"|"+provider+"|"+id+"|"+caller,
+			"[ACCOUNT_MODELS] event=refused provider=%s account=%s person=%s reason=%s error=%v detail=%q", provider, id, caller, reason, listErr, safeProviderText(listOutput))
 		models = append([]dynamicModelEntry(nil), accountModelCatalog.models[cacheKey]...)
-		source, detail = "account_cache", lister.name+" models could not be refreshed. Check this account in Providers."
+		source, detail = "account_cache", lister.name+" models could not be refreshed. Check this account in Settings → AI accounts."
 		if len(models) == 0 {
 			models, source = lister.fallback(), "fallback_metadata"
 		}
 		if configured, ok := cachedProviderAccountConfigured(id); ok && configured != nil && !*configured {
-			detail = lister.name + " — sign in again in Providers. Models are shown for reference."
+			detail = lister.name + " — sign in again in Settings → AI accounts. Models are shown for reference."
 		}
 	} else if !usedCached {
 		accountModelCatalog.models[cacheKey] = append([]dynamicModelEntry(nil), models...)
@@ -176,6 +222,8 @@ func (api *StreamingAPI) handleAccountModelPicker(w http.ResponseWriter, r *http
 	accountModelCatalog.Unlock()
 	allowed, _, err := accountAllowedModels(withModelLimitPerson(r.Context(), caller), provider, id)
 	if err != nil {
+		logOnChange("account_models|refused|policy_unreadable|"+provider+"|"+id+"|"+caller,
+			"[ACCOUNT_MODELS] event=refused provider=%s account=%s person=%s reason=policy_unreadable error=%v", provider, id, caller, err)
 		http.Error(w, "Account model settings could not be loaded. Try again.", http.StatusServiceUnavailable)
 		return
 	}
@@ -187,6 +235,80 @@ func (api *StreamingAPI) handleAccountModelPicker(w http.ResponseWriter, r *http
 	}
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(dynamicModelsResponse{Provider: provider, ModelSelectionMode: "dynamic", Models: lister.choices(filtered), Source: source, Error: detail, SelectionDisabled: selectionDisabled})
+}
+
+// handleRemoteAccountModelPicker fetches an account-listed provider's models from the connected server that
+// owns the company account, avoiding a local CLI/SDK subprocess with a placeholder token on the Mac (#5246).
+func (api *StreamingAPI) handleRemoteAccountModelPicker(w http.ResponseWriter, r *http.Request, provider string, lister accountModelLister, caller string, record storedProviderConnection, forceRefresh bool) {
+	c, err := desktopConnectionFor(record.OwnerUserID, record.ViaConnection)
+	if err != nil {
+		logOnChange("account_models|refused|server_connection_missing|"+provider+"|"+record.ID+"|"+caller,
+			"[ACCOUNT_MODELS] event=refused provider=%s account=%s person=%s via=%s reason=server_connection_missing error=%v", provider, record.ID, caller, record.ViaConnection, err)
+		http.Error(w, "The connected server is not available. Reconnect it in Settings.", http.StatusServiceUnavailable)
+		return
+	}
+	serverName := friendlyServerName(c.Name, c.Server)
+	query := url.Values{}
+	query.Set("latest", "true")
+	query.Set("connection_id", "global:"+provider)
+	if forceRefresh {
+		query.Set("refresh", "true")
+	}
+	endpoint := strings.TrimRight(c.Server, "/") + "/api/llm-config/providers/" + url.PathEscape(provider) + "/models?" + query.Encode()
+	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, endpoint, nil)
+	if err != nil {
+		logOnChange("account_models|refused|remote_request_invalid|"+provider+"|"+record.ID+"|"+caller,
+			"[ACCOUNT_MODELS] event=refused provider=%s account=%s person=%s via=%s reason=remote_request_invalid error=%v", provider, record.ID, caller, record.ViaConnection, err)
+		http.Error(w, "Could not load "+lister.name+" models from "+serverName+".", http.StatusServiceUnavailable)
+		return
+	}
+	resp, err := desktopServerDo(desktopHTTPClient(), record.OwnerUserID, c, req)
+	if err != nil {
+		logOnChange("account_models|refused|remote_unreachable|"+provider+"|"+record.ID+"|"+caller,
+			"[ACCOUNT_MODELS] event=refused provider=%s account=%s person=%s via=%s reason=remote_unreachable error=%v", provider, record.ID, caller, record.ViaConnection, err)
+		http.Error(w, "Could not reach "+serverName+" to load "+lister.name+" models. Check your server connection.", http.StatusServiceUnavailable)
+		return
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+	if resp.StatusCode != http.StatusOK {
+		msg := strings.TrimSpace(string(body))
+		if len(msg) > 300 {
+			msg = msg[:300]
+		}
+		logOnChange("account_models|refused|remote_status|"+provider+"|"+record.ID+"|"+strconv.Itoa(resp.StatusCode),
+			"[ACCOUNT_MODELS] event=refused provider=%s account=%s person=%s via=%s status=%d reason=remote_refused detail=%q", provider, record.ID, caller, record.ViaConnection, resp.StatusCode, safeProviderText(msg))
+		if msg == "" {
+			msg = lister.name + " models could not be loaded from " + serverName + "."
+		}
+		status := resp.StatusCode
+		if status != http.StatusForbidden && status != http.StatusTooManyRequests {
+			status = http.StatusServiceUnavailable
+		}
+		http.Error(w, msg, status)
+		return
+	}
+	var remote dynamicModelsResponse
+	if err := json.Unmarshal(body, &remote); err != nil {
+		logOnChange("account_models|refused|remote_decode_failed|"+provider+"|"+record.ID+"|"+caller,
+			"[ACCOUNT_MODELS] event=refused provider=%s account=%s person=%s via=%s reason=remote_decode_failed error=%v", provider, record.ID, caller, record.ViaConnection, err)
+		http.Error(w, lister.name+" models from "+serverName+" could not be read. Try again.", http.StatusServiceUnavailable)
+		return
+	}
+	if len(record.AllowedModels) > 0 {
+		kept := make([]dynamicModelEntry, 0, len(remote.Models))
+		for _, m := range remote.Models {
+			if modelAllowed(record.AllowedModels, m.ModelID) {
+				kept = append(kept, m)
+			}
+		}
+		remote.Models = kept
+	}
+	logOnChange("account_models|via_server|"+provider+"|"+record.ID+"|"+remote.Source+"|"+strconv.Itoa(len(remote.Models)),
+		"[ACCOUNT_MODELS] event=via_server provider=%s account=%s person=%s via=%s models=%d source=%s disabled=%v",
+		provider, record.ID, caller, record.ViaConnection, len(remote.Models), remote.Source, remote.SelectionDisabled)
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(remote)
 }
 
 var cursorModelVersion = regexp.MustCompile(`[0-9]+`)

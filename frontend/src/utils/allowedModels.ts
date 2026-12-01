@@ -2,9 +2,9 @@
 // empty or absent list means every model. The server enforces the list; this
 // only keeps the pickers from offering what would be refused.
 
-/** Whether the account limits its models. */
+/** Whether the account limits its models. Wildcard "*" means all models are allowed. */
 export function hasModelLimit(allowed?: string[] | null): allowed is string[] {
-  return Array.isArray(allowed) && allowed.length > 0
+  return Array.isArray(allowed) && allowed.length > 0 && !allowed.some(id => id.trim() === '*')
 }
 
 /** The models of `models` the account allows, in their original order. */
