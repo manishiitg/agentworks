@@ -615,7 +615,7 @@ func TestServerUnifiedAgentSharingAndInTeamRow(t *testing.T) {
 	}
 	ownerChat, otherChat := chat("owner", "team:chat:lead"), chat("other", "team:chat:helper")
 	newPrivateChat := chat("other", "team:chat:fresh")
-	crewServerRegisterNewAgentOnlyMe(t.Context(), "team", "other", newPrivateChat.ConversationKey, "Fresh")
+	crewServerRegisterNewAgent(t.Context(), "team", "other", newPrivateChat.ConversationKey, "Fresh")
 
 	ownerCtx, otherCtx := internalBotRequestContext(t.Context(), "owner"), internalBotRequestContext(t.Context(), "other")
 	teamRecord, err := readCrewTeamOrNew("team", "owner")
@@ -654,11 +654,11 @@ func TestServerUnifiedAgentSharingAndInTeamRow(t *testing.T) {
 	if len(otherTab.Reachable) == 0 || !otherTab.Reachable[0].Online || !otherTab.Reachable[0].ChatReadable {
 		t.Fatalf("co-owner tab missing online readable reach row: %+v", otherTab.Reachable)
 	}
-	// New agent registered as Only me is hidden from the owner.
+	// A new agent starts in the Team with a Summaries-only chat (owner, 1 Dec): the owner never gets its chat.
 	ownerTab := crewTeamTabFor(ownerCtx, teamRecord, "owner")
 	for _, a := range ownerTab.Agents {
-		if !a.Mine && a.WatchKey == newPrivateChat.ConversationKey {
-			t.Fatalf("new Only me agent leaked to owner: %+v", a)
+		if !a.Mine && a.WatchKey == newPrivateChat.ConversationKey && crewChatShareReadable(a.ChatShare) {
+			t.Fatalf("new agent's chat readable by the owner: %+v", a)
 		}
 	}
 	// Co-owner shares their agent with Team and starts a standalone Pair session (#5108); owner sees CanPairWrite=true.

@@ -135,9 +135,9 @@ func crewServerProjectSharedInLabel(project string) string {
 	return strings.Join(parts, " · ")
 }
 
-// crewServerRegisterNewAgentOnlyMe registers a newly created agent tab on a server project as Only me in team.json
-// so new server-project agents follow the same default as Mac Teams (owner, 26 Nov & 30 Nov).
-func crewServerRegisterNewAgentOnlyMe(ctx context.Context, project, maker, chatKey, name string) {
+// crewServerRegisterNewAgent registers a newly created agent tab on a server project in team.json with the new-agent default
+// so new server-project agents follow the same default as Mac Teams (owner, 1 Dec: Team, Summaries only).
+func crewServerRegisterNewAgent(ctx context.Context, project, maker, chatKey, name string) {
 	if IsLocalMode() || project == "" || maker == "" || chatKey == "" || !crewLivesOnServer(project) {
 		return
 	}
@@ -155,7 +155,7 @@ func crewServerRegisterNewAgentOnlyMe(ctx context.Context, project, maker, chatK
 	if _, exists := t.registeredAgent(maker, chatKey); exists {
 		return
 	}
-	onlyMe := false
+	onlyMe := crewTeamDefaultInTeam(nil) // new agents start shared with the Team, chat Summaries only (owner, 1 Dec)
 	tab := crewAgentKeyTab(chatKey)
 	if tab == "" {
 		tab = macDefaultTab

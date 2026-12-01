@@ -155,7 +155,7 @@ type crewTeam struct {
 	// Projects are the online projects in this Team (#3664, crew_team_projects.go), changed only by their own route.
 	Projects []crewTeamProject `json:"projects,omitempty"`
 	// AgentDefaults is how a maker's new agents in an online project start, by their row owner
-	// (project:<id>/<maker>): "whole_team", or absent for Only me (crew_team_online_agents_sharing.go).
+	// (project:<id>/<maker>): "only_me", or absent for the Team default (owner, 1 Dec; crew_team_online_agents_sharing.go).
 	AgentDefaults map[string]string `json:"agent_defaults,omitempty"`
 	Folder        crewTeamFolder    `json:"folder"`
 	// FolderNote is a server/migration-authored setup note, never accepted from a settings caller.

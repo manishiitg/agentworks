@@ -50,7 +50,7 @@ export function ProjectTeamAgents({ teamId, projectId, connection, newAgents, ag
       <button type="button" disabled={busy} onClick={() => void post('online-agents', { project_id: projectId, all_now: 'only_me' })} className="rounded-md border border-border px-2 py-0.5 hover:bg-muted">Only me</button>
     </span>}
     <label className="inline-flex items-center gap-1.5">Your new agents start as
-      <select aria-label="How your new agents start" value={newAgents || 'only_me'} disabled={busy} onChange={event => void post('online-agents', { project_id: projectId, new_agents: event.target.value })} className="h-7 rounded-md border border-border bg-background px-1.5 text-xs">
+      <select aria-label="How your new agents start" value={newAgents || 'whole_team'} disabled={busy} onChange={event => void post('online-agents', { project_id: projectId, new_agents: event.target.value })} className="h-7 rounded-md border border-border bg-background px-1.5 text-xs">
         <option value="only_me">Only me</option><option value="whole_team">Whole Team</option>
       </select>
     </label>

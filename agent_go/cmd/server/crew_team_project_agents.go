@@ -303,7 +303,7 @@ func crewTeamProjectAgents(ctx context.Context, t crewTeam, project, maker strin
 		if waiting {
 			activity, label = "waiting", crewTeamWaitingLabel("its maker", false)
 		}
-		onlyMe := false // a new agent in an online project starts as Only me; its maker shares it (owner, 26 Nov)
+		onlyMe := crewTeamDefaultInTeam(nil) // a new agent in an online project starts shared with the Team (owner, 1 Dec)
 		inTeam := t.agentInTeam(member, record.ConversationKey)
 		if canonInTeam, _, hasCanon := crewServerLinkedTeamRule(project, maker, record.ConversationKey); hasCanon {
 			inTeam = canonInTeam

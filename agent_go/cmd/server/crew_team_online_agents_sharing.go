@@ -48,13 +48,14 @@ func setCrewTeamOnlineAgentsSharing(ctx context.Context, team, project, maker, n
 		return 0, errCrewTeamAgentNotYours
 	}
 	owner := crewTeamProjectMakerID(project, maker)
+	// New agents start in the Team (owner, 1 Dec); only an Only me choice is saved.
 	if newAgents == crewTeamAudienceWholeTeam {
+		delete(t.AgentDefaults, owner)
+	} else if newAgents == crewShareOnlyMe {
 		if t.AgentDefaults == nil {
 			t.AgentDefaults = map[string]string{}
 		}
-		t.AgentDefaults[owner] = crewTeamAudienceWholeTeam
-	} else if newAgents == "only_me" {
-		delete(t.AgentDefaults, owner)
+		t.AgentDefaults[owner] = crewShareOnlyMe
 	}
 	var changed []string
 	if allNow != "" {

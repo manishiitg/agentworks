@@ -52,12 +52,14 @@ func crewTeamDefaultInTeam(choice *bool) bool {
 	if choice != nil {
 		return *choice
 	}
-	return false // a new agent is Only me until its person shares it (owner, 26 Nov)
+	return true // a new agent is shared with the Team (owner, 1 Dec; replaces 26 Nov Only me)
 }
 
-// A new agent's chat is Live: once its person shares it, teammates see the chat (owner, 26 Nov). Agents saved
-// earlier keep their own choice.
-func crewTeamDefaultRule() crewTeamAgentRule { return crewTeamAgentRule{ChatShare: crewChatShareLive} }
+// A new agent's chat is Summaries only: teammates can ask it but not open, read or fork its chat, and the server
+// copy feeds only the daily team digest (owner, 1 Dec; replaces 26 Nov Whole chat). Saved agents keep their choice.
+func crewTeamDefaultRule() crewTeamAgentRule {
+	return crewTeamAgentRule{ChatShare: crewChatShareSummaries}
+}
 
 func assignCrewTeamAgentIDs(t crewTeam, people []crewTeamAgentsPerson) error {
 	return assignCrewTeamAgentIDsWithDefault(t, people, crewOwnerDefaultAgentKey(t.ProjectID))
@@ -161,7 +163,7 @@ func assignCrewTeamAgentIDsWithDefault(t crewTeam, people []crewTeamAgentsPerson
 			record, ok := current.Agents[id]
 			if !ok {
 				id = crewTeamAgentIDPrefix + uuid.NewString()
-				inTeam := crewTeamDefaultInTeam(a.initialInTeam) || current.AgentDefaults[people[i].UserID] == crewTeamAudienceWholeTeam
+				inTeam := crewTeamDefaultInTeam(a.initialInTeam) && current.AgentDefaults[people[i].UserID] != crewShareOnlyMe
 				record = crewTeamRegisteredAgent{ID: id, OwnerID: people[i].UserID, Tab: tab, InTeam: inTeam, Rule: crewTeamDefaultRule()}
 				created = append(created, record)
 				bySource[source] = id
@@ -198,9 +200,9 @@ func assignCrewTeamAgentIDsWithDefault(t crewTeam, people []crewTeamAgentsPerson
 		return err
 	}
 	for _, a := range created {
-		reason := "new_agent"
+		reason := "new_agent_team_default"
 		if !a.InTeam {
-			reason = "explicit_only_me"
+			reason = "only_me_choice"
 		}
 		log.Printf("[TEAM_AGENT_DEFAULT] project=%s actor=%s agent=%s outcome=saved in_team=%t rule=%s reason=%s", current.ProjectID, a.OwnerID, a.ID, a.InTeam, a.Rule.ChatShare, reason)
 	}
