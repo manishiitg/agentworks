@@ -172,6 +172,72 @@ export function teamCatchUp(target: TeamTarget, period: 'day' | 'week', userIds?
   return teamRequest<TeamCatchUpBrief>(target, `/catch-up?${params.toString()}`)
 }
 
+export type TeamMemoryCadence = 'daily' | 'weekdays' | 'weekly'
+
+export type TeamMemoryConfig = {
+  enabled: boolean
+  cadence: TeamMemoryCadence
+  time: string
+  timezone: string
+  period: 'day' | 'week'
+  cron_expression: string
+  runner_user_id?: string
+  runner_name?: string
+  runner_you?: boolean
+  schedule_job_id?: string
+  updated_at?: string
+  updated_by?: string
+  updated_by_name?: string
+  schedule_name: string
+  schedule_message: string
+}
+
+export type TeamMemoryFile = {
+  path: string
+  exists: boolean
+  bytes: number
+  max_bytes: number
+  truncated?: boolean
+  hash?: string
+  author?: string
+  modified_at?: string
+  content?: string
+}
+
+export type TeamMemorySources = {
+  total_people: number
+  active_people: number
+  prs: number
+  decisions: number
+  readable_chats: number
+  meta_only_people: number
+  overlaps: number
+}
+
+export type TeamMemoryDistillBrief = {
+  project_id: string
+  team_name: string
+  period: 'day' | 'week'
+  label: string
+  generated_at: string
+  memory: TeamMemoryFile
+  sources: TeamMemorySources
+  config: TeamMemoryConfig
+  own_agents?: TeamCatchUpOwnAgent[]
+  prompt: string
+}
+
+export function teamMemoryDistill(target: TeamTarget, period: 'day' | 'week' = 'day'): Promise<TeamMemoryDistillBrief> {
+  return teamRequest<TeamMemoryDistillBrief>(target, `/memory/distill?period=${encodeURIComponent(period)}`)
+}
+
+export function saveTeamMemoryConfig(
+  target: TeamTarget,
+  body: { enabled: boolean; cadence?: TeamMemoryCadence; time?: string; timezone?: string; schedule_job_id?: string },
+): Promise<TeamMemoryConfig> {
+  return teamRequest<TeamMemoryConfig>(target, '/memory/config', 'PUT', body)
+}
+
 /** The Team tab as the server writes it for the signed-in person (crew_team_tab.go): every row, and what they may
  * change. Every screen shows it and sends the person's choices; none decides anything itself. */
 export type TeamTabPerson = AvatarFields & { activity?: 'running' | 'waiting'; user_id: string; name: string; note?: 'owner' | 'you' | 'invited'; active: boolean; active_label?: string; can_remove: boolean; you?: boolean; presence?: TeamTabPresence }

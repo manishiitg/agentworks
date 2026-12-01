@@ -36,13 +36,17 @@ type crewTeamSetup struct {
 
 // crewTeamSetupPath: always shared with the Team (crewTeamFolder.holds).
 func crewTeamSetupPath(rel string) bool {
-	return rel == crewTeamSetupFile || rel == crewTeamInstructionsFile || rel == "skills" || strings.HasPrefix(rel, "skills/")
+	return rel == crewTeamSetupFile || rel == crewTeamInstructionsFile || rel == crewTeamMemoryFile || rel == "skills" || strings.HasPrefix(rel, "skills/")
 }
 
 // crewTeamInstructionsFile is the Team part of every agent's instructions (#3041): one file at the Crew root, always
 // shared, read live into each agent's prompt in the Team's Crews. Every Team member may change it like any other Team
 // file (owner, 18 Nov); history keeps each version and who saved it.
 const crewTeamInstructionsFile = projectinstructions.TeamFileName
+
+// crewTeamMemoryFile is the Team's shared durable memory (#5116): synced with every Team and injected live on every
+// turn alongside TEAM_INSTRUCTIONS.md, while root MEMORY.md and memory/ stay strictly personal (crewTeamPrivatePath).
+const crewTeamMemoryFile = projectinstructions.TeamMemoryFileName
 
 func (s crewTeamSetup) encode() []byte {
 	s.SelectedSkills = slices.Clone(s.SelectedSkills)
@@ -210,6 +214,16 @@ func (b crewTeamLocal) importSelectedSkills(team, local []string) []string {
 // commit admitted (only the owner's), never a working folder: web members share a server Crew's folder, so a file
 // written there directly must not reach any prompt (#3041 review). found=false when the Team has none or is off.
 func committedTeamInstructions(project string) (text string, found bool) {
+	return committedTeamFile(project, crewTeamInstructionsFile)
+}
+
+// committedTeamMemory reads team/MEMORY.md from the Team's own committed store on this server, never an uncommitted
+// working folder (#5116). found=false when the Team has none or is off.
+func committedTeamMemory(project string) (text string, found bool) {
+	return committedTeamFile(project, crewTeamMemoryFile)
+}
+
+func committedTeamFile(project, rel string) (text string, found bool) {
 	team, err := readCrewTeam(project)
 	if err != nil {
 		return "", false
@@ -221,7 +235,7 @@ func committedTeamInstructions(project string) (text string, found bool) {
 	if err != nil {
 		return "", false
 	}
-	f, err := openCrewTeamFile(root, crewTeamInstructionsFile)
+	f, err := openCrewTeamFile(root, rel)
 	if err != nil {
 		return "", false
 	}

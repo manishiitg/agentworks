@@ -80,6 +80,29 @@ func resolveRootProjectInstructions(ctx context.Context, user, folder string, pu
 				}
 			}
 		}
+		// Shared Team memory (#5116): synced team/MEMORY.md, injected live beside TEAM_INSTRUCTIONS.md while root
+		// MEMORY.md stays personal. On the server it reads only the Team's committed store (committedTeamMemory).
+		var memContent string
+		var memFound bool
+		var memReadErr error
+		if IsLocalMode() {
+			memContent, memFound, memReadErr = read(projectinstructions.TeamMemoryFileName)
+		} else if project := crewPanelProjectForPath(folder); project != "" {
+			memContent, memFound = committedTeamMemory(project)
+		}
+		if memReadErr != nil {
+			return result, fmt.Errorf("cannot read the Team memory: %w", memReadErr)
+		} else if memFound {
+			if section, cut := projectinstructions.TeamMemorySection(memContent); section != "" {
+				result.Section = strings.TrimSpace(result.Section + "\n\n" + section)
+				result.Files = append(result.Files, projectinstructions.FileStatus{Name: projectinstructions.TeamMemoryFileName, Bytes: len(memContent), Method: "injected"})
+				key := projectinstructions.Key(memContent)
+				result.Key += ":team-memory:" + key
+				if previous, loaded := projectInstructionLogKeys.Swap(resourceRoot+":team-memory", key); !loaded || previous != key {
+					log.Printf("[TEAM_MEMORY] workspace=%q event=applied bytes=%d key=%s cut=%v", resourceRoot, len(memContent), key[:12], cut)
+				}
+			}
+		}
 	}
 	var summary strings.Builder
 	for _, file := range result.Files {
