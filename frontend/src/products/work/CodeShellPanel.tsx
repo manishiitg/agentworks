@@ -15,8 +15,7 @@ import { APP_VERSION } from '../../version'
 import api, { getAuthToken, projectApiBase } from '../../services/api'
 import { useTheme } from '../../hooks/useTheme'
 import { isTerminalPasteShortcut } from '../../utils/interactiveXterm'
-import { RAW_XTERM_FONT_FAMILY, RAW_XTERM_FONT_SIZE, RAW_XTERM_THEMES } from '../../components/TerminalCenter'
-import { SHELL_THEME_KEY, SHELL_THEME_LABELS, nextShellTheme, readShellTheme, shellTheme, type ShellThemeName } from './codeShellTheme'
+import { RAW_XTERM_FONT_FAMILY, RAW_XTERM_FONT_SIZE, RAW_XTERM_THEMES, SHELL_THEME_KEY, SHELL_THEME_LABELS, nextShellTheme, readShellTheme, shellTheme, type ShellThemeName } from './codeShellTheme'
 import {
   SHELL_FONT_SIZE_KEY,
   SHELL_MAX_TABS,

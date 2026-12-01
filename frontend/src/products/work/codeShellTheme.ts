@@ -1,4 +1,30 @@
 import type { ITheme } from '@xterm/xterm'
+import { APPLE_MONO_FONT } from '../../stores/useAppearanceStore'
+
+export const RAW_XTERM_FONT_FAMILY = APPLE_MONO_FONT
+export const RAW_XTERM_FONT_SIZE = 12
+
+// Default retains the original raw-terminal palette. Apple font choice is independent.
+export const DARK_XTERM_THEME: ITheme = {
+  background: '#0b0e14',
+  overviewRulerBorder: '#00000000',
+  scrollbarSliderBackground: '#94a3b838',
+  scrollbarSliderHoverBackground: '#94a3b866',
+  scrollbarSliderActiveBackground: '#94a3b88c',
+}
+
+// Light ANSI colors from the exported Tahoe Clear Light profile; neutral app base.
+export const LIGHT_XTERM_THEME: ITheme = {
+  background: '#fcfcfc', foreground: '#262626', cursor: '#666666',
+  selectionBackground: '#dbeafe', overviewRulerBorder: '#00000000',
+  black: '#2d3840', red: '#b45648', green: '#6caa71', yellow: '#c4ac62',
+  blue: '#5685a8', magenta: '#ad64be', cyan: '#69c6c9', white: '#c1c8cc',
+  brightBlack: '#506573', brightRed: '#df6c5a', brightGreen: '#79be7e', brightYellow: '#e5c872',
+  brightBlue: '#49a2e1', brightMagenta: '#d389e5', brightCyan: '#77e1e5', brightWhite: '#d8e1e7',
+  scrollbarSliderBackground: '#50657338', scrollbarSliderHoverBackground: '#50657366',
+}
+
+export const RAW_XTERM_THEMES: Record<'dark' | 'light', ITheme> = { dark: DARK_XTERM_THEME, light: LIGHT_XTERM_THEME }
 
 // Colour schemes of Code's terminal. "homebrew" is the classic macOS Terminal profile of that name: black, bright green text, a green
 // block cursor. Its blues are lightened a little: the original dark blue (#0000b2) is unreadable on black, and `ls` prints directories in it.
