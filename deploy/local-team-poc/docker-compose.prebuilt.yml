@@ -1,0 +1,129 @@
+# Local Team Tunnel POC — zero-build prebuilt mode (no local Go/Node compile).
+#
+# 1. Fetch a verified release archive into ./prebuilt:
+#      ./fetch-prebuilt.sh <build-tag> <manifest-sha256>
+# 2. Initialize .env:
+#      ./init.sh --public-url https://team.example.com
+# 3. Start with Named Cloudflare Tunnel:
+#      docker compose -f docker-compose.prebuilt.yml --profile cloudflare up -d --build
+#    Or without Cloudflare (localhost / Tailscale Serve):
+#      docker compose -f docker-compose.prebuilt.yml up -d --build
+
+services:
+  workspace:
+    build:
+      context: .
+      dockerfile: Dockerfile.prebuilt
+    platform: linux/amd64
+    restart: unless-stopped
+    cap_add:
+      - SYS_ADMIN
+    environment:
+      PORT: "8080"
+      DOCS_DIR: /app/workspace-docs
+      MULTI_USER_MODE: "true"
+      WORKSPACE_API_TOKEN: ${WORKSPACE_API_TOKEN:?run ./init.sh first}
+    volumes:
+      - ./prebuilt:/opt/agentworks-build:ro
+      - workspace-docs:/app/workspace-docs
+    command: ["/opt/agentworks-build/bin/workspace", "server", "--host", "0.0.0.0", "--port", "8080", "--docs-dir", "/app/workspace-docs"]
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 5s
+
+  agent:
+    build:
+      context: .
+      dockerfile: Dockerfile.prebuilt
+    platform: linux/amd64
+    restart: unless-stopped
+    # Match workspace's root UID inside this isolated POC container so shared
+    # 0700 directories under /app/workspace-docs never hit EACCES.
+    user: "0:0"
+    depends_on:
+      workspace:
+        condition: service_healthy
+    environment:
+      LD_LIBRARY_PATH: /opt/agentworks-build/bin/lib
+      MCP_BRIDGE_BINARY: /opt/agentworks-build/bin/mcpbridge
+      STATIC_DIR: /opt/agentworks-build/frontend
+      MULTI_USER_MODE: "true"
+      AUTH_PROVIDERS: simple
+      AUTH_SECRET: ${AUTH_SECRET:?run ./init.sh first}
+      AUTH_USERS: ${AUTH_USERS:?run ./init.sh first}
+      ADMIN_USERS: ${ADMIN_USERS:-alice}
+      PUBLIC_URL: ${POC_PUBLIC_URL:-http://127.0.0.1:18090}
+      WORKSPACE_API_URL: http://workspace:8080
+      WORKSPACE_API_TOKEN: ${WORKSPACE_API_TOKEN:?run ./init.sh first}
+      WORKSPACE_DOCS_PATH: /app/workspace-docs
+      AGENTWORKS_STATE_ROOT: /app/state
+      VAULT_ENABLED: "false"
+      AGENTWORKS_CREW_SHARED_ROOT: "on"
+      AGENTWORKS_ENABLED_PRODUCT_SURFACES: work,mcp-gateway,knowledgebase,agentworks,bullpen
+      AGENTWORKS_PRODUCTS_AVAILABLE_TO_ALL: work,knowledgebase,mcp-gateway,bullpen
+      AGENTWORKS_ADMIN_ONLY_PRODUCT_SURFACES: ""
+      AGENTWORKS_DEFAULT_PRODUCT_SURFACE: work
+      AGENTWORKS_MCP_BUILDER_ENABLED: "true"
+      APP_NAME: AgentWorks
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+    volumes:
+      - ./prebuilt:/opt/agentworks-build:ro
+      - ./mcp_servers.json:/opt/agentworks-poc/mcp_servers.json:ro
+      - workspace-docs:/app/workspace-docs
+      - agent-state:/app/state
+      - agent-logs:/app/logs
+    command: ["/opt/agentworks-build/bin/agent", "server", "--host", "0.0.0.0", "--port", "8000", "--log-level", "info", "--log-file", "/app/logs/agent.log", "--mcp-config", "/opt/agentworks-poc/mcp_servers.json", "--max-turns", "100"]
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8000/api/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+
+  gateway:
+    build:
+      context: .
+      dockerfile: Dockerfile.prebuilt
+    platform: linux/amd64
+    restart: unless-stopped
+    depends_on:
+      agent:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${POC_GATEWAY_PORT:-18090}:8090"
+    environment:
+      GATEWAY_ADDR: ":8090"
+      AGENT_API_URL: http://agent:8000
+      FRONTEND_DIR: /opt/agentworks-build/frontend
+      AUTH_SECRET: ${AUTH_SECRET:?run ./init.sh first}
+      GATEWAY_SSO_ONLY: "false"
+      GATEWAY_UPSTREAM_WAIT: 30s
+      APP_NAME: AgentWorks
+    volumes:
+      - ./prebuilt:/opt/agentworks-build:ro
+    command: ["/opt/agentworks-build/bin/gateway"]
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8090/api/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 5s
+
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    profiles: ["cloudflare"]
+    restart: unless-stopped
+    depends_on:
+      gateway:
+        condition: service_healthy
+    command: ["tunnel", "--no-autoupdate", "run", "--token", "${CLOUDFLARE_TUNNEL_TOKEN:-}"]
+
+volumes:
+  workspace-docs:
+  agent-state:
+  agent-logs:

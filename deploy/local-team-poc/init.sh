@@ -59,8 +59,8 @@ public_url="${PUBLIC_URL_ARG:-http://127.0.0.1:18090}"
 
 umask 077
 cat > "$ENV_FILE" <<EOF
-PUBLIC_URL=$public_url
-GATEWAY_PORT=18090
+POC_PUBLIC_URL=$public_url
+POC_GATEWAY_PORT=18090
 AUTH_SECRET=$auth_secret
 WORKSPACE_API_TOKEN=$workspace_token
 AUTH_USERS=alice:$alice_pass,bob:$bob_pass,carol:$carol_pass
@@ -81,8 +81,11 @@ Bootstrap accounts (seeded once into config/users.json on first boot):
   carol:         $carol_pass
 
 Next steps:
-  1. Set PUBLIC_URL (and CLOUDFLARE_TUNNEL_TOKEN if using Cloudflare) in $ENV_FILE.
-  2. Start the stack:
+  1. Set POC_PUBLIC_URL (and CLOUDFLARE_TUNNEL_TOKEN if using Cloudflare) in $ENV_FILE.
+  2. Start the stack (build from source):
        Named Cloudflare Tunnel: docker compose --profile cloudflare up -d --build
        Tailscale Serve:         docker compose up -d --build && tailscale serve --bg http://127.0.0.1:18090
+     Or zero-build prebuilt mode (see README.md):
+       ./fetch-prebuilt.sh <build-tag> <manifest-sha256>
+       docker compose -f docker-compose.prebuilt.yml --profile cloudflare up -d --build
 EOF

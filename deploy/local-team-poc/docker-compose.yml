@@ -6,8 +6,9 @@
 # Start with a Named Cloudflare Tunnel sidecar:
 #   docker compose --profile cloudflare up -d --build
 #
-# Ports are bound to 127.0.0.1:${GATEWAY_PORT:-18090} so this stack never
-# collides with a local desktop AgentWorks app.
+# Ports are bound to 127.0.0.1:${POC_GATEWAY_PORT:-18090} and env inputs are
+# prefixed (POC_PUBLIC_URL, POC_GATEWAY_PORT) so shell variables exported by a
+# local desktop AgentWorks app cannot hijack this stack.
 
 services:
   workspace:
@@ -50,7 +51,7 @@ services:
       AUTH_SECRET: ${AUTH_SECRET:?run ./init.sh first}
       AUTH_USERS: ${AUTH_USERS:?run ./init.sh first}
       ADMIN_USERS: ${ADMIN_USERS:-alice}
-      PUBLIC_URL: ${PUBLIC_URL:-http://127.0.0.1:18090}
+      PUBLIC_URL: ${POC_PUBLIC_URL:-http://127.0.0.1:18090}
       WORKSPACE_API_URL: http://workspace:8080
       WORKSPACE_API_TOKEN: ${WORKSPACE_API_TOKEN:?run ./init.sh first}
       WORKSPACE_DOCS_PATH: /app/workspace-docs
@@ -88,7 +89,7 @@ services:
       agent:
         condition: service_healthy
     ports:
-      - "127.0.0.1:${GATEWAY_PORT:-18090}:8090"
+      - "127.0.0.1:${POC_GATEWAY_PORT:-18090}:8090"
     environment:
       GATEWAY_ADDR: ":8090"
       AGENT_API_URL: http://agent:8000
@@ -111,7 +112,7 @@ services:
     depends_on:
       gateway:
         condition: service_healthy
-    command: ["tunnel", "--no-autoupdate", "run", "--token", "${CLOUDFLARE_TUNNEL_TOKEN:?set CLOUDFLARE_TUNNEL_TOKEN in .env}"]
+    command: ["tunnel", "--no-autoupdate", "run", "--token", "${CLOUDFLARE_TUNNEL_TOKEN:-}"]
 
 volumes:
   workspace-docs:

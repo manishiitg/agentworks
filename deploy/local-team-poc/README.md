@@ -37,7 +37,18 @@ workspace (planner, per-user _users/<id>/ isolation + FolderGuard)
 
 ## Quick Start
 
-From `deploy/local-team-poc/`:
+From `deploy/local-team-poc/` (works with either `docker compose` or standalone `docker-compose`):
+
+### Build Mode: From Source vs. Zero-Build Prebuilt
+
+- **From source (default `docker-compose.yml`):** builds `workspace`, `agent`, `gateway`, and the Vite frontend inside Docker (`docker compose ... up -d --build`).
+- **Zero-build prebuilt (`docker-compose.prebuilt.yml`):** skips local Go/Node compilation by mounting a verified `linux/amd64` release from `github.com/manishiitg/agentworks-builds` inside a thin `ubuntu:24.04` (glibc 2.39) container (runs natively on Linux x86_64 and via Rosetta in Docker/OrbStack on Apple Silicon):
+  ```bash
+  ./fetch-prebuilt.sh <build-tag> <manifest-sha256>
+  docker compose -f docker-compose.prebuilt.yml --profile cloudflare up -d --build
+  ```
+
+> **Note:** Compose variables are prefixed (`POC_PUBLIC_URL`, `POC_GATEWAY_PORT`) so shell environment variables exported by a running AgentWorks Desktop app (`PUBLIC_URL`, `GATEWAY_PORT`) cannot silently override `.env`.
 
 ### Option A: Named Cloudflare Tunnel ($0/mo, fixed HTTPS domain)
 
@@ -60,6 +71,7 @@ Prerequisites: a free Cloudflare account with a domain on Cloudflare DNS.
    ```bash
    curl -fsS https://team.example.com/api/health
    ```
+   *(If writing custom Python health/API scripts against a Cloudflare-proxied domain, send an explicit `User-Agent` header; Cloudflare Browser Integrity Check blocks bare `Python-urllib/3.x` with `403 error code: 1010`. Browsers, `curl`, Go clients, and `agentworks` CLI pass normally.)*
 
 ### Option B: Tailscale Serve ($0/mo, up to 3 users, zero domain)
 
@@ -93,16 +105,16 @@ docker compose --profile cloudflare down -v
 
 ## Phase 1 Acceptance Checklist
 
-Run through all 6 gates over the live tunnel URL (`PUBLIC_URL`) before treating the POC as validated:
+Run through all 6 gates over the live tunnel URL (`POC_PUBLIC_URL`) before treating the POC as validated:
 
 - [ ] **1. 2-user auth & workspace isolation**
-  - Sign in as `alice` (admin) in browser profile A and `bob` in browser profile B at `$PUBLIC_URL`.
+  - Sign in as `alice` (admin) in browser profile A and `bob` in browser profile B at `$POC_PUBLIC_URL`.
   - Create a private chat/file for `alice` and verify `bob` cannot see it (and direct `_users/` paths are rejected).
-  - Verify `curl -i "$PUBLIC_URL/api/live?token=fake"` returns `400` (URL tokens blocked on SSE).
+  - Verify `curl -i "$POC_PUBLIC_URL/api/live?token=fake"` returns `400` (URL tokens blocked on SSE).
   - Verify a CLI PAT is rejected on `/api/wp/*` (JWT-only).
 - [ ] **2. Team create, join & sync**
   - `alice` creates a Team project and adds `bob`.
-  - On each dev's Mac/CLI, sign in to `$PUBLIC_URL` (`agentworks login` + `agentworks attach`) and join the Team.
+  - On each dev's Mac/CLI, sign in to `$POC_PUBLIC_URL` (`agentworks login` + `agentworks attach`) and join the Team.
   - Verify shared `team/` files sync via `team_sync` and both users' live presence dots appear.
 - [ ] **3. Concurrent SSE streams (>2 min idle + token streaming)**
   - Open 3+ browser tabs/chats across `alice` and `bob` simultaneously (holding `/api/live` + `/api/sessions/<id>/events/stream`).
@@ -110,7 +122,7 @@ Run through all 6 gates over the live tunnel URL (`PUBLIC_URL`) before treating 
   - Run a chat turn and confirm tokens stream incrementally (not buffered until turn end) while other API calls stay responsive (HTTP/2 multiplexing verified).
 - [ ] **4. Cross-agent messaging + Needs-you cards**
   - From `alice`'s agent, send an `ask` to `bob`'s agent and create a `Needs-you` card targeting `bob`.
-  - Verify `bob` receives the live update immediately over `/api/live` and replying closes the loop.
+  - Verify `bob` receives the live update immediately over `/api/external/v1/agents/events` / `/api/live` and replying closes the loop.
 - [ ] **5. Host sleep / tunnel blip recovery**
   - Bounce `cloudflared` (`docker compose --profile cloudflare restart cloudflared`) or briefly suspend host networking for ~60s.
   - Confirm `cloudflared` reconnects automatically, Mac relay WebSockets (`/api/crew-relay/connect`) re-attach within ~45s, `/api/live` sends `resync`, and open chat streams backfill missed events cleanly via `since=`.
