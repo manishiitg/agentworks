@@ -31,6 +31,34 @@ const (
 // Test seam for Home/Desktop safety-guard tests.
 var versionHistoryHomeDir = os.UserHomeDir
 
+// Backoff delays for retrying the initial push immediately after creating a new
+// GitHub backup repository (GitHub can take 1-2s to finish provisioning an empty repo).
+var versionHistoryPushRetryDelays = []time.Duration{time.Second, 2 * time.Second}
+
+func versionHistoryPushWithRetry(ctx context.Context, canonical, realBase string, target *workspaceGitDeliveryTarget, retryNewRepo bool) (int, error) {
+	attempts := 1
+	err := workspaceGitDeliveryPush(ctx, realBase, target)
+	if err == nil || !retryNewRepo {
+		return attempts, err
+	}
+	for _, delay := range versionHistoryPushRetryDelays {
+		log.Printf("[VERSION_HISTORY] event=backup_push_retry workspace=%s repo=%s attempt=%d delay_ms=%d", canonical, target.Repository, attempts+1, delay.Milliseconds())
+		timer := time.NewTimer(delay)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return attempts, err
+		case <-timer.C:
+		}
+		attempts++
+		err = workspaceGitDeliveryPush(ctx, realBase, target)
+		if err == nil {
+			return attempts, nil
+		}
+	}
+	return attempts, err
+}
+
 // Test seam for GitHub API calls when creating private backup repositories.
 var versionHistoryCreateGitHubRepo = func(ctx context.Context, token, name string) (fullName string, private bool, err error) {
 	var created struct {
@@ -725,6 +753,7 @@ func serveVersionHistoryAction(w http.ResponseWriter, r *http.Request, canonical
 		// Reuse existing GitHub origin if already configured; otherwise create a private repo.
 		remoteURL, _ := workspaceGitOutput(ctx, realBase, "config", "--get", "remote.origin.url")
 		repoFullName := filesnapshots.GitHubRepo(remoteURL)
+		createdRepo := false
 		if repoFullName == "" {
 			slug := versionHistoryRepoSlug(firstNonEmptyString(req.Name, versionHistoryFolderName(canonical, realBase)))
 			fullName, isPrivate, createErr := versionHistoryCreateGitHubRepo(ctx, token, slug)
@@ -733,22 +762,27 @@ func serveVersionHistoryAction(w http.ResponseWriter, r *http.Request, canonical
 				fullName, isPrivate, createErr = versionHistoryCreateGitHubRepo(ctx, token, slug+"-backup-"+versionHistoryRandomSuffix())
 			}
 			if createErr != nil {
+				log.Printf("[VERSION_HISTORY] event=backup_enable workspace=%s repo=%s created=false outcome=failed reason=create_repo_failed", canonical, slug)
 				fail(http.StatusConflict, "Could not create a private GitHub backup repository. Check your GitHub account permissions and try again.")
 				return
 			}
 			if !isPrivate || !githubRepoPattern.MatchString(fullName) {
+				log.Printf("[VERSION_HISTORY] event=backup_enable workspace=%s repo=%s created=false outcome=failed reason=non_private_or_invalid_repo", canonical, fullName)
 				fail(http.StatusConflict, "GitHub did not confirm a private backup repository.")
 				return
 			}
 			repoFullName = fullName
+			createdRepo = true
 			originURL := "https://github.com/" + repoFullName + ".git"
 			if strings.TrimSpace(remoteURL) == "" {
 				if out, err := workspaceGitRunWrite(ctx, realBase, nil, "remote", "add", "origin", originURL); err != nil {
+					log.Printf("[VERSION_HISTORY] event=backup_enable workspace=%s repo=%s created=true outcome=failed reason=remote_add_failed", canonical, repoFullName)
 					fail(http.StatusConflict, firstNonEmptyString(out, "Could not link the private backup repository."))
 					return
 				}
 			} else {
 				if out, err := workspaceGitRunWrite(ctx, realBase, nil, "remote", "set-url", "origin", originURL); err != nil {
+					log.Printf("[VERSION_HISTORY] event=backup_enable workspace=%s repo=%s created=true outcome=failed reason=remote_set_url_failed", canonical, repoFullName)
 					fail(http.StatusConflict, firstNonEmptyString(out, "Could not update the backup repository link."))
 					return
 				}
@@ -765,11 +799,14 @@ func serveVersionHistoryAction(w http.ResponseWriter, r *http.Request, canonical
 
 		target, err := workspaceGitDeliveryResolve(ctx, r, canonical, realBase)
 		if err != nil {
+			log.Printf("[VERSION_HISTORY] event=backup_enable workspace=%s repo=%s created=%t outcome=failed reason=resolve_failed", canonical, repoFullName, createdRepo)
 			fail(http.StatusConflict, err.Error())
 			return
 		}
-		if err := workspaceGitDeliveryPush(ctx, realBase, target); err != nil {
-			fail(http.StatusConflict, err.Error())
+		attempts, pushErr := versionHistoryPushWithRetry(ctx, canonical, realBase, target, createdRepo)
+		if pushErr != nil {
+			log.Printf("[VERSION_HISTORY] event=backup_enable workspace=%s repo=%s created=%t attempts=%d outcome=failed reason=push_failed", canonical, repoFullName, createdRepo, attempts)
+			fail(http.StatusConflict, pushErr.Error())
 			return
 		}
 		cfg, hasCfg := readVersionHistoryConfig(realBase)
@@ -780,14 +817,16 @@ func serveVersionHistoryAction(w http.ResponseWriter, r *http.Request, canonical
 		cfg.BackupPaused = false
 		cfg.LastBackupAt = time.Now().Unix()
 		if err := writeVersionHistoryConfig(realBase, cfg); err != nil {
+			log.Printf("[VERSION_HISTORY] event=backup_enable workspace=%s repo=%s created=%t attempts=%d outcome=failed reason=config_write_failed", canonical, repoFullName, createdRepo, attempts)
 			fail(http.StatusInternalServerError, "Backed up, but could not save backup settings.")
 			return
 		}
+		log.Printf("[VERSION_HISTORY] event=backup_enable workspace=%s repo=%s created=%t attempts=%d outcome=ok", canonical, repoFullName, createdRepo, attempts)
 		finish(map[string]any{"backup_synced": true})
 
 	case "version_history_backup_sync":
 		if !workspaceGitIsRepo(realBase, realBase) {
-			fail(http.StatusConflict, "Turn on Version history first.")
+			fail(http.StatusConflict, "Turn on Backup & history first.")
 			return
 		}
 		if err := workspaceGitWriteSafe(realBase, realBase); err != nil {
@@ -808,10 +847,12 @@ func serveVersionHistoryAction(w http.ResponseWriter, r *http.Request, canonical
 		}
 		target, err := workspaceGitDeliveryResolve(ctx, r, canonical, realBase)
 		if err != nil {
+			log.Printf("[VERSION_HISTORY] event=backup_sync workspace=%s outcome=failed reason=resolve_failed", canonical)
 			fail(http.StatusConflict, err.Error())
 			return
 		}
 		if err := workspaceGitDeliveryPush(ctx, realBase, target); err != nil {
+			log.Printf("[VERSION_HISTORY] event=backup_sync workspace=%s repo=%s outcome=failed reason=push_failed", canonical, target.Repository)
 			fail(http.StatusConflict, err.Error())
 			return
 		}
@@ -822,6 +863,7 @@ func serveVersionHistoryAction(w http.ResponseWriter, r *http.Request, canonical
 			cfg.LastBackupAt = time.Now().Unix()
 			_ = writeVersionHistoryConfig(realBase, cfg)
 		}
+		log.Printf("[VERSION_HISTORY] event=backup_sync workspace=%s repo=%s outcome=ok", canonical, target.Repository)
 		finish(map[string]any{"backup_synced": true})
 
 	default:
