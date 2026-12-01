@@ -55,7 +55,7 @@ func checkCrewTeamRegistries(out io.Writer) error {
 			_, idErr := uuid.Parse(strings.TrimPrefix(id, crewTeamAgentIDPrefix))
 			binding := a.OwnerID + "/" + a.Tab
 			chat := a.OwnerID + "/" + a.ChatKey
-			if idErr != nil || !strings.HasPrefix(id, crewTeamAgentIDPrefix) || id != a.ID || !people[a.OwnerID] || a.OwnerID == "" || a.Tab == "" || a.ChatKey == "" || bindings[binding] || chats[chat] || (a.Place != "mac" && a.Place != "server") {
+			if idErr != nil || !strings.HasPrefix(id, crewTeamAgentIDPrefix) || id != a.ID || !(people[a.OwnerID] || t.memberOrProject(a.OwnerID)) || a.OwnerID == "" || a.Tab == "" || a.ChatKey == "" || bindings[binding] || chats[chat] || (a.Place != "mac" && a.Place != "server") {
 				valid = false
 			}
 			bindings[binding] = true
