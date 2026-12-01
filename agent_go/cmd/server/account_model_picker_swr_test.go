@@ -154,6 +154,10 @@ func TestAccountModelPickerViaServerAndRefusalLogging(t *testing.T) {
 
 	// 1. Missing cursor-agent binary on Mac returns 503 with actionable message and logs reason=runtime_not_installed.
 	t.Setenv("PATH", t.TempDir())
+	oldDirs, oldApps := runtimeFallbackDirs, cursorAppPaths
+	runtimeFallbackDirs = func() []string { return nil }
+	cursorAppPaths = func() []string { return nil }
+	t.Cleanup(func() { runtimeFallbackDirs, cursorAppPaths = oldDirs, oldApps })
 	wMissing := env.do(t, env.api.handleGetProviderModels, http.MethodGet, "/models?latest=true&connection_id="+record.ID, "alice", nil, map[string]string{"provider": "cursor-cli"})
 	if wMissing.Code != http.StatusServiceUnavailable || !strings.Contains(wMissing.Body.String(), "is not installed on this Mac") {
 		t.Fatalf("missing runtime: HTTP %d %q", wMissing.Code, wMissing.Body.String())

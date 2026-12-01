@@ -272,7 +272,7 @@ func runtimeAvailableForProvider(provider string) (string, error) {
 		}
 		return "pi", fmt.Errorf("Pi CLI not found. Install @earendil-works/pi-coding-agent so pi is available on PATH, or install Node.js/npm so npx can run it.")
 	}
-	path, err := exec.LookPath(command)
+	path, err := lookupRuntimeBinary(command)
 	if err != nil {
 		return command, fmt.Errorf("%s not found. Install the CLI so %s is available on the backend PATH.", command, command)
 	}
