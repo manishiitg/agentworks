@@ -25,7 +25,7 @@ import { convertToSlackMarkdown } from '../utils/slackMarkdown'
 import { isDiffFilePath, looksLikeDiffContent } from '../utils/diff'
 import { copyToClipboard } from '../utils/textUtils'
 import { workspaceApi, agentApi } from '../services/api'
-import { openWorkspaceFile, isViewableBinaryFile } from '../utils/openWorkspaceFile'
+import { openWorkspaceFile, isViewableBinaryFile, reloadOpenFile } from '../utils/openWorkspaceFile'
 import { readRawFile, saveEditedFile } from '../utils/editRawFile'
 import { isCodeFile } from '../utils/codeFileLanguage'
 import {
@@ -178,6 +178,20 @@ export function FileContentViewerBody({ headerAction, source, editable = false }
   // Switching to another file ends an edit (an unsaved draft is dropped).
   useEffect(() => { setEdit(null) }, [selectedFile?.path])
   const editingHere = edit !== null && edit.path === selectedFile?.path ? edit : null
+  // View mode reads a file once; read it again when an agent's turn ends or the window comes back,
+  // so an agent's edit shows without reopening the file (#5223). Edit mode reads its own copy.
+  useEffect(() => {
+    if (source || !selectedFile?.path) return
+    const streaming = (tabs: Record<string, { isStreaming?: boolean }>) => Object.keys(tabs).filter(id => tabs[id]?.isStreaming)
+    const unsubscribe = useChatStore.subscribe((state, prev) => {
+      if (state.chatTabs === prev.chatTabs) return
+      if (streaming(prev.chatTabs).some(id => !state.chatTabs[id]?.isStreaming)) void reloadOpenFile('turn_end')
+    })
+    const onFocus = () => { if (document.visibilityState === 'visible') void reloadOpenFile('window_focus') }
+    window.addEventListener('focus', onFocus)
+    document.addEventListener('visibilitychange', onFocus)
+    return () => { unsubscribe(); window.removeEventListener('focus', onFocus); document.removeEventListener('visibilitychange', onFocus) }
+  }, [source, selectedFile?.path])
   const canEdit = editable && !selectedFile?.previewPage && !source && !!selectedFile?.path && !loadingFileContent && !binaryFileData
     && !fileContent.startsWith('data:') && !NON_TEXT_EXTENSIONS.test(selectedFile.path) && !isViewableBinaryFile(selectedFile.name)
   const markdownContentRef = useRef<HTMLDivElement>(null)

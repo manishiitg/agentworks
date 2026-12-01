@@ -1,9 +1,12 @@
 import { expect, it, vi } from 'vitest'
 
 const sizes: Record<string, number> = { 'project/app/server.go': 600_000, 'project/logs/run.log': 600_000, 'project/logs/huge.log': 50_000_000 }
+const smallFiles: Record<string, string> = {}
 vi.mock('../components/files/readPreviewPage', () => ({
   isPagedTextFile: () => true,
-  readPreviewPage: vi.fn(async (path: string, offset = 0) => ({ text: `page at ${offset}`, offset, next: offset + 10, total: sizes[path] })),
+  readPreviewPage: vi.fn(async (path: string, offset = 0) => path in smallFiles
+    ? { text: smallFiles[path], offset: 0, next: smallFiles[path].length, total: smallFiles[path].length }
+    : { text: `page at ${offset}`, offset, next: offset + 10, total: sizes[path] }),
   readLineOffset: vi.fn(async () => 4_000_000),
 }))
 vi.mock('../services/api', () => ({
@@ -11,7 +14,7 @@ vi.mock('../services/api', () => ({
   workspaceApi: {},
 }))
 
-import { openWorkspaceFile } from './openWorkspaceFile'
+import { openWorkspaceFile, reloadOpenFile } from './openWorkspaceFile'
 import { useWorkspaceStore } from '../stores/useWorkspaceStore'
 
 const state = () => useWorkspaceStore.getState()
@@ -30,4 +33,15 @@ it('loads large source whole, pages large logs, and pages a huge file from the l
   await openWorkspaceFile('project/logs/huge.log', 90_000)
   expect(state().fileContent).toBe('')
   expect(state().selectedFile?.previewPage).toMatchObject({ offset: 4_000_000, startLine: 90_000 })
+})
+
+// #5223: view mode kept the text it opened with after an agent edited the file, while Edit showed the new text.
+it('shows an agent edit to the open file when its turn ends', async () => {
+  smallFiles['project/notes.md'] = 'old text'
+  await openWorkspaceFile('project/notes.md')
+  expect(state().fileContent).toBe('old text')
+
+  smallFiles['project/notes.md'] = 'agent edit'
+  await reloadOpenFile('turn_end')
+  expect(state().fileContent).toBe('agent edit')
 })
