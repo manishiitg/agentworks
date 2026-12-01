@@ -49,3 +49,12 @@ it('describes an Antigravity shell step like other shell steps', () => {
   expect(describeToolStep({ name: 'npm test', server: 'agy-cli', args: '{"CommandLine":"npm test"}' }))
     .toMatchObject({ kind: 'run', done: 'Ran npm test', live: 'Running npm test' })
 })
+
+it('describes Antigravity File steps as read, edit, or create from their Path input', () => {
+  expect(describeToolStep({ name: 'File pkg/foo.go', server: 'agy-cli', args: '{"Path":"/repo/pkg/foo.go","StartLine":1,"EndLine":40}' }))
+    .toMatchObject({ kind: 'read', done: 'Read foo.go', live: 'Reading foo.go', files: ['foo.go'] })
+  expect(describeToolStep({ name: 'File pkg/foo.go', server: 'agy-cli', args: '{"Path":"/repo/pkg/foo.go","Target":"old","Replacement":"new"}' }))
+    .toMatchObject({ kind: 'edit', done: 'Edited foo.go', live: 'Editing foo.go', files: ['foo.go'] })
+  expect(describeToolStep({ name: 'File pkg/new.go', server: 'agy-cli', args: '{"Path":"/repo/pkg/new.go","Content":"package pkg"}' }))
+    .toMatchObject({ kind: 'create', done: 'Created new.go', live: 'Writing new.go', files: ['new.go'] })
+})

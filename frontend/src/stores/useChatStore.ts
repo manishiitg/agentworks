@@ -21,7 +21,7 @@ import { useMCPStore } from './useMCPStore'
 import { useLLMStore } from './useLLMStore'
 import { MAX_EVENTS_TO_PROCESS, CLEANUP_THRESHOLD } from '../constants/events'
 import { logger } from '../utils/logger'
-import { compareEventsChronologically, compareEventsReverseChronologically } from '../utils/eventOrdering'
+import { retainEventsWithinCap } from '../utils/eventRetention'
 import { appendStreamingText, looksLikeTerminalScreenText, splitStreamingStatusAndText } from '../utils/streamingStatus'
 import { coalesceThinkingDeltas } from '../utils/thinkingDeltas'
 
@@ -297,64 +297,6 @@ function addTabEventsBatched(sessionId: string, events: PollingEvent[]) {
   }
 }
 
-// Helper function to identify important events that should always be retained
-// These events provide critical context and should not be removed during cleanup
-const shouldRetainEvent = (event: PollingEvent): boolean => {
-  if (!event.type) return false
-
-  const importantTypes = [
-    // Error events - always keep for debugging
-    'agent_error',
-    'conversation_error',
-    'orchestrator_agent_error',
-    'workflow_error',
-    // Completion/end events - always keep
-    'unified_completion',
-    'conversation_end',
-    'context_cancelled',
-    'orchestrator_end',
-    'agent_end',
-    // Start events - keep for context
-    'conversation_start',
-    // Human feedback events - critical for workflow
-    'request_human_feedback',
-    'blocking_human_feedback',
-    'plan_approval',
-    // User input - keep for conversation context
-    'user_message',
-    // Tool events - keep for understanding what happened
-    'tool_call',
-    'tool_result',
-    // LLM output - keep final generation results
-    'llm_generation_end',
-    // Workflow execution events
-    'pre_validation_completed',
-    'routing_evaluated',
-    'batch_execution_canceled',
-    'todo_task_route_selected',
-    'todo_task_step_completed',
-    'learn_code_script_execution',
-    // Delegation structural events - must survive for sub-agent cards
-    'delegation_start',
-    'delegation_end',
-    // Orchestrator agent boundaries - must survive for step collapse/expand
-    'orchestrator_agent_start',
-    'orchestrator_agent_end',
-    // Background owners - required by tree event continuity
-    'background_agent_started',
-    'background_agent_completed',
-    'background_agent_terminated',
-    'coding_agent_background_task',
-		'coding_agent_native_activity',
-    'coding_agent_question',
-    'context_compaction',
-    'chat_model_changed',
-    'chat_forked',
-    'chat_fork_created'
-  ]
-  return importantTypes.includes(event.type)
-}
-
 // Tab session status type
 export interface TabSessionStatus {
   status: string | null
@@ -572,31 +514,15 @@ const getDefaultTabConfig = (mode: 'workflow' | 'multi-agent' = 'multi-agent'): 
   }
 }
 
-// Helper function to cleanup old events while retaining important ones
-const cleanupOldEvents = (events: PollingEvent[]): PollingEvent[] => {
+// Helper function to cleanup old events while protecting the latest turn and important history
+const cleanupOldEvents = (events: PollingEvent[], sessionId?: string): PollingEvent[] => {
   if (events.length <= MAX_EVENTS) return events
-  
-  // Separate important and regular events
-  const important = events.filter(shouldRetainEvent)
-  const regular = events.filter(e => !shouldRetainEvent(e))
-  
-  // Trim important events if they exceed MAX_EVENTS
-  let trimmedImportant = important
-  if (important.length > MAX_EVENTS) {
-    // Keep only the newest MAX_EVENTS important events
-    trimmedImportant = important
-      .sort(compareEventsReverseChronologically)
-      .slice(0, MAX_EVENTS)
-  }
-  
-  // Calculate budget for regular events (clamped to 0)
-  const budget = Math.max(0, MAX_EVENTS - trimmedImportant.length)
-  
-  // Keep latest regular events within budget
-  const keepRegular = budget > 0 ? regular.slice(-budget) : []
-  
-  // Combine and sort by timestamp
-  return trimLargeRetainedEvents([...trimmedImportant, ...keepRegular].sort(compareEventsChronologically))
+  const { events: retained, latestTurnKept, droppedDiagnosticNative } = retainEventsWithinCap(events, MAX_EVENTS)
+  logger.debug(
+    'Memory',
+    `[EVENT_RETENTION] event=cleanup session=${sessionId || 'unknown'} before=${events.length} after=${retained.length} latest_turn=${latestTurnKept} dropped_diagnostic_native=${droppedDiagnosticNative}`,
+  )
+  return trimLargeRetainedEvents(retained)
 }
 
 export interface ChatState extends StoreActions {
@@ -1324,8 +1250,7 @@ export const useChatStore = create<ChatState>()(
           // Trigger cleanup if threshold exceeded
           let finalEvents = newEvents
           if (newEvents.length >= CLEANUP_THRESHOLD) {
-            logger.debug('Memory', `Cleaning up events for session ${sessionId}: ${newEvents.length} -> ${MAX_EVENTS}`)
-            finalEvents = cleanupOldEvents(newEvents)
+            finalEvents = cleanupOldEvents(newEvents, sessionId)
           }
           
           return {
@@ -1493,8 +1418,7 @@ export const useChatStore = create<ChatState>()(
           let finalEvents = deduped
           let didCleanup = false
           if (deduped.length >= CLEANUP_THRESHOLD) {
-            logger.debug('Memory', `Cleaning up events for session ${sessionId}: ${deduped.length} -> ${MAX_EVENTS}`)
-            finalEvents = cleanupOldEvents(deduped)
+            finalEvents = cleanupOldEvents(deduped, sessionId)
             didCleanup = true
             // Rebuild ID index after cleanup discards events
             tabEventIdSets.set(sessionId, new Set(finalEvents.map(e => e.id).filter(Boolean) as string[]))
@@ -1538,8 +1462,7 @@ export const useChatStore = create<ChatState>()(
           // Trigger cleanup if threshold exceeded
           let finalEvents = retainedEvents
           if (retainedEvents.length >= CLEANUP_THRESHOLD) {
-            logger.debug('Memory', `Cleaning up events for session ${sessionId}: ${retainedEvents.length} -> ${MAX_EVENTS}`)
-            finalEvents = cleanupOldEvents(retainedEvents)
+            finalEvents = cleanupOldEvents(retainedEvents, sessionId)
           }
           // Index only rows still in memory, not every row in a large restore.
           tabEventIdSets.set(sessionId, new Set(finalEvents.map(e => e.id).filter(Boolean) as string[]))
@@ -1676,7 +1599,7 @@ export const useChatStore = create<ChatState>()(
           }
 
           // Keep only recent events and important events using the utility
-          const cleaned = cleanupOldEvents(events)
+          const cleaned = cleanupOldEvents(events, sessionId)
 
           logger.debug('ChatStore', `Cleaned up events for ${sessionId}: ${events.length} -> ${cleaned.length}`)
 

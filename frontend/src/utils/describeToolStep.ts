@@ -81,9 +81,18 @@ function many(count: number, one: string, more: string): string {
 export function describeToolStep({ name, server, args: rawArgs, result }: StepInput): StepDescription {
   const args = parseArgs(rawArgs)
   // An MCP tool can arrive as mcp__<server>__<tool>; the tool part is what it does.
-  // Antigravity names a shell step by its command text; its input carries CommandLine (and a toolSummary).
-  const n = typeof args.CommandLine === 'string' ? 'run_command' : name.toLowerCase().replace(/^mcp__.*__/, '')
-  const path = arg(args, 'file_path', 'notebook_path', 'path', 'target_file', 'filename')
+  // Antigravity names shell steps by command text (CommandLine) and file steps "File <path>" (Path/Target/Content).
+  const agyTool = typeof args.CommandLine === 'string'
+    ? 'run_command'
+    : typeof args.Path === 'string'
+      ? (typeof args.Target === 'string' || typeof args.Replacement === 'string'
+        ? 'edit_file'
+        : typeof args.Content === 'string'
+          ? 'write_file'
+          : 'read_file')
+      : ''
+  const n = agyTool || name.toLowerCase().replace(/^mcp__.*__/, '')
+  const path = arg(args, 'file_path', 'notebook_path', 'path', 'Path', 'target_file', 'filename')
   const file = path ? fileName(path) : ''
 
   switch (n) {
