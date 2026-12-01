@@ -3,7 +3,7 @@ name: "secure-share-links"
 description: "Share existing workflow files and folders with authenticated links: path rules and the difference between access-controlled sharing and public publishing."
 external: true
 external_tools: ["get_file_link"]
-external_note: "External mapping: get_file_link IS in your catalog: pass exactly one of workflow_id (files:read) or crew_id (crews:read), plus a canonical project-relative path; current project visibility, connection bounds and file guards apply. Its links grant no access; the dashboard tool (action=link) requires dashboards:read and returns authenticated URLs without starting a Run chat. manage_internet_share is not available. Use files download for local copies."
+external_note: "External mapping: get_file_link IS in your catalog: pass exactly one of workflow_id (files:read) or crew_id (crews:read), plus a canonical project-relative path; current project visibility, connection bounds and file guards apply. Its links grant no access; the dashboard tool (action=link) requires dashboards:read and returns authenticated URLs without starting a Run chat. Use files download for local copies."
 ---
 # Secure file and folder share links
 
@@ -61,14 +61,6 @@ The returned URL contains no password, token, or access grant. A
 recipient must sign in to AgentWorks and already have access to the workflow.
 Removing that access also removes their ability to open the link. Never claim
 that creating the link shared the workflow with a recipient.
-
-When the links are local-only and the user explicitly asks to share one over
-the internet, `manage_internet_share` (action `start`) can put this server on
-the internet through a temporary Cloudflare quick tunnel, after which these
-tools return reachable URLs. That exposes the WHOLE server, not one report —
-admin-only, default 1h expiry, links die with the tunnel, and tunnel traffic
-transits Cloudflare. Never start one without the user's explicit request, and
-use the publish flow instead when the user wants durable public distribution.
 
 Use the workflow access tool separately only when the user explicitly asks to
 change who can access the workflow. Use the publish flow instead when the user

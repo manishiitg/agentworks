@@ -103,7 +103,7 @@ func dashboardPublicViewOf(id, title string, artifact bool, record *dashboardPub
 		}
 		return view
 	}
-	view.On, view.URL = true, effectiveShareBaseURL()+"/p/"+record.Code
+	view.On, view.URL = true, publicBaseURL()+"/p/"+record.Code
 	view.Line = "Anyone with this link sees this page as it was on " + dashboardPublicDate(record.UpdatedAt) + "."
 	view.CopyLabel, view.UpdateLabel = "Copy", "Update it"
 	return view
@@ -350,7 +350,7 @@ func (api *StreamingAPI) saveDashboardPublicLink(w http.ResponseWriter, r *http.
 		externalError(w, 409, "public_link_off", "Turn the public link on first.")
 		return
 	}
-	if effectiveShareBaseURL() == "" {
+	if publicBaseURL() == "" {
 		externalError(w, 503, "public_url_missing", "This server has no public address yet, so it can't make a public link.")
 		return
 	}
@@ -428,7 +428,7 @@ func (api *StreamingAPI) registerDashboardPublicRoutes(router *mux.Router) {
 // listed as well for browsers that read it differently.
 func dashboardPublicCSP(code string) string {
 	source := "'self' 'unsafe-inline'"
-	if base := effectiveShareBaseURL(); base != "" {
+	if base := publicBaseURL(); base != "" {
 		source += " " + base + "/p/" + code + "/"
 	}
 	return "sandbox allow-scripts; default-src 'none'; script-src " + source + "; style-src " + source + "; img-src data: blob:; font-src 'self' data: blob:; media-src data: blob:; frame-src data:; connect-src 'none'; form-action 'none'"

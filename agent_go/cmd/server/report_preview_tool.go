@@ -99,7 +99,7 @@ func reportPreviewScreenshotPaths(workspacePath, documentPath, theme, width stri
 // browser still uses the internal API address; result links carry no token and
 // require the recipient's normal sign-in and project access.
 func (api *StreamingAPI) reportPreviewResultBaseURL() string {
-	base := effectiveShareBaseURL()
+	base := publicBaseURL()
 	if base == "" {
 		base = api.GetCodeExecAPIURL()
 	}

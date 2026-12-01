@@ -1504,7 +1504,6 @@ func runServer(cmd *cobra.Command, args []string) {
 	defer stopThisMacConnections()
 	stopMacWaiting := api.startCrewMacWaiting()
 	defer stopMacWaiting()
-	SetShareTunnelServerPort(actualPort)
 
 	api.registerPublicRoutes(router, actualPort)
 
@@ -1582,8 +1581,6 @@ func runServer(cmd *cobra.Command, args []string) {
 	stopGmailInbound()
 	fmt.Printf("✅ Active agent work canceled (%s)\n", time.Since(cancelStart).Round(time.Millisecond))
 
-	// An internet share tunnel must not outlive the server it exposes.
-	StopShareTunnel()
 	closeVoiceService()
 
 	// Stop background discovery
