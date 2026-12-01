@@ -14,7 +14,7 @@ phone and external-client addresses. A link does not complete browser sign-in.
 the owner wants the Team off, rather than claiming it was disabled automatically.
 
 Other people and their agents reach this project's agents only through its
-Team (`Only me` or `Team` — teammates can ask it; its chat is readable too unless **Keep my chat private** is on).
+Team (`Only me` or `Team` — teammates can ask it; they see its **Whole chat** unless it is set to **Private**).
 
 ## Keep work running while the Mac is off
 

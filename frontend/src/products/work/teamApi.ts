@@ -571,8 +571,8 @@ export type CrewShareAsk = { on: boolean; can_change: boolean; fixed?: string; n
   purpose: string; limits: string; needs_setup: boolean; change_ask?: string
   /** Its chat copy on the server: copied (size, when), copying, or why not (crew_share_page.go crewOfflineCopyLine). */
   copy_line?: string
-  /** "Keep my chat private" (owner, 1 Dec): teammates can ask it but not read or fork its chat; private_line explains it as it is now. */
-  chat_private?: boolean; private_line?: string }
+  /** What teammates see of the chat under Team (#5126): Whole chat or Private; chat_private is the saved choice (agent-rule keep_chat_private). */
+  chat_private?: boolean; chat_options?: { value: 'whole' | 'private'; label: string; line: string }[] }
 export type CrewShareAction = { name: string; title: string; line?: string; inputs: string[]; on: boolean; can_change: boolean; fixed?: string; starts: string; who: string }
 /** team/team_key/row/members: an online project's agent, shared in the Team the project is in (crew_share_page.go). */
 export type CrewShareAgent = { key: string; name: string; line?: string; hint?: string; ask?: CrewShareAsk; team?: string; team_key?: string; team_name?: string; row?: TeamTabAgent; members?: TeamTabPerson[] }
