@@ -336,6 +336,16 @@ export type TeamDigestEntry = {
   bytes?: number
 }
 
+export type TeamDigestInstructionsFile = {
+  path: string
+  exists: boolean
+  bytes: number
+  max_bytes: number
+  truncated?: boolean
+  hash?: string
+  content?: string
+}
+
 export type TeamDigestView = {
   project_id: string
   team_name: string
@@ -353,6 +363,7 @@ export type TeamDigestView = {
   decisions_content?: string
   decisions_bytes: number
   decisions_hash?: string
+  instructions?: TeamDigestInstructionsFile
   memory: TeamMemoryFile
   own_agents?: TeamCatchUpOwnAgent[]
   next?: string

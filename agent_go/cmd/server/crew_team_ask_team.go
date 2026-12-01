@@ -346,6 +346,11 @@ func buildAskTeamPrompt(
 	b.WriteString("- Keep the answer short, direct, and grounded in concrete facts (cite PRs, issues, or dates).\n")
 	b.WriteString("- End with ONE short italic source line describing what you read, e.g.: `_Read 3 digests and 4 turns from Dev's QA agent (Whole chat)._`\n")
 
+	if inst := readCrewTeamDigestInstructions(t.ProjectID); inst.Exists {
+		b.WriteString("\n")
+		appendCrewTeamDigestInstructions(&b, inst, false)
+	}
+
 	if len(digests) > 0 {
 		b.WriteString("\n### Daily team digests (newest first)\n")
 		budget := 11000

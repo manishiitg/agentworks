@@ -40,6 +40,7 @@ func crewTeamSetupPath(rel string) bool {
 		rel == crewTeamInstructionsFile ||
 		rel == crewTeamMemoryFile ||
 		rel == crewTeamDecisionsFile ||
+		rel == crewTeamDigestInstructionsFile ||
 		rel == crewTeamDigestsDir ||
 		strings.HasPrefix(rel, crewTeamDigestsDir+"/") ||
 		rel == "skills" ||
@@ -55,11 +56,12 @@ const crewTeamInstructionsFile = projectinstructions.TeamFileName
 // turn alongside TEAM_INSTRUCTIONS.md, while root MEMORY.md and memory/ stay strictly personal (crewTeamPrivatePath).
 const crewTeamMemoryFile = projectinstructions.TeamMemoryFileName
 
-// crewTeamDecisionsFile and crewTeamDigestsDir hold the daily team digest and shared decisions log (#5143),
-// always shared with every Team so teammates and agents can read them directly.
+// crewTeamDecisionsFile, crewTeamDigestInstructionsFile, and crewTeamDigestsDir hold the daily team digest,
+// optional team digest instructions (#5183), and shared decisions log (#5143), always shared with every Team.
 const (
-	crewTeamDecisionsFile = "team/DECISIONS.md"
-	crewTeamDigestsDir    = "team/digests"
+	crewTeamDecisionsFile          = "team/DECISIONS.md"
+	crewTeamDigestInstructionsFile = "team/DIGEST.md"
+	crewTeamDigestsDir             = "team/digests"
 )
 
 func (s crewTeamSetup) encode() []byte {

@@ -1542,6 +1542,8 @@ func buildDeepCatchUpPrompt(
 	b.WriteString("(Omit any empty bullet type; include only active people.)\n\n")
 	b.WriteString("Quiet: <comma-separated names of quiet teammates> (omit if nobody was quiet)\n\n")
 
+	appendCrewTeamDigestInstructions(&b, readCrewTeamDigestInstructions(t.ProjectID), false)
+
 	b.WriteString("---\nCollected Team data (")
 	b.WriteString(since.UTC().Format(time.RFC3339))
 	b.WriteString(" to ")

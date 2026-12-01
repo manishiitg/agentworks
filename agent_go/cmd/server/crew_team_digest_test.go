@@ -420,3 +420,68 @@ func TestTeamDigestFirstCatchUpAndAskTeam(t *testing.T) {
 		t.Fatalf("expected Catch me up view to include persisted Ask run")
 	}
 }
+
+// Protects #5183: optional team/DIGEST.md custom digest instructions.
+// - Always-shared Team file (crewTeamSetupPath)
+// - Bounded at 4 KB with truncation note
+// - Appended after fixed Strict rules with safety-rules-always-win clause in Digest, Catch me up, and Ask the team prompts
+// - Reported on team_sync action=digest view (Instructions.Exists / Bytes / Truncated)
+func TestTeamDigestCustomInstructions(t *testing.T) {
+	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
+	t.Setenv("MULTI_USER_MODE", "true")
+
+	if !crewTeamSetupPath(crewTeamDigestInstructionsFile) {
+		t.Fatal("team/DIGEST.md must be an always-shared Team path")
+	}
+
+	origInstFn := crewTeamDigestInstructionsFn
+	t.Cleanup(func() { crewTeamDigestInstructionsFn = origInstFn })
+
+	team := crewTeam{On: true, ProjectID: "proj-custom-digest", Name: "Core Team", OwnerID: "owner"}
+	now := time.Now().UTC()
+
+	// 1. Absent file -> not included, Exists=false.
+	crewTeamDigestInstructionsFn = func(project string) (string, bool) { return "", false }
+	api := &StreamingAPI{}
+	emptyView := api.buildCrewTeamDigestView(context.Background(), team, nil, "owner", "")
+	if emptyView.Instructions.Exists || emptyView.Instructions.Bytes != 0 || emptyView.Instructions.Path != crewTeamDigestInstructionsFile {
+		t.Fatalf("expected absent instructions view, got %+v", emptyView.Instructions)
+	}
+	emptyDigestPrompt := buildCrewTeamDigestPrompt(team, "2026-12-01", now.Add(-24*time.Hour), now, nil, nil, "", "")
+	if strings.Contains(emptyDigestPrompt, "This team's own digest instructions") {
+		t.Fatal("absent team/DIGEST.md must not add custom instructions section")
+	}
+
+	// 2. Oversized (> 4 KB) file -> bounded, Truncated=true, included AFTER Strict rules in all 3 prompts.
+	oversized := "Focus on customer blockers and release risks.\n" + strings.Repeat("x", crewTeamDigestInstructionsMaxBytes+250)
+	crewTeamDigestInstructionsFn = func(project string) (string, bool) { return oversized, true }
+
+	view := api.buildCrewTeamDigestView(context.Background(), team, nil, "owner", "")
+	if !view.Instructions.Exists || !view.Instructions.Truncated || view.Instructions.Bytes != len(oversized) || len(view.Instructions.Content) > crewTeamDigestInstructionsMaxBytes {
+		t.Fatalf("expected truncated 4 KB instructions view, got exists=%v trunc=%v bytes=%d contentLen=%d",
+			view.Instructions.Exists, view.Instructions.Truncated, view.Instructions.Bytes, len(view.Instructions.Content))
+	}
+
+	digestPrompt := buildCrewTeamDigestPrompt(team, "2026-12-01", now.Add(-24*time.Hour), now, nil, nil, "", "")
+	catchUpPrompt := buildDeepCatchUpPrompt(team, "Today", "entire team", now.Add(-24*time.Hour), now.Add(-24*time.Hour), now, nil, nil, nil, nil)
+	askPrompt := buildAskTeamPrompt(team, "Any blockers?", nil, "", "", nil)
+
+	for name, p := range map[string]string{
+		"digest":   digestPrompt,
+		"catch_up": catchUpPrompt,
+		"ask_team": askPrompt,
+	} {
+		strictIdx := strings.Index(p, "Strict rules:")
+		customIdx := strings.Index(p, "This team's own digest instructions")
+		if strictIdx < 0 || customIdx <= strictIdx {
+			t.Fatalf("%s prompt must place custom instructions AFTER Strict rules (strict=%d custom=%d)", name, strictIdx, customIdx)
+		}
+		if !strings.Contains(p, "Strict rules ALWAYS win") {
+			t.Fatalf("%s prompt must state that Strict rules always win on conflict", name)
+		}
+		if !strings.Contains(p, "Focus on customer blockers and release risks.") || !strings.Contains(p, "[truncated at 4 KB") {
+			t.Fatalf("%s prompt missing custom instructions body or truncation note", name)
+		}
+	}
+}
