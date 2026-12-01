@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { parseTeamCatchUpBlock, teamCatchUpMarkdown, type TeamCatchUpBrief } from '../../components/ui/TeamCatchUpBlock'
 import { Check, Copy, ExternalLink, Loader2, RefreshCw, Sparkles, X } from 'lucide-react'
 import { MarkdownRenderer } from '../../components/ui/MarkdownRenderer'
 import { copyToClipboard } from '../../utils/textUtils'
@@ -11,7 +10,6 @@ import {
   teamFailure,
   type TeamAskTeamRun,
   type TeamCatchUpPeriod,
-  type TeamCatchUpReadAgent,
   type TeamCatchUpRun,
   type TeamCatchUpView,
   type TeamTarget,
@@ -24,191 +22,6 @@ export type CatchUpMemberOption = {
 }
 
 const REQUEST_TIMEOUT_MS = 15_000
-
-type ParsedSource = { label: string; url?: string }
-type ParsedRow = {
-  kind?: 'done' | 'in_progress' | 'blocked' | 'decided'
-  text: string
-  source?: ParsedSource
-}
-type ParsedSection = {
-  heading: string
-  needsYou?: boolean
-  rows: ParsedRow[]
-  extra: string[]
-}
-type ParsedSummary = {
-  structured: boolean
-  needsYou: ParsedRow[]
-  people: ParsedSection[]
-  quietLine?: string
-  extra: string[]
-}
-
-const SOURCE_LINK_RE = /\s*\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)\s*$/
-const SOURCE_CODE_RE = /\s*`([^`]{2,48})`\s*$/
-const KIND_PREFIX_RE = /^\*\*(Done|In progress|Blocked|Decided):?\*\*:?\s*(.*)$/i
-
-function extractSource(raw: string): { text: string; source?: ParsedSource } {
-  const linkMatch = raw.match(SOURCE_LINK_RE)
-  if (linkMatch) {
-    return {
-      text: raw.slice(0, linkMatch.index).trim(),
-      source: { label: linkMatch[1], url: linkMatch[2] },
-    }
-  }
-  const codeMatch = raw.match(SOURCE_CODE_RE)
-  if (codeMatch) {
-    return {
-      text: raw.slice(0, codeMatch.index).trim(),
-      source: { label: codeMatch[1] },
-    }
-  }
-  return { text: raw.trim() }
-}
-
-function parseCatchUpSummary(markdown: string): ParsedSummary {
-  const lines = markdown.split(/\r?\n/)
-  const needsYou: ParsedRow[] = []
-  const people: ParsedSection[] = []
-  const extra: string[] = []
-  let quietLine: string | undefined
-  let current: ParsedSection | null = null
-  let foundSections = 0
-
-  for (const rawLine of lines) {
-    const line = rawLine.trim()
-    if (!line) continue
-    const headingMatch = line.match(/^#{2,3}\s+(.+)$/)
-    if (headingMatch) {
-      foundSections++
-      const title = headingMatch[1].trim()
-      if (/^needs\s+you\b/i.test(title)) {
-        current = { heading: title, needsYou: true, rows: [], extra: [] }
-      } else {
-        current = { heading: title, rows: [], extra: [] }
-        people.push(current)
-      }
-      continue
-    }
-    if (/^quiet\s*:/i.test(line)) {
-      quietLine = line
-      current = null
-      continue
-    }
-    const bulletMatch = line.match(/^[-*]\s+(.+)$/)
-    if (bulletMatch && current) {
-      const body = bulletMatch[1].trim()
-      if (current.needsYou) {
-        const { text, source } = extractSource(body)
-        needsYou.push({ text, source })
-        continue
-      }
-      const kindMatch = body.match(KIND_PREFIX_RE)
-      if (kindMatch) {
-        const rawKind = kindMatch[1].toLowerCase()
-        const kind: ParsedRow['kind'] =
-          rawKind === 'done' ? 'done'
-            : rawKind === 'in progress' ? 'in_progress'
-              : rawKind === 'blocked' ? 'blocked'
-                : 'decided'
-        const { text, source } = extractSource(kindMatch[2])
-        current.rows.push({ kind, text, source })
-      } else {
-        const { text, source } = extractSource(body)
-        current.rows.push({ text, source })
-      }
-      continue
-    }
-    if (current) {
-      current.extra.push(line)
-    } else {
-      extra.push(line)
-    }
-  }
-
-  return {
-    structured: foundSections > 0 && (needsYou.length > 0 || people.some(p => p.rows.length > 0)),
-    needsYou,
-    people,
-    quietLine,
-    extra,
-  }
-}
-
-/** The writer's team-catchup JSON block maps straight onto the card rows; no Markdown guessing. */
-function briefToParsed(brief: TeamCatchUpBrief): ParsedSummary {
-  return {
-    structured: true,
-    needsYou: brief.needsYou.map(i => ({ text: i.text, source: i.source })),
-    people: brief.people.map(p => ({ heading: p.name, rows: p.items.map(i => ({ kind: i.kind, text: i.text, source: i.source })), extra: [] })),
-    quietLine: brief.quiet.length ? `Quiet: ${brief.quiet.join(', ')}` : undefined,
-    extra: [],
-  }
-}
-
-const KIND_STYLE: Record<NonNullable<ParsedRow['kind']>, { label: string; cls: string }> = {
-  done: { label: 'Done', cls: 'text-emerald-600 dark:text-emerald-400' },
-  in_progress: { label: 'In progress', cls: 'text-primary' },
-  blocked: { label: 'Blocked', cls: 'text-destructive' },
-  decided: { label: 'Decided', cls: 'text-purple-600 dark:text-purple-400' },
-}
-
-function personReadSubtitle(personHeading: string, readAgents?: TeamCatchUpReadAgent[]): string {
-  if (!readAgents || readAgents.length === 0) return ''
-  const lower = personHeading.toLowerCase()
-  const matched = readAgents.filter(a => a.owner_name.toLowerCase() === lower || lower.startsWith(a.owner_name.toLowerCase()))
-  if (matched.length === 0) return ''
-  const allPrivate = matched.every(a => a.mode === 'private_status')
-  if (allPrivate) {
-    const names = matched.map(a => a.agent_name).join(', ')
-    return `${names} · Private · status only`
-  }
-  const turns = matched.reduce((sum, a) => sum + (a.turns_read || 0), 0)
-  const macOff = matched.every(a => !a.online)
-  const bits = [`${matched.length} ${matched.length === 1 ? 'agent' : 'agents'}`]
-  if (turns > 0) bits.push(`${turns} ${turns === 1 ? 'turn' : 'turns'}`)
-  if (macOff) bits.push('Mac off')
-  return bits.join(' · ')
-}
-
-function SourcePill({
-  source,
-  onClick,
-}: {
-  source?: ParsedSource
-  onClick?: () => void
-}) {
-  if (!source) return null
-  if (source.url) {
-    return (
-      <a
-        href={source.url}
-        target="_blank"
-        rel="noopener noreferrer"
-        className="ml-auto shrink-0 whitespace-nowrap rounded border border-primary/30 bg-primary/5 px-1.5 py-px text-[10.5px] font-medium text-primary hover:bg-primary/15"
-      >
-        {source.label}
-      </a>
-    )
-  }
-  if (onClick) {
-    return (
-      <button
-        type="button"
-        onClick={onClick}
-        className="ml-auto shrink-0 whitespace-nowrap rounded border border-primary/30 bg-primary/5 px-1.5 py-px text-[10.5px] font-medium text-primary hover:bg-primary/15"
-      >
-        {source.label}
-      </button>
-    )
-  }
-  return (
-    <span className="ml-auto shrink-0 whitespace-nowrap rounded border border-border bg-muted px-1.5 py-px text-[10.5px] text-muted-foreground">
-      {source.label}
-    </span>
-  )
-}
 
 /**
  * Server-owned floating Catch me up card (#5143).
@@ -227,7 +40,6 @@ export function TeamCatchUpModal({
   onClose,
   onOpenAgents,
   onOpenWriterChat,
-  onOpenTeammateAgent,
   onMarkMoved,
   currentWriter,
 }: {
@@ -242,7 +54,6 @@ export function TeamCatchUpModal({
   onClose: () => void
   onOpenAgents?: () => void
   onOpenWriterChat?: (writerId?: string, writerTab?: string) => void
-  onOpenTeammateAgent?: (ownerId: string, agentId: string, watchKey?: string) => void
   onMarkMoved?: () => void
 }) {
   const [period, setPeriod] = useState<TeamCatchUpPeriod>(initialPeriod)
@@ -458,8 +269,6 @@ export function TeamCatchUpModal({
   // Only a loaded view can say nothing is new; a failed load shows its error alone.
   const isIdleNothingNew = !error && !!view && !isRunning && !isDone && !isNothingNewRun && period === 'since_last' && view.new_agents_count === 0 && !showPicker
 
-  const brief = useMemo(() => (run?.summary ? parseTeamCatchUpBlock(run.summary) : null), [run?.summary])
-  const parsedSummary = useMemo(() => (brief ? briefToParsed(brief) : run?.summary ? parseCatchUpSummary(run.summary) : null), [brief, run?.summary])
 
   const togglePerson = (uid: string) => {
     if (selectedIds.length === 0) {
@@ -718,77 +527,10 @@ export function TeamCatchUpModal({
                 {' · '}ready in seconds
               </p>
             )}
-            {parsedSummary?.structured ? (
-              <>
-                {parsedSummary.needsYou.length > 0 && (
-                  <div className="rounded-lg border border-amber-500/35 bg-amber-500/10 p-2.5">
-                    <div className="mb-1.5 text-[10.5px] font-bold uppercase tracking-wider text-amber-700 dark:text-amber-300">
-                      Needs you · {parsedSummary.needsYou.length}
-                    </div>
-                    <div className="space-y-1.5">
-                      {parsedSummary.needsYou.map((item, idx) => (
-                        <div key={idx} className="flex items-baseline gap-2 text-[12.5px]">
-                          <span className="min-w-0 flex-1 text-foreground">{item.text}</span>
-                          <SourcePill source={item.source} />
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                )}
-
-                {parsedSummary.people.map((sec, sIdx) => {
-                  const sub = personReadSubtitle(sec.heading, run.read_agents)
-                  const matchedAgent = (run.read_agents || []).find(
-                    a => a.owner_name.toLowerCase() === sec.heading.toLowerCase() || sec.heading.toLowerCase().startsWith(a.owner_name.toLowerCase()),
-                  )
-                  return (
-                    <div key={sIdx} className="border-t border-border pt-2.5 first:border-t-0 first:pt-0">
-                      <h4 className="mb-1.5 flex flex-wrap items-baseline gap-1.5 text-[13px] font-semibold text-foreground">
-                        <span>{sec.heading}</span>
-                        {sub && <span className="text-[11px] font-normal text-muted-foreground">{sub}</span>}
-                      </h4>
-                      <div className="space-y-1">
-                        {sec.rows.map((row, rIdx) => {
-                          const style = row.kind ? KIND_STYLE[row.kind] : undefined
-                          const canOpenTurn = Boolean(!row.source?.url && row.source && matchedAgent && onOpenTeammateAgent)
-                          return (
-                            <div key={rIdx} className="flex items-baseline gap-2 text-[12.5px]">
-                              {style && <span className={`w-[70px] shrink-0 text-[11px] font-bold ${style.cls}`}>{style.label}</span>}
-                              <span className="min-w-0 flex-1 text-foreground">{row.text}</span>
-                              <SourcePill
-                                source={row.source}
-                                onClick={canOpenTurn && matchedAgent ? () => onOpenTeammateAgent!(matchedAgent.owner_id, matchedAgent.agent_id, matchedAgent.watch_key) : undefined}
-                              />
-                            </div>
-                          )
-                        })}
-                        {sec.extra.length > 0 && (
-                          <div className="pt-1 text-xs">
-                            <MarkdownRenderer content={sec.extra.join('\n')} />
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                  )
-                })}
-
-                {parsedSummary.extra.length > 0 && (
-                  <div className="text-xs">
-                    <MarkdownRenderer content={parsedSummary.extra.join('\n')} />
-                  </div>
-                )}
-
-                {(parsedSummary.quietLine || (run.quiet_people && run.quiet_people.length > 0)) && (
-                  <p className="border-t border-border pt-2 text-[11.5px] text-muted-foreground">
-                    {parsedSummary.quietLine || `Quiet: ${run.quiet_people!.join(', ')} (no shared work in this window)`}
-                  </p>
-                )}
-              </>
-            ) : (
-              <div className="rounded-lg border border-border bg-background p-3 text-sm">
-                <MarkdownRenderer content={run.summary || ''} />
-              </div>
-            )}
+            {/* Owner, 1 Dec: the writer picks the format; the card shows its reply as written, widgets included. */}
+            <div className="rounded-lg border border-border bg-background p-3 text-sm">
+              <MarkdownRenderer content={run.summary || ''} chatElements />
+            </div>
           </div>
         )}
 
@@ -996,7 +738,7 @@ export function TeamCatchUpModal({
               {run.summary && (
                 <button
                   type="button"
-                  onClick={() => void copyOut(brief ? teamCatchUpMarkdown(brief) : run.summary!, 'summary')}
+                  onClick={() => void copyOut(run.summary!, 'summary')}
                   className="inline-flex items-center gap-1 rounded-md border border-border bg-background px-2 py-0.5 text-foreground hover:bg-muted"
                 >
                   <Copy className="h-3 w-3" /> Copy

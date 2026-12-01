@@ -172,11 +172,6 @@ export function WorkContextAccessFooter({
           const tab = own && teamAgentChatTab(teamState, projectId, own.key)
           if (tab) openAgentTab(tab.tabId)
         }}
-        onOpenTeammateAgent={(ownerId, agentId, watchKey) => {
-          const agent = teamState.view?.agents.find(a => !a.mine && a.id === agentId)
-          const key = agent?.watch_key || agent?.key || watchKey
-          if (key) openTeammateAgent(projectId, key, ownerId)
-        }}
       />
     )}
   </div>

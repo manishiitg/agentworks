@@ -1602,17 +1602,9 @@ func buildDeepCatchUpPrompt(
 	b.WriteString("- For Summaries-only agents, rely ONLY on their summary lines in the Daily team digests plus live status/PR metadata. For Private agents, summarize ONLY their status, branch, PR, and CI.\n")
 	b.WriteString("- Keep every line short, concrete, and plain. Every line MUST end with its source link or tag: e.g. `[PR #509](url)`, `[#498](url)`, `` `10:12 turn` ``, or `` `overlap` ``.\n\n")
 
-	// Owner, 1 Dec (#5204): the brief is one JSON block, so the Catch me up card renders it exactly and the writer's
-	// own chat shows it as a single "Catch me up written" line instead of repeating the whole summary.
-	b.WriteString("Format: by default reply with ONLY one fenced code block with the language `team-catchup`, holding JSON in this exact shape (no text before or after it). If this team's own instructions below or the viewer ask for a different format or layout, follow them instead and write plain Markdown; the card then shows it as written.\n")
-	b.WriteString("```team-catchup\n")
-	b.WriteString(`{"needs_you":[{"text":"<anything needing the viewer: review requests, Needs-you cards, overlaps, blockers>","source":{"label":"PR #509","url":"https://..."}}],` + "\n")
-	b.WriteString(` "people":[{"name":"<Person Name>","items":[{"kind":"done|in_progress|blocked|decided","text":"<agent name> <what happened, plain words, no links or markdown>","source":{"label":"PR #509","url":"https://..."}}]}],` + "\n")
-	b.WriteString(` "quiet":["<name of a quiet teammate>"]}` + "\n")
-	b.WriteString("```\n")
-	b.WriteString("- `source` is required on every item: a PR or issue with its url, or a tag without url such as {\"label\":\"10:12 turn\"} or {\"label\":\"overlap\"}.\n")
-	b.WriteString("- `text` is one short plain sentence; never put links, URLs or markdown in it.\n")
-	b.WriteString("- Use empty lists when there is nothing; include only active people.\n\n")
+	// Owner, 1 Dec: no fixed format. The writer picks what fits the request and this team's instructions; the
+	// Catch me up card shows its reply as written (Markdown, and chat widgets when they help).
+	b.WriteString("Format: your choice. Write what fits the viewer's request and this team's instructions below: plain Markdown by default (short headings per person, a Needs you part first when there is one), or chat widgets when a table, timeline or cards make it clearer. The Catch me up card shows your reply exactly as written.\n\n")
 
 	appendCrewTeamDigestInstructions(&b, readCrewTeamDigestInstructions(t.ProjectID), false)
 

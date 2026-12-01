@@ -87,11 +87,6 @@ export function CrewTeamPanel({ scope, projectId, team, panelView='live', onPane
      const tab = own && teamAgentChatTab(team, projectId, own.key)
      if (tab) openAgentTab(tab.tabId)
     }}
-    onOpenTeammateAgent={(ownerId, agentId, watchKey) => {
-     const agent = team.view?.agents.find(a => !a.mine && a.id === agentId)
-     const key = agent?.watch_key || agent?.key || watchKey
-     if (key) openTeammateAgent(projectId, key, ownerId)
-    }}
    />
   )}
  </>
