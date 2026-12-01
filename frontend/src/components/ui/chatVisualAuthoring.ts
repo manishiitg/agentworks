@@ -9,11 +9,13 @@ const fields = {
   cards: chatWidgetSchemas.cards.optional().describe(chatVisualCatalog.data.components.cards.description!),
   sequence: chatWidgetSchemas.sequence.optional().describe('Specialist visual for ordered calls and replies between participants.'),
   swimlane: chatWidgetSchemas.swimlane.optional().describe('Specialist visual for who does each step, grouped into lanes.'),
+  compare: chatWidgetSchemas.compare.optional().describe(chatVisualCatalog.data.components.compare.description!),
+  schema: chatWidgetSchemas.schema.optional().describe(chatVisualCatalog.data.components.schema.description!),
 }
 
 const requestSchema = z.strictObject(fields).refine(
   value => Object.keys(value).length === 1,
-  'Provide exactly one visual: diagram, chart, timeline, cards, sequence or swimlane',
+  'Provide exactly one visual: diagram, chart, timeline, cards, sequence, swimlane, compare or schema',
 )
 
 export function authorVisualInputSchema() {

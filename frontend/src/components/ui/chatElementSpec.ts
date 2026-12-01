@@ -24,6 +24,12 @@ export type SwimlaneStep = { id: string; lane: string; title: string; descriptio
 export type DiagramParticipant = { id: string; title: string }
 export type SequenceMessage = { from: string; to: string; label: string; reply?: boolean }
 
+export type CompareItem = { label: string; value: string; code?: string; tone?: 'neutral' | 'positive' | 'negative' | 'warning' }
+export type CompareColumn = { id: string; title: string; badge?: string; summary?: string; emphasis?: boolean; items: CompareItem[] }
+export type SchemaField = { name: string; type: string; key?: 'pk' | 'fk' | 'unique' | 'index'; nullable?: boolean; note?: string }
+export type SchemaEntity = { id: string; title: string; badge?: string; description?: string; emphasis?: boolean; fields: SchemaField[] }
+export type SchemaRelation = { from: string; to: string; cardinality?: '1:1' | '1:N' | 'N:1' | 'N:M'; label?: string; dashed?: boolean }
+
 export type ChatElement =
   | { type: 'file_changes'; title: string; files: ChatFileChange[] }
   | { type: 'checks'; title: string; checks: ChatCheck[] }
@@ -36,6 +42,8 @@ export type ChatElement =
   | { type: 'swimlane'; title: string; lanes: DiagramParticipant[]; steps: SwimlaneStep[] }
   | { type: 'sequence'; title: string; participants: DiagramParticipant[]; messages: SequenceMessage[] }
   | { type: 'diagram'; title: string; direction: 'vertical' | 'horizontal'; groups?: DiagramGroup[]; nodes: DiagramNode[]; edges: DiagramEdge[] }
+  | { type: 'compare'; title: string; columns: CompareColumn[] }
+  | { type: 'schema'; title: string; direction: 'vertical' | 'horizontal'; entities: SchemaEntity[]; relations: SchemaRelation[] }
 
 const text = (max: number) => z.string().min(1).max(max).refine(value => value.trim().length > 0, 'Use non-blank text')
 const webURL = text(2048).refine(value => {
@@ -119,6 +127,25 @@ export const chatWidgetSchemas = {
   sequence: z.strictObject({ title: text(160), participants: actors,
     messages: z.array(z.strictObject({ from: nodeID, to: nodeID, label: text(120), reply: z.boolean().optional() })).min(1).max(24),
   }).superRefine((value, ctx) => checkReferences(ctx, 'messages', value.messages, ['from', 'to'], value.participants, 'participants')),
+  compare: z.strictObject({ title: text(160),
+    columns: z.array(z.strictObject({
+      id: nodeID, title: text(80), badge: text(32).optional(), summary: text(240).optional(), emphasis: z.boolean().optional(),
+      items: z.array(z.strictObject({
+        label: text(80), value: text(280), code: text(120).optional(), tone: z.enum(['neutral', 'positive', 'negative', 'warning']).optional(),
+      })).min(1).max(12),
+    })).min(2).max(3).superRefine(uniqueIDs),
+  }),
+  schema: z.strictObject({ title: text(160), direction: z.enum(['vertical', 'horizontal']).default('horizontal'),
+    entities: z.array(z.strictObject({
+      id: nodeID, title: text(80), badge: text(32).optional(), description: text(200).optional(), emphasis: z.boolean().optional(),
+      fields: z.array(z.strictObject({
+        name: text(64), type: text(48), key: z.enum(['pk', 'fk', 'unique', 'index']).optional(), nullable: z.boolean().optional(), note: text(120).optional(),
+      })).min(1).max(16),
+    })).min(1).max(12).superRefine(uniqueIDs),
+    relations: z.array(z.strictObject({
+      from: nodeID, to: nodeID, cardinality: z.enum(['1:1', '1:N', 'N:1', 'N:M']).optional(), label: text(60).optional(), dashed: z.boolean().optional(),
+    })).max(24).default([]),
+  }).superRefine((value, ctx) => checkReferences(ctx, 'relations', value.relations, ['from', 'to'], value.entities, 'entities')),
 }
 
 // A deliberately compact chat catalog; registered widgets keep their existing
@@ -136,6 +163,8 @@ export const chatVisualCatalog = defineCatalog(schema, {
     diagram: { props: chatWidgetSchemas.diagram, slots: [], description: 'A flow or architecture with themed nodes and connectors.' },
     swimlane: { props: chatWidgetSchemas.swimlane, slots: [], description: 'Who performs each step, in supplied execution order.' },
     sequence: { props: chatWidgetSchemas.sequence, slots: [], description: 'Ordered calls and replies between named participants.' },
+    compare: { props: chatWidgetSchemas.compare, slots: [], description: 'Side-by-side comparison or Before vs After columns with toned points and optional code cues.' },
+    schema: { props: chatWidgetSchemas.schema, slots: [], description: 'Data model or entity-relationship diagram with typed fields, keys, and relations.' },
   },
   actions: {},
 })

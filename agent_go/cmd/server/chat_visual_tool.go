@@ -34,7 +34,7 @@ func registerChatVisualTool(reg definitionToolRegistrar, appURL func() string, u
 	}
 	schema["maxProperties"] = 2
 	return reg.RegisterCustomTool(chatVisualToolName,
-		"Turn supplied data into one ready-to-paste chat visual. Use proactively when explaining a concept, multi-step flow, architecture, or implementation. Provide exactly one of diagram (supports optional groups, node badge/code cues, and solid/dashed/error/success edges), chart, timeline or cards, or use sequence for calls and replies or swimlane for ordered steps by role. On success copy the entire returned chat-ui block unchanged into your reply with the main facts in prose. If the fields cannot be corrected, give the prose answer. Set image_link to also get a page to screenshot when the person wants the visual as an image file.",
+		"Turn supplied data into one ready-to-paste chat visual. Use proactively when explaining a concept, multi-step flow, architecture, or implementation. Provide exactly one of diagram (groups, node badge/code cues, and solid/dashed/error/success edges), compare (Before/After or side-by-side options), schema (data model / ER entities and relations), chart, timeline or cards, or use sequence for calls and replies or swimlane for ordered steps by role. On success copy the entire returned chat-ui block unchanged into your reply with the main facts in prose. If the fields cannot be corrected, give the prose answer. Set image_link to also get a page to screenshot when the person wants the visual as an image file.",
 		schema, func(ctx context.Context, args map[string]any) (string, error) {
 			imageLink, _ := args["image_link"].(bool)
 			fields := make(map[string]any, len(args))

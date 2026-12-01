@@ -3,6 +3,8 @@ import React, { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, describe, expect, it } from 'vitest'
 import { ChatDiagram } from './ChatDiagram'
+import { ChatCompare } from './ChatCompare'
+import { ChatSchema } from './ChatSchema'
 import { ChatSequence, ChatSwimlane } from './ChatProcessDiagram'
 
 const host = document.createElement('div')
@@ -135,6 +137,39 @@ describe('ChatDiagram responsive width and edge labels', () => {
     expect(host.querySelector('[data-diagram-node="ui"] [data-diagram-node-badge]')?.textContent).toBe('UI')
     expect(host.querySelector('[data-diagram-node="api"] [data-diagram-node-code]')?.textContent).toBe('POST /api/auth')
     expect(Array.from(host.querySelectorAll('[data-diagram-edge-style]')).map(el => el.getAttribute('data-diagram-edge-style'))).toEqual(['dashed', 'success', 'error'])
+  })
+
+  it('renders ChatCompare columns with badges, tones, and code cues', async () => {
+    await act(async () => root.render(<ChatCompare spec={{
+      type: 'compare',
+      title: 'Auth refactor',
+      columns: [
+        { id: 'old', title: 'Before', badge: 'v1', items: [{ label: 'Sessions', value: 'Sticky memory', tone: 'negative' }] },
+        { id: 'new', title: 'After', badge: 'v2', emphasis: true, items: [{ label: 'Sessions', value: 'Stateless JWT', code: 'verifyJWT()', tone: 'positive' }] },
+      ],
+    }} />))
+
+    expect(Array.from(host.querySelectorAll('[data-compare-column]')).map(el => el.getAttribute('data-compare-column'))).toEqual(['old', 'new'])
+    expect(host.querySelector('[data-compare-column="new"] [data-compare-item-code]')?.textContent).toBe('verifyJWT()')
+    expect(Array.from(host.querySelectorAll('[data-compare-item-tone]')).map(el => el.getAttribute('data-compare-item-tone'))).toEqual(['negative', 'positive'])
+  })
+
+  it('renders ChatSchema entities, field keys, and relation labels', async () => {
+    setViewportWidth(960)
+    await act(async () => root.render(<ChatSchema spec={{
+      type: 'schema',
+      title: 'Workspace tables',
+      direction: 'horizontal',
+      entities: [
+        { id: 'projects', title: 'projects', badge: 'Table', fields: [{ name: 'id', type: 'uuid', key: 'pk' }, { name: 'name', type: 'text' }] },
+        { id: 'runs', title: 'runs', badge: 'Table', fields: [{ name: 'id', type: 'uuid', key: 'pk' }, { name: 'project_id', type: 'uuid', key: 'fk', nullable: true }] },
+      ],
+      relations: [{ from: 'projects', to: 'runs', cardinality: '1:N', label: 'has' }],
+    }} />))
+
+    expect(Array.from(host.querySelectorAll('[data-schema-entity]')).map(el => el.getAttribute('data-schema-entity'))).toEqual(['projects', 'runs'])
+    expect(host.querySelector('[data-schema-entity="runs"] [data-schema-field="project_id"]')?.textContent).toContain('project_id?')
+    expect(host.querySelector('[data-schema-relation-label="0"]')?.textContent).toBe('1:N · has')
   })
 })
 

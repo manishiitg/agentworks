@@ -6,6 +6,8 @@ import { ChatImage } from './ChatImage'
 import { ChatChecks, ChatFileChanges } from './ChatDeveloperWidgets'
 import { ChatCards } from './ChatCards'
 import { ChatDiagram } from './ChatDiagram'
+import { ChatCompare } from './ChatCompare'
+import { ChatSchema } from './ChatSchema'
 import { ChatSequence, ChatSwimlane } from './ChatProcessDiagram'
 import { ChatVisualPending, ChatVisualRepairContext, type ChatVisualProps } from './ChatElement'
 import { compileChatVisual } from './chatVisualSpec'
@@ -37,6 +39,8 @@ const { registry } = defineRegistry(chatVisualCatalog, {
     diagram: ({ props }) => <ChatDiagram spec={{ ...props, type: 'diagram' }} />,
     swimlane: ({ props }) => <ChatSwimlane spec={{ ...props, type: 'swimlane' }} />,
     sequence: ({ props }) => <ChatSequence spec={{ ...props, type: 'sequence' }} />,
+    compare: ({ props }) => <ChatCompare spec={{ ...props, type: 'compare' }} />,
+    schema: ({ props }) => <ChatSchema spec={{ ...props, type: 'schema' }} />,
   },
 })
 
