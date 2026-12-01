@@ -43,7 +43,7 @@ export function TeamPanelHeader({view,connection,fallback='Team',selectedPerson,
    {onCatchUp&&<button type="button" aria-label="Catch me up" title={catchUpTitle} onClick={onCatchUp} className="inline-flex h-5 items-center justify-center gap-0.5 rounded px-1 text-muted-foreground hover:bg-muted hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
     {catchUpBusy?<Loader2 aria-hidden="true" className="h-3 w-3 animate-spin text-primary"/>:<Sparkles aria-hidden="true" className={`h-3 w-3 ${catchUpBadge?.has_summary?'text-primary':''}`}/>}
    </button>}
-   <button type="button" aria-label={expanded?'Collapse Team':'Expand Team'} aria-expanded={expanded} onClick={toggle} className="inline-flex shrink-0 items-center gap-1 text-[10px] text-muted-foreground"><span>{working?`${working} working`:'no one working'}</span>{needsCount>0&&<span className="text-amber-700 dark:text-amber-300">· {needsCount} Needs you</span>}{onToggle&&<ChevronRight aria-hidden="true" className={`h-3 w-3 ${expanded?'rotate-90':''}`}/>}</button>
+   <button type="button" aria-label={expanded?'Collapse Team':'Expand Team'} aria-expanded={expanded} onClick={toggle} className="inline-flex shrink-0 items-center gap-1 text-[10px] text-muted-foreground">{working>0&&<span>{working} working</span>}{needsCount>0&&<span className="text-amber-700 dark:text-amber-300">· {needsCount} Needs you</span>}{onToggle&&<ChevronRight aria-hidden="true" className={`h-3 w-3 ${expanded?'rotate-90':''}`}/>}</button>
   </div>
   {more&&<div role="group" aria-label="More Team people" className="absolute left-0 top-full z-20 flex flex-wrap gap-2 rounded-lg border border-border bg-popover p-2">{people.slice(3).map(avatar)}</div>}
  </div>
