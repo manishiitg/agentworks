@@ -101,6 +101,11 @@ matching step; never retry the same command or look for a way around it.
   heap, profiles in `logs/pprof/<time>/` (heap, allocs, goroutines, CPU). If
   the work truly needs one of these, offer Computer use once and enable it
   only when they say yes.
+- Launching a browser `.app` (such as `/Applications/Google Chrome.app`) from
+  the shell: refused by the macOS sandbox (full `.app` bundles abort when
+  `launchservicesd` is blocked). Use the built-in `browser` tool for native
+  Chrome/Edge, or Playwright's `chrome-headless-shell --no-sandbox` (or Docker)
+  for headless rendering from scripts.
 - If none of these covers the need, tell the person exactly which step is blocked
   and what they can do (one command or one setting), rather than saying it failed.
 
