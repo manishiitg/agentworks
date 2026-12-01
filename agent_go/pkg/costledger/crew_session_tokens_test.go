@@ -3,6 +3,7 @@ package costledger
 import (
 	"context"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -208,6 +209,7 @@ func TestVisitProductEntriesKeepsOneProjectFromTheExactTime(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("VisitProductEntries: %v", err)
 	}
+	slices.Sort(got) // stored times sort as text, as in VisitEntries; only the set matters
 	if strings.Join(got, ",") != "at,fraction-after" {
 		t.Fatalf("events = %v, want at and fraction-after", got)
 	}
