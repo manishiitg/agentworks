@@ -179,3 +179,36 @@ func TestCrewSessionWorkTokensMatchesVisitEntriesAndUsesIndex(t *testing.T) {
 		t.Fatalf("expected idx_cost_events_product_time in query plan, got:\n%s", plan.String())
 	}
 }
+
+// The Team overview must count only its own project's events from the exact time, as the full read did.
+func TestVisitProductEntriesKeepsOneProjectFromTheExactTime(t *testing.T) {
+	ledger, err := NewSQLiteLedger(filepath.Join(t.TempDir(), "cost.db"))
+	if err != nil {
+		t.Fatalf("NewSQLiteLedger: %v", err)
+	}
+	defer ledger.Close()
+
+	since := time.Date(2026, 1, 2, 10, 0, 0, 0, time.UTC)
+	mine := Attribution{ProductKind: "crew", ProductID: "proj-1"}
+	for _, e := range []Entry{
+		{EventID: "just-before", Timestamp: since.Add(-time.Millisecond), PromptTokens: 1, Attribution: mine},
+		{EventID: "at", Timestamp: since, PromptTokens: 1, Attribution: mine},
+		{EventID: "fraction-after", Timestamp: since.Add(time.Millisecond), PromptTokens: 1, Attribution: mine},
+		{EventID: "other-project", Timestamp: since.Add(time.Minute), PromptTokens: 1, Attribution: Attribution{ProductKind: "crew", ProductID: "proj-2"}},
+		{EventID: "other-kind", Timestamp: since.Add(time.Minute), PromptTokens: 1, Attribution: Attribution{ProductKind: "code", ProductID: "proj-1"}},
+	} {
+		if err := ledger.Append(e); err != nil {
+			t.Fatalf("Append %s: %v", e.EventID, err)
+		}
+	}
+	var got []string
+	if err := ledger.VisitProductEntries(context.Background(), "crew", "proj-1", since, func(e Entry) error {
+		got = append(got, e.EventID)
+		return nil
+	}); err != nil {
+		t.Fatalf("VisitProductEntries: %v", err)
+	}
+	if strings.Join(got, ",") != "at,fraction-after" {
+		t.Fatalf("events = %v, want at and fraction-after", got)
+	}
+}
