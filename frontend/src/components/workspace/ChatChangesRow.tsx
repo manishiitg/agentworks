@@ -56,6 +56,7 @@ export function sortGitRows(rows: CrewPanelRow[]): CrewPanelRow[] {
  * icon) opens that checkout's files. Open or closed is remembered per project
  * in this browser. */
 const fileCount = (n: number) => n.toLocaleString('en-US')
+const compactFileCount = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(n >= 10000 ? 0 : 1).replace(/\.0$/, '')}k` : String(n))
 // The server's refusals say what to do instead; show them as they are.
 const errorText = (cause: unknown, fallback: string) => (cause as { response?: { data?: { error?: { message?: string } } } })?.response?.data?.error?.message || fallback
 
@@ -68,10 +69,14 @@ export function moveOutMessage(folder: { path: string; files: number }, limit: C
   return `This project folder has about ${fileCount(limit.files)} files, more than the ${fileCount(limit.limit)} replies can track, so not all changes are tracked. The biggest folder is "${folder.path}" (about ${fileCount(folder.files)} files).\n\nI'm thinking of moving "${folder.path}" out of the project. Before doing anything, check what it is and whether anything uses it (scripts, Git worktrees, running work), then suggest what to do: move it next to the project (files action=file_limit, operation=move), delete it if it is scratch, or leave it. Don't move or delete anything until I say so.`
 }
 
-export function FileLimitBox({ limit, workspacePath, onAskAgent, onOpenFolder }: { limit: CrewFileLimit; workspacePath?: string; onAskAgent?: (message: string) => Promise<void>; onOpenFolder?: (path: string) => void }) {
+export function FileLimitBox({ limit, workspacePath, onAskAgent, onOpenFolder, expanded, onToggleExpanded }: { limit: CrewFileLimit; workspacePath?: string; onAskAgent?: (message: string) => Promise<void>; onOpenFolder?: (path: string) => void; expanded?: boolean; onToggleExpanded?: () => void }) {
   const [busy, setBusy] = useState('')
   const [note, setNote] = useState<{ text: string; failed?: boolean } | null>(null)
   const [report, setReport] = useState(limit)
+  const [localExpanded, setLocalExpanded] = useState(false)
+  const [showAllFolders, setShowAllFolders] = useState(false)
+  const isExpanded = expanded ?? localExpanded
+  const toggleExpanded = onToggleExpanded ?? (() => setLocalExpanded(v => !v))
   const askAgent = async (folder: { path: string; files: number }) => {
     if (!onAskAgent) return
     setBusy(folder.path); setNote(null)
@@ -121,27 +126,64 @@ export function FileLimitBox({ limit, workspacePath, onAskAgent, onOpenFolder }:
     } finally { setBusy('') }
   }
   const folders = report.folders ?? []
+  const visibleFolders = showAllFolders ? folders : folders.slice(0, 2)
+  const hiddenCount = folders.length - visibleFolders.length
   if (!report.over) return note ? <p role="status" className="ml-3 mt-1 text-[11px] text-emerald-700 dark:text-emerald-400">{note.text}</p> : null
-  return <section aria-label="Changes not fully tracked" className="ml-3 mt-1 space-y-2 rounded-lg border border-border bg-amber-500/10 p-2.5 text-xs">
-    <h4 className="font-medium">Not all changes are tracked</h4>
-    <p>This project folder has about <b>{fileCount(report.files)}</b> files; replies track up to {fileCount(report.limit)}. Changes in its repositories are still tracked, but edits to files outside them are not shown on replies and can't be undone.</p>
-    {folders.length > 0 && <div>
-      <p className="text-[11px] text-muted-foreground">Biggest folders</p>
-      <ul className="mt-1 divide-y divide-border">{folders.map(folder => <li key={folder.path} className="flex items-center gap-2 py-1.5">
-        {/* The folder opens in Files so the person can see what fills it before moving it. */}
-        <button type="button" disabled={!onOpenFolder} onClick={() => onOpenFolder?.(folder.path)} title={`Open ${folder.path} in Files`} className="group/folder flex min-w-0 flex-1 items-center gap-2 rounded text-left enabled:hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-        <Folder className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
-        <span className="min-w-0 flex-1"><span className="block truncate font-medium group-enabled/folder:group-hover/folder:underline">{folder.path}</span><span className="text-[11px] text-muted-foreground">about {fileCount(folder.files)} files</span></span>
-        </button>
-        {canReveal && <button type="button" title={`Show ${folder.path} in ${revealLabel}`} aria-label={`Show ${folder.path} in ${revealLabel}`} onClick={() => void reveal(folder)} className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-background hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"><FolderOpen className="h-3.5 w-3.5" aria-hidden="true" /></button>}
-        {report.can_fix && onAskAgent && <button type="button" disabled={Boolean(busy)} title="Ask the agent in chat to check this folder and suggest what to do" onClick={() => void askAgent(folder)} className="shrink-0 rounded-md border border-border bg-background px-2 py-0.5 text-[11px] hover:bg-muted disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{busy === folder.path ? 'Asking…' : 'Move out'}</button>}
-        {report.can_fix && workspacePath && <button type="button" disabled={Boolean(busy)} title={`Add /${folder.path}/ to the project's .gitignore so file tracking leaves it out`} onClick={() => void ignore(folder)} className="shrink-0 rounded-md border border-border bg-background px-2 py-0.5 text-[11px] hover:bg-muted disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{busy === `ignore:${folder.path}` ? 'Ignoring…' : 'Ignore'}</button>}
-      </li>)}</ul>
+  return <section aria-label="Changes not fully tracked" className="ml-3 mt-1 rounded-md border border-amber-500/30 bg-muted/40 text-xs">
+    <button
+      type="button"
+      data-testid="file-limit-toggle"
+      aria-expanded={isExpanded}
+      onClick={toggleExpanded}
+      className="flex w-full items-center justify-between gap-2 px-2 py-1.5 text-left text-[11px] hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+    >
+      <span className="flex min-w-0 items-center gap-1.5 truncate">
+        <TriangleAlert className="h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden="true" />
+        <span className="truncate"><strong className="font-medium text-foreground">{fileCount(report.files)}</strong> files <span className="text-muted-foreground">(limit {fileCount(report.limit)})</span></span>
+      </span>
+      <span className="flex shrink-0 items-center gap-1 font-medium text-amber-700 dark:text-amber-400">
+        {report.can_fix ? 'Fix' : 'Details'}
+        <ChevronRight className={`h-3 w-3 transition-transform ${isExpanded ? 'rotate-90' : ''}`} aria-hidden="true" />
+      </span>
+    </button>
+    {isExpanded && <div className="space-y-2 border-t border-border/70 px-2.5 py-2">
+      <p className="text-[11px] leading-4 text-muted-foreground">
+        Replies track up to {fileCount(report.limit)} files. Repo changes are still tracked, but edits outside them can’t be undone.
+      </p>
+      {folders.length > 0 && <div>
+        <p className="text-[11px] font-medium text-muted-foreground">Biggest folders</p>
+        <ul className="mt-1 divide-y divide-border/70">{visibleFolders.map(folder => <li key={folder.path} className="space-y-1.5 py-1.5 first:pt-1 last:pb-0.5">
+          {/* Line 1: full readable folder name + compact count. */}
+          <button type="button" disabled={!onOpenFolder} onClick={() => onOpenFolder?.(folder.path)} title={`Open ${folder.path} in Files`} className="group/folder flex w-full min-w-0 items-center gap-1.5 rounded text-left enabled:hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+            <Folder className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+            <span className="min-w-0 flex-1 truncate text-xs font-medium group-enabled/folder:group-hover/folder:underline">{folder.path}</span>
+            <span className="shrink-0 font-mono text-[11px] tabular-nums text-muted-foreground">{fileCount(folder.files)}</span>
+          </button>
+          {/* Line 2: action buttons on their own row so narrow panels never crush folder names. */}
+          {(canReveal || (report.can_fix && (onAskAgent || workspacePath))) && (
+            <div className="flex flex-wrap items-center gap-1.5 pl-5">
+              {report.can_fix && workspacePath && <button type="button" disabled={Boolean(busy)} title={`Add /${folder.path}/ to the project's .gitignore so file tracking leaves it out`} onClick={() => void ignore(folder)} className="rounded-md border border-border bg-background px-2 py-0.5 text-[11px] hover:bg-muted disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{busy === `ignore:${folder.path}` ? 'Ignoring…' : 'Ignore'}</button>}
+              {report.can_fix && onAskAgent && <button type="button" disabled={Boolean(busy)} title="Ask the agent in chat to check this folder and suggest what to do" onClick={() => void askAgent(folder)} className="rounded-md border border-border bg-background px-2 py-0.5 text-[11px] hover:bg-muted disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{busy === folder.path ? 'Asking…' : 'Move out'}</button>}
+              {canReveal && <button type="button" title={`Show ${folder.path} in ${revealLabel}`} aria-label={`Show ${folder.path} in ${revealLabel}`} onClick={() => void reveal(folder)} className="flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground hover:bg-background hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"><FolderOpen className="h-3.5 w-3.5" aria-hidden="true" /></button>}
+            </div>
+          )}
+        </li>)}</ul>
+        {folders.length > 2 && (
+          <button
+            type="button"
+            data-testid="file-limit-show-more"
+            onClick={() => setShowAllFolders(v => !v)}
+            className="mt-1 text-[11px] font-medium text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            {showAllFolders ? 'Show fewer' : `Show ${hiddenCount} more`}
+          </button>
+        )}
+      </div>}
+      {note && <p role={note.failed ? 'alert' : 'status'} className={`text-[11px] ${note.failed ? 'text-destructive' : 'text-muted-foreground'}`}>{note.text}</p>}
+      {report.can_fix
+        ? <div className="flex flex-wrap items-center gap-2 pt-0.5"><button type="button" disabled={Boolean(busy)} onClick={() => void checkAgain()} className="rounded-md border border-border bg-background px-2 py-0.5 text-[11px] hover:bg-muted disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{busy === 'check' ? 'Checking…' : 'Check again'}</button><span className="text-[11px] text-muted-foreground">Ignore updates .gitignore; Move out asks in chat first.</span></div>
+        : <p className="text-[11px] text-muted-foreground">Only the project owner can move or ignore folders, on their Mac. Ask them, or ask the agent "why aren't all my changes tracked?".</p>}
     </div>}
-    {note && <p role={note.failed ? 'alert' : 'status'} className={note.failed ? 'text-destructive' : 'text-muted-foreground'}>{note.text}</p>}
-    {report.can_fix
-      ? <div className="flex flex-wrap items-center gap-2"><button type="button" disabled={Boolean(busy)} onClick={() => void checkAgain()} className="rounded-md border border-border bg-background px-2 py-0.5 text-[11px] hover:bg-muted disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{busy === 'check' ? 'Checking…' : 'Check again'}</button><span className="text-[11px] text-muted-foreground">Move out asks the agent in chat first. Ignore adds the folder to the project's .gitignore.</span></div>
-      : <p className="text-[11px] text-muted-foreground">Only the project owner can move or ignore folders, on their Mac. Ask them, or ask the agent "why aren't all my changes tracked?".</p>}
   </section>
 }
 
@@ -190,6 +232,7 @@ export function ChatChangesRow({ section, storageKey, onOpen, onTerminal, worksp
   const [vhOffState, setVhOffState] = usePersistentTab(`${storageKey}:vh-off`, 'closed', states)
   const [vhBusy, setVhBusy] = useState('')
   const [vhNote, setVhNote] = useState<{ text: string; failed?: boolean } | null>(null)
+  const [fileLimitOpen, setFileLimitOpen] = useState(false)
   const vh: VersionHistoryStatus | undefined = section?.version_history
   const developerMode = projectMode?.active === true
 
@@ -495,12 +538,12 @@ export function ChatChangesRow({ section, storageKey, onOpen, onTerminal, worksp
       <ChevronRight className={`h-3 w-3 shrink-0 transition-transform ${open ? 'rotate-90' : ''}`} aria-label={open ? 'Hide repositories' : 'Show repositories'} /></span>}>Git</WorkspaceContextRow></div>
     {/* The count is its own button: it opens one review of every file not committed yet, across the project. */}
     {/* Compact like a diff stat ("±12"); the full wording is its name and tooltip. */}
-    {/* The warning opens the Git list, where the box explains it and offers Check again and Move out. */}
-    {section.file_limit?.over && <button type="button" onClick={() => setState(open ? 'closed' : 'open')} aria-expanded={open} title="Changes are not fully tracked: too many files in this project folder. Click to see why and what to do." className="flex shrink-0 items-center gap-1 whitespace-nowrap rounded px-1 py-0.5 text-[11px] font-medium text-amber-600 underline-offset-2 hover:bg-background/40 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring dark:text-amber-400"><TriangleAlert className="h-3 w-3" aria-hidden="true" />not fully tracked</button>}
+    {/* The warning opens the Git list and expands FileLimitBox where Check again, Ignore, and Move out live. */}
+    {section.file_limit?.over && <button type="button" onClick={() => { if (!open) { setState('open'); setFileLimitOpen(true) } else { setFileLimitOpen(v => !v) } }} aria-expanded={open && fileLimitOpen} aria-label="Not fully tracked: too many files in this project folder" title={`Changes are not fully tracked: about ${fileCount(section.file_limit.files)} files (limit ${fileCount(section.file_limit.limit)}). Click to see why and what to do.`} className="flex shrink-0 items-center gap-1 whitespace-nowrap rounded px-1 py-0.5 text-[11px] font-medium text-amber-600 underline-offset-2 hover:bg-background/40 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring dark:text-amber-400"><TriangleAlert className="h-3 w-3 shrink-0" aria-hidden="true" />{compactFileCount(section.file_limit.files)} files</button>}
     {changed && !section.file_limit?.over && <button type="button" onClick={() => onOpen(undefined, true)} aria-label={`${changed}: review them`} title={`${changed} not committed yet. Click to review them.`} className="shrink-0 whitespace-nowrap rounded px-1 py-0.5 font-mono text-[11px] font-medium tabular-nums text-amber-600 underline-offset-2 hover:bg-background/40 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring dark:text-amber-400">±{section.changed}</button>}
     {onTerminal && <button type="button" onClick={onTerminal} aria-label="Open terminal" title="Open a terminal in this project folder (Ctrl+`)" className="flex h-8 w-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-background/40 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"><SquareTerminal className="h-3.5 w-3.5" aria-hidden="true" /></button>}
     </div>
-    {open && section.file_limit?.over && <FileLimitBox key={`${section.file_limit.checked_at}:${section.file_limit.can_fix}`} limit={section.file_limit} workspacePath={workspacePath} onAskAgent={onAskAgent} onOpenFolder={path => onOpen(path, false)} />}
+    {open && section.file_limit?.over && <FileLimitBox key={`${section.file_limit.checked_at}:${section.file_limit.can_fix}`} limit={section.file_limit} workspacePath={workspacePath} onAskAgent={onAskAgent} onOpenFolder={path => onOpen(path, false)} expanded={fileLimitOpen} onToggleExpanded={() => setFileLimitOpen(v => !v)} />}
     {open && githubStrip}
     {open && gitActions}
     {open && emptyDeveloperGit && (

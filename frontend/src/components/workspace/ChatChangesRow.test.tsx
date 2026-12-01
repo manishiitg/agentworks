@@ -122,16 +122,25 @@ it('sorts repositories with edits first, then by latest commit, keeping worktree
 it('#3878: over the file limit the Git row says so; Move out asks the agent in chat, Check again asks the server; teammates get no buttons', async () => {
   ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
   localStorage.clear()
-  const limit = { over: true, files: 14200, limit: 10000, checkouts: 3, folders: [{ path: 'tmp', files: 5000 }, { path: 'downloads', files: 1400 }], checked_at: '', can_fix: true }
+  const limit = { over: true, files: 14200, limit: 10000, checkouts: 3, folders: [{ path: 'tmp', files: 5000 }, { path: 'downloads', files: 1400 }, { path: 'scratch', files: 80 }], checked_at: '', can_fix: true }
   posted.length = 0
   const asked: string[] = []
   const host = document.createElement('div')
   document.body.appendChild(host)
   const root = createRoot(host)
   act(() => root.render(<ChatChangesRow section={{ ...section, changed: 4, file_limit: limit }} workspacePath="Crew/demo" onAskAgent={async message => { asked.push(message) }} storageKey="test.git-limit" onOpen={() => {}} />))
-  expect(host.textContent).toContain('not fully tracked')
+  expect(host.textContent).toContain('14k files')
   expect(host.textContent).not.toContain('±4')
-  expect(host.textContent).toContain('about 14,200 files')
+  expect(host.textContent).toContain('14,200 files')
+  // Compact by default until Fix / warning badge is clicked.
+  expect([...host.querySelectorAll('button')].some(b => b.textContent === 'Move out')).toBe(false)
+  act(() => { host.querySelector<HTMLButtonElement>('[data-testid="file-limit-toggle"]')!.click() })
+  // Top 2 biggest folders shown first; 3rd behind Show 1 more.
+  expect(host.textContent).toContain('tmp')
+  expect(host.textContent).toContain('downloads')
+  expect(host.textContent).not.toContain('scratch')
+  act(() => { host.querySelector<HTMLButtonElement>('[data-testid="file-limit-show-more"]')!.click() })
+  expect(host.textContent).toContain('scratch')
   const move = [...host.querySelectorAll('button')].find(b => b.textContent === 'Move out')!
   await act(async () => { move.click() })
   // Nothing moves from the click: the person and the agent decide in chat.
@@ -186,6 +195,7 @@ it('#3878: Ignore adds the folder to the project .gitignore on the server and co
   document.body.appendChild(host)
   const root = createRoot(host)
   act(() => root.render(<ChatChangesRow section={{ ...section, file_limit: limit }} workspacePath="Crew/demo" onAskAgent={async () => {}} storageKey="test.git-ignore" onOpen={() => {}} />))
+  act(() => { host.querySelector<HTMLButtonElement>('[data-testid="file-limit-toggle"]')!.click() })
   const ignore = [...host.querySelectorAll('button')].find(b => b.textContent === 'Ignore')!
   await act(async () => { ignore.click() })
   expect(posted).toEqual([{ op: 'file_limit_ignore', folder: 'reviews' }])
