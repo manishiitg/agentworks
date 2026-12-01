@@ -51,7 +51,7 @@ export function CrewTeamPanel({ scope, projectId, team, panelView='live', onPane
    // Hidden chat is not a transcript destination (native or app agent).
    // Keep the read-only view selected by admitted ID even when its compact row goes idle.
    // A hidden chat opens in the main chat like any agent (owner, 20 Nov: "ux should be same always"), with its notice and Ask.
-   if(admitted?.address && target && (admitted.chat_share==='agent' || agent?.chat_share==='agent' || agent?.chat_private_line)) {
+   if(admitted?.address && target && (admitted.chat_share==='agent' || admitted.chat_share==='summaries' || agent?.chat_share==='agent' || agent?.chat_share==='summaries' || agent?.chat_private_line)) {
     openTerminalConversation(projectId,target,{id:admitted.agent_id,name:admitted.name,address:admitted.address},false,'app');return
    }
    if(agent) {clickLog(row.id,'chat_opened');openTeammateAgent(projectId,agent.watch_key||agent.key,agent.owner_id);return}

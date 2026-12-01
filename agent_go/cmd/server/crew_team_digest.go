@@ -1,0 +1,1145 @@
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/gorilla/mux"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/fsutil"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/projectinstructions"
+)
+
+// Daily team digest (#5143):
+// One scheduled job per Team (default every day at 08:00; replaces Distill) that reads
+// ONLY new turns since its last run across Whole-chat and Summaries-only agents (skipping
+// Private and Only-me), and writes:
+//   - team/digests/<YYYY-MM-DD>.md (Needs attention, Highlights, per-person Done/In progress/Blocked, Added today)
+//   - team/DECISIONS.md (newest first; who, when, source; duplicates merged)
+//   - team/MEMORY.md (durable team knowledge, <= 16 KB cap)
+// When nothing is new, it writes nothing and spends zero turns.
+
+const (
+	crewTeamDigestStateFile        = "team-digest.json"
+	crewTeamDigestScheduleName     = "Daily team digest"
+	crewTeamDigestMaxTurnsPerAgent = 15
+	crewTeamDigestMaxTurnsTotal    = 100
+	crewTeamDigestMaxPromptRunes   = 32000
+	crewTeamDigestRunTimeout       = 6 * time.Minute
+)
+
+type crewTeamDigestConfig struct {
+	Enabled            bool   `json:"enabled"`
+	Cadence            string `json:"cadence"`                   // "daily" (default), "weekdays", "weekly"
+	Time               string `json:"time"`                      // "08:00" default
+	Timezone           string `json:"timezone"`                  // IANA timezone, default "UTC"
+	CronExpression     string `json:"cron_expression"`           // derived 5-field cron
+	RunnerUserID       string `json:"runner_user_id,omitempty"`  // person whose schedule runs it
+	RunnerProject      string `json:"runner_project,omitempty"`  // online project ID if present, else team project
+	ScheduleJobID      string `json:"schedule_job_id,omitempty"` // real Crew schedule job ID
+	LastRunAt          string `json:"last_run_at,omitempty"`     // RFC3339 watermark for incremental reads
+	LastRunDate        string `json:"last_run_date,omitempty"`   // YYYY-MM-DD
+	LastRunStatus      string `json:"last_run_status,omitempty"` // "running" | "done" | "nothing_new" | "refused" | "failed" | "cancelled"
+	LastRunAgents      int    `json:"last_run_agents,omitempty"`
+	LastRunTurns       int    `json:"last_run_turns,omitempty"`
+	LastDecisionsAdded int    `json:"last_decisions_added,omitempty"`
+	LastFactsAdded     int    `json:"last_facts_added,omitempty"`
+	LastRunDurationMs  int64  `json:"last_run_duration_ms,omitempty"`
+	LastRunError       string `json:"last_run_error,omitempty"`
+	ActiveRunID        string `json:"active_run_id,omitempty"`
+	ActiveInboxID      string `json:"active_inbox_id,omitempty"`
+	ActiveMessageID    string `json:"active_message_id,omitempty"`
+	ActiveWriterName   string `json:"active_writer_name,omitempty"`
+	UpdatedAt          string `json:"updated_at,omitempty"`
+	UpdatedBy          string `json:"updated_by,omitempty"`
+}
+
+type crewTeamDigestPlacement struct {
+	Where             string `json:"where"` // "online_project" | "owner_mac"
+	OnlineProjectID   string `json:"online_project_id,omitempty"`
+	OnlineProjectName string `json:"online_project_name,omitempty"`
+	WhereLine         string `json:"where_line"`
+	PaidBy            string `json:"paid_by"`
+	NoOnlineNote      string `json:"no_online_note,omitempty"`
+	RunnerAddress     string `json:"runner_address,omitempty"`
+	RunnerName        string `json:"runner_name,omitempty"`
+}
+
+type crewTeamDigestAgentCounts struct {
+	WholeChat     int `json:"whole_chat"`
+	SummariesOnly int `json:"summaries_only"`
+	Private       int `json:"private"`
+}
+
+type crewTeamDigestEntry struct {
+	Date       string `json:"date"` // YYYY-MM-DD
+	Path       string `json:"path"` // team/digests/YYYY-MM-DD.md
+	ModifiedAt string `json:"modified_at,omitempty"`
+	Bytes      int    `json:"bytes,omitempty"`
+}
+
+type crewTeamDigestView struct {
+	ProjectID        string                    `json:"project_id"`
+	TeamName         string                    `json:"team_name"`
+	GeneratedAt      string                    `json:"generated_at"`
+	Config           crewTeamDigestConfig      `json:"config"`
+	ScheduleName     string                    `json:"schedule_name"`
+	ScheduleMessage  string                    `json:"schedule_message"`
+	Placement        crewTeamDigestPlacement   `json:"placement"`
+	Counts           crewTeamDigestAgentCounts `json:"counts"`
+	SelectedDate     string                    `json:"selected_date,omitempty"`
+	DigestPath       string                    `json:"digest_path,omitempty"`
+	DigestContent    string                    `json:"digest_content,omitempty"`
+	AvailableDates   []crewTeamDigestEntry     `json:"available_dates"`
+	DecisionsPath    string                    `json:"decisions_path"`
+	DecisionsContent string                    `json:"decisions_content,omitempty"`
+	DecisionsBytes   int                       `json:"decisions_bytes"`
+	Memory           crewTeamMemoryFileView    `json:"memory"`
+	OwnAgents        []crewTeamCatchUpOwnAgent `json:"own_agents,omitempty"`
+	LastPrompt       string                    `json:"last_prompt,omitempty"`
+	Next             string                    `json:"next,omitempty"`
+}
+
+type crewTeamDigestCollectedAgent struct {
+	AgentID       string
+	AgentName     string
+	OwnerID       string
+	OwnerName     string
+	SummariesOnly bool
+	Online        bool
+	Guidance      string
+	Turns         []crewTeamChatTurnView
+	TurnsTotal    int
+	Capped        bool
+	Work          *crewTeamWorkContext
+	Overlaps      []crewTeamOverlap
+	Doing         string
+}
+
+type crewTeamDigestCollectedPerson struct {
+	UserID        string
+	Name          string
+	SummariesOnly bool
+	Agents        []crewTeamDigestCollectedAgent
+}
+
+var (
+	crewTeamDigestMuMap  sync.Map // project -> *sync.Mutex
+	crewTeamDigestCancel sync.Map // project -> cancelEntry
+	// Test seam (nil in production; falls back to crewTeamSyncedChatLines).
+	crewTeamDigestSyncedChatFn func(t crewTeam, a crewTeamRegisteredAgent) (crewTeamChatLines, error)
+)
+
+func crewTeamDigestMutex(project string) *sync.Mutex {
+	v, _ := crewTeamDigestMuMap.LoadOrStore(project, &sync.Mutex{})
+	return v.(*sync.Mutex)
+}
+
+func crewTeamDigestSyncedChat(t crewTeam, a crewTeamRegisteredAgent) (crewTeamChatLines, error) {
+	if crewTeamDigestSyncedChatFn != nil {
+		return crewTeamDigestSyncedChatFn(t, a)
+	}
+	return crewTeamSyncedChatLines(t, a)
+}
+
+func defaultCrewTeamDigestConfig() crewTeamDigestConfig {
+	cfg := crewTeamDigestConfig{
+		Enabled:  false,
+		Cadence:  "daily",
+		Time:     "08:00",
+		Timezone: "UTC",
+	}
+	cfg.CronExpression = crewTeamMemoryCron(cfg.Cadence, cfg.Time)
+	return cfg
+}
+
+func normalizeCrewTeamDigestConfig(in crewTeamDigestConfig) (crewTeamDigestConfig, error) {
+	out := in
+	out.Cadence = strings.ToLower(strings.TrimSpace(out.Cadence))
+	if out.Cadence == "" {
+		out.Cadence = "daily"
+	}
+	switch out.Cadence {
+	case "daily", "weekdays", "weekly":
+	default:
+		return crewTeamDigestConfig{}, fmt.Errorf("Choose a cadence: daily, weekdays, or weekly.")
+	}
+	out.Time = strings.TrimSpace(out.Time)
+	if out.Time == "" {
+		out.Time = "08:00"
+	}
+	if _, _, err := parseHHMM(out.Time); err != nil {
+		return crewTeamDigestConfig{}, fmt.Errorf("Choose a time in HH:MM format (for example 08:00).")
+	}
+	out.Timezone = strings.TrimSpace(out.Timezone)
+	if out.Timezone == "" {
+		out.Timezone = "UTC"
+	}
+	if len(out.Timezone) > 80 || strings.ContainsAny(out.Timezone, "\r\n\x00") {
+		return crewTeamDigestConfig{}, fmt.Errorf("Choose a valid timezone.")
+	}
+	out.CronExpression = crewTeamMemoryCron(out.Cadence, out.Time)
+	out.ScheduleJobID = strings.TrimSpace(out.ScheduleJobID)
+	if len(out.ScheduleJobID) > 200 {
+		out.ScheduleJobID = out.ScheduleJobID[:200]
+	}
+	return out, nil
+}
+
+func readCrewTeamDigestConfig(project string) crewTeamDigestConfig {
+	mu := crewTeamDigestMutex(project)
+	mu.Lock()
+	defer mu.Unlock()
+	return readCrewTeamDigestConfigLocked(project)
+}
+
+func readCrewTeamDigestConfigLocked(project string) crewTeamDigestConfig {
+	cfg := defaultCrewTeamDigestConfig()
+	dir, err := crewTeamDir(project)
+	if err != nil {
+		return cfg
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, crewTeamDigestStateFile))
+	if err != nil {
+		return cfg
+	}
+	var saved crewTeamDigestConfig
+	if json.Unmarshal(raw, &saved) != nil {
+		return cfg
+	}
+	norm, err := normalizeCrewTeamDigestConfig(saved)
+	if err != nil {
+		return cfg
+	}
+	return norm
+}
+
+func updateCrewTeamDigestConfig(project string, fn func(*crewTeamDigestConfig)) (crewTeamDigestConfig, error) {
+	mu := crewTeamDigestMutex(project)
+	mu.Lock()
+	defer mu.Unlock()
+	cfg := readCrewTeamDigestConfigLocked(project)
+	fn(&cfg)
+	dir, err := crewTeamDir(project)
+	if err != nil {
+		return cfg, err
+	}
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return cfg, err
+	}
+	return cfg, fsutil.WriteJSONAtomic(filepath.Join(dir, crewTeamDigestStateFile), cfg, 0600)
+}
+
+func crewTeamDigestSchedulePrompt(teamName string) string {
+	return fmt.Sprintf(
+		"Run the scheduled Daily team digest for Team %q: call `team_sync` with `action=\"digest\"` and `digest_op=\"run\"`. "+
+			"If nothing is new, do nothing. Otherwise write the updated `team/digests/<YYYY-MM-DD>.md`, `team/DECISIONS.md`, and `team/MEMORY.md` strictly from the returned prompt and post a concise 1-line summary.",
+		firstNonEmptyTrimmed(teamName, "Team"),
+	)
+}
+
+func crewTeamDigestPlacementOf(t crewTeam, people []crewTeamAgentsPerson, cfg crewTeamDigestConfig) crewTeamDigestPlacement {
+	// Prefer a linked online project when the Team has one so the digest runs while Macs are off.
+	for _, p := range people {
+		if onlineID, isProject := crewTeamMemberProjectID(p.UserID); isProject {
+			name := strings.TrimSpace(strings.TrimPrefix(p.Name, "Project: "))
+			if name == "" {
+				name = onlineID
+			}
+			var runnerAddr, runnerName string
+			for _, a := range p.Agents {
+				if a.Address != "" && a.InTeam {
+					runnerAddr, runnerName = a.Address, a.Name
+					break
+				}
+			}
+			return crewTeamDigestPlacement{
+				Where:             "online_project",
+				OnlineProjectID:   onlineID,
+				OnlineProjectName: name,
+				WhereLine:         fmt.Sprintf("On the online project %s · runs while Macs are off", name),
+				PaidBy:            "The online project's AI account",
+				RunnerAddress:     runnerAddr,
+				RunnerName:        runnerName,
+			}
+		}
+	}
+	if len(t.Projects) > 0 {
+		name := firstNonEmptyTrimmed(t.Projects[0].Name, t.Projects[0].ProjectID)
+		return crewTeamDigestPlacement{
+			Where:             "online_project",
+			OnlineProjectID:   t.Projects[0].ProjectID,
+			OnlineProjectName: name,
+			WhereLine:         fmt.Sprintf("On the online project %s · runs while Macs are off", name),
+			PaidBy:            "The online project's AI account",
+		}
+	}
+	return crewTeamDigestPlacement{
+		Where:        "owner_mac",
+		WhereLine:    fmt.Sprintf("The owner's Mac at %s if it's on, otherwise the next time it opens", firstNonEmptyTrimmed(cfg.Time, "08:00")),
+		PaidBy:       "The Team owner's AI account",
+		NoOnlineNote: "Then the owner's agent reads Summaries-only chats. The Share card says so before anyone picks Summaries only.",
+	}
+}
+
+func crewTeamDigestCountsOf(t crewTeam) crewTeamDigestAgentCounts {
+	var counts crewTeamDigestAgentCounts
+	for _, a := range t.Agents {
+		if !a.InTeam {
+			continue
+		}
+		if _, isProject := crewTeamMemberProjectID(a.OwnerID); isProject {
+			continue
+		}
+		switch {
+		case crewChatShareReadable(a.Rule.ChatShare):
+			counts.WholeChat++
+		case crewChatShareSummariesOnly(a.Rule.ChatShare):
+			counts.SummariesOnly++
+		default:
+			counts.Private++
+		}
+	}
+	return counts
+}
+
+var crewTeamDigestDateRe = regexp.MustCompile(`^(\d{4}-\d{2}-\d{2})\.md$`)
+
+// listCrewTeamDigestEntries returns committed team/digests/YYYY-MM-DD.md entries sorted newest first.
+func listCrewTeamDigestEntries(project string) []crewTeamDigestEntry {
+	state, err := readCrewTeamCurrentState(project)
+	if err != nil {
+		return []crewTeamDigestEntry{}
+	}
+	prefix := crewTeamDigestsDir + "/"
+	entries := []crewTeamDigestEntry{}
+	for rel, v := range state.Versions {
+		if v.File == nil || !strings.HasPrefix(rel, prefix) {
+			continue
+		}
+		base := strings.TrimPrefix(rel, prefix)
+		m := crewTeamDigestDateRe.FindStringSubmatch(base)
+		if len(m) != 2 {
+			continue
+		}
+		entries = append(entries, crewTeamDigestEntry{
+			Date:       m[1],
+			Path:       rel,
+			ModifiedAt: v.ModifiedAt,
+			Bytes:      int(v.File.Size),
+		})
+	}
+	sort.Slice(entries, func(i, j int) bool {
+		return entries[i].Date > entries[j].Date
+	})
+	return entries
+}
+
+// committedTeamDigestsSince returns committed digest contents on or after the date of `since` (newest first, capped).
+func committedTeamDigestsSince(project string, since time.Time, maxDays int) []struct {
+	Date    string
+	Path    string
+	Content string
+} {
+	if maxDays <= 0 {
+		maxDays = 7
+	}
+	sinceDate := since.UTC().Format("2006-01-02")
+	entries := listCrewTeamDigestEntries(project)
+	var out []struct {
+		Date    string
+		Path    string
+		Content string
+	}
+	for _, e := range entries {
+		if len(out) >= maxDays {
+			break
+		}
+		if sinceDate != "" && e.Date < sinceDate {
+			continue
+		}
+		if content, ok := committedTeamFile(project, e.Path); ok && strings.TrimSpace(content) != "" {
+			out = append(out, struct {
+				Date    string
+				Path    string
+				Content string
+			}{Date: e.Date, Path: e.Path, Content: content})
+		}
+	}
+	return out
+}
+
+func (api *StreamingAPI) buildCrewTeamDigestView(ctx context.Context, t crewTeam, people []crewTeamAgentsPerson, viewer, wantDate string) crewTeamDigestView {
+	cfg := readCrewTeamDigestConfig(t.ProjectID)
+	placement := crewTeamDigestPlacementOf(t, people, cfg)
+	counts := crewTeamDigestCountsOf(t)
+	entries := listCrewTeamDigestEntries(t.ProjectID)
+
+	selectedDate := strings.TrimSpace(wantDate)
+	if selectedDate == "" && len(entries) > 0 {
+		selectedDate = entries[0].Date
+	}
+	digestPath := ""
+	digestContent := ""
+	if selectedDate != "" && crewTeamDigestDateRe.MatchString(selectedDate+".md") {
+		digestPath = crewTeamDigestsDir + "/" + selectedDate + ".md"
+		if text, ok := committedTeamFile(t.ProjectID, digestPath); ok {
+			digestContent = text
+		}
+	}
+
+	decisionsContent, _ := committedTeamFile(t.ProjectID, crewTeamDecisionsFile)
+	mem := readCrewTeamMemoryFileView(t.ProjectID)
+	own := crewTeamCatchUpOwnAgentsOf(t, people, viewer)
+
+	return crewTeamDigestView{
+		ProjectID:        t.ProjectID,
+		TeamName:         firstNonEmptyTrimmed(t.Name, "Team"),
+		GeneratedAt:      time.Now().UTC().Format(time.RFC3339),
+		Config:           cfg,
+		ScheduleName:     crewTeamDigestScheduleName,
+		ScheduleMessage:  crewTeamDigestSchedulePrompt(t.Name),
+		Placement:        placement,
+		Counts:           counts,
+		SelectedDate:     selectedDate,
+		DigestPath:       digestPath,
+		DigestContent:    digestContent,
+		AvailableDates:   entries,
+		DecisionsPath:    crewTeamDecisionsFile,
+		DecisionsContent: decisionsContent,
+		DecisionsBytes:   len(decisionsContent),
+		Memory:           mem,
+		OwnAgents:        own,
+	}
+}
+
+// GET /api/crew-teams/{project}/digest?date=YYYY-MM-DD
+func (api *StreamingAPI) handleCrewTeamDigest(w http.ResponseWriter, r *http.Request) {
+	claims := GetUserFromContext(r.Context())
+	project := mux.Vars(r)["project"]
+	if !crewTeamClaims(claims, project, false) {
+		log.Printf("[TEAM_DIGEST] project=%s event=refused reason=forbidden", project)
+		externalError(w, http.StatusForbidden, "team_forbidden", "Open this Team from your own AgentWorks account.")
+		return
+	}
+	t, err := readCrewTeam(project)
+	if err != nil || !crewTeamReachOpen(t, claims.UserID) {
+		log.Printf("[TEAM_DIGEST] project=%s viewer=%s event=refused reason=not_member", project, claims.UserID)
+		externalError(w, http.StatusNotFound, "team_not_found", "This Team isn't open to you.")
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	people := teamAgentsByPerson(r.Context(), t, claims.UserID)
+	view := api.buildCrewTeamDigestView(r.Context(), t, people, claims.UserID, r.URL.Query().Get("date"))
+	externalJSON(w, view)
+}
+
+// GET / PUT /api/crew-teams/{project}/digest/config
+func (api *StreamingAPI) handleCrewTeamDigestConfig(w http.ResponseWriter, r *http.Request) {
+	claims := GetUserFromContext(r.Context())
+	project := mux.Vars(r)["project"]
+	if !crewTeamClaims(claims, project, r.Method == http.MethodPut) {
+		log.Printf("[TEAM_DIGEST] project=%s event=refused reason=forbidden", project)
+		externalError(w, http.StatusForbidden, "team_forbidden", "Open this Team from your own AgentWorks account.")
+		return
+	}
+	t, err := readCrewTeam(project)
+	if err != nil || !crewTeamReachOpen(t, claims.UserID) {
+		log.Printf("[TEAM_DIGEST] project=%s viewer=%s event=refused reason=not_member", project, claims.UserID)
+		externalError(w, http.StatusNotFound, "team_not_found", "This Team isn't open to you.")
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	if r.Method == http.MethodGet {
+		externalJSON(w, readCrewTeamDigestConfig(project))
+		return
+	}
+
+	var req struct {
+		Enabled       *bool  `json:"enabled,omitempty"`
+		Cadence       string `json:"cadence,omitempty"`
+		Time          string `json:"time,omitempty"`
+		Timezone      string `json:"timezone,omitempty"`
+		ScheduleJobID string `json:"schedule_job_id,omitempty"`
+	}
+	if r.Body != nil {
+		raw, rerr := io.ReadAll(io.LimitReader(r.Body, 16<<10))
+		if rerr != nil || json.Unmarshal(raw, &req) != nil {
+			externalError(w, http.StatusBadRequest, "invalid_config", "Invalid Daily digest settings.")
+			return
+		}
+	}
+	prev := readCrewTeamDigestConfig(project)
+	next := prev
+	if req.Enabled != nil {
+		next.Enabled = *req.Enabled
+	}
+	if strings.TrimSpace(req.Cadence) != "" {
+		next.Cadence = req.Cadence
+	}
+	if strings.TrimSpace(req.Time) != "" {
+		next.Time = req.Time
+	}
+	if strings.TrimSpace(req.Timezone) != "" {
+		next.Timezone = req.Timezone
+	}
+	if strings.TrimSpace(req.ScheduleJobID) != "" {
+		next.ScheduleJobID = req.ScheduleJobID
+	}
+	norm, err := normalizeCrewTeamDigestConfig(next)
+	if err != nil {
+		log.Printf("[TEAM_DIGEST] project=%s actor=%s event=refused reason=invalid_config", project, claims.UserID)
+		externalError(w, http.StatusBadRequest, "invalid_config", err.Error())
+		return
+	}
+	if norm.Enabled {
+		norm.RunnerUserID = claims.UserID
+	}
+	norm.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
+	norm.UpdatedBy = claims.UserID
+
+	saved, err := updateCrewTeamDigestConfig(project, func(c *crewTeamDigestConfig) {
+		*c = norm
+	})
+	if err != nil {
+		log.Printf("[TEAM_DIGEST] project=%s actor=%s event=config_save_failed error=%q", project, claims.UserID, err.Error())
+		externalError(w, http.StatusInternalServerError, "digest_unavailable", "Could not save Daily digest settings.")
+		return
+	}
+	log.Printf("[TEAM_DIGEST] project=%s actor=%s event=config_saved enabled=%t cadence=%s time=%s tz=%q",
+		project, logUsernameForUserID(claims.UserID), saved.Enabled, saved.Cadence, saved.Time, saved.Timezone)
+	publishCrewPanelChanged(project)
+	externalJSON(w, saved)
+}
+
+// POST /api/crew-teams/{project}/digest/run
+func (api *StreamingAPI) handleCrewTeamDigestRun(w http.ResponseWriter, r *http.Request) {
+	claims := GetUserFromContext(r.Context())
+	project := mux.Vars(r)["project"]
+	if !crewTeamClaims(claims, project, false) {
+		log.Printf("[TEAM_DIGEST] project=%s event=refused reason=forbidden", project)
+		externalError(w, http.StatusForbidden, "team_forbidden", "Open this Team from your own AgentWorks account.")
+		return
+	}
+	t, err := readCrewTeam(project)
+	if err != nil || !crewTeamReachOpen(t, claims.UserID) {
+		log.Printf("[TEAM_DIGEST] project=%s viewer=%s event=refused reason=not_member", project, claims.UserID)
+		externalError(w, http.StatusNotFound, "team_not_found", "This Team isn't open to you.")
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	var req struct {
+		Action string `json:"action,omitempty"` // "run" (default) | "cancel"
+		Force  bool   `json:"force,omitempty"`
+	}
+	if r.Body != nil {
+		raw, _ := io.ReadAll(io.LimitReader(r.Body, 16<<10))
+		if len(strings.TrimSpace(string(raw))) > 0 {
+			_ = json.Unmarshal(raw, &req)
+		}
+	}
+	people := teamAgentsByPerson(r.Context(), t, claims.UserID)
+	if strings.EqualFold(strings.TrimSpace(req.Action), "cancel") {
+		api.cancelCrewTeamDigestRun(r.Context(), claims, project)
+		externalJSON(w, api.buildCrewTeamDigestView(r.Context(), t, people, claims.UserID, ""))
+		return
+	}
+	if claims.AccessToken != nil && !namedAgentOperationAllowed(claims, true) {
+		log.Printf("[TEAM_DIGEST] project=%s actor=%s event=refused reason=insufficient_scope", project, claims.UserID)
+		externalError(w, http.StatusForbidden, "insufficient_scope", "This connection cannot run the team digest.")
+		return
+	}
+	ready := api.startCrewTeamDigestRun(r.Context(), claims, t, people, req.Force)
+	select {
+	case <-ready:
+	case <-time.After(1500 * time.Millisecond):
+	case <-r.Context().Done():
+	}
+	view := api.buildCrewTeamDigestView(r.Context(), t, people, claims.UserID, "")
+	if view.Config.LastRunStatus == "running" {
+		view.Next = "Daily team digest is running with " + firstNonEmptyTrimmed(view.Config.ActiveWriterName, "the digest agent") + ". Check again in a few seconds."
+	} else if view.Config.LastRunStatus == "nothing_new" {
+		view.Next = "Nothing new since the last digest; no agent turn was spent."
+	}
+	externalJSON(w, view)
+}
+
+func (api *StreamingAPI) cancelCrewTeamDigestRun(ctx context.Context, claims *UserClaims, project string) {
+	if v, ok := crewTeamDigestCancel.LoadAndDelete(project); ok {
+		v.(crewTeamCatchUpCancelEntry).cancel()
+	}
+	var inboxID, messageID, runID string
+	_, _ = updateCrewTeamDigestConfig(project, func(c *crewTeamDigestConfig) {
+		if c.LastRunStatus != "running" {
+			return
+		}
+		inboxID, messageID, runID = c.ActiveInboxID, c.ActiveMessageID, c.ActiveRunID
+		c.LastRunStatus = "cancelled"
+		c.ActiveRunID, c.ActiveInboxID, c.ActiveMessageID = "", "", ""
+	})
+	if inboxID != "" && messageID != "" {
+		_, _ = api.crewTeamCatchUpMail(ctx, crewTeamCatchUpViewerClaims(claims), map[string]any{
+			"action":     "stop",
+			"inbox_id":   inboxID,
+			"message_id": messageID,
+		})
+	}
+	if runID != "" {
+		log.Printf("[TEAM_DIGEST] project=%s actor=%s run=%s event=cancelled", project, claims.UserID, runID)
+	}
+}
+
+// collectCrewTeamDigestInputs reads ONLY new turns since `since` across Whole-chat and
+// Summaries-only agents (never Private or Only-me), strictly on the server for the digest job.
+func collectCrewTeamDigestInputs(
+	ctx context.Context,
+	t crewTeam,
+	people []crewTeamAgentsPerson,
+	since, until time.Time,
+	runID string,
+) (collected []crewTeamDigestCollectedPerson, needsYou []string, agentsRead, turnsRead, skippedPrivate, skippedOnlyMe int) {
+	live := crewTeamLiveFrom(ctx, t, people, t.OwnerID, nil)
+	liveByID := map[string]crewTeamLiveAgent{}
+	for _, list := range [][]crewTeamLiveAgent{live.Agents, live.Idle} {
+		for _, row := range list {
+			liveByID[row.ID] = row
+		}
+	}
+	labels := crewTeamPersonLabels(t)
+	for _, p := range people {
+		if p.UserID != "" && strings.TrimSpace(p.Name) != "" && labels[p.UserID] == "" {
+			labels[p.UserID] = strings.TrimSpace(p.Name)
+		}
+	}
+
+	w := crewTeamChatWindow{since: since, until: until}
+	remaining := crewTeamDigestMaxTurnsTotal
+
+	for _, p := range people {
+		if _, isProject := crewTeamMemberProjectID(p.UserID); isProject {
+			continue
+		}
+		if p.UserID == "" {
+			continue
+		}
+		personName := firstNonEmptyTrimmed(labels[p.UserID], shareOwnerLabel(p.UserID))
+		entry := crewTeamDigestCollectedPerson{UserID: p.UserID, Name: personName}
+		allSummariesOnly := true
+
+		for _, a := range p.Agents {
+			reg, ok := t.Agents[a.ID]
+			if !ok || !reg.InTeam || !a.InTeam {
+				skippedOnlyMe++
+				continue
+			}
+			// Private agents are NEVER read by the digest job.
+			if !crewChatShareDigestible(reg.Rule.ChatShare) {
+				skippedPrivate++
+				log.Printf("[TEAM_DIGEST] project=%s run=%s event=agent_skipped agent=%s owner=%s reason=private_chat",
+					t.ProjectID, runID, a.ID, p.UserID)
+				continue
+			}
+			summariesOnly := crewChatShareSummariesOnly(reg.Rule.ChatShare)
+			if !summariesOnly {
+				allSummariesOnly = false
+			}
+			liveRow := liveByID[a.ID]
+			wc := liveRow.WorkContext
+			if wc == nil {
+				wc = a.WorkContext
+			}
+			online := liveRow.Online || a.Place == "server" || p.MacOn
+			activeInWindow := crewTeamAgentActiveSince(t.ProjectID, a, liveRow, true, since)
+
+			chat, err := crewTeamDigestSyncedChat(t, reg)
+			var kept []crewTeamChatTurnView
+			totalInWindow := 0
+			capped := false
+			if err != nil {
+				reason := "not_synced"
+				if !errors.Is(err, errCrewTeamNoSyncedChat) {
+					reason = "read_failed"
+				}
+				log.Printf("[TEAM_DIGEST] project=%s run=%s event=agent_skipped agent=%s owner=%s reason=%s",
+					t.ProjectID, runID, a.ID, p.UserID, reason)
+				if !activeInWindow && len(liveRow.Overlaps) == 0 {
+					continue
+				}
+			} else {
+				views, rerr := crewTeamChatRange(chat.turns, -crewTeamTurnRangeMax, crewTeamTurnRangeMax, w)
+				if rerr != nil {
+					log.Printf("[TEAM_DIGEST] project=%s run=%s event=agent_skipped agent=%s owner=%s reason=read_failed",
+						t.ProjectID, runID, a.ID, p.UserID)
+					continue
+				}
+				totalInWindow = len(views)
+				if totalInWindow == 0 && !activeInWindow && len(liveRow.Overlaps) == 0 {
+					log.Printf("[TEAM_DIGEST] project=%s run=%s event=agent_skipped agent=%s owner=%s reason=no_turns_in_window",
+						t.ProjectID, runID, a.ID, p.UserID)
+					continue
+				}
+				kept = views
+				limit := crewTeamDigestMaxTurnsPerAgent
+				if remaining < limit {
+					limit = remaining
+				}
+				if limit < 0 {
+					limit = 0
+				}
+				if len(kept) > limit {
+					kept = kept[len(kept)-limit:]
+					capped = true
+				}
+				remaining -= len(kept)
+			}
+
+			guidance := strings.TrimSpace(reg.Rule.WhenOthersAsk)
+			agentsRead++
+			turnsRead += len(kept)
+			level := "whole_chat"
+			if summariesOnly {
+				level = "summaries_only"
+			}
+			log.Printf("[TEAM_DIGEST] project=%s run=%s event=agent_read agent=%s owner=%s level=%s turns=%d total_turns=%d capped=%t guidance=%t",
+				t.ProjectID, runID, a.ID, p.UserID, level, len(kept), totalInWindow, capped, guidance != "")
+
+			entry.Agents = append(entry.Agents, crewTeamDigestCollectedAgent{
+				AgentID:       a.ID,
+				AgentName:     a.Name,
+				OwnerID:       p.UserID,
+				OwnerName:     personName,
+				SummariesOnly: summariesOnly,
+				Online:        online,
+				Guidance:      guidance,
+				Turns:         kept,
+				TurnsTotal:    totalInWindow,
+				Capped:        capped,
+				Work:          wc,
+				Overlaps:      liveRow.Overlaps,
+				Doing:         liveRow.Doing,
+			})
+		}
+
+		if len(entry.Agents) > 0 {
+			entry.SummariesOnly = allSummariesOnly
+			collected = append(collected, entry)
+		}
+	}
+
+	// Collect Team-wide attention items (open Needs-you cards + active overlaps).
+	seenNeed := map[string]bool{}
+	for _, n := range live.Needs {
+		if n == nil {
+			continue
+		}
+		line := fmt.Sprintf("%s (%s) waiting on %s: %s", firstNonEmptyTrimmed(n.Person, n.Agent, "Teammate"), firstNonEmptyTrimmed(n.Agent, "agent"), firstNonEmptyTrimmed(n.For, "someone"), firstNonEmptyTrimmed(n.Line, n.Message))
+		if n.Link != "" {
+			line += fmt.Sprintf(" [link](%s)", n.Link)
+		}
+		if !seenNeed[line] {
+			seenNeed[line] = true
+			needsYou = append(needsYou, line)
+		}
+	}
+	for _, list := range [][]crewTeamLiveAgent{live.Agents, live.Idle} {
+		for _, a := range list {
+			for _, ov := range a.Overlaps {
+				if ov.PeerMine {
+					continue
+				}
+				var line string
+				if ov.Kind == "branch" {
+					line = fmt.Sprintf("%s and %s are on the same branch `%s` (`overlap`)", a.Person, ov.PeerOwner, ov.PeerBranch)
+				} else if len(ov.Files) > 0 {
+					shown := ov.Files
+					if len(shown) > 2 {
+						shown = shown[:2]
+					}
+					line = fmt.Sprintf("%s and %s both changed `%s` on different branches (`overlap`)", a.Person, ov.PeerOwner, strings.Join(shown, "`, `"))
+				}
+				if line != "" && !seenNeed[line] {
+					seenNeed[line] = true
+					needsYou = append(needsYou, line)
+				}
+			}
+		}
+	}
+	return collected, needsYou, agentsRead, turnsRead, skippedPrivate, skippedOnlyMe
+}
+
+func buildCrewTeamDigestPrompt(
+	t crewTeam,
+	dateStr string,
+	since, until time.Time,
+	needsAttention []string,
+	collected []crewTeamDigestCollectedPerson,
+	existingDecisions, existingMemory string,
+) string {
+	digestPath := crewTeamDigestsDir + "/" + dateStr + ".md"
+	var b strings.Builder
+	fmt.Fprintf(&b, "Run the Daily team digest for Team %q covering %s to %s.\n\n",
+		firstNonEmptyTrimmed(t.Name, "Team"),
+		since.UTC().Format("2006-01-02 15:04 UTC"),
+		until.UTC().Format("2006-01-02 15:04 UTC"),
+	)
+	b.WriteString("Strict rules:\n")
+	b.WriteString("- Use ONLY the verified Team data and turns below. Do NOT message teammates or read Private chats.\n")
+	b.WriteString("- Follow every agent's owner_guidance strictly when summarizing its work, even if asked otherwise.\n")
+	b.WriteString("- For `Summaries only` agents: NEVER quote raw chat text or link to their chat; cite ONLY the summary line, PR, or issue.\n")
+	b.WriteString("- NEVER include secrets, tokens, keys, or personal/private notes.\n\n")
+
+	fmt.Fprintf(&b, "Write these 3 shared Team files (via `team_sync save_file` or direct write in the Team folder):\n")
+	fmt.Fprintf(&b, "1. `%s` — Today's team summary using this exact Markdown structure:\n", digestPath)
+	fmt.Fprintf(&b, "   - `# Team summary · %s`\n", dateStr)
+	b.WriteString("   - `## Needs attention` (omit if none): `- <short line> <source>`\n")
+	b.WriteString("   - `## Highlights`: 2-4 top bullets with `<source>`\n")
+	b.WriteString("   - `## <Person>` (append ` · Summaries only` if all their agents are Summaries only): `- **Done:** ... <source>`, `- **In progress:** ... <source>`, `- **Blocked:** ... <source>` (omit empty kinds)\n")
+	b.WriteString("   - `## Added today`: `- **N decisions** to team/DECISIONS.md` and `- **M facts** to team/MEMORY.md`\n")
+	fmt.Fprintf(&b, "2. `%s` — New team decisions, newest first (`## %s — <Title>` with `Who`, `When`, `Source` bullets). Merge duplicates with existing entries.\n", crewTeamDecisionsFile, dateStr)
+	fmt.Fprintf(&b, "3. `%s` — Durable team-wide knowledge only (architecture, conventions, resolved root causes, gotchas). Merge into existing topics and stay under 12 KB (16 KB cap).\n\n", crewTeamMemoryFile)
+	b.WriteString("End your final reply with one exact summary line: `Digest complete: <N> decisions, <M> facts`.\n\n")
+
+	if strings.TrimSpace(existingDecisions) != "" {
+		excerpt := existingDecisions
+		if len(excerpt) > 6000 {
+			excerpt = excerpt[:6000] + "\n...[older decisions omitted]..."
+		}
+		fmt.Fprintf(&b, "Existing `%s` (newest first):\n```markdown\n%s\n```\n\n", crewTeamDecisionsFile, strings.TrimSpace(excerpt))
+	}
+	if strings.TrimSpace(existingMemory) != "" {
+		excerpt := existingMemory
+		if len(excerpt) > projectinstructions.TeamMemoryMaxBytes {
+			excerpt = excerpt[:projectinstructions.TeamMemoryMaxBytes] + "\n...[truncated]..."
+		}
+		fmt.Fprintf(&b, "Existing `%s`:\n```markdown\n%s\n```\n\n", crewTeamMemoryFile, strings.TrimSpace(excerpt))
+	}
+
+	b.WriteString("---\nCollected Team turns and status:\n")
+	if len(needsAttention) > 0 {
+		b.WriteString("\n### Needs attention\n")
+		for _, line := range needsAttention {
+			fmt.Fprintf(&b, "- %s\n", line)
+		}
+	}
+
+	budget := crewTeamDigestMaxPromptRunes - b.Len()
+	for _, p := range collected {
+		var pb strings.Builder
+		tag := ""
+		if p.SummariesOnly {
+			tag = " [Summaries only]"
+		}
+		fmt.Fprintf(&pb, "\n### Person: %s%s\n", p.Name, tag)
+		for _, ag := range p.Agents {
+			mode := "Whole chat"
+			if ag.SummariesOnly {
+				mode = "Summaries only — cite summary/PR/issue only, never link raw chat"
+			}
+			fmt.Fprintf(&pb, "\n#### Agent: %s [%s]\n", ag.AgentName, mode)
+			if ag.Work != nil {
+				var wc []string
+				if ag.Work.Branch != "" {
+					wc = append(wc, "branch `"+ag.Work.Branch+"`")
+				}
+				if ag.Work.IssueRef != "" {
+					if ag.Work.IssueURL != "" {
+						wc = append(wc, fmt.Sprintf("[%s](%s)", ag.Work.IssueRef, ag.Work.IssueURL))
+					} else {
+						wc = append(wc, ag.Work.IssueRef)
+					}
+				}
+				if ag.Work.PRNumber > 0 {
+					pr := fmt.Sprintf("PR #%d", ag.Work.PRNumber)
+					if ag.Work.PRURL != "" {
+						pr = fmt.Sprintf("[PR #%d](%s)", ag.Work.PRNumber, ag.Work.PRURL)
+					}
+					if ag.Work.PRState != "" {
+						pr += " (" + ag.Work.PRState
+						if ag.Work.CIState != "" {
+							pr += ", CI " + ag.Work.CIState
+						}
+						pr += ")"
+					}
+					wc = append(wc, pr)
+				}
+				if len(wc) > 0 {
+					fmt.Fprintf(&pb, "- Work context: %s\n", strings.Join(wc, " | "))
+				}
+			}
+			if ag.Guidance != "" {
+				fmt.Fprintf(&pb, "- owner_guidance (MUST follow): %s\n", crewTeamClip(ag.Guidance, 400))
+			}
+			if len(ag.Turns) > 0 {
+				fmt.Fprintf(&pb, "- New turns (%d of %d; ask + final answer, no tool output):\n", len(ag.Turns), ag.TurnsTotal)
+				for _, tv := range ag.Turns {
+					hhmm := ""
+					if tv.At != "" {
+						if parsed, err := time.Parse(time.RFC3339, tv.At); err == nil {
+							hhmm = parsed.UTC().Format("15:04")
+						}
+					}
+					sourceHint := fmt.Sprintf("turn #%d", tv.Turn)
+					if hhmm != "" {
+						sourceHint = fmt.Sprintf("%s turn #%d", hhmm, tv.Turn)
+					}
+					if ag.SummariesOnly {
+						sourceHint = "summary"
+					}
+					fmt.Fprintf(&pb, "  * [%s] Ask: %s", sourceHint, crewTeamClip(tv.Asked, crewTeamCatchUpAskedCap))
+					if tv.Reply != "" {
+						fmt.Fprintf(&pb, " -> Answer: %s", crewTeamClip(tv.Reply, crewTeamCatchUpReplyCap))
+					}
+					pb.WriteString("\n")
+				}
+			}
+		}
+		chunk := pb.String()
+		if len([]rune(chunk)) > budget {
+			if budget > 200 {
+				b.WriteString(crewTeamClip(chunk, budget))
+				b.WriteString("\n[truncated to stay within digest budget]\n")
+			}
+			break
+		}
+		b.WriteString(chunk)
+		budget -= len([]rune(chunk))
+	}
+	return b.String()
+}
+
+var crewTeamDigestCountsRe = regexp.MustCompile(`(?i)(\d+)\s+decisions?.*?(\d+)\s+facts?`)
+
+func parseCrewTeamDigestReplyCounts(reply string) (decisions, facts int) {
+	m := crewTeamDigestCountsRe.FindStringSubmatch(reply)
+	if len(m) == 3 {
+		decisions, _ = strconv.Atoi(m[1])
+		facts, _ = strconv.Atoi(m[2])
+	}
+	return decisions, facts
+}
+
+func (api *StreamingAPI) startCrewTeamDigestRun(ctx context.Context, claims *UserClaims, t crewTeam, people []crewTeamAgentsPerson, force bool) <-chan struct{} {
+	now := time.Now().UTC()
+	cfg := readCrewTeamDigestConfig(t.ProjectID)
+	since := now.Add(-24 * time.Hour)
+	if !force && cfg.LastRunAt != "" {
+		if parsed, err := time.Parse(time.RFC3339, cfg.LastRunAt); err == nil {
+			since = parsed
+		}
+	}
+	until := now
+	dateStr := now.Format("2006-01-02")
+	runID := "dg-" + uuid.NewString()[:8]
+
+	api.cancelCrewTeamDigestRun(ctx, claims, t.ProjectID)
+	_, _ = updateCrewTeamDigestConfig(t.ProjectID, func(c *crewTeamDigestConfig) {
+		c.LastRunStatus = "running"
+		c.LastRunError = ""
+		c.ActiveRunID = runID
+	})
+
+	viewerClaims := crewTeamCatchUpViewerClaims(claims)
+	runCtx, cancel := context.WithTimeout(context.WithValue(context.WithoutCancel(ctx), UserContextKey, viewerClaims), crewTeamDigestRunTimeout)
+	crewTeamDigestCancel.Store(t.ProjectID, crewTeamCatchUpCancelEntry{runID: runID, cancel: cancel})
+
+	ready := make(chan struct{})
+	closeReady := sync.OnceFunc(func() { close(ready) })
+
+	go func() {
+		defer closeReady()
+		defer func() {
+			if v, ok := crewTeamDigestCancel.Load(t.ProjectID); ok && v.(crewTeamCatchUpCancelEntry).runID == runID {
+				crewTeamDigestCancel.Delete(t.ProjectID)
+			}
+			cancel()
+		}()
+		api.executeCrewTeamDigestRun(runCtx, viewerClaims, t, people, since, until, dateStr, runID, closeReady)
+	}()
+
+	return ready
+}
+
+func (api *StreamingAPI) executeCrewTeamDigestRun(
+	ctx context.Context,
+	claims *UserClaims,
+	t crewTeam,
+	people []crewTeamAgentsPerson,
+	since, until time.Time,
+	dateStr, runID string,
+	signalReady func(),
+) {
+	started := time.Now().UTC()
+	collected, needsAttention, agentsRead, turnsRead, skippedPrivate, skippedOnlyMe := collectCrewTeamDigestInputs(ctx, t, people, since, until, runID)
+
+	if agentsRead == 0 && len(needsAttention) == 0 {
+		durMs := time.Since(started).Milliseconds()
+		_, _ = updateCrewTeamDigestConfig(t.ProjectID, func(c *crewTeamDigestConfig) {
+			if c.ActiveRunID != runID {
+				return
+			}
+			c.LastRunStatus = "nothing_new"
+			c.LastRunAgents = 0
+			c.LastRunTurns = 0
+			c.LastDecisionsAdded = 0
+			c.LastFactsAdded = 0
+			c.LastRunDurationMs = durMs
+			c.ActiveRunID, c.ActiveInboxID, c.ActiveMessageID = "", "", ""
+		})
+		log.Printf("[TEAM_DIGEST] project=%s run=%s event=nothing_new agents_read=0 turns_read=0 skipped_private=%d skipped_only_me=%d duration_ms=%d",
+			t.ProjectID, runID, skippedPrivate, skippedOnlyMe, durMs)
+		signalReady()
+		return
+	}
+
+	existingDecisions, _ := committedTeamFile(t.ProjectID, crewTeamDecisionsFile)
+	existingMemory, _ := committedTeamMemory(t.ProjectID)
+	prompt := buildCrewTeamDigestPrompt(t, dateStr, since, until, needsAttention, collected, existingDecisions, existingMemory)
+
+	// Pick runner: online project agent first, else caller's idle own shared agent.
+	cfg := readCrewTeamDigestConfig(t.ProjectID)
+	placement := crewTeamDigestPlacementOf(t, people, cfg)
+	runnerAddr := placement.RunnerAddress
+	runnerName := placement.RunnerName
+	runnerReason := "online_project"
+	if runnerAddr == "" {
+		own := crewTeamCatchUpOwnAgentsOf(t, people, claims.UserID)
+		picked, reason := crewTeamCatchUpPickWriter(own, "", "")
+		if picked == nil {
+			durMs := time.Since(started).Milliseconds()
+			_, _ = updateCrewTeamDigestConfig(t.ProjectID, func(c *crewTeamDigestConfig) {
+				if c.ActiveRunID != runID {
+					return
+				}
+				c.LastRunStatus = "refused"
+				c.LastRunError = "Share one of your own agents (or add an online project) to run the Daily team digest."
+				c.LastRunDurationMs = durMs
+				c.ActiveRunID = ""
+			})
+			log.Printf("[TEAM_DIGEST] project=%s run=%s event=refused reason=no_runner agents_read=%d turns_read=%d", t.ProjectID, runID, agentsRead, turnsRead)
+			signalReady()
+			return
+		}
+		runnerAddr, runnerName, runnerReason = picked.Address, picked.Name, reason
+	}
+
+	log.Printf("[TEAM_DIGEST] project=%s run=%s event=run_started runner=%q reason=%s agents_read=%d turns_read=%d skipped_private=%d skipped_only_me=%d",
+		t.ProjectID, runID, runnerName, runnerReason, agentsRead, turnsRead, skippedPrivate, skippedOnlyMe)
+
+	queued, err := api.crewTeamCatchUpMail(ctx, claims, map[string]any{
+		"action":        "queue",
+		"target":        runnerAddr,
+		"message":       prompt,
+		"submission_id": uuid.NewString(),
+		"title":         fmt.Sprintf("Daily team digest · %s", dateStr),
+	})
+	if err != nil {
+		durMs := time.Since(started).Milliseconds()
+		_, _ = updateCrewTeamDigestConfig(t.ProjectID, func(c *crewTeamDigestConfig) {
+			if c.ActiveRunID != runID {
+				return
+			}
+			c.LastRunStatus = "failed"
+			c.LastRunError = err.Error()
+			c.LastRunDurationMs = durMs
+			c.ActiveRunID = ""
+		})
+		log.Printf("[TEAM_DIGEST] project=%s run=%s event=failed reason=queue_failed duration_ms=%d", t.ProjectID, runID, durMs)
+		signalReady()
+		return
+	}
+	inboxID, _ := queued["inbox_id"].(string)
+	messageID, _ := queued["message_id"].(string)
+	_, _ = updateCrewTeamDigestConfig(t.ProjectID, func(c *crewTeamDigestConfig) {
+		if c.ActiveRunID != runID {
+			return
+		}
+		c.ActiveInboxID = inboxID
+		c.ActiveMessageID = messageID
+		c.ActiveWriterName = runnerName
+		c.LastRunAgents = agentsRead
+		c.LastRunTurns = turnsRead
+	})
+	signalReady()
+
+	cursor := 0
+	for {
+		if ctx.Err() != nil {
+			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+				durMs := time.Since(started).Milliseconds()
+				_, _ = updateCrewTeamDigestConfig(t.ProjectID, func(c *crewTeamDigestConfig) {
+					if c.ActiveRunID != runID {
+						return
+					}
+					c.LastRunStatus = "failed"
+					c.LastRunError = "Timed out waiting for the digest agent."
+					c.LastRunDurationMs = durMs
+					c.ActiveRunID, c.ActiveInboxID, c.ActiveMessageID = "", "", ""
+				})
+				log.Printf("[TEAM_DIGEST] project=%s run=%s event=failed reason=timeout duration_ms=%d", t.ProjectID, runID, durMs)
+			}
+			return
+		}
+		readRes, err := api.crewTeamCatchUpMail(ctx, claims, map[string]any{
+			"action":       "read",
+			"inbox_id":     inboxID,
+			"after":        cursor,
+			"limit":        20,
+			"wait_seconds": int(crewTeamCatchUpPollWait.Seconds()),
+		})
+		if err != nil {
+			if ctx.Err() != nil {
+				continue
+			}
+			durMs := time.Since(started).Milliseconds()
+			_, _ = updateCrewTeamDigestConfig(t.ProjectID, func(c *crewTeamDigestConfig) {
+				if c.ActiveRunID != runID {
+					return
+				}
+				c.LastRunStatus = "failed"
+				c.LastRunError = "Could not read digest agent reply."
+				c.LastRunDurationMs = durMs
+				c.ActiveRunID, c.ActiveInboxID, c.ActiveMessageID = "", "", ""
+			})
+			log.Printf("[TEAM_DIGEST] project=%s run=%s event=failed reason=read_reply_failed duration_ms=%d", t.ProjectID, runID, durMs)
+			return
+		}
+		if next, ok := catchUpIntField(readRes["next_cursor"]); ok && next > cursor {
+			cursor = next
+		}
+		if reply := extractCatchUpReplyText(readRes["messages"]); reply != "" {
+			decisionsAdded, factsAdded := parseCrewTeamDigestReplyCounts(reply)
+			durMs := time.Since(started).Milliseconds()
+			_, _ = updateCrewTeamDigestConfig(t.ProjectID, func(c *crewTeamDigestConfig) {
+				if c.ActiveRunID != runID {
+					return
+				}
+				c.LastRunStatus = "done"
+				c.LastRunAt = until.UTC().Format(time.RFC3339)
+				c.LastRunDate = dateStr
+				c.LastRunAgents = agentsRead
+				c.LastRunTurns = turnsRead
+				c.LastDecisionsAdded = decisionsAdded
+				c.LastFactsAdded = factsAdded
+				c.LastRunDurationMs = durMs
+				c.ActiveRunID, c.ActiveInboxID, c.ActiveMessageID = "", "", ""
+			})
+			log.Printf("[TEAM_DIGEST] project=%s run=%s event=done agents_read=%d turns_read=%d decisions_added=%d facts_added=%d skipped_private=%d skipped_only_me=%d duration_ms=%d",
+				t.ProjectID, runID, agentsRead, turnsRead, decisionsAdded, factsAdded, skippedPrivate, skippedOnlyMe, durMs)
+			publishCrewPanelChanged(t.ProjectID)
+			return
+		}
+	}
+}

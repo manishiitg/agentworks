@@ -9,17 +9,60 @@ import (
 	"time"
 )
 
-// What teammates see of an agent's chat (owner, 6 Nov; Pair split into its own session 30 Nov, #5108):
-// Share controls who can ask this agent (Only me / Team) and whether the chat stays private ("agent") or readable ("").
+// What teammates see of an agent's chat (owner, 6 Nov; Pair split into its own session 30 Nov, #5108;
+// Summaries only added 1 Dec, #5143):
+// Share controls who can ask this agent (Only me / Team) and what teammates see of the chat:
+// - "" (Whole chat): readable, catch-up, fork, synced to server, in team digest
+// - "summaries" (Summaries only): ask only, no open/read/fork, synced to server ONLY for daily team digest
+// - "agent" (Private): ask only, no server copy, excluded from digest and catch-up
 // Live pair messaging is a separate start/stop session in crew_team_pair_sessions.go.
 const (
-	crewChatShareLive  = ""
-	crewChatShareAgent = "agent"
-	crewChatShareWrite = "write" // legacy value in older team.json; treated as readable
+	crewChatShareLive      = ""
+	crewChatShareSummaries = "summaries"
+	crewChatShareAgent     = "agent"
+	crewChatShareWrite     = "write" // legacy value in older team.json; treated as readable
 )
 
 func crewChatShareReadable(chatShare string) bool {
 	return chatShare == crewChatShareLive || chatShare == crewChatShareWrite
+}
+
+// crewChatShareSummariesOnly: chat is kept on the server for the daily team digest only;
+// teammates cannot open, read, or fork it (#5143).
+func crewChatShareSummariesOnly(chatShare string) bool {
+	return chatShare == crewChatShareSummaries
+}
+
+// crewChatShareDigestible: chat is synced to the server and included in the daily team digest
+// (Whole chat or Summaries only; never Private).
+func crewChatShareDigestible(chatShare string) bool {
+	return crewChatShareReadable(chatShare) || crewChatShareSummariesOnly(chatShare)
+}
+
+// crewChatShareLevel returns the Share card option value ("whole", "summaries", or "private").
+func crewChatShareLevel(chatShare string) string {
+	switch chatShare {
+	case crewChatShareSummaries:
+		return "summaries"
+	case crewChatShareAgent:
+		return "private"
+	default:
+		return "whole"
+	}
+}
+
+// crewChatShareFromLevel maps Share card / tool values to the stored Rule.ChatShare value.
+func crewChatShareFromLevel(level string) (string, bool) {
+	switch strings.ToLower(strings.TrimSpace(level)) {
+	case "whole", "whole_chat", "live":
+		return crewChatShareLive, true
+	case "summaries", "summaries_only":
+		return crewChatShareSummaries, true
+	case "private", "agent":
+		return crewChatShareAgent, true
+	default:
+		return "", false
+	}
 }
 
 // crewChatShareOptions name the chat shares, as the share choice shows them.
@@ -28,7 +71,11 @@ type crewChatShareOption struct {
 	Label string `json:"label"`
 }
 
-var crewChatShareOptions = []crewChatShareOption{{crewChatShareLive, "Team can read"}, {crewChatShareAgent, "Private"}}
+var crewChatShareOptions = []crewChatShareOption{
+	{crewChatShareLive, "Whole chat"},
+	{crewChatShareSummaries, "Summaries only"},
+	{crewChatShareAgent, "Private"},
+}
 
 // Sharing is two switches (owner, 1 Dec; Pair split out into its own session #5108): who can ask the agent
 // (Only me or Team) and "Keep my chat private". A shared agent can always be asked; its chat is readable by default
@@ -65,6 +112,11 @@ func crewChatPrivateLine(person string) string {
 	return crewPersonShortName(person) + " shares this agent, not the chat. Ask it what it's working on, how to do something, or hand it a task."
 }
 
+// crewChatSummariesOnlyLine is what a teammate sees when an agent is shared as Summaries only (#5143).
+func crewChatSummariesOnlyLine(person string) string {
+	return crewPersonShortName(person) + " shares this agent for summaries only, not the chat. Ask it what it's working on, or check the team digest."
+}
+
 // agentChatShare is what other people in the Team see of this agent's chat. The key is any name of the agent
 // (crewTeamRuleKey); there is one rule per registered agent.
 func (t crewTeam) agentChatShare(ctx context.Context, person, key string) string {
@@ -80,14 +132,18 @@ func (t crewTeam) anyChatLimit() bool {
 	return false
 }
 
-// crewChatRefusal is a read of a Hidden chat: whose agent and which.
+// crewChatRefusal is a read of a non-readable chat: whose agent, which, and whether it is summaries_only.
 type crewChatRefusal struct {
 	project, person, agent string
+	summariesOnly          bool
 }
 
 // refuse logs the read and answers with the line the screen shows.
 func (c *crewChatRefusal) refuse(w http.ResponseWriter, viewer string) {
 	code, line := "chat_private", crewChatPrivateLine(c.person)
+	if c.summariesOnly {
+		code, line = "summaries_only", crewChatSummariesOnlyLine(c.person)
+	}
 	log.Printf("[CREW_TEAM] project=%s event=member_watch_refused reason=%s user=%s of=%s agent=%s", c.project, code, logUsernameForUserID(viewer), logUsernameForUserID(c.person), c.agent)
 	externalError(w, http.StatusForbidden, code, line)
 }
@@ -110,8 +166,10 @@ func (api *StreamingAPI) crewMacChatLimit(r *http.Request, project, conversation
 	if t.pairAllowsByOwnerTab(person, tab, viewer, time.Now().UTC()) {
 		return nil
 	}
-	if !t.agentInTeam(person, tab) || !crewChatShareReadable(t.agentChatShareFor(r.Context(), viewer, person, tab)) {
-		return &crewChatRefusal{project: project, person: person, agent: tab}
+	inTeam := t.agentInTeam(person, tab)
+	share := t.agentChatShareFor(r.Context(), viewer, person, tab)
+	if !inTeam || !crewChatShareReadable(share) {
+		return &crewChatRefusal{project: project, person: person, agent: tab, summariesOnly: inTeam && crewChatShareSummariesOnly(share)}
 	}
 	return nil
 }
@@ -159,8 +217,10 @@ func (api *StreamingAPI) crewSessionChatLimit(r *http.Request, session string) *
 		if t.pairAllowsByOwnerKey(r.Context(), owner, key, caller, time.Now().UTC()) {
 			continue
 		}
-		if !t.agentInTeam(owner, key) || !crewChatShareReadable(t.agentChatShareFor(r.Context(), caller, owner, key)) {
-			return &crewChatRefusal{project: project, person: owner, agent: key}
+		inTeam := t.agentInTeam(owner, key)
+		share := t.agentChatShareFor(r.Context(), caller, owner, key)
+		if !inTeam || !crewChatShareReadable(share) {
+			return &crewChatRefusal{project: project, person: owner, agent: key, summariesOnly: inTeam && crewChatShareSummariesOnly(share)}
 		}
 	}
 	return nil

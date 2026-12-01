@@ -268,9 +268,12 @@ func crewTeamReadChat(ctx context.Context, viewer, target string, args map[strin
 		return nil, admissionRefused(text)
 	}
 	if !crewChatShareReadable(a.Rule.ChatShare) {
+		if crewChatShareSummariesOnly(a.Rule.ChatShare) && a.OwnerID != viewer {
+			return fail("summaries_only", crewChatSummariesOnlyLine(a.OwnerID))
+		}
 		if a.OwnerID == viewer {
 			// A Hidden chat is not copied to the server (owner, 28 Nov); its person reads it where it runs.
-			return fail("chat_hidden_own", "Your chat with "+row.Name+" is hidden from teammates, so the server keeps no copy of it. Open it in the app, or set it to Live chat to keep a copy.")
+			return fail("chat_hidden_own", "Your chat with "+row.Name+" is hidden from teammates, so the server keeps no copy of it. Open it in the app, or set it to Whole chat to keep a copy.")
 		}
 		return fail("chat_private", crewChatPrivateLine(a.OwnerID))
 	}

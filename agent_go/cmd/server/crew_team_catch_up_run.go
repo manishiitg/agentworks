@@ -1014,18 +1014,22 @@ func (api *StreamingAPI) executeCrewTeamCatchUpRun(
 				baseMeta.IssueURL = wc.IssueURL
 			}
 
-			// Private agent: status, branch, PR, CI only — NEVER read chat history.
+			// Private or Summaries-only agent: status, branch, PR, CI only — NEVER read raw chat history on teammate catch-up.
 			if !readable {
+				skipReason := "private_chat"
+				if crewChatShareSummariesOnly(chatShare) {
+					skipReason = "summaries_only"
+				}
 				if !activeInWindow && len(liveRow.Overlaps) == 0 {
-					log.Printf("[TEAM_CATCH_UP] project=%s viewer=%s run=%s event=agent_skipped agent=%s owner=%s reason=private_inactive",
-						t.ProjectID, viewer, runID, a.ID, uid)
+					log.Printf("[TEAM_CATCH_UP] project=%s viewer=%s run=%s event=agent_skipped agent=%s owner=%s reason=%s",
+						t.ProjectID, viewer, runID, a.ID, uid, skipReason)
 					continue
 				}
 				baseMeta.Mode = "private_status"
 				baseMeta.Source = "status_only"
-				baseMeta.SkipReason = "private_chat"
-				log.Printf("[TEAM_CATCH_UP] project=%s viewer=%s run=%s event=agent_skipped agent=%s owner=%s reason=private_chat mode=private_status",
-					t.ProjectID, viewer, runID, a.ID, uid)
+				baseMeta.SkipReason = skipReason
+				log.Printf("[TEAM_CATCH_UP] project=%s viewer=%s run=%s event=agent_skipped agent=%s owner=%s reason=%s mode=private_status",
+					t.ProjectID, viewer, runID, a.ID, uid, skipReason)
 				totalAgentsRead++
 				readMetas = append(readMetas, baseMeta)
 				personEntry.Agents = append(personEntry.Agents, crewTeamCatchUpCollectedAgent{

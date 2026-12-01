@@ -134,14 +134,16 @@ type crewTeamAgentRuleChange struct {
 	People        *[]string `json:"chosen_people,omitempty"`
 	WhenOthersAsk *string   `json:"when_others_ask,omitempty"`
 	ChatShare     *string   `json:"chat_share,omitempty"`
-	// Share is who can ask it (only_me, team, chat_together); KeepChatPrivate is "Keep my chat private".
+	// Share is who can ask it (only_me, team); ChatLevel is "whole", "summaries", or "private";
+	// KeepChatPrivate maps true->private / false->whole for callers using the boolean switch.
 	Share           *string `json:"share,omitempty"`
+	ChatLevel       *string `json:"chat_level,omitempty"`
 	KeepChatPrivate *bool   `json:"keep_chat_private,omitempty"`
 	Purpose         *string `json:"purpose,omitempty"`
 }
 
 func (c crewTeamAgentRuleChange) empty() bool {
-	return c.InTeam == nil && c.Audience == nil && c.People == nil && c.WhenOthersAsk == nil && c.ChatShare == nil && c.Share == nil && c.KeepChatPrivate == nil && c.Purpose == nil
+	return c.InTeam == nil && c.Audience == nil && c.People == nil && c.WhenOthersAsk == nil && c.ChatShare == nil && c.Share == nil && c.ChatLevel == nil && c.KeepChatPrivate == nil && c.Purpose == nil
 }
 
 // errCrewShareUnknown refuses a share other than the two choices.
@@ -167,7 +169,13 @@ func applyCrewTeamAgentRule(ctx context.Context, project, person string, in crew
 		}
 		in.InTeam = &inTeam
 	}
-	if in.KeepChatPrivate != nil {
+	if in.ChatLevel != nil {
+		mapped, ok := crewChatShareFromLevel(*in.ChatLevel)
+		if !ok {
+			return errCrewChatShareUnknown
+		}
+		in.ChatShare = &mapped
+	} else if in.KeepChatPrivate != nil {
 		chatShare := crewChatShareLive
 		if *in.KeepChatPrivate {
 			chatShare = crewChatShareAgent
@@ -245,7 +253,7 @@ func handleCrewTeamAgentRule(w http.ResponseWriter, r *http.Request, project, pe
 		case errors.Is(err, errCrewTeamLimitsNeeded):
 			externalError(w, 409, "limits_needed", "A shared agent needs limits. Change them, or set it to Only me first.")
 		case errors.Is(err, errCrewChatShareUnknown):
-			externalError(w, 400, "invalid_chat_share", "Choose whether to keep the chat private (keep_chat_private).")
+			externalError(w, 400, "invalid_chat_share", "Choose what teammates see: whole, summaries, or private (chat_level).")
 		case errors.Is(err, errCrewTeamAudienceUnknown):
 			externalError(w, 400, "invalid_audience", "Choose the whole Team (whole_team) or chosen people (chosen).")
 		case errors.Is(err, errCrewTeamAudiencePerson):
@@ -273,7 +281,7 @@ func handleCrewTeamAgentRule(w http.ResponseWriter, r *http.Request, project, pe
 	if !IsLocalMode() && crewLivesOnServer(targetProject) {
 		people = crewServerAudiencePeople(rule)
 	}
-	externalJSON(w, map[string]any{"in_team": inTeam, "audience": rule.audienceName(), "chosen_people": people, "when_others_ask": rule.WhenOthersAsk, "has_rule": rule.WhenOthersAsk != "", "chat_share": rule.ChatShare, "share": crewShareMode(inTeam, rule.ChatShare), "keep_chat_private": crewChatSharePrivate(rule.ChatShare), "purpose": reg.Purpose, "tab": reg.Tab})
+	externalJSON(w, map[string]any{"in_team": inTeam, "audience": rule.audienceName(), "chosen_people": people, "when_others_ask": rule.WhenOthersAsk, "has_rule": rule.WhenOthersAsk != "", "chat_share": rule.ChatShare, "chat_level": crewChatShareLevel(rule.ChatShare), "share": crewShareMode(inTeam, rule.ChatShare), "keep_chat_private": crewChatSharePrivate(rule.ChatShare), "purpose": reg.Purpose, "tab": reg.Tab})
 }
 
 // setOwnAgentTeam is an agent's own Team settings from its chat (set_my_agent_identity): its purpose, limits and how

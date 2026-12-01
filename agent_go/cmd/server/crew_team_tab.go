@@ -485,8 +485,12 @@ func crewTeamTabFor(ctx context.Context, t crewTeam, viewer string) crewTeamTabR
 				}
 			} else {
 				paired := t.pairAllows(a.ID, viewer, pairNow)
-				if row.ChatShare == crewChatShareAgent && !paired {
-					row.ChatPrivateLine = crewChatPrivateLine(p.UserID)
+				if !crewChatShareReadable(row.ChatShare) && !paired {
+					if crewChatShareSummariesOnly(row.ChatShare) {
+						row.ChatPrivateLine = crewChatSummariesOnlyLine(p.UserID)
+					} else {
+						row.ChatPrivateLine = crewChatPrivateLine(p.UserID)
+					}
 				}
 				if registered, ok := t.Agents[a.ID]; ok {
 					row.CanFork = crewAgentSelfForkAdmit(t, viewer, registered) == nil

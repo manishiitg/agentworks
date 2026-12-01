@@ -58,6 +58,7 @@ type crewShareAsk struct {
 	// (Whole chat / Private, #5126); ChatPrivate is the saved choice, sent as agent-rule {keep_chat_private}.
 	Share        string                `json:"share"`
 	ShareOptions []crewShareChatOption `json:"share_options"`
+	ChatLevel    string                `json:"chat_level"` // "whole" | "summaries" | "private"
 	ChatPrivate  bool                  `json:"chat_private"`
 	ChatOptions  []crewShareChatOption `json:"chat_options"`
 	// RulesLabel is the link to the agent's permissions ("Permissions…").
@@ -427,15 +428,23 @@ func crewShareModeOptions(onMac bool) []crewShareChatOption {
 	}
 }
 
-// crewShareChatOptions are what teammates see of a shared agent's chat (#5126): the whole chat, or nothing (Private).
-func crewShareChatOptions(onMac bool) []crewShareChatOption {
-	whole := "Your exact chat. They can read it, catch up on it and fork it. Your limits go with every read as guidance."
-	private := "They can only ask it, not read, catch up on or fork your chat. The server keeps no copy."
-	if onMac {
-		whole = "Your exact chat. They can read it, catch up on it and fork it, even while your Mac is off. Your limits go with every read as guidance."
-		private = "They can only ask it, not read, catch up on or fork your chat. It stays on your Mac."
+// crewShareChatOptions are what teammates see of a shared agent's chat (#5143):
+// Whole chat, Summaries only (server copy for the daily digest only), or Private (no server copy).
+func crewShareChatOptions(onMac, hasOnlineProject bool) []crewShareChatOption {
+	whole := "Your exact chat. They can read it, catch up on it and fork it. It goes into the team digest."
+	summaries := "They can ask it, but can't open or fork your chat. It's kept on the server only for the team digest, decisions and Catch me up."
+	if !hasOnlineProject {
+		summaries += " Without an online project, the Team owner's agent reads it for the digest."
 	}
-	return []crewShareChatOption{{Value: "whole", Label: "Whole chat", Line: whole}, {Value: "private", Label: "Private", Line: private}}
+	private := "They can only ask it. Nothing is kept on the server, and it's left out of the digest and Catch me up."
+	if onMac {
+		whole = "Your exact chat. They can read it, catch up on it and fork it, even while your Mac is off. It goes into the team digest."
+	}
+	return []crewShareChatOption{
+		{Value: "whole", Label: "Whole chat", Line: whole},
+		{Value: "summaries", Label: "Summaries only", Line: summaries},
+		{Value: "private", Label: "Private", Line: private},
+	}
 }
 
 // crewShareSource is where this Crew's actions are read: its function target and its workspace path (which its
@@ -871,6 +880,9 @@ func crewOfflineCopyLine(t crewTeam, a crewTeamRegisteredAgent, viewer string, n
 	if h.Offset < h.SourceSize {
 		return fmt.Sprintf("Copying chat to the server · %d%% of %s", h.Offset*100/h.SourceSize, crewCopySize(h.SourceSize))
 	}
+	if crewChatShareSummariesOnly(a.Rule.ChatShare) {
+		return "Kept on the server for the digest · synced " + crewTeamAgo(now.Sub(info.ModTime()))
+	}
 	return "Chat on the server · " + crewCopySize(h.SourceSize) + " · updated " + crewTeamAgo(now.Sub(info.ModTime()))
 }
 
@@ -890,7 +902,7 @@ func crewShareAgentCard(t crewTeam, a crewTeamTabAgent, onMac bool) crewShareAge
 	ask := &crewShareAsk{On: a.InTeam, CanChange: a.CanChange && !onMac, CanEdit: a.CanEditRule && !onMac,
 		Title: "Share with the team", Line: "Not shared: only you and your agents can reach it.",
 		ChatShare: a.ChatShare, Share: crewShareMode(a.InTeam, a.ChatShare), ShareOptions: crewShareModeOptions(a.Place == "mac" || a.Kind == "terminal"),
-		ChatPrivate: crewChatSharePrivate(a.ChatShare), ChatOptions: crewShareChatOptions(a.Place == "mac" || a.Kind == "terminal"),
+		ChatLevel: crewChatShareLevel(a.ChatShare), ChatPrivate: crewChatSharePrivate(a.ChatShare), ChatOptions: crewShareChatOptions(a.Place == "mac" || a.Kind == "terminal", len(t.Projects) > 0),
 		RulesLabel: "Permissions…"}
 	ask.Purpose, ask.Limits = strings.TrimSpace(a.Purpose), strings.TrimSpace(a.WhenOthersAsk)
 	if registered, ok := t.Agents[a.Key]; ok {

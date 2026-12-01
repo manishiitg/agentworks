@@ -122,10 +122,10 @@ export function ShareAgentCard({ agent, target, projectId, compact = false, defa
     try { await save(); return true } catch (e) { setError(teamFailure(e).message); return false } finally { setPending('') }
   }
   const updated = teamChanged
-  // Two settings (owner, 1 Dec; layout #5126): who can ask it (Only me / Team) and, under Team, what teammates see of
-  // the chat (Whole chat / Private = agent-rule keep_chat_private). The server maps them to sharing and chat visibility.
+  // Two settings (owner, 1 Dec; layout #5126, Summaries only #5143): who can ask it (Only me / Team) and, under Team,
+  // what teammates see of the chat (Whole chat / Summaries only / Private = agent-rule chat_level).
   const share = (value: string) => run('ask', async () => { await teamRequest(where, '/agent-rule', 'POST', { agent_key: key, share: value }); updated() })
-  const keepPrivate = (value: boolean) => run('private', async () => { await teamRequest(where, '/agent-rule', 'POST', { agent_key: key, keep_chat_private: value }); updated() })
+  const setChatLevel = (value: 'whole' | 'summaries' | 'private') => run('private', async () => { await teamRequest(where, '/agent-rule', 'POST', { agent_key: key, chat_level: value }); updated() })
   const rule = (field: string, change: { audience?: 'whole_team' | 'chosen'; chosen_people?: string[] }) => run(field, async () => { await teamRequest(where, '/agent-rule', 'POST', { agent_key: key, ...change }); updated() })
   const ask = agent.ask
   // The rule editor (When others ask) stays one click away, on the viewer's own agent.
@@ -158,9 +158,9 @@ export function ShareAgentCard({ agent, target, projectId, compact = false, defa
   // each. The header keeps the summary visible and groups the controls under Sharing.
   const audienceLine = row?.audience === 'chosen' ? 'chosen people' : 'everyone'
   const rowLine = [agent.line, ask ? (ask.on ? audienceLine : '') : ''].filter(Boolean).join(' · ')
-  // Share card (owner-approved mockup, 1 Dec, #5126): Only me / Team first; Team opens who can ask it and what
-  // teammates see of the chat (Whole chat / Private), then the For teammates rows. Every line is the server's.
-  const chatChoice = ask?.chat_private ? 'private' : 'whole'
+  // Share card (owner-approved mockup, 1 Dec, #5143): Only me / Team first; Team opens who can ask it and what
+  // teammates see of the chat (Whole chat / Summaries only / Private), then the For teammates rows. Every line is the server's.
+  const chatChoice: 'whole' | 'summaries' | 'private' = ask?.chat_level || (ask?.chat_share === 'summaries' ? 'summaries' : ask?.chat_private ? 'private' : 'whole')
   const whoCanAsk = row?.audience && <section aria-label="Who can ask it" className="space-y-1.5">
     <div className="flex items-center gap-2 text-xs text-muted-foreground">Who can ask it<Saving on={pending === 'who'}>{null}</Saving></div>
     <span role="radiogroup" aria-label="Who can ask" className="flex w-full overflow-hidden rounded-lg border border-border">
@@ -183,7 +183,7 @@ export function ShareAgentCard({ agent, target, projectId, compact = false, defa
   const chatOptions = ask?.chat_options?.length ? <div role="radiogroup" aria-label="What they see of your chat" className="space-y-1">
     <div className="flex items-center gap-2 text-xs text-muted-foreground">What they see of your chat<Saving on={pending === 'private'}>{null}</Saving></div>
     {ask.chat_options.map(option => <button key={option.value} type="button" role="radio" aria-checked={chatChoice === option.value} disabled={!ask.can_change || busy}
-      onClick={() => { if (chatChoice !== option.value) void keepPrivate(option.value === 'private') }}
+      onClick={() => { if (chatChoice !== option.value) void setChatLevel(option.value) }}
       className={`flex w-full items-start gap-2 rounded-lg border px-2.5 py-2 text-left ${chatChoice === option.value ? 'border-primary bg-primary/5' : 'border-border hover:bg-muted/50'} disabled:cursor-not-allowed disabled:opacity-60`}>
       <span aria-hidden className={`mt-0.5 h-3 w-3 shrink-0 rounded-full border ${chatChoice === option.value ? 'border-[3.5px] border-primary' : 'border-muted-foreground/50'}`} />
       <span className="min-w-0"><span className="block text-xs font-medium text-foreground">{option.label}</span><span className="block text-[11px] leading-snug text-muted-foreground">{option.line}</span></span>
