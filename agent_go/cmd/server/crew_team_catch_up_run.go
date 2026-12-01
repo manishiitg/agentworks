@@ -94,21 +94,25 @@ type crewTeamCatchUpRun struct {
 	WriterOnline    bool                       `json:"writer_online,omitempty"`
 	InboxID         string                     `json:"inbox_id,omitempty"`
 	MessageID       string                     `json:"message_id,omitempty"`
-	ReadAgents      []crewTeamCatchUpReadAgent `json:"read_agents,omitempty"`
-	TotalAgentsRead int                        `json:"total_agents_read"`
-	TotalTurnsRead  int                        `json:"total_turns_read"`
-	QuietPeople     []string                   `json:"quiet_people,omitempty"`
-	Summary         string                     `json:"summary,omitempty"`
-	Error           string                     `json:"error,omitempty"`
-	RefusalReason   string                     `json:"refusal_reason,omitempty"`
-	Prompt          string                     `json:"prompt,omitempty"`
-	MarkMoved       bool                       `json:"mark_moved,omitempty"`
+	ReadAgents       []crewTeamCatchUpReadAgent `json:"read_agents,omitempty"`
+	TotalAgentsRead  int                        `json:"total_agents_read"`
+	TotalTurnsRead   int                        `json:"total_turns_read"`
+	DigestsRead      int                        `json:"digests_read,omitempty"`
+	DigestDates      []string                   `json:"digest_dates,omitempty"`
+	TurnsSinceDigest string                     `json:"turns_since_digest,omitempty"`
+	QuietPeople      []string                   `json:"quiet_people,omitempty"`
+	Summary          string                     `json:"summary,omitempty"`
+	Error            string                     `json:"error,omitempty"`
+	RefusalReason    string                     `json:"refusal_reason,omitempty"`
+	Prompt           string                     `json:"prompt,omitempty"`
+	MarkMoved        bool                       `json:"mark_moved,omitempty"`
 }
 
 type crewTeamCatchUpViewerState struct {
 	LastCatchUpAt   string              `json:"last_catch_up_at,omitempty"`
 	PreferredWriter string              `json:"preferred_writer,omitempty"`
 	Run             *crewTeamCatchUpRun `json:"run,omitempty"`
+	Ask             *crewTeamAskTeamRun `json:"ask,omitempty"`
 }
 
 type crewTeamCatchUpStore struct {
@@ -133,6 +137,7 @@ type crewTeamCatchUpView struct {
 	Roster           []crewTeamCatchUpRosterPerson `json:"roster"`
 	OwnAgents        []crewTeamCatchUpOwnAgent     `json:"own_agents,omitempty"`
 	Run              *crewTeamCatchUpRun           `json:"run,omitempty"`
+	Ask              *crewTeamAskTeamRun           `json:"ask,omitempty"`
 	Next             string                        `json:"next,omitempty"`
 }
 
@@ -172,7 +177,15 @@ var (
 	// Test seams (nil in production; nil falls back to real implementations to avoid init cycles).
 	crewTeamCatchUpReadChatFn func(ctx context.Context, viewer, target string, args map[string]any) (map[string]any, error)
 	crewTeamCatchUpMailFn     func(api *StreamingAPI, ctx context.Context, claims *UserClaims, args map[string]any) (map[string]any, error)
+	crewTeamCatchUpDigestsFn  func(project string, since time.Time, maxDays int) []committedTeamDigestItem
 )
+
+func crewTeamCatchUpDigests(project string, since time.Time, maxDays int) []committedTeamDigestItem {
+	if crewTeamCatchUpDigestsFn != nil {
+		return crewTeamCatchUpDigestsFn(project, since, maxDays)
+	}
+	return committedTeamDigestsSince(project, since, maxDays)
+}
 
 func crewTeamCatchUpReadChat(ctx context.Context, viewer, target string, args map[string]any) (map[string]any, error) {
 	if crewTeamCatchUpReadChatFn != nil {
@@ -214,7 +227,17 @@ func cloneCrewTeamCatchUpViewer(v *crewTeamCatchUpViewerState) *crewTeamCatchUpV
 		if len(v.Run.QuietPeople) > 0 {
 			run.QuietPeople = append([]string(nil), v.Run.QuietPeople...)
 		}
+		if len(v.Run.DigestDates) > 0 {
+			run.DigestDates = append([]string(nil), v.Run.DigestDates...)
+		}
 		cp.Run = &run
+	}
+	if v.Ask != nil {
+		ask := *v.Ask
+		if len(v.Ask.DigestDates) > 0 {
+			ask.DigestDates = append([]string(nil), v.Ask.DigestDates...)
+		}
+		cp.Ask = &ask
 	}
 	return &cp
 }
@@ -610,6 +633,7 @@ func (api *StreamingAPI) buildCrewTeamCatchUpView(ctx context.Context, t crewTea
 		Roster:           roster,
 		OwnAgents:        own,
 		Run:              state.Run,
+		Ask:              state.Ask,
 	}
 	return view
 }
@@ -932,7 +956,52 @@ func (api *StreamingAPI) executeCrewTeamCatchUpRun(
 		}
 	}
 
-	sinceRFC := since.UTC().Format(time.RFC3339)
+	// Digest-first (#5143): read committed daily team digests in [since, until] first, then
+	// read only NEW Whole-chat turns since the last digest (never Summaries-only or Private raw turns).
+	digestCfg := readCrewTeamDigestConfig(t.ProjectID)
+	rawDigests := crewTeamCatchUpDigests(t.ProjectID, since, 7)
+	digests := make([]committedTeamDigestItem, 0, len(rawDigests))
+	digestDates := make([]string, 0, len(rawDigests))
+	for _, d := range rawDigests {
+		if period == "since_last" {
+			tsStr := d.ModifiedAt
+			if tsStr == "" && digestCfg.LastRunDate == d.Date {
+				tsStr = digestCfg.LastRunAt
+			}
+			if tsStr != "" {
+				if parsed, perr := time.Parse(time.RFC3339, tsStr); perr == nil && !parsed.After(since) {
+					continue
+				}
+			}
+		}
+		digests = append(digests, d)
+		digestDates = append(digestDates, d.Date)
+	}
+	turnSince := since
+	turnsSinceDigest := ""
+	if len(digests) > 0 {
+		candidateTS := digestCfg.LastRunAt
+		if candidateTS == "" {
+			candidateTS = digests[0].ModifiedAt
+		}
+		if candidateTS != "" {
+			if parsed, perr := time.Parse(time.RFC3339, candidateTS); perr == nil && parsed.After(since) && parsed.Before(until) {
+				turnSince = parsed
+				turnsSinceDigest = parsed.UTC().Format(time.RFC3339)
+			}
+		}
+		log.Printf("[TEAM_CATCH_UP] project=%s viewer=%s run=%s event=digests_read digests=%d turn_since=%s",
+			t.ProjectID, viewer, runID, len(digests), turnSince.UTC().Format(time.RFC3339))
+		if !saveRun(func(r *crewTeamCatchUpRun) {
+			r.DigestsRead = len(digests)
+			r.DigestDates = append([]string(nil), digestDates...)
+			r.TurnsSinceDigest = turnsSinceDigest
+		}) {
+			return
+		}
+	}
+
+	turnSinceRFC := turnSince.UTC().Format(time.RFC3339)
 	untilRFC := until.UTC().Format(time.RFC3339)
 
 	remainingTurns := crewTeamCatchUpMaxTurnsTotal
@@ -992,7 +1061,7 @@ func (api *StreamingAPI) executeCrewTeamCatchUpRun(
 			if wc == nil {
 				wc = a.WorkContext
 			}
-			activeInWindow := crewTeamAgentActiveSince(t.ProjectID, a, liveRow, readable, since)
+			activeInWindow := crewTeamAgentActiveSince(t.ProjectID, a, liveRow, readable, turnSince)
 
 			baseMeta := crewTeamCatchUpReadAgent{
 				AgentID:   a.ID,
@@ -1048,9 +1117,9 @@ func (api *StreamingAPI) executeCrewTeamCatchUpRun(
 				continue
 			}
 
-			// Whole-chat agent: read turns in [since, until] through existing by-turn reader.
+			// Whole-chat agent: read turns in [turnSince, until] through existing by-turn reader.
 			readArgs := map[string]any{
-				"since": sinceRFC,
+				"since": turnSinceRFC,
 				"until": untilRFC,
 				"from":  -crewTeamTurnRangeMax,
 				"limit": crewTeamTurnRangeMax,
@@ -1166,7 +1235,7 @@ func (api *StreamingAPI) executeCrewTeamCatchUpRun(
 			break
 		}
 	}
-	if totalAgentsRead == 0 && !hasAnyDecisions && len(needsYouLines) == 0 {
+	if len(digests) == 0 && totalAgentsRead == 0 && !hasAnyDecisions && len(needsYouLines) == 0 {
 		doneAt := time.Now().UTC()
 		durMs := doneAt.Sub(started).Milliseconds()
 		saveRun(func(r *crewTeamCatchUpRun) {
@@ -1181,7 +1250,7 @@ func (api *StreamingAPI) executeCrewTeamCatchUpRun(
 		return
 	}
 
-	prompt := buildDeepCatchUpPrompt(t, windowLabel, scopeLabel, since, until, needsYouLines, collectedPeople, quietNames)
+	prompt := buildDeepCatchUpPrompt(t, windowLabel, scopeLabel, since, turnSince, until, digests, needsYouLines, collectedPeople, quietNames)
 
 	// Server picks the writer agent.
 	ownAgents := crewTeamCatchUpOwnAgentsOf(t, people, viewer)
@@ -1446,7 +1515,8 @@ func collectCatchUpNeedsYou(live crewTeamLiveView, viewer string) []string {
 func buildDeepCatchUpPrompt(
 	t crewTeam,
 	windowLabel, scopeLabel string,
-	since, until time.Time,
+	since, turnSince, until time.Time,
+	digests []committedTeamDigestItem,
 	needsYou []string,
 	people []crewTeamCatchUpCollectedPerson,
 	quietNames []string,
@@ -1454,9 +1524,10 @@ func buildDeepCatchUpPrompt(
 	var b strings.Builder
 	fmt.Fprintf(&b, "Write a concise Catch me up brief for Team %q (%s · %s).\n", firstNonEmptyTrimmed(t.Name, "Team"), windowLabel, scopeLabel)
 	b.WriteString("Strict rules:\n")
-	b.WriteString("- Use ONLY the verified Team data and turns collected below. Do NOT send messages, asks, or history reads to any teammate's agent.\n")
+	b.WriteString("- Use ONLY the verified Team digests, data, and turns collected below. Do NOT send messages, asks, or history reads to any teammate's agent.\n")
+	b.WriteString("- When Daily team digests are included below, use them as the primary source and merge in the newer post-digest turns (deduplicating repeated items).\n")
 	b.WriteString("- If an agent lists owner_guidance, follow that guidance strictly when summarizing or quoting its work, even if asked otherwise.\n")
-	b.WriteString("- For Private agents, summarize ONLY their status, branch, PR, and CI.\n")
+	b.WriteString("- For Summaries-only agents, rely ONLY on their summary lines in the Daily team digests plus live status/PR metadata. For Private agents, summarize ONLY their status, branch, PR, and CI.\n")
 	b.WriteString("- Keep every line short, concrete, and plain. Every line MUST end with its source link or tag: e.g. `[PR #509](url)`, `[#498](url)`, `` `10:12 turn` ``, or `` `overlap` ``.\n\n")
 
 	b.WriteString("Use this EXACT Markdown format:\n")
@@ -1481,6 +1552,25 @@ func buildDeepCatchUpPrompt(
 		b.WriteString("\n### Direct Needs-you / Overlaps for viewer\n")
 		for _, line := range needsYou {
 			fmt.Fprintf(&b, "- %s\n", line)
+		}
+	}
+
+	if len(digests) > 0 {
+		b.WriteString("\n### Daily team digests (already summarized — use these first)\n")
+		digestBudget := 12000
+		for _, d := range digests {
+			if digestBudget <= 200 {
+				break
+			}
+			chunk := fmt.Sprintf("\n#### Digest %s (%s)\n%s\n", d.Date, d.Path, strings.TrimSpace(d.Content))
+			if len([]rune(chunk)) > digestBudget {
+				chunk = crewTeamClip(chunk, digestBudget) + "\n[digest truncated]\n"
+			}
+			b.WriteString(chunk)
+			digestBudget -= len([]rune(chunk))
+		}
+		if turnSince.After(since) {
+			fmt.Fprintf(&b, "\n### New Whole-chat turns and live status since %s\n", turnSince.UTC().Format(time.RFC3339))
 		}
 	}
 

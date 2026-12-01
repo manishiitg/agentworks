@@ -210,3 +210,213 @@ func TestTeamDigestSummariesOnlyBoundaryAndRun(t *testing.T) {
 		t.Fatalf("expected nothing_new with 0 extra turns, got status=%q calls=%d->%d", afterNothing.LastRunStatus, callsBefore, queueCalls.Load())
 	}
 }
+
+// Protects #5143 Part 3:
+// - Digest-first Catch me up: reads daily digests first, fetches ONLY post-digest Whole-chat turns,
+//   never reads Summaries-only or Private raw chats, and records DigestsRead/TurnsSinceDigest.
+// - Ask the team: puts digests + team/DECISIONS.md + team/MEMORY.md first, lists ONLY Whole-chat
+//   addresses (excludes Summaries-only, Private, Only-me), queues viewer's writer, and persists answer.
+func TestTeamDigestFirstCatchUpAndAskTeam(t *testing.T) {
+	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
+	t.Setenv("MULTI_USER_MODE", "true")
+	withMemoryUserDirectory(t, `{"users":[
+		{"id":"viewer","username":"viewer","role":"creator","products":["work"]},
+		{"id":"u-asha","username":"asha","role":"creator","products":["work"]},
+		{"id":"u-ravi","username":"ravi","role":"creator","products":["work"]},
+		{"id":"u-dev","username":"dev","role":"creator","products":["work"]}
+	]}`)
+	const project = "proj-digest-part3-test"
+	if err := defaultProjectOwners().Register(projectOwnerRecord{Product: "work", Folder: project, OwnerID: "viewer", ProjectID: project}); err != nil {
+		t.Fatal(err)
+	}
+
+	now := time.Now().UTC()
+	digestAt := now.Add(-2 * time.Hour).Truncate(time.Second)
+	todayStr := now.Format("2006-01-02")
+
+	// Persist digest watermark so Catch me up advances turnSince to digestAt.
+	if _, err := updateCrewTeamDigestConfig(project, func(c *crewTeamDigestConfig) {
+		c.LastRunAt = digestAt.Format(time.RFC3339)
+		c.LastRunDate = todayStr
+		c.LastRunStatus = "done"
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	team := crewTeam{
+		On:        true,
+		ProjectID: project,
+		Name:      "Core Team",
+		OwnerID:   "viewer",
+		People: []crewTeamPerson{
+			{UserID: "u-asha"},
+			{UserID: "u-ravi"},
+			{UserID: "u-dev"},
+		},
+		Agents: map[string]crewTeamRegisteredAgent{
+			"own-writer":   {ID: "own-writer", OwnerID: "viewer", ChatKey: project + ":side:writer", InTeam: true, Rule: crewTeamAgentRule{ChatShare: crewChatShareLive}},
+			"asha-whole":   {ID: "asha-whole", OwnerID: "u-asha", ChatKey: project + ":side:whole", InTeam: true, Rule: crewTeamAgentRule{ChatShare: crewChatShareLive}},
+			"ravi-summary": {ID: "ravi-summary", OwnerID: "u-ravi", ChatKey: project + ":side:sum", InTeam: true, Rule: crewTeamAgentRule{ChatShare: crewChatShareSummaries}},
+			"dev-private":  {ID: "dev-private", OwnerID: "u-dev", ChatKey: project + ":side:priv", InTeam: true, Rule: crewTeamAgentRule{ChatShare: crewChatShareAgent}},
+			"asha-only-me": {ID: "asha-only-me", OwnerID: "u-asha", ChatKey: project + ":side:mine", InTeam: false, Rule: crewTeamAgentRule{ChatShare: crewChatShareLive}},
+		},
+	}
+
+	people := []crewTeamAgentsPerson{
+		{
+			UserID: "viewer", Name: "Viewer", Owner: true, MacOn: true,
+			Agents: []crewTeamAgent{
+				{ID: "own-writer", Name: "My Helper", Tab: "writer", ChatKey: project + ":side:writer", Place: "mac", InTeam: true, Address: "agent:viewer/writer"},
+			},
+		},
+		{
+			UserID: "u-asha", Name: "Asha", MacOn: true,
+			Agents: []crewTeamAgent{
+				{ID: "asha-whole", Name: "Reviewer", Tab: "whole", ChatKey: project + ":side:whole", Place: "mac", InTeam: true, Address: "agent:asha/whole", lastWorkedAt: now.Add(-15 * time.Minute)},
+				{ID: "asha-only-me", Name: "Secret Draft", Tab: "mine", ChatKey: project + ":side:mine", Place: "mac", InTeam: false, Address: "agent:asha/onlyme", lastWorkedAt: now.Add(-10 * time.Minute)},
+			},
+		},
+		{
+			UserID: "u-ravi", Name: "Ravi", MacOn: true,
+			Agents: []crewTeamAgent{
+				{ID: "ravi-summary", Name: "Builder", Tab: "sum", ChatKey: project + ":side:sum", Place: "mac", InTeam: true, Address: "agent:ravi/sum", lastWorkedAt: now.Add(-15 * time.Minute)},
+			},
+		},
+		{
+			UserID: "u-dev", Name: "Dev", MacOn: true,
+			Agents: []crewTeamAgent{
+				{ID: "dev-private", Name: "QA Private", Tab: "priv", ChatKey: project + ":side:priv", Place: "mac", InTeam: true, Address: "agent:dev/priv", lastWorkedAt: now.Add(-15 * time.Minute)},
+			},
+		},
+	}
+
+	origDigests := crewTeamCatchUpDigestsFn
+	origRead := crewTeamCatchUpReadChatFn
+	origMail := crewTeamCatchUpMailFn
+	origAskFile := crewTeamAskFileFn
+	t.Cleanup(func() {
+		crewTeamCatchUpDigestsFn = origDigests
+		crewTeamCatchUpReadChatFn = origRead
+		crewTeamCatchUpMailFn = origMail
+		crewTeamAskFileFn = origAskFile
+	})
+
+	crewTeamCatchUpDigestsFn = func(proj string, since time.Time, maxDays int) []committedTeamDigestItem {
+		return []committedTeamDigestItem{
+			{
+				Date:       todayStr,
+				Path:       "team/digests/" + todayStr + ".md",
+				ModifiedAt: digestAt.Format(time.RFC3339),
+				Content:    "## Highlights\n- Pair popover fix shipped [PR #511](https://example.com/pr/511)\n## Ravi (Summaries only)\n- **Done:** Faster project switching [PR #505](https://example.com/pr/505)",
+			},
+		}
+	}
+	crewTeamAskFileFn = func(proj, rel string) (string, bool) {
+		switch rel {
+		case crewTeamDecisionsFile:
+			return "# Team Decisions\n\n## Pair is separate from Share\n- 1 Dec · owner · PR #509\n", true
+		case crewTeamMemoryFile:
+			return "# Team Memory\n\n- Always rebase PRs onto main.\n", true
+		}
+		return "", false
+	}
+
+	var seenReadSince string
+	crewTeamCatchUpReadChatFn = func(ctx context.Context, viewer, target string, args map[string]any) (map[string]any, error) {
+		if strings.Contains(target, "ravi") || strings.Contains(target, "dev") || strings.Contains(target, "onlyme") {
+			t.Fatalf("Catch me up MUST NEVER read raw turns from Summaries-only/Private/Only-me target %q", target)
+		}
+		seenReadSince = fmt.Sprint(args["since"])
+		return map[string]any{
+			"result": []crewTeamChatTurnView{
+				{Turn: 1, At: now.Add(-15 * time.Minute).Format(time.RFC3339), From: "asha", Asked: "Polish digest card", Reply: "Ready for review"},
+			},
+		}, nil
+	}
+
+	var lastPrompt string
+	crewTeamCatchUpMailFn = func(api *StreamingAPI, ctx context.Context, claims *UserClaims, args map[string]any) (map[string]any, error) {
+		switch fmt.Sprint(args["action"]) {
+		case "queue":
+			lastPrompt = fmt.Sprint(args["message"])
+			title := fmt.Sprint(args["title"])
+			if strings.Contains(title, "Ask") {
+				return map[string]any{"inbox_id": "inbox-ask-1", "message_id": "msg-ask-1"}, nil
+			}
+			return map[string]any{"inbox_id": "inbox-cu-1", "message_id": "msg-cu-1"}, nil
+		case "read":
+			if fmt.Sprint(args["inbox_id"]) == "inbox-ask-1" {
+				return map[string]any{
+					"next_cursor": 1,
+					"messages":    []map[string]any{{"message": "Pair popover was fixed in PR #511."}},
+				}, nil
+			}
+			return map[string]any{
+				"next_cursor": 1,
+				"messages":    []map[string]any{{"message": "## Asha\n- **Done:** Polish digest card `turn #1`"}},
+			}, nil
+		case "stop":
+			return map[string]any{"stopped": true}, nil
+		}
+		return nil, fmt.Errorf("unexpected mail action")
+	}
+
+	api := &StreamingAPI{}
+	claims := &UserClaims{UserID: "viewer", Username: "viewer"}
+	ctx := context.WithValue(context.Background(), UserContextKey, claims)
+
+	// 1. Digest-first Catch me up
+	ready := api.startCrewTeamCatchUpRun(ctx, claims, team, people, crewTeamCatchUpRequest{Action: "start", Period: "day"})
+	<-ready
+
+	var cuRun *crewTeamCatchUpRun
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		cuRun = readCrewTeamCatchUpViewer(project, "viewer").Run
+		if cuRun != nil && cuRun.Status == "done" {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if cuRun == nil || cuRun.Status != "done" || cuRun.DigestsRead != 1 || cuRun.TurnsSinceDigest != digestAt.Format(time.RFC3339) {
+		t.Fatalf("expected digest-first done Catch me up run, got %+v", cuRun)
+	}
+	if seenReadSince != digestAt.Format(time.RFC3339) {
+		t.Fatalf("expected Whole-chat readChat since=%s (post-digest), got %s", digestAt.Format(time.RFC3339), seenReadSince)
+	}
+	if !strings.Contains(lastPrompt, "Pair popover fix shipped") || !strings.Contains(lastPrompt, "Polish digest card") {
+		t.Fatalf("expected both digest content and post-digest turn in Catch me up prompt")
+	}
+
+	// 2. Ask the team
+	askReady := api.startCrewTeamAskTeamRun(ctx, claims, team, people, "What happened with Pair?", "")
+	<-askReady
+
+	var askRun *crewTeamAskTeamRun
+	deadline = time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		askRun = readCrewTeamCatchUpViewer(project, "viewer").Ask
+		if askRun != nil && askRun.Status == "done" {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if askRun == nil || askRun.Status != "done" || !strings.Contains(askRun.Answer, "PR #511") {
+		t.Fatalf("expected completed Ask the team answer, got %+v", askRun)
+	}
+	if askRun.DigestsIncluded != 1 || !askRun.HasDecisions || !askRun.HasMemory || askRun.WholeChatAgents != 1 || askRun.SummariesOnlyCount != 1 || askRun.PrivateCount != 1 {
+		t.Fatalf("unexpected Ask the team admission counts: %+v", askRun)
+	}
+	if !strings.Contains(lastPrompt, "Pair is separate from Share") || !strings.Contains(lastPrompt, "Always rebase PRs onto main.") {
+		t.Fatalf("expected decisions and memory in Ask the team prompt")
+	}
+	if strings.Contains(lastPrompt, "agent:ravi/sum") || strings.Contains(lastPrompt, "agent:dev/priv") || strings.Contains(lastPrompt, "agent:asha/onlyme") {
+		t.Fatalf("Ask the team prompt MUST NOT expose Summaries-only, Private, or Only-me agent addresses")
+	}
+	// Verify Catch me up view surfaces the persisted Ask run too.
+	cuView := api.buildCrewTeamCatchUpView(ctx, team, people, "viewer", false)
+	if cuView.Ask == nil || cuView.Ask.ID != askRun.ID {
+		t.Fatalf("expected Catch me up view to include persisted Ask run")
+	}
+}

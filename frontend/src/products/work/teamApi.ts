@@ -184,12 +184,54 @@ export type TeamCatchUpRun = {
   read_agents?: TeamCatchUpReadAgent[]
   total_agents_read: number
   total_turns_read: number
+  digests_read?: number
+  digest_dates?: string[]
+  turns_since_digest?: string
   quiet_people?: string[]
   summary?: string
   error?: string
   refusal_reason?: string
   prompt?: string
   mark_moved?: boolean
+}
+
+export type TeamAskTeamRun = {
+  id: string
+  status: 'writing' | 'done' | 'refused' | 'failed' | 'cancelled' | string
+  question: string
+  started_at: string
+  completed_at?: string
+  duration_ms?: number
+  writer_id?: string
+  writer_name?: string
+  writer_address?: string
+  writer_tab?: string
+  writer_reason?: string
+  writer_busy?: boolean
+  writer_online?: boolean
+  inbox_id?: string
+  message_id?: string
+  digests_included: number
+  digest_dates?: string[]
+  has_decisions?: boolean
+  has_memory?: boolean
+  whole_chat_agents: number
+  summaries_only_count: number
+  private_count: number
+  answer?: string
+  error?: string
+  refusal_reason?: string
+  prompt?: string
+}
+
+export type TeamAskTeamView = {
+  project_id: string
+  team_name: string
+  generated_at: string
+  preferred_writer?: string
+  own_agents?: TeamCatchUpOwnAgent[]
+  ask?: TeamAskTeamRun
+  next?: string
 }
 
 export type TeamCatchUpRosterPerson = {
@@ -210,6 +252,7 @@ export type TeamCatchUpView = {
   roster: TeamCatchUpRosterPerson[]
   own_agents?: TeamCatchUpOwnAgent[]
   run?: TeamCatchUpRun
+  ask?: TeamAskTeamRun
   next?: string
 }
 
@@ -221,12 +264,26 @@ export type TeamCatchUpPostRequest = {
   refresh?: boolean
 }
 
+export type TeamAskTeamPostRequest = {
+  action?: 'ask' | 'cancel'
+  question?: string
+  writer?: string
+}
+
 export function teamCatchUpGet(target: TeamTarget, ack = false, signal?: AbortSignal): Promise<TeamCatchUpView> {
   return teamRequest<TeamCatchUpView>(target, ack ? '/catch-up?ack=1' : '/catch-up', 'GET', undefined, false, signal)
 }
 
 export function teamCatchUpPost(target: TeamTarget, body: TeamCatchUpPostRequest, signal?: AbortSignal): Promise<TeamCatchUpView> {
   return teamRequest<TeamCatchUpView>(target, '/catch-up', 'POST', body, false, signal)
+}
+
+export function teamAskTeamGet(target: TeamTarget, signal?: AbortSignal): Promise<TeamAskTeamView> {
+  return teamRequest<TeamAskTeamView>(target, '/ask-team', 'GET', undefined, false, signal)
+}
+
+export function teamAskTeamPost(target: TeamTarget, body: TeamAskTeamPostRequest, signal?: AbortSignal): Promise<TeamAskTeamView> {
+  return teamRequest<TeamAskTeamView>(target, '/ask-team', 'POST', body, false, signal)
 }
 
 export type TeamMemoryCadence = 'daily' | 'weekdays' | 'weekly'
@@ -295,6 +352,7 @@ export type TeamDigestView = {
   decisions_path: string
   decisions_content?: string
   decisions_bytes: number
+  decisions_hash?: string
   memory: TeamMemoryFile
   own_agents?: TeamCatchUpOwnAgent[]
   next?: string
