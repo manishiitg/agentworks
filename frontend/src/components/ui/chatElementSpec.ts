@@ -6,8 +6,19 @@ export type ChatFileChange = { path: string; added?: number; removed?: number; s
 export type ChatCheck = { name: string; status: 'passed' | 'failed' | 'running' | 'not_run'; detail?: string; href?: string }
 
 export type ChatCard = { title: string; description?: string; image?: string; href?: string }
-export type DiagramNode = { id: string; title: string; description?: string; items?: { title: string; description?: string }[]; emphasis?: boolean }
-export type DiagramEdge = { from: string; to: string; label?: string; bidirectional?: boolean }
+export type DiagramGroup = { id: string; title: string }
+export type DiagramNode = {
+  id: string
+  title: string
+  description?: string
+  badge?: string
+  code?: string
+  group?: string
+  items?: { title: string; description?: string }[]
+  emphasis?: boolean
+}
+export type DiagramEdgeStyle = 'solid' | 'dashed' | 'error' | 'success'
+export type DiagramEdge = { from: string; to: string; label?: string; bidirectional?: boolean; style?: DiagramEdgeStyle }
 
 export type SwimlaneStep = { id: string; lane: string; title: string; description?: string }
 export type DiagramParticipant = { id: string; title: string }
@@ -24,7 +35,7 @@ export type ChatElement =
   | { type: 'cards'; title: string; layout: 'list' | 'grid'; items: ChatCard[] }
   | { type: 'swimlane'; title: string; lanes: DiagramParticipant[]; steps: SwimlaneStep[] }
   | { type: 'sequence'; title: string; participants: DiagramParticipant[]; messages: SequenceMessage[] }
-  | { type: 'diagram'; title: string; direction: 'vertical' | 'horizontal'; nodes: DiagramNode[]; edges: DiagramEdge[] }
+  | { type: 'diagram'; title: string; direction: 'vertical' | 'horizontal'; groups?: DiagramGroup[]; nodes: DiagramNode[]; edges: DiagramEdge[] }
 
 const text = (max: number) => z.string().min(1).max(max).refine(value => value.trim().length > 0, 'Use non-blank text')
 const webURL = text(2048).refine(value => {
@@ -88,11 +99,20 @@ export const chatWidgetSchemas = {
     href: webURL.transform(value => new URL(value).href).optional(),
   })).min(1).max(12) }),
   diagram: z.strictObject({ title: text(160), direction: z.enum(['vertical', 'horizontal']).default('vertical'),
-    nodes: z.array(z.strictObject({ id: nodeID, title: text(100), description: text(280).optional(), emphasis: z.boolean().optional(),
+    groups: z.array(actor).max(6).superRefine(uniqueIDs).optional(),
+    nodes: z.array(z.strictObject({ id: nodeID, title: text(100), description: text(280).optional(), badge: text(32).optional(), code: text(120).optional(), group: nodeID.optional(), emphasis: z.boolean().optional(),
       items: z.array(z.strictObject({ title: text(80), description: text(160).optional() })).min(1).max(6).optional(),
     })).min(1).max(16).superRefine(uniqueIDs),
-    edges: z.array(z.strictObject({ from: nodeID, to: nodeID, label: text(80).optional(), bidirectional: z.boolean().optional() })).max(24).default([]),
-  }).superRefine((value, ctx) => checkReferences(ctx, 'edges', value.edges, ['from', 'to'], value.nodes, 'nodes')),
+    edges: z.array(z.strictObject({ from: nodeID, to: nodeID, label: text(80).optional(), bidirectional: z.boolean().optional(), style: z.enum(['solid', 'dashed', 'error', 'success']).optional() })).max(24).default([]),
+  }).superRefine((value, ctx) => {
+    checkReferences(ctx, 'edges', value.edges, ['from', 'to'], value.nodes, 'nodes')
+    const groupIDs = new Set((value.groups ?? []).map(group => group.id))
+    value.nodes.forEach((node, index) => {
+      if (node.group && !groupIDs.has(node.group)) {
+        ctx.addIssue({ code: 'custom', path: ['nodes', index, 'group'], message: 'Use an ID from groups' })
+      }
+    })
+  }),
   swimlane: z.strictObject({ title: text(160), lanes: actors,
     steps: z.array(z.strictObject({ id: nodeID, lane: nodeID, title: text(100), description: text(280).optional() })).min(1).max(16).superRefine(uniqueIDs),
   }).superRefine((value, ctx) => checkReferences(ctx, 'steps', value.steps, ['lane'], value.lanes, 'lanes')),

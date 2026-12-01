@@ -19,6 +19,31 @@
             "horizontal"
           ]
         },
+        "groups": {
+          "maxItems": 6,
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 48,
+                "pattern": "^[a-zA-Z][a-zA-Z0-9_-]*$"
+              },
+              "title": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 80
+              }
+            },
+            "required": [
+              "id",
+              "title"
+            ],
+            "additionalProperties": false
+          }
+        },
         "nodes": {
           "minItems": 1,
           "maxItems": 16,
@@ -41,6 +66,22 @@
                 "type": "string",
                 "minLength": 1,
                 "maxLength": 280
+              },
+              "badge": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 32
+              },
+              "code": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 120
+              },
+              "group": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 48,
+                "pattern": "^[a-zA-Z][a-zA-Z0-9_-]*$"
               },
               "emphasis": {
                 "type": "boolean"
@@ -103,6 +144,15 @@
               },
               "bidirectional": {
                 "type": "boolean"
+              },
+              "style": {
+                "type": "string",
+                "enum": [
+                  "solid",
+                  "dashed",
+                  "error",
+                  "success"
+                ]
               }
             },
             "required": [

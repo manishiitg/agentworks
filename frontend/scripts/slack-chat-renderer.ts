@@ -37,10 +37,22 @@ function project(widget: ChatElement) {
         if (item.href) add('Text', { content: `[Open](${item.href})` })
       }
       break
-    case 'diagram':
-      add('Table', { headers: ['Part', 'Description'], rows: widget.nodes.map(node => [node.title, [node.description, ...node.items?.map(item => `${item.title}: ${item.description || ''}`) || []].filter(Boolean).join('\n')]) })
-      for (const edge of widget.edges) add('Text', { content: `${widget.nodes.find(node => node.id === edge.from)!.title} ${edge.bidirectional ? '↔' : '→'} ${widget.nodes.find(node => node.id === edge.to)!.title}${edge.label ? `: ${edge.label}` : ''}` })
+    case 'diagram': {
+      const groupTitle = (id?: string) => id ? widget.groups?.find(group => group.id === id)?.title : undefined
+      add('Table', {
+        headers: ['Part', 'Description'],
+        rows: widget.nodes.map(node => {
+          const prefix = [groupTitle(node.group), node.badge].filter(Boolean).join(' · ')
+          const title = prefix ? `${node.title} (${prefix})` : node.title
+          return [title, [node.code, node.description, ...node.items?.map(item => `${item.title}: ${item.description || ''}`) || []].filter(Boolean).join('\n')]
+        }),
+      })
+      for (const edge of widget.edges) {
+        const tag = edge.style === 'error' ? ' [error]' : edge.style === 'success' ? ' [ok]' : ''
+        add('Text', { content: `${widget.nodes.find(node => node.id === edge.from)!.title} ${edge.bidirectional ? '↔' : '→'} ${widget.nodes.find(node => node.id === edge.to)!.title}${edge.label ? `: ${edge.label}` : ''}${tag}` })
+      }
       break
+    }
     case 'swimlane': add('Table', { headers: ['Who', 'Step', 'Detail'], rows: widget.steps.map(step => [widget.lanes.find(lane => lane.id === step.lane)!.title, step.title, step.description || '']) }); break
     case 'sequence': add('Table', { headers: ['From', 'To', 'Message'], rows: widget.messages.map(message => [widget.participants.find(actor => actor.id === message.from)!.title, widget.participants.find(actor => actor.id === message.to)!.title, message.label]) }); break
   }
