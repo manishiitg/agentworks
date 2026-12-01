@@ -185,8 +185,6 @@ func (api *StreamingAPI) startCrewTeamServerCopies(ctx context.Context) {
 		return
 	}
 	go func() {
-		api.runServerCrewTeamsMigrationRequest(ctx)
-		api.runTeamHomesCleanupRequest(ctx)
 		busyChecked := map[string]time.Time{}
 		copyChecked := map[string]time.Time{}
 		woken := true

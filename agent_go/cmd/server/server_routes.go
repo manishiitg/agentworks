@@ -91,7 +91,6 @@ func (api *StreamingAPI) newServerRouter() (*mux.Router, *mux.Router) {
 	api.registerCrewTeamRoutes(apiRouter)
 	apiRouter.HandleFunc("/me/token-usage", api.handleMyTokenUsage).Methods("GET", "OPTIONS")
 	apiRouter.HandleFunc("/admin/users", requireAdmin(api.handleAdminListUsers)).Methods("GET", "OPTIONS")
-	apiRouter.HandleFunc("/admin/crew-storage", requireAdmin(api.handleCrewStorage)).Methods("GET", "POST", "OPTIONS")
 	apiRouter.HandleFunc("/admin/agent-processes", requireAdmin(api.handleAgentProcessStats)).Methods("GET", "OPTIONS")
 	apiRouter.HandleFunc("/admin/users", requireAdmin(api.handleAdminCreateUser)).Methods("POST")
 	apiRouter.HandleFunc("/admin/users/{id}", requireAdmin(api.handleAdminUpdateUser)).Methods("PUT", "OPTIONS")
@@ -209,7 +208,6 @@ func (api *StreamingAPI) newServerRouter() (*mux.Router, *mux.Router) {
 	apiRouter.HandleFunc("/vault/github", api.handleGitHubVault).Methods("GET", "DELETE")
 	apiRouter.HandleFunc("/vault/github/connect", api.handleGitHubVault).Methods("POST")
 	apiRouter.HandleFunc("/vault/github/complete", api.handleGitHubVault).Methods("POST")
-	apiRouter.HandleFunc("/vault/migration", requireAdmin(api.handleVaultMigration)).Methods("POST")
 	// The old path, kept for a browser tab still running the previous frontend.
 	// Sign-in apps (Google, GitHub, ...): set up once by an admin.
 	apiRouter.HandleFunc("/admin/mcp-apps", requireAdmin(api.handleListMCPApps)).Methods("GET", "OPTIONS")

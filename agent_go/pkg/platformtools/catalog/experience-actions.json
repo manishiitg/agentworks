@@ -1357,38 +1357,6 @@
   },
   {
     "family": "workspace",
-    "name": "storage_preview",
-    "member": "workspace__storage_preview",
-    "description": "Use the current workspace storage preview operation.",
-    "source": "workspace",
-    "source_action": "storage_preview"
-  },
-  {
-    "family": "workspace",
-    "name": "storage_status",
-    "member": "workspace__storage_status",
-    "description": "Use the current workspace storage status operation.",
-    "source": "workspace",
-    "source_action": "storage_status"
-  },
-  {
-    "family": "workspace",
-    "name": "storage_backup",
-    "member": "workspace__storage_backup",
-    "description": "Use the current workspace storage backup operation.",
-    "source": "workspace",
-    "source_action": "storage_backup"
-  },
-  {
-    "family": "workspace",
-    "name": "storage_move",
-    "member": "workspace__storage_move",
-    "description": "Use the current workspace storage move operation.",
-    "source": "workspace",
-    "source_action": "storage_move"
-  },
-  {
-    "family": "workspace",
     "name": "open_editor",
     "member": "workspace__open_editor",
     "description": "Resolve an admitted local Git project, file and line in the chosen editor. No command or app is run by resolving.",

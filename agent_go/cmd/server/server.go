@@ -900,15 +900,6 @@ func runServer(cmd *cobra.Command, args []string) {
 		}
 	}
 	defer costledger.SetDefaultLedger(nil)
-	legacyCostPath := filepath.Join(fsutil.WorkspaceDocsRoot(), "_system", "costs.jsonl")
-	if report, ran, migrateErr := costLedger.MigrateLegacyJSONLIfChanged(legacyCostPath); migrateErr != nil {
-		// SQLite is already initialized and remains authoritative. A damaged or
-		// unreadable compatibility file must not make every future startup fail.
-		log.Printf("[COST_LEDGER] Legacy migration skipped after error: %v", migrateErr)
-	} else if ran && (report.Imported > 0 || report.Duplicates > 0 || report.Quarantined > 0) {
-		log.Printf("[COST_LEDGER] Legacy migration imported=%d duplicates=%d quarantined=%d",
-			report.Imported, report.Duplicates, report.Quarantined)
-	}
 	// Cursor Auto calls recorded before Auto had an estimated price.
 	if n, repriceErr := costLedger.RepriceUnpriced(estimateCursorAutoCost); repriceErr != nil {
 		log.Printf("[COST_LEDGER] Repricing Cursor Auto calls skipped after error: %v", repriceErr)
@@ -1422,9 +1413,6 @@ func runServer(cmd *cobra.Command, args []string) {
 	goSafe("warm_llm_config_caches", api.warmLLMConfigCaches)
 	goSafe("preload_provider_account_settings", preloadProviderAccountSettings)
 
-	if err := retireBrainSchedules(fsutil.WorkspaceDocsRoot()); err != nil {
-		log.Printf("[BRAIN_SCHEDULES] event=retirement_failed error=%v", err)
-	}
 	rewritePersonalWatcherScriptPaths(fsutil.WorkspaceDocsRoot())
 
 	// Initialize and start the cron scheduler
@@ -1438,16 +1426,6 @@ func runServer(cmd *cobra.Command, args []string) {
 	}
 	productScheduleSvc := NewProjectActionDispatcher(api, profileRegistry)
 	api.projectActions = productScheduleSvc
-	// One-off, before any function can be called: a function's saved "fresh" becomes "new" (migration file; delete
-	// once every server has started on this version).
-	if err := renameFunctionFreshToNew(); err != nil {
-		log.Printf("[CREW_FUNCTIONS] event=fresh_rename_failed error=%v", err)
-	}
-	// One-off, before any turn: a Crew's saved workflow links are removed, Crew links stay (migration file; delete
-	// once every server has started on this version).
-	if err := clearCrewWorkflowLinks(); err != nil {
-		log.Printf("[CREW_LINKS] event=workflow_links_clear_failed error=%v", err)
-	}
 	// Recover accepted conversation turns before either scheduler can compete
 	// for those same session lanes. Both services are already wired so a
 	// recovered turn sees the normal runtime capabilities.

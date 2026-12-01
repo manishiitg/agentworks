@@ -30,14 +30,14 @@ func TestBindingAudienceIsRestrictionNotGrant(t *testing.T) {
 
 func TestIntegrationRequestIDsShareContentNamespace(t *testing.T) {
 	s, a, _ := fixture(t, false)
-	args := map[string]any{"action": "migration_preview", "request_id": "reuse", "workspace_path": "Workflow/demo", "folder_id": "folder_example", "alias": "demo", "access": "read"}
-	if _, err := s.ReserveIntegrationRequest(t.Context(), a, "update_knowledgebase", args); err != nil {
+	args := map[string]any{"action": "set_project_access", "request_id": "reuse", "workspace_path": "Workflow/demo", "mode": "read", "expected_manifest_version": "v1"}
+	if _, err := s.ReserveIntegrationRequest(t.Context(), a, ToolUpdate, args); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.ReserveIntegrationRequest(t.Context(), a, "update_knowledgebase", args); err != nil {
+	if _, err := s.ReserveIntegrationRequest(t.Context(), a, ToolUpdate, args); err != nil {
 		t.Fatal(err)
 	}
-	_, err := s.CallTool(t.Context(), a, "update_knowledgebase", map[string]any{"action": "create", "request_id": "reuse", "folder_path": "", "filename": "note.md", "title": "Note", "type": "note", "content": "x"})
+	_, err := s.CallTool(t.Context(), a, ToolUpdate, map[string]any{"action": "create", "request_id": "reuse", "folder_path": "", "filename": "note.md", "title": "Note", "type": "note", "content": "x"})
 	if e, ok := err.(*Error); !ok || e.Code != "REQUEST_ID_REUSE" {
 		t.Fatalf("got %v", err)
 	}
