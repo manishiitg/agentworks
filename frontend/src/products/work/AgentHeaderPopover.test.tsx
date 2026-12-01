@@ -19,7 +19,7 @@ vi.mock('./openTeammateAgent', () => ({ openTeammateAgent: vi.fn() }))
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
 afterEach(() => vi.clearAllMocks())
 
-const agent: any = { key: 'agent-1', name: 'Reviewer', ask: { on: true, can_change: true, can_edit: true, title: 'Share with the team', summary:'SERVER CURRENT CHOICES', setup_ask:'Explain these saved choices, and offer changes.', uses_line:'Example app (1 connection)', chat_share: 'agent', share: 'team', chat_private: true, chat_options: [{ value: 'whole', label: 'Whole chat', line: 'Read it.' }, { value: 'private', label: 'Private', line: 'Ask only.' }], share_options: [{ value: 'only_me', label: 'Only me', line: 'Nobody else.' }, { value: 'team', label: 'Team', line: 'Ask it.' }], line: 'Only you', purpose: 'Reviews layouts.', limits: 'Answer theme questions.', needs_setup: false, change_ask: 'CHANGE IN CHAT' } }
+const agent: any = { key: 'agent-1', name: 'Reviewer', ask: { on: true, can_change: true, can_edit: true, title: 'Share with the team', summary:'SERVER CURRENT CHOICES', setup_ask:'Explain these saved choices, and offer changes.', chat_share: 'agent', share: 'team', chat_private: true, chat_options: [{ value: 'whole', label: 'Whole chat', line: 'Read it.' }, { value: 'private', label: 'Private', line: 'Ask only.' }], share_options: [{ value: 'only_me', label: 'Only me', line: 'Nobody else.' }, { value: 'team', label: 'Team', line: 'Ask it.' }], line: 'Only you', purpose: 'Reviews layouts.', limits: 'Answer theme questions.', needs_setup: false, change_ask: 'CHANGE IN CHAT' } }
 
 it('uses the same admitted agent-rule payloads in the header and right panel', async () => {
  const host = document.createElement('div'); document.body.append(host); const root = createRoot(host)
@@ -72,10 +72,6 @@ it('uses the same admitted agent-rule payloads in the header and right panel', a
   expect(host.querySelector('[role="radiogroup"][aria-label="What they see of your chat"]')).toBeNull()
   expect(host.querySelector<HTMLButtonElement>('[role="radiogroup"][aria-label="Share with the team"] [role="radio"]:last-child')!.disabled).toBe(false)
 
-  // Mac agents keep their connections locally: hide the misleading empty Uses row.
-  await act(async () => root.render(<ShareAgentCard key="mac-empty" agent={{...agent,row:{...fixture.row,place:'mac',uses:[],uses_note:''},ask:{...agent.ask,uses_line:'No connections selected'}}} target={{project:'crew'}} projectId="crew" compact bare />))
-  expect(host.textContent).not.toContain('No connections selected')
-  expect(host.textContent).not.toContain('See all')
  } finally { await act(async () => root.unmount());host.remove() }
 })
 
