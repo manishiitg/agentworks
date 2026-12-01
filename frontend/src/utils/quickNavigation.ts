@@ -102,6 +102,8 @@ export function openQuickNavigation(item: QuickNavigationItem): boolean {
     // Resolve the admitted destination again instead of trusting a stale row.
     const destination = quickNavigationItems(user, current).find(candidate => candidate.id === item.id)?.surface
     if (!destination || !(destination in CREATION_LABELS)) return false
+    // From the Projects page no project is shown: drop any remembered one so the address stays /projects and New project opens there (#5228).
+    if (destination === 'work' && window.location.pathname === '/projects') useProductSurfaceStore.getState().setSelectedWorkProjectId(null)
     openProductWorkspace(destination)
     useCommandDialogStore.getState().requestProductCreate(destination as ProductCreateSurface)
     return true

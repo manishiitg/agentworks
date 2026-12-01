@@ -76,6 +76,7 @@ import { isWorkWorkspaceViewEnabled } from './workViewGating'
 import { openChatContextPanelEvent } from '../../components/workspace/ChatContextSection'
 import { localFileError } from './codeLocalFiles'
 import { useProductCreateRequest } from '../../hooks/useProductCreateRequest'
+import { useCommandDialogStore } from '../../stores/useCommandDialogStore'
 import { DashboardLayoutControls, DashboardLayoutProvider } from '../../components/workflow/DashboardLayoutControls'
 import { clampCodeSplitRatio, clampWorkSplitRatio, DEFAULT_CODE_SPLIT_RATIO, isCompactSidePaneView, isWideCodePaneView, MAX_CODE_CHAT_RATIO, MIN_CODE_CHAT_RATIO } from './workSurfaceLayoutResolver'
 import { ProductWorkspaceShell } from '../../components/workspace/ProductWorkspaceShell'
@@ -1399,10 +1400,18 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
   // Opening any chat or project from the menu leaves New project, also the one already open behind it (owner, 28 Nov).
   useEffect(() => {
     const leave = () => setCreateOpen(false)
-    window.addEventListener(APP_PRODUCT_OPEN_EVENT, leave)
-    window.addEventListener('popstate', leave)
-    return () => { window.removeEventListener(APP_PRODUCT_OPEN_EVENT, leave); window.removeEventListener('popstate', leave) }
+    const events = [APP_PRODUCT_OPEN_EVENT, 'popstate', 'product-navigation-changed']
+    events.forEach(event => window.addEventListener(event, leave))
+    return () => events.forEach(event => window.removeEventListener(event, leave))
   }, [])
+  // With no project selected the address is /projects, which shows the Projects page unless New project is open (#5228).
+  const createOpenSeen = useRef(createOpen)
+  useEffect(() => {
+    if (createOpenSeen.current === createOpen) return
+    createOpenSeen.current = createOpen
+    useCommandDialogStore.getState().setNewProjectOpen(createOpen)
+  }, [createOpen])
+  useEffect(() => () => useCommandDialogStore.getState().setNewProjectOpen(false), [])
   const [deleteCandidate, setDeleteCandidate] = useState<WorkSession | null>(null)
   const [deletingProjectId, setDeletingProjectId] = useState<string | null>(null)
   const [chatOpen, setChatOpen] = useState(true)
@@ -1983,6 +1992,7 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
 
   const canCreateProjects = useAuthStore(state => hasProductCreateAccess(state.user, state.isMultiUserMode, product.profileId))
   const refuseCreate = useCallback(() => {
+    useCommandDialogStore.getState().setNewProjectOpen(false)
     useChatStore.getState().addToast(`Your account cannot create a ${product.itemNoun}. Ask an administrator to allow it.`, 'info')
   }, [product.itemNoun])
   const openCreateProject = useCallback(() => {

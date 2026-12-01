@@ -8,6 +8,7 @@ import { useShallow } from "zustand/react/shallow";
 import { useEffect, useCallback, useContext, useRef, useState, lazy, Suspense } from "react";
 import { APP_PRODUCT_OPEN_EVENT, useProjectsPage } from './utils/appNavigation'
 import { useBotsPageStore } from './products/work/bots/botsPageStore'
+import { useCommandDialogStore } from './stores/useCommandDialogStore'
 import { useProjectDashboardPage } from './products/work/projectDashboardOpen'
 import { DashboardsPageContext } from './contexts/DashboardsPageContext'
 import { ThemeProvider } from "./contexts/ThemeContext.tsx";
@@ -103,7 +104,9 @@ const hasOpenWorkspaceCollapsingPopup = () => {
 
 function AppWorkspace() {
   const dashboardsOpen = useContext(DashboardsPageContext)
-  const projectsOpen = useProjectsPage()
+  // New project lives in the project screen; on /projects (no project selected) it replaces the directory (#5228).
+  const newProjectOpen = useCommandDialogStore(state => state.newProjectOpen)
+  const projectsOpen = useProjectsPage() && !newProjectOpen
   const botsOpen = useBotsPageStore(state => state.open)
   // Bots is a page over the workspace (#4545): opening any other place closes it.
   useEffect(() => {
