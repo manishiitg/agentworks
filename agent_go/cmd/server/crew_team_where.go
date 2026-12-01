@@ -62,6 +62,8 @@ func (api *StreamingAPI) handleCrewTeamWhere(w http.ResponseWriter, r *http.Requ
 		Where  string `json:"where"`
 		Pair   string `json:"pair,omitempty"`
 		JoinID string `json:"join_id,omitempty"`
+		// OnlyMe: a linked project's existing agents, saved Only me (#5277).
+		OnlyMe []crewTeamJoinAgent `json:"only_me,omitempty"`
 	}
 	if json.NewDecoder(io.LimitReader(r.Body, 256<<10)).Decode(&in) != nil || in.Where != "mac" && in.Where != "web" {
 		externalError(w, 400, "invalid_where", "Choose your Mac or the web.")
@@ -95,6 +97,16 @@ func (api *StreamingAPI) handleCrewTeamWhere(w http.ResponseWriter, r *http.Requ
 	}
 	at := slices.IndexFunc(t.People, func(p crewTeamPerson) bool { return p.UserID == claims.UserID })
 	person := &t.People[at]
+	if len(in.OnlyMe) > 0 {
+		seen := map[string]bool{}
+		for _, a := range in.OnlyMe {
+			if in.Where != "mac" || len(in.OnlyMe) > 200 || a.Tab != macDefaultTab && !crewMacTabID(a.Tab) || seen[a.Tab] || len(a.Name) > 200 {
+				externalError(w, 400, "invalid_agents", "Choose each of your own agents on this Mac once.")
+				return
+			}
+			seen[a.Tab] = true
+		}
+	}
 	switch in.Where {
 	case "mac":
 		person.Where = "mac"
@@ -114,9 +126,27 @@ func (api *StreamingAPI) handleCrewTeamWhere(w http.ResponseWriter, r *http.Requ
 		person.Where, person.MacPair = "", ""
 	}
 	t.Revision++
-	if err = writeCrewTeam(t); err != nil {
+	saved := []crewTeamRegisteredAgent{}
+	if err = writeCrewTeamWithAgents(t, func(agents map[string]crewTeamRegisteredAgent) {
+		for _, choice := range in.OnlyMe {
+			chat := crewMacTabRow(project, crewMacTeamTab{Person: claims.UserID, Tab: choice.Tab}).ConversationKey
+			taken := false
+			for _, a := range agents {
+				taken = taken || a.OwnerID == claims.UserID && (a.Tab == choice.Tab || a.ChatKey == chat)
+			}
+			if taken {
+				continue // an agent already on the Team keeps its saved choice
+			}
+			id := crewTeamAgentIDPrefix + uuid.NewString()
+			agents[id] = crewTeamRegisteredAgent{ID: id, OwnerID: claims.UserID, Tab: choice.Tab, Name: choice.Name, ChatKey: chat, Place: "mac", InTeam: false, Rule: crewTeamDefaultRule()}
+			saved = append(saved, agents[id])
+		}
+	}); err != nil {
 		externalError(w, 409, "team_save_failed", err.Error())
 		return
+	}
+	for _, a := range saved {
+		log.Printf("[TEAM_AGENT_DEFAULT] project=%s actor=%s agent=%s tab=%s outcome=saved in_team=false rule=%s reason=linked_existing_project", project, claims.UserID, a.ID, a.Tab, a.Rule.ChatShare)
 	}
 	log.Printf("[CREW_TEAM] project=%s actor=%s event=where where=%s revision=%d", project, logUsernameForUserID(claims.UserID), in.Where, t.Revision)
 	if in.Where == "mac" {
@@ -183,7 +213,17 @@ func crewLocalCrewPairedWith(project string, keep func(string) bool) string {
 // team's folder (only their default agent to start; the Crew's own setup reaches it through the team folder), paired to the
 // online copy as the member, and the server records that their agents here work on this Mac.
 func (api *StreamingAPI) addCrewTeamToMac(ctx context.Context, claims *UserClaims, c desktopConnection, project string, team crewTeam, folder string) (string, error) {
+	return api.addCrewTeamToMacChosen(ctx, claims, c, project, team, folder, nil)
+}
+
+// addCrewTeamToMacChosen with a target links that project of the person's instead (#5277); its existing agents are
+// saved Only me on the Team.
+func (api *StreamingAPI) addCrewTeamToMacChosen(ctx context.Context, claims *UserClaims, c desktopConnection, project string, team crewTeam, folder string, target *crewTeamJoinTarget) (string, error) {
 	local := crewTeamMemberCopy(project)
+	var onlyMe []crewTeamJoinAgent
+	if target != nil {
+		local, onlyMe = target.ProjectID, target.agents
+	}
 	if local == "" && folder != "" {
 		local = crewTeamOrphanCopyAt(ctx, claims.UserID, c, folder, project)
 	}
@@ -197,7 +237,7 @@ func (api *StreamingAPI) addCrewTeamToMac(ctx context.Context, claims *UserClaim
 	var where struct {
 		Pair string `json:"pair"`
 	}
-	if err := crewTeamRemoteJSON(ctx, claims.UserID, c, http.MethodPost, "/api/crew-teams/"+url.PathEscape(project)+"/where", map[string]any{"where": "mac", "pair": pair, "join_id": crewTeamJoinRequestID(ctx)}, &where); err != nil {
+	if err := crewTeamRemoteJSON(ctx, claims.UserID, c, http.MethodPost, "/api/crew-teams/"+url.PathEscape(project)+"/where", map[string]any{"where": "mac", "pair": pair, "only_me": onlyMe, "join_id": crewTeamJoinRequestID(ctx)}, &where); err != nil {
 		return "", err
 	}
 	if where.Pair == "" {

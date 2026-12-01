@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/gorilla/mux"
+	"github.com/manishiitg/coding-agent-loop/workspace/crewroot"
 )
 
 // PLAT-746-976: real HTTP/chunk/disk sync must never upload a private sibling
@@ -237,5 +238,121 @@ func TestTeamAgentDefaultKeepsExplicitOnlyMe(t *testing.T) {
 	// Owner, 1 Dec: a new agent starts shared with the Team, its chat Summaries only.
 	if !crewTeamDefaultInTeam(nil) || crewTeamDefaultRule().ChatShare != crewChatShareSummaries {
 		t.Fatal("new agent must start in the Team with a Summaries-only chat")
+	}
+}
+
+// #5277 (owner, 1 Dec): accepting a Team invite into a project already on this Mac. The real join handler refuses a
+// project that isn't the person's, is already in a Team or is online, before accepting the invite; a linked project
+// keeps its chats, backs up its chat instructions, and its existing agents start Only me.
+func TestTeamInviteIntoExistingProjectKeepsAgentsOnlyMe(t *testing.T) {
+	desktopTestEnvironment(t)
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "local")
+	f, _ := newExternalCrewCommandFixture(t)
+	claims := &UserClaims{UserID: "owner", Username: "owner"}
+	ctx := context.WithValue(t.Context(), UserContextKey, claims)
+	roots, err := f.api.crewSyncRoots(ctx, claims, "team")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.write(t, externalCommandCrewSettings+"/product.json", `{"schema_version":1,"product":"work","id":"team","title":"Test Team","session_id":"sess-team","chat_instructions":"my private chat settings"}`)
+	main := crewOwnerDefaultChatKey("team", "owner")
+	own := productConversationRegistryDocument{Entries: map[string]ProductConversationRecord{
+		productConversationRegistryEntryKey(crewProfileID, main):                                 {ProfileID: crewProfileID, ConversationKey: main, SessionID: "own-main", WorkspacePath: externalCommandCrewRoot},
+		productConversationRegistryEntryKey(crewProfileID, "team"+codeChatSideMarker+"research"): {ProfileID: crewProfileID, ConversationKey: "team" + codeChatSideMarker + "research", SessionID: "own-research", WorkspacePath: externalCommandCrewRoot},
+	}}
+	if err = defaultProductConversationRegistryStore().writeDocument(ctx, productConversationRegistryPath("owner"), own); err != nil {
+		t.Fatal(err)
+	}
+	if err = defaultProjectOwners().Register(projectOwnerRecord{Product: crewProfileID, Folder: "invited", OwnerID: "other", ProjectID: "invited"}); err != nil {
+		t.Fatal(err)
+	}
+	remoteTeam := crewTeam{ProjectID: "invited", OwnerID: "other", On: true, Name: "Team example", People: []crewTeamPerson{{UserID: "owner", Invited: true}}, Folder: crewTeamFolder{ID: "invited-files", Folders: []string{"docs"}}}
+	if err = writeCrewTeam(remoteTeam); err != nil {
+		t.Fatal(err)
+	}
+	router := mux.NewRouter()
+	f.api.registerCrewTeamRoutes(router.PathPrefix("/api").Subrouter())
+	accepts := 0
+	remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/invite") {
+			accepts++
+		}
+		router.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), UserContextKey, claims)))
+	}))
+	defer remote.Close()
+	if err = writeDesktopConnections("owner", []desktopConnection{{ID: "saved", Server: remote.URL, Token: "remote-test-session", User: UserInfo{ID: "owner"}}}); err != nil {
+		t.Fatal(err)
+	}
+	request := func(body string) *httptest.ResponseRecorder {
+		t.Helper()
+		w := httptest.NewRecorder()
+		r := desktopTestRequest(http.MethodPost, "/api/desktop-connections/saved/crew-teams/invited/join", body, "owner")
+		r = mux.SetURLVars(r, map[string]string{"connection": "saved", "project": "invited"})
+		f.api.handleDesktopCrewTeamJoin(w, r)
+		return w
+	}
+	if w := request(`{"local_project":"invited"}`); w.Code < 400 || accepts != 0 {
+		t.Fatalf("someone else's project accepted: %d %s", w.Code, w.Body.String())
+	}
+	if err = writeCrewTeamState("team", func(s *crewTeamLocalState) { s.TeamOn = true }); err != nil {
+		t.Fatal(err)
+	}
+	if w := request(`{"local_project":"team"}`); w.Code < 400 || accepts != 0 {
+		t.Fatalf("project already in a Team accepted: %d %s", w.Code, w.Body.String())
+	}
+	if err = writeCrewTeamState("team", func(s *crewTeamLocalState) { s.TeamOn = false }); err != nil {
+		t.Fatal(err)
+	}
+	if err = crewroot.WriteSync("team", crewroot.SyncBinding{Mode: "relay", Side: "local", PairID: "independent", Editing: "local", ConnectionID: "saved", PeerProjectID: "independent-online"}); err != nil {
+		t.Fatal(err)
+	}
+	if w := request(`{"local_project":"team"}`); w.Code != 409 || !strings.Contains(w.Body.String(), "Already online") || accepts != 0 {
+		t.Fatalf("online project replaced: %d %s", w.Code, w.Body.String())
+	}
+	stateRoot, err := crewroot.StateRoot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Remove(filepath.Join(stateRoot, "crew-sync", "team.json")); err != nil {
+		t.Fatal(err)
+	}
+	reg := &singleToolCaptureRegistrar{}
+	if err = f.api.registerCrewTeamChatTool(reg, newProductToolGate(nil), claims, false, "own-main", externalCommandCrewRoot, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	result, err := reg.exec(ctx, map[string]any{"action": "accept", "project": "invited", "into_this_project": true})
+	if err != nil || !strings.Contains(result, `"project_id":"team"`) || accepts != 1 {
+		t.Fatalf("chat link failed: %s %v accepts=%d", result, err, accepts)
+	}
+	saved := mustReadCrewTeam(t, "invited")
+	count := 0
+	for _, agent := range saved.Agents {
+		if agent.OwnerID == "owner" {
+			count++
+			if agent.InTeam {
+				t.Fatalf("existing agent %q became shared", agent.Tab)
+			}
+		}
+	}
+	if count != 2 {
+		t.Fatalf("expected the two existing agents saved Only me, got %d", count)
+	}
+	if raw, err := os.ReadFile(filepath.Join(roots.Files, "CHAT_INSTRUCTIONS (before team).md")); err != nil || string(raw) != "my private chat settings" {
+		t.Fatalf("chat instructions backup missing: %s %v", raw, err)
+	}
+	if b, err := crewroot.ReadSync("team"); err != nil || b == nil || b.PeerProjectID != "invited" {
+		t.Fatal("existing project was not paired")
+	}
+	if state := readCrewTeamState("team"); state.MemberOf != "invited" {
+		t.Fatal("existing project is not the Team's copy")
+	}
+	after, err := defaultProductConversationRegistryStore().loadDocument(ctx, productConversationRegistryPath("owner"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for key, entry := range own.Entries {
+		if after.Entries[key].SessionID != entry.SessionID {
+			t.Fatal("existing chat identity changed")
+		}
 	}
 }
