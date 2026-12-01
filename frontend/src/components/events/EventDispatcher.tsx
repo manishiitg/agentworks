@@ -14,41 +14,24 @@ import { TID } from '../../testids'
 import {
   isEventType,
   getEventData,
-  type TodoTaskRouteSelectedEvent,
-  type TodoTaskStepCompletedEvent,
 } from '../../generated/event-types'
 
 // Import from the new organized component structure
 import {
   AgentErrorEventDisplay,
-  LLMGenerationWithRetryEventDisplay,
-  AgentStartEventComponent,
   AgentEndEventComponent
 } from './agents'
 
 import {
-  ConversationStartEventDisplay,
-  ConversationEndEventDisplay,
   ConversationErrorEventDisplay,
-  ConversationTurnEventDisplay,
-  ConversationThinkingEventDisplay,
 } from './conversation'
 
 import {
-  LLMGenerationStartEventDisplay,
-  LLMGenerationEndEventDisplay,
   LLMGenerationErrorEventDisplay,
 } from './llm'
 
 import {
-  ToolCallStartEventDisplay,
-  ToolCallEndEventDisplay,
-  ToolCallErrorEventDisplay
-} from './tools'
-
-import {
   ContextCompactionEventDisplay,
-  StatusLineEventDisplay,
   UserMessageEventDisplay
 } from './system'
 import type { UserMessageEvent } from '../../generated/events'
@@ -57,22 +40,13 @@ import {
   OrchestratorEndEventDisplay,
   OrchestratorAgentEndEventDisplay,
   OrchestratorAgentErrorEventDisplay,
-  RoutingEvaluatedEventDisplay,
   PreValidationCompletedEventDisplay,
 } from './orchestrator'
-import { StepTokenUsageEventDisplay } from './orchestrator/StepTokenUsageEvent'
-import { VariablesExtractedEventDisplay } from './orchestrator/VariablesExtractedEvent'
 
 import {
-  BatchExecutionCanceledEventDisplay
-} from './workflow'
-
-import {
-  TokenUsageEventDisplay,
   RetryAttemptEventDisplay,
   BrokenPipeEventDisplay,
   MaxTurnsReachedEventDisplay,
-  ContextCancelledEventDisplay
 } from './debug'
 import { UnifiedCompletionEventDisplay } from './debug/UnifiedCompletionEvent'
 import { BlockingHumanFeedbackDisplay } from './BlockingHumanFeedbackDisplay'
@@ -340,70 +314,42 @@ export const EventDispatcher: React.FC<EventDispatcherProps> = React.memo(({
   if (isEventType(event, 'agent_error')) {
     return <CompactWrapper compact={compact}><AgentErrorEventDisplay event={getEventData(event)} /></CompactWrapper>
   }
-  if (isEventType(event, 'llm_generation_with_retry')) {
-    return <CompactWrapper compact={compact}><LLMGenerationWithRetryEventDisplay event={getEventData(event)} /></CompactWrapper>
-  }
-  if (isEventType(event, 'agent_start')) {
-    const data = getEventData(event) as Record<string, unknown>
-    return (
-      <CompactWrapper compact={compact}>
-        <WithContext Component={AgentStartEventComponent} data={data} compact={compact} hideContext={hideOrchestratorContext} />
-      </CompactWrapper>
-    )
-  }
   if (isEventType(event, 'agent_end')) {
     return <CompactWrapper compact={compact}><WithContext Component={AgentEndEventComponent} data={getEventData(event)} compact={compact} hideContext={hideOrchestratorContext} /></CompactWrapper>
   }
 
-  // mcp_server_selection is an internal per-turn routing decision (which MCP
-  // servers were offered to the model), not something a reader following a
-  // transcript is looking for — never rendered.
-  if (isEventType(event, 'mcp_server_selection')) {
-    return null
-  }
-  // Durable answer/expiry marker for a blocking prompt; consumed by the
-  // pending-prompt logic, never a card of its own.
-  if (event.type === 'human_feedback_resolved') {
+  // Filtered-by-transcript and retired plan-engine event types never render
+  // standalone cards (avoid falling through to the "Unknown Event Type" box).
+  if (
+    isEventType(event, 'mcp_server_selection') ||
+    event.type === 'human_feedback_resolved' ||
+    isEventType(event, 'agent_start') ||
+    isEventType(event, 'llm_generation_start') ||
+    isEventType(event, 'llm_generation_end') ||
+    isEventType(event, 'llm_generation_with_retry') ||
+    isEventType(event, 'conversation_start') ||
+    isEventType(event, 'conversation_end') ||
+    isEventType(event, 'conversation_turn') ||
+    isEventType(event, 'conversation_thinking') ||
+    isEventType(event, 'tool_call_start') ||
+    isEventType(event, 'tool_call_end') ||
+    isEventType(event, 'tool_call_error') ||
+    event.type === 'status_line' ||
+    isEventType(event, 'token_usage') ||
+    isEventType(event, 'context_cancelled') ||
+    isEventType(event, 'batch_execution_canceled') ||
+    isEventType(event, 'todo_task_route_selected') ||
+    isEventType(event, 'todo_task_step_completed') ||
+    isEventType(event, 'variables_extracted') ||
+    isEventType(event, 'step_token_usage') ||
+    isEventType(event, 'routing_evaluated')
+  ) {
     return null
   }
 
-  // Conversation Events
-  if (isEventType(event, 'conversation_start')) {
-    return <CompactWrapper compact={compact}><WithContext Component={ConversationStartEventDisplay} data={getEventData(event)} compact={compact} hideContext={hideOrchestratorContext} /></CompactWrapper>
-  }
-  if (isEventType(event, 'conversation_end')) {
-    return <CompactWrapper compact={compact}><WithContext Component={ConversationEndEventDisplay} data={getEventData(event)} compact={compact} hideContext={hideOrchestratorContext} /></CompactWrapper>
-  }
+  // Conversation / LLM Error fallbacks
   if (isEventType(event, 'conversation_error')) {
     return <CompactWrapper compact={compact}><WithContext Component={ConversationErrorEventDisplay} data={getEventData(event)} compact={compact} hideContext={hideOrchestratorContext} /></CompactWrapper>
-  }
-  if (isEventType(event, 'conversation_turn')) {
-    const data = getEventData(event)
-    return (
-      <CompactWrapper compact={compact}>
-        <EventWithOrchestratorContext metadata={data.metadata}>
-          <ConversationTurnEventDisplay event={data} compact={compact} />
-        </EventWithOrchestratorContext>
-      </CompactWrapper>
-    )
-  }
-  if (isEventType(event, 'conversation_thinking')) {
-    return <CompactWrapper compact={compact}><WithContext Component={ConversationThinkingEventDisplay} data={getEventData(event)} compact={compact} hideContext={hideOrchestratorContext} /></CompactWrapper>
-  }
-
-  // LLM Events
-  if (isEventType(event, 'llm_generation_start')) {
-    const data = getEventData(event)
-    return (
-      <CompactWrapper compact={compact}>
-        <EventWithOrchestratorContext metadata={data.metadata}>
-          <LLMGenerationStartEventDisplay event={data} mode={compact ? 'compact' : mode} />
-        </EventWithOrchestratorContext>
-      </CompactWrapper>
-    )
-  }
-  if (isEventType(event, 'llm_generation_end')) {
-    return <CompactWrapper compact={compact}><WithContext Component={LLMGenerationEndEventDisplay} data={getEventData(event)} compact={compact} hideContext={hideOrchestratorContext} /></CompactWrapper>
   }
   if (isEventType(event, 'llm_generation_error')) {
     const data = getEventData(event)
@@ -414,18 +360,6 @@ export const EventDispatcher: React.FC<EventDispatcherProps> = React.memo(({
         </EventWithOrchestratorContext>
       </CompactWrapper>
     )
-  }
-
-  // Tool Events
-  // Note: delegate tool events are filtered out at EventHierarchy level
-  if (isEventType(event, 'tool_call_start')) {
-    return <CompactWrapper compact={compact}><WithContext Component={ToolCallStartEventDisplay} data={getEventData(event)} compact={compact} hideContext={hideOrchestratorContext} /></CompactWrapper>
-  }
-  if (isEventType(event, 'tool_call_end')) {
-    return <CompactWrapper compact={compact}><WithContext Component={ToolCallEndEventDisplay} data={getEventData(event)} compact={compact} hideContext={hideOrchestratorContext} /></CompactWrapper>
-  }
-  if (isEventType(event, 'tool_call_error')) {
-    return <CompactWrapper compact={compact}><WithContext Component={ToolCallErrorEventDisplay} data={getEventData(event)} compact={compact} hideContext={hideOrchestratorContext} /></CompactWrapper>
   }
 
   // System Events
@@ -537,11 +471,6 @@ export const EventDispatcher: React.FC<EventDispatcherProps> = React.memo(({
   if (event.type === 'context_compaction') {
     return <ContextCompactionEventDisplay event={event} />
   }
-  if (event.type === 'status_line') {
-    const agentEvent = event.data as { data?: Record<string, unknown> } | undefined
-    const data = (agentEvent?.data || event.data || {}) as Record<string, unknown>
-    return <CompactWrapper compact={compact}><StatusLineEventDisplay event={data} compact={compact} /></CompactWrapper>
-  }
   if (event.type === 'conversation_resumed') {
     const agentEvent = event.data as { data?: { previous_event_count?: number; has_more_history?: boolean } } | undefined
     const count = agentEvent?.data?.previous_event_count ?? 0
@@ -641,100 +570,7 @@ export const EventDispatcher: React.FC<EventDispatcherProps> = React.memo(({
     )
   }
 
-  // Batch execution events (only cancellation is emitted)
-  if (isEventType(event, 'batch_execution_canceled')) {
-    return <CompactWrapper compact={compact}><BatchExecutionCanceledEventDisplay event={getEventData(event)} compact={compact} /></CompactWrapper>
-  }
-
-  // Agent Events
-  if (isEventType(event, 'todo_task_route_selected')) {
-    const data = getEventData(event) as TodoTaskRouteSelectedEvent
-    const actionColors: Record<string, string> = {
-      delegate: 'text-blue-600 dark:text-blue-400',
-      complete: 'text-green-600 dark:text-green-400',
-      continue: 'text-yellow-600 dark:text-yellow-400',
-    }
-    const tierClass =
-      data.preferred_tier === 1 ? 'bg-purple-100 dark:bg-purple-900/50 text-purple-700 dark:text-purple-300'
-      : data.preferred_tier === 2 ? 'bg-blue-100 dark:bg-blue-900/50 text-blue-700 dark:text-blue-300'
-      : 'bg-green-100 dark:bg-green-900/50 text-green-700 dark:text-green-300'
-    const routeName = data.selected_route_name || (data.use_generic_agent ? 'Generic Agent' : '')
-    // An orchestrator picks a route per todo, so these arrive in long runs --
-    // eleven in a row on a real Autopilot orchestrator. As a full card each one
-    // repeated "Agent: Route Selected", the iteration chip and "Action:"
-    // identically, and the only part that differed (which agent, which tier)
-    // was buried three lines down. One dense row per route puts the varying
-    // part first and turns a screenful into a readable list.
-    return (
-      <CompactWrapper compact={compact}>
-        {/* Semantic tokens rather than a raw purple wash: the accent lives in
-            the left rule, so the route name keeps full foreground contrast in
-            both themes instead of sitting on a tinted band. */}
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded border-l-2 border-purple-500/70 bg-muted/20 px-2 py-1 text-xs hover:bg-muted/40">
-          <span aria-hidden>📋</span>
-          {routeName && <span className="font-medium text-foreground">{routeName}</span>}
-          {data.preferred_tier_label && (
-            <span className={`rounded-full px-1.5 py-0.5 text-[10px] font-medium ${tierClass}`}>
-              {data.preferred_tier_label}
-            </span>
-          )}
-          <span className={`font-medium ${actionColors[data.next_action || ''] || 'text-foreground'}`}>
-            {data.next_action || 'unknown'}
-          </span>
-          {/* Iteration is deliberately not shown: it is identical for every
-              route in a run, so repeating it per row is the same noise this
-              layout exists to remove. It stays available in the run header. */}
-          {data.todo_title && (
-            <span className="min-w-0 flex-1 truncate text-muted-foreground">{data.todo_title}</span>
-          )}
-          {data.progress_summary && (
-            <span className="w-full truncate text-[11px] text-muted-foreground">{data.progress_summary}</span>
-          )}
-        </div>
-      </CompactWrapper>
-    )
-  }
-
-
-
-
-  if (isEventType(event, 'todo_task_step_completed')) {
-    const data = getEventData(event) as TodoTaskStepCompletedEvent
-    return (
-      <CompactWrapper compact={compact}>
-        <div className={`bg-purple-50 dark:bg-purple-900/20 border border-purple-200 dark:border-purple-800 rounded-lg ${compact ? 'p-2' : 'p-3'}`}>
-          <div className="flex items-center gap-2 mb-2">
-            <span className="text-lg">🎉</span>
-            <span className={`font-medium ${compact ? 'text-xs' : 'text-sm'} text-purple-700 dark:text-purple-300`}>
-              Agent Step Completed: {data.step_title}
-            </span>
-          </div>
-          <div className={`space-y-1 ${compact ? 'text-xs' : 'text-sm'}`}>
-            <div className="flex items-center gap-2">
-              <span className="text-muted-foreground">Todos:</span>
-              <span className="text-purple-600 dark:text-purple-400">
-                {data.completed_count}/{data.total_todos_count} completed
-              </span>
-            </div>
-            <div className="flex items-center gap-2">
-              <span className="text-muted-foreground">Iterations:</span>
-              <span className="text-purple-600 dark:text-purple-400">{data.total_iterations}</span>
-            </div>
-            {data.completion_reason && (
-              <div className={`${compact ? 'text-[10px]' : 'text-xs'} text-muted-foreground italic mt-1`}>
-                {data.completion_reason}
-              </div>
-            )}
-          </div>
-        </div>
-      </CompactWrapper>
-    )
-  }
-
   // Debug Events
-  if (isEventType(event, 'token_usage')) {
-    return <CompactWrapper compact={compact}><TokenUsageEventDisplay event={getEventData(event)} /></CompactWrapper>
-  }
   if (isEventType(event, 'retry_attempt')) {
     return <CompactWrapper compact={compact}><RetryAttemptEventDisplay event={getEventData(event)} /></CompactWrapper>
   }
@@ -744,36 +580,10 @@ export const EventDispatcher: React.FC<EventDispatcherProps> = React.memo(({
   if (isEventType(event, 'max_turns_reached')) {
     return <CompactWrapper compact={compact}><MaxTurnsReachedEventDisplay event={getEventData(event)} /></CompactWrapper>
   }
-  if (isEventType(event, 'context_cancelled')) {
-    return <CompactWrapper compact={compact}><ContextCancelledEventDisplay event={getEventData(event)} /></CompactWrapper>
-  }
 
   // Unified Completion Events
   if (isEventType(event, 'unified_completion')) {
     return <CompactWrapper compact={compact}><UnifiedCompletionEventDisplay event={getEventData(event)} /></CompactWrapper>
-  }
-
-
-  // Planning Events
-  if (isEventType(event, 'variables_extracted')) {
-    return <CompactWrapper compact={compact}><VariablesExtractedEventDisplay event={getEventData(event)} /></CompactWrapper>
-  }
-
-  // Step Token Usage Events
-  if (isEventType(event, 'step_token_usage')) {
-    return <CompactWrapper compact={compact}><StepTokenUsageEventDisplay event={getEventData(event)} /></CompactWrapper>
-  }
-
-  // Routing Evaluated Event
-  if (isEventType(event, 'routing_evaluated')) {
-    return (
-      <CompactWrapper compact={compact}>
-        <RoutingEvaluatedEventDisplay
-          event={getEventData(event) as Record<string, unknown>}
-          compact={compact}
-        />
-      </CompactWrapper>
-    )
   }
 
   // Pre-Validation Completed Event

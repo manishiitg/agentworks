@@ -13,7 +13,7 @@ import { ScheduleGroupsView } from './scheduleRuns/ScheduleGroupsView'
 import { ScheduleListView } from './scheduleRuns/ScheduleListView'
 import { ScheduleTableView } from './scheduleRuns/ScheduleTableView'
 import WorkflowAPITriggersView from '../workflow/WorkflowAPITriggersView'
-import { useWorkflowStore } from '../../stores/useWorkflowStore'
+import { useWorkspaceViewTargetStore } from '../../stores/useWorkspaceViewTargetStore'
 import { TriggerDeliveryHistoryPanel } from '../automation/TriggerDeliveryHistoryPanel'
 import { WorkspaceViewHeader } from '../workflow/WorkspaceViewHeader'
 import { useCanPauseSchedules } from '../../hooks/useCanPauseSchedules'
@@ -50,7 +50,7 @@ const WorkflowScheduleRunsPanel: React.FC<WorkflowScheduleRunsPanelProps> = ({ i
   useEffect(() => {
     onStatus?.({ summary, workflowScheduleSummary, isLoading, isSchedulerPaused, isWorkflowScoped })
   }, [onStatus, summary, workflowScheduleSummary, isLoading, isSchedulerPaused, isWorkflowScoped])
-  const workspaceViewTarget = useWorkflowStore(state => state.workspaceViewTarget)
+  const workspaceViewTarget = useWorkspaceViewTargetStore(state => state.workspaceViewTarget)
   const hasWorkflowWebhooks = entityType === 'workflow' && Boolean(workflowScope?.workspacePath)
   const hasWebhooks = hasWorkflowWebhooks
   const [automationSection, setAutomationSection] = useState<'schedules' | 'webhooks' | 'bots'>(() =>

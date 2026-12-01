@@ -101,7 +101,7 @@ import { type RunsOnSelection } from './RunsOnPicker'
 import { rememberRunsOn } from './runsOnMemory'
 import { useWorkspaceUIControl, type WorkspaceUIControlAdapter } from '../../platform/ui-control/useWorkspaceUIControl'
 import { usePresentationEvents } from '../../platform/presentations/usePresentationEvents'
-import { useWorkflowStore } from '../../stores/useWorkflowStore'
+import { useWorkspaceViewTargetStore } from '../../stores/useWorkspaceViewTargetStore'
 import { useProductSurfaceStore } from '../../stores/useProductSurfaceStore'
 import { useAuthStore } from '../../stores/useAuthStore'
 import { hasProductCreateAccess } from '../../utils/workflowPermissions'
@@ -1684,7 +1684,7 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
     if (isWorkSessionRun(selected) && !sharedPanels.has(panel)) return
     if (panel === 'schedules') {
       const automationTarget = target === 'webhooks' ? 'triggers' : target || 'schedules'
-      useWorkflowStore.getState().openWorkspaceView('workshop', automationTarget)
+      setWorkspaceViewTarget('workshop', automationTarget)
     }
     if (panel === 'memory' && target) setWorkspaceViewTarget('memory', target)
     if (panel === 'mcp' && target) {
@@ -1768,7 +1768,7 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
       isWorkWorkspaceViewEnabled(WORK_UI_PRESENTATION_VIEWS[view as WorkUIPresentationView], workspacePanels),
     labelForView: (view) => WORK_UI_LABELS[view as WorkUIPresentationView] ?? view,
     actorLabel: product.noun,
-    getTarget: (view, host) => view === 'mcp' || view === 'memory' ? host?.querySelector<HTMLElement>('[data-ui-view-section]')?.dataset.uiViewSection : view === 'workshop' || view === 'schedules' ? useWorkflowStore.getState().workspaceViewTarget?.target : undefined,
+    getTarget: (view, host) => view === 'mcp' || view === 'memory' ? host?.querySelector<HTMLElement>('[data-ui-view-section]')?.dataset.uiViewSection : view === 'workshop' || view === 'schedules' ? useWorkspaceViewTargetStore.getState().workspaceViewTarget?.target : undefined,
   }), [openWorkPresentationView, product.noun, workspaceView, workspacePanels])
   useWorkspaceUIControl(activeSessionId ?? undefined, workUIAdapter)
 
