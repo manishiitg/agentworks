@@ -112,8 +112,11 @@ it('shows only Crews without a product badge and still sends literal # text', as
 
   vi.mocked(productProjects.loadProductProjects).mockResolvedValueOnce([crew, secondCrew])
   await edit('Check #launch')
-  expect(list()?.querySelectorAll('[role="option"]')).toHaveLength(2)
-  expect(input.hasAttribute('aria-activedescendant')).toBe(false)
+  const launchOptions = [...(list()?.querySelectorAll<HTMLElement>('[role="option"]') ?? [])]
+  expect(launchOptions).toHaveLength(2)
+  expect(input.getAttribute('aria-activedescendant')).toBe(launchOptions[0]?.id)
+  await press('Escape')
+  expect(list()).toBeNull()
   await press('Enter')
   expect(send).toHaveBeenLastCalledWith('Check #launch', expect.any(Object))
   expect(useChatStore.getState().getTabConfig(tab.tabId)?.workflowContext).toEqual([])
@@ -123,7 +126,7 @@ it('shows only Crews without a product badge and still sends literal # text', as
   expect(input.value).toBe('Check #old-goal')
 })
 
-it('auto-selects a sole visible match for Enter while still supporting Escape, arrows, and click', async () => {
+it('highlights the top match immediately for Enter/Tab, supports arrow and Ctrl+N/P wrapping, Escape, and click', async () => {
   await edit('See #lau')
   await press('Escape')
   expect(list()).toBeNull()
@@ -132,7 +135,7 @@ it('auto-selects a sole visible match for Enter while still supporting Escape, a
   await edit('See #launch')
   expect(list()).toBeNull()
 
-  // Sole visible match is pre-selected so pressing Enter inserts it directly.
+  // Top visible match is highlighted so pressing Enter inserts it directly.
   await edit('See #launch please')
   await edit('See #launcher please', 'See #lau'.length)
   const option = list()?.querySelector<HTMLElement>('[role="option"]')
@@ -147,13 +150,19 @@ it('auto-selects a sole visible match for Enter while still supporting Escape, a
     { presetId: 'crew:launch', label: 'Launch plan', workspacePath: 'Crew/launch' },
   ])
 
-  // Multiple matches require arrow selection (or narrowing to one match) before Enter selects.
+  // Multiple matches start on row 0; ArrowDown/Up and Ctrl+N/P move and wrap cleanly.
   vi.mocked(productProjects.loadProductProjects).mockResolvedValueOnce([crew, secondCrew])
   await edit('Pick #lau')
   const multiOptions = [...(list()?.querySelectorAll<HTMLElement>('[role="option"]') ?? [])]
   expect(multiOptions).toHaveLength(2)
-  expect(input.hasAttribute('aria-activedescendant')).toBe(false)
+  expect(input.getAttribute('aria-activedescendant')).toBe(multiOptions[0]?.id)
   await press('ArrowDown')
+  expect(input.getAttribute('aria-activedescendant')).toBe(multiOptions[1]?.id)
+  await press('ArrowDown')
+  expect(input.getAttribute('aria-activedescendant')).toBe(multiOptions[0]?.id)
+  await press('n', { ctrlKey: true })
+  expect(input.getAttribute('aria-activedescendant')).toBe(multiOptions[1]?.id)
+  await press('p', { ctrlKey: true })
   expect(input.getAttribute('aria-activedescendant')).toBe(multiOptions[0]?.id)
   await press('Enter')
   expect(input.value).toBe('Pick #crew:Launch plan ')
@@ -174,7 +183,7 @@ it('auto-selects a sole visible match for Enter while still supporting Escape, a
   expect(useChatStore.getState().getTabConfig(tab.tabId)?.inputText).toBe('And ')
 })
 
-it('shows project, Team, and linked agents before projects, filters tabs, and lets Tab pick the top match', async () => {
+it('shows project, Team, and linked agents before projects without filter tabs, matches names without purpose noise, and selects via Tab/Enter', async () => {
   const crewTab: ChatTab = {
     ...tab,
     tabId: 'crew-chat',
@@ -202,6 +211,9 @@ it('shows project, Team, and linked agents before projects, filters tabs, and le
           this_crew: 'proj-alpha',
           agents: [
             { kind: 'connected_agent', name: 'Self Chat', target: 'agent:owner/self', crew_id: 'proj-alpha', chat_id: 'proj-alpha:chat:self', online: true },
+            { kind: 'connected_agent', name: 'agy fixes', target: 'agent:owner/chat-1111aaaa', crew_id: 'proj-alpha', chat_id: 'proj-alpha:chat:agy', purpose: 'Fixes agy chats', online: true, yours: true },
+            { kind: 'connected_agent', name: 'claude fixes', target: 'agent:owner/chat-2222bbbb', crew_id: 'proj-alpha', chat_id: 'proj-alpha:chat:claude', purpose: 'Fixes Claude chats. Does not own agy or Cursor chats.', online: false, yours: true },
+            { kind: 'connected_agent', name: 'ui/ux', target: 'agent:owner/chat-3333cccc', crew_id: 'proj-alpha', chat_id: 'proj-alpha:chat:uiux', purpose: 'Owns chat layout', online: false, yours: true },
             { kind: 'connected_agent', name: 'Design Lead', target: 'agent:owner/design-lead', crew_id: 'proj-alpha', chat_id: 'proj-alpha:chat:design', purpose: 'Owns UI mockups', online: true },
             { kind: 'connected_agent', name: 'Old Helper', target: 'agent:owner/old-helper', crew_id: 'proj-alpha', chat_id: 'proj-alpha:chat:old', hidden: true },
             { kind: 'team_agent', name: 'Issue Lead', target: 'agent:team:acme/issue-lead', owner: 'Maya', team_name: 'Acme', purpose: 'Tracks issues', online: true },
@@ -219,24 +231,29 @@ it('shows project, Team, and linked agents before projects, filters tabs, and le
   </QueryClientProvider>))
   input = host.querySelector<HTMLTextAreaElement>('[data-chat-composer]')!
 
-  // Agents first (This project -> Team -> Linked & other) before Projects; self and hidden excluded at rest.
+  // Agents first (This project -> Team -> Linked & other) before Projects; self and hidden excluded at rest; no mouse filter tabs.
   await edit('#')
   const labels = () => [...(list()?.querySelectorAll('[role="option"]') ?? [])].map(el => el.getAttribute('aria-label'))
-  expect(labels()).toEqual(['Design Lead', 'Issue Lead', 'Billing Analyst', 'Billing Hub', 'Ops Desk'])
+  expect(host.querySelector('[role="tab"]')).toBeNull()
+  expect(labels()).toEqual(['agy fixes', 'Design Lead', 'claude fixes', 'ui/ux', 'Issue Lead', 'Billing Analyst', 'Billing Hub', 'Ops Desk'])
 
-  // Filter tabs narrow to Projects or Agents without losing focus.
-  const projectsTab = host.querySelector<HTMLButtonElement>('[role="tab"]:nth-of-type(3)')
-  expect(projectsTab?.textContent).toBe('Projects')
-  await act(async () => projectsTab?.click())
-  expect(labels()).toEqual(['Billing Hub', 'Ops Desk'])
-  const allTab = host.querySelector<HTMLButtonElement>('[role="tab"]:nth-of-type(1)')
-  await act(async () => allTab?.click())
+  // Tight name matching: #agy matches only "agy fixes", NOT "claude fixes" whose purpose mentions "agy".
+  await edit('can you ask #agy')
+  expect(labels()).toEqual(['agy fixes'])
+
+  // Compact alphanumeric matching: #uiux matches "ui/ux" without needing a slash.
+  await edit('check #uiux')
+  expect(labels()).toEqual(['ui/ux'])
+
+  // Teammate owner still matches Team agents.
+  await edit('ask #maya')
+  expect(labels()).toEqual(['Issue Lead'])
 
   // Hidden agent surfaces only when searched.
   await edit('#old')
   expect(labels()).toEqual(['Old Helper'])
 
-  // Tab selects the top visible match even when multiple items match (#bill -> Billing Analyst & Billing Hub).
+  // Tab selects the highlighted top match across multiple matches (#bill -> Billing Analyst & Billing Hub).
   await edit('Check with #bill')
   expect(labels()).toEqual(['Billing Analyst', 'Billing Hub'])
   await press('Tab')
@@ -254,7 +271,7 @@ it('shows project, Team, and linked agents before projects, filters tabs, and le
     { target: 'agent:owner/billing-analyst', label: 'Billing Analyst' },
   ])
 
-  // Sole match still auto-selects on Enter for agents too.
+  // Enter also selects the highlighted match directly.
   await edit('Check with #agent:Billing Analyst and #design')
   expect(labels()).toEqual(['Design Lead'])
   await press('Enter')
