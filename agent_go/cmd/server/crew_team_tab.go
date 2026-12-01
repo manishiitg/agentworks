@@ -180,6 +180,8 @@ type crewTeamTabReply struct {
 	SharedIn string `json:"shared_in,omitempty"`
 	// PairRequests lists pending incoming Pair requests from teammates for this viewer's own agents (#5108).
 	PairRequests []crewTeamPairRequestView `json:"pair_requests,omitempty"`
+	// CatchUp reports the viewer's unread teammate-agent badge count and active Catch me up state (#5143).
+	CatchUp *crewTeamCatchUpBadge `json:"catch_up,omitempty"`
 }
 
 type crewTeamTabOnlineProject struct {
@@ -508,6 +510,7 @@ func crewTeamTabFor(ctx context.Context, t crewTeam, viewer string) crewTeamTabR
 	}
 	out.Sync = crewTeamTabSyncFor(t, viewer)
 	out.PairRequests = t.pendingPairRequestsForOwner(viewer, time.Now().UTC())
+	out.CatchUp = crewTeamCatchUpBadgeFor(t, byPerson, out.Live, reachRows, viewer)
 	out.CanAddFolder = view.CanManage
 	out.CanRemoveFolder = view.CanManage && viewer == t.OwnerID && len(t.Folder.Folders) > 1
 
