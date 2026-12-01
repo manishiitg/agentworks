@@ -719,7 +719,7 @@ func (api *StreamingAPI) dashboardDocumentAction(w http.ResponseWriter, r *http.
 			externalError(w, 404, "not_found", "dashboard document unavailable")
 			return
 		}
-		base := effectiveShareBaseURL()
+		base := publicBaseURL()
 		if base == "" {
 			externalError(w, 503, "public_url_missing", "PUBLIC_URL must be configured")
 			return

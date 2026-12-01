@@ -376,12 +376,12 @@ func dashboardDiscoveryRow(target dashboardTarget, d dashboards.Dashboard) map[s
 	case "crew":
 		row["crew_id"] = target.ID
 	}
-	if (!d.Managed || d.Published != "") && effectiveShareBaseURL() != "" {
-		raw := sharedAssetPublicURLForUser(effectiveShareBaseURL(), "report", target.Root, "")
+	if (!d.Managed || d.Published != "") && publicBaseURL() != "" {
+		raw := sharedAssetPublicURLForUser(publicBaseURL(), "report", target.Root, "")
 		link, err := parseDashboardURL(raw, d.DocumentPath)
 		if err == nil {
 			row["url"] = link
-			addShareabilityMetadata(row, effectiveShareBaseURL())
+			addShareabilityMetadata(row, publicBaseURL())
 		}
 	}
 	return row

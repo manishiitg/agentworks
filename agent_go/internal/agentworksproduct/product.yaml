@@ -164,7 +164,6 @@ chat:
       - list_skills
       - list_ui_capabilities
       - manage_custom_commands
-      - manage_internet_share
       - manage_my_vaults
       - manage_user_access
       - manage_vault_access

@@ -165,7 +165,7 @@ func addDashboardQuestionResources(ctx context.Context, items []dashboardQuestio
 			items[i].Row["resource_id"] = id
 			if codes[i] != "" {
 				items[i].Row["short_path"] = "/d/" + codes[i]
-				if base := effectiveShareBaseURL(); base != "" && items[i].Row["url"] != nil {
+				if base := publicBaseURL(); base != "" && items[i].Row["url"] != nil {
 					items[i].Row["short_url"] = strings.TrimRight(base, "/") + "/d/" + codes[i]
 				}
 			}

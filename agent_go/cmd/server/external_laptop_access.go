@@ -183,7 +183,7 @@ func (api *StreamingAPI) externalLaptopAccessCall(w http.ResponseWriter, r *http
 // laptopSetupSteps are the commands to put the AgentWorks program on a computer and connect it, built from this server's own
 // public address; shown only while no computer is connected, so a chat can walk the person through first-time setup.
 func laptopSetupSteps(noneConnected bool) map[string]any {
-	base := strings.TrimRight(effectiveShareBaseURL(), "/")
+	base := strings.TrimRight(publicBaseURL(), "/")
 	if !noneConnected || base == "" {
 		return nil
 	}

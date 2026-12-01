@@ -99,7 +99,7 @@ func (api *StreamingAPI) handleCliDownload(w http.ResponseWriter, r *http.Reques
 			http.Error(w, "Not found", http.StatusNotFound)
 			return
 		}
-		if self := strings.TrimRight(effectiveShareBaseURL(), "/"); self != "" {
+		if self := strings.TrimRight(publicBaseURL(), "/"); self != "" {
 			body = []byte(strings.ReplaceAll(string(body), "__AGENTWORKS_SERVER__", self))
 		}
 		w.Header().Set("Content-Type", contentType)

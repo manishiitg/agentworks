@@ -179,7 +179,7 @@ func createSecureReportLink(ctx context.Context, metadataRoot, linkRoot, reportP
 	if err := reportDocumentExists(ctx, metadataRoot, reportPath); err != nil {
 		return "", fmt.Errorf("project report is unavailable: %w", err)
 	}
-	publicURL := effectiveShareBaseURL()
+	publicURL := publicBaseURL()
 	if publicURL == "" {
 		return "", fmt.Errorf("PUBLIC_URL is not configured on this server; cannot create a report link")
 	}
@@ -238,7 +238,7 @@ func createSecureShareLink(ctx context.Context, metadataRoot, linkRoot, relative
 	if kind != "file" && kind != "folder" {
 		return "", fmt.Errorf("asset service returned an unsupported target type")
 	}
-	publicURL := effectiveShareBaseURL()
+	publicURL := publicBaseURL()
 	if publicURL == "" {
 		return "", fmt.Errorf("PUBLIC_URL is not configured on this server; cannot create a share link")
 	}
@@ -254,6 +254,10 @@ func createSecureShareLink(ctx context.Context, metadataRoot, linkRoot, relative
 		return "", fmt.Errorf("cannot encode share link metadata: %w", err)
 	}
 	return string(encoded), nil
+}
+
+func publicBaseURL() string {
+	return strings.TrimRight(strings.TrimSpace(os.Getenv("PUBLIC_URL")), "/")
 }
 
 func addShareabilityMetadata(result map[string]interface{}, publicURL string) {
