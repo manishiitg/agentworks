@@ -133,6 +133,10 @@ type QueryRequest struct {
 	// AgentContextRefs carries #agent:<label> selections from the composer.
 	// Always re-verified server-side against live reach before injecting into the turn.
 	AgentContextRefs []agentContextRef `json:"agent_context_refs,omitempty"`
+	// authorizedTurnAgentTargets are server-verified single-agent targets admitted
+	// for this turn only (for example via # project -> agent drill-down without
+	// exposing the rest of that project's files, database, or other agents).
+	authorizedTurnAgentTargets []string `json:"-"`
 	// authorizedWorkflowContextReadPaths are server-resolved folder-guard roots.
 	// They differ from WorkflowContextPaths for same-account Crew references,
 	// whose durable logical path resolves below _users/<id>/ at authorization.

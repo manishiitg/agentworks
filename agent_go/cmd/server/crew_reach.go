@@ -11,18 +11,23 @@ import (
 )
 
 // crewReach is what an agent inside a Crew may list and start a message or function call to: its own
-// Crew, that Crew's Team, any Crew saved in linked_projects (one-way, agents-only, re-checked for live access),
-// and any Crew tagged with # in the current turn (with their agents and Team agents).
+// Crew, that Crew's Team, any Crew saved in linked_projects (one-way, agents-only, optionally narrowed
+// to specific agents via linked_project_agents, re-checked for live access), any Crew tagged with # in
+// the current turn (with their agents and Team agents), and any specific single agent admitted for this
+// turn via # project -> agent drill-down.
 // The person's other Crews and other Teams stay hidden and refused; other people's shared agents and Relays are unchanged.
 type crewReach struct {
-	roots    map[string]bool // this Crew, saved linked_projects, and this turn's #-referenced Crews
-	projects map[string]bool // their project IDs, each one's paired copy (Mac or server) and the Team a home belongs to
+	roots          map[string]bool            // this Crew, all-agents linked_projects, and this turn's #-referenced Crews
+	projects       map[string]bool            // their project IDs, each one's paired copy (Mac or server) and the Team a home belongs to
+	scopedProjects map[string]map[string]bool // scoped linked_projects (keyed by canonical root and project ID) -> lowercased allowed agent IDs
+	turnAgents     map[string]bool            // one-turn single-agent targets/IDs admitted via # drill-down (lowercased)
 }
 
 // crewReachNote is the one refusal line.
 const crewReachNote = "This agent isn't in this project, its Team, or a linked project. Link its project (or tag it with # in your message for one turn), or ask from that project."
 
 type turnReachRefsKey struct{}
+type turnAgentRefsKey struct{}
 
 // withTurnReachReferences attaches the current turn's authorized #project references
 // so crewReachFrom admits those projects for this turn only.
@@ -41,29 +46,75 @@ func turnReachReferences(ctx context.Context) []string {
 	return refs
 }
 
+// withTurnAgentReferences attaches the current turn's server-verified single-agent
+// targets/IDs admitted via # project -> agent drill-down (without granting reach to
+// the rest of that project).
+func withTurnAgentReferences(ctx context.Context, targets []string) context.Context {
+	if len(targets) == 0 {
+		return ctx
+	}
+	return context.WithValue(ctx, turnAgentRefsKey{}, slices.Clone(targets))
+}
+
+func turnAgentReferences(ctx context.Context) []string {
+	if ctx == nil {
+		return nil
+	}
+	refs, _ := ctx.Value(turnAgentRefsKey{}).([]string)
+	return refs
+}
+
 // crewReachFrom is the reach of the Crew at here. nil means no limit: outside a Crew (MCP).
 func crewReachFrom(ctx context.Context, here string) (*crewReach, error) {
 	here = strings.TrimSpace(here)
 	if here == "" {
 		return nil, nil
 	}
-	savedLinks, err := readSavedLinkedProjects(ctx, here)
+	savedLinks, err := readSavedLinkedProjectConfigs(ctx, here)
 	if err != nil {
 		return nil, err
 	}
 	roots := make([]string, 0, 1+len(savedLinks)+len(turnReachReferences(ctx)))
 	roots = append(roots, here)
+	r := &crewReach{
+		roots:          map[string]bool{},
+		projects:       map[string]bool{},
+		scopedProjects: map[string]map[string]bool{},
+		turnAgents:     map[string]bool{},
+	}
 	for _, saved := range savedLinks {
-		resolved, allowed, reason := savedLinkedProjectAccessible(ctx, here, saved)
+		resolved, allowed, reason := savedLinkedProjectAccessible(ctx, here, saved.Root)
 		if !allowed {
-			log.Printf("[CREW_LINK] event=saved_link_skipped source=%s target=%s reason=%s", canonicalCrewWorkspaceRoot(here), saved, reason)
+			log.Printf("[CREW_LINK] event=saved_link_skipped source=%s target=%s reason=%s", canonicalCrewWorkspaceRoot(here), saved.Root, reason)
 			continue
 		}
-		roots = append(roots, resolved)
+		if len(saved.Agents) == 0 {
+			roots = append(roots, resolved)
+			continue
+		}
+		allowSet := make(map[string]bool, len(saved.Agents))
+		for _, id := range saved.Agents {
+			if clean := strings.ToLower(strings.TrimSpace(id)); clean != "" {
+				allowSet[clean] = true
+			}
+		}
+		if len(allowSet) == 0 {
+			roots = append(roots, resolved)
+			continue
+		}
+		canonical := canonicalCrewWorkspaceRoot(resolved)
+		if canonical != "" {
+			r.scopedProjects[canonical] = allowSet
+			if id := crewProjectIDOfRoot(canonical); id != "" {
+				r.scopedProjects[id] = allowSet
+				if pair, e := crewroot.ReadSync(id); e == nil && pair != nil && pair.PeerProjectID != "" {
+					r.scopedProjects[pair.PeerProjectID] = allowSet
+				}
+			}
+		}
 	}
 	roots = append(roots, turnReachReferences(ctx)...)
 
-	r := &crewReach{roots: map[string]bool{}, projects: map[string]bool{}}
 	for _, root := range roots {
 		root = canonicalCrewWorkspaceRoot(root)
 		if root == "" {
@@ -83,6 +134,11 @@ func crewReachFrom(ctx context.Context, here string) (*crewReach, error) {
 			r.projects[t.ProjectID] = true
 		}
 	}
+	for _, target := range turnAgentReferences(ctx) {
+		if clean := strings.ToLower(strings.TrimSpace(target)); clean != "" {
+			r.turnAgents[clean] = true
+		}
+	}
 	return r, nil
 }
 
@@ -97,6 +153,62 @@ func crewReachCaller(caller triggerLinkCaller) string {
 
 func (r *crewReach) crew(path, id string) bool {
 	return r.roots[canonicalCrewWorkspaceRoot(path)] || id != "" && r.projects[id]
+}
+
+func (r *crewReach) scopedAllowSet(path, id string) map[string]bool {
+	if r == nil || len(r.scopedProjects) == 0 {
+		return nil
+	}
+	if canonical := canonicalCrewWorkspaceRoot(path); canonical != "" {
+		if set := r.scopedProjects[canonical]; len(set) > 0 {
+			return set
+		}
+	}
+	if id = strings.TrimSpace(id); id != "" {
+		if set := r.scopedProjects[id]; len(set) > 0 {
+			return set
+		}
+	}
+	return nil
+}
+
+func (r *crewReach) hasScopedProject(path, id string) bool {
+	return len(r.scopedAllowSet(path, id)) > 0
+}
+
+func (r *crewReach) allowsScopedAgent(path, id string, candidates ...string) bool {
+	allow := r.scopedAllowSet(path, id)
+	if len(allow) == 0 {
+		return false
+	}
+	for _, c := range candidates {
+		if clean := strings.ToLower(strings.TrimSpace(c)); clean != "" && allow[clean] {
+			return true
+		}
+	}
+	return false
+}
+
+func (r *crewReach) allowsTurnAgent(candidates ...string) bool {
+	if r == nil || len(r.turnAgents) == 0 {
+		return false
+	}
+	for _, c := range candidates {
+		if clean := strings.ToLower(strings.TrimSpace(c)); clean != "" && r.turnAgents[clean] {
+			return true
+		}
+	}
+	return false
+}
+
+func directoryRowAgentCandidates(row map[string]any) []string {
+	return append([]string{
+		stringField(row["chat_id"]),
+		stringField(row["agent_id"]),
+		stringField(row["target"]),
+		stringField(row["id"]),
+		stringField(row["agent_name"]),
+	}, agentDirectoryAddresses(row)...)
 }
 
 // places says whether any of ids names a Crew, and whether one of them is in reach.
@@ -132,9 +244,16 @@ func (r *crewReach) keepsRow(row map[string]any, named map[string]namedMessageAg
 	case "crew", "crew_agent", "relay":
 		return true // Crew rows are decided where they are built; crew_agent rows are other people's shared Crews
 	}
+	candidates := directoryRowAgentCandidates(row)
+	if r.allowsTurnAgent(candidates...) {
+		return true
+	}
 	team := stringField(row["team_project_id"])
 	if team != "" && (r.projects[team] || row["yours"] != true) {
-		return r.projects[team]
+		if r.projects[team] {
+			return true
+		}
+		return r.allowsScopedAgent("", team, candidates...)
 	}
 	if row["yours"] != true {
 		return true
@@ -145,13 +264,35 @@ func (r *crewReach) keepsRow(row map[string]any, named map[string]namedMessageAg
 		ids = append(ids, namedAgentCrews(a, terminals)...)
 	}
 	placed, in := r.places(ids...)
-	return in || !placed && stringField(row["crew_name"]) == ""
+	if in || (!placed && stringField(row["crew_name"]) == "") {
+		return true
+	}
+	for _, id := range ids {
+		if id != "" && r.allowsScopedAgent("", id, candidates...) {
+			return true
+		}
+	}
+	return false
 }
 
 // allowsTarget is keepsRow for a resolved message or function target. team is the Team that admitted a Team agent.
 func (r *crewReach) allowsTarget(ctx context.Context, userID string, target triggerTarget, team string) bool {
+	targetCandidates := []string{target.NamedAgentID, target.TeamAgentID}
+	if target.Hosted != nil {
+		targetCandidates = append(targetCandidates, target.Hosted.Chat)
+		if target.Hosted.Profile != "" && target.Hosted.Project != "" && target.Hosted.Chat != "" {
+			owner := firstNonEmptyTrimmed(target.CrewOwner, userID)
+			targetCandidates = append(targetCandidates, bridgeChatAddress(owner, target.Hosted.Profile, target.Hosted.Project, target.Hosted.Chat))
+		}
+	}
+	if target.Chat != nil {
+		targetCandidates = append(targetCandidates, target.Chat.Key, target.Chat.ID, target.Chat.TeamAgentID)
+	}
+	if r.allowsTurnAgent(targetCandidates...) {
+		return true
+	}
 	if team != "" {
-		return r.projects[team]
+		return r.projects[team] || r.allowsScopedAgent("", team, targetCandidates...)
 	}
 	if target.NamedAgentID != "" {
 		if target.ShareOwnerUserID != "" && target.ShareOwnerUserID != userID {
@@ -161,11 +302,30 @@ func (r *crewReach) allowsTarget(ctx context.Context, userID string, target trig
 		if err != nil {
 			return true // delivery admission refuses an unknown agent
 		}
+		namedCandidates := append(targetCandidates, a.ID, a.Name, "agent:"+a.Name)
+		if a.Hosted != nil {
+			namedCandidates = append(namedCandidates, a.Hosted.Chat, bridgeChatAddress(a.UserID, a.Hosted.Profile, a.Hosted.Project, a.Hosted.Chat))
+		}
+		if r.allowsTurnAgent(namedCandidates...) {
+			return true
+		}
 		terminals, _ := terminalCrewMemberships()
-		placed, in := r.places(namedAgentCrews(a, terminals)...)
-		return in || !placed
+		crewIDs := namedAgentCrews(a, terminals)
+		placed, in := r.places(crewIDs...)
+		if in || !placed {
+			return true
+		}
+		for _, id := range crewIDs {
+			if id != "" && r.allowsScopedAgent("", id, namedCandidates...) {
+				return true
+			}
+		}
+		return false
 	}
 	if target.Kind != triggerCallerCrew || strings.TrimSpace(target.Path) == "" || r.crew(target.Path, target.CrewID) {
+		return true
+	}
+	if r.allowsScopedAgent(target.Path, target.CrewID, targetCandidates...) {
 		return true
 	}
 	if crewProjectOwnedByCaller(userID, target.Path) {

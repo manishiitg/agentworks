@@ -329,6 +329,9 @@ export interface ChatTabConfig {
     label: string
     workspacePath: string
     target?: string
+    projectId?: string
+    projectName?: string
+    agentId?: string
   }>  // Projects, workflows, or agents selected via # in chat input
   restoredConversationPath?: string  // Durable conversation file for UI-restored tabs
   restoredConversationSummary?: string  // Compact recent context from a restored workflow-builder conversation

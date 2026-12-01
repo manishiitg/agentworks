@@ -187,6 +187,7 @@ func (api *StreamingAPI) bindToolExecutionContextForSession(requestCtx context.C
 			turnRefs = activeReq.WorkflowContextPaths
 		}
 		ctx = withTurnReachReferences(ctx, turnRefs)
+		ctx = withTurnAgentReferences(ctx, activeReq.authorizedTurnAgentTargets)
 		return productpolicy.WithSelection(ctx, builderProductSelection(&copy)), nil
 	}
 }

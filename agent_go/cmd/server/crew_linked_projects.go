@@ -14,14 +14,23 @@ import (
 )
 
 type crewLinkedProjectItem struct {
-	ID            string `json:"id"`
-	Name          string `json:"name"`
-	WorkspacePath string `json:"workspace_path"`
-	Owner         string `json:"owner"`
-	Access        string `json:"access"`
-	Shared        bool   `json:"shared,omitempty"`
-	Icon          string `json:"icon,omitempty"`
-	AgentWorks    bool   `json:"agent_works,omitempty"`
+	ID                 string   `json:"id"`
+	Name               string   `json:"name"`
+	WorkspacePath      string   `json:"workspace_path"`
+	Owner              string   `json:"owner"`
+	Access             string   `json:"access"`
+	Shared             bool     `json:"shared,omitempty"`
+	Icon               string   `json:"icon,omitempty"`
+	AgentWorks         bool     `json:"agent_works,omitempty"`
+	AgentMode          string   `json:"agent_mode,omitempty"`
+	SelectedAgents     []string `json:"selected_agents,omitempty"`
+	SelectedAgentNames []string `json:"selected_agent_names,omitempty"`
+	AgentCount         int      `json:"agent_count,omitempty"`
+}
+
+type savedLinkedProjectConfig struct {
+	Root   string
+	Agents []string // empty means all agents in the linked project
 }
 
 type crewLinkedProjectsResponse struct {
@@ -32,11 +41,34 @@ type crewLinkedProjectsResponse struct {
 	AvailableProjects []crewLinkedProjectItem `json:"available_projects"`
 }
 
-// readSavedLinkedProjects returns the canonical Crew workspace roots saved in
-// this project's runtime manifest (`linked_projects` in workflow.json).
-// Stale legacy fields (`workflow_context_paths`, `linked_remote_projects`) are
-// intentionally ignored.
-func readSavedLinkedProjects(ctx context.Context, workspacePath string) ([]string, error) {
+func normalizeLinkedAgentIDs(ids []string) []string {
+	if len(ids) == 0 {
+		return nil
+	}
+	seen := map[string]bool{}
+	out := make([]string, 0, len(ids))
+	for _, raw := range ids {
+		clean := strings.TrimSpace(raw)
+		if clean == "" {
+			continue
+		}
+		key := strings.ToLower(clean)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		out = append(out, clean)
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+// readSavedLinkedProjectConfigs returns each canonical Crew workspace root saved
+// in `linked_projects` along with any optional per-agent allowlist from
+// `linked_project_agents` in workflow.json. Empty Agents means all agents.
+func readSavedLinkedProjectConfigs(ctx context.Context, workspacePath string) ([]savedLinkedProjectConfig, error) {
 	workspacePath = strings.TrimSpace(workspacePath)
 	if workspacePath == "" {
 		return nil, nil
@@ -49,7 +81,8 @@ func readSavedLinkedProjects(ctx context.Context, workspacePath string) ([]strin
 		return nil, nil
 	}
 	var doc struct {
-		LinkedProjects []string `json:"linked_projects"`
+		LinkedProjects      []string            `json:"linked_projects"`
+		LinkedProjectAgents map[string][]string `json:"linked_project_agents"`
 	}
 	if err := json.Unmarshal([]byte(raw), &doc); err != nil {
 		return nil, fmt.Errorf("decode linked_projects: %w", err)
@@ -57,16 +90,45 @@ func readSavedLinkedProjects(ctx context.Context, workspacePath string) ([]strin
 	if len(doc.LinkedProjects) == 0 {
 		return nil, nil
 	}
+	agentsByRoot := map[string][]string{}
+	for rawRoot, ids := range doc.LinkedProjectAgents {
+		canonical := canonicalCrewWorkspaceRoot(rawRoot)
+		if canonical == "" {
+			continue
+		}
+		if clean := normalizeLinkedAgentIDs(ids); len(clean) > 0 {
+			agentsByRoot[canonical] = clean
+		}
+	}
 	selfCanonical := canonicalCrewWorkspaceRoot(workspacePath)
 	seen := map[string]bool{}
-	out := make([]string, 0, len(doc.LinkedProjects))
+	out := make([]savedLinkedProjectConfig, 0, len(doc.LinkedProjects))
 	for _, entry := range doc.LinkedProjects {
 		canonical := canonicalCrewWorkspaceRoot(entry)
 		if canonical == "" || canonical == selfCanonical || seen[canonical] {
 			continue
 		}
 		seen[canonical] = true
-		out = append(out, canonical)
+		out = append(out, savedLinkedProjectConfig{
+			Root:   canonical,
+			Agents: agentsByRoot[canonical],
+		})
+	}
+	return out, nil
+}
+
+// readSavedLinkedProjects returns the canonical Crew workspace roots saved in
+// this project's runtime manifest (`linked_projects` in workflow.json).
+// Stale legacy fields (`workflow_context_paths`, `linked_remote_projects`) are
+// intentionally ignored.
+func readSavedLinkedProjects(ctx context.Context, workspacePath string) ([]string, error) {
+	configs, err := readSavedLinkedProjectConfigs(ctx, workspacePath)
+	if err != nil || len(configs) == 0 {
+		return nil, err
+	}
+	out := make([]string, 0, len(configs))
+	for _, cfg := range configs {
+		out = append(out, cfg.Root)
 	}
 	return out, nil
 }
@@ -201,6 +263,10 @@ func linkedProjectItemFromAccessible(ctx context.Context, userID string, row map
 }
 
 func saveLinkedProject(ctx context.Context, userID, sourceWorkspace, targetPath string) (crewLinkedProjectItem, bool, error) {
+	return saveLinkedProjectWithAgents(ctx, userID, sourceWorkspace, targetPath, nil, false)
+}
+
+func saveLinkedProjectWithAgents(ctx context.Context, userID, sourceWorkspace, targetPath string, agents []string, mergeAgents bool) (crewLinkedProjectItem, bool, error) {
 	if !crewProjectOwnedByCaller(userID, sourceWorkspace) {
 		log.Printf("[CREW_LINK] event=refused action=link source=%s target=%s by=%s reason=not_owner", canonicalCrewWorkspaceRoot(sourceWorkspace), strings.TrimSpace(targetPath), sanitizeUserIDForPath(userID))
 		return crewLinkedProjectItem{}, false, errors.New("only the project owner or a co-owner can change linked projects")
@@ -210,23 +276,76 @@ func saveLinkedProject(ctx context.Context, userID, sourceWorkspace, targetPath 
 		log.Printf("[CREW_LINK] event=refused action=link source=%s target=%s by=%s reason=%q", canonicalCrewWorkspaceRoot(sourceWorkspace), strings.TrimSpace(targetPath), sanitizeUserIDForPath(userID), err.Error())
 		return crewLinkedProjectItem{}, false, err
 	}
+	cleanAgents := normalizeLinkedAgentIDs(agents)
 	alreadyLinked := false
+	finalAgents := cleanAgents
 	err = mutateProjectRuntimeManifest(ctx, crewProfileID, sourceWorkspace, func(manifest, _ map[string]any) (bool, error) {
 		existing := linkedProjectsFromManifestMap(manifest)
 		for _, entry := range existing {
 			if canonicalCrewWorkspaceRoot(entry) == targetCanonical {
 				alreadyLinked = true
-				return false, nil
+				break
 			}
 		}
-		manifest["linked_projects"] = append(existing, targetCanonical)
-		return true, nil
+		agentsMap := linkedProjectAgentsFromManifestMap(manifest)
+		prevAgents := agentsMap[targetCanonical]
+		nextAgents := cleanAgents
+		if mergeAgents && alreadyLinked {
+			if len(prevAgents) == 0 {
+				// Already linked to all agents; keep all-agents reach.
+				nextAgents = nil
+			} else {
+				nextAgents = normalizeLinkedAgentIDs(append(append([]string{}, prevAgents...), cleanAgents...))
+			}
+		}
+		finalAgents = nextAgents
+		changed := false
+		if !alreadyLinked {
+			manifest["linked_projects"] = append(existing, targetCanonical)
+			changed = true
+		}
+		if !sameStringSet(prevAgents, nextAgents) {
+			changed = true
+			if len(nextAgents) == 0 {
+				delete(agentsMap, targetCanonical)
+			} else {
+				agentsMap[targetCanonical] = nextAgents
+			}
+			if len(agentsMap) == 0 {
+				delete(manifest, "linked_project_agents")
+			} else {
+				manifest["linked_project_agents"] = agentsMap
+			}
+		}
+		return changed, nil
 	})
 	if err != nil {
 		return crewLinkedProjectItem{}, false, err
 	}
-	log.Printf("[CREW_LINK] event=linked source=%s target=%s target_id=%s by=%s already=%v", canonicalCrewWorkspaceRoot(sourceWorkspace), targetCanonical, item.ID, sanitizeUserIDForPath(userID), alreadyLinked)
+	mode := "all"
+	if len(finalAgents) > 0 {
+		mode = "specific"
+		item.SelectedAgents = finalAgents
+	}
+	item.AgentMode = mode
+	log.Printf("[CREW_LINK] event=linked source=%s target=%s target_id=%s by=%s already=%v mode=%s agents=%d", canonicalCrewWorkspaceRoot(sourceWorkspace), targetCanonical, item.ID, sanitizeUserIDForPath(userID), alreadyLinked, mode, len(finalAgents))
 	return item, alreadyLinked, nil
+}
+
+func sameStringSet(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	set := make(map[string]bool, len(a))
+	for _, s := range a {
+		set[strings.ToLower(strings.TrimSpace(s))] = true
+	}
+	for _, s := range b {
+		if !set[strings.ToLower(strings.TrimSpace(s))] {
+			return false
+		}
+	}
+	return true
 }
 
 func removeLinkedProject(ctx context.Context, userID, sourceWorkspace, targetPath string) (bool, error) {
@@ -256,13 +375,26 @@ func removeLinkedProject(ctx context.Context, userID, sourceWorkspace, targetPat
 			}
 			kept = append(kept, entry)
 		}
-		if !removed {
+		agentsMap := linkedProjectAgentsFromManifestMap(manifest)
+		agentsRemoved := false
+		for root := range agentsMap {
+			if canonicalCrewWorkspaceRoot(root) == targetCanonical || strings.Trim(strings.TrimSpace(root), "/") == strings.Trim(requested, "/") {
+				delete(agentsMap, root)
+				agentsRemoved = true
+			}
+		}
+		if !removed && !agentsRemoved {
 			return false, nil
 		}
 		if len(kept) == 0 {
 			delete(manifest, "linked_projects")
 		} else {
 			manifest["linked_projects"] = kept
+		}
+		if len(agentsMap) == 0 {
+			delete(manifest, "linked_project_agents")
+		} else {
+			manifest["linked_project_agents"] = agentsMap
 		}
 		return true, nil
 	})
@@ -301,35 +433,206 @@ func linkedProjectsFromManifestMap(manifest map[string]any) []string {
 	return nil
 }
 
-func buildLinkedProjectsResponse(ctx context.Context, userID, projectID, sourceWorkspace string, canEdit bool) (crewLinkedProjectsResponse, error) {
+func linkedProjectAgentsFromManifestMap(manifest map[string]any) map[string][]string {
+	out := map[string][]string{}
+	raw, ok := manifest["linked_project_agents"]
+	if !ok || raw == nil {
+		return out
+	}
+	switch typed := raw.(type) {
+	case map[string][]string:
+		for k, v := range typed {
+			canonical := canonicalCrewWorkspaceRoot(k)
+			if canonical == "" {
+				continue
+			}
+			if clean := normalizeLinkedAgentIDs(v); len(clean) > 0 {
+				out[canonical] = clean
+			}
+		}
+	case map[string]any:
+		for k, v := range typed {
+			canonical := canonicalCrewWorkspaceRoot(k)
+			if canonical == "" {
+				continue
+			}
+			var list []string
+			switch arr := v.(type) {
+			case []string:
+				list = arr
+			case []any:
+				for _, item := range arr {
+					if s, ok := item.(string); ok {
+						list = append(list, s)
+					}
+				}
+			}
+			if clean := normalizeLinkedAgentIDs(list); len(clean) > 0 {
+				out[canonical] = clean
+			}
+		}
+	}
+	return out
+}
+
+func directoryRowMatchesProject(row map[string]interface{}, projectID string) bool {
+	if projectID == "" {
+		return false
+	}
+	kind := stringField(row["kind"])
+	if kind == "crew" || kind == "goal" || kind == "relay" || kind == "crew_agent" {
+		return false
+	}
+	if row["hidden"] == true {
+		return false
+	}
+	if firstNonEmptyTrimmed(stringField(row["target"]), stringField(row["id"])) == "" {
+		return false
+	}
+	return stringField(row["crew_id"]) == projectID || stringField(row["team_project_id"]) == projectID
+}
+
+func directoryRowMatchesAnyAgentID(row map[string]interface{}, allow map[string]bool) bool {
+	if len(allow) == 0 {
+		return false
+	}
+	candidates := append([]string{
+		stringField(row["chat_id"]),
+		stringField(row["agent_id"]),
+		stringField(row["target"]),
+		stringField(row["id"]),
+		stringField(row["agent_name"]),
+	}, agentDirectoryAddresses(row)...)
+	for _, c := range candidates {
+		if clean := strings.ToLower(strings.TrimSpace(c)); clean != "" && allow[clean] {
+			return true
+		}
+	}
+	return false
+}
+
+func (api *StreamingAPI) resolveLinkedAgentSelectors(ctx context.Context, claims *UserClaims, targetRoot, targetID string, requested []string) []string {
+	clean := normalizeLinkedAgentIDs(requested)
+	if len(clean) == 0 || claims == nil || strings.TrimSpace(targetRoot) == "" || strings.TrimSpace(targetID) == "" {
+		return clean
+	}
+	dir, err := listAgentDirectory(withDirectoryThisCrew(ctx, targetRoot), claims, api)
+	if err != nil {
+		return clean
+	}
+	rows, _ := dir["agents"].([]map[string]interface{})
+	out := make([]string, 0, len(clean))
+	for _, sel := range clean {
+		selKey := strings.ToLower(sel)
+		resolved := sel
+		for _, row := range rows {
+			if !directoryRowMatchesProject(row, targetID) {
+				continue
+			}
+			candidates := append([]string{
+				stringField(row["chat_id"]),
+				stringField(row["agent_id"]),
+				stringField(row["target"]),
+				stringField(row["id"]),
+				stringField(row["name"]),
+				stringField(row["label"]),
+				stringField(row["agent_name"]),
+			}, agentDirectoryAddresses(row)...)
+			matched := false
+			for _, c := range candidates {
+				if strings.ToLower(strings.TrimSpace(c)) == selKey {
+					matched = true
+					break
+				}
+			}
+			if matched {
+				resolved = firstNonEmptyTrimmed(stringField(row["chat_id"]), stringField(row["target"]), stringField(row["id"]), sel)
+				break
+			}
+		}
+		out = append(out, resolved)
+	}
+	return normalizeLinkedAgentIDs(out)
+}
+
+func linkedProjectAgentSummary(ctx context.Context, api *StreamingAPI, claims *UserClaims, targetRoot, targetID string, selected []string) (int, []string) {
+	if claims == nil || strings.TrimSpace(targetRoot) == "" || strings.TrimSpace(targetID) == "" {
+		return 0, nil
+	}
+	dir, err := listAgentDirectory(withDirectoryThisCrew(ctx, targetRoot), claims, api)
+	if err != nil {
+		return 0, nil
+	}
+	rows, _ := dir["agents"].([]map[string]interface{})
+	allow := make(map[string]bool, len(selected))
+	for _, id := range selected {
+		if clean := strings.ToLower(strings.TrimSpace(id)); clean != "" {
+			allow[clean] = true
+		}
+	}
+	count := 0
+	var names []string
+	seenTarget := map[string]bool{}
+	for _, row := range rows {
+		if !directoryRowMatchesProject(row, targetID) {
+			continue
+		}
+		targetKey := strings.ToLower(firstNonEmptyTrimmed(stringField(row["target"]), stringField(row["id"])))
+		if seenTarget[targetKey] {
+			continue
+		}
+		seenTarget[targetKey] = true
+		count++
+		if len(allow) > 0 && directoryRowMatchesAnyAgentID(row, allow) {
+			label := firstNonEmptyTrimmed(stringField(row["name"]), stringField(row["label"]), stringField(row["agent_name"]), "Agent")
+			names = append(names, label)
+		}
+	}
+	return count, names
+}
+
+func buildLinkedProjectsResponse(ctx context.Context, api *StreamingAPI, userID, projectID, sourceWorkspace string, canEdit bool) (crewLinkedProjectsResponse, error) {
 	sourceCanonical := canonicalCrewWorkspaceRoot(sourceWorkspace)
-	saved, err := readSavedLinkedProjects(ctx, sourceWorkspace)
+	savedConfigs, err := readSavedLinkedProjectConfigs(ctx, sourceWorkspace)
 	if err != nil {
 		return crewLinkedProjectsResponse{}, err
 	}
-	savedSet := make(map[string]bool, len(saved))
-	for _, root := range saved {
-		savedSet[root] = true
+	savedByRoot := make(map[string]savedLinkedProjectConfig, len(savedConfigs))
+	for _, cfg := range savedConfigs {
+		savedByRoot[cfg.Root] = cfg
 	}
 	crews, err := listAccessibleCrewProjects(ctx, userID, "")
 	if err != nil {
 		return crewLinkedProjectsResponse{}, err
 	}
-	linked := make([]crewLinkedProjectItem, 0, len(saved))
+	claims := GetUserFromContext(ctx)
+	if claims == nil && userID != "" {
+		claims = &UserClaims{UserID: userID}
+	}
+	linked := make([]crewLinkedProjectItem, 0, len(savedConfigs))
 	available := make([]crewLinkedProjectItem, 0, len(crews))
 	for _, crew := range crews {
 		rawPath, _ := crew["workspace_path"].(string)
 		candCanonical := canonicalCrewWorkspaceRoot(rawPath)
+		resolvedRoot := candCanonical
 		if ref, ok := resolveCrewPath(ctx, userID, rawPath); ok {
 			if resolved := canonicalCrewWorkspaceRoot(ref.Root); resolved != "" {
 				candCanonical = resolved
+				resolvedRoot = ref.Root
 			}
 		}
 		if candCanonical == "" || candCanonical == sourceCanonical {
 			continue
 		}
 		item := linkedProjectItemFromAccessible(ctx, userID, crew)
-		if savedSet[candCanonical] {
+		if cfg, isSaved := savedByRoot[candCanonical]; isSaved {
+			if len(cfg.Agents) > 0 {
+				item.AgentMode = "specific"
+				item.SelectedAgents = cfg.Agents
+			} else {
+				item.AgentMode = "all"
+			}
+			item.AgentCount, item.SelectedAgentNames = linkedProjectAgentSummary(ctx, api, claims, resolvedRoot, item.ID, cfg.Agents)
 			linked = append(linked, item)
 		} else {
 			available = append(available, item)
@@ -360,7 +663,7 @@ func (api *StreamingAPI) handleCrewLinkedProjects(w http.ResponseWriter, r *http
 
 	switch r.Method {
 	case http.MethodGet:
-		resp, err := buildLinkedProjectsResponse(r.Context(), claims.UserID, project, workspace, binding.OwnedByCaller)
+		resp, err := buildLinkedProjectsResponse(r.Context(), api, claims.UserID, project, workspace, binding.OwnedByCaller)
 		if err != nil {
 			externalError(w, http.StatusInternalServerError, "read_failed", "Could not load linked projects.")
 			return
@@ -375,12 +678,20 @@ func (api *StreamingAPI) handleCrewLinkedProjects(w http.ResponseWriter, r *http
 			return
 		}
 		targetPath := strings.TrimSpace(r.URL.Query().Get("workspace_path"))
-		if targetPath == "" && r.Body != nil {
+		var selectedAgents []string
+		var mergeAgents bool
+		if r.Body != nil {
 			var body struct {
-				WorkspacePath string `json:"workspace_path"`
+				WorkspacePath string   `json:"workspace_path"`
+				Agents        []string `json:"agents"`
+				MergeAgents   bool     `json:"merge_agents"`
 			}
 			if err := json.NewDecoder(r.Body).Decode(&body); err == nil {
-				targetPath = strings.TrimSpace(body.WorkspacePath)
+				if targetPath == "" {
+					targetPath = strings.TrimSpace(body.WorkspacePath)
+				}
+				selectedAgents = body.Agents
+				mergeAgents = body.MergeAgents
 			}
 		}
 		if targetPath == "" {
@@ -388,7 +699,7 @@ func (api *StreamingAPI) handleCrewLinkedProjects(w http.ResponseWriter, r *http
 			return
 		}
 		if r.Method == http.MethodPost {
-			if _, _, err := saveLinkedProject(r.Context(), claims.UserID, workspace, targetPath); err != nil {
+			if _, _, err := saveLinkedProjectWithAgents(r.Context(), claims.UserID, workspace, targetPath, selectedAgents, mergeAgents); err != nil {
 				status := http.StatusBadRequest
 				if strings.Contains(err.Error(), "not found") || strings.Contains(err.Error(), "not accessible") {
 					status = http.StatusNotFound
@@ -408,7 +719,7 @@ func (api *StreamingAPI) handleCrewLinkedProjects(w http.ResponseWriter, r *http
 				return
 			}
 		}
-		resp, err := buildLinkedProjectsResponse(r.Context(), claims.UserID, project, workspace, binding.OwnedByCaller)
+		resp, err := buildLinkedProjectsResponse(r.Context(), api, claims.UserID, project, workspace, binding.OwnedByCaller)
 		if err != nil {
 			externalError(w, http.StatusInternalServerError, "read_failed", "Saved, but could not reload linked projects.")
 			return

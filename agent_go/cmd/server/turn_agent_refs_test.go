@@ -182,3 +182,76 @@ func TestHandleAgentDirectoryScopesCrewOnHostedServer(t *testing.T) {
 		t.Fatalf("unauthorized GET /api/agent-directory?crew=beta-crew status = %d, want 404", unauthRec.Code)
 	}
 }
+
+func TestAdmitTurnAgentRefsProjectDrillDown(t *testing.T) {
+	f := newMultiUserFixture(t, sharedIdentityLayout())
+	f.WithSharing(true)
+
+	beta := f.Layout.CrewPhysical(fixtureUserA, "beta-folder")
+	f.put(beta+"/product.json", `{"schema_version":1,"product":"work","id":"beta-crew","title":"Beta","session_id":"work:project:beta-crew","owner_id":"`+fixtureUserA+`"}`)
+	f.put(beta+"/workflow.json", `{"schema_version":1,"id":"beta-crew","label":"Beta","capabilities":{}}`)
+	if err := defaultProjectOwners().Register(projectOwnerRecord{Product: "work", Folder: "beta-folder", OwnerID: fixtureUserA, ProjectID: "beta-crew", Shared: false}); err != nil {
+		t.Fatal(err)
+	}
+
+	agentMessageMu.Lock()
+	store, err := readAgentMessageStore(t.Context())
+	if err == nil {
+		store.Agents = append(store.Agents,
+			namedMessageAgent{ID: "alpha-one", UserID: fixtureUserA, Name: "alpha-writer", CreatedAt: time.Now().UTC(),
+				Attachment: &namedAgentAttachment{ID: "attach-a1", Provider: "agentworks", RuntimeInfo: &agentRuntimeInfo{CrewID: fixtureCrewID}}},
+			namedMessageAgent{ID: "alpha-two", UserID: fixtureUserA, Name: "alpha-billing", CreatedAt: time.Now().UTC(),
+				Attachment: &namedAgentAttachment{ID: "attach-a2", Provider: "agentworks", RuntimeInfo: &agentRuntimeInfo{CrewID: fixtureCrewID}}},
+		)
+		err = saveAgentMessageStore(t.Context(), store)
+	}
+	agentMessageMu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ctxA := f.Ctx(fixtureUserA)
+	// Drill-down pick of alpha-writer from unlinked Alpha admits ONLY alpha-writer for this turn.
+	req := &QueryRequest{
+		Query:          "Ask #agent:alpha-writer",
+		SelectedFolder: beta,
+		AgentContextRefs: []agentContextRef{
+			{Target: "agent:alpha-writer", Label: "alpha-writer", ProjectID: fixtureCrewID},
+		},
+	}
+	f.API.admitTurnAgentRefs(ctxA, req)
+	if len(req.AgentContextRefs) != 1 || req.AgentContextRefs[0].Target != "agent:alpha-writer" {
+		t.Fatalf("expected alpha-writer admitted via project drill-down, got %+v", req.AgentContextRefs)
+	}
+	if len(req.authorizedWorkflowContextReadPaths) != 0 {
+		t.Fatalf("single-agent drill-down must not grant project file/DB paths, got %v", req.authorizedWorkflowContextReadPaths)
+	}
+	if len(req.authorizedTurnAgentTargets) == 0 {
+		t.Fatal("expected authorizedTurnAgentTargets populated for project drill-down")
+	}
+
+	turnCtx := withTurnAgentReferences(ctxA, req.authorizedTurnAgentTargets)
+	reach, err := crewReachFrom(turnCtx, beta)
+	if err != nil {
+		t.Fatalf("crewReachFrom: %v", err)
+	}
+	if !reach.allowsTarget(turnCtx, fixtureUserA, triggerTarget{NamedAgentID: "alpha-one"}, "") {
+		t.Fatal("admitted drill-down agent alpha-one should be reachable during this turn")
+	}
+	if reach.allowsTarget(turnCtx, fixtureUserA, triggerTarget{NamedAgentID: "alpha-two"}, "") {
+		t.Fatal("unselected sibling alpha-two in the same project must NOT be reachable")
+	}
+
+	// Another user without access to Alpha is refused even with ProjectID supplied.
+	unauthReq := &QueryRequest{
+		Query:          "Ask #agent:alpha-writer",
+		SelectedFolder: beta,
+		AgentContextRefs: []agentContextRef{
+			{Target: "agent:alpha-writer", Label: "alpha-writer", ProjectID: fixtureCrewID},
+		},
+	}
+	f.API.admitTurnAgentRefs(f.Ctx(fixtureUserB), unauthReq)
+	if len(unauthReq.AgentContextRefs) != 0 || len(unauthReq.authorizedTurnAgentTargets) != 0 {
+		t.Fatalf("unauthorized user must not admit drill-down agent, got refs=%+v targets=%v", unauthReq.AgentContextRefs, unauthReq.authorizedTurnAgentTargets)
+	}
+}

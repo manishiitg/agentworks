@@ -12,11 +12,17 @@ export type ReferenceContextItem = {
   workspacePath: string
   /** Set for `#agent:` picks: exact directory target, re-verified by the server on send. */
   target?: string
+  /** Set when an `#agent:` was picked via `#` project -> agent drill-down for one-turn agent-only reach. */
+  projectId?: string
+  /** Display name of the drilled project (UI chip metadata only). */
+  projectName?: string
+  /** Stable agent identifier (chat_id / target) used by the one-click Link shortcut on drilled agent chips. */
+  agentId?: string
 }
 
 export type WorkflowContextRef = { path: string; label: string; kind: 'crew' | 'workflow' }
 
-export type AgentContextRef = { target: string; label: string }
+export type AgentContextRef = { target: string; label: string; project_id?: string }
 
 // Picker items use `agent:<target>` for agents, `crew:<projectId>` for Crews, and workflows otherwise.
 export function referenceKind(item: Pick<ReferenceContextItem, 'presetId'>): ReferenceKind {
@@ -59,5 +65,9 @@ export function workflowContextRefs(items: ReferenceContextItem[]): WorkflowCont
 export function agentContextRefs(items: ReferenceContextItem[]): AgentContextRef[] {
   return items
     .filter(item => referenceKind(item) === 'agent' && Boolean(item.target))
-    .map(item => ({ target: item.target!, label: item.label }))
+    .map(item => ({
+      target: item.target!,
+      label: item.label,
+      ...(item.projectId ? { project_id: item.projectId } : {}),
+    }))
 }

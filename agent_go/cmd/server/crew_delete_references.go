@@ -77,6 +77,27 @@ func pruneDeletedCrewReferences(ctx context.Context, ownerID, workspacePath stri
 				doc[key] = encoded
 			}
 		}
+		if rawAgents, ok := doc["linked_project_agents"]; ok && len(rawAgents) > 0 {
+			var byProject map[string][]string
+			if json.Unmarshal(rawAgents, &byProject) == nil && len(byProject) > 0 {
+				agentsChanged := false
+				for root := range byProject {
+					if _, pruned := prune([]string{root}, ownedByOwner); pruned {
+						delete(byProject, root)
+						agentsChanged = true
+					}
+				}
+				if agentsChanged {
+					changedAny = true
+					if len(byProject) == 0 {
+						delete(doc, "linked_project_agents")
+					} else {
+						encoded, _ := json.Marshal(byProject)
+						doc["linked_project_agents"] = encoded
+					}
+				}
+			}
+		}
 		if !changedAny {
 			return
 		}

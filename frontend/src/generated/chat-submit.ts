@@ -28,6 +28,7 @@ export interface ChatSubmit {
 }
 export interface AgentContextRef {
   label?: string;
+  project_id?: string;
   target: string;
 }
 export interface AgentProfileChatRequest {

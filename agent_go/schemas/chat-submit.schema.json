@@ -6,6 +6,9 @@
         "label": {
           "type": "string"
         },
+        "project_id": {
+          "type": "string"
+        },
         "target": {
           "type": "string"
         }

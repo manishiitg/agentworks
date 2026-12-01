@@ -19,6 +19,12 @@ export interface CrewReference {
   workspacePath: string
   /** Set for `#agent:` items: exact directory target, re-verified by the server on send. */
   target?: string
+  /** Set when an `#agent:` was picked via project drill-down for one-turn agent-only reach. */
+  projectId?: string
+  /** Display name of the drilled project. */
+  projectName?: string
+  /** Stable agent identifier (chat_id / target) for saving a specific-agent link. */
+  agentId?: string
   kind: 'agent' | 'project'
   section: ReferenceSectionKey
   icon?: string
@@ -42,6 +48,7 @@ interface DirectoryAgentRow {
   agent_name?: string
   owner?: string
   team_name?: string
+  team_project_id?: string
   crew_id?: string
   crew_name?: string
   chat_id?: string
@@ -270,6 +277,63 @@ interface CachedReferences {
 
 let lastReferences: CachedReferences | null = null
 
+interface CachedProjectAgents {
+  status: 'loading' | 'ready' | 'error'
+  errorMessage?: string
+  agents: CrewReference[]
+}
+
+const projectAgentsCache = new Map<string, CachedProjectAgents>()
+
+function buildDrilledProjectAgents(
+  rows: DirectoryAgentRow[],
+  project: CrewReference,
+  targetProjectId: string,
+): CrewReference[] {
+  const out: CrewReference[] = []
+  const seenTargets = new Set<string>()
+  for (const row of rows) {
+    const rowKind = (row.kind || '').trim()
+    if (rowKind === 'crew' || rowKind === 'goal' || rowKind === 'relay' || rowKind === 'crew_agent') continue
+    if (row.hidden === true) continue
+    if (row.crew_id !== targetProjectId && row.team_project_id !== targetProjectId) continue
+
+    const target = (row.target || row.id || '').trim()
+    if (!target) continue
+    const key = target.toLowerCase()
+    if (seenTargets.has(key)) continue
+    seenTargets.add(key)
+
+    const label = (row.name || row.label || row.agent_name || 'Agent').trim()
+    const purpose = (row.purpose || row.description || '').trim() || undefined
+    const providerLabel = formatProviderLabel(row.provider)
+    const owner = (row.owner || '').trim()
+    const badge = rowKind === 'team_agent'
+      ? (owner || undefined)
+      : (providerLabel || (row.online ? 'Online' : undefined))
+    out.push({
+      presetId: `agent:${target}`,
+      label,
+      workspacePath: project.workspacePath,
+      target,
+      projectId: targetProjectId,
+      projectName: project.label,
+      agentId: (row.chat_id || target).trim(),
+      kind: 'agent',
+      section: 'linked',
+      secondaryLabel: purpose,
+      badge,
+      online: row.online === true,
+      matchAliases: rowKind === 'team_agent' && owner ? [owner] : [],
+    })
+  }
+  out.sort((a, b) => {
+    if (Boolean(a.online) !== Boolean(b.online)) return a.online ? -1 : 1
+    return a.label.localeCompare(b.label)
+  })
+  return out
+}
+
 export function CrewReferencePicker({
   ref,
   isOpen,
@@ -285,6 +349,11 @@ export function CrewReferencePicker({
 }: CrewReferencePickerProps) {
   const rowID = (item: CrewReference) => `${listId}-${encodeURIComponent(referenceRowKey(item))}`
   const [selectedPresetId, setSelectedPresetId] = useState<string | null>(null)
+  const [drillStateMeta, setDrillStateMeta] = useState<{ project: CrewReference; baseQuery: string } | null>(null)
+  const [drillState, setDrillState] = useState<CachedProjectAgents | null>(null)
+  const drillProject = drillStateMeta?.project ?? null
+  const enterDrill = (project: CrewReference) => setDrillStateMeta({ project, baseQuery: searchQuery.toLowerCase().trim() })
+  const exitDrill = () => setDrillStateMeta(null)
   const listRef = useRef<HTMLDivElement>(null)
   const userID = useAuthStore(state => state.user?.id)
   const workspaceID = useWorkspaceConnectionStore(state => state.activeWorkspaceId)
@@ -293,7 +362,14 @@ export function CrewReferencePicker({
 
   useLayoutEffect(() => {
     setSelectedPresetId(null)
-  }, [isOpen, searchQuery, scopeKey])
+  }, [isOpen, searchQuery, scopeKey, drillProject])
+
+  useEffect(() => {
+    if (!isOpen) {
+      setDrillStateMeta(null)
+      setDrillState(null)
+    }
+  }, [isOpen, scopeKey])
 
   const [referenceResult, setReferenceResult] = useState<{
     scopeKey: string
@@ -391,7 +467,104 @@ export function CrewReferencePicker({
   const hasAnyAgents = allAgents.length > 0
   const query = searchQuery.toLowerCase().trim()
 
+  // Support `#project/agent` shortcut syntax in addition to explicit `→` / click drill-down.
+  const slashDrill = useMemo(() => {
+    if (drillProject || !query.includes('/')) return null
+    const slashIdx = query.indexOf('/')
+    const projPart = query.slice(0, slashIdx).trim()
+    const agentPart = query.slice(slashIdx + 1).trim()
+    if (!projPart) return null
+    const compactProj = normalizeCompact(projPart)
+    const tokensProj = tokenizeQuery(projPart)
+    let best: { item: CrewReference; score: number } | null = null
+    for (const proj of allProjects) {
+      const score = matchItemScore(proj, projPart, compactProj, tokensProj)
+      if (score > 0 && (!best || score > best.score)) {
+        best = { item: proj, score }
+      }
+    }
+    return best ? { project: best.item, agentQuery: agentPart } : null
+  }, [drillProject, query, allProjects])
+
+  const effectiveDrillProject = drillProject || slashDrill?.project || null
+  const effectiveDrillProjectId = effectiveDrillProject
+    ? effectiveDrillProject.presetId.replace(/^crew:/, '')
+    : ''
+  const effectiveDrillQuery = drillStateMeta
+    ? (query.includes('/')
+        ? query.slice(query.indexOf('/') + 1).trim()
+        : (drillStateMeta.baseQuery && query.startsWith(drillStateMeta.baseQuery)
+            ? query.slice(drillStateMeta.baseQuery.length).trim()
+            : query))
+    : (slashDrill?.agentQuery ?? '')
+
+  // Fetch agents for the drilled project when entering drill-down.
+  useEffect(() => {
+    if (!isOpen || !effectiveDrillProject || !effectiveDrillProjectId) {
+      setDrillState(null)
+      return
+    }
+    const cacheKey = `${scopeKey}:${effectiveDrillProjectId}`
+    const cached = projectAgentsCache.get(cacheKey)
+    if (cached && cached.status === 'ready') {
+      setDrillState(cached)
+    } else {
+      setDrillState({ status: 'loading', agents: cached?.agents ?? [] })
+    }
+    let cancelled = false
+    const identity = captureChatIdentity()
+    void api
+      .get<{ agents?: DirectoryAgentRow[] }>('/api/agent-directory', {
+        skipSessionContext: true,
+        params: { view: 'message', crew: effectiveDrillProjectId },
+      })
+      .then(res => {
+        if (cancelled || !isChatIdentityCurrent(identity)) return
+        const agents = buildDrilledProjectAgents(
+          res.data?.agents || [],
+          effectiveDrillProject,
+          effectiveDrillProjectId,
+        )
+        const ready: CachedProjectAgents = { status: 'ready', agents }
+        projectAgentsCache.set(cacheKey, ready)
+        setDrillState(ready)
+      })
+      .catch((cause: unknown) => {
+        if (cancelled || !isChatIdentityCurrent(identity)) return
+        const err = cause as { response?: { status?: number; data?: { message?: string; error?: string } } }
+        const status = err?.response?.status
+        const msg = status === 404 || status === 403
+          ? `You can't browse agents in ${effectiveDrillProject.label}. Ask the project owner to share it, or pick another project.`
+          : (err?.response?.data?.message || `Could not load agents in ${effectiveDrillProject.label}.`)
+        setDrillState({ status: 'error', errorMessage: msg, agents: [] })
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [isOpen, scopeKey, effectiveDrillProject, effectiveDrillProjectId])
+
   const { groups, flatItems } = useMemo(() => {
+    if (effectiveDrillProject) {
+      const candidates = drillState?.agents || []
+      let rows: CrewReference[]
+      if (!effectiveDrillQuery) {
+        rows = candidates
+      } else {
+        const compactQ = normalizeCompact(effectiveDrillQuery)
+        const tokensQ = tokenizeQuery(effectiveDrillQuery)
+        const scored: Array<{ item: CrewReference; score: number }> = []
+        for (const item of candidates) {
+          const score = matchItemScore(item, effectiveDrillQuery, compactQ, tokensQ)
+          if (score > 0) scored.push({ item, score })
+        }
+        rows = sortScoredItems(scored)
+      }
+      return {
+        groups: rows.length > 0 ? [{ key: 'linked' as ReferenceSectionKey, title: effectiveDrillProject.label, items: rows }] : [],
+        flatItems: rows,
+      }
+    }
+
     const compactQuery = query ? normalizeCompact(query) : ''
     const queryTokens = query ? tokenizeQuery(query) : []
 
@@ -423,7 +596,7 @@ export function CrewReferencePicker({
     }
 
     return { groups: builtGroups, flatItems: builtFlat }
-  }, [allAgents, allProjects, query])
+  }, [effectiveDrillProject, effectiveDrillQuery, drillState?.agents, allAgents, allProjects, query])
 
   // Always highlight the top visible match so Enter / Tab select immediately
   // and arrow keys (or Ctrl+N / Ctrl+P) move straight down the list.
@@ -441,12 +614,15 @@ export function CrewReferencePicker({
   }, [activeOption, selectedIndex])
 
   const status = referenceResult?.scopeKey === scopeKey ? referenceResult?.status : undefined
-  const loadingReferences = !status || status === 'loading'
-  const loadError = status === 'error'
-  const nothingMatches = isOpen && !loadError && !loadingReferences && !!query && flatItems.length === 0
+  const loadingReferences = effectiveDrillProject
+    ? (!drillState || drillState.status === 'loading')
+    : (!status || status === 'loading')
+  const loadError = effectiveDrillProject ? drillState?.status === 'error' : status === 'error'
+  const nothingMatches = !effectiveDrillProject && isOpen && !loadError && !loadingReferences && !!query && flatItems.length === 0
 
   // Keyboard-first picker: Enter / Tab pick the active row, arrows & Ctrl+N/P
-  // wrap through matches, and Escape dismisses without editing the draft.
+  // wrap through matches, ArrowRight drills into a project's agents, ArrowLeft
+  // returns to the root list, and Escape backs out or dismisses.
   useImperativeHandle(ref, () => ({
     handleKeyDown(event) {
       if (!isOpen || nothingMatches) return false
@@ -459,7 +635,19 @@ export function CrewReferencePicker({
       }
       if (!isPlainPickerKey(event)) return false
       if (event.key === 'Escape') {
+        if (drillProject) {
+          exitDrill()
+          return true
+        }
         onClose()
+        return true
+      }
+      if (event.key === 'ArrowLeft' && drillProject) {
+        exitDrill()
+        return true
+      }
+      if (event.key === 'ArrowRight' && !effectiveDrillProject && selectedItem?.kind === 'project') {
+        enterDrill(selectedItem)
         return true
       }
       if ((event.key === 'Enter' || event.key === 'Tab') && selectedItem) {
@@ -482,17 +670,17 @@ export function CrewReferencePicker({
 
   if (!isOpen || nothingMatches) return null
 
-  const showSectionHeaders = hasAnyAgents
+  const showSectionHeaders = !effectiveDrillProject && hasAnyAgents
   const activePreview = selectedItem
     ? selectedItem.kind === 'agent'
-      ? selectedItem.secondaryLabel || ''
+      ? selectedItem.secondaryLabel || (effectiveDrillProject ? `Agent in ${effectiveDrillProject.label} (this turn only)` : '')
       : selectedItem.agentWorks
         ? AGENTWORKS_SUBTITLE
         : selectedItem.linked
-          ? 'Linked project'
+          ? 'Linked project · → to pick one agent'
           : selectedItem.shared
-            ? 'Shared project'
-            : selectedItem.secondaryLabel || ''
+            ? 'Shared project · → to pick one agent'
+            : selectedItem.secondaryLabel || 'Whole project · → to pick one agent'
     : ''
 
   return (
@@ -500,15 +688,51 @@ export function CrewReferencePicker({
       className="fixed z-50 w-[min(380px,calc(100vw-16px))] rounded-xl border border-border bg-popover p-1.5 text-popover-foreground shadow-xl"
       style={{ bottom: `${position.bottom}px`, left: `${position.left}px` }}
     >
+      {effectiveDrillProject && (
+        <div className="mb-1 flex items-center justify-between gap-2 border-b border-border/60 px-2 pb-1.5 pt-0.5">
+          <div className="flex min-w-0 items-center gap-1.5">
+            {drillProject && (
+              <button
+                type="button"
+                onMouseDown={e => e.preventDefault()}
+                onClick={exitDrill}
+                className="shrink-0 rounded px-1.5 py-0.5 text-[11.5px] text-muted-foreground hover:bg-accent hover:text-foreground"
+                title="Back to all references (←)"
+              >
+                ← Back
+              </button>
+            )}
+            <span className="truncate text-xs font-medium text-foreground">
+              {effectiveDrillProject.label}
+            </span>
+          </div>
+          <button
+            type="button"
+            onMouseDown={e => e.preventDefault()}
+            onClick={() => onSelectCrew(effectiveDrillProject)}
+            className="shrink-0 rounded px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-accent hover:text-foreground"
+            title="Tag the whole project (files, database, and all agents) for this turn"
+          >
+            Whole project
+          </button>
+        </div>
+      )}
+
       {/* List */}
       <div ref={listRef} id={listId} role="listbox" aria-label="References" className="max-h-72 overflow-y-auto">
         {flatItems.length === 0 ? (
           <div className="px-2.5 py-3.5 text-center text-xs text-muted-foreground">
             {loadingReferences
-              ? 'Loading… You can still send.'
+              ? effectiveDrillProject
+                ? `Loading agents in ${effectiveDrillProject.label}…`
+                : 'Loading… You can still send.'
               : loadError
-                ? 'Could not load references. You can still send.'
-                : 'No available references. You can still send.'}
+                ? (effectiveDrillProject && drillState?.errorMessage) || 'Could not load references. You can still send.'
+                : effectiveDrillProject
+                  ? effectiveDrillQuery
+                    ? `No matching agents in ${effectiveDrillProject.label}.`
+                    : `No selectable agents in ${effectiveDrillProject.label}.`
+                  : 'No available references. You can still send.'}
           </div>
         ) : (
           groups.map((group, groupIndex) => (
@@ -585,8 +809,28 @@ export function CrewReferencePicker({
                         </span>
                       )}
                     </div>
-                    {isSelected && (
-                      <span className="shrink-0 text-[11px] text-muted-foreground">↵</span>
+                    {item.kind === 'project' ? (
+                      <button
+                        type="button"
+                        onMouseDown={e => e.preventDefault()}
+                        onClick={e => {
+                          e.stopPropagation()
+                          enterDrill(item)
+                        }}
+                        aria-label={`Browse agents in ${item.label}`}
+                        title={`Pick a specific agent in ${item.label} (→)`}
+                        className={`shrink-0 rounded px-1.5 py-0.5 text-[11px] transition-colors ${
+                          isSelected
+                            ? 'bg-background/80 text-foreground hover:bg-background'
+                            : 'text-muted-foreground/80 hover:bg-background/60 hover:text-foreground'
+                        }`}
+                      >
+                        agents ›
+                      </button>
+                    ) : (
+                      isSelected && (
+                        <span className="shrink-0 text-[11px] text-muted-foreground">↵</span>
+                      )
                     )}
                   </div>
                 )
@@ -606,7 +850,9 @@ export function CrewReferencePicker({
         <span className="min-w-0 flex-1 truncate text-muted-foreground" data-reference-preview>
           {activePreview}
         </span>
-        <span className="shrink-0 text-muted-foreground/70">↑↓ · ↵ / tab · esc</span>
+        <span className="shrink-0 text-muted-foreground/70">
+          {effectiveDrillProject ? '↑↓ · ↵ select · ← back · esc' : '↑↓ · ↵ / tab · → agents · esc'}
+        </span>
       </div>
     </div>
   )

@@ -177,6 +177,9 @@ func projectAgentRuntimeInfo(row map[string]interface{}, info *agentRuntimeInfo,
 	row["cli"], row["engine"], row["model_id"], row["reasoning_effort"] = info.CLI, info.Engine, info.ModelID, info.ReasoningEffort
 	if internal {
 		row["crew_name"] = info.CrewName
+		if info.CrewID != "" && stringField(row["crew_id"]) == "" {
+			row["crew_id"] = info.CrewID
+		}
 	}
 }
 

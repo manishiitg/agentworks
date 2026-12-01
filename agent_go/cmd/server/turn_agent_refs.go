@@ -51,8 +51,11 @@ func (api *StreamingAPI) admitTurnAgentRefs(ctx context.Context, req *QueryReque
 	}
 
 	admittedByTarget := indexReachableAgentDirectoryRows(directory)
+	projectIndexes := map[string]map[string]map[string]interface{}{}
+	projectAccessDenied := map[string]bool{}
 	seen := map[string]bool{}
 	admitted := make([]agentContextRef, 0, len(req.AgentContextRefs))
+	turnTargets := make([]string, 0, len(req.AgentContextRefs)*2)
 	lines := make([]string, 0, len(req.AgentContextRefs))
 	refusedCount := 0
 
@@ -71,6 +74,38 @@ func (api *StreamingAPI) admitTurnAgentRefs(ctx context.Context, req *QueryReque
 		seen[key] = true
 
 		row, ok := admittedByTarget[key]
+		viaProjectDrill := false
+		refProjectID := strings.TrimSpace(ref.ProjectID)
+		if !ok && refProjectID != "" {
+			if !projectAccessDenied[refProjectID] {
+				projIndex, loaded := projectIndexes[refProjectID]
+				if !loaded {
+					root := crewProjectRootByID(refProjectID)
+					allowed := root != "" && crewProjectOwnedByCaller(claims.UserID, root)
+					if root != "" && !allowed && !IsLocalMode() {
+						if crewRef, resolved := resolveCrewPath(ctx, claims.UserID, root); resolved && crewAccessFor(claims, crewRef) != crewAccessNone {
+							allowed = true
+						} else if team, teamErr := readCrewTeam(refProjectID); teamErr == nil && crewTeamAgentsVisible(team, claims.UserID) {
+							allowed = true
+						}
+					}
+					if !allowed {
+						projectAccessDenied[refProjectID] = true
+						log.Printf("[AGENT_REF] event=refused project=%s target_project=%s user=%s target=%s reason=project_no_access", projectID, refProjectID, sanitizeUserIDForPath(claims.UserID), requested)
+					} else if projDir, projErr := listAgentDirectory(withDirectoryThisCrew(ctx, root), claims, api); projErr == nil {
+						projIndex = indexProjectAgentDirectoryRows(projDir, refProjectID)
+						projectIndexes[refProjectID] = projIndex
+					}
+				}
+				if projIndex != nil {
+					if matchedRow, found := projIndex[key]; found {
+						row = matchedRow
+						ok = true
+						viaProjectDrill = true
+					}
+				}
+			}
+		}
 		if !ok {
 			refusedCount++
 			log.Printf("[AGENT_REF] event=refused project=%s user=%s target=%s reason=out_of_reach", projectID, sanitizeUserIDForPath(claims.UserID), requested)
@@ -84,16 +119,31 @@ func (api *StreamingAPI) admitTurnAgentRefs(ctx context.Context, req *QueryReque
 		}
 		label := firstNonEmptyTrimmed(stringField(row["name"]), stringField(row["label"]), stringField(row["agent_name"]), strings.TrimSpace(ref.Label), "Agent")
 		meta := formatAdmittedAgentRefMeta(row, projectID)
-		admitted = append(admitted, agentContextRef{Target: canonicalTarget, Label: label})
+		admitted = append(admitted, agentContextRef{Target: canonicalTarget, Label: label, ProjectID: refProjectID})
+		if viaProjectDrill {
+			for _, idCandidate := range append([]string{
+				canonicalTarget,
+				stringField(row["id"]),
+				stringField(row["agent_id"]),
+				stringField(row["chat_id"]),
+			}, agentDirectoryAddresses(row)...) {
+				if clean := strings.TrimSpace(idCandidate); clean != "" {
+					turnTargets = append(turnTargets, clean)
+				}
+			}
+			log.Printf("[AGENT_REF] event=admitted_project_agent project=%s target_project=%s user=%s target=%s", projectID, refProjectID, sanitizeUserIDForPath(claims.UserID), canonicalTarget)
+		} else {
+			log.Printf("[AGENT_REF] event=admitted project=%s user=%s target=%s", projectID, sanitizeUserIDForPath(claims.UserID), canonicalTarget)
+		}
 		if meta != "" {
 			lines = append(lines, fmt.Sprintf("- #agent:%s (%s) -> target %q", label, meta, canonicalTarget))
 		} else {
 			lines = append(lines, fmt.Sprintf("- #agent:%s -> target %q", label, canonicalTarget))
 		}
-		log.Printf("[AGENT_REF] event=admitted project=%s user=%s target=%s", projectID, sanitizeUserIDForPath(claims.UserID), canonicalTarget)
 	}
 
 	req.AgentContextRefs = admitted
+	req.authorizedTurnAgentTargets = normalizeLinkedAgentIDs(turnTargets)
 	notes := make([]string, 0, 2)
 	if len(lines) > 0 {
 		notes = append(notes, "Referenced agents for this turn (verified reachable; use messages action=send/ask, agent_status, or read_agent_chat with the exact target, do not substitute another agent):\n"+strings.Join(lines, "\n"))
@@ -114,6 +164,26 @@ func indexReachableAgentDirectoryRows(directory map[string]interface{}) map[stri
 	for _, row := range rows {
 		kind := stringField(row["kind"])
 		if agentDirectoryProjectKind(kind) {
+			continue
+		}
+		for _, candidate := range append([]string{stringField(row["target"]), stringField(row["id"])}, agentDirectoryAddresses(row)...) {
+			clean := strings.ToLower(strings.TrimSpace(candidate))
+			if clean == "" {
+				continue
+			}
+			if _, exists := index[clean]; !exists {
+				index[clean] = row
+			}
+		}
+	}
+	return index
+}
+
+func indexProjectAgentDirectoryRows(directory map[string]interface{}, projectID string) map[string]map[string]interface{} {
+	index := map[string]map[string]interface{}{}
+	rows, _ := directory["agents"].([]map[string]interface{})
+	for _, row := range rows {
+		if !directoryRowMatchesProject(row, projectID) {
 			continue
 		}
 		for _, candidate := range append([]string{stringField(row["target"]), stringField(row["id"])}, agentDirectoryAddresses(row)...) {

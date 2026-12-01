@@ -112,8 +112,9 @@ type WorkflowContextRef struct {
 
 // AgentContextRef is an agent picked from the composer's # menu.
 type AgentContextRef struct {
-	Target string `json:"target"`
-	Label  string `json:"label,omitempty"`
+	Target    string `json:"target"`
+	Label     string `json:"label,omitempty"`
+	ProjectID string `json:"project_id,omitempty"`
 }
 
 // LaptopConnectionTarget identifies a connected Mac device and optional resource.

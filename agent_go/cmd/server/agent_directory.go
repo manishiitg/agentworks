@@ -192,7 +192,8 @@ func listAgentDirectory(ctx context.Context, claims *UserClaims, apis ...*Stream
 		inTeam := !IsLocalMode() && teamErr == nil && crewTeamAgentsVisible(team, claims.UserID) && team.OwnerID == owner
 		// Evaluate reach BEFORE reading crew functions or chats so out-of-reach
 		// crews perform zero extra workspace reads.
-		if reach != nil && (builds || inTeam) && !reach.crew(crewPath, id) {
+		scopedOnly := reach != nil && (builds || inTeam) && !reach.crew(crewPath, id)
+		if scopedOnly && !reach.hasScopedProject(crewPath, id) && len(reach.turnAgents) == 0 {
 			return
 		}
 		target := triggerTarget{Kind: triggerCallerCrew, Path: crewPath, Label: name, CrewID: id, CrewProfile: profileID, CrewOwner: owner}
@@ -222,7 +223,13 @@ func listAgentDirectory(ctx context.Context, claims *UserClaims, apis ...*Stream
 		if inTeam && !builds {
 			chats := []map[string]interface{}{}
 			for _, agent := range crewTeamReachableIn(ctx, team, claims.UserID) {
+				if scopedOnly && !reach.allowsScopedAgent(crewPath, id, agent.ID, agent.Address) && !reach.allowsTurnAgent(agent.ID, agent.Address) {
+					continue
+				}
 				chats = append(chats, map[string]interface{}{"chat_id": agent.ID, "name": agent.Name, "target": agent.Address, "owner_name": agent.Person, "place": agent.Place, "can_write": false})
+			}
+			if scopedOnly && len(chats) == 0 {
+				return
 			}
 			row["chats"] = chats
 			crewResults[idx] = crewDirSlice{rows: []map[string]interface{}{row}, thisCrew: localThisCrew}
@@ -241,12 +248,15 @@ func listAgentDirectory(ctx context.Context, claims *UserClaims, apis ...*Stream
 				if tab.OwnerID == claims.UserID && profileID == crewProfileID && !hiddenFromTabStrip(tab.Record.ConversationKey) && !crewFunctionTabKey(tab.Record.ConversationKey) {
 					record := tab.Record
 					if hostedDirectoryTab(tab) {
-						hostedListed++
 						address := bridgeChatAddress(tab.OwnerID, profileID, id, record.ConversationKey)
 						registered := hosted[hostedAgentKey{tab.OwnerID, hostedBindingForRecord(record)}]
 						if registered.ID != "" {
 							address = "agent:" + shareOwnerLabel(registered.UserID) + "/" + registered.Name
 						}
+						if scopedOnly && !reach.allowsScopedAgent(crewPath, id, record.ConversationKey, address, registered.ID) && !reach.allowsTurnAgent(record.ConversationKey, address, registered.ID) {
+							continue
+						}
+						hostedListed++
 						online := hostedChatViewed(tab.OwnerID, hostedBindingForRecord(record))
 						presence, mode := "Runs when called", "on_request"
 						if online {
@@ -261,9 +271,19 @@ func listAgentDirectory(ctx context.Context, claims *UserClaims, apis ...*Stream
 					// The same rule as crewSeatReaches, from the menu rows already read for this person.
 					// Another builder's agent this person sees in the menu: messageable by its address (#4774).
 					address := bridgeChatAddress(tab.OwnerID, profileID, id, tab.Record.ConversationKey)
+					if scopedOnly && !reach.allowsScopedAgent(crewPath, id, tab.Record.ConversationKey, address) && !reach.allowsTurnAgent(tab.Record.ConversationKey, address) {
+						continue
+					}
 					outRows = append(outRows, map[string]interface{}{"kind": "connected_agent", "id": address, "target": address, "owner_id": tab.OwnerID, "owner": crewOwnerDisplayName(tab.OwnerID), "chat_id": tab.Record.ConversationKey, "crew_id": id, "crew_name": name, "name": crewDirectoryChatName(tab), "purpose": tab.Identity.Purpose, "examples": tab.Identity.Examples, "yours": false, "presence": "Runs when called", "delivery_mode": "on_request", "reach": "messages action=send(target=<id>); it answers in the returned inbox_id"})
 				}
-				chats = append(chats, map[string]interface{}{"target": bridgeChatAddress(tab.OwnerID, profileID, id, tab.Record.ConversationKey), "chat_id": tab.Record.ConversationKey, "name": crewDirectoryChatName(tab), "purpose": tab.Identity.Purpose, "examples": tab.Identity.Examples, "owner_name": shareOwnerLabel(tab.OwnerID), "can_write": tab.OwnerID == claims.UserID, "is_default_agent": tab.Record.IsDefaultAgent, "shared_by": crewPersonShortName(tab.OwnerID), "yours": tab.OwnerID == claims.UserID, "function_agent": crewFunctionTabKey(tab.Record.ConversationKey)})
+				chatAddr := bridgeChatAddress(tab.OwnerID, profileID, id, tab.Record.ConversationKey)
+				if scopedOnly && !reach.allowsScopedAgent(crewPath, id, tab.Record.ConversationKey, chatAddr) && !reach.allowsTurnAgent(tab.Record.ConversationKey, chatAddr) {
+					continue
+				}
+				chats = append(chats, map[string]interface{}{"target": chatAddr, "chat_id": tab.Record.ConversationKey, "name": crewDirectoryChatName(tab), "purpose": tab.Identity.Purpose, "examples": tab.Identity.Examples, "owner_name": shareOwnerLabel(tab.OwnerID), "can_write": tab.OwnerID == claims.UserID, "is_default_agent": tab.Record.IsDefaultAgent, "shared_by": crewPersonShortName(tab.OwnerID), "yours": tab.OwnerID == claims.UserID, "function_agent": crewFunctionTabKey(tab.Record.ConversationKey)})
+			}
+			if scopedOnly && len(chats) == 0 && hostedListed == 0 {
+				return
 			}
 			log.Printf("[AGENTBRIDGE] event=directory owner=%s project=%s hosted_listed=%d hosted_hidden=%d", claims.UserID, id, hostedListed, hostedHidden)
 			row["chats"] = chats
