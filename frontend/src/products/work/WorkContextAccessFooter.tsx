@@ -3,9 +3,12 @@ import { FolderSync, X, Globe, LayoutDashboard, Link2, ListChecks, TriangleAlert
 import { PendingAgentForks } from '../../components/chat/PendingAgentForks'
 import { SetupPrompt } from '../../components/workspace/SetupPrompt'
 import { WorkspaceContextRow as Row } from '../../components/workspace/WorkspaceContextCard'
+import { openAgentTab } from '../../utils/openAgentTab'
+import { teamAgentChatTab } from './AgentSharingRow'
 import { CrewOnlineRow } from './CrewOnlineRow'
 import { CrewTeamPanel } from './CrewTeamPanel'
 import { openCrewAccess } from './MacSharedAgents'
+import { openTeammateAgent } from './openTeammateAgent'
 import { TeamCatchUpModal } from './TeamCatchUp'
 import type { TeamPanelView } from './TeamPanel'
 import { TeamPanelHeader } from './TeamPanelHeader'
@@ -133,7 +136,6 @@ export function WorkContextAccessFooter({
   const hideButton = (label: string, onHide: () => void) => <button type="button" onClick={onHide} aria-label={`Hide ${label}`} title={`Hide ${label}. It stays in Connections.`} className="flex h-5 w-4 shrink-0 items-center justify-center rounded text-muted-foreground opacity-0 hover:text-foreground focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring group-hover/hide:opacity-100"><X aria-hidden="true" className="h-3 w-3" /></button>
   const teamActive = Boolean(teamState.view?.team.on || teamState.view?.shared_in)
   const catchUpMembers = (teamState.view?.people || []).filter(p => p.note !== 'invited').map(p => ({ user_id: p.user_id, name: p.name, you: p.you }))
-  const busyOwnAgentIds = new Set((teamState.view?.agents || []).filter(a => a.mine && a.activity === 'running').map(a => a.id || a.key))
   const renderAccessRow = (item: CrewMenuItem) => item.id === 'mcp:online'
     ? <div key={item.id} className="group/hide flex items-center"><div className="min-w-0 flex-1"><CrewOnlineRow state={computerState} theirs={theirs} onOpen={() => onOpen(item)} /></div>{hideButton('Remote Control', onHideRemote)}</div>
     : item.id === 'mcp:team' && teamActive ? <div key={item.id}><TeamPanelHeader onName={() => openCrewAccess(projectId, '', 'team')} view={teamState.view} connection={teamState.target?.connection} selectedPerson={selectedPerson} onPersonSelect={onSelectPerson} expanded={showTeam} onToggle={onToggleTeamCollapsed} onCatchUp={teamState.target ? () => setCatchUp({}) : undefined} needsCount={needsCount} /><PendingAgentForks state={teamState} place="menu" /></div>
@@ -162,9 +164,18 @@ export function WorkContextAccessFooter({
         teamName={teamState.view?.team.name || teamState.view?.shared_in}
         members={catchUpMembers}
         initialUsers={catchUp.users}
-        busyAgentIds={busyOwnAgentIds}
         onClose={() => setCatchUp(null)}
         onOpenAgents={() => openCrewAccess(projectId, '', 'team', 'agents')}
+        onOpenWriterChat={(writerId, writerTab) => {
+          const own = teamState.view?.agents.find(a => a.mine && ((writerId && (a.id === writerId || a.key === writerId)) || (writerTab && a.tab === writerTab)))
+          const tab = own && teamAgentChatTab(teamState, projectId, own.key)
+          if (tab) openAgentTab(tab.tabId)
+        }}
+        onOpenTeammateAgent={(ownerId, agentId, watchKey) => {
+          const agent = teamState.view?.agents.find(a => !a.mine && a.id === agentId)
+          const key = agent?.watch_key || agent?.key || watchKey
+          if (key) openTeammateAgent(projectId, key, ownerId)
+        }}
       />
     )}
   </div>

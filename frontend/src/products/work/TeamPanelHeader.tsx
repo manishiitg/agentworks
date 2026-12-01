@@ -1,9 +1,9 @@
-import { ChevronRight, Globe, Sparkles } from 'lucide-react'
+import { ChevronRight, Globe, Loader2, Sparkles } from 'lucide-react'
 import { useState } from 'react'
 import { Avatar } from '../../components/ui/Avatar'
 import type { TeamTabView, TeamReachableAgent } from './teamApi'
 
-type HeaderView = { team: Pick<TeamTabView['team'], 'on' | 'name'>; shared_in?: string; people: TeamTabView['people']; reachable?: Pick<TeamReachableAgent, 'activity' | 'kind'>[]; online_projects?: TeamTabView['online_projects'] }
+type HeaderView = { team: Pick<TeamTabView['team'], 'on' | 'name'>; shared_in?: string; people: TeamTabView['people']; reachable?: Pick<TeamReachableAgent, 'activity' | 'kind'>[]; online_projects?: TeamTabView['online_projects']; catch_up?: TeamTabView['catch_up'] }
 
 /** Metadata from the same admitted Team read as the panel; no second presence count. */
 export function TeamPanelHeader({view,connection,fallback='Team',selectedPerson,onPersonSelect,onOpen,onName,expanded=true,onToggle,onCatchUp,needsCount=0}:{onName?:()=>void;expanded?:boolean;onToggle?:()=>void;onCatchUp?:()=>void;needsCount?:number;view?:HeaderView;connection?:string;fallback?:string;selectedPerson?:string;onPersonSelect?:(id?:string)=>void;onOpen?:()=>void}) {
@@ -12,6 +12,16 @@ export function TeamPanelHeader({view,connection,fallback='Team',selectedPerson,
  const people=(view.people||[]).filter(person=>person.note!=='invited'&&!person.you&&person.note!=='you')
  const names=people.map(person=>person.name).join(', ')
  const working=(view.reachable||[]).filter(row=>row.activity==='running'||row.activity==='waiting').length
+ const catchUpBadge=view.catch_up
+ const catchUpBusy=catchUpBadge?.run_status==='reading'||catchUpBadge?.run_status==='writing'
+ const catchUpCount=catchUpBadge?.new_agents||0
+ const catchUpTitle=catchUpBusy
+  ? 'Catch me up is running — click to view progress'
+  : catchUpBadge?.has_summary
+   ? 'Catch me up summary ready'
+   : catchUpCount>0
+    ? `Catch me up · ${catchUpCount} teammate ${catchUpCount===1?'agent':'agents'} worked since your last catch-up`
+    : 'Catch me up on Team activity'
  const toggle=()=>{setMore(false);(onToggle||onOpen)?.()}
  const avatar=(person:HeaderView['people'][number])=><button key={person.user_id} type="button" title={person.presence?.line?`${person.name} · ${person.presence.line}`:person.name} aria-label={`Show ${person.name}'s agents`} aria-pressed={selectedPerson===person.user_id} onClick={()=>onPersonSelect?.(selectedPerson===person.user_id?undefined:person.user_id)} style={{width:20,height:20,minWidth:20,minHeight:20,padding:0}} className={`relative inline-flex shrink-0 items-center justify-center rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${selectedPerson===person.user_id?'ring-2 ring-primary':''}`}>
   <Avatar {...person} name={person.name} connection={connection} className="h-4 w-4 shrink-0 aspect-square border border-background leading-none text-[8px]"/>
@@ -30,7 +40,10 @@ export function TeamPanelHeader({view,connection,fallback='Team',selectedPerson,
    </button>)}
   </span>}
   <div className="ml-auto inline-flex shrink-0 items-center gap-1">
-   {onCatchUp&&<button type="button" aria-label="Catch me up" title="Catch me up on Team activity" onClick={onCatchUp} className="inline-flex h-5 w-5 items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"><Sparkles aria-hidden="true" className="h-3 w-3"/></button>}
+   {onCatchUp&&<button type="button" aria-label={catchUpCount>0?`Catch me up (${catchUpCount} new)`:'Catch me up'} title={catchUpTitle} onClick={onCatchUp} className="inline-flex h-5 items-center justify-center gap-0.5 rounded px-1 text-muted-foreground hover:bg-muted hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+    {catchUpBusy?<Loader2 aria-hidden="true" className="h-3 w-3 animate-spin text-primary"/>:<Sparkles aria-hidden="true" className={`h-3 w-3 ${catchUpBadge?.has_summary?'text-primary':''}`}/>}
+    {!catchUpBusy&&catchUpCount>0&&<span className="rounded-full bg-primary px-1 text-[9.5px] font-semibold leading-3.5 text-primary-foreground">{catchUpCount}</span>}
+   </button>}
    <button type="button" aria-label={expanded?'Collapse Team':'Expand Team'} aria-expanded={expanded} onClick={toggle} className="inline-flex shrink-0 items-center gap-1 text-[10px] text-muted-foreground"><span>{working?`${working} working`:'no one working'}</span>{needsCount>0&&<span className="text-amber-700 dark:text-amber-300">· {needsCount} Needs you</span>}{onToggle&&<ChevronRight aria-hidden="true" className={`h-3 w-3 ${expanded?'rotate-90':''}`}/>}</button>
   </div>
   {more&&<div role="group" aria-label="More Team people" className="absolute left-0 top-full z-20 flex flex-wrap gap-2 rounded-lg border border-border bg-popover p-2">{people.slice(3).map(avatar)}</div>}

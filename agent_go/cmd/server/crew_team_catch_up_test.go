@@ -2,7 +2,10 @@ package server
 
 import (
 	"context"
+	"fmt"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -135,5 +138,284 @@ func TestTeamCatchUpScopeAndPrivacy(t *testing.T) {
 	one := crewTeamCatchUpOf(context.Background(), team, people, "owner", "day", []string{"u-maya"})
 	if len(one.People) != 1 || one.People[0].UserID != "u-maya" {
 		t.Fatalf("expected single person u-maya, got %+v", one.People)
+	}
+}
+
+// Protects #5143 server-owned Catch me up:
+// - Reads only Whole-chat teammates' turns (capped at 15/agent, no tool output, owner_guidance travels)
+// - Private agents contribute status/PR only (history reader never called); Only-me excluded
+// - Server picks idle writer first, then honors last-chosen writer, queues non-steering
+// - Summary persists on server; viewing with ack moves mark and clears badge
+// - Nothing new spends zero writer turns; cancel stops queued run; no_own_agent refuses cleanly
+func TestTeamCatchUpDeepServerFlow(t *testing.T) {
+	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
+	t.Setenv("MULTI_USER_MODE", "true")
+	withMemoryUserDirectory(t, `{"users":[
+		{"id":"owner","username":"owner","role":"creator","products":["work"]},
+		{"id":"u-maya","username":"maya","role":"creator","products":["work"]},
+		{"id":"u-devon","username":"devon","role":"creator","products":["work"]},
+		{"id":"u-alex","username":"alex","role":"creator","products":["work"]}
+	]}`)
+	const project = "proj-catchup-deep"
+	crewTeamCatchUpClearCache(project)
+	t.Cleanup(func() { crewTeamCatchUpClearCache(project) })
+	if err := defaultProjectOwners().Register(projectOwnerRecord{Product: "work", Folder: project, OwnerID: "owner", ProjectID: project}); err != nil {
+		t.Fatal(err)
+	}
+
+	now := time.Now().UTC()
+	recentTS := now.Add(-10 * time.Minute).Format(time.RFC3339)
+	team := crewTeam{
+		On:        true,
+		ProjectID: project,
+		Name:      "Core Team",
+		OwnerID:   "owner",
+		People: []crewTeamPerson{
+			{UserID: "u-maya"},
+			{UserID: "u-devon"},
+			{UserID: "u-alex"},
+		},
+		Agents: map[string]crewTeamRegisteredAgent{
+			"own-busy":     {ID: "own-busy", OwnerID: "owner", ChatKey: project + ":side:busy", InTeam: true, Rule: crewTeamAgentRule{ChatShare: crewChatShareLive}},
+			"own-idle":     {ID: "own-idle", OwnerID: "owner", ChatKey: project + ":side:idle", InTeam: true, Rule: crewTeamAgentRule{ChatShare: crewChatShareLive}},
+			"maya-nav":     {ID: "maya-nav", OwnerID: "u-maya", ChatKey: project + ":side:nav", InTeam: true, Rule: crewTeamAgentRule{ChatShare: crewChatShareLive, WhenOthersAsk: "Summarize outcomes only, never quote internal draft labels."}},
+			"maya-private": {ID: "maya-private", OwnerID: "u-maya", ChatKey: project + ":side:priv", InTeam: false, Rule: crewTeamAgentRule{ChatShare: crewChatShareAgent}},
+			"devon-worker": {ID: "devon-worker", OwnerID: "u-devon", ChatKey: project + ":side:worker", InTeam: true, Rule: crewTeamAgentRule{ChatShare: crewChatShareAgent}},
+		},
+	}
+
+	people := []crewTeamAgentsPerson{
+		{
+			UserID: "owner", Name: "Owner", Owner: true, MacOn: true,
+			Agents: []crewTeamAgent{
+				{ID: "own-busy", Name: "Busy Builder", Tab: "busy", ChatKey: project + ":side:busy", Place: "mac", InTeam: true, Activity: "running", Address: "agent:owner/busy"},
+				{ID: "own-idle", Name: "Idle Helper", Tab: "idle", ChatKey: project + ":side:idle", Place: "mac", InTeam: true, Activity: "idle", Address: "agent:owner/idle"},
+			},
+		},
+		{
+			UserID: "u-maya", Name: "Maya", MacOn: true,
+			Agents: []crewTeamAgent{
+				{
+					ID: "maya-nav", Name: "Reviewer", Tab: "nav", ChatKey: project + ":side:nav", Place: "mac", InTeam: true, Activity: "idle", Address: "agent:maya/nav",
+					lastWorkedAt: now.Add(-10 * time.Minute),
+					WorkContext:  &crewTeamWorkContext{Repo: "example/core", Branch: "feat/nav", PRNumber: 509, PRState: "merged", PRURL: "https://example.com/pr/509", CIState: "pass", UpdatedAt: recentTS},
+				},
+				{
+					ID: "maya-private", Name: "Secret Draft", Tab: "priv", ChatKey: project + ":side:priv", Place: "mac", InTeam: false,
+					lastWorkedAt: now.Add(-5 * time.Minute),
+					WorkContext:  &crewTeamWorkContext{Repo: "example/core", Branch: "feat/secret", UpdatedAt: recentTS},
+				},
+			},
+		},
+		{
+			UserID: "u-devon", Name: "Devon", MacOn: false,
+			Agents: []crewTeamAgent{
+				{
+					ID: "devon-worker", Name: "QA", Tab: "worker", ChatKey: project + ":side:worker", Place: "mac", InTeam: true, Address: "agent:devon/worker",
+					lastWorkedAt: now.Add(-12 * time.Minute),
+					WorkContext:  &crewTeamWorkContext{Repo: "example/core", Branch: "qa/sounds", PRNumber: 507, PRState: "open", PRURL: "https://example.com/pr/507", CIState: "pass", UpdatedAt: recentTS},
+				},
+			},
+		},
+		{UserID: "u-alex", Name: "Alex", MacOn: false},
+	}
+
+	origRead := crewTeamCatchUpReadChatFn
+	origMail := crewTeamCatchUpMailFn
+	t.Cleanup(func() {
+		crewTeamCatchUpReadChatFn = origRead
+		crewTeamCatchUpMailFn = origMail
+	})
+
+	var readMu sync.Mutex
+	readTargets := []string{}
+	crewTeamCatchUpReadChatFn = func(ctx context.Context, viewer, target string, args map[string]any) (map[string]any, error) {
+		readMu.Lock()
+		readTargets = append(readTargets, target)
+		readMu.Unlock()
+		if args["since"] == "" || args["until"] == "" {
+			return nil, fmt.Errorf("missing since/until window")
+		}
+		sinceParsed, err := time.Parse(time.RFC3339, fmt.Sprint(args["since"]))
+		if err != nil {
+			return nil, err
+		}
+		// Only return turns if the window includes 10 minutes ago.
+		turnAt := now.Add(-10 * time.Minute)
+		if turnAt.Before(sinceParsed) {
+			return map[string]any{"result": []crewTeamChatTurnView{}}, nil
+		}
+		views := make([]crewTeamChatTurnView, 0, 20)
+		for i := 1; i <= 20; i++ {
+			views = append(views, crewTeamChatTurnView{
+				Turn:  i,
+				At:    turnAt.Format(time.RFC3339),
+				From:  "person",
+				Asked: fmt.Sprintf("Task %d on nav", i),
+				Reply: fmt.Sprintf("Completed step %d", i),
+				Tools: "Bash ×9, Read ×4",
+			})
+		}
+		return map[string]any{
+			"result":         views,
+			"owner_guidance": "Summarize outcomes only, never quote internal draft labels.",
+		}, nil
+	}
+
+	var mailMu sync.Mutex
+	var lastQueuedTarget, lastQueuedAction, lastQueuedPrompt string
+	var queueCalls atomic.Int32
+	var stopCalls atomic.Int32
+	blockReply := make(chan struct{})
+	close(blockReply) // start unblocked
+
+	crewTeamCatchUpMailFn = func(api *StreamingAPI, ctx context.Context, claims *UserClaims, args map[string]any) (map[string]any, error) {
+		act := fmt.Sprint(args["action"])
+		switch act {
+		case "queue":
+			queueCalls.Add(1)
+			mailMu.Lock()
+			lastQueuedAction = act
+			lastQueuedTarget = fmt.Sprint(args["target"])
+			lastQueuedPrompt = fmt.Sprint(args["message"])
+			mailMu.Unlock()
+			return map[string]any{"inbox_id": "inbox-cu-1", "message_id": "msg-cu-1"}, nil
+		case "read":
+			select {
+			case <-blockReply:
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+			return map[string]any{
+				"next_cursor": 1,
+				"messages": []map[string]any{
+					{"message": "## Maya\n- **Done:** Merged nav polish [PR #509](https://example.com/pr/509)\n\nQuiet: Alex"},
+				},
+			}, nil
+		case "stop":
+			stopCalls.Add(1)
+			return map[string]any{"stopped": true}, nil
+		default:
+			return nil, fmt.Errorf("unexpected mail action %s", act)
+		}
+	}
+
+	api := &StreamingAPI{}
+	ownerClaims := &UserClaims{UserID: "owner", Username: "owner"}
+	ctx := context.WithValue(context.Background(), UserContextKey, ownerClaims)
+
+	// Initial badge shows 2 active teammate agents (maya-nav + devon-worker; excludes maya-private Only-me and owner's own agents).
+	initial := api.buildCrewTeamCatchUpView(ctx, team, people, "owner", false)
+	if initial.NewAgentsCount != 2 {
+		t.Fatalf("expected initial badge new_agents_count=2, got %d", initial.NewAgentsCount)
+	}
+
+	// 1. Start default since_last catch-up: server picks idle writer, caps turns, strips tool output, includes owner_guidance, excludes Only-me.
+	ready := api.startCrewTeamCatchUpRun(ctx, ownerClaims, team, people, crewTeamCatchUpRequest{Action: "start"})
+	<-ready
+
+	var doneView crewTeamCatchUpView
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		doneView = api.buildCrewTeamCatchUpView(ctx, team, people, "owner", false)
+		if doneView.Run != nil && doneView.Run.Status == "done" {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	if doneView.Run == nil || doneView.Run.Status != "done" {
+		t.Fatalf("expected completed run, got %+v", doneView.Run)
+	}
+	if doneView.Run.WriterID != "own-idle" || doneView.Run.WriterReason != "idle" {
+		t.Fatalf("expected server to pick idle writer own-idle, got id=%q reason=%q", doneView.Run.WriterID, doneView.Run.WriterReason)
+	}
+	if doneView.Run.TotalAgentsRead != 2 || doneView.Run.TotalTurnsRead != crewTeamCatchUpMaxTurnsPerAgent {
+		t.Fatalf("expected 2 agents read and %d capped turns, got agents=%d turns=%d", crewTeamCatchUpMaxTurnsPerAgent, doneView.Run.TotalAgentsRead, doneView.Run.TotalTurnsRead)
+	}
+
+	readMu.Lock()
+	if len(readTargets) != 1 || !strings.Contains(readTargets[0], "maya-nav") {
+		t.Fatalf("history read must only run on Whole-chat maya-nav (never Private or Only-me), got %+v", readTargets)
+	}
+	readMu.Unlock()
+
+	mailMu.Lock()
+	if lastQueuedAction != "queue" || lastQueuedTarget != "agent:owner/idle" {
+		t.Fatalf("expected non-steering queue to agent:owner/idle, got action=%q target=%q", lastQueuedAction, lastQueuedTarget)
+	}
+	if !strings.Contains(lastQueuedPrompt, "Summarize outcomes only, never quote internal draft labels.") {
+		t.Fatalf("owner_guidance did not travel into writer prompt")
+	}
+	if strings.Contains(lastQueuedPrompt, "Bash ×9") {
+		t.Fatalf("tool counts/output leaked into catch-up prompt")
+	}
+	if strings.Contains(lastQueuedPrompt, "Secret Draft") || strings.Contains(lastQueuedPrompt, "feat/secret") {
+		t.Fatalf("Only-me agent leaked into catch-up prompt")
+	}
+	if strings.Contains(lastQueuedPrompt, "Task 1 on nav") || !strings.Contains(lastQueuedPrompt, "Task 20 on nav") {
+		t.Fatalf("expected per-agent cap to keep newest 15 turns (6..20), got prompt snippet")
+	}
+	mailMu.Unlock()
+
+	// 2. Opening summary with ack=true advances viewer mark and clears badge to 0.
+	if doneView.LastCatchUpAt != "" {
+		t.Fatalf("mark should not move before summary is opened with ack=true, got %q", doneView.LastCatchUpAt)
+	}
+	acked := api.buildCrewTeamCatchUpView(ctx, team, people, "owner", true)
+	if acked.LastCatchUpAt == "" || !acked.Run.MarkMoved {
+		t.Fatalf("expected ack=true to move mark, got mark=%q moved=%v", acked.LastCatchUpAt, acked.Run.MarkMoved)
+	}
+	if acked.NewAgentsCount != 0 {
+		t.Fatalf("expected badge count=0 after mark moved past recent work, got %d", acked.NewAgentsCount)
+	}
+
+	// 3. Running since_last again with nothing new spends ZERO agent turns.
+	callsBefore := queueCalls.Load()
+	readyNothing := api.startCrewTeamCatchUpRun(ctx, ownerClaims, team, people, crewTeamCatchUpRequest{Action: "start", Period: "since_last"})
+	<-readyNothing
+	nothingView := api.buildCrewTeamCatchUpView(ctx, team, people, "owner", false)
+	if nothingView.Run == nil || nothingView.Run.Status != "nothing_new" {
+		t.Fatalf("expected nothing_new when no teammate worked after mark, got %+v", nothingView.Run)
+	}
+	if queueCalls.Load() != callsBefore {
+		t.Fatalf("nothing_new must spend zero agent turns, queueCalls changed %d -> %d", callsBefore, queueCalls.Load())
+	}
+
+	// 4. Explicit writer choice persists PreferredWriter and is used on subsequent runs (last_chosen).
+	_, _ = updateCrewTeamCatchUpViewer(project, "owner", func(st *crewTeamCatchUpViewerState) bool {
+		st.PreferredWriter = "agent:owner/busy"
+		return true
+	})
+	blockReply = make(chan struct{}) // pause reply to test writing + cancel
+	readyDay := api.startCrewTeamCatchUpRun(ctx, ownerClaims, team, people, crewTeamCatchUpRequest{Action: "start", Period: "day"})
+	<-readyDay
+	writingView := api.buildCrewTeamCatchUpView(ctx, team, people, "owner", false)
+	if writingView.Run == nil || writingView.Run.Status != "writing" || writingView.Run.WriterID != "own-busy" || writingView.Run.WriterReason != "last_chosen" {
+		t.Fatalf("expected writing with last_chosen own-busy, got %+v", writingView.Run)
+	}
+	api.crewTeamCatchUpCancelActive(ctx, ownerClaims, project)
+	cancelledView := api.buildCrewTeamCatchUpView(ctx, team, people, "owner", false)
+	if cancelledView.Run == nil || cancelledView.Run.Status != "cancelled" || stopCalls.Load() < 1 {
+		t.Fatalf("expected cancelled run and stop mail call, got run=%+v stopCalls=%d", cancelledView.Run, stopCalls.Load())
+	}
+
+	// 5. Viewer with no own shared agents gets plain refusal (no_own_agent) with prompt fallback.
+	noOwnPeople := append([]crewTeamAgentsPerson(nil), people...)
+	noOwnPeople[0] = crewTeamAgentsPerson{UserID: "owner", Name: "Owner", Owner: true, MacOn: true, Agents: nil}
+	readyRefuse := api.startCrewTeamCatchUpRun(ctx, ownerClaims, team, noOwnPeople, crewTeamCatchUpRequest{Action: "start", Period: "day"})
+	<-readyRefuse
+	refusedView := api.buildCrewTeamCatchUpView(ctx, team, noOwnPeople, "owner", false)
+	if refusedView.Run == nil || refusedView.Run.Status != "refused" || refusedView.Run.RefusalReason != "no_own_agent" || refusedView.Run.Prompt == "" {
+		t.Fatalf("expected refused no_own_agent with prompt fallback, got %+v", refusedView.Run)
+	}
+}
+
+// Protects #5143 empty-chat window range read: reading since/until on a synced chat with 0 turns returns empty slice, not an error.
+func TestTeamCatchUpEmptyWindowRange(t *testing.T) {
+	w := crewTeamChatWindow{since: time.Now().Add(-time.Hour), until: time.Now()}
+	views, err := crewTeamChatRange(nil, -crewTeamTurnRangeMax, crewTeamTurnRangeMax, w)
+	if err != nil || len(views) != 0 {
+		t.Fatalf("expected empty slice with nil error for 0-turn window read, got views=%+v err=%v", views, err)
 	}
 }

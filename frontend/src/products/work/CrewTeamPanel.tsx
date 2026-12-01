@@ -78,9 +78,18 @@ export function CrewTeamPanel({ scope, projectId, team, panelView='live', onPane
     teamName={team.view.team.name || team.view.shared_in}
     members={catchUpMembers}
     initialUsers={catchUp.users}
-    busyAgentIds={new Set(team.view.agents.filter(a => a.mine && a.activity === 'running').map(a => a.id || a.key))}
     onClose={() => setCatchUp(null)}
     onOpenAgents={() => openCrewAccess(projectId, '', 'team', 'agents')}
+    onOpenWriterChat={(writerId, writerTab) => {
+     const own = team.view?.agents.find(a => a.mine && ((writerId && (a.id === writerId || a.key === writerId)) || (writerTab && a.tab === writerTab)))
+     const tab = own && teamAgentChatTab(team, projectId, own.key)
+     if (tab) openAgentTab(tab.tabId)
+    }}
+    onOpenTeammateAgent={(ownerId, agentId, watchKey) => {
+     const agent = team.view?.agents.find(a => !a.mine && a.id === agentId)
+     const key = agent?.watch_key || agent?.key || watchKey
+     if (key) openTeammateAgent(projectId, key, ownerId)
+    }}
    />
   )}
  </>

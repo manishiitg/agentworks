@@ -2,7 +2,9 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"sort"
@@ -50,6 +52,9 @@ type crewTeamCatchUpOwnAgent struct {
 	ID      string `json:"id"`
 	Name    string `json:"name"`
 	Address string `json:"address"`
+	Tab     string `json:"tab,omitempty"`
+	Busy    bool   `json:"busy,omitempty"`
+	Online  bool   `json:"online,omitempty"`
 }
 
 type crewTeamCatchUpBrief struct {
@@ -66,7 +71,8 @@ type crewTeamCatchUpBrief struct {
 	Prompt      string                    `json:"prompt"`
 }
 
-// GET /api/crew-teams/{project}/catch-up?period=day|week&users=id1,id2
+// GET /api/crew-teams/{project}/catch-up?ack=1
+// POST /api/crew-teams/{project}/catch-up {action, period, users, writer, refresh}
 func (api *StreamingAPI) handleCrewTeamCatchUp(w http.ResponseWriter, r *http.Request) {
 	claims := GetUserFromContext(r.Context())
 	project := mux.Vars(r)["project"]
@@ -82,21 +88,117 @@ func (api *StreamingAPI) handleCrewTeamCatchUp(w http.ResponseWriter, r *http.Re
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	period := r.URL.Query().Get("period")
-	rawUsers := strings.TrimSpace(r.URL.Query().Get("users"))
-	var requested []string
-	if rawUsers != "" {
-		for _, part := range strings.Split(rawUsers, ",") {
-			if s := strings.TrimSpace(part); s != "" {
-				requested = append(requested, s)
+	people := teamAgentsByPerson(r.Context(), t, claims.UserID)
+
+	if r.Method == http.MethodGet {
+		ack := r.URL.Query().Get("ack") == "1" || strings.EqualFold(r.URL.Query().Get("ack"), "true")
+		view := api.buildCrewTeamCatchUpView(r.Context(), t, people, claims.UserID, ack)
+		externalJSON(w, view)
+		return
+	}
+
+	var req crewTeamCatchUpRequest
+	if r.Body != nil {
+		raw, rerr := io.ReadAll(io.LimitReader(r.Body, 32<<10))
+		if rerr != nil {
+			externalError(w, http.StatusBadRequest, "invalid_request", "Could not read Catch me up request.")
+			return
+		}
+		if len(strings.TrimSpace(string(raw))) > 0 {
+			if err := json.Unmarshal(raw, &req); err != nil {
+				externalError(w, http.StatusBadRequest, "invalid_request", "Invalid Catch me up request body.")
+				return
 			}
 		}
 	}
-	people := teamAgentsByPerson(r.Context(), t, claims.UserID)
-	brief := crewTeamCatchUpOf(r.Context(), t, people, claims.UserID, period, requested)
-	log.Printf("[TEAM_CATCH_UP] project=%s viewer=%s period=%s requested=%d selected=%d active=%d",
-		project, claims.UserID, brief.Period, len(requested), len(brief.People), brief.ActiveCount)
-	externalJSON(w, brief)
+	action := strings.ToLower(strings.TrimSpace(req.Action))
+	if action == "" {
+		action = "start"
+	}
+
+	switch action {
+	case "cancel":
+		api.crewTeamCatchUpCancelActive(r.Context(), claims, project)
+		view := api.buildCrewTeamCatchUpView(r.Context(), t, people, claims.UserID, false)
+		externalJSON(w, view)
+		return
+
+	case "mark_seen":
+		view := api.buildCrewTeamCatchUpView(r.Context(), t, people, claims.UserID, true)
+		externalJSON(w, view)
+		return
+
+	case "set_writer":
+		want := strings.TrimSpace(req.Writer)
+		own := crewTeamCatchUpOwnAgentsOf(t, people, claims.UserID)
+		picked, _ := crewTeamCatchUpPickWriter(own, want, "")
+		if picked == nil {
+			log.Printf("[TEAM_CATCH_UP] project=%s viewer=%s event=refused reason=invalid_writer", project, claims.UserID)
+			externalError(w, http.StatusBadRequest, "invalid_writer", "Choose one of your own shared agents in this Team.")
+			return
+		}
+		_, _ = updateCrewTeamCatchUpViewer(project, claims.UserID, func(st *crewTeamCatchUpViewerState) bool {
+			st.PreferredWriter = picked.Address
+			return true
+		})
+		log.Printf("[TEAM_CATCH_UP] project=%s viewer=%s event=writer_saved writer=%s", project, claims.UserID, picked.ID)
+		view := api.buildCrewTeamCatchUpView(r.Context(), t, people, claims.UserID, false)
+		externalJSON(w, view)
+		return
+
+	case "start", "chat_catch_up":
+		period := crewTeamCatchUpNormalizePeriod(req.Period)
+		if action == "chat_catch_up" {
+			cur := readCrewTeamCatchUpViewer(project, claims.UserID)
+			if cur.Run != nil && crewTeamCatchUpSameScope(cur.Run, period, req.Users) {
+				if cur.Run.Status == "reading" || cur.Run.Status == "writing" {
+					view := api.buildCrewTeamCatchUpView(r.Context(), t, people, claims.UserID, false)
+					view.Next = "Catch me up is still running (" + cur.Run.Status + "). Call team_sync action=catch_up again in a few seconds for the finished summary."
+					externalJSON(w, view)
+					return
+				}
+				if !req.Refresh && cur.Run.Status == "done" {
+					view := api.buildCrewTeamCatchUpView(r.Context(), t, people, claims.UserID, true)
+					if period != "since_last" || view.NewAgentsCount == 0 {
+						externalJSON(w, view)
+						return
+					}
+				}
+			}
+		}
+		if claims.AccessToken != nil && !namedAgentOperationAllowed(claims, true) {
+			log.Printf("[TEAM_CATCH_UP] project=%s viewer=%s event=refused reason=insufficient_scope", project, claims.UserID)
+			externalError(w, http.StatusForbidden, "insufficient_scope", "This connection cannot send messages to your agent.")
+			return
+		}
+		ready := api.startCrewTeamCatchUpRun(r.Context(), claims, t, people, req)
+		wait := 400 * time.Millisecond
+		if action == "chat_catch_up" {
+			wait = 3 * time.Second
+		}
+		select {
+		case <-ready:
+		case <-time.After(wait):
+		case <-r.Context().Done():
+		}
+		ack := action == "chat_catch_up"
+		view := api.buildCrewTeamCatchUpView(r.Context(), t, people, claims.UserID, ack)
+		if action == "chat_catch_up" && view.Run != nil {
+			switch view.Run.Status {
+			case "reading", "writing":
+				view.Next = "Catch me up is " + view.Run.Status + " with " + firstNonEmptyTrimmed(view.Run.WriterName, "your agent") + ". Call team_sync action=catch_up again in a few seconds to read the finished summary."
+			case "nothing_new":
+				view.Next = "Nothing new in this window; no agent turn was spent. Pass period=day or period=week to look further back."
+			case "refused":
+				view.Next = "Share one of your own agents in Team > Agents so the server can write Catch me up summaries automatically."
+			}
+		}
+		externalJSON(w, view)
+		return
+
+	default:
+		externalError(w, http.StatusBadRequest, "invalid_action", "action must be start, cancel, mark_seen, set_writer, or chat_catch_up")
+	}
 }
 
 func crewTeamCatchUpOf(ctx context.Context, t crewTeam, people []crewTeamAgentsPerson, viewer, rawPeriod string, requested []string) crewTeamCatchUpBrief {
@@ -438,10 +540,9 @@ func buildCatchUpPrompt(brief crewTeamCatchUpBrief) string {
 	return b.String()
 }
 
-// catchUpUsersQueryArg turns optional team_sync person/people arguments
-// (single string, []string, or []object with user_id/name) into a comma-joined
-// query value for /catch-up?users=...
-func catchUpUsersQueryArg(args map[string]any) string {
+// catchUpUsersArg turns optional team_sync person/people arguments
+// (single string, []string, or []object with user_id/name) into a slice of user IDs/names.
+func catchUpUsersArg(args map[string]any) []string {
 	var users []string
 	add := func(s string) {
 		for _, part := range strings.Split(s, ",") {
@@ -476,5 +577,22 @@ func catchUpUsersQueryArg(args map[string]any) string {
 			add(list)
 		}
 	}
-	return strings.Join(users, ",")
+	return users
+}
+
+func catchUpRequestBodyFromArgs(args map[string]any) []byte {
+	action := "chat_catch_up"
+	if cancel, _ := args["cancel"].(bool); cancel {
+		action = "cancel"
+	}
+	refresh, _ := args["refresh"].(bool)
+	req := crewTeamCatchUpRequest{
+		Action:  action,
+		Period:  externalArg(args, "period"),
+		Users:   catchUpUsersArg(args),
+		Writer:  externalArg(args, "writer"),
+		Refresh: refresh,
+	}
+	raw, _ := json.Marshal(req)
+	return raw
 }

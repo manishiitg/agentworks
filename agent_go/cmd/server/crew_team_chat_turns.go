@@ -289,6 +289,9 @@ func crewTeamChatRange(turns []crewTeamChatTurn, from, limit int, w crewTeamChat
 		limit = crewTeamTurnRangeDefault
 	}
 	limit = min(limit, crewTeamTurnRangeMax)
+	if len(turns) == 0 && from <= 0 && w.set() {
+		return []crewTeamChatTurnView{}, nil
+	}
 	if from == 0 {
 		from = 1
 	}

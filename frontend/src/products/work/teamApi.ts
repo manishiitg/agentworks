@@ -117,59 +117,116 @@ export type TeamOverlap = {
   files?: string[]
 }
 
-export type TeamCatchUpAgent = {
-  id: string
-  name: string
-  activity?: string
-  doing?: string
-  online?: boolean
-  place?: string
-  chat_share?: string
-  readable?: boolean
-  address?: string
-  last_message?: string
-  last_message_at?: string
-  work_context?: WorkContext
-  overlaps?: TeamOverlap[]
-}
-
-export type TeamCatchUpPerson = {
-  user_id: string
-  name: string
-  you?: boolean
-  online?: boolean
-  meta_only?: boolean
-  quiet?: boolean
-  agents?: TeamCatchUpAgent[]
-  chats?: { title?: string; agent: string; person: string; messages?: number; at: string }[]
-  decisions?: { kind: string; person: string; user_id?: string; line: string; at: string }[]
+export type TeamCatchUpBadge = {
+  new_agents: number
+  last_catch_up_at?: string
+  run_status?: 'reading' | 'writing' | 'done' | string
+  has_summary?: boolean
 }
 
 export type TeamCatchUpOwnAgent = {
   id: string
   name: string
   address: string
+  tab?: string
+  busy?: boolean
+  online?: boolean
 }
 
-export type TeamCatchUpBrief = {
+export type TeamCatchUpReadAgent = {
+  agent_id: string
+  agent_name: string
+  owner_id: string
+  owner_name: string
+  you?: boolean
+  mode: 'whole_chat' | 'private_status' | 'skipped' | string
+  source?: 'live' | 'server_copy' | 'status_only' | string
+  online?: boolean
+  turns_read?: number
+  turns_total?: number
+  capped?: boolean
+  has_guidance?: boolean
+  skip_reason?: string
+  branch?: string
+  pr_number?: number
+  pr_state?: string
+  pr_url?: string
+  ci_state?: string
+  issue_ref?: string
+  issue_url?: string
+  activity?: string
+  watch_key?: string
+}
+
+export type TeamCatchUpPeriod = 'since_last' | 'day' | 'week'
+
+export type TeamCatchUpRun = {
+  id: string
+  status: 'reading' | 'writing' | 'done' | 'nothing_new' | 'refused' | 'failed' | 'cancelled' | string
+  period: TeamCatchUpPeriod
+  window_label: string
+  since_at?: string
+  until_at?: string
+  users?: string[]
+  scope_label: string
+  started_at: string
+  completed_at?: string
+  duration_ms?: number
+  writer_id?: string
+  writer_name?: string
+  writer_address?: string
+  writer_tab?: string
+  writer_reason?: string
+  writer_busy?: boolean
+  writer_online?: boolean
+  inbox_id?: string
+  message_id?: string
+  read_agents?: TeamCatchUpReadAgent[]
+  total_agents_read: number
+  total_turns_read: number
+  quiet_people?: string[]
+  summary?: string
+  error?: string
+  refusal_reason?: string
+  prompt?: string
+  mark_moved?: boolean
+}
+
+export type TeamCatchUpRosterPerson = {
+  user_id: string
+  name: string
+  you?: boolean
+  online?: boolean
+}
+
+export type TeamCatchUpView = {
   project_id: string
   team_name: string
-  period: 'day' | 'week'
-  label: string
-  scope_label: string
   generated_at: string
-  total_people: number
-  active_count: number
-  people: TeamCatchUpPerson[]
+  last_catch_up_at?: string
+  last_catch_up_label?: string
+  new_agents_count: number
+  preferred_writer?: string
+  roster: TeamCatchUpRosterPerson[]
   own_agents?: TeamCatchUpOwnAgent[]
-  prompt: string
+  run?: TeamCatchUpRun
+  next?: string
 }
 
-export function teamCatchUp(target: TeamTarget, period: 'day' | 'week', userIds?: string[], signal?: AbortSignal): Promise<TeamCatchUpBrief> {
-  const params = new URLSearchParams()
-  params.set('period', period)
-  if (userIds && userIds.length > 0) params.set('users', userIds.join(','))
-  return teamRequest<TeamCatchUpBrief>(target, `/catch-up?${params.toString()}`, 'GET', undefined, false, signal)
+export type TeamCatchUpPostRequest = {
+  action?: 'start' | 'cancel' | 'mark_seen' | 'set_writer'
+  period?: TeamCatchUpPeriod
+  users?: string[]
+  writer?: string
+  refresh?: boolean
+}
+
+export function teamCatchUpGet(target: TeamTarget, ack = false, signal?: AbortSignal): Promise<TeamCatchUpView> {
+  return teamRequest<TeamCatchUpView>(target, ack ? '/catch-up?ack=1' : '/catch-up', 'GET', undefined, false, signal)
+}
+
+export function teamCatchUpPost(target: TeamTarget, body: TeamCatchUpPostRequest, signal?: AbortSignal): Promise<TeamCatchUpView> {
+  return teamRequest<TeamCatchUpView>(target, '/catch-up', 'POST', body, false, signal)
 }
 
 export type TeamMemoryCadence = 'daily' | 'weekdays' | 'weekly'
@@ -292,6 +349,8 @@ export type TeamTabView = {
   shared_in?: string
   // Incoming Pair requests from teammates for this viewer's own agents (#5108).
   pair_requests?: TeamPairRequest[]
+  // Viewer's unread teammate-agent badge count and active Catch me up state (#5143).
+  catch_up?: TeamCatchUpBadge
 }
 /** unbound: the Mac app's own Crew before Mac online pairs it, so there is no Team on a server yet (Team is off). */
 export type TeamTabState = { view?: TeamTabView; target?: TeamTarget; unbound?: boolean; localSetups?: Record<string, TeamTabSetup>; error: string }
