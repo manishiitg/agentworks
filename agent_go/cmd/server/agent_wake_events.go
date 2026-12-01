@@ -102,6 +102,7 @@ func (api *StreamingAPI) handleAgentWakeEvents(w http.ResponseWriter, r *http.Re
 		return
 	}
 	appPresence := map[string]*agentLiveStream{}
+	wakePresence := map[string]*agentLiveStream{}
 	streamCtx, stop := context.WithCancel(r.Context())
 	defer stop()
 	r = r.WithContext(streamCtx)
@@ -111,6 +112,12 @@ func (api *StreamingAPI) handleAgentWakeEvents(w http.ResponseWriter, r *http.Re
 		for id, stream := range appPresence {
 			if agentLiveEvents.online[id] == stream {
 				delete(agentLiveEvents.online, id)
+			}
+		}
+		for id, stream := range wakePresence {
+			if agentLiveEvents.wakeable[id] == stream {
+				delete(agentLiveEvents.wakeable, id)
+				log.Printf("[AGENTBRIDGE] event=presence_ended agent=%s reason=wake_stream_closed", id)
 			}
 		}
 	}()
@@ -161,6 +168,41 @@ func (api *StreamingAPI) handleAgentWakeEvents(w http.ResponseWriter, r *http.Re
 					agentLiveEvents.Unlock()
 					delete(appPresence, id)
 					log.Printf("[AGENTBRIDGE] event=presence_ended agent=%s reason=chat_not_live", id)
+				}
+			}
+		}
+		if appDevice == "" {
+			// A helper's wake stream reaches its attached Claude Code / Codex desktop chats now: list them as
+			// reachable ("Wakes now") instead of Offline while this stream is open (#5194).
+			current := map[string]bool{}
+			for _, a := range store.Agents {
+				if a.UserID != live.UserID || a.Hosted != nil || a.Attachment == nil || !agentWakeStreamRoute(a.Attachment.DeliveryRoute) || agentWakeReceiver(r.Context(), live, a) == nil {
+					continue
+				}
+				current[a.ID] = true
+				stream := wakePresence[a.ID]
+				fresh := stream == nil || stream.attachmentID != a.Attachment.ID
+				if fresh {
+					stream = &agentLiveStream{attachmentID: a.Attachment.ID}
+					wakePresence[a.ID] = stream
+				}
+				// Re-claim each scan: another helper's stream for the same login may have closed and removed it.
+				agentLiveEvents.Lock()
+				agentLiveEvents.wakeable[a.ID] = stream
+				agentLiveEvents.Unlock()
+				if fresh {
+					log.Printf("[AGENTBRIDGE] event=presence_started agent=%s attachment=%s route=%s reason=wake_stream", a.ID, a.Attachment.ID, a.Attachment.DeliveryRoute)
+				}
+			}
+			for id, stream := range wakePresence {
+				if !current[id] {
+					agentLiveEvents.Lock()
+					if agentLiveEvents.wakeable[id] == stream {
+						delete(agentLiveEvents.wakeable, id)
+					}
+					agentLiveEvents.Unlock()
+					delete(wakePresence, id)
+					log.Printf("[AGENTBRIDGE] event=presence_ended agent=%s reason=not_wakeable", id)
 				}
 			}
 		}
