@@ -621,6 +621,15 @@ func (api *StreamingAPI) buildCrewTeamCatchUpView(ctx context.Context, t crewTea
 	newCount := crewTeamCatchUpCountNewAgents(t, people, live, reachRows, viewer, mark)
 	own := crewTeamCatchUpOwnAgentsOf(t, people, viewer)
 	roster := crewTeamCatchUpRosterOf(t, people, live, viewer)
+	runStatus := ""
+	if state.Run != nil {
+		runStatus = state.Run.Status
+	}
+	// What the card will show ("N agents worked" vs "Nothing new"), logged when it changes (#5208: a "Nothing new"
+	// report could not be checked from the log).
+	logOnChange("team_catch_up|view|"+t.ProjectID+"|"+viewer,
+		"[TEAM_CATCH_UP] project=%s viewer=%s event=view mark=%s new_agents=%d own_agents=%d run_status=%s",
+		t.ProjectID, viewer, mark.Format(time.RFC3339), newCount, len(own), firstNonEmptyTrimmed(runStatus, "-"))
 
 	view := crewTeamCatchUpView{
 		ProjectID:        t.ProjectID,
