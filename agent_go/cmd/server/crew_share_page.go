@@ -418,8 +418,12 @@ const (
 // crewShareModeOptions are who can ask the agent, with their plain lines (owner, 1 Dec: a shared agent can always be
 // asked; reading the chat is the separate "Keep my chat private" switch, crewSharePrivateLine). Chat together stays
 // until Pair replaces it. An agent on a Mac answers only while that Mac is on, so its lines say so.
-func crewShareModeOptions(onMac, _ bool) []crewShareChatOption {
-	team := "Teammates and their agents can ask it questions and hand it work."
+// The Team line names the chat too (#5122): choosing Team makes it readable unless "Keep my chat private" is on.
+func crewShareModeOptions(onMac, private bool) []crewShareChatOption {
+	team := "Teammates and their agents can ask it questions, hand it work and read its whole chat."
+	if private {
+		team = "Teammates and their agents can ask it questions and hand it work. Its chat stays private."
+	}
 	if onMac {
 		team += " It answers while your Mac is on."
 	}
@@ -913,7 +917,7 @@ func crewCopySize(n int64) string {
 func crewShareAgentCard(t crewTeam, a crewTeamTabAgent, onMac bool) crewShareAgent {
 	ask := &crewShareAsk{On: a.InTeam, CanChange: a.CanChange && !onMac, CanEdit: a.CanEditRule && !onMac,
 		Title: "Share with the team", Line: "Not shared: only you and your agents can reach it.",
-		ChatShare: a.ChatShare, Share: crewShareMode(a.InTeam, a.ChatShare), ShareOptions: crewShareModeOptions(a.Place == "mac" || a.Kind == "terminal", a.Kind != "terminal"),
+		ChatShare: a.ChatShare, Share: crewShareMode(a.InTeam, a.ChatShare), ShareOptions: crewShareModeOptions(a.Place == "mac" || a.Kind == "terminal", !crewChatShareReadable(a.ChatShare)),
 		ChatPrivate: crewChatSharePrivate(a.ChatShare), PrivateLine: crewSharePrivateLine(crewChatSharePrivate(a.ChatShare), a.Place == "mac" || a.Kind == "terminal"),
 		RulesLabel: "Permissions…"}
 	ask.Purpose, ask.Limits = strings.TrimSpace(a.Purpose), strings.TrimSpace(a.WhenOthersAsk)
