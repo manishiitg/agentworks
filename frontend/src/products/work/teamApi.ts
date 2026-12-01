@@ -565,7 +565,7 @@ export function teamFolders(target: TeamTarget, query: string): Promise<TeamFold
 export type CrewShareOptionKey = 'team'
 export type CrewShareOption = { key: CrewShareOptionKey; title: string; line: string; chips: string[]; status: string; on: boolean; open: boolean }
 export type CrewShareAsk = { on: boolean; can_change: boolean; fixed?: string; note?: string; can_edit: boolean
-  title: string; line: string; summary?: string; uses_line?: string;
+  title: string; line: string; summary?: string;
   chat_share: string; share: string; share_options: { value: string; label: string; line: string; setup_ask?: string }[]; rules_label: string; setup_ask?: string
   /** #4715: sharing needs both; needs_setup sends a share option's setup_ask to the agent's own chat instead of saving. */
   purpose: string; limits: string; needs_setup: boolean; change_ask?: string

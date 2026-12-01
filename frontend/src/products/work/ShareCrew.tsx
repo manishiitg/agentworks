@@ -13,7 +13,7 @@ import { useChatStore } from '../../stores/useChatStore'
 import { fillLastAgentDraft, sendAgentSetup } from '../../utils/agentPurposeDraft'
 import { teamAgentChatTab } from './AgentSharingRow'
 import { openTeammateAgent } from './openTeammateAgent'
-import { AgentDetails, Saving, TeamTab, teamSettlingServer, type TeamGoOnline } from './TeamTab'
+import { Saving, TeamTab, teamSettlingServer, type TeamGoOnline } from './TeamTab'
 import { openCrewAccess } from './MacSharedAgents'
 import { crewSharePage, setCrewAction, teamChanged, teamFailure, teamRequest, useTeamTab, type CrewShareAction, type CrewShareActionsGroup, type CrewShareAgent, type CrewSharePage, type TeamTarget } from './teamApi'
 
@@ -112,7 +112,6 @@ export function ShareAgentCard({ agent, target, projectId, compact = false, defa
   const { view } = team
   const [pending, setPending] = useState('')
   const [error, setError] = useState('')
-  const [rules, setRules] = useState(false)
   const [setupFor, setSetupFor] = useState('')
   const [open, setOpen] = useState(false)
   // An online project's agent is shared in the Team the project is in: its changes go there, by that Team's key.
@@ -220,10 +219,6 @@ export function ShareAgentCard({ agent, target, projectId, compact = false, defa
           <p className="text-[11px] text-muted-foreground">Your agent follows this when asked, and it goes with every read as guidance.</p></div>
         {ask.change_ask && <div className="py-1.5"><button type="button" disabled={busy} className="text-[11px] text-primary hover:underline" onClick={() => inChat(ask.change_ask)}>{ask.needs_setup ? 'Set up in chat' : 'Change in chat'}</button></div>}
       </div>
-      {row && !((row.place === 'mac' || row.kind === 'terminal') && !row.uses?.length && !row.uses_note && (!ask.uses_line || ask.uses_line === 'No connections selected')) && <>
-        <button type="button" aria-expanded={rules} className="flex w-full items-center justify-between gap-2 border-t border-border/50 py-2 text-xs" onClick={() => setRules(!rules)}><span className="text-muted-foreground">Uses</span><span className="min-w-0 truncate">{ask.uses_line || row.uses_note || 'No connections selected'}</span><span className="shrink-0 text-primary">{rules ? 'Done' : 'See all ›'}</span></button>
-        {rules && <div className="mt-1 border-t border-border pt-2"><AgentDetails agent={row} /></div>}
-      </>}
     </section>}
     {!ask && status}
   </>

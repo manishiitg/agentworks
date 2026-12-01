@@ -44,10 +44,9 @@ type crewShareAsk struct {
 	On        bool `json:"on"`
 	CanChange bool `json:"can_change"`
 	// Title is the switch's line ("Teammates can ask it"); Line is its sub line, for on and off.
-	Title    string `json:"title"`
-	Line     string `json:"line"`
-	Summary  string `json:"summary"`
-	UsesLine string `json:"uses_line,omitempty"`
+	Title   string `json:"title"`
+	Line    string `json:"line"`
+	Summary string `json:"summary"`
 	// Fixed says why the switch cannot be changed now; Note is one plain line under it.
 	Fixed string `json:"fixed,omitempty"`
 	Note  string `json:"note,omitempty"`
@@ -838,27 +837,6 @@ func crewShareAgentSummary(teamOn bool, a crewTeamTabAgent) string {
 	return line
 }
 
-func crewShareAgentUses(a crewTeamTabAgent) string {
-	names := []string{}
-	connections := 0
-	for _, use := range a.Uses {
-		names = append(names, use.Name)
-		if use.Kind == "app" {
-			connections++
-		}
-	}
-	if len(names) == 0 {
-		return firstNonEmptyTrimmed(a.UsesNote, "No connections selected")
-	}
-	line := strings.Join(names, " · ")
-	if connections == 1 {
-		line += " (1 connection)"
-	} else if connections > 1 {
-		line += fmt.Sprintf(" (%d connections)", connections)
-	}
-	return line
-}
-
 // crewOfflineCopyLine says where an agent's chat copy on this server stands (owner, 29 Nov: "status of sync and size"),
 // for its owner and teammates: it is what Fork and the chat while the agent is off read. "" when the agent isn't shared.
 func crewOfflineCopyLine(t crewTeam, a crewTeamRegisteredAgent, viewer string, now time.Time) string {
@@ -939,7 +917,6 @@ func crewShareAgentCard(t crewTeam, a crewTeamTabAgent, onMac bool) crewShareAge
 		ask.Line, ask.CanChange = "Turn on Team to share", false
 	}
 	ask.Summary = crewShareAgentSummary(t.On || serverSharing, a)
-	ask.UsesLine = crewShareAgentUses(a)
 	if ask.SetupAsk != "" {
 		ask.SetupAsk += "Current settings: " + ask.Summary
 	}
