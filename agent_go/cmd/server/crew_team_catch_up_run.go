@@ -1468,7 +1468,20 @@ func (api *StreamingAPI) executeCrewTeamCatchUpRun(
 		if next, ok := catchUpIntField(readRes["next_cursor"]); ok && next > cursor {
 			cursor = next
 		}
-		replyText := extractCatchUpReplyText(readRes["messages"])
+		replyText, notDelivered := extractCatchUpReply(readRes["messages"])
+		if replyText == "" && notDelivered != "" {
+			doneAt := time.Now().UTC()
+			durMs := doneAt.Sub(started).Milliseconds()
+			saveRun(func(r *crewTeamCatchUpRun) {
+				r.Status = "failed"
+				r.Error = notDelivered
+				r.CompletedAt = doneAt.Format(time.RFC3339)
+				r.DurationMs = durMs
+			})
+			log.Printf("[TEAM_CATCH_UP] project=%s viewer=%s run=%s event=failed writer=%s reason=writer_not_delivered duration_ms=%d",
+				t.ProjectID, viewer, runID, writer.ID, durMs)
+			return
+		}
 		if replyText != "" {
 			doneAt := time.Now().UTC()
 			durMs := doneAt.Sub(started).Milliseconds()
@@ -1512,25 +1525,37 @@ func catchUpIntField(v any) (int, bool) {
 	return 0, false
 }
 
-func extractCatchUpReplyText(raw any) string {
-	var parts []string
+// extractCatchUpReply returns the writer's answer from read messages, and notDelivered when the server said the
+// writer could not take the message (a blocked notice). Progress notices (in_progress: Mac off, still working) are
+// neither: the run keeps waiting. Live 1 Dec: a "could not take your message" notice was saved as the digest's answer.
+func extractCatchUpReply(raw any) (reply, notDelivered string) {
+	var items []map[string]any
 	switch list := raw.(type) {
 	case []any:
 		for _, item := range list {
 			if m, ok := item.(map[string]any); ok {
-				if text, _ := m["message"].(string); strings.TrimSpace(text) != "" {
-					parts = append(parts, strings.TrimSpace(text))
-				}
+				items = append(items, m)
 			}
 		}
 	case []map[string]any:
-		for _, m := range list {
-			if text, _ := m["message"].(string); strings.TrimSpace(text) != "" {
-				parts = append(parts, strings.TrimSpace(text))
-			}
+		items = list
+	}
+	var parts []string
+	for _, m := range items {
+		text, _ := m["message"].(string)
+		text = strings.TrimSpace(text)
+		if text == "" {
+			continue
+		}
+		switch status, _ := m["reply_status"].(string); status {
+		case "in_progress":
+		case "blocked":
+			notDelivered = text
+		default:
+			parts = append(parts, text)
 		}
 	}
-	return strings.Join(parts, "\n\n")
+	return strings.Join(parts, "\n\n"), notDelivered
 }
 
 func collectCatchUpNeedsYou(live crewTeamLiveView, viewer string) []string {

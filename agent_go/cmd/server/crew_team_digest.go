@@ -1223,7 +1223,22 @@ func (api *StreamingAPI) executeCrewTeamDigestRun(
 		if next, ok := catchUpIntField(readRes["next_cursor"]); ok && next > cursor {
 			cursor = next
 		}
-		if reply := extractCatchUpReplyText(readRes["messages"]); reply != "" {
+		reply, notDelivered := extractCatchUpReply(readRes["messages"])
+		if reply == "" && notDelivered != "" {
+			durMs := time.Since(started).Milliseconds()
+			_, _ = updateCrewTeamDigestConfig(t.ProjectID, func(c *crewTeamDigestConfig) {
+				if c.ActiveRunID != runID {
+					return
+				}
+				c.LastRunStatus = "failed"
+				c.LastRunError = notDelivered
+				c.LastRunDurationMs = durMs
+				c.ActiveRunID, c.ActiveInboxID, c.ActiveMessageID = "", "", ""
+			})
+			log.Printf("[TEAM_DIGEST] project=%s run=%s event=failed reason=runner_not_delivered runner=%q duration_ms=%d", t.ProjectID, runID, runnerName, durMs)
+			return
+		}
+		if reply != "" {
 			decisionsAdded, factsAdded := parseCrewTeamDigestReplyCounts(reply)
 			durMs := time.Since(started).Milliseconds()
 			_, _ = updateCrewTeamDigestConfig(t.ProjectID, func(c *crewTeamDigestConfig) {

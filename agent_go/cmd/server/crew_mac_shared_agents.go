@@ -935,13 +935,13 @@ func (api *StreamingAPI) deliverToMacSharedAgent(ctx context.Context, c agentCon
 			}
 			return fmt.Errorf("Your message could not be saved. Please try again.")
 		}
-		go api.appendMacAgentReply(c.ID, from, shareOwnerLabel(dest.UserID)+"'s Mac is off; your message is delivered when it's back. The answer comes to this inbox.")
+		go api.appendMacAgentNotice(c.ID, from, "in_progress", shareOwnerLabel(dest.UserID)+"'s Mac is off; your message is delivered when it's back. The answer comes to this inbox.")
 		return nil
 	}
 	if status != http.StatusOK {
 		// Live round 3, 6 Nov: the asking agent was told "sent" and never heard of the refusal. It is told in its chat,
 		// in plain words, as the Mac-off notice is.
-		go api.appendMacAgentReply(c.ID, from, shareOwnerLabel(dest.UserID)+"'s agent could not take your message, so it was not delivered. Ask again in a moment; if it keeps failing, tell "+shareOwnerLabel(dest.UserID)+".")
+		go api.appendMacAgentNotice(c.ID, from, "blocked", shareOwnerLabel(dest.UserID)+"'s agent could not take your message, so it was not delivered. Ask again in a moment; if it keeps failing, tell "+shareOwnerLabel(dest.UserID)+".")
 		return fmt.Errorf("the agent could not take this message; try again shortly")
 	}
 	api.startMacAgentAnswer(macAgentAwaiting{Inbox: c.ID, Submission: m.ID, From: from, Project: dest.ID, Tab: tab, Mac: dest.UserID, SenderID: asker, Caller: sender})
@@ -1101,21 +1101,25 @@ func (api *StreamingAPI) awaitMacAgentAnswer(w macAgentAwaiting) {
 			return
 		}
 		if !toldWorking && time.Since(started) > 2*time.Minute {
-			api.appendMacAgentReply(inbox, from, "Still working; I'll reply when done.")
+			api.appendMacAgentNotice(inbox, from, "in_progress", "Still working; I'll reply when done.")
 			toldWorking = true
 		}
 	}
 	log.Printf("[CREW_SHARED_AGENT] inbox=%s submission=%s answer not ready within %s", inbox, submission, macAgentReplyWindow)
 }
 
-// appendMacAgentReply adds the Mac agent's words to the inbox as a message from the agent's side, like any reply.
-func (api *StreamingAPI) appendMacAgentReply(inbox string, from int, text string) error {
-	return api.appendMacAgentMessage(inbox, from, text, false)
+// appendMacAgentNotice adds the server's own notice about a Mac agent's message (Mac off, still working, not delivered)
+// from the agent's side. It carries a reply status (in_progress or blocked) so the asker's task and every reader that
+// waits for the answer (Catch me up, the Daily team digest, Ask the team) do not take the notice for the answer.
+func (api *StreamingAPI) appendMacAgentNotice(inbox string, from int, status, text string) error {
+	return api.appendMacAgentMessage(inbox, from, text, status)
 }
+
+// appendMacAgentAnswer adds the Mac agent's answer to the inbox from the agent's side, like any reply.
 func (api *StreamingAPI) appendMacAgentAnswer(inbox string, from int, text string) error {
-	return api.appendMacAgentMessage(inbox, from, text, true)
+	return api.appendMacAgentMessage(inbox, from, text, "")
 }
-func (api *StreamingAPI) appendMacAgentMessage(inbox string, from int, text string, answered bool) error {
+func (api *StreamingAPI) appendMacAgentMessage(inbox string, from int, text, status string) error {
 	ctx := context.Background()
 	agentMessageMu.Lock()
 	s, err := readAgentMessageStore(ctx)
@@ -1133,7 +1137,7 @@ func (api *StreamingAPI) appendMacAgentMessage(inbox string, from int, text stri
 		c.Messages = c.Messages[1:]
 	}
 	c.Next++
-	reply := agentMessage{ID: "msg-" + uuid.NewString(), Sequence: c.Next, From: from, Text: text, SentAt: time.Now().UTC(), Delivery: "pending"}
+	reply := agentMessage{ID: "msg-" + uuid.NewString(), Sequence: c.Next, From: from, Text: text, ReplyStatus: status, SentAt: time.Now().UTC(), Delivery: "pending"}
 	if dest := c.Endpoints[1-from]; dest.External {
 		reply.Delivery = "stored"
 		if dest.NamedAgentID != "" {
