@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
-import { Cloud, CloudOff, History, PanelLeft, RefreshCw, RotateCcw, Save, Settings2, ShieldCheck } from 'lucide-react'
+import { Cloud, CloudOff, ExternalLink, History, PanelLeft, RefreshCw, RotateCcw, Save, Settings2, ShieldCheck } from 'lucide-react'
 import {
   gitActionError,
   workspaceGitApi,
@@ -535,7 +535,19 @@ export function VersionHistoryPanel({
 
             {status.backup_repo ? (
               <p className="text-muted-foreground">
-                Your saved versions are backed up privately to <code className="rounded bg-muted px-1 py-0.5 text-foreground">{status.backup_repo}</code> (Private)
+                Your saved versions are backed up privately to{' '}
+                <a
+                  href={`https://github.com/${status.backup_repo}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  data-testid="vh-backup-repo-link"
+                  title={`Open ${status.backup_repo} on GitHub`}
+                  className="inline-flex items-center gap-1 rounded bg-muted px-1 py-0.5 font-mono text-primary hover:underline"
+                >
+                  <span>{status.backup_repo}</span>
+                  <ExternalLink className="h-3 w-3 shrink-0" aria-hidden="true" />
+                </a>{' '}
+                (Private)
                 {status.last_backup_at ? ` · last backed up ${formatRelativeSeconds(status.last_backup_at, { style: 'long' })}` : ''}.
               </p>
             ) : (

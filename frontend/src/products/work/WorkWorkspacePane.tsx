@@ -359,7 +359,25 @@ export const WorkWorkspacePane = memo(function WorkWorkspacePane({ workspacePath
     <WorkspacePanelNavigationProvider workspacePath={workspacePath} view={view} chatTarget={{ tabId }} onOpenChat={onOpenChat}>
     <div className="relative flex h-full min-h-0 flex-col bg-background">
       {/* The Access page has its own back arrow and tab bar, the same in the Mac app and on the website (owner, 5 Nov). */}
-      {paneTab && <CodePaneTabs active={paneTab} showTerminal={showShell} showPreview={devPreview.showPreviewTab} previewStatus={devPreview.indicator} onSelect={selectPaneTab} onClose={() => onViewChange('context')} />}
+      {paneTab && (
+        <CodePaneTabs
+          active={paneTab}
+          showTerminal={showShell}
+          showPreview={devPreview.showPreviewTab}
+          previewStatus={devPreview.indicator}
+          projectMode={developerTools && !readOnly && onDeveloperToolsChange ? {
+            active: developerToolsActive,
+            onChange: async mode => {
+              if (mode === 'off' && (paneTab === 'terminal' || paneTab === 'preview')) {
+                selectPaneTab('changes')
+              }
+              await onDeveloperToolsChange(mode)
+            },
+          } : undefined}
+          onSelect={selectPaneTab}
+          onClose={() => onViewChange('context')}
+        />
+      )}
       {!(view === 'mcp' && accessPage) && !ownHeaderView && paneTab !== 'preview' && <WorkspacePanelHeader workspacePath={workspacePath} view={view} title={view === 'context' ? 'Project menu' : admittedPanels.find(panel => panel.id === view)?.label ?? view} contextAllowed={!readOnly && !paneTab} onBack={() => onViewChange('context')} />}
       <div className="min-h-0 flex-1 overflow-hidden">
         {view==='context' && <WorkContextPanel reviewSessionId={activeSessionId} workspacePath={workspacePath} projectDisplayName={projectDisplayName} projectId={projectId} profileId={product.profileId} panels={admittedPanels} onOpen={onViewChange} enabledPanels={enabledPanels} developerToolsActive={developerTools ? developerToolsActive : undefined} onDeveloperToolsChange={!readOnly && onDeveloperToolsChange ? mode => onDeveloperToolsChange(mode) : undefined} showProjectActions={product.profileId === 'work' && usesExistingFolder && developerToolsActive && !readOnly} dashboardChatTarget={product.profileId === 'work' ? { tabId } : { profileId: product.profileId, conversationKey: projectId }}/>}

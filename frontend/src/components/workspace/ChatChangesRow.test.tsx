@@ -274,6 +274,9 @@ it('#4941: renders Version history in the right menu for non-git and simple-mode
   expect(host.textContent).toContain('Q4-Launch')
   expect(host.textContent).toContain('2 unsaved')
   expect(host.textContent).toContain('Backup: Private')
+  const backupLink = host.querySelector<HTMLAnchorElement>('[data-testid="rm-vh-backup-link"]')
+  expect(backupLink?.getAttribute('href')).toBe('https://github.com/alex/q4-launch')
+  expect(backupLink?.textContent).toContain('alex/q4-launch')
   await act(async () => {
     host.querySelector<HTMLButtonElement>('[data-testid="rm-vh-save-now"]')!.click()
   })
@@ -309,10 +312,9 @@ it('#4941: renders Version history in the right menu for non-git and simple-mode
   act(() => root.unmount())
 })
 
-it('#4970: shows Standard / Developer mode toggle inside Backup & history and Git drawers (not in main menu)', async () => {
+it('#5146: keeps Standard / Developer mode toggle out of Backup & history and Git drawers (moved to CodePaneTabs)', async () => {
   ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
   localStorage.clear()
-  const changed: string[] = []
   const host = document.createElement('div')
   document.body.appendChild(host)
   const root = createRoot(host)
@@ -338,31 +340,22 @@ it('#4970: shows Standard / Developer mode toggle inside Backup & history and Gi
       workspacePath="Crew/docs"
       storageKey="test.mode-vh"
       onOpen={() => {}}
-      projectMode={{ active: false, onChange: async mode => { changed.push(mode) } }}
+      projectMode={{ active: false, onChange: async () => {} }}
     />,
   ))
-  // Hidden while Backup & history drawer is closed by default.
-  expect(host.querySelector('[data-testid="rm-project-mode"]')).toBeNull()
   const toggle = [...host.querySelectorAll('button')].find(b => b.textContent?.includes('Backup & history'))!
   act(() => toggle.click())
-  expect(host.querySelector('[data-testid="rm-project-mode"]')).not.toBeNull()
-  expect(host.querySelectorAll('[data-testid="rm-project-mode"] button[role="radio"]').length).toBe(2)
-  await act(async () => {
-    host.querySelector<HTMLButtonElement>('[data-testid="rm-mode-developer"]')!.click()
-  })
-  expect(changed).toEqual(['on'])
+  expect(host.querySelector('[data-testid="rm-project-mode"]')).toBeNull()
 
-  // Never appears inside expanded Git drawer (Git projects stay clean; mode still lives in Settings).
   act(() => root.render(
     <ChatChangesRow
       section={section}
       storageKey="test.mode-git"
       onOpen={() => {}}
-      projectMode={{ active: true, onChange: async mode => { changed.push(mode) } }}
+      projectMode={{ active: true, onChange: async () => {} }}
     />,
   ))
   expect(host.querySelector('[data-testid="rm-project-mode"]')).toBeNull()
-  expect(changed).toEqual(['on'])
   act(() => root.unmount())
 })
 
@@ -414,13 +407,6 @@ it('#5134: cleans Backup & history copy and switches Developer mode into full Gi
   expect(host.textContent).toContain('New project')
   expect(host.textContent).not.toContain('new-project-75db2abc')
   expect(host.textContent).toContain('Backup & history turned on')
-
-  // Clicking Developer persists mode='git' alongside developerTools='on'.
-  await act(async () => {
-    host.querySelector<HTMLButtonElement>('[data-testid="rm-mode-developer"]')!.click()
-  })
-  expect(modeCalls).toEqual(['on'])
-  expect(posted).toEqual([{ op: 'version_history_settings' }])
 
   // 2. Developer mode on the same simple-mode repo renders the full Git drawer (not Backup & history).
   posted.length = 0
