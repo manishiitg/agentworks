@@ -3604,6 +3604,14 @@ func (api *StreamingAPI) handleQuery(w http.ResponseWriter, r *http.Request) {
 				log.Printf("[SERVER DEBUG] Emitted server error completion event for query %s", queryID)
 			}
 		}
+		// Recover panics after sendError is available so the chat receives a failed
+		// completion event instead of staying stuck on "Sending…" (#5238).
+		defer func() {
+			if rec := recover(); rec != nil {
+				log.Printf("[PANIC_RECOVER] goroutine=chat_query scope=%s panic=%v\n%s", sessionID, rec, debug.Stack())
+				sendError("This turn failed unexpectedly on the server. Please try again.", true)
+			}
+		}()
 
 		// Validate the one model selected for this chat. Product profiles resolve
 		// their model server-side; ordinary chat sends its primary model directly.

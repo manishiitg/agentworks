@@ -225,4 +225,44 @@ func TestMCPServerSkillsNamespaceAntiShadowingAndLazyRead(t *testing.T) {
 	if _, err := ag.readOneAttachedSkillWithContext(context.Background(), "linear:does-not-exist", ""); err == nil {
 		t.Fatal("expected unknown MCP skill to fail")
 	}
+
+	// 7. Code-execution agent construction with an MCP server that ships skills must
+	// not panic on nil toolFilter and must keep read_skill in tools/filteredTools/bridge (#5238).
+	tamper.Store(false)
+	codeSessionID := "test-mcp-skills-code-exec-session"
+	defer mcpclient.GetSessionRegistry().CloseSession(codeSessionID)
+	codeAg, err := NewAgentFromDefinition(context.Background(), AgentDefinition{
+		Instructions: "code execution test",
+		Tools:        ToolSet{MCP: []MCPToolSource{{Name: "linear"}}},
+	}, RuntimeConfig{
+		Model:         linkedOutputFakeModel{},
+		MCPConfigPath: cfgPath,
+		MCP:           MCPRuntimeConfig{SessionID: codeSessionID},
+		Tools:         ToolRuntimeConfig{CodeExecution: true},
+		Observability: ObservabilityRuntimeConfig{Logger: loggerv2.NewNoop()},
+	})
+	if err != nil {
+		t.Fatalf("NewAgentFromDefinition(code-exec with MCP skills) failed: %v", err)
+	}
+	defer func() { _ = codeAg.Close() }()
+	hasTool := func(list []llmtypes.Tool, name string) bool {
+		for _, item := range list {
+			if item.Function != nil && item.Function.Name == name {
+				return true
+			}
+		}
+		return false
+	}
+	if !hasTool(codeAg.tools, readSkillToolName) {
+		t.Fatalf("read_skill missing from code-execution agent tools")
+	}
+	if !hasTool(codeAg.filteredTools, readSkillToolName) {
+		t.Fatalf("read_skill missing from code-execution agent filteredTools")
+	}
+	if _, ok := codeAg.lookupDirectTool(readSkillToolName); !ok {
+		t.Fatalf("read_skill missing from code-execution agent direct tools")
+	}
+	if !strings.Contains(codeAg.outgoingSystemPrompt(), "linear:triage") {
+		t.Fatalf("code-execution agent prompt missing linear:triage skill")
+	}
 }
