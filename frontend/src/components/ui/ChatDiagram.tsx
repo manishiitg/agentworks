@@ -16,11 +16,13 @@ function nodeSize(node: DiagramNode, maxColumns = 3, baseWidth = 264) {
   const columns = Math.min(maxColumns, node.items?.length ?? 0)
   const rows = columns ? Math.ceil(node.items!.length / columns) : 0
   const width = columns ? Math.max(baseWidth, columns * 164 + (columns - 1) * 12 + 32) : baseWidth
+  const titleWidth = Math.max(96, width - 32 - (node.badge ? Math.min(96, node.badge.length * 7 + 24) : 0))
   const tileHeight = Math.max(0, ...node.items?.map(item => 20 + textLines(item.title, 22, 2) * 16 +
     (item.description ? 4 + textLines(item.description, 22, 2) * 16 : 0)) ?? [])
   return {
     width,
-    height: 32 + textLines(node.title, (width - 32) / 7, 2) * 20 +
+    height: 32 + textLines(node.title, titleWidth / 7, 2) * 20 +
+      (node.code ? 26 : 0) +
       (node.description ? 8 + textLines(node.description, (width - 32) / 6, 3) * 16 : 0) +
       (rows ? 16 + rows * tileHeight + (rows - 1) * 12 : 0),
     columns, tileHeight,
@@ -44,11 +46,11 @@ function roundedPath(points: Point[]) {
 }
 
 function buildDiagramLayout(
-  definition: Pick<Spec, 'nodes' | 'edges'>,
+  definition: Pick<Spec, 'groups' | 'nodes' | 'edges'>,
   direction: Direction,
   options: { baseWidth: number; groupColumns: number; nodesep: number; ranksep: number; margin: number; maxLabelWidth: number },
 ) {
-  const graph = new dagre.graphlib.Graph({ multigraph: true })
+  const graph = new dagre.graphlib.Graph({ multigraph: true, compound: true })
   graph.setGraph({
     rankdir: direction === 'horizontal' ? 'LR' : 'TB',
     nodesep: options.nodesep,
@@ -59,7 +61,23 @@ function buildDiagramLayout(
   graph.setDefaultEdgeLabel(() => ({}))
   // Prefix engine keys; model IDs never become bare object-property names.
   const id = (value: string) => `node:${value}`
-  definition.nodes.forEach(node => graph.setNode(id(node.id), nodeSize(node, options.groupColumns, options.baseWidth)))
+  const groupId = (value: string) => `group:${value}`
+  const activeGroupIds = new Set(definition.nodes.map(node => node.group).filter((value): value is string => Boolean(value)))
+  const activeGroups = (definition.groups ?? []).filter(group => activeGroupIds.has(group.id))
+  activeGroups.forEach(group => {
+    graph.setNode(groupId(group.id), {
+      label: group.title,
+      clusterLabelPos: 'top',
+      paddingTop: 34,
+      paddingBottom: 16,
+      paddingLeft: 16,
+      paddingRight: 16,
+    })
+  })
+  definition.nodes.forEach(node => {
+    graph.setNode(id(node.id), nodeSize(node, options.groupColumns, options.baseWidth))
+    if (node.group && activeGroupIds.has(node.group)) graph.setParent(id(node.id), groupId(node.group))
+  })
   definition.edges.forEach((edge, index) => {
     const width = edge.label ? Math.min(options.maxLabelWidth, Math.max(96, edge.label.length * 8 + 24)) : 0
     graph.setEdge(id(edge.from), id(edge.to), {
@@ -71,6 +89,11 @@ function buildDiagramLayout(
     direction,
     width: Math.ceil(graph.graph().width ?? 312),
     height: Math.ceil(graph.graph().height ?? 120),
+    groups: activeGroups.flatMap(group => {
+      const position = graph.node(groupId(group.id))
+      if (!position || !position.width || !position.height) return []
+      return [{ group, x: position.x, y: position.y, width: position.width, height: position.height }]
+    }),
     nodes: definition.nodes.map(node => {
       const position = graph.node(id(node.id))
       return { node, ...nodeSize(node, options.groupColumns, options.baseWidth), x: position.x, y: position.y }
@@ -84,15 +107,17 @@ function buildDiagramLayout(
 
 export function ChatDiagram({ spec }: { spec: Spec }) {
   const arrow = `chat-arrow-${useId().replace(/[^a-zA-Z0-9_-]/g, '')}`
+  const arrowError = `${arrow}-error`
+  const arrowSuccess = `${arrow}-success`
   const region = useRef<HTMLDivElement>(null)
   const viewportWidth = useDiagramViewportWidth(region)
   const groupColumns = viewportWidth ? Math.max(1, Math.min(3, Math.floor((viewportWidth - 68) / 176))) : 3
   // Partial JSON may change every token without adding a complete node/edge.
   // Keep geometry stable until the validated diagram or viewport width changes.
-  const layoutSource = JSON.stringify({ direction: spec.direction, nodes: spec.nodes, edges: spec.edges, groupColumns, viewportWidth })
+  const layoutSource = JSON.stringify({ direction: spec.direction, groups: spec.groups, nodes: spec.nodes, edges: spec.edges, groupColumns, viewportWidth })
   const layout = useMemo(() => {
     try {
-      const definition = JSON.parse(layoutSource) as Pick<Spec, 'direction' | 'nodes' | 'edges'> & { groupColumns: number; viewportWidth: number | null }
+      const definition = JSON.parse(layoutSource) as Pick<Spec, 'direction' | 'groups' | 'nodes' | 'edges'> & { groupColumns: number; viewportWidth: number | null }
       const available = definition.viewportWidth
       const tbWidth = available ? Math.max(180, Math.min(264, available - 48)) : 264
       const tbMaxLabel = available ? Math.min(264, Math.max(120, available - 48)) : 264
@@ -117,25 +142,51 @@ export function ChatDiagram({ spec }: { spec: Spec }) {
     } catch { return null }
   }, [layoutSource])
   if (!layout) return <p className="my-4 text-sm text-muted-foreground">This diagram could not be arranged. Try fewer connections.</p>
+  const edgeTone = (style?: Spec['edges'][number]['style']) => {
+    if (style === 'error') return { stroke: 'text-destructive/80', dash: '5 3', marker: arrowError, label: 'border-destructive/35 text-destructive' }
+    if (style === 'success') return { stroke: 'text-emerald-600 dark:text-emerald-400', dash: undefined, marker: arrowSuccess, label: 'border-emerald-500/35 text-emerald-700 dark:text-emerald-300' }
+    if (style === 'dashed') return { stroke: 'text-muted-foreground/70', dash: '6 4', marker: arrow, label: 'border-border text-muted-foreground' }
+    return { stroke: 'text-muted-foreground/70', dash: undefined, marker: arrow, label: 'border-border text-muted-foreground' }
+  }
   return <ChatDiagramFrame title={spec.title} width={layout.width} height={layout.height} direction={layout.direction} viewportRef={region}
     description={<ul>{spec.edges.map((edge, index) => <li key={index}>{spec.nodes.find(node => node.id === edge.from)?.title} {edge.bidirectional ? 'connects both ways to' : 'connects to'} {spec.nodes.find(node => node.id === edge.to)?.title}{edge.label ? `: ${edge.label}` : ''}</li>)}</ul>}>
-        <svg className="pointer-events-none absolute inset-0 text-muted-foreground/70" width={layout.width} height={layout.height} aria-hidden="true">
-          <defs><marker id={arrow} viewBox="0 0 8 8" refX="8" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L8 4L0 8Z" fill="currentColor" /></marker></defs>
-          {layout.edges.map(({ edge, points }, index) => (
-            <path key={index} d={roundedPath(points)} fill="none" stroke="currentColor" strokeWidth="1.5" markerEnd={`url(#${arrow})`} markerStart={edge.bidirectional ? `url(#${arrow})` : undefined} />
-          ))}
+        {layout.groups.map(({ group, x, y, width, height }) => (
+          <div key={group.id} data-diagram-group={group.id}
+            className="pointer-events-none absolute rounded-2xl border border-dashed border-border/80 bg-muted/25"
+            style={{ left: x - width / 2, top: y - height / 2, width, height }}>
+            <div className="truncate px-3 pt-2 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">{group.title}</div>
+          </div>
+        ))}
+        <svg className="pointer-events-none absolute inset-0" width={layout.width} height={layout.height} aria-hidden="true">
+          <defs>
+            <marker id={arrow} viewBox="0 0 8 8" refX="8" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse" className="text-muted-foreground/70"><path d="M0 0L8 4L0 8Z" fill="currentColor" /></marker>
+            <marker id={arrowError} viewBox="0 0 8 8" refX="8" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse" className="text-destructive/80"><path d="M0 0L8 4L0 8Z" fill="currentColor" /></marker>
+            <marker id={arrowSuccess} viewBox="0 0 8 8" refX="8" refY="4" markerWidth="7" markerHeight="7" orient="auto-start-reverse" className="text-emerald-600 dark:text-emerald-400"><path d="M0 0L8 4L0 8Z" fill="currentColor" /></marker>
+          </defs>
+          {layout.edges.map(({ edge, points }, index) => {
+            const tone = edgeTone(edge.style)
+            return (
+              <path key={index} data-diagram-edge-style={edge.style ?? 'solid'} d={roundedPath(points)} fill="none" stroke="currentColor" strokeWidth="1.5"
+                strokeDasharray={tone.dash} className={tone.stroke}
+                markerEnd={`url(#${tone.marker})`} markerStart={edge.bidirectional ? `url(#${tone.marker})` : undefined} />
+            )
+          })}
         </svg>
         {layout.edges.map(({ edge, x, y, width, height }, index) => edge.label && (
           <div key={index} data-diagram-edge-label={index} title={edge.label}
-            className="absolute flex items-center justify-center rounded-md border border-border bg-background px-2 text-center text-xs leading-4 text-muted-foreground"
+            className={`absolute flex items-center justify-center rounded-md border bg-background px-2 text-center text-xs leading-4 ${edgeTone(edge.style).label}`}
             style={{ left: x - width / 2, top: y - height / 2, width, height }}>
             <span className="line-clamp-3 break-words">{edge.label}</span>
           </div>
         ))}
-        {layout.nodes.map(({ node, x, y, width, height, columns, tileHeight }) => <section key={node.id} data-diagram-node={node.id} aria-label={node.title} title={[node.title, node.description].filter(Boolean).join(' — ')}
+        {layout.nodes.map(({ node, x, y, width, height, columns, tileHeight }) => <section key={node.id} data-diagram-node={node.id} aria-label={node.title} title={[node.title, node.code, node.description].filter(Boolean).join(' — ')}
           className={`absolute flex flex-col overflow-hidden rounded-2xl border p-4 shadow-sm ${node.emphasis ? 'border-primary/30 bg-primary/10 text-foreground' : 'border-border bg-card text-card-foreground'}`}
           style={{ left: x - width / 2, top: y - height / 2, width, height }}>
-          <div className="line-clamp-2 break-words text-sm font-semibold leading-5">{node.title}</div>
+          <div className="flex items-start justify-between gap-2">
+            <div className="min-w-0 flex-1 line-clamp-2 break-words text-sm font-semibold leading-5">{node.title}</div>
+            {node.badge && <span data-diagram-node-badge className="shrink-0 rounded-full border border-border/80 bg-muted/60 px-2 py-0.5 text-[10px] font-medium leading-3 text-muted-foreground">{node.badge}</span>}
+          </div>
+          {node.code && <div data-diagram-node-code className="mt-2 truncate rounded bg-muted/60 px-1.5 py-0.5 font-mono text-[11px] leading-4 text-foreground/80">{node.code}</div>}
           {node.description && <div className="mt-2 line-clamp-3 break-words text-xs leading-4 text-muted-foreground">{node.description}</div>}
           {node.items && <div className="mt-auto grid gap-3 pt-4" style={{ gridTemplateColumns: `repeat(${columns}, minmax(0,1fr))` }}>
             {node.items.map((item, index) => <div key={index} className="flex min-w-0 flex-col justify-center rounded-xl border border-border bg-background/75 px-3 py-2" style={{ height: tileHeight }}>

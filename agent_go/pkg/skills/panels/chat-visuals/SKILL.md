@@ -9,12 +9,17 @@ metadata:
 
 # Chat visuals
 
-Use `author_chat_visual` when a diagram, chart, timeline or collection of cards
-makes the answer clearer. Use the specialist `sequence` for ordered calls and
-replies, and `swimlane` for ordered work grouped by role. Use Markdown for
-short tables and inline images. Use real facts and keep the key information in
-prose alongside the visual. Use prose alone if the tool is unavailable or you
-cannot fix its validation error.
+Use `author_chat_visual` proactively when explaining a concept, multi-step flow,
+architecture, or implementation — or when a chart, timeline, or set of cards
+makes the answer clearer than prose alone. Use `diagram` for system/code flows
+and boundaries, `sequence` for ordered calls and replies, and `swimlane` for
+ordered work grouped by role. Use Markdown for short tables and inline images.
+For deep interactive explainers, clickable walkthroughs, or side-by-side
+comparisons that need a full pane, build an HTML Artifact (`panel-dashboard`)
+instead of cramming HTML into chat.
+
+Use real facts and keep the key information in prose alongside the visual. Use
+prose alone if the tool is unavailable or you cannot fix its validation error.
 
 Pass one object named for the widget, with its fields inside. For example,
 `{"chart":{"title":"Daily requests","style":"bar","data":[{"label":"Mon","value":12}]}}`.
@@ -57,12 +62,19 @@ Every widget needs `title` (up to 160 characters) unless noted. Append at the
 list named in brackets. IDs are short: letters, numbers, `_` or `-`, starting
 with a letter, unique in their list.
 
-- `diagram` [`nodes`, then `edges`]: optional `direction` `vertical` (default;
-  preferred for 3+ steps in chat) or `horizontal` (best for 2–3 short nodes;
-  narrow chats automatically stack vertically). 1-16 nodes: `id`, `title` (100), optional `description`
-  (280), `emphasis:true`, `items` (1-6 of `title` 80, optional `description`
-  160) to group parts inside a node. Up to 24 edges: `from`, `to` (node IDs),
-  optional `label` (80), `bidirectional:true`.
+- `diagram` [`groups` (optional), `nodes`, then `edges`]: optional `direction`
+  `vertical` (default; preferred for 3+ steps in chat) or `horizontal` (best
+  for 2–3 short nodes; narrow chats automatically stack vertically). Optional
+  `groups` (1-6 of `id`, `title` 80) draw dashed boundary boxes around related
+  nodes (e.g. Browser, Server, Database). 1-16 nodes: `id`, `title` (100),
+  optional `description` (280), `badge` (32, e.g. `API`, `DB`, `Async`,
+  `Guard`), `code` (120, monospace path/symbol/endpoint cue like
+  `server.go:184` or `POST /api/chat`), `group` (a group ID), `emphasis:true`,
+  `items` (1-6 of `title` 80, optional `description` 160) to group sub-parts
+  inside a node. Up to 24 edges: `from`, `to` (node IDs), optional `label`
+  (80), `bidirectional:true`, `style` (`solid` default, `dashed` for
+  async/optional/fallback, `error` for failure paths, `success` for happy/ok
+  paths).
 - `swimlane` [`lanes`, then `steps`]: 1-6 lanes (`id`, `title` 80), one per
   person, agent or app. 1-16 steps (`id`, `lane`, `title` 100, optional
   `description` 280) in execution order; each step connects to the next, so
@@ -77,17 +89,10 @@ with a letter, unique in their list.
 - `cards` [`items`]: `layout` `list` (image beside text, default) or `grid`
   (image above text); 1-12 items (`title` 160, optional `description` 1000,
   `image`, `href` HTTP(S) link).
-- `table` [`rows`]: `headers` (1-20, 80 each); 1-100 rows, each an array of
-  strings or numbers with one cell per header.
-- `details`: `body` (Markdown, up to 12,000), shown collapsed. To grow it,
-  `replace` `/elements/visual/props/body` with the whole updated text. Keep the
-  main answer outside it and do not nest `chat-ui` blocks.
-- `file_changes` [`files`] (app only): 1-30 files (`path` 2048, optional
-  `added`/`removed` measured line counts, `summary` 1000, `href`).
-- `checks` [`checks`] (app only): 1-30 checks (`name` 160, `status` `passed`,
-  `failed`, `running` or `not_run`, optional `detail` 4000 shown collapsed,
-  `href`).
-- `image` (app only, no title): `src`, optional `caption` (1000).
+
+Prefer ordinary Markdown for tables, collapsible notes, and inline images
+(older saved `table`, `details`, `file_changes`, `checks`, and `image` blocks
+remain readable in past chats, so do not author new ones by hand).
 
 ```chat-ui
 {"op":"add","path":"/root","value":"visual"}
@@ -135,18 +140,6 @@ path so everyone reading the chat sees it. An absolute path from an attached
 folder (`WORK_FOLDER_<ALIAS>`) shows only to people who attached that folder
 themselves. For cards, use real image URLs or workspace paths, and leave
 `image` out when there is none.
-
-## Coding results
-
-Use the existing `file_changes` and `checks` formats below only when reporting
-observed results. Reuse structured tool output where available, such as Git's
-file paths and measured changes or a verification tool's check statuses. Give a
-brief prose summary when results are only available as text. Leave out line counts and links you do not
-know; never write zero for an unknown count or invent a diff URL. Never imply a
-check passed when it was not run: use `not_run` and say why in `detail`. A
-successful build is not proof the live feature works. `href` is an existing
-HTTP(S) link or an authorized workspace path. These widgets are snapshots, not
-live controls; in Slack use a short Markdown summary instead.
 
 ## Slack
 

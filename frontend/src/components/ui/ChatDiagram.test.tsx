@@ -103,6 +103,35 @@ describe('ChatDiagram responsive width and edge labels', () => {
     expect(host.querySelector('[data-diagram-direction]')?.getAttribute('data-diagram-direction')).toBe('horizontal')
     expect(canvasWidth()).toBeLessThanOrEqual(760)
   })
+
+  it('renders diagram groups, node badge/code cues, and semantic edge styles', async () => {
+    setViewportWidth(900)
+    await act(async () => root.render(<ChatDiagram spec={{
+      type: 'diagram',
+      title: 'Auth request flow',
+      direction: 'vertical',
+      groups: [
+        { id: 'client', title: 'Browser' },
+        { id: 'server', title: 'Backend' },
+      ],
+      nodes: [
+        { id: 'ui', title: 'Login form', group: 'client', badge: 'UI', code: 'Login.tsx:42' },
+        { id: 'api', title: 'Verify token', group: 'server', badge: 'API', code: 'POST /api/auth', emphasis: true },
+        { id: 'ok', title: 'Session cookie', group: 'server', badge: 'OK' },
+        { id: 'err', title: '401 Retry', group: 'client', badge: 'Error' },
+      ],
+      edges: [
+        { from: 'ui', to: 'api', label: 'credentials', style: 'dashed' },
+        { from: 'api', to: 'ok', label: 'valid', style: 'success' },
+        { from: 'api', to: 'err', label: 'expired', style: 'error' },
+      ],
+    }} />))
+
+    expect(Array.from(host.querySelectorAll('[data-diagram-group]')).map(el => el.getAttribute('data-diagram-group'))).toEqual(['client', 'server'])
+    expect(host.querySelector('[data-diagram-node="ui"] [data-diagram-node-badge]')?.textContent).toBe('UI')
+    expect(host.querySelector('[data-diagram-node="api"] [data-diagram-node-code]')?.textContent).toBe('POST /api/auth')
+    expect(Array.from(host.querySelectorAll('[data-diagram-edge-style]')).map(el => el.getAttribute('data-diagram-edge-style'))).toEqual(['dashed', 'success', 'error'])
+  })
 })
 
 describe('ChatSwimlane and ChatSequence responsive widths', () => {
