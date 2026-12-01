@@ -9,7 +9,7 @@ that reference owns installation, custom fixtures, visibility, and Python compat
 Its test sessions use the same Browser panel in watch-only mode. The managed browser
 commands, CDP policies, media defaults, and capture rules below apply to agent-browser.
 
-Use the AgentWorks browser tool ` + "`workspace_browser.agent_browser`" + `. Do not run the ` + "`agent-browser`" + ` CLI directly through shell. AgentWorks' tool owns CDP validation, shared-tab locking, session isolation, and workspace file guards.
+Use the AgentWorks browser tool ` + "`workspace_browser.agent_browser`" + `. Do not run the ` + "`agent-browser`" + ` CLI directly through shell. AgentWorks' tool owns CDP validation, shared-tab locking, session isolation, and workspace file guards. On macOS, do not launch ` + "`/Applications/Google Chrome.app`" + ` (or other browser ` + "`.app`" + ` binaries) from shell—the sandbox refuses them; use this tool for native Chrome/Edge or Playwright's ` + "`chrome-headless-shell --no-sandbox`" + ` for headless scripts.
 
 ## Query Live Mode First
 

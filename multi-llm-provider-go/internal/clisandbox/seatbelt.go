@@ -105,6 +105,19 @@ func SeatbeltCmd(policy *llmtypes.CLISecurityPolicy, cmd *exec.Cmd, workingDir s
 // does through them would be confined.
 var seatbeltEscapes = []string{"/usr/bin/open", "/usr/bin/osascript", "/usr/bin/osacompile", "/usr/bin/automator", "/usr/bin/shortcuts"}
 
+// seatbeltBlockedBrowserApps are macOS browser .app executables that abort()
+// inside HIServices/_RegisterApplication when launchservicesd is denied,
+// popping up macOS crash dialogs. Denying process-exec returns Operation not
+// permitted immediately without crashing; the built-in browser tool
+// (extension/CDP) and Playwright's chrome-headless-shell --no-sandbox are
+// unaffected.
+var seatbeltBlockedBrowserApps = []string{
+	"/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+	"/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+	"/Applications/Brave Browser.app/Contents/MacOS/Brave Browser",
+	"/Applications/Chromium.app/Contents/MacOS/Chromium",
+}
+
 func seatbeltProfile(policy *llmtypes.CLISecurityPolicy, args []string, workingDir string, grants SeatbeltGrants) string {
 	write := []string{workingDir, policy.PrivateHome}
 	write = append(write, policy.WorkspaceWritePaths...)
@@ -165,6 +178,9 @@ func seatbeltProfile(policy *llmtypes.CLISecurityPolicy, args []string, workingD
 	// No way out of the sandbox through another process.
 	b.WriteString("(deny process-exec\n")
 	for _, path := range seatbeltEscapes {
+		b.WriteString(`  (literal "` + path + "\")\n")
+	}
+	for _, path := range seatbeltBlockedBrowserApps {
 		b.WriteString(`  (literal "` + path + "\")\n")
 	}
 	b.WriteString(")\n(deny appleevent-send)\n")
