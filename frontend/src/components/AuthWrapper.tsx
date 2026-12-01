@@ -11,7 +11,6 @@ import { ReportPage } from "../pages/ReportPage";
 import { DashboardShortLink } from "./DashboardShortLink";
 import { WorkspaceLoading } from './workspace/WorkspaceLoading';
 import { DesktopConnectConsent } from "../pages/DesktopConnectConsent";
-import { DesktopConnections } from "./workspace/DesktopConnections";
 import { DesktopAppOnlyGate } from "./DesktopAppOnlyGate";
 import { isDesktopAppOnlyMode } from "../services/api";
 import { DashboardsPageContext } from '../contexts/DashboardsPageContext';
@@ -20,6 +19,7 @@ import { APPEARANCE_PREVIEW_PATH } from './appearance/previewPath';
 // Fetch the shell while health/auth requests are in flight, not after admission.
 const appShellModule = import('./workspace/AppShell').then(module => ({ default: module.AppShell }));
 const AppShell = lazy(() => appShellModule);
+const DesktopConnections = lazy(() => import("./workspace/DesktopConnections").then(module => ({ default: module.DesktopConnections })));
 const ProductRouteBoundary = lazy(() => import("./ProductRouteBoundary").then(module => ({ default: module.ProductRouteBoundary })));
 const AgentBridgeApp = lazy(() => import('../products/bullpen/AgentBridgeApp'));
 const MCPAccountSignIn = lazy(() => import('../pages/MCPAccountSignIn'));
@@ -205,7 +205,7 @@ export function AuthWrapper({ children }: AuthWrapperProps) {
     return isAuthenticated ? <DesktopConnectConsent /> : <Login />;
   }
   if (activeWorkspaceId !== 'local' && !isAuthenticated) {
-    return <main className="flex min-h-screen bg-background text-foreground"><aside className="w-72 border-r border-border p-3"><DesktopConnections directory /></aside><div className="p-8"><h1 className="text-xl font-semibold">This server is unavailable</h1><p className="mt-2 text-muted-foreground">Reconnect or choose another server in Projects. Your work stays on its server.</p></div></main>;
+    return <main className="flex min-h-screen bg-background text-foreground"><aside className="w-72 border-r border-border p-3"><Suspense fallback={null}><DesktopConnections directory /></Suspense></aside><div className="p-8"><h1 className="text-xl font-semibold">This server is unavailable</h1><p className="mt-2 text-muted-foreground">Reconnect or choose another server in Projects. Your work stays on its server.</p></div></main>;
   }
 
   if (messagingOnly) {

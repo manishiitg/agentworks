@@ -8,6 +8,7 @@ interface Props {
 
 interface State {
   error: Error | null
+  componentStack?: string | null
 }
 
 /**
@@ -17,7 +18,7 @@ interface State {
  * the Electron main log), and shows a fallback with a Reload button instead.
  */
 export default class ErrorBoundary extends Component<Props, State> {
-  state: State = { error: null }
+  state: State = { error: null, componentStack: null }
 
   static getDerivedStateFromError(error: Error): State {
     return { error }
@@ -27,6 +28,7 @@ export default class ErrorBoundary extends Component<Props, State> {
     // A lazy chunk from a previous build is not a crash: reload once so the tab
     // picks up the current release instead of showing a dead-end fallback.
     if (reloadOnceForStaleChunk(error)) return
+    if (info.componentStack) this.setState({ componentStack: info.componentStack })
     this.props.onError?.(error, info)
   }
 
@@ -74,10 +76,12 @@ export default class ErrorBoundary extends Component<Props, State> {
         >
           Reload
         </button>
-        {error.stack && (
+        {(error.stack || this.state.componentStack) && (
           <details style={{ maxWidth: 720, fontSize: 11, opacity: 0.6, textAlign: 'left' }}>
             <summary style={{ cursor: 'pointer' }}>Error details</summary>
-            <pre style={{ whiteSpace: 'pre-wrap', overflowX: 'auto' }}>{error.stack}</pre>
+            <pre style={{ whiteSpace: 'pre-wrap', overflowX: 'auto' }}>
+              {[error.stack, this.state.componentStack ? `Component stack:${this.state.componentStack}` : ''].filter(Boolean).join('\n\n')}
+            </pre>
           </details>
         )}
       </div>
