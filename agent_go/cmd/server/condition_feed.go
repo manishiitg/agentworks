@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/conditiontrigger"
 )
 
@@ -48,12 +49,7 @@ type conditionFeedTask struct {
 	Message string `json:"message_id"`
 }
 
-type conditionFeedMove struct {
-	At   int64  `json:"at"`
-	By   string `json:"by,omitempty"`
-	Step string `json:"step,omitempty"`
-	Note string `json:"note,omitempty"`
-}
+type conditionFeedMove = apicontract.ProjectFeedMove
 
 type conditionFeed struct {
 	Items []conditionFeedItem `json:"items"`

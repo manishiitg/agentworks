@@ -2,6 +2,12 @@
 import type { PollingEventSchema } from '../generated/event-types'
 import type { EventTypeString } from '../generated/event-types'
 import type { SidebarAgent } from '../generated/sidebar'
+import type {
+  ActiveSession,
+  GetActiveSessionsResponse,
+  HeaderSummaryResponse,
+  WorkflowScheduleSummary,
+} from '../generated/sessions'
 import type { PollingEvent, RuntimeSnapshot, TerminalSnapshot } from '../../shared/session/types'
 export type { PollingEvent, RuntimePhase, RuntimeSnapshot, GetEventsResponse, TerminalEventsResponse, TerminalSnapshot, TerminalSnapshotRow, TerminalStatus, SSEEventMessage, SSEStatusMessage } from '../../shared/session/types'
 
@@ -945,70 +951,12 @@ export interface ListTerminalsResponse {
 
 // Observer APIs removed - no longer needed
 
-// Active Session Management Types
-export interface ActiveSessionInfo {
-  session_id: string
-  /** Owning Crew resolved from the server's trusted workflow binding. */
-  crew_project_id?: string
-  parent_session_id?: string
-  session_kind?: string
-  observer_id: string
-  agent_mode: string
-  status: string // "running", "paused", "completed"
-  last_activity: string
-  created_at: string
-  query?: string
-  title?: string
-  last_line?: string
-  workflow_name?: string
-  workflow_label?: string
-  workspace_path?: string
-  preset_name?: string
-  preset_query_id?: string
-  phase_id?: string
-  phase_name?: string
-  workshop_mode?: 'workshop' | 'run' | string
-  bot_platform?: string
-  triggered_by?: string
-  /** Who or what started the run, e.g. "Called by server A Flow Tester". */
-  triggered_by_label?: string
-  has_running_background_agents?: boolean
-  running_background_agent_count?: number
-  has_retained_tmux_session?: boolean
-  current_execution_name?: string
-  needs_user_input?: boolean
-  waiting_event_type?: string
-  waiting_message?: string
-  waiting_since?: string
+// Active Session Management Types (generated from agent_go/pkg/apicontract/sessions.go)
+export type ActiveSessionInfo = ActiveSession & {
+  /** Optional chat-history runtime metadata attached by client session helpers. */
   runtime?: ChatHistoryAgentRuntime
-  display_status?: 'busy' | 'idle' | 'stopped'
-  can_steer?: boolean
-  turn_count?: number
-  total_tokens?: number
-  cost_usd?: number
-  git_branch?: string
-  touched_files_count?: number
-  stuck_reason?: string
-  runtime_state?: RuntimeSnapshot
 }
-
-export interface GetActiveSessionsResponse {
-  active_sessions: ActiveSessionInfo[]
-  total: number
-}
-
-export interface WorkflowScheduleSummary {
-  scheduled_workflows: number
-  running_workflows: number
-  total_schedules: number
-  running_schedules: number
-}
-
-export interface HeaderSummaryResponse {
-  active_sessions: ActiveSessionInfo[]
-  total: number
-  schedule_summary: WorkflowScheduleSummary
-}
+export type { GetActiveSessionsResponse, WorkflowScheduleSummary, HeaderSummaryResponse }
 
 export interface ReconnectSessionResponse {
   observer_id: string

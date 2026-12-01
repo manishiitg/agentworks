@@ -5,18 +5,13 @@ import { useAuthStore } from '../stores/useAuthStore'
 import { useChatStore, type ChatTab } from '../stores/useChatStore'
 import { useLiveRefetch } from '../hooks/useLiveRefetch'
 import { NeedCard } from '../products/work/ActivitySection'
-import type { TeamNeed, TeamNeedAnswer } from '../products/work/TeamActivity'
+import type { TeamNeedAnswer } from '../products/work/TeamActivity'
+import type { NeedAnswerRequest, NeedAnswerResponse, NeedsYouListResponse, SoloNeedItem } from '../generated/needs-you'
 import { codingAgentQuestionCards, questionsOfThisTurn, withClosedQuestions, type CodingAgentQuestionPrompt } from '../utils/codingAgentQuestions'
 import { runtimeNeedsUserInput, sessionRuntimeStatus } from '../utils/runtimeActivity'
 import { crewProjectLabel } from '../utils/globalActivityPresentation'
 
-export type SoloNeedItem = TeamNeed & {
-  inbox_id?: string
-  solo?: boolean
-  project_id?: string
-  session_id?: string
-  chat_key?: string
-}
+export type { SoloNeedItem }
 
 export type LocalPromptNeed = {
   id: string
@@ -103,7 +98,7 @@ export function useSoloNeedsYou() {
       return
     }
     let cancelled = false
-    void api.get<{ needs?: SoloNeedItem[] }>('/api/needs-you').then(({ data }) => {
+    void api.get<NeedsYouListResponse>('/api/needs-you').then(({ data }) => {
       if (!cancelled) setNeeds(Array.isArray(data?.needs) ? data.needs : [])
     }).catch(() => {
       // Quiet on transient poll errors; keep last known list.
@@ -112,10 +107,8 @@ export function useSoloNeedsYou() {
   }, [userId, refresh])
 
   const answerSoloNeed = useCallback(async (needId: string, button: string, _helper?: string, comment?: string): Promise<TeamNeedAnswer> => {
-    const { data } = await api.post<TeamNeedAnswer>(`/api/needs-you/${encodeURIComponent(needId)}/answer`, {
-      button,
-      note: comment || '',
-    })
+    const payload: NeedAnswerRequest = { button, note: comment || '' }
+    const { data } = await api.post<NeedAnswerResponse>(`/api/needs-you/${encodeURIComponent(needId)}/answer`, payload)
     setNeeds(prev => prev.filter(item => item.id !== needId))
     window.dispatchEvent(new Event('agentworks:team-updated'))
     return data

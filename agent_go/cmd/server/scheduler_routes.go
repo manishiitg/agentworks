@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/gorilla/mux"
 
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/productschedule"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/projectactions"
 )
@@ -520,12 +521,7 @@ func cleanupScheduledJobRunsHandler(svc *SchedulerService) http.HandlerFunc {
 // before the schedules popup is opened. Mirrors the frontend's previous
 // client-side summarizeWorkflowSchedules(jobs), computed here instead so the
 // full job list never has to be fetched just to show four numbers.
-type WorkflowScheduleSummary struct {
-	ScheduledWorkflows int `json:"scheduled_workflows"`
-	RunningWorkflows   int `json:"running_workflows"`
-	TotalSchedules     int `json:"total_schedules"`
-	RunningSchedules   int `json:"running_schedules"`
-}
+type WorkflowScheduleSummary = apicontract.WorkflowScheduleSummary
 
 // SummarizeWorkflowSchedules computes the same entity_type=workflow schedule
 // counts as listScheduledJobsHandler without building the full per-job

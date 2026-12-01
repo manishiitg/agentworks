@@ -4,12 +4,13 @@ import { useAuthStore } from '../../stores/useAuthStore'
 import { useWorkspaceConnectionStore } from '../../stores/useWorkspaceConnectionStore'
 import { teamFailure, teamRequest, type TeamTarget } from './teamApi'
 import { type TaskFile, type TaskFileContent } from './TaskAttachments'
+import type { NeedAnswerResponse, TeamNeed } from '../../generated/needs-you'
 
 // The Team's Needs-you cards. The Team page's Activity tab was removed (owner, 29 Nov, #4730: "not useful at all");
 // the same Team read still carries the cards, so the side panel and the Team monitor keep them.
 /** A Needs-you card (#2853): an agent asks one person, who answers with one of its buttons. The server decides who may answer (for_me). */
-export type TeamNeed = { id:string; line:string; message?:string; link?:string; links?:string[]; files?:TaskFile[]; task?:string; task_title?:string; for:string; for_me:boolean; buttons:string[]; agent:string; person:string; mine?:boolean; at:string }
-export type TeamNeedAnswer = { note?:string; choose_agent?:{id:string;name:string;online:boolean}[] }
+export type { TeamNeed }
+export type TeamNeedAnswer = NeedAnswerResponse
 type ActivityView = {needs?:TeamNeed[];refresh_after_ms?:number}
 
 // The last read per account, server and Team: the side panel shows its cards at once and refreshes behind them (#2965 speed).

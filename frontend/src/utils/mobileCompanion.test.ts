@@ -179,6 +179,7 @@ describe('mobileCompanion utilities', () => {
             at: '2026-11-30T00:02:00Z',
             line: 'Approve staging rollout?',
             buttons: ['Approve', 'Not now'],
+            state: 'waiting',
           },
         },
         {
@@ -194,6 +195,7 @@ describe('mobileCompanion utilities', () => {
             at: '2026-11-30T00:02:00Z',
             line: 'Waiting on someone else',
             buttons: ['Approve'],
+            state: 'waiting',
           },
         },
       ],

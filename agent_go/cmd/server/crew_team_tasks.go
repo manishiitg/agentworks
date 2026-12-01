@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 )
 
 // An ask between the Team's agents, or a request to a person, read from its
@@ -37,11 +39,7 @@ type crewTeamTask struct {
 
 // crewTeamTaskFile is a file sent in the task's thread (one per message, AgentBridge file_path).
 // Whoever sees the task can open it through the Activity route by task ID.
-type crewTeamTaskFile struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
-	Size int    `json:"size"`
-}
+type crewTeamTaskFile = apicontract.NeedTaskFile
 
 const (
 	crewTeamTasksKept     = 300

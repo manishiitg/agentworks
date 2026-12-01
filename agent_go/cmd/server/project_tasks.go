@@ -13,6 +13,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 )
 
 // Project tasks (approved mockup 24 Nov): one curated task list per project,
@@ -38,29 +40,13 @@ const (
 
 var projectTaskDefaultSteps = []string{"New", "Doing", "Review", "Done"}
 
-type projectTaskRef struct {
-	Kind  string `json:"kind"` // slack, mail, tasks, github, notion, drive, other
-	Title string `json:"title"`
-	URL   string `json:"url,omitempty"`
-	By    string `json:"by,omitempty"`
-	At    int64  `json:"at"`
-}
+type projectTaskRef = apicontract.ProjectTaskRef
 
 // projectTaskCheck is one checklist item inside a task: a small step an agent
 // ticks off without handing work to anyone.
-type projectTaskCheck struct {
-	Text string `json:"text"`
-	Done bool   `json:"done,omitempty"`
-	By   string `json:"by,omitempty"`
-	At   int64  `json:"at"`
-}
+type projectTaskCheck = apicontract.ProjectTaskCheck
 
-type projectTaskEvent struct {
-	Kind string `json:"kind"`
-	Text string `json:"text"`
-	URL  string `json:"url,omitempty"`
-	At   int64  `json:"at"`
-}
+type projectTaskEvent = apicontract.ProjectTaskEvent
 
 type projectTaskLink struct {
 	conditionFeedTask
@@ -348,33 +334,7 @@ func addProjectTaskRef(refs []projectTaskRef, ref projectTaskRef) ([]projectTask
 }
 
 // crewPanelProjectTask is one task as the side panel and the tool show it.
-type crewPanelProjectTask struct {
-	crewPanelFeedItem
-	Assignee string `json:"assignee,omitempty"`
-	// AssigneeCLI is the assignee's coding program, from its latest linked ask.
-	AssigneeCLI string             `json:"assignee_cli,omitempty"`
-	Sources     []projectTaskRef   `json:"sources,omitempty"`
-	Links       []projectTaskRef   `json:"links,omitempty"`
-	Activity    []projectTaskEvent `json:"activity,omitempty"`
-	Checks      []projectTaskCheck `json:"checklist,omitempty"`
-	Proposed    string             `json:"proposed,omitempty"`
-	Held        bool               `json:"held,omitempty"`
-	Goal        string             `json:"goal,omitempty"`
-	GoalName    string             `json:"goal_name,omitempty"`
-	Draft       string             `json:"draft,omitempty"`
-	Chase       string             `json:"chase,omitempty"`
-	ChaseAt     int64              `json:"chase_at,omitempty"`
-	From        string             `json:"from,omitempty"`
-	Choices     []string           `json:"choices,omitempty"`
-	Group       string             `json:"group,omitempty"`
-	Pinned      bool               `json:"pinned,omitempty"`
-	Due         string             `json:"due,omitempty"`
-	// Overdue: past its due date and not done; the server decides it.
-	Overdue bool `json:"overdue,omitempty"`
-	// NeedsYou says what the person must do; the server decides it so the panel
-	// and the lead read the same "Needs you" list.
-	NeedsYou string `json:"needs_you,omitempty"`
-}
+type crewPanelProjectTask = apicontract.ProjectTask
 
 // mode is how the list is run (owner, 27 Nov): off keeps it a plain list
 // nobody drives; ask has the lead propose and the person approve; auto (the
@@ -397,7 +357,7 @@ func projectTaskView(list projectTaskList, t projectTask, tasks *conditionFeedTa
 	if len(t.Sources) > 0 {
 		url = t.Sources[0].URL
 	}
-	view := crewPanelProjectTask{crewPanelFeedItem: crewPanelFeedItem{ID: t.ID, Title: t.Title, URL: url, At: t.Updated, Step: step, Done: list.done(t)}, Assignee: t.Assignee, Sources: t.Sources, Links: t.Links}
+	view := crewPanelProjectTask{ProjectFeedItem: crewPanelFeedItem{ID: t.ID, Title: t.Title, URL: url, At: t.Updated, Step: step, Done: list.done(t)}, Assignee: t.Assignee, Sources: t.Sources, Links: t.Links}
 	for _, link := range t.Tasks {
 		if task, ok := tasks.view(link.conditionFeedTask); ok {
 			view.Tasks = append(view.Tasks, task)
@@ -422,7 +382,7 @@ func projectTaskView(list projectTaskList, t projectTask, tasks *conditionFeedTa
 		view.Draft = ""
 	}
 	if !view.Done && !t.Held && list.mode() != "off" {
-		view.Chase, view.ChaseAt = t.Chase, t.ChaseAt
+		view.Chase, view.ChaseAt = apicontract.ProjectTaskChase(t.Chase), t.ChaseAt
 	}
 	view.Group, view.Pinned, view.Due = list.groupOf(t), t.Pinned, t.Due
 	view.Overdue = t.Due != "" && !view.Done && t.Due < time.Now().Format("2006-01-02")

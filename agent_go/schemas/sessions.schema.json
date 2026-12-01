@@ -1,0 +1,481 @@
+{
+  "$defs": {
+    "ActiveSession": {
+      "additionalProperties": false,
+      "properties": {
+        "agent_mode": {
+          "type": "string"
+        },
+        "bot_platform": {
+          "type": "string"
+        },
+        "can_steer": {
+          "type": "boolean"
+        },
+        "chats_folder": {
+          "type": "string"
+        },
+        "cost_usd": {
+          "type": "number"
+        },
+        "created_at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "crew_project_id": {
+          "type": "string"
+        },
+        "current_execution_name": {
+          "type": "string"
+        },
+        "display_status": {
+          "$ref": "#/$defs/SessionDisplayStatusValue"
+        },
+        "git_branch": {
+          "type": "string"
+        },
+        "has_retained_tmux_session": {
+          "type": "boolean"
+        },
+        "has_running_background_agents": {
+          "type": "boolean"
+        },
+        "is_synthetic_turn": {
+          "type": "boolean"
+        },
+        "last_activity": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "last_line": {
+          "type": "string"
+        },
+        "llm_guidance": {
+          "type": "string"
+        },
+        "needs_user_input": {
+          "type": "boolean"
+        },
+        "parent_session_id": {
+          "type": "string"
+        },
+        "phase_id": {
+          "type": "string"
+        },
+        "phase_name": {
+          "type": "string"
+        },
+        "preset_name": {
+          "type": "string"
+        },
+        "preset_query_id": {
+          "type": "string"
+        },
+        "query": {
+          "type": "string"
+        },
+        "running_background_agent_count": {
+          "type": "integer"
+        },
+        "runtime_state": {
+          "$ref": "#/$defs/RuntimeSnapshot"
+        },
+        "session_id": {
+          "type": "string"
+        },
+        "session_kind": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "stuck_reason": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "total_tokens": {
+          "type": "integer"
+        },
+        "touched_files_count": {
+          "type": "integer"
+        },
+        "triggered_by": {
+          "type": "string"
+        },
+        "triggered_by_label": {
+          "type": "string"
+        },
+        "turn_count": {
+          "type": "integer"
+        },
+        "waiting_event_type": {
+          "type": "string"
+        },
+        "waiting_message": {
+          "type": "string"
+        },
+        "waiting_since": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "workflow_label": {
+          "type": "string"
+        },
+        "workflow_name": {
+          "type": "string"
+        },
+        "workshop_mode": {
+          "type": "string"
+        },
+        "workspace_path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "session_id",
+        "agent_mode",
+        "status",
+        "last_activity",
+        "created_at",
+        "is_synthetic_turn"
+      ],
+      "type": "object"
+    },
+    "GetActiveSessionsResponse": {
+      "additionalProperties": false,
+      "properties": {
+        "active_sessions": {
+          "items": {
+            "$ref": "#/$defs/ActiveSession"
+          },
+          "type": "array"
+        },
+        "total": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "active_sessions",
+        "total"
+      ],
+      "type": "object"
+    },
+    "HeaderSummaryResponse": {
+      "additionalProperties": false,
+      "properties": {
+        "active_sessions": {
+          "items": {
+            "$ref": "#/$defs/ActiveSession"
+          },
+          "type": "array"
+        },
+        "schedule_summary": {
+          "$ref": "#/$defs/WorkflowScheduleSummary"
+        },
+        "total": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "active_sessions",
+        "total",
+        "schedule_summary"
+      ],
+      "type": "object"
+    },
+    "RuntimeBackgroundSnapshot": {
+      "additionalProperties": false,
+      "properties": {
+        "agent_id": {
+          "type": "string"
+        },
+        "completed_at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "created_at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "agent_id",
+        "status",
+        "created_at"
+      ],
+      "type": "object"
+    },
+    "RuntimeChildSnapshot": {
+      "additionalProperties": false,
+      "properties": {
+        "completed_at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "execution_id": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "started_at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "execution_id",
+        "status",
+        "started_at"
+      ],
+      "type": "object"
+    },
+    "RuntimeForegroundSnapshot": {
+      "additionalProperties": false,
+      "properties": {
+        "busy": {
+          "type": "boolean"
+        },
+        "can_steer": {
+          "type": "boolean"
+        },
+        "has_cancel": {
+          "type": "boolean"
+        },
+        "synthetic": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "busy",
+        "has_cancel",
+        "can_steer",
+        "synthetic"
+      ],
+      "type": "object"
+    },
+    "RuntimePhase": {
+      "enum": [
+        "canceled",
+        "completed",
+        "failed",
+        "idle",
+        "running",
+        "starting",
+        "waiting"
+      ],
+      "title": "RuntimePhase",
+      "type": "string"
+    },
+    "RuntimeSnapshot": {
+      "additionalProperties": false,
+      "properties": {
+        "background_agents": {
+          "items": {
+            "$ref": "#/$defs/RuntimeBackgroundSnapshot"
+          },
+          "type": "array"
+        },
+        "background_live": {
+          "type": "boolean"
+        },
+        "child_executions": {
+          "items": {
+            "$ref": "#/$defs/RuntimeChildSnapshot"
+          },
+          "type": "array"
+        },
+        "completed_at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "foreground_turn": {
+          "$ref": "#/$defs/RuntimeForegroundSnapshot"
+        },
+        "generation": {
+          "type": "integer"
+        },
+        "last_progress_at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "observed_at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "phase": {
+          "$ref": "#/$defs/RuntimePhase"
+        },
+        "raw_session_status": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "revision": {
+          "type": "integer"
+        },
+        "session_id": {
+          "type": "string"
+        },
+        "started_at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "terminal_busy": {
+          "type": "boolean"
+        },
+        "terminals": {
+          "items": {
+            "$ref": "#/$defs/RuntimeTerminalSnapshot"
+          },
+          "type": "array"
+        },
+        "waiting_for_user": {
+          "type": "boolean"
+        },
+        "waiting_message": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "session_id",
+        "generation",
+        "revision",
+        "phase",
+        "foreground_turn",
+        "background_live",
+        "terminal_busy",
+        "waiting_for_user",
+        "last_progress_at",
+        "started_at",
+        "observed_at"
+      ],
+      "type": "object"
+    },
+    "RuntimeTerminalSnapshot": {
+      "additionalProperties": false,
+      "properties": {
+        "active": {
+          "type": "boolean"
+        },
+        "execution_id": {
+          "type": "string"
+        },
+        "has_tmux": {
+          "type": "boolean"
+        },
+        "state": {
+          "type": "string"
+        },
+        "terminal_id": {
+          "type": "string"
+        },
+        "updated_at": {
+          "format": "date-time",
+          "type": "string"
+        }
+      },
+      "required": [
+        "terminal_id",
+        "state",
+        "active",
+        "has_tmux",
+        "updated_at"
+      ],
+      "type": "object"
+    },
+    "SessionDisplayStatusValue": {
+      "enum": [
+        "busy",
+        "idle",
+        "stopped"
+      ],
+      "title": "SessionDisplayStatusValue",
+      "type": "string"
+    },
+    "WorkflowScheduleSummary": {
+      "additionalProperties": false,
+      "properties": {
+        "running_schedules": {
+          "type": "integer"
+        },
+        "running_workflows": {
+          "type": "integer"
+        },
+        "scheduled_workflows": {
+          "type": "integer"
+        },
+        "total_schedules": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "scheduled_workflows",
+        "running_workflows",
+        "total_schedules",
+        "running_schedules"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "active_session": {
+      "$ref": "#/$defs/ActiveSession"
+    },
+    "background_snapshot": {
+      "$ref": "#/$defs/RuntimeBackgroundSnapshot"
+    },
+    "child_snapshot": {
+      "$ref": "#/$defs/RuntimeChildSnapshot"
+    },
+    "display_status": {
+      "$ref": "#/$defs/SessionDisplayStatusValue"
+    },
+    "foreground_snapshot": {
+      "$ref": "#/$defs/RuntimeForegroundSnapshot"
+    },
+    "get_active_sessions": {
+      "$ref": "#/$defs/GetActiveSessionsResponse"
+    },
+    "header_summary": {
+      "$ref": "#/$defs/HeaderSummaryResponse"
+    },
+    "runtime_phase": {
+      "$ref": "#/$defs/RuntimePhase"
+    },
+    "runtime_snapshot": {
+      "$ref": "#/$defs/RuntimeSnapshot"
+    },
+    "terminal_snapshot": {
+      "$ref": "#/$defs/RuntimeTerminalSnapshot"
+    },
+    "workflow_schedule_summary": {
+      "$ref": "#/$defs/WorkflowScheduleSummary"
+    }
+  },
+  "required": [
+    "runtime_phase",
+    "display_status",
+    "foreground_snapshot",
+    "child_snapshot",
+    "background_snapshot",
+    "terminal_snapshot",
+    "runtime_snapshot",
+    "active_session",
+    "get_active_sessions",
+    "workflow_schedule_summary",
+    "header_summary"
+  ],
+  "type": "object"
+}

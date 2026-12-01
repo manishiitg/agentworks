@@ -13,6 +13,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/gorilla/mux"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 )
 
 // Solo Needs-you cards (#5026): any agent in a non-Team project (live,
@@ -21,27 +22,7 @@ import (
 // agent_messages thread model as Team Needs-you cards, without requiring a Team.
 const agentSoloPersonKind = "solo_person"
 
-type soloWorkNeed struct {
-	ID          string             `json:"id"`
-	InboxID     string             `json:"inbox_id"`
-	Line        string             `json:"line"`
-	Message     string             `json:"message,omitempty"`
-	Link        string             `json:"link,omitempty"`
-	Links       []string           `json:"links,omitempty"`
-	Files       []crewTeamTaskFile `json:"files,omitempty"`
-	For         string             `json:"for"`
-	ForMe       bool               `json:"for_me"`
-	Buttons     []string           `json:"buttons"`
-	Agent       string             `json:"agent"`
-	Person      string             `json:"person"`
-	Mine        bool               `json:"mine"`
-	Solo        bool               `json:"solo"`
-	State       string             `json:"state"`
-	At          time.Time          `json:"at"`
-	ProjectID   string             `json:"project_id,omitempty"`
-	SessionID   string             `json:"session_id,omitempty"`
-	ChatKey     string             `json:"chat_key,omitempty"`
-}
+type soloWorkNeed = apicontract.SoloNeedItem
 
 func isLocalOwnerAlias(rawWho string) bool {
 	switch strings.ToLower(strings.TrimSpace(rawWho)) {
@@ -217,23 +198,23 @@ func soloNeedsForUser(ctx context.Context, viewer string) []soloWorkNeed {
 
 // answerAgentSoloRequest records the owner's button click / note on a solo Needs-you card
 // and wakes the asking agent with the reply.
-func (api *StreamingAPI) answerAgentSoloRequest(ctx context.Context, person, messageID, button, comment string) (map[string]any, error) {
+func (api *StreamingAPI) answerAgentSoloRequest(ctx context.Context, person, messageID, button, comment string) (apicontract.NeedAnswerResponse, error) {
 	comment = strings.TrimSpace(comment)
 	if len([]rune(comment)) > agentPersonCommentMax {
-		return nil, fmt.Errorf("Keep the note under %d characters", agentPersonCommentMax)
+		return apicontract.NeedAnswerResponse{}, fmt.Errorf("Keep the note under %d characters", agentPersonCommentMax)
 	}
 	agentMessageMu.Lock()
 	s, err := readAgentMessageStore(ctx)
 	if err != nil {
 		agentMessageMu.Unlock()
-		return nil, err
+		return apicontract.NeedAnswerResponse{}, err
 	}
 	index := slices.IndexFunc(s.Conversations, func(c agentConversation) bool {
 		return len(c.Messages) > 0 && c.Messages[0].ID == messageID && c.Endpoints[1].Kind == agentSoloPersonKind
 	})
 	if index < 0 {
 		agentMessageMu.Unlock()
-		return nil, fmt.Errorf("No request %s found", messageID)
+		return apicontract.NeedAnswerResponse{}, fmt.Errorf("No request %s found", messageID)
 	}
 	c := &s.Conversations[index]
 	request := c.Messages[0]
@@ -242,19 +223,19 @@ func (api *StreamingAPI) answerAgentSoloRequest(ctx context.Context, person, mes
 	if c.Endpoints[1].UserID != person {
 		agentMessageMu.Unlock()
 		log.Printf("[NEEDS_YOU] event=answer_refused mode=solo reason=not_for_you request=%s person=%s", messageID, person)
-		return nil, crewWorkRefusal{"not_for_you", "This request is for someone else, so only they can answer it"}
+		return apicontract.NeedAnswerResponse{}, crewWorkRefusal{"not_for_you", "This request is for someone else, so only they can answer it"}
 	}
 	if before != "open" {
 		agentMessageMu.Unlock()
 		log.Printf("[NEEDS_YOU] event=answer_refused mode=solo reason=not_waiting request=%s person=%s", messageID, person)
-		return nil, crewWorkRefusal{"not_waiting", "That request was already answered"}
+		return apicontract.NeedAnswerResponse{}, crewWorkRefusal{"not_waiting", "That request was already answered"}
 	}
 	choice := ""
 	if strings.TrimSpace(button) != "" || comment == "" {
 		at := slices.IndexFunc(request.Buttons, func(b string) bool { return strings.EqualFold(b, strings.TrimSpace(button)) })
 		if at < 0 {
 			agentMessageMu.Unlock()
-			return nil, fmt.Errorf("Answer with one of its buttons, or write a note: %s", strings.Join(request.Buttons, ", "))
+			return apicontract.NeedAnswerResponse{}, fmt.Errorf("Answer with one of its buttons, or write a note: %s", strings.Join(request.Buttons, ", "))
 		}
 		choice = request.Buttons[at]
 	}
@@ -285,7 +266,7 @@ func (api *StreamingAPI) answerAgentSoloRequest(ctx context.Context, person, mes
 	err = saveAgentMessageStore(ctx, s)
 	agentMessageMu.Unlock()
 	if err != nil {
-		return nil, err
+		return apicontract.NeedAnswerResponse{}, err
 	}
 	after, _ := agentTaskState(conversation, request, now)
 	logAgentTask(conversation, request, before, after, reply)
@@ -294,20 +275,14 @@ func (api *StreamingAPI) answerAgentSoloRequest(ctx context.Context, person, mes
 		publishCrewPanelChanged(projectID)
 	}
 	api.kickAgentMessages(conversation.ID)
-	return map[string]any{
-		"answer":    firstNonEmptyTrimmed(choice, "note"),
-		"delivered": true,
-		"note":      "Your answer is on its way to " + firstNonEmptyTrimmed(conversation.Endpoints[0].Label, "the agent") + ".",
+	return apicontract.NeedAnswerResponse{
+		Answer:    firstNonEmptyTrimmed(choice, "note"),
+		Delivered: true,
+		Note:      "Your answer is on its way to " + firstNonEmptyTrimmed(conversation.Endpoints[0].Label, "the agent") + ".",
 	}, nil
 }
 
-type projectTaskNeedGroup struct {
-	ProjectID   string                 `json:"project_id"`
-	ProjectName string                 `json:"project_name"`
-	Lead        string                 `json:"lead,omitempty"`
-	NeedsCount  int                    `json:"needs_count"`
-	Tasks       []crewPanelProjectTask `json:"tasks"`
-}
+type projectTaskNeedGroup = apicontract.ProjectTaskNeedGroup
 
 func (api *StreamingAPI) projectTaskNeedsForUser(ctx context.Context, viewer string) []projectTaskNeedGroup {
 	out := []projectTaskNeedGroup{}
@@ -382,9 +357,9 @@ func (api *StreamingAPI) handleNeedsYouList(w http.ResponseWriter, r *http.Reque
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]any{
-		"needs":         soloNeedsForUser(r.Context(), claims.UserID),
-		"project_tasks": api.projectTaskNeedsForUser(r.Context(), claims.UserID),
+	_ = json.NewEncoder(w).Encode(apicontract.NeedsYouListResponse{
+		Needs:        soloNeedsForUser(r.Context(), claims.UserID),
+		ProjectTasks: api.projectTaskNeedsForUser(r.Context(), claims.UserID),
 	})
 }
 
@@ -400,10 +375,7 @@ func (api *StreamingAPI) handleNeedsYouAnswer(w http.ResponseWriter, r *http.Req
 		externalError(w, http.StatusBadRequest, "missing_id", "Missing Needs-you card id.")
 		return
 	}
-	var body struct {
-		Button string `json:"button"`
-		Note   string `json:"note"`
-	}
+	var body apicontract.NeedAnswerRequest
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 32*1024)).Decode(&body); err != nil {
 		externalError(w, http.StatusBadRequest, "invalid_body", "Invalid answer payload.")
 		return

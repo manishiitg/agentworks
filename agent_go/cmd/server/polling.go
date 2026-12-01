@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/manishiitg/coding-agent-loop/agent_go/internal/events"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 	mcpagent "github.com/manishiitg/mcpagent/agent"
 	"github.com/manishiitg/multi-llm-provider-go/pkg/adapters/agycli"
 	claudecodeadapter "github.com/manishiitg/multi-llm-provider-go/pkg/adapters/claudecode"
@@ -506,10 +507,7 @@ func lastEventSequence(events []events.Event, fallback int64) int64 {
 // --- ACTIVE SESSION API ENDPOINTS ---
 
 // GetActiveSessionsResponse represents the response for getting active sessions
-type GetActiveSessionsResponse struct {
-	ActiveSessions []*ActiveSessionInfo `json:"active_sessions"`
-	Total          int                  `json:"total"`
-}
+type GetActiveSessionsResponse = apicontract.GetActiveSessionsResponse
 
 // ReconnectSessionResponse represents the response for reconnecting to a session
 type ReconnectSessionResponse struct {
@@ -526,7 +524,7 @@ type ReconnectSessionResponse struct {
 func (api *StreamingAPI) handleGetActiveSessions(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 
-	activeSessions := api.collectActiveSessions(r.Context())
+	activeSessions := activeSessionsToWire(api.collectActiveSessions(r.Context()))
 
 	response := GetActiveSessionsResponse{
 		ActiveSessions: activeSessions,

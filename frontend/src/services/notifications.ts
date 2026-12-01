@@ -1,25 +1,28 @@
 import { randomUUID } from '../utils/randomUUID'
 import { getApiBaseUrl, getAuthToken, getDesktopApiBaseUrl } from './api'
+import type {
+  NotifyChats,
+  NotifyDevice,
+  NotifyDeviceAddRequest,
+  NotifyDeviceKind,
+  NotifyDevicesResponse,
+  NotifyFocusRequest,
+  NotifySettings,
+  NotifySettingsUpdateRequest,
+} from '../generated/notifications'
 
 // Notifications (owner, 5 Nov): the person turns them on per device; the server decides every send
 // (agent_go/cmd/server/notifications.go). This file only registers this device and says which chat is in front.
 
-export type NotifyChats = 'mine' | 'all'
-
-export interface NotifyDevice {
-  id: string
-  kind: 'web' | 'mac'
-  label: string
-  sound: boolean
-  added: string
-  last_sent?: string
-}
-
-export interface NotifySettings {
-  chats: NotifyChats
-  needs_me: boolean
-  devices: NotifyDevice[]
-  vapid_public_key: string
+export type {
+  NotifyChats,
+  NotifyDevice,
+  NotifyDeviceAddRequest,
+  NotifyDeviceKind,
+  NotifyDevicesResponse,
+  NotifyFocusRequest,
+  NotifySettings,
+  NotifySettingsUpdateRequest,
 }
 
 const DEVICE_KEY = 'agentworks_notify_device'
@@ -63,12 +66,13 @@ function changedDevices(devices: NotifyDevice[]): NotifyDevice[] {
   return devices
 }
 
-export const saveNotifyNeedsMe = (needsMe: boolean) => call<NotifySettings>(deviceBase(), '/api/notifications', 'PUT', { needs_me: needsMe })
+export const saveNotifyNeedsMe = (needsMe: boolean) =>
+  call<NotifySettings>(deviceBase(), '/api/notifications', 'PUT', { needs_me: needsMe } satisfies NotifySettingsUpdateRequest)
 
 // removeNotifyDevice stops notifications on one of the person's devices; this device also drops its subscription.
 export async function removeNotifyDevice(id: string): Promise<NotifyDevice[]> {
   if (id === notifyDeviceId()) return turnNotificationsOff()
-  return changedDevices((await call<{ devices: NotifyDevice[] }>(deviceBase(), `/api/notifications/devices/${encodeURIComponent(id)}`, 'DELETE')).devices)
+  return changedDevices((await call<NotifyDevicesResponse>(deviceBase(), `/api/notifications/devices/${encodeURIComponent(id)}`, 'DELETE')).devices)
 }
 
 function deviceLabel(): string {
@@ -108,7 +112,8 @@ export function webPushSupported(): boolean {
 export async function turnNotificationsOn(settings: NotifySettings, sound: boolean): Promise<NotifyDevice[]> {
   const id = notifyDeviceId()
   if (isMacApp()) {
-    return changedDevices((await call<{ devices: NotifyDevice[] }>(deviceBase(), '/api/notifications/devices', 'POST', { id, kind: 'mac', label: deviceLabel(), sound })).devices)
+    const payload: NotifyDeviceAddRequest = { id, kind: 'mac', label: deviceLabel(), sound }
+    return changedDevices((await call<NotifyDevicesResponse>(deviceBase(), '/api/notifications/devices', 'POST', payload)).devices)
   }
   if (notifyNeedsHomeScreen()) throw new Error(NOTIFY_HOME_SCREEN_HINT)
   if (!webPushSupported()) throw new Error("This browser can't show notifications.")
@@ -121,13 +126,14 @@ export async function turnNotificationsOn(settings: NotifySettings, sound: boole
     subscription = await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: base64UrlToBytes(settings.vapid_public_key) as BufferSource })
   }
   const json = subscription.toJSON()
-  return changedDevices((await call<{ devices: NotifyDevice[] }>(deviceBase(), '/api/notifications/devices', 'POST', {
+  const payload: NotifyDeviceAddRequest = {
     id, kind: 'web', label: deviceLabel(), endpoint: json.endpoint, keys: json.keys, sound,
-  })).devices)
+  }
+  return changedDevices((await call<NotifyDevicesResponse>(deviceBase(), '/api/notifications/devices', 'POST', payload)).devices)
 }
 
 export async function turnNotificationsOff(): Promise<NotifyDevice[]> {
-  const devices = (await call<{ devices: NotifyDevice[] }>(deviceBase(), `/api/notifications/devices/${encodeURIComponent(notifyDeviceId())}`, 'DELETE')).devices
+  const devices = (await call<NotifyDevicesResponse>(deviceBase(), `/api/notifications/devices/${encodeURIComponent(notifyDeviceId())}`, 'DELETE')).devices
   if (!isMacApp() && webPushSupported()) {
     try {
       const registration = await navigator.serviceWorker.getRegistration('/notify-sw.js')
@@ -147,5 +153,6 @@ export function reportNotifyFocus(session: string | null) {
   if (key === lastFocus && (!session || Date.now() - lastFocusAt < 60_000)) return
   lastFocus = key
   lastFocusAt = Date.now()
-  void call(getApiBaseUrl(), '/api/notifications/focus', 'POST', { device: notifyDeviceId(), session: session || '' }).catch(() => { lastFocus = '' })
+  const payload: NotifyFocusRequest = { device: notifyDeviceId(), session: session || '' }
+  void call(getApiBaseUrl(), '/api/notifications/focus', 'POST', payload).catch(() => { lastFocus = '' })
 }

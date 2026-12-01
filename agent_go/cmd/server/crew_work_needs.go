@@ -5,8 +5,9 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"time"
 	"unicode/utf8"
+
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 )
 
 // Needs-you cards (#2853, owner 16 Nov): an agent asks one person in its Team for
@@ -22,26 +23,7 @@ type crewWorkRefusal struct{ code, text string }
 
 func (r crewWorkRefusal) Error() string { return r.text }
 
-type crewWorkNeed struct {
-	ID   string `json:"id"`
-	Line string `json:"line"`
-	// The request's own words, shown under its title so the person knows what they are answering.
-	Message string `json:"message,omitempty"`
-	Link    string `json:"link,omitempty"`
-	// A request's web links and attached files (a PR, a plan .md), opened like a task's (#2965).
-	Links     []string           `json:"links,omitempty"`
-	Files     []crewTeamTaskFile `json:"files,omitempty"`
-	Task      string             `json:"task,omitempty"`
-	TaskTitle string             `json:"task_title,omitempty"`
-	For       string             `json:"for"`
-	ForMe     bool               `json:"for_me"`
-	Buttons   []string           `json:"buttons"`
-	Agent     string             `json:"agent"`
-	Person    string             `json:"person"`
-	Mine      bool               `json:"mine,omitempty"` // the asking agent is the viewer's own
-	State     string             `json:"state"`          // waiting
-	At        time.Time          `json:"at"`
-}
+type crewWorkNeed = apicontract.TeamNeed
 
 // crewWorkNeedsView is the Team panel's pinned cards: the requests still waiting on the viewer, newest first.
 func crewWorkNeedsView(team crewTeam, viewer string) []*crewWorkNeed {

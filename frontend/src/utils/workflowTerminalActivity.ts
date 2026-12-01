@@ -117,11 +117,11 @@ export function activeSessionFromWorkflowTerminal(
 
   return {
     session_id: terminal.session_id,
-    observer_id: terminal.session_id,
     agent_mode: 'workflow',
     status,
     last_activity: terminal.updated_at || now,
     created_at: terminal.created_at || now,
+    is_synthetic_turn: false,
     title,
     workflow_name: terminal.workflow_name || presetWorkflowName(options.preset) || fallbackWorkflowName,
     workflow_label: terminal.workflow_label || title,

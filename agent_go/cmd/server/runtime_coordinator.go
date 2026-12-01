@@ -8,75 +8,31 @@ import (
 	"time"
 
 	"github.com/manishiitg/coding-agent-loop/agent_go/internal/events"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 )
 
 // RuntimePhase is the coordinator's normalized lifecycle vocabulary exposed by
 // every session-facing runtime API.
-type RuntimePhase string
+type RuntimePhase = apicontract.RuntimePhase
 
 const (
-	runtimePhaseStarting  RuntimePhase = "starting"
-	runtimePhaseRunning   RuntimePhase = "running"
-	runtimePhaseWaiting   RuntimePhase = "waiting"
-	runtimePhaseIdle      RuntimePhase = "idle"
-	runtimePhaseCompleted RuntimePhase = "completed"
-	runtimePhaseFailed    RuntimePhase = "failed"
-	runtimePhaseCanceled  RuntimePhase = "canceled"
+	runtimePhaseStarting  RuntimePhase = apicontract.RuntimePhaseStarting
+	runtimePhaseRunning   RuntimePhase = apicontract.RuntimePhaseRunning
+	runtimePhaseWaiting   RuntimePhase = apicontract.RuntimePhaseWaiting
+	runtimePhaseIdle      RuntimePhase = apicontract.RuntimePhaseIdle
+	runtimePhaseCompleted RuntimePhase = apicontract.RuntimePhaseCompleted
+	runtimePhaseFailed    RuntimePhase = apicontract.RuntimePhaseFailed
+	runtimePhaseCanceled  RuntimePhase = apicontract.RuntimePhaseCanceled
 )
 
-type RuntimeForegroundSnapshot struct {
-	Busy      bool `json:"busy"`
-	HasCancel bool `json:"has_cancel"`
-	CanSteer  bool `json:"can_steer"`
-	Synthetic bool `json:"synthetic"`
-}
-
-type RuntimeChildSnapshot struct {
-	ExecutionID string     `json:"execution_id"`
-	Kind        string     `json:"kind,omitempty"`
-	Status      string     `json:"status"`
-	StartedAt   time.Time  `json:"started_at"`
-	CompletedAt *time.Time `json:"completed_at,omitempty"`
-}
-
-type RuntimeBackgroundSnapshot struct {
-	AgentID     string     `json:"agent_id"`
-	Status      string     `json:"status"`
-	CreatedAt   time.Time  `json:"created_at"`
-	CompletedAt *time.Time `json:"completed_at,omitempty"`
-}
-
-type RuntimeTerminalSnapshot struct {
-	TerminalID  string    `json:"terminal_id"`
-	ExecutionID string    `json:"execution_id,omitempty"`
-	State       string    `json:"state"`
-	Active      bool      `json:"active"`
-	HasTmux     bool      `json:"has_tmux"`
-	UpdatedAt   time.Time `json:"updated_at"`
-}
+type RuntimeForegroundSnapshot = apicontract.RuntimeForegroundSnapshot
+type RuntimeChildSnapshot = apicontract.RuntimeChildSnapshot
+type RuntimeBackgroundSnapshot = apicontract.RuntimeBackgroundSnapshot
+type RuntimeTerminalSnapshot = apicontract.RuntimeTerminalSnapshot
 
 // RuntimeSnapshot is the immutable, revisioned session lifecycle read model.
 // It is assembled from the domain stores and callers always receive deep copies.
-type RuntimeSnapshot struct {
-	SessionID        string                      `json:"session_id"`
-	Generation       uint64                      `json:"generation"`
-	Revision         uint64                      `json:"revision"`
-	Phase            RuntimePhase                `json:"phase"`
-	Reason           string                      `json:"reason,omitempty"`
-	RawSessionStatus string                      `json:"raw_session_status,omitempty"`
-	ForegroundTurn   RuntimeForegroundSnapshot   `json:"foreground_turn"`
-	ChildExecutions  []RuntimeChildSnapshot      `json:"child_executions,omitempty"`
-	BackgroundAgents []RuntimeBackgroundSnapshot `json:"background_agents,omitempty"`
-	BackgroundLive   bool                        `json:"background_live"`
-	Terminals        []RuntimeTerminalSnapshot   `json:"terminals,omitempty"`
-	TerminalBusy     bool                        `json:"terminal_busy"`
-	WaitingForUser   bool                        `json:"waiting_for_user"`
-	WaitingMessage   string                      `json:"waiting_message,omitempty"`
-	LastProgressAt   time.Time                   `json:"last_progress_at"`
-	StartedAt        time.Time                   `json:"started_at"`
-	CompletedAt      *time.Time                  `json:"completed_at,omitempty"`
-	ObservedAt       time.Time                   `json:"observed_at"`
-}
+type RuntimeSnapshot = apicontract.RuntimeSnapshot
 
 type runtimeCoordinatorRecord struct {
 	snapshot            RuntimeSnapshot

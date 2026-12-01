@@ -4,17 +4,15 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 )
 
 // HeaderSummaryResponse merges the app header's three independent polls
 // (active sessions, workflow schedule counts) into one response. The
 // report-human-inputs poll is intentionally not included here — that panel
 // only needs to load when a user opens it, not on a background timer.
-type HeaderSummaryResponse struct {
-	ActiveSessions  []*ActiveSessionInfo    `json:"active_sessions"`
-	Total           int                     `json:"total"`
-	ScheduleSummary WorkflowScheduleSummary `json:"schedule_summary"`
-}
+type HeaderSummaryResponse = apicontract.HeaderSummaryResponse
 
 // handleGetHeaderSummary backs the single poll GlobalActivityMonitor and
 // ModePresetBar share, replacing what used to be two separate requests
@@ -23,7 +21,7 @@ type HeaderSummaryResponse struct {
 func (api *StreamingAPI) handleGetHeaderSummary(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 
-	activeSessions := api.collectActiveSessions(r.Context())
+	activeSessions := activeSessionsToWire(api.collectActiveSessions(r.Context()))
 
 	var scheduleSummary WorkflowScheduleSummary
 	if api.scheduler != nil {

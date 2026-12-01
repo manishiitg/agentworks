@@ -1,8 +1,9 @@
 import { useState } from 'react'
 import { PlainMarkdown } from '../../components/ui/PlainMarkdown'
+import type { NeedTaskFile } from '../../generated/needs-you'
 
 /** A file sent with a request (a Needs-you card's plan or notes); the server opens it for whoever sees the request. */
-export type TaskFile={id:string;name:string;size:number}
+export type TaskFile = NeedTaskFile
 export type TaskFileContent={name:string;content_base64:string}
 
 const image=/\.(png|jpe?g|gif|webp)$/i, text=/\.(md|markdown|txt|log|json|csv)$/i
