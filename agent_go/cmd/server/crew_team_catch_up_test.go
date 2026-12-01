@@ -481,3 +481,17 @@ func TestCatchUpReplySkipsMacNotices(t *testing.T) {
 		t.Fatalf("the real answer must be returned without the progress notice, got %q", reply)
 	}
 }
+
+// Regression (live 1 Dec): the digest picked the first-listed idle agent, a never-used Mac default chat that could not
+// take the message. The most recently used idle agent writes instead.
+func TestCatchUpWriterPrefersRecentlyUsedIdleAgent(t *testing.T) {
+	now := time.Now()
+	own := []crewTeamCatchUpOwnAgent{
+		{ID: "unused-default", Online: true},
+		{ID: "busy-recent", Online: true, Busy: true, lastWorkedAt: now},
+		{ID: "used-earlier", Online: true, lastWorkedAt: now.Add(-time.Hour)},
+	}
+	if picked, reason := crewTeamCatchUpPickWriter(own, "", ""); picked == nil || picked.ID != "used-earlier" || reason != "idle" {
+		t.Fatalf("expected the most recently used idle agent, got %+v (%s)", picked, reason)
+	}
+}
