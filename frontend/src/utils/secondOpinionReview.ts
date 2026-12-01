@@ -61,6 +61,8 @@ export interface ReviewItem {
   sessionId?: string
   name?: string
   prompt?: string
+  reviewGuidelinesApplied?: boolean
+  reviewGuidelinesSource?: string
 }
 
 export interface ReviewPickerRequest {
@@ -397,6 +399,8 @@ export async function startSecondOpinion(
       prompt?: string
       model_id?: string
       provider?: string
+      review_guidelines_applied?: boolean
+      review_guidelines_source?: string
     }>('/api/agent-profiles/work/conversation/fork', {
       conversation_key: sourceKey,
       review: {
@@ -416,6 +420,7 @@ export async function startSecondOpinion(
       prompt: data.prompt || REVIEW_PROMPT_ANCHOR,
       ...(data.model_id ? { modelId: data.model_id } : {}),
       ...(data.provider ? { provider: data.provider } : {}),
+      ...(data.review_guidelines_applied ? { reviewGuidelinesApplied: true, reviewGuidelinesSource: data.review_guidelines_source } : {}),
     })
   } catch (cause) {
     updateItem(tabId, id, {

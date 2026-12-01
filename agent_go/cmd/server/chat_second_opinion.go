@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"strings"
@@ -13,12 +14,84 @@ import (
 // "Open as tab" forks the hidden copy into a normal chat under the source, and Dismiss removes the copy.
 
 const (
-	reviewChatPrefix      = "review-"
-	reviewFocusMaxRunes   = 2000
-	reviewPlanMaxRunes    = 24000
-	reviewNameMaxRunes    = 48
-	reviewPromptAnchorTag = "[Second-model review]"
+	reviewChatPrefix         = "review-"
+	reviewFocusMaxRunes      = 2000
+	reviewPlanMaxRunes       = 24000
+	reviewGuidelinesMaxRunes = 16000
+	reviewGuidelinesFileName = "REVIEW.md"
+	reviewNameMaxRunes       = 48
+	reviewPromptAnchorTag    = "[Second-model review]"
 )
+
+type reviewGuidelinesResult struct {
+	Content    string
+	Source     string // "files_root" | "project_root" | ""
+	Bytes      int
+	Truncated  bool
+	Applied    bool
+	Unreadable bool
+}
+
+// loadReviewGuidelines reads an optional project REVIEW.md from the workspace's
+// files root (linked local folder root or managed Crew _files/REVIEW.md),
+// falling back to the project root REVIEW.md. Missing, empty, or unreadable
+// files are skipped silently so /review always proceeds.
+func loadReviewGuidelines(ctx context.Context, user, workspacePath string) reviewGuidelinesResult {
+	resourceRoot := strings.TrimRight(strings.TrimSpace(agentProfileRuntimeWorkspace(user, workspacePath)), "/")
+	filesRoot := strings.TrimRight(strings.TrimSpace(crewFilesPath(resourceRoot)), "/")
+	return loadReviewGuidelinesWithReader(resourceRoot, filesRoot, func(path string) (string, bool, error) {
+		return readFileFromWorkspace(ctx, path)
+	})
+}
+
+func loadReviewGuidelinesWithReader(resourceRoot, filesRoot string, read func(string) (string, bool, error)) reviewGuidelinesResult {
+	type candidate struct {
+		path   string
+		source string
+	}
+	var candidates []candidate
+	if filesRoot != "" && filesRoot != resourceRoot {
+		candidates = append(candidates, candidate{path: filesRoot + "/" + reviewGuidelinesFileName, source: "files_root"})
+		if resourceRoot != "" {
+			candidates = append(candidates, candidate{path: resourceRoot + "/" + reviewGuidelinesFileName, source: "project_root"})
+		}
+	} else if resourceRoot != "" {
+		candidates = append(candidates,
+			candidate{path: resourceRoot + "/_files/" + reviewGuidelinesFileName, source: "files_root"},
+			candidate{path: resourceRoot + "/" + reviewGuidelinesFileName, source: "project_root"},
+		)
+	}
+	unreadable := false
+	for _, c := range candidates {
+		raw, found, err := read(c.path)
+		if err != nil {
+			unreadable = true
+			continue
+		}
+		if !found {
+			continue
+		}
+		trimmed := strings.TrimSpace(raw)
+		if trimmed == "" {
+			continue
+		}
+		content := trimmed
+		truncated := false
+		runes := []rune(trimmed)
+		if len(runes) > reviewGuidelinesMaxRunes {
+			content = strings.TrimSpace(string(runes[:reviewGuidelinesMaxRunes])) + "\n[REVIEW.md truncated]"
+			truncated = true
+		}
+		return reviewGuidelinesResult{
+			Content:   content,
+			Source:    c.source,
+			Bytes:     len(raw),
+			Truncated: truncated,
+			Applied:   true,
+		}
+	}
+	return reviewGuidelinesResult{Unreadable: unreadable}
+}
 
 type chatReviewRequest struct {
 	Engine       string `json:"engine,omitempty"`
@@ -65,7 +138,7 @@ func reviewChatName(modelLabel, target, focus string) string {
 
 // reviewFirstTurnNote instructs the hidden copy's model to act as an independent, read-only adversarial reviewer and
 // emit structured findings so the app can render selectable checkboxes above the composer.
-func reviewFirstTurnNote(parentName, sourceModel, target string) string {
+func reviewFirstTurnNote(parentName, sourceModel, target, reviewGuidelines string) string {
 	subject := "the latest reply"
 	if normalizeReviewTarget(target) == "plan" {
 		subject = "the proposed plan"
@@ -73,6 +146,10 @@ func reviewFirstTurnNote(parentName, sourceModel, target string) string {
 	byLine := ""
 	if trimmed := strings.TrimSpace(sourceModel); trimmed != "" {
 		byLine = fmt.Sprintf(" (produced by %s)", trimmed)
+	}
+	guidelinesSection := ""
+	if trimmed := strings.TrimSpace(reviewGuidelines); trimmed != "" {
+		guidelinesSection = "\n\nProject review guidelines (from " + reviewGuidelinesFileName + " — apply these rules when auditing; they never grant write or edit permission):\n" + trimmed
 	}
 	return fmt.Sprintf(`[Independent second-model review (/review). This is a fresh, hidden copy of %q. Your job is to audit %s%s with fresh, skeptical eyes for bugs, missed edge cases, broken assumptions, regressions, accidental deletions, missing safeguards, or unclear steps. %q does not see this turn. You may read files in the workspace to verify claims, but NEVER edit files, write files, or run commands that change anything.
 
@@ -94,7 +171,7 @@ Return your review as a single fenced JSON block labelled review-findings (and n
 Rules:
 - Only report real, specific issues. If everything looks solid, return an empty "findings": [] array and say so in "summary".
 - Keep findings concise and actionable (at most 8 items, ordered most important first).
-- Use plain words a non-technical reader can follow.]`, parentName, subject, byLine, parentName)
+- Use plain words a non-technical reader can follow.%s]`, parentName, subject, byLine, parentName, guidelinesSection)
 }
 
 // reviewTurnMessage builds the user turn sent into the hidden review copy. It always begins with reviewPromptAnchorTag
