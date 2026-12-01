@@ -35,82 +35,12 @@ const WorkflowManifestSchemaVersion = 1
 var ErrInvalidWorkflowManifest = errors.New("manifest validation failed")
 
 // WorkflowContractCurrentVersion is the product-managed workflow behavior
-// contract version. Unlike schema_version, this gates agent-run workflow
-// upgrades. An operator starts pending migrations from the workflow chat, and
-// the version is stamped only after the workflow has been checked or migrated.
-const WorkflowContractCurrentVersion = workflowContractPortableVersion
-const workflowContractPortableVersion = step_based_workflow.PortableWorkflowContractVersion
-const workflowContractSkillsVersion = step_based_workflow.WorkflowSkillsContractVersion
-const workflowContractGoalAgentVersion = step_based_workflow.GoalAgentContractVersion
+// contract version.
+const WorkflowContractCurrentVersion = step_based_workflow.PortableWorkflowContractVersion
 
-// Historical marker: per-schedule housekeeping choices are retired.
-const workflowContractExplicitSchedulePulseVersion = "1.0.41"
-
-const workflowContractRouteSummariesVersion = "1.0.40"
-
-// Historical marker only: the scheduled 1.0.42 cleanup turn is retired, but
-// workflows that already stamped it must remain on the known-version ladder.
-const workflowContractRunScopedRoutesVersion = "1.0.42"
-
-// Historical marker only: the scheduled 1.0.43 evaluation-retirement turn is
-// retired. Keep recognizing already-stamped manifests without asking an older
-// workflow to migrate forward into a contract that no longer exists.
-const workflowContractEvalRetirementVersion = "1.0.43"
-
-// Routed agents and scripted calls are nested beneath their owning Agent step.
-// Workflows must migrate authored path assumptions and use the canonical code/
-// source tree before execution can resume.
-const workflowContractNestedAgentArtifactsVersion = step_based_workflow.NestedAgentArtifactsContractVersion
-
-// Scripted steps reach the workflow database through the built-in agentworks_db
-// helper, not by opening db.sqlite themselves (PLAT-428). The stamp is refused
-// while any script still opens the database or carries a schema statement.
-const workflowContractManagedDBScriptsVersion = step_based_workflow.ManagedDBScriptsContractVersion
-
-// Every plan step description uses the standard section layout (## Goal,
-// ## Inputs, ## Output, ## Rules, ## Done when, ## Guides). The stamp is refused
-// while any plan step lacks Goal, Inputs, Output or Done when.
-const workflowContractStepDescriptionLayoutVersion = step_based_workflow.StepDescriptionLayoutContractVersion
-
-const workflowContractUnifiedAgentVersion = step_based_workflow.AgentStepContractVersion
-const workflowContractDescriptionFirstVersion = step_based_workflow.AgentDescriptionFirstContractVersion
-
-// Every agent description states its knowledge base, database, Brain and learnings
-// use under ## Resources (definitions only; no grant changes).
-const workflowContractResourceIntentVersion = step_based_workflow.ResourceIntentContractVersion
-
-const workflowContractInitialVersion = "1.0.0"
-const workflowContractAgentCodeVersion = "1.0.10"
-const workflowContractPulseHistoryVersion = "1.0.11"
-const workflowContractNotificationConfigVersion = "1.0.12"
-const workflowContractHumanInputOwnershipVersion = "1.0.13"
-const workflowContractHumanReadablePulseStateVersion = "1.0.14"
-const workflowContractKBWriteMethodRetiredVersion = "1.0.15"
-const workflowContractEvalVerdictSchemaVersion = "1.0.16"
-const workflowContractCompactPulseReportVersion = "1.0.18"
-const workflowContractLightweightPulseReportVersion = "1.0.19"
-const workflowContractExecutivePulseJournalVersion = "1.0.20"
-const workflowContractArtifactPurityVersion = "1.0.21"
-const workflowContractLegacy122Version = "1.0.22"
-const workflowContractDirectHTMLReportsVersion = "1.0.23"
-const workflowContractScheduledRouteVersion = "1.0.24"
-const workflowContractScheduleExecutionModelVersion = "1.0.25"
-const workflowContractPeriodicPulseReviewVersion = "1.0.26"
-const workflowContractDedicatedPulseScheduleVersion = "1.0.27"
-const workflowContractSchedulePromptContractVersion = "1.0.28"
-const workflowContractFinalizerOwnedScheduleVersion = "1.0.29"
-const workflowContractReportActivitySectionVersion = "1.0.30"
-const workflowContractReportActivityTabVersion = "1.0.31"
-const workflowContractPulseLifecycleReconciliationVersion = "1.0.32"
-const workflowContractPulseBacklogTriageVersion = "1.0.33"
-const workflowContractPulseActionableBacklogVersion = "1.0.34"
-const workflowContractOrchestratorStepTypeVersion = "1.0.35"
-const workflowContractActivityTabFromRunSummaryVersion = "1.0.36"
-const workflowContractScriptedPlanTypeVersion = "1.0.37"
-
-// Historical contract markers used to identify retired workflow versions.
-const workflowContractDeclaredExecutionModeRetiredVersion = "1.0.38"
-const workflowContractDeclaredExecutionModeStrippedVersion = "1.0.39"
+func manifestIsRelay(manifest *WorkflowManifest) bool {
+	return manifest != nil && manifest.Kind == "relay"
+}
 
 const (
 	DefaultRunRetentionCount = 10
