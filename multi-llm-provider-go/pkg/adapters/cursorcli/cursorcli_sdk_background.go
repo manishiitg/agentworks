@@ -77,6 +77,16 @@ func recordCursorShellOutput(owner string, p *cursorSDKProcess, event cursorSDKE
 		Text: event.Text, Dropped: event.Dropped, Done: event.Done, CanStop: !event.Done})
 }
 
+// recordCursorShellDelta hands a running shell call's live output to the host,
+// batched by stream; Done ends it. The call's own result still closes its card.
+func recordCursorShellDelta(stream *llmtypes.BackgroundOutputStream, event cursorSDKEvent) {
+	if event.Done {
+		stream.End(event.CallID)
+		return
+	}
+	stream.Write(event.CallID, "", event.Text)
+}
+
 // endCursorShells ends the output of the shells a closed bridge followed:
 // nothing reports on them any more.
 func endCursorShells(owner string, p *cursorSDKProcess) {
