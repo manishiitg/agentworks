@@ -217,7 +217,10 @@ export function TeamCatchUpModal({
   onOpenWriterChat,
   onOpenTeammateAgent,
   onMarkMoved,
+  currentWriter,
 }: {
+  /** The address of the viewer's own shared agent whose chat is open: the default writer (owner, 1 Dec). */
+  currentWriter?: string
   target: TeamTarget
   teamName?: string
   members?: CatchUpMemberOption[]
@@ -231,6 +234,7 @@ export function TeamCatchUpModal({
   onMarkMoved?: () => void
 }) {
   const [period, setPeriod] = useState<TeamCatchUpPeriod>(initialPeriod)
+  const [pickedWriter, setPickedWriter] = useState('')
   const [selectedIds, setSelectedIds] = useState<string[]>(initialUsers || [])
   const [showPicker, setShowPicker] = useState<boolean>(Boolean(initialUsers && initialUsers.length > 0))
 
@@ -466,7 +470,10 @@ export function TeamCatchUpModal({
   }
 
   const sinceLabel = view?.last_catch_up_label ? `Since last · ${view.last_catch_up_label}` : 'Since last catch-up'
-  const activeWriterAddress = run?.writer_address || view?.preferred_writer || ownAgents[0]?.address || ''
+  // The open chat writes by default when it is one of your shared agents; a pick in the menu wins; a running summary
+  // shows the agent writing it.
+  const openChatWriter = currentWriter && ownAgents.some(a => a.address === currentWriter) ? currentWriter : ''
+  const activeWriterAddress = (isRunning && run?.writer_address) || pickedWriter || openChatWriter || view?.preferred_writer || run?.writer_address || ownAgents[0]?.address || ''
 
   return (
     <div
@@ -990,16 +997,17 @@ export function TeamCatchUpModal({
             <>
               {ownAgents.length > 0 ? (
                 <label className="inline-flex min-w-0 items-center gap-1.5">
-                  <span className="shrink-0">Writer:</span>
+                  <span className="shrink-0">Summary written by</span>
                   <select
-                    aria-label="Writer agent"
+                    aria-label="Summary written by"
+                    title="Runs on this agent's model and your account"
                     value={activeWriterAddress}
-                    onChange={e => void saveWriter(e.target.value)}
+                    onChange={e => { setPickedWriter(e.target.value); void saveWriter(e.target.value) }}
                     className="max-w-[175px] truncate rounded border border-border bg-background px-1.5 py-0.5 text-[11px] text-foreground"
                   >
                     {ownAgents.map(a => (
                       <option key={a.address} value={a.address}>
-                        {a.name}{a.busy ? ' (busy)' : !a.online ? ' (offline)' : ''}
+                        {a.tab === 'main' && a.name === 'Agent' ? 'Main agent' : a.name}{a.address === openChatWriter ? ' (this chat)' : ''}{a.busy ? ' (busy)' : !a.online ? ' (offline)' : ''}
                       </option>
                     ))}
                   </select>

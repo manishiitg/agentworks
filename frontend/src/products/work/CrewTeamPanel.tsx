@@ -10,7 +10,7 @@ import { WorkContextChip } from './WorkContextChip'
 import { OverlapChip } from './OverlapChip'
 import { TeamCatchUpModal } from './TeamCatchUp'
 import { TeamDigestSummary } from './TeamDigestSummary'
-import { teamAgentChatTab } from './AgentSharingRow'
+import { openChatTeamAgent, teamAgentChatTab } from './AgentSharingRow'
 import { openAgentTab } from '../../utils/openAgentTab'
 import { openCrewAccess } from './MacSharedAgents'
 import { openProjectInPlace } from '../../utils/openProjectInPlace'
@@ -76,6 +76,7 @@ export function CrewTeamPanel({ scope, projectId, team, panelView='live', onPane
   {!onCatchUp && catchUp && target && (
    <TeamCatchUpModal
     target={target}
+    currentWriter={openChatTeamAgent(team, projectId)?.address}
     teamName={team.view.team.name || team.view.shared_in}
     members={catchUpMembers}
     initialUsers={catchUp.users}

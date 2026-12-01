@@ -8,6 +8,15 @@ export function teamAgentChatTab(state: TeamTabState, projectId: string, key: st
     && teamAgentForTab(state, item.metadata?.agentProfileConversationKey, item.metadata?.agentProfileIsDefaultAgent === true, item.metadata?.agentProfileTabCanWrite !== false)?.key === key)
 }
 
+/** The viewer's own Team agent whose chat is open right now in this project, if any (Catch me up writes with it). */
+export function openChatTeamAgent(state: TeamTabState, projectId: string): TeamTabAgent | undefined {
+  const chat = useChatStore.getState()
+  const tab = chat.activeTabId ? chat.chatTabs[chat.activeTabId] : undefined
+  if (!tab || tab.metadata?.agentProfileProjectId !== projectId || tab.metadata?.isViewOnly) return undefined
+  const agent = teamAgentForTab(state, tab.metadata?.agentProfileConversationKey, tab.metadata?.agentProfileIsDefaultAgent === true, tab.metadata?.agentProfileTabCanWrite !== false)
+  return agent?.mine ? agent : undefined
+}
+
 /** Set purpose (the one purpose flow): asks the agent in its own chat to set its name and purpose. */
 export function askAgentPurpose(state: TeamTabState, projectId: string, agent: TeamTabAgent) {
   const tab = teamAgentChatTab(state, projectId, agent.key)
