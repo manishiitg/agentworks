@@ -30,7 +30,7 @@ beforeEach(() => {
   localMode.value = true
 })
 
-it('deduplicates saved GitHub CLI connections against local gh_accounts', () => {
+it('deduplicates saved GitHub CLI connections against local gh_accounts and repeated saved gh logins', () => {
   const choices = buildGitHubAccountChoices({
     app_ready: false,
     connected: true,
@@ -38,6 +38,7 @@ it('deduplicates saved GitHub CLI connections against local gh_accounts', () => 
     login: 'alex-dev',
     gh_available: true,
     connections: [
+      { id: 'c0', login: 'alex-dev', source: 'gh', orgs: ['acme-core'] },
       { id: 'c1', login: 'alex-dev', source: 'gh', orgs: ['acme-core'] },
       { id: 'c2', login: 'alex-work', source: 'pat', orgs: ['partner-org'] },
     ],
@@ -123,5 +124,68 @@ it('opens token form by default when not connected and shows OAuth setup on serv
   const tokenFold = [...host.querySelectorAll('details')].find(d => d.textContent?.includes('Connect with a GitHub token'))!
   expect(tokenFold.open).toBe(true)
   expect(host.querySelector('[data-testid="company-setup"]')).not.toBeNull()
+  act(() => root.unmount())
+})
+
+it('#5142: shows inline Switching loading state while switching accounts and opens Git setup guide for disconnected local Mac', async () => {
+  let resolveSwitch!: (value: { data: { login: string } }) => void
+  const switchPromise = new Promise<{ data: { login: string } }>(resolve => { resolveSwitch = resolve })
+
+  apiGet.mockImplementation(async (url: string) => {
+    if (url.startsWith('/api/vault/github')) {
+      return {
+        data: {
+          app_ready: false,
+          connected: true,
+          connection_id: 'c1',
+          login: 'alex-dev',
+          source: 'gh',
+          orgs: ['acme-core'],
+          gh_available: true,
+          gh_accounts: ['alex-dev'],
+          connections: [
+            { id: 'c1', login: 'alex-dev', source: 'gh', orgs: ['acme-core'] },
+            { id: 'c2', login: 'alex-work', source: 'gh', orgs: ['partner-org'] },
+          ],
+        },
+      }
+    }
+    return { data: { repos: [] } }
+  })
+  apiPost.mockReturnValueOnce(switchPromise)
+
+  const host = document.createElement('div')
+  document.body.appendChild(host)
+  const root = createRoot(host)
+  await act(async () => { root.render(<GitHubVaultCard workspacePath="Crew/demo" />) })
+
+  const guide = host.querySelector<HTMLDetailsElement>('[data-testid="github-setup-guide"]')!
+  expect(guide.open).toBe(false)
+
+  const workRadio = [...host.querySelectorAll<HTMLButtonElement>('button[role="radio"]')].find(b => b.textContent?.includes('@alex-work'))!
+  act(() => { workRadio.click() })
+  expect(workRadio.getAttribute('aria-busy')).toBe('true')
+  expect(workRadio.textContent).toContain('Switching…')
+  expect(host.textContent).toContain('Switching to @alex-work…')
+
+  await act(async () => {
+    resolveSwitch({ data: { login: 'alex-work' } })
+    await switchPromise
+  })
+  expect(workRadio.getAttribute('aria-busy')).toBe('false')
+
+  // Disconnected local Mac with no saved accounts opens the Git & GitHub setup guide by default.
+  apiGet.mockImplementation(async (url: string) => {
+    if (url.startsWith('/api/vault/github')) {
+      return { data: { app_ready: false, connected: false, gh_available: false, connections: [] } }
+    }
+    return { data: { repos: [] } }
+  })
+  await act(async () => { root.render(<GitHubVaultCard workspacePath="Crew/fresh" />) })
+  const freshGuide = host.querySelector<HTMLDetailsElement>('[data-testid="github-setup-guide"]')!
+  expect(freshGuide.open).toBe(true)
+  expect(freshGuide.textContent).toContain('brew install git gh')
+  expect(freshGuide.textContent).toContain('gh auth login')
+  expect(host.querySelector('[data-testid="github-refresh-accounts"]')).not.toBeNull()
   act(() => root.unmount())
 })
