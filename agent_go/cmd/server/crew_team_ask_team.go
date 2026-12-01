@@ -625,7 +625,20 @@ func (api *StreamingAPI) executeCrewTeamAskTeamRun(
 		if next, ok := catchUpIntField(readRes["next_cursor"]); ok && next > cursor {
 			cursor = next
 		}
-		replyText := extractCatchUpReplyText(readRes["messages"])
+		replyText, notDelivered := extractCatchUpReply(readRes["messages"])
+		if replyText == "" && notDelivered != "" {
+			doneAt := time.Now().UTC()
+			durMs := doneAt.Sub(started).Milliseconds()
+			saveAsk(func(a *crewTeamAskTeamRun) {
+				a.Status = "failed"
+				a.Error = notDelivered
+				a.CompletedAt = doneAt.Format(time.RFC3339)
+				a.DurationMs = durMs
+			})
+			log.Printf("[TEAM_CATCH_UP] project=%s viewer=%s ask=%s event=ask_team_failed writer=%s reason=writer_not_delivered duration_ms=%d",
+				project, viewer, askID, writer.ID, durMs)
+			return
+		}
 		if replyText != "" {
 			doneAt := time.Now().UTC()
 			durMs := doneAt.Sub(started).Milliseconds()

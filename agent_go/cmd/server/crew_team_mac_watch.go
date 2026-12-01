@@ -714,7 +714,7 @@ func (api *StreamingAPI) deliverToMemberMacAgent(ctx context.Context, c agentCon
 			}
 			return fmt.Errorf("Your message could not be saved. Please try again.")
 		}
-		go api.appendMacAgentReply(c.ID, from, crewMemberMacOffLine)
+		go api.appendMacAgentNotice(c.ID, from, "in_progress", crewMemberMacOffLine)
 		return nil
 	}
 	if status != http.StatusOK {

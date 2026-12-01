@@ -463,3 +463,21 @@ func TestTeamPromptsFitOneAgentMessage(t *testing.T) {
 		t.Fatalf("digest prompt is %d runes; the runner message limit is %d", n, codeChatMessageMaxRune)
 	}
 }
+
+// Regression (live 1 Dec): the server's "could not take your message" notice from a Mac writer was saved as the
+// Daily team digest's answer (event=done, nothing written). Notices carry a reply status and are not answers.
+func TestCatchUpReplySkipsMacNotices(t *testing.T) {
+	notDeliveredMsg := map[string]any{"message": "The owner's agent could not take your message, so it was not delivered.", "reply_status": "blocked"}
+	stillWorking := map[string]any{"message": "Still working; I'll reply when done.", "reply_status": "in_progress"}
+	answer := map[string]any{"message": "# Team summary"}
+
+	if reply, notDelivered := extractCatchUpReply([]any{notDeliveredMsg}); reply != "" || notDelivered == "" {
+		t.Fatalf("a not-delivered notice must fail the run, not answer it: reply=%q notDelivered=%q", reply, notDelivered)
+	}
+	if reply, notDelivered := extractCatchUpReply([]any{stillWorking}); reply != "" || notDelivered != "" {
+		t.Fatalf("a progress notice must keep the run waiting: reply=%q notDelivered=%q", reply, notDelivered)
+	}
+	if reply, _ := extractCatchUpReply([]any{stillWorking, answer}); reply != "# Team summary" {
+		t.Fatalf("the real answer must be returned without the progress notice, got %q", reply)
+	}
+}

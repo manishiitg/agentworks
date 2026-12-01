@@ -316,7 +316,7 @@ func (api *StreamingAPI) deliverCrewMacWaiting(owner, project, pair string) {
 				if _, _, gone := api.heldInboxAdmission(held, heldSender(held.Args), func(agentMessageEndpoint) bool { return true }); gone {
 					notice = "This message couldn't be delivered. Please send it again."
 				}
-				err := api.appendMacAgentReply(held.Inbox, held.From, notice)
+				err := api.appendMacAgentNotice(held.Inbox, held.From, "blocked", notice)
 				if err != nil && !errors.Is(err, os.ErrNotExist) {
 					log.Printf("[CREW_MAC_WAITING] project=%s action=retry inbox=%q reason=notice_failed", project, held.Inbox)
 					stopped[queue] = true
@@ -455,7 +455,7 @@ func (api *StreamingAPI) refuseOrphanedMemberHeld(project string, people []strin
 		}
 		notice := "This agent didn't get your message: its person no longer works on their Mac in this project. Send it again to reach them where they work now."
 		if held.Inbox != "" {
-			if err := api.appendMacAgentReply(held.Inbox, held.From, notice); err != nil && !errors.Is(err, os.ErrNotExist) {
+			if err := api.appendMacAgentNotice(held.Inbox, held.From, "blocked", notice); err != nil && !errors.Is(err, os.ErrNotExist) {
 				continue
 			}
 		} else {
