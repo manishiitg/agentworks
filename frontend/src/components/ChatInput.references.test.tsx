@@ -266,9 +266,9 @@ it('shows project, Team, and linked agents before projects without filter tabs, 
   await edit('ask #maya')
   expect(labels()).toEqual(['Issue Lead', 'Team Module Manager'])
 
-  // Hidden agent surfaces only when searched.
+  // Archived (hidden) agents are excluded completely, even when searched.
   await edit('#old')
-  expect(labels()).toEqual(['Old Helper'])
+  expect(list()).toBeNull()
 
   // Tab selects the highlighted top match across multiple matches (#bill -> Billing Analyst & Billing Hub).
   await edit('Check with #bill')
