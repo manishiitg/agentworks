@@ -230,7 +230,7 @@ func (api *StreamingAPI) handleReportRun(w http.ResponseWriter, r *http.Request)
 		args = string(trimmed)
 	}
 
-	docsRoot := workshop.GetPromptDocsRoot()
+	docsRoot := fsutil.PromptDocsRoot()
 	if publication, e := readPublishedProject(r.Context(), workspacePath); e != nil {
 		http.Error(w, "Publication source unavailable; try again.", 503)
 		return
@@ -287,7 +287,7 @@ func (api *StreamingAPI) runReportScript(ctx context.Context, userID, workspaceP
 	if err != nil {
 		return map[string]any{"success": false, "error": err.Error()}
 	}
-	docsRoot := workshop.GetPromptDocsRoot()
+	docsRoot := fsutil.PromptDocsRoot()
 	cacheRel := filepath.ToSlash(filepath.Join(workspacePath, reportRunCacheFolder))
 	policyRoot, policyCache := docsRoot, cacheRel
 	if roots, bound, err := crewStorageRoots(workspacePath); bound || err != nil {

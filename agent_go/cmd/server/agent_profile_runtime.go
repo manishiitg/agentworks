@@ -23,7 +23,7 @@ import (
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/agentprofiles"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/browser"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/orchestrator"
-	stepworkflow "github.com/manishiitg/coding-agent-loop/agent_go/pkg/orchestrator/agents/workflow/step_based_workflow"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/fsutil"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/platformtools"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/projectinstructions"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/workflowkb"
@@ -693,7 +693,7 @@ func (api *StreamingAPI) resolveAgentProfileForQuery(ctx context.Context, req *Q
 	mark("initialize")
 	req.AgentProfileID = profile.ID
 	req.AgentProfileVersion = profile.Version
-	if _, sharedPrompt := workflowkb.SharedConfig(stepworkflow.GetPromptDocsRoot(), workspacePath); sharedPrompt != "" {
+	if _, sharedPrompt := workflowkb.SharedConfig(fsutil.PromptDocsRoot(), workspacePath); sharedPrompt != "" {
 		rendered += "\n\n" + sharedPrompt
 	}
 	req.AgentProfileContext = promptContext

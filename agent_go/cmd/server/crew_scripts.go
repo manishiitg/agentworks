@@ -12,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/manishiitg/coding-agent-loop/agent_go/cmd/server/services"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/fsutil"
 	workflow "github.com/manishiitg/coding-agent-loop/agent_go/pkg/orchestrator/agents/workflow/step_based_workflow"
 	"github.com/manishiitg/coding-agent-loop/workspace/workflowfiles"
 )
@@ -188,7 +189,7 @@ func (r *crewWorkflowResources) ResolveCrewScript(ctx context.Context, workspace
 		if !workflow.CrewScriptBundleFile(relative) {
 			continue
 		}
-		content, err := fs.ReadFile(workflowfiles.WorkflowFS{Docs: workflow.GetPromptDocsRoot(), Root: path.Dir(result.Root)}, path.Join("code", relative))
+		content, err := fs.ReadFile(workflowfiles.WorkflowFS{Docs: fsutil.PromptDocsRoot(), Root: path.Dir(result.Root)}, path.Join("code", relative))
 		if err != nil {
 			return result, err
 		}

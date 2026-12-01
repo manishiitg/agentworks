@@ -15,7 +15,6 @@ import (
 
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/common"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/knowledgebase"
-	stepworkflow "github.com/manishiitg/coding-agent-loop/agent_go/pkg/orchestrator/agents/workflow/step_based_workflow"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/productpolicy"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/workflowkb"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/workspaceref"
@@ -77,7 +76,7 @@ func knowledgeProjectLoad(ctx context.Context, userID, workspace string, require
 		}
 		root = workspaceref.MustParse(root).PhysicalKeepOwner(owner)
 	}
-	base, err := filepath.EvalSymlinks(stepworkflow.GetPromptDocsRoot())
+	base, err := filepath.EvalSymlinks(fsutil.PromptDocsRoot())
 	if err != nil {
 		return nil, err
 	}
@@ -439,7 +438,7 @@ func knowledgeRuntimeConfigKey(workspace string) string {
 	if workspace == "" {
 		return ""
 	}
-	base, err := filepath.EvalSymlinks(stepworkflow.GetPromptDocsRoot())
+	base, err := filepath.EvalSymlinks(fsutil.PromptDocsRoot())
 	if err != nil {
 		return ""
 	}

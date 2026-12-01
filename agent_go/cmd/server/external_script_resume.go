@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"sync"
 
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/fsutil"
 	workflow "github.com/manishiitg/coding-agent-loop/agent_go/pkg/orchestrator/agents/workflow/step_based_workflow"
 )
 
@@ -24,7 +25,7 @@ func canManagePythonResume(ctx context.Context, manifest *WorkflowManifest) bool
 func setRunResumeCapability(ctx context.Context, manifest *WorkflowManifest, workspace, folder string, metadata *RunMetadata) {
 	allowed := metadata != nil && manifest != nil && manifest.crewExecutable != nil && manifest.crewExecutable.Kind == "script" && canManagePythonResume(ctx, manifest) && metadata.Status == "failed" && len(metadata.SourceSnapshotHash) == 64 && len(metadata.InputsSnapshotHash) == 64 && externalFileGuard(ctx, false).Allows("runs/"+folder, false)
 	if allowed {
-		_, busy := pythonResumeClaims.Load(workflow.GetPromptDocsRoot() + "\x00" + workspace + "\x00" + folder)
+		_, busy := pythonResumeClaims.Load(fsutil.PromptDocsRoot() + "\x00" + workspace + "\x00" + folder)
 		allowed = !busy
 	}
 	if metadata != nil {
@@ -52,7 +53,7 @@ func (api *StreamingAPI) externalScriptResume(w http.ResponseWriter, r *http.Req
 		externalError(w, 403, "forbidden", "This run is outside this connection's folder grants.")
 		return
 	}
-	claim := workflow.GetPromptDocsRoot() + "\x00" + item.WorkspacePath + "\x00" + folder
+	claim := fsutil.PromptDocsRoot() + "\x00" + item.WorkspacePath + "\x00" + folder
 	if _, running := pythonResumeClaims.LoadOrStore(claim, true); running {
 		externalError(w, http.StatusConflict, "run_already_running", "This run is already running. Open its progress or wait for it to finish.")
 		return
@@ -71,7 +72,7 @@ func (api *StreamingAPI) externalScriptResume(w http.ResponseWriter, r *http.Req
 			return
 		}
 	}
-	resume, err := workflow.ReadPythonRunResume(workflow.GetPromptDocsRoot(), item.WorkspacePath, folder, item.Manifest.ID)
+	resume, err := workflow.ReadPythonRunResume(fsutil.PromptDocsRoot(), item.WorkspacePath, folder, item.Manifest.ID)
 	if err != nil {
 		externalError(w, 400, "resume_unavailable", err.Error())
 		return

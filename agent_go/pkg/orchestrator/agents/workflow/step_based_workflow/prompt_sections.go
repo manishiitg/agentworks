@@ -306,10 +306,7 @@ func ResolveDependencyPaths(
 //
 // ~30 callers across the workflow engine use this; change the env var, not callers.
 func GetPromptDocsRoot() string {
-	if p := os.Getenv("WORKSPACE_DOCS_PATH"); p != "" {
-		return filepath.Clean(p)
-	}
-	return "/app/workspace-docs"
+	return fsutil.PromptDocsRoot()
 }
 
 // toAbsPaths converts a slice of workspace-relative paths to absolute paths by prepending docsRoot.

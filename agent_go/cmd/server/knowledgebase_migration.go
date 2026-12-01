@@ -13,7 +13,7 @@ import (
 
 	"github.com/manishiitg/coding-agent-loop/agent_go/internal/filelock"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/knowledgebase"
-	stepworkflow "github.com/manishiitg/coding-agent-loop/agent_go/pkg/orchestrator/agents/workflow/step_based_workflow"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/fsutil"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/workflowkb"
 )
 
@@ -443,13 +443,13 @@ func knowledgeMigrationPreview(ctx context.Context, service *knowledgebase.Servi
 // Re-scan at cutover: a preview is not authority to disable other projects.
 func knowledgeMigrationConsumers(projectID string) ([]string, error) {
 	var consumers []string
-	registry, discoverErr := workflowkb.Discover(stepworkflow.GetPromptDocsRoot())
+	registry, discoverErr := workflowkb.Discover(fsutil.PromptDocsRoot())
 	if discoverErr != nil && !os.IsNotExist(discoverErr) {
 		return nil, discoverErr
 	}
 	for _, paths := range registry {
 		for _, workspace := range paths {
-			consumer, err := workflowkb.ReadManifest(stepworkflow.GetPromptDocsRoot(), workspace)
+			consumer, err := workflowkb.ReadManifest(fsutil.PromptDocsRoot(), workspace)
 			if err != nil {
 				return nil, err
 			}

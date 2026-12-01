@@ -7,7 +7,7 @@ import (
 	"testing"
 
 	"github.com/manishiitg/coding-agent-loop/agent_go/internal/agentworksproduct"
-	workflow "github.com/manishiitg/coding-agent-loop/agent_go/pkg/orchestrator/agents/workflow/step_based_workflow"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/dashboardvalidation"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/platformtools"
 	mcpagent "github.com/manishiitg/mcpagent/agent"
 	loggerv2 "github.com/manishiitg/mcpagent/logger/v2"
@@ -50,7 +50,7 @@ func logDashboardCatalogFootprints(t *testing.T, api *StreamingAPI) {
 		} else if err := api.registerShareLinkTools(reg, "owner", root); err != nil {
 			t.Fatal(err)
 		}
-		if err := workflow.RegisterHTMLReportTools(reg, root, loggerv2.NewNoop(), func(context.Context, string) (string, error) { return "", nil }, workflow.ReportHTMLValidationHooks{}); err != nil {
+		if err := dashboardvalidation.RegisterHTMLReportTools(reg, root, loggerv2.NewNoop(), func(context.Context, string) (string, error) { return "", nil }, dashboardvalidation.ReportHTMLValidationHooks{}); err != nil {
 			t.Fatal(err)
 		}
 		if err := api.registerReportPreviewTool(reg, "catalog-fixture", "owner", root); err != nil {

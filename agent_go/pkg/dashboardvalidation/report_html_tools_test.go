@@ -1,4 +1,4 @@
-package step_based_workflow
+package dashboardvalidation
 
 import (
 	"context"
@@ -6,7 +6,29 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+
+	loggerv2 "github.com/manishiitg/mcpagent/logger/v2"
 )
+
+
+type testRecordedTool struct {
+	Execute func(context.Context, map[string]interface{}) (string, error)
+}
+
+type testToolRegistrar struct {
+	tools map[string]testRecordedTool
+}
+
+func newWorkshopDefinitionDraft() *testToolRegistrar {
+	return &testToolRegistrar{tools: map[string]testRecordedTool{}}
+}
+
+func (r *testToolRegistrar) RegisterCustomTool(name, _ string, _ map[string]interface{}, exec func(context.Context, map[string]interface{}) (string, error), _ string) error {
+	r.tools[name] = testRecordedTool{Execute: exec}
+	return nil
+}
+
+func workshopToolTestLogger() loggerv2.Logger { return loggerv2.NewNoop() }
 
 func reportToolReadFile(files map[string]string) func(context.Context, string) (string, error) {
 	return func(_ context.Context, path string) (string, error) {
@@ -23,7 +45,7 @@ func validateReport(t *testing.T, html string, hooks ReportHTMLValidationHooks) 
 	agent := newWorkshopDefinitionDraft()
 	const workspace = "Workflow/demo"
 	files := map[string]string{"Workflow/demo/db/reports/index.html": html}
-	if err := registerHTMLReportTools(agent, workspace, workshopToolTestLogger{}, reportToolReadFile(files), hooks); err != nil {
+	if err := registerHTMLReportTools(agent, workspace, workshopToolTestLogger(), reportToolReadFile(files), hooks); err != nil {
 		t.Fatalf("registerHTMLReportTools: %v", err)
 	}
 	tool := agent.tools["validate_report_html"]
@@ -55,7 +77,7 @@ func TestValidateHTMLReportAcceptsAnotherReportDocument(t *testing.T) {
 	files := map[string]string{
 		"Workflow/demo/db/reports/tasks.html": "<!doctype html><html><head><title>Tasks</title></head><body>OK</body></html>",
 	}
-	if err := registerHTMLReportTools(agent, workspace, workshopToolTestLogger{}, reportToolReadFile(files), ReportHTMLValidationHooks{}); err != nil {
+	if err := registerHTMLReportTools(agent, workspace, workshopToolTestLogger(), reportToolReadFile(files), ReportHTMLValidationHooks{}); err != nil {
 		t.Fatal(err)
 	}
 	result, err := agent.tools["validate_report_html"].Execute(context.Background(), map[string]interface{}{"document_path": "db/reports/tasks.html"})

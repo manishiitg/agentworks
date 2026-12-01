@@ -4,6 +4,7 @@ import (
 	"log"
 	"time"
 
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/fsutil"
 	workflow "github.com/manishiitg/coding-agent-loop/agent_go/pkg/orchestrator/agents/workflow/step_based_workflow"
 	"github.com/manishiitg/coding-agent-loop/workspace/workflowfiles"
 )
@@ -19,7 +20,7 @@ func (api *StreamingAPI) cleanupExpiredPythonAgentSessions(now time.Time) {
 		if binding.Kind != "script" {
 			continue
 		}
-		view := workflowfiles.WorkflowFS{Docs: workflow.GetPromptDocsRoot(), Root: binding.Root}
+		view := workflowfiles.WorkflowFS{Docs: fsutil.PromptDocsRoot(), Root: binding.Root}
 		folders, err := view.ReadDir("runs")
 		if err != nil {
 			continue
@@ -28,11 +29,11 @@ func (api *StreamingAPI) cleanupExpiredPythonAgentSessions(now time.Time) {
 			if !folder.IsDir() {
 				continue
 			}
-			claim := workflow.GetPromptDocsRoot() + "\x00" + binding.Root + "\x00" + folder.Name()
+			claim := fsutil.PromptDocsRoot() + "\x00" + binding.Root + "\x00" + folder.Name()
 			if _, busy := pythonResumeClaims.LoadOrStore(claim, true); busy {
 				continue
 			}
-			_, err := workflow.ExpireFailedPythonAgentSessions(workflow.GetPromptDocsRoot(), binding.Root, folder.Name(), now)
+			_, err := workflow.ExpireFailedPythonAgentSessions(fsutil.PromptDocsRoot(), binding.Root, folder.Name(), now)
 			pythonResumeClaims.Delete(claim)
 			if err != nil {
 				log.Printf("[PYTHON_AGENT_RETENTION] workflow=%s run=%s cleanup_error=%q", binding.ID, folder.Name(), err)
