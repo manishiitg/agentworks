@@ -22,16 +22,15 @@ build_ssh() {
     "${BUILD_USER:-root}@${BUILD_HOST:?set BUILD_HOST in the private deployments/deploy.env}" "$@"
 }
 
-# DEPLOY_BRANCH chooses what a deploy ships: main (default) or dev, the shared integration branch of this repository.
+# DEPLOY_BRANCH chooses what a deploy ships: only main is supported (dev is retired).
 deploy_branch() {
   case "${DEPLOY_BRANCH:-main}" in
-    main|dev) printf '%s\n' "${DEPLOY_BRANCH:-main}" ;;
-    *) echo "DEPLOY_BRANCH must be main or dev (got '${DEPLOY_BRANCH}')" >&2; return 1 ;;
+    main) printf 'main\n' ;;
+    *) echo "DEPLOY_BRANCH must be main (got '${DEPLOY_BRANCH}'; dev is retired)" >&2; return 1 ;;
   esac
 }
 
-# branch_ref <dir>: origin/<DEPLOY_BRANCH> of that checkout (fetched when missing), so a dev deploy never passes a main-only
-# revision as dev.
+# branch_ref <dir>: origin/<DEPLOY_BRANCH> of that checkout (fetched when missing).
 branch_ref() {
   local branch
   branch="$(deploy_branch)" || return 1

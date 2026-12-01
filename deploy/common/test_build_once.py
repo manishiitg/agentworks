@@ -87,33 +87,16 @@ class ChosenBuildTest(unittest.TestCase):
         self.assertIn("not an ancestor of origin/main", result.stderr)
         self.assertEqual(result.stdout.strip(), "")
 
-    def test_dev_deploy_needs_dev_in_this_repository(self):
-        # Review of PR 1540: without origin/dev the app fell back to origin/main, so a main-only build passed as dev.
+    def test_dev_deploy_branch_is_refused(self):
+        # dev is retired (26 Nov): only main may be deployed.
         result = self.run_deploy_lib('DEPLOY_BRANCH=dev DEPLOY_BUILD=11111111 ensure_prebuilt_build')
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("origin/dev", result.stderr)
+        self.assertIn("DEPLOY_BRANCH must be main", result.stderr)
         self.assertEqual(result.stdout.strip(), "")
-        # A pinned app commit takes the other path (no fetch first) and is refused the same way.
         pin = f'DEPLOY_SHA_MCP_AGENT_BUILDER_GO={self.good["mcp-agent-builder-go"]}'
         result = self.run_deploy_lib(f'DEPLOY_BRANCH=dev; {pin}; commit_on_branch "{self.root}/mcp-agent-builder-go" "${{DEPLOY_SHA_MCP_AGENT_BUILDER_GO}}"')
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("no origin/dev", result.stderr)
-        app = self.root / "mcp-agent-builder-go"
-        git(app, "push", "-q", "origin", "origin/main:refs/heads/dev")
-        result = self.run_deploy_lib('DEPLOY_BRANCH=dev DEPLOY_BUILD=11111111 ensure_prebuilt_build')
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stdout.strip(), "11111111-20261001000000")
-        # Review of PR 1552: a `--single-branch --branch main` clone maps only main, so `git fetch origin dev` made no origin/dev.
-        origin = git(app, "remote", "get-url", "origin")
-        shutil.move(app / "deploy", self.root / "deploy-kept")
-        shutil.rmtree(app)
-        git(self.root, "clone", "-q", "--single-branch", "--branch", "main", origin, str(app))
-        shutil.move(self.root / "deploy-kept", app / "deploy")
-        result = self.run_deploy_lib(f'DEPLOY_BRANCH=dev; {pin}; commit_on_branch "{app}" "${{DEPLOY_SHA_MCP_AGENT_BUILDER_GO}}"')
-        self.assertEqual(result.returncode, 0, result.stderr)
-        git(app, "update-ref", "-d", "refs/remotes/origin/dev")
-        result = self.run_deploy_lib('DEPLOY_BRANCH=dev DEPLOY_BUILD=11111111 ensure_prebuilt_build')
-        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("DEPLOY_BRANCH must be main", result.stderr)
 
     def test_older_commit_plus_a_change_already_on_main_may_ship_but_nothing_unlanded(self):
         # 7 Nov: a server could not take main's newest work, and finished fixes had no route to it.

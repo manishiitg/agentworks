@@ -1363,13 +1363,9 @@ func runServer(cmd *cobra.Command, args []string) {
 	// WhatsApp is for the local Mac app only (owner, 30 Nov): a server runs no WhatsApp service, so it offers
 	// no routes, panel row or chat tool.
 	if IsLocalMode() && whatsappEnabled != "false" && whatsappEnabled != "0" {
-		sessionDir := os.Getenv("WHATSAPP_SESSION_DIR")
+		sessionDir := strings.TrimSpace(os.Getenv("WHATSAPP_SESSION_DIR"))
 		if sessionDir == "" {
-			if legacyDBPath := strings.TrimSpace(os.Getenv("WHATSAPP_SESSION_DB")); legacyDBPath != "" {
-				sessionDir = filepath.Join(filepath.Dir(legacyDBPath), "whatsapp-sessions")
-			} else {
-				sessionDir = filepath.Join(fsutil.WorkspaceDocsRoot(), "config", "whatsapp-sessions")
-			}
+			sessionDir = filepath.Join(fsutil.WorkspaceDocsRoot(), "config", "whatsapp-sessions")
 		}
 		whatsappManager := services.NewWhatsAppServiceManager(sessionDir)
 		whatsappManager.SetWorkflowAccessFunc(api.checkWhatsAppWorkflowAccess)
