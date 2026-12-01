@@ -420,6 +420,7 @@ func (api *StreamingAPI) desktopCrewRelaySession(ctx context.Context, connection
 		case "team.changed":
 			// Someone's change to a Team's shared files or record landed on the server: sync now (crew_team_push.go), and
 			// this Mac's open Team tab for it reads again. Only that Team syncs.
+			invalidateDesktopProxyCache(owner, connectionID)
 			crewTeamWakeFor(msg.Project, true)
 			if local := crewLocalCopyOf(msg.Project); local != "" {
 				markCrewAccessCacheStale(local, msg.Project)
@@ -432,6 +433,7 @@ func (api *StreamingAPI) desktopCrewRelaySession(ctx context.Context, connection
 			}
 		case "team.busy":
 			// Team presence or an explicit activity post changed: refresh its existing views.
+			invalidateDesktopProxyCache(owner, connectionID)
 			noteCrewTeamBusy(msg.Project)
 		case "resume":
 			if local != "" && msg.Conversation != "" {

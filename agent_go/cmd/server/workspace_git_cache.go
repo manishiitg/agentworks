@@ -49,6 +49,7 @@ type workspaceGitWatch struct {
 	wideLogAt time.Time
 
 	listChanges, listRead uint64 // the checkout list is fresh while these match
+	looseChanges          uint64 // bumps on changes outside known checkouts or structural layout edits
 	list                  []string
 	listMore              bool
 	listAt                time.Time
@@ -152,7 +153,7 @@ func workspaceGitWatchFor(root string) *workspaceGitWatch {
 		w.mu.Unlock()
 		return w
 	}
-	w := &workspaceGitWatch{root: root, gen: workspaceGitWatchGen.Add(1), lastUsed: now, repos: map[string]*workspaceGitCached{}, listChanges: 1}
+	w := &workspaceGitWatch{root: root, gen: workspaceGitWatchGen.Add(1), lastUsed: now, repos: map[string]*workspaceGitCached{}, listChanges: 1, looseChanges: 1}
 	fw, err := newCrewTeamWatcher(root, w)
 	if err != nil {
 		log.Printf("[WORKSPACE_GIT] event=watch_off reason=%q", err)
@@ -251,13 +252,24 @@ func (w *workspaceGitWatch) note(name string, structural bool) {
 	var probes []ignoreProbe
 
 	w.mu.Lock()
+	looseBumped := false
 	if structural {
 		if rel, err := filepath.Rel(w.root, name); err == nil && strings.Count(filepath.ToSlash(rel), "/") < workspaceGitListDepth {
 			w.listChanges++
+			w.looseChanges++
+			looseBumped = true
 		}
 	}
+	insideKnownRepo := false
 	marked := 0
 	for dir, c := range w.repos {
+		if workspaceGitUnder(name, dir) || (c.common != "" && workspaceGitUnder(name, c.common)) || (c.gitDir != "" && workspaceGitUnder(name, c.gitDir)) {
+			insideKnownRepo = true
+			if structural && !looseBumped && (name == dir || filepath.Base(name) == ".git") {
+				w.looseChanges++
+				looseBumped = true
+			}
+		}
 		if !workspaceGitChangeAffects(dir, c, name) {
 			continue
 		}
@@ -298,6 +310,9 @@ func (w *workspaceGitWatch) note(name string, structural bool) {
 			continue
 		}
 		probes = append(probes, ignoreProbe{dir: dir, rel: rel})
+	}
+	if !looseBumped && (!insideKnownRepo || name == w.root || name == filepath.Join(w.root, ".gitignore")) {
+		w.looseChanges++
 	}
 	if marked > 3 {
 		w.logWide("change", name, marked)
@@ -390,11 +405,18 @@ func (w *workspaceGitWatch) rescan(name string) {
 	var probes []dirProbe
 
 	w.mu.Lock()
+	looseBumped := false
 	if rel, err := filepath.Rel(w.root, name); err == nil && strings.Count(filepath.ToSlash(rel), "/") < workspaceGitListDepth {
 		w.listChanges++ // a checkout may have been added or removed below it
+		w.looseChanges++
+		looseBumped = true
 	}
+	insideKnownRepo := false
 	marked := 0
 	for dir, c := range w.repos {
+		if workspaceGitUnder(name, dir) || (c.common != "" && workspaceGitUnder(name, c.common)) || (c.gitDir != "" && workspaceGitUnder(name, c.gitDir)) {
+			insideKnownRepo = true
+		}
 		affects := workspaceGitUnder(dir, name) || workspaceGitChangeAffects(dir, c, name) ||
 			(c.common != "" && workspaceGitUnder(c.common, name)) || (c.gitDir != "" && workspaceGitUnder(c.gitDir, name))
 		if !affects {
@@ -418,6 +440,9 @@ func (w *workspaceGitWatch) rescan(name string) {
 		c.clearIgnoreCache()
 		c.changes++
 		marked++
+	}
+	if !looseBumped && (!insideKnownRepo || name == w.root) {
+		w.looseChanges++
 	}
 	if marked > 3 {
 		w.logWide("rescan", name, marked)
@@ -455,6 +480,7 @@ func (w *workspaceGitWatch) overflow() {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.listChanges++
+	w.looseChanges++
 	for _, c := range w.repos {
 		c.clearIgnoreCache()
 		c.changes++
@@ -470,6 +496,7 @@ func workspaceGitListChanged(dir string) {
 		w.mu.Lock()
 		if workspaceGitUnder(dir, w.root) || workspaceGitUnder(w.root, dir) {
 			w.listChanges++
+			w.looseChanges++
 		}
 		w.mu.Unlock()
 		return true
@@ -553,6 +580,16 @@ func (c crewSnapshotWatch) Located(dir, gitDir, common string) {
 		}
 		e.gitDir, e.common = filepath.Clean(gitDir), filepath.Clean(common)
 	}
+}
+
+func (c crewSnapshotWatch) LooseToken() (uint64, bool) {
+	w := c.w
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.closed {
+		return 0, false
+	}
+	return w.gen<<40 | w.looseChanges, true
 }
 
 func (c crewSnapshotWatch) Settle() {

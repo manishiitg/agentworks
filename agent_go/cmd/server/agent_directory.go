@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 )
 
 // The browser and Builder tools use the same caller-authorized directory.
@@ -20,7 +21,8 @@ func (api *StreamingAPI) handleAgentDirectory(w http.ResponseWriter, r *http.Req
 		return
 	}
 	ctx := r.Context()
-	if project := strings.TrimSpace(r.URL.Query().Get("crew")); project != "" {
+	project := strings.TrimSpace(r.URL.Query().Get("crew"))
+	if project != "" {
 		root := crewProjectRootByID(project)
 		if root == "" {
 			log.Printf("[AGENT_DIRECTORY] event=refused project=%s user=%s reason=not_found", project, sanitizeUserIDForPath(claims.UserID))
@@ -53,27 +55,36 @@ func (api *StreamingAPI) handleAgentDirectory(w http.ResponseWriter, r *http.Req
 		externalJSON(w, out)
 		return
 	}
-	out, err := listAgentDirectory(ctx, claims, api)
-	if err != nil {
-		externalError(w, http.StatusServiceUnavailable, "directory_unavailable", "Could not load your agents. Try again.")
-		return
+	view := r.URL.Query().Get("view")
+	query := r.URL.Query().Get("query")
+	if view == "message" {
+		ctx = withDirectorySkipRelays(ctx)
 	}
-	w.Header().Set("Cache-Control", "no-store")
-	filterAgentDirectory(out, r.URL.Query().Get("query"))
-	// "Message other agents" (owner, 3 Nov): your own agents, agents others published, and Crews you own or that are
-	// shared with you (Everyone or you by name) with their shared agents. Not every Goal or Flow you can open.
-	if r.URL.Query().Get("view") == "message" {
-		if list, ok := out["agents"].([]map[string]interface{}); ok {
-			kept := list[:0]
-			for _, row := range list {
-				if kind, _ := row["kind"].(string); kind != "goal" && kind != "relay" {
-					kept = append(kept, row)
-				}
-			}
-			out["agents"] = kept
+	rWithCtx := r.WithContext(ctx)
+	sharedKey := strings.Join([]string{"agent_directory", claims.UserID, project, view, query}, "\x00")
+	writeSharedRead(w, rWithCtx, sharedKey, func(outW http.ResponseWriter, req *http.Request) {
+		out, err := listAgentDirectory(req.Context(), claims, api)
+		if err != nil {
+			externalError(outW, http.StatusServiceUnavailable, "directory_unavailable", "Could not load your agents. Try again.")
+			return
 		}
-	}
-	externalJSON(w, out)
+		outW.Header().Set("Cache-Control", "no-store")
+		filterAgentDirectory(out, query)
+		// "Message other agents" (owner, 3 Nov): your own agents, agents others published, and Crews you own or that are
+		// shared with you (Everyone or you by name) with their shared agents. Not every Goal or Flow you can open.
+		if view == "message" {
+			if list, ok := out["agents"].([]map[string]interface{}); ok {
+				kept := list[:0]
+				for _, row := range list {
+					if kind, _ := row["kind"].(string); kind != "goal" && kind != "relay" {
+						kept = append(kept, row)
+					}
+				}
+				out["agents"] = kept
+			}
+		}
+		externalJSON(outW, out)
+	})
 }
 
 // listAgentDirectory is the one list of agents a person can use (PLAT-861-297, owner 2026-10-20: "all should be a
@@ -83,12 +94,22 @@ func (api *StreamingAPI) handleAgentDirectory(w http.ResponseWriter, r *http.Req
 // Crew agent's new network message on the Mac, checked against its own list).
 // directoryThisCrewKey carries the folder of the Crew whose agent is asking, so the list can say which Crew is "this" one.
 type directoryThisCrewKey struct{}
+type directorySkipRelaysKey struct{}
 
 func withDirectoryThisCrew(ctx context.Context, crewPath string) context.Context {
 	if strings.TrimSpace(crewPath) == "" {
 		return ctx
 	}
 	return context.WithValue(ctx, directoryThisCrewKey{}, crewPath)
+}
+
+func withDirectorySkipRelays(ctx context.Context) context.Context {
+	return context.WithValue(ctx, directorySkipRelaysKey{}, true)
+}
+
+func directorySkipsRelays(ctx context.Context) bool {
+	skip, _ := ctx.Value(directorySkipRelaysKey{}).(bool)
+	return skip
 }
 
 // directoryRelationRank orders the Crew rows: the Crew the agent works in, then the person's own, their Teams', then the rest.
@@ -127,7 +148,32 @@ func listAgentDirectory(ctx context.Context, claims *UserClaims, apis ...*Stream
 	// Asked from inside a Crew, only this Crew, its Team and the Crews linked to it are listed, with their agents
 	// (owner, 7 and 19 Nov). Over MCP from outside a Crew there is no "here" and nothing changes.
 	reach, _ := crewReachFrom(ctx, here)
-	for _, crew := range crews {
+	type cachedTeam struct {
+		team crewTeam
+		err  error
+	}
+	var teamCacheMu sync.Mutex
+	teamCache := make(map[string]cachedTeam, len(crews))
+	getTeam := func(projectID string) (crewTeam, error) {
+		teamCacheMu.Lock()
+		if cached, ok := teamCache[projectID]; ok {
+			teamCacheMu.Unlock()
+			return cached.team, cached.err
+		}
+		teamCacheMu.Unlock()
+		team, err := readCrewTeam(projectID)
+		teamCacheMu.Lock()
+		teamCache[projectID] = cachedTeam{team: team, err: err}
+		teamCacheMu.Unlock()
+		return team, err
+	}
+	type crewDirSlice struct {
+		rows     []map[string]interface{}
+		thisCrew string
+		err      error
+	}
+	crewResults := make([]crewDirSlice, len(crews))
+	processCrew := func(idx int, crew map[string]interface{}) {
 		id, _ := crew["id"].(string)
 		profileID, _ := crew["profile_id"].(string)
 		crewPath, _ := crew["workspace_path"].(string)
@@ -139,22 +185,23 @@ func listAgentDirectory(ctx context.Context, claims *UserClaims, apis ...*Stream
 		if crewOwner, ok := crewProjectOwnerID(crewPath); ok {
 			owner = crewOwner
 		}
+		owned := crewProjectOwnedByCallerStrict(claims.UserID, crewPath)
+		// A co-owner of a server project lists its chats like the main owner (#4774); Users do not.
+		builds := owned || profileID == crewProfileID && crewLivesOnServer(id) && crewSeatBuilder(crewPath, claims.UserID)
+		team, teamErr := getTeam(id)
+		inTeam := !IsLocalMode() && teamErr == nil && crewTeamAgentsVisible(team, claims.UserID) && team.OwnerID == owner
+		// Evaluate reach BEFORE reading crew functions or chats so out-of-reach
+		// crews perform zero extra workspace reads.
+		if reach != nil && (builds || inTeam) && !reach.crew(crewPath, id) {
+			return
+		}
 		target := triggerTarget{Kind: triggerCallerCrew, Path: crewPath, Label: name, CrewID: id, CrewProfile: profileID, CrewOwner: owner}
 		functions, _ := readCrewFunctions(ctx, target)
 		kind := "crew"
-
 		row := map[string]interface{}{
 			"kind": kind, "type": "Crew", "presence": "Runs when called", "delivery_mode": "on_request", "id": "workspace:" + profileID + ":" + id, "crew_id": id, "name": name, "owner": crew["owner"],
 			"your_access": crew["access"], "description": crew["description"], "functions": agentDirectoryFunctions(functions),
 			"reach": crewDirectoryReach(false),
-		}
-		owned := crewProjectOwnedByCallerStrict(claims.UserID, crewPath)
-		// A co-owner of a server project lists its chats like the main owner (#4774); Users do not.
-		builds := owned || profileID == crewProfileID && crewLivesOnServer(id) && crewSeatBuilder(crewPath, claims.UserID)
-		team, teamErr := readCrewTeam(id)
-		inTeam := !IsLocalMode() && teamErr == nil && crewTeamAgentsVisible(team, claims.UserID) && team.OwnerID == owner
-		if reach != nil && (builds || inTeam) && !reach.crew(crewPath, id) {
-			continue
 		}
 		// How this Crew relates to the person (backend decides): the Crew the asking agent works in, one they own, one whose
 		// Team they are in, or one shared with them (owner, 7 Nov).
@@ -165,8 +212,9 @@ func listAgentDirectory(ctx context.Context, claims *UserClaims, apis ...*Stream
 		if owned {
 			relation = "yours"
 		}
+		localThisCrew := ""
 		if here != "" && canonicalCrewWorkspaceRoot(crewPath) == canonicalCrewWorkspaceRoot(here) {
-			relation, thisCrew = "this_crew", id
+			relation, localThisCrew = "this_crew", id
 		}
 		row["relation"] = relation
 		// Team reach filters other people, never the owner's own ordinary tabs.
@@ -177,13 +225,15 @@ func listAgentDirectory(ctx context.Context, claims *UserClaims, apis ...*Stream
 				chats = append(chats, map[string]interface{}{"chat_id": agent.ID, "name": agent.Name, "target": agent.Address, "owner_name": agent.Person, "place": agent.Place, "can_write": false})
 			}
 			row["chats"] = chats
-			agents = append(agents, row)
-			continue
+			crewResults[idx] = crewDirSlice{rows: []map[string]interface{}{row}, thisCrew: localThisCrew}
+			return
 		}
+		var outRows []map[string]interface{}
 		if builds {
 			tabs, err := crewOwnerChatRecords(ctx, claims.UserID, profileID, id, crewPath)
 			if err != nil {
-				return nil, err
+				crewResults[idx] = crewDirSlice{err: err}
+				return
 			}
 			chats := []map[string]interface{}{}
 			hostedListed, hostedHidden := 0, 0
@@ -202,7 +252,7 @@ func listAgentDirectory(ctx context.Context, claims *UserClaims, apis ...*Stream
 						if online {
 							presence, mode = "Wakes now", "live"
 						}
-						agents = append(agents, map[string]interface{}{"kind": "connected_agent", "id": address, "target": address, "agent_id": registered.ID, "owner_id": tab.OwnerID, "chat_id": record.ConversationKey, "crew_id": record.ResourceID, "name": crewDirectoryChatName(tab), "purpose": tab.Identity.Purpose, "examples": tab.Identity.Examples, "yours": true, "online": online, "presence": presence, "delivery_mode": mode, "reach": "Reply in the returned inbox_id"})
+						outRows = append(outRows, map[string]interface{}{"kind": "connected_agent", "id": address, "target": address, "agent_id": registered.ID, "owner_id": tab.OwnerID, "chat_id": record.ConversationKey, "crew_id": record.ResourceID, "name": crewDirectoryChatName(tab), "purpose": tab.Identity.Purpose, "examples": tab.Identity.Examples, "yours": true, "online": online, "presence": presence, "delivery_mode": mode, "reach": "Reply in the returned inbox_id"})
 					} else {
 						hostedHidden++
 					}
@@ -211,7 +261,7 @@ func listAgentDirectory(ctx context.Context, claims *UserClaims, apis ...*Stream
 					// The same rule as crewSeatReaches, from the menu rows already read for this person.
 					// Another builder's agent this person sees in the menu: messageable by its address (#4774).
 					address := bridgeChatAddress(tab.OwnerID, profileID, id, tab.Record.ConversationKey)
-					agents = append(agents, map[string]interface{}{"kind": "connected_agent", "id": address, "target": address, "owner_id": tab.OwnerID, "owner": crewOwnerDisplayName(tab.OwnerID), "chat_id": tab.Record.ConversationKey, "crew_id": id, "crew_name": name, "name": crewDirectoryChatName(tab), "purpose": tab.Identity.Purpose, "examples": tab.Identity.Examples, "yours": false, "presence": "Runs when called", "delivery_mode": "on_request", "reach": "messages action=send(target=<id>); it answers in the returned inbox_id"})
+					outRows = append(outRows, map[string]interface{}{"kind": "connected_agent", "id": address, "target": address, "owner_id": tab.OwnerID, "owner": crewOwnerDisplayName(tab.OwnerID), "chat_id": tab.Record.ConversationKey, "crew_id": id, "crew_name": name, "name": crewDirectoryChatName(tab), "purpose": tab.Identity.Purpose, "examples": tab.Identity.Examples, "yours": false, "presence": "Runs when called", "delivery_mode": "on_request", "reach": "messages action=send(target=<id>); it answers in the returned inbox_id"})
 				}
 				chats = append(chats, map[string]interface{}{"target": bridgeChatAddress(tab.OwnerID, profileID, id, tab.Record.ConversationKey), "chat_id": tab.Record.ConversationKey, "name": crewDirectoryChatName(tab), "purpose": tab.Identity.Purpose, "examples": tab.Identity.Examples, "owner_name": shareOwnerLabel(tab.OwnerID), "can_write": tab.OwnerID == claims.UserID, "is_default_agent": tab.Record.IsDefaultAgent, "shared_by": crewPersonShortName(tab.OwnerID), "yours": tab.OwnerID == claims.UserID, "function_agent": crewFunctionTabKey(tab.Record.ConversationKey)})
 			}
@@ -220,23 +270,52 @@ func listAgentDirectory(ctx context.Context, claims *UserClaims, apis ...*Stream
 		} else {
 			selected, err := crewShareAgents(ctx, claims.UserID, crewPath, false)
 			if err != nil {
-				return nil, err
+				crewResults[idx] = crewDirSlice{err: err}
+				return
 			}
 			row["chats"] = selected
 		}
 		row["reach"] = crewDirectoryReach(true)
-		agents = append(agents, row)
+		outRows = append(outRows, row)
 		if !builds {
 			for _, agent := range row["chats"].([]sharedCrewAgent) {
-				agents = append(agents, map[string]any{"kind": "crew_agent", "type": "Project agent", "id": "workspace:" + profileID + ":" + id + "/agent/" + agent.ChatID, "target": "", "crew_id": id, "chat_id": agent.ChatID, "name": agent.Name, "crew_name": name, "relation": relation, "shared_by": crewPersonShortName(agent.tab.OwnerID), "purpose": agent.Purpose, "examples": agent.Examples, "presence": "Runs when called", "your_access": "run", "reach": "Use the product Ask entry point, or discover this agent's AgentBridge address for a peer message."})
+				outRows = append(outRows, map[string]any{"kind": "crew_agent", "type": "Project agent", "id": "workspace:" + profileID + ":" + id + "/agent/" + agent.ChatID, "target": "", "crew_id": id, "chat_id": agent.ChatID, "name": agent.Name, "crew_name": name, "relation": relation, "shared_by": crewPersonShortName(agent.tab.OwnerID), "purpose": agent.Purpose, "examples": agent.Examples, "presence": "Runs when called", "your_access": "run", "reach": "Use the product Ask entry point, or discover this agent's AgentBridge address for a peer message."})
 			}
 		}
+		crewResults[idx] = crewDirSlice{rows: outRows, thisCrew: localThisCrew}
+	}
+	if len(crews) <= 1 {
+		for i, crew := range crews {
+			processCrew(i, crew)
+		}
+	} else {
+		sem := make(chan struct{}, 6)
+		var wg sync.WaitGroup
+		for i, crew := range crews {
+			wg.Add(1)
+			go func(idx int, c map[string]interface{}) {
+				defer wg.Done()
+				sem <- struct{}{}
+				defer func() { <-sem }()
+				processCrew(idx, c)
+			}(i, crew)
+		}
+		wg.Wait()
+	}
+	for _, res := range crewResults {
+		if res.err != nil {
+			return nil, res.err
+		}
+		if res.thisCrew != "" {
+			thisCrew = res.thisCrew
+		}
+		agents = append(agents, res.rows...)
 	}
 	// Agents shared from Crews on their owners' Macs, for the people in each agent's audience (PLAT-856-509).
 	if !IsLocalMode() {
 		for _, row := range macSharedAgentRows(claims.UserID) {
 			project, _ := row["crew_id"].(string)
-			if t, err := readCrewTeam(project); err == nil && t.On && t.member(claims.UserID) {
+			if t, err := getTeam(project); err == nil && t.On && t.member(claims.UserID) {
 				continue
 			}
 			agents = append(agents, row)
@@ -247,28 +326,30 @@ func listAgentDirectory(ctx context.Context, claims *UserClaims, apis ...*Stream
 	if viewer := crewTeamViewer(ctx, claims.UserID); viewer != claims.UserID {
 		agents = append(agents, crewTeamBridgeDirectoryItems(ctx, viewer)...)
 	}
-	discovered, err := DiscoverWorkflowManifests(ctx)
-	if err != nil {
-		return nil, err
-	}
-	for _, workflow := range filterWorkflowManifestsForUser(claims, discovered) {
-		manifest := workflow.Manifest
-		// Old workflow projects are no longer listed as Goals (owner, 19 Nov); Relays stay.
-		if !manifestIsRelay(manifest) {
-			continue
+	if !directorySkipsRelays(ctx) {
+		discovered, err := workflowManifests.discover(ctx, 5*time.Second)
+		if err != nil {
+			return nil, err
 		}
-		access := "run"
-		if workflow.MyAccess == WorkflowAccessOwner {
-			access = "owner"
-		} else if workflow.MyAccess == WorkflowAccessWrite {
-			access = "editor"
+		for _, workflow := range filterWorkflowManifestsForUser(claims, discovered) {
+			manifest := workflow.Manifest
+			// Old workflow projects are no longer listed as Goals (owner, 19 Nov); Relays stay.
+			if !manifestIsRelay(manifest) {
+				continue
+			}
+			access := "run"
+			if workflow.MyAccess == WorkflowAccessOwner {
+				access = "owner"
+			} else if workflow.MyAccess == WorkflowAccessWrite {
+				access = "editor"
+			}
+			row := map[string]interface{}{
+				"kind": "relay", "type": "Relay", "presence": "Runs when called", "delivery_mode": "on_request", "id": "workflow:" + manifest.ID, "workflow_id": manifest.ID, "name": firstNonEmptyTrimmed(manifest.Label, workflow.WorkspacePath),
+				"your_access": access, "description": strings.TrimSpace(manifest.Description), "functions": agentDirectoryFunctions(workflowFunctions(manifest)),
+				"reach": "functions action=call(target=<id>, function=<name>)",
+			}
+			agents = append(agents, row)
 		}
-		row := map[string]interface{}{
-			"kind": "relay", "type": "Relay", "presence": "Runs when called", "delivery_mode": "on_request", "id": "workflow:" + manifest.ID, "workflow_id": manifest.ID, "name": firstNonEmptyTrimmed(manifest.Label, workflow.WorkspacePath),
-			"your_access": access, "description": strings.TrimSpace(manifest.Description), "functions": agentDirectoryFunctions(workflowFunctions(manifest)),
-			"reach": "functions action=call(target=<id>, function=<name>)",
-		}
-		agents = append(agents, row)
 	}
 	connected, err := listNamedMessageAgents(ctx, claims.UserID)
 	if err == nil {
@@ -287,45 +368,59 @@ func listAgentDirectory(ctx context.Context, claims *UserClaims, apis ...*Stream
 	agents = uniqueAgentDirectoryItems(agents)
 	projectAgentLabels(agents)
 	// Hiding is the caller's preference, not the agent owner's sharing policy.
-	registryPath := productConversationRegistryPath(claims.UserID)
-	registryMu := productConversationRegistryMutex(registryPath)
-	registryMu.Lock()
-	preferences, preferenceErr := defaultProductConversationRegistryStore().loadDocument(ctx, registryPath)
-	registryMu.Unlock()
+	// Reuse the request-scoped agentDirectorySource when StreamingAPI is present
+	// so the caller's conversation registry is only loaded once per request.
+	var (
+		preferences   productConversationRegistryDocument
+		preferenceErr error
+		dirSource     agentInfoDirectorySource
+		hasDirSource  bool
+	)
+	if len(apis) > 0 && apis[0] != nil {
+		dirSource, preferenceErr = apis[0].agentDirectorySource(ctx, claims.UserID)
+		if preferenceErr == nil {
+			preferences = dirSource.Document
+			hasDirSource = true
+		}
+	} else {
+		registryPath := productConversationRegistryPath(claims.UserID)
+		registryMu := productConversationRegistryMutex(registryPath)
+		registryMu.Lock()
+		preferences, preferenceErr = defaultProductConversationRegistryStore().loadDocument(ctx, registryPath)
+		registryMu.Unlock()
+	}
 	if preferenceErr == nil {
 		annotateDirectoryHiddenAgents(agents, preferences, desktopMachineID())
 	}
 	appCrews := map[string]string{}
 	if len(apis) > 0 && apis[0] != nil {
 		apis[0].annotateAgentRuntimeInfo(ctx, claims.UserID, agents)
-		if IsLocalMode() {
-			if source, err := apis[0].agentDirectorySource(ctx, claims.UserID); err == nil {
-				agents = mergeOwnAppChatRows(agents, source.Document.Entries, desktopMachineID())
-				projectAgentLabels(agents)
-				appChats := map[string]string{}
-				for _, record := range source.Document.Entries {
-					if record.ProfileID == crewProfileID && record.ConversationID != "" {
-						appName := desktopAppAgentName(desktopMachineID(), record.ConversationID)
-						appCrews[appName] = record.ResourceID
-						if record.ConversationKey != "" {
-							appChats[appName] = record.ConversationKey
-						}
+		if IsLocalMode() && hasDirSource {
+			agents = mergeOwnAppChatRows(agents, dirSource.Document.Entries, desktopMachineID())
+			projectAgentLabels(agents)
+			appChats := map[string]string{}
+			for _, record := range dirSource.Document.Entries {
+				if record.ProfileID == crewProfileID && record.ConversationID != "" {
+					appName := desktopAppAgentName(desktopMachineID(), record.ConversationID)
+					appCrews[appName] = record.ResourceID
+					if record.ConversationKey != "" {
+						appChats[appName] = record.ConversationKey
 					}
 				}
-				for _, row := range agents {
-					if row["yours"] != true {
-						continue
-					}
-					appName := stringField(row["agent_name"])
-					if appName == "" {
-						continue
-					}
-					if stringField(row["crew_id"]) == "" && appCrews[appName] != "" {
-						row["crew_id"] = appCrews[appName]
-					}
-					if stringField(row["chat_id"]) == "" && appChats[appName] != "" {
-						row["chat_id"] = appChats[appName]
-					}
+			}
+			for _, row := range agents {
+				if row["yours"] != true {
+					continue
+				}
+				appName := stringField(row["agent_name"])
+				if appName == "" {
+					continue
+				}
+				if stringField(row["crew_id"]) == "" && appCrews[appName] != "" {
+					row["crew_id"] = appCrews[appName]
+				}
+				if stringField(row["chat_id"]) == "" && appChats[appName] != "" {
+					row["chat_id"] = appChats[appName]
 				}
 			}
 		}

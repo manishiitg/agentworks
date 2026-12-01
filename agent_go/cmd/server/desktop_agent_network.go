@@ -7,7 +7,10 @@ import (
 	"github.com/manishiitg/coding-agent-loop/workspace/crewroot"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
+
+	"golang.org/x/sync/singleflight"
 )
 
 // Stable across title changes and login renewal; different chats/devices never
@@ -60,6 +63,219 @@ func registerDesktopAppAgent(ctx context.Context, owner string, connection deskt
 	return out, err
 }
 
+const (
+	desktopAgentNetworkFreshTTL    = 15 * time.Second
+	desktopAgentNetworkStaleTTL    = 60 * time.Second
+	desktopAgentNetworkStaleErrTTL = 3 * time.Minute
+	desktopAgentNetworkTimeout     = 4 * time.Second
+)
+
+type desktopAgentNetworkCacheEntry struct {
+	owner      string
+	connID     string
+	rows       []map[string]interface{}
+	freshUntil time.Time
+	staleUntil time.Time
+	errUntil   time.Time
+}
+
+var desktopAgentNetworkCache = struct {
+	sync.Mutex
+	entries    map[string]desktopAgentNetworkCacheEntry
+	gen        map[string]uint64
+	refreshing map[string]bool
+	flight     singleflight.Group
+}{
+	entries:    map[string]desktopAgentNetworkCacheEntry{},
+	gen:        map[string]uint64{},
+	refreshing: map[string]bool{},
+}
+
+func invalidateDesktopAgentNetworkCache(owner, connID string) {
+	desktopAgentNetworkCache.Lock()
+	defer desktopAgentNetworkCache.Unlock()
+	for k, e := range desktopAgentNetworkCache.entries {
+		if (owner == "" || e.owner == owner) && (connID == "" || e.connID == connID) {
+			delete(desktopAgentNetworkCache.entries, k)
+		}
+	}
+	if owner != "" && connID != "" {
+		desktopAgentNetworkCache.gen[owner+"\x00"+connID]++
+	} else {
+		for k := range desktopAgentNetworkCache.gen {
+			if (owner == "" || strings.HasPrefix(k, owner+"\x00")) && (connID == "" || strings.HasSuffix(k, "\x00"+connID)) {
+				desktopAgentNetworkCache.gen[k]++
+			}
+		}
+		if connID != "" {
+			desktopAgentNetworkCache.gen["*\x00"+connID]++
+		}
+	}
+}
+
+func resetDesktopAgentNetworkCacheForTest() {
+	desktopAgentNetworkCache.Lock()
+	desktopAgentNetworkCache.entries = map[string]desktopAgentNetworkCacheEntry{}
+	desktopAgentNetworkCache.gen = map[string]uint64{}
+	desktopAgentNetworkCache.refreshing = map[string]bool{}
+	desktopAgentNetworkCache.Unlock()
+}
+
+func cloneNetworkAgentRows(rows []map[string]interface{}) []map[string]interface{} {
+	if len(rows) == 0 {
+		return nil
+	}
+	out := make([]map[string]interface{}, len(rows))
+	for i, row := range rows {
+		cp := make(map[string]interface{}, len(row))
+		for k, v := range row {
+			cp[k] = v
+		}
+		out[i] = cp
+	}
+	return out
+}
+
+func fetchDesktopAgentNetworkRowsForConnection(ctx context.Context, owner string, connection desktopConnection) ([]map[string]interface{}, error) {
+	var directory struct {
+		Agents []map[string]interface{} `json:"agents"`
+	}
+	read, done := context.WithTimeout(ctx, desktopAgentNetworkTimeout)
+	err := crewTeamRemoteJSON(read, owner, connection, http.MethodGet, "/api/agent-directory?view=message", nil, &directory)
+	done()
+	if err != nil {
+		return nil, err
+	}
+	rows := make([]map[string]interface{}, 0, len(directory.Agents))
+	for _, row := range directory.Agents {
+		target, _ := row["target"].(string)
+		if target == "" {
+			target, _ = row["id"].(string)
+		}
+		if !strings.HasPrefix(target, "agent:") || (row["agent_id"] == nil && row["scope"] != "everyone") {
+			continue
+		}
+		cp := make(map[string]interface{}, len(row)+2)
+		for key, value := range row {
+			cp[key] = value
+		}
+		address := "network:" + connection.ID + ":" + target
+		cp["id"], cp["target"], cp["network"] = address, address, connection.Server
+		cp["reach"] = "messages action=send(target=<this exact id>, message=…); read replies using the returned inbox_id"
+		rows = append(rows, cp)
+	}
+	return rows, nil
+}
+
+func desktopAgentNetworkRowsForConnection(ctx context.Context, owner string, connection desktopConnection) ([]map[string]interface{}, bool) {
+	cacheKey := strings.Join([]string{owner, connection.ID, connection.Server, connection.User.ID}, "\x00")
+	scopeKey := owner + "\x00" + connection.ID
+	wildKey := "*\x00" + connection.ID
+	now := time.Now()
+
+	desktopAgentNetworkCache.Lock()
+	entry, found := desktopAgentNetworkCache.entries[cacheKey]
+	if found && now.Before(entry.freshUntil) {
+		rows := cloneNetworkAgentRows(entry.rows)
+		desktopAgentNetworkCache.Unlock()
+		return rows, true
+	}
+	if found && now.Before(entry.staleUntil) {
+		rows := cloneNetworkAgentRows(entry.rows)
+		shouldRefresh := !desktopAgentNetworkCache.refreshing[cacheKey] && !desktopProxyInCooldown(connection.ID)
+		if shouldRefresh {
+			desktopAgentNetworkCache.refreshing[cacheKey] = true
+		}
+		startGen := desktopAgentNetworkCache.gen[scopeKey]
+		wildGen := desktopAgentNetworkCache.gen[wildKey]
+		desktopAgentNetworkCache.Unlock()
+		if shouldRefresh {
+			go func() {
+				defer func() {
+					desktopAgentNetworkCache.Lock()
+					delete(desktopAgentNetworkCache.refreshing, cacheKey)
+					desktopAgentNetworkCache.Unlock()
+				}()
+				fetched, err := fetchDesktopAgentNetworkRowsForConnection(context.Background(), owner, connection)
+				if err != nil {
+					return
+				}
+				storeNow := time.Now()
+				desktopAgentNetworkCache.Lock()
+				if desktopAgentNetworkCache.gen[scopeKey] == startGen && desktopAgentNetworkCache.gen[wildKey] == wildGen {
+					desktopAgentNetworkCache.entries[cacheKey] = desktopAgentNetworkCacheEntry{
+						owner:      owner,
+						connID:     connection.ID,
+						rows:       cloneNetworkAgentRows(fetched),
+						freshUntil: storeNow.Add(desktopAgentNetworkFreshTTL),
+						staleUntil: storeNow.Add(desktopAgentNetworkStaleTTL),
+						errUntil:   storeNow.Add(desktopAgentNetworkStaleErrTTL),
+					}
+				}
+				desktopAgentNetworkCache.Unlock()
+			}()
+		}
+		return rows, true
+	}
+	hasErrFallback := found && now.Before(entry.errUntil)
+	fallbackRows := []map[string]interface{}(nil)
+	if hasErrFallback {
+		fallbackRows = cloneNetworkAgentRows(entry.rows)
+	}
+	desktopAgentNetworkCache.Unlock()
+
+	if desktopProxyInCooldown(connection.ID) {
+		if hasErrFallback {
+			return fallbackRows, true
+		}
+		return nil, false
+	}
+
+	type fetchOutcome struct {
+		rows []map[string]interface{}
+		err  error
+	}
+	ch := desktopAgentNetworkCache.flight.DoChan(cacheKey, func() (any, error) {
+		desktopAgentNetworkCache.Lock()
+		startGen := desktopAgentNetworkCache.gen[scopeKey]
+		wildGen := desktopAgentNetworkCache.gen[wildKey]
+		desktopAgentNetworkCache.Unlock()
+		fetched, err := fetchDesktopAgentNetworkRowsForConnection(context.WithoutCancel(ctx), owner, connection)
+		if err == nil {
+			storeNow := time.Now()
+			desktopAgentNetworkCache.Lock()
+			if desktopAgentNetworkCache.gen[scopeKey] == startGen && desktopAgentNetworkCache.gen[wildKey] == wildGen {
+				desktopAgentNetworkCache.entries[cacheKey] = desktopAgentNetworkCacheEntry{
+					owner:      owner,
+					connID:     connection.ID,
+					rows:       cloneNetworkAgentRows(fetched),
+					freshUntil: storeNow.Add(desktopAgentNetworkFreshTTL),
+					staleUntil: storeNow.Add(desktopAgentNetworkStaleTTL),
+					errUntil:   storeNow.Add(desktopAgentNetworkStaleErrTTL),
+				}
+			}
+			desktopAgentNetworkCache.Unlock()
+		}
+		return fetchOutcome{rows: fetched, err: err}, nil
+	})
+	select {
+	case res := <-ch:
+		out := res.Val.(fetchOutcome)
+		if out.err != nil {
+			if hasErrFallback {
+				return fallbackRows, true
+			}
+			return nil, false
+		}
+		return cloneNetworkAgentRows(out.rows), true
+	case <-ctx.Done():
+		if hasErrFallback {
+			return fallbackRows, true
+		}
+		return nil, false
+	}
+}
+
 // All saved sign-ins are independent networks. Address qualification preserves
 // the exact connection; neither Crew pairing nor a name chooses an account.
 func desktopAgentNetworkRows(ctx context.Context, owner string) ([]map[string]interface{}, string) {
@@ -70,36 +286,35 @@ func desktopAgentNetworkRows(ctx context.Context, owner string) ([]map[string]in
 	if err != nil {
 		return nil, "Your saved network connections are unavailable."
 	}
+	if len(connections) == 0 {
+		return []map[string]interface{}{}, ""
+	}
+	type connResult struct {
+		rows []map[string]interface{}
+		ok   bool
+	}
+	results := make([]connResult, len(connections))
+	if len(connections) == 1 {
+		results[0].rows, results[0].ok = desktopAgentNetworkRowsForConnection(ctx, owner, connections[0])
+	} else {
+		var wg sync.WaitGroup
+		for i, connection := range connections {
+			wg.Add(1)
+			go func(idx int, conn desktopConnection) {
+				defer wg.Done()
+				results[idx].rows, results[idx].ok = desktopAgentNetworkRowsForConnection(ctx, owner, conn)
+			}(i, connection)
+		}
+		wg.Wait()
+	}
 	rows := []map[string]interface{}{}
 	note := ""
-	for _, connection := range connections {
-		var directory struct {
-			Agents []map[string]interface{} `json:"agents"`
-		}
-		read, done := context.WithTimeout(ctx, 8*time.Second)
-		err := crewTeamRemoteJSON(read, owner, connection, http.MethodGet, "/api/agent-directory?view=message", nil, &directory)
-		done()
-		if err != nil {
+	for _, res := range results {
+		if !res.ok {
 			note = "Some network agents could not be loaded. Try again."
 			continue
 		}
-		for _, row := range directory.Agents {
-			target, _ := row["target"].(string)
-			if target == "" {
-				target, _ = row["id"].(string)
-			}
-			if !strings.HasPrefix(target, "agent:") || (row["agent_id"] == nil && row["scope"] != "everyone") {
-				continue
-			}
-			copy := make(map[string]interface{}, len(row)+2)
-			for key, value := range row {
-				copy[key] = value
-			}
-			address := "network:" + connection.ID + ":" + target
-			copy["id"], copy["target"], copy["network"] = address, address, connection.Server
-			copy["reach"] = "messages action=send(target=<this exact id>, message=…); read replies using the returned inbox_id"
-			rows = append(rows, copy)
-		}
+		rows = append(rows, res.rows...)
 	}
 	return rows, note
 }

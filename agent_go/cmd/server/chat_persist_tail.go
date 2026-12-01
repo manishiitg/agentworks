@@ -235,6 +235,10 @@ func (api *StreamingAPI) tryPersistChatTail(liveSession, persistSession, mode, u
 
 // base: saved messages before history (a recent window); positions stay the file's.
 func writeChatTailResumeSnapshot(path string, metadata map[string]interface{}, history []llmtypes.MessageContent, totalTurns, base int) error {
+	snapshotPath := chatHistoryResumeSnapshotPath(path)
+	if snapshotPath == "" {
+		return nil
+	}
 	start, count := len(history), 0
 	for start > 0 {
 		start--
@@ -251,5 +255,5 @@ func writeChatTailResumeSnapshot(path string, metadata map[string]interface{}, h
 		return err
 	}
 	projected := projectChatHistoryResumeWindow(raw, chatHistoryResumeSnapshotTurns, 0, start+base, len(history)+base, max(0, totalTurns-count))
-	return writeRawFileToWorkspace(context.Background(), chatHistoryResumeSnapshotPath(path), string(boundChatHistoryResumeSnapshot(projected)))
+	return writeRawFileToWorkspace(context.Background(), snapshotPath, string(boundChatHistoryResumeSnapshot(projected)))
 }

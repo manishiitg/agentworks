@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -600,6 +601,11 @@ func (api *StreamingAPI) persistChatConversationToPathWithTerminalSession(sessio
 	lock := chatConversationMutex(convPath)
 	lock.Lock()
 	defer lock.Unlock()
+	var (
+		haveExisting      bool
+		existingUserTurns int
+		existingUIEvents  []internalevents.Event
+	)
 	if ok, fallback := api.tryPersistChatTail(snapshotSessionID, sessionID, agentMode, userID, persistedHistory, runtime, uiEvents, convPath, convData, now, botMeta); ok {
 		return
 	} else {
@@ -633,6 +639,11 @@ func (api *StreamingAPI) persistChatConversationToPathWithTerminalSession(sessio
 				logfWithContext(logCtx, "[CHAT_HISTORY] Refusing invalid snapshot merge for %s: invalid canonical conversation history", convPath)
 				return
 			}
+			haveExisting = true
+			existingUserTurns = rawMessageUserTurnCount(oldRaw)
+			if rawUI, ok := previous["ui_events"]; ok && len(rawUI) > 0 {
+				_ = json.Unmarshal(rawUI, &existingUIEvents)
+			}
 			nextRaw, ok := builderConversationRawHistory(convData)
 			if !ok {
 				logfWithContext(logCtx, "[CHAT_HISTORY] Refusing invalid snapshot merge for %s: invalid incoming conversation history", convPath)
@@ -643,9 +654,20 @@ func (api *StreamingAPI) persistChatConversationToPathWithTerminalSession(sessio
 				logfWithContext(logCtx, "[CHAT_HISTORY] Refusing invalid snapshot merge for %s: %v", convPath, err)
 				return
 			}
-			encoded, err := json.Marshal(merged)
-			if err != nil || json.Unmarshal(encoded, &persistedHistory) != nil {
-				return
+			sameAsIncoming := len(merged) == len(nextRaw)
+			if sameAsIncoming {
+				for i := range merged {
+					if !bytes.Equal(merged[i], nextRaw[i]) {
+						sameAsIncoming = false
+						break
+					}
+				}
+			}
+			if !sameAsIncoming {
+				encoded, err := json.Marshal(merged)
+				if err != nil || json.Unmarshal(encoded, &persistedHistory) != nil {
+					return
+				}
 			}
 			convData["conversation_history"] = merged
 			// Preserve metadata unknown to this writer, including pending submissions.
@@ -671,12 +693,23 @@ func (api *StreamingAPI) persistChatConversationToPathWithTerminalSession(sessio
 	// started. Writing it alone after a restart replaced the whole saved trace
 	// with the newest turn, so a reopened chat lost its tool calls and the
 	// restore-time ordering of older messages collapsed into that one turn.
-	uiEvents = trimChatHistoryUIEvents(mergeChatHistoryUIEvents(readPersistedChatHistoryUIEvents(context.Background(), convPath), uiEvents))
+	if !haveExisting {
+		existingUIEvents = readPersistedChatHistoryUIEvents(context.Background(), convPath)
+	}
+	uiEvents = trimChatHistoryUIEvents(mergeChatHistoryUIEvents(existingUIEvents, uiEvents))
 	if len(uiEvents) > 0 {
 		convData["ui_events"] = uiEvents
 	}
 
 	advanceChatConversationRevision(convData)
+	// Keep a lightweight metadata-only copy for the resume snapshot so we never
+	// unmarshal the full serialized transcript again after writing it.
+	snapshotMeta := make(map[string]interface{}, len(convData))
+	for k, v := range convData {
+		if k != "conversation_history" {
+			snapshotMeta[k] = v
+		}
+	}
 	convJSON, err := json.Marshal(convData)
 	convData = nil
 	if err != nil {
@@ -686,7 +719,13 @@ func (api *StreamingAPI) persistChatConversationToPathWithTerminalSession(sessio
 	// A rebuild that has fewer user turns than the record on disk is a partial
 	// one, and writing it destroys the fuller history (salesoutreach lost 242
 	// user turns to 2 this way after a restart).
-	if lossy, existingTurns, nextTurns := conversationOverwriteWouldLoseTurns(context.Background(), convPath, persistedHistory); lossy {
+	if haveExisting {
+		nextTurns := messageUserTurnCount(persistedHistory)
+		if nextTurns < existingUserTurns {
+			refuseConversationOverwrite(convPath, existingUserTurns, nextTurns)
+			return
+		}
+	} else if lossy, existingTurns, nextTurns := conversationOverwriteWouldLoseTurns(context.Background(), convPath, persistedHistory); lossy {
 		refuseConversationOverwrite(convPath, existingTurns, nextTurns)
 		return
 	}
@@ -694,19 +733,22 @@ func (api *StreamingAPI) persistChatConversationToPathWithTerminalSession(sessio
 		logfWithContext(logCtx, "[CHAT_HISTORY] Failed to write %s: %v", convPath, err)
 		return
 	}
-	api.rememberWrittenResumeHistory(userID, snapshotSessionID, convPath, persistedHistory, runtime)
+	convJSONSize := int64(len(convJSON))
+	convJSON = nil
+	totalVisibleTurns := visibleResumeUserCount(persistedHistory)
+	api.rememberWrittenResumeHistory(userID, snapshotSessionID, convPath, persistedHistory, runtime, totalVisibleTurns)
 	if snapshotSessionID != sessionID {
-		api.rememberWrittenResumeHistory(userID, sessionID, convPath, persistedHistory, runtime)
+		api.rememberWrittenResumeHistory(userID, sessionID, convPath, persistedHistory, runtime, totalVisibleTurns)
 	}
 	// This writer merged the whole file in, so memory now holds all of it.
 	api.forgetResumeWindow(snapshotSessionID)
 	if snapshotSessionID != sessionID {
 		api.forgetResumeWindow(sessionID)
 	}
-	if err := writeChatHistoryResumeSnapshot(context.Background(), convPath, convJSON); err != nil {
+	if err := writeChatTailResumeSnapshot(convPath, snapshotMeta, persistedHistory, totalVisibleTurns, 0); err != nil {
 		logfWithContext(logCtx, "[CHAT_HISTORY] Failed to write resume snapshot for %s: %v", convPath, err)
 	}
-	if err := updatePersistedChatHistoryIndex(userID, sessionID, agentMode, persistedHistory, runtime, convPath, int64(len(convJSON)), now, botMeta); err != nil {
+	if err := updatePersistedChatHistoryIndex(userID, sessionID, agentMode, persistedHistory, runtime, convPath, convJSONSize, now, botMeta); err != nil {
 		// The transcript remains the source of truth. A missing index entry is
 		// repaired by the compatibility backfill on the next history listing.
 		logfWithContext(logCtx, "[CHAT_HISTORY] Failed to update metadata index for %s: %v", convPath, err)
@@ -1679,7 +1721,7 @@ func readPersistedChatHistoryUIEvents(ctx context.Context, conversationPath stri
 	if strings.TrimSpace(conversationPath) == "" {
 		return nil
 	}
-	content, exists, err := readFileFromWorkspace(ctx, conversationPath)
+	content, exists, err := readFileFromWorkspaceQuery(ctx, conversationPath, "header_only=true")
 	if err != nil || !exists || strings.TrimSpace(content) == "" {
 		return nil
 	}

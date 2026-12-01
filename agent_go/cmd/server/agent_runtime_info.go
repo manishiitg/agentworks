@@ -68,6 +68,7 @@ func (api *StreamingAPI) annotateAgentRuntimeInfoFrom(ctx context.Context, calle
 		}
 		return ""
 	}
+	runtimeByRecord := map[string]*agentRuntimeInfo{}
 	var annotate func(map[string]interface{})
 	annotate = func(row map[string]interface{}) {
 		// This is the caller's registry, never a guess based on a display name
@@ -81,8 +82,13 @@ func (api *StreamingAPI) annotateAgentRuntimeInfoFrom(ctx context.Context, calle
 				record, found = doc.Entries[productConversationRegistryEntryKey(crewProfileID, key)]
 			}
 			if found && record.ResourceID != "" {
-				identity := doc.Agents[productConversationRegistryEntryKey(record.ProfileID, record.ConversationKey)]
-				info := api.runtimeInfoForRecord(ctx, caller, record, identity)
+				recKey := record.ProfileID + "\x00" + record.ConversationKey
+				info, cachedInfo := runtimeByRecord[recKey]
+				if !cachedInfo {
+					identity := doc.Agents[productConversationRegistryEntryKey(record.ProfileID, record.ConversationKey)]
+					info = api.runtimeInfoForRecord(ctx, caller, record, identity)
+					runtimeByRecord[recKey] = info
+				}
 				projectAgentRuntimeInfo(row, info, true)
 				// The host owns this exact current record: read its live turn,
 				// not a network heartbeat or an older attachment snapshot.

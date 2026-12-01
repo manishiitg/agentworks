@@ -16,6 +16,10 @@ import (
 // same rules (filterLoosePaths); this only stops walking what is ignored.
 // Git decides the matching, through the private store, as for loose files.
 func (s Store) ignoredFolders(ctx context.Context) map[string]bool {
+	return s.ignoredFoldersWithLayout(ctx, nil)
+}
+
+func (s Store) ignoredFoldersWithLayout(ctx context.Context, layout map[string]bool) map[string]bool {
 	out := map[string]bool{}
 	if _, err := os.Stat(filepath.Join(s.Root, ".gitignore")); err != nil {
 		return out
@@ -23,8 +27,11 @@ func (s Store) ignoredFolders(ctx context.Context) map[string]bool {
 	if _, err := os.Stat(filepath.Join(s.gitDir(), "HEAD")); err != nil {
 		return out // no private store yet: loose files are still filtered after the walk
 	}
+	if layout == nil {
+		layout = s.layoutFolders()
+	}
 	var folders []string
-	for f := range s.layoutFolders() {
+	for f := range layout {
 		folders = append(folders, f+"/")
 	}
 	if len(folders) == 0 {

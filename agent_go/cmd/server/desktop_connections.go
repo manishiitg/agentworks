@@ -21,6 +21,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -154,13 +155,47 @@ func desktopConnectionFile(owner string) (string, error) {
 	hash := sha256.Sum256([]byte(owner))
 	return filepath.Join(root, "desktop-connections", hex.EncodeToString(hash[:])+".sealed"), nil
 }
+type desktopConnectionsCacheEntry struct {
+	path        string
+	size        int64
+	modTimeNano int64
+	records     []desktopConnection
+}
+
+var (
+	desktopConnectionsCacheMu sync.Mutex
+	desktopConnectionsCache   = map[string]desktopConnectionsCacheEntry{}
+)
+
 func readDesktopConnections(owner string) ([]desktopConnection, error) {
 	path, err := desktopConnectionFile(owner)
 	if err != nil {
 		return nil, err
 	}
+	info, statErr := os.Stat(path)
+	if os.IsNotExist(statErr) {
+		desktopConnectionsCacheMu.Lock()
+		delete(desktopConnectionsCache, owner)
+		desktopConnectionsCacheMu.Unlock()
+		return []desktopConnection{}, nil
+	}
+	if statErr == nil {
+		desktopConnectionsCacheMu.Lock()
+		if cached, ok := desktopConnectionsCache[owner]; ok &&
+			cached.path == path &&
+			cached.size == info.Size() &&
+			cached.modTimeNano == info.ModTime().UnixNano() {
+			out := slices.Clone(cached.records)
+			desktopConnectionsCacheMu.Unlock()
+			return out, nil
+		}
+		desktopConnectionsCacheMu.Unlock()
+	}
 	raw, err := os.ReadFile(path)
 	if os.IsNotExist(err) {
+		desktopConnectionsCacheMu.Lock()
+		delete(desktopConnectionsCache, owner)
+		desktopConnectionsCacheMu.Unlock()
 		return []desktopConnection{}, nil
 	}
 	if err != nil {
@@ -171,8 +206,20 @@ func readDesktopConnections(owner string) ([]desktopConnection, error) {
 		return nil, err
 	}
 	var records []desktopConnection
-	err = json.Unmarshal([]byte(plain), &records)
-	return records, err
+	if err = json.Unmarshal([]byte(plain), &records); err != nil {
+		return nil, err
+	}
+	if afterInfo, err2 := os.Stat(path); err2 == nil {
+		desktopConnectionsCacheMu.Lock()
+		desktopConnectionsCache[owner] = desktopConnectionsCacheEntry{
+			path:        path,
+			size:        afterInfo.Size(),
+			modTimeNano: afterInfo.ModTime().UnixNano(),
+			records:     slices.Clone(records),
+		}
+		desktopConnectionsCacheMu.Unlock()
+	}
+	return records, nil
 }
 func writeDesktopConnections(owner string, records []desktopConnection) error {
 	defer forgetCompanySync(owner)
@@ -191,7 +238,22 @@ func writeDesktopConnections(owner string, records []desktopConnection) error {
 	if err = os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		return err
 	}
-	return fsutil.WriteFileAtomic(path, []byte(sealed), 0600)
+	if err = fsutil.WriteFileAtomic(path, []byte(sealed), 0600); err != nil {
+		return err
+	}
+	desktopConnectionsCacheMu.Lock()
+	if info, statErr := os.Stat(path); statErr == nil {
+		desktopConnectionsCache[owner] = desktopConnectionsCacheEntry{
+			path:        path,
+			size:        info.Size(),
+			modTimeNano: info.ModTime().UnixNano(),
+			records:     slices.Clone(records),
+		}
+	} else {
+		delete(desktopConnectionsCache, owner)
+	}
+	desktopConnectionsCacheMu.Unlock()
+	return nil
 }
 func desktopConnectionFor(owner, id string) (desktopConnection, error) {
 	desktopConnectionsMu.Lock()
@@ -292,6 +354,7 @@ func (api *StreamingAPI) handleDesktopConnections(w http.ResponseWriter, r *http
 			return
 		}
 		stopThisMac(id)
+		invalidateDesktopProxyCache(owner, id)
 		log.Printf("[CREW_CONNECTION] event=disconnected connection=%s", id)
 		w.WriteHeader(http.StatusNoContent)
 		return
@@ -415,6 +478,9 @@ func (api *StreamingAPI) beginDesktopSignIn(w http.ResponseWriter, r *http.Reque
 					e = writeDesktopConnections(owner, append(next, c))
 				}
 				desktopConnectionsMu.Unlock()
+				if e == nil {
+					invalidateDesktopProxyCache(owner, id)
+				}
 			}
 			desktopSignIns.Lock()
 			if e != nil {
@@ -488,12 +554,14 @@ func desktopProxyTransports() (normal, stream *http.Transport) {
 	t.DialContext = dialer.DialContext
 	t.TLSHandshakeTimeout = desktopProxyDialTimeout
 	t.ResponseHeaderTimeout = desktopProxyResponseHeaderTimeout
+	t.MaxIdleConnsPerHost = 32
 	desktopProxyTransport = t
 
 	s := base.Clone()
 	s.DialContext = dialer.DialContext
 	s.TLSHandshakeTimeout = desktopProxyDialTimeout
 	s.ResponseHeaderTimeout = 0
+	s.MaxIdleConnsPerHost = 32
 	desktopProxyStreamTrans = s
 	return desktopProxyTransport, desktopProxyStreamTrans
 }
@@ -621,6 +689,15 @@ func (api *StreamingAPI) handleDesktopConnectionProxy(w http.ResponseWriter, r *
 		return
 	}
 	isStream := isDesktopProxyStreamingRequest(r, path, streamUpgrade)
+	normalTransport, streamTransport := desktopProxyTransports()
+	if cacheable, isAvatar := isDesktopProxyCacheableGET(r, path, isStream); cacheable {
+		serveDesktopProxyCachedGET(w, r, owner, c, path, isAvatar, normalTransport)
+		return
+	}
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		invalidateDesktopProxyCache(owner, c.ID)
+		defer invalidateDesktopProxyCache(owner, c.ID)
+	}
 	if !isStream {
 		allowed, releaseProbe := desktopProxyTryAcquire(c.ID)
 		if !allowed {
@@ -632,7 +709,6 @@ func (api *StreamingAPI) handleDesktopConnectionProxy(w http.ResponseWriter, r *
 			defer releaseProbe()
 		}
 	}
-	normalTransport, streamTransport := desktopProxyTransports()
 	transport := normalTransport
 	if isStream {
 		transport = streamTransport
@@ -681,6 +757,9 @@ func (api *StreamingAPI) handleDesktopConnectionProxy(w http.ResponseWriter, r *
 			resp.Header.Del("X-Renewed-Token")
 			resp.Header.Del("Set-Cookie")
 			resp.Header.Del("X-AgentWorks-Login")
+			if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
+				invalidateDesktopProxyCache(owner, c.ID)
+			}
 			// Redirect responses are not followed with a saved credential.
 			if resp.StatusCode >= 300 && resp.StatusCode < 400 {
 				log.Printf("[CREW_CONNECTION] event=proxy_refused connection=%s path=%q status=%d reason=redirect_refused", c.ID, path, resp.StatusCode)
@@ -696,7 +775,11 @@ func (api *StreamingAPI) handleDesktopConnectionProxy(w http.ResponseWriter, r *
 			http.Error(out, `{"error":"Cannot reach this server. Your other connections are still available."}`, 502)
 		},
 	}
-	proxy.ServeHTTP(w, r)
+	outWriter := w
+	if isStream && path == "/api/live" {
+		outWriter = &desktopLiveInvalidatingWriter{ResponseWriter: w, owner: owner, connID: c.ID}
+	}
+	proxy.ServeHTTP(outWriter, r)
 }
 
 // desktopProject mirrors apicontract.DesktopProject while keeping TeamLive typed
