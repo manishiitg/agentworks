@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { CalendarClock, Loader2, Play, Square } from 'lucide-react'
+import { CalendarClock, Loader2, Pencil, Play, Square } from 'lucide-react'
 import { Switch } from '../../components/ui/Switch'
 import { schedulerApi } from '../../api/scheduler'
 import {
@@ -9,6 +9,29 @@ import {
   type TeamMemoryCadence,
   type TeamTarget,
 } from './teamApi'
+
+const DIGEST_INSTRUCTIONS_PATH = 'team/DIGEST.md'
+const DIGEST_INSTRUCTIONS_STARTER = `# Team Digest Instructions
+
+<!-- Optional instructions for the Daily team digest, Catch me up, and Ask the team (kept under 4 KB).
+     Fixed safety rules always apply: verified Team data only, no Private/Only-me chats, follow owner_guidance, never quote Summaries-only chats, no secrets. -->
+
+## Focus
+- Highlight customer-facing blockers, deploys, and PRs waiting on review.
+
+## Sections and length
+- Keep each bullet to one short line with a PR or issue link.
+
+## Decisions and team knowledge
+- Record only decisions that change how the team builds, ships, or operates.
+- Add durable conventions and root-cause gotchas to team/MEMORY.md.
+`
+
+function formatBytesKB(bytes: number): string {
+  if (bytes <= 0) return '0 B'
+  if (bytes < 1024) return `${bytes} B`
+  return `${(bytes / 1024).toFixed(1)} KB`
+}
 
 function cadenceLabel(cadence: TeamMemoryCadence, time: string): string {
   const day = cadence === 'weekdays' ? 'Weekdays' : cadence === 'weekly' ? 'Every week' : 'Every day'
@@ -51,6 +74,11 @@ export function TeamDigestKit({
   const [time, setTime] = useState('08:00')
   const [zone, setZone] = useState(myZone)
   const [saving, setSaving] = useState(false)
+
+  // Optional team/DIGEST.md instructions editor (#5183)
+  const [editingInstructions, setEditingInstructions] = useState(false)
+  const [instructionsDraft, setInstructionsDraft] = useState('')
+  const [savingInstructions, setSavingInstructions] = useState(false)
 
   const load = useCallback(async () => {
     setError('')
@@ -180,9 +208,35 @@ export function TeamDigestKit({
     }
   }
 
+  const saveInstructions = async () => {
+    setSavingInstructions(true)
+    setError('')
+    setNotice('')
+    try {
+      const base = view?.instructions?.hash || ''
+      const transfer = typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : String(Date.now())
+      await teamRequest(
+        target,
+        `/file?path=${encodeURIComponent(DIGEST_INSTRUCTIONS_PATH)}&base=${encodeURIComponent(base)}&transfer=${encodeURIComponent(transfer)}`,
+        'PUT',
+        instructionsDraft,
+        true,
+      )
+      setEditingInstructions(false)
+      setNotice(instructionsDraft.trim() ? 'Saved team/DIGEST.md for the whole Team.' : 'Cleared team/DIGEST.md (using default digest instructions).')
+      window.dispatchEvent(new Event('agentworks:team-updated'))
+      await load()
+    } catch (e) {
+      setError(teamFailure(e).message || 'Could not save team/DIGEST.md.')
+    } finally {
+      setSavingInstructions(false)
+    }
+  }
+
   const cfg = view?.config
   const placement = view?.placement
   const counts = view?.counts
+  const inst = view?.instructions
   const isActiveRun = cfg?.last_run_status === 'running'
   const lastRunSummary = (() => {
     if (!cfg) return 'Not run yet'
@@ -322,6 +376,75 @@ export function TeamDigestKit({
                 <span className="flex-1" />
                 <span className="text-right text-foreground">{placement.paid_by}</span>
               </div>
+
+              <div className="flex flex-wrap items-center gap-2 py-2">
+                <span className="text-muted-foreground">Instructions</span>
+                <span className="flex-1" />
+                <span className="text-right text-foreground">
+                  {inst?.exists ? (
+                    <>
+                      <code>{DIGEST_INSTRUCTIONS_PATH}</code> · In use ({formatBytesKB(inst.bytes)})
+                      {inst.truncated && (
+                        <span className="ml-1 text-amber-700 dark:text-amber-300">· truncated at 4 KB</span>
+                      )}
+                    </>
+                  ) : (
+                    <span className="text-muted-foreground">Default</span>
+                  )}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (!editingInstructions) {
+                      setInstructionsDraft(inst?.exists && inst.content ? inst.content : DIGEST_INSTRUCTIONS_STARTER)
+                    }
+                    setEditingInstructions(v => !v)
+                  }}
+                  className="inline-flex items-center gap-1 rounded border border-border px-2 py-0.5 text-[11px] font-medium text-primary hover:bg-muted"
+                >
+                  <Pencil className="h-2.5 w-2.5" />
+                  {editingInstructions ? 'Close' : 'Edit instructions'}
+                </button>
+              </div>
+
+              {editingInstructions && (
+                <div className="space-y-2 py-2.5">
+                  <p className="text-[11px] text-muted-foreground">
+                    Edit <code>{DIGEST_INSTRUCTIONS_PATH}</code> to steer focus, sections, decisions, length, and tone for Daily digest, Catch me up, and Ask the team (capped at 4 KB). Fixed safety rules always apply.
+                  </p>
+                  <textarea
+                    aria-label="Team digest instructions"
+                    rows={8}
+                    value={instructionsDraft}
+                    onChange={e => setInstructionsDraft(e.target.value)}
+                    className="w-full rounded-lg border border-border bg-background p-2 font-mono text-[11.5px] text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
+                  />
+                  <div className="flex items-center justify-between gap-2 text-[11px]">
+                    <span className={new Blob([instructionsDraft]).size > 4096 ? 'text-amber-700 dark:text-amber-300' : 'text-muted-foreground'}>
+                      {formatBytesKB(new Blob([instructionsDraft]).size)} / 4.0 KB
+                    </span>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={savingInstructions}
+                        onClick={() => setEditingInstructions(false)}
+                        className="rounded border border-border bg-background px-2.5 py-1 text-muted-foreground hover:bg-muted hover:text-foreground"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="button"
+                        disabled={savingInstructions}
+                        onClick={() => void saveInstructions()}
+                        className="inline-flex items-center gap-1 rounded bg-primary px-2.5 py-1 font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50"
+                      >
+                        {savingInstructions && <Loader2 className="h-3 w-3 animate-spin" />}
+                        Save instructions
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
 
               <div className="flex flex-wrap items-center gap-2 py-2">
                 <span className="text-muted-foreground">Last run</span>
