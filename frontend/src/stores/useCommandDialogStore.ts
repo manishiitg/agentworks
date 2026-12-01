@@ -12,6 +12,9 @@ interface CommandDialogState {
   productCreateIntent: ProductCreateIntent | null
   requestProductCreate: (surface: ProductCreateSurface | null, intent?: ProductCreateIntent) => void
   consumeProductCreate: (surface: ProductCreateSurface) => boolean
+  /** New project is open (or asked for): the Projects page (/projects) shows it instead of the directory (#5228). */
+  newProjectOpen: boolean
+  setNewProjectOpen: (open: boolean) => void
   showSkillImport: boolean
   showMCPDetails: boolean
   showMCPConfig: boolean
@@ -35,12 +38,14 @@ const dialogKeyMap: Record<DialogName, keyof CommandDialogState> = {
 export const useCommandDialogStore = create<CommandDialogState>()((set, get) => ({
   productCreateSurface: null,
   productCreateIntent: null,
-  requestProductCreate: (surface, intent) => set({ productCreateSurface: surface, productCreateIntent: surface ? intent ?? null : null }),
+  requestProductCreate: (surface, intent) => set({ productCreateSurface: surface, productCreateIntent: surface ? intent ?? null : null, newProjectOpen: surface === 'work' }),
   consumeProductCreate: surface => {
     if (get().productCreateSurface !== surface) return false
     set({ productCreateSurface: null, productCreateIntent: null })
     return true
   },
+  newProjectOpen: false,
+  setNewProjectOpen: open => set({ newProjectOpen: open }),
   showSkillImport: false,
   showMCPDetails: false,
   showMCPConfig: false,
@@ -52,6 +57,7 @@ export const useCommandDialogStore = create<CommandDialogState>()((set, get) => 
   closeAll: () => set({
     productCreateSurface: null,
     productCreateIntent: null,
+    newProjectOpen: false,
     showSkillImport: false,
     showMCPDetails: false,
     showMCPConfig: false,
