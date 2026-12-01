@@ -423,7 +423,7 @@ func TestTeamCatchUpEmptyWindowRange(t *testing.T) {
 
 // Regression (#5199): a big Team's catch-up prompt was built to 28000 runes, but the writer gets it as one agent
 // message capped at codeChatMessageMaxRune, so the run failed with "message must contain 1 to 20000 characters".
-func TestDeepCatchUpPromptFitsOneAgentMessage(t *testing.T) {
+func TestTeamPromptsFitOneAgentMessage(t *testing.T) {
 	now := time.Now().UTC()
 	digests := []committedTeamDigestItem{{Date: "2026-12-01", Path: "team/digests/2026-12-01.md", Content: strings.Repeat("- done item [PR #1](https://example.com/pr/1)\n", 400)}}
 	people := []crewTeamCatchUpCollectedPerson{}
@@ -444,5 +444,22 @@ func TestDeepCatchUpPromptFitsOneAgentMessage(t *testing.T) {
 	}
 	if !strings.Contains(prompt, "### Person: Teammate 0") || !strings.Contains(prompt, "\n#### Agent: agent-0") {
 		t.Fatalf("clipped prompt must keep its first person block with line breaks intact")
+	}
+
+	// The Daily team digest is queued the same way; its 32000 budget failed a busy day live with the same error.
+	origInstFn := crewTeamDigestInstructionsFn
+	t.Cleanup(func() { crewTeamDigestInstructionsFn = origInstFn })
+	crewTeamDigestInstructionsFn = func(string) (string, bool) { return "", false }
+	collected := []crewTeamDigestCollectedPerson{}
+	for _, p := range people {
+		dp := crewTeamDigestCollectedPerson{Name: p.Name}
+		for _, a := range p.Agents {
+			dp.Agents = append(dp.Agents, crewTeamDigestCollectedAgent{AgentName: a.Meta.AgentName, Turns: a.Turns})
+		}
+		collected = append(collected, dp)
+	}
+	digest := buildCrewTeamDigestPrompt(crewTeam{ProjectID: "proj-digest-size", Name: "Team"}, "2026-12-01", now.Add(-24*time.Hour), now, nil, collected, strings.Repeat("## decision\n", 600), strings.Repeat("- fact\n", 2000))
+	if n := utf8.RuneCountInString(digest); n > codeChatMessageMaxRune {
+		t.Fatalf("digest prompt is %d runes; the runner message limit is %d", n, codeChatMessageMaxRune)
 	}
 }

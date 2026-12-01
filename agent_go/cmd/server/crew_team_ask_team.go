@@ -24,7 +24,7 @@ import (
 
 const (
 	crewTeamAskMaxQuestionRunes = 1000
-	crewTeamAskMaxPromptRunes   = 28000
+	crewTeamAskMaxPromptRunes   = codeChatMessageMaxRune - 1500 // one agent message (20000 runes)
 	crewTeamAskRunTimeout       = 5 * time.Minute
 )
 
@@ -407,11 +407,7 @@ func buildAskTeamPrompt(
 		}
 	}
 
-	out := b.String()
-	if len([]rune(out)) > crewTeamAskMaxPromptRunes {
-		out = crewTeamClip(out, crewTeamAskMaxPromptRunes)
-	}
-	return out
+	return crewTeamFitOneMessage(b.String(), crewTeamAskMaxPromptRunes)
 }
 
 func (api *StreamingAPI) startCrewTeamAskTeamRun(

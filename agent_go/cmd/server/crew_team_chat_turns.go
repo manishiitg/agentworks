@@ -193,6 +193,16 @@ func crewTeamClip(text string, n int) string {
 	return string(runes)
 }
 
+// crewTeamFitOneMessage cuts a prompt that is queued as one agent message to
+// max runes, keeping its line breaks (crewTeamClip would flatten them).
+func crewTeamFitOneMessage(prompt string, max int) string {
+	runes := []rune(prompt)
+	if len(runes) <= max {
+		return prompt
+	}
+	return string(runes[:max-60]) + "\n[truncated to fit one agent message]\n"
+}
+
 func (t crewTeamChatTurn) from() string {
 	if t.agent {
 		return "agent"

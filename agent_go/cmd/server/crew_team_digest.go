@@ -34,11 +34,13 @@ import (
 // When nothing is new, it writes nothing and spends zero turns.
 
 const (
-	crewTeamDigestStateFile            = "team-digest.json"
-	crewTeamDigestScheduleName         = "Daily team digest"
-	crewTeamDigestMaxTurnsPerAgent     = 15
-	crewTeamDigestMaxTurnsTotal        = 100
-	crewTeamDigestMaxPromptRunes       = 32000
+	crewTeamDigestStateFile        = "team-digest.json"
+	crewTeamDigestScheduleName     = "Daily team digest"
+	crewTeamDigestMaxTurnsPerAgent = 15
+	crewTeamDigestMaxTurnsTotal    = 100
+	// The prompt is queued to the runner as one agent message, capped at codeChatMessageMaxRune (20000);
+	// a 32000 budget made every busy day fail with "message must contain 1 to 20000 characters".
+	crewTeamDigestMaxPromptRunes       = codeChatMessageMaxRune - 1500
 	crewTeamDigestInstructionsMaxBytes = 4096
 	crewTeamDigestRunTimeout           = 6 * time.Minute
 )
@@ -937,7 +939,7 @@ func buildCrewTeamDigestPrompt(
 		}
 	}
 
-	budget := crewTeamDigestMaxPromptRunes - b.Len()
+	budget := crewTeamDigestMaxPromptRunes - utf8.RuneCountInString(b.String())
 	for _, p := range collected {
 		var pb strings.Builder
 		tag := ""
@@ -1019,7 +1021,7 @@ func buildCrewTeamDigestPrompt(
 		b.WriteString(chunk)
 		budget -= len([]rune(chunk))
 	}
-	return b.String()
+	return crewTeamFitOneMessage(b.String(), crewTeamDigestMaxPromptRunes)
 }
 
 var crewTeamDigestCountsRe = regexp.MustCompile(`(?i)(\d+)\s+decisions?.*?(\d+)\s+facts?`)
@@ -1158,7 +1160,7 @@ func (api *StreamingAPI) executeCrewTeamDigestRun(
 			c.LastRunDurationMs = durMs
 			c.ActiveRunID = ""
 		})
-		log.Printf("[TEAM_DIGEST] project=%s run=%s event=failed reason=queue_failed duration_ms=%d", t.ProjectID, runID, durMs)
+		log.Printf("[TEAM_DIGEST] project=%s run=%s event=failed reason=queue_failed prompt_runes=%d error=%q duration_ms=%d", t.ProjectID, runID, utf8.RuneCountInString(prompt), err.Error(), durMs)
 		signalReady()
 		return
 	}
