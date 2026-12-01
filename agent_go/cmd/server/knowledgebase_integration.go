@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/manishiitg/coding-agent-loop/agent_go/internal/filelock"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/common"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/knowledgebase"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/productpolicy"
@@ -21,9 +22,6 @@ import (
 )
 
 var knowledgebaseIntegrationMu sync.Mutex
-
-// Only the authenticated external MCP transport can authorize owner migrations.
-type knowledgebaseMigrationAuthorityKey struct{}
 
 type knowledgeProject struct {
 	Workspace, Path, ID, Kind, Version string
@@ -303,21 +301,6 @@ func knowledgebaseDispatch(ctx context.Context, service *knowledgebase.Service, 
 		}
 		return knowledgebaseBindProject(ctx, service, p, args)
 	}
-	if tool == knowledgebase.ToolUpdate && strings.HasPrefix(action, "migration_") {
-		if authorized, _ := ctx.Value(knowledgebaseMigrationAuthorityKey{}).(bool); !authorized {
-			return nil, &knowledgebase.Error{Code: "FORBIDDEN", Message: "Migration requires an explicitly authorized external owner connection."}
-		}
-		if err := knowledgebase.ValidateToolArguments(tool, args); err != nil {
-			return nil, err
-		}
-		if p.AccessOnly {
-			return nil, &knowledgebase.Error{Code: "FORBIDDEN", Message: "The access builder cannot import content."}
-		}
-		if _, err := service.ReserveIntegrationRequest(ctx, p, tool, args); err != nil {
-			return nil, err
-		}
-		return knowledgeMigration(ctx, service, p, args)
-	}
 	copy := make(map[string]any, len(args))
 	for key, value := range args {
 		copy[key] = value
@@ -519,3 +502,82 @@ func personMayAuthorProject(claims *UserClaims, project *knowledgeProject) bool 
 	role := workflowAccessForManifest(claims, &manifest)
 	return role == WorkflowAccessOwner || role == WorkflowAccessWrite
 }
+
+func knowledgeIntegrationRoot() (string, error) {
+	cfg, err := knowledgebaseConfig()
+	if err != nil {
+		return "", err
+	}
+	root := filepath.Join(cfg.Root, "private", "integration")
+	if err := os.MkdirAll(root, 0700); err != nil {
+		return "", err
+	}
+	return root, nil
+}
+
+func knowledgeIntegrationLock() (func(), error) {
+	root, err := knowledgeIntegrationRoot()
+	if err != nil {
+		return nil, err
+	}
+	f, err := os.OpenFile(filepath.Join(root, "migration.lock"), os.O_CREATE|os.O_RDWR, 0600)
+	if err != nil {
+		return nil, err
+	}
+	if ok, err := filelock.TryLock(f); err != nil || !ok {
+		f.Close()
+		return nil, &knowledgebase.Error{Code: "BACKUP_BUSY", Message: "Another integration operation is running.", Retryable: true}
+	}
+	return func() { filelock.Unlock(f); f.Close() }, nil
+}
+
+func knowledgeSavePrivate(path string, value any) error {
+	b, err := json.MarshalIndent(value, "", "  ")
+	if err != nil {
+		return err
+	}
+	f, err := os.CreateTemp(filepath.Dir(path), ".integration-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+	if err := f.Chmod(0600); err != nil {
+		f.Close()
+		return err
+	}
+	if _, err := f.Write(b); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(f.Name(), path); err != nil {
+		return err
+	}
+	return knowledgeSyncDirectory(filepath.Dir(path))
+}
+
+func knowledgeProjectResource(project *knowledgeProject, relative string) (string, error) {
+	roots, found, err := crewStorageRoots(project.Workspace)
+	if err != nil {
+		return "", err
+	}
+	if found {
+		return filepath.Join(roots.ResourcePathRoot(relative), relative), nil
+	}
+	return filepath.Join(filepath.Dir(project.Path), relative), nil
+}
+
+func knowledgeMap(value any) map[string]any {
+	b, _ := json.Marshal(value)
+	out := map[string]any{}
+	_ = json.Unmarshal(b, &out)
+	return out
+}
+
+func knowledgeSyncDirectory(path string) error { return syncDirectory(path) }

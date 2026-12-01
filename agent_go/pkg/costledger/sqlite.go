@@ -1,7 +1,6 @@
 package costledger
 
 import (
-	"bufio"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
@@ -82,13 +81,6 @@ CREATE TABLE IF NOT EXISTS cost_legacy_migrations (
 type sqliteLedger struct {
 	db    *sql.DB
 	cache sessionCostCache
-}
-
-// MigrationReport describes one idempotent legacy JSONL import.
-type MigrationReport struct {
-	Imported    int `json:"imported"`
-	Duplicates  int `json:"duplicates"`
-	Quarantined int `json:"quarantined"`
 }
 
 // NewSQLiteLedger opens the authoritative local cost event database.
@@ -523,134 +515,6 @@ func isSQLiteBusy(err error) bool {
 	message := strings.ToLower(err.Error())
 	return strings.Contains(message, "sqlite_busy") || strings.Contains(message, "database is locked") ||
 		strings.Contains(message, "database table is locked")
-}
-
-func (s *sqliteLedger) migrateLegacyJSONL(path string) (MigrationReport, error) {
-	file, err := os.Open(path)
-	if os.IsNotExist(err) {
-		return MigrationReport{}, nil
-	}
-	if err != nil {
-		return MigrationReport{}, fmt.Errorf("costledger: open legacy JSONL: %w", err)
-	}
-	defer file.Close()
-
-	tx, err := s.db.Begin()
-	if err != nil {
-		return MigrationReport{}, fmt.Errorf("costledger: begin legacy migration: %w", err)
-	}
-	defer tx.Rollback()
-	report := MigrationReport{}
-	scanner := bufio.NewScanner(file)
-	scanner.Buffer(make([]byte, 64*1024), 16*1024*1024)
-	lineNumber := 0
-	for scanner.Scan() {
-		lineNumber++
-		raw := append([]byte(nil), scanner.Bytes()...)
-		if len(strings.TrimSpace(string(raw))) == 0 {
-			continue
-		}
-		hash := fmt.Sprintf("%x", sha256.Sum256(raw))
-		var e Entry
-		if err := json.Unmarshal(raw, &e); err != nil {
-			result, qErr := tx.Exec(`INSERT OR IGNORE INTO cost_event_quarantine
-                (source_hash, source_path, line_number, raw_record, parse_error, quarantined_at)
-                VALUES (?, ?, ?, ?, ?, ?)`, hash, path, lineNumber, string(raw), err.Error(), time.Now().UTC().Format(time.RFC3339Nano))
-			if qErr != nil {
-				return MigrationReport{}, fmt.Errorf("costledger: quarantine malformed row %d: %w", lineNumber, qErr)
-			}
-			if affected, _ := result.RowsAffected(); affected > 0 {
-				report.Quarantined++
-			}
-			continue
-		}
-		e.EventID = "legacy-" + hash
-		e.IdempotencyKey = "legacy-jsonl:" + hash
-		normalizeEntry(&e)
-		metadata, err := json.Marshal(e.OperationMetadata)
-		if err != nil {
-			return MigrationReport{}, fmt.Errorf("costledger: marshal legacy metadata row %d: %w", lineNumber, err)
-		}
-		result, err := tx.Exec(`
-INSERT OR IGNORE INTO cost_events (
-    event_id, idempotency_key, occurred_at, user_id, workflow_id, session_id,
-    run_id, execution_id, scope, source_platform, phase, agent_mode, component, correlation_id,
-    requested_provider, requested_model_id, effective_provider, effective_model_id,
-    turn_count, llm_call_count, llm_generation_duration_ms, prompt_tokens, completion_tokens, reasoning_tokens,
-    cache_read_tokens, cache_write_tokens, total_cost_usd, currency, billing_basis,
-    pricing_source, pricing_version, tool_name, operation_metadata_json, account_id, billing_user_id,
-    source_id, source_label, source_run_id
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			e.EventID, e.IdempotencyKey, e.Timestamp.UTC().Format(time.RFC3339Nano),
-			e.UserID, e.WorkflowID, e.SessionID, e.RunID, e.ExecutionID, e.Scope, e.SourcePlatform, e.Phase,
-			e.AgentMode, e.Component, e.CorrelationID, e.Provider, e.ModelID,
-			e.EffectiveProvider, e.EffectiveModelID, e.TurnCount, e.LLMCallCount, e.LLMGenerationDurationMS,
-			e.PromptTokens, e.CompletionTokens, e.ReasoningTokens, e.CacheReadTokens,
-			e.CacheWriteTokens, e.TotalCostUSD, e.Currency, e.BillingBasis,
-			e.PricingSource, e.PricingVersion, e.ToolName, string(metadata), e.AccountID, e.BillingUserID,
-			e.SourceID, e.SourceLabel, e.SourceRunID,
-		)
-		if err != nil {
-			return MigrationReport{}, fmt.Errorf("costledger: migrate legacy row %d: %w", lineNumber, err)
-		}
-		if affected, _ := result.RowsAffected(); affected > 0 {
-			report.Imported++
-		} else {
-			report.Duplicates++
-		}
-	}
-	if err := scanner.Err(); err != nil {
-		return MigrationReport{}, fmt.Errorf("costledger: scan legacy JSONL: %w", err)
-	}
-	if err := tx.Commit(); err != nil {
-		return MigrationReport{}, fmt.Errorf("costledger: commit legacy migration: %w", err)
-	}
-	return report, nil
-}
-
-// migrateLegacyJSONLIfChanged skips re-scanning an unchanged legacy JSONL file
-// once it has already been imported into this SQLite database. If the file has
-// grown or changed since the last recorded migration, it runs the idempotent
-// import and updates the marker.
-func (s *sqliteLedger) migrateLegacyJSONLIfChanged(path string) (MigrationReport, bool, error) {
-	absPath, err := filepath.Abs(path)
-	if err != nil {
-		absPath = path
-	}
-	info, err := os.Stat(absPath)
-	if os.IsNotExist(err) {
-		return MigrationReport{}, false, nil
-	}
-	if err != nil {
-		return MigrationReport{}, false, fmt.Errorf("costledger: stat legacy JSONL: %w", err)
-	}
-	var recordedSize, recordedMod int64
-	err = s.db.QueryRow(
-		`SELECT size_bytes, mod_time_ns FROM cost_legacy_migrations WHERE source_path = ?`,
-		absPath,
-	).Scan(&recordedSize, &recordedMod)
-	if err == nil && recordedSize == info.Size() && recordedMod == info.ModTime().UnixNano() {
-		return MigrationReport{}, false, nil
-	}
-	if err != nil && err != sql.ErrNoRows {
-		return MigrationReport{}, false, fmt.Errorf("costledger: read legacy migration marker: %w", err)
-	}
-	report, err := s.migrateLegacyJSONL(absPath)
-	if err != nil {
-		return MigrationReport{}, false, err
-	}
-	if _, err := s.db.Exec(
-		`INSERT INTO cost_legacy_migrations(source_path, size_bytes, mod_time_ns, migrated_at)
-		 VALUES (?, ?, ?, ?)
-		 ON CONFLICT(source_path) DO UPDATE SET
-		     size_bytes = excluded.size_bytes,
-		     mod_time_ns = excluded.mod_time_ns,
-		     migrated_at = excluded.migrated_at`,
-		absPath, info.Size(), info.ModTime().UnixNano(), time.Now().UTC().Format(time.RFC3339Nano),
-	); err != nil {
-		return report, true, fmt.Errorf("costledger: save legacy migration marker: %w", err)
-	}
-	return report, true, nil
 }
 
 // accountTokens sums one person's tokens per account, on accounts whose ID

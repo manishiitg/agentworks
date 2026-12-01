@@ -3,68 +3,15 @@ package server
 import (
 	"context"
 	"encoding/json"
-	"fmt"
-	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/accesstokens"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/agentprofiles"
-	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/common"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/knowledgebase"
 )
-
-func TestKnowledgebaseMigrationCannotEscapeManagedSession(t *testing.T) {
-	s, p, workspace, id := knowledgeIntegrationFixture(t)
-	args := map[string]any{"action": "migration_preview", "workspace_path": workspace, "folder_id": id, "alias": "local", "access": "write", "request_id": "blocked-migration"}
-	for _, session := range []string{"", "missing-policy", "readonly-run"} {
-		ctx := context.WithValue(t.Context(), common.ChatSessionIDKey, session)
-		if session == "readonly-run" {
-			common.SetSessionWorkflowPath(session, workspace)
-			common.GetSessionShellConfig(session).ReadOnlyAccess = true
-		}
-		if _, err := knowledgebaseDispatch(ctx, s, p, p.IdentityID, "brain_update", args); err == nil {
-			t.Fatalf("migration admitted in session %q", session)
-		}
-	}
-	ctx := context.WithValue(t.Context(), common.ChatSessionIDKey, "missing-policy")
-	if _, err := knowledgebaseDispatch(ctx, s, p, p.IdentityID, "brain_read", map[string]any{"action": "read", "path": "Payments/Checkout/retries.md"}); err == nil {
-		t.Fatal("missing session policy admitted ambient read")
-	}
-	for _, d := range knowledgebase.ConnectionToolDefinitions(true) {
-		b, _ := json.Marshal(d.InputSchema)
-		if strings.Contains(string(b), "migration_") {
-			t.Fatal("migration leaked to ordinary agents")
-		}
-	}
-}
-
-func TestKnowledgebaseCutoverRechecksNewConsumers(t *testing.T) {
-	s, p, workspace, id := knowledgeIntegrationFixture(t)
-	r := knowledgeDispatchTest(t, s, p, "brain_update", map[string]any{"action": "migration_preview", "workspace_path": workspace, "folder_id": id, "alias": "local", "access": "read", "request_id": "consumer-preview"}).(*knowledgeMigrationReceipt)
-	r = knowledgeDispatchTest(t, s, p, "brain_update", map[string]any{"action": "migration_import", "workspace_path": workspace, "migration_id": r.ID, "request_id": "consumer-import"}).(*knowledgeMigrationReceipt)
-	root := os.Getenv("WORKSPACE_DOCS_PATH")
-	path := filepath.Join(root, "Workflow/consumer")
-	if err := os.MkdirAll(path, 0700); err != nil {
-		t.Fatal(err)
-	}
-	manifest := []byte(`{"id":"consumer-id","created_by":"admin","knowledgebase_sources":[{"workflow_id":"payments-workflow","alias":"payments"}]}`)
-	if err := os.WriteFile(filepath.Join(path, "workflow.json"), manifest, 0600); err != nil {
-		t.Fatal(err)
-	}
-	project, err := knowledgeProjectLoad(t.Context(), "admin", workspace, true)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := knowledgeMigrationCutover(t.Context(), s, p, project, r); err == nil || !strings.Contains(err.Error(), "rebind legacy consumers") {
-		t.Fatal("consumer silently disabled", err)
-	}
-}
 
 func TestKnowledgebaseAccessRequiresFrozenInteractiveConfirmation(t *testing.T) {
 	api, s := knowledgebaseServerTest(t)
@@ -146,39 +93,6 @@ func TestKnowledgebaseToolsFollowProjectAccessAndOAuthIsExplicit(t *testing.T) {
 	}
 	if !slices.Contains(cliSeatbeltProtectedRoots(), config.Root) {
 		t.Fatal("custom root unprotected")
-	}
-}
-
-func TestKnowledgebaseExternalMigrationRequiresSourceBuilderForPreview(t *testing.T) {
-	_, _, workspace, id := knowledgeIntegrationFixture(t)
-	t.Setenv("AUTH_SECRET", "knowledgebase-migration-test-signing-secret")
-	t.Setenv("AGENTWORKS_STATE_ROOT", filepath.Join(t.TempDir(), "state"))
-	store, err := openAccessTokens()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer store.Close()
-	for _, builder := range []bool{false, true} {
-		scopes := []string{"knowledgebase:read", "knowledgebase:write", "workflows:read", "files:read", "runs:execute"}
-		if builder {
-			scopes = append(scopes, "builder:chat")
-		}
-		token, _, err := store.Issue(t.Context(), accesstokens.Token{UserID: "admin", Username: "admin", Name: "Migration", Scopes: scopes, AllWorkflows: true, ExpiresAt: time.Now().Add(time.Hour)}, time.Now())
-		if err != nil {
-			t.Fatal(err)
-		}
-		claims := &UserClaims{UserID: "admin", Username: "admin", AccessToken: &token}
-		body, _ := json.Marshal(map[string]any{"name": "brain", "arguments": map[string]any{"action": "migration_preview", "workspace_path": workspace, "folder_id": id, "alias": "local", "access": "read", "request_id": fmt.Sprintf("external-preview-%t", builder)}})
-		req := httptest.NewRequest(http.MethodPost, "/api/external/v1/call", strings.NewReader(string(body))).WithContext(context.WithValue(t.Context(), UserContextKey, claims))
-		w := httptest.NewRecorder()
-		(&StreamingAPI{}).handleExternalCall(w, req)
-		want := http.StatusForbidden
-		if builder {
-			want = http.StatusOK
-		}
-		if w.Code != want {
-			t.Fatalf("builder=%t: %d %s", builder, w.Code, w.Body.String())
-		}
 	}
 }
 

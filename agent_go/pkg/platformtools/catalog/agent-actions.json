@@ -416,38 +416,6 @@
   },
   {
     "family": "brain",
-    "name": "migration_preview",
-    "member": "brain_update__migration_preview",
-    "description": "Preview importing a workflow's old local knowledge into Brain; changes nothing.",
-    "source": "brain_update",
-    "source_action": "migration_preview"
-  },
-  {
-    "family": "brain",
-    "name": "migration_import",
-    "member": "brain_update__migration_import",
-    "description": "Import a workflow's old local knowledge into Brain.",
-    "source": "brain_update",
-    "source_action": "migration_import"
-  },
-  {
-    "family": "brain",
-    "name": "migration_cutover",
-    "member": "brain_update__migration_cutover",
-    "description": "Switch a workflow from its old local knowledge to Brain.",
-    "source": "brain_update",
-    "source_action": "migration_cutover"
-  },
-  {
-    "family": "brain",
-    "name": "migration_rollback",
-    "member": "brain_update__migration_rollback",
-    "description": "Undo a Brain cutover and return the workflow to its old local knowledge.",
-    "source": "brain_update",
-    "source_action": "migration_rollback"
-  },
-  {
-    "family": "brain",
     "name": "skills_list",
     "member": "brain_skills__list",
     "description": "List company skills published in Brain.",
@@ -1077,18 +1045,6 @@
     "name": "call",
     "member": "call_vault_mcp_tool",
     "description": "Call a Vault connection's tool as an administrator for setup; the call is audited."
-  },
-  {
-    "family": "vault",
-    "name": "migrate_connections",
-    "member": "migrate_place_connections",
-    "description": "One-off move of old project connections into their owners' Vaults (administrators; lists only unless apply=true)."
-  },
-  {
-    "family": "vault",
-    "name": "migrate_vaults",
-    "member": "migrate_personal_vaults",
-    "description": "One-off merge of old person-made vaults into personal vaults and Company groups (administrators; lists only unless apply=true)."
   },
   {
     "family": "functions",

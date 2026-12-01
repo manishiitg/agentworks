@@ -1588,73 +1588,7 @@ if [ "$WITH_GATEWAY" = true ]; then
     dev_detail "✅ Gateway log file truncated: $GATEWAY_LOG_PATH"
 fi
 
-# Workflow Builder chats historically lived directly under conversation/<date>.
-# A local installation has one authenticated owner ("default"), so claim those
-# files for that owner before startup. The migration is idempotent and only
-# scans the legacy date folders; production deployment runs the same script
-# separately with an explicit multi-user owner map.
-run_local_builder_chat_migration() {
-    local migration_script="${SCRIPT_DIR}/../scripts/migrate_workflow_builder_chats.py"
-    local repo_workspace_docs="${SCRIPT_DIR}/../workspace-docs"
-    local migration_workspace_root=""
-
-    if [ -n "$WORKSPACE_DOCS_PATH_FROM_SHELL" ]; then
-        migration_workspace_root="$WORKSPACE_DOCS_PATH_FROM_SHELL"
-    elif [ -d "$repo_workspace_docs" ] && [ -n "$(ls -A "$repo_workspace_docs" 2>/dev/null)" ]; then
-        migration_workspace_root="$repo_workspace_docs"
-    elif [ -n "${WORKSPACE_DOCS_PATH:-}" ] && [ -d "$WORKSPACE_DOCS_PATH" ]; then
-        migration_workspace_root="$WORKSPACE_DOCS_PATH"
-    fi
-
-    if [ -z "$migration_workspace_root" ] || [ ! -d "$migration_workspace_root/Workflow" ]; then
-        dev_detail "ℹ️  No local legacy Workflow Builder chats to migrate"
-        return 0
-    fi
-    migration_workspace_root="$(cd "$migration_workspace_root" && pwd)"
-    dev_detail "🔄 Checking local Workflow Builder chat migration..."
-    if ! python3 "$migration_script" \
-        --workspace-root "$migration_workspace_root" \
-        --default-owner-id "${DEFAULT_USER_ID:-default}" \
-        --default-owner-username "Local user" \
-        --apply >> "$LOG_PATH" 2>&1; then
-        echo "❌ Local Workflow Builder chat migration failed. Check: $LOG_PATH"
-        tail -20 "$LOG_PATH"
-        return 1
-    fi
-    dev_detail "✅ Local Workflow Builder chat migration complete"
-}
-
 dev_phase log_truncate
-run_local_builder_chat_migration || exit 1
-dev_phase builder_chat_migration
-
-# Migrate non-secret account audiences before launching the new server. Backups
-# of environment files stay outside workspace documents and are private.
-account_audience_backup="${AGENTWORKS_STATE_ROOT:-$HOME/.config/agentworks/state}/migration-backups/account-audiences-$(date -u +%Y%m%dT%H%M%SZ)"
-account_audience_args=()
-if [ -n "$ENV_FILE_PATH" ]; then account_audience_args+=(--env-file "$ENV_FILE_PATH"); fi
-dev_setup python3 "$SCRIPT_DIR/../scripts/migrations/account-availability.py" \
-    --workspace-dir "$WORKSPACE_DOCS_PATH" \
-    --backup-dir "$account_audience_backup" \
-    "${account_audience_args[@]}" || exit 1
-# Replace the saved NO_SERVERS marker with "Use all my apps automatically" (PLAT-856-394); runs once.
-vault_apps_state="${AGENTWORKS_STATE_ROOT:-$HOME/.config/agentworks/state}"
-dev_setup python3 "$SCRIPT_DIR/../scripts/migrations/vault-apps-setting.py" \
-    --workspace-dir "$WORKSPACE_DOCS_PATH" \
-    --backup-dir "$vault_apps_state/migration-backups/vault-apps-setting-$(date -u +%Y%m%dT%H%M%SZ)" \
-    --done-file "$vault_apps_state/migrations/vault-apps-setting.done" || exit 1
-# One sharing model (PLAT-856-393): retire the Goal/Flow editor tier before the server reads access.
-dev_setup python3 "$SCRIPT_DIR/../scripts/migrations/one-sharing-model.py" \
-    --workspace-dir "$WORKSPACE_DOCS_PATH" \
-    --backup-dir "${AGENTWORKS_STATE_ROOT:-$HOME/.config/agentworks/state}/migration-backups/one-sharing-model-$(date -u +%Y%m%dT%H%M%SZ)" || exit 1
-# Convert only the already-exported non-secret policy. Re-sourcing the full .env
-# here would overwrite the native workspace/port settings resolved above.
-if [ -n "${AGENTWORKS_PROVIDER_POLICY:-}" ]; then
-    AGENTWORKS_PROVIDER_POLICY="$(python3 "$SCRIPT_DIR/../scripts/migrations/account-availability.py" --workspace-dir "$WORKSPACE_DOCS_PATH" --backup-dir "$account_audience_backup" --export-current-policy)" || exit 1
-    export AGENTWORKS_PROVIDER_POLICY
-fi
-dev_phase data_migrations
-
 
 # Log rotation cap (used by background daemon)
 LOG_ROTATE_LINES=500000

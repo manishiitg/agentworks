@@ -752,11 +752,6 @@ const RUNNING_WORKFLOWS_CACHE_TTL_MS = 15_000
 // not keep polling a route that is unavailable by design.
 let runtimeTerminalDiagnosticsUnavailable = false
 
-export type CrewStorageStatus = {
-  operation_id: string; state: string; total: number; has_more: boolean; next_offset: number; error?: string; move_available: boolean
-  projects: { key: string; workspace_id?: string; name: string; owner_name: string; bytes: number; state: string; reasons?: string[]; backup_state?: string; backup_skipped?: number; inventory_incomplete?: boolean; move_available?: boolean; restore_verified: boolean }[]
-}
-
 // A browser upload's chunks: fixed size (the server checks each by its hash), at most about 4 MB per request.
 const UPLOAD_CHUNK_BYTES = 256 * 1024
 const UPLOAD_CHUNKS_PER_REQUEST = 15
@@ -788,22 +783,6 @@ export interface ChatCompactionSummary {
 const chatContextReads = new Map<string, Promise<ChatContextView>>()
 
 export const agentApi = {
-  startCrewStorageCheck: async (): Promise<{ operation_id: string }> => {
-    const response = await api.post('/api/admin/crew-storage', { action: 'storage_preview' })
-    return response.data
-  },
-  getCrewStorageCheck: async (operationId: string, offset = 0): Promise<CrewStorageStatus> => {
-    const response = await api.get('/api/admin/crew-storage', { params: { operation_id: operationId, offset, limit: 25 } })
-    return response.data
-  },
-  backupCrewStorageProject: async (operationId: string, workspaceId: string): Promise<{ operation_id: string }> => {
-    const response = await api.post('/api/admin/crew-storage', { action: 'storage_backup', operation_id: operationId, workspace_id: workspaceId })
-    return response.data
-  },
-  moveCrewStorageProjects: async (operationId: string, workspaceId?: string): Promise<{ operation_id: string }> => {
-    const response = await api.post('/api/admin/crew-storage', { action: 'storage_move', operation_id: operationId, workspace_id: workspaceId })
-    return response.data
-  },
   // Observer APIs removed - no longer needed
 
   // Get events for a session

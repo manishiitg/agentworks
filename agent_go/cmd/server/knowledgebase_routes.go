@@ -434,7 +434,7 @@ func (api *StreamingAPI) externalKnowledgebaseCall(w http.ResponseWriter, r *htt
 	if action, _ := args["action"].(string); tool == knowledgebase.ToolAccess && action != "inspect" {
 		principal.AccessOnly = true
 	}
-	result, err := knowledgebaseDispatch(context.WithValue(r.Context(), knowledgebaseMigrationAuthorityKey{}, true), service, principal, claims.UserID, tool, args)
+	result, err := knowledgebaseDispatch(r.Context(), service, principal, claims.UserID, tool, args)
 	if err != nil {
 		knowledgebaseHTTPError(w, r, "operation", err)
 		return

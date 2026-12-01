@@ -68,42 +68,6 @@ func projectBindingRoot(root string) string {
 	return root
 }
 
-// compareAndSetStorageLocation is internal migration machinery, not a public
-// settings writer. It preserves audience and pins private state keys exactly once.
-// The one-off migration separately moves folders and removes old-path links.
-func (r *projectOwnerRegistry) compareAndSetStorageLocation(product, folder, expected, next string) error {
-	err := r.modify(func(projects map[string]projectOwnerRecord) (bool, error) {
-		key := projectOwnerKey(product, folder)
-		rec, exists := projects[key]
-		if !exists || userAccessHash(rec) != expected {
-			return false, fmt.Errorf("project changed since the storage snapshot")
-		}
-		before := crewStorageSourceRoot(rec)
-		if before == next {
-			return false, nil
-		}
-		if rec.BindingRoot == "" {
-			rec.BindingRoot = before
-		}
-		rec.CanonicalRoot, rec.Shared = next, projectRootIsShared(next)
-
-		if err := validateProjectStorageRecord(rec); err != nil {
-			return false, err
-		}
-		if err := checkProjectStorageClaim(projects, key, rec); err != nil {
-			return false, err
-		}
-		projects[key] = rec
-		return true, nil
-	})
-	if err == nil {
-		crewOwners.mu.Lock()
-		crewOwners.entries = map[string]crewOwnerEntry{}
-		crewOwners.mu.Unlock()
-	}
-	return err
-}
-
 func checkProjectStorageClaim(records map[string]projectOwnerRecord, key string, rec projectOwnerRecord) error {
 	root := projectStorageRoot(rec)
 	for otherKey, other := range records {

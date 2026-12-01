@@ -510,8 +510,6 @@ type sqliteStore interface {
 	summarize(from, to, executionID, workflowID string) (*Summary, error)
 	summarizeWindow(fromInclusive, toExclusive, executionID, workflowID, scope string) (*Summary, error)
 	summarizeWorkflowOverview(from, to, workflowID string) (*Summary, bool, error)
-	migrateLegacyJSONL(path string) (MigrationReport, error)
-	migrateLegacyJSONLIfChanged(path string) (MigrationReport, bool, error)
 	repriceUnpriced(estimate UnpricedEstimator) (int, error)
 	accountTokens(userID, accountPrefix string, dayStart, weekStart time.Time) (map[string]AccountTokenUsage, error)
 	accountModelTokens(userID, accountPrefix string, dayStart, weekStart time.Time) (map[string]map[string]AccountTokenUsage, error)
@@ -925,36 +923,6 @@ func (l *Ledger) Close() error {
 		return nil
 	}
 	return l.db.close()
-}
-
-// MigrateLegacyJSONL imports valid rows idempotently and quarantines malformed
-// rows. It is supported only by the SQLite ledger.
-func (l *Ledger) MigrateLegacyJSONL(path string) (MigrationReport, error) {
-	if l == nil || l.db == nil {
-		return MigrationReport{}, fmt.Errorf("costledger: legacy migration requires SQLite ledger")
-	}
-	report, err := l.db.migrateLegacyJSONL(path)
-	if report.Imported > 0 {
-		if store, ok := l.db.(*sqliteLedger); ok && store != nil {
-			store.cache.invalidateAll()
-		}
-	}
-	return report, err
-}
-
-// MigrateLegacyJSONLIfChanged runs MigrateLegacyJSONL only when the legacy file
-// has not yet been imported at its current size and modification time.
-func (l *Ledger) MigrateLegacyJSONLIfChanged(path string) (MigrationReport, bool, error) {
-	if l == nil || l.db == nil {
-		return MigrationReport{}, false, fmt.Errorf("costledger: legacy migration requires SQLite ledger")
-	}
-	report, ran, err := l.db.migrateLegacyJSONLIfChanged(path)
-	if report.Imported > 0 {
-		if store, ok := l.db.(*sqliteLedger); ok && store != nil {
-			store.cache.invalidateAll()
-		}
-	}
-	return report, ran, err
 }
 
 // addEntryToExecutionBucket rolls one entry into an execution's combined
