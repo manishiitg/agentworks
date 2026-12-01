@@ -1,0 +1,453 @@
+{
+  "$defs": {
+    "AgentContextRef": {
+      "additionalProperties": false,
+      "properties": {
+        "label": {
+          "type": "string"
+        },
+        "target": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "target"
+      ],
+      "type": "object"
+    },
+    "AgentProfileChatRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "agent_context_refs": {
+          "items": {
+            "$ref": "#/$defs/AgentContextRef"
+          },
+          "type": "array"
+        },
+        "connection_id": {
+          "type": "string"
+        },
+        "conversation_key": {
+          "type": "string"
+        },
+        "delivery_mode": {
+          "$ref": "#/$defs/ChatDeliveryMode"
+        },
+        "enabled_servers": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "engine": {
+          "type": "string"
+        },
+        "knowledgebase_folder_path": {
+          "type": "string"
+        },
+        "laptop_connection": {
+          "$ref": "#/$defs/LaptopConnectionTarget"
+        },
+        "message": {
+          "type": "string"
+        },
+        "model_id": {
+          "type": "string"
+        },
+        "pending_attachments": {
+          "items": {
+            "$ref": "#/$defs/PendingChatAttachment"
+          },
+          "type": "array"
+        },
+        "plan_mode": {
+          "type": "boolean"
+        },
+        "reasoning_effort": {
+          "type": "string"
+        },
+        "requested_skill_id": {
+          "type": "string"
+        },
+        "selected_skills": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "workflow_context_paths": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "workflow_context_refs": {
+          "items": {
+            "$ref": "#/$defs/WorkflowContextRef"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "message"
+      ],
+      "type": "object"
+    },
+    "AgentProfileConversationRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "conversation_key": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "opened_from": {
+          "type": "string"
+        },
+        "preview_removal": {
+          "type": "boolean"
+        },
+        "removal_choices": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "removal_confirmation": {
+          "type": "string"
+        },
+        "requested_agent": {
+          "type": "string"
+        },
+        "resource_id": {
+          "type": "string"
+        },
+        "session_id": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "AgentProfileConversationResponse": {
+      "additionalProperties": false,
+      "properties": {
+        "can_write": {
+          "type": "boolean"
+        },
+        "chat_location": {
+          "$ref": "#/$defs/SidebarChatLocation"
+        },
+        "choose_agent": {
+          "type": "boolean"
+        },
+        "connection_id": {
+          "type": "string"
+        },
+        "conversation_id": {
+          "type": "string"
+        },
+        "conversation_key": {
+          "type": "string"
+        },
+        "is_default_agent": {
+          "type": "boolean"
+        },
+        "model_id": {
+          "type": "string"
+        },
+        "provider": {
+          "type": "string"
+        },
+        "reasoning_effort": {
+          "type": "string"
+        },
+        "session_id": {
+          "type": "string"
+        },
+        "tab_owner_id": {
+          "type": "string"
+        },
+        "tab_owner_name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "can_write",
+        "conversation_id",
+        "conversation_key",
+        "session_id"
+      ],
+      "type": "object"
+    },
+    "ChatDeliveryMode": {
+      "enum": [
+        "queue",
+        "steer"
+      ],
+      "title": "ChatDeliveryMode",
+      "type": "string"
+    },
+    "CodingAgentQuestionAnswerInput": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "other_text": {
+          "type": "string"
+        },
+        "selected_label": {
+          "type": "string"
+        },
+        "selected_labels": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "selected_labels"
+      ],
+      "type": "object"
+    },
+    "CodingAgentQuestionAnswerRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "answers": {
+          "items": {
+            "$ref": "#/$defs/CodingAgentQuestionAnswerInput"
+          },
+          "type": "array"
+        },
+        "auto": {
+          "type": "boolean"
+        },
+        "prompt_id": {
+          "type": "string"
+        },
+        "provider": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "provider",
+        "prompt_id",
+        "answers"
+      ],
+      "type": "object"
+    },
+    "CodingAgentQuestionAnswerResponse": {
+      "additionalProperties": false,
+      "properties": {
+        "prompt_id": {
+          "type": "string"
+        },
+        "success": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "success",
+        "prompt_id"
+      ],
+      "type": "object"
+    },
+    "LaptopConnectionTarget": {
+      "additionalProperties": false,
+      "properties": {
+        "device_id": {
+          "type": "string"
+        },
+        "resource_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "device_id"
+      ],
+      "type": "object"
+    },
+    "PendingChatAttachment": {
+      "additionalProperties": false,
+      "properties": {
+        "hash": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "hash",
+        "name"
+      ],
+      "type": "object"
+    },
+    "QueryDeliveryStatus": {
+      "enum": [
+        "next_turn_started",
+        "queued_for_injection",
+        "queued_for_turn",
+        "sent_to_cli"
+      ],
+      "title": "QueryDeliveryStatus",
+      "type": "string"
+    },
+    "QueryResponse": {
+      "additionalProperties": false,
+      "properties": {
+        "cli_accepted_at": {
+          "type": "string"
+        },
+        "delivery_source": {
+          "type": "string"
+        },
+        "delivery_status": {
+          "$ref": "#/$defs/QueryDeliveryStatus"
+        },
+        "delivery_transport": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "message_id": {
+          "type": "string"
+        },
+        "omitted_context": {
+          "type": "integer"
+        },
+        "provider": {
+          "type": "string"
+        },
+        "query_id": {
+          "type": "string"
+        },
+        "queue_position": {
+          "type": "integer"
+        },
+        "server_received_at": {
+          "type": "string"
+        },
+        "server_to_cli_ms": {
+          "type": "number"
+        },
+        "session_id": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "submission_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "query_id",
+        "session_id",
+        "status"
+      ],
+      "type": "object"
+    },
+    "SidebarChatLocation": {
+      "enum": [
+        "mac"
+      ],
+      "title": "SidebarChatLocation",
+      "type": "string"
+    },
+    "WorkflowContextRef": {
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/WorkflowContextRefKind"
+        },
+        "label": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "label"
+      ],
+      "type": "object"
+    },
+    "WorkflowContextRefKind": {
+      "enum": [
+        "crew",
+        "workflow"
+      ],
+      "title": "WorkflowContextRefKind",
+      "type": "string"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "agent_context_ref": {
+      "$ref": "#/$defs/AgentContextRef"
+    },
+    "agent_profile_chat_request": {
+      "$ref": "#/$defs/AgentProfileChatRequest"
+    },
+    "agent_profile_conversation_request": {
+      "$ref": "#/$defs/AgentProfileConversationRequest"
+    },
+    "agent_profile_conversation_response": {
+      "$ref": "#/$defs/AgentProfileConversationResponse"
+    },
+    "coding_agent_question_answer_input": {
+      "$ref": "#/$defs/CodingAgentQuestionAnswerInput"
+    },
+    "coding_agent_question_answer_request": {
+      "$ref": "#/$defs/CodingAgentQuestionAnswerRequest"
+    },
+    "coding_agent_question_answer_response": {
+      "$ref": "#/$defs/CodingAgentQuestionAnswerResponse"
+    },
+    "delivery_mode": {
+      "$ref": "#/$defs/ChatDeliveryMode"
+    },
+    "laptop_connection_target": {
+      "$ref": "#/$defs/LaptopConnectionTarget"
+    },
+    "pending_chat_attachment": {
+      "$ref": "#/$defs/PendingChatAttachment"
+    },
+    "query_delivery_status": {
+      "$ref": "#/$defs/QueryDeliveryStatus"
+    },
+    "query_response": {
+      "$ref": "#/$defs/QueryResponse"
+    },
+    "workflow_context_ref": {
+      "$ref": "#/$defs/WorkflowContextRef"
+    },
+    "workflow_context_ref_kind": {
+      "$ref": "#/$defs/WorkflowContextRefKind"
+    }
+  },
+  "required": [
+    "delivery_mode",
+    "workflow_context_ref_kind",
+    "query_delivery_status",
+    "pending_chat_attachment",
+    "workflow_context_ref",
+    "agent_context_ref",
+    "laptop_connection_target",
+    "agent_profile_chat_request",
+    "agent_profile_conversation_request",
+    "agent_profile_conversation_response",
+    "query_response",
+    "coding_agent_question_answer_input",
+    "coding_agent_question_answer_request",
+    "coding_agent_question_answer_response"
+  ],
+  "type": "object"
+}

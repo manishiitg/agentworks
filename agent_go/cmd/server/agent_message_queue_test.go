@@ -72,7 +72,7 @@ func TestQueuedAppMessageStartsImmediatelyWhenIdle(t *testing.T) {
 	api := newConversationTurnQueueTestAPI(map[string]string{})
 	record := ProductConversationRecord{SessionID: "recipient", ConversationKey: "crew:chat:recipient"}
 	input := api.desktopAppMessageInput("owner", record, desktopAppIncoming{Own: true, QueuedRequest: true}, "new work")
-	req := QueryRequest{AgentMode: "multi-agent", DeliveryMode: input.DeliveryMode}
+	req := QueryRequest{AgentMode: "multi-agent", DeliveryMode: string(input.DeliveryMode)}
 	ctx := internalBotRequestContext(context.Background(), "owner")
 	response := httptest.NewRecorder()
 	request := httptest.NewRequest("POST", "/query", nil).WithContext(ctx)

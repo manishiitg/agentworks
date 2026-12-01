@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/costledger"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/costobserver"
 	"github.com/manishiitg/multi-llm-provider-go/pkg/adapters/claudecode"
@@ -1276,34 +1277,7 @@ func logTurnQueue(format string, args ...interface{}) {
 }
 
 // PendingQueuedMessage is a keyed message waiting in the durable turn queue.
-type PendingQueuedMessage struct {
-	RequestedSkillID  string                 `json:"requested_skill_id,omitempty"`
-	WaitingSince      *time.Time             `json:"waiting_since,omitempty"`
-	AttachmentPaths   []string               `json:"attachment_paths,omitempty"`
-	AttachmentPending bool                   `json:"attachment_pending,omitempty"`
-	MessageID         string                 `json:"message_id"`
-	Steering          bool                   `json:"steering,omitempty"`
-	DeliveryError     string                 `json:"delivery_error,omitempty"`
-	ClientMessageID   string                 `json:"client_message_id"`
-	DisplayMetadata   map[string]interface{} `json:"display_metadata,omitempty"`
-	Content           string                 `json:"content"`
-	QueuedAt          time.Time              `json:"queued_at"`
-	QueuePosition     int                    `json:"queue_position"`
-	// Refreshing: the chat is being updated (new definition, model or settings) before this message can go in, so the person
-	// sees that, and Steer now does not apply: steering into the outdated process is what the update replaces. Remove stays, so a long
-	// update can still be withdrawn.
-	Refreshing  bool   `json:"refreshing,omitempty"`
-	QueueReason string `json:"queue_reason"`
-	QueueDetail string `json:"queue_detail,omitempty"`
-	// ShowDetail: QueueDetail is shown on the message itself, not only on the clock's hover (#3920).
-	ShowDetail bool `json:"show_detail,omitempty"`
-	CanSteer   bool `json:"can_steer"`
-	CanDismiss bool `json:"can_dismiss"`
-	CanManage  bool `json:"can_manage"` // Only messages typed by the person in chat get composer actions.
-	// Started: the queue handed this message to its turn, which has not finished. The chat keeps showing it as being sent
-	// until the turn's own user row arrives, instead of it vanishing between the queue and the chat.
-	Started bool `json:"started,omitempty"`
-}
+type PendingQueuedMessage = apicontract.PendingQueuedMessage
 
 // markRefreshingQueuedMessages flags a chat's waiting messages when its runtime is waiting to be replaced.
 func (api *StreamingAPI) markRefreshingQueuedMessages(sessionID string, messages []PendingQueuedMessage) {

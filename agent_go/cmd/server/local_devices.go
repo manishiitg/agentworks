@@ -19,6 +19,7 @@ import (
 	"github.com/gorilla/websocket"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/accesstokens"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/agentprofiles"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/workspace"
 	"github.com/manishiitg/coding-agent-loop/workspace/localfiles"
 	wf "github.com/manishiitg/coding-agent-loop/workspace/workflowfiles"
@@ -37,12 +38,9 @@ type localDeviceConnection struct {
 	slots     chan struct{}
 }
 
-type laptopConnectionTarget struct {
-	DeviceID   string `json:"device_id"`
-	ResourceID string `json:"resource_id,omitempty"`
-}
+type laptopConnectionTarget = apicontract.LaptopConnectionTarget
 
-func (target *laptopConnectionTarget) valid() bool {
+func laptopConnectionTargetValid(target *laptopConnectionTarget) bool {
 	return target != nil && localfiles.ValidID(target.DeviceID)
 }
 
@@ -77,7 +75,7 @@ func (api *StreamingAPI) laptopTurnAllowed(sessionID, owner string, target lapto
 }
 
 func (api *StreamingAPI) validateLaptopConnection(claims *UserClaims, target *laptopConnectionTarget) error {
-	if !websiteDeviceClaims(claims) || !target.valid() {
+	if !websiteDeviceClaims(claims) || !laptopConnectionTargetValid(target) {
 		return fmt.Errorf("A laptop connection requires your website login and a valid folder selection")
 	}
 	// A selection hint grants no authority. File dispatch validates live device
@@ -466,7 +464,7 @@ func (api *StreamingAPI) handleLocalDevices(w http.ResponseWriter, r *http.Reque
 
 // Reuse the bridge's canonical names and schemas; only the execution target changes.
 func (api *StreamingAPI) registerLaptopTools(registrar definitionToolRegistrar, gate *productToolGate, claims *UserClaims, readOnly bool, sessionID, root string, target *laptopConnectionTarget) error {
-	if !websiteDeviceClaims(claims) || !target.valid() || readOnly || !userAccessForClaims(claims).CanEdit {
+	if !websiteDeviceClaims(claims) || !laptopConnectionTargetValid(target) || readOnly || !userAccessForClaims(claims).CanEdit {
 		return nil
 	}
 	selected := *target

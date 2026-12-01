@@ -5,6 +5,7 @@ import (
 	"path"
 	"strings"
 
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 	browserinstructions "github.com/manishiitg/coding-agent-loop/agent_go/pkg/instructions"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/skills"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/utils"
@@ -398,11 +399,7 @@ func buildWorkflowContextPrompt(paths []string, _ string) string {
 }
 
 // workflowContextRef is one # reference as the user saw it in the composer.
-type workflowContextRef struct {
-	Path  string `json:"path"`
-	Label string `json:"label"`
-	Kind  string `json:"kind,omitempty"`
-}
+type workflowContextRef = apicontract.WorkflowContextRef
 
 // workflowContextLabels maps each reference's canonical path to a sanitized
 // display label. Labels are client-supplied display text only.

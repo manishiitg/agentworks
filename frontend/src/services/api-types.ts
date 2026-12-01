@@ -3,12 +3,43 @@ import type { PollingEventSchema } from '../generated/event-types'
 import type { EventTypeString } from '../generated/event-types'
 import type { SidebarAgent } from '../generated/sidebar'
 import type {
+  AgentContextRef,
+  AgentProfileChatRequest,
+  AgentProfileConversationRequest,
+  AgentProfileConversationResponse,
+  ChatDeliveryMode,
+  CodingAgentQuestionAnswerInput,
+  CodingAgentQuestionAnswerRequest,
+  CodingAgentQuestionAnswerResponse,
+  LaptopConnectionTarget,
+  PendingChatAttachment,
+  QueryDeliveryStatus,
+  QueryResponse,
+  WorkflowContextRef,
+  WorkflowContextRefKind,
+} from '../generated/chat-submit'
+import type {
   ActiveSession,
   GetActiveSessionsResponse,
   HeaderSummaryResponse,
   WorkflowScheduleSummary,
 } from '../generated/sessions'
 import type { PollingEvent, RuntimeSnapshot, TerminalSnapshot } from '../../shared/session/types'
+export type {
+  AgentContextRef,
+  AgentProfileChatRequest,
+  AgentProfileConversationRequest,
+  AgentProfileConversationResponse,
+  ChatDeliveryMode,
+  CodingAgentQuestionAnswerInput,
+  CodingAgentQuestionAnswerRequest,
+  CodingAgentQuestionAnswerResponse,
+  LaptopConnectionTarget,
+  PendingChatAttachment,
+  QueryDeliveryStatus,
+  WorkflowContextRef,
+  WorkflowContextRefKind,
+}
 export type { PollingEvent, RuntimePhase, RuntimeSnapshot, GetEventsResponse, TerminalEventsResponse, TerminalSnapshot, TerminalSnapshotRow, TerminalStatus, SSEEventMessage, SSEStatusMessage } from '../../shared/session/types'
 
 // Coding-agent CLIs are the only runnable providers.
@@ -100,8 +131,8 @@ export type ExtendedLLMConfiguration = Omit<LLMConfiguration, 'api_keys'> & {
 export interface AgentQueryRequest {
   requested_skill_id?: string
   plan_mode?: boolean
-  pending_attachments?: { hash: string; name: string }[]
-  delivery_mode?: 'steer' | 'queue'
+  pending_attachments?: PendingChatAttachment[]
+  delivery_mode?: ChatDeliveryMode
   connection_id?: string
   query: string
   provider?: LLMProvider
@@ -138,9 +169,9 @@ export interface AgentQueryRequest {
   // Workspace paths of workflows to inject context for (via # selector in chat)
   workflow_context_paths?: string[]
   // Same references with the label and kind the user saw as #crew:/#workflow: tags
-  workflow_context_refs?: { path: string; label: string; kind: 'crew' | 'workflow' }[]
+  workflow_context_refs?: WorkflowContextRef[]
   // Agents selected via # in chat; server re-verifies live reach on send
-  agent_context_refs?: { target: string; label?: string }[]
+  agent_context_refs?: AgentContextRef[]
   // Conversation JSON selected from a previous chat panel. The backend
   // can use its runtime metadata for native coding-agent resume.
   restored_conversation_path?: string
@@ -165,85 +196,11 @@ export interface AgentQueryRequest {
   user_interactive_continuation?: boolean
 }
 
-export interface AgentQueryResponse {
+// Generated from agent_go/pkg/apicontract/chat_submit.go; notice/sync_notice
+// are optional envelope extensions from native-goal/sync short-circuit replies.
+export type AgentQueryResponse = QueryResponse & {
   notice?: PollingEvent
   sync_notice?: string
-  query_id: string
-  // 'started' | 'workflow_started' | 'live_input_delivered' | 'accepted' | error states.
-  // 'live_input_delivered' means the backend steered this message into an
-  // already-running coding-agent turn instead of starting a new one; 'accepted'
-  // means it queued the message for the turn's next boundary (single-entry
-  // routing: the backend owns live-vs-queue-vs-new-turn).
-  status: string
-  kind?: 'fix_bundle' | 'strategy_experiment' | string
-  guardrails?: string[]
-  rollback_condition?: string
-  human_input_id?: string
-  terminal_outcome?: string
-  message?: string
-  sse_endpoint?: string
-  session_id?: string
-  // Populated when status === 'live_input_delivered' or 'accepted'.
-  delivery_status?: 'sent_to_cli' | 'queued_for_injection' | 'queued_for_turn' | 'next_turn_started'
-  /** Set when someone else was using the Builder on this workflow, so this turn ran in Run mode (PLAT-766). */
-  /** Attached workflows or projects left out of this turn because the sender cannot open them. */
-  omitted_context?: number
-  provider?: string
-  delivery_transport?: string
-  delivery_source?: string
-  submission_id?: string
-  server_received_at?: string
-  cli_accepted_at?: string
-  server_to_cli_ms?: number
-  message_id?: string
-  queue_position?: number
-}
-
-// Minimal product-chat wire contract. Profile-owned prompt, tools and
-// workspace remain server-owned. Work may add user-selected MCP servers and
-// skills from the same shared controls as AgentWorks; the server accepts those
-// fields only for profiles that explicitly support them.
-export interface AgentProfileChatRequest {
-  requested_skill_id?: string
-  plan_mode?: boolean
-  pending_attachments?: { hash: string; name: string }[]
-  delivery_mode?: 'steer' | 'queue'
-  /** Optional Crew laptop connection; the server checks the current owner and live folder grants. */
-  /** Brain folder context only; the server revalidates visibility. */
-  knowledgebase_folder_path?: string
-  connection_id?: string
-  message: string
-  conversation_key?: string
-  // One of the profile's declared runtime.provider_options[].id; the server
-  // resolves it to that option's (provider, model_id) and rejects any other.
-  engine?: string
-  // A model within that engine's provider, from the platform's model catalog
-  // (/api/llm-config/models/metadata); omitted keeps the option's own model.
-  model_id?: string
-  // A reasoning level from the engine's declared reasoning_efforts; omitted
-  // keeps whatever the engine's own runtime options declare.
-  reasoning_effort?: string
-  enabled_servers?: string[]
-  selected_skills?: string[]
-  // Workspace paths selected through the shared # automation picker. The
-  // profile must explicitly enable workflow_references; the server authorizes
-  // every path and exposes it read-only.
-  workflow_context_paths?: string[]
-  workflow_context_refs?: { path: string; label: string; kind: 'crew' | 'workflow' }[]
-  agent_context_refs?: { target: string; label?: string }[]
-}
-
-export interface AgentProfileConversationRequest {
-  requested_agent?: string
-  conversation_key?: string
-  /** Stable Work project id. Resume derives its tab key on the server. */
-  resource_id?: string
-  /** An earlier conversation of the slot to make live again (…/conversation/switch). */
-  session_id?: string
-  /** Required to open a NEW side tab: the agent's name (the server refuses an unnamed one). */
-  name?: string
-  /** The chat a new tab is opened from; the server starts the new tab on that chat's model. */
-  opened_from?: string
 }
 
 /** A caller-owned model choice; omitted chats follow the project default. */
@@ -419,23 +376,6 @@ export type OnlineProjectRef = { id: string; name: string; connection: string }
 export type AgentProfileSideChat = SidebarAgent & {
   /** The person's own agent in an online project the Team uses, shown as a tab of this Mac project (#4121). */
   online_project?: OnlineProjectRef
-}
-
-export interface AgentProfileConversationResponse {
-  choose_agent?: boolean
-  chat_location?: 'mac'
-  model_id?: string
-  reasoning_effort?: string
-  tab_owner_id?: string
-  tab_owner_name?: string
-  can_write?: boolean
-  is_default_agent?: boolean
-  conversation_id: string
-  conversation_key: string
-  session_id: string
-  /** The coding agent and account the chat is bound to (absent: none recorded yet). */
-  provider?: string
-  connection_id?: string
 }
 
 // Crew Run mode: every crew has a single owner and is read-only for

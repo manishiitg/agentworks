@@ -3,7 +3,17 @@ import type { PollingEvent } from '../services/api-types'
 import { keepUnechoedProvisionals, pendingQueuedProvisionals, reconcileDurableUserEchoes } from './clientMessageIdentity'
 
 it('reconciles all provisional source messages with one server combined echo live and on restore', () => {
-  const pending = ['one', 'two', 'three'].map(id => ({ client_message_id: id, content: id, can_manage: true }))
+  const pending = ['one', 'two', 'three'].map((id, i) => ({
+    message_id: `msg-${id}`,
+    client_message_id: id,
+    content: id,
+    queued_at: '2026-11-26T16:20:00Z',
+    queue_position: i + 1,
+    queue_reason: 'running' as const,
+    can_steer: false,
+    can_dismiss: true,
+    can_manage: true,
+  }))
   const original = pendingQueuedProvisionals(pending, [], 'chat')
   const echo = { id: 'user:one', type: 'user_message', sequence: 10, data: { type: 'user_message', data: {
     content: 'combined', metadata: { source: 'queued_batch', client_message_id: 'one', combined_client_message_ids: ['one', 'two', 'three'] },

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	storeevents "github.com/manishiitg/coding-agent-loop/agent_go/internal/events"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 	unifiedevents "github.com/manishiitg/mcpagent/events"
 )
 
@@ -394,15 +395,7 @@ func (api *StreamingAPI) usageIncomingRetryArmed(ctx context.Context, turn queue
 
 // A projection of the existing durable queue, not a new timer or recovery policy.
 // An empty queue explicitly means no automatic continuation is scheduled.
-type usageLimitRecoveryStatus struct {
-	State            string                      `json:"state"`
-	EventID          string                      `json:"event_id,omitempty"`
-	RetryAt          *time.Time                  `json:"retry_at,omitempty"`
-	MessageID        string                      `json:"message_id,omitempty"`
-	CanCancel        bool                        `json:"can_cancel"`
-	CanSwitch        bool                        `json:"can_switch,omitempty"`
-	FallbackAccounts []usageLimitFallbackAccount `json:"fallback_accounts,omitempty"`
-}
+type usageLimitRecoveryStatus = apicontract.UsageLimitRecoveryStatus
 
 func (api *StreamingAPI) usageLimitQueueStatus(ctx context.Context, userID, sessionID string, turns []queuedConversationTurn) usageLimitRecoveryStatus {
 	return api.usageLimitQueueStatusWithFallbacks(ctx, userID, sessionID, turns, false)

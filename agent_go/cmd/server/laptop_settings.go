@@ -224,7 +224,7 @@ func contextWithLaptopTimeout(r *http.Request) (context.Context, context.CancelF
 // attach one, because only server folders were listed). Rebuilt every turn from the saved settings, so it always
 // matches the panel; empty when the turn has no computer connection.
 func laptopFoldersPrompt(claims *UserClaims, target *laptopConnectionTarget, root string) string {
-	if claims == nil || target == nil || !target.valid() {
+	if claims == nil || target == nil || !laptopConnectionTargetValid(target) {
 		return ""
 	}
 	settings, err := readLaptopSettings(claims.UserID, root)

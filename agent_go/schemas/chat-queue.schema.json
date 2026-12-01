@@ -1,0 +1,571 @@
+{
+  "$defs": {
+    "ChatQueueState": {
+      "additionalProperties": false,
+      "properties": {
+        "messages": {
+          "items": {
+            "$ref": "#/$defs/PendingQueuedMessage"
+          },
+          "type": "array"
+        },
+        "usage_limit_recovery": {
+          "$ref": "#/$defs/UsageLimitRecoveryStatus"
+        }
+      },
+      "required": [
+        "messages"
+      ],
+      "type": "object"
+    },
+    "GetEventsEnvelope": {
+      "additionalProperties": false,
+      "properties": {
+        "can_steer": {
+          "type": "boolean"
+        },
+        "display_status": {
+          "$ref": "#/$defs/SessionDisplayStatusValue"
+        },
+        "events": {
+          "items": true,
+          "type": "array"
+        },
+        "has_more": {
+          "type": "boolean"
+        },
+        "has_running_background_agents": {
+          "type": "boolean"
+        },
+        "is_synthetic_turn": {
+          "type": "boolean"
+        },
+        "last_processed_index": {
+          "type": "integer"
+        },
+        "latest_sequence": {
+          "type": "integer"
+        },
+        "native_goal_snapshot": true,
+        "oldest_sequence": {
+          "type": "integer"
+        },
+        "pending_messages": {
+          "items": {
+            "$ref": "#/$defs/PendingQueuedMessage"
+          },
+          "type": "array"
+        },
+        "runtime_state": {
+          "$ref": "#/$defs/RuntimeSnapshot"
+        },
+        "session_id": {
+          "type": "string"
+        },
+        "session_status": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "events",
+        "has_more",
+        "session_id",
+        "last_processed_index"
+      ],
+      "type": "object"
+    },
+    "PendingQueuedMessage": {
+      "additionalProperties": false,
+      "properties": {
+        "attachment_paths": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "attachment_pending": {
+          "type": "boolean"
+        },
+        "can_dismiss": {
+          "type": "boolean"
+        },
+        "can_manage": {
+          "type": "boolean"
+        },
+        "can_steer": {
+          "type": "boolean"
+        },
+        "client_message_id": {
+          "type": "string"
+        },
+        "content": {
+          "type": "string"
+        },
+        "delivery_error": {
+          "type": "string"
+        },
+        "display_metadata": {
+          "type": "object"
+        },
+        "message_id": {
+          "type": "string"
+        },
+        "queue_detail": {
+          "type": "string"
+        },
+        "queue_position": {
+          "type": "integer"
+        },
+        "queue_reason": {
+          "$ref": "#/$defs/QueueReason"
+        },
+        "queued_at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "refreshing": {
+          "type": "boolean"
+        },
+        "requested_skill_id": {
+          "type": "string"
+        },
+        "show_detail": {
+          "type": "boolean"
+        },
+        "started": {
+          "type": "boolean"
+        },
+        "steering": {
+          "type": "boolean"
+        },
+        "waiting_since": {
+          "format": "date-time",
+          "type": "string"
+        }
+      },
+      "required": [
+        "message_id",
+        "client_message_id",
+        "content",
+        "queued_at",
+        "queue_position",
+        "queue_reason",
+        "can_steer",
+        "can_dismiss",
+        "can_manage"
+      ],
+      "type": "object"
+    },
+    "QueueReason": {
+      "enum": [
+        "provider_limit",
+        "refreshing",
+        "running",
+        "starting",
+        "waiting"
+      ],
+      "title": "QueueReason",
+      "type": "string"
+    },
+    "RuntimeBackgroundSnapshot": {
+      "additionalProperties": false,
+      "properties": {
+        "agent_id": {
+          "type": "string"
+        },
+        "completed_at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "created_at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "agent_id",
+        "status",
+        "created_at"
+      ],
+      "type": "object"
+    },
+    "RuntimeChildSnapshot": {
+      "additionalProperties": false,
+      "properties": {
+        "completed_at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "execution_id": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "started_at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "execution_id",
+        "status",
+        "started_at"
+      ],
+      "type": "object"
+    },
+    "RuntimeForegroundSnapshot": {
+      "additionalProperties": false,
+      "properties": {
+        "busy": {
+          "type": "boolean"
+        },
+        "can_steer": {
+          "type": "boolean"
+        },
+        "has_cancel": {
+          "type": "boolean"
+        },
+        "synthetic": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "busy",
+        "has_cancel",
+        "can_steer",
+        "synthetic"
+      ],
+      "type": "object"
+    },
+    "RuntimePhase": {
+      "enum": [
+        "canceled",
+        "completed",
+        "failed",
+        "idle",
+        "running",
+        "starting",
+        "waiting"
+      ],
+      "title": "RuntimePhase",
+      "type": "string"
+    },
+    "RuntimeSnapshot": {
+      "additionalProperties": false,
+      "properties": {
+        "background_agents": {
+          "items": {
+            "$ref": "#/$defs/RuntimeBackgroundSnapshot"
+          },
+          "type": "array"
+        },
+        "background_live": {
+          "type": "boolean"
+        },
+        "child_executions": {
+          "items": {
+            "$ref": "#/$defs/RuntimeChildSnapshot"
+          },
+          "type": "array"
+        },
+        "completed_at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "foreground_turn": {
+          "$ref": "#/$defs/RuntimeForegroundSnapshot"
+        },
+        "generation": {
+          "type": "integer"
+        },
+        "last_progress_at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "observed_at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "phase": {
+          "$ref": "#/$defs/RuntimePhase"
+        },
+        "raw_session_status": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "revision": {
+          "type": "integer"
+        },
+        "session_id": {
+          "type": "string"
+        },
+        "started_at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "terminal_busy": {
+          "type": "boolean"
+        },
+        "terminals": {
+          "items": {
+            "$ref": "#/$defs/RuntimeTerminalSnapshot"
+          },
+          "type": "array"
+        },
+        "waiting_for_user": {
+          "type": "boolean"
+        },
+        "waiting_message": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "session_id",
+        "generation",
+        "revision",
+        "phase",
+        "foreground_turn",
+        "background_live",
+        "terminal_busy",
+        "waiting_for_user",
+        "last_progress_at",
+        "started_at",
+        "observed_at"
+      ],
+      "type": "object"
+    },
+    "RuntimeTerminalSnapshot": {
+      "additionalProperties": false,
+      "properties": {
+        "active": {
+          "type": "boolean"
+        },
+        "execution_id": {
+          "type": "string"
+        },
+        "has_tmux": {
+          "type": "boolean"
+        },
+        "state": {
+          "type": "string"
+        },
+        "terminal_id": {
+          "type": "string"
+        },
+        "updated_at": {
+          "format": "date-time",
+          "type": "string"
+        }
+      },
+      "required": [
+        "terminal_id",
+        "state",
+        "active",
+        "has_tmux",
+        "updated_at"
+      ],
+      "type": "object"
+    },
+    "SSEEventEnvelope": {
+      "additionalProperties": false,
+      "properties": {
+        "can_steer": {
+          "type": "boolean"
+        },
+        "display_status": {
+          "$ref": "#/$defs/SessionDisplayStatusValue"
+        },
+        "events": {
+          "items": true,
+          "type": "array"
+        },
+        "has_running_background_agents": {
+          "type": "boolean"
+        },
+        "is_synthetic_turn": {
+          "type": "boolean"
+        },
+        "last_processed_index": {
+          "type": "integer"
+        },
+        "runtime_state": {
+          "$ref": "#/$defs/RuntimeSnapshot"
+        },
+        "session_status": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "events",
+        "last_processed_index"
+      ],
+      "type": "object"
+    },
+    "SSEStatusMessage": {
+      "additionalProperties": false,
+      "properties": {
+        "can_steer": {
+          "type": "boolean"
+        },
+        "display_status": {
+          "$ref": "#/$defs/SessionDisplayStatusValue"
+        },
+        "has_running_background_agents": {
+          "type": "boolean"
+        },
+        "is_synthetic_turn": {
+          "type": "boolean"
+        },
+        "runtime_state": {
+          "$ref": "#/$defs/RuntimeSnapshot"
+        },
+        "session_status": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "SessionDisplayStatusValue": {
+      "enum": [
+        "busy",
+        "idle",
+        "stopped"
+      ],
+      "title": "SessionDisplayStatusValue",
+      "type": "string"
+    },
+    "UsageLimitFallbackAccount": {
+      "additionalProperties": false,
+      "properties": {
+        "accent_color": {
+          "type": "string"
+        },
+        "connection_id": {
+          "type": "string"
+        },
+        "display_name": {
+          "type": "string"
+        },
+        "engine": {
+          "type": "string"
+        },
+        "model_id": {
+          "type": "string"
+        },
+        "provider": {
+          "type": "string"
+        },
+        "quota_summary": {
+          "type": "string"
+        },
+        "same_provider": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "engine",
+        "provider",
+        "connection_id",
+        "display_name"
+      ],
+      "type": "object"
+    },
+    "UsageLimitRecoveryState": {
+      "enum": [
+        "not_scheduled",
+        "scheduled",
+        "started",
+        "unavailable"
+      ],
+      "title": "UsageLimitRecoveryState",
+      "type": "string"
+    },
+    "UsageLimitRecoveryStatus": {
+      "additionalProperties": false,
+      "properties": {
+        "can_cancel": {
+          "type": "boolean"
+        },
+        "can_switch": {
+          "type": "boolean"
+        },
+        "event_id": {
+          "type": "string"
+        },
+        "fallback_accounts": {
+          "items": {
+            "$ref": "#/$defs/UsageLimitFallbackAccount"
+          },
+          "type": "array"
+        },
+        "message_id": {
+          "type": "string"
+        },
+        "retry_at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "state": {
+          "$ref": "#/$defs/UsageLimitRecoveryState"
+        }
+      },
+      "required": [
+        "state",
+        "can_cancel"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "chat_queue_state": {
+      "$ref": "#/$defs/ChatQueueState"
+    },
+    "get_events_envelope": {
+      "$ref": "#/$defs/GetEventsEnvelope"
+    },
+    "pending_queued_message": {
+      "$ref": "#/$defs/PendingQueuedMessage"
+    },
+    "queue_reason": {
+      "$ref": "#/$defs/QueueReason"
+    },
+    "sse_event_envelope": {
+      "$ref": "#/$defs/SSEEventEnvelope"
+    },
+    "sse_status_message": {
+      "$ref": "#/$defs/SSEStatusMessage"
+    },
+    "usage_limit_fallback_account": {
+      "$ref": "#/$defs/UsageLimitFallbackAccount"
+    },
+    "usage_limit_recovery_state": {
+      "$ref": "#/$defs/UsageLimitRecoveryState"
+    },
+    "usage_limit_recovery_status": {
+      "$ref": "#/$defs/UsageLimitRecoveryStatus"
+    }
+  },
+  "required": [
+    "queue_reason",
+    "usage_limit_recovery_state",
+    "pending_queued_message",
+    "usage_limit_fallback_account",
+    "usage_limit_recovery_status",
+    "chat_queue_state",
+    "sse_status_message",
+    "sse_event_envelope",
+    "get_events_envelope"
+  ],
+  "type": "object"
+}

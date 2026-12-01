@@ -21,6 +21,7 @@ import (
 	"github.com/manishiitg/coding-agent-loop/agent_go/internal/caplayerproduct"
 	"github.com/manishiitg/coding-agent-loop/agent_go/internal/workproduct"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/agentprofiles"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/skills"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/workspace"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/workspaceref"
@@ -38,55 +39,9 @@ const maxAgentProfileRequestBytes = 2 << 20
 // name one of profile.Runtime.ProviderOptions[].ID, letting the client choose
 // among a product-curated set of coding-agent runtimes (see ProviderOption's
 // doc comment) — never an arbitrary provider or model.
-type AgentProfileChatRequest struct {
-	RequestedSkillID   string                  `json:"requested_skill_id,omitempty"`
-	PlanMode           bool                    `json:"plan_mode,omitempty"` // the composer's Plan switch (#3699)
-	PendingAttachments []pendingChatAttachment `json:"pending_attachments,omitempty"`
-	DeliveryMode       string                  `json:"delivery_mode,omitempty"`
-	LaptopConnection   *laptopConnectionTarget `json:"laptop_connection,omitempty"`
-	ConnectionID       string                  `json:"connection_id,omitempty"`
-	Message            string                  `json:"message"`
-	ConversationKey    string                  `json:"conversation_key,omitempty"`
-	Engine             string                  `json:"engine,omitempty"`
-	// ModelID picks a model within the engine's provider: one the platform's
-	// model catalog lists for that provider (or, when the engine declares its
-	// own Models list, one of those). Empty keeps the option's own model.
-	ModelID string `json:"model_id,omitempty"`
-	// ReasoningEffort picks a level from the engine's declared
-	// ReasoningEfforts. Empty keeps whatever the engine's own Options declare.
-	ReasoningEffort      string   `json:"reasoning_effort,omitempty"`
-	EnabledServers       []string `json:"enabled_servers,omitempty"`
-	SelectedSkills       []string `json:"selected_skills,omitempty"`
-	WorkflowContextPaths []string `json:"workflow_context_paths,omitempty"`
-	// WorkflowContextRefs are the # tag labels for WorkflowContextPaths.
-	WorkflowContextRefs []workflowContextRef `json:"workflow_context_refs,omitempty"`
-	// AgentContextRefs are #agent:<Name> selections from the composer picker.
-	// Always re-verified server-side against live reach before injecting into the turn.
-	AgentContextRefs []agentContextRef `json:"agent_context_refs,omitempty"`
-	// KnowledgebaseFolderPath is a validated selection hint, never authority.
-	KnowledgebaseFolderPath *string `json:"knowledgebase_folder_path,omitempty"`
-}
+type AgentProfileChatRequest = apicontract.AgentProfileChatRequest
 
-type AgentProfileConversationRequest struct {
-	// RequestedAgent is an opening hint for a bare Crew, never a message destination.
-	RequestedAgent      string            `json:"requested_agent,omitempty"`
-	PreviewRemoval      bool              `json:"preview_removal,omitempty"`
-	RemovalConfirmation string            `json:"removal_confirmation,omitempty"`
-	RemovalChoices      map[string]string `json:"removal_choices,omitempty"`
-	ConversationKey     string            `json:"conversation_key,omitempty"`
-	// ResourceID lets Work resume with the stable project id plus the saved chat
-	// id. The server derives the tab-specific conversation key; the browser does
-	// not need to understand registry key construction.
-	ResourceID string `json:"resource_id,omitempty"`
-	// SessionID names an earlier conversation of the slot to make live again
-	// (POST …/conversation/switch); the other conversation routes ignore it.
-	SessionID string `json:"session_id,omitempty"`
-	// Name is the new side chat's (tab's) name. Left empty, the server names the
-	// chat from its first message (#4439).
-	Name string `json:"name,omitempty"`
-	// OpenedFrom is the chat a new tab is opened from; the new tab starts on that chat's model.
-	OpenedFrom string `json:"opened_from,omitempty"`
-}
+type AgentProfileConversationRequest = apicontract.AgentProfileConversationRequest
 
 func agentProfileResumeConversationKey(profileID string, input AgentProfileConversationRequest) string {
 	if key := strings.TrimSpace(input.ConversationKey); key != "" {
@@ -99,22 +54,7 @@ func agentProfileResumeConversationKey(profileID string, input AgentProfileConve
 	return resourceID
 }
 
-type AgentProfileConversationResponse struct {
-	ChooseAgent     bool   `json:"choose_agent,omitempty"`
-	ModelID         string `json:"model_id,omitempty"`
-	ReasoningEffort string `json:"reasoning_effort,omitempty"`
-	TabOwnerID      string `json:"tab_owner_id,omitempty"`
-	TabOwnerName    string `json:"tab_owner_name,omitempty"`
-	CanWrite        bool   `json:"can_write"`
-	IsDefaultAgent  bool   `json:"is_default_agent,omitempty"`
-	ConversationID  string `json:"conversation_id"`
-	ConversationKey string `json:"conversation_key"`
-	SessionID       string `json:"session_id"`
-	// Provider and ConnectionID are the coding agent and account the chat is bound to, so the
-	// Models panel shows the account actually in use. Empty: none recorded yet.
-	Provider     string `json:"provider,omitempty"`
-	ConnectionID string `json:"connection_id,omitempty"`
-}
+type AgentProfileConversationResponse = apicontract.AgentProfileConversationResponse
 
 type resolvedResumeTargetContextKey struct{}
 
@@ -259,10 +199,10 @@ func hasSelectedServers(servers []string) bool {
 }
 
 func queryRequestForAgentProfileChat(profile agentprofiles.Profile, input AgentProfileChatRequest, conversation ProductConversationRecord) (QueryRequest, error) {
-	if !validChatDeliveryMode(input.DeliveryMode) {
+	if !validChatDeliveryMode(string(input.DeliveryMode)) {
 		return QueryRequest{}, fmt.Errorf("delivery_mode must be steer or queue")
 	}
-	if input.LaptopConnection != nil && (!isProjectProfileID(profile.ID) || !input.LaptopConnection.valid()) {
+	if input.LaptopConnection != nil && (!isProjectProfileID(profile.ID) || !laptopConnectionTargetValid(input.LaptopConnection)) {
 		return QueryRequest{}, fmt.Errorf("Laptop connection requires a project and a valid device and folder")
 	}
 	if input.KnowledgebaseFolderPath != nil && profile.ID != "knowledgebase" {
@@ -277,7 +217,7 @@ func queryRequestForAgentProfileChat(profile agentprofiles.Profile, input AgentP
 		LaptopConnection:            input.LaptopConnection,
 		Query:                       input.Message,
 		PendingAttachments:          input.PendingAttachments,
-		DeliveryMode:                input.DeliveryMode,
+		DeliveryMode:                string(input.DeliveryMode),
 		ConnectionID:                firstNonEmptyTrimmed(input.ConnectionID, conversation.ConnectionID),
 		SessionTitle:                firstNonEmptyTrimmed(conversation.Title, profile.Name),
 		AgentMode:                   "multi-agent",
@@ -571,7 +511,7 @@ func (api *StreamingAPI) handleAgentProfileChatQuery(w http.ResponseWriter, r *h
 	// check-in's own turns are not mistaken for family activity.
 	productInteractions.Note(r.Context(), GetUserIDFromContext(r.Context()), profile.Product)
 	stages.mark("profile")
-	if api.routeCrewMainChat(w, r, profile.ID, input.ConversationKey, crewChatCall{Operation: "send", Message: input.Message, DeliveryMode: input.DeliveryMode, RequestedSkillID: input.RequestedSkillID, PlanMode: input.PlanMode, PendingAttachments: input.PendingAttachments}) {
+	if api.routeCrewMainChat(w, r, profile.ID, input.ConversationKey, crewChatCall{Operation: "send", Message: input.Message, DeliveryMode: string(input.DeliveryMode), RequestedSkillID: input.RequestedSkillID, PlanMode: input.PlanMode, PendingAttachments: input.PendingAttachments}) {
 		return
 	}
 	stages.mark("route")

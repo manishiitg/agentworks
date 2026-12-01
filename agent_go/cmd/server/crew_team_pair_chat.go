@@ -14,6 +14,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/gorilla/mux"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 	"github.com/manishiitg/coding-agent-loop/workspace/crewroot"
 )
 
@@ -327,7 +328,7 @@ func (api *StreamingAPI) handleCrewTeamPairSend(w http.ResponseWriter, r *http.R
 	attribution := crewPairAttribution(admitted.senderID, admitted.senderName, msg, submissionID)
 	payload, _ := json.Marshal(AgentProfileChatRequest{
 		Message:         crewPairPromptWithAttachments(admitted.senderName, msg, attachmentPaths),
-		DeliveryMode:    deliveryMode,
+		DeliveryMode:    apicontract.ChatDeliveryMode(deliveryMode),
 		ConversationKey: admitted.agent.ChatKey,
 	})
 	ctx := context.WithValue(r.Context(), UserContextKey, ownerClaims)

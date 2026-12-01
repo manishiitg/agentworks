@@ -382,6 +382,8 @@ type apiSchemaTarget struct {
 
 func apiSchemaTargets() []apiSchemaTarget {
 	return []apiSchemaTarget{
+		{name: "chat-queue.schema.json", schema: apicontract.ChatQueueSchema{}},
+		{name: "chat-submit.schema.json", schema: apicontract.ChatSubmitSchema{}},
 		{name: "livefeed.schema.json", schema: apicontract.LiveFeedSchema{}},
 		{name: "needs-you.schema.json", schema: apicontract.NeedsYouSchema{}},
 		{name: "notifications.schema.json", schema: apicontract.NotificationsSchema{}},
