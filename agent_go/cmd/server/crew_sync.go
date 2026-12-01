@@ -233,9 +233,9 @@ func (api *StreamingAPI) handleCrewSync(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 	}
-	// A shared server Crew may have Run people outside a Team.
+	// A shared server Crew may have Run people outside a Team (website or Mac app).
 	// Use the normal project admission; the summary grants no sync or owner controls.
-	if r.Method == http.MethodGet && !IsLocalMode() && websiteDeviceClaims(GetUserFromContext(r.Context())) {
+	if r.Method == http.MethodGet && !IsLocalMode() {
 		claims := GetUserFromContext(r.Context())
 		project := mux.Vars(r)["project"]
 		if binding, _, ok := api.resolveExternalWorkspace(r.Context(), claims, project); ok && binding.OwnerID != claims.UserID && crewTeamAccountActive(binding.OwnerID) {
@@ -259,7 +259,13 @@ func (api *StreamingAPI) handleCrewSync(w http.ResponseWriter, r *http.Request) 
 		if errors.As(err, &failure) && failure.Status >= 400 && failure.Status < 500 {
 			status = failure.Status
 		}
-		externalError(w, status, crewSyncErrorCode(err), err.Error())
+		code := crewSyncErrorCode(err)
+		msg := err.Error()
+		if r.Method == http.MethodGet && code == crewSyncForbiddenCode {
+			msg = "you don't have access to this project's online status"
+			log.Printf("[CREW_SYNC] event=status_refused project=%s reason=%s", mux.Vars(r)["project"], code)
+		}
+		externalError(w, status, code, msg)
 		return
 	}
 	out.Role = "owner"

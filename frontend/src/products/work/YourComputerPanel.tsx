@@ -47,6 +47,12 @@ export type CrewAccessLine = { kind: 'mac' | 'team' | 'team_live' | 'in_team' | 
 type PlaceEntry = { place?: CloudState; chatOnly?: boolean; chatOnlyLine?: string; projectUser?: boolean; shared?: number; asking?: CrewAsk[]; listeners: Set<(place?: CloudState) => void>; timer?: number; abort?: AbortController; load?: () => void }
 const placeCache = new Map<string, PlaceEntry>()
 
+function isSyncRefusalError(cause: unknown): boolean {
+  const status = (cause as { response?: { status?: number }; status?: number } | null | undefined)?.response?.status
+    ?? (cause as { status?: number } | null | undefined)?.status
+  return status === 401 || status === 403 || status === 404
+}
+
 function watchCrewPlace(projectId: string, listener: (place?: CloudState) => void) {
   let entry = placeCache.get(projectId)
   if (!entry) {
@@ -71,7 +77,13 @@ function watchCrewPlace(projectId: string, listener: (place?: CloudState) => voi
           created.shared = shared
           created.asking = asking
           created.listeners.forEach(notify => notify(data.place))
-        }).catch(() => {})
+        }).catch((cause) => {
+          // #4651: stop polling after an explicit access/not-found refusal.
+          if (isSyncRefusalError(cause) && created.timer !== undefined) {
+            window.clearInterval(created.timer)
+            created.timer = undefined
+          }
+        })
     }
     created.load = load
     load()
@@ -204,11 +216,19 @@ function CrewAccessPage({ projectId, sessionId, workspacePath, onBack }: { proje
   const [open, setOpen] = useState<'' | 'code'>('')
   useEffect(() => {
     const abort = new AbortController()
-    const load = () => void api.get<SyncStatus>(`/api/crew-sync/${encodeURIComponent(projectId)}`, { signal: abort.signal, skipSessionContext: true }).then(({ data }) => { if (!abort.signal.aborted) setStatus(data) }).catch(() => {})
+    let timer: number | undefined
+    const load = () => void api.get<SyncStatus>(`/api/crew-sync/${encodeURIComponent(projectId)}`, { signal: abort.signal, skipSessionContext: true })
+      .then(({ data }) => { if (!abort.signal.aborted) setStatus(data) })
+      .catch((cause) => {
+        if (isSyncRefusalError(cause) && timer !== undefined) {
+          window.clearInterval(timer)
+          timer = undefined
+        }
+      })
     load()
-    const timer = window.setInterval(load, 5000)
+    timer = window.setInterval(load, 5000)
     window.addEventListener('agentworks:team-updated', load)
-    return () => { window.clearInterval(timer); window.removeEventListener('agentworks:team-updated', load); abort.abort() }
+    return () => { if (timer !== undefined) window.clearInterval(timer); window.removeEventListener('agentworks:team-updated', load); abort.abort() }
   }, [projectId, reload])
   // This app holds the Mac's controls only when the server says so (its own local backend); elsewhere they are text.
   const here = status?.access_here === 'mac'

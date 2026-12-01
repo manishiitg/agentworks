@@ -716,12 +716,22 @@ export function forgetOnlineProjects(projectId: string) { onlineProjectsSeen.del
 /** The Team members' own agents in the owner's Mac app (owner, 5 Nov): the online copy's side-chat rows the person
  * does not write, as real tabs of this Crew (agents only: a schedule's own chat has a :schedule: key and stays out). Their chats are read from the server through this Mac's sign-in
  * (utils/remoteSessions.ts); the key carries the server's after ":team:". Empty outside the Mac app's own Crew. */
+const teamSideChatsRefusedUntil = new Map<string, number>()
+
 export async function teamSideChats(profileId: string, projectId: string, workspace = getRawActiveWorkspaceId()): Promise<AgentProfileSideChat[]> {
   if (!teammateAgentsListed(workspace)) return []
+  const backoffKey = `${workspace}:${profileId}:${projectId}`
+  if ((teamSideChatsRefusedUntil.get(backoffKey) ?? 0) > Date.now()) return []
   const binding = await macBinding(projectId, workspace)
   if (!binding || binding.side !== 'local') return []
   const response = await fetch(`${getDesktopApiBaseUrl()}/api/connections/${encodeURIComponent(binding.connection)}/api/agent-profiles/${encodeURIComponent(profileId)}/side-chats?project_id=${encodeURIComponent(binding.peer)}`, { headers: { Authorization: `Bearer ${getAuthToken() || ''}` } })
-  if (!response.ok) throw new Error('Teammates\' agents could not be read.')
+  if (!response.ok) {
+    if (response.status === 401 || response.status === 403 || response.status === 404 || response.status === 422) {
+      teamSideChatsRefusedUntil.set(backoffKey, Date.now() + 60_000)
+    }
+    throw Object.assign(new Error('Teammates\' agents could not be read.'), { status: response.status })
+  }
+  teamSideChatsRefusedUntil.delete(backoffKey)
   const rows = await response.json() as AgentProfileSideChat[]
   return (rows || []).filter(row => row.can_write === false && !row.on_your_mac && row.tab_owner_id && row.session_id && row.conversation_key.includes(':chat:')).map(row => {
     registerRemoteSession(row.session_id, binding.connection)

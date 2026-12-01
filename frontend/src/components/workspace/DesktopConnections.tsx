@@ -647,7 +647,14 @@ function ExpandableCrew({ projectId, connectionId, selected, initialOpen, childr
   useEffect(() => {
     if (!expanded) return
     let cancelled = false
+    let timer: number | undefined
     const identity = captureChatIdentity()
+    const stopOnRefusal = (status?: number) => {
+      if ((status === 401 || status === 403 || status === 404 || status === 422) && timer !== undefined) {
+        window.clearInterval(timer)
+        timer = undefined
+      }
+    }
     const load = async () => {
       try {
         const current = connectionId === getRawActiveWorkspaceId()
@@ -656,7 +663,10 @@ function ExpandableCrew({ projectId, connectionId, selected, initialOpen, childr
         else {
           const base = connectionId === 'local' ? getLocalApiBaseUrl() : `${getDesktopApiBaseUrl()}/api/connections/${connectionId}`
           const response = await fetch(`${base}/api/agent-profiles/work/side-chats?project_id=${encodeURIComponent(projectId)}&with_default=1`, { headers: { Authorization: `Bearer ${getAuthToken() || ''}` }, signal: AbortSignal.timeout(15000) })
-          if (!response.ok) throw new Error('Chats unavailable')
+          if (!response.ok) {
+            stopOnRefusal(response.status)
+            throw new Error('Chats unavailable')
+          }
           result = await response.json()
         }
         // A failed Team read leaves the person's own agents listed (owner, 11 Nov: a Team failure hid them all), and
@@ -670,11 +680,16 @@ function ExpandableCrew({ projectId, connectionId, selected, initialOpen, childr
           })
           setError(false)
         }
-      } catch { if (!cancelled && isChatIdentityCurrent(identity)) setError(true) }
+      } catch (cause) {
+        const status = (cause as { response?: { status?: number }; status?: number } | null | undefined)?.response?.status
+          ?? (cause as { status?: number } | null | undefined)?.status
+        stopOnRefusal(status)
+        if (!cancelled && isChatIdentityCurrent(identity)) setError(true)
+      }
     }
     void load()
-    const timer = here ? undefined : window.setInterval(() => { if (!document.hidden) void load() }, 60_000)
-    return () => { cancelled = true; window.clearInterval(timer) }
+    timer = here ? undefined : window.setInterval(() => { if (!document.hidden) void load() }, 60_000)
+    return () => { cancelled = true; if (timer !== undefined) window.clearInterval(timer) }
   }, [expanded, projectId, connectionId, here, reload])
   const open = (chat: AgentProfileSideChat) => {
     // A teammate's agent: open the project and let its strip open the agent once it has read its list.
