@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -29,10 +30,19 @@ func TestSecondOpinionCopyIsHiddenAndReadOnly(t *testing.T) {
 	if planName := reviewChatName("gpt-5.3", "plan", ""); planName != "Review (gpt-5.3): plan" {
 		t.Fatalf("planName = %q", planName)
 	}
-	note := reviewFirstTurnNote("Launch Ops", "claude-opus-4-6", "plan")
+	note := reviewFirstTurnNote("Launch Ops", "claude-opus-4-6", "plan", "")
 	for _, want := range []string{"Independent second-model review", "proposed plan", "claude-opus-4-6", "NEVER edit files", "review-findings"} {
 		if !strings.Contains(note, want) {
 			t.Fatalf("note misses %q: %s", want, note)
+		}
+	}
+	if strings.Contains(note, "REVIEW.md") {
+		t.Fatalf("empty review guidelines must not inject REVIEW.md section: %s", note)
+	}
+	noteWithMD := reviewFirstTurnNote("Launch Ops", "claude-opus-4-6", "reply", "- Flag missing SQL indexes\n- Check error handling")
+	for _, want := range []string{"Project review guidelines (from REVIEW.md", "never grant write or edit permission", "Flag missing SQL indexes"} {
+		if !strings.Contains(noteWithMD, want) {
+			t.Fatalf("noteWithMD misses %q: %s", want, noteWithMD)
 		}
 	}
 	msg := reviewTurnMessage("plan", "check rollback", "1. Deploy v2\n2. Remove v1")
@@ -40,6 +50,58 @@ func TestSecondOpinionCopyIsHiddenAndReadOnly(t *testing.T) {
 		if !strings.Contains(msg, want) {
 			t.Fatalf("msg misses %q: %s", want, msg)
 		}
+	}
+}
+
+func TestLoadReviewGuidelines(t *testing.T) {
+	// 1. Linked folder files_root takes precedence over project_root.
+	res := loadReviewGuidelinesWithReader("Crew/demo", "Crew/demo/_files", func(path string) (string, bool, error) {
+		switch path {
+		case "Crew/demo/_files/REVIEW.md":
+			return "  # Repo review rules\n- Check migrations  ", true, nil
+		case "Crew/demo/REVIEW.md":
+			return "fallback", true, nil
+		default:
+			return "", false, nil
+		}
+	})
+	if !res.Applied || res.Source != "files_root" || res.Truncated || !strings.Contains(res.Content, "Check migrations") {
+		t.Fatalf("unexpected linked files_root result: %+v", res)
+	}
+
+	// 2. Managed project falls back from _files/REVIEW.md to project root REVIEW.md, skipping empty files.
+	res = loadReviewGuidelinesWithReader("Crew/demo", "Crew/demo", func(path string) (string, bool, error) {
+		switch path {
+		case "Crew/demo/_files/REVIEW.md":
+			return "   \n  ", true, nil
+		case "Crew/demo/REVIEW.md":
+			return "- Require auth tests", true, nil
+		default:
+			return "", false, nil
+		}
+	})
+	if !res.Applied || res.Source != "project_root" || res.Content != "- Require auth tests" {
+		t.Fatalf("unexpected managed fallback result: %+v", res)
+	}
+
+	// 3. Oversized REVIEW.md truncates cleanly by rune count.
+	oversized := strings.Repeat("a", reviewGuidelinesMaxRunes+50)
+	res = loadReviewGuidelinesWithReader("Crew/demo", "Crew/demo", func(path string) (string, bool, error) {
+		if path == "Crew/demo/_files/REVIEW.md" {
+			return oversized, true, nil
+		}
+		return "", false, nil
+	})
+	if !res.Applied || !res.Truncated || !strings.HasSuffix(res.Content, "\n[REVIEW.md truncated]") || res.Bytes != len(oversized) {
+		t.Fatalf("unexpected truncated result: applied=%v truncated=%v bytes=%d", res.Applied, res.Truncated, res.Bytes)
+	}
+
+	// 4. Unreadable REVIEW.md is skipped cleanly without failing.
+	res = loadReviewGuidelinesWithReader("Crew/demo", "Crew/demo", func(string) (string, bool, error) {
+		return "", false, errors.New("permission denied")
+	})
+	if res.Applied || !res.Unreadable {
+		t.Fatalf("expected unreadable non-applied result, got %+v", res)
 	}
 }
 

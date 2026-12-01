@@ -227,12 +227,14 @@ func (api *StreamingAPI) handleForkCrewChat(w http.ResponseWriter, r *http.Reque
 	}
 	// A fork is its own agent unless an agent made it as its helper (the fork tool then replaces this note).
 	forkNote := forkFirstTurnNote(parentName, name, source.Identity.Purpose, true)
+	var reviewGuidelines reviewGuidelinesResult
 	if crossProject {
 		forkNote = forkCrossProjectFirstTurnNote(parentName, name, source.Identity.Purpose, sourceProjectName, sourceFolder, destProjectName, destFolder, sourceProject)
 	} else if sideQuestion != "" {
 		forkNote = btwFirstTurnNote(parentName)
 	} else if reviewReq != nil {
-		forkNote = reviewFirstTurnNote(parentName, firstNonEmptyTrimmed(sourceChoice.ModelID, sourceChoice.Engine), reviewReq.Target)
+		reviewGuidelines = loadReviewGuidelines(r.Context(), user, source.Record.WorkspacePath)
+		forkNote = reviewFirstTurnNote(parentName, firstNonEmptyTrimmed(sourceChoice.ModelID, sourceChoice.Engine), reviewReq.Target, reviewGuidelines.Content)
 	}
 	change := chatContextChange{ForkNote: &forkNote}
 	if !crossProject {
@@ -323,8 +325,18 @@ func (api *StreamingAPI) handleForkCrewChat(w http.ResponseWriter, r *http.Reque
 			externalError(w, 502, "review_failed", err.Error())
 			return
 		}
-		log.Printf("[CHAT_REVIEW] project=%s source=%s session=%s engine=%s provider=%s model=%s target=%s", project, source.Record.SessionID, destination.SessionID, choice.Engine, query.Provider, query.ModelID, normalizeReviewTarget(reviewReq.Target))
-		writeAgentProfileJSON(w, 200, map[string]any{"chat_id": strings.TrimPrefix(key, project+codeChatSideMarker), "project_id": project, "project_name": destProjectName, "conversation_key": key, "conversation_id": destination.ConversationID, "session_id": destination.SessionID, "name": name, "engine": choice.Engine, "provider": query.Provider, "model_id": query.ModelID, "connection_id": query.ConnectionID, "reasoning_effort": choice.ReasoningEffort, "native_resume": false, "forked_from": parent, "review": true, "prompt": reviewPrompt})
+		reviewSource := reviewGuidelines.Source
+		if reviewSource == "" {
+			if reviewGuidelines.Unreadable {
+				reviewSource = "unreadable"
+			} else {
+				reviewSource = "none"
+			}
+		}
+		log.Printf("[CHAT_REVIEW] project=%s source=%s session=%s engine=%s provider=%s model=%s target=%s review_md=%t review_md_source=%s review_md_bytes=%d review_md_truncated=%t",
+			project, source.Record.SessionID, destination.SessionID, choice.Engine, query.Provider, query.ModelID, normalizeReviewTarget(reviewReq.Target),
+			reviewGuidelines.Applied, reviewSource, reviewGuidelines.Bytes, reviewGuidelines.Truncated)
+		writeAgentProfileJSON(w, 200, map[string]any{"chat_id": strings.TrimPrefix(key, project+codeChatSideMarker), "project_id": project, "project_name": destProjectName, "conversation_key": key, "conversation_id": destination.ConversationID, "session_id": destination.SessionID, "name": name, "engine": choice.Engine, "provider": query.Provider, "model_id": query.ModelID, "connection_id": query.ConnectionID, "reasoning_effort": choice.ReasoningEffort, "native_resume": false, "forked_from": parent, "review": true, "prompt": reviewPrompt, "review_guidelines_applied": reviewGuidelines.Applied, "review_guidelines_source": reviewGuidelines.Source})
 		return
 	}
 	api.noteForkCreatedWithProject(user, source.Record, key, name, destLabelForBanner, strings.TrimSpace(input.Task))

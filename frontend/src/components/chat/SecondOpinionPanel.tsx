@@ -296,6 +296,15 @@ const SecondOpinionResult: React.FC<{
         {countsText && !isBusy && !isFailed && (
           <span className="text-muted-foreground">· {countsText}</span>
         )}
+        {item.reviewGuidelinesApplied && (
+          <span
+            data-testid="second-opinion-review-md"
+            className="rounded-full border border-border bg-background/70 px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground"
+            title="Applied project REVIEW.md guidelines"
+          >
+            REVIEW.md
+          </span>
+        )}
         {item.focus && (
           <span className="max-w-[240px] truncate text-muted-foreground" title={item.focus}>· Focus: “{item.focus}”</span>
         )}

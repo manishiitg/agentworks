@@ -188,5 +188,40 @@ describe('SecondOpinionPanel', () => {
     expect(sent).toHaveLength(1)
     expect(sent[0]).toContain('1. [Must fix] Duplicate billing (Section: Billing) — Filter renewed accounts.')
     expect(sent[0]).toContain('2. [Suggestion] Add example — Add $20 -> $10 example.')
+    expect(host.querySelector('[data-testid="second-opinion-review-md"]')).toBeNull()
+  })
+
+  it('shows a REVIEW.md badge when project review guidelines were applied', async () => {
+    useSecondOpinionStore.setState({
+      byTab: {
+        'tab-1': {
+          open: 'rev-md',
+          picker: null,
+          items: [{
+            id: 'rev-md',
+            target: 'reply',
+            focus: '',
+            modelLabel: 'Codex · GPT-5.3',
+            engine: 'codex-cli',
+            provider: 'codex-cli',
+            modelId: 'gpt-5.3',
+            status: 'done',
+            summary: 'All good.',
+            structured: true,
+            rawAnswer: '',
+            at: 2,
+            findings: [],
+            reviewGuidelinesApplied: true,
+            reviewGuidelinesSource: 'files_root',
+          }],
+        },
+      },
+    })
+
+    await act(async () => {
+      root.render(<SecondOpinionPanel tabId="tab-1" workspacePath="Crew/demo" onAddToChat={() => {}} />)
+    })
+
+    expect(host.querySelector('[data-testid="second-opinion-review-md"]')?.textContent).toBe('REVIEW.md')
   })
 })
