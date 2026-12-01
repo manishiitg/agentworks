@@ -8,6 +8,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 // Protects #5110 Team Catch me up admission, multi-person/entire-team scoping,
@@ -417,5 +418,31 @@ func TestTeamCatchUpEmptyWindowRange(t *testing.T) {
 	views, err := crewTeamChatRange(nil, -crewTeamTurnRangeMax, crewTeamTurnRangeMax, w)
 	if err != nil || len(views) != 0 {
 		t.Fatalf("expected empty slice with nil error for 0-turn window read, got views=%+v err=%v", views, err)
+	}
+}
+
+// Regression (#5199): a big Team's catch-up prompt was built to 28000 runes, but the writer gets it as one agent
+// message capped at codeChatMessageMaxRune, so the run failed with "message must contain 1 to 20000 characters".
+func TestDeepCatchUpPromptFitsOneAgentMessage(t *testing.T) {
+	now := time.Now().UTC()
+	digests := []committedTeamDigestItem{{Date: "2026-12-01", Path: "team/digests/2026-12-01.md", Content: strings.Repeat("- done item [PR #1](https://example.com/pr/1)\n", 400)}}
+	people := []crewTeamCatchUpCollectedPerson{}
+	for p := 0; p < 6; p++ {
+		person := crewTeamCatchUpCollectedPerson{Name: fmt.Sprintf("Teammate %d", p)}
+		for a := 0; a < 4; a++ {
+			agent := crewTeamCatchUpCollectedAgent{Meta: crewTeamCatchUpReadAgent{AgentName: fmt.Sprintf("agent-%d", a), Mode: "whole_chat"}}
+			for i := 1; i <= 15; i++ {
+				agent.Turns = append(agent.Turns, crewTeamChatTurnView{Turn: i, From: "owner", Asked: strings.Repeat("ask ", 100), Reply: strings.Repeat("answer ", 100)})
+			}
+			person.Agents = append(person.Agents, agent)
+		}
+		people = append(people, person)
+	}
+	prompt := buildDeepCatchUpPrompt(crewTeam{Name: "Team"}, "Today", "entire team", now.Add(-24*time.Hour), now.Add(-time.Hour), now, digests, nil, people, []string{"Quiet One"})
+	if n := utf8.RuneCountInString(prompt); n > codeChatMessageMaxRune {
+		t.Fatalf("catch-up prompt is %d runes; the writer message limit is %d", n, codeChatMessageMaxRune)
+	}
+	if !strings.Contains(prompt, "### Person: Teammate 0") || !strings.Contains(prompt, "\n#### Agent: agent-0") {
+		t.Fatalf("clipped prompt must keep its first person block with line breaks intact")
 	}
 }
