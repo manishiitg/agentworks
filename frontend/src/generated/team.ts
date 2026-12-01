@@ -70,9 +70,14 @@ export interface TeamAdminPerson {
   mac?: string;
   online?: boolean;
   person: string;
-  projects?: string[];
+  projects?: TeamAdminProject[];
   quiet?: boolean;
   user_id: string;
+}
+export interface TeamAdminProject {
+  done?: string;
+  last?: string;
+  name: string;
 }
 export interface TeamAgentUse {
   kind: string;
@@ -313,7 +318,16 @@ export interface TeamOverviewPerson {
   person: string;
   teams: string[];
   user_id: string;
+  work?: TeamOverviewPersonTeam[];
   working: number;
+}
+export interface TeamOverviewPersonTeam {
+  done?: string;
+  last?: TeamOverviewItem;
+  now?: string;
+  project_id: string;
+  team: string;
+  working?: boolean;
 }
 export interface TeamOverviewTokens {
   agents?: TeamOverviewAgentTokens[];
@@ -342,11 +356,11 @@ export interface TeamMonitorWork {
   working: number;
 }
 export interface TeamMonitorConnection {
+  company?: TeamAdminPerson[];
   connection: string;
   error?: string;
   network?: string;
   network_id?: string;
-  others?: TeamAdminPerson[];
   teams: TeamLiveView[];
 }
 export interface TeamMonitorResponse {

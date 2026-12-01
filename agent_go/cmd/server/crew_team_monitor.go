@@ -23,9 +23,10 @@ type crewTeamMonitorConnection struct {
 	Network    string             `json:"network,omitempty"`
 	NetworkID  string             `json:"network_id,omitempty"`
 	Teams      []crewTeamLiveView `json:"teams"`
-	// Others is, for an admin of that server only, everyone working there outside the viewer's Teams.
-	Others []crewTeamAdminPerson `json:"others,omitempty"`
-	Error  string                `json:"error,omitempty"`
+	// Company is, for an admin of that server only, everyone there and their work, Teams or not: the Team menu's
+	// Company tab, kept apart from the viewer's Teams (owner, 1 Dec).
+	Company []crewTeamAdminPerson `json:"company,omitempty"`
+	Error   string                `json:"error,omitempty"`
 }
 type crewTeamMonitorReply struct {
 	Connections []crewTeamMonitorConnection `json:"connections"`
@@ -101,7 +102,7 @@ func (api *StreamingAPI) handleCrewTeamMonitor(w http.ResponseWriter, r *http.Re
 	}
 	local := crewTeamMonitorConnection{Connection: "local", Teams: teams}
 	if !IsLocalMode() && claimsIsAdmin(claims) {
-		local.Others = crewTeamAdminPeople(r.Context(), claims.UserID, teams)
+		local.Company = crewTeamCompanyPeople(r.Context(), claims.UserID)
 	}
 	out := crewTeamMonitorReply{Connections: []crewTeamMonitorConnection{local}}
 	failed := []string{}
@@ -135,8 +136,8 @@ func (api *StreamingAPI) handleCrewTeamMonitor(w http.ResponseWriter, r *http.Re
 						result.Teams = teams
 					}
 				}
-				if v, ok := crewTeamMonitorOthers.Load(crewTeamMonitorKey(claims.UserID, c.ID, period)); ok {
-					result.Others = v.([]crewTeamAdminPerson)
+				if v, ok := crewTeamMonitorCompany.Load(crewTeamMonitorKey(claims.UserID, c.ID, period)); ok {
+					result.Company = v.([]crewTeamAdminPerson)
 				}
 				if result.Error != "" {
 					label := result.Network
@@ -230,9 +231,9 @@ func crewTeamMonitorRead(ctx context.Context, viewer string, c desktopConnection
 		return nil, &crewTeamMonitorReadError{reason: reason, cause: err}
 	}
 	teams := []crewTeamLiveView{}
-	others := []crewTeamAdminPerson{}
+	company := []crewTeamAdminPerson{}
 	for _, source := range reply.Connections {
-		others = append(others, source.Others...)
+		company = append(company, source.Company...)
 		for _, live := range source.Teams {
 			crewTeamLiveLocalSelf(&live, c)
 			live.Connection = c.ID
@@ -245,7 +246,7 @@ func crewTeamMonitorRead(ctx context.Context, viewer string, c desktopConnection
 		}
 	}
 	crewTeamMonitorGoodReads.Store(key, crewTeamMonitorGood{at: time.Now(), teams: teams})
-	crewTeamMonitorOthers.Store(key, others)
+	crewTeamMonitorCompany.Store(key, company)
 	crewTeamMonitorFailures.Delete(key)
 	return teams, nil
 }
@@ -297,7 +298,7 @@ type crewTeamMonitorGood struct {
 
 var crewTeamMonitorGoodReads sync.Map // viewer\x00connection -> crewTeamMonitorGood
 
-var crewTeamMonitorOthers sync.Map // crewTeamMonitorKey -> []crewTeamAdminPerson from that server's last good read
+var crewTeamMonitorCompany sync.Map // crewTeamMonitorKey -> []crewTeamAdminPerson from that server's last good read
 
 func crewTeamMonitorLastGood(viewer, connection, period string, transient bool) ([]crewTeamLiveView, bool) {
 	if !transient {
@@ -382,6 +383,16 @@ func crewTeamMonitorPeople(connections []crewTeamMonitorConnection) ([]crewTeamO
 				m.Counts.Chats += p.Counts.Chats
 				m.Counts.Decisions += p.Counts.Decisions
 				m.Counts.Tokens += p.Counts.Tokens
+				if p.Working > 0 || p.Counts != (crewTeamOverviewCounts{}) {
+					w := apicontract.TeamOverviewPersonTeam{ProjectID: team.ProjectID, Team: team.Name, Working: p.Working > 0, Done: crewTeamOverviewDoneLine(p.Counts), Last: p.Last}
+					if len(p.Now) > 0 {
+						w.Now = p.Now[0].Agent
+						if p.Now[0].Title != "" {
+							w.Now += " — " + p.Now[0].Title
+						}
+					}
+					m.Work = append(m.Work, w)
+				}
 				if p.Last != nil && (m.Last == nil || p.Last.At.After(m.Last.At)) {
 					last := *p.Last
 					last.Line += " in " + team.Name
@@ -393,10 +404,34 @@ func crewTeamMonitorPeople(connections []crewTeamMonitorConnection) ([]crewTeamO
 	out := []crewTeamOverviewPerson{}
 	for _, key := range order {
 		merged[key].Done = crewTeamOverviewDoneLine(merged[key].Counts)
+		crewTeamOverviewSortWork(merged[key].Work)
 		out = append(out, *merged[key])
 	}
 	crewTeamOverviewSortPeople(out)
 	return out, tokens
+}
+
+// Working Teams first, then the one worked in most recently, then by name.
+func crewTeamOverviewSortWork(work []apicontract.TeamOverviewPersonTeam) {
+	slices.SortFunc(work, func(a, b apicontract.TeamOverviewPersonTeam) int {
+		if a.Working != b.Working {
+			if a.Working {
+				return -1
+			}
+			return 1
+		}
+		var at, bt time.Time
+		if a.Last != nil {
+			at = a.Last.At
+		}
+		if b.Last != nil {
+			bt = b.Last.At
+		}
+		if c := bt.Compare(at); c != 0 {
+			return c
+		}
+		return strings.Compare(a.Team, b.Team)
+	})
 }
 
 // crewTeamMonitorSummary says in one line how much is going on across the viewer's Teams, leaving out what is zero.

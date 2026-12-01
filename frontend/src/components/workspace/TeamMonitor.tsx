@@ -44,7 +44,7 @@ const newestTime=(team:MonitorTeam)=>Date.parse(team.work?.last_worked_at||'')||
 /** Every Crew in the person's menu, on this network and each connected one, with its Team as the server words it. */
 // Admin only: someone working on that server outside your Teams, as the server words it (activity, never chat text).
 export type AdminPerson = TeamAdminPerson
-export type MonitorSource={connectionId:string;network:string;networkId:string;crews:Crew[];others:AdminPerson[];error?:string}
+export type MonitorSource={connectionId:string;network:string;networkId:string;crews:Crew[];company:AdminPerson[];error?:string}
 // period=week is the Teams overview page's "This week"; the menu always reads today.
 export function useTeamCrews(period:'day'|'week'='day'):{sources:MonitorSource[];notice:string;people:TeamOverviewPerson[];summary:string;loading:boolean} {
  const user=useAuthStore(state=>state.user?.id||'')
@@ -60,7 +60,7 @@ export function useTeamCrews(period:'day'|'week'='day'):{sources:MonitorSource[]
   const identity=captureChatIdentity()
   void api.get<TeamMonitorResponse>(`/api/crew-team-monitor${period==='week'?'?period=week':''}`).then(({data})=>{
    if(disposed||!isChatIdentityCurrent(identity))return
-   setLoaded({identity,period,notice:data.notice||'',people:data.people||[],summary:data.summary||'',sources:data.connections.map(source=>({connectionId:source.connection==='local'?active:source.connection,network:source.network||'',networkId:source.network_id||window.location.origin,crews:source.teams.map(live=>({id:live.project_id,name:live.name||'Team',team_live:live})),others:source.others||[],error:source.error}))})
+   setLoaded({identity,period,notice:data.notice||'',people:data.people||[],summary:data.summary||'',sources:data.connections.map(source=>({connectionId:source.connection==='local'?active:source.connection,network:source.network||'',networkId:source.network_id||window.location.origin,crews:source.teams.map(live=>({id:live.project_id,name:live.name||'Team',team_live:live})),company:source.company||[],error:source.error}))})
   }).catch(()=>{if(!disposed&&isChatIdentityCurrent(identity))setLoaded({identity,period,sources:[],people:[],summary:'',notice:'Teams temporarily unavailable. Try again.'})})
   return()=>{disposed=true}
  },[active,user,allowed,refresh,period])
@@ -83,7 +83,7 @@ export const openTeamsOverview=()=>useAppStore.getState().setAdminPage('teams')
 export function TeamMonitor() {
  const viewerId=useAuthStore(state=>state.user?.id||'')
  const {sources,notice,people,summary,loading}=useTeamCrews()
- const [byPerson,setByPerson]=useState(false)
+ const [view,setView]=useState<'team'|'person'|'company'>('team'),[openPerson,setOpenPerson]=useState('')
  const [open,setOpen]=useState(false),[only,setOnly]=useState(''),[revision,setRevision]=useState(0)
  const [pairOpen,setPairOpen]=useState(false),[ownPairOpen,setOwnPairOpen]=useState(false),[pairToast,setPairToast]=useState<Row|null>(null)
  const [pairReqToast,setPairReqToast]=useState<{key:string;team:MonitorTeam;req:TeamPairRequest}|null>(null)
@@ -281,7 +281,7 @@ export function TeamMonitor() {
   if(!open)return
   const place=()=>{const trigger=rootRef.current?.getBoundingClientRect(),panel=panelRef.current?.getBoundingClientRect();if(trigger&&panel)setPosition({left:Math.max(12,Math.min(trigger.right-panel.width,window.innerWidth-panel.width-12)),top:trigger.bottom+8})}
   place();window.addEventListener('resize',place);return()=>window.removeEventListener('resize',place)
- },[open,only,byPerson,needs.length,rows.length])
+ },[open,only,view,needs.length,rows.length])
  useLayoutEffect(()=>{
   if(!ownOpen)return
   const place=()=>{const trigger=ownBtnRef.current?.getBoundingClientRect(),panel=ownPanelRef.current?.getBoundingClientRect();if(trigger&&panel)setOwnPosition({left:Math.max(12,Math.min(trigger.right-panel.width,window.innerWidth-panel.width-12)),top:trigger.bottom+8})}
@@ -322,21 +322,34 @@ export function TeamMonitor() {
    {group.teams.filter(team=>!quiet.includes(team)).map(teamView)}
    {quietLine(quiet.map(team=>({key:team.key,name:team.name,when:team.work?.last_worked_label?.replace(/ ago$/,''),open:team.open})),`${quiet.length} quiet ${quiet.length===1?'Team':'Teams'}`)}
   </div>})
+ // Clicking a person lists each Team they worked in (owner, 1 Dec); a Team line opens that Team.
+ const toggle=(key:string)=>setOpenPerson(v=>v===key?'':key)
+ const workLine=(key:string,name:string,line:string,at?:string,open?:()=>void,working?:boolean)=><div key={key} className="ml-6 flex min-w-0 items-baseline gap-2 border-t border-border/50 py-0.5 text-[11px] first:border-t-0">
+  {open?<button type="button" onClick={()=>{setOpen(false);open()}} className="shrink-0 font-medium text-foreground hover:underline">{name}</button>:<span className="shrink-0 font-medium">{name}</span>}
+  <span className="min-w-0 flex-1 truncate text-muted-foreground">{line}</span>{working?<span className="shrink-0 text-emerald-700 dark:text-emerald-400">working</span>:at&&<time className="shrink-0 text-[10px] text-muted-foreground">{timeAgo(at)}</time>}</div>
  const personView=(p:TeamOverviewPerson)=>{const team=teams.find(team=>team.network===(p.network||'')&&team.members.has(p.user_id))
-  return <div key={`${p.network||''}:${p.user_id}`} className="min-w-0 rounded-md px-2 py-1.5 hover:bg-muted/50">
-   <div className="flex min-w-0 items-center gap-2">{who(team,p.user_id,p.person,p.working>0)}<span className="min-w-0 flex-1 truncate text-[13px] font-semibold">{p.person}</span>{status(p.working?'working':undefined,p.last?timeAgo(p.last.at):undefined)}</div>
-   {(p.done||p.teams.length>0)&&<p className="ml-6 truncate text-[10px] text-muted-foreground">{[p.done&&`Today: ${p.done}`,p.teams.join(', ')].filter(Boolean).join(' · ')}</p>}
-   {p.now.slice(0,1).map((n,i)=><p key={i} title={nowLine(n,false)} className="ml-6 truncate text-[11px] text-muted-foreground">{`${n.agent}${n.title?` — ${n.title}`:''}${n.team?` · ${n.team}`:''}`}</p>)}
+  const key=`${p.network||''}:${p.user_id}`,expanded=openPerson===key,work=p.work||[]
+  return <div key={key} className={`min-w-0 rounded-md px-2 py-1.5 hover:bg-muted/50 ${expanded?'bg-muted/40':''}`}>
+   <div className="flex min-w-0 items-center gap-2">{who(team,p.user_id,p.person,p.working>0)}<button type="button" aria-expanded={expanded} disabled={!work.length} onClick={()=>toggle(key)} className="min-w-0 flex-1 truncate text-left text-[13px] font-semibold">{p.person}{work.length>0&&<span className={`ml-1 inline-block text-[10px] font-normal text-muted-foreground transition-transform ${expanded?'rotate-90':''}`}>›</span>}</button>{status(p.working?'working':undefined,p.last?timeAgo(p.last.at):undefined)}</div>
+   {!expanded&&(p.done||p.teams.length>0)&&<p className="ml-6 truncate text-[10px] text-muted-foreground">{[p.done&&`Today: ${p.done}`,p.teams.join(', ')].filter(Boolean).join(' · ')}</p>}
+   {!expanded&&p.now.slice(0,1).map((n,i)=><p key={i} title={nowLine(n,false)} className="ml-6 truncate text-[11px] text-muted-foreground">{`${n.agent}${n.title?` — ${n.title}`:''}${n.team?` · ${n.team}`:''}`}</p>)}
+   {expanded&&<div className="mt-1">{work.map((w,i)=>{const t=w.project_id?teams.find(t=>t.network===(p.network||'')&&t.target.project===w.project_id):undefined
+    return workLine(`${i}`,w.team,[w.now,w.done,!w.now&&w.last?.line].filter(Boolean).join(' · '),w.last?.at,t?.open,w.working)})}</div>}
   </div>}
-// A live reload can keep a Team list fetched before others existed; skip it instead of crashing the app.
- const adminView=sources.filter(source=>source.others?.length).map(source=><div key={`others:${source.connectionId}`} className="min-w-0">
-   <h4 className={`${section} border-t border-border`}>Not in your Teams{multi&&source.network?` · ${source.network}`:''} <span className="ml-1 rounded bg-muted px-1 normal-case tracking-normal">admin</span></h4>
-   {source.others.filter(p=>!p.quiet).map(p=><div key={p.user_id} className="min-w-0 rounded-md px-2 py-1.5 hover:bg-muted/50">
-    <div className="flex min-w-0 items-center gap-2"><span className="relative inline-flex shrink-0"><Avatar name={p.person} className="h-[18px] w-[18px] shrink-0 rounded-full text-[9px]"/>{p.active&&<span aria-label="Working" className="absolute -bottom-px -right-px h-1.5 w-1.5 rounded-full border border-popover bg-emerald-500"/>}</span><span className="min-w-0 flex-1 truncate text-[13px] font-semibold">{p.person}</span>{status(p.active?'active now':undefined,p.last?timeAgo(p.last):p.online?'Mac app open':undefined)}</div>
-    {(p.done||p.projects?.length||(p.online&&p.last))&&<p className="ml-6 truncate text-[10px] text-muted-foreground">{[p.done&&`Today: ${p.done}`,(p.projects||[]).join(', '),p.online&&p.last&&'Mac app open'].filter(Boolean).join(' · ')}</p>}
+// Company (admins only): everyone on the server and their work, kept apart from the viewer's Teams (owner, 1 Dec).
+ // A live reload can keep a list fetched before company existed; skip it instead of crashing the app.
+ const companySources=sources.filter(source=>source.company?.length)
+ const views:['team'|'person'|'company',string][]=[['team','By Team'],['person','By person'],...(companySources.length?[['company','Company'] as ['company',string]]:[])]
+ const companyView=companySources.map(source=><div key={`company:${source.connectionId}`} className="min-w-0">
+   {companySources.length>1&&source.network&&<h4 className={`${section} border-t border-border`}>{source.network}</h4>}
+   {source.company.filter(p=>!p.quiet).map(p=>{const key=`company:${source.connectionId}:${p.user_id}`,expanded=openPerson===key,projects=p.projects||[]
+    return <div key={p.user_id} className={`min-w-0 rounded-md px-2 py-1.5 hover:bg-muted/50 ${expanded?'bg-muted/40':''}`}>
+    <div className="flex min-w-0 items-center gap-2"><span className="relative inline-flex shrink-0"><Avatar name={p.person} className="h-[18px] w-[18px] shrink-0 rounded-full text-[9px]"/>{p.active&&<span aria-label="Working" className="absolute -bottom-px -right-px h-1.5 w-1.5 rounded-full border border-popover bg-emerald-500"/>}</span><button type="button" aria-expanded={expanded} disabled={!projects.length} onClick={()=>toggle(key)} className="min-w-0 flex-1 truncate text-left text-[13px] font-semibold">{p.person}{projects.length>0&&<span className={`ml-1 inline-block text-[10px] font-normal text-muted-foreground transition-transform ${expanded?'rotate-90':''}`}>›</span>}</button>{status(p.active?'active now':undefined,p.last?timeAgo(p.last):p.online?'Mac app open':undefined)}</div>
+    {!expanded&&(p.done||projects.length||(p.online&&p.last))&&<p className="ml-6 truncate text-[10px] text-muted-foreground">{[p.done&&`Today: ${p.done}`,projects.map(x=>x.name).join(', '),p.online&&p.last&&'Mac app open'].filter(Boolean).join(' · ')}</p>}
+    {expanded&&<div className="mt-1">{projects.map((x,i)=>workLine(`${i}`,x.name,x.done?`Today: ${x.done}`:'',x.last))}</div>}
     {p.mac&&<p className="ml-6 truncate text-[10px] text-muted-foreground">Mac app on the company account: {p.mac}</p>}
-   </div>)}
-   {quietLine(source.others.filter(p=>p.quiet).map(p=>({key:`quiet:${source.connectionId}:${p.user_id}`,name:p.person})),`${source.others.filter(p=>p.quiet).length} quiet this week`)}
+   </div>})}
+   {quietLine(source.company.filter(p=>p.quiet).map(p=>({key:`quiet:${source.connectionId}:${p.user_id}`,name:p.person})),`${source.company.filter(p=>p.quiet).length} quiet this week`)}
   </div>)
  const busyPeople=people.filter(p=>p.working>0),earlier=people.filter(p=>!p.working&&(p.done||p.last)),quietPeople=people.filter(p=>!p.working&&!p.done&&!p.last)
  const listed=rows.filter(row=>row.personKey===only).sort((a,b)=>Number(workingRow(b))-Number(workingRow(a)))
@@ -449,7 +462,7 @@ export function TeamMonitor() {
    </div>
   </div>
  </div>,document.body)
- if(!notice&&!teams.length&&!adminView.length)return <div ref={rootRef} className="flex items-center gap-1.5">{own}{ownPill}{needsTray}</div>
+ if(!notice&&!teams.length&&!companySources.length)return <div ref={rootRef} className="flex items-center gap-1.5">{own}{ownPill}{needsTray}</div>
  return <div ref={rootRef} className="relative flex items-center gap-1.5" data-theme-team-working={workingRows.length>0?'true':'false'} data-theme-team-waiting={needsInput>0?'true':'false'}>
   {own}{ownPill}{needsTray}{ownPairPill}{pairPill}{pairInviteToast}{pairRequestToast}
   {/* Not on phones (owner, 27 Nov): the Team panel stays in each project. */}
@@ -472,12 +485,11 @@ export function TeamMonitor() {
      {needs.map(({team,need})=><NeedCard key={`${team.key}:${need.id}`} need={need} onAnswer={answer(team)} openFile={(need,file)=>teamRequest<TaskFileContent>(team.target,`/activity?task=${encodeURIComponent(need)}&file=${encodeURIComponent(file.id)}`)}/>)}
     </ol></section>}
     <section aria-label="Your Teams">
-     <div className="flex items-center px-2 pt-1"><h3 className="flex-1 text-[13px] font-semibold">Your Teams</h3><span role="radiogroup" aria-label="Group" className="inline-flex rounded-md bg-muted p-0.5 text-[11px]">{([[false,'By Team'],[true,'By person']] as const).map(([value,label])=><button key={label} type="button" role="radio" aria-checked={byPerson===value} onClick={()=>setByPerson(value)} className={`rounded px-2 py-0.5 ${byPerson===value?'bg-background text-foreground shadow-sm':'text-muted-foreground'}`}>{label}</button>)}</span></div>
-     {summary&&<p className="px-2 pb-1 text-[11px] text-muted-foreground">{lead.includes('working')?<b className="font-semibold text-emerald-700 dark:text-emerald-400">{lead}</b>:lead}{rest.map(part=>` · ${part}`).join('')}</p>}
-     {byPerson?<>
+     <div className="flex items-center px-2 pt-1"><h3 className="flex-1 text-[13px] font-semibold">{view==='company'?'Company':'Your Teams'}</h3><span role="radiogroup" aria-label="Group" className="inline-flex rounded-md bg-muted p-0.5 text-[11px]">{views.map(([value,label])=><button key={label} type="button" role="radio" aria-checked={view===value} onClick={()=>setView(value)} className={`rounded px-2 py-0.5 ${view===value?'bg-background text-foreground shadow-sm':'text-muted-foreground'}`}>{label}</button>)}</span></div>
+     {view!=='company'&&summary&&<p className="px-2 pb-1 text-[11px] text-muted-foreground">{lead.includes('working')?<b className="font-semibold text-emerald-700 dark:text-emerald-400">{lead}</b>:lead}{rest.map(part=>` · ${part}`).join('')}</p>}
+     {view==='company'?<><p className="px-2 pb-1 text-[11px] text-muted-foreground">Everyone on the server, in Teams or not · admins only</p>{companyView}</>:view==='person'?<>
       {busyPeople.length>0&&<><h4 className={`${section} border-t border-border`}>Working now</h4>{busyPeople.map(personView)}</>}
       {earlier.length>0&&<><h4 className={`${section} border-t border-border`}>Earlier</h4>{earlier.map(personView)}</>}
-      {adminView}
       {quietLine(quietPeople.map(p=>({key:`${p.network||''}:${p.user_id}`,name:p.person})),`${quietPeople.length} ${quietPeople.length===1?'person':'people'} quiet today`)}
      </>:byTeam}
     </section>

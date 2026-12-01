@@ -71,10 +71,12 @@ function PersonCard({ p, multi, onCatchUp }: { p: TeamOverviewPerson; multi: boo
   </div>
 }
 
-function OtherCard({ p }: { p: AdminPerson }) {
+// Company (admins only): one card per person on the server, with a line per project they worked in.
+function CompanyCard({ p }: { p: AdminPerson }) {
   return <div className={card}>
     <div className="flex min-w-0 items-center gap-2"><Face name={p.person} working={p.active} /><span className="min-w-0 flex-1 truncate text-sm font-semibold">{p.person}</span><Status working={p.active ? 'active now' : undefined} quiet={p.last ? timeAgo(p.last) : p.online ? 'Mac app open' : undefined} /></div>
-    {(p.done || !!p.projects?.length) && <p className={`ml-6 ${sub}`}>{[p.done && `Today: ${p.done}`, (p.projects || []).join(', ')].filter(Boolean).join(' · ')}</p>}
+    {p.done && <p className={`ml-6 ${sub}`}>Today: {p.done}</p>}
+    {(p.projects || []).map(x => <p key={x.name} className={`ml-6 mt-0.5 flex min-w-0 gap-2 ${sub}`}><span className="shrink-0 font-medium text-foreground">{x.name}</span><span className="min-w-0 flex-1 truncate">{x.done}</span>{x.last && <time className="shrink-0">{timeAgo(x.last)}</time>}</p>)}
     {p.online && p.last && <p className={`ml-6 ${sub}`}>Mac app open</p>}
     {p.mac && <p className={`ml-6 ${sub}`}>Mac app on the company account: {p.mac}</p>}
   </div>
@@ -82,7 +84,7 @@ function OtherCard({ p }: { p: AdminPerson }) {
 
 export default function TeamsOverviewPage() {
   const [period, setPeriod] = useState<'day' | 'week'>('day')
-  const [byPerson, setByPerson] = useState(false)
+  const [view, setView] = useState<'team' | 'person' | 'company'>('team')
   const [catchUp, setCatchUp] = useState<{ target: TeamTarget; teamName: string; members?: CatchUpMemberOption[]; users?: string[] } | null>(null)
   const { sources, notice, people, summary, loading } = useTeamCrews(period)
   const seen = new Set<string>()
@@ -102,7 +104,7 @@ export default function TeamsOverviewPage() {
   const multi = servers.length > 1
   const isQuiet = (c: Card) => !!c.live.overview?.quiet && !c.live.work?.working
   const busy = people.filter(p => p.working > 0), earlier = people.filter(p => !p.working && (p.done || p.last)), quietPeople = people.filter(p => !p.working && !p.done && !p.last)
-  const others = sources.filter(s => s.others?.length)
+  const company = sources.filter(s => s.company?.length)
   const [lead, ...rest] = summary.split(' · ')
   const catchUpForPerson = (p: TeamOverviewPerson): (() => void) | undefined => {
     const match = cards.find(c =>
@@ -121,11 +123,15 @@ export default function TeamsOverviewPage() {
         <div className="flex flex-wrap items-center gap-2">
           <p className="min-w-0 flex-1 text-sm text-muted-foreground">{summary ? <>{lead.includes('working') ? <b className="font-semibold text-emerald-700 dark:text-emerald-400">{lead}</b> : lead}{rest.map(part => ` · ${part}`).join('')}</> : loading ? 'Loading Teams…' : 'Nothing happening in your Teams.'}</p>
           <Segmented label="Period" value={period} onChange={setPeriod} options={[['day', 'Today'], ['week', 'This week']]} />
-          <Segmented label="Group" value={byPerson ? 'person' : 'team'} onChange={v => setByPerson(v === 'person')} options={[['team', 'By Team'], ['person', 'By person']]} />
+          <Segmented label="Group" value={view} onChange={setView} options={[['team', 'By Team'], ['person', 'By person'], ...(company.length ? [['company', 'Company'] as ['company', string]] : [])]} />
         </div>
         {notice && <p role="status" className="mt-2 text-xs text-warning">{notice}</p>}
         <div className="-mt-2">
-          {!byPerson ? servers.map(id => {
+          {view === 'company' ? company.map(source => <div key={`company:${source.connectionId}`}>
+            <h2 className={section}>Everyone{company.length > 1 && source.network ? ` · ${source.network}` : ''}, in Teams or not <span className="ml-1 rounded bg-muted px-1 normal-case tracking-normal">admin</span></h2>
+            <div className={grid}>{source.company.filter(p => !p.quiet).map(p => <CompanyCard key={p.user_id} p={p} />)}</div>
+            <Quiet label={`${source.company.filter(p => p.quiet).length} quiet this week`} names={source.company.filter(p => p.quiet).map(p => ({ key: p.user_id, name: p.person }))} />
+          </div>) : view === 'team' ? servers.map(id => {
             const group = cards.filter(c => c.networkId === id), quiet = group.filter(isQuiet)
             return <div key={id}>
               {multi && <h2 className={section}>{group[0].source.network || 'This server'}</h2>}
@@ -136,11 +142,6 @@ export default function TeamsOverviewPage() {
             {busy.length > 0 && <><h2 className={section}>Working now</h2><div className={grid}>{busy.map(p => <PersonCard key={`${p.network || ''}:${p.user_id}`} p={p} multi={multi} onCatchUp={catchUpForPerson(p)} />)}</div></>}
             {earlier.length > 0 && <><h2 className={section}>Earlier</h2><div className={grid}>{earlier.map(p => <PersonCard key={`${p.network || ''}:${p.user_id}`} p={p} multi={multi} onCatchUp={catchUpForPerson(p)} />)}</div></>}
             <Quiet label={`${quietPeople.length} ${quietPeople.length === 1 ? 'person' : 'people'} quiet ${period === 'week' ? 'this week' : 'today'}`} names={quietPeople.map(p => ({ key: `${p.network || ''}:${p.user_id}`, name: p.person }))} />
-            {others.map(source => <div key={`others:${source.connectionId}`}>
-              <h2 className={section}>Not in your Teams{multi && source.network ? ` · ${source.network}` : ''} <span className="ml-1 rounded bg-muted px-1 normal-case tracking-normal">admin</span></h2>
-              <div className={grid}>{source.others.filter(p => !p.quiet).map(p => <OtherCard key={p.user_id} p={p} />)}</div>
-              <Quiet label={`${source.others.filter(p => p.quiet).length} quiet this week`} names={source.others.filter(p => p.quiet).map(p => ({ key: p.user_id, name: p.person }))} />
-            </div>)}
           </>}
         </div>
       </div>

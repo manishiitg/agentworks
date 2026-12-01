@@ -26,8 +26,16 @@ type crewTeamAdminUsage struct {
 	tokens      int64
 	last        time.Time
 	projects    map[string]string // product id -> name
+	perProject  map[string]*crewTeamAdminProjectUse
 	macTokens   int64
 	macPrograms map[string]bool
+}
+
+// One project's part of a person's work: chats and tokens today, the last turn this week.
+type crewTeamAdminProjectUse struct {
+	sessions map[string]bool
+	tokens   int64
+	last     time.Time
 }
 
 type crewTeamAdminCached struct {
@@ -93,7 +101,7 @@ func crewTeamAdminReadUsage(ctx context.Context) map[string]*crewTeamAdminUsage 
 		n := crewTeamWorkTokens(a)
 		u := users[user]
 		if u == nil {
-			u = &crewTeamAdminUsage{sessions: map[string]bool{}, projects: map[string]string{}, macPrograms: map[string]bool{}}
+			u = &crewTeamAdminUsage{sessions: map[string]bool{}, projects: map[string]string{}, perProject: map[string]*crewTeamAdminProjectUse{}, macPrograms: map[string]bool{}}
 			users[user] = u
 		}
 		if e.Timestamp.After(u.last) {
@@ -102,6 +110,17 @@ func crewTeamAdminReadUsage(ctx context.Context) map[string]*crewTeamAdminUsage 
 		// The name is looked up once per project, not on every entry: it reads the project's files.
 		if e.Activity != "mac_app" && e.ProductID != "" && u.projects[e.ProductID] == "" {
 			u.projects[e.ProductID] = firstNonEmptyTrimmed(e.ProductName, crewTeamAdminProductName(e.ProductKind, e.ProductID))
+		}
+		var use *crewTeamAdminProjectUse
+		if e.Activity != "mac_app" && e.ProductID != "" {
+			use = u.perProject[e.ProductID]
+			if use == nil {
+				use = &crewTeamAdminProjectUse{sessions: map[string]bool{}}
+				u.perProject[e.ProductID] = use
+			}
+			if e.Timestamp.After(use.last) {
+				use.last = e.Timestamp
+			}
 		}
 		if e.Timestamp.Before(today) {
 			return nil
@@ -116,6 +135,12 @@ func crewTeamAdminReadUsage(ctx context.Context) map[string]*crewTeamAdminUsage 
 		u.tokens += n
 		if e.SessionID != "" {
 			u.sessions[e.SessionID] = true
+		}
+		if use != nil {
+			use.tokens += n
+			if e.SessionID != "" {
+				use.sessions[e.SessionID] = true
+			}
 		}
 		return nil
 	})
@@ -142,38 +167,41 @@ func crewTeamAdminMacsOnline() map[string]bool {
 	return out
 }
 
-// crewTeamAdminPeople is everyone on this server outside the viewer's listed Teams, for an admin only (owner, 25 Nov:
-// "i dont see enough people"): people with work this week, people whose Mac app is connected now, and every other
-// account as quiet. The viewer, their Teams' people and work already shown in their Teams are left out.
-func crewTeamAdminPeople(ctx context.Context, viewer string, teams []crewTeamLiveView) []crewTeamAdminPerson {
-	inTeams, teamPeople := map[string]bool{}, map[string]bool{}
-	for _, team := range teams {
-		inTeams[team.ProjectID] = true
-		for _, p := range team.People {
-			teamPeople[p.UserID] = true
-		}
-	}
+// crewTeamCompanyPeople is everyone on this server, for an admin only: the Team menu's Company tab, apart from the
+// viewer's Teams (owner, 1 Dec: "team and company are seperate"). People with work this week, with one line per
+// project; people whose Mac app is connected now; every other account as quiet.
+func crewTeamCompanyPeople(ctx context.Context, viewer string) []crewTeamAdminPerson {
 	now := time.Now()
 	label := shareOwnerLabeler() // reads the user directory once, not once per person
 	online := crewTeamAdminMacsOnline()
 	usage := crewTeamAdminUsageToday(ctx)
 	out := []crewTeamAdminPerson{}
-	seen := map[string]bool{viewer: true}
+	seen := map[string]bool{}
 	for user, u := range usage {
 		if seen[user] {
 			continue
 		}
-		projects := []string{}
+		// One line per project, newest first: the admin opens the person to see where they worked (owner, 1 Dec).
+		projects := []apicontract.TeamAdminProject{}
 		for id, name := range u.projects {
-			if !inTeams[id] && name != "" {
-				projects = append(projects, name)
+			if name == "" {
+				continue
 			}
+			row := apicontract.TeamAdminProject{Name: name}
+			if use := u.perProject[id]; use != nil {
+				row.Done = crewTeamOverviewDoneLine(crewTeamOverviewCounts{Chats: len(use.sessions), Tokens: use.tokens})
+				if !use.last.IsZero() {
+					row.Last = use.last.UTC().Format(time.RFC3339)
+				}
+			}
+			projects = append(projects, row)
 		}
-		slices.Sort(projects)
-		projects = slices.Compact(projects)
-		if len(projects) == 0 && u.macTokens == 0 && teamPeople[user] {
-			continue // all their work is in the viewer's Teams, shown there
-		}
+		slices.SortFunc(projects, func(a, b apicontract.TeamAdminProject) int {
+			if c := strings.Compare(b.Last, a.Last); c != 0 {
+				return c
+			}
+			return strings.Compare(a.Name, b.Name)
+		})
 		seen[user] = true
 		p := crewTeamAdminPerson{UserID: user, Person: firstNonEmptyTrimmed(label(user), "Someone"), Active: now.Sub(u.last) < crewTeamAdminActiveFor, Projects: projects, Online: online[user]}
 		if !u.last.IsZero() {
@@ -194,14 +222,26 @@ func crewTeamAdminPeople(ctx context.Context, viewer string, teams []crewTeamLiv
 		}
 		out = append(out, p)
 	}
-	// The rest of the accounts: a connected Mac app, or quiet. People in the viewer's Teams already show there.
+	// The rest of the accounts: a connected Mac app, or quiet.
 	if dir, err := loadUserDirectory(); err == nil {
 		for _, user := range directoryUsers(dir) {
-			if seen[user] || teamPeople[user] {
+			if seen[user] {
 				continue
 			}
 			seen[user] = true
 			out = append(out, crewTeamAdminPerson{UserID: user, Person: firstNonEmptyTrimmed(label(user), "Someone"), Online: online[user], Quiet: !online[user]})
+		}
+	}
+	// Names as the Team menu shows them everywhere else: a first name, not the sign-in email (owner, 1 Dec).
+	raw := map[string]string{}
+	for _, p := range out {
+		raw[p.UserID] = p.Person
+	}
+	names := crewTeamDistinctNames(raw)
+	for i := range out {
+		out[i].Person = firstNonEmptyTrimmed(names[out[i].UserID], out[i].Person)
+		if out[i].UserID == viewer {
+			out[i].Person = "You"
 		}
 	}
 	// Active people first, then connected Mac apps, then the most recent; quiet accounts by name.

@@ -273,7 +273,16 @@ export interface TeamOverviewPerson {
   person: string;
   teams: string[];
   user_id: string;
+  work?: TeamOverviewPersonTeam[];
   working: number;
+}
+export interface TeamOverviewPersonTeam {
+  done?: string;
+  last?: TeamOverviewItem;
+  now?: string;
+  project_id: string;
+  team: string;
+  working?: boolean;
 }
 export interface TeamOverviewTokens {
   agents?: TeamOverviewAgentTokens[];
