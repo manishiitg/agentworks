@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/fsutil"
@@ -36,9 +37,12 @@ const (
 	crewTeamCatchUpMaxTurnsTotal    = 80
 	crewTeamCatchUpAskedCap         = 300
 	crewTeamCatchUpReplyCap         = 500
-	crewTeamCatchUpMaxPromptRunes   = 28000
-	crewTeamCatchUpRunTimeout       = 5 * time.Minute
-	crewTeamCatchUpPollWait         = 8 * time.Second
+	// The prompt is queued to the writer as one agent message, which is capped at codeChatMessageMaxRune (20000);
+	// a 28000 budget made big Teams fail with "message must contain 1 to 20000 characters" (#5199).
+	crewTeamCatchUpMaxPromptRunes = codeChatMessageMaxRune - 1500
+	crewTeamCatchUpReadParallel   = 6
+	crewTeamCatchUpRunTimeout     = 5 * time.Minute
+	crewTeamCatchUpPollWait       = 8 * time.Second
 )
 
 type crewTeamCatchUpBadge struct {
@@ -74,26 +78,26 @@ type crewTeamCatchUpReadAgent struct {
 }
 
 type crewTeamCatchUpRun struct {
-	ID              string                     `json:"id"`
-	Status          string                     `json:"status"` // "reading" | "writing" | "done" | "nothing_new" | "refused" | "failed" | "cancelled"
-	Period          string                     `json:"period"` // "since_last" | "day" | "week"
-	WindowLabel     string                     `json:"window_label"`
-	SinceAt         string                     `json:"since_at,omitempty"`
-	UntilAt         string                     `json:"until_at,omitempty"`
-	Users           []string                   `json:"users,omitempty"`
-	ScopeLabel      string                     `json:"scope_label"`
-	StartedAt       string                     `json:"started_at"`
-	CompletedAt     string                     `json:"completed_at,omitempty"`
-	DurationMs      int64                      `json:"duration_ms,omitempty"`
-	WriterID        string                     `json:"writer_id,omitempty"`
-	WriterName      string                     `json:"writer_name,omitempty"`
-	WriterAddress   string                     `json:"writer_address,omitempty"`
-	WriterTab       string                     `json:"writer_tab,omitempty"`
-	WriterReason    string                     `json:"writer_reason,omitempty"` // "explicit" | "last_chosen" | "idle" | "busy_fallback" | "offline_fallback"
-	WriterBusy      bool                       `json:"writer_busy,omitempty"`
-	WriterOnline    bool                       `json:"writer_online,omitempty"`
-	InboxID         string                     `json:"inbox_id,omitempty"`
-	MessageID       string                     `json:"message_id,omitempty"`
+	ID               string                     `json:"id"`
+	Status           string                     `json:"status"` // "reading" | "writing" | "done" | "nothing_new" | "refused" | "failed" | "cancelled"
+	Period           string                     `json:"period"` // "since_last" | "day" | "week"
+	WindowLabel      string                     `json:"window_label"`
+	SinceAt          string                     `json:"since_at,omitempty"`
+	UntilAt          string                     `json:"until_at,omitempty"`
+	Users            []string                   `json:"users,omitempty"`
+	ScopeLabel       string                     `json:"scope_label"`
+	StartedAt        string                     `json:"started_at"`
+	CompletedAt      string                     `json:"completed_at,omitempty"`
+	DurationMs       int64                      `json:"duration_ms,omitempty"`
+	WriterID         string                     `json:"writer_id,omitempty"`
+	WriterName       string                     `json:"writer_name,omitempty"`
+	WriterAddress    string                     `json:"writer_address,omitempty"`
+	WriterTab        string                     `json:"writer_tab,omitempty"`
+	WriterReason     string                     `json:"writer_reason,omitempty"` // "explicit" | "last_chosen" | "idle" | "busy_fallback" | "offline_fallback"
+	WriterBusy       bool                       `json:"writer_busy,omitempty"`
+	WriterOnline     bool                       `json:"writer_online,omitempty"`
+	InboxID          string                     `json:"inbox_id,omitempty"`
+	MessageID        string                     `json:"message_id,omitempty"`
 	ReadAgents       []crewTeamCatchUpReadAgent `json:"read_agents,omitempty"`
 	TotalAgentsRead  int                        `json:"total_agents_read"`
 	TotalTurnsRead   int                        `json:"total_turns_read"`
@@ -1013,6 +1017,78 @@ func (api *StreamingAPI) executeCrewTeamCatchUpRun(
 	collectedPeople := make([]crewTeamCatchUpCollectedPerson, 0, len(selectedIDs))
 	quietNames := []string{}
 
+	// targetOf decides once per agent whether it is skipped (Only me), whether its whole chat is readable and at which
+	// address; the parallel prefetch and the in-order loop below share it so they never disagree.
+	type catchUpTarget struct {
+		rRow                crewTeamReachableAgent
+		inReach, skip, read bool
+		chatShare, address  string
+	}
+	targetOf := func(uid string, a crewTeamAgent) catchUpTarget {
+		own := uid == viewer
+		rRow, inReach := reachByID[a.ID]
+		if (!own && (!a.InTeam || !inReach)) || (own && !a.InTeam) {
+			return catchUpTarget{skip: true}
+		}
+		chatShare, address := rRow.ChatShare, rRow.Address
+		if reg, ok := t.Agents[a.ID]; ok {
+			if chatShare == "" {
+				chatShare = reg.Rule.ChatShare
+			}
+			if address == "" {
+				address = crewTeamAgentAddress(t.ProjectID, reg.ID)
+			}
+		}
+		if address == "" {
+			address = a.Address
+		}
+		readable := (inReach && (rRow.ChatReadable || crewChatShareReadable(chatShare))) || (own && crewChatShareReadable(chatShare))
+		return catchUpTarget{rRow: rRow, inReach: inReach, read: readable, chatShare: chatShare, address: address}
+	}
+
+	// Each read goes to the owner's Mac and can take 20-35 s, so start them all at once (a few at a time) and consume
+	// the results in order below: the run takes about as long as the slowest read, not the sum (#5199).
+	type catchUpReadResult struct {
+		res  map[string]any
+		err  error
+		done chan struct{}
+	}
+	readArgs := map[string]any{
+		"since": turnSinceRFC,
+		"until": untilRFC,
+		"from":  -crewTeamTurnRangeMax,
+		"limit": crewTeamTurnRangeMax,
+	}
+	prefetched := map[string]*catchUpReadResult{}
+	readSlots := make(chan struct{}, crewTeamCatchUpReadParallel)
+	for _, uid := range selectedIDs {
+		for _, a := range peopleByID[uid].Agents {
+			tg := targetOf(uid, a)
+			if tg.skip || !tg.read {
+				continue
+			}
+			r := &catchUpReadResult{done: make(chan struct{})}
+			prefetched[a.ID] = r
+			args := make(map[string]any, len(readArgs))
+			for k, v := range readArgs {
+				args[k] = v
+			}
+			go func(address string, r *catchUpReadResult) {
+				defer close(r.done)
+				select {
+				case readSlots <- struct{}{}:
+				case <-ctx.Done():
+					r.err = ctx.Err()
+					return
+				}
+				defer func() { <-readSlots }()
+				r.res, r.err = crewTeamCatchUpReadChat(ctx, viewer, address, args)
+			}(tg.address, r)
+		}
+	}
+	log.Printf("[TEAM_CATCH_UP] project=%s viewer=%s run=%s event=reads_started reads=%d parallel=%d",
+		t.ProjectID, viewer, runID, len(prefetched), crewTeamCatchUpReadParallel)
+
 	for _, uid := range selectedIDs {
 		if ctx.Err() != nil {
 			return
@@ -1032,31 +1108,17 @@ func (api *StreamingAPI) executeCrewTeamCatchUpRun(
 				return
 			}
 			// Only-me teammate agents are strictly excluded — never read, never returned.
-			rRow, inReach := reachByID[a.ID]
-			if !own && (!a.InTeam || !inReach) {
-				skippedOnlyMe++
-				continue
-			}
-			if own && !a.InTeam {
+			tg := targetOf(uid, a)
+			if tg.skip {
+				if !own {
+					skippedOnlyMe++
+				}
 				continue
 			}
 			agentsChecked++
 			liveRow := liveByID[a.ID]
-			chatShare := rRow.ChatShare
-			address := rRow.Address
-			if reg, ok := t.Agents[a.ID]; ok {
-				if chatShare == "" {
-					chatShare = reg.Rule.ChatShare
-				}
-				if address == "" {
-					address = crewTeamAgentAddress(t.ProjectID, reg.ID)
-				}
-			}
-			if address == "" {
-				address = a.Address
-			}
+			rRow, chatShare, readable := tg.rRow, tg.chatShare, tg.read
 			online := liveRow.Online || rRow.Online || a.Place == "server" || pData.MacOn
-			readable := (inReach && (rRow.ChatReadable || crewChatShareReadable(chatShare))) || (own && crewChatShareReadable(chatShare))
 			wc := liveRow.WorkContext
 			if wc == nil {
 				wc = a.WorkContext
@@ -1117,14 +1179,19 @@ func (api *StreamingAPI) executeCrewTeamCatchUpRun(
 				continue
 			}
 
-			// Whole-chat agent: read turns in [turnSince, until] through existing by-turn reader.
-			readArgs := map[string]any{
-				"since": turnSinceRFC,
-				"until": untilRFC,
-				"from":  -crewTeamTurnRangeMax,
-				"limit": crewTeamTurnRangeMax,
+			// Whole-chat agent: its turns in [turnSince, until] were prefetched above through the by-turn reader.
+			var res map[string]any
+			var err error
+			if r := prefetched[a.ID]; r != nil {
+				select {
+				case <-r.done:
+				case <-ctx.Done():
+					return
+				}
+				res, err = r.res, r.err
+			} else {
+				res, err = crewTeamCatchUpReadChat(ctx, viewer, tg.address, readArgs)
 			}
-			res, err := crewTeamCatchUpReadChat(ctx, viewer, address, readArgs)
 			if err != nil {
 				reason := catchUpReadErrorReason(err)
 				log.Printf("[TEAM_CATCH_UP] project=%s viewer=%s run=%s event=agent_skipped agent=%s owner=%s reason=%s",
@@ -1576,7 +1643,7 @@ func buildDeepCatchUpPrompt(
 		}
 	}
 
-	budget := crewTeamCatchUpMaxPromptRunes - b.Len()
+	budget := crewTeamCatchUpMaxPromptRunes - utf8.RuneCountInString(b.String())
 	for _, p := range people {
 		if p.Quiet {
 			continue
@@ -1681,7 +1748,7 @@ func buildDeepCatchUpPrompt(
 		chunk := pb.String()
 		if len([]rune(chunk)) > budget {
 			if budget > 200 {
-				b.WriteString(crewTeamClip(chunk, budget))
+				b.WriteString(string([]rune(chunk)[:budget]))
 				b.WriteString("\n[truncated to stay within catch-up budget]\n")
 			}
 			budget = 0
@@ -1694,5 +1761,9 @@ func buildDeepCatchUpPrompt(
 	if len(quietNames) > 0 {
 		fmt.Fprintf(&b, "\nQuiet teammates (no shared work in this window): %s\n", strings.Join(quietNames, ", "))
 	}
-	return b.String()
+	out := b.String()
+	if utf8.RuneCountInString(out) > codeChatMessageMaxRune {
+		out = string([]rune(out)[:codeChatMessageMaxRune-100]) + "\n[truncated to fit one agent message]\n"
+	}
+	return out
 }
