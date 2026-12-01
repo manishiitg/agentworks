@@ -80,7 +80,8 @@ CREATE TABLE IF NOT EXISTS cost_legacy_migrations (
 );`
 
 type sqliteLedger struct {
-	db *sql.DB
+	db    *sql.DB
+	cache sessionCostCache
 }
 
 // MigrationReport describes one idempotent legacy JSONL import.
@@ -190,7 +191,11 @@ func ensureCostEventColumn(db *sql.DB, column, definition string) error {
 }
 
 func (s *sqliteLedger) append(e Entry) error {
-	return appendCostEntry(s.db, e, false)
+	if err := appendCostEntry(s.db, e, false); err != nil {
+		return err
+	}
+	s.cache.invalidateSessions(e.SessionID, e.ParentSessionID)
+	return nil
 }
 
 type costEntryExecutor interface {

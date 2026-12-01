@@ -141,8 +141,46 @@ func permittedGlobalSecrets(ctx context.Context, userID string) ([]globalSecretE
 	return withCompanyKeys(userID, rows, all), nil // company keys reach everyone (#4148)
 }
 
+type vaultPermittedNamesMemoKey struct{}
+
+type vaultPermittedNamesMemo struct {
+	mu     sync.Mutex
+	byUser map[string]map[string]bool
+}
+
+// withVaultPermittedNamesMemo attaches a request-scoped memo for
+// vaultPermittedSecretNames so a single query (which checks workspace secret
+// selection, skipped-secret notes, chatSecretNames, validateQuerySecretSelection,
+// and turnSelectedSecretEnv) pays at most one Vault HTTP round-trip per user
+// without introducing any cross-request staleness.
+func withVaultPermittedNamesMemo(ctx context.Context) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if _, ok := ctx.Value(vaultPermittedNamesMemoKey{}).(*vaultPermittedNamesMemo); ok {
+		return ctx
+	}
+	return context.WithValue(ctx, vaultPermittedNamesMemoKey{}, &vaultPermittedNamesMemo{
+		byUser: make(map[string]map[string]bool),
+	})
+}
+
 // vaultPermittedSecretNames are the secret names Vault lets this person use, whether or not a value is stored yet.
 func vaultPermittedSecretNames(ctx context.Context, userID string) (map[string]bool, error) {
+	memo, _ := ctx.Value(vaultPermittedNamesMemoKey{}).(*vaultPermittedNamesMemo)
+	memoKey := userID + "\x00" + crewVaultScope(ctx)
+	if memo != nil {
+		memo.mu.Lock()
+		cached, ok := memo.byUser[memoKey]
+		memo.mu.Unlock()
+		if ok {
+			out := make(map[string]bool, len(cached))
+			for k, v := range cached {
+				out[k] = v
+			}
+			return out, nil
+		}
+	}
 	data, err := vaultRuntimeRequest(ctx, userID, "/api/admin/runtime/secrets")
 	if err != nil {
 		return nil, err
@@ -158,6 +196,15 @@ func vaultPermittedSecretNames(ctx context.Context, userID string) (map[string]b
 	allowed := map[string]bool{}
 	for _, s := range out.Secrets {
 		allowed[s.Name] = true
+	}
+	if memo != nil {
+		copied := make(map[string]bool, len(allowed))
+		for k, v := range allowed {
+			copied[k] = v
+		}
+		memo.mu.Lock()
+		memo.byUser[memoKey] = copied
+		memo.mu.Unlock()
 	}
 	return allowed, nil
 }

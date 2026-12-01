@@ -41,14 +41,18 @@ func chatContextTabForSession(ctx context.Context, owner, sessionID string) (cha
 	if owner == "" || sessionID == "" {
 		return chatContextTab{}, false
 	}
-	doc, err := defaultProductConversationRegistryStore().loadDocument(ctx, productConversationRegistryPath(owner))
+	path := productConversationRegistryPath(owner)
+	mutex := productConversationRegistryMutex(path)
+	mutex.RLock()
+	doc, err := defaultProductConversationRegistryStore().directoryReadDocument(ctx, path)
+	mutex.RUnlock()
 	if err != nil {
 		log.Printf("[CHAT_CONTEXT] session=%s owner=%s chat settings unreadable: %v", sessionID, owner, err)
 		return chatContextTab{}, false
 	}
 	for key, record := range doc.Entries {
 		if record.SessionID == sessionID {
-			return chatContextTab{ProfileID: record.ProfileID, Record: record, Identity: doc.Agents[key]}, true
+			return chatContextTab{ProfileID: record.ProfileID, Record: copyDirectoryConversation(record), Identity: copyDirectoryIdentity(doc.Agents[key])}, true
 		}
 	}
 	return chatContextTab{}, false

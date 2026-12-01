@@ -95,6 +95,12 @@ func (l *Ledger) SessionCost(sessionID string) (*SessionCost, error) {
 	if !ok || store == nil {
 		return nil, fmt.Errorf("costledger: session cost requires SQLite")
 	}
+	now := time.Now().In(DayLocation())
+	dayKey := now.Format("2006-01-02")
+	if cached, _, hit := store.cache.getCost(sessionID, dayKey); hit {
+		return cached, nil
+	}
+	rev := store.cache.revision(sessionID)
 	split, err := sessionSwitchPoint(store.db, sessionID)
 	if err != nil {
 		return nil, err
@@ -173,7 +179,6 @@ func (l *Ledger) SessionCost(sessionID string) (*SessionCost, error) {
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("costledger: session cost: %w", err)
 	}
-	now := time.Now().In(DayLocation())
 	midnight := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location()).UTC().Format(time.RFC3339Nano)
 	var today sql.NullFloat64
 	if err := store.db.QueryRow(`SELECT SUM(total_cost_usd) FROM cost_events
@@ -210,6 +215,7 @@ func (l *Ledger) SessionCost(sessionID string) (*SessionCost, error) {
 	default:
 		out.Basis = "actual"
 	}
+	store.cache.putCost(sessionID, dayKey, rev, out)
 	return out, nil
 }
 
@@ -257,6 +263,10 @@ func (l *Ledger) SessionActivitySince(sessionID string, since time.Time) (Sessio
 		return SessionActivitySummary{}, fmt.Errorf("costledger: session activity requires SQLite")
 	}
 	cutoff := since.UTC().Format(time.RFC3339Nano)
+	if cached, _, hit := store.cache.getActivity(sessionID, cutoff); hit {
+		return cached, nil
+	}
+	rev := store.cache.revision(sessionID)
 	var calls, tokens sql.NullInt64
 	var usd sql.NullFloat64
 	err := store.db.QueryRow(`SELECT
@@ -273,11 +283,13 @@ func (l *Ledger) SessionActivitySince(sessionID string, since time.Time) (Sessio
 	if err != nil {
 		return SessionActivitySummary{}, fmt.Errorf("costledger: session activity since: %w", err)
 	}
-	return SessionActivitySummary{
+	summary := SessionActivitySummary{
 		Calls:       int(calls.Int64),
 		TotalTokens: tokens.Int64,
 		TotalUSD:    usd.Float64,
-	}, nil
+	}
+	store.cache.putActivity(sessionID, cutoff, rev, summary)
+	return summary, nil
 }
 
 func widenPeriod(p *SessionCostPeriod, first, last string) {

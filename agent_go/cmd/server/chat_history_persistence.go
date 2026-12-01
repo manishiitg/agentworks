@@ -829,6 +829,12 @@ func updatePersistedChatHistoryIndexWithWriter(userID, sessionID, agentMode stri
 		}
 	}
 	last := crewTeamMessagePreviewUpdate(previous, preview, history, now)
+	recordedSize := sourceSize
+	var recordedModNano int64
+	if diskSize, diskModNano, ok := localConversationFileStat(conversationPath); ok {
+		recordedSize = diskSize
+		recordedModNano = diskModNano
+	}
 	index.Entries[conversationPath] = chatHistoryIndexEntry{
 		Session: ChatHistorySession{
 			SessionID:        sessionID,
@@ -854,8 +860,9 @@ func updatePersistedChatHistoryIndexWithWriter(userID, sessionID, agentMode stri
 			PreviewMessages:  preview,
 			LastMessage:      last.LastMessage, LastMessageAt: last.LastMessageAt,
 		},
-		SourceSize:          sourceSize,
-		AttributionVerified: true,
+		SourceSize:               recordedSize,
+		SourceModifiedAtUnixNano: recordedModNano,
+		AttributionVerified:      true,
 	}
 	index.Version = chatHistoryIndexVersion
 	index.UpdatedAt = now.Format(time.RFC3339)
@@ -2227,9 +2234,14 @@ func listWorkflowBuilderHistoryFromDisk(userID, workflowPath string, readBudget 
 	// The index is the normal path. Full transcript reads below are only the
 	// one-time compatibility migration for conversations saved before the
 	// index existed (or for an externally modified transcript).
-	indexChanged := !index.Complete
+	indexChanged := false
+	processedAll := true
 	sessions := make([]ChatHistorySession, 0, len(refs))
 	for _, sr := range refs {
+		if readBudget > 0 && len(sessions) >= readBudget {
+			processedAll = false
+			break
+		}
 		session, ok := indexedLocalChatHistorySession(index, sr.ref)
 		if !ok {
 			data, err := readConversationFileDirect(sr.ref.convPath)
@@ -2250,7 +2262,10 @@ func listWorkflowBuilderHistoryFromDisk(userID, workflowPath string, readBudget 
 		}
 		sessions = append(sessions, session)
 	}
-	index.Complete = true
+	if processedAll && !index.Complete {
+		index.Complete = true
+		indexChanged = true
+	}
 	if indexChanged {
 		_ = writeLocalChatHistoryIndex(indexLocalPath, &index)
 	}
@@ -2585,6 +2600,90 @@ func resolveLocalWorkflowDir(workflowPath string) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+// localConversationFileStat returns the actual on-disk size and modTime of a
+// persisted conversation header file. Split jsonl-v1 transcripts store a compact
+// header at convPath while convJSON in memory holds the full assembled payload;
+// recording the real file stat keeps chat-index.json aligned with os.Stat in
+// listWorkflowBuilderHistoryFromDisk and avoids perpetual index misses.
+func localConversationFileStat(conversationPath string) (int64, int64, bool) {
+	conversationPath = chatHistoryStoragePath(conversationPath)
+	if conversationPath == "" {
+		return 0, 0, false
+	}
+	if workflowPath := chatHistoryWorkspacePathFromConversation(conversationPath); workflowPath != "" {
+		if workflowDir, ok := resolveLocalWorkflowDir(workflowPath); ok {
+			rel := strings.TrimPrefix(strings.TrimPrefix(conversationPath, workflowPath), "/")
+			if rel != "" && rel != conversationPath {
+				if info, err := os.Stat(filepath.Join(workflowDir, filepath.FromSlash(rel))); err == nil && !info.IsDir() {
+					return info.Size(), info.ModTime().UnixNano(), true
+				}
+			}
+		}
+	}
+	for _, candidate := range []string{
+		resolvedChatHistoryPath(conversationPath),
+		filepath.Join("workspace-docs", filepath.FromSlash(conversationPath)),
+		filepath.Join("..", "workspace-docs", filepath.FromSlash(conversationPath)),
+		filepath.Join("/app/workspace-docs", filepath.FromSlash(conversationPath)),
+	} {
+		if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
+			return info.Size(), info.ModTime().UnixNano(), true
+		}
+	}
+	return 0, 0, false
+}
+
+// listChatHistoryTitlesFast resolves custom chat titles for a specific set of
+// session IDs from the workspace's lightweight chat-index.json (without walking
+// or parsing full conversation transcripts on disk).
+func listChatHistoryTitlesFast(userID, workspacePath string, sessionIDs map[string]struct{}) map[string]string {
+	titles := make(map[string]string, len(sessionIDs))
+	if len(sessionIDs) == 0 {
+		return titles
+	}
+	if userID == "" {
+		userID = "default"
+	}
+	workspacePath = normalizeChatHistoryWorkspacePath(workspacePath)
+	builderWorkspacePath := workspacePath
+	if ownedPath, isWorkProject := ownedWorkProjectWorkspacePath(userID, workspacePath); isWorkProject {
+		builderWorkspacePath = ownedPath
+	}
+
+	var index chatHistoryIndex
+	loaded := false
+	if builderWorkspacePath != "" && !crewBuilderDiskHiddenFromUser(userID, workspacePath) {
+		if workflowDir, ok := resolveLocalWorkflowDir(builderWorkspacePath); ok {
+			indexWorkspacePath := pathpkg.Join(builderWorkspacePath, "builder", "conversation", chatHistoryIndexFileName)
+			indexLocalPath := filepath.Join(workflowDir, "builder", "conversation", chatHistoryIndexFileName)
+			mutex := chatHistoryIndexMutex(indexWorkspacePath)
+			mutex.Lock()
+			index = loadLocalChatHistoryIndex(indexLocalPath)
+			mutex.Unlock()
+			loaded = len(index.Entries) > 0
+		}
+	}
+	if !loaded && builderWorkspacePath != "" {
+		indexWorkspacePath := pathpkg.Join(builderWorkspacePath, "builder", "conversation", chatHistoryIndexFileName)
+		if data, exists, err := readFileFromWorkspace(context.Background(), indexWorkspacePath); err == nil && exists {
+			parsed := newChatHistoryIndex()
+			if json.Unmarshal([]byte(data), &parsed) == nil {
+				parsed.normalize()
+				index = parsed
+				loaded = len(index.Entries) > 0
+			}
+		}
+	}
+	if loaded {
+		for sid := range sessionIDs {
+			if title := chatHistoryIndexTitleForSession(index, sid); title != "" {
+				titles[sid] = title
+			}
+		}
+	}
+	return titles
 }
 
 func readLocalChatHistorySession(userID, workspaceRoot, workflowPath string, file localChatHistoryFile) (ChatHistorySession, bool) {

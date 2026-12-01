@@ -142,6 +142,12 @@ func forgetRegistryDocumentLocked(path string) {
 	}
 }
 
+// copyDirectoryIdentity returns a shallow-cloned identity with its own Examples slice.
+func copyDirectoryIdentity(identity ProductAgentIdentity) ProductAgentIdentity {
+	identity.Examples = slices.Clone(identity.Examples)
+	return identity
+}
+
 // cloneProductConversationRegistry is a copy a caller may change and save.
 func cloneProductConversationRegistry(document productConversationRegistryDocument) productConversationRegistryDocument {
 	out := productConversationRegistryDocument{Version: document.Version, Entries: make(map[string]ProductConversationRecord, len(document.Entries))}

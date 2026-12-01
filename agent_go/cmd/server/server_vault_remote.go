@@ -628,7 +628,8 @@ func (api *StreamingAPI) addServerVaultSecrets(ctx context.Context, userID, fold
 }
 
 const (
-	serverVaultSecretFresh     = 30 * time.Second
+	serverVaultSecretFresh     = time.Minute
+	serverVaultSecretStaleMax  = 15 * time.Minute
 	serverVaultRefusedFresh    = time.Minute
 	serverVaultRefusedStaleMax = 10 * time.Minute
 )
@@ -651,6 +652,29 @@ func resetServerVaultSecretCache() {
 	})
 	serverVaultSecretRefreshing.Range(func(k, _ any) bool {
 		serverVaultSecretRefreshing.Delete(k)
+		return true
+	})
+}
+
+// invalidateServerVaultCachesForOwner purges cached remote Vault secrets and
+// company keys for one owner (called on desktop connection edits/sign-out or
+// local secret mutations).
+func invalidateServerVaultCachesForOwner(owner string) {
+	owner = strings.TrimSpace(owner)
+	if owner == "" {
+		return
+	}
+	prefix := owner + "|"
+	serverVaultSecretCache.Range(func(k, _ any) bool {
+		if ks, ok := k.(string); ok && strings.HasPrefix(ks, prefix) {
+			serverVaultSecretCache.Delete(k)
+		}
+		return true
+	})
+	macCompanyKeysCache.Range(func(k, _ any) bool {
+		if ks, ok := k.(string); ok && strings.HasPrefix(ks, prefix) {
+			macCompanyKeysCache.Delete(k)
+		}
 		return true
 	})
 }
@@ -697,7 +721,35 @@ func (api *StreamingAPI) addServerVaultSelected(ctx context.Context, userID, fol
 		if cached, ok := serverVaultSecretCache.Load(cacheKey); ok {
 			entry := cached.(serverVaultSecretCached)
 			age := time.Since(entry.at)
-			if entry.result == "ok" && age < serverVaultSecretFresh {
+			if entry.result == "ok" && age < serverVaultSecretStaleMax {
+				if age >= serverVaultSecretFresh {
+					// Stale-while-revalidate: serve recent secret immediately so message send
+					// does not block on a remote Vault round-trip, and refresh in background.
+					if _, already := serverVaultSecretRefreshing.LoadOrStore(cacheKey, struct{}{}); !already {
+						go func(owner, cacheKey, name string, conn desktopConnection) {
+							defer serverVaultSecretRefreshing.Delete(cacheKey)
+							bgRound, bgCancel := context.WithTimeout(context.Background(), serverVaultRequestTimeout)
+							started := time.Now()
+							body, result := serverVaultGet(bgRound, owner, conn, "/api/vault/me/secret/"+url.PathEscape(name))
+							bgCancel()
+							logServerVault(owner, conn, "secret", name, result, started)
+							var out struct {
+								Value string `json:"value"`
+							}
+							if result == "ok" && (json.Unmarshal(body, &out) != nil || out.Value == "") {
+								result = "refused"
+							}
+							switch result {
+							case "ok":
+								serverVaultSecretCache.Store(cacheKey, serverVaultSecretCached{at: time.Now(), result: "ok", value: out.Value})
+							case "refused":
+								serverVaultSecretCache.Store(cacheKey, serverVaultSecretCached{at: time.Now(), result: "refused"})
+							case "sign_in":
+								serverVaultSecretCache.Delete(cacheKey)
+							}
+						}(owner, cacheKey, name, p.conn)
+					}
+				}
 				if !got[short] {
 					got[short] = true
 					have = append(have, resolvedSecret{Name: short, Value: entry.value})

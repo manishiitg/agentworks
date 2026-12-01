@@ -223,6 +223,7 @@ func readDesktopConnections(owner string) ([]desktopConnection, error) {
 }
 func writeDesktopConnections(owner string, records []desktopConnection) error {
 	defer forgetCompanySync(owner)
+	defer invalidateServerVaultCachesForOwner(owner)
 	path, err := desktopConnectionFile(owner)
 	if err != nil {
 		return err

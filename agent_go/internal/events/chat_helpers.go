@@ -81,14 +81,15 @@ var chatHelperRawCache = struct {
 	group   singleflight.Group
 }{entries: make(map[string]chatHelperRawCacheEntry)}
 
-// chatHelperPayloadPreFilter is a strict superset of the json_extract helper
-// predicates. Using byte-level instr() on the BLOB payload in the inner WHERE
-// clause lets SQLite skip JSON parsing for streaming_chunk and other non-helper
-// rows (>90% of a chat).
-const chatHelperPayloadPreFilter = `(instr(payload, CAST('"coding_agent_native_activity"' AS BLOB)) > 0
-   OR instr(payload, CAST('"tool_call_start"' AS BLOB)) > 0
-   OR instr(payload, CAST('"tool_call_end"' AS BLOB)) > 0
-   OR instr(payload, CAST('"tool_call_error"' AS BLOB)) > 0)`
+// chatHelperIndexPredicate is a strict, deterministic superset of helper
+// events used verbatim in BOTH the partial index structured_chat_helper_events
+// and the WHERE clause of helper queries so SQLite avoids scanning all session
+// rows on cold reads.
+const chatHelperIndexPredicate = `((json_extract(payload,'$.type')='coding_agent_native_activity' AND COALESCE(json_extract(payload,'$.data.data.record.kind'), json_extract(payload,'$.data.record.kind'))='helper') OR (json_extract(payload,'$.type') IN ('tool_call_start','tool_call_end','tool_call_error') AND (json_extract(payload,'$.data.data.tool_name')='spawnAgent' OR instr(COALESCE(json_extract(payload,'$.data.data.tool_name'),''), 'delegate_coding_agent')>0 OR instr(COALESCE(json_extract(payload,'$.data.data.tool_name'),''), 'get_coding_agent_job')>0 OR instr(COALESCE(json_extract(payload,'$.data.data.tool_name'),''), 'cancel_coding_agent_job')>0)))`
+
+// chatHelperExactPredicate enforces exact suffix matching on tool names after
+// the partial index has narrowed the scan to candidate helper rows.
+const chatHelperExactPredicate = `((json_extract(payload,'$.type')='coding_agent_native_activity' AND COALESCE(json_extract(payload,'$.data.data.record.kind'), json_extract(payload,'$.data.record.kind'))='helper') OR (json_extract(payload,'$.type') IN ('tool_call_start','tool_call_end','tool_call_error') AND (json_extract(payload,'$.data.data.tool_name')='spawnAgent' OR json_extract(payload,'$.data.data.tool_name') LIKE '%delegate\_coding\_agent' ESCAPE '\' OR json_extract(payload,'$.data.data.tool_name') LIKE '%get\_coding\_agent\_job' ESCAPE '\' OR json_extract(payload,'$.data.data.tool_name') LIKE '%cancel\_coding\_agent\_job' ESCAPE '\')))`
 
 type chatHelperScanResult struct {
 	payload []byte
@@ -162,13 +163,10 @@ func (j *SQLiteEventJournal) ChatHelperEventsRaw(ctx context.Context, sessionID 
 		// so when maxSeq advances we only scan rows in (prevSeq, maxSeq] instead of
 		// running json_extract over the entire session history again.
 		if canIncremental {
-			rows, err := j.reader().QueryContext(scanCtx, `SELECT payload FROM (
-  SELECT sequence, payload, json_extract(payload,'$.type') AS type,
-   json_extract(payload,'$.data.data.tool_name') AS tool_name,
-   COALESCE(json_extract(payload,'$.data.data.record.kind'), json_extract(payload,'$.data.record.kind')) AS record_kind
-  FROM structured_chat_events WHERE session_id=? AND sequence>? AND sequence<=? AND `+chatHelperPayloadPreFilter+`)
- WHERE (type='coding_agent_native_activity' AND record_kind='helper')
-  OR (type IN ('tool_call_start','tool_call_end','tool_call_error') AND `+chatHelperToolMatch+`)
+			rows, err := j.reader().QueryContext(scanCtx, `SELECT payload FROM structured_chat_events
+ WHERE session_id=? AND sequence>? AND sequence<=?
+  AND `+chatHelperIndexPredicate+`
+  AND `+chatHelperExactPredicate+`
  ORDER BY sequence ASC`, sessionID, prevSeq, maxSeq)
 			if err != nil {
 				return nil, err
@@ -213,13 +211,10 @@ func (j *SQLiteEventJournal) ChatHelperEventsRaw(ctx context.Context, sessionID 
 			return chatHelperScanResult{payload: encoded, maxSeq: maxSeq}, nil
 		}
 
-		rows, err := j.reader().QueryContext(scanCtx, `SELECT payload FROM (
-  SELECT sequence, payload, json_extract(payload,'$.type') AS type,
-   json_extract(payload,'$.data.data.tool_name') AS tool_name,
-   COALESCE(json_extract(payload,'$.data.data.record.kind'), json_extract(payload,'$.data.record.kind')) AS record_kind
-  FROM structured_chat_events WHERE session_id=? AND sequence<=? AND `+chatHelperPayloadPreFilter+`)
- WHERE (type='coding_agent_native_activity' AND record_kind='helper')
-  OR (type IN ('tool_call_start','tool_call_end','tool_call_error') AND `+chatHelperToolMatch+`)
+		rows, err := j.reader().QueryContext(scanCtx, `SELECT payload FROM structured_chat_events
+ WHERE session_id=? AND sequence<=?
+  AND `+chatHelperIndexPredicate+`
+  AND `+chatHelperExactPredicate+`
  ORDER BY sequence DESC LIMIT ?`, sessionID, maxSeq, limit)
 		if err != nil {
 			return nil, err
@@ -263,14 +258,6 @@ func (j *SQLiteEventJournal) ChatHelperEventsRaw(ctx context.Context, sessionID 
 	}
 }
 
-// The tools whose steps the helper list reads (see chatHelpers.ts). The job
-// tools arrive with their server's prefix (mcp__llm-provider__...), so their
-// names are matched by ending.
-const chatHelperToolMatch = `(tool_name='spawnAgent'
-   OR tool_name LIKE '%delegate\_coding\_agent' ESCAPE '\'
-   OR tool_name LIKE '%get\_coding\_agent\_job' ESCAPE '\'
-   OR tool_name LIKE '%cancel\_coding\_agent\_job' ESCAPE '\')`
-
 func (j *SQLiteEventJournal) ChatHelperEvents(ctx context.Context, sessionID string, limit int) ([]Event, error) {
 	if j == nil || j.db == nil || sessionID == "" {
 		return []Event{}, nil
@@ -278,13 +265,10 @@ func (j *SQLiteEventJournal) ChatHelperEvents(ctx context.Context, sessionID str
 	if limit <= 0 || limit > MaxChatHelperEvents {
 		limit = MaxChatHelperEvents
 	}
-	rows, err := j.reader().QueryContext(ctx, `SELECT payload FROM (
-  SELECT sequence, payload, json_extract(payload,'$.type') AS type,
-   json_extract(payload,'$.data.data.tool_name') AS tool_name,
-   COALESCE(json_extract(payload,'$.data.data.record.kind'), json_extract(payload,'$.data.record.kind')) AS record_kind
-  FROM structured_chat_events WHERE session_id=? AND `+chatHelperPayloadPreFilter+`)
- WHERE (type='coding_agent_native_activity' AND record_kind='helper')
-  OR (type IN ('tool_call_start','tool_call_end','tool_call_error') AND `+chatHelperToolMatch+`)
+	rows, err := j.reader().QueryContext(ctx, `SELECT payload FROM structured_chat_events
+ WHERE session_id=?
+  AND `+chatHelperIndexPredicate+`
+  AND `+chatHelperExactPredicate+`
  ORDER BY sequence DESC LIMIT ?`, sessionID, limit)
 	if err != nil {
 		return nil, err
