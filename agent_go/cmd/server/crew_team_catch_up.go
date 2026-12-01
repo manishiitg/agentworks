@@ -55,6 +55,8 @@ type crewTeamCatchUpOwnAgent struct {
 	Tab     string `json:"tab,omitempty"`
 	Busy    bool   `json:"busy,omitempty"`
 	Online  bool   `json:"online,omitempty"`
+	// lastWorkedAt picks among idle agents: the most recently used one is the likeliest to take a message.
+	lastWorkedAt time.Time
 }
 
 type crewTeamCatchUpBrief struct {

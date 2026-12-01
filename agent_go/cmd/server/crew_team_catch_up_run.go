@@ -489,12 +489,13 @@ func crewTeamCatchUpOwnAgentsOf(t crewTeam, people []crewTeamAgentsPerson, viewe
 			online := a.Place == "server" || p.MacOn || (p.Owner && IsLocalMode())
 			busy := a.Activity == "running" || a.Activity == "waiting"
 			out = append(out, crewTeamCatchUpOwnAgent{
-				ID:      a.ID,
-				Name:    a.Name,
-				Address: a.Address,
-				Tab:     a.Tab,
-				Busy:    busy,
-				Online:  online,
+				ID:           a.ID,
+				Name:         a.Name,
+				Address:      a.Address,
+				Tab:          a.Tab,
+				Busy:         busy,
+				Online:       online,
+				lastWorkedAt: a.lastWorkedAt,
 			})
 		}
 	}
@@ -573,16 +574,21 @@ func crewTeamCatchUpPickWriter(own []crewTeamCatchUpOwnAgent, explicit, preferre
 			return picked, "last_chosen"
 		}
 	}
-	for i := range own {
-		if own[i].Online && !own[i].Busy {
-			cp := own[i]
-			return &cp, "idle"
+	// Among idle agents, the most recently used first: live 1 Dec, the first-listed idle agent was a Mac default chat
+	// that had never been used and could not take the digest ("unavailable"), so the run wrote nothing.
+	var idle *crewTeamCatchUpOwnAgent
+	for _, wantOnline := range []bool{true, false} {
+		for i := range own {
+			if own[i].Busy || wantOnline && !own[i].Online {
+				continue
+			}
+			if idle == nil || own[i].lastWorkedAt.After(idle.lastWorkedAt) {
+				cp := own[i]
+				idle = &cp
+			}
 		}
-	}
-	for i := range own {
-		if !own[i].Busy {
-			cp := own[i]
-			return &cp, "idle"
+		if idle != nil {
+			return idle, "idle"
 		}
 	}
 	for i := range own {
