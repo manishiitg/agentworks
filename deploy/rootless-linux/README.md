@@ -143,7 +143,7 @@ Run those commands from the repository root; `deploy.sh` is the only
 entry point (there is no separate per-directory deployer).
 
 Env overrides (all default from `product.env`): `HOST_IP`, `SSH_PORT`,
-`SSH_KEY_PATH`, `DEPLOY_BRANCH` (`main`, the default, or `dev`: `DEPLOY_BRANCH=dev ./deploy.sh <server>` deploys origin/dev).
+`SSH_KEY_PATH`, `DEPLOY_BRANCH` (`main` only; `dev` is retired).
 
 ## Slot-enabled servers: the slot self-test (PLAT-478)
 

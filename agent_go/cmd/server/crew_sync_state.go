@@ -6,8 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-
-	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/agentworksclient"
 )
 
 // crewSyncMetadataBytes bounds one crew-sync request or reply (includes the existing bounded chat archive).
@@ -16,19 +14,6 @@ const crewSyncMetadataBytes int64 = 48 << 20
 func crewTransferDigest(value string) string {
 	h := sha256.Sum256([]byte(value))
 	return hex.EncodeToString(h[:])
-}
-
-// crewSyncStagingRoot is this Crew's app-private staging folder, never in the Crew's working folder.
-func crewSyncStagingRoot(id string) (string, error) {
-	p, err := crewSyncManifestPath(id)
-	if err != nil {
-		return "", err
-	}
-	p += ".staging"
-	if err = agentworksclient.EnsurePrivateDirectory(p); err != nil {
-		return "", err
-	}
-	return p, nil
 }
 
 func crewSyncStatePaths(id string) ([]string, error) {

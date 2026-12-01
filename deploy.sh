@@ -43,10 +43,9 @@ EOF
 Build once, deploy everywhere (PLAT-426): every server deploy builds the release ONCE on the
 Hetzner box (deploy/common/build-release.sh -> /srv/_builds/<name>, reused when the revision is unchanged), then each
 server only copies and activates it after verifying its manifest (architecture, glibc, every file hash).
-  --build <name|sha>    deploy that existing build instead of the branch head (see `builds`); its revision must be
-                        on origin/<DEPLOY_BRANCH>, or an older commit of it plus changes already on it
-  DEPLOY_BRANCH=main|dev   what to deploy (default main); dev deploys the head of origin/dev of this repository
-                        (mcpagent/ and multi-llm-provider-go/ are folders in it). Example: DEPLOY_BRANCH=dev ./deploy.sh <server>
+  --build <name|sha>    deploy that existing build instead of main's head (see `builds`); its revision must be
+                        on origin/main, or an older commit of it plus changes already on it
+  DEPLOY_BRANCH=main    branch to deploy (only main is supported; dev is retired)
   DEPLOY_BUILD_TRANSPORT=auto|github|stream   how the AWS server gets the build: it downloads it from the public builds repo on GitHub
                         (auto: streaming through this machine is the fallback when the release is missing), github (no fallback), stream (old path)
   DEPLOY_SHA_MCP_AGENT_BUILDER_GO=<40-hex>   build that commit of the repository instead of the branch head
@@ -122,7 +121,7 @@ deploy_aws_server() {
   local SSH_KEY_PATH="${SSH_KEY_PATH:-$HOME/.ssh/id_ed25519}"
   local GLOBAL_SECRETS_SECRET_ID="${GLOBAL_SECRETS_SECRET_ID:-video-studio/global-secrets}"
   local AWS_DIR="$REPO_ROOT/deploy/aws-ec2"
-  [[ "${DEPLOY_BRANCH:-main}" =~ ^(main|dev)$ && "${DEPLOY_SOURCE_MODE:-remote-main}" == remote-main ]] || { echo 'Deployment requires DEPLOY_BRANCH=main or dev, pushed to origin.' >&2; exit 1; }
+  [[ "${DEPLOY_BRANCH:-main}" == main && "${DEPLOY_SOURCE_MODE:-remote-main}" == remote-main ]] || { echo 'Deployment requires DEPLOY_BRANCH=main, pushed to origin.' >&2; exit 1; }
   for command in aws git jq rsync ssh; do command -v "$command" >/dev/null || { echo "Missing $command" >&2; exit 1; }; done
   aws_server() { aws --profile "$AWS_PROFILE_NAME" --region "$AWS_REGION" "$@"; }
   HOST_IP="$(aws_server cloudformation describe-stacks --stack-name "$STACK_NAME" --query 'Stacks[0].Outputs[?OutputKey==`ElasticIp`].OutputValue | [0]' --output text)"

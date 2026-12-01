@@ -1,11 +1,7 @@
 package server
 
 import (
-	"archive/tar"
-	"compress/gzip"
 	"fmt"
-	"io"
-	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
@@ -72,50 +68,4 @@ func crewTeamMemberFilesPath(user, root string) string {
 		_ = os.MkdirAll(filepath.Join(roots.Files, filepath.FromSlash(t.Folder.Folders[0])), 0o770)
 	}
 	return path.Join(files, t.Folder.Folders[0])
-}
-
-// tarCrewTeamCopy writes a gzip tarball of the folder's regular files and returns how many it holds.
-func tarCrewTeamCopy(src, dst string) (int, error) {
-	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
-		return 0, err
-	}
-	out, err := os.OpenFile(dst, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
-	if err != nil {
-		return 0, err
-	}
-	zw := gzip.NewWriter(out)
-	tw := tar.NewWriter(zw)
-	files := 0
-	walkErr := filepath.WalkDir(src, func(p string, d fs.DirEntry, err error) error {
-		if err != nil || !d.Type().IsRegular() {
-			return err
-		}
-		info, err := d.Info()
-		if err != nil {
-			return err
-		}
-		rel, _ := filepath.Rel(src, p)
-		hdr, err := tar.FileInfoHeader(info, "")
-		if err != nil {
-			return err
-		}
-		hdr.Name = filepath.ToSlash(rel)
-		if err = tw.WriteHeader(hdr); err != nil {
-			return err
-		}
-		f, err := os.Open(p)
-		if err != nil {
-			return err
-		}
-		_, err = io.Copy(tw, f)
-		f.Close()
-		files++
-		return err
-	})
-	for _, closeErr := range []error{tw.Close(), zw.Close(), out.Close()} {
-		if walkErr == nil {
-			walkErr = closeErr
-		}
-	}
-	return files, walkErr
 }
