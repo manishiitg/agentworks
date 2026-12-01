@@ -4,7 +4,6 @@ import { useCapabilitiesStore } from '../../stores/useCapabilitiesStore'
 import { useTerminalConversationSelection } from '../../products/work/terminalConversationSelection'
 import { markSidebarInteraction, revealSidebarTarget, sidebarProjectShortcuts } from '../../utils/sidebarProjectOrder'
 import { OwnTerminalAgents } from '../../products/work/OwnTerminalAgents'
-import type { TeamLiveView } from './TeamLiveAgents'
 import { agentSetupForTab, teamAgentForTab, teamSideChats, useTeamTab } from '../../products/work/teamApi'
 import { queueTeammateAgent } from '../../products/work/openTeammateAgent'
 import { ProjectAgentRow } from './SidebarCrewAgentMark'
@@ -27,7 +26,7 @@ import { captureChatIdentity, isChatIdentityCurrent } from '../../utils/chatIden
 import { getRawActiveWorkspaceId } from '../../utils/desktopConnection'
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react'
 import { connectedLocations, hasDesktopConnections, useConnectedWorkPolling, useConnectedWorkStore } from '../../stores/useConnectedWorkStore'
-import type { DesktopConnection } from '../../services/desktopConnections'
+import type { DesktopConnection, DesktopProject } from '../../services/desktopConnections'
 import { SidebarProjectRow, openSidebarProject } from './SidebarServerGroup'
 import { macCrewStateText, type CrewLocationFields } from './macCrews'
 import { PinnedCrewOrderMenu } from './PinnedCrewOrderMenu'
@@ -48,7 +47,8 @@ import { isSharedProject, useMenuFilter } from './ProjectFilter'
 import { SidebarThreadsView, readSidebarViewMode, writeSidebarViewMode, type SidebarViewMode } from './SidebarThreadsView'
 
 
-type SidebarProject = { team_live?: TeamLiveView; id: string; name: string; shared_line?: string; kind: 'crew' | 'goal'; icon?: string; selected?: boolean; mode?: 'builder' | 'run'; role?: string; owned_by_caller?: boolean; owner_name?: string; shared_agents?: number } & CrewLocationFields
+/** Wire DesktopProject plus navigation/Mac-relay fields and client-only selected state. */
+type SidebarProject = DesktopProject & CrewLocationFields & { selected?: boolean; shared_agents?: number }
 
 /** Crews you build or work on. Dashboards shared with you are not listed here: they have their own page (owner,
  * 10 Nov). */
@@ -169,14 +169,16 @@ function ProjectMenu({ children, top, projects, directory }: ProjectMenuProps & 
   }
   // The window's own list also carries a server project opened in place; that network's own list has the same ID, so
   // it is listed there, not here. This Mac's projects are never dropped (a stale in-place note must not hide them).
-  const elsewhere = new Set(connections.filter(connection => connection.id !== active).flatMap(connection => ((inventory[connection.id]?.projects || []) as SidebarProject[]).map(project => project.id)))
+  const elsewhere = new Set(connections.filter(connection => connection.id !== active).flatMap(connection => (inventory[connection.id]?.projects || []).map(project => project.id)))
   // The open project: this window's selected one, or a project on another connection opened in place (#3383).
   const selectedWorkProjectId = useProductSurfaceStore(state => state.selectedWorkProjectId)
   const isOpenProject = (project: SidebarProject & { connection: { id: string } }) => project.connection.id === active
     ? Boolean(project.selected) && remoteProjectConnection(selectedWorkProjectId) === undefined
     : project.kind === 'crew' && project.id === selectedWorkProjectId && remoteProjectConnection(project.id) === project.connection.id
   // Someone else's project you only use is left out, except while it is open, so its chats stay in reach (#5012).
-  const rows = connections.flatMap(connection => (connection.id === active ? projects.filter(project => !elsewhere.has(project.id)) : (inventory[connection.id]?.projects || []) as SidebarProject[])
+  const projectsForConnection = (connection: DesktopConnection): SidebarProject[] =>
+    connection.id === active ? projects.filter(project => !elsewhere.has(project.id)) : (inventory[connection.id]?.projects || [])
+  const rows = connections.flatMap(connection => projectsForConnection(connection)
     .map(project => ({ ...project, connection }))
     .filter(project => project.kind === 'crew' && (menuListed(project) || isOpenProject(project))))
     .sort((a, b) => a.name.localeCompare(b.name) || a.connection.name.localeCompare(b.connection.name) || a.connection.id.localeCompare(b.connection.id) || a.id.localeCompare(b.id))

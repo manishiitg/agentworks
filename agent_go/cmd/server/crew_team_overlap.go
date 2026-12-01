@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/manishiitg/coding-agent-loop/agent_go/internal/filesnapshots"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 )
 
 // Proactive file and branch overlap detection (#5088):
@@ -39,12 +40,7 @@ const (
 
 // crewTeamWorkFileSet is an ephemeral, in-memory snapshot of one active
 // non-default checkout's changed files for an agent. Never persisted to disk.
-type crewTeamWorkFileSet struct {
-	Repo      string   `json:"repo"`
-	Branch    string   `json:"branch"`
-	Files     []string `json:"files,omitempty"`
-	UpdatedAt string   `json:"updated_at,omitempty"`
-}
+type crewTeamWorkFileSet = apicontract.SidebarWorkFileSet
 
 // crewTeamOverlap describes one detected file or branch overlap between an
 // agent and another admitted active agent in the same repository.

@@ -1,0 +1,26 @@
+[
+  {
+    "name": "unified-events-complete",
+    "kind": "events",
+    "schemaPath": "../agent_go/schemas/unified-events-complete.schema.json",
+    "outputPath": "src/generated/events.ts"
+  },
+  {
+    "name": "polling-event",
+    "kind": "events",
+    "schemaPath": "../agent_go/schemas/polling-event.schema.json",
+    "outputPath": "src/generated/events-bridge.ts"
+  },
+  {
+    "name": "livefeed",
+    "kind": "api",
+    "schemaPath": "../agent_go/schemas/livefeed.schema.json",
+    "outputPath": "src/generated/livefeed.ts"
+  },
+  {
+    "name": "sidebar",
+    "kind": "api",
+    "schemaPath": "../agent_go/schemas/sidebar.schema.json",
+    "outputPath": "src/generated/sidebar.ts"
+  }
+]

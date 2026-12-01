@@ -8,19 +8,9 @@ import { remoteProjectConnection } from '../utils/remoteSessions'
 import { getRawActiveWorkspaceId } from '../utils/desktopConnection'
 import { readEventStream } from '../../shared/session/eventStream'
 import { onChatIdentityInvalidate } from '../utils/chatIdentity'
+import type { LiveFeedAlertEvent, LiveFeedKind, LiveFeedNotice } from '../generated/livefeed'
 
-// Keep in sync with agent_go/internal/livefeed/livefeed.go.
-export type LiveFeedKind = 'account_limits' | 'vault_connections' | 'menu_filter' | 'appearance' | 'sessions' | 'schedules' | 'notifications' | 'human_inputs' | 'report' | 'plan' | 'ui_control' | 'browser' | 'crew_panel' | 'agent_groups' | 'sound_alert'
-
-export interface LiveFeedNotice {
-  kind: LiveFeedKind
-  workflow?: string
-  project?: string
-  // Chat session for session-scoped kinds (ui_control, sound_alert); sent to its owner only.
-  session?: string
-  // Alert event for sound_alert notices ('finished' | 'failed' | 'needs_you').
-  event?: string
-}
+export type { LiveFeedAlertEvent, LiveFeedKind, LiveFeedNotice }
 
 export type LiveFeedStatus = 'connecting' | 'live' | 'offline'
 

@@ -1,10 +1,11 @@
 // Crews that live on the owner's Mac and are reached through the server's
 // relay twin (PLAT-856-509, Phase 1 contract section 5). The server decides
 // every field; the list only formats them.
+import type { SidebarMacCrewState, SidebarMacInfo, WorkspaceNavigationItem } from '../../generated/sidebar'
 
-export type MacInfo = { device_id: string; name: string; online: boolean; last_seen?: string }
-export type MacCrewState = { state: 'working' | 'idle' | 'waiting'; last_line?: string; at?: string }
-export type CrewLocationFields = { location?: 'mac' | 'server'; mac?: MacInfo; state?: MacCrewState; where?: 'mac' | 'web'; owned_by_caller?: boolean }
+export type MacInfo = SidebarMacInfo
+export type MacCrewState = SidebarMacCrewState
+export type CrewLocationFields = Partial<Pick<WorkspaceNavigationItem, 'location' | 'mac' | 'state' | 'where' | 'owned_by_caller'>>
 
 function clock(at: string | undefined, now: Date): string {
   if (!at) return ''

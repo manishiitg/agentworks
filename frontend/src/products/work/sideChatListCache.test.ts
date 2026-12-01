@@ -5,8 +5,10 @@ import { invalidateChatIdentity } from '../../utils/chatIdentity'
 import { clearSideChatListCache, listProjectSideChats, peekProjectSideChats } from './sideChatListCache'
 
 const chat = (key: string): AgentProfileSideChat => ({
+  can_write: true,
   conversation_key: key,
   name: key,
+  pinned: true,
   session_id: `sess-${key}`,
 })
 

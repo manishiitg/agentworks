@@ -1,11 +1,15 @@
 import type { TeamLiveView } from '../components/workspace/TeamLiveAgents'
+import type {
+  DesktopInventoryResponse as WireDesktopInventoryResponse,
+  DesktopProject as WireDesktopProject,
+} from '../generated/sidebar'
 import { admissionWindowHeaders } from '../utils/chatDeliveryTelemetry'
 import { getDesktopApiBaseUrl, getAuthToken } from './api'
 import type { AuthUser } from './api'
 
 export type DesktopConnection = { id: string; name: string; server: string; user?: AuthUser }
-export type DesktopProject = { team_live?: TeamLiveView; id: string; name: string; kind: 'crew' | 'goal'; icon?: string; mode?: 'builder' | 'run'; role?: string; owned_by_caller?: boolean; owner_name?: string; shared_line?: string }
-export type DesktopInventory = { status: 'connected' | 'sign_in' | 'unavailable'; projects: DesktopProject[] }
+export type DesktopProject = Omit<WireDesktopProject, 'team_live'> & { team_live?: TeamLiveView }
+export type DesktopInventory = Omit<WireDesktopInventoryResponse, 'projects'> & { projects: DesktopProject[] }
 
 export async function desktopRequest<T>(path = '', method = 'GET', body?: unknown): Promise<T> {
   const response = await fetch(`${getDesktopApiBaseUrl()}/api/desktop-connections${path}`, {

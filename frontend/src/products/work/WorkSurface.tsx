@@ -917,7 +917,7 @@ export function WorkChatTabs({ projectId, projectName, canonicalTabId, profileId
       if (!typed) namingUntil.current = Date.now() + 120_000
       const conversation = await agentApi.resolveAgentProfileConversation(profileId, { conversation_key: key, ...(typed ? { name: typed } : {}), ...(openedFrom ? { opened_from: openedFrom } : {}) })
       // The server now holds this chat; show its row at once rather than after the next list.
-      setListed(current => [...(current || []).filter(chat => chat.conversation_key !== conversation.conversation_key), { conversation_key: conversation.conversation_key, conversation_id: conversation.conversation_id, session_id: conversation.session_id, name, pinned: true }])
+      setListed(current => [...(current || []).filter(chat => chat.conversation_key !== conversation.conversation_key), { conversation_key: conversation.conversation_key, conversation_id: conversation.conversation_id, session_id: conversation.session_id, name, can_write: conversation.can_write !== false, pinned: true }])
       const chatStore = useChatStore.getState()
       const tabId = await chatStore.createChatTab(name, {
         ...primary.metadata,
@@ -1162,7 +1162,7 @@ export function WorkChatTabs({ projectId, projectName, canonicalTabId, profileId
       state.setTabConfig(id, { selectedServers: primary.config.selectedServers, selectedSkills: primary.config.selectedSkills })
       tab = useChatStore.getState().chatTabs[id]
     }
-    setListed(current => [...(current || []).filter(row => row.conversation_key !== chat.conversation_key), { ...chat, pinned: true }])
+    setListed(current => [...(current || []).filter(row => row.conversation_key !== chat.conversation_key), { ...chat, can_write: true, pinned: true }])
     if (!tab) throw new Error('Could not open the imported chat. Try again.')
     openAgentTab(tab.tabId)
     void syncRef.current()

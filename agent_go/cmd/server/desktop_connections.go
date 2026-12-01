@@ -28,6 +28,7 @@ import (
 
 	"github.com/gorilla/mux"
 	"github.com/gorilla/websocket"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/fsutil"
 	"github.com/manishiitg/coding-agent-loop/workspace/crewroot"
 )
@@ -698,17 +699,24 @@ func (api *StreamingAPI) handleDesktopConnectionProxy(w http.ResponseWriter, r *
 	proxy.ServeHTTP(w, r)
 }
 
+// desktopProject mirrors apicontract.DesktopProject while keeping TeamLive typed
+// as *crewTeamLiveView until Phase 2 migrates TeamLiveView into pkg/apicontract.
 type desktopProject struct {
-	TeamLive      *crewTeamLiveView `json:"team_live,omitempty"`
-	OwnedByCaller *bool             `json:"owned_by_caller,omitempty"`
-	OwnerName     string            `json:"owner_name,omitempty"`
-	SharedLine    string            `json:"shared_line,omitempty"`
-	Icon          string            `json:"icon,omitempty"`
-	ID            string            `json:"id"`
-	Name          string            `json:"name"`
-	Kind          string            `json:"kind"`
-	Mode          string            `json:"mode,omitempty"`
-	Role          string            `json:"role,omitempty"`
+	TeamLive      *crewTeamLiveView              `json:"team_live,omitempty"`
+	OwnedByCaller *bool                          `json:"owned_by_caller,omitempty"`
+	OwnerName     string                         `json:"owner_name,omitempty"`
+	SharedLine    string                         `json:"shared_line,omitempty"`
+	Icon          string                         `json:"icon,omitempty"`
+	ID            string                         `json:"id"`
+	Name          string                         `json:"name"`
+	Kind          apicontract.SidebarProjectKind `json:"kind"`
+	Mode          apicontract.SidebarProjectMode `json:"mode,omitempty"`
+	Role          string                         `json:"role,omitempty"`
+}
+
+type desktopInventoryResponse struct {
+	Status   apicontract.DesktopInventoryStatus `json:"status"`
+	Projects []desktopProject                   `json:"projects"`
 }
 
 // desktopMemberCrew resolves only this person's active member copy on the named
@@ -748,7 +756,7 @@ var (
 
 type desktopInventoryCacheEntry struct {
 	projects   []desktopProject
-	status     string
+	status     apicontract.DesktopInventoryStatus
 	freshUntil time.Time
 	staleUntil time.Time
 }
@@ -819,29 +827,29 @@ func (api *StreamingAPI) readDesktopConnectionInventory(w http.ResponseWriter, r
 						api.storeDesktopInventoryCache(cacheKey, id, refreshedProjects, refreshedStatus)
 					}()
 				}
-				desktopJSON(w, map[string]any{"projects": projects, "status": status})
+				desktopJSON(w, desktopInventoryResponse{Projects: projects, Status: status})
 				return
 			}
 			desktopInventoryCacheMu.Unlock()
 		}
 		if desktopProxyInCooldown(id) {
-			desktopJSON(w, map[string]any{"projects": []desktopProject{}, "status": "unavailable"})
+			desktopJSON(w, desktopInventoryResponse{Projects: []desktopProject{}, Status: apicontract.DesktopInventoryUnavailable})
 			return
 		}
 		fetchCtx, cancel := context.WithTimeout(r.Context(), desktopInventoryTimeout)
 		defer cancel()
 		projects, status := api.fetchDesktopConnectionInventory(fetchCtx, id, user, base, token, selfConnection, clientSwitchID(r))
 		api.storeDesktopInventoryCache(cacheKey, id, projects, status)
-		desktopJSON(w, map[string]any{"projects": projects, "status": status})
+		desktopJSON(w, desktopInventoryResponse{Projects: projects, Status: status})
 		return
 	}
 	if api != nil && api.agentProfiles != nil {
 		projects, status := api.fetchLocalDesktopInventory(r, clientSwitchID(r))
-		desktopJSON(w, map[string]any{"projects": projects, "status": status})
+		desktopJSON(w, desktopInventoryResponse{Projects: projects, Status: status})
 		return
 	}
 	projects, status := api.fetchDesktopConnectionInventory(r.Context(), id, user, base, token, selfConnection, clientSwitchID(r))
-	desktopJSON(w, map[string]any{"projects": projects, "status": status})
+	desktopJSON(w, desktopInventoryResponse{Projects: projects, Status: status})
 }
 
 // fetchLocalDesktopInventory serves GET /api/desktop-connections/local/inventory
@@ -849,7 +857,7 @@ func (api *StreamingAPI) readDesktopConnectionInventory(w http.ResponseWriter, r
 // Calling handleWorkspaces reuses writeSharedRead so concurrent sidebar calls
 // coalesce into one list, and workflowManifests.discover avoids JSON encoding
 // and decoding every workflow manifest on localhost.
-func (api *StreamingAPI) fetchLocalDesktopInventory(r *http.Request, switchID string) ([]desktopProject, string) {
+func (api *StreamingAPI) fetchLocalDesktopInventory(r *http.Request, switchID string) ([]desktopProject, apicontract.DesktopInventoryStatus) {
 	type result struct {
 		projects []desktopProject
 		status   int
@@ -886,10 +894,10 @@ func (api *StreamingAPI) fetchLocalDesktopInventory(r *http.Request, switchID st
 				OwnedByCaller *bool             `json:"owned_by_caller"`
 				OwnerName     string            `json:"owner_name"`
 				SharedLine    string            `json:"shared_line"`
-				ID            string            `json:"id"`
-				Name          string            `json:"name"`
-				Mode          string            `json:"mode"`
-				Role          string            `json:"role"`
+				ID            string                         `json:"id"`
+				Name          string                         `json:"name"`
+				Mode          apicontract.SidebarProjectMode `json:"mode"`
+				Role          string                         `json:"role"`
 			} `json:"workspaces"`
 		}
 		if err := json.Unmarshal(rec.Body.Bytes(), &inventory); err != nil {
@@ -926,23 +934,23 @@ func (api *StreamingAPI) fetchLocalDesktopInventory(r *http.Request, switchID st
 		results <- result{projects: projects, status: http.StatusOK}
 	}()
 	projects := []desktopProject{}
-	status := "connected"
+	status := apicontract.DesktopInventoryConnected
 	for range 2 {
 		res := <-results
 		projects = append(projects, res.projects...)
 		if res.status == http.StatusUnauthorized {
-			status = "sign_in"
-		} else if res.status != http.StatusOK && status != "sign_in" {
-			status = "unavailable"
+			status = apicontract.DesktopInventorySignIn
+		} else if res.status != http.StatusOK && status != apicontract.DesktopInventorySignIn {
+			status = apicontract.DesktopInventoryUnavailable
 		}
 	}
 	return projects, status
 }
 
-func (api *StreamingAPI) storeDesktopInventoryCache(cacheKey, connID string, projects []desktopProject, status string) {
+func (api *StreamingAPI) storeDesktopInventoryCache(cacheKey, connID string, projects []desktopProject, status apicontract.DesktopInventoryStatus) {
 	now := time.Now()
 	switch status {
-	case "connected":
+	case apicontract.DesktopInventoryConnected:
 		clearDesktopProxyUnreachable(connID)
 		desktopInventoryCacheMu.Lock()
 		desktopInventoryCache[cacheKey] = desktopInventoryCacheEntry{
@@ -952,16 +960,16 @@ func (api *StreamingAPI) storeDesktopInventoryCache(cacheKey, connID string, pro
 			staleUntil: now.Add(desktopInventoryStaleTTL),
 		}
 		desktopInventoryCacheMu.Unlock()
-	case "sign_in":
+	case apicontract.DesktopInventorySignIn:
 		desktopInventoryCacheMu.Lock()
 		delete(desktopInventoryCache, cacheKey)
 		desktopInventoryCacheMu.Unlock()
-	case "unavailable":
+	case apicontract.DesktopInventoryUnavailable:
 		markDesktopProxyUnreachable(connID)
 	}
 }
 
-func (api *StreamingAPI) fetchDesktopConnectionInventory(ctx context.Context, id, user, base, token string, selfConnection desktopConnection, switchID string) ([]desktopProject, string) {
+func (api *StreamingAPI) fetchDesktopConnectionInventory(ctx context.Context, id, user, base, token string, selfConnection desktopConnection, switchID string) ([]desktopProject, apicontract.DesktopInventoryStatus) {
 	type result struct {
 		projects []desktopProject
 		status   int
@@ -1019,10 +1027,10 @@ func (api *StreamingAPI) fetchDesktopConnectionInventory(ctx context.Context, id
 					OwnedByCaller *bool             `json:"owned_by_caller"`
 					OwnerName     string            `json:"owner_name"`
 					SharedLine    string            `json:"shared_line"`
-					ID            string            `json:"id"`
-					Name          string            `json:"name"`
-					Mode          string            `json:"mode"`
-					Role          string            `json:"role"`
+					ID            string                         `json:"id"`
+					Name          string                         `json:"name"`
+					Mode          apicontract.SidebarProjectMode `json:"mode"`
+					Role          string                         `json:"role"`
 				} `json:"workspaces"`
 				Workflows []struct {
 					Manifest struct {
@@ -1065,14 +1073,14 @@ func (api *StreamingAPI) fetchDesktopConnectionInventory(ctx context.Context, id
 		}(kind)
 	}
 	projects := []desktopProject{}
-	status := "connected"
+	status := apicontract.DesktopInventoryConnected
 	for range 2 {
 		result := <-results
 		projects = append(projects, result.projects...)
 		if result.status == 401 {
-			status = "sign_in"
-		} else if result.status != 200 && status != "sign_in" {
-			status = "unavailable"
+			status = apicontract.DesktopInventorySignIn
+		} else if result.status != 200 && status != apicontract.DesktopInventorySignIn {
+			status = apicontract.DesktopInventoryUnavailable
 		}
 	}
 	return projects, status

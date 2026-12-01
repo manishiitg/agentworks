@@ -16,48 +16,16 @@ import (
 	"github.com/google/uuid"
 	storeevents "github.com/manishiitg/coding-agent-loop/agent_go/internal/events"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/agentprofiles"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/workflowtypes"
 	unifiedevents "github.com/manishiitg/mcpagent/events"
 
 	"github.com/gorilla/mux"
 )
 
-// AgentProfileSideChat is one open tab of a Code or Crew project as the server knows it.
-type AgentProfileSideChat struct {
-	TeamNewInTeam *bool `json:"team_new_in_team,omitempty"`
-	crewTeamMessagePreview
-	WorkContext     *crewTeamWorkContext  `json:"work_context,omitempty"`
-	WorkFiles       []crewTeamWorkFileSet `json:"work_files,omitempty"`
-	ChatLocation    string               `json:"chat_location,omitempty"`
-	TabOwnerID      string `json:"tab_owner_id,omitempty"`
-	TabOwnerName    string `json:"tab_owner_name,omitempty"`
-	CanWrite        bool   `json:"can_write"`
-	ConversationKey string `json:"conversation_key"`
-	ConversationID  string `json:"conversation_id,omitempty"`
-	SessionID       string `json:"session_id"`
-	Name            string `json:"name"`
-	AgentID         string `json:"agent_id,omitempty"`
-	Provider        string `json:"provider,omitempty"`
-	ModelID         string `json:"model_id,omitempty"`
-	ConnectionID    string `json:"connection_id,omitempty"`
-	// Position is where the person put this tab in the strip (1 is first); 0 means not placed yet.
-	Position int `json:"position,omitempty"`
-	// Pinned keeps the tab on the strip; the rest are in the Agents menu. Every tab starts pinned.
-	Pinned bool `json:"pinned"`
-	// Purpose is the agent's one line, set by its owner or by the agent itself (set_my_agent_identity).
-	Purpose  string   `json:"purpose,omitempty"`
-	Examples []string `json:"examples,omitempty"`
-	// HasInstructions says the caller's own agent has its own standing instructions (#3041); the text itself stays in
-	// that agent's prompt and is never listed.
-	HasInstructions bool `json:"has_instructions,omitempty"`
-	// ForkedFrom is the conversation key of the agent this one was forked from (#3288); the left menu nests it there.
-	ForkedFrom string `json:"forked_from,omitempty"`
-	// IsDefaultAgent marks the caller's own main chat, listed only when asked with with_default=1 (for its purpose).
-	IsDefaultAgent bool `json:"is_default_agent,omitempty"`
-	// OnYourMac marks the caller's own Mac agent, watch only on the website. Their Mac app already has it as their own
-	// tab, so it must not list it again as a teammate's.
-	OnYourMac bool `json:"on_your_mac,omitempty"`
-}
+// AgentProfileSideChat is one open tab of a Code or Crew project as the server knows it
+// (canonical wire DTO in pkg/apicontract).
+type AgentProfileSideChat = apicontract.SidebarAgent
 
 // handleListAgentProfileSideChats lists the caller's open side tabs of one project: GET /api/agent-profiles/{id}/side-chats
 // ?project_id=…. A tab another chat opened (open_project_chat, the code tool) exists only here until a browser asks, so

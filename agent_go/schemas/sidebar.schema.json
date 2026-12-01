@@ -1,0 +1,560 @@
+{
+  "$defs": {
+    "AgentGroupEdit": {
+      "additionalProperties": false,
+      "properties": {
+        "group": {
+          "type": "string"
+        },
+        "key": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "op": {
+          "$ref": "#/$defs/AgentGroupOp"
+        }
+      },
+      "required": [
+        "op"
+      ],
+      "type": "object"
+    },
+    "AgentGroupEditRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "group": {
+          "type": "string"
+        },
+        "key": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "op": {
+          "$ref": "#/$defs/AgentGroupOp"
+        },
+        "project_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "op",
+        "project_id"
+      ],
+      "type": "object"
+    },
+    "AgentGroupOp": {
+      "enum": [
+        "move",
+        "new",
+        "rename",
+        "ungroup"
+      ],
+      "title": "AgentGroupOp",
+      "type": "string"
+    },
+    "AgentGroupsResponse": {
+      "additionalProperties": false,
+      "properties": {
+        "groups": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        }
+      },
+      "required": [
+        "groups"
+      ],
+      "type": "object"
+    },
+    "DesktopInventoryResponse": {
+      "additionalProperties": false,
+      "properties": {
+        "projects": {
+          "items": {
+            "$ref": "#/$defs/DesktopProject"
+          },
+          "type": "array"
+        },
+        "status": {
+          "$ref": "#/$defs/DesktopInventoryStatus"
+        }
+      },
+      "required": [
+        "status",
+        "projects"
+      ],
+      "type": "object"
+    },
+    "DesktopInventoryStatus": {
+      "enum": [
+        "connected",
+        "sign_in",
+        "unavailable"
+      ],
+      "title": "DesktopInventoryStatus",
+      "type": "string"
+    },
+    "DesktopProject": {
+      "additionalProperties": false,
+      "properties": {
+        "icon": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/SidebarProjectKind"
+        },
+        "mode": {
+          "$ref": "#/$defs/SidebarProjectMode"
+        },
+        "name": {
+          "type": "string"
+        },
+        "owned_by_caller": {
+          "type": "boolean"
+        },
+        "owner_name": {
+          "type": "string"
+        },
+        "role": {
+          "type": "string"
+        },
+        "shared_line": {
+          "type": "string"
+        },
+        "team_live": true
+      },
+      "required": [
+        "id",
+        "name",
+        "kind"
+      ],
+      "type": "object"
+    },
+    "SidebarAgent": {
+      "additionalProperties": false,
+      "properties": {
+        "agent_id": {
+          "type": "string"
+        },
+        "can_write": {
+          "type": "boolean"
+        },
+        "chat_location": {
+          "$ref": "#/$defs/SidebarChatLocation"
+        },
+        "connection_id": {
+          "type": "string"
+        },
+        "conversation_id": {
+          "type": "string"
+        },
+        "conversation_key": {
+          "type": "string"
+        },
+        "examples": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "forked_from": {
+          "type": "string"
+        },
+        "has_instructions": {
+          "type": "boolean"
+        },
+        "is_default_agent": {
+          "type": "boolean"
+        },
+        "last_message": {
+          "type": "string"
+        },
+        "last_message_at": {
+          "type": "string"
+        },
+        "model_id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "on_your_mac": {
+          "type": "boolean"
+        },
+        "pinned": {
+          "type": "boolean"
+        },
+        "position": {
+          "type": "integer"
+        },
+        "provider": {
+          "type": "string"
+        },
+        "purpose": {
+          "type": "string"
+        },
+        "session_id": {
+          "type": "string"
+        },
+        "tab_owner_id": {
+          "type": "string"
+        },
+        "tab_owner_name": {
+          "type": "string"
+        },
+        "team_new_in_team": {
+          "type": "boolean"
+        },
+        "title": {
+          "type": "string"
+        },
+        "typing": {
+          "type": "boolean"
+        },
+        "work_context": {
+          "$ref": "#/$defs/SidebarWorkContext"
+        },
+        "work_files": {
+          "items": {
+            "$ref": "#/$defs/SidebarWorkFileSet"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "can_write",
+        "conversation_key",
+        "session_id",
+        "name",
+        "pinned"
+      ],
+      "type": "object"
+    },
+    "SidebarChatLocation": {
+      "enum": [
+        "mac"
+      ],
+      "title": "SidebarChatLocation",
+      "type": "string"
+    },
+    "SidebarMacCrewState": {
+      "additionalProperties": false,
+      "properties": {
+        "at": {
+          "type": "string"
+        },
+        "last_line": {
+          "type": "string"
+        },
+        "state": {
+          "$ref": "#/$defs/SidebarMacStateValue"
+        }
+      },
+      "required": [
+        "state"
+      ],
+      "type": "object"
+    },
+    "SidebarMacInfo": {
+      "additionalProperties": false,
+      "properties": {
+        "device_id": {
+          "type": "string"
+        },
+        "last_seen": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "online": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "device_id",
+        "name",
+        "online"
+      ],
+      "type": "object"
+    },
+    "SidebarMacStateValue": {
+      "enum": [
+        "idle",
+        "waiting",
+        "working"
+      ],
+      "title": "SidebarMacStateValue",
+      "type": "string"
+    },
+    "SidebarMessagePreview": {
+      "additionalProperties": false,
+      "properties": {
+        "last_message": {
+          "type": "string"
+        },
+        "last_message_at": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "typing": {
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "SidebarProfileID": {
+      "enum": [
+        "work"
+      ],
+      "title": "SidebarProfileID",
+      "type": "string"
+    },
+    "SidebarProjectKind": {
+      "enum": [
+        "crew",
+        "goal"
+      ],
+      "title": "SidebarProjectKind",
+      "type": "string"
+    },
+    "SidebarProjectLocation": {
+      "enum": [
+        "mac",
+        "server"
+      ],
+      "title": "SidebarProjectLocation",
+      "type": "string"
+    },
+    "SidebarProjectMode": {
+      "enum": [
+        "builder",
+        "run"
+      ],
+      "title": "SidebarProjectMode",
+      "type": "string"
+    },
+    "SidebarProjectWhere": {
+      "enum": [
+        "mac",
+        "web"
+      ],
+      "title": "SidebarProjectWhere",
+      "type": "string"
+    },
+    "SidebarWorkContext": {
+      "additionalProperties": false,
+      "properties": {
+        "branch": {
+          "type": "string"
+        },
+        "ci_state": {
+          "type": "string"
+        },
+        "issue_ref": {
+          "type": "string"
+        },
+        "issue_url": {
+          "type": "string"
+        },
+        "pr_number": {
+          "type": "integer"
+        },
+        "pr_state": {
+          "type": "string"
+        },
+        "pr_title": {
+          "type": "string"
+        },
+        "pr_url": {
+          "type": "string"
+        },
+        "repo": {
+          "type": "string"
+        },
+        "updated_at": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "SidebarWorkFileSet": {
+      "additionalProperties": false,
+      "properties": {
+        "branch": {
+          "type": "string"
+        },
+        "files": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "repo": {
+          "type": "string"
+        },
+        "updated_at": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "repo",
+        "branch"
+      ],
+      "type": "object"
+    },
+    "WorkspaceNavigationItem": {
+      "additionalProperties": false,
+      "properties": {
+        "aliases": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "icon": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "location": {
+          "$ref": "#/$defs/SidebarProjectLocation"
+        },
+        "mac": {
+          "$ref": "#/$defs/SidebarMacInfo"
+        },
+        "mode": {
+          "$ref": "#/$defs/SidebarProjectMode"
+        },
+        "name": {
+          "type": "string"
+        },
+        "owned_by_caller": {
+          "type": "boolean"
+        },
+        "owner_name": {
+          "type": "string"
+        },
+        "profile_id": {
+          "$ref": "#/$defs/SidebarProfileID"
+        },
+        "role": {
+          "type": "string"
+        },
+        "shared_agents": {
+          "type": "integer"
+        },
+        "shared_line": {
+          "type": "string"
+        },
+        "state": {
+          "$ref": "#/$defs/SidebarMacCrewState"
+        },
+        "team_live": true,
+        "where": {
+          "$ref": "#/$defs/SidebarProjectWhere"
+        },
+        "workspace_id": {
+          "type": "string"
+        },
+        "workspace_path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "workspace_id",
+        "id",
+        "profile_id",
+        "name",
+        "owned_by_caller",
+        "mode"
+      ],
+      "type": "object"
+    },
+    "WorkspaceNavigationResponse": {
+      "additionalProperties": false,
+      "properties": {
+        "workspaces": {
+          "items": {
+            "$ref": "#/$defs/WorkspaceNavigationItem"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "workspaces"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "agent": {
+      "$ref": "#/$defs/SidebarAgent"
+    },
+    "agent_group_edit": {
+      "$ref": "#/$defs/AgentGroupEdit"
+    },
+    "agent_group_edit_request": {
+      "$ref": "#/$defs/AgentGroupEditRequest"
+    },
+    "agent_groups_response": {
+      "$ref": "#/$defs/AgentGroupsResponse"
+    },
+    "desktop_inventory_response": {
+      "$ref": "#/$defs/DesktopInventoryResponse"
+    },
+    "desktop_project": {
+      "$ref": "#/$defs/DesktopProject"
+    },
+    "mac_crew_state": {
+      "$ref": "#/$defs/SidebarMacCrewState"
+    },
+    "mac_info": {
+      "$ref": "#/$defs/SidebarMacInfo"
+    },
+    "message_preview": {
+      "$ref": "#/$defs/SidebarMessagePreview"
+    },
+    "work_context": {
+      "$ref": "#/$defs/SidebarWorkContext"
+    },
+    "work_file_set": {
+      "$ref": "#/$defs/SidebarWorkFileSet"
+    },
+    "workspace_navigation_item": {
+      "$ref": "#/$defs/WorkspaceNavigationItem"
+    },
+    "workspace_navigation_response": {
+      "$ref": "#/$defs/WorkspaceNavigationResponse"
+    }
+  },
+  "required": [
+    "agent",
+    "message_preview",
+    "work_context",
+    "work_file_set",
+    "agent_group_edit",
+    "agent_group_edit_request",
+    "agent_groups_response",
+    "mac_info",
+    "mac_crew_state",
+    "workspace_navigation_item",
+    "workspace_navigation_response",
+    "desktop_project",
+    "desktop_inventory_response"
+  ],
+  "type": "object"
+}

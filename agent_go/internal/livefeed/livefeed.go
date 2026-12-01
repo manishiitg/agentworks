@@ -11,65 +11,60 @@
 package livefeed
 
 import (
-	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/workspaceref"
 	"strings"
 	"sync"
+
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/workspaceref"
 )
 
-// Kind names what changed. Keep in sync with frontend/src/services/liveFeed.ts.
-type Kind string
+// Kind names what changed (canonical wire enum in pkg/apicontract).
+type Kind = apicontract.LiveFeedKind
+
+// AlertEvent names the alert type for sound_alert notices.
+type AlertEvent = apicontract.LiveFeedAlertEvent
 
 const (
 	// Sessions: the set or status of running sessions/executions changed
 	// (header activity monitor). Never published per event, only on status
 	// transitions.
 	// MenuFilter is an owner-only change of the Projects page filter.
-	AccountLimits Kind = "account_limits"
-	MenuFilter    Kind = "menu_filter"
-	Appearance    Kind = "appearance"
+	AccountLimits Kind = apicontract.LiveFeedAccountLimits
+	MenuFilter    Kind = apicontract.LiveFeedMenuFilter
+	Appearance    Kind = apicontract.LiveFeedAppearance
 	// VaultConnections: owner-only notice after account setup or discovery changes.
-	VaultConnections Kind = "vault_connections"
-	Sessions         Kind = "sessions"
-	CrewPanel        Kind = "crew_panel"
+	VaultConnections Kind = apicontract.LiveFeedVaultConnections
+	Sessions         Kind = apicontract.LiveFeedSessions
+	CrewPanel        Kind = apicontract.LiveFeedCrewPanel
 	// Schedules: the workflow schedule summary changed (header).
-	Schedules Kind = "schedules"
+	Schedules Kind = apicontract.LiveFeedSchedules
 	// Notifications: org-dashboard notifications for a workflow changed.
-	Notifications Kind = "notifications"
+	Notifications Kind = apicontract.LiveFeedNotifications
 	// HumanInputs: report human inputs ("needs your input") for a workflow changed.
-	HumanInputs Kind = "human_inputs"
+	HumanInputs Kind = apicontract.LiveFeedHumanInputs
 	// Report: a workflow's Report dashboard data may have changed.
-	Report Kind = "report"
+	Report Kind = apicontract.LiveFeedReport
 	// Plan: the graph or its step configuration may have changed.
-	Plan Kind = "plan"
+	Plan Kind = apicontract.LiveFeedPlan
 	// UIControl: an agent queued a right-panel view action for a chat
 	// session. It only wakes that session's tabs to sync with the ui-control
 	// broker; the action itself is claimed there. Owner-only (PublishToUser).
-	UIControl Kind = "ui_control"
+	UIControl Kind = apicontract.LiveFeedUIControl
 	// Browser: the connection of a user's browser extension changed (connected,
 	// disconnected, selected, tab count). Owner-only (PublishToUser); the client
 	// refetches /api/browser/extension instead of polling it.
-	Browser Kind = "browser"
+	Browser Kind = apicontract.LiveFeedBrowser
 	// AgentGroups: a person's own left-menu groups of a project's agents changed (a chat or tool put a new fork in
 	// a group, say). Owner-only (PublishProjectToUser); the menu re-reads its groups.
-	AgentGroups Kind = "agent_groups"
+	AgentGroups Kind = apicontract.LiveFeedAgentGroups
 	// SoundAlert: lightweight owner-only audio alert notice (finished | failed | needs_you) so in-app chimes work
 	// reliably on desktop and browser even without OS/Web Push permission.
-	SoundAlert Kind = "sound_alert"
+	SoundAlert Kind = apicontract.LiveFeedSoundAlert
 )
 
-// Notice is one change. Workflow is the workspace path ("Workflow/<folder>")
-// for workflow-scoped kinds and empty for global ones.
-type Notice struct {
-	Project  string `json:"project,omitempty"`
-	Kind     Kind   `json:"kind"`
-	Workflow string `json:"workflow,omitempty"`
-	// Session names a chat session for session-scoped kinds (ui_control, sound_alert).
-	Session string `json:"session,omitempty"`
-	// Event names the alert type for sound_alert notices ("finished" | "failed" | "needs_you").
-	Event string `json:"event,omitempty"`
-	// User, when set, limits delivery to that user's streams. Never sent.
-	User string `json:"-"`
-}
+// Notice is one change (canonical wire DTO in pkg/apicontract). Workflow is the
+// workspace path ("Workflow/<folder>") for workflow-scoped kinds and empty for global ones.
+type Notice = apicontract.LiveFeedNotice
 
 // Subscriber receives coalesced notices. Wake is signalled (non-blocking)
 // whenever something is pending; the stream loop then calls Drain.
@@ -182,7 +177,7 @@ func (b *Bus) PublishSoundAlert(user, session, project, event string) {
 	if user == "" || event == "" {
 		return
 	}
-	b.publish(Notice{Kind: SoundAlert, Session: session, Project: project, Event: event, User: user})
+	b.publish(Notice{Kind: SoundAlert, Session: session, Project: project, Event: AlertEvent(event), User: user})
 }
 
 func (b *Bus) publish(n Notice) {

@@ -16,6 +16,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/gorilla/websocket"
 	"github.com/manishiitg/coding-agent-loop/agent_go/internal/livefeed"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/fsutil"
 	"github.com/manishiitg/coding-agent-loop/workspace/crewroot"
 )
@@ -405,7 +406,7 @@ func (api *StreamingAPI) crewRelayHandle(ctx context.Context, sock *crewMacSocke
 			return // the Crew's Mac state is its owner's Mac; a member's Mac reports through its own agents
 		}
 		defer publishCrewPanelChanged(msg.Project)
-		saveCrewMacState(msg.Project, crewMacState{State: msg.State, LastLine: msg.LastLine, At: msg.At})
+		saveCrewMacState(msg.Project, crewMacState{State: apicontract.SidebarMacStateValue(msg.State), LastLine: msg.LastLine, At: msg.At})
 		if msg.State == "working" {
 			crewRelaySubmissions.working(sock.owner, msg.Project)
 		}
@@ -488,12 +489,8 @@ func (api *StreamingAPI) handleCrewRelayConnect(w http.ResponseWriter, r *http.R
 }
 
 // The last Crew state a Mac reported, kept on disk so a Mac that is off still
-// shows where it stood.
-type crewMacState struct {
-	State    string `json:"state"`
-	LastLine string `json:"last_line,omitempty"`
-	At       string `json:"at,omitempty"`
-}
+// shows where it stood (canonical wire DTO in pkg/apicontract).
+type crewMacState = apicontract.SidebarMacCrewState
 
 func crewMacStatePath(project string) (string, error) {
 	p, err := crewSyncManifestPath(project)

@@ -1,6 +1,7 @@
 // API-specific types (separate from event types)
 import type { PollingEventSchema } from '../generated/event-types'
 import type { EventTypeString } from '../generated/event-types'
+import type { SidebarAgent } from '../generated/sidebar'
 import type { PollingEvent, RuntimeSnapshot, TerminalSnapshot } from '../../shared/session/types'
 export type { PollingEvent, RuntimePhase, RuntimeSnapshot, GetEventsResponse, TerminalEventsResponse, TerminalSnapshot, TerminalSnapshotRow, TerminalStatus, SSEEventMessage, SSEStatusMessage } from '../../shared/session/types'
 
@@ -405,41 +406,13 @@ export interface AgentProfileEffectiveChatModel extends AgentProfileChatModel {
   error?: string
 }
 
-/** An open side tab of a Code or Crew project as the server knows it. */
 /** An online project an agent tab runs in: its ID, name and the saved connection its chats go through. */
 export type OnlineProjectRef = { id: string; name: string; connection: string }
 
-export interface AgentProfileSideChat {
-  chat_location?: 'mac'
+/** An open side tab of a Code or Crew project (generated wire SidebarAgent plus client-only online_project overlay). */
+export type AgentProfileSideChat = SidebarAgent & {
   /** The person's own agent in an online project the Team uses, shown as a tab of this Mac project (#4121). */
   online_project?: OnlineProjectRef
-  /** The caller's own Mac agent: the Mac app already has it as their own tab. */
-  on_your_mac?: boolean
-  tab_owner_id?: string
-  tab_owner_name?: string
-  can_write?: boolean
- agent_id?: string
- provider?: string
- model_id?: string
- connection_id?: string
-  conversation_key: string
-  conversation_id?: string
-  session_id: string
-  name: string
-  /** Where the person put this tab in the strip (1 is first); absent until they reorder. */
-  position?: number
-  /** Pinned tabs stay on the strip; unpinned ones are in the Agents menu. Every tab starts pinned. */
-  pinned?: boolean
-  /** The agent's one-line purpose, set by its owner or by the agent itself. */
-  examples?: string[]; purpose?: string
-  /** The caller's own agent has its own standing instructions (the text stays in its prompt). */
-  has_instructions?: boolean
-  /** The caller's own Main chat, listed only when asked for (withMain). */
-  is_default_agent?: boolean
-  /** The agent this one was forked from, by conversation key (#3288): the left menu nests it there. */
-  forked_from?: string
-  /** When its chat last had a message, from saved history, so the left menu's "2m" survives a restart (#3406). */
-  last_message_at?: string
 }
 
 export interface AgentProfileConversationResponse {

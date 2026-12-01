@@ -1,0 +1,77 @@
+{
+  "$defs": {
+    "LiveFeedAlertEvent": {
+      "enum": [
+        "failed",
+        "finished",
+        "needs_you"
+      ],
+      "title": "LiveFeedAlertEvent",
+      "type": "string"
+    },
+    "LiveFeedKind": {
+      "enum": [
+        "account_limits",
+        "agent_groups",
+        "appearance",
+        "browser",
+        "crew_panel",
+        "human_inputs",
+        "menu_filter",
+        "notifications",
+        "plan",
+        "report",
+        "schedules",
+        "sessions",
+        "sound_alert",
+        "ui_control",
+        "vault_connections"
+      ],
+      "title": "LiveFeedKind",
+      "type": "string"
+    },
+    "LiveFeedNotice": {
+      "additionalProperties": false,
+      "properties": {
+        "event": {
+          "$ref": "#/$defs/LiveFeedAlertEvent"
+        },
+        "kind": {
+          "$ref": "#/$defs/LiveFeedKind"
+        },
+        "project": {
+          "type": "string"
+        },
+        "session": {
+          "type": "string"
+        },
+        "workflow": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "alert_event": {
+      "$ref": "#/$defs/LiveFeedAlertEvent"
+    },
+    "kind": {
+      "$ref": "#/$defs/LiveFeedKind"
+    },
+    "notice": {
+      "$ref": "#/$defs/LiveFeedNotice"
+    }
+  },
+  "required": [
+    "kind",
+    "alert_event",
+    "notice"
+  ],
+  "type": "object"
+}

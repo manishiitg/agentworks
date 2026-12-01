@@ -13,17 +13,12 @@ import (
 	storeEvents "github.com/manishiitg/coding-agent-loop/agent_go/internal/events"
 	"github.com/manishiitg/coding-agent-loop/agent_go/internal/livefeed"
 	"github.com/manishiitg/coding-agent-loop/agent_go/internal/redaction"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 	agentevents "github.com/manishiitg/mcpagent/events"
 	"github.com/manishiitg/multi-llm-provider-go/llmtypes"
 )
 
-type crewTeamMessagePreview struct {
-	// Title is the chat's own title (the sidebar name), shown under the same Live rule as the preview.
-	Title         string `json:"title,omitempty"`
-	Typing        bool   `json:"typing,omitempty"`
-	LastMessage   string `json:"last_message,omitempty"`
-	LastMessageAt string `json:"last_message_at,omitempty"`
-}
+type crewTeamMessagePreview = apicontract.SidebarMessagePreview
 
 // Redact the complete visible text before whitespace normalization or shortening.
 func crewTeamMessageLine(text string) string {
