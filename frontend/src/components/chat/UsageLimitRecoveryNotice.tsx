@@ -3,6 +3,7 @@ import { ChevronDown } from 'lucide-react'
 import { useQueuedMessageControlsStore } from '../../stores/useQueuedMessageControlsStore'
 import { openWorkspaceSettings } from '../../utils/workspaceSettingsNavigation'
 import type { UsageLimitFallbackAccount } from '../../../shared/session/types'
+import { TID } from '../../testids'
 
 /** Same current-chat queue projection/actions as the composer; no extra timer. */
 export function UsageLimitRecoveryNotice({ sessionId, eventId }: { sessionId: string; eventId: string }) {
@@ -56,7 +57,7 @@ export function UsageLimitRecoveryNotice({ sessionId, eventId }: { sessionId: st
     }
   }
 
-  return <div data-testid="usage-limit-recovery-status" className="mt-2 space-y-2 text-xs text-muted-foreground">
+  return <div data-testid={TID.LIMIT_RECOVERY_NOTICE} className="mt-2 space-y-2 text-xs text-muted-foreground">
     <div className="flex flex-wrap items-center gap-2">
       <span role="status">{message}</span>
       {!switchedTo && recovery?.state === 'scheduled' && recovery.can_cancel && controls.cancelRecovery && <button type="button" disabled={busy || switching} className="underline disabled:opacity-50" onClick={async () => {
@@ -71,7 +72,8 @@ export function UsageLimitRecoveryNotice({ sessionId, eventId }: { sessionId: st
         {primary ? <>
           <button
             type="button"
-            data-testid="usage-limit-switch-primary"
+            data-testid={TID.LIMIT_RECOVERY_CONTINUE}
+            data-account-id={primary.connection_id}
             disabled={switching || busy}
             onClick={() => void handleSwitch(primary)}
             className="inline-flex max-w-full items-center gap-1.5 rounded-md bg-primary px-2.5 py-1 text-xs font-medium text-primary-foreground transition-opacity hover:opacity-90 disabled:opacity-50"
@@ -84,7 +86,7 @@ export function UsageLimitRecoveryNotice({ sessionId, eventId }: { sessionId: st
           {others.length > 0 && <div className="relative">
             <button
               type="button"
-              data-testid="usage-limit-switch-more"
+              data-testid={TID.LIMIT_RECOVERY_OTHER}
               disabled={switching || busy}
               aria-expanded={menuOpen}
               onClick={() => setMenuOpen(open => !open)}

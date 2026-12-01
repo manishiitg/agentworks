@@ -22,6 +22,7 @@ import { agyEffortChoices, agyModelId, agyModelName, agyModelParts } from '../..
 
 import { changeChatContext, chatContextChangedEvent, menuLabelClass, menuRowClass, openChatContextMenuEvent } from './ChatContextItems'
 import { openChatContextPanelEvent } from '../../components/workspace/ChatContextSection'
+import { TID } from '../../testids'
 
 const chipClass = 'inline-flex max-w-40 items-center gap-0.5 rounded px-1 py-0.5 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 data-[state=open]:bg-muted'
 const rowClass = menuRowClass
@@ -30,11 +31,11 @@ const contentClass = 'z-[100] max-h-[min(360px,var(--radix-dropdown-menu-content
 
 export type Choice = { id: string; label: string }
 
-export function ChoiceItems({ title, choices, value, onPick, keepOpenOnPick = false }: { title?: string; choices: Choice[]; value?: string; onPick: (id: string) => void; keepOpenOnPick?: boolean }) {
+export function ChoiceItems({ title, choices, value, onPick, keepOpenOnPick = false, itemTestId }: { title?: string; choices: Choice[]; value?: string; onPick: (id: string) => void; keepOpenOnPick?: boolean; itemTestId?: string }) {
   return <>
     {title && <Menu.Label className={labelClass}>{title}</Menu.Label>}
     <Menu.RadioGroup value={value} onValueChange={onPick}>
-      {choices.map(choice => <Menu.RadioItem key={choice.id} value={choice.id} className={rowClass} onSelect={keepOpenOnPick ? event => event.preventDefault() : undefined}>
+      {choices.map(choice => <Menu.RadioItem key={choice.id} value={choice.id} data-testid={itemTestId} data-id={itemTestId ? choice.id : undefined} data-selected={choice.id === value ? 'true' : undefined} className={rowClass} onSelect={keepOpenOnPick ? event => event.preventDefault() : undefined}>
         <span className="min-w-0 flex-1 truncate">{choice.label}</span>
         <Menu.ItemIndicator><Check className="h-3.5 w-3.5" aria-hidden="true" /></Menu.ItemIndicator>
       </Menu.RadioItem>)}
@@ -42,17 +43,43 @@ export function ChoiceItems({ title, choices, value, onPick, keepOpenOnPick = fa
   </>
 }
 
-export function Chip({ label, ariaLabel, disabled, children, open, onOpenChange, wide, tag, triggerExtra, onCloseAutoFocus }: { label: string; ariaLabel: string; disabled: boolean; children: ReactNode; open?: boolean; onOpenChange?: (open: boolean) => void; wide?: boolean; tag?: 'mac' | 'server'; triggerExtra?: ReactNode; onCloseAutoFocus?: (event: Event) => void }) {
+export function Chip({ label, ariaLabel, disabled, children, open, onOpenChange, wide, tag, triggerExtra, onCloseAutoFocus, testId, menuTestId, triggerData }: { label: string; ariaLabel: string; disabled: boolean; children: ReactNode; open?: boolean; onOpenChange?: (open: boolean) => void; wide?: boolean; tag?: 'mac' | 'server'; triggerExtra?: ReactNode; onCloseAutoFocus?: (event: Event) => void; testId?: string; menuTestId?: string; triggerData?: Record<string, string | undefined> }) {
   const width = wide ? ' w-[min(340px,calc(100vw-24px))]' : ''
-  return <Menu.Root modal={false} open={open} onOpenChange={onOpenChange}>
-    <Menu.Trigger type="button" disabled={disabled} aria-label={ariaLabel} title={ariaLabel} className={triggerExtra ? chipClass.replace('max-w-40', 'max-w-full') : chipClass}>
+  const [uncontrolledOpen, setUncontrolledOpen] = useState(false)
+  const isOpen = open ?? uncontrolledOpen
+  const handleOpenChange = (next: boolean) => {
+    if (open === undefined) setUncontrolledOpen(next)
+    onOpenChange?.(next)
+  }
+  // Radix DropdownMenu.Trigger opens on pointerdown, so a synthetic element.click() never toggles it.
+  // Track pointerdown timestamps and handle click-only invocations without double-toggling real pointer clicks.
+  const lastPointerDownRef = useRef(0)
+  return <Menu.Root modal={false} open={isOpen} onOpenChange={handleOpenChange}>
+    <Menu.Trigger
+      type="button"
+      disabled={disabled}
+      aria-label={ariaLabel}
+      title={ariaLabel}
+      data-testid={testId}
+      data-disabled={disabled ? 'true' : undefined}
+      {...triggerData}
+      onPointerDown={() => { lastPointerDownRef.current = Date.now() }}
+      onClick={event => {
+        if (disabled) return
+        if (Date.now() - lastPointerDownRef.current > 150) {
+          event.preventDefault()
+          handleOpenChange(!isOpen)
+        }
+      }}
+      className={triggerExtra ? chipClass.replace('max-w-40', 'max-w-full') : chipClass}
+    >
       {tag === 'mac' && <Laptop className="mr-1 h-3 w-3 shrink-0" aria-hidden="true" />}
       {tag === 'server' && <Server className="mr-1 h-3 w-3 shrink-0" aria-hidden="true" />}
       <span className="min-w-0 max-w-40 truncate">{label}</span>
       {triggerExtra}
       <ChevronDown className="h-3 w-3 shrink-0" aria-hidden="true" />
     </Menu.Trigger>
-    <Menu.Portal><Menu.Content onCloseAutoFocus={onCloseAutoFocus} side="top" align="start" sideOffset={8} collisionPadding={12} className={`${contentClass}${width}`}>{children}</Menu.Content></Menu.Portal>
+    <Menu.Portal><Menu.Content data-testid={menuTestId} onCloseAutoFocus={onCloseAutoFocus} side="top" align="start" sideOffset={8} collisionPadding={12} className={`${contentClass}${width}`}>{children}</Menu.Content></Menu.Portal>
   </Menu.Root>
 }
 
@@ -123,7 +150,7 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
     }, 3000)
     return () => window.clearInterval(timer)
   }, [queuedSwitch?.stage, queuedSwitch?.label, sessionId])
-  const confirmSwitchRef = useRef<HTMLDivElement>(null)
+  const confirmSwitchRef = useRef<HTMLButtonElement>(null)
   useEffect(() => {
     if (pendingSwitch) confirmSwitchRef.current?.focus()
   }, [Boolean(pendingSwitch)])
@@ -284,7 +311,7 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
   const inUseAccountChoice = currentAccounts.find(account => account.id === currentAccountId)
   const accountChoiceLabel = (account: (typeof currentAccounts)[number]) => account.via_connection ? account.display_name.replace(/ \(yours, Mac \+ online\)$/, '') : onThisMac && accountRelation(account) === 'server' ? 'This Mac' : accountOptionLabel(account)
   const accountReach = (account: (typeof currentAccounts)[number]) => account.own_on_server || account.auth_method === 'server_login' ? 'Mac + online' : ''
-  const subRow = (title: string, value: string) => <Menu.SubTrigger className={rowClass}>
+  const subRow = (title: string, value: string, testId?: string) => <Menu.SubTrigger data-testid={testId} className={rowClass}>
     <span className="flex-1">{title}</span>
     <span className="min-w-0 max-w-32 truncate text-muted-foreground">{value}</span>
     <ChevronRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
@@ -298,11 +325,11 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
   const agyEffortLabel = agyEfforts.find(choice => choice.id === agyModel?.effort)?.label
   const effortChip = agyModel
     ? agyEfforts.length > 1 && agyEffortLabel
-      ? <Chip label={agyEffortLabel} ariaLabel={`Effort: ${agyEffortLabel}`} disabled={saving}>
+      ? <Chip label={agyEffortLabel} ariaLabel={`Effort: ${agyEffortLabel}`} disabled={saving} testId={TID.COMPOSER_EFFORT_CHIP} triggerData={{ 'data-effort': agyModel.effort }}>
         <ChoiceItems title="Effort" choices={agyEfforts} value={agyModel.effort} onPick={effort => void save(selectedOption, agyModelId(models, agyModel.base, effort), effort)} />
       </Chip> : null
     : levels.length > 1 && effortLabel
-      ? <Chip label={effortLabel} ariaLabel={`Effort: ${effortLabel}`} disabled={saving}>
+      ? <Chip label={effortLabel} ariaLabel={`Effort: ${effortLabel}`} disabled={saving} testId={TID.COMPOSER_EFFORT_CHIP} triggerData={{ 'data-effort': currentEffort }}>
         <ChoiceItems title="Effort" choices={levels} value={currentEffort} onPick={pickEffort} />
       </Chip> : null
   // One composer trigger; the main list keeps the current model and account visible.
@@ -330,10 +357,14 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
   }
   const fieldClass = 'flex items-center justify-between gap-3 border-b border-border px-2.5 py-2 text-xs last:border-0'
   const selectClass = 'min-w-0 max-w-[190px] rounded bg-popover p-1 text-right text-popover-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring'
-  const switchActionClass = 'flex cursor-pointer items-center rounded-md border px-3 py-2.5 text-left text-[13px] font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring'
+  const switchActionClass = 'flex w-full cursor-pointer items-center rounded-md border px-3 py-2.5 text-left text-[13px] font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50'
+  const accountKind = inUseAccount ? (inUseAccount.via_connection ? 'server' : 'mac') : undefined
+  const confirmDisabled = Boolean(changesCLI && (!destinationReady || destination.accountModelsLoading))
   return <>{attach}<Chip label={chipLabel} ariaLabel={`Model: ${chipLabel}${shownEffortLabel ? `, effort ${shownEffortLabel}` : ''}${sourceText ? `. ${sourceText}` : ''}`} disabled={saving} open={menuOpen} onOpenChange={onMenuOpen} onCloseAutoFocus={onMenuClose}
+    testId={TID.COMPOSER_MODEL_CHIP} menuTestId={TID.MODEL_SETUP_MENU}
+    triggerData={{ 'data-cli': selectedOption.provider || selectedOption.id, 'data-model': currentModel, 'data-account-kind': accountKind }}
     triggerExtra={triggerExtra} wide tag={sourceTag ? (sourceTag === 'Mac' ? 'mac' : 'server') : undefined}>
-    {pendingSwitch ? <div className="min-w-0 p-2.5" aria-label="Finish changing the model">
+    {pendingSwitch ? <div className="min-w-0 p-2.5" aria-label="Finish changing the model" data-testid={TID.MODEL_SWITCH_PANEL} data-target-cli={pendingSwitch.option.provider || pendingSwitch.option.id} data-target-model={pendingModelID} onKeyDown={event => event.stopPropagation()}>
       <Menu.Label className="mb-1 text-base font-semibold leading-snug">Switch to {changesCLI ? pendingCLI : pendingModelLabel}?</Menu.Label>
       <p className="mb-4 text-xs text-muted-foreground">{changesCLI ? 'Continue in this tab' : currentCLI}{pendingAccountLabel ? ` · ${pendingAccountLabel}` : ''}</p>
       <div className="mb-3.5 flex items-center gap-2.5 rounded-md border border-border bg-muted/40 px-3 py-2.5 text-xs">
@@ -341,21 +372,21 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
         <ArrowRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
         <div className="min-w-0 flex-1"><span className="block text-[10px] text-muted-foreground">Next reply</span><span>{changesCLI ? `${pendingCLI} · ` : ''}{pendingModelLabel}</span></div>
       </div>
-      {changesCLI && <div className="mb-3.5 rounded-md border border-border" onKeyDown={event => event.stopPropagation()}>
-        <label className={fieldClass}><span className="text-muted-foreground">CLI</span><select className={selectClass} value={pendingSwitch.option.id} onChange={event => {
+      {changesCLI && <div className="mb-3.5 rounded-md border border-border">
+        <label className={fieldClass}><span className="text-muted-foreground">CLI</span><select data-testid={TID.MODEL_SWITCH_CLI} name="model-switch-cli" aria-label="CLI" className={selectClass} value={pendingSwitch.option.id} onChange={event => {
           const option = cliGroups.find(group => group.option.id === event.target.value)?.option
           if (option) stageDestination(option)
         }}>{cliGroups.filter(group => group.option.id !== selectedOption.id).map(group => <option key={group.option.id} value={group.option.id}>{group.option.label || group.option.provider}</option>)}</select></label>
-        <label className={fieldClass}><span className="text-muted-foreground">Account</span><select className={selectClass} value={destinationConnection} onChange={event => stageDestination(pendingSwitch.option, event.target.value)}>
+        <label className={fieldClass}><span className="text-muted-foreground">Account</span><select data-testid={TID.MODEL_SWITCH_ACCOUNT} name="model-switch-account" aria-label="Account" className={selectClass} value={destinationConnection} onChange={event => stageDestination(pendingSwitch.option, event.target.value)}>
           {cliGroups.find(group => group.option.id === pendingSwitch.option.id)?.accounts.map(account => <option key={account.id} value={account.id}>{accountOptionLabel(account)}</option>)}
         </select></label>
-        <label className={fieldClass}><span className="text-muted-foreground">Model</span><select className={selectClass} value={destination.accountModelsLoading ? '' : destinationReady ? pendingModelID : ''} disabled={destination.accountModelsLoading || destination.accountSelectionDisabled || !destinationModels.length} onChange={event => setPendingSwitch({ ...pendingSwitch, modelId: event.target.value, effort: undefined })}>
+        <label className={fieldClass}><span className="text-muted-foreground">Model</span><select data-testid={TID.MODEL_SWITCH_MODEL} name="model-switch-model" aria-label="Model" className={selectClass} value={destination.accountModelsLoading ? '' : destinationReady ? pendingModelID : ''} disabled={destination.accountModelsLoading || destination.accountSelectionDisabled || !destinationModels.length} onChange={event => setPendingSwitch({ ...pendingSwitch, modelId: event.target.value, effort: undefined })}>
           {destination.accountModelsLoading ? <option value="">Loading models…</option> : !destinationReady && <option value="">Choose a model</option>}
           {modelOptionGroups(destinationModels).map(group => group.label
             ? <optgroup key={group.label} label={group.label}>{group.models.map(model => <option key={model.id} value={model.id}>{model.label}</option>)}</optgroup>
             : group.models.map(model => <option key={model.id} value={model.id}>{model.label}</option>))}
         </select></label>
-        {destinationLevels.length > 0 && <label className={fieldClass}><span className="text-muted-foreground">Reasoning effort</span><select className={selectClass} value={destinationEffort || ''} onChange={event => setPendingSwitch({ ...pendingSwitch, effort: event.target.value })}>
+        {destinationLevels.length > 0 && <label className={fieldClass}><span className="text-muted-foreground">Reasoning effort</span><select data-testid={TID.MODEL_SWITCH_EFFORT} name="model-switch-effort" aria-label="Reasoning effort" className={selectClass} value={destinationEffort || ''} onChange={event => setPendingSwitch({ ...pendingSwitch, effort: event.target.value })}>
           {destinationLevels.map(level => <option key={level.id} value={level.id}>{level.label}</option>)}
         </select></label>}
         {destination.accountModelsError && <p className="px-2.5 py-2 text-xs text-muted-foreground">{destination.accountModelsError}</p>}
@@ -363,11 +394,11 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
       <p className="mb-4 text-xs leading-relaxed text-muted-foreground">{changesCLI
         ? `${pendingCLI} starts with recent messages and access to the full saved conversation. It can search older history when needed—not load it all upfront.`
         : `${contextTokens > 0 ? `This chat has ${formatTokens(contextTokens)} tokens. ` : ''}Continue with the current context, or summarize it first to make it smaller.`}</p>
-      <Menu.Item disabled={changesCLI && (!destinationReady || destination.accountModelsLoading)} ref={confirmSwitchRef} className={`${switchActionClass} mb-2 border-foreground/80 bg-foreground text-background data-[highlighted]:opacity-90`}
-        onSelect={() => void finishSwitch(!changesCLI)}>{changesCLI ? `Switch to ${pendingCLI}` : 'Summarize & switch'}</Menu.Item>
-      {!changesCLI && <Menu.Item className={`${switchActionClass} border-border data-[highlighted]:bg-muted`} onSelect={() => void finishSwitch(false)}>Keep full history & switch</Menu.Item>}
+      <button type="button" data-testid={TID.MODEL_SWITCH_CONFIRM} disabled={confirmDisabled} data-disabled={confirmDisabled ? 'true' : undefined} ref={confirmSwitchRef} className={`${switchActionClass} mb-2 border-foreground/80 bg-foreground text-background hover:opacity-90`}
+        onClick={() => void finishSwitch(!changesCLI)}>{changesCLI ? `Switch to ${pendingCLI}` : 'Summarize & switch'}</button>
+      {!changesCLI && <button type="button" className={`${switchActionClass} border-border hover:bg-muted`} onClick={() => void finishSwitch(false)}>Keep full history & switch</button>}
       <p className="mt-2 text-[11px] text-muted-foreground">{changesCLI ? 'Your chat stays here. No automatic summary.' : 'A summary keeps the key context, not every detail.'}{busy ? ' It happens when the current reply finishes.' : ''}</p>
-      <Menu.Item className="ml-auto mt-3 w-fit cursor-pointer rounded px-1 py-0.5 text-xs text-muted-foreground outline-none data-[highlighted]:bg-muted data-[highlighted]:text-foreground" onSelect={event => { event.preventDefault(); setPendingSwitch(null) }}>Cancel</Menu.Item>
+      <button type="button" data-testid={TID.MODEL_SWITCH_CANCEL} className="ml-auto mt-3 block w-fit cursor-pointer rounded px-1 py-0.5 text-xs text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring" onClick={() => setPendingSwitch(null)}>Cancel</button>
     </div> : <div className="min-w-0">
     {sourceText && <div className="flex items-center gap-1.5 px-2.5 pb-1 pt-0.5 text-[11px] text-muted-foreground">
       {sourceTag === 'Mac' ? <Laptop className="h-3 w-3 shrink-0" aria-hidden="true" /> : <Server className="h-3 w-3 shrink-0" aria-hidden="true" />}
@@ -375,7 +406,7 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
     </div>}
     <Menu.Label className={labelClass}>Model setup</Menu.Label>
     <Menu.Sub>
-      {subRow('Model', modelLabel)}
+      {subRow('Model', modelLabel, TID.MODEL_SETUP_MODEL)}
       <Menu.Portal><Menu.SubContent sideOffset={6} collisionPadding={12} className={subContentClass}>
         {groups.map((group, index) => <Fragment key={group.option.id}>
           {index > 0 && separator}
@@ -386,8 +417,8 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
               <AccountModelPicker models={accountChoices} selectedModelId={currentModel} onSelect={modelId => { if (!pickModel(selectedOption, modelId)) setMenuOpen(false) }} />
             </div>
             : group.models.length > 0
-              ? <ChoiceItems choices={group.models} value={group.current ? currentModel : ''} onPick={modelId => { pickModel(group.option, modelId) }} keepOpenOnPick={Boolean(switchNote)} />
-              : <Menu.Item className={rowClass} disabled={group.current} onSelect={event => { if (pickModel(group.option)) event.preventDefault() }}>
+              ? <ChoiceItems itemTestId={TID.MODEL_OPTION} choices={group.models} value={group.current ? currentModel : ''} onPick={modelId => { pickModel(group.option, modelId) }} keepOpenOnPick={Boolean(switchNote)} />
+              : <Menu.Item data-testid={TID.MODEL_OPTION} data-id={currentModel} data-selected={group.current ? 'true' : undefined} className={rowClass} disabled={group.current} onSelect={event => { if (pickModel(group.option)) event.preventDefault() }}>
                 <span className="min-w-0 flex-1 truncate">{group.current ? modelLabel : `Use ${group.option.label || group.option.provider}`}</span>
                 {group.current && <Check className="h-3.5 w-3.5" aria-hidden="true" />}
               </Menu.Item>}
@@ -395,10 +426,10 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
       </Menu.SubContent></Menu.Portal>
     </Menu.Sub>
     <Menu.Sub>
-      {subRow('CLI', selectedOption.label || selectedOption.provider || selectedOption.id)}
+      {subRow('CLI', selectedOption.label || selectedOption.provider || selectedOption.id, TID.MODEL_SETUP_CLI)}
       <Menu.Portal><Menu.SubContent sideOffset={6} collisionPadding={12} className={contentClass}>
         {cliGroups.map(({ option, accounts }) => <Menu.Sub key={option.id}>
-          <Menu.SubTrigger className={rowClass}>
+          <Menu.SubTrigger data-testid={TID.CLI_OPTION} data-id={option.provider || option.id} data-selected={option.id === selectedOption.id ? 'true' : undefined} className={rowClass}>
             <span className="min-w-0 flex-1 truncate">{option.label || option.provider || option.id}</span>
             {option.id === selectedOption.id && <Check className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />}
             <ChevronRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
@@ -408,7 +439,7 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
             {accounts.map(account => {
               const available = accountUsable(account) && accountConfigured(account)
               const current = option.id === selectedOption.id && account.id === currentAccountId
-              return <Menu.Item key={account.id} className={rowClass} disabled={saving || !available} onSelect={event => { if (pickModel(option, undefined, account.id)) event.preventDefault() }}>
+              return <Menu.Item key={account.id} data-testid={TID.ACCOUNT_OPTION} data-id={account.id} data-selected={current ? 'true' : undefined} data-disabled={saving || !available ? 'true' : undefined} className={rowClass} disabled={saving || !available} onSelect={event => { if (pickModel(option, undefined, account.id)) event.preventDefault() }}>
                 {account.accent_color && <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: account.accent_color }} aria-hidden="true" />}
                 <span className="min-w-0 flex-1 truncate">{account.via_connection ? account.display_name : onThisMac && accountRelation(account) === 'server' ? 'This Mac' : accountOptionLabel(account)}{!available ? ` · ${NO_LONGER_AVAILABLE}` : ''}</span>
                 {current && <Check className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />}
@@ -422,11 +453,11 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
       </Menu.SubContent></Menu.Portal>
     </Menu.Sub>
     {currentAccounts.length > 0 && <Menu.Sub>
-      {subRow('Account', inUseAccountChoice ? accountChoiceLabel(inUseAccountChoice) : NO_LONGER_AVAILABLE)}
+      {subRow('Account', inUseAccountChoice ? accountChoiceLabel(inUseAccountChoice) : NO_LONGER_AVAILABLE, TID.MODEL_SETUP_ACCOUNT)}
       <Menu.Portal><Menu.SubContent sideOffset={6} collisionPadding={12} className={contentClass}>
         {currentAccounts.map(account => {
           const available = accountUsable(account) && accountConfigured(account)
-          return <Menu.Item key={account.id} className={rowClass} disabled={saving || !available} onSelect={event => { if (pickModel(selectedOption, undefined, account.id)) event.preventDefault() }}>
+          return <Menu.Item key={account.id} data-testid={TID.ACCOUNT_OPTION} data-id={account.id} data-selected={account.id === currentAccountId ? 'true' : undefined} data-disabled={saving || !available ? 'true' : undefined} className={rowClass} disabled={saving || !available} onSelect={event => { if (pickModel(selectedOption, undefined, account.id)) event.preventDefault() }}>
             {account.accent_color && <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: account.accent_color }} aria-hidden="true" />}
             <span className="min-w-0 flex-1 truncate">{accountChoiceLabel(account)}{!available ? ` · ${NO_LONGER_AVAILABLE}` : ''}</span>
             {accountReach(account) && <span className="shrink-0 rounded-full border border-border px-1.5 text-[10px] text-muted-foreground">{accountReach(account)}</span>}
@@ -447,9 +478,9 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
     {separator}
     {actions && <ComposerActionItems {...actions} attachOnBar showAccountLink={currentAccounts.length === 0} deferAction={action => { afterClose.current = action }} />}
     {!sessionId && <Menu.Item className={rowClass} onSelect={openUsage}><BarChart3 className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />Usage history</Menu.Item>}
-    <Menu.Item className={rowClass} onSelect={openModels}><Settings2 className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />Models & accounts</Menu.Item>
+    <Menu.Item data-testid={TID.MODEL_SETUP_ACCOUNTS_PAGE} className={rowClass} onSelect={openModels}><Settings2 className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />Models & accounts</Menu.Item>
     </div>}
-  </Chip>{effortChip}{queuedSwitch && queuedSwitch.stage !== 'failed' && <span data-testid="model-switch-queued" className="inline-flex min-w-0 items-center gap-1 text-[11px] text-muted-foreground" title={queuedSwitch.compact ? 'The chat is summarized first, then the model changes.' : 'The model changes when the current reply finishes.'}>
+  </Chip>{effortChip}{queuedSwitch && queuedSwitch.stage !== 'failed' && <span data-testid={TID.MODEL_SWITCH_QUEUED} className="inline-flex min-w-0 items-center gap-1 text-[11px] text-muted-foreground" title={queuedSwitch.compact ? 'The chat is summarized first, then the model changes.' : 'The model changes when the current reply finishes.'}>
     <span className="truncate">{queuedSwitch.stage === 'compacting' ? `Summarizing → ${queuedSwitch.label}` : `→ ${queuedSwitch.label} after this reply`}</span>
     {queuedSwitch.stage === 'waiting' && <button type="button" className="rounded px-1 hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" onClick={() => void changeChatContext(sessionId, { action: 'cancel_switch' })}>Cancel</button>}
   </span>}</>

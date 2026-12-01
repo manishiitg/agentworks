@@ -13,6 +13,7 @@ import { WORKSPACE_PAGE_GUTTER } from './workspace/WorkspacePageContent'
 import type { TriggerOwner } from './scheduler/GlobalTriggersView'
 import Schedules from './scheduler/SimpleSchedulesOverview'
 import Workflows from './scheduler/GlobalWorkflowsView'
+import { TID } from '../testids'
 
 const Triggers = lazy(() => import('./scheduler/GlobalTriggersView'))
 type OverviewTab = 'schedules' | 'triggers' | 'watchers' | 'workflows'
@@ -59,7 +60,7 @@ export default function SchedulesPage() {
   }
 
   return (
-    <section aria-label="Workflows" className="flex h-full min-h-0 flex-col bg-background">
+    <section data-testid={TID.SCHEDULES_PAGE} aria-label="Workflows" className="flex h-full min-h-0 flex-col bg-background">
       <WorkspacePageHeader page="schedules" title="Workflows" showBack={false} />
       <nav aria-label="Workflow pages" className={`flex shrink-0 flex-wrap items-center gap-x-5 border-b border-border ${WORKSPACE_PAGE_GUTTER}`}>
         {tabs.map(item => <button key={item.id} type="button" aria-current={tab === item.id ? 'page' : undefined}

@@ -130,16 +130,16 @@ export function PageCard({ title, hint, onAsk, onRefresh, refreshLabel = 'Refres
  * One row of a page card. `lead` is the left control (a Switch, a status dot or an icon), `lines` the plain detail
  * lines, `action` the one button on the right. With `children` the row opens in place.
  */
-export function PageRow({ lead, title, lines, action, aside, below, open, onToggle, children, testId, noDivider }: {
+export function PageRow({ lead, title, lines, action, aside, below, open, onToggle, children, testId, dataId, dataEnabled, noDivider }: {
   lead?: ReactNode; title: ReactNode; lines?: ReactNode[]; action?: ReactNode; aside?: ReactNode
   /** Shown under the row's header whether or not the row is open, above its opened content. */
   below?: ReactNode
-  open?: boolean; onToggle?: () => void; children?: ReactNode; testId?: string
+  open?: boolean; onToggle?: () => void; children?: ReactNode; testId?: string; dataId?: string; dataEnabled?: string
   /** Leave out the line between the row's header and its opened content. */
   noDivider?: boolean
 }) {
   const expandable = children !== undefined && onToggle !== undefined
-  return <div data-testid={testId} className="min-w-0">
+  return <div data-testid={testId} data-id={dataId} data-enabled={dataEnabled} className="min-w-0">
     <div className="flex min-w-0 items-center gap-3 px-4 py-3">
       {lead && <span className="flex shrink-0 items-center">{lead}</span>}
       <button type="button" disabled={!expandable} aria-expanded={expandable ? open : undefined} onClick={onToggle} className="min-w-0 flex-1 text-left disabled:cursor-default">

@@ -3,12 +3,13 @@ import { ChevronRight } from 'lucide-react'
 import { ComposerSendKeys } from '../../components/chat/ChatSendModeButton'
 import { ThinkingDisplayMenuItem, ToolsDisplayMenuItem, MicrophoneDisplayMenuItem } from '../../components/chat/ThinkingDisplayMenuItem'
 import { menuLabelClass, menuRowClass } from './ChatContextItems'
+import { TID } from '../../testids'
 
 const displayToggleClass = 'flex cursor-pointer items-center gap-1.5 whitespace-nowrap rounded px-2 py-1.5 text-xs text-muted-foreground outline-none data-[highlighted]:bg-muted data-[highlighted]:text-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50'
 
 export function ComposerDisplayMenu({ busy }: { busy: boolean }) {
   return <Menu.Sub>
-    <Menu.SubTrigger className={`${menuRowClass} data-[state=open]:bg-muted`}>
+    <Menu.SubTrigger data-testid={TID.MODEL_SETUP_DISPLAY} className={`${menuRowClass} data-[state=open]:bg-muted`}>
       <span className="min-w-0 flex-1">Display &amp; shortcuts</span>
       <ChevronRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
     </Menu.SubTrigger>

@@ -5,6 +5,7 @@ import * as Menu from '@radix-ui/react-dropdown-menu'
 import { Paperclip, Plus, LogIn } from 'lucide-react'
 import { SlashCommandsSubmenu, type ComposerCommandPreview } from './SlashCommandsSubmenu'
 import { ChatSendOptions, ComposerSendKeys, type ChatSendOptionsProps } from './ChatSendModeButton'
+import { TID } from '../../testids'
 
 /** Presentation only: every action keeps its existing handler and admission. */
 export type ComposerActions = {
@@ -41,7 +42,7 @@ export function ComposerActionsMenu({ uploading, onAttach, commands, sendOptions
 export function ComposerActionItems({ uploading, onAttach, commands, sendOptions, deferAction, attachOnBar = false, showAccountLink = true }: ComposerActions & { deferAction: (action: () => void) => void; attachOnBar?: boolean; showAccountLink?: boolean }) {
   const rowClass = 'flex cursor-pointer items-center gap-2.5 rounded-md px-2.5 py-2 text-sm outline-none data-[highlighted]:bg-muted data-[disabled]:pointer-events-none data-[disabled]:opacity-50'
   return <>
-      {!attachOnBar && onAttach && <Menu.Item disabled={uploading} onSelect={onAttach} data-theme-action="attach" data-testid="chat-upload-button" className={rowClass}>
+      {!attachOnBar && onAttach && <Menu.Item disabled={uploading} onSelect={onAttach} data-theme-action="attach" data-testid={TID.COMPOSER_ATTACH} data-disabled={uploading ? 'true' : undefined} className={rowClass}>
         <Paperclip className="h-4 w-4" aria-hidden="true" />{uploading ? 'Uploading files…' : 'Attach files'}
       </Menu.Item>}
       {commands && <SlashCommandsSubmenu {...commands} deferAction={deferAction} rowClass={rowClass} />}
@@ -59,7 +60,7 @@ export function ComposerActionItems({ uploading, onAttach, commands, sendOptions
 export function ComposerAttachButton({ uploading, onAttach }: Pick<ComposerActions, 'uploading' | 'onAttach'>) {
   if (!onAttach) return null
   const label = uploading ? 'Uploading files…' : 'Attach files'
-  return <button type="button" disabled={uploading} onClick={onAttach} data-theme-action="attach" data-testid="chat-upload-button" aria-label={label} title={label}
+  return <button type="button" disabled={uploading} onClick={onAttach} data-theme-action="attach" data-testid={TID.COMPOSER_ATTACH} data-disabled={uploading ? 'true' : undefined} aria-label={label} title={label}
     className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60">
     {uploading ? <LoadingIndicator className="h-3.5 w-3.5" aria-hidden="true" /> : <Paperclip className="h-3.5 w-3.5" aria-hidden="true" />}
   </button>

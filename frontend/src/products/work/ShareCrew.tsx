@@ -16,6 +16,7 @@ import { openTeammateAgent } from './openTeammateAgent'
 import { Saving, TeamTab, teamSettlingServer, type TeamGoOnline } from './TeamTab'
 import { openCrewAccess } from './MacSharedAgents'
 import { crewSharePage, setCrewAction, teamChanged, teamFailure, teamRequest, useTeamTab, type CrewShareAction, type CrewShareActionsGroup, type CrewShareAgent, type CrewSharePage, type TeamTarget } from './teamApi'
+import { TID } from '../../testids'
 
 /** Opens the viewer's own agent they used last with the words in its chat box, not sent; nothing is saved by this page. */
 const toOwnAgent = (projectId: string, draft: string) => {
@@ -172,7 +173,7 @@ export function ShareAgentCard({ agent, target, projectId, compact = false, defa
       {(row.chosen_people || []).map(person => <span key={person.user_id} className="inline-flex items-center gap-1 rounded-full border border-border bg-muted/60 px-2 py-0.5 text-xs">{person.name}
         <button type="button" aria-label={`Remove ${person.name}`} disabled={busy} onClick={() => togglePerson(person.user_id)} className="text-muted-foreground hover:text-foreground">✕</button></span>)}
       {members.some(person => !picked.includes(person.user_id))
-        ? <select aria-label="Add person" value="" disabled={busy} onChange={event => { if (event.target.value) togglePerson(event.target.value) }}
+        ? <select name="agent-sharing-add-person" aria-label="Add person" value="" disabled={busy} onChange={event => { if (event.target.value) togglePerson(event.target.value) }}
             className="rounded-full border border-dashed border-border bg-transparent px-2 py-0.5 text-xs text-primary">
             <option value="">+ Add person</option>
             {members.filter(person => !picked.includes(person.user_id)).map(person => <option key={person.user_id} value={person.user_id}>{person.name}</option>)}
@@ -182,7 +183,7 @@ export function ShareAgentCard({ agent, target, projectId, compact = false, defa
   </section>
   const chatOptions = ask?.chat_options?.length ? <div role="radiogroup" aria-label="What they see of your chat" className="space-y-1">
     <div className="flex items-center gap-2 text-xs text-muted-foreground">What they see of your chat<Saving on={pending === 'private'}>{null}</Saving></div>
-    {ask.chat_options.map(option => <button key={option.value} type="button" role="radio" aria-checked={chatChoice === option.value} disabled={!ask.can_change || busy}
+    {ask.chat_options.map(option => <button key={option.value} type="button" role="radio" data-testid={TID.AGENT_SHARING_OPTION} data-id={option.value} data-selected={chatChoice === option.value ? 'true' : undefined} aria-checked={chatChoice === option.value} disabled={!ask.can_change || busy}
       onClick={() => { if (chatChoice !== option.value) void setChatLevel(option.value) }}
       className={`flex w-full items-start gap-2 rounded-lg border px-2.5 py-2 text-left ${chatChoice === option.value ? 'border-primary bg-primary/5' : 'border-border hover:bg-muted/50'} disabled:cursor-not-allowed disabled:opacity-60`}>
       <span aria-hidden className={`mt-0.5 h-3 w-3 shrink-0 rounded-full border ${chatChoice === option.value ? 'border-[3.5px] border-primary' : 'border-muted-foreground/50'}`} />
@@ -192,8 +193,8 @@ export function ShareAgentCard({ agent, target, projectId, compact = false, defa
   </div> : null
   const shareChoice = ask && <div className="w-full space-y-1.5">
     <div className="flex items-center gap-2 text-xs text-muted-foreground">{ask.title}<Saving on={pending === 'ask'}>{null}</Saving></div>
-    <div role="radiogroup" aria-label={ask.title} title={ask.fixed || undefined} className="flex w-full overflow-hidden rounded-lg border border-border">
-      {ask.share_options.map(option => <button key={option.value} type="button" role="radio" aria-checked={ask.share === option.value} disabled={!ask.can_change || busy}
+    <div role="radiogroup" data-testid={TID.AGENT_SHARING_SELECT} aria-label={ask.title} title={ask.fixed || undefined} className="flex w-full overflow-hidden rounded-lg border border-border">
+      {ask.share_options.map(option => <button key={option.value} type="button" role="radio" data-testid={TID.AGENT_SHARING_OPTION} data-id={option.value} data-selected={ask.share === option.value ? 'true' : undefined} aria-checked={ask.share === option.value} disabled={!ask.can_change || busy}
         onClick={() => choose(option.value)}
         className={`flex-1 border-r border-border last:border-r-0 disabled:cursor-not-allowed disabled:opacity-60 ${segment(ask.share === option.value)}`}>{option.label}</button>)}
     </div>

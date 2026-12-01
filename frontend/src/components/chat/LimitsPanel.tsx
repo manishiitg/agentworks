@@ -6,6 +6,7 @@ import { llmConfigService, type AccountLimitsView } from '../../services/llm-con
 import { useChatStore } from '../../stores/useChatStore'
 import { closeLimitsPanel, useLimitsPanelOpen } from '../../utils/chatLimitsPanel'
 import { openWorkspaceSettings } from '../../utils/workspaceSettingsNavigation'
+import { TID } from '../../testids'
 import { ADMIN_MANAGED_ACCOUNT_LABEL } from '../../utils/providerAccountLabels'
 import { changeChatContext } from '../../products/work/ChatContextItems'
 import { workChatModelsQueryKey } from '../../products/work/useWorkChatModels'
@@ -304,7 +305,7 @@ export const LimitsPanel: React.FC<{ tabId: string; busy?: boolean }> = ({ tabId
   }
 
   return (
-    <div data-testid="limits-panel" role="region" aria-label="Account limits" className="mb-2 flex max-h-[min(440px,58vh)] w-full min-w-0 max-w-full flex-col overflow-hidden rounded-xl border border-border bg-card text-foreground shadow-sm">
+    <div data-testid={TID.LIMITS_PANEL} role="region" aria-label="Account limits" className="mb-2 flex max-h-[min(440px,58vh)] w-full min-w-0 max-w-full flex-col overflow-hidden rounded-xl border border-border bg-card text-foreground shadow-sm">
       <div className="flex min-w-0 shrink-0 items-center gap-2 border-b border-border bg-muted/40 px-3 py-2 text-xs">
         <span className="shrink-0 font-semibold text-foreground">Account limits</span>
         <span className="min-w-0 truncate text-muted-foreground">· /limits · zero tokens</span>
@@ -336,7 +337,7 @@ export const LimitsPanel: React.FC<{ tabId: string; busy?: boolean }> = ({ tabId
         const showProvTag = !name.toLowerCase().includes(provLabel.toLowerCase())
         const windows = currentAccount.snapshot?.windows ?? []
         return (
-          <div className="min-w-0 shrink-0 border-b border-border bg-muted/20 px-3 py-2 text-xs">
+          <div data-testid={TID.LIMITS_ACCOUNT_ROW} data-account-id={currentAccount.account_id} data-paused={currentAccount.paused ? 'true' : 'false'} className="min-w-0 shrink-0 border-b border-border bg-muted/20 px-3 py-2 text-xs">
             <div className="mb-1 flex items-center justify-between gap-2 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
               <span>This chat</span>
               {refreshedAt && <span className="font-normal normal-case">Checked {refreshedAt}</span>}
@@ -438,7 +439,7 @@ export const LimitsPanel: React.FC<{ tabId: string; busy?: boolean }> = ({ tabId
                           ? windows.map(w => `${formatWindowLabel(w.label)} ${Math.round(w.used_percent)}%`).join(' · ') + (resetText ? ` · resets ${resetText}` : '')
                           : 'No quota reported yet'
                   return (
-                    <div key={account.account_id} className="flex min-w-0 items-center gap-2 rounded-lg border border-border bg-background px-2.5 py-1.5">
+                    <div key={account.account_id} data-testid={TID.LIMITS_ACCOUNT_ROW} data-account-id={account.account_id} data-paused={account.paused ? 'true' : 'false'} className="flex min-w-0 items-center gap-2 rounded-lg border border-border bg-background px-2.5 py-1.5">
                       <div className="min-w-0 flex-1">
                         <div className="flex min-w-0 items-center gap-1.5">
                           {account.accent_color && <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: account.accent_color }} aria-hidden="true" />}

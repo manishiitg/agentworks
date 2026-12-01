@@ -7,6 +7,7 @@ import { projectMenuHistoryScope } from '../../stores/useProjectMenuHistoryStore
 import { useWorkspacePanelChatDraft } from '../../components/workspace/WorkspacePanelNavigation'
 import { useCrewPanel } from './useCrewPanel'
 import { ProjectTasksItem, ProjectTasksPanel, projectTasksItemTitle } from './ProjectTasksRow'
+import { TID } from '../../testids'
 
 // Project tasks at full width (#4314), opened like the Team page from the
 // side panel's open button: the lead's focus, Needs you and the lead's groups
@@ -50,7 +51,7 @@ export function ProjectTasksPage({ projectId, workspacePath = '', onBack }: { pr
   const title = row && taskId ? projectTasksItemTitle(row, taskId) : undefined
   const open = (id: string) => { if (taskId) setTrail(t => [...t, taskId]); setTaskId(id) }
   const back = title ? () => { setTaskId(trail[trail.length - 1]); setTrail(t => t.slice(0, -1)) } : onBack
-  return <section aria-label="Project tasks" className="mx-auto max-w-5xl space-y-3 text-sm">
+  return <section data-testid={TID.PROJECT_TASKS} aria-label="Project tasks" className="mx-auto max-w-5xl space-y-3 text-sm">
     <div className="flex items-center gap-2">
       {back && <button type="button" aria-label={title ? 'Back' : 'Back to workspace'} title="Back" onClick={back}
         className="grid h-8 w-8 shrink-0 place-items-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"><ArrowLeft aria-hidden="true" className="h-4 w-4"/></button>}

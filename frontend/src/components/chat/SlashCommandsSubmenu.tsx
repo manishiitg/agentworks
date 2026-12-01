@@ -4,6 +4,7 @@ import { ChevronRight, Search, Wand2 } from 'lucide-react'
 import { getComposerCommands, type ComposerCatalogOptions } from '../../commands/composerCatalog'
 import { getCommandRevision, subscribeCommands } from '../../commands/registry'
 import type { CommandDefinition } from '../../commands/types'
+import { TID } from '../../testids'
 
 export type ComposerCommandPreview = {
   catalog: ComposerCatalogOptions
@@ -26,7 +27,7 @@ function PreviewItems({ catalog, skillsEntry, onSelectCommand, onOpenCommands, d
     .slice(0, 5)
   if (skillsEntry) preview.push(skillsEntry)
   return <>
-    {preview.map(command => <Menu.Item key={command.command} className={rowClass} onSelect={() => deferAction(() => onSelectCommand(command.command))}>
+    {preview.map(command => <Menu.Item key={command.command} data-testid={TID.SLASH_OPTION} data-id={command.command} className={rowClass} onSelect={() => deferAction(() => onSelectCommand(command.command))}>
       <span className="flex shrink-0 text-muted-foreground">{command.icon}</span>
       <span className="min-w-0">
         <span className="block truncate">{command.label || `/${command.command}`}</span>
@@ -42,7 +43,7 @@ function PreviewItems({ catalog, skillsEntry, onSelectCommand, onOpenCommands, d
 
 export function SlashCommandsSubmenu(props: Props) {
   return <Menu.Sub>
-    <Menu.SubTrigger data-testid="chat-command-menu-button" className={`${props.rowClass} data-[state=open]:bg-muted`}>
+    <Menu.SubTrigger data-testid={TID.MODEL_SETUP_SLASH} className={`${props.rowClass} data-[state=open]:bg-muted`}>
       <Wand2 className="h-4 w-4 shrink-0" aria-hidden="true" />Slash commands
       <kbd className="ml-auto font-mono text-xs text-muted-foreground">/</kbd>
       <ChevronRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />

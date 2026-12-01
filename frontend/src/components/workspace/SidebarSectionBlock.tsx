@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { ArrowDown, ArrowUp, ChevronRight, Layers, MoreHorizontal, Pencil, Trash2 } from 'lucide-react'
+import { TID } from '../../testids'
 
 const PROJECT_DRAG_MIME = 'text/x-agentworks-project'
 
@@ -76,6 +77,8 @@ export function SidebarSectionBlock({ id, name, count, collapsed, activityState,
 
   return <section
     aria-label={`Section ${name}`}
+    data-testid={TID.SIDEBAR_SECTION}
+    data-id={id}
     data-sidebar-section={id}
     onDragOver={event => {
       if (!hasDraggedProject(event)) return

@@ -4,6 +4,14 @@ import { useTeamActivity, type TeamNeed, type TeamNeedAnswer } from './TeamActiv
 import { TaskAttachments, type TaskFile, type TaskFileContent } from './TaskAttachments'
 import { RunProblemCardView, useRunProblems } from './RunProblems'
 import { formatRelativeIso } from '../../utils/relativeTime'
+import { TID } from '../../testids'
+
+function needButtonTestId(label: string): string | undefined {
+ if (/^approve\b/i.test(label)) return TID.NEEDS_YOU_APPROVE
+ if (/change/i.test(label)) return TID.NEEDS_YOU_CHANGES
+ if (/ask my agent/i.test(label)) return TID.NEEDS_YOU_ASK_AGENT
+ return undefined
+}
 
 /**
  * The side panel's Needs-you box (owner, 23 Nov, reversing 19 Nov): at the very top, only while something waits on
@@ -55,7 +63,7 @@ export function NeedCard({need,onAnswer,openFile}:{need:TeamNeed;onAnswer?:NeedA
  const long=(need.message?.length||0)>280
  const answering=need.for_me&&!!onAnswer
  const button='rounded-md px-2.5 py-1 text-xs font-medium disabled:opacity-50'
- return <li className="px-2.5 py-2 text-xs">
+ return <li data-testid={TID.NEEDS_YOU_CARD} data-id={need.id} className="px-2.5 py-2 text-xs">
   <div className="flex min-w-0 items-center gap-1 text-[11px] text-muted-foreground"><span className="min-w-0 truncate">{need.mine?'Your':`${need.person}'s`} <span className="font-medium text-foreground/80">{need.agent}</span> asks{!need.for_me&&need.for?` ${need.for}`:''}</span><span className="shrink-0">· {formatRelativeIso(need.at)}</span></div>
   {need.task&&<div className="mt-1 flex min-w-0 items-center gap-1 text-[11px]"><span className="shrink-0 rounded bg-primary/10 px-1 font-semibold text-primary">{need.task}</span><span className="min-w-0 truncate">{need.task_title}</span></div>}
   <p className="mt-1 break-words text-[13px] font-semibold leading-snug text-foreground">{need.line}</p>
@@ -66,7 +74,7 @@ export function NeedCard({need,onAnswer,openFile}:{need:TeamNeed;onAnswer?:NeedA
   {answering?<>
    {noting&&<textarea aria-label="Note with your answer" autoFocus rows={2} value={comment} onChange={e=>setComment(e.target.value)} maxLength={4000} placeholder="Add a note, sent with your answer" className="mt-2 w-full resize-y rounded-md border border-border bg-background px-2 py-1 text-xs focus:outline-none focus:ring-1 focus:ring-primary/50"/>}
    <div className="mt-2 flex flex-wrap items-center gap-1.5">
-    {need.buttons.map((label,i)=><button key={label} type="button" title={label==='Ask my agent'?`Hand this to one of your own agents: it handles it and answers ${need.agent} for you`:undefined} disabled={!!busy} onClick={()=>void click(label)} className={`${button} ${i===0?'bg-primary text-primary-foreground hover:bg-primary/90':'border border-border bg-background hover:bg-muted'}`}>{busy===label?'Sending…':label}</button>)}
+    {need.buttons.map((label,i)=><button key={label} type="button" data-testid={needButtonTestId(label)} title={label==='Ask my agent'?`Hand this to one of your own agents: it handles it and answers ${need.agent} for you`:undefined} disabled={!!busy} onClick={()=>void click(label)} className={`${button} ${i===0?'bg-primary text-primary-foreground hover:bg-primary/90':'border border-border bg-background hover:bg-muted'}`}>{busy===label?'Sending…':label}</button>)}
     {noting&&comment.trim()&&<button type="button" disabled={!!busy} onClick={()=>void click('')} className={`${button} border border-primary/50 bg-background text-primary hover:bg-muted`}>{busy==='note'?'Sending…':'Send note only'}</button>}
     {!noting&&<button type="button" onClick={()=>setNoting(true)} className="ml-auto text-[11px] text-muted-foreground hover:text-foreground">Add a note</button>}
    </div></>

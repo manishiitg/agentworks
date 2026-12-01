@@ -5,6 +5,7 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '../ui/
 import { Button, type ButtonProps } from '../ui/Button'
 import { Textarea } from '../ui/Textarea'
 import { cn } from '../../lib/utils'
+import { TID } from '../../testids'
 
 /** Shared composer presentation. Crew and Code use the default variant. */
 export const PRODUCT_COMPOSER_BAND_CLASS = 'border-t border-border bg-background py-1.5 shadow-[0_-8px_24px_rgba(15,23,42,0.08)]'
@@ -42,7 +43,10 @@ export function ChatComposerCard({ product = false, className, ...props }: HTMLA
 export const ChatComposerTextarea = forwardRef<HTMLTextAreaElement, React.ComponentProps<'textarea'> & { product?: boolean }>(
   ({ product = false, className, ...props }, ref) => <Textarea
     ref={ref}
+    data-testid={TID.COMPOSER_INPUT}
     data-theme-control="composer-input"
+    name={props.name ?? 'composer-input'}
+    aria-label={props['aria-label'] ?? 'Message'}
     rows={1}
     // A message box, not a form field: no AutoFill bar (keys, cards, places) above the phone keyboard.
     autoComplete="off"
@@ -55,8 +59,11 @@ export const ChatComposerTextarea = forwardRef<HTMLTextAreaElement, React.Compon
 ChatComposerTextarea.displayName = 'ChatComposerTextarea'
 
 export const ChatComposerSendButton = forwardRef<HTMLButtonElement, ButtonProps & { product?: boolean }>(
-  ({ product = false, className, children, ...props }, ref) => <Button
+  ({ product = false, className, children, disabled, ...props }, ref) => <Button
     ref={ref}
+    data-testid={TID.COMPOSER_SEND}
+    data-disabled={disabled ? 'true' : undefined}
+    disabled={disabled}
     data-theme-action="send"
     size="icon"
     className={cn('h-7 w-7 p-0', product && 'bg-violet-600 text-white hover:bg-violet-500', className)}
@@ -98,7 +105,7 @@ export function ChatComposerAttachButton({ busy = false, disabled = false, onCli
   return <TooltipProvider><Tooltip>
     <TooltipTrigger asChild>
       <Button type="button" variant="outline" size="icon" disabled={disabled || busy} onClick={onClick} className="h-7 w-7 p-0"
-        data-theme-action="attach" data-testid="chat-upload-button" aria-label="Attach files">
+        data-theme-action="attach" data-testid={TID.COMPOSER_ATTACH} data-disabled={disabled || busy ? 'true' : undefined} aria-label="Attach files">
         {busy ? <LoadingIndicator className="w-3.5 h-3.5" /> : <Paperclip className="w-3.5 h-3.5" />}
       </Button>
     </TooltipTrigger>

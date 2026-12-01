@@ -169,7 +169,7 @@ it('keeps the active agent name clickable in both sidebar states even after anot
  await act(async()=>host.querySelector<HTMLButtonElement>('button[aria-label="New agent"]')!.click())
  expect(f.opened).toHaveBeenCalledWith('')
  expect(document.querySelector('[role="dialog"]')).toBeNull()
- await act(async()=>host.querySelector<HTMLButtonElement>('[data-testid="work-add-agent-menu"]')!.click())
+ await act(async()=>host.querySelector<HTMLButtonElement>('[data-testid="agent-add-menu"]')!.click())
  expect(document.querySelector('[role="dialog"][aria-label="Add agent"]')).not.toBeNull()
 })
 
@@ -222,7 +222,7 @@ it('bounds and centers the agent creation shell across its modes without changin
  }
  expect(host.querySelector('[data-testid="work-chat-tab-strip"]')).toBeNull()
  expect(host.querySelector('[data-testid="work-more-tabs"]')).toBeNull()
- await act(async()=>host.querySelector<HTMLButtonElement>('[data-testid="work-add-agent-menu"]')!.click())
+ await act(async()=>host.querySelector<HTMLButtonElement>('[data-testid="agent-add-menu"]')!.click())
  bounded('Add agent')
  await click('Fork existing agent…')
  bounded('Fork existing agent')

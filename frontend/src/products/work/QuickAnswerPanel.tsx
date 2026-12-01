@@ -3,6 +3,7 @@ import { Loader2, X } from 'lucide-react'
 import { MarkdownRenderer } from '../../components/ui/MarkdownRenderer'
 import { copyToClipboard } from '../../utils/textUtils'
 import { type TeamTarget } from './teamApi'
+import { TID } from '../../testids'
 
 /** One Quick answer (owner, 29 Nov mockup "Quick answer panel"): your question, which of your agents answers, and the
  * conversation its answer arrives in. The answer itself stays on the server in that conversation; this list only
@@ -73,7 +74,7 @@ export function QuickAnswerPanel({target,read,name,item,earlier,onDismiss,onEarl
    <button type="button" aria-label="Dismiss quick answer" title="Dismiss (Esc)" className={`${earlier>1?'':'ml-auto '}${closeButton}`} onClick={onDismiss}><X className="h-3.5 w-3.5"/></button>
   </div>
   <div className="shrink-0 px-3 text-[12.5px] text-muted-foreground">{item.question}</div>
-  <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 pb-2 pt-1.5 text-[13.5px]">
+  <div data-testid={TID.TEAM_ASK_ANSWER} data-status={answer?'done':error?'error':'running'} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 pb-2 pt-1.5 text-[13.5px]">
    {answer?<MarkdownRenderer content={answer} untrustedContent disablePathLinking copyableCode/>
     :error?<span className="text-red-600 dark:text-red-400">{error}</span>
     :<span className="inline-flex items-center gap-1.5 text-muted-foreground"><Loader2 className="h-3 w-3 animate-spin"/>{item.helper} is reading {name}&apos;s chat…</span>}

@@ -30,12 +30,14 @@ import { InspectExecutionButton } from './chat/InspectExecutionButton'
 import { readInspectionTarget } from '../utils/stepInspection'
 import { RunInspectionButton } from './chat/RunInspectionButton'
 import { EventDispatcher } from './events/EventDispatcher'
+import { isCaptureMode } from '../utils/captureMode'
 import { agentApi } from '../services/api'
 import { PinnedGoalBar } from './events/PinnedGoalBar'
 import { ConversationMarkdownRenderer } from './ui/MarkdownRenderer'
 import { ChatFilePathText } from './ui/chatFilePathLinks'
 import { ChatElementDisclosureContext, ChatVisualRepairContext, type FixChatVisual } from './ui/ChatElement'
 import { failureHints, normalizeProductChatFailure } from '../platform/chat/productChatFailure'
+import { TID } from '../testids'
 import {
   buildTranscriptItems,
   transcriptServerPosition,
@@ -473,7 +475,7 @@ const UserTranscriptMessage: React.FC<{ content: string; timestamp: string; meta
   const attachments = messageAttachmentPaths(metadata)
   if (!collapsible) {
     return (
-      <div data-theme-message-role="user" className={`ml-auto mt-2 flex max-w-[90%] flex-col items-end text-right md:max-w-[75%] ${compactBottom ? 'mb-1' : 'mb-2'}`}>
+      <div data-testid={TID.CHAT_MESSAGE} data-role="user" data-theme-message-role="user" className={`ml-auto mt-2 flex max-w-[90%] flex-col items-end text-right md:max-w-[75%] ${compactBottom ? 'mb-1' : 'mb-2'}`}>
         {pairSender && <div className="mb-0.5 px-1 text-[11px] font-medium text-muted-foreground">{pairSender}</div>}
         {attachments.length > 0 && <UserAttachments paths={attachments} />}
         {editor ? <div className="w-full rounded-2xl bg-muted px-4 py-3">{editor}</div> : shown !== '' && <div data-theme-message-body="" data-testid="transcript-user-bubble" className="max-w-full whitespace-pre-wrap break-words rounded-2xl bg-muted px-4 py-3 text-left text-[length:calc(14px*var(--chat-scale,1))] leading-[calc(20px*var(--chat-scale,1))] text-foreground"><ChatFilePathText text={shown} /></div>}
@@ -495,7 +497,7 @@ const UserTranscriptMessage: React.FC<{ content: string; timestamp: string; meta
   }
 
   return (
-    <article data-theme-message-role="user" className={`ml-auto mt-4 w-[min(92%,52rem)] rounded-lg border border-border bg-muted/30 px-4 py-3 text-left ${compactBottom ? 'mb-1' : 'mb-4'}`}>
+    <article data-testid={TID.CHAT_MESSAGE} data-role="user" data-theme-message-role="user" className={`ml-auto mt-4 w-[min(92%,52rem)] rounded-lg border border-border bg-muted/30 px-4 py-3 text-left ${compactBottom ? 'mb-1' : 'mb-4'}`}>
       {pairSender && <div className="mb-1 text-[11px] font-medium text-muted-foreground">{pairSender}</div>}
       {attachments.length > 0 && <UserAttachments paths={attachments} />}
       {editor ?? <div data-theme-message-body="" className="whitespace-pre-wrap break-words text-[length:calc(13px*var(--chat-scale,1))] leading-[calc(24px*var(--chat-scale,1))] text-foreground/90"><ChatFilePathText text={shown} /></div>}
@@ -701,7 +703,7 @@ const AssistantTranscriptMessage: React.FC<{ event: PollingEvent; content: strin
   const nativeBlock = Boolean((transcriptEventPayload(event).metadata as Record<string, unknown> | undefined)?.assistant_block_id)
   const full = useChatArtifactText(artifact, ASSISTANT_ARTIFACT_KEYS)
   return (
-    <article data-theme-message-role="assistant" data-testid="terminal-clear-assistant-message" className={framed ? `my-4 ${AGENT_BLOCK_CLASS}` : nativeBlock ? NATIVE_PROSE_CLASS : 'py-1'}>
+    <article data-testid={TID.CHAT_MESSAGE} data-role="assistant" data-theme-message-role="assistant" className={framed ? `my-4 ${AGENT_BLOCK_CLASS}` : nativeBlock ? NATIVE_PROSE_CLASS : 'py-1'}>
       {framed && <AssistantTurnHeader event={event} timestamp={timestamp} label={label} icon={icon} />}
       <div className="[&_li]:!text-[length:calc(14px*var(--chat-scale,1))] [&_p]:!text-[length:calc(14px*var(--chat-scale,1))] [&_li]:!leading-[calc(24px*var(--chat-scale,1))] [&_p]:!leading-[calc(24px*var(--chat-scale,1))]">
         <ConversationMarkdownRenderer content={full.text || content} framed={false} maxHeight="none" copyableCode />
@@ -720,7 +722,7 @@ const TurnFailureMessage: React.FC<{ sessionId: string; eventId: string; failure
   // A cancel is something the person did, not a fault: one quiet line, not a full error card.
   if (failure.code === 'cancelled') {
     return (
-      <div data-testid="terminal-clear-turn-failure" className="my-1 flex items-center gap-2 text-[11px] text-muted-foreground">
+      <div data-testid={TID.CHAT_ERROR_CARD} data-kind={failure.code} className="my-1 flex items-center gap-2 text-[11px] text-muted-foreground">
         <XCircle className="h-3 w-3 shrink-0" />
         <span>{failure.title}</span>
         {timestamp && <span className="tabular-nums">{timestamp}</span>}
@@ -741,7 +743,7 @@ const TurnFailureMessage: React.FC<{ sessionId: string; eventId: string; failure
     )
   }
   return (
-    <article data-testid="terminal-clear-turn-failure" className="my-2 rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-1.5">
+    <article data-testid={TID.CHAT_ERROR_CARD} data-kind={failure.code} className="my-2 rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-1.5">
       <div className="flex items-start gap-2">
         <XCircle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-destructive" />
         <div className="min-w-0 flex-1">
@@ -1450,8 +1452,25 @@ const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { re
       if (item.kind === 'event' && item.event.generation_id && typeof item.event.reply_remainder !== 'string' && isAgentResponseEvent(item.event)
         && transcriptEventPayload(item.event).restored_intermediate_update !== true) completed.set(item.event.generation_id, item.key)
     }
-    return rawItems.map(item => item.kind === 'event' && item.event.generation_id && completed.get(item.event.generation_id) === item.key
+    const keyed = rawItems.map(item => item.kind === 'event' && item.event.generation_id && completed.get(item.event.generation_id) === item.key
       ? { ...item, key: `generation:${item.event.generation_id}` } : item)
+    if (!isCaptureMode()) return keyed
+    // In screenshot capture mode (?capture=1), hide retry/error lines older than the last assistant reply.
+    let lastReplyIdx = -1
+    for (let i = keyed.length - 1; i >= 0; i--) {
+      const entry = keyed[i]
+      if (entry.kind === 'event' && isAgentResponseEvent(entry.event)) {
+        lastReplyIdx = i
+        break
+      }
+    }
+    if (lastReplyIdx <= 0) return keyed
+    return keyed.filter((entry, idx) => {
+      if (idx >= lastReplyIdx || entry.kind !== 'event') return true
+      const type = entry.event.type || ''
+      if (type === 'llm_generation_with_retry' || type === 'agent_error' || type === 'error') return false
+      return !turnFailureText(entry.event)
+    })
   }, [rawItems])
   const replyAliases = useMemo(() => {
     const aliases = new Map<string, string[]>()
@@ -1652,7 +1671,7 @@ const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { re
       data-chat-find-root={searchable ? '' : undefined}
       tabIndex={-1}
       data-theme-surface="chat"
-      data-testid="terminal-clear-view"
+      data-testid={TID.CHAT_MESSAGES}
       className={`relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden ${surfaceClassName ?? 'bg-background dark:bg-[#0d100f]'}`}
       onClickCapture={scroll.preserveDisclosure}
     >
@@ -1775,7 +1794,7 @@ const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { re
 // opt into the shared lifecycle indicator.
 const LiveAssistantTranscript: React.FC<{ nativeBlock?: boolean; text: string; status: string; showWriting: boolean; chatUIStreamMode: 'progressive' | 'complete' }> = ({ text, status, showWriting, chatUIStreamMode, nativeBlock }) => (
   text ? (
-    <article data-theme-message-role="assistant" data-testid="terminal-clear-live-assistant-message" className={nativeBlock ? NATIVE_PROSE_CLASS : 'py-1'}>
+    <article data-testid={TID.CHAT_MESSAGE} data-role="assistant" data-theme-message-role="assistant" className={nativeBlock ? NATIVE_PROSE_CLASS : 'py-1'}>
       <div className="[&_li]:!text-[length:calc(14px*var(--chat-scale,1))] [&_p]:!text-[length:calc(14px*var(--chat-scale,1))] [&_li]:!leading-[calc(24px*var(--chat-scale,1))] [&_p]:!leading-[calc(24px*var(--chat-scale,1))]">
         <ConversationMarkdownRenderer chatElementStream={chatUIStreamMode === 'progressive' ? 'progressive' : 'pending'} content={text} framed={false} maxHeight="none" copyableCode />
       </div>

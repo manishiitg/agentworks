@@ -18,6 +18,7 @@ import { FileDiffIcon, GitCommitIcon, GitPullRequestIcon } from '../icons/octico
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '../ui/tooltip'
 import { githubConnectionChanged } from '../../utils/githubConnectionEvents'
 import { useMobileViewport } from '../../hooks/useMobileViewport'
+import { TID } from '../../testids'
 
 type PullRequest = ReplyPullRequest
 type FileGroup = ReplyFileGroup
@@ -45,10 +46,10 @@ const ownButton = (action: ReplyCardAction) => action.kind === 'command' || acti
 const iconButton = 'inline-flex h-6 w-6 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50 [&_svg]:h-3.5 [&_svg]:w-3.5'
 const Divider = () => <span className="mx-1 h-3.5 w-px bg-border" aria-hidden />
 // Hover or keyboard focus shows the name and one plain line; touch taps go straight to the button.
-function IconButton({ label, name = label, hint, onClick, disabled, strong, children }: { label: string; name?: string; hint: string; onClick: () => void; disabled?: boolean; strong?: boolean; children: ReactNode }) {
+function IconButton({ label, name = label, hint, onClick, disabled, strong, testId, children }: { label: string; name?: string; hint: string; onClick: () => void; disabled?: boolean; strong?: boolean; testId?: string; children: ReactNode }) {
   return <Tooltip>
     <TooltipTrigger asChild>
-      <button type="button" aria-label={label} disabled={disabled} className={`${iconButton}${strong ? ' text-foreground' : ''}`} onClick={onClick}>{children}</button>
+      <button type="button" data-testid={testId} aria-label={label} disabled={disabled} className={`${iconButton}${strong ? ' text-foreground' : ''}`} onClick={onClick}>{children}</button>
     </TooltipTrigger>
     <TooltipContent className="max-w-xs text-xs"><p className="font-semibold">{name}</p><p className="text-muted-foreground">{hint}</p></TooltipContent>
   </Tooltip>
@@ -62,9 +63,17 @@ function MoreMenu({ items, onSelect }: { items: ReplyCardAction[]; onSelect: (ac
       <TooltipContent className="text-xs">More actions</TooltipContent>
     </Tooltip>
     <Menu.Portal><Menu.Content align="end" sideOffset={6} collisionPadding={12} className="z-[100] max-h-[var(--radix-dropdown-menu-content-available-height)] w-[min(300px,calc(100vw-24px))] overflow-y-auto overscroll-contain rounded-xl border border-border bg-popover p-1.5 text-popover-foreground shadow-lg">
-      {items.map(item => <Menu.Item key={item.id} onSelect={() => onSelect(item)} className={menuRow}>{actionIcon(item.icon)}<span className="min-w-0 flex-1 truncate">{item.label}</span></Menu.Item>)}
+      {items.map(item => <Menu.Item key={item.id} data-testid={replyActionTestId(item)} onSelect={() => onSelect(item)} className={menuRow}>{actionIcon(item.icon)}<span className="min-w-0 flex-1 truncate">{item.label}</span></Menu.Item>)}
     </Menu.Content></Menu.Portal>
   </Menu.Root>
+}
+
+function replyActionTestId(action: ReplyCardAction): string | undefined {
+  const id = action.id.toLowerCase()
+  const label = action.label.toLowerCase()
+  if (id === 'simplify' || label.includes('simplify')) return TID.REPLY_SIMPLIFY
+  if (id === 'review' || label.includes('review')) return TID.REPLY_REVIEW
+  return undefined
 }
 
 // Both Changes surfaces render the server's list and send its prompts unchanged.
@@ -88,7 +97,7 @@ export function ReplyFileActions({ actions, sessionId, onReview }: { actions: Re
   const inMore = (action: ReplyCardAction) => action.placement === 'more' || (phone && action.placement === 'row' && ownButton(action))
   const row = visible.filter(action => action.placement === 'row' && !inMore(action))
   const more = visible.filter(inMore)
-  const rowButton = (action: ReplyCardAction) => <IconButton key={action.id} strong={action.id === 'review'} label={action.aria_label || action.label} name={action.label} hint={action.description ?? ''} onClick={() => void run(action)}>{actionIcon(action.icon)}</IconButton>
+  const rowButton = (action: ReplyCardAction) => <IconButton key={action.id} testId={replyActionTestId(action)} strong={action.id === 'review'} label={action.aria_label || action.label} name={action.label} hint={action.description ?? ''} onClick={() => void run(action)}>{actionIcon(action.icon)}</IconButton>
   return <TooltipProvider delayDuration={150}><div className="shrink-0">
     <div className="flex items-center gap-0.5">
       {row.filter(action => !ownButton(action)).map(rowButton)}
@@ -234,7 +243,7 @@ function ScopedFileChanges({ reference, panel, showFiles }: { reference: ReplyFi
   if (total === 0) return loadFailed ? <section className="my-2 rounded-md border border-border px-2.5 py-2 text-xs text-muted-foreground" aria-label="File changes unavailable">
     Saved file changes for this reply could not be loaded. <button type="button" className="underline hover:text-foreground" onClick={() => openChatFiles(reference.sessionId)}>Review chat changes</button>
   </section> : null
-  if (!panel) return <TooltipProvider delayDuration={150}><section className="reply-file-toolbar my-2 rounded-md border border-border px-2.5 py-1 text-xs" aria-label="Project changes during this turn">
+  if (!panel) return <TooltipProvider delayDuration={150}><section data-testid={TID.REPLY_FILE_CHANGES} data-files={String(total)} data-added={String(added)} data-removed={String(removed)} className="reply-file-toolbar my-2 rounded-md border border-border px-2.5 py-1 text-xs" aria-label="Project changes during this turn">
     <div className="flex min-w-0 items-center gap-2">
       <button type="button" aria-label={`Open ${plural(total)} changed during this turn`} className="flex shrink-0 items-center gap-2 whitespace-nowrap text-left font-medium text-muted-foreground hover:text-foreground [&_svg]:h-3.5 [&_svg]:w-3.5" aria-expanded={sharedViewer ? sharedOpen : undefined} onClick={() => sharedViewer ? setSharedOpen(value => !value) : openReplyChanges(reference)}>
         <FileDiffIcon /><span>{plural(total)}</span>
@@ -266,7 +275,7 @@ function ScopedFileChanges({ reference, panel, showFiles }: { reference: ReplyFi
     </div>}
   </section></TooltipProvider>
   return (
-    <section className="p-3 text-xs" aria-label="Project changes during this turn">
+    <section data-testid={TID.REPLY_FILE_CHANGES} data-files={String(total)} data-added={String(added)} data-removed={String(removed)} className="p-3 text-xs" aria-label="Project changes during this turn">
       <div className="flex items-center gap-2">
         <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 font-medium text-muted-foreground">
           {plural(total)}

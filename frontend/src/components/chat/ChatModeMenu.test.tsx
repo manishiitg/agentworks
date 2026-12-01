@@ -33,7 +33,7 @@ async function openMenu(element: React.ReactElement) {
   document.body.appendChild(host)
   root = createRoot(host)
   await act(async () => root!.render(element))
-  const trigger = host.querySelector('[data-testid="plan-mode-chip"]') as HTMLElement
+  const trigger = host.querySelector('[data-testid="composer-mode-chip"]') as HTMLElement
   await act(async () => { trigger.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })) })
   return trigger
 }

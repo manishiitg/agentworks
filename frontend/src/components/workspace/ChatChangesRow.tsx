@@ -6,6 +6,7 @@ import { usePersistentTab } from '../../hooks/usePersistentTab'
 import { formatRelativeSeconds } from '../../utils/relativeTime'
 import { WorkspaceContextRow } from './WorkspaceContextCard'
 import { gitActionError, workspaceGitApi, type VersionHistoryStatus } from '../../services/workspaceGit'
+import { TID } from '../../testids'
 
 const states = ['open', 'closed'] as const
 const DAY = 24 * 60 * 60
@@ -245,6 +246,7 @@ export function ChatChangesRow({ section, storageKey, onOpen, onTerminal, worksp
         <div className="min-w-0 flex-1">
           <WorkspaceContextRow
             icon={History}
+            testId={TID.CONTEXT_BACKUP}
             hint="Save restore points and optional private online backup for this project folder."
             onClick={toggleVhOpen}
             detail={<span className="inline-flex max-w-full items-center justify-end gap-1.5">
@@ -488,7 +490,7 @@ export function ChatChangesRow({ section, storageKey, onOpen, onTerminal, worksp
   // The terminal sits on the Git line (owner, 20 Nov: "it should be in the git row only"), not as a row of its own.
   return <div>
     <div className="flex items-center">
-    <div className="min-w-0 flex-1"><WorkspaceContextRow icon={Github} hint="This project’s repositories and worktrees, each with its branch and whether it is pushed. Click a repository to see its files." onClick={() => setState(open ? 'closed' : 'open')}
+    <div className="min-w-0 flex-1"><WorkspaceContextRow icon={Github} testId={TID.CONTEXT_BACKUP} hint="This project’s repositories and worktrees, each with its branch and whether it is pushed. Click a repository to see its files." onClick={() => setState(open ? 'closed' : 'open')}
       detail={<span className="inline-flex max-w-full items-center justify-end gap-1.5"><span className="min-w-0 truncate" title={detail}>{detail}</span>
       <ChevronRight className={`h-3 w-3 shrink-0 transition-transform ${open ? 'rotate-90' : ''}`} aria-label={open ? 'Hide repositories' : 'Show repositories'} /></span>}>Git</WorkspaceContextRow></div>
     {/* The count is its own button: it opens one review of every file not committed yet, across the project. */}

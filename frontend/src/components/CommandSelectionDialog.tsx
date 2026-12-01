@@ -7,6 +7,7 @@ import { loadAndRegisterUserCommands } from '../commands'
 import { subscribeCommands, getCommandRevision } from '../commands/registry'
 import { isPlainPickerKey } from '../utils/composerReferences'
 import { useComposerPicker, isComposerPickerEvent, type ComposerPickerProps } from '../hooks/useComposerPicker'
+import { TID } from '../testids'
 
 interface CommandSelectionDialogProps extends ComposerPickerProps, ComposerCatalogOptions {
   standalone?: boolean
@@ -153,6 +154,8 @@ export const CommandSelectionDialog: React.FC<CommandSelectionDialogProps> = ({
   return (
     <div
       ref={dialogRef}
+      data-testid={TID.SLASH_MENU}
+      data-state="open"
       className="fixed z-50 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg shadow-lg flex flex-col overflow-hidden"
       style={{
         bottom: Math.max(8, Math.min(position.bottom, window.innerHeight - 80)),
@@ -193,7 +196,11 @@ export const CommandSelectionDialog: React.FC<CommandSelectionDialogProps> = ({
             <div
               key={cmd.command}
               id={`${optionListId}-${index}`}
+              data-testid={TID.SLASH_OPTION}
+              data-id={cmd.command}
+              data-selected={index === selectedIndex ? 'true' : undefined}
               role="option"
+              tabIndex={0}
               aria-selected={index === selectedIndex}
               onMouseDown={event => event.preventDefault()}
               className={`group px-3 py-2 cursor-pointer flex items-center gap-2 text-sm transition-colors ${
@@ -202,6 +209,7 @@ export const CommandSelectionDialog: React.FC<CommandSelectionDialogProps> = ({
                   : 'hover:bg-secondary'
               }`}
               onClick={() => onSelectCommand(cmd.command)}
+              onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); onSelectCommand(cmd.command) } }}
             >
               <div className="text-muted-foreground">
                 {cmd.icon}

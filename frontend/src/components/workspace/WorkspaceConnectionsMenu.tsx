@@ -4,6 +4,7 @@ import type { CrewPanelRow } from '../../products/work/useCrewPanel'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '../ui/tooltip'
 import { WorkspaceCompactGroup } from './WorkspaceCompactGroup'
 import { WorkspaceContextRow } from './WorkspaceContextCard'
+import { TID } from '../../testids'
 
 export function ConnectionIcon({ icon: Icon, hint, count, onClick }: {
   icon: LucideIcon; hint: string; count?: number; onClick: () => void
@@ -32,7 +33,7 @@ export function WorkspaceConnectionsMenu({ browser, details, browserAllowed, mcp
   const labelFor = (item: CrewPanelRow) => item.destination === 'mcp:slack-bot' ? 'Slack bot' : item.label
   const iconFor = (item: CrewPanelRow) => item.destination === 'mcp:computer-use' ? MonitorCog : item.destination === 'mcp:github' ? Github : item.destination === 'mcp:gmail' ? Grid2X2 : item.destination === 'mcp:slack-bot' ? Bot : item.destination === 'mcp:whatsapp' ? MessageCircle : item.destination === 'mcp:linked-projects' ? Link2 : Slack
   if (!browserAllowed && !mcpAllowed && !accounts.length && !onManage && !setups.length) return null
-  return <TooltipProvider delayDuration={200}><WorkspaceCompactGroup title="Connections" icon={Cable} preview={<div className="isolate flex -space-x-1.5">
+  return <TooltipProvider delayDuration={200}><WorkspaceCompactGroup title="Connections" icon={Cable} testId={TID.CONTEXT_CONNECTIONS} preview={<div className="isolate flex -space-x-1.5">
     {browserAllowed && browser.connected && <ConnectionIcon icon={browserIcon} hint={browserHint} onClick={() => onOpen('browser')}/>}
     {accounts.filter(item => item.connected).map(item => <ConnectionIcon key={item.id} icon={iconFor(item)} hint={`${labelFor(item)} · ${item.detail}`} onClick={() => onOpen(item.destination!)}/>)}
     {mcpAllowed && !loading && !unavailable && connectedMcps.length > 0 && <ConnectionIcon icon={Cable} hint={mcpHint} count={connectedMcps.length} onClick={() => onOpen('mcp:connected')}/>}

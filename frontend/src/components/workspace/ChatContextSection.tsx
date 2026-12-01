@@ -9,6 +9,7 @@ import { formatTokens } from '../../utils/formatTokens'
 import { messageLimitKey, messageLimitText, openMessageLimitEvent } from '../chat/ChatModeMenu'
 import type { ChatMessageLimitView, ChatContextCost, ChatContextCostPeriod, ChatContextModelCost, ChatContextPart, ChatContextPartItem, ChatContextTokens, ChatContextView } from '../../services/api-types'
 import { agentApi } from '../../services/api'
+import { TID } from '../../testids'
 
 /** Sent by the chat box chip: open the right pane's Context section for this chat ({ sessionId }). */
 export const openChatContextPanelEvent = 'agentworks:open-chat-context-panel'
@@ -72,8 +73,8 @@ function FocusedChatContext({ sessionId, busy, enabled }: { sessionId: string; b
   const percent = windowTokens > 0 ? Math.min(100, Math.round((used / windowTokens) * 100)) : 0
   const act = async (change: ChatContextChange) => { if (working) return; setWorking(true); try { await changeChatContext(sessionId, change) } finally { setWorking(false) } }
 
-  return <details ref={ref} open={open} onToggle={event => setOpen((event.target as HTMLDetailsElement).open)} data-testid="chat-context-section" className="group/ctx border-t border-border pt-2 first:border-t-0 first:pt-0">
-    <summary className="flex cursor-pointer list-none items-center gap-1.5 py-1 text-[11px] font-medium text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
+  return <details ref={ref} open={open} onToggle={event => setOpen((event.target as HTMLDetailsElement).open)} data-testid="chat-context-section" data-state={open ? 'open' : 'closed'} className="group/ctx border-t border-border pt-2 first:border-t-0 first:pt-0">
+    <summary data-testid={TID.CONTEXT_USAGE} data-state={open ? 'open' : 'closed'} className="flex cursor-pointer list-none items-center gap-1.5 py-1 text-[11px] font-medium text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
       <ChevronRight aria-hidden="true" className="h-3 w-3 transition-transform group-open/ctx:rotate-90" />Context
       <ContextSummary used={used} windowTokens={windowTokens} limits={view.limits} />
     </summary>

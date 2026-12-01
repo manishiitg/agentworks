@@ -22,6 +22,7 @@ import { useLiveRefetch } from '../../hooks/useLiveRefetch'
 import { openConnectedServers } from './ConnectedServersMenuItem'
 import { useProjectMenuHistoryStore, connectedWorkHistoryScope } from '../../stores/useProjectMenuHistoryStore'
 import { connectedProjectKey } from '../../utils/connectedWorkPresentation'
+import { isCaptureMode } from '../../utils/captureMode'
 import { captureChatIdentity, isChatIdentityCurrent } from '../../utils/chatIdentity'
 import { getRawActiveWorkspaceId } from '../../utils/desktopConnection'
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react'
@@ -37,6 +38,7 @@ import { SidebarProjectDashboards } from './SidebarProjectDashboards'
 import { sidebarAgentDisclosureClass, sidebarAgentListClass } from './sidebarAgentLayout'
 import { ArrowLeftRight, ChevronRight, Cloud, Laptop, ListPlus, Pin, Search } from 'lucide-react'
 import { SidebarSectionBlock, hasDraggedProject, readDraggedProjectKey } from './SidebarSectionBlock'
+import { TID } from '../../testids'
 import { agentTeamShareFromRow } from '../chat/AgentInTeamMark'
 import { useSidebarExpansionStore, sidebarExpansionKey } from '../../stores/useSidebarExpansionStore'
 import { runtimeNeedsUserInput } from '../../utils/runtimeActivity'
@@ -176,11 +178,13 @@ function ProjectMenu({ children, top, projects, directory }: ProjectMenuProps & 
     ? Boolean(project.selected) && remoteProjectConnection(selectedWorkProjectId) === undefined
     : project.kind === 'crew' && project.id === selectedWorkProjectId && remoteProjectConnection(project.id) === project.connection.id
   // Someone else's project you only use is left out, except while it is open, so its chats stay in reach (#5012).
+  // In screenshot capture mode (?capture=1), show only the currently open project so other project names never leak.
+  const captureMode = isCaptureMode()
   const projectsForConnection = (connection: DesktopConnection): SidebarProject[] =>
     connection.id === active ? projects.filter(project => !elsewhere.has(project.id)) : (inventory[connection.id]?.projects || [])
   const rows = connections.flatMap(connection => projectsForConnection(connection)
     .map(project => ({ ...project, connection }))
-    .filter(project => project.kind === 'crew' && (menuListed(project) || isOpenProject(project))))
+    .filter(project => project.kind === 'crew' && (captureMode ? isOpenProject(project) : (menuListed(project) || isOpenProject(project)))))
     .sort((a, b) => a.name.localeCompare(b.name) || a.connection.name.localeCompare(b.connection.name) || a.connection.id.localeCompare(b.connection.id) || a.id.localeCompare(b.id))
   const keyFor = (project: typeof rows[number]) => connectedProjectKey(project.connection.id, project.kind, project.id)
   const sectionList = sections ?? []
@@ -191,13 +195,15 @@ function ProjectMenu({ children, top, projects, directory }: ProjectMenuProps & 
   }
   const sectionMenuOptions = sectionList.map(sec => ({ id: sec.id, name: sec.name }))
   const rowsByKey = new Map(rows.map(row => [keyFor(row), row]))
-  const resolvedSections = sectionList.map(sec => ({
-    ...sec,
-    projects: sec.items.flatMap(itemKey => {
-      const row = rowsByKey.get(itemKey)
-      return row ? [row] : []
-    }),
-  }))
+  const resolvedSections = sectionList
+    .map(sec => ({
+      ...sec,
+      projects: sec.items.flatMap(itemKey => {
+        const row = rowsByKey.get(itemKey)
+        return row ? [row] : []
+      }),
+    }))
+    .filter(sec => !captureMode || sec.projects.length > 0)
   const { pinnedRows, recentRows, moreRows } = sidebarProjectShortcuts(rows, keyFor, pinned ?? [], recent ?? [], isOpenProject, sectionedKeys)
   const pinnedKeys = new Set(pinned ?? [])
   const renderProject = (project: typeof rows[number], pinnedShortcut: boolean) => {
@@ -264,11 +270,11 @@ function ProjectMenu({ children, top, projects, directory }: ProjectMenuProps & 
       ...(pinnedRows.length === 0 && sectionedRows.length === 0 && recentRows.length === 0 ? rows.slice(0, 8) : []),
     ].filter((project, index, all) => all.findIndex(other => other.id === project.id) === index).slice(0, 12)
     const switchButtonClass = 'inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
-    const switchToThreads = rows.length > 0 && <button type="button" onClick={() => selectSidebarMode('threads')} aria-label="Switch to Threads view" className={switchButtonClass}>
+    const switchToThreads = rows.length > 0 && <button type="button" data-testid={TID.SIDEBAR_THREADS_TOGGLE} onClick={() => selectSidebarMode('threads')} aria-label="Switch to Threads view" className={switchButtonClass}>
       <ArrowLeftRight className="h-3 w-3 shrink-0" aria-hidden="true" />
       <span>Threads</span>
     </button>
-    const switchToProjects = <button type="button" onClick={() => selectSidebarMode('projects')} aria-label="Switch to Projects view" className={switchButtonClass}>
+    const switchToProjects = <button type="button" data-testid={TID.SIDEBAR_THREADS_TOGGLE} onClick={() => selectSidebarMode('projects')} aria-label="Switch to Projects view" className={switchButtonClass}>
       <ArrowLeftRight className="h-3 w-3 shrink-0" aria-hidden="true" />
       <span>Projects</span>
     </button>
@@ -717,7 +723,7 @@ function ExpandableCrew({ projectId, connectionId, selected, initialOpen, childr
     const session = sessions.find(item => item.session_id === chat.session_id)
     const teamAgent = teamAgentForTab(team, chat.conversation_key, !!chat.is_default_agent, chat.can_write !== false)
     const share = chat.can_write !== false ? agentTeamShareFromRow(teamAgent) : undefined
-    return <ProjectAgentRow key={chat.conversation_key} projectId={projectId} sessionId={chat.session_id} session={session} lastMessageAt={chat.last_message_at} local={connectionId === getRawActiveWorkspaceId()}
+    return <ProjectAgentRow key={chat.conversation_key} agentId={chat.conversation_key} projectId={projectId} sessionId={chat.session_id} session={session} lastMessageAt={chat.last_message_at} local={connectionId === getRawActiveWorkspaceId()}
       activity={teamAgent?.activity} status={teamAgent?.status_label} onOpen={() => open(chat)} name={chat.name || 'Agent'}
       person={chat.can_write === false ? chat.tab_owner_name || 'Teammate' : undefined} inTeam={share ? { on: true, share } : undefined}
       setup={setupOf(chat) || undefined} place={chat.chat_location === 'mac' ? 'mac' : undefined} provider={chat.provider} />

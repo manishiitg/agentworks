@@ -14,6 +14,7 @@ import {
   planEquivalentUSD,
 } from '../../utils/costTokens'
 import { formatTokens } from '../../utils/formatTokens'
+import { TID } from '../../testids'
 
 const RANGES = [
   { days: 7, label: '7 days' },
@@ -192,7 +193,7 @@ export default function CostsOverview() {
   const hasCoverageGap = missingCalls > 0 || unpricedNoRate > 0
 
   return (
-    <div className="mx-auto max-w-6xl">
+    <div data-testid={TID.COSTS_PAGE} className="mx-auto max-w-6xl">
       <div className="mb-5 flex flex-wrap items-start justify-between gap-3">
         <div>
           <h2 className="text-2xl font-semibold tracking-tight text-foreground">Costs & usage</h2>
