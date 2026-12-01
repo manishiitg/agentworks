@@ -326,15 +326,15 @@ func validateRunScopedRouteSources(plan *PlanningResponse) error {
 
 		if router, ok := step.(routeSwitchStep); ok && priorRunScopedProducer != "" {
 			source := filepath.ToSlash(strings.TrimSpace(router.GetRouteSourceFile()))
-			if filepath.Base(source) == routeSelectionFileName && strings.HasPrefix(source, "db/assets/") {
+			if filepath.Base(source) == "route_selection.json" && strings.HasPrefix(source, "db/assets/") {
 				return fmt.Errorf(
-					"routing step %q points at shared %q even though prior step %q produces run-scoped %s; use context_dependencies [%q] so parallel runs cannot overwrite one another",
-					router.GetID(), source, priorRunScopedProducer, routeSelectionFileName, routeSelectionFileName,
+					"routing step %q points at shared %q even though prior step %q produces run-scoped route_selection.json; use context_dependencies [\"route_selection.json\"] so parallel runs cannot overwrite one another",
+					router.GetID(), source, priorRunScopedProducer,
 				)
 			}
 		}
 
-		if contextOutputMatchesDependency(step.GetContextOutput().String(), routeSelectionFileName) {
+		if contextOutputMatchesDependency(step.GetContextOutput().String(), "route_selection.json") {
 			priorRunScopedProducer = step.GetID()
 		}
 	}

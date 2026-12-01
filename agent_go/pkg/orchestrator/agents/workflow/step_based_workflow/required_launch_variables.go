@@ -35,17 +35,8 @@ func validateRequiredLaunchVariables(steps []PlanStep, values map[string]string,
 			return nil
 		}
 		next := ""
-		if decision, ok := step.(routeSwitchStep); ok {
-			// A branch may consume a decision that an earlier agent has not
-			// produced yet, or ask a person. Its default does not preselect it.
-			if step.StepType() == StepTypeBranch && strings.TrimSpace(selections[step.GetID()]) == "" {
-				return nil
-			}
-			route := inferValidationRoute(decision, values, nil, selections)
-			if route == nil {
-				return nil
-			}
-			next = route.NextStepID
+		if _, ok := step.(routeSwitchStep); ok {
+			return nil
 		} else {
 			switch s := step.(type) {
 			case *AgentPlanStep:

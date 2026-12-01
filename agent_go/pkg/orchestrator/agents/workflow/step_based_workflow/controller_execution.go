@@ -2354,10 +2354,6 @@ func (hcpo *StepBasedWorkflowOrchestrator) runExecutionPhase(
 	// route memory instead of resuming this run's conversations.
 	defer hcpo.clearAllMsgSeqRouteSessions("execution phase finished")
 
-	if err := hcpo.seedRouteSelectionsForRun(ctx, breakdownSteps); err != nil {
-		return fmt.Errorf("failed to seed route selections: %w", err)
-	}
-
 	// Track execution results in memory (instead of reading from files)
 	// Keep prior outputs available to subsequent steps without rereading logs.
 	previousExecutionResults := make([]string, 0)
@@ -2491,80 +2487,9 @@ func (hcpo *StepBasedWorkflowOrchestrator) runExecutionPhase(
 			}
 		}
 
-		// Route execution based on step type using helper functions
-		// Check if this is a routing step
+		// Routing steps belong to the retired plan engine.
 		if isRoutingStep(step) {
-			hcpo.GetLogger().Info(fmt.Sprintf("🔀 Starting routing step execution: %s", step.GetTitle()))
-			selectedRouteID, _, err := hcpo.executeRoutingStep(ctx, step, i, progress, previousContextFiles, iteration, stepExecCtx, breakdownSteps, previousExecutionResults)
-			if err != nil {
-				if isWorkflowCancellationErr(ctx, err) {
-					hcpo.GetLogger().Info(fmt.Sprintf("Routing step %d canceled", i+1))
-					return err
-				}
-				if strings.Contains(err.Error(), "WORKFLOW_END") {
-					hcpo.GetLogger().Info(fmt.Sprintf("🏁 Routing step %d signaled workflow termination - ending workflow", i+1))
-					hcpo.addCompletedStepIndex(progress, i)
-					if err := hcpo.saveStepProgress(ctx, progress); err != nil {
-						hcpo.GetLogger().Warn(fmt.Sprintf("⚠️ Failed to save progress after routing step termination: %v", err))
-					}
-					break
-				}
-				hcpo.GetLogger().Error(fmt.Sprintf("❌ Routing step %d execution failed: %v", i+1, err), nil)
-				hcpo.EmitOrchestratorAgentError(ctx, "workflow", "routing-step-execution", fmt.Sprintf("Execute routing step: %s", step.GetTitle()), err.Error(), i, iteration)
-				return fmt.Errorf("routing step %d execution failed: %w", i+1, err)
-			}
-
-			hcpo.GetLogger().Info(fmt.Sprintf("✅ Routing step %d completed: selected route %s", i+1, selectedRouteID))
-
-			// Mark step as completed
-			hcpo.addCompletedStepIndex(progress, i)
-			if err := hcpo.saveStepProgress(ctx, progress); err != nil {
-				hcpo.GetLogger().Warn(fmt.Sprintf("⚠️ Failed to save progress after routing step: %v", err))
-			}
-
-			// Check single step mode
-			if hcpo.runSingleStepOnly && i == hcpo.singleStepTarget {
-				hcpo.GetLogger().Info(fmt.Sprintf("🎯 Single step mode: completed target step %d, stopping execution", i+1))
-				hcpo.SetRunSingleStepMode(false, -1)
-				break
-			}
-
-			// Find next step based on selected route
-			nextStepID := nextStepIDForSelectedRoute(step, selectedRouteID)
-
-			// Track routing evaluations to prevent infinite loops
-			if progress.RoutingEvaluationCounts == nil {
-				progress.RoutingEvaluationCounts = make(RoutingEvaluationCount)
-			}
-			routingKey := fmt.Sprintf("%s:%s", step.GetID(), selectedRouteID)
-			currentCount := progress.RoutingEvaluationCounts[routingKey]
-			newCount := currentCount + 1
-			progress.RoutingEvaluationCounts[routingKey] = newCount
-			hcpo.GetLogger().Info(fmt.Sprintf("📊 Routing evaluation count for %s: %d", routingKey, newCount))
-
-			if newCount > 2 {
-				errorMsg := fmt.Sprintf("infinite loop detected: routing step '%s' (ID: %s) has selected route %s %d times", step.GetTitle(), step.GetID(), selectedRouteID, newCount)
-				hcpo.GetLogger().Error(errorMsg, nil)
-				hcpo.EmitOrchestratorAgentError(ctx, "workflow", "routing-step-loop-detection", fmt.Sprintf("Routing step: %s", step.GetTitle()), errorMsg, i, iteration)
-				return fmt.Errorf("workflow error: %s", errorMsg)
-			}
-
-			if err := hcpo.saveStepProgress(ctx, progress); err != nil {
-				hcpo.GetLogger().Warn(fmt.Sprintf("⚠️ Failed to save progress after routing evaluation: %v", err))
-			}
-
-			// Handle next step navigation. The per-route evaluation count above is
-			// routing's own loop guard, so the generic jump-repeat guard is disabled
-			// (maxRepeats=0).
-			outcome, navErr := hcpo.navigateToNextStepID(ctx, step.GetID(), nextStepID, breakdownSteps, progress, &i, &startFromStep, 0)
-			if navErr != nil {
-				return navErr
-			}
-			if outcome == "end" {
-				hcpo.GetLogger().Info(fmt.Sprintf("🏁 Routing step %d specified 'end' - terminating workflow", i+1))
-				break
-			}
-			continue
+			return fmt.Errorf("routing step %q belongs to the retired plan engine; convert this workflow to a Python script", step.GetID())
 		}
 
 		// An agent with predefined_routes is the canonical agent step:
