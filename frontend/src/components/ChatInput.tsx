@@ -517,6 +517,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
   // Get active tab and its config. Embedded workflow panes pass tabId so this
   // remains scoped to the visible pane instead of the global active chat.
   const agentProfileWorkspace = activeTab?.metadata?.agentProfileWorkspace
+  const agentProfileFilesPath = activeTab?.metadata?.agentProfileFilesPath
   const agentProfileId = activeTab?.metadata?.agentProfileId
   const agentProfileVersion = activeTab?.metadata?.agentProfileVersion
   const agentProfileProjectId = activeTab?.metadata?.agentProfileProjectId
@@ -1531,6 +1532,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
   // project-relative paths: the agent's cwd is the project root.
   const [profileAtFiles, setProfileAtFiles] = useState<PlannerFile[] | null>(null)
   const profileAtRoot = isProductProfile ? (agentProfileWorkspace || '').trim() : ''
+  const profileAtFilesRoot = isProductProfile ? (agentProfileFilesPath || agentProfileWorkspace || '').trim() : ''
 
   // Command selection dialog state
   const [showCommandDialog, setShowCommandDialog] = useState(false)
@@ -1676,7 +1678,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
     const fallback = agentProfileId === 'work' && agentProfileProjectId && profileAtRoot.startsWith('_users/')
       ? sharedCrewFileClient(agentProfileProjectId, profileAtRoot)
       : null
-    const macFiles = loadProfileAtFiles(profileAtRoot, proxyCrewFileClient, fallback)
+    const macFiles = loadProfileAtFiles(profileAtFilesRoot || profileAtRoot, proxyCrewFileClient, fallback, profileAtRoot)
     // An online agent's tab lists its server project's files first (where the agent works), then this Mac project's
     // under "This Mac", which are copied to the server when picked (#4504).
     const files = onlineProject?.id
@@ -1692,7 +1694,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
       .then(files => { if (!cancelled) setProfileAtFiles(files) })
       .catch(() => { if (!cancelled) setProfileAtFiles([]) })
     return () => { cancelled = true }
-  }, [showFileDialog, profileAtRoot, agentProfileId, agentProfileProjectId, onlineProject?.id])
+  }, [showFileDialog, profileAtRoot, profileAtFilesRoot, agentProfileId, agentProfileProjectId, onlineProject?.id])
 
   useEffect(() => {
     if (!showFileDialog || profileAtRoot) return
@@ -2646,7 +2648,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
       const replacement = replaceComposerTrigger(inputText, trigger, '')
       writeComposerText(replacement.text)
       closeComposerPickers()
-      void copyMacFileToOnlineChat(`${profileAtRoot}/${file.filepath.slice(ONLINE_TAB_MAC_FOLDER.length + 1)}`)
+      void copyMacFileToOnlineChat(`${profileAtFilesRoot || profileAtRoot}/${file.filepath.slice(ONLINE_TAB_MAC_FOLDER.length + 1)}`)
       setTimeout(() => {
         textareaRef.current?.focus()
         textareaRef.current?.setSelectionRange(replacement.caret, replacement.caret)
@@ -2664,7 +2666,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
       textareaRef.current?.focus()
       textareaRef.current?.setSelectionRange(replacement.caret, replacement.caret)
     }, 0)
-  }, [inputText, chatFileContext, activeTabId, writeComposerText, closeComposerPickers, scrollToFile, onlineProject, profileAtRoot, copyMacFileToOnlineChat])
+  }, [inputText, chatFileContext, activeTabId, writeComposerText, closeComposerPickers, scrollToFile, onlineProject, profileAtRoot, profileAtFilesRoot, copyMacFileToOnlineChat])
 
   const handleCommandDialogClose = useCallback((reason?: 'outside' | 'resize') => {
     closeComposerPickers()
