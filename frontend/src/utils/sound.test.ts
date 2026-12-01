@@ -2,6 +2,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   defaultNotificationSoundPrefs,
+  isAgentWorksForeground,
   loadNotificationSoundPrefs,
   normalizeSoundEvent,
   playAlertSound,
@@ -56,19 +57,47 @@ describe('sound engine', () => {
     expect(normalizeSoundEvent(undefined)).toBe('finished')
   })
 
-  it('persists and loads preferences with safe defaults', () => {
+  it('persists and loads preferences with calm defaults (finished off by default)', () => {
     const defaults = defaultNotificationSoundPrefs()
+    expect(defaults.events.needs_you).toBe(true)
+    expect(defaults.events.failed).toBe(true)
+    expect(defaults.events.finished).toBe(false)
     expect(loadNotificationSoundPrefs()).toEqual(defaults)
     saveNotificationSoundPrefs({
       enabled: true,
       style: 'crisp',
       volume: 'high',
-      events: { needs_you: true, finished: false, failed: true },
+      events: { needs_you: true, finished: true, failed: true },
     })
     const loaded = loadNotificationSoundPrefs()
     expect(loaded.style).toBe('crisp')
     expect(loaded.volume).toBe('high')
-    expect(loaded.events.finished).toBe(false)
+    expect(loaded.events.finished).toBe(true)
+  })
+
+  it('treats visible Mac window or focused visible browser tab as foreground', () => {
+    const win = window as unknown as { electronAPI?: { isNotificationWindowActive?: () => boolean } }
+    const origElectron = win.electronAPI
+    const origHasFocus = document.hasFocus
+    try {
+      document.hasFocus = () => false
+      win.electronAPI = { isNotificationWindowActive: () => true }
+      expect(isAgentWorksForeground()).toBe(true)
+
+      win.electronAPI = { isNotificationWindowActive: () => false }
+      expect(isAgentWorksForeground()).toBe(false)
+
+      delete win.electronAPI
+      document.hasFocus = () => true
+      Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true })
+      expect(isAgentWorksForeground()).toBe(true)
+
+      document.hasFocus = () => false
+      expect(isAgentWorksForeground()).toBe(false)
+    } finally {
+      win.electronAPI = origElectron
+      document.hasFocus = origHasFocus
+    }
   })
 
   it('reuses one AudioContext, resumes when suspended, and deduplicates across calls', () => {

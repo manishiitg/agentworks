@@ -40,10 +40,22 @@ export function defaultNotificationSoundPrefs(): NotificationSoundPrefs {
     volume: 'medium',
     events: {
       needs_you: true,
-      finished: true,
+      finished: false,
       failed: true,
     },
   }
+}
+
+/**
+ * True while AgentWorks is already visible in front on this device and should stay silent:
+ * - On Mac app: whenever Electron reports the notification window as active (visible & not minimized)
+ *   or the document itself has focus and is visible.
+ * - On web: whenever the browser tab is focused and visible.
+ */
+export function isAgentWorksForeground(): boolean {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return false
+  if (window.electronAPI?.isNotificationWindowActive?.()) return true
+  return document.hasFocus() && document.visibilityState === 'visible'
 }
 
 export function loadNotificationSoundPrefs(): NotificationSoundPrefs {

@@ -16,7 +16,7 @@ import { openSidebarProject } from './workspace/SidebarServerGroup'
 import { fillLastAgentDraft } from '../utils/agentPurposeDraft'
 import { openGlobalTab } from '../utils/globalProductNavigation'
 import { formatRelativeSeconds } from '../utils/relativeTime'
-import { playAlertSound, useNotificationSoundPrefs } from '../utils/sound'
+import { isAgentWorksForeground, playAlertSound, useNotificationSoundPrefs } from '../utils/sound'
 import { collectLocalPromptNeeds, type LocalPromptNeed, type SoloNeedItem } from './MonitorNeedsYouSection'
 
 export type { ProjectTaskNeedGroup }
@@ -123,7 +123,7 @@ export const NeedsYouTray: React.FC<{
     const prev = seenTeamNeedIdsRef.current
     const newest = ids.find(id => !prev.has(id))
     seenTeamNeedIdsRef.current = new Set(ids)
-    if (newest && !(document.hasFocus() && document.visibilityState === 'visible')) {
+    if (newest && !isAgentWorksForeground()) {
       playAlertSound('needs_you', { dedupeKey: `team-need:${newest}` })
     }
   }, [teamNeeds])

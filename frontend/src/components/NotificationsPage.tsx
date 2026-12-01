@@ -200,7 +200,9 @@ export function NotificationsPageContent() {
             )}
           </div>
           <p className="text-muted-foreground">
-            Plays when an agent finishes or needs you while you&apos;re in another app or browser tab. Always silent while AgentWorks is in front.
+            {isMacApp()
+              ? 'Plays when AgentWorks is hidden or minimized. Always silent while the app window is visible.'
+              : "Plays while you're in another app or browser tab. Always silent while AgentWorks is in front."}
           </p>
         </section>
       )}
