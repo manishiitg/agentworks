@@ -1,6 +1,6 @@
 import { ChevronRight, X } from 'lucide-react'
 import { useWorkspaceStore } from '../../stores/useWorkspaceStore'
-import { closeOpenTab, openWorkspaceFile } from '../../utils/openWorkspaceFile'
+import { closeOpenTab, openWorkspaceFile, reloadOpenFile } from '../../utils/openWorkspaceFile'
 import type { FileViewerSource } from './fileWorkspaceSource'
 import { FileTypeIcon } from './fileTypeIcon'
 
@@ -25,7 +25,11 @@ export function FileTabs({ source }: { source?: FileViewerSource }) {
             role="tab"
             aria-selected={active}
             title={tab.path}
-            onClick={() => { if (!active) void (source ? source.openFile(tab.path) : openWorkspaceFile(tab.path)) }}
+            onClick={() => {
+              // Clicking the open tab reads it again (an agent may have changed it, #5223).
+              if (active) { if (!source) void reloadOpenFile('tab_click') }
+              else void (source ? source.openFile(tab.path) : openWorkspaceFile(tab.path))
+            }}
             onAuxClick={event => { if (event.button === 1) { event.preventDefault(); close(tab.path) } }}
             className={`group/tab flex h-8 max-w-[14rem] shrink-0 cursor-pointer items-center gap-1.5 border-r border-border pl-3 pr-1.5 text-[13px] ${
               active

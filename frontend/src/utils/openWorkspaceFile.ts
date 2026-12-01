@@ -112,6 +112,40 @@ export async function openWorkspaceFile(fullFilePath: string, line?: number): Pr
   }
 }
 
+/**
+ * Read the open file again: an agent may have changed it since it was opened (#5223). View mode reads a file once,
+ * so without this it kept the old text while Edit (which always reads) showed the new one.
+ * A small text file reloads quietly: no loading state, and the view changes only when the text did, so the reader
+ * keeps their place. Anything else reloads only when the person asks (a click on its open tab).
+ */
+export async function reloadOpenFile(reason: 'turn_end' | 'window_focus' | 'tab_click'): Promise<void> {
+  const state = useWorkspaceStore.getState()
+  const file = state.selectedFile
+  if (!file?.path || state.loadingFileContent || !state.showFileContent) return
+  const path = file.path
+  const line = 'line' in file ? file.line : undefined
+  const quiet = !file.previewPage && !line && !state.binaryFileData && isPagedTextFile(file.name)
+  if (!quiet) {
+    if (reason === 'tab_click') await openWorkspaceFile(path, line)
+    return
+  }
+  try {
+    const page = await readPreviewPage(path)
+    const now = useWorkspaceStore.getState()
+    if (now.selectedFile?.path !== path || now.loadingFileContent) return
+    // Bigger than one page: it opens another way (paged or whole), so reload only on a click.
+    if (page.next < page.total) {
+      if (reason === 'tab_click') await openWorkspaceFile(path)
+      return
+    }
+    if (page.text === now.fileContent) return
+    console.info(`[FILE_PREVIEW] event=reloaded reason=${reason} bytes=${page.total}`)
+    now.setFileContent(page.text)
+  } catch {
+    // Keep showing what is there; the next trigger or a reopen reads again.
+  }
+}
+
 /** Close a tab; closing the active one opens its neighbour (or leaves the viewer). */
 export function closeOpenTab(path: string, activePath: string) {
   const store = useWorkspaceStore.getState()
