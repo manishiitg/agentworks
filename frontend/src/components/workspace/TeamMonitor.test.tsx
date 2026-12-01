@@ -93,7 +93,7 @@ it('lists active Teams under their server and folds the quiet ones into one line
   expect(section().textContent).toContain('Invoice toolToday: 2 chats')
   expect(section().textContent).toContain('Mac app on the company account: 340K tokens · Claude')
   // Accounts with no work this week fold into one line instead of a row each.
-  expect(section().textContent).toContain('1 quiet this week')
+  expect(section().textContent).toContain('Quiet One')
  }finally{await act(async()=>root.unmount());host.remove()}
 })
 

@@ -71,10 +71,10 @@ function PersonCard({ p, multi, onCatchUp }: { p: TeamOverviewPerson; multi: boo
   </div>
 }
 
-// Company (admins only): one card per person on the server, with a line per project they worked in.
+// Company (admins only): one card per person on the server, with a line per project they worked in; people with no work this week are listed too (owner, 1 Dec).
 function CompanyCard({ p }: { p: AdminPerson }) {
   return <div className={card}>
-    <div className="flex min-w-0 items-center gap-2"><Face name={p.person} working={p.active} /><span className="min-w-0 flex-1 truncate text-sm font-semibold">{p.person}</span><Status working={p.active ? 'active now' : undefined} quiet={p.last ? timeAgo(p.last) : p.online ? 'Mac app open' : undefined} /></div>
+    <div className="flex min-w-0 items-center gap-2"><Face name={p.person} working={p.active} /><span className="min-w-0 flex-1 truncate text-sm font-semibold">{p.person}</span><Status working={p.active ? 'active now' : undefined} quiet={p.last ? timeAgo(p.last) : p.online ? 'Mac app open' : 'no work this week'} /></div>
     {p.done && <p className={`ml-6 ${sub}`}>Today: {p.done}</p>}
     {(p.projects || []).map(x => <p key={x.name} className={`ml-6 mt-0.5 flex min-w-0 gap-2 ${sub}`}><span className="shrink-0 font-medium text-foreground">{x.name}</span><span className="min-w-0 flex-1 truncate">{x.done}</span>{x.last && <time className="shrink-0">{timeAgo(x.last)}</time>}</p>)}
     {p.online && p.last && <p className={`ml-6 ${sub}`}>Mac app open</p>}
@@ -129,8 +129,7 @@ export default function TeamsOverviewPage() {
         <div className="-mt-2">
           {view === 'company' ? company.map(source => <div key={`company:${source.connectionId}`}>
             <h2 className={section}>Everyone{company.length > 1 && source.network ? ` · ${source.network}` : ''}, in Teams or not <span className="ml-1 rounded bg-muted px-1 normal-case tracking-normal">admin</span></h2>
-            <div className={grid}>{source.company.filter(p => !p.quiet).map(p => <CompanyCard key={p.user_id} p={p} />)}</div>
-            <Quiet label={`${source.company.filter(p => p.quiet).length} quiet this week`} names={source.company.filter(p => p.quiet).map(p => ({ key: p.user_id, name: p.person }))} />
+            <div className={grid}>{source.company.map(p => <CompanyCard key={p.user_id} p={p} />)}</div>
           </div>) : view === 'team' ? servers.map(id => {
             const group = cards.filter(c => c.networkId === id), quiet = group.filter(isQuiet)
             return <div key={id}>
