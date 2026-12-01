@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -11,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/manishiitg/coding-agent-loop/workspace/crewroot"
 )
@@ -272,5 +274,64 @@ func TestVersionHistoryPrivateOnlineBackup(t *testing.T) {
 	})
 	if code != http.StatusOK || pushCalls != 2 {
 		t.Fatalf("backup sync failed: code=%d pushes=%d out=%v", code, pushCalls, syncOut)
+	}
+}
+
+func TestVersionHistoryBackupEnableRetriesNewRepoPush(t *testing.T) {
+	_, projectDir := setupCrewWorkspace(t, "owner")
+	writeFile(t, filepath.Join(projectDir, "notes.md"), "Initial note\n")
+
+	origConn := projectGitHubConnection
+	origToken := githubTokenValue
+	origCreate := versionHistoryCreateGitHubRepo
+	origPush := workspaceGitDeliveryRunForTest
+	origDelays := versionHistoryPushRetryDelays
+	t.Cleanup(func() {
+		projectGitHubConnection = origConn
+		githubTokenValue = origToken
+		versionHistoryCreateGitHubRepo = origCreate
+		workspaceGitDeliveryRunForTest = origPush
+		versionHistoryPushRetryDelays = origDelays
+	})
+
+	versionHistoryPushRetryDelays = []time.Duration{time.Millisecond, time.Millisecond}
+	projectGitHubConnection = func(_ context.Context, _, _ string) (*githubAccountRecord, error) {
+		return &githubAccountRecord{ID: "gh-1", Login: "alex-owner"}, nil
+	}
+	githubTokenValue = func(rec *githubAccountRecord) string { return "fixture-vh-token" }
+	versionHistoryCreateGitHubRepo = func(_ context.Context, _, name string) (string, bool, error) {
+		return "alex-owner/" + name, true, nil
+	}
+	pushCalls := 0
+	workspaceGitDeliveryRunForTest = func(cmd *exec.Cmd) error {
+		pushCalls++
+		if pushCalls == 1 {
+			return errors.New("transient 404 while new repo provisions")
+		}
+		return nil
+	}
+
+	if code, out := gitPost(t, "owner", map[string]any{
+		"workspace_path": externalCommandCrewRoot,
+		"op":             "version_history_init",
+	}); code != http.StatusOK {
+		t.Fatalf("init failed: %d %v", code, out)
+	}
+
+	code, enableOut := gitPost(t, "owner", map[string]any{
+		"workspace_path": externalCommandCrewRoot,
+		"op":             "version_history_backup_enable",
+		"name":           "Retry Test",
+	})
+	if code != http.StatusOK {
+		t.Fatalf("expected backup enable to succeed after retry, got %d %v", code, enableOut)
+	}
+	if pushCalls != 2 {
+		t.Fatalf("expected 2 push attempts (1 transient failure + 1 retry), got %d", pushCalls)
+	}
+	vh, _ := enableOut["version_history"].(map[string]any)
+	pending, _ := vh["backup_pending"].(float64)
+	if vh["backup_repo"] != "alex-owner/retry-test" || pending != 0 {
+		t.Fatalf("unexpected backup status after retry: %v", vh)
 	}
 }
