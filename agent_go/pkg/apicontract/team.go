@@ -536,12 +536,12 @@ type TeamAdminPerson struct {
 	Last     string             `json:"last,omitempty"`
 	Done     string             `json:"done,omitempty"`
 	Projects []TeamAdminProject `json:"projects,omitempty"`
-	Mac      string             `json:"mac,omitempty"`
+	Agents   []TeamAdminProject `json:"agents,omitempty"` // the AI programs used, same shape as a project line
 	Online   bool               `json:"online,omitempty"`
 	Quiet    bool               `json:"quiet,omitempty"`
 }
 
-// TeamAdminProject is one project a person outside the viewer's Teams worked in: counts for today, last turn this week.
+// TeamAdminProject is one project (or AI program) a person worked in: chats, tokens and active time today, last turn this week.
 type TeamAdminProject struct {
 	Name string `json:"name"`
 	Done string `json:"done,omitempty"`
