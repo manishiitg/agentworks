@@ -34,10 +34,10 @@ func TestCrewTeamAgentIdentitySurvivesDefaultKeyChangeAndSeparatesOwners(t *test
 	if ownerID == "" || memberID == "" || ownerID == memberID {
 		t.Fatal("agents of different owners must have different IDs")
 	}
-	// Owner, 26 Nov: a discovered agent starts Only me; nobody shares it but its person.
+	// Owner, 1 Dec: a discovered agent starts in the Team with its chat Summaries only (askable, never readable).
 	fresh, err := readCrewTeam(team.ProjectID)
-	if err != nil || fresh.Agents[ownerID].InTeam || fresh.seesAgent("member", "owner", ownerID) {
-		t.Fatalf("a new agent was shared by default: %v", err)
+	if err != nil || !fresh.Agents[ownerID].InTeam || fresh.Agents[ownerID].Rule.ChatShare != crewChatShareSummaries || crewChatShareReadable(fresh.Agents[ownerID].Rule.ChatShare) {
+		t.Fatalf("a new agent must start in the Team with a Summaries-only chat: %v", err)
 	}
 	// This identity fixture has no account/project-owner grant. Seed the saved
 	// choice directly, as the rest of this fixture does; do not weaken admission.

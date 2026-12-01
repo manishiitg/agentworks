@@ -373,7 +373,7 @@ func (api *StreamingAPI) registerCodeChatTools(registrar definitionToolRegistrar
 				"name":              map[string]interface{}{"type": "string", "maxLength": productAgentNameMaxRunes},
 				"examples":          agentPurposeExamplesSchema(),
 				"purpose":           map[string]interface{}{"type": "string", "maxLength": productAgentPurposeMaxRunes},
-				"share":             map[string]interface{}{"type": "string", "enum": []string{"only_me", "team"}, "description": "In a project with a Team, who can ask this agent: only_me; team (teammates and their agents can ask it and hand it work). Its chat is readable by the Team unless keep_chat_private is true. Sharing needs a purpose and when_others_ask: set them up with the person first and pass them in the same call. Only when the person asks."},
+				"share":             map[string]interface{}{"type": "string", "enum": []string{"only_me", "team"}, "description": "In a project with a Team, who can ask this agent: only_me; team (teammates and their agents can ask it and hand it work). A new agent starts shared with the Team, its chat Summaries only (teammates ask it but cannot read it). Sharing needs a purpose and when_others_ask: set them up with the person first and pass them in the same call. Only when the person asks."},
 				"keep_chat_private": map[string]interface{}{"type": "boolean", "description": "In a project with a Team: Keep my chat private. true: teammates can ask this agent but cannot read, catch up on or fork its chat, and the server keeps no copy. Only when the person asks."},
 				"when_others_ask":   map[string]interface{}{"type": "string", "maxLength": whenOthersAskMaxRunes, "description": "In a project with a Team: the person's limits for what this agent may do when a teammate asks it, in one or two plain sentences. A shared agent must keep some. It is added to those turns only; an instruction, not a lock. Only when the person asks."},
 				"instructions":      map[string]interface{}{"type": "string", "maxLength": productAgentInstructionsMaxRunes, "description": "This agent's own standing instructions (several lines; \"\" clears them). Added to this agent's prompt only, after the platform, project and Team rules. Save the person's words; only when this agent's own person asks, from their own chat."},
@@ -793,7 +793,7 @@ func (api *StreamingAPI) registerCodeChatTools(registrar definitionToolRegistrar
 						}
 					}
 					if project.ProfileID == crewProfileID {
-						crewServerRegisterNewAgentOnlyMe(ctx, projectID, userID, chat.Key, chat.Name)
+						crewServerRegisterNewAgent(ctx, projectID, userID, chat.Key, chat.Name)
 					}
 				}
 				if !reused && project.Self.Key != "" {
