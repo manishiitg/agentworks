@@ -14,13 +14,36 @@ func (l *Ledger) VisitEntries(ctx context.Context, from, to string, visit func(E
 	if l == nil || visit == nil {
 		return fmt.Errorf("costledger: ledger and visitor required")
 	}
-	store, ok := l.db.(*sqliteLedger)
-	if !ok || store == nil {
-		return fmt.Errorf("costledger: attribution queries require SQLite")
-	}
 	start, end, err := costDateBounds(from, to)
 	if err != nil {
 		return err
+	}
+	return l.visitEntriesWhere(ctx, visit, "occurred_at >= ? AND occurred_at < ?", start, end)
+}
+
+// VisitProductEntries streams one product's events since a time, found through
+// idx_cost_events_product_time, so a caller that wants one project does not read
+// and decode every other project's events.
+func (l *Ledger) VisitProductEntries(ctx context.Context, productKind, productID string, since time.Time, visit func(Entry) error) error {
+	if l == nil || visit == nil {
+		return fmt.Errorf("costledger: ledger and visitor required")
+	}
+	// The index bound is a second early: stored times with fractions sort before
+	// the same second without one. The exact cut is applied to the parsed time.
+	floor := since.UTC().Add(-time.Second).Format(time.RFC3339Nano)
+	return l.visitEntriesWhere(ctx, func(e Entry) error {
+		if e.Timestamp.Before(since) {
+			return nil
+		}
+		return visit(e)
+	}, "product_kind = ? AND product_id = ? AND occurred_at >= ?", productKind, productID, floor)
+}
+
+// visitEntriesWhere runs the shared event read. where is a fixed clause from this file.
+func (l *Ledger) visitEntriesWhere(ctx context.Context, visit func(Entry) error, where string, args ...interface{}) error {
+	store, ok := l.db.(*sqliteLedger)
+	if !ok || store == nil {
+		return fmt.Errorf("costledger: attribution queries require SQLite")
 	}
 	rows, err := store.db.QueryContext(ctx, `SELECT
 		event_id, user_id, workflow_id, session_id, run_id, execution_id, scope,
@@ -32,8 +55,8 @@ func (l *Ledger) VisitEntries(ctx context.Context, from, to string, visit func(E
 		attribution_version, actor_id, product_kind, product_id, product_owner_id, product_name, activity,
 		origin_dashboard_id, origin_dashboard_name, function_call_id, parent_session_id,
 		parent_execution_id
-		FROM cost_events WHERE occurred_at >= ? AND occurred_at < ?
-		ORDER BY occurred_at, event_id`, start, end)
+		FROM cost_events WHERE `+where+`
+		ORDER BY occurred_at, event_id`, args...)
 	if err != nil {
 		return fmt.Errorf("costledger: query attributed events: %w", err)
 	}

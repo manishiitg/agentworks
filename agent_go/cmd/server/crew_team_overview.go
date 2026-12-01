@@ -470,13 +470,9 @@ func crewTeamOverviewTokensFor(ctx context.Context, project string, since time.T
 			agentOf[c.session] = c.Agent
 		}
 	}
-	loc := costledger.DayLocation()
 	byPerson := map[string]*crewTeamOverviewTokens{}
 	byAgent := map[string]map[string]int64{}
-	_ = api.costLedger.VisitEntries(ctx, since.In(loc).Format("2006-01-02"), time.Now().In(loc).Format("2006-01-02"), func(e costledger.Entry) error {
-		if e.ProductKind != "crew" || e.ProductID != project || e.Timestamp.Before(since) {
-			return nil
-		}
+	_ = api.costLedger.VisitProductEntries(ctx, "crew", project, since, func(e costledger.Entry) error {
 		var a costledger.Aggregate
 		a.AddEntry(e)
 		tokens := crewTeamWorkTokens(a)
