@@ -421,6 +421,19 @@ type TeamOverviewPerson struct {
 	Counts  TeamOverviewCounts `json:"counts"`
 	Done    string             `json:"done,omitempty"`
 	Last    *TeamOverviewItem  `json:"last,omitempty"`
+	// Work is, in the Team menu's By person view, one line per Team the person worked in, shown when the person is
+	// clicked: working Teams first, then the newest.
+	Work []TeamOverviewPersonTeam `json:"work,omitempty"`
+}
+
+// TeamOverviewPersonTeam is what one person did in one Team in the period.
+type TeamOverviewPersonTeam struct {
+	ProjectID string            `json:"project_id"`
+	Team      string            `json:"team"`
+	Working   bool              `json:"working,omitempty"`
+	Now       string            `json:"now,omitempty"` // the agent they are on there, with its chat title
+	Done      string            `json:"done,omitempty"`
+	Last      *TeamOverviewItem `json:"last,omitempty"`
 }
 
 // TeamOverview is the response of GET /api/crew-teams/{id}/overview and embedded in TeamLiveView.
@@ -517,15 +530,22 @@ type TeamLiveView struct {
 
 // TeamAdminPerson is an admin-only activity summary for a person working outside the viewer's Teams.
 type TeamAdminPerson struct {
-	UserID   string   `json:"user_id"`
-	Person   string   `json:"person"`
-	Active   bool     `json:"active,omitempty"`
-	Last     string   `json:"last,omitempty"`
-	Done     string   `json:"done,omitempty"`
-	Projects []string `json:"projects,omitempty"`
-	Mac      string   `json:"mac,omitempty"`
-	Online   bool     `json:"online,omitempty"`
-	Quiet    bool     `json:"quiet,omitempty"`
+	UserID   string             `json:"user_id"`
+	Person   string             `json:"person"`
+	Active   bool               `json:"active,omitempty"`
+	Last     string             `json:"last,omitempty"`
+	Done     string             `json:"done,omitempty"`
+	Projects []TeamAdminProject `json:"projects,omitempty"`
+	Mac      string             `json:"mac,omitempty"`
+	Online   bool               `json:"online,omitempty"`
+	Quiet    bool               `json:"quiet,omitempty"`
+}
+
+// TeamAdminProject is one project a person outside the viewer's Teams worked in: counts for today, last turn this week.
+type TeamAdminProject struct {
+	Name string `json:"name"`
+	Done string `json:"done,omitempty"`
+	Last string `json:"last,omitempty"`
 }
 
 // TeamMonitorConnection groups one server/connection's TeamLiveView entries in TeamMonitorResponse.
@@ -534,7 +554,7 @@ type TeamMonitorConnection struct {
 	Network    string            `json:"network,omitempty"`
 	NetworkID  string            `json:"network_id,omitempty"`
 	Teams      []TeamLiveView    `json:"teams"`
-	Others     []TeamAdminPerson `json:"others,omitempty"`
+	Company    []TeamAdminPerson `json:"company,omitempty"` // for an admin of that server only: everyone there
 	Error      string            `json:"error,omitempty"`
 }
 

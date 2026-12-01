@@ -169,7 +169,7 @@
         },
         "projects": {
           "items": {
-            "type": "string"
+            "$ref": "#/$defs/TeamAdminProject"
           },
           "type": "array"
         },
@@ -183,6 +183,24 @@
       "required": [
         "user_id",
         "person"
+      ],
+      "type": "object"
+    },
+    "TeamAdminProject": {
+      "additionalProperties": false,
+      "properties": {
+        "done": {
+          "type": "string"
+        },
+        "last": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
       ],
       "type": "object"
     },
@@ -647,6 +665,12 @@
     "TeamMonitorConnection": {
       "additionalProperties": false,
       "properties": {
+        "company": {
+          "items": {
+            "$ref": "#/$defs/TeamAdminPerson"
+          },
+          "type": "array"
+        },
         "connection": {
           "type": "string"
         },
@@ -658,12 +682,6 @@
         },
         "network_id": {
           "type": "string"
-        },
-        "others": {
-          "items": {
-            "$ref": "#/$defs/TeamAdminPerson"
-          },
-          "type": "array"
         },
         "teams": {
           "items": {
@@ -1125,6 +1143,12 @@
         "user_id": {
           "type": "string"
         },
+        "work": {
+          "items": {
+            "$ref": "#/$defs/TeamOverviewPersonTeam"
+          },
+          "type": "array"
+        },
         "working": {
           "type": "integer"
         }
@@ -1136,6 +1160,34 @@
         "now",
         "teams",
         "counts"
+      ],
+      "type": "object"
+    },
+    "TeamOverviewPersonTeam": {
+      "additionalProperties": false,
+      "properties": {
+        "done": {
+          "type": "string"
+        },
+        "last": {
+          "$ref": "#/$defs/TeamOverviewItem"
+        },
+        "now": {
+          "type": "string"
+        },
+        "project_id": {
+          "type": "string"
+        },
+        "team": {
+          "type": "string"
+        },
+        "working": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "project_id",
+        "team"
       ],
       "type": "object"
     },

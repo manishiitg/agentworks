@@ -1185,6 +1185,12 @@
         "user_id": {
           "type": "string"
         },
+        "work": {
+          "items": {
+            "$ref": "#/$defs/TeamOverviewPersonTeam"
+          },
+          "type": "array"
+        },
         "working": {
           "type": "integer"
         }
@@ -1196,6 +1202,34 @@
         "now",
         "teams",
         "counts"
+      ],
+      "type": "object"
+    },
+    "TeamOverviewPersonTeam": {
+      "additionalProperties": false,
+      "properties": {
+        "done": {
+          "type": "string"
+        },
+        "last": {
+          "$ref": "#/$defs/TeamOverviewItem"
+        },
+        "now": {
+          "type": "string"
+        },
+        "project_id": {
+          "type": "string"
+        },
+        "team": {
+          "type": "string"
+        },
+        "working": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "project_id",
+        "team"
       ],
       "type": "object"
     },

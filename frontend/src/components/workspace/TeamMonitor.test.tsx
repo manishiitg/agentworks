@@ -68,7 +68,7 @@ it('groups server-admitted working agents by Team, pins personal needs, and expa
 // navigation. #3900: Teams the server marks quiet fold into one line that still names them.
 it('lists active Teams under their server and folds the quiet ones into one line',async()=>{
  const teams=Array.from({length:6},(_,i)=>({work:{working:0,last_worked_at:`2026-11-17T0${i}:00:00Z`,last_worked_label:`${6-i}h ago`},overview:i<3?{period:'day',label:'last 24 hours',now:[],counts:{chats:1,decisions:0,tokens:0},done:'1 chat',people:[]}:{period:'day',label:'last 24 hours',now:[],counts:{chats:0,decisions:0,tokens:0},quiet:true,people:[]},project_id:`team-${i}`,name:`Team ${i}`,people:[],agents:[],idle:[],needs:[]}))
- f.list.mockResolvedValue({data:{notice:'2 servers unreachable',connections:[{connection:'saved-a',network:'Example North',network_id:'https://north.example.com',teams:teams.slice(0,3),others:[{user_id:'teammate',person:'Teammate',last:'2026-11-17T05:00:00Z',done:'2 chats',projects:['Invoice tool'],mac:'340K tokens · Claude'},{user_id:'quiet-one',person:'Quiet One',quiet:true}]},{connection:'saved-b',network:'Example South',network_id:'https://south.example.com',teams:teams.slice(3)},{connection:'offline-a',teams:[],error:'Teams could not be loaded. Try again.'},{connection:'offline-b',teams:[],error:'Teams could not be loaded. Try again.'}]}})
+ f.list.mockResolvedValue({data:{notice:'2 servers unreachable',connections:[{connection:'saved-a',network:'Example North',network_id:'https://north.example.com',teams:teams.slice(0,3),company:[{user_id:'teammate',person:'Teammate',last:'2026-11-17T05:00:00Z',done:'2 chats',projects:[{name:'Invoice tool',done:'2 chats',last:'2026-11-17T05:00:00Z'}],mac:'340K tokens · Claude'},{user_id:'quiet-one',person:'Quiet One',quiet:true}]},{connection:'saved-b',network:'Example South',network_id:'https://south.example.com',teams:teams.slice(3)},{connection:'offline-a',teams:[],error:'Teams could not be loaded. Try again.'},{connection:'offline-b',teams:[],error:'Teams could not be loaded. Try again.'}]}})
  const host=document.createElement('div'),root=createRoot(host);document.body.append(host)
  try{
   await act(async()=>{root.render(<TeamMonitor/>);await Promise.resolve()})
@@ -85,10 +85,12 @@ it('lists active Teams under their server and folds the quiet ones into one line
   expect(section().textContent).toContain('4h ago')
   expect(section().querySelector('summary')?.textContent).toContain('3 quiet Teams')
   expect([...section().querySelectorAll('details button')].map(b=>b.textContent)).toEqual(['Team 5 · 1h','Team 4 · 2h','Team 3 · 3h'])
-  // An admin sees, under By person, who works on a server outside their Teams: activity only, as the server sent it.
-  await act(async()=>[...section().querySelectorAll<HTMLButtonElement>('[role="radio"]')].find(b=>b.textContent==='By person')!.click())
-  expect(section().textContent).toContain('Not in your Teams · Example North')
+  // An admin's Company tab, apart from their Teams: everyone on the server, activity only, as the server sent it.
+  await act(async()=>[...section().querySelectorAll<HTMLButtonElement>('[role="radio"]')].find(b=>b.textContent==='Company')!.click())
   expect(section().textContent).toContain('Today: 2 chats · Invoice tool')
+  // Opening a person lists each project they worked in.
+  await act(async()=>[...section().querySelectorAll<HTMLButtonElement>('button[aria-expanded]')].find(b=>b.textContent?.startsWith('Teammate'))!.click())
+  expect(section().textContent).toContain('Invoice toolToday: 2 chats')
   expect(section().textContent).toContain('Mac app on the company account: 340K tokens · Claude')
   // Accounts with no work this week fold into one line instead of a row each.
   expect(section().textContent).toContain('1 quiet this week')
