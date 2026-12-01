@@ -580,13 +580,16 @@ function AppWorkspace() {
     hasInitializedRef.current = true
 
     // LLM list is refreshed after loadDefaultsFromBackend() in useLLMDefaults (so supported_providers is set)
-    
+
     // Initialize global preset store
     useGlobalPresetStore.getState().refreshPresets()
-    
-    // Initialize workflow store (load phases)
-    useWorkflowStore.getState().loadPhases()
   }, [])
+
+  // Legacy standalone workflow phases are only needed on the agentworks surface.
+  useEffect(() => {
+    if (productSurface !== 'agentworks') return
+    useWorkflowStore.getState().loadPhases()
+  }, [productSurface])
 
   // AgentWorks has two product surfaces: Automations and Activity. The
   // former profile-less Chat landing was removed; product-owned chats render

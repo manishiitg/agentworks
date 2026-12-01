@@ -7,7 +7,7 @@ import { LayoutDashboard, Loader2, RefreshCw } from 'lucide-react'
 import { DashboardEmptyState } from './DashboardEmptyState'
 import api, { agentApi, getApiBaseUrl } from '../../services/api'
 import { useReportFilePreviewStore } from '../../stores/useReportFilePreviewStore'
-import { useWorkflowStore } from '../../stores/useWorkflowStore'
+import { useWorkspaceViewTargetStore } from '../../stores/useWorkspaceViewTargetStore'
 import {
   REPORT_PREVIEW_PREFERENCE_CHANGED_EVENT,
   readReportPreviewPreference,
@@ -255,7 +255,7 @@ function ReportViewComponent({ workspacePath, onClose, focusTier, documentPath, 
   const [catalog, setCatalog] = useState<(ReportDocumentCatalog & { workspacePath: string; activePath: string }) | null>(null)
   // open_workspace_view(view="report", target="<tab>") lands here; the frame
   // hands it to the report HTML, which owns its own tabs.
-  const viewTarget = useWorkflowStore(state => state.workspaceViewTarget)
+  const viewTarget = useWorkspaceViewTargetStore(state => state.workspaceViewTarget)
   const reportFocus = useMemo(() => viewTarget?.view === 'report'
     ? { value: viewTarget.target, token: viewTarget.token }
     : undefined, [viewTarget])

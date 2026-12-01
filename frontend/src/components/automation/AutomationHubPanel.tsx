@@ -4,7 +4,7 @@ import { cloneElement, isValidElement, lazy, Suspense, useEffect, useMemo, useRe
 import { Zap } from 'lucide-react'
 import api from '../../services/api'
 import type { ProductTriggerScope } from '../../api/productWebhooks'
-import { useWorkflowStore } from '../../stores/useWorkflowStore'
+import { useWorkspaceViewTargetStore } from '../../stores/useWorkspaceViewTargetStore'
 import { TriggerDeliveryHistoryPanel } from './TriggerDeliveryHistoryPanel'
 import type { WorkflowScope } from '../scheduler/scheduleRuns/helpers'
 import { ScheduleStatusPills, type ScheduleStatusSnapshot } from '../scheduler/scheduleRuns/ScheduleStatusPills'
@@ -78,7 +78,7 @@ export function AutomationHubPanel({
   const [chatsRefreshToken, setChatsRefreshToken] = useState(0)
   const [functionsRefreshToken, setFunctionsRefreshToken] = useState(0)
   const [functionsCounts, setFunctionsCounts] = useState<{ functions: number; running: number } | null>(null)
-  const workspaceViewTarget = useWorkflowStore(state => state.workspaceViewTarget)
+  const workspaceViewTarget = useWorkspaceViewTargetStore(state => state.workspaceViewTarget)
   const availableSections = useMemo(() => new Set<AutomationHubSection>([
     ...(incomingEnabled && !isWorkflow && productTriggerScope?.profileId === 'work' ? ['email' as const] : []),
     ...(chatContent ? ['chats' as const] : []),

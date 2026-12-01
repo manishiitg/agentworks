@@ -35,6 +35,7 @@ import {
   type WorkspaceViewId,
 } from '../components/workflow/workspaceViews'
 import { useAppStore } from './useAppStore'
+import { useWorkspaceViewTargetStore } from './useWorkspaceViewTargetStore'
 
 // The set of views lives in one place: components/workflow/workspaceViews.ts.
 export type WorkflowWorkspaceView = WorkspaceViewId | null
@@ -932,7 +933,8 @@ export const useWorkflowStore = create<WorkflowStore>()(
         const resolvedTarget = target?.trim() || automationTarget
         const kind = getWorkspaceView(resolvedView).kind
         if (resolvedTarget) {
-          set(state => ({ workspaceViewTarget: { view: resolvedView, target: resolvedTarget, token: (state.workspaceViewTarget?.token ?? 0) + 1 } }))
+          useWorkspaceViewTargetStore.getState().setWorkspaceViewTarget(resolvedView, resolvedTarget)
+          set({ workspaceViewTarget: useWorkspaceViewTargetStore.getState().workspaceViewTarget })
         }
         if (kind === 'preview' && isCanvasView(resolvedView)) {
           const presetId = useGlobalPresetStore.getState().activePresetIds.workflow ?? get()._currentPresetId
@@ -951,7 +953,8 @@ export const useWorkflowStore = create<WorkflowStore>()(
       refreshWorkspaceView: (target?: string) => {
         const view = get().workflowWorkspaceView ?? get().lastCanvasView
         if (target && target.trim()) {
-          set(state => ({ workspaceViewTarget: { view, target: target.trim(), token: (state.workspaceViewTarget?.token ?? 0) + 1 } }))
+          useWorkspaceViewTargetStore.getState().setWorkspaceViewTarget(view, target.trim())
+          set({ workspaceViewTarget: useWorkspaceViewTargetStore.getState().workspaceViewTarget })
         }
         set(state => ({ workspaceViewRefreshToken: state.workspaceViewRefreshToken + 1 }))
         // The report view keeps its HTML in its own state and listens for this.
