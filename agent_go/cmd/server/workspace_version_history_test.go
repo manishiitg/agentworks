@@ -278,16 +278,25 @@ func TestVersionHistoryPrivateOnlineBackup(t *testing.T) {
 }
 
 func TestVersionHistoryBackupEnableRetriesNewRepoPush(t *testing.T) {
-	_, projectDir := setupCrewWorkspace(t, "owner")
+	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("AUTH_SECRET", "vh-retry-secret")
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
+	f, _ := newExternalCrewCommandFixture(t)
+	projectDir := filepath.Join(f.docs, externalCommandCrewRoot)
 	writeFile(t, filepath.Join(projectDir, "notes.md"), "Initial note\n")
 
-	origConn := projectGitHubConnection
+	const connection = "33333333333333333333333333333333"
+	f.write(t, externalCommandCrewSettings+"/workflow.json", `{"id":"team","created_by":"owner","capabilities":{"github_connection_id":"`+connection+`"}}`)
+	if err := writeGitHubRecord("owner", githubAccountRecord{ID: connection, Login: "alex-owner", SecretName: "FIXTURE_VH_GH"}); err != nil {
+		t.Fatal(err)
+	}
+
 	origToken := githubTokenValue
 	origCreate := versionHistoryCreateGitHubRepo
 	origPush := workspaceGitDeliveryRunForTest
 	origDelays := versionHistoryPushRetryDelays
 	t.Cleanup(func() {
-		projectGitHubConnection = origConn
 		githubTokenValue = origToken
 		versionHistoryCreateGitHubRepo = origCreate
 		workspaceGitDeliveryRunForTest = origPush
@@ -295,9 +304,6 @@ func TestVersionHistoryBackupEnableRetriesNewRepoPush(t *testing.T) {
 	})
 
 	versionHistoryPushRetryDelays = []time.Duration{time.Millisecond, time.Millisecond}
-	projectGitHubConnection = func(_ context.Context, _, _ string) (*githubAccountRecord, error) {
-		return &githubAccountRecord{ID: "gh-1", Login: "alex-owner"}, nil
-	}
 	githubTokenValue = func(rec *githubAccountRecord) string { return "fixture-vh-token" }
 	versionHistoryCreateGitHubRepo = func(_ context.Context, _, name string) (string, bool, error) {
 		return "alex-owner/" + name, true, nil
