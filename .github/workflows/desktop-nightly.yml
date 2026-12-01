@@ -1,0 +1,93 @@
+name: Desktop nightly
+
+# One Mac nightly build a day, only when main changed since the last nightly.
+# Nightlies are pre-releases offered only to apps with "Get Nightly Builds"
+# ticked; tagged vX.Y.Z releases stay a manual scripts/desktop-release.sh run.
+on:
+  schedule:
+    - cron: '0 21 * * *' # 02:30 India time
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: desktop-nightly
+  cancel-in-progress: false
+
+jobs:
+  nightly:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Decide whether main changed
+        id: plan
+        run: |
+          git fetch --tags --force origin
+          head="$(git rev-parse HEAD)"
+          last_nightly="$(git tag --list 'nightly-*' --sort=-creatordate | head -n 1)"
+          if [[ -n "$last_nightly" && "$(git rev-list -n 1 "$last_nightly")" == "$head" ]]; then
+            echo "[NIGHTLY] event=skipped reason=main_unchanged tag=$last_nightly head=$head"
+            echo "build=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          latest="$(gh release list --exclude-pre-releases --exclude-drafts --limit 1 --json tagName --jq '.[0].tagName')"
+          [[ "$latest" =~ ^v([0-9]+)\.([0-9]+)\.([0-9]+)$ ]] || { echo "no stable release found: $latest"; exit 1; }
+          version="${BASH_REMATCH[1]}.${BASH_REMATCH[2]}.$((BASH_REMATCH[3] + 1))-nightly.$(date -u +%Y%m%d%H%M)"
+          since="${last_nightly:-$latest}"
+          {
+            echo "## What's new"
+            echo
+            git log --no-merges --pretty=format:'- %s' -n 5 "$since..HEAD" | sed -E 's/ \([^()]*(#[0-9]|PLAT-[0-9])[^()]*\)$//'
+            echo
+            total="$(git rev-list --no-merges --count "$since..HEAD")"
+            if (( total > 5 )); then echo "- and $((total - 5)) more"; fi
+            echo
+            echo "Nightly build nightly-$version, built from main $head. Nightly builds may be unstable."
+            echo
+            echo "To get nightly builds, tick **Get Nightly Builds** in the AgentWorks menu. Untick it to go back to releases with the next release."
+          } > "$RUNNER_TEMP/notes.md"
+          echo "[NIGHTLY] event=planned version=$version head=$head since=$since"
+          echo "build=true" >> "$GITHUB_OUTPUT"
+          echo "tag=nightly-$version" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Tag main and start the Mac build
+        if: steps.plan.outputs.build == 'true'
+        id: build
+        run: |
+          tag="${{ steps.plan.outputs.tag }}"
+          git tag "$tag" HEAD
+          # A tag pushed with this token does not start Desktop DMG on its own; dispatch it on the tag.
+          git push origin "refs/tags/$tag"
+          gh workflow run desktop-release.yml --ref "$tag"
+          run_id=""
+          for _ in $(seq 1 30); do
+            sleep 10
+            run_id="$(gh run list --workflow desktop-release.yml --branch "$tag" --limit 1 --json databaseId --jq '.[0].databaseId')"
+            [[ -n "$run_id" ]] && break
+          done
+          [[ -n "$run_id" ]] || { echo "Desktop DMG run for $tag did not start"; exit 1; }
+          echo "run_id=$run_id" >> "$GITHUB_OUTPUT"
+          gh run watch "$run_id" --exit-status --interval 60
+
+      - name: Add notes and keep the newest 7 nightlies
+        if: steps.plan.outputs.build == 'true'
+        run: |
+          tag="${{ steps.plan.outputs.tag }}"
+          gh release edit "$tag" --title "${{ steps.plan.outputs.version }} nightly" --notes-file "$RUNNER_TEMP/notes.md" --prerelease --latest=false
+          echo "[NIGHTLY] event=published tag=$tag run=${{ steps.build.outputs.run_id }}"
+          old="$(gh release list --limit 200 --json tagName,isPrerelease --jq '.[] | select(.isPrerelease) | .tagName' |
+            grep -E '^nightly-[0-9]+\.[0-9]+\.[0-9]+-nightly\.[0-9]+$' | sort -V | head -n -7 || true)"
+          for t in $old; do
+            gh release delete "$t" --cleanup-tag --yes || echo "warning: could not remove $t"
+          done
