@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/manishiitg/coding-agent-loop/agent_go/internal/livefeed"
 )
 
 func drainNotifyQueue() {
@@ -50,21 +52,12 @@ func TestNotifyMacRelayTurnTransitionsAndWebOnly(t *testing.T) {
 	default:
 	}
 
-	// Transition running -> idle enqueues a finished webOnly notification pointing at mobile chat.
+	// Transition running -> idle must NOT enqueue a finished push (avoids buzzing the phone on every Mac turn).
 	notifyMacRelayTurn("owner-1", "proj-alpha", "conv-1", "running", "idle")
 	select {
-	case job := <-notifyQueue:
-		if job.event != notifyEventFinished {
-			t.Fatalf("event = %q, want %q", job.event, notifyEventFinished)
-		}
-		if len(job.direct) != 1 || !job.direct[0].webOnly {
-			t.Fatalf("expected single webOnly direct target, got %+v", job.direct)
-		}
-		if job.direct[0].msg.Route != "/projects/proj-alpha?mobile_tab=chat" {
-			t.Fatalf("route = %q, want /projects/proj-alpha?mobile_tab=chat", job.direct[0].msg.Route)
-		}
-	case <-time.After(time.Second):
-		t.Fatal("expected finished notification on running -> idle")
+	case extra := <-notifyQueue:
+		t.Fatalf("unexpected finished notification on running -> idle: %+v", extra)
+	default:
 	}
 
 	// Idle -> idle sends nothing.
@@ -75,10 +68,13 @@ func TestNotifyMacRelayTurnTransitionsAndWebOnly(t *testing.T) {
 	default:
 	}
 
-	// Verify notifySend skips Mac devices when webOnly=true and respects NeedsMeOff.
+	// Verify notifySend skips Mac devices and desktop livefeed sound alerts when webOnly=true, and respects NeedsMeOff.
 	const macDevice = "mac-device-1"
 	ch, stop := notifyStreamListen(macDevice)
 	defer stop()
+	sub := livefeed.Default.Subscribe()
+	defer livefeed.Default.Unsubscribe(sub)
+	sub.Drain()
 
 	if err := writeNotifyRecord(notifyRecord{
 		UserID: "owner-1",
@@ -104,6 +100,9 @@ func TestNotifyMacRelayTurnTransitionsAndWebOnly(t *testing.T) {
 	case got := <-ch:
 		t.Fatalf("webOnly direct notification leaked to Mac stream: %+v", got)
 	default:
+	}
+	if notices, _ := sub.Drain(); len(notices) != 0 {
+		t.Fatalf("webOnly direct notification leaked sound_alert to livefeed: %+v", notices)
 	}
 
 	// When webOnly=false and NeedsMeOff=true, Needs-you is suppressed even for Mac devices.
@@ -156,6 +155,9 @@ func TestNotifyMacRelayTurnTransitionsAndWebOnly(t *testing.T) {
 		}
 	case <-time.After(time.Second):
 		t.Fatal("expected Mac device to receive non-webOnly needs_you notification")
+	}
+	if notices, _ := sub.Drain(); len(notices) == 0 || notices[0].Kind != livefeed.SoundAlert {
+		t.Fatalf("expected non-webOnly direct needs_you notification to emit sound_alert, got %+v", notices)
 	}
 }
 

@@ -4,6 +4,7 @@ import { reportNotifyFocus } from '../services/notifications'
 import { liveFeed } from '../services/liveFeed'
 import {
   initNotificationSoundUnlock,
+  isAgentWorksForeground,
   loadNotificationSoundPrefs,
   normalizeSoundEvent,
   playAlertSound,
@@ -13,7 +14,7 @@ import {
 /**
  * Reports the native notification-active state on desktop (visible on Mac), or the focused
  * visible chat on the website. Also plays distinct alert chimes from livefeed, Electron IPC,
- * and Service Worker messages — only while AgentWorks is not focused in front.
+ * and Service Worker messages — silent whenever AgentWorks is already visible/focused in front.
  */
 export function useNotifyFocus() {
   const session = useChatStore(state => (state.activeTabId ? state.chatTabs[state.activeTabId]?.sessionId : null) || null)
@@ -56,9 +57,9 @@ export function useNotifyFocus() {
   // Play chimes from livefeed (works even without OS/Web Push), Electron IPC, and Service Worker.
   useEffect(() => {
     const maybePlay = (rawEvent?: string, alertSession?: string, viaOsNotification = false) => {
-      // Stay silent while the person is looking at AgentWorks (window focused and visible).
-      // Plays when they're in another Mac app, another browser tab, or when AgentWorks is hidden/minimized.
-      if (document.hasFocus() && document.visibilityState === 'visible') return
+      // Stay silent while AgentWorks is visible in front (including Mac window visible on screen).
+      // Plays when hidden/minimized on Mac, or in another browser tab/app on the web.
+      if (isAgentWorksForeground()) return
       const event = normalizeSoundEvent(rawEvent)
       const dedupeKey = alertSession ? `${alertSession}:${event}` : undefined
       playAlertSound(event, { dedupeKey, viaOsNotification })

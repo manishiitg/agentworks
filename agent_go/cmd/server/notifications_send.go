@@ -192,8 +192,12 @@ func (api *StreamingAPI) notifySend(ctx context.Context, job notifyJob) {
 				log.Printf("[NOTIFY] user=%s event=%s session=%s result=skipped reason=needs_me_off", logUsernameForUserID(d.user), job.event, job.session)
 				continue
 			}
-			// Always emit a lightweight in-app sound alert to the user's live stream, even when OS/Web Push is off.
-			livefeed.Default.PublishSoundAlert(d.user, job.session, "", job.event)
+			// Emit a lightweight in-app sound alert to the user's live stream for regular direct alerts
+			// (e.g. Team Needs-you cards), even when OS/Web Push is off. Skip webOnly Mac-relay jobs so
+			// desktop browser tabs sitting behind the Mac app do not chime for local Mac turns.
+			if !d.webOnly {
+				livefeed.Default.PublishSoundAlert(d.user, job.session, "", job.event)
+			}
 			if err != nil {
 				continue
 			}
@@ -458,30 +462,23 @@ func crewProjectDisplayName(ctx context.Context, project string) string {
 	return firstNonEmptyTrimmed(manifest.Identity.Name, manifest.Title)
 }
 
-// notifyMacRelayTurn notifies the owner's web/phone devices when a relayed Mac agent needs approval or finishes a turn.
-// Payloads carry only project name and state, never chat or code text; Mac devices are skipped to avoid duplicate local alerts.
+// notifyMacRelayTurn notifies the owner's web/phone devices when a relayed Mac agent needs approval.
+// Finished turns are intentionally not pushed here (they appear in Recently finished without buzzing a phone
+// while the person is already working at their Mac). Payloads carry only project name and state, never chat
+// or code text; Mac devices are skipped to avoid duplicate local alerts.
 func notifyMacRelayTurn(owner, project, conversation, prevState, nextState string) {
 	if IsLocalMode() || owner == "" || project == "" || conversation == "" {
 		return
 	}
-	var event, title, body, mobileTab string
-	projectName := firstNonEmptyTrimmed(crewProjectDisplayName(context.Background(), project), "Your Mac agent")
-	switch {
-	case nextState == "waiting" && prevState != "waiting":
-		event = notifyEventNeedsYou
-		title = projectName + " needs you"
-		body = "Waiting for your approval on your Mac."
-		mobileTab = "needs"
-	case prevState == "running" && nextState == "idle":
-		event = notifyEventFinished
-		title = projectName + " finished"
-		body = "Tap to open on your phone."
-		mobileTab = "chat"
-	default:
+	if nextState != "waiting" || prevState == "waiting" {
 		return
 	}
+	projectName := firstNonEmptyTrimmed(crewProjectDisplayName(context.Background(), project), "Your Mac agent")
+	event := notifyEventNeedsYou
+	title := projectName + " needs you"
+	body := "Waiting for your approval on your Mac."
 	session := crewChatSessionID(project, conversation)
-	route := "/projects/" + url.PathEscape(project) + "?mobile_tab=" + mobileTab
+	route := "/projects/" + url.PathEscape(project) + "?mobile_tab=needs"
 	notifyEnqueue(notifyJob{
 		event:   event,
 		session: session,
