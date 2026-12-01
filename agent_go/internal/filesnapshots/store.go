@@ -178,6 +178,7 @@ type storeState struct {
 	lastPrune atomic.Int64
 	limit     fileLimitCache
 	repos     repoReads
+	loose     looseWalkCache
 }
 
 // ErrWarming means the background index build (Warm) holds this Crew's gate;
@@ -926,6 +927,32 @@ func (s Store) compare(ctx context.Context, r Record, file string, allow func(st
 	return s.compareRaw(ctx, r, file, allow)
 }
 
+// skippedSummary computes the caller-authorized skipped list (capped at 50 examples),
+// total skipped count, and uncaptured-changes count purely from the saved record.
+func skippedSummary(r Record, allow func(string) bool) (visible []string, count int, uncaptured int) {
+	skipped := map[string]bool{}
+	for _, p := range r.Skipped {
+		skipped[p] = true
+	}
+	for p := range skipped {
+		if allow(p) && !sizeOnlyOmission(r, p) {
+			visible = append(visible, p)
+			before, after := r.BeforeSkippedState[p], r.AfterSkippedState[p]
+			if before == "" || after == "" || before != after {
+				uncaptured++
+			}
+		}
+	}
+	sort.Strings(visible)
+	count = len(visible)
+	// The full list remains in the private record and filter above. Cards
+	// need a count and bounded examples, not megabytes of skipped paths.
+	if len(visible) > 50 {
+		visible = visible[:50]
+	}
+	return visible, count, uncaptured
+}
+
 func (s Store) compareRaw(ctx context.Context, r Record, file string, allow func(string) bool) (Comparison, error) {
 	out := Comparison{Record: r, Changes: []Change{}, Note: "Changes observed during this turn; other chats or editors may also have changed these files. Undo is not available."}
 	if r.Status != "complete" && r.Status != "partial" {
@@ -945,26 +972,10 @@ func (s Store) compareRaw(ctx context.Context, r Record, file string, allow func
 		}
 	}
 	sort.Strings(out.NewRepos)
+	out.Record.Skipped, out.SkippedCount, out.UncapturedChanges = skippedSummary(r, allow)
 	skipped := map[string]bool{}
 	for _, p := range r.Skipped {
 		skipped[p] = true
-	}
-	out.Record.Skipped = nil
-	for p := range skipped {
-		if allow(p) && !sizeOnlyOmission(r, p) {
-			out.Record.Skipped = append(out.Record.Skipped, p)
-			before, after := r.BeforeSkippedState[p], r.AfterSkippedState[p]
-			if before == "" || after == "" || before != after {
-				out.UncapturedChanges++
-			}
-		}
-	}
-	sort.Strings(out.Record.Skipped)
-	out.SkippedCount = len(out.Record.Skipped)
-	// The full list remains in the private record and filter above. Cards
-	// need a count and bounded examples, not megabytes of skipped paths.
-	if len(out.Record.Skipped) > 50 {
-		out.Record.Skipped = out.Record.Skipped[:50]
 	}
 	for _, p := range r.Omitted {
 		skipped[p] = true

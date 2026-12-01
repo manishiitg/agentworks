@@ -70,6 +70,21 @@ func conversationRoleTurnCount(history []conversationRoleEntry) int {
 	return count
 }
 
+func rawMessageUserTurnCount(history []json.RawMessage) int {
+	count := 0
+	for _, raw := range history {
+		var entry conversationRoleEntry
+		if json.Unmarshal(raw, &entry) != nil {
+			continue
+		}
+		switch strings.TrimSpace(strings.ToLower(entry.Role)) {
+		case "human", "user":
+			count++
+		}
+	}
+	return count
+}
+
 // conversationOverwriteWouldLoseTurnsFromBytes checks whether writing next over
 // existingRaw would drop user turns, decoding only each message's role field.
 func conversationOverwriteWouldLoseTurnsFromBytes(existingRaw []byte, next []llmtypes.MessageContent) (bool, int, int) {

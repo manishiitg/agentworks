@@ -78,14 +78,15 @@ func (api *StreamingAPI) rememberResumeHistorySourceLocked(session string, targe
 	source.target = *target
 	source.target.History = nil
 	source.target.source = nil
-	if target.Base > 0 {
-		// A window was read from this exact file version, so its rows are the
-		// file's last rows: the next save appends after them. The full writer
-		// would instead re-read and re-merge the whole file.
+	if source.log != nil {
+		// Any jsonl-v1 conversation read at this exact file version (whether a
+		// recent window or the full transcript) has a known persisted tail: the
+		// next save appends after it instead of re-reading and rewriting the
+		// entire file.
 		source.persistedBody = len(chatHistoryBody(target.History))
 		source.persistedSystem = len(target.History) > 0 && target.History[0].Role == llmtypes.ChatMessageTypeSystem
 		source.persistedTurns = target.BaseTurns + visibleResumeUserCount(target.History)
-		source.prefixStable = source.log != nil && appendableHistoryShape(target.History)
+		source.prefixStable = appendableHistoryShape(target.History)
 	}
 	if api.resumeHistorySources == nil {
 		api.resumeHistorySources = map[string]*resumeHistorySource{}
@@ -130,14 +131,24 @@ func (api *StreamingAPI) rememberWrittenResumeHistory(user, session, path string
 	api.conversationMux.Lock()
 	defer api.conversationMux.Unlock()
 	old := api.resumeHistorySources[session]
-	if old == nil || old.user != user || strings.TrimSpace(old.path) != strings.TrimSpace(path) {
-		return
+	workspace := ""
+	if old != nil {
+		if old.user != user || strings.TrimSpace(old.path) != strings.TrimSpace(path) {
+			return
+		}
+		workspace = old.workspace
 	}
-	next := statResumeHistory(user, old.workspace, path)
+	next := statResumeHistory(user, workspace, path)
 	if next == nil {
 		return
 	}
-	next.target = old.target
+	if old != nil {
+		next.target = old.target
+	} else if next.log == nil {
+		// Only seed a fresh source without a prior product resume target when
+		// backed by a jsonl-v1 log that can actually use tail-append.
+		return
+	}
 	next.target.Runtime = runtime
 	next.persistedBody = len(chatHistoryBody(history))
 	next.persistedSystem = len(history) > 0 && history[0].Role == llmtypes.ChatMessageTypeSystem
@@ -147,6 +158,12 @@ func (api *StreamingAPI) rememberWrittenResumeHistory(user, session, path string
 		next.persistedTurns = visibleResumeUserCount(history)
 	}
 	next.prefixStable = next.log != nil && appendableHistoryShape(history)
+	if api.conversationHistory == nil {
+		api.conversationHistory = map[string][]llmtypes.MessageContent{}
+	}
+	if api.resumeHistorySources == nil {
+		api.resumeHistorySources = map[string]*resumeHistorySource{}
+	}
 	api.conversationHistory[session] = history
 	api.resumeHistorySources[session] = next
 }

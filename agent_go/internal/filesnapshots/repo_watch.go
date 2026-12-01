@@ -3,10 +3,13 @@ package filesnapshots
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
 	"time"
+
+	"golang.org/x/sync/singleflight"
 )
 
 // RepoWatch tells a reply's capture which checkouts may have changed since it
@@ -24,6 +27,46 @@ type RepoWatch interface {
 	// Settle returns once the changes made so far are counted, so an edit
 	// just before a boundary is never missed.
 	Settle()
+}
+
+// LooseWatch is an optional RepoWatch extension reporting a monotonic token
+// that advances whenever any file outside known Git checkouts, the root
+// .gitignore, or the project's checkout layout may have changed.
+type LooseWatch interface {
+	LooseToken() (token uint64, ok bool)
+}
+
+type looseWalkCache struct {
+	mu        sync.Mutex
+	token     uint64
+	ignoreSig string
+	dirs      []string
+	loose     []string
+	at        time.Time
+	valid     bool
+	flight    singleflight.Group
+}
+
+func (s Store) reusedLooseWalk(token uint64, ignoreSig string) (dirs, loose []string, ok bool) {
+	c := &s.state().loose
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !c.valid || c.token != token || c.ignoreSig != ignoreSig || time.Since(c.at) > repoReuseFor {
+		return nil, nil, false
+	}
+	return slices.Clone(c.dirs), slices.Clone(c.loose), true
+}
+
+func (s Store) rememberLooseWalk(token uint64, ignoreSig string, dirs, loose []string) {
+	c := &s.state().loose
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.token = token
+	c.ignoreSig = ignoreSig
+	c.dirs = slices.Clone(dirs)
+	c.loose = slices.Clone(loose)
+	c.at = time.Now()
+	c.valid = true
 }
 
 // A checkout unchanged this long is read again anyway, so a missed event heals.

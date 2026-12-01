@@ -95,11 +95,68 @@ func (s Store) compareReview(ctx context.Context, records []Record, file, key st
 					seenIncomplete[root] = true
 				}
 			}
-			if err := add(b, a, nil, -1, nil, func(p string) bool { _, repo := savedRoot(p, r.Review.Roots); return !repo && allow(p) }); err != nil {
-				return out, err
+			// Run one base comparison for (b, a) and partition loose paths + any
+			// spans that share the same (b, a) trees instead of spawning separate
+			// git diff subprocesses for every span.
+			needBase := len(checkoutID) == 0 || matchesCheckout(nil, checkoutID[0])
+			if !needBase {
+				for i := range r.Review.Spans {
+					span := r.Review.Spans[i]
+					label := span.Checkout
+					if span.Before == b && span.After == a && matchesCheckout(&label, checkoutID[0]) {
+						needBase = true
+						break
+					}
+				}
+			}
+			var baseComparison Comparison
+			if needBase {
+				basePart := r
+				basePart.Before, basePart.After, basePart.NewRepos, basePart.GoneRepos = b, a, nil, nil
+				basePart.Omitted = append([]string{}, r.Omitted...)
+				baseComparison, err = s.compareRaw(ctx, basePart, "", allow)
+				if err != nil {
+					return out, err
+				}
+			}
+			if len(checkoutID) == 0 || matchesCheckout(nil, checkoutID[0]) {
+				for _, change := range baseComparison.Changes {
+					if _, repo := savedRoot(change.Path, r.Review.Roots); !repo {
+						change.Key = digest(r.ID + ":-1:" + change.Path)
+						change.Checkout = nil
+						change.At = r.StartedAt.UTC().Format("2006-01-02T15:04:05Z")
+						out.versions[change.Key] = savedVersion{baseComparison.Record.Before, baseComparison.Record.After, change.Path}
+						out.Changes = append(out.Changes, change)
+					}
+				}
 			}
 			for i, span := range r.Review.Spans {
 				label := span.Checkout
+				if len(checkoutID) > 0 && !matchesCheckout(&label, checkoutID[0]) {
+					continue
+				}
+				if span.Before == b && span.After == a {
+					var spanSkipped map[string]bool
+					if len(span.Skipped) > 0 {
+						spanSkipped = make(map[string]bool, len(span.Skipped))
+						for _, p := range span.Skipped {
+							spanSkipped[p] = true
+						}
+					}
+					for _, change := range baseComparison.Changes {
+						if spanSkipped[change.Path] {
+							continue
+						}
+						if root, repo := savedRoot(change.Path, r.Review.Roots); repo && root == label.Root {
+							change.Key = digest(r.ID + ":" + fmt.Sprint(i) + ":" + change.Path)
+							change.Checkout = &label
+							change.At = r.StartedAt.UTC().Format("2006-01-02T15:04:05Z")
+							out.versions[change.Key] = savedVersion{baseComparison.Record.Before, baseComparison.Record.After, change.Path}
+							out.Changes = append(out.Changes, change)
+						}
+					}
+					continue
+				}
 				if err := add(span.Before, span.After, &label, i, span.Skipped, func(p string) bool {
 					root, repo := savedRoot(p, r.Review.Roots)
 					return repo && root == label.Root && allow(p)
@@ -108,14 +165,12 @@ func (s Store) compareReview(ctx context.Context, records []Record, file, key st
 				}
 			}
 		}
-		// Skipped counts are computed once per reply, independent of spans.
-		partial, err := s.compareRaw(ctx, r, "", allow)
-		if err != nil {
-			return out, err
-		}
-		out.UncapturedChanges += partial.UncapturedChanges
-		out.SkippedCount += partial.SkippedCount
-		out.Record.Skipped = append(out.Record.Skipped, partial.Record.Skipped...)
+		// Skipped counts are computed once per reply, independent of spans, without
+		// spawning another git diff subprocess.
+		visibleSkipped, skippedCount, uncapturedChanges := skippedSummary(r, allow)
+		out.UncapturedChanges += uncapturedChanges
+		out.SkippedCount += skippedCount
+		out.Record.Skipped = append(out.Record.Skipped, visibleSkipped...)
 		if r.Status == "partial" {
 			out.Record.Status = "partial"
 		}

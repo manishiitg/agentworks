@@ -248,7 +248,7 @@ func (api *StreamingAPI) bindCrewSnapshotCompletion(executionID string, sequence
 // after-capture finishes so the card renders from the event with no request.
 // It uses the same path rules as the compare op (hidden and caller-private
 // paths are never listed); the PR lookup stays a lazy request.
-func replyFileSummary(ctx context.Context, store filesnapshots.Store, roots crewroot.Roots, id string) (map[string]any, bool) {
+func replyFileSummary(ctx context.Context, store filesnapshots.Store, roots crewroot.Roots, id string, warm ...string) (map[string]any, bool) {
 	prefix := ""
 	if roots.SeparateFiles() {
 		prefix = crewroot.FilesSegment + "/"
@@ -263,6 +263,18 @@ func replyFileSummary(ctx context.Context, store filesnapshots.Store, roots crew
 	}
 	totals := reviewSummary(comparison)
 	groups := filesnapshots.GroupChanges(ctx, roots.Files, comparison.Changes, comparison.NewRepos, allow)
+	// Pre-warm the owner's saved-compare and reply-group caches so the card
+	// mount fetch immediately after completion hits in 0 ms.
+	if len(warm) >= 2 && warm[0] != "" && warm[1] != "" {
+		owner := roots.Owner
+		if owner == "" && IsLocalMode() {
+			owner = "default"
+		}
+		if owner != "" {
+			warmSavedCompareCache(warm[0], []string{owner, warm[1], prefix, "false", "", "", "", id}, comparison)
+			storeReplyGroupCacheEntry(replyGroupCacheKey(owner, roots.Files, comparison), groups, time.Now())
+		}
+	}
 	for i := range groups {
 		if groups[i].Root != "" {
 			groups[i].Root = prefix + groups[i].Root
@@ -430,7 +442,7 @@ func (api *StreamingAPI) publishCrewSnapshot(snapshot *crewTurnSnapshot, roots c
 	fields["source_label"], fields["source_agent"] = snapshot.sourceLabel, snapshot.sourceAgent
 	summaryStarted := time.Now()
 	summaryCtx, cancelSummary := context.WithTimeout(context.Background(), 5*time.Second)
-	summary, ok := replyFileSummary(summaryCtx, snapshot.store, roots, record.ID)
+	summary, ok := replyFileSummary(summaryCtx, snapshot.store, roots, record.ID, snapshot.sessionID, snapshot.root)
 	cancelSummary()
 	// This owning-chat notice contains no repository/path/count. File-scoped
 	// compare/history still require saved, authorized witnesses for details.

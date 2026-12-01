@@ -12,7 +12,7 @@ import (
 )
 
 const (
-	savedCompareCacheTTL        = 15 * time.Minute
+	savedCompareCacheTTL        = 60 * time.Minute
 	savedCompareCacheMaxEntries = 512
 )
 
@@ -55,6 +55,31 @@ func savedCompareSlot(sessionID string) chan struct{} {
 		savedCompareGate.chats[sessionID] = slot
 	}
 	return slot
+}
+
+func warmSavedCompareCache(sessionID string, key []string, comparison filesnapshots.Comparison) {
+	if sessionID == "" {
+		return
+	}
+	cacheKey := sessionID + "\x00" + strings.Join(key, "\x00")
+	now := time.Now()
+	savedCompareGate.mu.Lock()
+	for k, cached := range savedCompareGate.cache {
+		if now.After(cached.expires) {
+			delete(savedCompareGate.cache, k)
+		}
+	}
+	if len(savedCompareGate.cache) >= savedCompareCacheMaxEntries {
+		for k := range savedCompareGate.cache {
+			delete(savedCompareGate.cache, k)
+			break
+		}
+	}
+	savedCompareGate.cache[cacheKey] = savedCompareCacheEntry{
+		comparison: cloneSavedComparison(comparison),
+		expires:    now.Add(savedCompareCacheTTL),
+	}
+	savedCompareGate.mu.Unlock()
 }
 
 // compareSavedOnce runs one comparison for this chat; key must name everything the result depends on, the person

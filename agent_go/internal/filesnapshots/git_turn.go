@@ -6,6 +6,8 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/sha1"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -15,9 +17,11 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 )
@@ -44,9 +48,17 @@ type gitTurnRepo struct {
 	gitDir string
 }
 type turnBlob struct {
-	mode string
-	data []byte
-	oid  string
+	mode   string
+	data   []byte
+	oid    string
+	inline bool // write data inline via fast-import even when oid is precomputed
+}
+
+func gitBlobOID(data []byte) string {
+	h := sha1.New()
+	_, _ = fmt.Fprintf(h, "blob %d\x00", len(data))
+	_, _ = h.Write(data)
+	return hex.EncodeToString(h.Sum(nil))
 }
 
 // Reuse stored blob IDs without reading their bytes back out of private Git.
@@ -115,60 +127,104 @@ func (s Store) turnPaths(ctx context.Context, stats *CaptureStats) (dirs, loose 
 		stats.LimitReused = true
 		return cached, nil, nil
 	}
+	var (
+		looseToken uint64
+		looseOK    bool
+		ignoreSig  string
+	)
+	if lw, ok := s.Watch.(LooseWatch); ok {
+		s.Watch.Settle()
+		looseToken, looseOK = lw.LooseToken()
+		if looseOK {
+			ignoreSig = s.ignoreSignature()
+			if cachedDirs, cachedLoose, hit := s.reusedLooseWalk(looseToken, ignoreSig); hit {
+				return cachedDirs, cachedLoose, nil
+			}
+		}
+	}
 	walkStarted := time.Now()
 	defer func() { stats.WalkMS = time.Since(walkStarted).Milliseconds() }()
-	folderSet := s.layoutFolders()
-	ignored := s.ignoredFolders(ctx)
-	files, perFolder := 0, map[string]int{}
-	err = filepath.WalkDir(s.Root, func(p string, entry fs.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return walkErr
-		}
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		rel, err := filepath.Rel(s.Root, p)
-		if err != nil {
-			return err
-		}
-		rel = filepath.ToSlash(rel)
-		if p != s.Root && (excluded(rel, entry.IsDir()) || entry.IsDir() && ignored[rel]) {
-			if entry.IsDir() {
-				return filepath.SkipDir
+
+	type walkResult struct {
+		dirs     []string
+		loose    []string
+		deferred string
+		err      error
+	}
+	sfKey := "unwatched"
+	if looseOK {
+		sfKey = strconv.FormatUint(looseToken, 36) + "\x00" + ignoreSig
+	}
+	done := s.state().loose.flight.DoChan(sfKey, func() (any, error) {
+		walkCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+		defer cancel()
+		folderSet := s.layoutFolders()
+		ignored := s.ignoredFoldersWithLayout(walkCtx, folderSet)
+		var outDirs, outLoose []string
+		deferred := ""
+		files, perFolder := 0, map[string]int{}
+		walkErr := filepath.WalkDir(s.Root, func(p string, entry fs.DirEntry, wErr error) error {
+			if wErr != nil {
+				return wErr
 			}
-			return nil
-		}
-		if entry.IsDir() {
-			if _, err := os.Lstat(filepath.Join(p, ".git")); err == nil && !staleWorktreeLink(p) {
-				// Every checkout in the project counts, worktrees included:
-				// agents often edit a worktree while running from the project root.
-				dirs = append(dirs, p)
-				return filepath.SkipDir
-			} else if !os.IsNotExist(err) {
+			if err := walkCtx.Err(); err != nil {
 				return err
 			}
-		} else if validTurnPath(rel) {
-			files++
-			if top, _, nested := strings.Cut(rel, "/"); nested {
-				perFolder[top]++
+			rel, err := filepath.Rel(s.Root, p)
+			if err != nil {
+				return err
 			}
-			if len(loose) < maxTurnPaths {
-				loose = append(loose, rel)
-			} else {
-				stats.Deferred = "loose_file_limit"
+			rel = filepath.ToSlash(rel)
+			if p != s.Root && (excluded(rel, entry.IsDir()) || entry.IsDir() && ignored[rel]) {
+				if entry.IsDir() {
+					return filepath.SkipDir
+				}
+				return nil
 			}
+			if entry.IsDir() {
+				if _, err := os.Lstat(filepath.Join(p, ".git")); err == nil && !staleWorktreeLink(p) {
+					// Every checkout in the project counts, worktrees included:
+					// agents often edit a worktree while running from the project root.
+					outDirs = append(outDirs, p)
+					return filepath.SkipDir
+				} else if !os.IsNotExist(err) {
+					return err
+				}
+			} else if validTurnPath(rel) {
+				files++
+				if top, _, nested := strings.Cut(rel, "/"); nested {
+					perFolder[top]++
+				}
+				if len(outLoose) < maxTurnPaths {
+					outLoose = append(outLoose, rel)
+				} else {
+					deferred = "loose_file_limit"
+				}
+			}
+			return nil
+		})
+		if walkErr == nil {
+			s.rememberFileLimit(folderSet, outDirs, files, perFolder)
 		}
-		return nil
+		if deferred == "loose_file_limit" {
+			// An arbitrary prefix cannot be a trustworthy before/after boundary.
+			// Continue tracking checkouts, but omit loose files on this boundary.
+			outLoose = nil
+		} else if walkErr == nil && looseOK {
+			s.rememberLooseWalk(looseToken, ignoreSig, outDirs, outLoose)
+		}
+		return walkResult{dirs: outDirs, loose: outLoose, deferred: deferred, err: walkErr}, nil
 	})
-	if err == nil {
-		s.rememberFileLimit(folderSet, dirs, files, perFolder)
+	select {
+	case res := <-done:
+		wr := res.Val.(walkResult)
+		if wr.deferred != "" {
+			stats.Deferred = wr.deferred
+		}
+		return slices.Clone(wr.dirs), slices.Clone(wr.loose), wr.err
+	case <-ctx.Done():
+		return nil, nil, ctx.Err()
 	}
-	if stats.Deferred == "loose_file_limit" {
-		// An arbitrary prefix cannot be a trustworthy before/after boundary.
-		// Continue tracking checkouts, but omit loose files on this boundary.
-		loose = nil
-	}
-	return
 }
 
 // staleWorktreeLink: dir's .git is a linked-worktree file whose Git record is gone (its main checkout pruned or
@@ -195,9 +251,41 @@ func staleWorktreeLink(dir string) bool {
 // can hash the same uncommitted file on every reply. A touched-but-unchanged file
 // may remain a candidate; the private stat index decides whether bytes changed.
 func (s Store) turnCandidatePaths(ctx context.Context, dir, head string) ([]string, error) {
-	paths := map[string]bool{}
+	child, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	var (
+		mu       sync.Mutex
+		paths    = map[string]bool{}
+		firstErr error
+	)
+	recordErr := func(err error) {
+		if err == nil {
+			return
+		}
+		mu.Lock()
+		if firstErr == nil {
+			firstErr = err
+			cancel()
+		}
+		mu.Unlock()
+	}
+	addPath := func(p string) error {
+		mu.Lock()
+		defer mu.Unlock()
+		if firstErr != nil {
+			return firstErr
+		}
+		paths[p] = true
+		if len(paths) > maxTurnPaths {
+			firstErr = errTurnPathLimit
+			cancel()
+			return errTurnPathLimit
+		}
+		return nil
+	}
 	rawPaths := func(args ...string) error {
-		out, err := gitIn(ctx, s.Root, dir, args...).Output()
+		out, err := gitIn(child, s.Root, dir, args...).Output()
 		if err != nil {
 			return err
 		}
@@ -206,67 +294,77 @@ func (s Store) turnCandidatePaths(ctx context.Context, dir, head string) ([]stri
 			if rows[i][0] != ':' || i+1 >= len(rows) || len(rows[i+1]) == 0 {
 				return errors.New("invalid Git path metadata")
 			}
-			paths[string(rows[i+1])] = true
-			if len(paths) > maxTurnPaths {
-				return errTurnPathLimit
+			if err := addPath(string(rows[i+1])); err != nil {
+				return err
 			}
 		}
 		return nil
 	}
-	if err := rawPaths("diff-files", "--raw", "--no-renames", "--no-ext-diff", "--no-textconv", "-z", "--"); err != nil {
-		return nil, err
-	}
-	if head != "" {
-		if err := rawPaths("diff-index", "--cached", "--raw", "--no-renames", "--no-ext-diff", "--no-textconv", "-z", head, "--"); err != nil {
-			return nil, err
+
+	var wg sync.WaitGroup
+	wg.Add(3)
+	go func() {
+		defer wg.Done()
+		recordErr(rawPaths("diff-files", "--raw", "--no-renames", "--no-ext-diff", "--no-textconv", "-z", "--"))
+	}()
+	go func() {
+		defer wg.Done()
+		if head != "" {
+			recordErr(rawPaths("diff-index", "--cached", "--raw", "--no-renames", "--no-ext-diff", "--no-textconv", "-z", head, "--"))
+			return
 		}
-	} else {
-		out, err := gitIn(ctx, s.Root, dir, "ls-files", "-z").Output()
+		out, err := gitIn(child, s.Root, dir, "ls-files", "-z").Output()
 		if err != nil {
-			return nil, err
+			recordErr(err)
+			return
 		}
 		for _, p := range bytes.Split(out, []byte{0}) {
 			if len(p) > 0 {
-				paths[string(p)] = true
+				if err := addPath(string(p)); err != nil {
+					return
+				}
 			}
 		}
-	}
-	child, stop := context.WithCancel(ctx)
-	defer stop()
-	cmd := gitIn(child, s.Root, dir, "ls-files", "--others", "--exclude-standard", "-z")
-	pipe, err := cmd.StdoutPipe()
-	if err != nil {
-		return nil, err
-	}
-	if err := cmd.Start(); err != nil {
-		return nil, err
-	}
-	reader := bufio.NewReader(pipe)
-	var readErr error
-	for {
-		p, err := reader.ReadString(0)
+	}()
+	go func() {
+		defer wg.Done()
+		cmd := gitIn(child, s.Root, dir, "ls-files", "--others", "--exclude-standard", "-z")
+		pipe, err := cmd.StdoutPipe()
 		if err != nil {
-			if err != io.EOF {
-				readErr = err
+			recordErr(err)
+			return
+		}
+		if err := cmd.Start(); err != nil {
+			recordErr(err)
+			return
+		}
+		reader := bufio.NewReader(pipe)
+		var readErr error
+		for {
+			p, err := reader.ReadString(0)
+			if err != nil {
+				if err != io.EOF {
+					readErr = err
+				}
+				break
 			}
-			break
+			if err := addPath(strings.TrimSuffix(p, string([]byte{0}))); err != nil {
+				readErr = err
+				break
+			}
 		}
-		paths[strings.TrimSuffix(p, string([]byte{0}))] = true
-		if len(paths) > maxTurnPaths {
-			readErr = errTurnPathLimit
-			stop()
-			break
+		_ = pipe.Close()
+		waitErr := cmd.Wait()
+		if readErr != nil {
+			recordErr(readErr)
+		} else if waitErr != nil {
+			recordErr(waitErr)
 		}
+	}()
+	wg.Wait()
+	if firstErr != nil {
+		return nil, firstErr
 	}
-	_ = pipe.Close()
-	waitErr := cmd.Wait()
-	if readErr != nil {
-		return nil, readErr
-	}
-	if waitErr != nil {
-		return nil, waitErr
-	}
-
 	return turnKeys(paths), nil
 }
 
@@ -368,9 +466,24 @@ func (s Store) turnRepo(ctx context.Context, dir, root string) (gitTurnRepo, err
 	if err != nil {
 		return gitTurnRepo{}, err
 	}
-	dirty, err := s.turnCandidatePaths(ctx, dir, head)
-	if err != nil {
-		return gitTurnRepo{}, err
+	var (
+		dirty   []string
+		candErr error
+		remote  []byte
+		wg      sync.WaitGroup
+	)
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		dirty, candErr = s.turnCandidatePaths(ctx, dir, head)
+	}()
+	go func() {
+		defer wg.Done()
+		remote, _ = gitIn(ctx, s.Root, dir, "config", "--get", "remote.origin.url").Output()
+	}()
+	wg.Wait()
+	if candErr != nil {
+		return gitTurnRepo{}, candErr
 	}
 	branch := ""
 	if raw, readErr := os.ReadFile(filepath.Join(gitdir, "HEAD")); readErr == nil {
@@ -379,7 +492,6 @@ func (s Store) turnRepo(ctx context.Context, dir, root string) (gitTurnRepo, err
 			branch = "" // another kind of ref, or a detached commit
 		}
 	}
-	remote, _ := gitIn(ctx, s.Root, dir, "config", "--get", "remote.origin.url").Output()
 	repo := gitTurnRepo{Head: head, Dirty: dirty, gitDir: gitdir, Label: CheckoutLabel{ID: identity, Root: root, Name: filepath.Base(dir), Branch: branch, GitHubRepo: GitHubRepo(string(remote))}}
 	if repo.Label.Branch == "" && len(repo.Head) >= 8 {
 		repo.Label.Branch = "detached@" + repo.Head[:8]
@@ -413,7 +525,7 @@ func (s Store) writeTurnFiles(ctx context.Context, ref string, files map[string]
 	fmt.Fprintf(&input, "commit %s\ncommitter AgentWorks <history@example.com> 0 +0000\ndata 13\nReply changes\ndeleteall\n", ref)
 	for _, p := range turnKeys(files) {
 		b := files[p]
-		if b.oid != "" {
+		if b.oid != "" && !b.inline {
 			fmt.Fprintf(&input, "M %s %s %s\n", b.mode, b.oid, gitQuotePath(p))
 			continue
 		}
@@ -625,23 +737,52 @@ func (s Store) FinishGitTurn(ctx context.Context, execution string) (Record, err
 		for _, p := range start.Dirty {
 			dirty[p] = true
 		}
+		var cleanPaths []string
+		if start.Head != "" {
+			for _, p := range paths[root] {
+				full := turnPath(root, p)
+				if !validTurnPath(p) || !validTurnPath(full) || skipped[full] {
+					continue
+				}
+				if !dirty[p] {
+					cleanPaths = append(cleanPaths, p)
+				}
+			}
+		}
+		var committed map[string]committedFileResult
+		if len(cleanPaths) > 0 {
+			committed = s.committedTurnFiles(ctx, dir, start.Head, cleanPaths)
+		}
 		for _, p := range paths[root] {
 			full := turnPath(root, p)
 			if !validTurnPath(p) || !validTurnPath(full) || skipped[full] {
 				continue
 			}
+			a, exists := current[full]
 			b, present := previous[full]
 			if !dirty[p] && start.Head != "" {
-				b, present, err = s.committedTurnFile(ctx, dir, start.Head, p)
-				if err == nil && present {
-					b, err = s.importTurnBlob(ctx, b, &r.AfterCapture)
-				}
-				if err != nil {
+				res := committed[p]
+				if res.err != nil {
 					skipped[full] = true
 					continue
 				}
+				b, present = res.blob, res.present
+				if present && b.inline {
+					if exists && b.mode == a.mode && b.oid == a.oid {
+						// After-capture already holds this exact blob in private Git.
+						b.inline = false
+						b.data = nil
+					} else {
+						if r.AfterCapture.ImportedBytes+int64(len(b.data)) > maxImportBytes {
+							r.AfterCapture.BudgetSkipped++
+							skipped[full] = true
+							continue
+						}
+						r.AfterCapture.ImportedBytes += int64(len(b.data))
+						r.AfterCapture.Changed++
+					}
+				}
 			}
-			a, exists := current[full]
 			if present != exists || b.mode != a.mode || b.oid != a.oid {
 				changedRoots[root] = true
 			}
@@ -741,89 +882,220 @@ func (s Store) FinishGitTurn(ctx context.Context, execution string) (Record, err
 	return r, err
 }
 
-// A committed before-image not already in private Git is imported once. Dirty
-// files use the saved blob IDs directly and never enter this content path.
-func (s Store) importTurnBlob(ctx context.Context, b turnBlob, stats *CaptureStats) (turnBlob, error) {
-	if b.oid != "" {
-		return b, nil
-	}
-	if stats.ImportedBytes+int64(len(b.data)) > maxImportBytes {
-		stats.BudgetSkipped++
-		return turnBlob{}, errors.New("capture size limit exceeded")
-	}
-	cmd := s.command(ctx, "hash-object", "-w", "--stdin", "--no-filters")
-	cmd.Stdin = bytes.NewReader(b.data)
-	out, err := cmd.Output()
-	if err != nil {
-		return turnBlob{}, err
-	}
-	stats.ImportedBytes += int64(len(b.data))
-	stats.Changed++
-	return turnBlob{mode: b.mode, oid: strings.TrimSpace(string(out))}, nil
+type committedFileResult struct {
+	blob    turnBlob
+	present bool
+	err     error
 }
 
-// A clean path's committed bytes are a valid before-image only when Git does
-// not transform them in the worktree. Never turn a canonicalized blob into Undo.
-func (s Store) committedTurnFile(ctx context.Context, dir, head, p string) (turnBlob, bool, error) {
-	auto, _ := gitIn(ctx, s.Root, dir, "config", "--get", "core.autocrlf").Output()
-	if a := strings.TrimSpace(string(auto)); a != "" && a != "false" {
-		return turnBlob{}, false, errors.New("converted worktree bytes unavailable")
+// committedTurnFiles resolves clean paths' before-images from head in batched
+// Git calls per repo (instead of per-file subprocesses). A clean path's
+// committed bytes are a valid before-image only when Git does not transform
+// them in the worktree. Never turn a canonicalized blob into Undo.
+func (s Store) committedTurnFiles(ctx context.Context, dir, head string, paths []string) map[string]committedFileResult {
+	out := make(map[string]committedFileResult, len(paths))
+	if len(paths) == 0 {
+		return out
 	}
-	attrs, err := gitIn(ctx, s.Root, dir, "check-attr", "-z", "text", "eol", "ident", "filter", "working-tree-encoding", "--", p).Output()
-	if err != nil {
-		return turnBlob{}, false, err
-	}
-	fields := bytes.Split(attrs, []byte{0})
-	for i := 2; i < len(fields); i += 3 {
-		v := string(fields[i])
-		if v != "unspecified" && v != "unset" {
-			return turnBlob{}, false, errors.New("converted worktree bytes unavailable")
+	failAll := func(list []string, err error) {
+		for _, p := range list {
+			out[p] = committedFileResult{err: err}
 		}
 	}
-	return s.treeTurnFile(ctx, gitIn(ctx, s.Root, dir, "ls-tree", "-z", head, "--", p), func(oid string) *exec.Cmd { return gitIn(ctx, s.Root, dir, "cat-file", "blob", oid) })
-}
-func (s Store) treeTurnFile(ctx context.Context, list *exec.Cmd, blob func(string) *exec.Cmd) (turnBlob, bool, error) {
-	raw, err := list.Output()
+	auto, _ := gitIn(ctx, s.Root, dir, "config", "--get", "core.autocrlf").Output()
+	if a := strings.TrimSpace(string(auto)); a != "" && a != "false" {
+		failAll(paths, errors.New("converted worktree bytes unavailable"))
+		return out
+	}
+	attrCmd := gitIn(ctx, s.Root, dir, "check-attr", "-z", "--stdin", "text", "eol", "ident", "filter", "working-tree-encoding")
+	attrCmd.Stdin = strings.NewReader(strings.Join(paths, "\x00") + "\x00")
+	attrs, err := attrCmd.Output()
 	if err != nil {
-		return turnBlob{}, false, err
+		failAll(paths, err)
+		return out
 	}
-	if len(raw) == 0 {
-		return turnBlob{}, false, nil
+	fields := bytes.Split(attrs, []byte{0})
+	for i := 0; i+2 < len(fields); i += 3 {
+		v := string(fields[i+2])
+		if v != "unspecified" && v != "unset" {
+			out[string(fields[i])] = committedFileResult{err: errors.New("converted worktree bytes unavailable")}
+		}
 	}
-	meta, _, ok := strings.Cut(string(raw), "\t")
-	fields := strings.Fields(meta)
-	if !ok || len(fields) != 3 || fields[1] != "blob" {
-		return turnBlob{}, false, errors.New("not a regular blob")
+	okPaths := make([]string, 0, len(paths))
+	for _, p := range paths {
+		if _, failed := out[p]; !failed {
+			okPaths = append(okPaths, p)
+		}
 	}
-	check := s.command(ctx, "cat-file", "--batch-check=%(objecttype) %(objectsize)")
-	check.Stdin = strings.NewReader(fields[2] + "\n")
-	if out, e := check.Output(); e == nil {
-		cached := strings.Fields(string(out))
-		if len(cached) == 2 && cached[0] == "blob" {
-			if size, e := strconv.ParseInt(cached[1], 10, 64); e == nil && size <= MaxFileBytes {
-				return turnBlob{mode: fields[0], oid: fields[2]}, true, nil
+	if len(okPaths) == 0 {
+		return out
+	}
+
+	type treeEntry struct {
+		mode string
+		oid  string
+	}
+	entries := make(map[string]treeEntry, len(okPaths))
+	var uniqueOIDs []string
+	seenOID := map[string]bool{}
+	const lsChunk = 400
+	for start := 0; start < len(okPaths); start += lsChunk {
+		end := start + lsChunk
+		if end > len(okPaths) {
+			end = len(okPaths)
+		}
+		chunk := okPaths[start:end]
+		args := make([]string, 0, 4+len(chunk))
+		args = append(args, "ls-tree", "-z", head, "--")
+		args = append(args, chunk...)
+		raw, lsErr := gitIn(ctx, s.Root, dir, args...).Output()
+		if lsErr != nil {
+			failAll(chunk, lsErr)
+			continue
+		}
+		for _, row := range bytes.Split(raw, []byte{0}) {
+			if len(row) == 0 {
+				continue
+			}
+			meta, p, ok := strings.Cut(string(row), "\t")
+			if !ok {
+				continue
+			}
+			mf := strings.Fields(meta)
+			if len(mf) != 3 || mf[1] != "blob" {
+				out[p] = committedFileResult{err: errors.New("not a regular blob")}
+				continue
+			}
+			entries[p] = treeEntry{mode: mf[0], oid: mf[2]}
+			if !seenOID[mf[2]] {
+				seenOID[mf[2]] = true
+				uniqueOIDs = append(uniqueOIDs, mf[2])
 			}
 		}
 	}
-	cmd := blob(fields[2])
-	out, err := cmd.StdoutPipe()
-	if err != nil {
-		return turnBlob{}, false, err
+	if len(uniqueOIDs) == 0 {
+		return out
 	}
-	if err = cmd.Start(); err != nil {
-		return turnBlob{}, false, err
+
+	// Check which candidate OIDs already exist in the private snapshot store.
+	cachedOID := make(map[string]bool, len(uniqueOIDs))
+	checkCmd := s.command(ctx, "cat-file", "--batch-check=%(objecttype) %(objectsize)")
+	checkCmd.Stdin = strings.NewReader(strings.Join(uniqueOIDs, "\n") + "\n")
+	if checkOut, checkErr := checkCmd.Output(); checkErr == nil {
+		lines := strings.Split(strings.TrimSuffix(string(checkOut), "\n"), "\n")
+		for i, oid := range uniqueOIDs {
+			if i >= len(lines) {
+				break
+			}
+			cf := strings.Fields(lines[i])
+			if len(cf) == 2 && cf[0] == "blob" {
+				if size, parseErr := strconv.ParseInt(cf[1], 10, 64); parseErr == nil && size <= MaxFileBytes {
+					cachedOID[oid] = true
+				}
+			}
+		}
 	}
-	data, readErr := io.ReadAll(io.LimitReader(out, MaxFileBytes+1))
-	if len(data) > MaxFileBytes {
-		_ = cmd.Process.Kill()
-		_ = cmd.Wait()
-		return turnBlob{}, false, errors.New("file too large")
+
+	var missingOIDs []string
+	for _, oid := range uniqueOIDs {
+		if !cachedOID[oid] {
+			missingOIDs = append(missingOIDs, oid)
+		}
 	}
-	waitErr := cmd.Wait()
-	if readErr != nil {
-		return turnBlob{}, false, readErr
+
+	fetchedData := make(map[string][]byte, len(missingOIDs))
+	oidErr := make(map[string]error)
+	if len(missingOIDs) > 0 {
+		batchCmd := gitIn(ctx, s.Root, dir, "cat-file", "--batch")
+		batchCmd.Stdin = strings.NewReader(strings.Join(missingOIDs, "\n") + "\n")
+		stdout, pipeErr := batchCmd.StdoutPipe()
+		if pipeErr != nil {
+			for _, oid := range missingOIDs {
+				oidErr[oid] = pipeErr
+			}
+		} else if startErr := batchCmd.Start(); startErr != nil {
+			for _, oid := range missingOIDs {
+				oidErr[oid] = startErr
+			}
+		} else {
+			reader := bufio.NewReader(stdout)
+			var streamErr error
+			for _, oid := range missingOIDs {
+				header, readErr := reader.ReadString('\n')
+				if readErr != nil {
+					streamErr = readErr
+					break
+				}
+				hf := strings.Fields(strings.TrimSpace(header))
+				if len(hf) < 3 || hf[1] != "blob" {
+					oidErr[oid] = errors.New("not a regular blob")
+					continue
+				}
+				size, parseErr := strconv.ParseInt(hf[2], 10, 64)
+				if parseErr != nil || size < 0 {
+					streamErr = errors.New("invalid blob size")
+					break
+				}
+				if size > MaxFileBytes {
+					if _, copyErr := io.CopyN(io.Discard, reader, size+1); copyErr != nil {
+						streamErr = copyErr
+						break
+					}
+					oidErr[oid] = errors.New("file too large")
+					continue
+				}
+				buf := make([]byte, size)
+				if _, readErr := io.ReadFull(reader, buf); readErr != nil {
+					streamErr = readErr
+					break
+				}
+				if _, readErr := reader.ReadByte(); readErr != nil {
+					streamErr = readErr
+					break
+				}
+				fetchedData[oid] = buf
+			}
+			_ = stdout.Close()
+			waitErr := batchCmd.Wait()
+			if streamErr != nil {
+				for _, oid := range missingOIDs {
+					if _, ok := fetchedData[oid]; !ok && oidErr[oid] == nil {
+						oidErr[oid] = streamErr
+					}
+				}
+			} else if waitErr != nil {
+				for _, oid := range missingOIDs {
+					if _, ok := fetchedData[oid]; !ok && oidErr[oid] == nil {
+						oidErr[oid] = waitErr
+					}
+				}
+			}
+		}
 	}
-	return turnBlob{mode: fields[0], data: data}, true, waitErr
+
+	for p, entry := range entries {
+		if _, failed := out[p]; failed {
+			continue
+		}
+		if cachedOID[entry.oid] {
+			out[p] = committedFileResult{blob: turnBlob{mode: entry.mode, oid: entry.oid}, present: true}
+			continue
+		}
+		if err := oidErr[entry.oid]; err != nil {
+			out[p] = committedFileResult{err: err}
+			continue
+		}
+		data, ok := fetchedData[entry.oid]
+		if !ok {
+			out[p] = committedFileResult{err: errors.New("blob unavailable")}
+			continue
+		}
+		out[p] = committedFileResult{
+			blob:    turnBlob{mode: entry.mode, oid: gitBlobOID(data), data: data, inline: true},
+			present: true,
+		}
+	}
+	return out
 }
 
 // untouchedSkipped names paths left out of the before capture (over the size

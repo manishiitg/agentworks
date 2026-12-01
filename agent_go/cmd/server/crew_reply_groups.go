@@ -263,9 +263,19 @@ func replyFileGroupsWithPRBudget(ctx context.Context, roots crewroot.Roots, pref
 	return replyFileGroupsWithPRBudgetAndFallback(ctx, roots, prefix, comparison, allow, pullRequests, chatStarts, prColdBudget, nil)
 }
 
+func replyFileGroupsHasEligiblePRRepo(groups []filesnapshots.Group) bool {
+	for i := range groups {
+		g := &groups[i]
+		if g.Kind == "repo" && g.GitHubRepo != "" && g.Branch != "" && !strings.HasPrefix(g.Branch, "detached@") && g.Branch != "main" && g.Branch != "master" {
+			return true
+		}
+	}
+	return false
+}
+
 func replyFileGroupsWithPRBudgetAndFallback(ctx context.Context, roots crewroot.Roots, prefix string, comparison filesnapshots.Comparison, allow func(string) bool, pullRequests bool, chatStarts map[string]string, prColdBudget time.Duration, fallbackGroups []filesnapshots.Group) []filesnapshots.Group {
 	groups := cachedReplyGroupChangesWithFallback(ctx, roots, prefix, comparison, allow, fallbackGroups)
-	if pullRequests {
+	if pullRequests && replyFileGroupsHasEligiblePRRepo(groups) {
 		token, connected := "", false
 		if rec, _ := projectGitHubConnection(ctx, roots.Owner, roots.Virtual); rec != nil {
 			token = githubTokenValue(rec)
@@ -442,24 +452,29 @@ func attachPullRequestsWithBudget(ctx context.Context, groups []filesnapshots.Gr
 }
 
 const (
-	replyPRFreshTTL        = 45 * time.Second
-	replyPRSettledFreshTTL = 5 * time.Minute
-	replyPRStaleTTL        = 10 * time.Minute
-	replyPRColdWaitBudget  = 250 * time.Millisecond
+	replyPRFreshTTL            = 45 * time.Second
+	replyPRSettledFreshTTL     = 5 * time.Minute
+	replyPRStaleTTL            = 60 * time.Minute
+	replyPRUnavailableCooldown = 60 * time.Second
+	replyPRColdWaitBudget      = 40 * time.Millisecond
 )
 
 // Cache only successful reads, shared by cards using the same connection. A
 // changed token gets a different key; the cache never stores the token itself.
 // Stale entries are returned immediately while a single background refresh
 // updates the cache so 60 s card polls never block on GitHub.
+// Budgeted reply_card lookups also honor a short unavailable cooldown so
+// failing repos do not stall every poll while explicit retries remain immediate.
 var replyPRCache = struct {
 	sync.Mutex
-	entries    map[[32]byte]replyPRCacheEntry
-	refreshing map[[32]byte]bool
-	group      singleflight.Group
+	entries          map[[32]byte]replyPRCacheEntry
+	unavailableUntil map[[32]byte]time.Time
+	refreshing       map[[32]byte]bool
+	group            singleflight.Group
 }{
-	entries:    make(map[[32]byte]replyPRCacheEntry),
-	refreshing: make(map[[32]byte]bool),
+	entries:          make(map[[32]byte]replyPRCacheEntry),
+	unavailableUntil: make(map[[32]byte]time.Time),
+	refreshing:       make(map[[32]byte]bool),
 }
 
 type replyPRCacheEntry struct {
@@ -477,10 +492,25 @@ func replyPRTTL(pr *filesnapshots.PullRequest) time.Duration {
 
 func storeReplyPRCache(key [32]byte, pr *filesnapshots.PullRequest, now time.Time) {
 	if pr != nil && (pr.State == "unavailable" || pr.Review == "unavailable") {
-		return // The person's retry must not be held by a cached failure.
+		replyPRCache.Lock()
+		for k, until := range replyPRCache.unavailableUntil {
+			if now.After(until) {
+				delete(replyPRCache.unavailableUntil, k)
+			}
+		}
+		if len(replyPRCache.unavailableUntil) >= 256 {
+			for k := range replyPRCache.unavailableUntil {
+				delete(replyPRCache.unavailableUntil, k)
+				break
+			}
+		}
+		replyPRCache.unavailableUntil[key] = now.Add(replyPRUnavailableCooldown)
+		replyPRCache.Unlock()
+		return // The person's explicit retry must not be held by a cached failure.
 	}
 	replyPRCache.Lock()
 	defer replyPRCache.Unlock()
+	delete(replyPRCache.unavailableUntil, key)
 	for k, cached := range replyPRCache.entries {
 		if now.After(cached.staleUntil) {
 			delete(replyPRCache.entries, k)
@@ -533,6 +563,12 @@ func cachedGitHubPullRequestStatusWithBudget(ctx context.Context, token, repo, b
 			}()
 		}
 		return entry.pr
+	}
+	if coldBudget > 0 {
+		if until, cooling := replyPRCache.unavailableUntil[key]; cooling && now.Before(until) {
+			replyPRCache.Unlock()
+			return nil
+		}
 	}
 	replyPRCache.Unlock()
 	sfKey := hex.EncodeToString(key[:])
