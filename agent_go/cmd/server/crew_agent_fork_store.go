@@ -295,13 +295,14 @@ func expireAllCrewAgentForks(ctx context.Context, now time.Time) {
 // Only me, before creating a local/server chat can trigger normal discovery.
 // Caller holds the Team record lock. Repeated acceptance addresses the same
 // copy; it never allocates another agent or changes the maker's row.
-func prepareCrewAgentForkCopy(team crewTeam, offer crewAgentFork, person string, now time.Time) (crewTeamRegisteredAgent, error) {
+// place is where the copy runs (mac or server); a copy saved without one failed the Team check.
+func prepareCrewAgentForkCopy(team crewTeam, offer crewAgentFork, person, place string, now time.Time) (crewTeamRegisteredAgent, error) {
 	if err := offer.admit(team, person, true, now); err != nil {
 		return crewTeamRegisteredAgent{}, err
 	}
 	key := crewAgentForkChatKey(offer)
 	copy := crewTeamRegisteredAgent{ID: offer.CopyAgentID, OwnerID: person, Tab: "fork-" + offer.ID,
-		ChatKey: key, Name: offer.Agent.Name + " (fork)", InTeam: false}
+		ChatKey: key, Name: offer.Agent.Name + " (fork)", Place: place, InTeam: false}
 	if existing, ok := team.Agents[copy.ID]; ok {
 		if existing.OwnerID != person || existing.ChatKey != key || existing.Tab != copy.Tab || existing.InTeam {
 			return crewTeamRegisteredAgent{}, fmt.Errorf("this fork's private copy identity changed")

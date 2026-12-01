@@ -163,7 +163,11 @@ func (api *StreamingAPI) handleCrewAgentFork(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	if op == "accept" {
-		copy, err := prepareCrewAgentForkCopy(team, offer, claims.UserID, now)
+		place := "server"
+		if macSource {
+			place = "mac"
+		}
+		copy, err := prepareCrewAgentForkCopy(team, offer, claims.UserID, place, now)
 		if err != nil {
 			log.Printf("[AGENT_FORK] project=%s fork=%s actor=%s event=prepare_failed reason=%q", project, id, claims.UserID, crewAgentForkFailureReason(err))
 			fail(409, "Could not prepare your own private copy of this agent.")
