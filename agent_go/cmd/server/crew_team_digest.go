@@ -1117,7 +1117,7 @@ func (api *StreamingAPI) executeCrewTeamDigestRun(
 	placement := crewTeamDigestPlacementOf(t, people, cfg)
 	runnerAddr := placement.RunnerAddress
 	runnerName := placement.RunnerName
-	runnerReason := "online_project"
+	runnerReason, runnerLastWorked := "online_project", "-"
 	if runnerAddr == "" {
 		own := crewTeamCatchUpOwnAgentsOf(t, people, claims.UserID)
 		picked, reason := crewTeamCatchUpPickWriter(own, "", "")
@@ -1137,10 +1137,14 @@ func (api *StreamingAPI) executeCrewTeamDigestRun(
 			return
 		}
 		runnerAddr, runnerName, runnerReason = picked.Address, picked.Name, reason
+		// Which agent was picked and why was blind when every agent tied at no known work (#5273).
+		if !picked.lastWorkedAt.IsZero() {
+			runnerLastWorked = picked.lastWorkedAt.UTC().Format(time.RFC3339)
+		}
 	}
 
-	log.Printf("[TEAM_DIGEST] project=%s run=%s event=run_started runner=%q reason=%s agents_read=%d turns_read=%d skipped_private=%d skipped_only_me=%d",
-		t.ProjectID, runID, runnerName, runnerReason, agentsRead, turnsRead, skippedPrivate, skippedOnlyMe)
+	log.Printf("[TEAM_DIGEST] project=%s run=%s event=run_started runner=%q reason=%s runner_last_worked=%s agents_read=%d turns_read=%d skipped_private=%d skipped_only_me=%d",
+		t.ProjectID, runID, runnerName, runnerReason, runnerLastWorked, agentsRead, turnsRead, skippedPrivate, skippedOnlyMe)
 
 	queued, err := api.crewTeamCatchUpMail(ctx, claims, map[string]any{
 		"action":        "queue",
