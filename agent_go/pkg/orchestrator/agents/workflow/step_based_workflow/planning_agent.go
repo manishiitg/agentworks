@@ -2801,9 +2801,6 @@ func createUpdateAgentStepExecutor(workspacePath string, logger loggerv2.Logger,
 		if err != nil {
 			return "", err
 		}
-		if err := validateWorkflowArtifactMutationArgs(args); err != nil {
-			return "", err
-		}
 		stepJSON, err := json.Marshal(args)
 		if err != nil {
 			return "", fmt.Errorf("failed to marshal step: %w", err)

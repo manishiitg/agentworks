@@ -784,7 +784,7 @@ func (hcpo *StepBasedWorkflowOrchestrator) executeAgentItem(ctx context.Context,
 	case "user_message", "":
 		return hcpo.executeAgentUserMessage(ctx, step, item, stepIndex, stepPath, session)
 	case "foreach":
-		return hcpo.executeAgentForeachItem(ctx, step, item, stepIndex, stepPath, session)
+		return "", fmt.Errorf("agent step %q item %q uses retired foreach type; convert this workflow to a Python script", step.ID, item.ID)
 	case "scripted":
 		return hcpo.executeAgentScripts(ctx, step, item, stepIndex, stepPath, session)
 	case "code":
@@ -1157,26 +1157,7 @@ func (hcpo *StepBasedWorkflowOrchestrator) executeAgentUserMessage(ctx context.C
 	}
 	session.LastRuntimeContext = ""
 	trimmedResult := strings.TrimSpace(result)
-	hcpo.recordAgentStoreFreshness(item, step.GetID(), trimmedResult)
 	return trimmedResult, nil
-}
-
-// recordAgentStoreFreshness records an explicit knowledge-base contribution.
-func (hcpo *StepBasedWorkflowOrchestrator) recordAgentStoreFreshness(item AgentItem, stepID, result string) {
-	// Do not record a confirmation for a turn that self-reported failure. The
-	// sequence driver treats STATUS: FAILED as a terminal item failure (see
-	// agentSequenceItemReportedFailure in the driver loop), and this hook runs
-	// on the raw item result BEFORE that check — so a failed contribution must not
-	// mark the store reviewed or updated.
-	if _, failed := agentSequenceItemReportedFailure(result); failed {
-		return
-	}
-	switch strings.TrimSpace(item.Kind) {
-	case "knowledgebase":
-		if err := hcpo.recordKnowledgebaseConfirmation(context.Background(), hcpo.selectedRunFolder, stepID); err != nil {
-			hcpo.GetLogger().Warn(fmt.Sprintf("⚠️ Failed to record knowledgebase freshness for agent step %s: %v", stepID, err))
-		}
-	}
 }
 
 func formatAgentTurnLogResult(item AgentItem, result string, err error) string {
@@ -1196,38 +1177,6 @@ func formatAgentTurnLogResult(item AgentItem, result string, err error) string {
 		return header
 	}
 	return header + "\n" + trimmedResult
-}
-
-// executeAgentForeachItem expands a foreach item into one user_message turn per row
-// of its db source and runs each through the same conversation (auto-summarization keeps the
-// growing context bounded). Each row's templated text is sent as an ordinary user_message,
-// inheriting the foreach item's kind / write_access.
-func (hcpo *StepBasedWorkflowOrchestrator) executeAgentForeachItem(ctx context.Context, step *AgentPlanStep, item AgentItem, stepIndex int, stepPath string, session *agentSequenceSession) (string, error) {
-	messages, err := hcpo.expandForeach(ctx, item.SourceSQL, item.Message, item.MaxIterations)
-	if err != nil {
-		return "", fmt.Errorf("foreach item %q: %w", item.ID, err)
-	}
-	if len(messages) == 0 {
-		return fmt.Sprintf("foreach %s: 0 rows, nothing to process", item.ID), nil
-	}
-	for idx, msg := range messages {
-		select {
-		case <-ctx.Done():
-			return "", fmt.Errorf("foreach item %q canceled: %w", item.ID, ctx.Err())
-		default:
-		}
-		synth := AgentItem{
-			ID:          fmt.Sprintf("%s-%d", item.ID, idx),
-			Type:        "user_message",
-			Kind:        item.Kind,
-			Message:     msg,
-			WriteAccess: item.WriteAccess,
-		}
-		if _, err := hcpo.executeAgentUserMessage(ctx, step, synth, stepIndex, stepPath, session); err != nil {
-			return "", fmt.Errorf("foreach %s row %d: %w", item.ID, idx, err)
-		}
-	}
-	return fmt.Sprintf("foreach %s: processed %d row(s)", item.ID, len(messages)), nil
 }
 
 func (hcpo *StepBasedWorkflowOrchestrator) getAgentRuntime(ctx context.Context, step *AgentPlanStep, stepPath string, session *agentSequenceSession, readPaths, writePaths []string) (*agentSequenceRuntime, context.Context, error) {

@@ -264,88 +264,6 @@ func workflowRunValidationVariableValues(ctx context.Context, session *WorkshopC
 	return MergeGroupWithDefaults(manifest, nil)
 }
 
-func routeScopedValidationSteps(steps []PlanStep, variableValues map[string]string, humanInputs map[string]string, routeSelections map[string]string) []PlanStep {
-	for i, step := range steps {
-		routingStep, ok := step.(routeSwitchStep)
-		if !ok || len(routingStep.GetRoutes()) == 0 {
-			continue
-		}
-		route := inferValidationRoute(routingStep, variableValues, humanInputs, routeSelections)
-		if route == nil || strings.EqualFold(route.NextStepID, "end") {
-			continue
-		}
-		start := planStepIndexByID(steps, route.NextStepID)
-		if start < 0 || start <= i {
-			continue
-		}
-		end := routeSegmentEndIndex(steps, start)
-		if end < start {
-			end = len(steps) - 1
-		}
-		scoped := make([]PlanStep, 0, i+1+end-start+1)
-		scoped = append(scoped, steps[:i+1]...)
-		scoped = append(scoped, steps[start:end+1]...)
-		return scoped
-	}
-	return steps
-}
-
-func inferValidationRoute(step routeSwitchStep, variableValues map[string]string, humanInputs map[string]string, routeSelections map[string]string) *RoutingRoute {
-	if step == nil {
-		return nil
-	}
-	routes := step.GetRoutes()
-	if routeSelections != nil {
-		if raw := strings.TrimSpace(routeSelections[step.GetID()]); raw != "" {
-			if routeID, err := resolveRouteSelectionValue(routes, raw); err == nil {
-				for i := range routes {
-					route := &routes[i]
-					if route.RouteID == routeID {
-						return route
-					}
-				}
-			}
-		}
-	}
-	if humanInputs != nil {
-		if raw := strings.TrimSpace(humanInputs[step.GetID()]); raw != "" {
-			normalized := strings.ToLower(raw)
-			for i := range routes {
-				route := &routes[i]
-				if strings.ToLower(route.RouteID) == normalized || strings.ToLower(route.RouteName) == normalized {
-					return route
-				}
-			}
-		}
-	}
-	if defaultRouteID := strings.TrimSpace(step.GetDefaultRouteID()); defaultRouteID != "" {
-		if routeID, err := resolveRouteSelectionValue(routes, defaultRouteID); err == nil {
-			for i := range routes {
-				route := &routes[i]
-				if route.RouteID == routeID {
-					return route
-				}
-			}
-		}
-	}
-	for i := range routes {
-		route := &routes[i]
-		condition := strings.ToLower(route.Condition)
-		for name, value := range variableValues {
-			if value == "" {
-				continue
-			}
-			varToken := "$var_" + strings.ToLower(name)
-			if strings.Contains(condition, varToken) &&
-				strings.Contains(condition, "equals") &&
-				strings.Contains(condition, `"`+strings.ToLower(value)+`"`) {
-				return route
-			}
-		}
-	}
-	return nil
-}
-
 func planStepIndexByID(steps []PlanStep, stepID string) int {
 	for i, step := range steps {
 		if step.GetID() == stepID {
@@ -353,26 +271,6 @@ func planStepIndexByID(steps []PlanStep, stepID string) int {
 		}
 	}
 	return -1
-}
-
-func routeSegmentEndIndex(steps []PlanStep, start int) int {
-	for i := start; i < len(steps); i++ {
-		routingStep, ok := steps[i].(routeSwitchStep)
-		if !ok || len(routingStep.GetRoutes()) == 0 {
-			continue
-		}
-		allEnd := true
-		for _, route := range routingStep.GetRoutes() {
-			if !strings.EqualFold(strings.TrimSpace(route.NextStepID), "end") {
-				allEnd = false
-				break
-			}
-		}
-		if allEnd {
-			return i
-		}
-	}
-	return len(steps) - 1
 }
 
 // MainSessionID returns the owning chat session ID for this workshop session.
@@ -648,24 +546,14 @@ func NewWorkshopChatSession(ctx context.Context, cfg *WorkshopConfig) (*Workshop
 		return nil, fmt.Errorf("read workflow inputs: %w", varErr)
 	}
 	controller.variablesManifest = existingManifest
-	if controller.isRelayExecution() {
-		values, err := controller.relayVariableValues()
-		if err != nil {
-			logger.Warn(fmt.Sprintf("[WORKSHOP] Flow configuration needs migration: %v", err))
-		} else {
-			controller.variableValues = values
-			SyncExactVariablesToWorkspaceEnv(controller.BaseOrchestrator, values)
-		}
-	} else {
-		values, err := ResolveWorkflowInputs(existingManifest, cfg.InputPreset, cfg.Inputs)
-		if err != nil {
-			return nil, err
-		}
-		controller.variableValues = values
-		SyncExactVariablesToWorkspaceEnv(controller.BaseOrchestrator, values)
-		if cfg.InputPreset != "" {
-			controller.enabledGroupNames = []string{cfg.InputPreset}
-		}
+	values, err := ResolveWorkflowInputs(existingManifest, cfg.InputPreset, cfg.Inputs)
+	if err != nil {
+		return nil, err
+	}
+	controller.variableValues = values
+	SyncExactVariablesToWorkspaceEnv(controller.BaseOrchestrator, values)
+	if cfg.InputPreset != "" {
+		controller.enabledGroupNames = []string{cfg.InputPreset}
 	}
 
 	registry := NewWorkshopStepRegistry()
