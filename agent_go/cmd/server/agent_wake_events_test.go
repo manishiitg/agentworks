@@ -151,6 +151,9 @@ func TestAgentWakeEventsRespectAccountAndSenderAccess(t *testing.T) {
 	if response.StatusCode != 200 {
 		t.Fatal(response.StatusCode)
 	}
+	if cc := response.Header.Get("Cache-Control"); !strings.Contains(cc, "no-store") || !strings.Contains(cc, "no-transform") {
+		t.Fatalf("expected no-store, no-transform Cache-Control for SSE through tunnels/proxies, got %q", cc)
+	}
 	scanner := bufio.NewScanner(response.Body)
 	if !scanner.Scan() || !strings.Contains(scanner.Text(), `"connected"`) {
 		t.Fatal("no account connection frame")
