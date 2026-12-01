@@ -366,21 +366,28 @@ function ActionWizard({ name, projectId, onClose }: { name: string; projectId: s
 }
 
 
+// The last Share page the server sent per Team, shown at once when the card opens again while a fresh read runs:
+// the read goes through the Team's server and took ~1.7 s, so every open showed "Loading sharing…" first (1 Dec).
+const lastSharePages = new Map<string, CrewSharePage>()
+
 /** Header and right panel render the very same server-backed agent card. */
 export function HeaderAgentSharing({ projectId, agentKey, status, defaultOpen = false, bare = false }: { projectId: string; agentKey: string; status?: ReactNode; defaultOpen?: boolean; bare?: boolean }) {
   const { target } = useTeamTab(projectId)
   const scope = JSON.stringify([projectId, agentKey, target?.project, target?.connection])
+  const pageKey = JSON.stringify([projectId, target?.project, target?.connection])
   const [page, setPage] = useState<{ scope: string; value: CrewSharePage }>()
   const [error, setError] = useState('')
+  const kept = lastSharePages.get(pageKey)
+  const shown = page?.scope === scope ? page : kept ? { scope, value: kept } : undefined
   useEffect(() => {
     setError('')
     if (!target) return
     let active = true
-    const load = () => void crewSharePage(target).then(value => { if (active) { setPage({ scope, value }); setError('') } }).catch(e => { if (active) setError(teamFailure(e).message) })
+    const load = () => void crewSharePage(target).then(value => { lastSharePages.set(pageKey, value); if (active) { setPage({ scope, value }); setError('') } }).catch(e => { if (active) setError(teamFailure(e).message) })
     load(); window.addEventListener('agentworks:team-updated', load)
     return () => { active = false; window.removeEventListener('agentworks:team-updated', load) }
   }, [projectId, agentKey, target?.project, target?.connection])
   // An online project's agent has one card per Team that uses the project, all under the agent's own key.
-  const agents = page?.scope === scope ? page.value.agents.filter(item => item.key === agentKey) : []
-  return <>{target && agents.map((agent, i) => <ShareAgentCard key={`${agent.team || ''}:${agent.key}`} agent={agent} target={target} projectId={projectId} compact defaultOpen={defaultOpen} bare={bare} status={i === agents.length - 1 ? status : undefined} />)}{!agents.length && status}{target && page?.scope !== scope && !error && <p role="status" className="border-t border-border px-1 py-2 text-xs text-muted-foreground">Loading sharing…</p>}{error && <p role="alert" className="text-xs text-destructive">{error}</p>}</>
+  const agents = shown ? shown.value.agents.filter(item => item.key === agentKey) : []
+  return <>{target && agents.map((agent, i) => <ShareAgentCard key={`${agent.team || ''}:${agent.key}`} agent={agent} target={target} projectId={projectId} compact defaultOpen={defaultOpen} bare={bare} status={i === agents.length - 1 ? status : undefined} />)}{!agents.length && status}{target && !shown && !error && <p role="status" className="border-t border-border px-1 py-2 text-xs text-muted-foreground">Loading sharing…</p>}{error && <p role="alert" className="text-xs text-destructive">{error}</p>}</>
 }

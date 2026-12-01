@@ -64,7 +64,6 @@ export function TeamPanel({scope,connection,agents,onAsk,people=[],selectedPerso
  const agent=(row:TeamPanelAgent)=><button key={row.id} type="button" aria-label={`Open ${row.person}'s ${row.name}`} onClick={()=>onAsk(row)} className={button} title={agentPurposeTooltip(row,runtime(row,true))}>
   <Avatar {...row} name={person(row)} className="mt-0.5 h-6 w-6 shrink-0 text-[10px]"/><AgentPlaceMark place={row.place==='server'?'server':'mac'}/>
   <span className="min-w-0 flex-1"><span className="flex min-w-0 items-center gap-1.5"><span className="truncate text-xs font-medium">{name(row)}{row.update_needed&&<span> · Update needed</span>}</span>{!row.mine&&row.can_pair_write&&<span title="Pairing: join and send messages directly in this chat" className="shrink-0 rounded-full border border-emerald-500/35 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-medium leading-none text-emerald-700 dark:text-emerald-400">Pairing</span>}{!row.mine&&!row.can_pair_write&&row.chat_share==='summaries'&&<span title="Summaries only: ask this agent or read its lines in the team digest; its chat isn't openable" className="shrink-0 rounded-full bg-muted/70 px-1.5 py-0.5 text-[10px] font-medium leading-none text-muted-foreground">Summaries only</span>}{!row.mine&&!row.can_pair_write&&row.chat_share==='agent'&&<span title="Private chat: ask this agent or hand it work; its chat stays with its person" className="shrink-0 rounded-full bg-muted/70 px-1.5 py-0.5 text-[10px] font-medium leading-none text-muted-foreground">Private chat</span>}</span>
-   {row.purpose && <span className="block text-xs text-muted-foreground">{row.purpose}</span>}
    {(row.work_context || !!row.overlaps?.length) && <span className="mt-0.5 flex flex-wrap items-center gap-1">{row.work_context && <WorkContextChip workContext={row.work_context} compact />}{!!row.overlaps?.length && <OverlapChip overlaps={row.overlaps} compact />}</span>}
    {!!row.examples?.length && <span className="block text-xs text-muted-foreground">Ask me to: {row.examples.join(' · ')}</span>}
    <span className="block truncate text-[10px] text-muted-foreground">{runtime(row)}</span>
@@ -78,8 +77,8 @@ export function TeamPanel({scope,connection,agents,onAsk,people=[],selectedPerso
  const compactAgent=(row:TeamPanelAgent)=>{
   const state=row.activity==='waiting'?'waiting':working(row)?'running':'idle'
   const isWorking=working(row)
-  const primaryLine=isWorking?(row.last_message||row.purpose||status(row)):(row.purpose||row.last_message||'idle')
-  const secondaryPurpose=isWorking&&row.last_message&&row.purpose?row.purpose:undefined
+  // The purpose is in the tooltip; a row shows it only when there is nothing else to say (owner, 1 Dec: too much space).
+  const primaryLine=isWorking?(row.last_message||status(row)):(row.last_message||row.purpose||'idle')
   return <button key={row.id} type="button" aria-label={`Open ${row.person}'s ${row.name}`} onClick={()=>onAsk(row)} title={agentPurposeTooltip(row,[runtime(row,true),status(row),row.update_needed&&'Update needed',row.last_message].filter(Boolean).join(' · '))} className={`group flex w-full min-w-0 flex-col gap-0.5 rounded-md px-1.5 py-1 text-left hover:bg-background/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${state==='idle'?'opacity-65':''}`}>
    <span className="flex w-full min-w-0 items-center gap-1.5">
     <span role="img" aria-label={state} title={state} className={`h-1.5 w-1.5 shrink-0 rounded-full ${state==='waiting'?'bg-amber-500':state==='running'?'bg-emerald-500':'bg-muted-foreground/50'}`}/>
@@ -91,7 +90,6 @@ export function TeamPanel({scope,connection,agents,onAsk,people=[],selectedPerso
    </span>
    <span className="block w-full min-w-0 truncate pl-3 text-[11px] text-muted-foreground">{primaryLine}</span>
    {(row.work_context||!!row.overlaps?.length)&&<span className="flex w-full min-w-0 flex-wrap items-center gap-1 pl-3 pt-0.5">{row.work_context&&<WorkContextChip workContext={row.work_context} compact/>}{!!row.overlaps?.length&&<OverlapChip overlaps={row.overlaps} compact/>}</span>}
-   {secondaryPurpose&&<span className="block w-full min-w-0 truncate pl-3 text-[10.5px] text-muted-foreground/75">{secondaryPurpose}</span>}
   </button>
  }
  const selected=selectedUser||selectedProject
