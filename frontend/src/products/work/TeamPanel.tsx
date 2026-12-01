@@ -78,9 +78,9 @@ export function TeamPanel({scope,connection,agents,onAsk,people=[],selectedPerso
  </button>
  const compactAgent=(row:TeamPanelAgent)=>{
   const state=row.activity==='waiting'?'waiting':working(row)?'running':'idle'
-  const isWorking=working(row)
-  // The purpose is in the tooltip; a row shows it only when there is nothing else to say (owner, 1 Dec: too much space).
-  const primaryLine=isWorking?(row.last_message||status(row)):(row.last_message||row.purpose||'idle')
+  // The last message and purpose are in the tooltip, not on the row (owner, 1 Dec: not relevant, too much space); the
+  // row keeps a line only when the agent waits for someone.
+  const waitingLine=row.activity==='waiting'?status(row):''
   return <button key={row.id} type="button" aria-label={`Open ${row.person}'s ${row.name}`} onClick={()=>onAsk(row)} title={agentPurposeTooltip(row,[runtime(row,true),status(row),row.update_needed&&'Update needed',row.last_message].filter(Boolean).join(' · '))} className={`group flex w-full min-w-0 flex-col gap-0.5 rounded-md px-1.5 py-1 text-left hover:bg-background/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${state==='idle'?'opacity-65':''}`}>
    <span className="flex w-full min-w-0 items-center gap-1.5">
     <span role="img" aria-label={state} title={state} className={`h-1.5 w-1.5 shrink-0 rounded-full ${state==='waiting'?'bg-amber-500':state==='running'?'bg-emerald-500':'bg-muted-foreground/50'}`}/>
@@ -90,7 +90,7 @@ export function TeamPanel({scope,connection,agents,onAsk,people=[],selectedPerso
     <CodingCliIcon provider={row.cli||row.engine||'terminal'} className="inline-flex h-3.5 w-3.5 shrink-0 items-center opacity-80"/>
     <AgentPlaceMark place={row.place==='server'?'server':'mac'}/>
    </span>
-   <span className="block w-full min-w-0 truncate pl-3 text-[11px] text-muted-foreground">{primaryLine}</span>
+   {waitingLine&&<span className="block w-full min-w-0 truncate pl-3 text-[11px] text-amber-600 dark:text-amber-400">{waitingLine}</span>}
    {(row.work_context||!!row.overlaps?.length)&&<span className="flex w-full min-w-0 flex-wrap items-center gap-1 pl-3 pt-0.5">{row.work_context&&<WorkContextChip workContext={row.work_context} compact/>}{!!row.overlaps?.length&&<OverlapChip overlaps={row.overlaps} compact/>}</span>}
   </button>
  }
