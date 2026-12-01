@@ -4,7 +4,7 @@ import { PendingAgentForks } from '../../components/chat/PendingAgentForks'
 import { SetupPrompt } from '../../components/workspace/SetupPrompt'
 import { WorkspaceContextRow as Row } from '../../components/workspace/WorkspaceContextCard'
 import { openAgentTab } from '../../utils/openAgentTab'
-import { teamAgentChatTab } from './AgentSharingRow'
+import { openChatTeamAgent, teamAgentChatTab } from './AgentSharingRow'
 import { CrewOnlineRow } from './CrewOnlineRow'
 import { CrewTeamPanel } from './CrewTeamPanel'
 import { openCrewAccess } from './MacSharedAgents'
@@ -161,6 +161,7 @@ export function WorkContextAccessFooter({
     {catchUp && teamState.target && (
       <TeamCatchUpModal
         target={teamState.target}
+        currentWriter={openChatTeamAgent(teamState, projectId)?.address}
         teamName={teamState.view?.team.name || teamState.view?.shared_in}
         members={catchUpMembers}
         initialUsers={catchUp.users}
