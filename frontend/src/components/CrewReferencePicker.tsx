@@ -27,7 +27,6 @@ export interface CrewReference {
   shared?: boolean
   linked?: boolean
   online?: boolean
-  hidden?: boolean
   /** Extra identity strings matched during search (e.g. teammate owner, linked project name, renamed project title). */
   matchAliases?: string[]
   /** The person's own AgentWorks (server role "agentworks"): own icon, listed first. */
@@ -104,6 +103,7 @@ function buildDirectoryItems(
       continue
     }
     if (rowKind === 'goal' || rowKind === 'relay') continue
+    if (row.hidden === true) continue
 
     const target = (row.target || row.id || '').trim()
     if (!target) continue
@@ -133,16 +133,13 @@ function buildDirectoryItems(
     const crewName = (row.crew_name || '').trim()
     const providerName = formatProviderLabel(row.provider)
 
-    const badge = row.hidden ? 'Hidden' : section === 'team' && owner ? owner : undefined
+    const badge = section === 'team' && owner ? owner : undefined
 
     let secondaryLabel: string | undefined
     if (section === 'this_project') {
       secondaryLabel = purpose || (row.group ? `Group: ${row.group}` : undefined)
     } else if (section === 'team') {
-      // Owner is already shown in the badge unless Hidden takes the badge slot.
-      secondaryLabel = row.hidden
-        ? [owner, purpose || teamName].filter(Boolean).join(' · ') || undefined
-        : purpose || teamName || undefined
+      secondaryLabel = purpose || teamName || undefined
     } else {
       secondaryLabel = [crewName || providerName, purpose].filter(Boolean).join(' · ') || undefined
     }
@@ -163,7 +160,6 @@ function buildDirectoryItems(
       secondaryLabel,
       badge,
       online: row.online === true,
-      hidden: row.hidden === true,
       matchAliases,
     })
   }
@@ -408,7 +404,7 @@ export function CrewReferencePicker({
       const candidates =
         section.key === 'projects'
           ? allProjects
-          : allAgents.filter(item => item.section === section.key && (!item.hidden || !!query))
+          : allAgents.filter(item => item.section === section.key)
       if (candidates.length === 0) continue
 
       let rows: CrewReference[]
