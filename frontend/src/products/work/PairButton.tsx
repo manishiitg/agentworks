@@ -206,7 +206,7 @@ export function OwnerPairButton({
             <div className="min-w-0">
               <p className="text-xs font-semibold text-foreground">{pair ? 'Pairing live' : 'Pair in this chat'}</p>
               <p className="mt-0.5 text-[11px] leading-snug text-muted-foreground">
-                Invite teammates to read and message in this chat temporarily.
+                Work in this chat together live. Stop anytime.
               </p>
             </div>
             <button type="button" aria-label="Close Pair menu" onClick={() => setOpen(false)} className="rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground">
