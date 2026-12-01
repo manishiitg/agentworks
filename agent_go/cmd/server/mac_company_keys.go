@@ -94,6 +94,10 @@ func (api *StreamingAPI) addServerCompanyKeys(ctx context.Context, userID, folde
 				body, result := serverVaultGet(round, owner, conn, "/api/vault/me/company-keys")
 				cancel()
 				logServerVault(owner, conn, "company_keys", "-", result, started)
+				if result == "sign_in" {
+					macCompanyKeysCache.Delete(key)
+					return
+				}
 				if result != "ok" {
 					return
 				}

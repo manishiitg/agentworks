@@ -1779,6 +1779,7 @@ func (api *StreamingAPI) handleQuery(w http.ResponseWriter, r *http.Request) {
 
 	// Record start time for duration calculation
 	startTime := time.Now()
+	r = r.WithContext(withVaultPermittedNamesMemo(r.Context()))
 
 	// Generate query ID
 	queryID := fmt.Sprintf("query_%d", time.Now().UnixNano())

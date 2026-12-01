@@ -604,7 +604,13 @@ func (l *Ledger) RepriceUnpriced(estimate UnpricedEstimator) (int, error) {
 	if l == nil || l.db == nil || estimate == nil {
 		return 0, nil
 	}
-	return l.db.repriceUnpriced(estimate)
+	updated, err := l.db.repriceUnpriced(estimate)
+	if updated > 0 {
+		if store, ok := l.db.(*sqliteLedger); ok && store != nil {
+			store.cache.invalidateAll()
+		}
+	}
+	return updated, err
 }
 
 // NewLedger creates a ledger that persists to _system/costs.jsonl via the
@@ -927,7 +933,13 @@ func (l *Ledger) MigrateLegacyJSONL(path string) (MigrationReport, error) {
 	if l == nil || l.db == nil {
 		return MigrationReport{}, fmt.Errorf("costledger: legacy migration requires SQLite ledger")
 	}
-	return l.db.migrateLegacyJSONL(path)
+	report, err := l.db.migrateLegacyJSONL(path)
+	if report.Imported > 0 {
+		if store, ok := l.db.(*sqliteLedger); ok && store != nil {
+			store.cache.invalidateAll()
+		}
+	}
+	return report, err
 }
 
 // MigrateLegacyJSONLIfChanged runs MigrateLegacyJSONL only when the legacy file
@@ -936,7 +948,13 @@ func (l *Ledger) MigrateLegacyJSONLIfChanged(path string) (MigrationReport, bool
 	if l == nil || l.db == nil {
 		return MigrationReport{}, false, fmt.Errorf("costledger: legacy migration requires SQLite ledger")
 	}
-	return l.db.migrateLegacyJSONLIfChanged(path)
+	report, ran, err := l.db.migrateLegacyJSONLIfChanged(path)
+	if report.Imported > 0 {
+		if store, ok := l.db.(*sqliteLedger); ok && store != nil {
+			store.cache.invalidateAll()
+		}
+	}
+	return report, ran, err
 }
 
 // addEntryToExecutionBucket rolls one entry into an execution's combined

@@ -92,9 +92,9 @@ func (api *StreamingAPI) agentDirectorySource(ctx context.Context, owner string)
 	return agentInfoCached(ctx, agentInfoCacheKey{api, owner, "directory_source", ""}, func() (agentInfoDirectorySource, error) {
 		path := productConversationRegistryPath(owner)
 		mu := productConversationRegistryMutex(path)
-		mu.Lock()
-		doc, err := defaultProductConversationRegistryStore().loadDocument(ctx, path)
-		mu.Unlock()
+		mu.RLock()
+		doc, err := defaultProductConversationRegistryStore().sharedDocument(ctx, path)
+		mu.RUnlock()
 		if err != nil {
 			return agentInfoDirectorySource{}, err
 		}

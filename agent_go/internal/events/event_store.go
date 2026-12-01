@@ -12,6 +12,7 @@ import (
 
 	"github.com/manishiitg/mcpagent/events"
 	"github.com/manishiitg/multi-llm-provider-go/pkg/commandlabel"
+	"golang.org/x/sync/singleflight"
 )
 
 // NEVER_SHOW_EVENTS contains event types that should NEVER be shown in any mode
@@ -236,22 +237,50 @@ func preserveInitialStructuralEvents(filteredEvents []Event, limit int) []Event 
 }
 
 func pruneEventsForRetention(events []Event, maxEvents int) ([]Event, int) {
+	pruned, dropped, _ := pruneEventsForRetentionInPlace(events, maxEvents)
+	return pruned, dropped
+}
+
+// pruneEventsForRetentionInPlace drops excess events in place (zero allocations
+// on the hot single-event-overflow path) while preserving structural workflow
+// milestones and transcript messages ahead of detail/tool noise. When exactly
+// one event is dropped, it is returned in singleDropped so callers can update
+// byte accounting and terminal indexes incrementally in O(1).
+func pruneEventsForRetentionInPlace(events []Event, maxEvents int) ([]Event, int, *Event) {
 	if maxEvents <= 0 || len(events) <= maxEvents {
-		return events, 0
+		return events, 0, nil
 	}
 
 	toDrop := len(events) - maxEvents
+	if toDrop == 1 {
+		dropIdx := -1
+		for i := range events {
+			if STRUCTURAL_EVENTS[events[i].Type] || IsTranscriptMessage(events[i]) {
+				continue
+			}
+			dropIdx = i
+			break
+		}
+		if dropIdx < 0 {
+			dropIdx = 0
+		}
+		dropped := events[dropIdx]
+		copy(events[dropIdx:], events[dropIdx+1:])
+		events[len(events)-1] = Event{} // clear trailing pointers for GC
+		return events[:len(events)-1], 1, &dropped
+	}
+
 	drop := make([]bool, len(events))
 	dropped := 0
 
 	// Prefer dropping old noisy/detail events first. Structural workflow
 	// milestones are what make restored tree/activity views understandable, so
 	// keep them whenever the buffer can make room by pruning tool/log noise.
-	for i, event := range events {
+	for i := range events {
 		if dropped >= toDrop {
 			break
 		}
-		if STRUCTURAL_EVENTS[event.Type] || IsTranscriptMessage(event) {
+		if STRUCTURAL_EVENTS[events[i].Type] || IsTranscriptMessage(events[i]) {
 			continue
 		}
 		drop[i] = true
@@ -271,14 +300,18 @@ func pruneEventsForRetention(events []Event, maxEvents int) ([]Event, int) {
 		dropped++
 	}
 
-	pruned := make([]Event, 0, maxEvents)
-	for i, event := range events {
+	writeIdx := 0
+	for i := range events {
 		if drop[i] {
 			continue
 		}
-		pruned = append(pruned, event)
+		if writeIdx != i {
+			events[writeIdx] = events[i]
+		}
+		writeIdx++
 	}
-	return pruned, dropped
+	clear(events[writeIdx:])
+	return events[:writeIdx], dropped, nil
 }
 
 // Event represents a generic event that can be stored and retrieved
@@ -737,7 +770,8 @@ type EventStore struct {
 	eventPreparer    func(sessionID string, event *Event)
 	durableJournal   DurableEventJournal
 	hydratedSessions map[string]bool
-	hydrateMu        sync.Mutex
+	hydrateMu        sync.RWMutex
+	hydrateFlight    singleflight.Group
 	// journalProbed caches "journal has no history for this session" so an
 	// unclassified live-only session pays for the probe once, not per event.
 	journalProbed map[string]bool
@@ -809,8 +843,6 @@ func (es *EventStore) hydrateSession(sessionID string) {
 	if !es.sessionUsesDurableChatJournal(sessionID) {
 		return
 	}
-	es.hydrateMu.Lock()
-	defer es.hydrateMu.Unlock()
 	es.mu.RLock()
 	journal := es.durableJournal
 	alreadyHydrated := es.hydratedSessions[sessionID]
@@ -818,37 +850,49 @@ func (es *EventStore) hydrateSession(sessionID string) {
 	if journal == nil || alreadyHydrated {
 		return
 	}
-	persisted, err := journal.LoadTail(sessionID, es.maxEvents)
-	if err != nil {
-		log.Printf("[EVENT_STORE] durable replay failed for session %s: %v", sessionID, err)
-		return
-	}
-	es.mu.Lock()
-	defer es.mu.Unlock()
-	if es.hydratedSessions[sessionID] {
-		return
-	}
-	if len(persisted) > 0 {
-		es.events[sessionID] = append([]Event(nil), persisted...)
-		es.recomputeSessionBytesLocked(sessionID)
-		// Sequence is one-based and gap-free within the durable journal. When
-		// only the bounded tail is hydrated, preserve its absolute zero-based
-		// polling position so a reconnect cursor is not compared with tail-local
-		// slice indexes.
-		if persisted[0].Sequence > 1 {
-			es.sessionStartIndices[sessionID] = int(persisted[0].Sequence - 1)
+	_, _, _ = es.hydrateFlight.Do(sessionID, func() (any, error) {
+		es.hydrateMu.RLock()
+		defer es.hydrateMu.RUnlock()
+		es.mu.RLock()
+		j := es.durableJournal
+		done := es.hydratedSessions[sessionID]
+		es.mu.RUnlock()
+		if j == nil || done {
+			return nil, nil
 		}
-		for _, event := range persisted {
-			if event.Sequence > es.nextSequence[sessionID] {
-				es.nextSequence[sessionID] = event.Sequence
+		persisted, err := j.LoadTail(sessionID, es.maxEvents)
+		if err != nil {
+			log.Printf("[EVENT_STORE] durable replay failed for session %s: %v", sessionID, err)
+			return nil, err
+		}
+		es.mu.Lock()
+		defer es.mu.Unlock()
+		if es.hydratedSessions[sessionID] {
+			return nil, nil
+		}
+		if len(persisted) > 0 {
+			es.events[sessionID] = append([]Event(nil), persisted...)
+			es.recomputeSessionBytesLocked(sessionID)
+			// Sequence is one-based and gap-free within the durable journal. When
+			// only the bounded tail is hydrated, preserve its absolute zero-based
+			// polling position so a reconnect cursor is not compared with tail-local
+			// slice indexes.
+			if persisted[0].Sequence > 1 {
+				es.sessionStartIndices[sessionID] = int(persisted[0].Sequence - 1)
 			}
+			for _, event := range persisted {
+				if event.Sequence > es.nextSequence[sessionID] {
+					es.nextSequence[sessionID] = event.Sequence
+				}
+			}
+			es.invalidateTerminalEventsLocked(sessionID)
+		} else if _, exists := es.events[sessionID]; !exists {
+			es.events[sessionID] = make([]Event, 0)
 		}
-		es.invalidateTerminalEventsLocked(sessionID)
-	} else if _, exists := es.events[sessionID]; !exists {
-		es.events[sessionID] = make([]Event, 0)
-	}
-	es.hydratedSessions[sessionID] = true
-	es.touchSessionActivity(sessionID)
+		es.hydratedSessions[sessionID] = true
+		es.touchSessionActivity(sessionID)
+		return nil, nil
+	})
 }
 
 func (es *EventStore) touchSessionActivity(sessionID string) {
@@ -1227,15 +1271,26 @@ func (es *EventStore) appendEventUnheldWithRelease(sessionID string, event Event
 	// Remove old events if over limit
 	if len(es.events[sessionID]) > es.maxEvents {
 		var droppedCount int
-		es.events[sessionID], droppedCount = pruneEventsForRetention(es.events[sessionID], es.maxEvents)
+		var singleDropped *Event
+		es.events[sessionID], droppedCount, singleDropped = pruneEventsForRetentionInPlace(es.events[sessionID], es.maxEvents)
 		// Update start index to reflect dropped events
 		es.sessionStartIndices[sessionID] += droppedCount
 		// The terminal index is an alternate view over the bounded session
 		// working set, not a second unbounded history store. Rebuild after global
-		// retention so unopened terminals cannot keep otherwise-evicted payloads
-		// alive in backend memory.
-		es.invalidateTerminalEventsLocked(sessionID)
-		es.recomputeSessionBytesLocked(sessionID)
+		// retention when a terminal-owned event (or batch) was dropped so unopened
+		// terminals cannot keep otherwise-evicted payloads alive in backend memory.
+		if singleDropped != nil {
+			if singleDropped.TerminalID != "" {
+				es.invalidateTerminalEventsLocked(sessionID)
+			}
+			es.sessionBytes[sessionID] -= estimateEventBytes(*singleDropped)
+			if es.sessionBytes[sessionID] < 0 {
+				es.recomputeSessionBytesLocked(sessionID)
+			}
+		} else {
+			es.invalidateTerminalEventsLocked(sessionID)
+			es.recomputeSessionBytesLocked(sessionID)
+		}
 	}
 
 	// Call activity callback if set (call outside of lock to avoid deadlock)
@@ -1851,9 +1906,32 @@ func (es *EventStore) GetSessionStatus(sessionID string) (int, bool) {
 	return len(events), true
 }
 
+type latestSequenceJournal interface {
+	LatestSequence(sessionID string) (int64, bool, error)
+}
+
 // GetLatestEventIndex returns the absolute cursor for the newest retained
 // event without serializing the retained event payloads.
 func (es *EventStore) GetLatestEventIndex(sessionID string) (int, bool) {
+	if es == nil || strings.TrimSpace(sessionID) == "" {
+		return -1, false
+	}
+	es.adoptJournaledSession(sessionID)
+	es.mu.RLock()
+	hydrated := es.hydratedSessions[sessionID]
+	journal := es.durableJournal
+	_, hasMem := es.events[sessionID]
+	es.mu.RUnlock()
+	if !hydrated && !hasMem && journal != nil && es.sessionUsesDurableChatJournal(sessionID) {
+		if seqReader, ok := journal.(latestSequenceJournal); ok {
+			if maxSeq, exists, err := seqReader.LatestSequence(sessionID); err == nil {
+				if !exists {
+					return -1, false
+				}
+				return int(maxSeq - 1), true
+			}
+		}
+	}
 	es.hydrateSession(sessionID)
 	es.mu.RLock()
 	defer es.mu.RUnlock()

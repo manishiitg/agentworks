@@ -52,13 +52,23 @@ func (api *StreamingAPI) externalCodeRunChats(ctx context.Context, userID, proje
 	if err != nil {
 		return nil, err
 	}
-	titles := map[string]string{}
-	if sessions, listErr := ListChatHistorySessions(userID, 200, 0, binding.WorkspacePath); listErr == nil {
-		for _, session := range sessions {
-			titles[session.SessionID] = strings.TrimSpace(session.Title)
+	identities, _ := defaultProductConversationRegistryStore().agentIdentities(ctx, userID, profileID, projectID)
+	neededTitleIDs := make(map[string]struct{})
+	for _, record := range records {
+		if !workspacePathsMatchForUser(userID, record.WorkspacePath, binding.WorkspacePath) {
+			continue
+		}
+		if record.IsDefaultAgent {
+			continue
+		}
+		if identity, ok := identities[record.ConversationKey]; ok && strings.TrimSpace(identity.Name) != "" {
+			continue
+		}
+		if sid := strings.TrimSpace(record.SessionID); sid != "" {
+			neededTitleIDs[sid] = struct{}{}
 		}
 	}
-	identities, _ := defaultProductConversationRegistryStore().agentIdentities(ctx, userID, profileID, projectID)
+	titles := listChatHistoryTitlesFast(userID, binding.WorkspacePath, neededTitleIDs)
 	var chats []codeChat
 	for _, record := range records {
 		if !workspacePathsMatchForUser(userID, record.WorkspacePath, binding.WorkspacePath) {

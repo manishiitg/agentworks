@@ -150,3 +150,127 @@ func containsPlanIndex(plan, idx string) bool {
 	}
 	return false
 }
+
+func TestSessionCostAndActivityCacheInvalidationAndCloneIsolation(t *testing.T) {
+	ledger, err := NewSQLiteLedger(filepath.Join(t.TempDir(), "costs-cache.sqlite"))
+	if err != nil {
+		t.Fatalf("NewSQLiteLedger() error = %v", err)
+	}
+	defer ledger.Close()
+
+	now := time.Now().UTC()
+	if err := ledger.Append(Entry{
+		EventID:          "c1",
+		IdempotencyKey:   "c1",
+		Timestamp:        now,
+		SessionID:        "chat-cache",
+		UserID:           "user-1",
+		Provider:         "anthropic",
+		ModelID:          "claude-sonnet-4-5",
+		PromptTokens:     1000,
+		CompletionTokens: 200,
+		LLMCallCount:     1,
+		TotalCostUSD:     0.10,
+		BillingBasis:     "provider_actual",
+	}); err != nil {
+		t.Fatalf("Append(c1): %v", err)
+	}
+
+	rev1 := ledger.SessionRevision("chat-cache")
+	got1, err := ledger.SessionCost("chat-cache")
+	if err != nil {
+		t.Fatalf("SessionCost(1): %v", err)
+	}
+	if got1.TotalUSD < 0.099 || got1.TotalUSD > 0.101 {
+		t.Fatalf("TotalUSD = %v, want 0.10", got1.TotalUSD)
+	}
+
+	// Mutate returned struct in-place (as labelChatCost does) and verify cached copy stays isolated.
+	got1.TotalUSD = 999
+	got1.Current.Providers[0] = "mutated"
+	got1.Current.Models[0].Name = "mutated"
+
+	got2, err := ledger.SessionCost("chat-cache")
+	if err != nil {
+		t.Fatalf("SessionCost(2): %v", err)
+	}
+	if got2.TotalUSD < 0.099 || got2.TotalUSD > 0.101 || got2.Current.Providers[0] == "mutated" || got2.Current.Models[0].Name == "mutated" {
+		t.Fatalf("cache was polluted by caller mutation: %#v", got2)
+	}
+
+	since := now.Add(-1 * time.Minute)
+	act1, err := ledger.SessionActivitySince("chat-cache", since)
+	if err != nil || act1.Calls != 1 {
+		t.Fatalf("SessionActivitySince(1) = %#v, %v; want calls=1", act1, err)
+	}
+
+	// Helper entry linked via ParentSessionID must bump parent revision and invalidate both caches.
+	if err := ledger.Append(Entry{
+		EventID:          "c2-helper",
+		IdempotencyKey:   "c2-helper",
+		Timestamp:        now.Add(time.Second),
+		SessionID:        "helper-sub",
+		Attribution:      Attribution{ParentSessionID: "chat-cache"},
+		UserID:           "user-1",
+		Provider:         "anthropic",
+		ModelID:          "claude-sonnet-4-5",
+		PromptTokens:     500,
+		CompletionTokens: 100,
+		LLMCallCount:     1,
+		TotalCostUSD:     0.05,
+		BillingBasis:     "provider_actual",
+	}); err != nil {
+		t.Fatalf("Append(c2-helper): %v", err)
+	}
+	rev2 := ledger.SessionRevision("chat-cache")
+	if rev2 <= rev1 {
+		t.Fatalf("SessionRevision did not advance on helper append: %d -> %d", rev1, rev2)
+	}
+	got3, err := ledger.SessionCost("chat-cache")
+	if err != nil {
+		t.Fatalf("SessionCost(3): %v", err)
+	}
+	if got3.TotalUSD < 0.149 || got3.TotalUSD > 0.151 {
+		t.Fatalf("TotalUSD after helper = %v, want 0.15", got3.TotalUSD)
+	}
+	act2, err := ledger.SessionActivitySince("chat-cache", since)
+	if err != nil || act2.Calls != 2 || act2.TotalTokens != 1800 {
+		t.Fatalf("SessionActivitySince(2) = %#v, %v; want calls=2 tokens=1800", act2, err)
+	}
+
+	// Unpriced row + RepriceUnpriced must invalidate cached totals globally.
+	if err := ledger.Append(Entry{
+		EventID:          "c3-unpriced",
+		IdempotencyKey:   "c3-unpriced",
+		Timestamp:        now.Add(2 * time.Second),
+		SessionID:        "chat-cache",
+		UserID:           "user-1",
+		Provider:         "anthropic",
+		ModelID:          "claude-sonnet-4-5",
+		PromptTokens:     100,
+		CompletionTokens: 50,
+		LLMCallCount:     1,
+		BillingBasis:     "unpriced",
+	}); err != nil {
+		t.Fatalf("Append(c3-unpriced): %v", err)
+	}
+	if _, err := ledger.SessionCost("chat-cache"); err != nil {
+		t.Fatalf("SessionCost(before reprice): %v", err)
+	}
+	updated, err := ledger.RepriceUnpriced(func(e Entry) (float64, string) {
+		if e.EventID == "c3-unpriced" {
+			return 0.25, "test-est"
+		}
+		return 0, ""
+	})
+	if err != nil || updated != 1 {
+		t.Fatalf("RepriceUnpriced = %d, %v; want 1, nil", updated, err)
+	}
+	got4, err := ledger.SessionCost("chat-cache")
+	if err != nil {
+		t.Fatalf("SessionCost(after reprice): %v", err)
+	}
+	if got4.TotalUSD < 0.399 || got4.TotalUSD > 0.401 {
+		t.Fatalf("TotalUSD after reprice = %v, want 0.40", got4.TotalUSD)
+	}
+}

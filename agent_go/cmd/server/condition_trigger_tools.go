@@ -126,6 +126,7 @@ func (c *conditionService) manage(ctx context.Context, owner, profile, project s
 	action, _ := args["action"].(string)
 	if action == "create" || action == "update" || action == "delete" || action == "check" {
 		log.Printf("[CREW_WATCHER] actor=%s owner=%s project=%s action=%s", actor, owner, project, action)
+		defer noteScheduleSummaryChange()
 	}
 	if action == "create" || action == "update" || action == "delete" {
 		conditionConfigMu.Lock()

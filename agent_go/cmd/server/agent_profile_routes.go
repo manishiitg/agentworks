@@ -475,7 +475,7 @@ func (api *StreamingAPI) handleAgentProfileChatQuery(w http.ResponseWriter, r *h
 	}
 
 	stages := newQueryStages(w)
-	r = r.WithContext(context.WithValue(r.Context(), queryStagesKey{}, stages))
+	r = r.WithContext(withVaultPermittedNamesMemo(context.WithValue(r.Context(), queryStagesKey{}, stages)))
 	decoder := json.NewDecoder(io.LimitReader(r.Body, maxAgentProfileRequestBytes))
 	decoder.DisallowUnknownFields()
 	var input AgentProfileChatRequest

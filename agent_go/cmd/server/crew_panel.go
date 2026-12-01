@@ -240,7 +240,7 @@ func (c *crewPanelCache) aged(key crewPanelCacheKey) (crewPanelSection, time.Dur
 // crewPanelDirtyFastWait bounds how long a dirty background section (such as
 // changes after a file edit) waits synchronously for a fresh read before
 // returning the prior snapshot while the refresh completes in the background.
-var crewPanelDirtyFastWait = 250 * time.Millisecond
+var crewPanelDirtyFastWait = 40 * time.Millisecond
 
 // refreshInBackground re-reads one section off the request and stores a good answer. A read already in flight for the
 // section is not repeated. base carries the caller's identity but not the request's cancellation.

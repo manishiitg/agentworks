@@ -901,8 +901,11 @@ func (api *StreamingAPI) resolveAgentProfileForQuery(ctx context.Context, req *Q
 		// Shared Crew rules stay last, after imported root guidance.
 		projectInstructions = strings.TrimSpace(rootGuidance.Section + "\n\n" + projectInstructions)
 	}
+	mark("root_instructions")
+	chatSecrets := api.chatSecretNames(ctx, userID, req)
+	mark("chat_secrets")
 	return &resolvedAgentProfile{Definition: profile, Publication: publication, Prompt: rendered, AgentRolePrompt: agentRole, APIKeys: resolvedKeys, SelectedServers: selectedServers, IdentityKey: identityKey, KnowledgeKey: knowledgeKey, ProjectInstructions: projectInstructions, ProjectInstructionSourcesKey: rootInstructionKey,
-		ChatConnections: connections, ChatSecrets: api.chatSecretNames(ctx, userID, req)}, nil
+		ChatConnections: connections, ChatSecrets: chatSecrets}, nil
 }
 
 // chatSecretNames lists the secrets the turn will expose to the coding CLI, by name only.

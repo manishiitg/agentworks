@@ -407,7 +407,7 @@ func (api *StreamingAPI) crewPanelSources(r *http.Request, project, workspace st
 			section.Detail = crewPanelCount(len(section.Rows), "schedule")
 			return section, err
 		}},
-		{id: "watchers", title: "Watchers", allowed: owner && api.projectActions != nil, read: func(ctx context.Context) (crewPanelSection, error) {
+		{id: "watchers", title: "Watchers", allowed: owner && api.projectActions != nil, stamp: crewPanelAutomationStamp, read: func(ctx context.Context) (crewPanelSection, error) {
 			if claims == nil {
 				return crewPanelSection{}, crewPanelReadError{http.StatusUnauthorized}
 			}

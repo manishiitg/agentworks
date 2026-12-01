@@ -68,18 +68,6 @@ type DurableEventJournalCompactReader interface {
 	ReadCompactPage(sessionID string, opts CompactPageOptions) (DurableEventPage, error)
 }
 
-func compactTypePlaceholders() string {
-	return strings.TrimSuffix(strings.Repeat("?,", len(compactKeptTypes)), ",")
-}
-
-func compactTypeArgs(prefix ...interface{}) []interface{} {
-	args := append([]interface{}{}, prefix...)
-	for _, kind := range compactKeptTypes {
-		args = append(args, kind)
-	}
-	return args
-}
-
 type compactRow struct {
 	sequence  int64
 	kind      string
@@ -153,11 +141,16 @@ func decodeCompactRows(rows *sql.Rows) ([]Event, error) {
 	return out, rows.Err()
 }
 
+// compactKeptIndexPredicate matches compactKeptTypes verbatim and is used both
+// in the partial index structured_chat_compact_kept and in compactOlder /
+// compactHasOlder so SQLite scans only kept rows instead of every tool event.
+const compactKeptIndexPredicate = `json_extract(payload, '$.type') IN ('reply_file_changes','reply_pull_requests','file_reviewed','user_message','streaming_chunk','unified_completion','agent_end','conversation_end','background_agent_completed','agent_error','conversation_error','coding_agent_question','plan_approval','request_human_feedback','blocking_human_feedback','human_feedback_resolved')`
+
 // compactOlder reads kept rows below `before`, newest first, until `messages`
 // messages are collected and the oldest collected row is a user_message (or
 // the history ends). It returns the rows oldest first.
 func (j *SQLiteEventJournal) compactOlder(sessionID string, before int64, messages int) ([]Event, error) {
-	rows, err := j.reader().Query(`SELECT payload FROM structured_chat_events WHERE session_id = ? AND sequence < ? AND json_extract(payload, '$.type') IN (`+compactTypePlaceholders()+`) ORDER BY sequence DESC`, compactTypeArgs(sessionID, before)...)
+	rows, err := j.reader().Query(`SELECT payload FROM structured_chat_events WHERE session_id = ? AND sequence < ? AND `+compactKeptIndexPredicate+` ORDER BY sequence DESC`, sessionID, before)
 	if err != nil {
 		return nil, err
 	}
@@ -195,7 +188,7 @@ func (j *SQLiteEventJournal) compactOlder(sessionID string, before int64, messag
 
 func (j *SQLiteEventJournal) compactHasOlder(sessionID string, before int64) (bool, error) {
 	var found int
-	err := j.reader().QueryRow(`SELECT 1 FROM structured_chat_events WHERE session_id = ? AND sequence < ? AND json_extract(payload, '$.type') IN (`+compactTypePlaceholders()+`) LIMIT 1`, compactTypeArgs(sessionID, before)...).Scan(&found)
+	err := j.reader().QueryRow(`SELECT 1 FROM structured_chat_events WHERE session_id = ? AND sequence < ? AND `+compactKeptIndexPredicate+` ORDER BY sequence DESC LIMIT 1`, sessionID, before).Scan(&found)
 	if err == sql.ErrNoRows {
 		return false, nil
 	}
@@ -214,13 +207,12 @@ func (j *SQLiteEventJournal) ReadCompactPage(sessionID string, opts CompactPageO
 	if turnCap <= 0 {
 		turnCap = CompactLatestTurnCap
 	}
-	var total int
 	var maximum sql.NullInt64
-	if err := j.reader().QueryRow(`SELECT COUNT(*), MAX(sequence) FROM structured_chat_events WHERE session_id = ?`, sessionID).Scan(&total, &maximum); err != nil {
+	if err := j.reader().QueryRow(`SELECT MAX(sequence) FROM structured_chat_events WHERE session_id = ?`, sessionID).Scan(&maximum); err != nil {
 		return DurableEventPage{}, err
 	}
-	page := DurableEventPage{Events: []Event{}, Exists: total > 0}
-	if total == 0 {
+	page := DurableEventPage{Events: []Event{}, Exists: maximum.Valid}
+	if !maximum.Valid {
 		return page, nil
 	}
 	page.JournalLatestSequence = maximum.Int64

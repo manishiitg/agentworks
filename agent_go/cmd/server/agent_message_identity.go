@@ -97,7 +97,12 @@ func (api *StreamingAPI) handleAgentMessageIdentity(w http.ResponseWriter, r *ht
 		viewerAgentName := ""
 		if session := r.Header.Get("X-Session-ID"); session != "" {
 			// This selects a Live-view authorization identity, not cached labels.
-			if doc, err := defaultProductConversationRegistryStore().loadDocument(r.Context(), productConversationRegistryPath(claims.UserID)); err == nil {
+			regPath := productConversationRegistryPath(claims.UserID)
+			regMu := productConversationRegistryMutex(regPath)
+			regMu.RLock()
+			doc, err := defaultProductConversationRegistryStore().sharedDocument(r.Context(), regPath)
+			regMu.RUnlock()
+			if err == nil {
 				for _, record := range doc.Entries {
 					if record.SessionID == session && record.ProfileID == crewProfileID && record.ResourceID != "" && record.ConversationID != "" && ordinaryProjectChatKey(record.ResourceID, record.ConversationKey) && crewProjectOwnedByCallerStrict(claims.UserID, record.WorkspacePath) {
 						viewerAgentName = desktopAppAgentName(desktopMachineID(), record.ConversationID)

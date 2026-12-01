@@ -179,6 +179,9 @@ func (api *StreamingAPI) sideChatsTimed(r *http.Request, userID string, slot pro
 	if timing == nil {
 		timing = &sideChatTiming{}
 	}
+	readCtx, endReads := startDirectoryRegistryReads(r.Context())
+	defer endReads()
+	r = r.WithContext(readCtx)
 	step := time.Now()
 	owned, err := crewOwnerChatRecords(r.Context(), userID, slot.profile.ID, projectID, slot.binding.WorkspacePath)
 	if err != nil {

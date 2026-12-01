@@ -81,5 +81,18 @@ func (l *Ledger) CommitNativeUsage(runtime string, entries []Entry, c NativeCove
 	if err != nil {
 		return err
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	ids := make([]string, 0, len(entries)*2)
+	for _, e := range entries {
+		if e.SessionID != "" {
+			ids = append(ids, e.SessionID)
+		}
+		if e.ParentSessionID != "" {
+			ids = append(ids, e.ParentSessionID)
+		}
+	}
+	store.cache.invalidateSessions(ids...)
+	return nil
 }

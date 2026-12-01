@@ -174,6 +174,10 @@ func OpenSQLiteEventJournal(path string) (*SQLiteEventJournal, error) {
 		 WHERE json_extract(payload,'$.type')='file_reviewed'`,
 		`CREATE INDEX IF NOT EXISTS structured_chat_reply_pull_requests ON structured_chat_events(session_id, sequence)
 		 WHERE json_extract(payload,'$.type')='reply_pull_requests'`,
+		`CREATE INDEX IF NOT EXISTS structured_chat_helper_events ON structured_chat_events(session_id, sequence DESC)
+		 WHERE ` + chatHelperIndexPredicate,
+		`CREATE INDEX IF NOT EXISTS structured_chat_compact_kept ON structured_chat_events(session_id, sequence DESC)
+		 WHERE ` + compactKeptIndexPredicate,
 		`CREATE TABLE IF NOT EXISTS structured_chat_migrations (
 			session_id TEXT PRIMARY KEY,
 			migrated_at TEXT NOT NULL
@@ -421,13 +425,14 @@ func (j *SQLiteEventJournal) ReadPage(sessionID string, opts DurableEventPageOpt
 		limit = 300
 	}
 
-	var total int
 	var minimum, maximum sql.NullInt64
-	if err := j.reader().QueryRow(`SELECT COUNT(*), MIN(sequence), MAX(sequence) FROM structured_chat_events WHERE session_id = ?`, sessionID).Scan(&total, &minimum, &maximum); err != nil {
+	if err := j.reader().QueryRow(`SELECT
+		(SELECT MIN(sequence) FROM structured_chat_events WHERE session_id = ?),
+		(SELECT MAX(sequence) FROM structured_chat_events WHERE session_id = ?)`, sessionID, sessionID).Scan(&minimum, &maximum); err != nil {
 		return DurableEventPage{}, err
 	}
-	page := DurableEventPage{Events: []Event{}, Exists: total > 0}
-	if total == 0 {
+	page := DurableEventPage{Events: []Event{}, Exists: maximum.Valid}
+	if !maximum.Valid {
 		return page, nil
 	}
 	page.JournalLatestSequence = maximum.Int64
@@ -491,6 +496,22 @@ func (j *SQLiteEventJournal) ReadPage(sessionID string, opts DurableEventPageOpt
 		page.HasNewer = moreInQueryDirection
 	}
 	return page, nil
+}
+
+// LatestSequence returns the session's highest persisted sequence in O(log N)
+// without loading or unmarshaling any event payloads.
+func (j *SQLiteEventJournal) LatestSequence(sessionID string) (int64, bool, error) {
+	if j == nil || j.db == nil || sessionID == "" {
+		return 0, false, nil
+	}
+	var maximum sql.NullInt64
+	if err := j.reader().QueryRow(`SELECT MAX(sequence) FROM structured_chat_events WHERE session_id = ?`, sessionID).Scan(&maximum); err != nil {
+		return 0, false, err
+	}
+	if !maximum.Valid {
+		return 0, false, nil
+	}
+	return maximum.Int64, true, nil
 }
 
 func (j *SQLiteEventJournal) ReadEventsByType(sessionID, eventType string) ([]Event, error) {

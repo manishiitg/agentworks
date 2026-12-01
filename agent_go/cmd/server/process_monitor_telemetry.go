@@ -20,6 +20,7 @@ const (
 	processMonitorIdleCostCacheTTL    = 2 * time.Minute
 	processMonitorGitCacheTTL         = 10 * time.Second
 	processMonitorGitProbeTimeout     = 400 * time.Millisecond
+	processMonitorGitColdBudget       = 40 * time.Millisecond
 	processMonitorStuckThreshold      = 10 * time.Minute
 	processMonitorLoopTailEvents      = 40
 	processMonitorLoopRepeatLimit     = 4
@@ -30,6 +31,8 @@ type processMonitorCostSnapshot struct {
 	since       time.Time
 	seq         int64
 	inMemory    bool
+	ledgerRev   uint64
+	hasLedger   bool
 	turnCount   int
 	totalTokens int64
 	costUSD     float64
@@ -112,13 +115,24 @@ func (api *StreamingAPI) populateSessionCostTelemetry(info *ActiveSessionInfo, n
 	if api.eventStore != nil {
 		seq, inMemory = api.eventStore.LastSequenceNoHydrate(sessionID)
 	}
+	var ledgerRev uint64
+	hasLedger := api.costLedger != nil
+	if hasLedger {
+		ledgerRev = api.costLedger.SessionRevision(sessionID)
+	}
 	ttl := processMonitorCostCacheTTL
 	if !live {
 		ttl = processMonitorIdleCostCacheTTL
 	}
 	if cached, ok := processMonitorCostCache.Load(sessionID); ok {
 		snap := cached.(processMonitorCostSnapshot)
-		if snap.since.Equal(since) && snap.seq == seq && snap.inMemory == inMemory && now.Sub(snap.fetchedAt) < ttl {
+		// When the cost ledger is active and already tracks calls, key freshness on
+		// ledgerRev (bumped only on cost writes) rather than streaming event seq,
+		// which advances dozens of times per second during an active turn and used
+		// to bust the cache on every header-summary poll.
+		ledgerFresh := hasLedger && snap.hasLedger && snap.ledgerRev == ledgerRev && (snap.turnCount > 0 || now.Sub(snap.fetchedAt) < ttl)
+		seqFresh := !hasLedger && !snap.hasLedger && snap.seq == seq && snap.inMemory == inMemory && now.Sub(snap.fetchedAt) < ttl
+		if snap.since.Equal(since) && (ledgerFresh || seqFresh) {
 			info.TurnCount = snap.turnCount
 			info.TotalTokens = snap.totalTokens
 			info.CostUSD = snap.costUSD
@@ -130,6 +144,8 @@ func (api *StreamingAPI) populateSessionCostTelemetry(info *ActiveSessionInfo, n
 	snap.since = since
 	snap.seq = seq
 	snap.inMemory = inMemory
+	snap.ledgerRev = ledgerRev
+	snap.hasLedger = hasLedger
 	snap.fetchedAt = now
 
 	if api.costLedger != nil {
@@ -234,12 +250,22 @@ func populateSessionGitTelemetry(info *ActiveSessionInfo, now time.Time) {
 		return
 	}
 
-	val, _, _ := processMonitorGitColdFlight.Do(dir, func() (any, error) {
+	ch := processMonitorGitColdFlight.DoChan(dir, func() (any, error) {
 		return probeSessionGitTelemetry(dir, now), nil
 	})
-	snap := val.(processMonitorGitSnapshot)
-	info.GitBranch = snap.branch
-	info.TouchedFilesCount = snap.touchedFiles
+	timer := time.NewTimer(processMonitorGitColdBudget)
+	defer timer.Stop()
+	select {
+	case res := <-ch:
+		if res.Val != nil {
+			snap := res.Val.(processMonitorGitSnapshot)
+			info.GitBranch = snap.branch
+			info.TouchedFilesCount = snap.touchedFiles
+		}
+	case <-timer.C:
+		// Slow cold git probe continues in background and populates processMonitorGitCache
+		// for the next poll without stalling GET /api/header-summary.
+	}
 }
 
 func (api *StreamingAPI) deriveSessionStuckReason(info *ActiveSessionInfo, now time.Time) string {

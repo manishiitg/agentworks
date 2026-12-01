@@ -330,8 +330,8 @@ func (store productConversationRegistryStore) adoptAgentIdentity(ctx context.Con
 func (store productConversationRegistryStore) agentIdentity(ctx context.Context, userID, profileID, conversationKey string) (ProductAgentIdentity, error) {
 	path := productConversationRegistryPath(userID)
 	mutex := productConversationRegistryMutex(path)
-	mutex.Lock()
-	defer mutex.Unlock()
+	mutex.RLock()
+	defer mutex.RUnlock()
 	document, err := store.directoryReadDocument(ctx, path)
 	if err != nil {
 		return ProductAgentIdentity{}, err
@@ -645,8 +645,8 @@ func (store productConversationRegistryStore) keepHandback(ctx context.Context, 
 func (store productConversationRegistryStore) crewWorkspaceChats(ctx context.Context, owner, workspace string) ([]ProductConversationRecord, error) {
 	path := productConversationRegistryPath(owner)
 	lock := productConversationRegistryMutex(path)
-	lock.Lock()
-	defer lock.Unlock()
+	lock.RLock()
+	defer lock.RUnlock()
 	doc, err := store.directoryReadDocument(ctx, path)
 	if err != nil {
 		return nil, err
@@ -693,15 +693,23 @@ func decodeProductConversationRegistry(raw string) (productConversationRegistryD
 func (store productConversationRegistryStore) history(ctx context.Context, userID string, profile agentprofiles.Profile, binding productConversationBinding) (current ProductConversationRecord, ok bool, previous []ProductConversationRecord, err error) {
 	path := productConversationRegistryPath(userID)
 	mutex := productConversationRegistryMutex(path)
-	mutex.Lock()
-	defer mutex.Unlock()
-	document, err := store.loadDocument(ctx, path)
+	mutex.RLock()
+	defer mutex.RUnlock()
+	document, err := store.sharedDocument(ctx, path)
 	if err != nil {
 		return ProductConversationRecord{}, false, nil, err
 	}
 	entryKey := productConversationRegistryEntryKey(profile.ID, binding.ConversationKey)
-	current, ok = document.Entries[entryKey]
-	previous = append([]ProductConversationRecord(nil), document.Previous[entryKey]...)
+	if rec, found := document.Entries[entryKey]; found {
+		current = copyDirectoryConversation(rec)
+		ok = true
+	}
+	if prev := document.Previous[entryKey]; len(prev) > 0 {
+		previous = make([]ProductConversationRecord, len(prev))
+		for i, rec := range prev {
+			previous[i] = copyDirectoryConversation(rec)
+		}
+	}
 	return current, ok, previous, nil
 }
 
@@ -737,9 +745,9 @@ func (store productConversationRegistryStore) removeSlot(ctx context.Context, us
 func (store productConversationRegistryStore) liveSessionIDs(ctx context.Context, userID, profileID string) (map[string]bool, error) {
 	path := productConversationRegistryPath(userID)
 	mutex := productConversationRegistryMutex(path)
-	mutex.Lock()
-	defer mutex.Unlock()
-	document, err := store.loadDocument(ctx, path)
+	mutex.RLock()
+	defer mutex.RUnlock()
+	document, err := store.directoryReadDocument(ctx, path)
 	if err != nil {
 		return nil, err
 	}
