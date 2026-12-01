@@ -93,7 +93,7 @@ func TestCrewTeamMonitorWorkSummaryIsBoundedAndQuietRecencyIsReal(t *testing.T) 
 	now := time.Date(2026, 11, 17, 10, 0, 0, 0, time.UTC)
 	live := crewTeamLiveView{lastWorkedAt: now.Add(-2 * time.Hour)}
 	for _, id := range []string{"c", "a", "b"} {
-		live.Agents = append(live.Agents, crewTeamLiveAgent{ID: id, OwnerID: "member", Person: "Colleague", Name: id, Activity: "running", crewTeamMessagePreview: crewTeamMessagePreview{LastMessage: "Fixing monitor rows"}})
+		live.Agents = append(live.Agents, crewTeamLiveAgent{ID: id, OwnerID: "member", Person: "Colleague", Name: id, Activity: "running", SidebarMessagePreview: crewTeamMessagePreview{LastMessage: "Fixing monitor rows"}})
 	}
 	work := crewTeamMonitorWorkFor(live, now)
 	if work.LastWorkedAt != live.lastWorkedAt.Format(time.RFC3339Nano) {

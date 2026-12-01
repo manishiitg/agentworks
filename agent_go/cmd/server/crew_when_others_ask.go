@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 	"github.com/manishiitg/coding-agent-loop/workspace/crewroot"
 	wf "github.com/manishiitg/coding-agent-loop/workspace/workflowfiles"
 )
@@ -432,11 +433,7 @@ func whenOthersAskForTurn(ctx context.Context, req *QueryRequest, userID, ownerI
 }
 
 // crewTeamAgentUse is one app or secret (by name) the Crew's agents use; Personal marks the owner's own sign-in.
-type crewTeamAgentUse struct {
-	Name     string `json:"name"`
-	Kind     string `json:"kind"` // "app" or "secret"
-	Personal bool   `json:"personal,omitempty"`
-}
+type crewTeamAgentUse = apicontract.TeamAgentUse
 
 // crewTeamUses lists what the Crew's agents use from its owner, names only,
 // marking the apps from the owner's own Vault (their own sign-ins).

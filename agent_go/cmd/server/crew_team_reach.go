@@ -10,46 +10,14 @@ import (
 	"sync"
 	"time"
 
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 	"github.com/manishiitg/coding-agent-loop/workspace/crewroot"
 )
 
 // crewTeamReachableAgent is one agent the viewer may discover and message as a Team member (PLAT-746-1034, owner
 // 15 Nov: In team is an AgentBridge audience, the owner plus the Team's current members). The same rows feed bridge
 // discovery, message admission and the right panel's Agents list, so they cannot disagree.
-type crewTeamReachableAgent struct {
-	Purpose  string   `json:"purpose,omitempty"`
-	Examples []string `json:"examples,omitempty"`
-	userAvatarFields
-	Team     string `json:"team_project_id"`
-	TeamName string `json:"team_name"`
-	ID       string `json:"agent_id"`
-	Kind     string `json:"kind"` // "agent"
-	Name     string `json:"name"`
-	PersonID string `json:"person_id,omitempty"`
-	// OnlineProject is the online project the agent works in, when it is one of an online project's agents.
-	OnlineProject string `json:"online_project,omitempty"`
-	Person        string `json:"person,omitempty"`
-	Place         string `json:"place,omitempty"` // "mac" or "server"
-	Online        bool   `json:"online"`
-	Activity      string `json:"activity,omitempty"` // "running" or "waiting", as the server reads it
-	// ChatShare is the agent's own "what teammates see" choice (agent = just the agent, live = its chat); the panel's
-	// live line is gated on it server-side.
-	ChatShare string `json:"chat_share,omitempty"`
-	// Audience is who the row answers besides its own person: only_me, chosen or whole_team.
-	Audience string `json:"audience,omitempty"`
-	Address  string `json:"address"`
-	// Availability is public only after source admission. Execution bindings
-	// are server-only capabilities; discovery never exposes copy identities.
-	TaskState string `json:"task_state,omitempty"`
-	// ChatReadable: its chat is on the server and shown to teammates, so an asker may read it, online or not (#3194).
-	ChatReadable bool `json:"chat_readable,omitempty"`
-	// Terminal: an attached terminal session (agentworks attach), not an app chat (#3666, shown in the agent list).
-	Terminal bool `json:"terminal,omitempty"`
-	// OfflineSince is when an offline source was last heard from (#3194); zero while online.
-	OfflineSince time.Time `json:"offline_since,omitempty"`
-	// OfflineLine is the server's plain line for an offline row (Away, or how long and what the asker may choose).
-	OfflineLine string `json:"offline_line,omitempty"`
-}
+type crewTeamReachableAgent = apicontract.TeamReachableAgent
 
 // crewTeamReachableAgents is the one answer to "which agents can this person reach in their Teams": for every Team
 // that is on, whose owner is current, and where the viewer is the owner or a joined member (never only invited), the
@@ -183,7 +151,7 @@ func crewTeamReachableFrom(ctx context.Context, t crewTeam, viewer string, peopl
 				address = "agent:" + shareOwnerLabel(registered.OwnerID) + "/" + named.Name
 				since = namedAgentOffSince(named, online)
 			}
-			row := crewTeamReachableAgent{userAvatarFields: avatarFieldsFor(p.UserID, t.ProjectID), Team: t.ProjectID, TeamName: t.Name, ID: a.ID, Kind: "agent", Purpose: a.Purpose, Examples: a.Examples, Name: firstNonEmptyTrimmed(a.Name, "Agent"), PersonID: p.UserID, Person: p.Name, Place: a.Place,
+			row := crewTeamReachableAgent{UserAvatarFields: avatarFieldsFor(p.UserID, t.ProjectID), Team: t.ProjectID, TeamName: t.Name, ID: a.ID, Kind: "agent", Purpose: a.Purpose, Examples: a.Examples, Name: firstNonEmptyTrimmed(a.Name, "Agent"), PersonID: p.UserID, Person: p.Name, Place: a.Place,
 				Online: online, OfflineSince: since, Activity: a.Activity, ChatShare: registered.Rule.ChatShare, Audience: crewTeamRowAudience(t, registered), Address: address, TaskState: crewAgentRequestState(ctx, registered)}
 			row.ChatReadable = crewTeamChatReadable(t, registered)
 			row.Terminal = registered.Kind == "terminal"
@@ -246,7 +214,7 @@ func crewTeamOwnSourceRows(ctx context.Context, t crewTeam, viewer string) []cre
 			address = "agent:" + shareOwnerLabel(viewer) + "/" + named.Name
 			since = namedAgentOffSince(named, online)
 		}
-		row := crewTeamReachableAgent{userAvatarFields: avatarFieldsFor(viewer, t.ProjectID), Team: t.ProjectID, TeamName: t.Name, ID: id, Kind: "agent", Purpose: a.Purpose, Examples: a.Examples, Name: firstNonEmptyTrimmed(a.Name, registered.Name, "Agent"), PersonID: viewer, Place: registered.Place,
+		row := crewTeamReachableAgent{UserAvatarFields: avatarFieldsFor(viewer, t.ProjectID), Team: t.ProjectID, TeamName: t.Name, ID: id, Kind: "agent", Purpose: a.Purpose, Examples: a.Examples, Name: firstNonEmptyTrimmed(a.Name, registered.Name, "Agent"), PersonID: viewer, Place: registered.Place,
 			Online: online, OfflineSince: since, Activity: a.Activity, ChatShare: registered.Rule.ChatShare, Audience: crewTeamRowAudience(t, registered), Address: address, TaskState: crewAgentRequestState(ctx, registered)}
 		row.ChatReadable = crewTeamChatReadable(t, registered)
 		row.Terminal = registered.Kind == "terminal"
@@ -304,13 +272,7 @@ func crewTeamOfflineLine(row crewTeamReachableAgent) string {
 
 // The right panel does not maintain a second audience: decorate only rows from
 // the same reach answer used by bridge discovery and message admission.
-type crewTeamPanelReach struct {
-	crewTeamPanelRuntime
-	crewTeamReachableAgent
-	crewTeamMessagePreview
-	WorkContext *crewTeamWorkContext `json:"work_context,omitempty"`
-	Overlaps    []crewTeamOverlap    `json:"overlaps,omitempty"`
-}
+type crewTeamPanelReach = apicontract.TeamPanelReachableAgent
 
 // crewTeamPanelReachFrom projects reach rows already resolved in this request; nil resolves them.
 func crewTeamPanelReachFrom(ctx context.Context, t crewTeam, viewer string, people []crewTeamAgentsPerson, reachRows []crewTeamReachableAgent) []crewTeamPanelReach {
@@ -331,9 +293,9 @@ func crewTeamPanelReachFrom(ctx context.Context, t crewTeam, viewer string, peop
 		reachRows = crewTeamReachableFrom(ctx, t, viewer, people)
 	}
 	for _, row := range reachRows {
-		projected := crewTeamPanelReach{crewTeamReachableAgent: row}
+		projected := crewTeamPanelReach{TeamReachableAgent: row}
 		if agent, ok := byID[row.ID]; ok {
-			projected.crewTeamMessagePreview = preview(row.PersonID, agent)
+			projected.SidebarMessagePreview = preview(row.PersonID, agent)
 			projected.WorkContext = workContext(row.PersonID, agent)
 			projected.Overlaps = overlaps[row.ID]
 		}

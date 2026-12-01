@@ -1,6 +1,5 @@
 import { readChat, clearChatAccess } from './chatAccess'
 import { randomUUID } from '../utils/randomUUID'
-import type { TeamLiveView } from '../components/workspace/TeamLiveAgents'
 import type {
   AgentGroupEdit,
   AgentGroupsResponse,
@@ -1454,7 +1453,7 @@ export const agentApi = {
   },
 
   /** Minimal app navigation from the current canonical project inventory. */
-  listWorkspaceNavigation: async (): Promise<{ workspaces: Array<Omit<WireWorkspaceNavigationItem, 'team_live'> & { team_live?: TeamLiveView }> }> => {
+  listWorkspaceNavigation: async (): Promise<{ workspaces: WireWorkspaceNavigationItem[] }> => {
     const response = await api.post('/api/workspaces', { action: 'list', detail: 'navigation' })
     const result = response.data
     if (!Array.isArray(result.workspaces) || result.workspaces.some((item: { workspace_id?: string; id?: string; profile_id?: string; workspace_path?: string }) =>

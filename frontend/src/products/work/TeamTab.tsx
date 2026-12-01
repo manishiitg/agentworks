@@ -500,7 +500,7 @@ function SharesCard({ view, target, projectId }: { view: TeamTabView; target: Te
   const add = async (folder: string) => {
     const clean = folder.trim().replace(/^\/+|\/+$/g, '')
     if (!clean || folders.includes(clean)) return
-    if (await save('add', { ...team, folder: { folders: [...entries, { id: '', path: clean }] } })) { setPicking(false); setName('') }
+    if (await save('add', { ...team, folder: { ...team.folder, folders: [...entries, { id: '', path: clean }] } })) { setPicking(false); setName('') }
   }
   return <section aria-label="What the team shares" className={card}>
     <div className="flex items-center gap-2">
@@ -510,7 +510,7 @@ function SharesCard({ view, target, projectId }: { view: TeamTabView; target: Te
     </div>
     <div className="space-y-1.5">
       {folders.map(folder => <FolderRow key={folder} folder={folder} target={target} canRemove={view.can_remove_folder} saving={pending === `remove:${folder}`} disabled={Boolean(pending)}
-        onRemove={() => void save(`remove:${folder}`, { ...team, folder: { folders: entries.filter(f => f.path !== folder) } })} />)}
+        onRemove={() => void save(`remove:${folder}`, { ...team, folder: { ...team.folder, folders: entries.filter(f => f.path !== folder) } })} />)}
       {!folders.length && <p className="text-xs text-muted-foreground">Add a folder to share with the Team.</p>}
       {view.can_add_folder && <button type="button" disabled={Boolean(pending)} title="Choose a folder of this project to share with the Team"
         onClick={() => { setPicking(!picking); setParent('') }} className="rounded-full border border-dashed border-border px-3 py-1 text-xs hover:bg-muted">+ Share this folder</button>}

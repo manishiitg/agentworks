@@ -344,7 +344,7 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, canonicalT
     const after = position >= 0 ? ownedListed[position + 1]?.conversation_key : undefined
     const shareSource = canControl(tab) ? teamAgentForTab(teamState, tab.metadata?.agentProfileConversationKey, tab.tabId === canonicalTabId, true) : undefined
     return {
-      forkTo: surface === 'work' && canControl(tab) && team?.team.on && shareSource ? () => setForkTo({ id: shareSource.id, name: shareSource.name }) : undefined,
+      forkTo: surface === 'work' && canControl(tab) && team?.team.on && shareSource?.id ? () => setForkTo({ id: shareSource.id!, name: shareSource.name }) : undefined,
       fork: surface === 'work' && isAgentTab(tab) && canControl(tab) ? () => forkChatTab(tab.tabId) : undefined,
       forkToProject: surface === 'work' && isAgentTab(tab) && canControl(tab) && placeProject ? () => setForkToProject({ tabId: tab.tabId, name: tabLabel(tab) }) : undefined,
       // Continue online (#4520): only an own chat of a project on this Mac (paired with its Team, or not yet); an online

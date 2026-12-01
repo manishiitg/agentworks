@@ -55,11 +55,7 @@ type projectTaskLink struct {
 
 // projectTaskGroup is one group the lead arranges the list into (#4294):
 // by area, release, customer, whatever fits the project.
-type projectTaskGroup struct {
-	Name   string `json:"name"`
-	Note   string `json:"note,omitempty"`
-	Folded bool   `json:"folded,omitempty"` // starts folded in the panel (for example "Later")
-}
+type projectTaskGroup = apicontract.ProjectTaskGroup
 
 type projectTask struct {
 	ID       string   `json:"id"`
@@ -102,13 +98,7 @@ type projectTaskSorted struct {
 
 // projectTaskMove is one line of "What the lead did": a hand-out, nudge, move,
 // question or close, recorded by the server when a task changes that way.
-type projectTaskMove struct {
-	At     int64  `json:"at"`
-	By     string `json:"by,omitempty"`
-	Kind   string `json:"kind"` // gave, moved, nudged, stuck, suggested, asked, closed, step, held
-	Text   string `json:"text"`
-	TaskID string `json:"task_id,omitempty"`
-}
+type projectTaskMove = apicontract.ProjectTaskMove
 
 type projectTaskList struct {
 	Steps []string `json:"steps,omitempty"`
@@ -485,7 +475,7 @@ func (c *conditionService) projectTasksRow(ctx context.Context, viewer, project 
 		row.Detail = row.Count
 	}
 	// What the lead sorted stays in the tasks read for agents; the panel doesn't list it (owner, 24 Nov).
-	row.Lead, row.TasksMode, row.Paused = list.Lead, list.mode(), list.Paused
+	row.Lead, row.TasksMode, row.Paused = list.Lead, apicontract.CrewPanelTasksMode(list.mode()), list.Paused
 	row.TaskGroups, row.Focus = list.Groups, list.Focus
 	row.Goals = projectGoalViews(list, false)
 	for i := len(list.Moves) - 1; i >= 0 && len(row.TaskMoves) < projectTaskMovesShown; i-- {

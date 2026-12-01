@@ -1,7 +1,6 @@
 import type { AvatarFields } from '../../components/ui/Avatar'
 import { useCapabilitiesStore } from '../../stores/useCapabilitiesStore'
 import { isLocalDeployment } from '../productSurfaceConfig'
-import type { TeamLiveView } from '../../components/workspace/TeamLiveAgents'
 import { useCallback, useEffect, useState } from 'react'
 import api, { getAuthToken, getDesktopApiBaseUrl, getLocalApiBaseUrl } from '../../services/api'
 import type { AgentProfileSideChat } from '../../services/api-types'
@@ -12,10 +11,43 @@ import { registerRemoteProject, registerRemoteSession, remoteProjectConnection }
 import { hasDesktopConnections, useConnectedWorkStore } from '../../stores/useConnectedWorkStore'
 import { useAuthStore } from '../../stores/useAuthStore'
 import { useWorkspaceConnectionStore } from '../../stores/useWorkspaceConnectionStore'
+import type {
+  SidebarWorkContext,
+  Team1,
+  TeamCatchUpBadge,
+  TeamFolder,
+  TeamOnlineProject,
+  TeamOverlap,
+  TeamPairRequest,
+  TeamPairState,
+  TeamPanelReachableAgent,
+  TeamSharedPath,
+  TeamTabAgent,
+  TeamTabPerson,
+  TeamTabPresence,
+  TeamTabSetup,
+  TeamTabSync,
+  TeamTabView,
+} from '../../generated/team'
 
-export type TeamSharedPath = { id: string; path: string; file?: boolean }
-export type TeamFolder = { id?: string; folders?: TeamSharedPath[]; paths?: TeamSharedPath[] }
-export type Team = { folder_note?: string; change_on_mac?: string; project_id: string; name: string; owner_id: string; owner_name: string; on: boolean; people: { user_id: string; invited?: boolean }[]; folder: TeamFolder; can_manage: boolean; folder_access: boolean; server_data?: { name: string; size_bytes: number }; where?: 'mac' | 'web' }
+export type {
+  TeamCatchUpBadge,
+  TeamFolder,
+  TeamOnlineProject,
+  TeamOverlap,
+  TeamPairRequest,
+  TeamPairState,
+  TeamSharedPath,
+  TeamTabAgent,
+  TeamTabPerson,
+  TeamTabPresence,
+  TeamTabSetup,
+  TeamTabSync,
+  TeamTabView,
+}
+export type Team = Team1
+export type WorkContext = SidebarWorkContext
+export type TeamReachableAgent = TeamPanelReachableAgent
 export type TeamTarget = { project: string; connection?: string; localProject?: string; folderId?: string }
 export type TeamClash = { path: string; source: string; winning_revision: number; losing_revision: number; winning_author: string; losing_author: string }
 export type TeamEvent = { path: string; kind: string; revision: number; author: string; time: string }
@@ -84,44 +116,6 @@ async function teamTarget(project: string, workspace = getRawActiveWorkspaceId()
   if (!(local && resolved === 'local')) return { project, ...(resolved !== getRawActiveWorkspaceId() ? { connection: resolved } : {}) }
   const binding = await macBinding(project, resolved)
   return binding ? { connection: binding.connection, project: binding.peer, localProject: project } : undefined
-}
-
-export type WorkContext = {
-  repo?: string
-  branch?: string
-  issue_ref?: string
-  issue_url?: string
-  pr_number?: number
-  pr_title?: string
-  pr_state?: 'open' | 'draft' | 'merged' | 'closed' | string
-  pr_url?: string
-  ci_state?: 'pass' | 'fail' | 'pending' | string
-  updated_at?: string
-}
-
-export type TeamOverlap = {
-  kind: 'file' | 'branch' | string
-  repo: string
-  peer_id: string
-  peer_name: string
-  peer_owner_id: string
-  peer_owner: string
-  peer_mine?: boolean
-  peer_tab?: string
-  peer_chat_key?: string
-  peer_watch_key?: string
-  peer_address?: string
-  peer_share?: string
-  peer_online?: boolean
-  peer_branch?: string
-  files?: string[]
-}
-
-export type TeamCatchUpBadge = {
-  new_agents: number
-  last_catch_up_at?: string
-  run_status?: 'reading' | 'writing' | 'done' | string
-  has_summary?: boolean
 }
 
 export type TeamCatchUpOwnAgent = {
@@ -433,63 +427,6 @@ export function saveTeamMemoryConfig(
   return teamRequest<TeamMemoryConfig>(target, '/memory/config', 'PUT', body)
 }
 
-/** The Team tab as the server writes it for the signed-in person (crew_team_tab.go): every row, and what they may
- * change. Every screen shows it and sends the person's choices; none decides anything itself. */
-export type TeamTabPerson = AvatarFields & { activity?: 'running' | 'waiting'; user_id: string; name: string; note?: 'owner' | 'you' | 'invited'; active: boolean; active_label?: string; can_remove: boolean; you?: boolean; presence?: TeamTabPresence }
-// A teammate's Mac, as the server words it (crew_team_tab.go); absent when their agents work on the server.
-// tone picks the dot's colour: on (Mac on), server (Mac off, shared agents answer from the server), away (they wait).
-export type TeamTabPresence = { online: boolean; line: string; tone?: 'on' | 'server' | 'away' }
-// mine: the viewer's own agent (the Agents card lists only these). fixed says why its switch cannot change.
-export type TeamTabAgent = AvatarFields & { kind?: string; client_build?:string; update_needed?:boolean; cli?:string; engine?:string; model_id?:string; reasoning_effort?:string; online?: boolean; last_message?: string; last_message_at?: string; typing?: boolean; id: string; key: string; name: string; detail: string; in_team: boolean; can_change: boolean; fixed?: string; address?: string; owner_id: string; owner_name: string; mine: boolean; online_project?: string;
-  /** Who may ask your own agent (Team Module Manager contract): the whole Team or the chosen people; absent on others' agents. */
-  audience?: 'whole_team' | 'chosen'; chosen_people?: { user_id: string; name: string }[]; place: 'mac' | 'server'; status_label?: string; tab: string
-  // The server reports the original agent’s placement and admitted offline-copy availability. Its placement
-  // stands, worded by the server; place_tone only picks the chip's colour. not_shared_line: the muted line of the
-  // viewer's own agent that is not shared.
-  place_label?: string; place_tone?: 'ok' | 'wait' | 'server' | ''; not_shared_line?: string
-  // activity: "running" while a turn is going in the agent now, "waiting" while it waits for its person, as the server reads it (their Mac's reports, or its own queue).
-  activity?: 'running' | 'waiting' | ''
-  // When others ask (crew_when_others_ask.go): names only; personal marks the viewer's own sign-ins (sent only to them).
-  uses: { name: string; kind: string; personal?: boolean }[]; uses_note?: string; when_others_ask: string; has_rule: boolean; can_edit_rule: boolean; when_others_line: string
-  // Teammates see (crew_team_chat_private.go): on someone else's agent with a private chat, chat_private_line replaces the chat. watch_key is its
-  // tab's key where that differs. can_pair_write: server admits this viewer in an active Pair session (#5108).
-  chat_share: string; chat_private_line?: string; can_pair_write?: boolean; pair?: TeamPairState; pair_request?: TeamPairRequest; presence_count?: number; can_fork?: boolean; watch_key?: string
-  /** The viewer's own agent is shared without a purpose or limits (#4715). */
-  needs_setup?: boolean
-  // The sharing list (crew_team_tab.go): its purpose and whether the viewer edits it (POST agent-rule {purpose}).
-  examples?: string[]; purpose: string; can_set_purpose: boolean
-  // The tab's setup icon and card rows (crew_tab_setup.go), worded by the server, for everyone who sees the agent.
-  setup?: TeamTabSetup
-  // Live work context (#5071): repo, branch, tracker issue, active PR & CI.
-  work_context?: WorkContext
-  // Active file/branch overlaps with other admitted agents (#5088).
-  overlaps?: TeamOverlap[] }
-export type TeamTabSetup = { next_automation?: string; when_offline?: { line: string }; reach: 'team' | ''; starts_on_own: boolean; automations: { kind: string; name: string; line: string; on: boolean }[]; /** Set when the agent is shared as a bot: its header shows a Bot chip (the server words line). */ bot?: AvatarFields & { icon?: string; functions: number; line: string } }
-export type TeamTabSync = { line: string; problem?: boolean; attention?: boolean; last?: string; state?: string; changed_by?: string; changed_ago?: string; stale?: string; size?: string; progress?: { direction: 'upload' | 'download'; files: number; bytes_done: number; bytes_total: number } }
-export type TeamReachableAgent = AvatarFields & { purpose?: string; examples?: string[]; task_state?:string; chat_share?: string; chat_readable?:boolean; offline_line?:string; client_build?:string; update_needed?:boolean; cli?:string; engine?:string; model_id?:string; reasoning_effort?:string; agent_id:string; kind:string; name:string; person_id?:string; online_project?:string; person?:string; place:string; online:boolean; activity?:string; address:string; last_message?:string; last_message_at?:string; typing?:boolean; work_context?: WorkContext; overlaps?: TeamOverlap[] }
-/** mine: the viewer is its main owner, so New agent can make an agent there. */
-export type TeamOnlineProject = { id: string; project_id: string; name: string; line: string; can_make_agents?: boolean }
-export type TeamTabView = {
- reachable?: TeamReachableAgent[]
- // Server projects with this Team in their Users (#4087); their agents are the reachable rows whose online_project is it.
- online_projects?: TeamOnlineProject[]
-  team: Team; intro: string; live?: TeamLiveView; people: TeamTabPerson[]; agents: TeamTabAgent[]
-  sync?: TeamTabSync; can_switch: boolean; agents_line?: string; can_leave: boolean; leave_confirm?: string
-  can_add_folder: boolean; can_remove_folder: boolean
-  // The cards' Ask messages, written by the server and sent as given (crew_team_tab.go crewTeamAskPrompts).
-  asks: Record<string, string>
-  // The Crew has no Team yet and the viewer owns it: open the first-time wizard (crew_team_wizard.go).
-  new_team?: boolean
-  // The agent menu's "How this works" card, worded by the server for the states that exist in this Crew; help_ask is the
-  // draft its button opens in the viewer's own agent (absent when the viewer changes nothing here, then there is no button).
-  help?: { title: string; text: string }[]; help_ask?: string
-  // The Team this server project's agents are shared through while its own Team is off (crew_team_tab.go).
-  shared_in?: string
-  // Incoming Pair requests from teammates for this viewer's own agents (#5108).
-  pair_requests?: TeamPairRequest[]
-  // Viewer's unread teammate-agent badge count and active Catch me up state (#5143).
-  catch_up?: TeamCatchUpBadge
-}
 /** unbound: the Mac app's own Crew before Mac online pairs it, so there is no Team on a server yet (Team is off). */
 export type TeamTabState = { view?: TeamTabView; target?: TeamTarget; unbound?: boolean; localSetups?: Record<string, TeamTabSetup>; error: string }
 
@@ -784,25 +721,6 @@ export type CrewShareSlack = { rules: { allowed: boolean; where?: string; line: 
 export type CrewSharePage = { options: CrewShareOption[]; slack?: CrewShareSlack; agents: CrewShareAgent[]; agents_intro: string; agents_empty?: string; agents_setup_ask?: string; who_can_use: string; actions_group: CrewShareActionsGroup; shared_with_you: CrewShareShared[] }
 export function crewSharePage(target: TeamTarget): Promise<CrewSharePage> {
   return teamRequest<CrewSharePage>({ project: target.project, connection: target.connection }, '/share')
-}
-export type TeamPairState = {
-  active: boolean
-  scope: 'chosen' | 'whole_team'
-  people?: { user_id: string; name: string }[]
-  started_at?: string
-  last_activity_at?: string
-  expires_at?: string
-}
-export type TeamPairRequest = {
-  id: string
-  agent_id: string
-  agent_name?: string
-  owner_id: string
-  requester_id: string
-  requester_name?: string
-  note?: string
-  status: 'pending' | 'declined'
-  created_at?: string
 }
 export type ChatPresencePerson = AvatarFields & { user_id: string; name: string; role: 'owner' | 'can_message' | 'watching' }
 export type PairQueuedMessage = { id: string; message: string; sender_label: string; can_cancel: boolean; started?: boolean }

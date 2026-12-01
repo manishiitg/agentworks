@@ -21,6 +21,7 @@ import { getRawActiveWorkspaceId } from '../../utils/desktopConnection'
 import { openSidebarProject } from './SidebarServerGroup'
 import { openCrewAccess } from '../../products/work/MacSharedAgents'
 import type { TeamLiveView, TeamMonitorWork } from './TeamLiveAgents'
+import type { TeamAdminPerson, TeamMonitorResponse } from '../../generated/team'
 import { nowLine, type TeamOverview, type TeamOverviewPerson } from '../../products/work/TeamOverview'
 import { timeAgo } from '../scheduler/scheduleRuns/helpers'
 import { NeedCard } from '../../products/work/ActivitySection'
@@ -42,7 +43,7 @@ const newestTime=(team:MonitorTeam)=>Date.parse(team.work?.last_worked_at||'')||
 
 /** Every Crew in the person's menu, on this network and each connected one, with its Team as the server words it. */
 // Admin only: someone working on that server outside your Teams, as the server words it (activity, never chat text).
-export type AdminPerson={user_id:string;person:string;active?:boolean;last?:string;done?:string;projects?:string[];mac?:string;online?:boolean;quiet?:boolean}
+export type AdminPerson = TeamAdminPerson
 export type MonitorSource={connectionId:string;network:string;networkId:string;crews:Crew[];others:AdminPerson[];error?:string}
 // period=week is the Teams overview page's "This week"; the menu always reads today.
 export function useTeamCrews(period:'day'|'week'='day'):{sources:MonitorSource[];notice:string;people:TeamOverviewPerson[];summary:string;loading:boolean} {
@@ -57,9 +58,9 @@ export function useTeamCrews(period:'day'|'week'='day'):{sources:MonitorSource[]
   if(!allowed||!user)return
   let disposed=false
   const identity=captureChatIdentity()
-  void api.get<{connections:{connection:string;network?:string;network_id?:string;teams:TeamLiveView[];others?:AdminPerson[];error?:string}[];notice?:string;people?:TeamOverviewPerson[];summary?:string}>(`/api/crew-team-monitor${period==='week'?'?period=week':''}`).then(({data})=>{
+  void api.get<TeamMonitorResponse>(`/api/crew-team-monitor${period==='week'?'?period=week':''}`).then(({data})=>{
    if(disposed||!isChatIdentityCurrent(identity))return
-   setLoaded({identity,period,notice:data.notice||'',people:data.people||[],summary:data.summary||'',sources:data.connections.map(source=>({connectionId:source.connection==='local'?active:source.connection,network:source.network||'',networkId:source.network_id||window.location.origin,crews:source.teams.map(live=>({id:live.project_id!,name:live.name||'Team',team_live:live})),others:source.others||[],error:source.error}))})
+   setLoaded({identity,period,notice:data.notice||'',people:data.people||[],summary:data.summary||'',sources:data.connections.map(source=>({connectionId:source.connection==='local'?active:source.connection,network:source.network||'',networkId:source.network_id||window.location.origin,crews:source.teams.map(live=>({id:live.project_id,name:live.name||'Team',team_live:live})),others:source.others||[],error:source.error}))})
   }).catch(()=>{if(!disposed&&isChatIdentityCurrent(identity))setLoaded({identity,period,sources:[],people:[],summary:'',notice:'Teams temporarily unavailable. Try again.'})})
   return()=>{disposed=true}
  },[active,user,allowed,refresh,period])

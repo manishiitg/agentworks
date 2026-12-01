@@ -10,6 +10,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 )
 
 // A Crew agent tab's setup icon and its card rows (owner, 6 Nov, approved mockup "Tab status"): who can reach the agent
@@ -18,28 +20,10 @@ import (
 // website, for the agent's owner and for teammates.
 
 // crewTabSetup is one agent's setup on its Team tab row.
-type crewTabSetup struct {
-	NextAutomation string                `json:"next_automation,omitempty"`
-	WhenOffline    *crewAgentWhenOffline `json:"when_offline,omitempty"`
-	// Reach is "team" (shared with the team) or "".
-	Reach string `json:"reach"`
-	// StartsOnOwn: at least one of Automations is on.
-	StartsOnOwn bool                `json:"starts_on_own"`
-	Automations []crewTabAutomation `json:"automations"`
-	// Bot is set when the agent is shared as a bot (#4545): its header shows a Bot chip.
-	Bot *crewTabBot `json:"bot,omitempty"`
-}
+type crewTabSetup = apicontract.TeamTabSetup
 
 // crewTabAutomation is one schedule, watcher or webhook that starts an agent, worded for its card.
-type crewTabAutomation struct {
-	// Tab is the agent it starts: "main" or the tab id (the <id> of "<project>:chat:<id>").
-	NextRunAt *time.Time `json:"next_run_at,omitempty"`
-	Tab       string     `json:"tab"`
-	Kind      string     `json:"kind"` // Schedule, Watcher, Webhook or Workflow
-	Name      string     `json:"name"`
-	Line      string     `json:"line"` // "every day at 20:00 (UTC) · next in 3 h", "when called · last call 10 min ago", "off"
-	On        bool       `json:"on"`
-}
+type crewTabAutomation = apicontract.TeamTabAutomation
 
 // crewAutomationsByTab are this Crew's schedules, watchers, webhooks and workflows, each on the agent it starts. A
 // schedule or watcher starts the chat it was set from (the default agent when none); webhooks and workflows belong to the project,

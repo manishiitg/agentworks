@@ -2,19 +2,22 @@ import { useEffect, useState } from 'react'
 import { useLiveRefetch } from '../../hooks/useLiveRefetch'
 import { captureChatIdentity, isChatIdentityCurrent } from '../../utils/chatIdentity'
 import { timeAgo } from '../../components/scheduler/scheduleRuns/helpers'
-import { teamFailure, teamRequest, type TeamOverlap, type TeamTarget, type WorkContext } from './teamApi'
+import { teamFailure, teamRequest, type TeamTarget } from './teamApi'
+import type {
+  TeamOverview,
+  TeamOverviewCounts,
+  TeamOverviewItem,
+  TeamOverviewNow,
+  TeamOverviewPerson,
+} from '../../generated/team'
 
 // What a Team is doing now and got done (#3900). The server builds every line, count and grouping; this only shows them.
-export type TeamOverviewCounts = { chats: number; decisions: number; tokens: number }
-export type TeamOverviewNow = { agent: string; person: string; user_id?: string; title?: string; team?: string; work_context?: WorkContext; overlaps?: TeamOverlap[] }
-export type TeamOverviewItem = { kind: string; person: string; user_id?: string; line: string; at: string }
-export type TeamOverviewPerson = { user_id: string; person: string; network?: string; working: number; now: TeamOverviewNow[]; teams: string[]; counts: TeamOverviewCounts; done?: string; last?: TeamOverviewItem | null }
-export type TeamOverview = {
-  period: 'day' | 'week'; label: string; now: TeamOverviewNow[]; now_more?: number; quiet?: boolean; counts: TeamOverviewCounts; done?: string; last?: TeamOverviewItem | null
-  chats?: { title?: string; agent: string; person: string; messages?: number; at: string }[]
-  decisions?: TeamOverviewItem[]
-  tokens?: { person: string; tokens: number; agents?: { agent: string; tokens: number }[] }[]
-  people: TeamOverviewPerson[]
+export type {
+  TeamOverview,
+  TeamOverviewCounts,
+  TeamOverviewItem,
+  TeamOverviewNow,
+  TeamOverviewPerson,
 }
 
 export const tokensLabel = (n: number) => n >= 1_000_000 ? `${(n / 1_000_000).toFixed(1).replace(/\.0$/, '')}M` : n >= 1_000 ? `${Math.floor(n / 1_000)}K` : String(n)

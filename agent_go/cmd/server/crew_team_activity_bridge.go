@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 )
 
 // Captured with the committed bridge message, never reconstructed from later sharing.
@@ -16,10 +18,7 @@ type crewTeamActivityStamp struct {
 	Agents   [2]string `json:"agents"`
 	Bindings [2]string `json:"bindings"`
 }
-type crewTeamBridgeEvent struct {
-	ThreadID string `json:"thread_id"`
-	CanOpen  bool   `json:"can_open"`
-}
+type crewTeamBridgeEvent = apicontract.TeamBridgeEvent
 
 func crewTeamActivityBinding(row crewTeamRegisteredAgent) string {
 	values := []string{row.OwnerID, row.ChatKey}

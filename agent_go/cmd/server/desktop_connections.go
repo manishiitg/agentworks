@@ -701,23 +701,9 @@ func (api *StreamingAPI) handleDesktopConnectionProxy(w http.ResponseWriter, r *
 
 // desktopProject mirrors apicontract.DesktopProject while keeping TeamLive typed
 // as *crewTeamLiveView until Phase 2 migrates TeamLiveView into pkg/apicontract.
-type desktopProject struct {
-	TeamLive      *crewTeamLiveView              `json:"team_live,omitempty"`
-	OwnedByCaller *bool                          `json:"owned_by_caller,omitempty"`
-	OwnerName     string                         `json:"owner_name,omitempty"`
-	SharedLine    string                         `json:"shared_line,omitempty"`
-	Icon          string                         `json:"icon,omitempty"`
-	ID            string                         `json:"id"`
-	Name          string                         `json:"name"`
-	Kind          apicontract.SidebarProjectKind `json:"kind"`
-	Mode          apicontract.SidebarProjectMode `json:"mode,omitempty"`
-	Role          string                         `json:"role,omitempty"`
-}
+type desktopProject = apicontract.DesktopProject
 
-type desktopInventoryResponse struct {
-	Status   apicontract.DesktopInventoryStatus `json:"status"`
-	Projects []desktopProject                   `json:"projects"`
-}
+type desktopInventoryResponse = apicontract.DesktopInventoryResponse
 
 // desktopMemberCrew resolves only this person's active member copy on the named
 // connection. The Team lookup remains the single source of the local Crew ID.
@@ -890,7 +876,7 @@ func (api *StreamingAPI) fetchLocalDesktopInventory(r *http.Request, switchID st
 		}
 		var inventory struct {
 			Workspaces []struct {
-				TeamLive      *crewTeamLiveView `json:"team_live"`
+				TeamLive      *apicontract.TeamLiveView `json:"team_live"`
 				OwnedByCaller *bool             `json:"owned_by_caller"`
 				OwnerName     string            `json:"owner_name"`
 				SharedLine    string            `json:"shared_line"`
@@ -1023,7 +1009,7 @@ func (api *StreamingAPI) fetchDesktopConnectionInventory(ctx context.Context, id
 			}
 			var inventory struct {
 				Workspaces []struct {
-					TeamLive      *crewTeamLiveView `json:"team_live"`
+					TeamLive      *apicontract.TeamLiveView `json:"team_live"`
 					OwnedByCaller *bool             `json:"owned_by_caller"`
 					OwnerName     string            `json:"owner_name"`
 					SharedLine    string            `json:"shared_line"`
@@ -1060,7 +1046,7 @@ func (api *StreamingAPI) fetchDesktopConnectionInventory(ctx context.Context, id
 					}
 				}
 				if id != "local" {
-					crewTeamLiveLocalSelf(p.TeamLive, selfConnection)
+					crewTeamLiveLocalSelfWire(p.TeamLive, selfConnection)
 				}
 				projects = append(projects, desktopProject{TeamLive: p.TeamLive, ID: p.ID, Name: p.Name, Kind: "crew", Mode: p.Mode, Role: p.Role, OwnedByCaller: p.OwnedByCaller, OwnerName: p.OwnerName, SharedLine: p.SharedLine})
 			}

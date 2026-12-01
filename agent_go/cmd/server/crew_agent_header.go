@@ -5,13 +5,13 @@ import (
 	"os"
 	"path/filepath"
 	"time"
+
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 )
 
 // crewAgentWhenOffline is the owner's own agent card line for what teammates get while this agent is offline (#3194):
 // their agents wait for it, and read its chat from the server's synced copy (any time) when it is shown to teammates.
-type crewAgentWhenOffline struct {
-	Line string `json:"line"`
-}
+type crewAgentWhenOffline = apicontract.TeamAgentWhenOffline
 
 func crewAgentHeaderStatus(t crewTeam, row crewTeamRegisteredAgent) *crewAgentWhenOffline {
 	if row.Place != "mac" && row.Kind != "terminal" {

@@ -26,7 +26,7 @@ func TestCrewShareTeammateStatusLinesShowIdle(t *testing.T) {
 			{ID: "waiting-id", ChatKey: "waiting-chat", Waiting: "Waiting for Teammate's reply", Activity: "waiting"},
 		},
 		Idle: []crewTeamLiveAgent{
-			{ID: "idle-id", ChatKey: "idle-chat", crewTeamMessagePreview: crewTeamMessagePreview{LastMessageAt: twoHoursAgo}},
+			{ID: "idle-id", ChatKey: "idle-chat", SidebarMessagePreview: crewTeamMessagePreview{LastMessageAt: twoHoursAgo}},
 		},
 	}
 	team := crewTeam{OwnerID: "owner"}

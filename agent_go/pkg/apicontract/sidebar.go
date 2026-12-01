@@ -269,7 +269,7 @@ type WorkspaceNavigationItem struct {
 	SharedAgents  int                    `json:"shared_agents,omitempty"`
 	Mac           *SidebarMacInfo        `json:"mac,omitempty"`
 	State         *SidebarMacCrewState   `json:"state,omitempty"`
-	TeamLive      any                    `json:"team_live,omitempty"`
+	TeamLive      *TeamLiveView          `json:"team_live,omitempty"`
 }
 
 // WorkspaceNavigationResponse is the response of POST /api/workspaces {"action":"list","detail":"navigation"}.
@@ -279,7 +279,7 @@ type WorkspaceNavigationResponse struct {
 
 // DesktopProject is one project row returned by GET /api/desktop-connections/{id}/inventory.
 type DesktopProject struct {
-	TeamLive      any                `json:"team_live,omitempty"`
+	TeamLive      *TeamLiveView      `json:"team_live,omitempty"`
 	OwnedByCaller *bool              `json:"owned_by_caller,omitempty"`
 	OwnerName     string             `json:"owner_name,omitempty"`
 	SharedLine    string             `json:"shared_line,omitempty"`

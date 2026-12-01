@@ -4,7 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/manishiitg/coding-agent-loop/agent_go/internal/filesnapshots"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 	"log"
 	"net/http"
 	"net/url"
@@ -21,59 +21,19 @@ import (
 )
 
 // crewPanelGitRow holds Git checkout metadata for "changes" rows.
-type crewPanelGitRow struct {
-	// Last commit (Unix seconds, first line) and, for a branch tracking a remote,
-	// when the repository last fetched; the panel says how old that check is once
-	// it is more than a day old.
-	CommitAt   int64  `json:"commit_at,omitempty"`
-	Commit     string `json:"commit,omitempty"`
-	FetchedAt  int64  `json:"fetched_at,omitempty"`
-	GitHubRepo string `json:"github_repo,omitempty"`
-	// Changed: the checkout has edits not committed yet. Opening the row
-	// reviews them; a clean checkout opens its folder instead.
-	Changed bool `json:"changed,omitempty"`
-	// ChangedFiles: how many files have edits not committed yet (git status).
-	ChangedFiles int `json:"changed_files,omitempty"`
-}
+type crewPanelGitRow = apicontract.CrewPanelGitRow
 
 // crewPanelGitHubRow holds display-only account metadata for the "github" row.
-type crewPanelGitHubRow struct {
-	Login string   `json:"login,omitempty"`
-	Orgs  []string `json:"orgs,omitempty"`
-}
+type crewPanelGitHubRow = apicontract.CrewPanelGitHubRow
 
 // crewPanelDashboardRow holds display flags for "dashboards" rows.
-type crewPanelDashboardRow struct {
-	Motion   bool `json:"motion,omitempty"`
-	Artifact bool `json:"artifact,omitempty"`
-}
+type crewPanelDashboardRow = apicontract.CrewPanelDashboardRow
 
 // crewPanelActivityRow holds Project activity feed metadata (#3476, #3625).
-type crewPanelActivityRow struct {
-	// Items: a Project activity row's latest finds, newest first (#3476).
-	Items []crewPanelFeedItem `json:"items,omitempty"`
-	// Project activity steps (#3625): the row's steps first to last, the
-	// person's rules for them, and how many items are at the last step.
-	Steps     []string `json:"steps,omitempty"`
-	Rules     string   `json:"rules,omitempty"`
-	DoneCount int      `json:"done_count,omitempty"`
-}
+type crewPanelActivityRow = apicontract.CrewPanelActivityRow
 
 // crewPanelProjectTasksRow holds shared Project tasks list metadata.
-type crewPanelProjectTasksRow struct {
-	// Project tasks (one shared list per project): its tasks, the lead's
-	// decisions in the last day, and the lead agent's name.
-	Tasks         []crewPanelProjectTask `json:"tasks,omitempty"`
-	Lead          string                 `json:"lead,omitempty"`
-	TasksMode     string                 `json:"tasks_mode,omitempty"`
-	Paused        bool                   `json:"paused,omitempty"`
-	TaskGroups    []projectTaskGroup     `json:"task_groups,omitempty"`     // the lead's groups, in order
-	Focus         string                 `json:"focus,omitempty"`           // the lead's one line on what matters now
-	TaskMoves     []projectTaskMove      `json:"task_moves,omitempty"`      // "What the lead did", newest first
-	Goals         []crewPanelProjectGoal `json:"goals,omitempty"`           // what the lead works toward, with progress
-	NeedsYouCount int                    `json:"needs_you_count,omitempty"` // Project tasks: shown on the closed row
-	OpenCount     int                    `json:"open_count,omitempty"`
-}
+type crewPanelProjectTasksRow = apicontract.CrewPanelProjectTasksRow
 
 // PLAT-856-542: one read for the Crew menu. Detail/edit APIs keep their own
 // contracts. These readers call those same guarded handlers/services, never a new
@@ -117,29 +77,9 @@ type crewPanelSection struct {
 	shared    string
 	refreshAt time.Time // Server-only: a cached/in-flight snapshot needs one later read.
 }
-type crewPanelFileLimit struct {
-	filesnapshots.FileLimitReport
-	// CanFix: this person may move folders out (the owner, a project in a folder on a Mac).
-	CanFix bool `json:"can_fix"`
-}
-type crewPanelAccess struct {
-	Where   string `json:"where,omitempty"`
-	Place   string `json:"place,omitempty"`
-	Role    string `json:"role,omitempty"`
-	View    string `json:"view,omitempty"`
-	Summary string `json:"summary,omitempty"`
-	// TeamDetail is the menu's Team row: "Off" or "You + 2" (owner, 11 Nov: Share split into Team and Online).
-	TeamDetail string `json:"team_detail,omitempty"`
-	// CoOwners: a Crew on the server; the Team row is its Co-owners row and offers no Team (owner, 21 Nov).
-	CoOwners bool             `json:"co_owners,omitempty"`
-	Tree     []crewAccessLine `json:"tree"`
-	Asking   []crewPanelAsk   `json:"asking"`
-}
-type crewPanelAsk struct {
-	macAskActivity
-	Label  string `json:"label"`
-	Detail string `json:"detail"`
-}
+type crewPanelFileLimit = apicontract.CrewFileLimit
+type crewPanelAccess = apicontract.CrewPanelAccess
+type crewPanelAsk = apicontract.CrewPanelAsk
 type crewPanelReply struct {
 	Details        map[string]string `json:"details"`
 	RefreshAfterMS int64             `json:"refresh_after_ms,omitempty"`

@@ -21,22 +21,14 @@ import (
 	"github.com/google/uuid"
 	"github.com/gorilla/mux"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/agentworksclient"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/fsutil"
 	"github.com/manishiitg/coding-agent-loop/workspace/crewroot"
 	"github.com/manishiitg/coding-agent-loop/workspace/publication"
 	wf "github.com/manishiitg/coding-agent-loop/workspace/workflowfiles"
 )
 
-type crewTeamPerson struct {
-	UserID string `json:"user_id"`
-	// Invited: added by the owner but not accepted yet (owner, 5 Nov, the decisions log). An invited person has no
-	// access and no folder sync; accepting on the web or on their Mac makes them a member.
-	Invited bool `json:"invited,omitempty"`
-	// Where this member's own agents work in this Crew (owner, 5 Nov: one working copy): "" or "web" on the server,
-	// "mac" on their Mac, paired to this online copy by MacPair (crew_team_where.go).
-	Where   string `json:"where,omitempty"`
-	MacPair string `json:"mac_pair,omitempty"`
-}
+type crewTeamPerson = apicontract.TeamPerson
 
 // crewTeamInvite is a Team invite as the invited person sees it.
 type crewTeamInvite struct {
@@ -141,12 +133,7 @@ func cleanCrewTeamFolders(in, previous []string) ([]string, error) {
 	}), nil
 }
 
-type crewTeamServerData struct {
-	Kind          string `json:"kind"`
-	Name          string `json:"name"`
-	SizeBytes     int64  `json:"size_bytes"`
-	TeamProjectID string `json:"team_project_id"`
-}
+type crewTeamServerData = apicontract.TeamServerData
 type crewTeam struct {
 	// OnlineHome and RosterSource are left in older records by the removed Team online home. Only the one-off server
 	// migration (crew_team_server_migration.go) reads them; remove them with it.

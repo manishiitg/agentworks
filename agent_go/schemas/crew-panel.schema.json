@@ -1,0 +1,1288 @@
+{
+  "$defs": {
+    "CrewAccessLine": {
+      "additionalProperties": false,
+      "properties": {
+        "ask": {
+          "type": "string"
+        },
+        "count": {
+          "type": "integer"
+        },
+        "detail": {
+          "type": "string"
+        },
+        "group": {
+          "$ref": "#/$defs/CrewAccessLineGroup"
+        },
+        "kind": {
+          "$ref": "#/$defs/CrewAccessLineKind"
+        },
+        "path": {
+          "type": "string"
+        },
+        "progress": {
+          "$ref": "#/$defs/TeamSyncProgress"
+        },
+        "tag": {
+          "type": "string"
+        },
+        "target": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "group",
+        "title"
+      ],
+      "type": "object"
+    },
+    "CrewAccessLineGroup": {
+      "enum": [
+        "team",
+        "online"
+      ],
+      "title": "CrewAccessLineGroup",
+      "type": "string"
+    },
+    "CrewAccessLineKind": {
+      "enum": [
+        "mac",
+        "team",
+        "team_live",
+        "in_team",
+        "dashboard",
+        "public",
+        "folder",
+        "clash",
+        "share"
+      ],
+      "title": "CrewAccessLineKind",
+      "type": "string"
+    },
+    "CrewAsk": {
+      "additionalProperties": false,
+      "properties": {
+        "active": {
+          "type": "boolean"
+        },
+        "agent": {
+          "type": "string"
+        },
+        "channel": {
+          "type": "string"
+        },
+        "conversation_key": {
+          "type": "string"
+        },
+        "sender": {
+          "type": "string"
+        },
+        "session_id": {
+          "type": "string"
+        },
+        "started_at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "tab": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "tab",
+        "agent",
+        "sender",
+        "channel",
+        "conversation_key",
+        "session_id",
+        "started_at",
+        "active"
+      ],
+      "type": "object"
+    },
+    "CrewCloudState": {
+      "enum": [
+        "mac",
+        "mac_off",
+        "online",
+        "offline"
+      ],
+      "title": "CrewCloudState",
+      "type": "string"
+    },
+    "CrewFileLimit": {
+      "additionalProperties": false,
+      "properties": {
+        "can_fix": {
+          "type": "boolean"
+        },
+        "checked_at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "checkouts": {
+          "type": "integer"
+        },
+        "files": {
+          "type": "integer"
+        },
+        "folders": {
+          "items": {
+            "$ref": "#/$defs/CrewFileLimitFolder"
+          },
+          "type": "array"
+        },
+        "limit": {
+          "type": "integer"
+        },
+        "over": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "over",
+        "files",
+        "limit",
+        "checkouts",
+        "checked_at",
+        "can_fix"
+      ],
+      "type": "object"
+    },
+    "CrewFileLimitFolder": {
+      "additionalProperties": false,
+      "properties": {
+        "files": {
+          "type": "integer"
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "files"
+      ],
+      "type": "object"
+    },
+    "CrewFileLimitReport": {
+      "additionalProperties": false,
+      "properties": {
+        "checked_at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "checkouts": {
+          "type": "integer"
+        },
+        "files": {
+          "type": "integer"
+        },
+        "folders": {
+          "items": {
+            "$ref": "#/$defs/CrewFileLimitFolder"
+          },
+          "type": "array"
+        },
+        "limit": {
+          "type": "integer"
+        },
+        "over": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "over",
+        "files",
+        "limit",
+        "checkouts",
+        "checked_at"
+      ],
+      "type": "object"
+    },
+    "CrewPanel": {
+      "additionalProperties": false,
+      "properties": {
+        "busy": {
+          "type": "boolean"
+        },
+        "details": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "mac_elsewhere": {
+          "type": "boolean"
+        },
+        "project": {
+          "type": "string"
+        },
+        "refresh_after_ms": {
+          "type": "integer"
+        },
+        "refresh_attempt": {
+          "type": "integer"
+        },
+        "refresh_note": {
+          "type": "string"
+        },
+        "sections": {
+          "items": {
+            "$ref": "#/$defs/CrewPanelSection"
+          },
+          "type": "array"
+        },
+        "workspace": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "details",
+        "project",
+        "workspace",
+        "busy",
+        "mac_elsewhere",
+        "sections"
+      ],
+      "type": "object"
+    },
+    "CrewPanelAccess": {
+      "additionalProperties": false,
+      "properties": {
+        "asking": {
+          "items": {
+            "$ref": "#/$defs/CrewPanelAsk"
+          },
+          "type": "array"
+        },
+        "co_owners": {
+          "type": "boolean"
+        },
+        "place": {
+          "$ref": "#/$defs/CrewCloudState"
+        },
+        "role": {
+          "type": "string"
+        },
+        "summary": {
+          "type": "string"
+        },
+        "team_detail": {
+          "type": "string"
+        },
+        "tree": {
+          "items": {
+            "$ref": "#/$defs/CrewAccessLine"
+          },
+          "type": "array"
+        },
+        "view": {
+          "type": "string"
+        },
+        "where": {
+          "$ref": "#/$defs/SidebarProjectWhere"
+        }
+      },
+      "required": [
+        "tree",
+        "asking"
+      ],
+      "type": "object"
+    },
+    "CrewPanelAsk": {
+      "additionalProperties": false,
+      "properties": {
+        "active": {
+          "type": "boolean"
+        },
+        "agent": {
+          "type": "string"
+        },
+        "channel": {
+          "type": "string"
+        },
+        "conversation_key": {
+          "type": "string"
+        },
+        "detail": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "sender": {
+          "type": "string"
+        },
+        "session_id": {
+          "type": "string"
+        },
+        "started_at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "tab": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "tab",
+        "agent",
+        "sender",
+        "channel",
+        "conversation_key",
+        "session_id",
+        "started_at",
+        "active",
+        "label",
+        "detail"
+      ],
+      "type": "object"
+    },
+    "CrewPanelRow": {
+      "additionalProperties": false,
+      "properties": {
+        "artifact": {
+          "type": "boolean"
+        },
+        "attention": {
+          "type": "boolean"
+        },
+        "changed": {
+          "type": "boolean"
+        },
+        "changed_files": {
+          "type": "integer"
+        },
+        "commit": {
+          "type": "string"
+        },
+        "commit_at": {
+          "type": "integer"
+        },
+        "connected": {
+          "type": "boolean"
+        },
+        "count": {
+          "type": "string"
+        },
+        "destination": {
+          "type": "string"
+        },
+        "detail": {
+          "type": "string"
+        },
+        "done_count": {
+          "type": "integer"
+        },
+        "fetched_at": {
+          "type": "integer"
+        },
+        "focus": {
+          "type": "string"
+        },
+        "github_repo": {
+          "type": "string"
+        },
+        "goals": {
+          "items": {
+            "$ref": "#/$defs/ProjectGoal"
+          },
+          "type": "array"
+        },
+        "group": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "items": {
+          "items": {
+            "$ref": "#/$defs/ProjectFeedItem"
+          },
+          "type": "array"
+        },
+        "label": {
+          "type": "string"
+        },
+        "lead": {
+          "type": "string"
+        },
+        "login": {
+          "type": "string"
+        },
+        "motion": {
+          "type": "boolean"
+        },
+        "needs_you_count": {
+          "type": "integer"
+        },
+        "open_count": {
+          "type": "integer"
+        },
+        "orgs": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "path": {
+          "type": "string"
+        },
+        "paused": {
+          "type": "boolean"
+        },
+        "rules": {
+          "type": "string"
+        },
+        "steps": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "task_groups": {
+          "items": {
+            "$ref": "#/$defs/ProjectTaskGroup"
+          },
+          "type": "array"
+        },
+        "task_moves": {
+          "items": {
+            "$ref": "#/$defs/ProjectTaskMove"
+          },
+          "type": "array"
+        },
+        "tasks": {
+          "items": {
+            "$ref": "#/$defs/ProjectTask"
+          },
+          "type": "array"
+        },
+        "tasks_mode": {
+          "$ref": "#/$defs/CrewPanelTasksMode"
+        }
+      },
+      "required": [
+        "id",
+        "label"
+      ],
+      "type": "object"
+    },
+    "CrewPanelSection": {
+      "additionalProperties": false,
+      "properties": {
+        "access": {
+          "$ref": "#/$defs/CrewPanelAccess"
+        },
+        "busy": {
+          "type": "boolean"
+        },
+        "changed": {
+          "type": "integer"
+        },
+        "detail": {
+          "type": "string"
+        },
+        "error": {
+          "type": "string"
+        },
+        "file_limit": {
+          "$ref": "#/$defs/CrewFileLimit"
+        },
+        "id": {
+          "type": "string"
+        },
+        "rows": {
+          "items": {
+            "$ref": "#/$defs/CrewPanelRow"
+          },
+          "type": "array"
+        },
+        "stale": {
+          "type": "boolean"
+        },
+        "title": {
+          "type": "string"
+        },
+        "version_history": {
+          "$ref": "#/$defs/VersionHistoryStatus"
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "rows"
+      ],
+      "type": "object"
+    },
+    "CrewPanelTasksMode": {
+      "enum": [
+        "auto",
+        "ask",
+        "off"
+      ],
+      "title": "CrewPanelTasksMode",
+      "type": "string"
+    },
+    "ProjectFeedItem": {
+      "additionalProperties": false,
+      "properties": {
+        "at": {
+          "type": "integer"
+        },
+        "done": {
+          "type": "boolean"
+        },
+        "history": {
+          "items": {
+            "$ref": "#/$defs/ProjectFeedMove"
+          },
+          "type": "array"
+        },
+        "id": {
+          "type": "string"
+        },
+        "step": {
+          "type": "string"
+        },
+        "sub": {
+          "type": "string"
+        },
+        "tasks": {
+          "items": {
+            "$ref": "#/$defs/ProjectFeedTask"
+          },
+          "type": "array"
+        },
+        "title": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "title",
+        "at"
+      ],
+      "type": "object"
+    },
+    "ProjectFeedMove": {
+      "additionalProperties": false,
+      "properties": {
+        "at": {
+          "type": "integer"
+        },
+        "by": {
+          "type": "string"
+        },
+        "note": {
+          "type": "string"
+        },
+        "step": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "at"
+      ],
+      "type": "object"
+    },
+    "ProjectFeedTask": {
+      "additionalProperties": false,
+      "properties": {
+        "agent": {
+          "type": "string"
+        },
+        "cli": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "agent",
+        "title",
+        "state"
+      ],
+      "type": "object"
+    },
+    "ProjectGoal": {
+      "additionalProperties": false,
+      "properties": {
+        "created_at": {
+          "type": "integer"
+        },
+        "days_left": {
+          "type": "integer"
+        },
+        "due": {
+          "type": "string"
+        },
+        "expected": {
+          "type": "number"
+        },
+        "id": {
+          "type": "string"
+        },
+        "last_read_at": {
+          "type": "integer"
+        },
+        "measured": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "need_per_day": {
+          "type": "number"
+        },
+        "now": {
+          "type": "number"
+        },
+        "open_tasks": {
+          "type": "integer"
+        },
+        "per_day": {
+          "type": "number"
+        },
+        "points": {
+          "items": {
+            "$ref": "#/$defs/ProjectGoalPoint"
+          },
+          "type": "array"
+        },
+        "quiet_days": {
+          "type": "integer"
+        },
+        "rules": {
+          "type": "string"
+        },
+        "start": {
+          "type": "number"
+        },
+        "state": {
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/$defs/ProjectGoalStatus"
+        },
+        "target": {
+          "type": "number"
+        },
+        "tries": {
+          "items": {
+            "$ref": "#/$defs/ProjectGoalTry"
+          },
+          "type": "array"
+        },
+        "trying": {
+          "type": "string"
+        },
+        "unit": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "start",
+        "target",
+        "created_at",
+        "now",
+        "status"
+      ],
+      "type": "object"
+    },
+    "ProjectGoalBase": {
+      "additionalProperties": false,
+      "properties": {
+        "created_at": {
+          "type": "integer"
+        },
+        "due": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "measured": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "points": {
+          "items": {
+            "$ref": "#/$defs/ProjectGoalPoint"
+          },
+          "type": "array"
+        },
+        "rules": {
+          "type": "string"
+        },
+        "start": {
+          "type": "number"
+        },
+        "state": {
+          "type": "string"
+        },
+        "target": {
+          "type": "number"
+        },
+        "tries": {
+          "items": {
+            "$ref": "#/$defs/ProjectGoalTry"
+          },
+          "type": "array"
+        },
+        "trying": {
+          "type": "string"
+        },
+        "unit": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "start",
+        "target",
+        "created_at"
+      ],
+      "type": "object"
+    },
+    "ProjectGoalPoint": {
+      "additionalProperties": false,
+      "properties": {
+        "at": {
+          "type": "integer"
+        },
+        "value": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "at",
+        "value"
+      ],
+      "type": "object"
+    },
+    "ProjectGoalStatus": {
+      "enum": [
+        "",
+        "on_track",
+        "behind",
+        "reached",
+        "dropped"
+      ],
+      "title": "ProjectGoalStatus",
+      "type": "string"
+    },
+    "ProjectGoalTry": {
+      "additionalProperties": false,
+      "properties": {
+        "result": {
+          "type": "string"
+        },
+        "state": {
+          "$ref": "#/$defs/ProjectGoalTryState"
+        },
+        "what": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "what"
+      ],
+      "type": "object"
+    },
+    "ProjectGoalTryState": {
+      "enum": [
+        "keep",
+        "testing",
+        "stopped"
+      ],
+      "title": "ProjectGoalTryState",
+      "type": "string"
+    },
+    "ProjectTask": {
+      "additionalProperties": false,
+      "properties": {
+        "activity": {
+          "items": {
+            "$ref": "#/$defs/ProjectTaskEvent"
+          },
+          "type": "array"
+        },
+        "assignee": {
+          "type": "string"
+        },
+        "assignee_cli": {
+          "type": "string"
+        },
+        "at": {
+          "type": "integer"
+        },
+        "chase": {
+          "$ref": "#/$defs/ProjectTaskChase"
+        },
+        "chase_at": {
+          "type": "integer"
+        },
+        "checklist": {
+          "items": {
+            "$ref": "#/$defs/ProjectTaskCheck"
+          },
+          "type": "array"
+        },
+        "choices": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "done": {
+          "type": "boolean"
+        },
+        "draft": {
+          "type": "string"
+        },
+        "due": {
+          "type": "string"
+        },
+        "from": {
+          "type": "string"
+        },
+        "goal": {
+          "type": "string"
+        },
+        "goal_name": {
+          "type": "string"
+        },
+        "group": {
+          "type": "string"
+        },
+        "held": {
+          "type": "boolean"
+        },
+        "history": {
+          "items": {
+            "$ref": "#/$defs/ProjectFeedMove"
+          },
+          "type": "array"
+        },
+        "id": {
+          "type": "string"
+        },
+        "links": {
+          "items": {
+            "$ref": "#/$defs/ProjectTaskRef"
+          },
+          "type": "array"
+        },
+        "needs_you": {
+          "type": "string"
+        },
+        "overdue": {
+          "type": "boolean"
+        },
+        "pinned": {
+          "type": "boolean"
+        },
+        "proposed": {
+          "type": "string"
+        },
+        "sources": {
+          "items": {
+            "$ref": "#/$defs/ProjectTaskRef"
+          },
+          "type": "array"
+        },
+        "step": {
+          "type": "string"
+        },
+        "sub": {
+          "type": "string"
+        },
+        "tasks": {
+          "items": {
+            "$ref": "#/$defs/ProjectFeedTask"
+          },
+          "type": "array"
+        },
+        "title": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "title",
+        "at"
+      ],
+      "type": "object"
+    },
+    "ProjectTaskChase": {
+      "enum": [
+        "nudged",
+        "stuck"
+      ],
+      "title": "ProjectTaskChase",
+      "type": "string"
+    },
+    "ProjectTaskCheck": {
+      "additionalProperties": false,
+      "properties": {
+        "at": {
+          "type": "integer"
+        },
+        "by": {
+          "type": "string"
+        },
+        "done": {
+          "type": "boolean"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "text",
+        "at"
+      ],
+      "type": "object"
+    },
+    "ProjectTaskEvent": {
+      "additionalProperties": false,
+      "properties": {
+        "at": {
+          "type": "integer"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "text",
+        "at"
+      ],
+      "type": "object"
+    },
+    "ProjectTaskGroup": {
+      "additionalProperties": false,
+      "properties": {
+        "folded": {
+          "type": "boolean"
+        },
+        "name": {
+          "type": "string"
+        },
+        "note": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
+    "ProjectTaskMove": {
+      "additionalProperties": false,
+      "properties": {
+        "at": {
+          "type": "integer"
+        },
+        "by": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "task_id": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "at",
+        "kind",
+        "text"
+      ],
+      "type": "object"
+    },
+    "ProjectTaskRef": {
+      "additionalProperties": false,
+      "properties": {
+        "at": {
+          "type": "integer"
+        },
+        "by": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "title",
+        "at"
+      ],
+      "type": "object"
+    },
+    "SidebarProjectWhere": {
+      "enum": [
+        "mac",
+        "web"
+      ],
+      "title": "SidebarProjectWhere",
+      "type": "string"
+    },
+    "TeamSyncDirection": {
+      "enum": [
+        "upload",
+        "download"
+      ],
+      "title": "TeamSyncDirection",
+      "type": "string"
+    },
+    "TeamSyncProgress": {
+      "additionalProperties": false,
+      "properties": {
+        "bytes_done": {
+          "type": "integer"
+        },
+        "bytes_total": {
+          "type": "integer"
+        },
+        "direction": {
+          "$ref": "#/$defs/TeamSyncDirection"
+        },
+        "files": {
+          "type": "integer"
+        },
+        "started": {
+          "format": "date-time",
+          "type": "string"
+        }
+      },
+      "required": [
+        "direction",
+        "files",
+        "bytes_done",
+        "bytes_total",
+        "started"
+      ],
+      "type": "object"
+    },
+    "VersionHistoryState": {
+      "enum": [
+        "off",
+        "blocked",
+        "simple",
+        "git"
+      ],
+      "title": "VersionHistoryState",
+      "type": "string"
+    },
+    "VersionHistoryStatus": {
+      "additionalProperties": false,
+      "properties": {
+        "auto_save": {
+          "type": "boolean"
+        },
+        "backup_paused": {
+          "type": "boolean"
+        },
+        "backup_pending": {
+          "type": "integer"
+        },
+        "backup_repo": {
+          "type": "string"
+        },
+        "blocked_reason": {
+          "type": "string"
+        },
+        "can_write": {
+          "type": "boolean"
+        },
+        "folder_name": {
+          "type": "string"
+        },
+        "github_connected": {
+          "type": "boolean"
+        },
+        "github_login": {
+          "type": "string"
+        },
+        "has_history_config": {
+          "type": "boolean"
+        },
+        "last_backup_at": {
+          "type": "integer"
+        },
+        "latest_at": {
+          "type": "integer"
+        },
+        "latest_title": {
+          "type": "string"
+        },
+        "skipped_large_files": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "state": {
+          "$ref": "#/$defs/VersionHistoryState"
+        },
+        "unsaved_count": {
+          "type": "integer"
+        },
+        "version_count": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "state",
+        "folder_name",
+        "auto_save",
+        "version_count",
+        "unsaved_count",
+        "github_connected",
+        "can_write"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "access_line_group": {
+      "$ref": "#/$defs/CrewAccessLineGroup"
+    },
+    "access_line_kind": {
+      "$ref": "#/$defs/CrewAccessLineKind"
+    },
+    "cloud_state": {
+      "$ref": "#/$defs/CrewCloudState"
+    },
+    "crew_access_line": {
+      "$ref": "#/$defs/CrewAccessLine"
+    },
+    "crew_ask": {
+      "$ref": "#/$defs/CrewAsk"
+    },
+    "crew_panel": {
+      "$ref": "#/$defs/CrewPanel"
+    },
+    "crew_panel_access": {
+      "$ref": "#/$defs/CrewPanelAccess"
+    },
+    "crew_panel_ask": {
+      "$ref": "#/$defs/CrewPanelAsk"
+    },
+    "crew_panel_row": {
+      "$ref": "#/$defs/CrewPanelRow"
+    },
+    "crew_panel_section": {
+      "$ref": "#/$defs/CrewPanelSection"
+    },
+    "file_limit": {
+      "$ref": "#/$defs/CrewFileLimit"
+    },
+    "file_limit_folder": {
+      "$ref": "#/$defs/CrewFileLimitFolder"
+    },
+    "file_limit_report": {
+      "$ref": "#/$defs/CrewFileLimitReport"
+    },
+    "project_goal": {
+      "$ref": "#/$defs/ProjectGoal"
+    },
+    "project_goal_base": {
+      "$ref": "#/$defs/ProjectGoalBase"
+    },
+    "project_goal_point": {
+      "$ref": "#/$defs/ProjectGoalPoint"
+    },
+    "project_goal_status": {
+      "$ref": "#/$defs/ProjectGoalStatus"
+    },
+    "project_goal_try": {
+      "$ref": "#/$defs/ProjectGoalTry"
+    },
+    "project_goal_try_state": {
+      "$ref": "#/$defs/ProjectGoalTryState"
+    },
+    "project_task_group": {
+      "$ref": "#/$defs/ProjectTaskGroup"
+    },
+    "project_task_move": {
+      "$ref": "#/$defs/ProjectTaskMove"
+    },
+    "tasks_mode": {
+      "$ref": "#/$defs/CrewPanelTasksMode"
+    },
+    "version_history_state": {
+      "$ref": "#/$defs/VersionHistoryState"
+    },
+    "version_history_status": {
+      "$ref": "#/$defs/VersionHistoryStatus"
+    }
+  },
+  "required": [
+    "tasks_mode",
+    "project_goal_try_state",
+    "project_goal_status",
+    "cloud_state",
+    "access_line_kind",
+    "access_line_group",
+    "version_history_state",
+    "project_goal_try",
+    "project_goal_point",
+    "project_goal_base",
+    "project_goal",
+    "project_task_group",
+    "project_task_move",
+    "file_limit_folder",
+    "file_limit_report",
+    "file_limit",
+    "version_history_status",
+    "crew_ask",
+    "crew_panel_ask",
+    "crew_access_line",
+    "crew_panel_access",
+    "crew_panel_row",
+    "crew_panel_section",
+    "crew_panel"
+  ],
+  "type": "object"
+}

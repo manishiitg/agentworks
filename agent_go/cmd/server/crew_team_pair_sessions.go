@@ -13,6 +13,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/gorilla/mux"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 )
 
 // Pair work (#5108, owner 30 Nov): a temporary live session that the chat's owner starts
@@ -55,27 +56,10 @@ type crewTeamPairRequest struct {
 }
 
 // crewTeamTabPair is the active Pair state shown to the chat's owner and paired teammates.
-type crewTeamTabPair struct {
-	Active         bool                     `json:"active"`
-	Scope          string                   `json:"scope"`
-	People         []crewTeamAudiencePerson `json:"people,omitempty"`
-	StartedAt      string                   `json:"started_at,omitempty"`
-	LastActivityAt string                   `json:"last_activity_at,omitempty"`
-	ExpiresAt      string                   `json:"expires_at,omitempty"`
-}
+type crewTeamTabPair = apicontract.TeamPairState
 
 // crewTeamPairRequestView is a pending or declined Pair request projected for owner or requester.
-type crewTeamPairRequestView struct {
-	ID            string `json:"id"`
-	AgentID       string `json:"agent_id"`
-	AgentName     string `json:"agent_name,omitempty"`
-	OwnerID       string `json:"owner_id"`
-	RequesterID   string `json:"requester_id"`
-	RequesterName string `json:"requester_name,omitempty"`
-	Note          string `json:"note,omitempty"`
-	Status        string `json:"status"`
-	CreatedAt     string `json:"created_at,omitempty"`
-}
+type crewTeamPairRequestView = apicontract.TeamPairRequest
 
 func (p crewTeamPairSession) lastActivity() time.Time {
 	if !p.LastActivityAt.IsZero() {
@@ -217,7 +201,7 @@ func (t crewTeam) pairViewFor(agentID string, now time.Time) *crewTeamTabPair {
 	}
 	return &crewTeamTabPair{
 		Active:         true,
-		Scope:          scope,
+		Scope:          apicontract.TeamPairScope(scope),
 		People:         people,
 		StartedAt:      p.StartedAt.UTC().Format(time.RFC3339),
 		LastActivityAt: p.lastActivity().UTC().Format(time.RFC3339),
@@ -270,7 +254,7 @@ func (t crewTeam) pendingPairRequestsForOwner(ownerID string, now time.Time) []c
 			RequesterID:   req.RequesterID,
 			RequesterName: firstNonEmptyTrimmed(labels[req.RequesterID], crewPersonShortName(req.RequesterID)),
 			Note:          req.Note,
-			Status:        req.Status,
+			Status:        apicontract.TeamPairRequestStatus(req.Status),
 			CreatedAt:     req.CreatedAt.UTC().Format(time.RFC3339),
 		})
 	}
@@ -294,7 +278,7 @@ func (t crewTeam) pairRequestForTeammate(agentID, viewer string, now time.Time) 
 			OwnerID:     req.OwnerID,
 			RequesterID: req.RequesterID,
 			Note:        req.Note,
-			Status:      req.Status,
+			Status:      apicontract.TeamPairRequestStatus(req.Status),
 			CreatedAt:   req.CreatedAt.UTC().Format(time.RFC3339),
 		}
 	}

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/fsutil"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/workspaceref"
 	"github.com/manishiitg/coding-agent-loop/workspace/crewroot"
@@ -836,16 +837,7 @@ func macSharedAgentByAddress(owner, address, subject string) (triggerTarget, boo
 
 // macAskActivity is who asked a shared agent on this Mac and when, kept in memory for the owner's Access row
 // (owner, 3 Nov: "show here who is doing it.. so we can click on it and it opens the agent"). Never stored or sent on.
-type macAskActivity struct {
-	Tab     string    `json:"tab"`
-	Agent   string    `json:"agent"`
-	Sender  string    `json:"sender"`
-	Channel string    `json:"channel"`          // how it came: website, MCP (their AI app) or AgentBridge (their agent); set by the server
-	Key     string    `json:"conversation_key"` // this sender's own thread with the agent, opened for the owner to view
-	Session string    `json:"session_id"`
-	Started time.Time `json:"started_at"`
-	Active  bool      `json:"active"`
-}
+type macAskActivity = apicontract.CrewAsk
 
 const macAskRecent = 10 * time.Minute
 

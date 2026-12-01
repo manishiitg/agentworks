@@ -1,0 +1,877 @@
+package apicontract
+
+import (
+	"time"
+
+	"github.com/invopop/jsonschema"
+)
+
+// TeamOverviewPeriod is the rolling time window returned by Team overview endpoints.
+type TeamOverviewPeriod string
+
+const (
+	TeamOverviewPeriodDay  TeamOverviewPeriod = "day"
+	TeamOverviewPeriodWeek TeamOverviewPeriod = "week"
+)
+
+// AllTeamOverviewPeriods returns every valid TeamOverviewPeriod in deterministic order.
+func AllTeamOverviewPeriods() []TeamOverviewPeriod {
+	return []TeamOverviewPeriod{
+		TeamOverviewPeriodDay,
+		TeamOverviewPeriodWeek,
+	}
+}
+
+// JSONSchema emits a named string enum for json-schema-to-typescript.
+func (TeamOverviewPeriod) JSONSchema() *jsonschema.Schema {
+	values := make([]any, 0, len(AllTeamOverviewPeriods()))
+	for _, v := range AllTeamOverviewPeriods() {
+		values = append(values, string(v))
+	}
+	return &jsonschema.Schema{
+		Title: "TeamOverviewPeriod",
+		Type:  "string",
+		Enum:  values,
+	}
+}
+
+// TeamPairScope names who is admitted to an active standalone Pair session.
+type TeamPairScope string
+
+const (
+	TeamPairScopeChosen    TeamPairScope = "chosen"
+	TeamPairScopeWholeTeam TeamPairScope = "whole_team"
+)
+
+// AllTeamPairScopes returns every valid TeamPairScope in deterministic order.
+func AllTeamPairScopes() []TeamPairScope {
+	return []TeamPairScope{
+		TeamPairScopeChosen,
+		TeamPairScopeWholeTeam,
+	}
+}
+
+// JSONSchema emits a named string enum for json-schema-to-typescript.
+func (TeamPairScope) JSONSchema() *jsonschema.Schema {
+	values := make([]any, 0, len(AllTeamPairScopes()))
+	for _, v := range AllTeamPairScopes() {
+		values = append(values, string(v))
+	}
+	return &jsonschema.Schema{
+		Title: "TeamPairScope",
+		Type:  "string",
+		Enum:  values,
+	}
+}
+
+// TeamPairRequestStatus is the projected status of a Pair request.
+type TeamPairRequestStatus string
+
+const (
+	TeamPairRequestStatusPending  TeamPairRequestStatus = "pending"
+	TeamPairRequestStatusDeclined TeamPairRequestStatus = "declined"
+)
+
+// AllTeamPairRequestStatuses returns every valid TeamPairRequestStatus in deterministic order.
+func AllTeamPairRequestStatuses() []TeamPairRequestStatus {
+	return []TeamPairRequestStatus{
+		TeamPairRequestStatusPending,
+		TeamPairRequestStatusDeclined,
+	}
+}
+
+// JSONSchema emits a named string enum for json-schema-to-typescript.
+func (TeamPairRequestStatus) JSONSchema() *jsonschema.Schema {
+	values := make([]any, 0, len(AllTeamPairRequestStatuses()))
+	for _, v := range AllTeamPairRequestStatuses() {
+		values = append(values, string(v))
+	}
+	return &jsonschema.Schema{
+		Title: "TeamPairRequestStatus",
+		Type:  "string",
+		Enum:  values,
+	}
+}
+
+// TeamActivityStatus is the live activity state reported on Team tab people and agents.
+type TeamActivityStatus string
+
+const (
+	TeamActivityStatusRunning TeamActivityStatus = "running"
+	TeamActivityStatusWaiting TeamActivityStatus = "waiting"
+)
+
+// AllTeamActivityStatuses returns every valid TeamActivityStatus in deterministic order.
+func AllTeamActivityStatuses() []TeamActivityStatus {
+	return []TeamActivityStatus{
+		TeamActivityStatusRunning,
+		TeamActivityStatusWaiting,
+	}
+}
+
+// JSONSchema emits a named string enum for json-schema-to-typescript.
+func (TeamActivityStatus) JSONSchema() *jsonschema.Schema {
+	values := make([]any, 0, len(AllTeamActivityStatuses()))
+	for _, v := range AllTeamActivityStatuses() {
+		values = append(values, string(v))
+	}
+	return &jsonschema.Schema{
+		Title: "TeamActivityStatus",
+		Type:  "string",
+		Enum:  values,
+	}
+}
+
+// TeamTabPersonNote is the muted role label after a person's name in the Team tab.
+type TeamTabPersonNote string
+
+const (
+	TeamTabPersonNoteOwner   TeamTabPersonNote = "owner"
+	TeamTabPersonNoteYou     TeamTabPersonNote = "you"
+	TeamTabPersonNoteInvited TeamTabPersonNote = "invited"
+	TeamTabPersonNoteCoOwner TeamTabPersonNote = "co-owner"
+	TeamTabPersonNoteTeam    TeamTabPersonNote = "Team"
+)
+
+// AllTeamTabPersonNotes returns every valid TeamTabPersonNote in deterministic order.
+func AllTeamTabPersonNotes() []TeamTabPersonNote {
+	return []TeamTabPersonNote{
+		TeamTabPersonNoteOwner,
+		TeamTabPersonNoteYou,
+		TeamTabPersonNoteInvited,
+		TeamTabPersonNoteCoOwner,
+		TeamTabPersonNoteTeam,
+	}
+}
+
+// JSONSchema emits a named string enum for json-schema-to-typescript.
+func (TeamTabPersonNote) JSONSchema() *jsonschema.Schema {
+	values := make([]any, 0, len(AllTeamTabPersonNotes()))
+	for _, v := range AllTeamTabPersonNotes() {
+		values = append(values, string(v))
+	}
+	return &jsonschema.Schema{
+		Title: "TeamTabPersonNote",
+		Type:  "string",
+		Enum:  values,
+	}
+}
+
+// TeamTabPresenceTone picks the presence dot color for a teammate.
+type TeamTabPresenceTone string
+
+const (
+	TeamTabPresenceToneOn     TeamTabPresenceTone = "on"
+	TeamTabPresenceToneServer TeamTabPresenceTone = "server"
+	TeamTabPresenceToneAway   TeamTabPresenceTone = "away"
+)
+
+// AllTeamTabPresenceTones returns every valid TeamTabPresenceTone in deterministic order.
+func AllTeamTabPresenceTones() []TeamTabPresenceTone {
+	return []TeamTabPresenceTone{
+		TeamTabPresenceToneOn,
+		TeamTabPresenceToneServer,
+		TeamTabPresenceToneAway,
+	}
+}
+
+// JSONSchema emits a named string enum for json-schema-to-typescript.
+func (TeamTabPresenceTone) JSONSchema() *jsonschema.Schema {
+	values := make([]any, 0, len(AllTeamTabPresenceTones()))
+	for _, v := range AllTeamTabPresenceTones() {
+		values = append(values, string(v))
+	}
+	return &jsonschema.Schema{
+		Title: "TeamTabPresenceTone",
+		Type:  "string",
+		Enum:  values,
+	}
+}
+
+// TeamTabPlaceTone picks the color of an agent's placement chip in the Team tab.
+type TeamTabPlaceTone string
+
+const (
+	TeamTabPlaceToneOK     TeamTabPlaceTone = "ok"
+	TeamTabPlaceToneWait   TeamTabPlaceTone = "wait"
+	TeamTabPlaceToneServer TeamTabPlaceTone = "server"
+)
+
+// AllTeamTabPlaceTones returns every valid TeamTabPlaceTone in deterministic order.
+func AllTeamTabPlaceTones() []TeamTabPlaceTone {
+	return []TeamTabPlaceTone{
+		TeamTabPlaceToneOK,
+		TeamTabPlaceToneWait,
+		TeamTabPlaceToneServer,
+	}
+}
+
+// JSONSchema emits a named string enum for json-schema-to-typescript.
+func (TeamTabPlaceTone) JSONSchema() *jsonschema.Schema {
+	values := make([]any, 0, len(AllTeamTabPlaceTones()))
+	for _, v := range AllTeamTabPlaceTones() {
+		values = append(values, string(v))
+	}
+	return &jsonschema.Schema{
+		Title: "TeamTabPlaceTone",
+		Type:  "string",
+		Enum:  values,
+	}
+}
+
+// TeamSetupReach indicates whether an agent is shared with the Team or private.
+type TeamSetupReach string
+
+const (
+	TeamSetupReachPrivate TeamSetupReach = ""
+	TeamSetupReachTeam    TeamSetupReach = "team"
+)
+
+// AllTeamSetupReaches returns every valid TeamSetupReach in deterministic order.
+func AllTeamSetupReaches() []TeamSetupReach {
+	return []TeamSetupReach{
+		TeamSetupReachPrivate,
+		TeamSetupReachTeam,
+	}
+}
+
+// JSONSchema emits a named string enum for json-schema-to-typescript.
+func (TeamSetupReach) JSONSchema() *jsonschema.Schema {
+	values := make([]any, 0, len(AllTeamSetupReaches()))
+	for _, v := range AllTeamSetupReaches() {
+		values = append(values, string(v))
+	}
+	return &jsonschema.Schema{
+		Title: "TeamSetupReach",
+		Type:  "string",
+		Enum:  values,
+	}
+}
+
+// TeamSyncDirection indicates whether a Team folder sync round is uploading or downloading.
+type TeamSyncDirection string
+
+const (
+	TeamSyncDirectionUpload   TeamSyncDirection = "upload"
+	TeamSyncDirectionDownload TeamSyncDirection = "download"
+)
+
+// AllTeamSyncDirections returns every valid TeamSyncDirection in deterministic order.
+func AllTeamSyncDirections() []TeamSyncDirection {
+	return []TeamSyncDirection{
+		TeamSyncDirectionUpload,
+		TeamSyncDirectionDownload,
+	}
+}
+
+// JSONSchema emits a named string enum for json-schema-to-typescript.
+func (TeamSyncDirection) JSONSchema() *jsonschema.Schema {
+	values := make([]any, 0, len(AllTeamSyncDirections()))
+	for _, v := range AllTeamSyncDirections() {
+		values = append(values, string(v))
+	}
+	return &jsonschema.Schema{
+		Title: "TeamSyncDirection",
+		Type:  "string",
+		Enum:  values,
+	}
+}
+
+// UserAvatarFields carries public avatar metadata projected onto people, agents, and bots.
+type UserAvatarFields struct {
+	AvatarURL   string `json:"avatar_url,omitempty"`
+	AvatarIcon  string `json:"avatar_icon,omitempty"`
+	AvatarColor string `json:"avatar_color,omitempty"`
+}
+
+// TeamAudiencePerson is one chosen Team member shown in an agent's sharing or Pair audience.
+type TeamAudiencePerson struct {
+	UserID string `json:"user_id"`
+	Name   string `json:"name"`
+}
+
+// TeamOverlap describes one detected file or branch collision with another admitted agent.
+type TeamOverlap struct {
+	Kind         string   `json:"kind"`
+	Repo         string   `json:"repo"`
+	PeerID       string   `json:"peer_id"`
+	PeerName     string   `json:"peer_name"`
+	PeerOwnerID  string   `json:"peer_owner_id"`
+	PeerOwner    string   `json:"peer_owner"`
+	PeerMine     bool     `json:"peer_mine,omitempty"`
+	PeerTab      string   `json:"peer_tab,omitempty"`
+	PeerChatKey  string   `json:"peer_chat_key,omitempty"`
+	PeerWatchKey string   `json:"peer_watch_key,omitempty"`
+	PeerAddress  string   `json:"peer_address,omitempty"`
+	PeerShare    string   `json:"peer_share,omitempty"`
+	PeerOnline   bool     `json:"peer_online,omitempty"`
+	PeerBranch   string   `json:"peer_branch,omitempty"`
+	Files        []string `json:"files,omitempty"`
+}
+
+// TeamPairState is the active standalone Pair state projected for the owner and paired teammates.
+type TeamPairState struct {
+	Active         bool                 `json:"active"`
+	Scope          TeamPairScope        `json:"scope"`
+	People         []TeamAudiencePerson `json:"people,omitempty"`
+	StartedAt      string               `json:"started_at,omitempty"`
+	LastActivityAt string               `json:"last_activity_at,omitempty"`
+	ExpiresAt      string               `json:"expires_at,omitempty"`
+}
+
+// TeamPairRequest is a pending or declined Pair request projected for owner or requester.
+type TeamPairRequest struct {
+	ID            string                `json:"id"`
+	AgentID       string                `json:"agent_id"`
+	AgentName     string                `json:"agent_name,omitempty"`
+	OwnerID       string                `json:"owner_id"`
+	RequesterID   string                `json:"requester_id"`
+	RequesterName string                `json:"requester_name,omitempty"`
+	Note          string                `json:"note,omitempty"`
+	Status        TeamPairRequestStatus `json:"status"`
+	CreatedAt     string                `json:"created_at,omitempty"`
+}
+
+// TeamBridgeEvent links a Team activity feed item to an AgentBridge message thread.
+type TeamBridgeEvent struct {
+	ThreadID string `json:"thread_id"`
+	CanOpen  bool   `json:"can_open"`
+}
+
+// TeamFeedItem is one projected Team activity event shown in TeamLiveView and TeamPanel.
+type TeamFeedItem struct {
+	UserAvatarFields
+	Private   bool             `json:"private,omitempty"`
+	ID        string           `json:"id"`
+	Kind      string           `json:"kind"`
+	At        time.Time        `json:"at"`
+	Person    string           `json:"person"`
+	Title     string           `json:"title"`
+	Verb      string           `json:"verb"`
+	Line      string           `json:"line,omitempty"`
+	Why       string           `json:"why,omitempty"`
+	State     string           `json:"state,omitempty"`
+	StateLine string           `json:"state_line,omitempty"`
+	Bridge    *TeamBridgeEvent `json:"bridge,omitempty"`
+	Task      string           `json:"task,omitempty"`
+	TaskTitle string           `json:"task_title,omitempty"`
+	TaskState string           `json:"task_state,omitempty"`
+	Today     bool             `json:"today,omitempty"`
+	Unseen    bool             `json:"unseen,omitempty"`
+	CLI       string           `json:"cli,omitempty"`
+}
+
+// TeamOverviewCounts aggregates chats, decisions, and tokens for an overview period.
+type TeamOverviewCounts struct {
+	Chats     int   `json:"chats"`
+	Decisions int   `json:"decisions"`
+	Tokens    int64 `json:"tokens"`
+}
+
+// TeamOverviewNow describes one currently working agent in a Team overview.
+type TeamOverviewNow struct {
+	Agent       string              `json:"agent"`
+	Person      string              `json:"person"`
+	UserID      string              `json:"user_id,omitempty"`
+	Title       string              `json:"title,omitempty"`
+	Team        string              `json:"team,omitempty"`
+	WorkContext *SidebarWorkContext `json:"work_context,omitempty"`
+	Overlaps    []TeamOverlap       `json:"overlaps,omitempty"`
+}
+
+// TeamOverviewItem is one timeline entry (chat, decision) in a Team overview.
+type TeamOverviewItem struct {
+	Kind   string    `json:"kind"`
+	Person string    `json:"person"`
+	UserID string    `json:"user_id,omitempty"`
+	Line   string    `json:"line"`
+	At     time.Time `json:"at"`
+}
+
+// TeamOverviewChat is one chat summary in a Team overview detail view.
+type TeamOverviewChat struct {
+	Title    string    `json:"title,omitempty"`
+	Agent    string    `json:"agent"`
+	Person   string    `json:"person"`
+	Messages int       `json:"messages,omitempty"`
+	At       time.Time `json:"at"`
+}
+
+// TeamOverviewAgentTokens breaks down one person's token usage by agent.
+type TeamOverviewAgentTokens struct {
+	Agent  string `json:"agent"`
+	Tokens int64  `json:"tokens"`
+}
+
+// TeamOverviewTokens reports one person's token usage in a Team overview.
+type TeamOverviewTokens struct {
+	Person string                    `json:"person"`
+	Tokens int64                     `json:"tokens"`
+	Agents []TeamOverviewAgentTokens `json:"agents,omitempty"`
+}
+
+// TeamOverviewPerson summarizes one person's activity across a Team or all Teams.
+type TeamOverviewPerson struct {
+	UserID  string             `json:"user_id"`
+	Person  string             `json:"person"`
+	Network string             `json:"network,omitempty"`
+	Working int                `json:"working"`
+	Now     []TeamOverviewNow  `json:"now"`
+	Teams   []string           `json:"teams"`
+	Counts  TeamOverviewCounts `json:"counts"`
+	Done    string             `json:"done,omitempty"`
+	Last    *TeamOverviewItem  `json:"last,omitempty"`
+}
+
+// TeamOverview is the response of GET /api/crew-teams/{id}/overview and embedded in TeamLiveView.
+type TeamOverview struct {
+	Period    TeamOverviewPeriod   `json:"period"`
+	Label     string               `json:"label"`
+	Now       []TeamOverviewNow    `json:"now"`
+	NowMore   int                  `json:"now_more,omitempty"`
+	Quiet     bool                 `json:"quiet,omitempty"`
+	Counts    TeamOverviewCounts   `json:"counts"`
+	Done      string               `json:"done,omitempty"`
+	Last      *TeamOverviewItem    `json:"last,omitempty"`
+	Chats     []TeamOverviewChat   `json:"chats,omitempty"`
+	Decisions []TeamOverviewItem   `json:"decisions,omitempty"`
+	Tokens    []TeamOverviewTokens `json:"tokens,omitempty"`
+	People    []TeamOverviewPerson `json:"people"`
+}
+
+// TeamMonitorWork is the Team-level working count and recency summary in TeamMonitor.
+type TeamMonitorWork struct {
+	Working         int    `json:"working"`
+	Label           string `json:"label,omitempty"`
+	LastWorkedAt    string `json:"last_worked_at,omitempty"`
+	LastWorkedLabel string `json:"last_worked_label,omitempty"`
+}
+
+// TeamLiveAgent is one admitted agent row inside TeamLiveView.
+type TeamLiveAgent struct {
+	Purpose  string   `json:"purpose,omitempty"`
+	Examples []string `json:"examples,omitempty"`
+	You      bool     `json:"you,omitempty"`
+	Device   string   `json:"device,omitempty"`
+	MacName  string   `json:"mac_name,omitempty"`
+	UserAvatarFields
+	CLI           string              `json:"cli,omitempty"`
+	Engine        string              `json:"engine,omitempty"`
+	Private       bool                `json:"private,omitempty"`
+	CanFork       bool                `json:"can_fork,omitempty"`
+	CanPairWrite  bool                `json:"can_pair_write,omitempty"`
+	Pair          *TeamPairState      `json:"pair,omitempty"`
+	PairScope     string              `json:"pair_scope,omitempty"`
+	PairNames     []string            `json:"pair_names,omitempty"`
+	PairExpiresAt string              `json:"pair_expires_at,omitempty"`
+	Online        bool                `json:"online,omitempty"`
+	Place         string              `json:"place,omitempty"`
+	WatchKey      string              `json:"watch_key,omitempty"`
+	PresenceCount int                 `json:"presence_count,omitempty"`
+	ID            string              `json:"id"`
+	OwnerID       string              `json:"owner_id"`
+	Tab           string              `json:"tab"`
+	ChatKey       string              `json:"chat_key"`
+	Name          string              `json:"name"`
+	Person        string              `json:"person"`
+	Label         string              `json:"label"`
+	Activity      string              `json:"activity"`
+	Doing         string              `json:"doing,omitempty"`
+	Waiting       string              `json:"waiting,omitempty"`
+	WorkContext   *SidebarWorkContext `json:"work_context,omitempty"`
+	Overlaps      []TeamOverlap       `json:"overlaps,omitempty"`
+	SidebarMessagePreview
+}
+
+// TeamLivePerson is one admitted person row inside TeamLiveView.
+type TeamLivePerson struct {
+	You     bool   `json:"you,omitempty"`
+	Device  string `json:"device,omitempty"`
+	MacName string `json:"mac_name,omitempty"`
+	UserAvatarFields
+	UserID string `json:"user_id"`
+	Name   string `json:"name"`
+	Online bool   `json:"online"`
+	Line   string `json:"line"`
+}
+
+// TeamLiveView is one Crew Team's live projection returned by Team monitor, Team tab,
+// workspace navigation, and desktop inventory.
+type TeamLiveView struct {
+	Work           *TeamMonitorWork  `json:"work,omitempty"`
+	Overview       *TeamOverview     `json:"overview,omitempty"`
+	ProjectID      string            `json:"project_id"`
+	LocalProjectID string            `json:"local_project_id,omitempty"`
+	Connection     string            `json:"connection,omitempty"`
+	Name           string            `json:"name"`
+	Needs          []*TeamNeed       `json:"needs,omitempty"`
+	PairRequests   []TeamPairRequest `json:"pair_requests,omitempty"`
+	Recent         *TeamFeedItem     `json:"recent,omitempty"`
+	Network        string            `json:"network,omitempty"`
+	NetworkID      string            `json:"network_id,omitempty"`
+	Agents         []TeamLiveAgent   `json:"agents"`
+	Idle           []TeamLiveAgent   `json:"idle"`
+	People         []TeamLivePerson  `json:"people"`
+	Summary        string            `json:"summary"`
+}
+
+// TeamAdminPerson is an admin-only activity summary for a person working outside the viewer's Teams.
+type TeamAdminPerson struct {
+	UserID   string   `json:"user_id"`
+	Person   string   `json:"person"`
+	Active   bool     `json:"active,omitempty"`
+	Last     string   `json:"last,omitempty"`
+	Done     string   `json:"done,omitempty"`
+	Projects []string `json:"projects,omitempty"`
+	Mac      string   `json:"mac,omitempty"`
+	Online   bool     `json:"online,omitempty"`
+	Quiet    bool     `json:"quiet,omitempty"`
+}
+
+// TeamMonitorConnection groups one server/connection's TeamLiveView entries in TeamMonitorResponse.
+type TeamMonitorConnection struct {
+	Connection string            `json:"connection"`
+	Network    string            `json:"network,omitempty"`
+	NetworkID  string            `json:"network_id,omitempty"`
+	Teams      []TeamLiveView    `json:"teams"`
+	Others     []TeamAdminPerson `json:"others,omitempty"`
+	Error      string            `json:"error,omitempty"`
+}
+
+// TeamMonitorResponse is the response of GET /api/crew-team-monitor.
+type TeamMonitorResponse struct {
+	Connections []TeamMonitorConnection `json:"connections"`
+	Notice      string                  `json:"notice,omitempty"`
+	People      []TeamOverviewPerson    `json:"people"`
+	Tokens      int64                   `json:"tokens"`
+	Summary     string                  `json:"summary,omitempty"`
+}
+
+// TeamSharedPath identifies one shared folder or file entry inside a Team's folder list.
+type TeamSharedPath struct {
+	ID   string `json:"id"`
+	Path string `json:"path"`
+	File bool   `json:"file,omitempty"`
+}
+
+// TeamFolder is the wire representation of a Team's shared folder configuration.
+type TeamFolder struct {
+	PathIDsVersion int              `json:"path_ids_version"`
+	ID             string           `json:"id"`
+	Folders        []TeamSharedPath `json:"folders,omitempty"`
+	Paths          []TeamSharedPath `json:"paths,omitempty"`
+}
+
+// TeamPerson is one person entry in the Team settings record.
+type TeamPerson struct {
+	UserID  string `json:"user_id"`
+	Invited bool   `json:"invited,omitempty"`
+	Where   string `json:"where,omitempty"`
+	MacPair string `json:"mac_pair,omitempty"`
+}
+
+// TeamServerData describes the Team's server-hosted shared folder storage summary.
+type TeamServerData struct {
+	Kind          string `json:"kind"`
+	Name          string `json:"name"`
+	SizeBytes     int64  `json:"size_bytes"`
+	TeamProjectID string `json:"team_project_id"`
+}
+
+// Team is the viewer-projected Team record returned by GET/PUT /api/crew-teams/{id}
+// and embedded inside TeamTabView.
+type Team struct {
+	RegistryVersion int                 `json:"registry_version"`
+	ServerData      *TeamServerData     `json:"server_data,omitempty"`
+	ProjectID       string              `json:"project_id"`
+	Name            string              `json:"name"`
+	OwnerID         string              `json:"owner_id"`
+	On              bool                `json:"on"`
+	People          []TeamPerson        `json:"people"`
+	Folder          TeamFolder          `json:"folder"`
+	FolderNote      string              `json:"folder_note,omitempty"`
+	Revision        uint64              `json:"revision"`
+	OwnerName       string              `json:"owner_name,omitempty"`
+	CanManage       bool                `json:"can_manage"`
+	FolderAccess    bool                `json:"folder_access"`
+	Where           SidebarProjectWhere `json:"where,omitempty"`
+	ChangeOnMac     string              `json:"change_on_mac,omitempty"`
+}
+
+// TeamPanelRuntime carries display-only runtime labels for an agent in the Team panel.
+type TeamPanelRuntime struct {
+	ClientBuild     string `json:"client_build,omitempty"`
+	UpdateNeeded    bool   `json:"update_needed,omitempty"`
+	CLI             string `json:"cli,omitempty"`
+	Engine          string `json:"engine,omitempty"`
+	ModelID         string `json:"model_id,omitempty"`
+	ReasoningEffort string `json:"reasoning_effort,omitempty"`
+}
+
+// TeamReachableAgent is one agent the viewer may discover and message as a Team member.
+type TeamReachableAgent struct {
+	Purpose  string   `json:"purpose,omitempty"`
+	Examples []string `json:"examples,omitempty"`
+	UserAvatarFields
+	Team          string    `json:"team_project_id"`
+	TeamName      string    `json:"team_name"`
+	ID            string    `json:"agent_id"`
+	Kind          string    `json:"kind"`
+	Name          string    `json:"name"`
+	PersonID      string    `json:"person_id,omitempty"`
+	OnlineProject string    `json:"online_project,omitempty"`
+	Person        string    `json:"person,omitempty"`
+	Place         string    `json:"place,omitempty"`
+	Online        bool      `json:"online"`
+	Activity      string    `json:"activity,omitempty"`
+	ChatShare     string    `json:"chat_share,omitempty"`
+	Audience      string    `json:"audience,omitempty"`
+	Address       string    `json:"address"`
+	TaskState     string    `json:"task_state,omitempty"`
+	ChatReadable  bool      `json:"chat_readable,omitempty"`
+	Terminal      bool      `json:"terminal,omitempty"`
+	OfflineSince  time.Time `json:"offline_since,omitempty"`
+	OfflineLine   string    `json:"offline_line,omitempty"`
+}
+
+// TeamPanelReachableAgent decorates a TeamReachableAgent with runtime labels, message preview,
+// live work context, and active overlaps for the Team tab and panel.
+type TeamPanelReachableAgent struct {
+	TeamPanelRuntime
+	TeamReachableAgent
+	SidebarMessagePreview
+	WorkContext *SidebarWorkContext `json:"work_context,omitempty"`
+	Overlaps    []TeamOverlap       `json:"overlaps,omitempty"`
+}
+
+// TeamOnlineProject is a server project linked into a Team's Users.
+type TeamOnlineProject struct {
+	ID            string `json:"id"`
+	ProjectID     string `json:"project_id"`
+	Name          string `json:"name"`
+	Line          string `json:"line"`
+	CanMakeAgents bool   `json:"can_make_agents,omitempty"`
+}
+
+// TeamTabPresence describes whether a teammate's Mac is online.
+type TeamTabPresence struct {
+	Online bool                `json:"online"`
+	Line   string              `json:"line"`
+	Tone   TeamTabPresenceTone `json:"tone"`
+}
+
+// TeamTabPerson is one person row in TeamTabView.
+type TeamTabPerson struct {
+	UserAvatarFields
+	Activity    TeamActivityStatus `json:"activity,omitempty"`
+	UserID      string             `json:"user_id"`
+	Name        string             `json:"name"`
+	Note        TeamTabPersonNote  `json:"note,omitempty"`
+	Active      bool               `json:"active"`
+	ActiveLabel string             `json:"active_label,omitempty"`
+	CanRemove   bool               `json:"can_remove"`
+	You         bool               `json:"you"`
+	Presence    *TeamTabPresence   `json:"presence,omitempty"`
+}
+
+// TeamAgentUse is one app or secret (by name) that an agent uses.
+type TeamAgentUse struct {
+	Name     string `json:"name"`
+	Kind     string `json:"kind"`
+	Personal bool   `json:"personal,omitempty"`
+}
+
+// TeamAgentWhenOffline holds the server-worded offline behaviour line for a Mac or terminal agent.
+type TeamAgentWhenOffline struct {
+	Line string `json:"line"`
+}
+
+// TeamTabAutomation is one schedule, watcher, webhook, or workflow attached to an agent tab.
+type TeamTabAutomation struct {
+	NextRunAt *time.Time `json:"next_run_at,omitempty"`
+	Tab       string     `json:"tab"`
+	Kind      string     `json:"kind"`
+	Name      string     `json:"name"`
+	Line      string     `json:"line"`
+	On        bool       `json:"on"`
+}
+
+// TeamTabBot describes an agent shared as a Bot in its tab setup badge.
+type TeamTabBot struct {
+	UserAvatarFields
+	Icon      string `json:"icon,omitempty"`
+	Functions int    `json:"functions"`
+	Line      string `json:"line"`
+}
+
+// TeamTabSetup is one agent tab's setup icon and card rows.
+type TeamTabSetup struct {
+	NextAutomation string                `json:"next_automation,omitempty"`
+	WhenOffline    *TeamAgentWhenOffline `json:"when_offline,omitempty"`
+	Reach          TeamSetupReach        `json:"reach"`
+	StartsOnOwn    bool                  `json:"starts_on_own"`
+	Automations    []TeamTabAutomation   `json:"automations"`
+	Bot            *TeamTabBot           `json:"bot,omitempty"`
+}
+
+// TeamTabAgent is one agent row in TeamTabView.
+type TeamTabAgent struct {
+	Kind string `json:"kind,omitempty"`
+	TeamPanelRuntime
+	UserAvatarFields
+	SidebarMessagePreview
+	Online          bool                   `json:"online"`
+	ID              string                 `json:"id,omitempty"`
+	Key             string                 `json:"key"`
+	Name            string                 `json:"name"`
+	Detail          string                 `json:"detail"`
+	InTeam          bool                   `json:"in_team"`
+	CanChange       bool                   `json:"can_change"`
+	Fixed           string                 `json:"fixed,omitempty"`
+	CanFork         bool                   `json:"can_fork,omitempty"`
+	Address         string                 `json:"address,omitempty"`
+	OwnerID         string                 `json:"owner_id"`
+	OwnerName       string                 `json:"owner_name"`
+	Mine            bool                   `json:"mine"`
+	OnlineProject   string                 `json:"online_project,omitempty"`
+	Place           SidebarProjectLocation `json:"place"`
+	StatusLabel     string                 `json:"status_label,omitempty"`
+	PlaceLabel      string                 `json:"place_label,omitempty"`
+	PlaceTone       TeamTabPlaceTone       `json:"place_tone,omitempty"`
+	Activity        TeamActivityStatus     `json:"activity,omitempty"`
+	NotSharedLine   string                 `json:"not_shared_line,omitempty"`
+	Tab             string                 `json:"tab"`
+	Uses            []TeamAgentUse         `json:"uses"`
+	UsesNote        string                 `json:"uses_note,omitempty"`
+	WhenOthersAsk   string                 `json:"when_others_ask"`
+	HasRule         bool                   `json:"has_rule"`
+	CanEditRule     bool                   `json:"can_edit_rule"`
+	WhenOthersLine  string                 `json:"when_others_line"`
+	ChatShare       string                 `json:"chat_share"`
+	ChatPrivateLine string                 `json:"chat_private_line,omitempty"`
+	CanPairWrite    bool                   `json:"can_pair_write,omitempty"`
+	Pair            *TeamPairState         `json:"pair,omitempty"`
+	PairRequest     *TeamPairRequest       `json:"pair_request,omitempty"`
+	PresenceCount   int                    `json:"presence_count,omitempty"`
+	Audience        TeamPairScope          `json:"audience,omitempty"`
+	People          []TeamAudiencePerson   `json:"chosen_people,omitempty"`
+	WatchKey        string                 `json:"watch_key,omitempty"`
+	NeedsSetup      bool                   `json:"needs_setup,omitempty"`
+	Purpose         string                 `json:"purpose"`
+	Examples        []string               `json:"examples,omitempty"`
+	CanSetPurpose   bool                   `json:"can_set_purpose"`
+	Setup           *TeamTabSetup          `json:"setup,omitempty"`
+	WorkContext     *SidebarWorkContext    `json:"work_context,omitempty"`
+	Overlaps        []TeamOverlap          `json:"overlaps,omitempty"`
+}
+
+// TeamSyncProgress reports an in-progress shared folder upload or download round.
+type TeamSyncProgress struct {
+	Direction  TeamSyncDirection `json:"direction"`
+	Files      int               `json:"files"`
+	BytesDone  int64             `json:"bytes_done"`
+	BytesTotal int64             `json:"bytes_total"`
+	Started    time.Time         `json:"started"`
+}
+
+// TeamTabSync is the shared folder's sync state as shown in the Team tab.
+type TeamTabSync struct {
+	Line       string            `json:"line"`
+	Problem    bool              `json:"problem,omitempty"`
+	Attention  bool              `json:"attention,omitempty"`
+	Last       string            `json:"last,omitempty"`
+	Progress   *TeamSyncProgress `json:"progress,omitempty"`
+	State      string            `json:"state,omitempty"`
+	ChangedBy  string            `json:"changed_by,omitempty"`
+	ChangedAgo string            `json:"changed_ago,omitempty"`
+	Stale      string            `json:"stale,omitempty"`
+	Size       string            `json:"size,omitempty"`
+}
+
+// TeamHelpLine is one item in the Team tab's "How this works" card.
+type TeamHelpLine struct {
+	Title string `json:"title"`
+	Text  string `json:"text"`
+}
+
+// TeamCatchUpBadge reports the viewer's unread teammate-agent count and active Catch me up state.
+type TeamCatchUpBadge struct {
+	NewAgents     int    `json:"new_agents"`
+	LastCatchUpAt string `json:"last_catch_up_at,omitempty"`
+	RunStatus     string `json:"run_status,omitempty"`
+	HasSummary    bool   `json:"has_summary,omitempty"`
+}
+
+// TeamTabView is the response of GET /api/crew-teams/{id}/tab.
+type TeamTabView struct {
+	Reachable       []TeamPanelReachableAgent `json:"reachable"`
+	OnlineProjects  []TeamOnlineProject       `json:"online_projects,omitempty"`
+	Team            Team                      `json:"team"`
+	Intro           string                    `json:"intro"`
+	People          []TeamTabPerson           `json:"people"`
+	Live            TeamLiveView              `json:"live"`
+	Agents          []TeamTabAgent            `json:"agents"`
+	Sync            *TeamTabSync              `json:"sync,omitempty"`
+	CanSwitch       bool                      `json:"can_switch"`
+	AgentsLine      string                    `json:"agents_line,omitempty"`
+	CanLeave        bool                      `json:"can_leave"`
+	LeaveConfirm    string                    `json:"leave_confirm,omitempty"`
+	CanAddFolder    bool                      `json:"can_add_folder"`
+	CanRemoveFolder bool                      `json:"can_remove_folder"`
+	Asks            map[string]string         `json:"asks"`
+	NewTeam         bool                      `json:"new_team,omitempty"`
+	Help            []TeamHelpLine            `json:"help"`
+	HelpAsk         string                    `json:"help_ask,omitempty"`
+	SharedIn        string                    `json:"shared_in,omitempty"`
+	PairRequests    []TeamPairRequest         `json:"pair_requests,omitempty"`
+	CatchUp         *TeamCatchUpBadge         `json:"catch_up,omitempty"`
+}
+
+// TeamSchema is the root container reflected by cmd/schema-gen into
+// agent_go/schemas/team.schema.json -> frontend/src/generated/team.ts.
+type TeamSchema struct {
+	UserAvatarFields    UserAvatarFields        `json:"user_avatar_fields"`
+	AudiencePerson      TeamAudiencePerson      `json:"audience_person"`
+	Overlap             TeamOverlap             `json:"overlap"`
+	PairState           TeamPairState           `json:"pair_state"`
+	PairRequest         TeamPairRequest         `json:"pair_request"`
+	BridgeEvent         TeamBridgeEvent         `json:"bridge_event"`
+	FeedItem            TeamFeedItem            `json:"feed_item"`
+	OverviewCounts      TeamOverviewCounts      `json:"overview_counts"`
+	OverviewNow         TeamOverviewNow         `json:"overview_now"`
+	OverviewItem        TeamOverviewItem        `json:"overview_item"`
+	OverviewChat        TeamOverviewChat        `json:"overview_chat"`
+	OverviewAgentTokens TeamOverviewAgentTokens `json:"overview_agent_tokens"`
+	OverviewTokens      TeamOverviewTokens      `json:"overview_tokens"`
+	OverviewPerson      TeamOverviewPerson      `json:"overview_person"`
+	Overview            TeamOverview            `json:"overview"`
+	MonitorWork         TeamMonitorWork         `json:"monitor_work"`
+	LiveAgent           TeamLiveAgent           `json:"live_agent"`
+	LivePerson          TeamLivePerson          `json:"live_person"`
+	LiveView            TeamLiveView            `json:"live_view"`
+	AdminPerson         TeamAdminPerson         `json:"admin_person"`
+	MonitorConnection   TeamMonitorConnection   `json:"monitor_connection"`
+	MonitorResponse     TeamMonitorResponse     `json:"monitor_response"`
+	SharedPath          TeamSharedPath          `json:"shared_path"`
+	Folder              TeamFolder              `json:"folder"`
+	Person              TeamPerson              `json:"person"`
+	ServerData          TeamServerData          `json:"server_data"`
+	Team                Team                    `json:"team"`
+	PanelRuntime        TeamPanelRuntime        `json:"panel_runtime"`
+	ReachableAgent      TeamReachableAgent      `json:"reachable_agent"`
+	PanelReachableAgent TeamPanelReachableAgent `json:"panel_reachable_agent"`
+	OnlineProject       TeamOnlineProject       `json:"online_project"`
+	TabPresence         TeamTabPresence         `json:"tab_presence"`
+	TabPerson           TeamTabPerson           `json:"tab_person"`
+	AgentUse            TeamAgentUse            `json:"agent_use"`
+	AgentWhenOffline    TeamAgentWhenOffline    `json:"agent_when_offline"`
+	TabAutomation       TeamTabAutomation       `json:"tab_automation"`
+	TabBot              TeamTabBot              `json:"tab_bot"`
+	TabSetup            TeamTabSetup            `json:"tab_setup"`
+	TabAgent            TeamTabAgent            `json:"tab_agent"`
+	SyncProgress        TeamSyncProgress        `json:"sync_progress"`
+	TabSync             TeamTabSync             `json:"tab_sync"`
+	HelpLine            TeamHelpLine            `json:"help_line"`
+	CatchUpBadge        TeamCatchUpBadge        `json:"catch_up_badge"`
+	TabView             TeamTabView             `json:"tab_view"`
+}

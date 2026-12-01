@@ -1,4 +1,3 @@
-import type { TeamLiveView } from '../components/workspace/TeamLiveAgents'
 import type {
   DesktopInventoryResponse as WireDesktopInventoryResponse,
   DesktopProject as WireDesktopProject,
@@ -8,8 +7,8 @@ import { getDesktopApiBaseUrl, getAuthToken } from './api'
 import type { AuthUser } from './api'
 
 export type DesktopConnection = { id: string; name: string; server: string; user?: AuthUser }
-export type DesktopProject = Omit<WireDesktopProject, 'team_live'> & { team_live?: TeamLiveView }
-export type DesktopInventory = Omit<WireDesktopInventoryResponse, 'projects'> & { projects: DesktopProject[] }
+export type DesktopProject = WireDesktopProject
+export type DesktopInventory = WireDesktopInventoryResponse
 
 export async function desktopRequest<T>(path = '', method = 'GET', body?: unknown): Promise<T> {
   const response = await fetch(`${getDesktopApiBaseUrl()}/api/desktop-connections${path}`, {

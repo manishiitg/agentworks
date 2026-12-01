@@ -1,4 +1,7 @@
 import api from './api'
+import type { VersionHistoryState, VersionHistoryStatus } from '../generated/crew-panel'
+
+export type { VersionHistoryState, VersionHistoryStatus }
 
 export type GitFileStatus = 'modified' | 'added' | 'deleted' | 'renamed' | 'untracked' | 'conflict'
 
@@ -179,28 +182,6 @@ export type WorktreeRepo = {
 /** A button's answer: a job, or status needs_approval / removed / kept / no_file with a message. */
 export type WorktreeResult = Partial<WorktreeJob> & { status?: string; message?: string; stopped?: string[] }
 export type WorktreeOp = 'worktree_setup' | 'worktree_run' | 'worktree_stop' | 'worktree_finish'
-
-export type VersionHistoryState = 'off' | 'blocked' | 'simple' | 'git'
-
-export interface VersionHistoryStatus {
-  state: VersionHistoryState
-  blocked_reason?: string
-  folder_name: string
-  auto_save: boolean
-  version_count: number
-  unsaved_count: number
-  latest_title?: string
-  latest_at?: number
-  backup_repo?: string
-  backup_paused?: boolean
-  backup_pending?: number
-  last_backup_at?: number
-  github_connected: boolean
-  github_login?: string
-  can_write: boolean
-  has_history_config?: boolean
-  skipped_large_files?: string[]
-}
 
 export interface VersionHistoryActionResult {
   ok: boolean

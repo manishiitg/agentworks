@@ -10,6 +10,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 )
 
 // A project folder over the reply file limit is decided once, not on every
@@ -21,20 +23,10 @@ const fileLimitRecheck = 10 * time.Minute
 
 // FolderFiles is one top-level folder and how many loose files (outside its
 // Git checkouts) it holds.
-type FolderFiles struct {
-	Path  string `json:"path"`
-	Files int    `json:"files"`
-}
+type FolderFiles = apicontract.CrewFileLimitFolder
 
 // FileLimitReport is the project's stored verdict, for the panel and tools.
-type FileLimitReport struct {
-	Over      bool          `json:"over"`
-	Files     int           `json:"files"`
-	Limit     int           `json:"limit"`
-	Checkouts int           `json:"checkouts"`
-	Folders   []FolderFiles `json:"folders,omitempty"`
-	CheckedAt time.Time     `json:"checked_at"`
-}
+type FileLimitReport = apicontract.CrewFileLimitReport
 
 type fileLimitCache struct {
 	mu      sync.Mutex

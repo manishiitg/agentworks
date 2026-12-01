@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/manishiitg/coding-agent-loop/agent_go/internal/filesnapshots"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 	"github.com/manishiitg/coding-agent-loop/workspace/crewroot"
 )
 
@@ -85,25 +86,7 @@ type versionHistoryConfig struct {
 	LastBackupAt int64  `json:"last_backup_at,omitempty"`
 }
 
-type versionHistoryStatus struct {
-	State             string   `json:"state"` // "off" | "blocked" | "simple" | "git"
-	BlockedReason     string   `json:"blocked_reason,omitempty"`
-	FolderName        string   `json:"folder_name"`
-	AutoSave          bool     `json:"auto_save"`
-	VersionCount      int      `json:"version_count"`
-	UnsavedCount      int      `json:"unsaved_count"`
-	LatestTitle       string   `json:"latest_title,omitempty"`
-	LatestAt          int64    `json:"latest_at,omitempty"`
-	BackupRepo        string   `json:"backup_repo,omitempty"`
-	BackupPaused      bool     `json:"backup_paused,omitempty"`
-	BackupPending     int      `json:"backup_pending,omitempty"`
-	LastBackupAt      int64    `json:"last_backup_at,omitempty"`
-	GitHubConnected   bool     `json:"github_connected"`
-	GitHubLogin       string   `json:"github_login,omitempty"`
-	CanWrite          bool     `json:"can_write"`
-	HasHistoryConfig  bool     `json:"has_history_config,omitempty"`
-	SkippedLargeFiles []string `json:"skipped_large_files,omitempty"`
-}
+type versionHistoryStatus = apicontract.VersionHistoryStatus
 
 var versionHistoryDefaultIgnoreLines = []string{
 	"# AgentWorks Version history defaults",

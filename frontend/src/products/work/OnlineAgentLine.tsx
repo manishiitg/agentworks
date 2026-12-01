@@ -25,7 +25,7 @@ export function OnlineAgentLine({ tab, name, team }: { tab: ChatTab; name: strin
     {row && projectId && <span className="relative shrink-0">
       <button type="button" aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen(!open)} className="inline-flex items-center gap-1 rounded-md border border-border px-2 py-0.5 text-xs hover:bg-muted">Share: {word}<ChevronDown aria-hidden="true" className="h-3 w-3" /></button>
       {open && <div role="dialog" aria-label={`Sharing for ${name}`} className="absolute right-0 top-8 z-50 max-h-[70vh] w-96 overflow-y-auto rounded-lg border border-border bg-surface-panel p-3 text-sm shadow-lg">
-        <HeaderAgentSharing projectId={projectId} agentKey={row.id} />
+        <HeaderAgentSharing projectId={projectId} agentKey={row.id || row.key} />
       </div>}
     </span>}
   </div>

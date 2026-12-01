@@ -4,18 +4,13 @@ import (
 	"context"
 	"sync"
 	"time"
+
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 )
 
 // The panel receives only runtime labels from the ordinary directory projection,
 // never the helper's owner-status, organization, paths or account data.
-type crewTeamPanelRuntime struct {
-	ClientBuild     string `json:"client_build,omitempty"`
-	UpdateNeeded    bool   `json:"update_needed,omitempty"`
-	CLI             string `json:"cli,omitempty"`
-	Engine          string `json:"engine,omitempty"`
-	ModelID         string `json:"model_id,omitempty"`
-	ReasoningEffort string `json:"reasoning_effort,omitempty"`
-}
+type crewTeamPanelRuntime = apicontract.TeamPanelRuntime
 
 type crewTeamPanelRuntimeKey struct {
 	api         *StreamingAPI
@@ -70,14 +65,14 @@ func crewTeamPanelRuntimeFor(ctx context.Context, viewer string, out *crewTeamTa
 				break
 			}
 		}
-		add(owner, chat, row.ID, map[string]interface{}{"id": row.Address}, &row.crewTeamPanelRuntime)
+		add(owner, chat, row.ID, map[string]interface{}{"id": row.Address}, &row.TeamPanelRuntime)
 	}
 	for i := range out.Agents {
 		row := &out.Agents[i]
 		if !row.Mine {
 			continue
 		}
-		add(row.OwnerID, row.Key, row.ID, map[string]interface{}{"id": row.Address, "chat_id": row.Key, "yours": true, "team_agent_id": row.ID}, &row.crewTeamPanelRuntime)
+		add(row.OwnerID, row.Key, row.ID, map[string]interface{}{"id": row.Address, "chat_id": row.Key, "yours": true, "team_agent_id": row.ID}, &row.TeamPanelRuntime)
 	}
 	cache.Unlock()
 	if len(rows) == 0 {
@@ -87,7 +82,7 @@ func crewTeamPanelRuntimeFor(ctx context.Context, viewer string, out *crewTeamTa
 	// refreshes reuse labels for 30 seconds, never repeating that work per chunk.
 	admitted := make([]crewTeamReachableAgent, 0, len(out.Reachable))
 	for _, row := range out.Reachable {
-		admitted = append(admitted, row.crewTeamReachableAgent)
+		admitted = append(admitted, row.TeamReachableAgent)
 	}
 	api.annotateAgentRuntimeInfoFromReach(ctx, viewer, rows, admitted)
 	// Own terminal rows are not in the other-members reach set. Match only the

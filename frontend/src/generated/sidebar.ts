@@ -9,6 +9,9 @@ export type SidebarChatLocation = "mac";
 export type AgentGroupOp = "move" | "new" | "rename" | "ungroup";
 export type SidebarProjectKind = "crew" | "goal";
 export type SidebarProjectMode = "builder" | "run";
+export type TeamPairScope = "chosen" | "whole_team";
+export type TeamOverviewPeriod = "day" | "week";
+export type TeamPairRequestStatus = "pending" | "declined";
 export type DesktopInventoryStatus = "connected" | "sign_in" | "unavailable";
 export type SidebarMacStateValue = "idle" | "waiting" | "working";
 export type SidebarProjectLocation = "mac" | "server";
@@ -109,7 +112,233 @@ export interface DesktopProject {
   owner_name?: string;
   role?: string;
   shared_line?: string;
-  team_live?: unknown;
+  team_live?: TeamLiveView;
+}
+export interface TeamLiveView {
+  agents: TeamLiveAgent[];
+  connection?: string;
+  idle: TeamLiveAgent[];
+  local_project_id?: string;
+  name: string;
+  needs?: TeamNeed[];
+  network?: string;
+  network_id?: string;
+  overview?: TeamOverview;
+  pair_requests?: TeamPairRequest[];
+  people: TeamLivePerson[];
+  project_id: string;
+  recent?: TeamFeedItem;
+  summary: string;
+  work?: TeamMonitorWork;
+}
+export interface TeamLiveAgent {
+  activity: string;
+  avatar_color?: string;
+  avatar_icon?: string;
+  avatar_url?: string;
+  can_fork?: boolean;
+  can_pair_write?: boolean;
+  chat_key: string;
+  cli?: string;
+  device?: string;
+  doing?: string;
+  engine?: string;
+  examples?: string[];
+  id: string;
+  label: string;
+  last_message?: string;
+  last_message_at?: string;
+  mac_name?: string;
+  name: string;
+  online?: boolean;
+  overlaps?: TeamOverlap[];
+  owner_id: string;
+  pair?: TeamPairState;
+  pair_expires_at?: string;
+  pair_names?: string[];
+  pair_scope?: string;
+  person: string;
+  place?: string;
+  presence_count?: number;
+  private?: boolean;
+  purpose?: string;
+  tab: string;
+  title?: string;
+  typing?: boolean;
+  waiting?: string;
+  watch_key?: string;
+  work_context?: SidebarWorkContext;
+  you?: boolean;
+}
+export interface TeamOverlap {
+  files?: string[];
+  kind: string;
+  peer_address?: string;
+  peer_branch?: string;
+  peer_chat_key?: string;
+  peer_id: string;
+  peer_mine?: boolean;
+  peer_name: string;
+  peer_online?: boolean;
+  peer_owner: string;
+  peer_owner_id: string;
+  peer_share?: string;
+  peer_tab?: string;
+  peer_watch_key?: string;
+  repo: string;
+}
+export interface TeamPairState {
+  active: boolean;
+  expires_at?: string;
+  last_activity_at?: string;
+  people?: TeamAudiencePerson[];
+  scope: TeamPairScope;
+  started_at?: string;
+}
+export interface TeamAudiencePerson {
+  name: string;
+  user_id: string;
+}
+export interface TeamNeed {
+  agent: string;
+  at: string;
+  buttons: string[];
+  files?: NeedTaskFile[];
+  for: string;
+  for_me: boolean;
+  id: string;
+  line: string;
+  link?: string;
+  links?: string[];
+  message?: string;
+  mine?: boolean;
+  person: string;
+  state: string;
+  task?: string;
+  task_title?: string;
+}
+export interface NeedTaskFile {
+  id: string;
+  name: string;
+  size: number;
+}
+export interface TeamOverview {
+  chats?: TeamOverviewChat[];
+  counts: TeamOverviewCounts;
+  decisions?: TeamOverviewItem[];
+  done?: string;
+  label: string;
+  last?: TeamOverviewItem;
+  now: TeamOverviewNow[];
+  now_more?: number;
+  people: TeamOverviewPerson[];
+  period: TeamOverviewPeriod;
+  quiet?: boolean;
+  tokens?: TeamOverviewTokens[];
+}
+export interface TeamOverviewChat {
+  agent: string;
+  at: string;
+  messages?: number;
+  person: string;
+  title?: string;
+}
+export interface TeamOverviewCounts {
+  chats: number;
+  decisions: number;
+  tokens: number;
+}
+export interface TeamOverviewItem {
+  at: string;
+  kind: string;
+  line: string;
+  person: string;
+  user_id?: string;
+}
+export interface TeamOverviewNow {
+  agent: string;
+  overlaps?: TeamOverlap[];
+  person: string;
+  team?: string;
+  title?: string;
+  user_id?: string;
+  work_context?: SidebarWorkContext;
+}
+export interface TeamOverviewPerson {
+  counts: TeamOverviewCounts;
+  done?: string;
+  last?: TeamOverviewItem;
+  network?: string;
+  now: TeamOverviewNow[];
+  person: string;
+  teams: string[];
+  user_id: string;
+  working: number;
+}
+export interface TeamOverviewTokens {
+  agents?: TeamOverviewAgentTokens[];
+  person: string;
+  tokens: number;
+}
+export interface TeamOverviewAgentTokens {
+  agent: string;
+  tokens: number;
+}
+export interface TeamPairRequest {
+  agent_id: string;
+  agent_name?: string;
+  created_at?: string;
+  id: string;
+  note?: string;
+  owner_id: string;
+  requester_id: string;
+  requester_name?: string;
+  status: TeamPairRequestStatus;
+}
+export interface TeamLivePerson {
+  avatar_color?: string;
+  avatar_icon?: string;
+  avatar_url?: string;
+  device?: string;
+  line: string;
+  mac_name?: string;
+  name: string;
+  online: boolean;
+  user_id: string;
+  you?: boolean;
+}
+export interface TeamFeedItem {
+  at: string;
+  avatar_color?: string;
+  avatar_icon?: string;
+  avatar_url?: string;
+  bridge?: TeamBridgeEvent;
+  cli?: string;
+  id: string;
+  kind: string;
+  line?: string;
+  person: string;
+  private?: boolean;
+  state?: string;
+  state_line?: string;
+  task?: string;
+  task_state?: string;
+  task_title?: string;
+  title: string;
+  today?: boolean;
+  unseen?: boolean;
+  verb: string;
+  why?: string;
+}
+export interface TeamBridgeEvent {
+  can_open: boolean;
+  thread_id: string;
+}
+export interface TeamMonitorWork {
+  label?: string;
+  last_worked_at?: string;
+  last_worked_label?: string;
+  working: number;
 }
 export interface SidebarMacCrewState {
   at?: string;
@@ -143,7 +372,7 @@ export interface WorkspaceNavigationItem {
   shared_agents?: number;
   shared_line?: string;
   state?: SidebarMacCrewState;
-  team_live?: unknown;
+  team_live?: TeamLiveView;
   where?: SidebarProjectWhere;
   workspace_id: string;
   workspace_path?: string;
