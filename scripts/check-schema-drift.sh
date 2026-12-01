@@ -38,10 +38,16 @@ GENERATED_FILES=(
     "agent_go/schemas/polling-event.schema.json"
     "agent_go/schemas/unified-events-complete.schema.json"
     "agent_go/schemas/livefeed.schema.json"
+    "agent_go/schemas/needs-you.schema.json"
+    "agent_go/schemas/notifications.schema.json"
+    "agent_go/schemas/sessions.schema.json"
     "agent_go/schemas/sidebar.schema.json"
     "frontend/src/generated/events.ts"
     "frontend/src/generated/events-bridge.ts"
     "frontend/src/generated/livefeed.ts"
+    "frontend/src/generated/needs-you.ts"
+    "frontend/src/generated/notifications.ts"
+    "frontend/src/generated/sessions.ts"
     "frontend/src/generated/sidebar.ts"
 )
 

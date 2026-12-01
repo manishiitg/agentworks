@@ -30,7 +30,7 @@ it('lists only the person\'s own Needs-you cards, the newest open',async()=>{
 // The card shows the request's own words, not only its title: a card with just the title left people guessing.
 it('opens a review card files and sends a note with the answer',async()=>{
  const answer=vi.fn().mockResolvedValue({note:'Sent'}), open=vi.fn().mockResolvedValue({name:'plan.md',content_base64:btoa('# The plan')})
- const need={id:'msg-1',line:'Review my plan',message:'Step 2 changes the schedule format.',for:'You',for_me:true,buttons:['Approve','Changes needed'],agent:'Helper',person:'Peer',at:'2026-11-17T12:00:00Z',links:['https://github.com/example/repo/pull/12'],files:[{id:'file-1',name:'plan.md',size:200}]}
+ const need={id:'msg-1',line:'Review my plan',message:'Step 2 changes the schedule format.',for:'You',for_me:true,buttons:['Approve','Changes needed'],agent:'Helper',person:'Peer',state:'waiting',at:'2026-11-17T12:00:00Z',links:['https://github.com/example/repo/pull/12'],files:[{id:'file-1',name:'plan.md',size:200}]}
  await act(async()=>root.render(<section aria-label="Needs you"><NeedCard need={need} onAnswer={answer} openFile={open}/></section>))
  const card=host.querySelector('[aria-label="Needs you"]')!
  expect(card.querySelector('a[href="https://github.com/example/repo/pull/12"]')?.textContent).toContain('PR 12')

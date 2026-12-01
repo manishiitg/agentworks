@@ -1,0 +1,220 @@
+package apicontract
+
+import (
+	"time"
+
+	"github.com/invopop/jsonschema"
+)
+
+// RuntimePhase is the coordinator's normalized lifecycle vocabulary exposed by
+// every session-facing runtime API.
+type RuntimePhase string
+
+const (
+	RuntimePhaseCanceled  RuntimePhase = "canceled"
+	RuntimePhaseCompleted RuntimePhase = "completed"
+	RuntimePhaseFailed    RuntimePhase = "failed"
+	RuntimePhaseIdle      RuntimePhase = "idle"
+	RuntimePhaseRunning   RuntimePhase = "running"
+	RuntimePhaseStarting  RuntimePhase = "starting"
+	RuntimePhaseWaiting   RuntimePhase = "waiting"
+)
+
+// AllRuntimePhases returns every valid RuntimePhase in deterministic order.
+func AllRuntimePhases() []RuntimePhase {
+	return []RuntimePhase{
+		RuntimePhaseCanceled,
+		RuntimePhaseCompleted,
+		RuntimePhaseFailed,
+		RuntimePhaseIdle,
+		RuntimePhaseRunning,
+		RuntimePhaseStarting,
+		RuntimePhaseWaiting,
+	}
+}
+
+// JSONSchema emits a named string enum for json-schema-to-typescript.
+func (RuntimePhase) JSONSchema() *jsonschema.Schema {
+	values := make([]any, 0, len(AllRuntimePhases()))
+	for _, v := range AllRuntimePhases() {
+		values = append(values, string(v))
+	}
+	return &jsonschema.Schema{
+		Title: "RuntimePhase",
+		Type:  "string",
+		Enum:  values,
+	}
+}
+
+// SessionDisplayStatusValue is the collapsed live display status computed from
+// a session's authoritative RuntimeSnapshot.
+type SessionDisplayStatusValue string
+
+const (
+	SessionDisplayBusy    SessionDisplayStatusValue = "busy"
+	SessionDisplayIdle    SessionDisplayStatusValue = "idle"
+	SessionDisplayStopped SessionDisplayStatusValue = "stopped"
+)
+
+// AllSessionDisplayStatuses returns every valid SessionDisplayStatusValue in deterministic order.
+func AllSessionDisplayStatuses() []SessionDisplayStatusValue {
+	return []SessionDisplayStatusValue{
+		SessionDisplayBusy,
+		SessionDisplayIdle,
+		SessionDisplayStopped,
+	}
+}
+
+// JSONSchema emits a named string enum for json-schema-to-typescript.
+func (SessionDisplayStatusValue) JSONSchema() *jsonschema.Schema {
+	values := make([]any, 0, len(AllSessionDisplayStatuses()))
+	for _, v := range AllSessionDisplayStatuses() {
+		values = append(values, string(v))
+	}
+	return &jsonschema.Schema{
+		Title: "SessionDisplayStatusValue",
+		Type:  "string",
+		Enum:  values,
+	}
+}
+
+// RuntimeForegroundSnapshot describes the foreground turn of a session.
+type RuntimeForegroundSnapshot struct {
+	Busy      bool `json:"busy"`
+	HasCancel bool `json:"has_cancel"`
+	CanSteer  bool `json:"can_steer"`
+	Synthetic bool `json:"synthetic"`
+}
+
+// RuntimeChildSnapshot describes one child execution owned by a session.
+type RuntimeChildSnapshot struct {
+	ExecutionID string     `json:"execution_id"`
+	Kind        string     `json:"kind,omitempty"`
+	Status      string     `json:"status"`
+	StartedAt   time.Time  `json:"started_at"`
+	CompletedAt *time.Time `json:"completed_at,omitempty"`
+}
+
+// RuntimeBackgroundSnapshot describes one background agent owned by a session.
+type RuntimeBackgroundSnapshot struct {
+	AgentID     string     `json:"agent_id"`
+	Status      string     `json:"status"`
+	CreatedAt   time.Time  `json:"created_at"`
+	CompletedAt *time.Time `json:"completed_at,omitempty"`
+}
+
+// RuntimeTerminalSnapshot describes one terminal attached to a session.
+type RuntimeTerminalSnapshot struct {
+	TerminalID  string    `json:"terminal_id"`
+	ExecutionID string    `json:"execution_id,omitempty"`
+	State       string    `json:"state"`
+	Active      bool      `json:"active"`
+	HasTmux     bool      `json:"has_tmux"`
+	UpdatedAt   time.Time `json:"updated_at"`
+}
+
+// RuntimeSnapshot is the immutable, revisioned session lifecycle read model.
+type RuntimeSnapshot struct {
+	SessionID        string                      `json:"session_id"`
+	Generation       uint64                      `json:"generation"`
+	Revision         uint64                      `json:"revision"`
+	Phase            RuntimePhase                `json:"phase"`
+	Reason           string                      `json:"reason,omitempty"`
+	RawSessionStatus string                      `json:"raw_session_status,omitempty"`
+	ForegroundTurn   RuntimeForegroundSnapshot   `json:"foreground_turn"`
+	ChildExecutions  []RuntimeChildSnapshot      `json:"child_executions,omitempty"`
+	BackgroundAgents []RuntimeBackgroundSnapshot `json:"background_agents,omitempty"`
+	BackgroundLive   bool                        `json:"background_live"`
+	Terminals        []RuntimeTerminalSnapshot   `json:"terminals,omitempty"`
+	TerminalBusy     bool                        `json:"terminal_busy"`
+	WaitingForUser   bool                        `json:"waiting_for_user"`
+	WaitingMessage   string                      `json:"waiting_message,omitempty"`
+	LastProgressAt   time.Time                   `json:"last_progress_at"`
+	StartedAt        time.Time                   `json:"started_at"`
+	CompletedAt      *time.Time                  `json:"completed_at,omitempty"`
+	ObservedAt       time.Time                   `json:"observed_at"`
+}
+
+// ActiveSession is the wire representation of an active or recently finished
+// session returned by GET /api/sessions/active and GET /api/header-summary.
+type ActiveSession struct {
+	SessionID                   string                    `json:"session_id"`
+	ParentSessionID             string                    `json:"parent_session_id,omitempty"`
+	SessionKind                 string                    `json:"session_kind,omitempty"`
+	AgentMode                   string                    `json:"agent_mode"`
+	Status                      string                    `json:"status"`
+	LastActivity                time.Time                 `json:"last_activity"`
+	CreatedAt                   time.Time                 `json:"created_at"`
+	Query                       string                    `json:"query,omitempty"`
+	Title                       string                    `json:"title,omitempty"`
+	LastLine                    string                    `json:"last_line,omitempty"`
+	WorkflowName                string                    `json:"workflow_name,omitempty"`
+	WorkflowLabel               string                    `json:"workflow_label,omitempty"`
+	WorkspacePath               string                    `json:"workspace_path,omitempty"`
+	CrewProjectID               string                    `json:"crew_project_id,omitempty"`
+	PresetName                  string                    `json:"preset_name,omitempty"`
+	PresetQueryID               string                    `json:"preset_query_id,omitempty"`
+	PhaseID                     string                    `json:"phase_id,omitempty"`
+	PhaseName                   string                    `json:"phase_name,omitempty"`
+	WorkshopMode                string                    `json:"workshop_mode,omitempty"`
+	BotPlatform                 string                    `json:"bot_platform,omitempty"`
+	TriggeredBy                 string                    `json:"triggered_by,omitempty"`
+	TriggeredByLabel            string                    `json:"triggered_by_label,omitempty"`
+	LLMGuidance                 string                    `json:"llm_guidance,omitempty"`
+	ChatsFolder                 string                    `json:"chats_folder,omitempty"`
+	IsSyntheticTurn             bool                      `json:"is_synthetic_turn"`
+	HasRunningBackgroundAgents  bool                      `json:"has_running_background_agents,omitempty"`
+	RunningBackgroundAgentCount int                       `json:"running_background_agent_count,omitempty"`
+	HasRetainedTmuxSession      bool                      `json:"has_retained_tmux_session,omitempty"`
+	CurrentExecutionName        string                    `json:"current_execution_name,omitempty"`
+	NeedsUserInput              bool                      `json:"needs_user_input,omitempty"`
+	WaitingEventType            string                    `json:"waiting_event_type,omitempty"`
+	WaitingMessage              string                    `json:"waiting_message,omitempty"`
+	WaitingSince                *time.Time                `json:"waiting_since,omitempty"`
+	DisplayStatus               SessionDisplayStatusValue `json:"display_status,omitempty"`
+	CanSteer                    bool                      `json:"can_steer,omitempty"`
+	TurnCount                   int                       `json:"turn_count,omitempty"`
+	TotalTokens                 int64                     `json:"total_tokens,omitempty"`
+	CostUSD                     float64                   `json:"cost_usd,omitempty"`
+	GitBranch                   string                    `json:"git_branch,omitempty"`
+	TouchedFilesCount           int                       `json:"touched_files_count,omitempty"`
+	StuckReason                 string                    `json:"stuck_reason,omitempty"`
+	RuntimeState                *RuntimeSnapshot          `json:"runtime_state,omitempty"`
+}
+
+// GetActiveSessionsResponse is the response of GET /api/sessions/active.
+type GetActiveSessionsResponse struct {
+	ActiveSessions []*ActiveSession `json:"active_sessions"`
+	Total          int              `json:"total"`
+}
+
+// WorkflowScheduleSummary is the header-level workflow schedule count summary.
+type WorkflowScheduleSummary struct {
+	ScheduledWorkflows int `json:"scheduled_workflows"`
+	RunningWorkflows   int `json:"running_workflows"`
+	TotalSchedules     int `json:"total_schedules"`
+	RunningSchedules   int `json:"running_schedules"`
+}
+
+// HeaderSummaryResponse is the response of GET /api/header-summary.
+type HeaderSummaryResponse struct {
+	ActiveSessions  []*ActiveSession        `json:"active_sessions"`
+	Total           int                     `json:"total"`
+	ScheduleSummary WorkflowScheduleSummary `json:"schedule_summary"`
+}
+
+// SessionsSchema is the root container reflected by cmd/schema-gen into
+// agent_go/schemas/sessions.schema.json -> frontend/src/generated/sessions.ts.
+type SessionsSchema struct {
+	RuntimePhase            RuntimePhase              `json:"runtime_phase"`
+	DisplayStatus           SessionDisplayStatusValue `json:"display_status"`
+	ForegroundSnapshot      RuntimeForegroundSnapshot `json:"foreground_snapshot"`
+	ChildSnapshot           RuntimeChildSnapshot      `json:"child_snapshot"`
+	BackgroundSnapshot      RuntimeBackgroundSnapshot `json:"background_snapshot"`
+	TerminalSnapshot        RuntimeTerminalSnapshot   `json:"terminal_snapshot"`
+	RuntimeSnapshot         RuntimeSnapshot           `json:"runtime_snapshot"`
+	ActiveSession           ActiveSession             `json:"active_session"`
+	GetActiveSessions       GetActiveSessionsResponse `json:"get_active_sessions"`
+	WorkflowScheduleSummary WorkflowScheduleSummary   `json:"workflow_schedule_summary"`
+	HeaderSummary           HeaderSummaryResponse     `json:"header_summary"`
+}

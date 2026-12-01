@@ -1,0 +1,646 @@
+{
+  "$defs": {
+    "NeedAnswerRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "button": {
+          "type": "string"
+        },
+        "note": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "NeedAnswerResponse": {
+      "additionalProperties": false,
+      "properties": {
+        "answer": {
+          "type": "string"
+        },
+        "choose_agent": {
+          "items": {
+            "$ref": "#/$defs/NeedChooseAgentOption"
+          },
+          "type": "array"
+        },
+        "delivered": {
+          "type": "boolean"
+        },
+        "note": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "NeedChooseAgentOption": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "online": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "online"
+      ],
+      "type": "object"
+    },
+    "NeedTaskFile": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "size": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "size"
+      ],
+      "type": "object"
+    },
+    "NeedsYouListResponse": {
+      "additionalProperties": false,
+      "properties": {
+        "needs": {
+          "items": {
+            "$ref": "#/$defs/SoloNeedItem"
+          },
+          "type": "array"
+        },
+        "project_tasks": {
+          "items": {
+            "$ref": "#/$defs/ProjectTaskNeedGroup"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "needs",
+        "project_tasks"
+      ],
+      "type": "object"
+    },
+    "ProjectFeedItem": {
+      "additionalProperties": false,
+      "properties": {
+        "at": {
+          "type": "integer"
+        },
+        "done": {
+          "type": "boolean"
+        },
+        "history": {
+          "items": {
+            "$ref": "#/$defs/ProjectFeedMove"
+          },
+          "type": "array"
+        },
+        "id": {
+          "type": "string"
+        },
+        "step": {
+          "type": "string"
+        },
+        "sub": {
+          "type": "string"
+        },
+        "tasks": {
+          "items": {
+            "$ref": "#/$defs/ProjectFeedTask"
+          },
+          "type": "array"
+        },
+        "title": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "title",
+        "at"
+      ],
+      "type": "object"
+    },
+    "ProjectFeedMove": {
+      "additionalProperties": false,
+      "properties": {
+        "at": {
+          "type": "integer"
+        },
+        "by": {
+          "type": "string"
+        },
+        "note": {
+          "type": "string"
+        },
+        "step": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "at"
+      ],
+      "type": "object"
+    },
+    "ProjectFeedTask": {
+      "additionalProperties": false,
+      "properties": {
+        "agent": {
+          "type": "string"
+        },
+        "cli": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "agent",
+        "title",
+        "state"
+      ],
+      "type": "object"
+    },
+    "ProjectTask": {
+      "additionalProperties": false,
+      "properties": {
+        "activity": {
+          "items": {
+            "$ref": "#/$defs/ProjectTaskEvent"
+          },
+          "type": "array"
+        },
+        "assignee": {
+          "type": "string"
+        },
+        "assignee_cli": {
+          "type": "string"
+        },
+        "at": {
+          "type": "integer"
+        },
+        "chase": {
+          "$ref": "#/$defs/ProjectTaskChase"
+        },
+        "chase_at": {
+          "type": "integer"
+        },
+        "checklist": {
+          "items": {
+            "$ref": "#/$defs/ProjectTaskCheck"
+          },
+          "type": "array"
+        },
+        "choices": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "done": {
+          "type": "boolean"
+        },
+        "draft": {
+          "type": "string"
+        },
+        "due": {
+          "type": "string"
+        },
+        "from": {
+          "type": "string"
+        },
+        "goal": {
+          "type": "string"
+        },
+        "goal_name": {
+          "type": "string"
+        },
+        "group": {
+          "type": "string"
+        },
+        "held": {
+          "type": "boolean"
+        },
+        "history": {
+          "items": {
+            "$ref": "#/$defs/ProjectFeedMove"
+          },
+          "type": "array"
+        },
+        "id": {
+          "type": "string"
+        },
+        "links": {
+          "items": {
+            "$ref": "#/$defs/ProjectTaskRef"
+          },
+          "type": "array"
+        },
+        "needs_you": {
+          "type": "string"
+        },
+        "overdue": {
+          "type": "boolean"
+        },
+        "pinned": {
+          "type": "boolean"
+        },
+        "proposed": {
+          "type": "string"
+        },
+        "sources": {
+          "items": {
+            "$ref": "#/$defs/ProjectTaskRef"
+          },
+          "type": "array"
+        },
+        "step": {
+          "type": "string"
+        },
+        "sub": {
+          "type": "string"
+        },
+        "tasks": {
+          "items": {
+            "$ref": "#/$defs/ProjectFeedTask"
+          },
+          "type": "array"
+        },
+        "title": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "title",
+        "at"
+      ],
+      "type": "object"
+    },
+    "ProjectTaskChase": {
+      "enum": [
+        "nudged",
+        "stuck"
+      ],
+      "title": "ProjectTaskChase",
+      "type": "string"
+    },
+    "ProjectTaskCheck": {
+      "additionalProperties": false,
+      "properties": {
+        "at": {
+          "type": "integer"
+        },
+        "by": {
+          "type": "string"
+        },
+        "done": {
+          "type": "boolean"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "text",
+        "at"
+      ],
+      "type": "object"
+    },
+    "ProjectTaskEvent": {
+      "additionalProperties": false,
+      "properties": {
+        "at": {
+          "type": "integer"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "text",
+        "at"
+      ],
+      "type": "object"
+    },
+    "ProjectTaskNeedGroup": {
+      "additionalProperties": false,
+      "properties": {
+        "lead": {
+          "type": "string"
+        },
+        "needs_count": {
+          "type": "integer"
+        },
+        "project_id": {
+          "type": "string"
+        },
+        "project_name": {
+          "type": "string"
+        },
+        "tasks": {
+          "items": {
+            "$ref": "#/$defs/ProjectTask"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "project_id",
+        "project_name",
+        "needs_count",
+        "tasks"
+      ],
+      "type": "object"
+    },
+    "ProjectTaskRef": {
+      "additionalProperties": false,
+      "properties": {
+        "at": {
+          "type": "integer"
+        },
+        "by": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "title",
+        "at"
+      ],
+      "type": "object"
+    },
+    "SoloNeedItem": {
+      "additionalProperties": false,
+      "properties": {
+        "agent": {
+          "type": "string"
+        },
+        "at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "buttons": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "chat_key": {
+          "type": "string"
+        },
+        "files": {
+          "items": {
+            "$ref": "#/$defs/NeedTaskFile"
+          },
+          "type": "array"
+        },
+        "for": {
+          "type": "string"
+        },
+        "for_me": {
+          "type": "boolean"
+        },
+        "id": {
+          "type": "string"
+        },
+        "inbox_id": {
+          "type": "string"
+        },
+        "line": {
+          "type": "string"
+        },
+        "link": {
+          "type": "string"
+        },
+        "links": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "message": {
+          "type": "string"
+        },
+        "mine": {
+          "type": "boolean"
+        },
+        "person": {
+          "type": "string"
+        },
+        "project_id": {
+          "type": "string"
+        },
+        "session_id": {
+          "type": "string"
+        },
+        "solo": {
+          "type": "boolean"
+        },
+        "state": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "inbox_id",
+        "line",
+        "for",
+        "for_me",
+        "buttons",
+        "agent",
+        "person",
+        "mine",
+        "solo",
+        "state",
+        "at"
+      ],
+      "type": "object"
+    },
+    "TeamNeed": {
+      "additionalProperties": false,
+      "properties": {
+        "agent": {
+          "type": "string"
+        },
+        "at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "buttons": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "files": {
+          "items": {
+            "$ref": "#/$defs/NeedTaskFile"
+          },
+          "type": "array"
+        },
+        "for": {
+          "type": "string"
+        },
+        "for_me": {
+          "type": "boolean"
+        },
+        "id": {
+          "type": "string"
+        },
+        "line": {
+          "type": "string"
+        },
+        "link": {
+          "type": "string"
+        },
+        "links": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "message": {
+          "type": "string"
+        },
+        "mine": {
+          "type": "boolean"
+        },
+        "person": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        },
+        "task": {
+          "type": "string"
+        },
+        "task_title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "line",
+        "for",
+        "for_me",
+        "buttons",
+        "agent",
+        "person",
+        "state",
+        "at"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "answer_request": {
+      "$ref": "#/$defs/NeedAnswerRequest"
+    },
+    "answer_response": {
+      "$ref": "#/$defs/NeedAnswerResponse"
+    },
+    "choose_agent_option": {
+      "$ref": "#/$defs/NeedChooseAgentOption"
+    },
+    "list_response": {
+      "$ref": "#/$defs/NeedsYouListResponse"
+    },
+    "project_feed_item": {
+      "$ref": "#/$defs/ProjectFeedItem"
+    },
+    "project_feed_move": {
+      "$ref": "#/$defs/ProjectFeedMove"
+    },
+    "project_feed_task": {
+      "$ref": "#/$defs/ProjectFeedTask"
+    },
+    "project_task": {
+      "$ref": "#/$defs/ProjectTask"
+    },
+    "project_task_chase": {
+      "$ref": "#/$defs/ProjectTaskChase"
+    },
+    "project_task_check": {
+      "$ref": "#/$defs/ProjectTaskCheck"
+    },
+    "project_task_event": {
+      "$ref": "#/$defs/ProjectTaskEvent"
+    },
+    "project_task_need_group": {
+      "$ref": "#/$defs/ProjectTaskNeedGroup"
+    },
+    "project_task_ref": {
+      "$ref": "#/$defs/ProjectTaskRef"
+    },
+    "solo_need_item": {
+      "$ref": "#/$defs/SoloNeedItem"
+    },
+    "task_file": {
+      "$ref": "#/$defs/NeedTaskFile"
+    },
+    "team_need": {
+      "$ref": "#/$defs/TeamNeed"
+    }
+  },
+  "required": [
+    "task_file",
+    "team_need",
+    "solo_need_item",
+    "choose_agent_option",
+    "answer_request",
+    "answer_response",
+    "project_task_chase",
+    "project_task_ref",
+    "project_task_check",
+    "project_task_event",
+    "project_feed_task",
+    "project_feed_move",
+    "project_feed_item",
+    "project_task",
+    "project_task_need_group",
+    "list_response"
+  ],
+  "type": "object"
+}

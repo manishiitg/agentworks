@@ -1,0 +1,245 @@
+{
+  "$defs": {
+    "NotifyChats": {
+      "enum": [
+        "all",
+        "mine"
+      ],
+      "title": "NotifyChats",
+      "type": "string"
+    },
+    "NotifyDevice": {
+      "additionalProperties": false,
+      "properties": {
+        "added": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/NotifyDeviceKind"
+        },
+        "label": {
+          "type": "string"
+        },
+        "last_sent": {
+          "type": "string"
+        },
+        "sound": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "label",
+        "sound",
+        "added"
+      ],
+      "type": "object"
+    },
+    "NotifyDeviceAddRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "endpoint": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "keys": {
+          "$ref": "#/$defs/NotifyDeviceKeys"
+        },
+        "kind": {
+          "$ref": "#/$defs/NotifyDeviceKind"
+        },
+        "label": {
+          "type": "string"
+        },
+        "sound": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "label",
+        "sound"
+      ],
+      "type": "object"
+    },
+    "NotifyDeviceKeys": {
+      "additionalProperties": false,
+      "properties": {
+        "auth": {
+          "type": "string"
+        },
+        "p256dh": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "NotifyDeviceKind": {
+      "enum": [
+        "mac",
+        "web"
+      ],
+      "title": "NotifyDeviceKind",
+      "type": "string"
+    },
+    "NotifyDevicesResponse": {
+      "additionalProperties": false,
+      "properties": {
+        "devices": {
+          "items": {
+            "$ref": "#/$defs/NotifyDevice"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "devices"
+      ],
+      "type": "object"
+    },
+    "NotifyFocusRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "device": {
+          "type": "string"
+        },
+        "session": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "device",
+        "session"
+      ],
+      "type": "object"
+    },
+    "NotifyMessage": {
+      "additionalProperties": false,
+      "properties": {
+        "body": {
+          "type": "string"
+        },
+        "connection": {
+          "type": "string"
+        },
+        "event": {
+          "type": "string"
+        },
+        "route": {
+          "type": "string"
+        },
+        "session": {
+          "type": "string"
+        },
+        "sound": {
+          "type": "boolean"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "title",
+        "body",
+        "route",
+        "session",
+        "event",
+        "sound"
+      ],
+      "type": "object"
+    },
+    "NotifySettings": {
+      "additionalProperties": false,
+      "properties": {
+        "chats": {
+          "$ref": "#/$defs/NotifyChats"
+        },
+        "devices": {
+          "items": {
+            "$ref": "#/$defs/NotifyDevice"
+          },
+          "type": "array"
+        },
+        "needs_me": {
+          "type": "boolean"
+        },
+        "vapid_public_key": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "chats",
+        "needs_me",
+        "devices",
+        "vapid_public_key"
+      ],
+      "type": "object"
+    },
+    "NotifySettingsUpdateRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "chats": {
+          "$ref": "#/$defs/NotifyChats"
+        },
+        "needs_me": {
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "chats": {
+      "$ref": "#/$defs/NotifyChats"
+    },
+    "device": {
+      "$ref": "#/$defs/NotifyDevice"
+    },
+    "device_add": {
+      "$ref": "#/$defs/NotifyDeviceAddRequest"
+    },
+    "device_keys": {
+      "$ref": "#/$defs/NotifyDeviceKeys"
+    },
+    "device_kind": {
+      "$ref": "#/$defs/NotifyDeviceKind"
+    },
+    "devices_response": {
+      "$ref": "#/$defs/NotifyDevicesResponse"
+    },
+    "focus_request": {
+      "$ref": "#/$defs/NotifyFocusRequest"
+    },
+    "message": {
+      "$ref": "#/$defs/NotifyMessage"
+    },
+    "settings": {
+      "$ref": "#/$defs/NotifySettings"
+    },
+    "settings_update": {
+      "$ref": "#/$defs/NotifySettingsUpdateRequest"
+    }
+  },
+  "required": [
+    "chats",
+    "device_kind",
+    "device",
+    "settings",
+    "settings_update",
+    "device_keys",
+    "device_add",
+    "devices_response",
+    "focus_request",
+    "message"
+  ],
+  "type": "object"
+}

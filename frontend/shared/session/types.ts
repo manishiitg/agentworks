@@ -3,6 +3,9 @@
 // AgentWorks api-types so a second app does not have to carry that whole
 // file. The generated event schema stays where the generator writes it.
 import type { PollingEventSchema } from '../../src/generated/event-types'
+import type { RuntimePhase, RuntimeSnapshot } from '../../src/generated/sessions'
+
+export type { RuntimePhase, RuntimeSnapshot }
 
 export type PollingEvent = PollingEventSchema & {
   id: string
@@ -25,52 +28,6 @@ export type PollingEvent = PollingEventSchema & {
   sequence?: number
   component?: string
   event_index?: number
-}
-
-export type RuntimePhase = 'starting' | 'running' | 'waiting' | 'idle' | 'completed' | 'failed' | 'canceled'
-
-export interface RuntimeSnapshot {
-  session_id: string
-  generation: number
-  revision: number
-  phase: RuntimePhase
-  reason?: string
-  raw_session_status?: string
-  foreground_turn: {
-    busy: boolean
-    has_cancel: boolean
-    can_steer: boolean
-    synthetic: boolean
-  }
-  child_executions?: Array<{
-    execution_id: string
-    kind?: string
-    status: string
-    started_at: string
-    completed_at?: string
-  }>
-  background_agents?: Array<{
-    agent_id: string
-    status: string
-    created_at: string
-    completed_at?: string
-  }>
-  background_live: boolean
-  terminals?: Array<{
-    terminal_id: string
-    execution_id?: string
-    state: string
-    active: boolean
-    has_tmux: boolean
-    updated_at: string
-  }>
-  terminal_busy: boolean
-  waiting_for_user: boolean
-  waiting_message?: string
-  last_progress_at: string
-  started_at: string
-  completed_at?: string
-  observed_at: string
 }
 
 export interface GetEventsResponse {

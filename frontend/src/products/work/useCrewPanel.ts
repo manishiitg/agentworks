@@ -5,15 +5,16 @@ import { useAuthStore } from '../../stores/useAuthStore'
 import { githubConnectionChanged } from '../../utils/githubConnectionEvents'
 import { VERSION_HISTORY_CHANGED_EVENT, type VersionHistoryStatus } from '../../services/workspaceGit'
 import type { CloudState, CrewAccessLine, CrewAsk } from './YourComputerPanel'
+import type { ProjectFeedItem, ProjectTask, ProjectTaskRef } from '../../generated/needs-you'
+
+export type { ProjectTask, ProjectTaskRef }
+export type CrewPanelFeedItem = ProjectFeedItem
 
 export type CrewPanelRow = { id: string; label: string; detail?: string; destination?: string; connected?: boolean; attention?: boolean; path?: string; group?: string; count?: string; commit_at?: number; commit?: string; fetched_at?: number; github_repo?: string; login?: string; orgs?: string[]; changed?: boolean; changed_files?: number; motion?: boolean; artifact?: boolean; items?: CrewPanelFeedItem[]; steps?: string[]; rules?: string; done_count?: number; tasks?: ProjectTask[]; lead?: string; tasks_mode?: 'auto' | 'ask' | 'off'; task_moves?: ProjectTaskMove[]; goals?: ProjectGoal[]; paused?: boolean; needs_you_count?: number; open_count?: number; task_groups?: ProjectTaskGroup[]; focus?: string }
 // A Project activity item (#3625): its step on the row, the tasks it became as their threads have them now, and who moved it when.
-export type ProjectTaskRef = { kind: string; title: string; url?: string; by?: string; at: number }
 export type ProjectGoal = { id: string; name: string; unit?: string; start: number; target: number; due?: string; measured?: string; rules?: string; trying?: string; tries?: { what: string; result?: string; state?: 'keep' | 'testing' | 'stopped' }[]; points?: { at: number; value: number }[]; state?: string; created_at: number; now: number; status: '' | 'on_track' | 'behind' | 'reached' | 'dropped'; expected?: number; per_day?: number; need_per_day?: number; days_left?: number; open_tasks?: number; last_read_at?: number; quiet_days?: number }
 export type ProjectTaskMove = { at: number; by?: string; kind: string; text: string; task_id?: string }
 export type ProjectTaskGroup = { name: string; note?: string; folded?: boolean }
-export type ProjectTask = CrewPanelFeedItem & { group?: string; pinned?: boolean; due?: string; overdue?: boolean; assignee?: string; assignee_cli?: string; sources?: ProjectTaskRef[]; links?: ProjectTaskRef[]; activity?: { kind: string; text: string; url?: string; at: number }[]; proposed?: string; held?: boolean; goal?: string; goal_name?: string; draft?: string; chase?: 'nudged' | 'stuck'; chase_at?: number; from?: string; needs_you?: string; choices?: string[]; checklist?: { text: string; done?: boolean; by?: string; at: number }[] }
-export type CrewPanelFeedItem = { id?: string; title: string; sub?: string; url?: string; at: number; step?: string; done?: boolean; tasks?: { agent: string; title: string; state: string; cli?: string }[]; history?: { at: number; by?: string; step?: string; note?: string }[] }
 export type CrewFileLimit = { over: boolean; files: number; limit: number; checkouts: number; folders?: { path: string; files: number }[]; checked_at: string; can_fix: boolean }
 export type CrewPanelAccess = { where?: 'mac' | 'web'; place?: CloudState; role?: string; view?: string; summary?: string; team_detail?: string; co_owners?: boolean; tree?: CrewAccessLine[]; asking?: (CrewAsk & { label: string; detail: string })[] }
 export type CrewPanelSection = { id: string; title: string; detail?: string; changed?: number; file_limit?: CrewFileLimit; version_history?: VersionHistoryStatus; rows: CrewPanelRow[]; busy?: boolean; stale?: boolean; error?: string; access?: CrewPanelAccess }

@@ -17,6 +17,7 @@ import (
 	webpush "github.com/SherClockHolmes/webpush-go"
 	"github.com/google/uuid"
 	"github.com/gorilla/mux"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/fsutil"
 	"github.com/manishiitg/coding-agent-loop/workspace/crewroot"
 )
@@ -64,14 +65,7 @@ type notifyRecord struct {
 }
 
 // notifyDeviceView is what the person's own screens see: never the push keys.
-type notifyDeviceView struct {
-	ID       string `json:"id"`
-	Kind     string `json:"kind"`
-	Label    string `json:"label"`
-	Sound    bool   `json:"sound"`
-	Added    string `json:"added"`
-	LastSent string `json:"last_sent,omitempty"`
-}
+type notifyDeviceView = apicontract.NotifyDevice
 
 var notifyMu sync.Mutex
 
@@ -224,15 +218,7 @@ func notifyFocused(device, user, session string, mac bool) bool {
 }
 
 // Mac app streams: device id -> listeners.
-type notifyMessage struct {
-	Title      string `json:"title"`
-	Body       string `json:"body"`
-	Route      string `json:"route"`
-	Session    string `json:"session"`
-	Event      string `json:"event"`
-	Sound      bool   `json:"sound"`
-	Connection string `json:"connection,omitempty"` // set by a Mac app's server for a company server's message
-}
+type notifyMessage = apicontract.NotifyMessage
 
 var notifyStreams = struct {
 	sync.Mutex
@@ -290,7 +276,7 @@ func notifyCaller(w http.ResponseWriter, r *http.Request) (string, bool) {
 func notifyViews(rec notifyRecord) []notifyDeviceView {
 	out := []notifyDeviceView{}
 	for _, d := range rec.Devices {
-		out = append(out, notifyDeviceView{ID: d.ID, Kind: d.Kind, Label: d.Label, Sound: d.Sound, Added: d.Added, LastSent: d.LastSent})
+		out = append(out, notifyDeviceView{ID: d.ID, Kind: apicontract.NotifyDeviceKind(d.Kind), Label: d.Label, Sound: d.Sound, Added: d.Added, LastSent: d.LastSent})
 	}
 	return out
 }
@@ -302,17 +288,14 @@ func (api *StreamingAPI) handleNotifications(w http.ResponseWriter, r *http.Requ
 	}
 	rec, err := readNotifyRecord(user)
 	if r.Method == http.MethodPut {
-		var in struct {
-			Chats   string `json:"chats"`
-			NeedsMe *bool  `json:"needs_me"`
-		}
-		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&in) != nil || in.Chats != "" && in.Chats != "mine" && in.Chats != "all" {
+		var in apicontract.NotifySettingsUpdateRequest
+		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&in) != nil || in.Chats != "" && in.Chats != apicontract.NotifyChatsMine && in.Chats != apicontract.NotifyChatsAll {
 			http.Error(w, `{"error":"Choose chats you started or every agent you can see."}`, http.StatusBadRequest)
 			return
 		}
 		rec, err = updateNotifyRecord(user, func(rec *notifyRecord) error {
 			if in.Chats != "" { // a change names only what it changes
-				rec.Prefs.Chats = strings.TrimPrefix(in.Chats, "mine")
+				rec.Prefs.Chats = strings.TrimPrefix(string(in.Chats), "mine")
 			}
 			if in.NeedsMe != nil {
 				rec.Prefs.NeedsMeOff = !*in.NeedsMe
@@ -326,7 +309,12 @@ func (api *StreamingAPI) handleNotifications(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	vapid, _ := notifyVAPIDPair()
-	externalJSON(w, map[string]any{"chats": firstNonEmptyTrimmed(rec.Prefs.Chats, "mine"), "needs_me": !rec.Prefs.NeedsMeOff, "devices": notifyViews(rec), "vapid_public_key": vapid.Public})
+	externalJSON(w, apicontract.NotifySettings{
+		Chats:          apicontract.NotifyChats(firstNonEmptyTrimmed(rec.Prefs.Chats, "mine")),
+		NeedsMe:        !rec.Prefs.NeedsMeOff,
+		Devices:        notifyViews(rec),
+		VapidPublicKey: vapid.Public,
+	})
 }
 
 func (api *StreamingAPI) handleNotifyDeviceAdd(w http.ResponseWriter, r *http.Request) {
@@ -334,17 +322,7 @@ func (api *StreamingAPI) handleNotifyDeviceAdd(w http.ResponseWriter, r *http.Re
 	if !ok {
 		return
 	}
-	var in struct {
-		ID       string `json:"id"`
-		Kind     string `json:"kind"`
-		Label    string `json:"label"`
-		Endpoint string `json:"endpoint"`
-		Keys     struct {
-			P256dh string `json:"p256dh"`
-			Auth   string `json:"auth"`
-		} `json:"keys"`
-		Sound bool `json:"sound"`
-	}
+	var in apicontract.NotifyDeviceAddRequest
 	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 8<<10)).Decode(&in) != nil {
 		http.Error(w, `{"error":"invalid device"}`, http.StatusBadRequest)
 		return
@@ -354,20 +332,24 @@ func (api *StreamingAPI) handleNotifyDeviceAdd(w http.ResponseWriter, r *http.Re
 		http.Error(w, `{"error":"invalid device"}`, http.StatusBadRequest)
 		return
 	}
+	var p256dh, auth string
+	if in.Keys != nil {
+		p256dh, auth = in.Keys.P256dh, in.Keys.Auth
+	}
 	switch in.Kind {
-	case notifyKindWeb:
-		if !notifyPushHost(in.Endpoint) || in.Keys.P256dh == "" || in.Keys.Auth == "" || len(in.Keys.P256dh) > 200 || len(in.Keys.Auth) > 100 {
+	case apicontract.NotifyDeviceKindWeb:
+		if !notifyPushHost(in.Endpoint) || p256dh == "" || auth == "" || len(p256dh) > 200 || len(auth) > 100 {
 			http.Error(w, `{"error":"This browser's notification service isn't supported. Try Chrome, Edge, Firefox or Safari."}`, http.StatusBadRequest)
 			return
 		}
-	case notifyKindMac:
-		in.Endpoint, in.Keys.P256dh, in.Keys.Auth = "", "", ""
+	case apicontract.NotifyDeviceKindMac:
+		in.Endpoint, p256dh, auth = "", "", ""
 	default:
 		http.Error(w, `{"error":"invalid device"}`, http.StatusBadRequest)
 		return
 	}
 	rec, err := updateNotifyRecord(user, func(rec *notifyRecord) error {
-		device := notifyDevice{ID: in.ID, Kind: in.Kind, Label: firstNonEmptyTrimmed(in.Label, "This device"), Endpoint: in.Endpoint, P256dh: in.Keys.P256dh, Auth: in.Keys.Auth,
+		device := notifyDevice{ID: in.ID, Kind: string(in.Kind), Label: firstNonEmptyTrimmed(in.Label, "This device"), Endpoint: in.Endpoint, P256dh: p256dh, Auth: auth,
 			Sound: in.Sound, Added: time.Now().UTC().Format(time.RFC3339)}
 		if at := slices.IndexFunc(rec.Devices, func(d notifyDevice) bool { return d.ID == in.ID }); at >= 0 {
 			device.Added, device.LastSent = rec.Devices[at].Added, rec.Devices[at].LastSent
@@ -385,10 +367,10 @@ func (api *StreamingAPI) handleNotifyDeviceAdd(w http.ResponseWriter, r *http.Re
 		return
 	}
 	log.Printf("[NOTIFY] user=%s device=%s event=device_on kind=%s sound=%t", logUsernameForUserID(user), in.ID[:8], in.Kind, in.Sound)
-	if in.Kind == notifyKindMac && IsLocalMode() {
+	if in.Kind == apicontract.NotifyDeviceKindMac && IsLocalMode() {
 		api.kickNotifyRelays()
 	}
-	externalJSON(w, map[string]any{"devices": notifyViews(rec)})
+	externalJSON(w, apicontract.NotifyDevicesResponse{Devices: notifyViews(rec)})
 }
 
 func (api *StreamingAPI) handleNotifyDeviceRemove(w http.ResponseWriter, r *http.Request) {
@@ -410,7 +392,7 @@ func (api *StreamingAPI) handleNotifyDeviceRemove(w http.ResponseWriter, r *http
 	if IsLocalMode() {
 		api.kickNotifyRelays()
 	}
-	externalJSON(w, map[string]any{"devices": notifyViews(rec)})
+	externalJSON(w, apicontract.NotifyDevicesResponse{Devices: notifyViews(rec)})
 }
 
 func (api *StreamingAPI) handleNotifyFocus(w http.ResponseWriter, r *http.Request) {
@@ -418,10 +400,7 @@ func (api *StreamingAPI) handleNotifyFocus(w http.ResponseWriter, r *http.Reques
 	if !ok {
 		return
 	}
-	var in struct {
-		Device  string `json:"device"`
-		Session string `json:"session"`
-	}
+	var in apicontract.NotifyFocusRequest
 	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 2<<10)).Decode(&in) != nil || in.Device == "" || len(in.Device) > 64 || len(in.Session) > 200 {
 		http.Error(w, `{"error":"invalid focus"}`, http.StatusBadRequest)
 		return

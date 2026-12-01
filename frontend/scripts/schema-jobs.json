@@ -18,6 +18,24 @@
     "outputPath": "src/generated/livefeed.ts"
   },
   {
+    "name": "needs-you",
+    "kind": "api",
+    "schemaPath": "../agent_go/schemas/needs-you.schema.json",
+    "outputPath": "src/generated/needs-you.ts"
+  },
+  {
+    "name": "notifications",
+    "kind": "api",
+    "schemaPath": "../agent_go/schemas/notifications.schema.json",
+    "outputPath": "src/generated/notifications.ts"
+  },
+  {
+    "name": "sessions",
+    "kind": "api",
+    "schemaPath": "../agent_go/schemas/sessions.schema.json",
+    "outputPath": "src/generated/sessions.ts"
+  },
+  {
     "name": "sidebar",
     "kind": "api",
     "schemaPath": "../agent_go/schemas/sidebar.schema.json",

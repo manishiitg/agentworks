@@ -501,7 +501,7 @@ export const GlobalActivityMonitor: React.FC<{
               const type = activityType(session)
               const crewSession = isWorkProductSession(session)
               const projectLabel = crewSession ? crewProjectLabel(tab) : ''
-              const cliProvider = tab?.metadata?.agentProfileEngine || tab?.metadata?.agentProfileChatProvider || session.runtime?.provider || ''
+              const cliProvider = tab?.metadata?.agentProfileEngine || tab?.metadata?.agentProfileChatProvider || ''
               const statusLabel = headerStatusLabel(session)
               const waitingTitle = session.waiting_message ? ` · ${session.waiting_message}` : ''
               const stuckReason = deriveStuckReason(session, tone, nowMs)
@@ -617,7 +617,7 @@ export const GlobalActivityMonitor: React.FC<{
                   const title = titleWithoutOrigin(displaySessionTitle(session, tab, undefined, workflowPreset?.label || null), origin)
                   const crewSession = isWorkProductSession(session)
                   const projectLabel = crewSession ? crewProjectLabel(tab) : ''
-                  const cliProvider = tab?.metadata?.agentProfileEngine || tab?.metadata?.agentProfileChatProvider || session.runtime?.provider || ''
+                  const cliProvider = tab?.metadata?.agentProfileEngine || tab?.metadata?.agentProfileChatProvider || ''
                   const kind = finishedStatusKind(session)
                   const burn = formatBurn(session.cost_usd, session.total_tokens)
                   const jumpToFinished = () => { selectSession(session) }

@@ -10,7 +10,7 @@ import { useLiveRefetch } from '../hooks/useLiveRefetch'
 import { NeedCard } from '../products/work/ActivitySection'
 import type { TeamNeed, TeamNeedAnswer } from '../products/work/TeamActivity'
 import type { TaskFileContent } from '../products/work/TaskAttachments'
-import type { ProjectTask } from '../products/work/useCrewPanel'
+import type { NeedAnswerRequest, NeedAnswerResponse, NeedsYouListResponse, ProjectTaskNeedGroup } from '../generated/needs-you'
 import { projectTaskAnswer, projectTaskMessage } from '../products/work/ProjectTasksRow'
 import { openSidebarProject } from './workspace/SidebarServerGroup'
 import { fillLastAgentDraft } from '../utils/agentPurposeDraft'
@@ -19,20 +19,14 @@ import { formatRelativeSeconds } from '../utils/relativeTime'
 import { playAlertSound, useNotificationSoundPrefs } from '../utils/sound'
 import { collectLocalPromptNeeds, type LocalPromptNeed, type SoloNeedItem } from './MonitorNeedsYouSection'
 
+export type { ProjectTaskNeedGroup }
+
 export type TrayTeamNeedEntry = {
   key: string
   teamName: string
   need: TeamNeed
   onAnswer: (need: string, button: string, helper?: string, comment?: string) => Promise<TeamNeedAnswer>
   openFile?: (need: string, file: { id: string; name: string }) => Promise<TaskFileContent>
-}
-
-export type ProjectTaskNeedGroup = {
-  project_id: string
-  project_name: string
-  lead?: string
-  needs_count: number
-  tasks: ProjectTask[]
 }
 
 const APPROVAL_LABELS: Record<string, string> = {
@@ -74,7 +68,7 @@ function useNeedsYouFeed() {
       return
     }
     let cancelled = false
-    void api.get<{ needs?: SoloNeedItem[]; project_tasks?: ProjectTaskNeedGroup[] }>('/api/needs-you').then(({ data }) => {
+    void api.get<NeedsYouListResponse>('/api/needs-you').then(({ data }) => {
       if (cancelled) return
       setSoloNeeds(Array.isArray(data?.needs) ? data.needs : [])
       setTaskGroups(Array.isArray(data?.project_tasks) ? data.project_tasks : [])
@@ -85,10 +79,8 @@ function useNeedsYouFeed() {
   }, [userId, refresh])
 
   const answerSoloNeed = useCallback(async (needId: string, button: string, _helper?: string, comment?: string): Promise<TeamNeedAnswer> => {
-    const { data } = await api.post<TeamNeedAnswer>(`/api/needs-you/${encodeURIComponent(needId)}/answer`, {
-      button,
-      note: comment || '',
-    })
+    const payload: NeedAnswerRequest = { button, note: comment || '' }
+    const { data } = await api.post<NeedAnswerResponse>(`/api/needs-you/${encodeURIComponent(needId)}/answer`, payload)
     setSoloNeeds(prev => prev.filter(item => item.id !== needId))
     window.dispatchEvent(new Event('agentworks:team-updated'))
     return data

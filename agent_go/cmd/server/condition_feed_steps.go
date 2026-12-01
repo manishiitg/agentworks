@@ -7,6 +7,8 @@ import (
 	"log"
 	"strings"
 	"time"
+
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 )
 
 // Project activity steps (#3625, approved mockup 23 Nov): each feed row has the
@@ -23,27 +25,10 @@ const (
 )
 
 // crewPanelFeedItem is one line under a Project activity row.
-type crewPanelFeedItem struct {
-	ID      string              `json:"id,omitempty"`
-	Title   string              `json:"title"`
-	Sub     string              `json:"sub,omitempty"`
-	URL     string              `json:"url,omitempty"`
-	At      int64               `json:"at"`
-	Step    string              `json:"step,omitempty"`
-	Done    bool                `json:"done,omitempty"`
-	Tasks   []crewPanelFeedTask `json:"tasks,omitempty"`
-	History []conditionFeedMove `json:"history,omitempty"`
-}
+type crewPanelFeedItem = apicontract.ProjectFeedItem
 
 // crewPanelFeedTask is a linked task as its thread has it now.
-type crewPanelFeedTask struct {
-	Agent string `json:"agent"`
-	Title string `json:"title"`
-	State string `json:"state"` // open, in_progress, blocked, needs_you, stalled, done
-	// CLI is the coding program the agent runs on (Claude Code, Codex...), from
-	// its Team record, so the panel can show its logo (#4027).
-	CLI string `json:"cli,omitempty"`
-}
+type crewPanelFeedTask = apicontract.ProjectFeedTask
 
 // conditionFeedTasks reads the person's own AgentBridge threads at most once,
 // and only when an item links a task.

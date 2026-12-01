@@ -4,11 +4,11 @@ import { deriveStuckReason, finishedAtMs, finishedStatusKind, formatBurn, format
 
 const baseSession = (overrides: Partial<ActiveSessionInfo> = {}): ActiveSessionInfo => ({
   session_id: 's1',
-  observer_id: 'o1',
   agent_mode: 'simple',
   status: 'running',
   last_activity: new Date('2026-11-30T00:00:00Z').toISOString(),
   created_at: new Date('2026-11-30T00:00:00Z').toISOString(),
+  is_synthetic_turn: false,
   ...overrides,
 })
 

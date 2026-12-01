@@ -68,11 +68,11 @@ export function activitySessionFromRunTarget(
     crew_project_id: target.crew_project_id,
     workspace_path: target.workspace_path,
     title: target.title,
-    observer_id: '',
     agent_mode: '',
     status: run.status,
     last_activity: run.completed_at || run.started_at,
     created_at: run.started_at,
+    is_synthetic_turn: false,
   }
 }
 
