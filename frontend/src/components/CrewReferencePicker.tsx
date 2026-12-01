@@ -133,16 +133,19 @@ function buildDirectoryItems(
     const crewName = (row.crew_name || '').trim()
     const providerName = formatProviderLabel(row.provider)
 
+    const badge = row.hidden ? 'Hidden' : section === 'team' && owner ? owner : undefined
+
     let secondaryLabel: string | undefined
     if (section === 'this_project') {
       secondaryLabel = purpose || (row.group ? `Group: ${row.group}` : undefined)
     } else if (section === 'team') {
-      secondaryLabel = [owner, purpose || teamName].filter(Boolean).join(' · ') || undefined
+      // Owner is already shown in the badge unless Hidden takes the badge slot.
+      secondaryLabel = row.hidden
+        ? [owner, purpose || teamName].filter(Boolean).join(' · ') || undefined
+        : purpose || teamName || undefined
     } else {
       secondaryLabel = [crewName || providerName, purpose].filter(Boolean).join(' · ') || undefined
     }
-
-    const badge = row.hidden ? 'Hidden' : section === 'team' && owner ? owner : undefined
     const matchAliases: string[] = []
     if (section === 'team' && owner && !row.yours) {
       matchAliases.push(owner)
