@@ -455,7 +455,8 @@ export function TeamCatchUpModal({
   const isAsking = ask?.status === 'writing'
   const isDone = run?.status === 'done' && !showPicker
   const isNothingNewRun = run?.status === 'nothing_new' && !showPicker
-  const isIdleNothingNew = !isRunning && !isDone && !isNothingNewRun && period === 'since_last' && (view?.new_agents_count ?? 0) === 0 && !showPicker
+  // Only a loaded view can say nothing is new; a failed load shows its error alone.
+  const isIdleNothingNew = !error && !!view && !isRunning && !isDone && !isNothingNewRun && period === 'since_last' && view.new_agents_count === 0 && !showPicker
 
   const brief = useMemo(() => (run?.summary ? parseTeamCatchUpBlock(run.summary) : null), [run?.summary])
   const parsedSummary = useMemo(() => (brief ? briefToParsed(brief) : run?.summary ? parseCatchUpSummary(run.summary) : null), [brief, run?.summary])
