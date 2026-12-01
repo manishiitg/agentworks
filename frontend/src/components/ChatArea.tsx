@@ -44,6 +44,7 @@ import { SessionStopButton } from './SessionStopButton'
 import { ReplyQuote, CHAT_INSERT_QUOTE_EVENT, type InsertQuoteDetail } from './chat/ReplyQuote'
 import type { MessageEditActions } from './chat/EditResendMessage'
 import { eventsBefore, fileChangesAfter, previewRewind, revertFileChanges, rewindChat, rewindError } from '../utils/editResend'
+import { takeBackEarlyCancelOnServer, type EarlyCancelTarget } from '../utils/earlyCancelRestore'
 import { TerminalEventTranscript } from './TerminalEventTranscript'
 import { followTranscriptLatest, transcriptReadingKey } from './useTranscriptScroll'
 import { CHAT_SCROLL_TO_BOTTOM_EVENT, SettledScroll } from '../utils/chatScrollRequest'
@@ -3293,6 +3294,12 @@ const ChatAreaInner = forwardRef((props: ChatAreaProps, ref: ForwardedRef<ChatAr
 
   }, [correctAgentMode, selectedModeCategory, getAgentModeFromCategory, isRequiredFolderSelected, finalResponse, effectiveServers, enabledTools, processedCompletionEventsRef, activeTab, scrollToBottom, getActiveSessions, resetStreamingState, connectSSE, handleSSEMessage, handleSSEStatus, buildExecutionOptions, handleSSEFallback, fullTurnStreaming, ensureEventRecovery, knowledgebaseFolderPath])
 
+  const pendingEarlyCancelRewindRef = useRef<{ sessionId: string; promise: Promise<void>; cancel: () => void } | null>(null)
+  useEffect(() => () => {
+    pendingEarlyCancelRewindRef.current?.cancel()
+    pendingEarlyCancelRewindRef.current = null
+  }, [])
+
   // Submit every message immediately. The backend's durable conversation-turn
   // dispatcher owns per-session ordering and restart recovery. A second
   // browser-side promise lane can deadlock the entire conversation when one
@@ -3324,7 +3331,14 @@ const ChatAreaInner = forwardRef((props: ChatAreaProps, ref: ForwardedRef<ChatAr
       submittedAtClientTime: options?.submittedAtClientTime ?? new Date().toISOString(),
       builderHandoff: retry ? { tabId: retry.targetTabId, sessionId: retry.sessionId } : builder?.target,
     }
-    const submit = () => {
+    const submit = async () => {
+      // If an early-cancel take-back rewind (#5145) is still settling for this
+      // session, let it finish before staging and sending the resent message so
+      // the rewind never removes the newly sent bubble.
+      const pendingRewind = pendingEarlyCancelRewindRef.current
+      if (pendingRewind && sourceTab?.sessionId && pendingRewind.sessionId === sourceTab.sessionId) {
+        await pendingRewind.promise
+      }
       // A retained CLI can take many seconds to durably acknowledge input, and
       // the lane intentionally serializes those requests to preserve terminal
       // order. Stage the visible user row before entering that lane so rapid
@@ -3450,6 +3464,54 @@ const ChatAreaInner = forwardRef((props: ChatAreaProps, ref: ForwardedRef<ChatAr
       },
     }
   }, [canEditMessages, editConversationKey, editSessionId, editWorkspace, activeTab?.tabId, transcriptEvents, activeTabBusy, submitQueryWithQuery])
+
+  // Early-cancel take-back (#5145): after Esc / Stop restores a just-sent prompt
+  // into the composer before any reply or tool call, rewind that cancelled turn
+  // so the cancelled bubble and "Stopped" line leave the chat cleanly.
+  const handleEarlyCancelTakeBack = useCallback((target: EarlyCancelTarget, waitForCancel?: Promise<unknown>) => {
+    if (!canEditMessages || !editConversationKey || !editSessionId) return
+    const sessionId = editSessionId
+    const conversationKey = editConversationKey
+    const workspacePath = editWorkspace
+    const identity = captureChatIdentity()
+
+    if (pendingEarlyCancelRewindRef.current?.sessionId === sessionId) {
+      pendingEarlyCancelRewindRef.current.cancel()
+    }
+    let cancelled = false
+    const entry = {
+      sessionId,
+      cancel: () => { cancelled = true },
+      promise: Promise.resolve(),
+    }
+    entry.promise = takeBackEarlyCancelOnServer({
+      target,
+      waitForCancel,
+      isCancelled: () => cancelled || !isChatIdentityCurrent(identity),
+      getEvents: () => useChatStore.getState().getTabEvents(sessionId),
+      rewind: eventId => rewindChat(conversationKey, eventId),
+      onRewound: eventId => {
+        const chatStore = useChatStore.getState()
+        chatStore.clearStreamingText(sessionId)
+        const kept = eventsBefore(chatStore.tabEvents[sessionId] ?? [], eventId)
+        if (kept) {
+          chatStore.setTabEvents(sessionId, kept)
+        } else {
+          chatStore.clearTabEvents(sessionId)
+          void hydrateTabEvents(sessionId, { workspacePath }).catch(() => { /* The next poll fills the chat. */ })
+        }
+      },
+    }).then(outcome => {
+      logger.debug('ChatArea', `[EARLY_CANCEL_TAKEBACK] session=${sessionId} outcome=${outcome} eventId=${target.eventId || 'pending'}`)
+    }).catch(error => {
+      logger.debug('ChatArea', `[EARLY_CANCEL_TAKEBACK] session=${sessionId} outcome=error`, error)
+    }).finally(() => {
+      if (pendingEarlyCancelRewindRef.current === entry) {
+        pendingEarlyCancelRewindRef.current = null
+      }
+    })
+    pendingEarlyCancelRewindRef.current = entry
+  }, [canEditMessages, editConversationKey, editSessionId, editWorkspace])
 
   // If the active tab is stuck in streaming state, ChatInput queues the user's text
   // instead of calling /api/query. Force-refresh active sessions so the store can
@@ -3960,6 +4022,7 @@ const ChatAreaInner = forwardRef((props: ChatAreaProps, ref: ForwardedRef<ChatAr
           key={targetTabId ?? 'inactive-chat-input'}
           onSubmit={(query, options) => { setSentHere(true); return onSubmitOverride ? onSubmitOverride(query, options) : submitQueryWithQuery(query, undefined, options) }}
           onStopStreaming={stopStreaming}
+          onEarlyCancelTakeBack={canEditMessages ? handleEarlyCancelTakeBack : undefined}
           onNewChat={() => void handleNewChat(targetTabId ?? undefined)}
           tabId={targetTabId}
           hideRuntimeStatus={hideRuntimeStatus}

@@ -163,7 +163,7 @@ import { ContextRing } from './chat/ContextRing'
 import { ComposerPairButton } from '../products/work/PairButton'
 import { isPlanToggleKey, PLAN_START_MESSAGE, planNeedsStartButton } from '../utils/planMode'
 import { latestPlanReplyEvent, planReplyText } from '../utils/planSummary'
-import { restorableEarlyCancelPrompt } from '../utils/earlyCancelRestore'
+import { findRestorableEarlyCancel, type EarlyCancelTarget } from '../utils/earlyCancelRestore'
 
 // The person's chat/terminal choice for this tab. Not remembered: every
 // Crew, Code or workflow opens in the chat view.
@@ -191,7 +191,8 @@ interface ChatInputProps {
     query: string,
     options?: ChatSubmissionOptions
   ) => boolean | void | Promise<boolean | void>
-  onStopStreaming: () => void
+  onStopStreaming: () => void | Promise<void>
+  onEarlyCancelTakeBack?: (target: EarlyCancelTarget, waitForCancel?: Promise<unknown>) => void
   onNewChat?: () => void
   // Optional tab scope for embedded chat panes, such as WorkflowLayout. When
   // omitted, ChatInput uses the globally active chat tab.
@@ -439,6 +440,7 @@ const QueuedAutoNotificationGroup: React.FC<{
 const ChatInputComponent: React.FC<ChatInputProps> = ({
   onSubmit: onSubmitProp,
   onStopStreaming,
+  onEarlyCancelTakeBack,
   tabId: scopedTabId,
   surfaceVariant = 'default',
   placeholderOverride,
@@ -2291,26 +2293,28 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
   }, [activeTabId])
 
   // Restore the just-sent prompt into an empty composer if the user cancels (Esc / Stop)
-  // before the agent emits visible reply text or starts a tool call (#5094).
-  const restoreEarlyCancelDraft = useCallback(() => {
+  // before the agent emits visible reply text or starts a tool call (#5094), and ask the
+  // chat to take back the cancelled bubble + Stopped row once the cancel settles (#5145).
+  const restoreEarlyCancelDraft = useCallback((waitForCancel?: Promise<unknown>) => {
     if (latestInputTextRef.current.trim() || requestedSkillId || chatFileContext.length > 0) return
     const events = tabSessionId ? useChatStore.getState().tabEvents[tabSessionId] : undefined
     const recent = lastSubmittedPromptRef.current?.tabId === activeTabId ? lastSubmittedPromptRef.current : null
-    const restored = restorableEarlyCancelPrompt(events, recent)
+    const restored = findRestorableEarlyCancel(events, recent)
     lastSubmittedPromptRef.current = null
     if (!restored) return
-    writeComposerText(restored)
+    writeComposerText(restored.text, { autoRun: false })
+    onEarlyCancelTakeBack?.(restored, waitForCancel)
     setTimeout(() => {
       const el = textareaRef.current
       if (!el) return
       el.focus()
-      el.setSelectionRange(restored.length, restored.length)
+      el.setSelectionRange(restored.text.length, restored.text.length)
     }, 0)
-  }, [activeTabId, tabSessionId, requestedSkillId, chatFileContext.length, writeComposerText])
+  }, [activeTabId, tabSessionId, requestedSkillId, chatFileContext.length, writeComposerText, onEarlyCancelTakeBack])
 
   const handleStopTurn = useCallback(() => {
-    onStopStreaming()
-    restoreEarlyCancelDraft()
+    const stopPromise = onStopStreaming()
+    restoreEarlyCancelDraft(stopPromise ?? undefined)
   }, [onStopStreaming, restoreEarlyCancelDraft])
 
   // "Start the work" after a Codex/Cursor plan: Plan goes off and the go-ahead is an ordinary message.
