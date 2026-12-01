@@ -943,6 +943,9 @@ func GetRawDocument(c *gin.Context) {
 		return
 	}
 	defer file.Close()
+	// Files change under the viewer (agents edit them). Without this, ServeContent's Last-Modified lets a
+	// browser reuse an old copy for a while without asking (#5223); no-cache still answers 304 when unchanged.
+	c.Header("Cache-Control", "private, no-cache")
 
 	// ?line_offset=N: where line N starts, so a large file opens in pages at that line (a search result or a
 	// chat code link) without the browser reading everything before it.

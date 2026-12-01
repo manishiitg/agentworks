@@ -2,13 +2,16 @@ import { randomUUID } from '../../utils/randomUUID'
 import { workspaceApi } from '../../services/api'
 
 export const PREVIEW_PAGE_BYTES = 256 * 1024
+
+/** A fresh URL per read, so a copy the browser stored before the server sent no-cache is never reused (#5223). */
+export const freshRead = () => ({ fresh: Date.now() })
 /** startLine: the page was opened at this line (it starts there). */
 export type PreviewPage = { text: string; offset: number; next: number; total: number; startLine?: number }
 
 /** Range reads use the existing raw-document endpoint and its normal caller grants. */
 export async function readPreviewPage(path: string, offset = 0, signal?: AbortSignal): Promise<PreviewPage> {
   const response = await workspaceApi.get<ArrayBuffer>(`/api/documents/${encodeURIComponent(path)}/raw`, {
-    responseType: 'arraybuffer', signal, validateStatus: status => status === 206 || status === 416,
+    responseType: 'arraybuffer', signal, params: freshRead(), validateStatus: status => status === 206 || status === 416,
     headers: { Range: `bytes=${offset}-${offset + PREVIEW_PAGE_BYTES - 1}` },
   })
   console.info(`[FILE_PREVIEW] id=${randomUUID()} source=workspace offset=${offset} bytes=${response.data.byteLength}`)

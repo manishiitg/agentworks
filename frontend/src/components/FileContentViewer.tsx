@@ -1,4 +1,5 @@
 import { PagedTextPreview } from './files/PagedTextPreview'
+import { freshRead } from './files/readPreviewPage'
 import { useOpenInEditor } from './workspace/OpenInEditor'
 import { EditorIcon } from './workspace/EditorIcons'
 import { useFileGit, useFileGitStore } from './workspace/FileGitContext'
@@ -221,7 +222,7 @@ export function FileContentViewerBody({ headerAction, source, editable = false }
 
     if (selectedFile.previewPage) {
       try {
-        const response = await workspaceApi.get<Blob>(`/api/documents/${encodeURIComponent(selectedFile.path)}/raw`, { responseType: 'blob' })
+        const response = await workspaceApi.get<Blob>(`/api/documents/${encodeURIComponent(selectedFile.path)}/raw`, { responseType: 'blob', params: freshRead() })
         const url = URL.createObjectURL(response.data)
         const link = document.createElement('a'); link.href = url; link.download = selectedFile.name; link.click()
         setTimeout(() => URL.revokeObjectURL(url), 60_000)
