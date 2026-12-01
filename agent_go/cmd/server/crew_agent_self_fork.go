@@ -28,6 +28,10 @@ func crewAgentSelfForkAdmit(t crewTeam, viewer string, a crewTeamRegisteredAgent
 		return crewAgentCopyRefusal("This agent is not shared with you now.")
 	}
 	if !crewChatShareReadable(a.Rule.ChatShare) {
+		if crewChatShareSummariesOnly(a.Rule.ChatShare) {
+			log.Printf("[TEAM_FORK] project=%s agent=%s viewer=%s event=refused reason=summaries_only", t.ProjectID, a.ID, viewer)
+			return crewAgentCopyRefusal("This chat is Summaries only. You can't fork it; ask the agent or read the team digest instead.")
+		}
 		return crewAgentCopyRefusal("This chat is private. You can't fork it; ask the agent instead.")
 	}
 	if a.Place == "server" {

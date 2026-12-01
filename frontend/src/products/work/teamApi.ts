@@ -231,6 +231,75 @@ export function teamCatchUpPost(target: TeamTarget, body: TeamCatchUpPostRequest
 
 export type TeamMemoryCadence = 'daily' | 'weekdays' | 'weekly'
 
+export type TeamDigestConfig = {
+  enabled: boolean
+  cadence: TeamMemoryCadence
+  time: string
+  timezone: string
+  cron_expression: string
+  runner_user_id?: string
+  runner_project?: string
+  schedule_job_id?: string
+  last_run_at?: string
+  last_run_date?: string
+  last_run_status?: 'running' | 'done' | 'nothing_new' | 'refused' | 'failed' | 'cancelled' | string
+  last_run_agents?: number
+  last_run_turns?: number
+  last_decisions_added?: number
+  last_facts_added?: number
+  last_run_duration_ms?: number
+  last_run_error?: string
+  active_run_id?: string
+  active_writer_name?: string
+  updated_at?: string
+  updated_by?: string
+}
+
+export type TeamDigestPlacement = {
+  where: 'online_project' | 'owner_mac' | string
+  online_project_id?: string
+  online_project_name?: string
+  where_line: string
+  paid_by: string
+  no_online_note?: string
+  runner_address?: string
+  runner_name?: string
+}
+
+export type TeamDigestCounts = {
+  whole_chat: number
+  summaries_only: number
+  private: number
+}
+
+export type TeamDigestEntry = {
+  date: string
+  path: string
+  modified_at?: string
+  bytes?: number
+}
+
+export type TeamDigestView = {
+  project_id: string
+  team_name: string
+  generated_at: string
+  config: TeamDigestConfig
+  schedule_name: string
+  schedule_message: string
+  placement: TeamDigestPlacement
+  counts: TeamDigestCounts
+  selected_date?: string
+  digest_path?: string
+  digest_content?: string
+  available_dates: TeamDigestEntry[]
+  decisions_path: string
+  decisions_content?: string
+  decisions_bytes: number
+  memory: TeamMemoryFile
+  own_agents?: TeamCatchUpOwnAgent[]
+  next?: string
+}
+
 export type TeamMemoryConfig = {
   enabled: boolean
   cadence: TeamMemoryCadence
@@ -630,8 +699,10 @@ export type CrewShareAsk = { on: boolean; can_change: boolean; fixed?: string; n
   purpose: string; limits: string; needs_setup: boolean; change_ask?: string
   /** Its chat copy on the server: copied (size, when), copying, or why not (crew_share_page.go crewOfflineCopyLine). */
   copy_line?: string
-  /** What teammates see of the chat under Team (#5126): Whole chat or Private; chat_private is the saved choice (agent-rule keep_chat_private). */
-  chat_private?: boolean; chat_options?: { value: 'whole' | 'private'; label: string; line: string }[] }
+  /** What teammates see of the chat under Team (#5143): Whole chat, Summaries only, or Private (agent-rule chat_level). */
+  chat_level?: 'whole' | 'summaries' | 'private'
+  chat_private?: boolean
+  chat_options?: { value: 'whole' | 'summaries' | 'private'; label: string; line: string }[] }
 export type CrewShareAction = { name: string; title: string; line?: string; inputs: string[]; on: boolean; can_change: boolean; fixed?: string; starts: string; who: string }
 /** team/team_key/row/members: an online project's agent, shared in the Team the project is in (crew_share_page.go). */
 export type CrewShareAgent = { key: string; name: string; line?: string; hint?: string; ask?: CrewShareAsk; team?: string; team_key?: string; team_name?: string; row?: TeamTabAgent; members?: TeamTabPerson[] }

@@ -55,7 +55,7 @@ func crewOfflineAppOwner(r *http.Request, t crewTeam, agent string, b crewOfflin
 // deletes what is no longer wanted). This never creates a home, enables Team
 // or uploads other chats.
 func crewOfflineAppWanted(t crewTeam, a crewTeamRegisteredAgent, _ ...crewOfflineBinding) (bool, error) {
-	if !crewChatShareReadable(a.Rule.ChatShare) {
+	if !crewChatShareDigestible(a.Rule.ChatShare) {
 		return false, nil
 	}
 	if a.Kind == "terminal" && a.Terminal != nil {

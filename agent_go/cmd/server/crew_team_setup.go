@@ -36,7 +36,14 @@ type crewTeamSetup struct {
 
 // crewTeamSetupPath: always shared with the Team (crewTeamFolder.holds).
 func crewTeamSetupPath(rel string) bool {
-	return rel == crewTeamSetupFile || rel == crewTeamInstructionsFile || rel == crewTeamMemoryFile || rel == "skills" || strings.HasPrefix(rel, "skills/")
+	return rel == crewTeamSetupFile ||
+		rel == crewTeamInstructionsFile ||
+		rel == crewTeamMemoryFile ||
+		rel == crewTeamDecisionsFile ||
+		rel == crewTeamDigestsDir ||
+		strings.HasPrefix(rel, crewTeamDigestsDir+"/") ||
+		rel == "skills" ||
+		strings.HasPrefix(rel, "skills/")
 }
 
 // crewTeamInstructionsFile is the Team part of every agent's instructions (#3041): one file at the Crew root, always
@@ -47,6 +54,13 @@ const crewTeamInstructionsFile = projectinstructions.TeamFileName
 // crewTeamMemoryFile is the Team's shared durable memory (#5116): synced with every Team and injected live on every
 // turn alongside TEAM_INSTRUCTIONS.md, while root MEMORY.md and memory/ stay strictly personal (crewTeamPrivatePath).
 const crewTeamMemoryFile = projectinstructions.TeamMemoryFileName
+
+// crewTeamDecisionsFile and crewTeamDigestsDir hold the daily team digest and shared decisions log (#5143),
+// always shared with every Team so teammates and agents can read them directly.
+const (
+	crewTeamDecisionsFile = "team/DECISIONS.md"
+	crewTeamDigestsDir    = "team/digests"
+)
 
 func (s crewTeamSetup) encode() []byte {
 	s.SelectedSkills = slices.Clone(s.SelectedSkills)
