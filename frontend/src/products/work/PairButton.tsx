@@ -7,7 +7,9 @@ import { openCrewAccess } from './MacSharedAgents'
 import {
   crewPairManage,
   crewPairRequest,
+  teamAgentForTab,
   teamError,
+  useTeamTab,
   type TeamPairRequest,
   type TeamTabAgent,
   type TeamTabPerson,
@@ -37,7 +39,7 @@ function pairPillLabel(agent: TeamTabAgent): string {
   return `Pairing · ${names[0]} +${names.length - 1}`
 }
 
-/** Owner's header Pair control (#5108): starts/updates/stops a temporary live Pair session on any own chat
+/** Owner's Pair control (#5108): starts/updates/stops a temporary live Pair session on any own chat
  * (including Private / Only me chats) without touching Share settings. */
 export function OwnerPairButton({
   target,
@@ -47,6 +49,8 @@ export function OwnerPairButton({
   teamOn,
   sharedIn,
   requests,
+  variant = 'header',
+  placement = 'bottom',
 }: {
   target?: TeamTarget
   projectId?: string
@@ -55,6 +59,8 @@ export function OwnerPairButton({
   teamOn: boolean
   sharedIn?: string
   requests?: TeamPairRequest[]
+  variant?: 'header' | 'composer'
+  placement?: 'bottom' | 'top'
 }) {
   const [open, setOpen] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -97,16 +103,20 @@ export function OwnerPairButton({
       const trigger = btnRef.current?.getBoundingClientRect()
       const panel = panelRef.current?.getBoundingClientRect()
       if (trigger && panel) {
+        const preferTop = placement === 'top' || trigger.bottom + 6 + panel.height > window.innerHeight - 12
+        const top = preferTop
+          ? Math.max(12, trigger.top - panel.height - 6)
+          : Math.min(trigger.bottom + 6, Math.max(12, window.innerHeight - panel.height - 12))
         setPosition({
           left: Math.max(12, Math.min(trigger.right - panel.width, window.innerWidth - panel.width - 12)),
-          top: trigger.bottom + 6,
+          top,
         })
       }
     }
     place()
     window.addEventListener('resize', place)
     return () => window.removeEventListener('resize', place)
-  }, [open, pendingForAgent.length, teammates.length, scope])
+  }, [open, placement, pendingForAgent.length, teammates.length, scope])
 
   const togglePerson = (userId: string) => {
     setSelected(curr => (curr.includes(userId) ? curr.filter(id => id !== userId) : [...curr, userId]))
@@ -143,28 +153,36 @@ export function OwnerPairButton({
   const dirty = !pair || scope !== pair.scope || (scope === 'chosen' && currentIds !== nextIds)
   const canSubmit = scope === 'whole_team' || selected.length > 0
 
+  const isComposer = variant === 'composer'
+  const triggerClass = isComposer
+    ? pair
+      ? 'relative inline-flex h-6 shrink-0 items-center gap-1.5 rounded-full border border-emerald-500/45 bg-emerald-500/10 px-2 text-[11px] font-medium text-emerald-700 transition-colors hover:bg-emerald-500/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring dark:text-emerald-300'
+      : 'relative inline-flex h-6 shrink-0 items-center gap-1 rounded-md px-1.5 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
+    : `relative inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+        pair
+          ? 'border-emerald-500/45 bg-emerald-500/10 text-emerald-700 hover:bg-emerald-500/15 dark:text-emerald-300'
+          : 'border-border bg-background text-foreground hover:bg-muted'
+      }`
+
   return (
     <>
       <button
         ref={btnRef}
         type="button"
+        data-testid="chat-pair-button"
         onClick={() => setOpen(v => !v)}
         aria-expanded={open}
         aria-haspopup="dialog"
         aria-label={pair ? `${pairPillLabel(agent)} — manage Pair session` : 'Pair with teammates in this chat'}
         title={pair ? 'Pairing live — click to manage or stop' : 'Pair with teammates in this chat (works even when private)'}
-        className={`relative inline-flex h-7 shrink-0 items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
-          pair
-            ? 'border-emerald-500/45 bg-emerald-500/10 text-emerald-700 hover:bg-emerald-500/15 dark:text-emerald-300'
-            : 'border-border bg-background text-foreground hover:bg-muted'
-        }`}
+        className={triggerClass}
       >
         {pair ? (
-          <span aria-hidden="true" className="h-2 w-2 shrink-0 rounded-full bg-emerald-500 motion-safe:animate-pulse" />
+          <span aria-hidden="true" className={`${isComposer ? 'h-1.5 w-1.5' : 'h-2 w-2'} shrink-0 rounded-full bg-emerald-500 motion-safe:animate-pulse`} />
         ) : (
-          <Users aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+          <Users aria-hidden="true" className={`${isComposer ? 'h-3 w-3' : 'h-3.5 w-3.5 text-muted-foreground'} shrink-0`} />
         )}
-        <span className="max-w-40 truncate">{pairPillLabel(agent)}</span>
+        <span className={`${isComposer ? 'max-w-36' : 'max-w-40'} truncate`}>{pairPillLabel(agent)}</span>
         <ChevronDown aria-hidden="true" className="h-3 w-3 shrink-0 opacity-60" />
         {pendingForAgent.length > 0 && (
           <span
@@ -182,7 +200,7 @@ export function OwnerPairButton({
           role="dialog"
           aria-label="Pair in this chat"
           style={position}
-          className="fixed z-50 w-80 max-w-[calc(100vw-1.5rem)] rounded-xl border border-border bg-popover p-3 text-xs text-popover-foreground shadow-xl"
+          className="fixed z-50 max-h-[calc(100vh-24px)] w-80 max-w-[calc(100vw-1.5rem)] overflow-y-auto rounded-xl border border-border bg-popover p-3 text-xs text-popover-foreground shadow-xl"
         >
           <div className="flex items-start justify-between gap-2">
             <div className="min-w-0">
@@ -526,5 +544,33 @@ export function AskToPairButton({
         document.body,
       )}
     </>
+  )
+}
+
+/** Composer-mounted owner Pair button: uses the shared Team tab cache and opens upward above ChatInput. */
+export function ComposerPairButton({
+  projectId,
+  conversationKey,
+  isDefault,
+}: {
+  projectId: string
+  conversationKey?: string
+  isDefault: boolean
+}) {
+  const teamState = useTeamTab(projectId)
+  const ownTeamRow = teamAgentForTab(teamState, conversationKey, isDefault, true)
+  if (!ownTeamRow || ownTeamRow.kind === 'terminal') return null
+  return (
+    <OwnerPairButton
+      target={teamState.target}
+      projectId={projectId}
+      agent={ownTeamRow}
+      people={teamState.view?.people || []}
+      teamOn={Boolean(teamState.view?.team?.on)}
+      sharedIn={teamState.view?.shared_in}
+      requests={teamState.view?.pair_requests}
+      variant="composer"
+      placement="top"
+    />
   )
 }
