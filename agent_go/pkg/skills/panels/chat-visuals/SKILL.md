@@ -75,6 +75,18 @@ with a letter, unique in their list.
   (80), `bidirectional:true`, `style` (`solid` default, `dashed` for
   async/optional/fallback, `error` for failure paths, `success` for happy/ok
   paths).
+- `compare` [`columns`]: 2-3 side-by-side columns (`id`, `title` 80, optional
+  `badge` 32, `summary` 240, `emphasis:true`, and 1-12 `items` of `label` 80,
+  `value` 280, optional monospace `code` 120, `tone` `neutral`/`positive`/
+  `negative`/`warning`). Ideal for Before vs After, Option A vs B, or refactor
+  trade-offs.
+- `schema` [`entities`, then `relations`]: optional `direction` `horizontal`
+  (default; stacks vertically on narrow chats) or `vertical`. 1-12 `entities`
+  (`id`, `title` 80, optional `badge` 32, `description` 200, `emphasis:true`,
+  and 1-16 `fields` of `name` 64, `type` 48, optional `key` `pk`/`fk`/`unique`/
+  `index`, `nullable:true`, `note` 120). Up to 24 `relations` (`from`, `to`
+  entity IDs, optional `cardinality` `1:1`/`1:N`/`N:1`/`N:M`, `label` 60,
+  `dashed:true`). Ideal for DB tables, structs, and API payloads.
 - `swimlane` [`lanes`, then `steps`]: 1-6 lanes (`id`, `title` 80), one per
   person, agent or app. 1-16 steps (`id`, `lane`, `title` 100, optional
   `description` 280) in execution order; each step connects to the next, so

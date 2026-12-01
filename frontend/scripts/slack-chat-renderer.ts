@@ -55,6 +55,32 @@ function project(widget: ChatElement) {
     }
     case 'swimlane': add('Table', { headers: ['Who', 'Step', 'Detail'], rows: widget.steps.map(step => [widget.lanes.find(lane => lane.id === step.lane)!.title, step.title, step.description || '']) }); break
     case 'sequence': add('Table', { headers: ['From', 'To', 'Message'], rows: widget.messages.map(message => [widget.participants.find(actor => actor.id === message.from)!.title, widget.participants.find(actor => actor.id === message.to)!.title, message.label]) }); break
+    case 'compare':
+      for (const column of widget.columns) {
+        const header = column.badge ? `${column.title} (${column.badge})` : column.title
+        add('Text', { content: header, style: 'bold' })
+        if (column.summary) add('Text', { content: column.summary })
+        add('Table', {
+          headers: ['Point', 'Detail'],
+          rows: column.items.map(item => [item.label, [item.code, item.value].filter(Boolean).join('\n')]),
+        })
+      }
+      break
+    case 'schema':
+      add('Table', {
+        headers: ['Entity', 'Fields'],
+        rows: widget.entities.map(entity => [
+          entity.badge ? `${entity.title} (${entity.badge})` : entity.title,
+          entity.fields.map(field => `${field.key ? `[${field.key.toUpperCase()}] ` : ''}${field.name}${field.nullable ? '?' : ''}: ${field.type}${field.note ? ` — ${field.note}` : ''}`).join('\n'),
+        ]),
+      })
+      for (const rel of widget.relations) {
+        const from = widget.entities.find(entity => entity.id === rel.from)!.title
+        const to = widget.entities.find(entity => entity.id === rel.to)!.title
+        const meta = [rel.cardinality, rel.label].filter(Boolean).join(' · ')
+        add('Text', { content: `${from} → ${to}${meta ? ` (${meta})` : ''}` })
+      }
+      break
   }
   elements.root = { type: 'Card', props: widget.type === 'chart' ? {} : widget.type === 'image' ? (widget.caption ? { title: widget.caption } : {}) : { title: widget.title }, children }
   return { root: 'root', elements }
