@@ -59,8 +59,6 @@ import {
   OrchestratorAgentErrorEventDisplay,
   RoutingEvaluatedEventDisplay,
   PreValidationCompletedEventDisplay,
-  TodoTaskRouteSelectedEventDisplay,
-  TodoTaskStepCompletedEventDisplay,
 } from './orchestrator'
 import { StepTokenUsageEventDisplay } from './orchestrator/StepTokenUsageEvent'
 import { VariablesExtractedEventDisplay } from './orchestrator/VariablesExtractedEvent'
@@ -77,9 +75,7 @@ import {
   ContextCancelledEventDisplay
 } from './debug'
 import { UnifiedCompletionEventDisplay } from './debug/UnifiedCompletionEvent'
-import { HumanVerificationDisplay } from './HumanVerificationDisplay'
 import { BlockingHumanFeedbackDisplay } from './BlockingHumanFeedbackDisplay'
-import { PlanApprovalDisplay } from './PlanApprovalDisplay'
 import { useChatStore } from '../../stores/useChatStore'
 import { MarkdownRenderer } from '../ui/MarkdownRenderer'
 import { HIDDEN_EVENTS } from './eventModeUtils'
@@ -615,26 +611,9 @@ export const EventDispatcher: React.FC<EventDispatcherProps> = React.memo(({
     return <CompactWrapper compact={compact}><OrchestratorAgentErrorEventDisplay event={getEventData(event)} /></CompactWrapper>
   }
 
-  // Human Verification Events
-  if (isEventType(event, 'request_human_feedback')) {
-    const data = getEventData(event)
-    return (
-      <HumanVerificationDisplay 
-        event={{
-          type: event.type,
-          data: {
-            ...data,
-            objective: data.objective || '',
-            todo_list_markdown: data.todo_list_markdown || '',
-            request_id: data.request_id || `request_${Date.now()}`,
-          },
-          timestamp: event.timestamp || new Date().toISOString()
-        }} 
-        onApprove={onApproveWorkflow || (() => {})}
-        onFeedbackSubmitted={onFeedbackSubmitted}
-        isApproving={isApproving}
-      />
-    )
+  // Human Verification Events (request_human_feedback & plan_approval are retired)
+  if (isEventType(event, 'request_human_feedback') || event.type === 'plan_approval') {
+    return null
   }
   if (isEventType(event, 'blocking_human_feedback')) {
     const data = getEventData(event)
@@ -658,26 +637,6 @@ export const EventDispatcher: React.FC<EventDispatcherProps> = React.memo(({
         onFeedbackSubmitted={onFeedbackSubmitted}
         isApproving={isApproving}
         surfaceNotifications={false}
-      />
-    )
-  }
-
-  // Plan Approval Event (non-blocking — sends response as chat message)
-  if (event.type === 'plan_approval') {
-    const data = event.data as { data?: Record<string, unknown> } | undefined
-    const payload = (data?.data || event.data) as Record<string, unknown>
-    return (
-      <PlanApprovalDisplay
-        event={{
-          type: event.type,
-          data: {
-            question: (payload?.question as string) || 'Plan is ready for review.',
-            context: (payload?.context as string) || '',
-            yes_label: (payload?.yes_label as string) || 'Approve & Execute',
-          },
-          timestamp: event.timestamp || new Date().toISOString()
-        }}
-        onSendMessage={onSendMessage || (() => {})}
       />
     )
   }
@@ -811,28 +770,6 @@ export const EventDispatcher: React.FC<EventDispatcherProps> = React.memo(({
       <CompactWrapper compact={compact}>
         <RoutingEvaluatedEventDisplay
           event={getEventData(event) as Record<string, unknown>}
-          compact={compact}
-        />
-      </CompactWrapper>
-    )
-  }
-
-  // Agent Events
-  if (isEventType(event, 'todo_task_route_selected')) {
-    return (
-      <CompactWrapper compact={compact}>
-        <TodoTaskRouteSelectedEventDisplay
-          event={getEventData(event)}
-          compact={compact}
-        />
-      </CompactWrapper>
-    )
-  }
-  if (isEventType(event, 'todo_task_step_completed')) {
-    return (
-      <CompactWrapper compact={compact}>
-        <TodoTaskStepCompletedEventDisplay 
-          event={getEventData(event)} 
           compact={compact}
         />
       </CompactWrapper>

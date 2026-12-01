@@ -2,7 +2,6 @@
 export { OrchestratorEndEventDisplay } from './OrchestratorEndEvent'
 export { RoutingEvaluatedEventDisplay } from './RoutingEvaluatedEvent'
 export { PreValidationCompletedEventDisplay } from './PreValidationCompletedEvent'
-export * from './TodoTaskEvents'
 
 // Unified Orchestrator Agent Event Components
 export { OrchestratorAgentEndEventDisplay } from '../system/OrchestratorAgentEndEvent'

@@ -9,9 +9,6 @@ export { EnhancedToolResponseDisplay } from './EnhancedToolResponseDisplay'
 // Agent event components
 export * from './agents'
 
-// MCP server event components  
-export * from './mcp'
-
 // Conversation event components
 export * from './conversation'
 

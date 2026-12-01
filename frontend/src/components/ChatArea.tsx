@@ -103,7 +103,6 @@ import { answersPlanCard, approvesPlan } from '../utils/planMode'
 // (a new [] on every selector call breaks referential equality checks)
 const EMPTY_EVENTS: PollingEvent[] = []
 const AUTO_NOTIFICATION_PREFIX = '[AUTO-NOTIFICATION]'
-const ENABLE_LEGACY_FRONTEND_AUTO_NOTIFICATIONS = false
 const STALE_STREAMING_RECOVERY_GRACE_MS = 10000
 // Grace window after a resume marker appears. The normal product surface is an
 // event transcript, so we wait only for durable conversation events/SSE rather
@@ -146,16 +145,6 @@ function createNextOptimisticUserMessage(sessionId: string, content: string, exi
     id: clientMessageEventId(clientMessageId),
     data: { ...outer, data: { ...inner, metadata: { client_message_id: clientMessageId, provisional: true, ...(attachments.length > 0 ? { attachments } : {}) } } } as PollingEvent['data'],
   }
-}
-
-function formatAutoNotificationTime(event: PollingEvent): string {
-  const ts = getEventTimestampMs(event)
-  return new Date(ts ?? Date.now()).toLocaleTimeString([], {
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-    hour12: false,
-  })
 }
 
 function getOwnedTerminalStreamKeys(
@@ -213,11 +202,6 @@ function getOwnedTerminalStreamKeys(
     if (ownerId) return [`${sessionId}:${ownerId}`]
   }
   return []
-}
-
-function isStaleAutoNotificationEvent(event: PollingEvent): boolean {
-  const ts = getEventTimestampMs(event)
-  return ts !== null && Date.now() - ts > AUTO_NOTIFICATION_MAX_AGE_MS
 }
 
 function getUserMessageContent(event: PollingEvent): string {
@@ -1542,66 +1526,6 @@ const ChatAreaInner = forwardRef((props: ChatAreaProps, ref: ForwardedRef<ChatAr
     setCurrentWorkflowPhase(defaultPhase)
   }, [clearActivePreset, setCurrentWorkflowQueryId, setCurrentWorkflowPhase])
 
-  // Handle human verification actions
-  // TODO: Re-enable when RequestHumanFeedbackEvent is available
-  /*
-  const handleApproveWorkflow = useCallback(async (_requestId: string, eventData?: { next_phase?: string }) => {
-
-    setIsApprovingWorkflow(true)  // Set loading state
-
-    // Use the stored preset query ID instead of the request ID
-    const presetQueryId = currentWorkflowQueryId
-    if (!presetQueryId) {
-      logger.error('ChatArea', 'No preset query ID available for workflow approval')
-      setIsApprovingWorkflow(false)
-      return
-    }
-
-    try {
-      // Determine next phase based on event data
-      // If next_phase is provided, use it; otherwise get the second phase (planning) as default
-      let nextPhase = eventData?.next_phase
-      if (!nextPhase) {
-        const phases = useWorkflowStore.getState().phases
-        // Use second phase (planning) if available, otherwise first phase
-        nextPhase = phases.length > 1 ? phases[1].id : (phases.length > 0 ? phases[0].id : 'execution')
-      }
-
-      // Update workflow status to the determined next phase
-      await agentApi.updateWorkflow(presetQueryId, nextPhase)
-
-      // Stop any ongoing SSE / polling to prevent events from coming back
-      if (currentTab?.sessionId) {
-        disconnectSSE(currentTab.sessionId)
-      }
-      if (pollingInterval) {
-        stopPolling()
-      }
-
-      // Clear all events to show clean slate for execution phase
-      // Note: Using tabEvents now, not global events
-      if (currentTab?.sessionId) {
-        chatStore.clearTabEvents(currentTab.sessionId)
-      }
-      // Deprecated: setLastEventCount removed
-      setLastEventIndex(-1)
-      setFinalResponse('')
-      setIsCompleted(false)
-      setCurrentUserMessage('')
-      setShowUserMessage(false)
-
-      // Update phase to the determined next phase
-      setCurrentWorkflowPhase(nextPhase as WorkflowPhase)
-
-    } catch (error) {
-      logger.error('ChatArea', 'Failed to approve workflow:', error)
-      // TODO: Show error message to user
-    } finally {
-      setIsApprovingWorkflow(false)  // Clear loading state
-    }
-  }, [currentWorkflowQueryId, pollingInterval, setIsApprovingWorkflow, setLastEventIndex, setFinalResponse, setIsCompleted, setCurrentUserMessage, setShowUserMessage, setCurrentWorkflowPhase, setPollingInterval])
-  */
-
   // Observer initialization removed - no longer needed
 
   // (Batching removed — events are now processed immediately as they arrive)
@@ -1637,17 +1561,10 @@ const ChatAreaInner = forwardRef((props: ChatAreaProps, ref: ForwardedRef<ChatAr
   // Get active sessions from cache (shared across all components)
   const startActiveSessionsPolling = useChatStore(state => state.startActiveSessionsPolling)
 
-  // Track recently notified workshop agent names to prevent duplicate notifications
-  // (retries emit multiple orchestrator_agent_end events with the same agent name)
-  const notifiedWorkshopAgentsRef = useRef<Set<string>>(new Set())
   // A restored tab is created before its durable transcript and EventStore
   // cursor finish loading. Track that startup work so the SSE effect cannot
   // connect at its default cursor (0) and replay megabytes of raw history.
   const sseRestoreInFlightRef = useRef<Set<string>>(new Set())
-  // Suppress auto-notifications during initial SSE backfill (first 3s after mount).
-  // Without this, page reload would replay all old completion events as new notifications.
-  // After the backfill window, all notifications are allowed. The dedup set
-  // (notifiedWorkshopAgentsRef) still prevents duplicates within a session.
   const hasUserSentMessageRef = useRef(false)
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -1904,102 +1821,6 @@ const ChatAreaInner = forwardRef((props: ChatAreaProps, ref: ForwardedRef<ChatAr
       // via processBackgroundAgentCompletion → executeSyntheticTurn. The backend injects a
       // [AUTO-NOTIFICATION] user_message event which the frontend retains for
       // orchestration but does not show as human chat. No frontend queuing needed.
-      //
-      // Legacy: orchestrator_agent_end events were previously queued as auto-notifications here.
-      // That code has been removed. The backend bgAgentRegistry handles all workshop execution
-      // completion notifications.
-      if (ENABLE_LEGACY_FRONTEND_AUTO_NOTIFICATIONS && event.type === 'orchestrator_agent_end' && tab) {
-        const agentType = (innerData?.agent_type ?? agentEvent?.agent_type ?? '') as string
-        const isWorkshopWrapper = agentType === 'workshop-step-execution' || agentType === 'workshop-step-debug' || agentType === 'workshop-step-learning' || agentType === 'workshop-background-task' || agentType === 'workshop-report-execution'
-        // Sub-agents within workshop steps have workshop_step_id in metadata (set by ContextAwareEventBridge)
-        const metadata = (innerData?.metadata ?? agentEvent?.metadata) as Record<string, unknown> | undefined
-        const workshopStepId = metadata?.workshop_step_id as string | undefined
-        // Any agent with workshop_step_id metadata is a sub-agent of a workshop step
-        // (includes execution, learning, eval, and generic agents)
-        const isWorkshopSubAgent = !isWorkshopWrapper && !!workshopStepId
-        if ((isWorkshopWrapper || isWorkshopSubAgent) && hasUserSentMessageRef.current) {
-          if (isStaleAutoNotificationEvent(event)) {
-            console.log('[WORKSHOP] Skipping stale auto-notification event', {
-              eventType: event.type,
-              agentType,
-              timestamp: event.timestamp,
-            })
-            continue
-          }
-
-          const agentName = (innerData?.agent_name ?? agentEvent?.agent_name ?? 'unknown') as string
-          const success = (innerData?.success ?? agentEvent?.success) as boolean
-          const result = (innerData?.result ?? agentEvent?.result ?? '') as string
-
-          const inputData = (innerData?.input_data ?? agentEvent?.input_data) as Record<string, string> | undefined
-          const stepType = inputData?.step_type ?? ''
-
-          // Skip notification for human_input steps — they complete instantly and don't need notifications
-          // Skip notification for cancelled steps — only real failures should be reported
-          const isCancelled = result.startsWith('Cancelled:')
-          if (stepType === 'human_input' || isCancelled) {
-            console.log('[WORKSHOP] Skipping notification for step', { agentName, stepType, isCancelled })
-          } else {
-            const truncated = result.length > 5000 ? result.substring(0, 5000) + '...' : result
-            const fullFailureText = result
-            const timestamp = formatAutoNotificationTime(event)
-            const runFolder = inputData?.run_folder ?? ''
-            const runInfo = runFolder ? ` [run: ${runFolder}]` : ''
-
-            // Prefix all notifications so the LLM knows these are automated, not user messages
-            const AUTO_PREFIX = `${AUTO_NOTIFICATION_PREFIX} `
-            let notification: string
-            if (agentType === 'workshop-step-learning') {
-              notification = success
-                ? `${AUTO_PREFIX}[LEARNING COMPLETE] [${timestamp}] ${agentName} — ${truncated}`
-                : `${AUTO_PREFIX}[LEARNING FAILED] [${timestamp}] ${agentName} failed.\nError: ${fullFailureText}`
-            } else if (agentType === 'workshop-step-debug') {
-              notification = success
-                ? `${AUTO_PREFIX}[OPTIMIZATION COMPLETE] [${timestamp}] ${agentName} — ${truncated}`
-                : `${AUTO_PREFIX}[OPTIMIZATION FAILED] [${timestamp}] ${agentName} failed.\nError: ${fullFailureText}`
-            } else if (agentType === 'workshop-background-task') {
-              notification = success
-                ? `${AUTO_PREFIX}[BACKGROUND TASK COMPLETE] [${timestamp}] ${agentName} finished.\nResult: ${truncated}`
-                : `${AUTO_PREFIX}[BACKGROUND TASK FAILED] [${timestamp}] ${agentName} failed.\nError: ${fullFailureText}`
-            } else {
-              // Check if the result content indicates failure even when success=true (no execution error)
-              // A step can complete without throwing an error but still report STATUS: FAILED in the result
-              const resultIndicatesFailure = success && result && /STATUS:\s*FAILED|FAILED:|FAILURE:/i.test(result)
-              // Determine if this is a sub-agent within a todo task (vs a top-level step)
-              const isSubAgent = isWorkshopSubAgent
-              const eventLabel = isSubAgent ? 'SUB-AGENT' : 'STEP'
-
-              // Action hints removed — system prompt already has detailed instructions
-              const actionHint = ''
-
-              if (resultIndicatesFailure) {
-                notification = `${AUTO_PREFIX}[${eventLabel} FAILED] [${timestamp}]${runInfo} ${agentName} completed but result indicates failure.\nResult: ${fullFailureText}${actionHint}`
-              } else if (success) {
-                notification = `${AUTO_PREFIX}[${eventLabel} COMPLETED] [${timestamp}]${runInfo} ${agentName} finished successfully.\nResult: ${truncated}${actionHint}`
-              } else {
-                notification = `${AUTO_PREFIX}[${eventLabel} FAILED] [${timestamp}]${runInfo} ${agentName} failed.\nError: ${fullFailureText}${actionHint}`
-              }
-            }
-
-	            const corrId = (innerData?.correlation_id ?? agentEvent?.correlation_id ?? '') as string
-	            const dedupeKey = `${agentName}::${agentType}::${corrId}`
-	            if (notifiedWorkshopAgentsRef.current.has(dedupeKey)) {
-	              console.log('[WORKSHOP] Skipping duplicate notification for', dedupeKey)
-		            } else {
-		              const tabId = tab?.tabId
-		              if (typeof tabId !== 'string') {
-		                continue
-		              }
-		              const safeTabId = tabId as string
-		              notifiedWorkshopAgentsRef.current.add(dedupeKey)
-		              const currentQueue = chatStore.getTabConfig(safeTabId)?.queuedMessages || []
-		              chatStore.setTabConfig(safeTabId, { queuedMessages: [...currentQueue, notification] })
-		              console.log('[WORKSHOP] Queued step completion notification', { agentName, agentType, success })
-		            }
-          }
-        }
-      }
-
       if (event.type === 'learn_code_script_execution') {
         const scriptedData = (innerData ?? agentEvent ?? {}) as Record<string, unknown>
         console.log('[FIX_LEARN_CODE_UI] chat_area_event_received', {
@@ -2025,45 +1846,8 @@ const ChatAreaInner = forwardRef((props: ChatAreaProps, ref: ForwardedRef<ChatAr
     // Lifecycle is projected from the server status above, never from reply,
     // generation or tool events. The SSE status tick also settles a quiet turn.
 
-    // Process workflow events — only for the ACTIVE preset's tabs
-    // Background workflow tabs (different preset) still receive and store events via SSE,
-    // but we skip side effects (canvas updates, step progress, workspace refresh) to avoid
-    // polluting the currently visible workflow's UI state.
-    //
-    // PERF: Removed step_progress_updated / batch_group_start/end processing from chat events.
-    // These were calling setStepStatus/handleBatchGroupStart which update workflowStore →
-    // trigger usePlanToFlow → full Dagre layout recomputation for ALL canvas nodes on every event.
-    // Step status coloring on the canvas is not needed during chat — it only matters in execution mode.
-    // Auto-notifications for step completions are now handled by the backend via
-    // processBackgroundAgentCompletion → executeSyntheticTurn. Disabled frontend queuing.
-    if (ENABLE_LEGACY_FRONTEND_AUTO_NOTIFICATIONS && selectedModeCategory === 'workflow') {
-      for (const event of response.events as PollingEvent[]) {
-        if (event.type === 'todo_task_step_completed' && hasUserSentMessageRef.current) {
-          if (isStaleAutoNotificationEvent(event)) {
-            console.log('[WORKFLOW] Skipping stale todo completion auto-notification', {
-              timestamp: event.timestamp,
-            })
-            continue
-          }
-
-          const eventData = event.data as Record<string, unknown> | undefined
-          const todoStepData = (eventData?.data as Record<string, unknown>) || eventData
-          const stepTitle = todoStepData?.step_title as string | undefined
-	          const tabId = tab?.tabId
-	          const phaseId = tab?.metadata?.phaseId
-		          if (typeof tabId === 'string' && stepTitle && isChatCompatiblePhase(phaseId)) {
-		            const safeTabId = tabId as string
-		            const dedupeKey = `${stepTitle}::todo-step`
-		            if (!notifiedWorkshopAgentsRef.current.has(dedupeKey)) {
-		              notifiedWorkshopAgentsRef.current.add(dedupeKey)
-		              const notification = `${AUTO_NOTIFICATION_PREFIX} [STEP COMPLETED] [${formatAutoNotificationTime(event)}] ${stepTitle} finished successfully.`
-		              const currentQueue = chatStore.getTabConfig(safeTabId)?.queuedMessages || []
-		              chatStore.setTabConfig(safeTabId, { queuedMessages: [...currentQueue, notification] })
-		            }
-		          }
-        }
-      }
-    }
+    // Auto-notifications for step completions are handled by the backend via
+    // processBackgroundAgentCompletion → executeSyntheticTurn.
 
     // Store events for ALL tabs with active SSE connections, including background presets.
     // Why: Background workflows keep SSE alive while running (see tabsWithActiveSessions).
@@ -3638,8 +3422,6 @@ const ChatAreaInner = forwardRef((props: ChatAreaProps, ref: ForwardedRef<ChatAr
       resetSessionId()
       onNewChat?.()
     }
-
-    notifiedWorkshopAgentsRef.current.clear()
 
     // Explicitly reset events and tracking for new chat
     // Note: Using tabEvents now, not global events

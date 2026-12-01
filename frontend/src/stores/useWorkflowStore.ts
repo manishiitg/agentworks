@@ -1,4 +1,3 @@
-import { randomUUID } from '../utils/randomUUID'
 import { readWorkspaceViewPreference, writeWorkspaceViewPreference } from '../utils/workspaceViewPreference'
 import { create } from 'zustand'
 import { WORKFLOW_REPORT_REFRESH_EVENT } from '../components/workflow/reportRefreshEvent'
@@ -23,7 +22,6 @@ function migrateWorkshopModeMap(raw: unknown): Record<string, WorkshopMode> {
 }
 import { ExecutionStrategy } from '../services/api-types'
 import { agentApi } from '../services/api'
-import { useChatStore } from './useChatStore'
 import { useGlobalPresetStore } from './useGlobalPresetStore'
 import { resolveGroupFolderPath } from '../utils/workflowUtils'
 import { normalizeRunFolder } from '../utils/workflowStateNormalization'
@@ -41,13 +39,9 @@ import { useAppStore } from './useAppStore'
 // The set of views lives in one place: components/workflow/workspaceViews.ts.
 export type WorkflowWorkspaceView = WorkspaceViewId | null
 
-// Layout direction for workflow canvas
-export type LayoutDirection = 'LR' | 'TB'
-
 const SELECTED_GROUP_IDS_KEY = 'workflow_selected_group_ids'
 const CURRENT_RUNNING_GROUP_ID_KEY = 'workflow_current_running_group_id'
 const SELECTED_RUN_FOLDER_KEY = 'workflow_selected_run_folder'
-const LAYOUT_DIRECTION_KEY = 'workflow_layout_direction'
 const WORKSHOP_MODE_BY_PRESET_KEY = 'workflow_workshop_mode_by_preset'
 const WORKFLOW_UI_STATE_BY_PRESET_KEY = 'workflow_ui_state_by_preset'
 // Legacy keys: read once for migration, never written. `canvasViewMode` and
@@ -191,18 +185,6 @@ export interface RunFolder {
   name: string
 }
 
-export interface WorkflowChatTab {
-  tabId: string  // Unique ID: `phase_${phaseId}_${timestamp}`
-  phaseId: string  // Workflow phase ID (e.g., "planning", "execution")
-  phaseName: string  // Display name from WorkflowPhase
-  observerId: string  // Unique observer ID for this tab
-  sessionId: string | null  // Chat session ID if exists
-  isActive: boolean  // Whether this phase is currently running
-  isStreaming: boolean  // Whether this tab's execution is currently running
-  isCompleted: boolean  // Whether this tab's execution has completed (detected from completion events)
-  createdAt: number  // Timestamp for ordering
-}
-
 // Per-preset workflow state — isolated so switching presets doesn't cross-contaminate
 export interface PresetWorkflowState {
   selectedRunFolder: string | null
@@ -212,7 +194,6 @@ export interface PresetWorkflowState {
   chatAreaExpanded: boolean
   workflowWorkspaceView: WorkflowWorkspaceView
   focusedPane: FocusedPane
-  workflowChatTabs: Record<string, WorkflowChatTab>
   activeWorkflowTabId: string | null
   selectedGroupIds: string[]
   currentRunningGroupId: string | null
@@ -231,7 +212,6 @@ function createDefaultPresetState(): PresetWorkflowState {
     chatAreaExpanded: true,
     workflowWorkspaceView: null,
     focusedPane: 'preview',
-    workflowChatTabs: {},
     activeWorkflowTabId: null,
     selectedGroupIds: [],
     currentRunningGroupId: null,
@@ -248,7 +228,6 @@ function snapshotPresetState(state: WorkflowStore): PresetWorkflowState {
     chatAreaExpanded: state.chatAreaExpanded,
     workflowWorkspaceView: state.workflowWorkspaceView,
     focusedPane: state.focusedPane,
-    workflowChatTabs: state.workflowChatTabs,
     activeWorkflowTabId: state.activeWorkflowTabId,
     selectedGroupIds: state.selectedGroupIds,
     currentRunningGroupId: state.currentRunningGroupId,
@@ -300,14 +279,12 @@ interface WorkflowStore {
    * The token lets the same target fire twice. Views that cannot focus ignore it. */
   workspaceViewTarget: { view: WorkspaceViewId | 'memory'; target: string; token: number } | null
   focusedPane: FocusedPane // Which pane gets ~75% — 'preview' (canvas) or 'chat'
-  layoutDirection: LayoutDirection // Canvas layout direction ('LR' = horizontal, 'TB' = vertical)
   // The canvas view (Plan or Report) the pane shows when workflowWorkspaceView
   // is null, and returns to when leaving Files. Recorded by openWorkspaceView.
   lastCanvasView: CanvasViewId
 
-  // Multi-tab chat state
-  workflowChatTabs: Record<string, WorkflowChatTab>  // tabId -> tab
-  activeWorkflowTabId: string | null  // Currently selected tab
+  // Active workflow tab id (remembered across preset switches)
+  activeWorkflowTabId: string | null
 
   // === WORKFLOW MODE STATE ===
   workflowMode: 'plan'
@@ -323,7 +300,6 @@ interface WorkflowStore {
   setPhases: (phases: WorkflowPhase[]) => void
   getPhaseById: (id: string) => WorkflowPhase | undefined
   getDefaultPhase: () => string
-  getStepSpecificPhases: () => WorkflowPhase[]
 
   // Run folders
   loadRunFolders: (workspacePath: string) => Promise<void>
@@ -363,24 +339,6 @@ interface WorkflowStore {
    * HTML, every other view remounts and refetches. Used when the agent opens
    * a view that is already on screen after changing what it shows. */
   refreshWorkspaceView: (target?: string) => void
-  setLayoutDirection: (direction: LayoutDirection) => void
-
-  // Workflow chat tabs
-  createWorkflowTab: (phaseId: string, phaseName: string) => Promise<string>  // Returns tabId
-  switchWorkflowTab: (tabId: string) => void
-  closeWorkflowTab: (tabId: string) => Promise<void>
-  getWorkflowTab: (tabId: string) => WorkflowChatTab | undefined
-  getActiveWorkflowTab: () => WorkflowChatTab | undefined
-  getTabsByPhase: (phaseId: string) => WorkflowChatTab[]
-  setTabStreaming: (tabId: string, isStreaming: boolean) => void
-  setTabCompleted: (tabId: string, isCompleted: boolean) => void
-  updateTabSessionId: (tabId: string, sessionId: string) => void
-  // Computed: Get tab's streaming status (derived from polling status)
-  getTabStreamingStatus: (tabId: string) => boolean
-  // Check if tab has completion events
-  checkTabCompletion: (tabId: string, events: Array<{ type: string }>) => boolean
-
-  // Global step override
 
   // Workflow Mode Actions
   setWorkflowMode: (mode: 'plan') => void
@@ -490,18 +448,6 @@ export const useWorkflowStore = create<WorkflowStore>()(
       chatAreaExpanded: true,
       workflowWorkspaceView: null,
       focusedPane: 'preview',
-      // Layout direction (persists across page refreshes via localStorage)
-      layoutDirection: (() => {
-        try {
-          const saved = getWorkflowStorageItem(LAYOUT_DIRECTION_KEY)
-          if (saved === 'LR' || saved === 'TB') {
-            return saved
-          }
-        } catch (error) {
-          console.error('[WorkflowStore] Failed to load layout direction from localStorage:', error)
-        }
-        return 'LR' // Default to horizontal layout
-      })() as LayoutDirection,
       // Seeded once from the legacy global canvas-view key; per-preset restore
       // (switchToPreset) overrides it from the ui-state map.
       lastCanvasView: (() => {
@@ -512,8 +458,6 @@ export const useWorkflowStore = create<WorkflowStore>()(
         }
       })(),
 
-      // Multi-tab chat state
-      workflowChatTabs: {},
       activeWorkflowTabId: null,
 
       // === Workflow Mode State ===
@@ -618,11 +562,6 @@ export const useWorkflowStore = create<WorkflowStore>()(
       getDefaultPhase: () => {
         const phases = get().phases
         return phases.length > 0 ? phases[0].id : 'planning'
-      },
-
-      // Get phases that can work on individual steps (currently none — use Automation Builder instead)
-      getStepSpecificPhases: () => {
-        return []
       },
 
       // Load run folders for a workspace
@@ -1019,238 +958,6 @@ export const useWorkflowStore = create<WorkflowStore>()(
         window.dispatchEvent(new Event(WORKFLOW_REPORT_REFRESH_EVENT))
       },
 
-      setLayoutDirection: (direction: LayoutDirection) => {
-        try {
-          setWorkflowStorageItem(LAYOUT_DIRECTION_KEY, direction)
-        } catch (error) {
-          console.error('[WorkflowStore] Failed to save layout direction to localStorage:', error)
-        }
-        set({ layoutDirection: direction })
-      },
-
-      // Workflow chat tabs
-      createWorkflowTab: async (phaseId: string, phaseName: string): Promise<string> => {
-        // Generate unique tab ID
-        const tabId = `phase_${phaseId}_${Date.now()}`
-        
-        // Generate new session ID for tab
-        const sessionIdForTab = randomUUID()
-        
-        // Create tab entry
-        const tab: WorkflowChatTab = {
-          tabId,
-          phaseId,
-          phaseName,
-          observerId: sessionIdForTab, // Keep for backward compatibility, set to sessionId
-          sessionId: sessionIdForTab,
-          isActive: false,
-          isStreaming: false,
-          isCompleted: false,
-          createdAt: Date.now()
-        }
-        
-        // Add to store
-        set((state) => ({
-          workflowChatTabs: {
-            ...state.workflowChatTabs,
-            [tabId]: tab
-          },
-          activeWorkflowTabId: tabId
-        }))
-        
-        return tabId
-      },
-
-      switchWorkflowTab: (tabId: string) => {
-        const state = get()
-        if (!state.workflowChatTabs[tabId]) {
-          console.warn(`[WorkflowStore] Tab ${tabId} not found`)
-          return
-        }
-        
-        set({ activeWorkflowTabId: tabId })
-      },
-
-      closeWorkflowTab: async (tabId: string) => {
-        const state = get()
-        const tab = state.workflowChatTabs[tabId]
-        
-        if (!tab) {
-          console.warn(`[WorkflowStore] Tab ${tabId} not found`)
-          return
-        }
-        
-        // If tab is streaming, stop it first
-        if (tab.isStreaming && tab.sessionId) {
-          try {
-            await agentApi.stopSession(tab.sessionId)
-            console.log(`[WorkflowStore] Stopped session ${tab.sessionId} for tab ${tabId}`)
-          } catch (error) {
-            console.error(`[WorkflowStore] Failed to stop session for tab ${tabId}:`, error)
-          }
-        }
-        
-        // No observer removal needed - observers are no longer used
-        
-        // Remove tab from store
-        const newTabs = { ...state.workflowChatTabs }
-        delete newTabs[tabId]
-        
-        // If closing active tab, switch to another tab or clear active
-        let newActiveTabId = state.activeWorkflowTabId
-        if (state.activeWorkflowTabId === tabId) {
-          const remainingTabs = Object.values(newTabs)
-          if (remainingTabs.length > 0) {
-            // Switch to most recently created tab
-            const sortedTabs = remainingTabs.sort((a, b) => b.createdAt - a.createdAt)
-            newActiveTabId = sortedTabs[0].tabId
-          } else {
-            newActiveTabId = null
-            set({ showChatArea: false })
-          }
-        }
-        
-        set({
-          workflowChatTabs: newTabs,
-          activeWorkflowTabId: newActiveTabId
-        })
-      },
-
-      getWorkflowTab: (tabId: string) => {
-        return get().workflowChatTabs[tabId]
-      },
-
-      getActiveWorkflowTab: () => {
-        const state = get()
-        if (!state.activeWorkflowTabId) {
-          return undefined
-        }
-        return state.workflowChatTabs[state.activeWorkflowTabId]
-      },
-
-      getTabsByPhase: (phaseId: string) => {
-        const state = get()
-        return Object.values(state.workflowChatTabs).filter(tab => tab.phaseId === phaseId)
-      },
-
-      setTabStreaming: (tabId: string, isStreaming: boolean) => {
-        const state = get()
-        const tab = state.workflowChatTabs[tabId]
-        if (!tab) {
-          console.warn(`[WorkflowStore] Tab ${tabId} not found for setTabStreaming`)
-          return
-        }
-        
-        set((state) => ({
-          workflowChatTabs: {
-            ...state.workflowChatTabs,
-            [tabId]: {
-              ...state.workflowChatTabs[tabId],
-              isStreaming
-            }
-          }
-        }))
-      },
-
-      updateTabSessionId: (tabId: string, sessionId: string) => {
-        const state = get()
-        const tab = state.workflowChatTabs[tabId]
-        if (!tab) {
-          console.warn(`[WorkflowStore] Tab ${tabId} not found for updateTabSessionId`)
-          return
-        }
-        
-        set((state) => ({
-          workflowChatTabs: {
-            ...state.workflowChatTabs,
-            [tabId]: {
-              ...state.workflowChatTabs[tabId],
-              sessionId
-            }
-          }
-        }))
-      },
-
-      setTabCompleted: (tabId: string, isCompleted: boolean) => {
-        const state = get()
-        const tab = state.workflowChatTabs[tabId]
-        if (!tab) {
-          console.warn(`[WorkflowStore] Tab ${tabId} not found for setTabCompleted`)
-          return
-        }
-        
-        set((state) => ({
-          workflowChatTabs: {
-            ...state.workflowChatTabs,
-            [tabId]: {
-              ...state.workflowChatTabs[tabId],
-              isCompleted
-            }
-          }
-        }))
-      },
-
-      // Computed: Get tab's streaming status (derived from polling and completion)
-      getTabStreamingStatus: (tabId: string) => {
-        const state = get()
-        const tab = state.workflowChatTabs[tabId]
-        if (!tab) {
-          return false
-        }
-        
-        // If tab is marked as completed, it's not streaming
-        if (tab.isCompleted) {
-          return false
-        }
-        
-        // Get chat store state to check polling status
-        const chatStore = useChatStore.getState()
-        
-        // Tab is streaming if:
-        // 1. Polling is active
-        // 2. This tab's observer ID matches the currently polled observer
-        // 3. Not manually paused (stored isStreaming !== false)
-        const isPolling = chatStore.pollingInterval !== null
-        
-        // If polling and not completed, it's streaming
-        // The stored tab.isStreaming can be used to pause (e.g., human feedback)
-        if (isPolling) {
-          return tab.isStreaming !== false // Respect manual pause
-        }
-        
-        return false
-      },
-
-      // Check if events contain completion events for this tab's observer
-      checkTabCompletion: (tabId: string, events: Array<{ type: string }>) => {
-        const state = get()
-        const tab = state.workflowChatTabs[tabId]
-        if (!tab) {
-          return false
-        }
-        
-        // Check if any events are completion events
-        // For workflow mode: orchestrator_end, request_human_feedback
-        // For chat mode: unified_completion, agent_end, conversation_end, etc.
-        // 'workflow_end' was deleted in batch 4 (never emitted); 'orchestrator_end'
-        // is the real signal (BaseOrchestrator.EmitOrchestratorEnd).
-        const completionEventTypes = [
-          'orchestrator_end',
-          'request_human_feedback',
-          'unified_completion',
-          'agent_end',
-          'conversation_end',
-          'conversation_error',
-          'agent_error'
-        ]
-        
-        return events.some(event => 
-          event.type && completionEventTypes.includes(event.type)
-        )
-      },
-
-      // Global step override
-
       // Workflow Mode Actions
       // workflowMode='plan' is the only value; all workshop modes live under it.
       setWorkflowMode: (_mode: 'plan') => {
@@ -1421,7 +1128,6 @@ export const useWorkflowStore = create<WorkflowStore>()(
             set({
               runFolders: [],
               variablesManifest: null,
-              workflowChatTabs: {},
               activeWorkflowTabId: null,
               showChatArea: true,
               showWorkspacePane: true,
@@ -1476,7 +1182,6 @@ export const useWorkflowStore = create<WorkflowStore>()(
             workflowWorkspaceView: persistedWorkspaceView,
             focusedPane: persistedFocusedPane,
             ...(restoredLastCanvasView ? { lastCanvasView: restoredLastCanvasView } : {}),
-            workflowChatTabs: restored.workflowChatTabs,
             activeWorkflowTabId: restored.activeWorkflowTabId,
             selectedGroupIds: restored.selectedGroupIds,
             currentRunningGroupId: restored.currentRunningGroupId,
@@ -1514,7 +1219,6 @@ export const useWorkflowStore = create<WorkflowStore>()(
           currentRunningGroupId: null,
           workflowWorkspaceView: null,
           // activePhase is saved/loaded per-preset, don't reset here
-          workflowChatTabs: {},
           activeWorkflowTabId: null
         })
 
