@@ -11,9 +11,9 @@ import { useTeamInviteNotice } from './teamInviteNotice'
 
 const inviteKey = (invite: TeamInvite) => `${invite.connection || ''}:${invite.project_id}`
 type Joined = {key:string;line:string;project:string;connection:string;invite:TeamInvite}
-type InvitesState = {invites:TeamInvite[];waiting:TeamInvite[];busy:boolean;error:string;joined?:Joined;join:(invite:TeamInvite)=>Promise<void>;joinAll:()=>Promise<void>;notNow:(invite:TeamInvite)=>void}
+type InvitesState = {invites:TeamInvite[];waiting:TeamInvite[];busy:boolean;error:string;joined?:Joined;join:(invite:TeamInvite)=>Promise<void>;joinAll:()=>Promise<void>;notNow:(invite:TeamInvite)=>void;decline:(invite:TeamInvite)=>Promise<void>}
 const TeamInvitesContext = createContext<InvitesState|undefined>(undefined)
-const log=(action:'join'|'not_now'|'join_all',project?:string)=>console.info('[TEAM_JOIN]',{event:'invite_line',action,...(project?{project}:{})})
+const log=(action:'join'|'not_now'|'decline'|'join_all',project?:string)=>console.info('[TEAM_JOIN]',{event:'invite_line',action,...(project?{project}:{})})
 
 export function TeamInviteProvider({ children }: { children: ReactNode }) {
  const person=useAuthStore(state=>state.user?.id),workspace=useWorkspaceConnectionStore(state=>state.activeWorkspaceId)
@@ -21,7 +21,7 @@ export function TeamInviteProvider({ children }: { children: ReactNode }) {
 }
 function ScopedTeamInvites({children}:{children:ReactNode}) {
  const invites=useTeamInvites()
- const [hidden,setHidden]=useState<Record<string,true>>({})
+ const [hidden,setHidden]=useState<Record<string,true>>({}),[declined,setDeclined]=useState<Record<string,true>>({})
  const [busy,setBusy]=useState(false),[error,setError]=useState(''),[joined,setJoined]=useState<Joined>()
  const active=useRef(true),working=useRef(false)
  useEffect(()=>{active.current=true;return()=>{active.current=false}},[])
@@ -50,8 +50,18 @@ function ScopedTeamInvites({children}:{children:ReactNode}) {
   catch(cause){if(active.current)setError(cause instanceof Error?cause.message:'Could not join. Try again.')}
   finally{working.current=false;if(active.current)setBusy(false)}
  }
- const waiting=invites.filter(invite=>!hidden[inviteKey(invite)])
- return <TeamInvitesContext.Provider value={{invites,waiting,busy,error,joined,join:invite=>run([invite]),joinAll:()=>run(waiting,true),notNow:invite=>{log('not_now',invite.project_id);hide(invite)}}}>{children}</TeamInvitesContext.Provider>
+ // Decline is the person's answer on the server: it takes them off the Team's roster, so the invite is gone everywhere.
+ const decline=async(invite:TeamInvite)=>{
+  if(working.current)return
+  working.current=true;setBusy(true);setError('')
+  log('decline',invite.project_id)
+  try{await answerTeamInvite(invite,false);if(active.current)setDeclined(current=>({...current,[inviteKey(invite)]:true}))}
+  catch(cause){if(active.current)setError(cause instanceof Error?cause.message:'Could not decline. Try again.')}
+  finally{working.current=false;if(active.current)setBusy(false)}
+ }
+ const shown=invites.filter(invite=>!declined[inviteKey(invite)])
+ const waiting=shown.filter(invite=>!hidden[inviteKey(invite)])
+ return <TeamInvitesContext.Provider value={{invites:shown,waiting,busy,error,joined,join:invite=>run([invite]),joinAll:()=>run(waiting,true),notNow:invite=>{log('not_now',invite.project_id);hide(invite)},decline}}>{children}</TeamInvitesContext.Provider>
 }
 
 /** One presentation on Mac and web; no overlay, focus capture or chat obstruction. */
@@ -69,18 +79,20 @@ export function TeamInviteLine(){
   {state.error&&<p role="alert" className="px-3 text-destructive">{state.error}</p>}
  </div>
 }
-/** Invites remain discoverable here even after Not now. */
+/** An invite shows in one place: the top line until Not now, then here, so it stays discoverable (#5240). */
 export function TeamInvites(){
  const state=useContext(TeamInvitesContext)
- return state?.invites.length?<section aria-label="Team invites" className="shrink-0 px-2 pb-2"><h3 className="px-3 text-xs text-muted-foreground">Invites</h3>{state.invites.map(invite=><TeamInviteRow key={inviteKey(invite)} invite={invite}/>)}</section>:null
+ const later=state?state.invites.filter(invite=>!state.waiting.includes(invite)):[]
+ return later.length?<section aria-label="Team invites" className="shrink-0 px-2 pb-2"><h3 className="px-3 text-xs text-muted-foreground">Invites</h3>{later.map(invite=><TeamInviteRow key={inviteKey(invite)} invite={invite} later/>)}</section>:null
 }
-export function TeamInviteRow({invite}:{invite:TeamInvite}){
+export function TeamInviteRow({invite,later=false}:{invite:TeamInvite;later?:boolean}){
  const state=useContext(TeamInvitesContext)
  if(!state)return null
  return <div role="group" aria-label={`Team invite: ${invite.name}`} className="flex min-w-0 items-center gap-2 border-b border-border px-3 py-1.5 text-xs">
   <Avatar {...invite} name={invite.owner_name} connection={invite.connection} className="h-4 w-4 shrink-0 text-[8px]"/>
   <span className="min-w-0 flex-1 truncate" title={invite.notice?.line}>{invite.notice?.line}</span>
   <button type="button" disabled={state.busy} onClick={()=>void state.join(invite)} className="shrink-0 rounded bg-primary px-2 py-0.5 text-primary-foreground disabled:opacity-50">{invite.notice?.join}</button>
-  <button type="button" disabled={state.busy} onClick={()=>state.notNow(invite)} className="shrink-0 text-muted-foreground">{invite.notice?.not_now}</button>
+  {!later&&<button type="button" disabled={state.busy} onClick={()=>state.notNow(invite)} className="shrink-0 text-muted-foreground">{invite.notice?.not_now}</button>}
+  <button type="button" disabled={state.busy} onClick={()=>void state.decline(invite)} className="shrink-0 text-muted-foreground hover:text-destructive">{invite.notice?.decline}</button>
  </div>
 }
