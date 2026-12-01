@@ -93,3 +93,21 @@ it('keeps a failed invite retryable and fades the successful receipt without hid
  listed=[invite('a'),invite('new')];await act(async()=>root.render(page()))
  expect(host.querySelector('[aria-label="Team invite: Team new"]')).not.toBeNull()
 })
+
+// #5277: Use my project lists the server's projects and links the chosen one instead of making a new project.
+it('links the invite to a project the person already has',async()=>{
+ const one=invite('one');one.notice={...one.notice!,use_project:'Use my project',use_project_title:'Link Team one to a project on this Mac',no_projects:'None',cancel:'Cancel'}
+ listed=[one]
+ vi.mocked(desktopRequest).mockImplementation(async(_path,method)=>(method==='GET'?{projects:[{project_id:'shop',name:'Shop app',folder:'/example/shop',agent_count:3,can_join:true,confirm:'Use Shop app for the Team one?',use:'Use Shop app'},{project_id:'other-team',name:'Other',agent_count:1,can_join:false,reason:'Already in a Team'}]}:{project_id:'shop',notice:'Shop app is now in the Team one.'}) as never)
+ await act(async()=>root.render(page()))
+ await click('Use my project ▾')
+ expect(desktopRequest).toHaveBeenCalledWith('/saved/crew-teams/one/join?name=Team%20one','GET')
+ const taken=[...host.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find(b=>b.textContent?.includes('Other'))
+ expect(taken?.disabled).toBe(true)
+ const shop=[...host.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find(b=>b.textContent?.includes('Shop app'))!
+ await act(async()=>shop.click())
+ expect(host.textContent).toContain('Use Shop app for the Team one?')
+ await click('Use Shop app')
+ expect(desktopRequest).toHaveBeenLastCalledWith('/saved/crew-teams/one/join','POST',{local_project:'shop'})
+ expect(host.querySelector('[role="status"]')?.textContent).toContain('Shop app is now in the Team one.')
+})

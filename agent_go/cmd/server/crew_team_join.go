@@ -155,7 +155,13 @@ func (api *StreamingAPI) joinCrewTeamOnMac(w http.ResponseWriter, r *http.Reques
 			externalError(w, 409, "folder_unavailable", err.Error())
 			return
 		}
-		externalJSON(w, map[string]any{"folder": folder})
+		// "Use my project" lists the person's projects on this Mac (#5277).
+		projects, err := api.crewTeamJoinTargets(r.Context(), claims, r.URL.Query().Get("name"))
+		if err != nil {
+			externalError(w, 409, "projects_unavailable", err.Error())
+			return
+		}
+		externalJSON(w, map[string]any{"folder": folder, "projects": projects})
 		return
 	}
 	var input crewTeamJoinChoice
@@ -168,17 +174,44 @@ func (api *StreamingAPI) joinCrewTeamOnMac(w http.ResponseWriter, r *http.Reques
 		externalError(w, 409, "team_connection_required", err.Error())
 		return
 	}
+	// Use my project (#5277): the project's own folder takes the Team's shared folders.
+	var target *crewTeamJoinTarget
+	if input.LocalProject != "" {
+		t, err := api.crewTeamJoinTarget(r.Context(), claims, input.LocalProject)
+		if err == nil && !t.CanJoin {
+			err = fmt.Errorf("%s", t.Reason)
+		}
+		if err == nil {
+			if copy := crewTeamMemberCopy(project); copy != "" && copy != input.LocalProject {
+				err = fmt.Errorf("This Team already has a project on this Mac. Open that project instead")
+			}
+		}
+		if err != nil {
+			log.Printf("[TEAM_JOIN] request_id=%s project=%s local_project=%s event=target_refused reason=%q", crewTeamJoinRequestID(r.Context()), project, input.LocalProject, err)
+			externalError(w, 409, "invalid_project", strings.TrimSuffix(err.Error(), ".")+".")
+			return
+		}
+		target, input.Folder = &t, t.Folder
+	}
 	// Check the chosen folder before accepting: a refused folder keeps the invite open, so the person picks another
-	// on the same card instead of having joined with no folder.
+	// on the same card instead of having joined with no folder. A linked project's folder is never empty; it is
+	// checked against the Team's shared folders once they are known (below).
 	shared := crewTeamJoinShared(r, claims.UserID, c, project)
-	if input.Folder != "" {
+	if input.Folder != "" && (target == nil || shared != nil) {
 		if _, err := crewTeamJoinFolderOK(input.Folder, shared); err != nil {
+			if target != nil {
+				err = fmt.Errorf("%s: %s", target.Name, err)
+			}
 			externalError(w, 400, "invalid_folder", strings.ToUpper(err.Error()[:1])+err.Error()[1:]+".")
 			return
 		}
 	}
 	key := crewTeamJoinKey(c.ID, project)
-	log.Printf("[TEAM_JOIN] request_id=%s project=%s event=target_chosen target=new", crewTeamJoinRequestID(r.Context()), project)
+	kind := "new"
+	if target != nil {
+		kind = "existing"
+	}
+	log.Printf("[TEAM_JOIN] request_id=%s project=%s event=target_chosen target=%s local_project=%s", crewTeamJoinRequestID(r.Context()), project, kind, input.LocalProject)
 	crewTeamJoining.Store(key, true)
 	defer crewTeamJoining.Delete(key)
 	var team crewTeam
@@ -210,6 +243,10 @@ func (api *StreamingAPI) joinCrewTeamOnMac(w http.ResponseWriter, r *http.Reques
 		if err == nil {
 			b := crewTeamLocal{SkillRoot: filepath.Join(folder, ".agentworks", "skills"), FolderID: team.Folder.ID, Connection: c.ID, Project: project, RemoteUser: c.User.ID, Client: uuid.NewString(),
 				Root: folder, Status: "pending", Mounted: true}
+			if target != nil {
+				// Only the Team's shared folders and skills sync; the project's own files stay on this Mac.
+				b.SkillRoot, b.LocalProject, b.ProtectPrivate = target.skillRoot, target.ProjectID, true
+			}
 			if err == nil {
 				err = b.reconcileMounts(team.Folder)
 			}
@@ -225,7 +262,14 @@ func (api *StreamingAPI) joinCrewTeamOnMac(w http.ResponseWriter, r *http.Reques
 	}
 	// One working copy (owner, 5 Nov): after Add to my Mac this member's agents in this Crew work on this Mac.
 	folder, _ := out["folder"].(string)
-	local, err := api.addCrewTeamToMac(r.Context(), claims, c, project, team, folder)
+	backup := ""
+	if target != nil {
+		if backup, err = backupCrewTeamJoinInstructions(target.Folder, target.ProjectID, target.chatInstructions); err != nil {
+			externalError(w, 500, "backup_failed", "Joined the team, but your chat instructions could not be backed up, so the project was not linked: "+err.Error())
+			return
+		}
+	}
+	local, err := api.addCrewTeamToMacChosen(r.Context(), claims, c, project, team, folder, target)
 	if err != nil {
 		log.Printf("[CREW_TEAM_LOCAL] project=%s event=member_copy_failed reason=%q", project, err)
 		externalError(w, 409, "mac_copy_failed", "Joined the team, but its project could not be set up on this Mac: "+err.Error())
@@ -233,6 +277,9 @@ func (api *StreamingAPI) joinCrewTeamOnMac(w http.ResponseWriter, r *http.Reques
 	}
 	out["project_id"], out["where"] = local, "mac"
 	out["notice"] = crewTeamJoinedNotice(team.Name, folder)
+	if target != nil {
+		out["notice"] = crewTeamLinkedNotice(target.Name, team.Name, len(target.agents), backup)
+	}
 	log.Printf("[TEAM_JOIN] request_id=%s project=%s local_project=%s event=paired", crewTeamJoinRequestID(r.Context()), project, local)
 	log.Printf("[CREW_TEAM_LOCAL] project=%s event=joined_on_mac folder_set=%t", project, out["folder"] != nil)
 	go api.crewTeamJoinSetup(r.Context(), claims, c, project, team.Name, local, false)
@@ -242,4 +289,17 @@ func (api *StreamingAPI) joinCrewTeamOnMac(w http.ResponseWriter, r *http.Reques
 // Both the screen and the chat submit the same choice to the join handler: where the shared folder goes.
 type crewTeamJoinChoice struct {
 	Folder string `json:"folder"`
+	// LocalProject links a project already on this Mac instead of making a new one (#5277).
+	LocalProject string `json:"local_project,omitempty"`
+}
+
+func crewTeamLinkedNotice(project, team string, agents int, backup string) string {
+	line := fmt.Sprintf("%s is now in the Team %s. The Team's shared folders sync into it; your other files stay on this Mac.", project, team)
+	if agents > 0 {
+		line += fmt.Sprintf(" Your %d existing agents stay Only me until you share them.", agents)
+	}
+	if backup != "" {
+		line += fmt.Sprintf(" The Team's chat instructions replace this project's; yours are saved in %q.", backup)
+	}
+	return line
 }

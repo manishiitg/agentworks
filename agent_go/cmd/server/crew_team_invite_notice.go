@@ -14,6 +14,10 @@ type crewTeamInviteNotice struct {
 	Review             string `json:"review"`
 	Open               string `json:"open"`
 	ConnectionRequired string `json:"connection_required"`
+	UseProject         string `json:"use_project"`
+	UseProjectTitle    string `json:"use_project_title"`
+	NoProjects         string `json:"no_projects"`
+	Cancel             string `json:"cancel"`
 }
 
 func crewTeamInvitePresentation(t crewTeam) crewTeamInviteNotice {
@@ -33,6 +37,8 @@ func crewTeamInvitePresentation(t crewTeam) crewTeamInviteNotice {
 		Multiple: "{count} Team invites · {names}", Joined: crewTeamJoinedNotice(t.Name, ""),
 		Join: "Join", NotNow: "Not now", Decline: "Decline", JoinAll: "Join all", Review: "Review", Open: "Open",
 		ConnectionRequired: "Connect this Team's server in AgentWorks, then try Join again.",
+		UseProject:         "Use my project", UseProjectTitle: fmt.Sprintf("Link %s to a project on this Mac", t.Name),
+		NoProjects: "No projects of yours on this Mac yet. Use Join instead.", Cancel: "Cancel",
 	}
 }
 func crewTeamJoinedNotice(name, folder string) string {
