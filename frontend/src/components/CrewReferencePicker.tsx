@@ -1,5 +1,5 @@
 import { useState, useEffect, useLayoutEffect, useRef, useMemo, useImperativeHandle, type Ref } from 'react'
-import { Bot, Layers, Users } from 'lucide-react'
+import { Bot, Users } from 'lucide-react'
 import api from '../services/api'
 import { useAuthStore } from '../stores/useAuthStore'
 import { useWorkspaceConnectionStore } from '../stores/useWorkspaceConnectionStore'
@@ -58,7 +58,7 @@ interface DirectoryAgentRow {
 const SECTION_ORDER: Array<{ key: ReferenceSectionKey; title: string }> = [
   { key: 'this_project', title: 'This project' },
   { key: 'team', title: 'Team' },
-  { key: 'linked', title: 'Linked & other agents' },
+  { key: 'linked', title: 'Linked' },
   { key: 'projects', title: 'Projects' },
 ]
 
@@ -78,13 +78,6 @@ function formatProviderLabel(provider?: string): string | undefined {
   const key = (provider || '').trim().toLowerCase()
   if (!key || key === 'agentworks') return undefined
   return PROVIDER_LABELS[key] || provider
-}
-
-function agentInitials(label: string): string {
-  const parts = label.trim().split(/\s+/).filter(Boolean)
-  if (parts.length === 0) return 'A'
-  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase()
-  return (parts[0][0] + parts[1][0]).toUpperCase()
 }
 
 function buildDirectoryItems(
@@ -133,15 +126,20 @@ function buildDirectoryItems(
     const crewName = (row.crew_name || '').trim()
     const providerName = formatProviderLabel(row.provider)
 
-    const badge = section === 'team' && owner ? owner : undefined
+    const badge =
+      section === 'team'
+        ? owner || undefined
+        : section === 'linked'
+          ? crewName || providerName || undefined
+          : undefined
 
     let secondaryLabel: string | undefined
     if (section === 'this_project') {
       secondaryLabel = purpose || (row.group ? `Group: ${row.group}` : undefined)
     } else if (section === 'team') {
-      secondaryLabel = purpose || teamName || undefined
+      secondaryLabel = purpose || (teamName ? `${teamName} team` : undefined)
     } else {
-      secondaryLabel = [crewName || providerName, purpose].filter(Boolean).join(' · ') || undefined
+      secondaryLabel = purpose || crewName || providerName || undefined
     }
     const matchAliases: string[] = []
     if (section === 'team' && owner && !row.yours) {
@@ -485,24 +483,29 @@ export function CrewReferencePicker({
   if (!isOpen || nothingMatches) return null
 
   const showSectionHeaders = hasAnyAgents
+  const activePreview = selectedItem
+    ? selectedItem.kind === 'agent'
+      ? selectedItem.secondaryLabel || ''
+      : selectedItem.agentWorks
+        ? AGENTWORKS_SUBTITLE
+        : selectedItem.linked
+          ? 'Linked project'
+          : selectedItem.shared
+            ? 'Shared project'
+            : selectedItem.secondaryLabel || ''
+    : ''
 
   return (
     <div
-      className="fixed z-50 w-[min(420px,calc(100vw-16px))] rounded-lg border border-border bg-popover text-popover-foreground shadow-lg"
+      className="fixed z-50 w-[min(380px,calc(100vw-16px))] rounded-xl border border-border bg-popover p-1.5 text-popover-foreground shadow-xl"
       style={{ bottom: `${position.bottom}px`, left: `${position.left}px` }}
     >
-      {/* Header */}
-      <div className="px-3 py-2 border-b border-border bg-secondary flex items-center gap-2">
-        <Layers className="w-4 h-4 text-muted-foreground shrink-0" />
-        <span className="text-sm font-medium truncate">References</span>
-      </div>
-
       {/* List */}
-      <div ref={listRef} id={listId} role="listbox" aria-label="References" className="overflow-y-auto max-h-72">
+      <div ref={listRef} id={listId} role="listbox" aria-label="References" className="max-h-72 overflow-y-auto">
         {flatItems.length === 0 ? (
-          <div className="px-3 py-4 text-center text-muted-foreground text-sm">
+          <div className="px-2.5 py-3.5 text-center text-xs text-muted-foreground">
             {loadingReferences
-              ? 'Loading references… You can still send.'
+              ? 'Loading… You can still send.'
               : loadError
                 ? 'Could not load references. You can still send.'
                 : 'No available references. You can still send.'}
@@ -512,19 +515,26 @@ export function CrewReferencePicker({
             <div key={group.key}>
               {showSectionHeaders && (
                 <div
-                  className={`px-3 pt-2 pb-1 flex items-center justify-between text-[10px] font-semibold uppercase tracking-wide text-muted-foreground ${
-                    groupIndex > 0 ? 'border-t border-border/70 mt-1' : ''
+                  className={`px-2.5 pt-1.5 pb-1 text-[11px] font-medium text-muted-foreground/80 ${
+                    groupIndex > 0 ? 'mt-1 border-t border-border/60 pt-2' : ''
                   }`}
                 >
-                  <span>{group.title}</span>
-                  <span>{group.items.length}</span>
+                  {group.title}
                 </div>
               )}
               {group.items.map(item => {
                 const isSelected = selectedItem === item
+                const rightMeta =
+                  item.kind === 'agent'
+                    ? item.badge
+                    : item.linked
+                      ? 'Linked'
+                      : item.shared
+                        ? 'Shared'
+                        : undefined
                 const tooltip =
                   item.kind === 'agent'
-                    ? [item.label, item.secondaryLabel, item.target].filter(Boolean).join('\n')
+                    ? [item.label, item.badge, item.secondaryLabel, item.target].filter(Boolean).join('\n')
                     : [item.secondaryLabel, item.shared ? 'Shared with you · Open from Artifacts' : '', item.workspacePath]
                         .filter(Boolean)
                         .join('\n') || item.label
@@ -536,10 +546,10 @@ export function CrewReferencePicker({
                     aria-label={item.label}
                     aria-selected={isSelected}
                     title={tooltip}
-                    className={`px-3 py-1.5 cursor-pointer flex items-center gap-2 text-sm transition-colors ${
+                    className={`flex cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-[13px] transition-colors ${
                       isSelected
-                        ? 'bg-primary/10 text-primary border-l-2 border-primary'
-                        : 'hover:bg-secondary'
+                        ? 'bg-accent text-foreground'
+                        : 'text-foreground hover:bg-accent/50'
                     }`}
                     onMouseDown={e => e.preventDefault()}
                     onClick={() => onSelectCrew(item)}
@@ -553,50 +563,30 @@ export function CrewReferencePicker({
                     ) : (
                       <span
                         aria-hidden="true"
-                        className={`relative inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-[10px] font-semibold ${
-                          item.section === 'team'
-                            ? 'bg-primary/15 text-primary'
-                            : 'bg-muted text-foreground'
+                        className={`relative inline-flex h-4 w-4 shrink-0 items-center justify-center ${
+                          isSelected ? 'text-foreground' : 'text-muted-foreground'
                         }`}
                       >
                         {item.section === 'team' ? (
                           <Users className="h-3.5 w-3.5" />
-                        ) : item.section === 'linked' ? (
-                          <Bot className="h-3.5 w-3.5" />
                         ) : (
-                          agentInitials(item.label)
+                          <Bot className="h-3.5 w-3.5" />
                         )}
                         {item.online && (
-                          <span className="absolute -bottom-0.5 -right-0.5 h-2 w-2 rounded-full bg-[hsl(var(--success))] ring-1 ring-popover" />
+                          <span className="absolute -bottom-0.5 -right-0.5 h-1.5 w-1.5 rounded-full bg-[hsl(var(--success))] ring-1 ring-popover" />
                         )}
                       </span>
                     )}
-                    <div className="flex-1 min-w-0">
-                      <div className="flex min-w-0 items-center gap-1.5">
-                        <div className="truncate font-medium">{item.label}</div>
-                        {item.kind === 'project' && item.linked && (
-                          <span className="shrink-0 rounded bg-muted px-1 py-0.5 text-[10px] leading-none text-muted-foreground">
-                            Linked
-                          </span>
-                        )}
-                        {item.kind === 'project' && item.shared && (
-                          <span className="shrink-0 text-[10px] text-muted-foreground">Shared</span>
-                        )}
-                        {item.kind === 'agent' && item.badge && (
-                          <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[10px] leading-none text-muted-foreground">
-                            {item.badge}
-                          </span>
-                        )}
-                      </div>
-                      {item.kind === 'project' && item.agentWorks && (
-                        <div className="truncate text-xs text-muted-foreground">{AGENTWORKS_SUBTITLE}</div>
-                      )}
-                      {item.kind === 'agent' && item.secondaryLabel && (
-                        <div className="truncate text-xs text-muted-foreground">{item.secondaryLabel}</div>
+                    <div className="flex min-w-0 flex-1 items-center gap-2">
+                      <span className="truncate font-medium">{item.label}</span>
+                      {rightMeta && (
+                        <span className="ml-auto max-w-[120px] shrink-0 truncate text-[11.5px] text-muted-foreground/80">
+                          {rightMeta}
+                        </span>
                       )}
                     </div>
                     {isSelected && (
-                      <span className="shrink-0 text-[11px] font-medium text-primary/80">↵</span>
+                      <span className="shrink-0 text-[11px] text-muted-foreground">↵</span>
                     )}
                   </div>
                 )
@@ -606,14 +596,17 @@ export function CrewReferencePicker({
         )}
       </div>
       {flatItems.length > 0 && loadingReferences && (
-        <div className="border-t border-border px-3 py-1.5 text-xs text-muted-foreground" role="status">
-          Loading references…
+        <div className="mt-1 border-t border-border/60 px-2.5 pt-1 text-[11px] text-muted-foreground" role="status">
+          Loading…
         </div>
       )}
 
-      {/* Footer */}
-      <div className="px-3 py-2 border-t border-border bg-secondary text-xs text-muted-foreground">
-        ↑↓ move · Enter / Tab select · Esc close
+      {/* Calm footer: active item preview + quiet key hints */}
+      <div className="mt-1 flex items-center justify-between gap-3 border-t border-border/60 px-2.5 pt-1.5 pb-0.5 text-[11px] text-muted-foreground/80">
+        <span className="min-w-0 flex-1 truncate text-muted-foreground" data-reference-preview>
+          {activePreview}
+        </span>
+        <span className="shrink-0 text-muted-foreground/70">↑↓ · ↵ / tab · esc</span>
       </div>
     </div>
   )

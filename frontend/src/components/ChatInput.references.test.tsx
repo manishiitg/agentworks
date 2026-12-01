@@ -238,10 +238,10 @@ it('shows project, Team, and linked agents before projects without filter tabs, 
   expect(host.querySelector('[role="tab"]')).toBeNull()
   expect(labels()).toEqual(['agy fixes', 'Design Lead', 'claude fixes', 'ui/ux', 'Issue Lead', 'Team Module Manager', 'Billing Analyst', 'Billing Hub', 'Ops Desk'])
 
-  // Team rows show the teammate owner once (in the badge), never repeated in the subtitle.
+  // Calm 1-line rows show the teammate owner once on the row and preview the active item in the footer.
   const teamModuleRow = list()?.querySelector<HTMLElement>('[role="option"][aria-label="Team Module Manager"]')
   expect(teamModuleRow?.textContent?.match(/Maya/g)).toHaveLength(1)
-  expect(teamModuleRow?.textContent).toContain('Acme')
+  expect(host.querySelector('[data-reference-preview]')?.textContent).toBe('Fixes agy chats')
 
   // Tight name matching: #agy matches only "agy fixes", NOT "claude fixes" whose purpose mentions "agy".
   await edit('can you ask #agy')
@@ -250,6 +250,7 @@ it('shows project, Team, and linked agents before projects without filter tabs, 
   // Spaces inside # queries keep filtering multi-word names (#team modu -> Team Module Manager).
   await edit('#team ')
   expect(labels()).toEqual(['Team Module Manager'])
+  expect(host.querySelector('[data-reference-preview]')?.textContent).toBe('Acme team')
   await edit('#team modu')
   expect(labels()).toEqual(['Team Module Manager'])
   await press('Enter')
