@@ -21,9 +21,9 @@ function nodeSize(node: DiagramNode, maxColumns = 3, baseWidth = 264) {
     (item.description ? 4 + textLines(item.description, 22, 2) * 16 : 0)) ?? [])
   return {
     width,
-    height: 32 + textLines(node.title, titleWidth / 7, 2) * 20 +
-      (node.code ? 26 : 0) +
-      (node.description ? 8 + textLines(node.description, (width - 32) / 6, 3) * 16 : 0) +
+    height: 36 + textLines(node.title, titleWidth / 7, 2) * 20 +
+      (node.code ? 30 : 0) +
+      (node.description ? 10 + textLines(node.description, (width - 32) / 6.2, 4) * 16 : 0) +
       (rows ? 16 + rows * tileHeight + (rows - 1) * 12 : 0),
     columns, tileHeight,
   }
@@ -51,29 +51,21 @@ function buildDiagramLayout(
   options: { baseWidth: number; groupColumns: number; nodesep: number; ranksep: number; margin: number; maxLabelWidth: number },
 ) {
   const graph = new dagre.graphlib.Graph({ multigraph: true, compound: true })
+  const activeGroupIds = new Set(definition.nodes.map(node => node.group).filter((value): value is string => Boolean(value)))
+  const activeGroups = (definition.groups ?? []).filter(group => activeGroupIds.has(group.id))
+  const hasGroups = activeGroups.length > 0
   graph.setGraph({
     rankdir: direction === 'horizontal' ? 'LR' : 'TB',
-    nodesep: options.nodesep,
-    ranksep: options.ranksep,
-    marginx: options.margin,
-    marginy: options.margin,
+    nodesep: options.nodesep + (hasGroups ? 12 : 0),
+    ranksep: options.ranksep + (hasGroups ? 32 : 0),
+    marginx: options.margin + (hasGroups ? 16 : 0),
+    marginy: options.margin + (hasGroups ? 28 : 0),
   })
   graph.setDefaultEdgeLabel(() => ({}))
   // Prefix engine keys; model IDs never become bare object-property names.
   const id = (value: string) => `node:${value}`
   const groupId = (value: string) => `group:${value}`
-  const activeGroupIds = new Set(definition.nodes.map(node => node.group).filter((value): value is string => Boolean(value)))
-  const activeGroups = (definition.groups ?? []).filter(group => activeGroupIds.has(group.id))
-  activeGroups.forEach(group => {
-    graph.setNode(groupId(group.id), {
-      label: group.title,
-      clusterLabelPos: 'top',
-      paddingTop: 34,
-      paddingBottom: 16,
-      paddingLeft: 16,
-      paddingRight: 16,
-    })
-  })
+  activeGroups.forEach(group => graph.setNode(groupId(group.id), { label: group.title }))
   definition.nodes.forEach(node => {
     graph.setNode(id(node.id), nodeSize(node, options.groupColumns, options.baseWidth))
     if (node.group && activeGroupIds.has(node.group)) graph.setParent(id(node.id), groupId(node.group))
@@ -85,24 +77,49 @@ function buildDiagramLayout(
     }, String(index))
   })
   dagre.layout(graph)
-  return {
-    direction,
-    width: Math.ceil(graph.graph().width ?? 312),
-    height: Math.ceil(graph.graph().height ?? 120),
-    groups: activeGroups.flatMap(group => {
-      const position = graph.node(groupId(group.id))
-      if (!position || !position.width || !position.height) return []
-      return [{ group, x: position.x, y: position.y, width: position.width, height: position.height }]
-    }),
-    nodes: definition.nodes.map(node => {
-      const position = graph.node(id(node.id))
-      return { node, ...nodeSize(node, options.groupColumns, options.baseWidth), x: position.x, y: position.y }
-    }),
-    edges: definition.edges.map((edge, index) => {
-      const route = graph.edge({ v: id(edge.from), w: id(edge.to), name: String(index) })
-      return { edge, points: route.points as Point[], x: route.x ?? 0, y: route.y ?? 0, width: route.width ?? 0, height: route.height ?? 0 }
-    }),
-  }
+  const nodes = definition.nodes.map(node => {
+    const position = graph.node(id(node.id))
+    return { node, ...nodeSize(node, options.groupColumns, options.baseWidth), x: position.x, y: position.y }
+  })
+  const edges = definition.edges.map((edge, index) => {
+    const route = graph.edge({ v: id(edge.from), w: id(edge.to), name: String(index) })
+    return { edge, points: route.points as Point[], x: route.x ?? 0, y: route.y ?? 0, width: route.width ?? 0, height: route.height ?? 0 }
+  })
+  // Dagre does not reserve header space for compound clusters: derive snug group
+  // bounds from their laid-out child nodes with an explicit header band on top.
+  const GROUP_PAD_X = 16
+  const GROUP_PAD_TOP = 38
+  const GROUP_PAD_BOTTOM = 16
+  const rawGroups = activeGroups.flatMap(group => {
+    const members = nodes.filter(item => item.node.group === group.id)
+    if (!members.length) return []
+    const minX = Math.min(...members.map(item => item.x - item.width / 2)) - GROUP_PAD_X
+    const maxX = Math.max(...members.map(item => item.x + item.width / 2)) + GROUP_PAD_X
+    const minY = Math.min(...members.map(item => item.y - item.height / 2)) - GROUP_PAD_TOP
+    const maxY = Math.max(...members.map(item => item.y + item.height / 2)) + GROUP_PAD_BOTTOM
+    const width = Math.max(maxX - minX, Math.min(360, group.title.length * 7.5 + 32))
+    const height = maxY - minY
+    return [{ group, x: minX + width / 2, y: minY + height / 2, width, height }]
+  })
+  const shiftX = Math.max(0, ...rawGroups.map(g => 12 - (g.x - g.width / 2)))
+  const shiftY = Math.max(0, ...rawGroups.map(g => 12 - (g.y - g.height / 2)))
+  const groups = rawGroups.map(g => ({ ...g, x: g.x + shiftX, y: g.y + shiftY }))
+  const shiftedNodes = shiftX || shiftY ? nodes.map(n => ({ ...n, x: n.x + shiftX, y: n.y + shiftY })) : nodes
+  const shiftedEdges = shiftX || shiftY ? edges.map(e => ({
+    ...e,
+    x: e.x + shiftX,
+    y: e.y + shiftY,
+    points: e.points.map(pt => ({ x: pt.x + shiftX, y: pt.y + shiftY })),
+  })) : edges
+  const width = Math.ceil(Math.max(
+    (graph.graph().width ?? 312) + shiftX,
+    ...groups.map(g => g.x + g.width / 2 + 16),
+  ))
+  const height = Math.ceil(Math.max(
+    (graph.graph().height ?? 120) + shiftY,
+    ...groups.map(g => g.y + g.height / 2 + 16),
+  ))
+  return { direction, width, height, groups, nodes: shiftedNodes, edges: shiftedEdges }
 }
 
 export function ChatDiagram({ spec }: { spec: Spec }) {
@@ -187,7 +204,7 @@ export function ChatDiagram({ spec }: { spec: Spec }) {
             {node.badge && <span data-diagram-node-badge className="shrink-0 rounded-full border border-border/80 bg-muted/60 px-2 py-0.5 text-[10px] font-medium leading-3 text-muted-foreground">{node.badge}</span>}
           </div>
           {node.code && <div data-diagram-node-code className="mt-2 truncate rounded bg-muted/60 px-1.5 py-0.5 font-mono text-[11px] leading-4 text-foreground/80">{node.code}</div>}
-          {node.description && <div className="mt-2 line-clamp-3 break-words text-xs leading-4 text-muted-foreground">{node.description}</div>}
+          {node.description && <div className="mt-2 line-clamp-4 break-words text-xs leading-4 text-muted-foreground">{node.description}</div>}
           {node.items && <div className="mt-auto grid gap-3 pt-4" style={{ gridTemplateColumns: `repeat(${columns}, minmax(0,1fr))` }}>
             {node.items.map((item, index) => <div key={index} className="flex min-w-0 flex-col justify-center rounded-xl border border-border bg-background/75 px-3 py-2" style={{ height: tileHeight }}>
               <div className="line-clamp-2 break-words text-xs font-medium leading-4">{item.title}</div>

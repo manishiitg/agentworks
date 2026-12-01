@@ -128,6 +128,10 @@ describe('ChatDiagram responsive width and edge labels', () => {
     }} />))
 
     expect(Array.from(host.querySelectorAll('[data-diagram-group]')).map(el => el.getAttribute('data-diagram-group'))).toEqual(['client', 'server'])
+    // Each group box reserves header clearance above its topmost child node.
+    const serverGroup = host.querySelector<HTMLElement>('[data-diagram-group="server"]')!
+    const apiNode = host.querySelector<HTMLElement>('[data-diagram-node="api"]')!
+    expect(parseFloat(apiNode.style.top) - parseFloat(serverGroup.style.top)).toBeGreaterThanOrEqual(34)
     expect(host.querySelector('[data-diagram-node="ui"] [data-diagram-node-badge]')?.textContent).toBe('UI')
     expect(host.querySelector('[data-diagram-node="api"] [data-diagram-node-code]')?.textContent).toBe('POST /api/auth')
     expect(Array.from(host.querySelectorAll('[data-diagram-edge-style]')).map(el => el.getAttribute('data-diagram-edge-style'))).toEqual(['dashed', 'success', 'error'])
