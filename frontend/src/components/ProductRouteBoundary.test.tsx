@@ -3,7 +3,8 @@ import React, { act, useEffect } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-const mocks = vi.hoisted(() => ({ member: vi.fn(), resolve: vi.fn(), observe: vi.fn(() => vi.fn()), cancel: vi.fn(), authValid: false, checkAuth: vi.fn().mockResolvedValue(undefined) }))
+const mocks = vi.hoisted(() => ({ member: vi.fn(), resolve: vi.fn(), observe: vi.fn(() => vi.fn()), cancel: vi.fn(), authValid: false, checkAuth: vi.fn().mockResolvedValue(undefined), apiPost: vi.fn().mockResolvedValue({ data: { message: 'Signed in.' } }) }))
+vi.mock('../services/api', () => ({ default: { post: mocks.apiPost } }))
 vi.mock('../services/desktopConnections', () => ({ desktopRequest: mocks.member }))
 vi.mock('../stores/useAuthStore', () => ({ useAuthStore: { getState: () => ({ checkAuth: mocks.checkAuth, isAuthenticated: mocks.authValid }) } }))
 vi.mock('../services/workspaceState', () => ({ workspaceStateApi: { get: vi.fn().mockResolvedValue({ version: 1, revision: 0, last: null, recent: [], destination: { surface: 'bullpen' } }) } }))
@@ -16,6 +17,7 @@ vi.mock('../utils/productUrlNavigation', () => ({ observeProductHistory: mocks.o
 vi.mock('../stores/useChatStore', () => ({ waitForChatStoreHydration: () => Promise.resolve() }))
 vi.mock('../stores/useProductSurfaceStore', () => ({ useProductSurfaceStore: { getState: () => ({ productSurface: 'bullpen', setProductSurface: vi.fn() }) } }))
 import { ProductRouteBoundary } from './ProductRouteBoundary'
+import { OAuthReturnCompletion } from './integrations/OAuthReturnCompletion'
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
 
 afterEach(() => { vi.clearAllMocks(); mocks.authValid = false; window.history.replaceState({}, '', '/'); delete window.electronAPI })
@@ -298,4 +300,35 @@ it('opens every account settings deep link without selecting a private workspace
     expect(mocks.resolve).not.toHaveBeenCalled()
     expect(mounts).toBe(1)
   } finally { await act(async () => root.unmount()); host.remove() }
+})
+
+it('keeps ?oauth_connect and ?github_connect across root redirects so sign-in completion runs (#5222)', async () => {
+  const { workspaceStateApi } = await import('../services/workspaceState')
+  const { useWorkspaceReturnStore } = await import('../stores/useWorkspaceReturnStore')
+  useWorkspaceReturnStore.setState({ account: undefined, ready: false, record: null })
+  const saved = { surface: 'work' as const, id: 'last', view: 'files' }
+  vi.mocked(workspaceStateApi.get).mockResolvedValueOnce({ version: 1, revision: 3, last: saved, recent: [saved] })
+  window.__APP_RUNTIME_CONFIG__ = { enabledProductSurfaces: ['work'] }
+  window.history.replaceState({}, '', '/?oauth_connect=ret_nonce_123')
+  mocks.resolve.mockResolvedValue(vi.fn())
+  const host = document.createElement('div'); document.body.append(host); const root = createRoot(host)
+  try {
+    await act(async () => root.render(<ProductRouteBoundary account="alice" allowedProducts={['work']}><OAuthReturnCompletion /></ProductRouteBoundary>))
+    expect(window.location.pathname).toBe('/projects/last')
+    expect(mocks.apiPost).toHaveBeenCalledWith('/api/oauth/complete', { state: 'ret_nonce_123' })
+    expect(new URLSearchParams(window.location.search).get('oauth_connect')).toBeNull()
+    expect(new URLSearchParams(window.location.search).get('view')).toBe('files')
+  } finally { await act(async () => root.unmount()); host.remove() }
+
+  // Fallback to defaultDestination when saved project is unavailable must preserve github_connect too.
+  useWorkspaceReturnStore.setState({ account: undefined, ready: false, record: null })
+  vi.mocked(workspaceStateApi.get).mockResolvedValueOnce({ version: 1, revision: 4, last: { surface: 'work', id: 'gone' }, recent: [], destination: { surface: 'work', id: 'fallback' } })
+  window.history.replaceState({}, '', '/?github_connect=gh_state_456')
+  mocks.resolve.mockRejectedValueOnce({ response: { status: 404 } }).mockResolvedValueOnce(vi.fn())
+  const host2 = document.createElement('div'); document.body.append(host2); const root2 = createRoot(host2)
+  try {
+    await act(async () => root2.render(<ProductRouteBoundary account="alice" allowedProducts={['work']}>Workspace</ProductRouteBoundary>))
+    expect(window.location.pathname).toBe('/projects/fallback')
+    expect(new URLSearchParams(window.location.search).get('github_connect')).toBe('gh_state_456')
+  } finally { await act(async () => root2.unmount()); host2.remove() }
 })

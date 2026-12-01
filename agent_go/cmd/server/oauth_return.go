@@ -39,6 +39,7 @@ type oauthReturn struct {
 	kind    string
 	code    string
 	created time.Time
+	timer   *time.Timer
 }
 
 var oauthReturns = struct {
@@ -165,7 +166,11 @@ func holdOAuthReturn(w http.ResponseWriter, r *http.Request, state, person, kind
 	oauthReturns.Lock()
 	for key, held := range oauthReturns.m {
 		if time.Since(held.created) > oauthReturnTTL {
+			if held.timer != nil {
+				held.timer.Stop()
+			}
 			delete(oauthReturns.m, key)
+			log.Printf("[OAUTH_RETURN] kind=%s event=expired reason=never_completed", held.kind)
 			continue
 		}
 		if held.state == state {
@@ -174,7 +179,18 @@ func holdOAuthReturn(w http.ResponseWriter, r *http.Request, state, person, kind
 			return
 		}
 	}
-	oauthReturns.m[completionNonce] = &oauthReturn{state: state, person: oauthReturnPerson(person), kind: kind, code: code, created: time.Now()}
+	entry := &oauthReturn{state: state, person: oauthReturnPerson(person), kind: kind, code: code, created: time.Now()}
+	entry.timer = time.AfterFunc(oauthReturnTTL, func() {
+		oauthReturns.Lock()
+		if oauthReturns.m[completionNonce] == entry {
+			delete(oauthReturns.m, completionNonce)
+			oauthReturns.Unlock()
+			log.Printf("[OAUTH_RETURN] kind=%s event=expired reason=never_completed", entry.kind)
+			return
+		}
+		oauthReturns.Unlock()
+	})
+	oauthReturns.m[completionNonce] = entry
 	oauthReturns.Unlock()
 	log.Printf("[OAUTH_RETURN] kind=%s event=held", kind)
 	http.Redirect(w, r, "/?"+oauthReturnParam+"="+url.QueryEscape(completionNonce), http.StatusFound)
@@ -189,11 +205,19 @@ func takeOAuthReturn(token, person string) (*oauthReturn, error) {
 	defer oauthReturns.Unlock()
 	held := oauthReturns.m[token]
 	if held != nil && time.Since(held.created) > oauthReturnTTL {
+		if held.timer != nil {
+			held.timer.Stop()
+		}
 		delete(oauthReturns.m, token)
+		log.Printf("[OAUTH_RETURN] kind=%s event=expired reason=never_completed", held.kind)
 		held = nil
 	}
 	if held == nil {
+		log.Printf("[OAUTH_RETURN] event=refused reason=expired_or_unknown")
 		return nil, errors.New("This sign-in has expired or was already finished. Start it again.")
+	}
+	if held.timer != nil {
+		held.timer.Stop()
 	}
 	delete(oauthReturns.m, token)
 	if person == "" || held.person != person {
@@ -212,6 +236,7 @@ func (api *StreamingAPI) handleOAuthReturnComplete(w http.ResponseWriter, r *htt
 	w.Header().Set("Cache-Control", "no-store")
 	claims := GetUserFromContext(r.Context())
 	if claims == nil || strings.TrimSpace(claims.UserID) == "" || claims.AccessToken != nil {
+		log.Printf("[OAUTH_RETURN] event=refused reason=unauthenticated")
 		writeAgentProfileError(w, http.StatusForbidden, "Sign in to AgentWorks in this browser to finish connecting.")
 		return
 	}
@@ -219,6 +244,7 @@ func (api *StreamingAPI) handleOAuthReturnComplete(w http.ResponseWriter, r *htt
 		State string `json:"state"`
 	}
 	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<10)).Decode(&body) != nil || strings.TrimSpace(body.State) == "" {
+		log.Printf("[OAUTH_RETURN] event=refused reason=invalid_state")
 		writeAgentProfileError(w, http.StatusBadRequest, "This sign-in link is not valid. Start it again.")
 		return
 	}
@@ -231,6 +257,7 @@ func (api *StreamingAPI) handleOAuthReturnComplete(w http.ResponseWriter, r *htt
 	case oauthReturnGmail:
 		email, err := api.finishGmailOAuth(r.Context(), r, held.state, held.code)
 		if err != nil {
+			log.Printf("[OAUTH_RETURN] kind=%s event=failed reason=gmail_finish err=%v", held.kind, err)
 			writeAgentProfileError(w, http.StatusBadRequest, "Google sign-in could not finish: "+err.Error())
 			return
 		}
@@ -238,24 +265,30 @@ func (api *StreamingAPI) handleOAuthReturnComplete(w http.ResponseWriter, r *htt
 		if email != "" {
 			message = "Google account " + email + " connected."
 		}
+		log.Printf("[OAUTH_RETURN] kind=%s event=completed", held.kind)
 		writeAgentProfileJSON(w, http.StatusOK, map[string]any{"connected": true, "message": message})
 	default:
 		oauthFlowsMu.RLock()
 		flow := oauthFlows[held.state]
 		oauthFlowsMu.RUnlock()
 		if flow == nil {
+			log.Printf("[OAUTH_RETURN] kind=%s event=refused reason=flow_expired", held.kind)
 			writeAgentProfileError(w, http.StatusGone, "This sign-in took too long and expired. Start it again.")
 			return
 		}
 		result := deliverOAuthFlowCode(r.Context(), flow, held.code)
 		switch {
 		case result.failure != "":
+			log.Printf("[OAUTH_RETURN] kind=%s event=failed reason=identity_check", held.kind)
 			writeAgentProfileError(w, http.StatusBadRequest, "Sign-in could not finish: "+result.failure)
 		case !result.accepted:
+			log.Printf("[OAUTH_RETURN] kind=%s event=refused reason=already_finished", held.kind)
 			writeAgentProfileError(w, http.StatusConflict, "This sign-in was already finished. Start it again if the app still needs a sign-in.")
 		case result.checking:
+			log.Printf("[OAUTH_RETURN] kind=%s event=completed status=checking", held.kind)
 			writeAgentProfileJSON(w, http.StatusAccepted, map[string]any{"connected": false, "message": "Still checking this account. Its status updates in the app when it is done."})
 		default:
+			log.Printf("[OAUTH_RETURN] kind=%s event=completed", held.kind)
 			writeAgentProfileJSON(w, http.StatusOK, map[string]any{"connected": true, "message": "Signed in. The app's tools are being set up."})
 		}
 	}

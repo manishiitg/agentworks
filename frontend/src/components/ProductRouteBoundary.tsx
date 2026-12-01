@@ -22,6 +22,23 @@ import { hasQueuedTeammateAgent, retargetQueuedTeammateAgent } from '../products
 import { unregisterRemoteProject } from '../utils/remoteSessions'
 const ChatMessagePage = lazy(() => import('./chat/ChatMessagePage').then(module => ({ default: module.ChatMessagePage })))
 
+// Root sign-in callback query params are consumed by AppWorkspace (OAuthReturnCompletion,
+// GitHubConnectCompletion) after this boundary finishes resolving '/'. Keep them across
+// replaceState rewrites so a saved/default project redirect never drops them (#5222).
+const ROOT_CALLBACK_PARAMS = ['oauth_connect', 'github_connect'] as const
+function withPreservedRootCallbacks(targetPath: string, currentSearch: string): string {
+  if (!currentSearch) return targetPath
+  const current = new URLSearchParams(currentSearch)
+  const keep = ROOT_CALLBACK_PARAMS.filter(key => current.has(key))
+  if (!keep.length) return targetPath
+  const url = new URL(targetPath, window.location.origin)
+  for (const key of keep) {
+    const value = current.get(key)
+    if (value !== null) url.searchParams.set(key, value)
+  }
+  return `${url.pathname}${url.search}${url.hash}`
+}
+
 type Status = 'loading' | 'ready' | 'disabled' | 'unavailable' | 'error'
 export function ProductRouteBoundary({ children, account, allowedProducts }: { children: ReactNode; account?: string; allowedProducts?: string[] | null }) {
   useEffect(installWorkspaceStateFlush, [])
@@ -149,7 +166,7 @@ export function ProductRouteBoundary({ children, account, allowedProducts }: { c
         if (controller.signal.aborted) return
         activate()
         useWorkspaceReturnStore.setState({ restore: null, note: 'Your last workspace is no longer available. Choose another workspace.' })
-        window.history.replaceState({}, '', productRoutePath(defaultDestination)); finish('ready'); return
+        window.history.replaceState({}, '', withPreservedRootCallbacks(productRoutePath(defaultDestination), window.location.search)); finish('ready'); return
       }
       await waitForChatStoreHydration()
       if (controller.signal.aborted) return
@@ -167,7 +184,7 @@ export function ProductRouteBoundary({ children, account, allowedProducts }: { c
           const layout = explicitPanel && saved.layout ? { ...saved.layout, panel_open: true, focused_pane: 'preview' as const } : saved.layout
           useWorkspaceReturnStore.setState({ restore: ['agentworks', 'work'].includes(saved.surface) ? { ...saved, view: destination.view, layout } : null })
         }
-        window.history.replaceState({}, '', productRoutePath(destination))
+        window.history.replaceState({}, '', withPreservedRootCallbacks(productRoutePath(destination), window.location.search))
         finish('ready')
       } catch (error) {
         const code = (error as { response?: { status?: number } })?.response?.status
@@ -176,7 +193,7 @@ export function ProductRouteBoundary({ children, account, allowedProducts }: { c
           if (controller.signal.aborted) return
           activate()
           useWorkspaceReturnStore.setState({ restore: null, note: 'Your last workspace is no longer available. Choose another workspace.' })
-          window.history.replaceState({}, '', productRoutePath(defaultDestination)); finish('ready'); return
+          window.history.replaceState({}, '', withPreservedRootCallbacks(productRoutePath(defaultDestination), window.location.search)); finish('ready'); return
         }
         throw error
       }
