@@ -49,6 +49,17 @@ export async function listProjectSideChats(
   return [...await request]
 }
 
+export function peekProjectSideChats(
+  profileId: string,
+  projectId: string,
+  withMain = false,
+): AgentProfileSideChat[] | null {
+  const identity = captureChatIdentity()
+  if (cacheIdentity !== identity) return null
+  const cached = entries.get(`${profileId}:${projectId}:${withMain ? 1 : 0}`)
+  return cached ? [...cached.rows] : null
+}
+
 export function clearSideChatListCache() {
   cacheIdentity = -1
   entries.clear()

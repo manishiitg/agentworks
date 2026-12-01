@@ -2,7 +2,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { agentApi } from '../../services/api'
 import type { AgentProfileSideChat } from '../../services/api-types'
 import { invalidateChatIdentity } from '../../utils/chatIdentity'
-import { clearSideChatListCache, listProjectSideChats } from './sideChatListCache'
+import { clearSideChatListCache, listProjectSideChats, peekProjectSideChats } from './sideChatListCache'
 
 const chat = (key: string): AgentProfileSideChat => ({
   conversation_key: key,
@@ -53,7 +53,9 @@ it('isolates cached entries across chat identity changes', async () => {
     .mockResolvedValueOnce([chat('account-b')])
 
   expect(await listProjectSideChats('work', 'proj-1', true)).toEqual([chat('account-a')])
+  expect(peekProjectSideChats('work', 'proj-1', true)).toEqual([chat('account-a')])
   invalidateChatIdentity()
+  expect(peekProjectSideChats('work', 'proj-1', true)).toBeNull()
   expect(await listProjectSideChats('work', 'proj-1', true)).toEqual([chat('account-b')])
   expect(spy).toHaveBeenCalledTimes(2)
 })
