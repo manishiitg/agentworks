@@ -574,6 +574,7 @@ export function useWorkChatTab(
           agentProfileId: product.profileId,
           agentProfileVersion: product.profileVersion,
           agentProfileWorkspace: target.workspacePath,
+          agentProfileFilesPath: target.filesPath,
           agentProfileProjectId: target.id,
           agentProfileProjectTitle: target.title,
           agentProfileProjectIcon: target.identity?.icon,
@@ -655,6 +656,7 @@ export function useWorkChatTab(
     // Copying the Crew's model here put a Codex engine under a Claude label (PLAT-872-75).
     const metadata = {
       agentProfileWorkspace: session.workspacePath,
+      agentProfileFilesPath: session.filesPath,
       agentProfileProjectTitle: session.title,
       agentProfileProjectIcon: session.identity?.icon,
       agentProfileIdentityName: session.identity?.name,
@@ -760,6 +762,7 @@ function workProjectChatSeed(session: WorkSession, profileId: string) {
       mode: 'multi-agent' as const,
       agentProfileId: profileId,
       agentProfileWorkspace: session.workspacePath,
+      agentProfileFilesPath: session.filesPath,
       agentProfileProjectId: session.id,
       agentProfileProjectTitle: session.title,
       agentProfileProjectIcon: session.identity?.icon,

@@ -413,6 +413,7 @@ export interface ChatTab {
     agentProfileId?: string
     agentProfileVersion?: number
     agentProfileWorkspace?: string
+    agentProfileFilesPath?: string
     agentProfileProjectId?: string
     agentProfileProjectTitle?: string
     agentProfileProjectIcon?: string
