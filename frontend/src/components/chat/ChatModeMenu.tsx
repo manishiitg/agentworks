@@ -7,6 +7,7 @@ import api, { workFolderApi } from '../../services/api'
 import type { ChatAccessMode, ChatMessageLimitView, ChatReplyStyle, ChatUnrelatedTask, WorkFolderGrant } from '../../services/api-types'
 import { useWorkflowStore } from '../../stores/useWorkflowStore'
 import { useChatStore } from '../../stores/useChatStore'
+import { TID } from '../../testids'
 
 // The chat's mode beside the model (#3885): how this chat works (Auto, Auto-review, Plan, Goal). What it can reach is the
 // project's access, set in Folders on this Mac (owner, 26 Nov: "access is at project level.. mode is chat level"); the
@@ -211,7 +212,7 @@ export function ChatModeMenu({ sessionId, projectId, plan, planReady, onPlanTogg
 
   const planChip = current === 'plan' ? (planReady ? 'Plan ready' : 'Plan') : ''
   return <span className="inline-flex items-center gap-0.5"><Menu.Root modal={false} open={open} onOpenChange={next => { setOpen(next); if (!next) setLimitOpen(false) }}>
-    <Menu.Trigger type="button" data-testid="plan-mode-chip" aria-pressed={plan?.on} aria-label={`Mode: ${row.label}. ${row.detail}`} title={`${row.label}: ${row.detail}${plan ? ' Shift+Tab switches Plan.' : ''}`} className={`${chipClass} ${current === 'plan' ? 'bg-sky-500/12 text-sky-700 hover:bg-sky-500/20 hover:text-sky-800 dark:text-sky-400 dark:hover:text-sky-300' : ''}`}>
+    <Menu.Trigger type="button" data-testid={TID.COMPOSER_MODE_CHIP} data-mode={current} aria-pressed={plan?.on} aria-label={`Mode: ${row.label}. ${row.detail}`} title={`${row.label}: ${row.detail}${plan ? ' Shift+Tab switches Plan.' : ''}`} className={`${chipClass} ${current === 'plan' ? 'bg-sky-500/12 text-sky-700 hover:bg-sky-500/20 hover:text-sky-800 dark:text-sky-400 dark:hover:text-sky-300' : ''}`}>
       {current === 'plan' && <ListChecks className="h-3 w-3" aria-hidden="true" />}
       {goalChip
         ? <span className="font-medium text-emerald-700 dark:text-emerald-400" data-testid="chat-mode-goal-chip">{goalChip}</span>

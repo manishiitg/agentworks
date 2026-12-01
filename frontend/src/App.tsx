@@ -43,6 +43,7 @@ declare global {
 }
 
 import { apiLogEntries, summarizeApiTimings } from './utils/apiTiming'
+import { installCaptureMode } from './utils/captureMode'
 import { useWorkspaceReturnStore } from './stores/useWorkspaceReturnStore'
 
 const queryClient = new QueryClient();
@@ -819,6 +820,7 @@ function AppWorkspace() {
 
 function App() {
   const setProductSurface = useProductSurfaceStore(state => state.setProductSurface)
+  useEffect(() => installCaptureMode(), [])
   useEffect(() => {
     const params = new URLSearchParams(window.location.search)
     if (!params.has('laptop_setup')) return

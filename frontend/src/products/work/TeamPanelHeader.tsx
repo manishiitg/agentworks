@@ -2,6 +2,7 @@ import { ChevronRight, Globe, Loader2, Sparkles } from 'lucide-react'
 import { useState } from 'react'
 import { Avatar } from '../../components/ui/Avatar'
 import type { TeamTabView, TeamReachableAgent } from './teamApi'
+import { TID } from '../../testids'
 
 type HeaderView = { team: Pick<TeamTabView['team'], 'on' | 'name'>; shared_in?: string; people: TeamTabView['people']; reachable?: Pick<TeamReachableAgent, 'activity' | 'kind'>[]; online_projects?: TeamTabView['online_projects']; catch_up?: TeamTabView['catch_up'] }
 
@@ -23,12 +24,12 @@ export function TeamPanelHeader({view,connection,fallback='Team',selectedPerson,
     ? `Catch me up · ${catchUpCount} teammate ${catchUpCount===1?'agent':'agents'} worked since your last catch-up`
     : 'Catch me up on Team activity'
  const toggle=()=>{setMore(false);(onToggle||onOpen)?.()}
- const avatar=(person:HeaderView['people'][number])=><button key={person.user_id} type="button" title={person.presence?.line?`${person.name} · ${person.presence.line}`:person.name} aria-label={`Show ${person.name}'s agents`} aria-pressed={selectedPerson===person.user_id} onClick={()=>onPersonSelect?.(selectedPerson===person.user_id?undefined:person.user_id)} style={{width:20,height:20,minWidth:20,minHeight:20,padding:0}} className={`relative inline-flex shrink-0 items-center justify-center rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${selectedPerson===person.user_id?'ring-2 ring-primary':''}`}>
+ const avatar=(person:HeaderView['people'][number])=><button key={person.user_id} type="button" data-testid={TID.TEAM_MEMBER} data-id={person.user_id} data-selected={selectedPerson===person.user_id?'true':undefined} title={person.presence?.line?`${person.name} · ${person.presence.line}`:person.name} aria-label={`Show ${person.name}'s agents`} aria-pressed={selectedPerson===person.user_id} onClick={()=>onPersonSelect?.(selectedPerson===person.user_id?undefined:person.user_id)} style={{width:20,height:20,minWidth:20,minHeight:20,padding:0}} className={`relative inline-flex shrink-0 items-center justify-center rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${selectedPerson===person.user_id?'ring-2 ring-primary':''}`}>
   <Avatar {...person} name={person.name} connection={connection} className="h-4 w-4 shrink-0 aspect-square border border-background leading-none text-[8px]"/>
   {person.presence?.online&&<span role="img" aria-label="Mac online" className="absolute -bottom-px -right-px h-1.5 w-1.5 rounded-full border border-background bg-emerald-500"/>}
  </button>
  return <div className="relative flex min-w-0 items-center gap-1.5 px-1 py-1" title={`${people.length} people: ${names}`}>
-  <button type="button" onClick={onName||toggle} aria-expanded={!onName&&onToggle?expanded:undefined} title={onName?`Open ${view.team.name||'Team'}`:view.team.name||'Team'} className="min-w-0 truncate text-left text-xs font-medium hover:text-primary">{view.team.name||'Team'}</button>
+  <button type="button" data-testid={!onToggle ? TID.CONTEXT_TEAM : undefined} data-state={expanded?'open':'closed'} onClick={onName||toggle} aria-expanded={!onName&&onToggle?expanded:undefined} title={onName?`Open ${view.team.name||'Team'}`:view.team.name||'Team'} className="min-w-0 truncate text-left text-xs font-medium hover:text-primary">{view.team.name||'Team'}</button>
   {people.length>0&&<span role="group" aria-label="Team people" className="inline-flex shrink-0 items-center -space-x-1">
    {people.slice(0,3).map(avatar)}
    {people.length>3&&<button type="button" aria-label="More Team people" aria-expanded={more} onClick={()=>setMore(!more)} className="pl-1.5 text-[10px] text-muted-foreground">+{people.length-3}</button>}
@@ -43,7 +44,7 @@ export function TeamPanelHeader({view,connection,fallback='Team',selectedPerson,
    {onCatchUp&&<button type="button" aria-label="Catch me up" title={catchUpTitle} onClick={onCatchUp} className="inline-flex h-5 items-center justify-center gap-0.5 rounded px-1 text-muted-foreground hover:bg-muted hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
     {catchUpBusy?<Loader2 aria-hidden="true" className="h-3 w-3 animate-spin text-primary"/>:<Sparkles aria-hidden="true" className={`h-3 w-3 ${catchUpBadge?.has_summary?'text-primary':''}`}/>}
    </button>}
-   <button type="button" aria-label={expanded?'Collapse Team':'Expand Team'} aria-expanded={expanded} onClick={toggle} className="inline-flex shrink-0 items-center gap-1 text-[10px] text-muted-foreground">{working>0&&<span>{working} working</span>}{needsCount>0&&<span className="text-amber-700 dark:text-amber-300">· {needsCount} Needs you</span>}{onToggle&&<ChevronRight aria-hidden="true" className={`h-3 w-3 ${expanded?'rotate-90':''}`}/>}</button>
+   <button type="button" data-testid={onToggle ? TID.CONTEXT_TEAM : undefined} data-state={expanded?'open':'closed'} aria-label={expanded?'Collapse Team':'Expand Team'} aria-expanded={expanded} onClick={toggle} className="inline-flex shrink-0 items-center gap-1 text-[10px] text-muted-foreground">{working>0&&<span>{working} working</span>}{needsCount>0&&<span className="text-amber-700 dark:text-amber-300">· {needsCount} Needs you</span>}{onToggle&&<ChevronRight aria-hidden="true" className={`h-3 w-3 ${expanded?'rotate-90':''}`}/>}</button>
   </div>
   {more&&<div role="group" aria-label="More Team people" className="absolute left-0 top-full z-20 flex flex-wrap gap-2 rounded-lg border border-border bg-popover p-2">{people.slice(3).map(avatar)}</div>}
  </div>

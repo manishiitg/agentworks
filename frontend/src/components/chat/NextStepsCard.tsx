@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom'
 import { ListChecks, X } from 'lucide-react'
 import { useChatStore } from '../../stores/useChatStore'
 import { currentNextStepsEvent, nextStepsOf, type NextOption, type NextSteps } from '../../utils/nextSteps'
+import { TID } from '../../testids'
 
 // Summary and next steps (owner, 26 Nov, like Claude Desktop): the agent's last reply ended with a short summary, one
 // question and two or three answers. Shown after that reply in the chat, scrolling with it like Claude Desktop's (owner,
@@ -66,7 +67,7 @@ export function NextStepsCard({ steps, onPick, onDismiss, onTurnOff, onTurnOn, s
     {onTurnOn && <button type="button" onClick={() => { setOff(false); onTurnOn() }} data-testid="next-steps-undo-off"
       className="rounded px-1 text-foreground underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">Undo</button>}
   </p>
-  return <section aria-label="Summary and next steps" data-testid="next-steps-card"
+  return <section aria-label="Summary and next steps" data-testid={TID.NEXT_STEPS_CARD}
     className="my-3 rounded-xl border border-border bg-background px-3.5 py-3 text-sm shadow-sm">
     <div className="flex items-start gap-2">
       <div className="min-w-0 flex-1 space-y-2">
@@ -90,7 +91,7 @@ export function NextStepsCard({ steps, onPick, onDismiss, onTurnOff, onTurnOn, s
           const look = mode === 'goal'
             ? (first ? 'border-success bg-success text-success-foreground hover:bg-success/90' : 'border-success/40 bg-success/10 text-success hover:bg-success/15')
             : 'border-border bg-background text-foreground hover:bg-muted'
-          return <button key={`${mode}:${objective}`} type="button" onClick={() => onPick(option)} data-testid={`next-steps-option-${index}`} data-mode={mode}
+          return <button key={`${mode}:${objective}`} type="button" onClick={() => onPick(option)} data-testid={TID.NEXT_STEPS_OPTION} data-index={String(index)} data-mode={mode}
             title={`${mode === 'goal' ? 'Start as a goal' : 'Plan first'}: ${objective}${first ? ` (${isMac ? '⌘' : 'Ctrl'}+Enter)` : ''}`}
             className={`inline-flex min-w-0 max-w-[22rem] flex-col items-start gap-px rounded-lg border px-3 py-1.5 text-left text-[13px] ${look} ${focus}`}>
             <span className="inline-flex items-center gap-1.5 font-semibold">
@@ -100,7 +101,7 @@ export function NextStepsCard({ steps, onPick, onDismiss, onTurnOff, onTurnOn, s
             <span className="max-w-full truncate text-[11.5px] opacity-80">{objective}</span>
           </button>
         }
-        return <button key={option.text} type="button" onClick={() => onPick(option)} data-testid={`next-steps-option-${index}`}
+        return <button key={option.text} type="button" onClick={() => onPick(option)} data-testid={TID.NEXT_STEPS_OPTION} data-index={String(index)}
           title={first ? `Send "${option.text}" (${isMac ? '⌘' : 'Ctrl'}+Enter)` : `Send "${option.text}"`}
           className={`inline-flex max-w-full items-center gap-1.5 rounded-lg px-3 py-1.5 text-[13px] ${focus} ${first ? 'bg-foreground text-background hover:bg-foreground/90' : 'bg-muted text-foreground hover:bg-muted/70'}`}>
           <span className="truncate">{option.text}</span>

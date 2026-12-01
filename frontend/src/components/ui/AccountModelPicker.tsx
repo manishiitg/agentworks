@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react'
 import { ChevronDown, ChevronRight, Search } from 'lucide-react'
 import { cn } from '../../lib/utils'
 import type { DynamicModelEntry } from '../../services/llm-config-api'
+import { TID } from '../../testids'
 
 interface AccountModelPickerProps {
   models: DynamicModelEntry[]
@@ -53,6 +54,8 @@ export function AccountModelPicker({ models, selectedModelId, onSelect, selectio
         <Search className="absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
         <input
           type="text"
+          name="model-search"
+          aria-label="Search models"
           value={search}
           onChange={event => setSearch(event.target.value)}
           placeholder="Search models"
@@ -76,6 +79,9 @@ export function AccountModelPicker({ models, selectedModelId, onSelect, selectio
                 <div key={family.name} className={cn('border-t border-border first:border-t-0', selected && 'bg-primary/5')}>
                   <button
                     type="button"
+                    data-testid={single ? TID.MODEL_OPTION : undefined}
+                    data-id={single ? family.variants[0].model_id : undefined}
+                    data-selected={single && selected ? 'true' : undefined}
                     disabled={single && selectionDisabled}
                     aria-expanded={single ? undefined : open}
                     onClick={() => single ? onSelect(family.variants[0].model_id) : setOpenFamily(open ? undefined : family.name)}
@@ -94,6 +100,9 @@ export function AccountModelPicker({ models, selectedModelId, onSelect, selectio
                         <button
                           key={model.model_id}
                           type="button"
+                          data-testid={TID.MODEL_OPTION}
+                          data-id={model.model_id}
+                          data-selected={model.model_id === selectedModelId ? 'true' : undefined}
                           disabled={selectionDisabled}
                           aria-pressed={model.model_id === selectedModelId}
                           onClick={() => onSelect(model.model_id)}

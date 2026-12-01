@@ -1,9 +1,11 @@
 import type { ReactNode } from 'react'
 import { ArrowLeft, ChevronRight, List, Search, type LucideIcon } from 'lucide-react'
+import { TID } from '../../testids'
 export function WorkspaceContextCard({ children, title, summary, subtle = false, onFullMenu, onBack, footerContent, endContent, toolsAtTop = false }: { children: ReactNode; title?: string; summary?: string; subtle?: boolean; onFullMenu?: () => void; onBack?: () => void; footerContent?: ReactNode; endContent?: ReactNode; toolsAtTop?: boolean }) {
   const toolsSearch = (
     <button
       type="button"
+      data-testid={TID.CONTEXT_ALL_TOOLS}
       aria-label={toolsAtTop ? 'Search all tools' : 'All tools'}
       onClick={() => window.dispatchEvent(new CustomEvent('open-quick-switcher', { detail: { query: '@panels ' } }))}
       className="flex min-h-8 min-w-0 flex-1 items-center gap-1.5 rounded px-1 text-xs text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
@@ -19,6 +21,8 @@ export function WorkspaceContextCard({ children, title, summary, subtle = false,
     <div className="flex h-full min-h-0 flex-col p-3 sm:p-4">
       <aside
         aria-label="Workspace context"
+        data-testid={TID.CONTEXT_PANEL}
+        data-state="open"
         data-theme-surface="panel"
         data-workspace-context-card
         className={`flex max-h-full min-h-0 flex-col gap-2 overflow-hidden rounded-2xl border border-border p-3 shadow-sm bg-surface-panel text-card-foreground ${subtle ? 'shadow-none' : ''}`}
@@ -39,7 +43,7 @@ export function WorkspaceContextCard({ children, title, summary, subtle = false,
         {!toolsAtTop && <footer className="shrink-0 border-t border-border pt-2">
           <div className="flex items-center gap-3">
             {toolsSearch}
-            {onFullMenu && <button type="button" aria-label="Full menu" onClick={onFullMenu} className="flex min-h-8 shrink-0 items-center gap-1.5 rounded px-1 text-xs text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+            {onFullMenu && <button type="button" data-testid={TID.CONTEXT_FULL_MENU} aria-label="Full menu" onClick={onFullMenu} className="flex min-h-8 shrink-0 items-center gap-1.5 rounded px-1 text-xs text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
               <List className="h-3.5 w-3.5 shrink-0"/><span className="whitespace-nowrap text-left">Full menu</span><ChevronRight className="h-3 w-3"/>
             </button>}
           </div>
@@ -87,6 +91,7 @@ export function WorkspaceContextRow({
   hint,
   attention = false,
   active = false,
+  testId,
 }: {
   icon: LucideIcon
   children: ReactNode
@@ -95,10 +100,12 @@ export function WorkspaceContextRow({
   hint?: string
   attention?: boolean
   active?: boolean
+  testId?: string
 }) {
   return (
     <button
       type="button"
+      data-testid={testId}
       onClick={onClick}
       title={hint}
       aria-current={active ? 'page' : undefined}

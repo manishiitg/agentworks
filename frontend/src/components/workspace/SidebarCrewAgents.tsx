@@ -270,7 +270,7 @@ export function SidebarCrewAgents({ projectId, popup = false, reordering = false
     const nestTargets = !agent.ownerId && !agent.isDefault && agent.key && agent.actions?.forkParent
       ? shown.filter(candidate => canNestUnder(agent.key!, candidate).ok)
       : undefined
-    return <AgentRow key={agent.tabId} agent={dropTarget(agent)} status={status(agent)} pairJoin={pairJoinFor(agent)} active={agent.tabId === activeTabId}
+    return <AgentRow key={agent.tabId} projectId={projectId} agent={dropTarget(agent)} status={status(agent)} pairJoin={pairJoinFor(agent)} active={agent.tabId === activeTabId}
       dragging={dragging} onDrag={key => { setDragging(key); setDropOn('') }} popup={popup} reordering={reordering}
       person={agent.ownerId ? (agent.owner || 'Teammate') : undefined}
       groupMenu={isRoot ? moveMenu(agent) : forkMenu(agent)}
@@ -411,7 +411,7 @@ export function SidebarCrewAgents({ projectId, popup = false, reordering = false
 
   function closedRow(agent: CrewClosedAgent) {
     return <div key={agent.key} {...agentRowThemeProps(null, false)} className="group relative rounded-md">
-      <AgentRowLine name={agent.name} title={agent.purpose} person={agent.owner} inTeam={agent.owner ? undefined : { on: agent.inTeam, share: agent.teamShare }} state={null} onClick={() => { void agent.open(); closeDrawer(); onClosedOpened?.() }} />
+      <AgentRowLine agentId={agent.key} projectId={projectId} name={agent.name} title={agent.purpose} person={agent.owner} inTeam={agent.owner ? undefined : { on: agent.inTeam, share: agent.teamShare }} state={null} onClick={() => { void agent.open(); closeDrawer(); onClosedOpened?.() }} />
     </div>
   }
 }
@@ -428,7 +428,7 @@ function rowDropMode(clientY: number, rect: { top: number; height: number }, can
   return canReorder ? 'before' : null
 }
 
-function AgentRow({ agent, status, pairJoin, active, dragging, onDrag, popup, reordering, onSelect, person, groupMenu, canNest, onNest, nestTargets, onNestUnder }: { popup: boolean; reordering: boolean; onSelect: (tabId: string) => void; agent: CrewAgentRow; status: string; pairJoin?: 'live' | 'offline'; active: boolean; dragging: string | null; onDrag: (key: string | null) => void; person?: string; groupMenu?: (done: () => void) => ReactNode; canNest?: (fromKey: string) => NestCheck; onNest?: (fromKey: string) => void; nestTargets?: CrewAgentRow[]; onNestUnder?: (target: CrewAgentRow) => void }) {
+function AgentRow({ projectId, agent, status, pairJoin, active, dragging, onDrag, popup, reordering, onSelect, person, groupMenu, canNest, onNest, nestTargets, onNestUnder }: { projectId: string; popup: boolean; reordering: boolean; onSelect: (tabId: string) => void; agent: CrewAgentRow; status: string; pairJoin?: 'live' | 'offline'; active: boolean; dragging: string | null; onDrag: (key: string | null) => void; person?: string; groupMenu?: (done: () => void) => ReactNode; canNest?: (fromKey: string) => NestCheck; onNest?: (fromKey: string) => void; nestTargets?: CrewAgentRow[]; onNestUnder?: (target: CrewAgentRow) => void }) {
   const state = useAgentMenuState(agent.tabId, agent.activity)
   // An idle row shows when it was last active, from the active-session list the app already holds (nothing new is read).
   const lastActivity = useChatStore(store => {
@@ -487,7 +487,7 @@ function AgentRow({ agent, status, pairJoin, active, dragging, onDrag, popup, re
       }
       onDrag(null)
     } : undefined}>
-      <AgentRowLine name={agent.name} person={person} inTeam={agent.ownerId ? undefined : { on: agent.inTeam, share: agent.teamShare }} setup={agent.info?.setup && { ...agent.info.setup, reach: '' }}
+      <AgentRowLine agentId={agent.key || agent.tabId} projectId={projectId} name={agent.name} person={person} inTeam={agent.ownerId ? undefined : { on: agent.inTeam, share: agent.teamShare }} setup={agent.info?.setup && { ...agent.info.setup, reach: '' }}
         place={agent.place} status={status} pairJoin={pairJoin} lastAt={lastAt} provider={provider} state={state} asking={agent.asking} active={active} grip={reordering && !!agent.actions?.orderKey} onClick={() => onSelect(agent.tabId)} />
     {dragging && dragging !== targetKey && (dropState.mode === 'nest' || dropState.mode === 'refuse') && <span
       className={`pointer-events-none absolute right-1.5 top-1/2 -translate-y-1/2 rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${dropState.mode === 'nest' ? 'bg-primary text-primary-foreground' : 'bg-destructive text-destructive-foreground'}`}>

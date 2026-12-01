@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { ArrowDown, ArrowUp, BookOpen, Check, Import, Layers, ListPlus, MoreHorizontal, Plus, Pin, PinOff, Trash2 } from 'lucide-react'
+import { TID } from '../../testids'
 
 export interface SectionMenuOption {
   id: string
@@ -8,7 +9,7 @@ export interface SectionMenuOption {
 }
 
 /** Reorders personal navigation shortcuts, never the Crew or its agents. */
-export function PinnedCrewOrderMenu({ name, pinned, onTogglePin, onMoveUp, onMoveDown, onNewAgent, onImportLocalChat, onDiscoverSkills, onRemoveOnlineCopy, sections, currentSectionId, onMoveToSection, onCreateSectionForProject }: { name: string; pinned?: boolean; onTogglePin?: () => void; onMoveUp?: () => void; onMoveDown?: () => void; onNewAgent?: () => void; onImportLocalChat?: () => void; onDiscoverSkills?: () => void; onRemoveOnlineCopy?: () => void; sections?: readonly SectionMenuOption[]; currentSectionId?: string | null; onMoveToSection?: (sectionId: string | null) => void; onCreateSectionForProject?: () => void }) {
+export function PinnedCrewOrderMenu({ projectId, name, pinned, onTogglePin, onMoveUp, onMoveDown, onNewAgent, onImportLocalChat, onDiscoverSkills, onRemoveOnlineCopy, sections, currentSectionId, onMoveToSection, onCreateSectionForProject }: { projectId?: string; name: string; pinned?: boolean; onTogglePin?: () => void; onMoveUp?: () => void; onMoveDown?: () => void; onNewAgent?: () => void; onImportLocalChat?: () => void; onDiscoverSkills?: () => void; onRemoveOnlineCopy?: () => void; sections?: readonly SectionMenuOption[]; currentSectionId?: string | null; onMoveToSection?: (sectionId: string | null) => void; onCreateSectionForProject?: () => void }) {
   const trigger = useRef<HTMLButtonElement>(null)
   const panel = useRef<HTMLDivElement>(null)
   const [position, setPosition] = useState<{ top: number; left: number } | null>(null)
@@ -49,7 +50,7 @@ export function PinnedCrewOrderMenu({ name, pinned, onTogglePin, onMoveUp, onMov
   }, [position])
   const hasSectionActions = Boolean(onMoveToSection || onCreateSectionForProject)
   return <>
-    <button ref={trigger} type="button" title="Project actions" aria-label={`Actions for ${name}`} aria-haspopup="dialog" aria-expanded={!!position}
+    <button ref={trigger} type="button" data-testid={TID.SIDEBAR_PROJECT_ACTIONS} data-id={projectId} title="Project actions" aria-label={`Actions for ${name}`} aria-haspopup="dialog" aria-expanded={!!position}
       className="mr-1 flex h-8 w-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:opacity-0 md:group-hover/crew:opacity-100 md:group-focus-within/crew:opacity-100"
       onClick={() => {
         if (position) { setPosition(null); return }

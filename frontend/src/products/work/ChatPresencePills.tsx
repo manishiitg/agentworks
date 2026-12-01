@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Avatar } from '../../components/ui/Avatar'
 import { crewChatPresence, crewPairManage, type ChatPresencePerson, type TeamTarget } from './teamApi'
+import { TID } from '../../testids'
 
 const ROLE_LABELS: Record<ChatPresencePerson['role'], string> = {
   owner: 'Owner',
@@ -90,6 +91,8 @@ export function ChatPresencePills({
     <div ref={boxRef} className="relative ml-auto inline-flex shrink-0 items-center">
       <button
         type="button"
+        data-testid={TID.CHAT_PRESENCE}
+        data-count={people.length}
         aria-expanded={open}
         aria-haspopup="dialog"
         aria-label={`Here now: ${people.map(p => p.name).join(', ')}`}

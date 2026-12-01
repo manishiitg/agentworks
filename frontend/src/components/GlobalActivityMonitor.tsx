@@ -25,6 +25,7 @@ import { activityTypeLabels, botPlatformLabel, crewActivityTitle, crewProjectLab
 import { agentApi } from '../services/api'
 import { deriveStuckReason, finishedAtMs, finishedStatusKind, formatBurn, formatElapsed, formatLiveStepLabel, RECENTLY_FINISHED_LIMIT, RECENTLY_FINISHED_WINDOW_MS } from '../utils/processMonitorFormat'
 import { useLiveRefetch } from '../hooks/useLiveRefetch'
+import { TID } from '../testids'
 
 type ActivityMonitorItem =
   | { type: 'session'; id: string; session: ActiveSessionInfo }
@@ -431,7 +432,7 @@ export const GlobalActivityMonitor: React.FC<{
     })
     : activityItems
   return createPortal(
-        <div data-testid="own-activity" className="flex flex-col gap-1">
+        <div data-testid={TID.PROCESS_MONITOR} className="flex flex-col gap-1">
           <div className="min-h-0 max-h-[30rem] space-y-0.5 overflow-y-auto pb-1">
             {count > 0 && (
               <>
@@ -471,6 +472,8 @@ export const GlobalActivityMonitor: React.FC<{
                     key={item.id}
                     type="button"
                     role="menuitem"
+                    data-testid={TID.PROCESS_ROW}
+                    data-id={item.id}
                     onClick={() => selectBuilderTab(item.tab.tabId)}
                     title={builderBusy ? 'Builder is processing — wait before sending a message' : 'Builder is idle — ready for your next message'}
                     className="flex w-full items-center gap-2 rounded-lg px-2 py-2 text-left text-sm transition-colors hover:bg-muted"
@@ -528,6 +531,8 @@ export const GlobalActivityMonitor: React.FC<{
                   key={item.id}
                   role="menuitem"
                   tabIndex={0}
+                  data-testid={TID.PROCESS_ROW}
+                  data-id={item.id}
                   onClick={jumpToRow}
                   onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); jumpToRow() } }}
                   title={`${title} · ${origin} · ${statusLabel}${waitingTitle}`}
@@ -626,6 +631,8 @@ export const GlobalActivityMonitor: React.FC<{
                       key={item.id}
                       type="button"
                       role="menuitem"
+                      data-testid={TID.PROCESS_ROW}
+                      data-id={item.id}
                       onClick={jumpToFinished}
                       title={`${title} · ${kind} ${timeAgo(item.doneAt)}`}
                       className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs transition-colors hover:bg-muted"

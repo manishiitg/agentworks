@@ -5,6 +5,7 @@ import { AgentMark, AgentPlaceMark, AgentSetupMark, shortAgo } from '../chat/Age
 import { CodingCliIcon } from '../chat/CodingCliIcon'
 import type { AgentMenuState } from '../chat/agentMenuState'
 import { sidebarAgentRowClass } from './sidebarAgentLayout'
+import { TID } from '../../testids'
 
 /** A teammate's initial, like the Team panel's person mark. */
 export function PersonInitial({ name }: { name: string }) {
@@ -20,7 +21,9 @@ export const RECENT_AGO_MS = 3 * 60 * 60_000
 
 /** One agent row for every project in the left menu, open or not, so a row looks and behaves the same
  * after switching projects. Each list passes what it knows; a mark it does not know is simply left out. */
-export function AgentRowLine({ name, title, person, inTeam, setup, place, status, pairJoin, lastAt, provider, state, asking, active = false, grip = false, onClick }: {
+export function AgentRowLine({ agentId, projectId, name, title, person, inTeam, setup, place, status, pairJoin, lastAt, provider, state, asking, active = false, grip = false, onClick }: {
+  agentId?: string
+  projectId?: string
   name: string
   title?: string
   person?: string
@@ -41,7 +44,7 @@ export function AgentRowLine({ name, title, person, inTeam, setup, place, status
   onClick: () => void
 }) {
   const ago = shortAgo(lastAt)
-  return <button type="button" role="listitem" title={title || undefined} aria-current={active ? 'page' : undefined} onClick={onClick}
+  return <button type="button" role="listitem" data-testid={TID.SIDEBAR_AGENT} data-id={agentId} data-project-id={projectId} data-status={state || 'idle'} data-selected={active ? 'true' : undefined} title={title || undefined} aria-current={active ? 'page' : undefined} onClick={onClick}
     className={`group ${sidebarAgentRowClass} gap-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:pr-11 ${active ? 'bg-foreground/[0.06] font-medium text-foreground' : 'text-foreground/90 hover:bg-muted hover:text-foreground'}`}>
     {grip && <GripVertical aria-hidden="true" className="h-3 w-3 shrink-0 cursor-grab text-muted-foreground" />}
     {person && <PersonInitial name={person} />}

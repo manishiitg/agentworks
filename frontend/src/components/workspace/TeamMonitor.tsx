@@ -30,6 +30,7 @@ import type { TaskFileContent } from '../../products/work/TaskAttachments'
 import { crewPairManage, crewPairRequest, teamError, teamRequest, type TeamPairRequest, type TeamTarget } from '../../products/work/teamApi'
 import { GlobalActivityMonitor, type OwnActivitySummary } from '../GlobalActivityMonitor'
 import { NeedsYouTray, type TrayTeamNeedEntry } from '../NeedsYouTray'
+import { TID } from '../../testids'
 
 type Crew = { id: string; name: string; team_live?: TeamLiveView }
 type Row = AvatarFields & { you?:boolean; id?:string; owner_id?:string; tab?:string; chat_key?:string; watch_key?:string; can_pair_write?:boolean; online?:boolean; place?:string; presence_count?:number; projectId:string; localProjectId?:string; connectionId:string; target?:TeamTarget; purpose?: string; examples?: string[]; cli?:string; engine?:string; typing?: boolean; last_message?: string; last_message_at?: string; private?: boolean; can_fork?: boolean; key: string; personKey: string; person: string; network: string; agent: string; crew: string; activity: string; doing?: string; waiting?: string; open: () => void }
@@ -356,7 +357,7 @@ export function TeamMonitor() {
  const ownAttention=mine.needsInput>0||ownStuck>0
  const ownTitle=[mine.working>0?`${mine.working} running`:'',mine.needsInput>0?`${mine.needsInput} needs you`:'',ownStuck>0?`${ownStuck} stuck`:''].filter(Boolean).join(' · ')
  const ownPill=hasOwn&&<>
-  <button ref={ownBtnRef} type="button" onClick={()=>{setOpen(false);setNeedsOpen(false);setPairOpen(false);setOwnPairOpen(false);setOwnOpen(v=>!v)}} aria-expanded={ownOpen} aria-label="Open active work monitor" title={ownTitle} className={`flex h-7 items-center gap-1 rounded-full border px-2 text-[11px] font-medium tabular-nums transition-colors ${ownAttention?'border-[hsl(var(--warning)/0.45)] bg-[hsl(var(--warning)/0.12)] text-foreground hover:bg-[hsl(var(--warning)/0.18)]':'border-border text-muted-foreground hover:bg-muted hover:text-foreground'}`}>
+  <button ref={ownBtnRef} type="button" data-testid={TID.WORK_MONITOR} data-state={ownOpen?'open':'closed'} onClick={()=>{setOpen(false);setNeedsOpen(false);setPairOpen(false);setOwnPairOpen(false);setOwnOpen(v=>!v)}} aria-expanded={ownOpen} aria-label="Open active work monitor" title={ownTitle} className={`flex h-7 items-center gap-1 rounded-full border px-2 text-[11px] font-medium tabular-nums transition-colors ${ownAttention?'border-[hsl(var(--warning)/0.45)] bg-[hsl(var(--warning)/0.12)] text-foreground hover:bg-[hsl(var(--warning)/0.18)]':'border-border text-muted-foreground hover:bg-muted hover:text-foreground'}`}>
    <span aria-hidden="true" className={`h-1.5 w-1.5 shrink-0 rounded-full ${ownStuck>0?'bg-destructive':mine.needsInput>0?'bg-[hsl(var(--warning))]':'bg-info motion-safe:animate-pulse'}`}/>
    {mine.working>0&&<span>{mine.working}</span>}
    {mine.working>0&&mine.needsInput>0&&<span aria-hidden="true" className="opacity-50">·</span>}
@@ -405,7 +406,7 @@ export function TeamMonitor() {
  const soloPairInChat=soloPair?isPairActive(soloPair):false
  const pairPill=pairRows.length>0&&<>
   {soloPair
-   ?<button type="button" onClick={()=>joinPair(soloPair)} aria-label={soloPairInChat?`In ${soloPair.person}'s ${soloPair.agent}`:`Join ${soloPair.person}'s ${soloPair.agent}`} title={soloPairInChat?`You are pairing in ${soloPair.person}'s chat`:`Join ${soloPair.person}'s Pair session`} className={`hidden h-8 max-w-56 items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium transition-colors md:flex ${soloPairInChat?'border-primary/40 bg-primary/10 text-primary':'border-emerald-500/40 bg-emerald-500/10 text-foreground hover:bg-emerald-500/15'}`}>
+   ?<button type="button" data-testid={TID.CHAT_JOIN} onClick={()=>joinPair(soloPair)} aria-label={soloPairInChat?`In ${soloPair.person}'s ${soloPair.agent}`:`Join ${soloPair.person}'s ${soloPair.agent}`} title={soloPairInChat?`You are pairing in ${soloPair.person}'s chat`:`Join ${soloPair.person}'s Pair session`} className={`hidden h-8 max-w-56 items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium transition-colors md:flex ${soloPairInChat?'border-primary/40 bg-primary/10 text-primary':'border-emerald-500/40 bg-emerald-500/10 text-foreground hover:bg-emerald-500/15'}`}>
     <span aria-hidden="true" className="h-2 w-2 shrink-0 rounded-full bg-emerald-500 motion-safe:animate-pulse"/>
     <Avatar {...soloPair} name={soloPair.person} connection={soloPair.target?.connection} className="h-4 w-4 shrink-0 rounded-full text-[8px]"/>
     <span className="truncate">{soloPairInChat?`In ${soloPair.agent}`:`Join · ${soloPair.agent}`}</span>
@@ -444,7 +445,7 @@ export function TeamMonitor() {
    <p className="truncate text-xs font-semibold text-foreground">{pairToast.person} started pairing</p>
    <p className="mt-0.5 truncate text-[11px] text-muted-foreground">{pairToast.agent} · {pairToast.crew}</p>
    <div className="mt-2 flex items-center gap-1.5">
-    <button type="button" onClick={()=>joinPair(pairToast)} className="rounded-md border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-500/20 dark:text-emerald-300">Join now</button>
+    <button type="button" data-testid={TID.CHAT_JOIN} onClick={()=>joinPair(pairToast)} className="rounded-md border border-emerald-500/40 bg-emerald-500/15 px-2.5 py-1 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-500/20 dark:text-emerald-300">Join now</button>
     <button type="button" onClick={()=>setPairToast(null)} className="rounded-md border border-border bg-muted px-2.5 py-1 text-[11px] font-medium text-foreground hover:bg-muted/80">Not now</button>
    </div>
   </div>
@@ -465,7 +466,7 @@ export function TeamMonitor() {
  return <div ref={rootRef} className="relative flex items-center gap-1.5" data-theme-team-working={workingRows.length>0?'true':'false'} data-theme-team-waiting={needsInput>0?'true':'false'}>
   {own}{ownPill}{needsTray}{ownPairPill}{pairPill}{pairInviteToast}{pairRequestToast}
   {/* Not on phones (owner, 27 Nov): the Team panel stays in each project. */}
-  <button type="button" onClick={()=>{setOwnOpen(false);setNeedsOpen(false);setPairOpen(false);setOwnPairOpen(false);setOpen(v=>!v)}} aria-expanded={open} aria-label="Open Team monitor" title={`Team · ${workingPeople} working${needsInput>0?` · ${needsInput} needs you`:''}`} className="hidden h-7 items-center gap-1 rounded-full border border-border px-2 text-[11px] font-medium tabular-nums text-muted-foreground hover:bg-muted hover:text-foreground md:flex"><Users className="h-3 w-3 shrink-0" aria-hidden="true"/><span>{workingPeople}</span>{needsInput>0&&<span className="text-warning">· {needsInput}</span>}</button>
+  <button type="button" data-testid={TID.TEAM_MONITOR} data-state={open?'open':'closed'} onClick={()=>{setOwnOpen(false);setNeedsOpen(false);setPairOpen(false);setOwnPairOpen(false);setOpen(v=>!v)}} aria-expanded={open} aria-label="Open Team monitor" title={`Team · ${workingPeople} working${needsInput>0?` · ${needsInput} needs you`:''}`} className="hidden h-7 items-center gap-1 rounded-full border border-border px-2 text-[11px] font-medium tabular-nums text-muted-foreground hover:bg-muted hover:text-foreground md:flex"><Users className="h-3 w-3 shrink-0" aria-hidden="true"/><span>{workingPeople}</span>{needsInput>0&&<span className="text-warning">· {needsInput}</span>}</button>
   {open&&createPortal(<div ref={panelRef} role="dialog" aria-label="Team monitor" style={position} className="fixed z-50 flex max-h-[75vh] w-[25rem] max-w-[calc(100vw-1.5rem)] flex-col overflow-y-auto rounded-xl border border-border bg-popover p-2 shadow-xl">
    {selected?<><div className="flex items-center gap-2 border-b border-border px-1 pb-1">{avatar(selected)}<b className="text-xs">{selected.name}</b><span className="text-[10px] text-muted-foreground">{listed.length} agents</span><button type="button" aria-label="Back to all Teams" className="ml-auto text-xs" onClick={()=>setOnly('')}>×</button></div>{listed.map(rowView)}{!listed.length&&<p className="p-2 text-xs text-muted-foreground">{selected.name} hasn't added an agent to this Team yet.</p>}{listed.length>0&&<button type="button" onClick={askPerson} className="px-2 py-1 text-left text-xs text-primary">✦ Ask my agent to ask {selected.name}’s agents…</button>}</>:<>
     {(needs.length>0||pairReqs.length>0)&&<section aria-label="Needs you"><h3 className={section}>Needs you</h3><ol className="divide-y divide-amber-500/20 rounded-lg border border-amber-500/40 bg-amber-50/60 dark:bg-amber-500/5">

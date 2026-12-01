@@ -3,6 +3,7 @@ import * as Menu from '@radix-ui/react-dropdown-menu'
 import { ArrowUp, ChevronDown, RotateCcw, Square, Wand2 } from 'lucide-react'
 import { Button } from '../ui/Button'
 import { useChatStore } from '../../stores/useChatStore'
+import { TID } from '../../testids'
 
 export type ChatSendOptionsProps = {
   busy: boolean
@@ -23,11 +24,11 @@ export function ChatSendOptions({ busy, onOpenCommands, onNewChat, onStop, defer
         className="flex cursor-pointer items-center gap-2 rounded-md px-2.5 py-2 text-sm outline-none data-[highlighted]:bg-accent">
         <RotateCcw className="h-4 w-4" aria-hidden="true" />Clear chat
       </Menu.Item>}
-      {onOpenCommands && <Menu.Item data-testid="chat-command-menu-button" onSelect={() => { deferAction(onOpenCommands) }}
+      {onOpenCommands && <Menu.Item data-testid={TID.MODEL_SETUP_SLASH} onSelect={() => { deferAction(onOpenCommands) }}
         className="flex cursor-pointer items-center gap-2 rounded-md px-2.5 py-2 text-sm outline-none data-[highlighted]:bg-accent">
         <Wand2 className="h-4 w-4" aria-hidden="true" />Slash commands<MenuKey>/</MenuKey>
       </Menu.Item>}
-      {onStop && <Menu.Item data-testid="chat-stop-button" onSelect={onStop}
+      {onStop && <Menu.Item data-testid={TID.COMPOSER_STOP} onSelect={onStop}
         className="flex cursor-pointer items-center gap-2 rounded-md px-2.5 py-2 text-sm outline-none data-[highlighted]:bg-destructive/10 data-[highlighted]:text-destructive">
         <Square className="h-3.5 w-3.5" fill="currentColor" aria-hidden="true" />Stop current turn<MenuKey>Esc</MenuKey>
       </Menu.Item>}
@@ -70,8 +71,8 @@ export function ChatSendModeButton({ busy, disabled, onSend, onOpenCommands, onN
   const afterClose = useRef<(() => void) | null>(null)
   const label = busy ? 'Steer' : 'Send'
   return <div className="inline-flex shrink-0 rounded-md border border-border bg-transparent">
-    <Button type="button" variant="ghost" size="xs" onClick={onSend} disabled={disabled} aria-label={label}
-      title={busy ? 'Steer · ⌘/Ctrl+Enter to queue next' : 'Send'} data-testid="chat-submit-button"
+    <Button type="button" variant="ghost" size="xs" onClick={onSend} disabled={disabled} data-disabled={disabled ? 'true' : undefined} aria-label={label}
+      title={busy ? 'Steer · ⌘/Ctrl+Enter to queue next' : 'Send'} data-testid={TID.COMPOSER_SEND}
       className={`w-7 px-0 text-primary hover:bg-muted [&_svg]:size-3.5 ${showOptions ? 'rounded-r-none' : ''}`}>
       <ArrowUp className="h-3.5 w-3.5" aria-hidden="true" />
     </Button>

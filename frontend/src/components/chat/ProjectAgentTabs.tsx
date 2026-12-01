@@ -41,6 +41,7 @@ import { AGENT_STATE_WORD, useAgentMenuState } from './agentMenuState'
 import { AgentMark, PersonPresenceDot } from './AgentIcon'
 import { useAuthStore } from '../../stores/useAuthStore'
 import { canCloseWorkspaceChatTab } from '../../utils/closeWorkspaceChatTab'
+import { TID } from '../../testids'
 
 
 function AgentMenuActivity({ tabId, workspaceActivity }: { tabId: string; workspaceActivity?: 'running' | 'waiting' | null }) {
@@ -688,13 +689,13 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, canonicalT
       className={`${surface === 'work' ? 'px-2 text-muted-foreground hover:bg-muted hover:text-foreground max-md:h-10 max-md:min-w-10' : 'ml-0.5 text-primary hover:bg-primary/10 hover:text-primary max-md:hidden'} inline-flex h-7 shrink-0 items-center justify-center gap-1 rounded-md text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-40 ${surface === 'work' ? '' : sideChats.length === 0 ? 'px-2' : 'w-7'}`}
       aria-label="New agent"
       title={surface === 'work' ? 'New chat: it is named from your first message' : 'Add agent (⌥⇧T on Mac, Alt+Shift+T on Windows)'}
-      data-testid="work-new-chat-tab"
+      data-testid={TID.AGENT_NEW}
     >
       {opening ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Plus className="h-3.5 w-3.5" />}
       {/* The Crew keeps a label at desktop widths; other products retain their existing tab controls. */}
       {(surface === 'work' || sideChats.length === 0) && <span className="hidden sm:inline">New agent</span>}
     </button>
-    {surface === 'work' && <button type="button" onClick={beginAddAgent} disabled={opening} aria-label="More ways to add an agent" title="New agent with a name, fork or import (⌥⇧T on Mac, Alt+Shift+T on Windows)" data-testid="work-add-agent-menu"
+    {surface === 'work' && <button type="button" onClick={beginAddAgent} disabled={opening} aria-label="More ways to add an agent" title="New agent with a name, fork or import (⌥⇧T on Mac, Alt+Shift+T on Windows)" data-testid={TID.AGENT_ADD_MENU}
       className="inline-flex h-7 w-6 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-40 max-md:h-10"><ChevronDown className="h-3.5 w-3.5" aria-hidden="true" /></button>}
   </span>)
 
@@ -706,7 +707,7 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, canonicalT
       {continueOnline && macProject && <ContinueOnlineDialog project={macProject} chatKey={continueOnline.key} tabId={continueOnline.tabId} name={continueOnline.name} close={() => setContinueOnline(null)} />}
       {/* Crew always uses the same current-agent header. Other products keep their tabs. */}
       {!phone && surface !== 'work' && <ProjectWorkspaceTitle name={projectName} surface={surface} />}
-      {surface === 'work' && (openTab?.metadata?.agentProfileOnlineProject ? <OnlineAgentLine tab={openTab} name={sideChatName(openTab)} team={teamState} /> : watchingOther ? <TeammateChatIdentity tabId={openTab?.tabId} /> : <AgentHeaderLine agent={headerAgent} crewName={projectName} onOpenIdentity={onOpenIdentity} />)}
+      {surface === 'work' && (openTab?.metadata?.agentProfileOnlineProject ? <OnlineAgentLine tab={openTab} name={sideChatName(openTab)} team={teamState} /> : watchingOther ? <TeammateChatIdentity tabId={openTab?.tabId} /> : <AgentHeaderLine agent={headerAgent} crewName={projectName} projectId={placeProject} onOpenIdentity={onOpenIdentity} />)}
       {/* Viewing someone else's agent: no New agent in its header (owner, 19 Nov). The agents menu keeps it.
           Nor on your own online agent (owner, 28 Nov: it made a Mac chat there, "its confusing"). */}
       {surface === 'work' && !watchingOther && !openTab?.metadata?.agentProfileOnlineProject && !hideAddAgent && <>
@@ -735,7 +736,13 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, canonicalT
           ? <span key={`person:${person}`} title={presenceOf(person)?.line} className="ml-1 flex items-center gap-1.5 text-[11px] text-muted-foreground"><span aria-hidden="true" className="h-4 w-px bg-border" /><PersonPresenceDot presence={presenceOf(person)} />{personName(person)}:</span> : null
         const key = !canControl(tab) ? undefined : sideChatKey(tab)
         const targetKey = key
+        const active = isTabActive ? isTabActive(tab) : tab.tabId === activeTabId
         return <Fragment key={tab.tabId}>{groupLabel}<div
+          data-testid={TID.AGENT_TAB}
+          data-id={agentId(tab) || tab.tabId}
+          data-cli={tab.metadata?.agentProfileChatProvider || tab.metadata?.agentProfileEngine || undefined}
+          data-model={tab.metadata?.agentProfileModelID || undefined}
+          data-selected={active ? 'true' : undefined}
           data-chat-tab-id={tab.tabId}
           draggable={!!key}
           onDragStart={key ? event => startDrag(event, key, tab.tabId) : undefined}
@@ -746,7 +753,7 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, canonicalT
           title={key ? 'Drag to reorder this agent' : undefined}
         ><AgentWorksChatTabItem
         tab={tab}
-        isActive={isTabActive ? isTabActive(tab) : tab.tabId === activeTabId}
+        isActive={active}
         canClose={tab.tabId !== canonicalTabId && tab.metadata?.isViewOnly === true && canCloseWorkspaceChatTab(tab, useChatStore.getState().chatTabs)}
         isBlank={false}
         displayName={tabLabel(tab)}
@@ -768,7 +775,7 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, canonicalT
       {newTabForm}
       {addMode && createPortal(
         <div className="fixed inset-0 z-[110] flex items-center justify-center bg-black/40 p-4" onClick={() => { if (!forking && !opening) setAddMode(null) }}>
-          <div data-theme-surface="dialog" role="dialog" aria-modal="true" aria-label={addMode === 'new' ? 'New agent' : addMode === 'choose' ? 'Add agent' : 'Fork existing agent'}
+          <div data-testid={TID.ADD_AGENT_DIALOG} data-state="open" data-theme-surface="dialog" role="dialog" aria-modal="true" aria-label={addMode === 'new' ? 'New agent' : addMode === 'choose' ? 'Add agent' : 'Fork existing agent'}
             style={{ width: '28rem', maxWidth: 'calc(100vw - 2rem)', maxHeight: 'calc(100vh - 2rem)' }}
             className="min-w-0 overflow-y-auto break-words rounded-xl border border-border bg-surface-panel p-3 shadow-xl" onClick={event => event.stopPropagation()}>
             <div className="mb-2 flex items-center justify-between gap-2">
@@ -777,7 +784,7 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, canonicalT
             </div>
             {addMode === 'new' ? <form className="space-y-3" onSubmit={event => { event.preventDefault(); void submitNewAgent(newTabName || '') }}>
               <label className="block text-sm">Agent name
-                <input autoFocus value={newTabName || ''} onChange={event => setNewTabName(event.target.value)} maxLength={120} disabled={opening} placeholder="e.g. Research" aria-label="Agent name" data-testid="work-new-chat-tab-name" className="mt-1.5 h-10 w-full rounded-md border border-input bg-background px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" />
+                <input autoFocus name="agent-name" value={newTabName || ''} onChange={event => setNewTabName(event.target.value)} maxLength={120} disabled={opening} placeholder="e.g. Research" aria-label="Agent name" data-testid={TID.ADD_AGENT_NAME_INPUT} className="mt-1.5 h-10 w-full rounded-md border border-input bg-background px-3 text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring" />
               </label>
               {onlineChoices.length > 0 && <fieldset className="space-y-1.5" disabled={opening || makingOnline}>
                 <legend className="mb-1 text-sm font-medium">Where it runs</legend>
@@ -788,16 +795,16 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, canonicalT
                   </label>)}
               </fieldset>}
               <div className="flex justify-end gap-2">
-                <button type="button" disabled={opening} onClick={() => { setAddMode(null); setNewTabName(null) }} className="rounded-md px-3 py-2 text-sm hover:bg-muted">Cancel</button>
-                <button type="submit" disabled={opening || makingOnline || !newTabName?.trim()} className="inline-flex items-center gap-2 rounded-md bg-primary px-3 py-2 text-sm text-primary-foreground disabled:opacity-50">{(opening || makingOnline) && <Loader2 className="h-4 w-4 animate-spin" />}Create agent</button>
+                <button type="button" data-testid={TID.ADD_AGENT_CANCEL} disabled={opening} onClick={() => { setAddMode(null); setNewTabName(null) }} className="rounded-md px-3 py-2 text-sm hover:bg-muted">Cancel</button>
+                <button type="submit" data-testid={TID.ADD_AGENT_CREATE} disabled={opening || makingOnline || !newTabName?.trim()} data-disabled={opening || makingOnline || !newTabName?.trim() ? 'true' : undefined} className="inline-flex items-center gap-2 rounded-md bg-primary px-3 py-2 text-sm text-primary-foreground disabled:opacity-50">{(opening || makingOnline) && <Loader2 className="h-4 w-4 animate-spin" />}Create agent</button>
               </div>
             </form> : addMode === 'choose' ? <div className="space-y-1">
-              <button type="button" disabled={opening} onClick={() => { void startBlankChat() }} className="flex w-full items-center gap-2 rounded-lg px-3 py-3 text-left text-sm hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"><Plus className="h-4 w-4" /><span>New chat<span className="block text-xs text-muted-foreground">Named from your first message</span></span></button>
-              <button type="button" onClick={() => { setNewTabName(''); setAddMode('new') }} className="w-full rounded-lg px-3 py-3 text-left text-sm hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring">New agent with a name…</button>
-              <button type="button" onClick={() => setAddMode('fork')} className="w-full rounded-lg px-3 py-3 text-left text-sm hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring">Fork existing agent…</button>
+              <button type="button" data-testid={TID.ADD_AGENT_NEW_CHAT} disabled={opening} onClick={() => { void startBlankChat() }} className="flex w-full items-center gap-2 rounded-lg px-3 py-3 text-left text-sm hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"><Plus className="h-4 w-4" /><span>New chat<span className="block text-xs text-muted-foreground">Named from your first message</span></span></button>
+              <button type="button" data-testid={TID.ADD_AGENT_NAMED} onClick={() => { setNewTabName(''); setAddMode('new') }} className="w-full rounded-lg px-3 py-3 text-left text-sm hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring">New agent with a name…</button>
+              <button type="button" data-testid={TID.ADD_AGENT_FORK} onClick={() => setAddMode('fork')} className="w-full rounded-lg px-3 py-3 text-left text-sm hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring">Fork existing agent…</button>
               {onImportLocalChat && <button type="button" onClick={() => { setAddMode(null); onImportLocalChat() }} className="w-full rounded-lg px-3 py-3 text-left text-sm hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"><span aria-hidden="true" className="mr-2 inline-flex -space-x-1 align-middle">{['claude.ico', 'codex.png', 'cursor.svg'].map(icon => <span key={icon} className="grid h-6 w-6 place-items-center rounded-full bg-popover ring-2 ring-popover"><img alt="" src={`/provider-icons/${icon}`} className="h-4 w-4 object-contain" /></span>)}</span>Import local chat…</button>}
-              {canImportMcp && placeProject && <button type="button" onClick={() => { setAddMode(null); setImportMcp(true) }} className="w-full rounded-lg px-3 py-3 text-left text-sm hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring">Import MCP servers…</button>}
-              {onDiscoverSkills && <button type="button" onClick={() => { setAddMode(null); onDiscoverSkills() }} className="w-full rounded-lg border-t border-border px-3 py-3 text-left text-sm hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring">Discover &amp; import skills…</button>}
+              {canImportMcp && placeProject && <button type="button" data-testid={TID.ADD_AGENT_IMPORT_MCP} onClick={() => { setAddMode(null); setImportMcp(true) }} className="w-full rounded-lg px-3 py-3 text-left text-sm hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring">Import MCP servers…</button>}
+              {onDiscoverSkills && <button type="button" data-testid={TID.ADD_AGENT_IMPORT_SKILLS} onClick={() => { setAddMode(null); onDiscoverSkills() }} className="w-full rounded-lg border-t border-border px-3 py-3 text-left text-sm hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring">Discover &amp; import skills…</button>}
             </div> : <>
               <p className="mb-2 px-2 text-xs text-muted-foreground">Choose an agent to copy its conversation into a separate chat. The original stays unchanged.</p>
               <div className="max-h-72 overflow-y-auto">

@@ -5,6 +5,7 @@ import type { CrewPanelRow, ProjectTask, ProjectTaskGroup, ProjectTaskMove, Proj
 import { CodingCliIcon } from '../../components/chat/CodingCliIcon'
 import { formatRelativeSeconds } from '../../utils/relativeTime'
 import { GoalCards, GoalPage } from './ProjectGoals'
+import { TID } from '../../testids'
 
 // Project tasks (approved mockups 24 Nov; tidy list and task page #3788): one
 // shared, curated list per project. The list shows Needs you first, then the
@@ -89,7 +90,7 @@ function TaskLine({ task, onOpen, onAgent, answers = false }: { task: ProjectTas
   const checks = task.checklist || []
   const ticked = checks.filter(c => c.done).length
   const quick = answers && onAgent && task.needs_you && (task.choices?.length || (task.proposed && !task.held))
-  return <div className="rounded-md hover:bg-background/40">
+  return <div data-testid={TID.PROJECT_TASK} data-id={task.id} className="rounded-md hover:bg-background/40">
     <button type="button" onClick={onOpen} className={`block w-full rounded-md px-1.5 py-1 text-left ${ring}`}>
       <span className="flex items-start gap-1.5 text-[11.5px]">
         {task.pinned && <Pin aria-label="Pinned" className="mt-0.5 h-3 w-3 shrink-0 text-muted-foreground"/>}
@@ -187,7 +188,7 @@ export function ProjectTasksPanel({ row, storageKey, onAgent, onOpenTask, onOpen
   const sections = [...groups.map(g => ({ name: g.name, note: g.note })), { name: 'Other', note: '' }]
     .map(g => ({ ...g, tasks: rest.filter(t => (t.group || 'Other') === g.name), all: all.filter(t => (t.group || 'Other') === g.name) }))
     .filter(g => g.tasks.length)
-  return <div className="space-y-1.5 px-0.5 pb-2 text-[11.5px]">
+  return <div data-testid={wide ? undefined : TID.PROJECT_TASKS} className="space-y-1.5 px-0.5 pb-2 text-[11.5px]">
     <Drive row={row} onAgent={onAgent} onOpenWide={onOpenWide}/>
     {row.focus ? <p className="rounded-md bg-muted/60 px-2 py-1 text-[11.5px] text-foreground">{row.focus}</p> : null}
     <GoalCards row={row} onAgent={onAgent} onOpen={onOpenTask} wide={wide}/>

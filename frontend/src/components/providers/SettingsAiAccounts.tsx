@@ -23,6 +23,7 @@ import GuidedProviderTerminal from './GuidedProviderTerminal'
 import { allowedModelsSummary } from '../../utils/allowedModels'
 import ModalPortal from '../ui/ModalPortal'
 import { Button } from '../ui/Button'
+import { TID } from '../../testids'
 
 const CodingProvidersPanel = lazy(() => import('./CodingProvidersPanel'))
 const icons: Record<string, string> = {
@@ -289,7 +290,7 @@ export default function SettingsAiAccounts({ onCosts, serversOnly = false }: { o
   const drawerRecord = drawer ? accounts.find(item => item.id === drawer.id) : undefined
 
   return (
-    <div className="space-y-4">
+    <div data-testid={TID.AI_ACCOUNTS_PAGE} className="space-y-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h2 className="text-xl font-semibold">AI accounts</h2>
@@ -413,9 +414,22 @@ export default function SettingsAiAccounts({ onCosts, serversOnly = false }: { o
                       onThisMac && !record.via_connection && provider?.installed_version ? `v${provider.installed_version}` : '',
                     ].filter(Boolean)
 
+                    const accountStatus = record.paused
+                      ? 'paused'
+                      : record.configured === false
+                        ? 'setup-needed'
+                        : view?.sign_in?.needed
+                          ? 'sign-in-needed'
+                          : view?.snapshot?.windows?.some(win => win.used_percent >= 100)
+                            ? 'limit-reached'
+                            : 'ready'
+
                     return (
                       <li
                         key={record.id}
+                        data-testid={TID.AI_ACCOUNT_ROW}
+                        data-id={record.id}
+                        data-status={accountStatus}
                         className={`grid grid-cols-[36px_minmax(0,1fr)_auto] items-center gap-3 px-4 py-3 transition-colors hover:bg-muted/30 sm:grid-cols-[36px_minmax(0,1fr)_185px_120px_84px] ${record.paused ? 'opacity-60' : ''}`}
                       >
                         {providerIcon(record.provider, record.accent_color)}

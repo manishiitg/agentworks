@@ -5,6 +5,7 @@ import { Loader2 } from 'lucide-react'
 import BrowserAutomationSettings, { type BrowserAutomationMode } from '../BrowserAutomationSettings'
 import WorkflowLiveBrowser, { type BrowserEmptyStateActions } from './WorkflowLiveBrowser'
 import { BrowserScriptSetup } from './BrowserScriptSetup'
+import { TID } from '../../testids'
 
 interface BrowserWorkspacePanelProps {
   chatContextTabId?: string
@@ -73,5 +74,5 @@ export function BrowserWorkspacePanel({ chatContextTabId, workspacePath, browser
     {connection.loading ? <p role="status" className="flex items-center gap-2 text-xs text-muted-foreground"><Loader2 className="h-3.5 w-3.5 animate-spin" />Checking browser connections…</p> : <ChromeExtensionConnection key={`${extensionProfile}:${workspacePath}`} connection={connection} mac={mac} ownCard={currentOwn(actions)} otherWays={modes.includes('cdp') || modes.includes('headless') ? <>{modes.includes('cdp') && ownChrome(actions)}{modes.includes('headless') && serverBrowser(actions)}</> : undefined} />}
   </> : undefined
 
-  return <div className="flex h-full min-h-0 flex-1 flex-col"><WorkflowLiveBrowser key={workspacePath} chatContextTabId={chatContextTabId} workspacePath={workspacePath} scopeNoun={scopeNoun} profileId={profileId} overview={overview} overviewFooter={configurable ? <BrowserScriptSetup onSendToAgent={onSendToAgent} /> : undefined} /></div>
+  return <div data-testid={TID.BROWSER_PANEL} className="flex h-full min-h-0 flex-1 flex-col"><WorkflowLiveBrowser key={workspacePath} chatContextTabId={chatContextTabId} workspacePath={workspacePath} scopeNoun={scopeNoun} profileId={profileId} overview={overview} overviewFooter={configurable ? <BrowserScriptSetup onSendToAgent={onSendToAgent} /> : undefined} /></div>
 }

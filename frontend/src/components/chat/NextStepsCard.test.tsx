@@ -36,18 +36,18 @@ const goalSteps = { summary: '', question: 'How?', options: [{ text: 'Fix and re
 it('shows goal and plan answers as Start as goal / Plan first where the app has them, and sends the option', () => {
   const picked: NextOption[] = []
   const { el } = mount(<NextStepsCard steps={goalSteps} modes={{ goal: true, plan: true }} onPick={option => picked.push(option)} onDismiss={() => {}} />)
-  const goal = el.querySelector<HTMLButtonElement>('[data-testid="next-steps-option-0"]')!
+  const goal = el.querySelector<HTMLButtonElement>('[data-testid="next-steps-option"][data-index="0"]')!
   expect(goal.dataset.mode).toBe('goal')
   expect(goal.textContent).toContain('Start as goal')
   expect(goal.textContent).toContain('All workspace tests pass')
-  expect(el.querySelector<HTMLButtonElement>('[data-testid="next-steps-option-1"]')!.dataset.mode).toBe('plan')
+  expect(el.querySelector<HTMLButtonElement>('[data-testid="next-steps-option"][data-index="1"]')!.dataset.mode).toBe('plan')
   act(() => goal.click())
   expect(picked).toEqual([goalSteps.options[0]])
 })
 
 it('shows goal and plan answers as plain answers in an app without them', () => {
   const { el } = mount(<NextStepsCard steps={goalSteps} onPick={() => {}} onDismiss={() => {}} />)
-  const goal = el.querySelector<HTMLButtonElement>('[data-testid="next-steps-option-0"]')!
+  const goal = el.querySelector<HTMLButtonElement>('[data-testid="next-steps-option"][data-index="0"]')!
   expect(goal.dataset.mode).toBeUndefined()
   expect(goal.textContent).toContain('Fix and rerun until green')
   expect(goal.textContent).not.toContain('Start as goal')

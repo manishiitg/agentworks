@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { ArrowUp, Check, ChevronDown, Cloud, Folder, Laptop, Loader2, MessageSquare, Plug, Sparkles } from 'lucide-react'
 import api, { agentApi } from '../../services/api'
 import { ChatComposerSendButton } from '../../components/chat/ChatComposer'
+import { TID } from '../../testids'
 
 /** Where a new project goes: a new folder (undefined) or an existing folder on this Mac. */
 export type StartFolder = string | undefined
@@ -106,19 +107,19 @@ export function StartPage({ mode, place, projectId, projectFolder, canChooseFold
     </div>
     <div className="mx-auto w-full max-w-3xl shrink-0 px-4 pb-4">
       <form data-chat-composer-card="" onSubmit={event => { event.preventDefault(); send() }} className="flex items-end gap-2 rounded-2xl border border-border bg-background py-2 pl-4 pr-2 shadow-sm">
-        <textarea ref={input} value={text} onChange={event => setText(event.target.value)} rows={1} disabled={submitting}
+        <textarea ref={input} name="new-project-input" value={text} onChange={event => setText(event.target.value)} rows={1} disabled={submitting}
           onKeyDown={event => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); send() } }}
-          placeholder="Describe a task or ask a question" aria-label="Your first message" data-testid="work-first-chat-input"
+          placeholder="Describe a task or ask a question" aria-label="Your first message" data-testid={TID.NEW_PROJECT_INPUT}
           className="max-h-60 min-h-8 flex-1 resize-none bg-transparent py-1.5 text-[15px] text-foreground outline-none [field-sizing:content] placeholder:text-muted-foreground" />
-        <ChatComposerSendButton type="submit" aria-label="Send" disabled={!text.trim() || submitting}
+        <ChatComposerSendButton type="submit" data-testid={TID.NEW_PROJECT_SEND} aria-label="Send" disabled={!text.trim() || submitting}
           className="h-8 w-8 shrink-0 rounded-full">{submitting ? <Loader2 className="h-4 w-4 animate-spin" /> : <ArrowUp className="h-4 w-4" />}</ChatComposerSendButton>
       </form>
       <div ref={under} className="relative mt-1.5 flex flex-wrap items-center gap-1">
         {mode === 'new' && servers.length > 0
-          ? <button type="button" aria-expanded={menu === 'place'} onClick={() => setMenu(menu === 'place' ? false : 'place')} className={`${pill} hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring`} data-testid="work-start-place">{server ? <Cloud className="h-3.5 w-3.5" /> : <Laptop className="h-3.5 w-3.5" />}{server ? server.name : place}<ChevronDown className="h-3 w-3" /></button>
-          : <span className={pill} title={place === 'This Mac' ? 'Runs on this Mac while it is on and awake' : `Runs on ${place}`}><Laptop className="h-3.5 w-3.5" />{place}</span>}
-        {mode === 'project' ? projectFolder && <span className={pill} title="This project's folder"><Folder className="h-3.5 w-3.5" />{projectFolder}</span>
-          : canChooseFolder && !server && <button type="button" aria-expanded={menu === 'folder'} onClick={() => setMenu(menu === 'folder' ? false : 'folder')} className={`${pill} hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring`} data-testid="work-start-folder" title={folder || (newFolderParent ? `A new, empty folder in ${newFolderParent}` : 'A new, empty folder for this project')}><Folder className="h-3.5 w-3.5" />{folder ? folderName(folder) : 'New folder'}<ChevronDown className="h-3 w-3" /></button>}
+          ? <button type="button" aria-expanded={menu === 'place'} onClick={() => setMenu(menu === 'place' ? false : 'place')} className={`${pill} hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring`} data-testid={TID.NEW_PROJECT_LOCATION}>{server ? <Cloud className="h-3.5 w-3.5" /> : <Laptop className="h-3.5 w-3.5" />}{server ? server.name : place}<ChevronDown className="h-3 w-3" /></button>
+          : <span data-testid={TID.NEW_PROJECT_LOCATION} className={pill} title={place === 'This Mac' ? 'Runs on this Mac while it is on and awake' : `Runs on ${place}`}><Laptop className="h-3.5 w-3.5" />{place}</span>}
+        {mode === 'project' ? projectFolder && <span data-testid={TID.NEW_PROJECT_FOLDER} className={pill} title="This project's folder"><Folder className="h-3.5 w-3.5" />{projectFolder}</span>
+          : canChooseFolder && !server && <button type="button" aria-expanded={menu === 'folder'} onClick={() => setMenu(menu === 'folder' ? false : 'folder')} className={`${pill} hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring`} data-testid={TID.NEW_PROJECT_FOLDER} title={folder || (newFolderParent ? `A new, empty folder in ${newFolderParent}` : 'A new, empty folder for this project')}><Folder className="h-3.5 w-3.5" />{folder ? folderName(folder) : 'New folder'}<ChevronDown className="h-3 w-3" /></button>}
         {model?.display_label && <span className={`${pill} ml-auto`} title="The model a new chat starts on; change it in the chat's message box">{model.display_label}{model.reasoning_effort && <span className="capitalize">{model.reasoning_effort}</span>}</span>}
         {menu === 'place' && <div role="menu" className="absolute bottom-full left-0 z-30 mb-1.5 w-72 rounded-xl border border-border bg-popover p-1.5 text-popover-foreground shadow-xl">
           <button type="button" role="menuitem" className={item} onClick={() => pickPlace(undefined)}><Laptop className="h-4 w-4 shrink-0 text-muted-foreground" /><span className="min-w-0 flex-1">{place}<span className={sub}>Runs on this Mac while it is on and awake</span></span>{!server && <Check className="h-4 w-4 shrink-0" />}</button>

@@ -11,6 +11,7 @@ import { TeamSchedules } from './TeamSchedules'
 import { TeamThemes } from './TeamThemes'
 import { TeamMemory } from './TeamMemory'
 import { TeamDigestKit } from './TeamDigestKit'
+import { TID } from '../../testids'
 
 /** The Team kit (#3141, owner 18 Nov): everything a teammate's agent needs to work the Team's way, in one list. The
  * server builds it (setup_kit); this only shows it and sends the person's own requests. Setup steps keep their own
@@ -82,7 +83,7 @@ function KitRow({ item, names, target, projectId, onChanged }: { item: TeamKitIt
     try { onChanged((await changeTeamWay(target, { op: 'remove', kind: kind === 'key' ? 'secret' : 'app', id })).notice || 'Removed from the Team.') }
     catch (e) { onChanged(teamFailure(e).message) } finally { setBusy(false) }
   }
-  return <li className={`rounded-xl border border-border bg-muted/20 ${busy ? 'opacity-60' : ''}`}>
+  return <li data-testid={TID.TEAM_KIT_STEP} data-id={item.id} data-done={item.mine === 'have' || item.mine === 'auto' ? 'true' : 'false'} className={`rounded-xl border border-border bg-muted/20 ${busy ? 'opacity-60' : ''}`}>
     <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="flex w-full items-center gap-3 px-3 py-2.5 text-left">
       <Icon className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />
       <span className="min-w-0 flex-1">
@@ -137,7 +138,7 @@ export function TeamKit({ target, projectId, list, refreshKey, folder }: { targe
     if (sendToOpenChat(projectId, view.apply_ask)) setLine('Asked your agent to set up what you are missing. It ticks each item once it has checked it.')
     else useChatStore.getState().addToast('Open one of your own agent chats in this project, then try again. Nothing was sent.', 'info')
   }
-  return <div className="space-y-3 text-sm">
+  return <div data-testid={TID.TEAM_KIT} className="space-y-3 text-sm">
     <section aria-label="Team kit" className="space-y-2 rounded-xl border border-border px-4 py-3">
       <div className="flex flex-wrap items-start gap-3">
         <div className="min-w-0 flex-1"><h3 className="font-semibold">Team kit</h3><p className="text-xs text-muted-foreground">What every agent in this Team works with. Apply it and your agent sets up each piece and checks it. Key values stay in the Vault.</p></div>

@@ -4,6 +4,7 @@ import { MarkdownRenderer } from '../ui/MarkdownRenderer'
 import { useChatStore } from '../../stores/useChatStore'
 import { useWorkModelSources } from '../../products/work/useWorkModelChoices'
 import { openWorkspaceSettings } from '../../utils/workspaceSettingsNavigation'
+import { TID } from '../../testids'
 import {
   buildReviewModelOptions,
   closeReviewPicker,
@@ -159,7 +160,7 @@ const SecondOpinionPicker: React.FC<{
   const sameModelOption = modelOptions.find(opt => !opt.isDifferentProvider)
 
   return (
-    <div data-testid="second-opinion-picker" className="mx-3 mb-2 flex flex-col gap-2 rounded-xl border border-primary/30 bg-card p-3 text-card-foreground shadow-sm">
+    <div data-testid={TID.SECOND_OPINION_PANEL} data-state="open" className="mx-3 mb-2 flex flex-col gap-2 rounded-xl border border-primary/30 bg-card p-3 text-card-foreground shadow-sm">
       <div className="flex items-center gap-2 text-xs">
         <Sparkles className="h-3.5 w-3.5 shrink-0 text-primary" aria-hidden="true" />
         <span className="font-semibold text-foreground">
@@ -174,6 +175,9 @@ const SecondOpinionPicker: React.FC<{
       <input
         ref={inputRef}
         type="text"
+        name="second-opinion-focus"
+        aria-label="Review focus"
+        data-testid={TID.SECOND_OPINION_FOCUS}
         value={focus}
         onChange={event => setFocus(event.target.value)}
         onKeyDown={event => {
@@ -219,6 +223,10 @@ const SecondOpinionPicker: React.FC<{
               key={option.id}
               type="button"
               role="listitem"
+              data-testid={TID.SECOND_OPINION_OPTION}
+              data-cli={option.provider || option.engine}
+              data-model={option.modelId}
+              data-recommended={option.recommended ? 'true' : undefined}
               onClick={() => startWith(option)}
               className={`flex w-full items-center gap-2.5 rounded-lg border px-2.5 py-2 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
                 option.recommended
@@ -277,7 +285,7 @@ const SecondOpinionResult: React.FC<{
   }
 
   return (
-    <div data-testid="second-opinion-panel" data-status={item.status} className={`mx-3 mb-2 flex max-h-[48vh] flex-col overflow-hidden rounded-xl border shadow-sm ${toneClass}`}>
+    <div data-testid={TID.SECOND_OPINION_PANEL} data-state="open" data-status={item.status} className={`mx-3 mb-2 flex max-h-[48vh] flex-col overflow-hidden rounded-xl border shadow-sm ${toneClass}`}>
       <div className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1 px-3 pb-1.5 pt-2 text-xs">
         {isClean
           ? <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />

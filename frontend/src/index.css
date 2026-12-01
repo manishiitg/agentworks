@@ -1954,3 +1954,17 @@ html[data-appearance] aside[aria-label="Projects"] { background: hsl(var(--appea
   background-color: rgb(59 130 246) !important;
   color: rgb(255 255 255) !important;
 }
+
+/* Screenshot capture mode (?capture=1): freeze animations, transitions, and blinking carets */
+[data-capture-mode="true"],
+[data-capture-mode="true"] *,
+[data-capture-mode="true"] *::before,
+[data-capture-mode="true"] *::after {
+  animation-duration: 0s !important;
+  animation-delay: 0s !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0s !important;
+  transition-delay: 0s !important;
+  scroll-behavior: auto !important;
+  caret-color: transparent !important;
+}

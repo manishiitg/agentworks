@@ -8,6 +8,7 @@ import { WorkingStatus } from '../chat/WorkingStatus'
 import { InspectExecutionButton } from '../chat/InspectExecutionButton'
 import type { PollingEvent } from '../../services/api-types'
 import { EventWithOrchestratorContext } from './common/EventWithOrchestratorContext'
+import { TID } from '../../testids'
 
 // Import the type-safe helpers from the new event-types module
 import {
@@ -535,7 +536,7 @@ export const EventDispatcher: React.FC<EventDispatcherProps> = React.memo(({
     const effort = typeof data.effort === 'string' && data.effort ? ` · ${data.effort}` : ''
     const oldEffort = typeof data.previous_effort === 'string' && data.previous_effort ? ` · ${data.previous_effort}` : ''
     if (!model) return null
-    return <div role="status" className="flex items-center gap-3 py-3 text-xs text-muted-foreground"><span className="flex-1 border-t border-border" /><span>Next reply: {previous && `${previous}${oldEffort} → `}{model}{effort}</span><span className="flex-1 border-t border-border" /></div>
+    return <div role="status" data-testid={TID.MODEL_SWITCH_DIVIDER} data-from={previous} data-to={model} className="flex items-center gap-3 py-3 text-xs text-muted-foreground"><span className="flex-1 border-t border-border" /><span>Next reply: {previous && `${previous}${oldEffort} → `}{model}{effort}</span><span className="flex-1 border-t border-border" /></div>
   }
   if (event.type === 'context_compaction') {
     return <ContextCompactionEventDisplay event={event} />

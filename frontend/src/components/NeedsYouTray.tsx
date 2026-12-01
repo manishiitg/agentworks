@@ -18,6 +18,7 @@ import { openGlobalTab } from '../utils/globalProductNavigation'
 import { formatRelativeSeconds } from '../utils/relativeTime'
 import { isAgentWorksForeground, playAlertSound, useNotificationSoundPrefs } from '../utils/sound'
 import { collectLocalPromptNeeds, type LocalPromptNeed, type SoloNeedItem } from './MonitorNeedsYouSection'
+import { TID } from '../testids'
 
 export type { ProjectTaskNeedGroup }
 
@@ -260,7 +261,8 @@ export const NeedsYouTray: React.FC<{
           ref={panelRef}
           role="dialog"
           aria-label="Needs you"
-          data-testid="needs-you-tray"
+          data-testid={TID.NEEDS_YOU_TRAY}
+          data-state="open"
           style={position}
           className="fixed z-50 flex max-h-[75vh] w-[34rem] max-w-[calc(100vw-1.5rem)] flex-col overflow-hidden rounded-xl border border-border bg-popover shadow-xl"
         >
@@ -337,7 +339,7 @@ export const NeedsYouTray: React.FC<{
                     const badge = item.kind === 'approval' ? 'Approval' : item.kind === 'plan' ? 'Plan' : 'Question'
                     const options = q?.options.slice(0, 3) || []
                     return (
-                      <li key={item.id} className="px-2.5 py-2 text-xs">
+                      <li key={item.id} data-testid={TID.NEEDS_YOU_CARD} data-id={item.id} className="px-2.5 py-2 text-xs">
                         <div className="flex min-w-0 items-center gap-1.5 text-[11px] text-muted-foreground">
                           <span className="min-w-0 flex-1 truncate">
                             <span className="font-medium text-foreground/85">{item.agentName}</span>
@@ -358,6 +360,7 @@ export const NeedsYouTray: React.FC<{
                               <button
                                 key={opt.label}
                                 type="button"
+                                data-testid={/^approve\b/i.test(display) ? TID.NEEDS_YOU_APPROVE : undefined}
                                 disabled={isBusy}
                                 onClick={() => void answerPrompt(item, opt.label)}
                                 className={`rounded-md px-2.5 py-1 text-xs font-medium disabled:opacity-50 ${idx === 0 ? 'bg-primary text-primary-foreground hover:bg-primary/90' : 'border border-border bg-background hover:bg-muted'}`}

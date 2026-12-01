@@ -1,4 +1,5 @@
 import { HeaderAgentSharing } from '../../products/work/ShareCrew'
+import { TID } from '../../testids'
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { Archive, ArchiveRestore, ArrowDown, ArrowUp, ChevronDown, Clock, Cloud, Eye, FolderInput, GitFork, Loader2, MailOpen, Pencil, SquareTerminal, Trash2, Webhook, Workflow, X } from 'lucide-react'
@@ -345,7 +346,7 @@ function AgentAutomationList({ items, empty, explain = false }: { items: TeamTab
 }
 
 /** The Crew header shows only the current agent; switching and ordering stay in the sidebar. */
-export function AgentHeaderLine({ agent: row, crewName, onOpenIdentity, onReturn }: { agent?: CrewAgentRow; crewName: string; onOpenIdentity?: () => void; onReturn?: () => void }) {
+export function AgentHeaderLine({ agent: row, crewName, projectId, onOpenIdentity, onReturn }: { agent?: CrewAgentRow; crewName: string; projectId?: string; onOpenIdentity?: () => void; onReturn?: () => void }) {
   // Other mounted Crews also project the sidebar/open-agent stores. The header
   // must use this pane's own row and actions, not whichever projection ran last.
   const info = row?.info
@@ -360,15 +361,16 @@ export function AgentHeaderLine({ agent: row, crewName, onOpenIdentity, onReturn
     setHeaderRename(null)
     if (next && next !== current) void row?.actions?.rename?.(next)
   }
+  const agentRowId = row?.tabId || row?.key
   return <div className="mr-0.5 flex h-10 min-w-0 shrink items-center gap-1.5 px-1 text-sm md:h-8" data-agent-header>
-    {onOpenIdentity ? <button type="button" data-project-title onClick={onOpenIdentity} title="Identity & instructions"
+    {onOpenIdentity ? <button type="button" data-testid={TID.BREADCRUMB_PROJECT} data-id={projectId} data-project-title onClick={onOpenIdentity} title="Identity & instructions"
       aria-label={`Identity & instructions for ${crewName}`} className="min-w-0 max-w-28 truncate rounded-sm px-1 font-semibold text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:max-w-40">{crewName}</button>
-      : <span data-project-title title={crewName} className="min-w-0 max-w-28 truncate px-1 md:max-w-40 font-semibold text-muted-foreground">{crewName}</span>}
+      : <span data-testid={TID.BREADCRUMB_PROJECT} data-id={projectId} data-project-title title={crewName} className="min-w-0 max-w-28 truncate px-1 md:max-w-40 font-semibold text-muted-foreground">{crewName}</span>}
     {name && <>
       <span aria-hidden="true" className="shrink-0 text-muted-foreground/60">›</span>
       <AgentPlaceMark place={row?.place} />
       {/* Watching a teammate's agent: your own agent's name takes you back to it. */}
-      {onReturn ? <button type="button" onClick={onReturn} title={`Back to your ${name}`} aria-label={`Back to your ${name}`}
+      {onReturn ? <button type="button" data-testid={TID.BREADCRUMB_AGENT} data-id={agentRowId} onClick={onReturn} title={`Back to your ${name}`} aria-label={`Back to your ${name}`}
         className="block min-w-0 max-w-48 sm:max-w-xs md:max-w-[28rem] lg:max-w-[36rem] truncate rounded-sm font-semibold text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{name}</button>
       : info ? <AgentHoverCard info={info} clickToOpen automationShortcut shareShortcut shortcut={row?.shortcut} actions={row?.actions} sidebarHidden={row?.sidebarHidden}>
         {open => canRename ? <span className="inline-flex min-w-0 items-center gap-0.5">
@@ -385,18 +387,18 @@ export function AgentHeaderLine({ agent: row, crewName, onOpenIdentity, onReturn
             }}
             onBlur={() => { if (skipRenameBlur.current) { skipRenameBlur.current = false; return } commitHeaderRename(headerRename) }}
             className="w-40 min-w-0 max-w-[20rem] rounded-md border border-border bg-background px-1.5 py-0.5 text-sm font-semibold text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:text-base" />
-          : <button type="button" aria-label={`Rename ${name}`} title="Click to rename"
+          : <button type="button" data-testid={TID.BREADCRUMB_AGENT} data-id={agentRowId} aria-label={`Rename ${name}`} title="Click to rename"
               onClick={event => { event.stopPropagation(); skipRenameBlur.current = false; setHeaderRename(row?.actions?.renameDraft || name) }}
               className="min-w-0 max-w-48 sm:max-w-xs md:max-w-[28rem] lg:max-w-[36rem] truncate rounded-md px-1.5 py-1 font-semibold hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:min-h-10">{name}</button>}
           <button type="button" aria-label={`About ${name}`} title={`Options for ${name}`} aria-expanded={open} aria-haspopup="dialog"
             className="inline-flex h-7 w-6 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:h-10 max-md:w-9">
             <ChevronDown aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
           </button>
-        </span> : <button type="button" aria-label={`About ${name}`} title={name} aria-expanded={open} aria-haspopup="dialog"
+        </span> : <button type="button" data-testid={TID.BREADCRUMB_AGENT} data-id={agentRowId} aria-label={`About ${name}`} title={name} aria-expanded={open} aria-haspopup="dialog"
           className="inline-flex min-w-0 max-w-48 sm:max-w-xs md:max-w-[28rem] lg:max-w-[36rem] items-center gap-1 rounded-md px-1.5 py-1 font-semibold hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:min-h-10">
           <span className="min-w-0 truncate">{name}</span><ChevronDown aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
         </button>}
-      </AgentHoverCard> : <span title={name} className="min-w-0 max-w-48 sm:max-w-xs md:max-w-[28rem] lg:max-w-[36rem] truncate font-semibold">{name}</span>}
+      </AgentHoverCard> : <span data-testid={TID.BREADCRUMB_AGENT} data-id={agentRowId} title={name} className="min-w-0 max-w-48 sm:max-w-xs md:max-w-[28rem] lg:max-w-[36rem] truncate font-semibold">{name}</span>}
     </>}
   </div>
 }

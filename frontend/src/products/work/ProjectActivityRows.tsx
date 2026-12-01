@@ -5,6 +5,7 @@ import { SetupPrompt } from '../../components/workspace/SetupPrompt'
 import type { CrewPanelFeedItem, CrewPanelRow, CrewPanelSection } from './useCrewPanel'
 import { ProjectTasksSummary, projectActivityChangeMessage } from './ProjectTasksRow'
 import { formatRelativeSeconds } from '../../utils/relativeTime'
+import { TID } from '../../testids'
 
 // Project activity (#3476, approved mockup 21 Nov): one row per feed Watcher the
 // person's agent set up. The server decides the rows and their state; the feed is
@@ -131,11 +132,11 @@ export function ProjectActivityRows({ section, onAgent, onWatchers, hidden, onHi
   const rows = section.rows
   if (!rows.length) {
     if (!onAgent || hidden) return null
-    return <SetupPrompt icon={Activity} title="Project activity" line={projectActivityLine} action="Set up" onAction={() => onAgent(projectActivitySetupMessage)} onHide={onHide}
+    return <SetupPrompt icon={Activity} testId={TID.CONTEXT_ACTIVITY} title="Project activity" line={projectActivityLine} action="Set up" onAction={() => onAgent(projectActivitySetupMessage)} onHide={onHide}
       what="One shared task list for this project, kept up to date for you."
       points={['It keeps an eye on the Slack channels, mail and task lists you pick', 'New requests become tasks, and an agent picks each one up', 'You see who is on what; only real decisions come to you']}/>
   }
-  return <div>
+  return <div data-testid={TID.CONTEXT_ACTIVITY}>
     {rows.map(row => row.group === 'project-tasks' ? <ProjectTasksSummary key={row.id} row={row} storageKey={tasksStorageKey} onAgent={onAgent} onOpenTask={onOpenTask} onOpenTasks={onOpenTasks}/> : <WorkspaceCompactGroup key={row.id} title={row.label} icon={appIcon[row.group || ''] || Activity}
       detail={<span className={row.attention ? 'text-amber-600 dark:text-amber-400' : row.count ? 'font-medium text-foreground' : undefined}>
         {!row.attention && row.needs_you_count ? <span className="text-amber-600 dark:text-amber-400">{row.needs_you_count} need{row.needs_you_count === 1 ? 's' : ''} you</span> : null}

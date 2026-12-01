@@ -19,6 +19,7 @@ import {
 } from './helpers'
 import type { ScheduleRunsPanelState } from './useScheduleRunsData'
 import { ScheduleExecutionHistoryList } from '../../ScheduleExecutionHistoryList'
+import { TID } from '../../../testids'
 
 type ScheduleListViewProps = {
   overview?: boolean
@@ -115,7 +116,9 @@ export const ScheduleListView: React.FC<ScheduleListViewProps> = ({ panel, overv
         return (
           <PageRow
             key={job.id}
-            testId={`schedule-row-${job.id}`}
+            testId={TID.SCHEDULE_ROW}
+            dataId={job.id}
+            dataEnabled={String(Boolean(job.enabled))}
             lead={overview ? <Clock aria-hidden="true" className="h-4 w-4 text-muted-foreground" /> : <Switch checked={job.enabled} disabled={isReadOnlyUser} aria-label={`${job.enabled ? 'Pause' : 'Resume'} ${job.name}`} onCheckedChange={() => void handleToggle(job)} />}
             title={<span title={job.name} className={quiet ? 'opacity-70' : ''}>{overview ? localizedJobName : cronDesc}</span>}
             lines={overview ? [showWorkflowIdentityInScheduleRows ? workflowDisplayLabel : ''] : lines}
@@ -133,6 +136,7 @@ export const ScheduleListView: React.FC<ScheduleListViewProps> = ({ panel, overv
                 <label className="inline-flex items-center gap-1.5">
                   <span>Runs in</span>
                   <select
+                    name={`schedule-destination-${job.id}`}
                     aria-label={`Run destination for ${job.name}`}
                     value={job.run_destination === 'isolated' || job.run_destination === 'new' ? job.run_destination : job.chat_id || 'chat'}
                     disabled={isReadOnlyUser || isRunningJob}
