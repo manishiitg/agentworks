@@ -35,8 +35,9 @@ import { WorkContextSubmenu } from './WorkContextSubmenu'
 import { crewTeamTitle, TEAM_SETUP_LINE, WorkContextAccessFooter } from './WorkContextAccessFooter'
 import { LINKED_PROJECTS_CHANGED_EVENT } from './WorkLinkedProjectsPanel'
 
-export function WorkContextPanel({ workspacePath, projectId = '', profileId = 'work', panels, onOpen, enabledPanels, developerToolsActive, onDeveloperToolsChange, showProjectActions = false, dashboardChatTarget, reviewSessionId }: {
+export function WorkContextPanel({ workspacePath, projectDisplayName, projectId = '', profileId = 'work', panels, onOpen, enabledPanels, developerToolsActive, onDeveloperToolsChange, showProjectActions = false, dashboardChatTarget, reviewSessionId }: {
   workspacePath: string
+  projectDisplayName?: string
   reviewSessionId?: string
   projectId?: string
   profileId?: 'work'
@@ -196,6 +197,7 @@ export function WorkContextPanel({ workspacePath, projectId = '', profileId = 'w
   const changes = reviewSessionId && allowed('files') ? <ChatChangesRow
     key={`${scope}:${reviewSessionId}`}
     workspacePath={workspacePath}
+    projectDisplayName={projectDisplayName}
     onAskAgent={dashboardChatTarget ? message => sendWorkspacePaneMessageToChat({ ...dashboardChatTarget, message }).then(() => undefined) : undefined}
     section={section('changes')}
     storageKey={changesStorageKey}
