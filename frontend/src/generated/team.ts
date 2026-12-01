@@ -65,9 +65,9 @@ export interface Team {
 }
 export interface TeamAdminPerson {
   active?: boolean;
+  agents?: TeamAdminProject[];
   done?: string;
   last?: string;
-  mac?: string;
   online?: boolean;
   person: string;
   projects?: TeamAdminProject[];

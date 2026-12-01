@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -22,20 +23,68 @@ type crewTeamAdminPerson = apicontract.TeamAdminPerson
 const crewTeamAdminActiveFor = 5 * time.Minute
 
 type crewTeamAdminUsage struct {
-	sessions    map[string]bool
-	tokens      int64
-	last        time.Time
-	projects    map[string]string // product id -> name
-	perProject  map[string]*crewTeamAdminProjectUse
-	macTokens   int64
-	macPrograms map[string]bool
+	crewTeamAdminUse
+	projects   map[string]string // product id -> name
+	perProject map[string]*crewTeamAdminUse
+	perAgent   map[string]*crewTeamAdminUse // AI program ("Claude Code", "Muse (Mac app)")
 }
 
-// One project's part of a person's work: chats and tokens today, the last turn this week.
-type crewTeamAdminProjectUse struct {
+// One part of a person's work (all of it, one project or one AI program): chats, tokens and active time today, the
+// last turn this week.
+type crewTeamAdminUse struct {
 	sessions map[string]bool
 	tokens   int64
+	slots    map[int64]bool // active 5-minute slots today
 	last     time.Time
+}
+
+// crewTeamAdminSlot: time is counted in 5-minute slots with model work in them, so "1h 20m" means about that long
+// at work, not the time between the first and last turn (owner, 1 Dec: "token count ... and time also").
+const crewTeamAdminSlot = 5 * time.Minute
+
+func newCrewTeamAdminUse() *crewTeamAdminUse {
+	return &crewTeamAdminUse{sessions: map[string]bool{}, slots: map[int64]bool{}}
+}
+
+func (u *crewTeamAdminUse) seen(at time.Time) {
+	if at.After(u.last) {
+		u.last = at
+	}
+}
+
+// add counts one ledger entry from today: a turn ends at its timestamp and ran for its model time (capped at an hour).
+func (u *crewTeamAdminUse) add(e costledger.Entry, tokens int64) {
+	u.tokens += tokens
+	if e.SessionID != "" {
+		u.sessions[e.SessionID] = true
+	}
+	ran := min(time.Duration(e.LLMGenerationDurationMS)*time.Millisecond, time.Hour)
+	for t := e.Timestamp.Add(-ran); !t.After(e.Timestamp); t = t.Add(crewTeamAdminSlot) {
+		u.slots[t.Unix()/int64(crewTeamAdminSlot/time.Second)] = true
+	}
+	u.slots[e.Timestamp.Unix()/int64(crewTeamAdminSlot/time.Second)] = true
+}
+
+func (u *crewTeamAdminUse) doneLine() string {
+	parts := []string{}
+	if line := crewTeamOverviewDoneLine(crewTeamOverviewCounts{Chats: len(u.sessions), Tokens: u.tokens}); line != "" {
+		parts = append(parts, line)
+	}
+	if n := len(u.slots); n > 0 {
+		parts = append(parts, crewTeamAdminDuration(time.Duration(n)*crewTeamAdminSlot))
+	}
+	return strings.Join(parts, " · ")
+}
+
+func crewTeamAdminDuration(d time.Duration) string {
+	h, m := int(d.Hours()), int(d.Minutes())%60
+	switch {
+	case h == 0:
+		return fmt.Sprintf("%dm", m)
+	case m == 0:
+		return fmt.Sprintf("%dh", h)
+	}
+	return fmt.Sprintf("%dh %dm", h, m)
 }
 
 type crewTeamAdminCached struct {
@@ -101,50 +150,57 @@ func crewTeamAdminReadUsage(ctx context.Context) map[string]*crewTeamAdminUsage 
 		n := crewTeamWorkTokens(a)
 		u := users[user]
 		if u == nil {
-			u = &crewTeamAdminUsage{sessions: map[string]bool{}, projects: map[string]string{}, perProject: map[string]*crewTeamAdminProjectUse{}, macPrograms: map[string]bool{}}
+			u = &crewTeamAdminUsage{crewTeamAdminUse: *newCrewTeamAdminUse(), projects: map[string]string{}, perProject: map[string]*crewTeamAdminUse{}, perAgent: map[string]*crewTeamAdminUse{}}
 			users[user] = u
 		}
-		if e.Timestamp.After(u.last) {
-			u.last = e.Timestamp
-		}
+		parts := []*crewTeamAdminUse{&u.crewTeamAdminUse}
 		// The name is looked up once per project, not on every entry: it reads the project's files.
-		if e.Activity != "mac_app" && e.ProductID != "" && u.projects[e.ProductID] == "" {
-			u.projects[e.ProductID] = firstNonEmptyTrimmed(e.ProductName, crewTeamAdminProductName(e.ProductKind, e.ProductID))
-		}
-		var use *crewTeamAdminProjectUse
 		if e.Activity != "mac_app" && e.ProductID != "" {
-			use = u.perProject[e.ProductID]
-			if use == nil {
-				use = &crewTeamAdminProjectUse{sessions: map[string]bool{}}
-				u.perProject[e.ProductID] = use
+			if u.projects[e.ProductID] == "" {
+				u.projects[e.ProductID] = firstNonEmptyTrimmed(e.ProductName, crewTeamAdminProductName(e.ProductKind, e.ProductID))
 			}
-			if e.Timestamp.After(use.last) {
-				use.last = e.Timestamp
+			if u.perProject[e.ProductID] == nil {
+				u.perProject[e.ProductID] = newCrewTeamAdminUse()
 			}
+			parts = append(parts, u.perProject[e.ProductID])
 		}
-		if e.Timestamp.Before(today) {
-			return nil
-		}
-		if e.Activity == "mac_app" {
-			u.macTokens += n
-			if e.Provider != "" {
-				u.macPrograms[providerAccountProductName(e.Provider)] = true
+		// Which AI program did the work; the Mac app's turns on the company account are named apart.
+		if agent := providerAccountProductName(firstNonEmptyTrimmed(e.EffectiveProvider, e.Provider)); agent != "" {
+			if e.Activity == "mac_app" {
+				agent += " (Mac app)"
 			}
-			return nil
+			if u.perAgent[agent] == nil {
+				u.perAgent[agent] = newCrewTeamAdminUse()
+			}
+			parts = append(parts, u.perAgent[agent])
 		}
-		u.tokens += n
-		if e.SessionID != "" {
-			u.sessions[e.SessionID] = true
-		}
-		if use != nil {
-			use.tokens += n
-			if e.SessionID != "" {
-				use.sessions[e.SessionID] = true
+		for _, part := range parts {
+			part.seen(e.Timestamp)
+			if !e.Timestamp.Before(today) {
+				part.add(e, n)
 			}
 		}
 		return nil
 	})
 	return users
+}
+
+func crewTeamAdminLine(name string, use *crewTeamAdminUse) apicontract.TeamAdminProject {
+	row := apicontract.TeamAdminProject{Name: name, Done: use.doneLine()}
+	if !use.last.IsZero() {
+		row.Last = use.last.UTC().Format(time.RFC3339)
+	}
+	return row
+}
+
+func crewTeamAdminSortLines(rows []apicontract.TeamAdminProject) []apicontract.TeamAdminProject {
+	slices.SortFunc(rows, func(a, b apicontract.TeamAdminProject) int {
+		if c := strings.Compare(b.Last, a.Last); c != 0 {
+			return c
+		}
+		return strings.Compare(a.Name, b.Name)
+	})
+	return rows
 }
 
 func crewTeamAdminProductName(kind, id string) string {
@@ -181,44 +237,22 @@ func crewTeamCompanyPeople(ctx context.Context, viewer string) []crewTeamAdminPe
 		if seen[user] {
 			continue
 		}
-		// One line per project, newest first: the admin opens the person to see where they worked (owner, 1 Dec).
+		// One line per project and per AI program, newest first: the admin opens the person to see where they worked and
+		// with which agents (owner, 1 Dec).
 		projects := []apicontract.TeamAdminProject{}
 		for id, name := range u.projects {
-			if name == "" {
-				continue
+			if use := u.perProject[id]; name != "" && use != nil {
+				projects = append(projects, crewTeamAdminLine(name, use))
 			}
-			row := apicontract.TeamAdminProject{Name: name}
-			if use := u.perProject[id]; use != nil {
-				row.Done = crewTeamOverviewDoneLine(crewTeamOverviewCounts{Chats: len(use.sessions), Tokens: use.tokens})
-				if !use.last.IsZero() {
-					row.Last = use.last.UTC().Format(time.RFC3339)
-				}
-			}
-			projects = append(projects, row)
 		}
-		slices.SortFunc(projects, func(a, b apicontract.TeamAdminProject) int {
-			if c := strings.Compare(b.Last, a.Last); c != 0 {
-				return c
-			}
-			return strings.Compare(a.Name, b.Name)
-		})
+		agents := []apicontract.TeamAdminProject{}
+		for name, use := range u.perAgent {
+			agents = append(agents, crewTeamAdminLine(name, use))
+		}
 		seen[user] = true
-		p := crewTeamAdminPerson{UserID: user, Person: firstNonEmptyTrimmed(label(user), "Someone"), Active: now.Sub(u.last) < crewTeamAdminActiveFor, Projects: projects, Online: online[user]}
+		p := crewTeamAdminPerson{UserID: user, Person: firstNonEmptyTrimmed(label(user), "Someone"), Active: now.Sub(u.last) < crewTeamAdminActiveFor, Projects: crewTeamAdminSortLines(projects), Agents: crewTeamAdminSortLines(agents), Online: online[user], Done: u.doneLine()}
 		if !u.last.IsZero() {
 			p.Last = u.last.UTC().Format(time.RFC3339)
-		}
-		if len(projects) > 0 && (len(u.sessions) > 0 || u.tokens > 0) {
-			p.Done = crewTeamOverviewDoneLine(crewTeamOverviewCounts{Chats: len(u.sessions), Tokens: u.tokens})
-		}
-		if u.macTokens > 0 {
-			programs := slices.Sorted(func(yield func(string) bool) {
-				for name := range u.macPrograms {
-					if !yield(name) {
-						return
-					}
-				}
-			})
-			p.Mac = strings.Join(append([]string{crewTeamOverviewTokensLabel(u.macTokens) + " tokens"}, programs...), " · ")
 		}
 		out = append(out, p)
 	}

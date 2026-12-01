@@ -71,14 +71,22 @@ function PersonCard({ p, multi, onCatchUp }: { p: TeamOverviewPerson; multi: boo
   </div>
 }
 
-// Company (admins only): one card per person on the server, with a line per project they worked in; people with no work this week are listed too (owner, 1 Dec).
+function UseLines({ title, rows }: { title: string; rows?: AdminPerson['projects'] }) {
+  if (!rows?.length) return null
+  return <div className="ml-6 mt-1.5">
+    <p className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">{title}</p>
+    {rows.map(x => <p key={x.name} className={`mt-0.5 flex min-w-0 gap-2 ${sub}`}><span className="shrink-0 font-medium text-foreground">{x.name}</span><span className="min-w-0 flex-1 truncate">{x.done}</span>{x.last && <time className="shrink-0">{timeAgo(x.last)}</time>}</p>)}
+  </div>
+}
+
+// Company (admins only): one card per person on the server, with a line per project and AI program they used; people with no work this week are listed too (owner, 1 Dec).
 function CompanyCard({ p }: { p: AdminPerson }) {
   return <div className={card}>
     <div className="flex min-w-0 items-center gap-2"><Face name={p.person} working={p.active} /><span className="min-w-0 flex-1 truncate text-sm font-semibold">{p.person}</span><Status working={p.active ? 'active now' : undefined} quiet={p.last ? timeAgo(p.last) : p.online ? 'Mac app open' : 'no work this week'} /></div>
     {p.done && <p className={`ml-6 ${sub}`}>Today: {p.done}</p>}
-    {(p.projects || []).map(x => <p key={x.name} className={`ml-6 mt-0.5 flex min-w-0 gap-2 ${sub}`}><span className="shrink-0 font-medium text-foreground">{x.name}</span><span className="min-w-0 flex-1 truncate">{x.done}</span>{x.last && <time className="shrink-0">{timeAgo(x.last)}</time>}</p>)}
+    <UseLines title="Projects" rows={p.projects} />
+    <UseLines title="Agents" rows={p.agents} />
     {p.online && p.last && <p className={`ml-6 ${sub}`}>Mac app open</p>}
-    {p.mac && <p className={`ml-6 ${sub}`}>Mac app on the company account: {p.mac}</p>}
   </div>
 }
 

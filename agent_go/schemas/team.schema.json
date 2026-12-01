@@ -152,13 +152,16 @@
         "active": {
           "type": "boolean"
         },
+        "agents": {
+          "items": {
+            "$ref": "#/$defs/TeamAdminProject"
+          },
+          "type": "array"
+        },
         "done": {
           "type": "string"
         },
         "last": {
-          "type": "string"
-        },
-        "mac": {
           "type": "string"
         },
         "online": {
