@@ -115,7 +115,7 @@ export function TeamPanel({scope,connection,agents,onAsk,people=[],selectedPerso
     <div className="flex items-center gap-1.5 border-t border-border/60 px-1.5 pt-2 pb-1" title={selectedProject?`${selectedProject.name} · ${selectedProject.line}`:selected.name}>
      {selectedProject?globeBadge:<Avatar {...selectedUser!} name={selectedUser!.name} connection={avatarConnection} className="h-4 w-4 shrink-0 aspect-square leading-none text-[8px]"/>}
      <span className="min-w-0 flex-1 truncate text-xs font-medium text-foreground">{selected.name}</span>
-     {selectedUser&&onCatchUp&&<button type="button" onClick={()=>onCatchUp([selectedUser.user_id])} title={`Catch me up on ${selectedUser.name}'s work`} className="inline-flex shrink-0 items-center gap-1 rounded-md border border-border bg-background px-1.5 py-0.5 text-[10.5px] font-medium text-foreground hover:bg-muted"><Sparkles aria-hidden="true" className="h-2.5 w-2.5 text-primary"/><span>Catch up</span></button>}
+     {selectedUser&&onCatchUp&&<button type="button" onClick={()=>onCatchUp([selectedUser.user_id])} title={`Catch me up on ${selectedUser.name}'s work`} aria-label={`Catch me up on ${selectedUser.name}`} className="inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] font-medium text-muted-foreground hover:bg-muted hover:text-primary"><Sparkles aria-hidden="true" className="h-3 w-3"/><span>Catch up</span></button>}
      {selectedProject&&onOpenProject&&<button type="button" onClick={()=>onOpenProject(selectedProject.id)} className="shrink-0 text-[11px] font-medium text-primary hover:underline">Open ↗</button>}
      <button type="button" aria-label="Back to working agents" onClick={()=>onPersonSelect?.(undefined)} className="rounded p-0.5 text-muted-foreground hover:bg-background/40 hover:text-foreground"><X className="h-3.5 w-3.5"/></button>
     </div>
@@ -147,16 +147,16 @@ export function TeamPanel({scope,connection,agents,onAsk,people=[],selectedPerso
     </section>}
     {workingGroups.length>0?<section aria-label="Working now" className="space-y-2">
      {workingGroups.map(group=><div key={group.key} className="space-y-0.5">
-      <div className="flex items-center gap-1.5 px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground" title={group.onlineProject?`${group.onlineProject.name} · ${group.onlineProject.line}`:group.person}>
+      <div className="group/person flex items-center gap-1.5 px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground" title={group.onlineProject?`${group.onlineProject.name} · ${group.onlineProject.line}`:group.person}>
        {group.onlineProject?globeBadge:<Avatar {...group.sample} name={group.person} connection={group.sample.connection||avatarConnection} className="h-4 w-4 shrink-0 aspect-square leading-none text-[8px]"/>}
        <span className="min-w-0 flex-1 truncate">{group.person}</span>
+       {!group.onlineProject&&group.sample.person_id&&onCatchUp&&<button type="button" aria-label={`Catch me up on ${group.person}`} title={`Catch me up on ${group.person}'s work`} onClick={()=>onCatchUp([group.sample.person_id!])} className="ml-auto inline-flex h-5 w-5 shrink-0 items-center justify-center rounded text-muted-foreground opacity-0 transition-opacity hover:bg-muted hover:text-primary focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring group-hover/person:opacity-100"><Sparkles aria-hidden="true" className="h-3 w-3"/></button>}
        {group.onlineProject&&onOpenProject&&<button type="button" onClick={()=>onOpenProject(group.onlineProject!.id)} className="ml-auto shrink-0 text-[11px] font-medium text-primary hover:underline">Open ↗</button>}
       </div>
       {group.rows.map(row=>compactAgent(row))}
      </div>)}
     </section>:null}
    </>}
-   {!selected&&onCatchUp&&<div className="flex items-center justify-end px-0.5"><button type="button" onClick={()=>onCatchUp(undefined)} title="Catch me up on 1 person, chosen teammates, or the entire Team" className="inline-flex items-center gap-1 rounded-md border border-border bg-background px-2 py-1 text-[11px] font-medium text-foreground hover:bg-muted"><Sparkles aria-hidden="true" className="h-3 w-3 text-primary"/><span>Catch me up</span></button></div>}
    {!selected&&files&&<div className={busy.length>0||pairChats.length>0?'border-t border-border/60 pt-2':undefined}>{files}</div>}
   </>}
   {view==='agents'&&<><input type="search" aria-label="Search Team agents" placeholder="Search agents or people…" value={query} onChange={e=>setQuery(e.target.value)} className="w-full rounded border border-border bg-background px-2 py-1.5 text-xs"/><div aria-label="All Team agents" className="space-y-0.5">{results.map(row=>agent(row))}{!results.length&&<p className="text-xs text-muted-foreground">No matching agents.</p>}</div></>}

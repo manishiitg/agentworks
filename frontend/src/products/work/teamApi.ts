@@ -165,11 +165,11 @@ export type TeamCatchUpBrief = {
   prompt: string
 }
 
-export function teamCatchUp(target: TeamTarget, period: 'day' | 'week', userIds?: string[]): Promise<TeamCatchUpBrief> {
+export function teamCatchUp(target: TeamTarget, period: 'day' | 'week', userIds?: string[], signal?: AbortSignal): Promise<TeamCatchUpBrief> {
   const params = new URLSearchParams()
   params.set('period', period)
   if (userIds && userIds.length > 0) params.set('users', userIds.join(','))
-  return teamRequest<TeamCatchUpBrief>(target, `/catch-up?${params.toString()}`)
+  return teamRequest<TeamCatchUpBrief>(target, `/catch-up?${params.toString()}`, 'GET', undefined, false, signal)
 }
 
 export type TeamMemoryCadence = 'daily' | 'weekdays' | 'weekly'

@@ -13,12 +13,15 @@ export type CatchUpMemberOption = {
   you?: boolean
 }
 
+const BRIEF_TIMEOUT_MS = 15_000
+
 /**
- * Unified Person, Multi-person, and Entire-team Catch me up modal (#5110).
- * - Fetches the server-admitted brief (work_context, overlaps, chats, decisions;
- *   Only-me excluded, Agent-only metadata-only).
- * - Synthesizes on demand via the viewer's own Team agent without interrupting
- *   teammates (works even when teammates' Macs are offline).
+ * Non-blocking floating Person, Multi-person, and Entire-team Catch me up panel (#5110).
+ * - Never blocks the rest of the app while loading or summarizing.
+ * - Loads the server-admitted live snapshot with a 15 s timeout (Only-me excluded,
+ *   Agent-only metadata-only).
+ * - Summarizes on demand via a chosen idle own Team agent using non-steering `queue`
+ *   so active chats are never interrupted.
  */
 export function TeamCatchUpModal({
   target,
@@ -26,7 +29,8 @@ export function TeamCatchUpModal({
   members,
   initialUsers,
   initialPeriod = 'day',
-  autoRun = true,
+  autoRun = false,
+  busyAgentIds,
   onClose,
   onOpenAgents,
 }: {
@@ -36,6 +40,7 @@ export function TeamCatchUpModal({
   initialUsers?: string[]
   initialPeriod?: 'day' | 'week'
   autoRun?: boolean
+  busyAgentIds?: Set<string>
   onClose: () => void
   onOpenAgents?: () => void
 }) {
@@ -48,13 +53,16 @@ export function TeamCatchUpModal({
   const [brief, setBrief] = useState<TeamCatchUpBrief | null>(null)
   const [briefError, setBriefError] = useState('')
 
+  const [pickedAgentAddress, setPickedAgentAddress] = useState('')
   const [summarizing, setSummarizing] = useState(false)
   const [summaryText, setSummaryText] = useState('')
   const [summaryAgent, setSummaryAgent] = useState('')
+  const [summaryAgentBusy, setSummaryAgentBusy] = useState(false)
   const [summaryError, setSummaryError] = useState('')
   const [refusedNoOwn, setRefusedNoOwn] = useState(false)
 
   const runSeqRef = useRef(0)
+  const fetchAbortRef = useRef<AbortController | null>(null)
   const pollTimerRef = useRef<number | null>(null)
   const activeRunRef = useRef<{ inbox: string; message?: string } | null>(null)
 
@@ -65,58 +73,60 @@ export function TeamCatchUpModal({
     }
   }, [])
 
+  const abortFetch = useCallback(() => {
+    fetchAbortRef.current?.abort()
+    fetchAbortRef.current = null
+  }, [])
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose() }
     window.addEventListener('keydown', onKey)
     return () => {
       window.removeEventListener('keydown', onKey)
+      abortFetch()
       clearPoll()
       runSeqRef.current++
     }
-  }, [clearPoll, onClose])
+  }, [abortFetch, clearPoll, onClose])
 
   const effectiveUsers = useMemo(() => {
     if (mode === 'all') return undefined
     return selectedIds.length > 0 ? selectedIds : undefined
   }, [mode, selectedIds])
 
-  const runCatchUp = useCallback(async (nextPeriod: 'day' | 'week', nextUsers?: string[]) => {
-    clearPoll()
-    const seq = ++runSeqRef.current
-    activeRunRef.current = null
-    setLoadingBrief(true)
-    setBriefError('')
-    setSummarizing(false)
-    setSummaryText('')
-    setSummaryError('')
+  const orderedOwnAgents = useMemo(() => {
+    const list = brief?.own_agents || []
+    if (!busyAgentIds || busyAgentIds.size === 0) return list
+    return [...list].sort((a, b) => Number(busyAgentIds.has(a.id)) - Number(busyAgentIds.has(b.id)))
+  }, [brief?.own_agents, busyAgentIds])
+
+  const selectedSender = useMemo(() => {
+    if (orderedOwnAgents.length === 0) return undefined
+    return orderedOwnAgents.find(a => a.address === pickedAgentAddress) || orderedOwnAgents[0]
+  }, [orderedOwnAgents, pickedAgentAddress])
+
+  const startSynthesis = useCallback(async (data: TeamCatchUpBrief, seq: number) => {
+    if (data.active_count === 0) return
+    const list = data.own_agents || []
+    const sorted = busyAgentIds && busyAgentIds.size > 0
+      ? [...list].sort((a, b) => Number(busyAgentIds.has(a.id)) - Number(busyAgentIds.has(b.id)))
+      : list
+    const sender = sorted.find(a => a.address === pickedAgentAddress) || sorted[0]
+    if (!sender?.address) {
+      setRefusedNoOwn(true)
+      return
+    }
     setRefusedNoOwn(false)
+    setSummaryAgent(sender.name)
+    setSummaryAgentBusy(Boolean(busyAgentIds?.has(sender.id)))
+    setSummaryError('')
+    setSummaryText('')
+    setSummarizing(true)
 
     try {
-      const data = await teamCatchUp(target, nextPeriod, nextUsers)
-      if (runSeqRef.current !== seq) return
-      setBrief(data)
-      setLoadingBrief(false)
-
-      // Seed full roster when opened from Teams Overview without a preloaded member list.
-      if ((!nextUsers || nextUsers.length === 0) && data.people.length > 0) {
-        setRoster(data.people.map(p => ({ user_id: p.user_id, name: p.name, you: p.you })))
-      } else if (roster.length === 0 && data.people.length > 0) {
-        setRoster(data.people.map(p => ({ user_id: p.user_id, name: p.name, you: p.you })))
-      }
-
-      // Quiet period: no LLM call needed.
-      if (data.active_count === 0) return
-
-      const sender = data.own_agents?.[0]
-      if (!sender?.address) {
-        setRefusedNoOwn(true)
-        return
-      }
-
-      setSummaryAgent(sender.name)
-      setSummarizing(true)
+      // Use non-steering `queue` so an active running turn is never interrupted.
       const ask = await teamAgentMail(target, {
-        action: 'ask',
+        action: 'queue',
         target: sender.address,
         message: data.prompt,
         submission_id: randomUUID(),
@@ -164,38 +174,62 @@ export function TeamCatchUpModal({
       pollTimerRef.current = window.setInterval(() => { if (!document.hidden) void poll() }, 2500)
     } catch (err) {
       if (runSeqRef.current !== seq) return
+      setSummarizing(false)
+      setSummaryError(teamFailure(err).message || 'Could not queue summary with your agent.')
+    }
+  }, [busyAgentIds, clearPoll, pickedAgentAddress, target])
+
+  const loadBrief = useCallback(async (nextPeriod: 'day' | 'week', nextUsers?: string[], shouldSummarize = false) => {
+    abortFetch()
+    clearPoll()
+    const seq = ++runSeqRef.current
+    activeRunRef.current = null
+    setLoadingBrief(true)
+    setBriefError('')
+    setSummarizing(false)
+    setSummaryText('')
+    setSummaryError('')
+    setRefusedNoOwn(false)
+
+    const controller = new AbortController()
+    fetchAbortRef.current = controller
+    let timedOut = false
+    const timer = window.setTimeout(() => {
+      timedOut = true
+      controller.abort()
+    }, BRIEF_TIMEOUT_MS)
+
+    try {
+      const data = await teamCatchUp(target, nextPeriod, nextUsers, controller.signal)
+      window.clearTimeout(timer)
+      if (runSeqRef.current !== seq) return
+      setBrief(data)
+      setLoadingBrief(false)
+
+      if ((!nextUsers || nextUsers.length === 0) && data.people.length > 0) {
+        setRoster(data.people.map(p => ({ user_id: p.user_id, name: p.name, you: p.you })))
+      } else if (roster.length === 0 && data.people.length > 0) {
+        setRoster(data.people.map(p => ({ user_id: p.user_id, name: p.name, you: p.you })))
+      }
+
+      if (shouldSummarize && data.active_count > 0) {
+        await startSynthesis(data, seq)
+      }
+    } catch (err) {
+      window.clearTimeout(timer)
+      if (runSeqRef.current !== seq) return
       setLoadingBrief(false)
       setSummarizing(false)
-      setBriefError(teamFailure(err).message || 'Could not build the Catch me up brief.')
+      if (timedOut) {
+        setBriefError('Timed out waiting for the Team server. Retry or make sure the server has the latest build.')
+      } else if ((err as Error)?.name !== 'AbortError') {
+        setBriefError(teamFailure(err).message || 'Could not load Team activity.')
+      }
     }
-  }, [clearPoll, roster.length, target])
+  }, [abortFetch, clearPoll, roster.length, startSynthesis, target])
 
-  // Initial load on open.
   useEffect(() => {
-    if (autoRun) {
-      void runCatchUp(initialPeriod, initialUsers && initialUsers.length > 0 ? initialUsers : undefined)
-    } else {
-      // Load live snapshot & full roster immediately (read-only, zero LLM) so the picker is populated right away.
-      setLoadingBrief(true)
-      void teamCatchUp(target, initialPeriod).then(full => {
-        setBrief(full)
-        setLoadingBrief(false)
-        if (full.people.length > 0) {
-          setRoster(full.people.map(p => ({ user_id: p.user_id, name: p.name, you: p.you })))
-        }
-      }).catch(err => {
-        setLoadingBrief(false)
-        setBriefError(teamFailure(err).message || 'Could not load Team members.')
-      })
-    }
-    // Load full roster in background if opened preselected to 1 person without a roster.
-    if ((!members || members.length === 0) && initialUsers && initialUsers.length > 0) {
-      void teamCatchUp(target, initialPeriod).then(full => {
-        if (full.people.length > 0) {
-          setRoster(full.people.map(p => ({ user_id: p.user_id, name: p.name, you: p.you })))
-        }
-      }).catch(() => {})
-    }
+    void loadBrief(initialPeriod, initialUsers && initialUsers.length > 0 ? initialUsers : undefined, autoRun)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
@@ -227,16 +261,18 @@ export function TeamCatchUpModal({
     if (next.length === allIds.length) {
       setMode('all')
       setSelectedIds(allIds)
+      void loadBrief(period, undefined, false)
     } else {
       setMode('custom')
       setSelectedIds(next)
+      void loadBrief(period, next, false)
     }
   }
 
   const selectAll = () => {
     setMode('all')
     setSelectedIds(roster.map(r => r.user_id))
-    void runCatchUp(period, undefined)
+    void loadBrief(period, undefined, false)
   }
 
   const selectThree = () => {
@@ -245,12 +281,12 @@ export function TeamCatchUpModal({
     const three = pool.slice(0, 3).map(r => r.user_id)
     setMode('custom')
     setSelectedIds(three)
-    void runCatchUp(period, three)
+    void loadBrief(period, three, false)
   }
 
   const changePeriod = (next: 'day' | 'week') => {
     setPeriod(next)
-    void runCatchUp(next, effectiveUsers)
+    void loadBrief(next, effectiveUsers, false)
   }
 
   const copyOut = async (text: string, label: string) => {
@@ -264,224 +300,238 @@ export function TeamCatchUpModal({
   return (
     <div
       role="dialog"
-      aria-modal="true"
+      aria-modal="false"
       aria-label="Catch me up"
-      onClick={e => { if (e.target === e.currentTarget) onClose() }}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-background/70 p-3 backdrop-blur-[1px]"
+      className="fixed bottom-4 right-4 z-50 flex max-h-[80vh] w-[440px] max-w-[calc(100vw-2rem)] flex-col overflow-hidden rounded-xl border border-border bg-card text-foreground shadow-2xl"
     >
-      <div className="flex max-h-[86vh] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-border bg-card text-foreground shadow-xl">
-        {/* Header + picker */}
-        <div className="border-b border-border bg-muted/40 px-4 py-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex min-w-0 items-center gap-2">
-              <Sparkles aria-hidden="true" className="h-4 w-4 shrink-0 text-primary" />
-              <h2 className="truncate text-sm font-semibold">Catch me up{teamName ? ` · ${teamName}` : brief?.team_name ? ` · ${brief.team_name}` : ''}</h2>
-            </div>
-            <div className="flex items-center gap-2">
-              <span role="radiogroup" aria-label="Timeframe" className="inline-flex rounded-md border border-border bg-background p-0.5 text-xs">
-                <button type="button" role="radio" aria-checked={period === 'day'} onClick={() => changePeriod('day')} className={`rounded px-2 py-0.5 ${period === 'day' ? 'bg-primary text-primary-foreground font-medium' : 'text-muted-foreground hover:text-foreground'}`}>Today</button>
-                <button type="button" role="radio" aria-checked={period === 'week'} onClick={() => changePeriod('week')} className={`rounded px-2 py-0.5 ${period === 'week' ? 'bg-primary text-primary-foreground font-medium' : 'text-muted-foreground hover:text-foreground'}`}>This week</button>
-              </span>
-              <button type="button" aria-label="Close Catch me up" onClick={onClose} className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground">
-                <X className="h-4 w-4" />
+      {/* Header + picker */}
+      <div className="border-b border-border bg-muted/40 px-3.5 py-2.5">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex min-w-0 items-center gap-1.5">
+            <Sparkles aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-primary" />
+            <h2 className="truncate text-xs font-semibold">Catch me up{teamName ? ` · ${teamName}` : brief?.team_name ? ` · ${brief.team_name}` : ''}</h2>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <span role="radiogroup" aria-label="Timeframe" className="inline-flex rounded-md border border-border bg-background p-0.5 text-[11px]">
+              <button type="button" role="radio" aria-checked={period === 'day'} onClick={() => changePeriod('day')} className={`rounded px-2 py-0.5 ${period === 'day' ? 'bg-primary text-primary-foreground font-medium' : 'text-muted-foreground hover:text-foreground'}`}>Today</button>
+              <button type="button" role="radio" aria-checked={period === 'week'} onClick={() => changePeriod('week')} className={`rounded px-2 py-0.5 ${period === 'week' ? 'bg-primary text-primary-foreground font-medium' : 'text-muted-foreground hover:text-foreground'}`}>This week</button>
+            </span>
+            <button type="button" aria-label="Close Catch me up" onClick={onClose} className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground">
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        </div>
+
+        {roster.length > 0 && (
+          <div className="mt-2 space-y-1.5">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={selectAll}
+                className={`rounded-full border px-2 py-0.5 text-[11px] font-medium ${mode === 'all' ? 'border-primary bg-primary/10 text-primary' : 'border-border bg-background text-muted-foreground hover:text-foreground'}`}
+              >
+                Entire team ({roster.length})
+              </button>
+              {roster.length >= 3 && (
+                <button
+                  type="button"
+                  onClick={selectThree}
+                  className={`rounded-full border px-2 py-0.5 text-[11px] font-medium ${mode === 'custom' && selectedIds.length === 3 ? 'border-primary bg-primary/10 text-primary' : 'border-border bg-background text-muted-foreground hover:text-foreground'}`}
+                >
+                  Pick 3
+                </button>
+              )}
+              <button
+                type="button"
+                disabled={loadingBrief || summarizing}
+                onClick={() => void loadBrief(period, effectiveUsers, true)}
+                className="ml-auto inline-flex items-center gap-1 rounded-md bg-primary px-2.5 py-1 text-[11px] font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50"
+              >
+                {(loadingBrief || summarizing) ? <Loader2 className="h-3 w-3 animate-spin" /> : <Sparkles className="h-3 w-3" />}
+                {summarizing ? 'Summarizing…' : 'Summarize'}
               </button>
             </div>
-          </div>
-
-          {roster.length > 0 && (
-            <div className="mt-2.5 space-y-2">
-              <div className="flex flex-wrap items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={selectAll}
-                  className={`rounded-full border px-2.5 py-0.5 text-[11px] font-medium ${mode === 'all' ? 'border-primary bg-primary/10 text-primary' : 'border-border bg-background text-muted-foreground hover:text-foreground'}`}
-                >
-                  Entire team ({roster.length})
-                </button>
-                {roster.length >= 3 && (
-                  <button
-                    type="button"
-                    onClick={selectThree}
-                    className={`rounded-full border px-2.5 py-0.5 text-[11px] font-medium ${mode === 'custom' && selectedIds.length === 3 ? 'border-primary bg-primary/10 text-primary' : 'border-border bg-background text-muted-foreground hover:text-foreground'}`}
+            <div className="flex max-h-20 flex-wrap gap-1 overflow-y-auto" aria-label="Choose people">
+              {roster.map(person => {
+                const checked = mode === 'all' || selectedIds.includes(person.user_id)
+                return (
+                  <label
+                    key={person.user_id}
+                    className={`inline-flex cursor-pointer select-none items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] ${
+                      checked ? 'border-primary/40 bg-primary/10 text-foreground font-medium' : 'border-border bg-background text-muted-foreground'
+                    }`}
                   >
-                    Pick 3 people
-                  </button>
-                )}
-                <button
-                  type="button"
-                  disabled={loadingBrief || summarizing}
-                  onClick={() => void runCatchUp(period, effectiveUsers)}
-                  className="ml-auto inline-flex items-center gap-1 rounded-md bg-primary px-2.5 py-1 text-xs font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50"
-                >
-                  {(loadingBrief || summarizing) ? <Loader2 className="h-3 w-3 animate-spin" /> : <Sparkles className="h-3 w-3" />}
-                  Catch me up
-                </button>
-              </div>
-              <div className="flex max-h-24 flex-wrap gap-1.5 overflow-y-auto" aria-label="Choose people">
-                {roster.map(person => {
-                  const checked = mode === 'all' || selectedIds.includes(person.user_id)
-                  return (
-                    <label
-                      key={person.user_id}
-                      className={`inline-flex cursor-pointer select-none items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11.5px] ${
-                        checked ? 'border-primary/40 bg-primary/10 text-foreground font-medium' : 'border-border bg-background text-muted-foreground'
-                      }`}
-                    >
-                      <input
-                        type="checkbox"
-                        checked={checked}
-                        onChange={() => togglePerson(person.user_id)}
-                        className="h-3 w-3 accent-primary"
-                      />
-                      <span className="max-w-[140px] truncate">{person.name}{person.you ? ' (you)' : ''}</span>
-                    </label>
-                  )
-                })}
-              </div>
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={() => togglePerson(person.user_id)}
+                      className="h-2.5 w-2.5 accent-primary"
+                    />
+                    <span className="max-w-[120px] truncate">{person.name}{person.you ? ' (you)' : ''}</span>
+                  </label>
+                )
+              })}
             </div>
-          )}
-        </div>
+          </div>
+        )}
+      </div>
 
-        {/* Body */}
-        <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4 text-sm">
-          {briefError && (
-            <div role="alert" className="flex items-center justify-between gap-2 rounded-lg border border-destructive/35 bg-destructive/10 px-3 py-2 text-xs text-destructive">
-              <span>{briefError}</span>
-              <button type="button" onClick={() => void runCatchUp(period, effectiveUsers)} className="shrink-0 rounded border border-destructive/40 px-2 py-0.5 font-medium hover:bg-destructive/15">Retry</button>
-            </div>
-          )}
+      {/* Body */}
+      <div className="min-h-0 flex-1 space-y-2.5 overflow-y-auto p-3.5 text-xs">
+        {briefError && (
+          <div role="alert" className="flex items-center justify-between gap-2 rounded-lg border border-destructive/35 bg-destructive/10 px-3 py-2 text-destructive">
+            <span>{briefError}</span>
+            <button type="button" onClick={() => void loadBrief(period, effectiveUsers, false)} className="shrink-0 rounded border border-destructive/40 px-2 py-0.5 font-medium hover:bg-destructive/15">Retry</button>
+          </div>
+        )}
 
-          {loadingBrief && (
-            <div className="space-y-2 py-4">
-              <div className="flex items-center gap-2 text-xs text-muted-foreground">
+        {loadingBrief && (
+          <div className="space-y-2 py-2">
+            <div className="flex items-center justify-between gap-2 text-muted-foreground">
+              <span className="flex items-center gap-2">
                 <Loader2 className="h-3.5 w-3.5 animate-spin text-primary" />
-                <span>Gathering Team activity…</span>
-              </div>
-              <div className="h-3 w-2/3 animate-pulse rounded bg-muted" />
-              <div className="h-12 w-full animate-pulse rounded bg-muted" />
-              <div className="h-12 w-full animate-pulse rounded bg-muted" />
+                <span>Loading Team snapshot…</span>
+              </span>
+              <button type="button" onClick={() => { abortFetch(); setLoadingBrief(false) }} className="rounded px-1.5 py-0.5 text-[11px] hover:bg-muted hover:text-foreground">Cancel</button>
             </div>
-          )}
+            <div className="h-3 w-2/3 animate-pulse rounded bg-muted" />
+            <div className="h-10 w-full animate-pulse rounded bg-muted" />
+          </div>
+        )}
 
-          {!loadingBrief && brief && brief.active_count === 0 && (
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-muted/40 px-3 py-2.5 text-xs text-muted-foreground">
-              <span>No shared Team activity for <strong className="text-foreground">{brief.scope_label}</strong> in {brief.label}.</span>
-              {period === 'day' && (
-                <button type="button" onClick={() => changePeriod('week')} className="rounded-md border border-border bg-background px-2.5 py-1 font-medium text-foreground hover:bg-muted">
-                  Switch to This week
+        {!loadingBrief && brief && brief.active_count === 0 && (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-muted/40 px-3 py-2.5 text-muted-foreground">
+            <span>No shared Team activity for <strong className="text-foreground">{brief.scope_label}</strong> in {brief.label}.</span>
+            {period === 'day' && (
+              <button type="button" onClick={() => changePeriod('week')} className="rounded-md border border-border bg-background px-2.5 py-1 font-medium text-foreground hover:bg-muted">
+                This week
+              </button>
+            )}
+          </div>
+        )}
+
+        {!loadingBrief && brief && refusedNoOwn && (
+          <div className="space-y-2 rounded-lg border border-amber-500/35 bg-amber-500/10 p-3">
+            <p className="font-medium text-amber-700 dark:text-amber-300">
+              Share one of your own agents to summarize automatically
+            </p>
+            <p className="text-muted-foreground">
+              Add an agent in <strong>Team › Agents</strong>, or copy this brief into any chat:
+            </p>
+            <div className="flex items-center justify-end gap-2">
+              <button type="button" onClick={() => void copyOut(brief.prompt, 'prompt')} className="inline-flex items-center gap-1 rounded-md border border-border bg-background px-2.5 py-1 font-medium text-foreground hover:bg-muted">
+                <Copy className="h-3 w-3" /> Copy prompt
+              </button>
+              {onOpenAgents && (
+                <button type="button" onClick={() => { onClose(); onOpenAgents() }} className="rounded-md bg-primary px-2.5 py-1 font-medium text-primary-foreground hover:opacity-90">
+                  Team › Agents
                 </button>
               )}
             </div>
-          )}
+          </div>
+        )}
 
-          {!loadingBrief && brief && refusedNoOwn && (
-            <div className="space-y-2.5 rounded-lg border border-amber-500/35 bg-amber-500/10 p-3 text-xs">
-              <p className="font-medium text-amber-700 dark:text-amber-300">
-                Add one of your own agents to this Team to run Catch me up automatically
-              </p>
-              <p className="text-muted-foreground">
-                Catch me up runs through your own agent so teammates are never interrupted. Share one of your agents in <strong>Team › Agents</strong>, or copy this brief into your own chat:
-              </p>
-              <textarea readOnly value={brief.prompt} rows={5} className="w-full rounded-md border border-border bg-background p-2 font-mono text-[11px] text-foreground" />
-              <div className="flex items-center justify-end gap-2">
-                <button type="button" onClick={() => void copyOut(brief.prompt, 'prompt')} className="inline-flex items-center gap-1 rounded-md border border-border bg-background px-2.5 py-1 font-medium text-foreground hover:bg-muted">
-                  <Copy className="h-3 w-3" /> Copy prompt
-                </button>
-                {onOpenAgents && (
-                  <button type="button" onClick={() => { onClose(); onOpenAgents() }} className="rounded-md bg-primary px-2.5 py-1 font-medium text-primary-foreground hover:opacity-90">
-                    Open Team › Agents
+        {!loadingBrief && brief && brief.active_count > 0 && (
+          <>
+            <div className="flex flex-wrap items-center justify-between gap-1.5">
+              <span className="text-muted-foreground">
+                <strong className="text-foreground">{brief.scope_label}</strong> · {brief.label}
+              </span>
+              <div className="flex items-center gap-1.5">
+                {orderedOwnAgents.length > 1 && (
+                  <select
+                    aria-label="Agent for summary"
+                    value={selectedSender?.address || ''}
+                    disabled={summarizing}
+                    onChange={e => setPickedAgentAddress(e.target.value)}
+                    className="max-w-[140px] truncate rounded border border-border bg-background px-1.5 py-0.5 text-[11px] text-foreground"
+                  >
+                    {orderedOwnAgents.map(a => (
+                      <option key={a.address} value={a.address}>
+                        {a.name}{busyAgentIds?.has(a.id) ? ' (busy)' : ''}
+                      </option>
+                    ))}
+                  </select>
+                )}
+                {summarizing && (
+                  <button type="button" onClick={() => void stopSummarizing()} className="inline-flex items-center gap-1 rounded-md border border-border bg-background px-2 py-0.5 text-muted-foreground hover:bg-muted hover:text-foreground">
+                    <Square className="h-2.5 w-2.5 fill-current" /> Stop
                   </button>
                 )}
+                {summaryText && (
+                  <button type="button" onClick={() => void copyOut(summaryText, 'brief')} className="inline-flex items-center gap-1 rounded-md border border-border bg-background px-2 py-0.5 hover:bg-muted">
+                    <Copy className="h-3 w-3" /> Copy
+                  </button>
+                )}
+                <button type="button" disabled={loadingBrief || summarizing} onClick={() => void loadBrief(period, effectiveUsers, false)} title="Refresh snapshot" className="inline-flex items-center gap-1 rounded-md border border-border bg-background px-1.5 py-0.5 hover:bg-muted disabled:opacity-50">
+                  <RefreshCw className="h-3 w-3" />
+                </button>
               </div>
             </div>
-          )}
 
-          {!loadingBrief && brief && brief.active_count > 0 && !refusedNoOwn && (
-            <>
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-xs text-muted-foreground">
-                  <strong className="text-foreground">{brief.scope_label}</strong> · {brief.label}{summaryAgent ? ` · via ${summaryAgent}` : ''}
-                </span>
-                <div className="flex items-center gap-1.5">
-                  {summarizing && (
-                    <button type="button" onClick={() => void stopSummarizing()} className="inline-flex items-center gap-1 rounded-md border border-border bg-background px-2 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-foreground">
-                      <Square className="h-2.5 w-2.5 fill-current" /> Stop
-                    </button>
-                  )}
-                  {summaryText && (
-                    <button type="button" onClick={() => void copyOut(summaryText, 'brief')} className="inline-flex items-center gap-1 rounded-md border border-border bg-background px-2 py-1 text-xs hover:bg-muted">
-                      <Copy className="h-3 w-3" /> Copy brief
-                    </button>
-                  )}
-                  <button type="button" disabled={summarizing} onClick={() => void runCatchUp(period, effectiveUsers)} className="inline-flex items-center gap-1 rounded-md border border-border bg-background px-2 py-1 text-xs hover:bg-muted disabled:opacity-50">
-                    <RefreshCw className="h-3 w-3" /> Refresh
-                  </button>
+            {summaryError && (
+              <div role="alert" className="rounded-lg border border-destructive/35 bg-destructive/10 px-3 py-2 text-destructive">
+                {summaryError}
+              </div>
+            )}
+
+            {summarizing && !summaryText && (
+              <div className="space-y-1.5 rounded-lg border border-border bg-muted/30 p-2.5">
+                <div className="flex items-center gap-2 text-muted-foreground">
+                  <Loader2 className="h-3.5 w-3.5 animate-spin text-primary" />
+                  <span>
+                    {summaryAgentBusy
+                      ? `Queued on ${summaryAgent || 'your agent'} (waiting for its current turn; you can keep working)…`
+                      : `${summaryAgent || 'Your agent'} is summarizing ${brief.scope_label}…`}
+                  </span>
                 </div>
               </div>
+            )}
 
-              {summaryError && (
-                <div role="alert" className="rounded-lg border border-destructive/35 bg-destructive/10 px-3 py-2 text-xs text-destructive">
-                  {summaryError}
-                </div>
-              )}
+            {summaryText && (
+              <div className="rounded-lg border border-border bg-background p-3 text-sm">
+                <MarkdownRenderer content={summaryText} />
+              </div>
+            )}
 
-              {summarizing && !summaryText && (
-                <div className="space-y-2 rounded-lg border border-border bg-muted/30 p-3">
-                  <div className="flex items-center gap-2 text-xs text-muted-foreground">
-                    <Loader2 className="h-3.5 w-3.5 animate-spin text-primary" />
-                    <span>{summaryAgent || 'Your agent'} is summarizing {brief.scope_label} without interrupting anyone…</span>
-                  </div>
-                  <div className="h-3 w-3/4 animate-pulse rounded bg-muted" />
-                  <div className="h-10 w-full animate-pulse rounded bg-muted" />
-                  <div className="h-10 w-5/6 animate-pulse rounded bg-muted" />
-                </div>
-              )}
-
-              {summaryText && (
-                <div className="rounded-lg border border-border bg-background p-3 text-sm">
-                  <MarkdownRenderer content={summaryText} />
-                </div>
-              )}
-
-              {/* Immediate structured snapshot so the viewer sees live state right away */}
-              <details open={!summaryText} className="rounded-lg border border-border bg-muted/20 p-2.5 text-xs">
-                <summary className="cursor-pointer font-medium text-muted-foreground hover:text-foreground">
-                  Live snapshot ({activePeople.length} active{quietPeople.length > 0 ? `, ${quietPeople.length} quiet` : ''})
-                </summary>
-                <div className="mt-2 space-y-2">
-                  {activePeople.map(p => (
-                    <div key={p.user_id} className="rounded-md border border-border bg-card p-2">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="font-semibold text-foreground">{p.name}</span>
-                        {!p.online && <span className="rounded-full bg-muted px-1.5 py-px text-[10px] text-muted-foreground">Offline</span>}
-                        {p.meta_only && <span className="rounded-full bg-muted px-1.5 py-px text-[10px] text-muted-foreground" title="Chat stays private; metadata only">Metadata only</span>}
-                      </div>
-                      <ul className="mt-1 space-y-0.5 text-[11px] text-muted-foreground">
-                        {(p.agents || []).map(a => {
-                          const bits = [
-                            a.activity,
-                            a.work_context?.pr_number ? `PR #${a.work_context.pr_number}${a.work_context.ci_state ? ` (${a.work_context.ci_state})` : ''}` : a.work_context?.branch,
-                            a.work_context?.issue_ref,
-                            a.overlaps?.length ? `${a.overlaps.length} overlap${a.overlaps.length === 1 ? '' : 's'}` : undefined,
-                          ].filter(Boolean)
-                          return <li key={a.id} className="truncate"><strong className="text-foreground">{a.name}</strong>{bits.length ? ` · ${bits.join(' · ')}` : ''}</li>
-                        })}
-                        {(p.decisions || []).slice(0, 2).map((d, idx) => (
-                          <li key={idx} className="truncate">Decision: {d.line}</li>
-                        ))}
-                      </ul>
+            {/* Instant read-only live snapshot */}
+            <details open={!summaryText} className="rounded-lg border border-border bg-muted/20 p-2.5">
+              <summary className="cursor-pointer font-medium text-muted-foreground hover:text-foreground">
+                Live snapshot ({activePeople.length} active{quietPeople.length > 0 ? `, ${quietPeople.length} quiet` : ''})
+              </summary>
+              <div className="mt-2 space-y-2">
+                {activePeople.map(p => (
+                  <div key={p.user_id} className="rounded-md border border-border bg-card p-2">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="font-semibold text-foreground">{p.name}</span>
+                      {!p.online && <span className="rounded-full bg-muted px-1.5 py-px text-[10px] text-muted-foreground">Offline</span>}
+                      {p.meta_only && <span className="rounded-full bg-muted px-1.5 py-px text-[10px] text-muted-foreground" title="Chat stays private; metadata only">Metadata only</span>}
                     </div>
-                  ))}
-                  {quietPeople.length > 0 && (
-                    <p className="text-[11px] text-muted-foreground">
-                      No shared activity ({brief.label}): {quietPeople.map(p => p.name).join(', ')}
-                    </p>
-                  )}
-                </div>
-              </details>
-            </>
-          )}
-        </div>
+                    <ul className="mt-1 space-y-0.5 text-[11px] text-muted-foreground">
+                      {(p.agents || []).map(a => {
+                        const bits = [
+                          a.activity,
+                          a.work_context?.pr_number ? `PR #${a.work_context.pr_number}${a.work_context.ci_state ? ` (${a.work_context.ci_state})` : ''}` : a.work_context?.branch,
+                          a.work_context?.issue_ref,
+                          a.overlaps?.length ? `${a.overlaps.length} overlap${a.overlaps.length === 1 ? '' : 's'}` : undefined,
+                        ].filter(Boolean)
+                        return <li key={a.id} className="truncate"><strong className="text-foreground">{a.name}</strong>{bits.length ? ` · ${bits.join(' · ')}` : ''}</li>
+                      })}
+                      {(p.decisions || []).slice(0, 2).map((d, idx) => (
+                        <li key={idx} className="truncate">Decision: {d.line}</li>
+                      ))}
+                    </ul>
+                  </div>
+                ))}
+                {quietPeople.length > 0 && (
+                  <p className="text-[11px] text-muted-foreground">
+                    No shared activity ({brief.label}): {quietPeople.map(p => p.name).join(', ')}
+                  </p>
+                )}
+              </div>
+            </details>
+          </>
+        )}
       </div>
     </div>
   )
