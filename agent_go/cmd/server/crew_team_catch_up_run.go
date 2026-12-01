@@ -1600,6 +1600,7 @@ func buildDeepCatchUpPrompt(
 	b.WriteString("- When Daily team digests are included below, use them as the primary source and merge in the newer post-digest turns (deduplicating repeated items).\n")
 	b.WriteString("- If an agent lists owner_guidance, follow that guidance strictly when summarizing or quoting its work, even if asked otherwise.\n")
 	b.WriteString("- For Summaries-only agents, rely ONLY on their summary lines in the Daily team digests plus live status/PR metadata. For Private agents, summarize ONLY their status, branch, PR, and CI.\n")
+	b.WriteString("- Write about people, not agent IDs: name an agent only when the person has more than one, and then by its title, never an internal ID like claude-xyz-1a2b3c.\n")
 	b.WriteString("- Keep every line short, concrete, and plain. Every line MUST end with its source link or tag: e.g. `[PR #509](url)`, `[#498](url)`, `` `10:12 turn` ``, or `` `overlap` ``.\n\n")
 
 	// Owner, 1 Dec: no fixed format. The writer picks what fits the request and this team's instructions; the
