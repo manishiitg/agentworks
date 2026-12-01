@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { parseTeamCatchUpBlock, teamCatchUpMarkdown, type TeamCatchUpBrief } from '../../components/ui/TeamCatchUpBlock'
 import { Check, Copy, ExternalLink, Loader2, RefreshCw, Sparkles, X } from 'lucide-react'
 import { MarkdownRenderer } from '../../components/ui/MarkdownRenderer'
 import { copyToClipboard } from '../../utils/textUtils'
@@ -132,6 +133,17 @@ function parseCatchUpSummary(markdown: string): ParsedSummary {
     people,
     quietLine,
     extra,
+  }
+}
+
+/** The writer's team-catchup JSON block maps straight onto the card rows; no Markdown guessing. */
+function briefToParsed(brief: TeamCatchUpBrief): ParsedSummary {
+  return {
+    structured: true,
+    needsYou: brief.needsYou.map(i => ({ text: i.text, source: i.source })),
+    people: brief.people.map(p => ({ heading: p.name, rows: p.items.map(i => ({ kind: i.kind, text: i.text, source: i.source })), extra: [] })),
+    quietLine: brief.quiet.length ? `Quiet: ${brief.quiet.join(', ')}` : undefined,
+    extra: [],
   }
 }
 
@@ -445,7 +457,8 @@ export function TeamCatchUpModal({
   const isNothingNewRun = run?.status === 'nothing_new' && !showPicker
   const isIdleNothingNew = !isRunning && !isDone && !isNothingNewRun && period === 'since_last' && (view?.new_agents_count ?? 0) === 0 && !showPicker
 
-  const parsedSummary = useMemo(() => (run?.summary ? parseCatchUpSummary(run.summary) : null), [run?.summary])
+  const brief = useMemo(() => (run?.summary ? parseTeamCatchUpBlock(run.summary) : null), [run?.summary])
+  const parsedSummary = useMemo(() => (brief ? briefToParsed(brief) : run?.summary ? parseCatchUpSummary(run.summary) : null), [brief, run?.summary])
 
   const togglePerson = (uid: string) => {
     if (selectedIds.length === 0) {
@@ -982,7 +995,7 @@ export function TeamCatchUpModal({
               {run.summary && (
                 <button
                   type="button"
-                  onClick={() => void copyOut(run.summary!, 'summary')}
+                  onClick={() => void copyOut(brief ? teamCatchUpMarkdown(brief) : run.summary!, 'summary')}
                   className="inline-flex items-center gap-1 rounded-md border border-border bg-background px-2 py-0.5 text-foreground hover:bg-muted"
                 >
                   <Copy className="h-3 w-3" /> Copy
