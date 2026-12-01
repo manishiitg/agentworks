@@ -107,6 +107,7 @@ type crewTeamDigestView struct {
 	DecisionsPath    string                    `json:"decisions_path"`
 	DecisionsContent string                    `json:"decisions_content,omitempty"`
 	DecisionsBytes   int                       `json:"decisions_bytes"`
+	DecisionsHash    string                    `json:"decisions_hash,omitempty"`
 	Memory           crewTeamMemoryFileView    `json:"memory"`
 	OwnAgents        []crewTeamCatchUpOwnAgent `json:"own_agents,omitempty"`
 	LastPrompt       string                    `json:"last_prompt,omitempty"`
@@ -348,22 +349,36 @@ func listCrewTeamDigestEntries(project string) []crewTeamDigestEntry {
 	return entries
 }
 
+type committedTeamDigestItem struct {
+	Date       string
+	Path       string
+	ModifiedAt string
+	Content    string
+}
+
+func committedTeamFileHash(project, rel string) string {
+	state, err := readCrewTeamCurrentState(project)
+	if err != nil {
+		return ""
+	}
+	v, ok := state.Versions[rel]
+	if !ok || v.File == nil {
+		return ""
+	}
+	return v.File.Hash
+}
+
 // committedTeamDigestsSince returns committed digest contents on or after the date of `since` (newest first, capped).
-func committedTeamDigestsSince(project string, since time.Time, maxDays int) []struct {
-	Date    string
-	Path    string
-	Content string
-} {
+func committedTeamDigestsSince(project string, since time.Time, maxDays int) []committedTeamDigestItem {
 	if maxDays <= 0 {
 		maxDays = 7
 	}
-	sinceDate := since.UTC().Format("2006-01-02")
-	entries := listCrewTeamDigestEntries(project)
-	var out []struct {
-		Date    string
-		Path    string
-		Content string
+	sinceDate := ""
+	if !since.IsZero() {
+		sinceDate = since.UTC().Format("2006-01-02")
 	}
+	entries := listCrewTeamDigestEntries(project)
+	var out []committedTeamDigestItem
 	for _, e := range entries {
 		if len(out) >= maxDays {
 			break
@@ -372,11 +387,12 @@ func committedTeamDigestsSince(project string, since time.Time, maxDays int) []s
 			continue
 		}
 		if content, ok := committedTeamFile(project, e.Path); ok && strings.TrimSpace(content) != "" {
-			out = append(out, struct {
-				Date    string
-				Path    string
-				Content string
-			}{Date: e.Date, Path: e.Path, Content: content})
+			out = append(out, committedTeamDigestItem{
+				Date:       e.Date,
+				Path:       e.Path,
+				ModifiedAt: e.ModifiedAt,
+				Content:    content,
+			})
 		}
 	}
 	return out
@@ -402,6 +418,7 @@ func (api *StreamingAPI) buildCrewTeamDigestView(ctx context.Context, t crewTeam
 	}
 
 	decisionsContent, _ := committedTeamFile(t.ProjectID, crewTeamDecisionsFile)
+	decisionsHash := committedTeamFileHash(t.ProjectID, crewTeamDecisionsFile)
 	mem := readCrewTeamMemoryFileView(t.ProjectID)
 	own := crewTeamCatchUpOwnAgentsOf(t, people, viewer)
 
@@ -421,6 +438,7 @@ func (api *StreamingAPI) buildCrewTeamDigestView(ctx context.Context, t crewTeam
 		DecisionsPath:    crewTeamDecisionsFile,
 		DecisionsContent: decisionsContent,
 		DecisionsBytes:   len(decisionsContent),
+		DecisionsHash:    decisionsHash,
 		Memory:           mem,
 		OwnAgents:        own,
 	}

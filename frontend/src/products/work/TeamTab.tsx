@@ -16,6 +16,7 @@ import { openCrewAccess, pendingCrewTeamSection, type CrewTeamSection } from './
 import { CrewWhereRow } from './CrewWorksElsewhere'
 import { TeamWizard } from './TeamWizard'
 import { TeamKit } from './TeamKit'
+import { TeamDecisions } from './TeamDecisions'
 import { useTeamSetupsList } from './useTeamSetupsList'
 import ProfileSettings from '../../components/workspace/ProfileSettings'
 
@@ -154,7 +155,8 @@ export function TeamTab({ projectId, goOnline, onBack, agents }: { projectId: st
   // Kit always has a tab: the Team instructions, skills, tools and keys, and setup steps (#3141).
   // What every Team is doing is one page, opened from the Team menu, not a tab here (owner, 25 Nov).
   // No Activity tab (owner, 29 Nov, #4730: "not useful at all").
-  const tabs:CrewTeamSection[]=['people','agents','sync','setups']
+  // Decisions tab shows team/DECISIONS.md (newest first) + Team knowledge team/MEMORY.md (#5143).
+  const tabs:CrewTeamSection[]=['people','agents','decisions','sync','setups']
   const selected=requested
   if (team.on) wentOnline.delete(projectId)
   if (view.new_team && !noTeam) return <TeamWizard target={target} onNo={() => setNoTeam(true)} offset={settling ? 1 : 0} />
@@ -163,7 +165,7 @@ export function TeamTab({ projectId, goOnline, onBack, agents }: { projectId: st
     {/* The tabs as on every side panel page (YourComputerPanel): one segmented row, a small back arrow beside it. */}
     {team.on && <div className="flex items-stretch gap-2">
       {back}
-      <div role="tablist" aria-label="Team" className={`grid min-w-0 flex-1 grid-cols-4 gap-1 rounded-xl border border-border bg-muted/30 p-1 text-sm`}>
+      <div role="tablist" aria-label="Team" className={`grid min-w-0 flex-1 grid-cols-5 gap-1 rounded-xl border border-border bg-muted/30 p-1 text-sm`}>
         {tabs.map(tab => <button key={tab} type="button" role="tab"
           id={`${tabId}-${tab}`} aria-controls={`${tabId}-${tab}-panel`} aria-selected={selected === tab}
           tabIndex={selected === tab ? 0 : -1}
@@ -176,7 +178,7 @@ export function TeamTab({ projectId, goOnline, onBack, agents }: { projectId: st
             document.getElementById(`${tabId}-${next}`)?.focus()
           }}
           className={`min-w-0 rounded-lg px-1 text-xs py-2 text-center ${selected === tab ? 'bg-background text-foreground shadow-sm ring-1 ring-border' : 'text-muted-foreground hover:bg-muted'}`}>
-          <span className="block font-semibold">{({ people: 'People', agents: 'Agents', sync: 'Sync',setups:'Kit' })[tab]}{tab==='setups'&&setups.data&&<span className="ml-1 text-[10px] font-normal text-muted-foreground">{setups.data.to_do}</span>}</span>
+          <span className="block font-semibold">{({ people: 'People', agents: 'Agents', decisions: 'Decisions', sync: 'Sync', setups: 'Kit' })[tab]}{tab==='setups'&&setups.data&&<span className="ml-1 text-[10px] font-normal text-muted-foreground">{setups.data.to_do}</span>}</span>
 
         </button>)}
       </div>
@@ -185,6 +187,7 @@ export function TeamTab({ projectId, goOnline, onBack, agents }: { projectId: st
       {selected === 'setups' && (setups.error?<p role="alert" className="text-sm text-destructive">{setups.error}</p>:<TeamKit key={`${captureChatIdentity()}:${target.connection||''}:${target.project}`} target={target} projectId={projectId} list={setups.data} refreshKey={setups.version} folder={team.folder.folders?.find(item=>!item.file)?.path}/>)}
       {selected === 'people' && <><PeopleCard view={view} target={target} projectId={projectId} />{view.can_leave && <LeaveTeam target={target} confirm={view.leave_confirm} />}</>}
       {selected === 'agents' && <section aria-label="Agents" className="space-y-3">{agents}</section>}
+      {selected === 'decisions' && <TeamDecisions target={target} projectId={projectId} />}
       {selected === 'sync' && <><FolderLine view={view} target={target} projectId={projectId} />{team.on && <CrewWhereRow projectId={projectId} />}{team.folder_access ? <section aria-label="Sync" className={card}><div className="flex items-center gap-2"><h3 className="flex-1 font-semibold">Sync</h3><AskButton projectId={projectId} card="sync" /></div><TeamSyncPanel target={target} name={team.name} projectId={projectId} server={view.sync} /></section> : <p className="text-xs text-muted-foreground">Nothing to sync yet.</p>}</>}
     </div>
   </div>

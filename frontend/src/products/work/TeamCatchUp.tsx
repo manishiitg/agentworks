@@ -4,9 +4,11 @@ import { MarkdownRenderer } from '../../components/ui/MarkdownRenderer'
 import { copyToClipboard } from '../../utils/textUtils'
 import { useChatStore } from '../../stores/useChatStore'
 import {
+  teamAskTeamPost,
   teamCatchUpGet,
   teamCatchUpPost,
   teamFailure,
+  type TeamAskTeamRun,
   type TeamCatchUpPeriod,
   type TeamCatchUpReadAgent,
   type TeamCatchUpRun,
@@ -236,6 +238,9 @@ export function TeamCatchUpModal({
   const [loading, setLoading] = useState(true)
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState('')
+  const [askInput, setAskInput] = useState('')
+  const [asking, setAsking] = useState(false)
+  const [askError, setAskError] = useState('')
 
   const abortRef = useRef<AbortController | null>(null)
   const pollRef = useRef<number | null>(null)
@@ -350,6 +355,39 @@ export function TeamCatchUpModal({
     }
   }, [applyView, target, withTimeout])
 
+  const submitAsk = useCallback(async (writerAddress?: string) => {
+    const question = askInput.trim()
+    if (!question) return
+    setAsking(true)
+    setAskError('')
+    try {
+      const res = await teamAskTeamPost(target, {
+        action: 'ask',
+        question,
+        writer: writerAddress || undefined,
+      })
+      setView(prev => (prev ? { ...prev, ask: res.ask, preferred_writer: res.preferred_writer ?? prev.preferred_writer } : prev))
+      setAskInput('')
+    } catch (err) {
+      setAskError(teamFailure(err).message || 'Could not ask the team.')
+    } finally {
+      setAsking(false)
+    }
+  }, [askInput, target])
+
+  const cancelAsk = useCallback(async () => {
+    setAsking(true)
+    setAskError('')
+    try {
+      const res = await teamAskTeamPost(target, { action: 'cancel' })
+      setView(prev => (prev ? { ...prev, ask: res.ask } : prev))
+    } catch (err) {
+      setAskError(teamFailure(err).message || 'Could not cancel question.')
+    } finally {
+      setAsking(false)
+    }
+  }, [target])
+
   // Initial load (and auto-start if opened for a specific teammate or autoRun).
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose() }
@@ -370,11 +408,12 @@ export function TeamCatchUpModal({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  // Poll server while a run is reading or writing.
+  // Poll server while a Catch me up run or Ask the team question is in progress.
   const runStatus = view?.run?.status
+  const askStatus = view?.ask?.status
   useEffect(() => {
     clearPoll()
-    if (runStatus !== 'reading' && runStatus !== 'writing') return
+    if (runStatus !== 'reading' && runStatus !== 'writing' && askStatus !== 'writing') return
     let inFlight = false
     pollRef.current = window.setInterval(() => {
       if (document.hidden || inFlight) return
@@ -385,7 +424,7 @@ export function TeamCatchUpModal({
         .finally(() => { inFlight = false })
     }, 2000)
     return clearPoll
-  }, [applyView, clearPoll, runStatus, target])
+  }, [applyView, askStatus, clearPoll, runStatus, target])
 
   const roster = useMemo(() => {
     const raw = view?.roster?.length ? view.roster : (members || [])
@@ -395,7 +434,9 @@ export function TeamCatchUpModal({
 
   const ownAgents = view?.own_agents || []
   const run: TeamCatchUpRun | undefined = view?.run
+  const ask: TeamAskTeamRun | undefined = view?.ask
   const isRunning = run?.status === 'reading' || run?.status === 'writing'
+  const isAsking = ask?.status === 'writing'
   const isDone = run?.status === 'done' && !showPicker
   const isNothingNewRun = run?.status === 'nothing_new' && !showPicker
   const isIdleNothingNew = !isRunning && !isDone && !isNothingNewRun && period === 'since_last' && (view?.new_agents_count ?? 0) === 0 && !showPicker
@@ -642,6 +683,15 @@ export function TeamCatchUpModal({
         {/* State 3: Summary */}
         {isDone && run && (
           <div className="space-y-2.5">
+            {(run.digests_read || 0) > 0 && (
+              <p className="text-[11.5px] text-muted-foreground">
+                From {run.digests_read === 1 ? "today's digest" : `${run.digests_read} daily digests`}
+                {run.total_turns_read > 0
+                  ? `, plus ${run.total_turns_read} ${run.total_turns_read === 1 ? 'turn' : 'turns'}${run.turns_since_digest ? ` since ${run.turns_since_digest.slice(11, 16)} UTC` : ''}`
+                  : ''}
+                {' · '}ready in seconds
+              </p>
+            )}
             {parsedSummary?.structured ? (
               <>
                 {parsedSummary.needsYou.length > 0 && (
@@ -801,6 +851,108 @@ export function TeamCatchUpModal({
                 </button>
               )}
             </div>
+          </div>
+        )}
+        {/* Ask the team (Tab 5 of team-digest mockup): reads digests, decisions, and memory first, then Whole-chat turns only if needed */}
+        {!loading && view && (
+          <div className="space-y-2 border-t border-border pt-2.5">
+            <div className="text-[10.5px] font-bold uppercase tracking-wider text-muted-foreground">
+              Ask the team
+            </div>
+            <form
+              className="flex items-center gap-1.5"
+              onSubmit={e => {
+                e.preventDefault()
+                void submitAsk(activeWriterAddress)
+              }}
+            >
+              <input
+                type="text"
+                aria-label="Ask the team"
+                placeholder="Ask a specific question across the team…"
+                value={askInput}
+                disabled={asking || isAsking}
+                onChange={e => setAskInput(e.target.value)}
+                className="min-w-0 flex-1 rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-ring disabled:opacity-60"
+              />
+              <button
+                type="submit"
+                disabled={asking || isAsking || !askInput.trim()}
+                className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50"
+              >
+                {(asking || isAsking) && <Loader2 className="h-3 w-3 animate-spin" />}
+                Ask
+              </button>
+            </form>
+
+            {askError && (
+              <p role="alert" className="text-[11.5px] text-destructive">{askError}</p>
+            )}
+
+            {isAsking && ask && (
+              <div className="flex items-center gap-2 rounded-lg border border-border bg-muted/30 px-2.5 py-2 text-[11.5px]">
+                <span aria-hidden="true" className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-amber-500" />
+                <span className="min-w-0 flex-1 truncate text-foreground">
+                  Asking <strong>{ask.writer_name || 'your agent'}</strong>: “{ask.question}”
+                </span>
+                <button
+                  type="button"
+                  disabled={asking}
+                  onClick={() => void cancelAsk()}
+                  className="shrink-0 rounded border border-border bg-background px-2 py-0.5 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground"
+                >
+                  Cancel
+                </button>
+              </div>
+            )}
+
+            {ask?.status === 'done' && ask.answer && (
+              <div className="space-y-1.5 rounded-lg border border-border bg-muted/25 p-2.5">
+                <div className="flex items-start gap-2">
+                  <p className="min-w-0 flex-1 text-[11.5px] font-medium text-muted-foreground">
+                    Q: {ask.question}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => void copyOut(ask.answer!, 'answer')}
+                    title="Copy answer"
+                    className="shrink-0 rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+                  >
+                    <Copy className="h-3 w-3" />
+                  </button>
+                </div>
+                <div className="text-[12.5px] text-foreground">
+                  <MarkdownRenderer content={ask.answer} />
+                </div>
+                <p className="text-[11px] text-muted-foreground">
+                  {ask.writer_name ? `${ask.writer_name} checked ` : 'Your agent checked '}
+                  {ask.digests_included} {ask.digests_included === 1 ? 'digest' : 'digests'}
+                  {ask.has_decisions ? ' · team/DECISIONS.md' : ''}
+                  {ask.has_memory ? ' · team/MEMORY.md' : ''}
+                  {ask.whole_chat_agents > 0 ? ` · ${ask.whole_chat_agents} Whole-chat ${ask.whole_chat_agents === 1 ? 'agent' : 'agents'} available` : ''}
+                </p>
+              </div>
+            )}
+
+            {ask?.status === 'refused' && (
+              <p className="rounded-lg border border-amber-500/35 bg-amber-500/10 px-2.5 py-2 text-[11.5px] text-amber-700 dark:text-amber-300">
+                Share one of your own agents in{' '}
+                {onOpenAgents ? (
+                  <button type="button" onClick={() => { onClose(); onOpenAgents() }} className="font-semibold underline">
+                    Team › Agents
+                  </button>
+                ) : (
+                  <strong>Team › Agents</strong>
+                )}{' '}
+                to ask the team.
+              </p>
+            )}
+
+            {ask?.status === 'failed' && (
+              <p className="text-[11.5px] text-destructive">
+                {ask.error || 'Could not get an answer from your agent.'}
+              </p>
+            )}
           </div>
         )}
       </div>

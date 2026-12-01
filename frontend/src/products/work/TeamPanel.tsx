@@ -30,7 +30,7 @@ const status = (row:TeamPanelAgent) => row.task_state==='needs_you' ? 'needs you
 const runtime = (row:TeamPanelAgent, includeHelper=false) => [person(row),row.place==='mac'?'Mac':'Server',row.cli||row.engine,includeHelper&&row.client_build&&`AgentWorks ${row.client_build}${row.update_needed?' · Update needed':''}`,row.model_id,row.reasoning_effort].filter(Boolean).join(' · ')
 
 /** Shared Mac/web live panel; detail views replace the right panel, not inline disclosures. */
-export function TeamPanel({scope,connection,agents,onAsk,people=[],selectedPerson,onPersonSelect,onNavigate,view='live',shared=[],onShared,teamAgentAsk,askLabel,files,onlineProjects=[],onOpenProject,onCatchUp}: {
+export function TeamPanel({scope,connection,agents,onAsk,people=[],selectedPerson,onPersonSelect,onNavigate,view='live',shared=[],onShared,teamAgentAsk,askLabel,summary,files,onlineProjects=[],onOpenProject,onCatchUp}: {
  connection?:string
  people?:TeamTabPerson[]; selectedPerson?:string; onPersonSelect?:(id?:string)=>void
  /** Server projects with this Team in their Users (from the server); their agents are the rows whose online_project is the project. */
@@ -42,6 +42,8 @@ export function TeamPanel({scope,connection,agents,onAsk,people=[],selectedPerso
  scope:string; agents:TeamPanelAgent[]; onAsk:(row:TeamPanelAgent)=>void
  view?:TeamPanelView; onNavigate:(view:TeamPanelView)=>void; shared?:TeamPanelShared[]; onShared?:(row:TeamPanelShared)=>void
  teamAgentAsk?:ReactNode; askLabel?:string
+ /** Today's team summary card (TeamDigestSummary), at the top of the live view (#5143). */
+ summary?:ReactNode
  /** The shared folder's sync row (TeamFilesRow), under the working agents in the live view. */
  files?:ReactNode
 }) {
@@ -122,6 +124,7 @@ export function TeamPanel({scope,connection,agents,onAsk,people=[],selectedPerso
     {personalIdle.map(row=>compactAgent(row))}
     {!personal.length&&<p className="px-1.5 py-2 text-xs text-muted-foreground">{selectedProject?'No agents shared with this Team yet.':`${selectedUser!.name} hasn't added an agent to this Team yet.`}</p>}
    </section>:<>
+    {summary}
     {pairChats.length>0&&<section aria-label="Pairing sessions" className="space-y-1.5 rounded-lg border border-emerald-500/35 bg-emerald-500/10 p-2">
      <div className="flex items-center gap-1.5 px-0.5 text-[10px] font-semibold uppercase tracking-wide text-emerald-700 dark:text-emerald-400">
       <span aria-hidden="true" className={`h-1.5 w-1.5 shrink-0 rounded-full ${pairLiveCount>0?'bg-emerald-500 motion-safe:animate-pulse':'bg-muted-foreground/50'}`}/>

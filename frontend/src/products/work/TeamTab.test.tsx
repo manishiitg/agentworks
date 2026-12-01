@@ -24,8 +24,8 @@ vi.mock('./CrewWorksElsewhere', () => ({ CrewWhereRow: () => null }))
 vi.mock('../../services/liveFeed', () => ({ liveFeed: { subscribe: () => () => {}, getStatus:()=> 'live', onStatus:()=>()=>{} } }))
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
 
-// The Team panel's tabs are People, Agents, Sync and Kit; there is no Activity tab (owner, 29 Nov, #4730).
-it('separates People, Agents and Sync and opens a requested tab', async () => {
+// The Team panel's tabs are People, Agents, Decisions, Sync and Kit; there is no Activity tab (owner, 29 Nov, #4730; Decisions added #5143).
+it('separates People, Agents, Decisions and Sync and opens a requested tab', async () => {
   const host = document.createElement('div')
   document.body.append(host)
   const root = createRoot(host)
@@ -42,7 +42,7 @@ it('separates People, Agents and Sync and opens a requested tab', async () => {
     await act(async () => openCrewAccess('one', '', 'team', 'sync'))
     expect(tab('Sync').getAttribute('aria-selected')).toBe('true')
     await act(async () => tab('Sync').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true })))
-    expect(document.activeElement).toBe(tab('Agents'))
+    expect(document.activeElement).toBe(tab('Decisions'))
     await act(async () => root.render(<TeamTab projectId="off" />))
     expect(host.querySelector('[role="tablist"]')).toBeNull()
     expect(host.querySelector('section[aria-label="People"]')).not.toBeNull()
@@ -57,7 +57,7 @@ it('deep-links into the Kit with progress and keeps the segment when the server 
  try {
   await act(async()=>{openCrewAccess('setups-project','','team','setups');root.render(<TeamTab projectId="setups-project"/>)})
   const tabs=()=>[...host.querySelectorAll<HTMLButtonElement>('[role="tab"]')]
-  expect(tabs().map(tab=>tab.textContent?.replace(/\s+/g,' ').trim())).toEqual(['People','Agents','Sync','Kit1'])
+  expect(tabs().map(tab=>tab.textContent?.replace(/\s+/g,' ').trim())).toEqual(['People','Agents','Decisions','Sync','Kit1'])
   const setup=()=>tabs().find(tab=>tab.textContent?.startsWith('Kit'))!
   expect(setup().getAttribute('aria-selected')).toBe('true')
   expect(host.textContent).toContain('Example setup');expect(host.textContent).toContain('you: 1 of 2');expect(host.textContent).toContain('Colleague✓')
