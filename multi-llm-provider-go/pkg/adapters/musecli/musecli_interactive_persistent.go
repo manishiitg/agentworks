@@ -70,6 +70,7 @@ type musePersistentSession struct {
 	userChoice         bool
 	tmuxName           string
 	workdir            string
+	modelID            string
 	mcpJSON            string
 	toolAllowlist      []string
 	nativeSessionID    string
@@ -377,6 +378,13 @@ func museAcquirePersistentSession(ctx context.Context, owner, workdir, provider,
 			museKillPersistentLocked(ctx, entry)
 			delete(musePersistentPool.m, key)
 			entry = nil
+		} else if strings.TrimSpace(entry.modelID) != strings.TrimSpace(modelID) {
+			if strings.TrimSpace(resumeNativeID) == "" && strings.TrimSpace(entry.nativeSessionID) != "" {
+				resumeNativeID = strings.TrimSpace(entry.nativeSessionID)
+			}
+			museKillPersistentLocked(ctx, entry)
+			delete(musePersistentPool.m, key)
+			entry = nil
 		} else if !museTmuxSessionAlive(ctx, entry.tmuxName) {
 			museKillPersistentLocked(ctx, entry)
 			delete(musePersistentPool.m, key)
@@ -441,7 +449,7 @@ func museAcquirePersistentSession(ctx context.Context, owner, workdir, provider,
 		}
 		return nil, false, err
 	}
-	entry = &musePersistentSession{accountFingerprint: llmtypes.CodingAgentScopeFingerprint(museAccount(ctx).opts), accountDataHome: museAccountDataHome(ctx), nativeSessionID: strings.TrimSpace(resumeNativeID), logPath: museSessionLogPath(resumeNativeID, museAccountDataHome(ctx)), autoAnswer: &museAutoAnswerState{}, tmuxName: tmuxName, workdir: workdir, mcpJSON: mcpJSON, toolAllowlist: slices.Clone(toolAllowlist), restoreMCP: restore}
+	entry = &musePersistentSession{accountFingerprint: llmtypes.CodingAgentScopeFingerprint(museAccount(ctx).opts), accountDataHome: museAccountDataHome(ctx), nativeSessionID: strings.TrimSpace(resumeNativeID), logPath: museSessionLogPath(resumeNativeID, museAccountDataHome(ctx)), autoAnswer: &museAutoAnswerState{}, tmuxName: tmuxName, workdir: workdir, modelID: strings.TrimSpace(modelID), mcpJSON: mcpJSON, toolAllowlist: slices.Clone(toolAllowlist), restoreMCP: restore}
 	entry.resumeNotePending = strings.TrimSpace(resumeNativeID) != "" && (museMCPJSONHasBridge(mcpJSON) || sessiontransfer.MuseHandoffWorkspace(museAccountDataHome(ctx), resumeNativeID, workdir))
 	if wantAgents {
 		// Remember the requested prompt even when projection fell back to
@@ -476,6 +484,32 @@ func museAcquirePersistentSession(ctx context.Context, owner, workdir, provider,
 	return entry, true, nil
 }
 
+func musePersistentTUIArgv(provider, modelID, workdir, mcpJSON string, toolAllowlist []string, handoff bool, effortArgv []string) []string {
+	argv := []string{"--trust-workspace", "--provider", provider}
+	if handoff {
+		argv = append(argv, "--workspace", workdir)
+	}
+	if model := strings.TrimSpace(modelID); model != "" && provider != "echo" {
+		argv = append(argv, "--model", model)
+	}
+	if strings.TrimSpace(mcpJSON) != "" {
+		// museTUIApprovalArgv covers mounted turns: MCP-server tools gate
+		// on approval while built-in shell tools do not.
+		argv = append(argv, museTUIApprovalArgv()...)
+	}
+	argv = append(argv, museToolArgv(toolAllowlist != nil)...)
+	argv = append(argv, effortArgv...)
+	return argv
+}
+
+func musePersistentTUICommand(configHome, dataHome, resumeNativeID string, argv []string) []string {
+	if id := strings.TrimSpace(resumeNativeID); id != "" {
+		cli := []string{"env", "XDG_CONFIG_HOME=" + configHome, "XDG_DATA_HOME=" + dataHome, "muse", "resume", id}
+		return append(cli, argv...)
+	}
+	return append([]string{"env", "XDG_CONFIG_HOME=" + configHome, "XDG_DATA_HOME=" + dataHome, "muse"}, argv...)
+}
+
 // museLaunchPersistentTUI boots one TUI for pool ownership and returns the
 // cleanup of the session-private configuration. resumeNativeID
 // relaunches into a previous native session after a backend restart
@@ -491,30 +525,13 @@ func museLaunchPersistentTUI(ctx context.Context, tmuxName, workdir, provider, m
 	if err != nil {
 		return nil, err
 	}
-	argv := []string{"--trust-workspace", "--provider", provider}
-	if sessiontransfer.MuseHandoffWorkspace(museAccountDataHome(ctx), resumeNativeID, workdir) {
-		argv = append(argv, "--workspace", workdir)
-	}
-	if strings.TrimSpace(modelID) != "" {
-		argv = append(argv, "--model", strings.TrimSpace(modelID))
-	}
-	if strings.TrimSpace(mcpJSON) != "" {
-		// museTUIApprovalArgv covers mounted turns: MCP-server tools gate
-		// on approval while built-in shell tools do not.
-		argv = append(argv, museTUIApprovalArgv()...)
-	}
-	argv = append(argv, museToolArgv(toolAllowlist != nil)...)
 	effortArgv, err := museEffortArgv(ctx)
 	if err != nil {
 		restore()
 		return nil, err
 	}
-	argv = append(argv, effortArgv...)
-	cli := append([]string{"env", "XDG_CONFIG_HOME=" + configHome, "XDG_DATA_HOME=" + museAccountDataHome(ctx), "muse"}, argv...)
-	if id := strings.TrimSpace(resumeNativeID); id != "" {
-		cli = []string{"env", "XDG_CONFIG_HOME=" + configHome, "XDG_DATA_HOME=" + museAccountDataHome(ctx), "muse", "resume", id}
-		cli = append(cli, argv...)
-	}
+	argv := musePersistentTUIArgv(provider, modelID, workdir, mcpJSON, toolAllowlist, sessiontransfer.MuseHandoffWorkspace(museAccountDataHome(ctx), resumeNativeID, workdir), effortArgv)
+	cli := musePersistentTUICommand(configHome, museAccountDataHome(ctx), resumeNativeID, argv)
 	shell, cleanupLaunch, err := museAccountLaunch(ctx, cli, workdir)
 	if err != nil {
 		restore()

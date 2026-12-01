@@ -123,6 +123,7 @@ type proxyUsage struct {
 	partial      bool
 	anthropic    anthropicUsage
 	sawAnthropic bool
+	model        string
 }
 
 // anthropicUsage is Anthropic's usage block; output_tokens in a stream is the running total, so the largest wins.
@@ -163,11 +164,15 @@ func (u *proxyUsage) Write(p []byte) (int, error) {
 				// Anthropic: input usage arrives with message_start, output usage with the last message_delta.
 				var event struct {
 					Message struct {
+						Model string         `json:"model"`
 						Usage anthropicUsage `json:"usage"`
 					} `json:"message"`
 					Usage anthropicUsage `json:"usage"`
 				}
 				if json.Unmarshal(bytes.TrimSpace(data), &event) == nil {
+					if m := strings.TrimSpace(event.Message.Model); m != "" {
+						u.model = m
+					}
 					u.anthropic.add(event.Message.Usage)
 					u.anthropic.add(event.Usage)
 					u.sawAnthropic = true
@@ -177,6 +182,35 @@ func (u *proxyUsage) Write(p []byte) (int, error) {
 		u.line = u.line[:0]
 	}
 	return len(p), nil
+}
+
+// servedModel returns the actual model reported by the upstream reply, if any.
+func (u *proxyUsage) servedModel() string {
+	if strings.TrimSpace(u.model) != "" {
+		return strings.TrimSpace(u.model)
+	}
+	if u.partial || len(u.final) == 0 {
+		return ""
+	}
+	var reply struct {
+		Model    string `json:"model"`
+		Response *struct {
+			Model string `json:"model"`
+		} `json:"response"`
+		Message *struct {
+			Model string `json:"model"`
+		} `json:"message"`
+	}
+	if json.Unmarshal(u.final, &reply) != nil {
+		return ""
+	}
+	if reply.Response != nil && strings.TrimSpace(reply.Response.Model) != "" {
+		return strings.TrimSpace(reply.Response.Model)
+	}
+	if reply.Message != nil && strings.TrimSpace(reply.Message.Model) != "" {
+		return strings.TrimSpace(reply.Message.Model)
+	}
+	return strings.TrimSpace(reply.Model)
 }
 
 // tokens reads input, output, reasoning and cached-input tokens from the reply's usage.
@@ -331,14 +365,19 @@ func (api *StreamingAPI) handleCompanyModelProxy(w http.ResponseWriter, r *http.
 		return
 	}
 	input, output, reasoning, cached, counted := usage.tokens()
-	log.Printf("[MODEL_PROXY] %s used the server's %s account from the Mac: %s %s -> %d (%s) tokens in=%d out=%d cached=%d counted=%v", caller, provider, model, path, resp.StatusCode, time.Since(started).Round(time.Millisecond), input, output, cached, counted)
+	served := usage.servedModel()
+	effectiveModel := firstNonEmptyTrimmed(served, model)
+	if served != "" && !strings.EqualFold(served, model) {
+		log.Printf("[MODEL_PROXY] event=model_mismatch person=%s provider=%s requested=%s actual=%s", caller, provider, model, served)
+	}
+	log.Printf("[MODEL_PROXY] %s used the server's %s account from the Mac: %s %s -> %d (%s) tokens in=%d out=%d cached=%d counted=%v", caller, provider, effectiveModel, path, resp.StatusCode, time.Since(started).Round(time.Millisecond), input, output, cached, counted)
 	if !counted || api.tokenLimitLedger() == nil {
 		return
 	}
 	entry := costledger.Entry{
 		Attribution: costledger.Attribution{AttributionVersion: costledger.AttributionVersion, ActorID: caller, Activity: "mac_app"},
 		EventID:     uuid.NewString(), Timestamp: time.Now().UTC(), UserID: caller, Scope: "chat", Component: "mac_company_account",
-		Provider: provider, ModelID: model, AccountID: account, LLMCallCount: 1, BillingBasis: "unpriced",
+		Provider: provider, ModelID: model, EffectiveProvider: provider, EffectiveModelID: effectiveModel, AccountID: account, LLMCallCount: 1, BillingBasis: "unpriced",
 		PromptTokens: input, CompletionTokens: output, ReasoningTokens: reasoning, CacheReadTokens: cached,
 		LLMGenerationDurationMS: time.Since(started).Milliseconds(),
 	}

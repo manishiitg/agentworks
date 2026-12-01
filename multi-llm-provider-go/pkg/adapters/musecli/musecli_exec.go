@@ -137,6 +137,23 @@ func museStderrTail(s string) string {
 // caller-owned and is never closed here. Token counts come from the session
 // sidecar (transcript reader), not the wire, and feed the shadow cost
 // estimate via museAttachTurnCost.
+func museExecArgv(provider, model, resumeID, effort string, hasAPIKey bool) []string {
+	argv := []string{"exec", "--json", "--provider", provider, "--trust-workspace"}
+	if hasAPIKey {
+		argv = append(argv, "--api-key-stdin")
+	}
+	if model = strings.TrimSpace(model); model != "" && provider != "echo" {
+		argv = append(argv, "--model", model)
+	}
+	if resumeID = strings.TrimSpace(resumeID); resumeID != "" {
+		argv = append(argv, "--session-id", resumeID)
+	}
+	if effort = strings.TrimSpace(effort); effort != "" {
+		argv = append(argv, "--reasoning-effort", effort)
+	}
+	return argv
+}
+
 func (a *MuseCLIAdapter) generateContentExec(ctx context.Context, messages []llmtypes.MessageContent, options ...llmtypes.CallOption) (*llmtypes.ContentResponse, error) {
 	opts := &llmtypes.CallOptions{}
 	for _, opt := range options {
@@ -149,28 +166,13 @@ func (a *MuseCLIAdapter) generateContentExec(ctx context.Context, messages []llm
 	prompt = llmtypes.CLIPrivateSkillInstructions(opts, museSkillsSubdir) + prompt
 	// exec resumes with --session-id: the old history may claim there is no bridge.
 	prompt = museWithResumeNote(prompt, museResumeSessionIDFromOptions(opts) != "", museMCPConfigFromOptions(opts))
-	model := strings.TrimSpace(a.modelID)
-	if strings.TrimSpace(opts.Model) != "" {
-		model = strings.TrimSpace(opts.Model)
-	}
+	model := a.resolvedModel(opts)
 	provider := a.museExecProvider()
-	argv := []string{"exec", "--json", "--provider", provider, "--trust-workspace"}
-	if a.apiKey != "" {
-		argv = append(argv, "--api-key-stdin")
-	}
-	// --model only for concrete non-placeholder models; the echo test
-	// provider takes no model flag.
-	if model != "" && model != DefaultModelID && provider != "echo" {
-		argv = append(argv, "--model", model)
-	}
-	if resumeID := strings.TrimSpace(museResumeSessionIDFromOptions(opts)); resumeID != "" {
-		argv = append(argv, "--session-id", resumeID)
-	}
-	if effort, err := museExecEffort(opts); err != nil {
+	effort, err := museExecEffort(opts)
+	if err != nil {
 		return nil, err
-	} else if effort != "" {
-		argv = append(argv, "--reasoning-effort", effort)
 	}
+	argv := museExecArgv(provider, model, museResumeSessionIDFromOptions(opts), effort, a.apiKey != "")
 	// MCP servers reach muse through the user-level settings.json (there is
 	// no --mcp-config flag). Merge for the duration of this run only.
 	// Unconditional: museApplyMCPConfig also forces tui.voice_enabled off
@@ -339,7 +341,16 @@ func (a *MuseCLIAdapter) generateContentExec(ctx context.Context, messages []llm
 	if strings.TrimSpace(final) == "" {
 		return nil, fmt.Errorf("muse exec returned no text (session %s, %d unparsed lines, stderr: %s)", sessionID, unparsed, museStderrTail(stderr.String()))
 	}
-	turnUsage, hasTurnUsage := museUsageForTurn(sessionID, commandID)
+	dataHome := museAccountDataHome(ctx)
+	turnUsage, hasTurnUsage := museUsageForTurn(sessionID, commandID, dataHome)
+	actualModel := museModelForTurn(sessionID, commandID, dataHome)
+	if provider != "echo" {
+		logMuseModelMismatch(a.logger, "exec", sessionID, model, actualModel)
+	}
+	effectiveModel := actualModel
+	if effectiveModel == "" {
+		effectiveModel = model
+	}
 	gi := &llmtypes.GenerationInfo{}
 	if handoff && sessionID != museResumeSessionIDFromOptions(opts) {
 		return nil, fmt.Errorf("Muse started a different native session after handoff; the saved conversation was preserved")
@@ -349,12 +360,13 @@ func (a *MuseCLIAdapter) generateContentExec(ctx context.Context, messages []llm
 			gi.Additional = map[string]interface{}{"native_subagents": children}
 		}
 	}
+	museAttachEffectiveModel(gi, effectiveModel)
 	llmtypes.AttachCodingProviderSessionHandle(gi, llmtypes.CodingProviderSessionHandle{
 		Provider:        "muse-cli",
 		Transport:       llmtypes.CodingProviderTransportStructured,
 		NativeSessionID: sessionID,
 		WorkingDir:      workdir,
-		Model:           model,
+		Model:           effectiveModel,
 	})
 	resp := &llmtypes.ContentResponse{Choices: []*llmtypes.ContentChoice{{
 		Content:        final,
@@ -363,7 +375,7 @@ func (a *MuseCLIAdapter) generateContentExec(ctx context.Context, messages []llm
 	}}}
 	if hasTurnUsage {
 		resp.Usage = &turnUsage
-		museAttachTurnCost(gi, model, &turnUsage)
+		museAttachTurnCost(gi, effectiveModel, &turnUsage)
 	}
 	return resp, nil
 }

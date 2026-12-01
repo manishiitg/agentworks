@@ -366,13 +366,15 @@ func (a *MuseCLIAdapter) generateContentTmux(ctx context.Context, messages []llm
 	var prompt string // set below via museResolveTmuxPrompt once launch/acquire decides whether AGENTS.md carries the system prompt
 	session := ""
 	nativeIDAtLaunch := ""
+	provider := a.museExecProvider()
+	requestedModel := a.resolvedModel(opts)
 	if persistent {
 		toolAllowlist, toolAllowlistSet := museToolAllowlistFromOptions(opts)
 		if !toolAllowlistSet {
 			toolAllowlist = nil
 		}
 		entry, _, err := museAcquirePersistentSession(ctx, owner, workdir,
-			a.museExecProvider(), strings.TrimSpace(a.modelID),
+			provider, requestedModel,
 			strings.TrimSpace(museMCPConfigFromOptions(opts)), toolAllowlist, musePersistentReadyFile(opts),
 			strings.Join(system, "\n\n"), wantAgents, museRestoreProjectFilesFromOptions(opts),
 			museResumeSessionIDFromOptions(opts))
@@ -408,7 +410,7 @@ func (a *MuseCLIAdapter) generateContentTmux(ctx context.Context, messages []llm
 		if !toolAllowlistSet {
 			toolAllowlist = nil
 		}
-		restoreMCP, err := museLaunchTUI(ctx, workdir, session, a.museExecProvider(), strings.TrimSpace(museMCPConfigFromOptions(opts)), toolAllowlist)
+		restoreMCP, err := museLaunchTUI(ctx, workdir, session, provider, requestedModel, strings.TrimSpace(museMCPConfigFromOptions(opts)), toolAllowlist)
 		if err != nil {
 			return nil, err
 		}
@@ -441,7 +443,7 @@ func (a *MuseCLIAdapter) generateContentTmux(ctx context.Context, messages []llm
 			TmuxSession:     session,
 			WorkingDir:      workdir,
 			NativeSessionID: nativeIDAtLaunch,
-			Model:           strings.TrimSpace(a.modelID),
+			Model:           requestedModel,
 		})
 		return &llmtypes.ContentResponse{Choices: []*llmtypes.ContentChoice{{
 			Content:        "",
@@ -574,17 +576,26 @@ func (a *MuseCLIAdapter) generateContentTmux(ctx context.Context, messages []llm
 	if strings.TrimSpace(final) == "" {
 		return nil, fmt.Errorf("muse TUI turn produced no assistant text (session %s)", nativeSessionID)
 	}
+	actualModel := readMuseTranscriptModel(logPath, finalRunID)
+	if provider != "echo" {
+		logMuseModelMismatch(a.logger, "tmux", nativeSessionID, requestedModel, actualModel)
+	}
+	effectiveModel := actualModel
+	if effectiveModel == "" {
+		effectiveModel = requestedModel
+	}
 	gi := &llmtypes.GenerationInfo{}
 	if expected := museResumeSessionIDFromOptions(opts); expected != "" && sessiontransfer.MuseHandoffWorkspace(museAccountDataHome(ctx), expected, workdir) && nativeSessionID != expected {
 		return nil, fmt.Errorf("Muse started a different native session after handoff; the saved conversation was preserved")
 	}
+	museAttachEffectiveModel(gi, effectiveModel)
 	llmtypes.AttachCodingProviderSessionHandle(gi, llmtypes.CodingProviderSessionHandle{
 		Provider:        "muse-cli",
 		Transport:       llmtypes.CodingProviderTransportTmux,
 		NativeSessionID: nativeSessionID,
 		TmuxSession:     session,
 		WorkingDir:      workdir,
-		Model:           strings.TrimSpace(a.modelID),
+		Model:           effectiveModel,
 	})
 	// Keep a best-effort post-turn pane for terminal presentation and the
 	// formatting cert. The native run event, not pane appearance, establishes
@@ -607,7 +618,7 @@ func (a *MuseCLIAdapter) generateContentTmux(ctx context.Context, messages []llm
 	}
 	if usageOK {
 		resp.Usage = &usage
-		museAttachTurnCost(gi, strings.TrimSpace(a.modelID), &usage)
+		museAttachTurnCost(gi, effectiveModel, &usage)
 		if subagentsPriced {
 			gi.Additional["usage_rate_assumed"] = "parent" // one event per turn: the subagents' tokens are priced at the turn's model
 		}

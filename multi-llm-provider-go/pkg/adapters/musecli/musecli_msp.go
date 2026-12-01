@@ -57,10 +57,12 @@ type museMSPSession struct {
 	turnMu    sync.Mutex
 	mu        sync.Mutex
 	rpc       *museRPC
-	owner     string
-	sessionID string
-	workdir   string
-	dataHome  string
+	owner          string
+	sessionID      string
+	workdir        string
+	dataHome       string
+	requestedModel string
+	sessionModel   string
 	// roots is set when a transferred chat moved to this folder: every turn
 	// names it, since Muse otherwise runs in the journal's original folder.
 	roots []string
@@ -186,11 +188,7 @@ func (s *museMSPSession) close() {
 func (a *MuseCLIAdapter) museMSPLaunchArgs(opts *llmtypes.CallOptions) []string {
 	provider := a.museExecProvider()
 	argv := []string{"serve", "--provider", provider, "--trust-workspace"}
-	model := strings.TrimSpace(a.modelID)
-	if strings.TrimSpace(opts.Model) != "" {
-		model = strings.TrimSpace(opts.Model)
-	}
-	if model != "" && model != DefaultModelID && provider != "echo" {
+	if model := a.resolvedModel(opts); model != "" && provider != "echo" {
 		argv = append(argv, "--model", model)
 	}
 	if _, allowlist := museToolAllowlistFromOptions(opts); allowlist {
@@ -199,6 +197,29 @@ func (a *MuseCLIAdapter) museMSPLaunchArgs(opts *llmtypes.CallOptions) []string 
 		argv = append(argv, "--disable-sandbox")
 	}
 	return argv
+}
+
+func museMSPStartParams(workdir, provider, model string) map[string]any {
+	params := map[string]any{
+		"commandId":     museCommandID(),
+		"workspaceRoot": workdir,
+		"approvalMode":  "allowAll",
+	}
+	if model != "" && provider != "echo" {
+		params["modelId"] = model
+	}
+	return params
+}
+
+func museMSPResumeParams(resumeID, provider, model string) map[string]any {
+	params := map[string]any{
+		"commandId": museCommandID(),
+		"sessionId": resumeID,
+	}
+	if model != "" && provider != "echo" {
+		params["modelId"] = model
+	}
+	return params
 }
 
 func (a *MuseCLIAdapter) launchMuseMSP(ctx context.Context, opts *llmtypes.CallOptions, workdir, configHome string) (*museRPC, error) {
@@ -385,6 +406,7 @@ type museMSPSessionResult struct {
 	Session struct {
 		SessionID     string  `json:"sessionId"`
 		WorkspaceRoot *string `json:"workspaceRoot"`
+		ModelID       *string `json:"modelId"`
 		Status        string  `json:"status"`
 	} `json:"session"`
 }
@@ -450,19 +472,24 @@ func (a *MuseCLIAdapter) museMSPOpen(ctx context.Context, opts *llmtypes.CallOpt
 	rpc.process = process
 	rpc.mu.Unlock()
 	process.Launched(a.logger, launchReason)
-	s := &museMSPSession{owner: owner, rpc: rpc, workdir: workdir, dataHome: museAccountDataHome(ctx), fingerprint: fingerprint, parts: parts, cleanup: cleanupConfig}
+	provider := a.museExecProvider()
+	model := a.resolvedModel(opts)
+	s := &museMSPSession{owner: owner, rpc: rpc, workdir: workdir, dataHome: museAccountDataHome(ctx), requestedModel: model, fingerprint: fingerprint, parts: parts, cleanup: cleanupConfig}
 	var opened museMSPSessionResult
+	forked := false
 	if source, cuts, rewind := parseMuseRewind(resumeID); rewind {
 		forkStarted := time.Now()
 		err = museMSPForkBefore(ctx, rpc, source, cuts, &opened)
 		a.logger.Infof("[MUSE_MSP] owner=%s action=rewind source=%s cuts=%d took=%s (err=%v)", owner, source, len(cuts), time.Since(forkStarted).Round(time.Millisecond), err)
 		if err != nil {
 			opened, s.startedFresh = museMSPSessionResult{}, true
-			err = rpc.call(ctx, "session/start", map[string]any{"commandId": museCommandID(), "workspaceRoot": workdir, "approvalMode": "allowAll"}, &opened)
+			err = rpc.call(ctx, "session/start", museMSPStartParams(workdir, provider, model), &opened)
+		} else {
+			forked = true
 		}
 	} else if resumeID != "" {
 		resumeStarted := time.Now()
-		err = rpc.call(ctx, "session/resume", map[string]any{"commandId": museCommandID(), "sessionId": resumeID}, &opened)
+		err = rpc.call(ctx, "session/resume", museMSPResumeParams(resumeID, provider, model), &opened)
 		a.logger.Infof("[MUSE_MSP] session %s reopen took %s (err=%v)", resumeID, time.Since(resumeStarted).Round(time.Millisecond), err)
 		err = museReopenError(resumeID, err)
 		if err == nil {
@@ -480,13 +507,31 @@ func (a *MuseCLIAdapter) museMSPOpen(ctx context.Context, opts *llmtypes.CallOpt
 			}
 		}
 	} else {
-		err = rpc.call(ctx, "session/start", map[string]any{"commandId": museCommandID(), "workspaceRoot": workdir, "approvalMode": "allowAll"}, &opened)
+		err = rpc.call(ctx, "session/start", museMSPStartParams(workdir, provider, model), &opened)
 	}
 	if err != nil {
 		s.close()
 		return nil, false, err
 	}
 	s.sessionID = opened.Session.SessionID
+	if opened.Session.ModelID != nil {
+		s.sessionModel = strings.TrimSpace(*opened.Session.ModelID)
+	}
+	// Ensure a forked or resumed session that kept an older model moves to the
+	// chosen concrete model before the turn runs.
+	if provider != "echo" && model != "" && ((forked && !strings.EqualFold(s.sessionModel, model)) || (s.sessionModel != "" && !strings.EqualFold(s.sessionModel, model))) {
+		setParams := map[string]any{
+			"commandId": museCommandID(),
+			"sessionId": s.sessionID,
+			"model":     map[string]any{"modelId": model},
+		}
+		if setErr := rpc.call(ctx, "session/setModel", setParams, nil); setErr != nil {
+			log.Printf("[MUSE] event=set_model_failed lane=msp session=%s requested=%s actual=%s error=%v", s.sessionID, model, s.sessionModel, setErr)
+			logMuseModelMismatch(a.logger, "msp", s.sessionID, model, s.sessionModel)
+		} else {
+			s.sessionModel = model
+		}
+	}
 	// The plan usage the host last observed, for the chat's usage line.
 	var usage struct {
 		Usage *museMSPPlanUsage `json:"usage"`

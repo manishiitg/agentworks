@@ -2302,7 +2302,7 @@ func contextWindowUsageIsKnown(resp *llmtypes.ContentResponse) bool {
 func effectiveModelIDFromResponse(resp *llmtypes.ContentResponse, fallback string) string {
 	if resp != nil && len(resp.Choices) > 0 && resp.Choices[0].GenerationInfo != nil {
 		additional := resp.Choices[0].GenerationInfo.Additional
-		for _, key := range []string{"cost_model_id", "claude_code_model", "codex_effective_model", "codex_model", "cursor_model", "pi_model"} {
+		for _, key := range []string{"cost_model_id", "muse_effective_model", "claude_code_model", "codex_effective_model", "codex_model", "cursor_model", "pi_model"} {
 			if value, ok := additional[key].(string); ok && strings.TrimSpace(value) != "" {
 				return strings.TrimSpace(value)
 			}

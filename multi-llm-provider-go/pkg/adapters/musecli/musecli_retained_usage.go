@@ -139,8 +139,12 @@ func ReadRetainedTurnUsage(ownerSessionID, modelID string) []llmtypes.RetainedTu
 		one := byRun[id]
 		one.usage.TotalTokens = one.usage.InputTokens + one.usage.OutputTokens
 		item := llmtypes.RetainedTurnUsage{ID: fmt.Sprintf("%s#%d-%d", id, one.first, one.last), Usage: one.usage}
-		museAttachTurnCost(&item.Info, modelID, &item.Usage)
-		log.Printf("[RETAINED_USAGE] muse owner=%s run=%s rows=%d-%d input=%d output=%d cached=%d reported", ownerSessionID, id, one.first, one.last, one.usage.InputTokens, one.usage.OutputTokens, museCacheValue(one.usage))
+		effectiveModel := readMuseTranscriptModel(path, id)
+		if effectiveModel == "" {
+			effectiveModel = modelID
+		}
+		museAttachTurnCost(&item.Info, effectiveModel, &item.Usage)
+		log.Printf("[RETAINED_USAGE] muse owner=%s run=%s model=%q rows=%d-%d input=%d output=%d cached=%d reported", ownerSessionID, id, effectiveModel, one.first, one.last, one.usage.InputTokens, one.usage.OutputTokens, museCacheValue(one.usage))
 		out = append(out, item)
 	}
 	for _, sub := range museSubagentUsage(path, floorAt) {

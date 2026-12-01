@@ -177,6 +177,16 @@ func (a *MuseCLIAdapter) consumeMuseMSPTurn(ctx context.Context, s *museMSPSessi
 				case item.Kind == "reasoning":
 					emit(llmtypes.StreamChunk{Type: llmtypes.StreamChunkTypeReasoning, Content: p.Delta, Metadata: meta(map[string]interface{}{"thinking_active": true, llmtypes.ContentDeltaMetadataKey: true})})
 				}
+			case "session/modelChanged":
+				var p struct {
+					SessionID string `json:"sessionId"`
+					ModelID   string `json:"modelId"`
+				}
+				if json.Unmarshal(msg.Params, &p) == nil && strings.TrimSpace(p.ModelID) != "" && (p.SessionID == "" || p.SessionID == s.sessionID) {
+					s.mu.Lock()
+					s.sessionModel = strings.TrimSpace(p.ModelID)
+					s.mu.Unlock()
+				}
 			case "session/tokenUsage":
 				var p museMSPTokenUsage
 				if json.Unmarshal(msg.Params, &p) == nil && (p.TurnID == "" || p.TurnID == turnID) {
@@ -382,14 +392,36 @@ func (a *MuseCLIAdapter) museMSPResponse(s *museMSPSession, answer, turnText, mo
 			gi.Additional["cache_creation_input_tokens"] = cacheWrite
 		}
 	}
-	if model == "" {
-		model = a.modelID
-	}
 	s.mu.Lock()
-	if windows := s.windowsLocked(); len(windows) > 0 {
+	requestedModel := s.requestedModel
+	sessionModel := s.sessionModel
+	windows := s.windowsLocked()
+	s.mu.Unlock()
+	if requestedModel == "" {
+		requestedModel = a.resolvedModel(nil)
+	}
+	actualModel := strings.TrimSpace(model)
+	if actualModel == "" {
+		actualModel = strings.TrimSpace(sessionModel)
+	}
+	if a.museExecProvider() != "echo" {
+		logMuseModelMismatch(a.logger, "msp", s.sessionID, requestedModel, actualModel)
+	}
+	effectiveModel := actualModel
+	if effectiveModel == "" {
+		effectiveModel = requestedModel
+	}
+	museAttachEffectiveModel(gi, effectiveModel)
+	if total > 0 && effectiveModel != "" {
+		if meta, err := GetMuseModelMetadata(effectiveModel); err == nil && meta != nil {
+			if cost := llmtypes.ComputeUSDCostFromMetadata(meta, gi); cost > 0 {
+				gi.Additional["cost_usd_estimated"] = cost
+			}
+		}
+	}
+	if len(windows) > 0 {
 		gi.Additional[llmtypes.RateLimitWindowsMetaKey] = windows
 	}
-	s.mu.Unlock()
 	if turnText != "" && turnText != answer {
 		gi.Additional["assistant_turn_text"] = turnText
 	}
@@ -398,7 +430,7 @@ func (a *MuseCLIAdapter) museMSPResponse(s *museMSPSession, answer, turnText, mo
 		Transport:       llmtypes.CodingProviderTransportMSP,
 		NativeSessionID: s.sessionID,
 		WorkingDir:      s.workdir,
-		Model:           model,
+		Model:           effectiveModel,
 		Status:          llmtypes.CodingProviderSessionStatusIdle,
 	})
 	return &llmtypes.ContentResponse{Choices: []*llmtypes.ContentChoice{{Content: answer, StopReason: "stop", GenerationInfo: gi}}}
@@ -707,6 +739,16 @@ func (a *MuseCLIAdapter) handleIdleMuseMSP(s *museMSPSession, msg museRPCMessage
 		return
 	}
 	switch msg.Method {
+	case "session/modelChanged":
+		var p struct {
+			SessionID string `json:"sessionId"`
+			ModelID   string `json:"modelId"`
+		}
+		if json.Unmarshal(msg.Params, &p) == nil && strings.TrimSpace(p.ModelID) != "" && (p.SessionID == "" || p.SessionID == s.sessionID) {
+			s.mu.Lock()
+			s.sessionModel = strings.TrimSpace(p.ModelID)
+			s.mu.Unlock()
+		}
 	case "session/goalChanged":
 		observeMuseMSPGoal(s, msg)
 	case "usage/changed":

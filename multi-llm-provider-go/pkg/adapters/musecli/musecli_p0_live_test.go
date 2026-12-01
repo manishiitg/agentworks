@@ -110,10 +110,9 @@ func TestMuseCLIRealBackgroundTaskAfterRunTerminal(t *testing.T) {
 	}
 }
 
-// museLiveAdapter returns an adapter on CLI defaults: empty modelID means
-// no --model flag, so the CLI resolves muse-spark-1.3-contributor itself
-// (single model everywhere; the constructor's second arg is the model id,
-// not the provider name).
+// museLiveAdapter returns an adapter on DefaultModelID (empty modelID resolves
+// to DefaultModelID and passes --model explicitly so the CLI never drifts to a
+// different default model).
 func museLiveAdapter() *MuseCLIAdapter {
 	return NewMuseCLIAdapter("", "", museTestLogger{})
 }
@@ -368,7 +367,7 @@ func museLiveBootTUI(t *testing.T, ctx context.Context, workdir string) string {
 	t.Cleanup(func() {
 		_ = exec.CommandContext(context.Background(), "tmux", "kill-session", "-t", session).Run()
 	})
-	cleanup, err := museLaunchTUI(ctx, workdir, session, "meta", "", nil)
+	cleanup, err := museLaunchTUI(ctx, workdir, session, "meta", DefaultModelID, "", nil)
 	if err != nil {
 		t.Fatalf("launch TUI: %v", err)
 	}
@@ -826,12 +825,12 @@ func TestMuseCLIRealTmuxParallelIsolation(t *testing.T) {
 			_ = exec.CommandContext(context.Background(), "tmux", "kill-session", "-t", s).Run()
 		})
 	}
-	cleanupA, err := museLaunchTUI(ctx, workA, sessA, "meta", "", nil)
+	cleanupA, err := museLaunchTUI(ctx, workA, sessA, "meta", DefaultModelID, "", nil)
 	if err != nil {
 		t.Fatalf("launch A: %v", err)
 	}
 	t.Cleanup(cleanupA)
-	cleanupB, err := museLaunchTUI(ctx, workB, sessB, "meta", "", nil)
+	cleanupB, err := museLaunchTUI(ctx, workB, sessB, "meta", DefaultModelID, "", nil)
 	if err != nil {
 		t.Fatalf("launch B: %v", err)
 	}
