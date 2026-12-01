@@ -162,7 +162,8 @@ export function ProjectAgentTabs({ tabs, listed, canonicalTabId, projectName, al
     // The person's own online agent names its project, so it reads apart from this Mac's agents (#4121).
     const online = tab.metadata?.agentProfileOnlineProject
     if (online) return `${sideChatName(tab)} · ${online.name}`
-    return compactOwnerChatName(tab.tabId === canonicalTabId ? listedFor(tab)?.name || 'Agent' : sideChatName(tab), owner)
+    const canonicalFallback = tab.name && tab.name !== 'Chat' && tab.name !== 'Builder' ? tab.name : 'Agent'
+    return compactOwnerChatName(tab.tabId === canonicalTabId ? listedFor(tab)?.name || canonicalFallback : sideChatName(tab), owner)
   }
   // The purpose icon, for the tab's owner only (owner, 3 Nov): it fills the chat box; the agent saves the line itself.
   const purposeOf = (tab: ChatTab): string | undefined => {

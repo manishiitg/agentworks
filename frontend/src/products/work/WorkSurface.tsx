@@ -47,7 +47,7 @@ import { UpdateProgressToast } from '../../components/UpdateProgressToast'
 import api, { agentApi } from '../../services/api'
 import type { AgentProfileSideChat, PollingEvent } from '../../services/api-types'
 import { agentIdentitySaved } from '../../utils/agentPurposeDraft'
-import { clearSideChatListCache, listProjectSideChats } from './sideChatListCache'
+import { clearSideChatListCache, listProjectSideChats, peekProjectSideChats } from './sideChatListCache'
 import { useWorkChatModels } from './useWorkChatModels'
 import { useAppStore } from '../../stores/useAppStore'
 import { useChatStore, waitForChatStoreHydration, type ChatTab } from '../../stores/useChatStore'
@@ -607,6 +607,8 @@ export function useWorkChatTab(
         const previousActiveTabId = useChatStore.getState().activeTabId
         const canonicalTabId = await chatStore.createChatTab('Chat', projectMetadata, conversation.session_id, { activate: false })
         if (cancelled) return
+        const listedMain = agents.find(agent => agent.conversation_key === conversation.conversation_key || agent.is_default_agent)
+        if (listedMain?.name) chatStore.renameTab(canonicalTabId, listedMain.name)
         // Resolve Main without activating it over a side chat the person picked (PLAT-571).
         const keepActive = !previousActiveWasMain && workTabToKeepActive(useChatStore.getState().chatTabs, previousActiveTabId, target.id, canonicalTabId)
         if (keepActive) activateTab(keepActive)
@@ -822,7 +824,7 @@ export function WorkChatTabs({ projectId, projectName, canonicalTabId, profileId
   const listCacheKey = JSON.stringify([workspaceId, userId, profileId, projectId])
   const [listed, setListed] = useState<AgentProfileSideChat[] | null>(() => {
     ensureCurrentWorkAgentCaches()
-    return workAgentLists.get(listCacheKey)?.listed ?? null
+    return workAgentLists.get(listCacheKey)?.listed ?? peekProjectSideChats(profileId, projectId, true)
   })
   // Reuse only this account/connection/project's last server list while refreshing.
   useEffect(() => {
