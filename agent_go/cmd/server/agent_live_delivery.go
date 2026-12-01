@@ -47,10 +47,13 @@ type agentLiveStream struct {
 
 var agentLiveEvents = struct {
 	sync.Mutex
-	changed      chan struct{}
-	online       map[string]*agentLiveStream
+	changed chan struct{}
+	online  map[string]*agentLiveStream
+	// wakeable: attached chats a connected login-level wake stream can reopen on its own (Claude Code session,
+	// Codex desktop). They have no per-agent stream, but a message still reaches them now (#5194).
+	wakeable     map[string]*agentLiveStream
 	lastRecorded map[string]time.Time
-}{changed: make(chan struct{}), online: map[string]*agentLiveStream{}, lastRecorded: map[string]time.Time{}}
+}{changed: make(chan struct{}), online: map[string]*agentLiveStream{}, wakeable: map[string]*agentLiveStream{}, lastRecorded: map[string]time.Time{}}
 
 // Attachment is a person-configured CLI operation, not an agent MCP tool.
 // The native bridge gets this credential from its explicit launch config.
@@ -140,8 +143,19 @@ func namedAgentOnline(a namedMessageAgent) bool {
 	}
 	agentLiveEvents.Lock()
 	defer agentLiveEvents.Unlock()
+	if a.Attachment == nil {
+		return false
+	}
+	if wake := agentLiveEvents.wakeable[a.ID]; wake != nil && wake.attachmentID == a.Attachment.ID {
+		return true
+	}
 	stream := agentLiveEvents.online[a.ID]
-	return a.Attachment != nil && a.Attachment.DeliveryContract == 2 && stream != nil && stream.attachmentID == a.Attachment.ID
+	return a.Attachment.DeliveryContract == 2 && stream != nil && stream.attachmentID == a.Attachment.ID
+}
+
+// The helper's login-level wake stream reopens these routes itself (pkg/agentworksclient nativeWakeable).
+func agentWakeStreamRoute(route string) bool {
+	return route == "claude_session" || route == "codex_desktop"
 }
 
 // Discovery expires; the address, publication and stored messages do not.

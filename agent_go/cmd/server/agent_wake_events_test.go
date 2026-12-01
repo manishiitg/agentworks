@@ -229,3 +229,92 @@ func TestAgentWakeEventsRespectAccountAndSenderAccess(t *testing.T) {
 		t.Fatal("account reader did not stop")
 	}
 }
+
+// #5194: an attached Claude Code session that a helper's login-level wake stream can reopen listed as Offline
+// ("messages wait") and asks got waiting_offline, although the wake delivered live seconds later.
+func TestAgentWakeStreamMakesWakeableChatReachable(t *testing.T) {
+	env := newTriggerLinkEnv(t)
+	env.api.agentProfiles = env.svc.registry
+	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
+	t.Setenv("AUTH_SECRET", "wake-fixture-secret")
+	store, err := openMCPOAuthStore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/external/v1/call", env.api.handleExternalCall)
+	mux.HandleFunc("/api/external/v1/agents/events", env.api.handleAgentEvents)
+	mux.HandleFunc("/api/external/v1/agents/attachment", env.api.handleAgentAttachment)
+	srv := httptest.NewServer(AuthMiddleware(mux))
+	defer srv.Close()
+	t.Setenv("PUBLIC_URL", srv.URL)
+	device, verification, err := store.CreateCLIDevice(context.Background(), "crews:run", "workflows:read", "runs:execute")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = store.DecideCLIDevice(context.Background(), verification, &UserClaims{UserID: "owner", Username: "owner"}, true); err != nil {
+		t.Fatal(err)
+	}
+	_, token, _, err := store.PollCLIDevice(context.Background(), device, srv.URL+"/api/external/v1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner, err := agentworksclient.New(srv.URL, token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if _, err = owner.Call(ctx, "messages", map[string]any{"action": "register", "agent_name": "claude-chat"}); err != nil {
+		t.Fatal(err)
+	}
+	attachment, err := owner.AttachAgent(ctx, agentworksclient.AgentAttachmentOptions{AgentName: "claude-chat", Provider: "claude", SessionID: "saved-claude-session"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	agentMessageMu.Lock()
+	s, err := readAgentMessageStore(ctx)
+	if err == nil {
+		for i := range s.Agents {
+			if s.Agents[i].ID == attachment.AgentID && s.Agents[i].Attachment != nil {
+				s.Agents[i].Attachment.DeliveryRoute = "claude_session"
+			}
+		}
+		err = saveAgentMessageStore(ctx, s)
+	}
+	agentMessageMu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	reachable := func() bool {
+		a, e := namedAgentByID(ctx, "owner", attachment.AgentID)
+		return e == nil && namedAgentOnline(a) && agentDeliveryMode(a) == "live"
+	}
+	if reachable() {
+		t.Fatal("reachable before any wake stream is open")
+	}
+	streamCtx, closeStream := context.WithCancel(ctx)
+	request, _ := http.NewRequestWithContext(streamCtx, http.MethodGet, srv.URL+"/api/external/v1/agents/events", nil)
+	request.Header.Set("Authorization", "Bearer "+token)
+	response, err := http.DefaultClient.Do(request)
+	if err != nil || response.StatusCode != 200 {
+		t.Fatalf("wake stream: %v %v", response, err)
+	}
+	defer response.Body.Close()
+	deadline := time.Now().Add(3 * time.Second)
+	for !reachable() {
+		if time.Now().After(deadline) {
+			t.Fatal("wakeable chat still Offline while its login's wake stream is open")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	closeStream()
+	deadline = time.Now().Add(3 * time.Second)
+	for reachable() {
+		if time.Now().After(deadline) {
+			t.Fatal("chat stayed reachable after the wake stream closed")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
