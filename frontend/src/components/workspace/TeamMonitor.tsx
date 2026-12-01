@@ -10,6 +10,7 @@ import { useProductSurfaceStore } from '../../stores/useProductSurfaceStore'
 import { Avatar, type AvatarFields } from '../ui/Avatar'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
+import { Users } from 'lucide-react'
 import api from '../../services/api'
 import { useAuthStore } from '../../stores/useAuthStore'
 import { useAppStore } from '../../stores/useAppStore'
@@ -340,14 +341,15 @@ export function TeamMonitor() {
  const listed=rows.filter(row=>row.personKey===only).sort((a,b)=>Number(workingRow(b))-Number(workingRow(a)))
  const [lead,...rest]=summary.split(' · ')
  const ownAttention=mine.needsInput>0||ownStuck>0
+ const ownTitle=[mine.working>0?`${mine.working} running`:'',mine.needsInput>0?`${mine.needsInput} needs you`:'',ownStuck>0?`${ownStuck} stuck`:''].filter(Boolean).join(' · ')
  const ownPill=hasOwn&&<>
-  <button ref={ownBtnRef} type="button" onClick={()=>{setOpen(false);setNeedsOpen(false);setPairOpen(false);setOwnPairOpen(false);setOwnOpen(v=>!v)}} aria-expanded={ownOpen} aria-label="Open active work monitor" className={`flex h-8 items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium transition-colors ${ownAttention?'border-[hsl(var(--warning)/0.45)] bg-[hsl(var(--warning)/0.12)] text-foreground hover:bg-[hsl(var(--warning)/0.18)]':'border-border text-muted-foreground hover:bg-muted hover:text-foreground'}`}>
-   <span aria-hidden="true" className={`h-2 w-2 shrink-0 rounded-full ${ownStuck>0?'bg-destructive':mine.needsInput>0?'bg-[hsl(var(--warning))]':'bg-info motion-safe:animate-pulse'}`}/>
-   {mine.working>0&&<span>{mine.working} running</span>}
-   {mine.working>0&&mine.needsInput>0&&<span aria-hidden="true">·</span>}
-   {mine.needsInput>0&&<span className="text-[hsl(var(--warning))]">{mine.needsInput} needs you</span>}
-   {(mine.working>0||mine.needsInput>0)&&ownStuck>0&&<span aria-hidden="true">·</span>}
-   {ownStuck>0&&<span className="text-destructive">{ownStuck} stuck</span>}
+  <button ref={ownBtnRef} type="button" onClick={()=>{setOpen(false);setNeedsOpen(false);setPairOpen(false);setOwnPairOpen(false);setOwnOpen(v=>!v)}} aria-expanded={ownOpen} aria-label="Open active work monitor" title={ownTitle} className={`flex h-7 items-center gap-1 rounded-full border px-2 text-[11px] font-medium tabular-nums transition-colors ${ownAttention?'border-[hsl(var(--warning)/0.45)] bg-[hsl(var(--warning)/0.12)] text-foreground hover:bg-[hsl(var(--warning)/0.18)]':'border-border text-muted-foreground hover:bg-muted hover:text-foreground'}`}>
+   <span aria-hidden="true" className={`h-1.5 w-1.5 shrink-0 rounded-full ${ownStuck>0?'bg-destructive':mine.needsInput>0?'bg-[hsl(var(--warning))]':'bg-info motion-safe:animate-pulse'}`}/>
+   {mine.working>0&&<span>{mine.working}</span>}
+   {mine.working>0&&mine.needsInput>0&&<span aria-hidden="true" className="opacity-50">·</span>}
+   {mine.needsInput>0&&<span className="text-[hsl(var(--warning))]">{mine.needsInput}</span>}
+   {(mine.working>0||mine.needsInput>0)&&ownStuck>0&&<span aria-hidden="true" className="opacity-50">·</span>}
+   {ownStuck>0&&<span className="text-destructive">{ownStuck}!</span>}
   </button>
   {ownOpen&&createPortal(<div ref={ownPanelRef} role="dialog" aria-label="Your active work" style={ownPosition} className="fixed z-50 flex max-h-[75vh] w-[34rem] max-w-[calc(100vw-1.5rem)] flex-col overflow-hidden rounded-xl border border-border bg-popover p-1.5 shadow-xl"><div ref={setOwnSlot}/></div>,document.body)}
  </>
@@ -450,7 +452,7 @@ export function TeamMonitor() {
  return <div ref={rootRef} className="relative flex items-center gap-1.5" data-theme-team-working={workingRows.length>0?'true':'false'} data-theme-team-waiting={needsInput>0?'true':'false'}>
   {own}{ownPill}{needsTray}{ownPairPill}{pairPill}{pairInviteToast}{pairRequestToast}
   {/* Not on phones (owner, 27 Nov): the Team panel stays in each project. */}
-  <button type="button" onClick={()=>{setOwnOpen(false);setNeedsOpen(false);setPairOpen(false);setOwnPairOpen(false);setOpen(v=>!v)}} aria-expanded={open} aria-label="Open Team monitor" className="hidden h-8 items-center gap-1.5 rounded-full border border-border px-2 text-xs text-muted-foreground hover:bg-muted md:flex">Team · <span>{workingPeople} working</span>{needsInput>0&&<span className="text-warning">· {needsInput} needs you</span>}</button>
+  <button type="button" onClick={()=>{setOwnOpen(false);setNeedsOpen(false);setPairOpen(false);setOwnPairOpen(false);setOpen(v=>!v)}} aria-expanded={open} aria-label="Open Team monitor" title={`Team · ${workingPeople} working${needsInput>0?` · ${needsInput} needs you`:''}`} className="hidden h-7 items-center gap-1 rounded-full border border-border px-2 text-[11px] font-medium tabular-nums text-muted-foreground hover:bg-muted hover:text-foreground md:flex"><Users className="h-3 w-3 shrink-0" aria-hidden="true"/><span>{workingPeople}</span>{needsInput>0&&<span className="text-warning">· {needsInput}</span>}</button>
   {open&&createPortal(<div ref={panelRef} role="dialog" aria-label="Team monitor" style={position} className="fixed z-50 flex max-h-[75vh] w-[25rem] max-w-[calc(100vw-1.5rem)] flex-col overflow-y-auto rounded-xl border border-border bg-popover p-2 shadow-xl">
    {selected?<><div className="flex items-center gap-2 border-b border-border px-1 pb-1">{avatar(selected)}<b className="text-xs">{selected.name}</b><span className="text-[10px] text-muted-foreground">{listed.length} agents</span><button type="button" aria-label="Back to all Teams" className="ml-auto text-xs" onClick={()=>setOnly('')}>×</button></div>{listed.map(rowView)}{!listed.length&&<p className="p-2 text-xs text-muted-foreground">{selected.name} hasn't added an agent to this Team yet.</p>}{listed.length>0&&<button type="button" onClick={askPerson} className="px-2 py-1 text-left text-xs text-primary">✦ Ask my agent to ask {selected.name}’s agents…</button>}</>:<>
     {(needs.length>0||pairReqs.length>0)&&<section aria-label="Needs you"><h3 className={section}>Needs you</h3><ol className="divide-y divide-amber-500/20 rounded-lg border border-amber-500/40 bg-amber-50/60 dark:bg-amber-500/5">

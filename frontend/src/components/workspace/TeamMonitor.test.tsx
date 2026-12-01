@@ -33,7 +33,9 @@ it('groups server-admitted working agents by Team, pins personal needs, and expa
  const button=(text:string)=>[...document.querySelectorAll<HTMLButtonElement>('button')].find(b=>b.textContent?.includes(text))!
  try{
   await act(async()=>{root.render(<TeamMonitor/>);await Promise.resolve()})
-  expect(host.textContent).toContain('1 working');expect(host.textContent).toContain('1 needs you')
+  const teamBtn=host.querySelector<HTMLButtonElement>('[aria-label="Open Team monitor"]')!
+  expect(teamBtn.getAttribute('title')).toContain('1 working');expect(teamBtn.getAttribute('title')).toContain('1 needs you')
+  expect(teamBtn.textContent).toContain('1')
   await act(async()=>host.querySelector('button')!.click())
   const panel=()=>document.querySelector('[aria-label="Team monitor"]')!
   expect(panel().querySelector('[aria-label="Needs you"]')?.textContent).toContain('Review request')
@@ -101,9 +103,11 @@ it('shows a separate compact active work pill next to Team when own sessions are
   await act(async()=>{root.render(<TeamMonitor/>);await Promise.resolve()})
   const pill=host.querySelector<HTMLButtonElement>('[aria-label="Open active work monitor"]')!
   expect(pill).toBeTruthy()
-  expect(pill.textContent).toContain('4 running')
-  expect(pill.textContent).toContain('1 needs you')
-  expect(pill.textContent).toContain('1 stuck')
+  expect(pill.textContent).toContain('4')
+  expect(pill.textContent).toContain('1!')
+  expect(pill.getAttribute('title')).toContain('4 running')
+  expect(pill.getAttribute('title')).toContain('1 needs you')
+  expect(pill.getAttribute('title')).toContain('1 stuck')
   expect(host.querySelector('[aria-label="Open Team monitor"]')).toBeNull()
   await act(async()=>pill.click())
   const dialog=document.querySelector('[aria-label="Your active work"]')!
@@ -170,7 +174,7 @@ it('shows the owner Pairing pill, stops pairing via /pair, and approves incoming
   expect(pill).toBeTruthy()
   expect(pill.textContent).toContain('Pairing · Multiplayer Test · 1 here')
   // Incoming pair request surfaces on Team needs-you badge.
-  expect(host.textContent).toContain('1 needs you')
+  expect(host.querySelector('[aria-label="Open Team monitor"]')?.getAttribute('title')).toContain('1 needs you')
   // Own sessions never trigger the teammate Join pill or Join toast.
   expect(host.querySelector('[aria-label*="Join "]')).toBeNull()
   expect(document.querySelector('[aria-label="Pairing invitation"]')).toBeNull()
