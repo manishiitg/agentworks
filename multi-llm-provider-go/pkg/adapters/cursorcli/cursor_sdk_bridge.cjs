@@ -1,7 +1,7 @@
 // Thin transport for the official Cursor SDK (local runtime). Policy and accounting stay in Go.
 // One bridge per chat: it keeps the SDK agent between turns. Lines in: start, prompt (with an optional
 // model: a model change needs no new bridge), steer, cancel, summarize, stop_shell. Lines out: ready, model, delta,
-// tool, usage, context, compaction, steer_accepted, result, summarize_result, fatal, shell_output, shell_stopped,
+// tool, usage, context, compaction, steer_accepted, result, summarize_result, fatal, shell_output, shell_delta, shell_stopped,
 // helper_progress, reconnect, mcp_blocked. The SDK logs to stdout
 // too, so every protocol line carries a marker and Go ignores the rest.
 const { createInterface } = require('node:readline');
@@ -146,7 +146,10 @@ function createTerminalTail(publish, { dirs = [], pollMs = TERMINAL_POLL_MS, now
         const call = match(header);
         if (!call) continue;
         const shellId = /(\d+)\.txt$/.exec(path)[1];
-        const tail = { path, callId: call.callId, shellId, command: String(header.command || ''), pid: header.pid, offset: header.end, held: '', dropped: false, decoder: new TextDecoder() };
+        // A call whose output already streamed live (shell_delta) is followed from here on, not from its start.
+        let offset = header.end;
+        if (call.streamed) { try { offset = Math.max(offset, fs.statSync(path).size); } catch { /* Gone: nothing to follow. */ } }
+        const tail = { path, callId: call.callId, shellId, command: String(header.command || ''), pid: header.pid, offset, held: '', dropped: false, decoder: new TextDecoder() };
         tails.set(shellId, tail);
         send(tail, ''); // The host learns at once that this command runs on its own and can be stopped.
       }
@@ -180,6 +183,8 @@ function createTerminalTail(publish, { dirs = [], pollMs = TERMINAL_POLL_MS, now
       try { kill(-tail.pid, 'SIGTERM'); return true; } catch { /* Not a group leader: signal the process. */ }
       try { kill(tail.pid, 'SIGTERM'); return true; } catch { return false; }
     },
+    // streamed: this call's output already reached the host live while the call ran.
+    streamed(callId) { const call = calls.find(entry => entry.callId === callId); if (call) call.streamed = true; },
     poll,
     running: () => [...tails.keys()],
     close() { clearInterval(timer); timer = undefined; for (const tail of [...tails.values()]) send(tail, '', { done: true }); tails.clear(); },
@@ -200,6 +205,7 @@ async function main() {
   } catch { /* A test double or a moved entry has no package file. */ }
   const imageFrames=createImageFrames(emit);
   let terminals; // follows this chat's background shells once start names its folder (#3131)
+  const liveShells = new Set(); // shell calls whose live output is open (shell_delta)
   let agent, run, start, store, requestedModel, followups = [], early = [], busy = false;
   // /plan: the mode this bridge last sent. Cursor keeps a send's mode for later sends (and a resumed agent its
   // saved mode), so the first send of a bridge states it too.
@@ -627,6 +633,15 @@ async function main() {
             // The SDK exposes call lifetimes, not a separate background roster.
             // A detached task remains known work until the native run finishes.
             if (update.type === 'tool-call-started' && update.toolCall?.type === 'shell') terminals?.call(update.callId, update.toolCall.args?.command);
+            // SDK 1.5: a running shell call's stdout/stderr as it is written. Go batches it onto the command's card;
+            // the call's own result still closes the card.
+            if (update.type === 'shell-tool-call-delta' && typeof update.callId === 'string' && update.callId && typeof update.content === 'string' && update.content) {
+              liveShells.add(update.callId);
+              terminals?.streamed(update.callId);
+              emit({ type: 'shell_delta', call_id: update.callId, text: update.content });
+            } else if (update.type === 'tool-call-completed' && liveShells.delete(update.callId)) {
+              emit({ type: 'shell_delta', call_id: update.callId, done: true });
+            }
             if (update.type === 'tool-call-started' && ['shell', 'task'].includes(update.toolCall?.type)) {
               outstandingWork.add(update.callId);
               stopQuiet();
@@ -734,7 +749,12 @@ async function main() {
       emit({ type: 'result', status: last.status, result: last.result || '', error: last.error ? short(last.error) : undefined, ...errorInfo(last.error), usage: last.usage });
     } catch (error) {
       emit({ type: 'result', status: 'error', error: short(error), ...errorInfo(error) });
-    } finally { busy = false; run = undefined; failRun = undefined; drop(); }
+    } finally {
+      // A turn that ended (or was cancelled) with a shell still streaming: that output is over.
+      for (const callId of liveShells) emit({ type: 'shell_delta', call_id: callId, done: true });
+      liveShells.clear();
+      busy = false; run = undefined; failRun = undefined; drop();
+    }
   }
   terminals?.close();
   await agent?.[Symbol.asyncDispose]?.();
