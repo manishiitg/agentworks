@@ -1,6 +1,6 @@
 import { randomUUID } from '../../utils/randomUUID'
 import { workspaceApi } from '../../services/api'
-import { PREVIEW_PAGE_BYTES } from './readPreviewPage'
+import { PREVIEW_PAGE_BYTES, freshRead } from './readPreviewPage'
 
 export type BinaryPage = { bytes: Uint8Array<ArrayBuffer>; total: number }
 export const DOCUMENT_PREVIEW_MAX_BYTES = 32 * 1024 * 1024
@@ -30,7 +30,7 @@ export async function readBoundedDocument(read: (offset: number) => Promise<Bina
 export function readWorkspaceDocument(path: string, signal?: AbortSignal) {
   return readBoundedDocument(async offset => {
     const response = await workspaceApi.get<ArrayBuffer>(`/api/documents/${encodeURIComponent(path)}/raw`, {
-      responseType: 'arraybuffer', signal, headers: { Range: `bytes=${offset}-${offset + PREVIEW_PAGE_BYTES - 1}` },
+      responseType: 'arraybuffer', signal, params: freshRead(), headers: { Range: `bytes=${offset}-${offset + PREVIEW_PAGE_BYTES - 1}` },
     })
     console.info(`[FILE_PREVIEW] id=${randomUUID()} source=workspace kind=document offset=${offset} bytes=${response.data.byteLength}`)
     return binaryPreviewPage(response.status, String(response.headers['content-range'] || ''), response.data, offset)

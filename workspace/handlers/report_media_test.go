@@ -47,6 +47,10 @@ func TestReportMediaRawRangeAndSymlink(t *testing.T) {
 		if tc.status == 206 && w.Body.String() != "2345" {
 			t.Fatal("incorrect bytes")
 		}
+		// #5223: without it the file view kept showing an old copy after an agent edited the file.
+		if tc.status == 206 && w.Header().Get("Cache-Control") != "private, no-cache" {
+			t.Fatalf("raw reads must be revalidated, got Cache-Control %q", w.Header().Get("Cache-Control"))
+		}
 	}
 }
 
