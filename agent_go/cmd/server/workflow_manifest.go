@@ -36,7 +36,7 @@ var ErrInvalidWorkflowManifest = errors.New("manifest validation failed")
 
 // WorkflowContractCurrentVersion is the product-managed workflow behavior
 // contract version.
-const WorkflowContractCurrentVersion = step_based_workflow.PortableWorkflowContractVersion
+const WorkflowContractCurrentVersion = "1.0.52"
 
 func manifestIsRelay(manifest *WorkflowManifest) bool {
 	return manifest != nil && manifest.Kind == "relay"

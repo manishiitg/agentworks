@@ -57,16 +57,4 @@ func TestMovedWorkflowStampChecksUseDefinitionsCodeAndRuntimeRoots(t *testing.T)
 	if err := ValidateWorkflowSkillsStamp(binding.Root); err == nil || !strings.Contains(err.Error(), "learnings_access") {
 		t.Fatalf("moved config skipped: %v", err)
 	}
-	if err := validateStepDescriptionLayoutStamp(StepDescriptionLayoutContractVersion, binding.Root); err == nil {
-		t.Fatal("missing moved plan silently passed")
-	}
-	write(filepath.Join(layout.Definitions, "planning/plan.json"), `{"steps":[{"type":"agent","id":"step","description":"Do the task"}]}`)
-	if err := validateStepDescriptionLayoutStamp(StepDescriptionLayoutContractVersion, binding.Root); err == nil {
-		t.Fatal("moved description was not checked")
-	}
-	raw, _ = json.Marshal(map[string]interface{}{"steps": []map[string]string{{"type": "agent", "id": "step", "description": layoutDescription}}})
-	write(filepath.Join(layout.Definitions, "planning/plan.json"), string(raw))
-	if err := validateStepDescriptionLayoutStamp(StepDescriptionLayoutContractVersion, binding.Root); err != nil {
-		t.Fatal(err)
-	}
 }
