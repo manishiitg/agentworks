@@ -636,3 +636,36 @@ test('a mode the settings refuse is kept as the mode in effect (Agent SDK 0.3.33
   assert.equal(refused.refusedMode, 'Cannot set permission mode to auto: auto mode disabled by settings');
   assert.equal(current.permission_mode, 'plan');
 });
+
+test('a hook that runs past the delay shows as a step until it ends; quick hooks stay hidden', () => {
+  const { createSlowHookTracker } = require('./claude_sdk_bridge.cjs');
+  const events = [], timers = new Map();
+  let clock = 0, nextTimer = 0;
+  const tracker = createSlowHookTracker(event => events.push(event), {
+    delayMs: 3000, now: () => clock,
+    setTimer: (fn, ms) => { const id = ++nextTimer; timers.set(id, { fn, at: clock + ms }); return id; },
+    clearTimer: id => timers.delete(id),
+  });
+  const tick = ms => { clock += ms; for (const [id, t] of [...timers]) if (t.at <= clock) { timers.delete(id); t.fn(); } };
+  const started = id => ({ type: 'system', subtype: 'hook_started', hook_id: id, hook_name: 'PreToolUse:Bash', hook_event: 'PreToolUse' });
+  // Quick: ends before the delay, nothing shown, the raw lines are swallowed.
+  assert.equal(tracker.observe(started('quick')), true);
+  tick(1000);
+  assert.equal(tracker.observe({ type: 'system', subtype: 'hook_response', hook_id: 'quick', outcome: 'success' }), true);
+  tick(5000);
+  assert.deepEqual(events, []);
+  // Slow and failing: shown at 3 s, closed with its error.
+  tracker.observe(started('slow'));
+  tick(3000);
+  assert.deepEqual(events, [{ type: 'sdk_hook', hook_phase: 'start', hook_id: 'slow', hook_name: 'PreToolUse:Bash', hook_event: 'PreToolUse' }]);
+  tick(5000);
+  tracker.observe({ type: 'system', subtype: 'hook_response', hook_id: 'slow', outcome: 'error', stderr: 'lint failed\n' });
+  assert.deepEqual(events[1], { type: 'sdk_hook', hook_phase: 'end', hook_id: 'slow', hook_name: 'PreToolUse:Bash', hook_event: 'PreToolUse', hook_outcome: 'error', hook_seconds: 8, hook_error: 'lint failed' });
+  // A turn that ends closes a hook still shown.
+  tracker.observe(started('stuck'));
+  tick(4000);
+  tracker.close();
+  assert.equal(events.at(-1).hook_phase, 'end');
+  assert.equal(events.at(-1).hook_outcome, 'cancelled');
+  assert.equal(tracker.observe({ type: 'assistant' }), false);
+});

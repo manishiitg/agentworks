@@ -128,6 +128,46 @@ async function moveForegroundHelpersAside(run, toolUseIds, timeoutMs = 5000) {
 // Claude's ScheduleWakeup reports no task: its tool result is the only sign
 // Claude will start a turn on its own later. Returns the pending wake's epoch
 // ms (0: none or stopped) once a ScheduleWakeup call returns, else undefined.
+// A hook that runs longer than `delayMs` shows as a step until it ends; quick hooks stay out of the chat.
+// Claude sends hook_started/hook_response only with includeHookEvents (and always for SessionStart).
+function createSlowHookTracker(emit, { delayMs = 3000, now = () => Date.now(), setTimer = setTimeout, clearTimer = clearTimeout } = {}) {
+  const running = new Map();
+  const describe = event => ({ hook_id: String(event.hook_id), hook_name: event.hook_name || '', hook_event: event.hook_event || '' });
+  return {
+    observe(event) {
+      if (event?.type !== 'system' || !event.hook_id) return false;
+      if (event.subtype === 'hook_started') {
+        const entry = { ...describe(event), started: now(), shown: false };
+        entry.timer = setTimer(() => { entry.shown = true; emit({ type: 'sdk_hook', hook_phase: 'start', ...describe(entry) }); }, delayMs);
+        running.set(entry.hook_id, entry);
+        return true;
+      }
+      if (event.subtype === 'hook_response') {
+        const entry = running.get(String(event.hook_id));
+        running.delete(String(event.hook_id));
+        if (!entry) return true;
+        clearTimer(entry.timer);
+        if (entry.shown) {
+          const failed = event.outcome === 'error';
+          emit({ type: 'sdk_hook', hook_phase: 'end', ...describe(entry), hook_outcome: event.outcome || 'success',
+            hook_seconds: Math.round((now() - entry.started) / 1000),
+            hook_error: failed ? String(event.stderr || event.output || '').trim().slice(-500) : '' });
+        }
+        return true;
+      }
+      return event.subtype === 'hook_progress';
+    },
+    // A turn that ends (or is stopped) closes any hook still shown.
+    close(outcome = 'cancelled') {
+      for (const entry of running.values()) {
+        clearTimer(entry.timer);
+        if (entry.shown) emit({ type: 'sdk_hook', hook_phase: 'end', ...describe(entry), hook_outcome: outcome, hook_seconds: Math.round((now() - entry.started) / 1000), hook_error: '' });
+      }
+      running.clear();
+    },
+  };
+}
+
 function createScheduledWakeTracker() {
   const calls = new Set();
   return event => {
@@ -323,6 +363,8 @@ async function main() {
     // Match the CLI's normal Claude Code instructions and project skills.
     systemPrompt: { type: 'preset', preset: 'claude_code' },
     settingSources: ['user', 'project', 'local'],
+    // Hook start/end, so a slow hook shows as a step instead of a turn that looks stuck.
+    includeHookEvents: true,
     extraArgs: { 'replay-user-messages': null, 'thinking-display': 'summarized' },
   };
   // A confined chat: this bridge runs outside Landlock and every Claude Code
@@ -378,6 +420,7 @@ async function main() {
   const suggestionWindows = new Map();
   const helpers = createHelperTracker(emit, true);
   const taskOutput = createTaskOutputTail(emit, { root: claudeTaskOutputRoot(options.env) });
+  const slowHooks = createSlowHookTracker(emit);
   const scheduledWake = createScheduledWakeTracker();
   let scheduledFor = 0, steerChain = Promise.resolve();
   // movedAside: background tasks that appeared while a steer was waiting to be taken, i.e. work a steer moved aside.
@@ -589,6 +632,8 @@ async function main() {
         launchModeChecked = true;
         if (nativeMode && launchMode && nativeMode !== launchMode) emit({type:'sdk_permission_mode', permission_mode_wanted:launchMode, permission_mode_in_effect:nativeMode});
       }
+      // Hook start/end lines are only for the slow-hook step; the host never needs them raw.
+      if (slowHooks.observe(event)) continue;
       helpers.observe(event);
       taskOutput.observe(event);
       const wakeAt = scheduledWake(event);
@@ -643,6 +688,7 @@ async function main() {
       }
       let park = false;
       if (event.type === 'result') {
+        slowHooks.close();
         for (const uuid of consumed) unsettled.delete(uuid);
         // Native helpers keep their parent turn open to receive their result; a steer can still enter it.
         // A finished answer otherwise ends the person's turn. Background work holds it open only when a steer moved
@@ -667,9 +713,9 @@ async function main() {
       // results, then drain transcript writes before the next host resumes.
       if (event.type === 'result' && !event.sdk_continues && !park) finishInput();
     }
-  } finally { taskOutput.close(); finishInput(); cancelPermissions(); lines.close(); run.close(); }
+  } finally { slowHooks.close(); taskOutput.close(); finishInput(); cancelPermissions(); lines.close(); run.close(); }
 }
-module.exports = { createHelperTracker, applySDKTurnSettings, exitPlanMode, sdkReportedPermissionMode, sdkUserContent, moveForegroundHelpersAside, createScheduledWakeTracker, createTaskOutputTail, taskOutputPathFromResult, locateTaskOutput };
+module.exports = { createSlowHookTracker, createHelperTracker, applySDKTurnSettings, exitPlanMode, sdkReportedPermissionMode, sdkUserContent, moveForegroundHelpersAside, createScheduledWakeTracker, createTaskOutputTail, taskOutputPathFromResult, locateTaskOutput };
 if (require.main === module) main().then(() => process.stdout.write("", () => process.exit(0)), error => {
   // SDK errors can contain command-line/environment details: report only a
   // stable category here. Native semantic errors still arrive as result events.

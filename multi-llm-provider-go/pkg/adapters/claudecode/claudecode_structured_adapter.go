@@ -69,14 +69,22 @@ type claudeStreamEvent struct {
 	NoticeLevel   string          `json:"level,omitempty"`
 	NoticeTag     string          `json:"tag,omitempty"`
 	// sdk_permission_mode: the mode asked for and the one Claude is in.
-	PermissionModeWanted   string          `json:"permission_mode_wanted,omitempty"`
-	PermissionModeInEffect string          `json:"permission_mode_in_effect,omitempty"`
-	TerminalReason         string          `json:"terminal_reason,omitempty"`
-	RequestID              string          `json:"request_id,omitempty"`
-	ToolName               string          `json:"tool_name,omitempty"`
-	Input                  json.RawMessage `json:"input,omitempty"`
-	Suggestions            json.RawMessage `json:"suggestions,omitempty"`
-	Event                  *struct {
+	PermissionModeWanted   string `json:"permission_mode_wanted,omitempty"`
+	PermissionModeInEffect string `json:"permission_mode_in_effect,omitempty"`
+	// sdk_hook: a hook that ran long enough to show as a step.
+	HookPhase      string          `json:"hook_phase,omitempty"`
+	HookID         string          `json:"hook_id,omitempty"`
+	HookName       string          `json:"hook_name,omitempty"`
+	HookEvent      string          `json:"hook_event,omitempty"`
+	HookOutcome    string          `json:"hook_outcome,omitempty"`
+	HookSeconds    int             `json:"hook_seconds,omitempty"`
+	HookError      string          `json:"hook_error,omitempty"`
+	TerminalReason string          `json:"terminal_reason,omitempty"`
+	RequestID      string          `json:"request_id,omitempty"`
+	ToolName       string          `json:"tool_name,omitempty"`
+	Input          json.RawMessage `json:"input,omitempty"`
+	Suggestions    json.RawMessage `json:"suggestions,omitempty"`
+	Event          *struct {
 		Type         string                    `json:"type"`
 		Index        int                       `json:"index"`
 		Message      *claudeStreamMessage      `json:"message,omitempty"`
@@ -865,6 +873,10 @@ func (c *ClaudeCodeInteractiveAdapter) generateContentStructured(ctx context.Con
 					c.logger.Infof("[SDK_STEER] session=%s action=background_subagents moved=%d unmatched=%d failed=%d timed_out=%t", owner, moved.Moved, moved.Unmatched, moved.Failed, moved.TimedOut)
 				}
 
+			case "sdk_hook":
+				if chunk, ok := claudeSlowHookChunk(ev); ok {
+					emitChunk(chunk)
+				}
 			case "sdk_permission_mode":
 				for _, chunk := range claudePermissionModeNotice(ev.PermissionModeWanted, ev.PermissionModeInEffect) {
 					emitChunk(chunk)

@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"strings"
 
 	"github.com/manishiitg/multi-llm-provider-go/llmtypes"
@@ -90,4 +91,43 @@ func claudeNoticeRow(label, detail string, metadata map[string]any) []llmtypes.S
 		{Type: llmtypes.StreamChunkTypeToolCallStart, Content: label, ToolName: claudeNoticeTool, ToolCallID: id, Metadata: metadata},
 		{Type: llmtypes.StreamChunkTypeToolCallEnd, Content: label, ToolName: claudeNoticeTool, ToolCallID: id, ToolResult: detail, Metadata: metadata},
 	}
+}
+
+// claudeHookTool names the step a slow Claude hook shows as.
+const claudeHookTool = "claude_hook"
+
+// claudeSlowHookChunk turns the bridge's sdk_hook event into a step: it opens when a hook has run a few seconds and
+// closes when the hook ends, with Claude's error text when it failed.
+func claudeSlowHookChunk(ev claudeStreamEvent) (llmtypes.StreamChunk, bool) {
+	if ev.HookID == "" {
+		return llmtypes.StreamChunk{}, false
+	}
+	name := strings.TrimSpace(ev.HookName)
+	if name == "" {
+		name = strings.TrimSpace(ev.HookEvent)
+	}
+	label := "Running hook " + name
+	id := "claude-hook-" + ev.HookID
+	metadata := map[string]any{"hook_event": ev.HookEvent, "hook_name": ev.HookName}
+	switch ev.HookPhase {
+	case "start":
+		return llmtypes.StreamChunk{Type: llmtypes.StreamChunkTypeToolCallStart, Content: label, ToolName: claudeHookTool, ToolCallID: id, Metadata: metadata}, true
+	case "end":
+		result := "Finished"
+		switch ev.HookOutcome {
+		case "error":
+			result = "Failed"
+		case "cancelled":
+			result = "Stopped"
+		}
+		if ev.HookSeconds > 0 {
+			result += fmt.Sprintf(" after %ds", ev.HookSeconds)
+		}
+		if detail := strings.TrimSpace(ev.HookError); detail != "" {
+			result += ": " + detail
+		}
+		metadata["hook_outcome"] = ev.HookOutcome
+		return llmtypes.StreamChunk{Type: llmtypes.StreamChunkTypeToolCallEnd, Content: label, ToolName: claudeHookTool, ToolCallID: id, ToolResult: result, Metadata: metadata}, true
+	}
+	return llmtypes.StreamChunk{}, false
 }
