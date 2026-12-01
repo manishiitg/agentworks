@@ -24,23 +24,33 @@ import (
 // existing llmtypes.MessageContent JSON shape. Transport still sends only its
 // appended tail, not this local snapshot or the whole native conversation.
 func crewOfflineAppLines(history []llmtypes.MessageContent) ([]byte, error) {
+	raw, _, _, err := crewOfflineAppLinesWithRawDigest(history)
+	return raw, err
+}
+
+func crewOfflineAppLinesWithRawDigest(history []llmtypes.MessageContent) ([]byte, int, string, error) {
 	var out bytes.Buffer
+	h := sha256.New()
+	count := 0
 	for _, message := range history {
 		if message.Role == llmtypes.ChatMessageTypeSystem {
 			continue
 		}
 		raw, err := json.Marshal(message)
 		if err != nil {
-			return nil, err
+			return nil, 0, "", err
 		}
+		h.Write(raw)
+		h.Write([]byte{'\n'})
+		count++
 		line, err := crewOfflineRedactedLine(raw)
 		if err != nil {
-			return nil, err
+			return nil, 0, "", err
 		}
 		out.Write(line)
 		out.WriteByte('\n')
 	}
-	return out.Bytes(), nil
+	return out.Bytes(), count, hex.EncodeToString(h.Sum(nil)), nil
 }
 
 // Every completed turn passes the whole saved history here, and redacting
@@ -50,10 +60,14 @@ func crewOfflineAppLines(history []llmtypes.MessageContent) ([]byte, error) {
 var crewOfflineRedacted = struct {
 	sync.Mutex
 	lines map[[sha256.Size]byte][]byte
+	order [][sha256.Size]byte
 	bytes int
 }{lines: map[[sha256.Size]byte][]byte{}}
 
-const crewOfflineRedactedBudget = 64 << 20
+const (
+	crewOfflineRedactedBudget      = 64 << 20
+	crewOfflineRedactedMaxItemSize = crewOfflineRedactedBudget / 4
+)
 
 func crewOfflineRedactedLine(raw []byte) ([]byte, error) {
 	key := sha256.Sum256(raw)
@@ -72,16 +86,26 @@ func crewOfflineRedactedLine(raw []byte) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	crewOfflineRedacted.Lock()
-	if crewOfflineRedacted.bytes+len(line) > crewOfflineRedactedBudget {
-		crewOfflineRedacted.lines = map[[sha256.Size]byte][]byte{}
-		crewOfflineRedacted.bytes = 0
+	if len(line) <= crewOfflineRedactedMaxItemSize {
+		crewOfflineRedacted.Lock()
+		if _, dup := crewOfflineRedacted.lines[key]; !dup {
+			for len(crewOfflineRedacted.order) > 0 && crewOfflineRedacted.bytes+len(line) > crewOfflineRedactedBudget {
+				oldest := crewOfflineRedacted.order[0]
+				crewOfflineRedacted.order = crewOfflineRedacted.order[1:]
+				if evicted, exists := crewOfflineRedacted.lines[oldest]; exists {
+					delete(crewOfflineRedacted.lines, oldest)
+					crewOfflineRedacted.bytes -= len(evicted)
+				}
+			}
+			if crewOfflineRedacted.bytes < 0 {
+				crewOfflineRedacted.bytes = 0
+			}
+			crewOfflineRedacted.lines[key] = line
+			crewOfflineRedacted.order = append(crewOfflineRedacted.order, key)
+			crewOfflineRedacted.bytes += len(line)
+		}
+		crewOfflineRedacted.Unlock()
 	}
-	if _, dup := crewOfflineRedacted.lines[key]; !dup {
-		crewOfflineRedacted.lines[key] = line
-		crewOfflineRedacted.bytes += len(line)
-	}
-	crewOfflineRedacted.Unlock()
 	return line, nil
 }
 
@@ -106,25 +130,75 @@ func redactCrewOfflineValue(v any) {
 	}
 }
 
-// Called only for a record resolved from the source person's own registry,
-// after the completed turn was saved. Never accepts a request-supplied path.
-// Rewritten (compacted) history is appended after the acknowledged bytes, never replacing them.
-func crewOfflineAppJournal(roots crewroot.Roots, record ProductConversationRecord, history []llmtypes.MessageContent) (string, error) {
+func crewOfflineAppJournalDir(roots crewroot.Roots, record ProductConversationRecord) (string, string, error) {
 	if !strings.HasPrefix(record.ConversationID, "conversation-") || !productConversationKeyPattern.MatchString(record.ConversationID) || record.SessionID == "" || record.ProfileID != crewProfileID || record.WorkspacePath != roots.Virtual {
-		return "", fmt.Errorf("source app conversation unavailable")
+		return "", "", fmt.Errorf("source app conversation unavailable")
 	}
 	dir := roots.Private
 	for _, part := range []string{"offline-source-journals", record.ConversationID, crewTransferDigest(record.SessionID)[:16]} {
 		dir = filepath.Join(dir, part)
 		if err := os.Mkdir(dir, 0700); err != nil && !os.IsExist(err) {
-			return "", err
+			return "", "", err
 		}
 		st, err := os.Lstat(dir)
 		if err != nil || !st.IsDir() || st.Mode()&os.ModeSymlink != 0 {
-			return "", fmt.Errorf("private source journal unavailable")
+			return "", "", fmt.Errorf("private source journal unavailable")
 		}
 	}
-	path := filepath.Join(dir, "messages.jsonl")
+	return dir, filepath.Join(dir, "messages.jsonl"), nil
+}
+
+// crewOfflineAppJournalIfUnchanged returns the existing portable journal path
+// without reading or decoding source conversation history when sourceStamp
+// matches the last persisted source.json stamp and messages.jsonl is intact.
+func crewOfflineAppJournalIfUnchanged(roots crewroot.Roots, record ProductConversationRecord, sourceStamp string) (string, bool, error) {
+	if sourceStamp == "" {
+		return "", false, nil
+	}
+	dir, path, err := crewOfflineAppJournalDir(roots, record)
+	if err != nil {
+		return "", false, err
+	}
+	st, err := os.Lstat(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return "", false, nil
+		}
+		return "", false, err
+	}
+	if !st.Mode().IsRegular() || st.Mode()&os.ModeSymlink != 0 {
+		return "", false, fmt.Errorf("private source journal changed")
+	}
+	statePath := filepath.Join(dir, "source.json")
+	b, err := os.ReadFile(statePath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return "", false, nil
+		}
+		return "", false, err
+	}
+	var seen crewOfflineAppSource
+	if json.Unmarshal(b, &seen) != nil || seen.Size < 0 {
+		return "", false, fmt.Errorf("private source journal changed")
+	}
+	if seen.SourceStamp == "" || seen.SourceStamp != sourceStamp {
+		return "", false, nil
+	}
+	return path, true, nil
+}
+
+// Called only for a record resolved from the source person's own registry,
+// after the completed turn was saved. Never accepts a request-supplied path.
+// Rewritten (compacted) history is appended after the acknowledged bytes, never replacing them.
+func crewOfflineAppJournal(roots crewroot.Roots, record ProductConversationRecord, history []llmtypes.MessageContent) (string, error) {
+	return crewOfflineAppJournalWithStamp(roots, record, history, "")
+}
+
+func crewOfflineAppJournalWithStamp(roots crewroot.Roots, record ProductConversationRecord, history []llmtypes.MessageContent, sourceStamp string) (string, error) {
+	dir, path, err := crewOfflineAppJournalDir(roots, record)
+	if err != nil {
+		return "", err
+	}
 	var journalBytes int64
 	if st, err := os.Lstat(path); err == nil {
 		journalBytes = st.Size()
@@ -134,22 +208,108 @@ func crewOfflineAppJournal(roots crewroot.Roots, record ProductConversationRecor
 	} else if !os.IsNotExist(err) {
 		return "", err
 	}
-	raw, err := crewOfflineAppLines(history)
-	if err != nil {
-		return "", err
-	}
-	// The journal only grows. source.json remembers the last history it covered (size, digest and short per-line
-	// hashes, no content). An extended history appends its new bytes. A rewritten one (a trimmed window, a compaction
-	// or an edited earlier message) appends from its first line the journal has not covered, never the whole history
-	// again: re-appending everything each turn grew one Mac Main chat's journal past 1.6 GB in a day.
+	// The journal only grows. source.json remembers the last history it covered (size, digest, raw prefix digest
+	// and short per-line hashes, no content). An extended history appends only its new tail messages. A rewritten
+	// one (a trimmed window, a compaction or an edited earlier message) appends from its first line the journal
+	// has not covered, never the whole history again: re-appending everything each turn grew one Mac Main chat's
+	// journal past 1.6 GB in a day.
 	statePath := filepath.Join(dir, "source.json")
 	seen := crewOfflineAppSource{Size: int(journalBytes)}
 	if seen.Size < 0 || int64(seen.Size) != journalBytes {
 		return "", fmt.Errorf("private source journal too large")
 	}
+	hasStateFile := false
+	if b, e := os.ReadFile(statePath); e == nil {
+		hasStateFile = true
+		if json.Unmarshal(b, &seen) != nil || seen.Size < 0 {
+			return "", fmt.Errorf("private source journal changed")
+		}
+	} else if !os.IsNotExist(e) {
+		return "", e
+	}
+
+	// Fast incremental path: when source.json recorded the streaming raw digest of previously
+	// covered non-system messages and the prefix matches, avoid re-redacting or buffering prior
+	// messages — only marshal/redact newly appended messages.
+	if hasStateFile && seen.SourceRawDigest != "" && seen.SourceMsgCount >= 0 {
+		nonSys := make([]llmtypes.MessageContent, 0, len(history))
+		for _, message := range history {
+			if message.Role != llmtypes.ChatMessageTypeSystem {
+				nonSys = append(nonSys, message)
+			}
+		}
+		if len(nonSys) >= seen.SourceMsgCount {
+			h := sha256.New()
+			prefixOK := true
+			for i := 0; i < seen.SourceMsgCount; i++ {
+				rawMsg, mErr := json.Marshal(nonSys[i])
+				if mErr != nil {
+					return "", mErr
+				}
+				h.Write(rawMsg)
+				h.Write([]byte{'\n'})
+			}
+			if hex.EncodeToString(h.Sum(nil)) != seen.SourceRawDigest {
+				prefixOK = false
+			}
+			if prefixOK {
+				if len(nonSys) == seen.SourceMsgCount {
+					if sourceStamp != "" && seen.SourceStamp != sourceStamp {
+						seen.SourceStamp = sourceStamp
+						if state, mErr := json.Marshal(seen); mErr == nil {
+							_ = crewOfflineAppWrite(dir, statePath, state)
+						}
+					}
+					return path, nil
+				}
+				var tailBuf bytes.Buffer
+				newLines := make([]string, 0, len(nonSys)-seen.SourceMsgCount)
+				for i := seen.SourceMsgCount; i < len(nonSys); i++ {
+					rawMsg, mErr := json.Marshal(nonSys[i])
+					if mErr != nil {
+						return "", mErr
+					}
+					h.Write(rawMsg)
+					h.Write([]byte{'\n'})
+					line, rErr := crewOfflineRedactedLine(rawMsg)
+					if rErr != nil {
+						return "", rErr
+					}
+					start := tailBuf.Len()
+					tailBuf.Write(line)
+					tailBuf.WriteByte('\n')
+					newLines = append(newLines, crewOfflineAppDigest(tailBuf.Bytes()[start:])[:16])
+				}
+				tail := tailBuf.Bytes()
+				if err := crewOfflineAppAppendTail(path, record.ConversationKey, tail); err != nil {
+					return "", err
+				}
+				updated := crewOfflineAppSource{
+					Size:            seen.Size + len(tail),
+					Lines:           append(seen.Lines, newLines...),
+					SourceStamp:     sourceStamp,
+					SourceMsgCount:  len(nonSys),
+					SourceRawDigest: hex.EncodeToString(h.Sum(nil)),
+				}
+				state, mErr := json.Marshal(updated)
+				if mErr != nil {
+					return "", mErr
+				}
+				if err = crewOfflineAppWrite(dir, statePath, state); err != nil {
+					return "", err
+				}
+				return path, nil
+			}
+		}
+	}
+
+	raw, msgCount, rawDigest, err := crewOfflineAppLinesWithRawDigest(history)
+	if err != nil {
+		return "", err
+	}
 	// With no coverage metadata, count the journal's rows (rows carry a time stamp, so its length is not the
 	// history's), never parse accumulated history.
-	if _, e := os.Stat(statePath); os.IsNotExist(e) {
+	if !hasStateFile {
 		rows := 0
 		if journalBytes > 0 {
 			if rows, err = crewOfflineAppRowCount(path); err != nil {
@@ -159,27 +319,56 @@ func crewOfflineAppJournal(roots crewroot.Roots, record ProductConversationRecor
 		seen.Size = crewOfflineAppRowsEnd(raw, rows)
 		seen.Digest = crewOfflineAppDigest(raw[:seen.Size])
 	}
-	if b, e := os.ReadFile(statePath); e == nil {
-		if json.Unmarshal(b, &seen) != nil || seen.Size < 0 {
-			return "", fmt.Errorf("private source journal changed")
-		}
-	} else if !os.IsNotExist(e) {
-		return "", e
-	}
 	lines := crewOfflineAppLineHashes(raw)
 	tail := raw
-	if seen.Size <= len(raw) && crewOfflineAppDigest(raw[:seen.Size]) == seen.Digest {
+	if seen.Digest != "" && seen.Size <= len(raw) && crewOfflineAppDigest(raw[:seen.Size]) == seen.Digest {
 		tail = raw[seen.Size:]
 	} else {
 		tail = raw[crewOfflineAppKnownPrefix(raw, lines, seen.Lines):]
 		log.Printf("[AGENT_OFFLINE_COPY] key=%s event=source_rewritten kept_bytes=%d history_bytes=%d appended_bytes=%d", record.ConversationKey, journalBytes, len(raw), len(tail))
 	}
 	if len(tail) == 0 {
+		// Persist source stamp and incremental metadata when upgrading legacy source.json
+		// so subsequent unchanged syncs hit the stat gate.
+		if (sourceStamp != "" && seen.SourceStamp != sourceStamp) || seen.SourceRawDigest == "" {
+			updated := crewOfflineAppSource{
+				Size:            len(raw),
+				Digest:          crewOfflineAppDigest(raw),
+				Lines:           lines,
+				SourceStamp:     sourceStamp,
+				SourceMsgCount:  msgCount,
+				SourceRawDigest: rawDigest,
+			}
+			if state, mErr := json.Marshal(updated); mErr == nil {
+				_ = crewOfflineAppWrite(dir, statePath, state)
+			}
+		}
 		return path, nil
 	}
-	f, err := openCrewOfflineAppAppend(path)
+	if err := crewOfflineAppAppendTail(path, record.ConversationKey, tail); err != nil {
+		return "", err
+	}
+	state, err := json.Marshal(crewOfflineAppSource{
+		Size:            len(raw),
+		Digest:          crewOfflineAppDigest(raw),
+		Lines:           lines,
+		SourceStamp:     sourceStamp,
+		SourceMsgCount:  msgCount,
+		SourceRawDigest: rawDigest,
+	})
 	if err != nil {
 		return "", err
+	}
+	if err = crewOfflineAppWrite(dir, statePath, state); err != nil {
+		return "", err
+	}
+	return path, nil
+}
+
+func crewOfflineAppAppendTail(path, conversationKey string, tail []byte) error {
+	f, err := openCrewOfflineAppAppend(path)
+	if err != nil {
+		return err
 	}
 	st, err := f.Stat()
 	if err == nil && !st.Mode().IsRegular() {
@@ -195,17 +384,10 @@ func crewOfflineAppJournal(roots crewroot.Roots, record ProductConversationRecor
 		err = closeErr
 	}
 	if err != nil {
-		return "", err
+		return err
 	}
-	log.Printf("[AGENT_OFFLINE_COPY] key=%s event=append bytes=%d journal_bytes=%d", record.ConversationKey, len(tail), st.Size())
-	state, err := json.Marshal(crewOfflineAppSource{Size: len(raw), Digest: crewOfflineAppDigest(raw), Lines: lines})
-	if err != nil {
-		return "", err
-	}
-	if err = crewOfflineAppWrite(dir, statePath, state); err != nil {
-		return "", err
-	}
-	return path, nil
+	log.Printf("[AGENT_OFFLINE_COPY] key=%s event=append bytes=%d journal_bytes=%d", conversationKey, len(tail), st.Size())
+	return nil
 }
 
 // crewOfflineAppRowCount counts a journal's rows without decoding them.
@@ -265,9 +447,12 @@ func crewOfflineAppStamp(tail []byte, at time.Time) []byte {
 }
 
 type crewOfflineAppSource struct {
-	Size   int      `json:"size"`
-	Digest string   `json:"digest"`
-	Lines  []string `json:"lines,omitempty"`
+	Size            int      `json:"size"`
+	Digest          string   `json:"digest"`
+	Lines           []string `json:"lines,omitempty"`
+	SourceStamp     string   `json:"source_stamp,omitempty"`
+	SourceMsgCount  int      `json:"source_msg_count,omitempty"`
+	SourceRawDigest string   `json:"source_raw_digest,omitempty"`
 }
 
 // crewOfflineAppLineHashes returns a short hash per journal line (each line ends in '\n').

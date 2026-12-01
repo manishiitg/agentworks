@@ -8,22 +8,28 @@ import (
 	"sync"
 	"time"
 
+	"golang.org/x/sync/singleflight"
+
 	"github.com/manishiitg/coding-agent-loop/agent_go/internal/events"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/common"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/costledger"
 )
 
 const (
-	processMonitorCostCacheTTL    = 5 * time.Second
-	processMonitorGitCacheTTL     = 10 * time.Second
-	processMonitorGitProbeTimeout = 400 * time.Millisecond
-	processMonitorStuckThreshold  = 10 * time.Minute
-	processMonitorLoopTailEvents  = 40
-	processMonitorLoopRepeatLimit = 4
+	processMonitorCostCacheTTL        = 5 * time.Second
+	processMonitorIdleCostCacheTTL    = 2 * time.Minute
+	processMonitorGitCacheTTL         = 10 * time.Second
+	processMonitorGitProbeTimeout     = 400 * time.Millisecond
+	processMonitorStuckThreshold      = 10 * time.Minute
+	processMonitorLoopTailEvents      = 40
+	processMonitorLoopRepeatLimit     = 4
+	processMonitorTurnCountScanEvents = 500
 )
 
 type processMonitorCostSnapshot struct {
 	since       time.Time
+	seq         int64
+	inMemory    bool
 	turnCount   int
 	totalTokens int64
 	costUSD     float64
@@ -37,8 +43,10 @@ type processMonitorGitSnapshot struct {
 }
 
 var (
-	processMonitorCostCache sync.Map // sessionID -> processMonitorCostSnapshot
-	processMonitorGitCache  sync.Map // dir -> processMonitorGitSnapshot
+	processMonitorCostCache      sync.Map // sessionID -> processMonitorCostSnapshot
+	processMonitorGitCache       sync.Map // dir -> processMonitorGitSnapshot
+	processMonitorGitRefreshing  sync.Map // dir -> struct{}
+	processMonitorGitColdFlight  singleflight.Group
 )
 
 // populateProcessMonitorTelemetry fills the live Process Monitor fields on
@@ -50,8 +58,9 @@ func (api *StreamingAPI) populateProcessMonitorTelemetry(info *ActiveSessionInfo
 		return
 	}
 	now := time.Now()
-	api.populateSessionCostTelemetry(info, now)
-	if sessionNeedsLiveProcessMetrics(info) {
+	live := sessionNeedsLiveProcessMetrics(info)
+	api.populateSessionCostTelemetry(info, now, live)
+	if live {
 		populateSessionGitTelemetry(info, now)
 		info.StuckReason = api.deriveSessionStuckReason(info, now)
 		if info.StuckReason != "" {
@@ -63,7 +72,7 @@ func (api *StreamingAPI) populateProcessMonitorTelemetry(info *ActiveSessionInfo
 			}
 		}
 		if (strings.TrimSpace(info.CurrentExecutionName) == "" || isSyntheticRestartNotice(info.CurrentExecutionName)) && api.eventStore != nil {
-			info.CurrentExecutionName = deriveLiveExecutionStep(api.eventStore.GetAllEventsRaw(info.SessionID))
+			info.CurrentExecutionName = deriveLiveExecutionStep(api.eventStore.LastEventsRaw(info.SessionID, processMonitorLoopTailEvents))
 		}
 	}
 }
@@ -95,12 +104,21 @@ func sessionTelemetryWindowStart(info *ActiveSessionInfo, now time.Time) time.Ti
 	return time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, local.Location())
 }
 
-func (api *StreamingAPI) populateSessionCostTelemetry(info *ActiveSessionInfo, now time.Time) {
+func (api *StreamingAPI) populateSessionCostTelemetry(info *ActiveSessionInfo, now time.Time, live bool) {
 	sessionID := strings.TrimSpace(info.SessionID)
 	since := sessionTelemetryWindowStart(info, now)
+	var seq int64
+	var inMemory bool
+	if api.eventStore != nil {
+		seq, inMemory = api.eventStore.LastSequenceNoHydrate(sessionID)
+	}
+	ttl := processMonitorCostCacheTTL
+	if !live {
+		ttl = processMonitorIdleCostCacheTTL
+	}
 	if cached, ok := processMonitorCostCache.Load(sessionID); ok {
 		snap := cached.(processMonitorCostSnapshot)
-		if snap.since.Equal(since) && now.Sub(snap.fetchedAt) < processMonitorCostCacheTTL {
+		if snap.since.Equal(since) && snap.seq == seq && snap.inMemory == inMemory && now.Sub(snap.fetchedAt) < ttl {
 			info.TurnCount = snap.turnCount
 			info.TotalTokens = snap.totalTokens
 			info.CostUSD = snap.costUSD
@@ -110,6 +128,8 @@ func (api *StreamingAPI) populateSessionCostTelemetry(info *ActiveSessionInfo, n
 
 	var snap processMonitorCostSnapshot
 	snap.since = since
+	snap.seq = seq
+	snap.inMemory = inMemory
 	snap.fetchedAt = now
 
 	if api.costLedger != nil {
@@ -121,7 +141,19 @@ func (api *StreamingAPI) populateSessionCostTelemetry(info *ActiveSessionInfo, n
 	}
 
 	if snap.turnCount == 0 && api.eventStore != nil {
-		snap.turnCount = countSessionTurnsFromEvents(api.eventStore.GetAllEventsRaw(sessionID), since)
+		// Scan bounded tail without hydrating evicted sessions from SQLite.
+		turns := 0
+		api.eventStore.VisitLastEventsNoHydrate(sessionID, processMonitorTurnCountScanEvents, func(ev events.Event) bool {
+			if !since.IsZero() && !ev.Timestamp.IsZero() && ev.Timestamp.Before(since) {
+				return false
+			}
+			switch strings.ToLower(strings.TrimSpace(ev.Type)) {
+			case "user_message", "llm_generation_end":
+				turns++
+			}
+			return true
+		})
+		snap.turnCount = turns
 	}
 
 	processMonitorCostCache.Store(sessionID, snap)
@@ -163,20 +195,7 @@ func resolveSessionGitDir(info *ActiveSessionInfo) string {
 	return ""
 }
 
-func populateSessionGitTelemetry(info *ActiveSessionInfo, now time.Time) {
-	dir := resolveSessionGitDir(info)
-	if dir == "" {
-		return
-	}
-	if cached, ok := processMonitorGitCache.Load(dir); ok {
-		snap := cached.(processMonitorGitSnapshot)
-		if now.Sub(snap.fetchedAt) < processMonitorGitCacheTTL {
-			info.GitBranch = snap.branch
-			info.TouchedFilesCount = snap.touchedFiles
-			return
-		}
-	}
-
+func probeSessionGitTelemetry(dir string, now time.Time) processMonitorGitSnapshot {
 	snap := processMonitorGitSnapshot{fetchedAt: now}
 	ctx, cancel := context.WithTimeout(context.Background(), processMonitorGitProbeTimeout)
 	defer cancel()
@@ -191,8 +210,34 @@ func populateSessionGitTelemetry(info *ActiveSessionInfo, now time.Time) {
 		}
 		snap.touchedFiles = len(repo.Files)
 	}
-
 	processMonitorGitCache.Store(dir, snap)
+	return snap
+}
+
+func populateSessionGitTelemetry(info *ActiveSessionInfo, now time.Time) {
+	dir := resolveSessionGitDir(info)
+	if dir == "" {
+		return
+	}
+	if cached, ok := processMonitorGitCache.Load(dir); ok {
+		snap := cached.(processMonitorGitSnapshot)
+		info.GitBranch = snap.branch
+		info.TouchedFilesCount = snap.touchedFiles
+		if now.Sub(snap.fetchedAt) >= processMonitorGitCacheTTL {
+			if _, loaded := processMonitorGitRefreshing.LoadOrStore(dir, struct{}{}); !loaded {
+				go func(d string) {
+					defer processMonitorGitRefreshing.Delete(d)
+					probeSessionGitTelemetry(d, time.Now())
+				}(dir)
+			}
+		}
+		return
+	}
+
+	val, _, _ := processMonitorGitColdFlight.Do(dir, func() (any, error) {
+		return probeSessionGitTelemetry(dir, now), nil
+	})
+	snap := val.(processMonitorGitSnapshot)
 	info.GitBranch = snap.branch
 	info.TouchedFilesCount = snap.touchedFiles
 }
@@ -210,7 +255,7 @@ func (api *StreamingAPI) deriveSessionStuckReason(info *ActiveSessionInfo, now t
 	}
 
 	if api.eventStore != nil {
-		if detectToolCallLoop(api.eventStore.GetAllEventsRaw(info.SessionID)) {
+		if detectToolCallLoop(api.eventStore.LastEventsRaw(info.SessionID, processMonitorLoopTailEvents)) {
 			return "Looping"
 		}
 	}

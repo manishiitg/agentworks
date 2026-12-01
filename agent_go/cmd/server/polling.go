@@ -566,6 +566,10 @@ func (api *StreamingAPI) collectActiveSessions(ctx context.Context) []*ActiveSes
 
 	// getAllActiveSessions returns running + recently completed sessions from in-memory map
 	allActiveSessions := api.getAllActiveSessions()
+	var retainedTmux map[string]bool
+	if api.terminalStore != nil {
+		retainedTmux = api.terminalStore.RetainedCodingTmuxSessions()
+	}
 
 	// Filter sessions by user ID for isolation
 	activeSessions := make([]*ActiveSessionInfo, 0, len(allActiveSessions))
@@ -573,7 +577,7 @@ func (api *StreamingAPI) collectActiveSessions(ctx context.Context) []*ActiveSes
 	for _, session := range allActiveSessions {
 		// Include session if it belongs to this user (or if UserID is empty for backwards compat)
 		if monitorSessionVisibleTo(ctx, session) {
-			activeSessions = append(activeSessions, api.buildActiveSessionInfoSummary(session))
+			activeSessions = append(activeSessions, api.buildActiveSessionInfoSummaryWithTmux(session, retainedTmux))
 			seenSessionIDs[session.SessionID] = struct{}{}
 		}
 	}
@@ -601,7 +605,7 @@ func (api *StreamingAPI) collectActiveSessions(ctx context.Context) []*ActiveSes
 			NeedsUserInput: workflow.NeedsUserInput, WaitingMessage: workflow.WaitingMessage,
 			WaitingSince: workflow.WaitingSince, PhaseID: workflow.PhaseID, PhaseName: workflow.PhaseName,
 		}
-		activeSessions = append(activeSessions, api.buildActiveSessionInfoSummary(synthetic))
+		activeSessions = append(activeSessions, api.buildActiveSessionInfoSummaryWithTmux(synthetic, retainedTmux))
 		seenSessionIDs[workflow.SessionID] = struct{}{}
 	}
 
@@ -691,12 +695,20 @@ func (api *StreamingAPI) collectActiveSessions(ctx context.Context) []*ActiveSes
 }
 
 func (api *StreamingAPI) buildActiveSessionInfoSummary(session *ActiveSessionInfo) *ActiveSessionInfo {
+	return api.buildActiveSessionInfoSummaryWithTmux(session, nil)
+}
+
+func (api *StreamingAPI) buildActiveSessionInfoSummaryWithTmux(session *ActiveSessionInfo, retainedTmux map[string]bool) *ActiveSessionInfo {
 	if session == nil {
 		return nil
 	}
 
 	enriched := *session
-	enriched.HasRetainedTmuxSession = api.sessionHasRetainedCodingTmux(session.SessionID)
+	if retainedTmux != nil {
+		enriched.HasRetainedTmuxSession = retainedTmux[strings.TrimSpace(session.SessionID)]
+	} else {
+		enriched.HasRetainedTmuxSession = api.sessionHasRetainedCodingTmux(session.SessionID)
+	}
 
 	if api.bgAgentRegistry != nil {
 		var newestRunning time.Time

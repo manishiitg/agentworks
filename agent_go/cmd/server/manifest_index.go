@@ -41,6 +41,7 @@ func noteWorkspaceMutation(filePath string, folder bool) {
 	invalidateHotDocuments(filePath, folder)
 	publishCrewPanelPathChanged(filePath)
 	clean := strings.Trim(path.Clean("/"+strings.TrimSpace(filePath)), "/")
+	invalidateDashboardListCacheForPath(clean, folder)
 	if liveFeedReportPath(clean) {
 		publishReportChanged(clean)
 	}

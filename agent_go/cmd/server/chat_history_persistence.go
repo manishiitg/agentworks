@@ -3251,6 +3251,41 @@ func ReadChatHistoryConversationHeader(userID, sessionID, workspacePath string) 
 	return readChatHistoryConversation(userID, sessionID, workspacePath, readConversationFileHeaderDirect)
 }
 
+// StatChatHistoryConversation returns a lightweight local-disk fingerprint for a
+// session's conversation files (header + append-only history log) without reading
+// or decoding conversation history. Returns ("", false) when the conversation is
+// not stored directly on local disk.
+func StatChatHistoryConversation(userID, sessionID, workspacePath string) (string, bool) {
+	if userID == "" {
+		userID = "default"
+	}
+	sessionID = sanitizeChatHistorySessionID(sessionID)
+	if sessionID == "" {
+		return "", false
+	}
+	workspacePath = normalizeChatHistoryWorkspacePath(workspacePath)
+	if crewBuilderDiskHiddenFromUser(userID, workspacePath) {
+		if data, ok, _, err := readUserChatHistoryConversationDirectWithReader(userID, sessionID, statConversationFileDirect); ok && err == nil {
+			return string(data), true
+		}
+		return "", false
+	}
+	if workspacePath != "" {
+		if ownedPath, isWorkProject := ownedWorkProjectWorkspacePath(userID, workspacePath); isWorkProject && ownedPath != workspacePath {
+			if data, ok, err := readWorkflowScopedChatHistoryConversationDirectWithReader(sessionID, ownedPath, statConversationFileDirect); ok && err == nil {
+				return string(data), true
+			}
+		}
+		if data, ok, err := readWorkflowScopedChatHistoryConversationDirectWithReader(sessionID, workspacePath, statConversationFileDirect); ok && err == nil {
+			return string(data), true
+		}
+	}
+	if data, ok, _, err := readUserChatHistoryConversationDirectWithReader(userID, sessionID, statConversationFileDirect); ok && err == nil {
+		return string(data), true
+	}
+	return "", false
+}
+
 func readChatHistoryConversation(userID, sessionID, workspacePath string, readDirect func(string) ([]byte, error)) (json.RawMessage, error) {
 	if userID == "" {
 		userID = "default"
@@ -4566,4 +4601,22 @@ func readConversationFileHeaderDirect(path string) ([]byte, error) {
 		return chatlog.LoadHeader(path)
 	}
 	return os.ReadFile(path)
+}
+
+func statConversationFileDirect(path string) ([]byte, error) {
+	localPath := chatHistoryLocalStoragePath(path)
+	info, err := os.Stat(localPath)
+	if err != nil {
+		return nil, err
+	}
+	var logSize, logMtime int64
+	if chatlog.IsConversationPath(localPath) {
+		if logInfo, err := os.Stat(chatlog.HistoryLogPath(localPath)); err == nil {
+			logSize = logInfo.Size()
+			logMtime = logInfo.ModTime().UnixNano()
+		} else if !os.IsNotExist(err) {
+			return nil, err
+		}
+	}
+	return []byte(fmt.Sprintf("v1|%s|%d|%d|%d|%d", localPath, info.Size(), info.ModTime().UnixNano(), logSize, logMtime)), nil
 }
