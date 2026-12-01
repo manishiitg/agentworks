@@ -1,11 +1,15 @@
 import { readChat, clearChatAccess } from './chatAccess'
 import { randomUUID } from '../utils/randomUUID'
 import type { TeamLiveView } from '../components/workspace/TeamLiveAgents'
+import type {
+  AgentGroupEdit,
+  AgentGroupsResponse,
+  WorkspaceNavigationItem as WireWorkspaceNavigationItem,
+} from '../generated/sidebar'
 import { admissionWindowHeaders } from '../utils/chatDeliveryTelemetry'
 console.log('Cache bust: 2026-02-08-150000');
 import { folderConnection, remoteProjectConnection, remoteRequestConnection } from '../utils/remoteSessions'
 import axios from 'axios'
-import type { CrewLocationFields } from '../components/workspace/macCrews'
 import { assertChatIdentityCurrent, captureChatIdentity } from '../utils/chatIdentity'
 import { createRequestCoalescer } from './requestCoalescer'
 import type { AxiosInstance, InternalAxiosRequestConfig } from 'axios'
@@ -1384,14 +1388,14 @@ export const agentApi = {
   },
 
   /** The person's own left-menu groups of a Crew's agents (#3288): conversation key → group name. */
-  agentGroups: async (projectId: string): Promise<Record<string, string>> => {
-    const response = await api.get('/api/agent-profiles/work/side-chats/groups', { params: { project_id: projectId } })
+  agentGroups: async (projectId: string): Promise<AgentGroupsResponse['groups']> => {
+    const response = await api.get<AgentGroupsResponse>('/api/agent-profiles/work/side-chats/groups', { params: { project_id: projectId } })
     return response.data?.groups || {}
   },
 
   /** One change to those groups (new, move, rename, ungroup); the server decides names and answers with all of them. */
-  editAgentGroups: async (projectId: string, edit: { op: 'new' | 'move' | 'rename' | 'ungroup'; key?: string; group?: string; name?: string }): Promise<Record<string, string>> => {
-    const response = await api.post('/api/agent-profiles/work/side-chats/groups', { project_id: projectId, ...edit })
+  editAgentGroups: async (projectId: string, edit: AgentGroupEdit): Promise<AgentGroupsResponse['groups']> => {
+    const response = await api.post<AgentGroupsResponse>('/api/agent-profiles/work/side-chats/groups', { project_id: projectId, ...edit })
     return response.data?.groups || {}
   },
 
@@ -1450,7 +1454,7 @@ export const agentApi = {
   },
 
   /** Minimal app navigation from the current canonical project inventory. */
-  listWorkspaceNavigation: async (): Promise<{ workspaces: Array<{ workspace_id: string; id: string; profile_id: 'work'; name: string; team_live?: TeamLiveView; icon?: string; owned_by_caller: boolean; owner_name?: string; shared_line?: string; mode: 'builder' | 'run'; workspace_path: string; aliases?: string[] } & CrewLocationFields> }> => {
+  listWorkspaceNavigation: async (): Promise<{ workspaces: Array<Omit<WireWorkspaceNavigationItem, 'team_live'> & { team_live?: TeamLiveView }> }> => {
     const response = await api.post('/api/workspaces', { action: 'list', detail: 'navigation' })
     const result = response.data
     if (!Array.isArray(result.workspaces) || result.workspaces.some((item: { workspace_id?: string; id?: string; profile_id?: string; workspace_path?: string }) =>

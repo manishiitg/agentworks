@@ -24,7 +24,7 @@ NC='\033[0m'
 REPO_ROOT="$(git rev-parse --show-toplevel)"
 
 # Paths whose changes might affect the generated schemas / types.
-RELEVANT_PATTERN='^(agent_go/cmd/schema-gen/|agent_go/pkg/orchestrator/agents/workflow/step_based_workflow/report_plan_helpers\.go|agent_go/pkg/(events|orchestrator/events)/|frontend/scripts/generate-event-types\.mjs|agent_go/schemas/|frontend/src/generated/)'
+RELEVANT_PATTERN='^(agent_go/cmd/schema-gen/|agent_go/pkg/apicontract/|agent_go/internal/livefeed/|agent_go/pkg/(events|orchestrator/events)/|frontend/scripts/(generate-event-types\.mjs|schema-jobs\.json)|agent_go/schemas/|frontend/src/generated/)'
 
 STAGED=$(git diff --cached --name-only --diff-filter=ACMR | grep -E "$RELEVANT_PATTERN" || true)
 if [ -z "$STAGED" ]; then
@@ -35,12 +35,14 @@ echo -e "${BLUE}🔁 Checking schema drift (staged schema sources detected)…${
 
 # Generated artifacts the check verifies.
 GENERATED_FILES=(
-    "agent_go/schemas/report-plan.schema.json"
     "agent_go/schemas/polling-event.schema.json"
     "agent_go/schemas/unified-events-complete.schema.json"
-    "frontend/src/generated/report-plan.ts"
+    "agent_go/schemas/livefeed.schema.json"
+    "agent_go/schemas/sidebar.schema.json"
     "frontend/src/generated/events.ts"
     "frontend/src/generated/events-bridge.ts"
+    "frontend/src/generated/livefeed.ts"
+    "frontend/src/generated/sidebar.ts"
 )
 
 # Snapshot current generated content to a temp dir so we can compare after

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 	todo_creation_human "github.com/manishiitg/coding-agent-loop/agent_go/pkg/orchestrator/agents/workflow/step_based_workflow"
 	orchestrator_events "github.com/manishiitg/coding-agent-loop/agent_go/pkg/orchestrator/events"
 	"github.com/manishiitg/mcpagent/events"
@@ -328,11 +329,12 @@ func registeredEventTypes() []string {
 	return eventTypes
 }
 
-func writeSchema(filename string, v any) error {
+func writeSchemaWithOptions(filename string, v any, requiredFromTags bool) error {
 	r := new(jsonschema.Reflector)
 	r.ExpandedStruct = true
 	r.DoNotReference = false
-	r.RequiredFromJSONSchemaTags = true
+	r.RequiredFromJSONSchemaTags = requiredFromTags
+	r.Anonymous = !requiredFromTags
 
 	schema := r.Reflect(v)
 
@@ -359,6 +361,38 @@ func writeSchema(filename string, v any) error {
 	//nolint:gosec // G304: filename is fixed by the generator entrypoint.
 	if err := os.WriteFile(filename, append(finalBytes, '\n'), 0644); err != nil {
 		return fmt.Errorf("write schema %s: %w", filename, err)
+	}
+	return nil
+}
+
+func writeSchema(filename string, v any) error {
+	return writeSchemaWithOptions(filename, v, true)
+}
+
+// writeAPISchema reflects Go API contract structs where non-omitempty fields
+// are marked required in JSON Schema (and therefore required in TypeScript).
+func writeAPISchema(filename string, v any) error {
+	return writeSchemaWithOptions(filename, v, false)
+}
+
+type apiSchemaTarget struct {
+	name   string
+	schema any
+}
+
+func apiSchemaTargets() []apiSchemaTarget {
+	return []apiSchemaTarget{
+		{name: "livefeed.schema.json", schema: apicontract.LiveFeedSchema{}},
+		{name: "sidebar.schema.json", schema: apicontract.SidebarSchema{}},
+	}
+}
+
+func generateAPISchemas(schemasDir string) error {
+	for _, target := range apiSchemaTargets() {
+		out := filepath.Join(schemasDir, target.name)
+		if err := writeAPISchema(out, target.schema); err != nil {
+			return fmt.Errorf("generate %s: %w", target.name, err)
+		}
 	}
 	return nil
 }
@@ -505,9 +539,17 @@ func main() {
 		fmt.Printf("Error generating polling event schema: %v\n", err)
 		os.Exit(1)
 	}
+	// Generate domain API contract schemas (agent_go/pkg/apicontract -> agent_go/schemas/*.schema.json).
+	if err := generateAPISchemas("schemas"); err != nil {
+		fmt.Printf("Error generating API contract schemas: %v\n", err)
+		os.Exit(1)
+	}
 	fmt.Println("✅ Successfully generated schemas:")
 	fmt.Println("  - schemas/unified-events-complete.schema.json")
 	fmt.Println("  - schemas/polling-event.schema.json")
+	for _, target := range apiSchemaTargets() {
+		fmt.Printf("  - schemas/%s\n", target.name)
+	}
 	fmt.Println("")
 	fmt.Println("📋 Schema Structure (matching actual wire format):")
 	fmt.Println("  PollingEventActual")

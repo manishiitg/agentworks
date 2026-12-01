@@ -14,6 +14,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/fsutil"
 	"github.com/manishiitg/coding-agent-loop/workspace/crewroot"
 )
@@ -34,27 +35,16 @@ const (
 	workContextMaxEnrich    = 6
 )
 
-type crewTeamWorkContext struct {
-	Repo      string `json:"repo,omitempty"`
-	Branch    string `json:"branch,omitempty"`
-	IssueRef  string `json:"issue_ref,omitempty"`
-	IssueURL  string `json:"issue_url,omitempty"`
-	PRNumber  int    `json:"pr_number,omitempty"`
-	PRTitle   string `json:"pr_title,omitempty"`
-	PRState   string `json:"pr_state,omitempty"` // open, draft, merged, closed
-	PRURL     string `json:"pr_url,omitempty"`
-	CIState   string `json:"ci_state,omitempty"` // pass, fail, pending
-	UpdatedAt string `json:"updated_at,omitempty"`
-}
+type crewTeamWorkContext = apicontract.SidebarWorkContext
 
-func (wc *crewTeamWorkContext) empty() bool {
+func workContextEmpty(wc *crewTeamWorkContext) bool {
 	if wc == nil {
 		return true
 	}
 	return wc.Branch == "" && wc.IssueRef == "" && wc.PRNumber <= 0
 }
 
-func (wc *crewTeamWorkContext) clone() *crewTeamWorkContext {
+func workContextClone(wc *crewTeamWorkContext) *crewTeamWorkContext {
 	if wc == nil {
 		return nil
 	}
@@ -62,8 +52,8 @@ func (wc *crewTeamWorkContext) clone() *crewTeamWorkContext {
 	return &cp
 }
 
-func (wc *crewTeamWorkContext) expired(now time.Time) bool {
-	if wc == nil || wc.empty() {
+func workContextExpired(wc *crewTeamWorkContext, now time.Time) bool {
+	if wc == nil || workContextEmpty(wc) {
 		return true
 	}
 	if wc.UpdatedAt == "" {
@@ -125,7 +115,7 @@ func sanitizeWorkContextURL(raw string) string {
 	return u.String()
 }
 
-func (wc *crewTeamWorkContext) sanitize() *crewTeamWorkContext {
+func workContextSanitize(wc *crewTeamWorkContext) *crewTeamWorkContext {
 	if wc == nil {
 		return nil
 	}
@@ -161,7 +151,7 @@ func (wc *crewTeamWorkContext) sanitize() *crewTeamWorkContext {
 	default:
 		out.CIState = ""
 	}
-	if out.empty() {
+	if workContextEmpty(out) {
 		return nil
 	}
 	return out
@@ -225,7 +215,7 @@ func loadSessionWorkContextStoreLocked() {
 	}
 	now := time.Now()
 	for k, v := range saved {
-		if clean := v.sanitize(); clean != nil && !clean.expired(now) {
+		if clean := workContextSanitize(v); clean != nil && !workContextExpired(clean, now) {
 			sessionWorkContextStore.entries[k] = clean
 		}
 	}
@@ -239,10 +229,10 @@ func getSessionWorkContext(sessionID string, now time.Time) *crewTeamWorkContext
 	loadSessionWorkContextStoreLocked()
 	wc := sessionWorkContextStore.entries[sessionID]
 	sessionWorkContextStore.mu.Unlock()
-	if wc == nil || wc.expired(now) {
+	if wc == nil || workContextExpired(wc, now) {
 		return nil
 	}
-	return wc.clone()
+	return workContextClone(wc)
 }
 
 func setSessionWorkContext(sessionID string, wc *crewTeamWorkContext) bool {
@@ -250,7 +240,7 @@ func setSessionWorkContext(sessionID string, wc *crewTeamWorkContext) bool {
 	if sessionID == "" {
 		return false
 	}
-	clean := wc.sanitize()
+	clean := workContextSanitize(wc)
 	sessionWorkContextStore.mu.Lock()
 	loadSessionWorkContextStoreLocked()
 	old := sessionWorkContextStore.entries[sessionID]
@@ -268,7 +258,7 @@ func setSessionWorkContext(sessionID string, wc *crewTeamWorkContext) bool {
 	path := sessionWorkContextStore.path
 	snapshot := make(map[string]*crewTeamWorkContext, len(sessionWorkContextStore.entries))
 	for k, v := range sessionWorkContextStore.entries {
-		snapshot[k] = v.clone()
+		snapshot[k] = workContextClone(v)
 	}
 	sessionWorkContextStore.mu.Unlock()
 	if path != "" {
@@ -281,7 +271,7 @@ func setSessionWorkContext(sessionID string, wc *crewTeamWorkContext) bool {
 
 func pruneSessionWorkContextLocked(now time.Time) {
 	for k, v := range sessionWorkContextStore.entries {
-		if v == nil || v.expired(now) {
+		if v == nil || workContextExpired(v, now) {
 			delete(sessionWorkContextStore.entries, k)
 		}
 	}
@@ -475,7 +465,7 @@ func (api *StreamingAPI) captureTurnWorkContext(ctx context.Context, snapshot *c
 
 	next := &crewTeamWorkContext{}
 	if prev != nil {
-		next = prev.clone()
+		next = workContextClone(prev)
 	}
 
 	// 2. Detect non-default checkouts touched by THIS turn's tool calls once (shared by #5071 and #5088).
@@ -561,7 +551,7 @@ func (api *StreamingAPI) captureTurnWorkContext(ctx context.Context, snapshot *c
 		next.IssueURL = ""
 	}
 
-	if next.empty() {
+	if workContextEmpty(next) {
 		return
 	}
 	next.UpdatedAt = now.Format(time.RFC3339)
@@ -582,11 +572,11 @@ func terminalWorkContext(repo, branch string, activityAt time.Time) *crewTeamWor
 	if !activityAt.IsZero() {
 		updatedAt = activityAt.UTC().Format(time.RFC3339)
 	}
-	return (&crewTeamWorkContext{
+	return workContextSanitize(&crewTeamWorkContext{
 		Repo:      strings.TrimSpace(repo),
 		Branch:    branch,
 		UpdatedAt: updatedAt,
-	}).sanitize()
+	})
 }
 
 // --- Team projection & admission (never exposes Only-me to teammates) ---
@@ -616,8 +606,8 @@ func crewTeamAgentWorkContexts(ctx context.Context, team crewTeam, viewer string
 		if wc == nil && agent.Place != "mac" && agent.sessionID != "" {
 			wc = getSessionWorkContext(agent.sessionID, now)
 		}
-		clean := wc.sanitize()
-		if clean == nil || clean.expired(now) {
+		clean := workContextSanitize(wc)
+		if clean == nil || workContextExpired(clean, now) {
 			return nil
 		}
 		// Non-blocking PR/CI refresh from the shared replyPRCache (never stalls a Team poll).
@@ -638,7 +628,7 @@ func crewTeamAgentWorkContexts(ctx context.Context, team crewTeam, viewer string
 				}
 			}
 		}
-		if clean.expired(now) {
+		if workContextExpired(clean, now) {
 			return nil
 		}
 		return clean
@@ -698,7 +688,7 @@ func desktopCrewTeamWorkContextsForTeam(ctx context.Context, owner, localProject
 				}
 			}
 		}
-		if clean := wc.sanitize(); clean != nil && !clean.expired(now) {
+		if clean := workContextSanitize(wc); clean != nil && !workContextExpired(clean, now) {
 			out[row.ConversationKey] = clean
 		}
 	}

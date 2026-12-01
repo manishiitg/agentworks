@@ -270,8 +270,8 @@ func readPersonMacTabsNow(ctx context.Context, person, project, pair string, wit
 			pinned := row.Pinned
 			tabs = append(tabs, crewMacTeamTab{
 				InitialInTeam:          row.TeamNewInTeam,
-				crewTeamMessagePreview: row.crewTeamMessagePreview,
-				WorkContext:            row.WorkContext.sanitize(),
+				crewTeamMessagePreview: row.SidebarMessagePreview,
+				WorkContext:            workContextSanitize(row.WorkContext),
 				WorkFiles:              sanitizeWorkFileSets(row.WorkFiles, time.Now()),
 				Person:                 person,
 				Tab:                    id,
@@ -481,7 +481,7 @@ func crewMemberOwnMacTabRow(project string, tab crewMacTeamTab) AgentProfileSide
 	row.Examples = tab.Examples
 	row.Position = tab.Position
 	row.Pinned = tab.Pinned == nil || *tab.Pinned
-	row.crewTeamMessagePreview = tab.crewTeamMessagePreview
+	row.SidebarMessagePreview = tab.crewTeamMessagePreview
 	if tab.ForkedFrom != "" {
 		parent := crewMacTabRow(project, crewMacTeamTab{Person: tab.Person, Tab: tab.ForkedFrom})
 		row.ForkedFrom = parent.ConversationKey

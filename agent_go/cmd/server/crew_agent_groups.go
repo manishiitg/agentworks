@@ -13,6 +13,7 @@ import (
 	"github.com/gorilla/mux"
 
 	"github.com/manishiitg/coding-agent-loop/agent_go/internal/livefeed"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 )
 
 // A person's own left-menu groups of a Crew's agents (#3288, owner 19 Nov). They are layout only: a group never
@@ -27,12 +28,7 @@ const (
 
 // agentGroupEdit is one change to the person's groups: new (put an agent in a new group), move (put it in an
 // existing group, or take it out with an empty group), rename and ungroup.
-type agentGroupEdit struct {
-	Op    string `json:"op"`
-	Key   string `json:"key"`
-	Group string `json:"group"`
-	Name  string `json:"name"`
-}
+type agentGroupEdit = apicontract.AgentGroupEdit
 
 func agentGroupName(raw string) (string, error) {
 	name := strings.Join(strings.Fields(raw), " ")
@@ -109,7 +105,7 @@ func (store productConversationRegistryStore) editAgentGroups(ctx context.Contex
 		}
 		return saved, nil
 	}
-	switch strings.TrimSpace(edit.Op) {
+	switch strings.TrimSpace(string(edit.Op)) {
 	case "new":
 		if err := needKey(); err != nil {
 			return nil, err
@@ -177,7 +173,7 @@ func (store productConversationRegistryStore) editAgentGroups(ctx context.Contex
 	if err := store.writeDocument(ctx, path, document); err != nil {
 		return nil, err
 	}
-	log.Printf("[AGENT_GROUPS] person=%s project=%s op=%s members=%d", userID, projectID, strings.TrimSpace(edit.Op), len(members))
+	log.Printf("[AGENT_GROUPS] person=%s project=%s op=%s members=%d", userID, projectID, strings.TrimSpace(string(edit.Op)), len(members))
 	// The menu read its groups when a new agent appeared, before a fork's group was saved here; tell it to read again.
 	livefeed.Default.PublishProjectToUser(livefeed.AgentGroups, projectID, userID)
 	return members, nil
@@ -204,10 +200,7 @@ func (api *StreamingAPI) handleAgentGroups(w http.ResponseWriter, r *http.Reques
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
-	var input struct {
-		agentGroupEdit
-		ProjectID string `json:"project_id"`
-	}
+	var input apicontract.AgentGroupEditRequest
 	if r.Method == http.MethodPost {
 		if err := json.NewDecoder(io.LimitReader(r.Body, maxAgentProfileRequestBytes)).Decode(&input); err != nil {
 			writeAgentProfileError(w, http.StatusBadRequest, "send the project and the change to its groups")
@@ -281,7 +274,7 @@ func (api *StreamingAPI) handleAgentGroups(w http.ResponseWriter, r *http.Reques
 				}
 			}
 		}
-		writeAgentProfileJSON(w, http.StatusOK, map[string]any{"groups": groups})
+		writeAgentProfileJSON(w, http.StatusOK, apicontract.AgentGroupsResponse{Groups: groups})
 		return
 	}
 	userID, slot, ok := api.agentProfileConversationSlot(w, r, projectID)
@@ -296,7 +289,7 @@ func (api *StreamingAPI) handleAgentGroups(w http.ResponseWriter, r *http.Reques
 	var groups map[string]string
 	var err error
 	if r.Method == http.MethodPost {
-		groups, err = store.editAgentGroups(r.Context(), userID, slot.profile.ID, projectID, input.agentGroupEdit)
+		groups, err = store.editAgentGroups(r.Context(), userID, slot.profile.ID, projectID, input.AgentGroupEdit)
 		if err != nil {
 			writeAgentProfileError(w, http.StatusUnprocessableEntity, err.Error())
 			return
@@ -305,5 +298,5 @@ func (api *StreamingAPI) handleAgentGroups(w http.ResponseWriter, r *http.Reques
 		writeAgentProfileError(w, http.StatusServiceUnavailable, "Groups are temporarily unavailable. Try again.")
 		return
 	}
-	writeAgentProfileJSON(w, http.StatusOK, map[string]any{"groups": groups})
+	writeAgentProfileJSON(w, http.StatusOK, apicontract.AgentGroupsResponse{Groups: groups})
 }

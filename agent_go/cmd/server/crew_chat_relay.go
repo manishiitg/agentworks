@@ -759,7 +759,7 @@ func (api *StreamingAPI) routeCrewMacTabs(w http.ResponseWriter, r *http.Request
 						IsDefaultAgent: true, TabOwnerID: owner, TabOwnerName: GetUserFromContext(r.Context()).Username, CanWrite: true,
 						ConversationKey: project, ConversationID: row.ConversationID, SessionID: crewChatSessionID(project, row.ConversationID),
 						ChatLocation: "mac", Name: crewMacTabName(row.Name), Purpose: row.Purpose, Position: row.Position, Pinned: row.Pinned,
-						crewTeamMessagePreview: crewTeamMessagePreview{LastMessageAt: row.LastMessageAt},
+						SidebarMessagePreview: crewTeamMessagePreview{LastMessageAt: row.LastMessageAt},
 					})
 				}
 				continue
@@ -776,7 +776,7 @@ func (api *StreamingAPI) routeCrewMacTabs(w http.ResponseWriter, r *http.Request
 			tabs = append(tabs, AgentProfileSideChat{TabOwnerID: owner, TabOwnerName: GetUserFromContext(r.Context()).Username, CanWrite: true,
 				ConversationKey: project + codeChatSideMarker + id, ConversationID: row.ConversationID, SessionID: crewChatSessionID(project, row.ConversationID),
 				ChatLocation: "mac", Name: crewMacTabName(row.Name), Purpose: row.Purpose, Position: row.Position, Pinned: row.Pinned, ForkedFrom: parent,
-				crewTeamMessagePreview: crewTeamMessagePreview{LastMessageAt: row.LastMessageAt}})
+				SidebarMessagePreview: crewTeamMessagePreview{LastMessageAt: row.LastMessageAt}})
 		}
 	}
 	// The Team's members' own agents (owner, 5 Nov: "I need to see the other user's agent"): watch-only for the owner.

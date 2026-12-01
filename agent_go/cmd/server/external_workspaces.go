@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/agentprofiles"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 	"github.com/manishiitg/coding-agent-loop/workspace/crewroot"
 )
 
@@ -293,7 +294,7 @@ func (api *StreamingAPI) externalWorkspaceCall(w http.ResponseWriter, r *http.Re
 // Origin, canonical root and audience remain decided by the existing resolvers.
 func (api *StreamingAPI) listExternalWorkspaces(w http.ResponseWriter, r *http.Request, args map[string]any, navigation bool) {
 	claims := GetUserFromContext(r.Context())
-	items := []map[string]any{}
+	items := []apicontract.WorkspaceNavigationItem{}
 	seen := map[string]bool{}
 	liveReads := map[string]map[string]crewTeamLiveView{}
 	// #2965 speed: how much of a slow list is the Teams' live summaries.
@@ -305,12 +306,12 @@ func (api *StreamingAPI) listExternalWorkspaces(w http.ResponseWriter, r *http.R
 	}()
 	product := crewProduct
 	if !workspaceOriginAllowed(claims, product.ProfileID) {
-		externalJSON(w, map[string]any{"workspaces": items})
+		externalJSON(w, apicontract.WorkspaceNavigationResponse{Workspaces: items})
 		return
 	}
 	profile, err := api.agentProfiles.Resolve(product.ProfileID, 0, claims.UserID)
 	if err != nil {
-		externalJSON(w, map[string]any{"workspaces": items})
+		externalJSON(w, apicontract.WorkspaceNavigationResponse{Workspaces: items})
 		return
 	}
 	owners := append([]string{claims.UserID}, crewProjectOwnerCandidates(claims.UserID)...)
@@ -399,39 +400,51 @@ func (api *StreamingAPI) listExternalWorkspaces(w http.ResponseWriter, r *http.R
 				relay = nil // its Mac is the owner's: the member's row is an ordinary Crew row
 			}
 			seen[key] = true
-			item := map[string]any{"workspace_id": key, "id": doc.ID, "profile_id": product.ProfileID, "name": doc.displayTitle(), "owned_by_caller": binding.OwnerID == claims.UserID, "owner_name": strings.SplitN(logUsernameForUserID(binding.OwnerID), "@", 2)[0], "mode": map[bool]string{true: "builder", false: "run"}[binding.OwnedByCaller]}
+			mode := apicontract.SidebarProjectModeRun
+			if binding.OwnedByCaller {
+				mode = apicontract.SidebarProjectModeBuilder
+			}
+			item := apicontract.WorkspaceNavigationItem{
+				WorkspaceID:   key,
+				ID:            doc.ID,
+				ProfileID:     apicontract.SidebarProfileID(product.ProfileID),
+				Name:          doc.displayTitle(),
+				OwnedByCaller: binding.OwnerID == claims.UserID,
+				OwnerName:     strings.SplitN(logUsernameForUserID(binding.OwnerID), "@", 2)[0],
+				Mode:          mode,
+				Location:      apicontract.SidebarProjectLocationServer,
+			}
 			if navigation {
 				root := binding.Binding.WorkspacePath
-				item["workspace_path"] = canonicalChatHistoryWorkspacePath(claims.UserID, root)
+				item.WorkspacePath = canonicalChatHistoryWorkspacePath(claims.UserID, root)
 			}
-			item["location"] = "server"
 			if !IsLocalMode() {
 				// The caller's role, for the Mac app's project list (#4331): owner, co_owner or user.
-				item["role"] = crewRoleOf(binding.Binding.WorkspacePath, claims.UserID)
+				item.Role = crewRoleOf(binding.Binding.WorkspacePath, claims.UserID)
 			}
 			if IsLocalMode() {
 				if live := crewTeamLocalNavigationLive(r.Context(), claims.UserID, doc.ID, liveReads); live != nil {
-					item["team_live"] = live
+					item.TeamLive = live
 				}
 			} else if team, err := readCrewTeam(doc.ID); err == nil && crewTeamAgentsVisible(team, claims.UserID) {
 				began := time.Now()
-				item["team_live"] = crewTeamLiveFor(r.Context(), team, teamAgentsByPerson(r.Context(), team, claims.UserID), claims.UserID)
+				item.TeamLive = crewTeamLiveFor(r.Context(), team, teamAgentsByPerson(r.Context(), team, claims.UserID), claims.UserID)
 				liveTime += time.Since(began)
 				teams++
 			}
 			// A Team member's working copy on this Mac says whose Crew it is (owner, 10 Nov).
 			if IsLocalMode() {
 				if line := readCrewTeamState(doc.ID).sharedLine(); line != "" {
-					item["shared_line"] = line
+					item.SharedLine = line
 				}
 
 			}
 			// A Team member's row says where their own agents here work (owner, 5 Nov: one working copy).
 			// Someone else's Crew says whose it is in the same one line as a Team copy on a Mac.
 			if binding.OwnerID != claims.UserID {
-				line := "Shared by " + firstNonEmptyTrimmed(item["owner_name"].(string), "a teammate")
+				line := "Shared by " + firstNonEmptyTrimmed(item.OwnerName, "a teammate")
 				if where := crewTeamWhereFor(doc.ID, claims.UserID); where != "" {
-					item["where"] = where
+					item.Where = apicontract.SidebarProjectWhere(where)
 					suffix := map[string]string{"mac": " · On your Mac", "web": " · On the web"}[where]
 					if where == "mac" && relay != nil {
 						// Another person's Mac Crew: the Mac in this row is theirs, not yours (owner, 12 Nov).
@@ -439,28 +452,33 @@ func (api *StreamingAPI) listExternalWorkspaces(w http.ResponseWriter, r *http.R
 					}
 					line += suffix
 				}
-				item["shared_line"] = line
+				item.SharedLine = line
 			}
 			// The owner sees how many of this Crew's agents others can message (PLAT-856-509).
 			if n := len(readMacSharedAgents(doc.ID)); n > 0 && binding.OwnerID == claims.UserID {
-				item["shared_agents"] = n
+				item.SharedAgents = n
 			}
 			if relay != nil {
 				lastSeen, seenAt := crewMacLastSeen(binding.OwnerID, doc.ID, relay.PairID), ""
 				if !lastSeen.IsZero() {
 					seenAt = lastSeen.UTC().Format(time.RFC3339)
 				}
-				item["location"] = "mac"
+				item.Location = apicontract.SidebarProjectLocationMac
 				device, name := crewMacDisplayIdentity(binding.OwnerID, doc.ID, relay.PairID, relay.MacID, relay.MacName)
-				item["mac"] = map[string]any{"device_id": device, "name": name, "online": !lastSeen.IsZero() && time.Since(lastSeen) <= crewRelayDropAfter, "last_seen": seenAt}
+				item.Mac = &apicontract.SidebarMacInfo{
+					DeviceID: device,
+					Name:     name,
+					Online:   !lastSeen.IsZero() && time.Since(lastSeen) <= crewRelayDropAfter,
+					LastSeen: seenAt,
+				}
 				if state := readCrewMacState(doc.ID); state != nil {
-					item["state"] = state
+					item.State = state
 				}
 			}
 			items = append(items, item)
 		}
 	}
-	externalJSON(w, map[string]any{"workspaces": items})
+	externalJSON(w, apicontract.WorkspaceNavigationResponse{Workspaces: items})
 }
 
 // ownerHasCrewCoOwnedBy reports whether any of owner's projects of profile has callerID as a joined Team member. A listing

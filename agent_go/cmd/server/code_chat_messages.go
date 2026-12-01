@@ -13,6 +13,7 @@ import (
 
 	"github.com/manishiitg/coding-agent-loop/agent_go/cmd/server/services"
 	"github.com/manishiitg/coding-agent-loop/agent_go/internal/workproduct"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 )
 
 // Chats of one Code or Crew explicitly send messages to sibling chats. Every
@@ -680,7 +681,7 @@ func (api *StreamingAPI) registerCodeChatTools(registrar definitionToolRegistrar
 					return "", err
 				}
 				project.addMacTeammates(ctx, userID)
-				edit := agentGroupEdit{Op: stringToolArg(args, "op"), Group: stringToolArg(args, "group"), Name: stringToolArg(args, "name")}
+				edit := agentGroupEdit{Op: apicontract.AgentGroupOp(stringToolArg(args, "op")), Group: stringToolArg(args, "group"), Name: stringToolArg(args, "name")}
 				if raw := strings.TrimSpace(stringToolArg(args, "chat")); raw != "" {
 					chat, err := project.find(raw)
 					if err != nil {

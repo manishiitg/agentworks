@@ -171,10 +171,10 @@ func TestWorkContextTeamAdmissionAndExpiry(t *testing.T) {
 		PRURL:     "javascript:alert(1)",
 		UpdatedAt: now.Add(-25 * time.Hour).Format(time.RFC3339),
 	}
-	if clean := expiredMerged.sanitize(); clean == nil || clean.PRURL != "" {
+	if clean := workContextSanitize(expiredMerged); clean == nil || clean.PRURL != "" {
 		t.Fatalf("unsafe PR URL was not stripped: %+v", clean)
 	}
-	if !expiredMerged.expired(now) {
+	if !workContextExpired(expiredMerged, now) {
 		t.Fatalf("merged PR older than 24h should expire")
 	}
 }
