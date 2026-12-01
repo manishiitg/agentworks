@@ -1,5 +1,4 @@
 import { openWorkspaceFile } from '../../utils/openWorkspaceFile'
-import { TeamCatchUpLine } from './TeamCatchUpBlock'
 import { stripNextSteps } from '../../utils/nextSteps'
 import { PlanLine } from '../chat/PlanModeControls'
 import { ChatImage, ChatVideo } from './ChatImage'
@@ -986,8 +985,6 @@ const MarkdownRendererImpl: React.FC<MarkdownRendererProps> = ({
     const text = codeBlockText(children).replace(/\n$/, '')
     // A coding program's plan, marked by the server (#3711): one folded line; the whole plan opens in the pane.
     if (codeClass.split(/\s+/).includes('language-agentworks-plan')) return <PlanLine plan={text} />
-    // A Catch me up brief (owner, 1 Dec): one line in the writer's chat; the full card is in Team › Catch me up.
-    if (codeClass.split(/\s+/).includes('language-team-catchup')) return <TeamCatchUpLine json={text} />
     if (chatElements && codeClass.split(/\s+/).includes('language-chat-ui')) {
       return <ChatElementBlock source={text} disclosureKey={node?.position?.start?.offset} stream={chatElementStream} renderMarkdown={body => (
         <MarkdownRenderer content={body} className={className} untrustedContent={untrustedContent}
