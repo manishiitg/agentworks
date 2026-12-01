@@ -18,7 +18,9 @@ const (
 	crewChatShareWrite = "write" // legacy value in older team.json; treated as readable
 )
 
-func crewChatShareReadable(chatShare string) bool { return chatShare != crewChatShareAgent }
+func crewChatShareReadable(chatShare string) bool {
+	return chatShare == crewChatShareLive || chatShare == crewChatShareWrite
+}
 
 // crewChatShareOptions name the chat shares, as the share choice shows them.
 type crewChatShareOption struct {

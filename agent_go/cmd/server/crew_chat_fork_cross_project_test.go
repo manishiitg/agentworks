@@ -219,7 +219,7 @@ func TestForkCrewChatAcrossProjects(t *testing.T) {
 	if forkTool == nil {
 		t.Fatal("fork_project_chat tool was not registered")
 	}
-	if _, err := forkTool(ctx, map[string]interface{}{"chat": "source", "target_project": "dest", "name": "Untagged Fork"}); err == nil || !strings.Contains(err.Error(), "tag that project with #") {
+	if _, err := forkTool(ctx, map[string]interface{}{"chat": "source", "target_project": "dest", "name": "Untagged Fork"}); err == nil || !strings.Contains(err.Error(), "tag it with #") {
 		t.Fatalf("expected untagged sessions fork target_project refusal, got: %v", err)
 	}
 	taggedCtx := withTurnReachReferences(ctx, []string{destBinding.WorkspacePath})

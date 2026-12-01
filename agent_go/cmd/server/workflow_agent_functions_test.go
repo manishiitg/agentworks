@@ -425,7 +425,7 @@ func TestPythonScriptFunctionCallerRequiresCrewLinkAndKeepsRunScope(t *testing.T
 		return value, err
 	}
 	args := map[string]interface{}{"project": "Beta", "function": "check_build", "input": map[string]interface{}{"build": "7"}, "wait_seconds": 3}
-	if _, err := invokeWith(ctx, "project_functions_call", args); err == nil || !strings.Contains(err.Error(), "Tag its project with #") {
+	if _, err := invokeWith(ctx, "project_functions_call", args); err == nil || !strings.Contains(err.Error(), "tag it with #") {
 		t.Fatalf("untagged Crew admitted: %v", err)
 	}
 	taggedCtx := withTurnReachReferences(ctx, []string{linkBetaPath})
@@ -476,7 +476,7 @@ func TestPythonScriptFunctionCallerRequiresCrewLinkAndKeepsRunScope(t *testing.T
 	if _, err := invokeWith(ctx, "project_functions_get_call", map[string]interface{}{"call_id": id}); err != nil {
 		t.Fatalf("without # tag lost an existing authorized receipt: %v", err)
 	}
-	if _, err := invokeWith(ctx, "project_functions_call", args); err == nil || !strings.Contains(err.Error(), "Tag its project with #") {
+	if _, err := invokeWith(ctx, "project_functions_call", args); err == nil || !strings.Contains(err.Error(), "tag it with #") {
 		t.Fatalf("untagged Crew still started function work: %v", err)
 	}
 }

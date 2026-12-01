@@ -142,7 +142,7 @@ func TestAppAgentRegistrationNeedsOnlyCurrentLoginAndExactChat(t *testing.T) {
 	// this route refused them as "Use a named agent"). This chat has no Team row, so the
 	// Team admission answers; someone else's request in the chat is refused before that.
 	personAsk := map[string]any{"action": "send", "agent_name": "notes-agent", "attachment_id": id, "target": "person:other", "message": "Approve the release?", "buttons": []any{"Approve"}, "submission_id": "person-ask"}
-	if status, out := request(second, personAsk); status != 400 || !strings.Contains(fmt.Sprint(out), "Only an agent in a Team") {
+	if status, out := request(second, personAsk); status != 400 || !strings.Contains(fmt.Sprint(out), "isn't in a Team") {
 		t.Fatalf("person target did not reach the Team path: %d %v", status, out)
 	}
 	personAsk["non_owner_turn"] = true

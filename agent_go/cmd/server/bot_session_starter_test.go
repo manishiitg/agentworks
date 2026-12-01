@@ -135,7 +135,7 @@ func TestBotFollowUpReachesRetainedMuseThroughQueryP0(t *testing.T) {
 		eventStore: store, terminalStore: terminalStore,
 		activeSessions: map[string]*ActiveSessionInfo{sessionID: {SessionID: sessionID, UserID: userID, Status: "running", WorkspacePath: externalCommandCrewRoot}},
 		internalRetainedTerminalInputHandler: func(_ context.Context, provider llmproviders.Provider, _, owner, message string) error {
-			if provider != llmproviders.ProviderMuseCLI || owner != sessionID || message != "use Notion instead" {
+			if provider != llmproviders.ProviderMuseCLI || owner != sessionID || (message != "use Notion instead" && !strings.HasPrefix(message, "use Notion instead\n\n"+turnContextMarker)) {
 				t.Fatalf("wrong steer: provider=%s owner=%s message=%q", provider, owner, message)
 			}
 			deliveries++
@@ -202,7 +202,7 @@ func TestClaimedSteerReachesRetainedRuntimeWithoutRelaunch(t *testing.T) {
 		eventStore: store, terminalStore: terminalStore,
 		activeSessions: map[string]*ActiveSessionInfo{sessionID: {SessionID: sessionID, UserID: userID, Status: "running", WorkspacePath: externalCommandCrewRoot}},
 		internalRetainedTerminalInputHandler: func(_ context.Context, provider llmproviders.Provider, _, owner, message string) error {
-			if provider != llmproviders.ProviderMuseCLI || owner != sessionID || message != "use Notion instead" {
+			if provider != llmproviders.ProviderMuseCLI || owner != sessionID || (message != "use Notion instead" && !strings.HasPrefix(message, "use Notion instead\n\n"+turnContextMarker)) {
 				t.Fatalf("wrong steer: provider=%s owner=%s message=%q", provider, owner, message)
 			}
 			deliveries++
