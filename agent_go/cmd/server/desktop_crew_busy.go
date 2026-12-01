@@ -96,31 +96,32 @@ func (b *desktopRelayBusy) state(id string) string {
 }
 
 // finishedTurnDetails inspects the local session's terminal outcome and step metrics when a turn ends.
-func (b *desktopRelayBusy) finishedTurnDetails(id string) (outcome string, turnCount int, costUSD float64) {
+// reason says which signal decided a failed or stopped outcome, so a failed turn can be traced from the log.
+func (b *desktopRelayBusy) finishedTurnDetails(id string) (outcome, reason string, turnCount int, costUSD float64) {
 	outcome = "completed"
 	if b.api.runtimeCoordinator != nil {
 		if snap, ok := b.api.runtimeCoordinator.Snapshot(id); ok {
 			switch snap.Phase {
 			case runtimePhaseFailed:
-				outcome = "failed"
+				outcome, reason = "failed", "runtime: "+firstNonEmptyTrimmed(snap.Reason, snap.RawSessionStatus)
 			case runtimePhaseCanceled:
-				outcome = "stopped"
+				outcome, reason = "stopped", "runtime: "+firstNonEmptyTrimmed(snap.Reason, snap.RawSessionStatus)
 			}
 		}
 	}
 	if active, ok := b.api.getActiveSession(id); ok && active != nil {
 		if outcome == "completed" {
-			switch strings.ToLower(strings.TrimSpace(active.Status)) {
+			switch status := strings.ToLower(strings.TrimSpace(active.Status)); status {
 			case "failed", "error":
-				outcome = "failed"
+				outcome, reason = "failed", "session_status="+status
 			case "stopped", "canceled", "cancelled":
-				outcome = "stopped"
+				outcome, reason = "stopped", "session_status="+status
 			}
 		}
 		turnCount = active.TurnCount
 		costUSD = active.CostUSD
 	}
-	return outcome, turnCount, costUSD
+	return outcome, reason, turnCount, costUSD
 }
 
 // report sends one chat's change (or, on a heartbeat, its busy state again) and its Crew's list state.
@@ -143,9 +144,9 @@ func (b *desktopRelayBusy) report(ctx context.Context, id string, heartbeat bool
 			b.told[key] = state
 		}
 	case state == "" && b.told[key] != "":
-		outcome, turnCount, costUSD := b.finishedTurnDetails(id)
+		outcome, reason, turnCount, costUSD := b.finishedTurnDetails(id)
 		lastLine := b.api.desktopCrewConversationLastLine(ctx, chat.local, chat.pair, chat.conversation)
-		log.Printf("[CREW_RELAY] turn project=%s conversation=%s state=idle outcome=%s", chat.project, chat.conversation, outcome)
+		log.Printf("[CREW_RELAY] turn project=%s conversation=%s state=idle outcome=%s reason=%q", chat.project, chat.conversation, outcome, reason)
 		_ = b.send(crewRelayMessage{
 			Type:         "running",
 			Project:      chat.project,

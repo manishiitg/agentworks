@@ -92,7 +92,10 @@ func (api *StreamingAPI) handleCrewOfflineAppStatus(w http.ResponseWriter, r *ht
 			source = a
 		}
 	}
+	// The Mac polls this per agent; its [API] lines are quiet (isQuietAPIPath), so the answer is logged when it changes.
+	statusKey := "offline_copy_status|" + project + "|" + claims.UserID + "|" + in.SourceTab
 	if source.ID == "" {
+		logOnChange(statusKey, "[AGENT_OFFLINE_COPY] project=%s person=%s tab=%s event=status wanted=false reason=not_registered", project, claims.UserID, in.SourceTab)
 		externalJSON(w, map[string]bool{"wanted": false})
 		return
 	}
@@ -103,6 +106,7 @@ func (api *StreamingAPI) handleCrewOfflineAppStatus(w http.ResponseWriter, r *ht
 	}
 	// Even a 'not wanted' response must not confirm a foreign source's identity.
 	if !wanted {
+		logOnChange(statusKey, "[AGENT_OFFLINE_COPY] project=%s person=%s tab=%s agent=%s event=status wanted=false reason=not_in_team", project, claims.UserID, in.SourceTab, source.ID)
 		externalJSON(w, map[string]bool{"wanted": false})
 		return
 	}
@@ -135,5 +139,6 @@ func (api *StreamingAPI) handleCrewOfflineAppStatus(w http.ResponseWriter, r *ht
 		externalError(w, 409, "copy_unavailable", "This source history binding changed.")
 		return
 	}
+	logOnChange(statusKey, "[AGENT_OFFLINE_COPY] project=%s person=%s tab=%s agent=%s event=status wanted=true revision=%d reset=%t", project, claims.UserID, in.SourceTab, source.ID, h.Revision, in.Reset)
 	externalJSON(w, map[string]any{"wanted": true, "agent": source.ID, "revision": h.Revision, "offset": h.Offset, "tail_hash": h.TailHash, "reset": in.Reset})
 }

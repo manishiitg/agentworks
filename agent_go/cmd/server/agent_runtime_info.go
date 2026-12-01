@@ -9,6 +9,7 @@ import (
 	"io"
 	"log"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -140,8 +141,9 @@ func (api *StreamingAPI) annotateAgentRuntimeInfoFrom(ctx context.Context, calle
 	for _, row := range rows {
 		annotate(row)
 	}
-	// The agent list polls; log the batch only when it changes (log_on_change.go). Slow ones are in [API] slow.
-	logOnChange("agent_activity|directory|"+caller, "[AGENT_ACTIVITY] caller=%s action=batch source=directory rows=%d enriched=%d", caller, len(rows), count)
+	// The agent list polls; log the batch only when it changes (log_on_change.go). Slow ones are in [API] slow. One caller
+	// reads several lists (app menu, Team, directory) in the same second, so each list size has its own key.
+	logOnChange("agent_activity|directory|"+caller+"|"+strconv.Itoa(len(rows)), "[AGENT_ACTIVITY] caller=%s action=batch source=directory rows=%d enriched=%d", caller, len(rows), count)
 }
 
 // Runtime facts are public to callers who already see the agent. Project

@@ -156,9 +156,10 @@ func isAPIStreamRequest(r *http.Request, route string) bool {
 // Quiet routes are high-frequency and self-healing: their successes are only
 // counted in the summary; failures other than expected lease conflicts still log.
 // isQuietAPIPath marks polled POSTs whose own area logs them on change (log_on_change.go): the Team sync check and the
-// app's agent list. Errors and slow requests are still logged.
+// app's agent list, and the Mac's offline-copy status and handback polls. Errors and slow requests are still logged.
 func isQuietAPIPath(path string) bool {
-	return strings.HasSuffix(path, "/sync/changes") || path == "/api/external/v1/agents/app"
+	return strings.HasSuffix(path, "/sync/changes") || path == "/api/external/v1/agents/app" ||
+		strings.HasSuffix(path, "/offline-copy-status") || strings.HasSuffix(path, "/offline-copy/handback")
 }
 
 func isQuietAPIRoute(route string) bool {
