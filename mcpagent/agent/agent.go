@@ -1620,10 +1620,6 @@ func newAgent(ctx context.Context, llm llmtypes.Model, configPath string, option
 	ag.servers = servers
 	ag.configPath = configPath
 
-	// Surface lightweight MCP Server Skills (SEP-2640) discovered for this agent's
-	// connected/lazy servers under their non-shadowing <server>:<skill> names.
-	ag.loadSessionMCPSkills(servers)
-
 	// In code execution mode, OpenAPI specs are generated on-demand per server
 	// when the LLM calls get_api_spec(server_name=...) — no upfront code generation needed
 	if ag.useCodeExecutionMode {
@@ -1884,6 +1880,13 @@ func newAgent(ctx context.Context, llm llmtypes.Model, configPath string, option
 	logger.Debug("Initialized filtered tool set",
 		loggerv2.Int("tool_count", len(ag.tools)),
 		loggerv2.Int("client_count", len(ag.clients)))
+
+	// Surface lightweight MCP Server Skills (SEP-2640) discovered for this agent's
+	// connected/lazy servers under their non-shadowing <server>:<skill> names.
+	// Runs after toolFilter, useCodeExecutionMode, tools, and filteredTools are
+	// finalized so registerCustomTool(read_skill) never sees a nil toolFilter and
+	// read_skill stays in the final tool lists (#5238).
+	ag.loadSessionMCPSkills(servers)
 
 	// No more event listeners - events go directly to tracer
 
