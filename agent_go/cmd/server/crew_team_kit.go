@@ -121,6 +121,16 @@ func (api *StreamingAPI) crewTeamKit(ctx context.Context, claims *UserClaims, pr
 		}
 		view.Items = append(view.Items, item)
 	}
+	// Shared Team memory (#5116): synced team/MEMORY.md, read live by every agent.
+	if allowed(crewTeamMemoryFile) {
+		item := crewKitItem{Section: "instructions", Kind: "memory", ID: crewTeamMemoryFile, Name: "Team memory", Everyone: true, Mine: "auto"}
+		if v, ok := state.Versions[crewTeamMemoryFile]; ok && v.File != nil {
+			item.Line, item.By, item.ByVerb, item.At = "Shared durable facts every agent reads automatically.", label(v.Author), "Updated by", v.ModifiedAt
+		} else {
+			item.Line = "None yet. Distill recent Team activity or let agents save team-wide facts here."
+		}
+		view.Items = append(view.Items, item)
+	}
 
 	// The Crew's own skills travel with the Team, so every agent has them.
 	skills := map[string]bool{}

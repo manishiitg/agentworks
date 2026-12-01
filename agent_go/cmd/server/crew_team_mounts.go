@@ -80,7 +80,7 @@ func (b crewTeamLocal) diskRel(rel string) string {
 	if result != "" {
 		return result
 	}
-	if rel == crewTeamSetupFile || rel == crewTeamInstructionsFile {
+	if rel == crewTeamSetupFile || rel == crewTeamInstructionsFile || rel == crewTeamMemoryFile {
 		return rel
 	}
 	if !b.ProtectPrivate && !crewTeamUnder(rel, "skills") {
@@ -106,7 +106,7 @@ func (b crewTeamLocal) remoteRel(rel string) string {
 	if result != "" {
 		return result
 	}
-	if rel == crewTeamSetupFile || rel == crewTeamInstructionsFile {
+	if rel == crewTeamSetupFile || rel == crewTeamInstructionsFile || rel == crewTeamMemoryFile {
 		return rel
 	}
 	for _, m := range b.Mounts {
