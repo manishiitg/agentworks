@@ -1,0 +1,184 @@
+package server
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestAdmitTurnAgentRefsEnforcesLiveReach(t *testing.T) {
+	f := newMultiUserFixture(t, sharedIdentityLayout())
+	f.WithSharing(true)
+
+	alpha := f.Layout.CrewPhysical(fixtureUserA, fixtureCrewFolder)
+	beta := f.Layout.CrewPhysical(fixtureUserA, "beta-folder")
+	gamma := f.Layout.CrewPhysical(fixtureUserB, "gamma-folder")
+
+	f.put(beta+"/product.json", `{"schema_version":1,"product":"work","id":"beta-crew","title":"Beta","session_id":"work:project:beta-crew","owner_id":"`+fixtureUserA+`"}`)
+	f.put(beta+"/workflow.json", `{"schema_version":1,"id":"beta-crew","label":"Beta","capabilities":{}}`)
+	if err := defaultProjectOwners().Register(projectOwnerRecord{Product: "work", Folder: "beta-folder", OwnerID: fixtureUserA, ProjectID: "beta-crew", Shared: false}); err != nil {
+		t.Fatal(err)
+	}
+	f.put(gamma+"/product.json", `{"schema_version":1,"product":"work","id":"gamma-crew","title":"Gamma","session_id":"work:project:gamma-crew","owner_id":"`+fixtureUserB+`"}`)
+	f.put(gamma+"/workflow.json", `{"schema_version":1,"id":"gamma-crew","label":"Gamma","capabilities":{}}`)
+	if err := defaultProjectOwners().Register(projectOwnerRecord{Product: "work", Folder: "gamma-folder", OwnerID: fixtureUserB, ProjectID: "gamma-crew", Shared: false}); err != nil {
+		t.Fatal(err)
+	}
+
+	agentMessageMu.Lock()
+	store, err := readAgentMessageStore(t.Context())
+	if err == nil {
+		store.Agents = append(store.Agents,
+			namedMessageAgent{ID: "alpha-agent", UserID: fixtureUserA, Name: "alpha-helper", CreatedAt: time.Now().UTC(),
+				Attachment: &namedAgentAttachment{ID: "attach-alpha", Provider: "agentworks", RuntimeInfo: &agentRuntimeInfo{CrewID: fixtureCrewID}}},
+			namedMessageAgent{ID: "beta-agent", UserID: fixtureUserA, Name: "beta-helper", CreatedAt: time.Now().UTC(),
+				Attachment: &namedAgentAttachment{ID: "attach-beta", Provider: "agentworks", RuntimeInfo: &agentRuntimeInfo{CrewID: "beta-crew"}}},
+			namedMessageAgent{ID: "gamma-agent", UserID: fixtureUserB, Name: "gamma-helper", CreatedAt: time.Now().UTC(),
+				Attachment: &namedAgentAttachment{ID: "attach-gamma", Provider: "agentworks", RuntimeInfo: &agentRuntimeInfo{CrewID: "gamma-crew"}}},
+		)
+		err = saveAgentMessageStore(t.Context(), store)
+	}
+	agentMessageMu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ctxA := f.Ctx(fixtureUserA)
+
+	// 1. From Beta (unlinked): beta-helper is admitted; alpha-helper and gamma-helper are refused.
+	req := &QueryRequest{
+		Query:          "Ask #agent:beta-helper and #agent:alpha-helper",
+		SelectedFolder: beta,
+		AgentContextRefs: []agentContextRef{
+			{Target: "agent:beta-helper", Label: "beta-helper"},
+			{Target: "agent:alpha-helper", Label: "alpha-helper"},
+			{Target: "agent:gamma-helper", Label: "gamma-helper"},
+		},
+	}
+	f.API.admitTurnAgentRefs(ctxA, req)
+	if len(req.AgentContextRefs) != 1 || req.AgentContextRefs[0].Target != "agent:beta-helper" {
+		t.Fatalf("admitted refs = %+v, want only beta-helper", req.AgentContextRefs)
+	}
+	if !strings.Contains(req.Query, turnContextMarker) || !strings.Contains(req.Query, `target "agent:beta-helper"`) {
+		t.Fatalf("query missing verified target note: %q", req.Query)
+	}
+	if strings.Contains(req.Query, `target "agent:alpha-helper"`) || strings.Contains(req.Query, `target "agent:gamma-helper"`) {
+		t.Fatalf("out-of-reach targets leaked into turn note: %q", req.Query)
+	}
+	if !strings.Contains(req.Query, "2 referenced agents are not reachable") {
+		t.Fatalf("query missing refusal count note: %q", req.Query)
+	}
+
+	// 2. Same turn with #crew:Alpha admitted -> alpha-helper is now reachable and admitted.
+	taggedReq := &QueryRequest{
+		Query:                              "Check #crew:Alpha #agent:alpha-helper",
+		SelectedFolder:                     beta,
+		authorizedWorkflowContextReadPaths: []string{alpha},
+		AgentContextRefs: []agentContextRef{
+			{Target: "agent:alpha-helper", Label: "alpha-helper"},
+		},
+	}
+	f.API.admitTurnAgentRefs(ctxA, taggedReq)
+	if len(taggedReq.AgentContextRefs) != 1 || taggedReq.AgentContextRefs[0].Target != "agent:alpha-helper" {
+		t.Fatalf("tagged turn should admit alpha-helper, got %+v", taggedReq.AgentContextRefs)
+	}
+	if !strings.Contains(taggedReq.Query, `target "agent:alpha-helper"`) {
+		t.Fatalf("tagged query missing alpha-helper target: %q", taggedReq.Query)
+	}
+
+	// 3. Saved link Beta -> Alpha admits alpha-helper without needing #crew:Alpha.
+	if _, _, err := saveLinkedProject(ctxA, fixtureUserA, beta, alpha); err != nil {
+		t.Fatalf("saveLinkedProject: %v", err)
+	}
+	linkedReq := &QueryRequest{
+		Query:          "Ask #agent:alpha-helper",
+		SelectedFolder: beta,
+		AgentContextRefs: []agentContextRef{
+			{Target: "agent:alpha-helper", Label: "alpha-helper"},
+		},
+	}
+	f.API.admitTurnAgentRefs(ctxA, linkedReq)
+	if len(linkedReq.AgentContextRefs) != 1 || linkedReq.AgentContextRefs[0].Target != "agent:alpha-helper" {
+		t.Fatalf("linked project should admit alpha-helper, got %+v", linkedReq.AgentContextRefs)
+	}
+
+	// 4. Leading slash command is never modified.
+	slashReq := &QueryRequest{
+		Query:            "/plan #agent:beta-helper",
+		SelectedFolder:   beta,
+		AgentContextRefs: []agentContextRef{{Target: "agent:beta-helper", Label: "beta-helper"}},
+	}
+	f.API.admitTurnAgentRefs(ctxA, slashReq)
+	if slashReq.Query != "/plan #agent:beta-helper" {
+		t.Fatalf("slash command was modified: %q", slashReq.Query)
+	}
+}
+
+func TestHandleAgentDirectoryScopesCrewOnHostedServer(t *testing.T) {
+	f := newMultiUserFixture(t, sharedIdentityLayout())
+	f.WithSharing(true)
+
+	beta := f.Layout.CrewPhysical(fixtureUserA, "beta-folder")
+	f.put(beta+"/product.json", `{"schema_version":1,"product":"work","id":"beta-crew","title":"Beta","session_id":"work:project:beta-crew","owner_id":"`+fixtureUserA+`"}`)
+	f.put(beta+"/workflow.json", `{"schema_version":1,"id":"beta-crew","label":"Beta","capabilities":{}}`)
+	if err := defaultProjectOwners().Register(projectOwnerRecord{Product: "work", Folder: "beta-folder", OwnerID: fixtureUserA, ProjectID: "beta-crew", Shared: false}); err != nil {
+		t.Fatal(err)
+	}
+
+	agentMessageMu.Lock()
+	store, err := readAgentMessageStore(t.Context())
+	if err == nil {
+		store.Agents = append(store.Agents,
+			namedMessageAgent{ID: "alpha-agent", UserID: fixtureUserA, Name: "alpha-helper", CreatedAt: time.Now().UTC(),
+				Attachment: &namedAgentAttachment{ID: "attach-alpha", Provider: "agentworks", RuntimeInfo: &agentRuntimeInfo{CrewID: fixtureCrewID}}},
+			namedMessageAgent{ID: "beta-agent", UserID: fixtureUserA, Name: "beta-helper", CreatedAt: time.Now().UTC(),
+				Attachment: &namedAgentAttachment{ID: "attach-beta", Provider: "agentworks", RuntimeInfo: &agentRuntimeInfo{CrewID: "beta-crew"}}},
+		)
+		err = saveAgentMessageStore(t.Context(), store)
+	}
+	agentMessageMu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Owner requesting ?crew=beta-crew gets Beta scoped (beta-helper included, unlinked alpha-helper excluded).
+	req := httptest.NewRequest(http.MethodGet, "/api/agent-directory?view=message&crew=beta-crew", nil).WithContext(f.Ctx(fixtureUserA))
+	rec := httptest.NewRecorder()
+	f.API.handleAgentDirectory(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("owner GET /api/agent-directory?crew=beta-crew status = %d body=%s", rec.Code, rec.Body.String())
+	}
+	var resp struct {
+		ThisCrew string           `json:"this_crew"`
+		Agents   []map[string]any `json:"agents"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if resp.ThisCrew != "beta-crew" {
+		t.Fatalf("this_crew = %q, want beta-crew", resp.ThisCrew)
+	}
+	sawBeta, sawAlpha := false, false
+	for _, row := range resp.Agents {
+		switch stringField(row["agent_name"]) {
+		case "beta-helper":
+			sawBeta = true
+		case "alpha-helper":
+			sawAlpha = true
+		}
+	}
+	if !sawBeta || sawAlpha {
+		t.Fatalf("hosted ?crew=beta-crew scoping mismatch: sawBeta=%v sawAlpha=%v rows=%+v", sawBeta, sawAlpha, resp.Agents)
+	}
+
+	// Non-owner without access to private Beta gets 404.
+	unauthReq := httptest.NewRequest(http.MethodGet, "/api/agent-directory?view=message&crew=beta-crew", nil).WithContext(f.Ctx(fixtureUserB))
+	unauthRec := httptest.NewRecorder()
+	f.API.handleAgentDirectory(unauthRec, unauthReq)
+	if unauthRec.Code != http.StatusNotFound {
+		t.Fatalf("unauthorized GET /api/agent-directory?crew=beta-crew status = %d, want 404", unauthRec.Code)
+	}
+}

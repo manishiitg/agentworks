@@ -60,6 +60,9 @@ type AgentProfileChatRequest struct {
 	WorkflowContextPaths []string `json:"workflow_context_paths,omitempty"`
 	// WorkflowContextRefs are the # tag labels for WorkflowContextPaths.
 	WorkflowContextRefs []workflowContextRef `json:"workflow_context_refs,omitempty"`
+	// AgentContextRefs are #agent:<Name> selections from the composer picker.
+	// Always re-verified server-side against live reach before injecting into the turn.
+	AgentContextRefs []agentContextRef `json:"agent_context_refs,omitempty"`
 	// KnowledgebaseFolderPath is a validated selection hint, never authority.
 	KnowledgebaseFolderPath *string `json:"knowledgebase_folder_path,omitempty"`
 }
@@ -329,6 +332,9 @@ func queryRequestForAgentProfileChat(profile agentprofiles.Profile, input AgentP
 		req.WorkflowContextRefs = append([]workflowContextRef(nil), input.WorkflowContextRefs...)
 	} else if len(input.WorkflowContextPaths) > 0 {
 		return QueryRequest{}, fmt.Errorf("profile %q does not accept workflow references", profile.ID)
+	}
+	if len(input.AgentContextRefs) > 0 {
+		req.AgentContextRefs = append([]agentContextRef(nil), input.AgentContextRefs...)
 	}
 	// Project schedules, bots and restored clients may not send a browser tab's
 	// engine fields. Reuse the same capabilities.llm_config stored in

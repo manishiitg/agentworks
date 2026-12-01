@@ -129,6 +129,9 @@ type QueryRequest struct {
 	// (#crew:<label> / #workflow:<label>). Display only: authorization and
 	// kind always come from the paths.
 	WorkflowContextRefs []workflowContextRef `json:"workflow_context_refs,omitempty"`
+	// AgentContextRefs carries #agent:<label> selections from the composer.
+	// Always re-verified server-side against live reach before injecting into the turn.
+	AgentContextRefs []agentContextRef `json:"agent_context_refs,omitempty"`
 	// authorizedWorkflowContextReadPaths are server-resolved folder-guard roots.
 	// They differ from WorkflowContextPaths for same-account Crew references,
 	// whose durable logical path resolves below _users/<id>/ at authorization.

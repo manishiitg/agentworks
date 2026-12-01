@@ -1770,6 +1770,13 @@ func (api *StreamingAPI) handleQuery(w http.ResponseWriter, r *http.Request) {
 		req.Query = req.Message
 	}
 
+	// Re-verify any #agent selections from the composer against live reach
+	// (including any #crew projects admitted above) and append verified targets
+	// as a trailing turn context note so both new and live-delivered turns see them.
+	if len(req.AgentContextRefs) > 0 {
+		api.admitTurnAgentRefs(r.Context(), &req)
+	}
+
 	// Validate required fields
 	if req.Query == "" && len(req.PendingAttachments) == 0 && req.RequestedSkillID == "" {
 		errorMsg := "Query is required"

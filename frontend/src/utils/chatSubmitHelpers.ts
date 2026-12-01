@@ -4,7 +4,7 @@ import { randomUUID } from './randomUUID'
  * and WorkflowLayout.tsx handleStartPhase to reduce complexity.
  */
 
-import { workflowContextRefs } from './referenceTags'
+import { agentContextRefs, workflowContextPaths, workflowContextRefs } from './referenceTags'
 import type { PollingEvent, ExtendedLLMConfiguration, AgentProfileChatRequest, AgentQueryRequest, ExecutionOptions } from '../services/api-types'
 import type { ChatTab } from '../stores/useChatStore'
 import type { ModeCategory } from '../stores/useModeStore'
@@ -35,6 +35,7 @@ export type WorkflowReferenceContext = {
   presetId: string
   label: string
   workspacePath: string
+  target?: string
 }
 
 // # references are message attachments, not conversation configuration. Remove
@@ -45,8 +46,8 @@ export function remainingWorkflowContextAfterSubmission(
   submitted: WorkflowReferenceContext[],
 ): WorkflowReferenceContext[] {
   if (submitted.length === 0) return current
-  const consumed = new Set(submitted.map(reference => `${reference.presetId}\u0000${reference.workspacePath}`))
-  return current.filter(reference => !consumed.has(`${reference.presetId}\u0000${reference.workspacePath}`))
+  const consumed = new Set(submitted.map(reference => `${reference.presetId}\u0000${reference.workspacePath}\u0000${reference.target ?? ''}`))
+  return current.filter(reference => !consumed.has(`${reference.presetId}\u0000${reference.workspacePath}\u0000${reference.target ?? ''}`))
 }
 
 // ---------------------------------------------------------------------------
@@ -172,12 +173,21 @@ export function buildQueryRequestPayload(params: {
     selected_global_secrets: (isChatWithExtras || selectedModeCategory === 'workflow')
       ? (selectedGlobalSecrets ?? undefined)
       : undefined,
-    workflow_context_paths: (isChatWithExtras || selectedModeCategory === 'workflow') && currentTab?.config?.workflowContext?.length
-      ? currentTab.config.workflowContext.map(w => w.workspacePath)
-      : undefined,
-    workflow_context_refs: (isChatWithExtras || selectedModeCategory === 'workflow') && currentTab?.config?.workflowContext?.length
-      ? workflowContextRefs(currentTab.config.workflowContext)
-      : undefined,
+    workflow_context_paths: (() => {
+      if (!(isChatWithExtras || selectedModeCategory === 'workflow') || !currentTab?.config?.workflowContext?.length) return undefined
+      const paths = workflowContextPaths(currentTab.config.workflowContext)
+      return paths.length ? paths : undefined
+    })(),
+    workflow_context_refs: (() => {
+      if (!(isChatWithExtras || selectedModeCategory === 'workflow') || !currentTab?.config?.workflowContext?.length) return undefined
+      const refs = workflowContextRefs(currentTab.config.workflowContext)
+      return refs.length ? refs : undefined
+    })(),
+    agent_context_refs: (() => {
+      if (!(isChatWithExtras || selectedModeCategory === 'workflow') || !currentTab?.config?.workflowContext?.length) return undefined
+      const refs = agentContextRefs(currentTab.config.workflowContext)
+      return refs.length ? refs : undefined
+    })(),
     restored_conversation_path: restoredConversationPath?.trim() || undefined,
   }
 }
@@ -214,6 +224,7 @@ export function buildAgentProfileChatRequest(payload: AgentQueryRequest, convers
     ...(payload.selected_skills?.length ? { selected_skills: payload.selected_skills } : {}),
     ...(payload.workflow_context_paths?.length ? { workflow_context_paths: payload.workflow_context_paths } : {}),
     ...(payload.workflow_context_refs?.length ? { workflow_context_refs: payload.workflow_context_refs } : {}),
+    ...(payload.agent_context_refs?.length ? { agent_context_refs: payload.agent_context_refs } : {}),
   }
 }
 
