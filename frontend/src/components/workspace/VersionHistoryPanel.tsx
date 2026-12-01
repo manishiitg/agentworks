@@ -49,32 +49,41 @@ function formatCommitWhen(iso: string): string {
   return new Date(ts).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
 }
 
-/** Simple Git-backed Version history & Private online backup UI (#4941).
+const formatHistorySubject = (subject: string) => (
+  subject === 'Version history turned on' ? 'Backup & history turned on' : subject
+)
+
+/** Simple Git-backed Backup & history & Private online backup UI (#4941).
  * Uses plain-English labels (Unsaved, History, Save version, Restore, Online backup)
  * on top of standard Git history so users can switch to full Git view anytime. */
 export function VersionHistoryPanel({
   workspacePath,
+  projectDisplayName,
   sessionId,
   tabId,
   repo,
   status,
   initialTab,
   onStatusChange,
+  onSwitchToDeveloperMode,
   onRefresh,
   onBrowse,
   renderChat,
 }: {
   workspacePath: string
+  projectDisplayName?: string
   sessionId: string
   tabId: string
   repo: GitRepo
   status: VersionHistoryStatus
   initialTab?: 'unsaved' | 'history' | 'backup'
   onStatusChange: (next: VersionHistoryStatus) => void
+  onSwitchToDeveloperMode?: () => Promise<unknown>
   onRefresh: () => void
   onBrowse: () => void
   renderChat: (bar: ReactNode) => ReactNode
 }) {
+  const folderLabel = projectDisplayName || status.folder_name
   const [tab, setTab] = useState<VersionHistoryTab>(
     initialTab ?? (repo.files.length > 0 ? 'unsaved' : 'history'),
   )
@@ -236,6 +245,7 @@ export function VersionHistoryPanel({
     try {
       const result = await workspaceGitApi.versionHistorySettings(workspacePath, { mode: 'git' })
       if (result.version_history) onStatusChange(result.version_history)
+      await onSwitchToDeveloperMode?.()
       onRefresh()
     } catch (cause) {
       setError(gitActionError(cause))
@@ -599,7 +609,7 @@ export function VersionHistoryPanel({
                 <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10.5px] font-medium text-emerald-700 dark:text-emerald-400">Up to date</span>
               </div>
               <p className="text-muted-foreground">
-                Everything in <strong>{status.folder_name}</strong> matches your latest saved version. Open History to browse or restore earlier versions.
+                Everything in <strong>{folderLabel}</strong> matches your latest saved version. Open History to browse or restore earlier versions.
               </p>
               <button
                 type="button"
@@ -706,7 +716,7 @@ export function VersionHistoryPanel({
                             : 'border-transparent text-foreground/90 hover:bg-muted/60'
                         }`}
                       >
-                        <span className="block truncate">{commit.subject}</span>
+                        <span className="block truncate">{formatHistorySubject(commit.subject)}</span>
                         <span className="block truncate text-[10.5px] font-normal text-muted-foreground">
                           {formatCommitWhen(commit.date)}
                         </span>
@@ -723,7 +733,7 @@ export function VersionHistoryPanel({
               <>
                 <div className="flex flex-wrap items-center gap-1.5 border-b border-border bg-muted/20 px-2.5 py-1.5 text-xs">
                   {railToggle}
-                  <span className="min-w-0 flex-1 truncate font-medium">{activeCommit.subject}</span>
+                  <span className="min-w-0 flex-1 truncate font-medium">{formatHistorySubject(activeCommit.subject)}</span>
                   <span className="rounded-full bg-muted px-2 py-0.5 text-[10.5px] text-muted-foreground">{formatCommitWhen(activeCommit.date)}</span>
                   {status.can_write && activeHistoryFile && (
                     <button
@@ -750,7 +760,7 @@ export function VersionHistoryPanel({
 
                 {confirmRestoreHash === activeCommit.hash && (
                   <div data-testid="vh-restore-confirm" className="mx-2.5 mt-2 rounded-lg border border-amber-500/40 bg-amber-500/10 p-2.5 text-xs">
-                    <p className="font-medium">Restore all files to “{activeCommit.subject}”?</p>
+                    <p className="font-medium">Restore all files to “{formatHistorySubject(activeCommit.subject)}”?</p>
                     <p className="mt-0.5 text-[11px] text-muted-foreground">
                       We’ll save your current files as a new restore point first, so you can undo this restore anytime.
                     </p>

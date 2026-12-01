@@ -151,15 +151,15 @@ func versionHistorySamePath(a, b string) bool {
 func versionHistoryGuard(realBase string) (blocked bool, reason string) {
 	clean := filepath.Clean(realBase)
 	if clean == "" || clean == string(filepath.Separator) || filepath.Dir(clean) == clean {
-		return true, "Version history cannot be turned on for a drive root. Move this work into a dedicated project folder first."
+		return true, "Backup & history cannot be turned on for a drive root. Move this work into a dedicated project folder first."
 	}
 	if home, err := versionHistoryHomeDir(); err == nil && strings.TrimSpace(home) != "" {
 		if versionHistorySamePath(clean, home) {
-			return true, "Version history cannot be turned on for your Home folder. Move this work into a dedicated project folder first."
+			return true, "Backup & history cannot be turned on for your Home folder. Move this work into a dedicated project folder first."
 		}
 		for _, protected := range []string{"Desktop", "Downloads", "Documents", "Pictures", "Movies", "Music", "Library", "Applications"} {
 			if versionHistorySamePath(clean, filepath.Join(home, protected)) {
-				return true, fmt.Sprintf("Version history cannot be turned on for your %s folder because it would track unrelated personal files. Move this work into a dedicated project subfolder first.", protected)
+				return true, fmt.Sprintf("Backup & history cannot be turned on for your %s folder because it would track unrelated personal files. Move this work into a dedicated project subfolder first.", protected)
 			}
 		}
 	}
@@ -487,7 +487,7 @@ func serveVersionHistoryAction(w http.ResponseWriter, r *http.Request, canonical
 		if !alreadyRepo {
 			if out, err := workspaceGitRunWrite(ctx, realBase, nil, "init", "-q"); err != nil {
 				if out == "" {
-					out = "Could not turn on Version history."
+					out = "Could not turn on Backup & history."
 				}
 				fail(http.StatusConflict, out)
 				return
@@ -495,7 +495,7 @@ func serveVersionHistoryAction(w http.ResponseWriter, r *http.Request, canonical
 			_, _ = workspaceGitRunWrite(ctx, realBase, nil, "symbolic-ref", "HEAD", "refs/heads/main")
 		}
 		if err := ensureVersionHistoryGitignore(realBase); err != nil {
-			fail(http.StatusInternalServerError, "Could not save ignore rules for Version history.")
+			fail(http.StatusInternalServerError, "Could not save ignore rules for Backup & history.")
 			return
 		}
 		skipped := excludeLargeFilesForVersionHistory(realBase, versionHistoryMaxFileBytes)
@@ -506,7 +506,7 @@ func serveVersionHistoryAction(w http.ResponseWriter, r *http.Request, canonical
 			cfg.Mode = "simple"
 		}
 		if err := writeVersionHistoryConfig(realBase, cfg); err != nil {
-			fail(http.StatusInternalServerError, "Could not save Version history settings.")
+			fail(http.StatusInternalServerError, "Could not save Backup & history settings.")
 			return
 		}
 		if _, err := workspaceGitRunWrite(ctx, realBase, nil, "add", "-A"); err != nil {
@@ -516,7 +516,7 @@ func serveVersionHistoryAction(w http.ResponseWriter, r *http.Request, canonical
 		_, headErr := workspaceGitRunWrite(ctx, realBase, nil, "rev-parse", "--verify", "-q", "HEAD")
 		_, diffErr := workspaceGitRunWrite(ctx, realBase, nil, "diff", "--cached", "--quiet")
 		if headErr != nil || diffErr != nil {
-			args := []string{"commit", "-q", "--no-gpg-sign", "-m", "Version history turned on"}
+			args := []string{"commit", "-q", "--no-gpg-sign", "-m", "Backup & history turned on"}
 			if headErr != nil {
 				args = append(args, "--allow-empty")
 			}

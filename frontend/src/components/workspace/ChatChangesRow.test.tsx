@@ -366,6 +366,117 @@ it('#4970: shows Standard / Developer mode toggle inside Backup & history and Gi
   act(() => root.unmount())
 })
 
+it('#5134: cleans Backup & history copy and switches Developer mode into full Git view', async () => {
+  ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+  localStorage.clear()
+  posted.length = 0
+  const modeCalls: string[] = []
+  const host = document.createElement('div')
+  document.body.appendChild(host)
+  const root = createRoot(host)
+
+  const simpleRepoSection = {
+    id: 'changes',
+    title: 'Uncommitted',
+    detail: '1 repository',
+    rows: [
+      { id: '', label: 'new-project-75db2abc', detail: 'main', path: '', commit: 'Version history turned on', destination: 'files' },
+    ],
+    version_history: {
+      state: 'simple',
+      folder_name: 'new-project-75db2abc',
+      auto_save: true,
+      version_count: 1,
+      unsaved_count: 0,
+      latest_title: 'Version history turned on',
+      github_connected: true,
+      github_login: 'alex',
+      can_write: true,
+      has_history_config: true,
+    },
+  } as unknown as CrewPanelSection
+
+  // 1. Standard mode: uses friendly projectDisplayName, "1 version", and normalized title.
+  act(() => root.render(
+    <ChatChangesRow
+      section={simpleRepoSection}
+      workspacePath="Crew/new-project-75db2abc"
+      projectDisplayName="New project"
+      storageKey="test.clean-vh"
+      onOpen={() => {}}
+      projectMode={{ active: false, onChange: async mode => { modeCalls.push(mode) } }}
+    />,
+  ))
+  expect(host.textContent).toContain('Backup & history')
+  expect(host.textContent).toContain('1 version')
+  expect(host.textContent).toContain('New project')
+  expect(host.textContent).not.toContain('new-project-75db2abc')
+  expect(host.textContent).toContain('Backup & history turned on')
+
+  // Clicking Developer persists mode='git' alongside developerTools='on'.
+  await act(async () => {
+    host.querySelector<HTMLButtonElement>('[data-testid="rm-mode-developer"]')!.click()
+  })
+  expect(modeCalls).toEqual(['on'])
+  expect(posted).toEqual([{ op: 'version_history_settings' }])
+
+  // 2. Developer mode on the same simple-mode repo renders the full Git drawer (not Backup & history).
+  posted.length = 0
+  act(() => root.render(
+    <ChatChangesRow
+      section={simpleRepoSection}
+      workspacePath="Crew/new-project-75db2abc"
+      projectDisplayName="New project"
+      storageKey="test.dev-git"
+      onOpen={() => {}}
+      github={{ connected: true, login: 'alex' }}
+      projectMode={{ active: true, onChange: async mode => { modeCalls.push(mode) } }}
+    />,
+  ))
+  expect(host.querySelector('[data-testid="right-menu-version-history"]')).toBeNull()
+  expect(host.textContent).toContain('Git')
+  expect(host.textContent).toContain('1 repository')
+  expect(host.textContent).toContain('New project')
+  expect(host.textContent).toContain('Backup & history turned on')
+  expect(host.querySelector('[data-testid="rm-vh-simple-view"]')).not.toBeNull()
+
+  // 3. Developer mode on a folder with no .git yet renders Git ("No repo") with Initialize Git.
+  const noRepoSection = {
+    id: 'changes',
+    title: 'Uncommitted',
+    rows: [],
+    version_history: {
+      state: 'off',
+      folder_name: 'scratch-1234abcd',
+      auto_save: false,
+      version_count: 0,
+      unsaved_count: 0,
+      github_connected: false,
+      can_write: true,
+    },
+  } as unknown as CrewPanelSection
+  act(() => root.render(
+    <ChatChangesRow
+      section={noRepoSection}
+      workspacePath="Crew/scratch-1234abcd"
+      projectDisplayName="Scratch"
+      storageKey="test.dev-no-repo"
+      onOpen={() => {}}
+      projectMode={{ active: true, onChange: async mode => { modeCalls.push(mode) } }}
+    />,
+  ))
+  expect(host.querySelector('[data-testid="right-menu-version-history"]')).toBeNull()
+  expect(host.textContent).toContain('Git')
+  expect(host.textContent).toContain('No repo')
+  expect(host.querySelector('[data-testid="rm-git-empty"]')).not.toBeNull()
+  await act(async () => {
+    host.querySelector<HTMLButtonElement>('[data-testid="rm-git-init"]')!.click()
+  })
+  expect(posted).toEqual([{ op: 'version_history_init' }, { op: 'version_history_settings' }])
+
+  act(() => root.unmount())
+})
+
 it('#5100: renders gitActions only while the Git drawer is expanded', () => {
   localStorage.clear()
   const host = document.createElement('div')

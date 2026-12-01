@@ -166,12 +166,17 @@ export type ChatChangesProjectMode = {
   onChange?: (mode: 'on' | 'off') => Promise<unknown>
 }
 
-export function ChatChangesRow({ section, storageKey, onOpen, onTerminal, workspacePath, onAskAgent, github, onOpenFiles, onOpenVersionHistory, onRefresh, projectMode, gitActions }: {
+const formatHistoryTitle = (title?: string) => (
+  title === 'Version history turned on' ? 'Backup & history turned on' : title
+)
+
+export function ChatChangesRow({ section, storageKey, onOpen, onTerminal, workspacePath, projectDisplayName, onAskAgent, github, onOpenFiles, onOpenVersionHistory, onRefresh, projectMode, gitActions }: {
   section?: CrewPanelSection
   storageKey: string
   onOpen: (repoRoot?: string, changed?: boolean) => void
   onTerminal?: () => void
   workspacePath?: string
+  projectDisplayName?: string
   onAskAgent?: (message: string) => Promise<void>
   github?: ChatChangesGitHub
   onOpenFiles?: () => void
@@ -187,6 +192,7 @@ export function ChatChangesRow({ section, storageKey, onOpen, onTerminal, worksp
   const [modeBusy, setModeBusy] = useState<'on' | 'off' | null>(null)
   const [modeError, setModeError] = useState('')
   const vh: VersionHistoryStatus | undefined = section?.version_history
+  const developerMode = projectMode?.active === true
 
   const switchProjectMode = async (next: 'on' | 'off') => {
     if (!projectMode?.onChange || modeBusy) return
@@ -195,6 +201,13 @@ export function ChatChangesRow({ section, storageKey, onOpen, onTerminal, worksp
     setModeError('')
     try {
       await projectMode.onChange(next)
+      if (next === 'on' && vh?.state === 'simple' && vh.can_write && workspacePath) {
+        await workspaceGitApi.versionHistorySettings(workspacePath, { mode: 'git' }).catch(() => undefined)
+        onRefresh?.()
+      } else if (next === 'off' && vh?.has_history_config && vh.can_write && workspacePath) {
+        await workspaceGitApi.versionHistorySettings(workspacePath, { mode: 'simple' }).catch(() => undefined)
+        onRefresh?.()
+      }
     } catch (cause) {
       setModeError(cause instanceof Error ? cause.message : 'Could not update project mode.')
     } finally {
@@ -260,8 +273,14 @@ export function ChatChangesRow({ section, storageKey, onOpen, onTerminal, worksp
   if (!section) return null
   const open = state === 'open'
 
-  // Simple Version history block for non-git folders or folders in simple Version history mode (#4941).
-  if (vh && vh.state !== 'git') {
+  // Simple Backup & history block for non-git folders or folders in simple mode (#4941).
+  // In Developer mode, show the full Git drawer instead (with Initialize Git when no repo exists yet, #5134).
+  const showBackupHistory = Boolean(
+    vh &&
+    vh.state !== 'git' &&
+    !(developerMode && (vh.state === 'off' || (vh.state === 'simple' && section.rows.length > 0))),
+  )
+  if (showBackupHistory && vh) {
     const isInactive = vh.state === 'off' || vh.state === 'blocked'
     const vhOpen = isInactive ? vhOffState === 'open' : open
     const toggleVhOpen = () => {
@@ -270,6 +289,8 @@ export function ChatChangesRow({ section, storageKey, onOpen, onTerminal, worksp
     }
     const unsaved = vh.unsaved_count ?? 0
     const pendingBackup = vh.backup_pending ?? 0
+    const vhLabel = projectDisplayName || vh.folder_name
+    const vhLatestTitle = formatHistoryTitle(vh.latest_title)
     const openHistoryPane = (tab?: 'unsaved' | 'history' | 'backup') => {
       if (onOpenVersionHistory) onOpenVersionHistory(tab)
       else onOpen(undefined, true)
@@ -280,7 +301,7 @@ export function ChatChangesRow({ section, storageKey, onOpen, onTerminal, worksp
         ? 'Off'
         : vh.backup_repo
           ? (vh.backup_paused ? 'Backup paused' : pendingBackup > 0 ? `${pendingBackup} waiting backup` : 'Backed up')
-          : `${vh.version_count} saved`
+          : `${vh.version_count} ${vh.version_count === 1 ? 'version' : 'versions'}`
 
     return <div data-testid="right-menu-version-history">
       <div className="flex items-center">
@@ -378,7 +399,7 @@ export function ChatChangesRow({ section, storageKey, onOpen, onTerminal, worksp
             <FileText className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
             <span className="min-w-0 flex-1 space-y-0.5">
               <span className="flex min-w-0 items-baseline gap-2">
-                <span className="min-w-0 flex-1 truncate text-xs font-medium">{vh.folder_name}</span>
+                <span className="min-w-0 flex-1 truncate text-xs font-medium">{vhLabel}</span>
                 <span className={`shrink-0 whitespace-nowrap text-[11px] font-medium ${unsaved > 0 ? 'text-amber-600 dark:text-amber-400' : 'text-emerald-600 dark:text-emerald-400'}`}>
                   {unsaved > 0 ? `${unsaved} unsaved` : 'All saved'}
                 </span>
@@ -386,9 +407,9 @@ export function ChatChangesRow({ section, storageKey, onOpen, onTerminal, worksp
               <span className="block truncate text-[11px] text-muted-foreground">
                 {[vh.auto_save ? 'Auto-save on' : 'Manual save', vh.latest_at ? gitAgo(vh.latest_at) : ''].filter(Boolean).join(' · ')}
               </span>
-              {vh.latest_title && (
-                <span title={vh.latest_title} className="block truncate text-[11px] italic text-muted-foreground/80">
-                  “{vh.latest_title}”
+              {vhLatestTitle && (
+                <span title={vhLatestTitle} className="block truncate text-[11px] italic text-muted-foreground/80">
+                  “{vhLatestTitle}”
                 </span>
               )}
             </span>
@@ -450,16 +471,19 @@ export function ChatChangesRow({ section, storageKey, onOpen, onTerminal, worksp
     </div>
   }
 
-  if (!section.error && !section.rows.length) return null
+  const emptyDeveloperGit = developerMode && vh?.state === 'off' && !section.rows.length && !section.error
+  if (!section.error && !section.rows.length && !emptyDeveloperGit) return null
   const stale = (repo: CrewPanelRow) => gitStaleDays(repo.fetched_at)
   const repoRow = (repo: CrewPanelRow) => {
-    return <button type="button" key={repo.id} onClick={() => onOpen(repo.path || '', Boolean(repo.changed) || !repo.path)} title={repo.changed ? `Review the edits not committed yet in ${repo.path || repo.label}` : `Open the folder ${repo.path || repo.label}`}
+    const rowLabel = !repo.path && !repo.group && projectDisplayName ? projectDisplayName : repo.label
+    const rowCommit = formatHistoryTitle(repo.commit)
+    return <button type="button" key={repo.id} onClick={() => onOpen(repo.path || '', Boolean(repo.changed) || !repo.path)} title={repo.changed ? `Review the edits not committed yet in ${repo.path || rowLabel}` : `Open the folder ${repo.path || rowLabel}`}
       className={`group/repo flex w-full min-w-0 items-start gap-2 rounded-lg py-2 pr-1.5 text-left hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${repo.group ? 'pl-5' : 'pl-1.5'}`}>
       <GitBranch className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
       <span className="min-w-0 flex-1 space-y-0.5">
         {/* Line 1: name and its state; lines 2 and 3 use the full width so names and messages are not squeezed. */}
         <span className="flex min-w-0 items-baseline gap-2">
-          <span className="min-w-0 flex-1 truncate text-xs font-medium">{repo.label}</span>
+          <span className="min-w-0 flex-1 truncate text-xs font-medium">{rowLabel}</span>
           {(repo.count || Boolean(repo.changed_files)) && <span title={[changedLabel(repo.changed_files, 'changed'), repo.count].filter(Boolean).join(' · ')} className="shrink-0 whitespace-nowrap text-[11px] text-muted-foreground">
             {repo.changed_files ? <span className="font-medium text-amber-600 underline-offset-2 group-hover/repo:underline dark:text-amber-400">{changedLabel(repo.changed_files, 'changed')}</span> : null}
             {repo.changed_files && repo.count ? ' · ' : ''}{repo.count}
@@ -469,7 +493,7 @@ export function ChatChangesRow({ section, storageKey, onOpen, onTerminal, worksp
           <span className="min-w-0 truncate">{[repo.detail, repo.commit_at ? gitAgo(repo.commit_at) : ''].filter(Boolean).join(' · ')}</span>
           {stale(repo) > 0 && <span title={`Last fetched from its remote (such as GitHub) ${stale(repo)} ${stale(repo) === 1 ? 'day' : 'days'} ago, so this may be out of date. Ask the agent to fetch to refresh it.`} className="ml-auto flex shrink-0 items-center gap-0.5 whitespace-nowrap text-amber-600 dark:text-amber-400"><Clock className="h-2.5 w-2.5" aria-hidden="true" />checked {stale(repo)}d ago</span>}
         </span>}
-        {repo.commit && <span title={repo.commit} className="block truncate text-[11px] italic text-muted-foreground/80">“{repo.commit}”</span>}
+        {rowCommit && <span title={rowCommit} className="block truncate text-[11px] italic text-muted-foreground/80">“{rowCommit}”</span>}
       </span>
       {/* A checkout with edits opens their review, so it shows a diff icon; a clean one opens its files. */}
       {repo.changed ? <FileDiff className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" aria-label="Changes" />
@@ -484,12 +508,17 @@ export function ChatChangesRow({ section, storageKey, onOpen, onTerminal, worksp
         : <span className="truncate">GitHub: Not connected</span>}
     </span>
     <span className="flex shrink-0 items-center gap-1">
-      {vh?.has_history_config && vh.can_write && workspacePath && (
+      {(vh?.has_history_config || vh?.state === 'simple') && vh.can_write && workspacePath && (
         <button
           type="button"
           data-testid="rm-vh-simple-view"
           disabled={Boolean(vhBusy)}
-          onClick={() => void runVhAction('simple', async () => { await workspaceGitApi.versionHistorySettings(workspacePath, { mode: 'simple' }) })}
+          onClick={() => void runVhAction('simple', async () => {
+            await workspaceGitApi.versionHistorySettings(workspacePath, { mode: 'simple' })
+            if (projectMode?.onChange && projectMode.active) {
+              await projectMode.onChange('off')
+            }
+          })}
           className="rounded px-1.5 py-0.5 text-[11px] font-medium text-primary hover:bg-background/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
         >Simple view</button>
       )}
@@ -505,7 +534,7 @@ export function ChatChangesRow({ section, storageKey, onOpen, onTerminal, worksp
     rows.push(repoRow(repo))
   })
   // The Git line shows or hides the list; its arrow only shows which. The changed count next to it opens the review.
-  const detail = section.detail || (section.error ? 'Unavailable' : '')
+  const detail = emptyDeveloperGit ? 'No repo' : (section.detail || (section.error ? 'Unavailable' : ''))
   const changed = changedLabel(section.changed, 'changed files')
   // The terminal sits on the Git line (owner, 20 Nov: "it should be in the git row only"), not as a row of its own.
   return <div>
@@ -523,6 +552,38 @@ export function ChatChangesRow({ section, storageKey, onOpen, onTerminal, worksp
     {open && section.file_limit?.over && <FileLimitBox key={`${section.file_limit.checked_at}:${section.file_limit.can_fix}`} limit={section.file_limit} workspacePath={workspacePath} onAskAgent={onAskAgent} onOpenFolder={path => onOpen(path, false)} />}
     {open && githubStrip}
     {open && gitActions}
+    {open && emptyDeveloperGit && (
+      <div data-testid="rm-git-empty" className="ml-3 mt-1 space-y-2 rounded-lg border border-border bg-background/60 p-2 text-xs">
+        <p className="text-[11px] leading-4 text-muted-foreground">
+          No Git repository in this folder yet.
+        </p>
+        <div className="flex flex-wrap items-center gap-1.5">
+          {vh?.can_write && workspacePath && (
+            <button
+              type="button"
+              data-testid="rm-git-init"
+              disabled={Boolean(vhBusy)}
+              onClick={() => void runVhAction('git-init', async () => {
+                await workspaceGitApi.versionHistoryInit(workspacePath)
+                await workspaceGitApi.versionHistorySettings(workspacePath, { mode: 'git' })
+              }, 'Git repository initialized.')}
+              className="rounded-md bg-primary px-2 py-0.5 text-[11px] font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50"
+            >
+              {vhBusy === 'git-init' ? 'Initializing…' : 'Initialize Git'}
+            </button>
+          )}
+          {onOpenFiles && (
+            <button
+              type="button"
+              onClick={onOpenFiles}
+              className="rounded-md border border-border bg-background px-2 py-0.5 text-[11px] hover:bg-muted"
+            >Open files</button>
+          )}
+        </div>
+        {vhNote && <p role={vhNote.failed ? 'alert' : 'status'} className={`text-[11px] ${vhNote.failed ? 'text-destructive' : 'text-emerald-600 dark:text-emerald-400'}`}>{vhNote.text}</p>}
+        {renderProjectModeRow()}
+      </div>
+    )}
     {open && rows.length > 0 && <div className="mt-1 space-y-0.5 pl-3">{rows}</div>}
   </div>
 }

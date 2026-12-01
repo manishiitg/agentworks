@@ -33,7 +33,7 @@ const startedFrom = (message?: { text: string; at?: string }) => {
 
 const iconButton = 'rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
 
-type ReviewProps = { projectHistory?: boolean; initialCheckoutId?: string; initialRepoRoot?: string; initialHistoryTab?: 'unsaved' | 'history' | 'backup'; toolbar?: ReactNode; reply?: ReplyFileChangesRef; allChat?: boolean; outsideGit?: boolean; workspacePath: string; sessionId: string; tabId: string; onBrowse: () => void; onAsk?: (message: string) => void | Promise<unknown> }
+type ReviewProps = { projectHistory?: boolean; initialCheckoutId?: string; initialRepoRoot?: string; initialHistoryTab?: 'unsaved' | 'history' | 'backup'; projectDisplayName?: string; developerToolsActive?: boolean; onSwitchDeveloperMode?: (mode: 'on' | 'off') => Promise<unknown>; toolbar?: ReactNode; reply?: ReplyFileChangesRef; allChat?: boolean; outsideGit?: boolean; workspacePath: string; sessionId: string; tabId: string; onBrowse: () => void; onAsk?: (message: string) => void | Promise<unknown> }
 
 /** Mounted with an account/server/chat key by its owner. A folder holding Git
  * repositories is reviewed with Git (This chat, Not committed or Branch), or
@@ -147,10 +147,11 @@ function CheckoutFileReview(props: ReviewProps) {
   </section>
 
   const rootRepo = repos.find(r => r.root === '')
-  if (vhStatus?.state === 'simple' && rootRepo && !props.outsideGit) {
+  if (vhStatus?.state === 'simple' && rootRepo && !props.outsideGit && !props.developerToolsActive) {
     return (
       <VersionHistoryPanel
         workspacePath={props.workspacePath}
+        projectDisplayName={props.projectDisplayName}
         sessionId={props.sessionId}
         tabId={props.tabId}
         repo={rootRepo}
@@ -160,6 +161,7 @@ function CheckoutFileReview(props: ReviewProps) {
           setVhStatus(next)
           if (next.state !== 'simple') setRevision(v => v + 1)
         }}
+        onSwitchToDeveloperMode={props.onSwitchDeveloperMode ? () => props.onSwitchDeveloperMode!('on') : undefined}
         onRefresh={() => setRevision(value => value + 1)}
         onBrowse={props.onBrowse}
         renderChat={bar => <SnapshotReview {...props} allChat bar={bar} />}
@@ -167,10 +169,13 @@ function CheckoutFileReview(props: ReviewProps) {
     )
   }
 
-  const switchToSimple = vhStatus?.has_history_config && vhStatus.can_write
+  const switchToSimple = (vhStatus?.has_history_config || vhStatus?.state === 'simple') && vhStatus.can_write
     ? async () => {
         const res = await workspaceGitApi.versionHistorySettings(props.workspacePath, { mode: 'simple' })
         if (res.version_history) setVhStatus(res.version_history)
+        if (props.onSwitchDeveloperMode && props.developerToolsActive) {
+          await props.onSwitchDeveloperMode('off')
+        }
         setRevision(value => value + 1)
       }
     : undefined
