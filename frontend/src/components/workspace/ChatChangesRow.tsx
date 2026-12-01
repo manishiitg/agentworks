@@ -301,7 +301,7 @@ export function ChatChangesRow({ section, storageKey, onOpen, onTerminal, worksp
         ? 'Off'
         : vh.backup_repo
           ? (vh.backup_paused ? 'Backup paused' : pendingBackup > 0 ? `${pendingBackup} waiting backup` : 'Backed up')
-          : `${vh.version_count} ${vh.version_count === 1 ? 'version' : 'versions'}`
+          : 'Local only'
 
     return <div data-testid="right-menu-version-history">
       <div className="flex items-center">
