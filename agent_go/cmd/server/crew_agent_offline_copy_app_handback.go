@@ -213,6 +213,12 @@ func crewOfflineAppReturnsAcceptedInFile(fullPath, user, sessionID, text, receip
 }
 
 func syncCrewOfflineAppReturns(ctx context.Context, user string, c desktopConnection, route string, record ProductConversationRecord, history []llmtypes.MessageContent) error {
+	return syncCrewOfflineAppReturnsLazy(ctx, user, c, route, record, func() ([]llmtypes.MessageContent, error) {
+		return history, nil
+	})
+}
+
+func syncCrewOfflineAppReturnsLazy(ctx context.Context, user string, c desktopConnection, route string, record ProductConversationRecord, loadHistory func() ([]llmtypes.MessageContent, error)) error {
 	path, err := crewOfflineAppReturnsPath(user, record)
 	if err != nil {
 		return err
@@ -223,7 +229,14 @@ func syncCrewOfflineAppReturns(ctx context.Context, user string, c desktopConnec
 		return err
 	}
 	text := crewOfflineAppReturnsText(state.Records)
-	accepted := crewOfflineAppReturnsAccepted(history, text)
+	accepted := false
+	if text != "" {
+		history, loadErr := loadHistory()
+		if loadErr != nil {
+			return loadErr
+		}
+		accepted = crewOfflineAppReturnsAccepted(history, text)
+	}
 	if accepted {
 		ids := make([]string, 0, len(state.Records))
 		for _, r := range state.Records {

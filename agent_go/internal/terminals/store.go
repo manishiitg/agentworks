@@ -489,6 +489,16 @@ func (s *Store) sessionHasBusyCodingTmux(sessionID string, mainOnly bool) bool {
 	return false
 }
 
+func snapshotHasRetainedCodingTmux(snapshot Snapshot) bool {
+	// Active describes the logical agent turn, not the lifetime of the
+	// retained CLI process. A normal streaming_end settles the turn with
+	// Active=false while deliberately leaving ProcessState="live" so the
+	// same tmux can accept a follow-up. Requiring Active here made every
+	// successfully completed Claude/Codex turn look as if its tmux vanished.
+	return strings.TrimSpace(snapshot.TmuxSession) != "" &&
+		(snapshot.Active || strings.EqualFold(strings.TrimSpace(snapshot.ProcessState), "live"))
+}
+
 // SessionHasRetainedCodingTmux reports whether this session still has a live
 // tmux-backed coding-agent pane. This intentionally does not inspect "busy"
 // text: an idle retained CLI can still hold agent context, accept the next user
@@ -498,18 +508,35 @@ func (s *Store) SessionHasRetainedCodingTmux(sessionID string) bool {
 	if s == nil || sessionID == "" {
 		return false
 	}
-	for _, snapshot := range s.ListRaw(sessionID) {
-		// Active describes the logical agent turn, not the lifetime of the
-		// retained CLI process. A normal streaming_end settles the turn with
-		// Active=false while deliberately leaving ProcessState="live" so the
-		// same tmux can accept a follow-up. Requiring Active here made every
-		// successfully completed Claude/Codex turn look as if its tmux vanished.
-		if strings.TrimSpace(snapshot.TmuxSession) != "" &&
-			(snapshot.Active || strings.EqualFold(strings.TrimSpace(snapshot.ProcessState), "live")) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	for terminalID := range s.bySession[sessionID] {
+		if snapshot, ok := s.byID[terminalID]; ok && snapshotHasRetainedCodingTmux(snapshot) {
 			return true
 		}
 	}
 	return false
+}
+
+// RetainedCodingTmuxSessions returns the set of session IDs that currently have
+// a live tmux-backed coding-agent pane in a single shared read lock pass without
+// copying terminal scrollback buffers.
+func (s *Store) RetainedCodingTmuxSessions() map[string]bool {
+	if s == nil {
+		return nil
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := make(map[string]bool, len(s.bySession))
+	for sessionID, terminals := range s.bySession {
+		for terminalID := range terminals {
+			if snapshot, ok := s.byID[terminalID]; ok && snapshotHasRetainedCodingTmux(snapshot) {
+				out[sessionID] = true
+				break
+			}
+		}
+	}
+	return out
 }
 
 func (s *Store) Get(terminalID string) (Snapshot, bool) {

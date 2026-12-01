@@ -13,6 +13,7 @@ import (
 	"path"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/sync/singleflight"
@@ -191,7 +192,71 @@ func (api *StreamingAPI) dashboardTarget(ctx context.Context, claims *UserClaims
 	}
 	return dashboardTarget{Root: clean, Kind: kind, ID: manifest.ID, Title: manifest.Label, Edit: (access == WorkflowAccessOwner || access == WorkflowAccessWrite) && userAccessForClaims(claims).CanEdit}, nil
 }
-var dashboardListFlight singleflight.Group
+const (
+	dashboardListCacheTTL        = 20 * time.Second
+	dashboardListCacheMaxEntries = 512
+)
+
+type dashboardListCacheEntry struct {
+	root    string
+	apiURL  string
+	result  dashboards.Result
+	err     error
+	expires time.Time
+}
+
+var (
+	dashboardListFlight singleflight.Group
+	dashboardListCache  = struct {
+		mu      sync.RWMutex
+		entries map[string]dashboardListCacheEntry
+		rootGen map[string]uint64 // apiURL + "\x00" + root -> generation
+	}{
+		entries: map[string]dashboardListCacheEntry{},
+		rootGen: map[string]uint64{},
+	}
+)
+
+func dashboardListRootKey(apiURL, root string) string {
+	return apiURL + "\x00" + strings.Trim(path.Clean("/"+strings.TrimSpace(root)), "/")
+}
+
+func dashboardListRootGen(apiURL, root string) uint64 {
+	key := dashboardListRootKey(apiURL, root)
+	dashboardListCache.mu.RLock()
+	gen := dashboardListCache.rootGen[key]
+	dashboardListCache.mu.RUnlock()
+	return gen
+}
+
+func invalidateDashboardListCache(apiURL, root string) {
+	cleanRoot := strings.Trim(path.Clean("/"+strings.TrimSpace(root)), "/")
+	rootKey := apiURL + "\x00" + cleanRoot
+	dashboardListCache.mu.Lock()
+	dashboardListCache.rootGen[rootKey]++
+	for k, entry := range dashboardListCache.entries {
+		if entry.apiURL == apiURL && (cleanRoot == "" || entry.root == cleanRoot) {
+			delete(dashboardListCache.entries, k)
+		}
+	}
+	dashboardListCache.mu.Unlock()
+}
+
+func invalidateDashboardListCacheForPath(clean string, folder bool) {
+	if !folder && !liveFeedReportPath(clean) && !strings.Contains(clean, "/"+dashboards.Prefix) && !strings.Contains(clean, "/.agentworks/") {
+		return
+	}
+	dashboardListCache.mu.Lock()
+	for rootKey := range dashboardListCache.rootGen {
+		dashboardListCache.rootGen[rootKey]++
+	}
+	for k, entry := range dashboardListCache.entries {
+		if folder || clean == "" || entry.root == "" || strings.HasPrefix(clean, entry.root+"/") || clean == entry.root {
+			delete(dashboardListCache.entries, k)
+		}
+	}
+	dashboardListCache.mu.Unlock()
+}
 
 func cloneDashboardResult(in dashboards.Result) dashboards.Result {
 	if in.Dashboards != nil {
@@ -209,14 +274,58 @@ func dashboardWorkspaceRequest(ctx context.Context, req dashboards.Request) (das
 			req.Root = publication.sourceRoot()
 		}
 	}
+	apiURL := getWorkspaceAPIURL()
 	if isMut || (req.Action != "list" && req.Action != "has_published") || req.Guard != nil {
+		if isMut || (req.Action != "get" && req.Action != "resolve" && req.Action != "list" && req.Action != "has_published") {
+			invalidateDashboardListCache(apiURL, req.Root)
+			defer invalidateDashboardListCache(apiURL, req.Root)
+		}
 		return dashboardWorkspaceRequestUncached(ctx, req)
 	}
-	flightKey := getWorkspaceAPIURL() + "\x00" + req.Action + "\x00" + req.Root + "\x00" + strconv.FormatBool(req.IncludeDraft)
+	cleanRoot := strings.Trim(path.Clean("/"+strings.TrimSpace(req.Root)), "/")
+	flightKey := apiURL + "\x00" + req.Action + "\x00" + cleanRoot + "\x00" + strconv.FormatBool(req.IncludeDraft)
+	now := time.Now()
+	dashboardListCache.mu.RLock()
+	if entry, ok := dashboardListCache.entries[flightKey]; ok && now.Before(entry.expires) {
+		dashboardListCache.mu.RUnlock()
+		if entry.err != nil {
+			return dashboards.Result{}, entry.err
+		}
+		return cloneDashboardResult(entry.result), nil
+	}
+	dashboardListCache.mu.RUnlock()
+
+	gen := dashboardListRootGen(apiURL, cleanRoot)
 	ch := dashboardListFlight.DoChan(flightKey, func() (any, error) {
 		fetchCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
 		defer cancel()
-		return dashboardWorkspaceRequestUncached(fetchCtx, req)
+		res, err := dashboardWorkspaceRequestUncached(fetchCtx, req)
+		if err == nil || wf.StatusCode(err) == http.StatusNotFound {
+			storeNow := time.Now()
+			rootKey := dashboardListRootKey(apiURL, cleanRoot)
+			dashboardListCache.mu.Lock()
+			if dashboardListCache.rootGen[rootKey] == gen {
+				if len(dashboardListCache.entries) >= dashboardListCacheMaxEntries {
+					for k, e := range dashboardListCache.entries {
+						if !storeNow.Before(e.expires) {
+							delete(dashboardListCache.entries, k)
+						}
+					}
+					if len(dashboardListCache.entries) >= dashboardListCacheMaxEntries {
+						clear(dashboardListCache.entries)
+					}
+				}
+				dashboardListCache.entries[flightKey] = dashboardListCacheEntry{
+					root:    cleanRoot,
+					apiURL:  apiURL,
+					result:  cloneDashboardResult(res),
+					err:     err,
+					expires: storeNow.Add(dashboardListCacheTTL),
+				}
+			}
+			dashboardListCache.mu.Unlock()
+		}
+		return res, err
 	})
 	select {
 	case <-ctx.Done():

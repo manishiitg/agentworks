@@ -92,6 +92,10 @@ func (api *StreamingAPI) syncCrewOfflineAppProjectNow(ctx context.Context, user,
 // the record changed again meanwhile.
 var crewOfflineAppProjectJobs sync.Map // project -> *crewOfflineAppJob
 
+// crewOfflineAppProjectDebounce coalesces rapid bursts of team.changed relay events into one project scan
+// while keeping synchronous syncCrewOfflineAppProjectNow calls immediate.
+var crewOfflineAppProjectDebounce = 5 * time.Second
+
 // queueCrewOfflineAppProject brings this Mac Crew's shared chats up to date on the server after its Team record
 // changed. A chat that just became Full chat was never sent (a copy only followed a finished turn), so Fork refused
 // it as "not on the server yet" until the agent next answered. Unshared chats cost one status call each.
@@ -108,6 +112,12 @@ func (api *StreamingAPI) queueCrewOfflineAppProject(user, project string) {
 	}
 	go func() {
 		for {
+			if crewOfflineAppProjectDebounce > 0 {
+				time.Sleep(crewOfflineAppProjectDebounce)
+				crewOfflineAppJobs.Lock()
+				job.again = false
+				crewOfflineAppJobs.Unlock()
+			}
 			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
 			err := api.syncCrewOfflineAppProjectNow(ctx, user, project)
 			cancel()
@@ -238,23 +248,51 @@ func (api *StreamingAPI) syncCrewOfflineAppTurn(ctx context.Context, user, sessi
 	if err != nil || !found || roots.Owner != user {
 		return fmt.Errorf("source project ownership changed")
 	}
-	stage = "saved_history"
-	raw, err := ReadChatHistoryConversation(user, session, workspace)
-	if err != nil {
-		return err
+	var (
+		historyLoaded bool
+		cachedHistory []llmtypes.MessageContent
+	)
+	loadHistory := func() ([]llmtypes.MessageContent, error) {
+		if historyLoaded {
+			return cachedHistory, nil
+		}
+		raw, rErr := ReadChatHistoryConversation(user, session, workspace)
+		if rErr != nil {
+			return nil, rErr
+		}
+		var saved struct {
+			UserID  string                    `json:"user_id"`
+			Session string                    `json:"session_id"`
+			History []llmtypes.MessageContent `json:"conversation_history"`
+		}
+		if json.Unmarshal(raw, &saved) != nil || saved.UserID != user || saved.Session != session {
+			return nil, fmt.Errorf("source history owner changed")
+		}
+		cachedHistory = saved.History
+		historyLoaded = true
+		return cachedHistory, nil
 	}
-	var saved struct {
-		UserID  string                    `json:"user_id"`
-		Session string                    `json:"session_id"`
-		History []llmtypes.MessageContent `json:"conversation_history"`
-	}
-	if json.Unmarshal(raw, &saved) != nil || saved.UserID != user || saved.Session != session {
-		return fmt.Errorf("source history owner changed")
-	}
+	sourceStamp, hasStamp := StatChatHistoryConversation(user, session, workspace)
 	stage = "portable_journal"
-	path, err := crewOfflineAppJournal(roots, record, saved.History)
-	if err != nil {
-		return err
+	var path string
+	var unchanged bool
+	if !reset && hasStamp {
+		path, unchanged, err = crewOfflineAppJournalIfUnchanged(roots, record, sourceStamp)
+		if err != nil {
+			return err
+		}
+	}
+	if !unchanged {
+		stage = "saved_history"
+		history, hErr := loadHistory()
+		if hErr != nil {
+			return hErr
+		}
+		stage = "portable_journal"
+		path, err = crewOfflineAppJournalWithStamp(roots, record, history, sourceStamp)
+		if err != nil {
+			return err
+		}
 	}
 	file, err := os.Open(path)
 	if err != nil {
@@ -306,9 +344,9 @@ func (api *StreamingAPI) syncCrewOfflineAppTurn(ctx context.Context, user, sessi
 			return err
 		}
 	}
-	log.Printf("[AGENT_OFFLINE_COPY] project=%s agent=%s session=%s event=synced revision=%d offset=%d", pair.PeerProjectID, status.Agent, session, cursor.Revision, cursor.Offset)
+	log.Printf("[AGENT_OFFLINE_COPY] project=%s agent=%s session=%s event=synced revision=%d offset=%d unchanged=%t", pair.PeerProjectID, status.Agent, session, cursor.Revision, cursor.Offset, unchanged)
 	stage = "handback"
-	return syncCrewOfflineAppReturns(ctx, user, connection, route, record, saved.History)
+	return syncCrewOfflineAppReturnsLazy(ctx, user, connection, route, record, loadHistory)
 }
 
 func crewOfflineFileTailHash(file *os.File, offset int64) (string, error) {
