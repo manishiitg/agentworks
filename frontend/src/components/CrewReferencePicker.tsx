@@ -12,7 +12,6 @@ import { isPlainPickerKey } from '../utils/composerReferences'
 import { normalizeWorkspacePath } from '../utils/workspacePathUtils'
 
 type ReferenceSectionKey = 'this_project' | 'team' | 'linked' | 'projects'
-type PickerFilterTab = 'all' | 'agents' | 'projects'
 
 export interface CrewReference {
   presetId: string
@@ -29,7 +28,8 @@ export interface CrewReference {
   linked?: boolean
   online?: boolean
   hidden?: boolean
-  searchText?: string
+  /** Extra identity strings matched during search (e.g. teammate owner, linked project name, renamed project title). */
+  matchAliases?: string[]
   /** The person's own AgentWorks (server role "agentworks"): own icon, listed first. */
   agentWorks?: boolean
 }
@@ -143,20 +143,12 @@ function buildDirectoryItems(
     }
 
     const badge = row.hidden ? 'Hidden' : section === 'team' && owner ? owner : undefined
-    const searchText = [
-      label,
-      owner,
-      teamName,
-      crewName,
-      purpose,
-      row.group || '',
-      row.parent || '',
-      row.agent_name || '',
-      target,
-    ]
-      .filter(Boolean)
-      .join(' ')
-      .toLowerCase()
+    const matchAliases: string[] = []
+    if (section === 'team' && owner && !row.yours) {
+      matchAliases.push(owner)
+    } else if (section === 'linked' && crewName) {
+      matchAliases.push(crewName)
+    }
 
     agents.push({
       presetId: `agent:${target}`,
@@ -169,13 +161,19 @@ function buildDirectoryItems(
       badge,
       online: row.online === true,
       hidden: row.hidden === true,
-      searchText,
+      matchAliases,
     })
   }
 
   // Within each agent section: online first, then alphabetical.
+  const sectionRank: Record<ReferenceSectionKey, number> = {
+    this_project: 0,
+    team: 1,
+    linked: 2,
+    projects: 3,
+  }
   agents.sort((a, b) => {
-    if (a.section !== b.section) return 0
+    if (a.section !== b.section) return sectionRank[a.section] - sectionRank[b.section]
     if (Boolean(a.online) !== Boolean(b.online)) return a.online ? -1 : 1
     return a.label.localeCompare(b.label)
   })
@@ -183,21 +181,70 @@ function buildDirectoryItems(
   return { agents, linkedCrewIds }
 }
 
-function sortByMatchRank(items: CrewReference[], query: string): CrewReference[] {
-  return [...items].sort((a, b) => {
-    const aLabel = a.label.toLowerCase()
-    const bLabel = b.label.toLowerCase()
-    const aExact = aLabel === query
-    const bExact = bLabel === query
-    if (aExact !== bExact) return aExact ? -1 : 1
-    const aStarts = aLabel.startsWith(query)
-    const bStarts = bLabel.startsWith(query)
-    if (aStarts !== bStarts) return aStarts ? -1 : 1
-    if (a.kind === 'agent' && b.kind === 'agent' && Boolean(a.online) !== Boolean(b.online)) {
-      return a.online ? -1 : 1
-    }
-    return a.label.localeCompare(b.label)
-  })
+function normalizeCompact(value: string): string {
+  return value.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '')
+}
+
+function tokenizeQuery(query: string): string[] {
+  return query
+    .toLowerCase()
+    .split(/[-_:\s]+/)
+    .filter(Boolean)
+}
+
+function matchScoreForText(text: string, query: string, compactQuery: string, queryTokens: string[]): number {
+  const lower = text.toLowerCase().trim()
+  if (!lower) return 0
+  if (lower === query) return 5
+  if (lower.startsWith(query)) return 4
+  const words = lower.split(/[^\p{L}\p{N}]+/u).filter(Boolean)
+  if (words.some(word => word.startsWith(query))) return 3
+  if (lower.includes(query)) return 2
+  if (queryTokens.length > 1 && queryTokens.every(token => lower.includes(token))) return 2
+  if (compactQuery.length >= 2) {
+    const compact = normalizeCompact(lower)
+    if (compact.startsWith(compactQuery)) return 2
+    if (compact.includes(compactQuery)) return 1
+  }
+  return 0
+}
+
+function matchItemScore(item: CrewReference, query: string, compactQuery: string, queryTokens: string[]): number {
+  const labelScore = matchScoreForText(item.label, query, compactQuery, queryTokens)
+  if (labelScore > 0) return labelScore * 10
+  if (!item.matchAliases?.length) return 0
+  let bestAlias = 0
+  for (const alias of item.matchAliases) {
+    bestAlias = Math.max(bestAlias, matchScoreForText(alias, query, compactQuery, queryTokens))
+  }
+  if (bestAlias > 0) return bestAlias
+  if (queryTokens.length > 1) {
+    const combined = `${item.label} ${item.matchAliases.join(' ')}`.toLowerCase()
+    if (queryTokens.every(token => combined.includes(token))) return 1
+  }
+  return 0
+}
+
+function sortScoredItems(scored: Array<{ item: CrewReference; score: number }>): CrewReference[] {
+  return scored
+    .sort((a, b) => {
+      if (a.score !== b.score) return b.score - a.score
+      if (a.item.kind === 'agent' && b.item.kind === 'agent' && Boolean(a.item.online) !== Boolean(b.item.online)) {
+        return a.item.online ? -1 : 1
+      }
+      return a.item.label.localeCompare(b.item.label)
+    })
+    .map(entry => entry.item)
+}
+
+function isCtrlNavKey(event: KeyboardEvent): 'down' | 'up' | null {
+  if (event.isComposing || event.keyCode === 229 || !event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) {
+    return null
+  }
+  const key = event.key.toLowerCase()
+  if (key === 'n') return 'down'
+  if (key === 'p') return 'up'
+  return null
 }
 
 export interface CrewReferencePickerHandle {
@@ -241,7 +288,6 @@ export function CrewReferencePicker({
 }: CrewReferencePickerProps) {
   const rowID = (item: CrewReference) => `${listId}-${encodeURIComponent(referenceRowKey(item))}`
   const [selectedPresetId, setSelectedPresetId] = useState<string | null>(null)
-  const [filterTab, setFilterTab] = useState<PickerFilterTab>('all')
   const listRef = useRef<HTMLDivElement>(null)
   const userID = useAuthStore(state => state.user?.id)
   const workspaceID = useWorkspaceConnectionStore(state => state.activeWorkspaceId)
@@ -250,11 +296,7 @@ export function CrewReferencePicker({
 
   useLayoutEffect(() => {
     setSelectedPresetId(null)
-  }, [isOpen, searchQuery, scopeKey, filterTab])
-
-  useLayoutEffect(() => {
-    if (!isOpen) setFilterTab('all')
-  }, [isOpen])
+  }, [isOpen, searchQuery, scopeKey])
 
   const [referenceResult, setReferenceResult] = useState<{
     scopeKey: string
@@ -304,10 +346,12 @@ export function CrewReferencePicker({
         ? projRes.value.map(crew => {
             const label = crew.identity?.name?.trim() || crew.title
             const agentWorks = isOwnAgentWorks(crew)
+            const alternateTitle = !agentWorks && label !== crew.title ? crew.title : undefined
             return {
               presetId: `crew:${crew.id}`,
               label,
-              secondaryLabel: agentWorks ? AGENTWORKS_SUBTITLE : label === crew.title ? undefined : crew.title,
+              secondaryLabel: agentWorks ? AGENTWORKS_SUBTITLE : alternateTitle,
+              matchAliases: alternateTitle ? [alternateTitle] : [],
               agentWorks,
               workspacePath: crew.workspacePath,
               kind: 'project',
@@ -351,48 +395,43 @@ export function CrewReferencePicker({
   const query = searchQuery.toLowerCase().trim()
 
   const { groups, flatItems } = useMemo(() => {
-    const matchesProject = (project: CrewReference) => {
-      if (!query) return true
-      return (
-        project.label.toLowerCase().includes(query) ||
-        !!project.secondaryLabel?.toLowerCase().includes(query) ||
-        project.workspacePath.toLowerCase().includes(query)
-      )
-    }
-    const matchesAgent = (agent: CrewReference) => {
-      if (agent.hidden && !query) return false
-      if (!query) return true
-      return (
-        agent.label.toLowerCase().includes(query) ||
-        !!agent.secondaryLabel?.toLowerCase().includes(query) ||
-        !!agent.searchText?.includes(query)
-      )
-    }
-
-    const filteredAgents = filterTab === 'projects' ? [] : allAgents.filter(matchesAgent)
-    const filteredProjects = filterTab === 'agents' ? [] : allProjects.filter(matchesProject)
+    const compactQuery = query ? normalizeCompact(query) : ''
+    const queryTokens = query ? tokenizeQuery(query) : []
 
     const builtGroups: Array<{ key: ReferenceSectionKey; title: string; items: CrewReference[] }> = []
     const builtFlat: CrewReference[] = []
 
     for (const section of SECTION_ORDER) {
-      let rows =
+      const candidates =
         section.key === 'projects'
-          ? filteredProjects
-          : filteredAgents.filter(item => item.section === section.key)
-      if (rows.length === 0) continue
-      if (query) rows = sortByMatchRank(rows, query)
+          ? allProjects
+          : allAgents.filter(item => item.section === section.key && (!item.hidden || !!query))
+      if (candidates.length === 0) continue
+
+      let rows: CrewReference[]
+      if (!query) {
+        rows = candidates
+      } else {
+        const scored: Array<{ item: CrewReference; score: number }> = []
+        for (const item of candidates) {
+          const score = matchItemScore(item, query, compactQuery, queryTokens)
+          if (score > 0) scored.push({ item, score })
+        }
+        if (scored.length === 0) continue
+        rows = sortScoredItems(scored)
+      }
+
       builtGroups.push({ key: section.key, title: section.title, items: rows })
       builtFlat.push(...rows)
     }
 
     return { groups: builtGroups, flatItems: builtFlat }
-  }, [allAgents, allProjects, filterTab, query])
+  }, [allAgents, allProjects, query])
 
-  // Keep an explicit selection by item key when the refreshed list arrives,
-  // and auto-select the sole visible match so pressing Enter selects it directly.
+  // Always highlight the top visible match so Enter / Tab select immediately
+  // and arrow keys (or Ctrl+N / Ctrl+P) move straight down the list.
   const explicitIndex = flatItems.findIndex(item => referenceRowKey(item) === selectedPresetId)
-  const selectedIndex = explicitIndex >= 0 ? explicitIndex : flatItems.length === 1 ? 0 : -1
+  const selectedIndex = explicitIndex >= 0 ? explicitIndex : flatItems.length > 0 ? 0 : -1
   const selectedItem = flatItems[selectedIndex]
   const activeOption = isOpen && selectedItem ? rowID(selectedItem) : undefined
   useLayoutEffect(() => {
@@ -407,30 +446,32 @@ export function CrewReferencePicker({
   const status = referenceResult?.scopeKey === scopeKey ? referenceResult?.status : undefined
   const loadingReferences = !status || status === 'loading'
   const loadError = status === 'error'
-  const nothingMatches = isOpen && !loadError && !loadingReferences && !!query && filterTab === 'all' && flatItems.length === 0
+  const nothingMatches = isOpen && !loadError && !loadingReferences && !!query && flatItems.length === 0
 
-  // Only consume a key from the composer when it does something in the picker.
-  // Enter with no explicit selection still sends the person's draft as written;
-  // Tab picks the highlighted item or the top visible match for fast selection.
+  // Keyboard-first picker: Enter / Tab pick the active row, arrows & Ctrl+N/P
+  // wrap through matches, and Escape dismisses without editing the draft.
   useImperativeHandle(ref, () => ({
     handleKeyDown(event) {
-      if (!isOpen || nothingMatches || !isPlainPickerKey(event)) return false
+      if (!isOpen || nothingMatches) return false
+      const ctrlNav = isCtrlNavKey(event)
+      if (ctrlNav && flatItems.length > 0) {
+        const delta = ctrlNav === 'down' ? 1 : -1
+        const next = selectedIndex < 0 ? 0 : (selectedIndex + delta + flatItems.length) % flatItems.length
+        setSelectedPresetId(referenceRowKey(flatItems[next]))
+        return true
+      }
+      if (!isPlainPickerKey(event)) return false
       if (event.key === 'Escape') {
         onClose()
         return true
       }
-      if (event.key === 'Tab' && flatItems.length > 0) {
-        onSelectCrew(selectedItem ?? flatItems[0])
-        return true
-      }
-      if (event.key === 'Enter' && selectedItem) {
+      if ((event.key === 'Enter' || event.key === 'Tab') && selectedItem) {
         onSelectCrew(selectedItem)
         return true
       }
-      if ((event.key === 'ArrowDown' || event.key === 'ArrowUp') && flatItems.length) {
-        const down = event.key === 'ArrowDown'
-        const last = flatItems.length - 1
-        const next = selectedIndex < 0 ? (down ? 0 : last) : Math.max(0, Math.min(last, selectedIndex + (down ? 1 : -1)))
+      if ((event.key === 'ArrowDown' || event.key === 'ArrowUp') && flatItems.length > 0) {
+        const delta = event.key === 'ArrowDown' ? 1 : -1
+        const next = selectedIndex < 0 ? 0 : (selectedIndex + delta + flatItems.length) % flatItems.length
         setSelectedPresetId(referenceRowKey(flatItems[next]))
         return true
       }
@@ -452,41 +493,9 @@ export function CrewReferencePicker({
       style={{ bottom: `${position.bottom}px`, left: `${position.left}px` }}
     >
       {/* Header */}
-      <div className="px-3 py-2 border-b border-border bg-secondary flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2 min-w-0">
-          <Layers className="w-4 h-4 text-muted-foreground shrink-0" />
-          <span className="text-sm font-medium truncate">References</span>
-        </div>
-        {hasAnyAgents && (
-          <div className="inline-flex items-center gap-0.5 rounded-md border border-border bg-background p-0.5 shrink-0" role="tablist" aria-label="Filter references">
-            {(
-              [
-                { id: 'all', label: 'All' },
-                { id: 'agents', label: 'Agents' },
-                { id: 'projects', label: 'Projects' },
-              ] as Array<{ id: PickerFilterTab; label: string }>
-            ).map(tab => {
-              const active = filterTab === tab.id
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={active}
-                  onMouseDown={e => e.preventDefault()}
-                  onClick={() => setFilterTab(tab.id)}
-                  className={`rounded px-2 py-0.5 text-[11px] transition-colors ${
-                    active
-                      ? 'bg-card text-foreground font-medium shadow-sm'
-                      : 'text-muted-foreground hover:text-foreground'
-                  }`}
-                >
-                  {tab.label}
-                </button>
-              )
-            })}
-          </div>
-        )}
+      <div className="px-3 py-2 border-b border-border bg-secondary flex items-center gap-2">
+        <Layers className="w-4 h-4 text-muted-foreground shrink-0" />
+        <span className="text-sm font-medium truncate">References</span>
       </div>
 
       {/* List */}
@@ -497,9 +506,7 @@ export function CrewReferencePicker({
               ? 'Loading references… You can still send.'
               : loadError
                 ? 'Could not load references. You can still send.'
-                : filterTab === 'agents'
-                  ? (query ? 'No matching agents. Try All or Projects.' : 'No reachable agents here yet.')
-                  : (query ? 'No matching projects. Try All or Agents.' : 'No available projects. You can still send.')}
+                : 'No available references. You can still send.'}
           </div>
         ) : (
           groups.map((group, groupIndex) => (
@@ -589,6 +596,9 @@ export function CrewReferencePicker({
                         <div className="truncate text-xs text-muted-foreground">{item.secondaryLabel}</div>
                       )}
                     </div>
+                    {isSelected && (
+                      <span className="shrink-0 text-[11px] font-medium text-primary/80">↵</span>
+                    )}
                   </div>
                 )
               })}
@@ -604,7 +614,7 @@ export function CrewReferencePicker({
 
       {/* Footer */}
       <div className="px-3 py-2 border-t border-border bg-secondary text-xs text-muted-foreground">
-        ↑↓ choose · Tab pick top · Enter to {selectedItem ? 'select' : 'send'} · Esc to close
+        ↑↓ move · Enter / Tab select · Esc close
       </div>
     </div>
   )
