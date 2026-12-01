@@ -18,7 +18,7 @@ import (
 
 	"golang.org/x/sync/singleflight"
 
-	workshop "github.com/manishiitg/coding-agent-loop/agent_go/pkg/orchestrator/agents/workflow/step_based_workflow"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/dashboardvalidation"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/workspace"
 	"github.com/manishiitg/coding-agent-loop/workspace/dashboards"
 	wf "github.com/manishiitg/coding-agent-loop/workspace/workflowfiles"
@@ -403,7 +403,7 @@ func (api *StreamingAPI) dashboardValidation(ctx context.Context, claims *UserCl
 	if err != nil {
 		return "", err
 	}
-	hooks := workshop.ReportHTMLValidationHooks{
+	hooks := dashboardvalidation.ReportHTMLValidationHooks{
 		ExplainSQL: func(ctx context.Context, sql string) error {
 			_, err := client.QueryAuthorizedWorkflowDB(ctx, workspace.QueryWorkflowDBParams{DBPath: target.Root + "/db/db.sqlite", SQL: "EXPLAIN " + sql, PrepareOnly: true})
 			return err
@@ -420,7 +420,7 @@ func (api *StreamingAPI) dashboardValidation(ctx context.Context, claims *UserCl
 		},
 	}
 
-	return workshop.ValidateDashboardHTML(ctx, p, string(data), hooks)
+	return dashboardvalidation.ValidateDashboardHTML(ctx, p, string(data), hooks)
 }
 func dashboardError(w http.ResponseWriter, err error) {
 	code, _ := wf.ErrorDetails(err)

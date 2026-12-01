@@ -22,6 +22,7 @@ import (
 
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/gorilla/mux"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/fsutil"
 	stepworkflow "github.com/manishiitg/coding-agent-loop/agent_go/pkg/orchestrator/agents/workflow/step_based_workflow"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/schedulerstate"
 	wf "github.com/manishiitg/coding-agent-loop/workspace/workflowfiles"
@@ -36,7 +37,7 @@ func webhookWorkspaceRoot(workspace string) (*os.Root, error) {
 	// A logical Workflow key can be backed by its owning Crew's private
 	// runtime. Use the same contained, no-symlink opener as workflow files;
 	// opening the key under docs bypasses that binding after conversion.
-	root, _, err := wf.OpenWorkflowDirectory(stepworkflow.GetPromptDocsRoot(), workspace, ".")
+	root, _, err := wf.OpenWorkflowDirectory(fsutil.PromptDocsRoot(), workspace, ".")
 	return root, err
 }
 

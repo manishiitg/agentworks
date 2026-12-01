@@ -12,7 +12,7 @@ import (
 	"sync"
 	"time"
 
-	workflow "github.com/manishiitg/coding-agent-loop/agent_go/pkg/orchestrator/agents/workflow/step_based_workflow"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/fsutil"
 	"github.com/manishiitg/coding-agent-loop/workspace/workflowfiles"
 )
 
@@ -35,7 +35,7 @@ const crewStepCountTrust = 30 * time.Second
 
 var crewStepCounts sync.Map
 
-func crewStepCountKey(root string) string { return workflow.GetPromptDocsRoot() + "\x00" + root }
+func crewStepCountKey(root string) string { return fsutil.PromptDocsRoot() + "\x00" + root }
 
 func rememberCrewStepCount(root string, files map[string]string, graph json.RawMessage) {
 	var outline struct {
@@ -52,7 +52,7 @@ func rememberCrewStepCount(root string, files map[string]string, graph json.RawM
 			entry.Count++
 		}
 	}
-	filesystem := workflowfiles.WorkflowFS{Docs: workflow.GetPromptDocsRoot(), Root: root}
+	filesystem := workflowfiles.WorkflowFS{Docs: fsutil.PromptDocsRoot(), Root: root}
 	paths := map[string]bool{"code": true}
 	for file := range files {
 		name := path.Join("code", file)
@@ -81,7 +81,7 @@ func cachedCrewStepCount(ctx context.Context, root string) (int, bool) {
 	if time.Since(entry.Checked) < crewStepCountTrust {
 		return entry.Count, true
 	}
-	filesystem := workflowfiles.WorkflowFS{Docs: workflow.GetPromptDocsRoot(), Root: root}
+	filesystem := workflowfiles.WorkflowFS{Docs: fsutil.PromptDocsRoot(), Root: root}
 	for name, stamp := range entry.Files {
 		if ctx.Err() != nil {
 			return 0, false
@@ -101,7 +101,7 @@ func cachedCrewStepCount(ctx context.Context, root string) (int, bool) {
 // budget. Select by the same lifecycle clocks as Runs, never file mtime. No
 // artifacts, nested-history traversal or Resume calculation from the menu.
 func crewPanelLatestRun(ctx context.Context, root string) ([]RunFolderInfo, string, error) {
-	base, relative, err := workflowfiles.OpenWorkflowDirectory(workflow.GetPromptDocsRoot(), root, "runs")
+	base, relative, err := workflowfiles.OpenWorkflowDirectory(fsutil.PromptDocsRoot(), root, "runs")
 	if os.IsNotExist(err) {
 		return nil, "", nil
 	}

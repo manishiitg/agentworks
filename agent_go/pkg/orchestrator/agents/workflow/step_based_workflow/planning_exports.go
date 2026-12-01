@@ -1565,19 +1565,6 @@ func RegisterRunFullWorkflowTool(mcpAgent DefinitionToolRegistrar, session *Work
 	}
 }
 
-// RegisterHTMLReportTools registers the HTML-only report contract for a
-// workflow-builder session. Reports are HTML documents under db/reports/;
-// index.html remains the default and views.json may carry display metadata.
-func RegisterHTMLReportTools(
-	mcpAgent DefinitionToolRegistrar,
-	workspacePath string,
-	logger loggerv2.Logger,
-	readFile func(context.Context, string) (string, error),
-	hooks ReportHTMLValidationHooks,
-) error {
-	return registerHTMLReportTools(mcpAgent, workspacePath, logger, readFile, hooks)
-}
-
 // ReadPlanFromWorkspace reads plan.json from the workspace and returns it as JSON string.
 // Returns empty string if plan doesn't exist.
 func ReadPlanFromWorkspace(ctx context.Context, workspacePath string, readFile func(context.Context, string) (string, error)) string {

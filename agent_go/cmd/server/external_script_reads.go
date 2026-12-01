@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"path"
 
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/fsutil"
 	workflow "github.com/manishiitg/coding-agent-loop/agent_go/pkg/orchestrator/agents/workflow/step_based_workflow"
 	wf "github.com/manishiitg/coding-agent-loop/workspace/workflowfiles"
 )
@@ -67,7 +68,7 @@ func externalScriptRunRecord(ctx context.Context, item DiscoveredWorkflow, folde
 		setRunResumeCapability(ctx, item.Manifest, workspace, folder, &metadata)
 		result["metadata"] = metadata
 	}
-	items, err := workflow.ReadPythonRunEvidence(workflow.GetPromptDocsRoot(), workspace, folder)
+	items, err := workflow.ReadPythonRunEvidence(fsutil.PromptDocsRoot(), workspace, folder)
 	if err != nil {
 		return err
 	}

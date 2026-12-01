@@ -88,3 +88,13 @@ func WorkspaceShellRoot() string {
 	// Local dev: workspace-api Docker container always mounts at /app/workspace-docs
 	return "/app/workspace-docs"
 }
+
+// PromptDocsRoot returns the workspace docs root path for use in prompts and
+// server-side workspace path resolution. Honors WORKSPACE_DOCS_PATH when set;
+// otherwise defaults to "/app/workspace-docs".
+func PromptDocsRoot() string {
+	if p := os.Getenv("WORKSPACE_DOCS_PATH"); p != "" {
+		return filepath.Clean(p)
+	}
+	return "/app/workspace-docs"
+}

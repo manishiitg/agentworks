@@ -435,3 +435,108 @@ type ScriptedExecutionEvent struct {
 func (e *ScriptedExecutionEvent) GetEventType() events.EventType {
 	return ScriptedExecution
 }
+
+// RoutingResponseEvent represents the routing response data for events.
+type RoutingResponseEvent struct {
+	SelectedRouteID string `json:"selected_route_id"`
+	Reasoning       string `json:"reasoning"`
+}
+
+// RoutingRouteEvent represents a single route in a routing evaluated event.
+type RoutingRouteEvent struct {
+	RouteID      string `json:"route_id"`
+	RouteName    string `json:"route_name"`
+	Condition    string `json:"condition"`
+	NextStepID   string `json:"next_step_id"`
+	NextStepType string `json:"next_step_type,omitempty"`
+}
+
+// RoutingEvaluatedEvent represents the event when a routing step is evaluated.
+type RoutingEvaluatedEvent struct {
+	events.BaseEventData
+	StepID          string               `json:"step_id"`
+	StepIndex       int                  `json:"step_index"`
+	StepTitle       string               `json:"step_title"`
+	StepPath        string               `json:"step_path"`
+	RoutingQuestion string               `json:"routing_question"`
+	RoutingResponse RoutingResponseEvent `json:"routing_response"`
+	Routes          []RoutingRouteEvent  `json:"routes"`
+	RunFolder       string               `json:"run_folder"`
+	WorkspacePath   string               `json:"workspace_path"`
+}
+
+func (e *RoutingEvaluatedEvent) GetEventType() events.EventType {
+	return RoutingEvaluated
+}
+
+// PreValidationCompletedEvent represents the event when pre-validation completes.
+type PreValidationCompletedEvent struct {
+	events.BaseEventData
+	StepID            string                    `json:"step_id"`
+	StepIndex         int                       `json:"step_index"`
+	StepTitle         string                    `json:"step_title"`
+	StepPath          string                    `json:"step_path"`
+	IsNestedExecution bool                      `json:"is_nested_execution"`
+	OverallPass       bool                      `json:"overall_pass"`
+	TotalChecks       int                       `json:"total_checks"`
+	PassedChecks      int                       `json:"passed_checks"`
+	FailedChecks      int                       `json:"failed_checks"`
+	FilesChecked      []FileCheckResultForEvent `json:"files_checked"`
+	Errors            []ValidationErrorForEvent `json:"errors,omitempty"`
+	RunFolder         string                    `json:"run_folder"`
+	WorkspacePath     string                    `json:"workspace_path"`
+}
+
+// FileCheckResultForEvent is a simplified version of FileCheckResult for events.
+type FileCheckResultForEvent struct {
+	FileName   string                    `json:"file_name"`
+	Exists     bool                      `json:"exists"`
+	IsJSON     bool                      `json:"is_json"`
+	JSONChecks []JSONCheckResultForEvent `json:"json_checks"`
+}
+
+// JSONCheckResultForEvent is a simplified version of JSONCheckResult for events.
+type JSONCheckResultForEvent struct {
+	Path      string `json:"path"`
+	Passed    bool   `json:"passed"`
+	CheckType string `json:"check_type"`
+	ErrorMsg  string `json:"error_msg,omitempty"`
+}
+
+// ValidationErrorForEvent is a simplified version of ValidationError for events.
+type ValidationErrorForEvent struct {
+	File      string `json:"file"`
+	Path      string `json:"path"`
+	CheckType string `json:"check_type"`
+	Expected  string `json:"expected"`
+	Actual    string `json:"actual"`
+	Message   string `json:"message"`
+}
+
+func (e *PreValidationCompletedEvent) GetEventType() events.EventType {
+	return PreValidationCompleted
+}
+
+// Variable matches the wire JSON shape of a workflow variable in
+// legacy VariablesExtractedEvent payloads.
+type Variable struct {
+	Name        string                 `json:"name"`
+	Value       string                 `json:"value"`
+	Description string                 `json:"description"`
+	Type        string                 `json:"type,omitempty"`
+	Required    bool                   `json:"required,omitempty"`
+	Schema      map[string]interface{} `json:"schema,omitempty"`
+}
+
+// VariablesExtractedEvent represents the legacy event when variables were extracted.
+type VariablesExtractedEvent struct {
+	events.BaseEventData
+	Variables          []Variable `json:"variables"`
+	TemplatedObjective string     `json:"templated_objective"`
+	WorkspacePath      string     `json:"workspace_path"`
+	RunFolder          string     `json:"run_folder,omitempty"`
+}
+
+func (e *VariablesExtractedEvent) GetEventType() events.EventType {
+	return VariablesExtracted
+}

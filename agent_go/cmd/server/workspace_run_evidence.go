@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/fsutil"
 	stepworkflow "github.com/manishiitg/coding-agent-loop/agent_go/pkg/orchestrator/agents/workflow/step_based_workflow"
 )
 
@@ -26,7 +27,7 @@ func (api *StreamingAPI) handleWorkspaceRunEvidence(w http.ResponseWriter, r *ht
 		http.Error(w, "Choose a run from this workflow", http.StatusBadRequest)
 		return
 	}
-	items, err := stepworkflow.ReadPythonRunEvidence(stepworkflow.GetPromptDocsRoot(), workspace, run)
+	items, err := stepworkflow.ReadPythonRunEvidence(fsutil.PromptDocsRoot(), workspace, run)
 	if err != nil {
 		http.Error(w, "Run evidence unavailable", http.StatusServiceUnavailable)
 		return

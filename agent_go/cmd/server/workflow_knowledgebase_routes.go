@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 
-	step "github.com/manishiitg/coding-agent-loop/agent_go/pkg/orchestrator/agents/workflow/step_based_workflow"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/fsutil"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/workflowkb"
 )
 
@@ -23,12 +23,12 @@ func (api *StreamingAPI) handleWorkflowKnowledgebaseSources(w http.ResponseWrite
 	if !requireWorkflowVisible(w, r, workspace) {
 		return
 	}
-	sources, err := workflowkb.Resolve(step.GetPromptDocsRoot(), workspace, nil)
+	sources, err := workflowkb.Resolve(fsutil.PromptDocsRoot(), workspace, nil)
 	if err != nil {
 		// Restored or hand-edited invalid attachments remain visible so the owner
 		// can remove them. They never become file-read capabilities.
 		if r.URL.Query().Get("alias") == "" {
-			if manifest, readErr := workflowkb.ReadManifest(step.GetPromptDocsRoot(), workspace); readErr == nil {
+			if manifest, readErr := workflowkb.ReadManifest(fsutil.PromptDocsRoot(), workspace); readErr == nil {
 				unavailable := []workflowkb.ResolvedSource{}
 				for _, ref := range manifest.Sources {
 					unavailable = append(unavailable, workflowkb.ResolvedSource{KnowledgebaseSource: ref, Reason: err.Error()})

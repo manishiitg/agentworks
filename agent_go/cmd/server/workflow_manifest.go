@@ -1053,7 +1053,7 @@ func WriteWorkflowManifest(ctx context.Context, workspacePath string, m *Workflo
 		}
 	}
 
-	lockPath, resolveErr := fsutil.WorkspacePath(step_based_workflow.GetPromptDocsRoot(), manifestPath(workspacePath))
+	lockPath, resolveErr := fsutil.WorkspacePath(fsutil.PromptDocsRoot(), manifestPath(workspacePath))
 	if resolveErr != nil {
 		return resolveErr
 	}

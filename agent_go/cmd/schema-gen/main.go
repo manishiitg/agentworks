@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
-	todo_creation_human "github.com/manishiitg/coding-agent-loop/agent_go/pkg/orchestrator/agents/workflow/step_based_workflow"
 	orchestrator_events "github.com/manishiitg/coding-agent-loop/agent_go/pkg/orchestrator/events"
 	"github.com/manishiitg/mcpagent/events"
 
@@ -128,13 +127,13 @@ type EventDataUnion struct {
 	ProductInteraction  *orchestrator_events.ProductInteractionEvent  `json:"product_interaction,omitempty"`
 
 	// Step Execution Events
-	StepTokenUsage         *todo_creation_human.StepTokenUsageEvent         `json:"step_token_usage,omitempty"`
-	RoutingEvaluated       *todo_creation_human.RoutingEvaluatedEvent       `json:"routing_evaluated,omitempty"`
-	PreValidationCompleted *todo_creation_human.PreValidationCompletedEvent `json:"pre_validation_completed,omitempty"`
+	StepTokenUsage         *orchestrator_events.StepTokenUsageEvent         `json:"step_token_usage,omitempty"`
+	RoutingEvaluated       *orchestrator_events.RoutingEvaluatedEvent       `json:"routing_evaluated,omitempty"`
+	PreValidationCompleted *orchestrator_events.PreValidationCompletedEvent `json:"pre_validation_completed,omitempty"`
 	ScriptedExecution      *orchestrator_events.ScriptedExecutionEvent      `json:"learn_code_script_execution,omitempty"`
 
 	// Todo/Planning Events
-	VariablesExtracted *todo_creation_human.VariablesExtractedEvent `json:"variables_extracted,omitempty"`
+	VariablesExtracted *orchestrator_events.VariablesExtractedEvent `json:"variables_extracted,omitempty"`
 
 	// Human Feedback Events
 	RequestHumanFeedback  *orchestrator_events.RequestHumanFeedbackEvent  `json:"request_human_feedback,omitempty"`
@@ -510,12 +509,12 @@ type UnifiedEvent struct {
 	RequestHumanFeedbackEvent orchestrator_events.RequestHumanFeedbackEvent `json:"request_human_feedback"`
 
 	// Step Execution Events
-	StepTokenUsageEvent         todo_creation_human.StepTokenUsageEvent         `json:"step_token_usage"`
-	PreValidationCompletedEvent todo_creation_human.PreValidationCompletedEvent `json:"pre_validation_completed"`
+	StepTokenUsageEvent         orchestrator_events.StepTokenUsageEvent         `json:"step_token_usage"`
+	PreValidationCompletedEvent orchestrator_events.PreValidationCompletedEvent `json:"pre_validation_completed"`
 	ScriptedExecutionEvent      orchestrator_events.ScriptedExecutionEvent      `json:"learn_code_script_execution"`
 
 	// Todo/Planning Events
-	VariablesExtractedEvent todo_creation_human.VariablesExtractedEvent `json:"variables_extracted"`
+	VariablesExtractedEvent orchestrator_events.VariablesExtractedEvent `json:"variables_extracted"`
 
 	// Large Output Error Events
 

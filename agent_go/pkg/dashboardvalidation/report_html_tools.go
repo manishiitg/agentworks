@@ -1,4 +1,4 @@
-package step_based_workflow
+package dashboardvalidation
 
 import (
 	"context"
@@ -584,8 +584,45 @@ func validateReportHostCalls(content string, blocks []reportScriptBlock) []strin
 // registerHTMLReportTools exposes the deliberately small report contract. A
 // a workflow owns HTML reporting documents under db/reports/. index.html is
 // the default, while the shared frontend toolbar handles document navigation.
+
+// ToolRegistrar is the minimal tool registration surface needed to attach
+// validate_report_html to an agent definition draft.
+type ToolRegistrar interface {
+	RegisterCustomTool(string, string, map[string]interface{}, func(context.Context, map[string]interface{}) (string, error), string) error
+}
+
+func parseSchemaForToolParameters(schemaString string) (map[string]interface{}, error) {
+	var schema map[string]interface{}
+	if err := json.Unmarshal([]byte(schemaString), &schema); err != nil {
+		return nil, fmt.Errorf("failed to parse schema JSON: %w", err)
+	}
+	properties, ok := schema["properties"].(map[string]interface{})
+	if !ok {
+		return nil, fmt.Errorf("schema missing 'properties' field or it's not an object")
+	}
+	toolParams := map[string]interface{}{
+		"type":       "object",
+		"properties": properties,
+	}
+	if required, ok := schema["required"].([]interface{}); ok {
+		toolParams["required"] = required
+	}
+	return toolParams, nil
+}
+
+// RegisterHTMLReportTools exposes the HTML report validation tool for a workspace.
+func RegisterHTMLReportTools(
+	mcpAgent ToolRegistrar,
+	workspacePath string,
+	logger loggerv2.Logger,
+	readFile func(context.Context, string) (string, error),
+	hooks ReportHTMLValidationHooks,
+) error {
+	return registerHTMLReportTools(mcpAgent, workspacePath, logger, readFile, hooks)
+}
+
 func registerHTMLReportTools(
-	mcpAgent DefinitionToolRegistrar,
+	mcpAgent ToolRegistrar,
 	workspacePath string,
 	logger loggerv2.Logger,
 	readFile func(context.Context, string) (string, error),

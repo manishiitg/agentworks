@@ -11,7 +11,7 @@ import (
 	virtualtools "github.com/manishiitg/coding-agent-loop/agent_go/cmd/server/virtual-tools"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/agentprofiles"
 	agent "github.com/manishiitg/coding-agent-loop/agent_go/pkg/agentwrapper"
-	todo_creation_human "github.com/manishiitg/coding-agent-loop/agent_go/pkg/orchestrator/agents/workflow/step_based_workflow"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/dashboardvalidation"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/workspace"
 	wf "github.com/manishiitg/coding-agent-loop/workspace/workflowfiles"
 )
@@ -87,7 +87,7 @@ func (api *StreamingAPI) registerWorkDashboardTools(
 		return result.Content, nil
 	}
 	dbPath := filepath.ToSlash(filepath.Join(publicWorkspacePath, "db", "db.sqlite"))
-	hooks := todo_creation_human.ReportHTMLValidationHooks{
+	hooks := dashboardvalidation.ReportHTMLValidationHooks{
 		ExplainSQL: func(ctx context.Context, sqlText string) error {
 			_, err := client.QueryAuthorizedWorkflowDB(ctx, workspace.QueryWorkflowDBParams{DBPath: dbPath, SQL: "EXPLAIN " + sqlText, PrepareOnly: true})
 			return err
@@ -103,7 +103,7 @@ func (api *StreamingAPI) registerWorkDashboardTools(
 			return false, err
 		},
 	}
-	if err := todo_creation_human.RegisterHTMLReportTools(llmAgent, publicWorkspacePath, api.logger, readFile, hooks); err != nil {
+	if err := dashboardvalidation.RegisterHTMLReportTools(llmAgent, publicWorkspacePath, api.logger, readFile, hooks); err != nil {
 		return fmt.Errorf("register Dashboard validator: %w", err)
 	}
 	if err := api.registerReportPreviewTool(llmAgent, sessionID, userID, publicWorkspacePath); err != nil {
