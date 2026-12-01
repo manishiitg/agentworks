@@ -6,6 +6,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 )
 
 // Goals in Project tasks (owner, 29 Nov): a target the lead works toward, such
@@ -22,46 +24,14 @@ const (
 	projectGoalPointsSent = 60
 )
 
-type projectGoalTry struct {
-	What   string `json:"what"`
-	Result string `json:"result,omitempty"`
-	State  string `json:"state,omitempty"` // keep, testing or stopped
-}
+type projectGoalTry = apicontract.ProjectGoalTry
 
-type projectGoalPoint struct {
-	At    int64   `json:"at"`
-	Value float64 `json:"value"`
-}
+type projectGoalPoint = apicontract.ProjectGoalPoint
 
-type projectGoal struct {
-	ID       string             `json:"id"`
-	Name     string             `json:"name"`
-	Unit     string             `json:"unit,omitempty"`
-	Start    float64            `json:"start"`
-	Target   float64            `json:"target"`
-	Due      string             `json:"due,omitempty"` // YYYY-MM-DD
-	Measured string             `json:"measured,omitempty"`
-	Rules    string             `json:"rules,omitempty"`
-	Trying   string             `json:"trying,omitempty"`
-	Tries    []projectGoalTry   `json:"tries,omitempty"`
-	Points   []projectGoalPoint `json:"points,omitempty"`
-	State    string             `json:"state,omitempty"` // "" while worked on, reached or dropped
-	Created  int64              `json:"created_at"`
-}
+type projectGoal = apicontract.ProjectGoalBase
 
 // crewPanelProjectGoal is a goal as the panel and the lead read it.
-type crewPanelProjectGoal struct {
-	projectGoal
-	Now        float64 `json:"now"`
-	Status     string  `json:"status"`             // on_track, behind, reached, dropped, or "" without a due date or reading
-	Expected   float64 `json:"expected,omitempty"` // where the number should be today for the due date
-	PerDay     float64 `json:"per_day,omitempty"`  // the pace so far
-	NeedPerDay float64 `json:"need_per_day,omitempty"`
-	DaysLeft   int     `json:"days_left,omitempty"`
-	OpenTasks  int     `json:"open_tasks,omitempty"`
-	LastRead   int64   `json:"last_read_at,omitempty"`
-	QuietDays  int     `json:"quiet_days,omitempty"` // whole days without a reading on a goal still worked on; set from 2 days
-}
+type crewPanelProjectGoal = apicontract.ProjectGoal
 
 // A goal is read once a day, so a worked-on goal with no reading for two days
 // means the lead's reading schedule stopped; the panel says so instead of
@@ -73,7 +43,7 @@ func projectGoalNumber(v float64) string {
 }
 
 func projectGoalView(list projectTaskList, g projectGoal, now time.Time) crewPanelProjectGoal {
-	view := crewPanelProjectGoal{projectGoal: g, Now: g.Start}
+	view := crewPanelProjectGoal{ProjectGoalBase: g, Now: g.Start}
 	if n := len(g.Points); n > 0 {
 		view.Now = g.Points[n-1].Value
 		view.LastRead = g.Points[n-1].At
@@ -103,7 +73,7 @@ func projectGoalView(list projectTaskList, g projectGoal, now time.Time) crewPan
 	}
 	switch {
 	case g.State != "":
-		view.Status = g.State
+		view.Status = apicontract.ProjectGoalStatus(g.State)
 		return view
 	case (view.Now-g.Target)*dir >= 0 && len(g.Points) > 0:
 		view.Status = "reached"
@@ -237,7 +207,7 @@ func projectGoalSet(list *projectTaskList, raw map[string]interface{}, by string
 			if state != "" && state != "keep" && state != "testing" && state != "stopped" {
 				return projectGoal{}, errors.New("a try's state is keep, testing or stopped")
 			}
-			tries = append(tries, projectGoalTry{What: what, Result: feedText(m["result"], 60), State: state})
+			tries = append(tries, projectGoalTry{What: what, Result: feedText(m["result"], 60), State: apicontract.ProjectGoalTryState(state)})
 		}
 		if len(tries) > projectGoalTriesMax {
 			return projectGoal{}, errors.New("a goal keeps at most 8 tries; drop old stopped ones")

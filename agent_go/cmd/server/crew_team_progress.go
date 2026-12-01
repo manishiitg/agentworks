@@ -6,6 +6,8 @@ import (
 	"log"
 	"sync"
 	"time"
+
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 )
 
 // A shared folder's sync round in progress (owner, 5 Nov: "show some kind of progress bar.. how many files / size is
@@ -14,13 +16,26 @@ import (
 // 342 files · 18 of 54 MB". Kept in memory: a restart starts the round again and its numbers with it.
 
 type crewTeamRound struct {
-	Direction  string    `json:"direction"` // upload or download
-	Files      int       `json:"files"`
-	BytesDone  int64     `json:"bytes_done"`
-	BytesTotal int64     `json:"bytes_total"`
-	Started    time.Time `json:"started"`
+	Direction  apicontract.TeamSyncDirection `json:"direction"` // upload or download
+	Files      int                           `json:"files"`
+	BytesDone  int64                         `json:"bytes_done"`
+	BytesTotal int64                         `json:"bytes_total"`
+	Started    time.Time                     `json:"started"`
 	project    string
 	published  time.Time // the last progress notice
+}
+
+func (r *crewTeamRound) toWire() *apicontract.TeamSyncProgress {
+	if r == nil {
+		return nil
+	}
+	return &apicontract.TeamSyncProgress{
+		Direction:  r.Direction,
+		Files:      r.Files,
+		BytesDone:  r.BytesDone,
+		BytesTotal: r.BytesTotal,
+		Started:    r.Started,
+	}
 }
 
 var crewTeamRounds sync.Map // binding dir -> *crewTeamRound (guarded by crewTeamRoundsMu for updates)
@@ -29,7 +44,7 @@ var crewTeamRoundsMu sync.Mutex
 type crewTeamRoundKey struct{}
 
 func startCrewTeamRound(ctx context.Context, dir, project, direction string, files int, total, done int64) context.Context {
-	crewTeamRounds.Store(dir, &crewTeamRound{Direction: direction, Files: files, BytesDone: done, BytesTotal: total, Started: time.Now(), project: project})
+	crewTeamRounds.Store(dir, &crewTeamRound{Direction: apicontract.TeamSyncDirection(direction), Files: files, BytesDone: done, BytesTotal: total, Started: time.Now(), project: project})
 	log.Printf("[CREW_TEAM] project=%s round=%s event=started files=0/%d bytes=%d/%d", project, direction, files, done, total)
 	publishCrewPanelRoundChanged(dir)
 	return context.WithValue(ctx, crewTeamRoundKey{}, dir)

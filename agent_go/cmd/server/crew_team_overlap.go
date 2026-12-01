@@ -44,23 +44,7 @@ type crewTeamWorkFileSet = apicontract.SidebarWorkFileSet
 
 // crewTeamOverlap describes one detected file or branch overlap between an
 // agent and another admitted active agent in the same repository.
-type crewTeamOverlap struct {
-	Kind         string   `json:"kind"` // "file" or "branch"
-	Repo         string   `json:"repo"`
-	PeerID       string   `json:"peer_id"`
-	PeerName     string   `json:"peer_name"`
-	PeerOwnerID  string   `json:"peer_owner_id"`
-	PeerOwner    string   `json:"peer_owner"`
-	PeerMine     bool     `json:"peer_mine,omitempty"`
-	PeerTab      string   `json:"peer_tab,omitempty"`
-	PeerChatKey  string   `json:"peer_chat_key,omitempty"`
-	PeerWatchKey string   `json:"peer_watch_key,omitempty"`
-	PeerAddress  string   `json:"peer_address,omitempty"`
-	PeerShare    string   `json:"peer_share,omitempty"`
-	PeerOnline   bool     `json:"peer_online,omitempty"`
-	PeerBranch   string   `json:"peer_branch,omitempty"`
-	Files        []string `json:"files,omitempty"`
-}
+type crewTeamOverlap = apicontract.TeamOverlap
 
 type detectedGitCheckout struct {
 	dir       string

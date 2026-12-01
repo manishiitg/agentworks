@@ -9,6 +9,7 @@ import (
 	"time"
 
 	storeevents "github.com/manishiitg/coding-agent-loop/agent_go/internal/events"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 	unifiedevents "github.com/manishiitg/mcpagent/events"
 )
 
@@ -31,7 +32,7 @@ var crewTeamNotices = struct {
 // told whose "you" it is.
 func crewTeamAgentSettingsSentence(t crewTeam, person, key, name string) string {
 	rule := t.agentRule(person, key)
-	agent := crewTeamTabAgent{Name: name, InTeam: t.agentInTeam(person, key), Audience: rule.Audience, People: t.audiencePeople(rule), ChatShare: rule.ChatShare, WhenOthersAsk: rule.WhenOthersAsk}
+	agent := crewTeamTabAgent{Name: name, InTeam: t.agentInTeam(person, key), Audience: apicontract.TeamPairScope(rule.Audience), People: t.audiencePeople(rule), ChatShare: rule.ChatShare, WhenOthersAsk: rule.WhenOthersAsk}
 	serverSharing := !IsLocalMode() && crewLivesOnServer(t.ProjectID)
 	sentence := "Your owner changed your Team settings. Their summary (\"you\" is your owner): " + crewShareAgentSummary(t.On || serverSharing, agent)
 	if note := strings.TrimSpace(rule.WhenOthersAsk); note != "" {

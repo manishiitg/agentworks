@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"fmt"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 	"github.com/manishiitg/coding-agent-loop/workspace/crewroot"
 	"log"
 	"net/http"
@@ -16,74 +17,75 @@ import (
 // teammates read). A last-message excerpt is included only for a
 // current In-team agent whose chat is Live, never Only me or Just-the-agent.
 // Excerpts are visible text only, secret-redacted before shortening.
-type crewTeamLiveAgent struct {
-	Purpose  string   `json:"purpose,omitempty"`
-	Examples []string `json:"examples,omitempty"`
-	You      bool     `json:"you,omitempty"`
-	Device   string   `json:"device,omitempty"`
-	MacName  string   `json:"mac_name,omitempty"`
-	userAvatarFields
-	CLI     string `json:"cli,omitempty"`
-	Engine  string `json:"engine,omitempty"`
-	Private bool   `json:"private,omitempty"`
-	// CanFork: the viewer may fork this teammate's agent now (its chat is Live); the server's fork check decides.
-	CanFork bool `json:"can_fork,omitempty"`
-	// CanPairWrite: the viewer is currently in an active Pair session on this live chat (#5108).
-	CanPairWrite  bool             `json:"can_pair_write,omitempty"`
-	Pair          *crewTeamTabPair `json:"pair,omitempty"`
-	PairScope     string           `json:"pair_scope,omitempty"`
-	PairNames     []string         `json:"pair_names,omitempty"`
-	PairExpiresAt string           `json:"pair_expires_at,omitempty"`
-	Online        bool             `json:"online,omitempty"`
-	Place         string `json:"place,omitempty"`
-	WatchKey      string `json:"watch_key,omitempty"`
-	PresenceCount int    `json:"presence_count,omitempty"`
-	ID            string `json:"id"`
-	OwnerID  string `json:"owner_id"`
-	Tab      string `json:"tab"`
-	ChatKey  string `json:"chat_key"`
-	Name     string `json:"name"`
-	Person   string `json:"person"`
-	Label    string `json:"label"`
-	Activity string `json:"activity"`
-	// Doing is the agent's latest Team "Doing" post, only while it works or waits.
-	Doing string `json:"doing,omitempty"`
-	// Waiting says who a waiting agent waits on ("Waiting for Laxmi's reply"), only while it waits.
-	Waiting     string               `json:"waiting,omitempty"`
-	WorkContext *crewTeamWorkContext `json:"work_context,omitempty"`
-	Overlaps    []crewTeamOverlap    `json:"overlaps,omitempty"`
-	crewTeamMessagePreview
-}
+type crewTeamLiveAgent = apicontract.TeamLiveAgent
 
 // crewTeamLivePerson is one admitted person (own device metadata is owner-only): whether they are active now ("Active now · Mac app", "Mac app connected", or the
 // web") or when they were last seen, from the same reading as the Team tab's people dots.
-type crewTeamLivePerson struct {
-	You     bool   `json:"you,omitempty"`
-	Device  string `json:"device,omitempty"`
-	MacName string `json:"mac_name,omitempty"`
-	userAvatarFields
-	UserID string `json:"user_id"`
-	Name   string `json:"name"`
-	Online bool   `json:"online"`
-	Line   string `json:"line"`
-}
+type crewTeamLivePerson = apicontract.TeamLivePerson
 type crewTeamLiveView struct {
-	lastWorkedAt time.Time
-	Work         *crewTeamMonitorWork `json:"work,omitempty"`
-	Overview     *crewTeamOverview    `json:"overview,omitempty"`
-	ProjectID      string               `json:"project_id"`
-	LocalProjectID string               `json:"local_project_id,omitempty"`
-	Connection     string               `json:"connection,omitempty"`
-	Name         string                    `json:"name"`
-	Needs        []*crewWorkNeed           `json:"needs"`
-	PairRequests []crewTeamPairRequestView `json:"pair_requests,omitempty"`
-	Recent       *crewTeamFeedItem         `json:"recent"`
-	Network      string               `json:"network,omitempty"`
-	NetworkID    string               `json:"network_id,omitempty"`
-	Agents       []crewTeamLiveAgent  `json:"agents"`
-	Idle         []crewTeamLiveAgent  `json:"idle"`
-	People       []crewTeamLivePerson `json:"people"`
-	Summary      string               `json:"summary"`
+	lastWorkedAt   time.Time
+	Work           *crewTeamMonitorWork      `json:"work,omitempty"`
+	Overview       *crewTeamOverview         `json:"overview,omitempty"`
+	ProjectID      string                    `json:"project_id"`
+	LocalProjectID string                    `json:"local_project_id,omitempty"`
+	Connection     string                    `json:"connection,omitempty"`
+	Name           string                    `json:"name"`
+	Needs          []*crewWorkNeed           `json:"needs,omitempty"`
+	PairRequests   []crewTeamPairRequestView `json:"pair_requests,omitempty"`
+	Recent         *crewTeamFeedItem         `json:"recent,omitempty"`
+	Network        string                    `json:"network,omitempty"`
+	NetworkID      string                    `json:"network_id,omitempty"`
+	Agents         []crewTeamLiveAgent       `json:"agents"`
+	Idle           []crewTeamLiveAgent       `json:"idle"`
+	People         []crewTeamLivePerson      `json:"people"`
+	Summary        string                    `json:"summary"`
+}
+
+func (item *crewTeamFeedItem) toWire() *apicontract.TeamFeedItem {
+	if item == nil {
+		return nil
+	}
+	return &apicontract.TeamFeedItem{
+		UserAvatarFields: item.userAvatarFields,
+		Private:          item.Private,
+		ID:               item.ID,
+		Kind:             item.Kind,
+		At:               item.At,
+		Person:           item.Person,
+		Title:            item.Title,
+		Verb:             item.Verb,
+		Line:             item.Line,
+		Why:              item.Why,
+		State:            item.State,
+		StateLine:        item.StateLine,
+		Bridge:           item.Bridge,
+		Task:             item.Task,
+		TaskTitle:        item.TaskTitle,
+		TaskState:        item.TaskState,
+		Today:            item.Today,
+		Unseen:           item.Unseen,
+		CLI:              item.CLI,
+	}
+}
+
+func (v crewTeamLiveView) toWire() *apicontract.TeamLiveView {
+	return &apicontract.TeamLiveView{
+		Work:           v.Work,
+		Overview:       v.Overview.toWire(),
+		ProjectID:      v.ProjectID,
+		LocalProjectID: v.LocalProjectID,
+		Connection:     v.Connection,
+		Name:           v.Name,
+		Needs:          v.Needs,
+		PairRequests:   v.PairRequests,
+		Recent:         v.Recent.toWire(),
+		Network:        v.Network,
+		NetworkID:      v.NetworkID,
+		Agents:         v.Agents,
+		Idle:           v.Idle,
+		People:         v.People,
+		Summary:        v.Summary,
+	}
 }
 
 // Input has already passed current Team membership/In-team admission and the
@@ -121,7 +123,7 @@ func crewTeamLiveFrom(ctx context.Context, t crewTeam, people []crewTeamAgentsPe
 		reachRows = crewTeamReachableFrom(ctx, t, viewer, people)
 	}
 	for _, row := range reachRows {
-		runtime.Reachable = append(runtime.Reachable, crewTeamPanelReach{crewTeamReachableAgent: row})
+		runtime.Reachable = append(runtime.Reachable, crewTeamPanelReach{TeamReachableAgent: row})
 		reachable++
 		if row.Kind == "agent" {
 			reach[row.ID] = true
@@ -141,15 +143,15 @@ func crewTeamLiveFrom(ctx context.Context, t crewTeam, people []crewTeamAgentsPe
 	crewTeamPanelRuntimeFor(ctx, viewer, &runtime)
 	labels := map[string]crewTeamPanelRuntime{}
 	for _, row := range runtime.Reachable {
-		labels[row.ID] = row.crewTeamPanelRuntime
+		labels[row.ID] = row.TeamPanelRuntime
 	}
 	for _, row := range runtime.Agents {
-		labels[row.ID] = row.crewTeamPanelRuntime
+		labels[row.ID] = row.TeamPanelRuntime
 	}
 	for _, person := range people {
 		own := person.UserID == viewer
 		onMac := crewTeamAgentOnMac(t, person.UserID)
-		face := crewTeamLivePerson{userAvatarFields: avatarFieldsFor(person.UserID, project), UserID: person.UserID, Name: person.Name, Online: person.Active, Line: person.ActiveLabel, You: own}
+		face := crewTeamLivePerson{UserAvatarFields: avatarFieldsFor(person.UserID, project), UserID: person.UserID, Name: person.Name, Online: person.Active, Line: person.ActiveLabel, You: own}
 		if own {
 			face.Name = "You"
 			pair, _ := t.memberMac(viewer)
@@ -174,7 +176,7 @@ func crewTeamLiveFrom(ctx context.Context, t crewTeam, people []crewTeamAgentsPe
 			if !own && !pairedForViewer && (!agent.InTeam || !reach[agent.ID]) {
 				continue
 			}
-			row := crewTeamLiveAgent{Purpose: agent.Purpose, Examples: agent.Examples, You: own, Device: face.Device, MacName: face.MacName, CLI: labels[agent.ID].CLI, Engine: labels[agent.ID].Engine, userAvatarFields: avatarFieldsFor(person.UserID, project), Private: post.Private, ID: agent.ID, OwnerID: person.UserID, Tab: agent.Tab, ChatKey: agent.ChatKey, Name: agent.Name, Person: face.Name, Activity: agent.Activity}
+			row := crewTeamLiveAgent{Purpose: agent.Purpose, Examples: agent.Examples, You: own, Device: face.Device, MacName: face.MacName, CLI: labels[agent.ID].CLI, Engine: labels[agent.ID].Engine, UserAvatarFields: avatarFieldsFor(person.UserID, project), Private: post.Private, ID: agent.ID, OwnerID: person.UserID, Tab: agent.Tab, ChatKey: agent.ChatKey, Name: agent.Name, Person: face.Name, Activity: agent.Activity}
 			if row.ID == "" {
 				row.ID = row.ChatKey
 			}
@@ -208,7 +210,7 @@ func crewTeamLiveFrom(ctx context.Context, t crewTeam, people []crewTeamAgentsPe
 				}
 			}
 			row.Label = row.Person + " · " + row.Name
-			row.crewTeamMessagePreview = preview(person.UserID, agent)
+			row.SidebarMessagePreview = preview(person.UserID, agent)
 			row.WorkContext = workContext(person.UserID, agent)
 			row.Overlaps = overlaps[row.ID]
 			// Only admitted agents contribute work recency. No presence or file mtimes.
@@ -334,7 +336,7 @@ func crewTeamMessageWaitStarts(ctx context.Context, project string, people []cre
 // to 6 s (speed check, 25 Nov). The last projection is kept per connection and
 // refreshed in the background once it is older than crewTeamNavLiveFresh; the
 // very first read waits at most crewTeamNavLiveFirstWait for it.
-func crewTeamLocalNavigationLive(ctx context.Context, owner, project string, reads map[string]map[string]crewTeamLiveView) *crewTeamLiveView {
+func crewTeamLocalNavigationLive(ctx context.Context, owner, project string, reads map[string]map[string]apicontract.TeamLiveView) *apicontract.TeamLiveView {
 	binding, err := crewroot.ReadSync(project)
 	if err != nil || binding == nil || binding.Side != "local" || binding.ConnectionID == "" || ownerOfCrewProjectID(project) != owner {
 		return nil
@@ -353,7 +355,7 @@ func crewTeamLocalNavigationLive(ctx context.Context, owner, project string, rea
 		live.People = append(live.People[:0:0], live.People...)
 		live.Agents = append(live.Agents[:0:0], live.Agents...)
 		live.Idle = append(live.Idle[:0:0], live.Idle...)
-		crewTeamLiveLocalSelf(&live, connection)
+		crewTeamLiveLocalSelfWire(&live, connection)
 		live.Connection = connection.ID
 		live.Network = connection.Name
 		live.NetworkID = connection.Server
@@ -368,6 +370,17 @@ func crewTeamLiveLocalSelf(live *crewTeamLiveView, connection desktopConnection)
 	if live == nil {
 		return
 	}
+	crewTeamLiveLocalSelfRows(live.People, live.Agents, live.Idle, connection)
+}
+
+func crewTeamLiveLocalSelfWire(live *apicontract.TeamLiveView, connection desktopConnection) {
+	if live == nil {
+		return
+	}
+	crewTeamLiveLocalSelfRows(live.People, live.Agents, live.Idle, connection)
+}
+
+func crewTeamLiveLocalSelfRows(people []crewTeamLivePerson, agents, idle []crewTeamLiveAgent, connection desktopConnection) {
 	label := func(device, name string) string {
 		if device != "" && device == desktopRelayDeviceID(connection.ID) {
 			return "You (this Mac)"
@@ -377,13 +390,13 @@ func crewTeamLiveLocalSelf(live *crewTeamLiveView, connection desktopConnection)
 		}
 		return "You"
 	}
-	for i := range live.People {
-		p := &live.People[i]
+	for i := range people {
+		p := &people[i]
 		if p.You && p.UserID == connection.User.ID {
 			p.Name = label(p.Device, p.MacName)
 		}
 	}
-	for _, rows := range [][]crewTeamLiveAgent{live.Agents, live.Idle} {
+	for _, rows := range [][]crewTeamLiveAgent{agents, idle} {
 		for i := range rows {
 			a := &rows[i]
 			if a.You && a.OwnerID == connection.User.ID {
@@ -403,12 +416,12 @@ var crewTeamNavLive sync.Map
 
 type crewTeamNavLiveEntry struct {
 	mu      sync.Mutex
-	rows    map[string]crewTeamLiveView
+	rows    map[string]apicontract.TeamLiveView
 	at      time.Time
 	loading chan struct{} // open while a refresh runs
 }
 
-func crewTeamNavLiveRows(owner string, connection desktopConnection) map[string]crewTeamLiveView {
+func crewTeamNavLiveRows(owner string, connection desktopConnection) map[string]apicontract.TeamLiveView {
 	v, _ := crewTeamNavLive.LoadOrStore(owner+"\x00"+connection.ID, &crewTeamNavLiveEntry{})
 	e := v.(*crewTeamNavLiveEntry)
 	e.mu.Lock()
@@ -429,7 +442,7 @@ func crewTeamNavLiveRows(owner string, connection desktopConnection) map[string]
 		}
 	}
 	if rows == nil {
-		return map[string]crewTeamLiveView{}
+		return map[string]apicontract.TeamLiveView{}
 	}
 	return rows
 }
@@ -438,8 +451,8 @@ func (e *crewTeamNavLiveEntry) refresh(owner string, connection desktopConnectio
 	defer close(done)
 	var reply struct {
 		Workspaces []struct {
-			ID   string            `json:"id"`
-			Live *crewTeamLiveView `json:"team_live"`
+			ID   string                    `json:"id"`
+			Live *apicontract.TeamLiveView `json:"team_live"`
 		} `json:"workspaces"`
 	}
 	round, cancel := context.WithTimeout(context.Background(), 6*time.Second)
@@ -454,7 +467,7 @@ func (e *crewTeamNavLiveEntry) refresh(owner string, connection desktopConnectio
 		e.at = time.Now() // keep the last rows; try again after crewTeamNavLiveFresh
 		return
 	}
-	rows := map[string]crewTeamLiveView{}
+	rows := map[string]apicontract.TeamLiveView{}
 	for _, row := range reply.Workspaces {
 		if row.Live != nil {
 			rows[row.ID] = *row.Live

@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 	"github.com/manishiitg/coding-agent-loop/workspace/crewroot"
 	wf "github.com/manishiitg/coding-agent-loop/workspace/workflowfiles"
 )
@@ -49,10 +50,7 @@ func (r crewTeamAgentRule) audienceName() string {
 }
 
 // crewTeamAudiencePerson is one chosen person as the agent's own person sees the list.
-type crewTeamAudiencePerson struct {
-	UserID string `json:"user_id"`
-	Name   string `json:"name"`
-}
+type crewTeamAudiencePerson = apicontract.TeamAudiencePerson
 
 // audiencePeople is the chosen list for display: only current members (people who left drop out on read).
 func (t crewTeam) audiencePeople(r crewTeamAgentRule) []crewTeamAudiencePerson {

@@ -30,7 +30,7 @@ export function CrewTeamPanel({ scope, projectId, team, panelView='live', onPane
  if(!enabled || !team.view) return null
  const rows:TeamPanelAgent[]=(team.view.reachable||[]).map(row=>{
   const match=team.view!.agents.find(agent=>agent.id===row.agent_id)
-  return {...row,connection:target?.connection,id:row.agent_id,name:row.name,person:row.person||'Team',mine:false,online:row.online,place:row.place,activity:row.activity,last_message:row.last_message,last_message_at:row.last_message_at,typing:row.typing,cli:row.cli||match?.cli,engine:row.engine||match?.engine,model_id:row.model_id,reasoning_effort:row.reasoning_effort,chat_share:row.chat_share||match?.chat_share,can_pair_write:Boolean(match?.can_pair_write),presence_count:match?.presence_count,work_context:row.work_context||match?.work_context,overlaps:row.overlaps||match?.overlaps}
+  return {...row,connection:target?.connection,id:row.agent_id,name:row.name,person:row.person||'Team',mine:false,online:row.online,place:row.place||'',activity:row.activity,last_message:row.last_message,last_message_at:row.last_message_at,typing:row.typing,cli:row.cli||match?.cli,engine:row.engine||match?.engine,model_id:row.model_id,reasoning_effort:row.reasoning_effort,chat_share:row.chat_share||match?.chat_share,can_pair_write:Boolean(match?.can_pair_write),presence_count:match?.presence_count,work_context:row.work_context||match?.work_context,overlaps:row.overlaps||match?.overlaps}
  })
  // Own rows come only from the own-agent Team projection, and remain out of the default teammate list.
  for(const agent of team.view.agents.filter(row=>row.mine)) rows.push({...agent,id:agent.id||agent.key,person_id:agent.owner_id,person:agent.owner_name,mine:true,online:agent.activity==='running'||agent.activity==='waiting',activity:agent.activity,place:agent.place})
@@ -41,7 +41,7 @@ export function CrewTeamPanel({ scope, projectId, team, panelView='live', onPane
  const ask=(row:TeamPanelAgent)=>{
   if(useAuthStore.getState().user?.id!==user || useWorkspaceConnectionStore.getState().activeWorkspaceId!==server) {clickLog(row.id,'refused','scope_changed');return}
   const native = team.view!.agents.find(agent => agent.id === row.id && agent.kind === 'terminal')
-  if (native && target) { openTerminalConversation(projectId, target, {id:native.id,name:native.name}, native.mine); return }
+  if (native && native.id && target) { openTerminalConversation(projectId, target, {id:native.id,name:native.name}, native.mine); return }
   if(row.mine) {
    const own=team.view!.agents.find(agent=>agent.mine&&(agent.id||agent.key)===row.id)
    const tab=own&&teamAgentChatTab(team,projectId,own.key)

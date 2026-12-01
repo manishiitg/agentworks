@@ -1,5 +1,6 @@
 import { agentPurposeTooltip } from '../../utils/agentPurposeTooltip'
 import type { TeamOnlineProject, TeamOverlap, TeamTabPerson, WorkContext } from './teamApi'
+import type { TeamFeedItem } from '../../generated/team'
 import { WorkContextChip } from './WorkContextChip'
 import { OverlapChip } from './OverlapChip'
 import { CodingCliIcon } from '../../components/chat/CodingCliIcon'
@@ -20,7 +21,7 @@ export type TeamPanelAgent = AvatarFields & {
  overlaps?: TeamOverlap[]
 }
 export type TeamPanelShared = { key: string; name: string; chosen?: number }
-export type TeamPanelEvent = { id: string; kind: string; at: string; title: string; verb: string; line?: string; private?: boolean; unseen?:boolean;today?:boolean; cli?:string; bridge?:{thread_id:string;can_open:boolean}; task?:string; task_title?:string; task_state?:string }
+export type TeamPanelEvent = TeamFeedItem
 export type TeamPanelView = 'live' | 'agents' | 'shared' | 'ask'
 const titles: Record<TeamPanelView,string> = {live:'Team', agents:'All agents', shared:'Shared by you', ask:'Agent'}
 const name = (row:TeamPanelAgent) => row.name

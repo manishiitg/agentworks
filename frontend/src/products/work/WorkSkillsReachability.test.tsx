@@ -178,9 +178,9 @@ it('opens only enabled automations from the current agent’s header clock',asyn
  const listed:any={conversation_key:'helper',name:'Helper',purpose:'Checks the project.',can_write:true}
  Object.assign(f.state,{activeTabId:tab.tabId,chatTabs:{[tab.tabId]:tab}})
  f.agentSetup={reach:'team',starts_on_own:true,automations:[
-  {kind:'Schedule',name:'Daily report',line:'every day',on:true},
-  {kind:'Watcher',name:'New issue',line:'when detected',on:true},
-  {kind:'Watcher',name:'Paused watcher',line:'paused',on:false},
+  {tab:'helper',kind:'Schedule',name:'Daily report',line:'every day',on:true},
+  {tab:'helper',kind:'Watcher',name:'New issue',line:'when detected',on:true},
+  {tab:'helper',kind:'Watcher',name:'Paused watcher',line:'paused',on:false},
  ]}
  await act(async()=>root.render(<ProjectAgentTabs tabs={[tab]} listed={[listed]} canonicalTabId="main" projectName="Example" projectId="example" allowSideChats opening={false} surface="work" onOrder={async()=>{}} onRename={async()=>{}} onOpen={f.opened} onCloseTab={()=>{}} onSelectTab={()=>{}}/>))
  const header=host.querySelector('[data-agent-header]')!

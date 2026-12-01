@@ -296,7 +296,7 @@ func (api *StreamingAPI) listExternalWorkspaces(w http.ResponseWriter, r *http.R
 	claims := GetUserFromContext(r.Context())
 	items := []apicontract.WorkspaceNavigationItem{}
 	seen := map[string]bool{}
-	liveReads := map[string]map[string]crewTeamLiveView{}
+	liveReads := map[string]map[string]apicontract.TeamLiveView{}
 	// #2965 speed: how much of a slow list is the Teams' live summaries.
 	start, liveTime, teams := time.Now(), time.Duration(0), 0
 	defer func() {
@@ -428,7 +428,7 @@ func (api *StreamingAPI) listExternalWorkspaces(w http.ResponseWriter, r *http.R
 				}
 			} else if team, err := readCrewTeam(doc.ID); err == nil && crewTeamAgentsVisible(team, claims.UserID) {
 				began := time.Now()
-				item.TeamLive = crewTeamLiveFor(r.Context(), team, teamAgentsByPerson(r.Context(), team, claims.UserID), claims.UserID)
+				item.TeamLive = crewTeamLiveFor(r.Context(), team, teamAgentsByPerson(r.Context(), team, claims.UserID), claims.UserID).toWire()
 				liveTime += time.Since(began)
 				teams++
 			}

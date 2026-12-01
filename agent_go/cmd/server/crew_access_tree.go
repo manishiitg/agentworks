@@ -12,6 +12,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 	"github.com/manishiitg/coding-agent-loop/workspace/crewroot"
 )
 
@@ -20,19 +21,7 @@ import (
 // nothing is cut off. Lines with nothing to say are left out. Each line says which row it sits under (Group). The
 // server writes every line; the Mac app and the website show the same tree.
 
-type crewAccessLine struct {
-	Kind   string `json:"kind"`  // mac, team, team_live, in_team, dashboard, folder, clash
-	Group  string `json:"group"` // the menu row it sits under: "team" or "online" (crewAccessLineGroup)
-	Title  string `json:"title"`
-	Detail string `json:"detail,omitempty"`
-	Path   string `json:"path,omitempty"`   // dashboard: the document the line opens
-	Ask    string `json:"ask,omitempty"`    // dashboard: none yet; the words put in the person's Main chat box
-	Target string `json:"target,omitempty"` // dashboard: the Share tab the line opens ("dashboards")
-	// Dashboards (dashboard line): each dashboard the viewer may open, by name; each opens that dashboard.
-	Count      int                   `json:"count,omitempty"` // agents or dashboards: how many
-	Tag        string                `json:"tag,omitempty"`   // dashboard: who can open them ("not shared", "your team", ...)
-	Progress   *crewTeamRound        `json:"progress,omitempty"`
-}
+type crewAccessLine = apicontract.CrewAccessLine
 
 // crewAccessFacts is what the tree is made from; the Mac and the server each fill it from where they stand.
 type crewAccessFacts struct {
@@ -75,7 +64,7 @@ const crewAccessTeamOffTitle = "Team off"
 
 // crewAccessLineGroup puts each line under its menu row: the people who work on the Crew with you and their shared
 // folder under Team, and how everyone else reaches it (Mac online, AgentBridge, dashboards) under Online.
-func crewAccessLineGroup(kind string) string {
+func crewAccessLineGroup(kind apicontract.CrewAccessLineKind) apicontract.CrewAccessLineGroup {
 	switch kind {
 	case "team", "team_live", "in_team", "folder", "clash", "share":
 		return "team"

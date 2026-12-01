@@ -48,7 +48,7 @@ describe('Calm left menu (#4797)', () => {
       <AgentRowLine
         name="chat & coding agents"
         inTeam={{ on: true, share: { inTeam: true, chatShare: 'live' as const } }}
-        setup={{ reach: '' as const, starts_on_own: true, automations: [{ kind: 'Schedule', name: 'Daily', line: '9 AM', on: true }] }}
+        setup={{ reach: '' as const, starts_on_own: true, automations: [{ tab: 'main', kind: 'Schedule', name: 'Daily', line: '9 AM', on: true }] }}
         lastAt={recentIso}
         provider="claude-code"
         state="done"

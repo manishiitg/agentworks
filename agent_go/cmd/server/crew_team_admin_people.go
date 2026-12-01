@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/costledger"
 )
 
@@ -15,20 +16,7 @@ import (
 // which records every turn by person and project; it shows activity and counts only, never chat titles or text,
 // so a person's private chats stay private.
 
-type crewTeamAdminPerson struct {
-	UserID   string   `json:"user_id"`
-	Person   string   `json:"person"`
-	Active   bool     `json:"active,omitempty"`
-	Last     string   `json:"last,omitempty"`
-	Done     string   `json:"done,omitempty"`
-	Projects []string `json:"projects,omitempty"`
-	// Mac is their Mac app's work on the server's AI account: "340K tokens · Claude".
-	Mac string `json:"mac,omitempty"`
-	// Online: their Mac app is connected to this server now (what it works on stays on the Mac).
-	Online bool `json:"online,omitempty"`
-	// Quiet: an account with no work on this server this week; the menu folds these into one line.
-	Quiet bool `json:"quiet,omitempty"`
-}
+type crewTeamAdminPerson = apicontract.TeamAdminPerson
 
 // crewTeamAdminActiveFor: someone whose last turn ended this recently is still at work.
 const crewTeamAdminActiveFor = 5 * time.Minute

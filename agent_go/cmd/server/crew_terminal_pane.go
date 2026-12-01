@@ -88,7 +88,7 @@ func teamPanePeople(t crewTeam, viewer string, people []crewTeamAgentsPerson) []
 func teamPaneRuntime(ctx context.Context, t crewTeam, viewer string, people []crewTeamAgentsPerson, reach []crewTeamReachableAgent) map[string]crewTeamPanelRuntime {
 	runtime := crewTeamTabReply{Team: t}
 	for _, row := range reach {
-		runtime.Reachable = append(runtime.Reachable, crewTeamPanelReach{crewTeamReachableAgent: row})
+		runtime.Reachable = append(runtime.Reachable, crewTeamPanelReach{TeamReachableAgent: row})
 	}
 	for _, p := range people {
 		if p.UserID != viewer {
@@ -101,10 +101,10 @@ func teamPaneRuntime(ctx context.Context, t crewTeam, viewer string, people []cr
 	crewTeamPanelRuntimeFor(ctx, viewer, &runtime)
 	out := map[string]crewTeamPanelRuntime{}
 	for _, row := range runtime.Reachable {
-		out[row.ID] = row.crewTeamPanelRuntime
+		out[row.ID] = row.TeamPanelRuntime
 	}
 	for _, row := range runtime.Agents {
-		out[row.ID] = row.crewTeamPanelRuntime
+		out[row.ID] = row.TeamPanelRuntime
 	}
 	return out
 }

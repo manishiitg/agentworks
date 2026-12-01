@@ -7,21 +7,13 @@ import (
 	"strings"
 
 	"github.com/google/uuid"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 )
 
 // Identity belongs to the Team store. A path is its current name, never its key.
-type crewTeamSharedPath struct {
-	ID   string `json:"id"`
-	Path string `json:"path"`
-	File bool   `json:"file,omitempty"`
-}
+type crewTeamSharedPath = apicontract.TeamSharedPath
 
-type crewTeamFolderWire struct {
-	PathIDsVersion int                  `json:"path_ids_version"`
-	ID             string               `json:"id"`
-	Folders        []crewTeamSharedPath `json:"folders,omitempty"`
-	Paths          []crewTeamSharedPath `json:"paths,omitempty"`
-}
+type crewTeamFolderWire = apicontract.TeamFolder
 
 func (f crewTeamFolder) MarshalJSON() ([]byte, error) {
 	w := crewTeamFolderWire{PathIDsVersion: 1, ID: f.ID, Paths: f.Paths}

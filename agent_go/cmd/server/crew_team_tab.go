@@ -8,135 +8,25 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 )
 
 // The Team tab (owner, 5 Nov, approved mockup "Single Team Tab"): one tab for the owner and every teammate, in the Mac
 // app and on the website, for a Mac Crew and a Crew on the server. The server writes every row and says what the
 // viewer may change; the screen only shows it. People are grouped by account, never by a name.
 
-type crewTeamTabPerson struct {
-	userAvatarFields
-	Activity string `json:"activity,omitempty"`
-	UserID   string `json:"user_id"`
-	Name     string `json:"name"`
-	// Note is the muted word after the name: owner, you or invited.
-	Note        string `json:"note,omitempty"`
-	Active      bool   `json:"active"`
-	ActiveLabel string `json:"active_label,omitempty"`
-	CanRemove   bool   `json:"can_remove"`
-	// You is the viewer's own row, the owner included (whose note stays "owner"), so lists of other people skip it.
-	You bool `json:"you"`
-	// Presence is the dot by a teammate's name on the tab bar and left menu; nil for the viewer, an invited person and
-	// anyone whose agents work on the server (no Mac to speak of).
-	Presence *crewTeamTabPresence `json:"presence,omitempty"`
-}
+type crewTeamTabPerson = apicontract.TeamTabPerson
 
 // crewTeamTabPresence is whether a teammate's Mac is online now. Line is the dot's hover title and the agent card's Now
 // line. Tone picks the dot's colour: "on" (Mac on), "server" (Mac off, their shared agents answer from the server) or
 // "away" (Mac off, their agents wait for it).
-type crewTeamTabPresence struct {
-	Online bool   `json:"online"`
-	Line   string `json:"line"`
-	Tone   string `json:"tone"`
-}
+type crewTeamTabPresence = apicontract.TeamTabPresence
 
-type crewTeamTabAgent struct {
-	Kind string `json:"kind,omitempty"` // Existing registry kind; native UI routing, never an access grant.
-	crewTeamPanelRuntime
-	userAvatarFields
-	crewTeamMessagePreview
-	Online bool   `json:"online"`
-	ID     string `json:"id,omitempty"`
-	// Key is the agent's chat key: In team / Only me sends it (agent-visibility).
-	Key  string `json:"key"`
-	Name string `json:"name"`
-	// Detail is whose it is and where it works: "Manish", "tester-b · On their Mac". The viewer's own rows (the Agents
-	// card lists only those, all in the same place) carry only a state worth reading, such as "Mac off · answering
-	// from the server", never "you" or "Mac" (owner, 6 Nov).
-	Detail string `json:"detail"`
-	InTeam bool   `json:"in_team"`
-	// CanChange: the viewer chooses In team / Only me for it here. Otherwise Fixed is shown instead of the choice.
-	CanChange bool   `json:"can_change"`
-	Fixed     string `json:"fixed,omitempty"`
-	// CanFork: the viewer may fork this teammate's agent now (its chat is Live); the server's fork check decides.
-	CanFork bool `json:"can_fork,omitempty"`
-	// Address is the send_message target for "Ask from my agent".
-	Address string `json:"address,omitempty"`
-	// Whose agent it is, by account, with the server's display name: screens group people by OwnerID, never by a name.
-	// Mine: the viewer's own agent. The Agents card lists only these (owner, 6 Nov: "i cannot setup permissions etc
-	// another user"); everyone's rows stay in the list for the tab bar, left menu and watching lines.
-	OwnerID   string `json:"owner_id"`
-	OwnerName string `json:"owner_name"`
-	Mine      bool   `json:"mine"`
-	// OnlineProject is the online project the agent works in, when it is one of an online project's agents.
-	OnlineProject string `json:"online_project,omitempty"`
-	// Place is where it runs ("mac" or "server"); StatusLabel is its availability ("Mac off"), "" when it can answer.
-	Place       string `json:"place"`
-	StatusLabel string `json:"status_label,omitempty"`
-	// PlaceLabel / PlaceTone: where an agent of the owner's Mac answers now and where its server copy stands (Always
-	// on, crewMacPlaceLabel), shown as the row's chip; the tone ("ok", "wait", "server" or "") only picks its colour.
-	PlaceLabel string `json:"place_label,omitempty"`
-	PlaceTone  string `json:"place_tone,omitempty"`
-	// Activity is "running" while a turn is going in the agent now (crew_team_activity.go): the chip's working mark.
-	Activity string `json:"activity,omitempty"`
-	// NotSharedLine is the one muted line of the viewer's own agent that is not shared (owner, 6 Nov mockup).
-	NotSharedLine string `json:"not_shared_line,omitempty"`
-	// Tab is the agent's tab in its person's copy ("main" for a Mac's default agent), so the Mac app finds its own tabs' rows.
-	Tab string `json:"tab"`
-	// When others ask (crew_when_others_ask.go), the row's details: what it uses (names only; the owner's own sign-ins
-	// only to the owner, marked personal), its person's rule, whether the viewer may edit them (the agent's own person), and the line the screen shows.
-	Uses           []crewTeamAgentUse `json:"uses"`
-	UsesNote       string             `json:"uses_note,omitempty"`
-	WhenOthersAsk  string             `json:"when_others_ask"`
-	HasRule        bool               `json:"has_rule"`
-	CanEditRule    bool               `json:"can_edit_rule"`
-	WhenOthersLine string             `json:"when_others_line"`
-	// What teammates see (crew_team_chat_private.go): on someone else's Agent only agent, ChatPrivateLine replaces the chat.
-	ChatShare       string `json:"chat_share"`
-	ChatPrivateLine string `json:"chat_private_line,omitempty"`
-	// CanPairWrite: the viewer is currently in an active Pair session on this live chat (#5108).
-	CanPairWrite  bool                     `json:"can_pair_write,omitempty"`
-	Pair          *crewTeamTabPair         `json:"pair,omitempty"`
-	PairRequest   *crewTeamPairRequestView `json:"pair_request,omitempty"`
-	PresenceCount int                      `json:"presence_count,omitempty"`
-	// Who it is shared with, on the viewer's own agent only: whole_team or chosen, and the chosen current members.
-	Audience string                   `json:"audience,omitempty"`
-	People   []crewTeamAudiencePerson `json:"chosen_people,omitempty"`
-	// WatchKey is the key of its tab for someone else, where that differs from Key: the Crew owner's Mac default agent.
-	WatchKey string `json:"watch_key,omitempty"`
-	// NeedsSetup: the viewer's own agent is shared without a purpose or limits (#4715); its share card offers Set up in chat.
-	NeedsSetup bool `json:"needs_setup,omitempty"`
-	// The agent sharing list (owner, 6 Nov, approved mockup): its one-line purpose and whether the viewer edits it in
-	// the row (their own agent; POST agent-rule {purpose}).
-	Purpose       string   `json:"purpose"`
-	Examples      []string `json:"examples,omitempty"`
-	CanSetPurpose bool     `json:"can_set_purpose"`
-	// Setup is the tab's setup icon and its card rows (crew_tab_setup.go), for everyone who sees the agent.
-	Setup *crewTabSetup `json:"setup,omitempty"`
-	// WorkContext is the agent's current live work item (repo, branch, tracker issue, active PR & CI, #5071).
-	WorkContext *crewTeamWorkContext `json:"work_context,omitempty"`
-	// Overlaps lists active file or branch collisions with other admitted agents in the same repo (#5088).
-	Overlaps []crewTeamOverlap `json:"overlaps,omitempty"`
-}
+type crewTeamTabAgent = apicontract.TeamTabAgent
 
 // crewTeamTabSync is the shared folder's state as this server sees it for the viewer.
-type crewTeamTabSync struct {
-	Line    string `json:"line"`
-	Problem bool   `json:"problem,omitempty"`
-	// Attention: not broken, but something needs a look (a clash, changes waiting, files left out); the panel shows it amber.
-	Attention bool           `json:"attention,omitempty"`
-	Last      string         `json:"last,omitempty"` // "Last change 4 min ago by tester-b: team/notes.md"
-	Progress  *crewTeamRound `json:"progress,omitempty"`
-	// The Team files row's short form, written here so the panel only shows it: State is one word (Synced, Syncing 40%,
-	// Needs a look, Stopped), ChangedBy/ChangedAgo the last change's author and age, Stale an amber note when the copy
-	// has not been checked for over an hour.
-	State      string `json:"state,omitempty"`
-	ChangedBy  string `json:"changed_by,omitempty"`
-	ChangedAgo string `json:"changed_ago,omitempty"`
-	Stale      string `json:"stale,omitempty"`
-	// Size is the Team folder's total size, short ("1.2 GB"), shown before the state word on the one-line row.
-	Size string `json:"size,omitempty"`
-}
+type crewTeamTabSync = apicontract.TeamTabSync
 
 type crewTeamTabReply struct {
 	Reachable []crewTeamPanelReach `json:"reachable"`
@@ -184,20 +74,9 @@ type crewTeamTabReply struct {
 	CatchUp *crewTeamCatchUpBadge `json:"catch_up,omitempty"`
 }
 
-type crewTeamTabOnlineProject struct {
-	ID        string `json:"id"`
-	ProjectID string `json:"project_id"`
-	Name      string `json:"name"`
-	Line      string `json:"line"`
-	// CanMakeAgents: the viewer may make agents there from New agent (its main owner, a co-owner or one of the Team's
-	// people; crew_team_online_agent.go).
-	CanMakeAgents bool `json:"can_make_agents,omitempty"`
-}
+type crewTeamTabOnlineProject = apicontract.TeamOnlineProject
 
-type crewTeamHelpLine struct {
-	Title string `json:"title"`
-	Text  string `json:"text"`
-}
+type crewTeamHelpLine = apicontract.TeamHelpLine
 
 // crewTeamHelp words the agent menu's "How this works" card from this Crew's real agents and people for the viewer
 // (owner, 10 Nov: a new person must learn what an agent and a team are, and see who is on it and what they can use).
@@ -342,7 +221,10 @@ func crewTeamTabFor(ctx context.Context, t crewTeam, viewer string) crewTeamTabR
 	defaultKey := crewOwnerDefaultAgentKey(t.ProjectID)
 	view := t.view(viewer)
 	twin := crewRelayTwin(t.ProjectID)
-	out := crewTeamTabReply{Live: crewTeamLiveView{Agents: []crewTeamLiveAgent{}, Idle: []crewTeamLiveAgent{}}, Team: view, People: []crewTeamTabPerson{}, Agents: []crewTeamTabAgent{}, Asks: crewTeamAskPrompts, CanSwitch: view.CanManage && viewer == t.OwnerID,
+	out := crewTeamTabReply{
+		Reachable: []crewTeamPanelReach{},
+		Live:      crewTeamLiveView{ProjectID: t.ProjectID, Name: t.Name, Agents: []crewTeamLiveAgent{}, Idle: []crewTeamLiveAgent{}, People: []crewTeamLivePerson{}},
+		Team:      view, People: []crewTeamTabPerson{}, Agents: []crewTeamTabAgent{}, Help: []crewTeamHelpLine{}, Asks: crewTeamAskPrompts, CanSwitch: view.CanManage && viewer == t.OwnerID,
 		CanLeave: viewer != t.OwnerID && t.member(viewer), Intro: "People work with you here. Everything is kept on the server.",
 		AgentsLine: crewTeamAgentsLine}
 	if out.CanLeave {
@@ -409,7 +291,7 @@ func crewTeamTabFor(ctx context.Context, t crewTeam, viewer string) crewTeamTabR
 				activity = "waiting"
 			}
 		}
-		out.People = append(out.People, crewTeamTabPerson{userAvatarFields: avatarFieldsFor(id, t.ProjectID), UserID: id, Name: labels[id], Activity: activity, Note: note, Active: p.Active, ActiveLabel: p.ActiveLabel,
+		out.People = append(out.People, crewTeamTabPerson{UserAvatarFields: avatarFieldsFor(id, t.ProjectID), UserID: id, Name: labels[id], Activity: apicontract.TeamActivityStatus(activity), Note: apicontract.TeamTabPersonNote(note), Active: p.Active, ActiveLabel: p.ActiveLabel,
 			CanRemove: removable && view.CanManage && id != viewer, You: id == viewer, Presence: crewTeamPersonPresence(t, p, viewer)})
 	}
 	person(t.OwnerID, "owner", false) // the owner is never removed
@@ -449,8 +331,8 @@ func crewTeamTabFor(ctx context.Context, t crewTeam, viewer string) crewTeamTabR
 			if a.StatusLabel != "" && a.PlaceLabel == "" {
 				detail = append(detail, a.StatusLabel)
 			}
-			row := crewTeamTabAgent{userAvatarFields: avatarFieldsFor(p.UserID, t.ProjectID), ID: a.ID, Kind: t.Agents[a.ID].Kind, Key: a.ID, WatchKey: a.ChatKey, Name: a.Name, Detail: strings.Join(detail, " · "), InTeam: a.InTeam,
-				OwnerID: p.UserID, OwnerName: p.Name, Mine: mine, Place: a.Place, StatusLabel: a.StatusLabel, PlaceLabel: a.PlaceLabel, PlaceTone: a.PlaceTone, Activity: a.Activity, Tab: a.Tab}
+			row := crewTeamTabAgent{UserAvatarFields: avatarFieldsFor(p.UserID, t.ProjectID), ID: a.ID, Kind: t.Agents[a.ID].Kind, Key: a.ID, WatchKey: a.ChatKey, Name: a.Name, Detail: strings.Join(detail, " · "), InTeam: a.InTeam,
+				OwnerID: p.UserID, OwnerName: p.Name, Mine: mine, Place: apicontract.SidebarProjectLocation(a.Place), StatusLabel: a.StatusLabel, PlaceLabel: a.PlaceLabel, PlaceTone: apicontract.TeamTabPlaceTone(a.PlaceTone), Activity: apicontract.TeamActivityStatus(a.Activity), Tab: a.Tab}
 			if project, isProject := crewTeamMemberProjectID(p.UserID); isProject {
 				row.OnlineProject, row.OwnerName = project, crewTeamProjectAgentPerson(p.Name, p.UserID)
 			}
@@ -474,7 +356,7 @@ func crewTeamTabFor(ctx context.Context, t crewTeam, viewer string) crewTeamTabR
 			row.ChatShare = t.agentChatShareFor(ctx, viewer, p.UserID, a.ChatKey)
 			pairNow := time.Now().UTC()
 			if mine {
-				row.Audience, row.People = rule.audienceName(), t.audiencePeople(rule)
+				row.Audience, row.People = apicontract.TeamPairScope(rule.audienceName()), t.audiencePeople(rule)
 				row.NeedsSetup = a.InTeam && crewTeamAgentSetupMissing(a.Purpose, rule.WhenOthersAsk) != ""
 				if registered, ok := t.Agents[a.ID]; ok && registered.Kind != "terminal" {
 					row.Pair = t.pairViewFor(a.ID, pairNow)
@@ -540,7 +422,7 @@ func crewTeamTabFor(ctx context.Context, t crewTeam, viewer string) crewTeamTabR
 		if row.Mine {
 			for _, agent := range p.Agents {
 				if agent.ID == row.ID {
-					row.crewTeamMessagePreview = ownPreview(p.UserID, agent)
+					row.SidebarMessagePreview = ownPreview(p.UserID, agent)
 					row.WorkContext = ownWorkContext(p.UserID, agent)
 					break
 				}
@@ -549,7 +431,7 @@ func crewTeamTabFor(ctx context.Context, t crewTeam, viewer string) crewTeamTabR
 				row.Overlaps = live.Overlaps
 			}
 		} else if live, ok := liveByID[row.ID]; ok {
-			row.crewTeamMessagePreview = live.crewTeamMessagePreview
+			row.SidebarMessagePreview = live.SidebarMessagePreview
 			row.WorkContext = live.WorkContext
 			row.Overlaps = live.Overlaps
 		}
@@ -624,7 +506,7 @@ func crewTeamSoloAgents(ctx context.Context, t crewTeam, setups crewTabSetupSour
 	out := []crewTeamTabAgent{}
 	for _, a := range agents {
 		rule := t.agentRule(t.OwnerID, crewTeamRuleKey(ctx, t, t.OwnerID, a.ChatKey))
-		row := crewTeamTabAgent{userAvatarFields: avatarFieldsFor(t.OwnerID, t.ProjectID), ID: a.ID, Kind: t.Agents[a.ID].Kind, Key: a.ID, WatchKey: a.ChatKey, Name: a.Name, Fixed: "Only you", OwnerID: t.OwnerID, OwnerName: name, Mine: true, Place: a.Place, Tab: a.Tab,
+		row := crewTeamTabAgent{UserAvatarFields: avatarFieldsFor(t.OwnerID, t.ProjectID), ID: a.ID, Kind: t.Agents[a.ID].Kind, Key: a.ID, WatchKey: a.ChatKey, Name: a.Name, Fixed: "Only you", OwnerID: t.OwnerID, OwnerName: name, Mine: true, Place: apicontract.SidebarProjectLocation(a.Place), Tab: a.Tab,
 			Uses: []crewTeamAgentUse{}, WhenOthersAsk: rule.WhenOthersAsk, HasRule: rule.WhenOthersAsk != "", CanEditRule: true,
 			WhenOthersLine: crewTeamWhenOthersLine(rule, name, true), Purpose: a.Purpose, Examples: a.Examples, CanSetPurpose: true,
 			ChatShare: t.agentChatShare(ctx, t.OwnerID, a.ChatKey)}
@@ -660,7 +542,7 @@ func crewTeamTabSyncFor(t crewTeam, viewer string) *crewTeamTabSync {
 	if _, onMac := t.memberMac(viewer); viewer != t.OwnerID && !onMac && crewRelayTwin(t.ProjectID) && t.Folder.ID != "" {
 		if dir, err := crewTeamServerCopyDir(viewer, t.ProjectID, t.Folder.ID); err == nil {
 			if p := crewTeamRoundFor(dir); p != nil {
-				out.Line, out.Progress, out.State = crewAccessProgressLine(*p), p, crewTeamSyncWord(crewTeamLocal{Downloaded: true}, false, false, p)
+				out.Line, out.Progress, out.State = crewAccessProgressLine(*p), p.toWire(), crewTeamSyncWord(crewTeamLocal{Downloaded: true}, false, false, p)
 				return out
 			}
 			if b, err := readCrewTeamLocal(dir); err == nil {

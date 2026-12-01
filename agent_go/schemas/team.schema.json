@@ -1,0 +1,2347 @@
+{
+  "$defs": {
+    "NeedTaskFile": {
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "size": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "size"
+      ],
+      "type": "object"
+    },
+    "SidebarProjectLocation": {
+      "enum": [
+        "mac",
+        "server"
+      ],
+      "title": "SidebarProjectLocation",
+      "type": "string"
+    },
+    "SidebarProjectWhere": {
+      "enum": [
+        "mac",
+        "web"
+      ],
+      "title": "SidebarProjectWhere",
+      "type": "string"
+    },
+    "SidebarWorkContext": {
+      "additionalProperties": false,
+      "properties": {
+        "branch": {
+          "type": "string"
+        },
+        "ci_state": {
+          "type": "string"
+        },
+        "issue_ref": {
+          "type": "string"
+        },
+        "issue_url": {
+          "type": "string"
+        },
+        "pr_number": {
+          "type": "integer"
+        },
+        "pr_state": {
+          "type": "string"
+        },
+        "pr_title": {
+          "type": "string"
+        },
+        "pr_url": {
+          "type": "string"
+        },
+        "repo": {
+          "type": "string"
+        },
+        "updated_at": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "Team": {
+      "additionalProperties": false,
+      "properties": {
+        "can_manage": {
+          "type": "boolean"
+        },
+        "change_on_mac": {
+          "type": "string"
+        },
+        "folder": {
+          "$ref": "#/$defs/TeamFolder"
+        },
+        "folder_access": {
+          "type": "boolean"
+        },
+        "folder_note": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "on": {
+          "type": "boolean"
+        },
+        "owner_id": {
+          "type": "string"
+        },
+        "owner_name": {
+          "type": "string"
+        },
+        "people": {
+          "items": {
+            "$ref": "#/$defs/TeamPerson"
+          },
+          "type": "array"
+        },
+        "project_id": {
+          "type": "string"
+        },
+        "registry_version": {
+          "type": "integer"
+        },
+        "revision": {
+          "type": "integer"
+        },
+        "server_data": {
+          "$ref": "#/$defs/TeamServerData"
+        },
+        "where": {
+          "$ref": "#/$defs/SidebarProjectWhere"
+        }
+      },
+      "required": [
+        "registry_version",
+        "project_id",
+        "name",
+        "owner_id",
+        "on",
+        "people",
+        "folder",
+        "revision",
+        "can_manage",
+        "folder_access"
+      ],
+      "type": "object"
+    },
+    "TeamActivityStatus": {
+      "enum": [
+        "running",
+        "waiting"
+      ],
+      "title": "TeamActivityStatus",
+      "type": "string"
+    },
+    "TeamAdminPerson": {
+      "additionalProperties": false,
+      "properties": {
+        "active": {
+          "type": "boolean"
+        },
+        "done": {
+          "type": "string"
+        },
+        "last": {
+          "type": "string"
+        },
+        "mac": {
+          "type": "string"
+        },
+        "online": {
+          "type": "boolean"
+        },
+        "person": {
+          "type": "string"
+        },
+        "projects": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "quiet": {
+          "type": "boolean"
+        },
+        "user_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "user_id",
+        "person"
+      ],
+      "type": "object"
+    },
+    "TeamAgentUse": {
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "personal": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "name",
+        "kind"
+      ],
+      "type": "object"
+    },
+    "TeamAgentWhenOffline": {
+      "additionalProperties": false,
+      "properties": {
+        "line": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "line"
+      ],
+      "type": "object"
+    },
+    "TeamAudiencePerson": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "user_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "user_id",
+        "name"
+      ],
+      "type": "object"
+    },
+    "TeamBridgeEvent": {
+      "additionalProperties": false,
+      "properties": {
+        "can_open": {
+          "type": "boolean"
+        },
+        "thread_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "thread_id",
+        "can_open"
+      ],
+      "type": "object"
+    },
+    "TeamCatchUpBadge": {
+      "additionalProperties": false,
+      "properties": {
+        "has_summary": {
+          "type": "boolean"
+        },
+        "last_catch_up_at": {
+          "type": "string"
+        },
+        "new_agents": {
+          "type": "integer"
+        },
+        "run_status": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "new_agents"
+      ],
+      "type": "object"
+    },
+    "TeamFeedItem": {
+      "additionalProperties": false,
+      "properties": {
+        "at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "avatar_color": {
+          "type": "string"
+        },
+        "avatar_icon": {
+          "type": "string"
+        },
+        "avatar_url": {
+          "type": "string"
+        },
+        "bridge": {
+          "$ref": "#/$defs/TeamBridgeEvent"
+        },
+        "cli": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "line": {
+          "type": "string"
+        },
+        "person": {
+          "type": "string"
+        },
+        "private": {
+          "type": "boolean"
+        },
+        "state": {
+          "type": "string"
+        },
+        "state_line": {
+          "type": "string"
+        },
+        "task": {
+          "type": "string"
+        },
+        "task_state": {
+          "type": "string"
+        },
+        "task_title": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "today": {
+          "type": "boolean"
+        },
+        "unseen": {
+          "type": "boolean"
+        },
+        "verb": {
+          "type": "string"
+        },
+        "why": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "at",
+        "person",
+        "title",
+        "verb"
+      ],
+      "type": "object"
+    },
+    "TeamFolder": {
+      "additionalProperties": false,
+      "properties": {
+        "folders": {
+          "items": {
+            "$ref": "#/$defs/TeamSharedPath"
+          },
+          "type": "array"
+        },
+        "id": {
+          "type": "string"
+        },
+        "path_ids_version": {
+          "type": "integer"
+        },
+        "paths": {
+          "items": {
+            "$ref": "#/$defs/TeamSharedPath"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "path_ids_version",
+        "id"
+      ],
+      "type": "object"
+    },
+    "TeamHelpLine": {
+      "additionalProperties": false,
+      "properties": {
+        "text": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "title",
+        "text"
+      ],
+      "type": "object"
+    },
+    "TeamLiveAgent": {
+      "additionalProperties": false,
+      "properties": {
+        "activity": {
+          "type": "string"
+        },
+        "avatar_color": {
+          "type": "string"
+        },
+        "avatar_icon": {
+          "type": "string"
+        },
+        "avatar_url": {
+          "type": "string"
+        },
+        "can_fork": {
+          "type": "boolean"
+        },
+        "can_pair_write": {
+          "type": "boolean"
+        },
+        "chat_key": {
+          "type": "string"
+        },
+        "cli": {
+          "type": "string"
+        },
+        "device": {
+          "type": "string"
+        },
+        "doing": {
+          "type": "string"
+        },
+        "engine": {
+          "type": "string"
+        },
+        "examples": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "id": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "last_message": {
+          "type": "string"
+        },
+        "last_message_at": {
+          "type": "string"
+        },
+        "mac_name": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "online": {
+          "type": "boolean"
+        },
+        "overlaps": {
+          "items": {
+            "$ref": "#/$defs/TeamOverlap"
+          },
+          "type": "array"
+        },
+        "owner_id": {
+          "type": "string"
+        },
+        "pair": {
+          "$ref": "#/$defs/TeamPairState"
+        },
+        "pair_expires_at": {
+          "type": "string"
+        },
+        "pair_names": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "pair_scope": {
+          "type": "string"
+        },
+        "person": {
+          "type": "string"
+        },
+        "place": {
+          "type": "string"
+        },
+        "presence_count": {
+          "type": "integer"
+        },
+        "private": {
+          "type": "boolean"
+        },
+        "purpose": {
+          "type": "string"
+        },
+        "tab": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "typing": {
+          "type": "boolean"
+        },
+        "waiting": {
+          "type": "string"
+        },
+        "watch_key": {
+          "type": "string"
+        },
+        "work_context": {
+          "$ref": "#/$defs/SidebarWorkContext"
+        },
+        "you": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "owner_id",
+        "tab",
+        "chat_key",
+        "name",
+        "person",
+        "label",
+        "activity"
+      ],
+      "type": "object"
+    },
+    "TeamLivePerson": {
+      "additionalProperties": false,
+      "properties": {
+        "avatar_color": {
+          "type": "string"
+        },
+        "avatar_icon": {
+          "type": "string"
+        },
+        "avatar_url": {
+          "type": "string"
+        },
+        "device": {
+          "type": "string"
+        },
+        "line": {
+          "type": "string"
+        },
+        "mac_name": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "online": {
+          "type": "boolean"
+        },
+        "user_id": {
+          "type": "string"
+        },
+        "you": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "user_id",
+        "name",
+        "online",
+        "line"
+      ],
+      "type": "object"
+    },
+    "TeamLiveView": {
+      "additionalProperties": false,
+      "properties": {
+        "agents": {
+          "items": {
+            "$ref": "#/$defs/TeamLiveAgent"
+          },
+          "type": "array"
+        },
+        "connection": {
+          "type": "string"
+        },
+        "idle": {
+          "items": {
+            "$ref": "#/$defs/TeamLiveAgent"
+          },
+          "type": "array"
+        },
+        "local_project_id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "needs": {
+          "items": {
+            "$ref": "#/$defs/TeamNeed"
+          },
+          "type": "array"
+        },
+        "network": {
+          "type": "string"
+        },
+        "network_id": {
+          "type": "string"
+        },
+        "overview": {
+          "$ref": "#/$defs/TeamOverview"
+        },
+        "pair_requests": {
+          "items": {
+            "$ref": "#/$defs/TeamPairRequest"
+          },
+          "type": "array"
+        },
+        "people": {
+          "items": {
+            "$ref": "#/$defs/TeamLivePerson"
+          },
+          "type": "array"
+        },
+        "project_id": {
+          "type": "string"
+        },
+        "recent": {
+          "$ref": "#/$defs/TeamFeedItem"
+        },
+        "summary": {
+          "type": "string"
+        },
+        "work": {
+          "$ref": "#/$defs/TeamMonitorWork"
+        }
+      },
+      "required": [
+        "project_id",
+        "name",
+        "agents",
+        "idle",
+        "people",
+        "summary"
+      ],
+      "type": "object"
+    },
+    "TeamMonitorConnection": {
+      "additionalProperties": false,
+      "properties": {
+        "connection": {
+          "type": "string"
+        },
+        "error": {
+          "type": "string"
+        },
+        "network": {
+          "type": "string"
+        },
+        "network_id": {
+          "type": "string"
+        },
+        "others": {
+          "items": {
+            "$ref": "#/$defs/TeamAdminPerson"
+          },
+          "type": "array"
+        },
+        "teams": {
+          "items": {
+            "$ref": "#/$defs/TeamLiveView"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "connection",
+        "teams"
+      ],
+      "type": "object"
+    },
+    "TeamMonitorResponse": {
+      "additionalProperties": false,
+      "properties": {
+        "connections": {
+          "items": {
+            "$ref": "#/$defs/TeamMonitorConnection"
+          },
+          "type": "array"
+        },
+        "notice": {
+          "type": "string"
+        },
+        "people": {
+          "items": {
+            "$ref": "#/$defs/TeamOverviewPerson"
+          },
+          "type": "array"
+        },
+        "summary": {
+          "type": "string"
+        },
+        "tokens": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "connections",
+        "people",
+        "tokens"
+      ],
+      "type": "object"
+    },
+    "TeamMonitorWork": {
+      "additionalProperties": false,
+      "properties": {
+        "label": {
+          "type": "string"
+        },
+        "last_worked_at": {
+          "type": "string"
+        },
+        "last_worked_label": {
+          "type": "string"
+        },
+        "working": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "working"
+      ],
+      "type": "object"
+    },
+    "TeamNeed": {
+      "additionalProperties": false,
+      "properties": {
+        "agent": {
+          "type": "string"
+        },
+        "at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "buttons": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "files": {
+          "items": {
+            "$ref": "#/$defs/NeedTaskFile"
+          },
+          "type": "array"
+        },
+        "for": {
+          "type": "string"
+        },
+        "for_me": {
+          "type": "boolean"
+        },
+        "id": {
+          "type": "string"
+        },
+        "line": {
+          "type": "string"
+        },
+        "link": {
+          "type": "string"
+        },
+        "links": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "message": {
+          "type": "string"
+        },
+        "mine": {
+          "type": "boolean"
+        },
+        "person": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        },
+        "task": {
+          "type": "string"
+        },
+        "task_title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "line",
+        "for",
+        "for_me",
+        "buttons",
+        "agent",
+        "person",
+        "state",
+        "at"
+      ],
+      "type": "object"
+    },
+    "TeamOnlineProject": {
+      "additionalProperties": false,
+      "properties": {
+        "can_make_agents": {
+          "type": "boolean"
+        },
+        "id": {
+          "type": "string"
+        },
+        "line": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "project_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "project_id",
+        "name",
+        "line"
+      ],
+      "type": "object"
+    },
+    "TeamOverlap": {
+      "additionalProperties": false,
+      "properties": {
+        "files": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "peer_address": {
+          "type": "string"
+        },
+        "peer_branch": {
+          "type": "string"
+        },
+        "peer_chat_key": {
+          "type": "string"
+        },
+        "peer_id": {
+          "type": "string"
+        },
+        "peer_mine": {
+          "type": "boolean"
+        },
+        "peer_name": {
+          "type": "string"
+        },
+        "peer_online": {
+          "type": "boolean"
+        },
+        "peer_owner": {
+          "type": "string"
+        },
+        "peer_owner_id": {
+          "type": "string"
+        },
+        "peer_share": {
+          "type": "string"
+        },
+        "peer_tab": {
+          "type": "string"
+        },
+        "peer_watch_key": {
+          "type": "string"
+        },
+        "repo": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "repo",
+        "peer_id",
+        "peer_name",
+        "peer_owner_id",
+        "peer_owner"
+      ],
+      "type": "object"
+    },
+    "TeamOverview": {
+      "additionalProperties": false,
+      "properties": {
+        "chats": {
+          "items": {
+            "$ref": "#/$defs/TeamOverviewChat"
+          },
+          "type": "array"
+        },
+        "counts": {
+          "$ref": "#/$defs/TeamOverviewCounts"
+        },
+        "decisions": {
+          "items": {
+            "$ref": "#/$defs/TeamOverviewItem"
+          },
+          "type": "array"
+        },
+        "done": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "last": {
+          "$ref": "#/$defs/TeamOverviewItem"
+        },
+        "now": {
+          "items": {
+            "$ref": "#/$defs/TeamOverviewNow"
+          },
+          "type": "array"
+        },
+        "now_more": {
+          "type": "integer"
+        },
+        "people": {
+          "items": {
+            "$ref": "#/$defs/TeamOverviewPerson"
+          },
+          "type": "array"
+        },
+        "period": {
+          "$ref": "#/$defs/TeamOverviewPeriod"
+        },
+        "quiet": {
+          "type": "boolean"
+        },
+        "tokens": {
+          "items": {
+            "$ref": "#/$defs/TeamOverviewTokens"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "period",
+        "label",
+        "now",
+        "counts",
+        "people"
+      ],
+      "type": "object"
+    },
+    "TeamOverviewAgentTokens": {
+      "additionalProperties": false,
+      "properties": {
+        "agent": {
+          "type": "string"
+        },
+        "tokens": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "agent",
+        "tokens"
+      ],
+      "type": "object"
+    },
+    "TeamOverviewChat": {
+      "additionalProperties": false,
+      "properties": {
+        "agent": {
+          "type": "string"
+        },
+        "at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "messages": {
+          "type": "integer"
+        },
+        "person": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "agent",
+        "person",
+        "at"
+      ],
+      "type": "object"
+    },
+    "TeamOverviewCounts": {
+      "additionalProperties": false,
+      "properties": {
+        "chats": {
+          "type": "integer"
+        },
+        "decisions": {
+          "type": "integer"
+        },
+        "tokens": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "chats",
+        "decisions",
+        "tokens"
+      ],
+      "type": "object"
+    },
+    "TeamOverviewItem": {
+      "additionalProperties": false,
+      "properties": {
+        "at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "line": {
+          "type": "string"
+        },
+        "person": {
+          "type": "string"
+        },
+        "user_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "person",
+        "line",
+        "at"
+      ],
+      "type": "object"
+    },
+    "TeamOverviewNow": {
+      "additionalProperties": false,
+      "properties": {
+        "agent": {
+          "type": "string"
+        },
+        "overlaps": {
+          "items": {
+            "$ref": "#/$defs/TeamOverlap"
+          },
+          "type": "array"
+        },
+        "person": {
+          "type": "string"
+        },
+        "team": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "user_id": {
+          "type": "string"
+        },
+        "work_context": {
+          "$ref": "#/$defs/SidebarWorkContext"
+        }
+      },
+      "required": [
+        "agent",
+        "person"
+      ],
+      "type": "object"
+    },
+    "TeamOverviewPeriod": {
+      "enum": [
+        "day",
+        "week"
+      ],
+      "title": "TeamOverviewPeriod",
+      "type": "string"
+    },
+    "TeamOverviewPerson": {
+      "additionalProperties": false,
+      "properties": {
+        "counts": {
+          "$ref": "#/$defs/TeamOverviewCounts"
+        },
+        "done": {
+          "type": "string"
+        },
+        "last": {
+          "$ref": "#/$defs/TeamOverviewItem"
+        },
+        "network": {
+          "type": "string"
+        },
+        "now": {
+          "items": {
+            "$ref": "#/$defs/TeamOverviewNow"
+          },
+          "type": "array"
+        },
+        "person": {
+          "type": "string"
+        },
+        "teams": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "user_id": {
+          "type": "string"
+        },
+        "working": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "user_id",
+        "person",
+        "working",
+        "now",
+        "teams",
+        "counts"
+      ],
+      "type": "object"
+    },
+    "TeamOverviewTokens": {
+      "additionalProperties": false,
+      "properties": {
+        "agents": {
+          "items": {
+            "$ref": "#/$defs/TeamOverviewAgentTokens"
+          },
+          "type": "array"
+        },
+        "person": {
+          "type": "string"
+        },
+        "tokens": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "person",
+        "tokens"
+      ],
+      "type": "object"
+    },
+    "TeamPairRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "agent_id": {
+          "type": "string"
+        },
+        "agent_name": {
+          "type": "string"
+        },
+        "created_at": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "note": {
+          "type": "string"
+        },
+        "owner_id": {
+          "type": "string"
+        },
+        "requester_id": {
+          "type": "string"
+        },
+        "requester_name": {
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/$defs/TeamPairRequestStatus"
+        }
+      },
+      "required": [
+        "id",
+        "agent_id",
+        "owner_id",
+        "requester_id",
+        "status"
+      ],
+      "type": "object"
+    },
+    "TeamPairRequestStatus": {
+      "enum": [
+        "pending",
+        "declined"
+      ],
+      "title": "TeamPairRequestStatus",
+      "type": "string"
+    },
+    "TeamPairScope": {
+      "enum": [
+        "chosen",
+        "whole_team"
+      ],
+      "title": "TeamPairScope",
+      "type": "string"
+    },
+    "TeamPairState": {
+      "additionalProperties": false,
+      "properties": {
+        "active": {
+          "type": "boolean"
+        },
+        "expires_at": {
+          "type": "string"
+        },
+        "last_activity_at": {
+          "type": "string"
+        },
+        "people": {
+          "items": {
+            "$ref": "#/$defs/TeamAudiencePerson"
+          },
+          "type": "array"
+        },
+        "scope": {
+          "$ref": "#/$defs/TeamPairScope"
+        },
+        "started_at": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "active",
+        "scope"
+      ],
+      "type": "object"
+    },
+    "TeamPanelReachableAgent": {
+      "additionalProperties": false,
+      "properties": {
+        "activity": {
+          "type": "string"
+        },
+        "address": {
+          "type": "string"
+        },
+        "agent_id": {
+          "type": "string"
+        },
+        "audience": {
+          "type": "string"
+        },
+        "avatar_color": {
+          "type": "string"
+        },
+        "avatar_icon": {
+          "type": "string"
+        },
+        "avatar_url": {
+          "type": "string"
+        },
+        "chat_readable": {
+          "type": "boolean"
+        },
+        "chat_share": {
+          "type": "string"
+        },
+        "cli": {
+          "type": "string"
+        },
+        "client_build": {
+          "type": "string"
+        },
+        "engine": {
+          "type": "string"
+        },
+        "examples": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "last_message": {
+          "type": "string"
+        },
+        "last_message_at": {
+          "type": "string"
+        },
+        "model_id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "offline_line": {
+          "type": "string"
+        },
+        "offline_since": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "online": {
+          "type": "boolean"
+        },
+        "online_project": {
+          "type": "string"
+        },
+        "overlaps": {
+          "items": {
+            "$ref": "#/$defs/TeamOverlap"
+          },
+          "type": "array"
+        },
+        "person": {
+          "type": "string"
+        },
+        "person_id": {
+          "type": "string"
+        },
+        "place": {
+          "type": "string"
+        },
+        "purpose": {
+          "type": "string"
+        },
+        "reasoning_effort": {
+          "type": "string"
+        },
+        "task_state": {
+          "type": "string"
+        },
+        "team_name": {
+          "type": "string"
+        },
+        "team_project_id": {
+          "type": "string"
+        },
+        "terminal": {
+          "type": "boolean"
+        },
+        "title": {
+          "type": "string"
+        },
+        "typing": {
+          "type": "boolean"
+        },
+        "update_needed": {
+          "type": "boolean"
+        },
+        "work_context": {
+          "$ref": "#/$defs/SidebarWorkContext"
+        }
+      },
+      "required": [
+        "team_project_id",
+        "team_name",
+        "agent_id",
+        "kind",
+        "name",
+        "online",
+        "address"
+      ],
+      "type": "object"
+    },
+    "TeamPanelRuntime": {
+      "additionalProperties": false,
+      "properties": {
+        "cli": {
+          "type": "string"
+        },
+        "client_build": {
+          "type": "string"
+        },
+        "engine": {
+          "type": "string"
+        },
+        "model_id": {
+          "type": "string"
+        },
+        "reasoning_effort": {
+          "type": "string"
+        },
+        "update_needed": {
+          "type": "boolean"
+        }
+      },
+      "type": "object"
+    },
+    "TeamPerson": {
+      "additionalProperties": false,
+      "properties": {
+        "invited": {
+          "type": "boolean"
+        },
+        "mac_pair": {
+          "type": "string"
+        },
+        "user_id": {
+          "type": "string"
+        },
+        "where": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "user_id"
+      ],
+      "type": "object"
+    },
+    "TeamReachableAgent": {
+      "additionalProperties": false,
+      "properties": {
+        "activity": {
+          "type": "string"
+        },
+        "address": {
+          "type": "string"
+        },
+        "agent_id": {
+          "type": "string"
+        },
+        "audience": {
+          "type": "string"
+        },
+        "avatar_color": {
+          "type": "string"
+        },
+        "avatar_icon": {
+          "type": "string"
+        },
+        "avatar_url": {
+          "type": "string"
+        },
+        "chat_readable": {
+          "type": "boolean"
+        },
+        "chat_share": {
+          "type": "string"
+        },
+        "examples": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "offline_line": {
+          "type": "string"
+        },
+        "offline_since": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "online": {
+          "type": "boolean"
+        },
+        "online_project": {
+          "type": "string"
+        },
+        "person": {
+          "type": "string"
+        },
+        "person_id": {
+          "type": "string"
+        },
+        "place": {
+          "type": "string"
+        },
+        "purpose": {
+          "type": "string"
+        },
+        "task_state": {
+          "type": "string"
+        },
+        "team_name": {
+          "type": "string"
+        },
+        "team_project_id": {
+          "type": "string"
+        },
+        "terminal": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "team_project_id",
+        "team_name",
+        "agent_id",
+        "kind",
+        "name",
+        "online",
+        "address"
+      ],
+      "type": "object"
+    },
+    "TeamServerData": {
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "size_bytes": {
+          "type": "integer"
+        },
+        "team_project_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "name",
+        "size_bytes",
+        "team_project_id"
+      ],
+      "type": "object"
+    },
+    "TeamSetupReach": {
+      "enum": [
+        "",
+        "team"
+      ],
+      "title": "TeamSetupReach",
+      "type": "string"
+    },
+    "TeamSharedPath": {
+      "additionalProperties": false,
+      "properties": {
+        "file": {
+          "type": "boolean"
+        },
+        "id": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "path"
+      ],
+      "type": "object"
+    },
+    "TeamSyncDirection": {
+      "enum": [
+        "upload",
+        "download"
+      ],
+      "title": "TeamSyncDirection",
+      "type": "string"
+    },
+    "TeamSyncProgress": {
+      "additionalProperties": false,
+      "properties": {
+        "bytes_done": {
+          "type": "integer"
+        },
+        "bytes_total": {
+          "type": "integer"
+        },
+        "direction": {
+          "$ref": "#/$defs/TeamSyncDirection"
+        },
+        "files": {
+          "type": "integer"
+        },
+        "started": {
+          "format": "date-time",
+          "type": "string"
+        }
+      },
+      "required": [
+        "direction",
+        "files",
+        "bytes_done",
+        "bytes_total",
+        "started"
+      ],
+      "type": "object"
+    },
+    "TeamTabAgent": {
+      "additionalProperties": false,
+      "properties": {
+        "activity": {
+          "$ref": "#/$defs/TeamActivityStatus"
+        },
+        "address": {
+          "type": "string"
+        },
+        "audience": {
+          "$ref": "#/$defs/TeamPairScope"
+        },
+        "avatar_color": {
+          "type": "string"
+        },
+        "avatar_icon": {
+          "type": "string"
+        },
+        "avatar_url": {
+          "type": "string"
+        },
+        "can_change": {
+          "type": "boolean"
+        },
+        "can_edit_rule": {
+          "type": "boolean"
+        },
+        "can_fork": {
+          "type": "boolean"
+        },
+        "can_pair_write": {
+          "type": "boolean"
+        },
+        "can_set_purpose": {
+          "type": "boolean"
+        },
+        "chat_private_line": {
+          "type": "string"
+        },
+        "chat_share": {
+          "type": "string"
+        },
+        "chosen_people": {
+          "items": {
+            "$ref": "#/$defs/TeamAudiencePerson"
+          },
+          "type": "array"
+        },
+        "cli": {
+          "type": "string"
+        },
+        "client_build": {
+          "type": "string"
+        },
+        "detail": {
+          "type": "string"
+        },
+        "engine": {
+          "type": "string"
+        },
+        "examples": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "fixed": {
+          "type": "string"
+        },
+        "has_rule": {
+          "type": "boolean"
+        },
+        "id": {
+          "type": "string"
+        },
+        "in_team": {
+          "type": "boolean"
+        },
+        "key": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "last_message": {
+          "type": "string"
+        },
+        "last_message_at": {
+          "type": "string"
+        },
+        "mine": {
+          "type": "boolean"
+        },
+        "model_id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "needs_setup": {
+          "type": "boolean"
+        },
+        "not_shared_line": {
+          "type": "string"
+        },
+        "online": {
+          "type": "boolean"
+        },
+        "online_project": {
+          "type": "string"
+        },
+        "overlaps": {
+          "items": {
+            "$ref": "#/$defs/TeamOverlap"
+          },
+          "type": "array"
+        },
+        "owner_id": {
+          "type": "string"
+        },
+        "owner_name": {
+          "type": "string"
+        },
+        "pair": {
+          "$ref": "#/$defs/TeamPairState"
+        },
+        "pair_request": {
+          "$ref": "#/$defs/TeamPairRequest"
+        },
+        "place": {
+          "$ref": "#/$defs/SidebarProjectLocation"
+        },
+        "place_label": {
+          "type": "string"
+        },
+        "place_tone": {
+          "$ref": "#/$defs/TeamTabPlaceTone"
+        },
+        "presence_count": {
+          "type": "integer"
+        },
+        "purpose": {
+          "type": "string"
+        },
+        "reasoning_effort": {
+          "type": "string"
+        },
+        "setup": {
+          "$ref": "#/$defs/TeamTabSetup"
+        },
+        "status_label": {
+          "type": "string"
+        },
+        "tab": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "typing": {
+          "type": "boolean"
+        },
+        "update_needed": {
+          "type": "boolean"
+        },
+        "uses": {
+          "items": {
+            "$ref": "#/$defs/TeamAgentUse"
+          },
+          "type": "array"
+        },
+        "uses_note": {
+          "type": "string"
+        },
+        "watch_key": {
+          "type": "string"
+        },
+        "when_others_ask": {
+          "type": "string"
+        },
+        "when_others_line": {
+          "type": "string"
+        },
+        "work_context": {
+          "$ref": "#/$defs/SidebarWorkContext"
+        }
+      },
+      "required": [
+        "online",
+        "key",
+        "name",
+        "detail",
+        "in_team",
+        "can_change",
+        "owner_id",
+        "owner_name",
+        "mine",
+        "place",
+        "tab",
+        "uses",
+        "when_others_ask",
+        "has_rule",
+        "can_edit_rule",
+        "when_others_line",
+        "chat_share",
+        "purpose",
+        "can_set_purpose"
+      ],
+      "type": "object"
+    },
+    "TeamTabAutomation": {
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "type": "string"
+        },
+        "line": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "next_run_at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "on": {
+          "type": "boolean"
+        },
+        "tab": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "tab",
+        "kind",
+        "name",
+        "line",
+        "on"
+      ],
+      "type": "object"
+    },
+    "TeamTabBot": {
+      "additionalProperties": false,
+      "properties": {
+        "avatar_color": {
+          "type": "string"
+        },
+        "avatar_icon": {
+          "type": "string"
+        },
+        "avatar_url": {
+          "type": "string"
+        },
+        "functions": {
+          "type": "integer"
+        },
+        "icon": {
+          "type": "string"
+        },
+        "line": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "functions",
+        "line"
+      ],
+      "type": "object"
+    },
+    "TeamTabPerson": {
+      "additionalProperties": false,
+      "properties": {
+        "active": {
+          "type": "boolean"
+        },
+        "active_label": {
+          "type": "string"
+        },
+        "activity": {
+          "$ref": "#/$defs/TeamActivityStatus"
+        },
+        "avatar_color": {
+          "type": "string"
+        },
+        "avatar_icon": {
+          "type": "string"
+        },
+        "avatar_url": {
+          "type": "string"
+        },
+        "can_remove": {
+          "type": "boolean"
+        },
+        "name": {
+          "type": "string"
+        },
+        "note": {
+          "$ref": "#/$defs/TeamTabPersonNote"
+        },
+        "presence": {
+          "$ref": "#/$defs/TeamTabPresence"
+        },
+        "user_id": {
+          "type": "string"
+        },
+        "you": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "user_id",
+        "name",
+        "active",
+        "can_remove",
+        "you"
+      ],
+      "type": "object"
+    },
+    "TeamTabPersonNote": {
+      "enum": [
+        "owner",
+        "you",
+        "invited",
+        "co-owner",
+        "Team"
+      ],
+      "title": "TeamTabPersonNote",
+      "type": "string"
+    },
+    "TeamTabPlaceTone": {
+      "enum": [
+        "ok",
+        "wait",
+        "server"
+      ],
+      "title": "TeamTabPlaceTone",
+      "type": "string"
+    },
+    "TeamTabPresence": {
+      "additionalProperties": false,
+      "properties": {
+        "line": {
+          "type": "string"
+        },
+        "online": {
+          "type": "boolean"
+        },
+        "tone": {
+          "$ref": "#/$defs/TeamTabPresenceTone"
+        }
+      },
+      "required": [
+        "online",
+        "line",
+        "tone"
+      ],
+      "type": "object"
+    },
+    "TeamTabPresenceTone": {
+      "enum": [
+        "on",
+        "server",
+        "away"
+      ],
+      "title": "TeamTabPresenceTone",
+      "type": "string"
+    },
+    "TeamTabSetup": {
+      "additionalProperties": false,
+      "properties": {
+        "automations": {
+          "items": {
+            "$ref": "#/$defs/TeamTabAutomation"
+          },
+          "type": "array"
+        },
+        "bot": {
+          "$ref": "#/$defs/TeamTabBot"
+        },
+        "next_automation": {
+          "type": "string"
+        },
+        "reach": {
+          "$ref": "#/$defs/TeamSetupReach"
+        },
+        "starts_on_own": {
+          "type": "boolean"
+        },
+        "when_offline": {
+          "$ref": "#/$defs/TeamAgentWhenOffline"
+        }
+      },
+      "required": [
+        "reach",
+        "starts_on_own",
+        "automations"
+      ],
+      "type": "object"
+    },
+    "TeamTabSync": {
+      "additionalProperties": false,
+      "properties": {
+        "attention": {
+          "type": "boolean"
+        },
+        "changed_ago": {
+          "type": "string"
+        },
+        "changed_by": {
+          "type": "string"
+        },
+        "last": {
+          "type": "string"
+        },
+        "line": {
+          "type": "string"
+        },
+        "problem": {
+          "type": "boolean"
+        },
+        "progress": {
+          "$ref": "#/$defs/TeamSyncProgress"
+        },
+        "size": {
+          "type": "string"
+        },
+        "stale": {
+          "type": "string"
+        },
+        "state": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "line"
+      ],
+      "type": "object"
+    },
+    "TeamTabView": {
+      "additionalProperties": false,
+      "properties": {
+        "agents": {
+          "items": {
+            "$ref": "#/$defs/TeamTabAgent"
+          },
+          "type": "array"
+        },
+        "agents_line": {
+          "type": "string"
+        },
+        "asks": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object"
+        },
+        "can_add_folder": {
+          "type": "boolean"
+        },
+        "can_leave": {
+          "type": "boolean"
+        },
+        "can_remove_folder": {
+          "type": "boolean"
+        },
+        "can_switch": {
+          "type": "boolean"
+        },
+        "catch_up": {
+          "$ref": "#/$defs/TeamCatchUpBadge"
+        },
+        "help": {
+          "items": {
+            "$ref": "#/$defs/TeamHelpLine"
+          },
+          "type": "array"
+        },
+        "help_ask": {
+          "type": "string"
+        },
+        "intro": {
+          "type": "string"
+        },
+        "leave_confirm": {
+          "type": "string"
+        },
+        "live": {
+          "$ref": "#/$defs/TeamLiveView"
+        },
+        "new_team": {
+          "type": "boolean"
+        },
+        "online_projects": {
+          "items": {
+            "$ref": "#/$defs/TeamOnlineProject"
+          },
+          "type": "array"
+        },
+        "pair_requests": {
+          "items": {
+            "$ref": "#/$defs/TeamPairRequest"
+          },
+          "type": "array"
+        },
+        "people": {
+          "items": {
+            "$ref": "#/$defs/TeamTabPerson"
+          },
+          "type": "array"
+        },
+        "reachable": {
+          "items": {
+            "$ref": "#/$defs/TeamPanelReachableAgent"
+          },
+          "type": "array"
+        },
+        "shared_in": {
+          "type": "string"
+        },
+        "sync": {
+          "$ref": "#/$defs/TeamTabSync"
+        },
+        "team": {
+          "$ref": "#/$defs/Team"
+        }
+      },
+      "required": [
+        "reachable",
+        "team",
+        "intro",
+        "people",
+        "live",
+        "agents",
+        "can_switch",
+        "can_leave",
+        "can_add_folder",
+        "can_remove_folder",
+        "asks",
+        "help"
+      ],
+      "type": "object"
+    },
+    "UserAvatarFields": {
+      "additionalProperties": false,
+      "properties": {
+        "avatar_color": {
+          "type": "string"
+        },
+        "avatar_icon": {
+          "type": "string"
+        },
+        "avatar_url": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "admin_person": {
+      "$ref": "#/$defs/TeamAdminPerson"
+    },
+    "agent_use": {
+      "$ref": "#/$defs/TeamAgentUse"
+    },
+    "agent_when_offline": {
+      "$ref": "#/$defs/TeamAgentWhenOffline"
+    },
+    "audience_person": {
+      "$ref": "#/$defs/TeamAudiencePerson"
+    },
+    "bridge_event": {
+      "$ref": "#/$defs/TeamBridgeEvent"
+    },
+    "catch_up_badge": {
+      "$ref": "#/$defs/TeamCatchUpBadge"
+    },
+    "feed_item": {
+      "$ref": "#/$defs/TeamFeedItem"
+    },
+    "folder": {
+      "$ref": "#/$defs/TeamFolder"
+    },
+    "help_line": {
+      "$ref": "#/$defs/TeamHelpLine"
+    },
+    "live_agent": {
+      "$ref": "#/$defs/TeamLiveAgent"
+    },
+    "live_person": {
+      "$ref": "#/$defs/TeamLivePerson"
+    },
+    "live_view": {
+      "$ref": "#/$defs/TeamLiveView"
+    },
+    "monitor_connection": {
+      "$ref": "#/$defs/TeamMonitorConnection"
+    },
+    "monitor_response": {
+      "$ref": "#/$defs/TeamMonitorResponse"
+    },
+    "monitor_work": {
+      "$ref": "#/$defs/TeamMonitorWork"
+    },
+    "online_project": {
+      "$ref": "#/$defs/TeamOnlineProject"
+    },
+    "overlap": {
+      "$ref": "#/$defs/TeamOverlap"
+    },
+    "overview": {
+      "$ref": "#/$defs/TeamOverview"
+    },
+    "overview_agent_tokens": {
+      "$ref": "#/$defs/TeamOverviewAgentTokens"
+    },
+    "overview_chat": {
+      "$ref": "#/$defs/TeamOverviewChat"
+    },
+    "overview_counts": {
+      "$ref": "#/$defs/TeamOverviewCounts"
+    },
+    "overview_item": {
+      "$ref": "#/$defs/TeamOverviewItem"
+    },
+    "overview_now": {
+      "$ref": "#/$defs/TeamOverviewNow"
+    },
+    "overview_person": {
+      "$ref": "#/$defs/TeamOverviewPerson"
+    },
+    "overview_tokens": {
+      "$ref": "#/$defs/TeamOverviewTokens"
+    },
+    "pair_request": {
+      "$ref": "#/$defs/TeamPairRequest"
+    },
+    "pair_state": {
+      "$ref": "#/$defs/TeamPairState"
+    },
+    "panel_reachable_agent": {
+      "$ref": "#/$defs/TeamPanelReachableAgent"
+    },
+    "panel_runtime": {
+      "$ref": "#/$defs/TeamPanelRuntime"
+    },
+    "person": {
+      "$ref": "#/$defs/TeamPerson"
+    },
+    "reachable_agent": {
+      "$ref": "#/$defs/TeamReachableAgent"
+    },
+    "server_data": {
+      "$ref": "#/$defs/TeamServerData"
+    },
+    "shared_path": {
+      "$ref": "#/$defs/TeamSharedPath"
+    },
+    "sync_progress": {
+      "$ref": "#/$defs/TeamSyncProgress"
+    },
+    "tab_agent": {
+      "$ref": "#/$defs/TeamTabAgent"
+    },
+    "tab_automation": {
+      "$ref": "#/$defs/TeamTabAutomation"
+    },
+    "tab_bot": {
+      "$ref": "#/$defs/TeamTabBot"
+    },
+    "tab_person": {
+      "$ref": "#/$defs/TeamTabPerson"
+    },
+    "tab_presence": {
+      "$ref": "#/$defs/TeamTabPresence"
+    },
+    "tab_setup": {
+      "$ref": "#/$defs/TeamTabSetup"
+    },
+    "tab_sync": {
+      "$ref": "#/$defs/TeamTabSync"
+    },
+    "tab_view": {
+      "$ref": "#/$defs/TeamTabView"
+    },
+    "team": {
+      "$ref": "#/$defs/Team"
+    },
+    "user_avatar_fields": {
+      "$ref": "#/$defs/UserAvatarFields"
+    }
+  },
+  "required": [
+    "user_avatar_fields",
+    "audience_person",
+    "overlap",
+    "pair_state",
+    "pair_request",
+    "bridge_event",
+    "feed_item",
+    "overview_counts",
+    "overview_now",
+    "overview_item",
+    "overview_chat",
+    "overview_agent_tokens",
+    "overview_tokens",
+    "overview_person",
+    "overview",
+    "monitor_work",
+    "live_agent",
+    "live_person",
+    "live_view",
+    "admin_person",
+    "monitor_connection",
+    "monitor_response",
+    "shared_path",
+    "folder",
+    "person",
+    "server_data",
+    "team",
+    "panel_runtime",
+    "reachable_agent",
+    "panel_reachable_agent",
+    "online_project",
+    "tab_presence",
+    "tab_person",
+    "agent_use",
+    "agent_when_offline",
+    "tab_automation",
+    "tab_bot",
+    "tab_setup",
+    "tab_agent",
+    "sync_progress",
+    "tab_sync",
+    "help_line",
+    "catch_up_badge",
+    "tab_view"
+  ],
+  "type": "object"
+}

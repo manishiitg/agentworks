@@ -13,6 +13,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 )
 
 // A bot is one agent of a project on the server that its maker shares for others to use without joining the project
@@ -514,12 +516,7 @@ func writeCrewBot(root, key string, bot *crewBot) error {
 
 // crewTabBot is an agent's bot on its header chip (crew_tab_setup.go): how many functions other agents can call, and
 // who may use it, worded by the server. The audience is the maker's to see (as in Bots); others read "Shared as a bot".
-type crewTabBot struct {
-	userAvatarFields
-	Icon      string `json:"icon,omitempty"`
-	Functions int    `json:"functions"`
-	Line      string `json:"line"`
-}
+type crewTabBot = apicontract.TeamTabBot
 
 func crewTabBotFor(key string, bot crewBot, viewer string) *crewTabBot {
 	count := len(bot.Functions)
@@ -528,7 +525,7 @@ func crewTabBotFor(key string, bot crewBot, viewer string) *crewTabBot {
 	if viewer == bot.Maker {
 		who = crewBotAudienceLine(bot)
 	}
-	return &crewTabBot{userAvatarFields: crewBotAvatarFields(key, bot), Icon: bot.Icon, Functions: count, Line: who + " · " + fns}
+	return &crewTabBot{UserAvatarFields: crewBotAvatarFields(key, bot), Icon: bot.Icon, Functions: count, Line: who + " · " + fns}
 }
 
 // crewBotOffersLine is what a bot offers: Ask is always on, so a bot with no functions ticked still answers questions

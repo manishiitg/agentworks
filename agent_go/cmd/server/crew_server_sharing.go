@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 	"github.com/manishiitg/coding-agent-loop/workspace/crewroot"
 )
 
@@ -238,10 +239,10 @@ func crewServerTeamTabFor(ctx context.Context, t crewTeam, viewer string, setups
 			note = "Team"
 		}
 		out.People = append(out.People, crewTeamTabPerson{
-			userAvatarFields: avatarFieldsFor(id, t.ProjectID),
+			UserAvatarFields: avatarFieldsFor(id, t.ProjectID),
 			UserID:           id,
 			Name:             crewPersonShortName(id),
-			Note:             note,
+			Note:             apicontract.TeamTabPersonNote(note),
 			You:              id == viewer,
 		})
 	}
@@ -265,7 +266,7 @@ func crewServerTeamTabFor(ctx context.Context, t crewTeam, viewer string, setups
 			chatShare = crewChatShareLive
 		}
 		row := crewTeamTabAgent{
-			userAvatarFields: avatarFieldsFor(viewer, t.ProjectID),
+			UserAvatarFields: avatarFieldsFor(viewer, t.ProjectID),
 			ID:               id,
 			Kind:             reg.Kind,
 			Key:              id,
@@ -275,7 +276,7 @@ func crewServerTeamTabFor(ctx context.Context, t crewTeam, viewer string, setups
 			OwnerID:          viewer,
 			OwnerName:        viewerName,
 			Mine:             true,
-			Place:            "server",
+			Place:            apicontract.SidebarProjectLocationServer,
 			Tab:              a.Tab,
 			CanChange:        true,
 			Address:          bridgeChatAddress(viewer, crewProfileID, t.ProjectID, a.ChatKey),
@@ -288,10 +289,10 @@ func crewServerTeamTabFor(ctx context.Context, t crewTeam, viewer string, setups
 			Examples:         a.Examples,
 			CanSetPurpose:    true,
 			ChatShare:        chatShare,
-			Audience:         rule.audienceName(),
+			Audience:         apicontract.TeamPairScope(rule.audienceName()),
 			People:           crewServerAudiencePeople(rule),
 			NeedsSetup:       inTeam && crewTeamAgentSetupMissing(a.Purpose, rule.WhenOthersAsk) != "",
-			Activity:         a.Activity,
+			Activity:         apicontract.TeamActivityStatus(a.Activity),
 			StatusLabel:      a.StatusLabel,
 			PlaceLabel:       crewServerAgentPlaceLabel,
 		}
@@ -343,7 +344,7 @@ func crewServerTeamTabFor(ctx context.Context, t crewTeam, viewer string, setups
 			activity = "running"
 		}
 		row := crewTeamTabAgent{
-			userAvatarFields: avatarFieldsFor(tab.OwnerID, t.ProjectID),
+			UserAvatarFields: avatarFieldsFor(tab.OwnerID, t.ProjectID),
 			ID:               id,
 			Kind:             reg.Kind,
 			Key:              id,
@@ -354,7 +355,7 @@ func crewServerTeamTabFor(ctx context.Context, t crewTeam, viewer string, setups
 			OwnerID:          tab.OwnerID,
 			OwnerName:        ownerName,
 			Mine:             false,
-			Place:            "server",
+			Place:            apicontract.SidebarProjectLocationServer,
 			Tab:              crewAgentKeyTab(tab.Record.ConversationKey),
 			Fixed:            "Shared",
 			Address:          address,
@@ -366,7 +367,7 @@ func crewServerTeamTabFor(ctx context.Context, t crewTeam, viewer string, setups
 			Examples:         tab.Identity.Examples,
 			ChatShare:        chatShare,
 			CanPairWrite:     paired && reg.Kind != "terminal",
-			Activity:         activity,
+			Activity:         apicontract.TeamActivityStatus(activity),
 			PlaceLabel:       crewServerAgentPlaceLabel,
 		}
 		if row.CanPairWrite {
@@ -381,10 +382,10 @@ func crewServerTeamTabFor(ctx context.Context, t crewTeam, viewer string, setups
 		out.Agents = append(out.Agents, row)
 		if admitted {
 			out.Reachable = append(out.Reachable, crewTeamPanelReach{
-				crewTeamReachableAgent: crewTeamReachableAgent{
+				TeamReachableAgent: crewTeamReachableAgent{
 					Purpose:          tab.Identity.Purpose,
 					Examples:         tab.Identity.Examples,
-					userAvatarFields: avatarFieldsFor(tab.OwnerID, t.ProjectID),
+					UserAvatarFields: avatarFieldsFor(tab.OwnerID, t.ProjectID),
 					Team:             t.ProjectID,
 					ID:               id,
 					Kind:             "agent",

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"github.com/manishiitg/coding-agent-loop/agent_go/internal/filesnapshots"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/common"
 	"net/http"
 	"net/url"
@@ -121,7 +122,7 @@ func (api *StreamingAPI) crewPanelSources(r *http.Request, project, workspace st
 			// Decided while saving replies, not here (filesnapshots.FileLimit).
 			if roots, found, rootErr := crewStorageRoots(workspace); rootErr == nil && found {
 				if report, known := (filesnapshots.Store{Root: roots.Files, Private: roots.Private}).FileLimit(); known && report.Over {
-					section.FileLimit = &crewPanelFileLimit{FileLimitReport: report, CanFix: owner && roots.Local}
+					section.FileLimit = &crewPanelFileLimit{CrewFileLimitReport: report, CanFix: owner && roots.Local}
 				}
 			}
 			section.VersionHistory = versionHistoryStatusForPanel(ctx, r.WithContext(ctx), workspace, data, owner)
@@ -475,7 +476,7 @@ func (api *StreamingAPI) crewPanelSources(r *http.Request, project, workspace st
 		{id: "access", title: "Online", allowed: true, refreshFor: 15 * time.Second, background: true, read: func(ctx context.Context) (crewPanelSection, error) {
 			var data crewSyncReply
 			err := read(ctx, api.handleCrewSync, "/api/crew-sync/"+url.PathEscape(project), nil, &data)
-			access := &crewPanelAccess{Where: data.Where, Place: data.Place, Role: data.Role, View: data.AccessView, Summary: data.AccessSummary, Tree: data.AccessTree, Asking: []crewPanelAsk{}, CoOwners: data.AccessCoOwners}
+			access := &crewPanelAccess{Where: apicontract.SidebarProjectWhere(data.Where), Place: apicontract.CrewCloudState(data.Place), Role: data.Role, View: data.AccessView, Summary: data.AccessSummary, Tree: data.AccessTree, Asking: []crewPanelAsk{}, CoOwners: data.AccessCoOwners}
 			section := crewPanelSection{Access: access}
 			place := map[string]string{"mac": "On this Mac", "mac_off": "Mac off", "online": "Online", "offline": "On this Mac · Offline"}[data.Place]
 			section.Detail = place
@@ -509,7 +510,7 @@ func (api *StreamingAPI) crewPanelSources(r *http.Request, project, workspace st
 				if channel != "" {
 					ago = channel + " · " + ago
 				}
-				access.Asking = append(access.Asking, crewPanelAsk{macAskActivity: ask, Label: ask.Sender + " " + action + " " + ask.Agent, Detail: ago})
+				access.Asking = append(access.Asking, crewPanelAsk{CrewAsk: ask, Label: ask.Sender + " " + action + " " + ask.Agent, Detail: ago})
 			}
 			return section, err
 		}},

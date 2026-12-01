@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/gorilla/mux"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/costledger"
 	"golang.org/x/sync/singleflight"
 )
@@ -21,30 +22,11 @@ import (
 // from rows the viewer already sees in the live Team view; chat titles follow the same Live rule as previews and
 // chat text never appears.
 
-type crewTeamOverviewCounts struct {
-	Chats     int   `json:"chats"`
-	Decisions int   `json:"decisions"`
-	Tokens    int64 `json:"tokens"`
-}
+type crewTeamOverviewCounts = apicontract.TeamOverviewCounts
 
-type crewTeamOverviewNow struct {
-	Agent  string `json:"agent"`
-	Person string `json:"person"`
-	// UserID lets the menu show the person's face next to the line.
-	UserID      string               `json:"user_id,omitempty"`
-	Title       string               `json:"title,omitempty"`
-	Team        string               `json:"team,omitempty"`
-	WorkContext *crewTeamWorkContext `json:"work_context,omitempty"`
-	Overlaps    []crewTeamOverlap    `json:"overlaps,omitempty"`
-}
+type crewTeamOverviewNow = apicontract.TeamOverviewNow
 
-type crewTeamOverviewItem struct {
-	Kind   string    `json:"kind"`
-	Person string    `json:"person"`
-	UserID string    `json:"user_id,omitempty"`
-	Line   string    `json:"line"`
-	At     time.Time `json:"at"`
-}
+type crewTeamOverviewItem = apicontract.TeamOverviewItem
 
 type crewTeamOverviewChat struct {
 	Title    string    `json:"title,omitempty"`
@@ -56,10 +38,7 @@ type crewTeamOverviewChat struct {
 	session  string
 }
 
-type crewTeamOverviewAgentTokens struct {
-	Agent  string `json:"agent"`
-	Tokens int64  `json:"tokens"`
-}
+type crewTeamOverviewAgentTokens = apicontract.TeamOverviewAgentTokens
 
 type crewTeamOverviewTokens struct {
 	Person string                        `json:"person"`
@@ -69,23 +48,13 @@ type crewTeamOverviewTokens struct {
 }
 
 // One person's part of a Team (or, merged by the monitor, of all the viewer's Teams).
-type crewTeamOverviewPerson struct {
-	UserID  string                 `json:"user_id"`
-	Person  string                 `json:"person"`
-	Network string                 `json:"network,omitempty"`
-	Working int                    `json:"working"` // 1 when the person is working now, else 0
-	Now     []crewTeamOverviewNow  `json:"now"`     // what they are on: their first working agent
-	Teams   []string               `json:"teams"`
-	Counts  crewTeamOverviewCounts `json:"counts"`
-	Done    string                 `json:"done,omitempty"`
-	Last    *crewTeamOverviewItem  `json:"last,omitempty"`
-}
+type crewTeamOverviewPerson = apicontract.TeamOverviewPerson
 
 type crewTeamOverview struct {
-	Period  string                `json:"period"`
-	Label   string                `json:"label"`
-	Now     []crewTeamOverviewNow `json:"now"`
-	NowMore int                   `json:"now_more,omitempty"`
+	Period    apicontract.TeamOverviewPeriod `json:"period"`
+	Label     string                         `json:"label"`
+	Now       []crewTeamOverviewNow          `json:"now"`
+	NowMore   int                            `json:"now_more,omitempty"`
 	// Quiet: nobody is working and nothing was done in the period; the menu folds quiet Teams into one line.
 	Quiet     bool                     `json:"quiet,omitempty"`
 	Counts    crewTeamOverviewCounts   `json:"counts"`
@@ -95,6 +64,50 @@ type crewTeamOverview struct {
 	Decisions []crewTeamOverviewItem   `json:"decisions,omitempty"`
 	Tokens    []crewTeamOverviewTokens `json:"tokens,omitempty"`
 	People    []crewTeamOverviewPerson `json:"people"`
+}
+
+func (o *crewTeamOverview) toWire() *apicontract.TeamOverview {
+	if o == nil {
+		return nil
+	}
+	var chats []apicontract.TeamOverviewChat
+	if len(o.Chats) > 0 {
+		chats = make([]apicontract.TeamOverviewChat, 0, len(o.Chats))
+		for _, c := range o.Chats {
+			chats = append(chats, apicontract.TeamOverviewChat{
+				Title:    c.Title,
+				Agent:    c.Agent,
+				Person:   c.Person,
+				Messages: c.Messages,
+				At:       c.At,
+			})
+		}
+	}
+	var tokens []apicontract.TeamOverviewTokens
+	if len(o.Tokens) > 0 {
+		tokens = make([]apicontract.TeamOverviewTokens, 0, len(o.Tokens))
+		for _, tok := range o.Tokens {
+			tokens = append(tokens, apicontract.TeamOverviewTokens{
+				Person: tok.Person,
+				Tokens: tok.Tokens,
+				Agents: tok.Agents,
+			})
+		}
+	}
+	return &apicontract.TeamOverview{
+		Period:    o.Period,
+		Label:     o.Label,
+		Now:       o.Now,
+		NowMore:   o.NowMore,
+		Quiet:     o.Quiet,
+		Counts:    o.Counts,
+		Done:      o.Done,
+		Last:      o.Last,
+		Chats:     chats,
+		Decisions: o.Decisions,
+		Tokens:    tokens,
+		People:    o.People,
+	}
 }
 
 // Periods are rolling windows, so they mean the same on every server whatever its time zone.
@@ -121,7 +134,7 @@ func crewTeamOverviewOf(ctx context.Context, t crewTeam, live crewTeamLiveView, 
 	period, label, span := crewTeamOverviewWindow(period)
 	key := strings.Join([]string{t.ProjectID, viewer, period, fmt.Sprint(detail)}, "\x00")
 	now := time.Now()
-	out := crewTeamOverview{Period: period, Label: label, Now: []crewTeamOverviewNow{}, People: []crewTeamOverviewPerson{}}
+	out := crewTeamOverview{Period: apicontract.TeamOverviewPeriod(period), Label: label, Now: []crewTeamOverviewNow{}, People: []crewTeamOverviewPerson{}}
 	for _, row := range crewTeamWorkingPeople(live) {
 		out.Now = append(out.Now, crewTeamOverviewNow{Agent: row.Name, Person: crewTeamOverviewWho(row), UserID: row.OwnerID, Title: row.Title, WorkContext: row.WorkContext, Overlaps: row.Overlaps})
 	}

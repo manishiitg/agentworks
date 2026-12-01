@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/gorilla/mux"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 	"golang.org/x/image/draw"
 	_ "golang.org/x/image/webp"
 )
@@ -35,11 +36,7 @@ type userAvatar struct {
 	JPEG     string `json:"jpeg,omitempty"`
 	Revision string `json:"revision"`
 }
-type userAvatarFields struct {
-	AvatarURL   string `json:"avatar_url,omitempty"`
-	AvatarIcon  string `json:"avatar_icon,omitempty"`
-	AvatarColor string `json:"avatar_color,omitempty"`
-}
+type userAvatarFields = apicontract.UserAvatarFields
 type avatarCrop struct {
 	Zoom float64 `json:"zoom"`
 	X    float64 `json:"x"`

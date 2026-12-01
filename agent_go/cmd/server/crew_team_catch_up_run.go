@@ -17,6 +17,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/google/uuid"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/fsutil"
 )
 
@@ -45,12 +46,7 @@ const (
 	crewTeamCatchUpPollWait       = 8 * time.Second
 )
 
-type crewTeamCatchUpBadge struct {
-	NewAgents     int    `json:"new_agents"`
-	LastCatchUpAt string `json:"last_catch_up_at,omitempty"`
-	RunStatus     string `json:"run_status,omitempty"`
-	HasSummary    bool   `json:"has_summary,omitempty"`
-}
+type crewTeamCatchUpBadge = apicontract.TeamCatchUpBadge
 
 type crewTeamCatchUpReadAgent struct {
 	AgentID     string `json:"agent_id"`

@@ -19,6 +19,7 @@ import { CrewDashboardsTab } from './CrewDashboardsTab'
 export { openCrewAccess, openCrewAskThread } from './MacSharedAgents'
 import { teamChanged, useTeamTab } from './teamApi'
 import { hasPendingCrewAccess, pendingCrewAccessSection, crewAccessDestination, type CrewAccessSection } from './MacSharedAgents'
+import type { CrewAccessLine, CrewAsk, CrewCloudState } from '../../generated/crew-panel'
 
 type Binding = { connection_id?: string; peer_server?: string; peer_project_id: string; updated_at?: string; editing: 'local' | 'server'; pending_action?: 'update' }
 // What of this Crew the server keeps (owner, 4 Nov "Where your data is"): the server lists it by name, e.g. an agent's
@@ -36,14 +37,8 @@ type LaptopSettings = { device_id: string; folders: { id: string; path: string; 
 /** In the AgentWorks app a Crew lives on this Mac or online (owner, 3 Nov); on a server the page is its laptop access. */
 export const crewCloudMode = () => hasDesktopConnections()
 
-export type CloudState = 'mac' | 'mac_off' | 'online' | 'offline'
-
-// One reading per Crew for the whole page (owner, 3 Nov: the page takes ONE flag): every panel that asks where a
-// Crew lives shares this cache and its single poll, so the header, tabs, menu and panels always agree.
-/** Someone else's ask to a shared agent on this Mac, from the Mac's own status (the last ten minutes). */
-export type CrewAsk = { tab: string; agent: string; sender: string; channel?: string; conversation_key: string; session_id: string; started_at: string; active: boolean }
-/** One line of the Access tree under the side panel's Access row, written by the server (owner, 5 Nov mockup). */
-export type CrewAccessLine = { kind: 'mac' | 'team' | 'team_live' | 'in_team' | 'dashboard' | 'public' | 'folder' | 'clash' | 'share'; group?: 'team' | 'online'; title: string; detail?: string; path?: string; ask?: string; target?: string; count?: number; tag?: string; progress?: { direction: string; bytes_done: number; bytes_total: number } }
+export type CloudState = CrewCloudState
+export type { CrewAccessLine, CrewAsk }
 type PlaceEntry = { place?: CloudState; chatOnly?: boolean; chatOnlyLine?: string; projectUser?: boolean; shared?: number; asking?: CrewAsk[]; listeners: Set<(place?: CloudState) => void>; timer?: number; abort?: AbortController; load?: () => void }
 const placeCache = new Map<string, PlaceEntry>()
 

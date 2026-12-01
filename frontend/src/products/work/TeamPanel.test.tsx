@@ -61,7 +61,7 @@ it('shows admitted working people only, does not pin idle agents, and replaces l
  await render('live',[{...agents[1],cli:'Other program'}])
  expect(host.querySelector('[role="img"][aria-label="Other program"] svg')).toBeTruthy()
  expect(host.textContent).not.toContain('Other program')
- await act(async()=>root.render(<TeamPanel scope="person" agents={agents} people={[{user_id:'person-1',name:'Colleague',active:true,can_remove:false}]} selectedPerson="person-1" onNavigate={navigate} onAsk={ask}/>))
+ await act(async()=>root.render(<TeamPanel scope="person" agents={agents} people={[{user_id:'person-1',name:'Colleague',you:false,active:true,can_remove:false}]} selectedPerson="person-1" onNavigate={navigate} onAsk={ask}/>))
  expect(host.querySelector('[aria-label="Colleague\'s agents"] button[title]')?.getAttribute('title')).toContain('Explain a failure')
 })
 
@@ -126,7 +126,7 @@ it('shows the server offline line without changing the ask identity',async()=>{
 
 // #2801: selecting a current person is a local view, never a new audience or direct Send.
 it('shows a selected person in place, working first and idle dimmed, and clears across scope or removal',async()=>{
- const selected={user_id:'person-1',name:'Colleague',active:true,can_remove:false}
+ const selected={user_id:'person-1',name:'Colleague',you:false,active:true,can_remove:false}
  const rows=[{...agents[3],person:'Colleague',person_id:'person-1'}, {...agents[1],name:'worktracker'}]
  const select=vi.fn()
  await act(async()=>root.render(<TeamPanel scope="one" people={[selected]} selectedPerson="person-1" onPersonSelect={select} agents={rows} onAsk={ask} onNavigate={navigate}/>))

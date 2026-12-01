@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 	"github.com/manishiitg/coding-agent-loop/workspace/crewroot"
 )
 
@@ -311,12 +312,7 @@ func crewTeamMonitorLastGood(viewer, connection, period string, transient bool) 
 
 // One Team-level summary, built only from the viewer-admitted live projection.
 // Hidden/terminal journals are never read here; their explicit posts may appear.
-type crewTeamMonitorWork struct {
-	Working         int    `json:"working"`
-	Label           string `json:"label,omitempty"`
-	LastWorkedAt    string `json:"last_worked_at,omitempty"`
-	LastWorkedLabel string `json:"last_worked_label,omitempty"`
-}
+type crewTeamMonitorWork = apicontract.TeamMonitorWork
 
 func crewTeamMonitorWorkFor(live crewTeamLiveView, now time.Time) *crewTeamMonitorWork {
 	out := &crewTeamMonitorWork{Working: len(crewTeamWorkingPeople(live))}

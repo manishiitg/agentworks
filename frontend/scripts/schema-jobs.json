@@ -24,6 +24,12 @@
     "outputPath": "src/generated/chat-submit.ts"
   },
   {
+    "name": "crew-panel",
+    "kind": "api",
+    "schemaPath": "../agent_go/schemas/crew-panel.schema.json",
+    "outputPath": "src/generated/crew-panel.ts"
+  },
+  {
     "name": "livefeed",
     "kind": "api",
     "schemaPath": "../agent_go/schemas/livefeed.schema.json",
@@ -52,5 +58,11 @@
     "kind": "api",
     "schemaPath": "../agent_go/schemas/sidebar.schema.json",
     "outputPath": "src/generated/sidebar.ts"
+  },
+  {
+    "name": "team",
+    "kind": "api",
+    "schemaPath": "../agent_go/schemas/team.schema.json",
+    "outputPath": "src/generated/team.ts"
   }
 ]
