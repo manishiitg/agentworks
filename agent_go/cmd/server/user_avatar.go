@@ -48,6 +48,34 @@ type userAvatarRequest struct {
 	Color     string      `json:"color,omitempty"`
 	Image     []byte      `json:"image_base64,omitempty"`
 	Crop      *avatarCrop `json:"crop,omitempty"`
+	// UpdatedAt is sent only by the Mac app copying a picture between servers, so every copy keeps the time it was set.
+	UpdatedAt string `json:"updated_at,omitempty"`
+}
+
+// ownAvatarView is the caller's own picture plus when it was last changed; the Mac app compares the times (#5229).
+type ownAvatarView struct {
+	userAvatarFields
+	UpdatedAt string `json:"updated_at,omitempty"`
+}
+
+func ownAvatarFor(user string) ownAvatarView {
+	view := ownAvatarView{userAvatarFields: avatarFieldsFor(user, "")}
+	if dir, err := loadUserDirectory(); err == nil && dir != nil {
+		if rec := dir.byID(user); rec != nil && !rec.Disabled {
+			view.UpdatedAt = rec.AvatarUpdatedAt
+		}
+	}
+	return view
+}
+
+// avatarStamp is the time a change is recorded with: the sender's own time when copied from another server
+// (never in the future), otherwise now.
+func avatarStamp(sent string) string {
+	now := time.Now().UTC()
+	if at, err := time.Parse(time.RFC3339Nano, sent); err == nil && !at.After(now.Add(time.Minute)) {
+		return at.UTC().Format(time.RFC3339Nano)
+	}
+	return now.Format(time.RFC3339Nano)
 }
 
 func avatarFieldsFor(user, crew string) userAvatarFields {
@@ -159,7 +187,7 @@ func (api *StreamingAPI) userAvatar(w http.ResponseWriter, r *http.Request, req 
 	}
 	switch req.Operation {
 	case "get":
-		externalJSON(w, avatarFieldsFor(claims.UserID, ""))
+		externalJSON(w, ownAvatarFor(claims.UserID))
 		return
 	case "set", "remove":
 	default:
@@ -173,34 +201,45 @@ func (api *StreamingAPI) userAvatar(w http.ResponseWriter, r *http.Request, req 
 		http.Error(w, err.Error(), 400)
 		return
 	}
+	if status, message := saveOwnAvatar(claims.UserID, claims.Username, claims.Email, next, avatarStamp(req.UpdatedAt)); status != 0 {
+		http.Error(w, message, status)
+		return
+	}
+	log.Printf("[PROFILE_AVATAR] user=%q action=done operation=%s copied=%t", claims.UserID, req.Operation, req.UpdatedAt != "")
+	// In the Mac app, set once: copy it to every server this Mac is signed in to before answering, so the account row
+	// shows it at once. A server that is offline gets it when it is next reachable (#5229).
+	if IsLocalMode() {
+		api.syncAvatarAll(claims.UserID, "", "saved")
+	}
+	externalJSON(w, ownAvatarFor(claims.UserID))
+}
+
+// saveOwnAvatar records a person's own picture (nil removes it) with the time it was set; a non-zero status refuses.
+func saveOwnAvatar(user, username, email string, next *userAvatar, stamp string) (int, string) {
 	userDirectoryMutationMu.Lock()
 	defer userDirectoryMutationMu.Unlock()
 	dir, err := readUserDirectoryFile()
 	if err != nil {
-		log.Printf("[PROFILE_AVATAR] user=%q action=failed reason=account_read_failed", claims.UserID)
-		http.Error(w, "Your account could not be loaded.", 503)
-		return
+		log.Printf("[PROFILE_AVATAR] user=%q action=failed reason=account_read_failed", user)
+		return 503, "Your account could not be loaded."
 	}
-	rec := dir.byID(claims.UserID)
+	rec := dir.byID(user)
 	if rec == nil {
 		// Local single-person installs may not yet have a directory entry. Their
 		// established machine-owner authority is preserved, never created on a server.
 		if IsMultiUserMode() {
-			log.Printf("[PROFILE_AVATAR] user=%q action=refused reason=unregistered_account", claims.UserID)
-			http.Error(w, "Sign in to a registered account to change your picture.", 409)
-			return
+			log.Printf("[PROFILE_AVATAR] user=%q action=refused reason=unregistered_account", user)
+			return 409, "Sign in to a registered account to change your picture."
 		}
-		dir.Users = append(dir.Users, UserRecord{ID: claims.UserID, Username: claims.Username, Email: claims.Email, Admin: true, CanCreate: true, Role: UserRoleAdmin, CreatedAt: time.Now().UTC().Format(time.RFC3339)})
+		dir.Users = append(dir.Users, UserRecord{ID: user, Username: username, Email: email, Admin: true, CanCreate: true, Role: UserRoleAdmin, CreatedAt: time.Now().UTC().Format(time.RFC3339)})
 		rec = &dir.Users[len(dir.Users)-1]
 	}
-	rec.Avatar = next
+	rec.Avatar, rec.AvatarUpdatedAt = next, stamp
 	if err = saveUserDirectory(dir); err != nil {
-		log.Printf("[PROFILE_AVATAR] user=%q action=failed reason=account_write_failed", claims.UserID)
-		http.Error(w, "Your picture could not be saved.", 503)
-		return
+		log.Printf("[PROFILE_AVATAR] user=%q action=failed reason=account_write_failed", user)
+		return 503, "Your picture could not be saved."
 	}
-	log.Printf("[PROFILE_AVATAR] user=%q action=done operation=%s", claims.UserID, req.Operation)
-	externalJSON(w, avatarFieldsFor(claims.UserID, ""))
+	return 0, ""
 }
 
 func (api *StreamingAPI) handleUserAvatar(w http.ResponseWriter, r *http.Request) {

@@ -49,10 +49,13 @@ import (
 
 // UserRecord is one account.
 type UserRecord struct {
-	Avatar   *userAvatar `json:"avatar,omitempty"`
-	ID       string      `json:"id"`
-	Username string      `json:"username"`
-	Email    string      `json:"email,omitempty"`
+	Avatar *userAvatar `json:"avatar,omitempty"`
+	// AvatarUpdatedAt is when the picture was last set or removed (RFC3339, UTC); the Mac app copies the newest
+	// picture between this Mac and every server it is signed in to (#5229).
+	AvatarUpdatedAt string `json:"avatar_updated_at,omitempty"`
+	ID              string `json:"id"`
+	Username        string `json:"username"`
+	Email           string `json:"email,omitempty"`
 	// PasswordHash is argon2id in PHC string format; absent for SSO-only
 	// accounts.
 	PasswordHash string   `json:"password_hash,omitempty"`
