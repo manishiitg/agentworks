@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 )
 
 type QuestionOption struct {
@@ -37,13 +38,18 @@ type Question struct {
 // Multiple reports whether the question is Muse's multi-select form.
 func (q Question) Multiple() bool { return q.Selection != nil && q.Selection.Mode == "multiple" }
 
-// QuestionAnswer carries SelectedLabel for a single choice and
-// SelectedLabels for a multi-select question.
+// QuestionAnswer carries SelectedLabel for a single choice,
+// SelectedLabels for a multi-select question, or FreeText for the person's
+// own words instead of an option (Muse's serve connection only).
 type QuestionAnswer struct {
 	ID             string   `json:"id"`
 	SelectedLabel  string   `json:"selected_label,omitempty"`
 	SelectedLabels []string `json:"selected_labels,omitempty"`
+	FreeText       string   `json:"free_text,omitempty"`
 }
+
+// MuseFreeTextMax is the longest typed answer Muse takes, in characters.
+const MuseFreeTextMax = 500
 
 // FirstOptionAnswers is the "let the agent choose" answer: the first option
 // of every question, the same choice unattended runs make.
@@ -391,6 +397,15 @@ func museAnswerQuestion(ctx context.Context, session string, q Question, a Quest
 }
 
 func museValidateAnswer(q Question, a QuestionAnswer) error {
+	if a.FreeText != "" {
+		if a.SelectedLabel != "" || len(a.SelectedLabels) > 0 {
+			return fmt.Errorf("choose an option or type an answer for %s, not both", q.ID)
+		}
+		if utf8.RuneCountInString(a.FreeText) > MuseFreeTextMax {
+			return fmt.Errorf("Muse takes a typed answer of up to %d characters", MuseFreeTextMax)
+		}
+		return nil
+	}
 	known := map[string]int{}
 	for _, option := range q.Options {
 		known[option.Label]++
@@ -449,6 +464,11 @@ func SubmitQuestionAnswers(ctx context.Context, owner, promptID string, answers 
 	}
 	if s := museMSPSessionFor(owner); s != nil {
 		return museMSPAnswer(ctx, s, promptID, answers)
+	}
+	for _, answer := range answers {
+		if answer.FreeText != "" {
+			return fmt.Errorf("this Muse connection takes only the listed options")
+		}
 	}
 	key, err := musePersistentKey(owner)
 	if err != nil {

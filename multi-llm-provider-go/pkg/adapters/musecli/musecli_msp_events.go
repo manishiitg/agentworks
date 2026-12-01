@@ -352,7 +352,9 @@ func museMSPAnswer(ctx context.Context, s *museMSPSession, userInputID string, a
 	wire := make([]map[string]any, 0, len(answers))
 	for _, answer := range answers {
 		entry := map[string]any{"questionId": answer.ID}
-		if len(answer.SelectedLabels) > 0 {
+		if answer.FreeText != "" {
+			entry["freeText"] = answer.FreeText
+		} else if len(answer.SelectedLabels) > 0 {
 			entry["selectedLabels"] = answer.SelectedLabels
 		} else {
 			entry["selectedLabel"] = answer.SelectedLabel

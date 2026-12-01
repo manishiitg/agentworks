@@ -95,7 +95,8 @@ func (api *StreamingAPI) handleCodingAgentQuestionAnswer(w http.ResponseWriter, 
 type codingAgentQuestionAnswerInput = apicontract.CodingAgentQuestionAnswerInput
 
 // museQuestionAnswers shapes the request for the prompt's own question kinds:
-// one label for a single choice, a label list for a multi-select question.
+// one label for a single choice, a label list for a multi-select question, or
+// the person's typed answer.
 // musecli validates the labels against the structured prompt.
 func museQuestionAnswers(sessionID, promptID string, auto bool, input []codingAgentQuestionAnswerInput) ([]musecli.QuestionAnswer, error) {
 	prompt, err := musecli.PendingQuestion(sessionID)
@@ -117,8 +118,13 @@ func museQuestionAnswers(sessionID, promptID string, auto bool, input []codingAg
 		if len(labels) == 0 && answer.SelectedLabel != "" {
 			labels = []string{answer.SelectedLabel}
 		}
+		// The person's own words instead of an option (#5230).
+		if other := strings.TrimSpace(answer.OtherText); other != "" && len(labels) == 0 && answer.ID != "" {
+			answers = append(answers, musecli.QuestionAnswer{ID: answer.ID, FreeText: other})
+			continue
+		}
 		if answer.ID == "" || len(labels) == 0 {
-			return nil, fmt.Errorf("choose an option for every question")
+			return nil, fmt.Errorf("choose an option or type an answer for every question")
 		}
 		if prompt.Questions[i].Multiple() {
 			answers = append(answers, musecli.QuestionAnswer{ID: answer.ID, SelectedLabels: labels})
