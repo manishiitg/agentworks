@@ -136,7 +136,7 @@ it('highlights the top match immediately for Enter/Tab, supports arrow and Ctrl+
   expect(list()).toBeNull()
 
   // Top visible match is highlighted so pressing Enter inserts it directly.
-  await edit('See #launch please')
+  await edit('See #launch. please')
   await edit('See #launcher please', 'See #lau'.length)
   const option = list()?.querySelector<HTMLElement>('[role="option"]')
   expect(option).toBeDefined()
@@ -217,6 +217,7 @@ it('shows project, Team, and linked agents before projects without filter tabs, 
             { kind: 'connected_agent', name: 'Design Lead', target: 'agent:owner/design-lead', crew_id: 'proj-alpha', chat_id: 'proj-alpha:chat:design', purpose: 'Owns UI mockups', online: true },
             { kind: 'connected_agent', name: 'Old Helper', target: 'agent:owner/old-helper', crew_id: 'proj-alpha', chat_id: 'proj-alpha:chat:old', hidden: true },
             { kind: 'team_agent', name: 'Issue Lead', target: 'agent:team:acme/issue-lead', owner: 'Maya', team_name: 'Acme', purpose: 'Tracks issues', online: true },
+            { kind: 'team_agent', name: 'Team Module Manager', target: 'agent:team:acme/team-module', owner: 'Maya', team_name: 'Acme', online: true },
             { kind: 'connected_agent', name: 'Billing Analyst', target: 'agent:owner/billing-analyst', crew_id: 'billing', crew_name: 'Billing Hub', purpose: 'Monthly ledger', online: false },
             { kind: 'crew', crew_id: 'billing', name: 'Billing Hub' },
           ],
@@ -235,11 +236,27 @@ it('shows project, Team, and linked agents before projects without filter tabs, 
   await edit('#')
   const labels = () => [...(list()?.querySelectorAll('[role="option"]') ?? [])].map(el => el.getAttribute('aria-label'))
   expect(host.querySelector('[role="tab"]')).toBeNull()
-  expect(labels()).toEqual(['agy fixes', 'Design Lead', 'claude fixes', 'ui/ux', 'Issue Lead', 'Billing Analyst', 'Billing Hub', 'Ops Desk'])
+  expect(labels()).toEqual(['agy fixes', 'Design Lead', 'claude fixes', 'ui/ux', 'Issue Lead', 'Team Module Manager', 'Billing Analyst', 'Billing Hub', 'Ops Desk'])
+
+  // Team rows show the teammate owner once (in the badge), never repeated in the subtitle.
+  const teamModuleRow = list()?.querySelector<HTMLElement>('[role="option"][aria-label="Team Module Manager"]')
+  expect(teamModuleRow?.textContent?.match(/Maya/g)).toHaveLength(1)
+  expect(teamModuleRow?.textContent).toContain('Acme')
 
   // Tight name matching: #agy matches only "agy fixes", NOT "claude fixes" whose purpose mentions "agy".
   await edit('can you ask #agy')
   expect(labels()).toEqual(['agy fixes'])
+
+  // Spaces inside # queries keep filtering multi-word names (#team modu -> Team Module Manager).
+  await edit('#team ')
+  expect(labels()).toEqual(['Team Module Manager'])
+  await edit('#team modu')
+  expect(labels()).toEqual(['Team Module Manager'])
+  await press('Enter')
+  expect(input.value).toBe('#agent:Team Module Manager ')
+  // Already-inserted #agent: tag does not re-open the picker while continuing to type.
+  await edit('#agent:Team Module Manager please check')
+  expect(list()).toBeNull()
 
   // Compact alphanumeric matching: #uiux matches "ui/ux" without needing a slash.
   await edit('check #uiux')
@@ -247,7 +264,7 @@ it('shows project, Team, and linked agents before projects without filter tabs, 
 
   // Teammate owner still matches Team agents.
   await edit('ask #maya')
-  expect(labels()).toEqual(['Issue Lead'])
+  expect(labels()).toEqual(['Issue Lead', 'Team Module Manager'])
 
   // Hidden agent surfaces only when searched.
   await edit('#old')
@@ -271,10 +288,10 @@ it('shows project, Team, and linked agents before projects without filter tabs, 
     { target: 'agent:owner/billing-analyst', label: 'Billing Analyst' },
   ])
 
-  // Enter also selects the highlighted match directly.
-  await edit('Check with #agent:Billing Analyst and #design')
-  expect(labels()).toEqual(['Design Lead'])
+  // Enter also selects the highlighted match directly, including multi-word second # tags.
+  await edit('Check with #agent:Billing Analyst and #agy fix')
+  expect(labels()).toEqual(['agy fixes'])
   await press('Enter')
-  expect(input.value).toBe('Check with #agent:Billing Analyst and #agent:Design Lead ')
+  expect(input.value).toBe('Check with #agent:Billing Analyst and #agent:agy fixes ')
   expect(send).not.toHaveBeenCalled()
 })

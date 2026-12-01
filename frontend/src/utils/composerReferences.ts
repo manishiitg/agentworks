@@ -11,29 +11,48 @@ export function getComposerTrigger(text: string, caret: number, selectionEnd = c
   if (caret !== selectionEnd) return null
   const before = text.slice(0, caret)
   const match = /(?:^|\s)([@/#!$])((?:[^\s]*)|"(?:\\.|[^"\\\n])*)$/u.exec(before)
-  if (!match) return null
-  const kind = match[1] as ComposerTriggerKind
-  const raw = match[2]
-  const start = caret - raw.length - 1
-  if (kind === '@') {
-    const quoted = raw.startsWith('"')
-    if (quoted ? /(?<!\\)"/.test(raw.slice(1)) : /["<>]/.test(raw)) return null
-    // Quoting permits spaces and non-ASCII filenames without consuming the next sentence.
-    const query = quoted ? raw.slice(1).replace(/\\(["\\])/g, '$1') : raw
-    let end = caret
-    if (quoted) {
-      const tail = /^(?:\\.|[^"\\\n])*"?/.exec(text.slice(caret))?.[0] ?? ''
-      end += tail.length
-    } else {
-      end += /^[^\s]*/u.exec(text.slice(caret))![0].length
+  if (match) {
+    const kind = match[1] as ComposerTriggerKind
+    const raw = match[2]
+    const start = caret - raw.length - 1
+    if (kind === '@') {
+      const quoted = raw.startsWith('"')
+      if (quoted ? /(?<!\\)"/.test(raw.slice(1)) : /["<>]/.test(raw)) return null
+      // Quoting permits spaces and non-ASCII filenames without consuming the next sentence.
+      const query = quoted ? raw.slice(1).replace(/\\(["\\])/g, '$1') : raw
+      let end = caret
+      if (quoted) {
+        const tail = /^(?:\\.|[^"\\\n])*"?/.exec(text.slice(caret))?.[0] ?? ''
+        end += tail.length
+      } else {
+        end += /^[^\s]*/u.exec(text.slice(caret))![0].length
+      }
+      return { kind, start, end, query }
     }
-    return { kind, start, end, query }
+    if (kind === '#') {
+      if (/^(?:agent|crew):/i.test(raw)) return null
+      if (!/^[\p{L}\p{N}_:&/+\-]*$/u.test(raw)) return null
+      const tail = /^[^\s]*/u.exec(text.slice(caret))![0]
+      return { kind, start, end: caret + tail.length, query: raw }
+    }
+    if (!/^[\p{L}\p{N}_:-]*$/u.test(raw)) return null
+    // A caret inside a URL/path must not turn its first segment into a command.
+    const tail = /^[^\s]*/u.exec(text.slice(caret))![0]
+    if (kind === '/' && /[/.\\]/.test(tail)) return null
+    return { kind, start, end: caret + tail.length, query: raw }
   }
-  if (!/^[\p{L}\p{N}_:-]*$/u.test(raw)) return null
-  // A caret inside a URL/path must not turn its first segment into a command.
+
+  // Allow spaces inside a `#` reference query so names with spaces (e.g.
+  // "#team modu", "#agy fixes") keep filtering. A space immediately after `#`
+  // ("# Heading") stays plain markdown, and already-inserted `#agent:` / `#crew:`
+  // tags do not re-trigger.
+  const hashMatch = /(?:^|\s)#([\p{L}\p{N}][\p{L}\p{N}_:&/+\- ]{0,48})$/u.exec(before)
+  if (!hashMatch) return null
+  const raw = hashMatch[1]
+  if (/^(?:agent|crew):/i.test(raw) || /\s{2,}/.test(raw)) return null
+  const start = caret - raw.length - 1
   const tail = /^[^\s]*/u.exec(text.slice(caret))![0]
-  if (kind === '/' && /[/.\\]/.test(tail)) return null
-  return { kind, start, end: caret + tail.length, query: raw }
+  return { kind: '#', start, end: caret + tail.length, query: raw }
 }
 
 export function replaceComposerTrigger(text: string, trigger: Pick<ComposerTrigger, 'start' | 'end'>, replacement: string) {
