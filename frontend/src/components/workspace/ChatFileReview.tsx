@@ -12,7 +12,7 @@ import { chatFileDragProps } from '../../utils/chatFileDrag'
 import { isTestPath, useHideTests } from '../../utils/hideTests'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '../ui/tooltip'
 import { gitActionError, workspaceGitApi, type GitRepo, type VersionHistoryStatus } from '../../services/workspaceGit'
-import { GitReview } from './GitReview'
+import { GitReview, type Scope as GitScope } from './GitReview'
 import { VersionHistoryPanel } from './VersionHistoryPanel'
 import { WorkspaceViewHeader } from '../workflow/WorkspaceViewHeader'
 import { shownFilePath } from '../../utils/replyFileChanges'
@@ -33,7 +33,7 @@ const startedFrom = (message?: { text: string; at?: string }) => {
 
 const iconButton = 'rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
 
-type ReviewProps = { projectHistory?: boolean; initialCheckoutId?: string; initialRepoRoot?: string; initialHistoryTab?: 'unsaved' | 'history' | 'backup'; projectDisplayName?: string; developerToolsActive?: boolean; onSwitchDeveloperMode?: (mode: 'on' | 'off') => Promise<unknown>; toolbar?: ReactNode; reply?: ReplyFileChangesRef; allChat?: boolean; outsideGit?: boolean; workspacePath: string; sessionId: string; tabId: string; onBrowse: () => void; onAsk?: (message: string) => void | Promise<unknown> }
+type ReviewProps = { projectHistory?: boolean; initialCheckoutId?: string; initialRepoRoot?: string; initialScope?: GitScope; initialHistoryTab?: 'unsaved' | 'history' | 'backup'; projectDisplayName?: string; developerToolsActive?: boolean; onSwitchDeveloperMode?: (mode: 'on' | 'off') => Promise<unknown>; toolbar?: ReactNode; reply?: ReplyFileChangesRef; allChat?: boolean; outsideGit?: boolean; workspacePath: string; sessionId: string; tabId: string; onBrowse: () => void; onAsk?: (message: string) => void | Promise<unknown> }
 
 /** Mounted with an account/server/chat key by its owner. A folder holding Git
  * repositories is reviewed with Git (This chat, Not committed or Branch), or
@@ -206,7 +206,7 @@ function CheckoutFileReview(props: ReviewProps) {
 
   // The Changes tab always has the same bar (This chat · Not committed · Branch, Commit), owner 20 Nov.
   return repos.length && !props.outsideGit
-    ? <GitReview initialRepoRoot={props.initialRepoRoot} workspacePath={props.workspacePath} sessionId={props.sessionId} tabId={props.tabId} repos={repos} recentRepos={recentRepos} onRefresh={() => setRevision(value => value + 1)} onBrowse={props.onBrowse} onAsk={props.onAsk} onSwitchToSimpleHistory={switchToSimple}
+    ? <GitReview initialRepoRoot={props.initialRepoRoot} initialScope={props.initialScope} workspacePath={props.workspacePath} sessionId={props.sessionId} tabId={props.tabId} repos={repos} recentRepos={recentRepos} onRefresh={() => setRevision(value => value + 1)} onBrowse={props.onBrowse} onAsk={props.onAsk} onSwitchToSimpleHistory={switchToSimple}
       renderChat={bar => <SnapshotReview {...props} allChat bar={bar} />} />
     : <SnapshotReview
         {...props}

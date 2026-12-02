@@ -14,14 +14,14 @@ import { selectDiffReviewBatch, useDiffReviewBatchStore } from '../../stores/use
 import { diffReviewBatchKey, type DiffReviewComment } from '../../utils/diffReviewBatch'
 import { DiffReviewBatchTray, FileCommentCountBadge } from './DiffReviewBatch'
 
-type Scope = 'uncommitted' | 'branch' | 'chat'
+export type Scope = 'uncommitted' | 'branch' | 'chat'
 type Row = { repo: string; path: string; label: string; added?: number; removed?: number; binary?: boolean }
 
 const iconButton = 'inline-flex h-6 w-6 items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
 const select = 'max-w-44 rounded border border-border bg-background px-1.5 py-0.5 text-xs text-foreground'
 const uncommittedLabel: Record<GitChangedFile['status'], string> = { untracked: 'New', added: 'Added', deleted: 'Deleted', renamed: 'Renamed', conflict: 'Conflict', modified: '' }
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
-const scopeLabel: Record<Scope, string> = { uncommitted: 'Not committed', branch: 'Branch', chat: 'This chat' }
+const scopeLabel: Record<Scope, string> = { uncommitted: 'Not committed', branch: 'This branch', chat: 'This chat' }
 const scopeTitle: Record<Scope, string> = { chat: 'Every file this chat changed, committed or not', uncommitted: 'Files not committed yet, as the Git row counts them', branch: 'What this branch adds, as its pull request shows it' }
 
 function splitFilePath(path: string): { name: string; dir: string } {
@@ -35,12 +35,13 @@ function splitFilePath(path: string): { name: string; dir: string } {
  * latest commit. Branch / PR: what the branch adds on top of its base, as a pull
  * request shows it. Uses one compact toolbar and a collapsible side-by-side file rail
  * next to a full-height diff when wide. */
-export function GitReview({ workspacePath, sessionId, tabId, repos, recentRepos, onRefresh, onBrowse, onAsk, renderChat, initialRepoRoot, onSwitchToSimpleHistory }: {
+export function GitReview({ workspacePath, sessionId, tabId, repos, recentRepos, onRefresh, onBrowse, onAsk, renderChat, initialRepoRoot, initialScope = 'uncommitted', onSwitchToSimpleHistory }: {
   workspacePath: string; sessionId: string; tabId: string; repos: GitRepo[]; recentRepos: string[]; onRefresh: () => void; onBrowse: () => void; onAsk?: AskAgent
-  initialRepoRoot?: string; onSwitchToSimpleHistory?: () => void | Promise<void>; renderChat: (bar: ReactNode) => ReactNode
+  initialRepoRoot?: string; initialScope?: Scope; onSwitchToSimpleHistory?: () => void | Promise<void>; renderChat: (bar: ReactNode) => ReactNode
 }) {
-  // Opens on Not committed, the same files the Git row counts (owner, 20 Nov: This chat also lists committed files).
-  const [scope, setScope] = useState<Scope>('uncommitted')
+  // The Changes tab opens on Not committed, the same files the Git row counts (owner, 20 Nov: This chat also
+  // lists committed files); the chat's own changes bar opens on This chat (#5364).
+  const [scope, setScope] = useState<Scope>(initialScope)
   const [repoRoot, setRepoRoot] = useState<string | null>(initialRepoRoot ?? null)
   const [base, setBase] = useState('')
   const [branches, setBranches] = useState<string[]>([])
@@ -160,7 +161,7 @@ export function GitReview({ workspacePath, sessionId, tabId, repos, recentRepos,
   const baseOptions = Array.from(new Set([compare?.base ?? '', ...branches].filter(Boolean)))
   const grouped = scope === 'uncommitted' && visibleRepos.length > 1
   const scopeSwitch = <div role="group" aria-label="What to review" className="flex overflow-hidden rounded border border-border bg-background text-xs">
-    {(['uncommitted', 'branch', 'chat'] as const).map(value => <button type="button" key={value} title={scopeTitle[value]} aria-pressed={scope === value} onClick={() => { setScope(value); setSelected(null) }}
+    {(['chat', 'branch', 'uncommitted'] as const).map(value => <button type="button" key={value} title={scopeTitle[value]} aria-pressed={scope === value} onClick={() => { setScope(value); setSelected(null) }}
       className={`px-2 py-0.5 ${scope === value ? 'bg-muted font-medium text-foreground' : 'text-muted-foreground hover:text-foreground'}`}>{scopeLabel[value]}</button>)}
   </div>
   const commit = <ChangesCommit workspacePath={workspacePath} repo={commitRepo} onDone={refresh} onAsk={onAsk} />

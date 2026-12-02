@@ -2,7 +2,7 @@ import { PRWatcherControls } from './PRWatcherControls'
 import { MacFileRow, isMacChatSession } from './MacFileView'
 import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react'
 import * as Menu from '@radix-ui/react-dropdown-menu'
-import { ArrowDownToLine, ChevronRight, GitBranch, Github, MoreHorizontal, PanelRight, Plus, Undo2, Wrench, Zap } from 'lucide-react'
+import { ArrowDownToLine, ChevronRight, GitBranch, Github, MoreHorizontal, Plus, Undo2, Wrench, Zap } from 'lucide-react'
 import api from '../../services/api'
 import { useReviewRevision, type ReviewResult } from '../workspace/chatFileReviewData'
 import { shownFilePath, type ReplyCardAction, type ReplyFileChangesRef, type ReplyFileGroup, type ReplyPullRequest } from '../../utils/replyFileChanges'
@@ -19,6 +19,7 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '../ui/
 import { githubConnectionChanged } from '../../utils/githubConnectionEvents'
 import { useMobileViewport } from '../../hooks/useMobileViewport'
 import { TID } from '../../testids'
+import { openChatChanges } from '../../utils/chatChanges'
 
 const ReplyFileViewer = lazy(() => import('../workspace/ReplyFileViewer').then(module => ({ default: module.ReplyFileViewer })))
 
@@ -166,7 +167,7 @@ function InlineFileDiffs({ reference, groups, tabId, undo }: { reference: ReplyF
     }))}
     <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 px-1 text-muted-foreground">
       {more > 0 && <span>+ {more} more</span>}
-      <button type="button" className="inline-flex items-center gap-1 underline hover:text-foreground" onClick={() => openReplyChanges(reference)}><PanelRight className="h-3 w-3" aria-hidden="true" />Open in Changes</button>
+      <button type="button" data-testid="reply-all-chat-changes" className="inline-flex items-center gap-1 font-medium text-primary hover:underline" onClick={() => { if (!openChatChanges(reference.sessionId)) openReplyChanges(reference) }}>All changes in this chat →</button>
       {undo}
     </div>
     {reference.others && <OtherChatFiles others={reference.others} />}
@@ -296,7 +297,7 @@ function ScopedFileChanges({ reference, panel, showFiles }: { reference: ReplyFi
     onClick={() => sharedViewer ? setSharedOpen(value => !value) : openReplyChanges(reference)}><GitBranch className="h-3.5 w-3.5 shrink-0" /><span className="truncate">{checkoutText}</span></button>
 
   // Put this turn's files back (with the server's preview of what is skipped); in the panel and under the card's diffs.
-  // Under the card's diffs (inline) Revert is a link beside Open in Changes; in the panel it is a button.
+  // Under the card's diffs (inline) Revert is a link beside "All changes in this chat"; in the panel it is a button.
   const undoControlsFor = (inline: boolean) => canEdit ? <>
         {!reference.checkoutId && checkoutOptions.length > 1 && <select aria-label="Worktree to revert" value={revertCheckoutId} className={`${inline ? '' : 'mt-3 mr-2 '}max-w-full rounded border border-border bg-background px-2 py-1 text-xs`} onChange={event => { setUndoCheckoutId(event.target.value); setUndo(null) }}>{checkoutOptions.map(group => <option key={group.id} value={group.id}>{group.name}</option>)}</select>}
         {undo === null && <button type="button" className={inline ? 'inline-flex items-center gap-1 underline hover:text-foreground [&_svg]:h-3 [&_svg]:w-3' : 'mt-3 inline-flex items-center gap-1.5 rounded-md border border-border px-2 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-foreground [&_svg]:h-3.5 [&_svg]:w-3.5'} onClick={() => void startUndo()}><Undo2 />Revert these changes</button>}
