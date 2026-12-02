@@ -114,7 +114,8 @@ func (s Store) captureTurnFiles(ctx context.Context, ref, boundary string, loose
 
 // Do not walk checkout contents: Git reports their changed paths. A .git file
 // marks a linked worktree too; turnRepos validates it through safegit.CommandIn.
-// Unrelated linked worktrees are scratch checkouts, not this turn's capture scope.
+// Worktrees agents keep inside a repository's hidden folders are listed from
+// that checkout (nestedWorktrees), the same ones the Git panel shows.
 // Ordinary folders have no user Git and use our private before/after copies.
 //
 // Over the loose-file limit the walk still visits every folder, so checkouts
@@ -186,6 +187,7 @@ func (s Store) turnPaths(ctx context.Context, stats *CaptureStats) (dirs, loose 
 					// Every checkout in the project counts, worktrees included:
 					// agents often edit a worktree while running from the project root.
 					outDirs = append(outDirs, p)
+					outDirs = append(outDirs, nestedWorktrees(p)...)
 					return filepath.SkipDir
 				} else if !os.IsNotExist(err) {
 					return err
@@ -225,6 +227,34 @@ func (s Store) turnPaths(ctx context.Context, stats *CaptureStats) (dirs, loose 
 	case <-ctx.Done():
 		return nil, nil, ctx.Err()
 	}
+}
+
+// nestedWorktreeDirs are the hidden folders coding agents keep worktrees in,
+// inside the repository (Claude Code: .claude/worktrees). The walk does not
+// enter a found checkout, so they are listed from it directly, as the Git
+// panel does (workspaceGitNestedWorktreeDirs); before this an edit in one was
+// never on the reply card or in the chat's checkouts (2 Dec).
+var nestedWorktreeDirs = []string{".worktrees", ".claude/worktrees"}
+
+func nestedWorktrees(dir string) []string {
+	var out []string
+	for _, rel := range nestedWorktreeDirs {
+		parent := filepath.Join(dir, filepath.FromSlash(rel))
+		entries, err := os.ReadDir(parent)
+		if err != nil {
+			continue
+		}
+		for _, entry := range entries {
+			p := filepath.Join(parent, entry.Name())
+			if !entry.IsDir() {
+				continue
+			}
+			if _, err := os.Lstat(filepath.Join(p, ".git")); err == nil && !staleWorktreeLink(p) {
+				out = append(out, p)
+			}
+		}
+	}
+	return out
 }
 
 // staleWorktreeLink: dir's .git is a linked-worktree file whose Git record is gone (its main checkout pruned or

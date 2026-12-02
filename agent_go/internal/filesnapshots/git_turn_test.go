@@ -7,6 +7,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
+	"sort"
 	"strings"
 	"sync"
 	"testing"
@@ -852,9 +854,39 @@ func TestTurnNotesAnotherChatChangingTheSameCheckout(t *testing.T) {
 	}
 }
 
-// #2922: a chat's own branch folder sits in the repository's hidden
-// .worktrees folder, which the walk skips. Started during the reply, its edits
-// still belong to that reply, and nothing from the main checkout is added.
+// Worktrees agents keep inside a repository (<repo>/.worktrees/<name>, Claude
+// Code's <repo>/.claude/worktrees/<name>) were never captured, because the
+// walk stops at the repository: an edit there was missing from the reply card
+// and the chat's checkouts (2 Dec). One existing before the reply and one
+// added during it are both captured, with nothing extra from the main checkout.
+func TestTurnCapturesWorktreesInsideRepository(t *testing.T) {
+	f := newCrew(t)
+	f.repo("app", map[string]string{"a.txt": "before\n"})
+	f.git("app", "worktree", "add", "--quiet", "-b", "fix", filepath.Join(f.s.Root, "app", ".worktrees", "fix"))
+	f.backdateAll()
+	if _, err := f.s.BeginGitTurn(t.Context(), "reply"); err != nil {
+		t.Fatal(err)
+	}
+	f.put("app/.worktrees/fix/a.txt", "fix\n")
+	f.git("app", "worktree", "add", "--quiet", "-b", "claude", filepath.Join(f.s.Root, "app", ".claude", "worktrees", "w"))
+	f.put("app/.claude/worktrees/w/new.txt", "added\n")
+	r, err := f.s.FinishGitTurn(t.Context(), "reply")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := f.s.CompareSaved(t.Context(), []string{r.ID}, "", "", func(string) bool { return true })
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, change := range c.Changes {
+		got = append(got, change.Path)
+	}
+	sort.Strings(got)
+	if want := []string{"app/.claude/worktrees/w/new.txt", "app/.worktrees/fix/a.txt"}; !slices.Equal(got, want) {
+		t.Fatalf("changes = %v, want %v", got, want)
+	}
+}
 
 // #3878: over the file limit, (1) a checkout after the big folder was skipped,
 // so its edits were never tracked, and (2) every reply walked the whole folder

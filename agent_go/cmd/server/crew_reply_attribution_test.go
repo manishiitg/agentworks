@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -120,10 +121,15 @@ func TestReplyFileAttributionByTurnOverlap(t *testing.T) {
 	}
 
 	// On read: a card saved by the old rule (or pending) is decided again; an
-	// undecidable reply is never written by Revert.
+	// undecidable reply is never written by Revert. A read whose screen moved
+	// on (request cancelled) still decides: the work is shared and kept, not
+	// failed (20 replies failed that way, 2 Dec).
 	saved, _ := json.Marshal(map[string]any{"attribution": replyAttribution{Mine: []string{"deployments/ticket.md"}, Others: []string{}, Edited: []string{"app/notes.md"}}})
 	h := chatFileReview{Replies: []chatSnapshotReference{{ID: mine}, {ID: late}, {ID: running}}, replyData: map[string]json.RawMessage{mine: saved}}
-	decisions := h.replyFileDecisions(t.Context(), s, []string{mine, late, "missing"}, all)
+	replyChangedPaths.Clear() // compare again, under the cancelled request
+	gone, cancel := context.WithCancel(t.Context())
+	cancel()
+	decisions := h.replyFileDecisions(gone, s, []string{mine, late, "missing"}, all)
 	if got := otherChatPaths(decisions); len(got) != 1 || !got["deployments/ticket.md"] {
 		t.Fatalf("read-time others: %v", got)
 	}

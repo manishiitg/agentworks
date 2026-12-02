@@ -153,6 +153,7 @@ func (s Store) findCheckouts(ctx context.Context, rel string) ([]string, error) 
 		}
 		if _, err := os.Lstat(filepath.Join(p, ".git")); err == nil {
 			dirs = append(dirs, p)
+			dirs = append(dirs, nestedWorktrees(p)...)
 			return filepath.SkipDir
 		}
 		return nil
