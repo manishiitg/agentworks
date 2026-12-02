@@ -222,7 +222,15 @@ function ScopedFileChanges({ reference, panel, showFiles }: { reference: ReplyFi
       .catch(() => { /* Only the actions every viewer gets. */ })
     return () => controller.abort()
   }, [reference.workspacePath, reference.snapshotId, reference.sessionId, hasSummary])
-  const undoParams = (op: string) => ({ ...paramsFor(reference), session_id: reference.sessionId, op, ...(revertCheckoutId ? { checkout_id: revertCheckoutId } : {}) })
+  // Whole chat reverts every reply of the chat, newest first, in every checkout (#5364).
+  const undoParams = (op: string) => {
+    if (range === 'chat') {
+      const params: Record<string, string> = { ...paramsFor(reference), session_id: reference.sessionId, op, range: 'chat' }
+      delete params.checkout_id
+      return params
+    }
+    return { ...paramsFor(reference), session_id: reference.sessionId, op, ...(revertCheckoutId ? { checkout_id: revertCheckoutId } : {}) }
+  }
   const undoCall = (method: 'get' | 'post', op: string) => method === 'get' ? api.get<{ undo: UndoPlan }>(endpoint, { params: undoParams(op) }) : api.post<{ undo: UndoPlan }>(endpoint, {}, { params: undoParams(op) })
   const startUndo = async () => {
     setUndo({ busy: true })
@@ -314,8 +322,8 @@ function ScopedFileChanges({ reference, panel, showFiles }: { reference: ReplyFi
   // Put this turn's files back (with the server's preview of what is skipped); in the panel and under the card's diffs.
   // Under the card's diffs (inline) Revert is a link; in the panel it is a button.
   const undoControlsFor = (inline: boolean) => canEdit ? <>
-        {!reference.checkoutId && checkoutOptions.length > 1 && <select aria-label="Worktree to revert" value={revertCheckoutId} className={`${inline ? '' : 'mt-3 mr-2 '}max-w-full rounded border border-border bg-background px-2 py-1 text-xs`} onChange={event => { setUndoCheckoutId(event.target.value); setUndo(null) }}>{checkoutOptions.map(group => <option key={group.id} value={group.id}>{group.name}</option>)}</select>}
-        {undo === null && <button type="button" className={inline ? 'inline-flex items-center gap-1 underline hover:text-foreground [&_svg]:h-3 [&_svg]:w-3' : 'mt-3 inline-flex items-center gap-1.5 rounded-md border border-border px-2 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-foreground [&_svg]:h-3.5 [&_svg]:w-3.5'} onClick={() => void startUndo()}><Undo2 />Revert these changes</button>}
+        {range === 'reply' && !reference.checkoutId && checkoutOptions.length > 1 && <select aria-label="Worktree to revert" value={revertCheckoutId} className={`${inline ? '' : 'mt-3 mr-2 '}max-w-full rounded border border-border bg-background px-2 py-1 text-xs`} onChange={event => { setUndoCheckoutId(event.target.value); setUndo(null) }}>{checkoutOptions.map(group => <option key={group.id} value={group.id}>{group.name}</option>)}</select>}
+        {undo === null && <button type="button" className={inline ? 'inline-flex items-center gap-1 underline hover:text-foreground [&_svg]:h-3 [&_svg]:w-3' : 'mt-3 inline-flex items-center gap-1.5 rounded-md border border-border px-2 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-foreground [&_svg]:h-3.5 [&_svg]:w-3.5'} onClick={() => void startUndo()} data-testid={range === 'chat' ? 'revert-whole-chat' : undefined}><Undo2 />{range === 'chat' ? "Revert this chat's changes" : 'Revert these changes'}</button>}
         {undo && <div className={`${inline ? 'basis-full text-foreground ' : ''}mt-2 rounded border border-border p-2 text-xs`} role="group" aria-label="Revert these changes">
           {undo.busy && <span>Working…</span>}
           {undo.error && <p role="alert">{undo.error}</p>}
@@ -338,7 +346,7 @@ function ScopedFileChanges({ reference, panel, showFiles }: { reference: ReplyFi
   const rangeSwitch = canWholeChat ? <div role="group" aria-label="Which changes" className="inline-flex shrink-0 overflow-hidden rounded border border-border text-[11px]">
     {(['reply', 'chat'] as const).map(value => <button key={value} type="button" aria-pressed={range === value} data-testid={`reply-range-${value}`}
       title={value === 'reply' ? 'Files this reply changed' : 'Every file this chat changed, across all its replies'}
-      onClick={() => { setRange(value); setChatOpen(value === 'chat') }}
+      onClick={() => { setRange(value); setChatOpen(value === 'chat'); setUndo(null) }}
       className={`whitespace-nowrap px-1.5 py-px ${range === value ? 'bg-muted font-medium text-foreground' : 'text-muted-foreground hover:text-foreground'}`}>{value === 'reply' ? 'This reply' : 'Whole chat'}</button>)}
   </div> : null
   // No card until at least one changed file is known (also while loading); a reply that changed nothing shows nothing.
@@ -376,6 +384,10 @@ function ScopedFileChanges({ reference, panel, showFiles }: { reference: ReplyFi
       <Suspense fallback={<p className="p-2 text-muted-foreground">Loading…</p>}>
         <ChatFileReview inCard workspacePath={reference.workspacePath} sessionId={reference.sessionId} tabId={chatTabId} initialScope="chat" allChat onBrowse={() => setChatOpen(false)} onAsk={ask} />
       </Suspense>
+    </div>}
+    {wholeChat && chatOpen && canEdit && <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-muted-foreground" data-testid="reply-whole-chat-revert">
+      {undoControlsFor(true)}
+      {undo === null && <span>Files other chats changed are left as they are.</span>}
     </div>}
     {!wholeChat && inlineDiffs && diffsOpen && chatTabId && <InlineFileDiffs reference={reference} groups={groups} tabId={chatTabId} undo={undoControlsFor(true)} />}
     {sharedViewer && sharedOpen && <div className="mt-2 rounded border border-border p-2" aria-label="Reply file names">

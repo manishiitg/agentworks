@@ -420,6 +420,26 @@ func serveWorkspaceGitAction(w http.ResponseWriter, r *http.Request, canonical, 
 			fail(http.StatusBadRequest, "write a commit message (up to 5000 characters)")
 			return
 		}
+		// Files given: commit only those (a chat's own files, #5364), leaving
+		// everything else, staged or not, as it is. Files already committed are dropped.
+		var only []string
+		if len(req.Files) > 0 && !req.All {
+			files, ok := workspaceGitActionPaths(req.Files)
+			if !ok {
+				fail(http.StatusBadRequest, "invalid files")
+				return
+			}
+			only = workspaceGitPendingFiles(ctx, repoDir, files)
+			log.Printf("[GIT_ACTION] event=commit_only user=%s asked=%d pending=%d", GetUserIDFromContext(r.Context()), len(files), len(only))
+			if len(only) == 0 {
+				fail(http.StatusBadRequest, "nothing to commit: these files match the latest commit")
+				return
+			}
+			if out, err := workspaceGitRunWrite(ctx, repoDir, nil, append([]string{"add", "-A", "--"}, only...)...); err != nil {
+				gitFail(out, err)
+				return
+			}
+		}
 		if req.All {
 			if out, err := workspaceGitRunWrite(ctx, repoDir, nil, "add", "-A"); err != nil {
 				gitFail(out, err)
@@ -427,13 +447,21 @@ func serveWorkspaceGitAction(w http.ResponseWriter, r *http.Request, canonical, 
 			}
 		}
 		// Exit 1 means something is staged.
-		if _, err := workspaceGitRunWrite(ctx, repoDir, nil, "diff", "--cached", "--quiet"); err == nil {
+		check := []string{"diff", "--cached", "--quiet"}
+		if len(only) > 0 {
+			check = append(append(check, "--"), only...)
+		}
+		if _, err := workspaceGitRunWrite(ctx, repoDir, nil, check...); err == nil {
 			fail(http.StatusBadRequest, "nothing is staged to commit")
 			return
 		}
 		name, email := gitIdentity(claims)
 		env := []string{"GIT_AUTHOR_NAME=" + name, "GIT_AUTHOR_EMAIL=" + email, "GIT_COMMITTER_NAME=" + name, "GIT_COMMITTER_EMAIL=" + email}
-		if out, err := workspaceGitRunWrite(ctx, repoDir, env, "commit", "-q", "--no-gpg-sign", "-m", text); err != nil {
+		args := []string{"commit", "-q", "--no-gpg-sign", "-m", text}
+		if len(only) > 0 {
+			args = append(append(args, "--only", "--"), only...)
+		}
+		if out, err := workspaceGitRunWrite(ctx, repoDir, env, args...); err != nil {
 			gitFail(out, err)
 			return
 		}
@@ -572,3 +600,34 @@ func (w *gitActionResponse) WriteHeader(status int) {
 	w.ResponseWriter.WriteHeader(status)
 }
 func (w *gitActionResponse) Write(body []byte) (int, error) { return w.ResponseWriter.Write(body) }
+
+// workspaceGitPendingFiles keeps the given files that Git still lists as
+// changed (an untracked folder entry covers the files inside it), so a
+// commit limited to them never names a path Git no longer knows.
+func workspaceGitPendingFiles(ctx context.Context, repoDir string, files []string) []string {
+	current, err := workspaceGitStatus(ctx, repoDir)
+	if err != nil {
+		return nil
+	}
+	changed, folders := map[string]bool{}, []string{}
+	for _, file := range current.Files {
+		if strings.HasSuffix(file.Path, "/") {
+			folders = append(folders, file.Path)
+			continue
+		}
+		changed[file.Path] = true
+	}
+	out := []string{}
+	seen := map[string]bool{}
+	for _, file := range files {
+		pending := changed[file]
+		for _, folder := range folders {
+			pending = pending || strings.HasPrefix(file+"/", folder)
+		}
+		if pending && !seen[file] {
+			seen[file] = true
+			out = append(out, file)
+		}
+	}
+	return out
+}

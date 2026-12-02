@@ -50,8 +50,8 @@ export function useGitDelivery(workspacePath: string, repo: string, branch: stri
     try { await work(post, valid) } catch (cause) { if (valid()) setError(gitActionError(cause)) }
     finally { if (valid() && pending.current === abort) setBusy(false) }
   }, [scope, workspacePath, repo, session])
-  const draftCommit = (all: boolean) => action(async (post, valid) => {
-    const data = await post<{ message: string }>({ op: 'draft_commit', all })
+  const draftCommit = (all: boolean, files?: string[]) => action(async (post, valid) => {
+    const data = await post<{ message: string }>({ op: 'draft_commit', all, ...(files?.length ? { files } : {}) })
     if (valid()) setMessage(data.message)
   })
   const preparePR = () => action(async (post, valid) => {

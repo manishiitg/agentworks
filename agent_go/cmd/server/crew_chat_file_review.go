@@ -51,6 +51,9 @@ func reviewSummary(comparison filesnapshots.Comparison) chatReviewSummary {
 	return out
 }
 
+// chatFilePathsMax bounds a paths_only answer.
+const chatFilePathsMax = 5000
+
 type chatFileReview struct {
 	Scope       string                  `json:"scope,omitempty"`
 	Checkouts   []projectCheckout       `json:"checkouts,omitempty"`
@@ -469,6 +472,22 @@ func (api *StreamingAPI) serveChatFileReview(w http.ResponseWriter, r *http.Requ
 		}
 		card["note"] = comparison.Note
 		externalJSON(w, card)
+		return
+	}
+	// paths_only: every file of the comparison by name, unpaged, so Changes can
+	// tag and commit this chat's files in Not committed and This branch (#5364).
+	if r.URL.Query().Get("paths_only") == "true" && file == "" {
+		paths, seen := []string{}, map[string]bool{}
+		for _, change := range comparison.Changes {
+			if len(paths) == chatFilePathsMax {
+				break
+			}
+			if !seen[change.Path] {
+				seen[change.Path] = true
+				paths = append(paths, prefix+change.Path)
+			}
+		}
+		externalJSON(w, map[string]any{"paths": paths, "total_changes": len(comparison.Changes)})
 		return
 	}
 	summary := reviewSummary(comparison)

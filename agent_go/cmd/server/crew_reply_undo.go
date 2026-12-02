@@ -4,6 +4,7 @@ import (
 	"context"
 	"log"
 	"net/http"
+	"sort"
 	"strings"
 	"time"
 
@@ -61,7 +62,11 @@ func (api *StreamingAPI) serveCrewReplyUndo(w http.ResponseWriter, r *http.Reque
 		externalError(w, http.StatusConflict, "turn_running", "Wait until this reply finishes, or press Stop, then revert these changes.")
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), crewSnapshotTimeout*2)
+	timeout := crewSnapshotTimeout * 2
+	if r.URL.Query().Get("range") == "chat" {
+		timeout = 2 * time.Minute // one safe step per saved reply
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), timeout)
 	defer cancel()
 	var history chatFileReview
 	var err error
@@ -88,14 +93,42 @@ func (api *StreamingAPI) serveCrewReplyUndo(w http.ResponseWriter, r *http.Reque
 		externalError(w, 404, "not_found", "This saved reply does not belong to this chat.")
 		return
 	}
+	// range=chat reverts the whole chat (#5364): every saved reply, newest
+	// first, each a safe step (see filesnapshots.PlanUndoChain).
+	wholeChat := !project && r.URL.Query().Get("range") == "chat"
+	ids := []string{id}
+	if wholeChat {
+		replies := append([]chatSnapshotReference{}, history.Replies...)
+		sort.SliceStable(replies, func(i, j int) bool { return replies[i].End > replies[j].End })
+		ids = ids[:0]
+		for _, ref := range replies {
+			ids = append(ids, ref.ID)
+		}
+	}
 	// Revert puts back only this chat's files, never what another chat changed meanwhile.
 	otherChats := 0
 	if !project {
-		others := history.otherChatPaths([]string{id})
+		others := history.otherChatPaths(ids)
 		otherChats = len(others)
 		allowRead, allowWrite = withoutOtherChats(allowRead, others), withoutOtherChats(allowWrite, others)
 	}
-	plan, err := store.PlanUndo(ctx, id, allowRead, allowWrite, r.URL.Query().Get("checkout_id"))
+	checkout := r.URL.Query().Get("checkout_id")
+	planFor := func(apply bool) (filesnapshots.UndoPlan, error) {
+		switch {
+		case wholeChat && apply:
+			return store.ApplyUndoChain(ctx, ids, allowRead, allowWrite, checkout)
+		case wholeChat:
+			return store.PlanUndoChain(ctx, ids, allowRead, allowWrite, checkout)
+		case apply:
+			return store.ApplyUndo(ctx, id, allowRead, allowWrite, checkout)
+		default:
+			return store.PlanUndo(ctx, id, allowRead, allowWrite, checkout)
+		}
+	}
+	plan, err := planFor(false)
+	if wholeChat {
+		log.Printf("[FILE_REVERT] event=chat_preview session=%s replies=%d files=%d skipped=%d left_other_chats=%d ok=%t", sessionID, len(ids), len(plan.Restore), len(plan.Skipped), otherChats, err == nil)
+	}
 	if err != nil {
 		externalError(w, 404, "snapshot_unavailable", "This reply's saved files are unavailable, so it cannot be undone.")
 		return
@@ -110,14 +143,18 @@ func (api *StreamingAPI) serveCrewReplyUndo(w http.ResponseWriter, r *http.Reque
 			externalError(w, 500, "undo_failed", "Could not save the current files before undoing. Nothing was changed.")
 			return
 		}
-		plan, err = store.ApplyUndo(ctx, id, allowRead, allowWrite, r.URL.Query().Get("checkout_id"))
+		plan, err = planFor(true)
 		undoRecord, finishErr := store.FinishGitTurn(ctx, undoExecution)
 		if err != nil {
 			externalError(w, 500, "undo_failed", "Undo could not finish. Check the files and try again.")
 			return
 		}
-		log.Printf("[FILE_REVERT] scope=%s checkout=%q snapshot=%s files=%d skipped=%d left_other_chats=%d elapsed_ms=%d", r.URL.Query().Get("history_scope"), r.URL.Query().Get("checkout_id"), id, len(plan.Restore), len(plan.Skipped), otherChats, time.Since(applyStarted).Milliseconds())
-		api.recordCrewReplyUndo(sessionID, root, id, undoExecution, undoRecord, finishErr, started, plan)
+		undone := id
+		if wholeChat {
+			undone = "chat"
+		}
+		log.Printf("[FILE_REVERT] scope=%s range=%s replies=%d checkout=%q snapshot=%s files=%d skipped=%d left_other_chats=%d elapsed_ms=%d", r.URL.Query().Get("history_scope"), map[bool]string{true: "chat", false: "reply"}[wholeChat], len(ids), checkout, id, len(plan.Restore), len(plan.Skipped), otherChats, time.Since(applyStarted).Milliseconds())
+		api.recordCrewReplyUndo(sessionID, root, undone, undoExecution, undoRecord, finishErr, started, plan)
 	}
 	prefixItems := func(items []filesnapshots.UndoItem) {
 		for i := range items {

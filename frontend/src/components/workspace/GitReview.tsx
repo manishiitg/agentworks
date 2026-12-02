@@ -13,9 +13,17 @@ import type { DiffLineAnchor } from '../ui/DiffRenderer'
 import { selectDiffReviewBatch, useDiffReviewBatchStore } from '../../stores/useDiffReviewBatchStore'
 import { diffReviewBatchKey, type DiffReviewComment } from '../../utils/diffReviewBatch'
 import { DiffReviewBatchTray, FileCommentCountBadge } from './DiffReviewBatch'
+import { chatPathsInRepo, isChatPath, useChatChangedPaths } from '../../utils/chatChangedPaths'
 
 export type Scope = 'uncommitted' | 'branch' | 'chat'
 type Row = { repo: string; path: string; label: string; added?: number; removed?: number; binary?: boolean }
+/** Who a row's change is from, as far as this chat can tell (#5364). */
+type Source = 'chat' | 'other' | 'committed'
+const sourceTag: Record<Source, { label: string; title: string; className: string }> = {
+  chat: { label: 'this chat', title: 'This chat changed this file', className: 'bg-primary/10 text-primary' },
+  other: { label: 'other', title: 'Not changed by this chat: another chat, a teammate or an edit by hand. Commit and Revert here leave it alone unless you choose All files.', className: 'border border-border text-muted-foreground' },
+  committed: { label: 'committed', title: 'Already committed on this branch, not by this chat', className: 'bg-muted text-muted-foreground' },
+}
 
 const iconButton = 'inline-flex h-6 w-6 items-center justify-center rounded text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
 const select = 'max-w-44 rounded border border-border bg-background px-1.5 py-0.5 text-xs text-foreground'
@@ -51,6 +59,8 @@ export function GitReview({ workspacePath, sessionId, tabId, repos, recentRepos,
   const [railOpen, setRailOpen] = useState(true)
   const [error, setError] = useState('')
   const [revision, setRevision] = useState(0)
+  // This chat's files: tags in Not committed and This branch, and what Commit takes first.
+  const chatPaths = useChatChangedPaths(workspacePath, sessionId, revision)
   const folder = workspacePath.split('/').filter(Boolean).pop() || 'Project'
   const repoName = (root: string) => root || folder
   // Server-provided grouping: a worktree names the repository it belongs to.
@@ -164,7 +174,17 @@ export function GitReview({ workspacePath, sessionId, tabId, repos, recentRepos,
     {(['chat', 'branch', 'uncommitted'] as const).map(value => <button type="button" key={value} title={scopeTitle[value]} aria-pressed={scope === value} onClick={() => { setScope(value); setSelected(null) }}
       className={`px-2 py-0.5 ${scope === value ? 'bg-muted font-medium text-foreground' : 'text-muted-foreground hover:text-foreground'}`}>{scopeLabel[value]}</button>)}
   </div>
-  const commit = <ChangesCommit workspacePath={workspacePath} repo={commitRepo} onDone={refresh} onAsk={onAsk} />
+  const commit = <ChangesCommit workspacePath={workspacePath} repo={commitRepo} onDone={refresh} onAsk={onAsk} chatPaths={commitRepo ? chatPathsInRepo(chatPaths, commitRepo.root) : null} />
+  // Tags only help when this chat changed something; otherwise every row would say "other".
+  const showSources = !!chatPaths && chatPaths.size > 0
+  const sourceOf = (row: Row): Source | null => {
+    if (!showSources) return null
+    const mine = chatPathsInRepo(chatPaths, row.repo)
+    if (mine && isChatPath(mine, row.path)) return 'chat'
+    if (scope === 'uncommitted') return 'other'
+    const pending = repos.find(item => item.root === row.repo)?.files.some(file => file.path === row.path)
+    return pending ? 'other' : 'committed'
+  }
   const refreshButton = <button type="button" aria-label="Refresh changes" title="Refresh" onClick={refresh} className={iconButton}><RefreshCw className="h-3.5 w-3.5" aria-hidden="true" /></button>
 
   if (scope === 'chat') {
@@ -305,6 +325,7 @@ export function GitReview({ workspacePath, sessionId, tabId, repos, recentRepos,
                       {dir && <span className="block truncate text-[10px] font-normal text-muted-foreground">{dir}</span>}
                     </span>
                     {row.label && <span className="shrink-0 text-[10px] text-muted-foreground">{row.label}</span>}
+                    {(() => { const source = sourceOf(row); return source && <span data-testid={`row-source-${source}`} title={sourceTag[source].title} className={`shrink-0 rounded-full px-1.5 text-[10px] leading-4 ${sourceTag[source].className}`}>{sourceTag[source].label}</span> })()}
                     <FileCommentCountBadge count={pendingCount} />
                     {row.binary
                       ? <span className="shrink-0 text-[10px] text-muted-foreground">Binary</span>
