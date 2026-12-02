@@ -99,6 +99,7 @@ func (api *StreamingAPI) sessionBackgroundWork(sessionID string) []SessionBackgr
 	}
 	items = append(items, api.nativeCodingBackgroundWork(sessionID)...)
 	items = append(items, claudeTaskBackgroundWork(sessionID)...)
+	items = append(items, api.sideCopyWork(sessionID)...)
 	items = append(items, codexCommandBackgroundWork(sessionID)...)
 	items = append(items, cursorShellBackgroundWork(sessionID)...)
 	items = append(items, museCommandBackgroundWork(sessionID)...)

@@ -500,6 +500,10 @@ func (api *StreamingAPI) collectRuntimeSnapshot(sessionID string) RuntimeSnapsho
 	if !snapshot.BackgroundLive && claudeTasksRunning(sessionID) {
 		snapshot.BackgroundLive = true
 	}
+	// A review or /btw copy of this chat is working (its own turn stays free).
+	if !snapshot.BackgroundLive && len(api.sideCopyWork(sessionID)) > 0 {
+		snapshot.BackgroundLive = true
+	}
 
 	if api.terminalStore != nil {
 		snapshot.TerminalBusy = api.terminalStore.SessionHasBusyCodingTmux(sessionID)
