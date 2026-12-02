@@ -1,8 +1,8 @@
 import { PRWatcherControls } from './PRWatcherControls'
 import { MacFileRow, isMacChatSession } from './MacFileView'
-import { useEffect, useState, type ReactNode } from 'react'
+import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react'
 import * as Menu from '@radix-ui/react-dropdown-menu'
-import { ArrowDownToLine, GitBranch, Github, MoreHorizontal, Plus, Undo2, Wrench, Zap } from 'lucide-react'
+import { ArrowDownToLine, ChevronRight, GitBranch, Github, MoreHorizontal, PanelRight, Plus, Undo2, Wrench, Zap } from 'lucide-react'
 import api from '../../services/api'
 import { useReviewRevision, type ReviewResult } from '../workspace/chatFileReviewData'
 import { shownFilePath, type ReplyCardAction, type ReplyFileChangesRef, type ReplyFileGroup, type ReplyPullRequest } from '../../utils/replyFileChanges'
@@ -19,6 +19,8 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '../ui/
 import { githubConnectionChanged } from '../../utils/githubConnectionEvents'
 import { useMobileViewport } from '../../hooks/useMobileViewport'
 import { TID } from '../../testids'
+
+const ReplyFileViewer = lazy(() => import('../workspace/ReplyFileViewer').then(module => ({ default: module.ReplyFileViewer })))
 
 type PullRequest = ReplyPullRequest
 type FileGroup = ReplyFileGroup
@@ -121,6 +123,44 @@ export function ReplyFileChanges({ reference, panel = false, showFiles = true }:
   return <ScopedFileChanges key={`${scope}:${panel}`} reference={reference} panel={panel} showFiles={showFiles} />
 }
 
+/** The reply's files under its card; each opens its saved diff right in the chat,
+ * where lines can be commented on (joining this chat's pending review) or asked about. */
+function InlineFileDiffs({ reference, groups, tabId, undo }: { reference: ReplyFileChangesRef; groups: FileGroup[]; tabId: string; undo?: ReactNode }) {
+  const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set())
+  const toggle = (key: string) => setOpen(current => {
+    const next = new Set(current)
+    if (next.has(key)) next.delete(key); else next.add(key)
+    return next
+  })
+  const more = groups.reduce((n, group) => n + group.more_count, 0)
+  return <div className="mt-1 border-t border-border pt-1" data-testid="reply-inline-diffs">
+    {groups.map(group => group.files.map(change => {
+      const key = `${group.checkout_id || group.root}:${change.key || change.path}`
+      const isOpen = open.has(key)
+      return <div key={key}>
+        <button type="button" aria-expanded={isOpen} onClick={() => toggle(key)} className="flex w-full min-w-0 items-center gap-1.5 rounded px-1 py-0.5 text-left hover:bg-muted">
+          <ChevronRight className={`h-3 w-3 shrink-0 text-muted-foreground transition-transform ${isOpen ? 'rotate-90' : ''}`} aria-hidden="true" />
+          <span className="min-w-0 truncate font-mono" title={shownFilePath(change.path)}>{ownName(change.path, group.root)}</span>
+          {change.status === 'A' && <span className="shrink-0 text-muted-foreground">added</span>}
+          {change.status === 'D' && <span className="shrink-0 text-muted-foreground">deleted</span>}
+          {!change.binary && typeof change.added === 'number' && typeof change.removed === 'number'
+            && <span className="shrink-0" aria-label={`${change.added} lines added, ${change.removed} lines removed`}><span className="text-diff-add">+{change.added}</span> <span className="text-diff-del">−{change.removed}</span></span>}
+        </button>
+        {isOpen && <div className="my-1 max-h-[480px] overflow-auto rounded border border-border">
+          <Suspense fallback={<p className="p-2 text-muted-foreground">Loading…</p>}>
+            <ReplyFileViewer embedded flow selection={{ reference, change }} tabId={tabId} onBack={() => openChatFiles(reference.sessionId, { reference, change })} />
+          </Suspense>
+        </div>}
+      </div>
+    }))}
+    <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 px-1 text-muted-foreground">
+      {more > 0 && <span>+ {more} more</span>}
+      <button type="button" className="inline-flex items-center gap-1 underline hover:text-foreground" onClick={() => openReplyChanges(reference)}><PanelRight className="h-3 w-3" aria-hidden="true" />Open in Changes</button>
+    </div>
+    {undo}
+  </div>
+}
+
 function ScopedFileChanges({ reference, panel, showFiles }: { reference: ReplyFileChangesRef; panel: boolean; showFiles: boolean }) {
   const summary = reference.summary
   // Load saved comparisons when the reply event has no inline summary.
@@ -132,6 +172,8 @@ function ScopedFileChanges({ reference, panel, showFiles }: { reference: ReplyFi
   const [card, setCard] = useState<ReplyCard | null>(null)
   const [checked, setChecked] = useState<ReplyCard | null>(null)
   const [sharedOpen, setSharedOpen] = useState(false)
+  const [diffsOpen, setDiffsOpen] = useState(false)
+  const chatTabId = useChatStore(state => Object.values(state.chatTabs).find(tab => tab.sessionId === reference.sessionId)?.tabId)
   const [githubRevision, setGitHubRevision] = useState(0)
   useEffect(() => {
     const refresh = () => { setChecked(null); setGitHubRevision(value => value + 1) }
@@ -227,6 +269,8 @@ function ScopedFileChanges({ reference, panel, showFiles }: { reference: ReplyFi
   const sum = (key: 'added' | 'removed') => result?.summary?.[key] ?? (comparison?.changes ?? []).reduce((n, change) => n + (change[key] ?? 0), 0)
   const total = summary ? summary.files : result?.total_changes ?? comparison?.changes?.length ?? 0
   const added = summary ? summary.added : sum('added'), removed = summary ? summary.removed : sum('removed')
+  // Your own chat: the files open under the card. Shared viewers and Mac chats keep the name list.
+  const inlineDiffs = !sharedViewer && !!chatTabId && groups.some(group => group.files.length > 0)
   const actionButtons = <ReplyFileActions actions={actions} sessionId={reference.sessionId} />
   const repoGroups = groups.filter(group => group.kind === 'repo')
   // The server names each changed folder's repository; worktrees of one repository count once.
@@ -239,13 +283,33 @@ function ScopedFileChanges({ reference, panel, showFiles }: { reference: ReplyFi
     className={`${responsive ? 'reply-toolbar-checkout-summary ' : ''}inline-flex min-w-0 items-center gap-1 rounded px-1 text-muted-foreground hover:bg-muted hover:text-foreground`}
     onClick={() => sharedViewer ? setSharedOpen(value => !value) : openReplyChanges(reference)}><GitBranch className="h-3.5 w-3.5 shrink-0" /><span className="truncate">{checkoutText}</span></button>
 
+  // Put this turn's files back (with the server's preview of what is skipped); in the panel and under the card's diffs.
+  const undoControls = canEdit ? <>
+        {!reference.checkoutId && checkoutOptions.length > 1 && <select aria-label="Worktree to revert" value={revertCheckoutId} className="mt-3 mr-2 max-w-full rounded border border-border bg-background px-2 py-1 text-xs" onChange={event => { setUndoCheckoutId(event.target.value); setUndo(null) }}>{checkoutOptions.map(group => <option key={group.id} value={group.id}>{group.name}</option>)}</select>}
+        {undo === null && <button type="button" className="mt-3 inline-flex items-center gap-1.5 rounded-md border border-border px-2 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-foreground [&_svg]:h-3.5 [&_svg]:w-3.5" onClick={() => void startUndo()}><Undo2 />Revert these changes</button>}
+        {undo && <div className="mt-2 rounded border border-border p-2 text-xs" role="group" aria-label="Revert these changes">
+          {undo.busy && <span>Working…</span>}
+          {undo.error && <p role="alert">{undo.error}</p>}
+          {undo.done && <p>{undo.done}</p>}
+          {undo.plan && <>
+            <p>{undo.plan.restore.length ? `This will put back ${plural(undo.plan.restore.length)} (${fileList(undo.plan.restore)})` : 'There is nothing to put back'}{undo.plan.skipped.length ? ` and leave ${plural(undo.plan.skipped.length)} alone because they changed later or cannot be restored (${fileList(undo.plan.skipped)}).` : '.'}</p>
+            <ul className="mt-1 space-y-1">{undo.plan.skipped.map(item => <li key={item.path} className="break-all">{shownFilePath(item.path)} · {item.reason === 'changed_later' ? 'Changed since this capture' : item.reason === 'git_context_changed' ? 'Checkout or branch changed' : item.reason === 'already_restored' ? 'Already restored' : item.reason === 'not_allowed' ? 'No write access' : 'Could not restore'}</li>)}</ul>
+            {undo.plan.note && <p className="mt-1">{undo.plan.note}</p>}
+            <div className="mt-1 flex gap-2">
+              {undo.plan.restore.length > 0 && <button type="button" className="rounded border border-primary px-2 py-1" onClick={() => void confirmUndo()}>Revert {plural(undo.plan.restore.length)}</button>}
+              <button type="button" className="rounded border px-2 py-1" onClick={() => setUndo(null)}>Cancel</button>
+            </div>
+          </>}
+          {(undo.done || undo.error) && <button type="button" className="mt-1 underline" onClick={() => setUndo(null)}>Close</button>}
+        </div>}
+  </> : null
   // No card until at least one changed file is known (also while loading); a reply that changed nothing shows nothing.
   if (total === 0) return loadFailed ? <section className="my-2 rounded-md border border-border px-2.5 py-2 text-xs text-muted-foreground" aria-label="File changes unavailable">
     Saved file changes for this reply could not be loaded. <button type="button" className="underline hover:text-foreground" onClick={() => openChatFiles(reference.sessionId)}>Review chat changes</button>
   </section> : null
   if (!panel) return <TooltipProvider delayDuration={150}><section data-testid={TID.REPLY_FILE_CHANGES} data-files={String(total)} data-added={String(added)} data-removed={String(removed)} className="reply-file-toolbar my-2 rounded-md border border-border px-2.5 py-1 text-xs" aria-label="Project changes during this turn">
     <div className="flex min-w-0 items-center gap-2">
-      <button type="button" aria-label={`Open ${plural(total)} changed during this turn`} className="flex shrink-0 items-center gap-2 whitespace-nowrap text-left font-medium text-muted-foreground hover:text-foreground [&_svg]:h-3.5 [&_svg]:w-3.5" aria-expanded={sharedViewer ? sharedOpen : undefined} onClick={() => sharedViewer ? setSharedOpen(value => !value) : openReplyChanges(reference)}>
+      <button type="button" aria-label={inlineDiffs ? `Show ${plural(total)} changed during this turn` : `Open ${plural(total)} changed during this turn`} className="flex shrink-0 items-center gap-2 whitespace-nowrap text-left font-medium text-muted-foreground hover:text-foreground [&_svg]:h-3.5 [&_svg]:w-3.5" aria-expanded={sharedViewer ? sharedOpen : inlineDiffs ? diffsOpen : undefined} onClick={() => sharedViewer ? setSharedOpen(value => !value) : inlineDiffs ? setDiffsOpen(value => !value) : openReplyChanges(reference)}>
         <FileDiffIcon /><span>{plural(total)}</span>
         <span className="reply-toolbar-line-counts font-normal"><span className="text-diff-add">+{added}</span> <span className="text-diff-del">−{removed}</span></span>
       </button>
@@ -265,6 +329,7 @@ function ScopedFileChanges({ reference, panel, showFiles }: { reference: ReplyFi
       {actionButtons}
     </div>
     {reviewError && <p role="alert" className="mt-1 text-xs">{reviewError}</p>}
+    {inlineDiffs && diffsOpen && chatTabId && <InlineFileDiffs reference={reference} groups={groups} tabId={chatTabId} undo={undoControls} />}
     {sharedViewer && sharedOpen && <div className="mt-2 rounded border border-border p-2" aria-label="Reply file names">
       {groups.map(group => <div key={`${group.kind}:${group.root}:${group.branch || ''}`} className="space-y-1">
         <p className="text-muted-foreground">{group.name}</p>
@@ -313,23 +378,7 @@ function ScopedFileChanges({ reference, panel, showFiles }: { reference: ReplyFi
             </div>}
           </div>
         ))}
-        {canEdit && !reference.checkoutId && checkoutOptions.length > 1 && <select aria-label="Worktree to revert" value={revertCheckoutId} className="mt-3 mr-2 max-w-full rounded border border-border bg-background px-2 py-1 text-xs" onChange={event => { setUndoCheckoutId(event.target.value); setUndo(null) }}>{checkoutOptions.map(group => <option key={group.id} value={group.id}>{group.name}</option>)}</select>}
-        {canEdit && undo === null && <button type="button" className="mt-3 inline-flex items-center gap-1.5 rounded-md border border-border px-2 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-foreground [&_svg]:h-3.5 [&_svg]:w-3.5" onClick={() => void startUndo()}><Undo2 />Revert these changes</button>}
-        {canEdit && undo && <div className="mt-2 rounded border border-border p-2 text-xs" role="group" aria-label="Revert these changes">
-          {undo.busy && <span>Working…</span>}
-          {undo.error && <p role="alert">{undo.error}</p>}
-          {undo.done && <p>{undo.done}</p>}
-          {undo.plan && <>
-            <p>{undo.plan.restore.length ? `This will put back ${plural(undo.plan.restore.length)} (${fileList(undo.plan.restore)})` : 'There is nothing to put back'}{undo.plan.skipped.length ? ` and leave ${plural(undo.plan.skipped.length)} alone because they changed later or cannot be restored (${fileList(undo.plan.skipped)}).` : '.'}</p>
-            <ul className="mt-1 space-y-1">{undo.plan.skipped.map(item => <li key={item.path} className="break-all">{shownFilePath(item.path)} · {item.reason === 'changed_later' ? 'Changed since this capture' : item.reason === 'git_context_changed' ? 'Checkout or branch changed' : item.reason === 'already_restored' ? 'Already restored' : item.reason === 'not_allowed' ? 'No write access' : 'Could not restore'}</li>)}</ul>
-            {undo.plan.note && <p className="mt-1">{undo.plan.note}</p>}
-            <div className="mt-1 flex gap-2">
-              {undo.plan.restore.length > 0 && <button type="button" className="rounded border border-primary px-2 py-1" onClick={() => void confirmUndo()}>Revert {plural(undo.plan.restore.length)}</button>}
-              <button type="button" className="rounded border px-2 py-1" onClick={() => setUndo(null)}>Cancel</button>
-            </div>
-          </>}
-          {(undo.done || undo.error) && <button type="button" className="mt-1 underline" onClick={() => setUndo(null)}>Close</button>}
-        </div>}
+        {undoControls}
       </div>}
 
     </section>

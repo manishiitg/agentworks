@@ -11,7 +11,8 @@ import {
   selectDiffReviewBatch,
   useDiffReviewBatchStore,
 } from '../../stores/useDiffReviewBatchStore'
-import { diffReviewBatchKey } from '../../utils/diffReviewBatch'
+import { diffLinesInRange, diffReviewBatchKey, formatDiffLinesQuestion } from '../../utils/diffReviewBatch'
+import { openWorkspacePaneChatWithDraft } from '../../utils/workspacePaneChat'
 import {
   DiffReviewBatchTray,
   InlineDiffCommentCard,
@@ -202,6 +203,15 @@ export function ReplyFileViewer({
     setInlineDraft(null)
   }
 
+  // Ask agent: the selected code and any typed question go into this chat's
+  // message box, to finish and send there; nothing is sent from here.
+  const handleAsk = async (question: string) => {
+    if (!inlineDraft) return
+    const code = diffLinesInRange(comparison?.diff || '', inlineDraft.side, inlineDraft.startLine, inlineDraft.endLine)
+    await openWorkspacePaneChatWithDraft({ tabId, message: formatDiffLinesQuestion(inlineDraft, code, question) })
+    setInlineDraft(null)
+  }
+
   const renderLineExtras = (anchor: DiffLineAnchor) => {
     const anchored = fileComments.filter((c) => c.side === anchor.side && c.endLine === anchor.line)
     const showDraft = Boolean(
@@ -230,6 +240,7 @@ export function ReplyFileViewer({
           batchCount={batch.comments.length}
           onAdd={handleAddComment}
           onSendNow={handleSendNow}
+          onAsk={handleAsk}
           onCancel={() => setInlineDraft(null)}
         />
       )}
