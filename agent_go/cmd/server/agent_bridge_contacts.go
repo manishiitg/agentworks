@@ -84,12 +84,14 @@ func (api *StreamingAPI) resolveBridgeMessageAddress(ctx context.Context, claims
 		// Exact local and owner-qualified hosted addresses keep their existing
 		// admission path. Only absent short names need network disambiguation.
 		short := strings.TrimPrefix(name, "agent:")
-		if !IsLocalMode() || strings.Contains(short, "/") {
+		if !IsLocalMode() {
 			return name, nil
 		}
 		if _, err := resolveNamedMessageAgent(ctx, claims.UserID, short, ""); err == nil {
 			return name, nil
 		}
+		// On a Mac, an owner-qualified address that is not local (the person's own agent in an online project) is
+		// looked up in the directory, which maps it to its network address (#5310).
 	}
 	directory, err := listAgentDirectory(ctx, claims, api)
 	if err != nil {
@@ -105,7 +107,11 @@ func (api *StreamingAPI) resolveBridgeMessageAddress(ctx context.Context, claims
 			outcome = "refused"
 		}
 		network, _, _ := splitDesktopAgentNetworkAddress(address)
-		log.Printf("[AGENTBRIDGE] event=short_address_resolution owner=%s network=%s result=%s", claims.UserID, network, outcome)
+		log.Printf("[AGENTBRIDGE] event=short_address_resolution owner=%s network=%s result=%s qualified=%t", claims.UserID, network, outcome, strings.Contains(name, "/"))
+		if err != nil && strings.Contains(name, "/") {
+			// Not in the directory either: keep the exact address so admission gives its own answer.
+			return name, nil
+		}
 	}
 	return address, err
 }

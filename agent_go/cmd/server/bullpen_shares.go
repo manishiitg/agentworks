@@ -371,6 +371,7 @@ func resolveSharedMessageAgent(ctx context.Context, subjectID, senderAgentID, re
 	}
 	owner := dir.byUsername(ownerName)
 	if owner == nil {
+		log.Printf("[AGENTBRIDGE] event=shared_resolve caller=%s outcome=refused reason=owner_unknown local=%t", subjectID, IsLocalMode())
 		return triggerTarget{}, denied
 	}
 	if strings.HasPrefix(name, crewTeamAgentIDPrefix) {

@@ -162,7 +162,15 @@ func crewTeamRouteAsk(ctx context.Context, t crewTeam, row crewTeamReachableAgen
 // The bridge directory consumes exactly the same reachable rows as admission.
 func crewTeamBridgeDirectoryItems(ctx context.Context, viewer string) []map[string]interface{} {
 	items := []map[string]interface{}{}
-	for _, row := range crewTeamReachableAgents(ctx, viewer) {
+	rows := crewTeamReachableAgents(ctx, viewer)
+	// The viewer's own agents in online projects their Teams use: discovery leaves a person's own rows out, so a Mac
+	// never got their network address and the maker could not ask their own online agent (#5310). Same rows as the
+	// own-source admission (crewTeamAdmitOwnSource).
+	own := crewTeamOwnProjectRows(ctx, viewer)
+	for _, row := range own {
+		rows = append(rows, row)
+	}
+	for i, row := range rows {
 		presence := "Offline"
 		if row.Online {
 			presence = "Online"
@@ -171,9 +179,40 @@ func crewTeamBridgeDirectoryItems(ctx context.Context, viewer string) []map[stri
 		if row.ChatReadable {
 			item["can_read_chat"] = true
 		}
+		if i >= len(rows)-len(own) {
+			item["yours"], item["type"] = true, "Your online agent"
+		}
 		items = append(items, item)
 	}
 	return items
+}
+
+// crewTeamOwnProjectRows is the viewer's own online-project agents across the Teams they are in.
+func crewTeamOwnProjectRows(ctx context.Context, viewer string) []crewTeamReachableAgent {
+	out := []crewTeamReachableAgent{}
+	root, err := crewroot.StateRoot()
+	if err != nil || viewer == "" {
+		return out
+	}
+	entries, err := os.ReadDir(filepath.Join(root, "team-folders"))
+	if err != nil {
+		return out
+	}
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		t, err := readCrewTeam(entry.Name())
+		if err != nil {
+			continue
+		}
+		for _, row := range crewTeamOwnSourceRows(ctx, t, viewer) {
+			if _, isProject := crewTeamMemberProjectID(t.Agents[row.ID].OwnerID); isProject {
+				out = append(out, row)
+			}
+		}
+	}
+	return out
 }
 
 // Existing endpoint identity pins the Team row; the registry remains the only
