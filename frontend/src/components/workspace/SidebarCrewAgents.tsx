@@ -291,7 +291,7 @@ export function SidebarCrewAgents({ projectId, popup = false, reordering = false
         {folded && children.length > 0 && <span className="flex shrink-0 items-center gap-1 text-[11px] text-muted-foreground">{below(agent).length} fork{below(agent).length > 1 ? 's' : ''}<FoldedMarks agents={below(agent)} /></span>}
         {children.length > 0 && <button type="button" aria-label={`${folded ? 'Show' : 'Hide'} forks of ${agent.name}`} aria-expanded={!folded} onClick={() => toggleFold(foldKey)} className={chevronCell}>{foldArrow(!folded)}</button>}
       </div>
-      {!folded && children.length > 0 && <div className="ml-2 border-l border-border pl-1">{children.map(child => tree(child, depth + 1))}</div>}
+      {!folded && children.length > 0 && <div className="pl-3">{children.map(child => tree(child, depth + 1))}</div>}
     </div>
   }
   const dropZone = (id: string, drop: (key: string) => void) => ({
@@ -369,7 +369,7 @@ export function SidebarCrewAgents({ projectId, popup = false, reordering = false
           </div>}
           {picking === name && <TeammateAgentPicker group={name} agents={addable} onPick={agent => { void edit({ op: 'move', key: agent.key, group: name }); setPicking('') }} onClose={() => setPicking('')} />}
         </div>}
-      {!folded && <div role="list" aria-label={name} className="ml-2 border-l border-dashed border-border pl-1">
+      {!folded && <div role="list" aria-label={name} className="pl-3">
         {members.map(agent => tree(agent))}
         {theirs.map(agent => <div key={agent.tabId}>{row(agent, true)}</div>)}
         {theirsClosed.map(closedRow)}
@@ -606,7 +606,7 @@ export function SidebarAgentLayout<T>({ projectId, rows: all, keyOf, forkedFromO
         {folded && children.length > 0 && <span className="shrink-0 text-[11px] text-muted-foreground">{below(row).length} fork{below(row).length > 1 ? 's' : ''}</span>}
         {children.length > 0 && <button type="button" aria-label={`${folded ? 'Show' : 'Hide'} forks`} aria-expanded={!folded} onClick={() => toggleFold(foldKey)} className={chevronCell}>{foldArrow(!folded)}</button>}
       </div>
-      {!folded && children.length > 0 && <div className="ml-2 border-l border-border pl-1">{children.map(tree)}</div>}
+      {!folded && children.length > 0 && <div className="pl-3">{children.map(tree)}</div>}
     </div>
   }
   const groupOf = (row: T) => groups[keyOf(row)]
@@ -625,7 +625,7 @@ export function SidebarAgentLayout<T>({ projectId, rows: all, keyOf, forkedFromO
           <span className="min-w-0 truncate">{name}</span><span className="shrink-0 font-normal tracking-normal">{members.length}</span>
           <span className="flex-1" />{foldArrow(!folded)}
         </button>
-        {!folded && <div className="ml-2 border-l border-dashed border-border pl-1">{members.map(tree)}
+        {!folded && <div className="pl-3">{members.map(tree)}
           {!members.length && <p className="px-2 py-1 text-[11px] text-muted-foreground">Open the project to add agents here.</p>}
         </div>}
       </div>
