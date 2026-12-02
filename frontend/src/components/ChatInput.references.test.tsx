@@ -143,7 +143,7 @@ it('highlights the top match immediately for Enter/Tab, supports arrow and Ctrl+
   expect(option?.getAttribute('aria-selected')).toBe('true')
   expect(input.getAttribute('aria-activedescendant')).toBe(option?.id)
   await press('Enter')
-  expect(input.value).toBe('See #crew:Launch plan please')
+  expect(input.value).toBe('See #project:Launch plan please')
   expect(document.activeElement).toBe(input)
   expect(send).not.toHaveBeenCalled()
   expect(useChatStore.getState().getTabConfig(tab.tabId)?.workflowContext).toEqual([
@@ -165,7 +165,7 @@ it('highlights the top match immediately for Enter/Tab, supports arrow and Ctrl+
   await press('p', { ctrlKey: true })
   expect(input.getAttribute('aria-activedescendant')).toBe(multiOptions[0]?.id)
   await press('Enter')
-  expect(input.value).toBe('Pick #crew:Launch plan ')
+  expect(input.value).toBe('Pick #project:Launch plan ')
   expect(send).not.toHaveBeenCalled()
 
   await edit('And #lau')
@@ -175,7 +175,7 @@ it('highlights the top match immediately for Enter/Tab, supports arrow and Ctrl+
     clickable!.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))
     clickable!.click()
   })
-  expect(input.value).toBe('And #crew:Launch plan ')
+  expect(input.value).toBe('And #project:Launch plan ')
   expect(send).not.toHaveBeenCalled()
   await edit('And #')
   await edit('And ') // Backspace in the textarea removes # normally.
@@ -292,12 +292,20 @@ it('shows project, Team, and linked agents before projects without filter tabs, 
 
   const stored = useChatStore.getState().getTabConfig(crewTab.tabId)?.workflowContext ?? []
   expect(stored).toEqual([
-    { presetId: 'agent:agent:owner/billing-analyst', label: 'Billing Analyst', workspacePath: '', target: 'agent:owner/billing-analyst' },
+    {
+      presetId: 'agent:agent:owner/billing-analyst',
+      label: 'Billing Analyst',
+      workspacePath: 'Crew/billing',
+      target: 'agent:owner/billing-analyst',
+      projectId: 'billing',
+      projectName: 'Billing Hub',
+      agentId: 'agent:owner/billing-analyst',
+    },
   ])
   expect(workflowContextPaths(stored)).toEqual([])
   expect(workflowContextRefs(stored)).toEqual([])
   expect(agentContextRefs(stored)).toEqual([
-    { target: 'agent:owner/billing-analyst', label: 'Billing Analyst' },
+    { target: 'agent:owner/billing-analyst', label: 'Billing Analyst', project_id: 'billing' },
   ])
 
   // Enter also selects the highlighted match directly, including multi-word second # tags.

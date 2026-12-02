@@ -65,7 +65,7 @@ interface DirectoryAgentRow {
 const SECTION_ORDER: Array<{ key: ReferenceSectionKey; title: string }> = [
   { key: 'this_project', title: 'This project' },
   { key: 'team', title: 'Team' },
-  { key: 'linked', title: 'Linked' },
+  { key: 'linked', title: 'Project agents' },
   { key: 'projects', title: 'Projects' },
 ]
 
@@ -91,6 +91,7 @@ function buildDirectoryItems(
   rows: DirectoryAgentRow[],
   thisCrewId: string,
   currentConversationKey?: string,
+  projectsById?: Map<string, { label: string; workspacePath: string }>,
 ): { agents: CrewReference[]; linkedCrewIds: Set<string> } {
   const linkedCrewIds = new Set<string>()
   const agents: CrewReference[] = []
@@ -102,7 +103,7 @@ function buildDirectoryItems(
       if (row.crew_id && row.crew_id !== thisCrewId) linkedCrewIds.add(row.crew_id)
       continue
     }
-    if (rowKind === 'goal' || rowKind === 'relay') continue
+    if (rowKind === 'goal' || rowKind === 'relay' || rowKind === 'crew_agent') continue
     if (row.hidden === true) continue
 
     const target = (row.target || row.id || '').trim()
@@ -120,17 +121,19 @@ function buildDirectoryItems(
     seenTargets.add(targetKey)
 
     const label = (row.name || row.label || row.agent_name || 'Agent').trim()
+    const rowCrewId = (row.crew_id || '').trim()
     let section: ReferenceSectionKey = 'linked'
     if (rowKind === 'team_agent') {
       section = 'team'
-    } else if (thisCrewId && row.crew_id === thisCrewId) {
+    } else if (thisCrewId && rowCrewId === thisCrewId) {
       section = 'this_project'
     }
 
     const purpose = (row.purpose || row.description || '').trim()
     const owner = (row.owner || '').trim()
     const teamName = (row.team_name || '').trim()
-    const crewName = (row.crew_name || '').trim()
+    const projMeta = rowCrewId ? projectsById?.get(rowCrewId) : undefined
+    const crewName = (projMeta?.label || row.crew_name || '').trim()
     const providerName = formatProviderLabel(row.provider)
 
     const badge =
@@ -151,15 +154,25 @@ function buildDirectoryItems(
     const matchAliases: string[] = []
     if (section === 'team' && owner && !row.yours) {
       matchAliases.push(owner)
-    } else if (section === 'linked' && crewName) {
-      matchAliases.push(crewName)
+    } else if (section === 'linked') {
+      if (crewName) matchAliases.push(crewName)
+      const rawCrewName = (row.crew_name || '').trim()
+      if (rawCrewName && rawCrewName !== crewName) matchAliases.push(rawCrewName)
     }
 
+    const isOtherProjectAgent = section === 'linked' && Boolean(rowCrewId) && rowCrewId !== thisCrewId
     agents.push({
       presetId: `agent:${target}`,
       label,
-      workspacePath: '',
+      workspacePath: isOtherProjectAgent ? (projMeta?.workspacePath || '') : '',
       target,
+      ...(isOtherProjectAgent
+        ? {
+            projectId: rowCrewId,
+            projectName: crewName || undefined,
+            agentId: (row.chat_id || target).trim(),
+          }
+        : {}),
       kind: 'agent',
       section,
       secondaryLabel,
@@ -224,7 +237,7 @@ function matchItemScore(item: CrewReference, query: string, compactQuery: string
   if (bestAlias > 0) return bestAlias
   if (queryTokens.length > 1) {
     const combined = `${item.label} ${item.matchAliases.join(' ')}`.toLowerCase()
-    if (queryTokens.every(token => combined.includes(token))) return 1
+    if (queryTokens.every(token => combined.includes(token))) return 15
   }
   return 0
 }
@@ -397,7 +410,7 @@ export function CrewReferencePicker({
       ? api
           .get<{ agents?: DirectoryAgentRow[]; this_crew?: string }>('/api/agent-directory', {
             skipSessionContext: true,
-            params: { view: 'message', crew: trimmedProjectId },
+            params: { view: 'message' },
           })
           .then(res => res.data)
       : Promise.resolve(null)
@@ -405,16 +418,24 @@ export function CrewReferencePicker({
     void Promise.allSettled([projectsPromise, agentsPromise]).then(([projRes, agentRes]) => {
       if (cancelled || !isChatIdentityCurrent(identity)) return
 
+      const projectsOk = projRes.status === 'fulfilled'
+      const projectsById = new Map<string, { label: string; workspacePath: string }>()
+      if (projectsOk) {
+        for (const crew of projRes.value) {
+          projectsById.set(crew.id, { label: crew.title, workspacePath: crew.workspacePath })
+        }
+      }
+
       const directoryOk = agentRes.status === 'fulfilled' && agentRes.value != null
       const { agents, linkedCrewIds } = directoryOk
         ? buildDirectoryItems(
             agentRes.value?.agents || [],
             agentRes.value?.this_crew || trimmedProjectId,
             currentConversationKey,
+            projectsById,
           )
         : { agents: [] as CrewReference[], linkedCrewIds: new Set<string>() }
 
-      const projectsOk = projRes.status === 'fulfilled'
       const projects: CrewReference[] = projectsOk
         ? projRes.value.map(crew => {
             const label = crew.title
@@ -504,8 +525,11 @@ export function CrewReferencePicker({
     }
     const cacheKey = `${scopeKey}:${effectiveDrillProjectId}`
     const cached = projectAgentsCache.get(cacheKey)
+    const preloaded = allAgents.filter(a => a.projectId === effectiveDrillProjectId)
     if (cached && cached.status === 'ready') {
       setDrillState(cached)
+    } else if (preloaded.length > 0) {
+      setDrillState({ status: 'ready', agents: preloaded })
     } else {
       setDrillState({ status: 'loading', agents: cached?.agents ?? [] })
     }
