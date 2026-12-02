@@ -173,7 +173,7 @@ function buildDirectoryItems(
     const teamName = (row.team_name || '').trim()
     const projMeta = rowCrewId ? projectsById?.get(rowCrewId) : undefined
     const rawCrewName = (row.crew_name || '').trim()
-    const crewName = (!isPlaceholderProjectTitle(projMeta?.label) ? projMeta?.label : (rawCrewName || projMeta?.label || '')).trim()
+    const crewName = (!isPlaceholderProjectTitle(projMeta?.label) ? (projMeta?.label ?? '') : (rawCrewName || projMeta?.label || '')).trim()
 
     const badge =
       section === 'team'
