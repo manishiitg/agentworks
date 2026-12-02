@@ -39,8 +39,3 @@ function openFilesTarget(sessionId: string, target: string) {
   setWorkspaceViewTarget('files', target)
   window.dispatchEvent(new CustomEvent(chatFilesNavigationEvent, { detail: { sessionId } }))
 }
-
-/** One checkout's files not committed, in Changes (the reply card's This chat list). */
-export function openCheckoutChanges(sessionId: string, root: string) {
-  openFilesTarget(sessionId, `review-uncommitted:${encodeURIComponent(root)}`)
-}
