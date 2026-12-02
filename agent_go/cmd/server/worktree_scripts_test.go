@@ -208,6 +208,10 @@ func TestWorktreeConfigAcceptsStringAndObjectActions(t *testing.T) {
 	if got := c.text(); got != "Actions:\n  a (keeps running): one\n  b: two" {
 		t.Fatalf("text = %q", got)
 	}
+	// The sample the Changes pane shows must parse (it once used an array).
+	if _, err := parseWorktreeConfig([]byte(`{"setup":["npm install"],"actions":{"dev":{"command":"npm run dev -- --port $PORT","background":true},"test":"npm test"},"teardown":["rm -rf .vite"]}`)); err != nil {
+		t.Fatalf("sample config: %v", err)
+	}
 	if _, err := parseWorktreeConfig([]byte(`{}`)); err == nil {
 		t.Fatal("empty file accepted")
 	}
