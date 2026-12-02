@@ -22,6 +22,8 @@ export interface CrewLinkedProjectItem {
   selected_agents?: string[]
   selected_agent_names?: string[]
   agent_count?: number
+  can_link_back?: boolean
+  linked_back?: boolean
 }
 
 export interface CrewLinkedProjectsResponse {
@@ -254,6 +256,7 @@ export function WorkLinkedProjectsPanel({ projectId, canEdit = false }: {
   const [chooserAgents, setChooserAgents] = useState<SelectableProjectAgent[]>([])
   const [chooserLoading, setChooserLoading] = useState(false)
   const [chooserError, setChooserError] = useState<string | null>(null)
+  const [chooserLinkBack, setChooserLinkBack] = useState(false)
 
   const load = useCallback(async () => {
     if (!projectId) return
@@ -311,6 +314,7 @@ export function WorkLinkedProjectsPanel({ projectId, canEdit = false }: {
     setChooserSearch('')
     setChooserError(null)
     setChooserAgents([])
+    setChooserLinkBack(false)
   }, [])
 
   const openChooser = useCallback(async (item: CrewLinkedProjectItem, isAdding: boolean) => {
@@ -321,6 +325,7 @@ export function WorkLinkedProjectsPanel({ projectId, canEdit = false }: {
     setChooserTarget({ item, isAdding })
     setChooserSearch('')
     setChooserError(null)
+    setChooserLinkBack(false)
     const initialMode: 'specific' | 'all' = isAdding
       ? 'specific'
       : (item.agent_mode === 'specific' ? 'specific' : 'all')
@@ -355,9 +360,12 @@ export function WorkLinkedProjectsPanel({ projectId, canEdit = false }: {
     setBusyPath(item.workspace_path)
     setError(null)
     try {
-      const payload = chooserMode === 'specific'
-        ? { workspace_path: item.workspace_path, agents: Array.from(chooserSelected) }
-        : { workspace_path: item.workspace_path, agents: [] }
+      const shouldLinkBack = Boolean(chooserLinkBack && item.can_link_back && !item.linked_back)
+      const payload = {
+        workspace_path: item.workspace_path,
+        agents: chooserMode === 'specific' ? Array.from(chooserSelected) : [],
+        ...(shouldLinkBack ? { link_back: true } : {}),
+      }
       const { data: resp } = await api.post<CrewLinkedProjectsResponse>(
         `/api/crews/${encodeURIComponent(projectId)}/linked-projects`,
         payload,
@@ -365,6 +373,9 @@ export function WorkLinkedProjectsPanel({ projectId, canEdit = false }: {
       )
       setData(resp)
       notifyLinkedProjectsChanged(projectId, resp)
+      if (shouldLinkBack && item.id) {
+        notifyLinkedProjectsChanged(item.id)
+      }
       closeChooser()
     } catch (cause) {
       setError(errorMessage(cause, `Could not save ${item.name}.`))
@@ -520,6 +531,28 @@ export function WorkLinkedProjectsPanel({ projectId, canEdit = false }: {
           </div>
         )}
 
+        {item.linked_back ? (
+          <div className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
+            <Check aria-hidden="true" className="h-3 w-3 shrink-0 text-primary" />
+            <span>{item.name} already links back to this project</span>
+          </div>
+        ) : item.can_link_back ? (
+          <label className="flex cursor-pointer items-center gap-2 rounded-md border border-border/70 bg-background/70 px-2.5 py-2 text-xs hover:bg-accent/40">
+            <input
+              type="checkbox"
+              checked={chooserLinkBack}
+              onChange={e => setChooserLinkBack(e.target.checked)}
+              className="h-3.5 w-3.5 rounded border-border accent-primary"
+            />
+            <span className="text-foreground">
+              Also link back
+              <span className="ml-1 text-muted-foreground">
+                — let {item.name} reach agents in this project
+              </span>
+            </span>
+          </label>
+        ) : null}
+
         <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
           <span className={`text-[11px] ${chooserMode === 'specific' && chooserSelected.size === 0 ? 'text-amber-500' : 'text-muted-foreground'}`}>
             {chooserMode === 'all'
@@ -549,7 +582,7 @@ export function WorkLinkedProjectsPanel({ projectId, canEdit = false }: {
         icon={<Link2 aria-hidden="true" className="h-4 w-4 text-primary" />}
         title="Linked projects"
         count={loading ? undefined : `${linked.length} linked`}
-        description="Agents in this project can discover, message, and call functions in linked projects on every turn without typing #. Links are one-way; project files and databases stay separate."
+        description="Agents in this project can discover, message, and call functions in linked projects on every turn without typing #. Links are one-way unless you also link back; project files and databases stay separate."
       >
         {loading ? (
           <div className="flex items-center gap-2 py-2 text-sm text-muted-foreground">
@@ -571,6 +604,14 @@ export function WorkLinkedProjectsPanel({ projectId, canEdit = false }: {
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-2">
                         <span className="truncate text-sm font-medium text-foreground">{item.name}</span>
+                        {item.linked_back && (
+                          <span
+                            className="shrink-0 rounded bg-primary/10 px-1.5 py-0.5 text-[10px] font-medium text-primary"
+                            title="Both projects link to each other"
+                          >
+                            Two-way
+                          </span>
+                        )}
                         {item.shared && <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">Shared</span>}
                       </div>
                       <p className="truncate text-xs text-muted-foreground">

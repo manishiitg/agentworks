@@ -368,11 +368,12 @@ func (api *StreamingAPI) registerWorkWorkflowReferenceTools(registrar definition
 		}
 		return nil
 	}
-	if err := register("link_project", "Save a one-way, agents-only link from this project to another accessible project so agents here can discover, message, and call functions in that project on future turns without typing # each time. Project files and databases stay separate. Optionally pass agents (names, chat_ids, or targets) to link only specific agents instead of all agents in that project. First call list_accessible_workflows (workspace action=references_list) and pass the exact returned workspace_path.", map[string]interface{}{
+	if err := register("link_project", "Save a one-way, agents-only link from this project to another accessible project so agents here can discover, message, and call functions in that project on future turns without typing # each time. Project files and databases stay separate. Optionally pass agents (names, chat_ids, or targets) to link only specific agents instead of all agents in that project, and link_back=true (when you own or co-own the target) to also link the target project back to this one. First call list_accessible_workflows (workspace action=references_list) and pass the exact returned workspace_path.", map[string]interface{}{
 		"type": "object",
 		"properties": map[string]interface{}{
 			"workspace_path": map[string]interface{}{"type": "string", "description": "Exact project workspace_path returned by workspace action=references_list."},
 			"agents":         map[string]interface{}{"type": "array", "items": map[string]interface{}{"type": "string"}, "description": "Optional list of specific agent IDs, chat_ids, targets, or exact agent names in that project to link. Omit or pass empty to link all agents."},
+			"link_back":      map[string]interface{}{"type": "boolean", "description": "Optional. When true and you are an owner or co-owner of the target project, also save a reverse link from the target project back to this project."},
 		},
 		"required": []string{"workspace_path"},
 	}, func(ctx context.Context, args map[string]interface{}) (string, error) {
@@ -381,6 +382,7 @@ func (api *StreamingAPI) registerWorkWorkflowReferenceTools(registrar definition
 			return "", err
 		}
 		targetPath, _ := args["workspace_path"].(string)
+		linkBack, _ := args["link_back"].(bool)
 		var requestedAgents []string
 		if rawAgents, ok := args["agents"].([]interface{}); ok {
 			for _, v := range rawAgents {
@@ -395,7 +397,7 @@ func (api *StreamingAPI) registerWorkWorkflowReferenceTools(registrar definition
 				resolvedAgents = api.resolveLinkedAgentSelectors(ctx, GetUserFromContext(ctx), targetCanonical, targetItem.ID, requestedAgents)
 			}
 		}
-		item, already, err := saveLinkedProjectWithAgents(ctx, userID, workspacePath, targetPath, resolvedAgents, false)
+		item, already, linkedBack, err := saveLinkedProjectWithOptions(ctx, userID, workspacePath, targetPath, resolvedAgents, false, linkBack)
 		if err != nil {
 			return "", err
 		}
@@ -403,9 +405,13 @@ func (api *StreamingAPI) registerWorkWorkflowReferenceTools(registrar definition
 		if item.AgentMode == "specific" {
 			note = fmt.Sprintf("Agents in this project can now reach %d selected agent(s) in this linked project on future turns without # tagging. Project files stay separate.", len(item.SelectedAgents))
 		}
+		if linkedBack {
+			note += " Also linked back so the target project can reach this project."
+		}
 		encoded, err := json.MarshalIndent(map[string]interface{}{
 			"linked":         true,
 			"already_linked": already,
+			"linked_back":    linkedBack,
 			"project":        item,
 			"note":           note,
 		}, "", "  ")
