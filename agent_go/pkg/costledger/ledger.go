@@ -594,6 +594,20 @@ func (l *Ledger) AccountModelTokens(userID, accountPrefix string, dayStart, week
 // row as it is, else the estimated cost and where the estimate comes from.
 type UnpricedEstimator func(Entry) (costUSD float64, pricingSource string)
 
+// WriteRevision returns a monotonic revision counter incremented on every
+// committed write to the local SQLite cost ledger (0 if unavailable).
+// Callers caching aggregate ledger reads (such as per-account token usage) can
+// skip rescanning SQLite while WriteRevision is unchanged.
+func (l *Ledger) WriteRevision() uint64 {
+	if l == nil || l.db == nil {
+		return 0
+	}
+	if store, ok := l.db.(*sqliteLedger); ok && store != nil {
+		return store.writeRev.Load()
+	}
+	return 0
+}
+
 // RepriceUnpriced applies an estimator to LLM calls recorded as unpriced (for
 // example before a model had an estimated price) and returns how many it
 // priced. Priced rows become plan-equivalent estimates ("subscription_shadow");
@@ -605,6 +619,7 @@ func (l *Ledger) RepriceUnpriced(estimate UnpricedEstimator) (int, error) {
 	updated, err := l.db.repriceUnpriced(estimate)
 	if updated > 0 {
 		if store, ok := l.db.(*sqliteLedger); ok && store != nil {
+			store.writeRev.Add(1)
 			store.cache.invalidateAll()
 		}
 	}

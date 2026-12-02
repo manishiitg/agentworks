@@ -231,7 +231,11 @@ func registerCrewExecutable(binding crewExecutableBinding) error {
 	if err = os.MkdirAll(filepath.Dir(file), 0700); err != nil {
 		return err
 	}
-	return writeRegistryFileAtomically(file, data)
+	if err = writeRegistryFileAtomically(file, data); err != nil {
+		return err
+	}
+	invalidateWorkflowManifestIndex()
+	return nil
 }
 
 // Removing a Crew also removes its executable identities. Use the stable
@@ -258,6 +262,7 @@ func removeCrewExecutableBindings(crewID string) error {
 			return err
 		}
 	}
+	invalidateWorkflowManifestIndex()
 	return nil
 }
 
@@ -285,6 +290,7 @@ func removeCrewExecutableBinding(crewID, id string) error {
 			return err
 		}
 	}
+	invalidateWorkflowManifestIndex()
 	return nil
 }
 

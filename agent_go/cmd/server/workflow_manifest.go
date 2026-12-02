@@ -693,6 +693,12 @@ func ReadWorkflowManifest(ctx context.Context, workspacePath string) (*WorkflowM
 	return readWorkflowManifest(ctx, workspacePath, true)
 }
 
+// readWorkflowManifestNoMigrate reads workflow.json without persisting
+// read-time migrations (used by read-only discovery/access indexing).
+func readWorkflowManifestNoMigrate(ctx context.Context, workspacePath string) (*WorkflowManifest, bool, error) {
+	return readWorkflowManifest(ctx, workspacePath, false)
+}
+
 // readWorkflowManifest can inspect existing settings without persisting read-time migrations.
 func readWorkflowManifest(ctx context.Context, workspacePath string, persistMigrations bool) (*WorkflowManifest, bool, error) {
 	binding, bindErr := findCrewExecutable(workspacePath)

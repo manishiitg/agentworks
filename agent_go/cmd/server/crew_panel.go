@@ -100,8 +100,10 @@ type crewPanelSource struct {
 	timeout    time.Duration
 	refreshFor time.Duration // Successful display snapshots; current authority is still checked before and after.
 	// background serves the last good snapshot at once while it is older than refreshFor and re-reads it off the
-	// request, one read at a time. The first read of a Crew still waits for the section.
-	background bool
+	// request, one read at a time. When coldFastWait is set, even a cold first read waits at most coldFastWait before
+	// returning Busy=true while the background read populates the cache and publishes a panel update.
+	background   bool
+	coldFastWait time.Duration
 	// stamp, when set, names the current version of everything the section shows (#3206). A snapshot taken at the
 	// same stamp is reused, so the many re-reads a busy Crew's notices cause recompute only what changed; ok=false
 	// (no reliable stamp) reads as before. crewPanelCacheTTL still bounds drift from a change nothing stamps.
@@ -242,6 +244,11 @@ func (c *crewPanelCache) aged(key crewPanelCacheKey) (crewPanelSection, time.Dur
 // returning the prior snapshot while the refresh completes in the background.
 var crewPanelDirtyFastWait = 40 * time.Millisecond
 
+// crewPanelColdBackgroundFastWait bounds how long a cold slow background
+// section (such as multi-repo Git status right after restart) blocks the first
+// panel response before returning Busy=true and completing in the background.
+var crewPanelColdBackgroundFastWait = 250 * time.Millisecond
+
 // refreshInBackground re-reads one section off the request and stores a good answer. A read already in flight for the
 // section is not repeated. base carries the caller's identity but not the request's cancellation.
 func (c *crewPanelCache) refreshInBackground(base context.Context, key crewPanelCacheKey, source crewPanelSource, limit time.Duration) {
@@ -288,7 +295,13 @@ func (c *crewPanelCache) refreshInBackgroundNotify(base context.Context, key cre
 				}
 			}
 			section.ID, section.Title = source.id, source.title
+			c.mu.Lock()
+			_, hadEntry := c.entries[key]
+			c.mu.Unlock()
 			c.putAt(key, section, started)
+			if !hadEntry && key.project != "" {
+				publishCrewPanelChanged(key.project)
+			}
 		}
 	}()
 	return done
@@ -415,6 +428,30 @@ func (c *crewPanelCache) collect(ctx context.Context, key crewPanelCacheKey, sou
 				}
 				results <- result{i, fallback, nil, time.Since(began)}
 			}(i, source, k, fallback)
+			continue
+		}
+		if !source.noCache && source.background && source.coldFastWait > 0 {
+			pending[i] = true
+			go func(i int, source crewPanelSource, secKey crewPanelCacheKey) {
+				began := time.Now()
+				done := c.refreshInBackgroundNotify(base, secKey, source, firstPositive(source.timeout, timeout))
+				if done != nil {
+					timer := time.NewTimer(source.coldFastWait)
+					select {
+					case <-done:
+						timer.Stop()
+						if fresh, found := c.previous(secKey, source.refreshFor); found {
+							fresh.refreshAt = time.Time{}
+							results <- result{i, fresh, nil, time.Since(began)}
+							return
+						}
+					case <-timer.C:
+					case <-ctx.Done():
+						timer.Stop()
+					}
+				}
+				results <- result{i, crewPanelSection{ID: source.id, Title: source.title, Busy: true, Rows: []crewPanelRow{}}, nil, time.Since(began)}
+			}(i, source, k)
 			continue
 		}
 		pending[i] = true

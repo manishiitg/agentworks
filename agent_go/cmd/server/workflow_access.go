@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"sort"
 	"strings"
+	"time"
 )
 
 // Per-workflow ownership and sharing (phase 3 of
@@ -139,16 +140,46 @@ func roleForClaims(claims *UserClaims) string {
 // not see are omitted rather than listed as none, so the map doubles as
 // the visible-workflow list.
 func effectiveWorkflowAccessMap(ctx context.Context, claims *UserClaims) (map[string]string, error) {
-	discovered, err := DiscoverWorkflowManifests(ctx)
+	discovered, err := workflowManifests.discover(ctx, 5*time.Second)
 	if err != nil {
 		return nil, err
 	}
 	access := make(map[string]string, len(discovered))
+	crewRootLevels := map[string]WorkflowAccessLevel{}
 	for _, item := range discovered {
 		if item.Manifest == nil || strings.TrimSpace(item.Manifest.ID) == "" {
 			continue
 		}
-		if level := workflowAccessForManifest(claims, item.Manifest); level != WorkflowAccessNone {
+		var level WorkflowAccessLevel
+		if item.Manifest.crewExecutable != nil && item.Manifest.Kind == "" {
+			if botLevel, ok := workflowAccessForBotRouteClaims(claims, item.Manifest); ok {
+				level = botLevel
+			} else if claims == nil || userAccessForClaims(claims).Disabled {
+				level = WorkflowAccessNone
+			} else {
+				crewRoot := item.Manifest.crewExecutable.CrewRoot
+				cached, seen := crewRootLevels[crewRoot]
+				if !seen {
+					if ref, ok := resolveCrewPath(ctx, claims.UserID, crewRoot); ok {
+						switch crewAccessFor(claims, ref) {
+						case crewAccessOwner:
+							cached = WorkflowAccessOwner
+						case crewAccessReader:
+							cached = WorkflowAccessRead
+						default:
+							cached = WorkflowAccessNone
+						}
+					} else {
+						cached = WorkflowAccessNone
+					}
+					crewRootLevels[crewRoot] = cached
+				}
+				level = cached
+			}
+		} else {
+			level = workflowAccessForManifest(claims, item.Manifest)
+		}
+		if level != WorkflowAccessNone {
 			access[item.Manifest.ID] = string(level)
 		}
 	}

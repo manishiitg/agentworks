@@ -3492,6 +3492,7 @@ func stringFromStepOrAgentConfig(step map[string]interface{}, agentConfigs map[s
 // writeRawFileToWorkspace writes raw string content to a file in the workspace API
 func writeRawFileToWorkspace(ctx context.Context, filePath string, content string) error {
 	noteWorkspaceMutation(filePath, false)
+	defer invalidateHotDocuments(filePath, false)
 	// URL-encode the filepath segments
 	pathSegments := strings.Split(filePath, "/")
 	encodedSegments := make([]string, len(pathSegments))

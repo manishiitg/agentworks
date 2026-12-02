@@ -165,6 +165,19 @@ func rootsForOperation(docs string, r Record, allowMissing bool) (Roots, error) 
 	return out, nil
 }
 
+type cachedExecutable struct {
+	layout ExecutableLayout
+	found  bool
+	err    error
+}
+
+type reverseEntry struct {
+	rec       Record
+	managed   string
+	private   string
+	localRoot string
+}
+
 // Resolver keeps resolved roots within one request. Registry records come from
 // an immutable, stat-validated snapshot; each path still receives current root
 // and containment checks.
@@ -172,6 +185,14 @@ type Resolver struct {
 	docs         string
 	records      map[string]Record
 	roots        map[string]Roots
+	execCache    map[string]cachedExecutable
+	unchangedOK  map[string]bool
+	realRoots    map[string]string
+	revBuilt     bool
+	revEntries   []reverseEntry
+	revCrewBase  string
+	revPrivBase  string
+	revHasLocal  bool
 	allowMissing bool
 }
 
@@ -180,7 +201,14 @@ func NewResolver(docs string) (*Resolver, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Resolver{docs: docs, records: all, roots: make(map[string]Roots)}, nil
+	return &Resolver{
+		docs:        docs,
+		records:     all,
+		roots:       make(map[string]Roots),
+		execCache:   make(map[string]cachedExecutable),
+		unchangedOK: make(map[string]bool),
+		realRoots:   make(map[string]string),
+	}, nil
 }
 
 // NewReadResolver maps existing file paths without provisioning the Crew's
@@ -315,6 +343,88 @@ func ResolveContained(root, rel string) (string, error) {
 	}
 }
 
+func (q *Resolver) resolveContained(root, rel string) (string, error) {
+	target := root
+	if rel != "" {
+		target = filepath.Join(root, filepath.FromSlash(rel))
+	}
+	if !Within(root, target) {
+		return "", fmt.Errorf("path leaves the project folder")
+	}
+	realRoot, ok := q.realRoots[root]
+	if !ok {
+		var err error
+		realRoot, err = filepath.EvalSymlinks(root)
+		if err != nil {
+			return "", err
+		}
+		if q.realRoots == nil {
+			q.realRoots = make(map[string]string)
+		}
+		q.realRoots[root] = realRoot
+	}
+	current := target
+	for {
+		if _, err := os.Lstat(current); err == nil {
+			real, err := filepath.EvalSymlinks(current)
+			if err != nil || !Within(realRoot, real) {
+				return "", fmt.Errorf("path links outside the project folder")
+			}
+			return target, nil
+		} else if !os.IsNotExist(err) {
+			return "", err
+		}
+		if current == root {
+			return "", fmt.Errorf("project folder is unavailable")
+		}
+		current = filepath.Dir(current)
+	}
+}
+
+func (q *Resolver) checkUnchanged(root string) error {
+	if q.unchangedOK[root] {
+		return nil
+	}
+	if err := unchangedDirectory(root, false); err != nil {
+		return err
+	}
+	if q.unchangedOK == nil {
+		q.unchangedOK = make(map[string]bool)
+	}
+	q.unchangedOK[root] = true
+	return nil
+}
+
+func (q *Resolver) initReverseIndex() error {
+	if q.revBuilt {
+		return nil
+	}
+	q.revCrewBase = filepath.Join(q.docs, "Crew")
+	q.revPrivBase = filepath.Join(q.docs, filepath.FromSlash(PrivateDirectory))
+	entries := make([]reverseEntry, 0, len(q.records))
+	for _, rec := range q.records {
+		if rec.Product != "work" {
+			continue
+		}
+		private, err := PrivateRoot(q.docs, rec.ID)
+		if err != nil {
+			return err
+		}
+		if rec.LocalRoot != "" {
+			q.revHasLocal = true
+		}
+		entries = append(entries, reverseEntry{
+			rec:       rec,
+			managed:   filepath.Join(q.docs, "Crew", rec.Folder),
+			private:   private,
+			localRoot: rec.LocalRoot,
+		})
+	}
+	q.revEntries = entries
+	q.revBuilt = true
+	return nil
+}
+
 // Resolve translates only a registered virtual path. A private manifest is
 // never taken from a similarly named file in the person's selected folder.
 func Resolve(docs, virtual string) (string, bool, error) {
@@ -363,10 +473,10 @@ func (q *Resolver) Resolve(virtual string) (string, bool, error) {
 	} else {
 		root = r.ResourcePathRoot(rel)
 	}
-	if err := unchangedDirectory(root, false); err != nil {
+	if err := q.checkUnchanged(root); err != nil {
 		return "", true, err
 	}
-	path, err := ResolveContained(root, rel)
+	path, err := q.resolveContained(root, rel)
 	if err == nil && r.Local && r.SeparateFiles() && root == r.Files {
 		for existing := path; ; existing = filepath.Dir(existing) {
 			if _, statErr := os.Lstat(existing); statErr == nil {
@@ -400,21 +510,20 @@ func Reverse(docs, physical string) (string, Roots, bool, error) {
 }
 
 func (q *Resolver) Reverse(physical string) (string, Roots, bool, error) {
-	all := q.records
-	docs := q.docs
-	for _, rec := range all {
-		if rec.Product != "work" {
+	if err := q.initReverseIndex(); err != nil {
+		return "", Roots{}, true, err
+	}
+	if len(q.revEntries) == 0 {
+		return "", Roots{}, false, nil
+	}
+	if !q.revHasLocal && !Within(q.revCrewBase, physical) && !Within(q.revPrivBase, physical) {
+		return "", Roots{}, false, nil
+	}
+	for _, entry := range q.revEntries {
+		if !Within(entry.managed, physical) && !Within(entry.private, physical) && (entry.localRoot == "" || !Within(entry.localRoot, physical)) {
 			continue
 		}
-		private, err := PrivateRoot(docs, rec.ID)
-		if err != nil {
-			return "", Roots{}, true, err
-		}
-		managed := filepath.Join(docs, "Crew", rec.Folder)
-		if !Within(managed, physical) && !Within(private, physical) && (rec.LocalRoot == "" || !Within(rec.LocalRoot, physical)) {
-			continue
-		}
-		r, err := q.root(rec)
+		r, err := q.root(entry.rec)
 		if err != nil {
 			return "", Roots{}, true, err
 		}
@@ -437,7 +546,7 @@ func (q *Resolver) Reverse(physical string) (string, Roots, bool, error) {
 			}
 		}
 		rel, _ := filepath.Rel(root, physical)
-		if _, err := ResolveContained(root, rel); err != nil {
+		if _, err := q.resolveContained(root, rel); err != nil {
 			return "", r, true, err
 		}
 		if rel == "." {

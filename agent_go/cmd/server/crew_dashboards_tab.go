@@ -5,6 +5,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -143,18 +144,56 @@ func (api *StreamingAPI) crewDashboardsTabFor(w http.ResponseWriter, r *http.Req
 	root := crewProjectRootByID(t.ProjectID)
 	owner := t.OwnerID == claims.UserID
 	onMac := dashboardPublicMacCrewBlocked(t.ProjectID)
-	rows, ok := api.crewTeamDashboardRows(w, r, t, root, owner)
-	if !ok {
-		return crewDashboardsTab{}, false
-	}
 	switch filter {
 	case "dashboard", "artifact", "motion":
 	default:
 		filter = "all"
 	}
 	shown := func(key string) bool { return filter == key || filter == "all" && key != "dashboard" }
+	// Run independent dashboard list, share-status, and Team artifacts reads
+	// concurrently. When the sidebar asks for kind=dashboard only, skip the
+	// share-status and Team shared artifacts scans because those only apply to
+	// artifacts and the Artifacts page.
+	var (
+		rows        []crewTeamDashboard
+		rowsStatus  int
+		rowsErrCode string
+		rowsErrMsg  string
+		who         = "people who work with you"
+		shared      []crewTeamArtifact
+		hasTeamDir  bool
+		readShared  = filter != "dashboard"
+	)
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		rows, rowsStatus, rowsErrCode, rowsErrMsg = api.fetchCrewTeamDashboardRows(r, t, root, owner)
+	}()
+	if readShared {
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			who = api.crewDashboardsTabWho(r, root, owner && !onMac)
+		}()
+		go func() {
+			defer wg.Done()
+			if roots, found, err := crewStorageRoots(root); err == nil && found {
+				_, teamErr := crewTeamArtifactsDir(roots.ID)
+				hasTeamDir = teamErr == nil
+				shared = crewTeamArtifacts(dashboardTeamRoots{ID: roots.ID, Files: roots.Files})
+			}
+		}()
+	}
+	wg.Wait()
+	if rowsStatus != 0 {
+		externalError(w, rowsStatus, rowsErrCode, rowsErrMsg)
+		return crewDashboardsTab{}, false
+	}
+	if rowsErrCode == "canceled" {
+		return crewDashboardsTab{}, false
+	}
 	tab := crewDashboardsTab{Workspace: root, Intro: "Artifacts and motion published from this project.", CanChange: owner && !crewOwnerOnlineOfMacCrew(r, t.ProjectID, GetUserIDFromContext(r.Context())), OnMac: onMac, PutOnline: owner && onMac, Filter: filter, Items: []crewDashboardsTabItem{}}
-	who := api.crewDashboardsTabWho(r, root, owner && !onMac)
 	counts := map[string]int{}
 	for _, row := range rows {
 		key, label := crewDashboardKind(row)
@@ -177,12 +216,10 @@ func (api *StreamingAPI) crewDashboardsTabFor(w http.ResponseWriter, r *http.Req
 	sort.SliceStable(tab.Items, func(i, j int) bool { return tab.Items[i].updated.After(tab.Items[j].updated) })
 	// Pages in the Team's shared artifacts/ folder: this project's own copies mark their row; the rest are listed
 	// under From the Team, newest first, after this project's own pages.
-	if roots, found, err := crewStorageRoots(root); err == nil && found {
-		_, teamErr := crewTeamArtifactsDir(roots.ID)
-		shared := crewTeamArtifacts(dashboardTeamRoots{ID: roots.ID, Files: roots.Files})
+	if readShared {
 		sort.SliceStable(shared, func(i, j int) bool { return shared[i].Updated.After(shared[j].Updated) })
 		for i := range tab.Items {
-			tab.Items[i].CanShareTeam = teamErr == nil && tab.CanChange && tab.Items[i].Kind == "artifact"
+			tab.Items[i].CanShareTeam = hasTeamDir && tab.CanChange && tab.Items[i].Kind == "artifact"
 		}
 		for _, a := range shared {
 			if at := slices.IndexFunc(tab.Items, func(item crewDashboardsTabItem) bool { return item.ID == a.ID }); at >= 0 {

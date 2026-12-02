@@ -270,13 +270,7 @@ func (api *StreamingAPI) handleWorkspaceReturnState(w http.ResponseWriter, r *ht
 		http.Error(w, "unauthenticated", 401)
 		return
 	}
-	unlock := workspaceReturnLocks.Lock(claims.UserID)
-	defer unlock()
-	state, err := readWorkspaceReturnState(r)
-	if err != nil {
-		http.Error(w, "Could not load your saved workspace.", 503)
-		return
-	}
+	var state workspaceReturnState
 	if r.Method == http.MethodPut {
 		var incoming struct {
 			Version  int                   `json:"version"`
@@ -297,7 +291,8 @@ func (api *StreamingAPI) handleWorkspaceReturnState(w http.ResponseWriter, r *ht
 		// wins across browser tabs. A stale revision never changes authority;
 		// the selected project is still checked through the live resolver.
 		// Saves are preferences, not authorization. Validate the single project
-		// with its live resolver; never scan inventory or reopen transcripts.
+		// with its live resolver before taking the per-user file lock; never
+		// scan inventory or reopen transcripts.
 		var work []homeWork
 		if incoming.Last.ID != "" {
 			kind := map[string]string{"work": "work", "agentworks": "workflow", "relays": "relay"}[incoming.Last.Surface]
@@ -337,6 +332,14 @@ func (api *StreamingAPI) handleWorkspaceReturnState(w http.ResponseWriter, r *ht
 			http.Error(w, "This workspace is no longer available.", 403)
 			return
 		}
+		unlock := workspaceReturnLocks.Lock(claims.UserID)
+		defer unlock()
+		loaded, err := readWorkspaceReturnState(r)
+		if err != nil {
+			http.Error(w, "Could not load your saved workspace.", 503)
+			return
+		}
+		state = loaded
 		state.Last = destination
 		state.Revision++
 		state.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
@@ -369,6 +372,15 @@ func (api *StreamingAPI) handleWorkspaceReturnState(w http.ResponseWriter, r *ht
 			state.Recent[i].SessionID = ""
 			state.Recent[i].Chat = nil
 		}
+	} else {
+		unlock := workspaceReturnLocks.Lock(claims.UserID)
+		defer unlock()
+		loaded, err := readWorkspaceReturnState(r)
+		if err != nil {
+			http.Error(w, "Could not load your saved workspace.", 503)
+			return
+		}
+		state = loaded
 	}
 	if r.Method == http.MethodGet {
 		// Only restore performs inventory/history authorization. Recent entries

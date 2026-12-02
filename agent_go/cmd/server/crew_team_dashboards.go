@@ -25,6 +25,18 @@ type crewTeamDashboard struct {
 // crewTeamDashboardRows lists the Crew's published dashboards, artifacts and motion for the
 // Dashboards tab: one read, one set of rows. The public link is the owner's, on a Crew that can have one.
 func (api *StreamingAPI) crewTeamDashboardRows(w http.ResponseWriter, r *http.Request, t crewTeam, root string, canShare bool) ([]crewTeamDashboard, bool) {
+	rows, errStatus, errCode, errMsg := api.fetchCrewTeamDashboardRows(r, t, root, canShare)
+	if errStatus != 0 {
+		externalError(w, errStatus, errCode, errMsg)
+		return nil, false
+	}
+	if errCode == "canceled" {
+		return nil, false
+	}
+	return rows, true
+}
+
+func (api *StreamingAPI) fetchCrewTeamDashboardRows(r *http.Request, t crewTeam, root string, canShare bool) ([]crewTeamDashboard, int, string, string) {
 	links := map[string]dashboardPublicRecord{}
 	if canShare {
 		links = dashboardPublicRecords(root)
@@ -54,16 +66,14 @@ func (api *StreamingAPI) crewTeamDashboardRows(w http.ResponseWriter, r *http.Re
 			}
 			_ = json.Unmarshal(raw, &failure)
 			log.Printf("[CREW_DASHBOARDS] project=%s action=list status=%d code=%q reason=%q", t.ProjectID, status, failure.Error.Code, failure.Error.Message)
-			externalError(w, http.StatusConflict, "dashboards_unavailable", "This project's dashboards can't be read right now.")
-			return nil, false
+			return nil, http.StatusConflict, "dashboards_unavailable", "This project's dashboards can't be read right now."
 		}
 		if err := r.Context().Err(); err != nil {
-			return nil, false
+			return nil, 0, "canceled", ""
 		}
 		if err := json.Unmarshal(raw, &page); err != nil {
 			log.Printf("[CREW_DASHBOARDS] project=%s action=list status=%d reason=%q", t.ProjectID, status, err)
-			externalError(w, http.StatusConflict, "dashboards_unavailable", "This project's dashboards can't be read right now.")
-			return nil, false
+			return nil, http.StatusConflict, "dashboards_unavailable", "This project's dashboards can't be read right now."
 		}
 
 		for _, d := range page.Dashboards {
@@ -86,7 +96,7 @@ func (api *StreamingAPI) crewTeamDashboardRows(w http.ResponseWriter, r *http.Re
 		}
 		offset += len(page.Dashboards)
 	}
-	return rows, true
+	return rows, 0, "", ""
 }
 
 // handleCrewTeamDashboardAction is POST /crew-teams/{project}/dashboards/action: the Artifacts page's buttons for one

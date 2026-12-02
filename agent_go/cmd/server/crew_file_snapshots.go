@@ -99,10 +99,9 @@ func (api *StreamingAPI) prepareCrewTurnSnapshot(executionID, sessionID string, 
 	if req.TriggeredBy != "" {
 		snapshot.sourceLabel = firstNonEmptyString(req.SessionTitle, req.TriggeredByLabel)
 	}
+	var owner string
 	if api.eventStore != nil {
-		if owner := api.eventStore.GetSessionOwner(sessionID); owner != "" {
-			snapshot.sourceAgent = projectHistoryAgentNames(context.Background(), owner)[sessionID]
-		}
+		owner = api.eventStore.GetSessionOwner(sessionID)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), crewSnapshotBeforeLimit)
 	snapshot.beforeCancel = cancel
@@ -112,6 +111,9 @@ func (api *StreamingAPI) prepareCrewTurnSnapshot(executionID, sessionID string, 
 	}
 	go func() {
 		defer cancel()
+		if owner != "" {
+			snapshot.sourceAgent = projectHistoryAgentNames(context.Background(), owner)[sessionID]
+		}
 		snapshot.record, snapshot.beforeErr = snapshot.store.BeginGitTurn(ctx, executionID)
 		snapshot.beforeErr = crewSnapshotContextError(ctx, snapshot.beforeErr)
 		close(snapshot.beforeDone)
