@@ -93,7 +93,6 @@ import { buildCleanConversationItems } from '../utils/cleanConversation'
 import { coalesceNativeHelperActivity } from '../utils/nativeHelperActivity'
 import { ChatAgentsStrip, useChatHelpers } from './chat/ChatAgents'
 import { ComposerReviewChip } from './chat/ComposerReviewChip'
-import { ChatChangesBar } from './chat/ChatChangesBar'
 import { submissionFailure } from '../platform/chat/submissionFailure'
 import { getDisplaySafeUserMessageContent, getUserMessageAttachmentPaths } from '../utils/chatMessageContent'
 import { recordChatDeliveryTelemetry, recordChatSubmissionTelemetry, recordViewTimingTelemetry, readViewSwitch, clearViewSwitch } from '../utils/chatDeliveryTelemetry'
@@ -3741,10 +3740,6 @@ const ChatAreaInner = forwardRef((props: ChatAreaProps, ref: ForwardedRef<ChatAr
       )}
       {sentHere && !hideInput && !observingOwnerTab && <NotifyNudge agentName={activeTab?.name || 'the agent'} />}
       {!hideInput && !observingOwnerTab && activeSessionId && <ChatAgentsStrip sessionId={activeSessionId} tabId={activeTab?.tabId} helpers={chatHelpers} turnStartedAt={activeTabIsStreaming ? lastUserMessageAt : undefined} />}
-      {/* All of this chat's changes across replies, reviewed in the chat itself (#5364). */}
-      {!hideInput && !observingOwnerTab && activeSessionId && activeTab?.tabId && (activeTabProfileWorkspace || activeWorkflowPreset?.selectedFolder?.filepath) && (
-        <ChatChangesBar key={`${activeTab.tabId}:${activeSessionId}`} tabId={activeTab.tabId} sessionId={activeSessionId} workspacePath={activeTabProfileWorkspace || activeWorkflowPreset?.selectedFolder?.filepath || ''} canSend={!activeTab.metadata?.isViewOnly && !isReadOnlyRunView} />
-      )}
       {!hideInput && !observingOwnerTab && activeSessionId && activeTab?.tabId && (
         <ComposerReviewChip tabId={activeTab.tabId} sessionId={activeSessionId} workspacePath={activeTabProfileWorkspace || activeWorkflowPreset?.selectedFolder?.filepath || ''} canSend={!activeTab.metadata?.isViewOnly && !isReadOnlyRunView} />
       )}
