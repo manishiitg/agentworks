@@ -2,13 +2,11 @@ import { useMemo } from 'react'
 import { create } from 'zustand'
 import api, { agentApi } from '../services/api'
 import { useChatStore } from '../stores/useChatStore'
-import { buildCleanConversationItems } from './cleanConversation'
 import { forkChatTab } from './forkChatTab'
 import { readyCodingProviders } from './providerCatalogFilter'
 import type { AgentProfileProviderOption } from './agentProfileCapabilities'
 import type { ProviderConnection, ProviderManifestEntry } from '../services/llm-config-api'
 import { filterAllowedModels } from './allowedModels'
-import type { PollingEvent } from '../services/api-types'
 
 // Second-model adversarial review ("Review with…" / /review).
 // Runs one fresh, read-only turn on a hidden copy of the chat (review- key) using another connected model
@@ -108,7 +106,6 @@ export const useSecondOpinionStore = create<{ byTab: Record<string, ReviewTabSta
 
 const EMPTY: ReviewTabState = { items: [], open: null, picker: null }
 const MAX_KEPT = 15
-const RUNNING = new Set(['active', 'running'])
 
 function updateTab(tabId: string, change: (tab: ReviewTabState) => ReviewTabState) {
   useSecondOpinionStore.setState(state => ({ byTab: { ...state.byTab, [tabId]: change(state.byTab[tabId] ?? EMPTY) } }))
@@ -372,23 +369,6 @@ export function parseReviewFindings(raw: string): { summary: string; findings: R
   return { summary: '', findings: [], structured: false }
 }
 
-/** Reads only the reviewer's reply after the anchored review prompt in the hidden copy's events. */
-export function reviewAnswerFromEvents(events: PollingEvent[], anchorPrompt: string): { answer: string; error: string; asked: boolean } {
-  const items = buildCleanConversationItems(events)
-  const wanted = anchorPrompt.trim() || REVIEW_PROMPT_ANCHOR
-  let anchor = -1
-  items.forEach((item, index) => {
-    if ((item.role === 'user' || item.role === 'continuity') && (item.content.includes(wanted) || item.content.includes(REVIEW_PROMPT_ANCHOR))) {
-      anchor = index
-    }
-  })
-  if (anchor < 0) return { answer: '', error: '', asked: false }
-  const after = items.slice(anchor + 1)
-  const answer = after.filter(item => item.role === 'assistant').map(item => item.content.trim()).filter(Boolean).join('\n\n')
-  const error = after.filter(item => item.role === 'error').map(item => item.content.trim()).filter(Boolean).at(-1) ?? ''
-  return { answer, error, asked: true }
-}
-
 function errorText(cause: unknown, fallback: string): string {
   const detail = (cause as { response?: { data?: { error?: string | { message?: string } } } })?.response?.data?.error
   const message = typeof detail === 'string' ? detail : detail?.message
@@ -464,25 +444,36 @@ export async function startSecondOpinion(
   }
 }
 
+/** One review copy's state as the server decides it (GET conversation/btw?kind=review), from the copy's messages
+ * after its fork marker and whether its turn still runs. The panel used to search the copy's recent events for its
+ * prompt and kept waiting when the prompt fell outside them. */
+interface ServerReviewItem {
+  conversation_key: string
+  status: 'answering' | 'done' | 'failed'
+  answer?: string
+  error?: string
+}
+
 export async function pollSecondOpinion(tabId: string, item: ReviewItem): Promise<boolean> {
-  if (!item.sessionId || item.status !== 'reviewing') return false
-  const response = await agentApi.getRecentSessionEvents(item.sessionId)
-  const { answer, error, asked } = reviewAnswerFromEvents(response.events ?? [], item.prompt || REVIEW_PROMPT_ANCHOR)
-  if (!asked) return true
-  const running = RUNNING.has(String(response.session_status ?? ''))
-  if (!running && (answer || error)) {
-    if (answer) {
-      const parsed = parseReviewFindings(answer)
-      updateItem(tabId, item.id, {
-        status: 'done',
-        rawAnswer: answer,
-        summary: parsed.summary,
-        findings: parsed.findings,
-        structured: parsed.structured,
-      })
-    } else {
-      updateItem(tabId, item.id, { status: 'failed', error })
-    }
+  if (!item.conversationKey || item.status !== 'reviewing') return false
+  const sourceKey = sourceTab(tabId)?.metadata?.agentProfileConversationKey
+  if (!sourceKey) return false
+  const { data } = await api.get<{ items?: ServerReviewItem[] }>('/api/agent-profiles/work/conversation/btw', { params: { conversation_key: sourceKey, kind: 'review' } })
+  const server = (data.items ?? []).find(entry => entry.conversation_key === item.conversationKey)
+  if (!server) {
+    // A copy just made may not be listed yet; one that stays missing was removed.
+    if (Date.now() - item.at < 120_000) return true
+    updateItem(tabId, item.id, { status: 'failed', error: 'The review copy is gone. Run the review again.' })
+    return false
+  }
+  const answer = (server.answer ?? '').trim()
+  if (server.status === 'done' && answer) {
+    const parsed = parseReviewFindings(answer)
+    updateItem(tabId, item.id, { status: 'done', rawAnswer: answer, summary: parsed.summary, findings: parsed.findings, structured: parsed.structured })
+    return false
+  }
+  if (server.status === 'failed' || server.status === 'done') {
+    updateItem(tabId, item.id, { status: 'failed', error: server.error || 'The review ended without an answer.' })
     return false
   }
   if (answer && answer !== item.rawAnswer) updateItem(tabId, item.id, { rawAnswer: answer })

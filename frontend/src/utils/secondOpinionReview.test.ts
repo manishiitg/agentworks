@@ -8,15 +8,9 @@ import {
   formatReviewFindingsForChat,
   parseReviewFindings,
   parseReviewSlashArgs,
-  REVIEW_PROMPT_ANCHOR,
-  reviewAnswerFromEvents,
 } from './secondOpinionReview'
 import type { AgentProfileProviderOption } from './agentProfileCapabilities'
-import type { PollingEvent } from '../services/api-types'
 import type { ProviderConnection, ProviderManifestEntry } from '../services/llm-config-api'
-
-const event = (id: string, type: string, data: Record<string, unknown>): PollingEvent =>
-  ({ id, type, timestamp: '2026-11-30T00:00:00Z', data: { data } } as unknown as PollingEvent)
 
 describe('secondOpinionReview', () => {
   it('parses fenced review-findings JSON and checks issues by default', () => {
@@ -52,25 +46,6 @@ describe('secondOpinionReview', () => {
   it('falls back cleanly when the reviewer answers in plain prose', () => {
     const parsed = parseReviewFindings('Looks solid overall, no blockers found.')
     expect(parsed).toEqual({ summary: '', findings: [], structured: false })
-  })
-
-  it('reads only the reviewer reply after the anchored review prompt', () => {
-    const events = [
-      event('1', 'user_message', { content: 'Draft pricing rollout' }),
-      event('2', 'unified_completion', { content: 'Original assistant reply' }),
-      event('3', 'user_message', { content: `${REVIEW_PROMPT_ANCHOR} Review the latest assistant reply.` }),
-      event('4', 'unified_completion', { content: '{"summary":"Clean","findings":[]}' }),
-    ]
-    expect(reviewAnswerFromEvents(events, `${REVIEW_PROMPT_ANCHOR} Review the latest assistant reply.`)).toEqual({
-      answer: '{"summary":"Clean","findings":[]}',
-      error: '',
-      asked: true,
-    })
-    expect(reviewAnswerFromEvents(events.slice(0, 2), REVIEW_PROMPT_ANCHOR)).toEqual({
-      answer: '',
-      error: '',
-      asked: false,
-    })
   })
 
   it('lists different providers first and keeps the current provider as a fresh-chat fallback', () => {
