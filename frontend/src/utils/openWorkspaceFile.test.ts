@@ -1,6 +1,6 @@
 import { expect, it, vi } from 'vitest'
 
-const sizes: Record<string, number> = { 'project/app/server.go': 600_000, 'project/logs/run.log': 600_000, 'project/logs/huge.log': 50_000_000 }
+const sizes: Record<string, number> = { 'project/app/server.go': 600_000, 'project/logs/run.log': 600_000, 'project/logs/huge.log': 50_000_000, 'project/app/report.go': 600_000, 'project/app/main.go': 600_000 }
 const smallFiles: Record<string, string> = {}
 vi.mock('../components/files/readPreviewPage', () => ({
   isPagedTextFile: () => true,
@@ -44,4 +44,22 @@ it('shows an agent edit to the open file when its turn ends', async () => {
   smallFiles['project/notes.md'] = 'agent edit'
   await reloadOpenFile('turn_end')
   expect(state().fileContent).toBe('agent edit')
+})
+
+// Real bug: a slow whole-file read finishing after the person opened another file replaced that file's text, and the
+// viewer rewrote stored text (\n, \t turned into real breaks, JSON reformatted) before showing and downloading it.
+it('keeps the newest file open over a slow earlier read, and shows text exactly as stored', async () => {
+  const { agentApi } = await import('../services/api')
+  const read = vi.mocked(agentApi.getPlannerFileContent)
+  let finishSlow: (value: unknown) => void = () => undefined
+  read.mockImplementationOnce(() => new Promise(resolve => { finishSlow = resolve }) as never)
+  read.mockImplementationOnce(async () => ({ success: true, data: { content: 'const s = "a\\nb"\n{"k": 1}' } }) as never)
+  const slow = openWorkspaceFile('project/app/report.go')
+  await new Promise(resolve => setTimeout(resolve, 0)) // the slow read is now waiting on the server
+  await openWorkspaceFile('project/app/main.go')
+  finishSlow({ success: true, data: { content: 'slow report' } })
+  await slow
+  expect(state().selectedFile?.path).toBe('project/app/main.go')
+  expect(state().fileContent).toBe('const s = "a\\nb"\n{"k": 1}')
+  expect(state().loadingFileContent).toBe(false)
 })
