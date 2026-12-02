@@ -994,7 +994,7 @@ export interface ExecutionInspectionResponse {
 export interface SessionBackgroundWorkItem {
  inspection?: ExecutionInspectionTarget
   id: string
-  kind: 'step' | 'workflow_run' | 'sub_agent' | 'crew_call' | 'native_helper' | 'native_command' | 'native_turn' | 'claude_task'
+  kind: 'step' | 'workflow_run' | 'sub_agent' | 'crew_call' | 'native_helper' | 'native_command' | 'native_turn' | 'claude_task' | 'side_copy'
   label: string
   started_at: string
   can_stop: boolean

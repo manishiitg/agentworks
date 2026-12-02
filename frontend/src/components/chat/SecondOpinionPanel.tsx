@@ -171,7 +171,7 @@ const SecondOpinionPicker: React.FC<{
   const sameModelOption = modelOptions.find(opt => !opt.isDifferentProvider)
 
   return (
-    <div data-testid={TID.SECOND_OPINION_PANEL} data-state="open" className="mx-3 mb-2 flex flex-col gap-2 rounded-xl border border-primary/30 bg-card p-3 text-card-foreground shadow-sm">
+    <div data-testid={TID.SECOND_OPINION_PANEL} data-state="open" className="mb-2 flex flex-col gap-2 rounded-xl border border-primary/30 bg-card p-3 text-card-foreground shadow-sm">
       <div className="flex items-center gap-2 text-xs">
         <Sparkles className="h-3.5 w-3.5 shrink-0 text-primary" aria-hidden="true" />
         <span className="font-semibold text-foreground">
@@ -311,7 +311,7 @@ const SecondOpinionResult: React.FC<{
   }
 
   return (
-    <div data-testid={TID.SECOND_OPINION_PANEL} data-state="open" data-status={item.status} className={`mx-3 mb-2 flex max-h-[48vh] flex-col overflow-hidden rounded-xl border shadow-sm ${toneClass}`}>
+    <div data-testid={TID.SECOND_OPINION_PANEL} data-state="open" data-status={item.status} className={`mb-2 flex max-h-[48vh] flex-col overflow-hidden rounded-xl border shadow-sm ${toneClass}`}>
       <div className="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-1 px-3 pb-1.5 pt-2 text-xs">
         {isClean
           ? <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />

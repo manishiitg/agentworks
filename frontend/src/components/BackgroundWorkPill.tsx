@@ -13,6 +13,7 @@ const KIND_PREFIX: Record<SessionBackgroundWorkItem['kind'], string> = {
   native_command: '',
   native_turn: '',
   claude_task: 'Started by Claude',
+  side_copy: '',
 }
 
 export function backgroundWorkLabel(item: SessionBackgroundWorkItem): string {
