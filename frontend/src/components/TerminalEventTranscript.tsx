@@ -12,6 +12,8 @@ import { replyFileChangesByMessage, replyPullRequestsByMessage, replyReviewOutco
 import { ReplyReviewOutcome } from './chat/ReplyReviewOutcome'
 import { ReplyLinkedPullRequests } from './chat/ReplyLinkedPullRequests'
 import { TranscriptFind } from './chat/TranscriptFind'
+import { ChatTurnRail } from './chat/ChatTurnRail'
+import { CHAT_TURN_RAIL_MIN_TURNS, extractChatTurnRailEntries, type ChatTurnRailEntry, type VisibleIndexRange } from '../utils/chatTurnRail'
 import { transcriptSearchText } from '../utils/transcriptSearch'
 import { CodingAgentQuestionCard } from './CodingAgentQuestionCard'
 import { WorkingStatus } from './chat/WorkingStatus'
@@ -1422,6 +1424,9 @@ const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { re
   const showThinking = useChatDisplayStore(state => state.showThinking)
   const rootRef = useRef<HTMLDivElement | null>(null)
   const [searchMatch, setSearchMatch] = useState<{ key: string; query: string } | null>(null)
+  const [visibleRange, setVisibleRange] = useState<VisibleIndexRange | null>(null)
+  const [railJumpKey, setRailJumpKey] = useState<string | null>(null)
+  const railJumpTimerRef = useRef<number | null>(null)
   const virtuosoRef = useRef<VirtuosoHandle | null>(null)
   const disclosureValues = useContext(DisclosureContext)
   const keptKinds = productRows?.kinds.join('\u0000') ?? ''
@@ -1590,6 +1595,32 @@ const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { re
     setSearchMatch(key ? { key, query } : null)
     if (key) scroll.jumpToKey(key)
   }, [scroll.jumpToKey])
+  useEffect(() => () => {
+    if (railJumpTimerRef.current !== null) window.clearTimeout(railJumpTimerRef.current)
+  }, [])
+  const turnRailEntries = useMemo(
+    () => (searchable ? extractChatTurnRailEntries(listData) : []),
+    [searchable, listData],
+  )
+  const showTurnRail = searchable && turnRailEntries.length >= CHAT_TURN_RAIL_MIN_TURNS
+  const turnRailScopeKey = useMemo(
+    () => terminal?.session_id || events?.find(event => event.session_id)?.session_id || readingKey || '',
+    [events, readingKey, terminal?.session_id],
+  )
+  const handleRangeChanged = useCallback((range: { startIndex: number; endIndex: number }) => {
+    const startIndex = Math.max(0, range.startIndex - firstItemIndex)
+    const endIndex = Math.max(startIndex, range.endIndex - firstItemIndex)
+    setVisibleRange(prev => (prev && prev.startIndex === startIndex && prev.endIndex === endIndex ? prev : { startIndex, endIndex }))
+  }, [firstItemIndex])
+  const handleJumpToTurn = useCallback((entry: ChatTurnRailEntry) => {
+    scroll.jumpToKey(entry.key)
+    setRailJumpKey(entry.key)
+    if (railJumpTimerRef.current !== null) window.clearTimeout(railJumpTimerRef.current)
+    railJumpTimerRef.current = window.setTimeout(() => {
+      railJumpTimerRef.current = null
+      setRailJumpKey(null)
+    }, 1200)
+  }, [scroll.jumpToKey])
   // A changed latest row can come from history hydration or an incoming agent,
   // not only a send. The composer explicitly calls followTranscriptLatest;
   // cached transcript refreshes must not override a deliberate reading anchor.
@@ -1650,7 +1681,7 @@ const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { re
       <div
         data-theme-surface="empty"
         data-testid="terminal-clear-view-empty"
-        className={`flex min-w-0 flex-1 items-center justify-center overflow-y-auto px-5 py-8 ${surfaceClassName ?? 'bg-background dark:bg-[#0b0d0c]'}`}
+        className={`flex min-w-0 flex-1 items-center justify-center overflow-y-auto px-5 py-8 ${surfaceClassName ?? 'bg-background'}`}
       >
         <div className="flex max-w-md items-start gap-3 text-left">
           <Icon
@@ -1689,7 +1720,7 @@ const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { re
       tabIndex={-1}
       data-theme-surface="chat"
       data-testid={TID.CHAT_MESSAGES}
-      className={`relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden ${surfaceClassName ?? 'bg-background dark:bg-[#0d100f]'}`}
+      className={`relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden ${surfaceClassName ?? 'bg-background'}`}
       onClickCapture={scroll.preserveDisclosure}
     >
       {searchable && <PinnedGoalBar events={events} onCommand={onGoalCommand} />}
@@ -1706,6 +1737,18 @@ const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { re
       )}
       {/* Virtualized: the tree inherited this from EventHierarchy. A flat list
           that rendered every event would regress long sessions badly. */}
+      <div className="relative flex min-h-0 flex-1 flex-col">
+      {showTurnRail && (
+        <ChatTurnRail
+          turns={turnRailEntries}
+          visibleRange={visibleRange}
+          scopeKey={turnRailScopeKey}
+          hasOlder={hasOlder}
+          loadingOlder={loadingOlder}
+          onLoadOlder={onLoadOlder ? handleEarlierMessages : undefined}
+          onJumpToTurn={handleJumpToTurn}
+        />
+      )}
       <Virtuoso
         // Virtuoso reads initialTopMostItemIndex only when it mounts. A chat
         // opened while its history is still loading mounted at index 0 and then
@@ -1718,9 +1761,10 @@ const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { re
         data={listData}
         components={transcriptComponents}
         context={historyContext}
-        className="custom-scrollbar min-h-0 flex-1 [overflow-anchor:none]"
+        className={`custom-scrollbar min-h-0 flex-1 [overflow-anchor:none] ${showTurnRail ? 'md:pl-7' : ''}`}
         style={scroll.positioned ? undefined : { visibility: 'hidden' }}
         scrollerRef={scroll.scrollerRef}
+        rangeChanged={showTurnRail ? handleRangeChanged : undefined}
         atBottomStateChange={setIsAtTranscriptEnd}
         atBottomThreshold={24}
         firstItemIndex={firstItemIndex}
@@ -1777,7 +1821,11 @@ const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { re
           const linkedPRs = origins.map(id => linkedPullRequests.get(id)).find(Boolean)
           const reviewOutcome = origins.map(id => reviewOutcomes.get(id)).find(Boolean)
           const displayedBody = <SearchMatchContext.Provider value={match}>{body}{changeRef && <ReplyFileChanges reference={changeRef} />}{linkedPRs && item.kind === 'event' && <ReplyLinkedPullRequests pullRequests={linkedPRs} sessionId={item.event.session_id || terminal?.session_id || ''} cardGroups={changeRef?.summary?.groups} />}{reviewOutcome && <ReplyReviewOutcome outcome={reviewOutcome} />}</SearchMatchContext.Provider>
-          const matchStyle = match ? 'ring-1 ring-inset ring-yellow-400/70 bg-yellow-400/5' : ''
+          const matchStyle = match
+            ? 'ring-1 ring-inset ring-yellow-400/70 bg-yellow-400/5'
+            : railJumpKey === item.key
+              ? 'rounded-lg ring-1 ring-inset ring-primary/50 bg-primary/5 transition-colors duration-300'
+              : ''
           if (!slot?.agent) {
             return <div data-theme-chat-row="" data-transcript-key={item.key} data-testid={testId} className={`flow-root px-3 py-0.5 ${matchStyle}`}>{displayedBody}</div>
           }
@@ -1797,6 +1845,7 @@ const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { re
           )
         }}
       />
+      </div>
       {!scroll.following && !isAtTranscriptEnd && (
         <div className="absolute inset-x-0 bottom-3 z-10 flex justify-center pointer-events-none">
           <button type="button" onClick={scroll.jumpToLatest} className="pointer-events-auto flex items-center gap-1 rounded-full border border-border bg-background px-3 py-1.5 text-xs text-foreground shadow-md hover:bg-muted">
