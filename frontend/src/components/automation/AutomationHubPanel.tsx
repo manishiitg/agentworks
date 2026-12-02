@@ -14,6 +14,7 @@ import { AgentInboxPanel, useAgentInboxEnabled } from '../integrations/AgentInbo
 import { WorkspaceViewIconButton } from '../workflow/WorkspaceViewIconButton'
 import { PageCard, PageTabs } from './AutomationKit'
 import { useCapabilitiesStore } from '../../stores/useCapabilitiesStore'
+import { remoteProjectConnection } from '../../utils/remoteSessions'
 
 const WorkflowScheduleRunsPanel = lazy(() => import('../scheduler/WorkflowScheduleRunsPanel'))
 const WorkflowAPITriggersView = lazy(() => import('../workflow/WorkflowAPITriggersView'))
@@ -58,7 +59,8 @@ export function AutomationHubPanel({
   const [childWebhookCounts, setChildWebhookCounts] = useState<Record<string, { active: number; paused: number }>>({})
   const localMode = useCapabilitiesStore(state => state.capabilities?.local_mode ?? false)
   const activeHost = useWorkspaceConnectionStore(state => state.activeWorkspaceId)
-  const localInteractive = localMode && activeHost === 'local'
+  const isRemoteServerProject = Boolean(productTriggerScope?.projectId && remoteProjectConnection(productTriggerScope.projectId))
+  const localInteractive = localMode && activeHost === 'local' && !isRemoteServerProject
   const crewID = entityType === 'product' && productTriggerScope?.profileId === 'work' && canManage !== false ? productTriggerScope.projectId : undefined
   useEffect(() => {
     const controller = new AbortController()
@@ -84,8 +86,8 @@ export function AutomationHubPanel({
     ...(chatContent ? ['chats' as const] : []),
     ...(['schedules' as const]),
     ...((isWorkflow || productTriggerScope?.profileId === 'work' || productTriggerScope?.profileId === 'work') ? ['conditions' as const] : []),
-    // A Crew's webhooks live on its workflow's Starts tab (owner, 19 Nov), so a Crew page has no Webhooks tab.
-    ...(!localInteractive && (entityType === 'workflow' || (productTriggerScope && productTriggerScope.profileId !== 'work')) ? ['triggers' as const] : []),
+    // Project pages also show their workflows' webhooks (owner, 2 Dec, #5396) on server projects.
+    ...(!localInteractive && (entityType === 'workflow' || Boolean(productTriggerScope)) ? ['triggers' as const] : []),
     // Functions (PLAT-357): a Crew's declared functions, or a workflow's
     // function triggers plus its assistant ask.
     ...(!localInteractive && ((entityType === 'product' && productTriggerScope) || entityType === 'workflow') ? ['functions' as const] : []),
@@ -147,8 +149,10 @@ export function AutomationHubPanel({
     onClose={() => {}}
   />
   const watchersView = <ConditionTriggersView scope={productTriggerScope ?? { profileId: 'agentworks', projectId: workflowScope?.workflowId ?? workspacePath }} refreshToken={triggersRefreshToken} onAsk={ask} canManage={canManage} embedded={crewPage} />
-  // A Crew's webhooks are its workflows' webhooks (#3286): each starts that workflow.
-  const childWebhookTotal = Object.values(childWebhookCounts).reduce((sum, count) => sum + count.active + count.paused, 0)
+  // A Crew's webhooks are its workflows' webhooks (#3286, #5396): each starts that workflow.
+  const childWebhookActive = Object.values(childWebhookCounts).reduce((sum, count) => sum + count.active, 0)
+  const childWebhookPaused = Object.values(childWebhookCounts).reduce((sum, count) => sum + count.paused, 0)
+  const childWebhookTotal = childWebhookActive + childWebhookPaused
   const productWebhooksView = (wrap: string) => entityType === 'product' && productTriggerScope ? <div className={wrap}>
     {!childrenError && children.length > 0 && childWebhookTotal === 0 && <p className="px-4 py-3 text-sm text-muted-foreground">No webhooks yet. A webhook starts this project's workflow when another app calls its web address.</p>}
     {!childrenError && children.length === 0 && <p className="px-4 py-3 text-sm text-muted-foreground">Make a workflow first: a webhook starts the project's workflow.</p>}
@@ -159,8 +163,19 @@ export function AutomationHubPanel({
 
   const askMessage = section === 'triggers' ? 'Help me set up a webhook for this project.' : section === 'conditions' ? 'Help me set up a watcher for this project.' : section === 'email' ? 'Help me with this project’s inbox.' : 'Help me set up a schedule for this project.'
   const cardTitle = ({ schedules: ['Schedules', crewPage ? 'Runs at set times, like every morning at 9.' : undefined], triggers: ['Webhooks', 'Another app starts this by calling a web address.'], conditions: ['Watchers', 'Runs when something happens, like a new email, a changed web page or a new row. It keeps checking for you.'], email: ['Inbox', 'Email sent to this project starts a chat.'] } as Record<string, [string, string | undefined]>)[section]
-  // On a Crew page each tab's content sits in one card with its own Ask (owner-approved mock, 8 Nov).
-  const inCard = (content: ReactNode) => crewPage && cardTitle ? <div key={section} className="h-full overflow-y-auto p-4"><PageCard title={cardTitle[0]} hint={cardTitle[1]} onAsk={canManage === false ? undefined : () => ask(askMessage)} onRefresh={refreshAction?.run} refreshLabel={refreshAction?.label} refreshing={refreshAction?.spinning} action={section === 'schedules' && schedulesStatus ? <ScheduleStatusPills status={schedulesStatus} /> : undefined}><Suspense fallback={<p className="px-4 py-3 text-sm text-muted-foreground">Loading {cardTitle[0].toLowerCase()}…</p>}>{content}</Suspense></PageCard></div> : content
+  // On a Crew page each tab's content sits in one card with its own Ask (owner-approved mock, 8 Nov & 2 Dec #5396).
+  // Status pills render in `below` so a narrow right pane never squeezes the card title or hint.
+  const cardBelow = section === 'schedules' && schedulesStatus
+    ? <ScheduleStatusPills status={schedulesStatus} />
+    : section === 'triggers' && childWebhookTotal > 0
+      ? <>
+          <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/10 px-2.5 py-0.5 text-xs font-medium text-emerald-600 dark:text-emerald-400">
+            <span className="h-1.5 w-1.5 rounded-full bg-current" aria-hidden="true" />{childWebhookActive} active
+          </span>
+          {childWebhookPaused > 0 && <span className="rounded-full bg-amber-500/10 px-2.5 py-0.5 text-xs font-medium text-amber-700 dark:text-amber-300">{childWebhookPaused} off</span>}
+        </>
+      : undefined
+  const inCard = (content: ReactNode) => crewPage && cardTitle ? <div key={section} className="h-full overflow-y-auto p-4"><PageCard title={cardTitle[0]} hint={cardTitle[1]} onAsk={canManage === false ? undefined : () => ask(askMessage)} onRefresh={refreshAction?.run} refreshLabel={refreshAction?.label} refreshing={refreshAction?.spinning} below={cardBelow}><Suspense fallback={<p className="px-4 py-3 text-sm text-muted-foreground">Loading {cardTitle[0].toLowerCase()}…</p>}>{content}</Suspense></PageCard></div> : content
 
   return (
     <div
@@ -183,7 +198,7 @@ export function AutomationHubPanel({
       />}
 
       {crewPage && <div className="shrink-0 px-3 pt-3"><PageTabs label="Automations" value={section} onChange={setSection} onBack={onBack}
-        tabs={([['schedules', 'Schedules', 'when it runs'], ['conditions', 'Watchers', 'when something happens'], ['email', 'Inbox', 'mail it gets']] as const)
+        tabs={([['schedules', 'Schedules', 'when it runs'], ['conditions', 'Watchers', 'when something happens'], ['triggers', 'Webhooks', 'when another app calls'], ['email', 'Inbox', 'mail it gets']] as const)
           .filter(([id]) => availableSections.has(id)).map(([id, label, hint]) => ({ id, label, hint }))} /></div>}
       <div className="min-h-0 flex-1 overflow-hidden">
         <Suspense fallback={<div className="p-4 text-sm text-muted-foreground">Loading…</div>}>
