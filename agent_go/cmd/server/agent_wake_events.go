@@ -31,6 +31,32 @@ func agentWakeClaims(ctx context.Context, claims *UserClaims) (*UserClaims, erro
 // live; a revoked family or a removed child grant cannot authorize a hint.
 // This never authorizes a body read, receipt, inspect or attachment.
 func agentWakeReceiver(ctx context.Context, live *UserClaims, a namedMessageAgent) *UserClaims {
+	return agentWakeReceiverIn(ctx, live, a, nil)
+}
+
+// wakeConnectionLookups keeps one scan's sign-in lookups: a login's attached chats share its connection, so a scan
+// over thousands of names reads each connection once instead of once per name (one open of the sign-in store and two
+// queries each). It lives for one scan only, so a sign-out or revoked grant still ends the next scan.
+type wakeConnectionLookups map[string]wakeConnectionLookup
+
+type wakeConnectionLookup struct {
+	claims *UserClaims
+	err    error
+}
+
+func (m wakeConnectionLookups) claims(ctx context.Context, id string) (*UserClaims, error) {
+	if m == nil {
+		return agentMessageConnectionClaims(ctx, id)
+	}
+	if got, ok := m[id]; ok {
+		return got.claims, got.err
+	}
+	c, err := agentMessageConnectionClaims(ctx, id)
+	m[id] = wakeConnectionLookup{claims: c, err: err}
+	return c, err
+}
+
+func agentWakeReceiverIn(ctx context.Context, live *UserClaims, a namedMessageAgent, lookups wakeConnectionLookups) *UserClaims {
 	if a.UserID != live.UserID {
 		return nil
 	}
@@ -45,7 +71,7 @@ func agentWakeReceiver(ctx context.Context, live *UserClaims, a namedMessageAgen
 		return nil
 	}
 	if a.Attachment != nil {
-		receiver, err := agentMessageConnectionClaims(ctx, a.Attachment.ConnectionID)
+		receiver, err := lookups.claims(ctx, a.Attachment.ConnectionID)
 		if err == nil && namedAgentConnectionAllowed(a, receiver) && namedAgentOperationAllowed(receiver, false) {
 			return receiver
 		}
@@ -58,7 +84,7 @@ func agentWakeReceiver(ctx context.Context, live *UserClaims, a namedMessageAgen
 		if !strings.HasPrefix(id, "oauth-") {
 			continue
 		}
-		receiver, err := agentMessageConnectionClaims(ctx, id)
+		receiver, err := lookups.claims(ctx, id)
 		if err == nil && receiver.AccessToken.BoundAgentID == a.ID && receiver.AccessToken.BoundAgentName == a.Name && namedAgentConnectionAllowed(a, receiver) && namedAgentOperationAllowed(receiver, false) {
 			return receiver
 		}
@@ -137,6 +163,7 @@ func (api *StreamingAPI) handleAgentWakeEvents(w http.ResponseWriter, r *http.Re
 		if err != nil {
 			return
 		}
+		lookups := wakeConnectionLookups{}
 		if connection, e := appAgentLoginID(live); e == nil {
 			current := map[string]bool{}
 			for _, a := range store.Agents {
@@ -176,7 +203,7 @@ func (api *StreamingAPI) handleAgentWakeEvents(w http.ResponseWriter, r *http.Re
 			// reachable ("Wakes now") instead of Offline while this stream is open (#5194).
 			current := map[string]bool{}
 			for _, a := range store.Agents {
-				if a.UserID != live.UserID || a.Hosted != nil || a.Attachment == nil || !agentWakeStreamRoute(a.Attachment.DeliveryRoute) || agentWakeReceiver(r.Context(), live, a) == nil {
+				if a.UserID != live.UserID || a.Hosted != nil || a.Attachment == nil || !agentWakeStreamRoute(a.Attachment.DeliveryRoute) || agentWakeReceiverIn(r.Context(), live, a, lookups) == nil {
 					continue
 				}
 				current[a.ID] = true
@@ -245,7 +272,7 @@ func (api *StreamingAPI) handleAgentWakeEvents(w http.ResponseWriter, r *http.Re
 				}
 				receiver, checked := receivers[a.ID]
 				if !checked {
-					receiver = agentWakeReceiver(r.Context(), live, a)
+					receiver = agentWakeReceiverIn(r.Context(), live, a, lookups)
 					receivers[a.ID] = receiver
 				}
 				if receiver == nil {
@@ -293,7 +320,7 @@ func (api *StreamingAPI) handleAgentWakeEvents(w http.ResponseWriter, r *http.Re
 			log.Printf("[AGENT_WAKE] agent=%s attachment=%s sequence=%d", id, attachment, sequence)
 		}
 		if time.Since(scanStarted) >= 250*time.Millisecond && time.Since(lastScanLog) >= time.Minute {
-			log.Printf("[AGENT_WAKE] event=slow_scan agents=%d conversations=%d elapsed=%s", len(agents), len(store.Conversations), time.Since(scanStarted))
+			log.Printf("[AGENT_WAKE] event=slow_scan agents=%d conversations=%d connections=%d elapsed=%s", len(agents), len(store.Conversations), len(lookups), time.Since(scanStarted))
 			lastScanLog = time.Now()
 		}
 		select {
