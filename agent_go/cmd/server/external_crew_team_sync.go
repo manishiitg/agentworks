@@ -169,7 +169,7 @@ func (api *StreamingAPI) externalCrewTeamSyncCall(w http.ResponseWriter, r *http
 		api.handleCrewTeamCatchUp(w, mux.SetURLVars(req.WithContext(context.WithValue(r.Context(), UserContextKey, claims)), map[string]string{"project": project}))
 		return
 	case "ask_team":
-		askReq := map[string]any{"action": "ask"}
+		askReq := map[string]any{"action": "ask", "compact": true}
 		if b, ok := args["cancel"].(bool); ok && b {
 			askReq["action"] = "cancel"
 		}

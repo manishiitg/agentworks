@@ -71,6 +71,7 @@ type crewTeamAskTeamRequest struct {
 	Action   string `json:"action,omitempty"` // "ask" (default) | "cancel"
 	Question string `json:"question,omitempty"`
 	Writer   string `json:"writer,omitempty"`
+	Compact  bool   `json:"compact,omitempty"` // an agent's chat: leave out the writer picker and the writer prompt
 }
 
 type crewTeamAskWholeChatAgent struct {
@@ -151,6 +152,11 @@ func (api *StreamingAPI) handleCrewTeamAskTeam(w http.ResponseWriter, r *http.Re
 	if action == "" {
 		action = "ask"
 	}
+	if req.Compact {
+		cw := &crewTeamChatCompactWriter{ResponseWriter: w}
+		defer cw.flush()
+		w = cw
+	}
 
 	switch action {
 	case "cancel":
@@ -168,8 +174,16 @@ func (api *StreamingAPI) handleCrewTeamAskTeam(w http.ResponseWriter, r *http.Re
 				return
 			}
 			if view.Ask.Status == "writing" {
-				view.Next = "Still waiting for " + firstNonEmptyTrimmed(view.Ask.WriterName, "your agent") + " to answer. Check again in a few seconds."
+				view.Next = crewTeamAskWaitingNext(view.Ask)
 			}
+			externalJSON(w, view)
+			return
+		}
+		// The same question while it is still being answered returns that ask: before 2 Dec a second call (as the
+		// reply told the agent to do) started another ask to the now-busy writer.
+		if view := api.buildCrewTeamAskTeamView(t, people, claims.UserID); view.Ask != nil && view.Ask.Status == "writing" && strings.EqualFold(strings.TrimSpace(view.Ask.Question), crewTeamClip(question, crewTeamAskMaxQuestionRunes)) {
+			log.Printf("[TEAM_CATCH_UP] project=%s viewer=%s ask=%s event=ask_team_returned reason=same_question_in_progress", project, claims.UserID, view.Ask.ID)
+			view.Next = crewTeamAskWaitingNext(view.Ask)
 			externalJSON(w, view)
 			return
 		}
@@ -189,7 +203,7 @@ func (api *StreamingAPI) handleCrewTeamAskTeam(w http.ResponseWriter, r *http.Re
 		if view.Ask != nil {
 			switch view.Ask.Status {
 			case "writing":
-				view.Next = "Asking " + firstNonEmptyTrimmed(view.Ask.WriterName, "your agent") + ". Check again in a few seconds for the answer."
+				view.Next = crewTeamAskWaitingNext(view.Ask)
 			case "refused":
 				view.Next = "Share one of your own agents in Team > Agents so your agent can answer Ask the team questions."
 			}
@@ -200,6 +214,11 @@ func (api *StreamingAPI) handleCrewTeamAskTeam(w http.ResponseWriter, r *http.Re
 	default:
 		externalError(w, http.StatusBadRequest, "invalid_action", "action must be ask or cancel")
 	}
+}
+
+// crewTeamAskWaitingNext tells the caller how to read the answer without asking again.
+func crewTeamAskWaitingNext(a *crewTeamAskTeamRun) string {
+	return firstNonEmptyTrimmed(a.WriterName, "Your agent") + " is answering. In a few seconds call ask_team with no question to read the answer."
 }
 
 func (api *StreamingAPI) cancelCrewTeamAskTeam(ctx context.Context, claims *UserClaims, project string) {

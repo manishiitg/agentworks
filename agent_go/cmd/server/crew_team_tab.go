@@ -43,8 +43,8 @@ type crewTeamTabReply struct {
 	// applies it when it syncs (crew_team_apply.go). CanSwitch: the Team on/off switch, the Crew's main owner only
 	// (owner, 5 Nov).
 	CanSwitch bool `json:"can_switch"`
-	// AgentsLine is the Agents card's line: new agents start Only me (owner, 26 Nov: each agent's switch is the only
-	// control), and Always on for the owner of a Mac Crew.
+	// AgentsLine is the Agents card's line: new agents start shared with the Team, chat Summaries only (owner, 1 Dec,
+	// #5242), and Always on for the owner of a Mac Crew.
 	AgentsLine string `json:"agents_line,omitempty"`
 	CanLeave   bool   `json:"can_leave"`
 	// LeaveConfirm is the line shown in place after Leave this Team is clicked, before the leave is sent.
@@ -652,7 +652,7 @@ func crewTeamCopyState(b crewTeamLocal) (string, bool) {
 }
 
 // New-agent sharing follows the existing Team registry policy.
-const crewTeamAgentsLine = "New agents are only yours; share one to let teammates ask it and see its chat."
+const crewTeamAgentsLine = "New agents are shared with the Team: teammates can ask them, and see only summaries of their chat. Set one to Only me in its row."
 
 // crewTeamJoinedSharing gives a server project's own agents (its Team off) the sharing they have in the first Team that
 // has the project in its Users, the same rows that Team's Share card changes, and names that Team. "" when there is none.

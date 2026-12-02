@@ -117,6 +117,11 @@ func (api *StreamingAPI) handleCrewTeamCatchUp(w http.ResponseWriter, r *http.Re
 	if action == "" {
 		action = "start"
 	}
+	if action == "chat_catch_up" {
+		cw := &crewTeamChatCompactWriter{ResponseWriter: w}
+		defer cw.flush()
+		w = cw
+	}
 
 	switch action {
 	case "cancel":
