@@ -105,22 +105,27 @@ export function relativeTime(value?: string): string {
  * up to two plain detail lines, one action and a chevron; a row opens in place. Every line is written by the server.
  */
 
-/** A page card: title, one hint line and Ask (which posts the request into the Crew chat). */
-export function PageCard({ title, hint, onAsk, onRefresh, refreshLabel = 'Refresh', refreshing, action, children, testId }: {
+/** A page card: title, one hint line, optional status row (`below`), and Ask (which posts the request into the Crew chat). */
+export function PageCard({ title, hint, onAsk, onRefresh, refreshLabel = 'Refresh', refreshing, action, below, children, testId }: {
   title: string; hint?: ReactNode; onAsk?: () => void | Promise<void>; onRefresh?: () => void; refreshLabel?: string; refreshing?: boolean
-  action?: ReactNode; children: ReactNode; testId?: string
+  action?: ReactNode; below?: ReactNode; children: ReactNode; testId?: string
 }) {
   return <section aria-label={title} data-testid={testId} className="min-w-0 overflow-hidden rounded-xl border border-border bg-card">
-    <div className="flex items-start gap-2 px-4 pt-3 pb-2">
-      <div className="min-w-0 flex-1">
-        <h3 className="text-sm font-semibold">{title}</h3>
-        {hint && <p className="text-xs text-muted-foreground">{hint}</p>}
+    <div className="space-y-2 px-4 pt-3 pb-2.5">
+      <div className="flex flex-wrap items-start gap-2">
+        <div className="min-w-[8rem] flex-1">
+          <h3 className="text-sm font-semibold">{title}</h3>
+          {hint && <p className="text-xs text-muted-foreground">{hint}</p>}
+        </div>
+        {(action || onRefresh || onAsk) && <div className="flex shrink-0 items-center gap-2">
+          {action}
+          {onRefresh && <button type="button" aria-label={refreshLabel} title={refreshLabel} onClick={onRefresh} className="grid h-6 w-6 shrink-0 place-items-center rounded-full border border-border text-muted-foreground hover:bg-muted hover:text-foreground">
+            <RefreshCw className={`h-3 w-3 ${refreshing ? 'animate-spin' : ''}`} aria-hidden="true" />
+          </button>}
+          {onAsk && <button type="button" onClick={() => void onAsk()} className="shrink-0 rounded-full border border-border px-3 py-0.5 text-xs hover:bg-muted">Ask</button>}
+        </div>}
       </div>
-      {action}
-      {onRefresh && <button type="button" aria-label={refreshLabel} title={refreshLabel} onClick={onRefresh} className="grid h-6 w-6 shrink-0 place-items-center rounded-full border border-border text-muted-foreground hover:bg-muted hover:text-foreground">
-        <RefreshCw className={`h-3 w-3 ${refreshing ? 'animate-spin' : ''}`} aria-hidden="true" />
-      </button>}
-      {onAsk && <button type="button" onClick={() => void onAsk()} className="shrink-0 rounded-full border border-border px-3 py-0.5 text-xs hover:bg-muted">Ask</button>}
+      {below && <div className="flex flex-wrap items-center gap-1.5">{below}</div>}
     </div>
     {children != null && children !== false && <div className="divide-y divide-border border-t border-border">{children}</div>}
   </section>
