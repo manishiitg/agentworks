@@ -29,11 +29,11 @@ func TestChatRulesLiveInThePromptNotTheMessage(t *testing.T) {
 	if line := chatReplyStylePrompt(ProductAgentIdentity{ReplyStyle: "Learning"}); !strings.Contains(line, "Teach as you go") {
 		t.Fatalf("the style is a prompt line, got %q", line)
 	}
-	if line := chatReplyStylePrompt(ProductAgentIdentity{NextSteps: "off", UnrelatedTask: "here"}); line != "" {
-		t.Fatalf("Default style with card and unrelated-ask off adds nothing to the prompt, got %q", line)
+	if line := chatReplyStylePrompt(ProductAgentIdentity{NextSteps: "off", UnrelatedTask: "here", TrackStepsOff: true}); line != "" {
+		t.Fatalf("Default style with card, unrelated-ask and Track steps off adds nothing to the prompt, got %q", line)
 	}
-	if line := chatReplyStylePrompt(ProductAgentIdentity{}); !strings.Contains(line, "```next") || !strings.Contains(line, "Plan first") || !strings.Contains(line, "ask whether to open a new tab") {
-		t.Fatalf("new chats default to Ask me, Summary and next steps, and Suggest Goal or Plan first, got %q", line)
+	if line := chatReplyStylePrompt(ProductAgentIdentity{}); !strings.Contains(line, "```next") || !strings.Contains(line, "Plan first") || !strings.Contains(line, "ask whether to open a new tab") || !strings.Contains(line, "Track steps") {
+		t.Fatalf("new chats default to Ask me, Summary and next steps, Suggest Goal or Plan first and Track steps, got %q", line)
 	}
 }
 
@@ -65,7 +65,7 @@ func TestChatUnrelatedTaskDefaultsToAsk(t *testing.T) {
 	if line := chatReplyStylePrompt(ProductAgentIdentity{UnrelatedTask: "new_tab"}); !strings.Contains(line, "open a new tab") || !strings.Contains(line, "`sessions` action=open") {
 		t.Fatalf("new_tab is a prompt line naming how to open the tab, got %q", line)
 	}
-	if line := chatReplyStylePrompt(ProductAgentIdentity{UnrelatedTask: "here", NextSteps: "off"}); line != "" {
+	if line := chatReplyStylePrompt(ProductAgentIdentity{UnrelatedTask: "here", NextSteps: "off", TrackStepsOff: true}); line != "" {
 		t.Fatalf("here with card off adds nothing to the prompt, got %q", line)
 	}
 	if _, err := normalizeChatUnrelatedTask("sometimes"); err == nil {
@@ -131,6 +131,10 @@ func TestChatRepliesArePerPersonWithGoalPlanSwitch(t *testing.T) {
 	}
 	if back := pref.changed(true, chatA, chatRepliesChange{GoalPlan: &on}); back.GoalPlanOff {
 		t.Fatal("Suggest Goal or Plan first turns back on")
+	}
+	// Track steps is the person's switch like the others: off drops its prompt line and shows unchecked.
+	if steps := pref.changed(true, chatA, chatRepliesChange{TrackSteps: &off}); !steps.TrackStepsOff || strings.Contains(chatReplyStylePrompt(steps.applyTo(chatA)), "Track steps") || chatRepliesViewFor(steps.applyTo(chatA)).TrackSteps {
+		t.Fatalf("Track steps off is saved, leaves the prompt and shows off, got %+v", steps)
 	}
 	prompt := chatReplyStylePrompt(chatB)
 	if !strings.Contains(prompt, "```next") || strings.Contains(prompt, "Plan first") {

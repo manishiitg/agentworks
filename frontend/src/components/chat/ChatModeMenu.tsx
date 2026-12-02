@@ -174,7 +174,7 @@ export function ChatModeMenu({ sessionId, projectId, plan, planReady, onPlanTogg
     setSaving(true)
     try { await changeChatContext(sessionId, { access_mode: id as ChatAccessMode }) } finally { setSaving(false) }
   }
-  const saveReplies = async (change: { reply_style?: ChatReplyStyle; next_steps?: boolean; unrelated_task?: ChatUnrelatedTask; goal_plan?: boolean }) => {
+  const saveReplies = async (change: { reply_style?: ChatReplyStyle; next_steps?: boolean; unrelated_task?: ChatUnrelatedTask; goal_plan?: boolean; track_steps?: boolean }) => {
     if (!sessionId) return
     setSaving(true)
     try { await changeChatContext(sessionId, change) } finally { setSaving(false) }
@@ -371,6 +371,14 @@ export function ChatModeMenu({ sessionId, projectId, plan, planReady, onPlanTogg
             <span className="min-w-0 flex-1">
               <span className="block">Suggest Goal or Plan first</span>
               <span className="block text-xs text-muted-foreground">For big work, the answers can start a goal or a plan first.</span>
+            </span>
+            <Menu.ItemIndicator className="pt-0.5"><Check className="h-3.5 w-3.5" aria-hidden="true" /></Menu.ItemIndicator>
+          </Menu.CheckboxItem>}
+          {replies.track_steps !== undefined && <Menu.CheckboxItem className={`${menuRowClass} items-start`} checked={replies.track_steps} disabled={saving} data-testid="chat-track-steps"
+            onSelect={event => event.preventDefault()} onCheckedChange={checked => void saveReplies({ track_steps: checked === true })}>
+            <span className="min-w-0 flex-1">
+              <span className="block">Track steps</span>
+              <span className="block text-xs text-muted-foreground">For longer work, the agent keeps a to-do list you can follow above the message box.</span>
             </span>
             <Menu.ItemIndicator className="pt-0.5"><Check className="h-3.5 w-3.5" aria-hidden="true" /></Menu.ItemIndicator>
           </Menu.CheckboxItem>}

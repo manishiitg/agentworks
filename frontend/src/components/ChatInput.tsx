@@ -158,6 +158,8 @@ import { proxyCrewFileClient, sharedCrewFileClient } from '../products/work/shar
 import { changeChatContext, chatSendMessageEvent } from '../products/work/ChatContextItems'
 import { ChatModeMenu, composerKeyHint, SendWithLimitMenu } from './chat/ChatModeMenu'
 import { PlanModeBanner, PlanReadyBar } from './chat/PlanModeControls'
+import { TodoBar } from './chat/TodoBar'
+import { TODO_CONTINUE_MESSAGE } from '../utils/todoBar'
 import { useChatContextView } from '../products/work/useChatContextView'
 import { ContextRing } from './chat/ContextRing'
 import { TID } from '../testids'
@@ -3284,6 +3286,8 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
           {activeTabId && <BtwPanel tabId={activeTabId} onAddToChat={text => { void routeSubmit(text, 'queue') }} />}
           {activeTabId && <LimitsPanel tabId={activeTabId} busy={isTurnInFlight} />}
           {activeTabId && <SecondOpinionPanel tabId={activeTabId} workspacePath={agentProfileWorkspace || ''} onAddToChat={text => { void routeSubmit(text, 'queue') }} />}
+          {tabSessionId && activeTabId && <TodoBar key={tabSessionId} sessionId={tabSessionId} busy={isTurnInFlight}
+            onContinue={isViewOnly ? undefined : () => { void onSubmit(TODO_CONTINUE_MESSAGE, { sourceTabId: activeTabId, deliveryMode: 'steer', submissionId: randomUUID() }) }} />}
           {nextSteps.steps && activeTabId && <NextStepsSlot tabId={activeTabId}><NextStepsCard steps={nextSteps.steps} shortcut={composerIdle} onDismiss={nextSteps.dismiss} modes={nextModes} onPick={pickNextOption} onTurnOff={tabSessionId ? () => { void changeChatContext(tabSessionId, { next_steps: false }) } : undefined} onTurnOn={tabSessionId ? () => { void changeChatContext(tabSessionId, { next_steps: true }) } : undefined} /></NextStepsSlot>}
           <div ref={setMicBannerHost} className="empty:hidden" />
           {requestedSkillId && <div className="mx-3 my-1 flex items-center gap-2 text-xs">

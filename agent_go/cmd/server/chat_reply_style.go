@@ -59,6 +59,10 @@ func normalizeChatUnrelatedTask(value string) (string, error) {
 	return "", fmt.Errorf("unrelated_task must be one of %s", strings.Join(chatUnrelatedTaskChoices, ", "))
 }
 
+// chatTrackStepsPrompt is Track steps (owner, 2 Dec, like Claude Code's to-do list): every coding app has its own
+// to-do or plan tool, whose list the chat pins above the message box (TodoBar.tsx). On unless turned off.
+const chatTrackStepsPrompt = "\n\nTrack steps (the person's choice): for work with 3 or more steps, keep a to-do list with your app's own to-do or plan tool. Write the steps before starting, keep one in progress, mark each done as soon as it is, and add steps you discover. Skip it for quick questions."
+
 const chatRepliesMarker = "⚙️ Chat settings:"
 
 func normalizeChatReplyStyle(value string) (string, error) {
@@ -82,6 +86,8 @@ type chatRepliesView struct {
 	UnrelatedTasks []string `json:"unrelated_tasks"`
 	// GoalPlan lets the card suggest Start as goal and Plan first for big work.
 	GoalPlan bool `json:"goal_plan"`
+	// TrackSteps asks the agent to keep a to-do list for longer work, shown above the message box.
+	TrackSteps bool `json:"track_steps"`
 }
 
 func chatRepliesViewFor(identity ProductAgentIdentity) *chatRepliesView {
@@ -93,7 +99,7 @@ func chatRepliesViewFor(identity ProductAgentIdentity) *chatRepliesView {
 	if unrelated == "" {
 		unrelated = "ask"
 	}
-	return &chatRepliesView{Style: style, Styles: chatReplyStyles, NextSteps: chatNextStepsOn(identity), UnrelatedTask: unrelated, UnrelatedTasks: chatUnrelatedTaskChoices, GoalPlan: !identity.GoalPlanOff}
+	return &chatRepliesView{Style: style, Styles: chatReplyStyles, NextSteps: chatNextStepsOn(identity), UnrelatedTask: unrelated, UnrelatedTasks: chatUnrelatedTaskChoices, GoalPlan: !identity.GoalPlanOff, TrackSteps: !identity.TrackStepsOff}
 }
 
 // setChatReplies saves a Replies change as the person's own setting for all their chats and answers with the chat
@@ -135,6 +141,9 @@ func chatReplyStylePrompt(identity ProductAgentIdentity) string {
 		out += chatUnrelatedNewTabPrompt
 	case "ask":
 		out += chatUnrelatedAskPrompt
+	}
+	if !identity.TrackStepsOff {
+		out += chatTrackStepsPrompt
 	}
 	if chatNextStepsOn(identity) {
 		note := chatNextStepsNote
