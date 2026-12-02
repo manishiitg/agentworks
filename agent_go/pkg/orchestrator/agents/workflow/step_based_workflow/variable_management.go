@@ -5,26 +5,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
-	"time"
 
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/orchestrator"
-	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/orchestrator/events"
-	baseevents "github.com/manishiitg/mcpagent/events"
 )
-
-// VariablesExtractedEvent represents the event when variables are extracted from objective
-type VariablesExtractedEvent struct {
-	baseevents.BaseEventData
-	Variables          []Variable `json:"variables"`
-	TemplatedObjective string     `json:"templated_objective"`
-	WorkspacePath      string     `json:"workspace_path"`       // Workspace path for file operations (required)
-	RunFolder          string     `json:"run_folder,omitempty"` // Run folder name for run-specific configs
-}
-
-// GetEventType returns the event type for VariablesExtractedEvent
-func (e *VariablesExtractedEvent) GetEventType() baseevents.EventType {
-	return events.VariablesExtracted
-}
 
 // VariableManager manages variable extraction and state independently from controller
 type VariableManager struct {
@@ -77,45 +60,6 @@ func (vm *VariableManager) checkExistingVariables(ctx context.Context, variables
 // createVariableExtractionAgent, ExtractVariablesOnly, emitVariablesExtractedEvent) have been
 // removed. Variable extraction is now handled by planning agent tools (extract_variables, update_variable).
 
-// LoadVariableValues loads variable values from variables.json file
-// Public method that accepts BaseOrchestrator, workspacePath, and runWorkspacePath as parameters
-func LoadVariableValues(ctx context.Context, bo *orchestrator.BaseOrchestrator, workspacePath, runWorkspacePath string) (map[string]string, error) {
-	// Try to load from run folder first (run-specific variables), then fallback to workspace default
-	runVariablesPath := fmt.Sprintf("%s/variables/variables.json", runWorkspacePath)
-	workspaceVariablesPath := fmt.Sprintf("%s/variables/variables.json", workspacePath)
-
-	var variablesContent string
-	var err error
-
-	// Try run folder first
-	variablesContent, err = bo.ReadWorkspaceFile(ctx, runVariablesPath)
-	if err != nil {
-		// Fallback to workspace folder
-		variablesContent, err = bo.ReadWorkspaceFile(ctx, workspaceVariablesPath)
-		if err != nil {
-			return nil, fmt.Errorf("failed to read variables.json from both locations: %w", err)
-		}
-		bo.GetLogger().Info(fmt.Sprintf("📁 Loaded variables from workspace folder: %s", workspaceVariablesPath))
-	} else {
-		bo.GetLogger().Info(fmt.Sprintf("📁 Loaded variables from runs folder: %s", runVariablesPath))
-	}
-
-	// Parse variables.json to get current values
-	var manifest VariablesManifest
-	if err := json.Unmarshal([]byte(variablesContent), &manifest); err != nil {
-		return nil, fmt.Errorf("failed to parse variables.json: %w", err)
-	}
-
-	// Load values into the variableValues map
-	variableValues := make(map[string]string)
-	for _, variable := range manifest.Variables {
-		variableValues[variable.Name] = variable.Value
-	}
-
-	bo.GetLogger().Info(fmt.Sprintf("✅ Loaded variable values from variables.json: %d variables", len(variableValues)))
-	return variableValues, nil
-}
-
 // MergeGroupWithDefaults returns a merged variable map: manifest defaults first,
 // then group overrides on top. Variables defined in the manifest but absent from
 // the group (e.g. shared sheet IDs) get their default value automatically.
@@ -132,31 +76,6 @@ func MergeGroupWithDefaults(manifest *VariablesManifest, groupValues map[string]
 		merged[k] = v
 	}
 	return merged
-}
-
-// SyncVariablesToWorkspaceEnv merges a partial variable update as VAR_* entries.
-// Fully resolved groups use SyncGroupVariablesToWorkspaceEnv instead.
-func SyncVariablesToWorkspaceEnv(bo *orchestrator.BaseOrchestrator, variableValues map[string]string) {
-	if bo == nil || len(variableValues) == 0 {
-		return
-	}
-	// Record them on the orchestrator FIRST, so they are restored if the env map
-	// is later replaced. Writing only into the live map below is what let a
-	// workflow lose every VAR_* to initialization order.
-	bo.SetWorkspaceVariables(variableValues)
-
-	envRef := bo.GetWorkspaceEnvRef()
-	if envRef == nil {
-		return
-	}
-	keys := make([]string, 0, len(variableValues))
-	bo.LockWorkspaceEnv()
-	for k, v := range variableValues {
-		envRef["VAR_"+k] = v
-		keys = append(keys, "VAR_"+k)
-	}
-	bo.UnlockWorkspaceEnv()
-	bo.GetLogger().Info(fmt.Sprintf("[VARIABLES] Synced %d variable values as VAR_* env vars: %v", len(variableValues), keys))
 }
 
 // SyncGroupVariablesToWorkspaceEnv replaces the complete resolved group. A
@@ -285,40 +204,3 @@ func FormatVariableValues(manifest *VariablesManifest, variableValues map[string
 	return builder.String()
 }
 
-// EmitVariablesExtractedEvent emits an event when variables are extracted from objective
-// Public method that accepts BaseOrchestrator and other parameters
-func EmitVariablesExtractedEvent(ctx context.Context, bo *orchestrator.BaseOrchestrator, variables []Variable, templatedObjective, runFolder, workspacePath string) {
-	if bo.GetContextAwareBridge() == nil {
-		return
-	}
-
-	// Create event data
-	eventData := &VariablesExtractedEvent{
-		BaseEventData: baseevents.BaseEventData{
-			Timestamp: time.Now(),
-		},
-		Variables:          variables,
-		TemplatedObjective: templatedObjective,
-		WorkspacePath:      workspacePath,
-		RunFolder:          runFolder,
-	}
-
-	// Create unified event wrapper
-	unifiedEvent := &baseevents.AgentEvent{
-		Type:      events.VariablesExtracted,
-		Timestamp: time.Now(),
-		Data:      eventData,
-	}
-
-	// Emit through the context-aware bridge
-	bridge := bo.GetContextAwareBridge()
-	if err := bridge.HandleEvent(ctx, unifiedEvent); err != nil {
-		bo.GetLogger().Warn(fmt.Sprintf("⚠️ Failed to emit variables extracted event: %v", err))
-	} else {
-		bo.GetLogger().Info(fmt.Sprintf("✅ Emitted variables extracted event: %d variables", len(variables)))
-	}
-}
-
-// NOTE: ExtractVariablesOnly and emitVariablesExtractedEvent (private method) have been removed.
-// Variable extraction is now handled by planning agent tools (extract_variables, update_variable).
-// The public EmitVariablesExtractedEvent function is kept below for backward compatibility.

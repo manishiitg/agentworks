@@ -4,8 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -14,36 +12,6 @@ import (
 	workspacepkg "github.com/manishiitg/coding-agent-loop/agent_go/pkg/workspace"
 	loggerv2 "github.com/manishiitg/mcpagent/logger/v2"
 )
-
-func TestPlanMutationWriteAccessDoesNotUnblockGeneralFileWrites(t *testing.T) {
-	const sessionID = "plan-mutation-write-access"
-	const planPath = "Workflow/demo/planning/plan.json"
-	workspacepkg.SetSessionFolderGuard(sessionID, []string{"Workflow/demo"}, []string{"Workflow/demo"})
-	workspacepkg.SetSessionFolderGuardBlockedWritePaths(sessionID, []string{"Workflow/demo/planning"})
-	defer workspacepkg.ClearSessionShellConfig(sessionID)
-
-	client := workspacepkg.NewClient("http://unused")
-	ctx := context.WithValue(context.Background(), common.ChatSessionIDKey, sessionID)
-	if err := client.ValidatePathWithContext(ctx, planPath, true); err == nil {
-		t.Fatal("ordinary file write unexpectedly reached the guarded plan")
-	}
-
-	called := false
-	writeFile := withPlanMutationWriteAccess("Workflow/demo", func(callCtx context.Context, path, _ string) error {
-		called = true
-		return client.ValidatePathWithContext(callCtx, path, true)
-	})
-	if err := writeFile(ctx, planPath, `{}`); err != nil {
-		t.Fatalf("dedicated plan mutation write was blocked: %v", err)
-	}
-	if !called {
-		t.Fatal("plan mutation write callback was not called")
-	}
-
-	if err := client.ValidatePathWithContext(ctx, planPath, true); err == nil || !strings.Contains(err.Error(), "blocked for writes") {
-		t.Fatalf("plan capability leaked back into the caller context: %v", err)
-	}
-}
 
 func TestPlanningFileMutationWriteAccessIsExact(t *testing.T) {
 	const (
@@ -103,7 +71,7 @@ func TestWritePlanChangelogEntryUsesManagedFileAccess(t *testing.T) {
 	ctx := context.WithValue(context.Background(), common.ChatSessionIDKey, sessionID)
 	ctx = context.WithValue(ctx, common.UserIDKey, "user-123")
 	ctx = context.WithValue(ctx, common.UsernameKey, "erin")
-	ctx = withPlanChangeOrigin(ctx, "workflow-builder")
+	ctx = WithWorkflowSettingsOrigin(ctx, "user-123", "erin")
 	wrote := false
 	var written string
 	err := writePlanChangelogEntry(
@@ -134,7 +102,7 @@ func TestWritePlanChangelogEntryUsesManagedFileAccess(t *testing.T) {
 	if len(changelog.Entries) != 1 || changelog.Entries[0].ChangeID == "" {
 		t.Fatalf("missing stable change identity: %+v", changelog.Entries)
 	}
-	if changelog.Entries[0].Origin.Type != "user_chat" || changelog.Entries[0].Origin.SessionID != sessionID {
+	if changelog.Entries[0].Origin.Type != "user_action" {
 		t.Fatalf("origin = %+v", changelog.Entries[0].Origin)
 	}
 	if changelog.Entries[0].Origin.UserID != "user-123" || changelog.Entries[0].Origin.Username != "erin" {
@@ -145,45 +113,3 @@ func TestWritePlanChangelogEntryUsesManagedFileAccess(t *testing.T) {
 	}
 }
 
-func TestParsePlanDependencySurfaceReviewsRequiresEverySurface(t *testing.T) {
-	complete := map[string]interface{}{}
-	for _, surface := range requiredPlanDependencySurfaces {
-		complete[surface] = map[string]interface{}{
-			"disposition": "already_compatible",
-			"evidence":    []interface{}{"checked the canonical consumer"},
-		}
-	}
-	got, err := parsePlanDependencySurfaceReviews(complete)
-	if err != nil || len(got) != len(requiredPlanDependencySurfaces) {
-		t.Fatalf("complete surface review rejected: reviews=%+v err=%v", got, err)
-	}
-	delete(complete, "reporting")
-	if _, err := parsePlanDependencySurfaceReviews(complete); err == nil || !strings.Contains(err.Error(), "reporting is required") {
-		t.Fatalf("missing reporting surface was accepted: %v", err)
-	}
-}
-
-func TestManagedRetentionManifestWriteIsScoped(t *testing.T) {
-	hcpo, dir := newPreValidationConcernTestOrchestrator(t)
-	const sessionID = "retention-config-write"
-	root := hcpo.GetWorkspacePath()
-	workspacepkg.SetSessionFolderGuard(sessionID, []string{root}, []string{root + "/runs"})
-	defer workspacepkg.ClearSessionShellConfig(sessionID)
-	ctx := context.WithValue(context.Background(), common.ChatSessionIDKey, sessionID)
-	manifest := `{"label":"keep"}`
-	if err := hcpo.WriteWorkspaceFile(ctx, "workflow.json", manifest); err == nil {
-		t.Fatal("raw manifest write must stay denied")
-	}
-	if err := hcpo.writeManagedWorkflowManifest(ctx, manifest); err != nil {
-		t.Fatalf("managed retention write failed: %v", err)
-	}
-	data, err := os.ReadFile(filepath.Join(dir, "workflow.json"))
-	if err != nil || string(data) != manifest {
-		t.Fatalf("manifest not persisted: %s %v", data, err)
-	}
-	for _, p := range []string{"workflow.json", "soul/soul.md", "../other/workflow.json"} {
-		if err := hcpo.WriteWorkspaceFile(ctx, p, manifest); err == nil {
-			t.Fatalf("managed capability leaked to raw %s", p)
-		}
-	}
-}

@@ -35,19 +35,3 @@ func TestBuildStepKBGuidanceWithTargetRequiresPatchToolForAllWrites(t *testing.T
 	}
 }
 
-func TestBuildKBContributionReviewMessageWithTargetRequiresPatchTool(t *testing.T) {
-	target := "/app/workspace-docs/Workflow/social-media/knowledgebase/notes"
-	prompt := BuildKBContributionReviewMessageWithTarget(KBAccessReadWrite, "Capture durable audience facts.", target)
-
-	required := []string{
-		"**Target:** `" + target + "/`",
-		"Use these exact paths; do not rely on cwd",
-		"diff_patch_workspace_file",
-		"Do not use shell redirection, heredocs, tee, Python",
-	}
-	for _, snippet := range required {
-		if !strings.Contains(prompt, snippet) {
-			t.Fatalf("expected prompt to contain %q\n\nPrompt:\n%s", snippet, prompt)
-		}
-	}
-}

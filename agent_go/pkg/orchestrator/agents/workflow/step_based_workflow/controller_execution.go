@@ -180,18 +180,6 @@ func kbAccessLabel(mode string) string {
 	}
 }
 
-// isValidationFailure checks if validation failed (triggers human feedback)
-// Returns true only if ExecutionStatus is "FAILED"
-// Does NOT trigger on PARTIAL, COMPLETED, or INCOMPLETE status
-//
-//nolint:unused // retained for follow-up validation routing cleanup.
-func isValidationFailure(validationResponse *ValidationResponse) bool {
-	if validationResponse == nil {
-		return false
-	}
-	return validationResponse.ExecutionStatus == "FAILED"
-}
-
 // StepPathInfo contains a positional top-level step number. Nested Agent paths
 // are stable-ID paths and carry their parent index in execution context instead.
 type StepPathInfo struct {
@@ -2102,20 +2090,6 @@ func summarizeExecutionResultForNotification(result string) string {
 	return trimmed
 }
 
-func buildDirectModeCompletionSummary(mainSummary, kbSummary, learningsSummary string) string {
-	var parts []string
-	if s := strings.TrimSpace(mainSummary); s != "" {
-		parts = append(parts, fmt.Sprintf("Execution: %s", s))
-	}
-	if s := strings.TrimSpace(kbSummary); s != "" {
-		parts = append(parts, fmt.Sprintf("KB review: %s", s))
-	}
-	if s := strings.TrimSpace(learningsSummary); s != "" {
-		parts = append(parts, fmt.Sprintf("Learnings: %s", s))
-	}
-	return strings.Join(parts, "\n")
-}
-
 // isDelegatingAgentStep returns true if the step is a todo task step (orchestrator with todo list management)
 func isDelegatingAgentStep(step PlanStepInterface) bool {
 	agent, ok := step.(*AgentPlanStep)
@@ -2134,28 +2108,6 @@ func isRoutingStep(step PlanStepInterface) bool {
 	default:
 		return false
 	}
-}
-
-// nextStepIDForSelectedRoute resolves where execution continues after a
-// routing/branch step's route has been selected -- the ID it returns becomes
-// the next step in the run. Empty for anything that isn't a routeSwitchStep,
-// or a route_id that doesn't match any of the step's routes. Extracted as a
-// standalone function (was inline in the execution loop) specifically so it
-// has direct test coverage for both RoutingPlanStep and BranchPlanStep,
-// after an independent review found the inline version only ever
-// type-asserted *RoutingPlanStep and silently left a branch step's target
-// empty. See PLAT-259.
-func nextStepIDForSelectedRoute(step PlanStepInterface, selectedRouteID string) string {
-	routingStep, ok := step.(routeSwitchStep)
-	if !ok {
-		return ""
-	}
-	for _, route := range routingStep.GetRoutes() {
-		if route.RouteID == selectedRouteID {
-			return route.NextStepID
-		}
-	}
-	return ""
 }
 
 func isAgentStep(step PlanStepInterface) bool {
@@ -2284,17 +2236,6 @@ func getAgentConfigs(step PlanStepInterface) *AgentConfigs {
 // getValidationSchema returns ValidationSchema from a PlanStepInterface
 func getValidationSchema(step PlanStepInterface) *ValidationSchema {
 	return step.GetValidationSchema()
-}
-
-var _ = getScriptedPlanStep
-
-// getScriptedPlanStep returns a pointer to ScriptedPlanStep if the step is a scripted step, nil otherwise
-// This allows modification of step fields
-func getScriptedPlanStep(step PlanStepInterface) *ScriptedPlanStep {
-	if regularStep, ok := step.(*ScriptedPlanStep); ok {
-		return regularStep
-	}
-	return nil
 }
 
 // LastExecutedStepOutcome captures the exact in-memory result of the most

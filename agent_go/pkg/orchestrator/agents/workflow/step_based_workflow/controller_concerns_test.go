@@ -14,23 +14,6 @@ func TestOrchestratorExecutionLogFilenamePreservesRetryIdentity(t *testing.T) {
 	}
 }
 
-func TestFinalExecutionSummaryPreservesContributionConcerns(t *testing.T) {
-	got := buildDirectModeCompletionSummary(
-		"Produced the report.\nSTATUS: COMPLETED",
-		"CONCERNS: knowledgebase write failed.\nSTATUS: COMPLETED",
-		"CONCERNS: learnings write failed.\nSTATUS: COMPLETED",
-	)
-	for _, want := range []string{
-		"Execution: Produced the report.",
-		"KB review: CONCERNS: knowledgebase write failed.",
-		"Learnings: CONCERNS: learnings write failed.",
-	} {
-		if !strings.Contains(got, want) {
-			t.Fatalf("final summary missing %q: %s", want, got)
-		}
-	}
-}
-
 func TestSummarizeExecutionResultPreservesOutcomeConcernsAndStatus(t *testing.T) {
 	result := "Published 12 records to db/db.sqlite.\n" +
 		"CONCERNS: knowledgebase/notes/acme.md was stale and read-only.\n" +

@@ -5,13 +5,6 @@ import (
 	baseevents "github.com/manishiitg/mcpagent/events"
 )
 
-type RoutingResponseEvent = events.RoutingResponseEvent
-type RoutingRouteEvent = events.RoutingRouteEvent
-type RoutingEvaluatedEvent = events.RoutingEvaluatedEvent
-type StepTokenUsageEvent = events.StepTokenUsageEvent
-
-var NewStepTokenUsageEvent = events.NewStepTokenUsageEvent
-
 type PreValidationCompletedEvent = events.PreValidationCompletedEvent
 type FileCheckResultForEvent = events.FileCheckResultForEvent
 type JSONCheckResultForEvent = events.JSONCheckResultForEvent

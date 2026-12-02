@@ -158,11 +158,6 @@ func (hcpo *StepBasedWorkflowOrchestrator) SetSubAgentNotifier(n SubAgentNotifie
 	hcpo.subAgentNotifier = n
 }
 
-// GetSubAgentNotifier returns the current sub-agent notifier (may be nil).
-func (hcpo *StepBasedWorkflowOrchestrator) GetSubAgentNotifier() SubAgentNotifier {
-	return hcpo.subAgentNotifier
-}
-
 // SetWorkshopExecutionContext wires the workshop session context and execution registry
 // into the controller so controller-managed background tasks can be tracked and canceled.
 func (hcpo *StepBasedWorkflowOrchestrator) SetWorkshopExecutionContext(sessionCtx context.Context, registry *WorkshopStepRegistry) {
@@ -330,123 +325,6 @@ func (hcpo *StepBasedWorkflowOrchestrator) bindWorkshopBrowserSession(toolSessio
 	}
 }
 
-// switchWorkshopGroupSession ensures workshop step execution uses a stable MCP
-// session per group name instead of the controller's "default-group" placeholder.
-// Reusing a cached per-group session preserves browser/login state across steps
-// for the same group. All groups inherit the workflow's browser.
-func (hcpo *StepBasedWorkflowOrchestrator) switchWorkshopGroupSession(groupName string) (func(), error) {
-	groupName = strings.TrimSpace(groupName)
-	if groupName == "" {
-		return func() {}, nil
-	}
-	hcpo.ApplyWorkflowLogContext(hcpo.GetWorkspacePath(), groupName)
-
-	now := time.Now()
-	var (
-		groupSessionID string
-		exists         bool
-		created        bool
-		evicted        map[string]string
-		refCount       int
-	)
-
-	hcpo.workshopGroupSessionsMu.Lock()
-	if hcpo.workshopGroupSessionIDs == nil {
-		hcpo.workshopGroupSessionIDs = make(map[string]string)
-	}
-	if hcpo.workshopGroupSessionRefs == nil {
-		hcpo.workshopGroupSessionRefs = make(map[string]int)
-	}
-	if hcpo.workshopGroupLastUsed == nil {
-		hcpo.workshopGroupLastUsed = make(map[string]time.Time)
-	}
-
-	groupSessionID, exists = hcpo.workshopGroupSessionIDs[groupName]
-	if !exists {
-		for len(hcpo.workshopGroupSessionIDs) >= browser.MaxBrowserSessionsPerWorkflow {
-			evictGroupName, evictSessionID, ok := hcpo.oldestIdleWorkshopGroupSessionLocked()
-			if !ok {
-				activeGroups := hcpo.activeWorkshopGroupsLocked()
-				hcpo.workshopGroupSessionsMu.Unlock()
-				return nil, fmt.Errorf(
-					"cannot open workshop browser session for group %q: session already has %d active browser group sessions (max %d): %s",
-					groupName,
-					len(activeGroups),
-					browser.MaxBrowserSessionsPerWorkflow,
-					strings.Join(activeGroups, ", "),
-				)
-			}
-			if evicted == nil {
-				evicted = make(map[string]string)
-			}
-			evicted[evictGroupName] = evictSessionID
-			delete(hcpo.workshopGroupSessionIDs, evictGroupName)
-			delete(hcpo.workshopGroupSessionRefs, evictGroupName)
-			delete(hcpo.workshopGroupLastUsed, evictGroupName)
-		}
-
-		groupSessionID = fmt.Sprintf("session-group-%s-%d", groupName, time.Now().UnixNano())
-		hcpo.workshopGroupSessionIDs[groupName] = groupSessionID
-		created = true
-	}
-	if !created {
-		// Reusing a cached session ID — clear any stopped state from a previous run.
-		// The mcpagent registry marks sessions stopped when the workflow is interrupted;
-		// without this, the next run reuses the same ID and gets "session was stopped" errors.
-		mcpagent.ClearSessionsStopped([]string{groupSessionID})
-	}
-	hcpo.workshopGroupSessionRefs[groupName]++
-	refCount = hcpo.workshopGroupSessionRefs[groupName]
-	hcpo.workshopGroupLastUsed[groupName] = now
-	hcpo.workshopGroupSessionsMu.Unlock()
-
-	hcpo.closeWorkshopGroupSessions(evicted, "Evicting idle cached group MCP session")
-	if created && hcpo.httpSessionID != "" {
-		mcpagent.RegisterHTTPSession(hcpo.httpSessionID, groupSessionID)
-		// Inherit folder guard from parent HTTP session so tools called
-		// under the group session enforce the same write restrictions
-		// (e.g., planning/ is read-only in workflow-builder mode).
-		common.CopySessionFolderGuard(hcpo.httpSessionID, groupSessionID)
-	}
-
-	previousSessionID := hcpo.GetMCPSessionID()
-	hcpo.sessionID = groupSessionID
-	hcpo.BaseOrchestrator.SetMCPSessionID(groupSessionID)
-	virtualtools.InheritSessionNotificationDestination(previousSessionID, groupSessionID)
-	if pc := virtualtools.GetParentChat(previousSessionID); pc != nil && pc.SessionID != "" {
-		pcCopy := *pc
-		if pcCopy.GroupName == "" {
-			pcCopy.GroupName = groupName
-		}
-		virtualtools.RegisterParentChat(groupSessionID, &pcCopy)
-		hcpo.GetLogger().Info(fmt.Sprintf("[WORKSHOP] Registered parent chat for group session %s from previous session %s", groupSessionID, previousSessionID))
-	}
-
-	cacheAction := "reused"
-	if !exists {
-		cacheAction = "created"
-	}
-	hcpo.GetLogger().Info(fmt.Sprintf("[WORKSHOP] %s MCP session for group %s: %s (previous=%s, refs=%d)", cacheAction, groupName, groupSessionID, previousSessionID, refCount))
-
-	browserSessionID := hcpo.resolveWorkshopBrowserSessionID(groupName)
-	hcpo.bindWorkshopBrowserSession(groupSessionID, browserSessionID)
-	if hcpo.httpSessionID != "" {
-		hcpo.bindWorkshopBrowserSession(hcpo.httpSessionID, browserSessionID)
-	}
-	hcpo.GetLogger().Info(fmt.Sprintf("[WORKSHOP] Bound tool sessions to shared browser session for group %s: browser=%s chat=%s run=%s",
-		groupName, browserSessionID, hcpo.httpSessionID, groupSessionID))
-
-	if strings.Contains(hcpo.GetMCPSessionID(), "default-group") {
-		return nil, fmt.Errorf("workshop execution for group %q still has placeholder MCP session %q", groupName, hcpo.GetMCPSessionID())
-	}
-	cdpPorts := hcpo.cdpPortsForCleanup()
-	browser.AcquireCDPTabOwnerLease(browserSessionID, cdpPorts)
-	return func() {
-		hcpo.releaseWorkshopGroupSession(groupName)
-		browser.ReleaseCDPTabOwnerLease(browserSessionID, cdpPorts, browser.NewClient(getWorkspaceAPIURL()), browser.DefaultCDPTabCleanupDelay)
-	}, nil
-}
-
 // CloseWorkshopGroupSessions closes all cached workshop group MCP sessions.
 // This is best-effort cleanup for workshop sessions that switched groups.
 func (hcpo *StepBasedWorkflowOrchestrator) CloseWorkshopGroupSessions() {
@@ -465,64 +343,6 @@ func (hcpo *StepBasedWorkflowOrchestrator) CloseWorkshopGroupSessions() {
 	hcpo.workshopGroupSessionsMu.Unlock()
 
 	hcpo.closeWorkshopGroupSessions(sessionsByGroup, "Closing cached group MCP session")
-}
-
-func (hcpo *StepBasedWorkflowOrchestrator) oldestIdleWorkshopGroupSessionLocked() (string, string, bool) {
-	var (
-		oldestGroup     string
-		oldestSessionID string
-		oldestTime      time.Time
-	)
-	for groupName, sessionID := range hcpo.workshopGroupSessionIDs {
-		if hcpo.workshopGroupSessionRefs[groupName] > 0 {
-			continue
-		}
-		lastUsed := hcpo.workshopGroupLastUsed[groupName]
-		if oldestGroup == "" || lastUsed.Before(oldestTime) {
-			oldestGroup = groupName
-			oldestSessionID = sessionID
-			oldestTime = lastUsed
-		}
-	}
-	return oldestGroup, oldestSessionID, oldestGroup != ""
-}
-
-func (hcpo *StepBasedWorkflowOrchestrator) activeWorkshopGroupsLocked() []string {
-	activeGroups := make([]string, 0, len(hcpo.workshopGroupSessionRefs))
-	for groupName, refs := range hcpo.workshopGroupSessionRefs {
-		if refs > 0 {
-			activeGroups = append(activeGroups, groupName)
-		}
-	}
-	sort.Strings(activeGroups)
-	return activeGroups
-}
-
-func (hcpo *StepBasedWorkflowOrchestrator) releaseWorkshopGroupSession(groupName string) {
-	groupName = strings.TrimSpace(groupName)
-	if groupName == "" {
-		return
-	}
-
-	hcpo.workshopGroupSessionsMu.Lock()
-	defer hcpo.workshopGroupSessionsMu.Unlock()
-
-	if hcpo.workshopGroupSessionRefs == nil {
-		return
-	}
-	refs := hcpo.workshopGroupSessionRefs[groupName]
-	if refs <= 1 {
-		delete(hcpo.workshopGroupSessionRefs, groupName)
-		if hcpo.workshopGroupLastUsed == nil {
-			hcpo.workshopGroupLastUsed = make(map[string]time.Time)
-		}
-		hcpo.workshopGroupLastUsed[groupName] = time.Now()
-		hcpo.GetLogger().Debug(fmt.Sprintf("[WORKSHOP] Released group session %s (refs=0)", groupName))
-		return
-	}
-	hcpo.workshopGroupSessionRefs[groupName] = refs - 1
-	hcpo.workshopGroupLastUsed[groupName] = time.Now()
-	hcpo.GetLogger().Debug(fmt.Sprintf("[WORKSHOP] Released group session %s (refs=%d)", groupName, refs-1))
 }
 
 func (hcpo *StepBasedWorkflowOrchestrator) closeWorkshopGroupSessions(sessionsByGroup map[string]string, action string) {
@@ -796,11 +616,6 @@ func (hcpo *StepBasedWorkflowOrchestrator) SetSkipHumanInput(enabled bool) {
 	hcpo.GetLogger().Info(fmt.Sprintf("🔧 SetSkipHumanInput called with value: %v", enabled))
 }
 
-// IsSkipHumanInput checks if human feedback should be skipped
-func (hcpo *StepBasedWorkflowOrchestrator) IsSkipHumanInput() bool {
-	return hcpo.skipHumanInput
-}
-
 // SetExecutionOptions sets the execution options from frontend
 // When set, backend will use these options instead of asking interactively
 func (hcpo *StepBasedWorkflowOrchestrator) SetExecutionOptions(options *ExecutionOptions) {
@@ -856,11 +671,6 @@ func executionContextForStep(base *ExecutionContext, stepID string) *ExecutionCo
 	return &scoped
 }
 
-// HasExecutionOptions checks if execution options are set
-func (hcpo *StepBasedWorkflowOrchestrator) HasExecutionOptions() bool {
-	return hcpo.executionOptions != nil
-}
-
 // formatValidationResponseForTemplate formats validation response data for inclusion in template variables
 // This makes validation output available to the execution agent via ValidationFeedback template variable
 func (hcpo *StepBasedWorkflowOrchestrator) formatValidationResponseForTemplate(validationResponse *ValidationResponse, context string) string {
@@ -906,17 +716,6 @@ func (hcpo *StepBasedWorkflowOrchestrator) formatValidationResponseForTemplate(v
 func (hcpo *StepBasedWorkflowOrchestrator) SetSelectedRunFolder(folder string) {
 	hcpo.selectedRunFolder = folder
 	hcpo.SetIterationFolder(folder)
-}
-
-// requiresCodeExecutionForProvider checks if the given LLM config uses a
-// CLI-based provider that requires code-execution mode to access tools via
-// the HTTP bridge. Phase agents normally disable code-exec mode, but these
-// providers need it enabled. Source of truth: pkg/common.IsCLIProvider.
-func requiresCodeExecutionForProvider(config *AgentLLMConfig) bool {
-	if config == nil {
-		return false
-	}
-	return common.IsCLIProvider(config.Provider)
 }
 
 // isCliProviderForPrompt checks if the given provider is a CLI runtime

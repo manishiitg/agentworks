@@ -2,10 +2,7 @@ package step_based_workflow
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
-	"regexp"
-	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -25,111 +22,6 @@ import (
 )
 
 var workflowExecutionIDCounter atomic.Uint64
-
-// parseWorkflowStepStringMap validates a JSON object whose keys are workflow
-// step IDs and whose values are strings. MCP argument decoding normally yields
-// map[string]interface{}, while direct/internal callers may supply
-// map[string]string; both are valid and neither may be silently discarded.
-func parseWorkflowStepStringMap(args map[string]interface{}, name string) (map[string]string, error) {
-	raw, exists := args[name]
-	if !exists || raw == nil {
-		return nil, nil
-	}
-
-	values := make(map[string]string)
-	add := func(rawKey string, rawValue interface{}) error {
-		key := strings.TrimSpace(rawKey)
-		if key == "" {
-			return fmt.Errorf("%s entries must have non-empty step IDs", name)
-		}
-		value, ok := rawValue.(string)
-		if !ok {
-			return fmt.Errorf("%s[%q] must be a string", name, rawKey)
-		}
-		value = strings.TrimSpace(value)
-		if value == "" {
-			return fmt.Errorf("%s[%q] must be a non-empty string", name, rawKey)
-		}
-		if _, duplicate := values[key]; duplicate {
-			return fmt.Errorf("%s contains duplicate step ID %q after trimming whitespace", name, key)
-		}
-		values[key] = value
-		return nil
-	}
-
-	switch decoded := raw.(type) {
-	case map[string]interface{}:
-		for key, value := range decoded {
-			if err := add(key, value); err != nil {
-				return nil, err
-			}
-		}
-	case map[string]string:
-		for key, value := range decoded {
-			if err := add(key, value); err != nil {
-				return nil, err
-			}
-		}
-	default:
-		return nil, fmt.Errorf("%s must be an object keyed by step ID", name)
-	}
-	if len(values) == 0 {
-		return nil, nil
-	}
-	return values, nil
-}
-
-func unknownWorkflowStepInputIDs(steps []PlanStepInterface, inputs map[string]string) []string {
-	if len(inputs) == 0 {
-		return nil
-	}
-	known := make(map[string]struct{}, len(steps))
-	collectKnownWorkflowStepIDs(steps, known)
-	unknown := make([]string, 0)
-	for stepID := range inputs {
-		if _, ok := known[stepID]; !ok {
-			unknown = append(unknown, stepID)
-		}
-	}
-	sort.Strings(unknown)
-	return unknown
-}
-
-// collectKnownWorkflowStepIDs descends into todo_task predefined_routes the
-// same way collectStepIDsRecursive (planning_management.go) does for step-ID
-// uniqueness, so a human_inputs key can target either a top-level step or a
-// route inside an orchestrator by the exact ID shown in the plan JSON.
-//
-// Without this, run_full_workflow(human_inputs={"a-route-id": "..."}) was
-// rejected outright with "human_inputs contains unknown step ID(s)" — a route
-// ID is real and visible in the plan, but this check never looked past the
-// top-level steps array, so the rejection was wrong, not the input.
-func collectKnownWorkflowStepIDs(steps []PlanStepInterface, known map[string]struct{}) {
-	for _, step := range steps {
-		if step == nil {
-			continue
-		}
-		if id := strings.TrimSpace(step.GetID()); id != "" {
-			known[id] = struct{}{}
-		}
-		if todo, ok := step.(*AgentPlanStep); ok {
-			for _, route := range todo.PredefinedRoutes {
-				if route.SubAgentStep == nil {
-					continue
-				}
-				collectKnownWorkflowStepIDs([]PlanStepInterface{route.SubAgentStep}, known)
-			}
-		}
-	}
-}
-
-// collapseBlankLines squashes 3+ consecutive newlines down to a single blank
-// line (2 newlines), the same normalization a Markdown renderer would apply.
-func collapseBlankLines(s string) string {
-	return blankLineRunPattern.ReplaceAllString(s, "\n\n")
-}
-
-var blankLineRunPattern = regexp.MustCompile(`\n{3,}`)
 
 // SchedulerCallbacks provides schedule CRUD operations via callbacks from server.go.
 // This avoids importing database/scheduler packages in the workshop package.
@@ -241,27 +133,6 @@ func (s *WorkshopChatSession) GetConfig() *WorkshopConfig {
 // cleaned up when they're no longer needed.
 func (s *WorkshopChatSession) SetOnStepCorrelationDone(fn func(string)) {
 	s.onStepCorrelationDone = fn
-}
-
-func workflowRunValidationVariableValues(ctx context.Context, session *WorkshopChatSession, groupName string) map[string]string {
-	if session == nil || session.controller == nil {
-		return nil
-	}
-	manifest, err := readVariablesFromFile(ctx, session.controller.GetWorkspacePath(), func(ctx context.Context, path string) (string, error) {
-		return session.controller.ReadWorkspaceFile(ctx, path)
-	})
-	if err != nil || manifest == nil {
-		manifest = session.controller.variablesManifest
-	}
-	if manifest == nil {
-		return nil
-	}
-	for _, group := range manifest.Groups {
-		if group.Name == groupName || session.controller.sanitizeDisplayNameForFolder(group.Name) == groupName {
-			return MergeGroupWithDefaults(manifest, group.Values)
-		}
-	}
-	return MergeGroupWithDefaults(manifest, nil)
 }
 
 func planStepIndexByID(steps []PlanStep, stepID string) int {
@@ -734,26 +605,6 @@ func (s *WorkshopChatSession) UpdateBrowserRuntime(mode string, cdpPorts []int) 
 	s.controller.SetCdpPorts(cdpPorts)
 }
 
-// UpdateInvocationInputs replaces the next invocation's optional values. An
-// omitted preset means defaults; cached chats never retain a previous choice.
-func (s *WorkshopChatSession) UpdateInvocationInputs(ctx context.Context, preset string, inputs map[string]string) error {
-	manifest, err := s.controller.inputDefinitions(ctx)
-	if err != nil {
-		return err
-	}
-	values, err := ResolveWorkflowInputs(manifest, preset, inputs)
-	if err != nil {
-		return err
-	}
-	s.controller.variablesManifest = manifest
-	if s.config != nil {
-		s.config.InputPreset, s.config.Inputs = preset, cloneWorkflowStringMap(inputs)
-	}
-	s.controller.variableValues = values
-	SyncExactVariablesToWorkspaceEnv(s.controller.BaseOrchestrator, values)
-	return nil
-}
-
 // Close cancels all background goroutines for this workshop session.
 func (s *WorkshopChatSession) Close() {
 	if s.cancelFunc != nil {
@@ -763,78 +614,6 @@ func (s *WorkshopChatSession) Close() {
 		s.controller.flushAgentTranscripts()
 		s.controller.CloseWorkshopGroupSessions()
 	}
-}
-
-// AttachSecretToWorkflow adds (or updates the value of) a secret in the workshop's
-// in-memory state and live workshop shell env so a freshly saved secret is usable
-// as $SECRET_<NAME> in the SAME session. The server has already saved the value in
-// the owner's Vault and selected it on the workflow (its Vault name); the Workshop
-// never writes secret selections itself, since its in-memory names are the
-// $SECRET_ names, not the Vault names a selection holds.
-func (s *WorkshopChatSession) AttachSecretToWorkflow(ctx context.Context, name, value string) error {
-	if s == nil || s.controller == nil || name == "" {
-		return nil
-	}
-
-	current := s.controller.GetSecrets()
-	updated := make([]orchestrator.SecretEntry, 0, len(current)+1)
-	found := false
-	for _, entry := range current {
-		if entry.Name == name {
-			entry.Value = value
-			found = true
-		}
-		updated = append(updated, entry)
-	}
-	if !found {
-		updated = append(updated, orchestrator.SecretEntry{Name: name, Value: value})
-	}
-
-	s.controller.SetSecrets(updated)
-	if s.config != nil {
-		cloned := make([]orchestrator.SecretEntry, len(updated))
-		copy(cloned, updated)
-		s.config.Secrets = cloned
-	}
-
-	// Inject into the live shell env map (the same reference execute_shell_command
-	// reads at execution time), so the very next shell command in this session
-	// sees $SECRET_<NAME> without a session rebuild.
-	if envRef := s.controller.GetWorkspaceEnvRef(); envRef != nil {
-		s.controller.LockWorkspaceEnv()
-		envRef["SECRET_"+name] = value
-		s.controller.UnlockWorkspaceEnv()
-	}
-	return nil
-}
-
-// DetachSecretFromWorkflow removes a secret from the workshop's in-memory state
-// and shell env after the server unselected it. Safe to call even if the name
-// was never attached.
-func (s *WorkshopChatSession) DetachSecretFromWorkflow(ctx context.Context, name string) error {
-	if s == nil || s.controller == nil || name == "" {
-		return nil
-	}
-
-	current := s.controller.GetSecrets()
-	filtered := make([]orchestrator.SecretEntry, 0, len(current))
-	for _, entry := range current {
-		if entry.Name != name {
-			filtered = append(filtered, entry)
-		}
-	}
-	s.controller.SetSecrets(filtered)
-	if s.config != nil {
-		cloned := make([]orchestrator.SecretEntry, len(filtered))
-		copy(cloned, filtered)
-		s.config.Secrets = cloned
-	}
-	if envRef := s.controller.GetWorkspaceEnvRef(); envRef != nil {
-		s.controller.LockWorkspaceEnv()
-		delete(envRef, "SECRET_"+name)
-		s.controller.UnlockWorkspaceEnv()
-	}
-	return nil
 }
 
 // workflowProgressBridge wraps an existing event bridge and intercepts step completion
@@ -1453,79 +1232,3 @@ func RegisterRunFullWorkflowTool(mcpAgent DefinitionToolRegistrar, session *Work
 	}
 }
 
-// ReadPlanFromWorkspace reads plan.json from the workspace and returns it as JSON string.
-// Returns empty string if plan doesn't exist.
-func ReadPlanFromWorkspace(ctx context.Context, workspacePath string, readFile func(context.Context, string) (string, error)) string {
-	planPath := "planning/plan.json"
-	if workspacePath != "" {
-		planPath = workspacePath + "/planning/plan.json"
-	}
-	content, err := readFile(ctx, planPath)
-	if err != nil {
-		return ""
-	}
-	// Validate it's valid JSON
-	var plan interface{}
-	if err := json.Unmarshal([]byte(content), &plan); err != nil {
-		return ""
-	}
-	return content
-}
-
-// ReadVariablesFromWorkspace reads variables.json and returns formatted variable names.
-// Returns empty string if variables don't exist.
-func ReadVariablesFromWorkspace(ctx context.Context, workspacePath string, readFile func(context.Context, string) (string, error)) string {
-	varPath := "planning/variables.json"
-	if workspacePath != "" {
-		varPath = workspacePath + "/planning/variables.json"
-	}
-	content, err := readFile(ctx, varPath)
-	if err != nil {
-		return ""
-	}
-
-	// Parse the variables manifest
-	var manifest VariablesManifest
-	if err := json.Unmarshal([]byte(content), &manifest); err != nil {
-		return ""
-	}
-	return FormatVariableNames(&manifest)
-}
-
-// undeclaredRunVariables refuses per-run variables the workflow does not
-// declare, listing the declared names.
-func undeclaredRunVariables(manifest *VariablesManifest, values map[string]string) string {
-	declared := map[string]bool{}
-	var names []string
-	if manifest != nil {
-		for _, variable := range manifest.Variables {
-			if variable.Name != "" && !declared[variable.Name] {
-				declared[variable.Name] = true
-				names = append(names, variable.Name)
-			}
-		}
-	}
-	var unknown []string
-	for name := range values {
-		if !declared[name] {
-			unknown = append(unknown, name)
-		}
-	}
-	if len(unknown) == 0 {
-		return ""
-	}
-	sort.Strings(unknown)
-	sort.Strings(names)
-	return fmt.Sprintf("Unknown variable(s) %s. Declared variables: %s. Put other per-run instructions in human_inputs for the step that needs them.", strings.Join(unknown, ", "), strings.Join(names, ", "))
-}
-
-// scheduleDestinationArguments reads run_destination and chat_id from a
-// schedule tool call; a missing chat_id is nil.
-func scheduleDestinationArguments(args map[string]interface{}) (string, *string) {
-	destination, _ := args["run_destination"].(string)
-	var chatID *string
-	if value, ok := args["chat_id"].(string); ok {
-		chatID = &value
-	}
-	return destination, chatID
-}

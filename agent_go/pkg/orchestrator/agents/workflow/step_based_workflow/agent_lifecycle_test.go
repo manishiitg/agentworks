@@ -63,28 +63,6 @@ func TestWorkshopCancelPublishesBeforeCancelingContext(t *testing.T) {
 	}
 }
 
-func TestWorkshopCancelAllSettlesEveryEntryBeforeUnwinding(t *testing.T) {
-	registry := NewWorkshopStepRegistry()
-	var entries []*WorkshopStepExecution
-	for _, id := range []string{"step", "child"} {
-		exec := &WorkshopStepExecution{ID: id, Status: WorkshopStepRunning}
-		exec.cancel = func() {
-			for _, entry := range entries {
-				if entry.Snapshot().Status != WorkshopStepCancelled {
-					t.Errorf("%s was still running during cancellation", entry.ID)
-				}
-			}
-		}
-		registry.Register(exec)
-		entries = append(entries, exec)
-	}
-	notifications := 0
-	stopped := registry.cancelAllWithNotification(func(WorkshopStepSnapshot) { notifications++ })
-	if len(stopped) != 2 || notifications != 2 {
-		t.Fatalf("stopped=%d, notifications=%d", len(stopped), notifications)
-	}
-}
-
 func TestAgentItemCaptureUsesRegisteredOwnerWithoutChangingParent(t *testing.T) {
 	controller := &StepBasedWorkflowOrchestrator{httpSessionID: "owning-chat"}
 	parent := virtualtools.WithBackgroundAgentID(context.Background(), "step-parent")

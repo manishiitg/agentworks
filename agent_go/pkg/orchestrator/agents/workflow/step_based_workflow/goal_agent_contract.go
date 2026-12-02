@@ -2,8 +2,6 @@ package step_based_workflow
 
 import "fmt"
 
-const GoalAgentContractVersion = "1.0.50"
-
 // Script helpers share the existing typed call/child lifecycle; LLM children no
 // longer belong to a Goal step. This applies to legacy saved plans too.
 func goalScriptHelperTool(name string) bool {
@@ -28,23 +26,6 @@ func validateGoalScriptedRouteAuthoring(routes []PlanOrchestrationRoute, plans .
 		}
 		if _, ok := route.SubAgentStep.(*ScriptedPlanStep); !ok {
 			return retiredAgentHelperError(route.RouteID)
-		}
-	}
-	return nil
-}
-
-// ValidateGoalAgentAuthoring keeps specialist work in an agent step using its Crew configuration.
-func ValidateGoalAgentAuthoring(plan *PlanningResponse) error {
-	if plan == nil {
-		return fmt.Errorf("a Goal plan is required")
-	}
-	for _, steps := range [][]PlanStepInterface{plan.Steps, plan.OrphanSteps} {
-		for _, step := range steps {
-			if agent, ok := step.(*AgentPlanStep); ok {
-				if err := validateGoalScriptedRouteAuthoring(agent.PredefinedRoutes, plan); err != nil {
-					return err
-				}
-			}
 		}
 	}
 	return nil

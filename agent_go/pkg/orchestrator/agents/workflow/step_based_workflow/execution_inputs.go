@@ -131,22 +131,6 @@ func (hcpo *StepBasedWorkflowOrchestrator) inputDefinitions(ctx context.Context)
 	return manifest, err
 }
 
-func (hcpo *StepBasedWorkflowOrchestrator) resolveWorkshopInputGroup(ctx context.Context, requested string, selection []string) (string, error) {
-	manifest, err := hcpo.inputDefinitions(ctx)
-	if err != nil {
-		return "", err
-	}
-	hcpo.variablesManifest = manifest
-	if requested != "" {
-		selection = []string{requested}
-	}
-	resolved, err := ResolveSelectedInputPreset(manifest, selection)
-	if err != nil {
-		return "", err
-	}
-	return resolved.Name, nil
-}
-
 type workflowRunInputs struct {
 	Preset string            `json:"input_preset,omitempty"`
 	Values map[string]string `json:"inputs"`
@@ -208,24 +192,6 @@ func (hcpo *StepBasedWorkflowOrchestrator) resolveRunInputs(ctx context.Context,
 		return nil, fmt.Errorf("save run inputs: %w", err)
 	}
 	return values, nil
-}
-
-// A present null or empty preset clears a saved choice; omission preserves it.
-func parseSavedInputArguments(args map[string]interface{}) (*string, map[string]string, error) {
-	var preset *string
-	if raw, present := args["input_preset"]; present {
-		value := ""
-		if raw != nil {
-			var ok bool
-			value, ok = raw.(string)
-			if !ok {
-				return nil, nil, fmt.Errorf("input_preset must be a string or null")
-			}
-		}
-		preset = &value
-	}
-	inputs, err := parseWorkflowStepStringMap(args, "inputs")
-	return preset, inputs, err
 }
 
 func ValidateWorkflowInputDefinitions(manifest *VariablesManifest) error {

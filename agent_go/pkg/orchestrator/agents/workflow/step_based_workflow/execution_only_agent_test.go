@@ -130,7 +130,6 @@ func TestExecutionOnlyCLIPromptUsesProjectedReferencesAndStaysUnderBudget(t *tes
 		"legacy recursive inventory",
 		"## Python Best Practices",
 		"## Browser automation rules",
-		strings.TrimSpace(BuildMainPyAuthoringRules()),
 	} {
 		if strings.Contains(prompt, forbidden) {
 			t.Fatalf("CLI prompt still embeds projected reference material %q", forbidden)
@@ -215,8 +214,8 @@ func TestExecutionOnlyTaskIsUserContext(t *testing.T) {
 func TestExecutionOnlyPromptNamesNoPlatformStoresWhenThereAreNone(t *testing.T) {
 	agent := &WorkflowExecutionOnlyAgent{}
 	for name, vars := range map[string]map[string]string{
-		"declared output": {"DBAccess": DBAccessNone, "KbAccess": KBAccessNone, "DBGuidance": BuildManagedWorkflowDBGuidance(DBAccessNone), "StepContextOutput": "result.json", "DBPath": "/w/db"},
-		"no output file":  {"DBAccess": DBAccessNone, "KbAccess": KBAccessNone, "DBGuidance": BuildManagedWorkflowDBGuidance(DBAccessNone), "DBPath": "/w/db"},
+		"declared output": {"DBAccess": DBAccessNone, "KbAccess": KBAccessNone, "DBGuidance": "", "StepContextOutput": "result.json", "DBPath": "/w/db"},
+		"no output file":  {"DBAccess": DBAccessNone, "KbAccess": KBAccessNone, "DBGuidance": "", "DBPath": "/w/db"},
 	} {
 		prompt := agent.executionOnlySystemPromptProcessor(vars)
 		for _, banned := range []string{"mutate_workflow_db", "query_workflow_db", "db/db.sqlite", "`/w/db/`", "$DB_PATH", "knowledgebase/context", "knowledgebase/notes", "Knowledgebase access for this step", "**learnings/**", "**knowledgebase/**"} {
@@ -232,8 +231,8 @@ func TestExecutionOnlyPromptNamesNoPlatformStoresWhenThereAreNone(t *testing.T) 
 		}
 	}
 	// A normal workflow step keeps its database and knowledge-base guidance.
-	normal := agent.executionOnlySystemPromptProcessor(map[string]string{"DBAccess": DBAccessReadWrite, "KbAccess": KBAccessRead, "DBGuidance": BuildManagedWorkflowDBGuidance(DBAccessReadWrite)})
-	for _, want := range []string{"mutate_workflow_db", "**knowledgebase/**"} {
+	normal := agent.executionOnlySystemPromptProcessor(map[string]string{"DBAccess": DBAccessReadWrite, "KbAccess": KBAccessRead})
+	for _, want := range []string{"database action=mutate", "**knowledgebase/**"} {
 		if !strings.Contains(normal, want) {
 			t.Errorf("a normal step lost %q", want)
 		}

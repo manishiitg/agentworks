@@ -5,31 +5,6 @@ import (
 	"testing"
 )
 
-func TestWebhookRunFolderAndGroupIsolation(t *testing.T) {
-	binding := &WebhookInvocation{RunFolder: "run-webhook-example"}
-	if err := binding.ClaimGroup("dev"); err != nil {
-		t.Fatal(err)
-	}
-	if err := binding.ClaimGroup("dev"); err == nil {
-		t.Fatal("same group can overwrite outputs")
-	}
-	if err := binding.ClaimGroup("prod"); err != nil {
-		t.Fatal(err)
-	}
-}
-
-func TestWebhookVariableOverridesDoNotMutateSavedGroups(t *testing.T) {
-	saved := []VariableGroup{{Name: "dev", Values: map[string]string{"base_url": "saved", "suite": "smoke"}}}
-	run := applyWebhookVariableOverrides(saved, map[string]string{"base_url": "temporary"})
-	if run[0].Values["base_url"] != "temporary" || run[0].Values["suite"] != "smoke" || saved[0].Values["base_url"] != "saved" {
-		t.Fatal("run variables not isolated")
-	}
-	run[0].Values["suite"] = "changed"
-	if saved[0].Values["suite"] != "smoke" {
-		t.Fatal("group map shared")
-	}
-}
-
 func TestWebhookProgressPersistsWithoutLiveEventBridge(t *testing.T) {
 	files := map[string]string{"Workflow/instagram/planning/plan.json": snapshotTestPlan(t, "smoke", "Smoke test")}
 	controller := &StepBasedWorkflowOrchestrator{BaseOrchestrator: newFakeWorkspaceAPIWithContent(t, files), selectedRunFolder: "iteration-3-hook/dev", executionOptions: &ExecutionOptions{WebhookInputFile: "delivery.json"}}
@@ -47,4 +22,16 @@ func TestWebhookProgressPersistsWithoutLiveEventBridge(t *testing.T) {
 	if err := json.Unmarshal([]byte(files[file]), &progress); err != nil || progress["smoke:"].Status != "completed" {
 		t.Fatalf("completed progress not persisted: %s %v", files[file], err)
 	}
+}
+
+func snapshotTestPlan(t *testing.T, id, description string) string {
+	t.Helper()
+	data, err := json.Marshal(map[string]interface{}{"steps": []interface{}{map[string]interface{}{
+		"id": id, "title": id, "type": "agent", "description": description,
+		"items": []interface{}{map[string]interface{}{"id": "work", "type": "user_message", "message": "Do and verify work."}},
+	}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
 }

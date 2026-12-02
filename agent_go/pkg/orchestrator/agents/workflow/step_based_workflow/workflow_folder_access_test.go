@@ -11,62 +11,6 @@ import (
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/workflowtypes"
 )
 
-func TestWorkflowFolderAccessBuilderPromptAdvertisesApprovalFlowWithoutGrants(t *testing.T) {
-	docsRoot := t.TempDir()
-	t.Setenv("WORKSPACE_DOCS_PATH", docsRoot)
-	workspacePath := "Workflow/no-attached-folders"
-	if err := os.MkdirAll(filepath.Join(docsRoot, filepath.FromSlash(workspacePath)), 0o755); err != nil {
-		t.Fatal(err)
-	}
-
-	prompt := workflowFolderAccessBuilderPrompt(workspacePath)
-	for _, required := range []string{
-		"No external folders are currently attached",
-		"request_workflow_folder_access",
-		"create a pending request",
-		"Workflow toolbar → Attached folders",
-	} {
-		if !strings.Contains(prompt, required) {
-			t.Fatalf("Builder prompt omitted %q:\n%s", required, prompt)
-		}
-	}
-}
-
-func TestUpsertWorkflowFolderAccessRequestPersistsAndDeduplicates(t *testing.T) {
-	raw := []byte(`{"schema_version":1,"id":"wf_test","label":"test","folder_access":[]}`)
-	request := workflowtypes.WorkflowFolderAccessRequest{
-		ID: "folder-request-1", Alias: "public-website", Access: workflowtypes.FolderAccessReadWrite,
-		Reason: "Publish the site", RequestedAt: "2026-08-29T16:45:00Z",
-	}
-	updated, existing, err := upsertWorkflowFolderAccessRequest(raw, request)
-	if err != nil || existing {
-		t.Fatalf("first upsert: existing=%v err=%v", existing, err)
-	}
-	var manifest workflowFolderAccessManifest
-	if err := json.Unmarshal(updated, &manifest); err != nil {
-		t.Fatal(err)
-	}
-	if len(manifest.FolderAccessRequests) != 1 || manifest.FolderAccessRequests[0].Alias != "public-website" {
-		t.Fatalf("pending request not persisted: %#v", manifest.FolderAccessRequests)
-	}
-	_, existing, err = upsertWorkflowFolderAccessRequest(updated, request)
-	if err != nil || !existing {
-		t.Fatalf("duplicate upsert: existing=%v err=%v", existing, err)
-	}
-
-	request.RequestedPath = "/tmp/public-website"
-	updated, existing, err = upsertWorkflowFolderAccessRequest(updated, request)
-	if err != nil || existing {
-		t.Fatalf("path enrichment: existing=%v err=%v", existing, err)
-	}
-	if err := json.Unmarshal(updated, &manifest); err != nil {
-		t.Fatal(err)
-	}
-	if len(manifest.FolderAccessRequests) != 1 || manifest.FolderAccessRequests[0].RequestedPath != request.RequestedPath {
-		t.Fatalf("pending request path was not enriched in place: %#v", manifest.FolderAccessRequests)
-	}
-}
-
 func TestAppendWorkflowFolderAccessPreservesModesAndAliases(t *testing.T) {
 	docsRoot := t.TempDir()
 	t.Setenv("WORKSPACE_DOCS_PATH", docsRoot)

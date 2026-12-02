@@ -48,19 +48,6 @@ func TestPlanValidationRejectsNestedMissingAndDuplicateIDs(t *testing.T) {
 	}
 }
 
-func TestParseStepConfigContentRejectsAmbiguousIDs(t *testing.T) {
-	for name, content := range map[string]string{
-		"duplicate": `{"steps":[{"id":"a"},{"id":"a"}]}`,
-		"empty":     `{"steps":[{"id":""}]}`,
-	} {
-		t.Run(name, func(t *testing.T) {
-			if _, err := ParseStepConfigContent(content); err == nil {
-				t.Fatal("expected invalid step config to be rejected")
-			}
-		})
-	}
-}
-
 func TestRepairStepConfigsUsesLastEntryWins(t *testing.T) {
 	configs := []StepConfig{{ID: "a", Title: "old"}, {ID: ""}, {ID: "b"}, {ID: "a", Title: "new"}}
 	repaired, changed := repairStepConfigs(configs)

@@ -10,24 +10,6 @@ import (
 	"github.com/manishiitg/multi-llm-provider-go/llmtypes"
 )
 
-const (
-	WorkshopStepMessageSentToCLI     = "sent_to_cli"
-	WorkshopStepMessageQueued        = "queued_for_injection"
-	WorkshopStepMessageNotRunning    = "not_running"
-	WorkshopStepMessageNoActiveAgent = "no_active_agent"
-	WorkshopStepMessageUnsupported   = "unsupported"
-)
-
-type WorkshopStepMessageResult struct {
-	ExecutionID     string `json:"execution_id"`
-	StepID          string `json:"step_id,omitempty"`
-	ExecutionStatus string `json:"execution_status,omitempty"`
-	DeliveryStatus  string `json:"delivery_status"`
-	Provider        string `json:"provider,omitempty"`
-	Phase           string `json:"phase,omitempty"`
-	Detail          string `json:"detail,omitempty"`
-}
-
 type workshopStepMessageTarget struct {
 	provider string
 	phase    string
@@ -70,76 +52,6 @@ func (r *WorkshopStepRegistry) clearMessageTarget(executionID string, token uint
 	if exec.messageTargetGeneration == token {
 		exec.messageTarget = nil
 	}
-}
-
-func (r *WorkshopStepRegistry) SendMessage(ctx context.Context, executionID, message string) WorkshopStepMessageResult {
-	executionID = strings.TrimSpace(executionID)
-	message = strings.TrimSpace(message)
-	result := WorkshopStepMessageResult{ExecutionID: executionID}
-	if executionID == "" {
-		result.DeliveryStatus = WorkshopStepMessageUnsupported
-		result.Detail = "execution_id is required"
-		return result
-	}
-	if message == "" {
-		result.DeliveryStatus = WorkshopStepMessageUnsupported
-		result.Detail = "message is required"
-		return result
-	}
-
-	r.mu.RLock()
-	exec := r.executions[executionID]
-	r.mu.RUnlock()
-	if exec == nil {
-		result.DeliveryStatus = WorkshopStepMessageNotRunning
-		result.Detail = "execution not found"
-		return result
-	}
-
-	// Keep delivery serialized for this exact execution. Binding, phase changes,
-	// completion, and cancellation use the same lock so a message cannot cross a
-	// lifecycle boundary and land on the wrong child agent.
-	exec.messageSendMu.Lock()
-	defer exec.messageSendMu.Unlock()
-
-	exec.mu.RLock()
-	result.StepID = exec.StepID
-	result.ExecutionStatus = string(exec.Status)
-	target := exec.messageTarget
-	if target != nil {
-		result.Provider = target.provider
-		result.Phase = target.phase
-	}
-	exec.mu.RUnlock()
-
-	if result.ExecutionStatus != string(WorkshopStepRunning) {
-		result.DeliveryStatus = WorkshopStepMessageNotRunning
-		result.Detail = "execution is no longer running"
-		return result
-	}
-	if target == nil {
-		result.DeliveryStatus = WorkshopStepMessageNoActiveAgent
-		result.Detail = "execution is between agent turns or is running a script/validation phase"
-		return result
-	}
-	if target.deliver == nil {
-		result.DeliveryStatus = WorkshopStepMessageUnsupported
-		result.Detail = "active agent does not expose message delivery"
-		return result
-	}
-
-	status, err := target.deliver(ctx, message)
-	if err != nil {
-		result.DeliveryStatus = WorkshopStepMessageUnsupported
-		result.Detail = err.Error()
-		return result
-	}
-	result.DeliveryStatus = status
-	if status == "" {
-		result.DeliveryStatus = WorkshopStepMessageUnsupported
-		result.Detail = "agent returned an empty delivery status"
-	}
-	return result
 }
 
 func (hcpo *StepBasedWorkflowOrchestrator) withWorkshopMessageTarget(
