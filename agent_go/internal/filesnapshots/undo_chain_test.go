@@ -48,16 +48,17 @@ func TestUndoChainRevertsWholeChat(t *testing.T) {
 	// Someone edits notes.md after the chat.
 	write("notes.md", "notes by a person\n")
 	all := func(string) bool { return true }
+	guard := func(string) func(string) bool { return all }
 	ids := []string{second, first}
 
-	plan, err := s.PlanUndoChain(ctx, ids, all, all)
+	plan, err := s.PlanUndoChain(ctx, ids, guard, guard)
 	if err != nil || read("prices.py") != "v2\n" {
 		t.Fatalf("preview must not write: %v %+v", err, plan)
 	}
 	if len(plan.Restore) != 2 || len(plan.Skipped) != 1 || plan.Skipped[0].Path != "notes.md" || plan.Skipped[0].Reason != "changed_later" {
 		t.Fatalf("preview: %+v", plan)
 	}
-	plan, err = s.ApplyUndoChain(ctx, ids, all, all)
+	plan, err = s.ApplyUndoChain(ctx, ids, guard, guard)
 	if err != nil || len(plan.Restore) != 2 {
 		t.Fatalf("apply: %v %+v", err, plan)
 	}
@@ -66,10 +67,10 @@ func TestUndoChainRevertsWholeChat(t *testing.T) {
 			t.Fatalf("%s = %q, want %q", name, got, want)
 		}
 	}
-	if plan, err = s.PlanUndoChain(ctx, ids, all, all); err != nil || len(plan.Restore) != 0 {
+	if plan, err = s.PlanUndoChain(ctx, ids, guard, guard); err != nil || len(plan.Restore) != 0 {
 		t.Fatalf("second preview: %v %+v", err, plan)
 	}
-	if _, err := s.PlanUndoChain(ctx, []string{"missing"}, all, all); err == nil {
+	if _, err := s.PlanUndoChain(ctx, []string{"missing"}, guard, guard); err == nil {
 		t.Fatal("a chain with no saved reply must fail")
 	}
 }

@@ -22,13 +22,14 @@ export interface ReplyFileChangesRef {
   sessionId: string
   latestSnapshotId?: string
   summary?: ReplyFileSummary
-  // Files other chats changed while this reply ran; the server leaves them off the card and out of Revert.
+  // Files another chat's turn also changed while this reply ran (and this chat's edit tools did not write);
+  // the server leaves them off the card and out of Revert.
   others?: { paths: string[]; count: number }
   // The server's one line when this reply's file changes were not saved (no snapshot).
   unavailable?: string
 }
 
-const othersOf = (value: unknown): ReplyFileChangesRef['others'] => {
+export const othersOf = (value: unknown): ReplyFileChangesRef['others'] => {
   const attribution = value as { others?: unknown; others_count?: unknown } | undefined
   const paths = Array.isArray(attribution?.others) ? attribution.others.filter((p): p is string => typeof p === 'string') : []
   const count = typeof attribution?.others_count === 'number' ? attribution.others_count : paths.length

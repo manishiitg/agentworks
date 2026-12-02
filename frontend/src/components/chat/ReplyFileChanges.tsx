@@ -5,7 +5,7 @@ import * as Menu from '@radix-ui/react-dropdown-menu'
 import { ArrowDownToLine, ChevronRight, GitBranch, Github, MoreHorizontal, Plus, Undo2, Wrench, Zap } from 'lucide-react'
 import api from '../../services/api'
 import { useReviewRevision, type ReviewResult } from '../workspace/chatFileReviewData'
-import { shownFilePath, type ReplyCardAction, type ReplyFileChangesRef, type ReplyFileGroup, type ReplyPullRequest } from '../../utils/replyFileChanges'
+import { othersOf, shownFilePath, type ReplyCardAction, type ReplyFileChangesRef, type ReplyFileGroup, type ReplyPullRequest } from '../../utils/replyFileChanges'
 import { useAuthStore } from '../../stores/useAuthStore'
 import { useWorkspaceConnectionStore } from '../../stores/useWorkspaceConnectionStore'
 import { openChatFiles, openReplyChanges, pullRequestClick } from '../workspace/chatFileNavigation'
@@ -115,7 +115,9 @@ export function ReplyFileActions({ actions, sessionId, onReview }: { actions: Re
 const endpoint = '/api/workspace-snapshots'
 const paramsFor = (reference: ReplyFileChangesRef) => ({ workspace_path: reference.workspacePath, snapshot_id: reference.snapshotId, ...(reference.historyScope ? { history_scope: reference.historyScope } : {}), ...(reference.checkoutId ? { checkout_id: reference.checkoutId } : {}) })
 // The server decides the card for this viewer: its groups (PR status once looked up) and actions.
-type ReplyCard = { groups: FileGroup[]; actions: ReplyCardAction[]; can_edit: boolean; note?: string }
+type ReplyCard = { groups: FileGroup[]; actions: ReplyCardAction[]; can_edit: boolean; note?: string
+  // The counts as the server decides them now (settled after another chat's overlapping turn ends).
+  summary?: { files: number; added: number; removed: number }; attribution?: unknown }
 
 export function ReplyFileChanges({ reference, panel = false, showFiles = true }: { reference: ReplyFileChangesRef; panel?: boolean; showFiles?: boolean }) {
   const account = useAuthStore(state => state.user?.id)
@@ -130,7 +132,7 @@ export function ReplyFileChanges({ reference, panel = false, showFiles = true }:
 // Files other chats changed while this reply ran: named, not counted, never reverted.
 function OtherChatFiles({ others }: { others: NonNullable<ReplyFileChangesRef['others']> }) {
   return <details data-testid="reply-other-chat-files" className="mt-1 px-1 text-muted-foreground">
-    <summary className="cursor-pointer select-none">{others.count === 1 ? '1 other file' : `${others.count} other files`} changed while this reply ran, not by this chat</summary>
+    <summary className="cursor-pointer select-none" title="Another chat was working at the same time and also changed these; they are not counted or reverted here">{others.count === 1 ? '1 other file' : `${others.count} other files`} changed while another chat was also working</summary>
     <ul className="mt-1 space-y-0.5 pl-4">
       {others.paths.map(path => <li key={path} className="break-all font-mono">{shownFilePath(path)}</li>)}
       {others.count > others.paths.length && <li>+ {others.count - others.paths.length} more</li>}
@@ -138,7 +140,7 @@ function OtherChatFiles({ others }: { others: NonNullable<ReplyFileChangesRef['o
   </details>
 }
 
-function InlineFileDiffs({ reference, groups, tabId, undo }: { reference: ReplyFileChangesRef; groups: FileGroup[]; tabId: string; undo?: ReactNode }) {
+function InlineFileDiffs({ reference, groups, tabId, undo, others }: { reference: ReplyFileChangesRef; groups: FileGroup[]; tabId: string; undo?: ReactNode; others?: ReplyFileChangesRef['others'] }) {
   const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set())
   const toggle = (key: string) => setOpen(current => {
     const next = new Set(current)
@@ -170,7 +172,7 @@ function InlineFileDiffs({ reference, groups, tabId, undo }: { reference: ReplyF
       {more > 0 && <span>+ {more} more</span>}
       {undo}
     </div>
-    {reference.others && <OtherChatFiles others={reference.others} />}
+    {others && <OtherChatFiles others={others} />}
   </div>
 }
 
@@ -293,7 +295,8 @@ function ScopedFileChanges({ reference, panel, showFiles }: { reference: ReplyFi
     return () => { window.clearInterval(timer); window.removeEventListener('focus', onFocus) }
   }, [panel, latest, lookUpPullRequests])
   // The file list stays as captured; the server's lookup adds only the PR status.
-  const groups = checked?.groups ?? summary?.groups ?? []
+  const groups = checked?.groups ?? (card?.summary ? card.groups : undefined) ?? summary?.groups ?? []
+  const others = card?.attribution ? othersOf(card.attribution) : reference.others
   // The "N files" button already opens the changes, so the card shows no second Review button.
   const actions = (checked?.actions ?? card?.actions ?? summary?.actions ?? []).filter(action => action.id !== 'review')
   const checkoutOptions = [...new Map(groups.map(group => ({ id: group.checkout_id || (group.kind === 'crew_files' ? 'project-files' : ''), name: group.name })).filter(group => !!group.id).map(group => [group.id, group])).values()]
@@ -303,8 +306,9 @@ function ScopedFileChanges({ reference, panel, showFiles }: { reference: ReplyFi
   const macChat = isMacChatSession(reference.sessionId)
   const sharedViewer = macChat || (checked ?? card)?.can_edit === false
   const sum = (key: 'added' | 'removed') => result?.summary?.[key] ?? (comparison?.changes ?? []).reduce((n, change) => n + (change[key] ?? 0), 0)
-  const total = summary ? summary.files : result?.total_changes ?? comparison?.changes?.length ?? 0
-  const added = summary ? summary.added : sum('added'), removed = summary ? summary.removed : sum('removed')
+  const counts = card?.summary ?? summary
+  const total = counts ? counts.files : result?.total_changes ?? comparison?.changes?.length ?? 0
+  const added = counts ? counts.added : sum('added'), removed = counts ? counts.removed : sum('removed')
   // Your own chat: the files open under the card. Shared viewers and Mac chats keep the name list.
   const inlineDiffs = !sharedViewer && !!chatTabId && groups.some(group => group.files.length > 0)
   const actionButtons = <ReplyFileActions actions={actions} sessionId={reference.sessionId} />
@@ -389,7 +393,7 @@ function ScopedFileChanges({ reference, panel, showFiles }: { reference: ReplyFi
       {undoControlsFor(true)}
       {undo === null && <span>Files other chats changed are left as they are.</span>}
     </div>}
-    {!wholeChat && inlineDiffs && diffsOpen && chatTabId && <InlineFileDiffs reference={reference} groups={groups} tabId={chatTabId} undo={undoControlsFor(true)} />}
+    {!wholeChat && inlineDiffs && diffsOpen && chatTabId && <InlineFileDiffs reference={reference} groups={groups} tabId={chatTabId} undo={undoControlsFor(true)} others={others} />}
     {sharedViewer && sharedOpen && <div className="mt-2 rounded border border-border p-2" aria-label="Reply file names">
       {groups.map(group => <div key={`${group.kind}:${group.root}:${group.branch || ''}`} className="space-y-1">
         <p className="text-muted-foreground">{group.name}</p>

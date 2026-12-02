@@ -457,16 +457,13 @@ func (api *StreamingAPI) publishCrewSnapshot(snapshot *crewTurnSnapshot, roots c
 	fields["source_label"], fields["source_agent"] = snapshot.sourceLabel, snapshot.sourceAgent
 	summaryStarted := time.Now()
 	summaryCtx, cancelSummary := context.WithTimeout(context.Background(), 5*time.Second)
-	// Only the files this chat's tool calls named count as this reply's work.
-	attribution, attributed, reason := api.attributeReplyFiles(summaryCtx, snapshot, replySummaryAllow(roots), record.ID, end)
-	logReplyAttribution(snapshot, record.ID, attribution, attributed, reason)
+	// Files another chat's overlapping turn also changed are kept aside unless
+	// this turn's edit tools wrote them (crew_reply_attribution.go).
+	edited := api.turnEditedPaths(snapshot.sessionID, snapshot.startSequence, end, snapshot.store.Root)
+	attribution, attributionErr := decideReplyFiles(summaryCtx, snapshot.store, record.ID, nil, replySummaryAllow(roots), edited)
+	logReplyAttribution(snapshot, record.ID, attribution, attributionErr)
 	var others map[string]bool
-	if attributed {
-		if len(attribution.Mine) == 0 && attribution.OthersCount > 0 {
-			cancelSummary()
-			log.Printf("[FILE_SNAPSHOT] phase=reply_reference session=%s execution=%s snapshot=%s skipped=only_other_chats others=%d", snapshot.sessionID, snapshot.executionID, record.ID, attribution.OthersCount)
-			return
-		}
+	if attributionErr == nil {
 		fields["attribution"] = attribution
 		others = map[string]bool{}
 		for _, p := range attribution.Others {

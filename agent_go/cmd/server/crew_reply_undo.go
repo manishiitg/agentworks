@@ -105,20 +105,28 @@ func (api *StreamingAPI) serveCrewReplyUndo(w http.ResponseWriter, r *http.Reque
 			ids = append(ids, ref.ID)
 		}
 	}
-	// Revert puts back only this chat's files, never what another chat changed meanwhile.
+	// Revert puts back only this chat's files, never what another chat changed
+	// meanwhile: each reply leaves out its own shared files (crew_reply_attribution.go).
 	otherChats := 0
+	readFor := func(string) func(string) bool { return allowRead }
+	writeFor := func(string) func(string) bool { return allowWrite }
 	if !project {
-		others := history.otherChatPaths(ids)
-		otherChats = len(others)
-		allowRead, allowWrite = withoutOtherChats(allowRead, others), withoutOtherChats(allowWrite, others)
+		decisions := history.replyFileDecisions(ctx, store, ids, allowRead)
+		otherChats = len(otherChatPaths(decisions))
+		baseRead, baseWrite := allowRead, allowWrite
+		readFor = func(reply string) func(string) bool {
+			return withoutOtherChats(baseRead, otherChatPaths(map[string]replyAttribution{reply: decisions[reply]}))
+		}
+		writeFor = func(reply string) func(string) bool { return replyWriteGuard(baseWrite, decisions[reply]) }
+		allowRead, allowWrite = readFor(id), writeFor(id)
 	}
 	checkout := r.URL.Query().Get("checkout_id")
 	planFor := func(apply bool) (filesnapshots.UndoPlan, error) {
 		switch {
 		case wholeChat && apply:
-			return store.ApplyUndoChain(ctx, ids, allowRead, allowWrite, checkout)
+			return store.ApplyUndoChain(ctx, ids, readFor, writeFor, checkout)
 		case wholeChat:
-			return store.PlanUndoChain(ctx, ids, allowRead, allowWrite, checkout)
+			return store.PlanUndoChain(ctx, ids, readFor, writeFor, checkout)
 		case apply:
 			return store.ApplyUndo(ctx, id, allowRead, allowWrite, checkout)
 		default:
