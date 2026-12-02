@@ -198,6 +198,9 @@ func (api *StreamingAPI) finishCrewTurnSnapshot(snapshot *crewTurnSnapshot) {
 		}
 		// The turn's pull requests do not depend on its file changes.
 		go api.linkTurnPullRequests(snapshot, roots)
+		// Review comments are checked once the reply's file card (or its
+		// failure) is recorded, so the check can see the changed files.
+		defer func() { go api.reviewTurnOutcome(snapshot) }()
 		if snapshot.beforeErr != nil || snapshot.record.ID == "" {
 			reason := crewSnapshotFailureReason(snapshot.beforeErr)
 			log.Printf("[FILE_SNAPSHOT] phase=before_failed session=%s execution=%s snapshot=%s reason=%s error=%v", snapshot.sessionID, snapshot.executionID, snapshot.record.ID, reason, snapshot.beforeErr)
