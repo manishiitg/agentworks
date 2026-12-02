@@ -86,6 +86,7 @@ export interface ProjectTask {
   chase_at?: number;
   checklist?: ProjectTaskCheck[];
   choices?: string[];
+  dismissed?: string;
   done?: boolean;
   draft?: string;
   due?: string;
@@ -101,6 +102,7 @@ export interface ProjectTask {
   overdue?: boolean;
   pinned?: boolean;
   proposed?: string;
+  quiet_days?: number;
   sources?: ProjectTaskRef[];
   step?: string;
   sub?: string;

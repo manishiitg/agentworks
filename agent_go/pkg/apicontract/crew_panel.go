@@ -432,6 +432,7 @@ type CrewPanelProjectTasksRow struct {
 	Goals         []ProjectGoal      `json:"goals,omitempty"`
 	NeedsYouCount int                `json:"needs_you_count,omitempty"`
 	OpenCount     int                `json:"open_count,omitempty"`
+	OldCount      int                `json:"old_count,omitempty"` // open tasks with no update for a week
 }
 
 // CrewPanelRow is one flat display row inside a CrewPanelSection.
