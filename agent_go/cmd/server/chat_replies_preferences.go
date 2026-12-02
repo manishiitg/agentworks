@@ -21,6 +21,8 @@ type chatRepliesPreferences struct {
 	UnrelatedTask string `json:"unrelated_task,omitempty"`
 	// GoalPlanOff stops the card's Start as goal and Plan first answers; they are on unless turned off.
 	GoalPlanOff bool `json:"goal_plan_off,omitempty"`
+	// TrackStepsOff stops asking the agent to keep a to-do list for longer work; on unless turned off.
+	TrackStepsOff bool `json:"track_steps_off,omitempty"`
 }
 
 var chatRepliesPreferencesMu sync.Mutex
@@ -58,6 +60,7 @@ func (p chatRepliesPreferences) applyTo(identity ProductAgentIdentity) ProductAg
 	identity.NextSteps = p.NextSteps
 	identity.UnrelatedTask = p.UnrelatedTask
 	identity.GoalPlanOff = p.GoalPlanOff
+	identity.TrackStepsOff = p.TrackStepsOff
 	return identity
 }
 
@@ -67,6 +70,7 @@ type chatRepliesChange struct {
 	NextSteps     *bool
 	UnrelatedTask *string
 	GoalPlan      *bool
+	TrackSteps    *bool
 }
 
 // saveChatRepliesPreferences changes the person's Replies settings for all their chats. from is the chat the change
@@ -80,7 +84,7 @@ func saveChatRepliesPreferences(ctx context.Context, user string, from ProductAg
 	if err := writeRawFileToWorkspace(ctx, chatRepliesPreferencesPath(user), string(raw)); err != nil {
 		return pref, err
 	}
-	log.Printf("[CHAT_REPLIES] %s set replies for all their chats style=%q next_steps=%q unrelated_task=%q goal_plan=%t", user, pref.ReplyStyle, pref.NextSteps, pref.UnrelatedTask, !pref.GoalPlanOff)
+	log.Printf("[CHAT_REPLIES] %s set replies for all their chats style=%q next_steps=%q unrelated_task=%q goal_plan=%t track_steps=%t", user, pref.ReplyStyle, pref.NextSteps, pref.UnrelatedTask, !pref.GoalPlanOff, !pref.TrackStepsOff)
 	return pref, nil
 }
 
@@ -103,6 +107,9 @@ func (p chatRepliesPreferences) changed(saved bool, from ProductAgentIdentity, c
 	}
 	if change.GoalPlan != nil {
 		p.GoalPlanOff = !*change.GoalPlan
+	}
+	if change.TrackSteps != nil {
+		p.TrackStepsOff = !*change.TrackSteps
 	}
 	return p
 }

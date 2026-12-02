@@ -688,6 +688,8 @@ type chatContextRequest struct {
 	// GoalPlan is Suggest Goal or Plan first on the next-steps card; like the other Replies settings it is the
 	// person's for all their chats.
 	GoalPlan *bool `json:"goal_plan,omitempty"`
+	// TrackSteps asks the agent to keep a to-do list for longer work (chat_reply_style.go); the person's, for all chats.
+	TrackSteps *bool `json:"track_steps,omitempty"`
 	// MessageLimit is this chat's limit for each message (message_limit.go); 0 is no limit.
 	MessageLimit *chatMessageLimitRequest `json:"message_limit,omitempty"`
 	// NextMessageLimit is ⌥↵: a limit for the next message only, which replaces the chat's own for that message.
@@ -733,8 +735,8 @@ func (api *StreamingAPI) applyChatContext(ctx context.Context, owner string, inp
 		}
 		tab = changed
 	}
-	if input.ReplyStyle != nil || input.NextSteps != nil || input.UnrelatedTask != nil || input.GoalPlan != nil {
-		changed, err := setChatReplies(ctx, owner, tab, chatRepliesChange{ReplyStyle: input.ReplyStyle, NextSteps: input.NextSteps, UnrelatedTask: input.UnrelatedTask, GoalPlan: input.GoalPlan})
+	if input.ReplyStyle != nil || input.NextSteps != nil || input.UnrelatedTask != nil || input.GoalPlan != nil || input.TrackSteps != nil {
+		changed, err := setChatReplies(ctx, owner, tab, chatRepliesChange{ReplyStyle: input.ReplyStyle, NextSteps: input.NextSteps, UnrelatedTask: input.UnrelatedTask, GoalPlan: input.GoalPlan, TrackSteps: input.TrackSteps})
 		if err != nil {
 			return http.StatusUnprocessableEntity, map[string]any{"error": err.Error()}
 		}
@@ -874,7 +876,7 @@ func chatContextArgs(args map[string]any) (chatContextRequest, error) {
 		}
 		out.MessageLimit = &limit
 	}
-	for name, target := range map[string]**bool{"idle_compaction": &out.IdleCompaction, "compact_early": &out.CompactEarly, "claude_terminal": &out.ClaudeTerminal, "next_steps": &out.NextSteps, "goal_plan": &out.GoalPlan} {
+	for name, target := range map[string]**bool{"idle_compaction": &out.IdleCompaction, "compact_early": &out.CompactEarly, "claude_terminal": &out.ClaudeTerminal, "next_steps": &out.NextSteps, "goal_plan": &out.GoalPlan, "track_steps": &out.TrackSteps} {
 		value, exists := args[name]
 		if !exists || value == nil {
 			continue
@@ -899,7 +901,7 @@ func chatContextArgs(args map[string]any) (chatContextRequest, error) {
 }
 
 func (r chatContextRequest) changesSwitch() bool {
-	return r.IdleCompaction != nil || r.CompactEarly != nil || r.ClaudeTerminal != nil || r.AccessMode != nil || r.ReplyStyle != nil || r.NextSteps != nil || r.UnrelatedTask != nil || r.GoalPlan != nil || r.MessageLimit != nil
+	return r.IdleCompaction != nil || r.CompactEarly != nil || r.ClaudeTerminal != nil || r.AccessMode != nil || r.ReplyStyle != nil || r.NextSteps != nil || r.UnrelatedTask != nil || r.GoalPlan != nil || r.TrackSteps != nil || r.MessageLimit != nil
 }
 
 // externalChatContext answers an MCP call that changes one of the caller's chats, with the same checks as the screen.

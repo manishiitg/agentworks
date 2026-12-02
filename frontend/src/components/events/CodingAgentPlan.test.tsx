@@ -9,7 +9,7 @@ it('shows native completed/running/pending states as text, safely (PLAT-746)', (
     { id: '2', text: 'Review', status: 'running' },
     { id: '3', text: 'Report', status: 'pending' },
   ] } } as PollingEvent
-  const html = renderToStaticMarkup(<CodingAgentPlan event={event} />)
+  const html = renderToStaticMarkup(<CodingAgentPlan event={event} defaultOpen />)
   expect(html).toContain('Done: ')
   expect(html).toContain('In progress: ')
   expect(html).toContain('Pending: ')

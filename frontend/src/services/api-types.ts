@@ -287,6 +287,8 @@ export interface ChatRepliesView {
   unrelated_tasks?: ChatUnrelatedTask[]
   /** Suggest Goal or Plan first: the next-steps card may offer Start as goal and Plan first for big work. */
   goal_plan?: boolean
+  /** Track steps: for longer work the agent keeps a to-do list, pinned above the message box. */
+  track_steps?: boolean
 }
 
 export type ChatUnrelatedTask = 'ask' | 'new_tab' | 'here'
