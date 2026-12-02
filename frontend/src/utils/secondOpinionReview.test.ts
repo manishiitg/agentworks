@@ -80,7 +80,7 @@ describe('secondOpinionReview', () => {
       { id: 'agy-cli', label: 'Antigravity', provider: 'agy-cli', model_id: 'gemini-2.5-pro' },
     ]
     const manifest: ProviderManifestEntry[] = [
-      { id: 'claude-code', display_name: 'Claude', integration_kind: 'coding_agent', runtime_available: true, usable: true, models: [{ provider: 'claude-code', model_id: 'claude-opus-4-6', model_name: 'Opus 4.6' }] } as ProviderManifestEntry,
+      { id: 'claude-code', display_name: 'Claude', integration_kind: 'coding_agent', runtime_available: true, usable: true, models: [{ provider: 'claude-code', model_id: 'claude-opus-4-6', model_name: 'Opus 4.6' }, { provider: 'claude-code', model_id: 'claude-sonnet-4-6', model_name: 'Sonnet 4.6' }] } as ProviderManifestEntry,
       { id: 'codex-cli', display_name: 'Codex', integration_kind: 'coding_agent', runtime_available: true, usable: true, models: [{ provider: 'codex-cli', model_id: 'gpt-5.3', model_name: 'GPT-5.3' }] } as ProviderManifestEntry,
       { id: 'agy-cli', display_name: 'Antigravity', integration_kind: 'coding_agent', runtime_available: true, usable: true, models: [{ provider: 'agy-cli', model_id: 'gemini-2.5-pro', model_name: 'Gemini 2.5 Pro' }] } as ProviderManifestEntry,
     ]
@@ -99,6 +99,13 @@ describe('secondOpinionReview', () => {
     const parsed = parseReviewSlashArgs('codex check rollback steps', result.options)
     expect(parsed.option?.engine).toBe('codex-cli')
     expect(parsed.focus).toBe('check rollback steps')
+
+    // `/review sonnet …` names a model, not a provider: the Claude row on that model.
+    const byModel = parseReviewSlashArgs('sonnet check rollback steps', result.options)
+    expect(byModel.option?.engine).toBe('claude-code')
+    expect(byModel.option?.modelId).toBe('claude-sonnet-4-6')
+    expect(byModel.option?.label).toBe('Claude · Sonnet 4.6 (fresh chat)')
+    expect(byModel.focus).toBe('check rollback steps')
   })
 
   it('formats checked findings into a concise numbered chat message', () => {
