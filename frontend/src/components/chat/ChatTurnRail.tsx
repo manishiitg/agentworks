@@ -27,11 +27,11 @@ const POPOVER_ESTIMATED_HEIGHT_PX = 136
 const POPOVER_EDGE_PADDING_PX = 12
 
 function tickWidthPx(distance: number | null, isVisible: boolean, isSaved: boolean): number {
-  if (distance === 0) return 26
-  if (distance === 1) return 20
-  if (distance === 2) return 15
-  if (isVisible || isSaved) return 14
-  return 11
+  if (distance === 0) return 18
+  if (distance === 1) return 14
+  if (distance === 2) return 11
+  if (isVisible || isSaved) return 10
+  return 8
 }
 
 export const ChatTurnRail = memo(function ChatTurnRail({
@@ -172,7 +172,7 @@ export const ChatTurnRail = memo(function ChatTurnRail({
       data-testid={TID.CHAT_TURN_RAIL}
       aria-label="Jump to message"
       role="navigation"
-      className="pointer-events-none absolute inset-y-0 left-0 z-20 hidden w-7 flex-col items-start justify-center md:flex"
+      className="pointer-events-none absolute inset-y-0 left-0 z-20 hidden w-5 flex-col items-start justify-center md:flex"
     >
       <div
         className="pointer-events-auto flex max-h-[min(240px,46%)] flex-col items-start"
@@ -186,7 +186,7 @@ export const ChatTurnRail = memo(function ChatTurnRail({
             onClick={onLoadOlder}
             aria-label={loadingOlder ? 'Loading older messages' : 'Load older messages'}
             title={loadingOlder ? 'Loading older messages…' : 'Load older messages'}
-            className="mb-1 ml-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary disabled:cursor-wait disabled:opacity-60"
+            className="mb-1 flex h-4 w-4 shrink-0 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary disabled:cursor-wait disabled:opacity-60"
           >
             {loadingOlder ? <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" /> : <ArrowUp className="h-3 w-3" aria-hidden="true" />}
           </button>
@@ -194,7 +194,7 @@ export const ChatTurnRail = memo(function ChatTurnRail({
 
         <div
           ref={listRef}
-          className={`flex flex-col items-start gap-1.5 overflow-y-auto py-2 pl-1 pr-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden ${scrollableCluster ? '[mask-image:linear-gradient(to_bottom,transparent,black_12px,black_calc(100%-12px),transparent)]' : ''}`}
+          className={`flex flex-col items-start gap-1.5 overflow-y-auto overflow-x-visible py-2 pl-0.5 pr-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden ${scrollableCluster ? '[mask-image:linear-gradient(to_bottom,transparent,black_12px,black_calc(100%-12px),transparent)]' : ''}`}
         >
           {turns.map((turn, index) => {
             const isVisible = visibleTurns.has(index)
@@ -230,7 +230,7 @@ export const ChatTurnRail = memo(function ChatTurnRail({
                 onBlur={scheduleClose}
                 onKeyDown={event => handleTickKeyDown(event, index)}
                 onClick={() => handleJump(turn)}
-                className="group flex w-6 shrink-0 items-center rounded-sm py-[2px] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary"
+                className="group flex w-5 shrink-0 items-center rounded-sm py-[2px] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary"
               >
                 <span
                   className={`block rounded-full transition-[width,background-color] duration-150 ease-out ${isHovered ? 'h-[2.5px]' : 'h-[2px]'} ${barColorClass}`}
@@ -257,7 +257,7 @@ export const ChatTurnRail = memo(function ChatTurnRail({
               scheduleClose()
             }
           }}
-          className="pointer-events-auto absolute left-8 z-30 w-80 max-w-[min(22rem,calc(100vw-8rem))] rounded-xl border border-border bg-popover p-3 text-left text-popover-foreground shadow-lg"
+          className="pointer-events-auto absolute left-6 z-30 w-80 max-w-[min(22rem,calc(100vw-8rem))] rounded-xl border border-border bg-popover p-3 text-left text-popover-foreground shadow-lg"
         >
           <div className="flex items-start gap-2">
             <button
