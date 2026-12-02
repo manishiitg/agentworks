@@ -250,7 +250,7 @@ function RepoSection({ repo, workspacePath, preferenceKey, onAsk, run, busy, err
         </div>
         {(onAsk || git.remoteAction || delivery.capability?.can_push) && (
           <>
-            <button type="button" title={git.remoteAction ? "Pull live knowledge" : "Ask the agent to pull"} aria-label="Pull" disabled={busy || git.writable === false} onClick={() => { if (git.remoteAction) void run(repo, git.remoteAction('pull')); else void onAsk?.(gitAgentPrompts.pull(repo.root)) }} className={headerButton}><ArrowDown className="h-3.5 w-3.5" />{repo.behind > 0 ? repo.behind : ''}</button>
+            <button type="button" title={git.remoteAction ? "Pull live knowledge" : "Ask the agent to pull"} aria-label="Pull" disabled={busy || git.writable === false || (!git.remoteAction && !onAsk)} onClick={() => { if (git.remoteAction) void run(repo, git.remoteAction('pull')); else void onAsk?.(gitAgentPrompts.pull(repo.root)) }} className={headerButton}><ArrowDown className="h-3.5 w-3.5" />{repo.behind > 0 ? repo.behind : ''}</button>
             <button type="button" title={git.remoteAction ? "Push knowledge commits" : delivery.capability?.note || (!open ? "Expand this repository to load GitHub actions" : "Push commits to GitHub")} aria-label="Push" disabled={actionBusy || git.writable === false || (!git.remoteAction && !delivery.capability?.can_push)} onClick={() => { if (git.remoteAction) void run(repo, git.remoteAction('push')); else if (delivery.capability?.can_push) void run(repo, { op: 'push' }) }} className={headerButton}><ArrowUp className="h-3.5 w-3.5" />{repo.ahead > 0 ? repo.ahead : ''}</button>
           </>
         )}

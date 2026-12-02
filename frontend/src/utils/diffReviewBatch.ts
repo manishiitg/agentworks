@@ -5,6 +5,8 @@ export interface DiffReviewComment {
   filePath: string
   repoRoot?: string
   scopeLabel: string
+  /** Which diff the comment was written on (scope, repo, turn); it shows only there. */
+  viewKey?: string
   side: DiffReviewSide
   startLine: number
   endLine: number

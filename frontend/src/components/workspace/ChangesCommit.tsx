@@ -32,6 +32,8 @@ export function ChangesCommit({ workspacePath, repo, onDone, onAsk }: { workspac
 
   const files = repo.files
   const staged = repo.files.filter(file => file.index_status)
+  // Commit takes only the staged files when anything is staged, else everything.
+  const commitCount = staged.length > 0 ? staged.length : files.length
   const conflicts = repo.files.some(file => file.worktree_status === 'conflict' || file.index_status === 'conflict')
   const canPush = !!delivery.capability?.can_push
   const pushNote = delivery.capability?.note || 'Pushing needs GitHub connected for this project.'
@@ -64,7 +66,7 @@ export function ChangesCommit({ workspacePath, repo, onDone, onAsk }: { workspac
   </button>
   const mainLabel = files.length === 0 && repo.ahead > 0 ? 'Push' : 'Commit'
   const mainDisabled = mainLabel === 'Push' ? !canPush || busy : !!commitBlocked || busy
-  const mainTitle = mainLabel === 'Push' ? (canPush ? `Send ${plural(repo.ahead, 'commit')} to GitHub` : pushNote) : commitBlocked || `Save ${plural(files.length, 'file')} in ${where}`
+  const mainTitle = mainLabel === 'Push' ? (canPush ? `Send ${plural(repo.ahead, 'commit')} to GitHub` : pushNote) : commitBlocked || `Save ${plural(commitCount, 'file')} in ${where}`
 
   return <>
     <div ref={menuRef} className="relative ml-auto flex">
@@ -75,7 +77,7 @@ export function ChangesCommit({ workspacePath, repo, onDone, onAsk }: { workspac
       <button type="button" aria-label="More commit actions" aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu(value => !value)}
         className="rounded-r-md border-l border-primary-foreground/30 bg-primary px-1.5 text-primary-foreground hover:bg-primary/90"><ChevronDown className="h-3.5 w-3.5" /></button>
       {menu && <div role="menu" className="absolute right-0 top-full z-30 mt-1 w-64 overflow-hidden rounded-md border border-border bg-popover py-1 shadow-md">
-        {item('Commit', `Save ${plural(files.length, 'file')} in ${where}`, () => open('Commit'), commitBlocked)}
+        {item('Commit', `Save ${plural(commitCount, 'file')} in ${where}`, () => open('Commit'), commitBlocked)}
         {item('Commit and push', 'Then send them to GitHub', () => open('Commit and push'), commitBlocked || (canPush ? '' : pushNote))}
         {item('Commit, push and open a pull request', 'Then write the pull request', () => open('Commit, push and open a pull request'), commitBlocked || (canPush ? '' : pushNote))}
         {item('Push', `Send ${plural(repo.ahead, 'commit')} to GitHub`, () => { setMenu(false); void run(['push']) }, !canPush ? pushNote : repo.ahead === 0 ? 'Nothing to push: no commits ahead of GitHub.' : '')}
@@ -86,7 +88,7 @@ export function ChangesCommit({ workspacePath, repo, onDone, onAsk }: { workspac
     </div>
     {(action || error) && <div className="basis-full rounded-md border border-border bg-muted/30 p-2 text-xs">
       {action && <>
-        <p className="mb-1.5"><strong>{action}</strong> {plural(files.length, 'file')} in <strong>{where}</strong></p>
+        <p className="mb-1.5"><strong>{action}</strong> {plural(commitCount, 'file')} in <strong>{where}</strong></p>
         <textarea aria-label="Commit message" value={message} rows={2} disabled={busy || delivery.busy} onChange={event => setMessage(event.target.value)}
           onKeyDown={event => { if ((event.metaKey || event.ctrlKey) && event.key === 'Enter' && message.trim()) { event.preventDefault(); void run(ACTIONS[action]) } }}
           placeholder={delivery.busy ? 'The agent is writing a message…' : 'What changed?'}
