@@ -214,7 +214,7 @@ func detectTurnGitCheckouts(rawToolTexts []string, rootDir string) []detectedGit
 		}
 		p = filepath.Clean(p)
 		inRoot := cleanRoot != "" && (p == cleanRoot || strings.HasPrefix(p, cleanRoot+string(os.PathSeparator)))
-		if !inRoot && (strings.HasPrefix(p, "/var/") || strings.HasPrefix(p, "/tmp/") || strings.HasPrefix(p, "/usr/") || strings.HasPrefix(p, "/etc/") || strings.HasPrefix(p, "/dev/") || strings.HasPrefix(p, "/proc/") || strings.HasPrefix(p, "/sys/") || strings.HasPrefix(p, "/System/") || strings.HasPrefix(p, "/Library/")) {
+		if !inRoot && workContextToolingPath(p) {
 			return
 		}
 		dir := p
@@ -259,6 +259,37 @@ func detectTurnGitCheckouts(rawToolTexts []string, rootDir string) []detectedGit
 		}
 	}
 	return out
+}
+
+// workContextToolingPath: system, package-manager and cache folders are never the work. A Homebrew install is itself a
+// git checkout on a non-default branch ("stable"), so running brew showed homebrew/brew as an agent's repo (#5349).
+func workContextToolingPath(p string) bool {
+	for _, prefix := range []string{"/var/", "/tmp/", "/usr/", "/etc/", "/dev/", "/proc/", "/sys/", "/System/", "/Library/", "/opt/", "/private/", "/Applications/", "/nix/", "/snap/", "/bin/", "/sbin/"} {
+		if strings.HasPrefix(p, prefix) {
+			return true
+		}
+	}
+	for _, part := range []string{"/node_modules/", "/pkg/mod/", "/.cargo/", "/.rustup/", "/Library/Caches/", "/Homebrew/", "/.npm/", "/.cache/"} {
+		if strings.Contains(p, part) {
+			return true
+		}
+	}
+	return false
+}
+
+// sessionCheckoutDir is where this session last worked on repo, from the in-memory checkout store ("" when unknown,
+// for example after a restart).
+func sessionCheckoutDir(sessionID, repo string) string {
+	sessionWorkFilesStore.mu.Lock()
+	defer sessionWorkFilesStore.mu.Unlock()
+	byRepo := sessionWorkFilesStore.sessions[sessionID]
+	if st := byRepo[repo]; st != nil {
+		return st.dir
+	}
+	if st := byRepo[strings.ToLower(repo)]; st != nil {
+		return st.dir
+	}
+	return ""
 }
 
 // --- Ephemeral local checkout -> touched files store (never persisted) ---

@@ -110,6 +110,21 @@ func TestWorkContextLinkedWorktreeDetection(t *testing.T) {
 	if repo != "example/acme-app" || branch != "fix/auth-retry" {
 		t.Fatalf("got (%q, %q), want (example/acme-app, fix/auth-retry)", repo, branch)
 	}
+	// #5349: a Homebrew install is a git checkout on "stable"; running brew made it the agent's repo.
+	if !workContextToolingPath("/opt/homebrew/Library/Homebrew/brew.sh") || workContextToolingPath("/home/dev/src/app/main.go") {
+		t.Fatal("tool folders must not count as the agent's checkout, and a worktree must")
+	}
+	// #5349: a removed worktree's branch is not kept: the checkout the session last used no longer reads that branch.
+	recordSessionTurnCheckouts(t.Context(), "s-5349", "", []detectedGitCheckout{{dir: wtDir, gitDir: wtGit, commonDir: mainGit, repo: "example/acme-app", branch: "fix/auth-retry"}}, "", time.Now())
+	if err := os.RemoveAll(wtDir); err != nil {
+		t.Fatal(err)
+	}
+	if dir := sessionCheckoutDir("s-5349", "example/acme-app"); dir != wtDir {
+		t.Fatalf("session checkout dir = %q, want the worktree", dir)
+	}
+	if _, ok := inspectGitCheckout(wtDir); ok {
+		t.Fatal("a removed worktree still reads as a checkout")
+	}
 }
 
 func TestWorkContextTeamAdmissionAndExpiry(t *testing.T) {

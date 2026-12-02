@@ -525,6 +525,32 @@ func (api *StreamingAPI) captureTurnWorkContext(ctx context.Context, snapshot *c
 		}
 	}
 
+	// A turn that touched no checkout keeps the last branch only while that checkout is still on it: a removed
+	// worktree or a switch back to main clears it, with its PR and issue (#5349: a card kept a removed worktree's
+	// branch and issue for hours).
+	outcome := "kept"
+	if chosen == nil && len(checkouts) == 0 && next.Branch != "" {
+		if dir := sessionCheckoutDir(snapshot.sessionID, next.Repo); dir != "" {
+			if co, ok := inspectGitCheckout(dir); !ok || !strings.EqualFold(co.branch, next.Branch) {
+				outcome = "cleared_branch_gone"
+				next.Branch, next.IssueRef, next.IssueURL = "", "", ""
+				next.PRNumber, next.PRTitle, next.PRState, next.PRURL, next.CIState = 0, "", "", "", ""
+			}
+		}
+	}
+	if chosen != nil {
+		outcome = "pr"
+	} else if len(checkouts) > 0 {
+		outcome = "checkout"
+	}
+	logOnChange("work_context_turn:"+snapshot.sessionID, "[WORK_CONTEXT] event=turn session=%s outcome=%s checkouts=%d repo=%q branch=%q", snapshot.sessionID, outcome, len(checkouts), next.Repo, next.Branch)
+	if outcome == "cleared_branch_gone" {
+		if setSessionWorkContext(snapshot.sessionID, nil) {
+			log.Printf("[WORK_CONTEXT] event=cleared session=%s reason=branch_gone", snapshot.sessionID)
+		}
+		return
+	}
+
 	// Update unified local checkout -> touched files cache (ephemeral in-memory only).
 	settledRepo := ""
 	if next.PRState == "merged" || next.PRState == "closed" {
