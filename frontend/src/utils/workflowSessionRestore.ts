@@ -5,7 +5,6 @@ import { hydrateExecutionConversation } from './executionConversationRestore'
 import type { ActiveSessionInfo, RunningWorkflowInfo } from '../services/api-types'
 import { useChatStore, type ChatTab } from '../stores/useChatStore'
 import { useGlobalPresetStore } from '../stores/useGlobalPresetStore'
-import { useRunningWorkflowsStore } from '../stores/useRunningWorkflowsStore'
 import { useWorkflowStore } from '../stores/useWorkflowStore'
 import type { CustomPreset, PredefinedPreset } from '../types/preset'
 import { isScheduledSession, isInternalChildSession } from './workflowSessionKinds'
@@ -196,9 +195,7 @@ async function restoreWorkflowSessionChat(
   const presetId = resolvedPreset?.id || session.preset_query_id || options.runningWorkflow?.preset_query_id
   const isActive = isActiveWorkflowSession(session)
 
-  useRunningWorkflowsStore.getState().setIsRestoringWorkflow(true)
-  try {
-    if (resolvedPreset) {
+  if (resolvedPreset) {
       selectWorkflowPreset(resolvedPreset)
     } else if (presetId) {
       selectWorkflowPreset(presetId)
@@ -255,9 +252,6 @@ async function restoreWorkflowSessionChat(
     if (options.scrollToBottom === true) requestChatScrollToBottom()
 
     return tabId
-  } finally {
-    useRunningWorkflowsStore.getState().setIsRestoringWorkflow(false)
-  }
 }
 
 async function restoreScheduledWorkflowRunChat(
@@ -356,8 +350,6 @@ async function restoreReadOnlyWorkflowRunChat(
   const presetId = resolvedPreset?.id || session.preset_query_id || options.runningWorkflow?.preset_query_id
   const workspacePath = resolvedPreset?.selectedFolder?.filepath || options.runningWorkflow?.workspace_path || session.workspace_path || null
 
-  useRunningWorkflowsStore.getState().setIsRestoringWorkflow(true)
-  try {
   if (resolvedPreset) {
     selectWorkflowPreset(resolvedPreset)
   } else if (presetId) {
@@ -439,9 +431,6 @@ async function restoreReadOnlyWorkflowRunChat(
   })
 
   return tabId
-  } finally {
-    useRunningWorkflowsStore.getState().setIsRestoringWorkflow(false)
-  }
 }
 
 // openActiveSession is the SINGLE shared path for opening an active session row
