@@ -216,14 +216,14 @@ export function DiffRenderer({
     : line[side]
 
   const gutter = (line: ParsedDiffLine, number: ReactNode, allowPlus: boolean, inSel: boolean) =>
-    <div className={`group flex items-center justify-end gap-1 select-none px-1.5 text-right tabular-nums ${gutterTint[line.kind] ?? 'text-muted-foreground/60'}`}>
+    <div className={`group flex items-start justify-end gap-1 select-none px-1.5 text-right tabular-nums ${gutterTint[line.kind] ?? 'text-muted-foreground/60'}`}>
       {onOpenLine && line.openLine && <button type="button" className="mr-auto rounded text-muted-foreground opacity-0 hover:text-foreground group-hover:opacity-100 focus-visible:opacity-100" aria-label={`${openLineLabel || 'Open current file'} at line ${line.openLine}`} title={`${openLineLabel || 'Open current file'} at line ${line.openLine}`} onClick={() => onOpenLine(line.openLine!)}><SquareArrowOutUpRight className="h-3 w-3" /></button>}
       {onLineAction && allowPlus && line.anchor && <button
         type="button"
         aria-label={`Add comment on ${line.anchor.side} line ${line.anchor.line}`}
         title="Add review comment (Shift+click for range)"
         onClick={event => triggerLine(line, event.shiftKey)}
-        className={`flex h-4 w-4 shrink-0 items-center justify-center rounded bg-primary text-primary-foreground transition-opacity hover:brightness-110 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${inSel || phone ? 'opacity-100' : 'opacity-0 group-hover/line:opacity-100 group-focus-within/line:opacity-100'}`}
+        className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded bg-primary text-primary-foreground transition-opacity hover:brightness-110 focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${inSel || phone ? 'opacity-100' : 'opacity-0 group-hover/line:opacity-100 group-focus-within/line:opacity-100'}`}
       ><Plus className="h-3 w-3" aria-hidden="true" /></button>}
       <span className="min-w-[1.5rem] text-right">{number}</span>
     </div>
