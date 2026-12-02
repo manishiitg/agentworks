@@ -20,7 +20,17 @@ export type ChatCheckout = {
   /** What Git says is not committed in the checkout, relative to root (capped). */
   changed?: { path: string; status: string }[]
 }
-export type ChatCheckouts = { checkouts: ChatCheckout[]; outside: { count: number; paths: string[] }; replies: number; pending: boolean }
+/** A worktree this chat has not edited in, with the chat whose reply made it
+ * (only chats the viewer may read are named); this_chat: made here, no edits yet. */
+export type OtherCheckout = { root: string; chat?: string; this_chat?: boolean }
+export type ChatCheckouts = { checkouts: ChatCheckout[]; outside: { count: number; paths: string[] }; replies: number; pending: boolean; others?: OtherCheckout[] }
+
+/** "made by <chat>" / "made in this chat" for another checkout's row; '' when unknown. */
+export function checkoutMaker(data: ChatCheckouts | null, root: string): string {
+  const other = data?.others?.find(item => item.root === root)
+  if (!other) return ''
+  return other.this_chat ? 'made in this chat' : other.chat ? `made by ${other.chat}` : ''
+}
 
 /** The checkouts this chat edited in. null until loaded or when unavailable;
  * reloads when Changes or a revert says files changed. */

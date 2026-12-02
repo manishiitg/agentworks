@@ -255,7 +255,7 @@ func (api *StreamingAPI) serveChatFileReview(w http.ResponseWriter, r *http.Requ
 			externalError(w, 400, "invalid_action", "Checkouts belong to a chat.")
 			return
 		}
-		api.serveChatCheckouts(ctx, w, r, store, history, sessionID, prefix, allow)
+		api.serveChatCheckouts(ctx, w, r, store, history, root, sessionID, prefix, allow)
 		return
 	}
 	if op == "pull_request" && !project {
