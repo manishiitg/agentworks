@@ -160,8 +160,13 @@ func (api *StreamingAPI) handleCrewTeamCatchUp(w http.ResponseWriter, r *http.Re
 					return
 				}
 				if !req.Refresh && cur.Run.Status == "done" {
+					// A finished summary the viewer has not read yet is always returned first. Live 2 Dec: the
+					// "call again to read the finished summary" call saw agents active while the summary was being
+					// written, started a new run and replaced the unread 3 KB summary with a near-empty one.
+					unread := !cur.Run.MarkMoved && len(cur.Run.Users) == 0 // person-scoped runs never move the mark
 					view := api.buildCrewTeamCatchUpView(r.Context(), t, people, claims.UserID, true)
-					if period != "since_last" || view.NewAgentsCount == 0 {
+					if unread || period != "since_last" || view.NewAgentsCount == 0 {
+						log.Printf("[TEAM_CATCH_UP] project=%s viewer=%s run=%s event=summary_returned unread=%t new_agents=%d", project, claims.UserID, cur.Run.ID, unread, view.NewAgentsCount)
 						externalJSON(w, view)
 						return
 					}
