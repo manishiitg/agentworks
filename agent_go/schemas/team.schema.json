@@ -158,6 +158,15 @@
           },
           "type": "array"
         },
+        "avatar_color": {
+          "type": "string"
+        },
+        "avatar_icon": {
+          "type": "string"
+        },
+        "avatar_url": {
+          "type": "string"
+        },
         "done": {
           "type": "string"
         },

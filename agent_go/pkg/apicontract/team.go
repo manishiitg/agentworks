@@ -528,8 +528,9 @@ type TeamLiveView struct {
 	Summary        string            `json:"summary"`
 }
 
-// TeamAdminPerson is an admin-only activity summary for a person working outside the viewer's Teams.
+// TeamAdminPerson is one person on the server in the Team menu's Company tab (everyone sees it; owner, 2 Dec).
 type TeamAdminPerson struct {
+	UserAvatarFields
 	UserID   string             `json:"user_id"`
 	Person   string             `json:"person"`
 	Active   bool               `json:"active,omitempty"`
@@ -554,7 +555,7 @@ type TeamMonitorConnection struct {
 	Network    string            `json:"network,omitempty"`
 	NetworkID  string            `json:"network_id,omitempty"`
 	Teams      []TeamLiveView    `json:"teams"`
-	Company    []TeamAdminPerson `json:"company,omitempty"` // for an admin of that server only: everyone there
+	Company    []TeamAdminPerson `json:"company,omitempty"` // everyone on that server and their work
 	Error      string            `json:"error,omitempty"`
 }
 

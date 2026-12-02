@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Sparkles, Users } from 'lucide-react'
 import { WorkspacePageHeader } from './WorkspacePageHeader'
-import { Avatar } from '../ui/Avatar'
+import { Avatar, type AvatarFields } from '../ui/Avatar'
 import { timeAgo } from '../scheduler/scheduleRuns/helpers'
 import { openCrewTeam, useTeamCrews, type AdminPerson, type MonitorSource } from './TeamMonitor'
 import type { TeamLiveView } from './TeamLiveAgents'
@@ -33,8 +33,8 @@ function Status({ working, quiet }: { working?: string; quiet?: string }) {
   return quiet ? <span className="shrink-0 text-[11px] text-muted-foreground">{quiet}</span> : null
 }
 
-function Face({ name, working }: { name: string; working?: boolean }) {
-  return <span className="relative inline-flex shrink-0"><Avatar name={name} className="h-[18px] w-[18px] shrink-0 rounded-full text-[9px]" />{working && <span aria-label="Working" className="absolute -bottom-px -right-px h-1.5 w-1.5 rounded-full border border-card bg-emerald-500" />}</span>
+function Face({ name, working, avatar, connection }: { name: string; working?: boolean; avatar?: AvatarFields; connection?: string }) {
+  return <span className="relative inline-flex shrink-0"><Avatar {...avatar} name={name} connection={connection} className="h-[18px] w-[18px] shrink-0 rounded-full text-[9px]" />{working && <span aria-label="Working" className="absolute -bottom-px -right-px h-1.5 w-1.5 rounded-full border border-card bg-emerald-500" />}</span>
 }
 
 function Quiet({ label, names }: { label: string; names: { key: string; name: string; open?: () => void }[] }) {
@@ -79,10 +79,10 @@ function UseLines({ title, rows }: { title: string; rows?: AdminPerson['projects
   </div>
 }
 
-// Company (admins only): one card per person on the server, with a line per project and AI program they used; people with no work this week are listed too (owner, 1 Dec).
-function CompanyCard({ p }: { p: AdminPerson }) {
+// Company (everyone, owner 2 Dec): one card per person on the server, with a line per project and AI program they used; people with no work this week are listed too (owner, 1 Dec).
+function CompanyCard({ p, connection }: { p: AdminPerson; connection: string }) {
   return <div className={card}>
-    <div className="flex min-w-0 items-center gap-2"><Face name={p.person} working={p.active} /><span className="min-w-0 flex-1 truncate text-sm font-semibold">{p.person}</span><Status working={p.active ? 'active now' : undefined} quiet={p.last ? timeAgo(p.last) : p.online ? 'Mac app open' : 'no work this week'} /></div>
+    <div className="flex min-w-0 items-center gap-2"><Face name={p.person} working={p.active} avatar={p} connection={connection} /><span className="min-w-0 flex-1 truncate text-sm font-semibold">{p.person}</span><Status working={p.active ? 'active now' : undefined} quiet={p.last ? timeAgo(p.last) : p.online ? 'Mac app open' : 'no work this week'} /></div>
     {p.done && <p className={`ml-6 ${sub}`}>Today: {p.done}</p>}
     <UseLines title="Projects" rows={p.projects} />
     <UseLines title="Agents" rows={p.agents} />
@@ -136,8 +136,8 @@ export default function TeamsOverviewPage() {
         {notice && <p role="status" className="mt-2 text-xs text-warning">{notice}</p>}
         <div className="-mt-2">
           {view === 'company' ? company.map(source => <div key={`company:${source.connectionId}`}>
-            <h2 className={section}>Everyone{company.length > 1 && source.network ? ` · ${source.network}` : ''}, in Teams or not <span className="ml-1 rounded bg-muted px-1 normal-case tracking-normal">admin</span></h2>
-            <div className={grid}>{source.company.map(p => <CompanyCard key={p.user_id} p={p} />)}</div>
+            <h2 className={section}>Everyone{company.length > 1 && source.network ? ` · ${source.network}` : ''}, in Teams or not</h2>
+            <div className={grid}>{source.company.map(p => <CompanyCard key={p.user_id} p={p} connection={source.connectionId} />)}</div>
           </div>) : view === 'team' ? servers.map(id => {
             const group = cards.filter(c => c.networkId === id), quiet = group.filter(isQuiet)
             return <div key={id}>

@@ -337,7 +337,7 @@ export function TeamMonitor() {
    {expanded&&<div className="mt-1">{work.map((w,i)=>{const t=w.project_id?teams.find(t=>t.network===(p.network||'')&&t.target.project===w.project_id):undefined
     return workLine(`${i}`,w.team,[w.now,w.done,!w.now&&w.last?.line].filter(Boolean).join(' · '),w.last?.at,t?.open,w.working)})}</div>}
   </div>}
-// Company (admins only): everyone on the server and their work, kept apart from the viewer's Teams (owner, 1 Dec).
+// Company: everyone on the server and their work, kept apart from the viewer's Teams (owner, 1 Dec), for everyone (owner, 2 Dec).
  // A live reload can keep a list fetched before company existed; skip it instead of crashing the app.
  const companySources=sources.filter(source=>source.company?.length)
  const views:['team'|'person'|'company',string][]=[['team','By Team'],['person','By person'],...(companySources.length?[['company','Company'] as ['company',string]]:[])]
@@ -346,7 +346,7 @@ export function TeamMonitor() {
    {source.company.map(p=>{const key=`company:${source.connectionId}:${p.user_id}`,expanded=openPerson===key,projects=p.projects||[],agents=p.agents||[],more=projects.length+agents.length>0
     const lines=(title:string,rows:typeof projects)=>rows.length>0&&<div className="mt-1"><p className="ml-6 text-[9.5px] font-medium uppercase tracking-wide text-muted-foreground">{title}</p>{rows.map((x,i)=>workLine(`${title}:${i}`,x.name,x.done?`Today: ${x.done}`:'',x.last))}</div>
     return <div key={p.user_id} className={`min-w-0 rounded-md px-2 py-1.5 hover:bg-muted/50 ${expanded?'bg-muted/40':''}`}>
-    <div className="flex min-w-0 items-center gap-2"><span className="relative inline-flex shrink-0"><Avatar name={p.person} className="h-[18px] w-[18px] shrink-0 rounded-full text-[9px]"/>{p.active&&<span aria-label="Working" className="absolute -bottom-px -right-px h-1.5 w-1.5 rounded-full border border-popover bg-emerald-500"/>}</span><button type="button" aria-expanded={expanded} disabled={!more} onClick={()=>toggle(key)} className="min-w-0 flex-1 truncate text-left text-[13px] font-semibold">{p.person}{more&&<span className={`ml-1 inline-block text-[10px] font-normal text-muted-foreground transition-transform ${expanded?'rotate-90':''}`}>›</span>}</button>{status(p.active?'active now':undefined,p.last?timeAgo(p.last):p.online?'Mac app open':'no work this week')}</div>
+    <div className="flex min-w-0 items-center gap-2"><span className="relative inline-flex shrink-0"><Avatar {...p} name={p.person} connection={source.connectionId} className="h-[18px] w-[18px] shrink-0 rounded-full text-[9px]"/>{p.active&&<span aria-label="Working" className="absolute -bottom-px -right-px h-1.5 w-1.5 rounded-full border border-popover bg-emerald-500"/>}</span><button type="button" aria-expanded={expanded} disabled={!more} onClick={()=>toggle(key)} className="min-w-0 flex-1 truncate text-left text-[13px] font-semibold">{p.person}{more&&<span className={`ml-1 inline-block text-[10px] font-normal text-muted-foreground transition-transform ${expanded?'rotate-90':''}`}>›</span>}</button>{status(p.active?'active now':undefined,p.last?timeAgo(p.last):p.online?'Mac app open':'no work this week')}</div>
     {(p.done||agents.length>0||(p.online&&p.last))&&<p className="ml-6 truncate text-[10px] text-muted-foreground">{[p.done&&`Today: ${p.done}`,agents.map(x=>x.name).join(', '),p.online&&p.last&&'Mac app open'].filter(Boolean).join(' · ')}</p>}
     {expanded&&<>{lines('Projects',projects)}{lines('Agents',agents)}</>}
    </div>})}
@@ -487,7 +487,7 @@ export function TeamMonitor() {
     <section aria-label="Your Teams">
      <div className="flex items-center px-2 pt-1"><h3 className="flex-1 text-[13px] font-semibold">{view==='company'?'Company':'Your Teams'}</h3><span role="radiogroup" aria-label="Group" className="inline-flex rounded-md bg-muted p-0.5 text-[11px]">{views.map(([value,label])=><button key={label} type="button" role="radio" aria-checked={view===value} onClick={()=>setView(value)} className={`rounded px-2 py-0.5 ${view===value?'bg-background text-foreground shadow-sm':'text-muted-foreground'}`}>{label}</button>)}</span></div>
      {view!=='company'&&summary&&<p className="px-2 pb-1 text-[11px] text-muted-foreground">{lead.includes('working')?<b className="font-semibold text-emerald-700 dark:text-emerald-400">{lead}</b>:lead}{rest.map(part=>` · ${part}`).join('')}</p>}
-     {view==='company'?<><p className="px-2 pb-1 text-[11px] text-muted-foreground">Everyone on the server, in Teams or not · admins only</p>{companyView}</>:view==='person'?<>
+     {view==='company'?<><p className="px-2 pb-1 text-[11px] text-muted-foreground">Everyone on the server, in Teams or not</p>{companyView}</>:view==='person'?<>
       {busyPeople.length>0&&<><h4 className={`${section} border-t border-border`}>Working now</h4>{busyPeople.map(personView)}</>}
       {earlier.length>0&&<><h4 className={`${section} border-t border-border`}>Earlier</h4>{earlier.map(personView)}</>}
       {quietLine(quietPeople.map(p=>({key:`${p.network||''}:${p.user_id}`,name:p.person})),`${quietPeople.length} ${quietPeople.length===1?'person':'people'} quiet today`)}
