@@ -1298,15 +1298,15 @@ export const agentApi = {
     return response.data.chat_models
   },
 
-  getAgentProfileChatModelState: async (profileId: string, projectId: string): Promise<{ chat_models: AgentProfileChatModel[]; effective_chat_models: AgentProfileEffectiveChatModel[]; can_open_models: boolean; new_chat_model?: { display_label?: string; reasoning_effort?: string } }> => {
-    const response = await api.get(`/api/agent-profiles/${encodeURIComponent(profileId)}/chat-models`, { params: { project_id: projectId } })
+  getAgentProfileChatModelState: async (profileId: string, projectId: string, connection?: string): Promise<{ chat_models: AgentProfileChatModel[]; effective_chat_models: AgentProfileEffectiveChatModel[]; can_open_models: boolean; new_chat_model?: { display_label?: string; reasoning_effort?: string } }> => {
+    const response = await api.get(`/api/agent-profiles/${encodeURIComponent(profileId)}/chat-models`, { params: { project_id: projectId }, ...(connection ? { connection } : {}) })
     if (!Array.isArray(response.data.chat_models)) throw new Error('Chat models are unavailable on this server.')
     if (!Array.isArray(response.data.effective_chat_models)) throw new Error('Effective chat models are unavailable on this server.')
     return response.data
   },
 
-  setAgentProfileChatModel: async (profileId: string, projectId: string, choice: AgentProfileChatModel): Promise<AgentProfileChatModel[]> => {
-    const response = await api.post(`/api/agent-profiles/${encodeURIComponent(profileId)}/chat-models`, { project_id: projectId, ...choice })
+  setAgentProfileChatModel: async (profileId: string, projectId: string, choice: AgentProfileChatModel, connection?: string): Promise<AgentProfileChatModel[]> => {
+    const response = await api.post(`/api/agent-profiles/${encodeURIComponent(profileId)}/chat-models`, { project_id: projectId, ...choice }, connection ? { connection } : undefined)
     if (!Array.isArray(response.data.chat_models)) throw new Error('Chat models are unavailable on this server.')
     return response.data.chat_models
   },

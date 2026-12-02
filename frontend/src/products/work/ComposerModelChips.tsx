@@ -158,11 +158,14 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
   // A usage notice asks for this chat's usage: it is in the right pane now, not the model menu.
   useOpenFromStatusBar(sessionId, () => window.dispatchEvent(new CustomEvent(openChatContextPanelEvent, { detail: { sessionId } })))
   const profileId = meta?.agentProfileId || ''
-  const projectId = meta?.agentProfileProjectId || ''
+  const onlineProject = meta?.agentProfileOnlineProject
+  const projectId = onlineProject?.id || meta?.agentProfileProjectId || ''
+  const serverConnection = onlineProject?.connection || undefined
+  const effectiveWorkspacePath = serverConnection ? '' : workspacePath
   const key = meta?.agentProfileConversationKey
   const conversationKey = key && (key === projectId || key.startsWith(`${projectId}:chat:`)) ? key : meta?.agentProfileIsDefaultAgent ? projectId : ''
   const enabled = Boolean(meta?.agentProfileCanOpenModels && !meta.isViewOnly && projectId && conversationKey && meta.agentProfileEngine)
-  const sources = useWorkModelSources({ profileId, profileVersion: meta?.agentProfileVersion, accountProduct: profileId, workspacePath, enabled })
+  const sources = useWorkModelSources({ profileId, profileVersion: meta?.agentProfileVersion, accountProduct: profileId, workspacePath: effectiveWorkspacePath, connection: serverConnection, enabled })
   const selectedOption = enabled ? sources.options.find(option => option.id === meta?.agentProfileEngine) : undefined
   const connectionId = meta?.agentProfileConnectionID || undefined
   // A company account from a connected server counts on that server: its limits come from there.
@@ -170,7 +173,7 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
   const { workProviderIds, selectableModels, switchAccountFor, accountModels, accountSelectionDisabled, defaultForOption, levelsForModel, effortForModel, effortForPick } = useWorkModelChoices(sources, {
     selectedOption, selectedConnectionId: connectionId,
     inUseConnectionId: connectionId || ownDefaultConnectionId(sources.accounts, selectedOption?.provider),
-    workspacePath, accountProduct: profileId,
+    workspacePath: effectiveWorkspacePath, accountProduct: profileId, connection: serverConnection,
     fetchModels: menuOpen,
   })
 
@@ -179,7 +182,7 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
     : undefined
   const destination = useWorkModelChoices(sources, {
     selectedOption: pendingSwitch?.option, selectedConnectionId: destinationConnection,
-    inUseConnectionId: destinationConnection, workspacePath, accountProduct: profileId,
+    inUseConnectionId: destinationConnection, workspacePath: effectiveWorkspacePath, accountProduct: profileId, connection: serverConnection,
     fetchModels: Boolean(pendingSwitch),
   })
 
@@ -192,11 +195,11 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
       const provider = option.provider || ''
       if (!ACCOUNT_LISTED_PROVIDERS.has(provider) || option.id === selectedOption?.id || !workProviderIds.includes(provider)) continue
       const connId = switchAccountFor(option) || `global:${provider}`
-      const warmKey = `${workspacePath}:${provider}:${connId}`
+      const warmKey = `${serverConnection || 'local'}:${effectiveWorkspacePath}:${provider}:${connId}`
       if (now - (lastWarmedRef.current.get(warmKey) ?? 0) < 60_000) continue
       lastWarmedRef.current.set(warmKey, now)
       void llmConfigService.getProviderModels(provider, false, false, {
-        connection_id: connId, workspace_path: workspacePath, product: profileId,
+        connection_id: connId, workspace_path: effectiveWorkspacePath, product: profileId, connection: serverConnection,
       }).catch(() => undefined)
     }
   }
@@ -235,7 +238,7 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
     accounts: (sources.accounts || []).filter(account => account.provider === option.provider &&
       ((accountUsable(account) && accountConfigured(account)) || (option.id === selectedOption.id && account.id === currentAccountId))),
   })).filter(group => group.accounts.length > 0 || group.option.id === selectedOption.id)
-  const onThisMac = window.electronAPI?.getDesktopConnection?.() === 'local'
+  const onThisMac = !serverConnection && window.electronAPI?.getDesktopConnection?.() === 'local'
 
   const save = async (option: AgentProfileProviderOption, modelId: string, reasoningEffort: string | undefined, targetConnectionId?: string) => {
     const current = option.id === selectedOption.id
@@ -244,7 +247,7 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
     try {
       await agentApi.setAgentProfileChatModel(profileId, projectId, {
         conversation_key: conversationKey, engine: option.id, model_id: modelId, reasoning_effort: reasoningEffort, connection_id: targetConnectionId || (current ? connectionId : switchAccountFor(option)),
-      })
+      }, serverConnection)
       await queryClient.invalidateQueries({ queryKey: workChatModelsQueryKey(profileId, projectId) })
     } catch (cause) {
       const reason = (cause as { response?: { data?: { error?: string } } })?.response?.data?.error
@@ -471,8 +474,8 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
         </Menu.Item>}
       </Menu.SubContent></Menu.Portal>
     </Menu.Sub>}
-    {companyServer
-      ? <SharedTokenUsageItems accountProvider={selectedOption.provider} serverConnection={companyServer} />
+    {companyServer || serverConnection
+      ? <SharedTokenUsageItems accountProvider={selectedOption.provider} serverConnection={companyServer || serverConnection} />
       : <SharedTokenUsageItems accountProvider={sharedAccountProvider(connectionId
         || (meta?.agentProfileChatProvider === selectedOption.provider ? meta?.agentProfileChatConnectionID : undefined), selectedOption.provider)} />}
     <ComposerDisplayMenu busy={busy} />

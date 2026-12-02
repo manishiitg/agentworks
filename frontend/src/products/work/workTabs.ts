@@ -53,6 +53,7 @@ export function belongsToWorkProject(tab: ChatTab, projectId: string): boolean {
   // Crew and Code project ids are UUIDs, so one check serves both products.
   return Boolean(isProjectProductId(tab.metadata?.agentProfileId) && (
     tab.metadata.agentProfileProjectId === projectId ||
+    tab.metadata.agentProfileOnlineProject?.id === projectId ||
     tab.metadata.agentProfileConversationKey === projectId ||
     tab.metadata.agentProfileConversationKey?.startsWith(`${projectId}:`)
   ))

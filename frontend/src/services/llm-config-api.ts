@@ -1,5 +1,5 @@
 import axios from 'axios'
-import { getApiBaseUrl, getAuthToken } from './api'
+import { connectionApiBase, getApiBaseUrl, getAuthToken } from './api'
 import type {
   LLMDefaultsResponse,
   APIKeyValidationRequest,
@@ -304,7 +304,7 @@ const llmConfigApi = axios.create({
 
 // Add auth token interceptor
 llmConfigApi.interceptors.request.use((config) => {
-  config.baseURL = getApiBaseUrl()
+  if (!config.baseURL) config.baseURL = getApiBaseUrl()
   const authToken = getAuthToken()
   if (authToken && config.headers) {
     config.headers['Authorization'] = `Bearer ${authToken}`
@@ -384,12 +384,13 @@ export const llmConfigService = {
   // Get comprehensive provider manifest (replaces hardcoded provider info)
   // Accounts the caller can see. With a workspace path (workflow, Crew or
   // Code) or product, `usable` says whether the caller may select it there.
-  getProviderConnections: async (scope?: { workspacePath?: string | null; product?: string; refresh?: boolean }): Promise<ProviderConnection[]> => {
+  getProviderConnections: async (scope?: { workspacePath?: string | null; product?: string; refresh?: boolean; connection?: string }): Promise<ProviderConnection[]> => {
     const params: Record<string, string> = {}
     if (scope?.workspacePath) params.workspace_path = scope.workspacePath
     if (scope?.product) params.product = scope.product
     if (scope?.refresh) params.refresh = 'true'
-    const response = await llmConfigApi.get('/api/provider-connections', Object.keys(params).length ? { params } : undefined)
+    const baseURL = scope?.connection ? connectionApiBase(scope.connection) : undefined
+    const response = await llmConfigApi.get('/api/provider-connections', { ...(Object.keys(params).length ? { params } : {}), ...(baseURL ? { baseURL } : {}) })
     return response.data.connections
   },
   addProviderConnection: async (connection: { provider: string; display_name: string; credential?: string; auth_method?: string; underlying_provider?: string; base_url?: string; allowed_models?: string[]; sharing?: ProviderAccountSharing; accent_color?: string }): Promise<ProviderConnection> => {
@@ -438,20 +439,26 @@ export const llmConfigService = {
     return { ...response.data, providers: response.data?.providers || [] }
   },
 
-  getProviderManifest: async (): Promise<ProviderManifestResponse> => {
-    const response = await llmConfigApi.get('/api/llm-config/providers')
+  getProviderManifest: async (connection?: string): Promise<ProviderManifestResponse> => {
+    const response = await llmConfigApi.get('/api/llm-config/providers', connection ? { baseURL: connectionApiBase(connection) } : undefined)
     return response.data
   },
 
   // Get dynamic model list for a provider (cursor-cli, pi-cli, etc.)
-  getProviderModels: async (provider: string, full?: boolean, availableOnly?: boolean, account?: { connection_id: string; workspace_path: string; product: string }): Promise<DynamicModelsResponse> => {
+  getProviderModels: async (provider: string, full?: boolean, availableOnly?: boolean, account?: { connection_id: string; workspace_path: string; product: string; connection?: string }): Promise<DynamicModelsResponse> => {
     const query = new URLSearchParams()
     if (full) query.set('full', 'true')
     if (availableOnly) query.set('available_only', 'true')
-    if (account) { query.set('latest', 'true'); Object.entries(account).forEach(([key, value]) => query.set(key, value)) }
+    const baseURL = account?.connection ? connectionApiBase(account.connection) : undefined
+    if (account) {
+      query.set('latest', 'true')
+      if (account.connection_id) query.set('connection_id', account.connection_id)
+      if (account.workspace_path) query.set('workspace_path', account.workspace_path)
+      if (account.product) query.set('product', account.product)
+    }
     const suffix = query.size > 0 ? `?${query.toString()}` : ''
     const url = `/api/llm-config/providers/${provider}/models${suffix}`
-    const response = await llmConfigApi.get(url)
+    const response = await llmConfigApi.get(url, baseURL ? { baseURL } : undefined)
     return response.data
   },
 
@@ -482,7 +489,7 @@ export const llmConfigService = {
   // Test key and Try it call the service itself; the server waits up to 50 s (byok.go), and free models (NVIDIA NIM)
   // often take over 30 s, which the shared 30 s limit reported as a failed check (PLAT-720).
   byokTestKey: async (request: ByokRequest): Promise<ByokCheck> => (await llmConfigApi.post('/api/byok/test-key', request, { timeout: 60000 })).data,
-  byokModels: async (request: ByokRequest): Promise<{ models: ByokModel[]; default_model?: string }> => (await llmConfigApi.post('/api/byok/models', request)).data,
+  byokModels: async (request: ByokRequest, connection?: string): Promise<{ models: ByokModel[]; default_model?: string }> => (await llmConfigApi.post('/api/byok/models', request, connection ? { baseURL: connectionApiBase(connection) } : undefined)).data,
   byokTryModel: async (request: ByokRequest & { model: string }): Promise<ByokCheck> => (await llmConfigApi.post('/api/byok/try-model', request, { timeout: 60000 })).data,
 
   getProviderAccountStatus: async (connectionId: string, verify = false, workspacePath?: string | null): Promise<ProviderAccountStatus> => {
