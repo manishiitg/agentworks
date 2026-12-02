@@ -159,3 +159,110 @@ func TestReplyEditedPaths(t *testing.T) {
 		}
 	}
 }
+
+func TestReplyAttributionPersistsSettledDecisionsAcrossRestart(t *testing.T) {
+	root := t.TempDir()
+	priv := t.TempDir()
+	s := filesnapshots.Store{Root: root, Private: priv}
+	write := func(rel, body string) {
+		t.Helper()
+		full := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	begin := func(exec string) {
+		t.Helper()
+		if _, err := s.Begin(t.Context(), exec); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	finish := func(exec string) string {
+		t.Helper()
+		time.Sleep(10 * time.Millisecond)
+		rec, err := s.Finish(t.Context(), exec)
+		if err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(10 * time.Millisecond)
+		return rec.ID
+	}
+
+	write("app/a.txt", "v0\n")
+	write("app/b.txt", "v0\n")
+	write("app/c.txt", "v0\n")
+
+	begin("settled-1")
+	write("app/a.txt", "v1\n")
+	id1 := finish("settled-1")
+	time.Sleep(25 * time.Millisecond)
+
+	begin("settled-2")
+	write("app/b.txt", "v1\n")
+	id2 := finish("settled-2")
+	time.Sleep(25 * time.Millisecond)
+
+	// Overlapping active turn keeps idPending unsettled (Pending=true) so it must not be persisted.
+	begin("still-running")
+	time.Sleep(25 * time.Millisecond)
+	begin("pending-turn")
+	write("app/c.txt", "v1\n")
+	idPending := finish("pending-turn")
+
+	replyDecisions.Clear()
+	replyChangedPaths.Clear()
+	replyAttributionDiskStores.Clear()
+
+	first := decideReplies(t.Context(), s, []string{id1, id2, idPending}, map[string]bool{id1: true, id2: true, idPending: true}, map[string]replyAttribution{})
+	if first[id1].Pending || strings.Join(first[id1].Mine, ",") != "app/a.txt" {
+		t.Fatalf("first[id1] = %+v, want settled [app/a.txt]", first[id1])
+	}
+	if first[id2].Pending || strings.Join(first[id2].Mine, ",") != "app/b.txt" {
+		t.Fatalf("first[id2] = %+v, want settled [app/b.txt]", first[id2])
+	}
+	if !first[idPending].Pending {
+		t.Fatalf("first[idPending] = %+v, want Pending=true", first[idPending])
+	}
+
+	cachePath := filepath.Join(priv, replyAttributionDiskCacheFile)
+	raw, err := os.ReadFile(cachePath)
+	if err != nil {
+		t.Fatalf("expected persisted attribution cache at %s: %v", cachePath, err)
+	}
+	var disk replyAttributionDiskFile
+	if err := json.Unmarshal(raw, &disk); err != nil {
+		t.Fatalf("unmarshal attribution cache: %v", err)
+	}
+	if _, ok := disk.Decisions[id1]; !ok {
+		t.Fatalf("expected settled %s in disk cache", id1)
+	}
+	if _, ok := disk.Decisions[id2]; !ok {
+		t.Fatalf("expected settled %s in disk cache", id2)
+	}
+	if _, ok := disk.Decisions[idPending]; ok {
+		t.Fatalf("pending reply %s must not be persisted in disk cache", idPending)
+	}
+
+	// Simulate server restart: clear all in-memory maps and verify settled replies reload with zero git compares.
+	replyDecisions.Clear()
+	replyChangedPaths.Clear()
+	replyAttributionDiskStores.Clear()
+
+	second := decideReplies(t.Context(), s, []string{id1, id2}, map[string]bool{id1: true, id2: true}, map[string]replyAttribution{})
+	if second[id1].compares != 0 || second[id2].compares != 0 {
+		t.Fatalf("expected zero git compares after disk reload, got id1=%d id2=%d", second[id1].compares, second[id2].compares)
+	}
+	if strings.Join(second[id1].Mine, ",") != "app/a.txt" || strings.Join(second[id2].Mine, ",") != "app/b.txt" {
+		t.Fatalf("reloaded decisions mismatch: id1=%+v id2=%+v", second[id1], second[id2])
+	}
+
+	// Changing saved Edited paths must bypass the persisted decision instead of returning a mismatched cache entry.
+	replyDecisions.Clear()
+	if _, ok := loadPersistedReplyDecision(s, id1, []string{"app/different.txt"}); ok {
+		t.Fatal("loadPersistedReplyDecision must reject mismatched Edited paths")
+	}
+}

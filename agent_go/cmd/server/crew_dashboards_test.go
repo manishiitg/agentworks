@@ -1,6 +1,7 @@
 package server
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -88,5 +89,29 @@ func TestCrewDashboardListSkipsWorkflowWithoutStorage(t *testing.T) {
 	status = http.StatusServiceUnavailable
 	if _, err := crewPublishedDashboardExists(t.Context(), "Workflow/not-run-yet"); err == nil {
 		t.Fatal("a real dashboard service failure must still be reported")
+	}
+}
+
+func TestCrewPublishedDashboardExistsUsesHasPublishedAction(t *testing.T) {
+	ensureProjectStateRoot(t)
+	var seenAction string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Action string `json:"action"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		seenAction = body.Action
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"has_published":true}`))
+	}))
+	t.Cleanup(server.Close)
+	t.Setenv("WORKSPACE_API_URL", server.URL)
+
+	found, err := crewPublishedDashboardExists(t.Context(), "Workflow/check-published")
+	if err != nil || !found {
+		t.Fatalf("crewPublishedDashboardExists = (%v, %v), want (true, nil)", found, err)
+	}
+	if seenAction != "has_published" {
+		t.Fatalf("action = %q, want has_published", seenAction)
 	}
 }

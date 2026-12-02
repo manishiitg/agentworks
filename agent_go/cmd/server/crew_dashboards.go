@@ -135,7 +135,7 @@ func (api *StreamingAPI) handleCrewDashboards(w http.ResponseWriter, r *http.Req
 // Only current managed publications count as a Crew entry point. Retained HTML
 // and revision files after deletion do not keep a removed dashboard alive.
 func crewPublishedDashboardExists(ctx context.Context, root string) (bool, error) {
-	listed, err := dashboardWorkspaceRequest(ctx, dashboards.Request{Root: root, Action: "list"})
+	listed, err := dashboardWorkspaceRequest(ctx, dashboards.Request{Root: root, Action: "has_published"})
 	if wf.StatusCode(err) == http.StatusNotFound {
 		// A workflow that has not run yet has no storage folder, so it has no
 		// dashboards. It must not break the whole project's dashboard list.
@@ -144,12 +144,7 @@ func crewPublishedDashboardExists(ctx context.Context, root string) (bool, error
 	if err != nil {
 		return false, err
 	}
-	for _, d := range listed.Dashboards {
-		if d.Managed && d.Published != "" {
-			return true, nil
-		}
-	}
-	return false, nil
+	return listed.HasPublished, nil
 }
 
 func crewHasPublishedDashboardEntry(ctx context.Context, root string) (bool, error) {

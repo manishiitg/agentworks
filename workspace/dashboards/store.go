@@ -289,16 +289,24 @@ func revisionReadable(s state, rev string, draft bool) bool {
 	return false
 }
 
+func isReadOnlyAction(action string) bool {
+	return action == "has_published" || action == "list" || action == "get" || action == "resolve"
+}
+
 func Execute(ctx context.Context, docs string, req Request) (Result, error) {
 	clean, err := wf.CleanRelative(req.Root)
 	if err != nil || clean != req.Root || clean == "." {
 		return Result{}, fail(400, "canonical project root required")
 	}
-	release, err := wf.LockWorkspace(ctx, docs)
-	if err != nil {
-		return Result{}, err
+	// Writes use immutable revision snapshots plus atomic state-file renames,
+	// so read-only queries do not need the exclusive global workspace lock.
+	if !isReadOnlyAction(req.Action) {
+		release, err := wf.LockWorkspace(ctx, docs)
+		if err != nil {
+			return Result{}, err
+		}
+		defer release()
 	}
-	defer release()
 	return executeLocked(ctx, docs, req)
 }
 

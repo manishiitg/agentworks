@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	wf "github.com/manishiitg/coding-agent-loop/workspace/workflowfiles"
 )
@@ -280,5 +281,50 @@ func TestHasPublishedAndListUsesStateMetadataWithoutReadingSnapshot(t *testing.T
 	listed, err := Execute(context.Background(), docs, Request{Root: root, Action: "list"})
 	if err != nil || len(listed.Dashboards) != 1 || listed.Dashboards[0].Title != "Sales Overview" {
 		t.Fatalf("list from state metadata = (%+v, %v), want 1 dashboard 'Sales Overview'", listed.Dashboards, err)
+	}
+}
+
+func TestReadOnlyDashboardActionsDoNotBlockOnGlobalWorkspaceLock(t *testing.T) {
+	docs := t.TempDir()
+	root := "Workflow/lock-free-reads"
+	if err := os.MkdirAll(filepath.Join(docs, root), 0755); err != nil {
+		t.Fatal(err)
+	}
+	created, err := Execute(context.Background(), docs, Request{
+		Root:         root,
+		Action:       "create",
+		ID:           "sales",
+		Title:        "Sales Overview",
+		IncludeDraft: true,
+		Files:        map[string]string{"index.html": "<h1>Sales</h1>"},
+	})
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	if _, err := Execute(context.Background(), docs, Request{
+		Root:             root,
+		Action:           "publish",
+		ID:               "sales",
+		ExpectedRevision: created.Dashboard.Revision,
+		IncludeDraft:     true,
+	}); err != nil {
+		t.Fatalf("publish: %v", err)
+	}
+
+	release, err := wf.LockWorkspace(context.Background(), docs)
+	if err != nil {
+		t.Fatalf("LockWorkspace: %v", err)
+	}
+	defer release()
+
+	readCtx, cancel := context.WithTimeout(context.Background(), 250*time.Millisecond)
+	defer cancel()
+	has, err := Execute(readCtx, docs, Request{Root: root, Action: "has_published"})
+	if err != nil || !has.HasPublished {
+		t.Fatalf("has_published blocked or failed under global lock: (%v, %v)", has.HasPublished, err)
+	}
+	listed, err := Execute(readCtx, docs, Request{Root: root, Action: "list"})
+	if err != nil || len(listed.Dashboards) != 1 {
+		t.Fatalf("list blocked or failed under global lock: (%+v, %v)", listed.Dashboards, err)
 	}
 }
