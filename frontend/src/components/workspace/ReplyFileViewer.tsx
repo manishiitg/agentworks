@@ -8,9 +8,12 @@ import { reviewEndpoint, type ReviewResult } from './chatFileReviewData'
 import type { SavedFileSelection } from './chatFileNavigation'
 import {
   deliverDiffReviewBatch,
+  loadReviewThreads,
   selectDiffReviewBatch,
+  selectReviewThreads,
   useDiffReviewBatchStore,
 } from '../../stores/useDiffReviewBatchStore'
+import { ReviewThreadCard } from './ReviewThreadCard'
 import { diffLinesInRange, diffReviewBatchKey, formatDiffLinesQuestion } from '../../utils/diffReviewBatch'
 import { openWorkspacePaneChatWithDraft } from '../../utils/workspacePaneChat'
 import {
@@ -74,6 +77,12 @@ export function ReplyFileViewer({
   const addComment = useDiffReviewBatchStore((s) => s.addComment)
   const updateComment = useDiffReviewBatchStore((s) => s.updateComment)
   const removeComment = useDiffReviewBatchStore((s) => s.removeComment)
+  const threads = useDiffReviewBatchStore(selectReviewThreads(reference.sessionId))
+  const canReview = useDiffReviewBatchStore((s) => Boolean(s.sessions[reference.sessionId]?.canReview))
+
+  useEffect(() => {
+    if (reference.sessionId && reference.workspacePath) void loadReviewThreads(tabId, reference.sessionId, reference.workspacePath)
+  }, [tabId, reference.sessionId, reference.workspacePath])
 
   const params = useMemo(
     () => ({
@@ -97,6 +106,11 @@ export function ReplyFileViewer({
   const fileComments = useMemo(
     () => batch.comments.filter((c) => c.filePath === displayPath && (!c.viewKey || c.viewKey === viewKey)),
     [batch.comments, displayPath, viewKey],
+  )
+  // Sent comments stay on the diff they were written on (same view key).
+  const fileThreads = useMemo(
+    () => threads.filter((t) => t.file === displayPath && (!t.view_key || t.view_key === viewKey)),
+    [threads, displayPath, viewKey],
   )
 
   useEffect(() => {
@@ -214,14 +228,22 @@ export function ReplyFileViewer({
 
   const renderLineExtras = (anchor: DiffLineAnchor) => {
     const anchored = fileComments.filter((c) => c.side === anchor.side && c.endLine === anchor.line)
+    const anchoredThreads = fileThreads.filter((t) => t.side === anchor.side && t.end_line === anchor.line)
     const showDraft = Boolean(
       inlineDraft &&
       inlineDraft.filePath === displayPath &&
       inlineDraft.side === anchor.side &&
       Math.max(inlineDraft.startLine, inlineDraft.endLine) === anchor.line,
     )
-    if (anchored.length === 0 && !showDraft) return null
+    if (anchored.length === 0 && anchoredThreads.length === 0 && !showDraft) return null
     return <>
+      {anchoredThreads.length > 0 && (
+        <div className="space-y-1.5 border-y border-border bg-card p-2">
+          {anchoredThreads.map((thread) => (
+            <ReviewThreadCard key={thread.id} thread={thread} sessionId={reference.sessionId} tabId={tabId} canReview={canReview} />
+          ))}
+        </div>
+      )}
       {anchored.length > 0 && (
         <div className="space-y-1.5 border-y border-border bg-card p-2">
           {anchored.map((item) => (

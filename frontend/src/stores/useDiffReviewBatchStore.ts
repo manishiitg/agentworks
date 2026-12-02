@@ -4,10 +4,12 @@ import { useChatStore } from './useChatStore'
 import { assertChatIdentityCurrent, captureChatIdentity } from '../utils/chatIdentity'
 import { openWorkspacePaneChatWithDraft, sendWorkspacePaneMessageToChat } from '../utils/workspacePaneChat'
 import { reviewEndpoint } from '../components/workspace/chatFileReviewData'
+import { onReviewThreadsChanged } from '../utils/reviewThreadSignals'
 import {
   diffReviewBatchKey,
   formatDiffReviewBatchMessage,
   type DiffReviewComment,
+  type DiffReviewSide,
 } from '../utils/diffReviewBatch'
 
 interface BatchEntry {
@@ -17,8 +19,53 @@ interface BatchEntry {
 
 const EMPTY_BATCH: BatchEntry = { comments: [], overallNote: '' }
 
+/** A review comment saved on the server for its chat (#5302). Drafts are the
+ * pending comments above; the other states are after sending. */
+export type ReviewThreadState = 'draft' | 'sent' | 'addressed' | 'replied' | 'resolved'
+export interface ReviewThreadReply {
+  who: 'person' | 'agent'
+  by?: string
+  text: string
+  at: string
+  /** Agent replies: what the turn decided, and which reply it was. */
+  status?: 'addressed' | 'asked'
+  snapshot_id?: string
+  end_sequence?: number
+}
+export interface ReviewThread {
+  id: string
+  file: string
+  repo_root?: string
+  scope_label?: string
+  view_key?: string
+  side: DiffReviewSide
+  start_line: number
+  end_line: number
+  snippet?: string
+  snapshot_params?: Record<string, string>
+  body: string
+  state: ReviewThreadState
+  replies?: ReviewThreadReply[]
+  created_at: string
+  updated_at: string
+  sequence?: number
+  sent_sequence?: number
+}
+export type ReviewThreadAction = 'resolve' | 'reopen' | 'reply'
+export interface SessionReviewThreads {
+  workspacePath: string
+  threads: ReviewThread[]
+  canReview: boolean
+}
+
+const EMPTY_THREADS: ReviewThread[] = []
+
 interface DiffReviewBatchState {
   batches: Record<string, BatchEntry>
+  /** Server threads per chat session (sent and later; drafts live in batches). */
+  sessions: Record<string, SessionReviewThreads>
+  /** Pending comment ids the server has saved as drafts. */
+  saved: Record<string, true>
   addComment: (
     key: string,
     input: Omit<DiffReviewComment, 'id' | 'createdAt'>,
@@ -31,8 +78,71 @@ interface DiffReviewBatchState {
 
 let nextCommentSeq = 1
 
-export const useDiffReviewBatchStore = create<DiffReviewBatchState>((set) => ({
+// Batch keys are `${tabId}:${sessionId}`; tab ids never contain a colon.
+const sessionOfKey = (key: string) => key.slice(key.indexOf(':') + 1)
+
+type ThreadsResponse = { threads?: ReviewThread[]; can_review?: boolean }
+
+async function postThread(sessionId: string, workspacePath: string, body: Record<string, unknown>): Promise<void> {
+  const { data } = await api.post<ThreadsResponse>(reviewEndpoint, body, {
+    params: { workspace_path: workspacePath, session_id: sessionId, op: 'review_thread' },
+  })
+  applyThreads(sessionId, workspacePath, data)
+}
+
+function applyThreads(sessionId: string, workspacePath: string, data: ThreadsResponse) {
+  const threads = Array.isArray(data.threads) ? data.threads : []
+  useDiffReviewBatchStore.setState((state) => ({
+    sessions: {
+      ...state.sessions,
+      [sessionId]: { workspacePath, threads: threads.filter((thread) => thread.state !== 'draft'), canReview: Boolean(data.can_review) },
+    },
+  }))
+  return threads
+}
+
+const workspaceFor = (sessionId: string, comment?: Pick<DiffReviewComment, 'snapshotParams'>) =>
+  useDiffReviewBatchStore.getState().sessions[sessionId]?.workspacePath || comment?.snapshotParams?.workspace_path || ''
+
+function commentFromDraft(thread: ReviewThread): DiffReviewComment {
+  return {
+    id: thread.id,
+    filePath: thread.file,
+    repoRoot: thread.repo_root,
+    scopeLabel: thread.scope_label ?? '',
+    viewKey: thread.view_key,
+    side: thread.side,
+    startLine: thread.start_line,
+    endLine: thread.end_line,
+    snippet: thread.snippet,
+    body: thread.body,
+    snapshotParams: thread.snapshot_params,
+    createdAt: Date.parse(thread.created_at) || Date.now(),
+  }
+}
+
+/** Saves a pending comment as a server draft. A chat the server cannot keep
+ * threads for keeps the comment in this window only, as before. */
+async function saveDraft(sessionId: string, comment: DiffReviewComment): Promise<boolean> {
+  const workspacePath = workspaceFor(sessionId, comment)
+  if (!sessionId || !workspacePath) return false
+  try {
+    await postThread(sessionId, workspacePath, {
+      action: 'create', id: comment.id, file: comment.filePath, repo_root: comment.repoRoot, scope_label: comment.scopeLabel,
+      view_key: comment.viewKey, side: comment.side, start_line: comment.startLine, end_line: comment.endLine,
+      snippet: comment.snippet, snapshot_params: comment.snapshotParams, body: comment.body,
+    })
+    useDiffReviewBatchStore.setState((state) => ({ saved: { ...state.saved, [comment.id]: true } }))
+    return true
+  } catch {
+    return false
+  }
+}
+
+export const useDiffReviewBatchStore = create<DiffReviewBatchState>((set, get) => ({
   batches: {},
+  sessions: {},
+  saved: {},
   addComment: (key, input) => {
     const startLine = Math.min(input.startLine, input.endLine)
     const endLine = Math.max(input.startLine, input.endLine)
@@ -53,6 +163,7 @@ export const useDiffReviewBatchStore = create<DiffReviewBatchState>((set) => ({
         },
       }
     })
+    void saveDraft(sessionOfKey(key), created)
     return created
   },
   updateComment: (key, id, body) => {
@@ -73,6 +184,9 @@ export const useDiffReviewBatchStore = create<DiffReviewBatchState>((set) => ({
         },
       }
     })
+    const sessionId = sessionOfKey(key)
+    const workspacePath = workspaceFor(sessionId)
+    if (get().saved[id] && workspacePath) void postThread(sessionId, workspacePath, { action: 'edit', id, body: trimmed }).catch(() => {})
   },
   removeComment: (key, id) => {
     set((state) => {
@@ -91,6 +205,9 @@ export const useDiffReviewBatchStore = create<DiffReviewBatchState>((set) => ({
         },
       }
     })
+    const sessionId = sessionOfKey(key)
+    const workspacePath = workspaceFor(sessionId)
+    if (get().saved[id] && workspacePath) void postThread(sessionId, workspacePath, { action: 'delete', id }).catch(() => {})
   },
   setOverallNote: (key, note) => {
     set((state) => {
@@ -104,18 +221,78 @@ export const useDiffReviewBatchStore = create<DiffReviewBatchState>((set) => ({
     })
   },
   clearBatch: (key) => {
+    const comments = get().batches[key]?.comments ?? []
     set((state) => {
       if (!state.batches[key]) return state
       const next = { ...state.batches }
       delete next[key]
       return { batches: next }
     })
+    // Clear all removes the saved drafts too.
+    const sessionId = sessionOfKey(key)
+    const workspacePath = workspaceFor(sessionId)
+    for (const comment of comments) {
+      if (get().saved[comment.id] && workspacePath) void postThread(sessionId, workspacePath, { action: 'delete', id: comment.id }).catch(() => {})
+    }
   },
 }))
 
 export function selectDiffReviewBatch(key: string) {
   return (state: DiffReviewBatchState): BatchEntry => state.batches[key] ?? EMPTY_BATCH
 }
+
+export function selectReviewThreads(sessionId: string) {
+  return (state: DiffReviewBatchState): ReviewThread[] => state.sessions[sessionId]?.threads ?? EMPTY_THREADS
+}
+
+const loading = new Map<string, Promise<void>>()
+
+/** Loads a chat's saved review threads; its saved drafts join the tab's
+ * pending comments. Concurrent calls for one chat share one request. */
+export function loadReviewThreads(tabId: string, sessionId: string, workspacePath: string): Promise<void> {
+  if (!sessionId || !workspacePath) return Promise.resolve()
+  const inFlight = loading.get(sessionId)
+  if (inFlight) return inFlight
+  const request = api.get<ThreadsResponse>(reviewEndpoint, { params: { workspace_path: workspacePath, session_id: sessionId, op: 'review_threads' } })
+    .then(({ data }) => {
+      const threads = applyThreads(sessionId, workspacePath, data)
+      const drafts = threads.filter((thread) => thread.state === 'draft')
+      if (drafts.length === 0) return
+      const key = diffReviewBatchKey(tabId, sessionId)
+      useDiffReviewBatchStore.setState((state) => {
+        const current = state.batches[key] ?? EMPTY_BATCH
+        const known = new Set(current.comments.map((comment) => comment.id))
+        const added = drafts.filter((thread) => !known.has(thread.id)).map(commentFromDraft)
+        const saved = { ...state.saved }
+        for (const thread of drafts) saved[thread.id] = true
+        return {
+          saved,
+          batches: added.length === 0 ? state.batches : { ...state.batches, [key]: { ...current, comments: [...current.comments, ...added] } },
+        }
+      })
+    })
+    .catch(() => { /* No saved threads for this chat (or not yet): pending comments stay local. */ })
+    .finally(() => { loading.delete(sessionId) })
+  loading.set(sessionId, request)
+  return request
+}
+
+/** Resolve, reopen or reply on sent threads. Waits for the server. */
+export async function reviewThreadAction(sessionId: string, action: ReviewThreadAction, ids: string[], text?: string): Promise<void> {
+  const workspacePath = workspaceFor(sessionId)
+  if (!workspacePath || ids.length === 0) throw new Error('Review comments are not loaded for this chat. Refresh and try again.')
+  await postThread(sessionId, workspacePath, { action, ids, ...(text ? { text } : {}) })
+}
+
+// A review_thread or reply_review_outcome event in the chat stream reloads the
+// chat's threads (the agent's turn marked some addressed).
+onReviewThreadsChanged((sessionId) => {
+  const session = useDiffReviewBatchStore.getState().sessions[sessionId]
+  if (!session) return
+  void api.get<ThreadsResponse>(reviewEndpoint, { params: { workspace_path: session.workspacePath, session_id: sessionId, op: 'review_threads' } })
+    .then(({ data }) => { applyThreads(sessionId, session.workspacePath, data) })
+    .catch(() => {})
+})
 
 async function resolveSavedComparisonContexts(
   comments: DiffReviewComment[],
@@ -139,6 +316,26 @@ async function resolveSavedComparisonContexts(
       }),
   )
   return Object.fromEntries(entries)
+}
+
+/** Marks the comments sent on the server before the message goes, so the
+ * turn that reads the message checks them. A comment the server could not
+ * keep is still sent in the message. */
+async function markThreadsSent(sessionId: string, comments: DiffReviewComment[]): Promise<void> {
+  const ids: string[] = []
+  for (const comment of comments) {
+    if (useDiffReviewBatchStore.getState().saved[comment.id] || await saveDraft(sessionId, comment)) ids.push(comment.id)
+  }
+  const workspacePath = workspaceFor(sessionId, comments[0])
+  if (ids.length === 0 || !workspacePath) return
+  try {
+    await postThread(sessionId, workspacePath, { action: 'send', ids })
+    useDiffReviewBatchStore.setState((state) => {
+      const saved = { ...state.saved }
+      for (const id of ids) delete saved[id]
+      return { saved }
+    })
+  } catch { /* The message still goes; these stay drafts on the server. */ }
 }
 
 /**
@@ -167,12 +364,21 @@ export async function deliverDiffReviewBatch(options: {
   let queuedBehindRunningTurn = false
   if (mode === 'composer') {
     await openWorkspacePaneChatWithDraft({ tabId, message })
+    await markThreadsSent(sessionId, comments)
   } else {
+    await markThreadsSent(sessionId, comments)
     const result = await sendWorkspacePaneMessageToChat({ tabId, message })
     queuedBehindRunningTurn = result.queuedBehindRunningTurn
   }
   if (clearAfter) {
-    useDiffReviewBatchStore.getState().clearBatch(diffReviewBatchKey(tabId, sessionId))
+    // Local only: the server already holds these as sent.
+    useDiffReviewBatchStore.setState((state) => {
+      const key = diffReviewBatchKey(tabId, sessionId)
+      if (!state.batches[key]) return state
+      const next = { ...state.batches }
+      delete next[key]
+      return { batches: next }
+    })
   }
   return { queuedBehindRunningTurn }
 }

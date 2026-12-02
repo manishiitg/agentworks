@@ -3741,7 +3741,7 @@ const ChatAreaInner = forwardRef((props: ChatAreaProps, ref: ForwardedRef<ChatAr
       {sentHere && !hideInput && !observingOwnerTab && <NotifyNudge agentName={activeTab?.name || 'the agent'} />}
       {!hideInput && !observingOwnerTab && activeSessionId && <ChatAgentsStrip sessionId={activeSessionId} tabId={activeTab?.tabId} helpers={chatHelpers} turnStartedAt={activeTabIsStreaming ? lastUserMessageAt : undefined} />}
       {!hideInput && !observingOwnerTab && activeSessionId && activeTab?.tabId && (
-        <ComposerReviewChip tabId={activeTab.tabId} sessionId={activeSessionId} canSend={!activeTab.metadata?.isViewOnly && !isReadOnlyRunView} />
+        <ComposerReviewChip tabId={activeTab.tabId} sessionId={activeSessionId} workspacePath={activeTabProfileWorkspace || activeWorkflowPreset?.selectedFolder?.filepath || ''} canSend={!activeTab.metadata?.isViewOnly && !isReadOnlyRunView} />
       )}
       {!hideInput && !observingOwnerTab && (
         <ChatInput
