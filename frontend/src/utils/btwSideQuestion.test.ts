@@ -2,29 +2,19 @@ import { describe, expect, it, vi } from 'vitest'
 vi.mock('../services/api', () => ({ default: {}, agentApi: {} }))
 vi.mock('../stores/useChatStore', () => ({ useChatStore: { getState: () => ({ chatTabs: {}, addToast: () => {} }) } }))
 vi.mock('./forkChatTab', () => ({ forkChatTab: async () => true }))
-import { btwAnswerFromEvents, btwChatNote, btwView, showBtwHistory, useBtwStore } from './btwSideQuestion'
-import type { PollingEvent } from '../services/api-types'
-
-const event = (id: string, type: string, data: Record<string, unknown>): PollingEvent => ({ id, type, timestamp: '2026-11-27T12:00:00Z', data: { data } } as unknown as PollingEvent)
+import { btwChatNote, btwView, mergeBtwItems, showBtwHistory, useBtwStore, type BtwItem, type ServerBtwItem } from './btwSideQuestion'
 
 describe('/btw side questions', () => {
-  it('reads only the answer to the side question, not the copied conversation', () => {
-    const events = [
-      event('1', 'user_message', { content: 'earlier question in the chat' }),
-      event('2', 'unified_completion', { content: 'earlier answer the copy already had' }),
-      event('3', 'user_message', { content: 'is the retry safe?' }),
-      event('4', 'unified_completion', { content: 'Yes: it only repeats calls that never reached the server.' }),
+  // #5351: the panel stayed on "Answering…" after the copy finished, and a reload lost the question. The server now
+  // decides each state; the panel takes it and rebuilds from it.
+  it('takes the server\'s state and brings side questions back after a reload', () => {
+    const server: ServerBtwItem[] = [
+      { conversation_key: 'p::btw-1', session_id: 's1', name: 'btw: is the retry safe?', question: 'is the retry safe?', status: 'done', answer: 'Yes.', asked_at: '2026-12-02T05:40:00Z' },
     ]
-    expect(btwAnswerFromEvents(events, 'is the retry safe?')).toEqual({ answer: 'Yes: it only repeats calls that never reached the server.', error: '', asked: true })
-    expect(btwAnswerFromEvents(events.slice(0, 3), 'is the retry safe?').answer).toBe('')
-  })
-
-  it('never takes the chat\'s earlier answer before the side question is in the copy', () => {
-    const copied = [
-      event('1', 'user_message', { content: 'how does PR detection work?' }),
-      event('2', 'unified_completion', { content: 'PR detection is tied to the files changed in that reply.' }),
-    ]
-    expect(btwAnswerFromEvents(copied, 'testing btw')).toEqual({ answer: '', error: '', asked: false })
+    const asked: BtwItem = { id: 'local', question: 'is the retry safe?', status: 'answering', answer: '', at: 1, conversationKey: 'p::btw-1', sessionId: 's1' }
+    expect(mergeBtwItems({ items: [asked], open: 'local' }, server).items[0]).toMatchObject({ id: 'local', status: 'done', answer: 'Yes.' })
+    expect(mergeBtwItems({ items: [], open: null }, server).items[0]).toMatchObject({ id: 'p::btw-1', question: 'is the retry safe?', status: 'done', conversationKey: 'p::btw-1' })
+    expect(mergeBtwItems({ items: [asked], open: null }, []).items[0]).toMatchObject({ status: 'failed' })
   })
 
   it('adds the question and answer to the chat as quoted text', () => {

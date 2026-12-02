@@ -68,6 +68,25 @@ func TestChatMessageSearchIndexesOnlyReadableMessages(t *testing.T) {
 	if err != nil || len(window) == 0 || window[len(window)-1].ID != selected.ID {
 		t.Fatalf("message boundary lost: %+v %v", window, err)
 	}
+	// A /btw copy that starts a new native session gets the question behind the whole chat's recap, cut for size:
+	// the question is read from the typed text beside it (the panel never saw it was asked otherwise).
+	for i, raw := range []string{
+		`{"type":"user_message","data":{"data":{"content":"[AGENTWORKS CONVERSATION CONTINUITY] long recap…","metadata":{"display_content":"side question?"}}}}`,
+		`{"type":"unified_completion","data":{"data":{"final_result":"side answer"}}}`,
+	} {
+		var event Event
+		if err = json.Unmarshal([]byte(raw), &event); err != nil {
+			t.Fatal(err)
+		}
+		event.ID, event.Timestamp = fmt.Sprint("btw-", i), time.Now()
+		if _, _, err = j.Append("chat", event); err != nil {
+			t.Fatal(err)
+		}
+	}
+	after, err := j.ChatMessagesAfter(context.Background(), "chat", selected.Sequence, 2)
+	if err != nil || len(after) != 2 || after[0].Role != "user" || after[0].Text != "side question?" || after[1].Text != "side answer" {
+		t.Fatalf("messages after the fork marker: %+v %v", after, err)
+	}
 	if err = j.DeleteSession("chat"); err != nil {
 		t.Fatal(err)
 	}

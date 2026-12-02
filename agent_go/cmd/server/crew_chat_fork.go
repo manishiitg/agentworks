@@ -311,11 +311,14 @@ func (api *StreamingAPI) handleForkCrewChat(w http.ResponseWriter, r *http.Reque
 	forkCompleted = true
 	if sideQuestion != "" {
 		// No divider in the source chat: the side question stays out of it. The answer turn starts now.
+		turnStarted := time.Now()
 		if err := api.startBtwTurn(r, slot.profile.ID, key, sideQuestion); err != nil {
+			log.Printf("[CHAT_BTW] event=asked project=%s source=%s session=%s native=%t success=false reason=%q", project, source.Record.SessionID, destination.SessionID, runtime != nil, err.Error())
 			externalError(w, 502, "side_question_failed", err.Error())
 			return
 		}
-		log.Printf("[CHAT_BTW] project=%s source=%s session=%s native=%t", project, source.Record.SessionID, destination.SessionID, runtime != nil)
+		// copy_ms is the fork itself; start_ms is the answer turn starting (both were inside one "total" before).
+		log.Printf("[CHAT_BTW] event=asked project=%s source=%s session=%s native=%t history=%d copy_ms=%d start_ms=%d", project, source.Record.SessionID, destination.SessionID, runtime != nil, len(saved.History), turnStarted.Sub(forkStarted).Milliseconds(), time.Since(turnStarted).Milliseconds())
 		writeAgentProfileJSON(w, 200, map[string]any{"chat_id": strings.TrimPrefix(key, project+codeChatSideMarker), "project_id": project, "project_name": destProjectName, "conversation_key": key, "conversation_id": destination.ConversationID, "session_id": destination.SessionID, "name": name, "engine": choice.Engine, "provider": query.Provider, "model_id": query.ModelID, "connection_id": query.ConnectionID, "reasoning_effort": choice.ReasoningEffort, "native_resume": runtime != nil, "forked_from": parent, "side_question": true})
 		return
 	}
