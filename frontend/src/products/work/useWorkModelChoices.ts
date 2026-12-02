@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useLLMStore } from '../../stores/useLLMStore'
 import { buildAgentProfileEngineGroups, loadAgentProfileProviderOptions, modelReasoningLevels, type AgentProfileProviderOption } from '../../utils/agentProfileCapabilities'
-import { llmConfigService, type ByokModel, type DynamicModelEntry, type ModelMetadata, type ProviderConnection } from '../../services/llm-config-api'
+import { llmConfigService, type ByokModel, type DynamicModelEntry, type ModelMetadata, type ProviderConnection, type ProviderManifestEntry } from '../../services/llm-config-api'
 import { byokServiceOf } from '../../utils/byok'
 import { readyCodingProviders } from '../../utils/providerCatalogFilter'
 import { allowedModelOrFirst, filterAllowedModels } from '../../utils/allowedModels'
@@ -27,18 +27,23 @@ export function accountModelLoadError(cause: unknown): string {
 
 // The server data both the Models page and the composer chips choose from:
 // the profile's provider options, the provider catalog and this person's accounts.
-export function useWorkModelSources({ profileId, profileVersion, accountProduct, workspacePath, enabled = true }: {
+export function useWorkModelSources({ profileId, profileVersion, accountProduct, workspacePath, connection, enabled = true }: {
   profileId: string
   profileVersion?: number
   accountProduct: string
   workspacePath: string
+  /** When set (an online agent tab inside a Mac project), read accounts and manifest from that connected server. */
+  connection?: string
   enabled?: boolean
 }) {
-  const providerManifest = useLLMStore(state => state.providerManifest)
+  const localProviderManifest = useLLMStore(state => state.providerManifest)
   const providerManifestLoaded = useLLMStore(state => state.providerManifestLoaded)
   const loadProviderManifest = useLLMStore(state => state.loadProviderManifest)
+  const [remoteManifest, setRemoteManifest] = useState<ProviderManifestEntry[]>([])
   const [options, setOptions] = useState<AgentProfileProviderOption[]>([])
   const [accounts, setAccounts] = useState<ProviderConnection[] | null>(null)
+  const effectiveWorkspacePath = connection ? '' : workspacePath
+  const providerManifest = connection ? remoteManifest : localProviderManifest
 
   useEffect(() => {
     if (!enabled) return
@@ -50,32 +55,42 @@ export function useWorkModelSources({ profileId, profileVersion, accountProduct,
   }, [profileId, profileVersion, enabled])
 
   useEffect(() => {
-    if (enabled && !providerManifestLoaded) void loadProviderManifest()
-  }, [loadProviderManifest, providerManifestLoaded, enabled])
+    if (!enabled) return
+    if (connection) {
+      let cancelled = false
+      void llmConfigService.getProviderManifest(connection).then(manifest => {
+        if (!cancelled) setRemoteManifest(manifest.providers || [])
+      }).catch(() => { if (!cancelled) setRemoteManifest([]) })
+      return () => { cancelled = true }
+    }
+    if (!providerManifestLoaded) void loadProviderManifest()
+  }, [loadProviderManifest, providerManifestLoaded, connection, enabled])
 
   useEffect(() => {
     if (!enabled) return
     let cancelled = false
     setAccounts(null)
     const refreshAccounts = () => {
-      void llmConfigService.getProviderConnections({ workspacePath, product: accountProduct }).then(records => {
+      void llmConfigService.getProviderConnections({ workspacePath: effectiveWorkspacePath, product: accountProduct, connection }).then(records => {
         if (!cancelled) setAccounts(records)
       }).catch(() => { if (!cancelled) setAccounts([]) })
     }
     refreshAccounts()
     window.addEventListener('provider-connections-changed', refreshAccounts)
     return () => { cancelled = true; window.removeEventListener('provider-connections-changed', refreshAccounts) }
-  }, [workspacePath, accountProduct, enabled])
+  }, [effectiveWorkspacePath, accountProduct, connection, enabled])
 
   const refresh = useCallback(async () => {
     const [loaded, records] = await Promise.all([
       loadAgentProfileProviderOptions(profileId, profileVersion),
-      llmConfigService.getProviderConnections({ workspacePath, product: accountProduct }),
-      loadProviderManifest(),
+      llmConfigService.getProviderConnections({ workspacePath: effectiveWorkspacePath, product: accountProduct, connection }),
+      connection
+        ? llmConfigService.getProviderManifest(connection).then(manifest => setRemoteManifest(manifest.providers || [])).catch(() => undefined)
+        : loadProviderManifest(),
     ])
     setOptions(loaded)
     setAccounts(records)
-  }, [loadProviderManifest, profileId, profileVersion, accountProduct, workspacePath])
+  }, [loadProviderManifest, profileId, profileVersion, accountProduct, effectiveWorkspacePath, connection])
 
   return { options, accounts, providerManifest, refresh }
 }
@@ -89,7 +104,7 @@ export function ownDefaultConnectionId(accounts: ProviderConnection[] | null, pr
 }
 
 // The models and reasoning levels offered for one provider option on one account.
-export function useWorkModelChoices({ options, accounts, providerManifest }: ReturnType<typeof useWorkModelSources>, { selectedOption, selectedConnectionId, inUseConnectionId, workspacePath, accountProduct, fetchModels = true }: {
+export function useWorkModelChoices({ options, accounts, providerManifest }: ReturnType<typeof useWorkModelSources>, { selectedOption, selectedConnectionId, inUseConnectionId, workspacePath, accountProduct, connection, fetchModels = true }: {
   selectedOption: AgentProfileProviderOption | undefined
   /** The account the saved choice names (allowed-model limits follow it). */
   selectedConnectionId: string | undefined
@@ -97,6 +112,8 @@ export function useWorkModelChoices({ options, accounts, providerManifest }: Ret
   inUseConnectionId: string | undefined
   workspacePath: string
   accountProduct: string
+  /** When set (an online agent tab inside a Mac project), query dynamic models on that connected server. */
+  connection?: string
   /** Defer live CLI/BYOK model discovery until the picker/menu is actually open. */
   fetchModels?: boolean
 }) {
@@ -146,7 +163,7 @@ export function useWorkModelChoices({ options, accounts, providerManifest }: Ret
     if (fetchModels && accountListedProvider && listedAccountId) {
       setAccountModelsLoading(true)
       void llmConfigService.getProviderModels(accountListedProvider, false, false, {
-        connection_id: listedAccountId, workspace_path: workspacePath, product: accountProduct,
+        connection_id: listedAccountId, workspace_path: connection ? '' : workspacePath, product: accountProduct, connection,
       }).then(result => {
         if (!cancelled) {
           setAccountModels(result.models || [])
@@ -157,13 +174,13 @@ export function useWorkModelChoices({ options, accounts, providerManifest }: Ret
         .finally(() => { if (!cancelled) setAccountModelsLoading(false) })
     }
     return () => { cancelled = true }
-  }, [fetchModels, accountListedProvider, listedAccountId, workspacePath, accountProduct])
+  }, [fetchModels, accountListedProvider, listedAccountId, workspacePath, accountProduct, connection])
 
   // On a Mac, a connected server's account can appear in the picker even before the CLI binary is installed locally.
   // Surface why no models are selectable (e.g. Codex CLI not installed) instead of an empty disabled dropdown (#5246).
   const selectedProviderManifest = providerManifest.find(provider => provider.id === selectedOption?.provider)
   const runtimeUnavailableError = selectedProviderManifest?.runtime_available === false
-    ? `${selectedProviderManifest.display_name || selectedOption?.label || selectedOption?.provider} is not installed${window.electronAPI?.getDesktopConnection?.() === 'local' ? ' on this Mac' : ''}. Install it in Settings → AI accounts.`
+    ? `${selectedProviderManifest.display_name || selectedOption?.label || selectedOption?.provider} is not installed${!connection && window.electronAPI?.getDesktopConnection?.() === 'local' ? ' on this Mac' : ''}. Install it in Settings → AI accounts.`
     : ''
   const effectiveAccountModelsError = accountModelsError || runtimeUnavailableError
 
@@ -174,12 +191,12 @@ export function useWorkModelChoices({ options, accounts, providerManifest }: Ret
     let cancelled = false
     setKeyModels([])
     if (fetchModels && keyAccountId) {
-      void llmConfigService.byokModels({ connection_id: keyAccountId, workspace_path: workspacePath }).then(result => {
+      void llmConfigService.byokModels({ connection_id: keyAccountId, workspace_path: connection ? '' : workspacePath }, connection).then(result => {
         if (!cancelled) setKeyModels(result.models || [])
       }).catch(() => undefined)
     }
     return () => { cancelled = true }
-  }, [fetchModels, keyAccountId, workspacePath])
+  }, [fetchModels, keyAccountId, workspacePath, connection])
 
   // The models an account allows (absent = every model): the account the project names, else the server's.
   const allowedModelsFor = useCallback((provider: string | undefined, connectionId: string | undefined) => (

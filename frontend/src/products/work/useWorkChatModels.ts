@@ -1,5 +1,5 @@
-import { useEffect } from 'react'
-import { useQuery } from '@tanstack/react-query'
+import { useEffect, useMemo } from 'react'
+import { useQueries, useQuery } from '@tanstack/react-query'
 import { agentApi } from '../../services/api'
 import type { AgentProfileEffectiveChatModel, PresetLLMConfig } from '../../services/api-types'
 import { useChatStore } from '../../stores/useChatStore'
@@ -41,6 +41,27 @@ export function useWorkChatModels(profileId: string, projectId: string | undefin
   const workspace = useWorkspaceConnectionStore(state => state.activeWorkspaceId)
   const identity = captureChatIdentity()
   const tabKeys = useChatStore(state => Object.values(state.chatTabs).filter(tab => projectId && belongsToWorkProject(tab, projectId)).map(tab => tab.tabId).sort().join('|'))
+  // Online agent tabs live inside a Mac project but run on a server project (#4121 / #5435);
+  // fetch each distinct online project's chat models from its server too.
+  const onlineProjectsKey = useChatStore(state => {
+    if (!projectId) return ''
+    const seen = new Map<string, string>()
+    for (const tab of Object.values(state.chatTabs)) {
+      if (!belongsToWorkProject(tab, projectId)) continue
+      const online = tab.metadata?.agentProfileOnlineProject
+      if (online?.id && online.id !== projectId && !seen.has(online.id)) {
+        seen.set(online.id, online.connection || '')
+      }
+    }
+    return [...seen.entries()].sort((a, b) => a[0].localeCompare(b[0])).map(([id, conn]) => `${id}\0${conn}`).join('|')
+  })
+  const onlineProjects = useMemo(
+    () => onlineProjectsKey ? onlineProjectsKey.split('|').map(item => {
+      const [id, connection] = item.split('\0')
+      return { id, connection: connection || undefined }
+    }) : [],
+    [onlineProjectsKey],
+  )
   const models = useQuery({
     queryKey: [...workChatModelsQueryKey(profileId, projectId || ''), account, workspace, identity, config ?? null, tabKeys],
     queryFn: async () => {
@@ -51,6 +72,18 @@ export function useWorkChatModels(profileId: string, projectId: string | undefin
     enabled: Boolean(projectId),
     refetchOnWindowFocus: true,
   })
+  const onlineModels = useQueries({
+    queries: onlineProjects.map(online => ({
+      queryKey: [...workChatModelsQueryKey(profileId, online.id), account, workspace, identity, online.connection ?? null, tabKeys],
+      queryFn: async () => {
+        const data = await agentApi.getAgentProfileChatModelState(profileId, online.id, online.connection)
+        if (!isChatIdentityCurrent(identity)) throw new Error('Chat account changed.')
+        return data
+      },
+      enabled: Boolean(projectId && online.id),
+      refetchOnWindowFocus: true,
+    })),
+  })
   // Opening a Crew writes the Crew's model onto its main tab, sometimes after the server's per-chat
   // answer arrived; re-apply the server's answer whenever a tab's model changes so the chat box matches Models.
   const tabModels = useChatStore(state => Object.values(state.chatTabs).filter(tab => projectId && belongsToWorkProject(tab, projectId))
@@ -58,4 +91,12 @@ export function useWorkChatModels(profileId: string, projectId: string | undefin
   useEffect(() => {
     if (projectId && models.data && isChatIdentityCurrent(identity)) applyWorkChatModels(profileId, projectId, models.data.effective_chat_models, models.data.can_open_models)
   }, [profileId, projectId, models.data, tabKeys, tabModels, identity])
+  const onlineModelsStamp = onlineModels.map(q => q.dataUpdatedAt).join('|')
+  useEffect(() => {
+    if (!isChatIdentityCurrent(identity)) return
+    onlineProjects.forEach((online, index) => {
+      const data = onlineModels[index]?.data
+      if (data) applyWorkChatModels(profileId, online.id, data.effective_chat_models, data.can_open_models)
+    })
+  }, [profileId, onlineProjectsKey, onlineModelsStamp, tabKeys, tabModels, identity])
 }
