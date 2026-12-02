@@ -1,7 +1,10 @@
 package server
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"os"
@@ -160,6 +163,24 @@ func isAPIStreamRequest(r *http.Request, route string) bool {
 func isQuietAPIPath(path string) bool {
 	return strings.HasSuffix(path, "/sync/changes") || path == "/api/external/v1/agents/app" ||
 		strings.HasSuffix(path, "/offline-copy-status") || strings.HasSuffix(path, "/offline-copy/handback")
+}
+
+// isQuietWorkspaceList: the project list (POST /api/workspaces with action "list") is polled by every open app, Mac and
+// Team round (about 28 a minute on one server), and its skipped folders log on change ([CREW_LIST]). Other workspace
+// actions (create, rename, delete) keep their [API] lines. The body is put back for the handler.
+func isQuietWorkspaceList(r *http.Request) bool {
+	if r.Method != http.MethodPost || r.URL.Path != "/api/workspaces" || r.Body == nil || r.ContentLength > 64<<10 {
+		return false
+	}
+	raw, err := io.ReadAll(io.LimitReader(r.Body, 64<<10))
+	r.Body = io.NopCloser(io.MultiReader(bytes.NewReader(raw), r.Body))
+	if err != nil {
+		return false
+	}
+	var body struct {
+		Action string `json:"action"`
+	}
+	return json.Unmarshal(raw, &body) == nil && body.Action == "list"
 }
 
 func isQuietAPIRoute(route string) bool {
