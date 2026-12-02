@@ -32,6 +32,14 @@ type chatCheckout struct {
 	// Files are this chat's files in the checkout, relative to Root.
 	Files      []string `json:"files"`
 	FilesCount int      `json:"files_count"`
+	// Changed is what Git says is not committed in the checkout (relative to
+	// Root, capped), so the reply card can open it in the chat.
+	Changed []chatCheckoutFile `json:"changed"`
+}
+
+type chatCheckoutFile struct {
+	Path   string `json:"path"`
+	Status string `json:"status"`
 }
 
 type chatCheckoutsResult struct {
@@ -101,6 +109,7 @@ func chatCheckouts(decisions map[string]replyAttribution, replies []chatSnapshot
 				out.Checkouts = append(out.Checkouts, chatCheckout{
 					Root: repo.Root, Name: crewPanelName(repo.Root, workspace), Repository: repo.Repository, Branch: branch, Worktree: repo.Worktree,
 					NotCommitted: len(repo.Files), Unpushed: repo.Unpushed, Sync: crewPanelSyncState(repo), GitHubRepo: repo.GitHubRepo, Files: []string{},
+					Changed: checkoutChanged(repo.Files),
 				})
 			}
 			checkout := &out.Checkouts[i]
@@ -115,6 +124,17 @@ func chatCheckouts(decisions map[string]replyAttribution, replies []chatSnapshot
 	}
 	if out.Outside.Paths == nil {
 		out.Outside.Paths = []string{}
+	}
+	return out
+}
+
+func checkoutChanged(files []workspaceGitFile) []chatCheckoutFile {
+	out := make([]chatCheckoutFile, 0, min(len(files), chatCheckoutFilesMax))
+	for _, file := range files {
+		if len(out) == chatCheckoutFilesMax {
+			break
+		}
+		out = append(out, chatCheckoutFile{Path: file.Path, Status: file.Status})
 	}
 	return out
 }

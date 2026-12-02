@@ -369,7 +369,7 @@ function ScopedFileChanges({ reference, panel, showFiles }: { reference: ReplyFi
       {actionButtons}
     </div>
     {reviewError && <p role="alert" className="mt-1 text-xs">{reviewError}</p>}
-    {canChatCheckouts && checkoutsOpen && <ChatCheckoutsList data={chatCheckouts} workspacePath={reference.workspacePath} sessionId={reference.sessionId} />}
+    {canChatCheckouts && checkoutsOpen && <ChatCheckoutsList data={chatCheckouts} workspacePath={reference.workspacePath} sessionId={reference.sessionId} tabId={chatTabId || ''} />}
     {inlineDiffs && diffsOpen && chatTabId && <InlineFileDiffs reference={reference} groups={groups} tabId={chatTabId} undo={undoControlsFor(true)} others={others} />}
     {sharedViewer && sharedOpen && <div className="mt-2 rounded border border-border p-2" aria-label="Reply file names">
       {groups.map(group => <div key={`${group.kind}:${group.root}:${group.branch || ''}`} className="space-y-1">
