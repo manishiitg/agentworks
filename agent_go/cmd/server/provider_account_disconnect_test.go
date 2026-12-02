@@ -98,3 +98,67 @@ func TestProviderConnectionsRefreshClearsSyncCache(t *testing.T) {
 		t.Fatal("companySync throttle was not cleared by refresh=true")
 	}
 }
+
+// Issue #5440: promoting an admin's own server_login account moves the login
+// file from their personal model proxy to the company proxy, enables Mac app
+// lending, and deletes the personal record; non-admins are refused with 403.
+func TestPromoteServerLoginToCompany(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	env := newProviderAccountsEnv(t, "")
+
+	rec, err := ensureServerLoginAccount(context.Background(), "admin", "codex-cli")
+	if err != nil {
+		t.Fatalf("ensureServerLoginAccount: %v", err)
+	}
+	personalDir, err := modelProxyFor("admin").dir()
+	if err != nil {
+		t.Fatalf("personal proxy dir: %v", err)
+	}
+	loginJSON := `{"type":"codex","email":"owner@example.com","access_token":"tok","refresh_token":"ref"}`
+	srcFile := filepath.Join(personalDir, "auth", "codex-owner@example.com.json")
+	if err := os.WriteFile(srcFile, []byte(loginJSON), 0o600); err != nil {
+		t.Fatalf("write personal login: %v", err)
+	}
+
+	vars := map[string]string{"connectionID": rec.ID}
+	// Non-admin must be refused with 403.
+	w := env.do(t, env.api.handlePromoteServerLoginToCompany, http.MethodPost, "/api/provider-connections/"+rec.ID+"/promote-to-company", "alice", nil, vars)
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("non-admin promote: got %d, want 403 (%s)", w.Code, w.Body.String())
+	}
+
+	// Admin owner succeeds.
+	w = env.do(t, env.api.handlePromoteServerLoginToCompany, http.MethodPost, "/api/provider-connections/"+rec.ID+"/promote-to-company", "admin", nil, vars)
+	if w.Code != http.StatusOK {
+		t.Fatalf("admin promote: got %d, want 200 (%s)", w.Code, w.Body.String())
+	}
+	var resp struct {
+		Promoted         bool   `json:"promoted"`
+		CompanyAccountID string `json:"company_account_id"`
+		SignedInAs       string `json:"signed_in_as"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode response: %v", err)
+	}
+	if !resp.Promoted || resp.CompanyAccountID != "global:codex-cli" || resp.SignedInAs != "owner@example.com" {
+		t.Fatalf("unexpected promote response: %+v", resp)
+	}
+	if !lendingOn("codex-cli") {
+		t.Fatal("lend file was not created by promote")
+	}
+	if got := modelProxyFor("admin").signedInAs("codex-cli"); got != "" {
+		t.Fatalf("personal proxy still has login after promote: %q", got)
+	}
+	if got := companyProxy.signedInAs("codex-cli"); got != "owner@example.com" {
+		t.Fatalf("company proxy signedInAs = %q, want owner@example.com", got)
+	}
+	records, err := loadProviderConnections(context.Background())
+	if err != nil {
+		t.Fatalf("loadProviderConnections: %v", err)
+	}
+	for _, r := range records {
+		if r.ID == rec.ID {
+			t.Fatal("personal server_login record still exists after promote")
+		}
+	}
+}

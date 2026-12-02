@@ -55,12 +55,15 @@ export default function SettingsAiAccounts({ onCosts, serversOnly = false }: { o
   useEffect(() => { if (choosing) picker.current?.showModal() }, [choosing])
   const [setup, setSetup] = useState<string>()
   const [filter, setFilter] = useState<FilterKey>('all')
-  const [drawer, setDrawer] = useState<{ id: string; tab: DrawerTab; autoSignIn?: boolean } | null>(null)
+  const [drawer, setDrawer] = useState<{ id: string; tab: DrawerTab; autoSignIn?: boolean; syntheticRecord?: ProviderConnection } | null>(null)
+  const [companySetupOpen, setCompanySetupOpen] = useState(false)
+  const [companySetupServerId, setCompanySetupServerId] = useState('')
   const [updateSession, setUpdateSession] = useState<{ providerName: string; session: ProviderSetupSession } | null>(null)
   const [actionError, setActionError] = useState('')
 
   const connections = useConnectedWorkStore(state => state.connections)
   const onThisMac = window.electronAPI?.getDesktopConnection?.() === 'local'
+  const remoteServers = useMemo(() => connections.filter(server => server.id !== 'local'), [connections])
 
   const refresh = useCallback(async (forceRemote = false) => {
     setLoading(true); setError('')
@@ -291,7 +294,7 @@ export default function SettingsAiAccounts({ onCosts, serversOnly = false }: { o
 
   if (serversOnly) return <ServersOverview providers={providers} />
 
-  const drawerRecord = drawer ? accounts.find(item => item.id === drawer.id) : undefined
+  const drawerRecord = drawer ? (drawer.syntheticRecord ?? accounts.find(item => item.id === drawer.id)) : undefined
 
   return (
     <div data-testid={TID.AI_ACCOUNTS_PAGE} className="space-y-4">
@@ -396,9 +399,23 @@ export default function SettingsAiAccounts({ onCosts, serversOnly = false }: { o
           <div className="overflow-hidden rounded-xl border border-border bg-card">
             {visibleGroups.map((group, groupIndex) => (
               <section key={group.key} aria-label={group.title} className={groupIndex > 0 ? 'border-t border-border' : ''}>
-                <div className="flex flex-wrap items-baseline justify-between gap-2 bg-muted/40 px-4 py-2">
-                  <h3 className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">{group.title}</h3>
-                  <span className="text-xs text-muted-foreground">{group.subtitle}</span>
+                <div className="flex flex-wrap items-center justify-between gap-2 bg-muted/40 px-4 py-2">
+                  <div className="flex flex-wrap items-baseline gap-2">
+                    <h3 className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">{group.title}</h3>
+                    <span className="text-xs text-muted-foreground">{group.subtitle}</span>
+                  </div>
+                  {onThisMac && group.key === 'company' && remoteServers.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCompanySetupServerId(remoteServers[0]?.id || '')
+                        setCompanySetupOpen(true)
+                      }}
+                      className="rounded-md border border-border bg-card px-2.5 py-1 text-xs font-medium text-foreground hover:bg-muted"
+                    >
+                      Set up company account
+                    </button>
+                  )}
                 </div>
                 <ul className="divide-y divide-border">
                   {group.rows.map(record => {
@@ -516,6 +533,68 @@ export default function SettingsAiAccounts({ onCosts, serversOnly = false }: { o
             ))}
             {!loading && providers.length === 0 && <p className="text-sm text-muted-foreground">No providers are available here.</p>}
           </dialog>
+        </ModalPortal>
+      )}
+
+      {companySetupOpen && remoteServers.length > 0 && (
+        <ModalPortal>
+          <div className="fixed inset-0 z-[1000] flex items-center justify-center p-4">
+            <div className="fixed inset-0 bg-background/70 backdrop-blur-[1px]" aria-hidden="true" onClick={() => setCompanySetupOpen(false)} />
+            <div role="dialog" aria-modal="true" aria-label="Set up company account" className="relative z-10 w-full max-w-md rounded-xl border border-border bg-card p-5 text-foreground shadow-xl">
+              <div className="flex items-center justify-between">
+                <h2 className="text-base font-semibold">Set up company account</h2>
+                <button type="button" aria-label="Close" onClick={() => setCompanySetupOpen(false)} className="rounded p-1 text-muted-foreground hover:bg-muted">
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+              <p className="mt-1 mb-3 text-xs text-muted-foreground">
+                Pick a server and provider to sign in, enable Mac app sharing, or configure who can use it (admins only).
+              </p>
+              {remoteServers.length > 1 && (
+                <label className="mb-3 block space-y-1 text-xs">
+                  <span className="font-medium text-muted-foreground">Server</span>
+                  <select
+                    value={companySetupServerId || remoteServers[0].id}
+                    onChange={event => setCompanySetupServerId(event.target.value)}
+                    className="w-full rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs text-foreground"
+                  >
+                    {remoteServers.map(server => (
+                      <option key={server.id} value={server.id}>{server.name}</option>
+                    ))}
+                  </select>
+                </label>
+              )}
+              <div className="space-y-1">
+                {providers.map(provider => {
+                  const targetServer = remoteServers.find(s => s.id === (companySetupServerId || remoteServers[0].id)) ?? remoteServers[0]
+                  return (
+                    <button
+                      key={provider.id}
+                      type="button"
+                      onClick={() => {
+                        setCompanySetupOpen(false)
+                        const synthetic: ProviderConnection = {
+                          id: `global:${provider.id}`,
+                          provider: provider.id,
+                          display_name: `${targetServer.name} · ${codingProviderName(provider)} (company)`,
+                          scope: 'global',
+                          auth_method: 'cli_login',
+                          via_connection: targetServer.id,
+                          relation: 'server',
+                          can_manage: false,
+                        }
+                        setDrawer({ id: synthetic.id, tab: 'overview', syntheticRecord: synthetic })
+                      }}
+                      className="flex w-full items-center gap-3 rounded-lg p-2.5 text-left hover:bg-muted"
+                    >
+                      {providerIcon(provider.id)}
+                      <span className="text-sm font-medium">{codingProviderName(provider)}</span>
+                    </button>
+                  )
+                })}
+              </div>
+            </div>
+          </div>
         </ModalPortal>
       )}
 

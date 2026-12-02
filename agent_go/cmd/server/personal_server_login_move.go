@@ -327,3 +327,117 @@ func removeMovedMacAccount(ctx context.Context, id string) {
 		}
 	}
 }
+
+// POST /api/provider-connections/{connectionID}/promote-to-company — admin + owner only: moves the caller's own
+// personal server_login (e.g. Codex) into the server's company proxy, enables Mac app lending, and deletes the
+// personal server_login record so there is only one copy of the login.
+func (api *StreamingAPI) handlePromoteServerLoginToCompany(w http.ResponseWriter, r *http.Request) {
+	caller, ok := requireSignedIn(w, r)
+	if !ok {
+		return
+	}
+	id := mux.Vars(r)["connectionID"]
+	if !currentUserIsAdmin(r) {
+		log.Printf("[PROVIDER_ACCOUNT] event=promote_refused account=%s person=%s reason=not_admin", id, caller)
+		writeWorkflowPermissionDenied(w, "admin")
+		return
+	}
+	providerConnectionsMu.Lock()
+	records, err := loadProviderConnections(r.Context())
+	providerConnectionsMu.Unlock()
+	if err != nil {
+		desktopJSONError(w, 500, "Cannot load accounts.")
+		return
+	}
+	var target *storedProviderConnection
+	for i := range records {
+		if records[i].ID == id && records[i].OwnerUserID == caller {
+			rec := records[i]
+			target = &rec
+			break
+		}
+	}
+	if target == nil || target.AuthMethod != providerAuthServerLogin || !providerEnabled(target.Provider) {
+		log.Printf("[PROVIDER_ACCOUNT] event=promote_refused account=%s person=%s reason=not_promotable", id, caller)
+		desktopJSONError(w, 404, "Only your own server-login account can be promoted to a company account.")
+		return
+	}
+	personalProxy := modelProxyFor(caller)
+	personalDir, err := personalProxy.dir()
+	if err != nil {
+		desktopJSONError(w, 500, "Cannot read your saved login.")
+		return
+	}
+	loginFiles := modelProxyLoginFiles(personalDir, target.Provider)
+	if len(loginFiles) == 0 {
+		log.Printf("[PROVIDER_ACCOUNT] event=promote_refused account=%s provider=%s person=%s reason=not_signed_in", id, target.Provider, caller)
+		desktopJSONError(w, 400, "Sign in to this account first before making it a company account.")
+		return
+	}
+	rawLogin, err := os.ReadFile(loginFiles[0])
+	if err != nil {
+		desktopJSONError(w, 500, "Cannot read your saved login.")
+		return
+	}
+	companyDir, err := companyProxy.dir()
+	if err != nil {
+		desktopJSONError(w, 500, "Cannot save the company login.")
+		return
+	}
+	closed := api.closeSessionsOnProviderAccount(target.ID)
+	companyProxy.signOut(target.Provider)
+	if err := writeFileAtomic(filepath.Join(companyDir, "auth", filepath.Base(loginFiles[0])), rawLogin); err != nil {
+		desktopJSONError(w, 500, "Cannot save the company login.")
+		return
+	}
+	if err := os.WriteFile(lendFile(target.Provider), []byte(time.Now().UTC().Format(time.RFC3339)+"\n"), 0o600); err != nil {
+		desktopJSONError(w, 500, "Cannot enable Mac app sharing for the company account.")
+		return
+	}
+	// Exactly one copy from here on: the company proxy's.
+	personalProxy.signOut(target.Provider)
+	companyProxy.restart()
+	companyProxy.upstream()
+
+	providerConnectionsMu.Lock()
+	latest, loadErr := loadProviderConnections(r.Context())
+	if loadErr == nil {
+		history, histErr := loadProviderConnectionHistory(r.Context())
+		if histErr == nil {
+			replaced := false
+			for j := range history {
+				if history[j].ID == target.ID {
+					history[j] = providerConnectionHistory{ID: target.ID, Provider: target.Provider, DisplayName: target.DisplayName, OwnerUserID: target.OwnerUserID}
+					replaced = true
+					break
+				}
+			}
+			if !replaced {
+				history = append(history, providerConnectionHistory{ID: target.ID, Provider: target.Provider, DisplayName: target.DisplayName, OwnerUserID: target.OwnerUserID})
+			}
+			_ = saveProviderConnectionHistory(r.Context(), history)
+		}
+		next := make([]storedProviderConnection, 0, len(latest))
+		for _, rec := range latest {
+			if rec.ID != target.ID {
+				next = append(next, rec)
+			}
+		}
+		if saveErr := saveProviderConnections(r.Context(), next); saveErr != nil {
+			log.Printf("[PROVIDER_ACCOUNT] event=promote_cleanup_warning account=%s provider=%s person=%s reason=save_connections_failed error=%v", target.ID, target.Provider, caller, saveErr)
+		} else if home, homeErr := providerConnectionHome(target.ID); homeErr == nil {
+			_ = os.RemoveAll(filepath.Dir(home))
+		}
+	}
+	providerConnectionsMu.Unlock()
+
+	signedInAs := companyProxy.signedInAs(target.Provider)
+	log.Printf("[PROVIDER_ACCOUNT] event=promoted_to_company provider=%s account=%s person=%s signed_in_as=%q sessions_closed=%d",
+		target.Provider, target.ID, caller, signedInAs, closed)
+	desktopJSON(w, map[string]any{
+		"promoted":           true,
+		"provider":           target.Provider,
+		"company_account_id": "global:" + target.Provider,
+		"signed_in_as":       signedInAs,
+	})
+}

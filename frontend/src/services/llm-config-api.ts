@@ -527,6 +527,12 @@ export const llmConfigService = {
     return response.data
   },
 
+  /** Admin + owner: promotes a personal server_login account into the server's company account and enables Mac app sharing. */
+  promoteProviderConnectionToCompany: async (connectionId: string): Promise<{ promoted: boolean; provider: string; company_account_id: string; signed_in_as?: string }> => {
+    const response = await llmConfigApi.post(`/api/provider-connections/${encodeURIComponent(connectionId)}/promote-to-company`)
+    return response.data
+  },
+
   /** Runs the CLI's own logout in the account's HOME. For company accounts, can also stop Mac app sharing and clear admin-saved keys. */
   signOutProviderAccount: async (
     connectionId: string,

@@ -63,6 +63,8 @@ export const serverAccounts = (serverId: string) => ({
     (await client(serverId).get(`/api/provider-connections/${encodeURIComponent(id)}/server-login`)).data,
   startServerLogin: async (id: string): Promise<ServerLoginState> =>
     (await client(serverId).post(`/api/provider-connections/${encodeURIComponent(id)}/server-login`)).data,
+  promoteToCompany: async (id: string): Promise<{ promoted: boolean; provider: string; company_account_id: string; signed_in_as?: string }> =>
+    (await client(serverId).post(`/api/provider-connections/${encodeURIComponent(id)}/promote-to-company`)).data,
   shareTargets: async (): Promise<ProviderShareTargets> => {
     const data = (await client(serverId).get('/api/provider-connections/share-targets')).data
     return { workflows: data?.workflows || [], crews: data?.crews || [], users: data?.users || [] }

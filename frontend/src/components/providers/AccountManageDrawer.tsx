@@ -120,12 +120,14 @@ export default function AccountManageDrawer({
   const loadRemoteTargets = useCallback(() => (remoteApi ? remoteApi.shareTargets() : Promise.resolve({ workflows: [], crews: [], users: [] })), [remoteApi])
 
   const [remoteRecord, setRemoteRecord] = useState<ProviderConnection | null>(null)
+  const [remoteIsAdmin, setRemoteIsAdmin] = useState(false)
   const [remoteState, setRemoteState] = useState<'idle' | 'loading' | 'loaded' | 'error'>(isViaServer ? 'loading' : 'idle')
   const [remoteReloadKey, setRemoteReloadKey] = useState(0)
 
   useEffect(() => {
     if (!isViaServer || !remoteApi) {
       setRemoteRecord(null)
+      setRemoteIsAdmin(false)
       setRemoteState('idle')
       return
     }
@@ -133,14 +135,17 @@ export default function AccountManageDrawer({
     setRemoteState('loading')
     void remoteApi.list(record.provider).then(records => {
       if (cancelled) return
+      const companyRecord = records.find(item => item.relation === 'server' || item.scope === 'global')
+      setRemoteIsAdmin(companyRecord?.can_manage === true)
       const match = record.own_on_server
         ? records.find(item => item.relation === 'own' && item.auth_method === 'server_login')
-        : records.find(item => item.relation === 'server' || item.scope === 'global')
+        : companyRecord
       setRemoteRecord(match ?? null)
       setRemoteState('loaded')
     }).catch(() => {
       if (!cancelled) {
         setRemoteRecord(null)
+        setRemoteIsAdmin(false)
         setRemoteState('error')
       }
     })
@@ -190,6 +195,7 @@ export default function AccountManageDrawer({
   const [confirmSharedLogin, setConfirmSharedLogin] = useState(false)
   const [confirmRemove, setConfirmRemove] = useState(false)
   const [confirmDisconnect, setConfirmDisconnect] = useState(false)
+  const [confirmPromote, setConfirmPromote] = useState(false)
   const [serverLogin, setServerLogin] = useState<ServerLoginState | null>(null)
   const [macApp, setMacApp] = useState<MacAppLending | null>(null)
   const [callbackUrl, setCallbackUrl] = useState('')
@@ -482,6 +488,23 @@ export default function AccountManageDrawer({
     } catch (err) {
       setError(providerApiErrorText(err, 'Could not save token limits.'))
     } finally { setBusy(false) }
+  }
+
+  const promoteToCompany = async () => {
+    if (!effectiveAccountId) return
+    setBusy(true); setError(null); setNotice(null)
+    try {
+      if (isViaServer && remoteApi) {
+        await remoteApi.promoteToCompany(effectiveAccountId)
+      } else {
+        await llmConfigService.promoteProviderConnectionToCompany(effectiveAccountId)
+      }
+      onChanged({ refreshRemote: isViaServer })
+      onClose()
+    } catch (err) {
+      setError(providerApiErrorText(err, 'Could not promote account to company account.'))
+      setBusy(false)
+    }
   }
 
   const removeAccount = async () => {
@@ -950,6 +973,27 @@ export default function AccountManageDrawer({
                           {busy ? 'Disconnecting…' : 'Confirm disconnect'}
                         </button>
                         <button type="button" disabled={busy} onClick={() => setConfirmDisconnect(false)} className="rounded-lg border border-border bg-card px-3 py-1.5">Cancel</button>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {canManage && !effectiveIsServer && effectiveRecord.auth_method === 'server_login' && (isViaServer ? remoteIsAdmin : isAdmin) && (
+                  <div className="space-y-2 rounded-xl border border-border bg-muted/25 p-3.5 text-xs">
+                    <p className="font-semibold">Share as company account</p>
+                    <p className="text-muted-foreground">
+                      Move this {providerLabel} login to the company account{viaServer ? ` on ${viaServer.name}` : ''} and turn on Mac app sharing. You can then choose which teammates may use it under People and set token limits. Your personal server copy is removed.
+                    </p>
+                    {!confirmPromote ? (
+                      <button type="button" disabled={busy} onClick={() => setConfirmPromote(true)} className="rounded-lg border border-border bg-card px-2.5 py-1.5 font-medium hover:bg-muted disabled:opacity-50">
+                        Make company account{viaServer ? ` on ${viaServer.name}` : ''}
+                      </button>
+                    ) : (
+                      <div className="flex items-center gap-2">
+                        <button type="button" disabled={busy} onClick={() => void promoteToCompany()} className="rounded-lg bg-primary px-3 py-1.5 font-medium text-primary-foreground disabled:opacity-50">
+                          {busy ? 'Moving…' : 'Confirm'}
+                        </button>
+                        <button type="button" disabled={busy} onClick={() => setConfirmPromote(false)} className="rounded-lg border border-border bg-card px-3 py-1.5">Cancel</button>
                       </div>
                     )}
                   </div>
