@@ -70,9 +70,14 @@ type btwQuestion struct {
 }
 
 // handleListBtwQuestions lists the side questions asked in one of the caller's chats (its hidden btw copies that
-// still exist), newest first, each with its answer or state.
+// still exist), newest first, each with its answer or state. kind=review lists the chat's review copies the same way,
+// so the review panel follows the server too instead of searching the copy's events for its prompt (#5392).
 func (api *StreamingAPI) handleListBtwQuestions(w http.ResponseWriter, r *http.Request) {
 	key := strings.TrimSpace(r.URL.Query().Get("conversation_key"))
+	kind, isCopy := "btw", isBtwConversationKey
+	if strings.TrimSpace(r.URL.Query().Get("kind")) == "review" {
+		kind, isCopy = "review", isReviewConversationKey
+	}
 	if key == "" {
 		externalError(w, http.StatusBadRequest, "invalid_request", "Choose a chat.")
 		return
@@ -95,20 +100,20 @@ func (api *StreamingAPI) handleListBtwQuestions(w http.ResponseWriter, r *http.R
 	items := []btwQuestion{}
 	for _, tab := range tabs {
 		parent := strings.TrimSpace(tab.Identity.ForkedFrom)
-		if tab.OwnerID != user || !isBtwConversationKey(tab.Record.ConversationKey) || (parent != source && parent != key) {
+		if tab.OwnerID != user || !isCopy(tab.Record.ConversationKey) || (parent != source && parent != key) {
 			continue
 		}
-		item := api.btwQuestionState(r.Context(), tab)
+		item := api.btwQuestionState(r.Context(), tab, kind)
 		items = append(items, item)
 	}
 	sort.SliceStable(items, func(i, j int) bool { return items[i].AskedAt.After(items[j].AskedAt) })
-	logOnChange("btw-list|"+project+"|"+user+"|"+source, "[CHAT_BTW] event=list project=%s source=%s user=%s copies=%d", project, source, user, len(items))
+	logOnChange(kind+"-list|"+project+"|"+user+"|"+source, "[CHAT_BTW] event=list kind=%s project=%s source=%s user=%s copies=%d", kind, project, source, user, len(items))
 	writeAgentProfileJSON(w, http.StatusOK, map[string]any{"items": items})
 }
 
 // btwQuestionState decides one copy's state: asked (a message after the fork marker), the answer (the replies after
 // the question), and whether its turn still runs. Logged when it changes.
-func (api *StreamingAPI) btwQuestionState(ctx context.Context, tab crewOwnerChat) btwQuestion {
+func (api *StreamingAPI) btwQuestionState(ctx context.Context, tab crewOwnerChat, kind string) btwQuestion {
 	record := tab.Record
 	item := btwQuestion{ConversationKey: record.ConversationKey, SessionID: record.SessionID, Name: tab.Identity.Name, Question: strings.TrimSpace(strings.TrimPrefix(tab.Identity.Name, "btw:")), Status: "answering"}
 	running := api.sessionTurnRunning(record.SessionID)
@@ -122,7 +127,7 @@ func (api *StreamingAPI) btwQuestionState(ctx context.Context, tab crewOwnerChat
 				messages = len(after)
 				for _, message := range after {
 					if message.Role == "user" {
-						if !asked && strings.TrimSpace(message.Text) != "" {
+						if kind == "btw" && !asked && strings.TrimSpace(message.Text) != "" {
 							item.Question = strings.TrimSpace(message.Text)
 						}
 						asked, replies = true, replies[:0]
@@ -144,12 +149,22 @@ func (api *StreamingAPI) btwQuestionState(ctx context.Context, tab crewOwnerChat
 	case asked && item.Answer != "":
 		item.Status = "done"
 	case asked:
-		item.Status, item.Error = "failed", "The side question ended without an answer."
+		item.Status, item.Error = "failed", btwCopyNoun(kind)+" ended without an answer."
 	case marker && time.Since(item.AskedAt) < btwStartGrace:
 		item.Status = "answering"
 	default:
-		item.Status, item.Error = "failed", "The side question did not start. Ask it again."
+		item.Status, item.Error = "failed", btwCopyNoun(kind)+" did not start. Try again."
 	}
-	logOnChange("btw|"+record.SessionID, "[CHAT_BTW] event=status session=%s marker=%t asked=%t answer_found=%t running=%t messages=%d status=%s", record.SessionID, marker, asked, item.Answer != "", running, messages, item.Status)
+	if kind == "review" {
+		item.Question = "" // the review prompt is long and the panel keeps its own label
+	}
+	logOnChange(kind+"|"+record.SessionID, "[CHAT_BTW] event=status kind=%s session=%s marker=%t asked=%t answer_found=%t running=%t messages=%d status=%s", kind, record.SessionID, marker, asked, item.Answer != "", running, messages, item.Status)
 	return item
+}
+
+func btwCopyNoun(kind string) string {
+	if kind == "review" {
+		return "The review"
+	}
+	return "The side question"
 }
