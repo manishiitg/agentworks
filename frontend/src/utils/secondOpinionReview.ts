@@ -89,7 +89,7 @@ export interface ReviewPickerRequest {
   nonce: number
 }
 
-interface ReviewTabState {
+export interface ReviewTabState {
   items: ReviewItem[]
   open: string | null
   picker: ReviewPickerRequest | null
@@ -447,11 +447,58 @@ export async function startSecondOpinion(
 /** One review copy's state as the server decides it (GET conversation/btw?kind=review), from the copy's messages
  * after its fork marker and whether its turn still runs. The panel used to search the copy's recent events for its
  * prompt and kept waiting when the prompt fell outside them. */
-interface ServerReviewItem {
+export interface ServerReviewItem {
   conversation_key: string
+  session_id?: string
+  name?: string
   status: 'answering' | 'done' | 'failed'
   answer?: string
   error?: string
+  asked_at?: string
+}
+
+/** A review the server still holds that this panel does not (after a reload): rebuilt from the copy's state. */
+function serverReviewItem(server: ServerReviewItem): ReviewItem {
+  const name = (server.name ?? '').trim()
+  const answer = (server.answer ?? '').trim()
+  const parsed = server.status === 'done' && answer ? parseReviewFindings(answer) : { summary: '', findings: [], structured: false }
+  const asked = Date.parse(server.asked_at ?? '')
+  return {
+    id: server.conversation_key,
+    target: name.endsWith(': plan') ? 'plan' : 'reply',
+    focus: '',
+    modelLabel: name.match(/^Review \((.+?)\)/)?.[1] ?? 'another model',
+    engine: '',
+    provider: '',
+    modelId: '',
+    status: server.status === 'answering' ? 'reviewing' : server.status === 'done' && answer ? 'done' : 'failed',
+    summary: parsed.summary,
+    findings: parsed.findings,
+    structured: parsed.structured,
+    rawAnswer: answer,
+    error: server.status === 'done' && answer ? undefined : server.error || (server.status === 'answering' ? undefined : 'The review ended without an answer.'),
+    at: Number.isFinite(asked) ? asked : Date.now(),
+    conversationKey: server.conversation_key,
+    sessionId: server.session_id,
+    name: name || undefined,
+  }
+}
+
+/** Adds the server's reviews this panel lost (a reload) and opens the newest when nothing is open. */
+export function mergeServerReviews(tab: ReviewTabState, server: ServerReviewItem[]): ReviewTabState {
+  const known = new Set(tab.items.map(item => item.conversationKey).filter(Boolean))
+  const added = server.filter(entry => !known.has(entry.conversation_key)).map(serverReviewItem)
+  if (added.length === 0) return tab
+  const items = [...added, ...tab.items].sort((a, b) => b.at - a.at).slice(0, MAX_KEPT)
+  return { ...tab, items, open: tab.open ?? (tab.picker ? null : items[0]?.id ?? null) }
+}
+
+/** Rebuilds this chat's reviews from the server (the panel keeps them only in memory). */
+export async function syncSecondOpinions(tabId: string): Promise<void> {
+  const sourceKey = sourceTab(tabId)?.metadata?.agentProfileConversationKey
+  if (!sourceKey) return
+  const { data } = await api.get<{ items?: ServerReviewItem[] }>('/api/agent-profiles/work/conversation/btw', { params: { conversation_key: sourceKey, kind: 'review' } })
+  updateTab(tabId, tab => mergeServerReviews(tab, data.items ?? []))
 }
 
 export async function pollSecondOpinion(tabId: string, item: ReviewItem): Promise<boolean> {
