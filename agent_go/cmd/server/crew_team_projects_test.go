@@ -282,11 +282,12 @@ func TestCrewTeamOnlineProjectAgentReach(t *testing.T) {
 	}
 	// The online agent answers in that inbox as itself: its chat is the Team row, found through the Team that joined the
 	// project (live 2 Dec: the reply was refused with "conversation unavailable").
-	if got := onlineProjectTeamAgentID("ann", "srv", "srv"+codeChatSideMarker+"t2"); got != ownID {
-		t.Fatalf("the online agent's chat is Team agent %q, want its own row", got)
+	// #5411: it also sends under that row's name; its caller label was the project's title.
+	if got, _ := onlineProjectTeamAgent("ann", "srv", "srv"+codeChatSideMarker+"t2"); got.ID != ownID || got.Name != "Helper" {
+		t.Fatalf("the online agent's chat is Team agent %q named %q, want its own row", got.ID, got.Name)
 	}
-	if got := onlineProjectTeamAgentID("carl", "srv", "srv"+codeChatSideMarker+"t2"); got != "" {
-		t.Fatalf("someone else's chat claimed the maker's online agent: %q", got)
+	if got, ok := onlineProjectTeamAgent("carl", "srv", "srv"+codeChatSideMarker+"t2"); ok {
+		t.Fatalf("someone else's chat claimed the maker's online agent: %q", got.ID)
 	}
 	// Live 2 Dec: the online project also had a Team record of its own (off), which hid the joined Team's row.
 	if err := writeCrewTeamAgentFixture(crewTeam{ProjectID: "srv", OwnerID: "bob", Agents: map[string]crewTeamRegisteredAgent{}}); err != nil {

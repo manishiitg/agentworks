@@ -418,13 +418,14 @@ func messageCallerTeamAgentID(userID string, c triggerLinkCaller) string {
 		}
 	}
 	// An online project may keep a Team record of its own (often off) besides the Team it joined.
-	return onlineProjectTeamAgentID(userID, c.Stamp.ID, c.Chat.Key)
+	a, _ := onlineProjectTeamAgent(userID, c.Stamp.ID, c.Chat.Key)
+	return a.ID
 }
 
-// onlineProjectTeamAgentID is the Team agent a chat in an online project is: its row lives in the Team that joined the
+// onlineProjectTeamAgent is the Team agent a chat in an online project is: its row lives in the Team that joined the
 // project (not under the project itself), made by this person for this exact chat. Without it, the agent could not
 // answer in the inbox its maker or a teammate asked it in ("conversation unavailable", live 2 Dec, #5310).
-func onlineProjectTeamAgentID(userID, project, chatKey string) string {
+func onlineProjectTeamAgent(userID, project, chatKey string) (crewTeamRegisteredAgent, bool) {
 	maker := crewTeamProjectMakerID(project, userID)
 	for _, t := range crewTeamsJoinedBy(project) {
 		if !crewTeamProjectMakerAllowed(t, project, userID) || !crewTeamAccountActive(userID) {
@@ -432,11 +433,11 @@ func onlineProjectTeamAgentID(userID, project, chatKey string) string {
 		}
 		for _, a := range t.Agents {
 			if a.OwnerID == maker && (a.ChatKey == chatKey || a.Tab == chatKey) {
-				return a.ID
+				return a, true
 			}
 		}
 	}
-	return ""
+	return crewTeamRegisteredAgent{}, false
 }
 
 // agentReplySendStatus is a send's status in an existing inbox: a plain send there answers the open task (done unless
@@ -482,6 +483,16 @@ func (api *StreamingAPI) sendAgentMessage(ctx context.Context, userID string, ca
 			log.Printf("[AGENT_MESSAGE] action=refused thread=%s sender=%s recipient=%s reason=%s", inboxID, firstNonEmptyTrimmed(caller.NamedAgentID, caller.Stamp.ID), firstNonEmptyTrimmed(target.NamedAgentID, target.TeamAgentID, target.CrewID), stage)
 		}
 	}()
+	// An online project's chat sends and answers as its Team agent, not under the project's title (#5411): the caller
+	// label is the project name there, and a reply would also rename the agent in the asker's inbox.
+	if caller.Stamp.Type == triggerCallerCrew && caller.Chat != nil {
+		if a, ok := onlineProjectTeamAgent(userID, caller.Stamp.ID, caller.Chat.Key); ok {
+			if name := strings.TrimSpace(a.Name); name != "" && name != caller.Label {
+				logOnChange("agent_msg_sender_label|"+caller.Stamp.ID+"|"+caller.Chat.Key, "[AGENT_MSG] event=sender_label source=online_team_agent project=%s chat=%s team_agent=%s", caller.Stamp.ID, caller.Chat.Key, a.ID)
+				caller.Label = name
+			}
+		}
+	}
 	taskSend, peerSend := ctx.Value(agentTaskSendKey{}).(agentTaskSend)
 	if !validAgentReplyStatus(taskSend.Status) {
 		return nil, fmt.Errorf("status must be done, in_progress, blocked or needs_you")
