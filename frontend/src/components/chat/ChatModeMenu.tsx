@@ -269,7 +269,7 @@ export function ChatModeMenu({ sessionId, projectId, plan, planReady, onPlanTogg
             <Sparkles className="mt-0.5 h-3.5 w-3.5 shrink-0 text-primary" aria-hidden="true" />
             <span className="min-w-0 flex-1">
               <span className="block font-medium">Review with…</span>
-              <span className="block text-xs text-muted-foreground">Ask another connected model for a fresh second opinion on the latest reply.</span>
+              <span className="block text-xs text-muted-foreground">Ask another connected model for a fresh second opinion on this chat's work and its changes.</span>
             </span>
             <span className="shrink-0 pt-0.5 text-[11px] text-muted-foreground">/review</span>
           </Menu.Item>

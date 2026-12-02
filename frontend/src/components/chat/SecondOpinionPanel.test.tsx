@@ -14,7 +14,7 @@ const mockSources = {
   ],
   providerManifest: [
     { id: 'claude-code', display_name: 'Claude', integration_kind: 'coding_agent', runtime_available: true, usable: true, models: [{ provider: 'claude-code', model_id: 'claude-opus-4-6', model_name: 'Opus 4.6' }] },
-    { id: 'codex-cli', display_name: 'Codex', integration_kind: 'coding_agent', runtime_available: true, usable: true, models: [{ provider: 'codex-cli', model_id: 'gpt-5.3', model_name: 'GPT-5.3' }] },
+    { id: 'codex-cli', display_name: 'Codex', integration_kind: 'coding_agent', runtime_available: true, usable: true, models: [{ provider: 'codex-cli', model_id: 'gpt-5.3', model_name: 'GPT-5.3' }, { provider: 'codex-cli', model_id: 'gpt-5.3-max', model_name: 'GPT-5.3 Max' }] },
   ],
   refresh: vi.fn(),
 }
@@ -97,7 +97,7 @@ describe('SecondOpinionPanel', () => {
     host.remove()
   })
 
-  it('shows connected different models first in the picker and starts a review on click', async () => {
+  it('shows connected different models first and starts a review on the model picked in that row', async () => {
     mockPost.mockResolvedValue({ data: { conversation_key: 'proj:chat:review-1', session_id: 'sess-rev-1', name: 'Review', prompt: '[Second-model review]' } })
     useSecondOpinionStore.setState({
       byTab: { 'tab-1': { items: [], open: null, picker: { target: 'reply', nonce: 1 } } },
@@ -107,20 +107,29 @@ describe('SecondOpinionPanel', () => {
       root.render(<SecondOpinionPanel tabId="tab-1" workspacePath="Crew/demo" onAddToChat={() => {}} />)
     })
 
-    expect(host.textContent).toContain('Second opinion on this reply')
+    expect(host.textContent).toContain("Second opinion on this chat's work")
     const items = host.querySelectorAll('[role="listitem"]')
     expect(items).toHaveLength(2)
     expect(items[0].textContent).toContain('Codex · GPT-5.3')
     expect(items[0].textContent).toContain('Recommended')
     expect(items[1].textContent).toContain('(fresh chat)')
 
+    // Reported: the picker offered one fixed model per provider. Each row now lets the person pick another.
+    const select = items[0].querySelector('select') as HTMLSelectElement
+    expect(items[1].querySelector('select')).toBeNull()
     await act(async () => {
-      ;(items[0] as HTMLButtonElement).click()
+      select.value = 'gpt-5.3-max'
+      select.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect(items[0].textContent).toContain('Codex · GPT-5.3 Max')
+
+    await act(async () => {
+      ;(items[0].querySelector('button') as HTMLButtonElement).click()
     })
 
     expect(mockPost).toHaveBeenCalledWith('/api/agent-profiles/work/conversation/fork', expect.objectContaining({
       conversation_key: 'proj:chat:main',
-      review: expect.objectContaining({ engine: 'codex-cli', model_id: 'gpt-5.3', target: 'reply' }),
+      review: expect.objectContaining({ engine: 'codex-cli', model_id: 'gpt-5.3-max', target: 'reply' }),
     }))
     expect(host.querySelector('[data-testid="second-opinion-panel"]')?.getAttribute('data-status')).toBe('reviewing')
   })

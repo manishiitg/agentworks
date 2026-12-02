@@ -7,6 +7,7 @@ import { forkChatTab } from './forkChatTab'
 import { readyCodingProviders } from './providerCatalogFilter'
 import type { AgentProfileProviderOption } from './agentProfileCapabilities'
 import type { ProviderConnection, ProviderManifestEntry } from '../services/llm-config-api'
+import { filterAllowedModels } from './allowedModels'
 import type { PollingEvent } from '../services/api-types'
 
 // Second-model adversarial review ("Review with…" / /review).
@@ -35,9 +36,27 @@ export interface ReviewModelOption {
   modelId: string
   connectionId?: string
   label: string
+  /** Provider name without the model ("Claude Code"), for relabelling when another model is picked. */
+  providerLabel: string
+  /** The provider's models this account allows; the reviewer may pick any of them. */
+  models: { id: string; name: string }[]
   subtitle: string
   isDifferentProvider: boolean
   recommended: boolean
+}
+
+function reviewOptionLabel(providerLabel: string, modelName: string): string {
+  return modelName && !providerLabel.toLowerCase().includes(modelName.toLowerCase())
+    ? `${providerLabel} · ${modelName}`
+    : providerLabel
+}
+
+/** The same reviewer on another of its provider's models. */
+export function withReviewModel(option: ReviewModelOption, modelId: string): ReviewModelOption {
+  const model = option.models.find(entry => entry.id === modelId)
+  if (!model || model.id === option.modelId) return option
+  const label = reviewOptionLabel(option.providerLabel, model.name)
+  return { ...option, modelId: model.id, label: option.isDifferentProvider ? label : `${label} (fresh chat)` }
 }
 
 export interface ReviewItem {
@@ -215,10 +234,12 @@ export function buildReviewModelOptions(
       : (option.model_id || manifestEntry?.models?.[0]?.model_id || '')
     const modelName = manifestEntry?.models?.find(m => m.model_id === modelId)?.model_name || modelId
     const baseLabel = providerShortLabel(option, manifestEntry)
-    const displayLabel = modelName && !baseLabel.toLowerCase().includes(modelName.toLowerCase())
-      ? `${baseLabel} · ${modelName}`
-      : baseLabel
+    const displayLabel = reviewOptionLabel(baseLabel, modelName)
     const connectionId = ownDefaultConnection(accounts, provider)
+    const allowed = accounts?.find(account => account.id === (connectionId || `global:${provider}`))?.allowed_models
+    const models = filterAllowedModels(manifestEntry?.models ?? [], allowed)
+      .map(model => ({ id: model.model_id, name: model.model_name || model.model_id }))
+    if (modelId && !models.some(model => model.id === modelId)) models.unshift({ id: modelId, name: modelName })
 
     if (isSame) {
       sameProviderOption = {
@@ -228,6 +249,8 @@ export function buildReviewModelOptions(
         modelId,
         connectionId,
         label: `${displayLabel} (fresh chat)`,
+        providerLabel: baseLabel,
+        models,
         subtitle: 'Same provider, clean slate without earlier momentum',
         isDifferentProvider: false,
         recommended: false,
@@ -240,6 +263,8 @@ export function buildReviewModelOptions(
         modelId,
         connectionId,
         label: displayLabel,
+        providerLabel: baseLabel,
+        models,
         subtitle: 'Different provider · independent second look',
         isDifferentProvider: true,
         recommended: false,
@@ -254,7 +279,10 @@ export function buildReviewModelOptions(
   return { options: combined, hasDifferentProvider: different.length > 0 }
 }
 
-/** Matches `/review codex check edge cases` or `/review check edge cases` against available reviewer options. */
+/**
+ * Matches `/review codex check edge cases`, `/review opus check edge cases` (a model of a listed provider) or
+ * `/review check edge cases` against available reviewer options.
+ */
 export function parseReviewSlashArgs(
   rawArgs: string,
   options: ReviewModelOption[],
@@ -270,6 +298,12 @@ export function parseReviewSlashArgs(
     return first.length >= 3 && tokens.includes(first)
   })
   if (matched) return { option: matched, focus: rest }
+  if (first.length >= 3) {
+    for (const opt of options) {
+      const model = opt.models.find(entry => `${entry.id} ${entry.name}`.toLowerCase().includes(first))
+      if (model) return { option: withReviewModel(opt, model.id), focus: rest }
+    }
+  }
   return { option: options[0], focus: trimmed }
 }
 

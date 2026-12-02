@@ -19,6 +19,7 @@ import {
   startSecondOpinion,
   toggleReviewFinding,
   useSecondOpinionView,
+  withReviewModel,
   type ReviewItem,
   type ReviewModelOption,
   type ReviewPickerRequest,
@@ -135,6 +136,12 @@ const SecondOpinionPicker: React.FC<{
   hasDifferentProvider: boolean
 }> = ({ tabId, picker, modelsLoaded, modelOptions, hasDifferentProvider }) => {
   const [focus, setFocus] = useState(picker.initialFocus || '')
+  // The model picked on each reviewer row (option id → model id); rows start on their provider's default.
+  const [pickedModels, setPickedModels] = useState<Record<string, string>>({})
+  const rows = useMemo(
+    () => modelOptions.map(option => withReviewModel(option, pickedModels[option.id] ?? option.modelId)),
+    [modelOptions, pickedModels],
+  )
   const inputRef = useRef<HTMLInputElement>(null)
   const autoRanRef = useRef<number | null>(null)
 
@@ -168,7 +175,7 @@ const SecondOpinionPicker: React.FC<{
       <div className="flex items-center gap-2 text-xs">
         <Sparkles className="h-3.5 w-3.5 shrink-0 text-primary" aria-hidden="true" />
         <span className="font-semibold text-foreground">
-          {picker.target === 'plan' ? 'Second opinion on this plan' : 'Second opinion on this reply'}
+          {picker.target === 'plan' ? 'Second opinion on this plan' : "Second opinion on this chat's work"}
         </span>
         <span className="hidden text-muted-foreground sm:inline">· fresh eyes · doesn&apos;t interrupt this chat</span>
         <button type="button" aria-label="Close review picker" title="Close (Esc)" className="ml-auto rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground" onClick={() => closeReviewPicker(tabId)}>
@@ -185,9 +192,9 @@ const SecondOpinionPicker: React.FC<{
         value={focus}
         onChange={event => setFocus(event.target.value)}
         onKeyDown={event => {
-          if (event.key === 'Enter' && modelOptions[0]) {
+          if (event.key === 'Enter' && rows[0]) {
             event.preventDefault()
-            startWith(modelOptions[0])
+            startWith(rows[0])
           }
         }}
         placeholder="Optional focus (e.g. edge cases, rollback, missing checks…)"
@@ -222,32 +229,47 @@ const SecondOpinionPicker: React.FC<{
         </div>
       ) : (
         <div className="flex flex-col gap-1" role="list" aria-label="Models available for review">
-          {modelOptions.map(option => (
-            <button
+          {rows.map(option => (
+            <div
               key={option.id}
-              type="button"
               role="listitem"
-              data-testid={TID.SECOND_OPINION_OPTION}
-              data-cli={option.provider || option.engine}
-              data-model={option.modelId}
-              data-recommended={option.recommended ? 'true' : undefined}
-              onClick={() => startWith(option)}
-              className={`flex w-full items-center gap-2.5 rounded-lg border px-2.5 py-2 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+              className={`flex w-full items-center gap-2 rounded-lg border pr-2 transition-colors ${
                 option.recommended
                   ? 'border-primary/35 bg-primary/10 hover:bg-primary/15'
                   : 'border-transparent bg-background hover:bg-muted'
               }`}
             >
-              <span className="min-w-0 flex-1">
-                <span className="block truncate text-xs font-semibold text-foreground">{option.label}</span>
-                <span className="block truncate text-[11px] text-muted-foreground">{option.subtitle}</span>
-              </span>
-              {option.recommended && (
-                <span className="shrink-0 rounded-full border border-primary/35 bg-background px-2 py-0.5 text-[10px] font-semibold text-primary">
-                  Recommended
+              <button
+                type="button"
+                data-testid={TID.SECOND_OPINION_OPTION}
+                data-cli={option.provider || option.engine}
+                data-model={option.modelId}
+                data-recommended={option.recommended ? 'true' : undefined}
+                onClick={() => startWith(option)}
+                className="flex min-w-0 flex-1 items-center gap-2.5 rounded-lg px-2.5 py-2 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-xs font-semibold text-foreground">{option.label}</span>
+                  <span className="block truncate text-[11px] text-muted-foreground">{option.subtitle}</span>
                 </span>
+                {option.recommended && (
+                  <span className="shrink-0 rounded-full border border-primary/35 bg-background px-2 py-0.5 text-[10px] font-semibold text-primary">
+                    Recommended
+                  </span>
+                )}
+              </button>
+              {option.models.length > 1 && (
+                <select
+                  aria-label={`Model for ${option.providerLabel}`}
+                  data-testid="second-opinion-model"
+                  value={option.modelId}
+                  onChange={event => setPickedModels(current => ({ ...current, [option.id]: event.target.value }))}
+                  className="max-w-[11rem] shrink-0 rounded-md border border-border bg-background px-1.5 py-1 text-[11px] text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  {option.models.map(model => <option key={model.id} value={model.id}>{model.name}</option>)}
+                </select>
               )}
-            </button>
+            </div>
           ))}
         </div>
       )}
@@ -331,7 +353,7 @@ const SecondOpinionResult: React.FC<{
             <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-primary" aria-hidden="true" />
             {item.status === 'starting'
               ? 'Starting fresh review copy…'
-              : `Checking the ${item.target === 'plan' ? 'proposed plan' : 'latest reply'} for gaps, risks, and missed edge cases…`}
+              : `Checking the ${item.target === 'plan' ? 'proposed plan' : "chat's changes"} for gaps, risks, and missed edge cases…`}
           </div>
           <p className="mt-1 pl-5 text-[11px] text-muted-foreground">
             Fresh eyes · doesn&apos;t interrupt this chat · no files will be edited
@@ -430,6 +452,8 @@ const SecondOpinionResult: React.FC<{
                 modelId: item.modelId,
                 connectionId: item.connectionId,
                 label: item.modelLabel,
+                providerLabel: item.modelLabel,
+                models: [],
                 subtitle: '',
                 isDifferentProvider: true,
                 recommended: false,

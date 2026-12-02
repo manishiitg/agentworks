@@ -53,7 +53,7 @@ export const sessionCommands: CommandDefinition[] = [{
 }, {
   // Independent second-model review on a fresh hidden copy of this chat (secondOpinionReview.ts).
   command: 'review',
-  description: 'Ask another connected model to review the latest reply or plan',
+  description: "Ask another connected model to review this chat's work (its changes) or plan",
   icon: <Sparkles className="h-4 w-4" />,
   modes: ['multi-agent'],
   source: 'builtin',

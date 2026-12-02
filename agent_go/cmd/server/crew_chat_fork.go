@@ -320,7 +320,18 @@ func (api *StreamingAPI) handleForkCrewChat(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	if reviewReq != nil {
-		reviewPrompt := reviewTurnMessage(reviewReq.Target, reviewReq.Focus, reviewReq.PlanText)
+		work, workFiles, workPRs, workReason := "", 0, 0, "plan"
+		if normalizeReviewTarget(reviewReq.Target) == "reply" {
+			workReason = "none"
+			if api.eventStore == nil {
+				workReason = "history_unavailable"
+			} else if history, err := api.eventStore.ReadChatFileHistory(r.Context(), source.Record.SessionID); err != nil {
+				workReason = "history_unavailable"
+			} else if work, workFiles, workPRs = reviewChatWork(history); work != "" {
+				workReason = "listed"
+			}
+		}
+		reviewPrompt := reviewTurnMessage(reviewReq.Target, reviewReq.Focus, reviewReq.PlanText, work)
 		if err := api.startReviewTurn(r, slot.profile.ID, key, reviewPrompt, choice, query); err != nil {
 			externalError(w, 502, "review_failed", err.Error())
 			return
@@ -333,9 +344,9 @@ func (api *StreamingAPI) handleForkCrewChat(w http.ResponseWriter, r *http.Reque
 				reviewSource = "none"
 			}
 		}
-		log.Printf("[CHAT_REVIEW] project=%s source=%s session=%s engine=%s provider=%s model=%s target=%s review_md=%t review_md_source=%s review_md_bytes=%d review_md_truncated=%t",
+		log.Printf("[CHAT_REVIEW] project=%s source=%s session=%s engine=%s provider=%s model=%s target=%s review_md=%t review_md_source=%s review_md_bytes=%d review_md_truncated=%t work=%s work_files=%d work_prs=%d",
 			project, source.Record.SessionID, destination.SessionID, choice.Engine, query.Provider, query.ModelID, normalizeReviewTarget(reviewReq.Target),
-			reviewGuidelines.Applied, reviewSource, reviewGuidelines.Bytes, reviewGuidelines.Truncated)
+			reviewGuidelines.Applied, reviewSource, reviewGuidelines.Bytes, reviewGuidelines.Truncated, workReason, workFiles, workPRs)
 		writeAgentProfileJSON(w, 200, map[string]any{"chat_id": strings.TrimPrefix(key, project+codeChatSideMarker), "project_id": project, "project_name": destProjectName, "conversation_key": key, "conversation_id": destination.ConversationID, "session_id": destination.SessionID, "name": name, "engine": choice.Engine, "provider": query.Provider, "model_id": query.ModelID, "connection_id": query.ConnectionID, "reasoning_effort": choice.ReasoningEffort, "native_resume": false, "forked_from": parent, "review": true, "prompt": reviewPrompt, "review_guidelines_applied": reviewGuidelines.Applied, "review_guidelines_source": reviewGuidelines.Source})
 		return
 	}

@@ -10,6 +10,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	storeevents "github.com/manishiitg/coding-agent-loop/agent_go/internal/events"
+	unifiedevents "github.com/manishiitg/mcpagent/events"
 )
 
 func TestSecondOpinionCopyIsHiddenAndReadOnly(t *testing.T) {
@@ -45,7 +48,7 @@ func TestSecondOpinionCopyIsHiddenAndReadOnly(t *testing.T) {
 			t.Fatalf("noteWithMD misses %q: %s", want, noteWithMD)
 		}
 	}
-	msg := reviewTurnMessage("plan", "check rollback", "1. Deploy v2\n2. Remove v1")
+	msg := reviewTurnMessage("plan", "check rollback", "1. Deploy v2\n2. Remove v1", "")
 	for _, want := range []string{reviewPromptAnchorTag, "Focus especially on: check rollback", "Proposed plan:", "1. Deploy v2"} {
 		if !strings.Contains(msg, want) {
 			t.Fatalf("msg misses %q: %s", want, msg)
@@ -174,5 +177,44 @@ func TestForkCrewChatRejectsInvalidReviewRequests(t *testing.T) {
 	})
 	if status != http.StatusUnprocessableEntity || !strings.Contains(string(body), "model_unavailable") {
 		t.Fatalf("expected 422 model_unavailable for unknown reviewer engine, got %d %s", status, body)
+	}
+}
+
+// A reply review once judged only the reply's summary ("No blockers found") without reading the code the chat
+// changed. The review turn must hand over the chat's changed files and linked pull requests.
+func TestSecondOpinionReviewsTheChatsChangedCode(t *testing.T) {
+	event := func(data map[string]interface{}) storeevents.Event {
+		return storeevents.Event{Data: unifiedevents.NewAgentEvent(storeevents.NewGenericEventData("reply_file_changes", data))}
+	}
+	group := func(file string) map[string]interface{} {
+		return map[string]interface{}{"summary": map[string]interface{}{"groups": []map[string]interface{}{{
+			"root": "repos/app-fix", "name": "app", "branch": "fix/login", "github_repo": "example/app",
+			"files": []map[string]interface{}{{"path": file, "status": "modified"}, {"path": "web/login.ts", "status": "modified"}},
+		}}}}
+	}
+	history := storeevents.ChatFileHistory{
+		References: []storeevents.Event{event(group("server/auth.go")), event(group("server/session.go"))},
+		PullRequests: []storeevents.Event{{Data: unifiedevents.NewAgentEvent(storeevents.NewGenericEventData("reply_pull_requests", map[string]interface{}{
+			"pull_requests": []linkedPullRequest{{Repository: "example/app", Number: 42, State: "merged", Title: "Fix login"}},
+		}))}},
+	}
+	work, files, prs := reviewChatWork(history)
+	if files != 3 || prs != 1 {
+		t.Fatalf("files=%d prs=%d, want 3 and 1 (web/login.ts listed once): %s", files, prs, work)
+	}
+	for _, want := range []string{"folder repos/app-fix", "branch fix/login", "server/auth.go", "server/session.go", "example/app#42 (merged)", "gh pr diff"} {
+		if !strings.Contains(work, want) {
+			t.Fatalf("work misses %q: %s", want, work)
+		}
+	}
+	msg := reviewTurnMessage("reply", "", "", work)
+	if !strings.Contains(msg, "server/auth.go") || !strings.Contains(msg, "not only the latest reply") {
+		t.Fatalf("reply review must carry the chat's changes: %s", msg)
+	}
+	if empty, _, _ := reviewChatWork(storeevents.ChatFileHistory{}); empty != "" {
+		t.Fatalf("no saved changes must give no list: %q", empty)
+	}
+	if msg := reviewTurnMessage("reply", "", "", ""); !strings.Contains(msg, "git status") {
+		t.Fatalf("without saved changes the reviewer must still be told to find them: %s", msg)
 	}
 }
