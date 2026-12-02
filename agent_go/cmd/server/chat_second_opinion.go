@@ -104,6 +104,17 @@ type chatReviewRequest struct {
 	Focus        string `json:"focus,omitempty"`
 	Target       string `json:"target,omitempty"` // "reply" (default) | "plan"
 	PlanText     string `json:"plan_text,omitempty"`
+	// PR is the pull request a "pr" review reads (#5449): any PR the person can see, not only this chat's.
+	PR *chatReviewPR `json:"pr,omitempty"`
+}
+
+type chatReviewPR struct {
+	Repository string `json:"repository"`
+	Number     int    `json:"number"`
+}
+
+func (pr *chatReviewPR) valid() bool {
+	return pr != nil && validGitHubRepo(strings.TrimSpace(pr.Repository)) && pr.Number > 0
 }
 
 func isReviewConversationKey(key string) bool {
@@ -115,16 +126,22 @@ func normalizeReviewTarget(target string) string {
 	if strings.EqualFold(strings.TrimSpace(target), "plan") {
 		return "plan"
 	}
+	if strings.EqualFold(strings.TrimSpace(target), "pr") {
+		return "pr"
+	}
 	return "reply"
 }
 
 // reviewChatName names the hidden review copy concisely for "Open as tab".
-func reviewChatName(modelLabel, target, focus string) string {
+func reviewChatName(modelLabel, target, focus string, pr *chatReviewPR) string {
 	base := "Review"
 	if label := strings.TrimSpace(modelLabel); label != "" {
 		base = "Review (" + label + ")"
 	}
 	detail := strings.Join(strings.Fields(focus), " ")
+	if normalizeReviewTarget(target) == "pr" && pr.valid() {
+		detail = strings.TrimSpace("PR #" + strconv.Itoa(pr.Number) + " " + detail)
+	}
 	if detail == "" {
 		if normalizeReviewTarget(target) == "plan" {
 			detail = "plan"
@@ -146,6 +163,8 @@ func reviewFirstTurnNote(parentName, sourceModel, target, reviewGuidelines strin
 	subject := "the work done in this chat (the code it changed, not only what its latest reply says)"
 	if normalizeReviewTarget(target) == "plan" {
 		subject = "the proposed plan"
+	} else if normalizeReviewTarget(target) == "pr" {
+		subject = "the pull request named in your instructions (its whole diff against its base branch)"
 	}
 	byLine := ""
 	if trimmed := strings.TrimSpace(sourceModel); trimmed != "" {
@@ -186,6 +205,9 @@ func reviewTurnMessage(target, focus, planText, work string) string {
 	b.WriteString(reviewPromptAnchorTag)
 	if normalizeReviewTarget(target) == "plan" {
 		b.WriteString(" Review the proposed plan below for gaps, broken assumptions, risky ordering, or missing verification steps.")
+	} else if normalizeReviewTarget(target) == "pr" {
+		b.WriteString(" ")
+		b.WriteString(strings.TrimSpace(work))
 	} else {
 		b.WriteString(" Review the work done in this chat: read the code it changed and the diffs, not only the latest reply's summary. Look for bugs, regressions, edge cases, missing safeguards, and claims in the reply the code does not back up.")
 		if trimmed := strings.TrimSpace(work); trimmed != "" {
@@ -353,4 +375,17 @@ func reviewChatWork(history storeevents.ChatFileHistory) (string, int, int) {
 	}
 	b.WriteString("How to read the changes: in each folder use git status, git diff and git log -p on these files; for a merged or closed pull request use gh pr diff <number> -R <repository> or git show on its commits (its folder may be gone). Base every finding on the code you read.")
 	return b.String(), total, len(prs)
+}
+
+// reviewPRWork tells a "pr" review which pull request to read and how to point
+// at lines so its findings can be posted as line comments (#5449).
+func reviewPRWork(pr *chatReviewPR) string {
+	if !pr.valid() {
+		return ""
+	}
+	repo, n := strings.TrimSpace(pr.Repository), strconv.Itoa(pr.Number)
+	return "Review pull request #" + n + " in " + repo + ": read its description and its whole diff against its base branch " +
+		"(`gh pr view " + n + " -R " + repo + "` and `gh pr diff " + n + " -R " + repo + "`; if gh is unavailable, find the PR's branch in the local checkout and diff it against its base). " +
+		"Look for bugs, regressions, edge cases, missing safeguards, and claims in the description the code does not back up. " +
+		"When a finding is about a changed line, set \"where\" to \"path:line\": the file path from the repository root and the line number in the pull request's new version of the file, so it can be posted as a line comment on the PR."
 }

@@ -1,4 +1,5 @@
 import { PRWatcherControls } from './PRWatcherControls'
+import { ReviewPRButton } from './ReviewPRButton'
 import { MacFileRow, isMacChatSession } from './MacFileView'
 import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react'
 import * as Menu from '@radix-ui/react-dropdown-menu'
@@ -425,6 +426,7 @@ function ScopedFileChanges({ reference, panel, showFiles }: { reference: ReplyFi
             {group.kind === 'repo' && group.pr && group.pr.number && group.pr.url && <div className="mt-1 flex flex-wrap items-center gap-x-3 text-xs">
               <a className="underline" href={group.pr.url} target="_blank" rel="noreferrer" onClick={pullRequestClick(reference.sessionId, group.github_repo, group.pr.number)}>{prLine(group.pr)}</a>
               {canEdit && <PRWatcherControls group={group} sessionId={reference.sessionId} />}
+              {canEdit && <ReviewPRButton repository={group.github_repo} number={group.pr.number} sessionId={reference.sessionId} />}
               {actions.filter(action => action.placement === 'pr_line' && action.group === group.root).map(action => <button key={action.id} type="button" className="text-muted-foreground underline hover:text-foreground" onClick={() => void ask(action.prompt ?? '')}>{action.label}</button>)}
             </div>}
           </div>

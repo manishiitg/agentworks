@@ -26,11 +26,11 @@ func TestSecondOpinionCopyIsHiddenAndReadOnly(t *testing.T) {
 	if hiddenFromTabStrip("proj"+codeChatSideMarker+"fork-1234") || isReviewConversationKey("proj"+codeChatSideMarker+"fork-1234") {
 		t.Fatal("an ordinary fork stays visible")
 	}
-	name := reviewChatName("gpt-5.3", "reply", "  check edge cases and missing rollback steps for annual billing cutover  ")
+	name := reviewChatName("gpt-5.3", "reply", "  check edge cases and missing rollback steps for annual billing cutover  ", nil)
 	if !strings.HasPrefix(name, "Review (gpt-5.3):") || !strings.HasSuffix(name, "…") || len([]rune(name)) > reviewNameMaxRunes+1 {
 		t.Fatalf("name = %q", name)
 	}
-	if planName := reviewChatName("gpt-5.3", "plan", ""); planName != "Review (gpt-5.3): plan" {
+	if planName := reviewChatName("gpt-5.3", "plan", "", nil); planName != "Review (gpt-5.3): plan" {
 		t.Fatalf("planName = %q", planName)
 	}
 	note := reviewFirstTurnNote("Launch Ops", "claude-opus-4-6", "plan", "")

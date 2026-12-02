@@ -4,10 +4,12 @@ vi.mock('../stores/useChatStore', () => ({ useChatStore: { getState: () => ({ ch
 vi.mock('./forkChatTab', () => ({ forkChatTab: async () => true }))
 
 import {
+  buildPRReviewPost,
   buildReviewModelOptions,
   formatReviewFindingsForChat,
   mergeServerReviews,
   parseReviewFindings,
+  parseFindingLocation,
   parseReviewSlashArgs,
 } from './secondOpinionReview'
 import type { AgentProfileProviderOption } from './agentProfileCapabilities'
@@ -111,5 +113,32 @@ describe('secondOpinionReview', () => {
       'Please address this finding from Codex · GPT-5.3 for the proposed plan:\n' +
       '1. [Must fix] Keep v1 webhook active (Step 2) — Deprecate before removal.',
     )
+  })
+  it('reads a finding location as file and line for a PR line comment', () => {
+    expect(parseFindingLocation('src/a.go:12')).toEqual({ path: 'src/a.go', line: 12 })
+    expect(parseFindingLocation('`./web/app.tsx:40-44`')).toEqual({ path: 'web/app.tsx', line: 40 })
+    expect(parseFindingLocation('Section: Billing')).toBeNull()
+    expect(parseFindingLocation('src/a.go')).toBeNull()
+    expect(parseFindingLocation(undefined)).toBeNull()
+  })
+
+  it('builds a PR review post from the chosen findings only', () => {
+    const post = buildPRReviewPost({
+      pr: { repository: 'acme/app', number: 7 },
+      structured: true,
+      rawAnswer: '',
+      findings: [
+        { id: 'a', severity: 'must_fix', title: 'Bug', where: 'src/a.go:3', detail: 'Breaks.', suggestedFix: 'Guard it.', checked: true },
+        { id: 'b', severity: 'risk', title: 'Gap', where: 'Docs', detail: 'Missing.', checked: true },
+        { id: 'c', severity: 'suggestion', title: 'Skip me', detail: 'x', checked: false },
+      ],
+    }, ' Summary ', 'COMMENT')
+    expect(post).toMatchObject({ repository: 'acme/app', number: 7, event: 'COMMENT', body: 'Summary' })
+    expect(post?.comments).toHaveLength(2)
+    expect(post?.comments[0]).toMatchObject({ path: 'src/a.go', line: 3 })
+    expect(post?.comments[0].body).toBe('**[Must fix] Bug**\n\nBreaks.\n\nSuggested fix: Guard it.')
+    expect(post?.comments[1]).toMatchObject({ path: '', line: 0 })
+    expect(post?.comments[1].body).toContain('(Docs)')
+    expect(buildPRReviewPost({ structured: true, rawAnswer: '', findings: [] }, 'x', 'COMMENT')).toBeNull()
   })
 })

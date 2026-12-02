@@ -20,9 +20,10 @@ const mockSources = {
 }
 
 const mockPost = vi.fn()
+const mockGet = vi.fn()
 
 vi.mock('../../services/api', () => ({
-  default: { post: (...args: unknown[]) => mockPost(...args) },
+  default: { post: (...args: unknown[]) => mockPost(...args), get: (...args: unknown[]) => mockGet(...args) },
   getApiBaseUrl: () => 'http://localhost:8000',
   getAuthToken: () => '',
   agentApi: {
@@ -85,6 +86,8 @@ describe('SecondOpinionPanel', () => {
     document.body.appendChild(host)
     root = createRoot(host)
     mockPost.mockReset()
+    mockGet.mockReset()
+    mockGet.mockImplementation(async (url: string, config?: { params?: { op?: string } }) => config?.params?.op === 'pull_request' ? { data: { post_as: 'octo' } } : { data: { items: [] } })
     useSecondOpinionStore.setState({ byTab: {} })
     mockSources.accounts = [
       { id: 'global:claude-code', provider: 'claude-code', scope: 'global', usable: true, configured: true },
@@ -232,5 +235,63 @@ describe('SecondOpinionPanel', () => {
     })
 
     expect(host.querySelector('[data-testid="second-opinion-review-md"]')?.textContent).toBe('REVIEW.md')
+  })
+  it('posts a PR review to GitHub after the person confirms it, never as an approval', async () => {
+    useSecondOpinionStore.setState({
+      byTab: {
+        'tab-1': {
+          open: 'rev-pr',
+          picker: null,
+          items: [{
+            id: 'rev-pr',
+            target: 'pr',
+            pr: { repository: 'acme/app', number: 42 },
+            focus: '',
+            modelLabel: 'Codex · GPT-5.3',
+            engine: 'codex-cli',
+            provider: 'codex-cli',
+            modelId: 'gpt-5.3',
+            status: 'done',
+            summary: 'One bug.',
+            structured: true,
+            rawAnswer: '',
+            at: 3,
+            findings: [
+              { id: 'f1', severity: 'must_fix', title: 'Nil check missing', where: 'src/a.go:12', detail: 'Panics on empty input.', checked: true },
+              { id: 'f2', severity: 'risk', title: 'No test for retries', where: 'Tests', detail: 'Retry path untested.', checked: true },
+            ],
+          }],
+        },
+      },
+    })
+    mockPost.mockResolvedValue({ data: { url: 'https://github.com/acme/app/pull/42#pullrequestreview-1', event: 'REQUEST_CHANGES', line_comments: 1, in_summary: 1, posted_as: 'octo' } })
+
+    await act(async () => {
+      root.render(<SecondOpinionPanel tabId="tab-1" workspacePath="Crew/demo" onAddToChat={() => {}} />)
+    })
+    expect(host.textContent).toContain('PR #42')
+    const open = host.querySelector('[data-testid="post-review-open"]') as HTMLButtonElement
+    expect(open).toBeTruthy()
+    await act(async () => { open.click() })
+
+    const sheet = host.querySelector('[data-testid="post-review-github"]') as HTMLElement
+    expect(sheet.textContent).toContain('Post 2 findings as a review on PR #42?')
+    expect(sheet.textContent).toContain('Posts as octo')
+    expect(sheet.textContent).not.toMatch(/\bApprove\b/)
+    const requestChanges = Array.from(sheet.querySelectorAll('label')).find(l => l.textContent === 'Request changes')?.querySelector('input') as HTMLInputElement
+    await act(async () => { requestChanges.click() })
+    const post = Array.from(sheet.querySelectorAll('button')).find(b => b.textContent === 'Post review') as HTMLButtonElement
+    await act(async () => { post.click() })
+
+    expect(mockPost).toHaveBeenCalledTimes(1)
+    const [url, payload, config] = mockPost.mock.calls[0] as [string, { event: string; repository: string; number: number; body: string; comments: { path: string; line: number; body: string }[] }, { params: Record<string, string> }]
+    expect(url).toBe('/api/workspace-snapshots')
+    expect(config.params).toMatchObject({ workspace_path: 'Crew/demo', session_id: 'sess-1', op: 'post_pr_review' })
+    expect(payload).toMatchObject({ repository: 'acme/app', number: 42, event: 'REQUEST_CHANGES' })
+    expect(payload.body).toContain('Second-model review by Codex · GPT-5.3')
+    expect(payload.comments[0]).toMatchObject({ path: 'src/a.go', line: 12 })
+    expect(payload.comments[1]).toMatchObject({ path: '', line: 0 })
+    expect(host.querySelector('[data-testid="post-review-done"]')?.textContent).toContain('Requested changes on PR #42')
+    expect(host.querySelector('[data-testid="post-review-open"]')).toBeNull()
   })
 })

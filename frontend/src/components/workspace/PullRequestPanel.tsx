@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { ChevronDown, ChevronRight, ExternalLink, MessageSquare } from 'lucide-react'
+import { ChevronDown, ChevronRight, ExternalLink, MessageSquare, Sparkles } from 'lucide-react'
 import api from '../../services/api'
 import { GitPullRequestIcon } from '../icons/octicons'
 import { WorkspaceViewHeader } from '../workflow/WorkspaceViewHeader'
@@ -7,6 +7,7 @@ import DiffRenderer, { type DiffLineAnchor, type DiffLineSelection } from '../ui
 import { reviewEndpoint } from './chatFileReviewData'
 import { sendWorkspacePaneMessageToChat } from '../../utils/workspacePaneChat'
 import { useChatStore } from '../../stores/useChatStore'
+import { openReviewPicker, reviewUnavailableReason } from '../../utils/secondOpinionReview'
 import {
   deliverDiffReviewBatch,
   selectDiffReviewBatch,
@@ -252,12 +253,15 @@ export function PullRequestPanel({ target, workspacePath, sessionId, tabId, onBa
         <p className="font-medium">{pullRequestStatusLine(pr)}</p>
         {!!pr.status.failing_checks?.length && <p className="mt-1 text-xs text-muted-foreground">Failing: {pr.status.failing_checks.join(', ')}</p>}
         <p className="mt-1 text-xs text-muted-foreground">{pr.file_count} {pr.file_count === 1 ? 'file' : 'files'} · +{pr.additions} −{pr.deletions}{pr.author ? ` · opened by ${pr.author}` : ''}</p>
-        {isOpen && pr.can_ask && <div className="mt-2 flex flex-wrap gap-2">
-          {openComments.length > 0 && <button type="button" className={button} disabled={asked === 'fix'} onClick={() => void ask('fix', fixCommentsMessage(pr, openComments))}>
+        {pr.can_ask && <div className="mt-2 flex flex-wrap gap-2">
+          {isOpen && openComments.length > 0 && <button type="button" className={button} disabled={asked === 'fix'} onClick={() => void ask('fix', fixCommentsMessage(pr, openComments))}>
             <MessageSquare className="mr-1 inline h-3 w-3" />{asked === 'fix' ? 'Sent to the agent' : 'Ask the agent to fix these'}
           </button>}
-          {pr.mergeable && <button type="button" className={button} disabled={asked === 'merge'} onClick={() => void ask('merge', mergeMessage(pr))}>
+          {isOpen && pr.mergeable && <button type="button" className={button} disabled={asked === 'merge'} onClick={() => void ask('merge', mergeMessage(pr))}>
             {asked === 'merge' ? 'Sent to the agent' : 'Ask the agent to merge'}
+          </button>}
+          {!reviewUnavailableReason(tabId) && <button type="button" className={button} data-testid="review-pr-open" onClick={() => openReviewPicker(tabId, { target: 'pr', pr: { repository: pr.repository, number: pr.number } })}>
+            <Sparkles className="mr-1 inline h-3 w-3" />Review with another model…
           </button>}
         </div>}
       </div>
