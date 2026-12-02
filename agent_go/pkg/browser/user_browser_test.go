@@ -230,11 +230,10 @@ func TestExtensionTabCloseLastTabClosesTarget(t *testing.T) {
 	defer extConn.Close()
 
 	if err := extConn.WriteJSON(map[string]interface{}{
-		"type":       "pair",
-		"features":   []string{"chat-clients"},
-		"token":      token,
-		"scope":      scope,
-		"browser_id": "test-browser",
+		"type":     "pair",
+		"features": []string{"chat-clients"},
+		"token":    token,
+		"scope":    scope,
 	}); err != nil {
 		t.Fatal(err)
 	}
