@@ -87,7 +87,8 @@ it('lists active Teams under their server and folds the quiet ones into one line
   expect([...section().querySelectorAll('details button')].map(b=>b.textContent)).toEqual(['Team 5 · 1h','Team 4 · 2h','Team 3 · 3h'])
   // The Company tab (everyone sees it), apart from their Teams: everyone on the server, activity only, as the server sent it.
   await act(async()=>[...section().querySelectorAll<HTMLButtonElement>('[role="radio"]')].find(b=>b.textContent==='Company')!.click())
-  expect(section().textContent).toContain('Today: 2 chats · Claude Code (Mac app)')
+  expect(section().textContent).toContain('Today: 2 chats')
+  expect(section().querySelector('[role="img"][aria-label="Claude Code (Mac app)"]')).not.toBeNull()
   // Opening a person lists each project they worked in and each AI program they used.
   await act(async()=>[...section().querySelectorAll<HTMLButtonElement>('button[aria-expanded]')].find(b=>b.textContent?.startsWith('Teammate'))!.click())
   expect(section().textContent).toContain('Invoice toolToday: 2 chats')

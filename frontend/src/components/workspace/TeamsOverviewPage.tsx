@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Sparkles, Users } from 'lucide-react'
 import { WorkspacePageHeader } from './WorkspacePageHeader'
 import { Avatar, type AvatarFields } from '../ui/Avatar'
+import { CodingCliIcon } from '../chat/CodingCliIcon'
 import { timeAgo } from '../scheduler/scheduleRuns/helpers'
 import { openCrewTeam, useTeamCrews, type AdminPerson, type MonitorSource } from './TeamMonitor'
 import type { TeamLiveView } from './TeamLiveAgents'
@@ -75,7 +76,7 @@ function UseLines({ title, rows }: { title: string; rows?: AdminPerson['projects
   if (!rows?.length) return null
   return <div className="ml-6 mt-1.5">
     <p className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">{title}</p>
-    {rows.map(x => <p key={x.name} className={`mt-0.5 flex min-w-0 gap-2 ${sub}`}><span className="shrink-0 font-medium text-foreground">{x.name}</span><span className="min-w-0 flex-1 truncate">{x.done}</span>{x.last && <time className="shrink-0">{timeAgo(x.last)}</time>}</p>)}
+    {rows.map(x => <p key={x.name} className={`mt-0.5 flex min-w-0 gap-2 ${sub}`}><span className="inline-flex shrink-0 items-center gap-1 font-medium text-foreground">{title === 'Agents' && <CodingCliIcon provider={x.name.replace(/\s*\(Mac app\)$/, '')} label={x.name} />}{x.name}</span><span className="min-w-0 flex-1 truncate">{x.done}</span>{x.last && <time className="shrink-0">{timeAgo(x.last)}</time>}</p>)}
   </div>
 }
 

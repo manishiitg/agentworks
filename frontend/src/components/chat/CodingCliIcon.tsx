@@ -19,3 +19,15 @@ export function CodingCliIcon({ provider, label, className = 'inline-flex shrink
     {program ? <img src={`/provider-icons/${program.icon}`} alt="" className="h-3.5 w-3.5 object-contain" /> : <Terminal aria-hidden="true" className="h-3.5 w-3.5" />}
   </span>
 }
+
+/** One logo per program for a person's Company line; the server names Mac app use "<Program> (Mac app)". */
+export function CodingCliIcons({ names }: { names: string[] }) {
+  const byProgram = new Map<string, string[]>()
+  for (const name of names) {
+    const program = name.replace(/\s*\(Mac app\)$/, '')
+    byProgram.set(program, [...(byProgram.get(program) || []), name])
+  }
+  return <span className="inline-flex shrink-0 items-center gap-1">
+    {[...byProgram].map(([program, all]) => <CodingCliIcon key={program} provider={program} label={all.join(', ')} />)}
+  </span>
+}
