@@ -57,7 +57,7 @@ func (s *session) answer(ctx context.Context, msg message, requests *nativeinput
 		var req permissionRequest
 		_ = json.Unmarshal(msg.Params, &req)
 		s.mu.Lock()
-		current := s.sessionID
+		current, planning := s.sessionID, s.planning
 		s.mu.Unlock()
 		if req.SessionID != current {
 			_ = s.rpc.reply(msg.ID, cancelledOutcome())
@@ -68,6 +68,15 @@ func (s *session) answer(ctx context.Context, msg message, requests *nativeinput
 				_ = s.rpc.reply(msg.ID, s.askQuestion(qctx, req))
 			})
 			return
+		}
+		if planning {
+			if reason := planTurnRefusal(req); reason != "" {
+				// A plan turn changes nothing until the person approves the plan, whatever the
+				// chat's tools mode: the agent's edits, commands and mode switches are refused.
+				log.Printf("[PLAN_MODE] provider=%s session=%s action=refused tool_kind=%s reason=%s", s.agent.providerID(), s.rpc.owner, req.ToolCall.Kind, reason)
+				_ = s.rpc.reply(msg.ID, selected(req.option("reject_once", "reject_always")))
+				return
+			}
 		}
 		if s.autoApprove {
 			// The chat's tools mode already allows the agent's tools, the
