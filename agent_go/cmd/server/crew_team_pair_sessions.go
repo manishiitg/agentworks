@@ -261,6 +261,47 @@ func (t crewTeam) pendingPairRequestsForOwner(ownerID string, now time.Time) []c
 	return out
 }
 
+// crewJoinedPairRequestsForMaker are pending Pair requests on the Teams an online project joined, for agents this
+// person made there. The maker need not be in that Team (owner, 2 Dec), so none of the Team's own views reach them;
+// the project's Team tab shows them under the project's own agent IDs, which its chat headers match on.
+func crewJoinedPairRequestsForMaker(project, viewer string, own crewTeam, now time.Time) []crewTeamPairRequestView {
+	if project == "" || viewer == "" || !crewLivesOnServer(project) || !crewServerProjectBuilder(project, viewer) {
+		return nil
+	}
+	maker := crewTeamProjectMakerID(project, viewer)
+	var out []crewTeamPairRequestView
+	for _, team := range crewTeamsJoinedBy(project) {
+		for _, req := range team.pendingPairRequestsForOwner(viewer, now) {
+			a, ok := team.Agents[req.AgentID]
+			if !ok || a.OwnerID != maker {
+				continue
+			}
+			if reg, ok := own.registeredAgent(viewer, a.ChatKey); ok && reg.ID != "" {
+				req.AgentID = reg.ID
+			}
+			out = append(out, req)
+		}
+	}
+	logOnChange("pair_joined|"+project+"|"+viewer, "[CREW_PAIR] event=joined_requests_shown project=%s owner=%s count=%d", project, logUsernameForUserID(viewer), len(out))
+	return out
+}
+
+// crewJoinedTeamWithPairRequest is the Team (joined by this online project) that holds the maker's pending request.
+func crewJoinedTeamWithPairRequest(project, caller, requestID string) (string, bool) {
+	if project == "" || caller == "" || requestID == "" || !crewLivesOnServer(project) || !crewServerProjectBuilder(project, caller) {
+		return "", false
+	}
+	maker := crewTeamProjectMakerID(project, caller)
+	for _, team := range crewTeamsJoinedBy(project) {
+		for _, req := range team.PairRequests {
+			if req.ID == requestID && req.OwnerID == caller && team.Agents[req.AgentID].OwnerID == maker {
+				return team.ProjectID, true
+			}
+		}
+	}
+	return "", false
+}
+
 func (t crewTeam) pairRequestForTeammate(agentID, viewer string, now time.Time) *crewTeamPairRequestView {
 	if len(t.PairRequests) == 0 || strings.TrimSpace(agentID) == "" || strings.TrimSpace(viewer) == "" {
 		return nil
@@ -537,12 +578,23 @@ func mutateCrewTeamPairRequest(ctx context.Context, project, caller string, in c
 		}
 	}
 
+	// A maker answers a request saved on a Team their online project joined, which they need not be in (owner, 2 Dec):
+	// it is answered on that Team, and only by the request's owner (checked below).
+	joinedMaker := false
+	if action == "approve" || action == "approve_everyone" || action == "decline" {
+		if team, ok := crewJoinedTeamWithPairRequest(project, caller, strings.TrimSpace(in.RequestID)); ok {
+			log.Printf("[CREW_PAIR] event=joined_request_answer project=%s team=%s request=%s action=%s owner=%s", project, team, in.RequestID, action, logUsernameForUserID(caller))
+			project, joinedMaker = team, true
+		}
+	}
+
 	now := time.Now().UTC()
 	var outPair *crewTeamTabPair
 	var outReq *crewTeamPairRequestView
+	var notifyOwner, notifyProject, notifyChat, notifyAgent string
 
 	saved, err := updateCrewTeam(project, func(t *crewTeam) (bool, error) {
-		if !crewPairViewerInScope(*t, caller) {
+		if !joinedMaker && !crewPairViewerInScope(*t, caller) {
 			return false, errCrewPairNotVisible
 		}
 		t.pruneExpiredPairs(now)
@@ -590,7 +642,13 @@ func mutateCrewTeamPairRequest(ctx context.Context, project, caller string, in c
 				t.PairRequests = append(t.PairRequests, req)
 			}
 			outReq = t.pairRequestForTeammate(agentID, caller, now)
-			log.Printf("[CREW_PAIR] project=%s event=pair_request agent=%s requester=%s owner=%s", project, agentID, logUsernameForUserID(caller), logUsernameForUserID(owner))
+			ownerInTeam := t.On && t.member(owner)
+			log.Printf("[CREW_PAIR] project=%s event=pair_request agent=%s requester=%s owner=%s owner_in_team=%t", project, agentID, logUsernameForUserID(caller), logUsernameForUserID(owner), ownerInTeam)
+			// The maker of an online project's agent may not be in this Team, so no Team view reaches them: tell them,
+			// and their project's Team tab shows the request (crewJoinedPairRequestsForMaker).
+			if online, ok := crewTeamMemberProjectID(a.OwnerID); ok && !ownerInTeam {
+				notifyOwner, notifyProject, notifyChat, notifyAgent = owner, online, a.ChatKey, a.Name
+			}
 			return true, nil
 
 		case "cancel":
@@ -690,7 +748,25 @@ func mutateCrewTeamPairRequest(ctx context.Context, project, caller string, in c
 	if err != nil {
 		return crewTeam{}, nil, nil, err
 	}
+	if notifyOwner != "" {
+		go notifyPairRequestToMaker(notifyOwner, notifyProject, notifyChat, notifyAgent, crewPersonShortName(caller))
+	}
 	return saved, outPair, outReq, nil
+}
+
+// notifyPairRequestToMaker tells an online agent's maker that a teammate asked to Pair, opening that chat.
+func notifyPairRequestToMaker(owner, project, chatKey, agentName, requester string) {
+	title := firstNonEmptyTrimmed(requester, "A teammate") + " asks to Pair on " + firstNonEmptyTrimmed(agentName, "your agent")
+	session := "pair-request:" + project
+	notifyEnqueue(notifyJob{
+		event:   notifyEventNeedsYou,
+		session: session,
+		owner:   owner,
+		direct: []notifyDirect{{
+			user: owner,
+			msg:  notifyMessage{Title: title, Body: "Open the chat to approve or decline.", Route: notifyChatRoute(project, chatKey), Session: session},
+		}},
+	})
 }
 
 // handleCrewTeamPair is POST /api/crew-teams/{project}/pair.
