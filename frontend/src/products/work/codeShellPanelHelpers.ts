@@ -49,25 +49,38 @@ export function isOpenableTerminalLink(uri: string): boolean {
   }
 }
 
-// Terminal tabs: a person may open any number of terminals per project (no cap). Tab numbers are whole numbers
-// from 1 up; tab 1 is the shell a single terminal always had.
+// Terminal tabs: a person may open any number of terminals per project (no cap). Each tab holds one or more terminals stacked
+// top to bottom (split down); every terminal is its own shell, numbered 1 up across the project. Shell 1 is the one a single
+// terminal always had. `active` is the shell that has the keyboard; its tab is the one shown.
 export const SHELL_TABS_KEY_PREFIX = 'code_terminal_tabs:'
 
-export type ShellTabs = { tabs: number[]; active: number }
+export type ShellTabs = { tabs: number[][]; active: number; sizes?: Record<number, number> }
 
-const DEFAULT_TABS: ShellTabs = { tabs: [1], active: 1 }
+export const SHELL_PANE_MIN_HEIGHT = 72
 
-/** The open tabs of one Code, as remembered in this browser; anything malformed falls back to one tab. */
+const DEFAULT_TABS: ShellTabs = { tabs: [[1]], active: 1 }
+
+/** The open tabs of one Code, as remembered in this browser; anything malformed falls back to one terminal. */
 export function readShellTabs(projectId: string, storage: Pick<Storage, 'getItem'> | undefined): ShellTabs {
   try {
     const raw = storage?.getItem(SHELL_TABS_KEY_PREFIX + projectId)
     if (!raw) return DEFAULT_TABS
     const parsed = JSON.parse(raw) as Partial<ShellTabs>
-    const tabs = Array.from(new Set((Array.isArray(parsed.tabs) ? parsed.tabs : [])
-      .filter((tab): tab is number => Number.isInteger(tab) && tab >= 1))).sort((a, b) => a - b)
+    const seen = new Set<number>()
+    const tabs = (Array.isArray(parsed.tabs) ? parsed.tabs : [])
+      .map(group => (Array.isArray(group) ? group : []).filter((shell): shell is number => {
+        if (!Number.isInteger(shell) || shell < 1 || seen.has(shell)) return false
+        seen.add(shell)
+        return true
+      }))
+      .filter(group => group.length > 0)
     if (!tabs.length) return DEFAULT_TABS
-    const active = typeof parsed.active === 'number' && tabs.includes(parsed.active) ? parsed.active : tabs[0]
-    return { tabs, active }
+    const active = typeof parsed.active === 'number' && seen.has(parsed.active) ? parsed.active : tabs[0][0]
+    const sizes: Record<number, number> = {}
+    for (const [shell, weight] of Object.entries(parsed.sizes ?? {})) {
+      if (seen.has(Number(shell)) && typeof weight === 'number' && Number.isFinite(weight) && weight > 0) sizes[Number(shell)] = weight
+    }
+    return { tabs, active, sizes }
   } catch {
     return DEFAULT_TABS
   }
@@ -77,27 +90,84 @@ export function writeShellTabs(projectId: string, value: ShellTabs, storage: Pic
   try { storage?.setItem(SHELL_TABS_KEY_PREFIX + projectId, JSON.stringify(value)) } catch { /* private window */ }
 }
 
-/** The lowest free tab number; there is always one. */
-export function nextShellTab(tabs: number[]): number {
-  let tab = 1
-  while (tabs.includes(tab)) tab += 1
-  return tab
+/** The lowest free shell number; there is always one. */
+export function nextShellTab(tabs: number[][]): number {
+  const used = new Set(tabs.flat())
+  let shell = 1
+  while (used.has(shell)) shell += 1
+  return shell
 }
 
-/** The tabs after closing `tab`, and which one becomes active (its left neighbour, else the first). The last tab stays. */
-export function closeShellTab(state: ShellTabs, tab: number): ShellTabs {
-  if (state.tabs.length <= 1 || !state.tabs.includes(tab)) return state
-  const index = state.tabs.indexOf(tab)
-  const tabs = state.tabs.filter(value => value !== tab)
-  const active = state.active === tab ? tabs[Math.max(0, index - 1)] : state.active
-  return { tabs, active }
+/** The tab holding `shell`, by position (-1 when none does). */
+export function shellTabIndex(state: ShellTabs, shell: number): number {
+  return state.tabs.findIndex(group => group.includes(shell))
+}
+
+/** A new tab with one fresh terminal, which takes the keyboard. */
+export function addShellTab(state: ShellTabs): ShellTabs {
+  const shell = nextShellTab(state.tabs)
+  return { ...state, tabs: [...state.tabs, [shell]], active: shell }
+}
+
+/** A fresh terminal stacked right under the active one, in the same tab; it takes the keyboard. */
+export function splitShellDown(state: ShellTabs): ShellTabs {
+  const index = Math.max(0, shellTabIndex(state, state.active))
+  const shell = nextShellTab(state.tabs)
+  const tabs = state.tabs.map((group, i) => {
+    if (i !== index) return group
+    const at = group.indexOf(state.active)
+    return [...group.slice(0, at + 1), shell, ...group.slice(at + 1)]
+  })
+  return { ...state, tabs, active: shell }
+}
+
+function withoutSizes(sizes: ShellTabs['sizes'], shells: number[]): ShellTabs['sizes'] {
+  if (!sizes) return sizes
+  const next = { ...sizes }
+  for (const shell of shells) delete next[shell]
+  return next
+}
+
+/** Closing one stacked terminal: the one above it (else below) takes the keyboard; a tab left empty goes too. The last
+ * terminal of the project stays. */
+export function closeShellPane(state: ShellTabs, shell: number): ShellTabs {
+  const index = shellTabIndex(state, shell)
+  if (index < 0 || state.tabs.flat().length <= 1) return state
+  const group = state.tabs[index]
+  if (group.length === 1) return closeShellTab(state, index)
+  const at = group.indexOf(shell)
+  const rest = group.filter(value => value !== shell)
+  const tabs = state.tabs.map((value, i) => (i === index ? rest : value))
+  const active = state.active === shell ? rest[Math.max(0, at - 1)] : state.active
+  return { tabs, active, sizes: withoutSizes(state.sizes, [shell]) }
+}
+
+/** Closing a whole tab (every terminal in it); its left neighbour, else the first tab, is shown. The last tab stays. */
+export function closeShellTab(state: ShellTabs, index: number): ShellTabs {
+  if (state.tabs.length <= 1 || !state.tabs[index]) return state
+  const closed = state.tabs[index]
+  const tabs = state.tabs.filter((_, i) => i !== index)
+  const active = closed.includes(state.active) ? tabs[Math.max(0, index - 1)][0] : state.active
+  return { tabs, active, sizes: withoutSizes(state.sizes, closed) }
+}
+
+/** New heights after dragging the line between two stacked terminals by `delta` pixels: the pair keeps its combined weight and
+ * neither gets shorter than the minimum. */
+export function resizeShellPanes(weights: [number, number], heights: [number, number], delta: number): [number, number] {
+  const total = heights[0] + heights[1]
+  const weight = weights[0] + weights[1]
+  if (total <= 0 || weight <= 0) return weights
+  const min = Math.min(SHELL_PANE_MIN_HEIGHT, total / 2)
+  const first = Math.min(total - min, Math.max(min, heights[0] + delta))
+  const firstWeight = weight * first / total
+  return [firstWeight, weight - firstWeight]
 }
 
 // Keyboard shortcuts of the terminal. They never take a key the shell needs: on a Mac they use ⌘ (shells do not see it); elsewhere
 // Ctrl+C stays the shell's interrupt, so copy and paste are Ctrl+Shift+C/V like other terminals.
 export type ShellAction =
   | 'search' | 'copy' | 'paste' | 'clear' | 'larger' | 'smaller' | 'fullscreen'
-  | 'newTab' | 'tab1' | 'tab2' | 'tab3'
+  | 'newTab' | 'split' | 'tab1' | 'tab2' | 'tab3'
 
 export type ShellKey = { key: string; code?: string; ctrlKey: boolean; metaKey: boolean; shiftKey: boolean; altKey: boolean }
 
@@ -117,6 +187,8 @@ export function shellShortcut(event: ShellKey, isMac: boolean): ShellAction | nu
   const mod = isMac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey
   if (!mod || event.altKey) return null
   if (event.shiftKey && key === 'enter') return 'fullscreen'
+  // ⌘⇧D / Ctrl+Shift+D stacks a new terminal under this one, as in other terminals (plain Ctrl+D is the shell's end of input).
+  if (event.shiftKey && (code === 'KeyD' || key === 'd')) return 'split'
   if (isMac) {
     if (event.shiftKey) return null
     if (key === 'f') return 'search'
@@ -149,6 +221,7 @@ export function shellShortcutLabel(action: ShellAction, isMac: boolean): string 
     case 'smaller': return `${mod}-`
     case 'fullscreen': return isMac ? '⌘⇧Enter' : 'Ctrl+Shift+Enter'
     case 'newTab': return isMac ? '⌥⇧T' : 'Alt+Shift+T'
+    case 'split': return isMac ? '⌘⇧D' : 'Ctrl+Shift+D'
     case 'tab1': return `${alt}1`
     case 'tab2': return `${alt}2`
     case 'tab3': return `${alt}3`
