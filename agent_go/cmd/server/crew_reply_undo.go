@@ -103,17 +103,20 @@ func (api *StreamingAPI) serveCrewReplyUndo(w http.ResponseWriter, r *http.Reque
 	if apply && len(plan.Restore) > 0 {
 		undoExecution := "undo-" + id + "-" + uuid.NewString()
 		started := api.crewSnapshotSequence(sessionID)
-		if _, err := store.Begin(ctx, undoExecution); err != nil {
+		applyStarted := time.Now()
+		// The safety copy is the same Git-based capture a reply uses: it reads
+		// only what changed, not every file of every checkout (that took ~15s).
+		if _, err := store.BeginGitTurn(ctx, undoExecution); err != nil {
 			externalError(w, 500, "undo_failed", "Could not save the current files before undoing. Nothing was changed.")
 			return
 		}
 		plan, err = store.ApplyUndo(ctx, id, allowRead, allowWrite, r.URL.Query().Get("checkout_id"))
-		undoRecord, finishErr := store.Finish(ctx, undoExecution)
+		undoRecord, finishErr := store.FinishGitTurn(ctx, undoExecution)
 		if err != nil {
 			externalError(w, 500, "undo_failed", "Undo could not finish. Check the files and try again.")
 			return
 		}
-		log.Printf("[FILE_REVERT] scope=%s checkout=%q snapshot=%s files=%d skipped=%d left_other_chats=%d", r.URL.Query().Get("history_scope"), r.URL.Query().Get("checkout_id"), id, len(plan.Restore), len(plan.Skipped), otherChats)
+		log.Printf("[FILE_REVERT] scope=%s checkout=%q snapshot=%s files=%d skipped=%d left_other_chats=%d elapsed_ms=%d", r.URL.Query().Get("history_scope"), r.URL.Query().Get("checkout_id"), id, len(plan.Restore), len(plan.Skipped), otherChats, time.Since(applyStarted).Milliseconds())
 		api.recordCrewReplyUndo(sessionID, root, id, undoExecution, undoRecord, finishErr, started, plan)
 	}
 	prefixItems := func(items []filesnapshots.UndoItem) {
