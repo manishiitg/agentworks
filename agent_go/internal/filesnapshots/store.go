@@ -1000,31 +1000,33 @@ func (s Store) compareRaw(ctx context.Context, r Record, file string, allow func
 			out.Changes = append(out.Changes, Change{Path: p, Status: string(parts[i])})
 		}
 	}
-	stats, err := s.command(ctx, append([]string{"--literal-pathspecs", "diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--numstat", "-z", r.Before, r.After}, paths...)...).Output()
-	if err != nil {
-		return out, err
-	}
-	byPath := map[string]*Change{}
-	for i := range out.Changes {
-		byPath[out.Changes[i].Path] = &out.Changes[i]
-	}
-	for _, row := range bytes.Split(stats, []byte{0}) {
-		fields := bytes.SplitN(row, []byte{'\t'}, 3)
-		if len(fields) != 3 {
-			continue
+	if len(out.Changes) > 0 {
+		stats, err := s.command(ctx, append([]string{"--literal-pathspecs", "diff", "--no-ext-diff", "--no-textconv", "--no-renames", "--numstat", "-z", r.Before, r.After}, paths...)...).Output()
+		if err != nil {
+			return out, err
 		}
-		change := byPath[string(fields[2])]
-		if change == nil {
-			continue
+		byPath := map[string]*Change{}
+		for i := range out.Changes {
+			byPath[out.Changes[i].Path] = &out.Changes[i]
 		}
-		if string(fields[0]) == "-" || string(fields[1]) == "-" {
-			change.Binary = true
-			continue
-		}
-		added, aerr := strconv.Atoi(string(fields[0]))
-		removed, rerr := strconv.Atoi(string(fields[1]))
-		if aerr == nil && rerr == nil {
-			change.Added, change.Removed = &added, &removed
+		for _, row := range bytes.Split(stats, []byte{0}) {
+			fields := bytes.SplitN(row, []byte{'\t'}, 3)
+			if len(fields) != 3 {
+				continue
+			}
+			change := byPath[string(fields[2])]
+			if change == nil {
+				continue
+			}
+			if string(fields[0]) == "-" || string(fields[1]) == "-" {
+				change.Binary = true
+				continue
+			}
+			added, aerr := strconv.Atoi(string(fields[0]))
+			removed, rerr := strconv.Atoi(string(fields[1]))
+			if aerr == nil && rerr == nil {
+				change.Added, change.Removed = &added, &removed
+			}
 		}
 	}
 	if file != "" {

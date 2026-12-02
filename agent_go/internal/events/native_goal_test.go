@@ -113,8 +113,36 @@ func TestLatestNativeGoalReadsConcurrentlyWithOpenWriteTx(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
+	ctx, waitTracker := WithJournalWaitTracker(ctx)
 	event, err := journal.LatestNativeGoal(ctx, "chat")
 	if err != nil || event == nil || event.ID != "goal-1" {
 		t.Fatalf("LatestNativeGoal blocked or failed while write tx held j.db: event=%+v err=%v", event, err)
+	}
+	if waitTracker.WaitMS() < 0 {
+		t.Fatalf("negative journal wait: %d", waitTracker.WaitMS())
+	}
+	if _, err := journal.ReviewThreadRows(ctx, "chat"); err != nil {
+		t.Fatalf("ReviewThreadRows blocked or failed: %v", err)
+	}
+	if _, err := journal.ReadChatFileHistory(ctx, "chat"); err != nil {
+		t.Fatalf("ReadChatFileHistory blocked or failed: %v", err)
+	}
+	if _, err := journal.FileSnapshotReferences(ctx, "Crew/test", []string{"snap-1"}); err != nil {
+		t.Fatalf("FileSnapshotReferences blocked or failed: %v", err)
+	}
+	if _, err := journal.UsageTurnMessages(ctx, "chat", []string{"exec-1"}); err != nil {
+		t.Fatalf("UsageTurnMessages blocked or failed: %v", err)
+	}
+	if _, err := journal.Stats(); err != nil {
+		t.Fatalf("Stats blocked or failed: %v", err)
+	}
+	if _, err := journal.MigrationComplete("chat"); err != nil {
+		t.Fatalf("MigrationComplete blocked or failed: %v", err)
+	}
+	if _, err := journal.CompactionCandidates(time.Now().Add(time.Hour), 1); err != nil {
+		t.Fatalf("CompactionCandidates blocked or failed: %v", err)
+	}
+	if _, err := journal.UsedBytes(); err != nil {
+		t.Fatalf("UsedBytes blocked or failed: %v", err)
 	}
 }

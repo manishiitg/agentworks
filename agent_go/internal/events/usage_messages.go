@@ -30,7 +30,7 @@ func (j *SQLiteEventJournal) UsageTurnMessages(ctx context.Context, session stri
 		var text string
 		// Saved reply boundaries also link older messages recorded before the
 		// observer supplied usage_execution_id. Missing/retained-away spans stay absent.
-		err := j.db.QueryRowContext(ctx, `WITH span AS (
+		err := j.reader().QueryRowContext(ctx, `WITH span AS (
    SELECT CAST(json_extract(payload,'$.data.data.start_sequence') AS INTEGER) AS start,
           CAST(json_extract(payload,'$.data.data.end_sequence') AS INTEGER) AS finish
    FROM structured_chat_events WHERE session_id=? AND json_extract(payload,'$.type')='reply_file_changes'

@@ -274,6 +274,10 @@ func replyFileGroupsHasEligiblePRRepo(groups []filesnapshots.Group) bool {
 }
 
 func replyFileGroupsWithPRBudgetAndFallback(ctx context.Context, roots crewroot.Roots, prefix string, comparison filesnapshots.Comparison, allow func(string) bool, pullRequests bool, chatStarts map[string]string, prColdBudget time.Duration, fallbackGroups []filesnapshots.Group) []filesnapshots.Group {
+	return replyFileGroupsWithBudgetAndNotify(ctx, roots, prefix, comparison, allow, pullRequests, chatStarts, prColdBudget, fallbackGroups, nil)
+}
+
+func replyFileGroupsWithBudgetAndNotify(ctx context.Context, roots crewroot.Roots, prefix string, comparison filesnapshots.Comparison, allow func(string) bool, pullRequests bool, chatStarts map[string]string, prColdBudget time.Duration, fallbackGroups []filesnapshots.Group, onPRUpdated func(*filesnapshots.PullRequest)) []filesnapshots.Group {
 	groups := cachedReplyGroupChangesWithFallback(ctx, roots, prefix, comparison, allow, fallbackGroups)
 	if pullRequests && replyFileGroupsHasEligiblePRRepo(groups) {
 		token, connected := "", false
@@ -281,7 +285,7 @@ func replyFileGroupsWithPRBudgetAndFallback(ctx context.Context, roots crewroot.
 			token = githubTokenValue(rec)
 			connected = token != ""
 		}
-		attachPullRequestsWithBudget(ctx, groups, token, connected, prColdBudget)
+		attachPullRequestsWithBudgetAndNotify(ctx, groups, token, connected, prColdBudget, onPRUpdated)
 	}
 	for i := range groups {
 		if pullRequests && groups[i].Kind == "repo" {
@@ -417,6 +421,10 @@ func attachPullRequests(ctx context.Context, groups []filesnapshots.Group, token
 }
 
 func attachPullRequestsWithBudget(ctx context.Context, groups []filesnapshots.Group, token string, connected bool, coldBudget time.Duration) {
+	attachPullRequestsWithBudgetAndNotify(ctx, groups, token, connected, coldBudget, nil)
+}
+
+func attachPullRequestsWithBudgetAndNotify(ctx context.Context, groups []filesnapshots.Group, token string, connected bool, coldBudget time.Duration, onPRUpdated func(*filesnapshots.PullRequest)) {
 	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
 	var targets []int
@@ -436,7 +444,7 @@ func attachPullRequestsWithBudget(ctx context.Context, groups []filesnapshots.Gr
 	}
 	if len(targets) == 1 {
 		g := &groups[targets[0]]
-		g.PR = cachedGitHubPullRequestStatusWithBudget(ctx, token, g.GitHubRepo, g.Branch, coldBudget)
+		g.PR = cachedGitHubPullRequestStatusWithBudgetAndNotify(ctx, token, g.GitHubRepo, g.Branch, coldBudget, onPRUpdated)
 		return
 	}
 	var wg sync.WaitGroup
@@ -445,7 +453,7 @@ func attachPullRequestsWithBudget(ctx context.Context, groups []filesnapshots.Gr
 		go func(i int) {
 			defer wg.Done()
 			g := &groups[i]
-			g.PR = cachedGitHubPullRequestStatusWithBudget(ctx, token, g.GitHubRepo, g.Branch, coldBudget)
+			g.PR = cachedGitHubPullRequestStatusWithBudgetAndNotify(ctx, token, g.GitHubRepo, g.Branch, coldBudget, onPRUpdated)
 		}(idx)
 	}
 	wg.Wait()
@@ -468,11 +476,13 @@ const (
 var replyPRCache = struct {
 	sync.Mutex
 	entries          map[[32]byte]replyPRCacheEntry
+	lastKnown        map[[32]byte]replyPRLastKnown
 	unavailableUntil map[[32]byte]time.Time
 	refreshing       map[[32]byte]bool
 	group            singleflight.Group
 }{
 	entries:          make(map[[32]byte]replyPRCacheEntry),
+	lastKnown:        make(map[[32]byte]replyPRLastKnown),
 	unavailableUntil: make(map[[32]byte]time.Time),
 	refreshing:       make(map[[32]byte]bool),
 }
@@ -481,6 +491,39 @@ type replyPRCacheEntry struct {
 	pr         *filesnapshots.PullRequest
 	expires    time.Time
 	staleUntil time.Time
+}
+
+type replyPRLastKnown struct {
+	pr *filesnapshots.PullRequest
+	ok bool
+}
+
+func clonePullRequest(pr *filesnapshots.PullRequest) *filesnapshots.PullRequest {
+	if pr == nil {
+		return nil
+	}
+	cp := *pr
+	if pr.FailingChecks != nil {
+		cp.FailingChecks = append([]string(nil), pr.FailingChecks...)
+	}
+	return &cp
+}
+
+func replyPREqual(a, b *filesnapshots.PullRequest) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	if a.PendingChecks != b.PendingChecks || a.Number != b.Number || a.URL != b.URL || a.State != b.State ||
+		a.Checks != b.Checks || a.Review != b.Review || a.Conflicts != b.Conflicts ||
+		len(a.FailingChecks) != len(b.FailingChecks) {
+		return false
+	}
+	for i := range a.FailingChecks {
+		if a.FailingChecks[i] != b.FailingChecks[i] {
+			return false
+		}
+	}
+	return true
 }
 
 func replyPRTTL(pr *filesnapshots.PullRequest) time.Duration {
@@ -522,32 +565,46 @@ func storeReplyPRCache(key [32]byte, pr *filesnapshots.PullRequest, now time.Tim
 			break
 		}
 	}
+	cloned := clonePullRequest(pr)
 	replyPRCache.entries[key] = replyPRCacheEntry{
-		pr:         pr,
-		expires:    now.Add(replyPRTTL(pr)),
+		pr:         cloned,
+		expires:    now.Add(replyPRTTL(cloned)),
 		staleUntil: now.Add(replyPRStaleTTL),
 	}
+	if len(replyPRCache.lastKnown) >= 512 {
+		for k := range replyPRCache.lastKnown {
+			delete(replyPRCache.lastKnown, k)
+			break
+		}
+	}
+	replyPRCache.lastKnown[key] = replyPRLastKnown{pr: clonePullRequest(cloned), ok: true}
 }
 
 func cachedGitHubPullRequestStatus(ctx context.Context, token, repo, branch string) *filesnapshots.PullRequest {
-	return cachedGitHubPullRequestStatusWithBudget(ctx, token, repo, branch, 0)
+	return cachedGitHubPullRequestStatusWithBudgetAndNotify(ctx, token, repo, branch, 0, nil)
 }
 
 func cachedGitHubPullRequestStatusWithBudget(ctx context.Context, token, repo, branch string, coldBudget time.Duration) *filesnapshots.PullRequest {
+	return cachedGitHubPullRequestStatusWithBudgetAndNotify(ctx, token, repo, branch, coldBudget, nil)
+}
+
+func cachedGitHubPullRequestStatusWithBudgetAndNotify(ctx context.Context, token, repo, branch string, coldBudget time.Duration, onPRUpdated func(*filesnapshots.PullRequest)) *filesnapshots.PullRequest {
 	baseURL := githubAPIURL
 	key := sha256.Sum256([]byte(baseURL + "\x00" + token + "\x00" + repo + "\x00" + branch))
 	now := time.Now()
 	replyPRCache.Lock()
 	entry, found := replyPRCache.entries[key]
+	lastKnown := replyPRCache.lastKnown[key]
 	if found && now.Before(entry.expires) {
 		replyPRCache.Unlock()
-		return entry.pr
+		return clonePullRequest(entry.pr)
 	}
 	if found && now.Before(entry.staleUntil) {
 		shouldRefresh := !replyPRCache.refreshing[key]
 		if shouldRefresh {
 			replyPRCache.refreshing[key] = true
 		}
+		stalePR := clonePullRequest(entry.pr)
 		replyPRCache.Unlock()
 		if shouldRefresh {
 			go func() {
@@ -560,14 +617,21 @@ func cachedGitHubPullRequestStatusWithBudget(ctx context.Context, token, repo, b
 				defer cancel()
 				pr := githubPullRequestStatusWithBase(bgCtx, baseURL, token, repo, branch)
 				storeReplyPRCache(key, pr, time.Now())
+				if onPRUpdated != nil && !replyPREqual(stalePR, pr) {
+					onPRUpdated(clonePullRequest(pr))
+				}
 			}()
 		}
-		return entry.pr
+		return stalePR
+	}
+	var fallback *filesnapshots.PullRequest
+	if lastKnown.ok {
+		fallback = clonePullRequest(lastKnown.pr)
 	}
 	if coldBudget > 0 {
 		if until, cooling := replyPRCache.unavailableUntil[key]; cooling && now.Before(until) {
 			replyPRCache.Unlock()
-			return nil
+			return fallback
 		}
 	}
 	replyPRCache.Unlock()
@@ -576,41 +640,52 @@ func cachedGitHubPullRequestStatusWithBudget(ctx context.Context, token, repo, b
 		ch := replyPRCache.group.DoChan(sfKey, func() (any, error) {
 			replyPRCache.Lock()
 			if cached, ok := replyPRCache.entries[key]; ok && time.Now().Before(cached.expires) {
+				pr := clonePullRequest(cached.pr)
 				replyPRCache.Unlock()
-				return cached.pr, nil
+				return pr, nil
 			}
 			replyPRCache.Unlock()
 			bgCtx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 			defer cancel()
 			pr := githubPullRequestStatusWithBase(bgCtx, baseURL, token, repo, branch)
 			storeReplyPRCache(key, pr, time.Now())
-			return pr, nil
+			return clonePullRequest(pr), nil
 		})
 		timer := time.NewTimer(coldBudget)
 		defer timer.Stop()
 		select {
 		case res := <-ch:
 			pr, _ := res.Val.(*filesnapshots.PullRequest)
-			return pr
+			return clonePullRequest(pr)
 		case <-timer.C:
-			return nil
+			if onPRUpdated != nil {
+				go func(fb *filesnapshots.PullRequest) {
+					res := <-ch
+					pr, _ := res.Val.(*filesnapshots.PullRequest)
+					if !replyPREqual(fb, pr) {
+						onPRUpdated(clonePullRequest(pr))
+					}
+				}(fallback)
+			}
+			return fallback
 		case <-ctx.Done():
-			return nil
+			return fallback
 		}
 	}
 	value, _, _ := replyPRCache.group.Do(sfKey, func() (any, error) {
 		replyPRCache.Lock()
 		if cached, ok := replyPRCache.entries[key]; ok && time.Now().Before(cached.expires) {
+			pr := clonePullRequest(cached.pr)
 			replyPRCache.Unlock()
-			return cached.pr, nil
+			return pr, nil
 		}
 		replyPRCache.Unlock()
 		pr := githubPullRequestStatusWithBase(ctx, baseURL, token, repo, branch)
 		storeReplyPRCache(key, pr, time.Now())
-		return pr, nil
+		return clonePullRequest(pr), nil
 	})
 	pr, _ := value.(*filesnapshots.PullRequest)
-	return pr
+	return clonePullRequest(pr)
 }
 
 func githubGET(ctx context.Context, token, path string, out any) bool {

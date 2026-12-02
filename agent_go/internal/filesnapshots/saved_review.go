@@ -50,10 +50,15 @@ func (s Store) compareReview(ctx context.Context, records []Record, file, key st
 			if len(checkoutID) > 0 && !matchesCheckout(label, checkoutID[0]) {
 				return nil
 			}
+			if file != "" && label != nil && label.Root != "" && !inCheckout(file, label.Root) {
+				return nil
+			}
 			part := r
 			part.Before, part.After, part.NewRepos, part.GoneRepos = before, after, nil, nil
 			part.Omitted = append(append([]string{}, r.Omitted...), skipped...)
-			if label != nil && label.Root != "" {
+			if file != "" {
+				part.diffPaths = []string{file}
+			} else if label != nil && label.Root != "" {
 				part.diffPaths = []string{label.Root}
 			}
 			comparison, err := s.compareRaw(ctx, part, "", filter)
@@ -97,13 +102,21 @@ func (s Store) compareReview(ctx context.Context, records []Record, file, key st
 			}
 			// Run one base comparison for (b, a) and partition loose paths + any
 			// spans that share the same (b, a) trees instead of spawning separate
-			// git diff subprocesses for every span.
-			needBase := len(checkoutID) == 0 || matchesCheckout(nil, checkoutID[0])
+			// git diff subprocesses for every span. When a single file is requested,
+			// pass it straight to git diff and skip checkouts that cannot own it.
+			fileRoot, fileInRepo := "", false
+			if file != "" {
+				fileRoot, fileInRepo = savedRoot(file, r.Review.Roots)
+			}
+			needBase := (len(checkoutID) == 0 || matchesCheckout(nil, checkoutID[0])) && (file == "" || !fileInRepo)
 			if !needBase {
 				for i := range r.Review.Spans {
 					span := r.Review.Spans[i]
 					label := span.Checkout
-					if span.Before == b && span.After == a && matchesCheckout(&label, checkoutID[0]) {
+					if file != "" && (!fileInRepo || label.Root != fileRoot) {
+						continue
+					}
+					if span.Before == b && span.After == a && (len(checkoutID) == 0 || matchesCheckout(&label, checkoutID[0])) {
 						needBase = true
 						break
 					}
@@ -114,12 +127,15 @@ func (s Store) compareReview(ctx context.Context, records []Record, file, key st
 				basePart := r
 				basePart.Before, basePart.After, basePart.NewRepos, basePart.GoneRepos = b, a, nil, nil
 				basePart.Omitted = append([]string{}, r.Omitted...)
+				if file != "" {
+					basePart.diffPaths = []string{file}
+				}
 				baseComparison, err = s.compareRaw(ctx, basePart, "", allow)
 				if err != nil {
 					return out, err
 				}
 			}
-			if len(checkoutID) == 0 || matchesCheckout(nil, checkoutID[0]) {
+			if (len(checkoutID) == 0 || matchesCheckout(nil, checkoutID[0])) && (file == "" || !fileInRepo) {
 				for _, change := range baseComparison.Changes {
 					if _, repo := savedRoot(change.Path, r.Review.Roots); !repo {
 						change.Key = digest(r.ID + ":-1:" + change.Path)
@@ -133,6 +149,9 @@ func (s Store) compareReview(ctx context.Context, records []Record, file, key st
 			for i, span := range r.Review.Spans {
 				label := span.Checkout
 				if len(checkoutID) > 0 && !matchesCheckout(&label, checkoutID[0]) {
+					continue
+				}
+				if file != "" && (!fileInRepo || label.Root != fileRoot) {
 					continue
 				}
 				if span.Before == b && span.After == a {

@@ -9,6 +9,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"time"
 
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/sqlitefile"
@@ -38,6 +39,62 @@ func (j *SQLiteEventJournal) reader() *sql.DB {
 		return j.read
 	}
 	return j.db
+}
+
+type journalWaitTrackerKey struct{}
+
+// JournalWaitTracker records cumulative connection/query wait inside
+// SQLiteEventJournal for a single request so slow request logs can attribute
+// database pool contention directly.
+type JournalWaitTracker struct {
+	waitNS atomic.Int64
+}
+
+func WithJournalWaitTracker(ctx context.Context) (context.Context, *JournalWaitTracker) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	t := &JournalWaitTracker{}
+	return context.WithValue(ctx, journalWaitTrackerKey{}, t), t
+}
+
+func (t *JournalWaitTracker) add(d time.Duration) {
+	if t != nil && d > 0 {
+		t.waitNS.Add(d.Nanoseconds())
+	}
+}
+
+func (t *JournalWaitTracker) WaitMS() int64 {
+	if t == nil {
+		return 0
+	}
+	return t.waitNS.Load() / int64(time.Millisecond)
+}
+
+func noteJournalWait(ctx context.Context, d time.Duration) {
+	if ctx == nil || d <= 0 {
+		return
+	}
+	if t, ok := ctx.Value(journalWaitTrackerKey{}).(*JournalWaitTracker); ok {
+		t.add(d)
+	}
+}
+
+const (
+	slowJournalWriterWaitThreshold  = 100 * time.Millisecond
+	slowJournalWriterTotalThreshold = 250 * time.Millisecond
+)
+
+func logSlowJournalWriter(op, sessionID string, wait, total time.Duration) {
+	if wait < slowJournalWriterWaitThreshold && total < slowJournalWriterTotalThreshold {
+		return
+	}
+	exec := total - wait
+	if exec < 0 {
+		exec = 0
+	}
+	log.Printf("[EVENT_JOURNAL] event=slow_writer op=%s session=%s wait_ms=%d exec_ms=%d total_ms=%d",
+		op, sessionID, wait.Milliseconds(), exec.Milliseconds(), total.Milliseconds())
 }
 
 // coldReadConnection keeps restart-time ownership/probe/tail reads off the
@@ -276,7 +333,7 @@ func (j *SQLiteEventJournal) MigrationComplete(sessionID string) (bool, error) {
 		return false, nil
 	}
 	var present int
-	err := j.db.QueryRow(`SELECT 1 FROM structured_chat_migrations WHERE session_id = ?`, sessionID).Scan(&present)
+	err := j.reader().QueryRow(`SELECT 1 FROM structured_chat_migrations WHERE session_id = ?`, sessionID).Scan(&present)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
@@ -302,10 +359,16 @@ func (j *SQLiteEventJournal) Append(sessionID string, event Event) (Event, bool,
 	if err != nil {
 		return Event{}, false, err
 	}
+	started := time.Now()
 	tx, err := j.db.BeginTx(context.Background(), &sql.TxOptions{})
+	wait := time.Since(started)
 	if err != nil {
+		logSlowJournalWriter("append", sessionID, wait, time.Since(started))
 		return Event{}, false, err
 	}
+	defer func() {
+		logSlowJournalWriter("append", sessionID, wait, time.Since(started))
+	}()
 	defer tx.Rollback()
 	var existing []byte
 	if err := tx.QueryRow(`SELECT payload FROM structured_chat_events WHERE session_id = ? AND event_id = ?`, sessionID, event.ID).Scan(&existing); err == nil {
@@ -362,7 +425,7 @@ func (j *SQLiteEventJournal) Stats() (EventJournalStats, error) {
 			return EventJournalStats{}, err
 		}
 	}
-	if err := j.db.QueryRow(`SELECT COUNT(*) FROM structured_chat_events`).Scan(&stats.Events); err != nil {
+	if err := j.reader().QueryRow(`SELECT COUNT(*) FROM structured_chat_events`).Scan(&stats.Events); err != nil {
 		return EventJournalStats{}, err
 	}
 	return stats, nil
@@ -372,7 +435,16 @@ func (j *SQLiteEventJournal) Checkpoint() error {
 	if j == nil || j.db == nil {
 		return nil
 	}
-	_, err := j.db.Exec(`PRAGMA wal_checkpoint(PASSIVE)`)
+	started := time.Now()
+	conn, err := j.db.Conn(context.Background())
+	wait := time.Since(started)
+	if err != nil {
+		logSlowJournalWriter("checkpoint", "-", wait, time.Since(started))
+		return err
+	}
+	defer conn.Close()
+	_, err = conn.ExecContext(context.Background(), `PRAGMA wal_checkpoint(PASSIVE)`)
+	logSlowJournalWriter("checkpoint", "-", wait, time.Since(started))
 	return err
 }
 

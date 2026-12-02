@@ -1,6 +1,7 @@
 package events
 
 import (
+	"context"
 	"encoding/json"
 	"time"
 )
@@ -25,7 +26,7 @@ func (j *SQLiteEventJournal) CompactionCandidates(olderThan time.Time, minBytes 
 	if j == nil || j.db == nil {
 		return nil, nil
 	}
-	rows, err := j.db.Query(`SELECT session_id FROM structured_chat_events
+	rows, err := j.reader().Query(`SELECT session_id FROM structured_chat_events
 		WHERE created_at < ? AND length(payload) > ?
 		GROUP BY session_id ORDER BY MIN(created_at)`, olderThan.UTC().Format(time.RFC3339Nano), minBytes)
 	if err != nil {
@@ -55,7 +56,7 @@ func (j *SQLiteEventJournal) CompactSession(sessionID string, olderThan time.Tim
 		sequence int64
 		payload  []byte
 	}
-	rows, err := j.db.Query(`SELECT sequence, payload FROM structured_chat_events
+	rows, err := j.reader().Query(`SELECT sequence, payload FROM structured_chat_events
 		WHERE session_id = ? AND created_at < ? AND length(payload) > ? ORDER BY sequence`,
 		sessionID, olderThan.UTC().Format(time.RFC3339Nano), minBytes)
 	if err != nil {
@@ -92,8 +93,10 @@ func (j *SQLiteEventJournal) CompactSession(sessionID string, olderThan time.Tim
 			return compacted, err
 		}
 		// Compare-and-swap on the old payload: a concurrent rewrite wins.
+		updateStart := time.Now()
 		result, err := j.db.Exec(`UPDATE structured_chat_events SET payload = ?
 			WHERE session_id = ? AND sequence = ? AND payload = ?`, encoded, sessionID, c.sequence, c.payload)
+		logSlowJournalWriter("compact_update", sessionID, 0, time.Since(updateStart))
 		if err != nil {
 			return compacted, err
 		}
@@ -116,7 +119,7 @@ func (j *SQLiteEventJournal) UsedBytes() (int64, error) {
 		`PRAGMA freelist_count`: &freePages,
 		`PRAGMA page_size`:      &pageSize,
 	} {
-		if err := j.db.QueryRow(query).Scan(target); err != nil {
+		if err := j.reader().QueryRow(query).Scan(target); err != nil {
 			return 0, err
 		}
 	}
@@ -130,19 +133,32 @@ func (j *SQLiteEventJournal) Reclaim() (bool, error) {
 	if j == nil || j.db == nil {
 		return false, nil
 	}
-	if _, err := j.db.Exec(`PRAGMA wal_checkpoint(TRUNCATE)`); err != nil {
+	started := time.Now()
+	conn, err := j.db.Conn(context.Background())
+	wait := time.Since(started)
+	if err != nil {
+		logSlowJournalWriter("reclaim", "-", wait, time.Since(started))
+		return false, err
+	}
+	defer conn.Close()
+	if _, err := conn.ExecContext(context.Background(), `PRAGMA wal_checkpoint(TRUNCATE)`); err != nil {
+		logSlowJournalWriter("reclaim", "-", wait, time.Since(started))
 		return false, err
 	}
 	var mode int
-	if err := j.db.QueryRow(`PRAGMA auto_vacuum`).Scan(&mode); err != nil {
+	if err := conn.QueryRowContext(context.Background(), `PRAGMA auto_vacuum`).Scan(&mode); err != nil {
+		logSlowJournalWriter("reclaim", "-", wait, time.Since(started))
 		return false, err
 	}
 	if mode != 2 {
+		logSlowJournalWriter("reclaim", "-", wait, time.Since(started))
 		return true, nil
 	}
-	if _, err := j.db.Exec(`PRAGMA incremental_vacuum`); err != nil {
+	if _, err := conn.ExecContext(context.Background(), `PRAGMA incremental_vacuum`); err != nil {
+		logSlowJournalWriter("reclaim", "-", wait, time.Since(started))
 		return false, err
 	}
-	_, err := j.db.Exec(`PRAGMA wal_checkpoint(TRUNCATE)`)
+	_, err = conn.ExecContext(context.Background(), `PRAGMA wal_checkpoint(TRUNCATE)`)
+	logSlowJournalWriter("reclaim", "-", wait, time.Since(started))
 	return false, err
 }

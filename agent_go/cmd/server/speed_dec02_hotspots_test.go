@@ -16,6 +16,8 @@ import (
 	"time"
 
 	"github.com/gorilla/mux"
+	"github.com/manishiitg/coding-agent-loop/agent_go/internal/filesnapshots"
+	"github.com/manishiitg/coding-agent-loop/agent_go/internal/livefeed"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/costledger"
 )
 
@@ -466,5 +468,123 @@ func TestServerBuildRevisionParsesVCSAndLDFlags(t *testing.T) {
 	rev, dirty = serverBuildRevision(&debug.BuildInfo{})
 	if rev != "unknown" || dirty {
 		t.Fatalf("empty build info got (%q, %t), want (unknown, false)", rev, dirty)
+	}
+}
+
+func TestChatStatusPRFallbackCacheAndBackgroundLiveRefresh(t *testing.T) {
+	var prState atomic.Value
+	prState.Store("open")
+	var delayMS atomic.Int64
+	delayMS.Store(120)
+
+	ghServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if d := delayMS.Load(); d > 0 {
+			time.Sleep(time.Duration(d) * time.Millisecond)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/pulls"):
+			state := prState.Load().(string)
+			fmt.Fprintf(w, `[{"number":42,"title":"PR fallback test","html_url":"https://example.com/pr/42","state":%q,"draft":false,"head":{"sha":"abc123"}}]`, state)
+		case strings.HasSuffix(r.URL.Path, "/reviews"):
+			fmt.Fprint(w, `[]`)
+		case strings.HasSuffix(r.URL.Path, "/pulls/42"):
+			fmt.Fprint(w, `{"mergeable_state":"clean"}`)
+		case strings.HasSuffix(r.URL.Path, "/check-runs"):
+			fmt.Fprint(w, `{"check_runs":[]}`)
+		case strings.HasSuffix(r.URL.Path, "/status"):
+			fmt.Fprint(w, `{"statuses":[]}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer ghServer.Close()
+
+	origURL := githubAPIURL
+	githubAPIURL = ghServer.URL
+	t.Cleanup(func() {
+		githubAPIURL = origURL
+		replyPRCache.Lock()
+		replyPRCache.entries = make(map[[32]byte]replyPRCacheEntry)
+		replyPRCache.lastKnown = make(map[[32]byte]replyPRLastKnown)
+		replyPRCache.unavailableUntil = make(map[[32]byte]time.Time)
+		replyPRCache.refreshing = make(map[[32]byte]bool)
+		replyPRCache.Unlock()
+	})
+	replyPRCache.Lock()
+	replyPRCache.entries = make(map[[32]byte]replyPRCacheEntry)
+	replyPRCache.lastKnown = make(map[[32]byte]replyPRLastKnown)
+	replyPRCache.unavailableUntil = make(map[[32]byte]time.Time)
+	replyPRCache.refreshing = make(map[[32]byte]bool)
+	replyPRCache.Unlock()
+
+	sub := livefeed.Default.Subscribe()
+	defer livefeed.Default.Unsubscribe(sub)
+
+	const projectID = "proj-chat-status-pr-refresh"
+	updatedCh := make(chan *filesnapshots.PullRequest, 4)
+	onUpdated := func(pr *filesnapshots.PullRequest) {
+		publishCrewPanelChanged(projectID)
+		updatedCh <- pr
+	}
+
+	// 1. Cold open exceeds 20ms budget: returns nil immediately, then background
+	// completion populates cache and emits a crew_panel live-feed notice.
+	start := time.Now()
+	first := cachedGitHubPullRequestStatusWithBudgetAndNotify(context.Background(), "tok-1", "org/repo", "feat-x", 20*time.Millisecond, onUpdated)
+	if elapsed := time.Since(start); elapsed > 100*time.Millisecond {
+		t.Fatalf("cold budgeted lookup blocked %v, want <100ms", elapsed)
+	}
+	if first != nil {
+		t.Fatalf("expected nil on cold budget timeout, got %+v", first)
+	}
+	select {
+	case pr := <-updatedCh:
+		if pr == nil || pr.Number != 42 || pr.State != "open" {
+			t.Fatalf("unexpected background PR update: %+v", pr)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for background PR completion callback")
+	}
+	select {
+	case <-sub.Wake:
+		notices, _ := sub.Drain()
+		found := false
+		for _, n := range notices {
+			if n.Kind == livefeed.CrewPanel && n.Project == projectID {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatalf("expected CrewPanel notice for %s, got %+v", projectID, notices)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for livefeed notice after PR update")
+	}
+
+	// 2. Warm read hits cache immediately with PR #42.
+	warm := cachedGitHubPullRequestStatusWithBudgetAndNotify(context.Background(), "tok-1", "org/repo", "feat-x", 20*time.Millisecond, onUpdated)
+	if warm == nil || warm.Number != 42 || warm.State != "open" {
+		t.Fatalf("expected warm cached PR #42 open, got %+v", warm)
+	}
+
+	// 3. After staleUntil expires, budgeted cold lookup must return last-known PR #42
+	// instead of nil while refreshing in background and notifying on state change.
+	replyPRCache.Lock()
+	replyPRCache.entries = make(map[[32]byte]replyPRCacheEntry)
+	replyPRCache.Unlock()
+	prState.Store("closed")
+
+	fallback := cachedGitHubPullRequestStatusWithBudgetAndNotify(context.Background(), "tok-1", "org/repo", "feat-x", 20*time.Millisecond, onUpdated)
+	if fallback == nil || fallback.Number != 42 || fallback.State != "open" {
+		t.Fatalf("expected last-known PR #42 fallback instead of hiding PR, got %+v", fallback)
+	}
+	select {
+	case pr := <-updatedCh:
+		if pr == nil || pr.Number != 42 || pr.State != "closed" {
+			t.Fatalf("expected updated closed PR #42 callback, got %+v", pr)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for refreshed closed PR callback")
 	}
 }
