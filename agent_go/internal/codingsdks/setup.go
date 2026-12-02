@@ -20,6 +20,11 @@ import (
 //go:embed coding-sdks.cjs
 var installer []byte
 
+// setupTimeout bounds one whole setup, npm install included. A first install
+// of the Claude SDK pulls a large native binary and can take several minutes
+// on a slow link; chats wait for it instead of failing, so be generous.
+const setupTimeout = 15 * time.Minute
+
 type setup struct {
 	done  chan struct{}
 	err   error
@@ -31,6 +36,7 @@ type Manager struct {
 	ctx          context.Context
 	log          func(string, ...any)
 	allowInstall bool
+	timeout      time.Duration
 	mu           sync.Mutex
 	runs         map[string]*setup
 }
@@ -46,7 +52,7 @@ func New(ctx context.Context, root string, allowInstall bool, log func(string, .
 	if err := os.WriteFile(script, installer, 0600); err != nil {
 		return nil, err
 	}
-	return &Manager{root: root, script: script, ctx: ctx, allowInstall: allowInstall, log: log, runs: map[string]*setup{}}, nil
+	return &Manager{root: root, script: script, ctx: ctx, allowInstall: allowInstall, timeout: setupTimeout, log: log, runs: map[string]*setup{}}, nil
 }
 
 func (m *Manager) Start() {
@@ -90,7 +96,8 @@ func (m *Manager) Ensure(ctx context.Context, provider string) error {
 
 func (m *Manager) prepare(provider string, run *setup) {
 	defer close(run.done)
-	ctx, cancel := context.WithTimeout(m.ctx, 5*time.Minute)
+	started := time.Now()
+	ctx, cancel := context.WithTimeout(m.ctx, m.timeout)
 	defer cancel()
 	if err := noderuntime.EnsureDefault(ctx); err != nil {
 		run.err = err
@@ -111,6 +118,9 @@ func (m *Manager) prepare(provider string, run *setup) {
 	cmd := exec.CommandContext(ctx, node, args...)
 	cmd.Env = environment()
 	cmd.WaitDelay = 5 * time.Second
+	// npm and its install scripts run under the installer; stop them all on
+	// timeout so an orphaned install never races the next attempt.
+	killTreeOnCancel(cmd)
 	output, commandErr := cmd.Output()
 	var result struct {
 		Entries map[string]string `json:"entries"`
@@ -123,17 +133,36 @@ func (m *Manager) prepare(provider string, run *setup) {
 	if provider == "cursor-cli" {
 		variable, label = "CURSOR_SDK_PATH", "Cursor"
 	}
-	if json.Unmarshal(output, &result) != nil {
+	reason := "ready"
+	switch {
+	case errors.Is(ctx.Err(), context.DeadlineExceeded):
+		reason = "timeout"
+		run.err = fmt.Errorf("%s is still being set up. Try again in a minute", label)
+	case m.ctx.Err() != nil:
+		reason = "app_stopping"
+		run.err = fmt.Errorf("%s setup stopped because AgentWorks is closing", label)
+	case json.Unmarshal(output, &result) != nil:
+		reason = "bad_output"
 		run.err = fmt.Errorf("%s needs a component that could not be prepared. Update the app and try again", label)
-	} else if len(result.Errors) > 0 {
+	case len(result.Errors) > 0:
+		reason = "setup_error"
 		run.err = errors.New(strings.Join(result.Errors, " "))
-	} else if commandErr != nil || result.Entries[variable] == "" {
+	case commandErr != nil || result.Entries[variable] == "":
+		reason = "installer_exit"
 		run.err = fmt.Errorf("%s setup could not finish. Check your internet connection and try again", label)
-	} else {
+	default:
 		run.entry = result.Entries[variable]
-		run.err = os.Setenv(variable, run.entry)
+		if run.err = os.Setenv(variable, run.entry); run.err != nil {
+			reason = "setenv"
+		}
 	}
-	m.report("[CODING SDK] provider=%s node=%q npm=%q ready=%t", provider, result.Node, result.NPM, run.err == nil)
+	exitCode := 0
+	var exitErr *exec.ExitError
+	if errors.As(commandErr, &exitErr) {
+		exitCode = exitErr.ExitCode()
+	}
+	m.report("[CODING SDK] event=prepare provider=%s ready=%t reason=%s exit=%d seconds=%d node=%q npm=%q",
+		provider, run.err == nil, reason, exitCode, int(time.Since(started).Seconds()), result.Node, result.NPM)
 	if run.err != nil {
 		m.report("[CODING SDK] %s: %v", provider, run.err)
 	}

@@ -58,10 +58,13 @@ function main(args) {
   const modules = path.join(prefix, process.platform === 'win32' ? '' : 'lib', 'node_modules');
   const result = { entries: {}, ready: [], errors: [], node: process.execPath, npm: 'not needed' };
   let npm, globalRoot;
-  const runNpm = npmArgs => {
+  // The backend owns the overall deadline and stops this whole process group,
+  // so a slow first install is not cut short here (a timeout here would kill
+  // npm and orphan its install scripts).
+  const runNpm = (npmArgs, timeout) => {
     npm ||= npmCommand();
     result.npm = npm[1][0] || npm[0];
-    return spawnSync(npm[0], [...npm[1], ...npmArgs], { encoding: 'utf8', timeout: 120000, windowsHide: true });
+    return spawnSync(npm[0], [...npm[1], ...npmArgs], { encoding: 'utf8', timeout, windowsHide: true });
   };
   for (const sdk of sdks.filter(s => !provider || s.provider === provider)) {
     try {
@@ -79,7 +82,7 @@ function main(args) {
         }
         if (!found && args.includes('--prefer-global') && !args.includes('--force')) {
           if (globalRoot === undefined) {
-            const probe = runNpm(['root', '--global']);
+            const probe = runNpm(['root', '--global'], 120000);
             globalRoot = probe.status === 0 ? probe.stdout.trim() : '';
           }
           if (globalRoot) {
