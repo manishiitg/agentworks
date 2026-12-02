@@ -10,6 +10,7 @@ import { EntityIdentityIcon } from './ui/EntityIdentityIcon'
 import { AGENTWORKS_SUBTITLE, AgentWorksIcon, agentWorksFirst, isOwnAgentWorks } from './ui/AgentWorksIdentity'
 import { isPlainPickerKey } from '../utils/composerReferences'
 import { normalizeWorkspacePath } from '../utils/workspacePathUtils'
+import { LINKED_PROJECTS_CHANGED_EVENT } from '../products/work/WorkLinkedProjectsPanel'
 
 type ReferenceSectionKey = 'this_project' | 'team' | 'linked' | 'projects'
 
@@ -25,6 +26,10 @@ export interface CrewReference {
   projectName?: string
   /** Stable agent identifier (chat_id / target) for saving a specific-agent link. */
   agentId?: string
+  /** Conversation key for filtering out the current chat at render time. */
+  chatId?: string
+  /** Owning project ID for filtering out the current chat at render time. */
+  ownerCrewId?: string
   kind: 'agent' | 'project'
   section: ReferenceSectionKey
   icon?: string
@@ -87,10 +92,51 @@ function formatProviderLabel(provider?: string): string | undefined {
   return PROVIDER_LABELS[key] || provider
 }
 
+const RAW_GENERATED_AGENT_ID_RE = /^(?:team-agent|fork|chat|agent|session|tab)[-_][0-9a-f]{6,}(?:-[0-9a-f]{4,}){0,4}$/i
+const BARE_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+const TRAILING_UUID_RE = /[\s_-]+[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+const TRAILING_HEX_ID_RE = /[-_][0-9a-f]{8,}$/i
+
+function cleanAgentDisplayLabel(row: DirectoryAgentRow, providerLabel?: string): string {
+  const candidates = [row.name, row.label, row.agent_name]
+  for (const raw of candidates) {
+    const trimmed = (raw || '').trim()
+    if (!trimmed) continue
+    if (RAW_GENERATED_AGENT_ID_RE.test(trimmed) || BARE_UUID_RE.test(trimmed)) continue
+    const stripped = trimmed
+      .replace(TRAILING_UUID_RE, '')
+      .replace(TRAILING_HEX_ID_RE, '')
+      .trim()
+    if (stripped) return stripped
+  }
+  return providerLabel || 'Agent'
+}
+
+const isPlaceholderProjectTitle = (title?: string): boolean => {
+  const clean = (title || '').trim().toLowerCase()
+  return !clean || clean === 'new project'
+}
+
+function collectDirectoryProjectNames(rows: DirectoryAgentRow[]): Map<string, string> {
+  const names = new Map<string, string>()
+  for (const row of rows) {
+    const id = (row.crew_id || '').trim()
+    if (!id) continue
+    const rowKind = (row.kind || '').trim()
+    if (rowKind === 'crew') {
+      const name = (row.name || row.label || '').trim()
+      if (name && !isPlaceholderProjectTitle(name)) names.set(id, name)
+    } else if (!names.has(id)) {
+      const name = (row.crew_name || '').trim()
+      if (name && !isPlaceholderProjectTitle(name)) names.set(id, name)
+    }
+  }
+  return names
+}
+
 function buildDirectoryItems(
   rows: DirectoryAgentRow[],
   thisCrewId: string,
-  currentConversationKey?: string,
   projectsById?: Map<string, { label: string; workspacePath: string }>,
 ): { agents: CrewReference[]; linkedCrewIds: Set<string> } {
   const linkedCrewIds = new Set<string>()
@@ -110,17 +156,10 @@ function buildDirectoryItems(
     if (!target) continue
     const targetKey = target.toLowerCase()
     if (seenTargets.has(targetKey)) continue
-
-    if (
-      currentConversationKey &&
-      row.chat_id === currentConversationKey &&
-      (!thisCrewId || !row.crew_id || row.crew_id === thisCrewId)
-    ) {
-      continue
-    }
     seenTargets.add(targetKey)
 
-    const label = (row.name || row.label || row.agent_name || 'Agent').trim()
+    const providerName = formatProviderLabel(row.provider)
+    const label = cleanAgentDisplayLabel(row, providerName)
     const rowCrewId = (row.crew_id || '').trim()
     let section: ReferenceSectionKey = 'linked'
     if (rowKind === 'team_agent') {
@@ -133,8 +172,8 @@ function buildDirectoryItems(
     const owner = (row.owner || '').trim()
     const teamName = (row.team_name || '').trim()
     const projMeta = rowCrewId ? projectsById?.get(rowCrewId) : undefined
-    const crewName = (projMeta?.label || row.crew_name || '').trim()
-    const providerName = formatProviderLabel(row.provider)
+    const rawCrewName = (row.crew_name || '').trim()
+    const crewName = (!isPlaceholderProjectTitle(projMeta?.label) ? projMeta?.label : (rawCrewName || projMeta?.label || '')).trim()
 
     const badge =
       section === 'team'
@@ -156,7 +195,6 @@ function buildDirectoryItems(
       matchAliases.push(owner)
     } else if (section === 'linked') {
       if (crewName) matchAliases.push(crewName)
-      const rawCrewName = (row.crew_name || '').trim()
       if (rawCrewName && rawCrewName !== crewName) matchAliases.push(rawCrewName)
     }
 
@@ -166,6 +204,8 @@ function buildDirectoryItems(
       label,
       workspacePath: isOtherProjectAgent ? (projMeta?.workspacePath || '') : '',
       target,
+      chatId: (row.chat_id || '').trim() || undefined,
+      ownerCrewId: rowCrewId || undefined,
       ...(isOtherProjectAgent
         ? {
             projectId: rowCrewId,
@@ -286,9 +326,87 @@ interface CachedReferences {
   scopeKey: string
   projects: CrewReference[]
   agents: CrewReference[]
+  updatedAt: number
 }
 
-let lastReferences: CachedReferences | null = null
+const REFERENCE_BG_REFRESH_MS = 60_000
+const referenceCacheByScope = new Map<string, CachedReferences>()
+const inFlightReferenceRefresh = new Map<string, Promise<CachedReferences | null>>()
+
+async function fetchScopeReferences(
+  cacheScopeKey: string,
+  trimmedProjectId: string,
+): Promise<CachedReferences | null> {
+  const existing = inFlightReferenceRefresh.get(cacheScopeKey)
+  if (existing) return existing
+
+  const promise = (async (): Promise<CachedReferences | null> => {
+    const projectsPromise = loadProductProjects(WORK_PROJECTS_ROOT, WORK_PROFILE_ID, { includeOwnSharedProjects: true })
+    const agentsPromise = trimmedProjectId
+      ? api
+          .get<{ agents?: DirectoryAgentRow[]; this_crew?: string }>('/api/agent-directory', {
+            skipSessionContext: true,
+            params: { view: 'message' },
+          })
+          .then(res => res.data)
+      : Promise.resolve(null)
+
+    const [projRes, agentRes] = await Promise.allSettled([projectsPromise, agentsPromise])
+    const projectsOk = projRes.status === 'fulfilled'
+    const directoryOk = agentRes.status === 'fulfilled' && agentRes.value != null
+    if (!projectsOk && !directoryOk) return null
+
+    const rawDirRows = directoryOk ? (agentRes.value?.agents || []) : []
+    const dirProjectNames = collectDirectoryProjectNames(rawDirRows)
+
+    const projectsById = new Map<string, { label: string; workspacePath: string }>()
+    if (projectsOk) {
+      for (const crew of projRes.value) {
+        const dirName = dirProjectNames.get(crew.id)
+        const label = isPlaceholderProjectTitle(crew.title) && dirName ? dirName : crew.title
+        projectsById.set(crew.id, { label, workspacePath: crew.workspacePath })
+      }
+    }
+
+    const { agents, linkedCrewIds } = directoryOk
+      ? buildDirectoryItems(
+          rawDirRows,
+          agentRes.value?.this_crew || trimmedProjectId,
+          projectsById,
+        )
+      : { agents: [] as CrewReference[], linkedCrewIds: new Set<string>() }
+
+    const projects: CrewReference[] = projectsOk
+      ? projRes.value.map(crew => {
+          const dirName = dirProjectNames.get(crew.id)
+          const label = isPlaceholderProjectTitle(crew.title) && dirName ? dirName : crew.title
+          const agentWorks = isOwnAgentWorks(crew)
+          const matchAliases = dirName && dirName.toLowerCase() !== label.toLowerCase() ? [dirName] : []
+          return {
+            presetId: `crew:${crew.id}`,
+            label,
+            secondaryLabel: agentWorks ? AGENTWORKS_SUBTITLE : undefined,
+            matchAliases,
+            agentWorks,
+            workspacePath: crew.workspacePath,
+            kind: 'project',
+            section: 'projects',
+            shared: !!crew.shared && crew.shared.canBuild !== true,
+            linked: linkedCrewIds.has(crew.id),
+          }
+        })
+      : []
+
+    const entry: CachedReferences = { scopeKey: cacheScopeKey, projects, agents, updatedAt: Date.now() }
+    referenceCacheByScope.set(cacheScopeKey, entry)
+    return entry
+  })().finally(() => {
+    inFlightReferenceRefresh.delete(cacheScopeKey)
+  })
+
+  inFlightReferenceRefresh.set(cacheScopeKey, promise)
+  return promise
+}
 
 interface CachedProjectAgents {
   status: 'loading' | 'ready' | 'error'
@@ -317,9 +435,9 @@ function buildDrilledProjectAgents(
     if (seenTargets.has(key)) continue
     seenTargets.add(key)
 
-    const label = (row.name || row.label || row.agent_name || 'Agent').trim()
-    const purpose = (row.purpose || row.description || '').trim() || undefined
     const providerLabel = formatProviderLabel(row.provider)
+    const label = cleanAgentDisplayLabel(row, providerLabel)
+    const purpose = (row.purpose || row.description || '').trim() || undefined
     const owner = (row.owner || '').trim()
     const badge = rowKind === 'team_agent'
       ? (owner || undefined)
@@ -371,7 +489,8 @@ export function CrewReferencePicker({
   const userID = useAuthStore(state => state.user?.id)
   const workspaceID = useWorkspaceConnectionStore(state => state.activeWorkspaceId)
   const trimmedProjectId = (projectId || '').trim()
-  const scopeKey = `${captureChatIdentity()}:${workspaceID}:${userID ?? ''}:${trimmedProjectId}:${currentConversationKey ?? ''}`
+  const cacheScopeKey = `${captureChatIdentity()}:${workspaceID}:${userID ?? ''}:${trimmedProjectId}`
+  const scopeKey = `${cacheScopeKey}:${currentConversationKey ?? ''}`
 
   useLayoutEffect(() => {
     setSelectedPresetId(null)
@@ -389,99 +508,94 @@ export function CrewReferencePicker({
     projects: CrewReference[]
     agents: CrewReference[]
     status: 'loading' | 'ready' | 'error'
-  } | null>(null)
+  } | null>(() => {
+    const warm = referenceCacheByScope.get(cacheScopeKey)
+    return warm ? { scopeKey: cacheScopeKey, projects: warm.projects, agents: warm.agents, status: 'ready' } : null
+  })
 
-  // Reuse this scope's last list while refreshing both the project catalog and
-  // the caller's live reach-scoped agent directory in parallel.
+  // Background pre-warm on mount + periodic background refresh + refresh on link changes,
+  // so typing `#` opens immediately from a warm cache with zero loading wait.
   useEffect(() => {
-    const cached = lastReferences?.scopeKey === scopeKey ? lastReferences : null
+    if (!trimmedProjectId) return
+    let cancelled = false
+    const identity = captureChatIdentity()
+
+    const warm = async () => {
+      const entry = await fetchScopeReferences(cacheScopeKey, trimmedProjectId)
+      if (cancelled || !isChatIdentityCurrent(identity) || !entry) return
+      setReferenceResult({ scopeKey: cacheScopeKey, projects: entry.projects, agents: entry.agents, status: 'ready' })
+    }
+
+    const existing = referenceCacheByScope.get(cacheScopeKey)
+    if (existing) {
+      setReferenceResult({ scopeKey: cacheScopeKey, projects: existing.projects, agents: existing.agents, status: 'ready' })
+    }
+    if (!existing || Date.now() - existing.updatedAt >= REFERENCE_BG_REFRESH_MS / 2) {
+      void warm()
+    }
+
+    const intervalId = window.setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
+      void warm()
+    }, REFERENCE_BG_REFRESH_MS)
+
+    const onLinksChanged = () => {
+      void warm()
+    }
+    window.addEventListener(LINKED_PROJECTS_CHANGED_EVENT, onLinksChanged)
+
+    return () => {
+      cancelled = true
+      window.clearInterval(intervalId)
+      window.removeEventListener(LINKED_PROJECTS_CHANGED_EVENT, onLinksChanged)
+    }
+  }, [cacheScopeKey, trimmedProjectId])
+
+  // On open: immediately show the warm cache (0ms), then refresh in background (stale-while-revalidate).
+  useEffect(() => {
+    const cached = referenceCacheByScope.get(cacheScopeKey) ?? null
     setReferenceResult({
-      scopeKey,
+      scopeKey: cacheScopeKey,
       projects: cached?.projects ?? [],
       agents: cached?.agents ?? [],
-      status: 'loading',
+      status: cached ? 'ready' : 'loading',
     })
     if (!isOpen) return
     let cancelled = false
     const identity = captureChatIdentity()
 
-    const projectsPromise = loadProductProjects(WORK_PROJECTS_ROOT, WORK_PROFILE_ID, { includeOwnSharedProjects: true })
-    const agentsPromise = trimmedProjectId
-      ? api
-          .get<{ agents?: DirectoryAgentRow[]; this_crew?: string }>('/api/agent-directory', {
-            skipSessionContext: true,
-            params: { view: 'message' },
-          })
-          .then(res => res.data)
-      : Promise.resolve(null)
-
-    void Promise.allSettled([projectsPromise, agentsPromise]).then(([projRes, agentRes]) => {
+    void fetchScopeReferences(cacheScopeKey, trimmedProjectId).then(entry => {
       if (cancelled || !isChatIdentityCurrent(identity)) return
-
-      const projectsOk = projRes.status === 'fulfilled'
-      const projectsById = new Map<string, { label: string; workspacePath: string }>()
-      if (projectsOk) {
-        for (const crew of projRes.value) {
-          projectsById.set(crew.id, { label: crew.title, workspacePath: crew.workspacePath })
+      if (!entry) {
+        if (!cached) {
+          setReferenceResult({ scopeKey: cacheScopeKey, projects: [], agents: [], status: 'error' })
         }
-      }
-
-      const directoryOk = agentRes.status === 'fulfilled' && agentRes.value != null
-      const { agents, linkedCrewIds } = directoryOk
-        ? buildDirectoryItems(
-            agentRes.value?.agents || [],
-            agentRes.value?.this_crew || trimmedProjectId,
-            currentConversationKey,
-            projectsById,
-          )
-        : { agents: [] as CrewReference[], linkedCrewIds: new Set<string>() }
-
-      const projects: CrewReference[] = projectsOk
-        ? projRes.value.map(crew => {
-            const label = crew.title
-            const agentWorks = isOwnAgentWorks(crew)
-            return {
-              presetId: `crew:${crew.id}`,
-              label,
-              secondaryLabel: agentWorks ? AGENTWORKS_SUBTITLE : undefined,
-              matchAliases: [],
-              agentWorks,
-              workspacePath: crew.workspacePath,
-              kind: 'project',
-              section: 'projects',
-              shared: !!crew.shared && crew.shared.canBuild !== true,
-              linked: linkedCrewIds.has(crew.id),
-            }
-          })
-        : []
-
-      if (!projectsOk && !directoryOk) {
-        lastReferences = { scopeKey, projects: [], agents: [] }
-        setReferenceResult({ scopeKey, projects: [], agents: [], status: 'error' })
         return
       }
-
-      lastReferences = { scopeKey, projects, agents }
-      setReferenceResult({ scopeKey, projects, agents, status: 'ready' })
+      setReferenceResult({ scopeKey: cacheScopeKey, projects: entry.projects, agents: entry.agents, status: 'ready' })
     })
 
     return () => {
       cancelled = true
     }
-  }, [isOpen, scopeKey, trimmedProjectId, currentConversationKey])
+  }, [isOpen, cacheScopeKey, trimmedProjectId])
 
   const excludedPath = normalizeWorkspacePath(excludeWorkspacePath || '')
   const { allAgents, allProjects } = useMemo(() => {
-    const active = isOpen && referenceResult?.scopeKey === scopeKey ? referenceResult : null
+    const active = isOpen && referenceResult?.scopeKey === cacheScopeKey ? referenceResult : null
     const rawProjects = active?.projects || []
     const visibleProjects = excludedPath
       ? rawProjects.filter(item => normalizeWorkspacePath(item.workspacePath) !== excludedPath)
       : rawProjects
+    const rawAgents = active?.agents || []
+    const visibleAgents = currentConversationKey
+      ? rawAgents.filter(item => !(item.chatId === currentConversationKey && (!trimmedProjectId || !item.ownerCrewId || item.ownerCrewId === trimmedProjectId)))
+      : rawAgents
     return {
-      allAgents: active?.agents || [],
+      allAgents: visibleAgents,
       allProjects: agentWorksFirst(visibleProjects, item => !!item.agentWorks),
     }
-  }, [isOpen, referenceResult, scopeKey, excludedPath])
+  }, [isOpen, referenceResult, cacheScopeKey, excludedPath, currentConversationKey, trimmedProjectId])
 
   const hasAnyAgents = allAgents.length > 0
   const query = searchQuery.toLowerCase().trim()
@@ -590,10 +704,10 @@ export function CrewReferencePicker({
     const compactQuery = query ? normalizeCompact(query) : ''
     const queryTokens = query ? tokenizeQuery(query) : []
 
-    const builtGroups: Array<{ key: ReferenceSectionKey; title: string; items: CrewReference[] }> = []
-    const builtFlat: CrewReference[] = []
+    const scoredGroups: Array<{ key: ReferenceSectionKey; title: string; items: CrewReference[]; bestScore: number; orderIndex: number }> = []
 
-    for (const section of SECTION_ORDER) {
+    for (let orderIndex = 0; orderIndex < SECTION_ORDER.length; orderIndex++) {
+      const section = SECTION_ORDER[orderIndex]
       const candidates =
         section.key === 'projects'
           ? allProjects
@@ -601,21 +715,31 @@ export function CrewReferencePicker({
       if (candidates.length === 0) continue
 
       let rows: CrewReference[]
+      let bestScore = 0
       if (!query) {
         rows = candidates
       } else {
         const scored: Array<{ item: CrewReference; score: number }> = []
         for (const item of candidates) {
           const score = matchItemScore(item, query, compactQuery, queryTokens)
-          if (score > 0) scored.push({ item, score })
+          if (score > 0) {
+            scored.push({ item, score })
+            if (score > bestScore) bestScore = score
+          }
         }
         if (scored.length === 0) continue
         rows = sortScoredItems(scored)
       }
 
-      builtGroups.push({ key: section.key, title: section.title, items: rows })
-      builtFlat.push(...rows)
+      scoredGroups.push({ key: section.key, title: section.title, items: rows, bestScore, orderIndex })
     }
+
+    if (query) {
+      scoredGroups.sort((a, b) => (b.bestScore - a.bestScore) || (a.orderIndex - b.orderIndex))
+    }
+
+    const builtGroups = scoredGroups.map(({ key, title, items }) => ({ key, title, items }))
+    const builtFlat = scoredGroups.flatMap(group => group.items)
 
     return { groups: builtGroups, flatItems: builtFlat }
   }, [effectiveDrillProject, effectiveDrillQuery, drillState?.agents, allAgents, allProjects, query])
@@ -635,7 +759,7 @@ export function CrewReferencePicker({
     }
   }, [activeOption, selectedIndex])
 
-  const status = referenceResult?.scopeKey === scopeKey ? referenceResult?.status : undefined
+  const status = referenceResult?.scopeKey === cacheScopeKey ? referenceResult?.status : undefined
   const loadingReferences = effectiveDrillProject
     ? (!drillState || drillState.status === 'loading')
     : (!status || status === 'loading')
