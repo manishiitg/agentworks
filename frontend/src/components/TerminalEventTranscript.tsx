@@ -1427,6 +1427,7 @@ const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { re
   readingKey,
 }) => {
   const showThinking = useChatDisplayStore(state => state.showThinking)
+  const showTurnRailPref = useChatDisplayStore(state => state.showTurnRail)
   const rootRef = useRef<HTMLDivElement | null>(null)
   const [searchMatch, setSearchMatch] = useState<{ key: string; query: string } | null>(null)
   const [visibleRange, setVisibleRange] = useState<VisibleIndexRange | null>(null)
@@ -1614,7 +1615,7 @@ const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { re
     () => (searchable ? extractChatTurnRailEntries(listData) : []),
     [searchable, listData],
   )
-  const showTurnRail = searchable && turnRailEntries.length >= CHAT_TURN_RAIL_MIN_TURNS
+  const showTurnRail = searchable && showTurnRailPref && turnRailEntries.length >= CHAT_TURN_RAIL_MIN_TURNS
   const turnRailScopeKey = useMemo(
     () => terminal?.session_id || events?.find(event => event.session_id)?.session_id || readingKey || '',
     [events, readingKey, terminal?.session_id],
@@ -1808,7 +1809,7 @@ const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { re
       )}
       {/* Virtualized: the tree inherited this from EventHierarchy. A flat list
           that rendered every event would regress long sessions badly. */}
-      <div className={`relative flex min-h-0 flex-1 flex-col ${showTurnRail ? 'md:pl-7' : ''}`}>
+      <div className={`relative flex min-h-0 flex-1 flex-col ${showTurnRail ? 'md:pl-3.5' : ''}`}>
       {showTurnRail && (
         <ChatTurnRail
           turns={turnRailEntries}
@@ -1834,7 +1835,7 @@ const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { re
         data={listData}
         components={transcriptComponents}
         context={historyContext}
-        className="custom-scrollbar min-h-0 flex-1 [overflow-anchor:none]"
+        className={`min-h-0 flex-1 [overflow-anchor:none] ${searchable ? '[scrollbar-width:none] [&::-webkit-scrollbar]:hidden' : 'custom-scrollbar'}`}
         style={scroll.positioned ? undefined : { visibility: 'hidden' }}
         scrollerRef={handleScrollerRef}
         rangeChanged={showTurnRail ? handleRangeChanged : undefined}
