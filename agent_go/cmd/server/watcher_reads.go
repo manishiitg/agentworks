@@ -135,7 +135,7 @@ func (api *StreamingAPI) watcherReadPerson(sessionID string) (string, bool) {
 	return "", true
 }
 
-func init() { toolguard.Set(watcherReadGuard) }
+// The guard is installed with the plan-turn guard in native_plan_guard.go (serverToolGuard).
 
 // watcherReadGuard: a Watcher check's app call runs only when the tool reads. Every other session is untouched.
 func watcherReadGuard(ctx context.Context, call toolguard.Call) toolguard.Decision {

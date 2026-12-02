@@ -1,0 +1,145 @@
+package server
+
+import (
+	"context"
+	"log"
+	"strings"
+	"sync"
+
+	"github.com/manishiitg/mcpagent/toolguard"
+)
+
+// A plan turn changes nothing until the person approves the plan (#5382): no issues, commits,
+// messages, file or data changes through AgentWorks, whatever the coding app's own plan mode does. Each app's
+// mode is a first line (agy's permission requests are refused in its adapter, Claude and Cursor enforce their
+// own); this guard refuses AgentWorks tools that change things for every app's plan turn, on the server.
+
+// nativePlanTurns holds the chat sessions whose running turn is a plan turn.
+var nativePlanTurns sync.Map
+
+// markNativePlanTurn records a plan turn for its session until the returned func ends it.
+func markNativePlanTurn(sessionID string) func() {
+	nativePlanTurns.Store(sessionID, true)
+	return func() { nativePlanTurns.Delete(sessionID) }
+}
+
+// inNativePlanTurn: the calling bridge session (or its virtual-tool scope, session:vt:<trace>) runs a plan turn.
+func inNativePlanTurn(sessionID string) (string, bool) {
+	base := strings.TrimSpace(sessionID)
+	if i := strings.Index(base, ":vt:"); i >= 0 {
+		base = base[:i]
+	}
+	if base == "" {
+		return "", false
+	}
+	_, found := nativePlanTurns.Load(base)
+	return base, found
+}
+
+// planReadTools are AgentWorks tools that only read or only find and describe other tools.
+var planReadTools = map[string]bool{
+	"search_tools": true, "get_api_spec": true, "read_skill": true, "chat_history_read": true,
+	"agent_status": true, "wait_for_background_tasks": true, "author_chat_visual": true, "help": true,
+	"list_server_apps": true, "web_search": true, "web_fetch": true,
+}
+
+// planReadWords mark a tool or action that reads: one of them as a word of the name is enough.
+var planReadWords = map[string]bool{
+	"list": true, "get": true, "read": true, "query": true, "describe": true, "search": true, "status": true,
+	"history": true, "catalog": true, "summary": true, "discover": true, "check": true, "inspect": true,
+	"view": true, "find": true, "show": true, "info": true, "lookup": true, "browse": true, "brief": true,
+}
+
+// planBrowserReads are browser commands that look at pages without acting on them.
+var planBrowserReads = map[string]bool{
+	"status": true, "skills": true, "snapshot": true, "screenshot": true, "get": true, "tab": true,
+	"open": true, "scroll": true, "wait": true, "console": true, "errors": true, "back": true, "forward": true,
+}
+
+func planReadName(name string) bool {
+	name = strings.ToLower(strings.TrimSpace(name))
+	if name == "" {
+		return false
+	}
+	for _, word := range strings.FieldsFunc(name, func(r rune) bool { return r == '_' || r == '-' || r == '.' || r == ' ' }) {
+		if planReadWords[word] {
+			return true
+		}
+	}
+	return false
+}
+
+func planArg(args map[string]any, key string) string {
+	v, _ := args[key].(string)
+	return strings.TrimSpace(v)
+}
+
+// planToolReads decides an AgentWorks (custom or virtual) tool: it reads, so it runs in a plan turn.
+func planToolReads(tool string, args map[string]any) bool {
+	tool = strings.TrimSpace(tool)
+	if _, upstream, prefixed := strings.Cut(tool, "__"); prefixed {
+		tool = upstream
+	}
+	switch tool {
+	case "call_tool":
+		inner := planArg(args, "tool_name")
+		if inner == "" {
+			inner = planArg(args, "name")
+		}
+		innerArgs, _ := args["arguments"].(map[string]any)
+		return inner != "" && inner != "call_tool" && planToolReads(inner, innerArgs)
+	case "browser":
+		return planBrowserReads[strings.ToLower(planArg(args, "command"))] || strings.HasPrefix(planArg(args, "action"), "connections_list")
+	}
+	if planReadTools[tool] {
+		return true
+	}
+	if action := planArg(args, "action"); action != "" {
+		return planReadName(action)
+	}
+	return planReadName(tool)
+}
+
+// nativePlanToolGuard refuses a plan turn's tool calls that change things. Every other session is untouched.
+func nativePlanToolGuard(ctx context.Context, call toolguard.Call) toolguard.Decision {
+	session, planning := inNativePlanTurn(call.SessionID)
+	if !planning {
+		return toolguard.Decision{}
+	}
+	refuse := func(reason string) toolguard.Decision {
+		log.Printf("[PLAN_MODE] session=%s action=refused tool=%s kind=%s server=%s reason=%s", session, call.Tool, call.Kind, call.Server, reason)
+		return toolguard.Decision{Stub: true, IsError: true, Result: "Plan mode: " + call.Tool + " can change things, so it waits until the person approves the plan. In this turn only read and write the plan; put this step in the plan instead."}
+	}
+	if call.Kind == toolguard.KindMCP {
+		if watcherSlackToolAllowed(call.Tool) {
+			return toolguard.Decision{}
+		}
+		if call.Annotations != nil {
+			annotations, found, err := call.Annotations(ctx)
+			if err == nil && found && annotations.ReadOnlyHint != nil {
+				if *annotations.ReadOnlyHint {
+					return toolguard.Decision{}
+				}
+				return refuse("plan_turn_app_tool_writes")
+			}
+		}
+		if planReadName(call.Tool) {
+			return toolguard.Decision{}
+		}
+		return refuse("plan_turn_app_tool_not_read_only")
+	}
+	if planToolReads(call.Tool, call.Args) {
+		return toolguard.Decision{}
+	}
+	return refuse("plan_turn_tool_changes")
+}
+
+// serverToolGuard is the process's one tool guard: a Watcher check's limits, then a plan turn's.
+func serverToolGuard(ctx context.Context, call toolguard.Call) toolguard.Decision {
+	if decision := watcherReadGuard(ctx, call); decision.Stub {
+		return decision
+	}
+	return nativePlanToolGuard(ctx, call)
+}
+
+func init() { toolguard.Set(serverToolGuard) }

@@ -90,6 +90,8 @@ type session struct {
 	outcome       Outcome
 	// steersWithPrompt: this agent's release takes a prompt sent mid-turn as a message into the running turn.
 	steersWithPrompt bool
+	// planning: this turn runs in plan mode, so the agent's changing tools are refused until the plan is approved.
+	planning bool
 
 	turnMu        sync.Mutex
 	mu            sync.Mutex
@@ -758,8 +760,14 @@ func (s *session) planTurn(ctx context.Context) (func(), error) {
 	if err := s.rpc.call(ctx, "session/set_mode", map[string]any{"sessionId": sessionID, "modeId": "plan"}, nil); err != nil {
 		return nil, err
 	}
+	s.mu.Lock()
+	s.planning = true
+	s.mu.Unlock()
 	log.Printf("[PLAN_MODE] provider=%s session=%s action=plan_turn", s.agent.providerID(), s.rpc.owner)
 	return func() {
+		s.mu.Lock()
+		s.planning = false
+		s.mu.Unlock()
 		back, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
 		if err := s.rpc.call(back, "session/set_mode", map[string]any{"sessionId": sessionID, "modeId": current}, nil); err != nil {

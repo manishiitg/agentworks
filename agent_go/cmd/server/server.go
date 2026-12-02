@@ -2982,6 +2982,9 @@ func (api *StreamingAPI) handleQuery(w http.ResponseWriter, r *http.Request) {
 		// Execute workflow asynchronously
 		go func(r *http.Request) {
 			defer recoverDetachedGoroutine("workflow_query", sessionID)
+			if llmtypes.NativePlanModeForSession(workflowBaseCtx, sessionID) {
+				defer markNativePlanTurn(sessionID)()
+			}
 			if directWebhookOptions != nil && directWebhookOptions.PythonResume != nil && directWebhookOptions.PythonResume.Release != nil {
 				defer directWebhookOptions.PythonResume.Release()
 			}
@@ -5624,6 +5627,10 @@ func (api *StreamingAPI) handleQuery(w http.ResponseWriter, r *http.Request) {
 		agentCancel = func() { cancelTurn(context.Canceled) }
 		api.shutdownTurnCancels.Store(sessionID, cancelTurn)
 		defer api.shutdownTurnCancels.Delete(sessionID)
+		if llmtypes.NativePlanModeForSession(r.Context(), sessionID) {
+			// The server refuses this turn's changing tools until the person approves the plan.
+			defer markNativePlanTurn(sessionID)()
+		}
 		stopIdleWatch := api.watchTurnInactivity(agentCtx, sessionID, queryID, time.Now(), nil, func(reason error) bool {
 			if releaseAnsweredCodingTurn(sessionID) {
 				return true
