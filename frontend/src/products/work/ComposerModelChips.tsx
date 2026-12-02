@@ -43,7 +43,7 @@ export function ChoiceItems({ title, choices, value, onPick, keepOpenOnPick = fa
   </>
 }
 
-export function Chip({ label, ariaLabel, disabled, children, open, onOpenChange, wide, tag, triggerExtra, onCloseAutoFocus, testId, menuTestId, triggerData }: { label: string; ariaLabel: string; disabled: boolean; children: ReactNode; open?: boolean; onOpenChange?: (open: boolean) => void; wide?: boolean; tag?: 'mac' | 'server'; triggerExtra?: ReactNode; onCloseAutoFocus?: (event: Event) => void; testId?: string; menuTestId?: string; triggerData?: Record<string, string | undefined> }) {
+export function Chip({ label, ariaLabel, disabled, children, open, onOpenChange, wide, tag, accentColor, triggerExtra, onCloseAutoFocus, testId, menuTestId, triggerData }: { label: string; ariaLabel: string; disabled: boolean; children: ReactNode; open?: boolean; onOpenChange?: (open: boolean) => void; wide?: boolean; tag?: 'mac' | 'server'; accentColor?: string; triggerExtra?: ReactNode; onCloseAutoFocus?: (event: Event) => void; testId?: string; menuTestId?: string; triggerData?: Record<string, string | undefined> }) {
   const width = wide ? ' w-[min(340px,calc(100vw-24px))]' : ''
   const [uncontrolledOpen, setUncontrolledOpen] = useState(false)
   const isOpen = open ?? uncontrolledOpen
@@ -73,6 +73,7 @@ export function Chip({ label, ariaLabel, disabled, children, open, onOpenChange,
       }}
       className={triggerExtra ? chipClass.replace('max-w-40', 'max-w-full') : chipClass}
     >
+      {accentColor && <span className="mr-1 h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: accentColor }} aria-hidden="true" />}
       {tag === 'mac' && <Laptop className="mr-1 h-3 w-3 shrink-0" aria-hidden="true" />}
       {tag === 'server' && <Server className="mr-1 h-3 w-3 shrink-0" aria-hidden="true" />}
       <span className="min-w-0 max-w-40 truncate">{label}</span>
@@ -363,7 +364,7 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
   return <>{attach}<Chip label={chipLabel} ariaLabel={`Model: ${chipLabel}${shownEffortLabel ? `, effort ${shownEffortLabel}` : ''}${sourceText ? `. ${sourceText}` : ''}`} disabled={saving} open={menuOpen} onOpenChange={onMenuOpen} onCloseAutoFocus={onMenuClose}
     testId={TID.COMPOSER_MODEL_CHIP} menuTestId={TID.MODEL_SETUP_MENU}
     triggerData={{ 'data-cli': selectedOption.provider || selectedOption.id, 'data-model': currentModel, 'data-account-kind': accountKind }}
-    triggerExtra={triggerExtra} wide tag={sourceTag ? (sourceTag === 'Mac' ? 'mac' : 'server') : undefined}>
+    triggerExtra={triggerExtra} wide tag={sourceTag ? (sourceTag === 'Mac' ? 'mac' : 'server') : undefined} accentColor={inUseAccountChoice?.accent_color || inUseAccount?.accent_color}>
     {pendingSwitch ? <div className="min-w-0 p-2.5" aria-label="Finish changing the model" data-testid={TID.MODEL_SWITCH_PANEL} data-target-cli={pendingSwitch.option.provider || pendingSwitch.option.id} data-target-model={pendingModelID} onKeyDown={event => event.stopPropagation()}>
       <Menu.Label className="mb-1 text-base font-semibold leading-snug">Switch to {changesCLI ? pendingCLI : pendingModelLabel}?</Menu.Label>
       <p className="mb-4 text-xs text-muted-foreground">{changesCLI ? 'Continue in this tab' : currentCLI}{pendingAccountLabel ? ` · ${pendingAccountLabel}` : ''}</p>
