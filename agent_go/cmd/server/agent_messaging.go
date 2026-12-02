@@ -413,7 +413,10 @@ func messageCallerTeamAgentID(userID string, c triggerLinkCaller) string {
 		return ""
 	}
 	t, err := readCrewTeam(c.Stamp.ID)
-	if err != nil || !t.On || !t.member(userID) || !crewTeamAccountActive(userID) || ownerOfCrewProjectID(t.ProjectID) != t.OwnerID {
+	if err != nil {
+		return onlineProjectTeamAgentID(userID, c.Stamp.ID, c.Chat.Key)
+	}
+	if !t.On || !t.member(userID) || !crewTeamAccountActive(userID) || ownerOfCrewProjectID(t.ProjectID) != t.OwnerID {
 		return ""
 	}
 	a, ok := t.registeredAgent(userID, c.Chat.Key)
@@ -421,6 +424,24 @@ func messageCallerTeamAgentID(userID string, c triggerLinkCaller) string {
 		return ""
 	}
 	return a.ID
+}
+
+// onlineProjectTeamAgentID is the Team agent a chat in an online project is: its row lives in the Team that joined the
+// project (not under the project itself), made by this person for this exact chat. Without it, the agent could not
+// answer in the inbox its maker or a teammate asked it in ("conversation unavailable", live 2 Dec, #5310).
+func onlineProjectTeamAgentID(userID, project, chatKey string) string {
+	maker := crewTeamProjectMakerID(project, userID)
+	for _, t := range crewTeamsJoinedBy(project) {
+		if !crewTeamProjectMakerAllowed(t, project, userID) || !crewTeamAccountActive(userID) {
+			continue
+		}
+		for _, a := range t.Agents {
+			if a.OwnerID == maker && (a.ChatKey == chatKey || a.Tab == chatKey) {
+				return a.ID
+			}
+		}
+	}
+	return ""
 }
 
 // agentReplySendStatus is a send's status in an existing inbox: a plain send there answers the open task (done unless

@@ -280,6 +280,14 @@ func TestCrewTeamOnlineProjectAgentReach(t *testing.T) {
 	if ownTeamAgentByPerson(ann, agentMessageEndpoint{TeamAgentID: ownID, UserID: "ann", Kind: triggerCallerCrew, ID: "other"}) {
 		t.Fatal("a project that joined no Team was sent to Team admission")
 	}
+	// The online agent answers in that inbox as itself: its chat is the Team row, found through the Team that joined the
+	// project (live 2 Dec: the reply was refused with "conversation unavailable").
+	if got := onlineProjectTeamAgentID("ann", "srv", "srv"+codeChatSideMarker+"t2"); got != ownID {
+		t.Fatalf("the online agent's chat is Team agent %q, want its own row", got)
+	}
+	if got := onlineProjectTeamAgentID("carl", "srv", "srv"+codeChatSideMarker+"t2"); got != "" {
+		t.Fatalf("someone else's chat claimed the maker's online agent: %q", got)
+	}
 	if err := writeCrewTeamAgentFixture(team); err != nil {
 		t.Fatal(err)
 	}
