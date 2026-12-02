@@ -920,22 +920,6 @@ func TestApplyStepConfigToAgentConfigForcesCodeExecForCLIProviders(t *testing.T)
 	}
 }
 
-func TestClaudeCodeTransportHelpers(t *testing.T) {
-	stepConfig := agents.NewOrchestratorAgentConfig("step-agent")
-	stepConfig.LLMConfig.Primary.Provider = string(mcpllm.ProviderClaudeCode)
-	forceWorkflowClaudeCodeInteractiveTransport(stepConfig)
-	if stepConfig.ClaudeCodeTransport != "" {
-		t.Fatalf("step ClaudeCodeTransport = %q, want %q", stepConfig.ClaudeCodeTransport, "")
-	}
-
-	chatConfig := agents.NewOrchestratorAgentConfig("workflow-builder-agent")
-	chatConfig.LLMConfig.Primary.Provider = string(mcpllm.ProviderClaudeCode)
-	forceWorkflowClaudeCodeInteractiveTransport(chatConfig)
-	if chatConfig.ClaudeCodeTransport != "" {
-		t.Fatalf("chat ClaudeCodeTransport = %q, want %q", chatConfig.ClaudeCodeTransport, "")
-	}
-}
-
 // TestWorkflowClaudeCodeUsesStructuredTransport pins that Claude Code in a
 // workflow step gets structured JSON like every other CLI provider, and that
 // ClaudeCodeTransport (which only distinguishes tmux variants and has no
@@ -1470,35 +1454,3 @@ func TestStepPromptTextIsCompact(t *testing.T) {
 	}
 }
 
-func TestSelectBackgroundLLMUsesBackgroundConfigInsteadOfPhaseConfig(t *testing.T) {
-	base, err := orchestrator.NewBaseOrchestrator(
-		loggerv2.NewNoop(), nil, orchestrator.OrchestratorTypeWorkflow, "", 0,
-		"", nil, nil, false, &orchestrator.LLMConfig{}, 1, nil, nil, nil,
-	)
-	if err != nil {
-		t.Fatalf("NewBaseOrchestrator returned error: %v", err)
-	}
-	hcpo := &StepBasedWorkflowOrchestrator{
-		BaseOrchestrator: base,
-		presetPhaseLLM: &AgentLLMConfig{
-			Provider: "phase-provider",
-			ModelID:  "phase-model",
-		},
-		presetBackgroundLLM: &AgentLLMConfig{
-			Provider: "pulse-provider",
-			ModelID:  "pulse-model",
-			Options:  map[string]interface{}{"reasoning_effort": "high"},
-		},
-	}
-
-	got := hcpo.selectBackgroundLLM("review agent")
-	if got == nil {
-		t.Fatal("selectBackgroundLLM returned nil")
-	}
-	if got.Primary.Provider != "pulse-provider" || got.Primary.ModelID != "pulse-model" {
-		t.Fatalf("review selected %s/%s, want pulse-provider/pulse-model", got.Primary.Provider, got.Primary.ModelID)
-	}
-	if got.Primary.Options["reasoning_effort"] != "high" {
-		t.Fatalf("review lost Autopilot options: %+v", got.Primary.Options)
-	}
-}

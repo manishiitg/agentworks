@@ -1,26 +1,9 @@
 package step_based_workflow
 
 import (
-	"context"
-	"encoding/json"
 	"fmt"
-	"path/filepath"
 	"strings"
-	"time"
 )
-
-// EnhancedPlanWithMetadata stores enhanced plan with caching metadata
-type EnhancedPlanWithMetadata struct {
-	Plan          *PlanningResponse  `json:"plan"`
-	LastUpdated   time.Time          `json:"last_updated"`
-	LearningFiles []LearningFileInfo `json:"learning_files"`
-}
-
-// LearningFileInfo stores information about a learning file for cache comparison
-type LearningFileInfo struct {
-	Filepath   string    `json:"filepath"`
-	ModifiedAt time.Time `json:"modified_at"`
-}
 
 // validateRoutingStepTyped validates that a routing/branch step has all
 // required fields. Operates on the shared routeSwitchStep interface (see
@@ -142,49 +125,6 @@ func validateStepIDUniqueness(plan *PlanningResponse) error {
 	return nil
 }
 
-// checkExistingPlan checks if a plan.json file already exists in the workspace and returns the parsed plan if found
-// Uses the generic ReadWorkspaceFile function from base orchestrator
-func (hcpo *StepBasedWorkflowOrchestrator) checkExistingPlan(ctx context.Context, planPath string) (bool, *PlanningResponse, error) {
-
-	// Use the generic ReadWorkspaceFile function from base orchestrator
-	planContent, err := hcpo.ReadWorkspaceFile(ctx, planPath)
-	if err != nil {
-		// Check if it's a "file not found" error vs other errors
-		if strings.Contains(err.Error(), "not found") || strings.Contains(err.Error(), "no such file") {
-			return false, nil, nil
-		}
-		// Other errors should be returned
-		return false, nil, fmt.Errorf("failed to check existing plan: %w", err)
-	}
-
-	// Parse JSON content to PlanningResponse
-	var planResponse PlanningResponse
-	if err := json.Unmarshal([]byte(planContent), &planResponse); err != nil {
-		hcpo.GetLogger().Warn(fmt.Sprintf("⚠️ Failed to parse existing plan.json: %v", err))
-		return false, nil, fmt.Errorf("failed to parse plan.json: %w", err)
-	}
-	if err := resolvePlanOrphanStepRefs(&planResponse); err != nil {
-		hcpo.GetLogger().Warn(fmt.Sprintf("⚠️ Failed to resolve orphan step references in existing plan.json: %v", err))
-		return false, nil, fmt.Errorf("failed to resolve orphan step references in plan.json: %w", err)
-	}
-	// checkExistingPlan was previously a parse-only path: it returned
-	// the plan without invoking the existing validator chain that the
-	// fresh-plan write path (writePlanToFile) and the canonical load
-	// path (loadPlanFromFile) both call. This let duplicate step IDs,
-	// dangling routing.next_step_id and ambiguous human-response route
-	// combinations through to LLM execution —
-	// every per-step artifact then collides under the colliding ID
-	// and writes silently clobber prior content. Re-enabling the
-	// validator at this seam catches the violations at plan load.
-	if err := validateLoadedPlanStructure(&planResponse); err != nil {
-		hcpo.GetLogger().Warn(fmt.Sprintf("⚠️ Existing plan failed validation: %v", err))
-		return false, nil, fmt.Errorf("existing plan.json failed validation: %w", err)
-	}
-
-	hcpo.GetLogger().Info(fmt.Sprintf("✅ Found existing plan at %s with %d steps", planPath, len(planResponse.Steps)))
-	return true, &planResponse, nil
-}
-
 func validateLoadedPlanStep(typedStep PlanStepInterface, stepIndex int) error {
 	switch step := typedStep.(type) {
 	case *ScriptedPlanStep:
@@ -254,91 +194,6 @@ func validateLoadedPlanStructureCore(plan *PlanningResponse) error {
 			return fmt.Errorf("orphan_steps[%d] (id=%s): %w", i, step.GetID(), err)
 		}
 	}
-	return nil
-}
-
-// PlanValidationError identifies a plan mutation that was rejected before it
-// could persist an invalid workflow. Callers can use errors.As to distinguish
-// this from storage/transport failures and surface a repairable conflict.
-type PlanValidationError struct {
-	Cause error
-}
-
-func (e *PlanValidationError) Error() string {
-	if e == nil || e.Cause == nil {
-		return "workflow plan validation failed"
-	}
-	return "workflow plan validation failed: " + e.Cause.Error()
-}
-
-func (e *PlanValidationError) Unwrap() error {
-	if e == nil {
-		return nil
-	}
-	return e.Cause
-}
-
-// ValidatePlanStructure validates the exact representation that would be
-// persisted. The JSON round-trip prevents in-memory interface values from
-// bypassing normal plan decoding, and orphan references are resolved before
-// graph validation just as they are during workflow loading.
-func ValidatePlanStructure(plan *PlanningResponse) error {
-	validationJSON, err := json.Marshal(plan)
-	if err != nil {
-		return &PlanValidationError{Cause: fmt.Errorf("failed to marshal plan: %w", err)}
-	}
-	var validationPlan PlanningResponse
-	if err := json.Unmarshal(validationJSON, &validationPlan); err != nil {
-		return &PlanValidationError{Cause: fmt.Errorf("failed to decode plan: %w", err)}
-	}
-	if err := resolvePlanOrphanStepRefs(&validationPlan); err != nil {
-		return &PlanValidationError{Cause: err}
-	}
-	if err := validateLoadedPlanStructure(&validationPlan); err != nil {
-		return &PlanValidationError{Cause: err}
-	}
-	if err := validateRunScopedRouteSources(&validationPlan); err != nil {
-		return &PlanValidationError{Cause: err}
-	}
-	return nil
-}
-
-// validateRunScopedRouteSources prevents a per-run route decision from being
-// mirrored through mutable workflow state. Shared route_source_file values are
-// still supported when they are intentional durable inputs. The unsafe case is
-// narrower: a prior step in the same plan already declares route_selection.json
-// as its output, while the router points at a shared db/assets copy instead of
-// depending on that run-scoped output.
-//
-// This check runs on persisted mutations, not legacy plan loading, so existing
-// workflows remain repairable through the Builder without being made
-// unopenable by a new validator.
-func validateRunScopedRouteSources(plan *PlanningResponse) error {
-	if plan == nil {
-		return nil
-	}
-
-	priorRunScopedProducer := ""
-	for _, step := range plan.Steps {
-		if step == nil {
-			continue
-		}
-
-		if router, ok := step.(routeSwitchStep); ok && priorRunScopedProducer != "" {
-			source := filepath.ToSlash(strings.TrimSpace(router.GetRouteSourceFile()))
-			if filepath.Base(source) == "route_selection.json" && strings.HasPrefix(source, "db/assets/") {
-				return fmt.Errorf(
-					"routing step %q points at shared %q even though prior step %q produces run-scoped route_selection.json; use context_dependencies [\"route_selection.json\"] so parallel runs cannot overwrite one another",
-					router.GetID(), source, priorRunScopedProducer,
-				)
-			}
-		}
-
-		if contextOutputMatchesDependency(step.GetContextOutput().String(), "route_selection.json") {
-			priorRunScopedProducer = step.GetID()
-		}
-	}
-
 	return nil
 }
 
@@ -503,20 +358,3 @@ func populateRuntimeFields(typedStep PlanStepInterface, stepConfigs []StepConfig
 	}
 }
 
-// IsPlanModificationTool checks if a tool name is a plan modification tool.
-// Kept on 2026-09-22: the CheckAndEmitPlanUpdateEvent consumer was removed
-// (never called), but four tests pin this classification as the definition
-// of "plan mutation" (typed edits and routing/branch conversion,
-// agent compat).
-func IsPlanModificationTool(name string) bool {
-	return name == "add_step" || name == "update_step" || name == "manage_step_route" || name == "maintain_plan" || name == "update_scripted_step" || name == "update_routing_step" || name == "update_branch_step" || name == "update_agent_step" || name == "delete_plan_steps" || name == "add_scripted_step" || name == "add_routing_step" || name == "add_branch_step" || name == "add_agent_step" ||
-		name == "update_validation_schema" ||
-		name == "add_agent_route" || name == "update_agent_route" || name == "delete_agent_route" || name == "migrate_workflow_skills" ||
-		name == "convert_routing_branch_step_type"
-}
-
-// IsStepConfigModificationTool checks if a tool name is a step_config modification tool.
-// Kept alongside IsPlanModificationTool (same reason).
-func IsStepConfigModificationTool(name string) bool {
-	return name == "update_step_config_tools"
-}

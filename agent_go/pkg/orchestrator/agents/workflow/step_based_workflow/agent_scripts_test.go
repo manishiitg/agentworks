@@ -37,7 +37,7 @@ func sequenceScriptFixture() (*PlanningResponse, AgentItem) {
 
 func TestSequenceScriptsPlanRoundTripAndInvalidReferences(t *testing.T) {
 	plan, _ := sequenceScriptFixture()
-	if err := ValidatePlanStructure(plan); err != nil {
+	if err := validateLoadedPlanStructure(plan); err != nil {
 		t.Fatal(err)
 	}
 	data, err := json.Marshal(plan)
@@ -53,7 +53,7 @@ func TestSequenceScriptsPlanRoundTripAndInvalidReferences(t *testing.T) {
 		t.Fatalf("script reference lost: %+v", call)
 	}
 	decoded.OrphanSteps = nil // deleting a referenced definition must fail atomically
-	if err := ValidatePlanStructure(&decoded); err == nil {
+	if err := validateLoadedPlanStructure(&decoded); err == nil {
 		t.Fatal("dangling script reference accepted")
 	}
 	for _, tc := range []struct {

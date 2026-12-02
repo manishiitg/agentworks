@@ -359,59 +359,6 @@ func (r *WorkshopStepRegistry) cancelWithNotification(id string, notify func(Wor
 	return snapshot, nil
 }
 
-// CancelAll cancels all running executions and returns their updated snapshots.
-func (r *WorkshopStepRegistry) CancelAll() []WorkshopStepSnapshot {
-	return r.cancelAllWithNotification(nil)
-}
-
-func (r *WorkshopStepRegistry) cancelAllWithNotification(notify func(WorkshopStepSnapshot)) []WorkshopStepSnapshot {
-	r.mu.RLock()
-	executions := make([]*WorkshopStepExecution, 0, len(r.executions))
-	for _, exec := range r.executions {
-		executions = append(executions, exec)
-	}
-	r.mu.RUnlock()
-	cancelled := make([]WorkshopStepSnapshot, 0, len(executions))
-	callbacks := make([]context.CancelFunc, 0, len(executions))
-	for _, exec := range executions {
-		exec.messageSendMu.Lock()
-		exec.mu.Lock()
-		if exec.Status != WorkshopStepRunning || exec.cancel == nil {
-			exec.mu.Unlock()
-			exec.messageSendMu.Unlock()
-			continue
-		}
-		callbacks = append(callbacks, exec.cancel)
-		exec.Status = WorkshopStepCancelled
-		exec.messageTarget = nil
-		exec.cancel = nil
-		exec.mu.Unlock()
-		exec.messageSendMu.Unlock()
-		cancelled = append(cancelled, exec.Snapshot())
-	}
-	// Settle every workshop entry before publishing or unwinding any worker.
-	if notify != nil {
-		for _, exec := range cancelled {
-			notify(exec)
-		}
-	}
-	for _, cancel := range callbacks {
-		cancel()
-	}
-	return cancelled
-}
-
-// ListSnapshots returns read-only snapshots of all tracked executions.
-func (r *WorkshopStepRegistry) ListSnapshots() []WorkshopStepSnapshot {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-	list := make([]WorkshopStepSnapshot, 0, len(r.executions))
-	for _, e := range r.executions {
-		list = append(list, e.Snapshot())
-	}
-	return list
-}
-
 // WorkshopExecutionNotifier is called when workshop step/background executions start and complete.
 // Implemented by the server layer to register executions in bgAgentRegistry so that
 // HasRunningAgents() returns true and the frontend keeps polling for events.
@@ -468,17 +415,6 @@ func executionModeLabel(scripted bool) string {
 	return StepModeAgentic
 }
 
-// findWorkshopStepByID searches all steps (including inner) for a matching ID.
-func findWorkshopStepByID(steps []PlanStepInterface, stepID string) *WorkshopStepInfo {
-	all := collectAllSteps(steps)
-	for _, info := range all {
-		if info.Step.GetID() == stepID {
-			return &info
-		}
-	}
-	return nil
-}
-
 // vaultSecretEnvName is the $SECRET_ name of a selected secret: a Vault secret
 // VLT_<vault>__NAME is used as NAME.
 func vaultSecretEnvName(name string) string {
@@ -506,45 +442,6 @@ func configureWorkshopToolAgentBridgeSession(sessionID string) {
 	}
 	common.PopulateMCPBridgeShortEnv(env)
 	common.SetSessionShellEnv(sessionID, env)
-}
-
-// resolveWorkshopStepID resolves a user-provided step reference to an actual step ID from the plan.
-// Accepts exact IDs, 1-based positions ("1", "step-1", "step1"), and falls back with suggestions.
-// The caller supplies the snapshot appropriate to the query or execution.
-func resolveWorkshopStepID(plan *PlanningResponse, inputID string) (string, error) {
-	if plan == nil || len(plan.Steps) == 0 {
-		return "", fmt.Errorf("no plan loaded")
-	}
-
-	// 1. Exact match (top-level + inner steps)
-	if info := findWorkshopStepByID(plan.Steps, inputID); info != nil {
-		return inputID, nil
-	}
-
-	// 2. Positional match: extract number from "1", "step-1", "step1", "step 1"
-	numStr := inputID
-	for _, prefix := range []string{"step-", "step ", "step"} {
-		if strings.HasPrefix(strings.ToLower(inputID), prefix) {
-			numStr = inputID[len(prefix):]
-			break
-		}
-	}
-	var pos int
-	if _, err := fmt.Sscanf(strings.TrimSpace(numStr), "%d", &pos); err == nil && pos >= 1 && pos <= len(plan.Steps) {
-		return plan.Steps[pos-1].GetID(), nil
-	}
-
-	// 3. Not found — return valid IDs for helpful error message
-	allSteps := collectAllSteps(plan.Steps)
-	ids := make([]string, 0, len(allSteps))
-	for _, info := range allSteps {
-		label := fmt.Sprintf("%q (step %d)", info.Step.GetID(), info.TopIndex)
-		if info.TopIndex <= 0 {
-			label = fmt.Sprintf("%q (inner, parent=%s, location=%s)", info.Step.GetID(), info.ParentID, info.NestedLocation)
-		}
-		ids = append(ids, label)
-	}
-	return "", fmt.Errorf("step %q not found in plan. Valid IDs: %s", inputID, strings.Join(ids, ", "))
 }
 
 // notifySecretsAttached hands the attached secrets that have a value, and the

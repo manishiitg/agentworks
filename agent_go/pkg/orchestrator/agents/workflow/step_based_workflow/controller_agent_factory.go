@@ -20,7 +20,6 @@ import (
 	"github.com/manishiitg/coding-agent-loop/workspace/security"
 	mcpagent "github.com/manishiitg/mcpagent/agent"
 	"github.com/manishiitg/mcpagent/agent/codeexec"
-	mcpllm "github.com/manishiitg/mcpagent/llm"
 	loggerv2 "github.com/manishiitg/mcpagent/logger/v2"
 	"github.com/manishiitg/mcpagent/mcpclient"
 	"github.com/manishiitg/mcpagent/observability"
@@ -38,14 +37,6 @@ func normalizeServerNames(servers []string) []string {
 		return []string{mcpclient.NoServers}
 	}
 	return servers
-}
-
-// forceWorkflowClaudeCodeInteractiveTransport clears per-agent overrides so Claude
-// uses the server's CLAUDE_CODE_TRANSPORT selection (SDK by default).
-func forceWorkflowClaudeCodeInteractiveTransport(config *agents.OrchestratorAgentConfig) {
-	if workflowAgentConfigUsesClaudeCode(config) {
-		config.ClaudeCodeTransport = "" // Inherit CLAUDE_CODE_TRANSPORT; default is SDK.
-	}
 }
 
 // applyWorkflowTransportToAgentConfig sets the coding-agent CLI transport for a
@@ -102,17 +93,6 @@ func (hcpo *StepBasedWorkflowOrchestrator) publishWorkflowTransportContext(effec
 	if rich.ExecutionMode != "" || rich.Transport != "" {
 		cab.MergeRichStepContext(rich)
 	}
-}
-
-func workflowAgentConfigUsesClaudeCode(config *agents.OrchestratorAgentConfig) bool {
-	if config == nil {
-		return false
-	}
-	if config.LLMConfig.Primary.Provider == string(mcpllm.ProviderClaudeCode) {
-		return true
-	}
-
-	return false
 }
 
 // filterServersByWorkflow intersects stepServers with workflowServers so that the
@@ -1010,41 +990,6 @@ func (hcpo *StepBasedWorkflowOrchestrator) configureSubAgentSessionGuard(session
 		"🔒 Sub-agent session %q (%s/%s) — cwd=%q folder guard set at session level Read=%v Write=%v",
 		sessionID, agentKind, stepID, workingDir, readPaths, writePaths,
 	))
-}
-
-func (hcpo *StepBasedWorkflowOrchestrator) selectPhaseLLM(agentPurpose string) *orchestrator.LLMConfig {
-	if hcpo.presetPhaseLLM == nil || hcpo.presetPhaseLLM.Provider == "" || hcpo.presetPhaseLLM.ModelID == "" {
-		hcpo.GetLogger().Warn(fmt.Sprintf("selectPhaseLLM: no valid phase LLM configured for %s", agentPurpose))
-		return nil
-	}
-	hcpo.GetLogger().Info(fmt.Sprintf("🔧 Using phase LLM for %s: %s/%s",
-		agentPurpose, hcpo.presetPhaseLLM.Provider, hcpo.presetPhaseLLM.ModelID))
-	return &orchestrator.LLMConfig{
-		Primary: orchestrator.LLMModel{
-			Provider:     hcpo.presetPhaseLLM.Provider,
-			ModelID:      hcpo.presetPhaseLLM.ModelID,
-			Options:      hcpo.presetPhaseLLM.Options,
-			ConnectionID: hcpo.presetPhaseLLM.ConnectionID,
-		},
-		APIKeys: hcpo.GetAPIKeys(),
-	}
-}
-
-func (hcpo *StepBasedWorkflowOrchestrator) selectBackgroundLLM(agentPurpose string) *orchestrator.LLMConfig {
-	if hcpo.presetBackgroundLLM == nil || hcpo.presetBackgroundLLM.Provider == "" || hcpo.presetBackgroundLLM.ModelID == "" {
-		return hcpo.selectPhaseLLM(agentPurpose)
-	}
-	hcpo.GetLogger().Info(fmt.Sprintf("🔧 Using AgentWorks LLM for %s: %s/%s",
-		agentPurpose, hcpo.presetBackgroundLLM.Provider, hcpo.presetBackgroundLLM.ModelID))
-	return &orchestrator.LLMConfig{
-		Primary: orchestrator.LLMModel{
-			Provider:     hcpo.presetBackgroundLLM.Provider,
-			ModelID:      hcpo.presetBackgroundLLM.ModelID,
-			Options:      hcpo.presetBackgroundLLM.Options,
-			ConnectionID: hcpo.presetBackgroundLLM.ConnectionID,
-		},
-		APIKeys: hcpo.GetAPIKeys(),
-	}
 }
 
 // applyPostSetupToAgent applies post-setup configuration to an agent after base factory setup

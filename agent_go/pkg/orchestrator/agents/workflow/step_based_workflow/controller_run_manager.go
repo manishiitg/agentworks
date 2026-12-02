@@ -8,10 +8,6 @@ import (
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/workflowtypes"
 )
 
-const (
-	defaultRunRetentionCount = 10
-)
-
 // prepareCurrentRun allocates one run identity or continues a server-authorized
 // existing run. Input labels never determine its folder.
 func (hcpo *StepBasedWorkflowOrchestrator) prepareCurrentRun(ctx context.Context, workspacePath string) (string, error) {
@@ -50,31 +46,6 @@ func (hcpo *StepBasedWorkflowOrchestrator) prepareCurrentRun(ctx context.Context
 		opts.SelectedRunFolder = folder
 	}
 	return folder, hcpo.createRunFolderStructure(ctx, filepath.Join(workspacePath, "runs", folder))
-}
-
-// workspaceFileExists checks if a file or directory exists in the workspace
-func (hcpo *StepBasedWorkflowOrchestrator) workspaceFileExists(ctx context.Context, path string) bool {
-	// Try to read the path directly (for files)
-	_, err := hcpo.ReadWorkspaceFile(ctx, path)
-	if err == nil {
-		return true
-	}
-
-	// Check if it exists by listing parent directory (for both files and directories)
-	parent := filepath.Dir(path)
-	filename := filepath.Base(path)
-
-	// List files and directories in parent using BaseOrchestrator method
-	items, err := hcpo.BaseOrchestrator.ListWorkspaceFiles(ctx, parent)
-	if err == nil {
-		for _, item := range items {
-			if item == filename {
-				return true
-			}
-		}
-	}
-
-	return false
 }
 
 // listRunFolders lists existing run folder names
@@ -160,94 +131,3 @@ func (hcpo *StepBasedWorkflowOrchestrator) createRunFolderStructure(ctx context.
 	return nil
 }
 
-// determineRunFolderForCleanup determines which run folder will be used (if any) without creating it.
-// Always returns iteration-0 since that is the only folder workflows run in.
-func (hcpo *StepBasedWorkflowOrchestrator) determineRunFolderForCleanup(ctx context.Context, workspacePath string) (string, bool, error) {
-	runsPath := fmt.Sprintf("%s/runs", workspacePath)
-	iteration0Path := fmt.Sprintf("%s/iteration-0", runsPath)
-
-	if hcpo.workspaceFileExists(ctx, iteration0Path) {
-		return "iteration-0", true, nil
-	}
-	// iteration-0 doesn't exist yet — nothing to clean
-	return "", false, nil
-}
-
-// shouldAskDeleteOldProgress determines if we should ask the "Delete old progress" question
-// Returns true only when we're reusing an existing folder that might have old progress
-func (hcpo *StepBasedWorkflowOrchestrator) shouldAskDeleteOldProgress(ctx context.Context, workspacePath string) bool {
-	_, shouldClean, err := hcpo.determineRunFolderForCleanup(ctx, workspacePath)
-	if err != nil {
-		hcpo.GetLogger().Warn(fmt.Sprintf("⚠️ Failed to determine run folder for cleanup check: %v, defaulting to ask question", err))
-		return true // Default to asking if we can't determine
-	}
-	return shouldClean
-}
-
-// cleanupExecutionArtifactsForFreshStart cleans execution and validation artifacts in the current run slot.
-// This handles both new runs folder structure and old structure for backward compatibility.
-func (hcpo *StepBasedWorkflowOrchestrator) cleanupExecutionArtifactsForFreshStart(ctx context.Context, workspacePath string) {
-	hcpo.GetLogger().Info("🧹 Starting cleanup of execution artifacts for fresh start")
-
-	// Check if a specific run folder was already selected (from frontend or earlier resolution)
-	var runFolderName string
-	var shouldCleanSpecificFolder bool
-
-	if hcpo.selectedRunFolder != "" {
-		// Use the already-selected run folder (from frontend options)
-		runFolderName = hcpo.selectedRunFolder
-		shouldCleanSpecificFolder = true
-		hcpo.GetLogger().Info(fmt.Sprintf("📁 Using already-selected run folder for cleanup: %s", runFolderName))
-	} else {
-		// Determine which run folder will be used (if any)
-		var err error
-		runFolderName, shouldCleanSpecificFolder, err = hcpo.determineRunFolderForCleanup(ctx, workspacePath)
-		if err != nil {
-			hcpo.GetLogger().Warn(fmt.Sprintf("⚠️ Failed to determine run folder for cleanup: %v, will only clean old structure", err))
-			shouldCleanSpecificFolder = false
-		}
-	}
-
-	// Clean specific run folder if we're reusing it
-	if shouldCleanSpecificFolder && runFolderName != "" {
-		hcpo.GetLogger().Info(fmt.Sprintf("📁 Cleaning specific run folder: %s", runFolderName))
-		runFolderPath := fmt.Sprintf("%s/runs/%s", workspacePath, runFolderName)
-
-		// Clean execution directory in run folder (this will recursively delete all step-* subdirectories)
-		executionDir := fmt.Sprintf("%s/execution", runFolderPath)
-		if err := hcpo.CleanupDirectory(ctx, executionDir, "execution"); err != nil {
-			hcpo.GetLogger().Warn(fmt.Sprintf("⚠️ Failed to cleanup execution directory in run folder: %v", err))
-		} else {
-			hcpo.GetLogger().Info(fmt.Sprintf("🗑️ Cleaned up execution directory in run folder: %s (including all step-* subdirectories)", executionDir))
-		}
-		// Also clean logs directory in run folder
-		logsDir := fmt.Sprintf("%s/logs", runFolderPath)
-		if err := hcpo.CleanupDirectory(ctx, logsDir, "logs"); err != nil {
-			hcpo.GetLogger().Warn(fmt.Sprintf("⚠️ Failed to cleanup logs directory in run folder: %v", err))
-		} else {
-			hcpo.GetLogger().Info(fmt.Sprintf("🗑️ Cleaned up logs directory in run folder: %s", logsDir))
-		}
-	} else {
-		hcpo.GetLogger().Info(fmt.Sprintf("📁 No specific run folder to clean (will create new folder or use new structure)"))
-	}
-
-	// Always clean old structure for backward compatibility
-	hcpo.GetLogger().Info(fmt.Sprintf("🧹 Cleaning old structure for backward compatibility"))
-
-	// Clean old execution directory
-	oldExecutionDir := fmt.Sprintf("%s/execution", workspacePath)
-	if err := hcpo.CleanupDirectory(ctx, oldExecutionDir, "execution"); err != nil {
-		hcpo.GetLogger().Warn(fmt.Sprintf("⚠️ Failed to cleanup old execution directory: %v", err))
-	} else {
-		hcpo.GetLogger().Info(fmt.Sprintf("🗑️ Cleaned up old execution directory: %s", oldExecutionDir))
-	}
-	// Also clean old logs directory
-	oldLogsDir := fmt.Sprintf("%s/logs", workspacePath)
-	if err := hcpo.CleanupDirectory(ctx, oldLogsDir, "logs"); err != nil {
-		hcpo.GetLogger().Warn(fmt.Sprintf("⚠️ Failed to cleanup old logs directory: %v", err))
-	} else {
-		hcpo.GetLogger().Info(fmt.Sprintf("🗑️ Cleaned up old logs directory: %s", oldLogsDir))
-	}
-
-	hcpo.GetLogger().Info(fmt.Sprintf("✅ Completed cleanup of execution artifacts for fresh start"))
-}

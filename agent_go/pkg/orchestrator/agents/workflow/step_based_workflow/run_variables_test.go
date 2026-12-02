@@ -6,22 +6,6 @@ import (
 	"testing"
 )
 
-// run_full_workflow variables must be declared: a typo must not become a
-// silently ignored value.
-func TestUndeclaredRunVariables(t *testing.T) {
-	manifest := &VariablesManifest{Variables: []Variable{{Name: "PR_NUMBER"}, {Name: "GITHUB_REPO"}}}
-	if problem := undeclaredRunVariables(manifest, map[string]string{"PR_NUMBER": "149"}); problem != "" {
-		t.Fatalf("declared variable refused: %s", problem)
-	}
-	problem := undeclaredRunVariables(manifest, map[string]string{"PR_NUBMER": "149"})
-	if !strings.Contains(problem, "PR_NUBMER") || !strings.Contains(problem, "GITHUB_REPO, PR_NUMBER") {
-		t.Fatalf("unknown variable not reported with the declared names: %q", problem)
-	}
-	if undeclaredRunVariables(nil, map[string]string{"X": "1"}) == "" {
-		t.Fatal("no manifest: every variable is undeclared")
-	}
-}
-
 // PLAT-746-265: presets are values only. Explicit empty strings override
 // defaults, and unknown inputs/credentials fail before any step is launched.
 func TestSavedInputPrecedenceAndNoAutomaticSelection(t *testing.T) {
