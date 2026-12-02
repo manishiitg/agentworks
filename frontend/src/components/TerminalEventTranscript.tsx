@@ -1835,7 +1835,7 @@ const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { re
         data={listData}
         components={transcriptComponents}
         context={historyContext}
-        className={`min-h-0 flex-1 [overflow-anchor:none] ${searchable ? '[scrollbar-width:none] [&::-webkit-scrollbar]:hidden' : 'custom-scrollbar'}`}
+        className={`min-h-0 flex-1 [overflow-anchor:none] ${searchable ? 'no-scrollbar' : 'custom-scrollbar'}`}
         style={scroll.positioned ? undefined : { visibility: 'hidden' }}
         scrollerRef={handleScrollerRef}
         rangeChanged={showTurnRail ? handleRangeChanged : undefined}

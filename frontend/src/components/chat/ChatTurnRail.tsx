@@ -194,7 +194,7 @@ export const ChatTurnRail = memo(function ChatTurnRail({
 
         <div
           ref={listRef}
-          className={`flex flex-col items-start gap-1.5 overflow-y-auto overflow-x-visible py-2 pl-0.5 pr-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden ${scrollableCluster ? '[mask-image:linear-gradient(to_bottom,transparent,black_12px,black_calc(100%-12px),transparent)]' : ''}`}
+          className={`no-scrollbar flex flex-col items-start gap-1.5 overflow-y-auto overflow-x-visible py-2 pl-0.5 pr-0.5 ${scrollableCluster ? '[mask-image:linear-gradient(to_bottom,transparent,black_12px,black_calc(100%-12px),transparent)]' : ''}`}
         >
           {turns.map((turn, index) => {
             const isVisible = visibleTurns.has(index)

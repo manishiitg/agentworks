@@ -306,7 +306,7 @@ function ProjectMenu({ children, top, projects, directory }: ProjectMenuProps & 
       }))
       .filter(group => group.projects.length > 0)
     return <div className="flex min-h-0 flex-1 flex-col" aria-label="Connected work">
-      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-2 pb-3" data-sidebar-project-scroll onPointerDownCapture={() => markSidebarInteraction()}>
+      <div className="no-scrollbar flex min-h-0 flex-1 flex-col overflow-y-auto px-2 pb-3" data-sidebar-project-scroll onPointerDownCapture={() => markSidebarInteraction()}>
         {top}
         {sidebarMode === 'threads' ? (
           <SidebarThreadsView projects={threadProjects} scope={historyScope} switchControl={switchToProjects} />
