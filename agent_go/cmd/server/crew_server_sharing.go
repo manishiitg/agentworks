@@ -317,7 +317,7 @@ func crewServerTeamTabFor(ctx context.Context, t crewTeam, viewer string, setups
 		return
 	}
 	pairNow := time.Now().UTC()
-	out.PairRequests = t.pendingPairRequestsForOwner(viewer, pairNow)
+	out.PairRequests = append(t.pendingPairRequestsForOwner(viewer, pairNow), crewJoinedPairRequestsForMaker(t.ProjectID, viewer, t, pairNow)...)
 	for _, tab := range tabs {
 		if tab.OwnerID == viewer || hiddenFromTabStrip(tab.Record.ConversationKey) || crewFunctionTabKey(tab.Record.ConversationKey) {
 			continue

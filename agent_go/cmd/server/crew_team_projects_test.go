@@ -355,6 +355,24 @@ func TestCrewTeamOnlineProjectAgentReach(t *testing.T) {
 	if saved, err := readCrewTeam("mac"); err != nil || !saved.Agents[id].InTeam || saved.AgentDefaults[made] == crewShareOnlyMe { // new agents start in the Team by default (owner, 1 Dec): only Only me is saved
 		t.Fatalf("share-all or the new-agent default was not saved: err=%v", err)
 	}
+	// Live 2 Dec: a teammate's Pair request on an online agent reached no one, as its maker (bob) is not in the Team.
+	// The maker sees it in their project and answers it on the Team; nobody else can.
+	if _, _, _, err := mutateCrewTeamPairRequest(ctx, "mac", "ann", crewPairRequestInput{Action: "request", AgentID: id}); err != nil {
+		t.Fatalf("a teammate's Pair request on the online agent: %v", err)
+	}
+	reqs := crewJoinedPairRequestsForMaker("srv", "bob", crewTeam{}, time.Now().UTC())
+	if len(reqs) != 1 || reqs[0].AgentID != id {
+		t.Fatalf("the maker's project shows %d Pair requests, want the teammate's one", len(reqs))
+	}
+	if _, ok := crewJoinedTeamWithPairRequest("srv", "carl", reqs[0].ID); ok {
+		t.Fatal("someone who did not make the agent answered its Pair request")
+	}
+	if _, _, _, err := mutateCrewTeamPairRequest(ctx, "srv", "bob", crewPairRequestInput{Action: "approve", RequestID: reqs[0].ID}); err != nil {
+		t.Fatalf("the maker could not approve from their project: %v", err)
+	}
+	if saved, err := readCrewTeam("mac"); err != nil || !saved.pairAllows(id, "ann", time.Now().UTC()) {
+		t.Fatalf("approving did not start Pair for the teammate on the Team: err=%v", err)
+	}
 	// #4087: a Team member's own ask to an agent of an online project the Team uses is their User turn there (not Run);
 	// outsiders and Run turns stay Run.
 	dest := agentMessageEndpoint{ID: "srv", TeamAgentID: id}
