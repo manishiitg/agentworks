@@ -49,9 +49,8 @@ export function isOpenableTerminalLink(uri: string): boolean {
   }
 }
 
-// Terminal tabs: a person has at most SHELL_MAX_TABS terminals per Code (the server refuses any other tab number).
-// Tab numbers are 1..SHELL_MAX_TABS; tab 1 is the shell a single terminal always had.
-export const SHELL_MAX_TABS = 3
+// Terminal tabs: a person may open any number of terminals per project (no cap). Tab numbers are whole numbers
+// from 1 up; tab 1 is the shell a single terminal always had.
 export const SHELL_TABS_KEY_PREFIX = 'code_terminal_tabs:'
 
 export type ShellTabs = { tabs: number[]; active: number }
@@ -65,7 +64,7 @@ export function readShellTabs(projectId: string, storage: Pick<Storage, 'getItem
     if (!raw) return DEFAULT_TABS
     const parsed = JSON.parse(raw) as Partial<ShellTabs>
     const tabs = Array.from(new Set((Array.isArray(parsed.tabs) ? parsed.tabs : [])
-      .filter((tab): tab is number => Number.isInteger(tab) && tab >= 1 && tab <= SHELL_MAX_TABS))).sort((a, b) => a - b)
+      .filter((tab): tab is number => Number.isInteger(tab) && tab >= 1))).sort((a, b) => a - b)
     if (!tabs.length) return DEFAULT_TABS
     const active = typeof parsed.active === 'number' && tabs.includes(parsed.active) ? parsed.active : tabs[0]
     return { tabs, active }
@@ -78,10 +77,11 @@ export function writeShellTabs(projectId: string, value: ShellTabs, storage: Pic
   try { storage?.setItem(SHELL_TABS_KEY_PREFIX + projectId, JSON.stringify(value)) } catch { /* private window */ }
 }
 
-/** The lowest free tab number, or null when all SHELL_MAX_TABS are open. */
-export function nextShellTab(tabs: number[]): number | null {
-  for (let tab = 1; tab <= SHELL_MAX_TABS; tab += 1) if (!tabs.includes(tab)) return tab
-  return null
+/** The lowest free tab number; there is always one. */
+export function nextShellTab(tabs: number[]): number {
+  let tab = 1
+  while (tabs.includes(tab)) tab += 1
+  return tab
 }
 
 /** The tabs after closing `tab`, and which one becomes active (its left neighbour, else the first). The last tab stays. */

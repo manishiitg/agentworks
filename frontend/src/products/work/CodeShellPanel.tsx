@@ -18,7 +18,6 @@ import { isTerminalPasteShortcut } from '../../utils/interactiveXterm'
 import { RAW_XTERM_FONT_FAMILY, RAW_XTERM_FONT_SIZE, RAW_XTERM_THEMES, SHELL_THEME_KEY, SHELL_THEME_LABELS, nextShellTheme, readShellTheme, shellTheme, type ShellThemeName } from './codeShellTheme'
 import {
   SHELL_FONT_SIZE_KEY,
-  SHELL_MAX_TABS,
   SHELL_RECONNECT_ATTEMPTS,
   clampShellFontSize,
   closeShellTab,
@@ -58,7 +57,7 @@ const toolbarButton = 'inline-flex h-6 w-6 items-center justify-center rounded t
 // (see the decisions log, 2026-10-03). It looks like the coding-tool terminals (same theme and font) and adds the usual comforts:
 // clickable links, search (Ctrl/Cmd+F), copy and paste, font size, fullscreen, and a quiet reconnect. It keeps running while the panel
 // is closed and stops after 30 idle minutes, on Stop, or when the Code is deleted.
-// Up to SHELL_MAX_TABS terminals per Code, each its own shell (same sandbox, same home). The tab strip sits above the active one;
+// Any number of terminals per project, each its own shell (same sandbox, same home). The tab strip sits above the active one;
 // the others stay connected while hidden, so switching back keeps their output. The open tabs are remembered per Code.
 export function CodeShellPanel({ projectId, chatContextTabId }: { projectId: string; chatContextTabId?: string }) {
   const { profileId } = useProjectProduct()
@@ -68,9 +67,8 @@ export function CodeShellPanel({ projectId, chatContextTabId }: { projectId: str
     setState(next)
     writeShellTabs(projectId, next, storage())
   }, [projectId])
-  const free = nextShellTab(state.tabs)
   const addTab = () => {
-    if (free == null) return
+    const free = nextShellTab(state.tabs)
     update({ tabs: [...state.tabs, free].sort((a, b) => a - b), active: free })
   }
   const closeTab = (tab: number) => {
@@ -86,7 +84,7 @@ export function CodeShellPanel({ projectId, chatContextTabId }: { projectId: str
     if (wanted && state.tabs.includes(wanted)) update({ ...state, active: wanted })
   }
   const tabStrip = (
-    <div className="flex min-w-0 items-center gap-0.5" role="tablist" aria-label="Terminals">
+    <div className="flex min-w-0 items-center gap-0.5 overflow-x-auto" role="tablist" aria-label="Terminals">
       {state.tabs.map(tab => {
         const selected = tab === state.active
         return (
@@ -102,7 +100,7 @@ export function CodeShellPanel({ projectId, chatContextTabId }: { projectId: str
           </div>
         )
       })}
-      <button type="button" onClick={addTab} disabled={free == null} className={toolbarButton} title={free == null ? `At most ${SHELL_MAX_TABS} terminals per Code` : `New terminal (${shellShortcutLabel('newTab', IS_MAC)})`} aria-label="New terminal" data-testid="code-shell-new-tab">
+      <button type="button" onClick={addTab} className={toolbarButton} title={`New terminal (${shellShortcutLabel('newTab', IS_MAC)})`} aria-label="New terminal" data-testid="code-shell-new-tab">
         <Plus className="h-3.5 w-3.5" />
       </button>
     </div>

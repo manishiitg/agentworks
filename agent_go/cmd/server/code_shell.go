@@ -63,10 +63,10 @@ var codeShellReaperOnce sync.Once
 // real shells.
 var codeShellSweepOnStart = true
 
-// codeShellMaxTabs is how many terminals one person can have open in one Code (user decision 2026-10-03).
-const codeShellMaxTabs = 3
+// A person may open any number of terminals in one project (owner decision 2026-12-02, #5388; replaces the
+// 2026-10-03 cap of three). Each positive tab number is its own shell.
 
-// codeShellID names one person's shell of one Code in terminal tab `tab` (1..codeShellMaxTabs; the workspace
+// codeShellID names one person's shell of one Code in terminal tab `tab` (any tab >= 1; the workspace
 // allows ^[a-z0-9][a-z0-9-]{0,47}$). Tab 1 keeps the id a single terminal always had, so a shell running
 // before tabs existed is tab 1.
 func codeShellID(ownerID, projectID, userID string, tab int) string {
@@ -78,15 +78,15 @@ func codeShellID(ownerID, projectID, userID string, tab int) string {
 	return "code-" + hex.EncodeToString(sum[:])[:32]
 }
 
-// codeShellTab reads the terminal tab a request is about: none or "1" is tab 1, else 2..codeShellMaxTabs.
-// Anything else is refused, which is what caps a person at codeShellMaxTabs shells per Code.
+// codeShellTab reads the terminal tab a request is about: none is tab 1, else any whole number from 1 up.
+// There is no upper limit; only a malformed or non-positive tab is refused.
 func codeShellTab(r *http.Request) (int, bool) {
 	raw := strings.TrimSpace(r.URL.Query().Get("tab"))
 	if raw == "" {
 		return 1, true
 	}
 	tab, err := strconv.Atoi(raw)
-	if err != nil || tab < 1 || tab > codeShellMaxTabs {
+	if err != nil || tab < 1 {
 		return 0, false
 	}
 	return tab, true
@@ -142,7 +142,8 @@ func (api *StreamingAPI) codeShellTargetFull(r *http.Request) (userID, shellID, 
 	claims := GetUserFromContext(r.Context())
 	tab, validTab := codeShellTab(r)
 	if !validTab {
-		return "", "", "", "", "", http.StatusBadRequest, fmt.Sprintf("a project has at most %d terminals (tab 1 to %d)", codeShellMaxTabs, codeShellMaxTabs)
+		log.Printf("[CODE_SHELL] event=tab_refused project=%s reason=invalid_tab tab=%q", strings.TrimSpace(mux.Vars(r)["project_id"]), r.URL.Query().Get("tab"))
+		return "", "", "", "", "", http.StatusBadRequest, "Choose a terminal tab number of 1 or more."
 	}
 	projectID = strings.TrimSpace(mux.Vars(r)["project_id"])
 	if claims == nil || strings.TrimSpace(claims.UserID) == "" || projectID == "" || api == nil || api.agentProfiles == nil {
@@ -282,7 +283,10 @@ func (api *StreamingAPI) handleCodeShellStream(w http.ResponseWriter, r *http.Re
 	cols, rows := liveAttachInitialSize(r)
 	// Tracked before it starts, so a failed start or upgrade never leaves an
 	// untracked shell: the idle reaper stops it.
-	codeShellTrack(shellID, ownerID, projectID, userID)
+	if added, open := codeShellTrack(shellID, ownerID, projectID, userID); added {
+		tab, _ := codeShellTab(r)
+		log.Printf("[CODE_SHELL] event=tab_opened owner=%s project=%s user=%s tab=%d shell=%s open_terminals=%d limit=none", ownerID, projectID, userID, tab, shellID, open)
+	}
 	workDir, e := codeShellWorkDir(r.Context(), root)
 	if e != nil {
 		http.Error(w, "Publication status unavailable; try again.", 503)
@@ -491,16 +495,25 @@ func (api *StreamingAPI) handleCodeShellStop(w http.ResponseWriter, r *http.Requ
 	writeAgentProfileJSON(w, http.StatusOK, map[string]interface{}{"stopped": true})
 }
 
-func codeShellTrack(shellID, ownerID, projectID, userID string) {
+// codeShellTrack records a person's shell and reports whether it is new and how many shells that person now
+// has in the project (no cap; the count is only logged).
+func codeShellTrack(shellID, ownerID, projectID, userID string) (added bool, open int) {
 	codeShells.Lock()
 	defer codeShells.Unlock()
 	state := codeShells.byID[shellID]
 	if state == nil {
 		state = &codeShellState{}
 		codeShells.byID[shellID] = state
+		added = true
 	}
 	state.ownerID, state.projectID, state.userID = ownerID, projectID, userID
 	state.lastSeen = time.Now()
+	for _, other := range codeShells.byID {
+		if other.ownerID == ownerID && other.projectID == projectID && other.userID == userID {
+			open++
+		}
+	}
+	return added, open
 }
 
 func codeShellConn(shellID string, conn *websocket.Conn, open bool) {

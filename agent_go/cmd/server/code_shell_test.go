@@ -114,8 +114,8 @@ func TestRevokedCodeShellsAreStoppedAndClosed(t *testing.T) {
 // The test binary must never stop a developer's real Code shells.
 func init() { codeShellSweepOnStart = false }
 
-// A person has at most three terminals per Code. Tab 1 is the shell a single terminal always had, so one running
-// before tabs existed carries over; tabs 2 and 3 are separate shells; anything else is refused.
+// A person may open any number of terminals in a project (owner decision 2026-12-02, #5388). Tab 1 is the shell a
+// single terminal always had; every higher tab is its own shell; only a malformed or non-positive tab is refused.
 func TestCodeShellTabs(t *testing.T) {
 	legacy := func(ownerID, projectID, userID string) string {
 		sum := sha256.Sum256([]byte(ownerID + "\x00" + projectID + "\x00" + userID))
@@ -125,20 +125,20 @@ func TestCodeShellTabs(t *testing.T) {
 		t.Fatalf("tab 1 must keep the pre-tab shell id: %s", got)
 	}
 	seen := map[string]bool{}
-	for tab := 1; tab <= codeShellMaxTabs; tab++ {
+	for tab := 1; tab <= 50; tab++ {
 		id := codeShellID("o", "p", "u", tab)
 		if seen[id] || !regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,47}$`).MatchString(id) {
 			t.Fatalf("tab %d id %q is reused or not a valid workspace shell id", tab, id)
 		}
 		seen[id] = true
 	}
-	for raw, want := range map[string]int{"": 1, "1": 1, "2": 2, "3": 3} {
+	for raw, want := range map[string]int{"": 1, "1": 1, "2": 2, "4": 4, "99": 99} {
 		r := httptest.NewRequest(http.MethodGet, "/x?tab="+raw, nil)
 		if got, ok := codeShellTab(r); !ok || got != want {
 			t.Errorf("tab=%q -> %d,%v want %d", raw, got, ok, want)
 		}
 	}
-	for _, raw := range []string{"0", "4", "-1", "x", "2.5", "99"} {
+	for _, raw := range []string{"0", "-1", "x", "2.5"} {
 		if _, ok := codeShellTab(httptest.NewRequest(http.MethodGet, "/x?tab="+raw, nil)); ok {
 			t.Errorf("tab=%q must be refused", raw)
 		}
