@@ -64,7 +64,7 @@ func (api *StreamingAPI) registerCrewTeamChatTool(reg definitionToolRegistrar, g
 		"into_this_project": map[string]any{"type": "boolean", "description": "accept on this Mac: link the invite to this project instead of making a new one; the Team's shared folders sync into its folder and its existing agents stay Only me."},
 		"project":           map[string]any{"type": "string", "description": "Team project_id returned by status; defaults to this project's team."},
 		"project_id":        map[string]any{"type": "string", "description": "project_remove: the online project's ID, to take it out of this Team (on the Mac, from server_project_files action=projects)."},
-		"path":              map[string]any{"type": "string"}, "revision": map[string]any{"type": "integer"}, "offset": map[string]any{"type": "integer", "description": "files: where the page starts (next_offset from the previous reply)."}, "left": map[string]any{"type": "integer"}, "right": map[string]any{"type": "integer"}, "winning_revision": map[string]any{"type": "integer"}, "clash_id": map[string]any{"type": "string", "description": "resolve: the clash's id from clashes."},
+		"path":              map[string]any{"type": "string"}, "revision": map[string]any{"type": "integer"}, "offset": map[string]any{"type": "integer", "description": "files and recent: where the page starts (next_offset from the previous reply)."}, "left": map[string]any{"type": "integer"}, "right": map[string]any{"type": "integer"}, "winning_revision": map[string]any{"type": "integer"}, "clash_id": map[string]any{"type": "string", "description": "resolve: the clash's id from clashes."},
 		"folders": map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
 		"folder":  map[string]any{"type": "string", "description": "One folder; the same complete selection as folders=[folder]."}, "people": map[string]any{"type": "array", "items": map[string]any{"type": "object", "properties": map[string]any{"user_id": map[string]any{"type": "string"}}, "required": []string{"user_id"}}},
 		"keep": map[string]any{"type": "string", "description": "resolve: current, other or revision:N."}, "content": map[string]any{"type": "string", "description": "save_file: the file's text. resolve: the merged text to save instead of keep."}, "base": map[string]any{"type": "string", "description": "Last hash from files; empty for a new file."},
@@ -591,6 +591,12 @@ func (api *StreamingAPI) registerCrewTeamChatTool(reg definitionToolRegistrar, g
 			if data, err = crewTeamFilesPage(data, q.Get("path"), listIntArg(args, "offset")); err != nil {
 				return "", err
 			}
+		}
+		switch action {
+		case "agents":
+			data = crewTeamChatAgents(data)
+		case "recent":
+			data = crewTeamChatRecent(data, listIntArg(args, "offset"))
 		}
 		if len(data) > limit {
 			return "", fmt.Errorf("This file is too large for chat. Open it in the team's Files panel")

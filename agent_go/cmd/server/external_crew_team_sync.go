@@ -122,11 +122,19 @@ func (api *StreamingAPI) externalCrewTeamSyncCall(w http.ResponseWriter, r *http
 				externalError(w, http.StatusConflict, "team_unavailable", err.Error())
 				return
 			}
-			externalJSON(w, result)
+			externalJSON(w, json.RawMessage(crewTeamChatAgents(result)))
 			return
 		}
 		req := httptest.NewRequest(http.MethodGet, "/api/crew-teams/"+url.PathEscape(project)+"/tab", nil)
-		api.handleCrewTeamTab(w, mux.SetURLVars(req.WithContext(context.WithValue(r.Context(), UserContextKey, claims)), map[string]string{"project": project}))
+		rec := httptest.NewRecorder()
+		api.handleCrewTeamTab(rec, mux.SetURLVars(req.WithContext(context.WithValue(r.Context(), UserContextKey, claims)), map[string]string{"project": project}))
+		if rec.Code >= 300 {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(rec.Code)
+			_, _ = w.Write(rec.Body.Bytes())
+			return
+		}
+		externalJSON(w, json.RawMessage(crewTeamChatAgents(rec.Body.Bytes())))
 		return
 	case "overview":
 		// The Team › Overview page's data: what the Team is doing now and got done (#3900).
