@@ -819,9 +819,8 @@ func (d worktreeToolDeps) run(ctx context.Context, args map[string]any) (string,
 		}
 		return worktreeToolResult(map[string]any{"status": "stopped", "stopped": stopped})
 	case "finish":
-		for _, j := range worktreeJobsFor(t.Worktree) {
-			j.stop()
-		}
+		// Ask for teardown approval before touching anything: a person who
+		// cancels keeps their running servers.
 		out := map[string]any{}
 		if len(t.Config.Teardown) > 0 {
 			ok, msg, err := d.approved(ctx, t)
@@ -829,8 +828,14 @@ func (d worktreeToolDeps) run(ctx context.Context, args map[string]any) (string,
 				return "", err
 			}
 			if !ok {
+				log.Printf("[WORKTREE_SCRIPTS] event=finish worktree=%q outcome=refused reason=teardown_not_approved", t.Worktree)
 				return worktreeToolResult(msg)
 			}
+		}
+		for _, j := range worktreeJobsFor(t.Worktree) {
+			j.stop()
+		}
+		if len(t.Config.Teardown) > 0 {
 			j, err := startWorktreeJob(t, "teardown", t.Config.Teardown, false)
 			if err != nil {
 				return "", err
@@ -852,7 +857,7 @@ func (d worktreeToolDeps) run(ctx context.Context, args map[string]any) (string,
 			}
 		}
 		worktreeJobs.Unlock()
-		log.Printf("[WORKTREE_SCRIPTS] worktree=%q status=removed", t.Worktree)
+		log.Printf("[WORKTREE_SCRIPTS] event=finish worktree=%q outcome=removed", t.Worktree)
 		out["status"] = "removed"
 		return worktreeToolResult(out)
 	}
@@ -899,7 +904,7 @@ func (api *StreamingAPI) registerWorktreeScriptsTool(reg definitionToolRegistrar
 			return "", errors.New("Use your own chat to run this repository's commands.")
 		}
 		defer func() {
-			log.Printf("[WORKTREE_SCRIPTS] tool action=%v session=%s provider=%s success=%t", args["action"], sessionID, provider, err == nil)
+			log.Printf("[WORKTREE_SCRIPTS] event=tool action=%v session=%s provider=%s success=%t%s", args["action"], sessionID, provider, err == nil, worktreeLogReason(err))
 		}()
 		return d.run(ctx, args)
 	}, codingtimeout.LongRunningMCPToolTimeout(), "workspace_advanced")
@@ -920,7 +925,7 @@ func serveWorktreeScriptsAction(w http.ResponseWriter, r *http.Request, claims *
 		save: func(ctx context.Context, main, text string) error { return saveWorktreeApproval(ctx, user, main, text) },
 	}
 	out, status, err := worktreePaneAction(r.Context(), d, realBase, repoDir, req)
-	log.Printf("[WORKTREE_SCRIPTS] pane op=%s user=%s success=%t", req.Op, user, err == nil)
+	log.Printf("[WORKTREE_SCRIPTS] event=pane op=%s user=%s success=%t%s", req.Op, user, err == nil, worktreeLogReason(err))
 	if err != nil {
 		writeWorkspaceGitJSON(w, status, map[string]string{"error": err.Error()})
 		return
@@ -1105,4 +1110,17 @@ func serveWorktreeRepoAction(w http.ResponseWriter, r *http.Request, claims *Use
 		return
 	}
 	writeWorkspaceGitJSON(w, http.StatusOK, out)
+}
+
+// worktreeLogReason turns a refusal into a short reason= suffix for the
+// decision log (plain error text, never command output or secrets).
+func worktreeLogReason(err error) string {
+	if err == nil {
+		return ""
+	}
+	reason := err.Error()
+	if len(reason) > 160 {
+		reason = reason[:160]
+	}
+	return fmt.Sprintf(" reason=%q", reason)
 }

@@ -3,7 +3,7 @@ import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
 import api from '../../services/api'
-import { WorktreeScripts } from './WorktreeScripts'
+import { WORKTREE_SAMPLE_CONFIG, WorktreeScripts } from './WorktreeScripts'
 
 vi.mock('../../services/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../services/api')>()
@@ -129,5 +129,15 @@ it('distinguishes API errors from missing config when showWhenEmpty is enabled',
   } finally {
     act(() => root.unmount())
     host.remove()
+  }
+})
+
+// Real bug: the sample listed actions as an array with a port field, which the
+// server rejects ("not valid JSON"). The server reads a name -> command map.
+it('shows a sample worktree.json in the format the server reads', () => {
+  const sample = JSON.parse(WORKTREE_SAMPLE_CONFIG)
+  expect(Array.isArray(sample.actions)).toBe(false)
+  for (const action of Object.values(sample.actions)) {
+    expect(typeof action === 'string' || typeof (action as { command?: unknown }).command === 'string').toBe(true)
   }
 })

@@ -20,10 +20,10 @@ const hintKey = (repository: string) => `agentworks:worktree-hint-hidden:${repos
 
 export const WORKTREE_SAMPLE_CONFIG = `{
   "setup": ["npm install"],
-  "actions": [
-    { "name": "dev", "command": "npm run dev", "background": true, "port": 5173 },
-    { "name": "test", "command": "npm test" }
-  ],
+  "actions": {
+    "dev": { "command": "npm run dev -- --port $PORT", "background": true },
+    "test": "npm test"
+  },
   "teardown": ["rm -rf .vite"]
 }`
 
@@ -319,7 +319,7 @@ export function WorktreeScripts({
       {confirmFinish && !isMain && <div role="dialog" aria-label="Remove copy" className="space-y-1 rounded border border-border bg-background p-1.5">
         <p>Stop what runs, {scripts.has_teardown ? 'run the teardown commands, ' : ''}then remove this copy. A copy with uncommitted work is kept.</p>
         <div className="flex gap-1">
-          <button type="button" className={button} onClick={() => { setConfirmFinish(false); start({ op: 'worktree_finish', label: 'Finish' }) }}>Remove copy</button>
+          <button type="button" className={button} onClick={() => { setConfirmFinish(false); scripts.has_teardown ? start({ op: 'worktree_finish', label: 'Finish' }) : void act({ op: 'worktree_finish', label: 'Finish' }) }}>Remove copy</button>
           <button type="button" className={button} onClick={() => setConfirmFinish(false)}>Cancel</button>
         </div>
       </div>}
