@@ -2,10 +2,14 @@ package server
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"io"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -37,15 +41,134 @@ var accountModelListers = map[string]accountModelLister{
 	}, parse: parseAgyModelList, fallback: agyFallbackModels, choices: func(models []dynamicModelEntry) []dynamicModelEntry { return models }},
 }
 
+type persistedAccountModelEntry struct {
+	Models    []dynamicModelEntry `json:"models"`
+	FetchedAt time.Time           `json:"fetched_at"`
+}
+
 var accountModelCatalog = struct {
 	sync.Mutex
-	models     map[string][]dynamicModelEntry
-	fetched    map[string]time.Time
-	refreshing map[string]bool
+	models      map[string][]dynamicModelEntry
+	fetched     map[string]time.Time
+	refreshing  map[string]bool
+	diskPath    string
+	diskLoaded  bool
+	diskEntries map[string]persistedAccountModelEntry
 }{
-	models:     make(map[string][]dynamicModelEntry),
-	fetched:    make(map[string]time.Time),
-	refreshing: make(map[string]bool),
+	models:      make(map[string][]dynamicModelEntry),
+	fetched:     make(map[string]time.Time),
+	refreshing:  make(map[string]bool),
+	diskEntries: make(map[string]persistedAccountModelEntry),
+}
+
+const accountModelDiskMaxEntries = 64
+
+var accountModelCatalogCachePath = defaultAccountModelCatalogCachePath
+
+func defaultAccountModelCatalogCachePath() string {
+	if len(os.Args) > 0 && strings.HasSuffix(filepath.Base(os.Args[0]), ".test") {
+		return ""
+	}
+	cacheDir, err := os.UserCacheDir()
+	if err != nil || strings.TrimSpace(cacheDir) == "" {
+		return ""
+	}
+	return filepath.Join(cacheDir, "Runloop", "account-model-catalog.json")
+}
+
+func accountModelDiskKey(cacheKey string) string {
+	sum := sha256.Sum256([]byte(cacheKey))
+	return hex.EncodeToString(sum[:])
+}
+
+func loadAccountModelDiskLocked() {
+	path := accountModelCatalogCachePath()
+	if path == "" {
+		return
+	}
+	if accountModelCatalog.diskLoaded && accountModelCatalog.diskPath == path {
+		return
+	}
+	accountModelCatalog.diskPath = path
+	accountModelCatalog.diskLoaded = true
+	accountModelCatalog.diskEntries = make(map[string]persistedAccountModelEntry)
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return
+	}
+	var loaded map[string]persistedAccountModelEntry
+	if json.Unmarshal(raw, &loaded) == nil && loaded != nil {
+		accountModelCatalog.diskEntries = loaded
+	}
+}
+
+func snapshotAccountModelDiskLocked(cacheKey string, models []dynamicModelEntry, fetchedAt time.Time) (string, map[string]persistedAccountModelEntry) {
+	path := accountModelCatalogCachePath()
+	if path == "" {
+		return "", nil
+	}
+	loadAccountModelDiskLocked()
+	dk := accountModelDiskKey(cacheKey)
+	if len(models) > 0 && !fetchedAt.IsZero() {
+		if len(accountModelCatalog.diskEntries) >= accountModelDiskMaxEntries {
+			var oldestKey string
+			var oldestTime time.Time
+			for k, v := range accountModelCatalog.diskEntries {
+				if oldestKey == "" || v.FetchedAt.Before(oldestTime) {
+					oldestKey, oldestTime = k, v.FetchedAt
+				}
+			}
+			if oldestKey != "" {
+				delete(accountModelCatalog.diskEntries, oldestKey)
+			}
+		}
+		accountModelCatalog.diskEntries[dk] = persistedAccountModelEntry{
+			Models:    append([]dynamicModelEntry(nil), models...),
+			FetchedAt: fetchedAt,
+		}
+	} else {
+		delete(accountModelCatalog.diskEntries, dk)
+	}
+	snap := make(map[string]persistedAccountModelEntry, len(accountModelCatalog.diskEntries))
+	for k, v := range accountModelCatalog.diskEntries {
+		snap[k] = persistedAccountModelEntry{
+			Models:    append([]dynamicModelEntry(nil), v.Models...),
+			FetchedAt: v.FetchedAt,
+		}
+	}
+	return path, snap
+}
+
+func writeAccountModelDiskSnapshot(path string, snap map[string]persistedAccountModelEntry) {
+	if path == "" || snap == nil {
+		return
+	}
+	data, err := json.Marshal(snap)
+	if err != nil {
+		return
+	}
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return
+	}
+	tmp, err := os.CreateTemp(dir, ".account-model-catalog-*.tmp")
+	if err != nil {
+		return
+	}
+	tmpName := tmp.Name()
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpName)
+		return
+	}
+	_ = tmp.Chmod(0o600)
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(tmpName)
+		return
+	}
+	if err := os.Rename(tmpName, path); err != nil {
+		_ = os.Remove(tmpName)
+	}
 }
 
 var accountModelFetchGroup singleflight.Group
@@ -118,18 +241,31 @@ func (api *StreamingAPI) handleAccountModelPicker(w http.ResponseWriter, r *http
 	}
 	cacheKey := id + "\x00" + target.Home + "\x00" + spec.command + "\x00" + strings.Join(spec.args, "\x00")
 	accountModelCatalog.Lock()
+	loadAccountModelDiskLocked()
 	cached, fetchedAt := accountModelCatalog.models[cacheKey], accountModelCatalog.fetched[cacheKey]
+	fromDisk := false
+	if len(cached) == 0 && fetchedAt.IsZero() {
+		if entry, ok := accountModelCatalog.diskEntries[accountModelDiskKey(cacheKey)]; ok && len(entry.Models) > 0 && !entry.FetchedAt.IsZero() {
+			cached = entry.Models
+			fetchedAt = entry.FetchedAt
+			fromDisk = true
+		}
+	}
 	var models []dynamicModelEntry
 	usedCached := false
 	triggerBG := false
 	if !forceRefresh && len(cached) > 0 && !fetchedAt.IsZero() {
 		age := time.Since(fetchedAt)
-		if age < accountModelsFresh {
+		if !fromDisk && age < accountModelsFresh {
 			models = append([]dynamicModelEntry(nil), cached...)
 			usedCached = true
 		} else if age < accountModelsStale {
 			models = append([]dynamicModelEntry(nil), cached...)
 			usedCached = true
+			if fromDisk {
+				accountModelCatalog.models[cacheKey] = append([]dynamicModelEntry(nil), cached...)
+				accountModelCatalog.fetched[cacheKey] = fetchedAt
+			}
 			if !accountModelCatalog.refreshing[cacheKey] {
 				accountModelCatalog.refreshing[cacheKey] = true
 				triggerBG = true
@@ -157,15 +293,21 @@ func (api *StreamingAPI) handleAccountModelPicker(w http.ResponseWriter, r *http
 				return parse(out), nil
 			})
 			refreshed, _ := val.([]dynamicModelEntry)
+			var diskPath string
+			var diskSnap map[string]persistedAccountModelEntry
 			accountModelCatalog.Lock()
 			if len(refreshed) > 0 {
+				now := time.Now()
 				accountModelCatalog.models[key] = append([]dynamicModelEntry(nil), refreshed...)
-				accountModelCatalog.fetched[key] = time.Now()
+				accountModelCatalog.fetched[key] = now
+				diskPath, diskSnap = snapshotAccountModelDiskLocked(key, refreshed, now)
 			} else {
 				// Clear fetched timestamp so a signed-out account surfaces on the next check (PLAT-872-64).
 				accountModelCatalog.fetched[key] = time.Time{}
+				diskPath, diskSnap = snapshotAccountModelDiskLocked(key, nil, time.Time{})
 			}
 			accountModelCatalog.Unlock()
+			writeAccountModelDiskSnapshot(diskPath, diskSnap)
 		}(cacheKey, target, spec, lister.parse)
 	}
 
@@ -197,6 +339,8 @@ func (api *StreamingAPI) handleAccountModelPicker(w http.ResponseWriter, r *http
 	// model display. Cached rows never establish readiness or execution rights.
 	selectionDisabled := len(models) == 0
 	source, detail := "cli_account", ""
+	var syncDiskPath string
+	var syncDiskSnap map[string]persistedAccountModelEntry
 	accountModelCatalog.Lock()
 	if selectionDisabled {
 		reason := "empty_list"
@@ -214,10 +358,13 @@ func (api *StreamingAPI) handleAccountModelPicker(w http.ResponseWriter, r *http
 			detail = lister.name + " — sign in again in Settings → AI accounts. Models are shown for reference."
 		}
 	} else if !usedCached {
+		now := time.Now()
 		accountModelCatalog.models[cacheKey] = append([]dynamicModelEntry(nil), models...)
-		accountModelCatalog.fetched[cacheKey] = time.Now()
+		accountModelCatalog.fetched[cacheKey] = now
+		syncDiskPath, syncDiskSnap = snapshotAccountModelDiskLocked(cacheKey, models, now)
 	}
 	accountModelCatalog.Unlock()
+	writeAccountModelDiskSnapshot(syncDiskPath, syncDiskSnap)
 	allowed, _, err := accountAllowedModels(withModelLimitPerson(r.Context(), caller), provider, id)
 	if err != nil {
 		logOnChange("account_models|refused|policy_unreadable|"+provider+"|"+id+"|"+caller,

@@ -374,8 +374,8 @@ func (api *StreamingAPI) handleWorkspaceReturnState(w http.ResponseWriter, r *ht
 		}
 	} else {
 		unlock := workspaceReturnLocks.Lock(claims.UserID)
-		defer unlock()
 		loaded, err := readWorkspaceReturnState(r)
+		unlock()
 		if err != nil {
 			http.Error(w, "Could not load your saved workspace.", 503)
 			return

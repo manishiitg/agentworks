@@ -48,7 +48,7 @@ func homeProductAllowed(claims *UserClaims, surface string) bool {
 // from the browser as authority to discover another person's work.
 func (api *StreamingAPI) homeInventory(ctx context.Context) ([]homeWork, error) {
 	claims := GetUserFromContext(ctx)
-	discovered, err := DiscoverWorkflowManifests(ctx)
+	discovered, err := workflowManifests.discover(ctx, 5*time.Second)
 	if err != nil {
 		return nil, err
 	}

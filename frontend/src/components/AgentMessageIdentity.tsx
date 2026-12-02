@@ -2,28 +2,131 @@ import { Avatar, type AvatarFields } from './ui/Avatar'
 import { useEffect, useState } from 'react'
 import api from '../services/api'
 
+type AgentIdentityData = AvatarFields & { label: string; address?: string }
+
+const IDENTITY_CACHE_TTL_MS = 60_000
+const IDENTITY_CACHE_MAX_ENTRIES = 500
+
+const resolvedIdentityCache = new Map<string, { data: AgentIdentityData; expiresAt: number }>()
+const inflightIdentityRequests = new Map<string, Promise<AgentIdentityData>>()
+const focusSubscribers = new Map<string, Set<(data: AgentIdentityData) => void>>()
+const focusKeyParams = new Map<string, { inboxID: string; messageID: string; sent: boolean; sessionID?: string }>()
+let focusListenerAttached = false
+
+function handleWindowFocus() {
+  for (const [key, listeners] of focusSubscribers.entries()) {
+    if (listeners.size === 0) continue
+    const params = focusKeyParams.get(key)
+    if (!params) continue
+    void fetchAgentMessageIdentity(params.inboxID, params.messageID, params.sent, params.sessionID, true)
+      .then((data) => {
+        for (const notify of focusSubscribers.get(key) ?? []) notify(data)
+      })
+      .catch(() => { /* Never replace a missing name with a routing ID. */ })
+  }
+}
+
+function subscribeFocus(key: string, params: { inboxID: string; messageID: string; sent: boolean; sessionID?: string }, notify: (data: AgentIdentityData) => void) {
+  let set = focusSubscribers.get(key)
+  if (!set) {
+    set = new Set()
+    focusSubscribers.set(key, set)
+    focusKeyParams.set(key, params)
+  }
+  set.add(notify)
+  if (!focusListenerAttached && typeof window !== 'undefined') {
+    window.addEventListener('focus', handleWindowFocus)
+    focusListenerAttached = true
+  }
+  return () => {
+    const current = focusSubscribers.get(key)
+    if (current) {
+      current.delete(notify)
+      if (current.size === 0) {
+        focusSubscribers.delete(key)
+        focusKeyParams.delete(key)
+      }
+    }
+    if (focusSubscribers.size === 0 && focusListenerAttached && typeof window !== 'undefined') {
+      window.removeEventListener('focus', handleWindowFocus)
+      focusListenerAttached = false
+    }
+  }
+}
+
+export function clearAgentMessageIdentityCache() {
+  resolvedIdentityCache.clear()
+  inflightIdentityRequests.clear()
+}
+
+function identityCacheKey(inboxID: string, messageID: string, sent: boolean, sessionID?: string): string {
+  return `${inboxID}\0${messageID}\0${sent ? 'sent' : 'incoming'}\0${sessionID || ''}`
+}
+
+function fetchAgentMessageIdentity(inboxID: string, messageID: string, sent: boolean, sessionID?: string, force = false): Promise<AgentIdentityData> {
+  const key = identityCacheKey(inboxID, messageID, sent, sessionID)
+  const now = Date.now()
+  if (!force) {
+    const cached = resolvedIdentityCache.get(key)
+    if (cached && now < cached.expiresAt) {
+      return Promise.resolve(cached.data)
+    }
+  }
+  const existing = inflightIdentityRequests.get(key)
+  if (existing) {
+    return existing
+  }
+  const req = api.get<AgentIdentityData>('/api/agent-message-identity', {
+    params: { inbox_id: inboxID, message_id: messageID, direction: sent ? 'sent' : 'incoming' },
+    ...(sessionID ? { headers: { 'X-Session-ID': sessionID } } : {}),
+  }).then(({ data }) => {
+    if (resolvedIdentityCache.size >= IDENTITY_CACHE_MAX_ENTRIES) {
+      const oldest = resolvedIdentityCache.keys().next().value
+      if (oldest !== undefined) resolvedIdentityCache.delete(oldest)
+    }
+    resolvedIdentityCache.set(key, { data, expiresAt: Date.now() + IDENTITY_CACHE_TTL_MS })
+    return data
+  }).finally(() => {
+    inflightIdentityRequests.delete(key)
+  })
+  inflightIdentityRequests.set(key, req)
+  return req
+}
+
 /** One presentation on Mac and web. The inbox is an address, never a name or
  * permission: the server admits the reader and resolves the current identity. */
 // fallback: the sender's name the server stamped on the message when it was delivered. It shows when this computer
 // can't look the conversation up (a teammate's chat watched from another computer), instead of "Person · Agent".
 export function AgentMessageIdentity({ inboxID, messageID, sent = false, sessionID, fallback }: { inboxID?: string; messageID?: string; sent?: boolean; sessionID?: string; fallback?: string }) {
-  const [identity, setIdentity] = useState<AvatarFields & { label: string; address?: string }>()
+  const key = inboxID ? identityCacheKey(inboxID, messageID || '', sent, sessionID) : ''
+  const [identity, setIdentity] = useState<AgentIdentityData | undefined>(() => {
+    if (!key) return undefined
+    const cached = resolvedIdentityCache.get(key)
+    return cached && Date.now() < cached.expiresAt ? cached.data : undefined
+  })
   useEffect(() => {
     let active = true
-    let sequence = 0
-    const abort = new AbortController()
-    setIdentity(undefined)
-    const read = () => {
-      if (!inboxID) return
-      const request = ++sequence
-      void api.get<AvatarFields & { label: string; address?: string }>('/api/agent-message-identity', {
-        params: { inbox_id: inboxID, message_id: messageID || '', direction: sent ? 'sent' : 'incoming' },
-        ...(sessionID ? { headers: { 'X-Session-ID': sessionID } } : {}), signal: abort.signal,
-      }).then(({ data }) => { if (active && request === sequence) setIdentity(data) }).catch(() => { /* Never replace a missing name with a routing ID. */ })
+    if (!inboxID) {
+      setIdentity(undefined)
+      return () => { active = false }
     }
-    read()
-    window.addEventListener('focus', read)
-    return () => { active = false; abort.abort(); window.removeEventListener('focus', read) }
+    const normalizedMessageID = messageID || ''
+    const currentKey = identityCacheKey(inboxID, normalizedMessageID, sent, sessionID)
+    const cached = resolvedIdentityCache.get(currentKey)
+    if (cached && Date.now() < cached.expiresAt) {
+      setIdentity(cached.data)
+    } else {
+      setIdentity(undefined)
+      void fetchAgentMessageIdentity(inboxID, normalizedMessageID, sent, sessionID)
+        .then((data) => { if (active) setIdentity(data) })
+        .catch(() => { /* Never replace a missing name with a routing ID. */ })
+    }
+    const unsubscribe = subscribeFocus(
+      currentKey,
+      { inboxID, messageID: normalizedMessageID, sent, sessionID },
+      (data) => { if (active) setIdentity(data) },
+    )
+    return () => { active = false; unsubscribe() }
   }, [inboxID, messageID, sent, sessionID])
   return <span className="inline-flex min-w-0 max-w-full items-center gap-2 align-middle" title={identity?.address || inboxID || undefined}>
     <Avatar name={identity?.label || fallback || ''} {...identity} className="h-5 w-5 text-[10px]" />

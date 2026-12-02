@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"log"
+	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -169,6 +171,10 @@ func changedPaths(ctx context.Context, store filesnapshots.Store, id string) (ma
 	if cached, ok := replyChangedPaths.Load(key); ok {
 		return cached.(map[string]bool), false, nil
 	}
+	if diskPaths, ok := loadPersistedChangedPaths(store, id); ok {
+		replyChangedPaths.Store(key, diskPaths)
+		return diskPaths, false, nil
+	}
 	value, err, _ := replyCompares.group.Do(key, func() (any, error) {
 		if cached, ok := replyChangedPaths.Load(key); ok {
 			return cached, nil
@@ -188,6 +194,7 @@ func changedPaths(ctx context.Context, store filesnapshots.Store, id string) (ma
 			out[change.Path] = true
 		}
 		replyChangedPaths.Store(key, out)
+		recordPersistedChangedPaths(store, id, out)
 		return out, nil
 	})
 	if err != nil {
@@ -319,6 +326,195 @@ func (a replyAttribution) within(allow func(string) bool) replyAttribution {
 // unfiltered; each read applies its caller's path rule.
 var replyDecisions sync.Map // store root + "\x00" + id -> replyAttribution
 
+const (
+	replyAttributionDiskCacheFile = "reply_attribution_cache.json"
+	replyAttributionDiskMaxItems  = 1000
+)
+
+type replyAttributionDiskFile struct {
+	Rule         string                      `json:"rule"`
+	Decisions    map[string]replyAttribution `json:"decisions,omitempty"`
+	ChangedPaths map[string][]string         `json:"changed_paths,omitempty"`
+}
+
+type replyAttributionStoreCache struct {
+	mu     sync.Mutex
+	loaded bool
+	dirty  bool
+	data   replyAttributionDiskFile
+}
+
+var replyAttributionDiskStores sync.Map // filepath -> *replyAttributionStoreCache
+
+func replyAttributionCacheFor(store filesnapshots.Store) (string, *replyAttributionStoreCache) {
+	priv := strings.TrimSpace(store.Private)
+	if priv == "" {
+		return "", nil
+	}
+	cachePath := filepath.Join(priv, replyAttributionDiskCacheFile)
+	val, _ := replyAttributionDiskStores.LoadOrStore(cachePath, &replyAttributionStoreCache{})
+	cache := val.(*replyAttributionStoreCache)
+	cache.mu.Lock()
+	if !cache.loaded {
+		cache.loaded = true
+		cache.data = replyAttributionDiskFile{
+			Rule:         replyAttributionRule,
+			Decisions:    map[string]replyAttribution{},
+			ChangedPaths: map[string][]string{},
+		}
+		if raw, err := os.ReadFile(cachePath); err == nil {
+			var parsed replyAttributionDiskFile
+			if json.Unmarshal(raw, &parsed) == nil && parsed.Rule == replyAttributionRule {
+				if parsed.Decisions == nil {
+					parsed.Decisions = map[string]replyAttribution{}
+				}
+				if parsed.ChangedPaths == nil {
+					parsed.ChangedPaths = map[string][]string{}
+				}
+				cache.data = parsed
+			}
+		}
+	}
+	cache.mu.Unlock()
+	return cachePath, cache
+}
+
+func sameSortedPaths(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	if len(a) == 0 {
+		return true
+	}
+	sa := append([]string(nil), a...)
+	sb := append([]string(nil), b...)
+	sort.Strings(sa)
+	sort.Strings(sb)
+	return slices.Equal(sa, sb)
+}
+
+func loadPersistedChangedPaths(store filesnapshots.Store, id string) (map[string]bool, bool) {
+	_, cache := replyAttributionCacheFor(store)
+	if cache == nil {
+		return nil, false
+	}
+	cache.mu.Lock()
+	paths, ok := cache.data.ChangedPaths[id]
+	cache.mu.Unlock()
+	if !ok {
+		return nil, false
+	}
+	out := make(map[string]bool, len(paths))
+	for _, p := range paths {
+		out[p] = true
+	}
+	return out, true
+}
+
+func recordPersistedChangedPaths(store filesnapshots.Store, id string, paths map[string]bool) {
+	_, cache := replyAttributionCacheFor(store)
+	if cache == nil {
+		return
+	}
+	list := make([]string, 0, len(paths))
+	for p := range paths {
+		list = append(list, p)
+	}
+	sort.Strings(list)
+	cache.mu.Lock()
+	if len(cache.data.ChangedPaths) >= replyAttributionDiskMaxItems {
+		if _, exists := cache.data.ChangedPaths[id]; !exists {
+			cache.mu.Unlock()
+			return
+		}
+	}
+	cache.data.ChangedPaths[id] = list
+	cache.dirty = true
+	cache.mu.Unlock()
+}
+
+func loadPersistedReplyDecision(store filesnapshots.Store, id string, edited []string) (replyAttribution, bool) {
+	_, cache := replyAttributionCacheFor(store)
+	if cache == nil {
+		return replyAttribution{}, false
+	}
+	cache.mu.Lock()
+	a, ok := cache.data.Decisions[id]
+	cache.mu.Unlock()
+	if !ok || a.Pending || a.Rule != replyAttributionRule || !sameSortedPaths(a.Edited, edited) {
+		return replyAttribution{}, false
+	}
+	return a, true
+}
+
+func recordPersistedReplyDecision(store filesnapshots.Store, id string, a replyAttribution) {
+	if a.Pending || a.Rule != replyAttributionRule {
+		return
+	}
+	_, cache := replyAttributionCacheFor(store)
+	if cache == nil {
+		return
+	}
+	stored := replyAttribution{
+		Mine:        append([]string(nil), a.Mine...),
+		Others:      append([]string(nil), a.Others...),
+		OthersCount: a.OthersCount,
+		Rule:        a.Rule,
+		Overlaps:    a.Overlaps,
+		Edited:      append([]string(nil), a.Edited...),
+	}
+	cache.mu.Lock()
+	if len(cache.data.Decisions) >= replyAttributionDiskMaxItems {
+		if _, exists := cache.data.Decisions[id]; !exists {
+			cache.mu.Unlock()
+			return
+		}
+	}
+	cache.data.Decisions[id] = stored
+	cache.dirty = true
+	cache.mu.Unlock()
+}
+
+func flushPersistedReplyAttributionCache(store filesnapshots.Store) {
+	cachePath, cache := replyAttributionCacheFor(store)
+	if cache == nil {
+		return
+	}
+	cache.mu.Lock()
+	if !cache.dirty {
+		cache.mu.Unlock()
+		return
+	}
+	raw, err := json.Marshal(cache.data)
+	cache.dirty = false
+	cache.mu.Unlock()
+	if err != nil {
+		return
+	}
+	dir := filepath.Dir(cachePath)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return
+	}
+	tmp, err := os.CreateTemp(dir, ".reply-attribution-*.tmp")
+	if err != nil {
+		return
+	}
+	tmpName := tmp.Name()
+	if _, err := tmp.Write(raw); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpName)
+		return
+	}
+	_ = tmp.Chmod(0o600)
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(tmpName)
+		return
+	}
+	if err := os.Rename(tmpName, cachePath); err != nil {
+		_ = os.Remove(tmpName)
+	}
+}
+
 // replyFileDecisions returns each given reply's files, deciding again any
 // reply saved without the overlap rule or while an overlapping turn ran.
 // Requests for the same replies at once share one decision.
@@ -376,7 +572,7 @@ func decideReplies(ctx context.Context, store filesnapshots.Store, ids []string,
 	out := map[string]replyAttribution{}
 	cached, decided, failed, pending, compares, stale := 0, 0, 0, 0, 0, 0
 	failedReason := ""
-	times, listErr := store.TurnTimes()
+	var toCompute []string
 	for _, id := range ids {
 		key := store.Root + "\x00" + id
 		if a, ok := replyDecisions.Load(key); ok {
@@ -384,29 +580,72 @@ func decideReplies(ctx context.Context, store filesnapshots.Store, ids []string,
 			cached++
 			continue
 		}
-		var a replyAttribution
-		err := listErr
-		if err == nil {
-			a, err = decideReplyFilesIn(ctx, store, times, id, own, saved[id].Edited)
-		}
-		if err != nil {
-			// Undecided: Revert leaves this reply's files alone (see replyWriteGuard).
-			out[id] = replyAttribution{Rule: replyAttributionUnknown}
-			failed++
-			if failedReason == "" {
-				failedReason = err.Error()
-			}
+		if a, ok := loadPersistedReplyDecision(store, id, saved[id].Edited); ok {
+			replyDecisions.Store(key, a)
+			out[id] = a
+			cached++
 			continue
 		}
-		decided++
-		compares += a.compares
-		stale = max(stale, a.stale)
-		out[id] = a
-		if a.Pending {
-			pending++
-		} else {
-			replyDecisions.Store(key, a)
+		toCompute = append(toCompute, id)
+	}
+	if len(toCompute) > 0 {
+		times, listErr := store.TurnTimes()
+		type computedResult struct {
+			id  string
+			a   replyAttribution
+			err error
 		}
+		results := make([]computedResult, len(toCompute))
+		if listErr != nil || len(toCompute) == 1 {
+			for i, id := range toCompute {
+				if listErr != nil {
+					results[i] = computedResult{id: id, err: listErr}
+					continue
+				}
+				a, err := decideReplyFilesIn(ctx, store, times, id, own, saved[id].Edited)
+				results[i] = computedResult{id: id, a: a, err: err}
+			}
+		} else {
+			workers := cap(replyCompares.slots)
+			if workers < 2 {
+				workers = 2
+			}
+			sem := make(chan struct{}, workers)
+			var wg sync.WaitGroup
+			for i, id := range toCompute {
+				wg.Add(1)
+				go func(idx int, replyID string) {
+					defer wg.Done()
+					sem <- struct{}{}
+					defer func() { <-sem }()
+					a, err := decideReplyFilesIn(ctx, store, times, replyID, own, saved[replyID].Edited)
+					results[idx] = computedResult{id: replyID, a: a, err: err}
+				}(i, id)
+			}
+			wg.Wait()
+		}
+		for _, res := range results {
+			if res.err != nil {
+				// Undecided: Revert leaves this reply's files alone (see replyWriteGuard).
+				out[res.id] = replyAttribution{Rule: replyAttributionUnknown}
+				failed++
+				if failedReason == "" {
+					failedReason = res.err.Error()
+				}
+				continue
+			}
+			decided++
+			compares += res.a.compares
+			stale = max(stale, res.a.stale)
+			out[res.id] = res.a
+			if res.a.Pending {
+				pending++
+			} else {
+				replyDecisions.Store(store.Root+"\x00"+res.id, res.a)
+				recordPersistedReplyDecision(store, res.id, res.a)
+			}
+		}
+		flushPersistedReplyAttributionCache(store)
 	}
 	log.Printf("[FILE_SNAPSHOT] phase=attribution_read replies=%d cached=%d decided=%d pending=%d failed=%d failed_reason=%q git_compares=%d stale_capturing=%d elapsed_ms=%d", len(ids), cached, decided, pending, failed, failedReason, compares, stale, time.Since(started).Milliseconds())
 	return out
