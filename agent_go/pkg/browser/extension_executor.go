@@ -364,6 +364,38 @@ func (e *Executor) handleExtensionBrowser(ctx context.Context, args map[string]i
 			return "", fmt.Errorf("RECORDING_CONTEXT_ACTIVE: stop recording before using another tab")
 		}
 	}
+	// Each chat's relay client only exposes its own tabs, so agent-browser sees
+	// a single tab and refuses "tab close" with "Cannot close the last tab"
+	// even when Chrome has other tabs open. Close that last tab through the
+	// scoped relay target command instead (#5448).
+	if command == "tab" && len(values) >= 1 && values[0] == "close" && len(tabs) == 1 && len(values) <= 2 {
+		target := tabs[0]
+		if len(values) == 2 {
+			ref := strings.TrimSpace(values[1])
+			if ref != "" && ref != "0" && target.TabID != ref && target.TargetID != ref && target.Label != ref {
+				return "", missingExtensionTabReference(ref, tabs)
+			}
+		}
+		if target.TargetID != "" {
+			closeCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+			closeErr := client.CloseTarget(closeCtx, target.TargetID)
+			cancel()
+			if closeErr != nil {
+				return "", fmt.Errorf("Close project browser tab: %w", closeErr)
+			}
+			data := map[string]interface{}{
+				"closed":    true,
+				"tabId":     target.TabID,
+				"targetId":  target.TargetID,
+				"remaining": 0,
+			}
+			if target.Label != "" {
+				data["label"] = target.Label
+			}
+			output, marshalErr := json.Marshal(map[string]interface{}{"success": true, "data": data})
+			return string(output), marshalErr
+		}
+	}
 	if tab != "" && command != "tab" && selected.TabID != tab && selected.Label != tab && selected.TargetID != tab {
 		if _, err = e.Client.ExecuteCommand(ctx, []string{"--session", client.Session(), "tab", tab, "--cdp", endpoint, "--json"}, opts); err != nil {
 			return "", fmt.Errorf("Chrome tab selection failed: %s", strings.ReplaceAll(err.Error(), endpoint, "[private Chrome connection]"))
