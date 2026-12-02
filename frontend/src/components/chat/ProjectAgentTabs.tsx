@@ -710,10 +710,7 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, canonicalT
       {surface === 'work' && (openTab?.metadata?.agentProfileOnlineProject ? <OnlineAgentLine tab={openTab} name={sideChatName(openTab)} team={teamState} /> : watchingOther ? <TeammateChatIdentity tabId={openTab?.tabId} /> : <AgentHeaderLine agent={headerAgent} crewName={projectName} projectId={placeProject} onOpenIdentity={onOpenIdentity} />)}
       {/* Viewing someone else's agent: no New agent in its header (owner, 19 Nov). The agents menu keeps it.
           Nor on your own online agent (owner, 28 Nov: it made a Mac chat there, "its confusing"). */}
-      {surface === 'work' && !watchingOther && !openTab?.metadata?.agentProfileOnlineProject && !hideAddAgent && <>
-        <span aria-hidden="true" className="mx-0.5 h-4 w-px shrink-0 bg-border" />
-        {addAgentButton}
-      </>}
+      {surface === 'work' && !watchingOther && !openTab?.metadata?.agentProfileOnlineProject && !hideAddAgent && addAgentButton}
       {/* Agent copies waiting for you and live teammates here sit at the header's right end (#4863). */}
       <div className="ml-auto flex shrink-0 items-center gap-1.5">
         {surface === 'work' && !watchingOther && openTab && (() => {

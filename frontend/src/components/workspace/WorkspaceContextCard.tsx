@@ -18,7 +18,7 @@ export function WorkspaceContextCard({ children, title, summary, subtle = false,
     </button>
   )
   return (
-    <div className="flex h-full min-h-0 flex-col p-3 sm:p-4">
+    <div className="flex h-full min-h-0 flex-col py-3 pl-1.5 pr-3 sm:py-3.5 sm:pl-2 sm:pr-3.5">
       <aside
         aria-label="Workspace context"
         data-testid={TID.CONTEXT_PANEL}

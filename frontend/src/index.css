@@ -1473,6 +1473,19 @@
   display: none;
 }
 
+/* Hide visible scrollbar chrome on containers that scroll via wheel/trackpad. */
+.no-scrollbar,
+.no-scrollbar[class*="overflow-y-auto"],
+.no-scrollbar[class*="overflow-auto"] {
+  scrollbar-width: none;
+}
+
+.no-scrollbar::-webkit-scrollbar,
+.no-scrollbar[class*="overflow-y-auto"]::-webkit-scrollbar,
+.no-scrollbar[class*="overflow-auto"]::-webkit-scrollbar {
+  display: none;
+}
+
 /* ===== WORKFLOW NODE ANIMATIONS ===== */
 /* Highlight pulse animation for plan changes */
 @keyframes highlight-pulse {
