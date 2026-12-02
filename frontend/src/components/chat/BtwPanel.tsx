@@ -57,7 +57,7 @@ export const BtwPanel: React.FC<{ tabId: string; onAddToChat: (text: string) => 
   if (!view) return null
   if (view.kind === 'history') {
     return (
-      <div data-testid="btw-history" className="mx-3 mb-2 max-h-[45vh] overflow-y-auto rounded-xl border border-blue-200 bg-blue-50/60 text-sm dark:border-blue-900 dark:bg-blue-950/30">
+      <div data-testid="btw-history" className="mb-2 max-h-[45vh] overflow-y-auto rounded-xl border border-blue-200 bg-blue-50/60 text-sm dark:border-blue-900 dark:bg-blue-950/30">
         <div className="flex items-center gap-2 px-3 pb-1 pt-2 text-xs text-blue-700 dark:text-blue-300">
           <span className="font-semibold">Side questions in this chat</span>
           <button type="button" aria-label="Close" className="ml-auto rounded p-0.5 text-muted-foreground hover:bg-muted" onClick={() => openBtwItem(tabId, null)}><X className="h-3.5 w-3.5" /></button>
@@ -78,7 +78,7 @@ const BtwAnswer: React.FC<{ tabId: string; item: BtwItem; onAddToChat: (text: st
   const [keeping, setKeeping] = useState(false)
   const done = item.status === 'done'
   return (
-    <div data-testid="btw-panel" data-status={item.status} className="mx-3 mb-2 flex max-h-[45vh] flex-col rounded-xl border border-blue-200 bg-blue-50/60 shadow-sm dark:border-blue-900 dark:bg-blue-950/30">
+    <div data-testid="btw-panel" data-status={item.status} className="mb-2 flex max-h-[45vh] flex-col rounded-xl border border-blue-200 bg-blue-50/60 shadow-sm dark:border-blue-900 dark:bg-blue-950/30">
       <div className="flex shrink-0 items-center gap-2 px-3 pb-1 pt-2 text-xs text-blue-700 dark:text-blue-300">
         <span className="font-semibold">By the way</span>
         <span className="text-muted-foreground">· side question · doesn&apos;t interrupt the chat</span>
