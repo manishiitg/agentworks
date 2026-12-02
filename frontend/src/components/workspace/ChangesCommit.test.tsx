@@ -73,4 +73,23 @@ describe('ChangesCommit with this chat\'s files (#5364)', () => {
       host.remove()
     }
   })
+
+  // Owner, 2 Dec: Pull was offered on a local-only repository with nothing to pull from.
+  it('greys out Pull when the branch has no remote branch', async () => {
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    const root = createRoot(host)
+    const pull = () => Array.from(host.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')).find(button => button.textContent?.startsWith('Pull'))!
+    try {
+      await act(async () => { root.render(<ChangesCommit workspacePath="Crew/example" repo={repo} onDone={() => {}} onAsk={() => {}} />) })
+      await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="More commit actions"]')!.click())
+      expect(pull().disabled).toBe(true)
+      expect(pull().textContent).toContain('no remote branch')
+      await act(async () => { root.render(<ChangesCommit workspacePath="Crew/example" repo={{ ...repo, upstream: 'origin/feat/x' }} onDone={() => {}} onAsk={() => {}} />) })
+      expect(pull().disabled).toBe(false)
+    } finally {
+      act(() => root.unmount())
+      host.remove()
+    }
+  })
 })
