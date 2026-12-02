@@ -1386,6 +1386,9 @@ interface TerminalEventTranscriptProps {
   onGoalCommand?: (command: string) => void
   /** Edit and resend on the person's own messages (#3134); only the owner's own chat passes it. */
   messageEdit?: MessageEditActions
+  /** Fork the chat through a chosen user message and its reply (#5430); only the owner's own writable chat passes it. */
+  onForkFromMessage?: (eventId: string) => void | Promise<void>
+  forkingFromMessage?: boolean
 }
 
 const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { readingState: TranscriptReadingState; readingKey?: string }> = ({
@@ -1400,6 +1403,8 @@ const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { re
   onRetryLastMessage,
   onResendMessage,
   onFixVisual,
+  onForkFromMessage,
+  forkingFromMessage = false,
   loading = false,
   loadingOlder = false,
   hasOlder = false,
@@ -1427,6 +1432,8 @@ const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { re
   const [visibleRange, setVisibleRange] = useState<VisibleIndexRange | null>(null)
   const [railJumpKey, setRailJumpKey] = useState<string | null>(null)
   const railJumpTimerRef = useRef<number | null>(null)
+  const railScrollerRef = useRef<HTMLElement | null>(null)
+  const railMeasureFrameRef = useRef<number | null>(null)
   const virtuosoRef = useRef<VirtuosoHandle | null>(null)
   const disclosureValues = useContext(DisclosureContext)
   const keptKinds = productRows?.kinds.join('\u0000') ?? ''
@@ -1598,6 +1605,11 @@ const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { re
   useEffect(() => () => {
     if (railJumpTimerRef.current !== null) window.clearTimeout(railJumpTimerRef.current)
   }, [])
+  const keyIndexMap = useMemo(() => {
+    const map = new Map<string, number>()
+    for (let i = 0; i < keys.length; i++) map.set(keys[i], i)
+    return map
+  }, [keys])
   const turnRailEntries = useMemo(
     () => (searchable ? extractChatTurnRailEntries(listData) : []),
     [searchable, listData],
@@ -1607,11 +1619,66 @@ const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { re
     () => terminal?.session_id || events?.find(event => event.session_id)?.session_id || readingKey || '',
     [events, readingKey, terminal?.session_id],
   )
+  const measureVisibleViewportRange = useCallback((fallback?: VisibleIndexRange) => {
+    const scroller = railScrollerRef.current
+    if (scroller) {
+      const scrollerRect = scroller.getBoundingClientRect()
+      if (scrollerRect.height > 0) {
+        let minIdx = Number.POSITIVE_INFINITY
+        let maxIdx = -1
+        const rows = scroller.querySelectorAll<HTMLElement>('[data-transcript-key]')
+        for (const row of rows) {
+          const rect = row.getBoundingClientRect()
+          if (rect.height <= 0) continue
+          if (rect.bottom <= scrollerRect.top || rect.top >= scrollerRect.bottom) continue
+          const key = row.dataset.transcriptKey
+          if (!key) continue
+          const idx = keyIndexMap.get(key)
+          if (idx === undefined) continue
+          if (idx < minIdx) minIdx = idx
+          if (idx > maxIdx) maxIdx = idx
+        }
+        if (maxIdx >= minIdx) {
+          setVisibleRange(prev => (prev && prev.startIndex === minIdx && prev.endIndex === maxIdx ? prev : { startIndex: minIdx, endIndex: maxIdx }))
+          return
+        }
+      }
+    }
+    if (fallback) {
+      setVisibleRange(prev => (prev && prev.startIndex === fallback.startIndex && prev.endIndex === fallback.endIndex ? prev : fallback))
+    }
+  }, [keyIndexMap])
+  const scheduleViewportMeasure = useCallback((fallback?: VisibleIndexRange) => {
+    if (railMeasureFrameRef.current !== null) return
+    railMeasureFrameRef.current = window.requestAnimationFrame(() => {
+      railMeasureFrameRef.current = null
+      measureVisibleViewportRange(fallback)
+    })
+  }, [measureVisibleViewportRange])
+  useEffect(() => () => {
+    if (railMeasureFrameRef.current !== null) window.cancelAnimationFrame(railMeasureFrameRef.current)
+  }, [])
+  useEffect(() => {
+    if (!showTurnRail) return
+    const scroller = railScrollerRef.current
+    if (!scroller) return
+    const onScroll = () => scheduleViewportMeasure()
+    scroller.addEventListener('scroll', onScroll, { passive: true })
+    scheduleViewportMeasure()
+    return () => {
+      scroller.removeEventListener('scroll', onScroll)
+    }
+  }, [showTurnRail, scheduleViewportMeasure])
+  const handleScrollerRef = useCallback((element: HTMLElement | Window | null) => {
+    railScrollerRef.current = element instanceof HTMLElement ? element : null
+    scroll.scrollerRef(element)
+    if (showTurnRail && railScrollerRef.current) scheduleViewportMeasure()
+  }, [scroll.scrollerRef, showTurnRail, scheduleViewportMeasure])
   const handleRangeChanged = useCallback((range: { startIndex: number; endIndex: number }) => {
     const startIndex = Math.max(0, range.startIndex - firstItemIndex)
     const endIndex = Math.max(startIndex, range.endIndex - firstItemIndex)
-    setVisibleRange(prev => (prev && prev.startIndex === startIndex && prev.endIndex === endIndex ? prev : { startIndex, endIndex }))
-  }, [firstItemIndex])
+    scheduleViewportMeasure({ startIndex, endIndex })
+  }, [firstItemIndex, scheduleViewportMeasure])
   const handleJumpToTurn = useCallback((entry: ChatTurnRailEntry) => {
     scroll.jumpToKey(entry.key)
     setRailJumpKey(entry.key)
@@ -1621,6 +1688,10 @@ const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { re
       setRailJumpKey(null)
     }, 1200)
   }, [scroll.jumpToKey])
+  const handleForkFromTurn = useCallback((entry: ChatTurnRailEntry) => {
+    if (!onForkFromMessage || !entry.eventId) return
+    void onForkFromMessage(entry.eventId)
+  }, [onForkFromMessage])
   // A changed latest row can come from history hydration or an incoming agent,
   // not only a send. The composer explicitly calls followTranscriptLatest;
   // cached transcript refreshes must not override a deliberate reading anchor.
@@ -1737,7 +1808,7 @@ const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { re
       )}
       {/* Virtualized: the tree inherited this from EventHierarchy. A flat list
           that rendered every event would regress long sessions badly. */}
-      <div className="relative flex min-h-0 flex-1 flex-col">
+      <div className={`relative flex min-h-0 flex-1 flex-col ${showTurnRail ? 'md:pl-7' : ''}`}>
       {showTurnRail && (
         <ChatTurnRail
           turns={turnRailEntries}
@@ -1747,6 +1818,8 @@ const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { re
           loadingOlder={loadingOlder}
           onLoadOlder={onLoadOlder ? handleEarlierMessages : undefined}
           onJumpToTurn={handleJumpToTurn}
+          onForkFromTurn={onForkFromMessage ? handleForkFromTurn : undefined}
+          forkingFromTurn={forkingFromMessage}
         />
       )}
       <Virtuoso
@@ -1761,9 +1834,9 @@ const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { re
         data={listData}
         components={transcriptComponents}
         context={historyContext}
-        className={`custom-scrollbar min-h-0 flex-1 [overflow-anchor:none] ${showTurnRail ? 'md:pl-7' : ''}`}
+        className="custom-scrollbar min-h-0 flex-1 [overflow-anchor:none]"
         style={scroll.positioned ? undefined : { visibility: 'hidden' }}
-        scrollerRef={scroll.scrollerRef}
+        scrollerRef={handleScrollerRef}
         rangeChanged={showTurnRail ? handleRangeChanged : undefined}
         atBottomStateChange={setIsAtTranscriptEnd}
         atBottomThreshold={24}

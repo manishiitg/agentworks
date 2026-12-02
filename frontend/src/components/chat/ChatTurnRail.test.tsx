@@ -14,6 +14,7 @@ const SAMPLE_TURNS: ChatTurnRailEntry[] = [
     key: 'u1',
     eventId: 'ev-1',
     savedKey: 'ev-1',
+    canFork: true,
     startListIndex: 0,
     endListIndex: 1,
     turnNumber: 1,
@@ -25,6 +26,7 @@ const SAMPLE_TURNS: ChatTurnRailEntry[] = [
     key: 'u2',
     eventId: 'ev-2',
     savedKey: 'ev-2',
+    canFork: true,
     startListIndex: 2,
     endListIndex: 4,
     turnNumber: 2,
@@ -36,6 +38,7 @@ const SAMPLE_TURNS: ChatTurnRailEntry[] = [
     key: 'u3',
     eventId: 'ev-3',
     savedKey: 'ev-3',
+    canFork: false,
     startListIndex: 5,
     endListIndex: 6,
     turnNumber: 3,
@@ -160,5 +163,36 @@ describe('ChatTurnRail', () => {
       ticks[1].dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
     })
     expect(host.querySelector(`[data-testid="${TID.CHAT_TURN_RAIL_POPOVER}"]`)).toBeNull()
+  })
+
+  it('shows Fork from here for forkable turns and hides it for non-forkable turns', () => {
+    const onForkFromTurn = vi.fn()
+    renderRail(
+      <ChatTurnRail
+        turns={SAMPLE_TURNS}
+        visibleRange={{ startIndex: 0, endIndex: 6 }}
+        scopeKey="session-rail-4"
+        onJumpToTurn={vi.fn()}
+        onForkFromTurn={onForkFromTurn}
+      />,
+    )
+
+    const ticks = Array.from(host.querySelectorAll<HTMLButtonElement>(`[data-testid="${TID.CHAT_TURN_RAIL_TICK}"]`))
+    // Turn 2 is forkable (canFork: true).
+    act(() => {
+      ticks[1].dispatchEvent(new MouseEvent('mouseover', { bubbles: true }))
+    })
+    const forkButton = host.querySelector<HTMLButtonElement>(`[data-testid="${TID.CHAT_TURN_RAIL_FORK}"]`)
+    expect(forkButton).not.toBeNull()
+    act(() => {
+      forkButton?.click()
+    })
+    expect(onForkFromTurn).toHaveBeenCalledWith(SAMPLE_TURNS[1])
+
+    // Turn 3 is provisional / non-forkable (canFork: false).
+    act(() => {
+      ticks[2].dispatchEvent(new MouseEvent('mouseover', { bubbles: true }))
+    })
+    expect(host.querySelector(`[data-testid="${TID.CHAT_TURN_RAIL_FORK}"]`)).toBeNull()
   })
 })

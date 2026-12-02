@@ -10,9 +10,10 @@ import {
   type TurnRailSourceItem,
 } from './chatTurnRail'
 
-function makeUserEvent(id: string, content: string, metadata?: Record<string, unknown>, timestamp = '2026-12-01T10:00:00.000Z'): PollingEvent {
+function makeUserEvent(id: string, content: string, metadata?: Record<string, unknown>, timestamp = '2026-12-01T10:00:00.000Z', sequence = 1): PollingEvent {
   return {
     id,
+    sequence,
     type: 'user_message',
     timestamp,
     data: {
@@ -87,6 +88,7 @@ describe('extractChatTurnRailEntries', () => {
       key: 'u1',
       eventId: 'ev-1',
       savedKey: 'ev-1',
+      canFork: true,
       startListIndex: 0,
       endListIndex: 4,
       turnNumber: 1,
@@ -116,6 +118,7 @@ describe('extractChatTurnRailEntries', () => {
     ]
     const entries = extractChatTurnRailEntries(items)
     expect(entries[0]?.savedKey).toBe('client:cmid-42')
+    expect(entries[0]?.canFork).toBe(false)
   })
 })
 

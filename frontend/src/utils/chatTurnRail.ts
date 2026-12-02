@@ -34,6 +34,7 @@ export interface ChatTurnRailEntry {
   key: string
   eventId: string
   savedKey: string
+  canFork: boolean
   startListIndex: number
   endListIndex: number
   turnNumber: number
@@ -75,7 +76,7 @@ function extractUserPrompt(event: PollingEvent): string | null {
     : undefined
 
   if (isAutomaticContinueNotice(metadata?.system_notice_kind)) return null
-  if (agentInboxMessage(metadata)) return null
+  if (metadata?.source === 'agent_message' || agentInboxMessage(metadata)) return null
 
   const displayContent = typeof metadata?.display_content === 'string' ? metadata.display_content.trim() : ''
   if (isConversationContinuityNotice(rawContent) && !displayContent) return null
@@ -130,6 +131,15 @@ function stableSavedKey(itemKey: string, event: PollingEvent): string {
   return itemKey
 }
 
+function canForkEvent(event: PollingEvent): boolean {
+  const payload = eventPayload(event)
+  const metadata = payload.metadata && typeof payload.metadata === 'object'
+    ? payload.metadata as Record<string, unknown>
+    : undefined
+  if (metadata?.provisional === true || metadata?.source === 'team_pair') return false
+  return typeof event.id === 'string' && event.id.trim() !== '' && typeof event.sequence === 'number' && event.sequence > 0
+}
+
 /**
  * Extracts ordered user turns from the rendered transcript list so the left-gutter
  * turn rail can show one tick per user turn, track viewport overlap across the
@@ -148,6 +158,7 @@ export function extractChatTurnRailEntries(listData: readonly TurnRailSourceItem
       key: item.key,
       eventId: item.event.id || '',
       savedKey: stableSavedKey(item.key, item.event),
+      canFork: canForkEvent(item.event),
       startListIndex: i,
       endListIndex: i,
       turnNumber: entries.length + 1,

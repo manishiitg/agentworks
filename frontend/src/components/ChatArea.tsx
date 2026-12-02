@@ -45,6 +45,7 @@ import { SessionStopButton } from './SessionStopButton'
 import { ReplyQuote, CHAT_INSERT_QUOTE_EVENT, type InsertQuoteDetail } from './chat/ReplyQuote'
 import type { MessageEditActions } from './chat/EditResendMessage'
 import { eventsBefore, fileChangesAfter, previewRewind, revertFileChanges, rewindChat, rewindError } from '../utils/editResend'
+import { forkChatTab, useChatForkFeedback } from '../utils/forkChatTab'
 import { takeBackEarlyCancelOnServer, type EarlyCancelTarget } from '../utils/earlyCancelRestore'
 import { TerminalEventTranscript } from './TerminalEventTranscript'
 import { followTranscriptLatest, transcriptReadingKey } from './useTranscriptScroll'
@@ -3159,6 +3160,22 @@ const ChatAreaInner = forwardRef((props: ChatAreaProps, ref: ForwardedRef<ChatAr
   const editConversationKey = activeTab?.metadata?.agentProfileConversationKey
   const editSessionId = activeTab?.sessionId
   const editWorkspace = activeTab?.metadata?.agentProfileWorkspace
+  const forkFeedback = useChatForkFeedback(activeTab?.tabId ?? null)
+  const canForkFromMessage = Boolean(
+    activeTab?.tabId &&
+    activeTab.metadata?.agentProfileId === 'work' &&
+    activeTab.metadata.agentProfileConversationKey &&
+    activeTab.metadata.agentProfileTabCanWrite !== false &&
+    !activeTab.metadata.isViewOnly &&
+    !activeTab.metadata.isScheduledRun &&
+    !activeTab.metadata.isBotRun &&
+    !observingOwnerTab &&
+    !isReadOnlyRunView,
+  )
+  const handleForkFromMessage = useCallback(async (eventId: string) => {
+    if (!activeTab?.tabId || !eventId) return
+    await forkChatTab(activeTab.tabId, undefined, { upToEventId: eventId })
+  }, [activeTab?.tabId])
   const canEditMessages = Boolean(editConversationKey && editSessionId) && !activeTab?.metadata?.isViewOnly && !observingOwnerTab && !isReadOnlyRunView
   const messageEdit = useMemo<MessageEditActions | undefined>(() => {
     if (!canEditMessages || !editConversationKey || !editSessionId) return undefined
@@ -3631,6 +3648,8 @@ const ChatAreaInner = forwardRef((props: ChatAreaProps, ref: ForwardedRef<ChatAr
                     onRetryLastMessage={activeTabBusy ? undefined : retryLastProductMessage}
                     onResendMessage={activeTab?.metadata?.isViewOnly || observingOwnerTab || isReadOnlyRunView ? undefined : resendProductMessage}
                     messageEdit={messageEdit}
+                    onForkFromMessage={canForkFromMessage ? handleForkFromMessage : undefined}
+                    forkingFromMessage={Boolean(forkFeedback?.pending)}
                     onFixVisual={canFixVisual ? fixChatVisual : undefined}
                     onGoalCommand={activeTab?.metadata?.isViewOnly || observingOwnerTab || isReadOnlyRunView ? undefined : resendProductMessage}
                     streamingText={activeStreamingText}
@@ -3698,6 +3717,8 @@ const ChatAreaInner = forwardRef((props: ChatAreaProps, ref: ForwardedRef<ChatAr
                     onRetryLastMessage={activeTabBusy ? undefined : retryLastProductMessage}
                     onResendMessage={activeTab?.metadata?.isViewOnly || observingOwnerTab || isReadOnlyRunView ? undefined : resendProductMessage}
                     messageEdit={messageEdit}
+                    onForkFromMessage={canForkFromMessage ? handleForkFromMessage : undefined}
+                    forkingFromMessage={Boolean(forkFeedback?.pending)}
                     onFixVisual={canFixVisual ? fixChatVisual : undefined}
                     onGoalCommand={activeTab?.metadata?.isViewOnly || observingOwnerTab || isReadOnlyRunView ? undefined : resendProductMessage}
                     streamingText={activeStreamingText}

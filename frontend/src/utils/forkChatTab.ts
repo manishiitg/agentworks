@@ -31,7 +31,7 @@ export function dismissChatForkFeedback(tabId: string) {
 export async function forkChatTab(
   tabId: string,
   copy?: { conversationKey: string; name: string },
-  options?: { targetProjectId?: string; name?: string },
+  options?: { targetProjectId?: string; name?: string; upToEventId?: string },
 ): Promise<boolean> {
   const source = useChatStore.getState().chatTabs[tabId]
   if (!source || source.metadata?.agentProfileId !== 'work' || !source.metadata.agentProfileConversationKey || source.metadata.agentProfileTabCanWrite === false || source.metadata.isViewOnly || source.metadata.isScheduledRun || source.metadata.isBotRun) {
@@ -50,6 +50,7 @@ export async function forkChatTab(
       ? { conversation_key: copy.conversationKey, name: copy.name }
       : { conversation_key: source.metadata.agentProfileConversationKey }
     if (options?.name?.trim()) body.name = options.name.trim()
+    if (options?.upToEventId?.trim()) body.up_to_event_id = options.upToEventId.trim()
     if (crossProject) body.target_project = targetProject
     const { data: chat } = await api.post<ForkedChat>('/api/agent-profiles/work/conversation/fork', body)
     if (!isChatIdentityCurrent(identity)) return false

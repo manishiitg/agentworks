@@ -73,6 +73,7 @@ export const TID = {
   CHAT_TURN_RAIL_OLDER: 'chat-turn-rail-older',
   CHAT_TURN_RAIL_POPOVER: 'chat-turn-rail-popover',
   CHAT_TURN_RAIL_SAVE: 'chat-turn-rail-save',
+  CHAT_TURN_RAIL_FORK: 'chat-turn-rail-fork',
 
   // P3. Project header, agents and Add agent
   BREADCRUMB_PROJECT: 'breadcrumb-project',
