@@ -50,36 +50,65 @@ function managedEntry(sdk) {
   }
   return '';
 }
+function cleanStagingDirs(modulesDir, pkgName) {
+  // A killed npm install can leave dot-prefixed temp directories that cause ENOTEMPTY on retry.
+  const parts = pkgName.split('/');
+  const parent = parts.length === 2 ? path.join(modulesDir, parts[0]) : modulesDir;
+  const base = parts[parts.length - 1];
+  try {
+    for (const entry of fs.readdirSync(parent)) {
+      if (entry.startsWith(`.${base}-`)) {
+        fs.rmSync(path.join(parent, entry), { recursive: true, force: true });
+      }
+    }
+  } catch { /* parent may not exist yet */ }
+}
 function main(args) {
   const option = name => { const i = args.indexOf(name); return i < 0 ? '' : args[i + 1] || ''; };
   const prefix = option('--prefix');
   const provider = option('--provider');
   if (!path.isAbsolute(prefix) || (provider && !sdks.some(s => s.provider === provider))) throw new Error('Invalid SDK setup destination.');
   const modules = path.join(prefix, process.platform === 'win32' ? '' : 'lib', 'node_modules');
-  const result = { entries: {}, ready: [], errors: [], node: process.execPath, npm: 'not needed' };
+  const result = {
+    entries: {},
+    sources: {},
+    ready: [],
+    errors: [],
+    node: process.execPath,
+    npm: 'not needed',
+    reason: '',
+    npm_exit_code: null,
+    npm_signal: '',
+  };
   let npm, globalRoot;
-  const runNpm = npmArgs => {
+  const runNpm = (npmArgs, timeoutMs) => {
     npm ||= npmCommand();
     result.npm = npm[1][0] || npm[0];
-    return spawnSync(npm[0], [...npm[1], ...npmArgs], { encoding: 'utf8', timeout: 120000, windowsHide: true });
+    return spawnSync(npm[0], [...npm[1], ...npmArgs], { encoding: 'utf8', timeout: timeoutMs, windowsHide: true });
   };
   for (const sdk of sdks.filter(s => !provider || s.provider === provider)) {
     try {
       let entry = process.env[sdk.variable];
+      let source = '';
       if (entry) {
         entry = path.resolve(entry);
-        if (!healthy(sdk, entry)) throw new SetupError('The configured component could not be loaded.');
+        if (!healthy(sdk, entry)) {
+          result.reason = 'override_invalid';
+          throw new SetupError('The configured component could not be loaded.');
+        }
+        source = 'override';
       } else {
         const root = path.join(modules, sdk.package);
         entry = path.join(root, sdk.entry);
         let found = !args.includes('--force') && healthy(sdk, entry, path.join(root, 'package.json'));
+        if (found) source = 'prefix';
         if (!found && args.includes('--prefer-global') && !args.includes('--force')) {
           const managed = managedEntry(sdk);
-          if (managed) { entry = managed; found = true; }
+          if (managed) { entry = managed; found = true; source = 'managed'; }
         }
         if (!found && args.includes('--prefer-global') && !args.includes('--force')) {
           if (globalRoot === undefined) {
-            const probe = runNpm(['root', '--global']);
+            const probe = runNpm(['root', '--global'], 30000);
             globalRoot = probe.status === 0 ? probe.stdout.trim() : '';
           }
           if (globalRoot) {
@@ -88,21 +117,42 @@ function main(args) {
             if (healthy(sdk, globalEntry, path.join(globalPackage, 'package.json'))) {
               entry = globalEntry;
               found = true;
+              source = 'global';
             }
           }
         }
         if (!found) {
-          if (args.includes('--check-only')) throw new SetupError('A required component is missing. Update the app and try again.');
+          if (args.includes('--check-only')) {
+            result.reason = 'check_only_missing';
+            throw new SetupError('A required component is missing. Update the app and try again.');
+          }
+          cleanStagingDirs(modules, sdk.package);
           const install = runNpm(['install', '--global', '--prefix', prefix, '--include=optional', '--no-audit', '--no-fund',
-            '--allow-scripts=@anthropic-ai/claude-agent-sdk,@anthropic-ai/claude-code,esbuild', `${sdk.package}@${sdk.version}`]);
-          if (install.status !== 0 || !healthy(sdk, entry, path.join(root, 'package.json'))) {
+            '--allow-scripts=@anthropic-ai/claude-agent-sdk,@anthropic-ai/claude-code,esbuild', `${sdk.package}@${sdk.version}`], 600000);
+          const ready = healthy(sdk, entry, path.join(root, 'package.json'));
+          if (install.error && install.error.code === 'ETIMEDOUT') {
+            if (!ready) {
+              result.reason = 'npm_timeout';
+              result.npm_signal = install.signal || '';
+              throw new SetupError('Still being set up. Try again in a minute.');
+            }
+          } else if (install.status !== 0) {
+            result.reason = 'npm_exit';
+            result.npm_exit_code = install.status;
+            result.npm_signal = install.signal || '';
+            throw new SetupError('Setup could not finish. Check your internet connection and try again.');
+          } else if (!ready) {
+            result.reason = 'probe_failed';
             throw new SetupError('Setup could not finish. Check your internet connection and try again.');
           }
+          source = 'installed';
         }
       }
       result.entries[sdk.variable] = entry;
+      result.sources[sdk.provider] = source;
       result.ready.push(sdk.label);
     } catch (error) {
+      if (!result.reason) result.reason = error instanceof SetupError ? 'setup_error' : 'unexpected_error';
       // npm output may contain proxy credentials. Never print it or a stack.
       result.errors.push(`${sdk.label}: ${error instanceof SetupError ? error.message : 'Setup could not finish. Update the app and try again.'}`);
     }
