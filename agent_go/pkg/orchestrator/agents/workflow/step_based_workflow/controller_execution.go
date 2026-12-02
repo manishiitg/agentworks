@@ -1185,783 +1185,116 @@ func (hcpo *StepBasedWorkflowOrchestrator) executeSingleStep(
 		}()
 	}
 
-	isScriptedMode := isScriptedStep(step)
-	hcpo.GetLogger().Info(fmt.Sprintf("🐍 [scripted_code] step=%s type=%s scripted=%v", step.GetID(), step.StepType(), isScriptedMode))
-	if isScriptedMode {
-		var finishInspection func(string, error)
-		ctx, finishInspection = hcpo.beginScriptInspection(ctx, step)
-		defer func() { finishInspection(executionResult, err) }()
-		hcpo.recordInspectionMode(ctx, "script")
+	if !isScriptedStep(step) {
+		return "", updatedContextFiles, fmt.Errorf("step %q (%s) is not a scripted step", step.GetID(), step.StepType())
+	}
+	hcpo.GetLogger().Info(fmt.Sprintf("🐍 [scripted_code] step=%s type=%s scripted=true", step.GetID(), step.StepType()))
+	var finishInspection func(string, error)
+	ctx, finishInspection = hcpo.beginScriptInspection(ctx, step)
+	defer func() { finishInspection(executionResult, err) }()
+	hcpo.recordInspectionMode(ctx, "script")
+
+	select {
+	case <-ctx.Done():
+		hcpo.GetLogger().Warn(fmt.Sprintf("⚠️ Step execution canceled for step %d", stepIndex+1))
+		return "", updatedContextFiles, fmt.Errorf("step execution canceled: %w", ctx.Err())
+	default:
 	}
 
-	// Initialize variables for step execution.
-	// Scripted steps get 3 retries on pre-validation failure.
-	// Sub-agents and workshop single-step mode get 2 — if it can't fix in 2 tries,
-	// better to return to the orchestrator/user with feedback than burn more tokens.
-	maxRetryAttempts := 3
-	if isSubAgent {
-		maxRetryAttempts = 3
+	runWorkspacePath := fmt.Sprintf("%s/runs/%s", hcpo.GetWorkspacePath(), hcpo.selectedRunFolder)
+	executionWorkspacePath := fmt.Sprintf("%s/execution", runWorkspacePath)
+	agentConfigs := getAgentConfigs(step)
+	dbAccess := hcpo.resolveDBAccess(agentConfigs)
+
+	stepExecutionPath := getExecutionFolderPath(executionWorkspacePath, artifactStepID, artifactStepPath)
+	if hcpo.usesCodeTree() {
+		if err := createFolderViaAPI(ctx, hcpo.scriptedWorkingDir(step.GetID(), stepExecutionPath)); err != nil {
+			return "", updatedContextFiles, err
+		}
 	}
-	if hcpo.runSingleStepOnly {
-		maxRetryAttempts = 3
+	if err := hcpo.ensureStepExecutionFolderExists(ctx, stepExecutionPath); err != nil {
+		hcpo.GetLogger().Warn(fmt.Sprintf("⚠️ Failed to ensure step execution folder exists: %v (continuing - folder will be created when files are written)", err))
 	}
-	var executionConversationHistory []llmtypes.MessageContent // Saved execution evidence and same-conversation repair context
-	stepCompleted := false
 
-	// Outer loop: Handle re-execution with human feedback
-	for !stepCompleted {
-		// Check for context cancellation before retry
-		select {
-		case <-ctx.Done():
-			hcpo.GetLogger().Warn(fmt.Sprintf("⚠️ Step execution canceled during retry loop for step %d", stepIndex+1))
-			return "", updatedContextFiles, fmt.Errorf("step execution canceled: %w", ctx.Err())
-		default:
+	docsRoot := GetPromptDocsRoot()
+	toAbsPath := func(path string) string {
+		if path == "" || docsRoot == "" || filepath.IsAbs(path) {
+			return path
 		}
+		return workflowAbsPath(path)
+	}
 
-		// Prepare template variables for this specific step with individual fields
-		// RESOLVE VARIABLES: Replace {{VARS}} with actual values for execution
-		// Execution agent workspace path includes run folder: workspacePath/runs/{selectedRunFolder}/execution
-		runWorkspacePath := fmt.Sprintf("%s/runs/%s", hcpo.GetWorkspacePath(), hcpo.selectedRunFolder)
-		executionWorkspacePath := fmt.Sprintf("%s/execution", runWorkspacePath)
-		// Determine code execution mode: step config > workflow/preset default
-		// Provider-based auto-enable is handled in applyStepConfigToAgentConfig.
-		var isCodeExecutionMode bool
-		agentConfigs := getAgentConfigs(step)
-		if (agentConfigs == nil || agentConfigs.UseCodeExecutionMode == nil) && step.GetID() != "" {
-			if stepConfigs, err := hcpo.ReadStepConfigs(ctx); err == nil {
-				for _, sc := range stepConfigs {
-					if sc.ID == step.GetID() && sc.AgentConfigs != nil {
-						agentConfigs = sc.AgentConfigs
-						break
-					}
-				}
-			}
-		}
-		if agentConfigs != nil && agentConfigs.UseCodeExecutionMode != nil {
-			isCodeExecutionMode = *agentConfigs.UseCodeExecutionMode
-			hcpo.GetLogger().Info(fmt.Sprintf("🔧 Using step-specific code execution mode: %v", isCodeExecutionMode))
-		} else {
-			isCodeExecutionMode = hcpo.GetUseCodeExecutionMode()
-			hcpo.GetLogger().Info(fmt.Sprintf("🔧 Using workflow/preset code execution mode: %v", isCodeExecutionMode))
-		}
-		// Scripted code mode implies code execution mode
-		if isScriptedMode {
-			isCodeExecutionMode = true
-			hcpo.GetLogger().Info(fmt.Sprintf("🐍 [scripted_code] Persistent scripted mode enabled for step %d — forcing code execution mode", stepIndex+1))
-		}
-
-		// Always use learnings folder (unified folder for all learning types)
-		// Get execution folder path for this step. Sub-agent calls may override the
-		// artifact folder while keeping the stable step ID for configs/learnings.
-		stepExecutionPath := getExecutionFolderPath(executionWorkspacePath, artifactStepID, artifactStepPath)
-		if isScriptedMode && hcpo.usesCodeTree() {
-			if err := createFolderViaAPI(ctx, hcpo.scriptedWorkingDir(step.GetID(), stepExecutionPath)); err != nil {
-				return "", updatedContextFiles, err
-			}
-		}
-		// Ensure step execution folder exists (create if it was previously deleted)
-		if err := hcpo.ensureStepExecutionFolderExists(ctx, stepExecutionPath); err != nil {
-			// Non-blocking: log warning but continue execution (folder will be created when files are written)
-			hcpo.GetLogger().Warn(fmt.Sprintf("⚠️ Failed to ensure step execution folder exists: %v (continuing - folder will be created when files are written)", err))
-		}
-		// Resolve KB access mode for this step (explicit step config > preset default)
-		kbAccess := resolveKnowledgebaseAccess(agentConfigs, hcpo.UseKnowledgebase())
-		useKnowledgebase := kbAccess != KBAccessNone
-		knowledgebasePath := ""
-		if useKnowledgebase {
-			knowledgebasePath = getKnowledgebasePath(hcpo.GetWorkspacePath())
-		}
-
-		// Get folder guard paths for template (so agent knows exact paths it can access)
-		dbAccess := hcpo.resolveDBAccess(agentConfigs)
-		folderGuardReadPaths, folderGuardWritePaths := hcpo.setupExecutionFolderGuard(artifactStepPath, artifactStepID, kbAccess, dbAccess, agentConfigs)
-		// PLAT-556: what the description names under Inputs/Guides is readable (never writable).
-		folderGuardReadPaths = common.DeduplicateStrings(appendDescriptionReferenceReadPaths(folderGuardReadPaths, hcpo.GetWorkspacePath(), step.GetDescription()))
-
-		// Learn code mode: add code/ subdir to write paths so LLM can write main.py there
-		if isScriptedMode {
-			stepExecutionPathForGuard := getExecutionFolderPath(executionWorkspacePath, artifactStepID, artifactStepPath)
-			folderGuardWritePaths = append(folderGuardWritePaths, stepExecutionPathForGuard+"/code")
-		}
-
-		// Build absolute paths for agent prompts using the workspace docs root.
-		// Absolute paths are unambiguous — agents can use them directly in shell commands.
-		// e.g., "Workflow/HRMS/runs/iteration-1/group-1/execution/step-3"
-		//     → "/app/workspace-docs/Workflow/HRMS/runs/iteration-1/group-1/execution/step-3"
-		workflowRoot := hcpo.GetWorkspacePath()
-		docsRoot := GetPromptDocsRoot()
-		toAbsPath := func(path string) string {
-			if path == "" || docsRoot == "" {
-				return path
-			}
-			if filepath.IsAbs(path) {
-				return path
-			}
-			return workflowAbsPath(path)
-		}
-
-		stepTitleForPrompt := ResolveVariables(step.GetTitle(), hcpo.variableValues)
-		stepDescriptionForPrompt := ResolveVariables(step.GetDescription(), hcpo.variableValues)
-		if isScriptedMode {
-			// In scripted mode the saved script is reused across groups/users, so keep
-			// template placeholders in the task description instead of
-			// injecting current-run values that the model might copy into main.py.
-			stepDescriptionForPrompt = step.GetDescription()
-		}
-
-		contextDeps := step.GetContextDependencies()
-		resolvedContextDeps := []string{}
-		if len(contextDeps) > 0 {
-			resolvedDeps := ResolveVariablesArray(contextDeps, hcpo.variableValues)
-			resolvedContextDeps = hcpo.resolveDependencyPathsWithWorkspace(ctx, resolvedDeps, stepIndex, stepPath, allSteps, executionWorkspacePath, docsRoot, hcpo.variableValues)
-		}
-
-		// Inject VAR_GROUP_NAME early so it appears in the snapshotWorkspaceEnv used by ScriptedEnvVarNames.
+	if envRef := hcpo.GetWorkspaceEnvRef(); envRef != nil {
+		hcpo.LockWorkspaceEnv()
 		if hcpo.currentGroupName != "" {
-			if envRef := hcpo.GetWorkspaceEnvRef(); envRef != nil {
-				hcpo.LockWorkspaceEnv()
-				envRef["VAR_GROUP_NAME"] = hcpo.currentGroupName
-				hcpo.UnlockWorkspaceEnv()
-			}
+			envRef["VAR_GROUP_NAME"] = hcpo.currentGroupName
 		}
-		kbNotesPathForPrompt := toAbsPath(filepath.Join(getKnowledgebasePath(hcpo.GetWorkspacePath()), KBNotesFolderName))
-		templateVars := map[string]string{
-			"StepTitle":                 stepTitleForPrompt,
-			"StepDescription":           stepDescriptionForPrompt,
-			"StepSuccessCriteria":       "",
-			"StepContextOutput":         ResolveVariables(step.GetContextOutput().String(), hcpo.variableValues),
-			"WorkspacePath":             toAbsPath(executionWorkspacePath),             // Absolute execution folder path (e.g., "/app/workspace-docs/Workflow/HRMS/runs/...")
-			"KnowledgebasePath":         toAbsPath(knowledgebasePath),                  // Absolute knowledgebase folder path
-			"DBPath":                    toAbsPath(getDBPath(hcpo.GetWorkspacePath())), // Absolute db folder path (always enabled)
-			"DBAccess":                  dbAccess,
-			"DBDirectAccess":            fmt.Sprintf("%v", isScriptedMode),
-			"UseKnowledgebase":          fmt.Sprintf("%v", useKnowledgebase),                                                                                  // Whether knowledgebase is enabled (deprecated, retained for backward compat)
-			"KbAccess":                  kbAccess,                                                                                                             // KB access mode: "read" | "write" | "read-write" | "none"
-			"KbAccessLabel":             kbAccessLabel(kbAccess),                                                                                              // Human-readable label for prompt display
-			"KnowledgebaseContribution": kbContributionForPrompt(agentConfigs),                                                                                // Author's contribution instruction (direct mode surfaces it to the step)
-			"KBGuidanceBlock":           sharedStepKBGuidance(hcpo.GetWorkspacePath(), kbAccess, kbContributionForPrompt(agentConfigs), kbNotesPathForPrompt), // Direct-mode-only KB contribution guidance
-			"IsCodeExecutionMode":       fmt.Sprintf("%v", isCodeExecutionMode),                                                                               // Code execution mode flag (step-specific or preset)
-			"StepNumber":                stepPath,                                                                                                             // Step identifier (e.g., "step-8" or "step-3-sub-fetch")
-			"StepExecutionPath":         toAbsPath(stepExecutionPath),                                                                                         // Absolute step execution folder path
-			"FolderGuardReadPaths":      folderGuardPromptText(hcpo.GetWorkspacePath(), folderGuardReadPaths, false),                                          // Absolute folder guard read paths
-			"FolderGuardWritePaths":     folderGuardPromptText(hcpo.GetWorkspacePath(), folderGuardWritePaths, true),                                          // Absolute folder guard write paths
-			"WorkflowRoot":              toAbsPath(workflowRoot),                                                                                              // Absolute workflow root path (e.g., "/app/workspace-docs/Workflow/HRMS")
-			"IsScriptedMode":            fmt.Sprintf("%v", isScriptedMode),
-			"GroupName":                 hcpo.currentGroupName,
-			"ReferencedGuides":          hcpo.referencedGuidesForStep(ctx, step.GetID(), step.GetDescription()),
+		for k, v := range hcpo.variableValues {
+			envRef["VAR_"+k] = v
 		}
-		applySharedKBPrompt(hcpo.GetWorkspacePath(), templateVars)
-		if scriptedDelegation, ok := scriptedDelegationFromContext(ctx); ok {
-			templateVars["ScriptedDelegationInstructions"] = scriptedDelegation.Instructions
-			if payload, marshalErr := json.Marshal(scriptedDelegation.Parameters); marshalErr == nil && len(scriptedDelegation.Parameters) > 0 {
-				templateVars["ScriptedParameterValues"] = string(payload)
-			}
+		if wp := hcpo.GetWorkspacePath(); wp != "" {
+			envRef["VAR_WORKSPACE_PATH"] = toAbsPath(wp)
 		}
+		hcpo.UnlockWorkspaceEnv()
+	}
 
-		// Inject workflow variables as VAR_* env vars and workspace path as VAR_WORKSPACE_PATH.
-		// VAR_* passes through the shell whitelist (MCP_*, SECRET_*, VAR_*).
-		// Available via os.environ["VAR_NAME"] in Python or $VAR_NAME in bash.
-		if envRef := hcpo.GetWorkspaceEnvRef(); envRef != nil {
-			hcpo.LockWorkspaceEnv()
-			for k, v := range hcpo.variableValues {
-				envRef["VAR_"+k] = v
-			}
-			// Also inject the workflow workspace path as an absolute Docker-visible path
-			// so Python/shell code can use it directly without guessing the docs root.
-			if wp := hcpo.GetWorkspacePath(); wp != "" {
-				envRef["VAR_WORKSPACE_PATH"] = toAbsPath(wp)
-			}
-			hcpo.UnlockWorkspaceEnv()
-		}
-
-		// Add context dependencies with full absolute paths and inline small file contents.
-		// This validates existence (pre-flight) and inlines small text files into the prompt
-		// so the LLM doesn't waste tool calls reading them.
+	contextDeps := step.GetContextDependencies()
+	if len(contextDeps) > 0 {
+		resolvedDeps := ResolveVariablesArray(contextDeps, hcpo.variableValues)
+		resolvedContextDeps := hcpo.resolveDependencyPathsWithWorkspace(ctx, resolvedDeps, stepIndex, stepPath, allSteps, executionWorkspacePath, docsRoot, hcpo.variableValues)
 		if len(resolvedContextDeps) > 0 {
-			formattedDeps, depsErr := hcpo.formatContextDependenciesWithContent(ctx, resolvedContextDeps, docsRoot)
-			if depsErr != nil {
+			if _, depsErr := hcpo.formatContextDependenciesWithContent(ctx, resolvedContextDeps, docsRoot); depsErr != nil {
 				return "", updatedContextFiles, depsErr
 			}
-			templateVars["StepContextDependencies"] = formattedDeps
+		}
+	}
+
+	fastResult := hcpo.tryRunSavedScriptedScript(ctx, step, stepIndex, stepPath, allSteps,
+		stepExecutionPath, executionWorkspacePath, dbAccess)
+	savedScriptPath := filepath.Join(hcpo.scriptedSourceAbsolute(step.GetID()), "main.py")
+	if saved, ok := step.(*ScriptedPlanStep); ok && saved.crewScript != nil {
+		savedScriptPath = workflowAbsPath(stepExecutionPath, "code", "main.py")
+	}
+	if fastResult.RanScript {
+		hcpo.emitScriptedExecutionEvent(ctx, step, stepIndex, stepPath,
+			savedScriptPath, fastResult.Success, fastResult.ExitCode, fastResult.Output, fastResult.Error, 0, true)
+	}
+	// Retain the log receipt even for a pre-launch refusal.
+	hcpo.saveScriptedFastPathLog(ctx, stepIndex, artifactStepID, artifactStepPath, savedScriptPath, fastResult)
+	if fastResult.HarnessTimeout {
+		return fastResult.Output, updatedContextFiles, fmt.Errorf("script for step %q exceeded the workspace timeout; check its saved run before retrying: %s", step.GetID(), fastResult.TimeoutError+". Log file: "+fastResult.LogFile)
+	}
+	if fastResult.HarnessFailure {
+		return fastResult.Output, updatedContextFiles, fmt.Errorf("script for step %q has an unknown execution outcome; check its saved run before retrying: %s", step.GetID(), fastResult.HarnessError+". Log file: "+fastResult.LogFile)
+	}
+	if !fastResult.RanScript {
+		return "", updatedContextFiles, fmt.Errorf("step %q has no saved main.py; ask this chat to create it. Log file: %s", step.GetID(), fastResult.LogFile)
+	}
+	if !fastResult.Success {
+		return fastResult.Output, updatedContextFiles, fmt.Errorf("script for step %q failed: %s. Ask this chat to fix it. Log file: %s", step.GetID(), fastResult.Error, fastResult.LogFile)
+	}
+	executionResult = fastResult.Output
+
+	// Nested executions belong to their parent and do not advance top-level progress.
+	if !isNestedExecution {
+		hcpo.addCompletedStepIndex(progress, stepIndex)
+		if err := hcpo.saveStepProgress(ctx, progress); err != nil {
+			hcpo.GetLogger().Warn(fmt.Sprintf("⚠️ Failed to save step progress: %v", err))
 		} else {
-			templateVars["StepContextDependencies"] = ""
+			hcpo.GetLogger().Info(fmt.Sprintf("✅ Step %d/%d marked as completed and saved - Total completed: %d/%d", stepIndex+1, totalSteps, len(progress.CompletedStepIndices), progress.TotalSteps))
 		}
-
-		// Add variable names if available (same format as other agents)
-		if variableNames := FormatVariableNames(hcpo.variablesManifest); variableNames != "" {
-			templateVars["VariableNames"] = variableNames
+		stepTitle := step.GetTitle()
+		if stepTitle == "" {
+			stepTitle = fmt.Sprintf("Step %d", stepIndex+1)
 		}
-
-		// Build previous steps summary from completed steps (include execution outputs)
-		previousStepsSummary := hcpo.buildPreviousStepsSummary(allSteps, stepIndex, previousContextFiles, previousExecutionResults)
-
-		templateVars["PreviousStepsSummary"] = previousStepsSummary
-		templateVars["PlanPosition"] = hcpo.buildStepPlacement(ctx, allSteps, stepIndex)
-		if execCtx != nil && execCtx.WorkshopHumanInput != "" {
-			templateVars["WorkshopHumanInput"] = execCtx.WorkshopHumanInput
-			hcpo.GetLogger().Info(fmt.Sprintf("[WORKSHOP] Injecting human_input into step %q prompt (%d chars)", step.GetID(), len(execCtx.WorkshopHumanInput)))
-		} else {
-			templateVars["WorkshopHumanInput"] = ""
+		stepID := step.GetID()
+		if stepID == "" {
+			stepID = fmt.Sprintf("step-%d", stepIndex+1)
 		}
-
-		// Add validation schema to template variables so execution agent knows expected file structure
-		validationSchema := getValidationSchema(step)
-		if validationSchema != nil {
-			validationSchemaJSON, err := json.MarshalIndent(validationSchema, "", "  ")
-			if err != nil {
-				hcpo.GetLogger().Warn(fmt.Sprintf("⚠️ Failed to marshal validation schema for step %d: %v", stepIndex+1, err))
-				templateVars["ValidationSchema"] = ""
-			} else {
-				templateVars["ValidationSchema"] = string(validationSchemaJSON)
-			}
-		} else {
-			templateVars["ValidationSchema"] = ""
-		}
-
-		// Hand the step its own previous validation failures, the way a failed
-		// scripted step is handed ScriptedPriorError. Without this an agentic step
-		// receives the schema, writes output that violates it, prevalidation runs
-		// afterwards and files a concern, and the next run reads an identical
-		// prompt — so it writes the same wrong shape indefinitely.
-		// deliver-briefing did exactly that: five concerns at seen_count 3, all
-		// "$.delivery_status must exist but was not found", across three runs.
-		//
-		// Best-effort: a step that cannot read its own history should still run.
-		templateVars["PriorValidationFailures"] = ""
-
-		// Inner loop: Automatic retry logic
-		var validationResponse *ValidationResponse
-
-		// Learn code mode: attempt fast path execution with saved script (before any LLM work).
-		if isScriptedMode {
-			fastResult := hcpo.tryRunSavedScriptedScript(ctx, step, stepIndex, stepPath, allSteps,
-				stepExecutionPath, executionWorkspacePath, dbAccess)
-			savedScriptPath := filepath.Join(hcpo.scriptedSourceAbsolute(step.GetID()), "main.py")
-			if saved, ok := step.(*ScriptedPlanStep); ok && saved.crewScript != nil {
-				savedScriptPath = workflowAbsPath(stepExecutionPath, "code", "main.py")
-			}
-			if fastResult.RanScript {
-				// Emit UI event for the saved-script execution attempt
-				hcpo.emitScriptedExecutionEvent(ctx, step, stepIndex, stepPath,
-					savedScriptPath, fastResult.Success, fastResult.ExitCode, fastResult.Output, fastResult.Error, 0, true)
-			}
-			// Retain the log receipt even for a pre-launch refusal.
-			hcpo.saveScriptedFastPathLog(ctx, stepIndex, artifactStepID, artifactStepPath, savedScriptPath, fastResult)
-			if fastResult.HarnessTimeout {
-				return fastResult.Output, updatedContextFiles, fmt.Errorf("script for step %q exceeded the workspace timeout; check its saved run before retrying: %s", step.GetID(), fastResult.TimeoutError+". Log file: "+fastResult.LogFile)
-			}
-			if fastResult.HarnessFailure {
-				return fastResult.Output, updatedContextFiles, fmt.Errorf("script for step %q has an unknown execution outcome; check its saved run before retrying: %s", step.GetID(), fastResult.HarnessError+". Log file: "+fastResult.LogFile)
-			}
-			if !fastResult.RanScript {
-				return "", updatedContextFiles, fmt.Errorf("step %q has no saved main.py; ask this chat to create it. Log file: %s", step.GetID(), fastResult.LogFile)
-			}
-			if !fastResult.Success {
-				return fastResult.Output, updatedContextFiles, fmt.Errorf("script for step %q failed: %s. Ask this chat to fix it. Log file: %s", step.GetID(), fastResult.Error, fastResult.LogFile)
-			}
-			executionResult = fastResult.Output
-			validationResponse = &ValidationResponse{IsSuccessCriteriaMet: true, ExecutionStatus: "COMPLETED", Reasoning: "saved script executed and validated"}
-		}
-
-		// Main execution (single execution, no loop)
-		// NOTE: No conversation history is passed to execution agent - all context via template variables
-		if !isScriptedMode {
-			// Check for context cancellation before execution
-			select {
-			case <-ctx.Done():
-				hcpo.GetLogger().Warn(fmt.Sprintf("⚠️ Step execution canceled for step %d", stepIndex+1))
-				return "", updatedContextFiles, fmt.Errorf("step execution canceled: %w", ctx.Err())
-			default:
-			}
-
-			// Signal whether this workflow has agent-browser or CDP available. Downstream prompt builders use this to gate
-			// the browser-specific main.py authoring rules + DOM probe so non-browser workflows
-			// don't pay the prompt tax. Note: empty browserMode means "auto-detect", NOT "no
-			// browser" — HasBrowserCapability() checks registered servers+skills directly.
-			templateVars["HasBrowserAccess"] = fmt.Sprintf("%t", hcpo.HasBrowserCapability())
-
-			// Resolve variables in step title before using in agent name
-			resolvedTitle := ResolveVariables(step.GetTitle(), hcpo.variableValues)
-			sanitizedTitle := hcpo.sanitizeTitleForAgentName(resolvedTitle)
-
-			// Track if validation failed after exhausting all retry attempts
-			validationFailedAfterMaxRetries := false
-			var validationFailures []validationFailureConcern
-
-			// Track which LLM model was used for execution (to be stored in learning metadata)
-			var executionLLM string
-
-			// executionAgent persists across retries so retry N>1 can continue the
-			// existing conversation (sending validation feedback as a user message)
-			// instead of re-running the whole step from scratch.
-			var executionAgent agents.OrchestratorAgent
-
-			// Retry loop: Execute with validation feedback, reusing the same learning history
-			// Fires an [AUTO-NOTIFICATION] into the builder chat on the FIRST
-			// pre-validation failure for this step this run — before retries
-			// are exhausted — so the builder can assess and intervene while
-			// the step is still retrying, rather than only learning about it
-			// once the whole step eventually fails outright. Deliberately
-			// once-per-step, not once-per-attempt: firing on every attempt
-			// would spam the chat for a step that recovers on retry 2.
-			preValidationNotifiedThisStep := false
-			for retryAttempt := 1; retryAttempt <= maxRetryAttempts; retryAttempt++ {
-				// Check for context cancellation before retry attempt
-				select {
-				case <-ctx.Done():
-					hcpo.GetLogger().Warn(fmt.Sprintf("⚠️ Step execution canceled during retry attempt %d for step %d", retryAttempt, stepIndex+1))
-					return "", updatedContextFiles, fmt.Errorf("step execution canceled: %w", ctx.Err())
-				default:
-				}
-
-				hcpo.GetLogger().Info(fmt.Sprintf("🔄 Executing step %d/%d (attempt %d/%d): %s", stepIndex+1, totalSteps, retryAttempt, maxRetryAttempts, step.GetTitle()))
-
-				// Add validation feedback to template variables if this is a retry
-				if retryAttempt > 1 && validationResponse != nil {
-					contextStr := fmt.Sprintf("Validation Feedback (Retry Attempt %d)", retryAttempt)
-					templateVars["ValidationFeedback"] = hcpo.formatValidationResponseForTemplate(validationResponse, contextStr)
-				} else {
-					templateVars["ValidationFeedback"] = "" // No validation feedback for first attempt
-				}
-
-				// Step 2: Create and execute Execution-Only Agent with learning history (reused from above)
-				executionAgentName := fmt.Sprintf("%s-execution-%s", stepPath, sanitizedTitle)
-				// Add validation retry suffix if this is a retry after validation failure (val-2, val-3, etc.)
-				if retryAttempt > 1 {
-					executionAgentName = fmt.Sprintf("%s-val-%d", executionAgentName, retryAttempt)
-				}
-				// Add learning history to template vars for execution-only agent (reused for all retry attempts)
-				// If a saved main.py exists for this step, point to the execution/code/ copy (not learnings/)
-				// so the LLM doesn't reference or hardcode learnings paths in generated scripts.
-				savedScriptGuidance := ""
-				execCodeMainPyRelPath := hcpo.scriptedWorkingDir(step.GetID(), stepExecutionPath) + "/main.py"
-				if _, mainPyReadErr := hcpo.ReadWorkspaceFile(ctx, execCodeMainPyRelPath); mainPyReadErr == nil {
-					execCodeMainPyAbsPath := filepath.Join(toAbsPath(hcpo.scriptedWorkingDir(step.GetID(), stepExecutionPath)), "main.py")
-					if savedScriptGuidance != "" {
-						savedScriptGuidance += "\n\n"
-					}
-					savedScriptGuidance += fmt.Sprintf("📜 **Saved script available** at `%s` — this is a working implementation from a previous run. Read it before starting, then use `diff_patch_workspace_file` to update it rather than rewriting the entire file.", execCodeMainPyAbsPath)
-				}
-				templateVars["SavedScriptGuidance"] = savedScriptGuidance
-
-				// Check for context cancellation before creating execution agent
-				select {
-				case <-ctx.Done():
-					hcpo.GetLogger().Warn(fmt.Sprintf("⚠️ Step execution canceled before creating execution agent for step %d", stepIndex+1))
-					return "", updatedContextFiles, fmt.Errorf("step execution canceled: %w", ctx.Err())
-				default:
-				}
-
-				agentConfigs := getAgentConfigs(step)
-				executionAgentCtx := ctx
-				var capturedToolCalls []orchestrator.ToolCallEntry
-				var capturedLLMCalls []orchestrator.LLMCallEntry
-				var attemptStartedAt time.Time
-				var attemptCompletedAt time.Time
-				var attemptDuration time.Duration
-				var timingCaptureCtx context.Context
-
-				shouldContinue := retryAttempt > 1
-				if shouldContinue && (executionAgent == nil || len(executionConversationHistory) == 0) {
-					hcpo.GetLogger().Warn(fmt.Sprintf("⚠️ Step %d attempt %d: continuation requested but agent/history missing — falling back to fresh agent", stepIndex+1, retryAttempt))
-					shouldContinue = false
-				}
-
-				timingCaptureCtx = executionAgentCtx
-
-				if !shouldContinue {
-					// Fresh-agent path: close prior (if any) and create a new execution agent.
-					if executionAgent != nil {
-						_ = executionAgent.Close()
-						executionAgent = nil
-					}
-
-					// Pass stepPath to createExecutionOnlyAgent so nested sub-agent folders resolve correctly.
-					// For learnings / metadata selection, use the concrete step ID so sub-agents align with their own learnings folder.
-					// allSteps is already []PlanStepInterface - no conversion needed
-					executionAgent, err = hcpo.createExecutionOnlyAgent(executionAgentCtx, "execution_only", stepPath, executionAgentName, agentConfigs, step, step.GetID(), getExecutionArtifactFolderOverride(execCtx))
-					if err != nil {
-						return "", updatedContextFiles, fmt.Errorf("failed to create execution-only agent for step %d: %w", stepIndex+1, err)
-					}
-
-					// Check for context cancellation before executing agent
-					select {
-					case <-ctx.Done():
-						hcpo.GetLogger().Warn(fmt.Sprintf("⚠️ Step execution canceled before agent execution for step %d", stepIndex+1))
-						return "", updatedContextFiles, fmt.Errorf("step execution canceled: %w", ctx.Err())
-					default:
-					}
-
-					// Sync the transport-level code execution flag from the resolved agent config.
-					if executionAgent.GetConfig() != nil {
-						templateVars["IsCodeExecutionMode"] = fmt.Sprintf("%v", executionAgent.GetConfig().UseCodeExecutionMode)
-					}
-
-					// Pre-save prompts.json so get_step_prompts works during execution (not just after)
-					// Include appended supplementary prompts (skills, browser/CDP, secrets) to match
-					// what the agent actually sees at runtime (SetSystemPrompt re-appends them).
-					if eoa, ok := executionAgent.(*WorkflowExecutionOnlyAgent); ok {
-						preSystemPrompt := eoa.executionOnlySystemPromptProcessor(templateVars)
-						if ba := executionAgent.GetBaseAgent(); ba != nil {
-							if ba.Agent() != nil {
-								if err := ba.ApplyInstructions(ctx, preSystemPrompt, true); err != nil {
-									return "", updatedContextFiles, fmt.Errorf("prepare execution agent instructions: %w", err)
-								}
-								preSystemPrompt = ba.Agent().Definition().Instructions
-							}
-						}
-						preUserMessage := eoa.executionOnlyUserMessageProcessor(templateVars)
-						preExecLLM := agentConfigModelLabel(executionAgent.GetConfig())
-						fb := fmt.Sprintf("execution-attempt-%d-iteration-%d", retryAttempt, 0)
-						hcpo.preSavePromptsJSON(stepIndex, artifactStepID, artifactStepPath, "execution_only", preSystemPrompt, preUserMessage, preExecLLM, fb+"-prompts.json")
-					}
-
-					// Learn code mode: ensure code/ subdirectory exists (don't clean — LLM's
-					// previous fix may be there and will be overwritten only if the LLM writes a new version).
-					if isScriptedMode {
-						codeDirRelPath := hcpo.scriptedWorkingDir(step.GetID(), stepExecutionPath)
-						if mkErr := createFolderViaAPI(ctx, codeDirRelPath); mkErr != nil {
-							hcpo.GetLogger().Warn(fmt.Sprintf("⚠️ [scripted] Failed to pre-create code/ dir for step %d: %v", stepIndex+1, mkErr))
-						}
-					}
-
-					if cab, ok := hcpo.GetContextAwareBridge().(*orchestrator.ContextAwareEventBridge); ok {
-						timingCaptureCtx = cab.StartTimingCaptureFor(timingCaptureCtx)
-					}
-					attemptStartedAt = time.Now().UTC()
-					hcpo.recordWorkflowContinuationPhase(ctx, artifactStepID, artifactStepPath, workflowContinuationOwnerStepExecution, workflowContinuationPhaseMainExecution, workflowContinuationStatusRunning, "", executionAgent)
-					// Execute execution-only agent with learning history (reused from learning reading above)
-					executionResult, executionConversationHistory, err = hcpo.withWorkshopMessageTarget(timingCaptureCtx, step.GetID(), "execution", executionAgent, func() (string, []llmtypes.MessageContent, error) {
-						return executionAgent.Execute(timingCaptureCtx, templateVars, []llmtypes.MessageContent{})
-					})
-				} else {
-					// Continuation path: send validation feedback as a follow-up user
-					// message on the existing agent. The system prompt, tool state, and
-					// working memory from prior attempts are all preserved — the agent
-					// sees its own prior tool calls + outputs and can fix surgically.
-					feedbackUserMsg := buildValidationContinuationUserMessage(validationResponse, retryAttempt)
-					hcpo.GetLogger().Info(fmt.Sprintf("🔁 Step %d attempt %d/%d: continuing existing execution agent with validation feedback (history=%d turns)",
-						stepIndex+1, retryAttempt, maxRetryAttempts, len(executionConversationHistory)))
-
-					ba := executionAgent.GetBaseAgent()
-					if ba == nil {
-						return "", updatedContextFiles, fmt.Errorf("execution agent has no base agent for continuation on step %d attempt %d", stepIndex+1, retryAttempt)
-					}
-					if cab, ok := hcpo.GetContextAwareBridge().(*orchestrator.ContextAwareEventBridge); ok {
-						timingCaptureCtx = cab.StartTimingCaptureFor(timingCaptureCtx)
-					}
-					attemptStartedAt = time.Now().UTC()
-					hcpo.recordWorkflowContinuationPhase(ctx, artifactStepID, artifactStepPath, workflowContinuationOwnerStepExecution, workflowContinuationPhaseMainExecution, workflowContinuationStatusRunning, "", executionAgent)
-					executionResult, executionConversationHistory, err = hcpo.withWorkshopMessageTarget(timingCaptureCtx, step.GetID(), "validation-retry", executionAgent, func() (string, []llmtypes.MessageContent, error) {
-						return ba.Execute(timingCaptureCtx, feedbackUserMsg, executionConversationHistory, "", false)
-					})
-				}
-				attemptCompletedAt = time.Now().UTC()
-				attemptDuration = attemptCompletedAt.Sub(attemptStartedAt)
-				if cab, ok := hcpo.GetContextAwareBridge().(*orchestrator.ContextAwareEventBridge); ok {
-					timingCapture := cab.DrainTimingCaptureFor(timingCaptureCtx)
-					capturedToolCalls = timingCapture.ToolCalls
-					capturedLLMCalls = timingCapture.LLMCalls
-				}
-
-				// Capture conversation history for callers that need it (e.g., get_sub_agent_conversation tool)
-				if execCtx != nil && execCtx.ConversationHistoryCapture != nil {
-					*execCtx.ConversationHistoryCapture = executionConversationHistory
-				}
-
-				// CAPTURE EXECUTION LLM: Get the model used for execution (to be stored in learning metadata)
-				if executionAgent != nil && executionAgent.GetConfig() != nil {
-					config := executionAgent.GetConfig()
-					if config.LLMConfig.Primary.ModelID != "" {
-						executionLLM = fmt.Sprintf("%s/%s", config.LLMConfig.Primary.Provider, config.LLMConfig.Primary.ModelID)
-					}
-				}
-
-				// CAPTURE TURN COUNT: Calculate total LLM turns from conversation history
-				// Each turn consists of a user message and an assistant response (including tool calls)
-
-				if err != nil {
-					// Execution errors
-					hcpo.GetLogger().Warn(fmt.Sprintf("⚠️ Step %d execution failed (attempt %d): %v", stepIndex+1, retryAttempt, err))
-					hcpo.recordWorkflowContinuationPhase(context.Background(), artifactStepID, artifactStepPath, workflowContinuationOwnerStepExecution, workflowContinuationPhaseMainExecution, workflowContinuationStatusFailed, err.Error(), executionAgent)
-					// Save partial conversation history on failure/cancellation so users can inspect
-					// tool responses from interrupted executions via debug_step or log files.
-					if len(executionConversationHistory) > 0 {
-						hcpo.GetLogger().Info(fmt.Sprintf("[PARTIAL-LOGS] Saving partial execution logs for step %d (%s) — %d conversation entries, error: %v", stepIndex+1, stepPath, len(executionConversationHistory), err))
-						if logErr := hcpo.saveExecutionConversationLogs(stepIndex, artifactStepID, artifactStepPath, retryAttempt, 0,
-							fmt.Sprintf("FAILED: %v", err), executionLLM, executionConversationHistory, executionAgent, capturedToolCalls, capturedLLMCalls, attemptStartedAt, attemptCompletedAt, attemptDuration); logErr != nil {
-							hcpo.recordRunPersistenceError(context.Background(), artifactStepID, logErr)
-						}
-					} else {
-						hcpo.GetLogger().Warn(fmt.Sprintf("[PARTIAL-LOGS] No conversation history to save for step %d (%s) — execution failed before any LLM turns", stepIndex+1, stepPath))
-					}
-
-					if retryAttempt >= maxRetryAttempts {
-						hcpo.GetLogger().Error(fmt.Sprintf("❌ Step %d execution failed after %d attempts, exiting retry loop", stepIndex+1, maxRetryAttempts), nil)
-						break // Exit retry loop - will proceed to human feedback
-					}
-					continue // Retry on next attempt
-				}
-
-				hcpo.GetLogger().Info(fmt.Sprintf("✅ Step %d execution completed successfully (attempt %d)", stepIndex+1, retryAttempt))
-				executionResult = withValidationFailureConcern(executionResult, validationFailures, 0, false)
-				hcpo.recordWorkflowContinuationPhase(context.Background(), artifactStepID, artifactStepPath, workflowContinuationOwnerStepExecution, workflowContinuationPhaseMainExecution, workflowContinuationStatusCompleted, "", executionAgent)
-
-				// Save execution logs (result, conversation history, system prompt)
-				if logErr := hcpo.saveExecutionConversationLogs(stepIndex, artifactStepID, artifactStepPath, retryAttempt, 0,
-					executionResult, executionLLM, executionConversationHistory, executionAgent, capturedToolCalls, capturedLLMCalls, attemptStartedAt, attemptCompletedAt, attemptDuration); logErr != nil {
-					hcpo.recordRunPersistenceError(context.Background(), artifactStepID, logErr)
-					hcpo.GetLogger().Warn(fmt.Sprintf("Step %s completed, but its required execution result could not be persisted: %v", artifactStepID, logErr))
-				}
-
-				// Run pre-validation (code-based structural checks) -- always active, independent of LLM validation.
-				agentConfigs = getAgentConfigs(step)
-				hcpo.recordWorkflowContinuationPhase(ctx, artifactStepID, artifactStepPath, workflowContinuationOwnerStepExecution, workflowContinuationPhasePreValidation, workflowContinuationStatusRunning, "", executionAgent)
-				preValidationSchema := getValidationSchema(step)
-				var preValidationResults *WorkspaceVerificationResult
-				var preValidationErr error
-				if preValidationResults == nil {
-					preValidationResults, preValidationErr = RunPreValidation(ctx, preValidationSchema, stepExecutionPath, hcpo.BaseOrchestrator)
-				}
-				if preValidationErr != nil {
-					hcpo.GetLogger().Warn(fmt.Sprintf("Pre-validation error for step %d: %v", stepIndex+1, preValidationErr))
-					preValidationResults = &WorkspaceVerificationResult{
-						OverallPass:  false,
-						FilesChecked: []FileCheckResult{},
-						Summary: ValidationSummary{
-							TotalChecks:  0,
-							PassedChecks: 0,
-							FailedChecks: 1,
-							SchemaErrors: 0,
-							Errors: []ValidationError{{
-								File:      "",
-								Path:      "",
-								CheckType: "pre_validation_error",
-								Expected:  "pre-validation to run successfully",
-								Actual:    "error occurred",
-								Message:   fmt.Sprintf("Pre-validation failed to run: %v", preValidationErr),
-							}},
-							SchemaWarnings: []ValidationError{},
-						},
-					}
-				} else if preValidationResults == nil && (preValidationSchema == nil || len(preValidationSchema.Files) == 0) {
-					hcpo.GetLogger().Info(fmt.Sprintf("Pre-validation skipped for step %d (no validation schema)", stepIndex+1))
-				}
-				hcpo.emitPreValidationCompletedEvent(ctx, step, stepIndex, stepPath, isNestedExecution, preValidationResults)
-				preValidationStatus := workflowContinuationStatusCompleted
-				preValidationError := ""
-				if preValidationResults != nil && !preValidationResults.OverallPass {
-					preValidationStatus = workflowContinuationStatusFailed
-					preValidationError = formatWorkspaceResults(preValidationResults)
-				}
-				hcpo.recordWorkflowContinuationPhase(ctx, artifactStepID, artifactStepPath, workflowContinuationOwnerStepExecution, workflowContinuationPhasePreValidation, preValidationStatus, preValidationError, executionAgent)
-
-				if hcpo.selectedRunFolder != "" {
-					preValLogPath := fmt.Sprintf("%s/runs/%s", hcpo.GetWorkspacePath(), hcpo.selectedRunFolder)
-					mode := "agentic"
-					if isScriptedMode {
-						mode = "scripted"
-					}
-					SavePreValidationLog(ctx, hcpo.BaseOrchestrator, preValLogPath, step.GetID(), stepPath, preValidationResults, preValidationSchema, hcpo.GetWorkspacePath(), hcpo.selectedRunFolder, hcpo.currentGroupName,
-						PreValidationAttempt{ExecutionMode: mode, ValidationPhase: "final-gate", ExecutionAttempt: retryAttempt, ValidationAttempt: 1})
-				}
-
-				// Build validation response based on pre-validation results
-				if !preValidationResults.OverallPass {
-					hcpo.GetLogger().Warn(fmt.Sprintf("Pre-validation failed for step %d - rejecting", stepIndex+1))
-					// One [AUTO-NOTIFICATION] per step per run, on the FIRST
-					// failure only (see preValidationNotifiedThisStep above the
-					// retry loop) -- not the same case as
-					// completeAgentItemNotification's deliberately
-					// silent per-ITEM prevalidation gate (controller_message_
-					// sequence.go): that one fires up to once per item and the
-					// step's own eventual completion notification already
-					// covers it. This is the step's overall gate, fires at
-					// most once total, and specifically exists so the builder
-					// hears about a real structural problem while the step is
-					// still burning retries -- not only after all of them are
-					// exhausted.
-					if !preValidationNotifiedThisStep && hcpo.workshopExecutionNotifier != nil {
-						preValidationNotifiedThisStep = true
-						notifyID := fmt.Sprintf("prevalidation-warn-%s-%d", step.GetID(), time.Now().UnixNano())
-						notifyName := fmt.Sprintf("Pre-validation check: %s", step.GetTitle())
-						hcpo.workshopExecutionNotifier.OnExecutionStart(WorkshopExecutionStart{
-							ID:                notifyID,
-							ParentExecutionID: currentWorkshopParentExecutionID(ctx),
-							Name:              notifyName,
-							Kind:              "prevalidation_warning",
-							Metadata:          map[string]string{"step_id": step.GetID(), "step_path": stepPath},
-						})
-						hcpo.workshopExecutionNotifier.OnExecutionComplete(notifyID, notifyName, formatWorkspaceResults(preValidationResults),
-							map[string]string{"step_id": step.GetID(), "step_path": stepPath},
-							fmt.Errorf("pre-validation failed on attempt %d/%d — will retry unless attempts are exhausted", retryAttempt, maxRetryAttempts))
-					}
-					validationResponse = &ValidationResponse{
-						IsSuccessCriteriaMet: false,
-						ExecutionStatus:      "FAILED",
-						Reasoning:            formatWorkspaceResults(preValidationResults) + "\n\nPre-validation failed - structural issues must be fixed before the step can complete.",
-						Feedback: []ValidationFeedback{{
-							Type:        "structural_validation",
-							Description: "Pre-validation failed - output structure does not meet requirements",
-							Severity:    "HIGH",
-						}},
-					}
-				} else {
-					hcpo.GetLogger().Info(fmt.Sprintf("Pre-validation passed for step %d - auto-approving", stepIndex+1))
-
-					// Validation completes the task; no hidden learning turn follows.
-					validationResponse = &ValidationResponse{
-						IsSuccessCriteriaMet: true,
-						ExecutionStatus:      "COMPLETED",
-						Reasoning:            "Pre-validation passed - step auto-approved",
-					}
-
-				}
-
-				// Check if success criteria was met
-				// Check IsSuccessCriteriaMet instead of just ExecutionStatus - PARTIAL/INCOMPLETE can also mean criteria not met
-				if validationResponse != nil && validationResponse.IsSuccessCriteriaMet {
-					if len(validationFailures) > 0 {
-						executionResult = withValidationFailureConcern(executionResult, validationFailures, retryAttempt, false)
-						if logErr := hcpo.saveExecutionConversationLogs(stepIndex, artifactStepID, artifactStepPath, retryAttempt, 0,
-							executionResult, executionLLM, executionConversationHistory, executionAgent, capturedToolCalls, capturedLLMCalls, attemptStartedAt, attemptCompletedAt, attemptDuration); logErr != nil {
-							hcpo.recordRunPersistenceError(context.Background(), artifactStepID, logErr)
-						}
-					}
-
-					hcpo.GetLogger().Info(fmt.Sprintf("✅ Step %d passed validation - success criteria met (Status: %s)", stepIndex+1, validationResponse.ExecutionStatus))
-
-					break // Exit retry loop and continue to next step
-				} else {
-					statusStr := "unknown"
-					if validationResponse != nil {
-						statusStr = validationResponse.ExecutionStatus
-					}
-					hcpo.GetLogger().Warn(fmt.Sprintf("⚠️ Step %d failed validation - success criteria not met (Status: %s, attempt %d/%d)", stepIndex+1, statusStr, retryAttempt, maxRetryAttempts))
-					validationFailures = append(validationFailures, newValidationFailureConcern(retryAttempt, validationResponse))
-					exhausted := retryAttempt >= maxRetryAttempts
-					executionResult = withValidationFailureConcern(executionResult, validationFailures, 0, exhausted)
-					if logErr := hcpo.saveExecutionConversationLogs(stepIndex, artifactStepID, artifactStepPath, retryAttempt, 0,
-						executionResult, executionLLM, executionConversationHistory, executionAgent, capturedToolCalls, capturedLLMCalls, attemptStartedAt, attemptCompletedAt, attemptDuration); logErr != nil {
-						hcpo.recordRunPersistenceError(context.Background(), artifactStepID, logErr)
-					}
-
-					// Increment validation failure count for UI display
-					if err := hcpo.IncrementValidationFailureCount(ctx, stepPath); err != nil {
-						hcpo.GetLogger().Warn(fmt.Sprintf("⚠️ Failed to increment validation failure count for %s: %v", stepPath, err))
-					}
-
-					if exhausted {
-						hcpo.GetLogger().Error(fmt.Sprintf("❌ Step %d failed validation after %d attempts", stepIndex+1, maxRetryAttempts), nil)
-						// Mark that validation failed after exhausting all retries
-						validationFailedAfterMaxRetries = true
-						break
-					} else {
-						hcpo.GetLogger().Info(fmt.Sprintf("🔄 Retrying step %d execution with validation feedback", stepIndex+1))
-						// Note: conversation history is preserved from previous attempts for context
-						// Explicitly continue to next retry attempt
-						continue
-					}
-				}
-			} // End of retry loop
-
-			// Exit immediately if validation failed after exhausting all retry attempts
-			if validationFailedAfterMaxRetries {
-				hcpo.GetLogger().Error(fmt.Sprintf("🛑 Step %d failed validation after %d attempts - exiting workflow", stepIndex+1, maxRetryAttempts), nil)
-				var validationDetails string
-				if validationResponse != nil {
-					validationDetails = fmt.Sprintf("Success Criteria Met: %v, Status: %s", validationResponse.IsSuccessCriteriaMet, validationResponse.ExecutionStatus)
-					if validationResponse.Reasoning != "" {
-						validationDetails += fmt.Sprintf(", Reasoning: %s", validationResponse.Reasoning)
-					}
-				} else {
-					validationDetails = "No validation response available"
-				}
-				err := fmt.Errorf("step %d failed validation after %d retry attempts. %s. Please review the execution results and update the plan if needed", stepIndex+1, maxRetryAttempts, validationDetails)
-				return executionResult, updatedContextFiles, err
-			}
-
-			// Exit immediately if execution failed after exhausting all retry attempts.
-			// Without this check, sub-agent execution errors are silently swallowed:
-			// the error is non-nil but the function returns nil error at the end,
-			// causing the orchestrator to think the sub-agent completed successfully.
-			if err != nil {
-				hcpo.GetLogger().Error(fmt.Sprintf("🛑 Step %d execution failed after %d attempts - propagating error", stepIndex+1, maxRetryAttempts), err)
-				return executionResult, updatedContextFiles, fmt.Errorf("step %d execution failed after %d retry attempts: %w", stepIndex+1, maxRetryAttempts, err)
-			}
-
-		} // End of main execution block
-
-		// BLOCKING HUMAN FEEDBACK - Ask user if they want to continue to next step
-		// If user provides feedback (doesn't approve), stop workflow and ask user to manually update plan
-		// SKIP HUMAN INPUT MODE: Skip human feedback but keep learning enabled
-		// DECISION INNER STEP: Skip human feedback on success (decision step will handle routing)
-		// SUB-AGENT: Never request human feedback (sub-agents run automatically)
-		// NORMAL MODE: Always request human feedback before moving to next step
-		isSkipHumanInput := execCtx.SkipHumanInput
-
-		var approved bool
-		var feedback string
-
-		// For sub-agents, never request human feedback (they run automatically as part of orchestration)
-		if isSubAgent {
-			hcpo.GetLogger().Info(fmt.Sprintf("🤖 Sub-agent %d - auto-approving without human feedback (sub-agents never request human feedback)", stepIndex+1))
-			approved = true
-			feedback = "" // No feedback for sub-agents
-		} else if hcpo.runSingleStepOnly {
-			// Single-step mode (workshop / run-single-step UI): no next step to continue with
-			hcpo.GetLogger().Info(fmt.Sprintf("🔧 Single-step mode: Auto-approving step %d without human feedback (no next step)", stepIndex+1))
-			approved = true
-			feedback = ""
-		} else if isSkipHumanInput {
-			hcpo.GetLogger().Info(fmt.Sprintf("⚡ Skip human input mode: Auto-approving step %d without human feedback (learning will still run)", stepIndex+1))
-			approved = true
-			feedback = "" // No feedback in skip human input mode
-		} else {
-			// Auto-approve: no human feedback between steps — execution continues automatically
-			hcpo.GetLogger().Info(fmt.Sprintf("✅ Step %d/%d completed — auto-approving (no inter-step human feedback)", stepIndex+1, totalSteps))
-			approved = true
-			feedback = ""
-		}
-
-		// Store human feedback for future steps (even if approved, user might have provided guidance)
-		// Note: humanFeedbackHistory is not available in this function scope, so we skip storing it
-		// It will be handled by the caller if needed
-
-		if approved {
-			// User approved - mark step as completed and exit outer loop
-			// Nested executions belong to their parent and do not advance top-level progress.
-			if !isNestedExecution {
-				hcpo.addCompletedStepIndex(progress, stepIndex)
-				// Always save progress after marking a step as completed (both fast and normal mode)
-				if err := hcpo.saveStepProgress(ctx, progress); err != nil {
-					hcpo.GetLogger().Warn(fmt.Sprintf("⚠️ Failed to save step progress: %v", err))
-				} else {
-					hcpo.GetLogger().Info(fmt.Sprintf("✅ Step %d/%d marked as completed and saved - Total completed: %d/%d", stepIndex+1, totalSteps, len(progress.CompletedStepIndices), progress.TotalSteps))
-				}
-
-				// Emit step token usage summary
-				stepTitle := step.GetTitle()
-				if stepTitle == "" {
-					stepTitle = fmt.Sprintf("Step %d", stepIndex+1)
-				}
-				stepID := step.GetID()
-				if stepID == "" {
-					stepID = fmt.Sprintf("step-%d", stepIndex+1)
-				}
-				hcpo.EmitStepTokenUsage(ctx, "execution", stepIndex, stepID, stepTitle, false) // Don't clear - keep for potential future queries
-				// Note: Token usage is now persisted in real-time on each token_usage event, not just at step completion
-			} else {
-				hcpo.GetLogger().Info(fmt.Sprintf("✅ Nested execution %d completed (not updating top-level progress)", stepIndex+1))
-			}
-			stepCompleted = true
-		} else {
-			// User provided feedback (didn't approve) - stop workflow and ask user to manually update plan
-			hcpo.GetLogger().Info(fmt.Sprintf("🛑 User provided feedback - stopping workflow. Feedback: %s", feedback))
-			planPath := fmt.Sprintf("%s/planning/plan.json", hcpo.GetWorkspacePath())
-			return executionResult, updatedContextFiles, fmt.Errorf("workflow stopped: user feedback received. please manually update the plan at %s with the following feedback, then restart the workflow: %s", planPath, feedback)
-		}
-	} // End of outer loop for step execution
+		hcpo.EmitStepTokenUsage(ctx, "execution", stepIndex, stepID, stepTitle, false)
+	} else {
+		hcpo.GetLogger().Info(fmt.Sprintf("✅ Nested execution %d completed (not updating top-level progress)", stepIndex+1))
+	}
 
 	// Append step's context output to context files if it exists
 	contextOutput := step.GetContextOutput().String()
@@ -1985,96 +1318,6 @@ func (hcpo *StepBasedWorkflowOrchestrator) executeSingleStep(
 // ============================================================================
 // STEP TYPE DETECTION HELPERS (for PlanStepInterface)
 // ============================================================================
-// These helper functions provide a cleaner way to detect step types from PlanStepInterface
-// boolean flags, making the execution routing logic more maintainable and
-// preparing for future migration to type-safe step types.
-
-const validationConcernLinePrefix = "CONCERNS: Validation history:"
-
-type validationFailureConcern struct {
-	Attempt int
-	Detail  string
-}
-
-func newValidationFailureConcern(attempt int, response *ValidationResponse) validationFailureConcern {
-	detail := "success criteria were not met"
-	if response != nil {
-		switch {
-		case strings.TrimSpace(response.Reasoning) != "":
-			detail = compactValidationConcernText(response.Reasoning, 360)
-		case len(response.Feedback) > 0:
-			parts := make([]string, 0, len(response.Feedback))
-			for _, feedback := range response.Feedback {
-				if description := strings.TrimSpace(feedback.Description); description != "" {
-					parts = append(parts, description)
-				}
-			}
-			if len(parts) > 0 {
-				detail = compactValidationConcernText(strings.Join(parts, "; "), 360)
-			}
-		case strings.TrimSpace(response.ExecutionStatus) != "":
-			detail = "validator returned status " + strings.TrimSpace(response.ExecutionStatus)
-		}
-	}
-	return validationFailureConcern{Attempt: attempt, Detail: detail}
-}
-
-func compactValidationConcernText(value string, maxRunes int) string {
-	compact := strings.Join(strings.Fields(value), " ")
-	if compact == "" || maxRunes <= 0 {
-		return compact
-	}
-	runes := []rune(compact)
-	if len(runes) <= maxRunes {
-		return compact
-	}
-	return string(runes[:maxRunes]) + "..."
-}
-
-// withValidationFailureConcern adds one controller-owned concern immediately
-// before the terminal STATUS line. It replaces an earlier controller validation
-// line so the same attempt can first be persisted as retry-pending and later as
-// corrected or unresolved without accumulating duplicate concerns.
-func withValidationFailureConcern(result string, failures []validationFailureConcern, resolvedAttempt int, exhausted bool) string {
-	trimmed := strings.TrimSpace(result)
-	if len(failures) == 0 {
-		return trimmed
-	}
-
-	parts := make([]string, 0, len(failures))
-	for _, failure := range failures {
-		parts = append(parts, fmt.Sprintf("attempt %d failed - %s", failure.Attempt, failure.Detail))
-	}
-	outcome := "retry pending"
-	if resolvedAttempt > 0 {
-		outcome = fmt.Sprintf("corrected on attempt %d", resolvedAttempt)
-	} else if exhausted {
-		outcome = fmt.Sprintf("unresolved after %d attempt(s)", failures[len(failures)-1].Attempt)
-	}
-	concernLine := validationConcernLinePrefix + " " + compactValidationConcernText(strings.Join(parts, "; ")+"; "+outcome+".", 1200)
-
-	lines := strings.Split(trimmed, "\n")
-	kept := make([]string, 0, len(lines)+1)
-	validationPrefixUpper := strings.ToUpper(validationConcernLinePrefix)
-	for _, line := range lines {
-		if strings.HasPrefix(strings.ToUpper(strings.TrimSpace(line)), validationPrefixUpper) {
-			continue
-		}
-		kept = append(kept, line)
-	}
-
-	insertAt := len(kept)
-	for i := len(kept) - 1; i >= 0; i-- {
-		if strings.HasPrefix(strings.ToUpper(strings.TrimSpace(kept[i])), "STATUS:") {
-			insertAt = i
-			break
-		}
-	}
-	kept = append(kept, "")
-	copy(kept[insertAt+1:], kept[insertAt:])
-	kept[insertAt] = concernLine
-	return strings.TrimSpace(strings.Join(kept, "\n"))
-}
 
 func summarizeExecutionResultForNotification(result string) string {
 	trimmed := strings.TrimSpace(result)
@@ -2694,70 +1937,4 @@ func (hcpo *StepBasedWorkflowOrchestrator) navigateAfterScriptedStep(
 		return "none", nil
 	}
 	return hcpo.navigateToNextStepID(ctx, step.GetID(), step.NextStepID, breakdownSteps, progress, i, startFromStep, maxLLMJumpRepeats)
-}
-
-// sanitizeTitleForAgentName sanitizes a step title for use in agent names
-// - Removes step number prefixes (e.g., "Step 4:", "Step 5 -", "Step 3.")
-// - Removes/replaces special characters (colons, slashes, etc.)
-// - Normalizes whitespace and converts to lowercase
-// - Removes multiple consecutive dashes
-func (hcpo *StepBasedWorkflowOrchestrator) sanitizeTitleForAgentName(title string) string {
-	sanitized := strings.TrimSpace(title)
-
-	// Remove step number prefixes (case-insensitive)
-	// Matches: "Step N:", "Step N -", "Step N.", "Step N ", etc.
-	stepNumberPattern := regexp.MustCompile(`(?i)^step\s+\d+\s*[:.\-]*\s*`)
-	sanitized = stepNumberPattern.ReplaceAllString(sanitized, "")
-
-	// Replace spaces with dashes
-	sanitized = strings.ReplaceAll(sanitized, " ", "-")
-
-	// Remove or replace special characters that aren't safe for agent names
-	// Keep: letters, numbers, dashes, underscores
-	// Remove: colons, slashes, backslashes, pipes, etc.
-	specialCharPattern := regexp.MustCompile(`[^a-zA-Z0-9\-_]`)
-	sanitized = specialCharPattern.ReplaceAllString(sanitized, "-")
-
-	// Normalize multiple consecutive dashes to single dash
-	multiDashPattern := regexp.MustCompile(`-+`)
-	sanitized = multiDashPattern.ReplaceAllString(sanitized, "-")
-
-	// Remove leading/trailing dashes
-	sanitized = strings.Trim(sanitized, "-")
-
-	// Convert to lowercase for consistency
-	sanitized = strings.ToLower(sanitized)
-
-	// Ensure we have something left (fallback if everything was removed)
-	if sanitized == "" {
-		sanitized = "step"
-	}
-
-	return sanitized
-}
-
-// buildValidationContinuationUserMessage formats a pre-validation failure as a
-// follow-up user message so the existing execution agent can fix the issues
-// in-place rather than re-running the entire step from a fresh conversation.
-// The agent already has the full task context in its system prompt + prior
-// turns, so the message only needs to carry the new failure information.
-func buildValidationContinuationUserMessage(vr *ValidationResponse, attempt int) string {
-	var sb strings.Builder
-	sb.WriteString(fmt.Sprintf("## Pre-validation failed (retry attempt %d)\n\n", attempt))
-	if vr != nil {
-		if vr.Reasoning != "" {
-			sb.WriteString(vr.Reasoning)
-			sb.WriteString("\n\n")
-		}
-		if len(vr.Feedback) > 0 {
-			sb.WriteString("**Feedback:**\n")
-			for _, fb := range vr.Feedback {
-				sb.WriteString(fmt.Sprintf("- [%s] %s: %s\n", fb.Severity, fb.Type, fb.Description))
-			}
-			sb.WriteString("\n")
-		}
-	}
-	sb.WriteString("Fix the specific issues above and re-produce the required outputs. ")
-	sb.WriteString("Do not restart from scratch — your prior tool calls and outputs are still valid where they passed; only address the listed failures.")
-	return sb.String()
 }

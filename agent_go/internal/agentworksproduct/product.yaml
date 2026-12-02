@@ -49,10 +49,6 @@ profile:
       description: Choose who gets the summaries, and where
       icon: bell-ring
       file: commands/notify.md
-    - name: upgrade
-      description: Bring the workflow up to date with the platform
-      icon: layers
-      file: commands/upgrade.md
 
 branding:
   icon: ""
@@ -136,7 +132,6 @@ chat:
       - delete_workflow_secret
       - edit_mcp_server
       - edit_team_source
-      - get_contract_upgrades
       - get_cost_summary
       - get_file_link
       # files action=read/list/search: reading a workflow file is basic (PLAT-856-397).
@@ -175,11 +170,9 @@ chat:
       - remove_mcp_server
       - remove_slack_bot_route
       - request_workflow_folder_access
-      - review_step_code
       - run_full_workflow
       - search_mcp_catalog
       - search_skills
-      - set_workflow_contract_version
       - set_workflow_secret
       - stop_all_executions
       - stop_step
@@ -273,7 +266,6 @@ chat:
       - brain_skills
       - brain_access
       - agent_browser
-      - get_contract_upgrades
       - get_cost_summary
       - get_file_link
       # files action=read/list/search: reading a workflow file is basic (PLAT-856-397).
@@ -334,9 +326,8 @@ chat:
       - list_mcp_servers
       - send_email
       # Builder and step tools that are not MCP entry points (PLAT-746-467): runs
-      # never ask a person, and contract upgrades and team sources stay in the Builder.
+      # never ask a person, and team sources stay in the Builder.
       - human_feedback
-      - get_contract_upgrades
       - read_team_source
     # External-native tools: scoped readers plus run operations with no chat
     # equivalent, each with a server implementation. The run-mode `tools`

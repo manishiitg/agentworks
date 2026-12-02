@@ -488,39 +488,6 @@ func (hcpo *StepBasedWorkflowOrchestrator) archiveStepExecutionFolder(ctx contex
 	return nil
 }
 
-// IncrementValidationFailureCount increments the validation failure counter for a specific step path
-func (hcpo *StepBasedWorkflowOrchestrator) IncrementValidationFailureCount(ctx context.Context, stepPath string) error {
-	progress, err := hcpo.loadStepProgress(ctx)
-	if err != nil {
-		return err
-	}
-
-	if progress.ValidationFailures == nil {
-		progress.ValidationFailures = make(map[string]int)
-	}
-
-	progress.ValidationFailures[stepPath]++
-	hcpo.GetLogger().Info(fmt.Sprintf("📊 Incrementing validation failure count for %s: %d", stepPath, progress.ValidationFailures[stepPath]))
-
-	return hcpo.saveStepProgress(ctx, progress)
-}
-
-// ResetValidationFailureCount resets the validation failure counter for a specific step path
-func (hcpo *StepBasedWorkflowOrchestrator) ResetValidationFailureCount(ctx context.Context, stepPath string) error {
-	progress, err := hcpo.loadStepProgress(ctx)
-	if err != nil {
-		return err
-	}
-
-	if progress.ValidationFailures != nil {
-		delete(progress.ValidationFailures, stepPath)
-		hcpo.GetLogger().Info(fmt.Sprintf("📊 Reset validation failure count for %s", stepPath))
-		return hcpo.saveStepProgress(ctx, progress)
-	}
-
-	return nil
-}
-
 // emitScriptedExecutionEvent emits a learn_code_script_execution event to the UI.
 func (hcpo *StepBasedWorkflowOrchestrator) emitScriptedExecutionEvent(
 	ctx context.Context,

@@ -142,26 +142,3 @@ func TestScriptedStepInvokedAsOrchestratorRouteReceivesDelegationEndToEnd(t *tes
 		t.Fatalf("parameters must not be appended to positional argv: %q", received.Command)
 	}
 }
-
-func TestScriptedDelegationAuthoringPromptDocumentsRuntimeContract(t *testing.T) {
-	agent := &WorkflowExecutionOnlyAgent{}
-	prompt := agent.executionOnlySystemPromptProcessor(map[string]string{
-		"IsCodeExecutionMode":     "true",
-		"IsScriptedMode":          "true",
-		"StepExecutionPath":       "/docs/Workflow/test/runs/run/execution/child",
-		"ScriptedWorkingDir":      "/docs/Workflow/test/code/child",
-		"ScriptedEnvVarNames":     ScriptedParametersEnv + "\n" + ScriptedDelegationRouteIDEnv + "\n" + ScriptedDelegationTodoIDEnv,
-		"ScriptedParameterSchema": `{"market":{"type":"string","description":"Market to process","required":true}}`,
-		"ScriptedParameterValues": `{"market":"dubai"}`,
-	})
-	for _, want := range []string{
-		"Script parameter contract",
-		"`STEP_PARAMS_JSON`",
-		"Do not hardcode current parameter values",
-		"Positional arguments remain reserved for declared context dependencies",
-	} {
-		if !strings.Contains(prompt, want) {
-			t.Fatalf("scripted authoring prompt missing %q:\n%s", want, prompt)
-		}
-	}
-}
