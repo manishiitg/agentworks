@@ -349,7 +349,13 @@ func (h chatFileReview) replyFileDecisions(ctx context.Context, store filesnapsh
 	if len(undecided) > 0 {
 		key := store.Root + "\x00" + strings.Join(undecided, ",")
 		value, _, _ := replyCompares.group.Do("decide\x00"+key, func() (any, error) {
-			return decideReplies(ctx, store, undecided, own, saved), nil
+			// Shared by every read waiting on it, so one screen moving on (its
+			// request cancelled) must not fail the others or throw the work
+			// away: 20 replies failed that way and the next read redid all
+			// their Git comparisons (2 Dec).
+			work, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
+			defer cancel()
+			return decideReplies(work, store, undecided, own, saved), nil
 		})
 		decided = value.(map[string]replyAttribution)
 	}
@@ -369,6 +375,7 @@ func decideReplies(ctx context.Context, store filesnapshots.Store, ids []string,
 	started := time.Now()
 	out := map[string]replyAttribution{}
 	cached, decided, failed, pending, compares, stale := 0, 0, 0, 0, 0, 0
+	failedReason := ""
 	times, listErr := store.TurnTimes()
 	for _, id := range ids {
 		key := store.Root + "\x00" + id
@@ -386,6 +393,9 @@ func decideReplies(ctx context.Context, store filesnapshots.Store, ids []string,
 			// Undecided: Revert leaves this reply's files alone (see replyWriteGuard).
 			out[id] = replyAttribution{Rule: replyAttributionUnknown}
 			failed++
+			if failedReason == "" {
+				failedReason = err.Error()
+			}
 			continue
 		}
 		decided++
@@ -398,7 +408,7 @@ func decideReplies(ctx context.Context, store filesnapshots.Store, ids []string,
 			replyDecisions.Store(key, a)
 		}
 	}
-	log.Printf("[FILE_SNAPSHOT] phase=attribution_read replies=%d cached=%d decided=%d pending=%d failed=%d git_compares=%d stale_capturing=%d elapsed_ms=%d", len(ids), cached, decided, pending, failed, compares, stale, time.Since(started).Milliseconds())
+	log.Printf("[FILE_SNAPSHOT] phase=attribution_read replies=%d cached=%d decided=%d pending=%d failed=%d failed_reason=%q git_compares=%d stale_capturing=%d elapsed_ms=%d", len(ids), cached, decided, pending, failed, failedReason, compares, stale, time.Since(started).Milliseconds())
 	return out
 }
 

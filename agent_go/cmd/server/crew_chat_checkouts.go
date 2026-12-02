@@ -131,6 +131,11 @@ func (api *StreamingAPI) serveChatCheckouts(ctx context.Context, w http.Response
 	decisions := history.replyFileDecisions(ctx, store, ids, allow)
 	workspace := requestWorkflowWorkspacePath(r)
 	status, _, err := workspaceGitStatusForWorkspace(ctx, r, workspace)
+	if err != nil && r.Context().Err() != nil {
+		// The screen moved on (a newer read replaced this one): not a Git failure.
+		logOnChange("chat_checkouts:"+sessionID, "[CHAT_CHECKOUTS] event=canceled session=%s replies=%d elapsed_ms=%d", sessionID, len(ids), time.Since(started).Milliseconds())
+		return
+	}
 	if err != nil {
 		logOnChange("chat_checkouts:"+sessionID, "[CHAT_CHECKOUTS] event=refused session=%s reason=git_status error=%q", sessionID, err.Error())
 		externalError(w, http.StatusServiceUnavailable, "git_unavailable", "Could not read Git for this project. Refresh and try again.")

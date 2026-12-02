@@ -292,14 +292,18 @@ func (s Store) init(ctx context.Context) error {
 	return nil
 }
 
-// A chat's own branch folder (<repo>/.worktrees/<name>, #2922) is checked like
-// the repo it belongs to. The walk still skips .worktrees itself, so only the
-// chat's own checkouts (Store.Checkouts) reach these paths.
+// A worktree an agent keeps inside its repository (<repo>/.worktrees/<name>,
+// or Claude Code's <repo>/.claude/worktrees/<name>) is checked like the repo
+// it belongs to: its files are not hidden by the dot folder they sit in. The
+// walk lists these worktrees from each checkout (nestedWorktrees).
 func withoutChatWorktree(p string) string {
 	parts := strings.Split(p, "/")
 	for i := 0; i+2 < len(parts); i++ {
 		if parts[i] == ".worktrees" {
 			return strings.Join(append(parts[:i:i], parts[i+2:]...), "/")
+		}
+		if parts[i] == ".claude" && parts[i+1] == "worktrees" && i+3 < len(parts) {
+			return strings.Join(append(parts[:i:i], parts[i+3:]...), "/")
 		}
 	}
 	return p
