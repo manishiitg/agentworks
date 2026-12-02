@@ -15,6 +15,7 @@ import {
   parseReviewSlashArgs,
   pollSecondOpinion,
   syncSecondOpinions,
+  nameRestoredReview,
   selectReviewFindings,
   severityLabel,
   startSecondOpinion,
@@ -72,6 +73,10 @@ export const SecondOpinionPanel: React.FC<{
     [sources.options, sources.accounts, currentProvider, currentModelId, sources.providerManifest],
   )
   const modelsLoaded = sources.accounts !== null
+  const shownItem = view?.kind === 'item' ? view.item : undefined
+  useEffect(() => {
+    if (shownItem?.restored) nameRestoredReview(tabId, shownItem, modelOptions)
+  }, [tabId, shownItem, modelOptions])
 
   // The panel keeps reviews in memory only: after a reload, the server's review copies of this chat come back.
   useEffect(() => {

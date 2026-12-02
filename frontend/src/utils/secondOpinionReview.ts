@@ -80,6 +80,8 @@ export interface ReviewItem {
   prompt?: string
   reviewGuidelinesApplied?: boolean
   reviewGuidelinesSource?: string
+  /** Rebuilt from the server after a reload: its label is the raw model until the panel names it. */
+  restored?: boolean
 }
 
 export interface ReviewPickerRequest {
@@ -455,6 +457,8 @@ export interface ServerReviewItem {
   answer?: string
   error?: string
   asked_at?: string
+  provider?: string
+  model_id?: string
 }
 
 /** A review the server still holds that this panel does not (after a reload): rebuilt from the copy's state. */
@@ -467,10 +471,11 @@ function serverReviewItem(server: ServerReviewItem): ReviewItem {
     id: server.conversation_key,
     target: name.endsWith(': plan') ? 'plan' : 'reply',
     focus: '',
-    modelLabel: name.match(/^Review \((.+?)\)/)?.[1] ?? 'another model',
+    modelLabel: server.model_id || name.match(/^Review \((.+?)\)/)?.[1] || 'another model',
     engine: '',
-    provider: '',
-    modelId: '',
+    provider: server.provider ?? '',
+    modelId: server.model_id ?? '',
+    restored: true,
     status: server.status === 'answering' ? 'reviewing' : server.status === 'done' && answer ? 'done' : 'failed',
     summary: parsed.summary,
     findings: parsed.findings,
@@ -525,6 +530,15 @@ export async function pollSecondOpinion(tabId: string, item: ReviewItem): Promis
   }
   if (answer && answer !== item.rawAnswer) updateItem(tabId, item.id, { rawAnswer: answer })
   return true
+}
+
+/** Names a review rebuilt after a reload the way the picker does ("Codex · GPT-6 Astra"). */
+export function nameRestoredReview(tabId: string, item: ReviewItem, options: ReviewModelOption[]) {
+  if (!item.restored || !item.provider) return
+  const option = options.find(entry => entry.provider === item.provider)
+  if (!option) return
+  const model = option.models.find(entry => entry.id === item.modelId)?.name || item.modelId
+  updateItem(tabId, item.id, { modelLabel: model ? `${option.providerLabel} · ${model}` : option.providerLabel, engine: option.engine, restored: false })
 }
 
 export function toggleReviewFinding(tabId: string, reviewId: string, findingId: string) {
