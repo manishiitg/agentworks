@@ -233,9 +233,6 @@ func resolveLinkableCrewTarget(ctx context.Context, userID, sourceWorkspace, req
 func linkedProjectItemFromAccessible(ctx context.Context, userID string, row map[string]interface{}) crewLinkedProjectItem {
 	id, _ := row["id"].(string)
 	name, _ := row["name"].(string)
-	if ident, ok := row["identity"].(accessibleProjectIdentity); ok && strings.TrimSpace(ident.Name) != "" {
-		name = strings.TrimSpace(ident.Name)
-	}
 	workspacePath, _ := row["workspace_path"].(string)
 	owner, _ := row["owner"].(string)
 	access, _ := row["access"].(string)
@@ -250,13 +247,9 @@ func linkedProjectItemFromAccessible(ctx context.Context, userID string, row map
 	if ref, ok := resolveCrewPath(ctx, userID, workspacePath); ok {
 		if raw, exists, err := readFileFromWorkspace(ctx, filepath.ToSlash(filepath.Join(ref.Root, "product.json"))); err == nil && exists {
 			var doc struct {
-				Role     string `json:"role"`
-				Identity struct {
-					Icon string `json:"icon"`
-				} `json:"identity"`
+				Role string `json:"role"`
 			}
 			if json.Unmarshal([]byte(raw), &doc) == nil {
-				item.Icon = strings.TrimSpace(doc.Identity.Icon)
 				item.AgentWorks = access == "owner" && strings.EqualFold(strings.TrimSpace(doc.Role), "agentworks")
 			}
 		}

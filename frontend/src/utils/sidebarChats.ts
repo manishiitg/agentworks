@@ -167,8 +167,7 @@ export function sidebarChats({
       title:
         meta?.scheduledJobName?.trim() ||
         (meta?.agentProfileIsDefaultAgent
-          ? meta?.agentProfileIdentityName ||
-            projects.find(
+          ? projects.find(
               (project) =>
                 project.id === meta?.agentProfileProjectId && project.surface === scope.surface
             )?.title ||
@@ -184,7 +183,6 @@ export function sidebarChats({
         : meta?.agentProfileBuilder === true,
       workspaceTitle:
         presets.find((preset) => preset.id === scope.workflowId)?.label ||
-        meta?.agentProfileIdentityName ||
         meta?.agentProfileProjectTitle,
       group: tab.isStreaming || tab.hasRunningBgAgents ? 'Running' : 'Open',
       time: meta?.isScheduledRun ? tab.createdAt : tab.lastAccessedAt || tab.createdAt,

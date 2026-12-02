@@ -73,7 +73,7 @@ func (api *StreamingAPI) ownSharedCrewListings(ctx context.Context, userID strin
 		if err != nil {
 			continue
 		}
-		out = append(out, services.SharedCrewListing{ID: manifest.ID, Title: firstNonEmptyTrimmed(manifest.Title, manifest.Identity.Name), WorkspacePath: root, ProfileID: product.ProfileID})
+		out = append(out, services.SharedCrewListing{ID: manifest.ID, Title: strings.TrimSpace(manifest.Title), WorkspacePath: root, ProfileID: product.ProfileID})
 	}
 	return out
 }

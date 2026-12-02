@@ -139,7 +139,7 @@ func (api *StreamingAPI) notifyChatFor(ctx context.Context, job notifyJob) notif
 	if raw, exists, err := readFileFromWorkspace(ctx, strings.TrimRight(tab.Record.WorkspacePath, "/")+"/product.json"); err == nil && exists {
 		var manifest productProjectManifest
 		if json.Unmarshal([]byte(raw), &manifest) == nil {
-			chat.crew = firstNonEmptyTrimmed(manifest.Identity.Name, manifest.Title)
+			chat.crew = strings.TrimSpace(manifest.Title)
 		}
 	}
 	return chat
@@ -459,7 +459,7 @@ func crewProjectDisplayName(ctx context.Context, project string) string {
 	if err != nil {
 		return ""
 	}
-	return firstNonEmptyTrimmed(manifest.Identity.Name, manifest.Title)
+	return strings.TrimSpace(manifest.Title)
 }
 
 // notifyMacRelayTurn notifies the owner's web/phone devices when a relayed Mac agent needs approval.

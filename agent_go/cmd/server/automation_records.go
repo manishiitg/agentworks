@@ -415,6 +415,8 @@ func importAllAutomationRecords(ctx context.Context) {
 		removeMacCrewFunctions(ctx, root)
 		// #4046: a schedule that names no agent runs in its own chat.
 		pinCrewSchedulesToOwnChat(ctx, root)
+		// A project has one name, its title (owner, 2 Dec).
+		moveCrewIdentityNameToTitle(ctx, root)
 	}
 	for _, root := range workflowRoots {
 		pinCrewSchedulesToOwnChat(ctx, root)

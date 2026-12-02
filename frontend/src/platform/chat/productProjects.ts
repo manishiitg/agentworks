@@ -10,7 +10,6 @@ export type ProductProject<P extends string = string> = {
   id: string
   title: string
   description: string
-  identity?: ProductIdentity
   sessionId: string
   workspacePath: string
   /** Opaque logical file root supplied by the server for a bound local folder. */
@@ -54,10 +53,6 @@ export type ProductProjectShare = {
   schedules: SharedProjectSchedule[]
 }
 
-export type ProductIdentity = {
-  icon?: string
-  name?: string
-}
 
 type ProductManifest = {
   schema_version?: unknown
@@ -65,7 +60,6 @@ type ProductManifest = {
   id?: unknown
   title?: unknown
   description?: unknown
-  identity?: unknown
   session_id?: unknown
   created_at?: unknown
   updated_at?: unknown
@@ -75,16 +69,6 @@ type ProductManifest = {
 }
 
 const asString = (value: unknown): string => typeof value === 'string' ? value.trim() : ''
-
-function parseProductIdentity(value: unknown): ProductIdentity | undefined {
-  if (!value || typeof value !== 'object') return undefined
-  const raw = value as Record<string, unknown>
-  const identity = {
-    icon: asString(raw.icon),
-    name: asString(raw.name),
-  }
-  return Object.values(identity).some(Boolean) ? identity : undefined
-}
 
 const localFileId = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/
 
@@ -146,7 +130,6 @@ export function parseProductProjectManifest<P extends string>(
     id,
     title,
     description: asString(raw.description),
-    identity: parseProductIdentity(raw.identity),
     sessionId,
     workspacePath,
     createdAt,
@@ -265,7 +248,6 @@ export async function createProductProject<P extends string>(options: {
   slugFallback: string
   commitLabel: string
   llmConfig?: PresetLLMConfig
-  identity?: ProductIdentity
   selectedSkills?: readonly string[]
   initialFiles?: Readonly<Record<string, string>>
   runtimeManifestName?: string
@@ -276,7 +258,7 @@ export async function createProductProject<P extends string>(options: {
   const description = options.description.trim()
   if (options.product === 'work') {
     const created = await agentApi.createProductProject(options.product, {
-      name: title, purpose: description, root_path: options.rootPath, first_message: options.firstMessage, icon: options.identity?.icon,
+      name: title, purpose: description, root_path: options.rootPath, first_message: options.firstMessage,
       llm_config: options.llmConfig,
       selected_skills: options.selectedSkills, files: options.initialFiles,
     }, options.connection)
@@ -314,7 +296,6 @@ export async function createProductProject<P extends string>(options: {
     session_id: sessionId,
     created_at: now,
     updated_at: now,
-    ...(options.identity ? { identity: options.identity } : {}),
   }
   if (!options.runtimeManifestName) manifest.capabilities = capabilities
   if (options.runtimeManifestName) {
@@ -356,7 +337,6 @@ export async function createProductProject<P extends string>(options: {
     id,
     title,
     description,
-    identity: options.identity,
     sessionId,
     workspacePath,
     createdAt: now,
@@ -427,20 +407,18 @@ async function stripLegacyRuntimeFromProduct<P extends string>(project: ProductP
 }
 
 export type ProductIdentityPatch = {
-  icon?: string
   name?: string
-  purpose?: string
 }
 
-// Identity always lives in product.json, never in the runtime manifest.
-// Mirrors the server set_work_identity tool: omitted fields are preserved,
-// empty fields are removed, and an identity with nothing left is dropped.
-// Purpose is stored as the top-level project description.
+// A project has one name, its product.json title (owner, 2 Dec), the same field the server's set_work_identity tool
+// writes. Renaming sets the title; there is no separate identity name.
 export async function updateProductProjectIdentity<P extends string>(
   project: ProductProject<P>,
   patch: ProductIdentityPatch,
   commitLabel: string,
 ): Promise<ProductProject<P>> {
+  const name = patch.name?.trim()
+  if (!name) return project
   const path = `${project.workspacePath}/product.json`
   const response = await agentApi.getPlannerFileContent(path)
   const document = responseContent(response)
@@ -451,22 +429,12 @@ export async function updateProductProjectIdentity<P extends string>(
   } catch {
     throw new Error('Project configuration is invalid JSON.')
   }
-  const current = manifest.identity && typeof manifest.identity === 'object'
-    ? { ...(manifest.identity as Record<string, unknown>) }
-    : {}
-  const merged: Record<string, string> = {}
-  for (const key of ['icon', 'name'] as const) {
-    const value = patch[key] === undefined ? asString(current[key]) : patch[key].trim()
-    if (value) merged[key] = value
-  }
-  if (Object.keys(merged).length > 0) manifest.identity = merged
-  else delete manifest.identity
-  const description = patch.purpose === undefined ? asString(manifest.description) : patch.purpose.trim()
-  if (description) manifest.description = description
+  manifest.title = name
+  delete manifest.identity
   const updatedAt = new Date().toISOString()
   manifest.updated_at = updatedAt
   await agentApi.updatePlannerFile(path, `${JSON.stringify(manifest, null, 2)}\n`, commitLabel)
-  return { ...project, description: asString(manifest.description), identity: parseProductIdentity(manifest.identity), updatedAt }
+  return { ...project, title: name, updatedAt }
 }
 
 /** Sets the crew's "Native agent tools" switch (capabilities.native_agent_tools). */

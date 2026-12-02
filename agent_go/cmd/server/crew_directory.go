@@ -442,7 +442,7 @@ func summarizeSharedProject(ctx context.Context, claims *UserClaims, ownerID, pr
 		ID:              manifest.ID,
 		Title:           manifest.Title,
 		Description:     manifest.purpose(),
-		Name:            strings.TrimSpace(manifest.Identity.Name),
+		Name:            strings.TrimSpace(manifest.Title),
 		OwnerID:         ownerID,
 		OwnerUsername:   crewOwnerDisplayName(ownerID),
 		WorkspacePath:   projectRoot,

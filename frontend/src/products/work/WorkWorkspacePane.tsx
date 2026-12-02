@@ -22,7 +22,7 @@ import { BrowserWorkspacePanel } from '../../components/workflow/BrowserWorkspac
 import type { BrowserAutomationMode } from '../../components/BrowserAutomationSettings'
 import { isBrowserCDPEnabled } from '../../utils/runtimeCapabilities'
 import { openWorkspacePaneChatWithDraft, sendWorkspacePaneMessageToChat } from '../../utils/workspacePaneChat'
-import type { ProductIdentity, ProductIdentityPatch } from '../../platform/chat/productProjects'
+import type { ProductIdentityPatch } from '../../platform/chat/productProjects'
 import { PreviousChatHistoryPanel } from '../../components/PreviousChatHistoryPanel'
 import { useResumePreviousChat } from '../../hooks/useResumePreviousChat'
 import { WorkIdentityPanel } from './WorkIdentityPanel'
@@ -233,7 +233,7 @@ function WorkHistoryPane({
   /></div>
 }
 
-export const WorkWorkspacePane = memo(function WorkWorkspacePane({ workspacePath, filesPath, filesName, projectId, projectTitle, projectIdentity, tabId, view, enabledPanels, projectLLMConfig, selectedGlobalSecrets, onViewChange, nativeAgentTools, onNativeAgentToolsChange, developerTools, onDeveloperToolsChange, onAppsSaved, onSelectedServersChange, onSelectedSkillsChange, onSelectedGlobalSecretsChange, onUpdateIdentity, onDeleteRequest, shared, onOpenChat, showShell = false }: { showShell?: boolean; workspacePath: string; filesPath?: string; filesName?: string; projectId: string; projectTitle: string; projectIdentity?: ProductIdentity; tabId: string; view: WorkWorkspaceView; enabledPanels?: Set<string>; projectLLMConfig?: PresetLLMConfig; selectedGlobalSecrets: string[]; onViewChange: (view: WorkWorkspaceView) => void; nativeAgentTools?: boolean; onNativeAgentToolsChange?: (enabled: boolean) => Promise<unknown>; developerTools?: DeveloperToolsState; onDeveloperToolsChange?: (mode: DeveloperToolsMode) => Promise<unknown>; onAppsSaved?: () => void; onSelectedServersChange: (servers: string[]) => Promise<unknown>; onSelectedSkillsChange: (skills: string[]) => Promise<unknown>; onSelectedGlobalSecretsChange: (secrets: string[]) => Promise<unknown>; onUpdateIdentity: (patch: ProductIdentityPatch) => Promise<unknown>; onDeleteRequest: () => void; onOpenChat?: () => void; shared?: { ownerId: string; ownerUsername?: string } }) {
+export const WorkWorkspacePane = memo(function WorkWorkspacePane({ workspacePath, filesPath, filesName, projectId, projectTitle, tabId, view, enabledPanels, projectLLMConfig, selectedGlobalSecrets, onViewChange, nativeAgentTools, onNativeAgentToolsChange, developerTools, onDeveloperToolsChange, onAppsSaved, onSelectedServersChange, onSelectedSkillsChange, onSelectedGlobalSecretsChange, onUpdateIdentity, onDeleteRequest, shared, onOpenChat, showShell = false }: { showShell?: boolean; workspacePath: string; filesPath?: string; filesName?: string; projectId: string; projectTitle: string; tabId: string; view: WorkWorkspaceView; enabledPanels?: Set<string>; projectLLMConfig?: PresetLLMConfig; selectedGlobalSecrets: string[]; onViewChange: (view: WorkWorkspaceView) => void; nativeAgentTools?: boolean; onNativeAgentToolsChange?: (enabled: boolean) => Promise<unknown>; developerTools?: DeveloperToolsState; onDeveloperToolsChange?: (mode: DeveloperToolsMode) => Promise<unknown>; onAppsSaved?: () => void; onSelectedServersChange: (servers: string[]) => Promise<unknown>; onSelectedSkillsChange: (skills: string[]) => Promise<unknown>; onSelectedGlobalSecretsChange: (secrets: string[]) => Promise<unknown>; onUpdateIdentity: (patch: ProductIdentityPatch) => Promise<unknown>; onDeleteRequest: () => void; onOpenChat?: () => void; shared?: { ownerId: string; ownerUsername?: string } }) {
   const readOnly = Boolean(shared)
   const accountKey = useAuthStore(state => `${state.user?.id || ''}:${state.user?.can_edit}`)
   const serverKey = useWorkspaceConnectionStore(state => state.activeWorkspaceId)
@@ -403,7 +403,6 @@ export const WorkWorkspacePane = memo(function WorkWorkspacePane({ workspacePath
           />}
           projectId={projectId}
           projectTitle={projectTitle}
-          projectIdentity={projectIdentity}
           tabId={tabId}
           openLocalFilesSettings={openLocalFilesSettings}
           onLocalFilesSettingsOpened={() => setOpenLocalFilesSettings(false)}

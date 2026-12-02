@@ -104,12 +104,8 @@ func listCrewProjectsForOwner(ctx context.Context, userID, ownerID, query string
 		if id == "" || name == "" {
 			continue
 		}
-		identityName := strings.TrimSpace(manifest.Identity.Name)
-		if identityName == "" {
-			identityName = name
-		}
 		workspacePath := canonicalChatHistoryWorkspacePath(userID, filepath.ToSlash(filepath.Dir(candidate)))
-		haystack := strings.ToLower(strings.Join([]string{id, name, identityName, workspacePath}, "\n"))
+		haystack := strings.ToLower(strings.Join([]string{id, name, workspacePath}, "\n"))
 		if query != "" && !strings.Contains(haystack, query) {
 			continue
 		}
@@ -121,7 +117,6 @@ func listCrewProjectsForOwner(ctx context.Context, userID, ownerID, query string
 		items = append(items, map[string]interface{}{
 			"id":             id,
 			"name":           name,
-			"identity":       accessibleProjectIdentity{Name: identityName},
 			"profile_id":     product.ProfileID,
 			"description":    manifest.purpose(),
 			"workspace_path": workspacePath,

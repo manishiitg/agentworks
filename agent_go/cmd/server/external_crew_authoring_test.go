@@ -66,8 +66,9 @@ func TestExternalCrewAuthoringRoundTrip(t *testing.T) {
 	if err := json.Unmarshal([]byte(crewAuthoringFile(t, env, root+"/product.json")), &product); err != nil {
 		t.Fatalf("product.json at the UI layout path: %v", err)
 	}
-	if identity := product["identity"].(map[string]any); identity["name"] != "Support Triage" || identity["icon"] != nil {
-		t.Fatalf("identity = %v", identity)
+	// A project has one name, its title (owner, 2 Dec).
+	if product["title"] != "Support Triage" || product["identity"] != nil {
+		t.Fatalf("project name = %v, identity = %v", product["title"], product["identity"])
 	}
 	runtime := crewAuthoringFile(t, env, root+"/workflow.json")
 	if !strings.Contains(runtime, `"triage"`) || strings.Contains(runtime, "Workflow/") {
@@ -81,10 +82,9 @@ func TestExternalCrewAuthoringRoundTrip(t *testing.T) {
 		t.Fatal("functions.json must hold the declared function")
 	}
 
-	// list_crews and get_crew report the identity object (was null).
 	_, listed := externalCrewRequest(t, env, owner, "list_crews", map[string]any{"query": "support"})
 	rows, _ := listed["crews"].([]any)
-	if len(rows) != 1 || rows[0].(map[string]any)["identity"].(map[string]any)["name"] != "Support Triage" {
+	if len(rows) != 1 || rows[0].(map[string]any)["name"] != "Support Triage" {
 		t.Fatalf("list_crews identity = %v", listed)
 	}
 	code, got := externalCrewRequest(t, env, owner, "get_crew", map[string]any{"crew_id": crewID})

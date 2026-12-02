@@ -261,11 +261,9 @@ func productProjectLabel(ctx context.Context, profileID, workspacePath string) s
 	if err := json.Unmarshal([]byte(raw), &manifest); err != nil {
 		return ""
 	}
-	// A Crew shows its identity name (what the Crew screen calls it); the title is the older internal name.
-	if identity, ok := manifest["identity"].(map[string]interface{}); ok {
-		if name, _ := identity["name"].(string); strings.TrimSpace(name) != "" {
-			return strings.TrimSpace(name)
-		}
+	// A Crew's one name is its title (owner, 2 Dec).
+	if title, _ := manifest["title"].(string); profileID == crewProfileID && strings.TrimSpace(title) != "" {
+		return strings.TrimSpace(title)
 	}
 	label, _ := manifest["label"].(string)
 	if strings.TrimSpace(label) == "" {

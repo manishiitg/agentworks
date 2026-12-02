@@ -13,8 +13,7 @@ export const activityTypeLabels: Record<ActivityType, string> = {
 }
 
 export function crewProjectLabel(tab: ChatTab | undefined): string {
-  return tab?.metadata?.agentProfileIdentityName?.trim() ||
-    tab?.metadata?.agentProfileProjectTitle?.trim() ||
+  return tab?.metadata?.agentProfileProjectTitle?.trim() ||
     ''
 }
 

@@ -534,15 +534,6 @@
   },
   {
     "family": "workspace",
-    "name": "identity_clear",
-    "member": "set_work_identity__clear",
-    "description": "Use the current workspace identity clear operation.",
-    "source": "set_work_identity",
-    "source_action": "clear",
-    "source_key": "operation"
-  },
-  {
-    "family": "workspace",
     "name": "crew_list",
     "member": "workflow_crews__list",
     "description": "Use the current workspace crew list operation.",

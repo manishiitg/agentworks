@@ -46,7 +46,7 @@ func costProductForWorkspace(ctx context.Context, workspace string) costProductB
 			return costProductBinding{}
 		}
 		owner, _ := crewProjectOwnerID(root)
-		return costProductBinding{"crew", manifest.ID, firstNonEmptyTrimmed(manifest.Title, manifest.Identity.Name, manifest.Label, manifest.ID), root, owner}
+		return costProductBinding{"crew", manifest.ID, firstNonEmptyTrimmed(manifest.Title, manifest.Label, manifest.ID), root, owner}
 	}
 	if kind == costOverviewKindProduct {
 		raw, found, err := readFileFromWorkspace(ctx, root+"/product.json")

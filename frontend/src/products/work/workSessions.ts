@@ -43,13 +43,12 @@ export async function loadWorkSessions(product: ProjectProductConfig = CREW_PROD
   return sessions
 }
 
-export async function createWorkSession(title: string, description: string, icon?: string, product: ProjectProductConfig = CREW_PRODUCT, runsOn?: WorkLLMSelection, rootPath?: string, firstMessage?: string, connection?: string): Promise<WorkSession> {
+export async function createWorkSession(title: string, description: string, product: ProjectProductConfig = CREW_PRODUCT, runsOn?: WorkLLMSelection, rootPath?: string, firstMessage?: string, connection?: string): Promise<WorkSession> {
   // On a server (#4491) the server picks the model, as it does for a project made there.
   if (connection) {
     const project = await createProductProject({
       root: product.projectsRoot, firstMessage, product: product.profileId, title, description: product.hasIdentity ? description : '',
       sessionPrefix: product.sessionPrefix, slugFallback: product.slugFallback, commitLabel: `Create ${product.noun} project`,
-      ...(product.hasIdentity ? { identity: { name: title.trim(), icon: icon?.trim() || Array.from(title.trim() || firstMessage?.trim() || '')[0]?.toLocaleUpperCase() || 'C' } } : {}),
       runtimeManifestName: 'workflow.json', connection,
     })
     registerRemoteProject(project.id, connection, project.workspacePath, project.filesPath)
@@ -81,17 +80,10 @@ export async function createWorkSession(title: string, description: string, icon
     firstMessage,
     product: product.profileId,
     title,
-    // Optional identity details can be added after name-only creation.
     description: product.hasIdentity ? description : '',
     sessionPrefix: product.sessionPrefix,
     slugFallback: product.slugFallback,
     commitLabel: `Create ${product.noun} project`,
-    ...(product.hasIdentity ? {
-      identity: {
-        name: title.trim(),
-        icon: icon?.trim() || Array.from(title.trim() || firstMessage?.trim() || '')[0]?.toLocaleUpperCase() || 'C',
-      },
-    } : {}),
     llmConfig,
     runtimeManifestName: 'workflow.json',
   })
@@ -127,7 +119,6 @@ export function sharedProjectToWorkSession(row: SharedProjectSummary, product: P
     id: row.id,
     title: row.title || `Untitled ${product.noun}`,
     description: row.description || '',
-    identity: row.icon || row.name ? { icon: row.icon || undefined, name: row.name || undefined } : undefined,
     // No session binding: opening a shared Crew resolves the reader's own
     // conversation server-side, never the owner's live session.
     sessionId: '',

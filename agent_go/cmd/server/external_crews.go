@@ -288,7 +288,7 @@ func (api *StreamingAPI) externalCrewCall(w http.ResponseWriter, r *http.Request
 		items := make([]map[string]interface{}, 0, len(crews))
 		for _, crew := range crews {
 			items = append(items, map[string]interface{}{
-				"crew_id": crew["id"], "name": crew["name"], "identity": crew["identity"],
+				"crew_id": crew["id"], "name": crew["name"],
 				"owner": crew["owner"], "access": crew["access"],
 			})
 			if description := strings.TrimSpace(fmt.Sprint(crew["description"])); description != "" && description != "<nil>" {

@@ -155,7 +155,7 @@ export default function CostsOverview() {
   const itemLabel = useCallback((item: CostOverviewItem) => {
     if (item.kind !== 'crew') return item.name
     const crew = crewByProject.get(item.name)
-    return crew?.identity?.name?.trim() || crew?.title || item.name
+    return crew?.title || item.name
   }, [crewByProject])
 
   const unpricedModels = useMemo(() => {

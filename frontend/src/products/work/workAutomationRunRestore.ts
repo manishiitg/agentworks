@@ -110,8 +110,6 @@ export async function openWorkAutomationRunChat(
     agentProfileWorkspace: project.workspacePath,
     agentProfileProjectId: project.id,
     agentProfileProjectTitle: project.title,
-    agentProfileProjectIcon: project.identity?.icon,
-    agentProfileIdentityName: project.identity?.name,
     agentProfileChatContract: 'profile-v1',
     agentProfileBuilder: false,
     agentProfileConversationKey: conversation.conversation_key,

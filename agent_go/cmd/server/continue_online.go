@@ -219,7 +219,7 @@ func continueOnlineProjectName(ctx context.Context, workspace string, roots crew
 	raw, exists, err := readFileFromWorkspace(ctx, strings.TrimSuffix(workspace, "/")+"/product.json")
 	var manifest productProjectManifest
 	if err == nil && exists && json.Unmarshal([]byte(raw), &manifest) == nil {
-		if name := firstNonEmptyTrimmed(manifest.Title, manifest.Label, manifest.Identity.Name); name != "" {
+		if name := firstNonEmptyTrimmed(manifest.Title, manifest.Label); name != "" {
 			return name
 		}
 	}

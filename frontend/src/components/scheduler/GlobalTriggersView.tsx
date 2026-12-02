@@ -18,7 +18,7 @@ type TriggerRow = { id: string; name: string; enabled: boolean; timing: string; 
 async function loadTriggers(kind: TriggerOwner['kind'], mode: 'webhooks' | 'watchers', current: () => boolean): Promise<{ rows: TriggerRow[]; failures: number }> {
   const owners = kind === 'crew'
     ? (await loadProductProjects(WORK_PROJECTS_ROOT, WORK_PROFILE_ID, { includeOwnSharedProjects: true })).map(project => ({
-      id: project.id, label: project.identity?.name || project.title, kind,
+      id: project.id, label: project.title, kind,
     }))
     : (await workflowManifestApi.listWorkflowManifests()).workflows.map(workflow => ({
       id: workflow.manifest.id, label: workflow.manifest.label || workflow.workspace_path, kind,

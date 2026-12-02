@@ -178,9 +178,6 @@ func listAgentDirectory(ctx context.Context, claims *UserClaims, apis ...*Stream
 		profileID, _ := crew["profile_id"].(string)
 		crewPath, _ := crew["workspace_path"].(string)
 		name, _ := crew["name"].(string)
-		if identity, ok := crew["identity"].(accessibleProjectIdentity); ok && strings.TrimSpace(identity.Name) != "" {
-			name = identity.Name
-		}
 		owner := claims.UserID
 		if crewOwner, ok := crewProjectOwnerID(crewPath); ok {
 			owner = crewOwner

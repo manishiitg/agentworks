@@ -792,9 +792,12 @@ func (api *StreamingAPI) updateCrewFromSpec(ctx context.Context, claims *UserCla
 	return nil
 }
 
-// updateCrewIdentity renames a Crew in product.json the way set_work_identity and the Identity panel do; unrelated
-// manifest fields pass through untouched.
+// updateCrewIdentity renames a Crew: its one name is the manifest title (owner, 2 Dec), the same field set_work_identity
+// writes; unrelated manifest fields pass through untouched.
 func updateCrewIdentity(ctx context.Context, root string, name *string) error {
+	if name == nil {
+		return nil
+	}
 	manifestPath := root + "/product.json"
 	lock := productConversationRegistryMutex(manifestPath)
 	lock.Lock()
@@ -807,18 +810,8 @@ func updateCrewIdentity(ctx context.Context, root string, name *string) error {
 	if err := json.Unmarshal([]byte(raw), &document); err != nil {
 		return fmt.Errorf("decode crew manifest: %w", err)
 	}
-	identity, _ := document["identity"].(map[string]interface{})
-	if identity == nil {
-		identity = map[string]interface{}{}
-	}
-	if name != nil {
-		if *name == "" {
-			delete(identity, "name")
-		} else {
-			identity["name"] = *name
-		}
-	}
-	document["identity"] = identity
+	document["title"] = *name
+	delete(document, "identity")
 	document["updated_at"] = time.Now().UTC().Format(time.RFC3339)
 	encoded, err := json.MarshalIndent(document, "", "  ")
 	if err != nil {
@@ -893,7 +886,7 @@ func externalCrewDescription(ctx context.Context, crew crewProjectBinding, manif
 		}
 	}
 	out := map[string]any{
-		"crew_id": manifest.ID, "name": label, "identity": summary["identity"],
+		"crew_id": manifest.ID, "name": label,
 		"chat_instructions": manifest.ChatInstructions,
 		"owner":             summary["owner"],
 		"skills":            append([]string{}, manifest.Capabilities.SelectedSkills...),

@@ -464,7 +464,7 @@ export const GlobalActivityMonitor: React.FC<{
                 const isCrewBuilder = item.tab.metadata?.agentProfileId === 'work'
                 const builderPreset = isCrewBuilder ? undefined : workflowPresetForActivity(workflowPresets, undefined, item.tab) ?? currentWorkflowPreset ?? undefined
                 const builderName = isCrewBuilder
-                  ? item.tab.metadata?.agentProfileIdentityName || item.tab.metadata?.agentProfileProjectTitle || 'Project'
+                  ? item.tab.metadata?.agentProfileProjectTitle || 'Project'
                   : builderPreset?.label || ((item.tab.name && item.tab.name !== 'Automation Builder') ? item.tab.name : currentWorkflowPresetName)
                 const builderTitle = builderName || (isCrewBuilder ? 'Project' : 'Automation')
                 return (
@@ -482,7 +482,7 @@ export const GlobalActivityMonitor: React.FC<{
                       ? <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-info" />
                       : <span className="h-2 w-2 shrink-0 rounded-full bg-[hsl(var(--success))]" />}
                     {isCrewBuilder
-                      ? <EntityIdentityIcon icon={item.tab.metadata?.agentProfileProjectIcon} label={builderTitle} />
+                      ? <EntityIdentityIcon label={builderTitle} />
                       : <WorkflowIcon icon={builderPreset?.icon} label={builderTitle} />}
                     <span className="min-w-0 flex-1 truncate text-foreground">{builderTitle}</span>
                     <span className="whitespace-nowrap text-[11px] text-muted-foreground">
@@ -545,7 +545,7 @@ export const GlobalActivityMonitor: React.FC<{
                         : cliProvider
                           ? <CodingCliIcon provider={cliProvider} />
                           : crewSession
-                            ? <EntityIdentityIcon icon={tab?.metadata?.agentProfileProjectIcon} label={tab?.metadata?.agentProfileIdentityName || title} />
+                            ? <EntityIdentityIcon label={tab?.metadata?.agentProfileProjectTitle || title} />
                             : <Clock className="h-3.5 w-3.5 text-muted-foreground" />}
                     {(stuckReason || tone === 'needs-input') && (
                       <span

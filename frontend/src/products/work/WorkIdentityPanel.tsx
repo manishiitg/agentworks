@@ -10,7 +10,6 @@ import { Label } from '../../components/ui/label'
 import { WorkspaceViewActions } from '../../components/workflow/WorkspaceViewActions'
 import { WorkspaceViewHeader } from '../../components/workflow/WorkspaceViewHeader'
 import { StatusBanner } from '../../components/workflow/bots/StatusBanner'
-import type { ProductIdentity } from '../../platform/chat/productProjects'
 import type { ProductIdentityPatch } from '../../platform/chat/productProjects'
 import api, { workFolderApi } from '../../services/api'
 import type { DeveloperToolsMode, PresetLLMConfig, WorkFolderGrant } from '../../services/api-types'
@@ -39,9 +38,8 @@ const IDENTITY_TABS: Array<{ value: WorkIdentityTab; label: string }> = [
   { value: 'location', label: 'Laptop access' },
 ]
 
-function WorkGeneralPanel({ projectTitle, projectIdentity, onUpdateIdentity }: {
+function WorkGeneralPanel({ projectTitle, onUpdateIdentity }: {
   projectTitle: string
-  projectIdentity?: ProductIdentity
   onUpdateIdentity: (patch: ProductIdentityPatch) => Promise<unknown>
 }) {
   const [nameDraft, setNameDraft] = useState('')
@@ -49,11 +47,12 @@ function WorkGeneralPanel({ projectTitle, projectIdentity, onUpdateIdentity }: {
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
-    setNameDraft(projectIdentity?.name ?? '')
+    setNameDraft(projectTitle)
     setError(null)
-  }, [projectIdentity?.name])
+  }, [projectTitle])
 
-  const dirty = nameDraft.trim() !== (projectIdentity?.name ?? '')
+  // A project has one name, its title (owner, 2 Dec); it can't be emptied.
+  const dirty = nameDraft.trim() !== '' && nameDraft.trim() !== projectTitle
 
   const save = async () => {
     if (!dirty || saving) return
@@ -224,14 +223,13 @@ export function WorkFoldersSection({ workspacePath, onOpenComputer }: {
   )
 }
 
-export function WorkIdentityPanel({ workspacePath, projectId, shared, projectTitle, projectIdentity, tabId, openLocalFilesSettings, onLocalFilesSettingsOpened, selectedGlobalSecrets, projectLLMConfig, enabledPanels, nativeAgentTools, onNativeAgentToolsChange, developerTools, onDeveloperToolsChange, onSelectedGlobalSecretsChange, onUpdateIdentity, onDeleteRequest, settingsView = 'identity', skillsPanel, memoryPanel, onSettingsTabChange }: {
+export function WorkIdentityPanel({ workspacePath, projectId, shared, projectTitle, tabId, openLocalFilesSettings, onLocalFilesSettingsOpened, selectedGlobalSecrets, projectLLMConfig, enabledPanels, nativeAgentTools, onNativeAgentToolsChange, developerTools, onDeveloperToolsChange, onSelectedGlobalSecretsChange, onUpdateIdentity, onDeleteRequest, settingsView = 'identity', skillsPanel, memoryPanel, onSettingsTabChange }: {
   workspacePath: string
   /** A Crew opened by a reader: the project instructions editor is the owner's. */
   shared?: boolean
   /** The project's id. */
   projectId?: string
   projectTitle: string
-  projectIdentity?: ProductIdentity
   tabId: string
   settingsView?: 'identity' | 'memory'
   skillsPanel?: ReactNode
@@ -297,7 +295,6 @@ export function WorkIdentityPanel({ workspacePath, projectId, shared, projectTit
         {activeTab === 'memory' && memoryPanel}
         {activeTab === 'general' && product.hasIdentity && <WorkGeneralPanel
           projectTitle={projectTitle}
-          projectIdentity={projectIdentity}
           onUpdateIdentity={onUpdateIdentity}
         />}
         {activeTab === 'general' && !shared && <div className="mt-4"><ProjectInstructionsCard workspacePath={workspacePath} projectId={projectId} provider={projectLLMConfig?.mode === 'explicit' ? projectLLMConfig.builder_llm?.provider : projectLLMConfig?.provider} model={projectLLMConfig?.builder_llm?.model_id} /></div>}
@@ -317,7 +314,7 @@ export function WorkIdentityPanel({ workspacePath, projectId, shared, projectTit
           </SettingsCard>
         </div>}
         {activeTab === 'repositories' && <Suspense fallback={<p className="text-sm text-muted-foreground">Loading repositories…</p>}><WorkRepositoriesSettings workspacePath={workspacePath} /></Suspense>}
-        {activeTab === 'location' && <Suspense fallback={<p className="text-sm text-muted-foreground">Loading connection settings…</p>}><CodeLocalFilesSettings sessionId={sessionId} workspaceName={projectIdentity?.name?.trim() || projectTitle} /></Suspense>}
+        {activeTab === 'location' && <Suspense fallback={<p className="text-sm text-muted-foreground">Loading connection settings…</p>}><CodeLocalFilesSettings sessionId={sessionId} workspaceName={projectTitle} /></Suspense>}
       </div>
     </div>
   )
