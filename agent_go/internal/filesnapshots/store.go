@@ -295,8 +295,9 @@ func (s Store) init(ctx context.Context) error {
 // A worktree an agent keeps inside its repository (<repo>/.worktrees/<name>,
 // or Claude Code's <repo>/.claude/worktrees/<name>) is checked like the repo
 // it belongs to: its files are not hidden by the dot folder they sit in. The
-// walk lists these worktrees from each checkout (nestedWorktrees).
-func withoutChatWorktree(p string) string {
+// walk lists these worktrees from each checkout (nestedWorktrees); the
+// server's hidden-path rule uses this too, so their files reach the card.
+func WithoutWorktreeFolder(p string) string {
 	parts := strings.Split(p, "/")
 	for i := 0; i+2 < len(parts); i++ {
 		if parts[i] == ".worktrees" {
@@ -310,7 +311,7 @@ func withoutChatWorktree(p string) string {
 }
 
 func excluded(path string, dir bool) bool {
-	path = withoutChatWorktree(path)
+	path = WithoutWorktreeFolder(path)
 	// Reuse the existing credential/private-state exclusion rules. Git's own
 	// matcher below additionally handles ignore files within nested repositories.
 	for _, part := range strings.Split(path, "/") {
