@@ -16,6 +16,7 @@ type Document struct {
 	MimeType     string     `json:"mime_type,omitempty"`     // Detected or extension-derived MIME type
 	Encoding     string     `json:"encoding,omitempty"`      // Encoding for content when present (for example utf-8 or data-url)
 	LastModified string     `json:"last_modified,omitempty"` // RFC3339 modification time
+	SHA256       string     `json:"sha256,omitempty"`        // Hex SHA-256 of a text file's stored bytes: what an edit started from
 }
 
 // CreateDocumentRequest represents the request to create a document
@@ -28,6 +29,9 @@ type CreateDocumentRequest struct {
 type UpdateDocumentRequest struct {
 	Content    *string `json:"content" binding:"required"`
 	CreateOnly bool    `json:"create_only,omitempty"`
+	// ExpectedSHA256 is the sha256 the edit started from (from the read). When set, the save is refused with 409 if
+	// the file is not that version any more (an agent or another tab wrote it), instead of silently overwriting.
+	ExpectedSHA256 string `json:"expected_sha256,omitempty"`
 }
 
 // APIResponse represents a standard API response

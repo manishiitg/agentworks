@@ -10,6 +10,7 @@ export function FileTabs({ source }: { source?: FileViewerSource }) {
   const openTabs = source?.openTabs ?? workspaceTabs
   const workspacePath = useWorkspaceStore(state => state.selectedFile?.path ?? '')
   const activePath = source ? source.selectedFile?.path ?? '' : workspacePath
+  const drafts = useWorkspaceStore(state => state.fileDrafts)
   // One open file is already named in the header; the tab strip only helps once there are several (owner, 20 Nov).
   if (openTabs.length < 2) return null
 
@@ -39,6 +40,9 @@ export function FileTabs({ source }: { source?: FileViewerSource }) {
           >
             <FileTypeIcon name={tab.name} />
             <span className="truncate">{tab.name}</span>
+            {!source && drafts[tab.path] && drafts[tab.path].draft !== drafts[tab.path].opened && (
+              <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-primary" title="Unsaved edit" aria-label="Unsaved edit" />
+            )}
             <button
               type="button"
               aria-label={`Close ${tab.name}`}

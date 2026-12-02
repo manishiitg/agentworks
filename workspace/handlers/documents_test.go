@@ -1,7 +1,9 @@
 package handlers
 
 import (
+	"bytes"
 	"encoding/json"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -362,5 +364,77 @@ func TestDispatchStateDocumentWritesOwnerOnly(t *testing.T) {
 				t.Fatalf("dispatch mode=%o", info.Mode().Perm())
 			}
 		}
+	}
+}
+
+// Real data loss: a save from the Files editor silently replaced an agent's newer edit, and an upload with a taken
+// name replaced the existing file. A save naming an older version is refused (409) and leaves the file alone; an
+// upload never replaces a file and is saved under the next free name.
+func TestFileEditsAndUploadsNeverSilentlyReplaceNewerWork(t *testing.T) {
+	docs, cleanup := setupTestDocsDir(t)
+	defer cleanup()
+	router := setupRouter(docs)
+	router.PUT("/api/documents/*filepath", UpdateDocument)
+	router.POST("/api/upload", UploadFile)
+	file := filepath.Join(docs, "skills", "notes.md")
+	if err := os.WriteFile(file, []byte("v1"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	read := func() string {
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/documents/skills/notes.md", nil))
+		var resp models.APIResponse[models.Document]
+		if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil || resp.Data.SHA256 == "" {
+			t.Fatalf("read gave no version: %s", w.Body.String())
+		}
+		return resp.Data.SHA256
+	}
+	save := func(content, expected string) *httptest.ResponseRecorder {
+		body, _ := json.Marshal(map[string]string{"content": content, "expected_sha256": expected})
+		req := httptest.NewRequest(http.MethodPut, "/api/documents/skills/notes.md", bytes.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		return w
+	}
+	opened := read()
+	if err := os.WriteFile(file, []byte("agent edit"), 0644); err != nil { // an agent writes while the editor is open
+		t.Fatal(err)
+	}
+	if w := save("person edit", opened); w.Code != http.StatusConflict {
+		t.Fatalf("stale save = %d %s, want 409", w.Code, w.Body.String())
+	}
+	if got, _ := os.ReadFile(file); string(got) != "agent edit" {
+		t.Fatalf("stale save changed the file to %q", got)
+	}
+	if w := save("person edit", read()); w.Code != http.StatusOK {
+		t.Fatalf("save of the current version = %d %s", w.Code, w.Body.String())
+	}
+
+	upload := func(content string) models.FileUploadResponse {
+		var body bytes.Buffer
+		form := multipart.NewWriter(&body)
+		_ = form.WriteField("folder_path", "skills")
+		part, _ := form.CreateFormFile("file", "report.csv")
+		_, _ = part.Write([]byte(content))
+		_ = form.Close()
+		req := httptest.NewRequest(http.MethodPost, "/api/upload", &body)
+		req.Header.Set("Content-Type", form.FormDataContentType())
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		var resp models.APIResponse[models.FileUploadResponse]
+		if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &resp) != nil {
+			t.Fatalf("upload = %d %s", w.Code, w.Body.String())
+		}
+		return resp.Data
+	}
+	if first := upload("a,b"); first.FileName != "report.csv" {
+		t.Fatalf("first upload saved as %q", first.FileName)
+	}
+	if second := upload("c,d"); second.FileName != "report (1).csv" {
+		t.Fatalf("second upload saved as %q, want report (1).csv", second.FileName)
+	}
+	if got, _ := os.ReadFile(filepath.Join(docs, "skills", "report.csv")); string(got) != "a,b" {
+		t.Fatalf("an upload replaced the existing file: %q", got)
 	}
 }
