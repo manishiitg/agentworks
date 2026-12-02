@@ -304,7 +304,12 @@ func (api *StreamingAPI) projectTaskNeedsForUser(ctx context.Context, viewer str
 			continue
 		}
 		seen[projectID] = struct{}{}
+		// The project's own name (identity), as the top bar shows it; the manifest title can still be a
+		// placeholder such as "New project" after the project was renamed.
 		projectName := strings.TrimSpace(fmt.Sprint(item["name"]))
+		if identity, ok := item["identity"].(accessibleProjectIdentity); ok && strings.TrimSpace(identity.Name) != "" {
+			projectName = strings.TrimSpace(identity.Name)
+		}
 		if projectName == "" {
 			projectName = projectID
 		}
