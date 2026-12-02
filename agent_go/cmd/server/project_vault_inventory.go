@@ -10,6 +10,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/manishiitg/coding-agent-loop/agent_go/cmd/server/services"
 )
@@ -210,7 +211,44 @@ func (api *StreamingAPI) projectVaultInventory(ctx context.Context, person, work
 	// With every Vault app on, each app the owner may use is in use; otherwise only the chosen ones. Report actual use.
 	chosenOnly := caps.ChosenVaultAppsOnly
 	lender := api.projectSecretsOwner(person, root)
-	lenderAccess, lenderErr := vaultAccessFor(ctx, lender)
+	var (
+		lenderAccess vaultAccessInventory
+		lenderErr    error
+		vaultsData   []byte
+		vaultsErr    error
+		personAccess vaultAccessInventory
+		personAccErr error
+		googleData   any
+		googleErr    error
+		slackData    any
+		slackErr     error
+	)
+	var invWG sync.WaitGroup
+	invWG.Add(4)
+	go func() {
+		defer invWG.Done()
+		lenderAccess, lenderErr = vaultAccessFor(ctx, lender)
+	}()
+	go func() {
+		defer invWG.Done()
+		vaultsData, vaultsErr = vaultPersonRequest(ctx, person, http.MethodGet, "/api/vaults", nil)
+	}()
+	go func() {
+		defer invWG.Done()
+		googleData, googleErr = api.personalGoogleOperation(r, root, map[string]any{"action": "list_saved"})
+	}()
+	go func() {
+		defer invWG.Done()
+		slackData, slackErr = api.personalSlackOperation(r, root, map[string]any{"action": "list_saved"})
+	}()
+	if lender != person {
+		invWG.Add(1)
+		go func() {
+			defer invWG.Done()
+			personAccess, personAccErr = vaultAccessFor(ctx, person)
+		}()
+	}
+	invWG.Wait()
 	available := map[string]bool{}
 	for _, row := range lenderAccess.Servers {
 		available[row.ID] = true
@@ -245,7 +283,7 @@ func (api *StreamingAPI) projectVaultInventory(ctx context.Context, person, work
 	groups := map[string]*projectVaultGroup{}
 	// Every item lands under one of three headings (PLAT-856-400): Yours, Company, This project only.
 	category := map[string]string{}
-	if data, e := vaultPersonRequest(ctx, person, http.MethodGet, "/api/vaults", nil); e == nil && json.Unmarshal(withVaultSignInErrors(data), &list) == nil {
+	if vaultsErr == nil && json.Unmarshal(withVaultSignInErrors(vaultsData), &list) == nil {
 		for _, row := range list.Vaults {
 			// A place's own vault (Brain's keystore) is not a product's to use.
 			if row.Group.ProjectRoot != "" {
@@ -277,7 +315,7 @@ func (api *StreamingAPI) projectVaultInventory(ctx context.Context, person, work
 	// person-owned vaults. Runtime metadata contains no credential values.
 	access, accessErr := lenderAccess, lenderErr
 	if lender != person {
-		access, accessErr = vaultAccessFor(ctx, person)
+		access, accessErr = personAccess, personAccErr
 	}
 	if accessErr == nil {
 		for _, row := range access.Groups {
@@ -351,8 +389,8 @@ func (api *StreamingAPI) projectVaultInventory(ctx context.Context, person, work
 		groups[company.ID] = company
 	}
 	personal := projectVaultGroup{ID: "personal", Name: "you", Items: []projectVaultItem{}}
-	if data, e := api.personalGoogleOperation(r, root, map[string]any{"action": "list_saved"}); e == nil {
-		encoded, _ := json.Marshal(data)
+	if googleErr == nil {
+		encoded, _ := json.Marshal(googleData)
 		var result struct {
 			Accounts []personalGoogleAccountRow `json:"accounts"`
 		}
@@ -372,8 +410,8 @@ func (api *StreamingAPI) projectVaultInventory(ctx context.Context, person, work
 	} else {
 		out.couldNotCheck("Google account status could not be checked.")
 	}
-	if data, e := api.personalSlackOperation(r, root, map[string]any{"action": "list_saved"}); e == nil {
-		encoded, _ := json.Marshal(data)
+	if slackErr == nil {
+		encoded, _ := json.Marshal(slackData)
 		var result slackAccountsResponse
 		if json.Unmarshal(encoded, &result) == nil {
 			for _, a := range result.Accounts {

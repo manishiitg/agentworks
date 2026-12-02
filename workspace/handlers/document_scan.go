@@ -19,6 +19,14 @@ type documentScanOptions struct {
 	visibility              models.FileTreeVisibility
 	userID, query           string
 	ctx                     context.Context
+	// resolver optionally shares a single request-scoped crewroot.Resolver across
+	// multi-root scans (e.g., root listing + per-user prefixes).
+	resolver *crewroot.Resolver
+	// excludeTopLevel skips named direct children of searchPath before stat/recursion.
+	excludeTopLevel map[string]bool
+	// topLevelSelf starts walk at depth 0 (instead of -1) when searchPath itself
+	// represents a depth-0 folder under a root listing (e.g. per-user prefixes).
+	topLevelSelf bool
 	// file, when set, receives each visible file (its physical path and
 	// issued path) instead of the file being listed. Returning a non-nil
 	// error stops the scan with that error.
@@ -28,9 +36,13 @@ type documentScanOptions struct {
 // Each listing gets one registry snapshot. Paths are still checked against
 // the current filesystem before they can appear in either a list or a peek.
 func scanDocuments(searchPath, docsDir string, opts documentScanOptions) ([]models.Document, error) {
-	resolver, err := crewroot.NewResolver(docsDir)
-	if err != nil {
-		return nil, err
+	resolver := opts.resolver
+	if resolver == nil {
+		var err error
+		resolver, err = crewroot.NewResolver(docsDir)
+		if err != nil {
+			return nil, err
+		}
 	}
 	searchVirtual, roots, boundRoot, err := resolver.Reverse(searchPath)
 	if err != nil {
@@ -178,35 +190,41 @@ func scanDocuments(searchPath, docsDir string, opts documentScanOptions) ([]mode
 	var documents []models.Document
 	visited := map[string]bool{}
 	count, skipped := 0, 0
-	var walk func(string, int) error
-	walk = func(path string, depth int) error {
+	deriveHasChildrenFromWalk := opts.maxDepth >= 0 && opts.query == "" && opts.limit <= 0 && opts.offset == 0 && opts.file == nil
+	// walk returns (visibleEntry, statFailed, err) so parent folders that will
+	// immediately recurse into their children can compute HasChildren directly
+	// from the child walk instead of calling peek(path) redundantly before ReadDir.
+	var walk func(string, int) (bool, bool, error)
+	walk = func(path string, depth int) (bool, bool, error) {
 		if opts.ctx != nil && opts.ctx.Err() != nil {
-			return opts.ctx.Err()
+			return false, false, opts.ctx.Err()
 		}
 		if opts.maxDepth >= 0 && depth > opts.maxDepth || opts.query != "" && opts.limit > 0 && count >= opts.limit {
-			return nil
+			return false, false, nil
 		}
 		info, e := os.Stat(path)
 		if e != nil {
 			if path == searchPath {
-				return e
+				return false, true, e
 			}
-			return nil
+			return false, true, nil
 		}
 		issued, ok := visible(path, info)
 		if !ok {
-			return nil
+			return false, false, nil
 		}
 		if info.IsDir() {
 			real, e := filepath.EvalSymlinks(path)
 			if e != nil || visited[real] {
-				return nil
+				return false, false, nil
 			}
 			visited[real] = true
 		}
 		if opts.file != nil && !info.IsDir() {
-			return opts.file(path, issued, info)
+			return true, false, opts.file(path, issued, info)
 		}
+		willDescend := info.IsDir() && (opts.maxDepth < 0 || depth < opts.maxDepth)
+		docIdx := -1
 		relative, _ := filepath.Rel(searchPath, path)
 		matches := opts.query == "" || strings.Contains(strings.ToLower(filepath.ToSlash(relative)), strings.ToLower(opts.query))
 		if matches && (path != searchPath || info.IsDir() && searchPath != docsDir) {
@@ -216,7 +234,7 @@ func scanDocuments(searchPath, docsDir string, opts documentScanOptions) ([]mode
 				doc := models.Document{FilePath: issued}
 				if info.IsDir() {
 					doc.Type = "folder"
-					if opts.maxDepth >= 0 {
+					if opts.maxDepth >= 0 && !(deriveHasChildrenFromWalk && willDescend) {
 						doc.HasChildren = peek(path)
 					}
 					if path == searchPath && boundRoot && roots.Local && searchVirtual == roots.FilesPath() {
@@ -232,28 +250,58 @@ func scanDocuments(searchPath, docsDir string, opts documentScanOptions) ([]mode
 					doc.LastModified = info.ModTime().UTC().Format("2006-01-02T15:04:05Z07:00")
 				}
 				documents = append(documents, doc)
+				docIdx = len(documents) - 1
 				if !info.IsDir() || opts.query != "" {
 					count++
 				}
 			}
 		}
-		if info.IsDir() && (opts.maxDepth < 0 || depth < opts.maxDepth) {
+		if willDescend {
 			entries, e := os.ReadDir(path)
 			if e != nil {
 				if path == searchPath {
-					return e
+					return true, false, e
 				}
-				return nil
+				return true, false, nil
 			}
+			anyVisibleChild := false
+			anyStatFailed := false
+			isSearchRoot := path == searchPath
 			for _, entry := range entries {
-				if e := walk(filepath.Join(path, entry.Name()), depth+1); e != nil {
-					return e
+				name := entry.Name()
+				if isSearchRoot && len(opts.excludeTopLevel) > 0 && opts.excludeTopLevel[name] {
+					continue
+				}
+				if entry.Type()&os.ModeSymlink == 0 && entry.IsDir() && ignored[name] {
+					continue
+				}
+				childVisible, childStatErr, e := walk(filepath.Join(path, name), depth+1)
+				if e != nil {
+					return true, false, e
+				}
+				if childVisible {
+					anyVisibleChild = true
+				} else if childStatErr {
+					anyStatFailed = true
+				}
+			}
+			if docIdx >= 0 && deriveHasChildrenFromWalk {
+				if anyVisibleChild {
+					answer := true
+					documents[docIdx].HasChildren = &answer
+				} else if !anyStatFailed {
+					answer := false
+					documents[docIdx].HasChildren = &answer
 				}
 			}
 		}
-		return nil
+		return true, false, nil
 	}
-	err = walk(searchPath, -1)
+	startDepth := -1
+	if opts.topLevelSelf {
+		startDepth = 0
+	}
+	_, _, err = walk(searchPath, startDepth)
 	return documents, err
 }
 

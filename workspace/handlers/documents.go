@@ -374,7 +374,29 @@ func ListDocuments(c *gin.Context) {
 	if layout, found, e := crewroot.LookupExecutable(docsDir, normalizedFolder); e == nil && found && (crewroot.Within(layout.Code, searchPath) || crewroot.Within(layout.Definitions, searchPath) || crewroot.Within(layout.Runtime, searchPath)) {
 		virtualRoot = normalizedFolder
 	}
-	documents, err := scanWorkflowDocuments(searchPath, docsDir, documentScanOptions{virtualRoot: virtualRoot, maxDepth: req.MaxDepth, limit: -1, metadata: !isRootListing, blocked: blockedPaths, visibility: req.FileTreeVisibility, userID: userID, ctx: c.Request.Context()})
+	var (
+		sharedResolver  *crewroot.Resolver
+		excludeTopLevel map[string]bool
+	)
+	if isRootListing {
+		sharedResolver, _ = crewroot.NewResolver(docsDir)
+		excludeTopLevel = map[string]bool{"_users": true}
+		for _, prefix := range utils.PerUserPrefixes() {
+			excludeTopLevel[prefix] = true
+		}
+	}
+	documents, err := scanWorkflowDocuments(searchPath, docsDir, documentScanOptions{
+		virtualRoot:     virtualRoot,
+		maxDepth:        req.MaxDepth,
+		limit:           -1,
+		metadata:        !isRootListing,
+		blocked:         blockedPaths,
+		visibility:      req.FileTreeVisibility,
+		userID:          userID,
+		ctx:             c.Request.Context(),
+		resolver:        sharedResolver,
+		excludeTopLevel: excludeTopLevel,
+	})
 	if err != nil {
 		// Check if error is due to directory not existing
 		if os.IsNotExist(err) {
@@ -430,7 +452,16 @@ func ListDocuments(c *gin.Context) {
 			if _, statErr := os.Stat(userFolderPath); statErr != nil {
 				continue // user folder doesn't exist yet
 			}
-			userDocs, scanErr := scanDocuments(userFolderPath, docsDir, documentScanOptions{maxDepth: req.MaxDepth, limit: -1, blocked: blockedPaths, visibility: req.FileTreeVisibility, userID: userID, ctx: c.Request.Context()})
+			userDocs, scanErr := scanDocuments(userFolderPath, docsDir, documentScanOptions{
+				maxDepth:     req.MaxDepth,
+				limit:        -1,
+				blocked:      blockedPaths,
+				visibility:   req.FileTreeVisibility,
+				userID:       userID,
+				ctx:          c.Request.Context(),
+				resolver:     sharedResolver,
+				topLevelSelf: true,
+			})
 			if scanErr != nil {
 				continue
 			}

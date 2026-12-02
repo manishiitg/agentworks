@@ -4558,6 +4558,71 @@ func parseChatHistoryCleanupTime(value string) (time.Time, bool) {
 // A session with no transcript yet is left alone: the first completed turn is
 // what establishes the record, and inventing a runtime-less one here would poison
 // the resume path the same way.
+type liveInputHistoryJob struct {
+	userID        string
+	sessionID     string
+	workspacePath string
+	message       string
+}
+
+type liveInputHistoryQueue struct {
+	mu      sync.Mutex
+	running bool
+	jobs    []liveInputHistoryJob
+}
+
+var liveInputHistoryQueues sync.Map // sessionID -> *liveInputHistoryQueue
+
+// persistLiveInputUserMessageAsync runs live-input chat history persistence
+// off the HTTP POST /query response path while preserving strict per-session
+// FIFO write order. When a test injects internalLiveInputPersistenceHandler,
+// it still executes synchronously for deterministic test assertions.
+func (api *StreamingAPI) persistLiveInputUserMessageAsync(ctx context.Context, sessionID, message string) {
+	if api == nil || strings.TrimSpace(sessionID) == "" || strings.TrimSpace(message) == "" {
+		return
+	}
+	userID := GetUserIDFromContext(ctx)
+	if api.internalLiveInputPersistenceHandler != nil {
+		api.internalLiveInputPersistenceHandler(userID, sessionID, message)
+		return
+	}
+	workspacePath := ""
+	api.sessionWorkspaceMu.RLock()
+	workspacePath = strings.TrimSpace(api.sessionWorkspaceFolders[sessionID])
+	api.sessionWorkspaceMu.RUnlock()
+
+	rawQ, _ := liveInputHistoryQueues.LoadOrStore(sessionID, &liveInputHistoryQueue{})
+	q := rawQ.(*liveInputHistoryQueue)
+	q.mu.Lock()
+	q.jobs = append(q.jobs, liveInputHistoryJob{
+		userID:        userID,
+		sessionID:     sessionID,
+		workspacePath: workspacePath,
+		message:       message,
+	})
+	if q.running {
+		q.mu.Unlock()
+		return
+	}
+	q.running = true
+	q.mu.Unlock()
+
+	go func() {
+		for {
+			q.mu.Lock()
+			if len(q.jobs) == 0 {
+				q.running = false
+				q.mu.Unlock()
+				return
+			}
+			job := q.jobs[0]
+			q.jobs = q.jobs[1:]
+			q.mu.Unlock()
+			api.appendLiveInputToPersistedChatHistory(job.userID, job.sessionID, job.workspacePath, job.message)
+		}
+	}()
+}
+
 func (api *StreamingAPI) persistLiveInputUserMessage(ctx context.Context, sessionID, message string) {
 	if api == nil {
 		return

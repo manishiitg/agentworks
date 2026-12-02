@@ -16,6 +16,7 @@ import (
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/costledger"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/llmguard"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/workspaceref"
+	"golang.org/x/sync/singleflight"
 )
 
 // Per-user daily and weekly token limits on the shared server accounts
@@ -148,14 +149,29 @@ type accountTokenUsage struct {
 type cachedSharedTokenUsage struct {
 	// byAccount is keyed by ledger account ID ("global:<provider>").
 	byAccount map[string]costledger.AccountTokenUsage
+	ledger    *costledger.Ledger
+	rev       uint64
 	dayStart  time.Time
 	at        time.Time
 }
 
 var sharedTokenUsageCache = struct {
 	sync.Mutex
-	byUser map[string]cachedSharedTokenUsage
-}{byUser: map[string]cachedSharedTokenUsage{}}
+	byUser     map[string]cachedSharedTokenUsage
+	refreshing map[string]bool
+	flight     singleflight.Group
+}{
+	byUser:     map[string]cachedSharedTokenUsage{},
+	refreshing: map[string]bool{},
+}
+
+func cloneAccountTokenUsageMap(src map[string]costledger.AccountTokenUsage) map[string]costledger.AccountTokenUsage {
+	out := make(map[string]costledger.AccountTokenUsage, len(src))
+	for k, v := range src {
+		out[k] = v
+	}
+	return out
+}
 
 func (api *StreamingAPI) tokenLimitLedger() *costledger.Ledger {
 	if api != nil && api.costLedger != nil {
@@ -165,16 +181,67 @@ func (api *StreamingAPI) tokenLimitLedger() *costledger.Ledger {
 }
 
 // sharedAccountTokensUsed is userID's tokens today and this week on each
-// server account, cached briefly so the per-turn check stays cheap.
+// server account. While the ledger write revision is unchanged for the same
+// day, cached results stay valid without rescanning SQLite; during active
+// writes, stale results within sharedTokenUsageTTL serve immediately while a
+// single coalesced background refresh updates the cache.
 func (api *StreamingAPI) sharedAccountTokensUsed(userID string, now time.Time) (map[string]costledger.AccountTokenUsage, error) {
 	dayStart, _, weekStart, _ := tokenLimitWindows(now)
+	ledger := api.tokenLimitLedger()
+	rev := ledger.WriteRevision()
+	sfKey := fmt.Sprintf("%p|%s|%d", ledger, userID, dayStart.Unix())
+
 	sharedTokenUsageCache.Lock()
 	cached, ok := sharedTokenUsageCache.byUser[userID]
-	sharedTokenUsageCache.Unlock()
-	if ok && cached.dayStart.Equal(dayStart) && now.Sub(cached.at) < sharedTokenUsageTTL {
-		return cached.byAccount, nil
+	sameLedgerDay := ok && cached.ledger == ledger && cached.dayStart.Equal(dayStart)
+	if sameLedgerDay && rev > 0 && cached.rev == rev {
+		res := cloneAccountTokenUsageMap(cached.byAccount)
+		sharedTokenUsageCache.Unlock()
+		return res, nil
 	}
-	usage, err := api.tokenLimitLedger().AccountTokensByAccount(userID, serverAccountIDPrefix, dayStart, weekStart)
+	if sameLedgerDay && now.Sub(cached.at) < sharedTokenUsageTTL {
+		res := cloneAccountTokenUsageMap(cached.byAccount)
+		needBG := rev > 0 && cached.rev != rev
+		if needBG {
+			if sharedTokenUsageCache.refreshing == nil {
+				sharedTokenUsageCache.refreshing = map[string]bool{}
+			}
+			if !sharedTokenUsageCache.refreshing[sfKey] {
+				sharedTokenUsageCache.refreshing[sfKey] = true
+				go func() {
+					defer func() {
+						sharedTokenUsageCache.Lock()
+						delete(sharedTokenUsageCache.refreshing, sfKey)
+						sharedTokenUsageCache.Unlock()
+					}()
+					_, _, _ = sharedTokenUsageCache.flight.Do(sfKey, func() (any, error) {
+						return fetchAndStoreSharedTokenUsage(ledger, userID, dayStart, weekStart, tokenLimitNow())
+					})
+				}()
+			}
+		}
+		sharedTokenUsageCache.Unlock()
+		return res, nil
+	}
+	sharedTokenUsageCache.Unlock()
+
+	val, err, _ := sharedTokenUsageCache.flight.Do(sfKey, func() (any, error) {
+		return fetchAndStoreSharedTokenUsage(ledger, userID, dayStart, weekStart, now)
+	})
+	if err != nil {
+		if usage, ok := val.(map[string]costledger.AccountTokenUsage); ok && usage != nil {
+			return cloneAccountTokenUsageMap(usage), err
+		}
+		return map[string]costledger.AccountTokenUsage{}, err
+	}
+	return cloneAccountTokenUsageMap(val.(map[string]costledger.AccountTokenUsage)), nil
+}
+
+func fetchAndStoreSharedTokenUsage(ledger *costledger.Ledger, userID string, dayStart, weekStart, at time.Time) (map[string]costledger.AccountTokenUsage, error) {
+	// Snapshot WriteRevision BEFORE scanning SQLite so concurrent writes during
+	// the scan are never masked as already reflected in this snapshot.
+	snapRev := ledger.WriteRevision()
+	usage, err := ledger.AccountTokensByAccount(userID, serverAccountIDPrefix, dayStart, weekStart)
 	for account, raw := range usage {
 		usage[account] = raw.ForTokenLimits()
 	}
@@ -182,7 +249,19 @@ func (api *StreamingAPI) sharedAccountTokensUsed(userID string, now time.Time) (
 		return usage, err
 	}
 	sharedTokenUsageCache.Lock()
-	sharedTokenUsageCache.byUser[userID] = cachedSharedTokenUsage{byAccount: usage, dayStart: dayStart, at: now}
+	if sharedTokenUsageCache.byUser == nil {
+		sharedTokenUsageCache.byUser = map[string]cachedSharedTokenUsage{}
+	}
+	existing, exists := sharedTokenUsageCache.byUser[userID]
+	if !exists || existing.ledger != ledger || !existing.dayStart.Equal(dayStart) || snapRev == 0 || existing.rev <= snapRev {
+		sharedTokenUsageCache.byUser[userID] = cachedSharedTokenUsage{
+			byAccount: cloneAccountTokenUsageMap(usage),
+			ledger:    ledger,
+			rev:       snapRev,
+			dayStart:  dayStart,
+			at:        at,
+		}
+	}
 	sharedTokenUsageCache.Unlock()
 	return usage, nil
 }

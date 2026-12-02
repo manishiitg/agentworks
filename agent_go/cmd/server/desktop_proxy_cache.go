@@ -3,6 +3,7 @@ package server
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"log"
@@ -30,6 +31,8 @@ var errDesktopProxyRedirectRefused = errors.New("remote redirect refused")
 type desktopProxyCacheEntry struct {
 	owner      string
 	connID     string
+	path       string
+	isAvatar   bool
 	status     int
 	headers    http.Header
 	body       []byte
@@ -42,12 +45,14 @@ type desktopProxyCacheEntry struct {
 var desktopProxyCache = struct {
 	sync.Mutex
 	entries    map[string]desktopProxyCacheEntry
-	gen        map[string]uint64 // owner+"\x00"+connID -> monotonic invalidation generation
+	gen        map[string]uint64    // owner+"\x00"+connID -> monotonic hard-invalidation generation
+	staleAt    map[string]time.Time // owner+"\x00"+connID -> latest soft-stale mark timestamp
 	refreshing map[string]bool
 	flight     singleflight.Group
 }{
 	entries:    map[string]desktopProxyCacheEntry{},
 	gen:        map[string]uint64{},
+	staleAt:    map[string]time.Time{},
 	refreshing: map[string]bool{},
 }
 
@@ -116,10 +121,94 @@ func invalidateDesktopProxyCacheForOwner(owner string) {
 	invalidateDesktopAgentNetworkCache(owner, "")
 }
 
+func desktopProxyPathMatchesPrefixes(path string, isAvatar bool, keepAvatars bool, prefixes []string) bool {
+	if keepAvatars && isAvatar {
+		return false
+	}
+	if len(prefixes) == 0 {
+		return true
+	}
+	for _, prefix := range prefixes {
+		if strings.HasPrefix(path, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+// markDesktopProxyCacheStale expires freshUntil for matching entries without
+// deleting their cached body/staleUntil/errUntil, so immediate event-triggered
+// refetches return via SWR (<1ms) and coalesce a single background refresh
+// instead of blocking every ~15s on a cold WAN round-trip.
+func markDesktopProxyCacheStale(owner, connID string, prefixes ...string) {
+	if connID == "" {
+		return
+	}
+	now := time.Now()
+	scope := desktopProxyScopeKey(owner, connID)
+	desktopProxyCache.Lock()
+	if owner == "" {
+		desktopProxyCache.staleAt["*\x00"+connID] = now
+		for s := range desktopProxyCache.staleAt {
+			if strings.HasSuffix(s, "\x00"+connID) {
+				desktopProxyCache.staleAt[s] = now
+			}
+		}
+		for k, e := range desktopProxyCache.entries {
+			if e.connID == connID && desktopProxyPathMatchesPrefixes(e.path, e.isAvatar, true, prefixes) {
+				e.freshUntil = time.Time{}
+				desktopProxyCache.entries[k] = e
+			}
+		}
+	} else {
+		desktopProxyCache.staleAt[scope] = now
+		for k, e := range desktopProxyCache.entries {
+			if e.owner == owner && e.connID == connID && desktopProxyPathMatchesPrefixes(e.path, e.isAvatar, true, prefixes) {
+				e.freshUntil = time.Time{}
+				desktopProxyCache.entries[k] = e
+			}
+		}
+	}
+	desktopProxyCache.Unlock()
+}
+
+// invalidateDesktopProxyCacheScoped hard-evicts matching entries (preserving
+// 5-minute avatar caches when keepAvatars is true) and bumps the hard-invalidation
+// generation so pre-invalidation in-flight fetches cannot write stale data back.
+func invalidateDesktopProxyCacheScoped(owner, connID string, keepAvatars bool, prefixes ...string) {
+	if connID == "" {
+		return
+	}
+	scope := desktopProxyScopeKey(owner, connID)
+	desktopProxyCache.Lock()
+	if owner == "" {
+		for k, e := range desktopProxyCache.entries {
+			if e.connID == connID && desktopProxyPathMatchesPrefixes(e.path, e.isAvatar, keepAvatars, prefixes) {
+				delete(desktopProxyCache.entries, k)
+			}
+		}
+		for s := range desktopProxyCache.gen {
+			if strings.HasSuffix(s, "\x00"+connID) {
+				desktopProxyCache.gen[s]++
+			}
+		}
+		desktopProxyCache.gen["*\x00"+connID]++
+	} else {
+		desktopProxyCache.gen[scope]++
+		for k, e := range desktopProxyCache.entries {
+			if e.owner == owner && e.connID == connID && desktopProxyPathMatchesPrefixes(e.path, e.isAvatar, keepAvatars, prefixes) {
+				delete(desktopProxyCache.entries, k)
+			}
+		}
+	}
+	desktopProxyCache.Unlock()
+}
+
 func resetDesktopProxyCacheForTest() {
 	desktopProxyCache.Lock()
 	desktopProxyCache.entries = map[string]desktopProxyCacheEntry{}
 	desktopProxyCache.gen = map[string]uint64{}
+	desktopProxyCache.staleAt = map[string]time.Time{}
 	desktopProxyCache.refreshing = map[string]bool{}
 	desktopProxyCache.Unlock()
 }
@@ -221,7 +310,7 @@ func writeDesktopProxyCachedResponse(w http.ResponseWriter, entry desktopProxyCa
 	_, _ = w.Write(entry.body)
 }
 
-func storeDesktopProxyCacheEntry(key, owner, connID string, startGen, wildGen uint64, status int, headers http.Header, body []byte, isAvatar bool) {
+func storeDesktopProxyCacheEntry(key, owner, connID, path string, fetchStartedAt time.Time, startGen, wildGen uint64, status int, headers http.Header, body []byte, isAvatar bool) {
 	if status != http.StatusOK || len(body) > desktopProxyCacheMaxBody {
 		return
 	}
@@ -269,14 +358,27 @@ func storeDesktopProxyCacheEntry(key, owner, connID string, startGen, wildGen ui
 			delete(desktopProxyCache.entries, oldestKey)
 		}
 	}
+	freshUntil := now.Add(freshTTL)
+	// If a soft-stale signal arrived while this fetch was already in flight,
+	// still store the newer body (never discard it) but keep it marked stale so
+	// the next poll picks up the post-event state via SWR.
+	if !isAvatar {
+		if st := desktopProxyCache.staleAt[scope]; st.After(fetchStartedAt) {
+			freshUntil = time.Time{}
+		} else if wst := desktopProxyCache.staleAt["*\x00"+connID]; wst.After(fetchStartedAt) {
+			freshUntil = time.Time{}
+		}
+	}
 	desktopProxyCache.entries[key] = desktopProxyCacheEntry{
 		owner:      owner,
 		connID:     connID,
+		path:       path,
+		isAvatar:   isAvatar,
 		status:     status,
 		headers:    cloneProxyHeaders(headers),
 		body:       append([]byte(nil), body...),
 		storedAt:   now,
-		freshUntil: now.Add(freshTTL),
+		freshUntil: freshUntil,
 		staleUntil: now.Add(staleTTL),
 		errUntil:   now.Add(errTTL),
 	}
@@ -389,6 +491,7 @@ func serveDesktopProxyCachedGET(w http.ResponseWriter, r *http.Request, owner st
 				if releaseProbe != nil {
 					defer releaseProbe()
 				}
+				fetchStartedAt := time.Now()
 				startGen := desktopProxyCacheGen(owner, c.ID)
 				wildGen := desktopProxyCacheGen("*", c.ID)
 				bgCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -400,7 +503,7 @@ func serveDesktopProxyCachedGET(w http.ResponseWriter, r *http.Request, owner st
 					}
 					return
 				}
-				storeDesktopProxyCacheEntry(cacheKey, owner, c.ID, startGen, wildGen, res.status, res.headers, res.body, isAvatar)
+				storeDesktopProxyCacheEntry(cacheKey, owner, c.ID, path, fetchStartedAt, startGen, wildGen, res.status, res.headers, res.body, isAvatar)
 			}()
 		}
 		writeDesktopProxyCachedResponse(w, entry, "stale")
@@ -426,13 +529,14 @@ func serveDesktopProxyCachedGET(w http.ResponseWriter, r *http.Request, owner st
 	origHeaders := r.Header.Clone()
 	rawQuery := r.URL.RawQuery
 	ch := desktopProxyCache.flight.DoChan(cacheKey, func() (any, error) {
+		fetchStartedAt := time.Now()
 		startGen := desktopProxyCacheGen(owner, c.ID)
 		wildGen := desktopProxyCacheGen("*", c.ID)
 		runCtx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 12*time.Second)
 		defer cancel()
 		res := fetchDesktopProxyGET(runCtx, owner, c, path, rawQuery, origHeaders, transport)
 		if res.err == nil {
-			storeDesktopProxyCacheEntry(cacheKey, owner, c.ID, startGen, wildGen, res.status, res.headers, res.body, isAvatar)
+			storeDesktopProxyCacheEntry(cacheKey, owner, c.ID, path, fetchStartedAt, startGen, wildGen, res.status, res.headers, res.body, isAvatar)
 		}
 		return res, nil
 	})
@@ -470,31 +574,83 @@ func serveDesktopProxyCachedGET(w http.ResponseWriter, r *http.Request, owner st
 	}
 }
 
-// desktopLiveInvalidatingWriter wraps a proxied /api/live SSE response so any
-// upstream change or resync event immediately invalidates cached proxy GETs
-// for that connection before the browser refetches.
+// desktopLiveInvalidatingWriter wraps a proxied /api/live SSE response so
+// upstream change or resync frames invalidate only the affected cached proxy
+// GETs (and use soft-stale SWR for scoped change kinds instead of hard-wiping
+// the whole connection cache on every live tick).
 type desktopLiveInvalidatingWriter struct {
 	http.ResponseWriter
 	owner  string
 	connID string
-	tail   []byte
+	buf    []byte
+}
+
+func (w *desktopLiveInvalidatingWriter) handleSSEFrame(frame []byte) {
+	var eventName string
+	var dataParts [][]byte
+	for _, rawLine := range bytes.Split(frame, []byte("\n")) {
+		line := bytes.TrimSuffix(rawLine, []byte("\r"))
+		if bytes.HasPrefix(line, []byte("event:")) {
+			eventName = strings.TrimSpace(string(line[len("event:"):]))
+		} else if bytes.HasPrefix(line, []byte("data:")) {
+			dataParts = append(dataParts, bytes.TrimSpace(line[len("data:"):]))
+		}
+	}
+	switch eventName {
+	case "resync":
+		invalidateDesktopProxyCacheScoped(w.owner, w.connID, true)
+	case "change":
+		var payload struct {
+			Kind string `json:"kind"`
+		}
+		if len(dataParts) > 0 {
+			_ = json.Unmarshal(bytes.Join(dataParts, []byte("\n")), &payload)
+		}
+		switch strings.TrimSpace(payload.Kind) {
+		case "":
+			// Generic/unspecified change event: hard-evict non-avatar entries.
+			invalidateDesktopProxyCacheScoped(w.owner, w.connID, true)
+		case "sound_alert", "ui_control", "browser", "appearance", "menu_filter":
+			// UI-local signals that never change allowlisted proxy GET payloads.
+			return
+		case "crew_panel":
+			markDesktopProxyCacheStale(w.owner, w.connID, "/api/crews/", "/api/crew-dashboards")
+		case "sessions", "schedules", "notifications", "human_inputs", "agent_groups", "plan", "report", "account_limits", "vault_connections":
+			markDesktopProxyCacheStale(w.owner, w.connID,
+				"/api/header-summary", "/api/needs-you", "/api/chat-context",
+				"/api/agent-directory", "/api/agent-profiles/", "/api/crew-teams/")
+		default:
+			markDesktopProxyCacheStale(w.owner, w.connID)
+		}
+	}
 }
 
 func (w *desktopLiveInvalidatingWriter) Write(p []byte) (int, error) {
 	if len(p) > 0 {
-		buf := p
-		if len(w.tail) > 0 {
-			buf = append(append([]byte(nil), w.tail...), p...)
+		const maxSSEFrameBuf = 16 << 10
+		w.buf = append(w.buf, p...)
+		for {
+			idx := bytes.Index(w.buf, []byte("\n\n"))
+			sepLen := 2
+			if crlf := bytes.Index(w.buf, []byte("\r\n\r\n")); crlf >= 0 && (idx < 0 || crlf < idx) {
+				idx = crlf
+				sepLen = 4
+			}
+			if idx < 0 {
+				break
+			}
+			frame := w.buf[:idx]
+			w.handleSSEFrame(frame)
+			w.buf = append(w.buf[:0], w.buf[idx+sepLen:]...)
 		}
-		if bytes.Contains(buf, []byte("event: change")) || bytes.Contains(buf, []byte("event: resync")) ||
-			bytes.Contains(buf, []byte("event:change")) || bytes.Contains(buf, []byte("event:resync")) {
-			invalidateDesktopProxyCache(w.owner, w.connID)
-		}
-		const keep = 32
-		if len(buf) > keep {
-			w.tail = append(w.tail[:0], buf[len(buf)-keep:]...)
-		} else {
-			w.tail = append(w.tail[:0], buf...)
+		if len(w.buf) > maxSSEFrameBuf {
+			// Oversized incomplete frame: fall back to soft-stale and trim buffer.
+			if bytes.Contains(w.buf, []byte("event: resync")) || bytes.Contains(w.buf, []byte("event:resync")) {
+				invalidateDesktopProxyCacheScoped(w.owner, w.connID, true)
+			} else if bytes.Contains(w.buf, []byte("event: change")) || bytes.Contains(w.buf, []byte("event:change")) {
+				markDesktopProxyCacheStale(w.owner, w.connID)
+			}
+			w.buf = w.buf[:0]
 		}
 	}
 	return w.ResponseWriter.Write(p)

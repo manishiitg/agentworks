@@ -37,6 +37,18 @@ func (q *Resolver) executable(virtual string) (ExecutableLayout, bool, error) {
 		return ExecutableLayout{}, false, nil
 	}
 	root := strings.Join(parts[:2], "/")
+	if cached, ok := q.execCache[root]; ok {
+		return cached.layout, cached.found, cached.err
+	}
+	layout, found, err := q.loadExecutable(root)
+	if q.execCache == nil {
+		q.execCache = make(map[string]cachedExecutable)
+	}
+	q.execCache[root] = cachedExecutable{layout: layout, found: found, err: err}
+	return layout, found, err
+}
+
+func (q *Resolver) loadExecutable(root string) (ExecutableLayout, bool, error) {
 	state, err := StateRoot()
 	if err != nil {
 		return ExecutableLayout{}, true, err
@@ -125,7 +137,7 @@ func (q *Resolver) resolveExecutable(virtual string) (string, bool, error) {
 	if err != nil {
 		return "", true, err
 	}
-	target, err = ResolveContained(storage, projectRel)
+	target, err = q.resolveContained(storage, projectRel)
 	return target, true, err
 }
 

@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/sqlitefile"
@@ -79,8 +80,9 @@ CREATE TABLE IF NOT EXISTS cost_legacy_migrations (
 );`
 
 type sqliteLedger struct {
-	db    *sql.DB
-	cache sessionCostCache
+	db       *sql.DB
+	cache    sessionCostCache
+	writeRev atomic.Uint64
 }
 
 // NewSQLiteLedger opens the authoritative local cost event database.
@@ -161,7 +163,9 @@ func NewSQLiteLedger(dbPath string) (*Ledger, error) {
 		db.Close()
 		return nil, fmt.Errorf("costledger: index session_id: %w", err)
 	}
-	return &Ledger{db: &sqliteLedger{db: db}}, nil
+	store := &sqliteLedger{db: db}
+	store.writeRev.Store(1)
+	return &Ledger{db: store}, nil
 }
 
 // ensureCostEventColumn keeps existing local ledgers forward-compatible. The
@@ -186,6 +190,7 @@ func (s *sqliteLedger) append(e Entry) error {
 	if err := appendCostEntry(s.db, e, false); err != nil {
 		return err
 	}
+	s.writeRev.Add(1)
 	s.cache.invalidateSessions(e.SessionID, e.ParentSessionID)
 	return nil
 }

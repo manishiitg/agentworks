@@ -430,8 +430,10 @@ func (api *StreamingAPI) deliverQueryAsLiveInputNow(w http.ResponseWriter, r *ht
 			}
 			// The message's identity goes with it: if it has to wait for the turn's next step, the turn records it
 			// once under this identity, matching the person's bubble (PLAT-872-59).
+			sendStartedAt := time.Now()
 			delivery, err := retainedSession.SendIdentified(sessionInputCtx, withSessionMode(sessionModeFromContext(r.Context()), message),
 				mcpagent.QueuedMessageIdentity{ID: newSteerMessageID(), ClientID: clientMessageIDFromContext(r.Context())})
+			sendMS := time.Since(sendStartedAt).Milliseconds()
 			sessionInputCancel()
 			if err != nil {
 				clearExpectedSender()
@@ -454,7 +456,6 @@ func (api *StreamingAPI) deliverQueryAsLiveInputNow(w http.ResponseWriter, r *ht
 				provider := string(delivery.Provider)
 				noteLiveInputDelivered(sessionID, string(delivery.Provider), message, withSessionMode(sessionModeFromContext(r.Context()), message))
 				messageID := api.recordAttributedRetainedLiveInput(attribution, sessionID, message, provider, clientMessageIDFromContext(r.Context()), true, delivery.TurnID, deliveryStartedAt, queryID)
-				api.persistLiveInputUserMessage(r.Context(), sessionID, message)
 				w.Header().Set("Content-Type", "application/json")
 				response := QueryResponse{
 					QueryID: queryID, SessionID: sessionID,
@@ -464,8 +465,9 @@ func (api *StreamingAPI) deliverQueryAsLiveInputNow(w http.ResponseWriter, r *ht
 					MessageID: messageID,
 				}
 				api.stampCodingAgentDeliveryTiming(r, &response, requestReceivedAt)
+				api.persistLiveInputUserMessageAsync(r.Context(), sessionID, message)
 				_ = json.NewEncoder(w).Encode(response)
-				log.Printf("[QUERY->LIVE] session=%s query=%s provider=%s transport=%s action=steered reason=durable_native_input", sessionID, queryID, provider, delivery.Transport)
+				log.Printf("[QUERY->LIVE] session=%s query=%s provider=%s transport=%s send_ms=%d action=steered reason=durable_native_input", sessionID, queryID, provider, delivery.Transport, sendMS)
 				return true
 			} else {
 				// Queueing is an accepted non-tmux submission. It is not evidence that

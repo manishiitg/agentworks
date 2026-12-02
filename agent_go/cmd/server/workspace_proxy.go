@@ -65,9 +65,22 @@ func workspaceProxyHandler() http.Handler {
 		if resp.StatusCode >= 200 && resp.StatusCode < 300 && resp.Request != nil {
 			switch resp.Request.Method {
 			case http.MethodPut, http.MethodPatch, http.MethodPost, http.MethodDelete:
-				filePath := strings.TrimPrefix(resp.Request.URL.Path, "/api/documents/")
-				filePath = strings.TrimSuffix(strings.TrimSuffix(filePath, "/diff"), "/move")
-				publishPlanChanged(filePath)
+				rawPath := resp.Request.URL.Path
+				if strings.HasPrefix(rawPath, "/api/folders/") {
+					folderPath := strings.TrimPrefix(rawPath, "/api/folders/")
+					folderPath = strings.TrimSuffix(strings.TrimSuffix(folderPath, "/copy"), "/move")
+					noteWorkspaceMutation(folderPath, true)
+					publishPlanChanged(folderPath)
+				} else if strings.HasPrefix(rawPath, "/api/documents/") {
+					filePath := strings.TrimPrefix(rawPath, "/api/documents/")
+					filePath = strings.TrimSuffix(strings.TrimSuffix(filePath, "/diff"), "/move")
+					noteWorkspaceMutation(filePath, false)
+					publishPlanChanged(filePath)
+				} else {
+					filePath := strings.TrimPrefix(rawPath, "/api/documents/")
+					filePath = strings.TrimSuffix(strings.TrimSuffix(filePath, "/diff"), "/move")
+					publishPlanChanged(filePath)
+				}
 			}
 		}
 		return nil

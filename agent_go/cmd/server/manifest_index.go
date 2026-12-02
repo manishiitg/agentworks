@@ -100,13 +100,14 @@ type manifestIndexEntry struct {
 }
 
 type workflowManifestIndex struct {
-	mu        sync.Mutex
-	entries   map[string]manifestIndexEntry
-	order     []string
-	built     bool
-	seenGen   uint64
-	checkedAt time.Time
-	fullAt    time.Time
+	mu           sync.Mutex
+	entries      map[string]manifestIndexEntry
+	order        []string
+	built        bool
+	seenGen      uint64
+	workspaceURL string
+	checkedAt    time.Time
+	fullAt       time.Time
 
 	// Swappable for tests.
 	list func(context.Context) ([]string, map[string]manifestStamp, error)
@@ -115,7 +116,7 @@ type workflowManifestIndex struct {
 
 var workflowManifests = &workflowManifestIndex{
 	list: listWorkflowFoldersWithManifestStamps,
-	read: ReadWorkflowManifest,
+	read: readWorkflowManifestNoMigrate,
 }
 
 // discover returns the current manifests, revalidating at most every
@@ -124,6 +125,12 @@ func (x *workflowManifestIndex) discover(ctx context.Context, freshness time.Dur
 	x.mu.Lock()
 	defer x.mu.Unlock()
 
+	wsURL := getWorkspaceAPIURL()
+	if x.built && wsURL != x.workspaceURL {
+		x.built = false
+		x.entries = nil
+		x.order = nil
+	}
 	gen := manifestMutationGeneration.Load()
 	now := time.Now()
 	if x.built && gen == x.seenGen && freshness > 0 && now.Sub(x.checkedAt) < freshness {
@@ -177,7 +184,7 @@ func (x *workflowManifestIndex) discover(ctx context.Context, freshness time.Dur
 		}
 	}
 	x.entries, x.order = next, order
-	x.built, x.seenGen, x.checkedAt = true, gen, now
+	x.built, x.seenGen, x.workspaceURL, x.checkedAt = true, gen, wsURL, now
 	if full {
 		x.fullAt = now
 	}

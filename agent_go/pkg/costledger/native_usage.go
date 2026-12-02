@@ -93,6 +93,9 @@ func (l *Ledger) CommitNativeUsage(runtime string, entries []Entry, c NativeCove
 			ids = append(ids, e.ParentSessionID)
 		}
 	}
+	if len(entries) > 0 {
+		store.writeRev.Add(1)
+	}
 	store.cache.invalidateSessions(ids...)
 	return nil
 }
