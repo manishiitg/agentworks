@@ -88,6 +88,13 @@ func (api *StreamingAPI) serveCrewReplyUndo(w http.ResponseWriter, r *http.Reque
 		externalError(w, 404, "not_found", "This saved reply does not belong to this chat.")
 		return
 	}
+	// Revert puts back only this chat's files, never what another chat changed meanwhile.
+	otherChats := 0
+	if !project {
+		others := history.otherChatPaths([]string{id})
+		otherChats = len(others)
+		allowRead, allowWrite = withoutOtherChats(allowRead, others), withoutOtherChats(allowWrite, others)
+	}
 	plan, err := store.PlanUndo(ctx, id, allowRead, allowWrite, r.URL.Query().Get("checkout_id"))
 	if err != nil {
 		externalError(w, 404, "snapshot_unavailable", "This reply's saved files are unavailable, so it cannot be undone.")
@@ -106,7 +113,7 @@ func (api *StreamingAPI) serveCrewReplyUndo(w http.ResponseWriter, r *http.Reque
 			externalError(w, 500, "undo_failed", "Undo could not finish. Check the files and try again.")
 			return
 		}
-		log.Printf("[FILE_REVERT] scope=%s checkout=%q snapshot=%s files=%d skipped=%d", r.URL.Query().Get("history_scope"), r.URL.Query().Get("checkout_id"), id, len(plan.Restore), len(plan.Skipped))
+		log.Printf("[FILE_REVERT] scope=%s checkout=%q snapshot=%s files=%d skipped=%d left_other_chats=%d", r.URL.Query().Get("history_scope"), r.URL.Query().Get("checkout_id"), id, len(plan.Restore), len(plan.Skipped), otherChats)
 		api.recordCrewReplyUndo(sessionID, root, id, undoExecution, undoRecord, finishErr, started, plan)
 	}
 	prefixItems := func(items []filesnapshots.UndoItem) {
