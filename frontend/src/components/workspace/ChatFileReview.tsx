@@ -19,6 +19,7 @@ import { shownFilePath } from '../../utils/replyFileChanges'
 import api from '../../services/api'
 import { ReplyFileViewer } from './ReplyFileViewer'
 import { reviewEndpoint as endpoint, useReviewRevision, type ReviewResult as Result, type ReviewHistory, type FileChange as Change } from './chatFileReviewData'
+import { useLiveRefetch } from '../../hooks/useLiveRefetch'
 import type { DiffLineAnchor } from '../ui/DiffRenderer'
 import { selectDiffReviewBatch, useDiffReviewBatchStore } from '../../stores/useDiffReviewBatchStore'
 import { diffReviewBatchKey, type DiffReviewComment } from '../../utils/diffReviewBatch'
@@ -228,6 +229,7 @@ function SnapshotReview({ inCard = false, reply, allChat = false, outsideGit = f
   const [canEdit, setCanEdit] = useState(false)
   const [actions, setActions] = useState<ReplyCardAction[]>([])
   const [loadingMore, setLoadingMore] = useState(false)
+  const [chatStatusRevision, setChatStatusRevision] = useState(0)
 
   const batch = useDiffReviewBatchStore(selectDiffReviewBatch(diffReviewBatchKey(tabId, sessionId)))
   const commentCountByFile = useMemo(() => {
@@ -239,15 +241,25 @@ function SnapshotReview({ inCard = false, reply, allChat = false, outsideGit = f
   }, [batch.comments])
 
   useEffect(() => { window.addEventListener(githubConnectionChanged, refresh); return () => window.removeEventListener(githubConnectionChanged, refresh) }, [refresh])
+  useLiveRefetch(() => setChatStatusRevision(value => value + 1), { kinds: ['crew_panel'], fallbackMs: 0, safetyMs: 0, minIntervalMs: 1000, enabled: !outsideGit && !reply })
   const baseline = (reply || allChat) ? 'start' : result?.history.baseline_snapshot_id
   const groupParams: Record<string, string> = reply ? { snapshot_id: reply.snapshotId, ...(reply.historyScope ? { history_scope: reply.historyScope } : {}), ...(reply.checkoutId ? { checkout_id: reply.checkoutId } : {}) } : outsideGit ? { group_kind: 'crew_files' } : {}
   const params = { ...groupParams, workspace_path: workspacePath, session_id: sessionId, review_id: reviewId, baseline_snapshot_id: baseline }
   useEffect(() => {
+    if (outsideGit || reply) {
+      setPullRequests([])
+      setCanEdit(false)
+      return
+    }
     const controller = new AbortController()
-    setResult(null); setError(''); setPullRequests([]); setCanEdit(false)
-    if (!outsideGit && !reply) void api.get<{ groups?: ReplyFileGroup[]; can_edit?: boolean }>(endpoint, { params: { workspace_path: workspacePath, session_id: sessionId, op: 'chat_status' }, signal: controller.signal })
+    void api.get<{ groups?: ReplyFileGroup[]; can_edit?: boolean }>(endpoint, { params: { workspace_path: workspacePath, session_id: sessionId, op: 'chat_status' }, signal: controller.signal })
       .then(({ data }) => { if (!controller.signal.aborted) { setPullRequests((data.groups ?? []).filter(group => group.kind === 'repo' && (!!group.pr?.number || group.pr?.state === 'connect_github' || group.pr?.state === 'unavailable'))); setCanEdit(data.can_edit === true) } })
       .catch(() => { /* The saved comparison loads independently of GitHub status. */ })
+    return () => controller.abort()
+  }, [workspacePath, sessionId, revision, chatStatusRevision, outsideGit, reply])
+  useEffect(() => {
+    const controller = new AbortController()
+    setResult(null); setError('')
     void api.get<Result>(endpoint, { params: { ...groupParams, workspace_path: workspacePath, session_id: sessionId, review_id: reviewId, op: 'snapshot_compare', ...((reply || allChat) ? { baseline_snapshot_id: 'start' } : {}) }, signal: controller.signal })
       .then(({ data }) => { if (!controller.signal.aborted) setResult(data) })
       .catch(() => { if (!controller.signal.aborted) setError('Could not load this saved comparison. Refresh and try again.') })

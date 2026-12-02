@@ -45,7 +45,7 @@ func (es *EventStore) ChatUserMessageBetween(ctx context.Context, sessionID stri
 
 func (j *SQLiteEventJournal) ChatUserMessageBetween(ctx context.Context, sessionID string, after, through int64) (ChatUserMessage, error) {
 	var out ChatUserMessage
-	err := j.db.QueryRowContext(ctx, `SELECT COALESCE(json_extract(payload,'$.id'),''), sequence,
+	err := j.reader().QueryRowContext(ctx, `SELECT COALESCE(json_extract(payload,'$.id'),''), sequence,
 		COALESCE(json_extract(payload,'$.data.data.content'), json_extract(payload,'$.data.data.message'), json_extract(payload,'$.data.data.data.content'), json_extract(payload,'$.data.data.data.message'), ''),
 		COALESCE(json_extract(payload,'$.timestamp'), '')
 		FROM structured_chat_events WHERE session_id=? AND json_extract(payload,'$.type')='user_message' AND sequence>? AND sequence<=? ORDER BY sequence LIMIT 1`, sessionID, after, through).Scan(&out.ID, &out.Sequence, &out.Text, &out.At)
@@ -77,7 +77,7 @@ func (j *SQLiteEventJournal) FileSnapshotReferences(ctx context.Context, workspa
 		marks[i] = "?"
 		args = append(args, "file-snapshot:"+id)
 	}
-	rows, err := j.db.QueryContext(ctx, `SELECT payload FROM structured_chat_events WHERE json_extract(payload,'$.data.data.workspace_path')=? AND event_id IN (`+strings.Join(marks, ",")+`) ORDER BY sequence`, args...)
+	rows, err := j.reader().QueryContext(ctx, `SELECT payload FROM structured_chat_events WHERE json_extract(payload,'$.data.data.workspace_path')=? AND event_id IN (`+strings.Join(marks, ",")+`) ORDER BY sequence`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -123,17 +123,17 @@ func (es *EventStore) ReadChatFileHistory(ctx context.Context, sessionID string)
 
 func (j *SQLiteEventJournal) ReadChatFileHistory(ctx context.Context, sessionID string) (ChatFileHistory, error) {
 	out := ChatFileHistory{References: []Event{}}
-	err := j.db.QueryRowContext(ctx, `SELECT COALESCE(MIN(sequence),0) FROM structured_chat_events WHERE session_id=? AND json_extract(payload,'$.type')='user_message'`, sessionID).Scan(&out.FirstUserSequence)
+	err := j.reader().QueryRowContext(ctx, `SELECT COALESCE(MIN(sequence),0) FROM structured_chat_events WHERE session_id=? AND json_extract(payload,'$.type')='user_message'`, sessionID).Scan(&out.FirstUserSequence)
 	if err != nil {
 		return out, err
 	}
 	// Arrival can lag the next reply. Order by the saved boundary, not arrival.
 	// A reply whose changes were not saved has no snapshot_id and is skipped.
-	err = j.db.QueryRowContext(ctx, `SELECT COALESCE((SELECT json_extract(payload,'$.data.data.snapshot_id') FROM structured_chat_events WHERE session_id=? AND json_extract(payload,'$.type')='reply_file_changes' AND COALESCE(json_extract(payload,'$.data.data.snapshot_id'),'')<>'' ORDER BY CAST(json_extract(payload,'$.data.data.start_sequence') AS INTEGER) ASC LIMIT 1),'')`, sessionID).Scan(&out.FirstSnapshotID)
+	err = j.reader().QueryRowContext(ctx, `SELECT COALESCE((SELECT json_extract(payload,'$.data.data.snapshot_id') FROM structured_chat_events WHERE session_id=? AND json_extract(payload,'$.type')='reply_file_changes' AND COALESCE(json_extract(payload,'$.data.data.snapshot_id'),'')<>'' ORDER BY CAST(json_extract(payload,'$.data.data.start_sequence') AS INTEGER) ASC LIMIT 1),'')`, sessionID).Scan(&out.FirstSnapshotID)
 	if err != nil {
 		return out, err
 	}
-	rows, err := j.db.QueryContext(ctx, `SELECT payload FROM structured_chat_events WHERE session_id=? AND json_extract(payload,'$.type')='reply_file_changes' AND COALESCE(json_extract(payload,'$.data.data.snapshot_id'),'')<>'' ORDER BY CAST(json_extract(payload,'$.data.data.end_sequence') AS INTEGER) DESC LIMIT 50`, sessionID)
+	rows, err := j.reader().QueryContext(ctx, `SELECT payload FROM structured_chat_events WHERE session_id=? AND json_extract(payload,'$.type')='reply_file_changes' AND COALESCE(json_extract(payload,'$.data.data.snapshot_id'),'')<>'' ORDER BY CAST(json_extract(payload,'$.data.data.end_sequence') AS INTEGER) DESC LIMIT 50`, sessionID)
 	if err != nil {
 		return out, err
 	}
@@ -153,7 +153,7 @@ func (j *SQLiteEventJournal) ReadChatFileHistory(ctx context.Context, sessionID 
 		return out, err
 	}
 	rows.Close()
-	reviews, err := j.db.QueryContext(ctx, `SELECT payload FROM structured_chat_events WHERE session_id=? AND json_extract(payload,'$.type')='file_reviewed' ORDER BY sequence`, sessionID)
+	reviews, err := j.reader().QueryContext(ctx, `SELECT payload FROM structured_chat_events WHERE session_id=? AND json_extract(payload,'$.type')='file_reviewed' ORDER BY sequence`, sessionID)
 	if err != nil {
 		return out, err
 	}
@@ -173,7 +173,7 @@ func (j *SQLiteEventJournal) ReadChatFileHistory(ctx context.Context, sessionID 
 		return out, err
 	}
 	reviews.Close()
-	linked, err := j.db.QueryContext(ctx, `SELECT payload FROM structured_chat_events WHERE session_id=? AND json_extract(payload,'$.type')='reply_pull_requests' ORDER BY sequence DESC LIMIT 200`, sessionID)
+	linked, err := j.reader().QueryContext(ctx, `SELECT payload FROM structured_chat_events WHERE session_id=? AND json_extract(payload,'$.type')='reply_pull_requests' ORDER BY sequence DESC LIMIT 200`, sessionID)
 	if err != nil {
 		return out, err
 	}

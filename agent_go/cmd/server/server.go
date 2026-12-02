@@ -1813,11 +1813,13 @@ func (api *StreamingAPI) handleQuery(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var qPreAcceptMS, qAcceptMS, qIdleMS, qRetainedMS, qRetainedPolicyMS, qRetainedSecretsMS, qLiveDeliverMS, qLaneMS int64
+	var qPreAcceptMS, qAdmitMS, qAccountMS, qGoalMS, qAcceptMS, qIdleMS, qRetainedMS, qRetainedPolicyMS, qRetainedSecretsMS, qLiveDeliverMS, qLaneMS int64
+	rCtx, journalWait := events.WithJournalWaitTracker(r.Context())
+	r = r.WithContext(rCtx)
 	defer func() {
 		if totalMS := time.Since(startTime).Milliseconds(); totalMS >= 300 {
-			log.Printf("[QUERY_HANDLE_SLOW] session=%s total_ms=%d pre_accept_ms=%d accept_ms=%d idle_ms=%d retained_ms=%d retained_policy_ms=%d retained_secrets_ms=%d live_deliver_ms=%d lane_ms=%d",
-				sessionID, totalMS, qPreAcceptMS, qAcceptMS, qIdleMS, qRetainedMS, qRetainedPolicyMS, qRetainedSecretsMS, qLiveDeliverMS, qLaneMS)
+			log.Printf("[QUERY_HANDLE_SLOW] session=%s total_ms=%d pre_accept_ms=%d admit_ms=%d account_ms=%d goal_ms=%d journal_wait_ms=%d accept_ms=%d idle_ms=%d retained_ms=%d retained_policy_ms=%d retained_secrets_ms=%d live_deliver_ms=%d lane_ms=%d",
+				sessionID, totalMS, qPreAcceptMS, qAdmitMS, qAccountMS, qGoalMS, journalWait.WaitMS(), qAcceptMS, qIdleMS, qRetainedMS, qRetainedPolicyMS, qRetainedSecretsMS, qLiveDeliverMS, qLaneMS)
 		}
 	}()
 
@@ -1848,7 +1850,9 @@ func (api *StreamingAPI) handleQuery(w http.ResponseWriter, r *http.Request) {
 	// focus, per docs/design/agent_tool_surface_single_source.md).
 	currentUserIsReadOnly := workflowAccessForClaims(GetUserFromContext(r.Context())) == WorkflowAccessRead
 
+	admitStart := time.Now()
 	resolvedProfile, access, admitErr := api.admitQueryTarget(r.Context(), &req, currentUserID, sessionID)
+	qAdmitMS = time.Since(admitStart).Milliseconds()
 	if admitErr != nil {
 		if writeWorkspaceAdmissionUnavailable(w, admitErr) {
 			return
@@ -1926,7 +1930,9 @@ func (api *StreamingAPI) handleQuery(w http.ResponseWriter, r *http.Request) {
 			admitID = serverDefaultConnectionID(turnProvider)
 		}
 		var accountErr error
+		accountStart := time.Now()
 		admittedQueryAccount, accountErr = api.admitProviderAccount(r.Context(), accountScope, turnProvider, admitID)
+		qAccountMS = time.Since(accountStart).Milliseconds()
 		if accountErr != nil {
 			status := http.StatusForbidden
 			var limitErr *sharedAccountTokenLimitError
@@ -1956,7 +1962,9 @@ func (api *StreamingAPI) handleQuery(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	var goalHandled bool
+	goalStart := time.Now()
 	r, goalHandled = api.prepareNativeGoalQuery(w, r, &req, sessionID, turnProvider, !otherRoleTurn, !currentUserIsReadOnly && !crewAskOnly)
+	qGoalMS = time.Since(goalStart).Milliseconds()
 	if goalHandled {
 		return
 	}

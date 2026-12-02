@@ -45,7 +45,7 @@ func (es *EventStore) ReviewThreadRows(ctx context.Context, sessionID string) (r
 }
 
 func (j *SQLiteEventJournal) ReviewThreadRows(ctx context.Context, sessionID string) ([]ReviewThreadRow, error) {
-	result, err := j.db.QueryContext(ctx, `SELECT sequence, payload FROM structured_chat_events
+	result, err := j.reader().QueryContext(ctx, `SELECT sequence, payload FROM structured_chat_events
  WHERE session_id=? AND json_extract(payload,'$.type')='review_thread'
  ORDER BY sequence ASC LIMIT ?`, sessionID, maxReviewThreadRows)
 	if err != nil {

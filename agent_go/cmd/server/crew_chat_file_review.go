@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -447,7 +448,14 @@ func (api *StreamingAPI) serveChatFileReview(w http.ResponseWriter, r *http.Requ
 			ids = append(ids, ref.ID)
 		}
 		comparison.Record.Skipped = nil
-		groups := replyFileGroups(ctx, roots, prefix, comparison, allow, true, store.ChatStarts(ids))
+		var notifyOnce sync.Once
+		projectID := crewProjectIDOfRoot(root)
+		onPRUpdated := func(_ *filesnapshots.PullRequest) {
+			if projectID != "" {
+				notifyOnce.Do(func() { publishCrewPanelChanged(projectID) })
+			}
+		}
+		groups := replyFileGroupsWithBudgetAndNotify(ctx, roots, prefix, comparison, allow, true, store.ChatStarts(ids), replyPRColdWaitBudget, nil, onPRUpdated)
 		canEdit := api.replyCardCanEdit(r, root)
 		log.Printf("[FILE_REVIEW] chat_status session=%s groups=%d replies=%d can_edit=%t can_review=%t", sessionID, len(groups), len(ids), canEdit, history.CanReview)
 		for _, group := range groups {

@@ -356,3 +356,126 @@ func TestSavedSummaryCachesHistoryWithoutBypassingCurrentGrants(t *testing.T) {
 		t.Fatal("stale cache hid an unavailable saved comparison")
 	}
 }
+
+func TestCompareSavedSingleFileFilterMatchesUnfilteredForRenamesDeletesAndMultiTurnEdits(t *testing.T) {
+	f := newCrew(t)
+	ctx := t.Context()
+	all := func(string) bool { return true }
+
+	f.repo("app", map[string]string{
+		"multi.txt": "line1\n",
+		"old.txt":   "rename me\n",
+		"del.txt":   "delete me\n",
+		"stay.txt":  "unchanged\n",
+	})
+	f.repo("other", map[string]string{
+		"side.txt": "side0\n",
+	})
+
+	// Turn 1: edit multi.txt and unrelated repo other/side.txt.
+	if _, err := f.s.Begin(ctx, "t1"); err != nil {
+		t.Fatal(err)
+	}
+	f.put("app/multi.txt", "line1\nline2\n")
+	f.put("other/side.txt", "side1\n")
+	t1, err := f.s.Finish(ctx, "t1")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Turn 2: edit multi.txt again and rename old.txt -> new.txt.
+	if _, err := f.s.Begin(ctx, "t2"); err != nil {
+		t.Fatal(err)
+	}
+	f.put("app/multi.txt", "line1\nline2\nline3\n")
+	if err := os.Rename(filepath.Join(f.s.Root, "app/old.txt"), filepath.Join(f.s.Root, "app/new.txt")); err != nil {
+		t.Fatal(err)
+	}
+	t2, err := f.s.Finish(ctx, "t2")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Turn 3: edit multi.txt a third time and delete del.txt.
+	if _, err := f.s.Begin(ctx, "t3"); err != nil {
+		t.Fatal(err)
+	}
+	f.put("app/multi.txt", "line1\nline2\nline3\nline4\n")
+	if err := os.Remove(filepath.Join(f.s.Root, "app/del.txt")); err != nil {
+		t.Fatal(err)
+	}
+	t3, err := f.s.Finish(ctx, "t3")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ids := []string{t1.ID, t2.ID, t3.ID}
+	unfiltered, err := f.s.CompareSaved(ctx, ids, "", "", all)
+	if err != nil {
+		t.Fatalf("unfiltered CompareSaved: %v", err)
+	}
+
+	// Verify multi-turn edits, rename (old deleted + new added), delete, and other repo.
+	byPath := map[string]Change{}
+	for _, c := range unfiltered.Changes {
+		byPath[c.Path] = c
+	}
+	for _, want := range []string{"app/multi.txt", "app/old.txt", "app/new.txt", "app/del.txt", "other/side.txt"} {
+		if _, ok := byPath[want]; !ok {
+			t.Fatalf("unfiltered missing %s: %+v", want, unfiltered.Changes)
+		}
+	}
+	if len(byPath["app/multi.txt"].Edits) != 3 {
+		t.Fatalf("expected 3 multi-turn edits for app/multi.txt, got %d", len(byPath["app/multi.txt"].Edits))
+	}
+
+	// Compare every individual edit key (including all 3 multi-turn edits, rename old/new, delete).
+	for _, group := range unfiltered.Changes {
+		edits := group.Edits
+		if len(edits) == 0 {
+			edits = []Change{group}
+		}
+		for _, wantEdit := range edits {
+			got, err := f.s.CompareSaved(ctx, ids, wantEdit.Path, wantEdit.Key, all)
+			if err != nil {
+				t.Fatalf("filtered CompareSaved(%s, %s): %v", wantEdit.Path, wantEdit.Key, err)
+			}
+			if len(got.Changes) != 1 {
+				t.Fatalf("filtered(%s, %s): got %d changes, want 1", wantEdit.Path, wantEdit.Key, len(got.Changes))
+			}
+			c := got.Changes[0]
+			if c.Path != wantEdit.Path || c.Status != wantEdit.Status || c.Key != wantEdit.Key {
+				t.Fatalf("filtered(%s, %s): got %+v, want %+v", wantEdit.Path, wantEdit.Key, c, wantEdit)
+			}
+			if (c.Added == nil) != (wantEdit.Added == nil) || (c.Added != nil && *c.Added != *wantEdit.Added) ||
+				(c.Removed == nil) != (wantEdit.Removed == nil) || (c.Removed != nil && *c.Removed != *wantEdit.Removed) {
+				t.Fatalf("filtered(%s, %s) line counts mismatch: got (+%v/-%v) want (+%v/-%v)", wantEdit.Path, wantEdit.Key, c.Added, c.Removed, wantEdit.Added, wantEdit.Removed)
+			}
+			if got.Diff == "" {
+				t.Fatalf("filtered(%s, %s): expected non-empty diff", wantEdit.Path, wantEdit.Key)
+			}
+			if got.Note != unfiltered.Note || got.Record.Status != unfiltered.Record.Status {
+				t.Fatalf("filtered(%s, %s) metadata mismatch: note=%q/%q status=%q/%q", wantEdit.Path, wantEdit.Key, got.Note, unfiltered.Note, got.Record.Status, unfiltered.Record.Status)
+			}
+		}
+	}
+
+	// Verify empty key selects the latest edit on multi.txt (Turn 3: +line4).
+	latestMulti, err := f.s.CompareSaved(ctx, ids, "app/multi.txt", "", all)
+	if err != nil || len(latestMulti.Changes) != 1 || !strings.Contains(latestMulti.Diff, "+line4") {
+		t.Fatalf("latest multi.txt diff mismatch: err=%v changes=%+v diff=%q", err, latestMulti.Changes, latestMulti.Diff)
+	}
+	// Verify rename old.txt (D) and new.txt (A) diffs contain the moved content.
+	oldDiff, err := f.s.CompareSaved(ctx, ids, "app/old.txt", "", all)
+	if err != nil || oldDiff.Changes[0].Status != "D" || !strings.Contains(oldDiff.Diff, "-rename me") {
+		t.Fatalf("rename old.txt mismatch: err=%v changes=%+v diff=%q", err, oldDiff.Changes, oldDiff.Diff)
+	}
+	newDiff, err := f.s.CompareSaved(ctx, ids, "app/new.txt", "", all)
+	if err != nil || newDiff.Changes[0].Status != "A" || !strings.Contains(newDiff.Diff, "+rename me") {
+		t.Fatalf("rename new.txt mismatch: err=%v changes=%+v diff=%q", err, newDiff.Changes, newDiff.Diff)
+	}
+	delDiff, err := f.s.CompareSaved(ctx, ids, "app/del.txt", "", all)
+	if err != nil || delDiff.Changes[0].Status != "D" || !strings.Contains(delDiff.Diff, "-delete me") {
+		t.Fatalf("delete del.txt mismatch: err=%v changes=%+v diff=%q", err, delDiff.Changes, delDiff.Diff)
+	}
+}

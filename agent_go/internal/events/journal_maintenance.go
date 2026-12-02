@@ -49,6 +49,11 @@ type JournalMaintenanceReport struct {
 	UsedBytes       int64
 	OverCap         bool
 	NeedsFullVacuum bool
+	CandidatesMS    int64
+	CompactMS       int64
+	UsedMS          int64
+	ReclaimMS       int64
+	TotalMS         int64
 }
 
 // sizeGuardAges are the progressively younger thresholds used once the
@@ -66,16 +71,21 @@ func (es *EventStore) RunDurableJournalMaintenance(cfg JournalMaintenanceConfig,
 	if !ok || journal == nil {
 		return report, nil
 	}
+	started := time.Now()
 	compact := func(age time.Duration) error {
 		cutoff := now.Add(-age)
+		cStart := time.Now()
 		sessions, err := journal.CompactionCandidates(cutoff, cfg.MinBytes)
+		report.CandidatesMS += time.Since(cStart).Milliseconds()
 		if err != nil {
 			return err
 		}
 		for _, sessionID := range sessions {
+			sStart := time.Now()
 			unlock := es.lockSessionAppend(sessionID)
 			count, err := journal.CompactSession(sessionID, cutoff, cfg.MinBytes)
 			unlock()
+			report.CompactMS += time.Since(sStart).Milliseconds()
 			report.Compacted += count
 			if err != nil {
 				return err
@@ -86,7 +96,9 @@ func (es *EventStore) RunDurableJournalMaintenance(cfg JournalMaintenanceConfig,
 	if err := compact(cfg.CompactAfter); err != nil {
 		return report, err
 	}
+	usedStart := time.Now()
 	used, err := journal.UsedBytes()
+	report.UsedMS += time.Since(usedStart).Milliseconds()
 	if err != nil {
 		return report, err
 	}
@@ -100,9 +112,11 @@ func (es *EventStore) RunDurableJournalMaintenance(cfg JournalMaintenanceConfig,
 			if err := compact(age); err != nil {
 				return report, err
 			}
+			uStart := time.Now()
 			if used, err = journal.UsedBytes(); err != nil {
 				return report, err
 			}
+			report.UsedMS += time.Since(uStart).Milliseconds()
 			if used <= cfg.MaxBytes {
 				break
 			}
@@ -111,12 +125,15 @@ func (es *EventStore) RunDurableJournalMaintenance(cfg JournalMaintenanceConfig,
 			log.Printf("[EVENT_STORE] ALERT structured journal still over size cap after compaction used_bytes=%d cap_bytes=%d", used, cfg.MaxBytes)
 		}
 	}
+	reclaimStart := time.Now()
 	needsVacuum, err := journal.Reclaim()
+	report.ReclaimMS = time.Since(reclaimStart).Milliseconds()
 	if err != nil {
 		return report, err
 	}
 	report.UsedBytes = used
 	report.NeedsFullVacuum = needsVacuum
+	report.TotalMS = time.Since(started).Milliseconds()
 	return report, nil
 }
 
@@ -130,8 +147,8 @@ func (es *EventStore) runJournalMaintenanceLoop(cfg JournalMaintenanceConfig) {
 			if err != nil {
 				log.Printf("[EVENT_STORE] structured journal maintenance failed: %v", err)
 			} else {
-				log.Printf("[EVENT_STORE] structured journal maintenance compacted=%d used_bytes=%d over_cap=%t needs_one_time_vacuum=%t",
-					report.Compacted, report.UsedBytes, report.OverCap, report.NeedsFullVacuum)
+				log.Printf("[EVENT_STORE] structured journal maintenance compacted=%d used_bytes=%d over_cap=%t needs_one_time_vacuum=%t candidates_ms=%d compact_ms=%d used_ms=%d reclaim_ms=%d total_ms=%d",
+					report.Compacted, report.UsedBytes, report.OverCap, report.NeedsFullVacuum, report.CandidatesMS, report.CompactMS, report.UsedMS, report.ReclaimMS, report.TotalMS)
 			}
 			timer.Reset(cfg.Interval)
 		case <-es.stopCh:
