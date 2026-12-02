@@ -26,6 +26,7 @@ type workspaceProxyPolicy struct {
 	bulk        bool
 	delete      bool
 	clearFolder bool
+	method      string
 }
 
 // Routes that POST a read (a SQL query, a table listing).
@@ -61,12 +62,18 @@ func newWorkspaceProxyPolicy(r *http.Request, callerID string) workspaceProxyPol
 		bulk:        workspaceProxyBulkRoutes[rel],
 		delete:      r.Method == http.MethodDelete,
 		clearFolder: r.Method == http.MethodDelete && strings.HasPrefix(rel, "api/folders/") && strings.HasSuffix(rel, "/files"),
+		method:      strings.ToLower(r.Method),
 	}
 }
 
-// deniesPath reports whether a body or form path field must be refused.
-func (p workspaceProxyPolicy) deniesPath(key, raw string) bool {
-	return workspaceProxyPathIsOtherUser(raw, p.own) || p.denies(key, raw) != ""
+// deniesPath reports whether a body or form path field must be refused, and the policy's reason when it has one
+// (another person's tree has none: the caller sees the generic cross-user refusal).
+func (p workspaceProxyPolicy) deniesPath(key, raw string) (bool, string) {
+	if workspaceProxyPathIsOtherUser(raw, p.own) {
+		return true, ""
+	}
+	reason := p.denies(key, raw)
+	return reason != "", reason
 }
 
 // workspaceProxyServerOwnedFiles are written only by the server, never by a
@@ -107,6 +114,13 @@ func (p workspaceProxyPolicy) denies(key, raw string) string {
 	}
 	if write && serverOwnedWrite(clean) {
 		return "this file is written only by the server"
+	}
+	// A project User whose setup the owner locked cannot change its setup files through Files: an edit, a delete, an
+	// upload into a setup folder, or a move/copy onto a setup path, whichever field names it (#3796, #5390).
+	if write {
+		if refusal := crewSetupLockWorkspaceRefusal(p.ctx, clean, "files "+p.method+" "+key); refusal != "" {
+			return refusal
+		}
 	}
 	// Flow releases are server-owned snapshots. Their nested path has no
 	// manifest at Workflow/.relay_releases, so normal workflow path lookup

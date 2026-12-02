@@ -1,7 +1,9 @@
 package server
 
 import (
+	"bytes"
 	"context"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -365,6 +367,41 @@ func TestCrewTeamMemberBuildsLikeCoOwnerOnlyWhileJoined(t *testing.T) {
 	}
 	if w := proxyPut("ann", "PROJECT_INSTRUCTIONS.md"); strings.Contains(w.Body.String(), "controls this project's setup") {
 		t.Fatal("a co-owner was refused the instructions")
+	}
+	// #5390: the lock also holds when the setup path is in the body, not the URL: an upload into a setup folder or of a
+	// setup file into the project folder, a move onto a setup file, and a folder copy into skills.
+	proxyCall := func(user, method, route, contentType string, body string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(method, "/api/wp/"+route, strings.NewReader(body))
+		r.Header.Set("Content-Type", contentType)
+		r = r.WithContext(context.WithValue(r.Context(), UserContextKey, &UserClaims{UserID: user, Username: user}))
+		w := httptest.NewRecorder()
+		workspaceProxyHandler().ServeHTTP(w, r)
+		return w
+	}
+	upload := func(user, folder, name string) *httptest.ResponseRecorder {
+		var body bytes.Buffer
+		form := multipart.NewWriter(&body)
+		_ = form.WriteField("folder_path", folder)
+		part, _ := form.CreateFormFile("file", name)
+		_, _ = part.Write([]byte("x"))
+		_ = form.Close()
+		return proxyCall(user, http.MethodPost, "api/upload", form.FormDataContentType(), body.String())
+	}
+	for name, w := range map[string]*httptest.ResponseRecorder{
+		"upload into skills":        upload("cara", root+"/skills/x", "SKILL.md"),
+		"upload AGENTS.md":          upload("cara", root, "AGENTS.md"),
+		"move onto CLAUDE.md":       proxyCall("cara", http.MethodPost, "api/documents/"+root+"/notes.md/move", "application/json", `{"destination_path":"`+root+`/CLAUDE.md"}`),
+		"copy a folder into skills": proxyCall("cara", http.MethodPost, "api/folders/copy", "application/json", `{"source_path":"`+root+`/briefs","destination_path":"`+root+`/skills/briefs"}`),
+	} {
+		if w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "controls this project's setup") {
+			t.Errorf("%s by a locked user = %d %q", name, w.Code, w.Body.String())
+		}
+	}
+	if w := upload("cara", root, "notes.md"); strings.Contains(w.Body.String(), "controls this project's setup") {
+		t.Fatal("a user was refused an ordinary upload")
+	}
+	if w := upload("ann", root, "AGENTS.md"); strings.Contains(w.Body.String(), "controls this project's setup") {
+		t.Fatal("a co-owner was refused a setup upload")
 	}
 	// Making cara a co-owner lifts the lock; removing ann as co-owner ends her access.
 	if _, err := registry.AddCoOwner("work", folder, "cara"); err != nil {

@@ -106,9 +106,14 @@ func workspaceProxyHandler() http.Handler {
 				log.Printf("[WORKSPACE PROXY] Denied workspace access for %q: %s (status %d)", claims.UserID, detail, status)
 				message := detail
 				if status == http.StatusForbidden {
-					message = "cross-user workspace access denied"
-					if workspaceProxyRelativePath(r) == "api/upload" {
+					// A policy refusal ("<where>: <reason>") shows its reason, which says what the person can do
+					// (for example the project's setup lock); another person's tree gets the generic refusal.
+					if _, reason, ok := strings.Cut(detail, ": "); ok && reason != "" {
+						message = reason
+					} else if workspaceProxyRelativePath(r) == "api/upload" {
 						message = "This folder is unavailable for uploads. Reopen the project and attach the file from its chat."
+					} else {
+						message = "cross-user workspace access denied"
 					}
 				}
 				http.Error(w, message, status)
@@ -120,19 +125,6 @@ func workspaceProxyHandler() http.Handler {
 		if internalPath := path.Clean("/" + workspaceProxyRelativePath(r)); internalPath == "/api/workflow-files" || internalPath == "/api/shared-assets" || internalPath == "/api/shared-file-write" || internalPath == "/api/shared-file-upload" || internalPath == "/api/dashboards" {
 			http.NotFound(w, r)
 			return
-		}
-		// A co-owner whose setup the owner locked cannot change the project's setup files through the Files proxy
-		// either (#3796); the server's own writers check the same rule.
-		if r.Method == http.MethodPut || r.Method == http.MethodPatch || r.Method == http.MethodPost || r.Method == http.MethodDelete {
-			rel := workspaceProxyRelativePath(r)
-			for _, prefix := range []string{"api/documents/", "api/folders/"} {
-				if strings.HasPrefix(rel, prefix) {
-					if refusal := crewSetupLockWorkspaceRefusal(r.Context(), strings.TrimPrefix(rel, prefix), "files "+strings.ToLower(r.Method)); refusal != "" {
-						http.Error(w, refusal, http.StatusForbidden)
-						return
-					}
-				}
-			}
 		}
 		// Live browser access must go through workflow ownership and input gating.
 		if strings.HasPrefix(workspaceProxyRelativePath(r), "api/browser/live/") {
@@ -617,9 +609,9 @@ func workspaceProxyBodyVerdict(r *http.Request, policy workspaceProxyPolicy) (st
 			spooled.close()
 			return http.StatusForbidden, "request body field reserved for the server", nil
 		}
-		if workspaceProxyJSONAddressesOtherUser(decoded, policy) {
+		if denied, reason := workspaceProxyJSONAddressesOtherUser(decoded, policy); denied {
 			spooled.close()
-			return http.StatusForbidden, "request body path", nil
+			return http.StatusForbidden, workspaceProxyRefusalDetail("request body path", reason), nil
 		}
 		if !multipartBody {
 			return replay()
@@ -636,6 +628,9 @@ func workspaceProxyBodyVerdict(r *http.Request, policy workspaceProxyPolicy) (st
 		// guarantees fields appearing after file parts are still enforced before
 		// replaying the original spooled body.
 		partReader := multipart.NewReader(spooled.open(), params["boundary"])
+		// An upload writes <folder_path>/<file name>: the folder alone does not say which file it creates, so each
+		// uploaded file's own path is checked too once both are known (fields may follow the file part).
+		var uploadFolders, uploadNames []string
 		for {
 			part, err := partReader.NextPart()
 			if err == io.EOF {
@@ -652,12 +647,18 @@ func workspaceProxyBodyVerdict(r *http.Request, policy workspaceProxyPolicy) (st
 					spooled.close()
 					return http.StatusBadRequest, "request body could not be read", nil
 				}
-				if policy.deniesPath(part.FormName(), string(value)) {
-					log.Printf("[WORKSPACE_UPLOAD_DENIED] request_id=%q actor=%q route=%q field=%q path=%q", requestLogID(r), policy.own, workspaceProxyRelativePath(r), part.FormName(), string(value))
+				if denied, reason := policy.deniesPath(part.FormName(), string(value)); denied {
+					log.Printf("[WORKSPACE_UPLOAD_DENIED] request_id=%q actor=%q route=%q field=%q path=%q reason=%q", requestLogID(r), policy.own, workspaceProxyRelativePath(r), part.FormName(), string(value), reason)
 					spooled.close()
-					return http.StatusForbidden, "multipart form path", nil
+					return http.StatusForbidden, workspaceProxyRefusalDetail("multipart form path", reason), nil
+				}
+				if part.FormName() == "folder_path" {
+					uploadFolders = append(uploadFolders, string(value))
 				}
 				continue
+			}
+			if name := strings.TrimSpace(path.Base(strings.ReplaceAll(part.FileName(), "\\", "/"))); name != "" && name != "." && name != "/" {
+				uploadNames = append(uploadNames, name)
 			}
 			// Drain file bytes and unrelated fields without buffering or modifying them.
 			if _, err := io.Copy(io.Discard, part); err != nil {
@@ -667,42 +668,62 @@ func workspaceProxyBodyVerdict(r *http.Request, policy workspaceProxyPolicy) (st
 			}
 			_ = part.Close()
 		}
+		for _, folder := range uploadFolders {
+			for _, name := range uploadNames {
+				if denied, reason := policy.deniesPath("file", folder+"/"+name); denied {
+					log.Printf("[WORKSPACE_UPLOAD_DENIED] request_id=%q actor=%q route=%q field=file path=%q reason=%q", requestLogID(r), policy.own, workspaceProxyRelativePath(r), folder+"/"+name, reason)
+					spooled.close()
+					return http.StatusForbidden, workspaceProxyRefusalDetail("uploaded file", reason), nil
+				}
+			}
+		}
 		return replay()
 	}
 	return replay()
 }
 
-func workspaceProxyJSONAddressesOtherUser(node any, policy workspaceProxyPolicy) bool {
+// workspaceProxyRefusalDetail joins where a request was refused and the policy's reason ("" for another person's
+// tree), so the handler can show the reason.
+func workspaceProxyRefusalDetail(where, reason string) string {
+	if reason == "" {
+		return where
+	}
+	return where + ": " + reason
+}
+
+func workspaceProxyJSONAddressesOtherUser(node any, policy workspaceProxyPolicy) (bool, string) {
 	switch value := node.(type) {
 	case map[string]any:
 		for key, child := range value {
 			if !workspaceProxyBodyPathFields[key] {
-				if workspaceProxyJSONAddressesOtherUser(child, policy) {
-					return true
+				if denied, reason := workspaceProxyJSONAddressesOtherUser(child, policy); denied {
+					return true, reason
 				}
 				continue
 			}
 			switch held := child.(type) {
 			case string:
-				if policy.deniesPath(key, held) {
-					return true
+				if denied, reason := policy.deniesPath(key, held); denied {
+					return true, reason
 				}
 			case []any:
 				for _, entry := range held {
-					if text, ok := entry.(string); ok && policy.deniesPath(key, text) {
-						return true
+					if text, ok := entry.(string); ok {
+						if denied, reason := policy.deniesPath(key, text); denied {
+							return true, reason
+						}
 					}
 				}
 			}
 		}
 	case []any:
 		for _, entry := range value {
-			if workspaceProxyJSONAddressesOtherUser(entry, policy) {
-				return true
+			if denied, reason := workspaceProxyJSONAddressesOtherUser(entry, policy); denied {
+				return true, reason
 			}
 		}
 	}
-	return false
+	return false, ""
 }
 
 func isWorkflowWorkspaceProxyWrite(r *http.Request) bool {
