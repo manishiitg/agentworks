@@ -13,7 +13,7 @@ import type { DiffLineAnchor } from '../ui/DiffRenderer'
 import { selectDiffReviewBatch, useDiffReviewBatchStore } from '../../stores/useDiffReviewBatchStore'
 import { diffReviewBatchKey, type DiffReviewComment } from '../../utils/diffReviewBatch'
 import { DiffReviewBatchTray, FileCommentCountBadge } from './DiffReviewBatch'
-import { chatChangedPaths, chatPathsInRepo, isChatPath, useChatCheckouts } from '../../utils/chatChangedPaths'
+import { chatChangedPaths, chatPathsInRepo, checkoutMaker, isChatPath, useChatCheckouts } from '../../utils/chatChangedPaths'
 
 export type Scope = 'uncommitted' | 'branch'
 type Row = { repo: string; path: string; label: string; added?: number; removed?: number; binary?: boolean }
@@ -174,7 +174,7 @@ export function GitReview({ workspacePath, sessionId, tabId, repos, recentRepos,
   // This chat's checkouts first, then the rest of the project's.
   const checkoutOptions = (value: (item: GitRepo) => string) => {
     const mine = repos.filter(item => chatRoots.has(item.root)), rest = repos.filter(item => !chatRoots.has(item.root))
-    const options = (items: GitRepo[]) => items.map(item => <option key={item.root} value={value(item)}>{checkoutLabel(item)}</option>)
+    const options = (items: GitRepo[]) => items.map(item => { const maker = checkoutMaker(chatCheckouts, item.root); return <option key={item.root} value={value(item)}>{checkoutLabel(item)}{maker ? ` · ${maker}` : ''}</option> })
     return mine.length ? <><optgroup label="This chat">{options(mine)}</optgroup>{rest.length > 0 && <optgroup label="Other checkouts">{options(rest)}</optgroup>}</> : options(repos)
   }
   const baseOptions = Array.from(new Set([compare?.base ?? '', ...branches].filter(Boolean)))

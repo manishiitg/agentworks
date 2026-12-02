@@ -5,7 +5,7 @@ import { expect, it, vi } from 'vitest'
 
 const { posted } = vi.hoisted(() => ({ posted: [] as Record<string, string>[] }))
 vi.mock('../../services/api', () => ({ default: { get: async (_url: string, config?: { params?: Record<string, string> }) => {
-  if (config?.params?.op === 'chat_checkouts') return { data: { checkouts: [{ root: 'site', name: 'site', branch: 'main', not_committed: 12, unpushed: 1, sync: '1 not pushed', files: ['a.ts'], files_count: 1 }], outside: { count: 0, paths: [] }, replies: 1, pending: false } }
+  if (config?.params?.op === 'chat_checkouts') return { data: { checkouts: [{ root: 'site', name: 'site', branch: 'main', not_committed: 12, unpushed: 1, sync: '1 not pushed', files: ['a.ts'], files_count: 1 }], outside: { count: 0, paths: [] }, replies: 1, pending: false, others: [{ root: 'app', chat: 'Docs helper' }] } }
   return { data: {} }
 }, post: async (_url: string, body: unknown, config?: { params?: Record<string, string> }) => {
   if (config?.params) {
@@ -514,5 +514,7 @@ it('lists the chat\'s checkouts first under This chat, then the other checkouts 
   expect(text.indexOf('This chat')).toBeLessThan(text.indexOf('site'))
   expect(text.indexOf('site')).toBeLessThan(text.indexOf('Other checkouts'))
   expect(text.indexOf('Other checkouts')).toBeLessThan(text.indexOf('app'))
+  // #5378: another chat's worktree says which chat made it.
+  expect(text).toContain('made by Docs helper')
   act(() => root.unmount())
 })

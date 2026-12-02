@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	storeevents "github.com/manishiitg/coding-agent-loop/agent_go/internal/events"
 	"github.com/manishiitg/coding-agent-loop/agent_go/internal/filesnapshots"
 )
 
@@ -53,6 +54,19 @@ type chatCheckoutsResult struct {
 	Pending bool `json:"pending"`
 	// GitUnavailable: no git on this machine, so every file is listed outside.
 	GitUnavailable bool `json:"git_unavailable,omitempty"`
+	// Others names the chat that made each worktree this chat has not edited
+	// in (#5378), so the Git panel and Changes say whose it is.
+	Others []otherCheckout `json:"others"`
+}
+
+// otherCheckout is a worktree this chat has not edited in, with the chat whose
+// reply made it: its agent's name, else the reply's message. Only chats the
+// viewer may read are named; ThisChat marks one this chat made but has not
+// edited in yet.
+type otherCheckout struct {
+	Root     string `json:"root"`
+	Chat     string `json:"chat,omitempty"`
+	ThisChat bool   `json:"this_chat,omitempty"`
 }
 
 // chatCheckouts maps this chat's files (each reply's decided files, newest
@@ -142,7 +156,7 @@ func checkoutChanged(files []workspaceGitFile) []chatCheckoutFile {
 // serveChatCheckouts answers op=chat_checkouts: the checkouts this chat
 // edited in, each with git's not-committed and not-pushed counts. It reads the
 // replies' saved decisions (no whole-chat file comparison) and one git status.
-func (api *StreamingAPI) serveChatCheckouts(ctx context.Context, w http.ResponseWriter, r *http.Request, store filesnapshots.Store, history chatFileReview, sessionID, prefix string, allow func(string) bool) {
+func (api *StreamingAPI) serveChatCheckouts(ctx context.Context, w http.ResponseWriter, r *http.Request, store filesnapshots.Store, history chatFileReview, root, sessionID, prefix string, allow func(string) bool) {
 	started := time.Now()
 	ids := make([]string, 0, len(history.Replies))
 	for _, ref := range history.Replies {
@@ -163,6 +177,7 @@ func (api *StreamingAPI) serveChatCheckouts(ctx context.Context, w http.Response
 	}
 	result := chatCheckouts(decisions, history.Replies, status.Repos, workspace)
 	result.GitUnavailable = status.Unavailable
+	result.Others = api.otherCheckouts(r, store, root, sessionID, status.Repos, result.Checkouts)
 	for i := range result.Outside.Paths {
 		result.Outside.Paths[i] = prefix + result.Outside.Paths[i]
 	}
@@ -177,4 +192,67 @@ func (api *StreamingAPI) serveChatCheckouts(ctx context.Context, w http.Response
 		logOnChange("chat_checkouts_slow:"+sessionID, "[CHAT_CHECKOUTS] event=slow session=%s replies=%d elapsed_ms=%d", sessionID, len(ids), ms)
 	}
 	externalJSON(w, result)
+}
+
+// otherCheckouts finds, for each worktree outside this chat's list, the saved
+// reply that made it (Store.CheckoutMakers) and names that reply's chat when
+// the viewer may read it. A worktree made outside any saved reply (by hand, or
+// before snapshots) is left unnamed.
+func (api *StreamingAPI) otherCheckouts(r *http.Request, store filesnapshots.Store, root, sessionID string, repos []workspaceGitRepo, mine []chatCheckout) []otherCheckout {
+	out := []otherCheckout{}
+	own := map[string]bool{}
+	for _, checkout := range mine {
+		own[checkout.Root] = true
+	}
+	worktrees := []workspaceGitRepo{}
+	for _, repo := range repos {
+		if repo.Worktree && !own[repo.Root] {
+			worktrees = append(worktrees, repo)
+		}
+	}
+	if len(worktrees) == 0 || api.eventStore == nil {
+		return out
+	}
+	makers, err := store.CheckoutMakers()
+	if err != nil {
+		logOnChange("chat_checkouts_others:"+sessionID, "[CHAT_CHECKOUTS] event=others_refused session=%s reason=makers_unreadable error=%q", sessionID, err.Error())
+		return out
+	}
+	ids := []string{}
+	for _, repo := range worktrees {
+		if id := makers[repo.Root]; id != "" {
+			ids = append(ids, id)
+		}
+	}
+	refs := map[string]storeevents.Event{}
+	if len(ids) > 0 {
+		if refs, err = api.eventStore.FileSnapshotReferences(r.Context(), root, ids); err != nil {
+			logOnChange("chat_checkouts_others:"+sessionID, "[CHAT_CHECKOUTS] event=others_refused session=%s reason=references_unreadable error=%q", sessionID, err.Error())
+			return out
+		}
+	}
+	var names map[string]string
+	unknown, unreadable := 0, 0
+	for _, repo := range worktrees {
+		event, ok := refs[makers[repo.Root]]
+		if !ok {
+			unknown++
+			continue
+		}
+		if event.SessionID == sessionID {
+			out = append(out, otherCheckout{Root: repo.Root, ThisChat: true})
+			continue
+		}
+		if names == nil && projectSourceRef(event).Agent == "" {
+			names = projectHistoryAgentNames(r.Context(), GetUserIDFromContext(r.Context()))
+		}
+		source := api.readableProjectSource(r, root, event, names)
+		if source == nil {
+			unreadable++
+			continue
+		}
+		out = append(out, otherCheckout{Root: repo.Root, Chat: firstNonEmptyString(source.AgentName, source.Label)})
+	}
+	logOnChange("chat_checkouts_others:"+sessionID, "[CHAT_CHECKOUTS] event=others session=%s worktrees=%d named=%d unknown=%d unreadable=%d", sessionID, len(worktrees), len(out), unknown, unreadable)
+	return out
 }

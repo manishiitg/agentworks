@@ -7,7 +7,7 @@ import { formatRelativeSeconds } from '../../utils/relativeTime'
 import { WorkspaceContextRow } from './WorkspaceContextCard'
 import { gitActionError, workspaceGitApi, type VersionHistoryStatus } from '../../services/workspaceGit'
 import { TID } from '../../testids'
-import { useChatCheckouts } from '../../utils/chatChangedPaths'
+import { checkoutMaker, useChatCheckouts } from '../../utils/chatChangedPaths'
 
 const states = ['open', 'closed'] as const
 const DAY = 24 * 60 * 60
@@ -477,6 +477,7 @@ export function ChatChangesRow({ section, storageKey, onOpen, onTerminal, worksp
   const repoRow = (repo: CrewPanelRow) => {
     const rowLabel = !repo.path && !repo.group && projectDisplayName ? projectDisplayName : repo.label
     const rowCommit = formatHistoryTitle(repo.commit)
+    const maker = checkoutMaker(chatCheckouts, repo.path ?? repo.id)
     return <button type="button" key={repo.id} onClick={() => onOpen(repo.path || '', Boolean(repo.changed) || !repo.path)} title={repo.changed ? `Review the edits not committed yet in ${repo.path || rowLabel}` : `Open the folder ${repo.path || rowLabel}`}
       className={`group/repo flex w-full min-w-0 items-start gap-2 rounded-lg py-2 pr-1.5 text-left hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${repo.group ? 'pl-5' : 'pl-1.5'}`}>
       <GitBranch className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
@@ -484,6 +485,8 @@ export function ChatChangesRow({ section, storageKey, onOpen, onTerminal, worksp
         {/* Line 1: name and its state; lines 2 and 3 use the full width so names and messages are not squeezed. */}
         <span className="flex min-w-0 items-baseline gap-2">
           <span className="min-w-0 flex-1 truncate text-xs font-medium">{rowLabel}</span>
+          {/* Another chat's worktree says whose it is (#5378). */}
+          {maker && <span title={`This worktree was ${maker}`} className="min-w-0 max-w-[45%] shrink truncate text-[11px] text-muted-foreground">{maker}</span>}
           {(repo.count || Boolean(repo.changed_files)) && <span title={[repo.changed_files ? `${changedLabel(repo.changed_files, 'changed files')} not committed` : '', repo.count].filter(Boolean).join(' · ')} className="shrink-0 whitespace-nowrap text-[11px] text-muted-foreground">
             {repo.changed_files ? <span className="font-mono font-medium tabular-nums text-amber-600 underline-offset-2 group-hover/repo:underline dark:text-amber-400">±{repo.changed_files}</span> : null}
             {repo.changed_files && repo.count ? ' · ' : ''}{repo.count}
