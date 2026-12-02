@@ -18,6 +18,7 @@ import (
 
 	"github.com/manishiitg/coding-agent-loop/agent_go/cmd/server/services"
 	virtualtools "github.com/manishiitg/coding-agent-loop/agent_go/cmd/server/virtual-tools"
+	"github.com/manishiitg/coding-agent-loop/agent_go/internal/filesnapshots"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/agentprofiles"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/productschedule"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/workflowtypes"
@@ -113,7 +114,10 @@ var sharedProjectExcludedRootFiles = map[string]bool{"product.json": true, "work
 // Before this, any reader could open .sandbox-cache/home/.git-credentials
 // of a Crew (server A 2026-09-28).
 func sharedProjectHiddenPath(rel string) bool {
-	rel = strings.Trim(rel, "/")
+	// A worktree agents keep in a repository's .worktrees (or
+	// .claude/worktrees) folder is judged like the repository itself: its dot
+	// folder hid every worktree file from the reply card and Changes (2 Dec).
+	rel = filesnapshots.WithoutWorktreeFolder(strings.Trim(rel, "/"))
 	// Crew sync copies the owner's secret files to the server; shared readers never see them (PLAT-856-509).
 	if sharedProjectExcludedRootFiles[rel] || publication.CredentialPath(rel) {
 		return true

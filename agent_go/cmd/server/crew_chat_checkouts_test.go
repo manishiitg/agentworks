@@ -41,3 +41,21 @@ func TestChatCheckoutsFromReplyFiles(t *testing.T) {
 		t.Fatalf("root repository = %+v", got)
 	}
 }
+
+// A worktree's files are judged like its repository's: the .worktrees dot
+// folder hid every worktree edit from the reply card (2 Dec), while dot
+// folders and secret files inside it stay hidden.
+func TestHiddenPathKeepsAgentWorktreeFiles(t *testing.T) {
+	for path, hidden := range map[string]bool{
+		"app/.worktrees/fix/README.md":     false,
+		"app/.claude/worktrees/w/src/a.go": false,
+		"app/.worktrees/fix/.env":          true,
+		"app/.worktrees/fix/.git/config":   true,
+		"app/.claude/settings.json":        true,
+		"app/.hidden/notes.md":             true,
+	} {
+		if got := sharedProjectHiddenPath(path); got != hidden {
+			t.Errorf("sharedProjectHiddenPath(%q) = %t, want %t", path, got, hidden)
+		}
+	}
+}
