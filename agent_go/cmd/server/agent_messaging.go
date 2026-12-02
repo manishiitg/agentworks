@@ -412,18 +412,13 @@ func messageCallerTeamAgentID(userID string, c triggerLinkCaller) string {
 	if c.Stamp.Type != triggerCallerCrew || c.Chat == nil {
 		return ""
 	}
-	t, err := readCrewTeam(c.Stamp.ID)
-	if err != nil {
-		return onlineProjectTeamAgentID(userID, c.Stamp.ID, c.Chat.Key)
+	if t, err := readCrewTeam(c.Stamp.ID); err == nil && t.On && t.member(userID) && crewTeamAccountActive(userID) && ownerOfCrewProjectID(t.ProjectID) == t.OwnerID {
+		if a, ok := t.registeredAgent(userID, c.Chat.Key); ok && a.InTeam {
+			return a.ID
+		}
 	}
-	if !t.On || !t.member(userID) || !crewTeamAccountActive(userID) || ownerOfCrewProjectID(t.ProjectID) != t.OwnerID {
-		return ""
-	}
-	a, ok := t.registeredAgent(userID, c.Chat.Key)
-	if !ok || !a.InTeam {
-		return ""
-	}
-	return a.ID
+	// An online project may keep a Team record of its own (often off) besides the Team it joined.
+	return onlineProjectTeamAgentID(userID, c.Stamp.ID, c.Chat.Key)
 }
 
 // onlineProjectTeamAgentID is the Team agent a chat in an online project is: its row lives in the Team that joined the
