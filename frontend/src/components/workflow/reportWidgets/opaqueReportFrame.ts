@@ -12,7 +12,7 @@ export type ReportDocumentContext = {
   chatAvailable: boolean; chatVisible: boolean; functionsAvailable: boolean; blockedFunctions: string[]
   contentMenu: boolean; focus?: { value: string; token: number }; selection?: ReportTabSelection
 }
-export type ReportDocumentSnapshot = ReportHostState & { fitViewport?: boolean; renderer?: string; selection?: ReportTabSelection }
+export type ReportDocumentSnapshot = ReportHostState & { fitViewport?: boolean; fitReason?: 'authored' | 'viewport_root'; renderer?: string; selection?: ReportTabSelection }
 export type ReportFrameOptions = {
   runtimeUrl?: string; title: string; kind?: 'report' | 'html'; dataApi: ReportDataApi | null
   theme: ReportHostTheme; tokenSource?: HTMLElement | null

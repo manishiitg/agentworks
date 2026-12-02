@@ -630,6 +630,32 @@ export interface ReportHostState {
   height: number
 }
 
+const VIEWPORT_HEIGHT = /^\s*\d+(\.\d+)?(vh|dvh|svh|lvh)\s*$/
+
+/** A page whose top-level box is authored as tall as the window (`height: 100vh` with its own inner scrollers) is
+ * built to fill the pane (#5374). Measured by its children's bottoms it always reads as the frame's current height,
+ * so it never grows and the rest stays cut off; such a page is fitted to the pane like `data-report-fit="viewport"`.
+ * Only a fixed height in viewport units counts (min-height pages grow with their content and measure correctly). */
+export function reportFillsViewport(doc: Document | null): boolean {
+  const win = doc?.defaultView
+  if (!doc?.body || !win) return false
+  const tall = Array.from(doc.body.children).filter(el => Math.abs(el.getBoundingClientRect().height - win.innerHeight) <= 2)
+  if (!tall.length) return false
+  const viewportSized = (style: CSSStyleDeclaration) => [style.height, style.maxHeight, style.blockSize].some(value => VIEWPORT_HEIGHT.test(value || ''))
+  if (tall.some(el => 'style' in el && viewportSized((el as HTMLElement).style))) return true
+  const rules: CSSStyleRule[] = []
+  const collect = (list: CSSRuleList) => {
+    for (const rule of Array.from(list)) {
+      if ('selectorText' in rule && 'style' in rule) rules.push(rule as CSSStyleRule)
+      else if ('cssRules' in rule) collect((rule as CSSGroupingRule).cssRules)
+    }
+  }
+  for (const sheet of Array.from(doc.styleSheets)) {
+    try { collect(sheet.cssRules) } catch { /* a cross-origin sheet cannot be read */ }
+  }
+  return rules.some(rule => viewportSized(rule.style) && tall.some(el => { try { return el.matches(rule.selectorText) } catch { return false } }))
+}
+
 /** What an outside observer can learn about a loaded report document. */
 export function readReportDocumentState(doc: Document | null): ReportHostState {
   const win = doc?.defaultView as AnyWindow | null

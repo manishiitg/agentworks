@@ -174,6 +174,9 @@ business page with fictional values to make it look complete.
    below640px, then its requested columns. Override it through supported
    className/CSS when the user's layout needs different behavior. Check long
    labels, dense tables, keyboard focus and names for icon-only controls.
+   Let the page grow with its content and use `position: sticky` for side
+   panels; do not size the page root to `100vh`. A page built to fill the
+   window that way is fitted to the pane and scrolls inside its own boxes.
 4. Keep everything customizable. Imported CSS is normal authored CSS and
    takes precedence over the default CSS layers. `#dashboard-root` is the page
    surface. Override `--dashboard-page-width`, `--dashboard-page-padding`,

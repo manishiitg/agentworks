@@ -26,9 +26,13 @@ function HtmlReportFrameComponent({ html, title, className, autoHeight = false, 
   const latest = useRef({ dataApi, factory, title, autoHeight, refreshToken, focusTarget, onContentContextMenu })
   latest.current = { dataApi, factory, title, autoHeight, refreshToken, focusTarget, onContentContextMenu }
 
+  const fitLogged = useRef<string | undefined>(undefined)
   const resize = (state: ReportDocumentSnapshot) => {
     const element = frame.current
     if (!element || !latest.current.autoHeight) return
+    // Once per page and whenever the choice changes (#5374), so a cut-off report can be explained.
+    const fit = state.fitViewport ? `viewport reason=${state.fitReason || 'authored'}` : 'content'
+    if (state.state === 'ready' && fitLogged.current !== fit) { fitLogged.current = fit; console.info(`[REPORT_FRAME] event=fit mode=${fit} title=${JSON.stringify(latest.current.title)}`) }
     let height = state.height
     if (state.fitViewport) {
       const bounds = element.closest('[data-report-viewport]')?.getBoundingClientRect()
