@@ -108,7 +108,7 @@ func (api *StreamingAPI) workspaceEditor(w http.ResponseWriter, r *http.Request,
 		return
 	}
 	// Show a project folder in Finder or File Explorer: the same local project
-	// check, then only a folder inside it. No editor choice is read or saved.
+	// check, then only a folder inside it (a file shows the folder it is in). No editor choice is read or saved.
 	if reveal {
 		rel, valid := workspaceGitRelFile(req.File)
 		if req.File == "" {
@@ -123,9 +123,14 @@ func (api *StreamingAPI) workspaceEditor(w http.ResponseWriter, r *http.Request,
 			refuse(404, "not_found", "Folder not found inside this project.")
 			return
 		}
-		if info, err := os.Stat(target); err != nil || !info.IsDir() {
+		info, err := os.Stat(target)
+		if err != nil {
 			refuse(404, "not_found", "This folder is no longer in the project.")
 			return
+		}
+		// A file shows its folder (Show in Finder on a changed file).
+		if !info.IsDir() {
+			target = filepath.Dir(target)
 		}
 		ok, reason = true, "reveal"
 		externalJSON(w, map[string]any{"available": true, "request_id": requestID, "launch": map[string]any{"reveal": target}, "next": "Use this folder in the desktop app. Resolving it has not opened anything."})

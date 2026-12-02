@@ -4,7 +4,10 @@ import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
 
 const { posted } = vi.hoisted(() => ({ posted: [] as Record<string, string>[] }))
-vi.mock('../../services/api', () => ({ default: { post: async (_url: string, body: unknown, config?: { params?: Record<string, string> }) => {
+vi.mock('../../services/api', () => ({ default: { get: async (_url: string, config?: { params?: Record<string, string> }) => {
+  if (config?.params?.op === 'chat_checkouts') return { data: { checkouts: [{ root: 'site', name: 'site', branch: 'main', not_committed: 12, unpushed: 1, sync: '1 not pushed', files: ['a.ts'], files_count: 1 }], outside: { count: 0, paths: [] }, replies: 1, pending: false } }
+  return { data: {} }
+}, post: async (_url: string, body: unknown, config?: { params?: Record<string, string> }) => {
   if (config?.params) {
     const { op, folder } = config.params
     posted.push(folder ? { op, folder } : { op })
@@ -97,7 +100,7 @@ it('shows files not committed yet on the Git line and on each repository', () =>
   act(() => count.click())
   expect(opened).toEqual(['undefined:true'])
   expect(host.textContent).toContain('site')
-  expect(host.textContent).toContain('12 changed · 1 not pushed')
+  expect(host.textContent).toContain('±12 · 1 not pushed')
   act(() => root.render(<ChatChangesRow section={{ ...counted, changed: 0 }} storageKey="test.git-count" onOpen={() => {}} />))
   expect(host.querySelector('[aria-label$="review them"]')).toBeNull()
   expect(changedLabel(1, 'changed files')).toBe('1 changed file')
@@ -491,5 +494,24 @@ it('#5100: renders gitActions only while the Git drawer is expanded', () => {
   const gitToggle = [...host.querySelectorAll('button')].find(b => b.textContent?.includes('Git'))!
   act(() => gitToggle.click())
   expect(host.querySelector('[data-testid="nested-actions"]')).toBeNull()
+  act(() => root.unmount())
+})
+
+it('lists the chat\'s checkouts first under This chat, then the other checkouts (git-first Changes)', async () => {
+  ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+  localStorage.clear()
+  const counted = { ...section, changed: 12, rows: [
+    { id: 'a', label: 'app', detail: 'main', count: 'up to date', path: 'app' },
+    { id: 'b', label: 'site', detail: 'main', count: '1 not pushed', path: 'site', changed: true, changed_files: 12 },
+  ] } as unknown as CrewPanelSection
+  const host = document.createElement('div')
+  document.body.appendChild(host)
+  const root = createRoot(host)
+  await act(async () => root.render(<ChatChangesRow section={counted} storageKey="test.git-chat" workspacePath="Crew/example" chatSessionId="sess-1" onOpen={() => {}} />))
+  const text = host.textContent ?? ''
+  expect(host.querySelector('[data-testid="git-group-this-chat"]')).not.toBeNull()
+  expect(text.indexOf('This chat')).toBeLessThan(text.indexOf('site'))
+  expect(text.indexOf('site')).toBeLessThan(text.indexOf('Other checkouts'))
+  expect(text.indexOf('Other checkouts')).toBeLessThan(text.indexOf('app'))
   act(() => root.unmount())
 })

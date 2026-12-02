@@ -1,26 +1,52 @@
 import { useEffect, useState } from 'react'
 import api from '../services/api'
-import { shownFilePath } from './replyFileChanges'
 
-/** Every file this chat changed, by its path in the project (the same list as
- * This chat), so Not committed and This branch can tag this chat's files and
- * Commit can take only those (#5364). null until loaded or when unavailable. */
-export function useChatChangedPaths(workspacePath: string, sessionId: string, revision: number): Set<string> | null {
-  const [paths, setPaths] = useState<Set<string> | null>(null)
+/** A repository or worktree this chat edited in, as the server decides it from
+ * the chat's own reply files, with git's counts now (git-first Changes, 2 Dec). */
+export type ChatCheckout = {
+  root: string
+  name: string
+  repository?: string
+  branch: string
+  worktree?: boolean
+  /** Files not committed in the checkout: git's count, the same as the Git panel. */
+  not_committed: number
+  unpushed: number
+  sync: string
+  github_repo?: string
+  /** This chat's files in the checkout, relative to root. */
+  files: string[]
+  files_count: number
+}
+export type ChatCheckouts = { checkouts: ChatCheckout[]; outside: { count: number; paths: string[] }; replies: number; pending: boolean }
+
+/** The checkouts this chat edited in. null until loaded or when unavailable;
+ * reloads when Changes or a revert says files changed. */
+export function useChatCheckouts(workspacePath: string, sessionId: string, revision = 0, enabled = true): ChatCheckouts | null {
+  const [data, setData] = useState<ChatCheckouts | null>(null)
   useEffect(() => {
-    if (!sessionId) { setPaths(null); return }
+    if (!sessionId || !workspacePath || !enabled) { setData(null); return }
     const controller = new AbortController()
     const load = () => {
-      void Promise.resolve()
-        .then(() => api.get<{ paths?: string[] }>('/api/workspace-snapshots', { params: { workspace_path: workspacePath, session_id: sessionId, op: 'snapshot_compare', baseline_snapshot_id: 'start', paths_only: true }, signal: controller.signal }))
-        .then(response => { if (!controller.signal.aborted) setPaths(new Set((response.data.paths ?? []).map(shownFilePath))) })
-        .catch(() => { if (!controller.signal.aborted) setPaths(null) })
+      void api.get<ChatCheckouts>('/api/workspace-snapshots', { params: { workspace_path: workspacePath, session_id: sessionId, op: 'chat_checkouts' }, signal: controller.signal })
+        .then(response => { if (!controller.signal.aborted) setData(response.data) })
+        .catch(() => { if (!controller.signal.aborted) setData(null) })
     }
     load()
     window.addEventListener('chat-file-review-changed', load)
     return () => { controller.abort(); window.removeEventListener('chat-file-review-changed', load) }
-  }, [workspacePath, sessionId, revision])
-  return paths
+  }, [workspacePath, sessionId, revision, enabled])
+  return data
+}
+
+/** Every file this chat changed inside a checkout, by its path in the project,
+ * so Not committed and Branch can tag this chat's files and Commit can take
+ * only those (#5364). null until loaded or when unavailable. */
+export function chatChangedPaths(data: ChatCheckouts | null): Set<string> | null {
+  if (!data) return null
+  const out = new Set<string>()
+  for (const checkout of data.checkouts) for (const file of checkout.files) out.add(checkout.root ? `${checkout.root}/${file}` : file)
+  return out
 }
 
 /** The chat's files inside one checkout, relative to it ('' is the project folder). */

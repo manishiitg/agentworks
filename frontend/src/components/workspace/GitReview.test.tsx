@@ -104,7 +104,7 @@ describe('GitReview WorktreeScripts integration', () => {
             initialRepoRoot="wt-feature-a"
             onRefresh={onRefresh}
             onBrowse={() => {}}
-            renderChat={() => null}
+           
           />,
         )
       })
@@ -156,7 +156,7 @@ describe('GitReview WorktreeScripts integration', () => {
             recentRepos={[]}
             onRefresh={() => {}}
             onBrowse={() => {}}
-            renderChat={() => null}
+           
           />,
         )
       })
@@ -186,7 +186,7 @@ describe('GitReview WorktreeScripts integration', () => {
             recentRepos={[]}
             onRefresh={() => {}}
             onBrowse={() => {}}
-            renderChat={() => null}
+           
           />,
         )
       })
@@ -217,7 +217,7 @@ describe('GitReview WorktreeScripts integration', () => {
             recentRepos={[]}
             onRefresh={() => {}}
             onBrowse={() => {}}
-            renderChat={() => null}
+           
           />,
         )
       })
@@ -240,7 +240,7 @@ describe('GitReview WorktreeScripts integration', () => {
             recentRepos={[]}
             onRefresh={() => {}}
             onBrowse={() => {}}
-            renderChat={() => null}
+           
           />,
         )
       })
@@ -256,7 +256,7 @@ describe('GitReview WorktreeScripts integration', () => {
     vi.mocked(api.post).mockResolvedValue({ data: { file: 'none', is_main: true } } as never)
     vi.mocked(api.get).mockImplementation(async (_url, config) => {
       const params = (config as { params?: Record<string, unknown> })?.params ?? {}
-      if (params.paths_only) return { data: { paths: ['_files/web-app/src/prices.ts'] } } as never
+      if (params.op === 'chat_checkouts') return { data: { checkouts: [{ root: 'web-app', name: 'web-app', branch: 'main', not_committed: 2, unpushed: 0, sync: 'up to date', files: ['src/prices.ts'], files_count: 1 }], outside: { count: 0, paths: [] }, replies: 1, pending: false } } as never
       return { data: {} } as never
     })
     const dirtyRepo: GitRepo = {
@@ -271,7 +271,7 @@ describe('GitReview WorktreeScripts integration', () => {
     const root = createRoot(host)
     try {
       await act(async () => {
-        root.render(<GitReview workspacePath="Crew/example" sessionId="sess-1" tabId="tab-1" repos={[dirtyRepo]} recentRepos={[]} onRefresh={() => {}} onBrowse={() => {}} renderChat={() => null} />)
+        root.render(<GitReview workspacePath="Crew/example" sessionId="sess-1" tabId="tab-1" repos={[dirtyRepo]} recentRepos={[]} onRefresh={() => {}} onBrowse={() => {}} />)
       })
       const rail = host.querySelector('[data-testid="changes-file-rail"]')!
       const rowFor = (name: string) => Array.from(rail.querySelectorAll('button')).find(button => button.textContent?.includes(name))!
@@ -306,7 +306,7 @@ describe('GitReview WorktreeScripts integration', () => {
             recentRepos={[]}
             onRefresh={() => {}}
             onBrowse={() => {}}
-            renderChat={() => null}
+           
           />,
         )
       })
@@ -346,7 +346,7 @@ describe('GitReview WorktreeScripts integration', () => {
             recentRepos={[]}
             onRefresh={() => {}}
             onBrowse={() => {}}
-            renderChat={() => null}
+           
           />,
         )
       })

@@ -5,7 +5,7 @@ import { EditorIcon } from './workspace/EditorIcons'
 import { useFileGit, useFileGitStore } from './workspace/FileGitContext'
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
-import { ArrowLeft, Download, Search, SquareArrowOutUpRight, GitCommitHorizontal, GitCompare, Github, History, Loader2, MoreHorizontal, Pencil } from 'lucide-react'
+import { ArrowLeft, Download, Search, SquareArrowOutUpRight, GitCommitHorizontal, GitCompare, Github, FolderOpen, History, Loader2, MoreHorizontal, Pencil } from 'lucide-react'
 import { WorkspaceViewHeader } from './workflow/WorkspaceViewHeader'
 import type { FileViewerSource } from './workspace/fileWorkspaceSource'
 import { FileBreadcrumbs, FileTabs } from './workspace/FileTabs'
@@ -24,6 +24,7 @@ import { prepareDomForPdfExport } from '../utils/pdfExport'
 import { convertToSlackMarkdown } from '../utils/slackMarkdown'
 import { isDiffFilePath, looksLikeDiffContent } from '../utils/diff'
 import { copyToClipboard } from '../utils/textUtils'
+import { canRevealInFinder, revealInFinder, revealLabel } from '../utils/revealInFinder'
 import { workspaceApi, agentApi } from '../services/api'
 import { openWorkspaceFile, isViewableBinaryFile, reloadOpenFile } from '../utils/openWorkspaceFile'
 import { readRawFile, saveEditedFile } from '../utils/editRawFile'
@@ -385,6 +386,7 @@ export function FileContentViewerBody({ headerAction, source, editable = false }
       ...(gitFileChanged ? [{ key: 'git-changes', label: 'View changes (git)', icon: <GitCompare className="w-4 h-4" />, onSelect: () => git.store.getState().openPanel({ kind: 'diff', repo: gitFile.repo.root, file: gitFile.file }) }] : []),
       { key: 'git-blame', label: 'Git blame', icon: <GitCommitHorizontal className="w-4 h-4" />, onSelect: () => git.store.getState().openPanel({ kind: 'blame', repo: gitFile.repo.root, file: gitFile.file }) },
       { key: 'git-history', label: 'File history (git)', icon: <History className="w-4 h-4" />, onSelect: () => git.store.getState().openPanel({ kind: 'history', repo: gitFile.repo.root, file: gitFile.file }) },
+      ...(canRevealInFinder() && gitWorkspacePath ? [{ key: 'reveal', label: revealLabel(), icon: <FolderOpen className="w-4 h-4" />, onSelect: () => { void revealInFinder(gitWorkspacePath, gitFile.repo.root ? `${gitFile.repo.root}/${gitFile.file}` : gitFile.file).catch((cause: unknown) => addToast(cause instanceof Error ? cause.message : 'This folder could not be opened.', 'error')) } }] : []),
     ] : []),
     ...(isMarkdownFile ? [
       { key: 'pdf', label: isExportingPdf ? 'Exporting…' : 'Export as PDF', icon: isExportingPdf ? <Loader2 className="w-4 h-4 animate-spin" /> : <PdfIcon />, onSelect: () => { void handleExportPdf() }, disabled: isExportingPdf },
