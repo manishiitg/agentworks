@@ -11,7 +11,9 @@ it('lets a highlighted diff line wrap', async () => {
   const host = document.createElement('div'), root = createRoot(host)
   try {
     await act(async () => root.render(<DiffCode text={'| 872-187 | Support project `REVIEW.md` guidelines in a very long table row'} language="markdown" isDark />))
-    const outer = host.firstElementChild as HTMLElement
-    expect(outer.style.whiteSpace).toBe('pre-wrap')
+    // Every layer the highlighter draws must allow wrapping, not only the outer one.
+    const layers = [...host.querySelectorAll<HTMLElement>('[style]')].filter(el => el.style.whiteSpace)
+    expect(layers.length).toBeGreaterThan(1)
+    expect(layers.map(el => el.style.whiteSpace)).toEqual(layers.map(() => 'pre-wrap'))
   } finally { await act(async () => root.unmount()) }
 })
