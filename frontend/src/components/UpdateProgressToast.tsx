@@ -27,8 +27,14 @@ export function UpdateProgressToast() {
   useEffect(() => {
     const api = window.electronAPI
     if (!api?.onUpdateProgress) return
-    const unsubscribe = api.onUpdateProgress((p: UpdateProgress) => {
-      setProgress(p)
+    const unsubscribe = api.onUpdateProgress((p: ElectronUpdateProgress) => {
+      // Background availability stays quiet in the sidebar footer; the toast
+      // only surfaces active downloads, install-ready prompts, and errors.
+      if (p.status === 'idle' || p.status === 'available') {
+        setProgress(null)
+        return
+      }
+      setProgress(p as UpdateProgress)
       setDismissed(false) // a new event (e.g. ready/error) re-surfaces the card
     })
     return () => { try { unsubscribe?.() } catch { /* noop */ } }

@@ -1,6 +1,8 @@
 interface ElectronUpdateProgress {
-  status: 'downloading' | 'ready' | 'error'
+  status: 'idle' | 'available' | 'downloading' | 'ready' | 'error'
   version?: string
+  releaseUrl?: string
+  notes?: string
   percent?: number
   transferred?: number
   total?: number
@@ -34,6 +36,9 @@ interface ElectronBridge {
   captureRegion?: (payload: Record<string, unknown>) => Promise<string | null>
   pickWorkflowFolder?: () => Promise<string | null>
   logRendererError?: (payload: unknown) => void
+  getUpdateState?: () => Promise<ElectronUpdateProgress | null>
+  downloadUpdate?: (version?: string) => void
+  checkForUpdates?: () => void
   onUpdateProgress?: (callback: (progress: ElectronUpdateProgress) => void) => (() => void)
   restartToInstall?: () => void
 }

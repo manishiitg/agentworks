@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { RefreshCw, X } from 'lucide-react'
 import { useChatStore } from '../stores/useChatStore'
+import { useAppUpdateStore } from '../stores/useAppUpdateStore'
 import { reportClientEvent } from '../services/clientEvents'
 
 // A tab kept open (pinned) keeps running the build it loaded. The server serves the current build's
@@ -31,7 +32,7 @@ function busy(): boolean {
   const sending = Object.values(useChatStore.getState().chatTabs).some(tab => Boolean(tab.config?.pendingSubmission))
   return typing || text || sending
 }
-function reloadNow(how: 'auto' | 'tap') {
+export function reloadWebApp(how: 'auto' | 'tap') {
   const draft = composer()?.value || ''
   try { if (draft.trim()) sessionStorage.setItem(DRAFT_KEY, JSON.stringify({ path: window.location.pathname + window.location.search, draft })) } catch { /* private mode: the draft is lost */ }
   reportClientEvent('app_reloaded', { detail: how })
@@ -62,7 +63,7 @@ export function UpdateAvailableBar() {
     if (!updated || !isPhone()) return
     let lastTouch = Date.now()
     const touched = () => { lastTouch = Date.now() }
-    const tryReload = () => { if (document.visibilityState === 'visible' && !busy()) reloadNow('auto') }
+    const tryReload = () => { if (document.visibilityState === 'visible' && !busy()) reloadWebApp('auto') }
     const visible = () => { if (document.visibilityState === 'visible') tryReload() }
     const idle = window.setInterval(() => { if (Date.now() - lastTouch >= 10_000) tryReload() }, 2_000)
     window.addEventListener('touchstart', touched, { passive: true })
@@ -81,7 +82,10 @@ export function UpdateAvailableBar() {
         const response = await fetch('/', { cache: 'no-store', credentials: 'same-origin' })
         if (!response.ok) return
         const served = (await response.text()).match(ENTRY)?.[0]
-        if (served && served !== current) setUpdated(true)
+        if (served && served !== current) {
+          setUpdated(true)
+          useAppUpdateStore.getState().setWebUpdateReady()
+        }
       } catch {
         // Offline or the server is restarting: try again at the next check.
       }
@@ -98,14 +102,14 @@ export function UpdateAvailableBar() {
   }, [])
 
   if (!updated || dismissed) return null
-  if (isPhone()) return <button type="button" onClick={() => reloadNow('tap')} className="fixed left-1/2 top-[calc(env(safe-area-inset-top)+6px)] z-[100] -translate-x-1/2 rounded-full border border-primary/30 bg-background/95 px-3 py-1 text-xs text-foreground shadow-sm backdrop-blur">
+  if (isPhone()) return <button type="button" onClick={() => reloadWebApp('tap')} className="fixed left-1/2 top-[calc(env(safe-area-inset-top)+6px)] z-[100] -translate-x-1/2 rounded-full border border-primary/30 bg-background/95 px-3 py-1 text-xs text-foreground shadow-sm backdrop-blur">
     Update ready · Tap to refresh
   </button>
   return (
     <div role="status" className="fixed inset-x-0 top-0 z-[100] flex items-center justify-center gap-3 border-b border-primary/30 bg-background/95 px-4 py-1.5 text-sm text-foreground shadow-sm backdrop-blur">
       <RefreshCw className="h-3.5 w-3.5 text-primary" />
       <span>AgentWorks was updated.</span>
-      <button type="button" onClick={() => window.location.reload()} className="rounded-md bg-primary px-2.5 py-1 text-xs font-medium text-primary-foreground hover:bg-primary/90">
+      <button type="button" onClick={() => reloadWebApp('tap')} className="rounded-md bg-primary px-2.5 py-1 text-xs font-medium text-primary-foreground hover:bg-primary/90">
         Reload to get the latest
       </button>
       <button type="button" aria-label="Dismiss" onClick={() => setDismissed(true)} className="ml-1 rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground">

@@ -69,9 +69,13 @@ contextBridge.exposeInMainWorld('electronAPI', {
   // main log file even when DevTools can't be opened (blank-screen post-mortem).
   logRendererError: (payload) => ipcRenderer.send('renderer-error', payload),
 
-  // Auto-update: subscribe to background-download progress and trigger install.
-  // onUpdateProgress receives {status:'downloading'|'ready'|'error', version,
-  // percent, transferred, total, message}. Returns an unsubscribe function.
+  // Auto-update: read current update state, subscribe to progress/availability,
+  // start a background download, or restart to install.
+  // onUpdateProgress receives {status:'idle'|'available'|'downloading'|'ready'|'error',
+  // version, releaseUrl, notes, percent, transferred, total, message}.
+  getUpdateState: () => ipcRenderer.invoke('get-update-state'),
+  downloadUpdate: (version) => ipcRenderer.send('download-update', version),
+  checkForUpdates: () => ipcRenderer.send('check-for-updates'),
   onUpdateProgress: (cb) => {
     const handler = (_e, payload) => cb(payload);
     ipcRenderer.on('update-progress', handler);
