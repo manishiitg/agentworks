@@ -455,6 +455,8 @@ func readCheckoutTouchedFiles(ctx context.Context, dir, commonDir, branch string
 	}
 	sort.Strings(out)
 	if len(out) > overlapMaxFilesPerAgent {
+		// Overlaps past the cut are not compared: say so in the log.
+		log.Printf("[TEAM_OVERLAP] event=files_truncated branch=%s files=%d kept=%d", branch, len(out), overlapMaxFilesPerAgent)
 		out = out[:overlapMaxFilesPerAgent]
 	}
 	return out
