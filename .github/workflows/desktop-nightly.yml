@@ -70,12 +70,14 @@ jobs:
           git tag "$tag" HEAD
           # A tag pushed with this token does not start Desktop DMG on its own; dispatch it on the tag.
           git push origin "refs/tags/$tag"
-          gh workflow run desktop-release.yml --ref "$tag"
-          run_id=""
+          # gh prints the new run's URL; fall back to listing (a queued run's tag is its headBranch).
+          started="$(gh workflow run desktop-release.yml --ref "$tag" 2>&1 || true)"
+          echo "$started"
+          run_id="$(grep -oE 'actions/runs/[0-9]+' <<<"$started" | head -n 1 | cut -d/ -f3 || true)"
           for _ in $(seq 1 30); do
-            sleep 10
-            run_id="$(gh run list --workflow desktop-release.yml --branch "$tag" --limit 1 --json databaseId --jq '.[0].databaseId')"
             [[ -n "$run_id" ]] && break
+            sleep 10
+            run_id="$(gh run list --workflow desktop-release.yml --limit 20 --json databaseId,headBranch --jq ".[] | select(.headBranch == \"$tag\") | .databaseId" | head -n 1)"
           done
           [[ -n "$run_id" ]] || { echo "Desktop DMG run for $tag did not start"; exit 1; }
           echo "run_id=$run_id" >> "$GITHUB_OUTPUT"
