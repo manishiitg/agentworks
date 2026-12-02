@@ -212,15 +212,26 @@ function ScopedFileChanges({ reference, panel, showFiles }: { reference: ReplyFi
     }
     return () => controller.abort()
   }, [reference.workspacePath, reference.snapshotId, reference.sessionId, hasSummary, revision])
+  // A card saved while another chat's turn was still running is undecided
+  // (pending); the server settles it once that turn ends, so read it again
+  // until it is settled. Otherwise a reply whose files were all undecided
+  // stays hidden (2 Dec).
+  const [settleRead, setSettleRead] = useState(0)
   useEffect(() => {
     if (!hasSummary) return
     const controller = new AbortController()
+    let timer = 0
     // This viewer's actions, without the GitHub lookup.
     void api.get<ReplyCard>(endpoint, { params: { ...paramsFor(reference), session_id: reference.sessionId, op: 'reply_card' }, signal: controller.signal })
-      .then(response => { if (!controller.signal.aborted) setCard(response.data) })
+      .then(response => {
+        if (controller.signal.aborted) return
+        setCard(response.data)
+        const pending = (response.data?.attribution as { pending?: unknown } | undefined)?.pending === true
+        if (pending && settleRead < 40) timer = window.setTimeout(() => setSettleRead(n => n + 1), 15_000)
+      })
       .catch(() => { /* Only the actions every viewer gets. */ })
-    return () => controller.abort()
-  }, [reference.workspacePath, reference.snapshotId, reference.sessionId, hasSummary])
+    return () => { controller.abort(); window.clearTimeout(timer) }
+  }, [reference.workspacePath, reference.snapshotId, reference.sessionId, hasSummary, settleRead])
   const undoParams = (op: string) => ({ ...paramsFor(reference), session_id: reference.sessionId, op, ...(revertCheckoutId ? { checkout_id: revertCheckoutId } : {}) })
   const undoCall = (method: 'get' | 'post', op: string) => method === 'get' ? api.get<{ undo: UndoPlan }>(endpoint, { params: undoParams(op) }) : api.post<{ undo: UndoPlan }>(endpoint, {}, { params: undoParams(op) })
   const startUndo = async () => {
