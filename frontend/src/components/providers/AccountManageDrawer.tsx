@@ -504,16 +504,26 @@ export default function AccountManageDrawer({
   const moveOrCopyToServer = async (server: DesktopConnection, move: boolean) => {
     setBusy(true); setError(null); setNotice(null)
     try {
-      const path = move ? `/${encodeURIComponent(server.id)}/accounts/move` : `/${encodeURIComponent(server.id)}/accounts/copy`
-      const result = await desktopRequest<{ status?: string; account_id?: string }>(path, 'POST', { account_id: record.id })
-      if (result.status === 'sign_in' && result.account_id) {
-        setNotice(`Added on ${server.name}. Sign in once on that server to finish.`)
+      if (move) {
+        await llmConfigService.moveLoginToServer(record.id, server.id)
+        setNotice(`Moved login to ${server.name}. Your Mac and online agents now share it.`)
       } else {
-        setNotice(move ? `Moved login to ${server.name}. Your Mac and online agents now share it.` : `Added account to ${server.name}.`)
+        const result = await desktopRequest<{ status?: string; account_id?: string }>(
+          `/${encodeURIComponent(server.id)}/provider-accounts`,
+          'POST',
+          { account_id: record.id },
+        )
+        if (result.status === 'sign_in' && result.account_id) {
+          setNotice(`Added on ${server.name}. Sign in once on that server to finish.`)
+        } else {
+          setNotice(`Added account to ${server.name}.`)
+        }
       }
       onChanged({ refreshRemote: true })
     } catch (err) {
-      setError(err instanceof Error ? err.message : `Could not update ${server.name}.`)
+      setError(move
+        ? providerApiErrorText(err, `Could not move login to ${server.name}.`)
+        : (err instanceof Error ? err.message : `Could not update ${server.name}.`))
     } finally { setBusy(false) }
   }
 
