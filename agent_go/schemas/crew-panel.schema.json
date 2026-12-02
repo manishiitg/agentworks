@@ -422,6 +422,9 @@
         "needs_you_count": {
           "type": "integer"
         },
+        "old_count": {
+          "type": "integer"
+        },
         "open_count": {
           "type": "integer"
         },
@@ -852,6 +855,9 @@
           },
           "type": "array"
         },
+        "dismissed": {
+          "type": "string"
+        },
         "done": {
           "type": "boolean"
         },
@@ -902,6 +908,9 @@
         },
         "proposed": {
           "type": "string"
+        },
+        "quiet_days": {
+          "type": "integer"
         },
         "sources": {
           "items": {

@@ -358,7 +358,7 @@
     "name": "task_update",
     "scope": "watcher",
     "member": "project_watchers_task_update",
-    "description": "Change a Project task: move its step, rename it, set who has it, put it in a group, pin it or set a due date, link an ask, add a source, a linked resource (ticket, doc, thread, pull request) or an activity line, or add and tick off checklist items, or mark chasing (nudged, stuck), tie it to a goal or attach a draft to approve.",
+    "description": "Change a Project task: move its step, rename it, set who has it, put it in a group, pin it or set a due date, link an ask, add a source, a linked resource (ticket, doc, thread, pull request) or an activity line, or add and tick off checklist items, or mark chasing (nudged, stuck), tie it to a goal, attach a draft to approve, or dismiss it as not needed.",
     "source": "manage_condition_triggers",
     "source_action": "task_update"
   },

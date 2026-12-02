@@ -166,6 +166,7 @@ export interface CrewPanelRow {
   login?: string;
   motion?: boolean;
   needs_you_count?: number;
+  old_count?: number;
   open_count?: number;
   orgs?: string[];
   path?: string;
@@ -254,6 +255,7 @@ export interface ProjectTask {
   chase_at?: number;
   checklist?: ProjectTaskCheck[];
   choices?: string[];
+  dismissed?: string;
   done?: boolean;
   draft?: string;
   due?: string;
@@ -269,6 +271,7 @@ export interface ProjectTask {
   overdue?: boolean;
   pinned?: boolean;
   proposed?: string;
+  quiet_days?: number;
   sources?: ProjectTaskRef[];
   step?: string;
   sub?: string;

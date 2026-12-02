@@ -18,13 +18,16 @@ import { TID } from '../../testids'
 
 type Draft = (message: string) => void
 
-type TaskMessage = 'approve' | 'reassign' | 'hold' | 'unhold' | 'move' | 'reply'
+type TaskMessage = 'approve' | 'reassign' | 'hold' | 'unhold' | 'move' | 'reply' | 'dismiss' | 'keep'
 export function projectTaskMessage(kind: TaskMessage, task: ProjectTask): string {
   const what = `Project task ${task.id} "${task.title}"`
   if (kind === 'approve') return `Approve handing ${what} to ${task.proposed}: set them as assignee, send them the ask and link it to the task.`
   if (kind === 'reassign') return `Reassign ${what}${task.assignee ? ` (now with ${task.assignee})` : ''}. Suggest the best-fitting agent by purpose and ask me which one, then hand it over, link the new ask and tell the old agent.`
   if (kind === 'hold') return `Don't chase ${what} (task_update held=true): it stays on the list, and the lead stops handing it out, nudging or reassigning it.`
   if (kind === 'unhold') return `Let the lead chase ${what} again (task_update held=false).`
+  // Not needed (owner, 2 Dec): closes it with the reason the person types.
+  if (kind === 'dismiss') return `Dismiss ${what} as not needed (task_update dismissed=<my reason>). Reason: `
+  if (kind === 'keep') return `${what} is still needed. Check where it stands and update it (a note or the next step) so it no longer looks old.`
   if (kind === 'move') return `Move ${what} (now at ${task.step}) to the step I name, with a short note: `
   return `About ${what}${task.needs_you ? ` ("${task.needs_you}")` : ''}: `
 }
@@ -98,12 +101,14 @@ function TaskLine({ task, onOpen, onAgent, answers = false }: { task: ProjectTas
         <span className="shrink-0 pt-px text-[10px] text-muted-foreground">{formatRelativeSeconds(task.at)}</span>
       </span>
       <span className="mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[10.5px]">
-        {task.done ? <span className="text-emerald-600 dark:text-emerald-400">✓ {task.step}</span>
+        {task.done && task.dismissed ? <span className="text-muted-foreground" title={task.dismissed}>✕ Dismissed · {task.dismissed}</span>
+          : task.done ? <span className="text-emerald-600 dark:text-emerald-400">✓ {task.step}</span>
           : task.needs_you ? <span className="min-w-0 font-medium text-amber-600 dark:text-amber-400">{task.needs_you}</span>
           : <span className="inline-flex min-w-0 items-center gap-1 text-muted-foreground">{task.step} ·{task.assignee && !task.held && !task.proposed ? <CodingCliIcon provider={task.assignee_cli} className="inline-flex h-3 w-3 shrink-0 items-center"/> : null}<span className={task.assignee && !task.held ? 'text-sky-600 dark:text-sky-400' : ''}>{who(task)}</span></span>}
         {!task.done && !task.needs_you && task.chase ? <span className={task.chase === 'stuck' ? 'font-medium text-red-600 dark:text-red-400' : 'text-amber-600 dark:text-amber-400'}>{task.chase === 'stuck' ? 'Stuck' : '⏰ Nudged'}{task.chase_at ? ` ${formatRelativeSeconds(task.chase_at)}` : ''}</span>
           : !task.done && !task.needs_you && task.from ? <span className="text-muted-foreground">↻ from {task.from}</span> : null}
         {task.due && !task.done ? <span className={`rounded px-1 text-[10px] ${task.overdue ? 'bg-amber-500/15 font-medium text-amber-700 dark:text-amber-300' : 'bg-muted text-muted-foreground'}`} title={`Due ${task.due}`}>{task.overdue ? 'overdue · ' : 'due '}{dueLabel(task.due)}</span> : null}
+        {task.quiet_days ? <span className="rounded bg-muted px-1 text-[10px] text-muted-foreground" title="Nobody has updated it for a week or more">No update for {task.quiet_days} days</span> : null}
         {checks.length ? <span className="inline-flex items-center gap-1 text-[10px] text-muted-foreground" title="Checklist done">☑ {ticked}/{checks.length}<span className="h-1 w-6 overflow-hidden rounded-full bg-muted"><span className="block h-full rounded-full bg-emerald-500" style={{ width: `${Math.round(ticked / checks.length * 100)}%` }}/></span></span> : null}
         {task.links?.length ? <span className="text-muted-foreground">{task.links.length} linked</span> : null}
         {fresh ? <span className="text-sky-600 dark:text-sky-400">{fresh} new</span> : null}
@@ -184,6 +189,9 @@ export function ProjectTasksPanel({ row, storageKey, onAgent, onOpenTask, onOpen
   // No agent or step filters (owner, 27 Nov): who does what is the lead's job.
   const open = all.filter(t => !t.done), done = all.filter(t => t.done)
   const needsYou = open.filter(t => t.needs_you), rest = open.filter(t => !t.needs_you)
+  // Old tasks (owner, 2 Dec): a week without an update; settle each with one click.
+  const old = rest.filter(t => t.quiet_days)
+  const [showOld, setShowOld] = useState(false)
   const line = (task: ProjectTask, answers = false) => <TaskLine key={task.id} task={task} onAgent={onAgent} answers={answers} onOpen={() => task.id && onOpenTask(task.id)}/>
   const sections = [...groups.map(g => ({ name: g.name, note: g.note })), { name: 'Other', note: '' }]
     .map(g => ({ ...g, tasks: rest.filter(t => (t.group || 'Other') === g.name), all: all.filter(t => (t.group || 'Other') === g.name) }))
@@ -196,6 +204,19 @@ export function ProjectTasksPanel({ row, storageKey, onAgent, onOpenTask, onOpen
     {needsYou.length ? <section aria-label="Needs you" className="rounded-lg border border-amber-500/40 bg-amber-500/5 p-1">
       <p className="px-1.5 pb-0.5 pt-0.5 text-[10px] font-semibold uppercase tracking-wide text-amber-600 dark:text-amber-400">Needs you <span className="font-normal">{needsYou.length}</span></p>
       {needsYou.map(task => line(task, true))}
+    </section> : null}
+    {old.length && onAgent ? <section aria-label="Look old" className="rounded-lg border border-border bg-muted/30 p-1">
+      <button type="button" aria-expanded={showOld} onClick={() => setShowOld(value => !value)} className={`flex w-full items-center gap-1.5 rounded-md px-1.5 py-0.5 text-left text-[11px] ${ring}`}>
+        <span className="font-medium text-foreground">{old.length === 1 ? '1 task looks old' : `${old.length} tasks look old`}</span>
+        <span className="min-w-0 flex-1 truncate text-[10.5px] text-muted-foreground">no update for a week · still needed?</span>
+        <ChevronRight aria-hidden="true" className={`h-3 w-3 shrink-0 text-muted-foreground transition-transform ${showOld ? 'rotate-90' : ''}`}/>
+      </button>
+      {showOld && old.map(task => <div key={task.id} className="flex items-center gap-1.5 px-1.5 py-0.5">
+        <button type="button" onClick={() => task.id && onOpenTask(task.id)} className={`min-w-0 flex-1 truncate rounded text-left text-foreground hover:underline ${ring}`}>{task.title}</button>
+        <span className="shrink-0 text-[10px] text-muted-foreground">{task.quiet_days}d</span>
+        <button type="button" onClick={() => onAgent(projectTaskMessage('dismiss', task))} className={button}>Dismiss</button>
+        <button type="button" onClick={() => onAgent(projectTaskMessage('keep', task))} className={button}>Still needed</button>
+      </div>)}
     </section> : null}
     <div className={wide && groups.length ? 'gap-x-4 gap-y-2 lg:grid lg:grid-cols-2' : ''}>
     {sections.map(g => {
@@ -294,6 +315,8 @@ export function ProjectTaskPage({ row, task, onAgent }: { row: CrewPanelRow; tas
       {source && <><Kind kind={source.kind}/><span>From {kindName[source.kind] || source.kind}</span><span>·</span></>}
       <span>{task.done ? 'finished' : task.assignee ? `with ${task.assignee}` : task.proposed ? `suggested: ${task.proposed}` : 'not handed out yet'}</span><span>·</span><span>{formatRelativeSeconds(task.at, { style: 'long' })}</span>
       {task.held && <span className="rounded bg-muted px-1 text-muted-foreground">not chased</span>}
+      {task.quiet_days ? <span className="rounded bg-muted px-1 text-muted-foreground">no update for {task.quiet_days} days</span> : null}
+      {task.dismissed && <span className="rounded bg-muted px-1 text-muted-foreground">dismissed: {task.dismissed}</span>}
       {!task.done && task.chase && <span className={`rounded px-1 ${task.chase === 'stuck' ? 'bg-red-500/15 text-red-700 dark:text-red-300' : 'bg-amber-500/15 text-amber-700 dark:text-amber-300'}`}>{task.chase === 'stuck' ? 'stuck' : 'nudged'}{task.chase_at ? ` ${formatRelativeSeconds(task.chase_at)}` : ''}</span>}
       {task.from && <span>· moved from {task.from}</span>}
       {task.goal_name && <span className="rounded bg-primary/10 px-1 text-primary">◎ {task.goal_name}</span>}
@@ -350,6 +373,7 @@ export function ProjectTaskPage({ row, task, onAgent }: { row: CrewPanelRow; tas
       <button type="button" onClick={() => onAgent(projectTaskMessage('reassign', task))} className={button}>Reassign</button>
       <button type="button" onClick={() => onAgent(projectTaskMessage(task.held ? 'unhold' : 'hold', task))} className={button} title={task.held ? 'The lead hands out, nudges and reassigns it again' : 'Stays on the list; the lead leaves it alone'}>{task.held ? 'Let the lead chase it' : "Don't chase"}</button>
       <button type="button" onClick={() => onAgent(projectTaskMessage('move', task))} className={button}>Move…</button>
+      <button type="button" onClick={() => onAgent(projectTaskMessage('dismiss', task))} className={button} title="Close it as not needed, with a reason">Not needed</button>
     </div>}
   </div>
 }

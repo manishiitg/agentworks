@@ -57,6 +57,18 @@ func TestProjectTasksNeedsYou(t *testing.T) {
 	if v := projectTaskView(off, projectTask{Chase: "stuck", Assignee: "Docs agent"}, nil); v.Chase != "" || projectTaskView(off, projectTask{}, nil).NeedsYou != "" {
 		t.Errorf("off mode: chase %q, unassigned flagged %v", v.Chase, projectTaskView(off, projectTask{}, nil).NeedsYou)
 	}
+	// Old and dismissed (owner, 2 Dec): a week without an update flags an open task (not a held one);
+	// a dismissed task reads as done with its reason.
+	weekAgo := time.Now().Add(-8 * 24 * time.Hour).Unix()
+	if v := projectTaskView(list, projectTask{Assignee: "Docs agent", Updated: weekAgo}, nil); v.QuietDays != 8 {
+		t.Errorf("old task: quiet days %d", v.QuietDays)
+	}
+	if v := projectTaskView(list, projectTask{Held: true, Updated: weekAgo}, nil); v.QuietDays != 0 {
+		t.Errorf("held task flagged old")
+	}
+	if v := projectTaskView(list, projectTask{Step: "Done", Dismissed: "done elsewhere", Updated: weekAgo}, nil); !v.Done || v.Dismissed != "done elsewhere" || v.QuietDays != 0 {
+		t.Errorf("dismissed: done %v reason %q quiet %d", v.Done, v.Dismissed, v.QuietDays)
+	}
 	// The person's answer buttons come only with an open question.
 	if v := projectTaskView(list, projectTask{Waiting: "Fix now or later?", Choices: []string{"Fix now", "Later"}}, nil); len(v.Choices) != 2 {
 		t.Errorf("choices = %v", v.Choices)

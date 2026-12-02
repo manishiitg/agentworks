@@ -38,6 +38,11 @@ const (
 	projectTaskChecksMax  = 20
 )
 
+// A task with no update for a week looks old (owner, 2 Dec): tasks go stale
+// without anyone closing them, so the panel flags them and the lead's review
+// run clears or asks about them first.
+const projectTaskOldAfter = 7 * 24 * time.Hour
+
 var projectTaskDefaultSteps = []string{"New", "Doing", "Review", "Done"}
 
 type projectTaskRef = apicontract.ProjectTaskRef
@@ -69,6 +74,9 @@ type projectTask struct {
 	Waiting  string   `json:"waiting,omitempty"`  // what the lead needs the person to decide
 	Choices  []string `json:"choices,omitempty"`  // short answers for Waiting, shown as buttons
 	Held     bool     `json:"held,omitempty"`     // the person put it on hold; the lead leaves it alone
+	// Dismissed (owner, 2 Dec): closed as not needed, with the reason. It sits in
+	// the done list marked Dismissed; moving it back to an open step clears it.
+	Dismissed string `json:"dismissed,omitempty"`
 	// Chase (owner, 27 Nov): where the lead's chasing stands, "nudged" or "stuck";
 	// handing the task to someone clears it. From is who had it before a move.
 	Goal     string              `json:"goal,omitempty"`  // the goal it works toward (a goal id)
@@ -376,6 +384,11 @@ func projectTaskView(list projectTaskList, t projectTask, tasks *conditionFeedTa
 	}
 	view.Group, view.Pinned, view.Due = list.groupOf(t), t.Pinned, t.Due
 	view.Overdue = t.Due != "" && !view.Done && t.Due < time.Now().Format("2006-01-02")
+	if view.Done {
+		view.Dismissed = t.Dismissed
+	} else if quiet := time.Since(time.Unix(t.Updated, 0)); !t.Held && t.Updated > 0 && quiet >= projectTaskOldAfter {
+		view.QuietDays = int(quiet / (24 * time.Hour))
+	}
 	if !view.Done && !t.Held {
 		for _, task := range view.Tasks {
 			if task.State == "needs_you" || task.State == "blocked" {
@@ -462,6 +475,9 @@ func (c *conditionService) projectTasksRow(ctx context.Context, viewer, project 
 			open++
 			if view.NeedsYou != "" {
 				row.NeedsYouCount++
+			}
+			if view.QuietDays > 0 {
+				row.OldCount++
 			}
 			if open > projectTasksOpenShown {
 				continue
@@ -805,12 +821,27 @@ func (c *conditionService) projectTasksAction(ctx context.Context, actor, profil
 	} else if placed {
 		changed = true
 	}
+	if v, ok := args["dismissed"].(string); ok && feedText(v, 160) != "" {
+		// Not needed any more: close it with the reason, and stop chasing or asking about it.
+		t.Dismissed = feedText(v, 160)
+		steps := list.steps()
+		step = steps[len(steps)-1]
+		t.Waiting, t.Choices, t.Proposed, t.Draft = "", nil, "", ""
+		note = firstNonEmptyTrimmed(note, "Not needed: "+t.Dismissed)
+		changed = true
+	}
 	before := list.stepOf(*t)
 	if step != "" {
 		t.Step = step
 	}
+	if !list.done(*t) {
+		t.Dismissed = ""
+	}
 	if step != "" && step != before {
-		if list.done(*t) {
+		if t.Dismissed != "" {
+			list.move(by, "dismissed", "Dismissed #"+t.ID+": "+t.Dismissed, t.ID, now)
+			t.Chase, t.ChaseAt = "", 0
+		} else if list.done(*t) {
 			list.move(by, "closed", "Closed #"+t.ID, t.ID, now)
 			t.Chase, t.ChaseAt = "", 0
 		} else {
@@ -825,7 +856,7 @@ func (c *conditionService) projectTasksAction(ctx context.Context, actor, profil
 		changed = true
 	}
 	if !changed {
-		return nil, errors.New("task_update needs something to change: step, title, assignee, chase, goal_id, draft, proposed, waiting, choices, held, group, pinned, due, task, source, link, activity, checklist_add, checklist_done, checklist_open, checklist_remove or note")
+		return nil, errors.New("task_update needs something to change: step, dismissed, title, assignee, chase, goal_id, draft, proposed, waiting, choices, held, group, pinned, due, task, source, link, activity, checklist_add, checklist_done, checklist_open, checklist_remove or note")
 	}
 	t.Updated = now
 	saved := *t
