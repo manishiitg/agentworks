@@ -5,7 +5,17 @@
 import axios from 'axios'
 import { connectionApiBase, getAuthToken } from './api'
 import { admissionWindowHeaders } from '../utils/chatDeliveryTelemetry'
-import type { ProviderAccountSharing, ProviderConnection, ProviderSetupSession, ProviderShareTargets } from './llm-config-api'
+import type {
+  MacAppLending,
+  ProviderAccountSharing,
+  ProviderAccountStatus,
+  ProviderAvailableTo,
+  ProviderConnection,
+  ProviderSetupSession,
+  ProviderShareTargets,
+  ServerLoginState,
+  SignOutAccountResult,
+} from './llm-config-api'
 
 function client(serverId: string) {
   return axios.create({
@@ -21,13 +31,45 @@ export const serverAccounts = (serverId: string) => ({
   list: async (provider: string): Promise<ProviderConnection[]> =>
     ((await client(serverId).get('/api/provider-connections')).data?.connections as ProviderConnection[] ?? []).filter(record => record.provider === provider),
   add: async (account: NewServerAccount): Promise<ProviderConnection> => (await client(serverId).post('/api/provider-connections', account)).data,
+  updateAccount: async (
+    id: string,
+    changes: {
+      display_name?: string
+      credential?: string
+      sharing?: ProviderAccountSharing
+      allowed_models?: string[]
+      accent_color?: string
+      paused?: boolean
+      available_to?: ProviderAvailableTo | null
+      token_limits?: { daily: number; weekly: number }
+    },
+  ): Promise<void> => {
+    await client(serverId).patch(`/api/provider-connections/${encodeURIComponent(id)}`, changes)
+  },
   setSharing: async (id: string, sharing: ProviderAccountSharing): Promise<void> => { await client(serverId).patch(`/api/provider-connections/${encodeURIComponent(id)}`, { sharing }) },
   remove: async (id: string): Promise<void> => { await client(serverId).delete(`/api/provider-connections/${encodeURIComponent(id)}`) },
+  getStatus: async (id: string, verify = false): Promise<ProviderAccountStatus> =>
+    (await client(serverId).get(`/api/provider-connections/${encodeURIComponent(id)}/status`, {
+      params: verify ? { verify: '1' } : undefined,
+      timeout: verify ? 120000 : 30000,
+    })).data,
+  signOut: async (id: string, opts?: { include_mac_app?: boolean; clear_saved_key?: boolean }): Promise<SignOutAccountResult> =>
+    (await client(serverId).post(`/api/provider-connections/${encodeURIComponent(id)}/sign-out`, opts ?? {})).data,
+  getMacAppLending: async (provider: string): Promise<MacAppLending> =>
+    (await client(serverId).get(`/api/model-proxy/${encodeURIComponent(provider)}/mac-app`)).data,
+  setMacAppLending: async (provider: string, action: 'sign_in' | 'sign_out' | 'finish', callbackUrl?: string): Promise<MacAppLending> =>
+    (await client(serverId).post(`/api/model-proxy/${encodeURIComponent(provider)}/mac-app`, { action, ...(callbackUrl ? { callback_url: callbackUrl } : {}) })).data,
+  getServerLogin: async (id: string): Promise<ServerLoginState> =>
+    (await client(serverId).get(`/api/provider-connections/${encodeURIComponent(id)}/server-login`)).data,
+  startServerLogin: async (id: string): Promise<ServerLoginState> =>
+    (await client(serverId).post(`/api/provider-connections/${encodeURIComponent(id)}/server-login`)).data,
   shareTargets: async (): Promise<ProviderShareTargets> => {
     const data = (await client(serverId).get('/api/provider-connections/share-targets')).data
     return { workflows: data?.workflows || [], crews: data?.crews || [], users: data?.users || [] }
   },
-  // The sign-in window: the server runs the program's own login for the account; it streams through the connection.
+  // The sign-in / terminal window: the server runs the program's own CLI for the account; it streams through the connection.
+  startSetup: async (provider: string, action: 'authenticate' | 'inspect', accountId: string, replaceRunning = false): Promise<ProviderSetupSession> =>
+    (await client(serverId).post('/api/provider-setup/sessions', { provider, action, connection_id: accountId, cols: 100, rows: 24, replace_running: replaceRunning || undefined })).data.session,
   startSignIn: async (provider: string, accountId: string, replaceRunning = false): Promise<ProviderSetupSession> =>
     (await client(serverId).post('/api/provider-setup/sessions', { provider, action: 'authenticate', connection_id: accountId, cols: 100, rows: 24, replace_running: replaceRunning || undefined })).data.session,
   cancelSignIn: async (sessionId: string): Promise<void> => { await client(serverId).delete(`/api/provider-setup/sessions/${encodeURIComponent(sessionId)}`) },

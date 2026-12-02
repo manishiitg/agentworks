@@ -62,10 +62,13 @@ export default function SettingsAiAccounts({ onCosts, serversOnly = false }: { o
   const connections = useConnectedWorkStore(state => state.connections)
   const onThisMac = window.electronAPI?.getDesktopConnection?.() === 'local'
 
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async (forceRemote = false) => {
     setLoading(true); setError('')
     try {
-      const [manifest, records] = await Promise.all([llmConfigService.getProviderManifest(), llmConfigService.getProviderConnections()])
+      const [manifest, records] = await Promise.all([
+        llmConfigService.getProviderManifest(),
+        llmConfigService.getProviderConnections(forceRemote ? { refresh: true } : undefined),
+      ])
       const order = new Map(manifest.provider_order.map((id, index) => [id, index]))
       setProviders(
         manifest.providers
@@ -83,8 +86,9 @@ export default function SettingsAiAccounts({ onCosts, serversOnly = false }: { o
   useEffect(() => {
     void refresh()
     if (onThisMac) void useConnectedWorkStore.getState().refresh()
-    window.addEventListener('provider-connections-changed', refresh)
-    return () => window.removeEventListener('provider-connections-changed', refresh)
+    const onConnectionsChanged = () => { void refresh() }
+    window.addEventListener('provider-connections-changed', onConnectionsChanged)
+    return () => window.removeEventListener('provider-connections-changed', onConnectionsChanged)
   }, [refresh, onThisMac])
 
   // Hide only untouched, unconfigured admin placeholders (PLAT-746). Pending personal,
@@ -532,7 +536,7 @@ export default function SettingsAiAccounts({ onCosts, serversOnly = false }: { o
           isAdmin={isAdmin}
           connectedServers={connections}
           onClose={() => setDrawer(null)}
-          onChanged={() => { void refresh(); refreshAccountHealth() }}
+          onChanged={opts => { void refresh(Boolean(opts?.refreshRemote)); refreshAccountHealth() }}
           onStartCliUpdate={providerId => { setDrawer(null); void startCliUpdate(providerId) }}
         />
       )}

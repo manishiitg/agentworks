@@ -270,6 +270,14 @@ export interface GetModelMetadataResponse {
   models: ModelMetadata[]
 }
 
+export interface SignOutAccountResult {
+  signed_out: boolean
+  mac_app_stopped?: boolean
+  key_cleared?: boolean
+  env_managed?: boolean
+  status?: ProviderAccountStatus
+}
+
 export type ProviderSetupAction = 'authenticate' | 'inspect' | 'install'
 
 export interface ProviderSetupSession {
@@ -376,10 +384,11 @@ export const llmConfigService = {
   // Get comprehensive provider manifest (replaces hardcoded provider info)
   // Accounts the caller can see. With a workspace path (workflow, Crew or
   // Code) or product, `usable` says whether the caller may select it there.
-  getProviderConnections: async (scope?: { workspacePath?: string | null; product?: string }): Promise<ProviderConnection[]> => {
+  getProviderConnections: async (scope?: { workspacePath?: string | null; product?: string; refresh?: boolean }): Promise<ProviderConnection[]> => {
     const params: Record<string, string> = {}
     if (scope?.workspacePath) params.workspace_path = scope.workspacePath
     if (scope?.product) params.product = scope.product
+    if (scope?.refresh) params.refresh = 'true'
     const response = await llmConfigApi.get('/api/provider-connections', Object.keys(params).length ? { params } : undefined)
     return response.data.connections
   },
@@ -511,9 +520,13 @@ export const llmConfigService = {
     return response.data
   },
 
-  /** Runs the CLI's own logout in the account's HOME. The account stays. */
-  signOutProviderAccount: async (connectionId: string): Promise<void> => {
-    await llmConfigApi.post(`/api/provider-connections/${encodeURIComponent(connectionId)}/sign-out`)
+  /** Runs the CLI's own logout in the account's HOME. For company accounts, can also stop Mac app sharing and clear admin-saved keys. */
+  signOutProviderAccount: async (
+    connectionId: string,
+    opts?: { include_mac_app?: boolean; clear_saved_key?: boolean },
+  ): Promise<SignOutAccountResult> => {
+    const response = await llmConfigApi.post(`/api/provider-connections/${encodeURIComponent(connectionId)}/sign-out`, opts ?? {})
+    return response.data ?? { signed_out: true }
   },
 
   getProviderSetup: async (sessionId: string): Promise<ProviderSetupSession> => {

@@ -141,6 +141,8 @@ func (api *StreamingAPI) handleProviderConnections(w http.ResponseWriter, r *htt
 		listCtx := r.Context()
 		if r.URL.Query().Get("refresh") == "true" {
 			listCtx = withProviderAccountConfiguredWait(listCtx)
+			forgetCompanySync(userID)
+			log.Printf("[DESKTOP_ACCOUNT] event=sync_forced owner=%s reason=refresh_requested", userID)
 			synced := make(chan struct{})
 			go func() { api.syncCompanyAccounts(context.Background(), userID); close(synced) }()
 			select {

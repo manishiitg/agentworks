@@ -140,14 +140,16 @@ export function SharingFields({ value, onChange, disabled, peopleOnly = false, l
 type AvailabilityChoice = 'all' | 'admins' | 'chosen'
 
 /** Admin editor for who may use a server account. */
-export function AvailabilityFields({ value, onChange, disabled }: {
+export function AvailabilityFields({ value, onChange, disabled, loadTargets }: {
   value: ProviderAvailableTo
   onChange: (value: ProviderAvailableTo) => void
   disabled?: boolean
+  /** Another place's people (a company account on a connected server, managed from the Mac app). */
+  loadTargets?: () => Promise<ProviderShareTargets>
 }) {
   const choice: AvailabilityChoice = value === 'all' ? 'all' : value === 'admins' ? 'admins' : 'chosen'
   const object = typeof value === 'object' ? value : { users: [] }
-  const { targets, error } = useShareTargets(choice === 'chosen')
+  const { targets, error } = useShareTargets(choice === 'chosen', loadTargets)
   const people = [...new Map(targets.users.map(person => [person.id, person])).values()]
   const selected = object.users.map(id => people.find(person => [person.id, person.email, person.name].some(identity => identity?.toLowerCase() === id.toLowerCase()))?.id || id)
   return (

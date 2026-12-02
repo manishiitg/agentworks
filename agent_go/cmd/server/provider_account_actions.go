@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"os"
@@ -455,11 +456,78 @@ func (api *StreamingAPI) handleProviderAccountSignOut(w http.ResponseWriter, r *
 		return
 	}
 	if !providerAccountManagedBy(target, caller, currentUserIsAdmin(r)) {
+		log.Printf("[PROVIDER_ACCOUNT] event=sign_out_refused account=%s person=%s reason=not_authorized", target.ID, caller)
 		if target.Server {
 			writeWorkflowPermissionDenied(w, "admin")
 		} else {
 			http.Error(w, "connection unavailable", http.StatusNotFound)
 		}
+		return
+	}
+	var input struct {
+		IncludeMacApp bool `json:"include_mac_app"`
+		ClearSavedKey bool `json:"clear_saved_key"`
+	}
+	if r.Body != nil {
+		_ = json.NewDecoder(io.LimitReader(r.Body, 8192)).Decode(&input)
+	}
+	if target.Server && (input.IncludeMacApp || input.ClearSavedKey) {
+		closed := api.closeSessionsOnProviderAccount(target.ID)
+		macAppStopped := false
+		if input.IncludeMacApp {
+			_ = os.Remove(lendFile(target.Provider))
+			companyProxy.signOut(target.Provider)
+			macAppStopped = true
+		}
+		keyCleared := false
+		if input.ClearSavedKey {
+			stored, loadErr := LoadProviderKeys(r.Context())
+			if loadErr != nil {
+				log.Printf("[PROVIDER_ACCOUNT] event=company_disconnect_failed provider=%s person=%s reason=load_keys_failed error=%v", target.Provider, caller, loadErr)
+				http.Error(w, "could not load saved provider keys", http.StatusInternalServerError)
+				return
+			}
+			if stored != nil && clearStoredProviderKey(stored, target.Provider) {
+				if saveErr := SaveProviderKeys(r.Context(), stored); saveErr != nil {
+					log.Printf("[PROVIDER_ACCOUNT] event=company_disconnect_failed provider=%s person=%s reason=save_keys_failed error=%v", target.Provider, caller, saveErr)
+					http.Error(w, "could not clear saved provider key", http.StatusInternalServerError)
+					return
+				}
+				keyCleared = true
+			}
+		}
+		cliSignedOut := false
+		if spec, ok := providerLogoutCommands[target.Provider]; ok {
+			canRun := true
+			if target.Provider == "cursor-cli" {
+				var cmdErr error
+				spec, cmdErr = cursorAccountCommand(r.Context(), "logout")
+				if cmdErr != nil {
+					canRun = false
+				}
+			}
+			if canRun {
+				if output, runErr := runProviderAccountCommand(r.Context(), target, spec, providerLogoutTimeout); runErr == nil {
+					cliSignedOut = true
+				} else if !macAppStopped && !keyCleared {
+					w.WriteHeader(http.StatusBadGateway)
+					_ = json.NewEncoder(w).Encode(map[string]string{"error": "sign-out failed: " + firstNonEmptyTrimmed(safeProviderText(output), runErr.Error())})
+					return
+				}
+			}
+		}
+		envManaged := serverAccountHasEnvKey(target.Provider)
+		status := checkProviderAccountStatus(r.Context(), target, false)
+		rememberProviderAccountStatus(target.ID, status)
+		log.Printf("[PROVIDER_ACCOUNT] event=company_disconnect provider=%s person=%s cli_signout=%t mac_app_stopped=%t key_cleared=%t env_managed=%t sessions_closed=%d",
+			target.Provider, caller, cliSignedOut, macAppStopped, keyCleared, envManaged, closed)
+		_ = json.NewEncoder(w).Encode(map[string]interface{}{
+			"signed_out":      true,
+			"mac_app_stopped": macAppStopped,
+			"key_cleared":     keyCleared,
+			"env_managed":     envManaged,
+			"status":          status,
+		})
 		return
 	}
 	if target.Record != nil && target.Record.AuthMethod == providerAuthServerLogin {
@@ -503,4 +571,43 @@ func (api *StreamingAPI) handleProviderAccountSignOut(w http.ResponseWriter, r *
 	status := checkProviderAccountStatus(r.Context(), target, false)
 	rememberProviderAccountStatus(target.ID, status)
 	_ = json.NewEncoder(w).Encode(map[string]interface{}{"signed_out": true, "status": status})
+}
+
+func clearStoredProviderKey(stored *StoredProviderKeys, provider string) bool {
+	if stored == nil {
+		return false
+	}
+	switch provider {
+	case "codex-cli":
+		if strings.TrimSpace(stored.CodexCLI) != "" {
+			stored.CodexCLI = ""
+			return true
+		}
+	case "cursor-cli":
+		if strings.TrimSpace(stored.CursorCLI) != "" {
+			stored.CursorCLI = ""
+			return true
+		}
+	case "pi-cli":
+		changed := false
+		if strings.TrimSpace(stored.PiCLI) != "" {
+			stored.PiCLI = ""
+			changed = true
+		}
+		if len(stored.PiProviderKeys) > 0 {
+			stored.PiProviderKeys = nil
+			changed = true
+		}
+		return changed
+	}
+	return false
+}
+
+func serverAccountHasEnvKey(provider string) bool {
+	for _, name := range serverAccountEnvNames[provider] {
+		if strings.TrimSpace(os.Getenv(name)) != "" {
+			return true
+		}
+	}
+	return false
 }
