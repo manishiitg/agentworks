@@ -271,7 +271,7 @@ func (api *StreamingAPI) handleWorkspaceGitAction(w http.ResponseWriter, r *http
 	case "worktree_jobs":
 		serveWorktreeJobsAction(w, r, claims, canonical, realBase)
 		return
-	case "version_history_init", "version_history_save", "version_history_restore", "version_history_settings", "version_history_backup_enable", "version_history_backup_sync":
+	case "version_history_init", "version_history_save", "version_history_restore", "version_history_undo_file", "version_history_settings", "version_history_backup_enable", "version_history_backup_sync":
 		serveVersionHistoryAction(w, r, canonical, realBase, req, claims)
 		return
 	}
