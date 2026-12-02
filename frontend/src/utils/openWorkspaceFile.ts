@@ -2,7 +2,6 @@ import { readWorkspaceDocument } from '../components/files/readBoundedDocument'
 import { isPagedTextFile, readLineOffset, readPreviewPage } from '../components/files/readPreviewPage'
 import { agentApi, workspaceApi } from '../services/api'
 import { useWorkspaceStore } from '../stores/useWorkspaceStore'
-import { isValidJSON } from './event-helpers'
 import { isCodeFile } from './codeFileLanguage'
 
 const CODE_FILE_FULL_BYTES = 2 * 1024 * 1024
@@ -13,14 +12,21 @@ export function isViewableBinaryFile(fileName: string): boolean {
   return VIEWABLE_BINARY_EXTENSIONS.has(fileName.split('.').pop()?.toLowerCase() || '')
 }
 
+// Each open gets a number; only the newest open may change the viewer, so a slow read of an earlier file can never
+// replace the file the person has since opened, or end its loading state.
+let latestOpen = 0
+
 /**
  * Load a workspace file (full workspace path) into the shared file viewer.
  * The one loader behind a tree click and a tab click. A line (from a
  * "Search in files" result) shows the file as saved, scrolled to that line.
+ * The viewer shows the file exactly as stored: no unescaping or reformatting.
  */
 export async function openWorkspaceFile(fullFilePath: string, line?: number): Promise<void> {
   const store = useWorkspaceStore.getState()
   const fileName = fullFilePath.split('/').pop() || fullFilePath
+  const open = ++latestOpen
+  const stale = () => open !== latestOpen || useWorkspaceStore.getState().selectedFile?.path !== fullFilePath
   try {
     store.setLoadingFileContent(true)
     store.setSelectedFile({ name: fileName, path: fullFilePath, ...(line ? { line } : {}) })
@@ -28,7 +34,7 @@ export async function openWorkspaceFile(fullFilePath: string, line?: number): Pr
     // Viewable binary files load as raw bytes so the viewer can render them.
     if (isViewableBinaryFile(fileName)) {
       const data = await readWorkspaceDocument(fullFilePath)
-      if (useWorkspaceStore.getState().selectedFile?.path !== fullFilePath) return
+      if (stale()) return
       store.setBinaryFileData(data)
       store.setFileContent('')
       store.setShowFileContent(true)
@@ -38,7 +44,7 @@ export async function openWorkspaceFile(fullFilePath: string, line?: number): Pr
 
     if (/\.ipynb$/i.test(fileName)) {
       const data = await readWorkspaceDocument(fullFilePath)
-      if (useWorkspaceStore.getState().selectedFile?.path !== fullFilePath) return
+      if (stale()) return
       store.setFileContent(new TextDecoder().decode(data))
       store.setShowFileContent(true)
       return
@@ -50,7 +56,7 @@ export async function openWorkspaceFile(fullFilePath: string, line?: number): Pr
     // load whole, so they open highlighted at the line. Anything bigger pages; at a line it pages from there.
     if (isPagedTextFile(fileName)) {
       const first = await readPreviewPage(fullFilePath)
-      if (useWorkspaceStore.getState().selectedFile?.path !== fullFilePath) return
+      if (stale()) return
       if (first.next >= first.total) {
         // Small files still use the normal text/CSV rendering and saved line offsets.
         store.setFileContent(first.text)
@@ -61,9 +67,9 @@ export async function openWorkspaceFile(fullFilePath: string, line?: number): Pr
         let page = first
         if (line && line > 1) {
           const offset = await readLineOffset(fullFilePath, line)
-          if (useWorkspaceStore.getState().selectedFile?.path !== fullFilePath) return
+          if (stale()) return
           if (offset > 0) page = { ...await readPreviewPage(fullFilePath, offset), startLine: line }
-          if (useWorkspaceStore.getState().selectedFile?.path !== fullFilePath) return
+          if (stale()) return
         }
         store.setSelectedFile({ name: fileName, path: fullFilePath, previewPage: page })
         store.setFileContent('')
@@ -74,6 +80,7 @@ export async function openWorkspaceFile(fullFilePath: string, line?: number): Pr
     }
 
     const response = await agentApi.getPlannerFileContent(fullFilePath)
+    if (stale()) return
     if (!response.success || !response.data) {
       store.setError(response.message || 'Failed to load file content')
       return
@@ -85,30 +92,16 @@ export async function openWorkspaceFile(fullFilePath: string, line?: number): Pr
       return
     }
 
+    // Images arrive as data URLs; everything else is the stored text, shown, copied and downloaded unchanged.
     const raw = response.data.content ?? ''
-    let content = typeof raw === 'string' ? raw : String(raw)
-    // Images arrive as data URLs; everything else may carry escaped newlines.
-    // Keep the saved text when opening at a line, so the line numbers match the search.
-    if (!line && !(response.data.is_image && content.startsWith('data:image/')) && content && !/\.py$/i.test(fullFilePath)) {
-      // Detect JSON before unescaping: the \\n replacement corrupts JSON strings.
-      const isJson = fullFilePath.toLowerCase().endsWith('.json') || isValidJSON(content)
-      if (isJson) {
-        try {
-          content = JSON.stringify(JSON.parse(content), null, 2)
-        } catch (parseError) {
-          console.warn('Failed to parse JSON file:', parseError)
-        }
-      } else {
-        content = content.replace(/\\n/g, '\n').replace(/\\t/g, '\t').replace(/\\r/g, '\r')
-      }
-    }
-    store.setFileContent(content)
+    store.setFileContent(typeof raw === 'string' ? raw : String(raw))
     store.setShowFileContent(true)
   } catch (err) {
+    if (stale()) return
     console.error('Failed to fetch file content:', err)
     store.setError(err instanceof Error ? err.message : 'Failed to fetch file content')
   } finally {
-    useWorkspaceStore.getState().setLoadingFileContent(false)
+    if (open === latestOpen) useWorkspaceStore.getState().setLoadingFileContent(false)
   }
 }
 
