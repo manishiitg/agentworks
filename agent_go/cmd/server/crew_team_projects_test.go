@@ -272,6 +272,14 @@ func TestCrewTeamOnlineProjectAgentReach(t *testing.T) {
 	if !listed {
 		t.Fatal("the maker's own online agent is missing from their directory, or not marked as theirs")
 	}
+	// ...and asking it goes through Team admission, not the server-chat checks that refused it ("conversation unavailable").
+	ann := &UserClaims{UserID: "ann"}
+	if !ownTeamAgentByPerson(ann, agentMessageEndpoint{TeamAgentID: ownID, UserID: "ann", Kind: triggerCallerCrew, ID: "srv"}) {
+		t.Fatal("the maker's ask to their own online agent skipped Team admission")
+	}
+	if ownTeamAgentByPerson(ann, agentMessageEndpoint{TeamAgentID: ownID, UserID: "ann", Kind: triggerCallerCrew, ID: "other"}) {
+		t.Fatal("a project that joined no Team was sent to Team admission")
+	}
 	if err := writeCrewTeamAgentFixture(team); err != nil {
 		t.Fatal(err)
 	}

@@ -71,11 +71,15 @@ func (api *StreamingAPI) externalMessagePeerForCaller(ctx context.Context, claim
 	return agentMessageEndpoint{}, fmt.Errorf("conversation unavailable or access denied")
 }
 
-// ownMacTeamAgentByPerson: the person themself (their website or app, not an attached agent) asking their own Team
-// agent on their Mac. Team admission decides it (own_source); the Mac shared-agent audience below is only for other
-// people, and refused the owner (Quick answer said "conversation unavailable").
-func ownMacTeamAgentByPerson(claims *UserClaims, peer agentMessageEndpoint) bool {
-	return peer.UserID == claims.UserID && (claims.AccessToken == nil || claims.AccessToken.BoundAgentID == "") && !IsLocalMode() && crewRelayTwin(peer.ID)
+// ownTeamAgentByPerson: the person themself (their website or app, not an attached agent) asking their own Team agent
+// that lives on their Mac (its relay twin) or in an online project that joined a Team. Team admission decides it
+// (own_source); the Mac shared-agent audience and the server-chat checks below refused the owner ("conversation
+// unavailable").
+func ownTeamAgentByPerson(claims *UserClaims, peer agentMessageEndpoint) bool {
+	if peer.UserID != claims.UserID || (claims.AccessToken != nil && claims.AccessToken.BoundAgentID != "") || IsLocalMode() {
+		return false
+	}
+	return crewRelayTwin(peer.ID) || peer.Kind == triggerCallerCrew && len(crewTeamsJoinedBy(peer.ID)) > 0
 }
 
 // This authority belongs to the original inbox, not to the connection's tools.
@@ -108,13 +112,18 @@ func messagePeerView(claims *UserClaims, send bool) *UserClaims {
 func (api *StreamingAPI) externalAuthorizeMessagePeer(ctx context.Context, claims *UserClaims, peer agentMessageEndpoint, send bool) error {
 	token := claims.AccessToken
 	denied := fmt.Errorf("conversation unavailable or access denied")
+	// Every refusal says why (once per change, since wakes recheck on every poll).
+	deny := func(reason string) error {
+		logOnChange("agent_msg_peer:"+claims.UserID+":"+peer.Kind+":"+peer.ID+":"+peer.TeamAgentID, "[AGENT_MSG] event=peer_authorize outcome=refused reason=%s user=%s kind=%s peer=%s team_agent=%s send=%t", reason, logUsernameForUserID(claims.UserID), peer.Kind, peer.ID, peer.TeamAgentID, send)
+		return denied
+	}
 	if peer.Kind == agentTeamPersonKind {
 		if teamPersonPeerAllowed(claims.UserID, peer) && namedAgentOperationAllowed(claims, send) {
 			return nil
 		}
-		return denied
+		return deny("team_person_not_allowed")
 	}
-	if peer.TeamAgentID != "" && (peer.UserID != claims.UserID || ownMacTeamAgentByPerson(claims, peer)) && namedAgentOperationAllowed(claims, send) {
+	if peer.TeamAgentID != "" && (peer.UserID != claims.UserID || ownTeamAgentByPerson(claims, peer)) && namedAgentOperationAllowed(claims, send) {
 		return crewTeamAdmitEndpoint(ctx, claims.UserID, peer)
 	}
 
@@ -124,18 +133,18 @@ func (api *StreamingAPI) externalAuthorizeMessagePeer(ctx context.Context, claim
 		if _, err := publishedAgentAuthorizationPeer(ctx, peer); err == nil && claims.UserID == peer.PublishedAsker && namedAgentOperationAllowed(claims, send) {
 			return nil
 		}
-		return denied
+		return deny("published_sender_not_allowed")
 	}
 	if peer.External {
 		if peer.UserID != claims.UserID && peer.ShareID != "" {
 			return api.externalAuthorizeSharedPeer(ctx, claims, peer, send)
 		}
 		if peer.UserID != claims.UserID || !namedAgentOperationAllowed(claims, send) {
-			return denied
+			return deny("external_other_person")
 		}
 		if peer.NamedAgentID != "" {
 			if _, err := namedAgentByID(ctx, peer.UserID, peer.NamedAgentID); err != nil {
-				return denied
+				return deny("named_agent_missing")
 			}
 		}
 		return nil
@@ -145,7 +154,7 @@ func (api *StreamingAPI) externalAuthorizeMessagePeer(ctx context.Context, claim
 	// and the attached connection carries messaging permissions, not general Crew tool permissions.
 	if peer.Kind == triggerCallerCrew && peer.ChatKey != "" && !strings.HasPrefix(peer.ChatKey, "messages:") && !IsLocalMode() && crewRelayTwin(peer.ID) {
 		if ownerOfCrewProjectID(peer.ID) != peer.UserID {
-			return denied
+			return deny("shared_mac_owner_mismatch")
 		}
 		tab := macSharedAgentTab(peer.ID, peer.ChatKey)
 		_, reason := macSharedAgentFor(peer.ID, tab, claims.UserID, peer.UserID)
@@ -179,7 +188,7 @@ func (api *StreamingAPI) externalAuthorizeMessagePeer(ctx context.Context, claim
 	token = claims.AccessToken
 	if peer.Kind == triggerCallerCrew && sharedCrewAgentPeer(ctx, claims.UserID, peer) {
 		if token != nil && !(token.Allows("crews:run") || !send && token.Allows("crews:read")) {
-			return denied
+			return deny("crew_operation_not_allowed")
 		}
 		if _, _, _, ok := api.externalCrewResolve(ctx, claims, peer.ID); ok {
 			return nil
@@ -189,41 +198,41 @@ func (api *StreamingAPI) externalAuthorizeMessagePeer(ctx context.Context, claim
 		crew, manifest, _, ok := api.externalCrewResolve(ctx, claims, peer.ID)
 		if ok && crew.OwnedByCaller {
 			if send && !externalCodeRunAllowed(claims) {
-				return denied
+				return deny("side_chat_run_not_allowed")
 			}
 			tab, found, e := crewTabForKey(ctx, claims.UserID, manifest.Product, peer.ChatKey, crew.Binding.WorkspacePath)
 			if e == nil && found && tab.OwnerID == peer.UserID && tab.Record.SessionID == peer.Session {
 				return nil
 			}
 		}
-		return denied
+		return deny("side_chat_tab_mismatch")
 	}
 	if peer.Kind == triggerCallerCrew {
 		if token != nil && !(token.Allows("crews:run") || !send && token.Allows("crews:read")) {
-			return denied
+			return deny("crew_operation_not_allowed")
 		}
 		crew, _, _, ok := api.externalCrewResolve(ctx, claims, peer.ID)
 		if !ok || normalizeTrackedWorkspacePath(agentProfileRuntimeWorkspace(crew.OwnerID, crew.Binding.WorkspacePath)) != normalizeTrackedWorkspacePath(peer.Path) {
-			return denied
+			return deny("crew_not_reachable")
 		}
 		return nil
 	}
 	if peer.Kind == triggerCallerWorkflow {
 		if strings.Contains(peer.ChatKey, codeChatSideMarker) {
 			if token != nil && (!token.AllowsWorkflow(peer.ID) || !token.Allows("builder:chat")) {
-				return denied
+				return deny("goal_chat_not_allowed")
 			}
 			if api.authorizeGoalMessageTab(ctx, peer) {
 				return nil
 			}
-			return denied
+			return deny("goal_tab_not_allowed")
 		}
 		if token != nil && (!token.AllowsWorkflow(peer.ID) || !(token.Allows("runs:execute") || !send && token.Allows("workflows:read"))) {
-			return denied
+			return deny("workflow_operation_not_allowed")
 		}
 		workflows, err := DiscoverWorkflowManifests(ctx)
 		if err != nil {
-			return denied
+			return deny("workflows_unavailable")
 		}
 		for _, workflow := range filterWorkflowManifestsForUser(claims, workflows) {
 			if workflow.Manifest != nil && workflow.Manifest.ID == peer.ID && (workflow.Manifest.Kind != "relay" || api.authorizeGoalMessageTab(ctx, peer)) && normalizeTrackedWorkspacePath(workflow.WorkspacePath) == normalizeTrackedWorkspacePath(peer.Path) {
@@ -231,7 +240,7 @@ func (api *StreamingAPI) externalAuthorizeMessagePeer(ctx context.Context, claim
 			}
 		}
 	}
-	return denied
+	return deny("no_matching_peer")
 }
 
 func (api *StreamingAPI) externalMessageTarget(ctx context.Context, claims *UserClaims, args map[string]any) (triggerTarget, error) {
