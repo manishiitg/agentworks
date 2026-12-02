@@ -288,6 +288,17 @@ func TestCrewTeamOnlineProjectAgentReach(t *testing.T) {
 	if got := onlineProjectTeamAgentID("carl", "srv", "srv"+codeChatSideMarker+"t2"); got != "" {
 		t.Fatalf("someone else's chat claimed the maker's online agent: %q", got)
 	}
+	// Live 2 Dec: the online project also had a Team record of its own (off), which hid the joined Team's row.
+	if err := writeCrewTeamAgentFixture(crewTeam{ProjectID: "srv", OwnerID: "bob", Agents: map[string]crewTeamRegisteredAgent{}}); err != nil {
+		t.Fatal(err)
+	}
+	chat := &codeChat{Key: "srv" + codeChatSideMarker + "t2"}
+	if got := messageCallerTeamAgentID("ann", triggerLinkCaller{Stamp: triggerCaller{Type: triggerCallerCrew, ID: "srv"}, Chat: chat}); got != ownID {
+		t.Fatalf("with the project's own Team record present, its chat is Team agent %q, want its row in the joined Team", got)
+	}
+	if dir, err := crewTeamDir("srv"); err != nil || os.RemoveAll(dir) != nil {
+		t.Fatal("could not remove the online project's own Team record")
+	}
 	if err := writeCrewTeamAgentFixture(team); err != nil {
 		t.Fatal(err)
 	}
