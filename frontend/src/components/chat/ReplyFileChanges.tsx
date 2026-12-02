@@ -19,10 +19,10 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '../ui/
 import { githubConnectionChanged } from '../../utils/githubConnectionEvents'
 import { useMobileViewport } from '../../hooks/useMobileViewport'
 import { TID } from '../../testids'
+import { useChatCheckouts } from '../../utils/chatChangedPaths'
+import { ChatCheckoutsList, chatCheckoutsLabel } from './ChatCheckoutsList'
 
 const ReplyFileViewer = lazy(() => import('../workspace/ReplyFileViewer').then(module => ({ default: module.ReplyFileViewer })))
-// Lazy: the Changes views import this card for their reply panel.
-const ChatFileReview = lazy(() => import('../workspace/ChatFileReview').then(module => ({ default: module.ChatFileReview })))
 
 type PullRequest = ReplyPullRequest
 type FileGroup = ReplyFileGroup
@@ -195,12 +195,9 @@ function ScopedFileChanges({ reference, panel, showFiles }: { reference: ReplyFi
     window.addEventListener(githubConnectionChanged, refresh)
     return () => window.removeEventListener(githubConnectionChanged, refresh)
   }, [])
-  // This reply, or everything the chat changed across its replies, in the same card (#5364, owner 2 Dec: one UI,
-  // nothing pinned above the message box). Whole chat opens the Changes views (This chat / This branch / Not committed) here.
-  const [range, setRange] = useState<'reply' | 'chat'>('reply')
-  const [chatOpen, setChatOpen] = useState(false)
-  const [chatTotals, setChatTotals] = useState<{ files: number; added: number; removed: number; replies: number } | null>(null)
-  const [chatTotalsFailed, setChatTotalsFailed] = useState(false)
+  // The card counts this reply; "This chat" lists the checkouts the chat edited in, with git's counts
+  // (owner, 2 Dec: git-first Changes, replacing the This reply | Whole chat switch).
+  const [checkoutsOpen, setCheckoutsOpen] = useState(false)
   const [undoCheckoutId, setUndoCheckoutId] = useState('')
   const [undo, setUndo] = useState<{ plan?: UndoPlan; busy?: boolean; done?: string; error?: string } | null>(null)
   const latest = !reference.latestSnapshotId || reference.latestSnapshotId === reference.snapshotId
@@ -224,15 +221,7 @@ function ScopedFileChanges({ reference, panel, showFiles }: { reference: ReplyFi
       .catch(() => { /* Only the actions every viewer gets. */ })
     return () => controller.abort()
   }, [reference.workspacePath, reference.snapshotId, reference.sessionId, hasSummary])
-  // Whole chat reverts every reply of the chat, newest first, in every checkout (#5364).
-  const undoParams = (op: string) => {
-    if (range === 'chat') {
-      const params: Record<string, string> = { ...paramsFor(reference), session_id: reference.sessionId, op, range: 'chat' }
-      delete params.checkout_id
-      return params
-    }
-    return { ...paramsFor(reference), session_id: reference.sessionId, op, ...(revertCheckoutId ? { checkout_id: revertCheckoutId } : {}) }
-  }
+  const undoParams = (op: string) => ({ ...paramsFor(reference), session_id: reference.sessionId, op, ...(revertCheckoutId ? { checkout_id: revertCheckoutId } : {}) })
   const undoCall = (method: 'get' | 'post', op: string) => method === 'get' ? api.get<{ undo: UndoPlan }>(endpoint, { params: undoParams(op) }) : api.post<{ undo: UndoPlan }>(endpoint, {}, { params: undoParams(op) })
   const startUndo = async () => {
     setUndo({ busy: true })
@@ -256,15 +245,6 @@ function ScopedFileChanges({ reference, panel, showFiles }: { reference: ReplyFi
       await sendWorkspacePaneMessageToChat({ tabId, message })
     } catch (cause) { setReviewError(cause instanceof Error ? cause.message : 'Could not send this to the chat. Try again.') }
   }
-  useEffect(() => {
-    if (range !== 'chat') return
-    const controller = new AbortController()
-    setChatTotalsFailed(false)
-    void api.get<ReviewResult>(endpoint, { params: { workspace_path: reference.workspacePath, session_id: reference.sessionId, op: 'snapshot_compare', baseline_snapshot_id: 'start' }, signal: controller.signal })
-      .then(({ data }) => { if (!controller.signal.aborted) setChatTotals({ files: data.total_changes ?? data.comparison?.changes.length ?? 0, added: data.summary?.added ?? 0, removed: data.summary?.removed ?? 0, replies: data.history.replies?.length ?? 0 }) })
-      .catch(() => { if (!controller.signal.aborted) setChatTotalsFailed(true) })
-    return () => controller.abort()
-  }, [range, reference.workspacePath, reference.sessionId, revision])
   // PR shortcuts load independently and never hold the compact toolbar or file list.
   // A reply saved without a summary loads its groups this way at once.
   // PR shortcuts are visible on the compact toolbar; details live in the Files panel.
@@ -326,8 +306,8 @@ function ScopedFileChanges({ reference, panel, showFiles }: { reference: ReplyFi
   // Put this turn's files back (with the server's preview of what is skipped); in the panel and under the card's diffs.
   // Under the card's diffs (inline) Revert is a link; in the panel it is a button.
   const undoControlsFor = (inline: boolean) => canEdit ? <>
-        {range === 'reply' && !reference.checkoutId && checkoutOptions.length > 1 && <select aria-label="Worktree to revert" value={revertCheckoutId} className={`${inline ? '' : 'mt-3 mr-2 '}max-w-full rounded border border-border bg-background px-2 py-1 text-xs`} onChange={event => { setUndoCheckoutId(event.target.value); setUndo(null) }}>{checkoutOptions.map(group => <option key={group.id} value={group.id}>{group.name}</option>)}</select>}
-        {undo === null && <button type="button" className={inline ? 'inline-flex items-center gap-1 underline hover:text-foreground [&_svg]:h-3 [&_svg]:w-3' : 'mt-3 inline-flex items-center gap-1.5 rounded-md border border-border px-2 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-foreground [&_svg]:h-3.5 [&_svg]:w-3.5'} onClick={() => void startUndo()} data-testid={range === 'chat' ? 'revert-whole-chat' : undefined}><Undo2 />{range === 'chat' ? "Revert this chat's changes" : 'Revert these changes'}</button>}
+        {!reference.checkoutId && checkoutOptions.length > 1 && <select aria-label="Worktree to revert" value={revertCheckoutId} className={`${inline ? '' : 'mt-3 mr-2 '}max-w-full rounded border border-border bg-background px-2 py-1 text-xs`} onChange={event => { setUndoCheckoutId(event.target.value); setUndo(null) }}>{checkoutOptions.map(group => <option key={group.id} value={group.id}>{group.name}</option>)}</select>}
+        {undo === null && <button type="button" className={inline ? 'inline-flex items-center gap-1 underline hover:text-foreground [&_svg]:h-3 [&_svg]:w-3' : 'mt-3 inline-flex items-center gap-1.5 rounded-md border border-border px-2 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-foreground [&_svg]:h-3.5 [&_svg]:w-3.5'} onClick={() => void startUndo()}><Undo2 />Revert these changes</button>}
         {undo && <div className={`${inline ? 'basis-full text-foreground ' : ''}mt-2 rounded border border-border p-2 text-xs`} role="group" aria-label="Revert these changes">
           {undo.busy && <span>Working…</span>}
           {undo.error && <p role="alert">{undo.error}</p>}
@@ -344,31 +324,25 @@ function ScopedFileChanges({ reference, panel, showFiles }: { reference: ReplyFi
           {(undo.done || undo.error) && <button type="button" className="mt-1 underline" onClick={() => setUndo(null)}>Close</button>}
         </div>}
   </> : null
-  // Whole chat is for your own chat open in a tab; shared viewers, Mac chats and project-history cards stay per reply.
-  const canWholeChat = !sharedViewer && !!chatTabId && !reference.historyScope
-  const wholeChat = canWholeChat && range === 'chat'
-  const rangeSwitch = canWholeChat ? <div role="group" aria-label="Which changes" className="inline-flex shrink-0 overflow-hidden rounded border border-border text-[11px]">
-    {(['reply', 'chat'] as const).map(value => <button key={value} type="button" aria-pressed={range === value} data-testid={`reply-range-${value}`}
-      title={value === 'reply' ? 'Files this reply changed' : 'Every file this chat changed, across all its replies'}
-      onClick={() => { setRange(value); setChatOpen(value === 'chat'); setUndo(null) }}
-      className={`whitespace-nowrap px-1.5 py-px ${range === value ? 'bg-muted font-medium text-foreground' : 'text-muted-foreground hover:text-foreground'}`}>{value === 'reply' ? 'This reply' : 'Whole chat'}</button>)}
-  </div> : null
+  // This chat's checkouts are for your own chat open in a tab; shared viewers, Mac chats and project-history cards keep the reply.
+  const canChatCheckouts = !sharedViewer && !!chatTabId && !reference.historyScope
+  const chatCheckouts = useChatCheckouts(reference.workspacePath, reference.sessionId, revision, canChatCheckouts && checkoutsOpen)
+  const chatLink = canChatCheckouts ? <button type="button" data-testid="reply-chat-checkouts-link" aria-expanded={checkoutsOpen}
+    title="The repositories and worktrees this chat changed files in, with what is not committed in each"
+    onClick={() => setCheckoutsOpen(value => !value)}
+    className="inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap rounded px-1 text-muted-foreground hover:bg-muted hover:text-foreground">{chatCheckoutsLabel(checkoutsOpen ? chatCheckouts : null)}<ChevronRight className={`h-3 w-3 transition-transform ${checkoutsOpen ? 'rotate-90' : ''}`} aria-hidden="true" /></button> : null
   // No card until at least one changed file is known (also while loading); a reply that changed nothing shows nothing.
   if (total === 0) return loadFailed ? <section className="my-2 rounded-md border border-border px-2.5 py-2 text-xs text-muted-foreground" aria-label="File changes unavailable">
     Saved file changes for this reply could not be loaded. <button type="button" className="underline hover:text-foreground" onClick={() => openChatFiles(reference.sessionId)}>Review chat changes</button>
   </section> : null
   if (!panel) return <TooltipProvider delayDuration={150}><section data-testid={TID.REPLY_FILE_CHANGES} data-files={String(total)} data-added={String(added)} data-removed={String(removed)} className="reply-file-toolbar my-2 rounded-md border border-border px-2.5 py-1 text-xs" aria-label="Project changes during this turn">
     <div className="flex min-w-0 items-center gap-2">
-      {wholeChat ? <button type="button" data-testid="reply-whole-chat-files" aria-label="Show every file this chat changed" aria-expanded={chatOpen} className="flex shrink-0 items-center gap-2 whitespace-nowrap text-left font-medium text-muted-foreground hover:text-foreground [&_svg]:h-3.5 [&_svg]:w-3.5" onClick={() => setChatOpen(value => !value)}>
-        <FileDiffIcon /><span>{chatTotals ? plural(chatTotals.files) : chatTotalsFailed ? 'Could not count' : 'Counting…'}</span>
-        {chatTotals && <span className="reply-toolbar-line-counts font-normal"><span className="text-diff-add">+{chatTotals.added}</span> <span className="text-diff-del">−{chatTotals.removed}</span></span>}
-        {chatTotals && chatTotals.replies > 1 && <span className="font-normal">from {chatTotals.replies} replies</span>}
-      </button> : <button type="button" aria-label={inlineDiffs ? `Show ${plural(total)} changed during this turn` : `Open ${plural(total)} changed during this turn`} className="flex shrink-0 items-center gap-2 whitespace-nowrap text-left font-medium text-muted-foreground hover:text-foreground [&_svg]:h-3.5 [&_svg]:w-3.5" aria-expanded={sharedViewer ? sharedOpen : inlineDiffs ? diffsOpen : undefined} onClick={() => sharedViewer ? setSharedOpen(value => !value) : inlineDiffs ? setDiffsOpen(value => !value) : openReplyChanges(reference)}>
+      <button type="button" aria-label={inlineDiffs ? `Show ${plural(total)} changed during this turn` : `Open ${plural(total)} changed during this turn`} className="flex shrink-0 items-center gap-2 whitespace-nowrap text-left font-medium text-muted-foreground hover:text-foreground [&_svg]:h-3.5 [&_svg]:w-3.5" aria-expanded={sharedViewer ? sharedOpen : inlineDiffs ? diffsOpen : undefined} onClick={() => sharedViewer ? setSharedOpen(value => !value) : inlineDiffs ? setDiffsOpen(value => !value) : openReplyChanges(reference)}>
         <FileDiffIcon /><span>{plural(total)}</span>
         <span className="reply-toolbar-line-counts font-normal"><span className="text-diff-add">+{added}</span> <span className="text-diff-del">−{removed}</span></span>
-      </button>}
+      </button>
       <div className="flex min-w-0 flex-1 items-center gap-2">
-      {wholeChat ? null : repoGroups.length > 1 ? checkoutSummary() : <>
+      {repoGroups.length > 1 ? checkoutSummary() : <>
       <div className="reply-toolbar-checkout-inline flex min-w-0 flex-1 items-center gap-2">
       {repoGroups.map(group => <div key={`${group.checkout_id || group.root}:${group.branch || ''}`} className="flex min-w-0 flex-1 items-center gap-1">
         <span className="inline-flex min-w-0 items-center gap-1 text-muted-foreground" title={`${group.root} · ${group.branch || ''}${group.working_tree === 'clean' ? ' · Working tree clean' : group.working_tree === 'dirty' ? ' · Uncommitted changes' : ''}`}><GitBranch className="h-3 w-3 shrink-0" /><span className="truncate">{group.name}{group.branch ? ` · ${group.branch}` : ''}</span></span>
@@ -380,20 +354,12 @@ function ScopedFileChanges({ reference, panel, showFiles }: { reference: ReplyFi
       {repoGroups.length > 0 && checkoutSummary(true)}
       </>}
       </div>
-      {rangeSwitch}
+      {chatLink}
       {actionButtons}
     </div>
     {reviewError && <p role="alert" className="mt-1 text-xs">{reviewError}</p>}
-    {wholeChat && chatOpen && chatTabId && <div className="mt-1 h-[min(70vh,640px)] overflow-hidden rounded border border-border" data-testid="reply-whole-chat-review">
-      <Suspense fallback={<p className="p-2 text-muted-foreground">Loading…</p>}>
-        <ChatFileReview inCard workspacePath={reference.workspacePath} sessionId={reference.sessionId} tabId={chatTabId} initialScope="chat" allChat onBrowse={() => setChatOpen(false)} onAsk={ask} />
-      </Suspense>
-    </div>}
-    {wholeChat && chatOpen && canEdit && <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-muted-foreground" data-testid="reply-whole-chat-revert">
-      {undoControlsFor(true)}
-      {undo === null && <span>Files other chats changed are left as they are.</span>}
-    </div>}
-    {!wholeChat && inlineDiffs && diffsOpen && chatTabId && <InlineFileDiffs reference={reference} groups={groups} tabId={chatTabId} undo={undoControlsFor(true)} others={others} />}
+    {canChatCheckouts && checkoutsOpen && <ChatCheckoutsList data={chatCheckouts} workspacePath={reference.workspacePath} sessionId={reference.sessionId} />}
+    {inlineDiffs && diffsOpen && chatTabId && <InlineFileDiffs reference={reference} groups={groups} tabId={chatTabId} undo={undoControlsFor(true)} others={others} />}
     {sharedViewer && sharedOpen && <div className="mt-2 rounded border border-border p-2" aria-label="Reply file names">
       {groups.map(group => <div key={`${group.kind}:${group.root}:${group.branch || ''}`} className="space-y-1">
         <p className="text-muted-foreground">{group.name}</p>

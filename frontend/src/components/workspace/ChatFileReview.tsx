@@ -36,7 +36,7 @@ const iconButton = 'rounded p-1 text-muted-foreground hover:bg-muted hover:text-
 type ReviewProps = { inCard?: boolean; projectHistory?: boolean; initialCheckoutId?: string; initialRepoRoot?: string; initialScope?: GitScope; initialHistoryTab?: 'unsaved' | 'history' | 'backup'; projectDisplayName?: string; developerToolsActive?: boolean; onSwitchDeveloperMode?: (mode: 'on' | 'off') => Promise<unknown>; toolbar?: ReactNode; reply?: ReplyFileChangesRef; allChat?: boolean; outsideGit?: boolean; workspacePath: string; sessionId: string; tabId: string; onBrowse: () => void; onAsk?: (message: string) => void | Promise<unknown> }
 
 /** Mounted with an account/server/chat key by its owner. A folder holding Git
- * repositories is reviewed with Git (This chat, Not committed or Branch), or
+ * repositories is reviewed with Git (Not committed or Branch), or
  * with simple Version history when turned on for a non-git project (#4941);
  * any other folder keeps "Changes in this chat" plus an opt-in Version history banner. */
 export function ChatFileReview(props: ReviewProps) {
@@ -204,10 +204,9 @@ function CheckoutFileReview(props: ReviewProps) {
     </button>
   ) : null
 
-  // The Changes tab always has the same bar (This chat · Not committed · Branch, Commit), owner 20 Nov.
+  // The Changes tab always has the same bar (Not committed · Branch, Commit); git decides (owner, 2 Dec).
   return repos.length && !props.outsideGit
-    ? <GitReview initialRepoRoot={props.initialRepoRoot} initialScope={props.initialScope} workspacePath={props.workspacePath} sessionId={props.sessionId} tabId={props.tabId} repos={repos} recentRepos={recentRepos} onRefresh={() => setRevision(value => value + 1)} onBrowse={props.onBrowse} onAsk={props.onAsk} onSwitchToSimpleHistory={switchToSimple}
-      renderChat={bar => <SnapshotReview {...props} allChat bar={bar} />} />
+    ? <GitReview initialRepoRoot={props.initialRepoRoot} initialScope={props.initialScope} workspacePath={props.workspacePath} sessionId={props.sessionId} tabId={props.tabId} repos={repos} recentRepos={recentRepos} onRefresh={() => setRevision(value => value + 1)} onBrowse={props.onBrowse} onAsk={props.onAsk} onSwitchToSimpleHistory={switchToSimple} />
     : <SnapshotReview
         {...props}
         headerExtra={vhHeaderToggle}

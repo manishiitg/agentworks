@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { PanelLeft, RefreshCw, Wrench } from 'lucide-react'
 import { ChangesCommit } from './ChangesCommit'
 import { chatFileDragProps } from '../../utils/chatFileDrag'
@@ -13,9 +13,9 @@ import type { DiffLineAnchor } from '../ui/DiffRenderer'
 import { selectDiffReviewBatch, useDiffReviewBatchStore } from '../../stores/useDiffReviewBatchStore'
 import { diffReviewBatchKey, type DiffReviewComment } from '../../utils/diffReviewBatch'
 import { DiffReviewBatchTray, FileCommentCountBadge } from './DiffReviewBatch'
-import { chatPathsInRepo, isChatPath, useChatChangedPaths } from '../../utils/chatChangedPaths'
+import { chatChangedPaths, chatPathsInRepo, isChatPath, useChatCheckouts } from '../../utils/chatChangedPaths'
 
-export type Scope = 'uncommitted' | 'branch' | 'chat'
+export type Scope = 'uncommitted' | 'branch'
 type Row = { repo: string; path: string; label: string; added?: number; removed?: number; binary?: boolean }
 /** Who a row's change is from, as far as this chat can tell (#5364). */
 type Source = 'chat' | 'other' | 'committed'
@@ -29,8 +29,9 @@ const iconButton = 'inline-flex h-6 w-6 items-center justify-center rounded text
 const select = 'max-w-44 rounded border border-border bg-background px-1.5 py-0.5 text-xs text-foreground'
 const uncommittedLabel: Record<GitChangedFile['status'], string> = { untracked: 'New', added: 'Added', deleted: 'Deleted', renamed: 'Renamed', conflict: 'Conflict', modified: '' }
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
-const scopeLabel: Record<Scope, string> = { uncommitted: 'Not committed', branch: 'This branch', chat: 'This chat' }
-const scopeTitle: Record<Scope, string> = { chat: 'Every file this chat changed, committed or not', uncommitted: 'Files not committed yet, as the Git row counts them', branch: 'What this branch adds, as its pull request shows it' }
+// Git decides what is shown (owner, 2 Dec: git-first Changes); this chat's files are tagged in both.
+const scopeLabel: Record<Scope, string> = { uncommitted: 'Not committed', branch: 'Branch' }
+const scopeTitle: Record<Scope, string> = { uncommitted: 'Files not committed yet, as the Git panel counts them', branch: 'What this branch adds on top of its base, as its pull request shows it' }
 
 function splitFilePath(path: string): { name: string; dir: string } {
   const clean = path.replace(/\/+$/, '')
@@ -43,12 +44,11 @@ function splitFilePath(path: string): { name: string; dir: string } {
  * latest commit. Branch / PR: what the branch adds on top of its base, as a pull
  * request shows it. Uses one compact toolbar and a collapsible side-by-side file rail
  * next to a full-height diff when wide. */
-export function GitReview({ workspacePath, sessionId, tabId, repos, recentRepos, onRefresh, onBrowse, onAsk, renderChat, initialRepoRoot, initialScope = 'uncommitted', onSwitchToSimpleHistory }: {
+export function GitReview({ workspacePath, sessionId, tabId, repos, recentRepos, onRefresh, onBrowse, onAsk, initialRepoRoot, initialScope = 'uncommitted', onSwitchToSimpleHistory }: {
   workspacePath: string; sessionId: string; tabId: string; repos: GitRepo[]; recentRepos: string[]; onRefresh: () => void; onBrowse: () => void; onAsk?: AskAgent
-  initialRepoRoot?: string; initialScope?: Scope; onSwitchToSimpleHistory?: () => void | Promise<void>; renderChat: (bar: ReactNode) => ReactNode
+  initialRepoRoot?: string; initialScope?: Scope; onSwitchToSimpleHistory?: () => void | Promise<void>
 }) {
-  // The Changes tab opens on Not committed, the same files the Git row counts (owner, 20 Nov: This chat also
-  // lists committed files); a reply card's Whole chat opens on This chat (#5364).
+  // The Changes tab opens on Not committed, the same files the Git panel counts.
   const [scope, setScope] = useState<Scope>(initialScope)
   const [repoRoot, setRepoRoot] = useState<string | null>(initialRepoRoot ?? null)
   const [base, setBase] = useState('')
@@ -59,8 +59,11 @@ export function GitReview({ workspacePath, sessionId, tabId, repos, recentRepos,
   const [railOpen, setRailOpen] = useState(true)
   const [error, setError] = useState('')
   const [revision, setRevision] = useState(0)
-  // This chat's files: tags in Not committed and This branch, and what Commit takes first.
-  const chatPaths = useChatChangedPaths(workspacePath, sessionId, revision)
+  // This chat's checkouts and files: tags in Not committed and Branch, what Commit takes first,
+  // and the checkouts listed first in the picker.
+  const chatCheckouts = useChatCheckouts(workspacePath, sessionId, revision)
+  const chatPaths = useMemo(() => chatChangedPaths(chatCheckouts), [chatCheckouts])
+  const chatRoots = new Set((chatCheckouts?.checkouts ?? []).map(item => item.root))
   const folder = workspacePath.split('/').filter(Boolean).pop() || 'Project'
   const repoName = (root: string) => root || folder
   // Server-provided grouping: a worktree names the repository it belongs to.
@@ -168,10 +171,16 @@ export function GitReview({ workspacePath, sessionId, tabId, repos, recentRepos,
       compare.pr ? `PR #${compare.pr.number}` : '',
       compare.unpushed ? `${plural(compare.unpushed, 'commit')} unpushed` : '',
     ].filter(Boolean).join(' · ')
+  // This chat's checkouts first, then the rest of the project's.
+  const checkoutOptions = (value: (item: GitRepo) => string) => {
+    const mine = repos.filter(item => chatRoots.has(item.root)), rest = repos.filter(item => !chatRoots.has(item.root))
+    const options = (items: GitRepo[]) => items.map(item => <option key={item.root} value={value(item)}>{checkoutLabel(item)}</option>)
+    return mine.length ? <><optgroup label="This chat">{options(mine)}</optgroup>{rest.length > 0 && <optgroup label="Other checkouts">{options(rest)}</optgroup>}</> : options(repos)
+  }
   const baseOptions = Array.from(new Set([compare?.base ?? '', ...branches].filter(Boolean)))
   const grouped = scope === 'uncommitted' && visibleRepos.length > 1
   const scopeSwitch = <div role="group" aria-label="What to review" className="flex overflow-hidden rounded border border-border bg-background text-xs">
-    {(['chat', 'branch', 'uncommitted'] as const).map(value => <button type="button" key={value} title={scopeTitle[value]} aria-pressed={scope === value} onClick={() => { setScope(value); setSelected(null) }}
+    {(['uncommitted', 'branch'] as const).map(value => <button type="button" key={value} title={scopeTitle[value]} aria-pressed={scope === value} onClick={() => { setScope(value); setSelected(null) }}
       className={`px-2 py-0.5 ${scope === value ? 'bg-muted font-medium text-foreground' : 'text-muted-foreground hover:text-foreground'}`}>{scopeLabel[value]}</button>)}
   </div>
   const commit = <ChangesCommit workspacePath={workspacePath} repo={commitRepo} onDone={refresh} onAsk={onAsk} chatPaths={commitRepo ? chatPathsInRepo(chatPaths, commitRepo.root) : null} />
@@ -186,27 +195,6 @@ export function GitReview({ workspacePath, sessionId, tabId, repos, recentRepos,
     return pending ? 'other' : 'committed'
   }
   const refreshButton = <button type="button" aria-label="Refresh changes" title="Refresh" onClick={refresh} className={iconButton}><RefreshCw className="h-3.5 w-3.5" aria-hidden="true" /></button>
-
-  if (scope === 'chat') {
-    return renderChat(
-      <div className="flex flex-wrap items-center gap-2 border-b border-border bg-card px-2.5 py-1.5">
-        {scopeSwitch}
-        {onSwitchToSimpleHistory && (
-        <button
-          type="button"
-          data-testid="git-back-to-simple-vh"
-          onClick={() => void onSwitchToSimpleHistory()}
-          className="inline-flex items-center gap-1 rounded border border-primary/35 bg-primary/10 px-1.5 py-0.5 text-[11px] font-medium text-primary hover:bg-primary/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-        >
-          Simple Backup &amp; history
-        </button>
-      )}
-      <div className="ml-auto flex items-center gap-2">
-          {commit}
-        </div>
-      </div>,
-    )
-  }
 
   const railToggle = rows.length > 0 ? (
     <button
@@ -228,12 +216,12 @@ export function GitReview({ workspacePath, sessionId, tabId, repos, recentRepos,
       {scope === 'uncommitted' && repos.length > 1 && (
         <select aria-label="Worktree" className={select} value={repoRoot === null ? '*' : `repo:${repoRoot}`} onChange={event => { setRepoRoot(event.target.value === '*' ? null : event.target.value.slice(5)); setBase(''); setSelected(null) }}>
           <option value="*">All worktrees</option>
-          {repos.map(item => <option key={item.root} value={`repo:${item.root}`}>{checkoutLabel(item)}</option>)}
+          {checkoutOptions(item => `repo:${item.root}`)}
         </select>
       )}
       {scope === 'branch' && <>
         <select aria-label="Worktree" title={checkoutLabel(repo)} value={repo.root} className="max-w-52 rounded border border-border bg-background px-1.5 py-0.5 text-xs text-foreground" onChange={event => { setRepoRoot(event.target.value); setBase(''); setSelected(null) }}>
-          {repos.map(item => <option key={item.root} value={item.root}>{checkoutLabel(item)}</option>)}
+          {checkoutOptions(item => item.root)}
         </select>
         {baseOptions.length > 0 && (
           <select aria-label="Compare with" value={compare?.base ?? base} className={select} onChange={event => { setBase(event.target.value); setSelected(null) }}>

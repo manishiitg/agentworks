@@ -86,7 +86,7 @@ func TestWorkspaceEditorAdmitsOnlyLocalOwnedProjectTargets(t *testing.T) {
 	if code, _ = call("alice", body, false); code != 400 {
 		t.Fatalf("command editor: %d", code)
 	}
-	// Show in Finder: only a folder inside the caller's own project.
+	// Show in Finder: only a folder (or a file's folder) inside the caller's own project.
 	reveal := map[string]any{"workspace_path": gitTestProject, "op": "reveal", "file": "app"}
 	if code, out = call("alice", reveal, false); code != 200 || out["launch"].(map[string]any)["reveal"] != repo {
 		t.Fatalf("reveal folder: %d %v", code, out)
@@ -94,7 +94,12 @@ func TestWorkspaceEditorAdmitsOnlyLocalOwnedProjectTargets(t *testing.T) {
 	if code, _ = call("bob", reveal, false); code != 403 {
 		t.Fatalf("reveal foreign project: %d", code)
 	}
-	for _, folder := range []string{"../escape", "/etc", "app/a.txt"} {
+	// A file shows the folder it is in.
+	reveal["file"] = "app/a.txt"
+	if code, out = call("alice", reveal, false); code != 200 || out["launch"].(map[string]any)["reveal"] != repo {
+		t.Fatalf("reveal file: %d %v", code, out)
+	}
+	for _, folder := range []string{"../escape", "/etc", "app/missing.txt"} {
 		reveal["file"] = folder
 		if code, _ = call("alice", reveal, false); code < 400 {
 			t.Fatalf("revealed %q", folder)

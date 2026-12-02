@@ -7,6 +7,7 @@ import { formatRelativeSeconds } from '../../utils/relativeTime'
 import { WorkspaceContextRow } from './WorkspaceContextCard'
 import { gitActionError, workspaceGitApi, type VersionHistoryStatus } from '../../services/workspaceGit'
 import { TID } from '../../testids'
+import { useChatCheckouts } from '../../utils/chatChangedPaths'
 
 const states = ['open', 'closed'] as const
 const DAY = 24 * 60 * 60
@@ -213,8 +214,10 @@ const formatHistoryTitle = (title?: string) => (
   title === 'Version history turned on' ? 'Backup & history turned on' : title
 )
 
-export function ChatChangesRow({ section, storageKey, onOpen, onTerminal, workspacePath, projectDisplayName, onAskAgent, github, onOpenFiles, onOpenVersionHistory, onRefresh, projectMode, gitActions }: {
+export function ChatChangesRow({ section, storageKey, onOpen, onTerminal, workspacePath, projectDisplayName, onAskAgent, github, onOpenFiles, onOpenVersionHistory, onRefresh, projectMode, gitActions, chatSessionId }: {
   section?: CrewPanelSection
+  /** The chat shown next to the panel: its checkouts are listed first, under "This chat". */
+  chatSessionId?: string
   storageKey: string
   onOpen: (repoRoot?: string, changed?: boolean) => void
   onTerminal?: () => void
@@ -235,6 +238,9 @@ export function ChatChangesRow({ section, storageKey, onOpen, onTerminal, worksp
   const [fileLimitOpen, setFileLimitOpen] = useState(false)
   const vh: VersionHistoryStatus | undefined = section?.version_history
   const developerMode = projectMode?.active === true
+  // Which checkouts this chat edited in (git-first Changes, owner 2 Dec); read only while the list is open.
+  const gitListOpen = state === 'open' && !!section?.rows.length
+  const chatCheckouts = useChatCheckouts(workspacePath || '', chatSessionId || '', section?.changed ?? 0, gitListOpen && !!chatSessionId)
 
   const runVhAction = async (kind: string, fn: () => Promise<void>, successText?: string) => {
     if (vhBusy) return
@@ -478,8 +484,8 @@ export function ChatChangesRow({ section, storageKey, onOpen, onTerminal, worksp
         {/* Line 1: name and its state; lines 2 and 3 use the full width so names and messages are not squeezed. */}
         <span className="flex min-w-0 items-baseline gap-2">
           <span className="min-w-0 flex-1 truncate text-xs font-medium">{rowLabel}</span>
-          {(repo.count || Boolean(repo.changed_files)) && <span title={[changedLabel(repo.changed_files, 'changed'), repo.count].filter(Boolean).join(' · ')} className="shrink-0 whitespace-nowrap text-[11px] text-muted-foreground">
-            {repo.changed_files ? <span className="font-medium text-amber-600 underline-offset-2 group-hover/repo:underline dark:text-amber-400">{changedLabel(repo.changed_files, 'changed')}</span> : null}
+          {(repo.count || Boolean(repo.changed_files)) && <span title={[repo.changed_files ? `${changedLabel(repo.changed_files, 'changed files')} not committed` : '', repo.count].filter(Boolean).join(' · ')} className="shrink-0 whitespace-nowrap text-[11px] text-muted-foreground">
+            {repo.changed_files ? <span className="font-mono font-medium tabular-nums text-amber-600 underline-offset-2 group-hover/repo:underline dark:text-amber-400">±{repo.changed_files}</span> : null}
             {repo.changed_files && repo.count ? ' · ' : ''}{repo.count}
           </span>}
         </span>
@@ -520,13 +526,25 @@ export function ChatChangesRow({ section, storageKey, onOpen, onTerminal, worksp
     </span>
   </div>
   const rows: ReactNode[] = []
-  const sorted = sortGitRows(section.rows)
-  sorted.forEach((repo, i) => {
-    if (repo.group && repo.group !== sorted[i - 1]?.group) {
-      rows.push(<p key={`group:${repo.group}`} className="flex items-center gap-2 px-1.5 pt-2 text-xs font-semibold"><GitBranch className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />{repo.group}</p>)
-    }
-    rows.push(repoRow(repo))
-  })
+  const heading = (key: string, text: string) => <p key={key} data-testid={`git-group-${key}`} className="px-1.5 pt-2 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">{text}</p>
+  const pushRows = (list: CrewPanelRow[], prefix: string) => {
+    const sorted = sortGitRows(list)
+    sorted.forEach((repo, i) => {
+      if (repo.group && repo.group !== sorted[i - 1]?.group) {
+        rows.push(<p key={`${prefix}group:${repo.group}`} className="flex items-center gap-2 px-1.5 pt-2 text-xs font-semibold"><GitBranch className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />{repo.group}</p>)
+      }
+      rows.push(repoRow(repo))
+    })
+  }
+  // This chat's checkouts first (the same ±N as the reply card's This chat list), then the rest.
+  const chatRoots = new Set((chatCheckouts?.checkouts ?? []).map(item => item.root))
+  const mine = section.rows.filter(repo => chatRoots.has(repo.path ?? repo.id))
+  if (mine.length) {
+    rows.push(heading('this-chat', 'This chat'))
+    pushRows(mine, 'mine:')
+    const rest = section.rows.filter(repo => !chatRoots.has(repo.path ?? repo.id))
+    if (rest.length) { rows.push(heading('other', 'Other checkouts')); pushRows(rest, 'other:') }
+  } else pushRows(section.rows, '')
   // The Git line shows or hides the list; its arrow only shows which. The changed count next to it opens the review.
   const detail = emptyDeveloperGit ? 'No repo' : (section.detail || (section.error ? 'Unavailable' : ''))
   const changed = changedLabel(section.changed, 'changed files')

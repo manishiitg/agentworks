@@ -201,6 +201,7 @@ export function WorkContextPanel({ workspacePath, projectDisplayName, projectId 
     projectDisplayName={projectDisplayName}
     onAskAgent={dashboardChatTarget ? message => sendWorkspacePaneMessageToChat({ ...dashboardChatTarget, message }).then(() => undefined) : undefined}
     section={section('changes')}
+    chatSessionId={reviewSessionId}
     storageKey={changesStorageKey}
     onTerminal={allowed('shell') ? () => onOpen('shell') : undefined}
     github={byId.has('mcp:github') && githubRow ? { connected: githubRow.connected === true, login: githubRow.login, orgs: githubRow.orgs, onOpen: () => openID('mcp:github') } : undefined}
