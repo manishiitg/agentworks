@@ -2,7 +2,9 @@ package handlers
 
 import (
 	"bufio"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -826,6 +828,11 @@ func GetDocument(c *gin.Context) {
 		// Text file - include content
 		contentStr = string(content)
 		encoding = "utf-8"
+	}
+	textSHA256 := ""
+	if isText && !isImage && !chatlog.IsConversationPath(filePath) {
+		sum := sha256.Sum256(content)
+		textSHA256 = hex.EncodeToString(sum[:])
 	} else {
 		// Binary file - expose metadata only. Raw bytes are available via
 		// download=true or the /raw endpoint.
@@ -840,6 +847,7 @@ func GetDocument(c *gin.Context) {
 		Size:     int64(len(content)),
 		MimeType: mimeType,
 		Encoding: encoding,
+		SHA256:   textSHA256,
 	}
 
 	// Opt-in last-modified: only set (and thus serialize, given omitempty) when
@@ -1072,6 +1080,26 @@ func UpdateDocument(c *gin.Context) {
 		return
 	}
 
+	// An edit names the version it started from; a save over a newer version (an agent or another tab wrote the
+	// file meanwhile) is refused, so the person keeps their draft instead of silently erasing the other change.
+	if want := strings.ToLower(strings.TrimSpace(req.ExpectedSHA256)); want != "" && !req.CreateOnly {
+		current, readErr := os.ReadFile(filePath)
+		sum := sha256.Sum256(current)
+		if readErr != nil || hex.EncodeToString(sum[:]) != want {
+			reason := "changed"
+			if os.IsNotExist(readErr) {
+				reason = "deleted"
+			}
+			log.Printf("[FILE_SAVE] event=refused reason=%s path=%q", reason, filePathParam)
+			c.JSON(http.StatusConflict, models.APIResponse[any]{
+				Success: false,
+				Message: "This file changed since you opened it",
+				Error:   reason,
+			})
+			return
+		}
+	}
+
 	// Check if file exists and create directory if needed
 	fileExists := true
 	if _, err := os.Stat(filePath); os.IsNotExist(err) {
@@ -1139,8 +1167,11 @@ func UpdateDocument(c *gin.Context) {
 	// Return user-relative path in the response
 	relativePath := filePathParam
 
+	// The saved version, so the next edit can name what it starts from.
+	savedSum := sha256.Sum256([]byte(*req.Content))
 	doc := models.Document{
 		FilePath: relativePath,
+		SHA256:   hex.EncodeToString(savedSum[:]),
 	}
 
 	// Determine appropriate message based on whether file was created or updated
@@ -2207,40 +2238,51 @@ func UploadFile(c *gin.Context) {
 		return
 	}
 
-	// Create full file path
-	fullFilePath := filepath.Join(folderPath, fileName)
-
-	// Validate full file path for security
-	if !utils.IsValidFilePath(fullFilePath, docsDir) {
+	// The whole file (at most maxFileSize) is read first, so a broken upload never leaves a cut-short file behind.
+	data, err := io.ReadAll(io.LimitReader(file, maxFileSize+1))
+	if err != nil || int64(len(data)) > maxFileSize {
 		c.JSON(http.StatusBadRequest, models.APIResponse[any]{
 			Success: false,
-			Message: "Invalid file path",
-			Error:   "File path contains invalid characters or attempts directory traversal",
+			Message: "Failed to read the uploaded file",
+			Error:   "The upload was interrupted or is larger than the allowed size",
 		})
 		return
 	}
-
-	// Create the file
-	dst, err := os.Create(fullFilePath)
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, models.APIResponse[any]{
-			Success: false,
-			Message: "Failed to create file",
-			Error:   err.Error(),
-		})
-		return
+	// An upload never replaces an existing file: when the name is taken it is saved as "name (1).ext", "name (2).ext"
+	// and so on (like a download folder), and the response names the file it actually wrote.
+	requestedName := fileName
+	var fullFilePath string
+	for attempt := 0; ; attempt++ {
+		if attempt > 0 {
+			ext := filepath.Ext(requestedName)
+			fileName = fmt.Sprintf("%s (%d)%s", strings.TrimSuffix(requestedName, ext), attempt, ext)
+		}
+		fullFilePath = filepath.Join(folderPath, fileName)
+		// Validate full file path for security
+		if !utils.IsValidFilePath(fullFilePath, docsDir) {
+			c.JSON(http.StatusBadRequest, models.APIResponse[any]{
+				Success: false,
+				Message: "Invalid file path",
+				Error:   "File path contains invalid characters or attempts directory traversal",
+			})
+			return
+		}
+		err = createFileAtomic(fullFilePath, data, 0644)
+		if err == nil {
+			break
+		}
+		if !errors.Is(err, os.ErrExist) || attempt >= 999 {
+			c.JSON(http.StatusInternalServerError, models.APIResponse[any]{
+				Success: false,
+				Message: "Failed to save file",
+				Error:   err.Error(),
+			})
+			return
+		}
 	}
-	defer dst.Close()
-
-	// Copy file content
-	fileSize, err := io.Copy(dst, file)
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, models.APIResponse[any]{
-			Success: false,
-			Message: "Failed to save file",
-			Error:   err.Error(),
-		})
-		return
+	fileSize := int64(len(data))
+	if fileName != requestedName {
+		log.Printf("[UPLOAD] event=kept_both user_id=%s folder=%q requested=%q saved_as=%q reason=name_taken", getUserID(c), req.FolderPath, requestedName, fileName)
 	}
 
 	log.Printf("[UPLOAD] user_id=%s folder=%q file=%q bytes=%d", getUserID(c), req.FolderPath, fileName, fileSize)

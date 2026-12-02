@@ -10,6 +10,44 @@ import {
   type WorkspaceScrollToFileDetail,
 } from '../utils/plannerFileTree'
 
+/** An unsaved edit of one file: the stored text and its sha256 the edit started from, and the person's draft. */
+export type FileDraft = { opened: string; sha256: string; draft: string; saving?: boolean; conflict?: boolean }
+
+const FILE_DRAFTS_KEY = 'agentworks.files.drafts'
+
+// Drafts are kept in this browser until saved or cancelled, so switching files, closing a tab, changing project or
+// reloading the page never loses an edit. (A page-close warning would silently block closing the desktop app.)
+function readFileDrafts(): Record<string, FileDraft> {
+  try {
+    const parsed = JSON.parse(globalThis.localStorage?.getItem(FILE_DRAFTS_KEY) || '{}') as Record<string, FileDraft>
+    const drafts: Record<string, FileDraft> = {}
+    for (const [path, value] of Object.entries(parsed)) {
+      if (value && typeof value.opened === 'string' && typeof value.draft === 'string' && typeof value.sha256 === 'string') {
+        drafts[path] = { opened: value.opened, sha256: value.sha256, draft: value.draft, conflict: !!value.conflict }
+      }
+    }
+    return drafts
+  } catch {
+    return {}
+  }
+}
+
+let fileDraftsTimer: ReturnType<typeof setTimeout> | undefined
+
+// Written shortly after typing stops, not on every key.
+function writeFileDrafts(drafts: Record<string, FileDraft>) {
+  clearTimeout(fileDraftsTimer)
+  fileDraftsTimer = setTimeout(() => storeFileDrafts(drafts), 400)
+}
+
+function storeFileDrafts(drafts: Record<string, FileDraft>) {
+  try {
+    const kept = Object.fromEntries(Object.entries(drafts).filter(([, value]) => value.draft !== value.opened).map(([path, value]) => [path, { opened: value.opened, sha256: value.sha256, draft: value.draft, conflict: !!value.conflict }]))
+    if (Object.keys(kept).length) globalThis.localStorage?.setItem(FILE_DRAFTS_KEY, JSON.stringify(kept))
+    else globalThis.localStorage?.removeItem(FILE_DRAFTS_KEY)
+  } catch { /* storage full or private window: the draft stays in memory */ }
+}
+
 interface WorkspaceState {
   // File Management
   files: PlannerFile[]
@@ -31,6 +69,9 @@ interface WorkspaceState {
   // Recently opened files, shown as viewer tabs (most recent last).
   openTabs: {name: string, path: string}[]
   closeTab: (path: string) => void
+  /** Unsaved edits by file path; null removes one (saved or cancelled). */
+  fileDrafts: Record<string, FileDraft>
+  setFileDraft: (path: string, draft: FileDraft | null) => void
   /** Drop tabs (and the open file) that belong to another workspace. */
   /** Closes tabs outside workspacePath; alsoKeep names other roots this Files view shows (a Crew's Workflow/ code). */
   pruneOpenTabs: (workspacePath: string, alsoKeep?: string[]) => void
@@ -179,6 +220,7 @@ const initialState = {
   searchQuery: '',
   selectedFile: null,
   openTabs: [],
+  fileDrafts: readFileDrafts(),
   fileContent: '',
   loadingFileContent: false,
   showFileContent: false,
@@ -321,6 +363,13 @@ export const useWorkspaceStore = create<WorkspaceState>()(
         return { selectedFile: file, openTabs: [...state.openTabs, file].slice(-MAX_OPEN_TABS) }
       }),
       closeTab: (path) => set(state => ({ openTabs: state.openTabs.filter(tab => tab.path !== path) })),
+      setFileDraft: (path, draft) => set(state => {
+        const fileDrafts = { ...state.fileDrafts }
+        if (draft) fileDrafts[path] = draft
+        else delete fileDrafts[path]
+        writeFileDrafts(fileDrafts)
+        return { fileDrafts }
+      }),
       pruneOpenTabs: (workspacePath, alsoKeep = []) => set(state => {
         const roots = [workspacePath, ...alsoKeep].map(root => root.replace(/^\/+|\/+$/g, '')).filter(Boolean)
         const inside = (path: string) => { const clean = path.replace(/^\/+/, ''); return roots.some(root => clean === root || clean.startsWith(`${root}/`)) }

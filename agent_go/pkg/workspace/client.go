@@ -768,16 +768,20 @@ func (c *Client) UploadBinary(ctx context.Context, folderPath, fileName string, 
 		return "", fmt.Errorf("upload HTTP %d: %s", resp.StatusCode, string(respBody))
 	}
 
+	// The workspace answers {"data":{"filename":...}}. The saved name differs from fileName when that name was
+	// taken (an upload never replaces an existing file), so the returned path uses the name actually saved, in the
+	// caller's own folder spelling.
 	var result struct {
-		FilePath string `json:"filepath"`
+		Data struct {
+			FileName string `json:"filename"`
+		} `json:"data"`
 	}
-	if err := json.Unmarshal(respBody, &result); err == nil && result.FilePath != "" {
-		noteWorkspaceFileWrite(result.FilePath)
-		return result.FilePath, nil
+	saved := fileName
+	if err := json.Unmarshal(respBody, &result); err == nil && result.Data.FileName != "" {
+		saved = result.Data.FileName
 	}
-	// Fallback: construct path manually
-	noteWorkspaceFileWrite(folderPath + "/" + fileName)
-	return folderPath + "/" + fileName, nil
+	noteWorkspaceFileWrite(folderPath + "/" + saved)
+	return folderPath + "/" + saved, nil
 }
 
 // DownloadFile downloads a file from the workspace and returns its raw bytes.

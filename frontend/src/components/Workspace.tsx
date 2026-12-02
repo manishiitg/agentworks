@@ -1596,7 +1596,12 @@ export default function Workspace({
 
       try {
         const commitMessage = uploadDialog.commitMessage || `Upload ${file.name}`
-        await wsFileApi.uploadFile(file, folderPath, commitMessage)
+        const response = await wsFileApi.uploadFile(file, folderPath, commitMessage)
+        // The server never replaces a file: a taken name is saved as "name (1).ext"; say so.
+        const savedAs = response?.data?.filename
+        if (typeof savedAs === 'string' && savedAs && savedAs !== file.name) {
+          useChatStore.getState().addToast(`${file.name} already existed here, so the upload was saved as ${savedAs}.`, 'info')
+        }
         results.push({ name: file.name, success: true })
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'Upload failed'

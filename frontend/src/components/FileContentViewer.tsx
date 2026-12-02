@@ -175,10 +175,11 @@ export function FileContentViewerBody({ headerAction, source, editable = false }
   const [contentCopied, setContentCopied] = useState(false)
   const [slackCopied, setSlackCopied] = useState(false)
   const [failedImagePath, setFailedImagePath] = useState<string | null>(null)
-  const [edit, setEdit] = useState<{ path: string; opened: string; draft: string; saving: boolean } | null>(null)
-  // Switching to another file ends an edit (an unsaved draft is dropped).
-  useEffect(() => { setEdit(null) }, [selectedFile?.path])
-  const editingHere = edit !== null && edit.path === selectedFile?.path ? edit : null
+  // An edit is the file's draft in the workspace store: it stays while the person opens other files, closes the tab,
+  // changes project or reloads, and the file reopens in Edit with it until it is saved or cancelled.
+  const draftHere = useWorkspaceStore(state => !source && selectedFile?.path ? state.fileDrafts[selectedFile.path] : undefined)
+  const setFileDraft = useWorkspaceStore(state => state.setFileDraft)
+  const editingHere = draftHere && selectedFile?.path ? { ...draftHere, path: selectedFile.path } : null
   // View mode reads a file once; read it again when an agent's turn ends or the window comes back,
   // so an agent's edit shows without reopening the file (#5223). Edit mode reads its own copy.
   useEffect(() => {
@@ -338,30 +339,33 @@ export function FileContentViewerBody({ headerAction, source, editable = false }
     const path = selectedFile.path
     try {
       const raw = await readRawFile(agentApi, path)
-      setEdit({ path, opened: raw, draft: raw, saving: false })
+      setFileDraft(path, { opened: raw.content, sha256: raw.sha256, draft: raw.content })
     } catch {
       addToast('Could not open this file for editing.', 'error')
     }
-  }, [selectedFile?.path, addToast])
+  }, [selectedFile?.path, addToast, setFileDraft])
 
   const saveEdit = useCallback(async () => {
+    const edit = editingHere
     if (!edit || edit.saving || edit.draft === edit.opened) return
-    setEdit({ ...edit, saving: true })
+    const { path, ...draft } = edit
+    setFileDraft(path, { ...draft, saving: true })
     try {
-      if (await saveEditedFile(agentApi, edit.path, edit.opened, edit.draft) === 'changed') {
-        addToast('This file changed since you opened it. Close the editor, reopen the file and make your edit again.', 'error')
-        setEdit({ ...edit, saving: false })
+      // After a refused save the person chose to keep their version: the next Save replaces the newer file.
+      if (await saveEditedFile(agentApi, path, draft.sha256, draft.draft, !!draft.conflict) === 'changed') {
+        addToast('This file changed since you opened it. Your edit is kept: Save again to replace the newer version, or Cancel to drop your edit.', 'error')
+        setFileDraft(path, { ...draft, saving: false, conflict: true })
         return
       }
-      setEdit(null)
-      await openWorkspaceFile(edit.path)
+      setFileDraft(path, null)
+      await openWorkspaceFile(path)
       addToast('Saved.', 'success')
     } catch (cause) {
       const status = (cause as { response?: { status?: number } })?.response?.status
       addToast(status === 403 ? 'You do not have permission to change this file.' : 'Could not save this file. Your edit is still here.', 'error')
-      setEdit(current => current && { ...current, saving: false })
+      setFileDraft(path, { ...draft, saving: false })
     }
-  }, [edit, addToast])
+  }, [editingHere, addToast, setFileDraft])
 
   const isMarkdownFile = selectedFilePathLower.endsWith('.md') || selectedFilePathLower.endsWith('.markdown')
   // PDF, video, and HTML surfaces fill the pane.
@@ -422,8 +426,8 @@ export function FileContentViewerBody({ headerAction, source, editable = false }
             <div className="flex items-center gap-0.5">
               {editingHere ? (
                 <>
-                  <button onClick={() => setEdit(null)} disabled={editingHere.saving} className={`${ICON_BUTTON_CLASS} px-2 text-xs disabled:opacity-50`}>Cancel</button>
-                  <button onClick={() => { void saveEdit() }} disabled={editingHere.saving || editingHere.draft === editingHere.opened} className="rounded-md bg-primary px-2 py-1 text-xs font-medium text-primary-foreground disabled:opacity-50">{editingHere.saving ? 'Saving…' : 'Save'}</button>
+                  <button onClick={() => setFileDraft(editingHere.path, null)} disabled={editingHere.saving} className={`${ICON_BUTTON_CLASS} px-2 text-xs disabled:opacity-50`}>Cancel</button>
+                  <button onClick={() => { void saveEdit() }} disabled={editingHere.saving || editingHere.draft === editingHere.opened} title={editingHere.conflict ? 'The file changed since you opened it; saving replaces that newer version' : undefined} className="rounded-md bg-primary px-2 py-1 text-xs font-medium text-primary-foreground disabled:opacity-50">{editingHere.saving ? 'Saving…' : editingHere.conflict ? 'Save anyway' : 'Save'}</button>
                 </>
               ) : canEdit && (
                 <button onClick={() => { void startEdit() }} className={ICON_BUTTON_CLASS} title="Edit file" aria-label="Edit file">
@@ -480,7 +484,7 @@ export function FileContentViewerBody({ headerAction, source, editable = false }
                       value={editingHere.draft}
                       filepath={editingHere.path}
                       readOnly={editingHere.saving}
-                      onChange={draft => setEdit(current => current && { ...current, draft })}
+                      onChange={draft => { const current = useWorkspaceStore.getState().fileDrafts[editingHere.path]; if (current) setFileDraft(editingHere.path, { ...current, draft }) }}
                       height="100%"
                     />
                   </Suspense>

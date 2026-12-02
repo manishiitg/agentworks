@@ -2094,9 +2094,11 @@ export const agentApi = {
     }
   },
 
-  updatePlannerFile: async (filepath: string, content: string, commitMessage?: string, options?: { createOnly?: boolean }) => {
-    const requestBody: { content: string; commit_message?: string; create_only?: boolean } = { content }
+  /** expectedSha256: the version the edit started from; the server refuses (409) when the file is no longer that version. */
+  updatePlannerFile: async (filepath: string, content: string, commitMessage?: string, options?: { createOnly?: boolean; expectedSha256?: string }) => {
+    const requestBody: { content: string; commit_message?: string; create_only?: boolean; expected_sha256?: string } = { content }
     if (options?.createOnly) requestBody.create_only = true
+    if (options?.expectedSha256) requestBody.expected_sha256 = options.expectedSha256
     if (commitMessage) {
       requestBody.commit_message = commitMessage
     }

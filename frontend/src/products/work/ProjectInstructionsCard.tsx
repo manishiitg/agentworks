@@ -18,6 +18,8 @@ export function ProjectInstructionsCard({ workspacePath, projectId, provider, mo
   const [files, setFiles] = useState<InstructionFile[]>([])
   const [folderError, setFolderError] = useState('')
   const [saved, setSaved] = useState('')
+  // The stored version the draft started from ('' when there was no file): a save over a newer one is refused.
+  const [version, setVersion] = useState('')
   const [draft, setDraft] = useState('')
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
@@ -30,12 +32,15 @@ export function ProjectInstructionsCard({ workspacePath, projectId, provider, mo
     agentApi.getPlannerFileContent(path).then(response => {
       if (cancelled) return
       const content = responseContent(response)?.content ?? ''
+      const sha256 = (response as { data?: { sha256?: unknown } })?.data?.sha256
+      setVersion(typeof sha256 === 'string' ? sha256 : '')
       setSaved(content)
       setDraft(content)
     }).catch((cause: unknown) => {
       if (cancelled) return
       const status = (cause as { response?: { status?: number } })?.response?.status
       if (status === 404) {
+        setVersion('')
         setSaved('')
         setDraft('')
       } else {
@@ -64,9 +69,15 @@ export function ProjectInstructionsCard({ workspacePath, projectId, provider, mo
     setSaving(true)
     setError('')
     try {
-      await agentApi.updatePlannerFile(path, draft, 'Update project instructions')
+      const result = await agentApi.updatePlannerFile(path, draft, 'Update project instructions', version ? { expectedSha256: version } : { createOnly: true })
+      const sha256 = (result as { data?: { sha256?: unknown } })?.data?.sha256
+      setVersion(typeof sha256 === 'string' ? sha256 : '')
       setSaved(draft)
     } catch (cause) {
+      if ((cause as { response?: { status?: number } })?.response?.status === 409) {
+        setError('The instructions changed since you opened them (an agent or another tab saved them). Copy your text, reload this page, then save again.')
+        return
+      }
       setError(cause instanceof Error ? cause.message : 'Could not save the project instructions.')
     } finally {
       setSaving(false)
