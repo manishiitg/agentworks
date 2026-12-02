@@ -2,7 +2,7 @@ import { trackTerminalContext, type TerminalContextSelection } from '../../utils
 import { captureChatContextDestination, isChatContextDestinationCurrent, requestTerminalContext, stageCapturedChatContext, type ChatContextDestination } from '../../utils/chatContextAttachment'
 import { WorkspacePanelActions } from '../../components/workspace/WorkspacePanelHeaderSlots'
 import { useProjectProduct } from './projectProduct'
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
 import { Terminal as XTerm } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import { SearchAddon } from '@xterm/addon-search'
@@ -10,7 +10,7 @@ import { Unicode11Addon } from '@xterm/addon-unicode11'
 import { WebLinksAddon } from '@xterm/addon-web-links'
 import { WebglAddon } from '@xterm/addon-webgl'
 import '@xterm/xterm/css/xterm.css'
-import { ChevronDown, ChevronUp, ClipboardPaste, Copy, Eraser, Loader2, Maximize2, Minimize2, Minus, MoreHorizontal, Palette, Plus, Power, RefreshCw, Search, Terminal as TerminalIcon, MessageSquarePlus, X } from 'lucide-react'
+import { ChevronDown, ChevronUp, ClipboardPaste, Copy, Eraser, Loader2, Maximize2, Minimize2, Minus, MoreHorizontal, Palette, Plus, Power, RefreshCw, Rows2, Search, Terminal as TerminalIcon, MessageSquarePlus, X } from 'lucide-react'
 import { APP_VERSION } from '../../version'
 import api, { getAuthToken, projectApiBase } from '../../services/api'
 import { useTheme } from '../../hooks/useTheme'
@@ -18,11 +18,16 @@ import { isTerminalPasteShortcut } from '../../utils/interactiveXterm'
 import { RAW_XTERM_FONT_FAMILY, RAW_XTERM_FONT_SIZE, RAW_XTERM_THEMES, SHELL_THEME_KEY, SHELL_THEME_LABELS, nextShellTheme, readShellTheme, shellTheme, type ShellThemeName } from './codeShellTheme'
 import {
   SHELL_FONT_SIZE_KEY,
+  SHELL_PANE_MIN_HEIGHT,
   SHELL_RECONNECT_ATTEMPTS,
+  addShellTab,
   clampShellFontSize,
+  closeShellPane,
   closeShellTab,
-  nextShellTab,
   readShellTabs,
+  resizeShellPanes,
+  shellTabIndex,
+  splitShellDown,
   shellShortcut,
   shellShortcutLabel,
   writeShellTabs,
@@ -57,64 +62,126 @@ const toolbarButton = 'inline-flex h-6 w-6 items-center justify-center rounded t
 // (see the decisions log, 2026-10-03). It looks like the coding-tool terminals (same theme and font) and adds the usual comforts:
 // clickable links, search (Ctrl/Cmd+F), copy and paste, font size, fullscreen, and a quiet reconnect. It keeps running while the panel
 // is closed and stops after 30 idle minutes, on Stop, or when the Code is deleted.
-// Any number of terminals per project, each its own shell (same sandbox, same home). The tab strip sits above the active one;
-// the others stay connected while hidden, so switching back keeps their output. The open tabs are remembered per Code.
+// Any number of terminals per project, each its own shell (same sandbox, same home). A tab holds one terminal or several stacked
+// top to bottom (Split down); the tab strip sits above the shown tab. Terminals in other tabs stay connected while hidden, so
+// switching back keeps their output. The open tabs, splits and their heights are remembered per Code in this browser.
 export function CodeShellPanel({ projectId, chatContextTabId }: { projectId: string; chatContextTabId?: string }) {
   const { profileId } = useProjectProduct()
   const [state, setState] = useState<ShellTabs>(() => readShellTabs(projectId, storage()))
   useEffect(() => { setState(readShellTabs(projectId, storage())) }, [projectId])
+  const stateRef = useRef(state); stateRef.current = state
   const update = useCallback((next: ShellTabs) => {
     setState(next)
     writeShellTabs(projectId, next, storage())
   }, [projectId])
-  const addTab = () => {
-    const free = nextShellTab(state.tabs)
-    update({ tabs: [...state.tabs, free].sort((a, b) => a - b), active: free })
+  // Closing a terminal ends its shell (and whatever it started); the others keep running.
+  const stopShells = (shells: number[]) => {
+    for (const shell of shells) void api.post(`/api/agent-profiles/${profileId}/projects/${encodeURIComponent(projectId)}/shell/stop${shell > 1 ? `?tab=${shell}` : ''}`).catch(() => undefined)
   }
-  const closeTab = (tab: number) => {
+  const shownIndex = Math.max(0, shellTabIndex(state, state.active))
+  const shown = state.tabs[shownIndex] ?? [state.active]
+  const closeTab = (index: number) => {
     if (state.tabs.length <= 1) return
-    update(closeShellTab(state, tab))
-    // Closing a tab ends its shell (and whatever it started); the others keep running.
-    void api.post(`/api/agent-profiles/${profileId}/projects/${encodeURIComponent(projectId)}/shell/stop${tab > 1 ? `?tab=${tab}` : ''}`).catch(() => undefined)
+    stopShells(state.tabs[index] ?? [])
+    update(closeShellTab(state, index))
   }
-  // Tab shortcuts typed in any terminal (new terminal, switch to 1..3).
+  const closePane = (shell: number) => {
+    const next = closeShellPane(state, shell)
+    if (next === state) return
+    stopShells([shell])
+    update(next)
+  }
+  const focusPane = (shell: number) => { if (stateRef.current.active !== shell) update({ ...stateRef.current, active: shell }) }
+  // Tab shortcuts typed in any terminal (new terminal, split down, switch to tab 1..3).
   const onTabAction = (action: ShellAction) => {
-    if (action === 'newTab') addTab()
-    const wanted = action === 'tab1' ? 1 : action === 'tab2' ? 2 : action === 'tab3' ? 3 : 0
-    if (wanted && state.tabs.includes(wanted)) update({ ...state, active: wanted })
+    if (action === 'newTab') update(addShellTab(state))
+    if (action === 'split') update(splitShellDown(state))
+    const wanted = action === 'tab1' ? 0 : action === 'tab2' ? 1 : action === 'tab3' ? 2 : -1
+    if (wanted >= 0 && state.tabs[wanted]) update({ ...state, active: state.tabs[wanted][0] })
+  }
+  // Dragging the line between two stacked terminals moves their heights; saved when the drag ends.
+  const paneRefs = useRef(new Map<number, HTMLDivElement>())
+  const startResize = (event: ReactPointerEvent<HTMLDivElement>, above: number, below: number) => {
+    const top = paneRefs.current.get(above), bottom = paneRefs.current.get(below)
+    if (!top || !bottom) return
+    event.preventDefault()
+    const handle = event.currentTarget
+    handle.setPointerCapture(event.pointerId)
+    const startY = event.clientY
+    const sizes = stateRef.current.sizes ?? {}
+    const weights: [number, number] = [sizes[above] ?? 1, sizes[below] ?? 1]
+    const heights: [number, number] = [top.getBoundingClientRect().height, bottom.getBoundingClientRect().height]
+    const move = (moveEvent: PointerEvent) => {
+      const [a, b] = resizeShellPanes(weights, heights, moveEvent.clientY - startY)
+      setState(current => ({ ...current, sizes: { ...current.sizes, [above]: a, [below]: b } }))
+    }
+    const end = () => {
+      handle.removeEventListener('pointermove', move)
+      handle.removeEventListener('pointerup', end)
+      handle.removeEventListener('pointercancel', end)
+      writeShellTabs(projectId, stateRef.current, storage())
+    }
+    handle.addEventListener('pointermove', move)
+    handle.addEventListener('pointerup', end)
+    handle.addEventListener('pointercancel', end)
   }
   const tabStrip = (
     <div className="flex min-w-0 items-center gap-0.5 overflow-x-auto" role="tablist" aria-label="Terminals">
-      {state.tabs.map(tab => {
-        const selected = tab === state.active
+      {state.tabs.map((group, index) => {
+        const selected = index === shownIndex
+        const label = `Terminal ${group.join(' | ')}`
         return (
-          <div key={tab} className={`group flex items-center rounded-md ${selected ? 'bg-muted text-foreground' : 'text-muted-foreground hover:bg-muted/60 hover:text-foreground'}`}>
-            <button type="button" role="tab" aria-selected={selected} onClick={() => update({ ...state, active: tab })} className="flex items-center gap-1 whitespace-nowrap px-2 py-0.5 font-medium" data-testid={`code-shell-tab-${tab}`}>
-              <TerminalIcon className="h-3 w-3" /> Terminal {tab}
+          <div key={group[0]} className={`group flex items-center rounded-md ${selected ? 'bg-muted text-foreground' : 'text-muted-foreground hover:bg-muted/60 hover:text-foreground'}`}>
+            <button type="button" role="tab" aria-selected={selected} onClick={() => update({ ...state, active: group[0] })} className="flex items-center gap-1 whitespace-nowrap px-2 py-0.5 font-medium" data-testid={`code-shell-tab-${group[0]}`}>
+              <TerminalIcon className="h-3 w-3" /> {label}
             </button>
             {state.tabs.length > 1 && (
-              <button type="button" onClick={() => closeTab(tab)} className="mr-1 rounded p-0.5 opacity-60 hover:bg-muted hover:opacity-100" title={`Close Terminal ${tab} (stops it)`} aria-label={`Close Terminal ${tab}`}>
+              <button type="button" onClick={() => closeTab(index)} className="mr-1 rounded p-0.5 opacity-60 hover:bg-muted hover:opacity-100" title={`Close ${label} (stops ${group.length > 1 ? 'them' : 'it'})`} aria-label={`Close ${label}`}>
                 <X className="h-3 w-3" />
               </button>
             )}
           </div>
         )
       })}
-      <button type="button" onClick={addTab} className={toolbarButton} title={`New terminal (${shellShortcutLabel('newTab', IS_MAC)})`} aria-label="New terminal" data-testid="code-shell-new-tab">
+      <button type="button" onClick={() => update(addShellTab(state))} className={toolbarButton} title={`New terminal (${shellShortcutLabel('newTab', IS_MAC)})`} aria-label="New terminal" data-testid="code-shell-new-tab">
         <Plus className="h-3.5 w-3.5" />
       </button>
     </div>
   )
-  return (
-    <>
-      {state.tabs.map(tab => (
-        <CodeShellTerminal key={`${projectId}:${tab}`} projectId={projectId} chatContextTabId={chatContextTabId} tab={tab} active={tab === state.active} tabStrip={tabStrip} onTabAction={onTabAction} />
-      ))}
-    </>
-  )
+  const split = shown.length > 1
+  // One flat list keyed by shell, so a terminal is never remounted (and reconnected) when tabs or splits around it change.
+  const children: ReactNode[] = []
+  state.tabs.forEach((group, index) => {
+    const visible = index === shownIndex
+    group.forEach((shell, position) => {
+      if (visible && position > 0) {
+        const above = group[position - 1]
+        children.push(
+          <div key={`line-${shell}`} role="separator" aria-orientation="horizontal" aria-label="Drag to resize the terminals" title="Drag to resize"
+            onPointerDown={event => startResize(event, above, shell)}
+            className="h-1 shrink-0 cursor-row-resize bg-border transition-colors hover:bg-primary" />,
+        )
+      }
+      children.push(
+        <div key={shell} ref={element => { if (element) paneRefs.current.set(shell, element); else paneRefs.current.delete(shell) }}
+          className={visible ? 'flex min-h-0 flex-col' : 'hidden'}
+          style={visible ? { flex: `${state.sizes?.[shell] ?? 1} 1 0px`, minHeight: split ? SHELL_PANE_MIN_HEIGHT : undefined } : undefined}
+          onFocusCapture={() => focusPane(shell)}>
+          <CodeShellTerminal projectId={projectId} chatContextTabId={chatContextTabId} tab={shell} active={visible}
+            focused={visible && shell === state.active} split={visible && split}
+            header={position === 0 ? tabStrip : <span className="flex min-w-0 items-center gap-1 whitespace-nowrap px-2 py-0.5 font-medium text-foreground"><TerminalIcon className="h-3 w-3" /> Terminal {shell}</span>}
+            onClose={visible && split ? () => closePane(shell) : undefined}
+            onTabAction={onTabAction} />
+        </div>,
+      )
+    })
+  })
+  return <div className="flex h-full min-h-0 flex-col">{children}</div>
 }
 
-function CodeShellTerminal({ projectId, chatContextTabId, tab, active, tabStrip, onTabAction }: { projectId: string; chatContextTabId?: string; tab: number; active: boolean; tabStrip: ReactNode; onTabAction: (action: ShellAction) => void }) {
+// One terminal. `active` means its tab is shown; `focused` means it has the keyboard (one of a split). In a split each terminal keeps
+// its actions on its own bar, with ✕ to close just that one.
+function CodeShellTerminal({ projectId, chatContextTabId, tab, active, focused, split, header, onClose, onTabAction }: { projectId: string; chatContextTabId?: string; tab: number; active: boolean; focused: boolean; split: boolean; header: ReactNode; onClose?: () => void; onTabAction: (action: ShellAction) => void }) {
   const { profileId } = useProjectProduct()
   const { theme } = useTheme()
   const [menuOpen, setMenuOpen] = useState(false)
@@ -127,6 +194,7 @@ function CodeShellTerminal({ projectId, chatContextTabId, tab, active, tabStrip,
   const destinationRef = useRef(chatContextTabId)
   destinationRef.current = chatContextTabId
   const activeRef = useRef(active); activeRef.current = active
+  const focusedRef = useRef(focused); focusedRef.current = focused
   useEffect(() => { contextRequest.current?.abort(); setContextPreview(undefined); setContextError('') }, [chatContextTabId, active, projectId])
   useEffect(() => () => contextRequest.current?.abort(), [])
   const previewContext = () => {
@@ -238,7 +306,8 @@ function CodeShellTerminal({ projectId, chatContextTabId, tab, active, tabStrip,
         clearContext()
         attemptRef.current = 0
         setState('connected')
-        term.focus()
+        // Only the terminal that has the keyboard takes it; the others in a split connect quietly.
+        if (focusedRef.current) term.focus()
         // The size may have changed while connecting.
         try { fit.fit() } catch { /* hidden pane */ }
       }
@@ -322,15 +391,15 @@ function CodeShellTerminal({ projectId, chatContextTabId, tab, active, tabStrip,
     }
   }, [projectId, tab, generation, profileId])
 
-  // A tab shown again is fitted to the space it now has (a hidden one has none) and takes the keyboard.
+  // A tab shown again is fitted to the space it now has (a hidden one has none); the terminal with the keyboard takes it.
   useEffect(() => {
     if (!active) return
     const frame = requestAnimationFrame(() => {
       try { fitRef.current?.fit() } catch { /* hidden pane */ }
-      termRef.current?.focus()
+      if (focused && !termRef.current?.textarea?.matches(':focus')) termRef.current?.focus()
     })
     return () => cancelAnimationFrame(frame)
-  }, [active])
+  }, [active, focused])
 
   // The colour scheme (and, for Classic, the app's light/dark switch) recolors the terminal in place.
   useEffect(() => {
@@ -437,9 +506,9 @@ function CodeShellTerminal({ projectId, chatContextTabId, tab, active, tabStrip,
 
   return (
     <div className={`${active ? 'flex' : 'hidden'} min-h-0 flex-col bg-background ${expanded ? 'fixed inset-0 z-50' : 'h-full'}`} data-testid="code-shell-panel" data-tab={tab}>
-      {/* One header: the terminals' tabs, this one's state, then its actions. */}
-      <div className="flex items-center gap-1.5 border-b border-border px-2 py-1 text-xs text-muted-foreground">
-        {tabStrip}
+      {/* One header: the terminals' tabs (or, lower in a split, this terminal's name), this one's state, then its actions. */}
+      <div className={`flex items-center gap-1.5 border-b border-border px-2 py-1 text-xs text-muted-foreground ${split && focused ? 'shadow-[inset_0_2px_0_hsl(var(--primary))]' : ''}`}>
+        {header}
         <span className="ml-1 flex shrink-0 items-center gap-1.5" aria-live="polite" title={`${statusLabel} · runs in this Code’s folder`}>
           <span className={`h-1.5 w-1.5 rounded-full ${dot}`} aria-hidden />
           {state === 'connecting' || state === 'reconnecting' ? <Loader2 className="h-3 w-3 animate-spin" aria-hidden /> : null}
@@ -454,7 +523,9 @@ function CodeShellTerminal({ projectId, chatContextTabId, tab, active, tabStrip,
           {contextError && <p role="alert" className="mt-2 text-xs text-destructive">{contextError}</p>}
           <div className="mt-3 flex justify-end gap-2"><button type="button" onClick={() => { contextRequest.current?.abort(); setContextPreview(undefined); setAddingContext(false) }} className="rounded px-3 py-1.5 text-xs hover:bg-muted">Cancel</button><button type="button" disabled={addingContext} onClick={() => void addContext()} className="rounded bg-primary px-3 py-1.5 text-xs text-primary-foreground disabled:opacity-40">{addingContext ? 'Adding…' : 'Add to chat'}</button></div>
         </div>}
-        <WorkspacePanelActions local={expanded || !active}>
+        {/* In a split every terminal keeps its actions on its own bar, so they never jump between bars as the keyboard moves. */}
+        <WorkspacePanelActions local={expanded || !active || split}>
+        <button type="button" className={toolbarButton} title={`Split down (${shellShortcutLabel('split', IS_MAC)})`} aria-label="Split down" onClick={() => runAction('split')} data-testid="code-shell-split"><Rows2 className="h-3.5 w-3.5" /></button>
         <button type="button" className={toolbarButton} title={`Search (${shellShortcutLabel('search', IS_MAC)})`} aria-label="Search the terminal" onClick={() => runAction('search')}><Search className="h-3.5 w-3.5" /></button>
         <div ref={menuRef} className="relative">
           <button type="button" className={toolbarButton} title="Terminal menu" aria-label="Terminal menu" aria-haspopup="menu" aria-expanded={menuOpen} onClick={() => setMenuOpen(open => !open)} data-testid="code-shell-menu">
@@ -478,6 +549,7 @@ function CodeShellTerminal({ projectId, chatContextTabId, tab, active, tabStrip,
               </button>
               {menuItem(expanded ? 'Exit full screen' : 'Full screen', 'fullscreen', expanded ? <Minimize2 className="h-3.5 w-3.5" /> : <Maximize2 className="h-3.5 w-3.5" />)}
               <div className="my-1 h-px bg-border" />
+              {menuItem('Split down', 'split', <Rows2 className="h-3.5 w-3.5" />)}
               {menuItem('New terminal', 'newTab', <TerminalIcon className="h-3.5 w-3.5" />)}
               <p className="px-2 pb-1 pt-0.5 text-[10px] text-muted-foreground">Switch terminals: {shellShortcutLabel('tab1', IS_MAC)}…{shellShortcutLabel('tab3', IS_MAC).slice(-1)} · text size {fontSize}</p>
             </div>
@@ -492,6 +564,9 @@ function CodeShellTerminal({ projectId, chatContextTabId, tab, active, tabStrip,
           <button type="button" onClick={() => { void stop() }} title="Stop the terminal and everything it started" className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 hover:bg-muted hover:text-foreground">
             <Power className="h-3 w-3" /> Stop
           </button>
+        )}
+        {onClose && (
+          <button type="button" className={toolbarButton} onClick={onClose} title={`Close Terminal ${tab} (stops it)`} aria-label={`Close Terminal ${tab}`} data-testid={`code-shell-close-${tab}`}><X className="h-3.5 w-3.5" /></button>
         )}
         </WorkspacePanelActions>
       </div>
