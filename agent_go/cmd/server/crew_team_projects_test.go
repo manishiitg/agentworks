@@ -256,6 +256,25 @@ func TestCrewTeamOnlineProjectAgentReach(t *testing.T) {
 	if crewTeamSourceRowAdmits(team, "bob", row) {
 		t.Fatal("a maker outside the Team was admitted to their online agent through the Team")
 	}
+	// #5310: the maker's Mac learns that agent's network address from the directory, marked as theirs.
+	ownID := crewTeamAgentIDPrefix + "00000000-0000-4000-8000-000000000002"
+	withOwn := team
+	withOwn.Agents = map[string]crewTeamRegisteredAgent{id: row, ownID: {ID: ownID, OwnerID: annMade, Tab: "t2", ChatKey: "srv" + codeChatSideMarker + "t2", Name: "Helper", Place: "server", Rule: crewTeamDefaultRule()}}
+	if err := writeCrewTeamAgentFixture(withOwn); err != nil {
+		t.Fatal(err)
+	}
+	listed := false
+	for _, item := range crewTeamBridgeDirectoryItems(t.Context(), "ann") {
+		if item["target"] == crewTeamAgentBridgeAddress(annMade, ownID) {
+			listed = item["yours"] == true
+		}
+	}
+	if !listed {
+		t.Fatal("the maker's own online agent is missing from their directory, or not marked as theirs")
+	}
+	if err := writeCrewTeamAgentFixture(team); err != nil {
+		t.Fatal(err)
+	}
 	if found, ok := crewTeamOfAgent("srv", id); !ok || found.ProjectID != "mac" {
 		t.Fatal("the online project's chat did not find the Team that registered its agent")
 	}
