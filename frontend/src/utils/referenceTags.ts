@@ -1,7 +1,7 @@
-// Typed `#` reference tags for workflows, Crews, and reachable agents.
+// Typed `#` reference tags for projects, workflows, and reachable agents.
 //
 // A bare `#Name` reads like a Slack channel to the agent, so the composer
-// inserts `#crew:<label>`, `#workflow:<label>`, or `#agent:<label>` and sends
+// inserts `#project:<label>`, `#workflow:<label>`, or `#agent:<label>` and sends
 // the structured reference so the server can authorize and list it cleanly.
 
 export type ReferenceKind = 'crew' | 'workflow' | 'agent'
@@ -31,12 +31,18 @@ export function referenceKind(item: Pick<ReferenceContextItem, 'presetId'>): Ref
 }
 
 export function referenceTag(item: Pick<ReferenceContextItem, 'presetId' | 'label'>): string {
-  return `#${referenceKind(item)}:${item.label}`
+  const kind = referenceKind(item)
+  const prefix = kind === 'crew' ? 'project' : kind
+  return `#${prefix}:${item.label}`
 }
 
-// Tags this reference may appear as in the composer text: the typed tag and
-// the legacy bare `#label` from drafts written before typed tags.
+// Tags this reference may appear as in the composer text: the typed tag, the
+// legacy `#crew:<label>` form, and the legacy bare `#label` from older drafts.
 export function referenceTagForms(item: Pick<ReferenceContextItem, 'presetId' | 'label'>): string[] {
+  const kind = referenceKind(item)
+  if (kind === 'crew') {
+    return [`#project:${item.label}`, `#crew:${item.label}`, `#${item.label}`]
+  }
   return [referenceTag(item), `#${item.label}`]
 }
 
