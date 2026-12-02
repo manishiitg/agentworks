@@ -291,7 +291,7 @@ export function SidebarCrewAgents({ projectId, popup = false, reordering = false
         {folded && children.length > 0 && <span className="flex shrink-0 items-center gap-1 text-[11px] text-muted-foreground">{below(agent).length} fork{below(agent).length > 1 ? 's' : ''}<FoldedMarks agents={below(agent)} /></span>}
         {children.length > 0 && <button type="button" aria-label={`${folded ? 'Show' : 'Hide'} forks of ${agent.name}`} aria-expanded={!folded} onClick={() => toggleFold(foldKey)} className={chevronCell}>{foldArrow(!folded)}</button>}
       </div>
-      {!folded && children.length > 0 && <div className="pl-3">{children.map(child => tree(child, depth + 1))}</div>}
+      {!folded && children.length > 0 && <div className="ml-2 border-l border-border pl-1">{children.map(child => tree(child, depth + 1))}</div>}
     </div>
   }
   const dropZone = (id: string, drop: (key: string) => void) => ({
@@ -606,7 +606,7 @@ export function SidebarAgentLayout<T>({ projectId, rows: all, keyOf, forkedFromO
         {folded && children.length > 0 && <span className="shrink-0 text-[11px] text-muted-foreground">{below(row).length} fork{below(row).length > 1 ? 's' : ''}</span>}
         {children.length > 0 && <button type="button" aria-label={`${folded ? 'Show' : 'Hide'} forks`} aria-expanded={!folded} onClick={() => toggleFold(foldKey)} className={chevronCell}>{foldArrow(!folded)}</button>}
       </div>
-      {!folded && children.length > 0 && <div className="pl-3">{children.map(tree)}</div>}
+      {!folded && children.length > 0 && <div className="ml-2 border-l border-border pl-1">{children.map(tree)}</div>}
     </div>
   }
   const groupOf = (row: T) => groups[keyOf(row)]
