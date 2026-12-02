@@ -1865,6 +1865,11 @@ func (api *StreamingAPI) registerAgentMessagingTools(registrar definitionToolReg
 				for _, record := range records {
 					if record.SessionID == sessionID {
 						key = record.ConversationKey
+						// The other side sees this chat by its own name, not the project's (an online project's agent
+						// answered as the project name).
+						if title := strings.TrimSpace(record.Title); title != "" {
+							c.Label = title
+						}
 						break
 					}
 				}
