@@ -92,8 +92,12 @@ export const SecondOpinionPanel: React.FC<{
     if (!view) return
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented) return
+      // Esc in the composer or any other field is not meant for this panel,
+      // and a review still running is never stopped by a stray Esc.
+      const target = event.target as HTMLElement | null
+      if (target?.closest('input, textarea, select, [contenteditable="true"]')) return
       if (view.kind === 'picker') closeReviewPicker(tabId)
-      else dismissSecondOpinion(tabId, view.item.id)
+      else if (view.item.status !== 'starting' && view.item.status !== 'reviewing') dismissSecondOpinion(tabId, view.item.id)
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)

@@ -74,11 +74,6 @@ export function ReplyFileViewer({
   const updateComment = useDiffReviewBatchStore((s) => s.updateComment)
   const removeComment = useDiffReviewBatchStore((s) => s.removeComment)
 
-  const fileComments = useMemo(
-    () => batch.comments.filter((c) => c.filePath === displayPath),
-    [batch.comments, displayPath],
-  )
-
   const params = useMemo(
     () => ({
       workspace_path: reference.workspacePath,
@@ -89,6 +84,18 @@ export function ReplyFileViewer({
       ...(change.key ? { change_key: change.key } : {}),
     }),
     [reference.workspacePath, reference.sessionId, reference.snapshotId, query, change.path, change.key],
+  )
+  const effectiveScope = scopeLabel || (diffSource ? 'not committed yet' : 'changes in this chat')
+  // A comment belongs to the diff it was written on: same scope and repo, and
+  // for saved chat comparisons the same turn. Otherwise a Branch comment showed
+  // up in Not committed (or on another turn) at the same line number.
+  const viewKey = diffSource
+    ? `${repoRoot ?? ''}|${effectiveScope}`
+    : `${effectiveScope}|${reference.snapshotId ?? ''}|${query?.baseline_snapshot_id ?? ''}|${query?.through_snapshot_id ?? ''}|${query?.history_scope ?? ''}|${query?.checkout_id ?? ''}`
+
+  const fileComments = useMemo(
+    () => batch.comments.filter((c) => c.filePath === displayPath && (!c.viewKey || c.viewKey === viewKey)),
+    [batch.comments, displayPath, viewKey],
   )
 
   useEffect(() => {
@@ -164,7 +171,8 @@ export function ReplyFileViewer({
     return {
       filePath: displayPath,
       repoRoot,
-      scopeLabel: scopeLabel || (diffSource ? 'not committed yet' : 'changes in this chat'),
+      scopeLabel: effectiveScope,
+      viewKey,
       side: inlineDraft.side,
       startLine: inlineDraft.startLine,
       endLine: inlineDraft.endLine,
