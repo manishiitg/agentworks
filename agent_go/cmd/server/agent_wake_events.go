@@ -183,7 +183,8 @@ func (api *StreamingAPI) handleAgentWakeEvents(w http.ResponseWriter, r *http.Re
 					}
 					appPresence[a.ID] = stream
 					recordNamedAgentActivity(r.Context(), a.ID, a.Attachment.ID, true)
-					log.Printf("[AGENTBRIDGE] event=presence_started agent=%s attachment=%s reason=current_open_tab", a.ID, a.Attachment.ID)
+					// Every reconnect of the app's event stream starts each open tab again; log a start once per attachment.
+					logOnChange("presence_started|"+a.ID, "[AGENTBRIDGE] event=presence_started agent=%s attachment=%s reason=current_open_tab", a.ID, a.Attachment.ID)
 				}
 			}
 			for id, stream := range appPresence {
