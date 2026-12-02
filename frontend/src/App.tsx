@@ -5,7 +5,7 @@ import LlmModalHost from './components/topbar/LlmModalHost'
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 // Code is a second product definition over the same project surface.
 import { useShallow } from "zustand/react/shallow";
-import { useEffect, useCallback, useContext, useRef, useState, lazy, Suspense } from "react";
+import { useEffect, useContext, useRef, useState, lazy, Suspense } from "react";
 import { APP_PRODUCT_OPEN_EVENT, useProjectsPage } from './utils/appNavigation'
 import { useBotsPageStore } from './products/work/bots/botsPageStore'
 import { useCommandDialogStore } from './stores/useCommandDialogStore'
@@ -15,19 +15,17 @@ import { ThemeProvider } from "./contexts/ThemeContext.tsx";
 import { NativeSetupNotice } from "./components/NativeSetupNotice";
 import { UpdateProgressToast } from "./components/UpdateProgressToast";
 import { GlobalHumanFeedbackPrompt } from "./components/GlobalHumanFeedbackPrompt";
-import { resetSessionId } from "./services/api";
 import { AuthWrapper } from "./components/AuthWrapper";
 import { Loader2 } from "lucide-react";
 import { ProductTopBar, ProductTopBarMain } from './components/workspace/ProductTopBar'
 import { ModePresetBar } from "./components/ModePresetBar";
-import { useAppStore, useMCPStore, useGlobalPresetStore, useWorkflowStore, useChatStore } from "./stores";
+import { useAppStore, useMCPStore, useGlobalPresetStore, useChatStore } from "./stores";
 import { useModeStore } from "./stores/useModeStore";
 import { useProductSurfaceStore } from "./stores/useProductSurfaceStore";
 import { useAuthStore } from "./stores/useAuthStore";
 import { deploymentDefaultProductSurface, enabledProductSurfaces, isEnabledProductSurface, intersectAllowedProductSurfaces } from "./products/productSurfaceConfig";
 import { loadWorkSurface, loadGatewaySurface, loadKnowledgebaseSurface, loadBullpenSurface } from './products/productSurfacePreload';
 import { useLLMStore } from "./stores/useLLMStore";
-import { useWorkflowTabRestore } from "./hooks/useWorkflowTabRestore";
 import { useLLMDefaults } from "./hooks/useLLMDefaults";
 import { ProductSurfaceSwitcher } from './components/ProductSurfaceSwitcher';
 import "./App.css";
@@ -58,9 +56,6 @@ const WorkSurface = lazy(() => loadWorkSurface().then(module => ({ default: modu
 const GatewaySurface = lazy(() => loadGatewaySurface().then(module => ({ default: module.GatewaySurface })))
 const KnowledgebaseSurface = lazy(() => loadKnowledgebaseSurface().then(module => ({ default: module.KnowledgebaseSurface })))
 const BullpenSurface = lazy(() => loadBullpenSurface().then(module => ({ default: module.BullpenSurface })))
-// The workflow workspace is the largest surface in the app; it loads as its
-// own chunk (warmed while idle below) instead of riding in the eager entry.
-const WorkflowLayout = lazy(() => import('./components/workflow/WorkflowLayout'))
 
 const FileSurfaceFallback = () => (
   <div className="flex h-full min-h-40 items-center justify-center text-muted-foreground">
@@ -137,18 +132,6 @@ function AppWorkspace() {
   const mcpAccount = useAuthStore(state => state.isAuthenticated ? state.user?.id : undefined)
   useEffect(() => { if (mcpAccount) void useMCPStore.getState().refreshTools() }, [mcpAccount])
 
-  // Warm the workspace layout chunk while idle so the first workspace paint
-  // does not wait on it; the lazy import above fetches on demand regardless.
-  useEffect(() => {
-    const warm = () => { void import('./components/workflow/WorkflowLayout').catch(() => {}) }
-    if (typeof window.requestIdleCallback === 'function') {
-      const idle = window.requestIdleCallback(warm, { timeout: 1500 })
-      return () => window.cancelIdleCallback(idle)
-    }
-    const timer = window.setTimeout(warm, 1500)
-    return () => window.clearTimeout(timer)
-  }, [])
-
   // A dedicated deployment is an allowlist, not a visual preference. Correct
   // persisted desktop selections before rendering so a stale product
   // choice cannot expose a product disabled on this host -- or, now,
@@ -176,12 +159,10 @@ function AppWorkspace() {
 
   // App Store subscriptions for workspace and chat
   const {
-    setSelectedPresetId,
     setWorkspaceMinimizedForLayout,
     showSchedulesOverview,
     adminPage
   } = useAppStore(useShallow(state => ({
-    setSelectedPresetId: state.setSelectedPresetId,
     setWorkspaceMinimizedForLayout: state.setWorkspaceMinimizedForLayout,
     showSchedulesOverview: state.showSchedulesOverview,
     adminPage: state.adminPage,
@@ -565,10 +546,6 @@ function AppWorkspace() {
     return () => { delete window.apiLog }
   }, [])
 
-  const clearActivePreset = useGlobalPresetStore(state => state.clearActivePreset)
-  const applyPreset = useGlobalPresetStore(state => state.applyPreset)
-  const getActivePreset = useGlobalPresetStore(state => state.getActivePreset)
-
   const hasInitializedRef = useRef(false)
 
   // Initialize stores on mount
@@ -585,15 +562,6 @@ function AppWorkspace() {
     useGlobalPresetStore.getState().refreshPresets()
   }, [])
 
-  // Legacy standalone workflow phases are only needed on the agentworks surface.
-  useEffect(() => {
-    if (productSurface !== 'agentworks') return
-    useWorkflowStore.getState().loadPhases()
-  }, [productSurface])
-
-  // AgentWorks has two product surfaces: Automations and Activity. The
-  // former profile-less Chat landing was removed; product-owned chats render
-  // outside this shell and continue to use their own agent profiles.
   useEffect(() => {
     if (dashboardsOpen || productSurface !== 'agentworks') return
     if (!hasCompletedInitialSetup || selectedModeCategory !== 'workflow') {
@@ -601,95 +569,6 @@ function AppWorkspace() {
       completeInitialSetup()
     }
   }, [completeInitialSetup, hasCompletedInitialSetup, productSurface, selectedModeCategory, setModeCategory, dashboardsOpen])
-
-  useWorkflowTabRestore(!dashboardsOpen && hasCompletedInitialSetup, productSurface, selectedModeCategory)
-
-  // Restore active presets after stores are initialized
-  const hasRestoredPresetRef = useRef(false)
-  useEffect(() => {
-    // AgentWorks only restores automation presets. Product chats own their
-    // profile configuration and never use the removed generic-chat preset.
-    if (!dashboardsOpen && (productSurface === 'agentworks') && hasCompletedInitialSetup && selectedModeCategory === 'workflow') {
-      // Add a small delay to ensure stores are fully initialized
-      const timer = setTimeout(() => {
-        const activePreset = getActivePreset(selectedModeCategory)
-        if (activePreset) {
-          hasRestoredPresetRef.current = true
-          const result = applyPreset(activePreset.id, selectedModeCategory)
-          if (!result.success) {
-            console.error('[APP] Failed to restore preset:', result.error)
-          }
-        }
-        // For workflow mode with no preset found, don't mark as restored — retry below
-      }, 500) // 500ms delay to ensure stores are ready
-
-      return () => clearTimeout(timer)
-    }
-  }, [hasCompletedInitialSetup, selectedModeCategory, productSurface, getActivePreset, applyPreset, dashboardsOpen])
-
-  // Retry preset restoration for workflow mode after presets finish loading from manifests
-  // The 500ms timer above may fire before refreshPresets() completes
-  const workflowPresetsForRestore = useGlobalPresetStore(state => state.workflowPresets)
-  useEffect(() => {
-    if (dashboardsOpen || hasRestoredPresetRef.current) return
-    if (!hasCompletedInitialSetup || selectedModeCategory !== 'workflow') return
-    if (workflowPresetsForRestore.length === 0) return // Presets not loaded yet
-
-    const activePreset = getActivePreset('workflow')
-    if (activePreset) {
-      hasRestoredPresetRef.current = true
-      applyPreset(activePreset.id, 'workflow')
-    }
-  }, [hasCompletedInitialSetup, selectedModeCategory, workflowPresetsForRestore, getActivePreset, applyPreset, dashboardsOpen])
-
-
-  // Start new chat function
-  const startNewChat = useCallback(() => {
-    // Preserve active preset for workflow mode, clear for other modes
-    if (selectedModeCategory === 'workflow') {
-      // For workflow mode, preserve the active preset
-      const { getActivePreset } = useGlobalPresetStore.getState()
-      const activePreset = getActivePreset(selectedModeCategory)
-      if (activePreset) {
-        // Keep the preset selected, just clear the filter
-        setSelectedPresetId(null) // Clear filter but keep preset active
-        // Don't clear the activePresetId in global store for these modes
-        // The preset will be re-applied after chat state is reset
-      } else {
-        // No preset selected, clear everything
-        setSelectedPresetId(null)
-        clearActivePreset(selectedModeCategory)
-      }
-    } else {
-      // For other modes (chat, multi-agent), clear preset state as before
-      setSelectedPresetId(null); // Clear selected preset filter
-      if (selectedModeCategory) {
-        clearActivePreset(selectedModeCategory); // Also clear in global store
-      }
-    }
-    
-    // Reset the global session ID to force generation of a new one
-    resetSessionId();
-    
-    // Clear the requiresNewChat flag after successful new chat initialization
-    useAppStore.getState().clearRequiresNewChat();
-    
-    // Re-apply active preset for workflow mode after chat reset
-    if (selectedModeCategory === 'workflow') {
-      const { getActivePreset } = useGlobalPresetStore.getState()
-      const activePreset = getActivePreset(selectedModeCategory)
-      if (activePreset) {
-        // Use setTimeout to ensure chat state reset is complete before applying preset
-        setTimeout(() => {
-          const result = applyPreset(activePreset.id, selectedModeCategory)
-          if (!result.success) {
-            console.error('[NEW_CHAT] Failed to re-apply preset:', result.error)
-          }
-        }, 100)
-      }
-    }
-  }, [setSelectedPresetId, clearActivePreset, selectedModeCategory, applyPreset]);
-
 
   useEffect(() => {
     if (showSchedulesOverview) {
@@ -790,10 +669,7 @@ function AppWorkspace() {
                 <LlmModalHost />
                 <div className={!showProviders && !showSchedulesOverview && !adminPage ? 'h-full' : 'hidden'}>
                   <Suspense fallback={<FileSurfaceFallback />}>
-                    <WorkflowLayout
-                      className="h-full"
-                      onNewChat={startNewChat}
-                    />
+                    <ProjectsDirectory />
                   </Suspense>
                 </div>
             </div>

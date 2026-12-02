@@ -49,7 +49,6 @@ import { takeBackEarlyCancelOnServer, type EarlyCancelTarget } from '../utils/ea
 import { TerminalEventTranscript } from './TerminalEventTranscript'
 import { followTranscriptLatest, transcriptReadingKey } from './useTranscriptScroll'
 import { CHAT_SCROLL_TO_BOTTOM_EVENT, SettledScroll } from '../utils/chatScrollRequest'
-import { WorkflowModeHandler, type WorkflowModeHandlerRef } from './workflow'
 import { useWorkflowStore } from '../stores/useWorkflowStore'
 import { useAppStore, useLLMStore, useMCPStore, useChatStore, useGlobalPresetStore } from '../stores'
 import { useModeStore } from '../stores/useModeStore'
@@ -90,7 +89,6 @@ import {
 } from '../utils/workflowSessionSubscription'
 import { activateTab } from '../utils/activateTab'
 import { TeamAgentWatchingStatus } from './chat/TeamAgentWatchingStatus'
-import { selectWorkflowPreset } from '../utils/workflowNavigation'
 import { buildCleanConversationItems } from '../utils/cleanConversation'
 import { coalesceNativeHelperActivity } from '../utils/nativeHelperActivity'
 import { ChatAgentsStrip, useChatHelpers } from './chat/ChatAgents'
@@ -577,8 +575,7 @@ const ChatAreaInner = forwardRef((props: ChatAreaProps, ref: ForwardedRef<ChatAr
   // independently of the last mode selected in the surrounding workspace.
   const boundModeCategory = useChatStore(state => tabId ? state.chatTabs[tabId]?.metadata?.mode : undefined)
   const selectedModeCategory = boundModeCategory ?? workspaceModeCategory
-  const { applyPreset, clearActivePreset, currentPresetServers } = useGlobalPresetStore(useShallow(state => ({
-    applyPreset: state.applyPreset,
+  const { clearActivePreset, currentPresetServers } = useGlobalPresetStore(useShallow(state => ({
     clearActivePreset: state.clearActivePreset,
     currentPresetServers: state.currentPresetServers
   })))
@@ -1257,9 +1254,6 @@ const ChatAreaInner = forwardRef((props: ChatAreaProps, ref: ForwardedRef<ChatAr
     return () => { list.removeEventListener('scroll', onScroll); set(false) }
   }, [])
 
-  // Add ref for workflow mode handler
-  const workflowModeHandlerRef = useRef<WorkflowModeHandlerRef>(null)
-
   // Track processed completion events to avoid stopping on old ones
   const processedCompletionEventsRef = useRef<Set<string>>(new Set())
   // Sessions with a sent message the server has not acknowledged yet. Until
@@ -1468,55 +1462,6 @@ const ChatAreaInner = forwardRef((props: ChatAreaProps, ref: ForwardedRef<ChatAr
   // Tab events are automatically loaded via tabEvents useMemo
 
   // Deprecated: totalEventsRef useEffect removed
-
-  // Workflow preset handlers
-  const handleWorkflowPresetSelected = useCallback(async (presetId: string, presetContent: string) => {
-    // Apply the preset using the global preset store
-    // File context is now preset-specific (from preset.selectedFolder), no need to clear
-    selectWorkflowPreset(presetId)
-    setCurrentWorkflowQueryId(presetId) // Store the preset query ID for workflow approval
-
-    try {
-      // Ensure phases are loaded and get them from store
-      const workflowStore = useWorkflowStore.getState()
-      if (!workflowStore.phasesInitialized) {
-        await workflowStore.loadPhases()
-      }
-      const phases = workflowStore.phases
-      const phaseIds = phases.map(p => p.id)
-      const defaultPhase = workflowStore.getDefaultPhase()
-
-      // Check if workflow already exists for this preset
-      const workflowStatus = await agentApi.getWorkflowStatus(presetId)
-
-      if (workflowStatus.success && workflowStatus.workflow) {
-        const workflow = workflowStatus.workflow
-        const status = workflow.workflow_status
-
-        // Set the workflow phase based on the database status
-        // Use the status if it's a valid phase ID, otherwise use default (first phase)
-        if (status && phaseIds.includes(status)) {
-          setCurrentWorkflowPhase(status)
-        } else {
-          // Default to first phase if status is invalid or not found
-          setCurrentWorkflowPhase(defaultPhase)
-        }
-
-        // Use presetContent directly (this is the objective from preset query)
-        setCurrentQuery(presetContent)
-      } else {
-        // No workflow exists, proceed with default phase
-        setCurrentWorkflowPhase(defaultPhase)
-        setCurrentQuery(presetContent)
-      }
-    } catch (error) {
-      logger.error('ChatArea', 'Error checking workflow status:', error)
-      // Fallback to default phase on error
-      const defaultPhase = useWorkflowStore.getState().getDefaultPhase()
-      setCurrentWorkflowPhase(defaultPhase)
-      setCurrentQuery(presetContent)
-    }
-  }, [setCurrentQuery, applyPreset, setCurrentWorkflowPhase, setCurrentWorkflowQueryId])
 
   // Clear workflow state when starting a new chat
   const clearWorkflowState = useCallback(() => {
@@ -3446,9 +3391,7 @@ const ChatAreaInner = forwardRef((props: ChatAreaProps, ref: ForwardedRef<ChatAr
 
   // Refresh workflow presets function
   const refreshWorkflowPresets = useCallback(async () => {
-    if (workflowModeHandlerRef.current) {
-      await workflowModeHandlerRef.current.refreshPresets()
-    }
+    await useGlobalPresetStore.getState().refreshPresets()
   }, [])
 
   // Expose methods to parent component
@@ -3645,11 +3588,7 @@ const ChatAreaInner = forwardRef((props: ChatAreaProps, ref: ForwardedRef<ChatAr
             onSubmitQuery={(query) => submitQueryWithQuery(query)}
           />
         ) : selectedModeCategory === 'workflow' ? (
-          <WorkflowModeHandler
-            ref={workflowModeHandlerRef}
-            onPresetSelected={handleWorkflowPresetSelected}
-            onWorkflowPhaseChange={setCurrentWorkflowPhase}
-          >
+          <>
             {/* restoring — reconnectWorkflowTabs is replaying events. A
                 read-only run view (scheduled/bot run) that never receives
                 content — its session is gone from the backend's in-memory
@@ -3713,7 +3652,7 @@ const ChatAreaInner = forwardRef((props: ChatAreaProps, ref: ForwardedRef<ChatAr
             {visibleWorkflowSurface === 'landing' && (
               workflowLandingContent ?? null
             )}
-          </WorkflowModeHandler>
+          </>
         ) : (
           <>
             {/* restoring — a previous multi-agent session is loading/replaying. */}
