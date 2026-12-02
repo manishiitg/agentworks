@@ -261,7 +261,7 @@ func (api *StreamingAPI) handleBrowserExtensionConnect(w http.ResponseWriter, r 
 				if profile == "workflow" {
 					name = firstNonEmptyTrimmed(manifest.Label, name)
 				} else {
-					name = firstNonEmptyTrimmed(manifest.Identity.Name, manifest.Title, manifest.Label, name)
+					name = firstNonEmptyTrimmed(manifest.Title, manifest.Label, name)
 				}
 			}
 		}

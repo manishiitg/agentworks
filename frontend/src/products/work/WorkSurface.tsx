@@ -351,7 +351,7 @@ function useWorkSessions(product: ProjectProductConfig) {
   }, [loading, missingSelectedId, refresh])
 
   const create = useCallback(async (title: string, description: string, icon?: string, runsOn?: RunsOnSelection, rootPath?: string, firstMessage?: string, connection?: string) => {
-    const session = await createWorkSession(title, description, icon, product, runsOn, rootPath, firstMessage, connection)
+    const session = await createWorkSession(title, description, product, runsOn, rootPath, firstMessage, connection)
     if (runsOn?.provider) rememberRunsOn(product.profileId, runsOn.provider)
     // A folder that already has a project returns that project (one folder, one project): list it once.
     updateSessions((current) => [session, ...current.filter(item => !(item.product === session.product && item.id === session.id))])
@@ -578,8 +578,6 @@ export function useWorkChatTab(
           agentProfileFilesPath: target.filesPath,
           agentProfileProjectId: target.id,
           agentProfileProjectTitle: target.title,
-          agentProfileProjectIcon: target.identity?.icon,
-          agentProfileIdentityName: target.identity?.name,
           agentProfileChatContract: 'profile-v1',
           agentProfileBuilder: false,
           agentProfileIsDefaultAgent: conversation.is_default_agent === true,
@@ -659,8 +657,6 @@ export function useWorkChatTab(
       agentProfileWorkspace: session.workspacePath,
       agentProfileFilesPath: session.filesPath,
       agentProfileProjectTitle: session.title,
-      agentProfileProjectIcon: session.identity?.icon,
-      agentProfileIdentityName: session.identity?.name,
     }
     if (Object.entries(metadata).some(([key, value]) => tab.metadata?.[key as keyof typeof tab.metadata] !== value)) {
       useChatStore.getState().setTabMetadata(tab.tabId, metadata)
@@ -766,8 +762,6 @@ function workProjectChatSeed(session: WorkSession, profileId: string) {
       agentProfileFilesPath: session.filesPath,
       agentProfileProjectId: session.id,
       agentProfileProjectTitle: session.title,
-      agentProfileProjectIcon: session.identity?.icon,
-      agentProfileIdentityName: session.identity?.name,
       agentProfileChatContract: 'profile-v1' as const,
       agentProfileBuilder: false,
       ...(runtime ? { agentProfileEngine: runtime.provider, agentProfileConnectionID: runtime.connectionId,
@@ -1225,10 +1219,10 @@ function WorkTopBarControl({
   return (
     <TopBarEntitySelector
       dataTour="crew-selector"
-      label={selected?.identity?.name || selected?.title}
-      leading={selected ? <EntityIdentityIcon icon={selected.identity?.icon} label={selected.identity?.name || selected.title} /> : undefined}
+      label={selected?.title}
+      leading={selected ? <EntityIdentityIcon label={selected.title} /> : undefined}
       compactOnNarrow
-      title={selected ? `${selected.identity?.name || selected.title}${selected.identity?.name && selected.identity.name !== selected.title ? ` · ${selected.title}` : ''}${selected.shared ? ` · shared by ${ownerShortName(selected.shared.ownerUsername || '') || 'a teammate'}` : ''}` : `${sessions.length ? 'Choose a' : 'New'} ${product.itemNoun}`}
+      title={selected ? `${selected.title}${selected.shared ? ` · shared by ${ownerShortName(selected.shared.ownerUsername || '') || 'a teammate'}` : ''}` : `${sessions.length ? 'Choose a' : 'New'} ${product.itemNoun}`}
       placeholder={`${sessions.length ? 'Choose a' : 'New'} ${product.itemNoun}`}
       open={open}
       onToggle={() => setOpen(current => !current)}
@@ -1255,12 +1249,9 @@ function WorkTopBarControl({
                 className="min-w-0 flex-1 p-2 text-left"
               >
                 <span className="flex items-center gap-2">
-                  <EntityIdentityIcon icon={session.identity?.icon} label={session.identity?.name || session.title} />
+                  <EntityIdentityIcon label={session.title} />
                   <span className="min-w-0">
-                    <span className="block truncate font-medium">{session.identity?.name || session.title}</span>
-                    {session.identity?.name && session.identity.name !== session.title && !/^(?:new project|new crew)$/i.test(session.title.trim())
-                      ? <span className="block truncate text-xs text-muted-foreground">{session.title}</span>
-                      : null}
+                    <span className="block truncate font-medium">{session.title}</span>
                   </span>
                 </span>
               </button>
@@ -1286,12 +1277,11 @@ function WorkTopBarControl({
                 className="min-w-0 flex-1 p-2 text-left"
               >
                 <span className="flex items-center gap-2">
-                  <EntityIdentityIcon icon={session.identity?.icon} label={session.identity?.name || session.title} />
+                  <EntityIdentityIcon label={session.title} />
                   <span className="min-w-0">
-                    <span className="block truncate font-medium">{session.identity?.name || session.title}</span>
+                    <span className="block truncate font-medium">{session.title}</span>
                     <span className="block truncate text-xs text-muted-foreground">
                       {session.shared?.ownerUsername || session.shared?.ownerId || 'Another user'}
-                      {session.identity?.name && session.identity.name !== session.title ? ` · ${session.title}` : ''}
                     </span>
                   </span>
                 </span>
@@ -2011,7 +2001,7 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
     try {
       await remove(deleteCandidate.id, deleteCandidate.product)
       setDeleteCandidate(null)
-      useChatStore.getState().addToast(`Deleted ${product.noun} “${deleteCandidate.identity?.name || deleteCandidate.title}”.`, 'success')
+      useChatStore.getState().addToast(`Deleted ${product.noun} “${deleteCandidate.title}”.`, 'success')
     } catch (cause) {
       const serverMessage = (cause as { response?: { data?: { error?: string } } })?.response?.data?.error
       const message = serverMessage || (cause instanceof Error ? cause.message : `Could not delete ${product.noun}.`)
@@ -2058,14 +2048,14 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
         title={`Delete ${product.noun}`}
         message={deleteCandidate
           ? deleteCandidate.filesPath && deleteCandidate.filesPath !== deleteCandidate.workspacePath
-            ? `Delete ${product.noun} “${deleteCandidate.identity?.name || deleteCandidate.title}” and its setup, chat history, dashboards and database? Your selected folder and files will stay. Remove this project from every workflow before deleting it. This cannot be undone.`
-            : `Delete ${product.noun} “${deleteCandidate.identity?.name || deleteCandidate.title}” and permanently remove its project files, chat history, ${product.hasIdentity ? 'schedules, triggers, bots, ' : ''}dashboard, and database?${product.profileId === 'work' ? ' Remove this project from every workflow before deleting it.' : ''} This cannot be undone.`
+            ? `Delete ${product.noun} “${deleteCandidate.title}” and its setup, chat history, dashboards and database? Your selected folder and files will stay. Remove this project from every workflow before deleting it. This cannot be undone.`
+            : `Delete ${product.noun} “${deleteCandidate.title}” and permanently remove its project files, chat history, ${product.hasIdentity ? 'schedules, triggers, bots, ' : ''}dashboard, and database?${product.profileId === 'work' ? ' Remove this project from every workflow before deleting it.' : ''} This cannot be undone.`
           : ''}
         confirmText={`Delete ${product.noun}`}
         loadingText={`Deleting ${product.noun}…`}
         type="danger"
         isLoading={deletingProjectId !== null}
-        requireText={deleteCandidate ? deleteCandidate.identity?.name || deleteCandidate.title : undefined}
+        requireText={deleteCandidate ? deleteCandidate.title : undefined}
       />
       <div
         data-ui-workspace={selected?.workspacePath}
@@ -2095,7 +2085,7 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
             <div className="grid h-full place-items-center p-6 text-center text-sm text-destructive">{error}</div>
           ) : (() => {
             const mobileCompanionActive = isMobile && !isShared && !terminalConversation && Boolean(selected) && (panelHidden || mobilePane === 'chat')
-            const projectDisplayName = selected.identity?.name?.trim() || selected.title.trim() || product.noun
+            const projectDisplayName = selected.title.trim() || product.noun
             const workChatTabsNode = !isShared && selected ? <WorkChatTabs key={selected.id} projectSession={selected} header={terminalConversation ? <TerminalConversationHeader selection={terminalConversation} close={closeTerminalConversation} /> : undefined} request={projectRequest} onRequestHandled={clearProjectRequest} hideAddAgent={firstChatPending} projectActionReady={projectReady} onImportAvailabilityChange={setImportAvailability} projectId={selected.id} projectName={projectDisplayName} canonicalTabId={canonicalTabId || ''} profileId={product.profileId} allowSideChats onOpenIdentity={!chatOnly ? () => { setWorkspaceViewTarget('identity', 'general'); selectWorkspaceView('identity') } : undefined} /> : null
             const rawChatContent = (
               <>
@@ -2198,7 +2188,6 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
                         filesName={selected.filesName}
                         projectId={selected.id}
                         projectTitle={selected.title}
-                        projectIdentity={selected.identity}
                         tabId={tabId ?? ''}
                         onOpenChat={openChatPane}
                         view={workspaceView}

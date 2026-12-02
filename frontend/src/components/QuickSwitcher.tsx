@@ -557,7 +557,7 @@ export const QuickSwitcher: React.FC<QuickSwitcherProps> = ({
       .sort((a, b) => (b.lastAccessedAt || b.createdAt || 0) - (a.lastAccessedAt || a.createdAt || 0))
       .map(tab => {
         const activeSession = tab.sessionId ? visibleActiveSessions.find(session => session.session_id === tab.sessionId) : undefined
-        const project = tab.metadata?.agentProfileIdentityName || tab.metadata?.agentProfileProjectTitle || 'Project'
+        const project = tab.metadata?.agentProfileProjectTitle || 'Project'
         const role = tab.metadata?.agentProfileBuilder ? 'Builder' : isWorkSideChatTab(tab) || tab.metadata?.agentProfileIsDefaultAgent ? tab.name : 'Builder'
         const projectId = workProjectIdForTab(tab) || undefined
         return {
@@ -573,27 +573,25 @@ export const QuickSwitcher: React.FC<QuickSwitcherProps> = ({
           tabId: tab.tabId,
           activeSession,
           hasLocalActivity: tabHasRunningWork(tab),
-          icon: tab.metadata?.agentProfileProjectIcon,
         }
       })
 
     const directoryCrewItems: CrewChatItem[] = crewDirectory
       .map(crew => {
-        const name = crew.identity?.name?.trim() || crew.title
+        const name = crew.title
         const owner = crew.shared ? `shared by ${crew.shared.ownerUsername || crew.shared.ownerId}` : 'yours'
         const agentWorks = isOwnAgentWorks(crew)
         return {
           type: 'crew' as const,
           id: `crew-project:${crew.id}`,
           label: name,
-          subtitle: agentWorks ? AGENTWORKS_SUBTITLE : `Project · ${owner}${name !== crew.title ? ` · ${crew.title}` : ''}`,
+          subtitle: agentWorks ? AGENTWORKS_SUBTITLE : `Project · ${owner}`,
           searchText: agentWorks ? `${crew.title} project` : undefined,
           agentWorks,
           isActive: productSurface === 'work' && useProductSurfaceStore.getState().selectedWorkProjectId === crew.id,
           lastAccessedAt: 0,
           projectId: crew.id,
           hasLocalActivity: false,
-          icon: crew.identity?.icon,
         }
       })
 

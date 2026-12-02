@@ -298,15 +298,8 @@ func renameAutoNamedProject(ctx context.Context, workspacePath, firstWords, titl
 	if json.Unmarshal([]byte(raw), &manifest) != nil {
 		return false
 	}
-	identity, _ := manifest["identity"].(map[string]any)
 	if current, _ := manifest["title"].(string); current != firstWords {
 		return false
-	}
-	if identity != nil {
-		if name, _ := identity["name"].(string); name != "" && name != firstWords {
-			return false
-		}
-		identity["name"] = title
 	}
 	manifest["title"] = title
 	manifest["updated_at"] = time.Now().UTC().Format(time.RFC3339)

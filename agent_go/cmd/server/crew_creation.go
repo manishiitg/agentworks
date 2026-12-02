@@ -387,7 +387,6 @@ func writeCrewCreationManifests(ctx context.Context, userID string, profile agen
 		"title":          title,
 		"created_at":     now,
 		"updated_at":     now,
-		"identity":       map[string]interface{}{"name": title},
 	}
 	// The server records who owns the project before anything about it exists (PLAT-449): the registry is the
 	// authority, the owner_id above is information for whoever reads the folder.

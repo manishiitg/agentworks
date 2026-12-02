@@ -417,21 +417,19 @@ export function CrewReferencePicker({
       const projectsOk = projRes.status === 'fulfilled'
       const projects: CrewReference[] = projectsOk
         ? projRes.value.map(crew => {
-            const label = crew.identity?.name?.trim() || crew.title
+            const label = crew.title
             const agentWorks = isOwnAgentWorks(crew)
-            const alternateTitle = !agentWorks && label !== crew.title ? crew.title : undefined
             return {
               presetId: `crew:${crew.id}`,
               label,
-              secondaryLabel: agentWorks ? AGENTWORKS_SUBTITLE : alternateTitle,
-              matchAliases: alternateTitle ? [alternateTitle] : [],
+              secondaryLabel: agentWorks ? AGENTWORKS_SUBTITLE : undefined,
+              matchAliases: [],
               agentWorks,
               workspacePath: crew.workspacePath,
               kind: 'project',
               section: 'projects',
               shared: !!crew.shared && crew.shared.canBuild !== true,
               linked: linkedCrewIds.has(crew.id),
-              icon: crew.identity?.icon,
             }
           })
         : []

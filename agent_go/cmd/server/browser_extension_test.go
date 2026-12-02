@@ -300,7 +300,7 @@ func TestChromeExtensionDisplayNameWaitsOnTransientReadError(t *testing.T) {
 	if got := pairName(http.StatusNotFound, `{}`); got != fixtureCrewFolder {
 		t.Fatalf("missing manifest should fall back to workspace basename, got %q", got)
 	}
-	if got := pairName(http.StatusOK, `{"success":true,"data":{"content":"{\"identity\":{\"name\":\"My Project\"}}"}}`); got != "My Project" {
+	if got := pairName(http.StatusOK, `{"success":true,"data":{"content":"{\"title\":\"My Project\"}"}}`); got != "My Project" {
 		t.Fatalf("manifest display name mismatch: got %q", got)
 	}
 }

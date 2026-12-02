@@ -223,47 +223,32 @@ func RegisterFeatureSkills(profileID, productName string) error {
 	return nil
 }
 
-// workIdentity is the Crew's name. A project has no description (owner, 25 Nov, #4046): each agent, Main included, has
-// its own name and purpose. A Crew and its agents have no icon (owner, 5 Nov).
-type workIdentity struct {
-	Name string `json:"name,omitempty"`
-}
-
+// A project has one name, its manifest title (owner, 2 Dec): there is no separate identity name. A project has no
+// description (owner, 25 Nov, #4046): each agent, Main included, has its own name and purpose. A Crew and its agents
+// have no icon (owner, 5 Nov).
 type workProjectManifest struct {
-	ChatInstructions string        `json:"chat_instructions,omitempty"`
-	Identity         *workIdentity `json:"identity,omitempty"`
-	UpdatedAt        string        `json:"updated_at,omitempty"`
+	Title            string `json:"title,omitempty"`
+	ChatInstructions string `json:"chat_instructions,omitempty"`
+	UpdatedAt        string `json:"updated_at,omitempty"`
 }
 
 const (
 	workIdentityNameLimit = 60
 )
 
-func normalizeWorkIdentity(identity workIdentity) workIdentity {
-	identity.Name = strings.TrimSpace(identity.Name)
-	return identity
-}
-
-func renderWorkIdentity(identity workIdentity) string {
-	identity = normalizeWorkIdentity(identity)
-	if identity.Name == "" {
+func renderWorkIdentity(title string) string {
+	if title = strings.TrimSpace(title); title == "" {
 		return ""
 	}
-	return "Name: " + identity.Name
+	return "Name: " + title
 }
 
-func validateWorkIdentity(identity workIdentity) string {
-	limits := []struct {
-		label string
-		value string
-		max   int
-	}{
-		{label: "name", value: identity.Name, max: workIdentityNameLimit},
+func validateWorkName(name string) string {
+	if name == "" {
+		return "A project always has a name: give the new name."
 	}
-	for _, field := range limits {
-		if utf8.RuneCountInString(field.value) > field.max {
-			return fmt.Sprintf("The identity %s must be at most %d characters.", field.label, field.max)
-		}
+	if utf8.RuneCountInString(name) > workIdentityNameLimit {
+		return fmt.Sprintf("The project name must be at most %d characters.", workIdentityNameLimit)
 	}
 	return ""
 }
@@ -297,66 +282,42 @@ func workIdentityFactory(workspaceAPIURL string) agentprofiles.ToolFactory {
 		return agentprofiles.ToolSpec{
 			Name:     "set_work_identity",
 			Category: "work_identity",
-			Description: "Rename this project, or clear its name, only when the user explicitly asks to rename the project. A project has a name and no description (owner, 25 Nov): each agent keeps its own name and purpose with set_my_agent_identity, which never renames the project. " +
-				"Store it in product.json, preserve omitted fields, and never invent a name.",
+			Description: "Rename this project, only when the user explicitly asks to rename the project. A project has one name and no description (owner, 25 Nov; 2 Dec): each agent keeps its own name and purpose with set_my_agent_identity, which never renames the project. " +
+				"Saves the name as the project's title in product.json; never invent a name.",
 			Parameters: map[string]interface{}{
 				"type": "object",
 				"properties": map[string]interface{}{
-					"operation": map[string]interface{}{
-						"type": "string", "enum": []string{"set", "clear"},
-						"description": "Use set to rename the project, or clear to remove its name.",
-					},
-					"name": map[string]interface{}{"type": "string", "maxLength": workIdentityNameLimit, "description": "Short display name. Pass empty to remove."},
+					"operation": map[string]interface{}{"type": "string", "enum": []string{"set"}, "description": "set renames the project. A project always has a name, so there is no clear."},
+					"name":      map[string]interface{}{"type": "string", "minLength": 1, "maxLength": workIdentityNameLimit, "description": "The project's new name."},
 				},
-				"required": []string{"operation"},
+				"required": []string{"name"},
 			},
 			Execute: func(ctx context.Context, args map[string]interface{}) (string, error) {
+				name, _ := args["name"].(string)
+				name = strings.TrimSpace(name)
+				if validationError := validateWorkName(name); validationError != "" {
+					return validationError, nil
+				}
 				read, err := client.ReadWorkspaceFile(ctx, workspace.ReadWorkspaceFileParams{Filepath: manifestPath})
 				if err != nil {
-					return "", fmt.Errorf("read project project configuration: %w", err)
+					return "", fmt.Errorf("read project configuration: %w", err)
 				}
 				var manifest map[string]interface{}
 				if err := json.Unmarshal([]byte(read.Content), &manifest); err != nil {
-					return "", fmt.Errorf("decode project project configuration: %w", err)
+					return "", fmt.Errorf("decode project configuration: %w", err)
 				}
-				operation, _ := args["operation"].(string)
-				operation = strings.ToLower(strings.TrimSpace(operation))
-				if operation == "clear" {
-					delete(manifest, "identity")
-				} else if operation == "set" {
-					identity := workIdentity{}
-					if current, ok := manifest["identity"]; ok {
-						encoded, _ := json.Marshal(current)
-						_ = json.Unmarshal(encoded, &identity)
-					}
-					if value, ok := args["name"].(string); ok {
-						identity.Name = value
-					}
-					identity = normalizeWorkIdentity(identity)
-					if validationError := validateWorkIdentity(identity); validationError != "" {
-						return validationError, nil
-					}
-					manifest["identity"] = identity
-				} else {
-					return "operation must be set or clear.", nil
-				}
+				manifest["title"] = name
+				delete(manifest, "identity")
 				manifest["updated_at"] = time.Now().UTC().Format(time.RFC3339)
 				encoded, err := json.MarshalIndent(manifest, "", "  ")
 				if err != nil {
-					return "", fmt.Errorf("encode project project configuration: %w", err)
+					return "", fmt.Errorf("encode project configuration: %w", err)
 				}
 				if _, err := client.UpdateWorkspaceFile(ctx, workspace.UpdateWorkspaceFileParams{Filepath: manifestPath, Content: string(encoded) + "\n"}); err != nil {
-					return "", fmt.Errorf("save project identity: %w", err)
+					return "", fmt.Errorf("save project name: %w", err)
 				}
-				if operation == "clear" {
-					emitIdentityUpdated(operation)
-					return "The project name was removed.", nil
-				}
-				var saved workIdentity
-				encodedIdentity, _ := json.Marshal(manifest["identity"])
-				_ = json.Unmarshal(encodedIdentity, &saved)
-				emitIdentityUpdated(operation)
-				return "The project's name is saved.\n\n" + renderWorkIdentity(saved), nil
+				emitIdentityUpdated("set")
+				return "The project's name is saved.\n\n" + renderWorkIdentity(name), nil
 			},
 		}, nil
 	}
@@ -388,8 +349,7 @@ func createCrewProjectFactory(workspaceAPIURL string) agentprofiles.ToolFactory 
 				if name == "" || name == "<nil>" {
 					return "", fmt.Errorf("name is required")
 				}
-				identity := normalizeWorkIdentity(workIdentity{Name: name})
-				if validationError := validateWorkIdentity(identity); validationError != "" {
+				if validationError := validateWorkName(name); validationError != "" {
 					return validationError, nil
 				}
 
@@ -419,7 +379,6 @@ func createCrewProjectFactory(workspaceAPIURL string) agentprofiles.ToolFactory 
 					"product":        "work",
 					"id":             id,
 					"title":          name,
-					"identity":       identity,
 					"created_at":     now,
 					"updated_at":     now,
 				}
@@ -502,10 +461,7 @@ func ProjectPromptVariables(workspaceAPIURL string, allowMissing bool) agentprof
 		if err := json.Unmarshal([]byte(result.Content), &manifest); err != nil {
 			return nil, fmt.Errorf("decode project identity: %w", err)
 		}
-		identity := ""
-		if manifest.Identity != nil {
-			identity = renderWorkIdentity(*manifest.Identity)
-		}
+		identity := renderWorkIdentity(manifest.Title)
 		// Always return the key because the Crew prompt uses missingkey=error. A project has no description (owner,
 		// 25 Nov): each agent's purpose is its own. Refresh retained sessions for behavioral guidance, not cosmetic edits.
 		instructions := strings.TrimSpace(manifest.ChatInstructions)

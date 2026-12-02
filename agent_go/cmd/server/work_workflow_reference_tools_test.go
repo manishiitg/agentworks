@@ -35,7 +35,7 @@ func TestWorkWorkflowReferenceToolsDiscoverAuthorizedWorkflowsOnly(t *testing.T)
 		manifestPath("Workflow/hdfc-personal"): string(shared),
 		manifestPath("Workflow/private-bank"):  string(private),
 		productPath:                            `{"schema_version":1,"product":"work","id":"banking","title":"Banking","custom":"keep","capabilities":{"selected_skills":["work-dashboard"]}}`,
-		researchProductPath:                    `{"schema_version":1,"product":"work","id":"research","title":"Research","identity":{"name":"Research Crew","icon":"🔎"}}`,
+		researchProductPath:                    `{"schema_version":1,"product":"work","id":"research","title":"Research"}`,
 	}}
 	host := httptest.NewServer(workspace)
 	defer host.Close()
@@ -85,7 +85,7 @@ func TestBuilderAccessibleWorkflowListUsesCurrentUserAccessWithoutCrewMutationTo
 	workspace := &mockWorkspaceAPI{files: map[string]string{
 		manifestPath("Workflow/shared"):  string(shared),
 		manifestPath("Workflow/private"): string(private),
-		releaseRoot + "/product.json":    `{"schema_version":1,"product":"work","id":"release","title":"Release project","identity":{"name":"Release Crew","icon":"🚀"}}`,
+		releaseRoot + "/product.json":    `{"schema_version":1,"product":"work","id":"release","title":"Release project"}`,
 	}}
 	host := httptest.NewServer(workspace)
 	defer host.Close()
@@ -100,7 +100,7 @@ func TestBuilderAccessibleWorkflowListUsesCurrentUserAccessWithoutCrewMutationTo
 		t.Fatalf("builder discovery registered %d tools, want only list_accessible_workflows", len(registrar.tools))
 	}
 	out, err := registrar.tools["list_accessible_workflows"].exec(context.Background(), map[string]interface{}{})
-	if err != nil || !strings.Contains(out, `"workspace_path": "Workflow/shared"`) || !strings.Contains(out, `"name": "Shared workflow"`) || !strings.Contains(out, `"crews":`) || !strings.Contains(out, `"name": "Release project"`) || !strings.Contains(out, `"name": "Release Crew"`) || strings.Contains(out, "Private workflow") || strings.Contains(out, `"attached"`) {
+	if err != nil || !strings.Contains(out, `"workspace_path": "Workflow/shared"`) || !strings.Contains(out, `"name": "Shared workflow"`) || !strings.Contains(out, `"crews":`) || !strings.Contains(out, `"name": "Release project"`) || strings.Contains(out, "Private workflow") || strings.Contains(out, `"attached"`) {
 		t.Fatalf("builder discovery out=%s err=%v", out, err)
 	}
 }

@@ -16,7 +16,7 @@ describe('crewActivityTitle and crewProjectLabel', () => {
   it('prefers the agent tab name over the project name', () => {
     const tab = tabWith({
       name: 'ui/ux',
-      metadata: { agentProfileIdentityName: 'example-project' },
+      metadata: { agentProfileProjectTitle: 'example-project' },
     })
     expect(crewActivityTitle(tab, 'Agent chat')).toBe('ui/ux')
     expect(crewProjectLabel(tab)).toBe('example-project')
@@ -25,7 +25,7 @@ describe('crewActivityTitle and crewProjectLabel', () => {
   it('uses Main for the default agent tab named Chat', () => {
     const tab = tabWith({
       name: 'Chat',
-      metadata: { agentProfileIsDefaultAgent: true, agentProfileIdentityName: 'example-project' },
+      metadata: { agentProfileIsDefaultAgent: true, agentProfileProjectTitle: 'example-project' },
     })
     expect(crewActivityTitle(tab, 'Agent chat')).toBe('Main')
     expect(crewProjectLabel(tab)).toBe('example-project')

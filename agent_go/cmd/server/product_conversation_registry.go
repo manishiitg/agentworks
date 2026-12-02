@@ -1397,10 +1397,9 @@ func (store productConversationRegistryStore) writeDocument(ctx context.Context,
 	return nil
 }
 
-// displayTitle is the name people know the project by: the Crew's identity
-// name ("SDE") when it has one, else its folder title ("gptlive1").
+// displayTitle is the project's one name, its title (owner, 2 Dec: there is no separate identity name).
 func (m productProjectManifest) displayTitle() string {
-	return firstNonEmptyTrimmed(m.Identity.Name, m.Title)
+	return strings.TrimSpace(m.Title)
 }
 
 // receivesEmail keeps an explicit off setting; an unset Crew setting defaults to on.
@@ -1446,18 +1445,15 @@ type productProjectManifest struct {
 	SchemaVersion                int             `json:"schema_version"`
 	Product                      string          `json:"product,omitempty"`
 	// OwnerID is the project's owner (PLAT-442): carried so manifest rewrites keep it.
-	OwnerID          string `json:"owner_id,omitempty"`
-	ID               string `json:"id"`
-	Title            string `json:"title,omitempty"`
-	Label            string `json:"label,omitempty"`
-	Description      string `json:"description,omitempty"`
-	ChatInstructions string `json:"chat_instructions,omitempty"`
-	SessionID        string `json:"session_id,omitempty"`
-	CreatedAt        string `json:"created_at,omitempty"`
-	UpdatedAt        string `json:"updated_at,omitempty"`
-	Identity         struct {
-		Name string `json:"name,omitempty"`
-	} `json:"identity,omitempty"`
+	OwnerID              string                     `json:"owner_id,omitempty"`
+	ID                   string                     `json:"id"`
+	Title                string                     `json:"title,omitempty"`
+	Label                string                     `json:"label,omitempty"`
+	Description          string                     `json:"description,omitempty"`
+	ChatInstructions     string                     `json:"chat_instructions,omitempty"`
+	SessionID            string                     `json:"session_id,omitempty"`
+	CreatedAt            string                     `json:"created_at,omitempty"`
+	UpdatedAt            string                     `json:"updated_at,omitempty"`
 	Schedules            []productschedule.Schedule `json:"-"`
 	Triggers             []productWebhookTrigger    `json:"triggers,omitempty"`
 	WorkflowContextPaths []string                   `json:"workflow_context_paths,omitempty"`

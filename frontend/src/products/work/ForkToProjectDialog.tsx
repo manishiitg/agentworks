@@ -44,13 +44,11 @@ export function ForkToProjectDialog({
       const items = crews
         .filter(crew => crew.id !== sourceProjectId && (!crew.shared || crew.shared.canBuild === true))
         .map(crew => {
-          const label = crew.identity?.name?.trim() || crew.title
           const agentWorks = isOwnAgentWorks(crew)
           return {
             id: crew.id,
-            label,
-            secondaryLabel: agentWorks ? AGENTWORKS_SUBTITLE : label === crew.title ? undefined : crew.title,
-            icon: crew.identity?.icon,
+            label: crew.title,
+            secondaryLabel: agentWorks ? AGENTWORKS_SUBTITLE : undefined,
             agentWorks,
           }
         })

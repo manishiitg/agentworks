@@ -59,7 +59,7 @@ func newTriggerLinkEnv(t *testing.T) triggerLinkEnv {
 		return string(raw)
 	}
 	mock := &mockWorkspaceAPI{files: map[string]string{
-		linkAlphaPath + "/product.json": `{"schema_version":1,"product":"work","id":"alpha","title":"Alpha","identity":{"name":"Alpha Bot"},"session_id":"sess-alpha","triggers":[]}`,
+		linkAlphaPath + "/product.json": `{"schema_version":1,"product":"work","id":"alpha","title":"Alpha","session_id":"sess-alpha","triggers":[]}`,
 		linkBetaPath + "/product.json":  `{"schema_version":1,"product":"work","id":"beta","title":"Beta","session_id":"sess-beta","triggers":[]}`,
 		linkGammaPath + "/product.json": `{"schema_version":1,"product":"work","id":"gamma","title":"Gamma","session_id":"sess-gamma","triggers":[]}`,
 

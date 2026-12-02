@@ -149,18 +149,14 @@ func resolveTriggerTarget(ctx context.Context, claims *UserClaims, raw string) (
 			id, _ := crew["id"].(string)
 			name, _ := crew["name"].(string)
 			crewPath, _ := crew["workspace_path"].(string)
-			identity := ""
-			if value, ok := crew["identity"].(accessibleProjectIdentity); ok {
-				identity = value.Name
-			}
-			if !matches(id, name, identity, crewPath, path.Base(crewPath)) {
+			if !matches(id, name, crewPath, path.Base(crewPath)) {
 				continue
 			}
 			owner := userID
 			if crewOwner, ok := crewProjectOwnerID(crewPath); ok {
 				owner = crewOwner
 			}
-			found = append(found, triggerTarget{Kind: triggerCallerCrew, Path: crewPath, Label: firstNonEmptyTrimmed(identity, name), CrewID: id, CrewProfile: profileID, CrewOwner: owner})
+			found = append(found, triggerTarget{Kind: triggerCallerCrew, Path: crewPath, Label: name, CrewID: id, CrewProfile: profileID, CrewOwner: owner})
 		}
 	}
 	if wantKind != triggerCallerCrew {
@@ -556,7 +552,7 @@ func crewTriggerLinkCaller(workspacePath string) func(context.Context) (triggerL
 		if raw, exists, readErr := readFileFromWorkspace(ctx, strings.TrimSuffix(strings.TrimSpace(workspacePath), "/")+"/product.json"); readErr == nil && exists {
 			var manifest productProjectManifest
 			if json.Unmarshal([]byte(raw), &manifest) == nil {
-				label = firstNonEmptyTrimmed(manifest.Identity.Name, manifest.Title, label)
+				label = firstNonEmptyTrimmed(manifest.Title, label)
 			}
 		}
 		return triggerLinkCaller{Stamp: stamp, Label: label, Path: workspacePath}, nil
