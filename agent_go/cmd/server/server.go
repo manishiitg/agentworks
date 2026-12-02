@@ -231,6 +231,9 @@ type StreamingAPI struct {
 	// internalLiveInputPersistenceHandler lets routing tests verify that every
 	// provider-confirmed live delivery is also written to durable chat history.
 	internalLiveInputPersistenceHandler func(userID, sessionID, message string)
+	// internalLiveInputAsyncWorker lets queue lifecycle tests observe async
+	// worker execution without bypassing the per-session queue.
+	internalLiveInputAsyncWorker func(job liveInputHistoryJob)
 	// internalDurableAckHandler lets routing tests observe the
 	// durability half of the two-stage delivery receipt without a real
 	// CLI. Production dispatch falls back to the provider's typed
@@ -1518,6 +1521,8 @@ func runServer(cmd *cobra.Command, args []string) {
 		}
 	}()
 
+	rev, dirty := serverBuildRevision(nil)
+	log.Printf("[SERVER] event=startup pid=%d port=%d revision=%s dirty=%t", os.Getpid(), actualPort, rev, dirty)
 	fmt.Printf("✅ Server started on %s:%d\n", config.Host, actualPort)
 	fmt.Printf("DynamicPort: %d\n", actualPort)
 	fmt.Printf("🔗 API endpoint: http://%s:%d/api/query\n", config.Host, actualPort)
@@ -6428,4 +6433,46 @@ func clientSwitchID(r *http.Request) string {
 		}
 	}
 	return value
+}
+
+// serverBuildRevision returns the VCS commit revision and dirty state embedded
+// in the Go binary so server_debug.log startup lines identify the running build.
+func serverBuildRevision(info *debug.BuildInfo) (string, bool) {
+	if info == nil {
+		var ok bool
+		info, ok = debug.ReadBuildInfo()
+		if !ok || info == nil {
+			return "unknown", false
+		}
+	}
+	var rev, ldflags string
+	var dirty bool
+	for _, s := range info.Settings {
+		switch s.Key {
+		case "vcs.revision":
+			rev = strings.TrimSpace(s.Value)
+		case "vcs.modified":
+			dirty = strings.EqualFold(strings.TrimSpace(s.Value), "true")
+		case "-ldflags":
+			ldflags = s.Value
+		}
+	}
+	if rev != "" {
+		return rev, dirty
+	}
+	const marker = "injectedPlatformVersion="
+	if idx := strings.Index(ldflags, marker); idx >= 0 {
+		val := ldflags[idx+len(marker):]
+		if end := strings.IndexAny(val, " \t\"'"); end >= 0 {
+			val = val[:end]
+		}
+		val = strings.TrimSpace(val)
+		if val != "" {
+			if strings.HasSuffix(val, "+dirty") {
+				return strings.TrimSuffix(val, "+dirty"), true
+			}
+			return val, false
+		}
+	}
+	return "unknown", false
 }
