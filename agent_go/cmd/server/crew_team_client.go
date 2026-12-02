@@ -553,9 +553,12 @@ func syncCrewTeamRound(ctx context.Context, owner string, c desktopConnection, d
 			retryErr = errCrewTeamFileChanged
 		}
 		watch.done(b.Project, key, plan, scan, errors.Join(e, uploadErr, saveErr, retryErr))
-		if !plan.idle() {
+		if !plan.idle() && (len(scan.changes) > 0 || scan.unstable > 0 || scan.readFiles > 0 || chunks > 0) {
 			log.Printf("[CREW_TEAM_LOCAL] project=%s client=%s event=round scan=%s watched=%d stated=%d names=%d reused=%d read_files=%d read_bytes=%d unstable=%d changes=%d chunks_sent=%d ms=%d fallback_copies=%d",
 				b.Project, b.Client, plan.mode(), plan.watched, scan.stated, scan.names, scan.reused, scan.readFiles, scan.readBytes, scan.unstable, len(scan.changes), chunks, time.Since(started).Milliseconds(), crewTeamFallbackCopies.Load())
+		} else if !plan.idle() {
+			// A round that found nothing to send is written only when it changes (PLAT-746-2041: ~14 lines/min).
+			logOnChange("team_local_round|"+b.Project+"|"+b.Client, "[CREW_TEAM_LOCAL] project=%s client=%s event=round scan=%s watched=%d changes=0", b.Project, b.Client, plan.mode(), plan.watched)
 		}
 		if e != nil {
 			return crewTeamStep("scan", e)
