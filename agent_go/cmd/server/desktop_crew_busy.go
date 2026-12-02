@@ -23,6 +23,7 @@ type desktopRelayBusy struct {
 	told     map[string]string // project/conversation -> running or waiting, as last told to the server
 	crew     map[string]string // project -> working, waiting or idle, as last told (the phone's Crew list)
 	count    int
+	crews    int
 }
 
 type desktopRelayChat struct {
@@ -60,10 +61,11 @@ func (b *desktopRelayBusy) refresh(ctx context.Context, pairs map[string]string,
 		}
 	}
 	b.sessions, b.checked = sessions, map[string]bool{}
-	if reason != "heartbeat" || len(sessions) != b.count {
+	// Re-read on every new chat or Crew change; written only when what it found changes (PLAT-746-2041: ~4/min).
+	if crews != b.crews || len(sessions) != b.count {
 		log.Printf("[CREW_RELAY] busy chats read reason=%s crews=%d chats=%d", reason, crews, len(sessions))
 	}
-	b.count = len(sessions)
+	b.count, b.crews = len(sessions), crews
 }
 
 // changed handles sessions the coordinator reported; an unknown one rereads the map once.

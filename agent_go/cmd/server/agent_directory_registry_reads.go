@@ -37,7 +37,10 @@ func startDirectoryRegistryReads(ctx context.Context) (context.Context, func()) 
 	return context.WithValue(ctx, directoryRegistryReadsKey{}, scope), func() {
 		scope.mu.Lock()
 		defer scope.mu.Unlock()
-		log.Printf("[AGENTBRIDGE] event=directory_registry_reads elapsed_ms=%d decodes=%d decode_hits=%d", time.Since(start).Milliseconds(), scope.decodes, scope.hits)
+		// One per list operation (~28/min on a busy server, PLAT-746-2041): only slow reads are worth a line.
+		if elapsed := time.Since(start); elapsed >= 250*time.Millisecond {
+			log.Printf("[AGENTBRIDGE] event=directory_registry_reads elapsed_ms=%d decodes=%d decode_hits=%d", elapsed.Milliseconds(), scope.decodes, scope.hits)
+		}
 	}
 }
 
