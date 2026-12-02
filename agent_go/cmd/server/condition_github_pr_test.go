@@ -302,3 +302,18 @@ func TestPRWatcherReadyNeverMerges(t *testing.T) {
 		}
 	}
 }
+
+// Real bug: a passing check run did not reset the failure count while review
+// findings were still open, so "failed 3 times in a row" counted failures that
+// were not consecutive and stopped the watch too early.
+func TestGitHubWatchReadyStepPassingChecksResetFailureCount(t *testing.T) {
+	p := &conditiontrigger.GitHubPR{Repository: "owner/repo", Number: 7, Mode: "ready"}
+	head := githubPRHead{MergeableState: "blocked"}
+	head.Head.SHA = "abc1234"
+	state := githubWatchState{FailedRuns: 2}
+	out := conditiontrigger.Output{Events: []conditiontrigger.Event{{Payload: map[string]interface{}{"kind": "review_comment"}}}}
+	githubWatchReadyStep(p, head, true, &state, &out, func(string, string, interface{}) bool { return true })
+	if state.FailedRuns != 0 {
+		t.Fatalf("passing checks must reset the in-a-row failure count, got %d", state.FailedRuns)
+	}
+}

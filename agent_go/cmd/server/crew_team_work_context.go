@@ -159,7 +159,9 @@ func workContextSanitize(wc *crewTeamWorkContext) *crewTeamWorkContext {
 
 func isDefaultGitBranch(branch string) bool {
 	b := strings.ToLower(strings.TrimSpace(branch))
-	return b == "" || b == "main" || b == "master" || b == "head" || strings.HasPrefix(b, "detached@")
+	// Repos whose default is develop or trunk otherwise showed every agent on
+	// it as a branch overlap.
+	return b == "" || b == "main" || b == "master" || b == "develop" || b == "trunk" || b == "head" || strings.HasPrefix(b, "detached@")
 }
 
 func workContextCIStateFromChecks(checks string) string {

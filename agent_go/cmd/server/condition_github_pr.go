@@ -329,7 +329,7 @@ func githubWatchPoll(ctx context.Context, token string, cfg conditiontrigger.Con
 			for _, suffix := range []string{"pulls/" + strconv.Itoa(p.Number) + "/comments", "pulls/" + strconv.Itoa(p.Number) + "/reviews", "issues/" + strconv.Itoa(p.Number) + "/comments"} {
 				for page := 1; ; page++ {
 					if page > 10 {
-						return nil, errors.New("PR conversation exceeds the watcher's read bound; narrow the PR before enabling autofix")
+						return nil, errors.New("PR conversation exceeds the watcher's read bound; narrow the PR before starting Watch & fix")
 					}
 					var comments []githubWatchComment
 					if !githubGET(ctx, token, fmt.Sprintf("/repos/%s/%s?per_page=100&page=%d", p.Repository, suffix, page), &comments) {
@@ -417,6 +417,11 @@ func githubWatchChatCurrent(ctx context.Context, job productScheduleJob, p *cond
 // finding (bring the branch up to date); blocked or draft is waiting on people, reported once per head while
 // the watch keeps fixing new review comments.
 func githubWatchReadyStep(p *conditiontrigger.GitHubPR, head githubPRHead, checksPassing bool, state *githubWatchState, out *conditiontrigger.Output, emit func(kind, id string, evidence interface{}) bool) {
+	if checksPassing {
+		// "In a row": any passing run resets the count, even when review
+		// findings keep the watch from reporting ready.
+		state.FailedRuns = 0
+	}
 	failed := false
 	for _, ev := range out.Events {
 		state.FindingHead = head.Head.SHA

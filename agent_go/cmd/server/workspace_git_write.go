@@ -220,11 +220,14 @@ func (api *StreamingAPI) handleWorkspaceGitAction(w http.ResponseWriter, r *http
 	w = logged
 	requestID := newSteerMessageID()
 	defer func() {
-		switch req.Op {
-		case "commit", "push", "open_pr", "draft_commit", "draft_pr":
-			sum := sha256.Sum256([]byte(req.WorkspacePath + "\x00" + req.Repo))
-			log.Printf("[GIT_ACTION] op=%s repo=%s user=%s request=%s ok=%t reason=http_%d", req.Op, hex.EncodeToString(sum[:6]), GetUserIDFromContext(r.Context()), requestID, logged.status < 400, logged.status)
+		// Every person-initiated git write is a decision worth a line (branch
+		// switches, discards, stashes and conflict picks were blind before).
+		// Worktree and Backup & history ops log their own event lines.
+		if req.Op == "" || strings.HasPrefix(req.Op, "worktree_") || strings.HasPrefix(req.Op, "version_history_") {
+			return
 		}
+		sum := sha256.Sum256([]byte(req.WorkspacePath + "\x00" + req.Repo))
+		log.Printf("[GIT_ACTION] event=git_write op=%s repo=%s user=%s request=%s files=%d ok=%t reason=http_%d", req.Op, hex.EncodeToString(sum[:6]), GetUserIDFromContext(r.Context()), requestID, len(req.Files), logged.status < 400, logged.status)
 	}()
 	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 256<<10)).Decode(&req) != nil {
 		writeWorkspaceGitJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid request"})
