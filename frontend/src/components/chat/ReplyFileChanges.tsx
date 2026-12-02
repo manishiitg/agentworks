@@ -374,7 +374,7 @@ function ScopedFileChanges({ reference, panel, showFiles }: { reference: ReplyFi
     {reviewError && <p role="alert" className="mt-1 text-xs">{reviewError}</p>}
     {wholeChat && chatOpen && chatTabId && <div className="mt-1 h-[min(70vh,640px)] overflow-hidden rounded border border-border" data-testid="reply-whole-chat-review">
       <Suspense fallback={<p className="p-2 text-muted-foreground">Loading…</p>}>
-        <ChatFileReview workspacePath={reference.workspacePath} sessionId={reference.sessionId} tabId={chatTabId} initialScope="chat" allChat onBrowse={() => setChatOpen(false)} onAsk={ask} />
+        <ChatFileReview inCard workspacePath={reference.workspacePath} sessionId={reference.sessionId} tabId={chatTabId} initialScope="chat" allChat onBrowse={() => setChatOpen(false)} onAsk={ask} />
       </Suspense>
     </div>}
     {!wholeChat && inlineDiffs && diffsOpen && chatTabId && <InlineFileDiffs reference={reference} groups={groups} tabId={chatTabId} undo={undoControlsFor(true)} />}

@@ -33,7 +33,7 @@ const startedFrom = (message?: { text: string; at?: string }) => {
 
 const iconButton = 'rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
 
-type ReviewProps = { projectHistory?: boolean; initialCheckoutId?: string; initialRepoRoot?: string; initialScope?: GitScope; initialHistoryTab?: 'unsaved' | 'history' | 'backup'; projectDisplayName?: string; developerToolsActive?: boolean; onSwitchDeveloperMode?: (mode: 'on' | 'off') => Promise<unknown>; toolbar?: ReactNode; reply?: ReplyFileChangesRef; allChat?: boolean; outsideGit?: boolean; workspacePath: string; sessionId: string; tabId: string; onBrowse: () => void; onAsk?: (message: string) => void | Promise<unknown> }
+type ReviewProps = { inCard?: boolean; projectHistory?: boolean; initialCheckoutId?: string; initialRepoRoot?: string; initialScope?: GitScope; initialHistoryTab?: 'unsaved' | 'history' | 'backup'; projectDisplayName?: string; developerToolsActive?: boolean; onSwitchDeveloperMode?: (mode: 'on' | 'off') => Promise<unknown>; toolbar?: ReactNode; reply?: ReplyFileChangesRef; allChat?: boolean; outsideGit?: boolean; workspacePath: string; sessionId: string; tabId: string; onBrowse: () => void; onAsk?: (message: string) => void | Promise<unknown> }
 
 /** Mounted with an account/server/chat key by its owner. A folder holding Git
  * repositories is reviewed with Git (This chat, Not committed or Branch), or
@@ -217,7 +217,7 @@ function CheckoutFileReview(props: ReviewProps) {
 
 /** All requests and sends stay with that chat; the server resolves and
  * authorizes its saved boundaries. */
-function SnapshotReview({ reply, allChat = false, outsideGit = false, workspacePath, sessionId, tabId, onBrowse, bar, toolbar, headerExtra }: ReviewProps & { bar?: ReactNode; headerExtra?: ReactNode }) {
+function SnapshotReview({ inCard = false, reply, allChat = false, outsideGit = false, workspacePath, sessionId, tabId, onBrowse, bar, toolbar, headerExtra }: ReviewProps & { bar?: ReactNode; headerExtra?: ReactNode }) {
   const reviewId = ''
   const [result, setResult] = useState<Result | null>(null)
   const [revision, refresh] = useReviewRevision()
@@ -275,6 +275,8 @@ function SnapshotReview({ reply, allChat = false, outsideGit = false, workspaceP
     } catch { setError('Could not load more files. Refresh and try again.') }
     finally { setLoadingMore(false) }
   }
+  // In a reply card only open pull requests are listed; merged and closed ones are history.
+  const shownPullRequests = inCard ? pullRequests.filter(group => group.pr?.state !== 'merged' && group.pr?.state !== 'closed') : pullRequests
   const [hideTests, setHideTests] = useHideTests()
   const allChanges: Change[] = result?.comparison?.changes ?? []
   const testFileCount = allChanges.filter(change => isTestPath(change.path)).length
@@ -330,18 +332,19 @@ function SnapshotReview({ reply, allChat = false, outsideGit = false, workspaceP
       <button type="button" aria-label="Refresh changes" title="Refresh" onClick={refresh} className={iconButton}><RefreshCw className="h-3.5 w-3.5" aria-hidden="true" /></button>
     </>} />}
     {bar || toolbar}
-    {notices && <p role="status" title={skippedPaths || undefined} className="flex shrink-0 items-start gap-1.5 border-b border-border px-3 py-1.5 text-xs text-muted-foreground">{skipped > 0 && <AlertTriangle aria-hidden="true" className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-500" />}{notices}</p>}
+    {/* Inside a reply card (Whole chat) the caveats take one line; hover for the full text. */}
+    {notices && <p role="status" title={inCard ? [notices, skippedPaths].filter(Boolean).join('\n\n') : skippedPaths || undefined} className={`flex shrink-0 items-start gap-1.5 border-b border-border px-3 py-1.5 text-xs text-muted-foreground ${inCard ? 'min-w-0' : ''}`}>{skipped > 0 && <AlertTriangle aria-hidden="true" className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-500" />}<span className={inCard ? 'min-w-0 truncate' : ''}>{notices}</span></p>}
     {reply && <ReplyFileChanges reference={reply} panel showFiles={false} />}
     {!reply && result?.comparison && <div className="shrink-0 border-b border-border px-2.5 py-1.5 text-xs">
       <div className="flex items-center gap-2">
         <p className="min-w-0 flex-1 text-muted-foreground">{result.total_changes ?? changes.length} changed files{result.summary && <> <span className="text-diff-add">+{result.summary.added}</span> <span className="text-diff-del">−{result.summary.removed}</span></>}</p>
-        <ReplyFileActions key={`${sessionId}:${through}:${baseline}`} actions={actions} sessionId={sessionId} />
+        {!inCard && <ReplyFileActions key={`${sessionId}:${through}:${baseline}`} actions={actions} sessionId={sessionId} />}
         {bar && <HideTestsSwitch hide={hideTests} count={testFileCount} onChange={setHideTests} />}
         {bar && <button type="button" aria-label="Refresh changes" title="Refresh" onClick={refresh} className={iconButton}><RefreshCw className="h-3.5 w-3.5" aria-hidden="true" /></button>}
       </div>
     </div>}
-    {pullRequests.length > 0 && <div className="space-y-2 border-b border-border px-3 py-2 text-xs" aria-label="Pull requests in this chat">
-      {pullRequests.map(group => <div key={`${group.root}:${group.branch}`} className="flex flex-wrap items-center gap-x-3 gap-y-1">
+    {shownPullRequests.length > 0 && <div className="space-y-2 border-b border-border px-3 py-2 text-xs" aria-label="Pull requests in this chat">
+      {shownPullRequests.map(group => <div key={`${group.root}:${group.branch}`} className="flex flex-wrap items-center gap-x-3 gap-y-1">
         <span className="text-muted-foreground">{group.name}{group.branch ? ` · ${group.branch}` : ''}</span>
         {!!group.pr?.number && <a href={group.pr.url} target="_blank" rel="noreferrer" className="underline" onClick={pullRequestClick(sessionId, group.github_repo, group.pr.number)}>PR #{group.pr.number} · {group.pr.state}{group.pr.checks ? ` · checks ${group.pr.checks}` : ''}{group.pr.review ? ` · ${group.pr.review}` : ''}</a>}
         {group.pr?.state === 'connect_github' && (canEdit ? <button type="button" className="underline" onClick={() => openProjectIntegrations('github', sessionId)}>Connect GitHub</button> : <span className="text-muted-foreground">Ask the owner to connect GitHub.</span>)}
