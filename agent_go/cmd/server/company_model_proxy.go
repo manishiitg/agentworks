@@ -638,6 +638,9 @@ func (api *StreamingAPI) syncCompanyAccounts(ctx context.Context, owner string) 
 	// models[connection][program]: the models the server's account allows this person (empty = all), so the Mac
 	// only offers what the server will run.
 	models := map[string]map[string][]string{}
+	// colors[connection][program] / ownColors[connection][program]: badge accent colors synced from the server.
+	colors := map[string]map[string]string{}
+	ownColors := map[string]map[string]string{}
 	var mu sync.Mutex
 	var wg sync.WaitGroup
 	for _, c := range connections {
@@ -651,9 +654,14 @@ func (api *StreamingAPI) syncCompanyAccounts(ctx context.Context, owner string) 
 			mu.Lock()
 			defer mu.Unlock()
 			models[c.ID] = map[string][]string{}
+			colors[c.ID] = map[string]string{}
+			ownColors[c.ID] = map[string]string{}
 			for _, view := range views {
 				if view.Relation == "server" {
 					models[c.ID][view.Provider] = view.AllowedModels
+					colors[c.ID][view.Provider] = view.AccentColor
+				} else if view.Relation == "own" && view.AuthMethod == providerAuthServerLogin {
+					ownColors[c.ID][view.Provider] = view.AccentColor
 				}
 			}
 		}(c)
@@ -714,6 +722,13 @@ func (api *StreamingAPI) syncCompanyAccounts(ctx context.Context, owner string) 
 			if allowed, known := models[record.ViaConnection][record.Provider]; known && strings.Join(allowed, ",") != strings.Join(record.AllowedModels, ",") {
 				record.AllowedModels, changed = allowed, true
 			}
+			colorMap := colors[record.ViaConnection]
+			if record.OwnOnServer {
+				colorMap = ownColors[record.ViaConnection]
+			}
+			if accent, known := colorMap[record.Provider]; known && record.AccentColor != accent {
+				record.AccentColor, changed = accent, true
+			}
 		}
 		next = append(next, record)
 	}
@@ -726,8 +741,12 @@ func (api *StreamingAPI) syncCompanyAccounts(ctx context.Context, owner string) 
 			if _, err := rand.Read(secret); err != nil {
 				return
 			}
+			accent := colors[id][provider]
+			if owned[id][provider] {
+				accent = ownColors[id][provider]
+			}
 			record := storedProviderConnection{ProviderConnection: ProviderConnection{ID: uuid.NewString(), Provider: provider, DisplayName: serverAccountOnMacName(names[id], provider, owned[id][provider]),
-				OwnerUserID: owner, Scope: "user", AuthMethod: "api_key", UpdatedAt: time.Now().UTC(), ViaConnection: id, OwnOnServer: owned[id][provider], AllowedModels: models[id][provider]}, Credential: hex.EncodeToString(secret)}
+				OwnerUserID: owner, Scope: "user", AuthMethod: "api_key", UpdatedAt: time.Now().UTC(), ViaConnection: id, OwnOnServer: owned[id][provider], AllowedModels: models[id][provider], AccentColor: accent}, Credential: hex.EncodeToString(secret)}
 			switch provider {
 			case "cursor-cli":
 				// Cursor signs in from a login file in the account's home; its key mode needs a real key.
