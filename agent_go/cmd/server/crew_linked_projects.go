@@ -458,7 +458,14 @@ func removeLinkedProject(ctx context.Context, userID, sourceWorkspace, targetPat
 	resolvedTarget := false
 	if ref, ok := resolveCrewPath(ctx, userID, requested); ok {
 		resolvedTarget = true
-		targetID = ref.ID
+		if raw, exists, readErr := readFileFromWorkspace(ctx, filepath.ToSlash(filepath.Join(ref.Root, "product.json"))); readErr == nil && exists {
+			var doc struct {
+				ID string `json:"id"`
+			}
+			if json.Unmarshal([]byte(raw), &doc) == nil {
+				targetID = strings.TrimSpace(doc.ID)
+			}
+		}
 		if resolved := canonicalCrewWorkspaceRoot(ref.Root); resolved != "" {
 			targetCanonical = resolved
 		}
