@@ -431,6 +431,13 @@ func (api *StreamingAPI) publishCrewSnapshot(snapshot *crewTurnSnapshot, roots c
 	cancelCheck()
 	incomplete := record.Review != nil && len(record.Review.IncompleteRoots) > 0
 	limited := strings.HasSuffix(record.BeforeCapture.Deferred, "file_limit") || strings.HasSuffix(record.AfterCapture.Deferred, "file_limit")
+	// A reply that made a worktree or clone gets a card even when no file
+	// changed, so the chat says where its new checkout is (#5428).
+	newCheckouts := api.replyNewCheckouts(snapshot, record, end, replySummaryAllow(roots))
+	if unchanged && !incomplete && len(newCheckouts) > 0 {
+		api.publishCrewNewCheckouts(snapshot, record, end, newCheckouts)
+		return
+	}
 	if unchanged && !incomplete {
 		if limited {
 			// A reply that changed nothing still says once per chat that this
@@ -455,6 +462,9 @@ func (api *StreamingAPI) publishCrewSnapshot(snapshot *crewTurnSnapshot, roots c
 		"execution_id": snapshot.executionID, "start_sequence": snapshot.startSequence, "end_sequence": end,
 	}
 	fields["source_label"], fields["source_agent"] = snapshot.sourceLabel, snapshot.sourceAgent
+	if len(newCheckouts) > 0 {
+		fields["new_checkouts"] = newCheckouts
+	}
 	summaryStarted := time.Now()
 	summaryCtx, cancelSummary := context.WithTimeout(context.Background(), 5*time.Second)
 	// Files another chat's overlapping turn also changed are kept aside unless
@@ -509,6 +519,35 @@ func (api *StreamingAPI) publishCrewSnapshot(snapshot *crewTurnSnapshot, roots c
 		ExecutionID: snapshot.executionID, ExecutionKind: "main_agent", TerminalOwnerID: "main:" + snapshot.sessionID, Data: event,
 	})
 	log.Printf("[FILE_SNAPSHOT] phase=reply_reference session=%s execution=%s snapshot=%s start_sequence=%d end_sequence=%d summary=%t summary_ms=%d", snapshot.sessionID, snapshot.executionID, record.ID, snapshot.startSequence, end, ok, time.Since(summaryStarted).Milliseconds())
+}
+
+// publishCrewNewCheckouts saves the card of a reply that changed no file but
+// made a checkout: no files, no Revert, just the new checkout (#5428).
+func (api *StreamingAPI) publishCrewNewCheckouts(snapshot *crewTurnSnapshot, record filesnapshots.Record, end int64, made []replyNewCheckout) {
+	api.trackedWorkflowExecutionsMux.Lock()
+	if execution := api.trackedWorkflowExecutions[snapshot.executionID]; execution != nil {
+		if execution.Metadata == nil {
+			execution.Metadata = map[string]string{}
+		}
+		execution.Metadata["file_snapshot_id"] = record.ID
+		execution.Metadata["file_snapshot_end_sequence"] = strconv.FormatInt(end, 10)
+	}
+	api.trackedWorkflowExecutionsMux.Unlock()
+	fields := map[string]interface{}{
+		"snapshot_id": record.ID, "workspace_path": snapshot.root,
+		"execution_id": snapshot.executionID, "start_sequence": snapshot.startSequence, "end_sequence": end,
+		"source_label": snapshot.sourceLabel, "source_agent": snapshot.sourceAgent,
+		"new_checkouts": made,
+		"summary":       map[string]any{"files": 0, "added": 0, "removed": 0, "groups": []any{}, "actions": []any{}},
+	}
+	data := storeevents.NewGenericEventData("reply_file_changes", fields)
+	event := unifiedevents.NewAgentEvent(data)
+	event.SessionID = snapshot.sessionID
+	api.eventStore.AddEvent(snapshot.sessionID, storeevents.Event{
+		ID: "file-snapshot:" + record.ID, Type: "reply_file_changes", Timestamp: time.Now(), SessionID: snapshot.sessionID,
+		ExecutionID: snapshot.executionID, ExecutionKind: "main_agent", TerminalOwnerID: "main:" + snapshot.sessionID, Data: event,
+	})
+	log.Printf("[FILE_SNAPSHOT] phase=reply_reference session=%s execution=%s snapshot=%s start_sequence=%d end_sequence=%d files=0 new_checkouts=%d", snapshot.sessionID, snapshot.executionID, record.ID, snapshot.startSequence, end, len(made))
 }
 
 func (api *StreamingAPI) discardUnstartedCrewSnapshot(executionID string) {

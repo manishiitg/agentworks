@@ -72,10 +72,14 @@ type Record struct {
 	// BeforeHeads is each checkout's HEAD commit at the before-capture (a new
 	// checkout: the commit it was checked out at). A chat's earliest head of a
 	// checkout is where its "work done in this chat" starts.
-	BeforeHeads map[string]string        `json:"-"`
-	BeforeGit   map[string]gitCheckpoint `json:"-"`
-	Review      *savedReview             `json:"-"`
-	diffPaths   []string
+	BeforeHeads map[string]string `json:"-"`
+	// MadeRepos are the checkouts (worktrees and clones) that appeared during a
+	// Git-mode reply, so its card can say "New worktree" even when no file
+	// changed and other chats can say whose it is (#5428).
+	MadeRepos []MadeCheckout           `json:"made_repos,omitempty"`
+	BeforeGit map[string]gitCheckpoint `json:"-"`
+	Review    *savedReview             `json:"-"`
+	diffPaths []string
 }
 
 // CaptureStats explains partial captures without exposing file names or contents.
@@ -780,7 +784,7 @@ func (s Store) prune(ctx context.Context) {
 	for i, r := range records {
 		// Checkout baselines describe workspace history, independently of
 		// reply retention. Older saved chat boundaries still need them.
-		if r.Reviewed || len(r.NewRepos) > 0 || len(r.GoneRepos) > 0 || (r.Review != nil && len(r.Review.Spans) > 0) || (i < keepTurns && time.Since(r.StartedAt) < 14*24*time.Hour) {
+		if r.Reviewed || len(r.NewRepos) > 0 || len(r.MadeRepos) > 0 || len(r.GoneRepos) > 0 || (r.Review != nil && len(r.Review.Spans) > 0) || (i < keepTurns && time.Since(r.StartedAt) < 14*24*time.Hour) {
 			continue
 		}
 		refs, _ := s.command(ctx, "for-each-ref", "--format=delete %(refname)", "refs/turns/"+r.ID+"/").Output()

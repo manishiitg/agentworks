@@ -13,7 +13,11 @@ type CheckoutMakers struct {
 	// fromNew maps a folder to the oldest reply whose after-capture found it
 	// new (Record.NewRepos; snapshot mode only, never pruned).
 	fromNew map[string]string
-	turns   []makerTurn
+	// made maps a folder to the Git-mode replies that saw it appear
+	// (Record.MadeRepos): one is the maker; several overlapping ones fall
+	// back to the creation time.
+	made  map[string][]string
+	turns []makerTurn
 }
 
 type makerTurn struct {
@@ -24,6 +28,7 @@ type makerTurn struct {
 }
 
 // Maker returns the reply that made root and how it was found: "new_repos";
+// "made_repos" when exactly one Git-mode reply saw it appear;
 // "time" when exactly one reply was running when the checkout was made
 // (made: when its .git appeared) and did not have it when it started (Git
 // mode saves the checkouts present at each start, not new ones); "ambiguous"
@@ -32,6 +37,9 @@ type makerTurn struct {
 func (m CheckoutMakers) Maker(root string, made time.Time) (string, string) {
 	if id := m.fromNew[root]; id != "" {
 		return id, "new_repos"
+	}
+	if ids := m.made[root]; len(ids) == 1 {
+		return ids[0], "made_repos"
 	}
 	if made.IsZero() {
 		return "", "unknown"
@@ -74,11 +82,14 @@ func (s Store) CheckoutMakers() (CheckoutMakers, error) {
 	if err != nil {
 		return CheckoutMakers{}, err
 	}
-	out := CheckoutMakers{fromNew: map[string]string{}}
+	out := CheckoutMakers{fromNew: map[string]string{}, made: map[string][]string{}}
 	// List is newest first; the oldest reply that found a folder new made it.
 	for _, record := range records {
 		for root := range record.NewRepos {
 			out.fromNew[root] = record.ID
+		}
+		for _, made := range record.MadeRepos {
+			out.made[made.Root] = append(out.made[made.Root], record.ID)
 		}
 		// Older records have no before_repos: they cannot say what was new.
 		if record.BeforeRepos == nil || record.CompletedAt == nil {

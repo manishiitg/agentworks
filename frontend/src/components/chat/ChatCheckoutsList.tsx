@@ -31,10 +31,12 @@ type FileRow = { path: string; status: string; added?: number; removed?: number;
  * shows it. Each file opens its diff in place (lines can be commented on);
  * Commit (this chat's files by default), push, pull request and Discard run
  * the same server operations as Changes. */
-function CheckoutPanel({ checkout, workspacePath, sessionId, tabId, onAsk }: { checkout: ChatCheckout; workspacePath: string; sessionId: string; tabId: string; onAsk?: AskAgent }) {
+export function CheckoutPanel({ checkout, workspacePath, sessionId, tabId, onAsk, made = false }: { checkout: ChatCheckout; workspacePath: string; sessionId: string; tabId: string; onAsk?: AskAgent; made?: boolean }) {
   const [view, setView] = useState<View>('uncommitted')
   const [revision, setRevision] = useState(0)
   const [repo, setRepo] = useState<GitRepo | null>(null)
+  // Git answered and this checkout is not in it: removed or moved since.
+  const [gone, setGone] = useState(false)
   const [compare, setCompare] = useState<GitBranchCompare | null>(null)
   const [error, setError] = useState('')
   const [open, setOpen] = useState<string | null>(null)
@@ -44,7 +46,7 @@ function CheckoutPanel({ checkout, workspacePath, sessionId, tabId, onAsk }: { c
     let live = true
     setError('')
     void workspaceGitApi.status(workspacePath)
-      .then(repos => { if (live) setRepo(repos.find(item => item.root === checkout.root) ?? null) })
+      .then(repos => { if (!live) return; const found = repos.find(item => item.root === checkout.root) ?? null; setRepo(found); setGone(!found) })
       .catch(cause => { if (live) setError(gitActionError(cause)) })
     return () => { live = false }
   }, [workspacePath, checkout.root, revision])
@@ -76,9 +78,13 @@ function CheckoutPanel({ checkout, workspacePath, sessionId, tabId, onAsk }: { c
       lineContext: ({ side, line }: DiffLineAnchor) => `In ${checkout.name}, file ${path}, ${side} line ${line} (branch ${compare?.branch || checkout.branch} compared with ${compare?.base || 'its base'}):` }
     : { load: () => workspaceGitApi.diff(workspacePath, checkout.root, path),
       lineContext: ({ side, line }: DiffLineAnchor) => `In ${checkout.name}, file ${path}, ${side} line ${line} (changes not committed yet, compared with the latest commit):` }
+  const branchName = compare?.branch || checkout.branch || 'this branch'
   const empty = view === 'branch'
-    ? (compare ? compare.note || `Nothing on ${compare.branch || 'this branch'} that ${compare.base || 'its base'} does not have.` : 'Loading the branch…')
-    : 'Nothing to commit: every file matches the latest commit.'
+    ? (compare ? compare.note || (made ? `No commits on ${branchName} yet.${compare.base ? ` It starts at ${compare.base}.` : ''}` : `Nothing on ${branchName} that ${compare.base || 'its base'} does not have.`) : 'Loading the branch…')
+    : made ? 'Nothing changed here yet.' : 'Nothing to commit: every file matches the latest commit.'
+  if (gone && checkout.files_count === 0) return <p className="mb-1 ml-4 border-l border-border py-0.5 pl-2 text-muted-foreground" data-testid="reply-chat-checkout-gone">
+    This {checkout.worktree ? 'worktree' : 'checkout'} is no longer here: it was removed or moved since.
+  </p>
   return <div className="mb-1 ml-4 border-l border-border pl-2" data-testid="reply-chat-checkout-files">
     <div className="flex flex-wrap items-center gap-2 py-0.5">
       <div role="group" aria-label="Which changes" className="inline-flex rounded border border-border p-0.5">
@@ -154,12 +160,13 @@ export function ChatCheckoutsList({ data, workspacePath, sessionId, tabId, onAsk
       const isOpen = expanded === checkout.root
       return <div key={checkout.root}>
         <div className="flex min-w-0 items-center gap-2 rounded px-1 py-0.5 hover:bg-muted" data-testid="reply-chat-checkout">
-          <button type="button" aria-expanded={isOpen} className="flex min-w-0 flex-1 items-center gap-1.5 text-left" title={`${checkout.root || 'Project folder'} · ${plural(checkout.files_count, 'file')} from this chat. Open it here.`} onClick={() => setExpanded(isOpen ? null : checkout.root)}>
+          <button type="button" aria-expanded={isOpen} className="flex min-w-0 flex-1 items-center gap-1.5 text-left" title={`${checkout.root || 'Project folder'} · ${checkout.made && !checkout.files_count ? 'made in this chat' : `${plural(checkout.files_count, 'file')} from this chat`}. Open it here.`} onClick={() => setExpanded(isOpen ? null : checkout.root)}>
             <ChevronRight className={`h-3 w-3 shrink-0 text-muted-foreground transition-transform ${isOpen ? 'rotate-90' : ''}`} aria-hidden="true" />
             <GitBranch className="h-3 w-3 shrink-0 text-muted-foreground" aria-hidden="true" />
             <span className="truncate font-medium">{checkout.repository && checkout.worktree ? checkout.repository : checkout.name}</span>
             {checkout.worktree && <span className="shrink-0 text-muted-foreground">worktree</span>}
             <span className="min-w-0 truncate rounded bg-muted px-1 font-mono text-[11px] text-muted-foreground">{checkout.branch}</span>
+            {checkout.made && checkout.files_count === 0 && <span className="shrink-0 whitespace-nowrap text-muted-foreground" data-testid="reply-chat-checkout-made">made here · no changes yet</span>}
           </button>
           <span className={`shrink-0 font-mono tabular-nums ${checkout.not_committed ? 'text-amber-600 dark:text-amber-400' : 'text-muted-foreground'}`} title={`${plural(checkout.not_committed, 'file')} not committed in this checkout`} aria-label={`${plural(checkout.not_committed, 'file')} not committed`}>±{checkout.not_committed}</span>
           <span className="shrink-0 text-muted-foreground" title="Against its remote, as Git last fetched it">{checkout.sync}</span>
@@ -171,7 +178,7 @@ export function ChatCheckoutsList({ data, workspacePath, sessionId, tabId, onAsk
             </Menu.Content></Menu.Portal>
           </Menu.Root>
         </div>
-        {isOpen && <CheckoutPanel checkout={checkout} workspacePath={workspacePath} sessionId={sessionId} tabId={tabId} onAsk={onAsk} />}
+        {isOpen && <CheckoutPanel checkout={checkout} workspacePath={workspacePath} sessionId={sessionId} tabId={tabId} onAsk={onAsk} made={checkout.made && checkout.files_count === 0} />}
       </div>
     })}
     {data.outside.count > 0 && <p className="px-1 pt-0.5 text-muted-foreground" title={data.outside.paths.map(shownFilePath).join('\n')}>Also {plural(data.outside.count, 'file')} outside any repository.</p>}

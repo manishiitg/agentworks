@@ -19,6 +19,8 @@ export type ChatCheckout = {
   files_count: number
   /** What Git says is not committed in the checkout, relative to root (capped). */
   changed?: { path: string; status: string }[]
+  /** A worktree a reply in this chat made (#5428); with no files yet it is "made here". */
+  made?: boolean
 }
 /** A worktree this chat has not edited in, with the chat whose reply made it
  * (only chats the viewer may read are named); this_chat: made here, no edits yet. */

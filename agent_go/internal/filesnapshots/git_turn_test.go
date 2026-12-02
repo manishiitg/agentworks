@@ -301,6 +301,25 @@ func TestGitTurnEmptyRepositoryAndNewWorktree(t *testing.T) {
 	if err != nil || len(c.Changes) != 0 {
 		t.Fatalf("checkout contents counted as edits: %v %+v", err, c)
 	}
+	// #5428: the reply that made it saves it, so its card can say
+	// "New worktree in fresh second from <base>" with no file changed.
+	if len(r.MadeRepos) != 1 {
+		t.Fatalf("made repos = %+v", r.MadeRepos)
+	}
+	made := r.MadeRepos[0]
+	if made.Root != "second" || made.Name != "second" || made.Branch != "second" || !made.Worktree || made.Repository != "fresh" || made.Base == "" || made.Base == "second" {
+		t.Fatalf("made checkout = %+v", made)
+	}
+	if saved, err := f.s.read(r.ID); err != nil || len(saved.MadeRepos) != 1 || saved.MadeRepos[0].Base != made.Base {
+		t.Fatalf("made checkout not saved: %v %+v", err, saved.MadeRepos)
+	}
+	// A later reply that finds it already there did not make it.
+	if _, err := f.s.BeginGitTurn(t.Context(), "after"); err != nil {
+		t.Fatal(err)
+	}
+	if r, err = f.s.FinishGitTurn(t.Context(), "after"); err != nil || len(r.MadeRepos) != 0 {
+		t.Fatalf("existing checkout counted as made: %v %+v", err, r.MadeRepos)
+	}
 }
 
 // PLAT-746-319 review: a repository created and committed within one reply has no starting HEAD.

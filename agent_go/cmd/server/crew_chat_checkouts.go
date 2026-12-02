@@ -36,6 +36,9 @@ type chatCheckout struct {
 	// Changed is what Git says is not committed in the checkout (relative to
 	// Root, capped), so the reply card can open it in the chat.
 	Changed []chatCheckoutFile `json:"changed"`
+	// Made marks a worktree a reply in this chat made (#5428); with no files
+	// yet it is listed as "made here · no changes yet".
+	Made bool `json:"made,omitempty"`
 }
 
 type chatCheckoutFile struct {
@@ -114,17 +117,9 @@ func chatCheckouts(decisions map[string]replyAttribution, replies []chatSnapshot
 			}
 			i, known := index[repo.Root]
 			if !known {
-				branch := repo.Branch
-				if branch == "" {
-					branch = "No commits yet"
-				}
 				i = len(out.Checkouts)
 				index[repo.Root] = i
-				out.Checkouts = append(out.Checkouts, chatCheckout{
-					Root: repo.Root, Name: crewPanelName(repo.Root, workspace), Repository: repo.Repository, Branch: branch, Worktree: repo.Worktree,
-					NotCommitted: len(repo.Files), Unpushed: repo.Unpushed, Sync: crewPanelSyncState(repo), GitHubRepo: repo.GitHubRepo, Files: []string{},
-					Changed: checkoutChanged(repo.Files),
-				})
+				out.Checkouts = append(out.Checkouts, newChatCheckout(repo, workspace))
 			}
 			checkout := &out.Checkouts[i]
 			checkout.FilesCount++
@@ -156,6 +151,46 @@ func checkoutChanged(files []workspaceGitFile) []chatCheckoutFile {
 // serveChatCheckouts answers op=chat_checkouts: the checkouts this chat
 // edited in, each with git's not-committed and not-pushed counts. It reads the
 // replies' saved decisions (no whole-chat file comparison) and one git status.
+// newChatCheckout is a checkout as Git sees it now, before this chat's files
+// are added.
+func newChatCheckout(repo workspaceGitRepo, workspace string) chatCheckout {
+	branch := repo.Branch
+	if branch == "" {
+		branch = "No commits yet"
+	}
+	return chatCheckout{
+		Root: repo.Root, Name: crewPanelName(repo.Root, workspace), Repository: repo.Repository, Branch: branch, Worktree: repo.Worktree,
+		NotCommitted: len(repo.Files), Unpushed: repo.Unpushed, Sync: crewPanelSyncState(repo), GitHubRepo: repo.GitHubRepo, Files: []string{},
+		Changed: checkoutChanged(repo.Files),
+	}
+}
+
+// withMadeCheckouts adds the worktrees a reply in this chat made but has not
+// edited in yet, so the chat lists them as its own (#5428).
+func withMadeCheckouts(checkouts []chatCheckout, others []otherCheckout, repos []workspaceGitRepo, workspace string) ([]chatCheckout, int) {
+	byRoot := map[string]workspaceGitRepo{}
+	for _, repo := range repos {
+		byRoot[repo.Root] = repo
+	}
+	listed := map[string]bool{}
+	for _, checkout := range checkouts {
+		listed[checkout.Root] = true
+	}
+	made := 0
+	for _, other := range others {
+		repo, ok := byRoot[other.Root]
+		if !other.ThisChat || !ok || listed[other.Root] {
+			continue
+		}
+		checkout := newChatCheckout(repo, workspace)
+		checkout.Made = true
+		checkouts = append(checkouts, checkout)
+		listed[other.Root] = true
+		made++
+	}
+	return checkouts, made
+}
+
 func (api *StreamingAPI) serveChatCheckouts(ctx context.Context, w http.ResponseWriter, r *http.Request, store filesnapshots.Store, history chatFileReview, root, sessionID, prefix string, allow func(string) bool) {
 	started := time.Now()
 	ids := make([]string, 0, len(history.Replies))
@@ -178,6 +213,8 @@ func (api *StreamingAPI) serveChatCheckouts(ctx context.Context, w http.Response
 	result := chatCheckouts(decisions, history.Replies, status.Repos, workspace)
 	result.GitUnavailable = status.Unavailable
 	result.Others = api.otherCheckouts(r, store, root, sessionID, status.Repos, result.Checkouts)
+	var made int
+	result.Checkouts, made = withMadeCheckouts(result.Checkouts, result.Others, status.Repos, workspace)
 	for i := range result.Outside.Paths {
 		result.Outside.Paths[i] = prefix + result.Outside.Paths[i]
 	}
@@ -186,8 +223,8 @@ func (api *StreamingAPI) serveChatCheckouts(ctx context.Context, w http.Response
 		roots = append(roots, fmt.Sprintf("%s:%d/%d", checkout.Name, checkout.FilesCount, checkout.NotCommitted))
 	}
 	// Logged when the answer changes, not on every read.
-	logOnChange("chat_checkouts:"+sessionID, "[CHAT_CHECKOUTS] event=listed session=%s replies=%d decided=%d checkouts=%d outside=%d pending=%t git_repos=%d roots=%q",
-		sessionID, len(ids), len(decisions), len(result.Checkouts), result.Outside.Count, result.Pending, len(status.Repos), strings.Join(roots, ","))
+	logOnChange("chat_checkouts:"+sessionID, "[CHAT_CHECKOUTS] event=listed session=%s replies=%d decided=%d checkouts=%d made_here=%d outside=%d pending=%t git_repos=%d roots=%q",
+		sessionID, len(ids), len(decisions), len(result.Checkouts), made, result.Outside.Count, result.Pending, len(status.Repos), strings.Join(roots, ","))
 	if ms := time.Since(started).Milliseconds(); ms >= 1000 {
 		logOnChange("chat_checkouts_slow:"+sessionID, "[CHAT_CHECKOUTS] event=slow session=%s replies=%d elapsed_ms=%d", sessionID, len(ids), ms)
 	}
@@ -265,6 +302,6 @@ func (api *StreamingAPI) otherCheckouts(r *http.Request, store filesnapshots.Sto
 		}
 		out = append(out, otherCheckout{Root: repo.Root, Chat: firstNonEmptyString(source.AgentName, source.Label)})
 	}
-	logOnChange("chat_checkouts_others:"+sessionID, "[CHAT_CHECKOUTS] event=others session=%s worktrees=%d named=%d by_new_repos=%d by_time=%d ambiguous=%d unknown=%d no_chat=%d unreadable=%d", sessionID, len(worktrees), len(out), how["new_repos"], how["time"], how["ambiguous"], how["unknown"], noChat, unreadable)
+	logOnChange("chat_checkouts_others:"+sessionID, "[CHAT_CHECKOUTS] event=others session=%s worktrees=%d named=%d by_new_repos=%d by_made_repos=%d by_time=%d ambiguous=%d unknown=%d no_chat=%d unreadable=%d", sessionID, len(worktrees), len(out), how["new_repos"], how["made_repos"], how["time"], how["ambiguous"], how["unknown"], noChat, unreadable)
 	return out
 }
