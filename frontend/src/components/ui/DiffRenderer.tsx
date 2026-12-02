@@ -124,6 +124,22 @@ const hideWhitespaceChanges = (lines: ParsedDiffLine[]): ParsedDiffLine[] => {
   return result
 }
 
+/** Drops what says nothing to a reader: "new file mode" lines (the file row already says added or deleted) and the
+ * "⋯" divider before a file's first hunk when no lines are skipped. */
+const withoutNoise = (lines: ParsedDiffLine[]): ParsedDiffLine[] => {
+  let seenContent = false
+  return lines.filter(line => {
+    if (line.kind === 'meta' && /^(new|deleted) file mode /.test(line.content)) return false
+    if (line.kind === 'hunk' && !seenContent && !line.skipped) return false
+    if (line.kind === 'addition' || line.kind === 'deletion' || line.kind === 'context') seenContent = true
+    return true
+  })
+}
+
+/** A whole file added or removed has nothing to put beside it. */
+const isOneSided = (lines: ParsedDiffLine[]) => !lines.some(line => line.kind === 'context')
+  && (!lines.some(line => line.kind === 'addition') || !lines.some(line => line.kind === 'deletion'))
+
 /** Side by side: removed lines pair with the added lines that follow them. */
 const toSplitRows = (lines: ParsedDiffLine[]): SplitRow[] => {
   const rows: SplitRow[] = []
@@ -171,10 +187,12 @@ export function DiffRenderer({
   const phone = useMobileViewport()
   const [splitChoice, setSplitChoice] = useState(() => readChoice(SPLIT_KEY))
   const [hideWhitespace, setHideWhitespace] = useState(() => readChoice(WHITESPACE_KEY))
-  const split = splitChoice && !phone
   const parsed = useMemo(() => parseDiff(content), [content])
   const language = useMemo(() => parsed.length <= MAX_HIGHLIGHTED_LINES ? languageOf(parsed) : '', [parsed])
-  const lines = useMemo(() => (hideWhitespace ? hideWhitespaceChanges(parsed) : parsed).filter(line => line.kind !== 'git-header' && line.kind !== 'file-header' && !(line.kind === 'meta' && !line.content.trim())), [parsed, hideWhitespace])
+  const lines = useMemo(() => withoutNoise((hideWhitespace ? hideWhitespaceChanges(parsed) : parsed).filter(line => line.kind !== 'git-header' && line.kind !== 'file-header' && !(line.kind === 'meta' && !line.content.trim()))), [parsed, hideWhitespace])
+  // A new or deleted file shows in one column; side by side would leave half the width empty.
+  const oneSided = useMemo(() => isOneSided(lines), [lines])
+  const split = splitChoice && !phone && !oneSided
   const splitRows = useMemo(() => split ? toSplitRows(lines) : [], [lines, split])
   const isDark = theme === 'dark'
 
@@ -269,7 +287,7 @@ export function DiffRenderer({
         {showCommentHint && onLineAction && <span className="hidden truncate text-[11px] text-muted-foreground sm:inline">Click + on any line to comment</span>}
         <span className="ml-auto flex shrink-0 items-center gap-1.5">
           {headerControls}
-          {!phone && (mergedHeader ? (
+          {!phone && !oneSided && (mergedHeader ? (
             <span role="group" aria-label="Diff layout" className="inline-flex overflow-hidden rounded border border-border bg-background text-[11px]">
               <button type="button" aria-pressed={!splitChoice} className={`px-2 py-0.5 ${!splitChoice ? 'bg-muted font-medium text-foreground' : 'text-muted-foreground hover:text-foreground'}`} onClick={() => toggle(SPLIT_KEY, false, setSplitChoice)}>Unified</button>
               <button type="button" aria-pressed={splitChoice} className={`border-l border-border px-2 py-0.5 ${splitChoice ? 'bg-muted font-medium text-foreground' : 'text-muted-foreground hover:text-foreground'}`} onClick={() => toggle(SPLIT_KEY, true, setSplitChoice)}>Split</button>
