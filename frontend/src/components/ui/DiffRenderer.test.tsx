@@ -71,3 +71,17 @@ it('renders merged single header bar with Unified/Split and Ignore ws when heade
     expect(host.querySelector('[data-split-row]')).toBeTruthy()
   } finally { await act(async () => root.unmount()) }
 })
+
+// #5353: a new file in side-by-side view left half the width empty under a "new file mode" line and a bare "⋯".
+it('shows a new file in one column without git noise, even when side by side is chosen', async () => {
+  localStorage.setItem('diff-view:split', '1')
+  const host = document.createElement('div'), root = createRoot(host)
+  try {
+    await act(async () => root.render(<DiffRenderer content={'diff --git a/p.py b/p.py\nnew file mode 100644\n--- /dev/null\n+++ b/p.py\n@@ -0,0 +1,2 @@\n+def a():\n+    return 1'} />))
+    expect(host.querySelector('[data-split-row]')).toBeNull()
+    expect(host.textContent).not.toContain('new file mode')
+    expect(host.textContent).not.toContain('⋯')
+    expect(host.textContent).not.toContain('Side by side')
+    expect(host.querySelector('[data-diff-line="after:2"]')).toBeTruthy()
+  } finally { localStorage.removeItem('diff-view:split'); await act(async () => root.unmount()) }
+})
