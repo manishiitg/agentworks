@@ -262,6 +262,10 @@ func (api *StreamingAPI) serveChatFileReview(w http.ResponseWriter, r *http.Requ
 		api.servePullRequestReview(w, r, roots, history, sessionID)
 		return
 	}
+	if op == "post_pr_review" && !project {
+		api.servePostPullRequestReview(w, r, roots, history, sessionID)
+		return
+	}
 	if op != "snapshots" && op != "snapshot_compare" && op != "snapshot_file" && op != "snapshot_groups" && op != "reply_card" && op != "chat_status" && op != "snapshot_turn" {
 		externalError(w, 400, "invalid_action", "Choose a saved file comparison.")
 		return

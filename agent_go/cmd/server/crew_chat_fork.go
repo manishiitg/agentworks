@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -73,6 +74,11 @@ func (api *StreamingAPI) handleForkCrewChat(w http.ResponseWriter, r *http.Reque
 		}
 		if len([]rune(strings.TrimSpace(reviewReq.PlanText))) > reviewPlanMaxRunes {
 			externalError(w, 400, "invalid_request", "The plan text is too long to review at once.")
+			return
+		}
+		if normalizeReviewTarget(reviewReq.Target) == "pr" && !reviewReq.PR.valid() {
+			log.Printf("[CHAT_REVIEW] event=refused target=pr reason=invalid_pull_request")
+			externalError(w, 400, "invalid_request", "Choose a pull request to review.")
 			return
 		}
 	}
@@ -212,7 +218,7 @@ func (api *StreamingAPI) handleForkCrewChat(w http.ResponseWriter, r *http.Reque
 		requestedName = btwChatName(sideQuestion)
 	} else if reviewReq != nil {
 		key = project + codeChatSideMarker + reviewChatPrefix + uuid.NewString()
-		requestedName = reviewChatName(firstNonEmptyTrimmed(query.ModelID, choice.Engine), reviewReq.Target, reviewReq.Focus)
+		requestedName = reviewChatName(firstNonEmptyTrimmed(query.ModelID, choice.Engine), reviewReq.Target, reviewReq.Focus, reviewReq.PR)
 	}
 	baseName := []rune(firstNonEmptyTrimmed(source.Identity.Name, source.Record.Title, "Chat"))
 	if len(baseName) > productAgentNameMaxRunes-7 {
@@ -349,6 +355,11 @@ func (api *StreamingAPI) handleForkCrewChat(w http.ResponseWriter, r *http.Reque
 	}
 	if reviewReq != nil {
 		work, workFiles, workPRs, workReason := "", 0, 0, "plan"
+		prRef := ""
+		if normalizeReviewTarget(reviewReq.Target) == "pr" {
+			work, workPRs, workReason = reviewPRWork(reviewReq.PR), 1, "pr"
+			prRef = strings.TrimSpace(reviewReq.PR.Repository) + "#" + strconv.Itoa(reviewReq.PR.Number)
+		}
 		if normalizeReviewTarget(reviewReq.Target) == "reply" {
 			workReason = "none"
 			if api.eventStore == nil {
@@ -373,9 +384,9 @@ func (api *StreamingAPI) handleForkCrewChat(w http.ResponseWriter, r *http.Reque
 				reviewSource = "none"
 			}
 		}
-		log.Printf("[CHAT_REVIEW] project=%s source=%s session=%s engine=%s provider=%s model=%s target=%s review_md=%t review_md_source=%s review_md_bytes=%d review_md_truncated=%t work=%s work_files=%d work_prs=%d",
+		log.Printf("[CHAT_REVIEW] project=%s source=%s session=%s engine=%s provider=%s model=%s target=%s review_md=%t review_md_source=%s review_md_bytes=%d review_md_truncated=%t work=%s work_files=%d work_prs=%d pr=%s",
 			project, source.Record.SessionID, destination.SessionID, choice.Engine, query.Provider, query.ModelID, normalizeReviewTarget(reviewReq.Target),
-			reviewGuidelines.Applied, reviewSource, reviewGuidelines.Bytes, reviewGuidelines.Truncated, workReason, workFiles, workPRs)
+			reviewGuidelines.Applied, reviewSource, reviewGuidelines.Bytes, reviewGuidelines.Truncated, workReason, workFiles, workPRs, prRef)
 		writeAgentProfileJSON(w, 200, map[string]any{"chat_id": strings.TrimPrefix(key, project+codeChatSideMarker), "project_id": project, "project_name": destProjectName, "conversation_key": key, "conversation_id": destination.ConversationID, "session_id": destination.SessionID, "name": name, "engine": choice.Engine, "provider": query.Provider, "model_id": query.ModelID, "connection_id": query.ConnectionID, "reasoning_effort": choice.ReasoningEffort, "native_resume": false, "forked_from": parent, "review": true, "prompt": reviewPrompt, "review_guidelines_applied": reviewGuidelines.Applied, "review_guidelines_source": reviewGuidelines.Source})
 		return
 	}

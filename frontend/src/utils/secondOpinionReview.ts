@@ -14,7 +14,11 @@ import { filterAllowedModels } from './allowedModels'
 // working uninterrupted; the person picks which findings matter and clicks "Send findings to chat".
 
 export type ReviewSeverity = 'must_fix' | 'risk' | 'suggestion'
-export type ReviewTarget = 'reply' | 'plan'
+export type ReviewTarget = 'reply' | 'plan' | 'pr'
+/** A pull request a 'pr' review reads (#5449). */
+export interface ReviewPR { repository: string; number: number }
+/** What a posted review left on GitHub. */
+export interface ReviewPosted { url: string; event: string; lineComments: number; inSummary: number; postedAs?: string }
 export type ReviewStatus = 'starting' | 'reviewing' | 'done' | 'failed'
 
 export interface ReviewFinding {
@@ -62,6 +66,8 @@ export interface ReviewItem {
   target: ReviewTarget
   focus: string
   planText?: string
+  pr?: ReviewPR
+  posted?: ReviewPosted
   modelLabel: string
   engine: string
   provider: string
@@ -87,6 +93,7 @@ export interface ReviewItem {
 export interface ReviewPickerRequest {
   target: ReviewTarget
   planText?: string
+  pr?: ReviewPR
   initialFocus?: string
   nonce: number
 }
@@ -145,7 +152,7 @@ export function reviewUnavailableReason(tabId: string): string | null {
   return sourceTab(tabId) ? null : 'Open one of your own project chats to ask another model to review it.'
 }
 
-export function openReviewPicker(tabId: string, opts?: { target?: ReviewTarget; planText?: string; initialFocus?: string }) {
+export function openReviewPicker(tabId: string, opts?: { target?: ReviewTarget; planText?: string; initialFocus?: string; pr?: ReviewPR }) {
   const reason = reviewUnavailableReason(tabId)
   if (reason) {
     useChatStore.getState().addToast(reason, 'info')
@@ -156,6 +163,7 @@ export function openReviewPicker(tabId: string, opts?: { target?: ReviewTarget; 
     picker: {
       target: opts?.target ?? 'reply',
       planText: opts?.planText,
+      pr: opts?.target === 'pr' ? opts.pr : undefined,
       initialFocus: opts?.initialFocus,
       nonce: Date.now(),
     },
@@ -380,19 +388,22 @@ function errorText(cause: unknown, fallback: string): string {
 export async function startSecondOpinion(
   tabId: string,
   pick: ReviewModelOption,
-  opts?: { target?: ReviewTarget; focus?: string; planText?: string },
+  opts?: { target?: ReviewTarget; focus?: string; planText?: string; pr?: ReviewPR },
 ): Promise<void> {
   const sourceKey = sourceTab(tabId)?.metadata?.agentProfileConversationKey
   if (!sourceKey) return
   const target: ReviewTarget = opts?.target ?? 'reply'
   const focus = (opts?.focus ?? '').trim()
   const planText = opts?.planText
+  const pr = target === 'pr' ? opts?.pr : undefined
+  if (target === 'pr' && !pr) return
   const id = `review-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
   const item: ReviewItem = {
     id,
     target,
     focus,
     planText,
+    pr,
     modelLabel: pick.label,
     engine: pick.engine,
     provider: pick.provider,
@@ -426,8 +437,10 @@ export async function startSecondOpinion(
         focus: focus || undefined,
         target,
         plan_text: target === 'plan' ? planText : undefined,
+        pr: pr ? { repository: pr.repository, number: pr.number } : undefined,
       },
     })
+    if (pr) rememberReviewPR(data.conversation_key, pr)
     updateItem(tabId, id, {
       status: 'reviewing',
       conversationKey: data.conversation_key,
@@ -469,7 +482,8 @@ function serverReviewItem(server: ServerReviewItem): ReviewItem {
   const asked = Date.parse(server.asked_at ?? '')
   return {
     id: server.conversation_key,
-    target: name.endsWith(': plan') ? 'plan' : 'reply',
+    target: name.endsWith(': plan') ? 'plan' : /: PR #\d+/.test(name) ? 'pr' : 'reply',
+    pr: recalledReviewPR(server.conversation_key),
     focus: '',
     modelLabel: server.model_id || name.match(/^Review \((.+?)\)/)?.[1] || 'another model',
     engine: '',
@@ -602,11 +616,11 @@ export async function keepSecondOpinionAsTab(tabId: string, id: string): Promise
 
 /** Formats selected findings (or the raw prose review) into one clear follow-up message for the main chat. */
 export function formatReviewFindingsForChat(
-  item: Pick<ReviewItem, 'modelLabel' | 'target' | 'findings' | 'structured' | 'rawAnswer'>,
+  item: Pick<ReviewItem, 'modelLabel' | 'target' | 'findings' | 'structured' | 'rawAnswer'> & { pr?: ReviewPR },
 ): string {
   const chosen = item.findings.filter(f => f.checked)
   if (item.structured && chosen.length > 0) {
-    const scope = item.target === 'plan' ? 'for the proposed plan' : ''
+    const scope = item.target === 'plan' ? 'for the proposed plan' : item.pr ? `on pull request #${item.pr.number} in ${item.pr.repository}` : ''
     const header = `Please address ${chosen.length === 1 ? 'this finding' : `these ${chosen.length} findings`} from ${item.modelLabel}${scope ? ` ${scope}` : ''}:`
     const lines = chosen.map((f, index) => {
       const where = f.where ? ` (${f.where})` : ''
@@ -617,4 +631,84 @@ export function formatReviewFindingsForChat(
   }
   const quote = item.rawAnswer.trim().split('\n').map(line => `> ${line}`).join('\n')
   return `Second-model review from ${item.modelLabel}:\n${quote}\n\nPlease address any valid points above.`
+}
+
+// A PR review's pull request outlives a reload in this browser session, so a
+// review rebuilt from the server can still be posted.
+const REVIEW_PR_KEY = 'agentworks:review-pr:'
+function rememberReviewPR(conversationKey: string, pr: ReviewPR) {
+  try { window.sessionStorage.setItem(REVIEW_PR_KEY + conversationKey, JSON.stringify(pr)) } catch { /* storage full or blocked */ }
+}
+function recalledReviewPR(conversationKey: string): ReviewPR | undefined {
+  try {
+    const raw = window.sessionStorage.getItem(REVIEW_PR_KEY + conversationKey)
+    const pr = raw ? JSON.parse(raw) as ReviewPR : undefined
+    return pr && typeof pr.repository === 'string' && Number.isInteger(pr.number) ? pr : undefined
+  } catch { return undefined }
+}
+
+/** `src/a.go:12` (also `src/a.go:12-14`, backticks, a leading ./) → a file and the line a comment goes on. */
+export function parseFindingLocation(where: string | undefined): { path: string; line: number } | null {
+  const text = (where ?? '').trim().replace(/^`|`$/g, '').replace(/^\.\//, '')
+  const match = text.match(/^([^\s:`]+\.[^\s:`/]+|[^\s:`]+\/[^\s:`]+):(\d+)(?:[-–]\d+)?$/)
+  if (!match) return null
+  const line = Number(match[2])
+  return line > 0 ? { path: match[1], line } : null
+}
+
+export type PRReviewEvent = 'COMMENT' | 'REQUEST_CHANGES'
+
+export interface PRReviewPost {
+  repository: string
+  number: number
+  event: PRReviewEvent
+  body: string
+  comments: { path: string; line: number; body: string }[]
+}
+
+export function defaultPRReviewSummary(item: Pick<ReviewItem, 'modelLabel' | 'summary'>): string {
+  const lead = `Second-model review by ${item.modelLabel}, run from AgentWorks.`
+  return item.summary ? `${lead}\n\n${item.summary}` : lead
+}
+
+function findingCommentBody(finding: ReviewFinding): string {
+  const parts = [`**[${severityLabel(finding.severity)}] ${finding.title}**`]
+  if (finding.detail && finding.detail !== finding.title) parts.push(finding.detail)
+  if (finding.suggestedFix) parts.push(`Suggested fix: ${finding.suggestedFix}`)
+  return parts.join('\n\n')
+}
+
+/** The review to post: chosen findings with a file:line become line comments (the server moves any not on a
+ * diff line into the summary); the rest go in the summary. An unstructured answer is posted as the summary. */
+export function buildPRReviewPost(
+  item: Pick<ReviewItem, 'pr' | 'findings' | 'structured' | 'rawAnswer'>,
+  summary: string,
+  event: PRReviewEvent,
+): PRReviewPost | null {
+  if (!item.pr) return null
+  const chosen = item.structured ? item.findings.filter(f => f.checked) : []
+  const comments = chosen.map(finding => {
+    const location = parseFindingLocation(finding.where)
+    const body = location ? findingCommentBody(finding) : `${findingCommentBody(finding)}${finding.where ? `\n\n(${finding.where})` : ''}`
+    return { path: location?.path ?? '', line: location?.line ?? 0, body }
+  })
+  let body = summary.trim()
+  if (!item.structured && item.rawAnswer.trim()) body = `${body}\n\n${item.rawAnswer.trim()}`.trim()
+  return { repository: item.pr.repository, number: item.pr.number, event: event === 'REQUEST_CHANGES' ? 'REQUEST_CHANGES' : 'COMMENT', body, comments }
+}
+
+export function markReviewPosted(tabId: string, id: string, posted: ReviewPosted) {
+  updateItem(tabId, id, { posted })
+}
+
+/** The chat's own session for a tab (the server checks the PR belongs to this chat's repositories). */
+export function reviewSessionId(tabId: string): string | undefined {
+  return useChatStore.getState().chatTabs[tabId]?.sessionId || undefined
+}
+
+/** The open tab showing a chat session, else the active tab. */
+export function tabForSession(sessionId: string | undefined): string | null {
+  const state = useChatStore.getState()
+  const match = sessionId ? Object.entries(state.chatTabs).find(([, tab]) => tab?.sessionId === sessionId)?.[0] : undefined
+  return match ?? state.activeTabId ?? null
 }

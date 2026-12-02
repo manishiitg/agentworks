@@ -1,10 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
-import { AlertTriangle, CheckCircle2, Loader2, LogIn, Sparkles, X } from 'lucide-react'
+import { AlertTriangle, CheckCircle2, Github, Loader2, LogIn, Sparkles, X } from 'lucide-react'
 import { MarkdownRenderer } from '../ui/MarkdownRenderer'
 import { useChatStore } from '../../stores/useChatStore'
 import { useWorkModelSources } from '../../products/work/useWorkModelChoices'
 import { openWorkspaceSettings } from '../../utils/workspaceSettingsNavigation'
 import { TID } from '../../testids'
+import { PostReviewToGitHub, PostedReviewNote } from './PostReviewToGitHub'
 import {
   buildReviewModelOptions,
   closeReviewPicker,
@@ -132,11 +133,16 @@ export const SecondOpinionPanel: React.FC<{
   return (
     <SecondOpinionResult
       tabId={tabId}
+      workspacePath={workspacePath}
       item={view.item}
       modelOptions={modelOptions}
       onAddToChat={onAddToChat}
     />
   )
+}
+
+function selectedFindingsCount(item: ReviewItem): number {
+  return item.findings.filter(f => f.checked).length
 }
 
 const SecondOpinionPicker: React.FC<{
@@ -167,7 +173,7 @@ const SecondOpinionPicker: React.FC<{
     const parsed = parseReviewSlashArgs(picker.initialFocus, modelOptions)
     if (parsed.option && parsed.focus !== picker.initialFocus.trim()) {
       autoRanRef.current = picker.nonce
-      void startSecondOpinion(tabId, parsed.option, { target: picker.target, focus: parsed.focus, planText: picker.planText })
+      void startSecondOpinion(tabId, parsed.option, { target: picker.target, focus: parsed.focus, planText: picker.planText, pr: picker.pr })
     }
   }, [modelsLoaded, modelOptions, picker, tabId])
 
@@ -176,6 +182,7 @@ const SecondOpinionPicker: React.FC<{
       target: picker.target,
       focus: focus.trim(),
       planText: picker.planText,
+      pr: picker.pr,
     })
   }
 
@@ -186,9 +193,9 @@ const SecondOpinionPicker: React.FC<{
       <div className="flex items-center gap-2 text-xs">
         <Sparkles className="h-3.5 w-3.5 shrink-0 text-primary" aria-hidden="true" />
         <span className="font-semibold text-foreground">
-          {picker.target === 'plan' ? 'Second opinion on this plan' : "Second opinion on this chat's work"}
+          {picker.target === 'plan' ? 'Second opinion on this plan' : picker.target === 'pr' && picker.pr ? `Second opinion on PR #${picker.pr.number}` : "Second opinion on this chat's work"}
         </span>
-        <span className="hidden text-muted-foreground sm:inline">· fresh eyes · doesn&apos;t interrupt this chat</span>
+        <span className="hidden text-muted-foreground sm:inline">{picker.target === 'pr' && picker.pr ? `· ${picker.pr.repository} · reads its whole diff` : '· fresh eyes · doesn\u2019t interrupt this chat'}</span>
         <button type="button" aria-label="Close review picker" title="Close (Esc)" className="ml-auto rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground" onClick={() => closeReviewPicker(tabId)}>
           <X className="h-3.5 w-3.5" />
         </button>
@@ -290,11 +297,14 @@ const SecondOpinionPicker: React.FC<{
 
 const SecondOpinionResult: React.FC<{
   tabId: string
+  workspacePath: string
   item: ReviewItem
   modelOptions: ReviewModelOption[]
   onAddToChat: (text: string) => void
-}> = ({ tabId, item, modelOptions, onAddToChat }) => {
+}> = ({ tabId, workspacePath, item, modelOptions, onAddToChat }) => {
   const [keeping, setKeeping] = useState(false)
+  const [postSheet, setPostSheet] = useState(false)
+  const canPost = item.status === 'done' && !!item.pr && !item.posted && (!item.structured || item.findings.length === 0 || selectedFindingsCount(item) > 0)
   const isBusy = item.status === 'starting' || item.status === 'reviewing'
   const isFailed = item.status === 'failed'
   const isClean = item.status === 'done' && item.structured && item.findings.length === 0
@@ -318,7 +328,7 @@ const SecondOpinionResult: React.FC<{
   ].filter(Boolean).join(', ')
 
   const reopenPicker = () => {
-    openReviewPicker(tabId, { target: item.target, planText: item.planText, initialFocus: item.focus })
+    openReviewPicker(tabId, { target: item.target, planText: item.planText, initialFocus: item.focus, pr: item.pr })
   }
 
   return (
@@ -338,6 +348,9 @@ const SecondOpinionResult: React.FC<{
                 ? `No blockers found · ${item.modelLabel}`
                 : `Reviewed by ${item.modelLabel}`}
         </span>
+        {item.pr && (
+          <span className="text-muted-foreground" title={item.pr.repository}>· PR #{item.pr.number}</span>
+        )}
         {countsText && !isBusy && !isFailed && (
           <span className="text-muted-foreground">· {countsText}</span>
         )}
@@ -364,7 +377,7 @@ const SecondOpinionResult: React.FC<{
             <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-primary" aria-hidden="true" />
             {item.status === 'starting'
               ? 'Starting fresh review copy…'
-              : `Checking the ${item.target === 'plan' ? 'proposed plan' : "chat's changes"} for gaps, risks, and missed edge cases…`}
+              : `Checking ${item.target === 'plan' ? 'the proposed plan' : item.pr ? `PR #${item.pr.number}'s diff` : "the chat's changes"} for gaps, risks, and missed edge cases…`}
           </div>
           <p className="mt-1 pl-5 text-[11px] text-muted-foreground">
             Fresh eyes · doesn&apos;t interrupt this chat · no files will be edited
@@ -378,13 +391,19 @@ const SecondOpinionResult: React.FC<{
         </div>
       )}
 
-      {isClean && (
+      <PostedReviewNote item={item} />
+
+      {postSheet && item.pr && item.status === 'done' && (
+        <PostReviewToGitHub tabId={tabId} item={item} workspacePath={workspacePath} onBack={() => setPostSheet(false)} />
+      )}
+
+      {isClean && !postSheet && (
         <div className="px-3 pb-2.5 text-xs text-foreground">
           <p>{item.summary || 'Checked the reply and context. Nothing looks broken or missing.'}</p>
         </div>
       )}
 
-      {item.status === 'done' && !isClean && item.structured && (
+      {item.status === 'done' && !isClean && item.structured && !postSheet && (
         <>
           {item.summary && <p className="shrink-0 px-3 pb-1 text-xs text-foreground">{item.summary}</p>}
           <div className="flex shrink-0 flex-wrap items-center gap-2 px-3 pb-1.5 text-[11px] text-muted-foreground">
@@ -431,13 +450,13 @@ const SecondOpinionResult: React.FC<{
         </>
       )}
 
-      {item.status === 'done' && !isClean && !item.structured && (
+      {item.status === 'done' && !isClean && !item.structured && !postSheet && (
         <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 pb-2 text-[13px]">
           <MarkdownRenderer content={item.rawAnswer} />
         </div>
       )}
 
-      <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-t border-border bg-card px-3 py-2">
+      {!postSheet && <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-t border-border bg-card px-3 py-2">
         {isBusy && (
           <button type="button" className={buttonClass} onClick={() => dismissSecondOpinion(tabId, item.id)}>Cancel</button>
         )}
@@ -448,7 +467,7 @@ const SecondOpinionResult: React.FC<{
               <button
                 type="button"
                 className={primaryButtonClass}
-                onClick={() => void startSecondOpinion(tabId, fallbackModel, { target: item.target, focus: item.focus, planText: item.planText })}
+                onClick={() => void startSecondOpinion(tabId, fallbackModel, { target: item.target, focus: item.focus, planText: item.planText, pr: item.pr })}
               >
                 Try {fallbackModel.label} instead
               </button>
@@ -468,7 +487,7 @@ const SecondOpinionResult: React.FC<{
                 subtitle: '',
                 isDifferentProvider: true,
                 recommended: false,
-              }, { target: item.target, focus: item.focus, planText: item.planText })}
+              }, { target: item.target, focus: item.focus, planText: item.planText, pr: item.pr })}
             >
               Retry
             </button>
@@ -516,8 +535,13 @@ const SecondOpinionResult: React.FC<{
             <button type="button" className={ghostButtonClass} onClick={() => dismissSecondOpinion(tabId, item.id)}>Dismiss</button>
           </>
         )}
+        {canPost && (
+          <button type="button" data-testid="post-review-open" className={buttonClass} onClick={() => setPostSheet(true)}>
+            <span className="inline-flex items-center gap-1"><Github className="h-3 w-3" aria-hidden="true" />Post to GitHub…</span>
+          </button>
+        )}
         <span className="ml-auto hidden text-[11px] text-muted-foreground sm:inline">Esc to dismiss</span>
-      </div>
+      </div>}
     </div>
   )
 }

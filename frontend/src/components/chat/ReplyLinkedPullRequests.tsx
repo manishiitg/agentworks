@@ -1,5 +1,6 @@
 import { GitPullRequestIcon } from '../icons/octicons'
 import { PRWatcherControls } from './PRWatcherControls'
+import { ReviewPRButton } from './ReviewPRButton'
 import { pullRequestClick } from '../workspace/chatFileNavigation'
 import type { ReplyFileGroup, ReplyLinkedPullRequest } from '../../utils/replyFileChanges'
 
@@ -16,6 +17,7 @@ export function ReplyLinkedPullRequests({ pullRequests, sessionId, cardGroups }:
         <GitPullRequestIcon className="h-3.5 w-3.5" />PR #{pr.number}{pr.state === 'open' ? '' : ` ${pr.state}`} · {pr.repository}
       </a>
       <PRWatcherControls compact group={{ root: '', github_repo: pr.repository, pr: { number: pr.number, url: pr.url, state: pr.state } }} sessionId={sessionId} />
+      <ReviewPRButton compact repository={pr.repository} number={pr.number} sessionId={sessionId} />
     </div>)}
   </div>
 }

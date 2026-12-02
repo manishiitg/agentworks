@@ -67,6 +67,8 @@ type prReview struct {
 	MoreFiles  bool                       `json:"more_files,omitempty"`
 	Comments   []prReviewComment          `json:"comments"`
 	CanAsk     bool                       `json:"can_ask"`
+	// PostAs is the GitHub login a posted review would use (this project's connection).
+	PostAs string `json:"post_as,omitempty"`
 }
 
 // chatPullRequestRepos are the GitHub repositories this chat may read pull
@@ -140,9 +142,9 @@ func (api *StreamingAPI) servePullRequestReview(w http.ResponseWriter, r *http.R
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
-	token := ""
+	token, login := "", ""
 	if rec, _ := projectGitHubConnection(ctx, roots.Owner, roots.Virtual); rec != nil {
-		token = githubTokenValue(rec)
+		token, login = githubTokenValue(rec), rec.Login
 	}
 	if token == "" {
 		externalError(w, 409, "connect_github", "Connect GitHub in this project to see the pull request here.")
@@ -155,6 +157,9 @@ func (api *StreamingAPI) servePullRequestReview(w http.ResponseWriter, r *http.R
 		return
 	}
 	out.CanAsk = history.CanReview
+	if history.CanReview {
+		out.PostAs = login
+	}
 	log.Printf("[PR_REVIEW] session=%s repo=%s pr=%d state=%s checks=%s review=%s files=%d comments=%d mergeable=%t", sessionID, repo, number, out.Status.State, out.Status.Checks, out.Status.Review, len(out.Files), len(out.Comments), out.Mergeable)
 	externalJSON(w, out)
 }
