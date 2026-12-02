@@ -1,5 +1,5 @@
 import React, { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowUp, Bookmark, Loader2 } from 'lucide-react'
+import { ArrowUp, Bookmark, GitFork, Loader2 } from 'lucide-react'
 import { TID } from '../../testids'
 import { isCaptureMode } from '../../utils/captureMode'
 import {
@@ -18,10 +18,12 @@ export interface ChatTurnRailProps {
   loadingOlder?: boolean
   onLoadOlder?: () => void
   onJumpToTurn: (entry: ChatTurnRailEntry) => void
+  onForkFromTurn?: (entry: ChatTurnRailEntry) => void | Promise<void>
+  forkingFromTurn?: boolean
 }
 
 const POPOVER_CLOSE_DELAY_MS = 120
-const POPOVER_ESTIMATED_HEIGHT_PX = 132
+const POPOVER_ESTIMATED_HEIGHT_PX = 136
 const POPOVER_EDGE_PADDING_PX = 12
 
 function tickWidthPx(distance: number | null, isVisible: boolean, isSaved: boolean): number {
@@ -40,8 +42,11 @@ export const ChatTurnRail = memo(function ChatTurnRail({
   loadingOlder = false,
   onLoadOlder,
   onJumpToTurn,
+  onForkFromTurn,
+  forkingFromTurn = false,
 }: ChatTurnRailProps) {
   const containerRef = useRef<HTMLDivElement | null>(null)
+  const listRef = useRef<HTMLDivElement | null>(null)
   const tickRefs = useRef<Array<HTMLButtonElement | null>>([])
   const closeTimerRef = useRef<number | null>(null)
   const [activeIndex, setActiveIndex] = useState<number | null>(null)
@@ -68,6 +73,24 @@ export const ChatTurnRail = memo(function ChatTurnRail({
     () => visibleTurnIndices(turns, visibleRange),
     [turns, visibleRange],
   )
+
+  const primaryVisibleIndex = useMemo(() => {
+    if (visibleTurns.size === 0) return -1
+    let last = -1
+    for (const idx of visibleTurns) last = idx
+    return last
+  }, [visibleTurns])
+
+  // Keep the currently visible turn centered inside the compact rail scroll
+  // window while the user is not hovering/inspecting the rail.
+  useEffect(() => {
+    if (activeIndex !== null || primaryVisibleIndex < 0) return
+    const list = listRef.current
+    const tick = tickRefs.current[primaryVisibleIndex]
+    if (!list || !tick || list.scrollHeight <= list.clientHeight) return
+    const target = tick.offsetTop - list.clientHeight / 2 + tick.offsetHeight / 2
+    list.scrollTop = Math.max(0, Math.min(list.scrollHeight - list.clientHeight, target))
+  }, [activeIndex, primaryVisibleIndex, turns.length])
 
   const cancelPendingClose = useCallback(() => {
     if (closeTimerRef.current !== null) {
@@ -112,6 +135,13 @@ export const ChatTurnRail = memo(function ChatTurnRail({
     onJumpToTurn(entry)
   }, [cancelPendingClose, onJumpToTurn])
 
+  const handleFork = useCallback((entry: ChatTurnRailEntry) => {
+    if (!onForkFromTurn || !entry.canFork || forkingFromTurn) return
+    cancelPendingClose()
+    setActiveIndex(null)
+    void onForkFromTurn(entry)
+  }, [cancelPendingClose, forkingFromTurn, onForkFromTurn])
+
   const handleTickKeyDown = useCallback((event: React.KeyboardEvent<HTMLButtonElement>, index: number) => {
     if (event.key === 'ArrowDown') {
       event.preventDefault()
@@ -132,7 +162,8 @@ export const ChatTurnRail = memo(function ChatTurnRail({
 
   const activeTurn = activeIndex !== null ? turns[activeIndex] ?? null : null
   const activeSaved = activeTurn ? savedPoints.has(activeTurn.savedKey) : false
-  const compactTicks = turns.length > 22
+  const showForkAction = Boolean(onForkFromTurn && activeTurn?.canFork)
+  const scrollableCluster = turns.length > 14
   const suppressPopover = isCaptureMode()
 
   return (
@@ -141,10 +172,10 @@ export const ChatTurnRail = memo(function ChatTurnRail({
       data-testid={TID.CHAT_TURN_RAIL}
       aria-label="Jump to message"
       role="navigation"
-      className="pointer-events-none absolute inset-y-0 left-0 z-20 hidden w-8 flex-col justify-center md:flex"
+      className="pointer-events-none absolute inset-y-0 left-0 z-20 hidden w-7 flex-col items-start justify-center md:flex"
     >
       <div
-        className={`pointer-events-auto flex max-h-[calc(100%-24px)] flex-col items-start overflow-y-auto py-2 pl-1.5 pr-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden ${compactTicks ? 'gap-0.5' : 'gap-1'}`}
+        className="pointer-events-auto flex max-h-[min(240px,46%)] flex-col items-start"
         onMouseLeave={scheduleClose}
       >
         {hasOlder && onLoadOlder && (
@@ -155,55 +186,60 @@ export const ChatTurnRail = memo(function ChatTurnRail({
             onClick={onLoadOlder}
             aria-label={loadingOlder ? 'Loading older messages' : 'Load older messages'}
             title={loadingOlder ? 'Loading older messages…' : 'Load older messages'}
-            className="mb-1 flex h-5 w-5 shrink-0 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary disabled:cursor-wait disabled:opacity-60"
+            className="mb-1 ml-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary disabled:cursor-wait disabled:opacity-60"
           >
             {loadingOlder ? <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" /> : <ArrowUp className="h-3 w-3" aria-hidden="true" />}
           </button>
         )}
 
-        {turns.map((turn, index) => {
-          const isVisible = visibleTurns.has(index)
-          const isSaved = savedPoints.has(turn.savedKey)
-          const distance = activeIndex === null ? null : Math.abs(index - activeIndex)
-          const width = tickWidthPx(distance, isVisible, isSaved)
-          const isHovered = distance === 0
+        <div
+          ref={listRef}
+          className={`flex flex-col items-start gap-1.5 overflow-y-auto py-2 pl-1 pr-0.5 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden ${scrollableCluster ? '[mask-image:linear-gradient(to_bottom,transparent,black_12px,black_calc(100%-12px),transparent)]' : ''}`}
+        >
+          {turns.map((turn, index) => {
+            const isVisible = visibleTurns.has(index)
+            const isSaved = savedPoints.has(turn.savedKey)
+            const distance = activeIndex === null ? null : Math.abs(index - activeIndex)
+            const width = tickWidthPx(distance, isVisible, isSaved)
+            const isHovered = distance === 0
 
-          const barColorClass = isSaved
-            ? isHovered
-              ? 'bg-primary'
-              : 'bg-primary/85'
-            : isHovered
-              ? 'bg-foreground'
-              : isVisible
-                ? 'bg-foreground/75'
-                : 'bg-muted-foreground/40'
+            const barColorClass = isSaved
+              ? isHovered
+                ? 'bg-primary'
+                : 'bg-primary/85'
+              : isHovered
+                ? 'bg-foreground'
+                : isVisible
+                  ? 'bg-foreground/80'
+                  : 'bg-muted-foreground/35'
 
-          const labelPrefix = isSaved ? `Saved point · Turn ${turn.turnNumber}` : `Turn ${turn.turnNumber}`
+            const labelPrefix = isSaved ? `Saved point · Turn ${turn.turnNumber}` : `Turn ${turn.turnNumber}`
 
-          return (
-            <button
-              key={turn.key}
-              ref={node => { tickRefs.current[index] = node }}
-              type="button"
-              data-testid={TID.CHAT_TURN_RAIL_TICK}
-              data-id={turn.savedKey}
-              data-active={isVisible ? 'true' : 'false'}
-              data-saved={isSaved ? 'true' : 'false'}
-              aria-label={`${labelPrefix}: ${turn.prompt.slice(0, 80)}`}
-              onMouseEnter={() => openForIndex(index)}
-              onFocus={() => openForIndex(index)}
-              onBlur={scheduleClose}
-              onKeyDown={event => handleTickKeyDown(event, index)}
-              onClick={() => handleJump(turn)}
-              className={`group flex w-7 shrink-0 items-center rounded-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary ${compactTicks ? 'py-[3px]' : 'py-[4px]'}`}
-            >
-              <span
-                className={`block rounded-full transition-[width,background-color] duration-150 ease-out ${isHovered ? 'h-[2.5px]' : 'h-[2px]'} ${barColorClass}`}
-                style={{ width: `${width}px` }}
-              />
-            </button>
-          )
-        })}
+            return (
+              <button
+                key={turn.key}
+                ref={node => { tickRefs.current[index] = node }}
+                type="button"
+                data-testid={TID.CHAT_TURN_RAIL_TICK}
+                data-id={turn.savedKey}
+                data-active={isVisible ? 'true' : 'false'}
+                data-saved={isSaved ? 'true' : 'false'}
+                aria-label={`${labelPrefix}: ${turn.prompt.slice(0, 80)}`}
+                onMouseEnter={() => openForIndex(index)}
+                onFocus={() => openForIndex(index)}
+                onBlur={scheduleClose}
+                onKeyDown={event => handleTickKeyDown(event, index)}
+                onClick={() => handleJump(turn)}
+                className="group flex w-6 shrink-0 items-center rounded-sm py-[2px] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary"
+              >
+                <span
+                  className={`block rounded-full transition-[width,background-color] duration-150 ease-out ${isHovered ? 'h-[2.5px]' : 'h-[2px]'} ${barColorClass}`}
+                  style={{ width: `${width}px` }}
+                />
+              </button>
+            )
+          })}
+        </div>
       </div>
 
       {activeTurn && !suppressPopover && (
@@ -221,13 +257,13 @@ export const ChatTurnRail = memo(function ChatTurnRail({
               scheduleClose()
             }
           }}
-          className="pointer-events-auto absolute left-9 z-30 w-80 max-w-[min(22rem,calc(100vw-8rem))] rounded-xl border border-border bg-popover p-3 text-left text-popover-foreground shadow-lg"
+          className="pointer-events-auto absolute left-8 z-30 w-80 max-w-[min(22rem,calc(100vw-8rem))] rounded-xl border border-border bg-popover p-3 text-left text-popover-foreground shadow-lg"
         >
           <div className="flex items-start gap-2">
             <button
               type="button"
               onClick={() => handleJump(activeTurn)}
-              className="min-w-0 flex-1 text-left focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary rounded-sm"
+              className="min-w-0 flex-1 rounded-sm text-left focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary"
             >
               <div className="truncate text-[13px] font-semibold leading-5 text-foreground">
                 {activeTurn.prompt}
@@ -236,20 +272,38 @@ export const ChatTurnRail = memo(function ChatTurnRail({
                 {activeTurn.replyPreview || 'No reply yet'}
               </p>
             </button>
-            <button
-              type="button"
-              data-testid={TID.CHAT_TURN_RAIL_SAVE}
-              aria-label={activeSaved ? 'Remove saved point' : 'Save point'}
-              aria-pressed={activeSaved}
-              title={activeSaved ? 'Remove saved point' : 'Save point'}
-              onClick={event => {
-                event.stopPropagation()
-                handleToggleSave(activeTurn)
-              }}
-              className={`shrink-0 rounded-md p-1 transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary ${activeSaved ? 'text-primary' : 'text-muted-foreground hover:text-foreground'}`}
-            >
-              <Bookmark className={`h-3.5 w-3.5 ${activeSaved ? 'fill-current' : ''}`} aria-hidden="true" />
-            </button>
+            <div className="flex shrink-0 items-center gap-0.5">
+              {showForkAction && (
+                <button
+                  type="button"
+                  data-testid={TID.CHAT_TURN_RAIL_FORK}
+                  disabled={forkingFromTurn}
+                  aria-label="Fork from here"
+                  title="Fork from here"
+                  onClick={event => {
+                    event.stopPropagation()
+                    handleFork(activeTurn)
+                  }}
+                  className="rounded-md p-1 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary disabled:cursor-wait disabled:opacity-50"
+                >
+                  {forkingFromTurn ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" /> : <GitFork className="h-3.5 w-3.5" aria-hidden="true" />}
+                </button>
+              )}
+              <button
+                type="button"
+                data-testid={TID.CHAT_TURN_RAIL_SAVE}
+                aria-label={activeSaved ? 'Remove saved point' : 'Save point'}
+                aria-pressed={activeSaved}
+                title={activeSaved ? 'Remove saved point' : 'Save point'}
+                onClick={event => {
+                  event.stopPropagation()
+                  handleToggleSave(activeTurn)
+                }}
+                className={`rounded-md p-1 transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary ${activeSaved ? 'text-primary' : 'text-muted-foreground hover:text-foreground'}`}
+              >
+                <Bookmark className={`h-3.5 w-3.5 ${activeSaved ? 'fill-current' : ''}`} aria-hidden="true" />
+              </button>
+            </div>
           </div>
           <div className="mt-2 flex items-center justify-between gap-2 text-[10px] text-muted-foreground">
             <span className="flex items-center gap-1.5 tabular-nums">

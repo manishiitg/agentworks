@@ -18,6 +18,7 @@ import (
 	"github.com/manishiitg/coding-agent-loop/workspace/crewroot"
 	agentevents "github.com/manishiitg/mcpagent/events"
 	"github.com/manishiitg/multi-llm-provider-go/llmtypes"
+	"github.com/manishiitg/multi-llm-provider-go/pkg/adapters/musecli"
 	"github.com/manishiitg/multi-llm-provider-go/pkg/sessiontransfer"
 )
 
@@ -41,6 +42,8 @@ func (api *StreamingAPI) handleForkCrewChat(w http.ResponseWriter, r *http.Reque
 		// Review makes a /review second-model pass: a fresh hidden copy running on a chosen model in one read-only
 		// turn while the source chat keeps working (chat_second_opinion.go).
 		Review *chatReviewRequest `json:"review,omitempty"`
+		// UpToEventID optionally forks the chat through a chosen user message and its reply, dropping later turns (#5430).
+		UpToEventID string `json:"up_to_event_id"`
 	}
 	decoder := json.NewDecoder(io.LimitReader(r.Body, maxAgentProfileRequestBytes))
 	decoder.DisallowUnknownFields()
@@ -50,8 +53,13 @@ func (api *StreamingAPI) handleForkCrewChat(w http.ResponseWriter, r *http.Reque
 	}
 	sideQuestion := strings.TrimSpace(input.SideQuestion)
 	reviewReq := input.Review
+	upToEventID := strings.TrimSpace(input.UpToEventID)
 	if sideQuestion != "" && reviewReq != nil {
 		externalError(w, 400, "invalid_request", "Choose either a side question or a review, not both.")
+		return
+	}
+	if upToEventID != "" && (sideQuestion != "" || reviewReq != nil) {
+		externalError(w, 400, "invalid_request", "Forking from a specific message cannot be combined with a side question or review.")
 		return
 	}
 	if len([]rune(sideQuestion)) > btwQuestionMaxRunes {
@@ -119,6 +127,19 @@ func (api *StreamingAPI) handleForkCrewChat(w http.ResponseWriter, r *http.Reque
 	if len(saved.History) == 0 {
 		externalError(w, 422, "history_unavailable", "This chat has no saved conversation yet. Send a message first.")
 		return
+	}
+	totalHistory := len(saved.History)
+	var cutPoint forkCutPoint
+	if upToEventID != "" {
+		var status int
+		var code, msg string
+		cutPoint, status, code, msg = api.resolveForkUpToCut(source.Record, saved.History, upToEventID)
+		if status != 0 {
+			log.Printf("[CHAT_FORK] event=fork_from_point_refused source=%s up_to_event_id=%s reason=%s", source.Record.SessionID, upToEventID, code)
+			externalError(w, status, code, msg)
+			return
+		}
+		saved.History = cutPoint.history
 	}
 	log.Printf("[CHAT_FORK_PHASE] phase=history source=%s elapsed_ms=%d success=true", source.Record.SessionID, time.Since(phaseStarted).Milliseconds())
 	sourceChoice, err := effectiveProfileChatModel(slot.profile, slot.binding, source.Record, source.Identity)
@@ -255,9 +276,12 @@ func (api *StreamingAPI) handleForkCrewChat(w http.ResponseWriter, r *http.Reque
 	var runtime *ChatHistoryAgentRuntime
 	var nativeErr error
 	if reviewReq == nil {
-		runtime, nativeErr = api.forkCrewNativeRuntime(r, source.Record, destination)
+		runtime, nativeErr = api.forkCrewNativeRuntimeCut(r, source.Record, destination, cutPoint)
 	}
 	note := "Conversation copied into an independent chat."
+	if upToEventID != "" && cutPoint.truncated {
+		note = "Forked from that point into an independent chat."
+	}
 	if crossProject {
 		note = fmt.Sprintf("Conversation copied into %s. Files, memory and logins stayed in %s.", destProjectName, sourceProjectName)
 	}
@@ -358,14 +382,114 @@ func (api *StreamingAPI) handleForkCrewChat(w http.ResponseWriter, r *http.Reque
 	api.noteForkCreatedWithProject(user, source.Record, key, name, destLabelForBanner, strings.TrimSpace(input.Task))
 	log.Printf("[CHAT_FORK_PHASE] phase=save_history source=%s session=%s elapsed_ms=%d success=true", source.Record.SessionID, destination.SessionID, time.Since(phaseStarted).Milliseconds())
 	log.Printf("[CHAT_FORK] project=%s dest_project=%s source=%s session=%s native=%t messages=%d", sourceProject, project, source.Record.SessionID, destination.SessionID, runtime != nil, len(saved.History))
+	if upToEventID != "" {
+		log.Printf("[CHAT_FORK] event=fork_from_point project=%s source=%s session=%s up_to_event_id=%s truncated=%t kept_messages=%d total_messages=%d native=%t",
+			project, source.Record.SessionID, destination.SessionID, upToEventID, cutPoint.truncated, len(saved.History), totalHistory, runtime != nil)
+	}
 	forkedFromResp := parent
 	if crossProject {
 		forkedFromResp = ""
 	}
-	writeAgentProfileJSON(w, 200, map[string]any{"chat_id": strings.TrimPrefix(key, project+codeChatSideMarker), "project_id": project, "project_name": destProjectName, "conversation_key": key, "conversation_id": destination.ConversationID, "session_id": destination.SessionID, "name": name, "engine": choice.Engine, "provider": query.Provider, "model_id": query.ModelID, "connection_id": query.ConnectionID, "reasoning_effort": choice.ReasoningEffort, "native_resume": runtime != nil, "forked_from": forkedFromResp, "cross_project": crossProject, "next": note})
+	resp := map[string]any{"chat_id": strings.TrimPrefix(key, project+codeChatSideMarker), "project_id": project, "project_name": destProjectName, "conversation_key": key, "conversation_id": destination.ConversationID, "session_id": destination.SessionID, "name": name, "engine": choice.Engine, "provider": query.Provider, "model_id": query.ModelID, "connection_id": query.ConnectionID, "reasoning_effort": choice.ReasoningEffort, "native_resume": runtime != nil, "forked_from": forkedFromResp, "cross_project": crossProject, "next": note}
+	if upToEventID != "" {
+		resp["up_to_event_id"] = upToEventID
+		resp["truncated"] = cutPoint.truncated
+	}
+	writeAgentProfileJSON(w, 200, resp)
+}
+
+type forkCutPoint struct {
+	truncated  bool
+	history    []llmtypes.MessageContent
+	cutText    string
+	cutFromEnd int
+}
+
+// resolveForkUpToCut locates a chosen user message in the chat journal and saved
+// history, then slices saved history to keep that turn and its reply while
+// dropping later turns (#5430). The source chat is never modified.
+func (api *StreamingAPI) resolveForkUpToCut(record ProductConversationRecord, history []llmtypes.MessageContent, eventID string) (forkCutPoint, int, string, string) {
+	if api.eventStore == nil {
+		return forkCutPoint{}, 503, "history_unavailable", "This chat's saved history is unavailable. Try again."
+	}
+	_, found, err := api.eventStore.DurableChatEventSequence(record.SessionID, eventID)
+	if err != nil {
+		return forkCutPoint{}, 503, "history_unavailable", "This chat's saved history is unavailable. Try again."
+	}
+	if !found {
+		return forkCutPoint{}, 404, "message_unavailable", "This message is no longer in the chat. Reload the chat."
+	}
+	allUsers, err := api.eventStore.DurableUserMessagesThrough(record.SessionID, 1<<62)
+	if err != nil {
+		return forkCutPoint{}, 503, "history_unavailable", "This chat's saved history is unavailable. Try again."
+	}
+	selectedIdx := -1
+	for i, event := range allUsers {
+		if event.ID == eventID {
+			selectedIdx = i
+			break
+		}
+	}
+	if selectedIdx < 0 {
+		return forkCutPoint{}, 404, "message_unavailable", "Choose one of your messages to fork from."
+	}
+	selectedText := storeevents.UserMessageText(allUsers[selectedIdx])
+	turnCut := -1
+	if selectedText != "" {
+		laterSameSelected := 0
+		for j := selectedIdx + 1; j < len(allUsers); j++ {
+			if strings.Contains(storeevents.UserMessageText(allUsers[j]), selectedText) {
+				laterSameSelected++
+			}
+		}
+		turnCut, _ = rewindHistoryCut(history, selectedText, laterSameSelected+1)
+		if turnCut < 0 {
+			return forkCutPoint{}, 422, "not_in_agent", "This message is no longer in the agent's saved history, so it can't be forked from here."
+		}
+	}
+	// Find the first later main user message to cut before (keeping the chosen turn and its reply).
+	for nextIdx := selectedIdx + 1; nextIdx < len(allUsers); nextIdx++ {
+		nextText := storeevents.UserMessageText(allUsers[nextIdx])
+		if nextText == "" {
+			continue
+		}
+		laterSameNext := 0
+		for j := nextIdx + 1; j < len(allUsers); j++ {
+			if strings.Contains(storeevents.UserMessageText(allUsers[j]), nextText) {
+				laterSameNext++
+			}
+		}
+		nextFromEnd := laterSameNext + 1
+		nextCut, _ := rewindHistoryCut(history, nextText, nextFromEnd)
+		if nextCut >= 0 && (turnCut < 0 || nextCut > turnCut) {
+			return forkCutPoint{
+				truncated:  true,
+				history:    append([]llmtypes.MessageContent(nil), history[:nextCut]...),
+				cutText:    nextText,
+				cutFromEnd: nextFromEnd,
+			}, 0, "", ""
+		}
+	}
+	// If a later user message exists in the journal (e.g. attachment-only) and has a
+	// corresponding human row in history, cut before that row and start a fresh native session.
+	if selectedIdx+1 < len(allUsers) && turnCut >= 0 {
+		for i := turnCut + 1; i < len(history); i++ {
+			if history[i].Role == llmtypes.ChatMessageTypeHuman {
+				return forkCutPoint{
+					truncated: true,
+					history:   append([]llmtypes.MessageContent(nil), history[:i]...),
+				}, 0, "", ""
+			}
+		}
+	}
+	return forkCutPoint{truncated: false, history: history}, 0, "", ""
 }
 
 func (api *StreamingAPI) forkCrewNativeRuntime(r *http.Request, source, destination ProductConversationRecord) (*ChatHistoryAgentRuntime, error) {
+	return api.forkCrewNativeRuntimeCut(r, source, destination, forkCutPoint{})
+}
+
+func (api *StreamingAPI) forkCrewNativeRuntimeCut(r *http.Request, source, destination ProductConversationRecord, cutPoint forkCutPoint) (*ChatHistoryAgentRuntime, error) {
 	user := productWorkspaceUserID(r.Context())
 	original, found, err := ReadChatHistoryRuntimeForSession(user, source.SessionID, source.WorkspacePath)
 	if err != nil {
@@ -377,6 +501,21 @@ func (api *StreamingAPI) forkCrewNativeRuntime(r *http.Request, source, destinat
 	handle := original.AgentSessionHandle.Provider
 	if handle.NativeSessionID == "" || handle.Provider != destination.Provider {
 		return nil, fmt.Errorf("no matching native session")
+	}
+	if cutPoint.truncated {
+		if !chatRewindCanCut(original) || cutPoint.cutText == "" || cutPoint.cutFromEnd < 1 {
+			return nil, fmt.Errorf("native session cannot be cut at this point; continued from copied conversation")
+		}
+		if museRewindsNatively(handle) {
+			copied := *original
+			copiedHandle := *original.AgentSessionHandle
+			copiedHandle.Provider.NativeSessionID = musecli.MuseRewindResumeID(handle.NativeSessionID, cutPoint.cutText, cutPoint.cutFromEnd)
+			copied.ExternalSessionID = copiedHandle.Provider.NativeSessionID
+			copied.AgentSessionHandle = &copiedHandle
+			copied.ResumeSupported = true
+			copied.OtherAgentSessions, copied.SeenLine = nil, 0
+			return &copied, nil
+		}
 	}
 	sourceRoots, found, err := crewStorageRoots(source.WorkspacePath)
 	if err != nil {
@@ -395,6 +534,19 @@ func (api *StreamingAPI) forkCrewNativeRuntime(r *http.Request, source, destinat
 		if !destFound {
 			return nil, fmt.Errorf("Destination project runtime unavailable")
 		}
+	}
+	if cutPoint.truncated {
+		cut := func(bundle *sessiontransfer.Bundle) error {
+			kept, err := sessiontransfer.CutBefore(bundle, cutPoint.cutText, cutPoint.cutFromEnd)
+			if err != nil {
+				return err
+			}
+			if kept == 0 {
+				return errRewindToStart
+			}
+			return nil
+		}
+		return api.copyCrewNativeForkCutBetween(r, sourceRoots, destRoots, source, destination, original, cut)
 	}
 	return api.copyCrewNativeForkBetween(r, sourceRoots, destRoots, source, destination, original)
 }
