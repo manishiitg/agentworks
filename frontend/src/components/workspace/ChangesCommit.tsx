@@ -98,7 +98,9 @@ export function ChangesCommit({ workspacePath, repo, onDone, onAsk, chatPaths }:
         {item('Push', `Send ${plural(repo.ahead, 'commit')} to GitHub`, () => { setMenu(false); void run(['push']) }, !canPush ? pushNote : repo.ahead === 0 ? 'Nothing to push: no commits ahead of GitHub.' : '')}
         {item('Open a pull request', 'For what is already pushed', () => { setMenu(false); void delivery.preparePR() }, canPush ? '' : pushNote)}
         {/* Pull goes through the agent, which can sort out anything it conflicts with. */}
-        {onAsk && item('Pull', repo.behind > 0 ? `Get ${plural(repo.behind, 'new commit')} from GitHub` : 'Get the latest from GitHub', () => { setMenu(false); void onAsk(gitAgentPrompts.pull(repo.root)) })}
+        {/* A branch with no remote branch has nothing to pull from (a local-only repository, or a branch never pushed). */}
+        {onAsk && item('Pull', repo.behind > 0 ? `Get ${plural(repo.behind, 'new commit')} from GitHub` : 'Get the latest from GitHub', () => { setMenu(false); void onAsk(gitAgentPrompts.pull(repo.root)) },
+          repo.upstream ? '' : 'Nothing to pull from: this branch has no remote branch. Push it first, or ask the agent to set one up.')}
       </div>}
     </div>
     {(action || error) && <div className="basis-full rounded-md border border-border bg-muted/30 p-2 text-xs">

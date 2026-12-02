@@ -195,9 +195,11 @@ func (api *StreamingAPI) serveChatCheckouts(ctx context.Context, w http.Response
 }
 
 // otherCheckouts finds, for each worktree outside this chat's list, the saved
-// reply that made it (Store.CheckoutMakers) and names that reply's chat when
-// the viewer may read it. A worktree made outside any saved reply (by hand, or
-// before snapshots) is left unnamed.
+// reply that made it (CheckoutMakers.Maker: the reply that found it new, else
+// the one reply running when its .git was written) and names that reply's chat
+// when the viewer may read it. A worktree made outside any saved reply (by
+// hand, by a tool outside AgentWorks), or while several replies ran, is left
+// unnamed.
 func (api *StreamingAPI) otherCheckouts(r *http.Request, store filesnapshots.Store, root, sessionID string, repos []workspaceGitRepo, mine []chatCheckout) []otherCheckout {
 	out := []otherCheckout{}
 	own := map[string]bool{}
@@ -218,9 +220,15 @@ func (api *StreamingAPI) otherCheckouts(r *http.Request, store filesnapshots.Sto
 		logOnChange("chat_checkouts_others:"+sessionID, "[CHAT_CHECKOUTS] event=others_refused session=%s reason=makers_unreadable error=%q", sessionID, err.Error())
 		return out
 	}
+	// how counts each way a maker was found or not (new_repos, time,
+	// ambiguous, unknown), for the log.
+	maker, how := map[string]string{}, map[string]int{}
 	ids := []string{}
 	for _, repo := range worktrees {
-		if id := makers[repo.Root]; id != "" {
+		id, found := makers.Maker(repo.Root, store.CheckoutMadeAt(repo.Root))
+		how[found]++
+		if id != "" {
+			maker[repo.Root] = id
 			ids = append(ids, id)
 		}
 	}
@@ -232,11 +240,15 @@ func (api *StreamingAPI) otherCheckouts(r *http.Request, store filesnapshots.Sto
 		}
 	}
 	var names map[string]string
-	unknown, unreadable := 0, 0
+	noChat, unreadable := 0, 0
 	for _, repo := range worktrees {
-		event, ok := refs[makers[repo.Root]]
+		id := maker[repo.Root]
+		if id == "" {
+			continue
+		}
+		event, ok := refs[id]
 		if !ok {
-			unknown++
+			noChat++ // a saved turn with no chat reply (an undo, a scheduled run)
 			continue
 		}
 		if event.SessionID == sessionID {
@@ -253,6 +265,6 @@ func (api *StreamingAPI) otherCheckouts(r *http.Request, store filesnapshots.Sto
 		}
 		out = append(out, otherCheckout{Root: repo.Root, Chat: firstNonEmptyString(source.AgentName, source.Label)})
 	}
-	logOnChange("chat_checkouts_others:"+sessionID, "[CHAT_CHECKOUTS] event=others session=%s worktrees=%d named=%d unknown=%d unreadable=%d", sessionID, len(worktrees), len(out), unknown, unreadable)
+	logOnChange("chat_checkouts_others:"+sessionID, "[CHAT_CHECKOUTS] event=others session=%s worktrees=%d named=%d by_new_repos=%d by_time=%d ambiguous=%d unknown=%d no_chat=%d unreadable=%d", sessionID, len(worktrees), len(out), how["new_repos"], how["time"], how["ambiguous"], how["unknown"], noChat, unreadable)
 	return out
 }

@@ -7,35 +7,77 @@ import (
 	"time"
 )
 
-// #5378: another chat's worktree is named by the reply that made it, the
-// oldest reply that found the folder new; a newly saved record is seen at once.
-func TestCheckoutMakersOldestReplyThatFoundTheFolderNew(t *testing.T) {
+// #5378: another chat's worktree is named by the reply that made it. Snapshot
+// mode saves NewRepos (the oldest reply that found the folder new wins); Git
+// mode saves only the checkouts present at each start, so the maker is the one
+// reply running when the worktree's .git was written that did not have it at
+// its start. Several such replies, or none, leave it unnamed.
+func TestCheckoutMakersFindTheReplyThatMadeAWorktree(t *testing.T) {
 	s := Store{Root: t.TempDir(), Private: t.TempDir()}
-	if makers, err := s.CheckoutMakers(); err != nil || len(makers) != 0 {
-		t.Fatalf("empty store = %v, %v", makers, err)
+	if makers, err := s.CheckoutMakers(); err != nil {
+		t.Fatal(err)
+	} else if id, how := makers.Maker("app/.worktrees/fix", time.Now()); id != "" || how != "unknown" {
+		t.Fatalf("empty store = %q %q", id, how)
 	}
 	if err := os.MkdirAll(filepath.Join(s.dir(), "turns"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	at := time.Now().Add(-time.Hour)
-	older, newer := "00000000000000000000000000000001", "00000000000000000000000000000002"
-	if err := s.save(Record{ID: older, StartedAt: at, Status: "complete", NewRepos: map[string]string{"app/.worktrees/fix": "t1"}}); err != nil {
-		t.Fatal(err)
+	at := time.Date(2026, 12, 2, 12, 0, 0, 0, time.UTC)
+	end := func(d time.Duration) *time.Time { t := at.Add(d); return &t }
+	save := func(r Record) {
+		t.Helper()
+		if err := s.save(r); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if err := s.save(Record{ID: newer, StartedAt: at.Add(time.Minute), Status: "complete", NewRepos: map[string]string{"app/.worktrees/fix": "t2", "app/.worktrees/docs": "t3"}}); err != nil {
-		t.Fatal(err)
-	}
+	id := func(n byte) string { return "000000000000000000000000000000" + string([]byte{'0', '0' + n}) }
+	// Snapshot mode.
+	save(Record{ID: id(1), StartedAt: at, Status: "complete", NewRepos: map[string]string{"app/.worktrees/fix": "t1"}})
+	save(Record{ID: id(2), StartedAt: at.Add(time.Minute), Status: "complete", NewRepos: map[string]string{"app/.worktrees/fix": "t2"}})
+	// Git mode: reply 3 ran 12:10-12:20 without docs; reply 4 started 12:25 with it.
+	save(Record{ID: id(3), StartedAt: at.Add(10 * time.Minute), CompletedAt: end(20 * time.Minute), Status: "complete", BeforeRepos: []string{"app"}})
+	save(Record{ID: id(4), StartedAt: at.Add(25 * time.Minute), CompletedAt: end(30 * time.Minute), Status: "complete", BeforeRepos: []string{"app", "app/.worktrees/docs"}})
+	// Two replies overlap 12:40-12:45.
+	save(Record{ID: id(5), StartedAt: at.Add(40 * time.Minute), CompletedAt: end(50 * time.Minute), Status: "complete", BeforeRepos: []string{"app"}})
+	save(Record{ID: id(6), StartedAt: at.Add(35 * time.Minute), CompletedAt: end(45 * time.Minute), Status: "complete", BeforeRepos: []string{"app"}})
 	makers, err := s.CheckoutMakers()
-	if err != nil || makers["app/.worktrees/fix"] != older || makers["app/.worktrees/docs"] != newer || len(makers) != 2 {
-		t.Fatalf("makers = %v, %v", makers, err)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		root    string
+		made    time.Time
+		wantID  string
+		wantHow string
+	}{
+		{"app/.worktrees/fix", time.Time{}, id(1), "new_repos"},
+		{"app/.worktrees/docs", at.Add(15 * time.Minute), id(3), "time"},
+		{"app/.worktrees/docs", at.Add(27 * time.Minute), "", "unknown"}, // reply 4 already had it
+		{"app/.worktrees/race", at.Add(42 * time.Minute), "", "ambiguous"},
+		{"app/.worktrees/hand", at.Add(3 * time.Hour), "", "unknown"},
+		{"app/.worktrees/none", time.Time{}, "", "unknown"},
+	} {
+		if gotID, gotHow := makers.Maker(c.root, c.made); gotID != c.wantID || gotHow != c.wantHow {
+			t.Errorf("Maker(%s, %v) = %q %q, want %q %q", c.root, c.made, gotID, gotHow, c.wantID, c.wantHow)
+		}
 	}
 	// A later save changes the turns folder, so the cache is read again.
 	time.Sleep(10 * time.Millisecond)
-	third := "00000000000000000000000000000003"
-	if err := s.save(Record{ID: third, StartedAt: at.Add(2 * time.Minute), Status: "complete", NewRepos: map[string]string{"site/.claude/worktrees/x": "t4"}}); err != nil {
+	save(Record{ID: id(7), StartedAt: at.Add(2 * time.Hour), Status: "complete", NewRepos: map[string]string{"site/.claude/worktrees/x": "t4"}})
+	if makers, err = s.CheckoutMakers(); err != nil {
 		t.Fatal(err)
 	}
-	if makers, err = s.CheckoutMakers(); err != nil || makers["site/.claude/worktrees/x"] != third || len(makers) != 3 {
-		t.Fatalf("after save = %v, %v", makers, err)
+	if gotID, _ := makers.Maker("site/.claude/worktrees/x", time.Time{}); gotID != id(7) {
+		t.Fatalf("after save = %q", gotID)
+	}
+	// A linked worktree's .git is a file: its time is when the worktree was made.
+	if err := os.MkdirAll(filepath.Join(s.Root, "app", ".worktrees", "fix"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(s.Root, "app", ".worktrees", "fix", ".git"), []byte("gitdir: x\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if s.CheckoutMadeAt("app/.worktrees/fix").IsZero() || !s.CheckoutMadeAt("app").IsZero() {
+		t.Fatal("CheckoutMadeAt reads only a worktree's .git file")
 	}
 }
