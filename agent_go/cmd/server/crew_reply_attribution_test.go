@@ -105,6 +105,20 @@ func TestReplyFileAttributionByTurnOverlap(t *testing.T) {
 	}
 	running := finish("running")
 
+	// A turn cut off by a restart stays "capturing" forever: it must not keep
+	// later replies pending (decided again on every read, 2 Dec).
+	write("app/restart.py", "old\n")
+	begin("cut-off")
+	defer func(was time.Time) { replyServerStarted = was }(replyServerStarted)
+	replyServerStarted = time.Now()
+	tick()
+	begin("after-restart")
+	write("app/restart.py", "mine\n")
+	afterRestart := finish("after-restart")
+	if a, _ := decideReplyFiles(t.Context(), s, afterRestart, nil, all, nil); a.Pending || sorted(a.Mine) != "app/restart.py" || a.stale != 1 {
+		t.Fatalf("cut-off turn: %+v", a)
+	}
+
 	// On read: a card saved by the old rule (or pending) is decided again; an
 	// undecidable reply is never written by Revert.
 	saved, _ := json.Marshal(map[string]any{"attribution": replyAttribution{Mine: []string{"deployments/ticket.md"}, Others: []string{}, Edited: []string{"app/notes.md"}}})

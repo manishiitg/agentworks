@@ -12,6 +12,8 @@ import (
 	"sync"
 	"time"
 
+	"golang.org/x/sync/singleflight"
+
 	"github.com/manishiitg/coding-agent-loop/agent_go/internal/filesnapshots"
 )
 
@@ -47,6 +49,9 @@ type replyAttribution struct {
 	Overlaps int `json:"overlaps,omitempty"`
 	// Edited is what this turn's edit tools wrote, kept for a later decision.
 	Edited []string `json:"edited,omitempty"`
+
+	// Not saved: git comparisons run and cut-off turns skipped, for the log.
+	compares, stale int
 }
 
 const replyAttributionRule = "overlap"
@@ -144,60 +149,102 @@ func editedPaths(tool, args, storeRoot string) []string {
 }
 
 // replyChangedPaths caches what a finished turn changed: a saved turn never
-// changes, and deciding a whole chat reads each overlapping turn once.
+// changes, and deciding a whole chat reads each overlapping turn once. Paths
+// are unfiltered; each caller applies its own path rule to the result.
 var replyChangedPaths sync.Map // store root + "\x00" + id -> map[string]bool
 
-func changedPaths(ctx context.Context, store filesnapshots.Store, r filesnapshots.Record, allow func(string) bool) (map[string]bool, error) {
-	key := store.Root + "\x00" + r.ID
+// replyCompares runs those git comparisons two at a time, and the same one
+// asked twice at once shares one run: a chat's first Whole chat open after a
+// restart ran about 300 at once and nearly hung a laptop low on memory (2 Dec).
+var replyCompares = struct {
+	slots chan struct{}
+	group singleflight.Group
+}{slots: make(chan struct{}, 2)}
+
+func replyAllowAll(string) bool { return true }
+
+// changedPaths is what one saved turn changed; fresh reports a git run.
+func changedPaths(ctx context.Context, store filesnapshots.Store, id string) (map[string]bool, bool, error) {
+	key := store.Root + "\x00" + id
 	if cached, ok := replyChangedPaths.Load(key); ok {
-		return cached.(map[string]bool), nil
+		return cached.(map[string]bool), false, nil
 	}
-	comparison, err := store.Compare(ctx, r.ID, "", allow)
+	value, err, _ := replyCompares.group.Do(key, func() (any, error) {
+		if cached, ok := replyChangedPaths.Load(key); ok {
+			return cached, nil
+		}
+		select {
+		case replyCompares.slots <- struct{}{}:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+		defer func() { <-replyCompares.slots }()
+		comparison, err := store.Compare(ctx, id, "", replyAllowAll)
+		if err != nil {
+			return nil, err
+		}
+		out := map[string]bool{}
+		for _, change := range comparison.Changes {
+			out[change.Path] = true
+		}
+		replyChangedPaths.Store(key, out)
+		return out, nil
+	})
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	out := map[string]bool{}
-	for _, change := range comparison.Changes {
-		out[change.Path] = true
-	}
-	replyChangedPaths.Store(key, out)
-	return out, nil
+	return value.(map[string]bool), true, nil
 }
+
+// replyServerStarted: a turn still saved as capturing that started before
+// this server can never finish (the restart cut it off). It does not count as
+// running, or every reply it overlaps would stay pending and be decided again
+// on each read (5 such turns kept 21 replies of one chat pending, 2 Dec).
+var replyServerStarted = time.Now()
 
 // decideReplyFiles splits a saved reply's files into this chat's and the
 // shared ones. own are this chat's saved replies (never counted as overlap);
-// edited are the files this turn's edit tools wrote.
+// edited are the files this turn's edit tools wrote; allow is the caller's
+// path rule.
 func decideReplyFiles(ctx context.Context, store filesnapshots.Store, id string, own map[string]bool, allow func(string) bool, edited []string) (replyAttribution, error) {
-	records, err := store.List()
+	times, err := store.TurnTimes()
 	if err != nil {
 		return replyAttribution{}, err
 	}
-	return decideReplyFilesIn(ctx, store, records, id, own, allow, edited)
+	a, err := decideReplyFilesIn(ctx, store, times, id, own, edited)
+	return a.within(allow), err
 }
 
-func decideReplyFilesIn(ctx context.Context, store filesnapshots.Store, records []filesnapshots.Record, id string, own map[string]bool, allow func(string) bool, edited []string) (replyAttribution, error) {
-	var r *filesnapshots.Record
-	for i := range records {
-		if records[i].ID == id {
-			r = &records[i]
+func decideReplyFilesIn(ctx context.Context, store filesnapshots.Store, times []filesnapshots.TurnTime, id string, own map[string]bool, edited []string) (replyAttribution, error) {
+	var r *filesnapshots.TurnTime
+	for i := range times {
+		if times[i].ID == id {
+			r = &times[i]
 		}
 	}
 	if r == nil {
 		return replyAttribution{}, errSnapshotMissing
 	}
-	mine, err := changedPaths(ctx, store, *r, allow)
+	mine, fresh, err := changedPaths(ctx, store, id)
 	if err != nil {
 		return replyAttribution{}, err
 	}
 	out := replyAttribution{Mine: []string{}, Others: []string{}, Rule: replyAttributionRule, Edited: edited}
+	if fresh {
+		out.compares++
+	}
 	end := time.Now()
 	if r.CompletedAt != nil {
 		end = *r.CompletedAt
 	}
 	shared := map[string]bool{}
 	allShared := false
-	for _, o := range records {
+	for _, o := range times {
 		if o.ID == id || own[o.ID] || (o.Status != "complete" && o.Status != "partial" && o.Status != "capturing") {
+			continue
+		}
+		if o.Status == "capturing" && o.StartedAt.Before(replyServerStarted) {
+			out.stale++
 			continue
 		}
 		oEnd := time.Now()
@@ -212,7 +259,10 @@ func decideReplyFilesIn(ctx context.Context, store filesnapshots.Store, records 
 			out.Pending, allShared = true, true
 			continue
 		}
-		theirs, err := changedPaths(ctx, store, o, allow)
+		theirs, fresh, err := changedPaths(ctx, store, o.ID)
+		if fresh {
+			out.compares++
+		}
 		if err != nil {
 			// Unknown is shared: never claim a file another turn may have written.
 			out.Pending, allShared = true, true
@@ -235,33 +285,50 @@ func decideReplyFilesIn(ctx context.Context, store filesnapshots.Store, records 
 	sort.Strings(paths)
 	for _, p := range paths {
 		if (allShared || shared[p]) && !wrote[p] {
-			out.OthersCount++
-			if len(out.Others) < replyAttributionMaxPaths {
-				out.Others = append(out.Others, p)
-			}
+			out.Others = append(out.Others, p)
 			continue
 		}
-		if len(out.Mine) < replyAttributionMaxPaths {
-			out.Mine = append(out.Mine, p)
-		}
+		out.Mine = append(out.Mine, p)
 	}
 	return out, nil
 }
 
-// replyDecisions caches settled read-time decisions (no running overlap).
+// within keeps only the paths the caller may read, capped for saving.
+func (a replyAttribution) within(allow func(string) bool) replyAttribution {
+	if a.Rule != replyAttributionRule {
+		return a
+	}
+	keep := func(list []string) ([]string, int) {
+		out, count := []string{}, 0
+		for _, p := range list {
+			if allow(p) {
+				count++
+				if len(out) < replyAttributionMaxPaths {
+					out = append(out, p)
+				}
+			}
+		}
+		return out, count
+	}
+	a.Mine, _ = keep(a.Mine)
+	a.Others, a.OthersCount = keep(a.Others)
+	return a
+}
+
+// replyDecisions caches settled read-time decisions (no running overlap),
+// unfiltered; each read applies its caller's path rule.
 var replyDecisions sync.Map // store root + "\x00" + id -> replyAttribution
 
 // replyFileDecisions returns each given reply's files, deciding again any
 // reply saved without the overlap rule or while an overlapping turn ran.
+// Requests for the same replies at once share one decision.
 func (h chatFileReview) replyFileDecisions(ctx context.Context, store filesnapshots.Store, ids []string, allow func(string) bool) map[string]replyAttribution {
 	own := map[string]bool{}
 	for _, ref := range h.Replies {
 		own[ref.ID] = true
 	}
-	out := map[string]replyAttribution{}
-	decided, saved, failed := 0, 0, 0
-	var records []filesnapshots.Record
-	listed := false
+	saved := map[string]replyAttribution{}
+	var undecided []string
 	for _, id := range ids {
 		var data struct {
 			Attribution *replyAttribution `json:"attribution"`
@@ -270,24 +337,51 @@ func (h chatFileReview) replyFileDecisions(ctx context.Context, store filesnapsh
 			_ = json.Unmarshal(raw, &data)
 		}
 		if a := data.Attribution; a != nil && a.Rule == replyAttributionRule && !a.Pending {
-			out[id] = *a
-			saved++
+			saved[id] = *a
 			continue
 		}
-		key := store.Root + "\x00" + id
-		if cached, ok := replyDecisions.Load(key); ok {
-			out[id] = cached.(replyAttribution)
-			continue
-		}
-		var edited []string
 		if data.Attribution != nil {
-			edited = data.Attribution.Edited
+			saved[id] = replyAttribution{Edited: data.Attribution.Edited}
 		}
-		if !listed {
-			listed = true
-			records, _ = store.List()
+		undecided = append(undecided, id)
+	}
+	decided := map[string]replyAttribution{}
+	if len(undecided) > 0 {
+		key := store.Root + "\x00" + strings.Join(undecided, ",")
+		value, _, _ := replyCompares.group.Do("decide\x00"+key, func() (any, error) {
+			return decideReplies(ctx, store, undecided, own, saved), nil
+		})
+		decided = value.(map[string]replyAttribution)
+	}
+	out := map[string]replyAttribution{}
+	for _, id := range ids {
+		if a, ok := decided[id]; ok {
+			out[id] = a.within(allow)
+		} else {
+			out[id] = saved[id].within(allow)
 		}
-		a, err := decideReplyFilesIn(ctx, store, records, id, own, allow, edited)
+	}
+	return out
+}
+
+// decideReplies decides each reply not settled yet, caching the settled ones.
+func decideReplies(ctx context.Context, store filesnapshots.Store, ids []string, own map[string]bool, saved map[string]replyAttribution) map[string]replyAttribution {
+	started := time.Now()
+	out := map[string]replyAttribution{}
+	cached, decided, failed, pending, compares, stale := 0, 0, 0, 0, 0, 0
+	times, listErr := store.TurnTimes()
+	for _, id := range ids {
+		key := store.Root + "\x00" + id
+		if a, ok := replyDecisions.Load(key); ok {
+			out[id] = a.(replyAttribution)
+			cached++
+			continue
+		}
+		var a replyAttribution
+		err := listErr
+		if err == nil {
+			a, err = decideReplyFilesIn(ctx, store, times, id, own, saved[id].Edited)
+		}
 		if err != nil {
 			// Undecided: Revert leaves this reply's files alone (see replyWriteGuard).
 			out[id] = replyAttribution{Rule: replyAttributionUnknown}
@@ -295,14 +389,16 @@ func (h chatFileReview) replyFileDecisions(ctx context.Context, store filesnapsh
 			continue
 		}
 		decided++
+		compares += a.compares
+		stale = max(stale, a.stale)
 		out[id] = a
-		if !a.Pending {
+		if a.Pending {
+			pending++
+		} else {
 			replyDecisions.Store(key, a)
 		}
 	}
-	if decided > 0 || failed > 0 {
-		log.Printf("[FILE_SNAPSHOT] phase=attribution_read replies=%d saved=%d decided=%d failed=%d", len(ids), saved, decided, failed)
-	}
+	log.Printf("[FILE_SNAPSHOT] phase=attribution_read replies=%d cached=%d decided=%d pending=%d failed=%d git_compares=%d stale_capturing=%d elapsed_ms=%d", len(ids), cached, decided, pending, failed, compares, stale, time.Since(started).Milliseconds())
 	return out
 }
 
