@@ -15,8 +15,8 @@ import (
 // The same source/destination admission and ordinary upload handler as browser
 // context. Neither a command nor a shell ID/path is accepted from the caller.
 func (api *StreamingAPI) addTerminalChatContext(w http.ResponseWriter, r *http.Request, claims *UserClaims, project, workspace string, in crewChatContextRequest) (string, int, bool, string) {
-	if in.TerminalTab < 1 || in.TerminalTab > codeShellMaxTabs {
-		writeAgentProfileError(w, 400, "Choose this project's terminal tab, from 1 to 3.")
+	if in.TerminalTab < 1 {
+		writeAgentProfileError(w, 400, "Choose this project's terminal tab, 1 or more.")
 		return "", 0, false, "terminal_tab"
 	}
 	source := r.Clone(r.Context())
