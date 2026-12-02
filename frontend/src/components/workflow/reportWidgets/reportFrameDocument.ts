@@ -1,5 +1,5 @@
 import { ReportDocumentBridge } from './reportDocumentBridge'
-import { applyReportDocumentTheme, installReportDocumentHost, readReportDocumentState, REPORT_THEME_VARS } from './reportHostRuntime'
+import { applyReportDocumentTheme, installReportDocumentHost, readReportDocumentState, reportFillsViewport, REPORT_THEME_VARS } from './reportHostRuntime'
 import { renderReportMarkdown } from './reportMarkdown'
 import { installDashboardChatWidgets } from './dashboardChatWidgets'
 import { installDashboardActionButtons } from './reportActionButtons'
@@ -38,7 +38,11 @@ export function startReportFrameDocument(initial: ReportDocumentContext & { chan
     sendChatMessage: (...args) => call('sendChatMessage', args) as ReturnType<ReportDataApi['sendChatMessage']>,
     uploadFile: file => call('uploadFile', [file]) as ReturnType<NonNullable<ReportDataApi['uploadFile']>>,
   }
-  const snapshot = () => ({ ...readReportDocumentState(document), renderer: document.documentElement.dataset.reportRenderer, fitViewport: document.documentElement.getAttribute('data-report-fit') === 'viewport', selection: readReportTabSelection(document) ?? undefined })
+  const snapshot = () => {
+    const authored = document.documentElement.getAttribute('data-report-fit') === 'viewport'
+    const fit = authored ? 'authored' as const : reportFillsViewport(document) ? 'viewport_root' as const : undefined
+    return { ...readReportDocumentState(document), renderer: document.documentElement.dataset.reportRenderer, fitViewport: !!fit, fitReason: fit, selection: readReportTabSelection(document) ?? undefined }
+  }
   const publishState = () => {
     if (animation) return
     animation = requestAnimationFrame(() => {
