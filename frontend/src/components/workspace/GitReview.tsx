@@ -40,7 +40,7 @@ export function GitReview({ workspacePath, sessionId, tabId, repos, recentRepos,
   initialRepoRoot?: string; initialScope?: Scope; onSwitchToSimpleHistory?: () => void | Promise<void>; renderChat: (bar: ReactNode) => ReactNode
 }) {
   // The Changes tab opens on Not committed, the same files the Git row counts (owner, 20 Nov: This chat also
-  // lists committed files); the chat's own changes bar opens on This chat (#5364).
+  // lists committed files); a reply card's Whole chat opens on This chat (#5364).
   const [scope, setScope] = useState<Scope>(initialScope)
   const [repoRoot, setRepoRoot] = useState<string | null>(initialRepoRoot ?? null)
   const [base, setBase] = useState('')
