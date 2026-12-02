@@ -98,14 +98,27 @@ export function reconcileDurableUserEchoes(
   return { current: kept, incoming: merged, replacedIds: [...provisionals.values()].map(event => event.id!) }
 }
 
+export const STALE_CONFIRMED_PROVISIONAL_RESTORE_MS = 15_000
+
+export type KeepUnechoedProvisionalsOptions = {
+  /** True when the server restored this session in a non-running state. */
+  sessionIdle?: boolean
+  /** Client message IDs still queued on the server. */
+  pendingClientIds?: ReadonlySet<string>
+  /** Clock override for unit tests; defaults to Date.now(). */
+  nowMs?: number
+}
+
 // On restore, a provisional bubble survives only while its durable row is
 // absent from the transcript (the send is queued or still being delivered).
 // A confirmed provisional whose turn has already produced durable history must
-// never float to the bottom after later replies (#4300).
+// never float to the bottom after later replies (#4300), and one that sits
+// unqueued on an idle session past the settle window is dropped (#5326).
 export function keepUnechoedProvisionals(
   durable: PollingEvent[],
   current: ReadonlyArray<PollingEvent>,
   olderLoaded: ReadonlyArray<PollingEvent> = [],
+  options?: KeepUnechoedProvisionalsOptions,
 ): PollingEvent[] {
   const allDurable = olderLoaded.length > 0 ? [...olderLoaded, ...durable] : durable
   const durableIds = new Set(allDurable.filter(isDurableClientUserMessage).flatMap(echoedClientMessageIds).filter(Boolean))
@@ -127,6 +140,7 @@ export function keepUnechoedProvisionals(
       if (ts > latestDurableActivityMs) latestDurableActivityMs = ts
     }
   }
+  const nowMs = options?.nowMs ?? Date.now()
   const pending = current.filter(event => {
     if (!isProvisionalUserMessage(event) || !event.id) return false
     const clientId = readClientMessageId(event)
@@ -134,9 +148,12 @@ export function keepUnechoedProvisionals(
     const messageId = readMessageId(event)
     if (messageId && durableMessageIds.has(messageId)) return false
     const metadata = userMessageMetadata(event)
-    if (metadata.confirmation === 'confirmed' && latestDurableActivityMs > 0) {
+    if (metadata.confirmation === 'confirmed') {
       const provisionalTs = eventTimestampMs(event)
-      if (provisionalTs === 0 || latestDurableActivityMs >= provisionalTs) return false
+      if (latestDurableActivityMs > 0 && (provisionalTs === 0 || latestDurableActivityMs >= provisionalTs)) return false
+      if (options?.sessionIdle && (!clientId || !options.pendingClientIds?.has(clientId))) {
+        if (provisionalTs === 0 || nowMs - provisionalTs >= STALE_CONFIRMED_PROVISIONAL_RESTORE_MS) return false
+      }
     }
     return true
   })

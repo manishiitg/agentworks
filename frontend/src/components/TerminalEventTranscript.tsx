@@ -71,6 +71,7 @@ import { parseProductInteraction, type ProductInteraction } from '../../shared/s
 import { ConversationContinuityNotice, isConversationContinuityNotice } from './ConversationContinuityNotice'
 import { ChatCompactingContext, DeliveryFailedResend, DeliveryTick } from './events/system/DeliveryTick'
 import { QueuedInboxStatus, QueuedMessageControls, QueuedMessageNotice } from './chat/QueuedMessageControls'
+import { StrandedProvisionalActions, StrandedProvisionalNotice, useStrandedProvisionalRecovery } from './chat/StrandedProvisionalControls'
 import { deliveryTickState } from './events/system/deliveryTickState'
 import { UsageLimitRecoveryNotice } from './chat/UsageLimitRecoveryNotice'
 import { QueuedProviderLabel } from './chat/ProviderChangeNotice'
@@ -401,12 +402,12 @@ const TranscriptEvent: React.FC<{
   if (isConversationContinuityNotice(content)) {
     const notice = <ConversationContinuityNotice content={content} timestamp={timestamp} />
     if (!displayContent) return notice
-    return <>{notice}<UserTranscriptMessage content={displayContent} timestamp={timestamp} metadata={metadata} compactBottom={compactUserBottom} onResend={onResendMessage} sessionId={event.session_id} editEventId={event.id} editSequence={event.sequence} limitTag={latestUser} /></>
+    return <>{notice}<UserTranscriptMessage content={displayContent} timestamp={timestamp} eventTimestamp={event.timestamp} metadata={metadata} compactBottom={compactUserBottom} onResend={onResendMessage} sessionId={event.session_id} editEventId={event.id} editSequence={event.sequence} limitTag={latestUser} /></>
   }
   // A message another agent sent into this chat (Pulse messaging the Builder
   // chat) shows who sent it, with that agent's icon, on the agent side.
 
-  return <UserTranscriptMessage content={displayContent || content || (messageAttachmentPaths(metadata).length > 0 ? '' : 'Message')} timestamp={timestamp} metadata={metadata} compactBottom={compactUserBottom} onResend={onResendMessage} sessionId={event.session_id} editEventId={event.id} editSequence={event.sequence} limitTag={latestUser} />
+  return <UserTranscriptMessage content={displayContent || content || (messageAttachmentPaths(metadata).length > 0 ? '' : 'Message')} timestamp={timestamp} eventTimestamp={event.timestamp} metadata={metadata} compactBottom={compactUserBottom} onResend={onResendMessage} sessionId={event.session_id} editEventId={event.id} editSequence={event.sequence} limitTag={latestUser} />
 }
 
 
@@ -447,7 +448,7 @@ function messageAttachmentPaths(metadata?: Record<string, unknown>): string[] {
   return paths.filter(path => path.trim() !== '')
 }
 
-const UserTranscriptMessage: React.FC<{ content: string; timestamp: string; metadata?: Record<string, unknown>; compactBottom?: boolean; onResend?: (text: string) => void; sessionId?: string; editEventId?: string; editSequence?: number; limitTag?: boolean }> = ({ content: rawContent, timestamp, metadata, compactBottom = false, onResend, sessionId, editEventId, editSequence, limitTag = false }) => {
+const UserTranscriptMessage: React.FC<{ content: string; timestamp: string; eventTimestamp?: string; metadata?: Record<string, unknown>; compactBottom?: boolean; onResend?: (text: string) => void; sessionId?: string; editEventId?: string; editSequence?: number; limitTag?: boolean }> = ({ content: rawContent, timestamp, eventTimestamp, metadata, compactBottom = false, onResend, sessionId, editEventId, editSequence, limitTag = false }) => {
   const isTeamPair = metadata?.source === 'team_pair'
   const pairSender = isTeamPair && typeof metadata?.sender_label === 'string' && metadata.sender_label.trim() ? metadata.sender_label.trim() : ''
   const effectiveRaw = isTeamPair && typeof metadata?.display_content === 'string' ? metadata.display_content : rawContent
@@ -469,11 +470,21 @@ const UserTranscriptMessage: React.FC<{ content: string; timestamp: string; meta
       : collapsible
         ? transcriptUserMessagePreview(content)
         : content
+  const attachments = messageAttachmentPaths(metadata)
+  const stranded = useStrandedProvisionalRecovery({
+    sessionId,
+    eventId: editEventId,
+    eventTimestamp,
+    editSequence,
+    metadata,
+    content,
+    attachments,
+    onResend,
+  })
   // The receipt row appears for a timestamped row or a row carrying a
   // delivery verdict; plain untimestamped rows render exactly as before.
-  const showReceipt = Boolean(timestamp) || deliveryTickState(metadata) !== null
+  const showReceipt = Boolean(timestamp) || deliveryTickState(metadata) !== null || stranded.active
 
-  const attachments = messageAttachmentPaths(metadata)
   if (!collapsible) {
     return (
       <div data-testid={TID.CHAT_MESSAGE} data-role="user" data-theme-message-role="user" className={`ml-auto mt-2 flex max-w-[90%] flex-col items-end text-right md:max-w-[75%] ${compactBottom ? 'mb-1' : 'mb-2'}`}>
@@ -482,17 +493,19 @@ const UserTranscriptMessage: React.FC<{ content: string; timestamp: string; meta
         {editor ? <div className="w-full rounded-2xl bg-muted px-4 py-3">{editor}</div> : shown !== '' && <div data-theme-message-body="" data-testid="transcript-user-bubble" className="max-w-full whitespace-pre-wrap break-words rounded-2xl bg-muted px-4 py-3 text-left text-[length:calc(14px*var(--chat-scale,1))] leading-[calc(20px*var(--chat-scale,1))] text-foreground"><ChatFilePathText text={shown} /></div>}
         {showReceipt && (
           <div className="mt-0.5 flex flex-wrap items-center justify-end gap-x-2 text-[10px] leading-4 text-muted-foreground">
-            <DeliveryFailedResend metadata={metadata} text={content} onResend={onResend} sessionId={sessionId} />
+            {!stranded.active && <DeliveryFailedResend metadata={metadata} text={content} onResend={onResend} sessionId={sessionId} />}
             {(metadata?.source === 'owner_app' || metadata?.source === 'agent_message') && typeof metadata.sender_label === 'string' && <AgentMessageIdentity inboxID={typeof metadata.agent_message_inbox === 'string' ? metadata.agent_message_inbox : undefined} messageID={typeof metadata.message_id === 'string' ? metadata.message_id : undefined} sessionID={sessionId} fallback={metadata.sender_label} />}
             {isVoiceMessage(metadata?.client_message_id) && <Mic aria-label="Sent by voice" className="h-3 w-3" />}
             {timestamp && <span className="tabular-nums">{timestamp}</span>}
             {limitTag && sessionId && <MessageLimitTag sessionId={sessionId} />}
             <span className="inline-flex items-center gap-1"><QueuedProviderLabel metadata={metadata} /><DeliveryTick metadata={metadata} sessionId={sessionId} /></span>
             <QueuedMessageControls sessionId={sessionId} metadata={metadata} />
+            <StrandedProvisionalActions recovery={stranded} />
             {editButton}
           </div>
         )}
         <QueuedMessageNotice sessionId={sessionId} metadata={metadata} />
+        <StrandedProvisionalNotice recovery={stranded} />
       </div>
     )
   }
@@ -511,17 +524,19 @@ const UserTranscriptMessage: React.FC<{ content: string; timestamp: string; meta
           {expanded ? 'Show less' : 'Show full message'}
         </button>
         <div className="ml-auto flex flex-wrap items-center justify-end gap-x-2 text-[10px] leading-4 text-muted-foreground">
-          <DeliveryFailedResend metadata={metadata} text={content} onResend={onResend} sessionId={sessionId} />
+          {!stranded.active && <DeliveryFailedResend metadata={metadata} text={content} onResend={onResend} sessionId={sessionId} />}
           {(metadata?.source === 'owner_app' || metadata?.source === 'agent_message') && typeof metadata.sender_label === 'string' && <AgentMessageIdentity inboxID={typeof metadata.agent_message_inbox === 'string' ? metadata.agent_message_inbox : undefined} messageID={typeof metadata.message_id === 'string' ? metadata.message_id : undefined} sessionID={sessionId} fallback={metadata.sender_label} />}
             {isVoiceMessage(metadata?.client_message_id) && <Mic aria-label="Sent by voice" className="h-3 w-3" />}
           {timestamp && <span className="tabular-nums">{timestamp}</span>}
           {limitTag && sessionId && <MessageLimitTag sessionId={sessionId} />}
           <span className="inline-flex items-center gap-1"><QueuedProviderLabel metadata={metadata} /><DeliveryTick metadata={metadata} sessionId={sessionId} /></span>
             <QueuedMessageControls sessionId={sessionId} metadata={metadata} />
+            <StrandedProvisionalActions recovery={stranded} />
             {editButton}
         </div>
       </div>
       <QueuedMessageNotice sessionId={sessionId} metadata={metadata} />
+      <StrandedProvisionalNotice recovery={stranded} />
     </article>
   )
 }

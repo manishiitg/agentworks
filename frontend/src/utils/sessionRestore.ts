@@ -356,8 +356,19 @@ async function loadTabEvents(
   const page = compact && oldestSequence && eventsNow.length > 0
     ? keepLoadedCompactSteps(response.events, eventsNow, oldestSequence)
     : response.events
-  // A provisional bubble survives only until its durable row is on the page or in olderLoaded.
-  const restored = [...olderLoaded, ...keepUnechoedProvisionals(page, eventsNow, olderLoaded)]
+  // A provisional bubble survives only until its durable row is on the page or in olderLoaded,
+  // or until an idle restore proves a stale confirmed provisional is no longer queued (#5326).
+  const pendingClientIds = new Set(
+    (response.pending_messages ?? [])
+      .map(message => message.client_message_id?.trim() || '')
+      .filter(Boolean),
+  )
+  const normalizedStatus = (response.session_status || '').trim().toLowerCase()
+  const sessionIdle = normalizedStatus !== 'running' && normalizedStatus !== 'starting'
+  const restored = [
+    ...olderLoaded,
+    ...keepUnechoedProvisionals(page, eventsNow, olderLoaded, { sessionIdle, pendingClientIds }),
+  ]
 
   if (response.native_goal_snapshot) {
     // Projection is not a page row: do not let an old goal's journal sequence
