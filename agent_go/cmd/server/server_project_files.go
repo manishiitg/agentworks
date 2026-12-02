@@ -210,7 +210,9 @@ func (api *StreamingAPI) registerServerProjectFilesTool(registrar definitionTool
 				return "", err
 			}
 			body["server"] = c.Name
-			body["note"] = "The agent runs in that project on the server, 24/7. Hand it work with messages (team_sync agents lists it)."
+			// The server's "next" names its own MCP tool (workspace action=ask), which a Mac chat does not have.
+			delete(body, "next")
+			body["note"] = "The agent runs in that project on the server, 24/7. Hand it work with messages action=ask; its address is on its row in team_sync agents."
 			return out(body)
 		}
 		if action != "list" && action != "search" && action != "read" && action != "write" {

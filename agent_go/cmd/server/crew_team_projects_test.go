@@ -244,6 +244,18 @@ func TestCrewTeamOnlineProjectAgentReach(t *testing.T) {
 	if got := crewTeamRowRunsAs(annMade); got != "ann" || !crewTeamProjectMakerAllowed(team, "srv", "ann") || crewTeamProjectMakerAllowed(team, "srv", "carl") {
 		t.Fatalf("a Team member's agent in the project runs as %q, or the makers allowed are wrong", got)
 	}
+	// Live 2 Dec: a maker could not ask their own online agent (it is left out of their discovery). It is their own
+	// source, Only me included; a maker who is not in the Team, and anyone not chosen, still are not admitted.
+	annOwn := crewTeamRegisteredAgent{ID: id, OwnerID: annMade, Name: "Helper", Place: "server", Rule: crewTeamDefaultRule()}
+	if !crewTeamSourceRowAdmits(team, "ann", annOwn) {
+		t.Fatal("the maker was not admitted to their own online agent")
+	}
+	if crewTeamSourceRowAdmits(team, "owner", annOwn) {
+		t.Fatal("a teammate reached another maker's Only me online agent")
+	}
+	if crewTeamSourceRowAdmits(team, "bob", row) {
+		t.Fatal("a maker outside the Team was admitted to their online agent through the Team")
+	}
 	if found, ok := crewTeamOfAgent("srv", id); !ok || found.ProjectID != "mac" {
 		t.Fatal("the online project's chat did not find the Team that registered its agent")
 	}
@@ -293,7 +305,7 @@ func TestCrewTeamOnlineProjectAgentReach(t *testing.T) {
 	if err := applyCrewTeamAgentRule(ctx, "mac", made, crewTeamAgentRuleChange{Key: id, WhenOthersAsk: &cleared}); !errors.Is(err, errCrewTeamLimitsNeeded) {
 		t.Fatalf("a shared agent's limits were cleared: %v", err)
 	}
-	if saved, err := readCrewTeam("mac"); err != nil || !saved.Agents[id].InTeam || saved.AgentDefaults[made] != crewTeamAudienceWholeTeam {
+	if saved, err := readCrewTeam("mac"); err != nil || !saved.Agents[id].InTeam || saved.AgentDefaults[made] == crewShareOnlyMe { // new agents start in the Team by default (owner, 1 Dec): only Only me is saved
 		t.Fatalf("share-all or the new-agent default was not saved: err=%v", err)
 	}
 	// #4087: a Team member's own ask to an agent of an online project the Team uses is their User turn there (not Run);

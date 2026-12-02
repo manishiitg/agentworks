@@ -86,6 +86,13 @@ func crewTeamSourceRowAdmits(t crewTeam, viewer string, row crewTeamRegisteredAg
 	if project, ok := crewTeamMemberProjectID(viewer); ok && viewer == row.OwnerID && t.hasProject(project) {
 		return true
 	}
+	// The maker's own agent in an online project the Team uses (owner project:<id>/<maker>). Live 2 Dec: its maker could
+	// not ask it at all, because discovery leaves a maker's own rows out and this check only matched OwnerID == viewer.
+	if viewer != "" && crewTeamProjectMaker(row.OwnerID) == viewer && saved && crewTeamAccountActive(viewer) {
+		if project, ok := crewTeamMemberProjectID(row.OwnerID); ok && t.hasProject(project) {
+			return true
+		}
+	}
 	return crewTeamReachRow(t, viewer, row)
 }
 
@@ -177,7 +184,7 @@ func crewTeamOwnSourceRows(ctx context.Context, t crewTeam, viewer string) []cre
 	}
 	ids := []string{}
 	for id, registered := range t.Agents {
-		if registered.OwnerID == viewer && crewTeamSourceRowAdmits(t, viewer, registered) {
+		if (registered.OwnerID == viewer || crewTeamProjectMaker(registered.OwnerID) == viewer) && crewTeamSourceRowAdmits(t, viewer, registered) {
 			ids = append(ids, id)
 		}
 	}
@@ -218,7 +225,13 @@ func crewTeamOwnSourceRows(ctx context.Context, t crewTeam, viewer string) []cre
 			Online: online, OfflineSince: since, Activity: a.Activity, ChatShare: registered.Rule.ChatShare, Audience: crewTeamRowAudience(t, registered), Address: address, TaskState: crewAgentRequestState(ctx, registered)}
 		row.ChatReadable = crewTeamChatReadable(t, registered)
 		row.Terminal = registered.Kind == "terminal"
-		if !online {
+		if project, isProject := crewTeamMemberProjectID(registered.OwnerID); isProject {
+			// An online project's agent runs on the server around the clock, as its project identity.
+			row.Online, row.OfflineSince, row.PersonID, row.OnlineProject = true, time.Time{}, registered.OwnerID, project
+			row.Address = crewTeamAgentBridgeAddress(registered.OwnerID, id)
+			row.Purpose = firstNonEmptyTrimmed(row.Purpose, registered.Purpose)
+		}
+		if !row.Online {
 			row.OfflineLine = crewTeamOfflineLine(row)
 		}
 		out = append(out, row)
