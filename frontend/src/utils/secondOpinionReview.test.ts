@@ -48,10 +48,10 @@ describe('secondOpinionReview', () => {
   it('rebuilds reviews the server still holds after a reload and opens the newest', () => {
     const tab = mergeServerReviews({ items: [], open: null, picker: null }, [
       { conversation_key: 'p::review-old', name: 'Review (gpt-6): plan', status: 'failed', error: 'The review ended without an answer.', asked_at: '2026-12-02T10:00:00Z' },
-      { conversation_key: 'p::review-new', name: "Review (gpt-6-astra): chat's work", status: 'done', answer: '```review-findings\n{"summary":"One risk","findings":[{"severity":"risk","title":"Leak","detail":"Grows"}]}\n```', asked_at: '2026-12-02T11:00:00Z' },
+      { conversation_key: 'p::review-new', name: "Review (gpt-6-astra): chat's work", provider: 'codex-cli', model_id: 'gpt-6-astra', status: 'done', answer: '```review-findings\n{"summary":"One risk","findings":[{"severity":"risk","title":"Leak","detail":"Grows"}]}\n```', asked_at: '2026-12-02T11:00:00Z' },
     ])
     expect(tab.open).toBe('p::review-new')
-    expect(tab.items[0]).toMatchObject({ status: 'done', modelLabel: 'gpt-6-astra', target: 'reply', summary: 'One risk' })
+    expect(tab.items[0]).toMatchObject({ status: 'done', modelLabel: 'gpt-6-astra', provider: 'codex-cli', modelId: 'gpt-6-astra', restored: true, target: 'reply', summary: 'One risk' })
     expect(tab.items[1]).toMatchObject({ status: 'failed', target: 'plan' })
     expect(mergeServerReviews(tab, [{ conversation_key: 'p::review-new', status: 'done', answer: 'x' }])).toBe(tab)
   })

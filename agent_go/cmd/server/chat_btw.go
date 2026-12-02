@@ -67,6 +67,9 @@ type btwQuestion struct {
 	Answer          string    `json:"answer,omitempty"`
 	Error           string    `json:"error,omitempty"`
 	AskedAt         time.Time `json:"asked_at"`
+	// Provider and ModelID are the model the copy ran on, so a review rebuilt after a reload names its reviewer.
+	Provider string `json:"provider,omitempty"`
+	ModelID  string `json:"model_id,omitempty"`
 }
 
 // handleListBtwQuestions lists the side questions asked in one of the caller's chats (its hidden btw copies that
@@ -115,7 +118,7 @@ func (api *StreamingAPI) handleListBtwQuestions(w http.ResponseWriter, r *http.R
 // the question), and whether its turn still runs. Logged when it changes.
 func (api *StreamingAPI) btwQuestionState(ctx context.Context, tab crewOwnerChat, kind string) btwQuestion {
 	record := tab.Record
-	item := btwQuestion{ConversationKey: record.ConversationKey, SessionID: record.SessionID, Name: tab.Identity.Name, Question: strings.TrimSpace(strings.TrimPrefix(tab.Identity.Name, "btw:")), Status: "answering"}
+	item := btwQuestion{Provider: record.Provider, ModelID: record.ModelID, ConversationKey: record.ConversationKey, SessionID: record.SessionID, Name: tab.Identity.Name, Question: strings.TrimSpace(strings.TrimPrefix(tab.Identity.Name, "btw:")), Status: "answering"}
 	running := api.sessionTurnRunning(record.SessionID)
 	marker, asked := false, false
 	messages, replies := 0, []string{}
