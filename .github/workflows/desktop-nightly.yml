@@ -5,7 +5,8 @@ name: Desktop nightly
 # ticked; tagged vX.Y.Z releases stay a manual scripts/desktop-release.sh run.
 on:
   schedule:
-    - cron: '0 21 * * *' # 02:30 India time
+    # Off the hour: GitHub skips or delays many top-of-hour schedules.
+    - cron: '37 20 * * *' # 02:07 India time
   workflow_dispatch:
 
 permissions:
