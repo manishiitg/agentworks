@@ -125,6 +125,17 @@ export function ReplyFileChanges({ reference, panel = false, showFiles = true }:
 
 /** The reply's files under its card; each opens its saved diff right in the chat,
  * where lines can be commented on (joining this chat's pending review) or asked about. */
+// Files other chats changed while this reply ran: named, not counted, never reverted.
+function OtherChatFiles({ others }: { others: NonNullable<ReplyFileChangesRef['others']> }) {
+  return <details data-testid="reply-other-chat-files" className="mt-1 px-1 text-muted-foreground">
+    <summary className="cursor-pointer select-none">{others.count === 1 ? '1 other file' : `${others.count} other files`} changed while this reply ran, not by this chat</summary>
+    <ul className="mt-1 space-y-0.5 pl-4">
+      {others.paths.map(path => <li key={path} className="break-all font-mono">{shownFilePath(path)}</li>)}
+      {others.count > others.paths.length && <li>+ {others.count - others.paths.length} more</li>}
+    </ul>
+  </details>
+}
+
 function InlineFileDiffs({ reference, groups, tabId, undo }: { reference: ReplyFileChangesRef; groups: FileGroup[]; tabId: string; undo?: ReactNode }) {
   const [open, setOpen] = useState<ReadonlySet<string>>(() => new Set())
   const toggle = (key: string) => setOpen(current => {
@@ -158,6 +169,7 @@ function InlineFileDiffs({ reference, groups, tabId, undo }: { reference: ReplyF
       <button type="button" className="inline-flex items-center gap-1 underline hover:text-foreground" onClick={() => openReplyChanges(reference)}><PanelRight className="h-3 w-3" aria-hidden="true" />Open in Changes</button>
       {undo}
     </div>
+    {reference.others && <OtherChatFiles others={reference.others} />}
   </div>
 }
 

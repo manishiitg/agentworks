@@ -249,19 +249,29 @@ func (api *StreamingAPI) bindCrewSnapshotCompletion(executionID string, sequence
 	}
 }
 
+func replySummaryPrefix(roots crewroot.Roots) string {
+	if roots.SeparateFiles() {
+		return crewroot.FilesSegment + "/"
+	}
+	return ""
+}
+
+// replySummaryAllow is the card's path rule: hidden and caller-private paths are never listed.
+func replySummaryAllow(roots crewroot.Roots) func(string) bool {
+	prefix := replySummaryPrefix(roots)
+	return func(path string) bool {
+		_, ok := confineSharedProjectPath(roots.Virtual, prefix+path)
+		return ok && !crewCallerPrivatePath(prefix+path)
+	}
+}
+
 // replyFileSummary is the card's header and file list, computed once when the
 // after-capture finishes so the card renders from the event with no request.
 // It uses the same path rules as the compare op (hidden and caller-private
 // paths are never listed); the PR lookup stays a lazy request.
-func replyFileSummary(ctx context.Context, store filesnapshots.Store, roots crewroot.Roots, id string, warm ...string) (map[string]any, bool) {
-	prefix := ""
-	if roots.SeparateFiles() {
-		prefix = crewroot.FilesSegment + "/"
-	}
-	allow := func(path string) bool {
-		_, ok := confineSharedProjectPath(roots.Virtual, prefix+path)
-		return ok && !crewCallerPrivatePath(prefix+path)
-	}
+func replyFileSummary(ctx context.Context, store filesnapshots.Store, roots crewroot.Roots, id string, others map[string]bool, warm ...string) (map[string]any, bool) {
+	prefix := replySummaryPrefix(roots)
+	allow := withoutOtherChats(replySummaryAllow(roots), others)
 	comparison, err := store.Compare(ctx, id, "", allow)
 	if err != nil {
 		return nil, false
@@ -447,7 +457,23 @@ func (api *StreamingAPI) publishCrewSnapshot(snapshot *crewTurnSnapshot, roots c
 	fields["source_label"], fields["source_agent"] = snapshot.sourceLabel, snapshot.sourceAgent
 	summaryStarted := time.Now()
 	summaryCtx, cancelSummary := context.WithTimeout(context.Background(), 5*time.Second)
-	summary, ok := replyFileSummary(summaryCtx, snapshot.store, roots, record.ID, snapshot.sessionID, snapshot.root)
+	// Only the files this chat's tool calls named count as this reply's work.
+	attribution, attributed, reason := api.attributeReplyFiles(summaryCtx, snapshot, replySummaryAllow(roots), record.ID, end)
+	logReplyAttribution(snapshot, record.ID, attribution, attributed, reason)
+	var others map[string]bool
+	if attributed {
+		if len(attribution.Mine) == 0 && attribution.OthersCount > 0 {
+			cancelSummary()
+			log.Printf("[FILE_SNAPSHOT] phase=reply_reference session=%s execution=%s snapshot=%s skipped=only_other_chats others=%d", snapshot.sessionID, snapshot.executionID, record.ID, attribution.OthersCount)
+			return
+		}
+		fields["attribution"] = attribution
+		others = map[string]bool{}
+		for _, p := range attribution.Others {
+			others[p] = true
+		}
+	}
+	summary, ok := replyFileSummary(summaryCtx, snapshot.store, roots, record.ID, others, snapshot.sessionID, snapshot.root)
 	cancelSummary()
 	// This owning-chat notice contains no repository/path/count. File-scoped
 	// compare/history still require saved, authorized witnesses for details.

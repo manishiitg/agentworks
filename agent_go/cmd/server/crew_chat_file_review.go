@@ -316,6 +316,19 @@ func (api *StreamingAPI) serveChatFileReview(w http.ResponseWriter, r *http.Requ
 		externalError(w, 400, "invalid_boundary", "Refresh this comparison before reviewing it.")
 		return
 	}
+	// A chat's comparison shows only its own files: what other chats changed
+	// while its replies ran stays out (saved on each reply's attribution).
+	if !project {
+		var rangeIDs []string
+		for _, ref := range history.Replies {
+			if ref.End >= refs[first].End && ref.End <= refs[last].End {
+				rangeIDs = append(rangeIDs, ref.ID)
+			}
+		}
+		if others := history.otherChatPaths(rangeIDs); len(others) > 0 {
+			allow, compareAllow = withoutOtherChats(allow, others), withoutOtherChats(compareAllow, others)
+		}
+	}
 	history.Baseline = baseline
 	if prefix != "" && file != "" {
 		if !strings.HasPrefix(file, prefix) {
