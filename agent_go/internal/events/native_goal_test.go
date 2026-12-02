@@ -65,3 +65,56 @@ func TestNativeGoalSnapshotSurvivesTailAndJournalReopen(t *testing.T) {
 		t.Fatal("goal leaked across sessions", err)
 	}
 }
+
+func TestLatestNativeGoalReadsConcurrentlyWithOpenWriteTx(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "goals-concurrent.sqlite")
+	journal, err := OpenSQLiteEventJournal(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer journal.Close()
+
+	store := NewEventStore(10)
+	defer store.Stop()
+	store.SetDurableJournal(journal)
+	store.SetSessionOwner("chat", "owner")
+	if err = store.SetSessionPersistenceClass("chat", SessionPersistenceInteractiveChat); err != nil {
+		t.Fatal(err)
+	}
+	err = store.AddEventChecked("chat", Event{
+		ID:                "goal-1",
+		Type:              "native_goal_updated",
+		ExecutionID:       "main:chat",
+		ExecutionKind:     "main_agent",
+		ParentExecutionID: "session:chat",
+		Timestamp:         time.Now(),
+		Data: agentevents.NewAgentEvent(&agentevents.NativeGoalEvent{
+			Update: llmtypes.NativeGoalUpdate{
+				Provider:        "codex-cli",
+				NativeSessionID: "native",
+				Goal:            &llmtypes.NativeGoal{Objective: "Finish", Status: "active"},
+			},
+		}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Hold the single writer connection open with an active transaction;
+	// LatestNativeGoal must use j.reader() and complete immediately without blocking.
+	tx, err := journal.db.BeginTx(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`INSERT INTO structured_chat_sessions (session_id, owner_id, updated_at) VALUES ('blocker','owner','2026-12-02T00:00:00Z')`); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	event, err := journal.LatestNativeGoal(ctx, "chat")
+	if err != nil || event == nil || event.ID != "goal-1" {
+		t.Fatalf("LatestNativeGoal blocked or failed while write tx held j.db: event=%+v err=%v", event, err)
+	}
+}

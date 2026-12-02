@@ -3,11 +3,14 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"runtime/debug"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -312,5 +315,156 @@ func TestSharedAccountTokensUsedRevisionAndWorkspaceStateHotDoc(t *testing.T) {
 	u3, err := api.sharedAccountTokensUsed("u1", later.Add(sharedTokenUsageTTL+time.Second))
 	if err != nil || u3[serverAccountIDPrefix+"anthropic"].Day != 350 {
 		t.Fatalf("post-write tokens=%+v err=%v (want 350)", u3, err)
+	}
+}
+
+func TestLiveInputHistoryQueueClearsSlotsReleasesSliceAndRemovesIdleWithoutCompetingWorkers(t *testing.T) {
+	const sid = "session-live-input-queue-lifecycle"
+	t.Cleanup(func() {
+		liveInputHistoryQueuesMu.Lock()
+		delete(liveInputHistoryQueues, sid)
+		liveInputHistoryQueuesMu.Unlock()
+	})
+
+	// Phase 1: verify consumed slot zeroing, slice release on drain, and idle map removal.
+	firstStarted := make(chan struct{})
+	releaseFirst := make(chan struct{})
+	secondDone := make(chan struct{})
+	var got []string
+	var gotMu sync.Mutex
+
+	api := &StreamingAPI{
+		internalLiveInputAsyncWorker: func(job liveInputHistoryJob) {
+			gotMu.Lock()
+			got = append(got, job.message)
+			idx := len(got)
+			gotMu.Unlock()
+			if idx == 1 {
+				close(firstStarted)
+				<-releaseFirst
+			} else if idx == 2 {
+				close(secondDone)
+			}
+		},
+	}
+
+	ctx := context.WithValue(context.Background(), UserContextKey, &UserClaims{UserID: "u1"})
+	api.persistLiveInputUserMessageAsync(ctx, sid, "msg-1-large-secret-payload")
+	<-firstStarted
+	api.persistLiveInputUserMessageAsync(ctx, sid, "msg-2-payload")
+
+	liveInputHistoryQueuesMu.Lock()
+	q := liveInputHistoryQueues[sid]
+	if q == nil {
+		liveInputHistoryQueuesMu.Unlock()
+		t.Fatal("expected active queue while worker is running")
+	}
+	backing := q.jobs[:cap(q.jobs)]
+	liveInputHistoryQueuesMu.Unlock()
+	if len(backing) == 0 || backing[0].message != "msg-2-payload" {
+		t.Fatalf("unexpected queued job before second pop: %+v", backing)
+	}
+
+	close(releaseFirst)
+	<-secondDone
+
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		liveInputHistoryQueuesMu.Lock()
+		_, exists := liveInputHistoryQueues[sid]
+		jobsNil := q.jobs == nil
+		slotCleared := backing[0].message == "" && backing[0].userID == "" && backing[0].sessionID == ""
+		liveInputHistoryQueuesMu.Unlock()
+		if !exists && jobsNil && slotCleared {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("queue not cleaned up: exists=%t jobsNil=%t slotCleared=%t backing0=%+v", exists, jobsNil, slotCleared, backing[0])
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+
+	// Phase 2: concurrent enqueue bursts across drain boundaries must never spawn competing workers.
+	var activeWorkers, maxWorkers, processed atomic.Int32
+	const rounds = 20
+	const perRound = 8
+	allDone := make(chan struct{})
+	api2 := &StreamingAPI{
+		internalLiveInputAsyncWorker: func(job liveInputHistoryJob) {
+			cur := activeWorkers.Add(1)
+			for {
+				prev := maxWorkers.Load()
+				if cur <= prev || maxWorkers.CompareAndSwap(prev, cur) {
+					break
+				}
+			}
+			time.Sleep(200 * time.Microsecond)
+			activeWorkers.Add(-1)
+			if processed.Add(1) == rounds*perRound {
+				close(allDone)
+			}
+		},
+	}
+
+	var wg sync.WaitGroup
+	for r := 0; r < rounds; r++ {
+		for i := 0; i < perRound; i++ {
+			wg.Add(1)
+			msg := fmt.Sprintf("r%d-m%d", r, i)
+			go func() {
+				defer wg.Done()
+				api2.persistLiveInputUserMessageAsync(ctx, sid, msg)
+			}()
+		}
+		wg.Wait()
+		time.Sleep(1 * time.Millisecond) // allow worker to race drain/idle removal between rounds
+	}
+
+	select {
+	case <-allDone:
+	case <-time.After(5 * time.Second):
+		t.Fatalf("timed out waiting for async workers: processed=%d/%d", processed.Load(), rounds*perRound)
+	}
+	if gotMax := maxWorkers.Load(); gotMax != 1 {
+		t.Fatalf("competing workers detected for same session: maxConcurrentWorkers=%d want=1", gotMax)
+	}
+	deadline = time.Now().Add(2 * time.Second)
+	for {
+		liveInputHistoryQueuesMu.Lock()
+		_, exists := liveInputHistoryQueues[sid]
+		liveInputHistoryQueuesMu.Unlock()
+		if !exists {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("idle queue remained in liveInputHistoryQueues after stress rounds")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+func TestServerBuildRevisionParsesVCSAndLDFlags(t *testing.T) {
+	rev, dirty := serverBuildRevision(&debug.BuildInfo{
+		Settings: []debug.BuildSetting{
+			{Key: "vcs.revision", Value: "abcdef123456"},
+			{Key: "vcs.modified", Value: "true"},
+		},
+	})
+	if rev != "abcdef123456" || !dirty {
+		t.Fatalf("vcs build info got (%q, %t), want (abcdef123456, true)", rev, dirty)
+	}
+
+	rev, dirty = serverBuildRevision(&debug.BuildInfo{
+		Settings: []debug.BuildSetting{
+			{Key: "-ldflags", Value: `-X pkg.injectedPlatformVersion=27107b05d6fe+dirty`},
+		},
+	})
+	if rev != "27107b05d6fe" || !dirty {
+		t.Fatalf("ldflags build info got (%q, %t), want (27107b05d6fe, true)", rev, dirty)
+	}
+
+	rev, dirty = serverBuildRevision(&debug.BuildInfo{})
+	if rev != "unknown" || dirty {
+		t.Fatalf("empty build info got (%q, %t), want (unknown, false)", rev, dirty)
 	}
 }

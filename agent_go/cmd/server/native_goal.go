@@ -53,8 +53,8 @@ func (api *StreamingAPI) prepareNativeGoalQuery(w http.ResponseWriter, r *http.R
 	if trusted, ok := llmtypes.NativeGoalCommandForSession(r.Context(), sessionID); ok {
 		command, known, trustedRestore = trusted, true, true
 	}
-	if !known {
-		if previous, readErr := api.latestNativeGoal(r.Context(), sessionID); readErr == nil && previous != nil && previous.Provider == "codex-cli" && previous.Goal != nil && provider == "codex-cli" {
+	if !known && provider == "codex-cli" {
+		if previous, readErr := api.latestNativeGoal(r.Context(), sessionID); readErr == nil && previous != nil && previous.Provider == "codex-cli" && previous.Goal != nil {
 			// Restart continuation resumes the same goal, retaining its safe
 			// continuation message. A normal cold turn keeps a paused goal paused.
 			resumeAfterRestart := req.IsAutoNotification && req.TriggeredBy == "restart_continue" && previous.Goal.Status == "active"

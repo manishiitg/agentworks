@@ -4566,12 +4566,13 @@ type liveInputHistoryJob struct {
 }
 
 type liveInputHistoryQueue struct {
-	mu      sync.Mutex
-	running bool
-	jobs    []liveInputHistoryJob
+	jobs []liveInputHistoryJob
 }
 
-var liveInputHistoryQueues sync.Map // sessionID -> *liveInputHistoryQueue
+var (
+	liveInputHistoryQueuesMu sync.Mutex
+	liveInputHistoryQueues   = map[string]*liveInputHistoryQueue{}
+)
 
 // persistLiveInputUserMessageAsync runs live-input chat history persistence
 // off the HTTP POST /query response path while preserving strict per-session
@@ -4591,34 +4592,60 @@ func (api *StreamingAPI) persistLiveInputUserMessageAsync(ctx context.Context, s
 	workspacePath = strings.TrimSpace(api.sessionWorkspaceFolders[sessionID])
 	api.sessionWorkspaceMu.RUnlock()
 
-	rawQ, _ := liveInputHistoryQueues.LoadOrStore(sessionID, &liveInputHistoryQueue{})
-	q := rawQ.(*liveInputHistoryQueue)
-	q.mu.Lock()
-	q.jobs = append(q.jobs, liveInputHistoryJob{
+	job := liveInputHistoryJob{
 		userID:        userID,
 		sessionID:     sessionID,
 		workspacePath: workspacePath,
 		message:       message,
-	})
-	if q.running {
-		q.mu.Unlock()
+	}
+	liveInputHistoryQueuesMu.Lock()
+	if q := liveInputHistoryQueues[sessionID]; q != nil {
+		q.jobs = append(q.jobs, job)
+		liveInputHistoryQueuesMu.Unlock()
 		return
 	}
-	q.running = true
-	q.mu.Unlock()
+	q := &liveInputHistoryQueue{jobs: []liveInputHistoryJob{job}}
+	liveInputHistoryQueues[sessionID] = q
+	liveInputHistoryQueuesMu.Unlock()
 
 	go func() {
+		cleanExit := false
+		defer func() {
+			if !cleanExit {
+				liveInputHistoryQueuesMu.Lock()
+				if liveInputHistoryQueues[sessionID] == q {
+					clear(q.jobs)
+					q.jobs = nil
+					delete(liveInputHistoryQueues, sessionID)
+				}
+				liveInputHistoryQueuesMu.Unlock()
+			}
+		}()
 		for {
-			q.mu.Lock()
+			liveInputHistoryQueuesMu.Lock()
 			if len(q.jobs) == 0 {
-				q.running = false
-				q.mu.Unlock()
+				q.jobs = nil
+				delete(liveInputHistoryQueues, sessionID)
+				cleanExit = true
+				liveInputHistoryQueuesMu.Unlock()
 				return
 			}
-			job := q.jobs[0]
+			next := q.jobs[0]
+			q.jobs[0] = liveInputHistoryJob{}
 			q.jobs = q.jobs[1:]
-			q.mu.Unlock()
-			api.appendLiveInputToPersistedChatHistory(job.userID, job.sessionID, job.workspacePath, job.message)
+			if len(q.jobs) == 0 {
+				q.jobs = nil
+			} else if cap(q.jobs) > 64 && len(q.jobs)*4 <= cap(q.jobs) {
+				compacted := make([]liveInputHistoryJob, len(q.jobs))
+				copy(compacted, q.jobs)
+				q.jobs = compacted
+			}
+			liveInputHistoryQueuesMu.Unlock()
+			if api.internalLiveInputAsyncWorker != nil {
+				api.internalLiveInputAsyncWorker(next)
+			} else {
+				api.appendLiveInputToPersistedChatHistory(next.userID, next.sessionID, next.workspacePath, next.message)
+			}
 		}
 	}()
 }
