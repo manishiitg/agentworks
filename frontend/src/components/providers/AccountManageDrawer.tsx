@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react'
 import { Check, Laptop, Loader2, LogIn, RefreshCw, Terminal, Trash2, X } from 'lucide-react'
 import ModalPortal from '../ui/ModalPortal'
 import ConfirmationDialog from '../ui/ConfirmationDialog'
@@ -6,7 +6,6 @@ import GuidedProviderTerminal from './GuidedProviderTerminal'
 import AllowedModelsEditor from './AllowedModelsEditor'
 import { AccountModelsLine } from './AccountModels'
 import { AvailabilityFields, SharingFields } from './SharingEditor'
-import { ServerSignIn } from './ServerAccounts'
 import { accountHealthOf, formatResetWhen } from './AccountHealth'
 import { accountRelation } from './ProviderAccounts'
 import { byokServiceOf } from '../../utils/byok'
@@ -15,6 +14,7 @@ import { parseTokenAmount } from '../../utils/tokenLimits'
 import { formatTokens } from '../../utils/formatTokens'
 import { codingProviderName } from '../../utils/codingProviderName'
 import { desktopRequest, type DesktopConnection } from '../../services/desktopConnections'
+import { serverAccounts } from '../../services/serverAccounts'
 import {
   llmConfigService,
   providerApiErrorText,
@@ -47,7 +47,7 @@ interface AccountManageDrawerProps {
   isAdmin: boolean
   connectedServers: DesktopConnection[]
   onClose: () => void
-  onChanged: () => void
+  onChanged: (opts?: { refreshRemote?: boolean }) => void
   onStartCliUpdate?: (providerId: string) => void
 }
 
@@ -114,9 +114,50 @@ export default function AccountManageDrawer({
   const rel = accountRelation(record)
   const isServer = rel === 'server'
   const isOwn = rel === 'own'
-  const canManage = record.can_manage === true || isOwn
   const isViaServer = Boolean(record.via_connection)
-  const keyService = byokServiceOf(record)
+  const viaServer = isViaServer ? connectedServers.find(server => server.id === record.via_connection) : undefined
+  const remoteApi = useMemo(() => (viaServer ? serverAccounts(viaServer.id) : null), [viaServer?.id])
+  const loadRemoteTargets = useCallback(() => (remoteApi ? remoteApi.shareTargets() : Promise.resolve({ workflows: [], crews: [], users: [] })), [remoteApi])
+
+  const [remoteRecord, setRemoteRecord] = useState<ProviderConnection | null>(null)
+  const [remoteState, setRemoteState] = useState<'idle' | 'loading' | 'loaded' | 'error'>(isViaServer ? 'loading' : 'idle')
+  const [remoteReloadKey, setRemoteReloadKey] = useState(0)
+
+  useEffect(() => {
+    if (!isViaServer || !remoteApi) {
+      setRemoteRecord(null)
+      setRemoteState('idle')
+      return
+    }
+    let cancelled = false
+    setRemoteState('loading')
+    void remoteApi.list(record.provider).then(records => {
+      if (cancelled) return
+      const match = record.own_on_server
+        ? records.find(item => item.relation === 'own' && item.auth_method === 'server_login')
+        : records.find(item => item.relation === 'server' || item.scope === 'global')
+      setRemoteRecord(match ?? null)
+      setRemoteState('loaded')
+    }).catch(() => {
+      if (!cancelled) {
+        setRemoteRecord(null)
+        setRemoteState('error')
+      }
+    })
+    return () => { cancelled = true }
+  }, [isViaServer, remoteApi, record.provider, record.own_on_server, remoteReloadKey])
+
+  const effectiveRecord = isViaServer && remoteRecord ? remoteRecord : record
+  const effectiveIsServer = isViaServer ? !record.own_on_server : isServer
+  const effectiveIsOwn = isViaServer ? Boolean(record.own_on_server) : isOwn
+  const effectiveOnThisMac = isViaServer ? false : onThisMac
+  const canManage = isViaServer
+    ? remoteRecord?.can_manage === true
+    : (record.can_manage === true || isOwn)
+  const effectiveAccountId = isViaServer
+    ? (remoteRecord?.id || (record.own_on_server ? '' : `global:${record.provider}`))
+    : record.id
+  const keyService = byokServiceOf(effectiveRecord)
   const providerLabel = provider ? codingProviderName(provider) : record.provider
   const title = accountDisplayName(record, provider, onThisMac)
 
@@ -126,45 +167,45 @@ export default function AccountManageDrawer({
   const [notice, setNotice] = useState<string | null>(null)
 
   // Overview drafts: name (user accounts), accent color, paused state
-  const [nameDraft, setNameDraft] = useState(record.display_name || '')
-  const [colorDraft, setColorDraft] = useState(record.accent_color || '')
-  const [pausedDraft, setPausedDraft] = useState(Boolean(record.paused))
+  const [nameDraft, setNameDraft] = useState(effectiveRecord.display_name || '')
+  const [colorDraft, setColorDraft] = useState(effectiveRecord.accent_color || '')
+  const [pausedDraft, setPausedDraft] = useState(Boolean(effectiveRecord.paused))
   const [credentialDraft, setCredentialDraft] = useState('')
   const [replacingKey, setReplacingKey] = useState(false)
 
   // People drafts
-  const [availabilityDraft, setAvailabilityDraft] = useState<ProviderAvailableTo>(record.availability?.available_to ?? 'all')
-  const [sharingDraft, setSharingDraft] = useState<ProviderAccountSharing>(record.sharing ?? { mode: 'private' })
+  const [availabilityDraft, setAvailabilityDraft] = useState<ProviderAvailableTo>(effectiveRecord.availability?.available_to ?? 'all')
+  const [sharingDraft, setSharingDraft] = useState<ProviderAccountSharing>(effectiveRecord.sharing ?? { mode: 'private' })
   const [peopleDirty, setPeopleDirty] = useState(false)
 
   // Limits drafts (company server account)
-  const [dailyDraft, setDailyDraft] = useState(record.token_limits?.daily ? String(record.token_limits.daily) : '')
-  const [weeklyDraft, setWeeklyDraft] = useState(record.token_limits?.weekly ? String(record.token_limits.weekly) : '')
+  const [dailyDraft, setDailyDraft] = useState(effectiveRecord.token_limits?.daily ? String(effectiveRecord.token_limits.daily) : '')
+  const [weeklyDraft, setWeeklyDraft] = useState(effectiveRecord.token_limits?.weekly ? String(effectiveRecord.token_limits.weekly) : '')
   const [limitsDirty, setLimitsDirty] = useState(false)
-  const [byokPicks, setByokPicks] = useState<string[]>(record.allowed_models ?? [])
+  const [byokPicks, setByokPicks] = useState<string[]>(effectiveRecord.allowed_models ?? [])
 
   // Login / status / terminal session
   const [status, setStatus] = useState<ProviderAccountStatus | 'loading' | null>(null)
   const [session, setSession] = useState<ProviderSetupSession | null>(null)
   const [confirmSharedLogin, setConfirmSharedLogin] = useState(false)
   const [confirmRemove, setConfirmRemove] = useState(false)
+  const [confirmDisconnect, setConfirmDisconnect] = useState(false)
   const [serverLogin, setServerLogin] = useState<ServerLoginState | null>(null)
-  const [serverSignInOpen, setServerSignInOpen] = useState(false)
   const [macApp, setMacApp] = useState<MacAppLending | null>(null)
   const [callbackUrl, setCallbackUrl] = useState('')
 
   useEffect(() => {
-    setNameDraft(record.display_name || '')
-    setColorDraft(record.accent_color || '')
-    setPausedDraft(Boolean(record.paused))
-    setAvailabilityDraft(record.availability?.available_to ?? 'all')
-    setSharingDraft(record.sharing ?? { mode: 'private' })
-    setDailyDraft(record.token_limits?.daily ? String(record.token_limits.daily) : '')
-    setWeeklyDraft(record.token_limits?.weekly ? String(record.token_limits.weekly) : '')
-    setByokPicks(record.allowed_models ?? [])
+    setNameDraft(effectiveRecord.display_name || '')
+    setColorDraft(effectiveRecord.accent_color || '')
+    setPausedDraft(Boolean(effectiveRecord.paused))
+    setAvailabilityDraft(effectiveRecord.availability?.available_to ?? 'all')
+    setSharingDraft(effectiveRecord.sharing ?? { mode: 'private' })
+    setDailyDraft(effectiveRecord.token_limits?.daily ? String(effectiveRecord.token_limits.daily) : '')
+    setWeeklyDraft(effectiveRecord.token_limits?.weekly ? String(effectiveRecord.token_limits.weekly) : '')
+    setByokPicks(effectiveRecord.allowed_models ?? [])
     setPeopleDirty(false)
     setLimitsDirty(false)
-  }, [record.id, record.display_name, record.accent_color, record.paused, record.availability, record.sharing, record.token_limits, record.allowed_models])
+  }, [effectiveRecord.id, effectiveRecord.display_name, effectiveRecord.accent_color, effectiveRecord.paused, effectiveRecord.availability, effectiveRecord.sharing, effectiveRecord.token_limits, effectiveRecord.allowed_models])
 
   // Escape key closes drawer
   useEffect(() => {
@@ -175,64 +216,85 @@ export default function AccountManageDrawer({
 
   // Cheap status check on open
   useEffect(() => {
-    if (isViaServer) return
+    if (isViaServer && (!remoteApi || !remoteRecord)) return
     let cancelled = false
-    void llmConfigService.getProviderAccountStatus(record.id, false).then(next => {
+    const targetId = isViaServer ? remoteRecord!.id : record.id
+    const req = isViaServer && remoteApi
+      ? remoteApi.getStatus(targetId, false)
+      : llmConfigService.getProviderAccountStatus(targetId, false)
+    void req.then(next => {
       if (!cancelled) setStatus(next)
     }).catch(() => undefined)
     return () => { cancelled = true }
-  }, [record.id, isViaServer])
+  }, [record.id, isViaServer, remoteApi, remoteRecord?.id])
 
   // Poll server_login when waiting
   useEffect(() => {
-    if (!serverLogin?.signing_in || serverLogin.signed_in_as) return
+    if (!serverLogin?.signing_in || serverLogin.signed_in_as || !effectiveAccountId) return
     const timer = setInterval(() => {
-      void llmConfigService.getServerLogin(record.id).then(next => {
+      const req = isViaServer && remoteApi
+        ? remoteApi.getServerLogin(effectiveAccountId)
+        : llmConfigService.getServerLogin(effectiveAccountId)
+      void req.then(next => {
         setServerLogin(next)
-        if (next.signed_in_as) { onChanged(); void runCheck(true) }
+        if (next.signed_in_as) {
+          onChanged({ refreshRemote: isViaServer })
+          if (isViaServer) setRemoteReloadKey(v => v + 1)
+          void runCheck(true)
+        }
       }).catch(() => undefined)
     }, 3000)
     return () => clearInterval(timer)
-  }, [record.id, serverLogin?.signing_in, serverLogin?.signed_in_as])
+  }, [effectiveAccountId, isViaServer, remoteApi, serverLogin?.signing_in, serverLogin?.signed_in_as])
 
   // Mac app lending state for server company accounts
   useEffect(() => {
-    if (onThisMac || !isServer || !canManage) return
+    if (effectiveOnThisMac || !effectiveIsServer || !canManage) return
+    if (isViaServer && !remoteApi) return
     let cancelled = false
     let timer: ReturnType<typeof setTimeout>
-    const load = () => void llmConfigService.getMacAppLending(record.provider).then(state => {
-      if (cancelled) return
-      setMacApp(state)
-      if (state.signing_in && !state.signed_in_as) timer = setTimeout(load, 3000)
-    }).catch(() => undefined)
+    const load = () => {
+      const req = isViaServer && remoteApi
+        ? remoteApi.getMacAppLending(record.provider)
+        : llmConfigService.getMacAppLending(record.provider)
+      void req.then(state => {
+        if (cancelled) return
+        setMacApp(state)
+        if (state.signing_in && !state.signed_in_as) timer = setTimeout(load, 3000)
+      }).catch(() => undefined)
+    }
     load()
     return () => { cancelled = true; clearTimeout(timer) }
-  }, [onThisMac, isServer, canManage, record.provider, macApp?.signing_in?.url])
+  }, [effectiveOnThisMac, effectiveIsServer, canManage, isViaServer, remoteApi, record.provider, macApp?.signing_in?.url])
 
   // Auto-start sign-in if opened from Needs attention "Sign in" button
   useEffect(() => {
-    if (!autoStartSignIn || !canManage || isViaServer) return
-    if (record.auth_method === 'server_login') {
+    if (!autoStartSignIn || !canManage) return
+    if (isViaServer && !remoteRecord) return
+    if (effectiveRecord.auth_method === 'server_login') {
       void startServerLogin()
-    } else if (isServer) {
+    } else if (effectiveIsServer) {
       setConfirmSharedLogin(true)
-    } else if (record.auth_method === 'cli_login') {
+    } else if (effectiveRecord.auth_method === 'cli_login') {
       void startSetup('authenticate')
     }
-  }, [autoStartSignIn, record.id])
+  }, [autoStartSignIn, record.id, remoteRecord?.id])
 
-  const overviewDirty = canManage && !isViaServer && (
-    (!isServer && nameDraft.trim() !== (record.display_name || '')) ||
-    colorDraft !== (record.accent_color || '') ||
-    pausedDraft !== Boolean(record.paused) ||
+  const overviewDirty = canManage && (
+    (!effectiveIsServer && nameDraft.trim() !== (effectiveRecord.display_name || '')) ||
+    colorDraft !== (effectiveRecord.accent_color || '') ||
+    pausedDraft !== Boolean(effectiveRecord.paused) ||
     (replacingKey && credentialDraft.trim().length > 0)
   )
 
   const runCheck = async (verify: boolean) => {
+    if (!effectiveAccountId) return
     setStatus('loading')
     setError(null)
     try {
-      const next = await llmConfigService.getProviderAccountStatus(record.id, verify)
+      const next = isViaServer && remoteApi
+        ? await remoteApi.getStatus(effectiveAccountId, verify)
+        : await llmConfigService.getProviderAccountStatus(effectiveAccountId, verify)
       setStatus(next)
       setNotice(next.state === 'signed_in' ? 'Account verified and ready.' : next.detail || 'Checked account status.')
     } catch (err) {
@@ -242,14 +304,19 @@ export default function AccountManageDrawer({
   }
 
   const startSetup = async (action: 'authenticate' | 'inspect') => {
+    if (!effectiveAccountId) return
     setBusy(true); setError(null)
     try {
       let started: ProviderSetupSession
       try {
-        started = await llmConfigService.startProviderSetup(record.provider, action, 100, 24, undefined, false, record.id)
+        started = isViaServer && remoteApi
+          ? await remoteApi.startSetup(record.provider, action, effectiveAccountId, false)
+          : await llmConfigService.startProviderSetup(record.provider, action, 100, 24, undefined, false, effectiveAccountId)
       } catch (err) {
         if ((err as { response?: { status?: number } })?.response?.status !== 409 || !window.confirm(`A ${providerLabel} terminal is already open for this account. End it and start a new one?`)) throw err
-        started = await llmConfigService.startProviderSetup(record.provider, action, 100, 24, undefined, true, record.id)
+        started = isViaServer && remoteApi
+          ? await remoteApi.startSetup(record.provider, action, effectiveAccountId, true)
+          : await llmConfigService.startProviderSetup(record.provider, action, 100, 24, undefined, true, effectiveAccountId)
       }
       setSession(started)
     } catch (err) {
@@ -258,84 +325,143 @@ export default function AccountManageDrawer({
   }
 
   const startServerLogin = async () => {
+    if (!effectiveAccountId) return
     setBusy(true); setError(null)
     try {
-      setServerLogin(await llmConfigService.startServerLogin(record.id))
+      setServerLogin(isViaServer && remoteApi
+        ? await remoteApi.startServerLogin(effectiveAccountId)
+        : await llmConfigService.startServerLogin(effectiveAccountId))
     } catch (err) {
       setError(providerApiErrorText(err, 'Could not start sign-in.'))
     } finally { setBusy(false) }
   }
 
   const signOut = async () => {
-    const prompt = isServer
-      ? `Sign out the company ${providerLabel} account? Chats using it will fail until an admin signs in again.`
+    if (!effectiveAccountId) return
+    const prompt = effectiveIsServer
+      ? `Sign out the company ${providerLabel} account${viaServer ? ` on ${viaServer.name}` : ''}? Chats using it will fail until an admin signs in again.`
       : `Sign out ${title}? Chats using it will stop working until you sign in again. The account stays.`
     if (!window.confirm(prompt)) return
     setBusy(true); setError(null)
     try {
-      await llmConfigService.signOutProviderAccount(record.id)
+      if (isViaServer && remoteApi) {
+        await remoteApi.signOut(effectiveAccountId)
+      } else {
+        await llmConfigService.signOutProviderAccount(effectiveAccountId)
+      }
       setNotice('Signed out. The account stays saved.')
-      onChanged()
+      onChanged({ refreshRemote: isViaServer })
+      if (isViaServer) setRemoteReloadKey(v => v + 1)
       await runCheck(false)
     } catch (err) {
       setError(providerApiErrorText(err, 'Could not sign out.'))
     } finally { setBusy(false) }
   }
 
-  const saveOverview = async () => {
+  const disconnectCompanyAccount = async () => {
+    if (!effectiveAccountId) return
     setBusy(true); setError(null); setNotice(null)
     try {
-      if (isServer) {
-        await llmConfigService.updateServerAccount(record.provider, {
-          accent_color: colorDraft,
-          paused: pausedDraft,
-        })
+      const opts = { include_mac_app: true, clear_saved_key: true }
+      const result = isViaServer && remoteApi
+        ? await remoteApi.signOut(effectiveAccountId, opts)
+        : await llmConfigService.signOutProviderAccount(effectiveAccountId, opts)
+      onChanged({ refreshRemote: isViaServer })
+      if (result.env_managed) {
+        setConfirmDisconnect(false)
+        setNotice(`Signed out and turned off Mac app sharing${viaServer ? ` on ${viaServer.name}` : ''}. Note: a key is still set in the server's .env file.`)
+        if (isViaServer) setRemoteReloadKey(v => v + 1)
+        await runCheck(false)
+        setBusy(false)
+        return
+      }
+      onClose()
+    } catch (err) {
+      setError(providerApiErrorText(err, 'Could not disconnect company account.'))
+      setBusy(false)
+    }
+  }
+
+  const saveOverview = async () => {
+    if (!effectiveAccountId) return
+    setBusy(true); setError(null); setNotice(null)
+    try {
+      if (effectiveIsServer) {
+        const changes = { accent_color: colorDraft, paused: pausedDraft }
+        if (isViaServer && remoteApi) {
+          await remoteApi.updateAccount(effectiveAccountId, changes)
+        } else {
+          await llmConfigService.updateServerAccount(record.provider, changes)
+        }
       } else {
         const trimmedName = nameDraft.trim()
         if (!trimmedName) { setError('Account name is required.'); setBusy(false); return }
-        await llmConfigService.updateProviderConnection(record.id, {
+        const changes = {
           display_name: trimmedName,
           accent_color: colorDraft,
           paused: pausedDraft,
           ...(replacingKey && credentialDraft.trim() ? { credential: credentialDraft.trim() } : {}),
-        })
+        }
+        if (isViaServer && remoteApi) {
+          await remoteApi.updateAccount(effectiveAccountId, changes)
+        } else {
+          await llmConfigService.updateProviderConnection(effectiveAccountId, changes)
+        }
       }
       setCredentialDraft(''); setReplacingKey(false)
       setNotice('Saved changes.')
-      onChanged()
+      if (isViaServer) setRemoteReloadKey(v => v + 1)
+      onChanged({ refreshRemote: isViaServer })
     } catch (err) {
       setError(providerApiErrorText(err, 'Could not save changes.'))
     } finally { setBusy(false) }
   }
 
   const saveModels = async (models: string[] | null) => {
+    if (!effectiveAccountId) return
     setBusy(true); setError(null); setNotice(null)
     try {
-      await llmConfigService.setAccountAllowedModels(record.id, models ?? [])
+      if (isViaServer && remoteApi) {
+        await remoteApi.updateAccount(effectiveAccountId, { allowed_models: models ?? [] })
+      } else {
+        await llmConfigService.setAccountAllowedModels(effectiveAccountId, models ?? [])
+      }
       setNotice('Saved allowed models.')
-      onChanged()
+      if (isViaServer) setRemoteReloadKey(v => v + 1)
+      onChanged({ refreshRemote: isViaServer })
     } catch (err) {
       setError(providerApiErrorText(err, 'Could not save allowed models.'))
     } finally { setBusy(false) }
   }
 
   const savePeople = async () => {
+    if (!effectiveAccountId) return
     setBusy(true); setError(null); setNotice(null)
     try {
-      if (isServer) {
-        await llmConfigService.setServerAccountAvailability(record.provider, availabilityDraft)
+      if (effectiveIsServer) {
+        if (isViaServer && remoteApi) {
+          await remoteApi.updateAccount(effectiveAccountId, { available_to: availabilityDraft })
+        } else {
+          await llmConfigService.setServerAccountAvailability(record.provider, availabilityDraft)
+        }
       } else {
-        await llmConfigService.updateProviderConnection(record.id, { sharing: sharingDraft })
+        if (isViaServer && remoteApi) {
+          await remoteApi.updateAccount(effectiveAccountId, { sharing: sharingDraft })
+        } else {
+          await llmConfigService.updateProviderConnection(effectiveAccountId, { sharing: sharingDraft })
+        }
       }
       setPeopleDirty(false)
       setNotice('Saved who can use this account.')
-      onChanged()
+      if (isViaServer) setRemoteReloadKey(v => v + 1)
+      onChanged({ refreshRemote: isViaServer })
     } catch (err) {
       setError(providerApiErrorText(err, 'Could not save access settings.'))
     } finally { setBusy(false) }
   }
 
   const saveLimits = async () => {
+    if (!effectiveAccountId) return
     const daily = parseTokenAmount(dailyDraft)
     const weekly = parseTokenAmount(weeklyDraft)
     if (daily === null || weekly === null) {
@@ -344,20 +470,30 @@ export default function AccountManageDrawer({
     }
     setBusy(true); setError(null); setNotice(null)
     try {
-      await llmConfigService.setServerAccountTokenLimits(record.provider, { daily, weekly })
+      if (isViaServer && remoteApi) {
+        await remoteApi.updateAccount(effectiveAccountId, { token_limits: { daily, weekly } })
+      } else {
+        await llmConfigService.setServerAccountTokenLimits(record.provider, { daily, weekly })
+      }
       setLimitsDirty(false)
       setNotice('Saved per-person token limits.')
-      onChanged()
+      if (isViaServer) setRemoteReloadKey(v => v + 1)
+      onChanged({ refreshRemote: isViaServer })
     } catch (err) {
       setError(providerApiErrorText(err, 'Could not save token limits.'))
     } finally { setBusy(false) }
   }
 
   const removeAccount = async () => {
+    if (!effectiveAccountId) return
     setBusy(true); setError(null)
     try {
-      await llmConfigService.deleteProviderConnection(record.id)
-      onChanged()
+      if (isViaServer && remoteApi) {
+        await remoteApi.remove(effectiveAccountId)
+      } else {
+        await llmConfigService.deleteProviderConnection(effectiveAccountId)
+      }
+      onChanged({ refreshRemote: isViaServer })
       onClose()
     } catch (err) {
       setError(providerApiErrorText(err, 'Could not remove account.'))
@@ -375,7 +511,7 @@ export default function AccountManageDrawer({
       } else {
         setNotice(move ? `Moved login to ${server.name}. Your Mac and online agents now share it.` : `Added account to ${server.name}.`)
       }
-      onChanged()
+      onChanged({ refreshRemote: true })
     } catch (err) {
       setError(err instanceof Error ? err.message : `Could not update ${server.name}.`)
     } finally { setBusy(false) }
@@ -384,25 +520,35 @@ export default function AccountManageDrawer({
   const changeMacApp = async (action: 'sign_in' | 'sign_out' | 'finish') => {
     setBusy(true); setError(null)
     try {
-      setMacApp(await llmConfigService.setMacAppLending(record.provider, action, action === 'finish' ? callbackUrl.trim() : undefined))
+      const next = isViaServer && remoteApi
+        ? await remoteApi.setMacAppLending(record.provider, action, action === 'finish' ? callbackUrl.trim() : undefined)
+        : await llmConfigService.setMacAppLending(record.provider, action, action === 'finish' ? callbackUrl.trim() : undefined)
+      setMacApp(next)
       if (action === 'finish') setCallbackUrl('')
+      if (action === 'sign_out') {
+        onChanged({ refreshRemote: isViaServer })
+        if (isViaServer) {
+          onClose()
+          return
+        }
+      }
     } catch (err) {
       setError(providerApiErrorText(err, 'Could not update Mac app sharing.'))
     } finally { setBusy(false) }
   }
 
-  const canSignOut = canManage && !isViaServer && (
-    record.auth_method === 'server_login' ||
-    ((record.auth_method === 'cli_login' || isServer) && SIGN_OUT_PROVIDERS.has(record.provider))
+  const canSignOut = canManage && (
+    effectiveRecord.auth_method === 'server_login' ||
+    ((effectiveRecord.auth_method === 'cli_login' || effectiveIsServer) && SIGN_OUT_PROVIDERS.has(record.provider))
   )
-  const canSignIn = canManage && !isViaServer && (
-    record.auth_method === 'server_login' ||
-    record.auth_method === 'cli_login' ||
-    (isServer && BROWSER_LOGIN_PROVIDERS.has(record.provider))
+  const canSignIn = canManage && (
+    effectiveRecord.auth_method === 'server_login' ||
+    effectiveRecord.auth_method === 'cli_login' ||
+    (effectiveIsServer && BROWSER_LOGIN_PROVIDERS.has(record.provider))
   )
-  const showPeopleTab = canManage && !isViaServer && !onThisMac && (
-    (isServer && record.availability_editable) ||
-    (!isServer && record.auth_method !== 'server_login')
+  const showPeopleTab = canManage && !effectiveOnThisMac && (
+    (effectiveIsServer && effectiveRecord.availability_editable) ||
+    (!effectiveIsServer && effectiveRecord.auth_method !== 'server_login')
   )
   const tabs: { id: DrawerTab; label: string }[] = [
     { id: 'overview', label: 'Overview' },
@@ -413,7 +559,6 @@ export default function AccountManageDrawer({
   const activeHealth = limitsView ? accountHealthOf(limitsView) : null
   const cliOutdated = onThisMac && !isViaServer && provider?.update_status === 'unsupported' && provider?.install_available
   const remoteServers = connectedServers.filter(server => server.id !== 'local')
-  const viaServer = isViaServer ? connectedServers.find(server => server.id === record.via_connection) : undefined
 
   return (
     <ModalPortal>
@@ -482,14 +627,14 @@ export default function AccountManageDrawer({
                   </dd>
                   <dt className="text-muted-foreground">Signed in as</dt>
                   <dd className="min-w-0 break-words">
-                    {(status && status !== 'loading' && status.identity) || record.identity || accountAuthLabel(record)}
+                    {(status && status !== 'loading' && status.identity) || effectiveRecord.identity || accountAuthLabel(record)}
                     <span className="ml-1.5 text-muted-foreground">({accountAuthLabel(record)})</span>
                   </dd>
                   <dt className="text-muted-foreground">Who can use it</dt>
-                  <dd>{accountWhoLabel(record, onThisMac)}</dd>
-                  {record.base_url && <>
+                  <dd>{accountWhoLabel(effectiveRecord, effectiveOnThisMac)}</dd>
+                  {effectiveRecord.base_url && <>
                     <dt className="text-muted-foreground">Endpoint</dt>
-                    <dd className="break-all font-mono text-[11px]">{record.base_url}</dd>
+                    <dd className="break-all font-mono text-[11px]">{effectiveRecord.base_url}</dd>
                   </>}
                   {onThisMac && !isViaServer && provider?.installed_version && <>
                     <dt className="text-muted-foreground">Local CLI</dt>
@@ -513,10 +658,46 @@ export default function AccountManageDrawer({
                   </>}
                 </dl>
 
-                {canManage && !isViaServer && (
+                {isViaServer && viaServer && (
+                  <div className="space-y-1.5 rounded-xl border border-border bg-muted/25 p-3.5 text-xs">
+                    <p className="font-semibold">
+                      {canManage ? `Managing on ${viaServer.name}` : `Connected from ${viaServer.name}`}
+                    </p>
+                    {remoteState === 'loading' ? (
+                      <p className="inline-flex items-center gap-1.5 text-muted-foreground">
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" /> Loading account controls from {viaServer.name}…
+                      </p>
+                    ) : remoteState === 'error' ? (
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-muted-foreground">
+                        <span>Could not reach {viaServer.name} to load management controls.</span>
+                        <button
+                          type="button"
+                          onClick={() => setRemoteReloadKey(v => v + 1)}
+                          className="rounded-md border border-border bg-card px-2 py-1 text-xs font-medium text-foreground hover:bg-muted"
+                        >
+                          Retry
+                        </button>
+                      </div>
+                    ) : canManage ? (
+                      <p className="text-muted-foreground">
+                        {record.own_on_server
+                          ? `Your own login kept on ${viaServer.name}. Changes apply there and sync to this Mac.`
+                          : `Changes here update the company ${providerLabel} account on ${viaServer.name} and sync to this Mac.`}
+                      </p>
+                    ) : (
+                      <p className="text-muted-foreground">
+                        {record.own_on_server
+                          ? 'Your own login kept on that server. Both this Mac and your online agents use it.'
+                          : `A company account lent to this Mac from ${viaServer.name}. Only an admin on ${viaServer.name} can change it.`}
+                      </p>
+                    )}
+                  </div>
+                )}
+
+                {canManage && (
                   <div className="space-y-3 rounded-xl border border-border bg-muted/25 p-3.5">
                     <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-semibold">{isServer ? 'Badge color & status' : 'Account label, color & status'}</span>
+                      <span className="text-xs font-semibold">{effectiveIsServer ? 'Badge color & status' : 'Account label, color & status'}</span>
                       <button
                         type="button"
                         role="switch"
@@ -534,7 +715,7 @@ export default function AccountManageDrawer({
                     <p className="text-xs text-muted-foreground">
                       Give accounts distinct colors to tell them apart in the chat picker. Pausing stops new chats without signing out.
                     </p>
-                    {!isServer && (
+                    {!effectiveIsServer && (
                       <input
                         type="text"
                         value={nameDraft}
@@ -567,12 +748,12 @@ export default function AccountManageDrawer({
                     <div className="inline-flex items-center gap-2 rounded-lg border border-border bg-card px-2.5 py-1 text-xs">
                       {colorDraft && <span className="h-2 w-2 rounded-full" style={{ backgroundColor: colorDraft }} />}
                       <span className="text-muted-foreground">In chat picker:</span>
-                      <span className="font-medium">{isServer ? title : (nameDraft.trim() || title)}</span>
+                      <span className="font-medium">{effectiveIsServer ? title : (nameDraft.trim() || title)}</span>
                     </div>
                   </div>
                 )}
 
-                {canManage && !isViaServer && (
+                {canManage && (
                   <div className="space-y-2.5 rounded-xl border border-border bg-muted/25 p-3.5">
                     <p className="text-xs font-semibold">Login &amp; verification</p>
                     <p className="text-xs text-muted-foreground">
@@ -593,8 +774,8 @@ export default function AccountManageDrawer({
                           type="button"
                           disabled={busy}
                           onClick={() => {
-                            if (record.auth_method === 'server_login') void startServerLogin()
-                            else if (isServer) setConfirmSharedLogin(true)
+                            if (effectiveRecord.auth_method === 'server_login') void startServerLogin()
+                            else if (effectiveIsServer) setConfirmSharedLogin(true)
                             else void startSetup('authenticate')
                           }}
                           className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-card px-2.5 py-1.5 text-xs font-medium hover:bg-muted disabled:opacity-50"
@@ -613,7 +794,7 @@ export default function AccountManageDrawer({
                           Sign out
                         </button>
                       )}
-                      {record.auth_method !== 'server_login' && !keyService && (
+                      {effectiveRecord.auth_method !== 'server_login' && !keyService && (
                         <button
                           type="button"
                           disabled={busy}
@@ -624,7 +805,7 @@ export default function AccountManageDrawer({
                           Terminal
                         </button>
                       )}
-                      {isOwn && record.auth_method !== 'server_login' && record.auth_method !== 'cli_login' && (
+                      {effectiveIsOwn && effectiveRecord.auth_method !== 'server_login' && effectiveRecord.auth_method !== 'cli_login' && (
                         <button
                           type="button"
                           disabled={busy}
@@ -660,29 +841,15 @@ export default function AccountManageDrawer({
                       <div className="pt-1">
                         <GuidedProviderTerminal
                           session={session}
-                          onFinished={value => { setSession(value); onChanged() }}
+                          remote={remoteApi ? { streamUrl: remoteApi.signInStreamUrl, cancel: remoteApi.cancelSignIn } : undefined}
+                          onFinished={value => {
+                            setSession(value)
+                            if (isViaServer) setRemoteReloadKey(v => v + 1)
+                            onChanged({ refreshRemote: isViaServer })
+                          }}
                           onClose={() => setSession(null)}
                         />
                       </div>
-                    )}
-                  </div>
-                )}
-
-                {isViaServer && viaServer && (
-                  <div className="space-y-2 rounded-xl border border-border bg-muted/25 p-3.5 text-xs">
-                    <p className="font-semibold">Connected from {viaServer.name}</p>
-                    <p className="text-muted-foreground">
-                      {record.own_on_server
-                        ? 'Your own login kept on that server. Both this Mac and your online agents use it.'
-                        : 'A company account lent to this Mac from that server.'}
-                    </p>
-                    {record.own_on_server && (
-                      <button type="button" onClick={() => setServerSignInOpen(true)} className="rounded-lg border border-border bg-card px-2.5 py-1.5 font-medium hover:bg-muted">
-                        Sign in on {viaServer.name}
-                      </button>
-                    )}
-                    {serverSignInOpen && (
-                      <ServerSignIn server={viaServer} provider={record.provider} accountId={record.id} onDone={() => { setServerSignInOpen(false); onChanged() }} />
                     )}
                   </div>
                 )}
@@ -714,7 +881,7 @@ export default function AccountManageDrawer({
                   </div>
                 )}
 
-                {!onThisMac && isServer && canManage && macApp?.available && (
+                {!effectiveOnThisMac && effectiveIsServer && canManage && macApp?.available && (
                   <div className="space-y-2 rounded-xl border border-border bg-muted/25 p-3.5 text-xs">
                     <p className="font-semibold">Mac app sharing</p>
                     <p className="text-muted-foreground">
@@ -748,7 +915,7 @@ export default function AccountManageDrawer({
                   </div>
                 )}
 
-                {!canManage && isServer && (
+                {!canManage && !isViaServer && effectiveIsServer && (
                   <div className="rounded-xl border border-border bg-muted/25 p-3.5 text-xs">
                     <p className="font-semibold">Managed by your company</p>
                     <p className="mt-1 text-muted-foreground">
@@ -757,10 +924,33 @@ export default function AccountManageDrawer({
                   </div>
                 )}
 
-                {canManage && !isServer && !isViaServer && (
+                {canManage && effectiveIsServer && !effectiveOnThisMac && (
+                  <div className="space-y-2 rounded-xl border border-destructive/25 bg-destructive/5 p-3.5 text-xs">
+                    <p className="font-semibold text-destructive">Disconnect company account</p>
+                    <p className="text-muted-foreground">
+                      Signs out the company {providerLabel} login{viaServer ? ` on ${viaServer.name}` : ''}, clears any saved admin key, and turns off Mac app sharing. Chats using it will stop until an admin signs in again.
+                    </p>
+                    {!confirmDisconnect ? (
+                      <button type="button" disabled={busy} onClick={() => setConfirmDisconnect(true)} className="inline-flex items-center gap-1.5 rounded-lg border border-destructive/40 px-2.5 py-1.5 font-medium text-destructive hover:bg-destructive/10">
+                        <Trash2 className="h-3.5 w-3.5" /> Disconnect company account
+                      </button>
+                    ) : (
+                      <div className="flex items-center gap-2">
+                        <button type="button" disabled={busy} onClick={() => void disconnectCompanyAccount()} className="rounded-lg bg-destructive px-3 py-1.5 font-medium text-destructive-foreground disabled:opacity-50">
+                          {busy ? 'Disconnecting…' : 'Confirm disconnect'}
+                        </button>
+                        <button type="button" disabled={busy} onClick={() => setConfirmDisconnect(false)} className="rounded-lg border border-border bg-card px-3 py-1.5">Cancel</button>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {canManage && !effectiveIsServer && (
                   <div className="space-y-2 rounded-xl border border-destructive/25 bg-destructive/5 p-3.5 text-xs">
                     <p className="font-semibold text-destructive">Remove account</p>
-                    <p className="text-muted-foreground">Removes this account and its saved login from AgentWorks. Chats using it fall back to the project default.</p>
+                    <p className="text-muted-foreground">
+                      Removes this account and its saved login{viaServer ? ` from ${viaServer.name}` : ' from AgentWorks'}. Chats using it fall back to the project default.
+                    </p>
                     {!confirmRemove ? (
                       <button type="button" disabled={busy} onClick={() => setConfirmRemove(true)} className="inline-flex items-center gap-1.5 rounded-lg border border-destructive/40 px-2.5 py-1.5 font-medium text-destructive hover:bg-destructive/10">
                         <Trash2 className="h-3.5 w-3.5" /> Remove account
@@ -815,26 +1005,26 @@ export default function AccountManageDrawer({
                       </div>
                     )}
                   </>
-                ) : canManage && !isViaServer ? (
+                ) : canManage ? (
                   <>
                     <p className="text-xs text-muted-foreground">
                       Choose which models people may run on this account. You can also add a custom model ID below without waiting for an app update.
                     </p>
                     <AllowedModelsEditor
                       provider={record.provider}
-                      value={isServer ? (record.default_allowed_models ?? undefined) : record.allowed_models}
+                      value={effectiveIsServer ? (effectiveRecord.default_allowed_models ?? undefined) : effectiveRecord.allowed_models}
                       disabled={busy}
                       onSave={models => void saveModels(models)}
                       onCancel={() => setTab('overview')}
                     />
-                    {isServer && (
+                    {effectiveIsServer && (
                       <p className="text-xs text-muted-foreground">Need a different list for one person? Set their override in Users &amp; access.</p>
                     )}
                   </>
                 ) : (
                   <div className="space-y-2 rounded-xl border border-border bg-muted/25 p-3.5">
                     <p className="text-xs font-semibold">Available models</p>
-                    <AccountModelsLine provider={record.provider} accountId={record.id} allowed={record.allowed_models} />
+                    <AccountModelsLine provider={record.provider} accountId={record.id} allowed={effectiveRecord.allowed_models} />
                   </div>
                 )}
               </div>
@@ -842,11 +1032,12 @@ export default function AccountManageDrawer({
 
             {tab === 'people' && showPeopleTab && (
               <div className="space-y-4">
-                {isServer ? (
+                {effectiveIsServer ? (
                   <AvailabilityFields
                     value={availabilityDraft}
                     onChange={next => { setAvailabilityDraft(next); setPeopleDirty(true) }}
                     disabled={busy}
+                    loadTargets={isViaServer && remoteApi ? loadRemoteTargets : undefined}
                   />
                 ) : (
                   <SharingFields
@@ -854,6 +1045,8 @@ export default function AccountManageDrawer({
                     onChange={next => { setSharingDraft(next); setPeopleDirty(true) }}
                     disabled={busy}
                     peopleOnly={!isAdmin}
+                    loadTargets={isViaServer && remoteApi ? loadRemoteTargets : undefined}
+                    place={viaServer?.name}
                   />
                 )}
               </div>
@@ -897,7 +1090,7 @@ export default function AccountManageDrawer({
                   )}
                 </div>
 
-                {canManage && isServer && !onThisMac && (
+                {canManage && effectiveIsServer && !effectiveOnThisMac && (
                   <div className="space-y-3 rounded-xl border border-border bg-muted/25 p-3.5 text-xs">
                     <div>
                       <p className="font-semibold">Per-person token limits</p>
@@ -927,9 +1120,9 @@ export default function AccountManageDrawer({
                         />
                       </label>
                     </div>
-                    {record.token_limits && (record.token_limits.daily || record.token_limits.weekly) && (
+                    {effectiveRecord.token_limits && (effectiveRecord.token_limits.daily || effectiveRecord.token_limits.weekly) && (
                       <p className="text-muted-foreground">
-                        Current: {[record.token_limits.daily ? `${formatTokens(record.token_limits.daily)}/day` : '', record.token_limits.weekly ? `${formatTokens(record.token_limits.weekly)}/week` : ''].filter(Boolean).join(' · ')}
+                        Current: {[effectiveRecord.token_limits.daily ? `${formatTokens(effectiveRecord.token_limits.daily)}/day` : '', effectiveRecord.token_limits.weekly ? `${formatTokens(effectiveRecord.token_limits.weekly)}/week` : ''].filter(Boolean).join(' · ')}
                       </p>
                     )}
                     <p className="text-muted-foreground">Per-person overrides live in Users &amp; access → their name.</p>
@@ -949,17 +1142,17 @@ export default function AccountManageDrawer({
                   disabled={busy}
                   onClick={() => {
                     if (tab === 'overview') {
-                      setNameDraft(record.display_name || '')
-                      setColorDraft(record.accent_color || '')
-                      setPausedDraft(Boolean(record.paused))
+                      setNameDraft(effectiveRecord.display_name || '')
+                      setColorDraft(effectiveRecord.accent_color || '')
+                      setPausedDraft(Boolean(effectiveRecord.paused))
                       setCredentialDraft(''); setReplacingKey(false)
                     } else if (tab === 'people') {
-                      setAvailabilityDraft(record.availability?.available_to ?? 'all')
-                      setSharingDraft(record.sharing ?? { mode: 'private' })
+                      setAvailabilityDraft(effectiveRecord.availability?.available_to ?? 'all')
+                      setSharingDraft(effectiveRecord.sharing ?? { mode: 'private' })
                       setPeopleDirty(false)
                     } else if (tab === 'limits') {
-                      setDailyDraft(record.token_limits?.daily ? String(record.token_limits.daily) : '')
-                      setWeeklyDraft(record.token_limits?.weekly ? String(record.token_limits.weekly) : '')
+                      setDailyDraft(effectiveRecord.token_limits?.daily ? String(effectiveRecord.token_limits.daily) : '')
+                      setWeeklyDraft(effectiveRecord.token_limits?.weekly ? String(effectiveRecord.token_limits.weekly) : '')
                       setLimitsDirty(false)
                     }
                   }}
