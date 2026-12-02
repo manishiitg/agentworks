@@ -200,6 +200,15 @@ func (api *StreamingAPI) serveChatFileReview(w http.ResponseWriter, r *http.Requ
 			return
 		}
 	}
+	// Review threads need only the chat, not its saved file history.
+	if op == "review_threads" || op == "review_thread" {
+		if project {
+			externalError(w, 400, "invalid_action", "Review comments belong to a chat.")
+			return
+		}
+		api.serveChatReviewThreads(w, r, sessionID, op)
+		return
+	}
 	outsideGit := r.URL.Query().Get("group_kind") == "crew_files"
 	if kind := r.URL.Query().Get("group_kind"); kind != "" && (!outsideGit || (op != "snapshot_compare" && op != "snapshot_file")) {
 		externalError(w, 400, "invalid_group", "Choose a saved file group.")

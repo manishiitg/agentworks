@@ -20,6 +20,8 @@ var durableChatEventTypes = map[string]bool{
 	"native_goal_updated":          true,
 	"reply_file_changes":           true,
 	"reply_pull_requests":          true,
+	"review_thread":                true,
+	"reply_review_outcome":         true,
 	"file_reviewed":                true,
 	"background_results_waiting":   true,
 	"agent_end":                    true,

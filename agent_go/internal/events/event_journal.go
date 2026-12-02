@@ -174,6 +174,8 @@ func OpenSQLiteEventJournal(path string) (*SQLiteEventJournal, error) {
 		 WHERE json_extract(payload,'$.type')='file_reviewed'`,
 		`CREATE INDEX IF NOT EXISTS structured_chat_reply_pull_requests ON structured_chat_events(session_id, sequence)
 		 WHERE json_extract(payload,'$.type')='reply_pull_requests'`,
+		`CREATE INDEX IF NOT EXISTS structured_chat_review_thread ON structured_chat_events(session_id, sequence)
+		 WHERE json_extract(payload,'$.type')='review_thread'`,
 		`CREATE INDEX IF NOT EXISTS structured_chat_helper_events ON structured_chat_events(session_id, sequence DESC)
 		 WHERE ` + chatHelperIndexPredicate,
 		`CREATE INDEX IF NOT EXISTS structured_chat_compact_kept ON structured_chat_events(session_id, sequence DESC)
