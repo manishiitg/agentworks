@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
+  diffLinesInRange,
+  formatDiffLinesQuestion,
   formatDiffLineRangeLabel,
   formatDiffReviewBatchMessage,
   type DiffReviewComment,
@@ -70,5 +72,40 @@ describe('diffReviewBatch formatting', () => {
 
     expect(message).toContain('Please address these 2 review comments:\n\n1. `src/api/checkout.ts:22` · not committed yet')
     expect(message).toContain('2. In src/app.ts, after line 4 of the saved file comparison:\n   const x = 1\n   Send an Idempotency-Key header on POST retries.')
+  })
+})
+
+describe('diffLinesInRange', () => {
+  const diff = [
+    'diff --git a/src/orders.ts b/src/orders.ts',
+    '--- a/src/orders.ts',
+    '+++ b/src/orders.ts',
+    '@@ -12,4 +12,6 @@ export function createOrder()',
+    ' const a = 1',
+    '-const total = sum(items)',
+    '+const total = sum(items, qty)',
+    '+if (total > MAX) {',
+    '+  throw new Error()',
+    ' }',
+  ].join('\n')
+
+  it('returns the new code between two lines, skipping removed lines', () => {
+    expect(diffLinesInRange(diff, 'after', 13, 15)).toEqual(['const total = sum(items, qty)', 'if (total > MAX) {', '  throw new Error()'])
+  })
+
+  it('returns the old code for the before side, in either order', () => {
+    expect(diffLinesInRange(diff, 'before', 13, 12)).toEqual(['const a = 1', 'const total = sum(items)'])
+  })
+})
+
+describe('formatDiffLinesQuestion', () => {
+  it('names the lines, quotes the code and keeps the typed question', () => {
+    const text = formatDiffLinesQuestion({ filePath: 'src/orders.ts', side: 'after', startLine: 15, endLine: 13 }, ['a', 'b'], ' why? ')
+    expect(text).toBe('About `src/orders.ts:13-15`:\n```\na\nb\n```\n\nwhy?')
+  })
+
+  it('marks old lines and leaves room to type when nothing was asked yet', () => {
+    const text = formatDiffLinesQuestion({ filePath: 'x.go', side: 'before', startLine: 4, endLine: 4 }, [])
+    expect(text).toBe('About `x.go:4 (before this change)`:\n\n')
   })
 })

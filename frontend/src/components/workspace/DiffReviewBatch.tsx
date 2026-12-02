@@ -39,6 +39,7 @@ export function InlineDiffCommentEditor({
   canSend = true,
   onAdd,
   onSendNow,
+  onAsk,
   onCancel,
 }: {
   draft: InlineDiffDraft
@@ -46,6 +47,8 @@ export function InlineDiffCommentEditor({
   canSend?: boolean
   onAdd: (body: string) => void
   onSendNow?: (body: string) => Promise<void>
+  /** Puts the selected lines (and anything typed) in the message box as a question. */
+  onAsk?: (question: string) => Promise<void>
   onCancel: () => void
 }) {
   const [text, setText] = useState('')
@@ -73,6 +76,19 @@ export function InlineDiffCommentEditor({
       await onSendNow(trimmed)
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Could not send to this chat.')
+    } finally {
+      setSending(false)
+    }
+  }
+
+  const handleAsk = async () => {
+    if (!onAsk || sending) return
+    setSending(true)
+    setError('')
+    try {
+      await onAsk(trimmed)
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Could not put this in the message box.')
     } finally {
       setSending(false)
     }
@@ -114,6 +130,18 @@ export function InlineDiffCommentEditor({
         >
           Cancel
         </button>
+        {canSend && onAsk && (
+          <button
+            type="button"
+            disabled={sending}
+            onClick={() => void handleAsk()}
+            title="Put these lines in the message box to ask the agent about them"
+            className="inline-flex items-center gap-1 rounded border border-border px-2.5 py-1 text-xs font-medium text-foreground hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            <ArrowUpRight className="h-3 w-3" aria-hidden="true" />
+            Ask agent
+          </button>
+        )}
         {canSend && batchCount === 0 && onSendNow && (
           <button
             type="button"
