@@ -109,6 +109,28 @@ func TestWorkspaceGitStageUnstageDiscardCommit(t *testing.T) {
 	}
 }
 
+// Commit with files commits only those (a chat's own files, #5364): other
+// changes, staged or not, stay as they are.
+func TestWorkspaceGitCommitOnlyGivenFiles(t *testing.T) {
+	_, repo := gitTestEnv(t)
+	// a.txt modified, new.txt staged-added, loose.txt untracked (gitTestEnv).
+	writeFile(t, filepath.Join(repo, "dir", "chat.txt"), "chat\n")
+	code, body := gitPost(t, "alice", actionBody("commit", map[string]any{"message": "chat files", "files": []string{"loose.txt", "dir/chat.txt", "gone.txt"}}))
+	if code != http.StatusOK {
+		t.Fatalf("commit only: %d %v", code, body)
+	}
+	if got := gitOut(t, repo, "show", "--name-only", "--format=", "HEAD"); got != "dir/chat.txt\nloose.txt" {
+		t.Fatalf("committed files: %q", got)
+	}
+	files := repoFiles(body)
+	if files["a.txt"]["worktree_status"] != "modified" || files["new.txt"]["index_status"] != "added" {
+		t.Fatalf("other changes were touched: %v", files)
+	}
+	if code, _ = gitPost(t, "alice", actionBody("commit", map[string]any{"message": "again", "files": []string{"loose.txt"}})); code != http.StatusBadRequest {
+		t.Fatalf("committed file again: %d", code)
+	}
+}
+
 func TestWorkspaceGitWriteIsRefusedToStrangersAndBadInput(t *testing.T) {
 	gitTestEnv(t)
 	if code, _ := gitPost(t, "bob", actionBody("stage", map[string]any{"files": []string{"a.txt"}})); code != http.StatusForbidden {

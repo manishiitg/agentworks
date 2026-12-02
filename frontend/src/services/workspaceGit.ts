@@ -113,7 +113,7 @@ export type GitAction =
   | { op: 'pull' | 'push' }
   | { op: 'stage' | 'unstage' | 'discard'; files: string[] }
   | { op: 'stage' | 'unstage'; all: true }
-  | { op: 'commit'; message: string; all?: boolean }
+  | { op: 'commit'; message: string; all?: boolean; files?: string[] }
   | { op: 'checkout'; branch: string; remote?: boolean }
   | { op: 'create_branch' | 'delete_branch'; branch: string }
   | { op: 'stash'; message?: string }

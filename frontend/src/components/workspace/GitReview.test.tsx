@@ -252,6 +252,37 @@ describe('GitReview WorktreeScripts integration', () => {
     }
   })
 
+  it('tags Not committed rows from this chat and from elsewhere (#5364)', async () => {
+    vi.mocked(api.post).mockResolvedValue({ data: { file: 'none', is_main: true } } as never)
+    vi.mocked(api.get).mockImplementation(async (_url, config) => {
+      const params = (config as { params?: Record<string, unknown> })?.params ?? {}
+      if (params.paths_only) return { data: { paths: ['_files/web-app/src/prices.ts'] } } as never
+      return { data: {} } as never
+    })
+    const dirtyRepo: GitRepo = {
+      ...mainRepo,
+      files: [
+        { path: 'src/prices.ts', status: 'modified', staged: false },
+        { path: 'README.md', status: 'modified', staged: false },
+      ],
+    }
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    const root = createRoot(host)
+    try {
+      await act(async () => {
+        root.render(<GitReview workspacePath="Crew/example" sessionId="sess-1" tabId="tab-1" repos={[dirtyRepo]} recentRepos={[]} onRefresh={() => {}} onBrowse={() => {}} renderChat={() => null} />)
+      })
+      const rail = host.querySelector('[data-testid="changes-file-rail"]')!
+      const rowFor = (name: string) => Array.from(rail.querySelectorAll('button')).find(button => button.textContent?.includes(name))!
+      expect(rowFor('prices.ts').querySelector('[data-testid="row-source-chat"]')).not.toBeNull()
+      expect(rowFor('README.md').querySelector('[data-testid="row-source-other"]')).not.toBeNull()
+    } finally {
+      act(() => root.unmount())
+      host.remove()
+    }
+  })
+
   it('uses one compact toolbar without a duplicate Changes heading and toggles the side-by-side file rail', async () => {
     vi.mocked(api.post).mockResolvedValue({ data: { file: 'none', is_main: true } } as never)
     const dirtyRepo: GitRepo = {

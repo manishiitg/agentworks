@@ -133,6 +133,25 @@ func (api *StreamingAPI) workspaceGitDraft(r *http.Request, canonical, dir strin
 		if e != nil {
 			return nil, errors.New("Git could not list changes for this draft.")
 		}
+		// Files given: describe only those (a commit of this chat's files, #5364).
+		if len(req.Files) > 0 {
+			files, ok := workspaceGitActionPaths(req.Files)
+			if !ok {
+				return nil, errors.New("invalid files")
+			}
+			only := map[string]bool{}
+			for _, file := range workspaceGitPendingFiles(r.Context(), dir, files) {
+				only[file] = true
+			}
+			kept := status.Files[:0]
+			for _, file := range status.Files {
+				if only[file.Path] {
+					kept = append(kept, file)
+				}
+			}
+			status.Files = kept
+			req.All = true
+		}
 		args := []string{"--literal-pathspecs", "diff", "--no-ext-diff", "--no-textconv", "--no-renames"}
 		if !req.All {
 			args = append(args, "--cached")
