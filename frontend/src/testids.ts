@@ -94,6 +94,8 @@ export const TID = {
   SIDEBAR_SECTION: 'sidebar-section',
   SIDEBAR_AGENT: 'sidebar-agent',
   SIDEBAR_THREADS_TOGGLE: 'sidebar-threads-toggle',
+  SIDEBAR_UPDATE_PILL: 'sidebar-update-pill',
+  SIDEBAR_UPDATE_ROW: 'sidebar-update-row',
 
   // P5. Right panel and Team
   CONTEXT_PANEL: 'context-panel',

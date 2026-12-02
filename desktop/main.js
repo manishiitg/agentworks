@@ -1449,6 +1449,12 @@ function checkForUpdates(manual = false) {
       const release = picked && picked.release;
       const latestVersion = picked && picked.version;
       if (!picked) {
+        console.log(`[UPDATE] event=up_to_date current=${currentVersion} nightly=${nightly} manual=${manual}`);
+        if (updateState.status === 'available' || updateState.status === 'error') {
+          updateState = { ...updateState, status: 'idle', version: null, releaseUrl: null, notes: '', message: null };
+          sendUpdateProgress(getUpdateStatusPayload());
+          if (tray) { try { tray.setToolTip('AgentWorks'); } catch (_) {} }
+        }
         if (manual) {
           dialog.showMessageBox({
             type: 'info',
@@ -1461,14 +1467,34 @@ function checkForUpdates(manual = false) {
       }
       if (updateState.downloading || (updateState.dmgPath && updateState.version === latestVersion)) {
         // A download for this version is already in flight or finished — don't
-        // start a second one. Re-surface the ready prompt if it's done.
-        if (updateState.dmgPath) promptInstallReady(latestVersion);
-        else if (manual) {
-          dialog.showMessageBox({ type: 'info', title: 'Downloading update', message: `AgentWorks ${latestVersion} is downloading…`, buttons: ['OK'] });
+        // start a second one. Keep background checks quiet; re-surface dialog only on manual check.
+        sendUpdateProgress(getUpdateStatusPayload());
+        if (manual) {
+          if (updateState.dmgPath) promptInstallReady(latestVersion);
+          else {
+            dialog.showMessageBox({ type: 'info', title: 'Downloading update', message: `AgentWorks ${latestVersion} is downloading…`, buttons: ['OK'] });
+          }
         }
         return;
       }
       const notes = formatReleaseNotes(release.body);
+      const releaseUrl = release.html_url || null;
+      updateState = {
+        ...updateState,
+        status: 'available',
+        version: latestVersion,
+        releaseUrl,
+        notes,
+        percent: 0,
+        transferred: 0,
+        total: 0,
+        message: null,
+      };
+      console.log(`[UPDATE] event=available current=${currentVersion} version=${latestVersion} nightly=${nightly} manual=${manual}`);
+      sendUpdateProgress(getUpdateStatusPayload());
+      if (tray) { try { tray.setToolTip(`AgentWorks — v${latestVersion} available`); } catch (_) {} }
+      // Background checks stay quiet in the sidebar footer; only manual checks pop the native dialog.
+      if (!manual) return;
       const choice = await dialog.showMessageBox({
         type: 'info',
         title: 'Update Available',
@@ -1484,9 +1510,9 @@ function checkForUpdates(manual = false) {
         cancelId: 2,
       });
       if (choice.response === 0) {
-        downloadAndPrepareUpdate(latestVersion);
+        downloadAndPrepareUpdate(latestVersion, { showDialogs: true });
       } else if (choice.response === 1) {
-        if (release.html_url) shell.openExternal(release.html_url);
+        if (releaseUrl) shell.openExternal(releaseUrl);
       }
     })
     .catch((err) => {
@@ -1518,9 +1544,36 @@ function formatReleaseNotes(body, maxLen = 400) {
 }
 
 // Update state for the background-download flow. The DMG is fetched while the
-// app stays usable (progress to the dock + renderer); install is a fast
+// app stays usable (progress to the dock + all renderer windows); install is a fast
 // mount+copy+relaunch using the pre-downloaded file, triggered on user consent.
-let updateState = { downloading: false, version: null, dmgPath: null };
+let updateState = {
+  status: 'idle',
+  downloading: false,
+  version: null,
+  releaseUrl: null,
+  notes: '',
+  dmgPath: null,
+  percent: 0,
+  transferred: 0,
+  total: 0,
+  message: null,
+};
+
+function getUpdateStatusPayload() {
+  if (!updateState.status || updateState.status === 'idle') {
+    return { status: 'idle' };
+  }
+  return {
+    status: updateState.status,
+    version: updateState.version || undefined,
+    releaseUrl: updateState.releaseUrl || undefined,
+    notes: updateState.notes || undefined,
+    percent: updateState.status === 'downloading' ? updateState.percent : updateState.status === 'ready' ? 1 : undefined,
+    transferred: updateState.status === 'downloading' ? updateState.transferred : undefined,
+    total: updateState.status === 'downloading' ? updateState.total : undefined,
+    message: updateState.status === 'error' ? (updateState.message || undefined) : undefined,
+  };
+}
 
 function updateCacheDir() {
   return path.join(app.getPath('userData'), 'updates');
@@ -1540,8 +1593,10 @@ function cleanUpdateCache() {
 
 function sendUpdateProgress(payload) {
   try {
-    if (mainWindow && !mainWindow.isDestroyed()) {
-      mainWindow.webContents.send('update-progress', payload);
+    for (const win of BrowserWindow.getAllWindows()) {
+      if (win && !win.isDestroyed()) {
+        win.webContents.send('update-progress', payload);
+      }
     }
   } catch (_) {}
 }
@@ -1580,12 +1635,24 @@ function downloadFileWithProgress(url, destPath, onProgress, redirectsLeft = 6) 
 
 // Background download of the update dmg with progress, then prompt to install.
 // targetVersion is the bare version (no leading "v").
-async function downloadAndPrepareUpdate(targetVersion) {
+async function downloadAndPrepareUpdate(targetVersion, options = {}) {
   if (updateState.downloading) return;
+  const showDialogs = options.showDialogs === true;
   const versionNoV = String(targetVersion).replace(/^v/, '');
-  updateState.downloading = true;
-  updateState.version = versionNoV;
-  updateState.dmgPath = null;
+  const sameRelease = updateState.version === versionNoV;
+  updateState = {
+    ...updateState,
+    status: 'downloading',
+    downloading: true,
+    version: versionNoV,
+    releaseUrl: sameRelease ? updateState.releaseUrl : null,
+    notes: sameRelease ? updateState.notes : '',
+    dmgPath: null,
+    percent: 0,
+    transferred: 0,
+    total: 0,
+    message: null,
+  };
 
   const { desktopUpdateAsset, releaseTag } = require('./lib/updateInstaller');
   const dmgName = desktopUpdateAsset(versionNoV, process.arch);
@@ -1595,38 +1662,52 @@ async function downloadAndPrepareUpdate(targetVersion) {
   cleanUpdateCache();
   const destPath = path.join(dir, dmgName);
 
-  console.log('[update] downloading v' + versionNoV + ' in background → ' + destPath);
-  sendUpdateProgress({ status: 'downloading', version: versionNoV, percent: 0, transferred: 0, total: 0 });
+  console.log(`[UPDATE] event=download_started version=${versionNoV} show_dialogs=${showDialogs} dest=${destPath}`);
+  sendUpdateProgress(getUpdateStatusPayload());
   if (tray) { try { tray.setToolTip(`AgentWorks — downloading v${versionNoV}…`); } catch (_) {} }
 
   let lastEmit = 0;
   try {
     await downloadFileWithProgress(url, destPath, (transferred, total) => {
       const percent = total > 0 ? transferred / total : 0;
+      updateState.percent = percent;
+      updateState.transferred = transferred;
+      updateState.total = total;
       try { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.setProgressBar(percent > 0 ? percent : -1); } catch (_) {}
       const now = Date.now();
       if (now - lastEmit > 200 || (total > 0 && transferred >= total)) {
         lastEmit = now;
-        sendUpdateProgress({ status: 'downloading', version: versionNoV, percent, transferred, total });
+        sendUpdateProgress(getUpdateStatusPayload());
       }
     });
   } catch (err) {
+    const errMsg = String(err?.message || err);
+    updateState.status = 'error';
     updateState.downloading = false;
+    updateState.message = errMsg;
     try { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.setProgressBar(-1); } catch (_) {}
     if (tray) { try { tray.setToolTip('AgentWorks'); } catch (_) {} }
-    console.error('[update] download failed:', err?.message || err);
-    sendUpdateProgress({ status: 'error', version: versionNoV, message: String(err?.message || err) });
-    dialog.showErrorBox('Update download failed', `Could not download AgentWorks ${versionNoV}.\n\n${String(err?.message || err)}`);
+    console.error(`[UPDATE] event=download_error version=${versionNoV} reason=${errMsg}`);
+    sendUpdateProgress(getUpdateStatusPayload());
+    if (showDialogs) {
+      dialog.showErrorBox('Update download failed', `Could not download AgentWorks ${versionNoV}.\n\n${errMsg}`);
+    }
     return;
   }
 
+  updateState.status = 'ready';
   updateState.downloading = false;
   updateState.dmgPath = destPath;
+  updateState.percent = 1;
+  updateState.message = null;
   try { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.setProgressBar(-1); } catch (_) {}
   if (tray) { try { tray.setToolTip(`AgentWorks — v${versionNoV} ready to install`); } catch (_) {} }
-  sendUpdateProgress({ status: 'ready', version: versionNoV, percent: 1 });
+  console.log(`[UPDATE] event=ready version=${versionNoV}`);
+  sendUpdateProgress(getUpdateStatusPayload());
 
-  promptInstallReady(versionNoV);
+  if (showDialogs) {
+    promptInstallReady(versionNoV);
+  }
 }
 
 // Non-blocking "Restart & Install / Later" prompt once the dmg is downloaded.
@@ -1680,7 +1761,19 @@ function installDownloadedUpdate() {
   setTimeout(() => app.quit(), 1000);
 }
 
-// Renderer-driven install trigger (the in-app "Restart to install" button).
+// Renderer-driven update state query, download trigger, manual check, and install trigger.
+ipcMain.handle('get-update-state', () => getUpdateStatusPayload());
+ipcMain.on('download-update', (_event, requestedVersion) => {
+  const target = requestedVersion || updateState.version;
+  if (target) {
+    downloadAndPrepareUpdate(target, { showDialogs: false });
+  } else {
+    checkForUpdates(false);
+  }
+});
+ipcMain.on('check-for-updates', () => {
+  checkForUpdates(true);
+});
 ipcMain.on('restart-to-install', () => {
   if (updateState.dmgPath) installDownloadedUpdate();
 });
