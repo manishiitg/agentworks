@@ -685,6 +685,11 @@ func (s Store) FinishGitTurn(ctx context.Context, execution string) (Record, err
 		paths[root] = nil
 		start, existed := r.GitTurn[root]
 		dir := filepath.Join(s.Root, filepath.FromSlash(root))
+		// A capped before-walk may have hidden an existing checkout: only a
+		// full one says it is new.
+		if !existed && !presentBefore[root] && r.BeforeCapture.Deferred != "loose_file_limit" {
+			r.MadeRepos = append(r.MadeRepos, s.madeCheckout(ctx, end))
+		}
 		if !existed && (presentBefore[root] || r.BeforeCapture.Deferred == "loose_file_limit") {
 			// No trustworthy before-image, including roots hidden by a capped
 			// ordinary walk. Never call pre-existing dirty files new reply edits.

@@ -37,6 +37,11 @@ func TestCheckoutMakersFindTheReplyThatMadeAWorktree(t *testing.T) {
 	// Git mode: reply 3 ran 12:10-12:20 without docs; reply 4 started 12:25 with it.
 	save(Record{ID: id(3), StartedAt: at.Add(10 * time.Minute), CompletedAt: end(20 * time.Minute), Status: "complete", BeforeRepos: []string{"app"}})
 	save(Record{ID: id(4), StartedAt: at.Add(25 * time.Minute), CompletedAt: end(30 * time.Minute), Status: "complete", BeforeRepos: []string{"app", "app/.worktrees/docs"}})
+	// Git mode saves the checkouts a reply made (#5428): that reply is the
+	// maker even though another reply ran while the .git was written.
+	save(Record{ID: id(8), StartedAt: at.Add(60 * time.Minute), CompletedAt: end(70 * time.Minute), Status: "complete", BeforeRepos: []string{"app"},
+		MadeRepos: []MadeCheckout{{CheckoutLabel: CheckoutLabel{Root: "app/.worktrees/made", Name: "made"}, Worktree: true}}})
+	save(Record{ID: id(9), StartedAt: at.Add(62 * time.Minute), CompletedAt: end(68 * time.Minute), Status: "complete", BeforeRepos: []string{"app"}})
 	// Two replies overlap 12:40-12:45.
 	save(Record{ID: id(5), StartedAt: at.Add(40 * time.Minute), CompletedAt: end(50 * time.Minute), Status: "complete", BeforeRepos: []string{"app"}})
 	save(Record{ID: id(6), StartedAt: at.Add(35 * time.Minute), CompletedAt: end(45 * time.Minute), Status: "complete", BeforeRepos: []string{"app"}})
@@ -54,6 +59,7 @@ func TestCheckoutMakersFindTheReplyThatMadeAWorktree(t *testing.T) {
 		{"app/.worktrees/docs", at.Add(15 * time.Minute), id(3), "time"},
 		{"app/.worktrees/docs", at.Add(27 * time.Minute), "", "unknown"}, // reply 4 already had it
 		{"app/.worktrees/race", at.Add(42 * time.Minute), "", "ambiguous"},
+		{"app/.worktrees/made", at.Add(65 * time.Minute), id(8), "made_repos"},
 		{"app/.worktrees/hand", at.Add(3 * time.Hour), "", "unknown"},
 		{"app/.worktrees/none", time.Time{}, "", "unknown"},
 	} {

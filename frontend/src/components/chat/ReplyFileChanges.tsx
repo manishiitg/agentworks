@@ -21,6 +21,7 @@ import { useMobileViewport } from '../../hooks/useMobileViewport'
 import { TID } from '../../testids'
 import { useChatCheckouts } from '../../utils/chatChangedPaths'
 import { ChatCheckoutsList, chatCheckoutsLabel } from './ChatCheckoutsList'
+import { NewCheckoutsCard } from './NewCheckoutsCard'
 
 const ReplyFileViewer = lazy(() => import('../workspace/ReplyFileViewer').then(module => ({ default: module.ReplyFileViewer })))
 
@@ -342,6 +343,14 @@ function ScopedFileChanges({ reference, panel, showFiles }: { reference: ReplyFi
     title="The repositories and worktrees this chat changed files in, with what is not committed in each"
     onClick={() => setCheckoutsOpen(value => !value)}
     className="inline-flex shrink-0 items-center gap-0.5 whitespace-nowrap rounded px-1 text-muted-foreground hover:bg-muted hover:text-foreground">{chatCheckoutsLabel(checkoutsOpen ? chatCheckouts : null)}<ChevronRight className={`h-3 w-3 transition-transform ${checkoutsOpen ? 'rotate-90' : ''}`} aria-hidden="true" /></button> : null
+  const chatList = canChatCheckouts && checkoutsOpen ? <ChatCheckoutsList data={chatCheckouts} workspacePath={reference.workspacePath} sessionId={reference.sessionId} tabId={chatTabId || ''} onAsk={ask} /> : null
+  // A reply that changed no file but made a worktree or clone says where it is (#5428).
+  const newCheckouts = reference.newCheckouts ?? []
+  const newRoots = new Set(newCheckouts.map(item => item.root))
+  if (total === 0 && newCheckouts.length > 0 && hasSummary) return <TooltipProvider delayDuration={150}>
+    <NewCheckoutsCard checkouts={newCheckouts} workspacePath={reference.workspacePath} sessionId={reference.sessionId} tabId={chatTabId || ''}
+      interactive={canChatCheckouts} chatLink={chatLink} chatList={chatList} onAsk={ask} />
+  </TooltipProvider>
   // No card until at least one changed file is known (also while loading); a reply that changed nothing shows nothing.
   if (total === 0) return loadFailed ? <section className="my-2 rounded-md border border-border px-2.5 py-2 text-xs text-muted-foreground" aria-label="File changes unavailable">
     Saved file changes for this reply could not be loaded. <button type="button" className="underline hover:text-foreground" onClick={() => openChatFiles(reference.sessionId)}>Review chat changes</button>
@@ -357,6 +366,7 @@ function ScopedFileChanges({ reference, panel, showFiles }: { reference: ReplyFi
       <div className="reply-toolbar-checkout-inline flex min-w-0 flex-1 items-center gap-2">
       {repoGroups.map(group => <div key={`${group.checkout_id || group.root}:${group.branch || ''}`} className="flex min-w-0 flex-1 items-center gap-1">
         <span className="inline-flex min-w-0 items-center gap-1 text-muted-foreground" title={`${group.root} · ${group.branch || ''}${group.working_tree === 'clean' ? ' · Working tree clean' : group.working_tree === 'dirty' ? ' · Uncommitted changes' : ''}`}><GitBranch className="h-3 w-3 shrink-0" /><span className="truncate">{group.name}{group.branch ? ` · ${group.branch}` : ''}</span></span>
+        {(newRoots.has(group.root) || newRoots.has(shownFilePath(group.root))) && <span className="shrink-0 rounded-full bg-emerald-500/10 px-1.5 text-[10px] leading-4 text-emerald-700 dark:text-emerald-400" title="This reply made this checkout">new</span>}
         {group.pr?.state === 'connect_github' && canEdit && <IconButton label="Connect GitHub" hint="Use your saved account to see PR status." onClick={() => openProjectIntegrations('github', reference.sessionId)}><Github /></IconButton>}
         {group.pr?.state === 'unavailable' && <IconButton label="Retry PR status" hint="GitHub status could not be checked." onClick={() => setGitHubRevision(value => value + 1)}><Github /></IconButton>}
         {!!group.pr?.number && group.pr.url && canEdit && <PRWatcherControls compact group={group} sessionId={reference.sessionId} />}
@@ -369,7 +379,7 @@ function ScopedFileChanges({ reference, panel, showFiles }: { reference: ReplyFi
       {actionButtons}
     </div>
     {reviewError && <p role="alert" className="mt-1 text-xs">{reviewError}</p>}
-    {canChatCheckouts && checkoutsOpen && <ChatCheckoutsList data={chatCheckouts} workspacePath={reference.workspacePath} sessionId={reference.sessionId} tabId={chatTabId || ''} onAsk={ask} />}
+    {chatList}
     {inlineDiffs && diffsOpen && chatTabId && <InlineFileDiffs reference={reference} groups={groups} tabId={chatTabId} undo={undoControlsFor(true)} others={others} />}
     {sharedViewer && sharedOpen && <div className="mt-2 rounded border border-border p-2" aria-label="Reply file names">
       {groups.map(group => <div key={`${group.kind}:${group.root}:${group.branch || ''}`} className="space-y-1">

@@ -27,6 +27,17 @@ export interface ReplyFileChangesRef {
   others?: { paths: string[]; count: number }
   // The server's one line when this reply's file changes were not saved (no snapshot).
   unavailable?: string
+  // Worktrees and clones this reply made (#5428); a reply that changed no file
+  // but made one still gets a card naming it.
+  newCheckouts?: ReplyNewCheckout[]
+}
+
+export type ReplyNewCheckout = { root: string; name: string; repository?: string; branch?: string; worktree?: boolean; base?: string }
+
+export const newCheckoutsOf = (value: unknown): ReplyNewCheckout[] | undefined => {
+  if (!Array.isArray(value)) return undefined
+  const out = value.filter((item): item is ReplyNewCheckout => !!item && typeof item.root === 'string' && !!item.root && typeof item.name === 'string')
+  return out.length ? out : undefined
 }
 
 export const othersOf = (value: unknown): ReplyFileChangesRef['others'] => {
@@ -103,7 +114,7 @@ export function replyFileChangesByMessage(events: PollingEvent[], replyIds: Read
       || typeof data.start_sequence !== 'number' || typeof data.end_sequence !== 'number') continue
     const reply = boundReply(replies, event, data)
     if (reply && unavailable) result.set(reply.id, { snapshotId: '', workspacePath: data.workspace_path, sessionId: event.session_id || '', unavailable })
-    else if (reply) result.set(reply.id, { snapshotId: data.snapshot_id as string, workspacePath: data.workspace_path, sessionId: event.session_id || '', summary: summaryOf(data.summary), others: othersOf(data.attribution) })
+    else if (reply) result.set(reply.id, { snapshotId: data.snapshot_id as string, workspacePath: data.workspace_path, sessionId: event.session_id || '', summary: summaryOf(data.summary), others: othersOf(data.attribution), newCheckouts: newCheckoutsOf(data.new_checkouts) })
   }
   const newest = (type: string) => {
     const found = new Map<string, { id: string; end: number }>()

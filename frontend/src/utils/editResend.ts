@@ -40,6 +40,8 @@ export function fileChangesAfter(events: PollingEvent[], sequence: number): Repl
     if (!data || typeof data.snapshot_id !== 'string' || !data.snapshot_id || typeof data.workspace_path !== 'string'
       || typeof data.start_sequence !== 'number' || typeof data.end_sequence !== 'number') continue
     if (data.start_sequence < sequence) continue
+    // A reply that only made a worktree (#5428) has nothing to revert.
+    if ((data.summary as { files?: unknown } | undefined)?.files === 0) continue
     found.push({ snapshotId: data.snapshot_id, workspacePath: data.workspace_path, sessionId: event.session_id || '', end: data.end_sequence })
   }
   return found.sort((a, b) => b.end - a.end).map(({ end: _end, ...ref }) => ref)
