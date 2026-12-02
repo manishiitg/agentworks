@@ -52,6 +52,9 @@ func receiptState(m agentMessage, destAgent *namedMessageAgent, destNamed bool) 
 // Stored delivery errors may contain internal paths or provider details. Only
 // these fixed admission sentences become a sender-facing reason.
 func agentMessageFailureReason(reason string) string {
+	if strings.Contains(reason, quotaExhaustedMarker) {
+		return "the receiving agent's AI account reached its usage limit. Switch that agent to another model, or try again after the limit resets."
+	}
 	switch reason {
 	case "Choose a chat_id from list_agents for this project", "shared agent unavailable or access denied":
 		return "the agent's chat is no longer available. Refresh messages action=list_agents and choose a current agent."
