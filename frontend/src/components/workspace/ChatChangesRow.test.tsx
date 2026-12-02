@@ -315,7 +315,8 @@ it('#4941: renders Version history in the right menu for non-git and simple-mode
       can_write: true,
     },
   } as unknown as CrewPanelSection
-  act(() => root.render(<ChatChangesRow section={blockedSection} workspacePath="Crew/desktop" storageKey="test.vh-blocked" onOpen={() => {}} />))
+  // A fresh row: the open state above belongs to another project's row.
+  act(() => root.render(<ChatChangesRow key="blocked" section={blockedSection} workspacePath="Crew/desktop" storageKey="test.vh-blocked" onOpen={() => {}} />))
   expect(host.querySelector('[data-testid="rm-vh-blocked"]')).toBeNull()
   const toggleBlocked = [...host.querySelectorAll('button')].find(b => b.textContent?.includes('Backup & history'))!
   act(() => toggleBlocked.click())

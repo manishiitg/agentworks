@@ -28,8 +28,9 @@ export function useChatCheckouts(workspacePath: string, sessionId: string, revis
     if (!sessionId || !workspacePath || !enabled) { setData(null); return }
     const controller = new AbortController()
     const load = () => {
-      void api.get<ChatCheckouts>('/api/workspace-snapshots', { params: { workspace_path: workspacePath, session_id: sessionId, op: 'chat_checkouts' }, signal: controller.signal })
-        .then(response => { if (!controller.signal.aborted) setData(response.data) })
+      void Promise.resolve()
+        .then(() => api.get<ChatCheckouts>('/api/workspace-snapshots', { params: { workspace_path: workspacePath, session_id: sessionId, op: 'chat_checkouts' }, signal: controller.signal }))
+        .then(response => { if (!controller.signal.aborted) setData(response?.data?.checkouts ? response.data : null) })
         .catch(() => { if (!controller.signal.aborted) setData(null) })
     }
     load()
