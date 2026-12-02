@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { CalendarClock, Loader2, Pencil, Play, Square } from 'lucide-react'
 import { Switch } from '../../components/ui/Switch'
-import { schedulerApi } from '../../api/scheduler'
 import {
   teamFailure,
   teamRequest,
@@ -38,14 +37,6 @@ function cadenceLabel(cadence: TeamMemoryCadence, time: string): string {
   return `${day} at ${time || '08:00'}`
 }
 
-function cronFor(cadence: TeamMemoryCadence, time: string): string {
-  const [hStr, mStr] = (time || '08:00').split(':')
-  const h = Number.isFinite(Number(hStr)) ? Number(hStr) : 8
-  const m = Number.isFinite(Number(mStr)) ? Number(mStr) : 0
-  const dow = cadence === 'weekdays' ? '1-5' : cadence === 'weekly' ? '0' : '*'
-  return `${m} ${h} * * ${dow}`
-}
-
 /**
  * Team › Kit › Daily digest (#5143, Tab 2 of team-digest mockup).
  * Replaces the old Distill schedule: one scheduled job per Team (default every day at 08:00)
@@ -54,11 +45,9 @@ function cronFor(cadence: TeamMemoryCadence, time: string): string {
  */
 export function TeamDigestKit({
   target,
-  projectId,
   refreshKey,
 }: {
   target: TeamTarget
-  projectId: string
   refreshKey: number
 }) {
   const [open, setOpen] = useState(true)
@@ -149,54 +138,12 @@ export function TeamDigestKit({
     setError('')
     setNotice('')
     try {
-      const scheduleName = view?.schedule_name || 'Daily team digest'
-      const scheduleMessage = view?.schedule_message || 'Run the scheduled Daily team digest via team_sync action=digest digest_op=run.'
-      const cronExpr = cronFor(nextCadence, nextTime)
-      let jobId = view?.config.schedule_job_id || ''
-
-      // Keep one real Crew schedule in sync for this Team.
-      if (nextEnabled) {
-        if (jobId) {
-          try {
-            await schedulerApi.updateJob(jobId, {
-              name: scheduleName,
-              cron_expression: cronExpr,
-              timezone: nextZone,
-              messages: [scheduleMessage],
-              enabled: true,
-            })
-          } catch {
-            jobId = ''
-          }
-        }
-        if (!jobId) {
-          const created = await schedulerApi.createJob({
-            name: scheduleName,
-            description: 'Daily team digest writing team/digests/<date>.md, team/DECISIONS.md, and team/MEMORY.md.',
-            entity_type: 'product',
-            product_profile_id: 'work',
-            product_project_id: projectId,
-            cron_expression: cronExpr,
-            timezone: nextZone,
-            messages: [scheduleMessage],
-            enabled: true,
-          })
-          jobId = created.id
-        }
-      } else if (jobId) {
-        try {
-          await schedulerApi.updateJob(jobId, { enabled: false })
-        } catch {
-          // Schedule may belong to another teammate or online project.
-        }
-      }
-
+      // The server makes, changes or pauses the one Daily team digest schedule in the Team's online project.
       const saved = await teamRequest<TeamDigestView['config']>(target, '/digest/config', 'PUT', {
         enabled: nextEnabled,
         cadence: nextCadence,
         time: nextTime,
         timezone: nextZone,
-        schedule_job_id: jobId,
       })
       setView(prev => (prev ? { ...prev, config: saved } : prev))
       setEditing(false)

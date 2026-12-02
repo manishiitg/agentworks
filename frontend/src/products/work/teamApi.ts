@@ -345,8 +345,6 @@ export type TeamDigestView = {
   team_name: string
   generated_at: string
   config: TeamDigestConfig
-  schedule_name: string
-  schedule_message: string
   placement: TeamDigestPlacement
   counts: TeamDigestCounts
   selected_date?: string
