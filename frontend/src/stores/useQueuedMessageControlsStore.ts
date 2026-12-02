@@ -8,10 +8,18 @@ export interface QueuedMessageControls {
   switchAndContinue?: (account: UsageLimitFallbackAccount) => Promise<void>
   loadFallbacks?: () => Promise<void>
   messages: Record<string, PendingQueuedMessage> // by client_message_id
+  /** Server queue message IDs for rows already marked started, by client_message_id (#5326). */
+  startedQueueIds?: Record<string, string>
+  /** True while a conversation turn is currently running for this session (#5326). */
+  busy?: boolean
   busyMessageId: string | null
   canEdit: boolean
   editable: boolean
   act: (message: PendingQueuedMessage, kind: 'edit' | 'steer' | 'retry' | 'remove') => void
+  /** Put a recovered stranded message back into this chat's composer (#5326). */
+  restoreDraft?: (content: string, attachments?: string[]) => void
+  /** Best-effort removal of an orphaned server queue row when removing a stranded provisional (#5326). */
+  removeOrphanedQueueMessage?: (messageId: string) => Promise<void>
 }
 
 interface Store {

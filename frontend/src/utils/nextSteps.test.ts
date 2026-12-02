@@ -31,3 +31,31 @@ it('an answer can start a goal or a plan, with a plain label for apps without th
     { text: 'Leave it' },
   ])
 })
+
+it('hides an earlier reply card when a provisional user message sits before a late completion (#5326)', () => {
+  const durableUser = (id: string, sequence: number) => ({
+    id,
+    type: 'user_message',
+    sequence,
+    data: { type: 'user_message', data: { content: 'earlier prompt' } },
+  }) as unknown as PollingEvent
+  const provisionalUser = {
+    id: 'user:sub-stuck',
+    type: 'user_message',
+    data: { type: 'user_message', data: { content: 'newer prompt', metadata: { provisional: true, client_message_id: 'sub-stuck', confirmation: 'confirmed' } } },
+  } as unknown as PollingEvent
+  const lateCompletion = (id: string, content: string) => ({
+    id,
+    type: 'unified_completion',
+    sequence: 20,
+    reply_blocks_complete: true,
+    data: { type: 'unified_completion', data: { content } },
+  }) as unknown as PollingEvent
+
+  // Late completion from turn 1 arriving after turn 2's provisional user bubble must not render below turn 2.
+  expect(currentNextStepsEvent([durableUser('u1', 10), provisionalUser, lateCompletion('c1', reply)])).toBeUndefined()
+  // Once the stranded provisional bubble is removed, the previous reply's card can show again.
+  expect(currentNextStepsEvent([durableUser('u1', 10), lateCompletion('c1', reply)])?.id).toBe('c1')
+  // A newer durable turn after an older provisional still shows the newer reply's card.
+  expect(currentNextStepsEvent([provisionalUser, durableUser('u2', 25), lateCompletion('c2', reply)])?.id).toBe('c2')
+})

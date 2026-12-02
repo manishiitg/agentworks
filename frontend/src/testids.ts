@@ -63,6 +63,11 @@ export const TID = {
   LIMIT_RECOVERY_OTHER: 'limit-recovery-other',
   LIMITS_PANEL: 'limits-panel',
   LIMITS_ACCOUNT_ROW: 'limits-account-row',
+  STRANDED_MESSAGE_CONTROLS: 'stranded-message-controls',
+  STRANDED_MESSAGE_RESEND: 'stranded-message-resend',
+  STRANDED_MESSAGE_EDIT: 'stranded-message-edit',
+  STRANDED_MESSAGE_REMOVE: 'stranded-message-remove',
+  STRANDED_MESSAGE_NOTICE: 'stranded-message-notice',
 
   // P3. Project header, agents and Add agent
   BREADCRUMB_PROJECT: 'breadcrumb-project',

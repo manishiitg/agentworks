@@ -81,3 +81,49 @@ it('does not float confirmed or older-page-echoed provisional bubbles below late
   expect(keepUnechoedProvisionals([laterReply], [confirmedProvisional, echoedInOlder, stillQueuedProvisional], [olderDurable]))
     .toEqual([laterReply, stillQueuedProvisional])
 })
+
+it('drops stale unqueued confirmed provisionals on idle restore while keeping fresh, active, queued, and failed ones (#5326)', () => {
+  const mkProvisional = (id: string, ts: string, extraMeta: Record<string, unknown>) => ({
+    id: `user:${id}`,
+    type: 'user_message',
+    timestamp: ts,
+    data: {
+      type: 'user_message',
+      data: {
+        content: id,
+        metadata: { client_message_id: id, provisional: true, ...extraMeta },
+      },
+    },
+  }) as PollingEvent
+
+  const olderReply = {
+    id: 'reply-before',
+    type: 'unified_completion',
+    sequence: 10,
+    timestamp: '2026-12-02T09:09:00.000Z',
+    data: { type: 'unified_completion', data: { final_result: 'earlier reply' } },
+  } as PollingEvent
+
+  const nowMs = Date.parse('2026-12-02T09:11:00.000Z')
+  const staleConfirmed = mkProvisional('stale', '2026-12-02T09:10:00.000Z', { confirmation: 'confirmed' })
+  const freshConfirmed = mkProvisional('fresh', '2026-12-02T09:10:55.000Z', { confirmation: 'confirmed' })
+  const queuedConfirmed = mkProvisional('queued', '2026-12-02T09:10:00.000Z', { confirmation: 'confirmed' })
+  const failedProvisional = mkProvisional('failed', '2026-12-02T09:10:00.000Z', { confirmation: 'failed' })
+
+  const restoredIdle = keepUnechoedProvisionals(
+    [olderReply],
+    [staleConfirmed, freshConfirmed, queuedConfirmed, failedProvisional],
+    [],
+    { sessionIdle: true, pendingClientIds: new Set(['queued']), nowMs },
+  )
+  expect(restoredIdle.map(event => event.id)).toEqual(['reply-before', 'user:fresh', 'user:queued', 'user:failed'])
+
+  // While the session is still running, keep the confirmed provisional until the turn settles.
+  const restoredRunning = keepUnechoedProvisionals(
+    [olderReply],
+    [staleConfirmed],
+    [],
+    { sessionIdle: false, pendingClientIds: new Set(), nowMs },
+  )
+  expect(restoredRunning.map(event => event.id)).toEqual(['reply-before', 'user:stale'])
+})

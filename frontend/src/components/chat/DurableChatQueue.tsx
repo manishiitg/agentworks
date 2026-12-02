@@ -114,9 +114,19 @@ export const DurableChatQueue = forwardRef<DurableChatQueueHandle, {
   const recovery = query.data?.usage_limit_recovery
   useEffect(() => {
     const byId: Record<string, PendingQueuedMessage> = {}
-    for (const message of data ?? []) if (!message.started && message.client_message_id) byId[message.client_message_id] = message
+    const startedQueueIds: Record<string, string> = {}
+    for (const message of data ?? []) {
+      if (!message.client_message_id) continue
+      if (message.started) {
+        if (message.message_id) startedQueueIds[message.client_message_id] = message.message_id
+      } else {
+        byId[message.client_message_id] = message
+      }
+    }
     publish(sessionId, {
       messages: byId,
+      startedQueueIds,
+      busy,
       recovery,
       cancelRecovery: async () => {
         if (cancelingRecoveryRef.current || !owns() || !recovery?.can_cancel || !recovery.message_id) return
@@ -172,8 +182,14 @@ export const DurableChatQueue = forwardRef<DurableChatQueueHandle, {
       canEdit,
       editable: Boolean(onEdit),
       act: (message, kind) => void changeRef.current(message, kind === 'steer', kind === 'retry', kind === 'edit'),
+      restoreDraft: onEdit ? (content, attachments) => { if (owns()) onEdit(content, attachments) } : undefined,
+      removeOrphanedQueueMessage: async (messageId: string) => {
+        if (!owns()) return
+        await agentApi.removeQueuedMessage(sessionId, messageId)
+        if (owns()) await client.invalidateQueries({ queryKey: key })
+      },
     })
-  }, [data, recovery, action, canEdit, onEdit, sessionId, tabId, publish, owns, client, key])
+  }, [data, recovery, action, busy, canEdit, onEdit, sessionId, tabId, publish, owns, client, key])
   useEffect(() => () => publish(sessionId, undefined), [sessionId, publish])
   if (!error && !query.isError) return null
   return <p role="alert" className="mb-1 text-xs text-amber-500">{error || 'Could not refresh queued messages.'}

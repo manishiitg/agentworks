@@ -1,4 +1,5 @@
 import type { PollingEvent } from '../services/api-types'
+import { isProvisionalUserMessage } from './clientMessageIdentity'
 
 // Summary and next steps (owner, 26 Nov, like Claude Desktop's card), for every coding app. The agent ends a reply
 // with a ```next block of one JSON line (chat_reply_style.go, chatNextStepsNote; keep the format in step):
@@ -63,14 +64,24 @@ function completionText(event: PollingEvent): string {
  * Returns the stored event itself so the store does not re-render the message box on every update. */
 export function currentNextStepsEvent(events: PollingEvent[] | undefined): PollingEvent | undefined {
   if (!events) return
+  let candidate: PollingEvent | undefined
   for (let i = events.length - 1; i >= 0; i--) {
     const event = events[i]
-    if (event.type === 'user_message') return
+    if (event.type === 'user_message') {
+      // An unechoed provisional user message means the person has sent a newer
+      // message that has not produced a durable turn yet; any completion later
+      // in tabEvents belongs to the previous turn finishing late (#5326).
+      if (isProvisionalUserMessage(event)) return undefined
+      return candidate
+    }
+    if (candidate) continue
     if (event.type !== 'unified_completion' && event.type !== 'llm_generation_end') continue
     const text = completionText(event)
     if (!text) continue
-    return parseNextSteps(text) ? event : undefined
+    if (!parseNextSteps(text)) return undefined
+    candidate = event
   }
+  return candidate
 }
 
 export function nextStepsOf(event: PollingEvent | undefined): NextSteps | undefined {
