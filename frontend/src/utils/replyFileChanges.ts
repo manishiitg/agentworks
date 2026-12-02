@@ -55,6 +55,31 @@ export function replyPullRequestsByMessage(events: PollingEvent[], replyIds: Rea
   return result
 }
 
+// What one turn did with the review comments sent before it (#5302), bound
+// to the turn's last reply by the same server sequence bounds.
+export type ReplyReviewOutcomeItem = { id: string; status: 'addressed' | 'asked' }
+export type ReplyReviewOutcome = { sessionId: string; workspacePath: string; snapshotId?: string; decidedBy?: string; threads: ReplyReviewOutcomeItem[] }
+
+export function replyReviewOutcomeByMessage(events: PollingEvent[], replyIds: ReadonlySet<string>): Map<string, ReplyReviewOutcome> {
+  const replies = normalizeTranscriptChunkEvents(events).filter(event => replyIds.has(event.id))
+  const result = new Map<string, ReplyReviewOutcome>()
+  for (const event of events) {
+    if (event.type !== 'reply_review_outcome') continue
+    const data = event.data?.data as Record<string, unknown> | undefined
+    if (!data || !Array.isArray(data.threads) || typeof data.start_sequence !== 'number' || typeof data.end_sequence !== 'number') continue
+    const threads = (data.threads as Array<Record<string, unknown>>)
+      .filter(item => typeof item?.id === 'string' && (item.status === 'addressed' || item.status === 'asked'))
+      .map(item => ({ id: item.id as string, status: item.status as ReplyReviewOutcomeItem['status'] }))
+    const reply = boundReply(replies, event, data)
+    if (!reply || threads.length === 0) continue
+    result.set(reply.id, {
+      sessionId: event.session_id || '', workspacePath: typeof data.workspace_path === 'string' ? data.workspace_path : '',
+      snapshotId: typeof data.snapshot_id === 'string' ? data.snapshot_id : undefined, decidedBy: typeof data.decided_by === 'string' ? data.decided_by : undefined, threads,
+    })
+  }
+  return result
+}
+
 // Capture finishes asynchronously, sometimes after the next reply. Bind by
 // server sequence bounds, never by arrival position or the latest message.
 export function replyFileChangesByMessage(events: PollingEvent[], replyIds: ReadonlySet<string>): Map<string, ReplyFileChangesRef> {

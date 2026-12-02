@@ -68,6 +68,10 @@ function isKeptInteraction(event: PollingEvent, keep?: ReadonlySet<string>): boo
 }
 
 const NON_TRANSCRIPT_TYPES = new Set([
+  // Review comment state (#5302): read by the diff's thread cards and the
+  // reply's review list, never a transcript row of its own.
+  'review_thread',
+  'reply_review_outcome',
   'next_prompt', // Ephemeral composer suggestion, never a reply or step.
   'token_usage',
   'status_line',

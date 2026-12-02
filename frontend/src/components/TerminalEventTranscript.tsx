@@ -8,7 +8,8 @@ import { useChatDisplayStore } from '../stores/useChatDisplayStore'
 import { ReplyFileChanges } from './chat/ReplyFileChanges'
 import { MessageLimitTag } from './chat/ContextRing'
 import { EditMessageButton, EditResendEditor, MessageEditContext, type MessageEditActions } from './chat/EditResendMessage'
-import { replyFileChangesByMessage, replyPullRequestsByMessage } from '../utils/replyFileChanges'
+import { replyFileChangesByMessage, replyPullRequestsByMessage, replyReviewOutcomeByMessage } from '../utils/replyFileChanges'
+import { ReplyReviewOutcome } from './chat/ReplyReviewOutcome'
 import { ReplyLinkedPullRequests } from './chat/ReplyLinkedPullRequests'
 import { TranscriptFind } from './chat/TranscriptFind'
 import { transcriptSearchText } from '../utils/transcriptSearch'
@@ -1492,6 +1493,7 @@ const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { re
   const replyIds = useMemo(() => new Set([...replyAliases.values()].flat()), [replyAliases])
   const fileChanges = useMemo(() => replyFileChangesByMessage(events ?? [], replyIds), [events, replyIds])
   const linkedPullRequests = useMemo(() => replyPullRequestsByMessage(events ?? [], replyIds), [events, replyIds])
+  const reviewOutcomes = useMemo(() => replyReviewOutcomeByMessage(events ?? [], replyIds), [events, replyIds])
   // Retry belongs to the latest human turn, never an older failed message
   // after the user has continued the conversation.
   const retryItem = useMemo(() => [...items].reverse().find(item =>
@@ -1758,7 +1760,8 @@ const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { re
           const origins = item.kind === 'event' ? replyAliases.get(item.event.id) || [item.event.id] : []
           const changeRef = origins.map(id => fileChanges.get(id)).find(Boolean)
           const linkedPRs = origins.map(id => linkedPullRequests.get(id)).find(Boolean)
-          const displayedBody = <SearchMatchContext.Provider value={match}>{body}{changeRef && <ReplyFileChanges reference={changeRef} />}{linkedPRs && item.kind === 'event' && <ReplyLinkedPullRequests pullRequests={linkedPRs} sessionId={item.event.session_id || terminal?.session_id || ''} cardGroups={changeRef?.summary?.groups} />}</SearchMatchContext.Provider>
+          const reviewOutcome = origins.map(id => reviewOutcomes.get(id)).find(Boolean)
+          const displayedBody = <SearchMatchContext.Provider value={match}>{body}{changeRef && <ReplyFileChanges reference={changeRef} />}{linkedPRs && item.kind === 'event' && <ReplyLinkedPullRequests pullRequests={linkedPRs} sessionId={item.event.session_id || terminal?.session_id || ''} cardGroups={changeRef?.summary?.groups} />}{reviewOutcome && <ReplyReviewOutcome outcome={reviewOutcome} />}</SearchMatchContext.Provider>
           const matchStyle = match ? 'ring-1 ring-inset ring-yellow-400/70 bg-yellow-400/5' : ''
           if (!slot?.agent) {
             return <div data-theme-chat-row="" data-transcript-key={item.key} data-testid={testId} className={`flow-root px-3 py-0.5 ${matchStyle}`}>{displayedBody}</div>

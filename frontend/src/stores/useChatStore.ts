@@ -24,6 +24,7 @@ import { logger } from '../utils/logger'
 import { retainEventsWithinCap } from '../utils/eventRetention'
 import { appendStreamingText, looksLikeTerminalScreenText, splitStreamingStatusAndText } from '../utils/streamingStatus'
 import { coalesceThinkingDeltas } from '../utils/thinkingDeltas'
+import { notifyReviewThreadsChanged } from '../utils/reviewThreadSignals'
 
 /**
  * Per-chunk metadata carried by streaming_chunk events. `source` is the
@@ -253,6 +254,7 @@ function _flushEventBatch(sessionId: string) {
   if (!buffer || buffer.length === 0) return
   _eventBatchBuffers.delete(sessionId)
   useChatStore.getState()._addTabEventsImmediate(sessionId, buffer)
+  notifyReviewThreadsChanged(sessionId, buffer)
 }
 
 function clearPendingEventBatch(sessionId: string) {
