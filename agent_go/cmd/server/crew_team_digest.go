@@ -110,8 +110,6 @@ type crewTeamDigestView struct {
 	TeamName         string                         `json:"team_name"`
 	GeneratedAt      string                         `json:"generated_at"`
 	Config           crewTeamDigestConfig           `json:"config"`
-	ScheduleName     string                         `json:"schedule_name"`
-	ScheduleMessage  string                         `json:"schedule_message"`
 	Placement        crewTeamDigestPlacement        `json:"placement"`
 	Counts           crewTeamDigestAgentCounts      `json:"counts"`
 	SelectedDate     string                         `json:"selected_date,omitempty"`
@@ -320,11 +318,11 @@ func updateCrewTeamDigestConfig(project string, fn func(*crewTeamDigestConfig)) 
 	return cfg, fsutil.WriteJSONAtomic(filepath.Join(dir, crewTeamDigestStateFile), cfg, 0600)
 }
 
-func crewTeamDigestSchedulePrompt(teamName string) string {
+func crewTeamDigestSchedulePrompt(teamName, teamProject string) string {
 	return fmt.Sprintf(
-		"Run the scheduled Daily team digest for Team %q: call `team_sync` with `action=\"digest\"` and `digest_op=\"run\"`. "+
+		"Run the scheduled Daily team digest for Team %q: call `team_sync` with `action=\"digest\"`, `digest_op=\"run\"` and `project=\"%s\"`. "+
 			"If nothing is new, do nothing. Otherwise write the updated `team/digests/<YYYY-MM-DD>.md`, `team/DECISIONS.md`, and `team/MEMORY.md` strictly from the returned prompt and post a concise 1-line summary.",
-		firstNonEmptyTrimmed(teamName, "Team"),
+		firstNonEmptyTrimmed(teamName, "Team"), teamProject,
 	)
 }
 
@@ -366,7 +364,7 @@ func crewTeamDigestPlacementOf(t crewTeam, people []crewTeamAgentsPerson, cfg cr
 	}
 	return crewTeamDigestPlacement{
 		Where:        "owner_mac",
-		WhereLine:    fmt.Sprintf("The owner's Mac at %s if it's on, otherwise the next time it opens", firstNonEmptyTrimmed(cfg.Time, "08:00")),
+		WhereLine:    "No online project yet · add one to schedule the digest; Run now works any time",
 		PaidBy:       "The Team owner's AI account",
 		NoOnlineNote: "Then the owner's agent reads Summaries-only chats. The Share card says so before anyone picks Summaries only.",
 	}
@@ -504,8 +502,6 @@ func (api *StreamingAPI) buildCrewTeamDigestView(ctx context.Context, t crewTeam
 		TeamName:         firstNonEmptyTrimmed(t.Name, "Team"),
 		GeneratedAt:      time.Now().UTC().Format(time.RFC3339),
 		Config:           cfg,
-		ScheduleName:     crewTeamDigestScheduleName,
-		ScheduleMessage:  crewTeamDigestSchedulePrompt(t.Name),
 		Placement:        placement,
 		Counts:           counts,
 		SelectedDate:     selectedDate,
@@ -565,11 +561,10 @@ func (api *StreamingAPI) handleCrewTeamDigestConfig(w http.ResponseWriter, r *ht
 	}
 
 	var req struct {
-		Enabled       *bool  `json:"enabled,omitempty"`
-		Cadence       string `json:"cadence,omitempty"`
-		Time          string `json:"time,omitempty"`
-		Timezone      string `json:"timezone,omitempty"`
-		ScheduleJobID string `json:"schedule_job_id,omitempty"`
+		Enabled  *bool  `json:"enabled,omitempty"`
+		Cadence  string `json:"cadence,omitempty"`
+		Time     string `json:"time,omitempty"`
+		Timezone string `json:"timezone,omitempty"`
 	}
 	if r.Body != nil {
 		raw, rerr := io.ReadAll(io.LimitReader(r.Body, 16<<10))
@@ -592,9 +587,6 @@ func (api *StreamingAPI) handleCrewTeamDigestConfig(w http.ResponseWriter, r *ht
 	if strings.TrimSpace(req.Timezone) != "" {
 		next.Timezone = req.Timezone
 	}
-	if strings.TrimSpace(req.ScheduleJobID) != "" {
-		next.ScheduleJobID = req.ScheduleJobID
-	}
 	norm, err := normalizeCrewTeamDigestConfig(next)
 	if err != nil {
 		log.Printf("[TEAM_DIGEST] project=%s actor=%s event=refused reason=invalid_config", project, claims.UserID)
@@ -604,6 +596,13 @@ func (api *StreamingAPI) handleCrewTeamDigestConfig(w http.ResponseWriter, r *ht
 	if norm.Enabled {
 		norm.RunnerUserID = claims.UserID
 	}
+	// The server keeps the one normal schedule in the online project in step with this setting.
+	jobID, online, err := api.syncCrewTeamDigestSchedule(r.Context(), t, claims.UserID, prev, norm)
+	if err != nil {
+		externalError(w, http.StatusConflict, "digest_schedule", err.Error())
+		return
+	}
+	norm.ScheduleJobID, norm.RunnerProject = jobID, online
 	norm.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
 	norm.UpdatedBy = claims.UserID
 
