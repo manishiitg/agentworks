@@ -24,7 +24,7 @@ import { prepareDomForPdfExport } from '../utils/pdfExport'
 import { convertToSlackMarkdown } from '../utils/slackMarkdown'
 import { isDiffFilePath, looksLikeDiffContent } from '../utils/diff'
 import { copyToClipboard } from '../utils/textUtils'
-import { canRevealInFinder, revealInFinder, revealLabel } from '../utils/revealInFinder'
+import { canRevealInFinder, revealInFinder, revealLabel, revealRelPath } from '../utils/revealInFinder'
 import { workspaceApi, agentApi } from '../services/api'
 import { openWorkspaceFile, isViewableBinaryFile, reloadOpenFile } from '../utils/openWorkspaceFile'
 import { readRawFile, saveEditedFile } from '../utils/editRawFile'
@@ -376,6 +376,7 @@ export function FileContentViewerBody({ headerAction, source, editable = false }
   const gitWorkspacePath = useFileGitStore(state => state.workspacePath)
   const gitRepos = useFileGitStore(state => state.repos)
   const gitFile = (!source || source.git) && selectedFile?.path && gitWorkspacePath !== null ? repoForPath(gitWorkspacePath, gitRepos, selectedFile.path) : null
+  const revealFilePath = canRevealInFinder() && (!source || source.git) && selectedFile?.path ? revealRelPath(gitWorkspacePath, selectedFile.path) : null
   const gitFileChanged = !!gitFile && gitFile.repo.files.some(entry => entry.path === gitFile.file)
 
   const gitLineChanges = useGitLineChanges(source && !source.git ? undefined : selectedFile?.path, fileContent)
@@ -386,11 +387,12 @@ export function FileContentViewerBody({ headerAction, source, editable = false }
     ...(editor.available ? [{ key: 'editor-choose', label: 'Choose editor…', icon: <SquareArrowOutUpRight className="w-4 h-4" />, onSelect: editor.choose }] : []),
     { key: 'copy', label: contentCopied ? 'Copied!' : 'Copy content', icon: <CopyIcon />, onSelect: () => { void copyContent() } },
     { key: 'slack', label: slackCopied ? 'Copied!' : 'Copy as Slack format', icon: <SlackIcon />, onSelect: () => { void copyAsSlack() } },
+    // Any project file, not only files in a git checkout (owner, 2 Dec).
+    ...(revealFilePath !== null && gitWorkspacePath ? [{ key: 'reveal', label: revealLabel(), icon: <FolderOpen className="w-4 h-4" />, onSelect: () => { void revealInFinder(gitWorkspacePath, revealFilePath).catch((cause: unknown) => addToast(cause instanceof Error ? cause.message : 'This folder could not be opened.', 'error')) } }] : []),
     ...(gitFile ? [
       ...(gitFileChanged ? [{ key: 'git-changes', label: 'View changes (git)', icon: <GitCompare className="w-4 h-4" />, onSelect: () => git.store.getState().openPanel({ kind: 'diff', repo: gitFile.repo.root, file: gitFile.file }) }] : []),
       { key: 'git-blame', label: 'Git blame', icon: <GitCommitHorizontal className="w-4 h-4" />, onSelect: () => git.store.getState().openPanel({ kind: 'blame', repo: gitFile.repo.root, file: gitFile.file }) },
       { key: 'git-history', label: 'File history (git)', icon: <History className="w-4 h-4" />, onSelect: () => git.store.getState().openPanel({ kind: 'history', repo: gitFile.repo.root, file: gitFile.file }) },
-      ...(canRevealInFinder() && gitWorkspacePath ? [{ key: 'reveal', label: revealLabel(), icon: <FolderOpen className="w-4 h-4" />, onSelect: () => { void revealInFinder(gitWorkspacePath, gitFile.repo.root ? `${gitFile.repo.root}/${gitFile.file}` : gitFile.file).catch((cause: unknown) => addToast(cause instanceof Error ? cause.message : 'This folder could not be opened.', 'error')) } }] : []),
     ] : []),
     ...(isMarkdownFile ? [
       { key: 'pdf', label: isExportingPdf ? 'Exporting…' : 'Export as PDF', icon: isExportingPdf ? <Loader2 className="w-4 h-4 animate-spin" /> : <PdfIcon />, onSelect: () => { void handleExportPdf() }, disabled: isExportingPdf },

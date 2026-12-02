@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import { chatFileDragProps } from '../../utils/chatFileDrag'
-import { Folder, AlertCircle, Loader2, ChevronRight, ChevronDown, Trash2, MessageSquare, Upload, Plus, FilePlus, MoreHorizontal, Move, Download, CheckSquare, Edit2 } from 'lucide-react'
+import { Folder, AlertCircle, Loader2, ChevronRight, ChevronDown, Trash2, MessageSquare, Upload, Plus, FilePlus, MoreHorizontal, Move, Download, CheckSquare, Edit2, FolderOpen } from 'lucide-react'
 import type { PlannerFile } from '../../services/api-types'
 import { isProtectedWorkspaceEntry } from '../../utils/workspaceSelection'
 import { Tooltip, TooltipContent, TooltipTrigger, TooltipProvider } from '../ui/tooltip'
@@ -8,6 +8,8 @@ import { useWorkspaceStore } from '../../stores/useWorkspaceStore'
 import { FileTypeIcon } from './fileTypeIcon'
 import { useFileGitStore } from './FileGitContext'
 import { type GitDecoration } from '../../stores/useWorkspaceGitStore'
+import { useChatStore } from '../../stores/useChatStore'
+import { canRevealInFinder, revealInFinder, revealLabel, revealRelPath } from '../../utils/revealInFinder'
 import {
   flattenVisiblePlannerFiles,
   WORKSPACE_SCROLL_TO_FILE_EVENT,
@@ -111,6 +113,13 @@ export default function PlannerFileList({
   const [focusedPath, setFocusedPath] = useState<string | null>(null)
   const gitFileStatus = useFileGitStore(state => state.fileStatus)
   const gitChangedDirs = useFileGitStore(state => state.changedDirs)
+  // Show in Finder for any project file or folder (desktop app, local project only).
+  const revealBase = useFileGitStore(state => state.workspacePath)
+  const addToast = useChatStore(state => state.addToast)
+  const revealable = canRevealInFinder()
+  const reveal = (rel: string) => {
+    void revealInFinder(revealBase!, rel).catch((cause: unknown) => addToast(cause instanceof Error ? cause.message : 'This folder could not be opened.', 'error'))
+  }
   const listRef = useRef<HTMLDivElement | null>(null)
   const [viewport, setViewport] = useState({ scrollTop: 0, height: 0, listTop: 0 })
   const visibleRows = useMemo(
@@ -215,6 +224,7 @@ export default function PlannerFileList({
     const isInContext = chatFileContext.some(ctx => ctx.path === file.filepath)
     const actionMenuPath = file.originalFilepath || file.filepath
     const isActionMenuOpen = openActionsPath === actionMenuPath
+    const revealPath = revealable ? revealRelPath(revealBase, actionMenuPath) : null
     
     const isSelected = selectedFiles.has(file.filepath)
     const isSelectable = !isProtectedWorkspaceEntry(file, protectedRootPath) && !(hideRootActions && !protectedRootPath && depth === 0 && file.type === 'folder')
@@ -361,7 +371,7 @@ export default function PlannerFileList({
                 {/* Dropdown menu */}
                 <div
                   role="menu"
-                  className={`absolute right-0 top-full mt-1 w-32 bg-card border border-border rounded-md shadow-md z-50 ${isActionMenuOpen ? 'block' : 'hidden'}`}
+                  className={`absolute right-0 top-full mt-1 w-40 bg-card border border-border rounded-md shadow-md z-50 ${isActionMenuOpen ? 'block' : 'hidden'}`}
                 >
                   <div className="py-1">
                     {onCreateFile && (
@@ -427,6 +437,19 @@ export default function PlannerFileList({
                       >
                         <Edit2 className="w-3 h-3" />
                         Rename
+                      </button>
+                    )}
+                    {revealPath !== null && (
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          setOpenActionsPath(null)
+                          reveal(revealPath)
+                        }}
+                        className="w-full px-3 py-1 text-left text-xs text-foreground hover:bg-muted flex items-center gap-2"
+                      >
+                        <FolderOpen className="w-3 h-3 shrink-0" />
+                        {revealLabel()}
                       </button>
                     )}
                     {onSelectFileAndEnterSelectionMode && (
@@ -543,6 +566,19 @@ export default function PlannerFileList({
                       >
                         <Edit2 className="w-3 h-3" />
                         Rename
+                      </button>
+                    )}
+                    {revealPath !== null && (
+                      <button
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          setOpenActionsPath(null)
+                          reveal(revealPath)
+                        }}
+                        className="w-full px-3 py-1 text-left text-xs text-foreground hover:bg-muted flex items-center gap-2"
+                      >
+                        <FolderOpen className="w-3 h-3 shrink-0" />
+                        {revealLabel()}
                       </button>
                     )}
                     {onSelectFileAndEnterSelectionMode && (

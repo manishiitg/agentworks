@@ -17,3 +17,13 @@ export async function revealInFinder(workspacePath: string, path: string) {
   const result = await window.electronAPI.openEditor({ reveal: data.launch.reveal, requestId: data.request_id })
   if (!result.ok) throw new Error(result.error)
 }
+
+/** The project-relative path to reveal for a workspace file or folder, or null when it is
+ * outside the project folder the panes show (another source, or no local project). */
+export function revealRelPath(workspacePath: string | null | undefined, fullPath: string): string | null {
+  const base = (workspacePath ?? '').replace(/^\/+|\/+$/g, '')
+  const path = fullPath.replace(/^\/+|\/+$/g, '')
+  if (!base || !path) return null
+  if (path === base) return ''
+  return path.startsWith(`${base}/`) ? path.slice(base.length + 1) : null
+}
