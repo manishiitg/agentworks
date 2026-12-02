@@ -15,7 +15,7 @@ export default function WorkspaceChatsSidebar({ toggle, footer }: { toggle?: Rea
   const globalPageOpen = useAppStore(state => state.showSchedulesOverview || state.adminPage !== null)
   const providersOpen = useLLMStore(state => state.showLLMModal)
   const projectsOpen = useProjectsPage()
-  return <aside aria-label="Projects" className="flex min-h-0 w-full shrink-0 flex-col border-r border-border/70 bg-muted/20">
+  return <aside aria-label="Projects" className="flex min-h-0 w-full shrink-0 flex-col bg-muted/20">
     <div className="flex h-[50px] shrink-0 items-center gap-2 px-3">
       <a href="/" onClick={followAppLink} aria-label="Open your last project" title="Open your last project" className="min-w-0 flex-1 rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"><RuntimeBrandLogo variant="sidebar-header" /></a>
       {toggle}
