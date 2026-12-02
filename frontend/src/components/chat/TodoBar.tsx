@@ -22,7 +22,7 @@ export function TodoBar({ sessionId, busy, onContinue }: { sessionId: string; bu
   const label = allDone ? 'All done' : unfinished ? (stopped ? 'Stopped' : 'Not finished') : 'To-do'
   const tone = allDone ? 'border-success/30 bg-success/10' : unfinished ? 'border-warning/30 bg-warning/10' : 'border-border bg-card'
   const accent = allDone ? 'bg-success' : unfinished ? 'bg-warning' : 'bg-primary'
-  return <section aria-label="Agent to-do list" data-testid="todo-bar" className={`mx-3 mb-2 overflow-hidden rounded-lg border text-xs ${tone}`}>
+  return <section aria-label="Agent to-do list" data-testid="todo-bar" className={`mb-2 overflow-hidden rounded-lg border text-xs ${tone}`}>
     <div className="flex items-center gap-2.5 px-3 py-1.5">
       <button type="button" aria-expanded={open} onClick={() => setOpen(value => !value)} className="flex min-w-0 flex-1 items-center gap-2.5 text-left">
         <span className={`shrink-0 font-semibold ${allDone ? 'text-success' : unfinished ? 'text-warning' : 'text-foreground'}`}>{label}</span>
