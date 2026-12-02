@@ -28,7 +28,7 @@ func noteCrewTeamRead(serverProject string, err error) {
 		crewTeamRefusals.Delete(serverProject)
 	case errors.As(err, &refused) && (refused.Status == http.StatusForbidden || refused.Status == http.StatusNotFound):
 		if _, seen := crewTeamRefusals.Swap(serverProject, time.Now()); !seen {
-			log.Printf("[CREW_TEAM] event=team_read_refused peer=%s status=%d wait=%s", serverProject, refused.Status, crewTeamRefusalWait)
+			log.Printf("[CREW_TEAM] event=team_read_refused peer=%s status=%d reason=%s wait=%s", serverProject, refused.Status, firstNonEmptyTrimmed(refused.Code, "unknown"), crewTeamRefusalWait)
 		}
 	}
 }

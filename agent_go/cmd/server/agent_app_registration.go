@@ -275,7 +275,13 @@ func registerAppMessageAgent(ctx context.Context, claims *UserClaims, args map[s
 	if err := saveAgentMessageStore(ctx, store); err != nil {
 		return empty, err
 	}
-	log.Printf("[AGENT_INFO] agent=%s action=stored source=app_backend present=%t", a.ID, info != nil)
+	// Activity and last-active time change on most registrations, so the line is written when what it shows changes
+	// (PLAT-746-2041: ~8 lines/min on a busy server).
+	activity, chatOpen := "", false
+	if info != nil {
+		activity, chatOpen = info.Activity, info.ChatOpen
+	}
+	logOnChange("agent_info|"+a.ID, "[AGENT_INFO] agent=%s action=stored source=app_backend present=%t activity=%s chat_open=%t", a.ID, info != nil, firstNonEmptyTrimmed(activity, "-"), chatOpen)
 	if oldAttachment != "" {
 		log.Printf("[AGENT_REG] superseded agent=%s old_attachment=%s new_attachment=%s", a.ID, oldAttachment, a.Attachment.ID)
 	}
