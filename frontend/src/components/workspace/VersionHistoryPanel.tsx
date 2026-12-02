@@ -191,7 +191,7 @@ export function VersionHistoryPanel({
     setError('')
     setNotice('')
     try {
-      await workspaceGitApi.act(workspacePath, repo.root, { op: 'discard', files: [filePath] })
+      await workspaceGitApi.versionHistoryUndoFile(workspacePath, filePath)
       setNotice(`Restored ${filePath} to your last saved version.`)
       refreshAll()
     } catch (cause) {

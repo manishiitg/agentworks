@@ -182,12 +182,30 @@ func TestVersionHistoryInitSaveRestoreAutoSaveAndModeSwitch(t *testing.T) {
 		t.Fatalf("expected auto-save commit, got %q", got)
 	}
 
-	// 7. Switch to full Git view and back to simple view.
+	// 6b. Undo changes to one file: safety copy first, so the undo is undoable.
+	writeFile(t, filepath.Join(projectDir, "proposal.md"), "Unwanted edit\n")
+	code, undoOut := gitPost(t, "owner", map[string]any{
+		"workspace_path": externalCommandCrewRoot,
+		"op":             "version_history_undo_file",
+		"files":          []string{"proposal.md"},
+	})
+	if code != http.StatusOK {
+		t.Fatalf("version_history_undo_file failed: %d %v", code, undoOut)
+	}
+	if got, _ := os.ReadFile(filepath.Join(projectDir, "proposal.md")); string(got) != "Agent edit\n" {
+		t.Fatalf("expected proposal.md back to the last saved text, got %q", string(got))
+	}
+	if !strings.Contains(gitOut(t, projectDir, "log", "-n", "2", "--format=%s"), "Saved automatically before restore") {
+		t.Fatal("undo must keep a safety copy of the discarded edit")
+	}
+
+	// 7. Switch to full Git view and back to simple view. Real bug: Git mode
+	// kept auto_save on, so every agent turn committed to the developer's
+	// branch. Git mode never auto-commits, even with auto_save still saved.
 	code, modeOut := gitPost(t, "owner", map[string]any{
 		"workspace_path": externalCommandCrewRoot,
 		"op":             "version_history_settings",
 		"mode":           "git",
-		"auto_save":      false,
 	})
 	if code != http.StatusOK {
 		t.Fatalf("settings switch to git failed: %d %v", code, modeOut)
@@ -195,6 +213,12 @@ func TestVersionHistoryInitSaveRestoreAutoSaveAndModeSwitch(t *testing.T) {
 	vhMode, _ := modeOut["version_history"].(map[string]any)
 	if vhMode["state"] != "git" || vhMode["auto_save"] != false || vhMode["has_history_config"] != true {
 		t.Fatalf("unexpected settings result: %v", vhMode)
+	}
+	headBefore := gitOut(t, projectDir, "rev-parse", "HEAD")
+	writeFile(t, filepath.Join(projectDir, "proposal.md"), "Agent edit in git mode\n")
+	maybeAutoSaveVersionHistory(crewroot.Roots{Files: projectDir, Virtual: externalCommandCrewRoot}, externalCommandCrewRoot)
+	if got := gitOut(t, projectDir, "rev-parse", "HEAD"); got != headBefore {
+		t.Fatalf("git mode must not auto-commit after an agent turn; HEAD moved to %s", got)
 	}
 }
 
@@ -213,12 +237,16 @@ func TestVersionHistoryPrivateOnlineBackup(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	oldToken, oldCreate, oldPush := githubTokenValue, versionHistoryCreateGitHubRepo, workspaceGitDeliveryRunForTest
+	oldToken, oldCreate, oldPush, oldPrivate := githubTokenValue, versionHistoryCreateGitHubRepo, workspaceGitDeliveryRunForTest, versionHistoryGitHubRepoPrivate
 	t.Cleanup(func() {
 		githubTokenValue = oldToken
 		versionHistoryCreateGitHubRepo = oldCreate
 		workspaceGitDeliveryRunForTest = oldPush
+		versionHistoryGitHubRepoPrivate = oldPrivate
 	})
+	versionHistoryGitHubRepoPrivate = func(_ context.Context, _, fullName string) (bool, error) {
+		return fullName != "alex-owner/public-site", nil
+	}
 	githubTokenValue = func(rec *githubAccountRecord) string { return "fixture-vh-token" }
 
 	var createdRepoName string
@@ -264,6 +292,18 @@ func TestVersionHistoryPrivateOnlineBackup(t *testing.T) {
 	if vh["backup_repo"] != "alex-owner/q4-launch-docs" || pending != 0 {
 		t.Fatalf("unexpected backup status: %v", vh)
 	}
+
+	// Real bug: an existing origin was reused as the "private" backup without
+	// checking. A public origin is refused and nothing is pushed.
+	gitOut(t, projectDir, "remote", "set-url", "origin", "https://github.com/alex-owner/public-site.git")
+	code, publicOut := gitPost(t, "owner", map[string]any{
+		"workspace_path": externalCommandCrewRoot,
+		"op":             "version_history_backup_enable",
+	})
+	if code != http.StatusConflict || pushCalls != 1 {
+		t.Fatalf("public origin must be refused without a push: code=%d pushes=%d out=%v", code, pushCalls, publicOut)
+	}
+	gitOut(t, projectDir, "remote", "set-url", "origin", "https://github.com/alex-owner/q4-launch-docs.git")
 
 	// Edit a file and sync directly.
 	writeFile(t, filepath.Join(projectDir, "notes.md"), "Updated note\n")

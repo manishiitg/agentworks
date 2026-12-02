@@ -332,6 +332,11 @@ export const workspaceGitApi = {
     notifyVersionHistoryChanged()
     return response.data as VersionHistoryActionResult
   },
+  async versionHistoryUndoFile(workspacePath: string, file: string): Promise<VersionHistoryActionResult> {
+    const response = await api.post(ENDPOINT, { workspace_path: workspacePath, op: 'version_history_undo_file', files: [file] })
+    notifyVersionHistoryChanged()
+    return response.data as VersionHistoryActionResult
+  },
   async versionHistorySettings(workspacePath: string, patch: { auto_save?: boolean; mode?: 'simple' | 'git'; backup_paused?: boolean }): Promise<VersionHistoryActionResult> {
     const response = await api.post(ENDPOINT, {
       workspace_path: workspacePath,

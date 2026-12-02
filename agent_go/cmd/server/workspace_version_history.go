@@ -60,6 +60,18 @@ func versionHistoryPushWithRetry(ctx context.Context, canonical, realBase string
 	return attempts, err
 }
 
+// Test seam for reading whether an existing GitHub repository is private before
+// it is reused as the online backup.
+var versionHistoryGitHubRepoPrivate = func(ctx context.Context, token, fullName string) (bool, error) {
+	var repo struct {
+		Private bool `json:"private"`
+	}
+	if err := githubJSON(ctx, token, http.MethodGet, "/repos/"+fullName, nil, &repo); err != nil {
+		return false, err
+	}
+	return repo.Private, nil
+}
+
 // Test seam for GitHub API calls when creating private backup repositories.
 var versionHistoryCreateGitHubRepo = func(ctx context.Context, token, name string) (fullName string, private bool, err error) {
 	var created struct {
@@ -337,7 +349,7 @@ func computeVersionHistoryStatus(ctx context.Context, r *http.Request, canonical
 
 	status := versionHistoryStatus{
 		FolderName:       folderName,
-		AutoSave:         cfg.AutoSave,
+		AutoSave:         cfg.AutoSave && cfg.Mode != "git",
 		BackupRepo:       cfg.BackupRepo,
 		BackupPaused:     cfg.BackupPaused,
 		LastBackupAt:     cfg.LastBackupAt,
@@ -376,9 +388,6 @@ func computeVersionHistoryStatus(ctx context.Context, r *http.Request, canonical
 	status.LatestTitle = rootRepo.Commit
 	status.LatestAt = rootRepo.CommitAt
 	status.VersionCount = versionHistoryCommitCount(ctx, realBase)
-	if status.BackupRepo == "" && rootRepo.GitHubRepo != "" {
-		status.BackupRepo = rootRepo.GitHubRepo
-	}
 	if status.BackupRepo != "" {
 		if rootRepo.Upstream == "" {
 			status.BackupPending = status.VersionCount
@@ -539,6 +548,7 @@ func serveVersionHistoryAction(w http.ResponseWriter, r *http.Request, canonical
 				return
 			}
 		}
+		log.Printf("[VERSION_HISTORY] event=init workspace=%s already_repo=%t skipped_large_files=%d outcome=ok", canonical, alreadyRepo, len(skipped))
 		finish(map[string]any{"skipped_large_files": skipped})
 
 	case "version_history_save":
@@ -582,7 +592,11 @@ func serveVersionHistoryAction(w http.ResponseWriter, r *http.Request, canonical
 		extra := map[string]any{"skipped_large_files": skipped}
 		cfg, hasCfg := readVersionHistoryConfig(realBase)
 		if req.Sync && hasCfg && cfg.BackupRepo != "" && !cfg.BackupPaused && workspaceGitDeliveryTokenAllowed(r, canonical) {
-			if target, err := workspaceGitDeliveryResolve(ctx, r, canonical, realBase); err == nil {
+			if target, err := workspaceGitDeliveryResolve(ctx, r, canonical, realBase); err != nil {
+				log.Printf("[VERSION_HISTORY] event=save_sync workspace=%s outcome=failed reason=resolve_failed", canonical)
+				extra["backup_synced"] = false
+				extra["backup_note"] = err.Error()
+			} else {
 				if pushErr := workspaceGitDeliveryPush(ctx, realBase, target); pushErr == nil {
 					cfg.LastBackupAt = time.Now().Unix()
 					_ = writeVersionHistoryConfig(realBase, cfg)
@@ -594,6 +608,17 @@ func serveVersionHistoryAction(w http.ResponseWriter, r *http.Request, canonical
 			}
 		}
 		finish(extra)
+
+	case "version_history_undo_file":
+		// Undo changes to one file = restore it from the latest saved version,
+		// with the same safety copy first, so the undo itself can be undone.
+		head, ok := workspaceGitOutput(ctx, realBase, "rev-parse", "HEAD")
+		if !ok || len(req.Files) != 1 {
+			fail(http.StatusBadRequest, "Choose one file to undo.")
+			return
+		}
+		req.Ref = strings.TrimSpace(head)
+		fallthrough
 
 	case "version_history_restore":
 		if !workspaceGitIsRepo(realBase, realBase) {
@@ -618,15 +643,12 @@ func serveVersionHistoryAction(w http.ResponseWriter, r *http.Request, canonical
 		if len(subject) > 120 {
 			subject = subject[:120]
 		}
-		// Safety checkpoint: always save current unsaved changes first so Restore is 100% undoable.
-		excludeLargeFilesForVersionHistory(realBase, versionHistoryMaxFileBytes)
-		if _, err := workspaceGitRunWrite(ctx, realBase, nil, "add", "-A"); err == nil {
-			if _, diffErr := workspaceGitRunWrite(ctx, realBase, nil, "diff", "--cached", "--quiet"); diffErr != nil {
-				if out, err := workspaceGitRunWrite(ctx, realBase, authorEnv, "commit", "-q", "--no-gpg-sign", "-m", "Saved automatically before restore"); err != nil {
-					fail(http.StatusConflict, firstNonEmptyString(out, "Could not save a safety copy before restoring."))
-					return
-				}
-			}
+		// Safety checkpoint: always save current unsaved changes first so Restore is
+		// undoable. If the safety copy can't be made, nothing is restored.
+		if !versionHistorySafetySave(ctx, realBase, authorEnv, "Saved automatically before restore") {
+			log.Printf("[VERSION_HISTORY] event=restore workspace=%s ref=%s files=%d outcome=refused reason=safety_save_failed", canonical, ref, len(req.Files))
+			fail(http.StatusConflict, "Could not save a safety copy of your current files, so nothing was restored.")
+			return
 		}
 
 		if len(req.Files) > 0 {
@@ -674,6 +696,7 @@ func serveVersionHistoryAction(w http.ResponseWriter, r *http.Request, canonical
 				}
 			}
 		}
+		log.Printf("[VERSION_HISTORY] event=restore workspace=%s ref=%s files=%d outcome=ok", canonical, ref, len(req.Files))
 		finish(nil)
 
 	case "version_history_settings":
@@ -702,6 +725,7 @@ func serveVersionHistoryAction(w http.ResponseWriter, r *http.Request, canonical
 			fail(http.StatusInternalServerError, "Could not save Version history settings.")
 			return
 		}
+		log.Printf("[VERSION_HISTORY] event=settings workspace=%s mode=%s auto_save=%t backup_paused=%t", canonical, cfg.Mode, cfg.AutoSave, cfg.BackupPaused)
 		finish(nil)
 
 	case "version_history_backup_enable":
@@ -737,6 +761,19 @@ func serveVersionHistoryAction(w http.ResponseWriter, r *http.Request, canonical
 		remoteURL, _ := workspaceGitOutput(ctx, realBase, "config", "--get", "remote.origin.url")
 		repoFullName := filesnapshots.GitHubRepo(remoteURL)
 		createdRepo := false
+		if repoFullName != "" {
+			private, privErr := versionHistoryGitHubRepoPrivate(ctx, token, repoFullName)
+			if privErr != nil {
+				log.Printf("[VERSION_HISTORY] event=backup_enable workspace=%s repo=%s created=false outcome=refused reason=privacy_check_failed", canonical, repoFullName)
+				fail(http.StatusConflict, "Could not check that "+repoFullName+" is private. Check that this project's GitHub account can see it, then try again.")
+				return
+			}
+			if !private {
+				log.Printf("[VERSION_HISTORY] event=backup_enable workspace=%s repo=%s created=false outcome=refused reason=existing_origin_public", canonical, repoFullName)
+				fail(http.StatusConflict, "This folder is already linked to "+repoFullName+", which is public. Online backup only uses private repositories.")
+				return
+			}
+		}
 		if repoFullName == "" {
 			slug := versionHistoryRepoSlug(firstNonEmptyString(req.Name, versionHistoryFolderName(canonical, realBase)))
 			fullName, isPrivate, createErr := versionHistoryCreateGitHubRepo(ctx, token, slug)
@@ -863,7 +900,9 @@ func maybeAutoSaveVersionHistory(roots crewroot.Roots, canonical string) {
 		return
 	}
 	cfg, hasCfg := readVersionHistoryConfig(realBase)
-	if !hasCfg || !cfg.AutoSave {
+	// Git mode means the person manages commits themselves (a real developer
+	// repo): never add automatic commits to their branch.
+	if !hasCfg || !cfg.AutoSave || cfg.Mode == "git" {
 		return
 	}
 	if !workspaceGitIsRepo(realBase, realBase) {
@@ -891,10 +930,26 @@ func maybeAutoSaveVersionHistory(roots crewroot.Roots, canonical string) {
 		"GIT_COMMITTER_EMAIL=autosave@agentworks.local",
 	}
 	if out, err := workspaceGitRunWrite(ctx, realBase, env, "commit", "-q", "--no-gpg-sign", "-m", "Auto-saved after agent reply"); err != nil {
-		log.Printf("[VERSION_HISTORY] autosave failed workspace=%s err=%v out=%s", canonical, err, out)
+		log.Printf("[VERSION_HISTORY] event=autosave workspace=%s outcome=failed reason=commit_failed err=%v out=%s", canonical, err, out)
 		return
 	}
 	workspaceGitStatusChanged(realBase)
 	markCrewPanelChangesDirty(canonical)
 	publishCrewPanelPathChanged(canonical)
+}
+
+// versionHistorySafetySave stages everything and commits it when anything
+// changed. It reports false only when the safety copy could not be made.
+func versionHistorySafetySave(ctx context.Context, realBase string, authorEnv []string, msg string) bool {
+	excludeLargeFilesForVersionHistory(realBase, versionHistoryMaxFileBytes)
+	if _, err := workspaceGitRunWrite(ctx, realBase, nil, "add", "-A"); err != nil {
+		return false
+	}
+	if _, diffErr := workspaceGitRunWrite(ctx, realBase, nil, "diff", "--cached", "--quiet"); diffErr == nil {
+		return true
+	}
+	if _, err := workspaceGitRunWrite(ctx, realBase, authorEnv, "commit", "-q", "--no-gpg-sign", "-m", msg); err != nil {
+		return false
+	}
+	return true
 }
