@@ -334,7 +334,13 @@ func forEachProjectOfOwner(ctx context.Context, claims *UserClaims, profile agen
 				return
 			}
 			if projectSkipReason(err) == "no_manifest" {
+				// A leftover folder (no product.json) stays one: log it the first time only, not again every retry
+				// (about 70 such folders re-logged every 10 minutes, #5024).
+				_, seen := missingProjectManifests.Load(projectRoot)
 				missingProjectManifests.Store(projectRoot, time.Now())
+				if seen {
+					continue
+				}
 			}
 			// Listed on every directory poll: a leftover folder (no product.json) logged 130 lines a minute (#5024).
 			logOnChange("crew_list|"+projectRoot, "[CREW_LIST] event=project_skipped root=%q owner=%s reason=%s", projectRoot, ownerID, projectSkipReason(err))

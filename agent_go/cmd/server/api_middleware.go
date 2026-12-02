@@ -158,7 +158,7 @@ func (api *StreamingAPI) apiRequestLogMiddleware(next http.Handler) http.Handler
 		recorder := &statusCapturingResponseWriter{ResponseWriter: w, start: start}
 		route := apiRouteTemplate(r)
 		stream := isAPIStreamRequest(r, route)
-		quiet := isQuietAPIRoute(route) || isQuietAPIPath(r.URL.Path)
+		quiet := isQuietAPIRoute(route) || isQuietAPIPath(r.URL.Path) || isQuietWorkspaceList(r)
 		traceRequest := shouldTraceAPIRequest(r) && !quiet && !stream
 		var inFlight int64
 		if traceRequest {
