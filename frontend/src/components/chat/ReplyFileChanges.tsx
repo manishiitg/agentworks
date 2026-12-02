@@ -156,8 +156,8 @@ function InlineFileDiffs({ reference, groups, tabId, undo }: { reference: ReplyF
     <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 px-1 text-muted-foreground">
       {more > 0 && <span>+ {more} more</span>}
       <button type="button" className="inline-flex items-center gap-1 underline hover:text-foreground" onClick={() => openReplyChanges(reference)}><PanelRight className="h-3 w-3" aria-hidden="true" />Open in Changes</button>
+      {undo}
     </div>
-    {undo}
   </div>
 }
 
@@ -284,10 +284,11 @@ function ScopedFileChanges({ reference, panel, showFiles }: { reference: ReplyFi
     onClick={() => sharedViewer ? setSharedOpen(value => !value) : openReplyChanges(reference)}><GitBranch className="h-3.5 w-3.5 shrink-0" /><span className="truncate">{checkoutText}</span></button>
 
   // Put this turn's files back (with the server's preview of what is skipped); in the panel and under the card's diffs.
-  const undoControls = canEdit ? <>
-        {!reference.checkoutId && checkoutOptions.length > 1 && <select aria-label="Worktree to revert" value={revertCheckoutId} className="mt-3 mr-2 max-w-full rounded border border-border bg-background px-2 py-1 text-xs" onChange={event => { setUndoCheckoutId(event.target.value); setUndo(null) }}>{checkoutOptions.map(group => <option key={group.id} value={group.id}>{group.name}</option>)}</select>}
-        {undo === null && <button type="button" className="mt-3 inline-flex items-center gap-1.5 rounded-md border border-border px-2 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-foreground [&_svg]:h-3.5 [&_svg]:w-3.5" onClick={() => void startUndo()}><Undo2 />Revert these changes</button>}
-        {undo && <div className="mt-2 rounded border border-border p-2 text-xs" role="group" aria-label="Revert these changes">
+  // Under the card's diffs (inline) Revert is a link beside Open in Changes; in the panel it is a button.
+  const undoControlsFor = (inline: boolean) => canEdit ? <>
+        {!reference.checkoutId && checkoutOptions.length > 1 && <select aria-label="Worktree to revert" value={revertCheckoutId} className={`${inline ? '' : 'mt-3 mr-2 '}max-w-full rounded border border-border bg-background px-2 py-1 text-xs`} onChange={event => { setUndoCheckoutId(event.target.value); setUndo(null) }}>{checkoutOptions.map(group => <option key={group.id} value={group.id}>{group.name}</option>)}</select>}
+        {undo === null && <button type="button" className={inline ? 'inline-flex items-center gap-1 underline hover:text-foreground [&_svg]:h-3 [&_svg]:w-3' : 'mt-3 inline-flex items-center gap-1.5 rounded-md border border-border px-2 py-1 text-xs text-muted-foreground hover:bg-muted hover:text-foreground [&_svg]:h-3.5 [&_svg]:w-3.5'} onClick={() => void startUndo()}><Undo2 />Revert these changes</button>}
+        {undo && <div className={`${inline ? 'basis-full text-foreground ' : ''}mt-2 rounded border border-border p-2 text-xs`} role="group" aria-label="Revert these changes">
           {undo.busy && <span>Working…</span>}
           {undo.error && <p role="alert">{undo.error}</p>}
           {undo.done && <p>{undo.done}</p>}
@@ -329,7 +330,7 @@ function ScopedFileChanges({ reference, panel, showFiles }: { reference: ReplyFi
       {actionButtons}
     </div>
     {reviewError && <p role="alert" className="mt-1 text-xs">{reviewError}</p>}
-    {inlineDiffs && diffsOpen && chatTabId && <InlineFileDiffs reference={reference} groups={groups} tabId={chatTabId} undo={undoControls} />}
+    {inlineDiffs && diffsOpen && chatTabId && <InlineFileDiffs reference={reference} groups={groups} tabId={chatTabId} undo={undoControlsFor(true)} />}
     {sharedViewer && sharedOpen && <div className="mt-2 rounded border border-border p-2" aria-label="Reply file names">
       {groups.map(group => <div key={`${group.kind}:${group.root}:${group.branch || ''}`} className="space-y-1">
         <p className="text-muted-foreground">{group.name}</p>
@@ -378,7 +379,7 @@ function ScopedFileChanges({ reference, panel, showFiles }: { reference: ReplyFi
             </div>}
           </div>
         ))}
-        {undoControls}
+        {undoControlsFor(false)}
       </div>}
 
     </section>
