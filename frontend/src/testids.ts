@@ -68,6 +68,11 @@ export const TID = {
   STRANDED_MESSAGE_EDIT: 'stranded-message-edit',
   STRANDED_MESSAGE_REMOVE: 'stranded-message-remove',
   STRANDED_MESSAGE_NOTICE: 'stranded-message-notice',
+  CHAT_TURN_RAIL: 'chat-turn-rail',
+  CHAT_TURN_RAIL_TICK: 'chat-turn-rail-tick',
+  CHAT_TURN_RAIL_OLDER: 'chat-turn-rail-older',
+  CHAT_TURN_RAIL_POPOVER: 'chat-turn-rail-popover',
+  CHAT_TURN_RAIL_SAVE: 'chat-turn-rail-save',
 
   // P3. Project header, agents and Add agent
   BREADCRUMB_PROJECT: 'breadcrumb-project',
