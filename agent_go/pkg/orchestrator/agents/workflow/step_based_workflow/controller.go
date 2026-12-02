@@ -671,45 +671,6 @@ func executionContextForStep(base *ExecutionContext, stepID string) *ExecutionCo
 	return &scoped
 }
 
-// formatValidationResponseForTemplate formats validation response data for inclusion in template variables
-// This makes validation output available to the execution agent via ValidationFeedback template variable
-func (hcpo *StepBasedWorkflowOrchestrator) formatValidationResponseForTemplate(validationResponse *ValidationResponse, context string) string {
-	if validationResponse == nil {
-		return ""
-	}
-
-	var parts []string
-
-	// Add context header
-	if context != "" {
-		parts = append(parts, fmt.Sprintf("## %s", context))
-	}
-
-	// Add reasoning
-	if validationResponse.Reasoning != "" {
-		parts = append(parts, fmt.Sprintf("**Reasoning**: %s", validationResponse.Reasoning))
-	}
-
-	// Add execution status
-	if validationResponse.ExecutionStatus != "" {
-		parts = append(parts, fmt.Sprintf("**Execution Status**: %s", validationResponse.ExecutionStatus))
-	}
-
-	// Add success criteria status
-	parts = append(parts, fmt.Sprintf("**Success Criteria Met**: %v", validationResponse.IsSuccessCriteriaMet))
-
-	// Add feedback items
-	if len(validationResponse.Feedback) > 0 {
-		feedbackParts := []string{"**Feedback**: "}
-		for _, fb := range validationResponse.Feedback {
-			feedbackParts = append(feedbackParts, fmt.Sprintf("- [%s] %s: %s", fb.Severity, fb.Type, fb.Description))
-		}
-		parts = append(parts, strings.Join(feedbackParts, "\n"))
-	}
-
-	return strings.Join(parts, "\n\n")
-}
-
 // conversation history formatting moved to shared.FormatConversationHistory
 
 // SetSelectedRunFolder sets the run folder for the controller (exported for use in server.go chat mode).
