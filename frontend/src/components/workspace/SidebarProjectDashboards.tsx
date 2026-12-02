@@ -45,7 +45,7 @@ export function SidebarProjectDashboards({ projectId }: { projectId: string }) {
       <span className="truncate">Dashboards · {rows.length}</span>
       <ChevronRight aria-hidden="true" className={`ml-auto h-3 w-3 shrink-0 transition-transform ${open ? 'rotate-90' : ''}`} />
     </button>
-    {open && <div role="list" className="ml-2 border-l border-dashed border-border pl-1">
+    {open && <div role="list" className="pl-3">
       {visibleRows.map(row => <button key={row.key} role="listitem" type="button" title={row.title} onClick={() => show(row)} aria-current={current === row.key ? 'page' : undefined} className={`${sidebarAgentRowClass} hover:bg-muted hover:text-foreground ${current === row.key ? 'bg-muted text-foreground' : 'text-muted-foreground'}`}>
         <span className="truncate">{row.title}</span>
       </button>)}
