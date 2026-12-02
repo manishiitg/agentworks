@@ -10,7 +10,9 @@ export default function DiffCode({ text, language, isDark }: { text: string; lan
     style={(isDark ? oneDark : oneLight) as { [key: string]: React.CSSProperties }}
     PreTag="span"
     CodeTag="span"
-    customStyle={{ background: 'transparent', padding: 0, margin: 0, display: 'inline', fontSize: 'inherit', lineHeight: 'inherit' }}
+    // The theme's pre style says white-space: pre; keep the diff's wrapping or a
+    // long line spills into the other column in side-by-side view.
+    customStyle={{ background: 'transparent', padding: 0, margin: 0, display: 'inline', fontSize: 'inherit', lineHeight: 'inherit', whiteSpace: 'pre-wrap', wordBreak: 'normal', overflowWrap: 'anywhere' }}
     codeTagProps={{ style: { background: 'transparent', fontSize: 'inherit', lineHeight: 'inherit', fontFamily: 'inherit' } }}
   >{text}</SyntaxHighlighter>
 }
