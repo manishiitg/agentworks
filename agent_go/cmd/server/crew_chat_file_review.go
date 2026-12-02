@@ -321,6 +321,8 @@ func (api *StreamingAPI) serveChatFileReview(w http.ResponseWriter, r *http.Requ
 	}
 	// A chat's comparison shows only its own files: what other chats changed
 	// while its replies ran stays out (saved on each reply's attribution).
+	var decisions map[string]replyAttribution
+	baseAllow := allow
 	if !project {
 		var rangeIDs []string
 		for _, ref := range history.Replies {
@@ -328,7 +330,8 @@ func (api *StreamingAPI) serveChatFileReview(w http.ResponseWriter, r *http.Requ
 				rangeIDs = append(rangeIDs, ref.ID)
 			}
 		}
-		if others := history.otherChatPaths(rangeIDs); len(others) > 0 {
+		decisions = history.replyFileDecisions(ctx, store, rangeIDs, allow)
+		if others := otherChatPaths(decisions); len(others) > 0 {
 			allow, compareAllow = withoutOtherChats(allow, others), withoutOtherChats(compareAllow, others)
 		}
 	}
@@ -471,6 +474,19 @@ func (api *StreamingAPI) serveChatFileReview(w http.ResponseWriter, r *http.Requ
 				sessionID, id, lookUpPullRequests, totalMS, compareMS, groupsMS, cardMS, len(comparison.Changes), len(groups))
 		}
 		card["note"] = comparison.Note
+		// The card's counts as decided now: a card saved while another chat's
+		// turn was still running is settled once that turn has finished.
+		if a, ok := decisions[id]; ok && a.Rule == replyAttributionRule {
+			totals := reviewSummary(comparison)
+			others := []string{}
+			for _, p := range a.Others {
+				if baseAllow(p) {
+					others = append(others, prefix+p)
+				}
+			}
+			card["summary"] = map[string]any{"files": totals.Files, "added": totals.Added, "removed": totals.Removed}
+			card["attribution"] = map[string]any{"others": others, "others_count": a.OthersCount, "pending": a.Pending}
+		}
 		externalJSON(w, card)
 		return
 	}

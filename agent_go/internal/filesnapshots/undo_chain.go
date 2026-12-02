@@ -15,16 +15,18 @@ import (
 
 // PlanUndoChain previews undoing the replies (ids newest first) without
 // writing. Each file is decided by the newest reply that can act on it.
-func (s Store) PlanUndoChain(ctx context.Context, ids []string, allowRead, allowWrite func(string) bool, checkoutID ...string) (UndoPlan, error) {
+// readFor and writeFor give each reply its own path guards (a reply leaves out
+// files another chat also changed while it ran).
+func (s Store) PlanUndoChain(ctx context.Context, ids []string, readFor, writeFor func(string) func(string) bool, checkoutID ...string) (UndoPlan, error) {
 	return s.undoChain(ctx, ids, func(id string) (UndoPlan, error) {
-		return s.PlanUndo(ctx, id, allowRead, allowWrite, checkoutID...)
+		return s.PlanUndo(ctx, id, readFor(id), writeFor(id), checkoutID...)
 	})
 }
 
 // ApplyUndoChain undoes the replies (ids newest first), one safe step each.
-func (s Store) ApplyUndoChain(ctx context.Context, ids []string, allowRead, allowWrite func(string) bool, checkoutID ...string) (UndoPlan, error) {
+func (s Store) ApplyUndoChain(ctx context.Context, ids []string, readFor, writeFor func(string) func(string) bool, checkoutID ...string) (UndoPlan, error) {
 	return s.undoChain(ctx, ids, func(id string) (UndoPlan, error) {
-		return s.ApplyUndo(ctx, id, allowRead, allowWrite, checkoutID...)
+		return s.ApplyUndo(ctx, id, readFor(id), writeFor(id), checkoutID...)
 	})
 }
 

@@ -4,56 +4,24 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"sort"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/manishiitg/coding-agent-loop/agent_go/internal/filesnapshots"
 )
 
-// A reply's card counts only files its own tool calls named; another chat's
-// edit in the same window stays off the card and out of Revert (owner, 2 Dec).
-func TestReplyFileAttribution(t *testing.T) {
-	texts := []string{`{"command":"cd review-loop-check && cat > prices.py <<eof"}`}
-	for file, want := range map[string]bool{
-		"review-loop-check/prices.py": true,
-		"prices.py":                   true, // a root file is matched by its name alone
-		"deployments/tickets/pulse_platform/plat-872.md": false,
-		"other-repo/prices.py":                           false,
-		"review-loop-check/README.md":                    false,
-	} {
-		if got := namedByTurn(texts, file); got != want {
-			t.Errorf("namedByTurn(%q) = %v, want %v", file, got, want)
-		}
-	}
-	if !namedByTurn([]string{`{"path":"/work/project/_files/notes/plan.md"}`}, "_files/notes/plan.md") {
-		t.Fatal("a full path in a tool call must count")
-	}
-
-	// mine wins: a file this chat named in one reply stays even when another
-	// reply of the range saw it as someone else's.
-	raw := func(mine, others []string) json.RawMessage {
-		b, _ := json.Marshal(map[string]any{"attribution": replyAttribution{Mine: mine, Others: others, OthersCount: len(others)}})
-		return b
-	}
-	h := chatFileReview{replyData: map[string]json.RawMessage{
-		"r1":  raw([]string{"a.go"}, []string{"ticket.md", "b.go"}),
-		"r2":  raw([]string{"b.go"}, nil),
-		"old": json.RawMessage(`{"summary":{}}`),
-	}}
-	others := h.otherChatPaths([]string{"r1", "r2", "old"})
-	if len(others) != 1 || !others["ticket.md"] {
-		t.Fatalf("others = %v, want only ticket.md", others)
-	}
-	if got := h.otherChatPaths([]string{"old"}); len(got) != 0 {
-		t.Fatalf("a card saved before attribution must keep every file: %v", got)
-	}
-	allow := withoutOtherChats(func(string) bool { return true }, others)
-	if allow("ticket.md") || !allow("a.go") {
-		t.Fatal("filter must drop only other chats' files")
-	}
-
-	// Revert, on a real snapshot store: the other chat's file is left as it is.
+// Which files are a reply's own is decided from the saved turns (owner, 2 Dec):
+// with no other chat's turn running at the same time every changed file is
+// this chat's; a file an overlapping turn also changed is kept aside unless
+// this turn's edit tool wrote it; a still-running overlap leaves the reply
+// pending. A Whole chat once showed 190 files because older replies counted
+// everything that changed in the folder.
+func TestReplyFileAttributionByTurnOverlap(t *testing.T) {
 	s := filesnapshots.Store{Root: t.TempDir(), Private: t.TempDir()}
 	write := func(name, body string) {
+		t.Helper()
 		p := filepath.Join(s.Root, name)
 		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 			t.Fatal(err)
@@ -62,43 +30,108 @@ func TestReplyFileAttribution(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	write("review-loop-check/prices.py", "old\n")
-	write("deployments/plat-872.md", "old\n")
-	if _, err := s.Begin(t.Context(), "turn"); err != nil {
-		t.Fatal(err)
+	tick := func() { time.Sleep(10 * time.Millisecond) }
+	begin := func(name string) {
+		t.Helper()
+		if _, err := s.Begin(t.Context(), name); err != nil {
+			t.Fatal(err)
+		}
+		tick()
 	}
-	write("review-loop-check/prices.py", "mine\n")
-	write("deployments/plat-872.md", "theirs\n")
-	r, err := s.Finish(t.Context(), "turn")
+	finish := func(name string) string {
+		t.Helper()
+		tick()
+		r, err := s.Finish(t.Context(), name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tick()
+		return r.ID
+	}
+	all := func(string) bool { return true }
+	sorted := func(list []string) string {
+		list = append([]string{}, list...)
+		sort.Strings(list)
+		return strings.Join(list, ",")
+	}
+	for _, name := range []string{"app/prices.py", "app/notes.md", "deployments/ticket.md", "app/alone.py", "app/later.py"} {
+		write(name, "old\n")
+	}
+
+	// This chat's turn: another chat's turn runs in the middle of it.
+	begin("mine")
+	write("app/prices.py", "mine\n") // before the other turn started
+	begin("theirs")
+	write("deployments/ticket.md", "theirs\n") // the other chat's edit
+	write("app/notes.md", "mine\n")            // ours, by Edit, while both ran
+	theirs := finish("theirs")
+	mine := finish("mine")
+	a, err := decideReplyFiles(t.Context(), s, mine, nil, all, []string{"app/notes.md"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	all := func(string) bool { return true }
-	comparison, err := s.Compare(t.Context(), r.ID, "", all)
-	if err != nil || len(comparison.Changes) != 2 {
-		t.Fatalf("compare: %v %+v", err, comparison.Changes)
+	if sorted(a.Mine) != "app/notes.md,app/prices.py" || sorted(a.Others) != "deployments/ticket.md" || a.Overlaps != 1 || a.Pending {
+		t.Fatalf("overlap: %+v", a)
 	}
-	split := replyAttribution{Mine: []string{}, Others: []string{}}
-	for _, change := range comparison.Changes {
-		if namedByTurn(texts, change.Path) {
-			split.Mine = append(split.Mine, change.Path)
-		} else {
-			split.Others = append(split.Others, change.Path)
-		}
+	// The other chat sees the mirror image: notes.md also changed in its window.
+	if b, _ := decideReplyFiles(t.Context(), s, theirs, nil, all, nil); sorted(b.Mine) != "deployments/ticket.md" || sorted(b.Others) != "app/notes.md" {
+		t.Fatalf("other chat: %+v", b)
 	}
-	if len(split.Mine) != 1 || split.Mine[0] != "review-loop-check/prices.py" || len(split.Others) != 1 || split.Others[0] != "deployments/plat-872.md" {
-		t.Fatalf("split = %+v", split)
+
+	// Alone: every changed file is this chat's, no tool calls needed.
+	begin("alone")
+	write("app/alone.py", "mine\n")
+	alone := finish("alone")
+	if a, _ := decideReplyFiles(t.Context(), s, alone, nil, all, nil); sorted(a.Mine) != "app/alone.py" || a.OthersCount != 0 || a.Overlaps != 0 {
+		t.Fatalf("alone: %+v", a)
 	}
-	h = chatFileReview{replyData: map[string]json.RawMessage{r.ID: raw(split.Mine, split.Others)}}
-	guard := withoutOtherChats(all, h.otherChatPaths([]string{r.ID}))
-	plan, err := s.ApplyUndo(t.Context(), r.ID, guard, guard)
-	if err != nil || len(plan.Restore) != 1 || plan.Restore[0].Path != "review-loop-check/prices.py" {
-		t.Fatalf("undo plan: %v %+v", err, plan)
+
+	// Another chat's turn still running: pending, nothing counted but edit-tool files.
+	begin("running")
+	begin("late")
+	write("app/later.py", "mine\n")
+	late := finish("late")
+	a, _ = decideReplyFiles(t.Context(), s, late, nil, all, nil)
+	if !a.Pending || len(a.Mine) != 0 || sorted(a.Others) != "app/later.py" {
+		t.Fatalf("running overlap: %+v", a)
 	}
-	for name, want := range map[string]string{"review-loop-check/prices.py": "old\n", "deployments/plat-872.md": "theirs\n"} {
-		got, _ := os.ReadFile(filepath.Join(s.Root, name))
-		if string(got) != want {
-			t.Fatalf("%s = %q after revert, want %q", name, got, want)
+	// The chat's own replies never count as overlap.
+	if a, _ := decideReplyFiles(t.Context(), s, late, map[string]bool{filesnapshots.ID("running"): true}, all, nil); a.Pending || sorted(a.Mine) != "app/later.py" {
+		t.Fatalf("own replies: %+v", a)
+	}
+	running := finish("running")
+
+	// On read: a card saved by the old rule (or pending) is decided again; an
+	// undecidable reply is never written by Revert.
+	saved, _ := json.Marshal(map[string]any{"attribution": replyAttribution{Mine: []string{"deployments/ticket.md"}, Others: []string{}, Edited: []string{"app/notes.md"}}})
+	h := chatFileReview{Replies: []chatSnapshotReference{{ID: mine}, {ID: late}, {ID: running}}, replyData: map[string]json.RawMessage{mine: saved}}
+	decisions := h.replyFileDecisions(t.Context(), s, []string{mine, late, "missing"}, all)
+	if got := otherChatPaths(decisions); len(got) != 1 || !got["deployments/ticket.md"] {
+		t.Fatalf("read-time others: %v", got)
+	}
+	if replyWriteGuard(all, decisions["missing"])("app/prices.py") {
+		t.Fatal("Revert must not write for a reply it could not decide")
+	}
+	if guard := replyWriteGuard(all, decisions[mine]); guard("deployments/ticket.md") || !guard("app/prices.py") {
+		t.Fatal("Revert guard must keep only this chat's files")
+	}
+}
+
+// Only an edit tool's own file argument (or apply_patch's files) is exact.
+func TestReplyEditedPaths(t *testing.T) {
+	root := "/work/project"
+	cases := []struct {
+		tool, args string
+		want       string
+	}{
+		{"Edit", `{"file_path":"/work/project/app/prices.py","old_string":"a","new_string":"b"}`, "app/prices.py"},
+		{"Write", `{"file_path":"/elsewhere/x.md","content":"x"}`, ""},
+		{"Bash", `{"command":"echo hi > /work/project/app/prices.py"}`, ""},
+		{"apply_patch", `{"input":"*** Begin Patch\n*** Update File: app/a.go\n@@\n*** Add File: app/b.go\n*** End Patch"}`, "app/a.go,app/b.go"},
+	}
+	for _, c := range cases {
+		if got := strings.Join(editedPaths(c.tool, c.args, root), ","); got != c.want {
+			t.Errorf("%s: got %q, want %q", c.tool, got, c.want)
 		}
 	}
 }
