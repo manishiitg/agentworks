@@ -49,7 +49,7 @@ import { apiTimingPathFor, recordApiTiming, sanitizeApiBody } from '../utils/api
 import { retryUncertainChatSubmission } from './uncertainSubmissionRetry'
 import { retryTurnRunningSubmission } from './turnRunningRetry'
 import { configureChatDeliveryTelemetryTransport } from '../utils/chatDeliveryTelemetry'
-import type { FileTreeVisibility, PresetLLMConfig, AgentQueryRequest, AgentQueryResponse, AgentProfileChatRequest, AgentProfileConversationRequest, AgentProfileConversationResponse, AgentProfileSideChat, AgentProfileChatModel, AgentProfileEffectiveChatModel, ChatAccessMode, ChatContextView, ChatContextPartItem, SharedProjectFileEntry, SharedProjectSummary, CodeAdminAuditEntry, GetEventsResponse, PollingEvent, TerminalEventsResponse, MCPServerConfig, ChatHistoryConversation, ChatHistorySession, ChatHistoryCleanupResult, WorkflowStatusResponse, WorkflowConstantsResponse, WorkflowSelectedOptions, GetActiveSessionsResponse, HeaderSummaryResponse, ReconnectSessionResponse, SessionStatusResponse, SessionExecutionTreeResponse, SessionBackgroundWorkResponse, LLMGuidanceResponse, LLMGuidanceRequest, HumanFeedbackResponse, PendingHumanFeedbackResponse, RunFoldersResponse, RunMetadataModels, CreateRunFolderResponse, VariableGroupsResponse, VariablesManifest, SlackConfigRequest, SlackConfigResponse, SlackConnection, SlackConnectionRequest, SlackConnectionsResponse, SlackUsableBot, SlackUsableBotsResponse, SlackTargetSettings, SlackPlatformBotSettings, SlackBotChannelsResponse, ProjectSlackSelectionResponse, SlackTestResponse, SlackTestReplyResponse, GmailConfigRequest, GmailConfigResponse, GmailConnection, GmailConnectionRequest, GmailConnectionsResponse, GmailOAuthClient, GmailOAuthClientsResponse, GmailAuthStatus, GmailTestResponse, ExecutionLogsResponse, WorkflowCostsResponse, WorkspaceStateResponse, CapabilitiesResponse, ListWorkflowManifestsResponse, GetWorkflowManifestResponse, CreateWorkflowManifestRequest, UpdateWorkflowManifestRequest, DuplicateWorkflowManifestRequest, MigrateWorkflowsResponse, RunningWorkflowInfo, UpdateRunningWorkflowRequest, CostSummary, CostOverview, NotificationPreference, ListTerminalsResponse, TerminalSnapshot, StartRestoredTerminalRequest, StartRestoredTerminalResponse, WorkflowCapabilities, WhatsAppRoute, WhatsAppStatus, WorkFolderGrant, WorkFolderListResponse, WorkFolderAddRequest } from './api-types'
+import type { FileTreeVisibility, PresetLLMConfig, AgentQueryRequest, AgentQueryResponse, AgentProfileChatRequest, AgentProfileConversationRequest, AgentProfileConversationResponse, AgentProfileSideChat, AgentProfileChatModel, AgentProfileEffectiveChatModel, ChatAccessMode, ChatContextView, ChatContextPartItem, SharedProjectFileEntry, SharedProjectSummary, CodeAdminAuditEntry, GetEventsResponse, PollingEvent, TerminalEventsResponse, MCPServerConfig, ChatHistoryConversation, ChatHistorySession, ChatHistoryCleanupResult, WorkflowConstantsResponse, WorkflowSelectedOptions, GetActiveSessionsResponse, HeaderSummaryResponse, ReconnectSessionResponse, SessionStatusResponse, SessionBackgroundWorkResponse, HumanFeedbackResponse, RunFoldersResponse, RunMetadataModels, VariableGroupsResponse, SlackConfigRequest, SlackConfigResponse, SlackConnection, SlackConnectionRequest, SlackConnectionsResponse, SlackUsableBot, SlackUsableBotsResponse, SlackTargetSettings, SlackPlatformBotSettings, SlackBotChannelsResponse, ProjectSlackSelectionResponse, SlackTestResponse, SlackTestReplyResponse, GmailConfigRequest, GmailConfigResponse, GmailConnection, GmailConnectionRequest, GmailConnectionsResponse, GmailOAuthClient, GmailOAuthClientsResponse, GmailAuthStatus, GmailTestResponse, ExecutionLogsResponse, WorkflowCostsResponse, WorkspaceStateResponse, CapabilitiesResponse, ListWorkflowManifestsResponse, GetWorkflowManifestResponse, CreateWorkflowManifestRequest, UpdateWorkflowManifestRequest, DuplicateWorkflowManifestRequest, RunningWorkflowInfo, CostSummary, CostOverview, NotificationPreference, ListTerminalsResponse, TerminalSnapshot, StartRestoredTerminalRequest, StartRestoredTerminalResponse, WorkflowCapabilities, WhatsAppRoute, WhatsAppStatus, WorkFolderGrant, WorkFolderListResponse, WorkFolderAddRequest } from './api-types'
 
 // Re-export types for other components to use
 export type {
@@ -68,16 +68,12 @@ export type {
   GetSessionEventsResponse,
   CreateChatSessionRequest,
   UpdateChatSessionRequest,
-  WorkflowStatusResponse,
   WorkflowConstantsResponse,
   GetActiveSessionsResponse,
   ReconnectSessionResponse,
   SessionStatusResponse,
-  SessionExecutionTreeResponse,
-  LLMGuidanceResponse,
   HumanFeedbackResponse,
   RunFoldersResponse,
-  CreateRunFolderResponse,
   ExecutionLogsResponse,
   StepExecutionLogs,
   ValidationLog,
@@ -740,13 +736,6 @@ workspaceApi.interceptors.response.use(
 
 const coalesceRuntimeRead = createRequestCoalescer()
 const RUNTIME_READ_TIMEOUT_MS = 15_000
-// coalesceRuntimeRead only de-dupes truly concurrent calls (the in-flight
-// entry is removed the instant the request settles); it does nothing for
-// calls made moments apart, e.g. one per workflow switch. This short TTL
-// cache covers that gap. 15s comfortably clears every known caller's own
-// staleness tolerance (the least tolerant re-checks every 60s).
-let runningWorkflowsCache: { data: { running: RunningWorkflowInfo[] }; timestamp: number } | null = null
-const RUNNING_WORKFLOWS_CACHE_TTL_MS = 15_000
 // /api/terminals is intentionally disabled outside developer runtime
 // diagnostics. Remember that capability result so normal product surfaces do
 // not keep polling a route that is unavailable by design.
@@ -1211,11 +1200,6 @@ export const agentApi = {
     return (await api.get('/api/workflow/step-inspections', { params })).data
   },
 
-  getSessionExecutionTree: async (sessionId: string, workspacePath?: string): Promise<SessionExecutionTreeResponse> => {
-    const response = await api.get(`/api/sessions/${encodeURIComponent(sessionId)}/execution-tree`, { timeout: RUNTIME_READ_TIMEOUT_MS, params: workspacePath ? { workspace_path: workspacePath } : undefined })
-    return response.data
-  },
-
   // Start a new agent query
   getQueuedMessages: async (sessionId: string): Promise<import('../../shared/session/types').PendingQueuedMessage[]> => {
     return (await agentApi.getChatQueueState(sessionId)).messages
@@ -1630,16 +1614,6 @@ export const agentApi = {
     }
   },
 
-  // LLM Guidance Management
-  // Set LLM guidance for a session
-  setLLMGuidance: async (sessionId: string, guidance: string): Promise<LLMGuidanceResponse> => {
-    const body: LLMGuidanceRequest = { session_id: sessionId, guidance }
-    const response = await api.post(`/api/sessions/${sessionId}/llm-guidance`, body, {
-      headers: { 'X-Session-ID': sessionId }
-    })
-    return response.data
-  },
-
   // Send a tmux control key (e.g. "Escape", "Enter", "Up", "Down") to a running coding-agent session.
   // Only valid when the provider transport supports live input (claude-code,
   // codex-cli, cursor-cli). Used to route ESC keystrokes to the
@@ -1678,11 +1652,6 @@ export const agentApi = {
       unique_id: uniqueId,
       response: response
     })
-    return apiResponse.data
-  },
-
-  getPendingHumanFeedback: async (): Promise<PendingHumanFeedbackResponse> => {
-    const apiResponse = await api.get('/api/human-feedback/pending', { timeout: 10000 })
     return apiResponse.data
   },
 
@@ -2263,24 +2232,6 @@ export const agentApi = {
     return response.data
   },
 
-  listRunningWorkflows: async (forceRefresh = false): Promise<{ running: RunningWorkflowInfo[] }> => {
-    const now = Date.now()
-    if (!forceRefresh && runningWorkflowsCache && (now - runningWorkflowsCache.timestamp) < RUNNING_WORKFLOWS_CACHE_TTL_MS) {
-      return runningWorkflowsCache.data
-    }
-    const data = await coalesceRuntimeRead('running-workflows', async () => {
-      const response = await api.get('/api/workflow/running', { timeout: RUNTIME_READ_TIMEOUT_MS })
-      return response.data
-    })
-    runningWorkflowsCache = { data, timestamp: now }
-    return data
-  },
-
-  updateRunningWorkflow: async (sessionId: string, patch: UpdateRunningWorkflowRequest): Promise<RunningWorkflowInfo> => {
-    const response = await api.patch(`/api/workflow/running/${sessionId}`, patch)
-    return response.data
-  },
-
   // Global cost ledger summary (date + model aggregation).
   getCostSummary: async (from?: string, to?: string, signal?: AbortSignal): Promise<CostSummary> => {
     const params: Record<string, string> = {}
@@ -2300,15 +2251,6 @@ export const agentApi = {
   },
 
   // Workflow API
-  // executeWorkflow removed - now using normal agent execution flow
-
-  getWorkflowStatus: async (presetQueryId: string): Promise<WorkflowStatusResponse> => {
-    return dedupedGet(`workflow-status:${presetQueryId}`, async () => {
-      const response = await api.get(`/api/workflow/status?preset_query_id=${encodeURIComponent(presetQueryId)}`)
-      return response.data
-    })
-  },
-
   updateWorkflow: async (presetQueryId: string, workflowStatus?: string, selectedOptions?: WorkflowSelectedOptions | null, stepId?: string) => {
     const body: { preset_query_id: string; workflow_status?: string; selected_options?: WorkflowSelectedOptions | null; step_id?: string } = {
       preset_query_id: presetQueryId
@@ -2345,27 +2287,11 @@ export const agentApi = {
     })
   },
 
-  // Create a new run folder (iteration)
-  createRunFolder: async (workspacePath: string, triggeredBy?: string): Promise<CreateRunFolderResponse> => {
-    const params: Record<string, string> = { workspace_path: workspacePath }
-    if (triggeredBy) params.triggered_by = triggeredBy
-    const response = await api.post('/api/workflow/run-folder', null, { params })
-    return response.data
-  },
-
   // Get active workflow executions (from backend in-memory registry)
   getActiveExecutions: async (workspacePath?: string): Promise<{ executions: import('./api-types').ActiveWorkflowExecution[] }> => {
     const params: Record<string, string> = {}
     if (workspacePath) params.workspace_path = workspacePath
     const response = await api.get('/api/workflow/active-executions', { params })
-    return response.data
-  },
-
-  // Delete a run folder (iteration)
-  deleteRunFolder: async (workspacePath: string, runFolder: string): Promise<{ success: boolean; message: string }> => {
-    const response = await api.delete('/api/workflow/run-folder', {
-      params: { workspace_path: workspacePath, run_folder: runFolder }
-    })
     return response.data
   },
 
@@ -2377,27 +2303,9 @@ export const agentApi = {
     return response.data
   },
 
-  // Update variable groups in variables.json
-  updateVariableGroups: async (workspacePath: string, manifest: VariablesManifest): Promise<{ success: boolean; message: string }> => {
-    const response = await api.put('/api/workflow/variable-groups', manifest, {
-      params: { workspace_path: workspacePath }
-    })
-    return response.data
-  },
-
   // Get execution logs for a workflow run (steps, validations, etc.)
   getExecutionLogs: async (workspacePath: string, runFolder: string): Promise<ExecutionLogsResponse> => {
     const response = await api.get('/api/workflow/logs', {
-      params: { workspace_path: workspacePath, run_folder: runFolder }
-    })
-    return response.data
-  },
-
-  // Webhook bodies are loaded only when the user opens the payload panel.
-  // Keeping them out of getExecutionLogs avoids re-downloading a potentially
-  // large request body on every live-log polling interval.
-  getExecutionWebhookPayload: async (workspacePath: string, runFolder: string): Promise<{ success: boolean; run_id: string; raw_payload: string }> => {
-    const response = await api.get('/api/workflow/logs/webhook-payload', {
       params: { workspace_path: workspacePath, run_folder: runFolder }
     })
     return response.data
@@ -2431,20 +2339,6 @@ export const agentApi = {
     })
   },
 
-  // Get content of a specific log file
-  // Returns string content (may be JSON that needs parsing)
-  getLogFile: async (filePath: string): Promise<string | Record<string, unknown>> => {
-    const response = await api.get('/api/workflow/logs/file', {
-      params: { file_path: filePath }
-    })
-    return response.data
-  },
-
-  getBuilderDoc: async (workspacePath: string, doc: 'soul' | 'card-health' | 'card-progress' | 'card-cost'): Promise<{ success: boolean; doc: string; path: string; exists: boolean; content: string; error?: string }> => {
-    const response = await api.get('/api/workflow/builder-doc', { params: { workspace_path: workspacePath, doc } })
-    return response.data
-  },
-
   // *** NEW CONSOLIDATED API ***
   // Load all workspace state in a single API call (run folders, variables, phases, progress)
   // This replaces multiple individual API calls (getRunFolders, getVariableGroups, constants, progress)
@@ -2456,33 +2350,6 @@ export const agentApi = {
     }
     const response = await api.get('/api/workspace/state', { params })
     return response.data
-  },
-
-  // Lightweight workflow summaries for dashboard pages (single call for all workflows)
-  getWorkflowsSummary: async (workspacePaths: string[]): Promise<{
-    success: boolean
-    workflows: Array<{
-      workspace_path: string
-      total_runs: number
-      latest_run: {
-        folder: string
-        status: string
-        created_at?: string
-        completed_at?: string
-        completed_steps: number
-        total_steps: number
-      } | null
-      is_running: boolean
-      active_run_folder?: string
-    }>
-  }> => {
-    const keyPaths = workspacePaths.join(',')
-    return dedupedGet(`workflows-summary:${keyPaths}`, async () => {
-      const response = await api.get('/api/workflows/summary', {
-        params: { workspace_paths: keyPaths }
-      })
-      return response.data
-    })
   },
 
   // --- Workflow Manifest API (file-backed workflow definitions) ---
@@ -2538,11 +2405,6 @@ export const agentApi = {
   duplicateWorkflowManifest: async (request: DuplicateWorkflowManifestRequest) => {
     invalidateDedupedGet('workflow-manifests')
     const response = await api.post('/api/workflows/manifest/duplicate', request)
-    return response.data
-  },
-
-  migrateWorkflowsToManifests: async (overwrite: boolean = false): Promise<MigrateWorkflowsResponse> => {
-    const response = await api.post(`/api/workflows/migrate?overwrite=${overwrite}`)
     return response.data
   },
 
@@ -2887,14 +2749,6 @@ export interface WorkflowUserPermissionsResponse {
 
 // --- Workflow manifest API ---
 export const workflowManifestApi = {
-  getKnowledgebaseSources: async (workspacePath: string): Promise<{success: boolean; sources: import('./api-types').KnowledgebaseSourceStatus[]}> => {
-    const response = await api.get('/api/workflows/knowledgebase-sources', {params: {workspace_path: workspacePath}})
-    return response.data
-  },
-  readKnowledgebaseSource: async (workspacePath: string, alias: string, path: string): Promise<{success: boolean; content: string}> => {
-    const response = await api.get('/api/workflows/knowledgebase-sources', {params: {workspace_path: workspacePath, alias, path}})
-    return response.data
-  },
   listWorkflowManifests: async (): Promise<ListWorkflowManifestsResponse> => {
     // Same key as agentApi.listWorkflowManifests: one request on page open.
     return dedupedGet('workflow-manifests', async () => {

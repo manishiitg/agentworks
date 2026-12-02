@@ -24,7 +24,6 @@ import { ExecutionStrategy } from '../services/api-types'
 import { agentApi } from '../services/api'
 import { useGlobalPresetStore } from './useGlobalPresetStore'
 import { resolveGroupFolderPath } from '../utils/workflowUtils'
-import { normalizeRunFolder } from '../utils/workflowStateNormalization'
 import { getRawActiveWorkspaceId, getWorkspaceScopedStorageKey } from './useWorkspaceConnectionStore'
 import {
   getWorkspaceView,
@@ -150,10 +149,6 @@ function readWorkflowWorkspaceView(presetId: string): WorkflowWorkspaceView {
   })
 }
 
-export function hasSavedWorkflowWorkspaceView(presetId: string): boolean {
-  return readWorkflowWorkspaceView(presetId) !== null
-}
-
 function persistWorkflowUIStateForPreset(
   presetId: string | null,
   patch: PersistedWorkflowUIState,
@@ -189,13 +184,10 @@ export interface RunFolder {
 // Per-preset workflow state — isolated so switching presets doesn't cross-contaminate
 export interface PresetWorkflowState {
   selectedRunFolder: string | null
-  activePhase: string | null
   showChatArea: boolean
   showWorkspacePane: boolean
-  chatAreaExpanded: boolean
   workflowWorkspaceView: WorkflowWorkspaceView
   focusedPane: FocusedPane
-  activeWorkflowTabId: string | null
   selectedGroupIds: string[]
   currentRunningGroupId: string | null
 }
@@ -203,17 +195,10 @@ export interface PresetWorkflowState {
 function createDefaultPresetState(): PresetWorkflowState {
   return {
     selectedRunFolder: null,
-    activePhase: null,
-    // First open shows BOTH the chat column and the preview canvas, with the
-    // preview (report/plan) focused at ~75%. focus-follows-click swaps which
-    // side gets 75% (see WorkflowLayout). showWorkspacePane true so the canvas
-    // pane renders alongside chat rather than being hidden.
     showChatArea: true,
     showWorkspacePane: true,
-    chatAreaExpanded: true,
     workflowWorkspaceView: null,
     focusedPane: 'preview',
-    activeWorkflowTabId: null,
     selectedGroupIds: [],
     currentRunningGroupId: null,
   }
@@ -223,13 +208,10 @@ function createDefaultPresetState(): PresetWorkflowState {
 function snapshotPresetState(state: WorkflowStore): PresetWorkflowState {
   return {
     selectedRunFolder: state.selectedRunFolder,
-    activePhase: state.activePhase,
     showChatArea: state.showChatArea,
     showWorkspacePane: state.showWorkspacePane,
-    chatAreaExpanded: state.chatAreaExpanded,
     workflowWorkspaceView: state.workflowWorkspaceView,
     focusedPane: state.focusedPane,
-    activeWorkflowTabId: state.activeWorkflowTabId,
     selectedGroupIds: state.selectedGroupIds,
     currentRunningGroupId: state.currentRunningGroupId,
   }
@@ -248,11 +230,7 @@ interface WorkflowStore {
   // Run folder management
   runFolders: RunFolder[]
   selectedRunFolder: string | null // Folder name or null
-  isLoadingRunFolders: boolean
 
-  // Execution options
-  saveValidationResponses: boolean  // If true, save validation responses to workspace validation folder
-  disableShellExecAccess: boolean  // If true, disable all execute_shell_command tool access globally
   // Variables manifest (for batch execution with multiple groups)
   variablesManifest: VariablesManifest | null
 
@@ -269,13 +247,9 @@ interface WorkflowStore {
   currentRunningGroupId: string | null
 
   // UI state
-  activePhase: string | null // Currently running phase
   showChatArea: boolean
   showWorkspacePane: boolean
-  chatAreaExpanded: boolean
   workflowWorkspaceView: WorkflowWorkspaceView
-  /** Bumped by refreshWorkspaceView; the view host remounts the open view on change. Transient, not per preset. */
-  workspaceViewRefreshToken: number
   /** What to focus inside the open view — a report tab, a plan step, a file path.
    * The token lets the same target fire twice. Views that cannot focus ignore it. */
   workspaceViewTarget: { view: WorkspaceViewId | 'memory'; target: string; token: number } | null
@@ -284,54 +258,34 @@ interface WorkflowStore {
   // is null, and returns to when leaving Files. Recorded by openWorkspaceView.
   lastCanvasView: CanvasViewId
 
-  // Active workflow tab id (remembered across preset switches)
-  activeWorkflowTabId: string | null
-
   // === WORKFLOW MODE STATE ===
   workflowMode: 'plan'
   workshopMode: WorkshopMode
   workshopModeByPreset: Record<string, WorkshopMode>
   setWorkshopMode: (mode: WorkshopMode) => void
 
-  // Global step override (from step_override.json - applies to all steps)
-
   // === ACTIONS ===
   // Constants
   loadPhases: () => Promise<void>
   setPhases: (phases: WorkflowPhase[]) => void
-  getPhaseById: (id: string) => WorkflowPhase | undefined
   getDefaultPhase: () => string
 
   // Run folders
-  loadRunFolders: (workspacePath: string) => Promise<void>
   setRunFolders: (folders: RunFolder[]) => void
-  setSelectedRunFolder: (folder: string | null) => void
 
   // Execution options
   buildExecutionOptions: () => ExecutionOptions
-  setSaveValidationResponses: () => void
-  setDisableShellExecAccess: (enabled: boolean) => void
 
   // Variables manifest
   setVariablesManifest: (manifest: VariablesManifest | null) => void
 
-  // Selected group IDs
-  toggleGroupSelection: (groupName: string) => void
-  setSelectedGroupIds: (groupNames: string[]) => void
-  clearSelectedGroupIds: () => void
   // Restore selection state from localStorage (called after API load completes)
   restoreSelectionFromLocalStorage: () => void
 
-  // Current running group
-  setCurrentRunningGroupId: (groupName: string | null) => void
-
   // UI
-  setActivePhase: (phase: string | null) => void
   setShowChatArea: (show: boolean) => void
   setShowWorkspacePane: (show: boolean) => void
-  setChatAreaExpanded: (expanded: boolean) => void
   setFocusedPane: (pane: FocusedPane) => void
-  setWorkflowWorkspaceView: (view: WorkflowWorkspaceView) => void
   /** Show the workspace pane on `view` -- the one way to navigate the pane
    * (toolbar buttons, chat file links, jump-to-plan). Records Plan/Report as
    * `lastCanvasView` and un-minimizes the workspace for Files. */
@@ -345,19 +299,14 @@ interface WorkflowStore {
   setWorkflowMode: (mode: 'plan') => void
 
   // Persistence (localStorage)
-  loadSavedSettings: (presetId: string) => void
   saveSettings: () => void
   // Switch to a new preset - resets context and loads settings in one update
   switchToPreset: (presetId: string) => void
-
-  // Reset
-  resetExecutionState: () => void
 }
 
 export const useWorkflowStore = create<WorkflowStore>()(
     (set, get) => ({
       // === Initial State ===
-      workspaceViewRefreshToken: 0,
       workspaceViewTarget: null,
       // Constants
       phases: [],
@@ -390,12 +339,6 @@ export const useWorkflowStore = create<WorkflowStore>()(
         }
         return null
       })(),
-      isLoadingRunFolders: false,
-
-      // Save validation responses to workspace (always enabled, not persisted)
-      saveValidationResponses: true,
-      // Disable shell exec access (defaults to false, not persisted)
-      disableShellExecAccess: false,
 
       // Variables manifest
       variablesManifest: null,
@@ -443,10 +386,8 @@ export const useWorkflowStore = create<WorkflowStore>()(
       })(),
 
       // UI state
-      activePhase: null,
       showChatArea: false,
       showWorkspacePane: false,
-      chatAreaExpanded: true,
       workflowWorkspaceView: null,
       focusedPane: 'preview',
       // Seeded once from the legacy global canvas-view key; per-preset restore
@@ -458,8 +399,6 @@ export const useWorkflowStore = create<WorkflowStore>()(
           return 'report'
         }
       })(),
-
-      activeWorkflowTabId: null,
 
       // === Workflow Mode State ===
       workflowMode: 'plan',
@@ -556,130 +495,13 @@ export const useWorkflowStore = create<WorkflowStore>()(
         })
       },
 
-      getPhaseById: (id: string) => {
-        return get().phases.find(p => p.id === id)
-      },
-
       getDefaultPhase: () => {
         const phases = get().phases
         return phases.length > 0 ? phases[0].id : 'planning'
       },
 
-      // Load run folders for a workspace
-      loadRunFolders: async (workspacePath: string) => {
-        if (!workspacePath) {
-          set({ runFolders: [] })
-          return
-        }
-
-        set({ isLoadingRunFolders: true })
-
-        try {
-          const response = await agentApi.getRunFolders(workspacePath)
-
-          if (!response) {
-            set({ runFolders: [], isLoadingRunFolders: false })
-            return
-          }
-
-          let folders = response.folders
-          if (folders === null || folders === undefined) {
-            folders = []
-          }
-
-          if (!Array.isArray(folders)) {
-            set({ runFolders: [], isLoadingRunFolders: false })
-            return
-          }
-
-          // The server owns ordering and the default; folders are reusable slots.
-          const sorted = folders
-          set({ runFolders: sorted, isLoadingRunFolders: false })
-          const defaultRunFolder = response.default_run_folder || null
-
-          // Auto-select iteration-0 by default if no selection exists
-          const currentSelection = get().selectedRunFolder
-          if (!currentSelection && defaultRunFolder) {
-            set({ selectedRunFolder: defaultRunFolder })
-            try {
-              setWorkflowStorageItem(SELECTED_RUN_FOLDER_KEY, defaultRunFolder)
-            } catch { /* ignore */ }
-          }
-
-          // Validate current selection
-          if (currentSelection && !sorted.some(f => f.name === currentSelection)) {
-            // Check if the selection looks like a valid iteration folder (e.g., "iteration-3")
-            // This handles the case where a folder was just created but hasn't appeared in the list yet
-            const isValidIterationPattern = /^iteration-\d+/.test(currentSelection)
-
-            if (isValidIterationPattern) {
-              // Preserve the selection even if not in list yet (it was likely just created)
-              // The folder should appear in the next refresh
-            } else {
-              // Saved folder no longer exists and doesn't match iteration pattern, default to
-              // iteration-0 when present so the builder/workspace consistently anchors there.
-              const newSelection = defaultRunFolder
-              set({ selectedRunFolder: newSelection })
-
-              // Persist to localStorage
-              try {
-                if (newSelection) {
-                  setWorkflowStorageItem(SELECTED_RUN_FOLDER_KEY, newSelection)
-                } else {
-                  removeWorkflowStorageItem(SELECTED_RUN_FOLDER_KEY)
-                }
-              } catch (error) {
-                console.error('[WorkflowStore] Failed to save selectedRunFolder to localStorage:', error)
-              }
-            }
-          }
-        } catch (error) {
-          console.error('[WorkflowStore] Failed to load run folders:', error)
-          set({ runFolders: [], isLoadingRunFolders: false })
-        }
-      },
-
       setRunFolders: (folders: RunFolder[]) => {
         set({ runFolders: folders })
-      },
-
-      setSelectedRunFolder: (folder: string | null) => {
-        // Use normalization utility to validate folder path
-        const state = get()
-        const normalized = normalizeRunFolder(folder, state.variablesManifest)
-        set({ selectedRunFolder: normalized })
-
-        // Persist to localStorage - update combined format AND separate key
-        // Note: startPoint is NOT persisted - it's calculated from progress
-        try {
-          // Update combined format
-          const existingData = getWorkflowStorageItem(SELECTED_GROUP_IDS_KEY)
-          if (existingData) {
-            const parsed = JSON.parse(existingData)
-            if (parsed && typeof parsed === 'object') {
-              parsed.runFolder = normalized
-              setWorkflowStorageItem(SELECTED_GROUP_IDS_KEY, JSON.stringify(parsed))
-            }
-          } else if (normalized) {
-            // Create new combined format if it doesn't exist
-            const persistData = {
-              groupIds: state.selectedGroupIds,
-              runFolder: normalized,
-              // eslint-disable-next-line @typescript-eslint/no-explicit-any
-              presetId: (state as any)._currentPresetId
-            }
-            setWorkflowStorageItem(SELECTED_GROUP_IDS_KEY, JSON.stringify(persistData))
-          }
-
-          // Also update separate key for backward compatibility
-          if (normalized) {
-            setWorkflowStorageItem(SELECTED_RUN_FOLDER_KEY, normalized)
-          } else {
-            removeWorkflowStorageItem(SELECTED_RUN_FOLDER_KEY)
-          }
-        } catch (error) {
-          console.error('[WorkflowStore] Failed to save selectedRunFolder to localStorage:', error)
-        }
       },
 
       // Build execution options from current state
@@ -705,10 +527,8 @@ export const useWorkflowStore = create<WorkflowStore>()(
             const presetId = useGlobalPresetStore.getState().activePresetIds.workflow
             return (presetId && state.workshopModeByPreset[presetId]) || state.workshopMode
           })(),
+          save_validation_responses: true,
         }
-
-        // Include save validation responses flag (always send to ensure backend knows user preference)
-        options.save_validation_responses = state.saveValidationResponses
 
         // A saved set fills inputs for one invocation. Omission uses defaults.
         if (state.selectedGroupIds.length === 1) {
@@ -724,79 +544,9 @@ export const useWorkflowStore = create<WorkflowStore>()(
 
         return options
       },
-      
-      setSaveValidationResponses: () => {
-        set({ saveValidationResponses: true })
-        // No longer persisted to localStorage
-      },
-      
-      setDisableShellExecAccess: (enabled: boolean) => {
-        set({ disableShellExecAccess: enabled })
-        // No longer persisted to localStorage
-      },
-      
 
       setVariablesManifest: (manifest: VariablesManifest | null) => {
         set({ variablesManifest: manifest })
-      },
-
-      // Toggle group selection (add if not selected, remove if selected)
-      toggleGroupSelection: (groupName: string) => {
-        const state = get()
-        const currentIds = state.selectedGroupIds
-        const isSelected = currentIds.includes(groupName)
-
-        const newIds = isSelected
-          ? currentIds.filter(id => id !== groupName)
-          : [...currentIds, groupName]
-
-        set({ selectedGroupIds: newIds })
-
-        // Persist to localStorage - save groupIds, runFolder, AND presetId
-        // Note: startPoint is NOT persisted - it's calculated from progress
-        try {
-          const persistData = {
-            groupIds: newIds,
-            runFolder: state.selectedRunFolder,
-            // eslint-disable-next-line @typescript-eslint/no-explicit-any
-            presetId: (state as any)._currentPresetId
-          }
-          setWorkflowStorageItem(SELECTED_GROUP_IDS_KEY, JSON.stringify(persistData))
-        } catch (error) {
-          console.error('[WorkflowStore] Failed to persist group selection:', error)
-        }
-      },
-
-      // Set selected group IDs directly
-      setSelectedGroupIds: (groupNames: string[]) => {
-        const state = get()
-        set({ selectedGroupIds: groupNames })
-
-        // Persist to localStorage - save groupIds, runFolder, AND presetId
-        // Note: startPoint is NOT persisted - it's calculated from progress
-        try {
-          const persistData = {
-            groupIds: groupNames,
-            runFolder: state.selectedRunFolder,
-            // eslint-disable-next-line @typescript-eslint/no-explicit-any
-            presetId: (state as any)._currentPresetId
-          }
-          setWorkflowStorageItem(SELECTED_GROUP_IDS_KEY, JSON.stringify(persistData))
-        } catch (error) {
-          console.error('[WorkflowStore] Failed to persist group selection:', error)
-        }
-      },
-
-      // Clear all selected group IDs
-      clearSelectedGroupIds: () => {
-        set({ selectedGroupIds: [] })
-
-        // Clear from localStorage
-        try {
-          removeWorkflowStorageItem(SELECTED_GROUP_IDS_KEY)
-        } catch (error) {
-          console.error('[WorkflowStore] Failed to clear group selection:', error)
-        }
       },
 
       // Restore selection state from localStorage (called after API load completes)
@@ -863,25 +613,6 @@ export const useWorkflowStore = create<WorkflowStore>()(
         }
       },
 
-      setCurrentRunningGroupId: (groupName: string | null) => {
-        set({ currentRunningGroupId: groupName })
-
-        // Persist to localStorage
-        try {
-          if (groupName) {
-            setWorkflowStorageItem(CURRENT_RUNNING_GROUP_ID_KEY, groupName)
-          } else {
-            removeWorkflowStorageItem(CURRENT_RUNNING_GROUP_ID_KEY)
-          }
-        } catch (error) {
-          console.error('[WorkflowStore] Failed to save currentRunningGroupId to localStorage:', error)
-        }
-      },
-
-      setActivePhase: (phase: string | null) => {
-        set({ activePhase: phase })
-      },
-
       setShowChatArea: (show: boolean) => {
         const presetId = useGlobalPresetStore.getState().activePresetIds.workflow ?? get()._currentPresetId
         const currentWorkspacePane = get().showWorkspacePane
@@ -892,7 +623,6 @@ export const useWorkflowStore = create<WorkflowStore>()(
         set(state => ({
           showChatArea: show,
           showWorkspacePane: state.showWorkspacePane,
-          chatAreaExpanded: show ? true : state.chatAreaExpanded
         }))
       },
 
@@ -912,17 +642,6 @@ export const useWorkflowStore = create<WorkflowStore>()(
         set({ focusedPane: pane })
       },
 
-      setChatAreaExpanded: (expanded: boolean) => {
-        set({ chatAreaExpanded: expanded })
-      },
-
-      setWorkflowWorkspaceView: (view: WorkflowWorkspaceView) => {
-        const normalizedView = normalizeWorkflowWorkspaceView(view)
-        const presetId = useGlobalPresetStore.getState().activePresetIds.workflow ?? get()._currentPresetId
-        persistWorkflowUIStateForPreset(presetId ?? null, { workflowWorkspaceView: normalizedView })
-        set({ workflowWorkspaceView: normalizedView })
-      },
-
       openWorkspaceView: (view: WorkspaceViewId, target?: string) => {
         const automationTarget = view === 'schedules'
           ? 'schedules'
@@ -936,12 +655,14 @@ export const useWorkflowStore = create<WorkflowStore>()(
           useWorkspaceViewTargetStore.getState().setWorkspaceViewTarget(resolvedView, resolvedTarget)
           set({ workspaceViewTarget: useWorkspaceViewTargetStore.getState().workspaceViewTarget })
         }
+        const presetId = useGlobalPresetStore.getState().activePresetIds.workflow ?? get()._currentPresetId
         if (kind === 'preview' && isCanvasView(resolvedView)) {
-          const presetId = useGlobalPresetStore.getState().activePresetIds.workflow ?? get()._currentPresetId
           persistWorkflowUIStateForPreset(presetId ?? null, { lastCanvasView: resolvedView })
           set({ lastCanvasView: resolvedView })
         }
-        get().setWorkflowWorkspaceView(resolvedView)
+        const normalizedView = normalizeWorkflowWorkspaceView(resolvedView)
+        persistWorkflowUIStateForPreset(presetId ?? null, { workflowWorkspaceView: normalizedView })
+        set({ workflowWorkspaceView: normalizedView })
         get().setShowWorkspacePane(true)
         // Narrow workflow layouts show one content pane at a time. Selecting
         // any workspace destination should reveal that pane; md+ ignores this
@@ -956,7 +677,6 @@ export const useWorkflowStore = create<WorkflowStore>()(
           useWorkspaceViewTargetStore.getState().setWorkspaceViewTarget(view, target.trim())
           set({ workspaceViewTarget: useWorkspaceViewTargetStore.getState().workspaceViewTarget })
         }
-        set(state => ({ workspaceViewRefreshToken: state.workspaceViewRefreshToken + 1 }))
         // The report view keeps its HTML in its own state and listens for this.
         window.dispatchEvent(new Event(WORKFLOW_REPORT_REFRESH_EVENT))
       },
@@ -989,80 +709,6 @@ export const useWorkflowStore = create<WorkflowStore>()(
             workshopModeByPreset: updated,
           }
         })
-      },
-
-      // Load saved settings from localStorage for a preset
-      // Uses a single set() call to avoid multiple re-renders
-      // Restores selectedRunFolder, selectedGroupIds, currentRunningGroupId from localStorage
-      loadSavedSettings: (presetId: string) => {
-        if (!presetId) return
-
-        try {
-          // Load persisted values from localStorage
-          let savedRunFolder: string | null = null
-          let savedGroupIds: string[] = []
-          let savedCurrentRunningGroupId: string | null = null
-          let canRestoreLegacyKeys = false
-
-          try {
-            // Load from combined format first
-            const groupDataStr = getWorkflowStorageItem(SELECTED_GROUP_IDS_KEY)
-            if (groupDataStr) {
-              const parsed = JSON.parse(groupDataStr)
-              // Handle new format: { groupIds: [...], runFolder: "..." }
-              if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-                const storedPresetId = typeof parsed.presetId === 'string' ? parsed.presetId : null
-                const presetMatches = !storedPresetId || storedPresetId === presetId
-                canRestoreLegacyKeys = !storedPresetId
-
-                if (presetMatches) {
-                  if (Array.isArray(parsed.groupIds)) {
-                    savedGroupIds = parsed.groupIds
-                  }
-                  if (parsed.runFolder) {
-                    savedRunFolder = parsed.runFolder
-                  }
-                }
-              }
-              // Handle old format: just array of groupIds
-              else if (Array.isArray(parsed)) {
-                canRestoreLegacyKeys = true
-                savedGroupIds = parsed
-              }
-            }
-
-            // Fallback to separate runFolder key if not in combined format
-            if (!savedRunFolder && canRestoreLegacyKeys) {
-              const runFolderStr = getWorkflowStorageItem(SELECTED_RUN_FOLDER_KEY)
-              if (runFolderStr) {
-                savedRunFolder = runFolderStr
-              }
-            }
-
-            const currentGroupStr = canRestoreLegacyKeys
-              ? getWorkflowStorageItem(CURRENT_RUNNING_GROUP_ID_KEY)
-              : null
-            if (currentGroupStr) {
-              savedCurrentRunningGroupId = currentGroupStr
-            }
-          } catch (error) {
-            console.error('[WorkflowStore] Failed to load from localStorage:', error)
-          }
-
-          // Build state update object - restore from localStorage or use defaults
-          // NOTE: activePhase is NOT reset here — it's saved/restored by switchToPreset's
-          // per-preset snapshot mechanism. Resetting it here would clobber the restored phase.
-          const stateUpdate: Partial<WorkflowStore> = {
-            selectedRunFolder: savedRunFolder,
-            selectedGroupIds: savedGroupIds,
-            currentRunningGroupId: savedCurrentRunningGroupId,
-          }
-
-          // Single set() call to avoid multiple re-renders
-          set(stateUpdate)
-        } catch (error) {
-          console.error('[WorkflowStore] Failed to load saved settings:', error)
-        }
       },
 
       // Save current settings to localStorage for a preset
@@ -1098,8 +744,7 @@ export const useWorkflowStore = create<WorkflowStore>()(
           const currentState = get()
           const oldPresetId = currentState._currentPresetId
 
-          // If already on this preset, skip — avoids resetting state when
-          // WorkflowModeHandler re-applies the same preset on mount/effect
+          // If already on this preset, skip
           if (oldPresetId === presetId) {
             if (currentState._currentViewProduct !== viewProduct) {
               const view = readWorkflowWorkspaceView(presetId) ?? 'report'
@@ -1116,8 +761,6 @@ export const useWorkflowStore = create<WorkflowStore>()(
           )
 
           // Save current flat state into the old preset's slot before switching
-          // This preserves all execution state (progress, groups, phase, etc.) so it's
-          // restored when the user switches back to this workflow.
           if (oldPresetId && oldPresetId !== presetId) {
             const snapshot = snapshotPresetState(currentState)
             set((state) => ({
@@ -1127,11 +770,9 @@ export const useWorkflowStore = create<WorkflowStore>()(
 
           // If switching to the SAME preset (page reload), preserve localStorage
           if (isSamePreset) {
-            // Just reset workflow context but preserve selection - localStorage will be restored by loadSavedSettings
             set({
               runFolders: [],
               variablesManifest: null,
-              activeWorkflowTabId: null,
               showChatArea: true,
               showWorkspacePane: true,
               workflowWorkspaceView:
@@ -1150,24 +791,11 @@ export const useWorkflowStore = create<WorkflowStore>()(
           const savedState = currentState._presetStates[presetId]
           const restored = savedState ?? createDefaultPresetState()
 
-          // Apply restored per-preset state to flat fields + reset API-loaded context.
-          // _presetStates only survives in-memory; on a fresh session (page reload)
-          // it's empty, so fall back to the per-preset workspaceView map persisted
-          // in localStorage.
           const persistedWorkspaceView =
             readWorkflowWorkspaceView(presetId) ?? restored.workflowWorkspaceView ?? 'report'
-          // New adaptive layout: workflows always open with BOTH the chat rail
-          // and the preview canvas visible (focus-follows-click sizes them).
-          // Force them on so a stale persisted showChatArea:false from the
-          // pre-adaptive default can't pin the workflow to chat-only on open.
           const persistedShowChatArea = true
           const persistedShowWorkspacePane = true
-          // Always open report-large (laptop view). The chat-focus (mobile)
-          // state is transient within a session — never remembered across opens,
-          // so a workflow always greets you with the report front-and-centre.
           const persistedFocusedPane: FocusedPane = 'preview'
-          // If the user left on Plan or Report, that is the last canvas view by
-          // definition; otherwise take the persisted one (if any).
           const restoredLastCanvasView: CanvasViewId | undefined =
             isCanvasView(persistedWorkspaceView)
               ? persistedWorkspaceView
@@ -1178,14 +806,11 @@ export const useWorkflowStore = create<WorkflowStore>()(
             variablesManifest: null,
             // Restore per-preset state
             selectedRunFolder: restored.selectedRunFolder,
-            activePhase: restored.activePhase,
             showChatArea: persistedShowChatArea,
             showWorkspacePane: persistedShowWorkspacePane,
-            chatAreaExpanded: restored.chatAreaExpanded,
             workflowWorkspaceView: persistedWorkspaceView,
             focusedPane: persistedFocusedPane,
             ...(restoredLastCanvasView ? { lastCanvasView: restoredLastCanvasView } : {}),
-            activeWorkflowTabId: restored.activeWorkflowTabId,
             selectedGroupIds: restored.selectedGroupIds,
             currentRunningGroupId: restored.currentRunningGroupId,
             workshopMode: restoredWorkshopMode,
@@ -1210,38 +835,5 @@ export const useWorkflowStore = create<WorkflowStore>()(
         }
       },
 
-      // Reset execution state (called when switching workflows)
-      resetExecutionState: () => {
-        // Note: We don't reset showChatArea or activePhase - these persist or are loaded per-preset
-
-        set({
-          runFolders: [],
-          selectedRunFolder: 'new',
-          variablesManifest: null,
-          selectedGroupIds: [],
-          currentRunningGroupId: null,
-          workflowWorkspaceView: null,
-          // activePhase is saved/loaded per-preset, don't reset here
-          activeWorkflowTabId: null
-        })
-
-        // Clear group-related localStorage when resetting execution state
-        try {
-          removeWorkflowStorageItem(SELECTED_GROUP_IDS_KEY)
-          removeWorkflowStorageItem(CURRENT_RUNNING_GROUP_ID_KEY)
-          removeWorkflowStorageItem(SELECTED_RUN_FOLDER_KEY)
-        } catch (error) {
-          console.error('[WorkflowStore] Failed to clear group localStorage on reset:', error)
-        }
-      },
-
     })
 )
-
-// Selector hooks for common patterns
-export const useWorkflowPhases = () => useWorkflowStore(state => state.phases)
-export const useWorkflowPhasesLoading = () => useWorkflowStore(state => state.isLoadingPhases)
-export const useWorkflowRunFolders = () => useWorkflowStore(state => state.runFolders)
-
-// Legacy selector removed - use selectedGroupIds array instead
-// Group selection is now exclusively managed via checkbox multi-select (selectedGroupIds)
