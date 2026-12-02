@@ -12,7 +12,7 @@ import (
 func TestChatCheckoutsFromReplyFiles(t *testing.T) {
 	repos := []workspaceGitRepo{
 		{Root: "", Branch: "main", Files: make([]workspaceGitFile, 2)},
-		{Root: "app", Branch: "main", Repository: "app", Files: make([]workspaceGitFile, 1)},
+		{Root: "app", Branch: "main", Repository: "app", Files: []workspaceGitFile{{Path: "src/a.go", Status: "modified"}}},
 		{Root: "app/.worktrees/fix", Branch: "fix", Repository: "app", Worktree: true, Unpushed: 2},
 		{Root: "other", Branch: "main", Repository: "other", Files: make([]workspaceGitFile, 4)},
 	}
@@ -30,7 +30,7 @@ func TestChatCheckoutsFromReplyFiles(t *testing.T) {
 	if !reflect.DeepEqual(fix.Files, []string{"c.go"}) || !fix.Worktree || fix.Unpushed != 2 || fix.Sync != "2 not pushed" {
 		t.Fatalf("worktree = %+v", fix)
 	}
-	if !reflect.DeepEqual(app.Files, []string{"src/a.go"}) || app.FilesCount != 1 || app.NotCommitted != 1 {
+	if !reflect.DeepEqual(app.Files, []string{"src/a.go"}) || app.FilesCount != 1 || app.NotCommitted != 1 || !reflect.DeepEqual(app.Changed, []chatCheckoutFile{{Path: "src/a.go", Status: "modified"}}) {
 		t.Fatalf("repository = %+v", app)
 	}
 	if got.Outside.Count != 1 || !reflect.DeepEqual(got.Outside.Paths, []string{"notes/plan.md"}) || !got.Pending || got.Replies != 2 {

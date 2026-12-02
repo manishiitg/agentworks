@@ -17,6 +17,8 @@ export type ChatCheckout = {
   /** This chat's files in the checkout, relative to root. */
   files: string[]
   files_count: number
+  /** What Git says is not committed in the checkout, relative to root (capped). */
+  changed?: { path: string; status: string }[]
 }
 export type ChatCheckouts = { checkouts: ChatCheckout[]; outside: { count: number; paths: string[] }; replies: number; pending: boolean }
 
