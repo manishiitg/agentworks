@@ -2,13 +2,12 @@ import { useMemo } from 'react'
 import { create } from 'zustand'
 import api, { agentApi } from '../services/api'
 import { useChatStore } from '../stores/useChatStore'
-import { buildCleanConversationItems } from './cleanConversation'
 import { forkChatTab } from './forkChatTab'
-import type { PollingEvent } from '../services/api-types'
 
 // /btw side questions. The server answers each on a hidden copy of the chat (one read-only turn), so the chat itself
 // never sees the question and keeps working. The answer shows in a panel above the message box; the person dismisses
-// it, opens it as its own tab, or adds it to the chat. Answers stay listed for `/btw` alone until the app reloads.
+// it, opens it as its own tab, or adds it to the chat. The server decides each question's state from its copy; the
+// panel and the `/btw` list are rebuilt from it after a reload, for every copy not yet dismissed.
 
 export type BtwStatus = 'starting' | 'answering' | 'done' | 'failed'
 export interface BtwItem {
@@ -23,7 +22,7 @@ export interface BtwItem {
   sessionId?: string
   name?: string
 }
-interface BtwTab { items: BtwItem[]; open: string | null }
+export interface BtwTab { items: BtwItem[]; open: string | null }
 type BtwView = { kind: 'item'; item: BtwItem } | { kind: 'history'; items: BtwItem[] } | null
 
 export const useBtwStore = create<{ byTab: Record<string, BtwTab> }>(() => ({ byTab: {} }))
@@ -85,45 +84,51 @@ export async function askBtw(tabId: string, question: string): Promise<void> {
   updateTab(tabId, tab => ({ items: [item, ...tab.items].slice(0, MAX_KEPT), open: id }))
   try {
     const { data } = await api.post<{ conversation_key: string; session_id: string; name: string }>('/api/agent-profiles/work/conversation/fork', { conversation_key: sourceKey, side_question: text })
-    updateItem(tabId, id, { status: 'answering', conversationKey: data.conversation_key, sessionId: data.session_id, name: data.name })
+    // A server read during the fork may already have listed this copy on its own; keep the one asked here.
+    updateTab(tabId, tab => ({ ...tab, items: tab.items.filter(entry => entry.id !== data.conversation_key).map(entry => entry.id === id ? { ...entry, status: 'answering', conversationKey: data.conversation_key, sessionId: data.session_id, name: data.name } : entry) }))
   } catch (cause) {
     updateItem(tabId, id, { status: 'failed', error: errorText(cause, 'Could not ask the side question. Try again.') })
   }
 }
 
-/** The copy's reply to the side question: the assistant text after the message that asked it. The copy also holds
- * the chat's earlier conversation, so the answer is anchored on the question itself (a plain user message, or the
- * continuity prompt that carries it when the copy starts a new native session). Until that message is in the events,
- * there is no answer yet. */
-export function btwAnswerFromEvents(events: PollingEvent[], question: string): { answer: string; error: string; asked: boolean } {
-  const items = buildCleanConversationItems(events)
-  const wanted = question.trim()
-  let anchor = -1
-  items.forEach((item, index) => {
-    if ((item.role === 'user' || item.role === 'continuity') && wanted && item.content.includes(wanted)) anchor = index
-  })
-  if (anchor < 0) return { answer: '', error: '', asked: false }
-  const after = items.slice(anchor + 1)
-  const answer = after.filter(item => item.role === 'assistant').map(item => item.content.trim()).filter(Boolean).join('\n\n')
-  const error = after.filter(item => item.role === 'error').map(item => item.content.trim()).filter(Boolean).at(-1) ?? ''
-  return { answer, error, asked: true }
+/** One side question as the server reports it (GET conversation/btw). */
+export interface ServerBtwItem {
+  conversation_key: string
+  session_id: string
+  name: string
+  question: string
+  status: 'answering' | 'done' | 'failed'
+  answer?: string
+  error?: string
+  asked_at: string
 }
 
-const RUNNING = new Set(['active', 'running'])
+/** Puts the server's side questions into this chat's panel: those asked here take the server's state, and those the
+ * app no longer remembers (after a reload) are added back. Dismissed ones stay in the list as they were. */
+export function mergeBtwItems(tab: BtwTab, server: ServerBtwItem[]): BtwTab {
+  const byKey = new Map(server.map(entry => [entry.conversation_key, entry]))
+  const items = tab.items.map((item): BtwItem => {
+    if (!item.conversationKey || item.status === 'starting') return item
+    const entry = byKey.get(item.conversationKey)
+    byKey.delete(item.conversationKey)
+    if (!entry) return item.status === 'answering' ? { ...item, status: 'failed', error: 'This side question’s copy was removed.' } : item
+    return { ...item, status: entry.status, answer: entry.answer ?? '', error: entry.error, sessionId: entry.session_id, name: entry.name }
+  })
+  const added = [...byKey.values()].map((entry): BtwItem => ({
+    id: entry.conversation_key, question: entry.question, status: entry.status, answer: entry.answer ?? '', error: entry.error,
+    at: Date.parse(entry.asked_at) || Date.now(), conversationKey: entry.conversation_key, sessionId: entry.session_id, name: entry.name,
+  }))
+  const merged = [...items, ...added].sort((a, b) => b.at - a.at).slice(0, MAX_KEPT)
+  return JSON.stringify(merged) === JSON.stringify(tab.items) ? tab : { ...tab, items: merged }
+}
 
-/** One read of the copy. Returns true while it is still answering. */
-export async function pollBtwItem(tabId: string, item: BtwItem): Promise<boolean> {
-  if (!item.sessionId || item.status !== 'answering') return false
-  const response = await agentApi.getRecentSessionEvents(item.sessionId)
-  const { answer, error, asked } = btwAnswerFromEvents(response.events ?? [], item.question)
-  if (!asked) return true
-  const running = RUNNING.has(String(response.session_status ?? ''))
-  if (!running && (answer || error)) {
-    updateItem(tabId, item.id, answer ? { status: 'done', answer } : { status: 'failed', error })
-    return false
-  }
-  if (answer && answer !== item.answer) updateItem(tabId, item.id, { answer })
-  return true
+/** One read of this chat's side questions from the server. Returns true while one is still being answered. */
+export async function syncBtw(tabId: string): Promise<boolean> {
+  const sourceKey = sourceTab(tabId)?.metadata?.agentProfileConversationKey
+  if (!sourceKey) return false
+  const { data } = await api.get<{ items?: ServerBtwItem[] }>('/api/agent-profiles/work/conversation/btw', { params: { conversation_key: sourceKey } })
+  updateTab(tabId, tab => mergeBtwItems(tab, data.items ?? []))
+  return (useBtwStore.getState().byTab[tabId]?.items ?? []).some(item => item.status === 'starting' || item.status === 'answering')
 }
 
 async function removeCopy(conversationKey: string, sessionId?: string) {

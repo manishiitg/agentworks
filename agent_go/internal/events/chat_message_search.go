@@ -19,6 +19,9 @@ const chatMessagePredicate = `(json_extract(payload,'$.type')='user_message'
  AND COALESCE(json_extract(payload,'$.data.data.metadata.replace'),0)=0
  AND (json_extract(payload,'$.data.data.metadata.assistant_block_id') IS NULL OR json_extract(payload,'$.data.data.metadata.assistant_block_phase')='end')))`
 
+// continuityRecapMarker opens the saved-chat recap put in front of a message when a coding app starts a new session.
+const continuityRecapMarker = "[AGENTWORKS CONVERSATION CONTINUITY]"
+
 func installChatMessageIndexes(j *SQLiteEventJournal) error {
 	for _, query := range []string{
 		`CREATE INDEX IF NOT EXISTS structured_chat_message_scan ON structured_chat_events(json_valid(payload)) WHERE ` + chatMessagePredicate,
@@ -55,6 +58,7 @@ type ChatMessageScan struct {
 type chatMessageReader interface {
 	ScanChatMessages(context.Context, *ChatMessageCursor) (ChatMessageScan, error)
 	ChatMessageWindow(context.Context, string, int64) ([]ChatMessage, error)
+	ChatMessagesAfter(context.Context, string, int64, int) ([]ChatMessage, error)
 }
 
 func (es *EventStore) ScanChatMessages(ctx context.Context, cursor *ChatMessageCursor) (ChatMessageScan, error) {
@@ -74,6 +78,18 @@ func (es *EventStore) ChatMessageWindow(ctx context.Context, session string, seq
 		return nil, errors.New("chat history unavailable")
 	}
 	return reader.ChatMessageWindow(ctx, session, sequence)
+}
+
+// ChatMessagesAfter returns the newest limit messages after sequence, in
+// transcript order (a /btw copy's question and answer after its fork marker).
+func (es *EventStore) ChatMessagesAfter(ctx context.Context, session string, sequence int64, limit int) ([]ChatMessage, error) {
+	es.mu.RLock()
+	reader, ok := es.durableJournal.(chatMessageReader)
+	es.mu.RUnlock()
+	if !ok {
+		return nil, errors.New("chat history unavailable")
+	}
+	return reader.ChatMessagesAfter(ctx, session, sequence, limit)
 }
 
 // A request reads at most 128 bounded journal messages (normally <=8 MB),
@@ -145,6 +161,31 @@ func (j *SQLiteEventJournal) ChatMessageWindow(ctx context.Context, session stri
 	return out, rows.Err()
 }
 
+func (j *SQLiteEventJournal) ChatMessagesAfter(ctx context.Context, session string, sequence int64, limit int) ([]ChatMessage, error) {
+	if limit <= 0 || limit > 128 {
+		limit = 128
+	}
+	rows, err := j.reader().QueryContext(ctx, `SELECT payload FROM structured_chat_events WHERE session_id=? AND sequence>? AND `+chatMessagePredicate+` ORDER BY sequence DESC LIMIT ?`, session, sequence, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []ChatMessage{}
+	for rows.Next() {
+		var raw []byte
+		if err = rows.Scan(&raw); err != nil {
+			return nil, err
+		}
+		if m, ok := indexedChatMessage(raw); ok {
+			out = append(out, m)
+		}
+	}
+	for i, k := 0, len(out)-1; i < k; i, k = i+1, k-1 {
+		out[i], out[k] = out[k], out[i]
+	}
+	return out, rows.Err()
+}
+
 func indexedChatMessage(raw []byte) (ChatMessage, bool) {
 	var e struct {
 		ID        string  `json:"id"`
@@ -180,6 +221,11 @@ func indexedChatMessage(raw []byte) (ChatMessage, bool) {
 		sender = "You"
 		content = text("content", "message")
 		if metadata, ok := fields["metadata"].(map[string]any); ok {
+			// A message sent with the chat's recap in front is stored (and may be cut for size) as recap + text;
+			// the typed text is kept beside it.
+			if display, _ := metadata["display_content"].(string); strings.TrimSpace(display) != "" && strings.HasPrefix(strings.TrimSpace(content), continuityRecapMarker) {
+				content = display
+			}
 			if metadata["source"] == "agent_message" {
 				content, _ = metadata["display_content"].(string)
 				sender, _ = metadata["sender_label"].(string)

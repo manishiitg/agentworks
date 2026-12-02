@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react'
 import { Loader2, X } from 'lucide-react'
 import { MarkdownRenderer } from '../ui/MarkdownRenderer'
-import { btwChatNote, dismissBtw, keepBtwAsTab, openBtwItem, pollBtwItem, useBtwView, type BtwItem } from '../../utils/btwSideQuestion'
+import { useChatStore } from '../../stores/useChatStore'
+import { btwChatNote, dismissBtw, keepBtwAsTab, openBtwItem, syncBtw, useBtwStore, useBtwView, type BtwItem } from '../../utils/btwSideQuestion'
 
 const POLL_MS = 1500
 
@@ -9,16 +10,30 @@ const POLL_MS = 1500
 // answers the question; the chat underneath keeps working and never sees it.
 export const BtwPanel: React.FC<{ tabId: string; onAddToChat: (text: string) => void }> = ({ tabId, onAddToChat }) => {
   const view = useBtwView(tabId)
-  const answering = view?.kind === 'item' && view.item.status === 'answering' ? view.item : undefined
+  const sourceKey = useChatStore(state => state.chatTabs[tabId]?.metadata?.agentProfileConversationKey)
+  const answering = useBtwStore(state => (state.byTab[tabId]?.items ?? []).some(item => item.status === 'answering'))
 
+  // After a reload the side questions come back from the server; one still being answered opens again.
   useEffect(() => {
-    if (!answering?.sessionId) return
+    if (!sourceKey) return
+    let cancelled = false
+    void syncBtw(tabId).then(() => {
+      const tab = useBtwStore.getState().byTab[tabId]
+      const open = tab?.items.find(item => item.status === 'answering')
+      if (!cancelled && open && !tab?.open) openBtwItem(tabId, open.id)
+    }).catch(() => undefined)
+    return () => { cancelled = true }
+  }, [tabId, sourceKey])
+
+  // The server decides when an answer is ready; poll it while a question is open.
+  useEffect(() => {
+    if (!answering) return
     let stopped = false
     let timer: ReturnType<typeof setTimeout> | undefined
     const tick = async () => {
       let again = true
       try {
-        again = await pollBtwItem(tabId, answering)
+        again = await syncBtw(tabId)
       } catch {
         // A missed read retries on the next tick.
       }
@@ -26,7 +41,7 @@ export const BtwPanel: React.FC<{ tabId: string; onAddToChat: (text: string) => 
     }
     timer = setTimeout(() => void tick(), POLL_MS)
     return () => { stopped = true; if (timer) clearTimeout(timer) }
-  }, [tabId, answering?.id, answering?.sessionId, answering?.answer]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [tabId, answering])
 
   useEffect(() => {
     if (!view) return

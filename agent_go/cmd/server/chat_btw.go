@@ -1,9 +1,12 @@
 package server
 
 import (
+	"context"
 	"fmt"
 	"net/http"
+	"sort"
 	"strings"
+	"time"
 )
 
 // /btw side questions. The person asks something on the side while a chat may still be working. The server forks the
@@ -15,6 +18,10 @@ const (
 	btwChatPrefix       = "btw-"
 	btwQuestionMaxRunes = 4000
 	btwNameMaxRunes     = 48
+	// btwStartGrace is how long a copy may sit without its question recorded before the panel calls it failed.
+	btwStartGrace = 2 * time.Minute
+	// btwAnswerMessages bounds the messages read after the copy's fork marker (the question and its reply blocks).
+	btwAnswerMessages = 40
 )
 
 func isBtwConversationKey(key string) bool {
@@ -47,4 +54,102 @@ func (api *StreamingAPI) startBtwTurn(r *http.Request, profileID, conversationKe
 		return fmt.Errorf("the side question could not start: %s", firstNonEmptyTrimmed(strings.TrimSpace(string(body)), http.StatusText(status)))
 	}
 	return nil
+}
+
+// btwQuestion is one side question as the panel shows it. The server decides its state from the copy's saved
+// messages after the fork marker, so the panel shows the same thing after a reload (#5351).
+type btwQuestion struct {
+	ConversationKey string    `json:"conversation_key"`
+	SessionID       string    `json:"session_id"`
+	Name            string    `json:"name"`
+	Question        string    `json:"question"`
+	Status          string    `json:"status"` // answering | done | failed
+	Answer          string    `json:"answer,omitempty"`
+	Error           string    `json:"error,omitempty"`
+	AskedAt         time.Time `json:"asked_at"`
+}
+
+// handleListBtwQuestions lists the side questions asked in one of the caller's chats (its hidden btw copies that
+// still exist), newest first, each with its answer or state.
+func (api *StreamingAPI) handleListBtwQuestions(w http.ResponseWriter, r *http.Request) {
+	key := strings.TrimSpace(r.URL.Query().Get("conversation_key"))
+	if key == "" {
+		externalError(w, http.StatusBadRequest, "invalid_request", "Choose a chat.")
+		return
+	}
+	user, slot, ok := api.agentProfileConversationSlot(w, r, key)
+	if !ok {
+		return
+	}
+	if slot.profile.ID != crewProfileID {
+		externalError(w, http.StatusForbidden, "btw_unavailable", "Open one of your own project chats to see its side questions.")
+		return
+	}
+	source := slot.binding.ConversationKey
+	project := crewResourceProjectID(source)
+	tabs, err := crewOwnerChatRecords(r.Context(), user, slot.profile.ID, project, slot.binding.WorkspacePath)
+	if err != nil {
+		externalFailure(w, err)
+		return
+	}
+	items := []btwQuestion{}
+	for _, tab := range tabs {
+		parent := strings.TrimSpace(tab.Identity.ForkedFrom)
+		if tab.OwnerID != user || !isBtwConversationKey(tab.Record.ConversationKey) || (parent != source && parent != key) {
+			continue
+		}
+		item := api.btwQuestionState(r.Context(), tab)
+		items = append(items, item)
+	}
+	sort.SliceStable(items, func(i, j int) bool { return items[i].AskedAt.After(items[j].AskedAt) })
+	logOnChange("btw-list|"+project+"|"+user+"|"+source, "[CHAT_BTW] event=list project=%s source=%s user=%s copies=%d", project, source, user, len(items))
+	writeAgentProfileJSON(w, http.StatusOK, map[string]any{"items": items})
+}
+
+// btwQuestionState decides one copy's state: asked (a message after the fork marker), the answer (the replies after
+// the question), and whether its turn still runs. Logged when it changes.
+func (api *StreamingAPI) btwQuestionState(ctx context.Context, tab crewOwnerChat) btwQuestion {
+	record := tab.Record
+	item := btwQuestion{ConversationKey: record.ConversationKey, SessionID: record.SessionID, Name: tab.Identity.Name, Question: strings.TrimSpace(strings.TrimPrefix(tab.Identity.Name, "btw:")), Status: "answering"}
+	running := api.sessionTurnRunning(record.SessionID)
+	marker, asked := false, false
+	messages, replies := 0, []string{}
+	if api.eventStore != nil {
+		if forks, _, err := api.eventStore.ReadDurableChatEventsByType(record.SessionID, "chat_forked"); err == nil && len(forks) > 0 {
+			fork := forks[len(forks)-1]
+			marker, item.AskedAt = true, fork.Timestamp
+			if after, err := api.eventStore.ChatMessagesAfter(ctx, record.SessionID, fork.Sequence, btwAnswerMessages); err == nil {
+				messages = len(after)
+				for _, message := range after {
+					if message.Role == "user" {
+						if !asked && strings.TrimSpace(message.Text) != "" {
+							item.Question = strings.TrimSpace(message.Text)
+						}
+						asked, replies = true, replies[:0]
+						continue
+					}
+					if text := strings.TrimSpace(message.Text); text != "" {
+						replies = append(replies, text)
+					}
+				}
+				// A long answer can push the question out of the bounded read; its replies still count.
+				asked = asked || messages > 0
+			}
+		}
+	}
+	item.Answer = strings.Join(replies, "\n\n")
+	switch {
+	case running:
+		item.Status = "answering"
+	case asked && item.Answer != "":
+		item.Status = "done"
+	case asked:
+		item.Status, item.Error = "failed", "The side question ended without an answer."
+	case marker && time.Since(item.AskedAt) < btwStartGrace:
+		item.Status = "answering"
+	default:
+		item.Status, item.Error = "failed", "The side question did not start. Ask it again."
+	}
+	logOnChange("btw|"+record.SessionID, "[CHAT_BTW] event=status session=%s marker=%t asked=%t answer_found=%t running=%t messages=%d status=%s", record.SessionID, marker, asked, item.Answer != "", running, messages, item.Status)
+	return item
 }
