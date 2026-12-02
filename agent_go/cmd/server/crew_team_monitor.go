@@ -23,8 +23,8 @@ type crewTeamMonitorConnection struct {
 	Network    string             `json:"network,omitempty"`
 	NetworkID  string             `json:"network_id,omitempty"`
 	Teams      []crewTeamLiveView `json:"teams"`
-	// Company is, for an admin of that server only, everyone there and their work, Teams or not: the Team menu's
-	// Company tab, kept apart from the viewer's Teams (owner, 1 Dec).
+	// Company is everyone on that server and their work, Teams or not: the Team menu's Company tab, kept apart from the
+	// viewer's Teams (owner, 1 Dec), shown to everyone (owner, 2 Dec).
 	Company []crewTeamAdminPerson `json:"company,omitempty"`
 	Error   string                `json:"error,omitempty"`
 }
@@ -101,8 +101,9 @@ func (api *StreamingAPI) handleCrewTeamMonitor(w http.ResponseWriter, r *http.Re
 		return
 	}
 	local := crewTeamMonitorConnection{Connection: "local", Teams: teams}
-	if !IsLocalMode() && claimsIsAdmin(claims) {
-		local.Company = crewTeamCompanyPeople(r.Context(), claims.UserID)
+	// Everyone sees the Company tab (owner, 2 Dec: "yes make it for everyone"); a token limited to some projects does not.
+	if !IsLocalMode() && (claims.AccessToken == nil || claims.AccessToken.AllCrews) {
+		local.Company = crewTeamCompanyPeople(r.Context(), claims)
 	}
 	out := crewTeamMonitorReply{Connections: []crewTeamMonitorConnection{local}}
 	failed := []string{}

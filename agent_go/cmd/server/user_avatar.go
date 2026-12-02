@@ -256,8 +256,8 @@ func (api *StreamingAPI) handleUserAvatar(w http.ResponseWriter, r *http.Request
 }
 
 // An image URL grants no access: each fetch rechecks current own/directory/Team
-// admission. Scoped Team callers lose access on removal; ordinary signed-in
-// company accounts retain the existing enabled-people directory audience.
+// admission. Callers limited to some projects lose access on removal; signed-in
+// company accounts and their all-project app tokens keep the enabled-people audience.
 func (api *StreamingAPI) canReadUserAvatar(r *http.Request, subject, crew string) bool {
 	c := GetUserFromContext(r.Context())
 	if c == nil || c.UserID == "" || userAccessForClaims(c).Disabled || c.Scope != "" || (c.AccessToken != nil && c.AccessToken.FileGuard != nil) {
@@ -268,6 +268,11 @@ func (api *StreamingAPI) canReadUserAvatar(r *http.Request, subject, crew string
 	}
 	// Browser accounts already see enabled company people through /users/directory.
 	if c.AccessToken == nil {
+		return true
+	}
+	// The Team menu's Company tab shows everyone on the server to everyone (owner, 2 Dec), so the person's own app,
+	// whose token covers all their projects, reads company people's pictures as the website does.
+	if c.AccessToken.AllCrews && c.AccessToken.Allows("crews:read") {
 		return true
 	}
 	if crew == "" || !crewTeamClaims(c, crew, false) {

@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -12,10 +13,10 @@ import (
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/costledger"
 )
 
-// An admin sees what everyone on this server is doing, not only people in their Teams (owner, 25 Nov, #3900):
-// people working in their own projects, and Mac apps running on the server's AI account. Built from the cost ledger,
-// which records every turn by person and project; it shows activity and counts only, never chat titles or text,
-// so a person's private chats stay private.
+// The Company tab: what everyone on this server is doing, not only people in the viewer's Teams (owner, 25 Nov, #3900;
+// for everyone since 2 Dec): people working in their own projects, and Mac apps running on the server's AI account.
+// Built from the cost ledger, which records every turn by person and project; it shows activity and counts only, never
+// chat titles or text. A project the viewer cannot open is shown without its name (an admin sees every name).
 
 type crewTeamAdminPerson = apicontract.TeamAdminPerson
 
@@ -25,6 +26,7 @@ const crewTeamAdminActiveFor = 5 * time.Minute
 type crewTeamAdminUsage struct {
 	crewTeamAdminUse
 	projects   map[string]string // product id -> name
+	kinds      map[string]string // product id -> kind ("crew", ...)
 	perProject map[string]*crewTeamAdminUse
 	perAgent   map[string]*crewTeamAdminUse // AI program ("Claude Code", "Muse (Mac app)")
 }
@@ -75,6 +77,39 @@ func (u *crewTeamAdminUse) doneLine() string {
 	}
 	return strings.Join(parts, " · ")
 }
+
+func (u *crewTeamAdminUse) merge(o *crewTeamAdminUse) {
+	u.tokens += o.tokens
+	maps.Copy(u.sessions, o.sessions)
+	maps.Copy(u.slots, o.slots)
+	u.seen(o.last)
+}
+
+// crewTeamCompanyCanOpen: a project's name shows in the Company tab only to someone who can open it (a person's own
+// projects stay private until they share them). Only Crews are checked; other kinds stay unnamed for non-admins.
+// Answers are kept a minute: every open Team menu polls.
+func crewTeamCompanyCanOpen(ctx context.Context, claims *UserClaims, kind, id string) bool {
+	if kind != "crew" {
+		return false
+	}
+	key := claims.UserID + "|" + id
+	if v, ok := crewTeamCompanyAccess.Load(key); ok {
+		if c := v.(crewTeamCompanyAccessAnswer); time.Since(c.at) < time.Minute {
+			return c.ok
+		}
+	}
+	ref, found := resolveCrewPath(ctx, claims.UserID, crewProjectRootByID(id))
+	ok := found && crewAccessFor(claims, ref) != crewAccessNone
+	crewTeamCompanyAccess.Store(key, crewTeamCompanyAccessAnswer{ok: ok, at: time.Now()})
+	return ok
+}
+
+type crewTeamCompanyAccessAnswer struct {
+	ok bool
+	at time.Time
+}
+
+var crewTeamCompanyAccess sync.Map // viewer|project -> crewTeamCompanyAccessAnswer
 
 func crewTeamAdminDuration(d time.Duration) string {
 	h, m := int(d.Hours()), int(d.Minutes())%60
@@ -150,7 +185,7 @@ func crewTeamAdminReadUsage(ctx context.Context) map[string]*crewTeamAdminUsage 
 		n := crewTeamWorkTokens(a)
 		u := users[user]
 		if u == nil {
-			u = &crewTeamAdminUsage{crewTeamAdminUse: *newCrewTeamAdminUse(), projects: map[string]string{}, perProject: map[string]*crewTeamAdminUse{}, perAgent: map[string]*crewTeamAdminUse{}}
+			u = &crewTeamAdminUsage{crewTeamAdminUse: *newCrewTeamAdminUse(), projects: map[string]string{}, kinds: map[string]string{}, perProject: map[string]*crewTeamAdminUse{}, perAgent: map[string]*crewTeamAdminUse{}}
 			users[user] = u
 		}
 		parts := []*crewTeamAdminUse{&u.crewTeamAdminUse}
@@ -158,6 +193,7 @@ func crewTeamAdminReadUsage(ctx context.Context) map[string]*crewTeamAdminUsage 
 		if e.Activity != "mac_app" && e.ProductID != "" {
 			if u.projects[e.ProductID] == "" {
 				u.projects[e.ProductID] = firstNonEmptyTrimmed(e.ProductName, crewTeamAdminProductName(e.ProductKind, e.ProductID))
+				u.kinds[e.ProductID] = e.ProductKind
 			}
 			if u.perProject[e.ProductID] == nil {
 				u.perProject[e.ProductID] = newCrewTeamAdminUse()
@@ -223,34 +259,52 @@ func crewTeamAdminMacsOnline() map[string]bool {
 	return out
 }
 
-// crewTeamCompanyPeople is everyone on this server, for an admin only: the Team menu's Company tab, apart from the
-// viewer's Teams (owner, 1 Dec: "team and company are seperate"). People with work this week, with one line per
+// crewTeamCompanyPeople is everyone on this server: the Team menu's Company tab, apart from the viewer's Teams (owner,
+// 1 Dec: "team and company are seperate"), for everyone (owner, 2 Dec). People with work this week, with one line per
 // project; people whose Mac app is connected now; every other account as quiet.
-func crewTeamCompanyPeople(ctx context.Context, viewer string) []crewTeamAdminPerson {
+func crewTeamCompanyPeople(ctx context.Context, claims *UserClaims) []crewTeamAdminPerson {
+	viewer, admin := claims.UserID, claimsIsAdmin(claims)
 	now := time.Now()
 	label := shareOwnerLabeler() // reads the user directory once, not once per person
 	online := crewTeamAdminMacsOnline()
 	usage := crewTeamAdminUsageToday(ctx)
 	out := []crewTeamAdminPerson{}
 	seen := map[string]bool{}
+	hiddenTotal := 0
 	for user, u := range usage {
 		if seen[user] {
 			continue
 		}
 		// One line per project and per AI program, newest first: the admin opens the person to see where they worked and
-		// with which agents (owner, 1 Dec).
+		// with which agents (owner, 1 Dec). Projects the viewer cannot open fold into one unnamed line.
 		projects := []apicontract.TeamAdminProject{}
+		hidden, hiddenUse := 0, newCrewTeamAdminUse()
 		for id, name := range u.projects {
-			if use := u.perProject[id]; name != "" && use != nil {
-				projects = append(projects, crewTeamAdminLine(name, use))
+			use := u.perProject[id]
+			if name == "" || use == nil {
+				continue
 			}
+			if !admin && user != viewer && !crewTeamCompanyCanOpen(ctx, claims, u.kinds[id], id) {
+				hidden++
+				hiddenUse.merge(use)
+				continue
+			}
+			projects = append(projects, crewTeamAdminLine(name, use))
+		}
+		if hidden > 0 {
+			hiddenTotal += hidden
+			name := "1 private project"
+			if hidden > 1 {
+				name = fmt.Sprintf("%d private projects", hidden)
+			}
+			projects = append(projects, crewTeamAdminLine(name, hiddenUse))
 		}
 		agents := []apicontract.TeamAdminProject{}
 		for name, use := range u.perAgent {
 			agents = append(agents, crewTeamAdminLine(name, use))
 		}
 		seen[user] = true
-		p := crewTeamAdminPerson{UserID: user, Person: firstNonEmptyTrimmed(label(user), "Someone"), Active: now.Sub(u.last) < crewTeamAdminActiveFor, Projects: crewTeamAdminSortLines(projects), Agents: crewTeamAdminSortLines(agents), Online: online[user], Done: u.doneLine()}
+		p := crewTeamAdminPerson{UserAvatarFields: avatarFieldsFor(user, ""), UserID: user, Person: firstNonEmptyTrimmed(label(user), "Someone"), Active: now.Sub(u.last) < crewTeamAdminActiveFor, Projects: crewTeamAdminSortLines(projects), Agents: crewTeamAdminSortLines(agents), Online: online[user], Done: u.doneLine()}
 		if !u.last.IsZero() {
 			p.Last = u.last.UTC().Format(time.RFC3339)
 		}
@@ -263,9 +317,11 @@ func crewTeamCompanyPeople(ctx context.Context, viewer string) []crewTeamAdminPe
 				continue
 			}
 			seen[user] = true
-			out = append(out, crewTeamAdminPerson{UserID: user, Person: firstNonEmptyTrimmed(label(user), "Someone"), Online: online[user], Quiet: !online[user]})
+			out = append(out, crewTeamAdminPerson{UserAvatarFields: avatarFieldsFor(user, ""), UserID: user, Person: firstNonEmptyTrimmed(label(user), "Someone"), Online: online[user], Quiet: !online[user]})
 		}
 	}
+	logOnChange(fmt.Sprintf("team_company|%s|%v|%d|%d", viewer, admin, len(out), hiddenTotal),
+		"[TEAM_MONITOR] event=company_view person=%s admin=%v people=%d private_projects=%d", viewer, admin, len(out), hiddenTotal)
 	// Names as the Team menu shows them everywhere else: a first name, not the sign-in email (owner, 1 Dec).
 	raw := map[string]string{}
 	for _, p := range out {

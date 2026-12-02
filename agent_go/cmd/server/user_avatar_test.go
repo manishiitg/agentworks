@@ -93,6 +93,14 @@ func TestUserAvatarOwnWritesAndAuthenticatedJPEG(t *testing.T) {
 	if allowed := fetch(&UserClaims{UserID: "other", Username: "other"}); allowed.Code != 200 {
 		t.Fatal("enabled company directory peer could not read photo")
 	}
+	// The Company tab shows everyone to everyone: a peer's app token covering all their projects reads the photo,
+	// a token limited to some projects still needs a shared Team.
+	if allowed := fetch(&UserClaims{UserID: "other", AccessToken: &accesstokens.Token{Scopes: []string{"crews:read"}, AllCrews: true}}); allowed.Code != 200 {
+		t.Fatal("all-project app token could not read a company peer's photo")
+	}
+	if limited := fetch(&UserClaims{UserID: "other", AccessToken: &accesstokens.Token{Scopes: []string{"crews:read"}, CrewIDs: []string{"elsewhere"}}}); limited.Code < 400 {
+		t.Fatal("project-limited token read a photo without a shared Team")
+	}
 	got := fetch(me)
 	if got.Code != 200 || got.Header().Get("Content-Type") != "image/jpeg" || !bytes.Equal(got.Body.Bytes(), jpegBytes) {
 		t.Fatal("own authenticated image unavailable")

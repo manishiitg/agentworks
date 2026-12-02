@@ -66,6 +66,9 @@ export interface Team {
 export interface TeamAdminPerson {
   active?: boolean;
   agents?: TeamAdminProject[];
+  avatar_color?: string;
+  avatar_icon?: string;
+  avatar_url?: string;
   done?: string;
   last?: string;
   online?: boolean;
