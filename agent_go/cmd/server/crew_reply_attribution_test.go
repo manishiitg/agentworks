@@ -74,7 +74,11 @@ func TestReplyFileAttributionByTurnOverlap(t *testing.T) {
 		t.Fatalf("overlap: %+v", a)
 	}
 	// The other chat sees the mirror image: notes.md also changed in its window.
-	if b, _ := decideReplyFiles(t.Context(), s, theirs, nil, all, nil); sorted(b.Mine) != "deployments/ticket.md" || sorted(b.Others) != "app/notes.md" {
+	// Without its edit tool's paths it would keep both shared files aside.
+	if b, _ := decideReplyFiles(t.Context(), s, theirs, nil, all, nil); len(b.Mine) != 0 || b.OthersCount != 2 {
+		t.Fatalf("other chat without edits: %+v", b)
+	}
+	if b, _ := decideReplyFiles(t.Context(), s, theirs, nil, all, []string{"deployments/ticket.md"}); sorted(b.Mine) != "deployments/ticket.md" || sorted(b.Others) != "app/notes.md" {
 		t.Fatalf("other chat: %+v", b)
 	}
 
