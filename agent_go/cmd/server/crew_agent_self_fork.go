@@ -23,21 +23,30 @@ func (e crewAgentCopyRefusal) Error() string { return string(e) }
 
 // Recipient-initiated export is a read of the maker's shared conversation,
 // never of the virtual responder or of another asker's private thread.
+// It stays quiet: the Team panel calls it on every poll to show the Fork button (live 2 Dec, its refusal line was
+// 29% of the server log). selfForkCrewAgent logs the refusal of a real fork.
 func crewAgentSelfForkAdmit(t crewTeam, viewer string, a crewTeamRegisteredAgent) error {
+	_, err := crewAgentSelfForkAdmitReason(t, viewer, a)
+	return err
+}
+
+func crewAgentSelfForkAdmitReason(t crewTeam, viewer string, a crewTeamRegisteredAgent) (string, error) {
 	if a.ID == "" || a.OwnerID == viewer || !t.On || !t.member(viewer) || !t.member(a.OwnerID) || !crewTeamSourceRowAdmits(t, viewer, a) {
-		return crewAgentCopyRefusal("This agent is not shared with you now.")
+		return "not_shared", crewAgentCopyRefusal("This agent is not shared with you now.")
 	}
 	if !crewChatShareReadable(a.Rule.ChatShare) {
 		if crewChatShareSummariesOnly(a.Rule.ChatShare) {
-			log.Printf("[TEAM_FORK] project=%s agent=%s viewer=%s event=refused reason=summaries_only", t.ProjectID, a.ID, viewer)
-			return crewAgentCopyRefusal("This chat is Summaries only. You can't fork it; ask the agent or read the team digest instead.")
+			return "summaries_only", crewAgentCopyRefusal("This chat is Summaries only. You can't fork it; ask the agent or read the team digest instead.")
 		}
-		return crewAgentCopyRefusal("This chat is private. You can't fork it; ask the agent instead.")
+		return "private_chat", crewAgentCopyRefusal("This chat is private. You can't fork it; ask the agent instead.")
 	}
 	if a.Place == "server" {
-		return crewAgentCopyRefusal("Fork a teammate's Mac agent.")
+		return "server_agent", crewAgentCopyRefusal("Fork a teammate's Mac agent.")
 	}
-	return crewOfflineSourceOwner(t, a.OwnerID, a)
+	if err := crewOfflineSourceOwner(t, a.OwnerID, a); err != nil {
+		return "source_owner", err
+	}
+	return "", nil
 }
 
 // Caller holds the Team record lock. Both ways of copying a teammate's agent read the server's synced copy of the
@@ -49,7 +58,8 @@ func (api *StreamingAPI) selfForkCrewAgent(t crewTeam, viewer, agentID string, n
 	if !ok {
 		return crewAgentFork{}, crewAgentCopyRefusal("This agent is no longer available.")
 	}
-	if err := crewAgentSelfForkAdmit(t, viewer, a); err != nil {
+	if reason, err := crewAgentSelfForkAdmitReason(t, viewer, a); err != nil {
+		log.Printf("[TEAM_FORK] project=%s agent=%s viewer=%s event=refused reason=%s", t.ProjectID, a.ID, viewer, reason)
 		return crewAgentFork{}, err
 	}
 	if !crewAgentForkRunsOnMac(t, viewer) {
