@@ -289,29 +289,23 @@ func projectLinksTo(ctx context.Context, workspacePath, targetCanonical string) 
 	return false
 }
 
-func saveLinkedProjectWithOptions(ctx context.Context, userID, sourceWorkspace, targetPath string, agents []string, mergeAgents, linkBack bool) (crewLinkedProjectItem, bool, bool, error) {
+func saveLinkedProjectWithOptions(ctx context.Context, userID, sourceWorkspace, targetPath string, agents []string, mergeAgents bool) (crewLinkedProjectItem, bool, bool, error) {
 	if !crewProjectOwnedByCaller(userID, sourceWorkspace) {
 		log.Printf("[CREW_LINK] event=refused action=link source=%s target=%s by=%s reason=not_owner", canonicalCrewWorkspaceRoot(sourceWorkspace), strings.TrimSpace(targetPath), sanitizeUserIDForPath(userID))
 		return crewLinkedProjectItem{}, false, false, errors.New("only the project owner or a co-owner can change linked projects")
 	}
-	if linkBack {
-		targetItem, targetCanonical, err := resolveLinkableCrewTarget(ctx, userID, sourceWorkspace, targetPath)
-		if err != nil {
-			log.Printf("[CREW_LINK] event=refused action=link_back source=%s target=%s by=%s reason=%q", canonicalCrewWorkspaceRoot(sourceWorkspace), strings.TrimSpace(targetPath), sanitizeUserIDForPath(userID), err.Error())
-			return crewLinkedProjectItem{}, false, false, err
-		}
-		if ok, reason := canLinkBackToTarget(ctx, userID, targetCanonical, targetItem.ID); !ok {
-			log.Printf("[CREW_LINK] event=refused action=link_back source=%s target=%s by=%s reason=%s", canonicalCrewWorkspaceRoot(sourceWorkspace), targetCanonical, sanitizeUserIDForPath(userID), reason)
-			if reason == "token_scope" {
-				return crewLinkedProjectItem{}, false, false, errors.New("this connection does not allow linking back from that project")
-			}
-			return crewLinkedProjectItem{}, false, false, errors.New("only the target project's owner or a co-owner can also link back")
-		}
-		item, already, err := saveLinkedProjectWithAgents(ctx, userID, sourceWorkspace, targetPath, agents, mergeAgents)
-		if err != nil {
-			return crewLinkedProjectItem{}, false, false, err
-		}
-		// mergeAgents=true preserves any existing specific-agent allowlist already configured on target -> source.
+	targetItem, targetCanonical, err := resolveLinkableCrewTarget(ctx, userID, sourceWorkspace, targetPath)
+	if err != nil {
+		log.Printf("[CREW_LINK] event=refused action=link source=%s target=%s by=%s reason=%q", canonicalCrewWorkspaceRoot(sourceWorkspace), strings.TrimSpace(targetPath), sanitizeUserIDForPath(userID), err.Error())
+		return crewLinkedProjectItem{}, false, false, err
+	}
+	item, already, err := saveLinkedProjectWithAgents(ctx, userID, sourceWorkspace, targetPath, agents, mergeAgents)
+	if err != nil {
+		return crewLinkedProjectItem{}, false, false, err
+	}
+	if ok, reason := canLinkBackToTarget(ctx, userID, targetCanonical, targetItem.ID); ok {
+		// Always link both ways when the caller owns/co-owns the target; mergeAgents=true
+		// preserves any existing specific-agent allowlist already configured on target -> source.
 		_, reverseAlready, revErr := saveLinkedProjectWithAgents(ctx, userID, targetCanonical, sourceWorkspace, nil, true)
 		if revErr != nil {
 			return item, already, false, revErr
@@ -320,9 +314,12 @@ func saveLinkedProjectWithOptions(ctx context.Context, userID, sourceWorkspace, 
 		item.LinkedBack = true
 		log.Printf("[CREW_LINK] event=linked_back source=%s target=%s by=%s already=%v", targetCanonical, canonicalCrewWorkspaceRoot(sourceWorkspace), sanitizeUserIDForPath(userID), reverseAlready)
 		return item, already, true, nil
+	} else {
+		item.CanLinkBack = false
+		item.LinkedBack = projectLinksTo(ctx, targetCanonical, canonicalCrewWorkspaceRoot(sourceWorkspace))
+		log.Printf("[CREW_LINK] event=link_back_skipped source=%s target=%s by=%s reason=%s", targetCanonical, canonicalCrewWorkspaceRoot(sourceWorkspace), sanitizeUserIDForPath(userID), reason)
+		return item, already, item.LinkedBack, nil
 	}
-	item, already, err := saveLinkedProjectWithAgents(ctx, userID, sourceWorkspace, targetPath, agents, mergeAgents)
-	return item, already, false, err
 }
 
 func saveLinkedProjectWithAgents(ctx context.Context, userID, sourceWorkspace, targetPath string, agents []string, mergeAgents bool) (crewLinkedProjectItem, bool, error) {
@@ -407,28 +404,14 @@ func sameStringSet(a, b []string) bool {
 	return true
 }
 
-func removeLinkedProject(ctx context.Context, userID, sourceWorkspace, targetPath string) (bool, error) {
-	if !crewProjectOwnedByCaller(userID, sourceWorkspace) {
-		log.Printf("[CREW_LINK] event=refused action=unlink source=%s target=%s by=%s reason=not_owner", canonicalCrewWorkspaceRoot(sourceWorkspace), strings.TrimSpace(targetPath), sanitizeUserIDForPath(userID))
-		return false, errors.New("only the project owner or a co-owner can change linked projects")
-	}
-	requested := strings.TrimSpace(targetPath)
-	if requested == "" {
-		return false, errors.New("workspace_path is required")
-	}
-	targetCanonical := canonicalCrewWorkspaceRoot(requested)
-	if ref, ok := resolveCrewPath(ctx, userID, requested); ok {
-		if resolved := canonicalCrewWorkspaceRoot(ref.Root); resolved != "" {
-			targetCanonical = resolved
-		}
-	}
+func removeSavedLinkedProjectFromManifest(ctx context.Context, sourceWorkspace, targetCanonical, requested string) (bool, error) {
 	removed := false
 	err := mutateProjectRuntimeManifest(ctx, crewProfileID, sourceWorkspace, func(manifest, _ map[string]any) (bool, error) {
 		existing := linkedProjectsFromManifestMap(manifest)
 		kept := make([]string, 0, len(existing))
 		for _, entry := range existing {
 			clean := canonicalCrewWorkspaceRoot(entry)
-			if clean == targetCanonical || strings.Trim(strings.TrimSpace(entry), "/") == strings.Trim(requested, "/") {
+			if clean == targetCanonical || (requested != "" && strings.Trim(strings.TrimSpace(entry), "/") == strings.Trim(requested, "/")) {
 				removed = true
 				continue
 			}
@@ -437,7 +420,7 @@ func removeLinkedProject(ctx context.Context, userID, sourceWorkspace, targetPat
 		agentsMap := linkedProjectAgentsFromManifestMap(manifest)
 		agentsRemoved := false
 		for root := range agentsMap {
-			if canonicalCrewWorkspaceRoot(root) == targetCanonical || strings.Trim(strings.TrimSpace(root), "/") == strings.Trim(requested, "/") {
+			if canonicalCrewWorkspaceRoot(root) == targetCanonical || (requested != "" && strings.Trim(strings.TrimSpace(root), "/") == strings.Trim(requested, "/")) {
 				delete(agentsMap, root)
 				agentsRemoved = true
 			}
@@ -457,10 +440,46 @@ func removeLinkedProject(ctx context.Context, userID, sourceWorkspace, targetPat
 		}
 		return true, nil
 	})
+	return removed, err
+}
+
+func removeLinkedProject(ctx context.Context, userID, sourceWorkspace, targetPath string) (bool, error) {
+	if !crewProjectOwnedByCaller(userID, sourceWorkspace) {
+		log.Printf("[CREW_LINK] event=refused action=unlink source=%s target=%s by=%s reason=not_owner", canonicalCrewWorkspaceRoot(sourceWorkspace), strings.TrimSpace(targetPath), sanitizeUserIDForPath(userID))
+		return false, errors.New("only the project owner or a co-owner can change linked projects")
+	}
+	requested := strings.TrimSpace(targetPath)
+	if requested == "" {
+		return false, errors.New("workspace_path is required")
+	}
+	sourceCanonical := canonicalCrewWorkspaceRoot(sourceWorkspace)
+	targetCanonical := canonicalCrewWorkspaceRoot(requested)
+	var targetID string
+	resolvedTarget := false
+	if ref, ok := resolveCrewPath(ctx, userID, requested); ok {
+		resolvedTarget = true
+		targetID = ref.ID
+		if resolved := canonicalCrewWorkspaceRoot(ref.Root); resolved != "" {
+			targetCanonical = resolved
+		}
+	}
+	removed, err := removeSavedLinkedProjectFromManifest(ctx, sourceWorkspace, targetCanonical, requested)
 	if err != nil {
 		return false, err
 	}
-	log.Printf("[CREW_LINK] event=unlinked source=%s target=%s by=%s removed=%v", canonicalCrewWorkspaceRoot(sourceWorkspace), targetCanonical, sanitizeUserIDForPath(userID), removed)
+	log.Printf("[CREW_LINK] event=unlinked source=%s target=%s by=%s removed=%v", sourceCanonical, targetCanonical, sanitizeUserIDForPath(userID), removed)
+	if resolvedTarget && targetCanonical != "" && targetCanonical != sourceCanonical {
+		if ok, reason := canLinkBackToTarget(ctx, userID, targetCanonical, targetID); ok {
+			revRemoved, revErr := removeSavedLinkedProjectFromManifest(ctx, targetCanonical, sourceCanonical, sourceWorkspace)
+			if revErr != nil {
+				log.Printf("[CREW_LINK] event=unlink_back_failed source=%s target=%s by=%s err=%q", targetCanonical, sourceCanonical, sanitizeUserIDForPath(userID), revErr.Error())
+			} else {
+				log.Printf("[CREW_LINK] event=unlinked_back source=%s target=%s by=%s removed=%v", targetCanonical, sourceCanonical, sanitizeUserIDForPath(userID), revRemoved)
+			}
+		} else {
+			log.Printf("[CREW_LINK] event=unlink_back_skipped source=%s target=%s by=%s reason=%s", targetCanonical, sourceCanonical, sanitizeUserIDForPath(userID), reason)
+		}
+	}
 	return removed, nil
 }
 
@@ -741,13 +760,11 @@ func (api *StreamingAPI) handleCrewLinkedProjects(w http.ResponseWriter, r *http
 		targetPath := strings.TrimSpace(r.URL.Query().Get("workspace_path"))
 		var selectedAgents []string
 		var mergeAgents bool
-		var linkBack bool
 		if r.Body != nil {
 			var body struct {
 				WorkspacePath string   `json:"workspace_path"`
 				Agents        []string `json:"agents"`
 				MergeAgents   bool     `json:"merge_agents"`
-				LinkBack      bool     `json:"link_back"`
 			}
 			if err := json.NewDecoder(r.Body).Decode(&body); err == nil {
 				if targetPath == "" {
@@ -755,7 +772,6 @@ func (api *StreamingAPI) handleCrewLinkedProjects(w http.ResponseWriter, r *http
 				}
 				selectedAgents = body.Agents
 				mergeAgents = body.MergeAgents
-				linkBack = body.LinkBack
 			}
 		}
 		if targetPath == "" {
@@ -763,7 +779,7 @@ func (api *StreamingAPI) handleCrewLinkedProjects(w http.ResponseWriter, r *http
 			return
 		}
 		if r.Method == http.MethodPost {
-			if _, _, _, err := saveLinkedProjectWithOptions(r.Context(), claims.UserID, workspace, targetPath, selectedAgents, mergeAgents, linkBack); err != nil {
+			if _, _, _, err := saveLinkedProjectWithOptions(r.Context(), claims.UserID, workspace, targetPath, selectedAgents, mergeAgents); err != nil {
 				status := http.StatusBadRequest
 				if strings.Contains(err.Error(), "not found") || strings.Contains(err.Error(), "not accessible") {
 					status = http.StatusNotFound

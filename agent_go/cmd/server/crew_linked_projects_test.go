@@ -141,11 +141,11 @@ func TestSavedLinkedProjectsOneWayAgentsOnlyAndLiveAccess(t *testing.T) {
 		}
 	}
 
-	// Strictly one-way: Alpha still cannot reach Beta without linking back or # tagging.
+	// Owned projects link both ways automatically: Alpha now reaches Beta as well.
 	alphaTab := triggerLinkCaller{Stamp: triggerCaller{Type: triggerCallerUser, ID: fixtureUserA}, BridgeHosted: &hostedBridgeBinding{Profile: crewProfileID, Project: fixtureCrewID, Chat: "alpha-main"}, NamedAgentID: "alpha-tab", Path: alpha}
 	betaAgent := triggerTarget{Kind: triggerCallerUser, NamedAgentID: "beta-agent"}
-	if err := requireLinkedOwnCrew(ctxA, fixtureUserA, alphaTab, betaAgent); err == nil {
-		t.Fatal("one-way link Beta->Alpha unexpectedly granted reverse reach Alpha->Beta")
+	if err := requireLinkedOwnCrew(ctxA, fixtureUserA, alphaTab, betaAgent); err != nil {
+		t.Fatalf("two-way link Beta->Alpha should grant reverse reach Alpha->Beta: %v", err)
 	}
 
 	// Share Gamma with UserA via bot, link Beta->Gamma, verify reach, then revoke sharing and verify reach is immediately dropped.
@@ -169,12 +169,15 @@ func TestSavedLinkedProjectsOneWayAgentsOnlyAndLiveAccess(t *testing.T) {
 		t.Fatal("revoked shared Gamma remained in Beta's reach")
 	}
 
-	// Unlinking Beta->Alpha immediately restores isolation.
+	// Unlinking Beta->Alpha immediately restores isolation in both directions.
 	if _, err := builderTools.tools["unlink_project"].exec(ctxA, map[string]interface{}{"workspace_path": alpha}); err != nil {
 		t.Fatalf("unlink Beta->Alpha failed: %v", err)
 	}
 	if err := requireLinkedOwnCrew(ctxA, fixtureUserA, betaTab, alphaAgent); err == nil {
 		t.Fatal("unlinked Alpha still reachable from Beta")
+	}
+	if err := requireLinkedOwnCrew(ctxA, fixtureUserA, alphaTab, betaAgent); err == nil {
+		t.Fatal("unlinked Beta still reachable from Alpha")
 	}
 
 	// Deleting a linked Crew prunes it from linked_projects in other projects' workflow.json.
@@ -369,7 +372,7 @@ func TestCrewLinkedProjectsSpecificAgents(t *testing.T) {
 	}
 }
 
-func TestCrewLinkedProjectsOptionalLinkBack(t *testing.T) {
+func TestCrewLinkedProjectsAlwaysTwoWay(t *testing.T) {
 	f := newMultiUserFixture(t, sharedIdentityLayout())
 	f.WithSharing(true)
 	registry := agentprofiles.NewRegistry()
@@ -393,8 +396,8 @@ func TestCrewLinkedProjectsOptionalLinkBack(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Delta is owned by UserB and shared with UserA (non-owner): UserA can link Beta -> Delta,
-	// but cannot link Delta -> Beta.
+	// Delta is owned by UserB and shared with UserA (non-owner): UserA can link Beta -> Delta
+	// one-way, without modifying Delta.
 	f.put(delta+"/product.json", `{"schema_version":1,"product":"work","id":"delta-crew","title":"Delta","session_id":"work:project:delta-crew","owner_id":"`+fixtureUserB+`"}`)
 	f.put(delta+"/workflow.json", `{"schema_version":1,"id":"delta-crew","label":"Delta","capabilities":{}}`)
 	if err := defaultProjectOwners().Register(projectOwnerRecord{Product: "work", Folder: "delta-folder", OwnerID: fixtureUserB, ProjectID: "delta-crew", Shared: true}); err != nil {
@@ -413,39 +416,30 @@ func TestCrewLinkedProjectsOptionalLinkBack(t *testing.T) {
 		return rec
 	}
 
-	// Initial GET from Beta: Alpha has can_link_back=true, linked_back=false; Delta has can_link_back=false.
-	getRec := do("beta-crew", http.MethodGet, fixtureUserA, "")
-	if getRec.Code != http.StatusOK {
-		t.Fatalf("GET beta status=%d body=%s", getRec.Code, getRec.Body.String())
+	// Linking a shared project owned by another user succeeds one-way without mutating Delta.
+	sharedPost := do("beta-crew", http.MethodPost, fixtureUserA, `{"workspace_path":"`+delta+`"}`)
+	if sharedPost.Code != http.StatusOK {
+		t.Fatalf("POST shared target status=%d want 200 body=%s", sharedPost.Code, sharedPost.Body.String())
 	}
 	var resp crewLinkedProjectsResponse
-	if err := json.Unmarshal(getRec.Body.Bytes(), &resp); err != nil {
-		t.Fatalf("decode GET: %v", err)
+	if err := json.Unmarshal(sharedPost.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode shared POST: %v", err)
 	}
-	availByID := map[string]crewLinkedProjectItem{}
-	for _, item := range resp.AvailableProjects {
-		availByID[item.ID] = item
+	if len(resp.LinkedProjects) != 1 || resp.LinkedProjects[0].ID != "delta-crew" || resp.LinkedProjects[0].LinkedBack || resp.LinkedProjects[0].CanLinkBack {
+		t.Fatalf("expected Delta linked one-way, got %+v", resp.LinkedProjects)
 	}
-	if !availByID[fixtureCrewID].CanLinkBack || availByID[fixtureCrewID].LinkedBack {
-		t.Fatalf("expected Alpha can_link_back=true linked_back=false, got %+v", availByID[fixtureCrewID])
+	if deltaLinks, err := readSavedLinkedProjects(f.Ctx(fixtureUserB), delta); err != nil || len(deltaLinks) != 0 {
+		t.Fatalf("non-owner link must not mutate Delta, got %v err=%v", deltaLinks, err)
 	}
-	if availByID["delta-crew"].CanLinkBack || availByID["delta-crew"].LinkedBack {
-		t.Fatalf("expected Delta can_link_back=false linked_back=false, got %+v", availByID["delta-crew"])
-	}
-
-	// Non-owner link_back on Delta is refused with 403 and does NOT mutate Beta's linked_projects.
-	refused := do("beta-crew", http.MethodPost, fixtureUserA, `{"workspace_path":"`+delta+`","link_back":true}`)
-	if refused.Code != http.StatusForbidden {
-		t.Fatalf("link_back on non-owned target status=%d want 403 body=%s", refused.Code, refused.Body.String())
-	}
-	if saved, err := readSavedLinkedProjects(f.Ctx(fixtureUserA), beta); err != nil || len(saved) != 0 {
-		t.Fatalf("refused link_back must not mutate source links, got %v err=%v", saved, err)
+	// Unlinking shared Delta removes Beta -> Delta without error.
+	if delDelta := do("beta-crew", http.MethodDelete, fixtureUserA, `{"workspace_path":"`+delta+`"}`); delDelta.Code != http.StatusOK {
+		t.Fatalf("DELETE beta->delta status=%d body=%s", delDelta.Code, delDelta.Body.String())
 	}
 
-	// Owner POST Beta -> Alpha with link_back=true saves both directions.
-	postRec := do("beta-crew", http.MethodPost, fixtureUserA, `{"workspace_path":"`+alpha+`","agents":["alpha-one"],"link_back":true}`)
+	// Owner POST Beta -> Alpha automatically links both directions without any extra flag.
+	postRec := do("beta-crew", http.MethodPost, fixtureUserA, `{"workspace_path":"`+alpha+`","agents":["alpha-one"]}`)
 	if postRec.Code != http.StatusOK {
-		t.Fatalf("POST link_back status=%d body=%s", postRec.Code, postRec.Body.String())
+		t.Fatalf("POST beta->alpha status=%d body=%s", postRec.Code, postRec.Body.String())
 	}
 	if err := json.Unmarshal(postRec.Body.Bytes(), &resp); err != nil {
 		t.Fatalf("decode POST: %v", err)
@@ -467,26 +461,25 @@ func TestCrewLinkedProjectsOptionalLinkBack(t *testing.T) {
 		t.Fatalf("expected Alpha -> Beta linked_back=true, got %+v", alphaResp.LinkedProjects)
 	}
 
-	// Removing Beta -> Alpha stays one-way: Alpha -> Beta remains intact.
-	delRec := do("beta-crew", http.MethodDelete, fixtureUserA, `{"workspace_path":"`+alpha+`"}`)
-	if delRec.Code != http.StatusOK {
-		t.Fatalf("DELETE beta->alpha status=%d body=%s", delRec.Code, delRec.Body.String())
-	}
-	if alphaLinks, err := readSavedLinkedProjects(f.Ctx(fixtureUserA), alpha); err != nil || len(alphaLinks) != 1 {
-		t.Fatalf("one-way DELETE must keep Alpha -> Beta, got %v err=%v", alphaLinks, err)
-	}
-
-	// If Alpha narrows its link to Beta to a specific agent, re-linking Beta -> Alpha with link_back=true
-	// must preserve Alpha's existing specific-agent allowlist.
+	// If Alpha narrows its link to Beta to a specific agent, updating Beta -> Alpha preserves Alpha's filter.
 	if _, _, err := saveLinkedProjectWithAgents(f.Ctx(fixtureUserA), fixtureUserA, alpha, beta, []string{"beta-only"}, false); err != nil {
 		t.Fatalf("narrow alpha->beta failed: %v", err)
 	}
-	relink := do("beta-crew", http.MethodPost, fixtureUserA, `{"workspace_path":"`+alpha+`","link_back":true}`)
+	relink := do("beta-crew", http.MethodPost, fixtureUserA, `{"workspace_path":"`+alpha+`"}`)
 	if relink.Code != http.StatusOK {
 		t.Fatalf("relink status=%d body=%s", relink.Code, relink.Body.String())
 	}
 	alphaConfigs, err := readSavedLinkedProjectConfigs(f.Ctx(fixtureUserA), alpha)
 	if err != nil || len(alphaConfigs) != 1 || len(alphaConfigs[0].Agents) != 1 || alphaConfigs[0].Agents[0] != "beta-only" {
-		t.Fatalf("expected link_back to preserve Alpha's existing specific agents, got %+v err=%v", alphaConfigs, err)
+		t.Fatalf("expected reverse link to preserve Alpha's existing specific agents, got %+v err=%v", alphaConfigs, err)
+	}
+
+	// Removing Beta -> Alpha also removes Alpha -> Beta for owned projects.
+	delRec := do("beta-crew", http.MethodDelete, fixtureUserA, `{"workspace_path":"`+alpha+`"}`)
+	if delRec.Code != http.StatusOK {
+		t.Fatalf("DELETE beta->alpha status=%d body=%s", delRec.Code, delRec.Body.String())
+	}
+	if alphaLinks, err := readSavedLinkedProjects(f.Ctx(fixtureUserA), alpha); err != nil || len(alphaLinks) != 0 {
+		t.Fatalf("two-way DELETE must also remove Alpha -> Beta, got %v err=%v", alphaLinks, err)
 	}
 }
