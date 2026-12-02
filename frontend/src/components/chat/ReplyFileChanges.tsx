@@ -65,7 +65,7 @@ function MoreMenu({ items, onSelect }: { items: ReplyCardAction[]; onSelect: (ac
       <TooltipContent className="text-xs">More actions</TooltipContent>
     </Tooltip>
     <Menu.Portal><Menu.Content align="end" sideOffset={6} collisionPadding={12} className="z-[100] max-h-[var(--radix-dropdown-menu-content-available-height)] w-[min(300px,calc(100vw-24px))] overflow-y-auto overscroll-contain rounded-xl border border-border bg-popover p-1.5 text-popover-foreground shadow-lg">
-      {items.map(item => <Menu.Item key={item.id} data-testid={replyActionTestId(item)} onSelect={() => onSelect(item)} className={menuRow}>{actionIcon(item.icon)}<span className="min-w-0 flex-1 truncate">{item.label}</span></Menu.Item>)}
+      {items.map(item => <Menu.Item key={item.id} data-testid={replyActionTestId(item)} title={item.description || undefined} onSelect={() => onSelect(item)} className={menuRow}>{actionIcon(item.icon)}<span className="min-w-0 flex-1 truncate">{item.label}</span></Menu.Item>)}
     </Menu.Content></Menu.Portal>
   </Menu.Root>
 }

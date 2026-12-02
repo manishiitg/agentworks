@@ -37,7 +37,7 @@ const (
 	cardRowCommands = 2
 )
 
-var nextStepLabels = map[string]string{"share_pr": "Share as a pull request", "update_pr": "Update the pull request", "get_latest": "Get the latest changes"}
+var nextStepLabels = map[string]string{"share_pr": "Share as a pull request", "update_pr": "Update the pull request", "get_latest": "Get the latest from GitHub"}
 
 // CardActions is the card's action list. Everyone gets Review changes; only
 // editors of the Crew get the Git actions, fix prompts and their own card
@@ -79,14 +79,19 @@ func CardActions(groups []Group, canEdit bool, cardCommands []commands.Command) 
 		if !ok {
 			continue
 		}
-		icon, prompt := "octicon:git-pull-request", pushPrompt(g)
+		icon, prompt, description := "octicon:git-pull-request", pushPrompt(g), ""
 		switch g.NextStep {
 		case "update_pr":
 			prompt = updatePRPrompt(g)
 		case "get_latest":
 			icon, prompt = "arrow-down-to-line", getLatestPrompt(g)
+			// Say what it is: this checkout is behind GitHub and the agent will pull.
+			if g.behind > 0 {
+				label = fmt.Sprintf("Get %d new commit%s from GitHub", g.behind, map[bool]string{true: "", false: "s"}[g.behind == 1])
+			}
+			description = "Branch " + g.Branch + " here is behind its copy on GitHub. Asks the agent to bring the new commits in without losing work here."
 		}
-		out = append(out, CardAction{ID: "next:" + g.Root, Kind: "git_step", Label: label + suffix(g), Icon: icon, Placement: "more", Prompt: prompt, Group: g.Root, EditorsOnly: true})
+		out = append(out, CardAction{ID: "next:" + g.Root, Kind: "git_step", Label: label + suffix(g), Description: description, Icon: icon, Placement: "more", Prompt: prompt, Group: g.Root, EditorsOnly: true})
 	}
 	var links []CardAction
 	for _, g := range repos {
