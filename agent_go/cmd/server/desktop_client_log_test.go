@@ -25,3 +25,19 @@ func TestDesktopClientLogRouteSendsOnlyThisServersProjects(t *testing.T) {
 		}
 	}
 }
+
+// Reconnecting a relay socket must continue from the last sent sequence instead of replaying the ring buffer (#5505).
+func TestDesktopClientLogSeqPersistsAcrossReconnect(t *testing.T) {
+	conn := "conn-reconnect-test"
+	desktopClientLogs.Lock()
+	delete(desktopClientLogs.sentSeq, conn)
+	desktopClientLogs.Unlock()
+	if got := desktopClientLogSeq(conn); got != 0 {
+		t.Fatalf("initial seq = %d, want 0", got)
+	}
+	desktopClientLogMarkSent(conn, 42)
+	desktopClientLogMarkSent(conn, 10) // must not regress
+	if got := desktopClientLogSeq(conn); got != 42 {
+		t.Fatalf("seq after reconnect = %d, want 42", got)
+	}
+}

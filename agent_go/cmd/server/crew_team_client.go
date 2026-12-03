@@ -1300,7 +1300,10 @@ func crewTeamDownload(ctx context.Context, owner string, c desktopConnection, ro
 			}
 			b.Files[f.Path] = crewTeamLocalFile{Stamp: crewsync.StampOf(info), ReadAt: writeStarted, Version: *f.Version}
 			b.receivedMountPath(f.Path, false)
-			log.Printf("[CREW_TEAM_LOCAL] project=%s actor=%s client=%s path=%q event=received", b.Project, b.RemoteUser, b.Client, f.Path)
+			// Bulk downloads already log event=download_progress per batch; logging every file overflows the Mac log ring.
+			if len(writes) <= 5 {
+				log.Printf("[CREW_TEAM_LOCAL] project=%s actor=%s client=%s path=%q event=received", b.Project, b.RemoteUser, b.Client, f.Path)
+			}
 		}
 		return nil
 	}

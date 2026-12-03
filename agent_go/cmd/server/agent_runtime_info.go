@@ -148,8 +148,18 @@ func (api *StreamingAPI) annotateAgentRuntimeInfoFrom(ctx context.Context, calle
 		annotate(row)
 	}
 	// The agent list polls; log the batch only when it changes (log_on_change.go). Slow ones are in [API] slow. One caller
-	// reads several lists (app menu, Team, directory) in the same second, so each list size has its own key.
-	logOnChange("agent_activity|directory|"+caller+"|"+strconv.Itoa(len(rows)), "[AGENT_ACTIVITY] caller=%s action=batch source=directory rows=%d enriched=%d", caller, len(rows), count)
+	// reads several lists (app menu, Team, directory) in the same second, including same-sized lists, so include the first
+	// row's identity in the key to prevent alternating polls from logging every time.
+	firstID := ""
+	if len(rows) > 0 {
+		for _, field := range []string{"id", "agent_name", "chat_id"} {
+			if value, _ := rows[0][field].(string); strings.TrimSpace(value) != "" {
+				firstID = strings.TrimSpace(value)
+				break
+			}
+		}
+	}
+	logOnChange("agent_activity|directory|"+caller+"|"+strconv.Itoa(len(rows))+"|"+firstID, "[AGENT_ACTIVITY] caller=%s action=batch source=directory rows=%d enriched=%d", caller, len(rows), count)
 }
 
 // Runtime facts are public to callers who already see the agent. Project
