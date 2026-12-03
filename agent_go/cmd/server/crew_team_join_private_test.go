@@ -316,6 +316,16 @@ func TestTeamInviteIntoExistingProjectKeepsAgentsOnlyMe(t *testing.T) {
 	if err = os.Remove(filepath.Join(stateRoot, "crew-sync", "team.json")); err != nil {
 		t.Fatal(err)
 	}
+	// #5518: GET /join must list the owner's local Mac projects by record.ProjectID (not the registry map key).
+	{
+		lw := httptest.NewRecorder()
+		lr := desktopTestRequest(http.MethodGet, "/api/desktop-connections/saved/crew-teams/invited/join?name=Invited", "", "owner")
+		lr = mux.SetURLVars(lr, map[string]string{"connection": "saved", "project": "invited"})
+		f.api.handleDesktopCrewTeamJoin(lw, lr)
+		if lw.Code != http.StatusOK || !strings.Contains(lw.Body.String(), `"project_id":"team"`) || !strings.Contains(lw.Body.String(), `"can_join":true`) {
+			t.Fatalf("GET join targets missed owner project: %d %s", lw.Code, lw.Body.String())
+		}
+	}
 	reg := &singleToolCaptureRegistrar{}
 	if err = f.api.registerCrewTeamChatTool(reg, newProductToolGate(nil), claims, false, "own-main", externalCommandCrewRoot, "", ""); err != nil {
 		t.Fatal(err)

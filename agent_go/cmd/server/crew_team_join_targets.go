@@ -92,23 +92,26 @@ func (api *StreamingAPI) crewTeamJoinTargets(ctx context.Context, claims *UserCl
 		return nil, err
 	}
 	out := []crewTeamJoinTarget{}
-	for id, record := range records {
-		if record.Product != crewProfileID || record.OwnerID != claims.UserID {
+	for _, record := range records {
+		if record.Product != crewProfileID || record.OwnerID != claims.UserID || strings.TrimSpace(record.ProjectID) == "" {
 			continue
 		}
-		if target, err := api.crewTeamJoinTarget(ctx, claims, id); err == nil {
-			if target.CanJoin {
-				target.Use = "Use " + target.Name
-				target.Confirm = fmt.Sprintf("Use %s for the Team %s? The Team's shared folders sync into %s; your other files stay on this Mac.", target.Name, firstNonEmptyTrimmed(team, "this Team"), target.Folder)
-				if target.AgentCount > 0 {
-					target.Confirm += fmt.Sprintf(" Your %d agents stay Only me until you share them.", target.AgentCount)
-				}
-				if strings.TrimSpace(target.chatInstructions) != "" {
-					target.Confirm += " The Team's chat instructions replace this project's; yours are kept in a backup file."
-				}
-			}
-			out = append(out, target)
+		target, err := api.crewTeamJoinTarget(ctx, claims, record.ProjectID)
+		if err != nil {
+			log.Printf("[TEAM_JOIN] local_project=%s event=target_skipped reason=%q", record.ProjectID, err)
+			continue
 		}
+		if target.CanJoin {
+			target.Use = "Use " + target.Name
+			target.Confirm = fmt.Sprintf("Use %s for the Team %s? The Team's shared folders sync into %s; your other files stay on this Mac.", target.Name, firstNonEmptyTrimmed(team, "this Team"), target.Folder)
+			if target.AgentCount > 0 {
+				target.Confirm += fmt.Sprintf(" Your %d agents stay Only me until you share them.", target.AgentCount)
+			}
+			if strings.TrimSpace(target.chatInstructions) != "" {
+				target.Confirm += " The Team's chat instructions replace this project's; yours are kept in a backup file."
+			}
+		}
+		out = append(out, target)
 	}
 	slices.SortFunc(out, func(a, b crewTeamJoinTarget) int {
 		if a.CanJoin != b.CanJoin {
