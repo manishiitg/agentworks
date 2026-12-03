@@ -304,12 +304,18 @@ func providerAuthConfigured(provider string, keys *llm.ProviderAPIKeys) (bool, s
 	}
 	switch normalizeManagedProvider(provider) {
 	case string(llm.ProviderClaudeCode):
+		if modelProxySignedInAs(string(llm.ProviderClaudeCode)) != "" {
+			return true, "Company model proxy login"
+		}
 		if keys.ClaudeCodeOAuthToken != nil && strings.TrimSpace(*keys.ClaudeCodeOAuthToken) != "" {
 			return true, "Workflow Claude Code OAuth token"
 		}
 		configured, _ := claudeCLILocalAuthState()
 		return configured, "Claude Code CLI login"
 	case string(llm.ProviderCodexCLI):
+		if modelProxySignedInAs(string(llm.ProviderCodexCLI)) != "" {
+			return true, "Company model proxy login"
+		}
 		if keys.CodexCLI != nil && strings.TrimSpace(*keys.CodexCLI) != "" {
 			return true, "CODEX_API_KEY or workspace provider auth"
 		}
@@ -331,6 +337,9 @@ func providerAuthConfigured(provider string, keys *llm.ProviderAPIKeys) (bool, s
 		configured, _ := piCLILocalAuthState()
 		return configured, "Pi provider login or workspace provider auth"
 	case string(llm.ProviderMuseCLI):
+		if modelProxySignedInAs(string(llm.ProviderMuseCLI)) != "" {
+			return true, "Company model proxy login"
+		}
 		if keys.MuseCLI != nil && strings.TrimSpace(*keys.MuseCLI) != "" {
 			return true, "META_API_KEY or workspace provider auth"
 		}

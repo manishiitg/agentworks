@@ -434,6 +434,7 @@ func (api *StreamingAPI) handlePromoteServerLoginToCompany(w http.ResponseWriter
 	providerConnectionsMu.Unlock()
 
 	signedInAs := companyProxy.signedInAs(target.Provider)
+	rememberProviderAccountStatus("global:"+target.Provider, providerAccountStatus{State: "signed_in", Identity: signedInAs, CheckedAt: time.Now().UTC()})
 	log.Printf("[PROVIDER_ACCOUNT] event=promoted_to_company provider=%s account=%s person=%s signed_in_as=%q sessions_closed=%d",
 		target.Provider, target.ID, caller, signedInAs, closed)
 	desktopJSON(w, apicontract.PromoteServerLoginResult{
