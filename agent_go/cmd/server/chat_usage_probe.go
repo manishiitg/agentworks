@@ -15,15 +15,15 @@ import (
 )
 
 // The chat's usage chip is the one place that shows plan limits. When the chat's own session has not reported
-// them yet, the server asks the provider directly for the chat's current account (a quota request, no CLI, no
-// model call). Only that provider and that account are asked; the answer is kept for a few minutes per account.
+// them yet, the server asks the provider for the chat's current account (a quota request, no model turn).
+// Only that provider and that account are asked; the answer is kept for a few minutes per account.
 
 var readNativeAccountUsage = providers.ReadAccountUsage
 
 const (
 	chatUsageProbeTTL       = 5 * time.Minute
 	chatUsageProbeFailedTTL = 2 * time.Minute
-	chatUsageProbeTimeout   = 10 * time.Second
+	chatUsageProbeTimeout   = 20 * time.Second
 )
 
 type chatUsageProbeResult struct {
