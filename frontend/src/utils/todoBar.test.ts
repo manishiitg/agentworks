@@ -15,11 +15,20 @@ describe('latestTodo', () => {
     expect(todo?.stopped).toBe(false)
   })
 
-  it('leaves once the person sends new work, but stays for Continue and automated nudges', () => {
-    const base = [user('fix it'), plan('completed', 'pending')]
+  it('a finished list leaves with the next message from the person, but stays for automated nudges', () => {
+    const base = [user('fix it'), plan('completed', 'completed')]
     expect(latestTodo([...base, user('something else')])).toBeUndefined()
     expect(latestTodo([...base, user('[AGENT_CONTINUE] Your plan still has steps')])).toBeDefined()
+  })
+
+  // #5547: the agent asked a question mid-list and the person answered; the open steps are still the work.
+  it('an unfinished list stays when the person replies, until the agent writes a new one', () => {
+    const base = [user('fix it'), plan('completed', 'pending')]
+    expect(latestTodo([...base, user('yes, use the second option')])?.current?.text).toBe('Step 1')
     expect(latestTodo([...base, user(TODO_CONTINUE_MESSAGE)])).toBeDefined()
+    const next = latestTodo([...base, user('now do something else'), plan('running')])
+    expect(next?.total).toBe(1)
+    expect(next?.current?.text).toBe('Step 0')
   })
 
   // A Stop before Continue belongs to the turn already continued; only a Stop after the newest message counts.

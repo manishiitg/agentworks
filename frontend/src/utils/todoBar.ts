@@ -22,7 +22,8 @@ function userText(event: PollingEvent): string {
 export const TODO_CONTINUE_MESSAGE = 'Continue with the open steps on your to-do list.'
 
 // Messages the app sends on its own (a continue nudge, another agent's message) start with a bracketed marker and,
-// like Continue, keep the list on screen. Anything else the person sends starts new work, so the old list leaves.
+// like Continue, keep the list on screen. A finished list leaves with anything else the person sends; an unfinished
+// one stays (the person may be answering the agent's question mid-list, #5547) until the agent writes a new list.
 const keepsList = (event: PollingEvent) => {
   const text = userText(event)
   return text.startsWith('[') || text.startsWith(TODO_CONTINUE_MESSAGE)
@@ -34,10 +35,11 @@ export function latestTodo(events: PollingEvent[] | undefined): TodoBarState | u
   // Only a Stop after the newest message counts: an older one belongs to a turn already continued.
   let stopped = false
   let afterMessage = false
+  let personMessage = false
   for (let i = events.length - 1; i >= 0; i--) {
     const event = events[i]
     if (event.type === 'user_message') {
-      if (!keepsList(event)) return undefined
+      personMessage ||= !keepsList(event)
       afterMessage = true
       continue
     }
@@ -46,6 +48,7 @@ export function latestTodo(events: PollingEvent[] | undefined): TodoBarState | u
     const plan = codingAgentPlan(event)
     if (!plan || !plan.items.length) return undefined
     const done = plan.items.filter(item => item.status === 'completed').length
+    if (personMessage && done === plan.items.length) return undefined
     const current = plan.items.find(item => item.status === 'running') || plan.items.find(item => item.status === 'pending')
     return { plan, done, total: plan.items.length, current, stopped: stopped && done < plan.items.length }
   }
