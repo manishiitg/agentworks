@@ -820,6 +820,7 @@ func GetDocument(c *gin.Context) {
 	isBinary := isImage || !isText
 	encoding := ""
 
+	textSHA256 := ""
 	if isImage {
 		// Image file - return base64 encoded data
 		contentStr = formatImageContent(baseName, content)
@@ -828,11 +829,10 @@ func GetDocument(c *gin.Context) {
 		// Text file - include content
 		contentStr = string(content)
 		encoding = "utf-8"
-	}
-	textSHA256 := ""
-	if isText && !isImage && !chatlog.IsConversationPath(filePath) {
-		sum := sha256.Sum256(content)
-		textSHA256 = hex.EncodeToString(sum[:])
+		if !chatlog.IsConversationPath(filePath) {
+			sum := sha256.Sum256(content)
+			textSHA256 = hex.EncodeToString(sum[:])
+		}
 	} else {
 		// Binary file - expose metadata only. Raw bytes are available via
 		// download=true or the /raw endpoint.

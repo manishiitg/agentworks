@@ -438,3 +438,54 @@ func TestFileEditsAndUploadsNeverSilentlyReplaceNewerWork(t *testing.T) {
 		t.Fatalf("an upload replaced the existing file: %q", got)
 	}
 }
+
+// Regression #5551: GetDocument must keep Content for conversation JSON files (which skip SHA256)
+// and image files; an errant else branch previously cleared Content to "" for both.
+func TestGetDocumentKeepsContentForConversationFilesAndImages(t *testing.T) {
+	docs, cleanup := setupTestDocsDir(t)
+	defer cleanup()
+	router := setupRouter(docs)
+
+	convRel := "Workflow/sample/builder/conversation/2026-12-01/session-1-conversation.json"
+	convPath := filepath.Join(docs, filepath.FromSlash(convRel))
+	if err := os.MkdirAll(filepath.Dir(convPath), 0755); err != nil {
+		t.Fatal(err)
+	}
+	convBody := `{"session_id":"s1","messages":[]}`
+	if err := os.WriteFile(convPath, []byte(convBody), 0644); err != nil {
+		t.Fatal(err)
+	}
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/documents/"+convRel, nil))
+	if w.Code != http.StatusOK {
+		t.Fatalf("conversation read = %d %s", w.Code, w.Body.String())
+	}
+	var convResp models.APIResponse[models.Document]
+	if err := json.Unmarshal(w.Body.Bytes(), &convResp); err != nil {
+		t.Fatalf("unmarshal conversation response: %v", err)
+	}
+	if convResp.Data.Content != convBody {
+		t.Fatalf("conversation content = %q, want %q", convResp.Data.Content, convBody)
+	}
+	if convResp.Data.SHA256 != "" {
+		t.Fatalf("conversation sha256 = %q, want empty", convResp.Data.SHA256)
+	}
+
+	imgPath := filepath.Join(docs, "skills", "tiny.png")
+	pngHeader := []byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n', 0, 0, 0, 0}
+	if err := os.WriteFile(imgPath, pngHeader, 0644); err != nil {
+		t.Fatal(err)
+	}
+	w = httptest.NewRecorder()
+	router.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/documents/skills/tiny.png", nil))
+	if w.Code != http.StatusOK {
+		t.Fatalf("image read = %d %s", w.Code, w.Body.String())
+	}
+	var imgResp models.APIResponse[models.Document]
+	if err := json.Unmarshal(w.Body.Bytes(), &imgResp); err != nil {
+		t.Fatalf("unmarshal image response: %v", err)
+	}
+	if !imgResp.Data.IsImage || !strings.HasPrefix(imgResp.Data.Content, "data:image/png;base64,") {
+		t.Fatalf("image doc = is_image=%v content=%q", imgResp.Data.IsImage, imgResp.Data.Content)
+	}
+}
