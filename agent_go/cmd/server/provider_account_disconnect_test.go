@@ -286,3 +286,84 @@ func TestAIAccountsToolShareAndPromote(t *testing.T) {
 		t.Fatalf("admin list missing global:codex-cli with access=people for bob: %+v", listResp.Accounts)
 	}
 }
+
+// Issue #5487: ai_accounts exposes set_models, set_limits, and usage for
+// company accounts (admin only) and set_models for personal accounts (owner).
+func TestAIAccountsToolModelsAndLimits(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	previousAppend := codeAdminAuditAppend
+	codeAdminAuditAppend = func(_ context.Context, _, _ string) error { return nil }
+	t.Cleanup(func() { codeAdminAuditAppend = previousAppend })
+	env := newProviderAccountsEnv(t, "")
+	ids := providerModelIDs("codex-cli")
+	if len(ids) == 0 {
+		t.Fatal("codex-cli catalog is empty")
+	}
+	model := ids[0]
+
+	callTool := func(user string, args map[string]any) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/api/external/v1/call", nil)
+		req = req.WithContext(context.WithValue(req.Context(), UserContextKey, &UserClaims{UserID: user, Username: user}))
+		w := httptest.NewRecorder()
+		env.api.externalProviderAccountsCall(w, req, args)
+		return w
+	}
+
+	// Owner restricts models on their personal server_login; non-owner is refused.
+	aliceRec, err := ensureServerLoginAccount(context.Background(), "alice", "codex-cli")
+	if err != nil {
+		t.Fatalf("ensureServerLoginAccount alice: %v", err)
+	}
+	if w := callTool("alice", map[string]any{"action": "set_models", "account_id": aliceRec.ID, "models": []any{model}}); w.Code != http.StatusOK {
+		t.Fatalf("alice set_models own account: got %d, want 200 (%s)", w.Code, w.Body.String())
+	}
+	if w := callTool("bob", map[string]any{"action": "set_models", "account_id": aliceRec.ID, "models": []any{}}); w.Code < 400 {
+		t.Fatalf("bob set_models alice's account: got %d, want 4xx", w.Code)
+	}
+
+	// Non-admin is refused 403 on company set_models, set_limits, and usage.
+	if w := callTool("alice", map[string]any{"action": "set_models", "account_id": "global:codex-cli", "models": []any{model}}); w.Code != http.StatusForbidden {
+		t.Fatalf("non-admin set_models global:codex-cli: got %d, want 403 (%s)", w.Code, w.Body.String())
+	}
+	if w := callTool("alice", map[string]any{"action": "set_limits", "account_id": "global:codex-cli", "daily": float64(50000)}); w.Code != http.StatusForbidden {
+		t.Fatalf("non-admin set_limits global:codex-cli: got %d, want 403 (%s)", w.Code, w.Body.String())
+	}
+	if w := callTool("alice", map[string]any{"action": "usage", "account_id": "global:codex-cli"}); w.Code != http.StatusForbidden {
+		t.Fatalf("non-admin usage: got %d, want 403 (%s)", w.Code, w.Body.String())
+	}
+
+	// Admin sets allowed models and token limits on global:codex-cli; list & usage reflect both.
+	if w := callTool("admin", map[string]any{"action": "set_models", "account_id": "global:codex-cli", "models": []any{model}}); w.Code != http.StatusOK {
+		t.Fatalf("admin set_models global:codex-cli: got %d, want 200 (%s)", w.Code, w.Body.String())
+	}
+	if w := callTool("admin", map[string]any{"action": "set_limits", "account_id": "global:codex-cli", "daily": float64(50000), "weekly": float64(200000)}); w.Code != http.StatusOK {
+		t.Fatalf("admin set_limits global:codex-cli: got %d, want 200 (%s)", w.Code, w.Body.String())
+	}
+	w := callTool("admin", map[string]any{"action": "list"})
+	if w.Code != http.StatusOK {
+		t.Fatalf("admin list: got %d (%s)", w.Code, w.Body.String())
+	}
+	var listResp struct {
+		Accounts []map[string]any `json:"accounts"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &listResp); err != nil {
+		t.Fatalf("decode admin list: %v", err)
+	}
+	found := false
+	for _, a := range listResp.Accounts {
+		if a["id"] != "global:codex-cli" {
+			continue
+		}
+		models, _ := a["allowed_models"].([]any)
+		limits, _ := a["token_limits"].(map[string]any)
+		if len(models) == 1 && models[0] == model && limits != nil && limits["daily"] == float64(50000) && limits["weekly"] == float64(200000) {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("admin list missing allowed_models/token_limits on global:codex-cli: %+v", listResp.Accounts)
+	}
+	if w := callTool("admin", map[string]any{"action": "usage", "account_id": "global:codex-cli"}); w.Code != http.StatusOK {
+		t.Fatalf("admin usage: got %d, want 200 (%s)", w.Code, w.Body.String())
+	}
+}
