@@ -5,6 +5,13 @@ import type { ChatContextView } from '../../services/api-types'
 import { captureChatIdentity, isChatIdentityCurrent } from '../../utils/chatIdentity'
 
 const CHAT_CONTEXT_DEDUPE_MS = 3_000
+/**
+ * Cold background plan-usage probes return empty limits on the first read and
+ * populate the server cache a few seconds later (~2-3s for Claude, ~5-6s for agy/muse).
+ * Bounded retries let an idle chat show the bars without switching tabs while
+ * never looping on accounts that report no plan limits.
+ */
+export const COLD_PROBE_RETRY_DELAYS_MS = [3_500, 6_000] as const
 const contextCache = new Map<string, { at: number; view: ChatContextView }>()
 const contextInFlight = new Map<string, Promise<ChatContextView>>()
 let contextCacheIdentity = captureChatIdentity()
@@ -56,6 +63,8 @@ export function useChatContextView(sessionId: string, busy = false, enabled = tr
     const identity = ensureCurrentContextCache()
     return contextCache.get(`${identity}:${sessionId}`)?.view ?? null
   })
+  const [coldRetry, setColdRetry] = useState<{ sessionId: string; count: number }>({ sessionId, count: 0 })
+  const retryCount = coldRetry.sessionId === sessionId ? coldRetry.count : 0
 
   const refresh = useCallback((force = false, isCancelled?: () => boolean) => {
     if (!enabled || !sessionId || document.visibilityState === 'hidden') return
@@ -97,6 +106,32 @@ export function useChatContextView(sessionId: string, busy = false, enabled = tr
     refresh(true, () => cancelled)
     return () => { cancelled = true }
   }, [enabled, sessionId, revision, refresh])
+
+  // Idle chats do not poll on an interval; if the first read returned empty limits
+  // while the server's background usage probe was still running, re-check briefly.
+  useEffect(() => {
+    if (!enabled || !sessionId || busy) return
+    if (view?.session_id !== sessionId) return
+    if ((view.limits && view.limits.length > 0) || view.limits_note) return
+    if (retryCount >= COLD_PROBE_RETRY_DELAYS_MS.length) return
+    let cancelled = false
+    const delay = COLD_PROBE_RETRY_DELAYS_MS[retryCount]
+    const timer = window.setTimeout(() => {
+      if (cancelled || document.visibilityState === 'hidden') return
+      const identity = captureChatIdentity()
+      void fetchChatContextShared(sessionId, false).then(next => {
+        if (cancelled || !isChatIdentityCurrent(identity)) return
+        setView(next)
+        setColdRetry({ sessionId, count: retryCount + 1 })
+      }).catch(() => {
+        if (!cancelled) setColdRetry({ sessionId, count: retryCount + 1 })
+      })
+    }, delay)
+    return () => {
+      cancelled = true
+      window.clearTimeout(timer)
+    }
+  }, [enabled, sessionId, busy, view, retryCount])
 
   return view?.session_id === sessionId ? view : null
 }
