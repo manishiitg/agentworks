@@ -19,6 +19,7 @@ import (
 	"github.com/manishiitg/multi-llm-provider-go/pkg/adapters/utils"
 
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/agentprofiles"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/common"
 )
 
@@ -53,22 +54,8 @@ type providerManifestEntry struct {
 	APIKeyURL             string                            `json:"api_key_url,omitempty"`
 }
 
-type providerCodingAgentInfo struct {
-	Transport               string `json:"transport"`
-	SupportsLiveInput       bool   `json:"supports_live_input"`
-	SupportsTerminalStream  bool   `json:"supports_terminal_stream"`
-	SupportsInterrupt       bool   `json:"supports_interrupt"`
-	SupportsStatusLine      bool   `json:"supports_status_line"`
-	UsesMCPBridge           bool   `json:"uses_mcp_bridge"`
-	SupportsBridgeOnlyTools bool   `json:"supports_bridge_only_tools"`
-	SupportsNativeResume    bool   `json:"supports_native_resume"`
-	HandlesTmuxSessionLoss  bool   `json:"handles_tmux_session_loss"`
-}
-
-type integrationKindInfo struct {
-	Label       string `json:"label"`
-	Description string `json:"description"`
-}
+type providerCodingAgentInfo = apicontract.ProviderCodingAgentInfo
+type integrationKindInfo = apicontract.IntegrationKindInfo
 
 type providerManifestResponse struct {
 	Providers        []providerManifestEntry        `json:"providers"`
@@ -76,38 +63,8 @@ type providerManifestResponse struct {
 	ProviderOrder    []string                       `json:"provider_order"`
 }
 
-type dynamicModelEntry struct {
-	ModelID   string `json:"model_id"`
-	ModelName string `json:"model_name"`
-	Group     string `json:"group,omitempty"`
-	IsDefault bool   `json:"is_default,omitempty"`
-	IsFree    bool   `json:"is_free,omitempty"`
-	// SupportsTools: the catalog says the model takes tool calls (OpenRouter's supported_parameters).
-	SupportsTools bool    `json:"supports_tools,omitempty"`
-	ContextWindow int     `json:"context_window,omitempty"`
-	CostInput     float64 `json:"cost_input,omitempty"`
-	CostOutput    float64 `json:"cost_output,omitempty"`
-	// Cursor's account picker (PLAT-872): one row per Family, its Variant as a chip, FamilyNote shown once on
-	// the row, Older families folded away.
-	Family     string `json:"family,omitempty"`
-	Variant    string `json:"variant,omitempty"`
-	FamilyNote string `json:"family_note,omitempty"`
-	Older      bool   `json:"older,omitempty"`
-}
-
-type dynamicModelsResponse struct {
-	Provider           string              `json:"provider"`
-	ModelSelectionMode string              `json:"model_selection_mode"`
-	Models             []dynamicModelEntry `json:"models"`
-	Groups             []string            `json:"groups,omitempty"`
-	SupportsCustom     bool                `json:"supports_custom_model,omitempty"`
-	CustomModelHint    string              `json:"custom_model_hint,omitempty"`
-	Source             string              `json:"source"`
-	CachedAt           string              `json:"cached_at,omitempty"`
-	CacheTTLSeconds    int                 `json:"cache_ttl_seconds,omitempty"`
-	Error              string              `json:"error,omitempty"`
-	SelectionDisabled  bool                `json:"selection_disabled,omitempty"`
-}
+type dynamicModelEntry = apicontract.DynamicModelEntry
+type dynamicModelsResponse = apicontract.DynamicModelsResponse
 
 // --- Provider static metadata ---
 

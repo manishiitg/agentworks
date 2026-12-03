@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/llmguard"
 	"github.com/manishiitg/mcpagent/llm"
 	"github.com/manishiitg/multi-llm-provider-go/llmtypes"
@@ -27,37 +28,7 @@ var providerConnectionsMu sync.Mutex
 
 // ProviderConnection is safe public metadata. Credentials are stored only in
 // the encrypted registry and resolved for an authorized execution principal.
-type ProviderConnection struct {
-	ID                 string `json:"id"`
-	Provider           string `json:"provider"`
-	DisplayName        string `json:"display_name"`
-	OwnerUserID        string `json:"owner_user_id,omitempty"`
-	Scope              string `json:"scope"`
-	AuthMethod         string `json:"auth_method"`
-	UnderlyingProvider string `json:"underlying_provider,omitempty"`
-	// BaseURL is the endpoint of a Pi account on a person's own
-	// OpenAI-compatible service (UnderlyingProvider "openai-compatible").
-	BaseURL                 string    `json:"base_url,omitempty"`
-	PersonalAccountsAllowed *bool     `json:"personal_accounts_allowed,omitempty"`
-	UpdatedAt               time.Time `json:"updated_at"`
-	// AllowedModels limits the models that may run on this account; empty
-	// means every model. The server account's list lives in
-	// providerAccountSettings.AllowedModels and is shown here in its view.
-	AllowedModels []string `json:"allowed_models,omitempty"`
-	// Sharing is who besides the owner may use a user account. Only the
-	// owner and admins see it.
-	Sharing *ProviderConnectionSharing `json:"sharing,omitempty"`
-	// ViaConnection is set on a Mac account that runs on a connected server's company login (the saved connection's
-	// id): the program runs on the Mac and its model requests go through that server (company_model_proxy.go).
-	ViaConnection string `json:"via_connection,omitempty"`
-	// OwnOnServer marks such a Mac account that runs on the person's own login signed in on that server (not a
-	// company login), shared with their online agents (personal_server_login.go).
-	OwnOnServer bool `json:"own_on_server,omitempty"`
-	// AccentColor is an optional #RRGGBB badge color to tell multiple accounts apart in pickers.
-	AccentColor string `json:"accent_color,omitempty"`
-	// Paused stops new turns from using this account without signing out or deleting its login.
-	Paused bool `json:"paused,omitempty"`
-}
+type ProviderConnection = apicontract.ProviderConnection
 type storedProviderConnection struct {
 	ProviderConnection
 	Credential string `json:"credential"`

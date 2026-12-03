@@ -579,6 +579,7 @@ export default function SettingsAiAccounts({ onCosts, serversOnly = false }: { o
                           display_name: `${targetServer.name} · ${codingProviderName(provider)} (company)`,
                           scope: 'global',
                           auth_method: 'cli_login',
+                          updated_at: '',
                           via_connection: targetServer.id,
                           relation: 'server',
                           can_manage: false,

@@ -642,7 +642,7 @@ export default function WorkflowLLMConfigurationPanel({
   const renderAccountTree = (row: ProviderRow) => {
     const serverID = `global:${row.entry.id}`
     const global = accountRecords.find(record => record.id === serverID)
-    const server = global || { id: serverID, provider: row.entry.id, display_name: ADMIN_MANAGED_ACCOUNT_LABEL, scope: 'global' as const, auth_method: 'server' }
+    const server = global || { id: serverID, provider: row.entry.id, display_name: ADMIN_MANAGED_ACCOUNT_LABEL, scope: 'global' as const, auth_method: 'server', updated_at: '' }
     const userAccounts = privateConnections.filter(record => record.provider === row.entry.id && (!row.groupFilter || row.modelId?.startsWith(`${record.underlying_provider}/`)))
     const selectedProvider = selectedRow?.entry.id === row.entry.id && (!row.groupFilter || selectedRow?.groupFilter === row.groupFilter)
     const activeID = selectedConnectionID || serverID
