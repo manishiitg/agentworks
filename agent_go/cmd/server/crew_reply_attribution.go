@@ -56,7 +56,9 @@ type replyAttribution struct {
 	compares, stale int
 }
 
-const replyAttributionRule = "overlap"
+// replyAttributionRule versions saved decisions; a new rule decides them again
+// ("overlap-restart": a turn cut off by a restart shares its window, #5466).
+const replyAttributionRule = "overlap-restart"
 
 // replyAttributionUnknown marks a reply that could not be decided on read.
 const replyAttributionUnknown = "unknown"
@@ -251,7 +253,16 @@ func decideReplyFilesIn(ctx context.Context, store filesnapshots.Store, times []
 			continue
 		}
 		if o.Status == "capturing" && o.StartedAt.Before(replyServerStarted) {
+			// Cut off by a restart: it ran until the restart at most, and
+			// what it wrote is unknown, so a reply it overlapped claims none
+			// of the shared window (a reply decided again after a restart
+			// took another chat's worktree files, 3 Dec). It is not pending:
+			// it never finishes, and later replies do not overlap it.
 			out.stale++
+			if o.StartedAt.Before(end) && r.StartedAt.Before(replyServerStarted) {
+				out.Overlaps++
+				allShared = true
+			}
 			continue
 		}
 		oEnd := time.Now()
