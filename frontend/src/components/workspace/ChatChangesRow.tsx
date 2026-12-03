@@ -188,7 +188,7 @@ export function moveOutMessage(folder: { path: string; files: number }, limit: C
 
 // Read-only question: anyone in the project may ask, nothing changes from the click.
 export function whatIsThisMessage(folder: { path: string; files: number }) {
-  return `What is the folder "${folder.path}" in this project (about ${fileCount(folder.files)} files)? Look inside it and tell me in a few short lines what it is, what made it, and whether anything uses it (scripts, Git worktrees, running work). Then say whether it looks safe to ignore, move out of the project or delete. Don't change anything.`
+  return `What is the folder "${folder.path}" in this project (about ${fileCount(folder.files)} files)? I don't know what it is or where it came from. Look through its contents yourself: which kinds of files it holds, a few sample names, how big it is, when it last changed, and any README, package or config file inside it. Check whether a tool, script or app made it (a build, dependency install, cache, download, backup or copied project) and whether anything here still uses it (scripts, Git worktrees, running work). Tell me in plain words what it is, then whether it looks safe to ignore, move out of the project or delete. Don't change anything.`
 }
 
 export function FileLimitBox({ limit, workspacePath, onAskAgent, onOpenFolder, expanded, onToggleExpanded }: { limit: CrewFileLimit; workspacePath?: string; onAskAgent?: (message: string) => Promise<void>; onOpenFolder?: (path: string) => void; expanded?: boolean; onToggleExpanded?: () => void }) {
