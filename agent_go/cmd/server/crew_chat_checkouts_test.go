@@ -49,10 +49,15 @@ func TestHiddenPathKeepsAgentWorktreeFiles(t *testing.T) {
 	for path, hidden := range map[string]bool{
 		"app/.worktrees/fix/README.md":     false,
 		"app/.claude/worktrees/w/src/a.go": false,
-		"app/.worktrees/fix/.env":          true,
-		"app/.worktrees/fix/.git/config":   true,
-		"app/.claude/settings.json":        true,
-		"app/.hidden/notes.md":             true,
+		// The worktree folder itself: a reply that made one got no card (3 Dec).
+		"app/.worktrees/fix":             false,
+		"app/.claude/worktrees/w":        false,
+		"app/.worktrees":                 true,
+		"app/.claude/worktrees":          true,
+		"app/.worktrees/fix/.env":        true,
+		"app/.worktrees/fix/.git/config": true,
+		"app/.claude/settings.json":      true,
+		"app/.hidden/notes.md":           true,
 	} {
 		if got := sharedProjectHiddenPath(path); got != hidden {
 			t.Errorf("sharedProjectHiddenPath(%q) = %t, want %t", path, got, hidden)

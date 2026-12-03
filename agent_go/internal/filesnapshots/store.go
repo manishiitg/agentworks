@@ -301,13 +301,16 @@ func (s Store) init(ctx context.Context) error {
 // it belongs to: its files are not hidden by the dot folder they sit in. The
 // walk lists these worktrees from each checkout (nestedWorktrees); the
 // server's hidden-path rule uses this too, so their files reach the card.
+// The worktree folder itself maps to its repository too ("app/.worktrees/fix"
+// is "app"): it was hidden, so a reply that made one got no card and other
+// chats could not say who made it (3 Dec).
 func WithoutWorktreeFolder(p string) string {
 	parts := strings.Split(p, "/")
-	for i := 0; i+2 < len(parts); i++ {
+	for i := 0; i+1 < len(parts); i++ {
 		if parts[i] == ".worktrees" {
 			return strings.Join(append(parts[:i:i], parts[i+2:]...), "/")
 		}
-		if parts[i] == ".claude" && parts[i+1] == "worktrees" && i+3 < len(parts) {
+		if parts[i] == ".claude" && parts[i+1] == "worktrees" && i+2 < len(parts) {
 			return strings.Join(append(parts[:i:i], parts[i+3:]...), "/")
 		}
 	}
