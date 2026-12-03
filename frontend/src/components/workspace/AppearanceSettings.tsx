@@ -17,7 +17,7 @@ export default function AppearanceSettings() {
     <div className="flex items-center justify-between gap-3 border-t border-border pt-3">
       <div className="min-w-0">
         <div className="text-xs font-medium text-foreground">Chat jump rail</div>
-        <p className="text-[11px] text-muted-foreground">Show quick-jump ticks along the left side of long chats.</p>
+        <p className="text-[11px] text-muted-foreground">Reveal quick-jump ticks on the left edge when scrolling or hovering.</p>
       </div>
       <button
         type="button"

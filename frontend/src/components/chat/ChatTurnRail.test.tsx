@@ -195,4 +195,46 @@ describe('ChatTurnRail', () => {
     })
     expect(host.querySelector(`[data-testid="${TID.CHAT_TURN_RAIL_FORK}"]`)).toBeNull()
   })
+
+  it('stays hidden at rest and reveals on revealed prop, focus, or hover', () => {
+    renderRail(
+      <ChatTurnRail
+        turns={SAMPLE_TURNS}
+        visibleRange={{ startIndex: 0, endIndex: 6 }}
+        scopeKey="session-rail-5"
+        onJumpToTurn={vi.fn()}
+      />,
+    )
+
+    const rail = host.querySelector(`[data-testid="${TID.CHAT_TURN_RAIL}"]`)
+    expect(rail?.getAttribute('data-revealed')).toBe('false')
+
+    renderRail(
+      <ChatTurnRail
+        turns={SAMPLE_TURNS}
+        visibleRange={{ startIndex: 0, endIndex: 6 }}
+        scopeKey="session-rail-5"
+        revealed
+        onJumpToTurn={vi.fn()}
+      />,
+    )
+    expect(rail?.getAttribute('data-revealed')).toBe('true')
+
+    renderRail(
+      <ChatTurnRail
+        turns={SAMPLE_TURNS}
+        visibleRange={{ startIndex: 0, endIndex: 6 }}
+        scopeKey="session-rail-5"
+        revealed={false}
+        onJumpToTurn={vi.fn()}
+      />,
+    )
+    expect(rail?.getAttribute('data-revealed')).toBe('false')
+
+    const ticks = Array.from(host.querySelectorAll<HTMLButtonElement>(`[data-testid="${TID.CHAT_TURN_RAIL_TICK}"]`))
+    act(() => {
+      ticks[0].focus()
+    })
+    expect(rail?.getAttribute('data-revealed')).toBe('true')
+  })
 })

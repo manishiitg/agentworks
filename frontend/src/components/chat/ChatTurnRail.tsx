@@ -14,6 +14,7 @@ export interface ChatTurnRailProps {
   turns: readonly ChatTurnRailEntry[]
   visibleRange: VisibleIndexRange | null
   scopeKey: string
+  revealed?: boolean
   hasOlder?: boolean
   loadingOlder?: boolean
   onLoadOlder?: () => void
@@ -38,6 +39,7 @@ export const ChatTurnRail = memo(function ChatTurnRail({
   turns,
   visibleRange,
   scopeKey,
+  revealed = false,
   hasOlder = false,
   loadingOlder = false,
   onLoadOlder,
@@ -50,6 +52,8 @@ export const ChatTurnRail = memo(function ChatTurnRail({
   const tickRefs = useRef<Array<HTMLButtonElement | null>>([])
   const closeTimerRef = useRef<number | null>(null)
   const [activeIndex, setActiveIndex] = useState<number | null>(null)
+  const [railHovered, setRailHovered] = useState(false)
+  const [focusWithin, setFocusWithin] = useState(false)
   const [popoverTop, setPopoverTop] = useState<number>(POPOVER_EDGE_PADDING_PX)
   const [savedPoints, setSavedPoints] = useState<Set<string>>(() => loadSavedTurnPoints(scopeKey))
 
@@ -165,18 +169,37 @@ export const ChatTurnRail = memo(function ChatTurnRail({
   const showForkAction = Boolean(onForkFromTurn && activeTurn?.canFork)
   const scrollableCluster = turns.length > 14
   const suppressPopover = isCaptureMode()
+  const isRevealed = Boolean(revealed || railHovered || focusWithin || activeIndex !== null)
 
   return (
     <div
       ref={containerRef}
       data-testid={TID.CHAT_TURN_RAIL}
+      data-revealed={isRevealed ? 'true' : 'false'}
       aria-label="Jump to message"
       role="navigation"
       className="pointer-events-none absolute inset-y-0 left-0 z-20 hidden w-5 flex-col items-start justify-center md:flex"
     >
       <div
-        className="pointer-events-auto flex max-h-[min(240px,46%)] flex-col items-start"
-        onMouseLeave={scheduleClose}
+        className={`flex max-h-[min(240px,46%)] flex-col items-start rounded-r-lg bg-background/85 px-0.5 backdrop-blur-[2px] transition-opacity duration-200 ease-out ${isRevealed ? 'pointer-events-auto opacity-100' : 'pointer-events-none opacity-0'}`}
+        onMouseEnter={() => {
+          cancelPendingClose()
+          setRailHovered(true)
+        }}
+        onMouseLeave={() => {
+          setRailHovered(false)
+          scheduleClose()
+        }}
+        onFocus={() => {
+          cancelPendingClose()
+          setFocusWithin(true)
+        }}
+        onBlur={event => {
+          if (!event.currentTarget.contains(event.relatedTarget as Node | null)) {
+            setFocusWithin(false)
+            scheduleClose()
+          }
+        }}
       >
         {hasOlder && onLoadOlder && (
           <button
