@@ -567,5 +567,6 @@
     "sse_event_envelope",
     "get_events_envelope"
   ],
+  "title": "ChatQueueSchema",
   "type": "object"
 }

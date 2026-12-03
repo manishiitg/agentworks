@@ -7,7 +7,7 @@
 
 export type ProjectTaskChase = "nudged" | "stuck";
 
-export interface NeedsYou {
+export interface NeedsYouSchema {
   answer_request: NeedAnswerRequest;
   answer_response: NeedAnswerResponse;
   choose_agent_option: NeedChooseAgentOption;

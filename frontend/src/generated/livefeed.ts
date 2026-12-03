@@ -23,7 +23,7 @@ export type LiveFeedKind =
   | "ui_control"
   | "vault_connections";
 
-export interface Livefeed {
+export interface LiveFeedSchema {
   alert_event: LiveFeedAlertEvent;
   kind: LiveFeedKind;
   notice: LiveFeedNotice;

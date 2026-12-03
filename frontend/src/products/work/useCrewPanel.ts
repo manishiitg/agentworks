@@ -6,7 +6,7 @@ import { githubConnectionChanged } from '../../utils/githubConnectionEvents'
 import { VERSION_HISTORY_CHANGED_EVENT } from '../../services/workspaceGit'
 import type {
   CrewFileLimit,
-  CrewPanel1,
+  CrewPanel,
   CrewPanelAccess,
   CrewPanelRow,
   CrewPanelSection,
@@ -20,6 +20,7 @@ import type {
 
 export type {
   CrewFileLimit,
+  CrewPanel,
   CrewPanelAccess,
   CrewPanelRow,
   CrewPanelSection,
@@ -29,7 +30,6 @@ export type {
   ProjectTaskMove,
   ProjectTaskRef,
 }
-export type CrewPanel = CrewPanel1
 export type CrewPanelFeedItem = ProjectFeedItem
 
 // The last answer for each scope and project: the menu is mounted again every time a person comes back to it, and

@@ -1487,5 +1487,6 @@
     "desktop_project",
     "desktop_inventory_response"
   ],
+  "title": "SidebarSchema",
   "type": "object"
 }

@@ -477,5 +477,6 @@
     "workflow_schedule_summary",
     "header_summary"
   ],
+  "title": "SessionsSchema",
   "type": "object"
 }

@@ -18,7 +18,7 @@ export type SidebarProjectLocation = "mac" | "server";
 export type SidebarProfileID = "work";
 export type SidebarProjectWhere = "mac" | "web";
 
-export interface Sidebar {
+export interface SidebarSchema {
   agent: SidebarAgent;
   agent_group_edit: AgentGroupEdit;
   agent_group_edit_request: AgentGroupEditRequest;
