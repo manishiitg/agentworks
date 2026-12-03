@@ -2,6 +2,7 @@ package server
 
 import (
 	"fmt"
+	"log"
 	"path"
 	"strings"
 
@@ -9,6 +10,7 @@ import (
 	browserinstructions "github.com/manishiitg/coding-agent-loop/agent_go/pkg/instructions"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/skills"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/utils"
+	"github.com/manishiitg/coding-agent-loop/workspace/crewroot"
 	mcpagent "github.com/manishiitg/mcpagent/agent"
 )
 
@@ -36,6 +38,23 @@ func resolveWorkspacePath(docsRoot, rel string) string {
 		return rel
 	}
 	return docsRoot + "/" + rel
+}
+
+// workProjectFolder is where a project chat is told to save files. A project
+// linked to a folder on the person's computer keeps its files there, not under
+// the default workspace folder, so the registry decides (the same lookup the
+// file links use). Anything else keeps the default location.
+func workProjectFolder(docsRoot, rel string) string {
+	def := resolveWorkspacePath(docsRoot, rel)
+	if docsRoot == "" || rel == "" {
+		return def
+	}
+	roots, bound, err := crewroot.Lookup(docsRoot, rel)
+	if err != nil || !bound || !roots.Local {
+		return def
+	}
+	log.Printf("[PROMPT_WORKSPACE] event=project_folder project=%s linked=true", roots.ID)
+	return roots.Files
 }
 
 func newWorkspacePaths(docsRoot, chatsFolder string) workspacePaths {
