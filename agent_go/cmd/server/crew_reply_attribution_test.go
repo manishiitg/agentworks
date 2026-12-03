@@ -107,12 +107,21 @@ func TestReplyFileAttributionByTurnOverlap(t *testing.T) {
 	running := finish("running")
 
 	// A turn cut off by a restart stays "capturing" forever: it must not keep
-	// later replies pending (decided again on every read, 2 Dec).
+	// later replies pending (decided again on every read, 2 Dec), and a reply
+	// that ran beside it before the restart must not claim its files (another
+	// chat's worktree was credited to a chat after a restart, 3 Dec).
 	write("app/restart.py", "old\n")
 	begin("cut-off")
+	begin("before-restart")
+	write("app/theirs.py", "theirs\n")
+	beforeRestart := finish("before-restart")
 	defer func(was time.Time) { replyServerStarted = was }(replyServerStarted)
+	tick()
 	replyServerStarted = time.Now()
 	tick()
+	if a, _ := decideReplyFiles(t.Context(), s, beforeRestart, nil, all, nil); a.Pending || len(a.Mine) != 0 || sorted(a.Others) != "app/theirs.py" || a.stale != 1 {
+		t.Fatalf("beside a cut-off turn: %+v", a)
+	}
 	begin("after-restart")
 	write("app/restart.py", "mine\n")
 	afterRestart := finish("after-restart")
