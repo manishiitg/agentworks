@@ -269,7 +269,7 @@ func (api *StreamingAPI) registerWorkScheduleTools(registrar definitionToolRegis
 		}
 	}
 	if !readOnly {
-		return register("trigger_project_schedule", "Run a project schedule now. Call list_project_schedules first and use its exact id.", map[string]interface{}{
+		if err := register("trigger_project_schedule", "Run a project schedule now. Call list_project_schedules first and use its exact id.", map[string]interface{}{
 			"type": "object", "properties": map[string]interface{}{"id": map[string]interface{}{"type": "string"}}, "required": []string{"id"},
 		}, func(ctx context.Context, args map[string]interface{}) (string, error) {
 			id, _ := args["id"].(string)
@@ -278,7 +278,182 @@ func (api *StreamingAPI) registerWorkScheduleTools(registrar definitionToolRegis
 				return "", err
 			}
 			return fmt.Sprintf("Schedule started in session %s.", sessionID), nil
-		})
+		}); err != nil {
+			return err
+		}
+	}
+
+	if err := register("list_project_triggers", "List this project's chat webhooks (authenticated HTTP URLs that deliver directly into a project chat tab or new chat per delivery). This chat is already bound to its project.", map[string]interface{}{
+		"type": "object", "properties": map[string]interface{}{},
+	}, func(ctx context.Context, _ map[string]interface{}) (string, error) {
+		entries, err := api.projectActions.projectWebhookConfigs(ctx, listUserID, profileID, projectID)
+		if err != nil {
+			return "", err
+		}
+		out := make([]productWebhookResponse, 0, len(entries))
+		for _, entry := range entries {
+			if entry.IsInternal() {
+				continue
+			}
+			out = append(out, productWebhookDTO(entry))
+		}
+		encoded, err := json.MarshalIndent(map[string]interface{}{"webhooks": out}, "", "  ")
+		return string(encoded), err
+	}); err != nil {
+		return err
+	}
+
+	if !readOnly {
+		parseEventFilter := func(raw interface{}) []string {
+			switch v := raw.(type) {
+			case []interface{}:
+				out := make([]string, 0, len(v))
+				for _, item := range v {
+					if s, ok := item.(string); ok {
+						out = append(out, s)
+					}
+				}
+				return normalizeWebhookEventFilter(out)
+			case string:
+				return normalizeWebhookEventFilter([]string{v})
+			default:
+				return nil
+			}
+		}
+		if err := register("create_project_trigger", "Create an authenticated HTTP webhook that delivers directly into a project chat (chosen chat tab with FIFO queue, or a new chat per delivery — never a hidden isolated session). Returns the webhook URL and one-time secret.", map[string]interface{}{
+			"type": "object",
+			"properties": map[string]interface{}{
+				"name":            map[string]interface{}{"type": "string"},
+				"message":         map[string]interface{}{"type": "string", "description": "Instruction sent to the chat with each delivery's payload file."},
+				"auth_mode":       map[string]interface{}{"type": "string", "enum": []string{"bearer", "github"}},
+				"run_destination": map[string]interface{}{"type": "string", "enum": []string{"chat", "new"}, "description": "chat (default): deliver into the chosen chat tab (FIFO queue); new: open a new chat tab per delivery."},
+				"chat_id":         map[string]interface{}{"type": "string", "description": "With run_destination=chat: target chat tab id (or 'main' for the default chat). Omit to use the default/Main chat."},
+				"event_filter":    map[string]interface{}{"type": "array", "items": map[string]interface{}{"type": "string"}, "description": "Optional list of X-GitHub-Event / X-Webhook-Event names to accept (e.g. ['pull_request']). Non-matching events return 200 ignored without waking the chat."},
+				"enabled":         map[string]interface{}{"type": "boolean"},
+			},
+			"required": []string{"name", "message"},
+		}, func(ctx context.Context, args map[string]interface{}) (string, error) {
+			name, _ := args["name"].(string)
+			message, _ := args["message"].(string)
+			authMode, _ := args["auth_mode"].(string)
+			dest, _ := args["run_destination"].(string)
+			chatID, _ := args["chat_id"].(string)
+			enabled, hasEnabled := args["enabled"].(bool)
+			if !hasEnabled {
+				enabled = true
+			}
+			response, _, err := api.projectActions.saveProductWebhookConfig(ctx, userID, productWebhookRequest{
+				ProfileID: profileID, ProjectID: projectID, Name: name, Message: message,
+				Enabled: enabled, AuthMode: authMode, RunDestination: dest, ChatID: chatID,
+				EventFilter: parseEventFilter(args["event_filter"]),
+			}, "")
+			if err != nil {
+				return "", err
+			}
+			encoded, err := json.MarshalIndent(response, "", "  ")
+			return string(encoded), err
+		}); err != nil {
+			return err
+		}
+		if err := register("update_project_trigger", "Update a project chat webhook (name, message, enabled, auth_mode, run_destination, chat_id, event_filter, or rotate_secret). Call list_project_triggers first to get its exact id.", map[string]interface{}{
+			"type": "object",
+			"properties": map[string]interface{}{
+				"id":              map[string]interface{}{"type": "string"},
+				"name":            map[string]interface{}{"type": "string"},
+				"message":         map[string]interface{}{"type": "string"},
+				"auth_mode":       map[string]interface{}{"type": "string", "enum": []string{"bearer", "github"}},
+				"run_destination": map[string]interface{}{"type": "string", "enum": []string{"chat", "new"}},
+				"chat_id":         map[string]interface{}{"type": "string"},
+				"event_filter":    map[string]interface{}{"type": "array", "items": map[string]interface{}{"type": "string"}},
+				"enabled":         map[string]interface{}{"type": "boolean"},
+				"rotate_secret":   map[string]interface{}{"type": "boolean"},
+			},
+			"required": []string{"id"},
+		}, func(ctx context.Context, args map[string]interface{}) (string, error) {
+			id, _ := args["id"].(string)
+			entries, err := api.projectActions.projectWebhookConfigs(ctx, userID, profileID, projectID)
+			if err != nil {
+				return "", err
+			}
+			var current *productWebhookTrigger
+			for i := range entries {
+				if entries[i].ID == id && !entries[i].IsInternal() {
+					current = &entries[i]
+					break
+				}
+			}
+			if current == nil {
+				return "", fmt.Errorf("webhook not found")
+			}
+			req := productWebhookRequest{
+				ProfileID: profileID, ProjectID: projectID,
+				Name: current.Name, Message: current.Message, Enabled: current.Enabled,
+				RunDestination: current.RunDestination,
+			}
+			if current.Webhook != nil {
+				req.AuthMode = current.Webhook.AuthMode
+			}
+			if v, ok := args["name"].(string); ok && strings.TrimSpace(v) != "" {
+				req.Name = v
+			}
+			if v, ok := args["message"].(string); ok && strings.TrimSpace(v) != "" {
+				req.Message = v
+			}
+			if v, ok := args["auth_mode"].(string); ok && strings.TrimSpace(v) != "" {
+				req.AuthMode = v
+			}
+			if v, ok := args["run_destination"].(string); ok && strings.TrimSpace(v) != "" {
+				req.RunDestination = v
+			}
+			if v, ok := args["chat_id"].(string); ok {
+				req.ChatID = v
+			}
+			if v, ok := args["enabled"].(bool); ok {
+				req.Enabled = v
+			}
+			if v, ok := args["rotate_secret"].(bool); ok {
+				req.RotateSecret = v
+			}
+			if _, hasFilter := args["event_filter"]; hasFilter {
+				req.EventFilter = parseEventFilter(args["event_filter"])
+				if req.EventFilter == nil {
+					req.EventFilter = []string{}
+				}
+			}
+			response, _, err := api.projectActions.saveProductWebhookConfig(ctx, userID, req, current.ID)
+			if err != nil {
+				return "", err
+			}
+			encoded, err := json.MarshalIndent(response, "", "  ")
+			return string(encoded), err
+		}); err != nil {
+			return err
+		}
+		if err := register("delete_project_trigger", "Delete a project chat webhook by id.", map[string]interface{}{
+			"type": "object", "properties": map[string]interface{}{"id": map[string]interface{}{"type": "string"}}, "required": []string{"id"},
+		}, func(ctx context.Context, args map[string]interface{}) (string, error) {
+			id, _ := args["id"].(string)
+			entries, err := api.projectActions.projectWebhookConfigs(ctx, userID, profileID, projectID)
+			if err != nil {
+				return "", err
+			}
+			found := false
+			for _, entry := range entries {
+				if entry.ID == id && !entry.IsInternal() {
+					found = true
+					break
+				}
+			}
+			if !found {
+				return "", fmt.Errorf("webhook not found")
+			}
+			if err := api.projectActions.deleteProductWebhookConfig(ctx, userID, profileID, projectID, id); err != nil {
+				return "", err
+			}
+			return "Webhook deleted.", nil
+		}); err != nil {
+			return err
+		}
 	}
 	return nil
 }

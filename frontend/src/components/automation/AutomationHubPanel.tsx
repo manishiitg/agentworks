@@ -18,6 +18,7 @@ import { remoteProjectConnection } from '../../utils/remoteSessions'
 
 const WorkflowScheduleRunsPanel = lazy(() => import('../scheduler/WorkflowScheduleRunsPanel'))
 const WorkflowAPITriggersView = lazy(() => import('../workflow/WorkflowAPITriggersView'))
+const ProductAPITriggersView = lazy(() => import('../workflow/ProductAPITriggersView'))
 const CrewFunctionsView = lazy(() => import('./CrewFunctionsView'))
 const WorkflowFunctionsView = lazy(() => import('../workflow/WorkflowFunctionsView'))
 const ConditionTriggersView = lazy(() => import('./ConditionTriggersView'))
@@ -57,6 +58,7 @@ export function AutomationHubPanel({
   const [childrenError, setChildrenError] = useState('')
   const [childFunctionCounts, setChildFunctionCounts] = useState<Record<string, number>>({})
   const [childWebhookCounts, setChildWebhookCounts] = useState<Record<string, { active: number; paused: number }>>({})
+  const [chatWebhookCounts, setChatWebhookCounts] = useState<{ active: number; paused: number }>({ active: 0, paused: 0 })
   const localMode = useCapabilitiesStore(state => state.capabilities?.local_mode ?? false)
   const activeHost = useWorkspaceConnectionStore(state => state.activeWorkspaceId)
   const isRemoteServerProject = Boolean(productTriggerScope?.projectId && remoteProjectConnection(productTriggerScope.projectId))
@@ -149,30 +151,37 @@ export function AutomationHubPanel({
     onClose={() => {}}
   />
   const watchersView = <ConditionTriggersView scope={productTriggerScope ?? { profileId: 'agentworks', projectId: workflowScope?.workflowId ?? workspacePath }} refreshToken={triggersRefreshToken} onAsk={ask} canManage={canManage} embedded={crewPage} />
-  // A Crew's webhooks are its workflows' webhooks (#3286, #5396): each starts that workflow.
+  // Project chat webhooks (#5562) plus any existing workflow webhooks (#5396).
   const childWebhookActive = Object.values(childWebhookCounts).reduce((sum, count) => sum + count.active, 0)
   const childWebhookPaused = Object.values(childWebhookCounts).reduce((sum, count) => sum + count.paused, 0)
-  const childWebhookTotal = childWebhookActive + childWebhookPaused
+  const totalWebhookActive = chatWebhookCounts.active + childWebhookActive
+  const totalWebhookPaused = chatWebhookCounts.paused + childWebhookPaused
+  const totalWebhookCount = totalWebhookActive + totalWebhookPaused
   const productWebhooksView = (wrap: string) => entityType === 'product' && productTriggerScope ? <div className={wrap}>
-    {!childrenError && children.length > 0 && childWebhookTotal === 0 && <p className="px-4 py-3 text-sm text-muted-foreground">No webhooks yet. A webhook starts this project's workflow when another app calls its web address.</p>}
-    {!childrenError && children.length === 0 && <p className="px-4 py-3 text-sm text-muted-foreground">Make a workflow first: a webhook starts the project's workflow.</p>}
+    <ProductAPITriggersView
+      scope={productTriggerScope}
+      canManage={canManage !== false}
+      refreshToken={triggersRefreshToken}
+      onCounts={setChatWebhookCounts}
+    />
+    {!childrenError && totalWebhookCount === 0 && <p className="px-4 py-3 text-sm text-muted-foreground">No webhooks yet. Ask your agent to add a webhook so external apps can post directly into a chat.</p>}
     {childrenError && <p role="alert" className="p-4 text-sm text-destructive">{childrenError}</p>}
     {children.map(child => <WorkflowAPITriggersView key={child.id} workspacePath={child.workspace_path} embedded pageRows={crewPage} workflowName={child.manifest.label} onOpenWorkflow={crewID ? () => openCrewWorkflow(crewID, child.id, 'starts') : undefined} hideHeader onCounts={count => setChildWebhookCounts(previous => previous[child.id]?.active === count.active && previous[child.id]?.paused === count.paused ? previous : { ...previous, [child.id]: count })} refreshToken={triggersRefreshToken} onAsk={message => onAskAI?.(`${message}\nWorkflow: ${child.manifest.label}\nWorkspace: ${child.workspace_path}`)} />)}
   </div> : null
   const inboxView = (wrap: string) => <div className={wrap}><AgentInboxPanel workspacePath={workspacePath} refreshToken={emailRefreshToken} embedded={crewPage} /></div>
 
-  const askMessage = section === 'triggers' ? 'Help me set up a webhook for this project.' : section === 'conditions' ? 'Help me set up a watcher for this project.' : section === 'email' ? 'Help me with this project’s inbox.' : 'Help me set up a schedule for this project.'
-  const cardTitle = ({ schedules: ['Schedules', crewPage ? 'Runs at set times, like every morning at 9.' : undefined], triggers: ['Webhooks', 'Another app starts this by calling a web address.'], conditions: ['Watchers', 'Runs when something happens, like a new email, a changed web page or a new row. It keeps checking for you.'], email: ['Inbox', 'Email sent to this project starts a chat.'] } as Record<string, [string, string | undefined]>)[section]
+  const askMessage = section === 'triggers' ? 'Help me set up a webhook for this project so external apps can deliver events directly into a chat.' : section === 'conditions' ? 'Help me set up a watcher for this project.' : section === 'email' ? 'Help me with this project’s inbox.' : 'Help me set up a schedule for this project.'
+  const cardTitle = ({ schedules: ['Schedules', crewPage ? 'Runs at set times, like every morning at 9.' : undefined], triggers: ['Webhooks', 'External apps post to a URL and wake a chat directly.'], conditions: ['Watchers', 'Runs when something happens, like a new email, a changed web page or a new row. It keeps checking for you.'], email: ['Inbox', 'Email sent to this project starts a chat.'] } as Record<string, [string, string | undefined]>)[section]
   // On a Crew page each tab's content sits in one card with its own Ask (owner-approved mock, 8 Nov & 2 Dec #5396).
   // Status pills render in `below` so a narrow right pane never squeezes the card title or hint.
   const cardBelow = section === 'schedules' && schedulesStatus
     ? <ScheduleStatusPills status={schedulesStatus} />
-    : section === 'triggers' && childWebhookTotal > 0
+    : section === 'triggers' && totalWebhookCount > 0
       ? <>
           <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/10 px-2.5 py-0.5 text-xs font-medium text-emerald-600 dark:text-emerald-400">
-            <span className="h-1.5 w-1.5 rounded-full bg-current" aria-hidden="true" />{childWebhookActive} active
+            <span className="h-1.5 w-1.5 rounded-full bg-current" aria-hidden="true" />{totalWebhookActive} active
           </span>
-          {childWebhookPaused > 0 && <span className="rounded-full bg-amber-500/10 px-2.5 py-0.5 text-xs font-medium text-amber-700 dark:text-amber-300">{childWebhookPaused} off</span>}
+          {totalWebhookPaused > 0 && <span className="rounded-full bg-amber-500/10 px-2.5 py-0.5 text-xs font-medium text-amber-700 dark:text-amber-300">{totalWebhookPaused} off</span>}
         </>
       : undefined
   const inCard = (content: ReactNode) => crewPage && cardTitle ? <div key={section} className="h-full overflow-y-auto p-4"><PageCard title={cardTitle[0]} hint={cardTitle[1]} onAsk={canManage === false ? undefined : () => ask(askMessage)} onRefresh={refreshAction?.run} refreshLabel={refreshAction?.label} refreshing={refreshAction?.spinning} below={cardBelow}><Suspense fallback={<p className="px-4 py-3 text-sm text-muted-foreground">Loading {cardTitle[0].toLowerCase()}…</p>}>{content}</Suspense></PageCard></div> : content

@@ -37,6 +37,9 @@ vi.mock('../scheduler/WorkflowScheduleRunsPanel', () => ({
 vi.mock('../workflow/WorkflowAPITriggersView', () => ({
   default: () => <div>Webhooks body</div>,
 }))
+vi.mock('../workflow/ProductAPITriggersView', () => ({
+  default: () => <div>Chat webhooks body</div>,
+}))
 vi.mock('./ConditionTriggersView', () => ({
   default: () => <div>Watchers body</div>,
 }))

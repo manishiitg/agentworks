@@ -408,9 +408,7 @@ func importAllAutomationRecords(ctx context.Context) {
 		}
 	}
 	log.Printf("[SERVER_STATE] event=import_all table=automation_records roots=%d failed=%d", len(roots), failed)
-	// #3286: a Crew has no message webhooks any more; back up and remove each Crew's old webhooks record.
 	for _, root := range crewRoots {
-		removeCrewMessageWebhooks(ctx, root)
 		// #4078: a project on a Mac has no functions.
 		removeMacCrewFunctions(ctx, root)
 		// #4046: a schedule that names no agent runs in its own chat.

@@ -8,15 +8,20 @@ import (
 	"github.com/gorilla/mux"
 )
 
-// UnifiedWebhookRoutes gives every webhook one address, /api/hooks/<id> (PLAT-871). A webhook always starts a
-// workflow (#3286: Crew message webhooks were removed); the same address also wakes a Watcher that listens for
-// events. The older /api/hooks/workflow/<id> address is registered with the workflow receiver.
+// UnifiedWebhookRoutes gives every webhook one address, /api/hooks/<id> (PLAT-871).
+// A delivery checks Watchers first, then project chat webhooks (#5562), then
+// workflow webhooks. The older /api/hooks/workflow/<id> address stays registered
+// with the workflow receiver.
 func UnifiedWebhookRoutes(router *mux.Router, workflows *SchedulerService, products *ProjectActionDispatcher) {
 	receiver := webhookReceiver{find: findScheduleByIDAny, start: workflows.triggerSavedSchedule, existing: workflows.existingWebhookRun}
 	router.HandleFunc("/hooks/{id}", func(w http.ResponseWriter, r *http.Request) {
 		if id := strings.TrimSpace(mux.Vars(r)["id"]); products != nil && uuid.Validate(id) == nil {
 			w.Header().Set("Cache-Control", "no-store")
 			if products.conditionService().receiveWebhookWake(w, r, id) {
+				return
+			}
+			if match, err := products.findProductWebhook(r.Context(), id); err == nil && match != nil {
+				products.receiveProductWebhook(w, r)
 				return
 			}
 		}
