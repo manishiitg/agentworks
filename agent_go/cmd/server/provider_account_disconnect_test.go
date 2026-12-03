@@ -7,8 +7,13 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/gorilla/mux"
+	"github.com/manishiitg/mcpagent/llm"
+	"github.com/manishiitg/multi-llm-provider-go/llmtypes"
 )
 
 // Issue #5375: disconnecting a company account stops Mac app lending and clears
@@ -365,5 +370,82 @@ func TestAIAccountsToolModelsAndLimits(t *testing.T) {
 	}
 	if w := callTool("admin", map[string]any{"action": "usage", "account_id": "global:codex-cli"}); w.Code != http.StatusOK {
 		t.Fatalf("admin usage: got %d, want 200 (%s)", w.Code, w.Body.String())
+	}
+}
+
+// Issue #5521: when companyProxy holds a company login (e.g. promoted from a personal
+// server login), Mac lending prefers companyProxy over a stale env key, status and
+// providerAuthConfigured report signed_in with the proxy identity, and online server
+// turns on global:<provider> route through the loopback company-server-proxy relay.
+func TestCompanyProxyGlobalAccountRoutingAndStatus(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("CODEX_API_KEY", "sk-stale-invalidated-key")
+	env := newProviderAccountsEnv(t, "")
+	companyProxy.signOut("codex-cli")
+	t.Cleanup(func() { companyProxy.signOut("codex-cli") })
+
+	companyDir, err := companyProxy.dir()
+	if err != nil {
+		t.Fatalf("companyProxy.dir: %v", err)
+	}
+	loginJSON := []byte(`{"type":"codex","email":"company@example.com","access_token":"tok","refresh_token":"ref"}`)
+	if err := os.WriteFile(filepath.Join(companyDir, "auth", "codex-company@example.com.json"), loginJSON, 0o600); err != nil {
+		t.Fatalf("write company proxy login: %v", err)
+	}
+
+	// 1. companyLendsDirectly must prefer companyProxy over stale CODEX_API_KEY.
+	if got := companyLendsDirectly(context.Background(), "codex-cli"); got != "" {
+		t.Fatalf("companyLendsDirectly with proxy login: got %q, want empty (use companyProxy)", got)
+	}
+
+	// 2. providerAuthConfigured and checkProviderAccountStatus report signed_in with proxy email.
+	if configured, src := providerAuthConfigured("codex-cli", nil); !configured || src != "Company model proxy login" {
+		t.Fatalf("providerAuthConfigured: got (%v, %q), want (true, Company model proxy login)", configured, src)
+	}
+	st := checkProviderAccountStatus(context.Background(), providerAccountTarget{ID: "global:codex-cli", Provider: "codex-cli", Server: true}, false)
+	if st.State != "signed_in" || st.Identity != "company@example.com" {
+		t.Fatalf("checkProviderAccountStatus: got %+v, want signed_in company@example.com", st)
+	}
+
+	// 3. withConnectionResolver routes global:codex-cli turns through company-server-proxy and clears stale CodexCLI.
+	stale := "sk-stale-invalidated-key"
+	resolvedKeys := env.api.withConnectionResolver(&llm.ProviderAPIKeys{CodexCLI: &stale}, providerAccountScope{Principal: "admin"})
+	turnKeys, err := resolvedKeys.ResolveConnection(context.Background(), llm.ProviderCodexCLI, "global:codex-cli")
+	if err != nil {
+		t.Fatalf("ResolveConnection global:codex-cli: %v", err)
+	}
+	if turnKeys.CodexCLI != nil {
+		t.Fatalf("expected stale CodexCLI to be cleared, got %q", *turnKeys.CodexCLI)
+	}
+	baseURL := turnKeys.RuntimeEnvironment[llmtypes.CodexBaseURLKey]
+	if !strings.HasSuffix(baseURL, "/api/company-server-proxy/codex-cli/v1") {
+		t.Fatalf("CodexBaseURLKey: got %q, want suffix /api/company-server-proxy/codex-cli/v1", baseURL)
+	}
+	authBytes, err := os.ReadFile(filepath.Join(turnKeys.RuntimeEnvironment["CODEX_HOME"], "auth.json"))
+	if err != nil {
+		t.Fatalf("read proxy auth.json: %v", err)
+	}
+	if !strings.Contains(string(authBytes), companyServerProxyPlaceholder()) {
+		t.Fatalf("auth.json missing server proxy placeholder")
+	}
+
+	// 4. handleCompanyServerModelProxy enforces loopback and placeholder key.
+	req := httptest.NewRequest(http.MethodGet, "/api/company-server-proxy/codex-cli/v1/models", nil)
+	req.RemoteAddr = "203.0.113.10:12345"
+	req = mux.SetURLVars(req, map[string]string{"provider": "codex-cli", "path": "models"})
+	w := httptest.NewRecorder()
+	env.api.handleCompanyServerModelProxy(w, req)
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("non-loopback request: got %d, want 403", w.Code)
+	}
+
+	req = httptest.NewRequest(http.MethodGet, "/api/company-server-proxy/codex-cli/v1/models", nil)
+	req.RemoteAddr = "127.0.0.1:12345"
+	req.Header.Set("Authorization", "Bearer wrong-key")
+	req = mux.SetURLVars(req, map[string]string{"provider": "codex-cli", "path": "models"})
+	w = httptest.NewRecorder()
+	env.api.handleCompanyServerModelProxy(w, req)
+	if w.Code != http.StatusUnauthorized {
+		t.Fatalf("wrong placeholder key: got %d, want 401", w.Code)
 	}
 }

@@ -356,6 +356,9 @@ func (api *StreamingAPI) withConnectionResolver(keys *llm.ProviderAPIKeys, scope
 				return nil, err
 			}
 			logTurnLogin(scope, string(provider), id, nil)
+			if modelProxySignedInAs(string(provider)) != "" {
+				return companyProxyServerRuntimeKeys(string(provider), keys)
+			}
 			return keys.Clone(), nil
 		}
 		record, err := api.admitProviderAccount(ctx, scope, string(provider), id)
@@ -364,7 +367,11 @@ func (api *StreamingAPI) withConnectionResolver(keys *llm.ProviderAPIKeys, scope
 		}
 		logTurnLogin(scope, string(provider), id, record)
 		if record == nil {
-			return MergedProviderAPIKeys(ctx), nil
+			merged := MergedProviderAPIKeys(ctx)
+			if modelProxySignedInAs(string(provider)) != "" {
+				return companyProxyServerRuntimeKeys(string(provider), merged)
+			}
+			return merged, nil
 		}
 		return providerConnectionRuntimeKeys(*record)
 	}

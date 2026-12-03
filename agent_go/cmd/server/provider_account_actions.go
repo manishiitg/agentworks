@@ -223,6 +223,42 @@ func checkProviderAccountStatus(ctx context.Context, target providerAccountTarge
 	if target.Record != nil && target.Record.AuthMethod == providerAuthServerLogin {
 		return serverLoginStatus(*target.Record)
 	}
+	// A company login held in the server's company model proxy (e.g. promoted from a personal server login):
+	// the proxy owns the login rather than the service's local CLI HOME.
+	if target.Server {
+		if email := modelProxySignedInAs(target.Provider); email != "" {
+			status.State, status.Identity = "signed_in", safeIdentity(email)
+			if verify {
+				status.Verified = true
+				base, key, ok := companyModelProxyUpstream()
+				if !ok {
+					status.State, status.Detail = "unknown", "The server's model proxy did not start."
+					return status
+				}
+				verifyCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+				defer cancel()
+				req, reqErr := http.NewRequestWithContext(verifyCtx, http.MethodGet, base+"/v1/models", nil)
+				if reqErr != nil {
+					status.State, status.Detail = "unknown", "Cannot check the server's model proxy."
+					return status
+				}
+				req.Header.Set("Authorization", "Bearer "+key)
+				resp, respErr := companyProxyClient.Do(req)
+				if respErr != nil {
+					status.State, status.Detail = "unknown", "The server's model proxy is not answering."
+					return status
+				}
+				_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
+				resp.Body.Close()
+				if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
+					status.State, status.Detail = "key_rejected", fmt.Sprintf("Model proxy returned HTTP %d.", resp.StatusCode)
+				} else if resp.StatusCode >= 400 {
+					status.State, status.Detail = "unknown", fmt.Sprintf("Model proxy returned HTTP %d.", resp.StatusCode)
+				}
+			}
+			return status
+		}
+	}
 	switch target.Provider {
 	case "claude-code":
 		output, err := runProviderAccountCommand(ctx, target, providerStatusCommands["claude-code"], providerStatusTimeout)

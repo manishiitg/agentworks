@@ -21,6 +21,8 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -28,6 +30,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/gorilla/mux"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/costledger"
+	"github.com/manishiitg/mcpagent/llm"
+	"github.com/manishiitg/multi-llm-provider-go/llmtypes"
 )
 
 // companyProxyModels is each program the server can lend through its model proxy, and the model names it may ask for.
@@ -820,4 +824,145 @@ func admissionStatus(err error) int {
 		return http.StatusTooManyRequests
 	}
 	return http.StatusForbidden
+}
+
+// companyServerProxySecret is a per-process placeholder key presented by online agent turns on this server
+// when a company account's login lives in companyProxy (e.g. a promoted Codex server login). It is never the
+// companyProxy's own client key, so a child CLI process only reaches its own provider's loopback relay.
+var companyServerProxySecret struct {
+	once  sync.Once
+	value string
+}
+
+func companyServerProxyPlaceholder() string {
+	companyServerProxySecret.once.Do(func() {
+		placeholder, err := newServerLoginPlaceholder()
+		if err != nil {
+			placeholder = "sk-agentworks-" + strings.ReplaceAll(uuid.NewString(), "-", "")
+		}
+		companyServerProxySecret.value = placeholder
+	})
+	return companyServerProxySecret.value
+}
+
+func companyServerProxyBase(provider string) string {
+	base := "http://127.0.0.1:8000"
+	if runningServerAPI != nil {
+		base = runningServerAPI.GetCodeExecAPIURL()
+	}
+	return base + "/api/company-server-proxy/" + provider + "/v1"
+}
+
+// companyProxyServerRuntimeKeys prepares runtime keys for an online server turn on global:<provider> when
+// companyProxy holds the company login for that provider. Any stale fallback env/stored API key for that
+// provider is cleared so the CLI routes through this server's loopback relay to companyProxy.
+func companyProxyServerRuntimeKeys(provider string, baseKeys *llm.ProviderAPIKeys) (*llm.ProviderAPIKeys, error) {
+	keys := baseKeys.Clone()
+	if keys == nil {
+		keys = &llm.ProviderAPIKeys{}
+	}
+	if keys.RuntimeEnvironment == nil {
+		keys.RuntimeEnvironment = map[string]string{}
+	}
+	accountHome, err := providerConnectionHome("global-proxy-" + provider)
+	if err != nil {
+		return nil, err
+	}
+	envDirs := map[string]string{
+		"HOME":              accountHome,
+		"XDG_CONFIG_HOME":   filepath.Join(accountHome, ".config"),
+		"XDG_DATA_HOME":     filepath.Join(accountHome, ".local", "share"),
+		"XDG_STATE_HOME":    filepath.Join(accountHome, ".local", "state"),
+		"CODEX_HOME":        filepath.Join(accountHome, ".codex"),
+		"CLAUDE_CONFIG_DIR": filepath.Join(accountHome, ".claude"),
+	}
+	for k, dir := range envDirs {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return nil, fmt.Errorf("cannot prepare company proxy storage")
+		}
+		keys.RuntimeEnvironment[k] = dir
+	}
+	placeholder := companyServerProxyPlaceholder()
+	proxyBase := companyServerProxyBase(provider)
+	switch provider {
+	case "codex-cli":
+		keys.CodexCLI = nil
+		keys.RuntimeEnvironment[llmtypes.CodexBaseURLKey] = proxyBase
+		config := fmt.Sprintf("cli_auth_credentials_store = \"file\"\nopenai_base_url = %q\n", proxyBase)
+		if err := os.WriteFile(filepath.Join(envDirs["CODEX_HOME"], "config.toml"), []byte(config), 0o600); err != nil {
+			return nil, fmt.Errorf("cannot configure Codex for the company account")
+		}
+		login, _ := json.Marshal(map[string]string{"auth_mode": "apikey", "OPENAI_API_KEY": placeholder})
+		if err := os.WriteFile(filepath.Join(envDirs["CODEX_HOME"], "auth.json"), login, 0o600); err != nil {
+			return nil, fmt.Errorf("cannot configure Codex for the company account")
+		}
+	case "claude-code":
+		keys.ClaudeCodeOAuthToken = &placeholder
+		keys.RuntimeEnvironment[llmtypes.AnthropicBaseURLKey] = strings.TrimSuffix(proxyBase, "/v1")
+	case "muse-cli":
+		keys.MuseCLI = &placeholder
+		keys.RuntimeEnvironment[llmtypes.MuseBaseURLKey] = proxyBase
+	}
+	logOnChange("model_proxy|server_turn_routed|"+provider, "[MODEL_PROXY] event=server_turn_routed provider=%s account=global:%s via=company_proxy", provider, provider)
+	return keys, nil
+}
+
+// ANY /api/company-server-proxy/{provider}/v1/{path} — loopback relay for an online agent turn on this server
+// running on global:<provider> when companyProxy holds the company login. Usage is recorded by the agent turn
+// itself, so this relay does not double-count into costledger.
+func (api *StreamingAPI) handleCompanyServerModelProxy(w http.ResponseWriter, r *http.Request) {
+	if host, _, err := net.SplitHostPort(r.RemoteAddr); err != nil || !net.ParseIP(host).IsLoopback() {
+		desktopJSONError(w, 403, "Only local server agents can use this.")
+		return
+	}
+	provider, path := mux.Vars(r)["provider"], mux.Vars(r)["path"]
+	if _, ok := modelProxyLogins[provider]; !ok || !companyProxyPaths[path] {
+		desktopJSONError(w, 404, "Not found.")
+		return
+	}
+	token := proxyCallerKey(r)
+	expected := companyServerProxyPlaceholder()
+	if token == "" || subtle.ConstantTimeCompare([]byte(token), []byte(expected)) != 1 {
+		desktopJSONError(w, 401, "Unknown account.")
+		return
+	}
+	if modelProxySignedInAs(provider) == "" {
+		desktopJSONError(w, 503, "The company "+providerAccountProductName(provider)+" login is signed out.")
+		return
+	}
+	base, key, ok := companyModelProxyUpstream()
+	if !ok {
+		desktopJSONError(w, 502, "The server's model proxy did not start.")
+		return
+	}
+	var body io.Reader = http.NoBody
+	if r.Method == http.MethodPost {
+		raw, err := io.ReadAll(io.LimitReader(r.Body, 32<<20))
+		if err != nil {
+			desktopJSONError(w, 400, "Cannot read the request.")
+			return
+		}
+		body = bytes.NewReader(raw)
+	}
+	req, err := http.NewRequestWithContext(r.Context(), r.Method, base+"/v1/"+path, body)
+	if err != nil {
+		desktopJSONError(w, 500, "Cannot reach the model proxy.")
+		return
+	}
+	req.Header.Set("Content-Type", "application/json")
+	copyProxyHeaders(req, r)
+	req.Header.Set("Authorization", "Bearer "+key)
+	started := time.Now()
+	resp, err := companyProxyClient.Do(req)
+	if err != nil {
+		log.Printf("[MODEL_PROXY] event=server_turn_failed provider=%s path=%s reason=proxy_unreachable error=%v", provider, path, err)
+		desktopJSONError(w, 502, "The server's model proxy is not answering.")
+		return
+	}
+	defer resp.Body.Close()
+	usage := &proxyUsage{stream: strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream")}
+	copyProxyResponse(w, resp, usage)
+	input, output, _, cached, counted := usage.tokens()
+	log.Printf("[MODEL_PROXY] event=server_turn provider=%s path=%s status=%d duration=%s tokens_in=%d tokens_out=%d cached=%d counted=%v",
+		provider, path, resp.StatusCode, time.Since(started).Round(time.Millisecond), input, output, cached, counted)
 }

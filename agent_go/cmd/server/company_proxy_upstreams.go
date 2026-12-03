@@ -94,10 +94,14 @@ func lendingOn(provider string) bool {
 }
 
 // companyLendsDirectly reports how a program is lent without the proxy's login: "key", "cursor" or "".
+// When the company model proxy holds a login for the program (for example after promoting a personal
+// server login or signing the proxy in), that login takes precedence over any fallback env/stored key.
 func companyLendsDirectly(ctx context.Context, provider string) string {
 	switch {
 	case provider == "cursor-cli":
 		return "cursor"
+	case modelProxySignedInAs(provider) != "":
+		return ""
 	case companyKeyUpstreams[provider] != "" && serverAccountKey(ctx, provider) != "":
 		return "key"
 	}
@@ -130,6 +134,7 @@ func companyUpstream(ctx context.Context, provider string) (base string, sign fu
 	}
 	if companyLendsDirectly(ctx, provider) == "key" {
 		key := serverAccountKey(ctx, provider)
+		logOnChange("model_proxy|company_upstream|"+provider+"|key", "[MODEL_PROXY] event=company_upstream_selected provider=%s via=key", provider)
 		return companyKeyUpstreams[provider], func(req *http.Request) {
 			req.Header.Del("X-Api-Key")
 			if provider == "claude-code" && !strings.HasPrefix(key, "sk-ant-oat") {
@@ -143,6 +148,9 @@ func companyUpstream(ctx context.Context, provider string) (base string, sign fu
 		}, true
 	}
 	base, key, ok := companyModelProxyUpstream()
+	if ok {
+		logOnChange("model_proxy|company_upstream|"+provider+"|proxy", "[MODEL_PROXY] event=company_upstream_selected provider=%s via=company_proxy", provider)
+	}
 	return base + "/v1", func(req *http.Request) { req.Header.Set("Authorization", "Bearer "+key) }, ok
 }
 
