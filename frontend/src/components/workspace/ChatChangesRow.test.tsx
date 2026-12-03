@@ -137,7 +137,7 @@ it('sorts repositories with edits first, then by latest commit, keeping worktree
   expect(sortGitRows(rows).map(r => r.label)).toEqual(['dev', 'fix', 'edited', 'new', 'old'])
 })
 
-it('#3878: over the file limit the Git row says so; Move out asks the agent in chat, Check again asks the server; teammates get no buttons', async () => {
+it('#3878: over the file limit the Git row says so; Move out and What is this? ask the agent in chat, Check again asks the server; teammates get no buttons', async () => {
   ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
   localStorage.clear()
   const limit = { over: true, files: 14200, limit: 10000, checkouts: 3, folders: [{ path: 'tmp', files: 5000 }, { path: 'downloads', files: 1400 }, { path: 'scratch', files: 80 }], checked_at: '', can_fix: true }
@@ -166,6 +166,11 @@ it('#3878: over the file limit the Git row says so; Move out asks the agent in c
   expect(asked).toHaveLength(1)
   expect(asked[0]).toContain('"tmp"')
   expect(asked[0]).toContain("Don't move or delete anything until I say so")
+  // What is this? only asks; the agent explains the folder and changes nothing.
+  await act(async () => { host.querySelector<HTMLButtonElement>('[data-testid="file-limit-what"]')!.click() })
+  expect(posted).toEqual([])
+  expect(asked[1]).toContain('What is the folder "tmp"')
+  expect(asked[1]).toContain("Don't change anything")
   const check = [...host.querySelectorAll('button')].find(b => b.textContent === 'Check again')!
   await act(async () => { check.click() })
   expect(posted).toEqual([{ op: 'file_limit_check' }])
@@ -174,6 +179,8 @@ it('#3878: over the file limit the Git row says so; Move out asks the agent in c
   expect([...host.querySelectorAll('button')].some(b => b.textContent === 'Move out')).toBe(false)
   expect(host.textContent).toContain('Only the project owner can move or ignore folders')
   expect([...host.querySelectorAll('button')].some(b => b.textContent === 'Ignore')).toBe(false)
+  // Teammates can still ask what a folder is.
+  expect(host.querySelector('[data-testid="file-limit-what"]')).not.toBeNull()
   act(() => root.unmount())
 })
 
