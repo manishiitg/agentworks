@@ -72,7 +72,7 @@ interface ReportViewProps {
   crewConversationPane?: boolean
   /** Standalone dashboard pages show the dashboard alone, without the app's help, refresh and close buttons. */
   hideToolbar?: boolean
-  /** Extra header buttons, before Refresh (the left-menu dashboard page's Open in browser and Chat below). */
+  /** Extra header buttons, before Refresh (the left-menu dashboard page's Open in browser and Chat beside). */
   headerActions?: React.ReactNode
   /** A project's own dashboards and its workflows' dashboards live in separate folders; they share this one picker. */
   workspaceName?: string
