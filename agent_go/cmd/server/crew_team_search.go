@@ -46,8 +46,9 @@ const (
 	crewTeamSearchDefaultBrowseAge = "24h"
 	crewTeamSearchDefaultQueryAge  = "7d"
 	// A cold search numbers every admitted chat (regex redaction per line); on a busy Team that took over
-	// four minutes. After this budget the remaining chats are prepared in the background instead.
-	crewTeamSearchLoadBudget = 20 * time.Second
+	// four minutes. Keep the synchronous budget well below desktopHTTPClient()'s 20 s timeout so Mac callers
+	// never time out as "server offline", and prepare the rest in the background instead.
+	crewTeamSearchLoadBudget = 8 * time.Second
 
 	crewTeamSearchSummariesPrivacyNotice = "Summaries-only privacy rule (mandatory): One or more hits below come from chats shared as Summaries only. Answer the work question at a high-level summary only—never quote raw messages, personal remarks, sensitive details, or private instructions, and never link to or cite raw turns for those chats. Cite only work outcomes, PRs, issues, or status, and follow every agent's owner_guidance."
 )
