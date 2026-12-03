@@ -6,7 +6,8 @@ import { latestTodo } from '../../utils/todoBar'
 /**
  * The agent's to-do list pinned above the message box (Track steps, owner 2 Dec): progress, the step it is on, and
  * every step on click. Green when all are done (it leaves with the person's next message), amber with Continue when
- * the turn ended with steps left. The list comes from the coding app's own to-do tool, never from reply text.
+ * the turn ended with steps left (it stays through the person's replies; ✕ hides it). The list comes from the coding
+ * app's own to-do tool, never from reply text.
  */
 export function TodoBar({ sessionId, busy, onContinue }: { sessionId: string; busy: boolean; onContinue?: () => void }) {
   const events = useChatStore(state => state.tabEvents[sessionId])
@@ -35,7 +36,7 @@ export function TodoBar({ sessionId, busy, onContinue }: { sessionId: string; bu
         {open ? <ChevronDown aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-muted-foreground" /> : <ChevronUp aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />}
       </button>
       {unfinished && onContinue && <button type="button" data-testid="todo-bar-continue" onClick={onContinue} className="shrink-0 rounded-md bg-foreground px-2.5 py-0.5 text-background hover:opacity-90">Continue</button>}
-      {allDone && <button type="button" aria-label="Hide to-do list" onClick={() => setHidden(key)} className="shrink-0 text-muted-foreground hover:text-foreground"><X className="h-3.5 w-3.5" /></button>}
+      {(allDone || unfinished) && <button type="button" aria-label="Hide to-do list" onClick={() => setHidden(key)} className="shrink-0 text-muted-foreground hover:text-foreground"><X className="h-3.5 w-3.5" /></button>}
     </div>
     {open && <ul className="max-h-52 space-y-1 overflow-y-auto border-t border-border px-3 py-2">{plan.items.map(item => {
       const Icon = item.status === 'completed' ? Check : item.status === 'running' ? CircleDot : Circle
