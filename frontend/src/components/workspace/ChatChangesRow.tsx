@@ -643,11 +643,11 @@ export function ChatChangesRow({ section, storageKey, onOpen, onTerminal, worksp
       if (othersOpen) pushRows(rest, 'other:')
     }
   } else pushRows(section.rows, '')
-  // The Git line shows or hides the list; its arrow only shows which. "N checkouts", with the
-  // server's "5 repositories · 1 worktree" on hover.
+  // The Git line shows or hides the list; its arrow only shows which. It says the server's
+  // "5 repositories · 3 worktrees" (owner, 3 Dec: worktrees stay visible on the Git line).
   const checkouts = section.rows.length
-  const detail = emptyDeveloperGit ? 'No repo' : section.error && !checkouts ? (section.detail || 'Unavailable') : `${checkouts} ${checkouts === 1 ? 'checkout' : 'checkouts'}`
-  const detailTitle = section.detail || detail
+  const detail = emptyDeveloperGit ? 'No repo' : section.detail || (section.error ? 'Unavailable' : `${checkouts} ${checkouts === 1 ? 'checkout' : 'checkouts'}`)
+  const detailTitle = detail
   // The count is this chat's checkouts' files not committed (approved mockup, 3 Dec); "Nothing to
   // commit" when they are clean; none when this chat has no checkout. Without a chat it is the
   // project's count, as before.
