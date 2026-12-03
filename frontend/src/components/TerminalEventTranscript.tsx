@@ -1432,7 +1432,12 @@ const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { re
   const [searchMatch, setSearchMatch] = useState<{ key: string; query: string } | null>(null)
   const [visibleRange, setVisibleRange] = useState<VisibleIndexRange | null>(null)
   const [railJumpKey, setRailJumpKey] = useState<string | null>(null)
+  const [railScrollerEl, setRailScrollerEl] = useState<HTMLElement | null>(null)
+  const [railScrollActive, setRailScrollActive] = useState(false)
+  const [railEdgeHovered, setRailEdgeHovered] = useState(false)
   const railJumpTimerRef = useRef<number | null>(null)
+  const railScrollTimerRef = useRef<number | null>(null)
+  const railEdgeTimerRef = useRef<number | null>(null)
   const railScrollerRef = useRef<HTMLElement | null>(null)
   const railMeasureFrameRef = useRef<number | null>(null)
   const virtuosoRef = useRef<VirtuosoHandle | null>(null)
@@ -1656,25 +1661,89 @@ const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { re
       measureVisibleViewportRange(fallback)
     })
   }, [measureVisibleViewportRange])
+  const clearRailRevealTimers = useCallback(() => {
+    if (railScrollTimerRef.current !== null) {
+      window.clearTimeout(railScrollTimerRef.current)
+      railScrollTimerRef.current = null
+    }
+    if (railEdgeTimerRef.current !== null) {
+      window.clearTimeout(railEdgeTimerRef.current)
+      railEdgeTimerRef.current = null
+    }
+  }, [])
+  const revealRailForScroll = useCallback(() => {
+    setRailScrollActive(true)
+    if (railScrollTimerRef.current !== null) window.clearTimeout(railScrollTimerRef.current)
+    railScrollTimerRef.current = window.setTimeout(() => {
+      railScrollTimerRef.current = null
+      setRailScrollActive(false)
+    }, 1400)
+  }, [])
   useEffect(() => () => {
     if (railMeasureFrameRef.current !== null) window.cancelAnimationFrame(railMeasureFrameRef.current)
-  }, [])
+    clearRailRevealTimers()
+  }, [clearRailRevealTimers])
   useEffect(() => {
-    if (!showTurnRail) return
-    const scroller = railScrollerRef.current
-    if (!scroller) return
+    clearRailRevealTimers()
+    setRailScrollActive(false)
+    setRailEdgeHovered(false)
+  }, [clearRailRevealTimers, showTurnRail, turnRailScopeKey])
+  useEffect(() => {
+    if (!showTurnRail || !railScrollerEl) return
     const onScroll = () => scheduleViewportMeasure()
-    scroller.addEventListener('scroll', onScroll, { passive: true })
+    const onWheel = (event: WheelEvent) => {
+      if (Math.abs(event.deltaY) > 0) revealRailForScroll()
+    }
+    const onTouchMove = () => revealRailForScroll()
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'PageUp' || event.key === 'PageDown' || event.key === 'Home' || event.key === 'End') {
+        revealRailForScroll()
+      }
+    }
+    railScrollerEl.addEventListener('scroll', onScroll, { passive: true })
+    railScrollerEl.addEventListener('wheel', onWheel, { passive: true })
+    railScrollerEl.addEventListener('touchmove', onTouchMove, { passive: true })
+    railScrollerEl.addEventListener('keydown', onKeyDown)
     scheduleViewportMeasure()
     return () => {
-      scroller.removeEventListener('scroll', onScroll)
+      railScrollerEl.removeEventListener('scroll', onScroll)
+      railScrollerEl.removeEventListener('wheel', onWheel)
+      railScrollerEl.removeEventListener('touchmove', onTouchMove)
+      railScrollerEl.removeEventListener('keydown', onKeyDown)
     }
-  }, [showTurnRail, scheduleViewportMeasure])
+  }, [showTurnRail, railScrollerEl, scheduleViewportMeasure, revealRailForScroll])
   const handleScrollerRef = useCallback((element: HTMLElement | Window | null) => {
-    railScrollerRef.current = element instanceof HTMLElement ? element : null
+    const next = element instanceof HTMLElement ? element : null
+    railScrollerRef.current = next
+    setRailScrollerEl(prev => (prev === next ? prev : next))
     scroll.scrollerRef(element)
-    if (showTurnRail && railScrollerRef.current) scheduleViewportMeasure()
+    if (showTurnRail && next) scheduleViewportMeasure()
   }, [scroll.scrollerRef, showTurnRail, scheduleViewportMeasure])
+  const handleRailZoneMouseMove = useCallback((event: React.MouseEvent<HTMLDivElement>) => {
+    if (!showTurnRail) return
+    const rect = event.currentTarget.getBoundingClientRect()
+    const inEdgeZone = event.clientX - rect.left <= 28
+    if (inEdgeZone) {
+      if (railEdgeHovered || railEdgeTimerRef.current !== null) return
+      railEdgeTimerRef.current = window.setTimeout(() => {
+        railEdgeTimerRef.current = null
+        setRailEdgeHovered(true)
+      }, 140)
+    } else {
+      if (railEdgeTimerRef.current !== null) {
+        window.clearTimeout(railEdgeTimerRef.current)
+        railEdgeTimerRef.current = null
+      }
+      if (railEdgeHovered) setRailEdgeHovered(false)
+    }
+  }, [railEdgeHovered, showTurnRail])
+  const handleRailZoneMouseLeave = useCallback(() => {
+    if (railEdgeTimerRef.current !== null) {
+      window.clearTimeout(railEdgeTimerRef.current)
+      railEdgeTimerRef.current = null
+    }
+    setRailEdgeHovered(false)
+  }, [])
   const handleRangeChanged = useCallback((range: { startIndex: number; endIndex: number }) => {
     const startIndex = Math.max(0, range.startIndex - firstItemIndex)
     const endIndex = Math.max(startIndex, range.endIndex - firstItemIndex)
@@ -1809,12 +1878,17 @@ const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { re
       )}
       {/* Virtualized: the tree inherited this from EventHierarchy. A flat list
           that rendered every event would regress long sessions badly. */}
-      <div className={`relative flex min-h-0 flex-1 flex-col ${showTurnRail ? 'md:pl-3.5' : ''}`}>
+      <div
+        className="relative flex min-h-0 flex-1 flex-col"
+        onMouseMove={showTurnRail ? handleRailZoneMouseMove : undefined}
+        onMouseLeave={showTurnRail ? handleRailZoneMouseLeave : undefined}
+      >
       {showTurnRail && (
         <ChatTurnRail
           turns={turnRailEntries}
           visibleRange={visibleRange}
           scopeKey={turnRailScopeKey}
+          revealed={railScrollActive || railEdgeHovered}
           hasOlder={hasOlder}
           loadingOlder={loadingOlder}
           onLoadOlder={onLoadOlder ? handleEarlierMessages : undefined}
