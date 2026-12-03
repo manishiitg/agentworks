@@ -2682,7 +2682,7 @@ func (api *StreamingAPI) settleFailedSyntheticTurn(sessionID, mainTerminalID str
 		log.Printf("[BG AGENT] Synthetic turn for session %s refused: another turn is in flight; leaving session status and terminal untouched", sessionID)
 		return
 	}
-	api.updateSessionStatus(sessionID, "error")
+	api.updateSessionStatusWithReason(sessionID, "error", "synthetic_turn_failed")
 	if api.terminalStore != nil {
 		api.terminalStore.MarkTurnFailed(mainTerminalID)
 	}

@@ -3344,7 +3344,7 @@ func (api *StreamingAPI) handleQuery(w http.ResponseWriter, r *http.Request) {
 
 				// Update active session status to error
 				log.Printf("[WORKFLOW COMPLETION] Updating session %s status to error", sessionID)
-				api.updateSessionStatus(sessionID, "error")
+				api.updateSessionStatusWithReason(sessionID, "error", "workflow_failed")
 				// Clean up HTTP session → MCP session tracker on error completion
 				mcpagent.CloseHTTPSession(sessionID)
 				if runToolSession {
@@ -6080,7 +6080,7 @@ func (api *StreamingAPI) handleQuery(w http.ResponseWriter, r *http.Request) {
 			turnError = context.Cause(agentCtx).Error()
 			if errors.Is(context.Cause(agentCtx), errTurnInactive) {
 				turnStatus = trackedExecutionStatusFailed
-				api.updateSessionStatus(sessionID, "error")
+				api.updateSessionStatusWithReason(sessionID, "error", "turn_inactive")
 				api.emitIdleTurnFailure(sessionID, queryID, context.Cause(agentCtx))
 			} else if errors.Is(context.Cause(agentCtx), errAppRestart) && api.eventStore != nil &&
 				(api.eventStore.TurnInProgress(sessionID) || api.storedRestartInterruption(sessionID)) {
@@ -6337,7 +6337,7 @@ func (api *StreamingAPI) handleQuery(w http.ResponseWriter, r *http.Request) {
 			turnStatus = trackedExecutionStatusFailed
 			turnError = failure
 			log.Printf("[COMPLETION] Turn produced no response; marking session %s failed reason=%q", sessionID, truncateForLog(failure, 300))
-			api.updateSessionStatus(sessionID, "error")
+			api.updateSessionStatusWithReason(sessionID, "error", "no_response")
 			tracer.EndTrace(traceID, map[string]interface{}{"status": "error"})
 			return
 		}

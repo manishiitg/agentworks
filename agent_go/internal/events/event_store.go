@@ -2458,12 +2458,12 @@ func (es *EventStore) logToolCallTelemetry(sessionID string, event Event) {
 		open := len(openToolCall[sessionID])
 		toolCallsMu.Unlock()
 		if started == nil {
-			log.Printf("[TOOL] session=%s ERROR id=%s name=%s UNPAIRED (no matching START id) error_len=%d open=%d",
-				sessionID, d.ToolCallID, d.ToolName, len(d.Error), open)
+			log.Printf("[TOOL] session=%s ERROR id=%s name=%s UNPAIRED (no matching START id) reason=%s error_len=%d open=%d",
+				sessionID, d.ToolCallID, d.ToolName, toolErrorClass(d.Error), len(d.Error), open)
 			return
 		}
-		log.Printf("[TOOL] session=%s ERROR id=%s name=%s duration=%s error_len=%d open=%d",
-			sessionID, d.ToolCallID, started.name, time.Since(started.startedAt).Truncate(time.Millisecond), len(d.Error), open)
+		log.Printf("[TOOL] session=%s ERROR id=%s name=%s duration=%s reason=%s error_len=%d open=%d",
+			sessionID, d.ToolCallID, started.name, time.Since(started.startedAt).Truncate(time.Millisecond), toolErrorClass(d.Error), len(d.Error), open)
 	}
 	// A turn that ends with calls still open is the spinning-chip case.
 	if event.Type == "agent_end" || event.Type == "unified_completion" {

@@ -91,6 +91,12 @@ func (api *StreamingAPI) updateSessionActivity(sessionID string) {
 
 // updateSessionStatus updates the status of an active session in memory.
 func (api *StreamingAPI) updateSessionStatus(sessionID, status string) {
+	api.updateSessionStatusWithReason(sessionID, status, "")
+}
+
+// updateSessionStatusWithReason is updateSessionStatus with the cause of a failure: an "error" status logs a short,
+// stable reason= so a failed chat can be explained from the log (PLAT-746-2041).
+func (api *StreamingAPI) updateSessionStatusWithReason(sessionID, status, reason string) {
 	changed, workspacePath, scheduled := false, "", false
 	previous, info := "", (*ActiveSessionInfo)(nil)
 	api.activeSessionsMux.Lock()
@@ -104,7 +110,14 @@ func (api *StreamingAPI) updateSessionStatus(sessionID, status string) {
 		session.Status = status
 		session.LastActivity = time.Now()
 		session.LastWorkedAt = session.LastActivity
-		log.Printf("[ACTIVE_SESSION] Updated session %s status to: %s", sessionID, status)
+		if status == "error" {
+			if strings.TrimSpace(reason) == "" {
+				reason = "unspecified"
+			}
+			log.Printf("[ACTIVE_SESSION] Updated session %s status to: %s reason=%s previous=%s", sessionID, status, reason, previous)
+		} else {
+			log.Printf("[ACTIVE_SESSION] Updated session %s status to: %s", sessionID, status)
+		}
 	}
 	api.activeSessionsMux.Unlock()
 	api.observeRuntimeSnapshot(sessionID)
