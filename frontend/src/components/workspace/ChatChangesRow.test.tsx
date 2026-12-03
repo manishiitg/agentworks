@@ -100,12 +100,12 @@ it('shows files not committed yet on the Git line and on each repository; a chec
   const root = createRoot(host)
   const opened: string[] = []
   act(() => root.render(<ChatChangesRow section={counted} storageKey="test.git-count" workspacePath="Crew/example" onOpen={(repo, changed) => opened.push(`${repo}:${changed}`)} />))
-  // The Git line names the repositories and the worktrees.
-  expect(host.querySelector('[title="2 repositories · 2 worktrees"]')!.textContent).toBe('2 repositories · 2 worktrees')
+  // The Git line names the repositories and the worktrees, short; the full words on hover.
+  expect(host.querySelector('[title="2 repositories · 2 worktrees"]')!.textContent).toBe('2 repos · 2 wt')
   // Without a chat the count is the project's: its own button, one review, and the list stays open.
   const count = host.querySelector<HTMLButtonElement>('[data-testid="git-head-count"]')!
   expect(count.getAttribute('aria-label')).toBe('12 changed files in this project: review them')
-  expect(count.textContent).toBe('12 changed')
+  expect(count.textContent).toBe('±12')
   act(() => count.click())
   expect(opened).toEqual(['undefined:true'])
   const statuses = [...host.querySelectorAll('[data-testid="git-row-status"]')].map(el => el.textContent)
@@ -452,7 +452,7 @@ it('#5134: cleans Backup & history copy and switches Developer mode into full Gi
   ))
   expect(host.querySelector('[data-testid="right-menu-version-history"]')).toBeNull()
   expect(host.textContent).toContain('Git')
-  expect(host.textContent).toContain('1 repository')
+  expect(host.textContent).toContain('1 repo')
   expect(host.textContent).toContain('New project')
   // The last commit message is on the row's hover (and its ⋯ menu), with the old wording renamed.
   expect(host.querySelector('[aria-label^="Open the folder"]')!.getAttribute('title')).toContain('Backup & history turned on')
