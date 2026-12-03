@@ -10,6 +10,10 @@ AgentWorks is an MIT open-source workspace where developers, product managers, Q
 
 [Website](https://agentworkshq.com) · [Features](docs/features/README.md) · [Docs](docs/README.md) · [User guides](https://agentworkshq.com/docs/) · [First workflow](docs/getting-started/first-workflow.md) · [Releases](https://github.com/manishiitg/agentworks/releases/latest) · [Book a call](https://calendar.google.com/calendar/appointments/schedules/AcZssZ1IrGuhEQLUL5dEFGm4OWRJvz5M0KOaizd2SH2-oadqBESndvBRGq8s1MF41uOI931Xu1NrhfZu)
 
+[![AgentWorks real developer walkthrough — multiple CLIs, cross-model /review, spend caps, inline diff comments, live Preview & Multiplayer AI](https://agentworkshq.com/assets/video/agentworks-dev-preview.gif)](https://agentworkshq.com/assets/video/agentworks-dev-walkthrough.mp4)
+
+> **[▶ Watch the full 60-second 1080p walkthrough](https://agentworkshq.com/assets/video/agentworks-dev-walkthrough.mp4)** — captured live on a real checkout repo: switching CLIs (`Claude Code`, `Codex`, `Cursor`, `Antigravity`, `Pi`), cross-model `/review` with selectable `Must fix` findings, per-message step/spend limits, batch inline diff comments, live in-app Preview, and Multiplayer sharing / Mobile Companion.
+
 ## Why AgentWorks
 
 ### Day 1: Control across multiple CLIs
