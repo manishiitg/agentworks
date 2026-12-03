@@ -209,8 +209,10 @@ it('shows project, Team, and linked agents before projects without filter tabs, 
       return {
         data: {
           this_crew: 'ops',
+          this_project_ids: ['ops', 'ops-team-server-id'],
           agents: [
             { kind: 'connected_agent', name: 'Incident Lead', target: 'agent:owner/ops-incident', chat_id: 'ops-incident', crew_id: 'ops', crew_name: 'Ops Desk', purpose: 'Handles live incidents', online: true },
+            { kind: 'team_agent', name: 'On-Call Mate', target: 'network:srv:agent:mate/ops-oncall', owner: 'Sam', team_project_id: 'ops-team-server-id', team_name: 'Ops Desk', online: false },
             { kind: 'connected_agent', name: 'Old Ops', target: 'agent:owner/ops-old', chat_id: 'ops-old', crew_id: 'ops', crew_name: 'Ops Desk', hidden: true },
           ],
         },
@@ -274,8 +276,10 @@ it('shows project, Team, and linked agents before projects without filter tabs, 
   await edit('check #uiux')
   expect(labels()).toEqual(['ui/ux'])
 
-  // Teammate owner still matches Team agents.
+  // Teammate owner and team name match Team agents (#5544).
   await edit('ask #maya')
+  expect(labels()).toEqual(['Issue Lead', 'Team Module Manager'])
+  await edit('ask #acme')
   expect(labels()).toEqual(['Issue Lead', 'Team Module Manager'])
 
   // Archived (hidden) agents are excluded completely, even when searched.
@@ -315,17 +319,17 @@ it('shows project, Team, and linked agents before projects without filter tabs, 
   expect(input.value).toBe('Check with #agent:Billing Analyst and #agent:agy fixes ')
   expect(send).not.toHaveBeenCalled()
 
-  // ArrowRight on a project row drills into its agents (excluding hidden), and Enter tags only that agent with project_id (no project file/DB path).
+  // ArrowRight on a project row drills into its agents (including paired Team agents via this_project_ids, excluding hidden), and Enter tags only that agent with project_id (no project file/DB path).
   await edit('Ask #ops')
   expect(labels()).toEqual(['Ops Desk'])
   await press('ArrowRight')
-  expect(labels()).toEqual(['Incident Lead'])
+  expect(labels()).toEqual(['Incident Lead', 'On-Call Mate'])
   // ArrowLeft returns to the root list.
   await press('ArrowLeft')
   expect(labels()).toEqual(['Ops Desk'])
   // Drill back in and pick Incident Lead.
   await press('ArrowRight')
-  expect(labels()).toEqual(['Incident Lead'])
+  expect(labels()).toEqual(['Incident Lead', 'On-Call Mate'])
   await press('Enter')
   expect(input.value).toBe('Ask #agent:Incident Lead ')
   const drilledStored = useChatStore.getState().getTabConfig(crewTab.tabId)?.workflowContext ?? []
