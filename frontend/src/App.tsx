@@ -121,8 +121,8 @@ function AppWorkspace() {
     const close = () => useProjectDashboardPage.getState().close()
     const events = ['popstate', 'product-navigation-changed', APP_PRODUCT_OPEN_EVENT]
     events.forEach(name => window.addEventListener(name, close))
-    // With the chat below, choosing another agent changes the chat and keeps the dashboard.
-    const unsubscribe = useChatStore.subscribe((state, previous) => { if (state.activeTabId !== previous.activeTabId && !useProjectDashboardPage.getState().chatBelow) close() })
+    // With the chat beside it, choosing another agent changes the chat and keeps the dashboard.
+    const unsubscribe = useChatStore.subscribe((state, previous) => { if (state.activeTabId !== previous.activeTabId && !useProjectDashboardPage.getState().chatBeside) close() })
     const unsubscribeBots = useBotsPageStore.subscribe(state => { if (state.open) close() })
     return () => { events.forEach(name => window.removeEventListener(name, close)); unsubscribe(); unsubscribeBots() }
   }, [dashboardPage])
