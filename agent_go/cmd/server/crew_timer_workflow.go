@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	workflow "github.com/manishiitg/coding-agent-loop/agent_go/pkg/orchestrator/agents/workflow/step_based_workflow"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/productschedule"
@@ -77,7 +78,8 @@ func (s *ProjectActionDispatcher) executeCrewWorkflowTimer(ctx context.Context, 
 	}
 	sctx.TriggerSource = trigger
 	sctx.OriginSessionID, sctx.ChatDestinationSessionID = conversation.SessionID, conversation.SessionID
-	if err := scheduler.appendCrewAutomationMessage(ctx, sctx, &conversation, runID, "started", ""); err != nil {
+	startedAt := time.Now()
+	if err := scheduler.appendCrewAutomationReceipt(ctx, sctx, &conversation, runID, "started", "", crewAutomationReceiptMeta{RunFolder: folder, StartedAt: startedAt}); err != nil {
 		return "", err
 	}
 	defer desktopKeepAwake.holdRun(runID, sctx.Schedule)()
@@ -94,7 +96,7 @@ func (s *ProjectActionDispatcher) executeCrewWorkflowTimer(ctx context.Context, 
 			status = "stopped"
 		}
 		runProblems.noteOutcome(job, status, folder, reason)
-		if err := scheduler.appendCrewAutomationMessage(context.WithoutCancel(ctx), sctx, &conversation, runID, status, detail); err != nil {
+		if err := scheduler.appendCrewAutomationReceipt(context.WithoutCancel(ctx), sctx, &conversation, runID, status, detail, crewAutomationReceiptMeta{RunFolder: folder, Error: reason, StartedAt: startedAt}); err != nil {
 			runErr = errors.Join(runErr, fmt.Errorf("chat result delivery: %w", err))
 		}
 	}()

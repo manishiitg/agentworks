@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"strings"
 	"time"
 
@@ -114,9 +115,65 @@ func (s *SchedulerService) openCrewAutomationChat(ctx context.Context, sctx *Sch
 	return &record, nil
 }
 
+type crewAutomationReceiptMeta struct {
+	RunFolder string
+	Error     string
+	StartedAt time.Time
+}
+
+func automationTriggerKind(sctx *ScheduleContext) string {
+	if sctx != nil && (sctx.WebhookInput != nil || strings.EqualFold(strings.TrimSpace(sctx.Schedule.ScheduleType), "webhook")) {
+		return "webhook"
+	}
+	return "schedule"
+}
+
+func buildCrewAutomationMetadata(sctx *ScheduleContext, runID, status string, now time.Time, meta crewAutomationReceiptMeta) map[string]interface{} {
+	info := map[string]interface{}{
+		"run_id":       runID,
+		"workflow_id":  sctx.WorkflowID,
+		"trigger_id":   sctx.Schedule.ID,
+		"trigger_name": sctx.Schedule.Name,
+		"trigger_kind": automationTriggerKind(sctx),
+		"status":       status,
+	}
+	if sctx.CrewExecutable != nil && strings.TrimSpace(sctx.CrewExecutable.CrewID) != "" {
+		info["crew_id"] = strings.TrimSpace(sctx.CrewExecutable.CrewID)
+	}
+	if strings.TrimSpace(sctx.WorkspacePath) != "" {
+		info["workspace_path"] = strings.TrimSpace(sctx.WorkspacePath)
+	}
+	if folder := strings.TrimSpace(meta.RunFolder); folder != "" {
+		info["run_folder"] = folder
+	}
+	if errText := strings.TrimSpace(meta.Error); errText != "" {
+		info["error"] = errText
+	}
+	if status == "started" {
+		started := meta.StartedAt
+		if started.IsZero() {
+			started = now
+		}
+		info["started_at"] = started.UTC().Format(time.RFC3339)
+	} else if status == "completed" || status == "failed" || status == "stopped" {
+		info["completed_at"] = now.UTC().Format(time.RFC3339)
+		if !meta.StartedAt.IsZero() {
+			info["started_at"] = meta.StartedAt.UTC().Format(time.RFC3339)
+			if durationMs := now.Sub(meta.StartedAt).Milliseconds(); durationMs >= 0 {
+				info["duration_ms"] = durationMs
+			}
+		}
+	}
+	return info
+}
+
 // Append through the normal conversation journal. No agent call, transcript
 // rewrite or client-side queue is needed for a script/program notification.
 func (s *SchedulerService) appendCrewAutomationMessage(ctx context.Context, sctx *ScheduleContext, target *ProductConversationRecord, runID, status, detail string) error {
+	return s.appendCrewAutomationReceipt(ctx, sctx, target, runID, status, detail, crewAutomationReceiptMeta{})
+}
+
+func (s *SchedulerService) appendCrewAutomationReceipt(ctx context.Context, sctx *ScheduleContext, target *ProductConversationRecord, runID, status, detail string, meta crewAutomationReceiptMeta) error {
 	file, found, err := s.api.liveConversationPath(sctx.OwnerUserID, target.SessionID, target.WorkspacePath)
 	if err != nil {
 		return err
@@ -165,15 +222,15 @@ func (s *SchedulerService) appendCrewAutomationMessage(ctx context.Context, sctx
 	if err != nil {
 		return err
 	}
+	now := time.Now()
 	var event map[string]interface{}
 	_ = json.Unmarshal(encoded, &event)
 	event["automation_receipt_id"] = receiptID
-	event["automation"] = map[string]string{"run_id": runID, "workflow_id": sctx.WorkflowID, "trigger_id": sctx.Schedule.ID, "status": status}
+	event["automation"] = buildCrewAutomationMetadata(sctx, runID, status, now, meta)
 	encoded, err = json.Marshal(event)
 	if err != nil {
 		return err
 	}
-	now := time.Now()
 	runtime := &ChatHistoryAgentRuntime{WorkspacePath: target.WorkspacePath}
 	if !exists {
 		record = map[string]interface{}{"session_id": target.SessionID, "user_id": sctx.OwnerUserID, "agent_mode": "agent_profile", "title": target.Title, "runtime": runtime, "conversation_history": []json.RawMessage{encoded}, "updated_at": now.Format(time.RFC3339Nano)}
@@ -200,6 +257,7 @@ func (s *SchedulerService) appendCrewAutomationMessage(ctx context.Context, sctx
 	if err := s.appendCrewAutomationEvent(sctx, target, receiptID, event); err != nil {
 		return err
 	}
+	log.Printf("[AUTOMATION_CHAT] event=receipt status=%s run=%s workflow=%s trigger=%s kind=%s run_folder=%s session=%s", status, runID, sctx.WorkflowID, sctx.Schedule.ID, automationTriggerKind(sctx), strings.TrimSpace(meta.RunFolder), target.SessionID)
 	publishSessionsChanged()
 	return nil
 }
