@@ -120,6 +120,14 @@ func (c *conditionService) authorizeProductSource(ctx context.Context, job produ
 			return err
 		}
 	}
+	if t := cfg.SlackThread; t != nil {
+		if err := c.authorizeSlackThread(ctx, job); err != nil {
+			return err
+		}
+		if err := nativeWatchChatCurrent(ctx, job, t.ChatKey, t.SessionID); err != nil {
+			return conditiontrigger.PermanentError{Err: err}
+		}
+	}
 	// Resolve only the caller's current Vault selection. Never pass the
 	// associated product's workspace to credential resolution.
 	names := append([]string{}, cfg.Secrets...)
@@ -302,6 +310,9 @@ func (c *conditionService) callerScript(ctx context.Context, job productSchedule
 func (c *conditionService) readCallerScript(ctx context.Context, job productScheduleJob) (interface{}, error) {
 	if job.Schedule.Condition.GitHubPR != nil {
 		return map[string]interface{}{"github_pr": job.Schedule.Condition.GitHubPR}, nil
+	}
+	if job.Schedule.Condition.SlackThread != nil {
+		return map[string]interface{}{"slack_thread": job.Schedule.Condition.SlackThread}, nil
 	}
 	raw, found, err := c.s.readFile(ctx, path.Join(conditionScriptRoot(job), job.Schedule.Condition.Script))
 	if err != nil {

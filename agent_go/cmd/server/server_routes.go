@@ -306,6 +306,14 @@ func (api *StreamingAPI) newServerRouter() (*mux.Router, *mux.Router) {
 			writeUsersJSON(w, http.StatusForbidden, map[string]any{"success": false, "error": err.Error()})
 			return
 		}
+		if sid := strings.TrimSpace(r.Header.Get("X-Session-ID")); r.Method == http.MethodPost && (isSlackSendTool(realTool) || isSlackSendTool(tool)) {
+			// A chat's Slack send starts waiting for replies (#5550): keep the call's arguments and Slack's answer.
+			tee, body := newSlackSendTee(w, r)
+			executorHandlers.HandlePerToolMCPRequest(tee, r.WithContext(ctx), realServer, realTool)
+			api.recordMCPBridgeCall(sid, server, tool)
+			go api.noteSlackSend(sid, server, tool, body, tee.buf.Bytes())
+			return
+		}
 		executorHandlers.HandlePerToolMCPRequest(w, r.WithContext(ctx), realServer, realTool)
 		api.recordMCPBridgeCall(strings.TrimSpace(r.Header.Get("X-Session-ID")), server, tool)
 	}

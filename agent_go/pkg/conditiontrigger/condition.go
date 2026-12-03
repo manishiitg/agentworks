@@ -145,22 +145,56 @@ type GitHubPR struct {
 	ReviewBots   []string `json:"review_bots,omitempty"` // explicitly chosen by the owner
 }
 
+// SlackThread waits for replies to one Slack message the owner's agent sent as them (personal Slack, #5550).
+// The server reads the thread as the owner, with the same Slack connection and chat the send used, calling only
+// Slack's two read tools, and wakes only the chat that sent the message. The owner's and bots' replies never wake it.
+type SlackThread struct {
+	ChatKey   string `json:"chat_key,omitempty"`
+	SessionID string `json:"session_id,omitempty"`
+	Server    string `json:"server"`          // the personal Slack connection's bridge name, as the send used it
+	Tool      string `json:"tool,omitempty"`  // the send's tool name; the read tool keeps its prefix
+	ChannelID string `json:"channel_id"`      // where the message went (a D… channel for a direct message)
+	ThreadTS  string `json:"thread_ts"`       // the thread to read: the sent message, or the thread it replied in
+	SentTS    string `json:"sent_ts"`         // the sent message itself; only later messages count
+	Link      string `json:"link,omitempty"`  // Slack's link to the sent message
+	Label     string `json:"label,omitempty"` // "#channel" or "a direct message", for the chat
+	ExpiresAt int64  `json:"expires_at"`      // Unix seconds; the wait ends and tells the chat
+}
+
+var slackTS = regexp.MustCompile(`^[0-9]{10}\.[0-9]{6}$`)
+var slackChannel = regexp.MustCompile(`^[A-Z0-9]{6,20}$`)
+
+// Native watches are run by the server (no script) and wake exactly one saved chat.
+func (c Config) Native() bool { return c.GitHubPR != nil || c.SlackThread != nil }
+
+// BoundChat is the one chat a native watch belongs to.
+func (c Config) BoundChat() (key, session string, ok bool) {
+	switch {
+	case c.GitHubPR != nil:
+		return c.GitHubPR.ChatKey, c.GitHubPR.SessionID, true
+	case c.SlackThread != nil:
+		return c.SlackThread.ChatKey, c.SlackThread.SessionID, true
+	}
+	return "", "", false
+}
+
 // FollowsHead: autofix and ready watches keep going across new pushes until the PR closes.
 func (p *GitHubPR) FollowsHead() bool { return p != nil && (p.Mode == "autofix" || p.Mode == "ready") }
 
 type Config struct {
-	GitHubPR       *GitHubPR `json:"github_pr,omitempty"`
-	CheckMode      string    `json:"check_mode,omitempty"`
-	EmailSource    string    `json:"email_source,omitempty"`
-	EmailAccountID string    `json:"email_account_id,omitempty"`
-	EmailSince     int64     `json:"email_since,omitempty"`
-	EventAuthMode  string    `json:"event_auth_mode,omitempty"`
-	EventSecret    string    `json:"event_secret_name,omitempty"`
-	Once           bool      `json:"once,omitempty"`
-	Script         string    `json:"script"`
-	SHA256         string    `json:"sha256"`
-	Secrets        []string  `json:"secrets,omitempty"`
-	Target         Target    `json:"target"`
+	GitHubPR       *GitHubPR    `json:"github_pr,omitempty"`
+	SlackThread    *SlackThread `json:"slack_thread,omitempty"`
+	CheckMode      string       `json:"check_mode,omitempty"`
+	EmailSource    string       `json:"email_source,omitempty"`
+	EmailAccountID string       `json:"email_account_id,omitempty"`
+	EmailSince     int64        `json:"email_since,omitempty"`
+	EventAuthMode  string       `json:"event_auth_mode,omitempty"`
+	EventSecret    string       `json:"event_secret_name,omitempty"`
+	Once           bool         `json:"once,omitempty"`
+	Script         string       `json:"script"`
+	SHA256         string       `json:"sha256"`
+	Secrets        []string     `json:"secrets,omitempty"`
+	Target         Target       `json:"target"`
 }
 
 var secretName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
@@ -201,7 +235,23 @@ func (c Config) Validate() error {
 			return errors.New("select an existing secret for webhook authentication and set event_secret_name to its name")
 		}
 	}
-	if c.GitHubPR != nil {
+	if c.GitHubPR != nil && c.SlackThread != nil {
+		return errors.New("a Watcher watches one source")
+	}
+	if t := c.SlackThread; t != nil {
+		if !slackChannel.MatchString(t.ChannelID) || !slackTS.MatchString(t.ThreadTS) || !slackTS.MatchString(t.SentTS) {
+			return errors.New("choose a sent Slack message (channel and message time)")
+		}
+		if strings.TrimSpace(t.Server) == "" || len(t.Server) > 200 || len(t.Tool) > 200 || strings.ContainsAny(t.Server+t.Tool, "/\\\x00\r\n ") {
+			return errors.New("save the Slack account that sent the message")
+		}
+		if t.ExpiresAt <= 0 || len(t.Link) > 2048 || len(t.Label) > 200 {
+			return errors.New("set when to stop waiting for replies")
+		}
+		if c.CheckMode != "" && c.CheckMode != "schedule" || c.EmailSource != "" || len(c.Secrets) != 0 || c.Script != "" || c.Once || c.Target.Kind != "agent" || c.Target.ChatID == "" || c.Target.ChatID == "new" {
+			return errors.New("a Slack reply wait checks on a schedule and sends to one existing project chat")
+		}
+	} else if c.GitHubPR != nil {
 		p := c.GitHubPR
 		if !regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`).MatchString(p.Repository) || strings.Contains(p.Repository, "..") || p.Number < 1 {
 			return errors.New("choose a GitHub repository and pull request number")

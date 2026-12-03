@@ -79,6 +79,10 @@ func agentRemovalRecordRefs(record map[string]any, collection, key, project stri
 			add(github, "chat_key", false)
 			return objects, fields, false
 		}
+		if slack, _ := condition["slack_thread"].(map[string]any); slack != nil {
+			add(slack, "chat_key", false)
+			return objects, fields, false
+		}
 		if target["kind"] == "agent" {
 			add(target, "chat_id", true)
 		}

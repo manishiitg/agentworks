@@ -3,6 +3,8 @@ import { getApiBaseUrl, getAuthToken } from '../services/api'
 
 export interface ConditionTrigger {
   github_pr?: { session_id?: string; repository: string; number: number; mode: 'checks' | 'deployment' | 'autofix' | 'ready'; worktree?: string; branch?: string; login?: string }
+  /** Waiting for replies to a Slack message this chat sent as its owner (#5550). Times are Slack ts strings; expires_at is Unix seconds. */
+  slack_thread?: SlackThreadWait
   id: string
   name: string
   enabled: boolean
@@ -28,9 +30,12 @@ export interface ConditionTrigger {
   changed_by?: string
   /** Who made it, for the reader ("You" or a name); left out when every Watcher in the list is the reader's. */
   made_by?: string
+  /** Slack reply waits: how many replies reached the chat so far. */
+  slack_replies?: number
   /** A personal-Gmail Watcher on someone else's mailbox: whose it is (absent when it is the reader's own). */
   gmail_of?: string
 }
+export type SlackThreadWait = { session_id?: string; server: string; tool?: string; channel_id: string; thread_ts: string; sent_ts: string; link?: string; label?: string; expires_at: number }
 export type WatcherCaller = { owner_id: string; id: string; name: string; target: ConditionTrigger['target']; enabled: boolean; last_status?: string; last_run_at?: string; last_dispatch_at?: string }
 export interface ConditionHistory {
   pending: number
@@ -48,6 +53,12 @@ export const conditionTriggersApi = {
   watchPR: (projectId: string, sessionId: string, pr: { repository: string; number: number; worktree?: string }, mode: 'ready' | 'autofix' = 'ready') => {
     const base = config()
     return axios.post('/api/condition-triggers', { project_id: projectId, profile_id: 'work', action: 'create', request_id: `pr-${mode}-${pr.repository}-${pr.number}-${Date.now()}`, trigger: { name: `${mode === 'ready' ? 'Watch & fix until ready' : 'Watch & fix'} PR #${pr.number}`, github_pr: { repository: pr.repository, number: pr.number, mode, ...(pr.worktree ? { worktree: pr.worktree } : {}) }, target: { kind: 'agent' } } }, { ...base, headers: { ...base.headers, 'X-Session-ID': sessionId } }).then(r => r.data)
+  },
+  /** Wait for replies to a Slack message again, as a new wait bound to this chat (X-Session-ID). */
+  waitSlackReplies: (projectId: string, sessionId: string, thread: SlackThreadWait) => {
+    const base = config()
+    const { server, tool, channel_id, thread_ts, sent_ts, link, label } = thread
+    return axios.post('/api/condition-triggers', { project_id: projectId, profile_id: 'work', action: 'create', request_id: `slack-wait-again:${channel_id}:${sent_ts}:${Date.now()}`, trigger: { name: `Slack replies: ${label || 'a Slack message'}`, slack_thread: { server, tool, channel_id, thread_ts, sent_ts, link, label }, target: { kind: 'agent' } } }, { ...base, headers: { ...base.headers, 'X-Session-ID': sessionId } }).then(r => r.data)
   },
   history: (projectId: string, id: string, profileId = 'work') => axios.get<ConditionHistory>(`/api/condition-triggers/${encodeURIComponent(id)}/history`, { ...config(), params: { project_id: projectId, profile_id: profileId } }).then(r => r.data),
 }

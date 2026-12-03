@@ -1,0 +1,182 @@
+package server
+
+import (
+	"encoding/json"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/conditiontrigger"
+)
+
+const slackWaitThreadText = `=== THREAD PARENT MESSAGE ===
+From: Owner Person <owner@example.com> (U0OWNER01)
+Time: 2026-12-03 13:24:03 IST
+Message TS: 1796284443.679519
+> Can you check the report?
+
+=== THREAD REPLIES (3 total) ===
+--- Reply 1 of 3 ---
+From: Teammate One <one@example.com> (U0TEAM001)
+Time: 2026-12-03 13:30:00 IST
+Message TS: 1796284800.000100
+> Looks good to me
+> Files: image.png (ID: F1, image/png, 236.6 KB)
+--- Reply 2 of 3 ---
+From: Owner Person <owner@example.com> (U0OWNER01)
+Time: 2026-12-03 13:31:00 IST
+Message TS: 1796284860.000200
+> thanks
+--- Reply 3 of 3 ---
+From: Deploy Bot (B0DEPLOY1)
+Time: 2026-12-03 13:32:00 IST
+Message TS: 1796284920.000300
+> Build passed`
+
+func slackWaitTestThread(expires time.Time) *conditiontrigger.SlackThread {
+	return &conditiontrigger.SlackThread{Server: "slack", Tool: "slack_send_message", ChannelID: "C0CHAN0001", ThreadTS: "1796284443.679519", SentTS: "1796284443.679519", Link: "https://example.slack.com/archives/C0CHAN0001/p1796284443679519", Label: "#general", ExpiresAt: expires.Unix()}
+}
+
+func TestSlackWaitParsesThreadAndChannelText(t *testing.T) {
+	wrapped, _ := json.Marshal(map[string]string{"messages": slackWaitThreadText, "pagination_info": ""})
+	msgs := parseSlackMessages(string(wrapped))
+	if len(msgs) != 4 {
+		t.Fatalf("messages = %d, want 4: %+v", len(msgs), msgs)
+	}
+	if msgs[1].Name != "Teammate One" || msgs[1].UID != "U0TEAM001" || msgs[1].TS != "1796284800.000100" || !strings.Contains(msgs[1].Text, "Looks good") || !strings.Contains(msgs[1].Text, "Files: image.png") {
+		t.Fatalf("reply = %+v", msgs[1])
+	}
+	if !msgs[3].Bot() || msgs[1].Bot() {
+		t.Fatalf("bot detection wrong: %+v / %+v", msgs[3], msgs[1])
+	}
+	channel := "=== Message from Teammate Two <two@example.com> (U0TEAM002) at 2026-12-03 14:00:00 IST ===\nMessage TS: 1796290000.000001\n> got it\n> Thread: 2 replies (latest 1796290100.000001)\n> Reactions: +1"
+	cm := parseSlackMessages(channel)
+	if len(cm) != 1 || cm[0].UID != "U0TEAM002" || cm[0].Text != "got it" || cm[0].Name != "Teammate Two" {
+		t.Fatalf("channel message = %+v", cm)
+	}
+}
+
+func TestSlackWaitSkipsOwnAndBotRepliesAndDeliversOnce(t *testing.T) {
+	thread := slackWaitTestThread(time.Now().Add(time.Hour))
+	msgs := parseSlackMessages(slackWaitThreadText)
+	res, err := slackWaitPoll("cond-1", thread, nil, msgs, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Delivered != 1 || res.SkippedOwn != 1 || res.SkippedBot != 1 || res.Out.Done || len(res.Out.Events) != 1 {
+		t.Fatalf("result = %+v", res)
+	}
+	payload := res.Out.Events[0].Payload
+	replies := payload["replies"].([]map[string]interface{})
+	if replies[0]["from"] != "Teammate One" || payload["kind"] != "slack_replies" || !strings.Contains(fmt.Sprint(payload["stop_with"]), "cond-1") {
+		t.Fatalf("payload = %+v", payload)
+	}
+	if !strings.HasPrefix(fmt.Sprint(replies[0]["link"]), "https://example.slack.com/archives/C0CHAN0001/p1796284800000100?thread_ts=") {
+		t.Fatalf("reply link = %v", replies[0]["link"])
+	}
+	// The next check sees the same thread: nothing new reaches the chat.
+	again, err := slackWaitPoll("cond-1", thread, res.Out.State, msgs, time.Now())
+	if err != nil || len(again.Out.Events) != 0 || again.SkippedOwn != 0 {
+		t.Fatalf("second check = %+v err=%v", again, err)
+	}
+}
+
+func TestSlackWaitBatchesRepliesAndBoundsPayload(t *testing.T) {
+	thread := slackWaitTestThread(time.Now().Add(time.Hour))
+	msgs := []slackMsg{{Name: "Owner", UID: "U0OWNER01", TS: thread.SentTS, Text: "question"}}
+	for i := 0; i < 13; i++ {
+		msgs = append(msgs, slackMsg{Name: "Teammate", UID: "U0TEAM001", TS: fmt.Sprintf("17962848%02d.000000", 50+i), Text: strings.Repeat("é", 400)})
+	}
+	var state json.RawMessage
+	total, events := 0, 0
+	for i := 0; i < 10 && total < 13; i++ {
+		res, err := slackWaitPoll("cond-2", thread, state, msgs, time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, ev := range res.Out.Events {
+			data, _ := json.Marshal(ev.Payload)
+			if len(data) > slackWaitPayloadBytes {
+				t.Fatalf("payload %d bytes", len(data))
+			}
+			n := len(ev.Payload["replies"].([]map[string]interface{}))
+			if n > slackWaitMaxReplies {
+				t.Fatalf("event carries %d replies", n)
+			}
+			total += n
+			events++
+		}
+		state = res.Out.State
+	}
+	if total != 13 || events < 2 {
+		t.Fatalf("delivered %d replies in %d events", total, events)
+	}
+	short := append([]slackMsg{}, msgs[0])
+	for i := 0; i < 12; i++ {
+		short = append(short, slackMsg{Name: "Teammate", UID: "U0TEAM001", TS: fmt.Sprintf("17962849%02d.000000", 10+i), Text: "ok"})
+	}
+	res, _ := slackWaitPoll("cond-3", thread, nil, short, time.Now())
+	if res.Delivered != slackWaitMaxReplies {
+		t.Fatalf("first event carries %d replies, want %d", res.Delivered, slackWaitMaxReplies)
+	}
+}
+
+func TestSlackWaitExpirySendsOneFinalEvent(t *testing.T) {
+	thread := slackWaitTestThread(time.Now().Add(-time.Minute))
+	res, err := slackWaitPoll("cond-4", thread, nil, parseSlackMessages(slackWaitThreadText), time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.Out.Done || !res.Expired || len(res.Out.Events) != 2 || res.Out.Events[1].ID != "expired" || res.Out.Events[1].Payload["kind"] != "wait_expired" {
+		t.Fatalf("expiry = %+v", res)
+	}
+}
+
+func TestSlackWaitSendTarget(t *testing.T) {
+	channel, thread, sent, link, _, ok := slackSendTarget(map[string]interface{}{"channel_id": "C0CHAN0001", "message": "hi"}, "Message sent: https://example.slack.com/archives/C0CHAN0001/p1796284443679519")
+	if !ok || channel != "C0CHAN0001" || thread != "1796284443.679519" || sent != thread || !strings.HasSuffix(link, "p1796284443679519") {
+		t.Fatalf("top-level send = %s %s %s %s %t", channel, thread, sent, link, ok)
+	}
+	channel, thread, sent, _, _, ok = slackSendTarget(map[string]interface{}{"channel_id": "C0CHAN0001", "thread_ts": "1796284443.679519"}, `{"link":"https://example.slack.com/archives/C0CHAN0001/p1796284800000100?thread_ts=1796284443.679519&cid=C0CHAN0001"}`)
+	if !ok || channel != "C0CHAN0001" || thread != "1796284443.679519" || sent != "1796284800.000100" {
+		t.Fatalf("thread reply = %s %s %s %t", channel, thread, sent, ok)
+	}
+	channel, _, sent, _, name, ok := slackSendTarget(map[string]interface{}{"channel_id": "D0DIRECT01"}, `{"ok":true,"ts":"1796284443.679519","channel_name":"general"}`)
+	if !ok || channel != "D0DIRECT01" || sent != "1796284443.679519" || name != "general" {
+		t.Fatalf("ts-only send = %s %s %s %t", channel, sent, name, ok)
+	}
+	if _, _, _, _, _, ok := slackSendTarget(map[string]interface{}{"channel_id": "C0CHAN0001"}, "sent"); ok {
+		t.Fatal("a send without a message time must not start a wait")
+	}
+	if !isSlackSendTool("slack_c-abc__slack_send_message") || isSlackSendTool("slack_send_message_draft") || isSlackSendTool("slack_read_thread") {
+		t.Fatal("send tool detection wrong")
+	}
+}
+
+func TestSlackWaitConfigValidation(t *testing.T) {
+	cfg := conditiontrigger.Config{SlackThread: slackWaitTestThread(time.Now().Add(time.Hour)), Target: conditiontrigger.Target{Kind: "agent", ChatID: "abc", Message: "carry on"}}
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("valid wait refused: %v", err)
+	}
+	if !cfg.Native() {
+		t.Fatal("a Slack wait is a native watch")
+	}
+	bad := cfg
+	bad.Script = "watchers/x.py"
+	if bad.Validate() == nil {
+		t.Fatal("a Slack wait runs no script")
+	}
+	bad = cfg
+	thread := *cfg.SlackThread
+	thread.Server = "../x"
+	bad.SlackThread = &thread
+	if bad.Validate() == nil {
+		t.Fatal("server names cannot carry a path")
+	}
+	bad = cfg
+	bad.GitHubPR = &conditiontrigger.GitHubPR{}
+	if bad.Validate() == nil {
+		t.Fatal("one source per watch")
+	}
+}
