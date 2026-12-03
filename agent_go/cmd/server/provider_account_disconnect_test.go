@@ -429,7 +429,11 @@ func TestCompanyProxyGlobalAccountRoutingAndStatus(t *testing.T) {
 		t.Fatalf("auth.json missing server proxy placeholder")
 	}
 
-	// 4. handleCompanyServerModelProxy enforces loopback and placeholder key.
+	// 4. AuthMiddleware exempts /api/company-server-proxy/ (handler enforces loopback + placeholder key).
+	if !shouldSkipAuth("/api/company-server-proxy/codex-cli/v1/responses") {
+		t.Fatal("expected /api/company-server-proxy/ to bypass JWT auth middleware")
+	}
+
 	req := httptest.NewRequest(http.MethodGet, "/api/company-server-proxy/codex-cli/v1/models", nil)
 	req.RemoteAddr = "203.0.113.10:12345"
 	req = mux.SetURLVars(req, map[string]string{"provider": "codex-cli", "path": "models"})
