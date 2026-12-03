@@ -123,6 +123,8 @@ export default function AccountManageDrawer({
   const [remoteIsAdmin, setRemoteIsAdmin] = useState(false)
   const [remoteState, setRemoteState] = useState<'idle' | 'loading' | 'loaded' | 'error'>(isViaServer ? 'loading' : 'idle')
   const [remoteReloadKey, setRemoteReloadKey] = useState(0)
+  const [serverToken, setServerToken] = useState('')
+  const [copiedTokenCmd, setCopiedTokenCmd] = useState(false)
 
   useEffect(() => {
     if (!isViaServer || !remoteApi) {
@@ -524,6 +526,25 @@ export default function AccountManageDrawer({
     }
   }
 
+  const saveTokenOnServer = async (server: DesktopConnection) => {
+    const token = serverToken.trim()
+    if (!token) return
+    setBusy(true); setError(null); setNotice(null)
+    try {
+      await serverAccounts(server.id).add({
+        provider: record.provider,
+        display_name: `${providerLabel} (from my Mac)`,
+        credential: token,
+        sharing: { mode: 'private' },
+      })
+      setServerToken('')
+      setNotice(`Saved on ${server.name}. Open it on that server to share with people.`)
+      onChanged({ refreshRemote: true })
+    } catch (err) {
+      setError(providerApiErrorText(err, `Could not save token on ${server.name}.`))
+    } finally { setBusy(false) }
+  }
+
   const moveOrCopyToServer = async (server: DesktopConnection, move: boolean) => {
     setBusy(true); setError(null); setNotice(null)
     try {
@@ -887,32 +908,121 @@ export default function AccountManageDrawer({
                   </div>
                 )}
 
-                {onThisMac && !isViaServer && canManage && remoteServers.length > 0 && (
-                  <div className="space-y-2 rounded-xl border border-border bg-muted/25 p-3.5 text-xs">
-                    <p className="flex items-center gap-1.5 font-semibold"><Laptop className="h-3.5 w-3.5" />Use it online too</p>
-                    <p className="text-muted-foreground">
-                      {record.provider === 'codex-cli' && (record.auth_method === 'cli_login' || isServer)
-                        ? 'Move this login to a connected server so your Mac and online agents share one login.'
-                        : 'Add this account to one of your connected servers so online agents can use it too.'}
-                    </p>
-                    <div className="flex flex-wrap gap-2">
-                      {remoteServers.map(server => {
-                        const canMove = record.provider === 'codex-cli' && (record.auth_method === 'cli_login' || isServer)
-                        return (
-                          <button
-                            key={server.id}
-                            type="button"
-                            disabled={busy}
-                            onClick={() => void moveOrCopyToServer(server, canMove)}
-                            className="rounded-lg border border-border bg-card px-2.5 py-1.5 font-medium hover:bg-muted disabled:opacity-50"
-                          >
-                            {canMove ? `Move to ${server.name}` : `Add on ${server.name}`}
-                          </button>
-                        )
-                      })}
+                {onThisMac && !isViaServer && canManage && remoteServers.length > 0 && (() => {
+                  const isMacBrowserLogin = record.auth_method === 'cli_login' || isServer
+                  const isClaudeSetupToken = record.provider === 'claude-code' && isMacBrowserLogin
+                  const isCursorKeyHint = record.provider === 'cursor-cli' && isMacBrowserLogin
+                  const canMove = record.provider === 'codex-cli' && isMacBrowserLogin
+                  return (
+                    <div className="space-y-2.5 rounded-xl border border-border bg-muted/25 p-3.5 text-xs">
+                      <p className="flex items-center gap-1.5 font-semibold"><Laptop className="h-3.5 w-3.5" />Use it online too</p>
+                      {isClaudeSetupToken ? (
+                        <>
+                          <p className="text-muted-foreground">
+                            Run this in Terminal, paste the token below, and pick a server — uses your Claude plan, no browser sign-in needed on the server, and your Mac stays signed in.
+                          </p>
+                          <div className="flex items-center justify-between gap-2 rounded-lg border border-border bg-background px-2.5 py-1.5 font-mono text-[11px]">
+                            <code>claude setup-token</code>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                void navigator.clipboard?.writeText('claude setup-token')
+                                setCopiedTokenCmd(true)
+                                window.setTimeout(() => setCopiedTokenCmd(false), 1800)
+                              }}
+                              className="rounded border border-border bg-card px-2 py-0.5 font-sans text-[11px] font-medium hover:bg-muted"
+                            >
+                              {copiedTokenCmd ? 'Copied' : 'Copy'}
+                            </button>
+                          </div>
+                          <input
+                            type="password"
+                            autoComplete="new-password"
+                            value={serverToken}
+                            onChange={event => setServerToken(event.target.value)}
+                            placeholder="Paste token from claude setup-token"
+                            className="w-full rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs focus:border-primary focus:outline-none"
+                          />
+                          <div className="flex flex-wrap gap-2">
+                            {remoteServers.map(server => (
+                              <button
+                                key={server.id}
+                                type="button"
+                                disabled={busy || !serverToken.trim()}
+                                onClick={() => void saveTokenOnServer(server)}
+                                className="rounded-lg bg-primary px-2.5 py-1.5 font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
+                              >
+                                Save on {server.name}
+                              </button>
+                            ))}
+                          </div>
+                        </>
+                      ) : isCursorKeyHint ? (
+                        <>
+                          <p className="text-muted-foreground">
+                            Recommended: create a Cursor API key in <strong>cursor.com/dashboard</strong> (Settings → API Keys) and paste it below, or add with a browser sign-in on the server.
+                          </p>
+                          <input
+                            type="password"
+                            autoComplete="new-password"
+                            value={serverToken}
+                            onChange={event => setServerToken(event.target.value)}
+                            placeholder="Paste Cursor API key"
+                            className="w-full rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs focus:border-primary focus:outline-none"
+                          />
+                          <div className="flex flex-wrap gap-2">
+                            {remoteServers.map(server => (
+                              <button
+                                key={server.id}
+                                type="button"
+                                disabled={busy || !serverToken.trim()}
+                                onClick={() => void saveTokenOnServer(server)}
+                                className="rounded-lg bg-primary px-2.5 py-1.5 font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
+                              >
+                                Save key on {server.name}
+                              </button>
+                            ))}
+                          </div>
+                          <div className="flex flex-wrap items-center gap-2 pt-1 text-[11px] text-muted-foreground">
+                            <span>Or browser sign-in:</span>
+                            {remoteServers.map(server => (
+                              <button
+                                key={`browser-${server.id}`}
+                                type="button"
+                                disabled={busy}
+                                onClick={() => void moveOrCopyToServer(server, false)}
+                                className="rounded-md border border-border bg-card px-2 py-1 font-medium text-foreground hover:bg-muted disabled:opacity-50"
+                              >
+                                Add on {server.name}
+                              </button>
+                            ))}
+                          </div>
+                        </>
+                      ) : (
+                        <>
+                          <p className="text-muted-foreground">
+                            {canMove
+                              ? 'Move this login to a connected server so your Mac and online agents share one login.'
+                              : 'Add this account to one of your connected servers so online agents can use it too.'}
+                          </p>
+                          <div className="flex flex-wrap gap-2">
+                            {remoteServers.map(server => (
+                              <button
+                                key={server.id}
+                                type="button"
+                                disabled={busy}
+                                onClick={() => void moveOrCopyToServer(server, canMove)}
+                                className="rounded-lg border border-border bg-card px-2.5 py-1.5 font-medium hover:bg-muted disabled:opacity-50"
+                              >
+                                {canMove ? `Move to ${server.name}` : `Add on ${server.name}`}
+                              </button>
+                            ))}
+                          </div>
+                        </>
+                      )}
                     </div>
-                  </div>
-                )}
+                  )
+                })()}
 
                 {!effectiveOnThisMac && effectiveIsServer && canManage && macApp?.available && (
                   <div className="space-y-2 rounded-xl border border-border bg-muted/25 p-3.5 text-xs">
