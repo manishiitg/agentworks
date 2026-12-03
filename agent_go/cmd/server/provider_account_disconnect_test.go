@@ -453,3 +453,61 @@ func TestCompanyProxyGlobalAccountRoutingAndStatus(t *testing.T) {
 		t.Fatalf("wrong placeholder key: got %d, want 401", w.Code)
 	}
 }
+
+// Issue #5532: admins can cap max_effort on a company account (global:<provider>);
+// non-admins are refused, list reports it, and effort clamping rewrites higher or
+// unset effort levels on both online turns and proxied requests.
+func TestCompanyAccountMaxEffort(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	env := newProviderAccountsEnv(t, "")
+	callTool := func(user string, args map[string]any) *httptest.ResponseRecorder {
+		return env.do(t, func(w http.ResponseWriter, r *http.Request) {
+			env.api.externalProviderAccountsCall(w, r, args)
+		}, http.MethodPost, "/api/external/v1/call", user, args, nil)
+	}
+
+	if w := callTool("alice", map[string]any{"action": "set_limits", "account_id": "global:codex-cli", "max_effort": "medium"}); w.Code != http.StatusForbidden {
+		t.Fatalf("non-admin set_limits max_effort: got %d, want 403 (%s)", w.Code, w.Body.String())
+	}
+	if w := callTool("admin", map[string]any{"action": "set_limits", "account_id": "global:codex-cli", "max_effort": "ultra"}); w.Code != http.StatusBadRequest {
+		t.Fatalf("invalid max_effort: got %d, want 400 (%s)", w.Code, w.Body.String())
+	}
+	if w := callTool("admin", map[string]any{"action": "set_limits", "account_id": "global:codex-cli", "max_effort": "medium"}); w.Code != http.StatusOK {
+		t.Fatalf("admin set_limits max_effort: got %d, want 200 (%s)", w.Code, w.Body.String())
+	}
+
+	w := callTool("admin", map[string]any{"action": "list"})
+	if w.Code != http.StatusOK {
+		t.Fatalf("admin list: got %d (%s)", w.Code, w.Body.String())
+	}
+	if !strings.Contains(w.Body.String(), `"max_effort":"medium"`) {
+		t.Fatalf("admin list missing max_effort=medium: %s", w.Body.String())
+	}
+	if got := accountMaxEffort(context.Background(), "codex-cli", "global:codex-cli"); got != "medium" {
+		t.Fatalf("accountMaxEffort: got %q, want medium", got)
+	}
+
+	if got, changed := clampReasoningEffort("high", "medium"); !changed || got != "medium" {
+		t.Fatalf("clamp high->medium: got (%q, %v)", got, changed)
+	}
+	if got, changed := clampReasoningEffort("", "medium"); !changed || got != "medium" {
+		t.Fatalf("clamp empty->medium: got (%q, %v)", got, changed)
+	}
+	if got, changed := clampReasoningEffort("low", "medium"); changed || got != "low" {
+		t.Fatalf("clamp low->low: got (%q, %v)", got, changed)
+	}
+
+	rewritten, orig, changed := withProxyMaxEffort([]byte(`{"model":"gpt-6.1-sol","reasoning":{"effort":"high"}}`), "codex-cli", "medium")
+	if !changed || orig != "high" || !strings.Contains(string(rewritten), `"effort":"medium"`) {
+		t.Fatalf("withProxyMaxEffort high: got (%s, %q, %v)", rewritten, orig, changed)
+	}
+	_, _, changed = withProxyMaxEffort([]byte(`{"model":"gpt-6.1-sol","reasoning":{"effort":"low"}}`), "codex-cli", "medium")
+	if changed {
+		t.Fatal("withProxyMaxEffort low should not change")
+	}
+
+	filtered := filterReasoningEfforts([]string{"low", "medium", "high", "xhigh"}, "medium")
+	if len(filtered) != 2 || filtered[0] != "low" || filtered[1] != "medium" {
+		t.Fatalf("filterReasoningEfforts: got %v, want [low medium]", filtered)
+	}
+}

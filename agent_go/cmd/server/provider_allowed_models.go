@@ -441,8 +441,94 @@ func limitProfileModelsToAccount(ctx context.Context, person string, profile age
 		options[i].Models = models
 		changed = true
 	}
+	for i := range options {
+		provider := strings.TrimSpace(options[i].Provider)
+		if provider == "" || len(options[i].ReasoningEfforts) == 0 {
+			continue
+		}
+		if maxEffort := accountMaxEffort(ctx, provider, ""); maxEffort != "" {
+			filtered := filterReasoningEfforts(options[i].ReasoningEfforts, maxEffort)
+			if len(filtered) > 0 && len(filtered) != len(options[i].ReasoningEfforts) {
+				options[i].ReasoningEfforts = filtered
+				changed = true
+			}
+		}
+	}
 	if changed {
 		profile.Runtime.ProviderOptions = options
 	}
 	return profile
+}
+
+// reasoningEffortRank orders supported reasoning effort levels from lowest to highest.
+var reasoningEffortRank = map[string]int{
+	"minimal": 1,
+	"low":     2,
+	"medium":  3,
+	"high":    4,
+	"xhigh":   5,
+	"max":     6,
+}
+
+// normalizeMaxEffort validates and normalizes a company account's max_effort setting.
+// Empty string clears the cap (uncapped).
+func normalizeMaxEffort(raw string) (string, error) {
+	trimmed := strings.ToLower(strings.TrimSpace(raw))
+	if trimmed == "" {
+		return "", nil
+	}
+	if _, ok := reasoningEffortRank[trimmed]; !ok {
+		return "", fmt.Errorf("max_effort must be one of minimal, low, medium, high, xhigh, max (or empty to clear)")
+	}
+	return trimmed, nil
+}
+
+// accountMaxEffort returns the configured max_effort cap for a server/company account, or "" when uncapped.
+func accountMaxEffort(ctx context.Context, provider, connectionID string) string {
+	provider, connectionID = strings.TrimSpace(provider), strings.TrimSpace(connectionID)
+	if provider == "" {
+		return ""
+	}
+	if connectionID != "" && !strings.HasPrefix(connectionID, "global:") && !strings.HasPrefix(connectionID, llmguard.ServerDefaultConnectionPrefix) {
+		return ""
+	}
+	settings, err := loadProviderAccountSettings(ctx)
+	if err != nil {
+		return ""
+	}
+	return strings.ToLower(strings.TrimSpace(settings.MaxEffort[provider]))
+}
+
+// clampReasoningEffort enforces maxEffort on a requested reasoning effort level.
+// If requested is empty or exceeds maxEffort, it returns maxEffort and changed=true.
+func clampReasoningEffort(requested, maxEffort string) (string, bool) {
+	maxLevel := strings.ToLower(strings.TrimSpace(maxEffort))
+	maxRank, ok := reasoningEffortRank[maxLevel]
+	if !ok {
+		return requested, false
+	}
+	reqLevel := strings.ToLower(strings.TrimSpace(requested))
+	if reqLevel == "" {
+		return maxLevel, true
+	}
+	reqRank, known := reasoningEffortRank[reqLevel]
+	if !known || reqRank > maxRank {
+		return maxLevel, true
+	}
+	return reqLevel, false
+}
+
+// filterReasoningEfforts drops effort levels higher than maxEffort while preserving order.
+func filterReasoningEfforts(levels []string, maxEffort string) []string {
+	maxRank, ok := reasoningEffortRank[strings.ToLower(strings.TrimSpace(maxEffort))]
+	if !ok {
+		return levels
+	}
+	out := make([]string, 0, len(levels))
+	for _, level := range levels {
+		if rank, known := reasoningEffortRank[strings.ToLower(strings.TrimSpace(level))]; known && rank <= maxRank {
+			out = append(out, level)
+		}
+	}
+	return out
 }
