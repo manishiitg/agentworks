@@ -10,9 +10,9 @@ AgentWorks is an MIT open-source workspace where developers, product managers, Q
 
 [Website](https://agentworkshq.com) · [Features](docs/features/README.md) · [Docs](docs/README.md) · [User guides](https://agentworkshq.com/docs/) · [First workflow](docs/getting-started/first-workflow.md) · [Releases](https://github.com/manishiitg/agentworks/releases/latest) · [Book a call](https://calendar.google.com/calendar/appointments/schedules/AcZssZ1IrGuhEQLUL5dEFGm4OWRJvz5M0KOaizd2SH2-oadqBESndvBRGq8s1MF41uOI931Xu1NrhfZu)
 
-[![AgentWorks real developer walkthrough — multiple CLIs, cross-model /review, spend caps, inline diff comments, live Preview & Multiplayer AI](https://agentworkshq.com/assets/video/agentworks-dev-preview.gif)](https://agentworkshq.com/assets/video/agentworks-dev-walkthrough.mp4)
+https://github.com/user-attachments/assets/611df1c7-865c-4a90-8ebc-d0d024b9d0c4
 
-> **[▶ Watch the full 60-second 1080p walkthrough](https://agentworkshq.com/assets/video/agentworks-dev-walkthrough.mp4)** — captured live on a real checkout repo: switching CLIs (`Claude Code`, `Codex`, `Cursor`, `Antigravity`, `Pi`), cross-model `/review` with selectable `Must fix` findings, per-message step/spend limits, batch inline diff comments, live in-app Preview, and Multiplayer sharing / Mobile Companion.
+> **Multi-CLI Developer Walkthrough (46s · 1080p)** — captured live on a real checkout repo: switching CLIs (`Claude Code`, `Codex`, `Cursor`, `Antigravity`, `Pi`), cross-model `/review` with selectable `Must fix` findings, live in-app Preview, per-message step/spend limits, batch inline diff comments, and Mobile Companion / `Continue online`. Also on [agentworkshq.com](https://agentworkshq.com/#walkthroughs).
 
 ## Why AgentWorks
 
@@ -26,6 +26,10 @@ AgentWorks is an MIT open-source workspace where developers, product managers, Q
 - **Developer-grade workspace:** Multi-repo worktrees (`.agentworks/worktree.json`), batch inline diff comments across Changes & PRs, 1-click **Watch & fix PRs** (never auto-merges), in-app dev-server **Preview** & live CDP browser, unified Plan mode, `/btw` side questions, and built-in terminals.
 
 ### For teams: Multiplayer AI & unified team workspace
+
+https://github.com/user-attachments/assets/ea59e5b1-0b24-40fe-9734-a88697f46be7
+
+> **Multiplayer AI & Teams Walkthrough (48s · 1080p)** — unified team workspace (skills, MCP tools, Vault, Brain ready on join), deep context & decisions from shared agents (`Only me`, `Agent only`, `Full chat`, live `Chat together`), cross-team handoffs & 24/7 server Bots (`Continue online`), and `Catch me up` / `Ask the team` with spend visibility.
 
 | | |
 |---|---|
