@@ -81,16 +81,22 @@ func runAgyUsageCLI(ctx context.Context, env []string) ([]byte, []byte, error) {
 }
 
 // agyUsageEnv prepares the subprocess environment for `agy usage --json`.
-// Auto-updates and browser popups are always disabled. When probing a separate
+// Auto-updates and browser popups are always disabled, and TERM is forced to
+// "dumb" (dropping any inherited TERM/COLORTERM) because agy 1.5.22 hangs inside
+// CLI store initialization on `agy usage --json` when TERM is a color terminal
+// such as xterm-256color without an interactive TTY. When probing a separate
 // per-connection account HOME (different from the host's own home), file storage
 // is forced (matching provider_setup.go and agyAccountEnv) so agy never reads
 // the shared system keychain instead of that account's own login file.
 func agyUsageEnv(environment []string, home, userHome string) []string {
 	separateHome := home != "" && (userHome == "" || filepath.Clean(home) != filepath.Clean(userHome))
-	out := make([]string, 0, len(environment)+4)
+	out := make([]string, 0, len(environment)+5)
 	ssh := ""
 	for _, entry := range environment {
-		if strings.HasPrefix(entry, agyDisableAutoUpdateEnv+"=") || strings.HasPrefix(entry, "NO_OPEN_BROWSER=") {
+		if strings.HasPrefix(entry, agyDisableAutoUpdateEnv+"=") ||
+			strings.HasPrefix(entry, "NO_OPEN_BROWSER=") ||
+			strings.HasPrefix(entry, "TERM=") ||
+			strings.HasPrefix(entry, "COLORTERM=") {
 			continue
 		}
 		if separateHome {
@@ -110,7 +116,7 @@ func agyUsageEnv(environment []string, home, userHome string) []string {
 		}
 		out = append(out, "SSH_CONNECTION="+ssh, "AGY_ACP_FORCE_FILE_STORAGE=1")
 	}
-	return append(out, agyDisableAutoUpdateEnv+"=true", "NO_OPEN_BROWSER=1")
+	return append(out, agyDisableAutoUpdateEnv+"=true", "NO_OPEN_BROWSER=1", "TERM=dumb")
 }
 
 func agyEnvValue(environment []string, key string) string {

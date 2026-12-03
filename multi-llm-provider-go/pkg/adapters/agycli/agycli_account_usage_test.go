@@ -52,7 +52,7 @@ func TestAgyAccountUsageReadsCLIJSON(t *testing.T) {
 	}
 
 	home := t.TempDir()
-	usage, err := ReadAccountUsage(context.Background(), []string{"HOME=" + home, "PATH=/usr/bin"})
+	usage, err := ReadAccountUsage(context.Background(), []string{"HOME=" + home, "PATH=/usr/bin", "TERM=xterm-256color", "COLORTERM=truecolor"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -63,10 +63,14 @@ func TestAgyAccountUsageReadsCLIJSON(t *testing.T) {
 		"\nSSH_CONNECTION=" + AgyFileLoginSSHConnection + "\n",
 		"\nAGY_CLI_DISABLE_AUTO_UPDATE=true\n",
 		"\nNO_OPEN_BROWSER=1\n",
+		"\nTERM=dumb\n",
 	} {
 		if !strings.Contains(envJoined, want) {
 			t.Fatalf("separate account env missing %q; got %v", strings.TrimSpace(want), gotEnv)
 		}
+	}
+	if strings.Contains(envJoined, "\nTERM=xterm-256color\n") || strings.Contains(envJoined, "\nCOLORTERM=") {
+		t.Fatalf("must strip interactive TERM/COLORTERM so agy usage --json does not hang: %v", gotEnv)
 	}
 
 	if len(usage.Windows) != 4 {
@@ -98,13 +102,13 @@ func TestAgyAccountUsageEnvPreservesHostKeychainForDefaultHome(t *testing.T) {
 	if err != nil || userHome == "" {
 		t.Skip("no user home directory")
 	}
-	env := agyUsageEnv([]string{"HOME=" + userHome, "PATH=/usr/bin"}, userHome, userHome)
+	env := agyUsageEnv([]string{"HOME=" + userHome, "PATH=/usr/bin", "TERM=xterm-256color"}, userHome, userHome)
 	joined := "\n" + strings.Join(env, "\n") + "\n"
 	if strings.Contains(joined, "\nAGY_ACP_FORCE_FILE_STORAGE=") {
 		t.Fatalf("default home must not force file storage: %v", env)
 	}
-	if !strings.Contains(joined, "\nAGY_CLI_DISABLE_AUTO_UPDATE=true\n") || !strings.Contains(joined, "\nNO_OPEN_BROWSER=1\n") {
-		t.Fatalf("default home must disable auto-update and browser launch: %v", env)
+	if !strings.Contains(joined, "\nAGY_CLI_DISABLE_AUTO_UPDATE=true\n") || !strings.Contains(joined, "\nNO_OPEN_BROWSER=1\n") || !strings.Contains(joined, "\nTERM=dumb\n") {
+		t.Fatalf("default home must disable auto-update, browser launch, and interactive TERM: %v", env)
 	}
 }
 
