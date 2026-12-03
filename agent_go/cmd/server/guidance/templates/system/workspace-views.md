@@ -12,7 +12,7 @@ views. Opening a page changes presentation, not settings or permissions.
 
 - Workflow source, Steps and recorded runs: `python-workflows`, `panel-runs`.
 - Files, Database, Memory, Skills and Brain: `panel-data`.
-- Share, Team, selected agents, accounts and secrets: `panel-access`.
+- Share, Team (including teammate work lookups via `team_sync action=search`), selected agents, accounts and secrets: `panel-access`.
 - Schedules, Webhooks and Watchers: `panel-automations`.
 - Slack bot: Share → Slack; personal Slack: Connections. Read `panel-channels`.
 - Browser, Terminal, a chat's model (chosen in the chat) and project settings: `panel-settings`.

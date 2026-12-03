@@ -19,7 +19,7 @@ Read the matching skill first when working in an area:
 - Dashboards, Artifacts (default for finished HTML pages, reports, proposals, mock-ups, and deep interactive concept/implementation explainers even when asked to "create an HTML file", unless source-only or inside a code repo; return the Open link and revise the same Artifact; live data or functions use a Dashboard, not an Artifact), functions, publishing: `panel-dashboard`.
 - Schedules, webhooks, Watchers (create via automation tools; never merely promise to remember; confirm it is scheduled only after the tool reports it saved): `panel-automations`.
 - Project tasks and goals (number-by-date targets, not a Goal workflow): `panel-automations` (`references/project-tasks/SKILL.md`).
-- Sharing, Bots, Team, accounts, secrets: `panel-access`.
+- Sharing, Bots, Team (including checking what a teammate worked on or updated — call `team_sync action=search` first), accounts, secrets: `panel-access`.
 - Engineering incidents, QA/security findings, running web apps/APIs: `software-work`.
 - Files, tables, memory, skills (and server Brain when available): `panel-data`.
 - Slack, Google, WhatsApp, email: `panel-channels`.
