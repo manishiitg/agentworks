@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { Check, ChevronRight, ExternalLink, FileDiff, FileText, Folder, FolderOpen, Github, GitBranch, History, MoreHorizontal, SquareTerminal, TriangleAlert } from 'lucide-react'
+import { Check, ChevronRight, ExternalLink, FileDiff, FileText, Folder, FolderOpen, Github, GitBranch, History, MoreHorizontal, Sparkles, SquareTerminal, TriangleAlert } from 'lucide-react'
 import api from '../../services/api'
 import type { CrewFileLimit, CrewPanelSection, CrewPanelRow } from '../../products/work/useCrewPanel'
 import { usePersistentTab } from '../../hooks/usePersistentTab'
@@ -186,6 +186,11 @@ export function moveOutMessage(folder: { path: string; files: number }, limit: C
   return `This project folder has about ${fileCount(limit.files)} files, more than the ${fileCount(limit.limit)} replies can track, so not all changes are tracked. The biggest folder is "${folder.path}" (about ${fileCount(folder.files)} files).\n\nI'm thinking of moving "${folder.path}" out of the project. Before doing anything, check what it is and whether anything uses it (scripts, Git worktrees, running work), then suggest what to do: move it next to the project (files action=file_limit, operation=move), delete it if it is scratch, or leave it. Don't move or delete anything until I say so.`
 }
 
+// Read-only question: anyone in the project may ask, nothing changes from the click.
+export function whatIsThisMessage(folder: { path: string; files: number }) {
+  return `What is the folder "${folder.path}" in this project (about ${fileCount(folder.files)} files)? Look inside it and tell me in a few short lines what it is, what made it, and whether anything uses it (scripts, Git worktrees, running work). Then say whether it looks safe to ignore, move out of the project or delete. Don't change anything.`
+}
+
 export function FileLimitBox({ limit, workspacePath, onAskAgent, onOpenFolder, expanded, onToggleExpanded }: { limit: CrewFileLimit; workspacePath?: string; onAskAgent?: (message: string) => Promise<void>; onOpenFolder?: (path: string) => void; expanded?: boolean; onToggleExpanded?: () => void }) {
   const [busy, setBusy] = useState('')
   const [note, setNote] = useState<{ text: string; failed?: boolean } | null>(null)
@@ -194,12 +199,12 @@ export function FileLimitBox({ limit, workspacePath, onAskAgent, onOpenFolder, e
   const [showAllFolders, setShowAllFolders] = useState(false)
   const isExpanded = expanded ?? localExpanded
   const toggleExpanded = onToggleExpanded ?? (() => setLocalExpanded(v => !v))
-  const askAgent = async (folder: { path: string; files: number }) => {
+  const askAgent = async (folder: { path: string; files: number }, what = false) => {
     if (!onAskAgent) return
-    setBusy(folder.path); setNote(null)
+    setBusy(what ? `what:${folder.path}` : folder.path); setNote(null)
     try {
-      await onAskAgent(moveOutMessage(folder, report))
-      setNote({ text: `Asked the agent about ${folder.path} in the chat. Nothing moves until you agree there.` })
+      await onAskAgent(what ? whatIsThisMessage(folder) : moveOutMessage(folder, report))
+      setNote({ text: what ? `Asked the agent what ${folder.path} is, in the chat.` : `Asked the agent about ${folder.path} in the chat. Nothing moves until you agree there.` })
     } catch {
       setNote({ text: 'Could not open the chat. Try again.', failed: true })
     } finally { setBusy('') }
@@ -277,10 +282,11 @@ export function FileLimitBox({ limit, workspacePath, onAskAgent, onOpenFolder, e
             <span className="shrink-0 font-mono text-[11px] tabular-nums text-muted-foreground">{fileCount(folder.files)}</span>
           </button>
           {/* Line 2: action buttons on their own row so narrow panels never crush folder names. */}
-          {(canReveal || (report.can_fix && (onAskAgent || workspacePath))) && (
+          {(canReveal || onAskAgent || (report.can_fix && workspacePath)) && (
             <div className="flex flex-wrap items-center gap-1.5 pl-5">
               {report.can_fix && workspacePath && <button type="button" disabled={Boolean(busy)} title={`Add /${folder.path}/ to the project's .gitignore so file tracking leaves it out`} onClick={() => void ignore(folder)} className="rounded-md border border-border bg-background px-2 py-0.5 text-[11px] hover:bg-muted disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{busy === `ignore:${folder.path}` ? 'Ignoring…' : 'Ignore'}</button>}
               {report.can_fix && onAskAgent && <button type="button" disabled={Boolean(busy)} title="Ask the agent in chat to check this folder and suggest what to do" onClick={() => void askAgent(folder)} className="rounded-md border border-border bg-background px-2 py-0.5 text-[11px] hover:bg-muted disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{busy === folder.path ? 'Asking…' : 'Move out'}</button>}
+              {onAskAgent && <button type="button" data-testid="file-limit-what" disabled={Boolean(busy)} title={`Ask the agent in chat what ${folder.path} is and whether it is safe to ignore, move or delete. Nothing changes.`} onClick={() => void askAgent(folder, true)} className="inline-flex items-center gap-1 rounded-md border border-border bg-background px-2 py-0.5 text-[11px] hover:bg-muted disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"><Sparkles className="h-3 w-3" aria-hidden="true" />{busy === `what:${folder.path}` ? 'Asking…' : 'What is this?'}</button>}
               {canReveal && <button type="button" title={`Show ${folder.path} in ${revealLabel}`} aria-label={`Show ${folder.path} in ${revealLabel}`} onClick={() => void reveal(folder)} className="flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground hover:bg-background hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"><FolderOpen className="h-3.5 w-3.5" aria-hidden="true" /></button>}
             </div>
           )}
