@@ -135,6 +135,20 @@ func providerAccountManagedBy(target providerAccountTarget, caller string, admin
 	return admin || (target.Record != nil && target.Record.OwnerUserID == caller)
 }
 
+// nonInteractiveCLIEnv strips inherited TERM/COLORTERM and forces TERM=dumb for
+// non-interactive CLI status/models/logout probes so CLIs never block waiting on
+// terminal capability queries without a TTY. Interactive chat turns keep their TERM.
+func nonInteractiveCLIEnv(env []string) []string {
+	out := make([]string, 0, len(env)+1)
+	for _, entry := range env {
+		if strings.HasPrefix(entry, "TERM=") || strings.HasPrefix(entry, "COLORTERM=") {
+			continue
+		}
+		out = append(out, entry)
+	}
+	return append(out, "TERM=dumb")
+}
+
 // runProviderAccountCommand runs one CLI command with the account's
 // environment in a throwaway directory and returns its output.
 func runProviderAccountCommand(ctx context.Context, target providerAccountTarget, spec providerSetupCommand, timeout time.Duration) (string, error) {
@@ -146,7 +160,7 @@ func runProviderAccountCommand(ctx context.Context, target providerAccountTarget
 	runCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	command := exec.CommandContext(runCtx, spec.command, spec.args...)
-	command.Env = target.Env
+	command.Env = nonInteractiveCLIEnv(target.Env)
 	command.Dir = dir
 	if len(spec.readPaths) > 0 {
 		cleanup, confineErr := confineProviderSetup(command, target.Provider, target.Env, !target.Server, spec.readPaths...)

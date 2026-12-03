@@ -99,3 +99,58 @@ func TestChatUsageProbeNoteNamesMuseAPIKey(t *testing.T) {
 		t.Fatalf("other provider note = %q", got)
 	}
 }
+
+func TestChatUsageProbeForcesDumbTerm(t *testing.T) {
+	base := []string{"HOME=/h", "PATH=/usr/bin", "TERM=xterm-256color", "COLORTERM=truecolor"}
+	for _, provider := range []string{"claude-code", "codex-cli", "cursor-cli", "muse-cli", "agy-cli"} {
+		got := nativeUsageEnvironment(provider, base)
+		if envValue(got, "TERM") != "dumb" {
+			t.Fatalf("%s: expected TERM=dumb, got %v", provider, got)
+		}
+		if envValue(got, "COLORTERM") != "" {
+			t.Fatalf("%s: expected COLORTERM stripped, got %v", provider, got)
+		}
+		for _, entry := range got {
+			if entry == "TERM=xterm-256color" {
+				t.Fatalf("%s: inherited TERM leaked: %v", provider, got)
+			}
+		}
+	}
+}
+
+func TestNonInteractiveCLIEnvForcesDumbTerm(t *testing.T) {
+	got := nonInteractiveCLIEnv([]string{"HOME=/h", "TERM=xterm-256color", "COLORTERM=truecolor", "PATH=/usr/bin"})
+	if envValue(got, "TERM") != "dumb" || envValue(got, "COLORTERM") != "" || envValue(got, "HOME") != "/h" || envValue(got, "PATH") != "/usr/bin" {
+		t.Fatalf("unexpected nonInteractiveCLIEnv: %v", got)
+	}
+}
+
+func TestChatUsageProbeNoteCoversAllProvidersAndFailures(t *testing.T) {
+	cases := []struct {
+		name     string
+		provider string
+		env      []string
+		reason   string
+		want     string
+	}{
+		{"claude api key", "claude-code", []string{"ANTHROPIC_API_KEY=k"}, "", claudeAPIKeyPlanNote},
+		{"claude oauth overrides api key", "claude-code", []string{"ANTHROPIC_API_KEY=k", "CLAUDE_CODE_OAUTH_TOKEN=t"}, "", ""},
+		{"codex openai key", "codex-cli", []string{"OPENAI_API_KEY=k"}, "", codexAPIKeyPlanNote},
+		{"codex key", "codex-cli", []string{"CODEX_API_KEY=k"}, "", codexAPIKeyPlanNote},
+		{"cursor api key", "cursor-cli", []string{"CURSOR_API_KEY=k"}, "", cursorAPIKeyPlanNote},
+		{"cursor sdk memory store", "cursor-cli", []string{"AGENT_CLI_CREDENTIAL_STORE=memory", "CURSOR_AUTH_TOKEN="}, "", cursorAPIKeyPlanNote},
+		{"cursor sdk with explicit auth token", "cursor-cli", []string{"AGENT_CLI_CREDENTIAL_STORE=memory", "CURSOR_AUTH_TOKEN=tok"}, "", ""},
+		{"agy gemini key", "agy-cli", []string{"GEMINI_API_KEY=k"}, "", agyAPIKeyPlanNote},
+		{"timeout failure", "agy-cli", []string{"HOME=/h"}, "timeout", "Plan use check timed out. Try again shortly."},
+		{"not signed in", "agy-cli", []string{"HOME=/h"}, "not_signed_in", "Sign in to this account to see its plan use."},
+		{"sign in expired", "agy-cli", []string{"HOME=/h"}, "sign_in_expired", "Sign in to this account to see its plan use."},
+		{"unsupported cli", "agy-cli", []string{"HOME=/h"}, "unsupported", "Update this CLI to see its plan use."},
+		{"cli unavailable", "claude-code", []string{"HOME=/h"}, "cli_unavailable", "This CLI is not installed on the server."},
+		{"generic probe failure", "codex-cli", []string{"HOME=/h"}, "quota_read_failed", "Could not check plan use right now."},
+	}
+	for _, tc := range cases {
+		if got := chatUsageProbeNote(tc.provider, tc.env, tc.reason); got != tc.want {
+			t.Errorf("%s: got %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}

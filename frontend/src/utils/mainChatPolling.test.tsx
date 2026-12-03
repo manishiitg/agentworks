@@ -67,15 +67,17 @@ describe('main chat polling and fetch deduplication (#4227)', () => {
 
   it('auto-refreshes an idle chat once a cold background usage probe finishes and deduplicates across mounts', async () => {
     vi.useFakeTimers()
-    const empty = { session_id: 'sess-cold-1', used_tokens: 188000, limits: [] } as ChatContextView
-    const ready = {
+    const empty: ChatContextView = { session_id: 'sess-cold-1', used_tokens: 188000, limits: [], can_compact: false, can_new_chat: false }
+    const ready: ChatContextView = {
       session_id: 'sess-cold-1',
       used_tokens: 188000,
       limits: [
         { label: '7d', used_percent: 17 },
         { label: '5h', used_percent: 13 },
       ],
-    } as ChatContextView
+      can_compact: false,
+      can_new_chat: false,
+    }
     const spy = vi.spyOn(agentApi, 'getChatContext')
       .mockResolvedValueOnce(empty)
       .mockResolvedValueOnce({ ...empty })
@@ -118,11 +120,11 @@ describe('main chat polling and fetch deduplication (#4227)', () => {
 
   it('caps idle cold-probe retries and skips retrying when limits_note explains why limits are empty', async () => {
     vi.useFakeTimers()
-    const spy = vi.spyOn(agentApi, 'getChatContext').mockImplementation(async (sessionId: string) => {
+    const spy = vi.spyOn(agentApi, 'getChatContext').mockImplementation(async (sessionId: string): Promise<ChatContextView> => {
       if (sessionId === 'sess-note') {
-        return { session_id: sessionId, limits: [], limits_note: 'API key account' } as ChatContextView
+        return { session_id: sessionId, limits: [], limits_note: 'API key account', can_compact: false, can_new_chat: false }
       }
-      return { session_id: sessionId, limits: [] } as ChatContextView
+      return { session_id: sessionId, limits: [], can_compact: false, can_new_chat: false }
     })
 
     function ProbeReader({ sessionId }: { sessionId: string }) {
@@ -136,6 +138,12 @@ describe('main chat polling and fetch deduplication (#4227)', () => {
       await act(async () => { root.render(<ProbeReader sessionId="sess-empty" />) })
       expect(spy).toHaveBeenCalledTimes(1)
 
+      for (const delay of COLD_PROBE_RETRY_DELAYS_MS) {
+        await act(async () => { await vi.advanceTimersByTimeAsync(delay) })
+      }
+      expect(spy).toHaveBeenCalledTimes(1 + COLD_PROBE_RETRY_DELAYS_MS.length)
+
+      // No further retries once the cap is reached.
       await act(async () => { await vi.advanceTimersByTimeAsync(60_000) })
       expect(spy).toHaveBeenCalledTimes(1 + COLD_PROBE_RETRY_DELAYS_MS.length)
 
