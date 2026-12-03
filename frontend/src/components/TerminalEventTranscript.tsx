@@ -1722,7 +1722,7 @@ const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { re
   const handleRailZoneMouseMove = useCallback((event: React.MouseEvent<HTMLDivElement>) => {
     if (!showTurnRail) return
     const rect = event.currentTarget.getBoundingClientRect()
-    const inEdgeZone = event.clientX - rect.left <= 28
+    const inEdgeZone = rect.right - event.clientX <= 28
     if (inEdgeZone) {
       if (railEdgeHovered || railEdgeTimerRef.current !== null) return
       railEdgeTimerRef.current = window.setTimeout(() => {

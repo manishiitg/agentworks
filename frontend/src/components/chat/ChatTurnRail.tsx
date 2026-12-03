@@ -28,11 +28,11 @@ const POPOVER_ESTIMATED_HEIGHT_PX = 136
 const POPOVER_EDGE_PADDING_PX = 12
 
 function tickWidthPx(distance: number | null, isVisible: boolean, isSaved: boolean): number {
-  if (distance === 0) return 18
-  if (distance === 1) return 14
-  if (distance === 2) return 11
-  if (isVisible || isSaved) return 10
-  return 8
+  if (distance === 0) return 16
+  if (distance === 1) return 12
+  if (distance === 2) return 9
+  if (isVisible || isSaved) return 8
+  return 6
 }
 
 export const ChatTurnRail = memo(function ChatTurnRail({
@@ -178,10 +178,10 @@ export const ChatTurnRail = memo(function ChatTurnRail({
       data-revealed={isRevealed ? 'true' : 'false'}
       aria-label="Jump to message"
       role="navigation"
-      className="pointer-events-none absolute inset-y-0 left-0 z-20 hidden w-5 flex-col items-start justify-center md:flex"
+      className="pointer-events-none absolute inset-y-0 right-0 z-20 hidden w-5 flex-col items-end justify-center md:flex"
     >
       <div
-        className={`flex max-h-[min(240px,46%)] flex-col items-start rounded-r-lg bg-background/85 px-0.5 backdrop-blur-[2px] transition-opacity duration-200 ease-out ${isRevealed ? 'pointer-events-auto opacity-100' : 'pointer-events-none opacity-0'}`}
+        className={`flex max-h-[min(240px,46%)] flex-col items-end transition-opacity duration-200 ease-out ${isRevealed ? 'pointer-events-auto opacity-100' : 'pointer-events-none opacity-0'}`}
         onMouseEnter={() => {
           cancelPendingClose()
           setRailHovered(true)
@@ -217,7 +217,7 @@ export const ChatTurnRail = memo(function ChatTurnRail({
 
         <div
           ref={listRef}
-          className={`no-scrollbar flex flex-col items-start gap-1.5 overflow-y-auto overflow-x-visible py-2 pl-0.5 pr-0.5 ${scrollableCluster ? '[mask-image:linear-gradient(to_bottom,transparent,black_12px,black_calc(100%-12px),transparent)]' : ''}`}
+          className={`no-scrollbar flex flex-col items-end gap-1.5 overflow-y-auto overflow-x-visible py-2 pl-0.5 pr-0.5 ${scrollableCluster ? '[mask-image:linear-gradient(to_bottom,transparent,black_12px,black_calc(100%-12px),transparent)]' : ''}`}
         >
           {turns.map((turn, index) => {
             const isVisible = visibleTurns.has(index)
@@ -253,7 +253,7 @@ export const ChatTurnRail = memo(function ChatTurnRail({
                 onBlur={scheduleClose}
                 onKeyDown={event => handleTickKeyDown(event, index)}
                 onClick={() => handleJump(turn)}
-                className="group flex w-5 shrink-0 items-center rounded-sm py-[2px] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary"
+                className="group flex w-5 shrink-0 items-center justify-end rounded-sm py-[2px] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary"
               >
                 <span
                   className={`block rounded-full transition-[width,background-color] duration-150 ease-out ${isHovered ? 'h-[2.5px]' : 'h-[2px]'} ${barColorClass}`}
@@ -280,7 +280,7 @@ export const ChatTurnRail = memo(function ChatTurnRail({
               scheduleClose()
             }
           }}
-          className="pointer-events-auto absolute left-6 z-30 w-80 max-w-[min(22rem,calc(100vw-8rem))] rounded-xl border border-border bg-popover p-3 text-left text-popover-foreground shadow-lg"
+          className="pointer-events-auto absolute right-6 z-30 w-80 max-w-[min(22rem,calc(100vw-8rem))] rounded-xl border border-border bg-popover p-3 text-left text-popover-foreground shadow-lg"
         >
           <div className="flex items-start gap-2">
             <button
