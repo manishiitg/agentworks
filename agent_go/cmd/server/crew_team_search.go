@@ -884,7 +884,7 @@ func (api *StreamingAPI) crewTeamSearchFor(
 							Turn:          m.Turn,
 							At:            m.At,
 							From:          m.From,
-							Asked:         m.Asked,
+							Asked:         crewTeamClip(m.Asked, crewTeamSearchBrowseAskedCap),
 							Snippet:       crewTeamClip(m.Snippet, crewTeamSearchSnippetCap),
 							OwnerGuidance: guidance,
 						})
@@ -930,7 +930,7 @@ func (api *StreamingAPI) crewTeamSearchFor(
 							From:          tv.From,
 							Asked:         crewTeamClip(tv.Asked, crewTeamSearchBrowseAskedCap),
 							Reply:         crewTeamClip(tv.Reply, crewTeamSearchBrowseReplyCap),
-							Tools:         tv.Tools,
+							Tools:         crewTeamClip(tv.Tools, 120),
 							OwnerGuidance: guidance,
 						})
 						agentHits++
