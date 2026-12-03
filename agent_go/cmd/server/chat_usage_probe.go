@@ -33,16 +33,58 @@ type chatUsageProbeResult struct {
 	expires time.Time
 }
 
-// museAPIKeyPlanNote: `muse usage` reports no allowance for an account that runs on an API key, and the key
-// always wins over a Muse login, so its plan block says so instead of "not reported yet".
-const museAPIKeyPlanNote = "Muse shows no plan use for an account that uses an API key. Remove the key and sign this account in with Muse to see its 5-hour and weekly use."
+const (
+	// museAPIKeyPlanNote: `muse usage` reports no allowance for an account that runs on an API key, and the key
+	// always wins over a Muse login, so its plan block says so instead of "not reported yet".
+	museAPIKeyPlanNote   = "Muse shows no plan use for an account that uses an API key. Remove the key and sign this account in with Muse to see its 5-hour and weekly use."
+	claudeAPIKeyPlanNote = "Claude shows no plan use for an account that uses an API key."
+	codexAPIKeyPlanNote  = "Codex shows no plan use for an account that uses an API key."
+	cursorAPIKeyPlanNote = "Cursor shows no plan use for an API-key or SDK account."
+	agyAPIKeyPlanNote    = "Antigravity shows no plan use for an account that uses a Gemini API key."
+)
 
 // chatUsageProbeNote is the reason the provider gave no plan windows for this account environment, or "".
-func chatUsageProbeNote(provider string, environment []string) string {
-	if provider == "muse-cli" && envValue(environment, "META_API_KEY") != "" {
-		return museAPIKeyPlanNote
+func chatUsageProbeNote(provider string, environment []string, failureReason ...string) string {
+	switch provider {
+	case "muse-cli":
+		if envValue(environment, "META_API_KEY") != "" {
+			return museAPIKeyPlanNote
+		}
+	case "claude-code":
+		if envValue(environment, "ANTHROPIC_API_KEY") != "" && envValue(environment, "CLAUDE_CODE_OAUTH_TOKEN") == "" {
+			return claudeAPIKeyPlanNote
+		}
+	case "codex-cli":
+		if envValue(environment, "CODEX_API_KEY") != "" || envValue(environment, "OPENAI_API_KEY") != "" {
+			return codexAPIKeyPlanNote
+		}
+	case "cursor-cli":
+		if envValue(environment, "CURSOR_API_KEY") != "" || (envValue(environment, "AGENT_CLI_CREDENTIAL_STORE") == "memory" && envValue(environment, "CURSOR_AUTH_TOKEN") == "") {
+			return cursorAPIKeyPlanNote
+		}
+	case "agy-cli":
+		if envValue(environment, "GEMINI_API_KEY") != "" {
+			return agyAPIKeyPlanNote
+		}
 	}
-	return ""
+	reason := ""
+	if len(failureReason) > 0 {
+		reason = strings.TrimSpace(failureReason[0])
+	}
+	switch reason {
+	case "":
+		return ""
+	case "timeout":
+		return "Plan use check timed out. Try again shortly."
+	case "not_signed_in", "sign_in_expired":
+		return "Sign in to this account to see its plan use."
+	case "unsupported":
+		return "Update this CLI to see its plan use."
+	case "cli_unavailable":
+		return "This CLI is not installed on the server."
+	default:
+		return "Could not check plan use right now."
+	}
 }
 
 // probedChatLimitsNote is the note from this account's last plan probe ("" when none or not probed yet).
@@ -118,7 +160,8 @@ func refreshChatUsageProbe(ctx context.Context, key, owner, provider, connection
 		chatUsageProbes.mu.Unlock()
 	}()
 	env := environment()
-	usage, err := readNativeAccountUsage(ctx, provider, nativeUsageEnvironment(provider, env))
+	probeEnv := nativeUsageEnvironment(provider, env)
+	usage, err := readNativeAccountUsage(ctx, provider, probeEnv)
 	// Keep the complete selected-account snapshot for Limits. The chat chip
 	// below remains a deliberately reduced projection. Failed probes never erase
 	// known native windows, and a newer live event wins over this request's start.
@@ -147,13 +190,18 @@ func refreshChatUsageProbe(ctx context.Context, key, owner, provider, connection
 	}
 	note := ""
 	if len(limits) == 0 {
-		note = chatUsageProbeNote(provider, env)
+		noteEnv := env
+		if provider == "cursor-cli" {
+			// Cursor SDK mode adds AGENT_CLI_CREDENTIAL_STORE=memory in probeEnv.
+			noteEnv = probeEnv
+		}
+		note = chatUsageProbeNote(provider, noteEnv, reason)
 	}
 	chatUsageProbes.results[key] = chatUsageProbeResult{limits: limits, note: note, expires: time.Now().Add(ttl)}
 	delete(chatUsageProbes.running, key)
 	chatUsageProbes.mu.Unlock()
 	// Provider errors can carry account details; log only the outcome.
-	log.Printf("[CHAT_USAGE] probe provider=%s account=%s owner=%s success=%t windows=%d shown=%d reason=%s elapsed_ms=%d", provider, connectionID, owner, err == nil, len(usage.Windows), len(limits), reason, time.Since(started).Milliseconds())
+	log.Printf("[CHAT_USAGE] probe provider=%s account=%s owner=%s term=dumb success=%t windows=%d shown=%d reason=%s elapsed_ms=%d", provider, connectionID, owner, err == nil, len(usage.Windows), len(limits), reason, time.Since(started).Milliseconds())
 }
 
 // chatProbeWindowName maps the quota request's window labels to the names the chip knows. Windows of one model
@@ -231,6 +279,9 @@ func nativeUsageEnvironment(provider string, environment []string) []string {
 	}
 	allowed := map[string]bool{}
 	for _, key := range minimalChildEnvBase {
+		if key == "TERM" {
+			continue
+		}
 		allowed[key] = true
 	}
 	for _, key := range []string{"USERPROFILE", "APPDATA", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME"} {
@@ -252,5 +303,7 @@ func nativeUsageEnvironment(provider string, environment []string) []string {
 			result = append(result, entry)
 		}
 	}
-	return result
+	// Non-interactive CLI probes must never inherit a color TERM/COLORTERM:
+	// CLIs such as agy 1.5.22 hang probing terminal capabilities without a TTY.
+	return append(result, "TERM=dumb")
 }

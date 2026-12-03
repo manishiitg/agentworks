@@ -7,11 +7,12 @@ import { captureChatIdentity, isChatIdentityCurrent } from '../../utils/chatIden
 const CHAT_CONTEXT_DEDUPE_MS = 3_000
 /**
  * Cold background plan-usage probes return empty limits on the first read and
- * populate the server cache a few seconds later (~2-3s for Claude, ~5-6s for agy/muse).
- * Bounded retries let an idle chat show the bars without switching tabs while
- * never looping on accounts that report no plan limits.
+ * populate the server cache a few seconds later (~2-3s for Claude, ~5-6s for agy/muse,
+ * up to ~15s on slower cold starts like Codex app-server or Cursor updates).
+ * Bounded retries (3.5s -> 9.5s -> 17.5s) let an idle chat show the bars without
+ * switching tabs while stopping immediately once limits or limits_note arrive.
  */
-export const COLD_PROBE_RETRY_DELAYS_MS = [3_500, 6_000] as const
+export const COLD_PROBE_RETRY_DELAYS_MS = [3_500, 6_000, 8_000] as const
 const contextCache = new Map<string, { at: number; view: ChatContextView }>()
 const contextInFlight = new Map<string, Promise<ChatContextView>>()
 let contextCacheIdentity = captureChatIdentity()
