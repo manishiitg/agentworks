@@ -5,13 +5,14 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { agentApi, authApi } from '../services/api'
 import type { ChatContextView } from '../services/api-types'
 import { invalidateChatIdentity } from './chatIdentity'
-import { fetchChatContextShared } from '../products/work/useChatContextView'
+import { COLD_PROBE_RETRY_DELAYS_MS, fetchChatContextShared, useChatContextView } from '../products/work/useChatContextView'
 import { SharedTokenUsageChip, SharedTokenUsageNotice } from '../components/providers/SharedTokenUsageNotice'
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
 
 describe('main chat polling and fetch deduplication (#4227)', () => {
   afterEach(() => {
+    vi.useRealTimers()
     vi.restoreAllMocks()
     invalidateChatIdentity()
   })
@@ -59,6 +60,90 @@ describe('main chat polling and fetch deduplication (#4227)', () => {
       })
       expect(spy).not.toHaveBeenCalled()
       expect(host.textContent).toContain('Your own account')
+    } finally {
+      await act(async () => root.unmount())
+    }
+  })
+
+  it('auto-refreshes an idle chat once a cold background usage probe finishes and deduplicates across mounts', async () => {
+    vi.useFakeTimers()
+    const empty = { session_id: 'sess-cold-1', used_tokens: 188000, limits: [] } as ChatContextView
+    const ready = {
+      session_id: 'sess-cold-1',
+      used_tokens: 188000,
+      limits: [
+        { label: '7d', used_percent: 17 },
+        { label: '5h', used_percent: 13 },
+      ],
+    } as ChatContextView
+    const spy = vi.spyOn(agentApi, 'getChatContext')
+      .mockResolvedValueOnce(empty)
+      .mockResolvedValueOnce({ ...empty })
+      .mockResolvedValueOnce(ready)
+
+    function ProbeReader({ sessionId }: { sessionId: string }) {
+      const view = useChatContextView(sessionId, false, true)
+      return <span>{(view?.limits ?? []).map(l => `${l.label}:${l.used_percent}`).join(',') || 'empty'}</span>
+    }
+
+    const host = document.createElement('div')
+    const root = createRoot(host)
+    try {
+      await act(async () => {
+        root.render(
+          <>
+            <ProbeReader sessionId="sess-cold-1" />
+            <ProbeReader sessionId="sess-cold-1" />
+          </>
+        )
+      })
+      expect(spy).toHaveBeenCalledTimes(1)
+      expect(host.textContent).toBe('emptyempty')
+
+      await act(async () => { await vi.advanceTimersByTimeAsync(COLD_PROBE_RETRY_DELAYS_MS[0]) })
+      expect(spy).toHaveBeenCalledTimes(2)
+      expect(host.textContent).toBe('emptyempty')
+
+      await act(async () => { await vi.advanceTimersByTimeAsync(COLD_PROBE_RETRY_DELAYS_MS[1]) })
+      expect(spy).toHaveBeenCalledTimes(3)
+      expect(host.textContent).toBe('7d:17,5h:137d:17,5h:13')
+
+      // No further polling once limits are populated.
+      await act(async () => { await vi.advanceTimersByTimeAsync(60_000) })
+      expect(spy).toHaveBeenCalledTimes(3)
+    } finally {
+      await act(async () => root.unmount())
+    }
+  })
+
+  it('caps idle cold-probe retries and skips retrying when limits_note explains why limits are empty', async () => {
+    vi.useFakeTimers()
+    const spy = vi.spyOn(agentApi, 'getChatContext').mockImplementation(async (sessionId: string) => {
+      if (sessionId === 'sess-note') {
+        return { session_id: sessionId, limits: [], limits_note: 'API key account' } as ChatContextView
+      }
+      return { session_id: sessionId, limits: [] } as ChatContextView
+    })
+
+    function ProbeReader({ sessionId }: { sessionId: string }) {
+      useChatContextView(sessionId, false, true)
+      return null
+    }
+
+    const host = document.createElement('div')
+    const root = createRoot(host)
+    try {
+      await act(async () => { root.render(<ProbeReader sessionId="sess-empty" />) })
+      expect(spy).toHaveBeenCalledTimes(1)
+
+      await act(async () => { await vi.advanceTimersByTimeAsync(60_000) })
+      expect(spy).toHaveBeenCalledTimes(1 + COLD_PROBE_RETRY_DELAYS_MS.length)
+
+      spy.mockClear()
+      await act(async () => { root.render(<ProbeReader sessionId="sess-note" />) })
+      expect(spy).toHaveBeenCalledTimes(1)
+      await act(async () => { await vi.advanceTimersByTimeAsync(60_000) })
+      expect(spy).toHaveBeenCalledTimes(1)
     } finally {
       await act(async () => root.unmount())
     }
