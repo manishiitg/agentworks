@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { ChevronRight, LayoutDashboard } from 'lucide-react'
 import api from '../../services/api'
 import { crewDashboardsTab } from '../../products/work/teamApi'
@@ -16,8 +16,12 @@ export function SidebarProjectDashboards({ projectId }: { projectId: string }) {
   const [open, setOpen] = useState(false)
   const [showAll, setShowAll] = useState(false)
   const [rows, setRows] = useState<Row[]>([])
+  const loadedProjectRef = useRef('')
   const current = useProjectDashboardPage(state => state.page?.projectId === projectId ? state.page.path || state.page.workspace : undefined)
   useEffect(() => {
+    // Load on mount / project switch and refresh when opening, but never refetch on collapse.
+    if (!open && loadedProjectRef.current === projectId) return
+    loadedProjectRef.current = projectId
     let active = true
     void Promise.allSettled([
       crewDashboardsTab({ project: projectId }, 'dashboard'),

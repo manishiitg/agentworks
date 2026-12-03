@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/manishiitg/coding-agent-loop/agent_go/internal/livefeed"
 	"github.com/manishiitg/coding-agent-loop/workspace/crewroot"
 )
 
@@ -250,8 +251,13 @@ func (api *StreamingAPI) withdrawAgentPersonRequest(ctx context.Context, userID 
 		if t, readErr := readCrewTeam(dest.ID); readErr == nil {
 			agentTeamRequestChanged(t)
 		}
-	} else if dest.ID != "" {
-		publishCrewPanelChanged(dest.ID)
+	} else {
+		if dest.ID != "" {
+			publishCrewPanelChanged(dest.ID)
+		}
+		if dest.Kind == agentSoloPersonKind && dest.UserID != "" {
+			livefeed.Default.PublishToUser(livefeed.NeedsYou, dest.UserID, "")
+		}
 	}
 	out := agentMessageReceipt(conversation.ID, reply)
 	out["withdrawn"] = true

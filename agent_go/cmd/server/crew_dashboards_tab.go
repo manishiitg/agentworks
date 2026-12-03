@@ -168,7 +168,9 @@ func (api *StreamingAPI) crewDashboardsTabFor(w http.ResponseWriter, r *http.Req
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		rows, rowsStatus, rowsErrCode, rowsErrMsg = api.fetchCrewTeamDashboardRows(r, t, root, owner)
+		// crewDashboardsTabFor never uses row.PublicLink, so pass canShare=false
+		// to avoid scanning dashboardPublicDir() on every tab/sidebar read.
+		rows, rowsStatus, rowsErrCode, rowsErrMsg = api.fetchCrewTeamDashboardRows(r, t, root, false)
 	}()
 	if readShared {
 		wg.Add(2)

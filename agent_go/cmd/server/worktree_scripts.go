@@ -1042,10 +1042,25 @@ func worktreeRepoInfoFor(ctx context.Context, d worktreeToolDeps, root, main str
 // worktreeRepoAction serves Repositories: list the project's repositories, approve the shown commands or revoke.
 func worktreeRepoAction(ctx context.Context, d worktreeToolDeps, realBase string, roots []string, req workspaceGitActionRequest) (any, int, error) {
 	if req.Op == "worktree_repos" {
-		out := []worktreeRepoInfo{}
-		for _, root := range roots {
-			main := filepath.Join(realBase, filepath.FromSlash(root))
-			out = append(out, worktreeRepoInfoFor(ctx, d, root, main))
+		out := make([]worktreeRepoInfo, len(roots))
+		if len(roots) > 0 {
+			workers := 8
+			if len(roots) < workers {
+				workers = len(roots)
+			}
+			sem := make(chan struct{}, workers)
+			var wg sync.WaitGroup
+			for i, root := range roots {
+				wg.Add(1)
+				go func(idx int, r string) {
+					defer wg.Done()
+					sem <- struct{}{}
+					defer func() { <-sem }()
+					main := filepath.Join(realBase, filepath.FromSlash(r))
+					out[idx] = worktreeRepoInfoFor(ctx, d, r, main)
+				}(i, root)
+			}
+			wg.Wait()
 		}
 		return map[string]any{"repos": out}, http.StatusOK, nil
 	}
@@ -1092,15 +1107,8 @@ func serveWorktreeRepoAction(w http.ResponseWriter, r *http.Request, claims *Use
 	}
 	var roots []string
 	if req.Op == "worktree_repos" {
-		res, status, err := workspaceGitStatusForWorkspace(r.Context(), r, canonical)
-		if err != nil {
-			writeWorkspaceGitJSON(w, status, map[string]string{"error": err.Error()})
-			return
-		}
-		for _, repo := range res.Repos {
-			if !repo.Worktree {
-				roots = append(roots, repo.Root)
-			}
+		if _, err := exec.LookPath("git"); err == nil {
+			roots = workspaceGitMainRepoRoots(realBase)
 		}
 	}
 	out, status, err := worktreeRepoAction(r.Context(), d, realBase, roots, req)

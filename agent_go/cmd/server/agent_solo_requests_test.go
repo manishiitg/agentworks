@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/gorilla/mux"
+	"github.com/manishiitg/coding-agent-loop/agent_go/internal/livefeed"
 )
 
 func TestSoloNeedsYouLifecycleAndAuth(t *testing.T) {
@@ -177,5 +178,76 @@ func TestAgentWithdrawsOwnNeedsYouCard(t *testing.T) {
 		"status":   "done",
 	}); !handled || err == nil {
 		t.Fatalf("expected error on duplicate withdraw, got handled=%v err=%v", handled, err)
+	}
+}
+
+func TestSoloNeedsPublishesNeedsYouLiveFeedOnCreateAnswerAndWithdraw(t *testing.T) {
+	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "local")
+
+	f, _ := newExternalCrewCommandFixture(t)
+	ctx := context.WithValue(t.Context(), UserContextKey, &UserClaims{UserID: "owner", Username: "owner"})
+	asker := triggerLinkCaller{
+		Stamp: triggerCaller{Type: triggerCallerCrew, ID: "solo-livefeed-project"},
+		Label: "Planner",
+		Chat:  &codeChat{Key: "tab-planner", SessionID: "session-planner", Name: "Planner"},
+	}
+
+	sub := livefeed.Default.Subscribe()
+	defer livefeed.Default.Unsubscribe(sub)
+	hasNeedsYouFor := func(user string) bool {
+		notices, _ := sub.Drain()
+		for _, n := range notices {
+			if n.Kind == livefeed.NeedsYou && n.User == user {
+				return true
+			}
+		}
+		return false
+	}
+
+	// 1. Create publishes livefeed.NeedsYou for the target owner.
+	created, handled, err := f.api.agentTeamToolSend(ctx, "owner", asker, map[string]any{
+		"target":  "person:owner",
+		"title":   "Confirm rollout",
+		"message": "Ready to roll out?",
+		"buttons": []any{"Approve", "Not now"},
+	})
+	if err != nil || !handled {
+		t.Fatalf("create failed: handled=%v err=%v", handled, err)
+	}
+	if !hasNeedsYouFor("owner") {
+		t.Fatalf("expected livefeed.NeedsYou notice on solo need create")
+	}
+
+	// 2. Answer publishes livefeed.NeedsYou for the answering owner.
+	msgID, _ := created["message_id"].(string)
+	if _, err := f.api.answerAgentSoloRequest(ctx, "owner", msgID, "Approve", ""); err != nil {
+		t.Fatalf("answer failed: %v", err)
+	}
+	if !hasNeedsYouFor("owner") {
+		t.Fatalf("expected livefeed.NeedsYou notice on solo need answer")
+	}
+
+	// 3. Create + withdraw publishes livefeed.NeedsYou for the target owner.
+	created2, handled, err := f.api.agentTeamToolSend(ctx, "owner", asker, map[string]any{
+		"target":  "person:owner",
+		"title":   "Second ask",
+		"message": "Need quick check.",
+		"buttons": []any{"Approve"},
+	})
+	if err != nil || !handled {
+		t.Fatalf("second create failed: handled=%v err=%v", handled, err)
+	}
+	sub.Drain()
+	inboxID, _ := created2["inbox_id"].(string)
+	if _, handled, err := f.api.agentTeamToolSend(ctx, "owner", asker, map[string]any{
+		"inbox_id": inboxID,
+		"message":  "No longer needed",
+		"status":   "done",
+	}); err != nil || !handled {
+		t.Fatalf("withdraw failed: handled=%v err=%v", handled, err)
+	}
+	if !hasNeedsYouFor("owner") {
+		t.Fatalf("expected livefeed.NeedsYou notice on solo need withdraw")
 	}
 }

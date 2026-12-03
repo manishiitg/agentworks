@@ -13,6 +13,7 @@ const (
 	LiveFeedCrewPanel        LiveFeedKind = "crew_panel"
 	LiveFeedHumanInputs      LiveFeedKind = "human_inputs"
 	LiveFeedMenuFilter       LiveFeedKind = "menu_filter"
+	LiveFeedNeedsYou         LiveFeedKind = "needs_you"
 	LiveFeedNotifications    LiveFeedKind = "notifications"
 	LiveFeedPlan             LiveFeedKind = "plan"
 	LiveFeedReport           LiveFeedKind = "report"
@@ -33,6 +34,7 @@ func AllLiveFeedKinds() []LiveFeedKind {
 		LiveFeedCrewPanel,
 		LiveFeedHumanInputs,
 		LiveFeedMenuFilter,
+		LiveFeedNeedsYou,
 		LiveFeedNotifications,
 		LiveFeedPlan,
 		LiveFeedReport,

@@ -543,16 +543,11 @@ func macSharedAgentRows(caller string) []map[string]any {
 
 // crewProjectRootByID is a Crew's folder by its project id, from the owner registry.
 func crewProjectRootByID(project string) string {
-	records, err := defaultProjectOwners().All()
-	if err != nil {
+	record, ok := crewOwnerRecord(project)
+	if !ok {
 		return ""
 	}
-	for _, record := range records {
-		if record.Product == crewProfileID && record.ProjectID == project {
-			return firstNonEmptyTrimmed(record.CanonicalRoot, workspaceref.SharedProjectPath(record.Folder))
-		}
-	}
-	return ""
+	return firstNonEmptyTrimmed(record.CanonicalRoot, workspaceref.SharedProjectPath(record.Folder))
 }
 
 // ownerOfCrewProjectID is the main owner of a Crew by its project id, from the owner registry.
@@ -563,7 +558,8 @@ func crewOwnerAndTitle(project string) (string, string) {
 	if !ok {
 		return "", ""
 	}
-	if manifest, err := readCrewProjectManifests(context.Background(), crewProfileID, crewProjectRootByID(project)); err == nil && strings.TrimSpace(manifest.Title) != "" {
+	root := firstNonEmptyTrimmed(record.CanonicalRoot, workspaceref.SharedProjectPath(record.Folder))
+	if manifest, err := readCrewProjectManifests(context.Background(), crewProfileID, root); err == nil && strings.TrimSpace(manifest.Title) != "" {
 		return record.OwnerID, strings.TrimSpace(manifest.Title)
 	}
 	title := record.Folder

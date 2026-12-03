@@ -80,7 +80,7 @@ export function useSoloNeedsYou() {
   }, [])
 
   useLiveRefetch(reload, {
-    kinds: ['sessions', 'crew_panel'],
+    kinds: ['needs_you'],
     fallbackMs: 60000,
     safetyMs: 60000,
     minIntervalMs: 3000,

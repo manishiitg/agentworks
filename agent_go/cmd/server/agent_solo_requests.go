@@ -9,10 +9,12 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/gorilla/mux"
+	"github.com/manishiitg/coding-agent-loop/agent_go/internal/livefeed"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 )
 
@@ -140,6 +142,7 @@ func (api *StreamingAPI) sendAgentSoloRequest(ctx context.Context, userID string
 	if projectID != "" {
 		publishCrewPanelChanged(projectID)
 	}
+	livefeed.Default.PublishToUser(livefeed.NeedsYou, userID, "")
 	go notifyTeamNeedCreated(userID, projectID, firstNonEmptyTrimmed(asker.Label, "An agent"))
 	out := agentMessageReceipt(c.ID, m)
 	out["next"] = "This is pinned in Needs you at the top of the app with your buttons. Their answer comes back to you in this inbox as a reply; carry on with other work until then."
@@ -148,12 +151,19 @@ func (api *StreamingAPI) sendAgentSoloRequest(ctx context.Context, userID string
 
 // soloNeedsForUser returns all open solo Needs-you cards addressed to viewer, newest first.
 func soloNeedsForUser(ctx context.Context, viewer string) []soloWorkNeed {
-	out := []soloWorkNeed{}
 	if strings.TrimSpace(viewer) == "" {
-		return out
+		return []soloWorkNeed{}
 	}
 	s, err := readAgentMessageSnapshot(ctx)
 	if err != nil {
+		return []soloWorkNeed{}
+	}
+	return soloNeedsFromSnapshot(viewer, s)
+}
+
+func soloNeedsFromSnapshot(viewer string, s agentMessageStore) []soloWorkNeed {
+	out := []soloWorkNeed{}
+	if strings.TrimSpace(viewer) == "" {
 		return out
 	}
 	now := time.Now().UTC()
@@ -274,6 +284,7 @@ func (api *StreamingAPI) answerAgentSoloRequest(ctx context.Context, person, mes
 	if projectID != "" {
 		publishCrewPanelChanged(projectID)
 	}
+	livefeed.Default.PublishToUser(livefeed.NeedsYou, person, "")
 	api.kickAgentMessages(conversation.ID)
 	return apicontract.NeedAnswerResponse{
 		Answer:    firstNonEmptyTrimmed(choice, "note"),
@@ -285,6 +296,10 @@ func (api *StreamingAPI) answerAgentSoloRequest(ctx context.Context, person, mes
 type projectTaskNeedGroup = apicontract.ProjectTaskNeedGroup
 
 func (api *StreamingAPI) projectTaskNeedsForUser(ctx context.Context, viewer string) []projectTaskNeedGroup {
+	return api.projectTaskNeedsForUserWithConvs(ctx, viewer, nil)
+}
+
+func (api *StreamingAPI) projectTaskNeedsForUserWithConvs(ctx context.Context, viewer string, sharedConvs map[string]agentConversation) []projectTaskNeedGroup {
 	out := []projectTaskNeedGroup{}
 	if api == nil || api.projectActions == nil || strings.TrimSpace(viewer) == "" {
 		return out
@@ -293,7 +308,11 @@ func (api *StreamingAPI) projectTaskNeedsForUser(ctx context.Context, viewer str
 	if err != nil || len(projects) == 0 {
 		return out
 	}
-	svc := api.projectActions.conditionService()
+	type candidate struct {
+		id   string
+		name string
+	}
+	candidates := make([]candidate, 0, len(projects))
 	seen := make(map[string]struct{}, len(projects))
 	for _, item := range projects {
 		projectID := strings.TrimSpace(fmt.Sprint(item["id"]))
@@ -308,26 +327,59 @@ func (api *StreamingAPI) projectTaskNeedsForUser(ctx context.Context, viewer str
 		if projectName == "" {
 			projectName = projectID
 		}
-		row, ok, err := svc.projectTasksRow(ctx, viewer, projectID)
-		if err != nil || !ok || len(row.Tasks) == 0 {
-			continue
+		candidates = append(candidates, candidate{id: projectID, name: projectName})
+	}
+	if len(candidates) == 0 {
+		return out
+	}
+	if sharedConvs == nil {
+		if store, err := readAgentMessageSnapshot(ctx); err == nil {
+			sharedConvs = conditionFeedConvsFromSnapshot(viewer, store)
+		} else {
+			sharedConvs = map[string]agentConversation{}
 		}
-		var needing []crewPanelProjectTask
-		for _, t := range row.Tasks {
-			if !t.Done && strings.TrimSpace(t.NeedsYou) != "" {
-				needing = append(needing, t)
+	}
+	svc := api.projectActions.conditionService()
+	results := make([]*projectTaskNeedGroup, len(candidates))
+	workers := 8
+	if len(candidates) < workers {
+		workers = len(candidates)
+	}
+	sem := make(chan struct{}, workers)
+	var wg sync.WaitGroup
+	for i, cand := range candidates {
+		wg.Add(1)
+		go func(idx int, c candidate) {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			row, ok, err := svc.projectTasksRowWithConvs(ctx, viewer, c.id, sharedConvs)
+			if err != nil || !ok || len(row.Tasks) == 0 {
+				return
 			}
+			var needing []crewPanelProjectTask
+			for _, t := range row.Tasks {
+				if !t.Done && strings.TrimSpace(t.NeedsYou) != "" {
+					needing = append(needing, t)
+				}
+			}
+			if len(needing) == 0 {
+				return
+			}
+			results[idx] = &projectTaskNeedGroup{
+				ProjectID:   c.id,
+				ProjectName: c.name,
+				Lead:        row.Lead,
+				NeedsCount:  len(needing),
+				Tasks:       needing,
+			}
+		}(i, cand)
+	}
+	wg.Wait()
+	for _, g := range results {
+		if g != nil {
+			out = append(out, *g)
 		}
-		if len(needing) == 0 {
-			continue
-		}
-		out = append(out, projectTaskNeedGroup{
-			ProjectID:   projectID,
-			ProjectName: projectName,
-			Lead:        row.Lead,
-			NeedsCount:  len(needing),
-			Tasks:       needing,
-		})
 	}
 	slices.SortFunc(out, func(a, b projectTaskNeedGroup) int {
 		aAt, bAt := int64(0), int64(0)
@@ -355,11 +407,19 @@ func (api *StreamingAPI) handleNeedsYouList(w http.ResponseWriter, r *http.Reque
 		externalError(w, http.StatusForbidden, "needs_you_forbidden", "Sign in to your own AgentWorks account to view Needs you.")
 		return
 	}
+	var (
+		needs       = []soloWorkNeed{}
+		sharedConvs = map[string]agentConversation{}
+	)
+	if store, err := readAgentMessageSnapshot(r.Context()); err == nil {
+		needs = soloNeedsFromSnapshot(claims.UserID, store)
+		sharedConvs = conditionFeedConvsFromSnapshot(claims.UserID, store)
+	}
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(apicontract.NeedsYouListResponse{
-		Needs:        soloNeedsForUser(r.Context(), claims.UserID),
-		ProjectTasks: api.projectTaskNeedsForUser(r.Context(), claims.UserID),
+		Needs:        needs,
+		ProjectTasks: api.projectTaskNeedsForUserWithConvs(r.Context(), claims.UserID, sharedConvs),
 	})
 }
 

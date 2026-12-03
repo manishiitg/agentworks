@@ -38,6 +38,8 @@ const (
 	CrewPanel        Kind = apicontract.LiveFeedCrewPanel
 	// Schedules: the workflow schedule summary changed (header).
 	Schedules Kind = apicontract.LiveFeedSchedules
+	// NeedsYou: solo Needs-you cards or project-task Needs-you state changed.
+	NeedsYou Kind = apicontract.LiveFeedNeedsYou
 	// Notifications: org-dashboard notifications for a workflow changed.
 	Notifications Kind = apicontract.LiveFeedNotifications
 	// HumanInputs: report human inputs ("needs your input") for a workflow changed.

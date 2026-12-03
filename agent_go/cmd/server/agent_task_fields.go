@@ -6,6 +6,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/manishiitg/coding-agent-loop/agent_go/internal/livefeed"
 )
 
 // #2965: a request is the task. Its title, outside reference and files travel
@@ -197,4 +199,18 @@ func logAgentTask(c agentConversation, request agentMessage, from, to string, re
 		return
 	}
 	log.Printf("[AGENT_TASK] inbox=%s request=%s reply=%s state=%s->%s status=%s title=%q ref=%q", c.ID, request.ID, reply.ID, firstNonEmptyTrimmed(from, "new"), to, reply.ReplyStatus, request.Title, request.Ref)
+	if from == "needs_you" || from == "blocked" || to == "needs_you" || to == "blocked" {
+		notified := map[string]struct{}{}
+		for _, ep := range c.Endpoints {
+			uid := strings.TrimSpace(ep.UserID)
+			if uid == "" {
+				continue
+			}
+			if _, seen := notified[uid]; seen {
+				continue
+			}
+			notified[uid] = struct{}{}
+			livefeed.Default.PublishToUser(livefeed.NeedsYou, uid, "")
+		}
+	}
 }
