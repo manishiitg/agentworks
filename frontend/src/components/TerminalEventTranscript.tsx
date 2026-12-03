@@ -3,6 +3,7 @@ import { groupBackgroundShells, endedBackgroundShell, type BackgroundShellGroup 
 import { NativeBackgroundTaskLine, backgroundTaskLine } from './events/NativeBackgroundTaskLine'
 import { groupTranscriptMessages, type CompactMessageGroup } from '../utils/compactMessageGroups'
 import { BackgroundWakeNotice, isAutomaticContinueNotice } from './chat/BackgroundWakeNotice'
+import { AutomationRunPill } from './chat/AutomationRunPill'
 import { thinkingSummary } from '../utils/thinkingSummary'
 import { useChatDisplayStore } from '../stores/useChatDisplayStore'
 import { ReplyFileChanges } from './chat/ReplyFileChanges'
@@ -58,6 +59,7 @@ import {
   internalTranscriptMessageTitle,
   isExecutionPromptTranscriptMessage,
   isInternalTranscriptMessage,
+  parseAutomationRunReceipt,
   pairToolCalls,
   runActivity,
   isInspectableBackgroundActivity,
@@ -308,6 +310,7 @@ function transcriptTimestamp(event: PollingEvent): string {
 
 // The event the transcript renders as the agent's reply for a turn.
 function isAgentResponseEvent(event: PollingEvent): boolean {
+  if (parseAutomationRunReceipt(event)) return false
   return AGENT_RESPONSE_EVENT_TYPES.has(event.type || '') && Boolean(assistantResponseText(event))
 }
 
@@ -350,6 +353,9 @@ const TranscriptEvent: React.FC<{
 
   const run = runActivity(event)
   if (run) return <RunActivityEvent {...run} timestamp={timestamp} event={event} />
+
+  const automationRun = parseAutomationRunReceipt(event)
+  if (automationRun) return <AutomationRunPill receipt={automationRun} timestamp={timestamp} />
 
   if (isInspectableBackgroundActivity(event)) {
     const target = readInspectionTarget((payload.metadata as Record<string, unknown> | undefined)?.inspection)

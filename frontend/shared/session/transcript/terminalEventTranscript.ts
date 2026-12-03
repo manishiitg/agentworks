@@ -1,6 +1,8 @@
 import { collapseNativeGoals } from './nativeGoal'
 import { collapseCodingAgentPlans } from './codingAgentPlan'
 import { collapseContextCompactions } from './contextCompaction'
+import { collapseAutomationRunReceipts, parseAutomationRunReceipt, formatAutomationDuration, type AutomationRunReceipt } from './automationRunReceipt'
+export { collapseAutomationRunReceipts, parseAutomationRunReceipt, formatAutomationDuration, type AutomationRunReceipt }
 import { normalizeTranscriptChunkEvents } from '../transcriptChunkUpdates'
 import { getOwnedTerminalOwnerKeys, getTerminalOwnerPayload } from './eventOwnership'
 import { parseProductInteraction } from '../interactions'
@@ -1222,7 +1224,7 @@ export function buildTranscriptItems(events: PollingEvent[]): TranscriptItem[] {
   // Filter wrapper noise before lifecycle deduplication. Otherwise a generic
   // completion can supersede the richer delegated completion and then be
   // removed itself, accidentally hiding both records.
-  const transcriptEvents = collapseContextCompactions(withRunLaunchResults(normalizeTranscriptChunkEvents(collapseCodingAgentPlans(collapseNativeGoals(events))))).filter(isTranscriptEvent)
+  const transcriptEvents = collapseAutomationRunReceipts(collapseContextCompactions(withRunLaunchResults(normalizeTranscriptChunkEvents(collapseCodingAgentPlans(collapseNativeGoals(events)))))).filter(isTranscriptEvent)
   const visibleEvents = dropRepeatedAssistantResponses(dropStaleEmptyThinkingActivity(dropAnswersRepeatedByCompletionCard(dropAdjacentFrontendUserEchoes(
     dropDuplicateExecutionPromptMessages(collapseCompletedLifecycleStarts(transcriptEvents)),
   ))))

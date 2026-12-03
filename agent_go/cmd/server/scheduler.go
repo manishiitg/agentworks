@@ -2452,21 +2452,21 @@ func (s *SchedulerService) executeJob(ctx context.Context, sctx *ScheduleContext
 		if strings.TrimSpace(runID) == "" {
 			return "", "", fmt.Errorf("automation run identity is required")
 		}
-		if err := s.appendCrewAutomationMessage(ctx, sctx, target, runID, "started", ""); err != nil {
+		startedAt := time.Now()
+		if err := s.appendCrewAutomationReceipt(ctx, sctx, target, runID, "started", "", crewAutomationReceiptMeta{StartedAt: startedAt}); err != nil {
 			return "", "", err
 		}
 		sctx.OriginSessionID = target.SessionID
 		sctx.ChatDestinationSessionID = target.SessionID
 		defer func() {
-			status, detail := "completed", ""
+			status, detail, errText := "completed", "", ""
 			if runErr != nil {
-				status, detail = "failed", runErr.Error()
+				status, detail, errText = "failed", runErr.Error(), runErr.Error()
 			}
 			if runFolder != "" {
 				detail += fmt.Sprintf("\nRun files: `%s/runs/%s`", sctx.WorkspacePath, runFolder)
-
 			}
-			if e := s.appendCrewAutomationMessage(context.Background(), sctx, target, runID, status, detail); e != nil {
+			if e := s.appendCrewAutomationReceipt(context.Background(), sctx, target, runID, status, detail, crewAutomationReceiptMeta{RunFolder: runFolder, Error: errText, StartedAt: startedAt}); e != nil {
 				s.logf(sctx, "[AUTOMATION_CHAT] result delivery failed run=%s: %v", runID, e)
 				runErr = errors.Join(runErr, fmt.Errorf("chat result delivery: %w", e))
 			}
