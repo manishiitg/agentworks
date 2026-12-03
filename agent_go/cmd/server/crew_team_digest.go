@@ -20,6 +20,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/gorilla/mux"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/fsutil"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/projectinstructions"
 )
@@ -45,65 +46,11 @@ const (
 	crewTeamDigestRunTimeout           = 6 * time.Minute
 )
 
-type crewTeamDigestConfig struct {
-	Enabled            bool   `json:"enabled"`
-	Cadence            string `json:"cadence"`                   // "daily" (default), "weekdays", "weekly"
-	Time               string `json:"time"`                      // "08:00" default
-	Timezone           string `json:"timezone"`                  // IANA timezone, default "UTC"
-	CronExpression     string `json:"cron_expression"`           // derived 5-field cron
-	RunnerUserID       string `json:"runner_user_id,omitempty"`  // person whose schedule runs it
-	RunnerProject      string `json:"runner_project,omitempty"`  // online project ID if present, else team project
-	ScheduleJobID      string `json:"schedule_job_id,omitempty"` // real Crew schedule job ID
-	LastRunAt          string `json:"last_run_at,omitempty"`     // RFC3339 watermark for incremental reads
-	LastRunDate        string `json:"last_run_date,omitempty"`   // YYYY-MM-DD
-	LastRunStatus      string `json:"last_run_status,omitempty"` // "running" | "done" | "nothing_new" | "refused" | "failed" | "cancelled"
-	LastRunAgents      int    `json:"last_run_agents,omitempty"`
-	LastRunTurns       int    `json:"last_run_turns,omitempty"`
-	LastDecisionsAdded int    `json:"last_decisions_added,omitempty"`
-	LastFactsAdded     int    `json:"last_facts_added,omitempty"`
-	LastRunDurationMs  int64  `json:"last_run_duration_ms,omitempty"`
-	LastRunError       string `json:"last_run_error,omitempty"`
-	ActiveRunID        string `json:"active_run_id,omitempty"`
-	ActiveInboxID      string `json:"active_inbox_id,omitempty"`
-	ActiveMessageID    string `json:"active_message_id,omitempty"`
-	ActiveWriterName   string `json:"active_writer_name,omitempty"`
-	UpdatedAt          string `json:"updated_at,omitempty"`
-	UpdatedBy          string `json:"updated_by,omitempty"`
-}
-
-type crewTeamDigestPlacement struct {
-	Where             string `json:"where"` // "online_project" | "owner_mac"
-	OnlineProjectID   string `json:"online_project_id,omitempty"`
-	OnlineProjectName string `json:"online_project_name,omitempty"`
-	WhereLine         string `json:"where_line"`
-	PaidBy            string `json:"paid_by"`
-	NoOnlineNote      string `json:"no_online_note,omitempty"`
-	RunnerAddress     string `json:"runner_address,omitempty"`
-	RunnerName        string `json:"runner_name,omitempty"`
-}
-
-type crewTeamDigestAgentCounts struct {
-	WholeChat     int `json:"whole_chat"`
-	SummariesOnly int `json:"summaries_only"`
-	Private       int `json:"private"`
-}
-
-type crewTeamDigestEntry struct {
-	Date       string `json:"date"` // YYYY-MM-DD
-	Path       string `json:"path"` // team/digests/YYYY-MM-DD.md
-	ModifiedAt string `json:"modified_at,omitempty"`
-	Bytes      int    `json:"bytes,omitempty"`
-}
-
-type crewTeamDigestInstructionsView struct {
-	Path      string `json:"path"`
-	Exists    bool   `json:"exists"`
-	Bytes     int    `json:"bytes"`
-	MaxBytes  int    `json:"max_bytes"`
-	Truncated bool   `json:"truncated,omitempty"`
-	Hash      string `json:"hash,omitempty"`
-	Content   string `json:"content,omitempty"`
-}
+type crewTeamDigestConfig = apicontract.TeamDigestConfig
+type crewTeamDigestPlacement = apicontract.TeamDigestPlacement
+type crewTeamDigestAgentCounts = apicontract.TeamDigestCounts
+type crewTeamDigestEntry = apicontract.TeamDigestEntry
+type crewTeamDigestInstructionsView = apicontract.TeamDigestInstructionsFile
 
 type crewTeamDigestView struct {
 	ProjectID        string                         `json:"project_id"`
@@ -237,18 +184,18 @@ func defaultCrewTeamDigestConfig() crewTeamDigestConfig {
 		Time:     "08:00",
 		Timezone: "UTC",
 	}
-	cfg.CronExpression = crewTeamMemoryCron(cfg.Cadence, cfg.Time)
+	cfg.CronExpression = crewTeamMemoryCron(string(cfg.Cadence), cfg.Time)
 	return cfg
 }
 
 func normalizeCrewTeamDigestConfig(in crewTeamDigestConfig) (crewTeamDigestConfig, error) {
 	out := in
-	out.Cadence = strings.ToLower(strings.TrimSpace(out.Cadence))
+	out.Cadence = apicontract.TeamMemoryCadence(strings.ToLower(strings.TrimSpace(string(out.Cadence))))
 	if out.Cadence == "" {
-		out.Cadence = "daily"
+		out.Cadence = apicontract.TeamMemoryCadenceDaily
 	}
 	switch out.Cadence {
-	case "daily", "weekdays", "weekly":
+	case apicontract.TeamMemoryCadenceDaily, apicontract.TeamMemoryCadenceWeekdays, apicontract.TeamMemoryCadenceWeekly:
 	default:
 		return crewTeamDigestConfig{}, fmt.Errorf("Choose a cadence: daily, weekdays, or weekly.")
 	}
@@ -266,7 +213,7 @@ func normalizeCrewTeamDigestConfig(in crewTeamDigestConfig) (crewTeamDigestConfi
 	if len(out.Timezone) > 80 || strings.ContainsAny(out.Timezone, "\r\n\x00") {
 		return crewTeamDigestConfig{}, fmt.Errorf("Choose a valid timezone.")
 	}
-	out.CronExpression = crewTeamMemoryCron(out.Cadence, out.Time)
+	out.CronExpression = crewTeamMemoryCron(string(out.Cadence), out.Time)
 	out.ScheduleJobID = strings.TrimSpace(out.ScheduleJobID)
 	if len(out.ScheduleJobID) > 200 {
 		out.ScheduleJobID = out.ScheduleJobID[:200]
@@ -579,7 +526,7 @@ func (api *StreamingAPI) handleCrewTeamDigestConfig(w http.ResponseWriter, r *ht
 		next.Enabled = *req.Enabled
 	}
 	if strings.TrimSpace(req.Cadence) != "" {
-		next.Cadence = req.Cadence
+		next.Cadence = apicontract.TeamMemoryCadence(req.Cadence)
 	}
 	if strings.TrimSpace(req.Time) != "" {
 		next.Time = req.Time

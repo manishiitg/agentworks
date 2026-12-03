@@ -30,10 +30,89 @@ import type {
   TeamTabView,
 } from '../../generated/team'
 
+import type {
+  CrewPeopleChange,
+  CrewPeopleLevel,
+  CrewPeopleLevelKey,
+  CrewPeopleMoveLevel,
+  CrewPeoplePerson,
+  CrewPeoplePreview,
+  CrewPeopleReply,
+  CrewPeopleView,
+  TeamAskTeamPostRequest,
+  TeamAskTeamRun,
+  TeamAskTeamView,
+  TeamCatchUpOwnAgent,
+  TeamCatchUpPeriod,
+  TeamCatchUpPostRequest,
+  TeamCatchUpReadAgent,
+  TeamCatchUpRosterPerson,
+  TeamCatchUpRun,
+  TeamCatchUpView,
+  TeamDigestConfig,
+  TeamDigestCounts,
+  TeamDigestEntry,
+  TeamDigestInstructionsFile,
+  TeamDigestPlacement,
+  TeamDigestView,
+  TeamFolderListing,
+  TeamKitHas,
+  TeamKitItem,
+  TeamKitPerson,
+  TeamKitView,
+  TeamMemoryCadence,
+  TeamMemoryConfig,
+  TeamMemoryDistillBrief,
+  TeamMemoryFile,
+  TeamMemorySources,
+  TeamWayItem,
+  TeamWayView,
+  TeamWizardAgent,
+  TeamWizardChoice,
+  TeamWizardChoicePerson,
+  TeamWizardFolders,
+  TeamWizardPerson,
+  TeamWizardView,
+} from '../../generated/team-subdomains'
+
 export type {
+  CrewPeopleChange,
+  CrewPeopleLevel,
+  CrewPeopleLevelKey,
+  CrewPeopleMoveLevel,
+  CrewPeoplePerson,
+  CrewPeoplePreview,
+  CrewPeopleReply,
+  CrewPeopleView,
   Team,
+  TeamAskTeamPostRequest,
+  TeamAskTeamRun,
+  TeamAskTeamView,
   TeamCatchUpBadge,
+  TeamCatchUpOwnAgent,
+  TeamCatchUpPeriod,
+  TeamCatchUpPostRequest,
+  TeamCatchUpReadAgent,
+  TeamCatchUpRosterPerson,
+  TeamCatchUpRun,
+  TeamCatchUpView,
+  TeamDigestConfig,
+  TeamDigestCounts,
+  TeamDigestEntry,
+  TeamDigestInstructionsFile,
+  TeamDigestPlacement,
+  TeamDigestView,
   TeamFolder,
+  TeamFolderListing,
+  TeamKitHas,
+  TeamKitItem,
+  TeamKitPerson,
+  TeamKitView,
+  TeamMemoryCadence,
+  TeamMemoryConfig,
+  TeamMemoryDistillBrief,
+  TeamMemoryFile,
+  TeamMemorySources,
   TeamOnlineProject,
   TeamOverlap,
   TeamPairRequest,
@@ -45,6 +124,14 @@ export type {
   TeamTabSetup,
   TeamTabSync,
   TeamTabView,
+  TeamWayItem,
+  TeamWayView,
+  TeamWizardAgent,
+  TeamWizardChoice,
+  TeamWizardChoicePerson,
+  TeamWizardFolders,
+  TeamWizardPerson,
+  TeamWizardView,
 }
 export type WorkContext = SidebarWorkContext
 export type TeamReachableAgent = TeamPanelReachableAgent
@@ -118,152 +205,6 @@ async function teamTarget(project: string, workspace = getRawActiveWorkspaceId()
   return binding ? { connection: binding.connection, project: binding.peer, localProject: project } : undefined
 }
 
-export type TeamCatchUpOwnAgent = {
-  id: string
-  name: string
-  address: string
-  tab?: string
-  busy?: boolean
-  online?: boolean
-}
-
-export type TeamCatchUpReadAgent = {
-  agent_id: string
-  agent_name: string
-  owner_id: string
-  owner_name: string
-  you?: boolean
-  mode: 'whole_chat' | 'private_status' | 'skipped' | string
-  source?: 'live' | 'server_copy' | 'status_only' | string
-  online?: boolean
-  turns_read?: number
-  turns_total?: number
-  capped?: boolean
-  has_guidance?: boolean
-  skip_reason?: string
-  branch?: string
-  pr_number?: number
-  pr_state?: string
-  pr_url?: string
-  ci_state?: string
-  issue_ref?: string
-  issue_url?: string
-  activity?: string
-  watch_key?: string
-}
-
-export type TeamCatchUpPeriod = 'since_last' | 'day' | 'week'
-
-export type TeamCatchUpRun = {
-  id: string
-  status: 'reading' | 'writing' | 'done' | 'nothing_new' | 'refused' | 'failed' | 'cancelled' | string
-  period: TeamCatchUpPeriod
-  window_label: string
-  since_at?: string
-  until_at?: string
-  users?: string[]
-  scope_label: string
-  started_at: string
-  completed_at?: string
-  duration_ms?: number
-  writer_id?: string
-  writer_name?: string
-  writer_address?: string
-  writer_tab?: string
-  writer_reason?: string
-  writer_busy?: boolean
-  writer_online?: boolean
-  inbox_id?: string
-  message_id?: string
-  read_agents?: TeamCatchUpReadAgent[]
-  total_agents_read: number
-  total_turns_read: number
-  digests_read?: number
-  digest_dates?: string[]
-  turns_since_digest?: string
-  quiet_people?: string[]
-  summary?: string
-  error?: string
-  refusal_reason?: string
-  prompt?: string
-  mark_moved?: boolean
-}
-
-export type TeamAskTeamRun = {
-  id: string
-  status: 'writing' | 'done' | 'refused' | 'failed' | 'cancelled' | string
-  question: string
-  started_at: string
-  completed_at?: string
-  duration_ms?: number
-  writer_id?: string
-  writer_name?: string
-  writer_address?: string
-  writer_tab?: string
-  writer_reason?: string
-  writer_busy?: boolean
-  writer_online?: boolean
-  inbox_id?: string
-  message_id?: string
-  digests_included: number
-  digest_dates?: string[]
-  has_decisions?: boolean
-  has_memory?: boolean
-  whole_chat_agents: number
-  summaries_only_count: number
-  private_count: number
-  answer?: string
-  error?: string
-  refusal_reason?: string
-  prompt?: string
-}
-
-export type TeamAskTeamView = {
-  project_id: string
-  team_name: string
-  generated_at: string
-  preferred_writer?: string
-  own_agents?: TeamCatchUpOwnAgent[]
-  ask?: TeamAskTeamRun
-  next?: string
-}
-
-export type TeamCatchUpRosterPerson = {
-  user_id: string
-  name: string
-  you?: boolean
-  online?: boolean
-}
-
-export type TeamCatchUpView = {
-  project_id: string
-  team_name: string
-  generated_at: string
-  last_catch_up_at?: string
-  last_catch_up_label?: string
-  new_agents_count: number
-  preferred_writer?: string
-  roster: TeamCatchUpRosterPerson[]
-  own_agents?: TeamCatchUpOwnAgent[]
-  run?: TeamCatchUpRun
-  ask?: TeamAskTeamRun
-  next?: string
-}
-
-export type TeamCatchUpPostRequest = {
-  action?: 'start' | 'cancel' | 'mark_seen' | 'set_writer'
-  period?: TeamCatchUpPeriod
-  users?: string[]
-  writer?: string
-  refresh?: boolean
-}
-
-export type TeamAskTeamPostRequest = {
-  action?: 'ask' | 'cancel'
-  question?: string
-  writer?: string
-}
-
 export function teamCatchUpGet(target: TeamTarget, ack = false, signal?: AbortSignal): Promise<TeamCatchUpView> {
   return teamRequest<TeamCatchUpView>(target, ack ? '/catch-up?ack=1' : '/catch-up', 'GET', undefined, false, signal)
 }
@@ -278,140 +219,6 @@ export function teamAskTeamGet(target: TeamTarget, signal?: AbortSignal): Promis
 
 export function teamAskTeamPost(target: TeamTarget, body: TeamAskTeamPostRequest, signal?: AbortSignal): Promise<TeamAskTeamView> {
   return teamRequest<TeamAskTeamView>(target, '/ask-team', 'POST', body, false, signal)
-}
-
-export type TeamMemoryCadence = 'daily' | 'weekdays' | 'weekly'
-
-export type TeamDigestConfig = {
-  enabled: boolean
-  cadence: TeamMemoryCadence
-  time: string
-  timezone: string
-  cron_expression: string
-  runner_user_id?: string
-  runner_project?: string
-  schedule_job_id?: string
-  last_run_at?: string
-  last_run_date?: string
-  last_run_status?: 'running' | 'done' | 'nothing_new' | 'refused' | 'failed' | 'cancelled' | string
-  last_run_agents?: number
-  last_run_turns?: number
-  last_decisions_added?: number
-  last_facts_added?: number
-  last_run_duration_ms?: number
-  last_run_error?: string
-  active_run_id?: string
-  active_writer_name?: string
-  updated_at?: string
-  updated_by?: string
-}
-
-export type TeamDigestPlacement = {
-  where: 'online_project' | 'owner_mac' | string
-  online_project_id?: string
-  online_project_name?: string
-  where_line: string
-  paid_by: string
-  no_online_note?: string
-  runner_address?: string
-  runner_name?: string
-}
-
-export type TeamDigestCounts = {
-  whole_chat: number
-  summaries_only: number
-  private: number
-}
-
-export type TeamDigestEntry = {
-  date: string
-  path: string
-  modified_at?: string
-  bytes?: number
-}
-
-export type TeamDigestInstructionsFile = {
-  path: string
-  exists: boolean
-  bytes: number
-  max_bytes: number
-  truncated?: boolean
-  hash?: string
-  content?: string
-}
-
-export type TeamDigestView = {
-  project_id: string
-  team_name: string
-  generated_at: string
-  config: TeamDigestConfig
-  placement: TeamDigestPlacement
-  counts: TeamDigestCounts
-  selected_date?: string
-  digest_path?: string
-  digest_content?: string
-  available_dates: TeamDigestEntry[]
-  decisions_path: string
-  decisions_content?: string
-  decisions_bytes: number
-  decisions_hash?: string
-  instructions?: TeamDigestInstructionsFile
-  memory: TeamMemoryFile
-  own_agents?: TeamCatchUpOwnAgent[]
-  next?: string
-}
-
-export type TeamMemoryConfig = {
-  enabled: boolean
-  cadence: TeamMemoryCadence
-  time: string
-  timezone: string
-  period: 'day' | 'week'
-  cron_expression: string
-  runner_user_id?: string
-  runner_name?: string
-  runner_you?: boolean
-  schedule_job_id?: string
-  updated_at?: string
-  updated_by?: string
-  updated_by_name?: string
-  schedule_name: string
-  schedule_message: string
-}
-
-export type TeamMemoryFile = {
-  path: string
-  exists: boolean
-  bytes: number
-  max_bytes: number
-  truncated?: boolean
-  hash?: string
-  author?: string
-  modified_at?: string
-  content?: string
-}
-
-export type TeamMemorySources = {
-  total_people: number
-  active_people: number
-  prs: number
-  decisions: number
-  readable_chats: number
-  meta_only_people: number
-  overlaps: number
-}
-
-export type TeamMemoryDistillBrief = {
-  project_id: string
-  team_name: string
-  period: 'day' | 'week'
-  label: string
-  generated_at: string
-  memory: TeamMemoryFile
-  sources: TeamMemorySources
-  config: TeamMemoryConfig
-  own_agents?: TeamCatchUpOwnAgent[]
-  prompt: string
 }
 
 export function teamMemoryDistill(target: TeamTarget, period: 'day' | 'week' = 'day'): Promise<TeamMemoryDistillBrief> {
@@ -583,17 +390,8 @@ export async function saveTeam(target: TeamTarget, team: Team): Promise<Team> {
 }
 
 /** The People list (crew_people.go): the Team and the Share as one list with two levels. The server words every line and
- * says what each person may be moved to; the card shows them and sends the person's choice. */
-export type CrewPeopleLevelKey = 'works' | 'dashboards'
-export type CrewPeoplePerson = AvatarFields & { user_id: string; name: string; email?: string; level: CrewPeopleLevelKey | 'owner'; level_label: string; note?: string; invited?: boolean; owner?: boolean; you?: boolean; moves?: (CrewPeopleLevelKey | 'none')[] }
-export type CrewPeopleLevel = { key: CrewPeopleLevelKey; label: string; line: string; available: boolean; why?: string }
-export type CrewPeopleView = {
-  kind: 'server' | 'mac_online' | 'mac_never_online'; team_on: boolean; intro: string; blocked?: string; add_everyone?: string
-  can_add: boolean; can_share: boolean; owner: CrewPeoplePerson; people: CrewPeoplePerson[]; dashboard_people: CrewPeoplePerson[]; more_dashboards?: string; levels: CrewPeopleLevel[]
-}
-export type CrewPeoplePreview = { person: string; from: string; to: string; summary: string; gains: string[]; loses: string[]; notes: string[] }
-export type CrewPeopleChange = { person: string; level: CrewPeopleLevelKey | 'none'; confirm?: boolean; create_dashboard?: boolean }
-export type CrewPeopleReply = { confirm_needed?: boolean; preview?: CrewPeoplePreview; changed?: boolean; note?: string }
+ * says what each person may be moved to; the card shows them and sends the person's choice.
+ * Wire DTOs are generated from agent_go/pkg/apicontract/team_subdomains.go. */
 
 /** The server's own words for a refusal, and its code (the one the card acts on is dashboard_needed). */
 export function teamFailure(cause: unknown): { code: string; message: string } {
@@ -662,8 +460,8 @@ export function teamAgentForTab(state: TeamTabState, key: string | undefined, is
 
 /** One folder of the Crew for the Team's "+ Share this folder" and the shared folders' sizes (path=),
  * the same for the Mac app and the website: the server reads it where the Crew is (its own folder, or the owner's
- * Mac over Mac online) and, with that Mac off, says so in offline (crew_team_folders.go). */
-export type TeamFolderListing = { folders: string[]; path: string; files: number; bytes: number; offline?: string }
+ * Mac over Mac online) and, with that Mac off, says so in offline (crew_team_folders.go).
+ * TeamFolderListing is generated from agent_go/pkg/apicontract/team_subdomains.go. */
 /** The Dashboards tab (crew_dashboards_tab.go): everything the Crew publishes, each with who can open it and, on a
  * server Crew, its public link. Every line is the server's; the card shows them. */
 export type CrewDashboardsTab = {
@@ -901,14 +699,8 @@ export function useTeamInvites() {
   return invites
 }
 
-/** The first-time Team wizard (crew_team_wizard.go): the server's options for each step, and one save at Finish. */
-export type TeamWizardView = {
-  new_team: boolean; default_level: CrewPeopleLevelKey; levels: CrewPeopleLevel[]
-  people: { user_id: string; name: string; email?: string }[]
-  folders: { default: string; folders: string[]; offline?: string }
-  agents: { key: string; name: string; is_default?: boolean; in_team:boolean }[]
-}
-export type TeamWizardChoice = { people: { user_id: string; level: CrewPeopleLevelKey }[]; folder: string; agents: string[]; create_dashboard?: boolean }
+/** The first-time Team wizard (crew_team_wizard.go): the server's options for each step, and one save at Finish.
+ * TeamWizardView and TeamWizardChoice are generated from agent_go/pkg/apicontract/team_subdomains.go. */
 /** The setup's options. */
 export function teamWizard(target: TeamTarget): Promise<TeamWizardView> {
   return teamRequest<TeamWizardView>({ project: target.project, connection: target.connection }, '/setup')
@@ -930,15 +722,11 @@ export async function finishTeamWizard(target: TeamTarget, choice: TeamWizardCho
 }
 
 /** How the Team works (crew_team_way.go): the apps and keys the whole Team uses, and the apps each person signs in to
- * themselves. The server decides what is shared by login type; every screen shows it and sends the choice. */
-export type TeamWayItem = { kind: 'app' | 'secret' | 'needs_sign_in'; id?: string; name: string; login?: 'shared' | 'sign_in'; note?: string; added_by?: string; connected?: boolean }
-export type TeamWayView = { items: TeamWayItem[]; on_team: string[]; rules: boolean; skills: string[]; notice?: string }
+ * themselves. The server decides what is shared by login type; every screen shows it and sends the choice.
+ * TeamWayItem, TeamWayView, TeamKit* are generated from agent_go/pkg/apicontract/team_subdomains.go. */
 export const teamWay = (target: TeamTarget) => teamRequest<TeamWayView>(target, '/way')
 /** The Team kit (#3141): the server's one list of Team instructions, skills, tools and keys, and setup steps, with who
  * shared each and who has it. Read-only; changes still go through the way and setup actions. */
-export type TeamKitHas = { person_id: string; state: 'have' | 'missing' | 'unknown'; done?: number; total?: number }
-export type TeamKitItem = { section: 'instructions' | 'skills' | 'tools' | 'steps'; kind: string; id: string; name: string; line?: string; by?: string; by_verb?: string; at?: string; everyone?: boolean; people?: TeamKitHas[]; mine?: 'auto' | 'have' | 'missing' | 'unknown'; setup_ids?: string[] }
-export type TeamKitView = { people: { person_id: string; name: string; you?: boolean }[]; items: TeamKitItem[]; have: number; total: number; missing: number; apply_ask?: string }
 export const teamKit = (target: TeamTarget) => teamRequest<TeamKitView>(target, '/checklists', 'POST', { action: 'setup_kit' })
 export async function changeTeamWay(target: TeamTarget, change: { op: 'add' | 'remove'; kind: TeamWayItem['kind'] | 'app'; id: string }): Promise<TeamWayView> {
   const view = await teamRequest<TeamWayView>(target, '/way', 'POST', change)

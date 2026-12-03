@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/gorilla/mux"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 )
 
 // Person, multi-person, and entire-team Catch me up (#5110):
@@ -600,7 +601,7 @@ func catchUpRequestBodyFromArgs(args map[string]any) []byte {
 	refresh, _ := args["refresh"].(bool)
 	req := crewTeamCatchUpRequest{
 		Action:  action,
-		Period:  externalArg(args, "period"),
+		Period:  apicontract.TeamCatchUpPeriod(externalArg(args, "period")),
 		Users:   catchUpUsersArg(args),
 		Writer:  externalArg(args, "writer"),
 		Refresh: refresh,

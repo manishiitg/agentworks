@@ -15,6 +15,7 @@ import (
 
 	"github.com/gorilla/mux"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/agentworksclient"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/fsutil"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/projectinstructions"
 )
@@ -31,49 +32,10 @@ const (
 	crewTeamMemoryScheduleName = "Distill Team memory"
 )
 
-type crewTeamMemoryConfig struct {
-	Enabled        bool   `json:"enabled"`
-	Cadence        string `json:"cadence"`                   // "daily", "weekdays", "weekly"
-	Time           string `json:"time"`                      // "HH:MM" 24-hour
-	Timezone       string `json:"timezone"`                  // IANA timezone, default "UTC"
-	Period         string `json:"period"`                    // "day" or "week"
-	CronExpression string `json:"cron_expression"`           // derived 5-field cron
-	RunnerUserID   string `json:"runner_user_id,omitempty"`  // person whose project runs the schedule
-	ScheduleJobID  string `json:"schedule_job_id,omitempty"` // real Crew scheduled job ID in runner's project
-	UpdatedAt      string `json:"updated_at,omitempty"`
-	UpdatedBy      string `json:"updated_by,omitempty"`
-}
-
-type crewTeamMemoryConfigView struct {
-	crewTeamMemoryConfig
-	RunnerName      string `json:"runner_name,omitempty"`
-	RunnerYou       bool   `json:"runner_you,omitempty"`
-	UpdatedByName   string `json:"updated_by_name,omitempty"`
-	ScheduleName    string `json:"schedule_name"`
-	ScheduleMessage string `json:"schedule_message"`
-}
-
-type crewTeamMemoryFileView struct {
-	Path       string `json:"path"`
-	Exists     bool   `json:"exists"`
-	Bytes      int    `json:"bytes"`
-	MaxBytes   int    `json:"max_bytes"`
-	Truncated  bool   `json:"truncated,omitempty"`
-	Hash       string `json:"hash,omitempty"`
-	Author     string `json:"author,omitempty"`
-	ModifiedAt string `json:"modified_at,omitempty"`
-	Content    string `json:"content,omitempty"`
-}
-
-type crewTeamMemorySources struct {
-	TotalPeople    int `json:"total_people"`
-	ActivePeople   int `json:"active_people"`
-	PRs            int `json:"prs"`
-	Decisions      int `json:"decisions"`
-	ReadableChats  int `json:"readable_chats"`
-	MetaOnlyPeople int `json:"meta_only_people"`
-	Overlaps       int `json:"overlaps"`
-}
+type crewTeamMemoryConfig = apicontract.TeamMemoryConfigBase
+type crewTeamMemoryConfigView = apicontract.TeamMemoryConfig
+type crewTeamMemoryFileView = apicontract.TeamMemoryFile
+type crewTeamMemorySources = apicontract.TeamMemorySources
 
 type crewTeamMemoryDistillBrief struct {
 	ProjectID   string                    `json:"project_id"`
@@ -96,18 +58,18 @@ func defaultCrewTeamMemoryConfig() crewTeamMemoryConfig {
 		Timezone: "UTC",
 		Period:   "day",
 	}
-	cfg.CronExpression = crewTeamMemoryCron(cfg.Cadence, cfg.Time)
+	cfg.CronExpression = crewTeamMemoryCron(string(cfg.Cadence), cfg.Time)
 	return cfg
 }
 
 func normalizeCrewTeamMemoryConfig(in crewTeamMemoryConfig) (crewTeamMemoryConfig, error) {
 	out := in
-	out.Cadence = strings.ToLower(strings.TrimSpace(out.Cadence))
+	out.Cadence = apicontract.TeamMemoryCadence(strings.ToLower(strings.TrimSpace(string(out.Cadence))))
 	if out.Cadence == "" {
-		out.Cadence = "daily"
+		out.Cadence = apicontract.TeamMemoryCadenceDaily
 	}
 	switch out.Cadence {
-	case "daily", "weekdays", "weekly":
+	case apicontract.TeamMemoryCadenceDaily, apicontract.TeamMemoryCadenceWeekdays, apicontract.TeamMemoryCadenceWeekly:
 	default:
 		return crewTeamMemoryConfig{}, fmt.Errorf("Choose a cadence: daily, weekdays, or weekly.")
 	}
@@ -125,12 +87,12 @@ func normalizeCrewTeamMemoryConfig(in crewTeamMemoryConfig) (crewTeamMemoryConfi
 	if len(out.Timezone) > 80 || strings.ContainsAny(out.Timezone, "\r\n\x00") {
 		return crewTeamMemoryConfig{}, fmt.Errorf("Choose a valid timezone.")
 	}
-	if out.Cadence == "weekly" {
+	if out.Cadence == apicontract.TeamMemoryCadenceWeekly {
 		out.Period = "week"
 	} else {
 		out.Period = "day"
 	}
-	out.CronExpression = crewTeamMemoryCron(out.Cadence, out.Time)
+	out.CronExpression = crewTeamMemoryCron(string(out.Cadence), out.Time)
 	out.ScheduleJobID = strings.TrimSpace(out.ScheduleJobID)
 	if len(out.ScheduleJobID) > 200 {
 		out.ScheduleJobID = out.ScheduleJobID[:200]
@@ -221,7 +183,7 @@ func writeCrewTeamMemoryConfig(project string, cfg crewTeamMemoryConfig) error {
 
 func crewTeamMemoryConfigViewFor(cfg crewTeamMemoryConfig, teamName, viewer string) crewTeamMemoryConfigView {
 	view := crewTeamMemoryConfigView{
-		crewTeamMemoryConfig: cfg,
+		TeamMemoryConfigBase: cfg,
 		ScheduleName:         crewTeamMemoryScheduleName,
 		ScheduleMessage:      crewTeamMemorySchedulePrompt(teamName, cfg.Period),
 	}
@@ -303,7 +265,7 @@ func (api *StreamingAPI) handleCrewTeamMemoryConfig(w http.ResponseWriter, r *ht
 		next.Enabled = *req.Enabled
 	}
 	if strings.TrimSpace(req.Cadence) != "" {
-		next.Cadence = req.Cadence
+		next.Cadence = apicontract.TeamMemoryCadence(req.Cadence)
 	}
 	if strings.TrimSpace(req.Time) != "" {
 		next.Time = req.Time

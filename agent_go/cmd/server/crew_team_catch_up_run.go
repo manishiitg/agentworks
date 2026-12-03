@@ -47,66 +47,10 @@ const (
 )
 
 type crewTeamCatchUpBadge = apicontract.TeamCatchUpBadge
-
-type crewTeamCatchUpReadAgent struct {
-	AgentID     string `json:"agent_id"`
-	AgentName   string `json:"agent_name"`
-	OwnerID     string `json:"owner_id"`
-	OwnerName   string `json:"owner_name"`
-	You         bool   `json:"you,omitempty"`
-	Mode        string `json:"mode"`             // "whole_chat" | "private_status" | "skipped"
-	Source      string `json:"source,omitempty"` // "live" | "server_copy" | "status_only"
-	Online      bool   `json:"online,omitempty"`
-	TurnsRead   int    `json:"turns_read,omitempty"`
-	TurnsTotal  int    `json:"turns_total,omitempty"`
-	Capped      bool   `json:"capped,omitempty"`
-	HasGuidance bool   `json:"has_guidance,omitempty"`
-	SkipReason  string `json:"skip_reason,omitempty"`
-	Branch      string `json:"branch,omitempty"`
-	PRNumber    int    `json:"pr_number,omitempty"`
-	PRState     string `json:"pr_state,omitempty"`
-	PRURL       string `json:"pr_url,omitempty"`
-	CIState     string `json:"ci_state,omitempty"`
-	IssueRef    string `json:"issue_ref,omitempty"`
-	IssueURL    string `json:"issue_url,omitempty"`
-	Activity    string `json:"activity,omitempty"`
-	WatchKey    string `json:"watch_key,omitempty"`
-}
-
-type crewTeamCatchUpRun struct {
-	ID               string                     `json:"id"`
-	Status           string                     `json:"status"` // "reading" | "writing" | "done" | "nothing_new" | "refused" | "failed" | "cancelled"
-	Period           string                     `json:"period"` // "since_last" | "day" | "week"
-	WindowLabel      string                     `json:"window_label"`
-	SinceAt          string                     `json:"since_at,omitempty"`
-	UntilAt          string                     `json:"until_at,omitempty"`
-	Users            []string                   `json:"users,omitempty"`
-	ScopeLabel       string                     `json:"scope_label"`
-	StartedAt        string                     `json:"started_at"`
-	CompletedAt      string                     `json:"completed_at,omitempty"`
-	DurationMs       int64                      `json:"duration_ms,omitempty"`
-	WriterID         string                     `json:"writer_id,omitempty"`
-	WriterName       string                     `json:"writer_name,omitempty"`
-	WriterAddress    string                     `json:"writer_address,omitempty"`
-	WriterTab        string                     `json:"writer_tab,omitempty"`
-	WriterReason     string                     `json:"writer_reason,omitempty"` // "explicit" | "last_chosen" | "idle" | "busy_fallback" | "offline_fallback"
-	WriterBusy       bool                       `json:"writer_busy,omitempty"`
-	WriterOnline     bool                       `json:"writer_online,omitempty"`
-	InboxID          string                     `json:"inbox_id,omitempty"`
-	MessageID        string                     `json:"message_id,omitempty"`
-	ReadAgents       []crewTeamCatchUpReadAgent `json:"read_agents,omitempty"`
-	TotalAgentsRead  int                        `json:"total_agents_read"`
-	TotalTurnsRead   int                        `json:"total_turns_read"`
-	DigestsRead      int                        `json:"digests_read,omitempty"`
-	DigestDates      []string                   `json:"digest_dates,omitempty"`
-	TurnsSinceDigest string                     `json:"turns_since_digest,omitempty"`
-	QuietPeople      []string                   `json:"quiet_people,omitempty"`
-	Summary          string                     `json:"summary,omitempty"`
-	Error            string                     `json:"error,omitempty"`
-	RefusalReason    string                     `json:"refusal_reason,omitempty"`
-	Prompt           string                     `json:"prompt,omitempty"`
-	MarkMoved        bool                       `json:"mark_moved,omitempty"`
-}
+type crewTeamCatchUpReadAgent = apicontract.TeamCatchUpReadAgent
+type crewTeamCatchUpRun = apicontract.TeamCatchUpRun
+type crewTeamCatchUpRosterPerson = apicontract.TeamCatchUpRosterPerson
+type crewTeamCatchUpRequest = apicontract.TeamCatchUpPostRequest
 
 type crewTeamCatchUpViewerState struct {
 	LastCatchUpAt   string              `json:"last_catch_up_at,omitempty"`
@@ -117,13 +61,6 @@ type crewTeamCatchUpViewerState struct {
 
 type crewTeamCatchUpStore struct {
 	Viewers map[string]*crewTeamCatchUpViewerState `json:"viewers"`
-}
-
-type crewTeamCatchUpRosterPerson struct {
-	UserID string `json:"user_id"`
-	Name   string `json:"name"`
-	You    bool   `json:"you,omitempty"`
-	Online bool   `json:"online,omitempty"`
 }
 
 type crewTeamCatchUpView struct {
@@ -139,14 +76,6 @@ type crewTeamCatchUpView struct {
 	Run              *crewTeamCatchUpRun           `json:"run,omitempty"`
 	Ask              *crewTeamAskTeamRun           `json:"ask,omitempty"`
 	Next             string                        `json:"next,omitempty"`
-}
-
-type crewTeamCatchUpRequest struct {
-	Action  string   `json:"action,omitempty"` // "start" (default) | "cancel" | "mark_seen" | "set_writer" | "chat_catch_up"
-	Period  string   `json:"period,omitempty"` // "since_last" (default) | "day" | "week"
-	Users   []string `json:"users,omitempty"`
-	Writer  string   `json:"writer,omitempty"`
-	Refresh bool     `json:"refresh,omitempty"`
 }
 
 type crewTeamCatchUpCollectedAgent struct {
@@ -450,22 +379,22 @@ func formatCatchUpMarkLabel(ts string, now time.Time) string {
 	return pUTC.Format("2 Jan 15:04") + " UTC"
 }
 
-func crewTeamCatchUpNormalizePeriod(raw string) string {
-	switch strings.ToLower(strings.TrimSpace(raw)) {
+func crewTeamCatchUpNormalizePeriod(raw apicontract.TeamCatchUpPeriod) apicontract.TeamCatchUpPeriod {
+	switch strings.ToLower(strings.TrimSpace(string(raw))) {
 	case "day", "today", "24h":
-		return "day"
+		return apicontract.TeamCatchUpPeriodDay
 	case "week", "7d":
-		return "week"
+		return apicontract.TeamCatchUpPeriodWeek
 	default:
-		return "since_last"
+		return apicontract.TeamCatchUpPeriodSinceLast
 	}
 }
 
-func crewTeamCatchUpWindowFor(period string, state *crewTeamCatchUpViewerState, now time.Time) (since time.Time, label string) {
+func crewTeamCatchUpWindowFor(period apicontract.TeamCatchUpPeriod, state *crewTeamCatchUpViewerState, now time.Time) (since time.Time, label string) {
 	switch period {
-	case "day":
+	case apicontract.TeamCatchUpPeriodDay:
 		return now.Add(-24 * time.Hour), "Today"
-	case "week":
+	case apicontract.TeamCatchUpPeriodWeek:
 		return now.Add(-7 * 24 * time.Hour), "This week"
 	default:
 		mark, hasMark := crewTeamCatchUpEffectiveMark(state, now)
@@ -736,7 +665,7 @@ func crewTeamCatchUpScopeLabel(t crewTeam, people []crewTeamAgentsPerson, select
 	return fmt.Sprintf("%d people (%s)", len(selectedIDs), out)
 }
 
-func crewTeamCatchUpSameScope(run *crewTeamCatchUpRun, period string, requested []string) bool {
+func crewTeamCatchUpSameScope(run *crewTeamCatchUpRun, period apicontract.TeamCatchUpPeriod, requested []string) bool {
 	if run == nil || run.Period != period || len(run.Users) != len(requested) {
 		return false
 	}
@@ -908,7 +837,7 @@ func (api *StreamingAPI) executeCrewTeamCatchUpRun(
 	t crewTeam,
 	people []crewTeamAgentsPerson,
 	selectedIDs []string,
-	period string,
+	period apicontract.TeamCatchUpPeriod,
 	since, until time.Time,
 	windowLabel, scopeLabel, runID, explicitWriter string,
 	signalReady func(),
