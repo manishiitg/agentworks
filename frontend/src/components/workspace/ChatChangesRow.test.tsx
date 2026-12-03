@@ -39,11 +39,10 @@ it('the Git title shows or hides the repositories; a repository opens its edits,
   expect(opened).toEqual([])
   expect(host.textContent).not.toContain('site')
   act(() => title.click())
-  const repo = [...host.querySelectorAll('button')].find(b => b.textContent?.includes('site'))!
-  expect(repo.querySelector('[aria-label="Changes"]')).not.toBeNull()
+  const repo = host.querySelector<HTMLButtonElement>('[aria-label="Review the edits not committed yet in site"]')!
   act(() => repo.click())
   expect(opened).toEqual(['site:true'])
-  const app = [...host.querySelectorAll('button')].find(b => b.textContent?.includes('app'))!
+  const app = host.querySelector<HTMLButtonElement>('[aria-label="Open the folder app"]')!
   act(() => app.click())
   expect(opened).toEqual(['site:true', 'app:false'])
   // The terminal opens from the Git line itself, without folding the list.
@@ -53,7 +52,7 @@ it('the Git title shows or hides the repositories; a repository opens its edits,
   act(() => root.unmount())
 })
 
-it('shows the last commit and how old the remote check is once it is over a day old', () => {
+it('one status per checkout; the last commit and an old remote check move to the hover and the ⋯ menu', () => {
   const now = Math.floor(Date.now() / 1000)
   const glance = { ...section, rows: [
     { id: 'a', label: 'app', detail: 'main', count: 'up to date', path: 'app', commit_at: now - 2 * 3600, commit: 'Fix login redirect', fetched_at: now - 600 },
@@ -63,12 +62,19 @@ it('shows the last commit and how old the remote check is once it is over a day 
   const host = document.createElement('div')
   const root = createRoot(host)
   act(() => root.render(<ChatChangesRow section={glance} storageKey="test.git-glance" onOpen={() => {}} />))
-  const [app, site] = [...host.querySelectorAll('button')].filter(b => b.querySelector('[aria-label="Files"]'))
-  expect(app.textContent).toContain('main · 2h ago')
-  expect(app.textContent).toContain('Fix login redirect')
-  expect(app.textContent).not.toContain('checked')
-  expect(site.textContent).toContain('main · 5w ago')
-  expect(site.textContent).toContain('checked 31d ago')
+  const [app, site] = [...host.querySelectorAll<HTMLButtonElement>('[aria-label^="Open the folder"]')]
+  expect(app.textContent).toBe('appmain · 2h ago')
+  expect(app.title).toContain('Fix login redirect')
+  expect(app.title).not.toContain('checked')
+  expect(site.textContent).toBe('sitemain · 5w ago')
+  expect(site.title).toContain('checked 31d ago')
+  const statuses = [...host.querySelectorAll('[data-testid="git-row-status"]')]
+  expect(statuses[0].querySelector('[aria-label="Up to date"]')).not.toBeNull()
+  expect(statuses[1].textContent).toBe('144 behind')
+  act(() => host.querySelectorAll<HTMLButtonElement>('[data-testid="git-row-more"]')[1].click())
+  const menu = host.querySelector('[data-testid="git-row-menu"]')!
+  expect(menu.textContent).toContain('Update pricing')
+  expect(menu.textContent).toContain('checked 31d ago')
   act(() => root.unmount())
 })
 
@@ -81,26 +87,35 @@ it('formats ages', () => {
   expect(gitStaleDays(1e9 - 2 * 86400, 1e9)).toBe(2)
 })
 
-it('shows files not committed yet on the Git line and on each repository', () => {
+it('shows files not committed yet on the Git line and on each repository; a checkout with commits to push pushes on click', async () => {
   ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
   localStorage.clear()
   const counted = { ...section, detail: '2 repositories · 2 worktrees', changed: 12, rows: [
     { id: 'a', label: 'app', detail: 'main', count: 'up to date', path: 'app' },
     { id: 'b', label: 'site', detail: 'main', count: '1 not pushed', path: 'site', changed: true, changed_files: 12 },
+    { id: 'c', label: 'docs', detail: 'main', count: '2 not pushed', path: 'docs' },
   ] } as unknown as CrewPanelSection
   const host = document.createElement('div')
   document.body.appendChild(host)
   const root = createRoot(host)
   const opened: string[] = []
-  act(() => root.render(<ChatChangesRow section={counted} storageKey="test.git-count" onOpen={(repo, changed) => opened.push(`${repo}:${changed}`)} />))
-  expect(host.textContent).toContain('2 repositories · 2 worktrees')
-  // The count is its own button: one review of every uncommitted file, and the list stays open.
-  const count = [...host.querySelectorAll('button')].find(b => b.getAttribute('aria-label') === '12 changed files: review them')!
-  expect(count.textContent).toBe('±12')
+  act(() => root.render(<ChatChangesRow section={counted} storageKey="test.git-count" workspacePath="Crew/example" onOpen={(repo, changed) => opened.push(`${repo}:${changed}`)} />))
+  // "N checkouts" on the Git line; the server's repositories and worktrees on hover.
+  expect(host.querySelector('[title="2 repositories · 2 worktrees"]')!.textContent).toBe('3 checkouts')
+  // Without a chat the count is the project's: its own button, one review, and the list stays open.
+  const count = host.querySelector<HTMLButtonElement>('[data-testid="git-head-count"]')!
+  expect(count.getAttribute('aria-label')).toBe('12 changed files in this project: review them')
+  expect(count.textContent).toBe('12 changed')
   act(() => count.click())
   expect(opened).toEqual(['undefined:true'])
-  expect(host.textContent).toContain('site')
-  expect(host.textContent).toContain('±12 · 1 not pushed')
+  const statuses = [...host.querySelectorAll('[data-testid="git-row-status"]')].map(el => el.textContent)
+  expect(statuses).toEqual(['12 changed', '', '2 to push'])
+  // The to-push count hidden behind "12 changed" is in the row's menu.
+  act(() => host.querySelector<HTMLButtonElement>('[data-testid="git-row-more"]')!.click())
+  expect(host.querySelector('[data-testid="git-row-menu"]')!.textContent).toContain('1 to push')
+  posted.length = 0
+  await act(async () => [...host.querySelectorAll<HTMLButtonElement>('[data-testid="git-row-status"]')][2].click())
+  expect(posted).toEqual([{ op: 'push' }])
   act(() => root.render(<ChatChangesRow section={{ ...counted, changed: 0 }} storageKey="test.git-count" onOpen={() => {}} />))
   expect(host.querySelector('[aria-label$="review them"]')).toBeNull()
   expect(changedLabel(1, 'changed files')).toBe('1 changed file')
@@ -437,9 +452,10 @@ it('#5134: cleans Backup & history copy and switches Developer mode into full Gi
   ))
   expect(host.querySelector('[data-testid="right-menu-version-history"]')).toBeNull()
   expect(host.textContent).toContain('Git')
-  expect(host.textContent).toContain('1 repository')
+  expect(host.textContent).toContain('1 checkout')
   expect(host.textContent).toContain('New project')
-  expect(host.textContent).toContain('Backup & history turned on')
+  // The last commit message is on the row's hover (and its ⋯ menu), with the old wording renamed.
+  expect(host.querySelector('[aria-label^="Open the folder"]')!.getAttribute('title')).toContain('Backup & history turned on')
   expect(host.querySelector('[data-testid="rm-vh-simple-view"]')).not.toBeNull()
 
   // 3. Developer mode on a folder with no .git yet renders Git ("No repo") with Initialize Git.
@@ -498,7 +514,7 @@ it('#5100: renders gitActions only while the Git drawer is expanded', () => {
   act(() => root.unmount())
 })
 
-it('lists the chat\'s checkouts first under This chat, then the other checkouts (git-first Changes)', async () => {
+it('lists the chat\'s checkouts first under This chat with their count on the Git line; other checkouts fold', async () => {
   ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
   localStorage.clear()
   const counted = { ...section, changed: 12, rows: [
@@ -512,9 +528,14 @@ it('lists the chat\'s checkouts first under This chat, then the other checkouts 
   const text = host.textContent ?? ''
   expect(host.querySelector('[data-testid="git-group-this-chat"]')).not.toBeNull()
   expect(text.indexOf('This chat')).toBeLessThan(text.indexOf('site'))
-  expect(text.indexOf('site')).toBeLessThan(text.indexOf('Other checkouts'))
-  expect(text.indexOf('Other checkouts')).toBeLessThan(text.indexOf('app'))
+  expect(text.indexOf('site')).toBeLessThan(text.indexOf('Other checkouts (1)'))
+  expect(host.querySelector('[data-testid="git-head-count"]')!.getAttribute('aria-label')).toBe("12 changed files in this chat's checkouts: review them")
+  // Other checkouts start folded; opening them is remembered.
+  expect(host.querySelector('[aria-label="Open the folder app"]')).toBeNull()
+  act(() => host.querySelector<HTMLButtonElement>('[data-testid="git-group-other"]')!.click())
+  expect(host.querySelector('[aria-label="Open the folder app"]')).not.toBeNull()
+  expect(localStorage.getItem('test.git-chat:others')).toContain('open')
   // #5378: another chat's worktree says which chat made it.
-  expect(text).toContain('made by Docs helper')
+  expect(host.textContent).toContain('made by Docs helper')
   act(() => root.unmount())
 })
