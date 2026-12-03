@@ -485,7 +485,8 @@ export function FileContentViewerBody({ headerAction, source, editable = false }
                     <FileEditor
                       value={editingHere.draft}
                       filepath={editingHere.path}
-                      readOnly={editingHere.saving}
+                      // saving is unset until the first Save; undefined would fall back to the editor's read-only default.
+                      readOnly={editingHere.saving === true}
                       onChange={draft => { const current = useWorkspaceStore.getState().fileDrafts[editingHere.path]; if (current) setFileDraft(editingHere.path, { ...current, draft }) }}
                       height="100%"
                     />
