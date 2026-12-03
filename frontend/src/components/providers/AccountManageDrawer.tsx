@@ -581,7 +581,7 @@ export default function AccountManageDrawer({
   )
   const showPeopleTab = canManage && !effectiveOnThisMac && (
     (effectiveIsServer && effectiveRecord.availability_editable) ||
-    (!effectiveIsServer && effectiveRecord.auth_method !== 'server_login')
+    !effectiveIsServer
   )
   const tabs: { id: DrawerTab; label: string }[] = [
     { id: 'overview', label: 'Overview' },

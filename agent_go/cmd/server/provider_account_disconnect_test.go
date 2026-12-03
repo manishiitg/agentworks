@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
@@ -160,5 +161,128 @@ func TestPromoteServerLoginToCompany(t *testing.T) {
 		if r.ID == rec.ID {
 			t.Fatal("personal server_login record still exists after promote")
 		}
+	}
+}
+
+// Issue #5477: personal server_login accounts can be shared with chosen people,
+// and the ai_accounts tool lets owners share their accounts and admins promote
+// a personal server login to company and assign users.
+func TestAIAccountsToolShareAndPromote(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	env := newProviderAccountsEnv(t, "")
+
+	callTool := func(user string, args map[string]any) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/api/external/v1/call", nil)
+		req = req.WithContext(context.WithValue(req.Context(), UserContextKey, &UserClaims{UserID: user, Username: user}))
+		w := httptest.NewRecorder()
+		env.api.externalProviderAccountsCall(w, req, args)
+		return w
+	}
+
+	// 1. Regular user Alice shares her personal server_login with Bob.
+	aliceRec, err := ensureServerLoginAccount(context.Background(), "alice", "codex-cli")
+	if err != nil {
+		t.Fatalf("ensureServerLoginAccount alice: %v", err)
+	}
+	w := callTool("alice", map[string]any{
+		"action":     "share",
+		"account_id": aliceRec.ID,
+		"access":     "people",
+		"users":      []any{"bob"},
+	})
+	if w.Code != http.StatusOK {
+		t.Fatalf("alice share personal server_login: got %d, want 200 (%s)", w.Code, w.Body.String())
+	}
+
+	// Bob sees Alice's shared server_login as usable.
+	w = callTool("bob", map[string]any{"action": "list"})
+	if w.Code != http.StatusOK {
+		t.Fatalf("bob list: got %d (%s)", w.Code, w.Body.String())
+	}
+	var listResp struct {
+		Accounts []map[string]any `json:"accounts"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &listResp); err != nil {
+		t.Fatalf("decode bob list: %v", err)
+	}
+	foundShared := false
+	for _, a := range listResp.Accounts {
+		if a["id"] == aliceRec.ID && a["whose"] == "shared_with_you" && a["can_use"] == true {
+			foundShared = true
+		}
+	}
+	if !foundShared {
+		t.Fatalf("bob did not see alice's shared server_login as usable: %+v", listResp.Accounts)
+	}
+
+	// Bob cannot change Alice's account sharing.
+	w = callTool("bob", map[string]any{
+		"action":     "share",
+		"account_id": aliceRec.ID,
+		"access":     "private",
+	})
+	if w.Code < 400 {
+		t.Fatalf("bob share alice's account: got %d, want 4xx", w.Code)
+	}
+
+	// Credential replacement on server_login is still refused with 400.
+	w = env.do(t, env.api.handleProviderConnection, http.MethodPatch, "/api/provider-connections/"+aliceRec.ID, "alice", map[string]any{"credential": "sk-bad"}, map[string]string{"connectionID": aliceRec.ID})
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("server_login credential patch: got %d, want 400", w.Code)
+	}
+
+	// Non-admin cannot promote or share a company account.
+	w = callTool("alice", map[string]any{"action": "promote_to_company", "account_id": aliceRec.ID})
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("non-admin promote_to_company: got %d, want 403 (%s)", w.Code, w.Body.String())
+	}
+	w = callTool("alice", map[string]any{"action": "share", "account_id": "global:codex-cli", "access": "all"})
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("non-admin share global:codex-cli: got %d, want 403 (%s)", w.Code, w.Body.String())
+	}
+
+	// 2. Admin promotes own server_login to company and assigns Bob.
+	adminRec, err := ensureServerLoginAccount(context.Background(), "admin", "codex-cli")
+	if err != nil {
+		t.Fatalf("ensureServerLoginAccount admin: %v", err)
+	}
+	personalDir, err := modelProxyFor("admin").dir()
+	if err != nil {
+		t.Fatalf("personal proxy dir: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(personalDir, "auth", "codex-admin@example.com.json"), []byte(`{"type":"codex","email":"admin@example.com","access_token":"tok","refresh_token":"ref"}`), 0o600); err != nil {
+		t.Fatalf("write admin login: %v", err)
+	}
+	w = callTool("admin", map[string]any{"action": "promote_to_company", "account_id": adminRec.ID})
+	if w.Code != http.StatusOK {
+		t.Fatalf("admin promote_to_company: got %d, want 200 (%s)", w.Code, w.Body.String())
+	}
+	w = callTool("admin", map[string]any{
+		"action":     "share",
+		"account_id": "global:codex-cli",
+		"access":     "people",
+		"users":      []any{"bob"},
+	})
+	if w.Code != http.StatusOK {
+		t.Fatalf("admin share global:codex-cli: got %d, want 200 (%s)", w.Code, w.Body.String())
+	}
+	w = callTool("admin", map[string]any{"action": "list"})
+	if w.Code != http.StatusOK {
+		t.Fatalf("admin list: got %d (%s)", w.Code, w.Body.String())
+	}
+	listResp.Accounts = nil
+	if err := json.Unmarshal(w.Body.Bytes(), &listResp); err != nil {
+		t.Fatalf("decode admin list: %v", err)
+	}
+	foundCompany := false
+	for _, a := range listResp.Accounts {
+		if a["id"] == "global:codex-cli" && a["access"] == "people" {
+			if users, ok := a["shared_with_users"].([]any); ok && len(users) == 1 && users[0] == "bob" {
+				foundCompany = true
+			}
+		}
+	}
+	if !foundCompany {
+		t.Fatalf("admin list missing global:codex-cli with access=people for bob: %+v", listResp.Accounts)
 	}
 }

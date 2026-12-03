@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -19,17 +20,23 @@ const providerAccountsTool = "ai_accounts"
 
 func providerAccountsToolDefinition(add func(string, string, bool, bool, map[string]any, ...string)) {
 	add(providerAccountsTool, "Your AI accounts (Claude, Codex, Cursor, Muse, Pi and the others), as on the AI accounts screen. "+
-		"list: every account you can see, with whose it is, how it signs in, whether it is set up, who it is signed in as, its health (Ready, Sign-in needed, Limit reached), and (on the Mac app) your connected servers. "+
+		"list: every account you can see, with whose it is, how it signs in, whether it is set up, who it is signed in as, its health, current access/sharing, paused state, and (on the Mac app) your connected servers. Pass server on Mac to inspect a connected server's accounts directly. "+
+		"targets: list people (users) you can share an account with (on Mac, forwards to the connected server). "+
 		"status: run the account's free sign-in check now (verify=true also sends one small model request; managers only). "+
 		"sign_in: start the sign-in; returns a link (and code) for the person to approve in their browser. "+
 		"sign_out: sign the account's program out; the account stays. remove: delete one of your own accounts. "+
-		"add_on_server (Mac app): add one of your accounts on this Mac to your private accounts on a connected server; a key is copied, a browser login needs one sign-in there (the returned link). "+
+		"add_on_server (Mac app): add one of your accounts on this Mac to your accounts on a connected server; a key is copied, a browser login needs one sign-in there (the returned link). "+
 		"move_to_server (Mac app, Codex browser login): move the login to your server so the Mac and your online agents share one login. "+
-		"You can change only your own accounts; the company (server) accounts need an administrator. Use the account id from list.", true, false, map[string]any{
-		"action":     map[string]any{"type": "string", "enum": []any{"list", "status", "sign_in", "sign_out", "remove", "add_on_server", "move_to_server"}},
-		"account_id": externalString("Account id from list; required except for list."),
-		"server":     externalString("add_on_server/move_to_server: server id from list (servers); optional when only one is connected."),
+		"promote_to_company (admin only): promote your own personal server login to the server's company account (global:<provider>) so it can be shared with chosen people or everyone. "+
+		"share: set who may use an account (your own personal account, including a personal server login, or a company account if you are an admin) and optionally pause/resume it. "+
+		"Use account_id from list and user IDs from targets.", true, false, map[string]any{
+		"action":     map[string]any{"type": "string", "enum": []any{"list", "targets", "status", "sign_in", "sign_out", "remove", "add_on_server", "move_to_server", "share", "promote_to_company"}},
+		"account_id": externalString("Account id from list; required except for list and targets."),
+		"server":     externalString("Connected server id or name from list (servers). On Mac: destination for add_on_server/move_to_server, or target server for list/targets/share/promote_to_company/status/sign_in/sign_out/remove."),
 		"verify":     map[string]any{"type": "boolean", "description": "status: also send one small model request to prove the login works."},
+		"access":     map[string]any{"type": "string", "enum": []any{"private", "people", "all"}, "description": "share: private (only you on personal accounts, admins only on company accounts), people (chosen users), or all (everyone, company accounts only)."},
+		"users":      map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "share: user IDs from targets when access is people."},
+		"paused":     map[string]any{"type": "boolean", "description": "share: pause (true) or resume (false) the account."},
 	}, "action")
 }
 
@@ -50,14 +57,23 @@ func (api *StreamingAPI) externalProviderAccountsCall(w http.ResponseWriter, r *
 	}
 	action := externalArg(args, "action")
 	id := strings.TrimSpace(externalArg(args, "account_id"))
-	if action != "list" && action != "status" && claims.AccessToken != nil && !claims.AccessToken.Allows("crews:write") {
+	if action != "list" && action != "targets" && action != "status" && claims.AccessToken != nil && !claims.AccessToken.Allows("crews:write") {
 		externalError(w, http.StatusForbidden, "forbidden", "This connection can look at AI accounts but not change them. Use AI accounts in Settings.")
 		return
 	}
-	if action != "list" && id == "" {
+	if action != "list" && action != "targets" && id == "" {
 		externalError(w, http.StatusBadRequest, "invalid_arguments", "Give account_id from ai_accounts action=list.")
 		return
 	}
+
+	// On the Mac app, forward server-targeted calls to the connected server's own ai_accounts tool so the server
+	// enforces authoritative ownership and admin rules.
+	if desktopBootstrapHost != "" && action != "add_on_server" && action != "move_to_server" {
+		if handled := api.maybeForwardProviderAccountsToServer(w, r, claims, action, id, args); handled {
+			return
+		}
+	}
+
 	vars := map[string]string{"connectionID": id}
 	path := "/api/provider-connections/" + url.PathEscape(id)
 	var status int
@@ -66,6 +82,8 @@ func (api *StreamingAPI) externalProviderAccountsCall(w http.ResponseWriter, r *
 	case "list":
 		api.providerAccountsList(w, r)
 		return
+	case "targets":
+		status, body = api.providerAccountsForward(r, http.MethodGet, "/api/provider-connections/share-targets", nil, nil, api.handleProviderShareTargets)
 	case "status":
 		verify := ""
 		if v, _ := args["verify"].(bool); v {
@@ -88,6 +106,11 @@ func (api *StreamingAPI) externalProviderAccountsCall(w http.ResponseWriter, r *
 		status, body = api.providerAccountsForward(r, http.MethodPost, path+"/sign-out", vars, nil, api.handleProviderAccountSignOut)
 	case "remove":
 		status, body = api.providerAccountsForward(r, http.MethodDelete, path, vars, nil, api.handleProviderConnection)
+	case "share":
+		api.providerAccountsShare(w, r, claims, id, path, vars, args)
+		return
+	case "promote_to_company":
+		status, body = api.providerAccountsForward(r, http.MethodPost, path+"/promote-to-company", vars, nil, api.handlePromoteServerLoginToCompany)
 	case "add_on_server", "move_to_server":
 		server, err := providerAccountsServer(claims.UserID, externalArg(args, "server"))
 		if err != nil {
@@ -102,7 +125,7 @@ func (api *StreamingAPI) externalProviderAccountsCall(w http.ResponseWriter, r *
 			api.copyProviderAccountToServer(w, r, server)
 		})
 	default:
-		externalError(w, http.StatusBadRequest, "invalid_arguments", "Use list, status, sign_in, sign_out, remove, add_on_server or move_to_server.")
+		externalError(w, http.StatusBadRequest, "invalid_arguments", "Use list, targets, status, sign_in, sign_out, remove, add_on_server, move_to_server, share or promote_to_company.")
 		return
 	}
 	if status >= 300 {
@@ -111,6 +134,197 @@ func (api *StreamingAPI) externalProviderAccountsCall(w http.ResponseWriter, r *
 	}
 	w.Header().Set("Content-Type", "application/json")
 	_, _ = w.Write([]byte(body))
+}
+
+// providerAccountsShare applies sharing/availability and optional paused state to either a company account
+// (global:<provider>) or a user-owned account (API key, CLI login, or personal server_login).
+func (api *StreamingAPI) providerAccountsShare(w http.ResponseWriter, r *http.Request, claims *UserClaims, id, path string, vars map[string]string, args map[string]any) {
+	access := strings.TrimSpace(externalArg(args, "access"))
+	users := providerAccountsStringSlice(args["users"])
+	paused, hasPaused := args["paused"].(bool)
+	if access == "" && !hasPaused {
+		externalError(w, http.StatusBadRequest, "invalid_arguments", "Give access (private, people, or all) and/or paused (true or false).")
+		return
+	}
+	payload := map[string]any{}
+	if strings.HasPrefix(id, "global:") {
+		switch access {
+		case "":
+		case "all":
+			payload["available_to"] = "all"
+		case "private":
+			payload["available_to"] = "admins"
+		case "people":
+			if len(users) == 0 {
+				externalError(w, http.StatusBadRequest, "invalid_arguments", "Give users (user IDs from ai_accounts action=targets) when access is people.")
+				return
+			}
+			payload["available_to"] = map[string]any{"users": users}
+		default:
+			externalError(w, http.StatusBadRequest, "invalid_arguments", "access must be private, people, or all.")
+			return
+		}
+	} else {
+		switch access {
+		case "":
+		case "private":
+			payload["sharing"] = ProviderConnectionSharing{Mode: providerSharingPrivate}
+		case "people":
+			if len(users) == 0 {
+				externalError(w, http.StatusBadRequest, "invalid_arguments", "Give users (user IDs from ai_accounts action=targets) when access is people.")
+				return
+			}
+			payload["sharing"] = ProviderConnectionSharing{Mode: providerSharingShared, Users: users}
+		case "all":
+			externalError(w, http.StatusBadRequest, "invalid_arguments", "Personal accounts can be shared with chosen people (access=people with users), not everyone. To share with everyone, an admin can promote it to a company account first.")
+			return
+		default:
+			externalError(w, http.StatusBadRequest, "invalid_arguments", "access must be private or people for a personal account.")
+			return
+		}
+	}
+	if hasPaused {
+		payload["paused"] = paused
+	}
+	status, body := api.providerAccountsForward(r, http.MethodPatch, path, vars, payload, api.handleProviderConnection)
+	if status >= 300 {
+		log.Printf("[PROVIDER_ACCOUNT] event=tool_share_refused actor=%s account=%s access=%s users=%d status=%d", claims.UserID, id, access, len(users), status)
+		externalError(w, status, "refused", laptopActionErrorText(body))
+		return
+	}
+	log.Printf("[PROVIDER_ACCOUNT] event=tool_share actor=%s account=%s access=%s users=%d paused_set=%v", claims.UserID, id, access, len(users), hasPaused)
+	result := map[string]any{"ok": true, "account_id": id}
+	if access != "" {
+		result["access"] = access
+	}
+	if len(users) > 0 {
+		result["users"] = users
+	}
+	if hasPaused {
+		result["paused"] = paused
+	}
+	externalJSON(w, result)
+}
+
+// maybeForwardProviderAccountsToServer routes Mac app ai_accounts calls to a connected server when server is named,
+// when action=targets (which only exists on a server), or when account_id refers to a server-synced account mirror.
+func (api *StreamingAPI) maybeForwardProviderAccountsToServer(w http.ResponseWriter, r *http.Request, claims *UserClaims, action, id string, args map[string]any) bool {
+	namedServer := strings.TrimSpace(externalArg(args, "server"))
+	var conn *desktopConnection
+	remoteID := id
+
+	if namedServer != "" {
+		c, err := providerAccountsDesktopConnection(claims.UserID, namedServer)
+		if err != nil {
+			externalError(w, http.StatusBadRequest, "invalid_arguments", err.Error())
+			return true
+		}
+		conn = &c
+	} else if action == "targets" {
+		c, err := providerAccountsDesktopConnection(claims.UserID, "")
+		if err != nil {
+			externalError(w, http.StatusBadRequest, "invalid_arguments", err.Error())
+			return true
+		}
+		conn = &c
+	} else if id != "" && (action == "share" || action == "promote_to_company" || action == "status" || action == "sign_out") {
+		if view, ok := api.findMacSyncedAccountView(r.Context(), claims.UserID, currentUserIsAdmin(r), id); ok {
+			c, err := providerAccountsDesktopConnection(claims.UserID, view.ViaConnection)
+			if err != nil {
+				externalError(w, http.StatusBadRequest, "invalid_arguments", err.Error())
+				return true
+			}
+			conn = &c
+			if view.Relation == "server" {
+				remoteID = "global:" + view.Provider
+			} else if view.OwnOnServer || view.AuthMethod == providerAuthServerLogin {
+				resolved, err := resolveRemoteOwnServerLoginID(r.Context(), claims.UserID, c, view.Provider)
+				if err != nil {
+					externalError(w, http.StatusBadGateway, "unavailable", err.Error())
+					return true
+				}
+				remoteID = resolved
+			}
+		}
+	}
+	if conn == nil {
+		return false
+	}
+
+	forwarded := map[string]any{}
+	for k, v := range args {
+		if k == "server" {
+			continue
+		}
+		forwarded[k] = v
+	}
+	if remoteID != "" {
+		forwarded["account_id"] = remoteID
+	}
+	result, err := callServerTool(r.Context(), claims.UserID, *conn, providerAccountsTool, forwarded)
+	if err != nil {
+		externalError(w, http.StatusBadGateway, "refused", err.Error())
+		return true
+	}
+	if action == "promote_to_company" || action == "share" || action == "sign_out" || action == "remove" {
+		forgetCompanySync(claims.UserID)
+	}
+	externalJSON(w, result)
+	return true
+}
+
+func (api *StreamingAPI) findMacSyncedAccountView(ctx context.Context, userID string, admin bool, id string) (providerAccountView, bool) {
+	views, err := api.listProviderAccountViews(ctx, userID, admin, providerAccountScope{Principal: userID})
+	if err != nil {
+		return providerAccountView{}, false
+	}
+	for _, v := range views {
+		if v.ID == id && v.ViaConnection != "" {
+			return v, true
+		}
+	}
+	return providerAccountView{}, false
+}
+
+func resolveRemoteOwnServerLoginID(ctx context.Context, owner string, conn desktopConnection, provider string) (string, error) {
+	views, status, err := remoteAccountViews(ctx, owner, conn)
+	if err != nil {
+		return "", fmt.Errorf("%s could not be reached; try again", conn.Name)
+	}
+	if status != http.StatusOK {
+		return "", fmt.Errorf("%s refused account lookup (HTTP %d)", conn.Name, status)
+	}
+	for _, v := range views {
+		if v.Relation == "own" && v.AuthMethod == providerAuthServerLogin && v.Provider == provider {
+			return v.ID, nil
+		}
+	}
+	return "", fmt.Errorf("could not find your %s server login on %s; pass server=%s and the account_id from ai_accounts action=list server=%s", providerAccountProductName(provider), conn.Name, conn.ID, conn.ID)
+}
+
+func providerAccountsStringSlice(raw any) []string {
+	switch v := raw.(type) {
+	case []string:
+		out := make([]string, 0, len(v))
+		for _, item := range v {
+			if s := strings.TrimSpace(item); s != "" {
+				out = append(out, s)
+			}
+		}
+		return out
+	case []any:
+		out := make([]string, 0, len(v))
+		for _, item := range v {
+			if s, ok := item.(string); ok {
+				if trimmed := strings.TrimSpace(s); trimmed != "" {
+					out = append(out, trimmed)
+				}
+			}
+		}
+		return out
+	default:
+		return nil
+	}
 }
 
 // providerAccountsForward runs one AI accounts handler as the caller, keeping any query string.
@@ -126,26 +340,38 @@ func (api *StreamingAPI) providerAccountsForward(r *http.Request, method, target
 	return status, body
 }
 
-// providerAccountsServer picks the connected server for add/move: the one named, or the only one.
-func providerAccountsServer(owner, named string) (string, error) {
+// providerAccountsDesktopConnection picks a connected server by id or name, or the only connected server when unnamed.
+func providerAccountsDesktopConnection(owner, named string) (desktopConnection, error) {
 	if desktopBootstrapHost == "" {
-		return "", fmt.Errorf("Only the Mac app adds or moves an account to a server. On the server, add the account in AI accounts there.")
+		return desktopConnection{}, fmt.Errorf("Only the Mac app connects to another server. On the server, omit server.")
 	}
 	desktopConnectionsMu.Lock()
 	connections, err := readDesktopConnections(owner)
 	desktopConnectionsMu.Unlock()
 	if err != nil || len(connections) == 0 {
-		return "", fmt.Errorf("This Mac is not connected to a server yet. Connect one in Settings, then try again.")
+		return desktopConnection{}, fmt.Errorf("This Mac is not connected to a server yet. Connect one in Settings, then try again.")
 	}
 	for _, c := range connections {
 		if c.ID == named || strings.EqualFold(c.Name, named) {
-			return c.ID, nil
+			return c, nil
 		}
 	}
 	if named == "" && len(connections) == 1 {
-		return connections[0].ID, nil
+		return connections[0], nil
 	}
-	return "", fmt.Errorf("Choose a server: give server as one of the ids in ai_accounts action=list (servers).")
+	return desktopConnection{}, fmt.Errorf("Choose a server: give server as one of the ids in ai_accounts action=list (servers).")
+}
+
+// providerAccountsServer picks the connected server id for add/move: the one named, or the only one.
+func providerAccountsServer(owner, named string) (string, error) {
+	if desktopBootstrapHost == "" {
+		return "", fmt.Errorf("Only the Mac app adds or moves an account to a server. On the server, add the account in AI accounts there.")
+	}
+	c, err := providerAccountsDesktopConnection(owner, named)
+	if err != nil {
+		return "", err
+	}
+	return c.ID, nil
 }
 
 // providerAccountsList is the screen's list in plain fields, plus which accounts need a new sign-in and, on the Mac
@@ -187,6 +413,36 @@ func (api *StreamingAPI) providerAccountsList(w http.ResponseWriter, r *http.Req
 		}
 		if v.OwnOnServer {
 			row["own_login_on_server"] = true
+		}
+		if v.Paused {
+			row["paused"] = true
+		}
+		if v.Availability != nil {
+			switch {
+			case v.Availability.AvailableTo.All:
+				row["access"] = "all"
+			case len(v.Availability.AvailableTo.Users) > 0:
+				row["access"] = "people"
+				row["shared_with_users"] = v.Availability.AvailableTo.Users
+			default:
+				row["access"] = "admins_only"
+			}
+			if v.Availability.Pinned {
+				row["access_pinned"] = true
+			}
+		} else if v.Sharing != nil && v.Sharing.Mode == providerSharingShared {
+			row["access"] = "people"
+			if len(v.Sharing.Users) > 0 {
+				row["shared_with_users"] = v.Sharing.Users
+			}
+			if len(v.Sharing.Crews) > 0 {
+				row["shared_with_crews"] = v.Sharing.Crews
+			}
+			if len(v.Sharing.Workflows) > 0 {
+				row["shared_with_workflows"] = v.Sharing.Workflows
+			}
+		} else if v.Relation == "own" {
+			row["access"] = "private"
 		}
 		if h, ok := health[v.ID]; ok {
 			row["health"] = h.Status
