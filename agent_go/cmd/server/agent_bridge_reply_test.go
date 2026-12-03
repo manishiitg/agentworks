@@ -125,10 +125,19 @@ func bridgeAppRecipientRepliesInOriginalThread(t *testing.T, localOnly bool) {
 	if err != nil || !identity.GeneratedName {
 		t.Fatal("import lost its generated-name marker")
 	}
+	// #5544 (owner, 3 Dec): imported/generated-name tabs remain listed in Bridge discovery with crew_name
+	// without creating hosted registrations on read.
+	importedListed := false
 	for _, row := range directory["agents"].([]map[string]interface{}) {
 		if row["target"] == bridgeChatAddress("owner", "work", "beta", records[0].ConversationKey) {
-			t.Fatal("generated imported name listed as explicit")
+			importedListed = true
+			if stringField(row["crew_name"]) == "" {
+				t.Fatalf("imported tab missing crew_name: %v", row)
+			}
 		}
+	}
+	if !importedListed {
+		t.Fatal("generated imported name missing from Bridge discovery")
 	}
 	if err := setCodeTabName(context.WithValue(ctx, generatedCallerTabNameKey{}, true), "owner", records[0].ConversationKey, "Claude Code (example)", "work"); err != nil {
 		t.Fatal(err)
@@ -283,10 +292,8 @@ func bridgeAppRecipientRepliesInOriginalThread(t *testing.T, localOnly bool) {
 		if contacts != 1 {
 			t.Fatalf("canonical hosted binding listed %d times", contacts)
 		}
-		// #2980 live regression: a Main's identity can still contain a login
-		// or Crew name, although its displayed name is Main. Both the saved
-		// registration and the read-only tab projection must hide it, while
-		// its exact address and authenticated owner view keep working.
+		// #5544 (owner, 3 Dec): a project's default agent stays listed once (not duplicated across saved
+		// registration and tab projection), keeps exact-address admission, and reports online only when viewed.
 		env.mock.mu.Lock()
 		var manifest map[string]any
 		manifestErr := json.Unmarshal([]byte(env.mock.files[root+"/product.json"]), &manifest)
@@ -300,35 +307,37 @@ func bridgeAppRecipientRepliesInOriginalThread(t *testing.T, localOnly bool) {
 		if manifestErr != nil {
 			t.Fatal(manifestErr)
 		}
-		checkMain := func(want int) {
+		checkMain := func(wantCount int, wantOnline bool) {
 			t.Helper()
 			out, err := listAgentDirectory(ctx, &UserClaims{UserID: "owner"}, env.api)
 			if err != nil {
 				t.Fatal(err)
 			}
 			count := 0
+			online := false
 			for _, row := range out["agents"].([]map[string]any) {
 				if row["agent_id"] == named.ID {
 					count++
+					online, _ = row["online"].(bool)
 				}
 			}
-			if count != want {
-				t.Fatalf("Main registration listed %d times, want %d", count, want)
+			if count != wantCount || online != wantOnline {
+				t.Fatalf("default agent count=%d online=%v, want count=%d online=%v", count, online, wantCount, wantOnline)
 			}
 		}
 		for _, savedName := range []string{"owner-login", "Example Crew"} {
 			if _, err := defaultProductConversationRegistryStore().setAgentIdentity(ctx, "owner", "work", records[1].ConversationKey, &savedName, nil, "owner"); err != nil {
 				t.Fatal(err)
 			}
-			checkMain(0)
+			checkMain(1, false)
 		}
 		if _, err := env.api.resolveBridgeMessageAgent(ctx, &UserClaims{UserID: "owner"}, "agent:owner/prior-hosted-alias", ""); err != nil {
 			t.Fatalf("Main lost exact-address admission: %v", err)
 		}
 		closeMain := observeHostedChatView("owner", *named.Hosted)
-		checkMain(1)
+		checkMain(1, true)
 		closeMain()
-		checkMain(0)
+		checkMain(1, false)
 		// JSON allocates distinct binding pointers after a restart; the
 		// original source is still the same endpoint for retry dedupe.
 		encoded, err := json.Marshal(c.Endpoints[0])

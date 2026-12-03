@@ -191,8 +191,9 @@ function buildDirectoryItems(
       secondaryLabel = purpose || crewName || providerName || undefined
     }
     const matchAliases: string[] = []
-    if (section === 'team' && owner && !row.yours) {
-      matchAliases.push(owner)
+    if (section === 'team') {
+      if (owner && !row.yours) matchAliases.push(owner)
+      if (teamName) matchAliases.push(teamName)
     } else if (section === 'linked') {
       if (crewName) matchAliases.push(crewName)
       if (rawCrewName && rawCrewName !== crewName) matchAliases.push(rawCrewName)
@@ -336,9 +337,12 @@ const inFlightReferenceRefresh = new Map<string, Promise<CachedReferences | null
 async function fetchScopeReferences(
   cacheScopeKey: string,
   trimmedProjectId: string,
+  force = false,
 ): Promise<CachedReferences | null> {
-  const existing = inFlightReferenceRefresh.get(cacheScopeKey)
-  if (existing) return existing
+  if (!force) {
+    const existing = inFlightReferenceRefresh.get(cacheScopeKey)
+    if (existing) return existing
+  }
 
   const promise = (async (): Promise<CachedReferences | null> => {
     const projectsPromise = loadProductProjects(WORK_PROJECTS_ROOT, WORK_PROFILE_ID, { includeOwnSharedProjects: true })
@@ -401,7 +405,9 @@ async function fetchScopeReferences(
     referenceCacheByScope.set(cacheScopeKey, entry)
     return entry
   })().finally(() => {
-    inFlightReferenceRefresh.delete(cacheScopeKey)
+    if (inFlightReferenceRefresh.get(cacheScopeKey) === promise) {
+      inFlightReferenceRefresh.delete(cacheScopeKey)
+    }
   })
 
   inFlightReferenceRefresh.set(cacheScopeKey, promise)
@@ -420,14 +426,16 @@ function buildDrilledProjectAgents(
   rows: DirectoryAgentRow[],
   project: CrewReference,
   targetProjectId: string,
+  projectIds?: string[],
 ): CrewReference[] {
+  const matchIds = new Set<string>([targetProjectId, ...(projectIds || [])].map(id => (id || '').trim()).filter(Boolean))
   const out: CrewReference[] = []
   const seenTargets = new Set<string>()
   for (const row of rows) {
     const rowKind = (row.kind || '').trim()
     if (rowKind === 'crew' || rowKind === 'goal' || rowKind === 'relay' || rowKind === 'crew_agent') continue
     if (row.hidden === true) continue
-    if (row.crew_id !== targetProjectId && row.team_project_id !== targetProjectId) continue
+    if (!matchIds.has((row.crew_id || '').trim()) && !matchIds.has((row.team_project_id || '').trim())) continue
 
     const target = (row.target || row.id || '').trim()
     if (!target) continue
@@ -564,7 +572,7 @@ export function CrewReferencePicker({
     let cancelled = false
     const identity = captureChatIdentity()
 
-    void fetchScopeReferences(cacheScopeKey, trimmedProjectId).then(entry => {
+    void fetchScopeReferences(cacheScopeKey, trimmedProjectId, true).then(entry => {
       if (cancelled || !isChatIdentityCurrent(identity)) return
       if (!entry) {
         if (!cached) {
@@ -650,7 +658,7 @@ export function CrewReferencePicker({
     let cancelled = false
     const identity = captureChatIdentity()
     void api
-      .get<{ agents?: DirectoryAgentRow[] }>('/api/agent-directory', {
+      .get<{ agents?: DirectoryAgentRow[]; this_project_ids?: string[] }>('/api/agent-directory', {
         skipSessionContext: true,
         params: { view: 'message', crew: effectiveDrillProjectId },
       })
@@ -660,6 +668,7 @@ export function CrewReferencePicker({
           res.data?.agents || [],
           effectiveDrillProject,
           effectiveDrillProjectId,
+          res.data?.this_project_ids,
         )
         const ready: CachedProjectAgents = { status: 'ready', agents }
         projectAgentsCache.set(cacheKey, ready)

@@ -8,9 +8,11 @@ import (
 	"log"
 	"net/http"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/gorilla/mux"
+	"github.com/manishiitg/coding-agent-loop/workspace/crewroot"
 )
 
 type crewLinkedProjectItem struct {
@@ -560,8 +562,28 @@ func linkedProjectAgentsFromManifestMap(manifest map[string]any) map[string][]st
 	return out
 }
 
-func directoryRowMatchesProject(row map[string]interface{}, projectID string) bool {
+// crewProjectMatchIDs returns projectID plus any paired Team/server copy ID and joined Team IDs so Mac project
+// drill-down and turn-ref admission match Team agents whose team_project_id is the server Team ID (#5544).
+func crewProjectMatchIDs(projectID string) []string {
+	projectID = strings.TrimSpace(projectID)
 	if projectID == "" {
+		return nil
+	}
+	ids := []string{projectID}
+	if pair, err := crewroot.ReadSync(projectID); err == nil && pair != nil && pair.PeerProjectID != "" && !slices.Contains(ids, pair.PeerProjectID) {
+		ids = append(ids, pair.PeerProjectID)
+	}
+	for _, t := range crewTeamsJoinedBy(projectID) {
+		if t.ProjectID != "" && !slices.Contains(ids, t.ProjectID) {
+			ids = append(ids, t.ProjectID)
+		}
+	}
+	return ids
+}
+
+func directoryRowMatchesProject(row map[string]interface{}, projectID string) bool {
+	ids := crewProjectMatchIDs(projectID)
+	if len(ids) == 0 {
 		return false
 	}
 	kind := stringField(row["kind"])
@@ -574,7 +596,7 @@ func directoryRowMatchesProject(row map[string]interface{}, projectID string) bo
 	if firstNonEmptyTrimmed(stringField(row["target"]), stringField(row["id"])) == "" {
 		return false
 	}
-	return stringField(row["crew_id"]) == projectID || stringField(row["team_project_id"]) == projectID
+	return slices.Contains(ids, stringField(row["crew_id"])) || slices.Contains(ids, stringField(row["team_project_id"]))
 }
 
 func directoryRowMatchesAnyAgentID(row map[string]interface{}, allow map[string]bool) bool {

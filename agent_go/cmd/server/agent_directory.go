@@ -259,7 +259,7 @@ func listAgentDirectory(ctx context.Context, claims *UserClaims, apis ...*Stream
 						if online {
 							presence, mode = "Wakes now", "live"
 						}
-						outRows = append(outRows, map[string]interface{}{"kind": "connected_agent", "id": address, "target": address, "agent_id": registered.ID, "owner_id": tab.OwnerID, "chat_id": record.ConversationKey, "crew_id": record.ResourceID, "name": crewDirectoryChatName(tab), "purpose": tab.Identity.Purpose, "examples": tab.Identity.Examples, "yours": true, "online": online, "presence": presence, "delivery_mode": mode, "reach": "Reply in the returned inbox_id"})
+						outRows = append(outRows, map[string]interface{}{"kind": "connected_agent", "id": address, "target": address, "agent_id": registered.ID, "owner_id": tab.OwnerID, "chat_id": record.ConversationKey, "crew_id": record.ResourceID, "crew_name": name, "name": crewDirectoryChatName(tab), "purpose": tab.Identity.Purpose, "examples": tab.Identity.Examples, "yours": true, "online": online, "presence": presence, "delivery_mode": mode, "reach": "Reply in the returned inbox_id"})
 					} else {
 						hostedHidden++
 					}
@@ -475,6 +475,7 @@ func listAgentDirectory(ctx context.Context, claims *UserClaims, apis ...*Stream
 	}
 	if thisCrew != "" {
 		out["this_crew"] = thisCrew
+		out["this_project_ids"] = crewProjectMatchIDs(thisCrew)
 	}
 	return out, nil
 }

@@ -152,14 +152,15 @@ func TestHandleAgentDirectoryScopesCrewOnHostedServer(t *testing.T) {
 		t.Fatalf("owner GET /api/agent-directory?crew=beta-crew status = %d body=%s", rec.Code, rec.Body.String())
 	}
 	var resp struct {
-		ThisCrew string           `json:"this_crew"`
-		Agents   []map[string]any `json:"agents"`
+		ThisCrew       string           `json:"this_crew"`
+		ThisProjectIDs []string         `json:"this_project_ids"`
+		Agents         []map[string]any `json:"agents"`
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
 		t.Fatalf("decode response: %v", err)
 	}
-	if resp.ThisCrew != "beta-crew" {
-		t.Fatalf("this_crew = %q, want beta-crew", resp.ThisCrew)
+	if resp.ThisCrew != "beta-crew" || len(resp.ThisProjectIDs) == 0 || resp.ThisProjectIDs[0] != "beta-crew" {
+		t.Fatalf("this_crew = %q this_project_ids = %v, want beta-crew", resp.ThisCrew, resp.ThisProjectIDs)
 	}
 	sawBeta, sawAlpha := false, false
 	for _, row := range resp.Agents {
