@@ -339,13 +339,20 @@ type Engine struct {
 	Run      Runner
 	Dispatch Dispatcher
 	locks    keyedlock.Map
+	polls    keyedlock.Map
 	workers  sync.Map
 }
 
-// lock returns a fresh hold on key's lock (one Lock or TryLock, one Unlock);
+// lock returns a fresh hold on key's ledger lock (one Lock or TryLock, one Unlock);
 // a Watcher's key is forgotten once nothing holds it.
 func (e *Engine) lock(key string) *keyedlock.Locker {
 	return e.locks.Get(key)
+}
+
+// pollLock serializes concurrent Poll calls per key without blocking Read or
+// Drain while e.Run executes external checks (e.g. GitHub API or scripts).
+func (e *Engine) pollLock(key string) *keyedlock.Locker {
+	return e.polls.Get(key)
 }
 func pending(s string) bool { return s == "seen" || s == "dispatching" }
 func Pending(l Ledger) int {
@@ -397,14 +404,20 @@ func Parse(raw []byte) (Output, error) {
 }
 
 // Poll atomically records every new event and its cursor in one durable write.
-// It never dispatches while holding the poll lock and never advances on failure.
+// It never dispatches while holding the poll lock, never holds the ledger lock
+// across e.Run (so Read and Drain stay non-blocking during external checks),
+// and never advances on failure.
 func (e *Engine) Poll(ctx context.Context, key string, c Config, now time.Time) (int, error) {
-	m := e.lock(key)
-	if !m.TryLock() {
+	poll := e.pollLock(key)
+	if !poll.TryLock() {
 		return 0, ErrChecking
 	}
-	defer m.Unlock()
+	defer poll.Unlock()
+
+	m := e.lock(key)
+	m.Lock()
 	l, err := e.Store.Load(ctx, key)
+	m.Unlock()
 	if err != nil {
 		return 0, err
 	}
@@ -416,13 +429,30 @@ func (e *Engine) Poll(ctx context.Context, key string, c Config, now time.Time) 
 	if Pending(l) >= MaxPending {
 		return 0, ErrBacklog
 	}
-	raw, err := e.Run(ctx, c, l.State)
+	state := append(json.RawMessage(nil), l.State...)
+
+	raw, err := e.Run(ctx, c, state)
 	if err != nil {
 		return 0, err
 	}
 	o, err := Parse(raw)
 	if err != nil {
 		return 0, err
+	}
+
+	m.Lock()
+	defer m.Unlock()
+	// Reload under the ledger lock so concurrent Drain updates (dispatched rows,
+	// OnceCompletedAt, CompletedAt) made while e.Run executed are preserved.
+	l, err = e.Store.Load(ctx, key)
+	if err != nil {
+		return 0, err
+	}
+	if l.Done || c.Once && l.OnceEventID != "" {
+		return 0, nil
+	}
+	if Pending(l) >= MaxPending {
+		return 0, ErrBacklog
 	}
 	if l.Tombstones == nil {
 		l.Tombstones = map[string]time.Time{}

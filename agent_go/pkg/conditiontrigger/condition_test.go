@@ -367,3 +367,93 @@ func TestFeedTargetLinkMustBeHTTPS(t *testing.T) {
 		t.Error("unknown feed app was accepted")
 	}
 }
+
+// Engine.Poll must not hold the ledger lock across external Run calls: Read and
+// Drain must proceed immediately, overlapping Poll still gets ErrChecking, and
+// concurrent Drain updates must survive when Poll saves its new rows.
+func TestConditionReadDoesNotBlockDuringPollAndPreservesConcurrentDrain(t *testing.T) {
+	ctx := context.Background()
+	now := time.Now().UTC()
+	store := &diskStore{path: filepath.Join(t.TempDir(), "ledger.json")}
+	cfg := Config{Script: "watchers/check.py", SHA256: Hash("test"), Target: Target{Kind: "agent", Message: "report"}}
+
+	inRun := make(chan struct{})
+	releaseRun := make(chan struct{})
+	pollCall := 0
+	runner := func(_ context.Context, _ Config, _ json.RawMessage) ([]byte, error) {
+		pollCall++
+		if pollCall == 1 {
+			return []byte(`{"events":[{"id":"ev-1","payload":{}}],"state":{"cursor":1}}`), nil
+		}
+		close(inRun)
+		<-releaseRun
+		return []byte(`{"events":[{"id":"ev-2","payload":{}}],"state":{"cursor":2}}`), nil
+	}
+	dispatcher := func(_ context.Context, _ Config, ev Event, _ string) (string, error) {
+		return "rcpt-" + ev.ID, nil
+	}
+	e := &Engine{Store: store, Run: runner, Dispatch: dispatcher}
+
+	// Seed one pending event so Drain has real work to update while Poll #2 runs.
+	if n, err := e.Poll(ctx, "pr-watch", cfg, now); err != nil || n != 1 {
+		t.Fatalf("seed poll: n=%d err=%v", n, err)
+	}
+
+	pollDone := make(chan error, 1)
+	go func() {
+		_, err := e.Poll(ctx, "pr-watch", cfg, now.Add(time.Minute))
+		pollDone <- err
+	}()
+	<-inRun
+
+	// 1) Read must not block behind the running Poll.
+	readDone := make(chan error, 1)
+	go func() {
+		l, err := e.Read(ctx, "pr-watch")
+		if err == nil && len(l.Rows) != 1 {
+			err = fmt.Errorf("expected 1 seeded row during poll, got %d", len(l.Rows))
+		}
+		readDone <- err
+	}()
+	select {
+	case err := <-readDone:
+		if err != nil {
+			t.Fatalf("Read during Poll: %v", err)
+		}
+	case <-time.After(time.Second):
+		close(releaseRun)
+		t.Fatal("Engine.Read blocked while Engine.Poll was inside e.Run")
+	}
+
+	// 2) An overlapping Poll for the same key still returns ErrChecking.
+	if _, err := e.Poll(ctx, "pr-watch", cfg, now.Add(time.Minute)); !errors.Is(err, ErrChecking) {
+		close(releaseRun)
+		t.Fatalf("overlapping Poll err=%v, want ErrChecking", err)
+	}
+
+	// 3) Drain can dispatch ev-1 while Poll #2 is still running, and Poll #2's
+	// save must preserve ev-1's dispatched status when it finishes.
+	if err := e.Drain(ctx, "pr-watch", cfg, now.Add(time.Minute)); err != nil {
+		close(releaseRun)
+		t.Fatalf("Drain during Poll: %v", err)
+	}
+
+	close(releaseRun)
+	if err := <-pollDone; err != nil {
+		t.Fatalf("Poll #2 failed: %v", err)
+	}
+
+	final, err := e.Read(ctx, "pr-watch")
+	if err != nil {
+		t.Fatalf("final Read: %v", err)
+	}
+	if len(final.Rows) != 2 {
+		t.Fatalf("expected 2 rows after Poll+Drain, got %d: %+v", len(final.Rows), final.Rows)
+	}
+	if final.Rows[0].Event.ID != "ev-1" || final.Rows[0].Status != "dispatched" || final.Rows[0].Receipt != "rcpt-ev-1" {
+		t.Fatalf("concurrent Drain state was lost: %+v", final.Rows[0])
+	}
+	if final.Rows[1].Event.ID != "ev-2" || final.Rows[1].Status != "seen" {
+		t.Fatalf("new Poll row unexpected: %+v", final.Rows[1])
+	}
+}
