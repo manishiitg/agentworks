@@ -209,9 +209,9 @@ export const ChatTurnRail = memo(function ChatTurnRail({
             onClick={onLoadOlder}
             aria-label={loadingOlder ? 'Loading older messages' : 'Load older messages'}
             title={loadingOlder ? 'Loading older messages…' : 'Load older messages'}
-            className="mb-1 flex h-4 w-4 shrink-0 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary disabled:cursor-wait disabled:opacity-60"
+            className="mb-1 flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary disabled:cursor-wait disabled:opacity-60"
           >
-            {loadingOlder ? <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" /> : <ArrowUp className="h-3 w-3" aria-hidden="true" />}
+            {loadingOlder ? <Loader2 className="h-2.5 w-2.5 animate-spin" aria-hidden="true" /> : <ArrowUp className="h-2.5 w-2.5" aria-hidden="true" />}
           </button>
         )}
 
