@@ -328,7 +328,7 @@ func TestWorktreeScriptsMainCheckoutActionsAndLogs(t *testing.T) {
 	projectJobs := worktreeJobsForProject(project)
 	foundDev := false
 	for _, item := range projectJobs {
-		if item["name"] == "dev" && item["repo"] == "repo" && item["is_main"] == true && item["background"] == true {
+		if item.Name == "dev" && item.Repo == "repo" && item.IsMain && item.Background {
 			foundDev = true
 		}
 	}

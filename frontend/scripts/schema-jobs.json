@@ -76,5 +76,11 @@
     "kind": "api",
     "schemaPath": "../agent_go/schemas/team-subdomains.schema.json",
     "outputPath": "src/generated/team-subdomains.ts"
+  },
+  {
+    "name": "workspace-git",
+    "kind": "api",
+    "schemaPath": "../agent_go/schemas/workspace-git.schema.json",
+    "outputPath": "src/generated/workspace-git.ts"
   }
 ]

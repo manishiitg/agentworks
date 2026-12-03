@@ -36,6 +36,7 @@ const mainRepo: GitRepo = {
   branch: 'main',
   ahead: 0,
   behind: 0,
+  unpushed: 0,
   files: [],
 }
 
@@ -46,6 +47,7 @@ const worktreeA: GitRepo = {
   worktree: true,
   ahead: 0,
   behind: 0,
+  unpushed: 0,
   files: [],
 }
 
@@ -56,6 +58,7 @@ const worktreeB: GitRepo = {
   worktree: true,
   ahead: 0,
   behind: 0,
+  unpushed: 0,
   files: [],
 }
 
@@ -331,7 +334,7 @@ describe('GitReview WorktreeScripts integration', () => {
 
   it('opens discoverable Setup & actions on main checkouts and multi-repo All worktrees via toolbar button', async () => {
     vi.mocked(api.post).mockResolvedValue({ data: { file: 'none', is_main: true, repository: 'web-app' } } as never)
-    const secondMain: GitRepo = { root: 'docs-repo', branch: 'main', ahead: 0, behind: 0, files: [] }
+    const secondMain: GitRepo = { root: 'docs-repo', branch: 'main', ahead: 0, behind: 0, unpushed: 0, files: [] }
     const host = document.createElement('div')
     document.body.appendChild(host)
     const root = createRoot(host)

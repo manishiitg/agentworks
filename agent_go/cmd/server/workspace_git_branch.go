@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/manishiitg/coding-agent-loop/agent_go/internal/filesnapshots"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 )
 
 // Branch / PR review (PLAT-746-200): what the current branch adds on top of
@@ -32,38 +33,9 @@ import (
 // option-like or revision-expression input is refused before git sees it.
 var workspaceGitRefRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/-]{0,199}$`)
 
-type workspaceGitBranchFile struct {
-	Path string `json:"path"`
-	// Status is added, deleted or modified.
-	Status  string `json:"status"`
-	Added   int    `json:"added"`
-	Removed int    `json:"removed"`
-	Binary  bool   `json:"binary,omitempty"`
-}
-
-type workspaceGitPullRequest struct {
-	Number int    `json:"number"`
-	URL    string `json:"url"`
-	// Base is the branch the pull request merges into.
-	Base string `json:"base"`
-}
-
-type workspaceGitBranchCompare struct {
-	// Branch is the checked-out branch ("" when no branch is checked out).
-	Branch string `json:"branch"`
-	// Base is the branch compared with (as named in the repo, e.g. origin/main).
-	Base string `json:"base"`
-	// BaseSHA is the merge-base of Base and HEAD; HeadSHA is HEAD.
-	BaseSHA string `json:"base_sha,omitempty"`
-	HeadSHA string `json:"head_sha,omitempty"`
-	// Unpushed counts commits on this branch that are on no remote.
-	Unpushed  int                      `json:"unpushed"`
-	Files     []workspaceGitBranchFile `json:"files"`
-	Truncated bool                     `json:"truncated,omitempty"`
-	PR        *workspaceGitPullRequest `json:"pr,omitempty"`
-	// Note explains, in plain words, why nothing could be compared.
-	Note string `json:"note,omitempty"`
-}
+type workspaceGitBranchFile = apicontract.GitBranchFile
+type workspaceGitPullRequest = apicontract.GitPullRequestRef
+type workspaceGitBranchCompare = apicontract.GitBranchCompare
 
 func workspaceGitOutput(ctx context.Context, dir string, args ...string) (string, bool) {
 	out, err := workspaceGitCommand(ctx, dir, args...).Output()
@@ -294,20 +266,7 @@ func workspaceGitUntrackedDiff(ctx context.Context, repoDir, file string) []byte
 // workspaceGitEmptyTree is Git's empty tree, the "parent" of a first commit.
 const workspaceGitEmptyTree = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 
-type workspaceGitCommitDetail struct {
-	Hash    string `json:"hash"`
-	Author  string `json:"author"`
-	Date    string `json:"date"`
-	Subject string `json:"subject"`
-	Body    string `json:"body,omitempty"`
-	// Parent is the first parent (the empty tree for a first commit); pass it
-	// with Hash to branch_diff for one file's changes in this commit.
-	Parent    string                   `json:"parent"`
-	Merge     bool                     `json:"merge,omitempty"`
-	WebURL    string                   `json:"web_url,omitempty"`
-	Files     []workspaceGitBranchFile `json:"files"`
-	Truncated bool                     `json:"truncated,omitempty"`
-}
+type workspaceGitCommitDetail = apicontract.GitCommitDetail
 
 // serveWorkspaceGitCommit is one commit for the diff pane (#2922 task 4): its
 // message, author and time, and the files it changed against its first parent.
