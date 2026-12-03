@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"github.com/manishiitg/coding-agent-loop/agent_go/internal/safegit"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/workspaceref"
 	"github.com/manishiitg/coding-agent-loop/workspace/crewroot"
 	"io"
@@ -59,17 +60,7 @@ var workspaceGitSkipDirs = map[string]bool{
 	"build": true, ".next": true, "target": true, "__pycache__": true, ".cache": true,
 }
 
-type workspaceGitFile struct {
-	Path string `json:"path"`
-	// Status is one of modified, added, deleted, renamed, untracked, conflict.
-	Status string `json:"status"`
-	Staged bool   `json:"staged,omitempty"`
-	// IndexStatus is the change staged for the next commit ("" when none) and
-	// WorktreeStatus the change not yet staged ("" when none, "untracked" for
-	// a new file). A file can have both.
-	IndexStatus    string `json:"index_status,omitempty"`
-	WorktreeStatus string `json:"worktree_status,omitempty"`
-}
+type workspaceGitFile = apicontract.GitChangedFile
 
 type workspaceGitRepo struct {
 	// Root is the repo folder relative to the requested workspace_path ("" for
@@ -101,40 +92,10 @@ type workspaceGitRepo struct {
 	common     string // The repository's shared Git folder, for FetchedAt.
 }
 
-type workspaceGitBranch struct {
-	Name     string `json:"name"`
-	Current  bool   `json:"current,omitempty"`
-	Upstream string `json:"upstream,omitempty"`
-	// Remote is a remote-tracking branch (origin/feature) with no local copy.
-	Remote bool `json:"remote,omitempty"`
-}
-
-type workspaceGitStash struct {
-	Ref     string `json:"ref"`
-	Message string `json:"message"`
-	Date    string `json:"date"`
-}
-
-type workspaceGitBlameLine struct {
-	Line    int    `json:"line"`
-	Hash    string `json:"hash"`
-	Author  string `json:"author"`
-	Time    int64  `json:"time"`
-	Summary string `json:"summary"`
-	// Uncommitted lines are not in any commit yet.
-	Uncommitted bool `json:"uncommitted,omitempty"`
-}
-
-type workspaceGitCommit struct {
-	WebURL  string `json:"web_url,omitempty"`
-	Hash    string `json:"hash"`
-	Author  string `json:"author"`
-	Date    string `json:"date"`
-	Subject string `json:"subject"`
-	// Refs are the branches and tags pointing at the commit ("HEAD -> main",
-	// "origin/main", "tag: v1").
-	Refs []string `json:"refs"`
-}
+type workspaceGitBranch = apicontract.GitBranch
+type workspaceGitStash = apicontract.GitStash
+type workspaceGitBlameLine = apicontract.GitBlameLine
+type workspaceGitCommit = apicontract.GitCommit
 
 // workspaceGitHubURL returns only the GitHub web identity; remote credentials,
 // query strings and SSH connection details are never sent to the browser.
@@ -454,7 +415,7 @@ func parseWorkspaceGitStatus(out []byte) workspaceGitRepo {
 	return repo
 }
 
-func workspaceGitCodeStatus(code byte) string {
+func workspaceGitCodeStatus(code byte) apicontract.GitFileStatus {
 	switch code {
 	case 'A':
 		return "added"

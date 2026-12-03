@@ -37,6 +37,7 @@ const baseRepo: GitRepo = {
   branch: 'main',
   ahead: 0,
   behind: 0,
+  unpushed: 0,
   files: [
     { path: 'Q4-proposal.md', status: 'modified', worktree_status: 'modified' },
   ],

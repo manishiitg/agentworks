@@ -17,7 +17,7 @@ vi.mock('../../services/workspaceGit', async (importOriginal) => {
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
 
 const repo: GitRepo = {
-  root: 'app', branch: 'feat/x', ahead: 0, behind: 0,
+  root: 'app', branch: 'feat/x', ahead: 0, behind: 0, unpushed: 0,
   files: [
     { path: 'prices.py', status: 'modified', staged: false },
     { path: 'README.md', status: 'modified', staged: false },

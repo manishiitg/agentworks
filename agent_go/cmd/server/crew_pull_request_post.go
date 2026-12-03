@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 	"github.com/manishiitg/coding-agent-loop/workspace/crewroot"
 )
 
@@ -27,27 +28,9 @@ const (
 	prPostFilePages   = 3
 )
 
-type prPostComment struct {
-	Path string `json:"path"`
-	Line int    `json:"line"`
-	Body string `json:"body"`
-}
-
-type prPostRequest struct {
-	Repository string          `json:"repository"`
-	Number     int             `json:"number"`
-	Event      string          `json:"event"`
-	Body       string          `json:"body"`
-	Comments   []prPostComment `json:"comments"`
-}
-
-type prPostResult struct {
-	URL          string `json:"url"`
-	Event        string `json:"event"`
-	LineComments int    `json:"line_comments"`
-	InSummary    int    `json:"in_summary"`
-	PostedAs     string `json:"posted_as,omitempty"`
-}
+type prPostComment = apicontract.PRPostComment
+type prPostRequest = apicontract.PRPostRequest
+type prPostResult = apicontract.PRPostResult
 
 // prReviewEvent is the GitHub review event for a requested kind; approvals are never posted.
 func prReviewEvent(kind string) (string, bool) {

@@ -1,113 +1,69 @@
 import api from './api'
-import type { VersionHistoryState, VersionHistoryStatus } from '../generated/crew-panel'
+import type {
+  ChatReviewAttribution,
+  ChatReviewPoint,
+  ChatReviewSummary,
+  ChatSnapshotReference,
+  ChatStartMessage,
+  DeveloperToolsStatus,
+  GitBlameLine,
+  GitBranch,
+  GitBranchCompare,
+  GitBranchFile,
+  GitChangedFile,
+  GitCommit,
+  GitCommitDetail,
+  GitFileStatus,
+  GitPullRequestRef,
+  GitRepo,
+  GitStash,
+  PRPostComment,
+  PRPostRequest,
+  PRPostResult,
+  ProjectWorktreeJob,
+  VersionHistoryActionResult,
+  VersionHistoryState,
+  VersionHistoryStatus,
+  WorktreeActionInfo,
+  WorktreeJob,
+  WorktreeLogResult,
+  WorktreeRepo,
+  WorktreeScripts,
+} from '../generated/workspace-git'
 
-export type { VersionHistoryState, VersionHistoryStatus }
-
-export type GitFileStatus = 'modified' | 'added' | 'deleted' | 'renamed' | 'untracked' | 'conflict'
-
-export interface GitChangedFile {
-  path: string
-  /** The change shown in the tree: the unstaged one, else the staged one. */
-  status: GitFileStatus
-  staged?: boolean
-  /** The change staged for the next commit (absent when none). */
-  index_status?: GitFileStatus
-  /** The change not yet staged, "untracked" for a new file (absent when none). */
-  worktree_status?: GitFileStatus
-}
-
-export interface GitRepo {
-  /** Repo folder relative to the workspace ("" for the workspace itself). */
-  root: string
-  branch: string
-  /** The repository this checkout belongs to (its main checkout's folder). */
-  repository?: string
-  /** A linked worktree of that repository. */
-  worktree?: boolean
-  /** owner/name of the GitHub repository its origin points at, when it has one. */
-  github_repo?: string
-  detached?: boolean
-  upstream?: string
-  ahead: number
-  behind: number
-  files: GitChangedFile[]
-  truncated?: boolean
-}
-
-export interface GitCommit {
-  /** Server-provided GitHub page, with remote credentials removed. */
-  web_url?: string
-  hash: string
-  author: string
-  date: string
-  subject: string
-  /** Branches and tags at this commit, e.g. "HEAD -> main", "origin/main". */
-  refs?: string[]
+export type {
+  ChatReviewAttribution,
+  ChatReviewPoint,
+  ChatReviewSummary,
+  ChatSnapshotReference,
+  ChatStartMessage,
+  DeveloperToolsStatus,
+  GitBlameLine,
+  GitBranch,
+  GitBranchCompare,
+  GitBranchFile,
+  GitChangedFile,
+  GitCommit,
+  GitCommitDetail,
+  GitFileStatus,
+  GitPullRequestRef,
+  GitRepo,
+  GitStash,
+  PRPostComment,
+  PRPostRequest,
+  PRPostResult,
+  ProjectWorktreeJob,
+  VersionHistoryActionResult,
+  VersionHistoryState,
+  VersionHistoryStatus,
+  WorktreeActionInfo,
+  WorktreeJob,
+  WorktreeLogResult,
+  WorktreeRepo,
+  WorktreeScripts,
 }
 
 const ENDPOINT = '/api/workspace-git'
-
-export interface GitBranch {
-  name: string
-  current?: boolean
-  upstream?: string
-  /** A remote-tracking branch with no local copy yet. */
-  remote?: boolean
-}
-
-export interface GitStash {
-  ref: string
-  message: string
-  date: string
-}
-
-export interface GitBlameLine {
-  line: number
-  hash: string
-  author: string
-  /** Unix seconds. */
-  time: number
-  summary: string
-  uncommitted?: boolean
-}
-
-export interface GitBranchFile {
-  path: string
-  status: 'added' | 'deleted' | 'modified'
-  added: number
-  removed: number
-  binary?: boolean
-}
-
-/** One commit for the diff pane; pass parent and hash to branchDiff for a file. */
-export interface GitCommitDetail {
-  hash: string
-  author: string
-  date: string
-  subject: string
-  body?: string
-  /** First parent, or Git's empty tree for a first commit. */
-  parent: string
-  merge?: boolean
-  web_url?: string
-  files: GitBranchFile[]
-  truncated?: boolean
-}
-
-/** What the current branch adds on top of its base, like a pull request's "Files changed". */
-export interface GitBranchCompare {
-  branch: string
-  base: string
-  /** The merge-base and HEAD the file list was made from; pass both to branchDiff. */
-  base_sha?: string
-  head_sha?: string
-  unpushed: number
-  files: GitBranchFile[]
-  truncated?: boolean
-  pr?: { number: number; url: string; base: string }
-  /** The server's sentence when nothing could be compared. */
-  note?: string
-}
 
 export type GitAction =
   | { op: 'pull' | 'push' }
@@ -126,79 +82,9 @@ export function gitActionError(error: unknown): string {
   return typeof data?.error === 'string' ? data.error : data?.error?.message || 'Git could not do that.'
 }
 
-/** A copy's repo setup commands and what runs (op=worktree_status); file is 'none' when the repo lists none. */
-export type WorktreeJob = {
-  id: string
-  name: string
-  state: 'running' | 'done' | 'failed' | 'stopped'
-  background?: boolean
-  port?: number
-  ready?: boolean
-  url?: string
-  log?: string
-  started?: string
-  exit_code?: number
-  output?: string
-  note?: string
-}
-export type ProjectWorktreeJob = WorktreeJob & {
-  repo: string
-  worktree_name: string
-  is_main?: boolean
-}
-export type WorktreeLogResult = {
-  job: WorktreeJob | null
-  output: string
-  lines: number
-}
-export type WorktreeScripts = {
-  file?: 'none'
-  is_main?: boolean
-  /** The repository's folder name (with file 'none'). */
-  repository?: string
-  read_from?: string
-  commands?: string
-  approval?: string
-  hash?: string
-  action_list?: { name: string; background: boolean }[] | null
-  has_setup?: boolean
-  has_teardown?: boolean
-  jobs?: WorktreeJob[] | null
-}
-/** A repository in Project settings › Repositories. */
-export type WorktreeRepo = {
-  root: string
-  name: string
-  has_file: boolean
-  commands?: string
-  read_from?: string
-  hash?: string
-  approval: 'approved' | 'changed' | 'not_approved' | 'none'
-  approved_at?: string
-  approved_commands?: string
-  copies: number
-  error?: string
-}
 /** A button's answer: a job, or status needs_approval / removed / kept / no_file with a message. */
 export type WorktreeResult = Partial<WorktreeJob> & { status?: string; message?: string; stopped?: string[] }
 export type WorktreeOp = 'worktree_setup' | 'worktree_run' | 'worktree_stop' | 'worktree_finish'
-
-export interface VersionHistoryActionResult {
-  ok: boolean
-  version_history?: VersionHistoryStatus
-  repo?: GitRepo
-  skipped_large_files?: string[]
-  backup_synced?: boolean
-  backup_note?: string
-}
-
-export interface DeveloperToolsStatus {
-  detected: boolean
-  reason: string
-  markers?: string[]
-  has_git_repo: boolean
-  has_running_server: boolean
-}
 
 export const workspaceGitApi = {
   /** Stage, unstage, discard or commit in one repo; resolves with the repo's new state. */
@@ -243,7 +129,7 @@ export const workspaceGitApi = {
       name: options.name,
       lines: options.lines,
     })
-    return (response.data ?? { job: null, output: '', lines: 0 }) as WorktreeLogResult
+    return (response.data ?? { output: '', lines: 0 }) as WorktreeLogResult
   },
   /** Active and recent repo-script jobs across all checkouts in this local project (op=worktree_jobs). */
   async worktreeJobs(workspacePath: string): Promise<ProjectWorktreeJob[]> {

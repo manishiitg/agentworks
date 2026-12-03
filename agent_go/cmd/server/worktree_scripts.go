@@ -23,6 +23,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/workspaceref"
 	unifiedevents "github.com/manishiitg/mcpagent/events"
 	"github.com/manishiitg/multi-llm-provider-go/pkg/codingtimeout"
@@ -360,26 +361,28 @@ func worktreePortReady(port int) bool {
 	return true
 }
 
-func (j *worktreeJob) snapshot() map[string]any {
+func (j *worktreeJob) snapshot() apicontract.WorktreeJob {
 	j.mu.Lock()
 	state := j.state
 	exitCode := j.exitCode
 	j.mu.Unlock()
-	out := map[string]any{
-		"id":         j.ID,
-		"name":       j.Name,
-		"state":      state,
-		"background": j.Background,
-		"log":        j.Log,
-		"started":    j.Started.UTC().Format(time.RFC3339),
+	out := apicontract.WorktreeJob{
+		ID:         j.ID,
+		Name:       j.Name,
+		State:      state,
+		Background: j.Background,
+		Log:        j.Log,
+		Started:    j.Started.UTC().Format(time.RFC3339),
 	}
 	if j.Port > 0 {
-		out["port"] = j.Port
-		out["url"] = "http://localhost:" + strconv.Itoa(j.Port)
-		out["ready"] = state == "running" && worktreePortReady(j.Port)
+		out.Port = j.Port
+		out.URL = "http://localhost:" + strconv.Itoa(j.Port)
+		ready := state == "running" && worktreePortReady(j.Port)
+		out.Ready = &ready
 	}
 	if state != "running" {
-		out["exit_code"] = exitCode
+		code := exitCode
+		out.ExitCode = &code
 	}
 	return out
 }
@@ -577,14 +580,14 @@ func worktreeLogTail(file string, lines int) string {
 	return strings.Join(all, "\n")
 }
 
-func worktreeJobResult(j *worktreeJob, ended bool) map[string]any {
+func worktreeJobResult(j *worktreeJob, ended bool) apicontract.WorktreeJob {
 	out := j.snapshot()
-	out["output"] = worktreeLogTail(j.Log, 40)
+	out.Output = worktreeLogTail(j.Log, 40)
 	if !ended {
 		if j.Background {
-			out["note"] = "Keeps running in the background. Read its log or call worktree status; stop it with action=stop."
+			out.Note = "Keeps running in the background. Read its log or call worktree status; stop it with action=stop."
 		} else {
-			out["note"] = "Still running. Call worktree status with the same worktree to see when it ends."
+			out.Note = "Still running. Call worktree status with the same worktree to see when it ends."
 		}
 	}
 	return out
@@ -606,7 +609,7 @@ type worktreeToolDeps struct {
 	ask func(ctx context.Context, args map[string]any, onSettled func(auto bool, answers []unifiedevents.CodingAgentQuestionAnswer)) (answered bool, err error)
 }
 
-func worktreeToolResult(v map[string]any) (string, error) {
+func worktreeToolResult(v any) (string, error) {
 	raw, err := json.Marshal(v)
 	return string(raw), err
 }
@@ -696,35 +699,35 @@ func (d worktreeToolDeps) run(ctx context.Context, args map[string]any) (string,
 	}
 	switch action {
 	case "status":
-		out := map[string]any{"worktree": t.Worktree, "main_checkout": t.Main, "is_main": t.IsMain}
+		out := apicontract.WorktreeScripts{Worktree: t.Worktree, MainCheckout: t.Main, IsMain: t.IsMain}
 		if t.NoFile {
-			out["file"] = "none"
-			out["repository"] = filepath.Base(t.Main)
+			out.File = "none"
+			out.Repository = filepath.Base(t.Main)
 		} else {
-			out["read_from"], out["commands"] = t.Ref, t.Text
+			out.ReadFrom, out.Commands = t.Ref, t.Text
 			a, had := d.approval(ctx, t.Main)
 			switch {
 			case had && a.Hash == worktreeConfigHash(t.Text):
-				out["approval"] = "approved " + a.ApprovedAt
+				out.Approval = "approved " + a.ApprovedAt
 			case had:
-				out["approval"] = "changed since approved"
+				out.Approval = "changed since approved"
 			default:
-				out["approval"] = "not approved"
+				out.Approval = "not approved"
 			}
-			out["actions"] = t.Config.actionNames()
-			out["hash"] = worktreeConfigHash(t.Text)
-			var list []map[string]any
+			out.Actions = t.Config.actionNames()
+			out.Hash = worktreeConfigHash(t.Text)
+			var list []apicontract.WorktreeActionInfo
 			for _, name := range t.Config.actionNames() {
-				list = append(list, map[string]any{"name": name, "background": t.Config.Actions[name].Background})
+				list = append(list, apicontract.WorktreeActionInfo{Name: name, Background: t.Config.Actions[name].Background})
 			}
-			out["action_list"] = list
-			out["has_setup"], out["has_teardown"] = !t.IsMain && len(t.Config.Setup) > 0, !t.IsMain && len(t.Config.Teardown) > 0
+			out.ActionList = list
+			out.HasSetup, out.HasTeardown = !t.IsMain && len(t.Config.Setup) > 0, !t.IsMain && len(t.Config.Teardown) > 0
 		}
-		var jobs []map[string]any
+		var jobs []apicontract.WorktreeJob
 		for _, j := range worktreeJobsFor(t.Worktree) {
 			jobs = append(jobs, j.snapshot())
 		}
-		out["jobs"] = jobs
+		out.Jobs = jobs
 		return worktreeToolResult(out)
 	case "logs":
 		jobID, _ := args["job_id"].(string)
@@ -758,12 +761,13 @@ func (d worktreeToolDeps) run(ctx context.Context, args map[string]any) (string,
 			picked = jobs[len(jobs)-1]
 		}
 		if picked == nil {
-			return worktreeToolResult(map[string]any{"job": nil, "output": "", "lines": 0})
+			return worktreeToolResult(apicontract.WorktreeLogResult{Job: nil, Output: "", Lines: 0})
 		}
-		return worktreeToolResult(map[string]any{
-			"job":    picked.snapshot(),
-			"output": worktreeLogTail(picked.Log, lines),
-			"lines":  lines,
+		snap := picked.snapshot()
+		return worktreeToolResult(apicontract.WorktreeLogResult{
+			Job:    &snap,
+			Output: worktreeLogTail(picked.Log, lines),
+			Lines:  lines,
 		})
 	case "setup":
 		if len(t.Config.Setup) == 0 {
@@ -958,10 +962,10 @@ func worktreePaneAction(ctx context.Context, d worktreeToolDeps, realBase, repoD
 }
 
 // worktreeJobsForProject returns active and recent repo-script jobs confined to realBase (no git subprocesses).
-func worktreeJobsForProject(realBase string) []map[string]any {
+func worktreeJobsForProject(realBase string) []apicontract.ProjectWorktreeJob {
 	cleanBase, ok := workspaceGitConfined(realBase, realBase)
 	if !ok {
-		return []map[string]any{}
+		return []apicontract.ProjectWorktreeJob{}
 	}
 	worktreeJobs.Lock()
 	var matched []*worktreeJob
@@ -972,7 +976,7 @@ func worktreeJobsForProject(realBase string) []map[string]any {
 	}
 	worktreeJobs.Unlock()
 	sort.Slice(matched, func(a, b int) bool { return matched[a].Started.After(matched[b].Started) })
-	out := make([]map[string]any, 0, len(matched))
+	out := make([]apicontract.ProjectWorktreeJob, 0, len(matched))
 	for _, j := range matched {
 		snap := j.snapshot()
 		rel, err := filepath.Rel(cleanBase, j.Worktree)
@@ -981,10 +985,12 @@ func worktreeJobsForProject(realBase string) []map[string]any {
 		} else {
 			rel = filepath.ToSlash(rel)
 		}
-		snap["repo"] = rel
-		snap["worktree_name"] = filepath.Base(j.Worktree)
-		snap["is_main"] = j.IsMain
-		out = append(out, snap)
+		out = append(out, apicontract.ProjectWorktreeJob{
+			WorktreeJob:  snap,
+			Repo:         rel,
+			WorktreeName: filepath.Base(j.Worktree),
+			IsMain:       j.IsMain,
+		})
 	}
 	return out
 }
@@ -992,26 +998,14 @@ func worktreeJobsForProject(realBase string) []map[string]any {
 // serveWorktreeJobsAction returns active and recent jobs across all checkouts in a local Crew folder (op=worktree_jobs).
 func serveWorktreeJobsAction(w http.ResponseWriter, r *http.Request, claims *UserClaims, canonical, realBase string) {
 	if _, bound, err := localCrewRoots(canonical); err != nil || !bound || claims == nil || claims.UserID == "" {
-		writeWorkspaceGitJSON(w, http.StatusOK, map[string]any{"jobs": []any{}})
+		writeWorkspaceGitJSON(w, http.StatusOK, map[string]any{"jobs": []apicontract.ProjectWorktreeJob{}})
 		return
 	}
 	writeWorkspaceGitJSON(w, http.StatusOK, map[string]any{"jobs": worktreeJobsForProject(realBase)})
 }
 
 // worktreeRepoInfo is one repository in Project settings › Repositories.
-type worktreeRepoInfo struct {
-	Root       string `json:"root"`
-	Name       string `json:"name"`
-	HasFile    bool   `json:"has_file"`
-	Commands   string `json:"commands,omitempty"`
-	ReadFrom   string `json:"read_from,omitempty"`
-	Hash       string `json:"hash,omitempty"`
-	Approval   string `json:"approval"` // approved, changed, not_approved, none
-	ApprovedAt string `json:"approved_at,omitempty"`
-	Approved   string `json:"approved_commands,omitempty"`
-	Copies     int    `json:"copies"`
-	Error      string `json:"error,omitempty"`
-}
+type worktreeRepoInfo = apicontract.WorktreeRepo
 
 // worktreeRepoInfoFor describes the main checkout main (Root relative to the project folder).
 func worktreeRepoInfoFor(ctx context.Context, d worktreeToolDeps, root, main string) worktreeRepoInfo {

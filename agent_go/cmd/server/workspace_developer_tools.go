@@ -6,18 +6,14 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 )
 
 // workspaceDeveloperToolsStatus reports whether a project workspace looks like
 // a software/code project so the UI can auto-detect Developer tools mode
 // (Terminal, Preview, Repositories settings) in "auto" mode (#4970).
-type workspaceDeveloperToolsStatus struct {
-	Detected         bool     `json:"detected"`
-	Reason           string   `json:"reason"`
-	Markers          []string `json:"markers,omitempty"`
-	HasGitRepo       bool     `json:"has_git_repo"`
-	HasRunningServer bool     `json:"has_running_server"`
-}
+type workspaceDeveloperToolsStatus = apicontract.DeveloperToolsStatus
 
 // Ordered from most distinctive to most general so the human-readable reason
 // names the most recognizable project marker first.
@@ -55,10 +51,7 @@ func detectWorkspaceDeveloperTools(realBase string, boundLocal bool) workspaceDe
 
 	hasRunningServer := false
 	for _, job := range worktreeJobsForProject(realBase) {
-		state, _ := job["state"].(string)
-		background, _ := job["background"].(bool)
-		port, _ := job["port"].(int)
-		if state == "running" && (background || port > 0) {
+		if job.State == "running" && (job.Background || job.Port > 0) {
 			hasRunningServer = true
 			break
 		}

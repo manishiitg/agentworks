@@ -143,7 +143,7 @@ func checkoutChanged(files []workspaceGitFile) []chatCheckoutFile {
 		if len(out) == chatCheckoutFilesMax {
 			break
 		}
-		out = append(out, chatCheckoutFile{Path: file.Path, Status: file.Status})
+		out = append(out, chatCheckoutFile{Path: file.Path, Status: string(file.Status)})
 	}
 	return out
 }

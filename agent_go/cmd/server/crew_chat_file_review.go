@@ -15,29 +15,14 @@ import (
 	"unicode/utf8"
 
 	"github.com/manishiitg/coding-agent-loop/agent_go/internal/filesnapshots"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 	"github.com/manishiitg/coding-agent-loop/workspace/crewroot"
 )
 
-type chatStartMessage struct {
-	Text string `json:"text"`
-	At   string `json:"at,omitempty"`
-}
-type chatSnapshotReference struct {
-	ID        string `json:"snapshot_id"`
-	Workspace string `json:"workspace_path"`
-	Start     int64  `json:"start_sequence"`
-	End       int64  `json:"end_sequence"`
-}
-type chatReviewPoint struct {
-	chatSnapshotReference
-	First      *chatSnapshotReference `json:"first,omitempty"`
-	ReviewedAt time.Time              `json:"reviewed_at"`
-}
-type chatReviewSummary struct {
-	Files   int `json:"files"`
-	Added   int `json:"added"`
-	Removed int `json:"removed"`
-}
+type chatStartMessage = apicontract.ChatStartMessage
+type chatSnapshotReference = apicontract.ChatSnapshotReference
+type chatReviewPoint = apicontract.ChatReviewPoint
+type chatReviewSummary = apicontract.ChatReviewSummary
 
 func reviewSummary(comparison filesnapshots.Comparison) chatReviewSummary {
 	out := chatReviewSummary{Files: len(comparison.Changes)}
@@ -501,8 +486,8 @@ func (api *StreamingAPI) serveChatFileReview(w http.ResponseWriter, r *http.Requ
 					others = append(others, prefix+p)
 				}
 			}
-			card["summary"] = map[string]any{"files": totals.Files, "added": totals.Added, "removed": totals.Removed}
-			card["attribution"] = map[string]any{"others": others, "others_count": a.OthersCount, "pending": a.Pending}
+			card["summary"] = totals
+			card["attribution"] = apicontract.ChatReviewAttribution{Others: others, OthersCount: a.OthersCount, Pending: a.Pending}
 		}
 		externalJSON(w, card)
 		return

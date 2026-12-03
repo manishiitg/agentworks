@@ -1,0 +1,1063 @@
+{
+  "$defs": {
+    "ChatReviewAttribution": {
+      "additionalProperties": false,
+      "properties": {
+        "others": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "others_count": {
+          "type": "integer"
+        },
+        "pending": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "others",
+        "others_count",
+        "pending"
+      ],
+      "type": "object"
+    },
+    "ChatReviewPoint": {
+      "additionalProperties": false,
+      "properties": {
+        "end_sequence": {
+          "type": "integer"
+        },
+        "first": {
+          "$ref": "#/$defs/ChatSnapshotReference"
+        },
+        "reviewed_at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "snapshot_id": {
+          "type": "string"
+        },
+        "start_sequence": {
+          "type": "integer"
+        },
+        "workspace_path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "snapshot_id",
+        "workspace_path",
+        "start_sequence",
+        "end_sequence",
+        "reviewed_at"
+      ],
+      "type": "object"
+    },
+    "ChatReviewSummary": {
+      "additionalProperties": false,
+      "properties": {
+        "added": {
+          "type": "integer"
+        },
+        "files": {
+          "type": "integer"
+        },
+        "removed": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "files",
+        "added",
+        "removed"
+      ],
+      "type": "object"
+    },
+    "ChatSnapshotReference": {
+      "additionalProperties": false,
+      "properties": {
+        "end_sequence": {
+          "type": "integer"
+        },
+        "snapshot_id": {
+          "type": "string"
+        },
+        "start_sequence": {
+          "type": "integer"
+        },
+        "workspace_path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "snapshot_id",
+        "workspace_path",
+        "start_sequence",
+        "end_sequence"
+      ],
+      "type": "object"
+    },
+    "ChatStartMessage": {
+      "additionalProperties": false,
+      "properties": {
+        "at": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "text"
+      ],
+      "type": "object"
+    },
+    "DeveloperToolsStatus": {
+      "additionalProperties": false,
+      "properties": {
+        "detected": {
+          "type": "boolean"
+        },
+        "has_git_repo": {
+          "type": "boolean"
+        },
+        "has_running_server": {
+          "type": "boolean"
+        },
+        "markers": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "detected",
+        "reason",
+        "has_git_repo",
+        "has_running_server"
+      ],
+      "type": "object"
+    },
+    "GitBlameLine": {
+      "additionalProperties": false,
+      "properties": {
+        "author": {
+          "type": "string"
+        },
+        "hash": {
+          "type": "string"
+        },
+        "line": {
+          "type": "integer"
+        },
+        "summary": {
+          "type": "string"
+        },
+        "time": {
+          "type": "integer"
+        },
+        "uncommitted": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "line",
+        "hash",
+        "author",
+        "time",
+        "summary"
+      ],
+      "type": "object"
+    },
+    "GitBranch": {
+      "additionalProperties": false,
+      "properties": {
+        "current": {
+          "type": "boolean"
+        },
+        "name": {
+          "type": "string"
+        },
+        "remote": {
+          "type": "boolean"
+        },
+        "upstream": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "type": "object"
+    },
+    "GitBranchCompare": {
+      "additionalProperties": false,
+      "properties": {
+        "base": {
+          "type": "string"
+        },
+        "base_sha": {
+          "type": "string"
+        },
+        "branch": {
+          "type": "string"
+        },
+        "files": {
+          "items": {
+            "$ref": "#/$defs/GitBranchFile"
+          },
+          "type": "array"
+        },
+        "head_sha": {
+          "type": "string"
+        },
+        "note": {
+          "type": "string"
+        },
+        "pr": {
+          "$ref": "#/$defs/GitPullRequestRef"
+        },
+        "truncated": {
+          "type": "boolean"
+        },
+        "unpushed": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "branch",
+        "base",
+        "unpushed",
+        "files"
+      ],
+      "type": "object"
+    },
+    "GitBranchFile": {
+      "additionalProperties": false,
+      "properties": {
+        "added": {
+          "type": "integer"
+        },
+        "binary": {
+          "type": "boolean"
+        },
+        "path": {
+          "type": "string"
+        },
+        "removed": {
+          "type": "integer"
+        },
+        "status": {
+          "enum": [
+            "added",
+            "deleted",
+            "modified"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "status",
+        "added",
+        "removed"
+      ],
+      "type": "object"
+    },
+    "GitChangedFile": {
+      "additionalProperties": false,
+      "properties": {
+        "index_status": {
+          "$ref": "#/$defs/GitFileStatus"
+        },
+        "path": {
+          "type": "string"
+        },
+        "staged": {
+          "type": "boolean"
+        },
+        "status": {
+          "$ref": "#/$defs/GitFileStatus"
+        },
+        "worktree_status": {
+          "$ref": "#/$defs/GitFileStatus"
+        }
+      },
+      "required": [
+        "path",
+        "status"
+      ],
+      "type": "object"
+    },
+    "GitCommit": {
+      "additionalProperties": false,
+      "properties": {
+        "author": {
+          "type": "string"
+        },
+        "date": {
+          "type": "string"
+        },
+        "hash": {
+          "type": "string"
+        },
+        "refs": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "subject": {
+          "type": "string"
+        },
+        "web_url": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "hash",
+        "author",
+        "date",
+        "subject",
+        "refs"
+      ],
+      "type": "object"
+    },
+    "GitCommitDetail": {
+      "additionalProperties": false,
+      "properties": {
+        "author": {
+          "type": "string"
+        },
+        "body": {
+          "type": "string"
+        },
+        "date": {
+          "type": "string"
+        },
+        "files": {
+          "items": {
+            "$ref": "#/$defs/GitBranchFile"
+          },
+          "type": "array"
+        },
+        "hash": {
+          "type": "string"
+        },
+        "merge": {
+          "type": "boolean"
+        },
+        "parent": {
+          "type": "string"
+        },
+        "subject": {
+          "type": "string"
+        },
+        "truncated": {
+          "type": "boolean"
+        },
+        "web_url": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "hash",
+        "author",
+        "date",
+        "subject",
+        "parent",
+        "files"
+      ],
+      "type": "object"
+    },
+    "GitFileStatus": {
+      "enum": [
+        "modified",
+        "added",
+        "deleted",
+        "renamed",
+        "untracked",
+        "conflict"
+      ],
+      "title": "GitFileStatus",
+      "type": "string"
+    },
+    "GitPullRequestRef": {
+      "additionalProperties": false,
+      "properties": {
+        "base": {
+          "type": "string"
+        },
+        "number": {
+          "type": "integer"
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "number",
+        "url",
+        "base"
+      ],
+      "type": "object"
+    },
+    "GitRepo": {
+      "additionalProperties": false,
+      "properties": {
+        "ahead": {
+          "type": "integer"
+        },
+        "behind": {
+          "type": "integer"
+        },
+        "branch": {
+          "type": "string"
+        },
+        "commit": {
+          "type": "string"
+        },
+        "commit_at": {
+          "type": "integer"
+        },
+        "detached": {
+          "type": "boolean"
+        },
+        "fetched_at": {
+          "type": "integer"
+        },
+        "files": {
+          "items": {
+            "$ref": "#/$defs/GitChangedFile"
+          },
+          "type": "array"
+        },
+        "github_repo": {
+          "type": "string"
+        },
+        "repository": {
+          "type": "string"
+        },
+        "root": {
+          "type": "string"
+        },
+        "truncated": {
+          "type": "boolean"
+        },
+        "unpushed": {
+          "type": "integer"
+        },
+        "upstream": {
+          "type": "string"
+        },
+        "worktree": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "root",
+        "branch",
+        "ahead",
+        "behind",
+        "unpushed",
+        "files"
+      ],
+      "type": "object"
+    },
+    "GitStash": {
+      "additionalProperties": false,
+      "properties": {
+        "date": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "ref": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "ref",
+        "message",
+        "date"
+      ],
+      "type": "object"
+    },
+    "PRPostComment": {
+      "additionalProperties": false,
+      "properties": {
+        "body": {
+          "type": "string"
+        },
+        "line": {
+          "type": "integer"
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "line",
+        "body"
+      ],
+      "type": "object"
+    },
+    "PRPostRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "body": {
+          "type": "string"
+        },
+        "comments": {
+          "items": {
+            "$ref": "#/$defs/PRPostComment"
+          },
+          "type": "array"
+        },
+        "event": {
+          "type": "string"
+        },
+        "number": {
+          "type": "integer"
+        },
+        "repository": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "repository",
+        "number",
+        "event",
+        "body",
+        "comments"
+      ],
+      "type": "object"
+    },
+    "PRPostResult": {
+      "additionalProperties": false,
+      "properties": {
+        "event": {
+          "type": "string"
+        },
+        "in_summary": {
+          "type": "integer"
+        },
+        "line_comments": {
+          "type": "integer"
+        },
+        "posted_as": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "url",
+        "event",
+        "line_comments",
+        "in_summary"
+      ],
+      "type": "object"
+    },
+    "ProjectWorktreeJob": {
+      "additionalProperties": false,
+      "properties": {
+        "background": {
+          "type": "boolean"
+        },
+        "exit_code": {
+          "type": "integer"
+        },
+        "id": {
+          "type": "string"
+        },
+        "is_main": {
+          "type": "boolean"
+        },
+        "log": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "note": {
+          "type": "string"
+        },
+        "output": {
+          "type": "string"
+        },
+        "port": {
+          "type": "integer"
+        },
+        "ready": {
+          "type": "boolean"
+        },
+        "repo": {
+          "type": "string"
+        },
+        "started": {
+          "type": "string"
+        },
+        "state": {
+          "enum": [
+            "running",
+            "done",
+            "failed",
+            "stopped"
+          ],
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        },
+        "worktree_name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "state",
+        "background",
+        "repo",
+        "worktree_name"
+      ],
+      "type": "object"
+    },
+    "VersionHistoryActionResult": {
+      "additionalProperties": false,
+      "properties": {
+        "backup_note": {
+          "type": "string"
+        },
+        "backup_synced": {
+          "type": "boolean"
+        },
+        "ok": {
+          "type": "boolean"
+        },
+        "repo": {
+          "$ref": "#/$defs/GitRepo"
+        },
+        "skipped_large_files": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "version_history": {
+          "$ref": "#/$defs/VersionHistoryStatus"
+        }
+      },
+      "required": [
+        "ok"
+      ],
+      "type": "object"
+    },
+    "VersionHistoryState": {
+      "enum": [
+        "off",
+        "blocked",
+        "simple",
+        "git"
+      ],
+      "title": "VersionHistoryState",
+      "type": "string"
+    },
+    "VersionHistoryStatus": {
+      "additionalProperties": false,
+      "properties": {
+        "auto_save": {
+          "type": "boolean"
+        },
+        "backup_paused": {
+          "type": "boolean"
+        },
+        "backup_pending": {
+          "type": "integer"
+        },
+        "backup_repo": {
+          "type": "string"
+        },
+        "blocked_reason": {
+          "type": "string"
+        },
+        "can_write": {
+          "type": "boolean"
+        },
+        "folder_name": {
+          "type": "string"
+        },
+        "github_connected": {
+          "type": "boolean"
+        },
+        "github_login": {
+          "type": "string"
+        },
+        "has_history_config": {
+          "type": "boolean"
+        },
+        "last_backup_at": {
+          "type": "integer"
+        },
+        "latest_at": {
+          "type": "integer"
+        },
+        "latest_title": {
+          "type": "string"
+        },
+        "skipped_large_files": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "state": {
+          "$ref": "#/$defs/VersionHistoryState"
+        },
+        "unsaved_count": {
+          "type": "integer"
+        },
+        "version_count": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "state",
+        "folder_name",
+        "auto_save",
+        "version_count",
+        "unsaved_count",
+        "github_connected",
+        "can_write"
+      ],
+      "type": "object"
+    },
+    "WorktreeActionInfo": {
+      "additionalProperties": false,
+      "properties": {
+        "background": {
+          "type": "boolean"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "background"
+      ],
+      "type": "object"
+    },
+    "WorktreeJob": {
+      "additionalProperties": false,
+      "properties": {
+        "background": {
+          "type": "boolean"
+        },
+        "exit_code": {
+          "type": "integer"
+        },
+        "id": {
+          "type": "string"
+        },
+        "log": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "note": {
+          "type": "string"
+        },
+        "output": {
+          "type": "string"
+        },
+        "port": {
+          "type": "integer"
+        },
+        "ready": {
+          "type": "boolean"
+        },
+        "started": {
+          "type": "string"
+        },
+        "state": {
+          "enum": [
+            "running",
+            "done",
+            "failed",
+            "stopped"
+          ],
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "state",
+        "background"
+      ],
+      "type": "object"
+    },
+    "WorktreeLogResult": {
+      "additionalProperties": false,
+      "properties": {
+        "job": {
+          "$ref": "#/$defs/WorktreeJob"
+        },
+        "lines": {
+          "type": "integer"
+        },
+        "output": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "output",
+        "lines"
+      ],
+      "type": "object"
+    },
+    "WorktreeRepo": {
+      "additionalProperties": false,
+      "properties": {
+        "approval": {
+          "enum": [
+            "approved",
+            "changed",
+            "not_approved",
+            "none"
+          ],
+          "type": "string"
+        },
+        "approved_at": {
+          "type": "string"
+        },
+        "approved_commands": {
+          "type": "string"
+        },
+        "commands": {
+          "type": "string"
+        },
+        "copies": {
+          "type": "integer"
+        },
+        "error": {
+          "type": "string"
+        },
+        "has_file": {
+          "type": "boolean"
+        },
+        "hash": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "read_from": {
+          "type": "string"
+        },
+        "root": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "root",
+        "name",
+        "has_file",
+        "approval",
+        "copies"
+      ],
+      "type": "object"
+    },
+    "WorktreeScripts": {
+      "additionalProperties": false,
+      "properties": {
+        "action_list": {
+          "items": {
+            "$ref": "#/$defs/WorktreeActionInfo"
+          },
+          "type": "array"
+        },
+        "actions": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "approval": {
+          "type": "string"
+        },
+        "commands": {
+          "type": "string"
+        },
+        "file": {
+          "enum": [
+            "none"
+          ],
+          "type": "string"
+        },
+        "has_setup": {
+          "type": "boolean"
+        },
+        "has_teardown": {
+          "type": "boolean"
+        },
+        "hash": {
+          "type": "string"
+        },
+        "is_main": {
+          "type": "boolean"
+        },
+        "jobs": {
+          "items": {
+            "$ref": "#/$defs/WorktreeJob"
+          },
+          "type": "array"
+        },
+        "main_checkout": {
+          "type": "string"
+        },
+        "read_from": {
+          "type": "string"
+        },
+        "repository": {
+          "type": "string"
+        },
+        "worktree": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "chat_review_attribution": {
+      "$ref": "#/$defs/ChatReviewAttribution"
+    },
+    "chat_review_point": {
+      "$ref": "#/$defs/ChatReviewPoint"
+    },
+    "chat_review_summary": {
+      "$ref": "#/$defs/ChatReviewSummary"
+    },
+    "chat_snapshot_reference": {
+      "$ref": "#/$defs/ChatSnapshotReference"
+    },
+    "chat_start_message": {
+      "$ref": "#/$defs/ChatStartMessage"
+    },
+    "developer_tools_status": {
+      "$ref": "#/$defs/DeveloperToolsStatus"
+    },
+    "git_blame_line": {
+      "$ref": "#/$defs/GitBlameLine"
+    },
+    "git_branch": {
+      "$ref": "#/$defs/GitBranch"
+    },
+    "git_branch_compare": {
+      "$ref": "#/$defs/GitBranchCompare"
+    },
+    "git_branch_file": {
+      "$ref": "#/$defs/GitBranchFile"
+    },
+    "git_changed_file": {
+      "$ref": "#/$defs/GitChangedFile"
+    },
+    "git_commit": {
+      "$ref": "#/$defs/GitCommit"
+    },
+    "git_commit_detail": {
+      "$ref": "#/$defs/GitCommitDetail"
+    },
+    "git_file_status": {
+      "$ref": "#/$defs/GitFileStatus"
+    },
+    "git_pull_request_ref": {
+      "$ref": "#/$defs/GitPullRequestRef"
+    },
+    "git_repo": {
+      "$ref": "#/$defs/GitRepo"
+    },
+    "git_stash": {
+      "$ref": "#/$defs/GitStash"
+    },
+    "pr_post_comment": {
+      "$ref": "#/$defs/PRPostComment"
+    },
+    "pr_post_request": {
+      "$ref": "#/$defs/PRPostRequest"
+    },
+    "pr_post_result": {
+      "$ref": "#/$defs/PRPostResult"
+    },
+    "project_worktree_job": {
+      "$ref": "#/$defs/ProjectWorktreeJob"
+    },
+    "version_history_action_result": {
+      "$ref": "#/$defs/VersionHistoryActionResult"
+    },
+    "worktree_action_info": {
+      "$ref": "#/$defs/WorktreeActionInfo"
+    },
+    "worktree_job": {
+      "$ref": "#/$defs/WorktreeJob"
+    },
+    "worktree_log_result": {
+      "$ref": "#/$defs/WorktreeLogResult"
+    },
+    "worktree_repo": {
+      "$ref": "#/$defs/WorktreeRepo"
+    },
+    "worktree_scripts": {
+      "$ref": "#/$defs/WorktreeScripts"
+    }
+  },
+  "required": [
+    "git_file_status",
+    "git_changed_file",
+    "git_repo",
+    "git_branch",
+    "git_stash",
+    "git_blame_line",
+    "git_commit",
+    "git_branch_file",
+    "git_pull_request_ref",
+    "git_branch_compare",
+    "git_commit_detail",
+    "worktree_job",
+    "project_worktree_job",
+    "worktree_log_result",
+    "worktree_action_info",
+    "worktree_scripts",
+    "worktree_repo",
+    "version_history_action_result",
+    "developer_tools_status",
+    "pr_post_comment",
+    "pr_post_request",
+    "pr_post_result",
+    "chat_start_message",
+    "chat_snapshot_reference",
+    "chat_review_point",
+    "chat_review_summary",
+    "chat_review_attribution"
+  ],
+  "title": "WorkspaceGitSchema",
+  "type": "object"
+}
