@@ -4,106 +4,154 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"io"
+	"errors"
 	"math"
-	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"time"
 
 	"github.com/manishiitg/multi-llm-provider-go/llmtypes"
+	"github.com/manishiitg/multi-llm-provider-go/pkg/adapters/internal/procshutdown"
 )
 
-// Antigravity meters consumer sign-ins on the daily host and business ones on prod; both are asked and the
-// metered host's reading of a bucket wins (the same order T3 Code uses).
-var agyQuotaEndpoints = map[bool][]string{
-	true:  {"https://daily-cloudcode-pa.googleapis.com", "https://cloudcode-pa.googleapis.com"},
-	false: {"https://cloudcode-pa.googleapis.com", "https://daily-cloudcode-pa.googleapis.com"},
-}
+const agyUsageProbeTimeout = 20 * time.Second
 
-var agyQuotaClient = &http.Client{Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+// runAgyUsageCommand runs `agy usage --json` with the prepared account environment.
+// Swapped in unit tests to verify parsing, environment isolation, and error mapping.
+var runAgyUsageCommand = runAgyUsageCLI
 
-// agyLoginFile is where agy keeps an account's Google sign-in when it runs with file storage (agyAccountEnv).
-func agyLoginFile(home string) string {
-	return filepath.Join(home, ".gemini", "antigravity-cli", "antigravity-oauth-token")
-}
-
-// ReadAccountUsage asks Google for the plan use of the account whose HOME is in environment: the 5-hour and
-// weekly windows of each model group. It uses the sign-in agy saved for that account while it is valid (agy
-// refreshes it as it runs) and never changes it. An account without a saved Google sign-in reports nothing.
+// ReadAccountUsage asks `agy usage --json` (agy 1.5.22+) for the selected account's
+// plan allowance: the 5-hour and weekly windows of each model group. It starts no
+// conversation, runs no model turn, and relies on the unmodified CLI so OAuth token
+// refresh and endpoint selection stay in agy itself.
 func ReadAccountUsage(ctx context.Context, environment []string) (llmtypes.AccountUsage, error) {
 	result := llmtypes.AccountUsage{CheckedAt: time.Now().UTC()}
-	home := ""
-	for _, entry := range environment {
-		if value, ok := strings.CutPrefix(entry, "HOME="); ok {
-			home = value
-		}
-	}
+	home := agyEnvValue(environment, "HOME")
 	if home == "" {
 		return result, llmtypes.AccountUsageFailure("no_account_home")
 	}
-	raw, err := os.ReadFile(agyLoginFile(home))
+	userHome, _ := os.UserHomeDir()
+	env := agyUsageEnv(environment, home, userHome)
+	requestedAt := time.Now().UTC()
+	stdout, stderr, err := runAgyUsageCommand(ctx, env)
 	if err != nil {
-		return result, llmtypes.AccountUsageFailure("not_signed_in")
-	}
-	var login struct {
-		Token struct {
-			AccessToken string    `json:"access_token"`
-			Expiry      time.Time `json:"expiry"`
-		} `json:"token"`
-		AuthMethod string `json:"auth_method"`
-	}
-	if json.Unmarshal(raw, &login) != nil || login.Token.AccessToken == "" {
-		return result, llmtypes.AccountUsageFailure("unreadable")
-	}
-	if !login.Token.Expiry.IsZero() && time.Now().After(login.Token.Expiry.Add(-time.Minute)) {
-		return result, llmtypes.AccountUsageFailure("sign_in_expired")
-	}
-	consumer := login.AuthMethod == "" || login.AuthMethod == "consumer" || login.AuthMethod == "oauth-personal"
-	seen := map[string]bool{}
-	asked := false
-	for _, endpoint := range agyQuotaEndpoints[consumer] {
-		body, requestedAt, ok := agyQuotaRequest(ctx, endpoint, login.Token.AccessToken)
-		if !ok {
-			continue
+		var failure llmtypes.AccountUsageFailure
+		if errors.As(err, &failure) {
+			return result, failure
 		}
-		asked = true
-		for _, window := range agySummaryWindows(body, requestedAt) {
-			if seen[window.label] {
-				continue
+		if len(bytes.TrimSpace(stdout)) > 0 {
+			if parsed, parseErr := parseAgyAccountUsage(stdout, requestedAt); parseErr == nil {
+				return parsed, nil
+			} else if errors.As(parseErr, &failure) && failure != "unreadable" {
+				return result, failure
 			}
-			seen[window.label] = true
-			percent := window.used
-			result.AddWindow(window.label, &percent, window.resets)
 		}
+		return result, classifyAgyUsageError(string(stderr) + "\n" + string(stdout))
 	}
-	if !asked {
-		return result, llmtypes.AccountUsageFailure("probe_failed")
-	}
-	return result, nil
+	return parseAgyAccountUsage(stdout, requestedAt)
 }
 
-func agyQuotaRequest(ctx context.Context, endpoint, token string) ([]byte, time.Time, bool) {
-	request, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint+"/v1internal:retrieveUserQuotaSummary", bytes.NewReader([]byte("{}")))
+func runAgyUsageCLI(ctx context.Context, env []string) ([]byte, []byte, error) {
+	binary, err := exec.LookPath("agy")
 	if err != nil {
-		return nil, time.Time{}, false
+		return nil, nil, llmtypes.AccountUsageFailure("cli_unavailable")
 	}
-	request.Header.Set("Authorization", "Bearer "+token)
-	request.Header.Set("Content-Type", "application/json")
-	request.Header.Set("User-Agent", "antigravity/hub/2.24.0 (aidev_client; os_type="+runtime.GOOS+"; arch="+runtime.GOARCH+")")
-	requestedAt := time.Now()
-	response, err := agyQuotaClient.Do(request)
+	dir, err := os.MkdirTemp("", "agy-account-usage-*")
 	if err != nil {
-		return nil, requestedAt, false
+		return nil, nil, err
 	}
-	defer response.Body.Close()
-	var buf bytes.Buffer
-	if _, err := buf.ReadFrom(io.LimitReader(response.Body, 1<<20)); err != nil || response.StatusCode != http.StatusOK {
-		return nil, requestedAt, false
+	defer os.RemoveAll(dir)
+	ctx, cancel := context.WithTimeout(ctx, agyUsageProbeTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, binary, "usage", "--json")
+	cmd.Dir = dir
+	cmd.Env = env
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	procshutdown.SetGroup(cmd)
+	procshutdown.KillGroupOnCancel(cmd)
+	err = cmd.Run()
+	if ctx.Err() != nil {
+		return nil, nil, llmtypes.AccountUsageFailure("timeout")
 	}
-	return buf.Bytes(), requestedAt, true
+	return stdout.Bytes(), stderr.Bytes(), err
+}
+
+// agyUsageEnv prepares the subprocess environment for `agy usage --json`.
+// Auto-updates and browser popups are always disabled. When probing a separate
+// per-connection account HOME (different from the host's own home), file storage
+// is forced (matching provider_setup.go and agyAccountEnv) so agy never reads
+// the shared system keychain instead of that account's own login file.
+func agyUsageEnv(environment []string, home, userHome string) []string {
+	separateHome := home != "" && (userHome == "" || filepath.Clean(home) != filepath.Clean(userHome))
+	out := make([]string, 0, len(environment)+4)
+	ssh := ""
+	for _, entry := range environment {
+		if strings.HasPrefix(entry, agyDisableAutoUpdateEnv+"=") || strings.HasPrefix(entry, "NO_OPEN_BROWSER=") {
+			continue
+		}
+		if separateHome {
+			if strings.HasPrefix(entry, "AGY_ACP_FORCE_FILE_STORAGE=") {
+				continue
+			}
+			if value, ok := strings.CutPrefix(entry, "SSH_CONNECTION="); ok {
+				ssh = value
+				continue
+			}
+		}
+		out = append(out, entry)
+	}
+	if separateHome {
+		if strings.TrimSpace(ssh) == "" {
+			ssh = AgyFileLoginSSHConnection
+		}
+		out = append(out, "SSH_CONNECTION="+ssh, "AGY_ACP_FORCE_FILE_STORAGE=1")
+	}
+	return append(out, agyDisableAutoUpdateEnv+"=true", "NO_OPEN_BROWSER=1")
+}
+
+func agyEnvValue(environment []string, key string) string {
+	prefix := key + "="
+	value := ""
+	for _, entry := range environment {
+		if v, ok := strings.CutPrefix(entry, prefix); ok {
+			value = strings.TrimSpace(v)
+		}
+	}
+	return value
+}
+
+func classifyAgyUsageError(text string) llmtypes.AccountUsageFailure {
+	lower := strings.ToLower(text)
+	switch {
+	case strings.Contains(lower, "please sign in"),
+		strings.Contains(lower, "not signed in"),
+		strings.Contains(lower, "authentication required"),
+		strings.Contains(lower, "unauthenticated"):
+		return llmtypes.AccountUsageFailure("not_signed_in")
+	case strings.Contains(lower, "unknown command"),
+		strings.Contains(lower, "usage of agy"):
+		return llmtypes.AccountUsageFailure("unsupported")
+	default:
+		return llmtypes.AccountUsageFailure("probe_failed")
+	}
+}
+
+type agyUsageBucket struct {
+	ID                string   `json:"id"`
+	Window            string   `json:"window"`
+	Description       *string  `json:"description"`
+	RemainingFraction *float64 `json:"remaining_fraction"`
+	ResetTime         string   `json:"reset_time"`
+	Disabled          bool     `json:"disabled"`
+}
+
+type agyUsageGroup struct {
+	Name    string           `json:"name"`
+	Buckets []agyUsageBucket `json:"buckets"`
 }
 
 type agyQuotaWindow struct {
@@ -112,34 +160,48 @@ type agyQuotaWindow struct {
 	resets time.Time
 }
 
-// agySummaryWindows reads a retrieveUserQuotaSummary answer. Gemini comes first so a chat's plan line, which
-// keeps the first 5-hour and weekly window, shows the default models' allowance.
-func agySummaryWindows(raw []byte, requestedAt time.Time) []agyQuotaWindow {
-	type bucket struct {
-		BucketID          string   `json:"bucketId"`
-		Window            string   `json:"window"`
-		Description       *string  `json:"description"`
-		RemainingFraction *float64 `json:"remainingFraction"`
-		ResetTime         string   `json:"resetTime"`
-		Disabled          bool     `json:"disabled"`
+func parseAgyAccountUsage(raw []byte, requestedAt time.Time) (llmtypes.AccountUsage, error) {
+	result := llmtypes.AccountUsage{CheckedAt: requestedAt.UTC()}
+	var response struct {
+		Status  string `json:"status"`
+		Error   string `json:"error"`
+		Command *struct {
+			Name string `json:"name"`
+			Data *struct {
+				Groups  []agyUsageGroup  `json:"groups"`
+				Buckets []agyUsageBucket `json:"buckets"`
+			} `json:"data"`
+		} `json:"command"`
 	}
-	var summary struct {
-		Groups []struct {
-			DisplayName string   `json:"displayName"`
-			Buckets     []bucket `json:"buckets"`
-		} `json:"groups"`
-		Buckets []bucket `json:"buckets"`
+	if json.Unmarshal(raw, &response) != nil {
+		return result, llmtypes.AccountUsageFailure("unreadable")
 	}
-	if json.Unmarshal(raw, &summary) != nil {
-		return nil
+	if response.Status != "" && !strings.EqualFold(response.Status, "SUCCESS") {
+		return result, classifyAgyUsageError(response.Error)
 	}
-	groups := summary.Groups
-	if len(groups) == 0 {
-		groups = append(groups, struct {
-			DisplayName string   `json:"displayName"`
-			Buckets     []bucket `json:"buckets"`
-		}{Buckets: summary.Buckets})
+	if response.Command == nil || response.Command.Data == nil {
+		return result, llmtypes.AccountUsageFailure("unreadable")
 	}
+	groups := response.Command.Data.Groups
+	if len(groups) == 0 && len(response.Command.Data.Buckets) > 0 {
+		groups = []agyUsageGroup{{Buckets: response.Command.Data.Buckets}}
+	}
+	seen := map[string]bool{}
+	for _, window := range agyUsageWindows(groups, requestedAt) {
+		if seen[window.label] {
+			continue
+		}
+		seen[window.label] = true
+		percent := window.used
+		result.AddWindow(window.label, &percent, window.resets)
+	}
+	return result, nil
+}
+
+// agyUsageWindows maps `agy usage --json` groups into plan-limit windows.
+// Gemini comes first so a chat's plan line, which keeps the first 5-hour and
+// weekly window, shows the default models' allowance.
+func agyUsageWindows(groups []agyUsageGroup, requestedAt time.Time) []agyQuotaWindow {
 	var gemini, others []agyQuotaWindow
 	for _, group := range groups {
 		for _, b := range group.Buckets {
@@ -156,22 +218,25 @@ func agySummaryWindows(raw []byte, requestedAt time.Time) []agyQuotaWindow {
 			default:
 				continue
 			}
-			family := strings.TrimSpace(group.DisplayName)
+			family := strings.TrimSpace(group.Name)
 			switch {
-			case strings.HasPrefix(b.BucketID, "gemini-argon-"):
+			case strings.HasPrefix(b.ID, "gemini-argon-"):
 				family = firstNonEmpty(family, "Gemini Argon")
-			case strings.HasPrefix(b.BucketID, "gemini-carbon-"):
+			case strings.HasPrefix(b.ID, "gemini-carbon-"):
 				family = firstNonEmpty(family, "Gemini Carbon")
-			case strings.HasPrefix(b.BucketID, "gemini-"):
+			case strings.HasPrefix(b.ID, "gemini-"):
 				family = "Gemini"
-			case strings.HasPrefix(b.BucketID, "3p-"):
+			case strings.HasPrefix(b.ID, "3p-"):
 				family = "Claude & GPT"
 			}
-			family = firstNonEmpty(family, b.BucketID)
+			family = firstNonEmpty(family, b.ID)
 			remaining := math.Max(0, math.Min(1, *b.RemainingFraction))
-			reset, _ := time.Parse(time.RFC3339, b.ResetTime)
-			// An untouched bucket reports a rolling full-window reset; it has no real reset time yet.
-			if remaining == 1 && b.Description == nil && !reset.IsZero() && math.Abs(reset.Sub(requestedAt).Minutes()-float64(minutes)) <= 1 {
+			reset, parseErr := time.Parse(time.RFC3339, b.ResetTime)
+			// `agy usage --json` reports Unix epoch (1970-01-01T00:00:00Z) for untouched buckets,
+			// and some endpoints report a rolling full-window reset; neither has a real reset time yet.
+			if parseErr != nil || reset.Unix() <= 0 {
+				reset = time.Time{}
+			} else if remaining == 1 && (b.Description == nil || strings.TrimSpace(*b.Description) == "") && math.Abs(reset.Sub(requestedAt).Minutes()-float64(minutes)) <= 1 {
 				reset = time.Time{}
 			}
 			window := agyQuotaWindow{label: family + " · " + label, used: (1 - remaining) * 100, resets: reset}
