@@ -89,6 +89,50 @@ func crewTeamChatReadable(t crewTeam, a crewTeamRegisteredAgent) bool {
 	return err == nil
 }
 
+// crewTeamCachedChatLines returns a synced chat's numbered copy if already cached (<1 ms), triggering
+// a background refresh when a newer sync revision is on disk. Returns (zero, false, nil) when the
+// synced history exists on disk but is cold, or an error when unsynced/unreadable.
+func crewTeamCachedChatLines(t crewTeam, a crewTeamRegisteredAgent) (crewTeamChatLines, bool, error) {
+	b, ok := crewOfflineRowBinding(t, a)
+	if !ok {
+		return crewTeamChatLines{}, false, errCrewTeamNoSyncedChat
+	}
+	dir, err := crewOfflineDirectory(t.ProjectID, a.ID)
+	if err != nil {
+		return crewTeamChatLines{}, false, err
+	}
+	h, err := readCrewOfflineHistory(dir, b)
+	if err != nil {
+		return crewTeamChatLines{}, false, err
+	}
+	if h.Revision == 0 || h.Offset <= 0 {
+		return crewTeamChatLines{}, false, errCrewTeamNoSyncedChat
+	}
+	key := t.ProjectID + "\x00" + a.ID
+	now := time.Now()
+	sweepCrewTeamChatCache(now)
+	if cached, ok := crewTeamChatLineCache.Load(key); ok {
+		if c := cached.(crewTeamChatLines); sameCrewOfflineSource(c.binding, b) {
+			c.used = now
+			crewTeamChatLineCache.Store(key, c)
+			if c.revision == h.Revision {
+				return c, true, nil
+			}
+			if _, building := crewTeamChatBuilding.LoadOrStore(key, true); !building {
+				go func() {
+					defer crewTeamChatBuilding.Delete(key)
+					if _, err := buildCrewTeamChatLines(dir, b, h, key, time.Now()); err != nil {
+						log.Printf("[TEAM_CHAT_READ] project=%s agent=%s event=refresh_failed error=%q", t.ProjectID, a.ID, err.Error())
+					}
+				}()
+			}
+			c.partial = true
+			return c, true, nil
+		}
+	}
+	return crewTeamChatLines{}, false, nil
+}
+
 // crewTeamSyncedChatLines numbers a source agent's synced chat the way chat_history_read numbers a chat's own history:
 // one line per message, tool calls with their results, every line through the shared secret policy.
 func crewTeamSyncedChatLines(t crewTeam, a crewTeamRegisteredAgent) (crewTeamChatLines, error) {

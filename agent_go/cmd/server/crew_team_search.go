@@ -130,22 +130,35 @@ var (
 
 // crewTeamSearchWarming dedupes background chat preparation; crewTeamSearchWarmSlots keeps at most two running.
 var (
-	crewTeamSearchWarming   sync.Map
-	crewTeamSearchWarmSlots = make(chan struct{}, 2)
+	crewTeamSearchWarming    sync.Map
+	crewTeamSearchWarmSlots  = make(chan struct{}, 2)
+	errCrewTeamSearchWarming = errors.New("team chat warming")
 )
 
-// crewTeamSearchWarmChat numbers a synced chat into the shared line cache without holding the request.
-func crewTeamSearchWarmChat(t crewTeam, a crewTeamRegisteredAgent) {
+type crewTeamWarmJob struct {
+	done chan struct{}
+	chat crewTeamChatLines
+	err  error
+}
+
+// crewTeamSearchWarmChat numbers a synced chat into the shared line cache on a bounded worker pool
+// and returns the shared job so concurrent searches join the same build instead of duplicating CPU.
+func crewTeamSearchWarmChat(t crewTeam, a crewTeamRegisteredAgent) *crewTeamWarmJob {
 	key := t.ProjectID + "\x00" + a.ID
-	if _, busy := crewTeamSearchWarming.LoadOrStore(key, true); busy {
-		return
+	job := &crewTeamWarmJob{done: make(chan struct{})}
+	if existing, loaded := crewTeamSearchWarming.LoadOrStore(key, job); loaded {
+		return existing.(*crewTeamWarmJob)
 	}
 	go func() {
-		defer crewTeamSearchWarming.Delete(key)
+		defer func() {
+			close(job.done)
+			crewTeamSearchWarming.Delete(key)
+		}()
 		crewTeamSearchWarmSlots <- struct{}{}
 		defer func() { <-crewTeamSearchWarmSlots }()
-		_, _ = crewTeamSyncedChatLines(t, a)
+		job.chat, job.err = crewTeamSyncedChatLines(t, a)
 	}()
+	return job
 }
 
 func crewTeamSearchNow() time.Time {
@@ -357,22 +370,45 @@ func (api *StreamingAPI) loadServerHistoryForTeamSearch(ctx context.Context, a c
 	return crewTeamChatLines{lines: lines, turns: turns, used: crewTeamSearchNow()}, nil
 }
 
-func (api *StreamingAPI) crewTeamSearchLoadChat(ctx context.Context, t crewTeam, a crewTeamRegisteredAgent, place string) (crewTeamChatLines, error) {
+func (api *StreamingAPI) crewTeamSearchLoadChat(ctx context.Context, t crewTeam, a crewTeamRegisteredAgent, place string, deadline time.Time) (crewTeamChatLines, error) {
 	if crewTeamSearchChatLinesFn != nil {
 		return crewTeamSearchChatLinesFn(t, a)
 	}
-	chat, err := crewTeamSyncedChatLines(t, a)
-	if err == nil {
+	// Fast path: always use already-cached chats (<1 ms), even after the cold load budget is spent.
+	chat, hit, err := crewTeamCachedChatLines(t, a)
+	if hit {
 		return chat, nil
 	}
-	if !errors.Is(err, errCrewTeamNoSyncedChat) {
-		return crewTeamChatLines{}, err
+	if err != nil {
+		if !errors.Is(err, errCrewTeamNoSyncedChat) {
+			return crewTeamChatLines{}, err
+		}
+		_, isProject := crewTeamMemberProjectID(a.OwnerID)
+		if place == "server" || isProject {
+			if time.Now().After(deadline) {
+				return crewTeamChatLines{}, errCrewTeamSearchWarming
+			}
+			return api.loadServerHistoryForTeamSearch(ctx, a)
+		}
+		return crewTeamChatLines{}, errCrewTeamNoSyncedChat
 	}
-	_, isProject := crewTeamMemberProjectID(a.OwnerID)
-	if place == "server" || isProject {
-		return api.loadServerHistoryForTeamSearch(ctx, a)
+	// Cold synced chat: start or join background warming and wait at most until deadline so one huge chat
+	// never blows past the request budget or the Mac 20 s HTTP client timeout (#5510).
+	job := crewTeamSearchWarmChat(t, a)
+	remaining := time.Until(deadline)
+	if remaining <= 0 {
+		return crewTeamChatLines{}, errCrewTeamSearchWarming
 	}
-	return crewTeamChatLines{}, errCrewTeamNoSyncedChat
+	timer := time.NewTimer(remaining)
+	defer timer.Stop()
+	select {
+	case <-job.done:
+		return job.chat, job.err
+	case <-timer.C:
+		return crewTeamChatLines{}, errCrewTeamSearchWarming
+	case <-ctx.Done():
+		return crewTeamChatLines{}, ctx.Err()
+	}
 }
 
 func crewTeamSearchScanMarkdown(source, date, content string, matcher *crewTeamSearchMatcher, personTokens []string, browse bool, maxHits int) []crewTeamSearchDocHit {
@@ -568,7 +604,7 @@ func (api *StreamingAPI) crewTeamSearchFor(
 	sinceRaw, untilRaw string,
 ) (crewTeamSearchReply, error) {
 	now := crewTeamSearchNow()
-	searchStarted := time.Now()
+	loadDeadline := time.Now().Add(crewTeamSearchLoadBudget)
 	personFilter = strings.TrimSpace(personFilter)
 	query = strings.TrimSpace(query)
 
@@ -789,17 +825,12 @@ func (api *StreamingAPI) crewTeamSearchFor(
 			if !hasReg {
 				continue
 			}
-			if crewTeamSearchChatLinesFn == nil && time.Since(searchStarted) > crewTeamSearchLoadBudget {
-				reply.Visibility.WarmingAgents++
-				reply.Truncated = true
-				if _, isProject := crewTeamMemberProjectID(reg.OwnerID); a.Place != "server" && !isProject {
-					crewTeamSearchWarmChat(t, reg)
-				}
-				continue
-			}
-			chat, loadErr := api.crewTeamSearchLoadChat(ctx, t, reg, a.Place)
+			chat, loadErr := api.crewTeamSearchLoadChat(ctx, t, reg, a.Place, loadDeadline)
 			if loadErr != nil {
-				if errors.Is(loadErr, errCrewTeamNoSyncedChat) {
+				if errors.Is(loadErr, errCrewTeamSearchWarming) {
+					reply.Visibility.WarmingAgents++
+					reply.Truncated = true
+				} else if errors.Is(loadErr, errCrewTeamNoSyncedChat) {
 					reply.Visibility.UnsyncedAgents++
 				}
 				continue
