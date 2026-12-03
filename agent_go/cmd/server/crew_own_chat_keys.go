@@ -301,19 +301,24 @@ func personalVaultAppIDs(ctx context.Context, person string) map[string]bool {
 }
 
 // addOwnChatApps adds, for a live turn the person typed in an online project's chat, the apps in their personal vault.
-func addOwnChatApps(ctx context.Context, sessionID, reader string, rows, ownInventory []vaultRuntimeServer, names []string) (context.Context, []vaultRuntimeServer, []string) {
+func addOwnChatApps(ctx context.Context, sessionID, reader string, rows, ownInventory []vaultRuntimeServer, names []string, preferredPicks ...[]string) (context.Context, []vaultRuntimeServer, []string) {
 	person := ownChatTurnPerson(sessionID)
 	if person == "" {
 		return ctx, rows, names
 	}
-	return addOwnChatAppsForPerson(ctx, sessionID, person, reader, rows, ownInventory, names)
+	var picks []string
+	if len(preferredPicks) > 0 {
+		picks = preferredPicks[0]
+	}
+	return addOwnChatAppsForPerson(ctx, sessionID, person, reader, rows, ownInventory, names, picks)
 }
 
 // addOwnChatAppsForPerson adds person's personal vault apps to an online project's chat picks.
 // rows contains only the Crew vault's scoped apps; ownInventory may carry reader's already-fetched full inventory when
 // reader == person so no extra Vault read is needed. Every added personal app is marked in ownChatAppsKey so it gets an
-// OwnApp delegation token and per-turn guard.
-func addOwnChatAppsForPerson(ctx context.Context, sessionID, person, reader string, rows, ownInventory []vaultRuntimeServer, names []string) (context.Context, []vaultRuntimeServer, []string) {
+// OwnApp delegation token and per-turn guard. For Slack, at most one personal workspace is attached per project,
+// preferring the workspace explicitly selected in preferredPicks when present.
+func addOwnChatAppsForPerson(ctx context.Context, sessionID, person, reader string, rows, ownInventory []vaultRuntimeServer, names []string, preferredPicks ...[]string) (context.Context, []vaultRuntimeServer, []string) {
 	person = strings.TrimSpace(person)
 	if person == "" {
 		return ctx, rows, names
@@ -336,15 +341,41 @@ func addOwnChatAppsForPerson(ctx context.Context, sessionID, person, reader stri
 			projectProviders[strings.ToLower(row.Provider)] = true
 		}
 	}
+	preferredSlackID := ""
+	if len(preferredPicks) > 0 {
+		for _, pick := range preferredPicks[0] {
+			if id, ok := strings.CutPrefix(vaultSelectionName(strings.TrimSpace(pick)), "vault_"); ok && ids[id] {
+				for _, row := range own {
+					if row.ID == id && strings.EqualFold(row.Provider, "slack") {
+						preferredSlackID = id
+						break
+					}
+				}
+			}
+			if preferredSlackID != "" {
+				break
+			}
+		}
+	}
 	rowIDs := make(map[string]bool, len(rows))
 	for _, row := range rows {
 		rowIDs[row.ID] = true
 	}
 	taken := map[string]bool{}
+	slackTaken := false
 	for _, row := range own {
 		name := vaultServerName(row.ID)
 		if !ids[row.ID] || slices.Contains(names, name) || projectProviders[strings.ToLower(row.Provider)] {
 			continue // the project's own app for this service wins
+		}
+		if strings.EqualFold(row.Provider, "slack") {
+			if preferredSlackID != "" && row.ID != preferredSlackID {
+				continue
+			}
+			if slackTaken {
+				continue // at most one personal Slack workspace per project
+			}
+			slackTaken = true
 		}
 		if !rowIDs[row.ID] {
 			rows = append(rows, row)

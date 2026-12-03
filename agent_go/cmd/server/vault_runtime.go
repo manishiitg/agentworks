@@ -228,7 +228,11 @@ func (api *StreamingAPI) vaultBridgeToolName(ctx context.Context, session, serve
 		if reader == ownChatTurnPerson(session) {
 			ownInventory = allRows
 		}
-		ctx, matchRows, _ = addOwnChatApps(ctx, session, reader, rows, ownInventory, names)
+		var preferredPicks []string
+		if saved, _, err := projectAppSelection(ctx, root); err == nil {
+			preferredPicks = saved
+		}
+		ctx, matchRows, _ = addOwnChatApps(ctx, session, reader, rows, ownInventory, names, preferredPicks)
 	}
 	ctx = context.WithValue(ctx, vaultInventoryKey{}, vaultInventory{person: reader, servers: matchRows})
 	realServer, realTool, err := vaultBridgeMatch(matchRows, server, tool)
@@ -994,6 +998,9 @@ func actingVaultPicks(ctx context.Context, rows []vaultRuntimeServer, names []st
 			if provider != "" && strings.EqualFold(row.Provider, provider) {
 				out = append(out, vaultServerName(row.ID))
 				mapped = true
+				if strings.EqualFold(provider, "slack") {
+					break // at most one personal Slack workspace active per project
+				}
 			}
 		}
 		if !mapped {

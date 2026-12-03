@@ -49,8 +49,8 @@ export function SlackSignInSetup({ onSaved, ready, hasAccount }: { onSaved: () =
       setExpanded(false)
       setNotice(
         hasAccount
-          ? 'Sign-in setup saved. To sign in with this app, open Account settings → Reconnect above.'
-          : 'Sign-in setup saved. Choose Connect my Slack above, then approve access in Slack.',
+          ? 'Default sign-in setup saved. To sign in with this app, use Connect another Slack or Account settings → Reconnect above.'
+          : 'Default sign-in setup saved. Choose Connect my Slack above, then approve access in Slack.',
       )
     } catch (cause) { setError(slackErrorText(cause, 'Could not save Slack sign-in setup.')) }
     finally { setBusy(false) }
@@ -61,9 +61,9 @@ export function SlackSignInSetup({ onSaved, ready, hasAccount }: { onSaved: () =
     {!setup && !error && <p className="text-xs text-muted-foreground">Loading sign-in setup…</p>}
     {setup && !app && ready !== true && <p className="text-xs text-muted-foreground">There are no Slack app settings to edit here. Ask in chat to check this server’s Slack sign-in setup.</p>}
     {app && setup && <details open={isOpen} className="rounded-lg border border-border p-4">
-      <summary className="cursor-pointer text-sm font-medium" onClick={event => { event.preventDefault(); setExpanded(!isOpen) }}>{app.configured ? 'Slack sign-in app · Ready' : 'Set up Slack sign-in'}</summary>
+      <summary className="cursor-pointer text-sm font-medium" onClick={event => { event.preventDefault(); setExpanded(!isOpen) }}>{app.configured ? 'Default Slack sign-in app · Ready' : 'Set up default Slack sign-in app'}</summary>
       <form className="mt-4 space-y-4 text-sm" aria-label="Slack sign-in app" onSubmit={event => { event.preventDefault(); void save() }}>
-        <p className="text-xs text-muted-foreground">You can reuse the Slack app you created for your bot. These settings enable your personal sign-in; they keep the bot unchanged.</p>
+        <p className="text-xs text-muted-foreground">Used by default when anyone connects Slack. Connecting another internal Slack workspace can use its own app credentials above without changing this default.</p>
         <a href="https://api.slack.com/apps" target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 text-xs text-primary">Open Slack app settings<ExternalLink className="h-3.5 w-3.5"/></a>
         <div className="space-y-2 text-xs">
           <p>In <b>OAuth &amp; Permissions → Redirect URLs</b>, add this address:</p>

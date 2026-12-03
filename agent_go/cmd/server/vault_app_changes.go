@@ -37,6 +37,7 @@ var (
 // vaultAppCandidates applies the default rule of scopeAgentMCP to a Vault inventory: picked apps when the product
 // picked some, none on an explicit none, otherwise every authorized app (and, on a linked Mac, the server's).
 func (api *StreamingAPI) vaultAppCandidates(ctx context.Context, person, lender, sessionID string, names []string) (context.Context, []string, []vaultRuntimeServer, []vaultRuntimeServer, error) {
+	savedPicks := append([]string(nil), names...)
 	root := api.projectRootForSession(sessionID)
 	project := serverCrewForPath(root)
 	if project != "" {
@@ -76,13 +77,20 @@ func (api *StreamingAPI) vaultAppCandidates(ctx context.Context, person, lender,
 		if reader == person {
 			ownInventory = allRows
 		}
-		ctx, rows, names = addOwnChatAppsForPerson(ctx, sessionID, person, reader, rows, ownInventory, names) // your own apps in your own chat (#4165), gated per turn (#4560)
+		ctx, rows, names = addOwnChatAppsForPerson(ctx, sessionID, person, reader, rows, ownInventory, names, savedPicks) // your own apps in your own chat (#4165), gated per turn (#4560)
 	}
 	ctx = context.WithValue(ctx, vaultInventoryKey{}, vaultInventory{reader, rows, inventoryErr})
 	picksVault := slices.ContainsFunc(names, func(name string) bool { return strings.HasPrefix(strings.TrimSpace(name), "vault_") })
 	explicitNone := slices.Contains(names, mcpclient.NoServers)
 	if inventoryErr == nil && !picksVault && !explicitNone {
+		slackIncluded := false
 		for _, row := range rows {
+			if strings.EqualFold(row.Provider, "slack") {
+				if slackIncluded {
+					continue // at most one personal Slack workspace active per project
+				}
+				slackIncluded = true
+			}
 			names = append(names, vaultServerName(row.ID))
 		}
 	}

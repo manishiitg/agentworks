@@ -15,10 +15,10 @@ import (
 	"sync"
 )
 
-// Personal Slack lives in the person's own vault (owner, 2026-10-21: one store, Vault only). One Slack account per
-// person (owner, 2026-10-16) in a vault they own and nobody else belongs to. A project "uses" it by selecting that
-// connection (vault_<id>) like any other Vault MCP; a Crew or Goal then lends its owner's selection to everyone who uses
-// it, and the Vault proxy keeps the lent Slack to its send side for them (lentVaultSlackRefusal).
+// Personal Slack workspaces live in the person's own vault (owner, 2026-10-21: one store, Vault only). A person may
+// connect multiple personal Slack workspaces (owner, 2026-12-03, #5483), and each project uses at most one at a time
+// by selecting that connection (vault_<id>) like any other Vault MCP. A Crew or Goal then lends its owner's selection
+// to everyone who uses it, and the Vault proxy keeps the lent Slack to its send side for them (lentVaultSlackRefusal).
 
 const personalVaultName = "My accounts"
 
@@ -55,6 +55,7 @@ func allVaultsForPerson(ctx context.Context, person string) (personalVaultList, 
 	for _, v := range list.Vaults {
 		for _, c := range v.Connections {
 			rememberVaultConnectionProvider(c.ID, c.Provider)
+			rememberVaultConnectionVault(c.ID, v.Group.ID)
 		}
 	}
 	return list, nil
@@ -100,14 +101,13 @@ type personalSlackConnection struct {
 	Label   string
 }
 
-// ownVaultSlack finds the person's Slack connection in a vault they own, preferring a signed-in one.
-func ownVaultSlack(ctx context.Context, person string) (personalSlackConnection, bool, error) {
+// ownVaultSlacks returns every Slack connection in vaults owned by person, active connections first.
+func ownVaultSlacks(ctx context.Context, person string) ([]personalSlackConnection, error) {
 	list, err := personalVaults(ctx, person)
 	if err != nil {
-		return personalSlackConnection{}, false, err
+		return nil, err
 	}
-	var found personalSlackConnection
-	ok := false
+	var active, pending []personalSlackConnection
 	for _, v := range list.Vaults {
 		if v.Role != "owner" {
 			continue
@@ -116,12 +116,24 @@ func ownVaultSlack(ctx context.Context, person string) (personalSlackConnection,
 			if !strings.EqualFold(c.Provider, "slack") {
 				continue
 			}
-			if !ok || c.Status == "active" && found.Status != "active" {
-				found, ok = personalSlackConnection{VaultID: v.Group.ID, ID: c.ID, Status: c.Status, Label: c.Label}, true
+			conn := personalSlackConnection{VaultID: v.Group.ID, ID: c.ID, Status: c.Status, Label: c.Label}
+			if c.Status == "active" {
+				active = append(active, conn)
+			} else {
+				pending = append(pending, conn)
 			}
 		}
 	}
-	return found, ok, nil
+	return append(active, pending...), nil
+}
+
+// ownVaultSlack finds one Slack connection in a vault the person owns, preferring a signed-in one.
+func ownVaultSlack(ctx context.Context, person string) (personalSlackConnection, bool, error) {
+	all, err := ownVaultSlacks(ctx, person)
+	if err != nil || len(all) == 0 {
+		return personalSlackConnection{}, false, err
+	}
+	return all[0], true, nil
 }
 
 // projectAppSelection is the project's saved app list and its "chosen Vault apps only" setting, from its own manifest
@@ -152,8 +164,12 @@ func projectVaultAppInUse(ctx context.Context, servers []string, chosenOnly bool
 	return !chosenOnly || vaultAppChosen(ctx, servers, connectionID)
 }
 
-// vaultConnectionProviders caches each connection's app (provider): it never changes for a connection ID.
-var vaultConnectionProviders sync.Map
+// vaultConnectionProviders and vaultConnectionVaults cache each connection's app (provider) and owning vault ID:
+// neither changes for a connection ID.
+var (
+	vaultConnectionProviders sync.Map
+	vaultConnectionVaults    sync.Map
+)
 
 func rememberVaultConnectionProvider(id, provider string) {
 	id = strings.TrimSpace(id)
@@ -162,6 +178,15 @@ func rememberVaultConnectionProvider(id, provider string) {
 		return
 	}
 	vaultConnectionProviders.Store(id, provider)
+}
+
+func rememberVaultConnectionVault(id, vaultID string) {
+	id = strings.TrimSpace(id)
+	vaultID = strings.TrimSpace(vaultID)
+	if id == "" || vaultID == "" {
+		return
+	}
+	vaultConnectionVaults.Store(id, vaultID)
 }
 
 func vaultConnectionProvider(ctx context.Context, id string) string {
@@ -174,12 +199,27 @@ func vaultConnectionProvider(ctx context.Context, id string) string {
 	}
 	provider := strings.ToLower(strings.TrimSpace(c.Provider))
 	rememberVaultConnectionProvider(id, provider)
+	rememberVaultConnectionVault(id, c.VaultID)
 	return provider
 }
 
+func vaultConnectionVaultID(ctx context.Context, id string) string {
+	if v, ok := vaultConnectionVaults.Load(id); ok {
+		return v.(string)
+	}
+	c, err := vaultSavedConnection(ctx, id)
+	if err != nil || strings.TrimSpace(c.VaultID) == "" {
+		return ""
+	}
+	rememberVaultConnectionProvider(id, c.Provider)
+	rememberVaultConnectionVault(id, c.VaultID)
+	return strings.TrimSpace(c.VaultID)
+}
+
 // vaultAppChosen reports whether a project's chosen Vault apps include this connection. A choice names an app, not one
-// person's account (owner 19 Nov: everyone uses their own vault): a chosen connection also admits the acting person's
-// own connection of the same app (provider).
+// person's account (owner 19 Nov: everyone uses their own vault): a chosen connection also admits another person's
+// connection of the same app (provider). For personal Slack (owner 2026-12-03: multiple workspaces per person, one per
+// project), a chosen Slack in the same vault never admits a different Slack workspace from that same vault.
 func vaultAppChosen(ctx context.Context, servers []string, connectionID string) bool {
 	if containsExactString(servers, vaultServerName(connectionID)) {
 		return true
@@ -188,8 +228,15 @@ func vaultAppChosen(ctx context.Context, servers []string, connectionID string) 
 	if provider == "" {
 		return false
 	}
+	targetVault := ""
+	if provider == "slack" {
+		targetVault = vaultConnectionVaultID(ctx, connectionID)
+	}
 	for _, name := range servers {
 		if id, ok := strings.CutPrefix(vaultSelectionName(name), "vault_"); ok && vaultConnectionProvider(ctx, id) == provider {
+			if provider == "slack" && targetVault != "" && vaultConnectionVaultID(ctx, id) == targetVault {
+				continue
+			}
 			return true
 		}
 	}
@@ -267,8 +314,10 @@ func (api *StreamingAPI) selectVaultServer(ctx context.Context, person, workspac
 		picked = available
 	}
 	// A choice names an app (vaultAppChosen): unticking it takes that app off for everyone, whoever chose it.
+	// For Slack, each project uses at most one personal Slack workspace at a time (owner, 2026-12-03), so selecting
+	// one Slack replaces any previously selected Slack connection in this project.
 	drop := []string{name}
-	if provider := vaultConnectionProvider(ctx, connectionID); !on && provider != "" {
+	if provider := vaultConnectionProvider(ctx, connectionID); provider != "" && (!on || provider == "slack") {
 		for _, n := range picked {
 			if id, ok := strings.CutPrefix(n, "vault_"); ok && vaultConnectionProvider(ctx, id) == provider {
 				drop = append(drop, n)
@@ -298,6 +347,7 @@ func (api *StreamingAPI) personalSlackAccounts(r *http.Request, workspace string
 	_, buildErr := personalConnectionItemScope(r, workspace, true, "Slack", "your project's Vault panel")
 	out.CanConnect = personalAccountManagementScope(r, workspace, true) == nil && personVaultActive(actor)
 	out.SignInReady = api.slackSignInReady()
+	out.RedirectURI = deriveOAuthRedirectURI(r)
 	selectedNames := map[string]bool{}
 	if workspace != "" {
 		if servers, err := projectSelectedServers(ctx, workspace); err == nil {
@@ -329,41 +379,45 @@ func (api *StreamingAPI) personalSlackAccounts(r *http.Request, workspace string
 		}
 		return out
 	}
-	if own, ok, err := ownVaultSlack(ctx, actor); err != nil {
+	ownAll, err := ownVaultSlacks(ctx, actor)
+	if err != nil {
 		return out, err
-	} else if ok {
-		account := row(actor, "Your Slack", own)
-		if workspace == "" {
-			account.Label = firstNonBlank(own.Label, account.Label)
-		}
-		out.Accounts = append(out.Accounts, account)
+	}
+	for _, own := range ownAll {
+		label := firstNonBlank(own.Label, "Your Slack")
+		out.Accounts = append(out.Accounts, row(actor, label, own))
 	}
 	// A project's Builder also sees the Slack its owner lent to it.
 	if workspace != "" && buildErr == nil {
 		if lender := api.projectSecretsOwner(actor, workspace); lender != "" && lender != actor {
-			if lent, ok, err := ownVaultSlack(ctx, lender); err == nil && ok && selectedNames[vaultServerName(lent.ID)] {
-				out.Accounts = append(out.Accounts, row(lender, shareOwnerLabel(lender)+"'s Slack", lent))
+			if lentAll, err := ownVaultSlacks(ctx, lender); err == nil {
+				for _, lent := range lentAll {
+					if selectedNames[vaultServerName(lent.ID)] {
+						out.Accounts = append(out.Accounts, row(lender, shareOwnerLabel(lender)+"'s Slack", lent))
+					}
+				}
 			}
 		}
 	}
 	return out, nil
 }
 
-// signInPrompt starts the Slack sign-in of one of the person's own vault connections and says what to do next.
-func (api *StreamingAPI) personalSlackSignIn(r *http.Request, actor, connectionID string) (map[string]any, error) {
+// personalSlackSignIn starts the Slack sign-in of one of the person's own vault connections and says what to do next.
+// Optional clientID and clientSecret configure this workspace's own Slack OAuth app without changing the default app.
+func (api *StreamingAPI) personalSlackSignIn(r *http.Request, actor, connectionID, clientID, clientSecret string) (map[string]any, error) {
 	ctx := r.Context()
 	c, err := vaultConnection(ctx, connectionID)
 	if err != nil {
 		return nil, err
 	}
-	start, discovery, err := api.beginVaultConnectionOAuth(ctx, actor, chatSessionIDFromContext(ctx), c.ID, c.OAuthServer, deriveOAuthRedirectURI(r), "", "")
+	start, discovery, err := api.beginVaultConnectionOAuth(ctx, actor, chatSessionIDFromContext(ctx), c.ID, c.OAuthServer, deriveOAuthRedirectURI(r), strings.TrimSpace(clientID), strings.TrimSpace(clientSecret))
 	if err != nil {
 		return nil, err
 	}
 	if discovery != nil {
-		return map[string]any{"connection_id": connectionID, "status": discovery.Status, "message": "Ask an administrator to set up the Slack sign-in app in the Company Vault. Then choose Sign in again. " + discovery.Message, "notice": slackAccountNotice}, nil
+		return map[string]any{"connection_id": connectionID, "status": discovery.Status, "message": "Provide this workspace's Slack app Client ID and secret, or ask an administrator to set up the default Slack sign-in app. Then choose Sign in again. " + discovery.Message, "notice": slackAccountNotice}, nil
 	}
-	return map[string]any{"connection_id": connectionID, "auth_url": start.AuthURL, "next": "Open this link and sign in with Slack, then return here. This account is used only in the items you explicitly add it to.", "notice": slackAccountNotice}, nil
+	return map[string]any{"connection_id": connectionID, "auth_url": start.AuthURL, "next": "Open this link and sign in with Slack, then return here. Choose Use here in any project that should use this workspace.", "notice": slackAccountNotice}, nil
 }
 
 // One operation path is used by the app and the native Builder/MCP tool.
@@ -393,27 +447,54 @@ func (api *StreamingAPI) personalSlackOperation(r *http.Request, workspace strin
 	if owner != sanitizeUserIDForPath(owner) {
 		return nil, fmt.Errorf("Choose a saved Slack account from list_saved.")
 	}
+	clientID, _ := args["client_id"].(string)
+	clientSecret, _ := args["client_secret"].(string)
+	clientID = strings.TrimSpace(clientID)
+	clientSecret = strings.TrimSpace(clientSecret)
 	root := personalConnectionItemRoot(actor, workspace)
 	if action == "connect" {
 		if err := personalAccountManagementScope(r, workspace, true); err != nil {
 			return nil, err
 		}
-		// One Slack account per person (owner, 2026-10-16): Connect reuses the saved one, so repeated clicks never pile
-		// up empty accounts.
-		own, found, err := ownVaultSlack(ctx, actor)
+		if (clientID != "") != (clientSecret != "") {
+			log.Printf("[SLACK_ACCOUNTS] event=connect_refused actor=%s item=%s reason=incomplete_oauth_credentials", actor, root)
+			return nil, fmt.Errorf("Enter both the Slack app's Client ID and Client secret.")
+		}
+		if clientID == "" && !api.slackSignInReady() {
+			log.Printf("[SLACK_ACCOUNTS] event=connect_refused actor=%s item=%s reason=sign_in_app_not_ready", actor, root)
+			return nil, fmt.Errorf("Default Slack sign-in is not set up on this server yet. Enter this workspace's Slack app Client ID and secret, or ask an administrator to set up the default Slack sign-in app.")
+		}
+		label, _ := args["label"].(string)
+		trimmedLabel := strings.TrimSpace(label)
+		// Multiple personal Slack workspaces per person (owner, 2026-12-03, #5483):
+		// create a new connector when adding another workspace; reuse an unfinished pending connector
+		// only when no distinct label was supplied so repeated clicks never pile up empty rows.
+		existing, err := ownVaultSlacks(ctx, actor)
 		if err != nil {
 			return nil, err
 		}
-		if !found {
+		var own personalSlackConnection
+		reused := false
+		for _, candidate := range existing {
+			if candidate.Status != "active" && (trimmedLabel == "" || strings.EqualFold(strings.TrimSpace(candidate.Label), trimmedLabel)) {
+				own, reused = candidate, true
+				break
+			}
+		}
+		if !reused {
 			vaultID, err := ensurePersonalVault(ctx, actor)
 			if err != nil {
 				return nil, err
 			}
-			label, _ := args["label"].(string)
-			if strings.TrimSpace(label) == "" {
-				label = "My Slack account"
+			connectorLabel := trimmedLabel
+			if connectorLabel == "" {
+				if len(existing) == 0 {
+					connectorLabel = "My Slack account"
+				} else {
+					connectorLabel = fmt.Sprintf("Slack workspace %d", len(existing)+1)
+				}
 			}
-			data, err := vaultPersonRequest(ctx, actor, http.MethodPost, "/api/vaults/"+url.PathEscape(vaultID)+"/connectors", vaultPromoteJSON(map[string]string{"Provider": "Slack", "Label": label}))
+			data, err := vaultPersonRequest(ctx, actor, http.MethodPost, "/api/vaults/"+url.PathEscape(vaultID)+"/connectors", vaultPromoteJSON(map[string]string{"Provider": "Slack", "Label": connectorLabel}))
 			var created struct{ ID string }
 			if err == nil && (json.Unmarshal(data, &created) != nil || !vaultConnectionID.MatchString(created.ID)) {
 				err = errors.New("Vault returned no connection ID")
@@ -422,37 +503,67 @@ func (api *StreamingAPI) personalSlackOperation(r *http.Request, workspace strin
 			if err != nil {
 				return nil, err
 			}
-			own = personalSlackConnection{VaultID: vaultID, ID: connectionID, Status: "authentication_required"}
+			rememberVaultConnectionProvider(connectionID, "slack")
+			rememberVaultConnectionVault(connectionID, vaultID)
+			own = personalSlackConnection{VaultID: vaultID, ID: connectionID, Status: "authentication_required", Label: connectorLabel}
 		}
 		id = own.ID
+		selected := false
 		if workspace != "" {
-			if err := api.selectVaultServer(ctx, actor, workspace, id, true); err != nil {
-				return nil, err
+			// Only auto-select into workspace if no Slack workspace is already selected there;
+			// never overwrite a live project's working Slack while signing into a second workspace.
+			hasSelectedSlack := false
+			if servers, err := projectSelectedServers(ctx, workspace); err == nil {
+				for _, s := range servers {
+					if cid, ok := strings.CutPrefix(vaultSelectionName(s), "vault_"); ok && vaultConnectionProvider(ctx, cid) == "slack" {
+						hasSelectedSlack = true
+						break
+					}
+				}
+			}
+			if !hasSelectedSlack {
+				if err := api.selectVaultServer(ctx, actor, workspace, id, true); err != nil {
+					return nil, err
+				}
+				selected = true
 			}
 		}
-		log.Printf("[SLACK_ACCOUNTS] actor=%s account=%s owner=%s item=%s reason=connect vault=%s signed_in=%t", actor, id, actor, root, own.VaultID, own.Status == "active")
-		if own.Status == "active" {
-			return map[string]any{"connection_id": id, "selected": workspace != "", "message": "Your saved Slack account is connected.", "notice": slackAccountNotice}, nil
-		}
-		return api.personalSlackSignIn(r, actor, id)
+		log.Printf("[SLACK_ACCOUNTS] event=connect actor=%s account=%s owner=%s item=%s vault=%s reused=%t custom_app=%t existing_count=%d auto_selected=%t", actor, id, actor, root, own.VaultID, reused, clientID != "", len(existing), selected)
+		return api.personalSlackSignIn(r, actor, id, clientID, clientSecret)
 	}
-	own, found, err := ownVaultSlack(ctx, owner)
+	slacks, err := ownVaultSlacks(ctx, owner)
 	if err != nil {
 		return nil, err
 	}
-	if !found || own.ID != id {
+	var own personalSlackConnection
+	found := false
+	for _, candidate := range slacks {
+		if candidate.ID == id {
+			own, found = candidate, true
+			break
+		}
+	}
+	if !found {
+		log.Printf("[SLACK_ACCOUNTS] event=operation_refused action=%s actor=%s owner=%s account=%s item=%s reason=account_not_found", action, actor, owner, id, root)
 		return nil, fmt.Errorf("Choose a saved Slack account from this item's Slack settings.")
 	}
 	selected := false
+	switched := false
 	if workspace != "" {
 		if servers, err := projectSelectedServers(ctx, workspace); err == nil {
 			selected = slices.Contains(servers, vaultServerName(id))
+			for _, s := range servers {
+				if cid, ok := strings.CutPrefix(vaultSelectionName(s), "vault_"); ok && cid != id && vaultConnectionProvider(ctx, cid) == "slack" {
+					switched = true
+				}
+			}
 		}
 	}
 	permissions := personalConnectionAccess(r, owner, workspace, selected, "Slack", "your project's Vault panel")
 	switch action {
 	case "attach":
 		if !permissions.CanAdd {
+			log.Printf("[SLACK_ACCOUNTS] event=operation_refused action=attach actor=%s owner=%s account=%s item=%s reason=cannot_add", actor, owner, id, root)
 			return nil, fmt.Errorf("Add your own saved Slack account to an item you build, from your project's Vault panel.")
 		}
 		if err := api.selectVaultServer(ctx, actor, workspace, id, true); err != nil {
@@ -460,6 +571,7 @@ func (api *StreamingAPI) personalSlackOperation(r *http.Request, workspace strin
 		}
 	case "detach":
 		if !permissions.CanDetach {
+			log.Printf("[SLACK_ACCOUNTS] event=operation_refused action=detach actor=%s owner=%s account=%s item=%s reason=cannot_detach", actor, owner, id, root)
 			return nil, fmt.Errorf("Ask this item's Builder or the account owner to remove it in your project's Vault panel or in chat.")
 		}
 		if err := api.selectVaultServer(ctx, actor, workspace, id, false); err != nil {
@@ -467,6 +579,7 @@ func (api *StreamingAPI) personalSlackOperation(r *http.Request, workspace strin
 		}
 	case "disconnect":
 		if !permissions.CanManage {
+			log.Printf("[SLACK_ACCOUNTS] event=operation_refused action=disconnect actor=%s owner=%s account=%s item=%s reason=cannot_manage", actor, owner, id, root)
 			return nil, fmt.Errorf("Ask the account owner or an administrator to disconnect this saved Slack account.")
 		}
 		// Removing the connection makes every item that selected it stop resolving it.
@@ -480,12 +593,18 @@ func (api *StreamingAPI) personalSlackOperation(r *http.Request, workspace strin
 		mutex.Unlock()
 	case "reconnect":
 		if !permissions.CanReconnect {
+			log.Printf("[SLACK_ACCOUNTS] event=operation_refused action=reconnect actor=%s owner=%s account=%s item=%s reason=cannot_reconnect", actor, owner, id, root)
 			return nil, fmt.Errorf("Only the account owner can sign in again. Ask them to reconnect this saved Slack account in your project's Vault panel or in chat.")
 		}
-		return api.personalSlackSignIn(r, actor, id)
+		if (clientID != "") != (clientSecret != "") {
+			log.Printf("[SLACK_ACCOUNTS] event=operation_refused action=reconnect actor=%s owner=%s account=%s item=%s reason=incomplete_oauth_credentials", actor, owner, id, root)
+			return nil, fmt.Errorf("Enter both the Slack app's Client ID and Client secret.")
+		}
+		log.Printf("[SLACK_ACCOUNTS] event=reconnect actor=%s account=%s owner=%s item=%s custom_app=%t", actor, id, owner, root, clientID != "")
+		return api.personalSlackSignIn(r, actor, id, clientID, clientSecret)
 	default:
 		return nil, fmt.Errorf("Choose list_saved, connect, attach, detach, reconnect or disconnect.")
 	}
-	log.Printf("[SLACK_ACCOUNTS] actor=%s account=%s owner=%s item=%s reason=%s", actor, id, owner, root, action)
-	return map[string]any{"connection_id": id, "selected": action == "attach", "notice": slackAccountNotice}, nil
+	log.Printf("[SLACK_ACCOUNTS] event=%s actor=%s account=%s owner=%s item=%s switched=%t", action, actor, id, owner, root, switched && action == "attach")
+	return map[string]any{"connection_id": id, "selected": action == "attach", "switched": switched && action == "attach", "notice": slackAccountNotice}, nil
 }
