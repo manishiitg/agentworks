@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+
+	"github.com/manishiitg/coding-agent-loop/agent_go/internal/livefeed"
 )
 
 // OAuth callbacks may inject a model turn, so the target must be owned by the
@@ -59,5 +61,16 @@ func (api *StreamingAPI) notifyPlaceOAuthFlowOutcome(sessionID, name, notificati
 		message = fmt.Sprintf("MCP sign-in for %q did not complete: %s. Tell the user and offer to retry.", name, detail)
 	}
 	api.emitSyntheticTurnReady(sessionID, notificationID, name, status, message)
+	// Wake open tabs immediately over the existing live feed so they do not
+	// need a window-focus polling loop to notice private OAuth completion.
+	owner := ""
+	if active, exists := api.getActiveSession(sessionID); exists && strings.TrimSpace(active.UserID) != "" {
+		owner = strings.TrimSpace(active.UserID)
+	} else if api.eventStore != nil {
+		owner = strings.TrimSpace(api.eventStore.GetSessionOwner(sessionID))
+	}
+	if owner != "" {
+		livefeed.Default.PublishToUser(livefeed.VaultConnections, owner, "")
+	}
 	// Continue through the shared browser queue, which works without a resident agent.
 }

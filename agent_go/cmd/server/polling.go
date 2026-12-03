@@ -571,13 +571,16 @@ func (api *StreamingAPI) collectActiveSessions(ctx context.Context) []*ActiveSes
 		retainedTmux = api.terminalStore.RetainedCodingTmuxSessions()
 	}
 
-	// Filter sessions by user ID for isolation
+	// Filter sessions by user ID for isolation. Deduplicate findCrewExecutable
+	// per distinct workspace path within this request so dozens of sessions in
+	// the same Crew do not repeat identical filesystem reads on every poll.
 	activeSessions := make([]*ActiveSessionInfo, 0, len(allActiveSessions))
 	seenSessionIDs := make(map[string]struct{}, len(allActiveSessions))
+	crewExecByWorkspace := make(map[string]*crewExecutableBinding)
 	for _, session := range allActiveSessions {
 		// Include session if it belongs to this user (or if UserID is empty for backwards compat)
 		if monitorSessionVisibleTo(ctx, session) {
-			activeSessions = append(activeSessions, api.buildActiveSessionInfoSummaryWithTmux(session, retainedTmux))
+			activeSessions = append(activeSessions, api.buildActiveSessionInfoSummaryWithContext(session, retainedTmux, crewExecByWorkspace))
 			seenSessionIDs[session.SessionID] = struct{}{}
 		}
 	}
@@ -605,7 +608,7 @@ func (api *StreamingAPI) collectActiveSessions(ctx context.Context) []*ActiveSes
 			NeedsUserInput: workflow.NeedsUserInput, WaitingMessage: workflow.WaitingMessage,
 			WaitingSince: workflow.WaitingSince, PhaseID: workflow.PhaseID, PhaseName: workflow.PhaseName,
 		}
-		activeSessions = append(activeSessions, api.buildActiveSessionInfoSummaryWithTmux(synthetic, retainedTmux))
+		activeSessions = append(activeSessions, api.buildActiveSessionInfoSummaryWithContext(synthetic, retainedTmux, crewExecByWorkspace))
 		seenSessionIDs[workflow.SessionID] = struct{}{}
 	}
 
@@ -695,10 +698,14 @@ func (api *StreamingAPI) collectActiveSessions(ctx context.Context) []*ActiveSes
 }
 
 func (api *StreamingAPI) buildActiveSessionInfoSummary(session *ActiveSessionInfo) *ActiveSessionInfo {
-	return api.buildActiveSessionInfoSummaryWithTmux(session, nil)
+	return api.buildActiveSessionInfoSummaryWithContext(session, nil, nil)
 }
 
 func (api *StreamingAPI) buildActiveSessionInfoSummaryWithTmux(session *ActiveSessionInfo, retainedTmux map[string]bool) *ActiveSessionInfo {
+	return api.buildActiveSessionInfoSummaryWithContext(session, retainedTmux, nil)
+}
+
+func (api *StreamingAPI) buildActiveSessionInfoSummaryWithContext(session *ActiveSessionInfo, retainedTmux map[string]bool, crewExecByWorkspace map[string]*crewExecutableBinding) *ActiveSessionInfo {
 	if session == nil {
 		return nil
 	}
@@ -842,7 +849,7 @@ func (api *StreamingAPI) buildActiveSessionInfoSummaryWithTmux(session *ActiveSe
 	// PLAT-746-376: moved workflows retain their logical Workflow address.
 	// Their server-owned binding, rather than a browser path heuristic, names
 	// the Crew that must open when the person selects this activity.
-	if binding, err := findCrewExecutable(enriched.WorkspacePath); err == nil && binding != nil && binding.Kind == "script" {
+	if binding := lookupCrewExecutableInPass(enriched.WorkspacePath, crewExecByWorkspace); binding != nil && binding.Kind == "script" {
 		enriched.CrewProjectID = binding.CrewID
 		if enriched.TriggeredByLabel == "" && (enriched.TriggeredBy == "workflow_builder" || enriched.TriggeredBy == "workflow_phase") {
 			enriched.TriggeredByLabel = "Workflow run"
@@ -850,6 +857,28 @@ func (api *StreamingAPI) buildActiveSessionInfoSummaryWithTmux(session *ActiveSe
 	}
 	api.populateProcessMonitorTelemetry(&enriched)
 	return &enriched
+}
+
+var findCrewExecutableForSummary = findCrewExecutable
+
+func lookupCrewExecutableInPass(workspacePath string, seen map[string]*crewExecutableBinding) *crewExecutableBinding {
+	trimmed := strings.TrimSpace(workspacePath)
+	if trimmed == "" {
+		return nil
+	}
+	if seen != nil {
+		if binding, ok := seen[trimmed]; ok {
+			return binding
+		}
+	}
+	binding, err := findCrewExecutableForSummary(trimmed)
+	if err != nil {
+		binding = nil
+	}
+	if seen != nil {
+		seen[trimmed] = binding
+	}
+	return binding
 }
 
 func workflowNameFromWorkspacePath(workspacePath string) string {
@@ -961,12 +990,26 @@ func (api *StreamingAPI) deriveSessionUserInputState(sessionID string) (bool, st
 		return true
 	})
 
+	// For cold sessions (!usedInMemory), capture what LastSequenceNoHydrate
+	// actually reports after VisitLastEventsNoHydrate returns: adoptJournaledSession
+	// may seed nextSequence from SQLite on restart, whereas pre-classified or
+	// evicted sessions keep nextSequence at 0. Storing the post-scan cold
+	// sequence keeps the cold TTL check (`!inMemory && !cached.inMemory &&
+	// cached.seq == seq`) aligned in both cases, while leaving cachedSeq alone
+	// if a concurrent in-memory AddEvent happened during the scan.
+	cachedSeq := scannedSeq
+	if !usedInMemory {
+		if afterSeq, afterInMem := api.eventStore.LastSequenceNoHydrate(sessionID); !afterInMem {
+			cachedSeq = afterSeq
+		}
+	}
+
 	sessionUserInputStateCache.mu.Lock()
 	if len(sessionUserInputStateCache.entries) >= sessionUserInputCacheMaxEntries {
 		clear(sessionUserInputStateCache.entries)
 	}
 	sessionUserInputStateCache.entries[cacheKey] = cachedUserInputState{
-		seq:          scannedSeq,
+		seq:          cachedSeq,
 		inMemory:     usedInMemory,
 		checkedAt:    time.Now(),
 		waiting:      waiting,

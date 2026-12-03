@@ -160,3 +160,133 @@ func TestCodeChatTranscriptUsesHeaderWithoutHistoryLog(t *testing.T) {
 		t.Fatalf("unexpected transcript: last=%d items=%+v", last, items)
 	}
 }
+
+func TestDeriveSessionUserInputStateCachesEvictedColdSession(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "events.db")
+	journal, err := events.OpenSQLiteEventJournal(dbPath)
+	if err != nil {
+		t.Fatalf("OpenSQLiteEventJournal: %v", err)
+	}
+	defer journal.Close()
+
+	now := time.Now()
+	es := events.NewEventStore(100)
+	defer es.Stop()
+	es.SetDurableJournal(journal)
+	api := &StreamingAPI{eventStore: es}
+
+	// Verify both cold-session paths:
+	// 1) cold after restart (adoptJournaledSession seeds nextSequence from SQLite)
+	// 2) pre-classified cold session (SetSessionPersistenceClass skips adopt, leaving nextSequence=0)
+	for _, tc := range []struct {
+		name        string
+		sid         string
+		preClassify bool
+		wantSeq     int64
+	}{
+		{name: "cold_restart", sid: "cold-restart-user-input-cache", preClassify: false, wantSeq: 1},
+		{name: "cold_preclassified", sid: "cold-preclassified-user-input-cache", preClassify: true, wantSeq: 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if tc.preClassify {
+				if err := es.SetSessionPersistenceClass(tc.sid, events.SessionPersistenceInteractiveChat); err != nil {
+					t.Fatalf("SetSessionPersistenceClass: %v", err)
+				}
+			}
+			if _, _, err := journal.Append(tc.sid, events.Event{
+				ID:        "ev-1",
+				Type:      "request_human_feedback",
+				Timestamp: now,
+				Data: &pkgevents.AgentEvent{
+					Data: &pkgevents.GenericEventData{
+						Data: map[string]interface{}{"question": "Continue migration?"},
+					},
+				},
+			}); err != nil {
+				t.Fatalf("journal.Append: %v", err)
+			}
+
+			if seq, inMem := es.LastSequenceNoHydrate(tc.sid); seq != 0 || inMem {
+				t.Fatalf("expected cold session (0, false), got (%d, %v)", seq, inMem)
+			}
+
+			waiting, kind, _, msg := api.deriveSessionUserInputState(tc.sid)
+			if !waiting || kind != "request_human_feedback" {
+				t.Fatalf("unexpected cold state: waiting=%v kind=%q msg=%q", waiting, kind, msg)
+			}
+
+			cacheKey := sessionUserInputCacheKey{store: es, sessionID: tc.sid}
+			sessionUserInputStateCache.mu.RLock()
+			firstEntry, ok := sessionUserInputStateCache.entries[cacheKey]
+			sessionUserInputStateCache.mu.RUnlock()
+			if !ok || firstEntry.inMemory || firstEntry.seq != tc.wantSeq {
+				t.Fatalf("expected cold cache entry keyed on seq=%d, got ok=%v entry=%+v", tc.wantSeq, ok, firstEntry)
+			}
+
+			// Second call must hit the cold TTL cache instead of re-reading SQLite.
+			time.Sleep(5 * time.Millisecond)
+			waiting2, kind2, _, msg2 := api.deriveSessionUserInputState(tc.sid)
+			if !waiting2 || kind2 != kind || msg2 != msg {
+				t.Fatalf("unexpected second cold state: waiting=%v kind=%q msg=%q", waiting2, kind2, msg2)
+			}
+			sessionUserInputStateCache.mu.RLock()
+			secondEntry := sessionUserInputStateCache.entries[cacheKey]
+			sessionUserInputStateCache.mu.RUnlock()
+			if !secondEntry.checkedAt.Equal(firstEntry.checkedAt) {
+				t.Fatalf("expected cold cache hit (same checkedAt), but entry was recomputed: %v -> %v", firstEntry.checkedAt, secondEntry.checkedAt)
+			}
+
+			// Adding a new in-memory event must invalidate the cold entry immediately.
+			es.AddEvent(tc.sid, events.Event{
+				ID:        "ev-2",
+				Type:      "conversation_end",
+				Timestamp: now.Add(time.Second),
+			})
+			waiting3, _, _, _ := api.deriveSessionUserInputState(tc.sid)
+			if waiting3 {
+				t.Fatalf("expected waiting=false immediately after in-memory conversation_end")
+			}
+		})
+	}
+}
+
+func TestCollectActiveSessionsDeduplicatesCrewExecutableLookups(t *testing.T) {
+	origLookup := findCrewExecutableForSummary
+	calls := map[string]int{}
+	findCrewExecutableForSummary = func(rawRoot string) (*crewExecutableBinding, error) {
+		calls[rawRoot]++
+		if rawRoot == "Workflow/shared-script" {
+			return &crewExecutableBinding{Kind: "script", CrewID: "crew-123"}, nil
+		}
+		return nil, nil
+	}
+	defer func() { findCrewExecutableForSummary = origLookup }()
+
+	now := time.Now()
+	api := &StreamingAPI{
+		activeSessions: map[string]*ActiveSessionInfo{
+			"sess-1": {SessionID: "sess-1", UserID: "user-1", Status: "completed", WorkspacePath: "Workflow/shared-script", LastActivity: now},
+			"sess-2": {SessionID: "sess-2", UserID: "user-1", Status: "completed", WorkspacePath: "Workflow/shared-script", LastActivity: now},
+			"sess-3": {SessionID: "sess-3", UserID: "user-1", Status: "completed", WorkspacePath: "Crew/other-ws", LastActivity: now},
+			"sess-4": {SessionID: "sess-4", UserID: "user-1", Status: "completed", WorkspacePath: "Crew/other-ws", LastActivity: now},
+		},
+	}
+
+	ctx := context.WithValue(context.Background(), UserContextKey, &UserClaims{UserID: "user-1"})
+	got := api.collectActiveSessions(ctx)
+	if len(got) != 4 {
+		t.Fatalf("expected 4 active sessions, got %d", len(got))
+	}
+	if calls["Workflow/shared-script"] != 1 || calls["Crew/other-ws"] != 1 {
+		t.Fatalf("expected 1 executable lookup per distinct workspace, got %+v", calls)
+	}
+	scriptMatches := 0
+	for _, item := range got {
+		if item.WorkspacePath == "Workflow/shared-script" && item.CrewProjectID == "crew-123" {
+			scriptMatches++
+		}
+	}
+	if scriptMatches != 2 {
+		t.Fatalf("expected CrewProjectID=crew-123 on both sessions in Workflow/shared-script, got %d", scriptMatches)
+	}
+}

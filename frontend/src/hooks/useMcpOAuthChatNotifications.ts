@@ -1,11 +1,14 @@
 import { useEffect } from 'react'
 import { agentApi } from '../services/api'
 import type { PollingEvent } from '../services/api-types'
+import { liveFeed } from '../services/liveFeed'
 import { useChatStore } from '../stores/useChatStore'
+import { isExecutionConversationTab } from '../utils/sessionEventSource'
 import { sendWorkspacePaneMessageToChat } from '../utils/workspacePaneChat'
 import { MCP_OAUTH_STARTED_EVENT, isWatchingMcpOAuth, finishMcpOAuthNotifications } from '../utils/mcpOAuthNotification'
 
 const inFlight = new Set<string>()
+const FOCUS_CHECK_COOLDOWN_MS = 15_000
 
 /** Deliver OAuth outcomes through the same durable queue as every right-pane action. */
 export async function deliverMcpOAuthChatNotifications(tabId: string, sessionId: string) {
@@ -13,7 +16,22 @@ export async function deliverMcpOAuthChatNotifications(tabId: string, sessionId:
   if (inFlight.has(key)) return
   inFlight.add(key)
   try {
-    const response = await agentApi.getSessionEvents(sessionId, undefined, { limit: 50, offset: 0, workingSet: 'all' })
+    const initialTab = useChatStore.getState().getTab(tabId)
+    if (initialTab?.sessionId !== sessionId) return
+    const durableChat = !isExecutionConversationTab(initialTab)
+    // Interactive chats read the newest 50 durable rows via indexed tail query
+    // without triggering full EventStore hydration (LoadTail(maxEvents)).
+    const response = durableChat
+      ? await agentApi.getSessionEvents(sessionId, undefined, {
+          limit: 50,
+          durableChat: true,
+          workingSet: 'all',
+        })
+      : await agentApi.getSessionEvents(sessionId, undefined, {
+          limit: 50,
+          offset: 0,
+          workingSet: 'all',
+        })
     const tab = useChatStore.getState().getTab(tabId)
     if (tab?.sessionId !== sessionId) return
     let delivered = 0
@@ -56,27 +74,49 @@ export function useMcpOAuthChatNotifications(tabId: string | null | undefined) {
     if (!tabId || !sessionId) return
     let disposed = false
     let timer: ReturnType<typeof setInterval> | undefined
+    let blurred = false
+    let lastCheckedAt = 0
     const refresh = () => {
-      if (!disposed) void deliverMcpOAuthChatNotifications(tabId, sessionId).catch(error => console.warn('[MCP OAuth] Could not deliver chat notification', error))
+      if (disposed) return
+      lastCheckedAt = Date.now()
+      void deliverMcpOAuthChatNotifications(tabId, sessionId).catch(error => console.warn('[MCP OAuth] Could not deliver chat notification', error))
     }
-    let focusWatchUntil = 0
     const watch = () => {
-      if ((!isWatchingMcpOAuth(sessionId) && focusWatchUntil < Date.now()) || timer) return
+      if (!isWatchingMcpOAuth(sessionId) || timer) return
       timer = setInterval(() => {
         refresh()
-        if (!isWatchingMcpOAuth(sessionId) && focusWatchUntil < Date.now() && timer) { clearInterval(timer); timer = undefined }
+        if (!isWatchingMcpOAuth(sessionId) && timer) { clearInterval(timer); timer = undefined }
       }, 2000)
     }
     const started = (event: Event) => { if ((event as CustomEvent).detail === sessionId) watch() }
-    // Initial load/focus also recover a completed callback from an idle or restored chat.
+    // Initial check recovers a completed callback from an idle or restored chat,
+    // and live-feed vault_connections notices wake immediately on OAuth completion.
     refresh()
     watch()
-    const onFocus = () => { focusWatchUntil = Date.now() + 30_000; refresh(); watch() }
+    const unsubscribeLive = liveFeed.subscribe(['vault_connections'], null, refresh)
+    const onBlur = () => { blurred = true }
+    // Single debounced check when returning after blur (no 30s polling interval
+    // on ordinary window focus when no OAuth sign-in is being watched).
+    const onFocus = () => {
+      if (isWatchingMcpOAuth(sessionId)) {
+        refresh()
+        watch()
+        return
+      }
+      if (!blurred) return
+      blurred = false
+      if (Date.now() - lastCheckedAt >= FOCUS_CHECK_COOLDOWN_MS) {
+        refresh()
+      }
+    }
+    window.addEventListener('blur', onBlur)
     window.addEventListener('focus', onFocus)
     window.addEventListener(MCP_OAUTH_STARTED_EVENT, started)
     return () => {
       disposed = true
       if (timer) clearInterval(timer)
+      unsubscribeLive()
+      window.removeEventListener('blur', onBlur)
       window.removeEventListener('focus', onFocus)
       window.removeEventListener(MCP_OAUTH_STARTED_EVENT, started)
     }
