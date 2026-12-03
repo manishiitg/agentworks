@@ -8,7 +8,8 @@ import {
   withClosedQuestions,
   type CodingAgentQuestionPrompt,
 } from './codingAgentQuestions'
-import { currentNextStepsEvent, nextStepsOf, type NextSteps } from './nextSteps'
+import { currentNextStepsEvent, nextStepsOf, stripNextSteps, type NextSteps } from './nextSteps'
+import { attachmentDisplayName, getDisplaySafeUserMessageContent, getUserMessageAttachmentPaths } from './chatMessageContent'
 import { isProductProjectSession, isVisibleActivitySession } from './activitySessions'
 import { finishedAtMs, finishedStatusKind } from './processMonitorFormat'
 import { runtimeNeedsUserInput, sessionRuntimeStatus } from './runtimeActivity'
@@ -34,6 +35,13 @@ export interface StepUsageBadge {
 
 export type UnifiedNeedKind = 'approval' | 'plan' | 'question' | 'waiting' | 'choice' | 'team'
 
+export interface TurnContextPreview {
+  /** Cleaned user message that initiated this turn (omitted when unavailable). */
+  userMessage?: string
+  /** Formatted assistant reply text for this turn (with raw ```next fences stripped). */
+  assistantMessage?: string
+}
+
 export type UnifiedNeedItem =
   | {
       id: string
@@ -46,6 +54,7 @@ export type UnifiedNeedItem =
       cli?: string
       prompt: CodingAgentQuestionPrompt
       stepStat: StepUsageBadge | null
+      turnContext: TurnContextPreview
     }
   | {
       id: string
@@ -59,6 +68,7 @@ export type UnifiedNeedItem =
       waitingMessage: string
       session: ActiveSessionInfo
       stepStat: StepUsageBadge | null
+      turnContext: TurnContextPreview
     }
   | {
       id: string
@@ -72,6 +82,7 @@ export type UnifiedNeedItem =
       cli?: string
       steps: NextSteps
       stepStat: StepUsageBadge | null
+      turnContext: TurnContextPreview
     }
   | {
       id: string
@@ -399,6 +410,7 @@ export function collectUnifiedNeeds(input: CollectUnifiedNeedsInput): UnifiedNee
           cli,
           prompt: pending,
           stepStat,
+          turnContext: extractTurnContext(events, session),
         })
         continue
       }
@@ -421,6 +433,7 @@ export function collectUnifiedNeeds(input: CollectUnifiedNeedsInput): UnifiedNee
           cli,
           steps,
           stepStat,
+          turnContext: extractTurnContext(events, session, nextEvent.id),
         })
       }
     }
@@ -445,6 +458,7 @@ export function collectUnifiedNeeds(input: CollectUnifiedNeedsInput): UnifiedNee
       waitingMessage: session.waiting_message?.trim() || 'Waiting for your response in chat.',
       session,
       stepStat: extractLastStepStats(events, session),
+      turnContext: extractTurnContext(events, session),
     })
   }
 
@@ -476,6 +490,109 @@ const TERMINAL_EVENT_TYPES = new Set([
   'conversation_error',
   'agent_error',
 ])
+
+const ASSISTANT_REPLY_EVENT_TYPES = new Set([
+  'unified_completion',
+  'llm_generation_end',
+  'agent_end',
+  'conversation_end',
+  'orchestrator_agent_end',
+  'assistant_message',
+])
+
+function stripSessionEnvelope(raw: string): string {
+  const trimmed = raw.trim()
+  if (!trimmed) return ''
+  const marker = '[USER MESSAGE]'
+  const idx = trimmed.indexOf(marker)
+  if (trimmed.startsWith('[AGENTWORKS SESSION]') && idx >= 0) {
+    return trimmed.slice(idx + marker.length).trim()
+  }
+  return trimmed
+}
+
+function extractUserEventText(event: PollingEvent): string | undefined {
+  const outer = asRecord(event.data)
+  const payload = asRecord(outer?.data) ?? outer
+  if (!payload) return undefined
+  const metadata = asRecord(payload.metadata)
+  const displayContent = typeof metadata?.display_content === 'string' ? metadata.display_content.trim() : ''
+  const rawContent = typeof payload.content === 'string' ? payload.content : ''
+  const cleaned = getDisplaySafeUserMessageContent(stripSessionEnvelope(displayContent || rawContent)).trim()
+  if (cleaned) return cleaned
+
+  const rawAttachments = Array.isArray(metadata?.attachments) ? metadata.attachments : []
+  const metaPaths = rawAttachments
+    .map(item =>
+      typeof item === 'string'
+        ? item
+        : typeof asRecord(item)?.path === 'string'
+          ? (asRecord(item)!.path as string)
+          : '',
+    )
+    .filter(p => p.trim() !== '')
+  const paths = metaPaths.length > 0 ? metaPaths : getUserMessageAttachmentPaths(rawContent)
+  if (paths.length === 1) return attachmentDisplayName(paths[0]) || 'Attachment'
+  if (paths.length > 1) return `${paths.length} attachments`
+  return undefined
+}
+
+/**
+ * Extracts the turn's user prompt and formatted AI response leading up to a Needs-you pause or
+ * choice card, stripping raw ```next blocks and falling back to session metadata when no open
+ * transcript is mounted yet (#5548).
+ */
+export function extractTurnContext(
+  events?: PollingEvent[],
+  session?: Pick<ActiveSessionInfo, 'query' | 'last_line'> | null,
+  anchorEventId?: string,
+): TurnContextPreview {
+  let userMessage: string | undefined
+  let assistantMessage: string | undefined
+
+  if (events && events.length > 0) {
+    let startIdx = events.length - 1
+    if (anchorEventId) {
+      for (let i = events.length - 1; i >= 0; i--) {
+        if (events[i].id === anchorEventId) {
+          startIdx = i
+          break
+        }
+      }
+    }
+
+    for (let i = startIdx; i >= 0; i--) {
+      const ev = events[i]
+      if (ev.type === 'user_message') {
+        const text = extractUserEventText(ev)
+        if (text) {
+          userMessage = text
+          break
+        }
+        continue
+      }
+      if (!assistantMessage && ev.type && ASSISTANT_REPLY_EVENT_TYPES.has(ev.type)) {
+        const raw = extractEventText(ev.data)
+        const cleaned = stripNextSteps(raw).trim()
+        if (cleaned) assistantMessage = cleaned
+      }
+    }
+  }
+
+  if (!userMessage && session?.query?.trim()) {
+    const cleaned = getDisplaySafeUserMessageContent(stripSessionEnvelope(session.query)).trim()
+    if (cleaned) userMessage = cleaned
+  }
+  if (!assistantMessage && session?.last_line?.trim()) {
+    const cleaned = stripNextSteps(session.last_line).trim()
+    if (cleaned) assistantMessage = cleaned
+  }
+
+  return {
+    ...(userMessage ? { userMessage } : {}),
+    ...(assistantMessage ? { assistantMessage } : {}),
+  }
+}
 
 function extractEventText(value: unknown, depth = 0): string {
   if (depth > 3) return ''

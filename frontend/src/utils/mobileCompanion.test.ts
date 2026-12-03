@@ -6,6 +6,7 @@ import {
   collectUnifiedNeeds,
   extractLastStepStats,
   extractLatestAssistantSummary,
+  extractTurnContext,
   formatRelativeTimeShort,
   formatStepUsage,
   isMacRelayedSessionId,
@@ -421,5 +422,92 @@ describe('mobileCompanion utilities', () => {
     })
 
     expect(currentOnly.map(i => i.sessionId)).toEqual(['paired-mac-proj-a.conv-1'])
+  })
+
+  it('extracts user message and formatted AI response (stripping next blocks and transport wrappers) for Needs-you cards', () => {
+    const events: PollingEvent[] = [
+      {
+        id: 'u-old',
+        type: 'user_message',
+        timestamp: '2026-12-03T10:00:00Z',
+        data: { data: { content: 'Earlier question' } },
+      },
+      {
+        id: 'a-old',
+        type: 'unified_completion',
+        timestamp: '2026-12-03T10:01:00Z',
+        data: { data: { content: 'Earlier answer' } },
+      },
+      {
+        id: 'u-curr',
+        type: 'user_message',
+        timestamp: '2026-12-03T11:00:00Z',
+        data: {
+          data: {
+            content:
+              '[AGENTWORKS SESSION]\nNote\n[/AGENTWORKS SESSION]\n\n[USER MESSAGE]\nCompare webhook retry options.\n\n⚙️ Turn context: Current local time: Thu',
+          },
+        },
+      },
+      {
+        id: 'a-curr',
+        type: 'unified_completion',
+        timestamp: '2026-12-03T11:02:00Z',
+        data: {
+          data: {
+            content:
+              'Inspected logs.\n\n- **Exponential**: 15s -> 45s -> 2m\n- **Fixed**: 30s\n\n```next\n{"summary":"Two options.","question":"Which strategy?","options":["Exponential","Fixed"]}\n```',
+          },
+        },
+      },
+    ]
+
+    const ctx = extractTurnContext(events, null, 'a-curr')
+    expect(ctx).toEqual({
+      userMessage: 'Compare webhook retry options.',
+      assistantMessage: 'Inspected logs.\n\n- **Exponential**: 15s -> 45s -> 2m\n- **Fixed**: 30s',
+    })
+
+    // Remote waiting fallback when tabEvents are not mounted yet
+    const fallback = extractTurnContext([], {
+      query: 'Backfill missing timezones.\n\n⚙️ Chat settings: concise',
+      last_line: 'Found 142 workspaces to update.',
+    })
+    expect(fallback).toEqual({
+      userMessage: 'Backfill missing timezones.',
+      assistantMessage: 'Found 142 workspaces to update.',
+    })
+
+    // Verify collectUnifiedNeeds attaches turnContext to choice, approval, and waiting items
+    const tabChoice: ChatTab = {
+      tabId: 'tab-choice',
+      name: 'Billing Agent',
+      sessionId: 'sess-choice',
+      isStreaming: false,
+      createdAt: 1,
+      lastAccessedAt: 1,
+    } as ChatTab
+    const needs = collectUnifiedNeeds({
+      chatTabs: { 'tab-choice': tabChoice },
+      tabEvents: { 'sess-choice': events },
+      activeSessions: [
+        {
+          session_id: 'sess-remote',
+          title: 'Sync Agent',
+          status: 'waiting',
+          needs_user_input: true,
+          query: 'Run nightly sync',
+          waiting_message: 'Confirm before updating records.',
+        } as ActiveSessionInfo,
+      ],
+      teamNeeds: [],
+    })
+    const waitingItem = needs.find(i => i.kind === 'waiting')
+    const choiceItem = needs.find(i => i.kind === 'choice')
+    expect(waitingItem && waitingItem.kind === 'waiting' ? waitingItem.turnContext.userMessage : '').toBe('Run nightly sync')
+    expect(choiceItem && choiceItem.kind === 'choice' ? choiceItem.turnContext : undefined).toEqual({
+      userMessage: 'Compare webhook retry options.',
+      assistantMessage: 'Inspected logs.\n\n- **Exponential**: 15s -> 45s -> 2m\n- **Fixed**: 30s',
+    })
   })
 })
