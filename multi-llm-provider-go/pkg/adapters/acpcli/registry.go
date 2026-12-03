@@ -163,9 +163,10 @@ type PendingWorkCheck interface {
 
 // RetryWatch is an optional part of an Outcome. BeginRetries is called before a prompt; the returned check, run
 // every retryCheckEvery during the turn, reports a model request the agent is retrying by itself (its attempt
-// number, 0 for none). The chat shows it like Claude's own retries until the agent's output resumes.
+// number and credential-free error summary, 0 and "" for none). The chat shows it like Claude's own retries until
+// the agent's output resumes.
 type RetryWatch interface {
-	BeginRetries(sessionID string) func() int
+	BeginRetries(sessionID string) func() (int, string)
 }
 
 // StallReporter is an optional part of an Outcome: a short description of the newest steps in the agent's own

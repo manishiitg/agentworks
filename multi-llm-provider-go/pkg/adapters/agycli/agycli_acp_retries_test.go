@@ -31,27 +31,27 @@ func TestAgyACPRetriesReadTheNewestErrorStep(t *testing.T) {
 	}
 	insert(0, agyStepExecutorError, "API error (attempt 3): an earlier turn")
 	retries := agyACPOutcome{home: home}.BeginRetries("native")
-	if n := retries(); n != 0 {
-		t.Fatalf("an earlier turn's retry counted: %d", n)
+	if n, detail := retries(); n != 0 || detail != "" {
+		t.Fatalf("an earlier turn's retry counted: %d %q", n, detail)
 	}
 	insert(1, agyStepUser, "")
 	insert(2, agyStepExecutorError, "\x12API error (attempt 1): request failed: read: operation timed out")
-	if n := retries(); n != 1 {
-		t.Fatalf("attempt = %d, want 1", n)
+	if n, detail := retries(); n != 1 || detail != "API error (attempt 1): request failed: read: operation timed out" {
+		t.Fatalf("attempt = %d detail = %q, want 1 + error", n, detail)
 	}
-	if n := retries(); n != 0 {
+	if n, _ := retries(); n != 0 {
 		t.Fatalf("the same retry was reported twice: %d", n)
 	}
 	insert(3, agyStepExecutorError, "API error (attempt 2): stream reading error")
 	insert(4, agyStepAssistant, "")
-	if n := retries(); n != 0 {
+	if n, _ := retries(); n != 0 {
 		t.Fatalf("a retry followed by a reply counted: %d", n)
 	}
 	insert(5, agyStepExecutorError, "quota exhausted")
-	if n := retries(); n != 0 {
+	if n, _ := retries(); n != 0 {
 		t.Fatalf("an error that is not a retry counted: %d", n)
 	}
-	if (agyACPOutcome{home: home}).BeginRetries("missing")() != 0 {
+	if n, _ := (agyACPOutcome{home: home}).BeginRetries("missing")(); n != 0 {
 		t.Fatal("a missing conversation reported a retry")
 	}
 }

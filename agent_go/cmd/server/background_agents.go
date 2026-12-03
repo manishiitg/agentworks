@@ -2960,10 +2960,11 @@ func (api *StreamingAPI) executeSyntheticTurnWithContext(sessionID, syntheticMsg
 			syntheticStatus = trackedExecutionStatusCanceled
 			switch {
 			case errors.Is(context.Cause(agentCtx), errTurnInactive):
+				cause := context.Cause(agentCtx)
 				syntheticStatus = trackedExecutionStatusFailed
-				syntheticError = errTurnInactive.Error()
-				terminalErr = errTurnInactive
-				api.emitIdleTurnFailure(sessionID, syntheticExecutionID)
+				syntheticError = cause.Error()
+				terminalErr = cause
+				api.emitIdleTurnFailure(sessionID, syntheticExecutionID, cause)
 			case streamStalled:
 				// We canceled this turn ourselves because it went silent, so
 				// the context error below would describe our own reaction

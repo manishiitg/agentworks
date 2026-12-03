@@ -6081,7 +6081,7 @@ func (api *StreamingAPI) handleQuery(w http.ResponseWriter, r *http.Request) {
 			if errors.Is(context.Cause(agentCtx), errTurnInactive) {
 				turnStatus = trackedExecutionStatusFailed
 				api.updateSessionStatus(sessionID, "error")
-				api.emitIdleTurnFailure(sessionID, queryID)
+				api.emitIdleTurnFailure(sessionID, queryID, context.Cause(agentCtx))
 			} else if errors.Is(context.Cause(agentCtx), errAppRestart) && api.eventStore != nil &&
 				(api.eventStore.TurnInProgress(sessionID) || api.storedRestartInterruption(sessionID)) {
 				api.emitInterruptedTurnEnd(sessionID, "app_restart")

@@ -919,8 +919,8 @@ func (sm *streamingManager) processChunks(ctx context.Context, a *Agent) {
 				if retry.Phase == "end" {
 					phase = "native_retry_end"
 				}
-				retryError := ""
-				if retry.Phase == "end" && !retry.Success {
+				retryError := strings.TrimSpace(retry.Error)
+				if retry.Phase == "end" && !retry.Success && retryError == "" {
 					retryError = "The provider request failed after retrying."
 				}
 				notice := events.NewRetryAttemptEvent(sm.turn, attempt-1, retry.MaxAttempts, a.modelID, retry.Provider, phase, retry.Success, time.Duration(retry.DelayMS)*time.Millisecond, retryError)
@@ -1267,12 +1267,13 @@ func (a *Agent) executeLLMInnerAttempt(ctx context.Context, model LLMModel, mess
 	opts = a.appendCodingAgentInteractiveOptionsForProvider(opts, modelProvider, model.ModelID)
 	// Building the coding options above made this session's bridge; its shell credentials join the child's
 	// environment (the later option replaces the earlier secrets-only one).
-	if modelProvider == llm.ProviderCursorCLI {
-		// PLAT-872-50: normal native continuation sends only the newest text.
-		// A refused load needs this chat's history and must persist its new ID
-		// before sending, including when the subsequent turn fails.
+	if modelProvider == llm.ProviderCursorCLI || modelProvider == llm.ProviderAgyCLI {
+		// PLAT-872-50: persist newly opened native session IDs before sending
+		// so a failed or cancelled turn keeps its handle for resume and compact.
 		opts = append(opts, func(options *llmtypes.CallOptions) {
-			options.CodingProviderHistory = messages
+			if modelProvider == llm.ProviderCursorCLI {
+				options.CodingProviderHistory = messages
+			}
 			options.OnCodingProviderSession = func(handle llmtypes.CodingProviderSessionHandle) {
 				a.updateCodingProviderSessionHandleFromResponse(&llmtypes.ContentResponse{Choices: []*llmtypes.ContentChoice{{GenerationInfo: &llmtypes.GenerationInfo{CodingProviderSessionHandle: &handle}}}})
 			}

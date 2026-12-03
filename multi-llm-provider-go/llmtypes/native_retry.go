@@ -12,4 +12,5 @@ type NativeRetry struct {
 	MaxAttempts     int
 	DelayMS         int64
 	Success         bool
+	Error           string // Credential-free summary of the error being retried, when known.
 }
