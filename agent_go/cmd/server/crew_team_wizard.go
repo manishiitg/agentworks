@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/gorilla/mux"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 )
 
 // The first-time Team wizard (owner, 9 Nov, approved mock "First-time Team wizard"). The server says when a Crew's
@@ -29,44 +30,11 @@ func crewTeamIsNew(t crewTeam, viewer string) bool {
 	return viewer != "" && viewer == t.OwnerID && !t.On && len(t.People) == 0
 }
 
-type crewWizardPerson struct {
-	UserID string `json:"user_id"`
-	Name   string `json:"name"`
-	Email  string `json:"email,omitempty"`
-}
-
-type crewWizardAgent struct {
-	Key  string `json:"key"`
-	Name string `json:"name"`
-	// IsDefault marks the default agent (it gets work nobody addressed); not a forced sharing choice or a first place.
-	IsDefault bool `json:"is_default,omitempty"`
-	InTeam    bool `json:"in_team"`
-}
-
-type crewWizardFolders struct {
-	Default string   `json:"default"`
-	Folders []string `json:"folders"`
-	Offline string   `json:"offline,omitempty"`
-}
-
-type crewWizardView struct {
-	NewTeam      bool               `json:"new_team"`
-	People       []crewWizardPerson `json:"people"`
-	Levels       []crewPeopleLevel  `json:"levels"`
-	DefaultLevel string             `json:"default_level"`
-	Folders      crewWizardFolders  `json:"folders"`
-	Agents       []crewWizardAgent  `json:"agents"`
-}
-
-type crewWizardChoice struct {
-	People []struct {
-		UserID string `json:"user_id"`
-		Level  string `json:"level"`
-	} `json:"people"`
-	Folder          string   `json:"folder"`
-	Agents          []string `json:"agents"` // explicit keys of the agents the Team may ask, the default agent included
-	CreateDashboard bool     `json:"create_dashboard"`
-}
+type crewWizardPerson = apicontract.TeamWizardPerson
+type crewWizardAgent = apicontract.TeamWizardAgent
+type crewWizardFolders = apicontract.TeamWizardFolders
+type crewWizardView = apicontract.TeamWizardView
+type crewWizardChoice = apicontract.TeamWizardChoice
 
 // crewWizardAgents are the owner's own agents as the Team tab lists them while the Team is off, in their own order;
 // IsDefault marks the default agent (#4046: it is an agent like any other).

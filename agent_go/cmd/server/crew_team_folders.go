@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/gorilla/mux"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 	"github.com/manishiitg/coding-agent-loop/workspace/publication"
 )
 
@@ -46,17 +47,17 @@ func crewTeamForTab(w http.ResponseWriter, r *http.Request, write bool) (crewTea
 
 // crewTeamFolderListing is one folder of a Crew's files (rel, "" for the Crew itself) as the picker shows it: its
 // subfolders the Team may share, and the size of that selected folder (rel).
-func crewTeamFolderListing(root, rel string) (map[string]any, int, error) {
+func crewTeamFolderListing(root, rel string) (apicontract.TeamFolderListing, int, error) {
 	folder := root
 	if rel != "" {
 		var err error
 		if folder, err = crewTeamFolderPath(root, rel); err != nil {
-			return nil, 400, err
+			return apicontract.TeamFolderListing{}, 400, err
 		}
 	}
 	entries, err := os.ReadDir(folder)
 	if err != nil {
-		return nil, 409, fmt.Errorf("This folder is unavailable.")
+		return apicontract.TeamFolderListing{}, 409, fmt.Errorf("This folder is unavailable.")
 	}
 	folders := []string{}
 	for _, entry := range entries {
@@ -70,13 +71,7 @@ func crewTeamFolderListing(root, rel string) (map[string]any, int, error) {
 	case rel != "":
 		count, bytes = crewTeamShareSize(root, crewTeamFolder{Folders: []string{rel}})
 	}
-	return crewTeamSizeReply(map[string]any{"folders": folders, "path": rel}, count, bytes), 200, nil
-}
-
-// crewTeamSizeReply adds a size to a folder listing.
-func crewTeamSizeReply(out map[string]any, count, bytes int64) map[string]any {
-	out["files"], out["bytes"] = count, bytes
-	return out
+	return apicontract.TeamFolderListing{Folders: folders, Path: rel, Files: count, Bytes: bytes}, 200, nil
 }
 
 // crewTeamTooBigLine is the one line that refuses sharing more than the Team's limits ("" when it fits).
@@ -129,7 +124,7 @@ func (api *StreamingAPI) handleCrewTeamFolders(w http.ResponseWriter, r *http.Re
 
 // crewTeamStoreListing is a Mac Crew's listing while its Mac is off: no folders, the size as the Team's store here
 // keeps it, and the line that says why.
-func crewTeamStoreListing(t crewTeam, rel string) map[string]any {
+func crewTeamStoreListing(t crewTeam, rel string) apicontract.TeamFolderListing {
 	var count, bytes int64
 	if s, err := readCrewTeamCurrentState(t.ProjectID); err == nil && rel != "" {
 		for name, v := range s.held(t.Folder) {
@@ -140,7 +135,7 @@ func crewTeamStoreListing(t crewTeam, rel string) map[string]any {
 			bytes += v.File.Size
 		}
 	}
-	return crewTeamSizeReply(map[string]any{"folders": []string{}, "path": rel, "offline": crewTeamMacOffFolders}, count, bytes)
+	return apicontract.TeamFolderListing{Folders: []string{}, Path: rel, Files: count, Bytes: bytes, Offline: crewTeamMacOffFolders}
 }
 
 func crewRelayErrorText(body []byte, fallback string) string {

@@ -64,5 +64,11 @@
     "kind": "api",
     "schemaPath": "../agent_go/schemas/team.schema.json",
     "outputPath": "src/generated/team.ts"
+  },
+  {
+    "name": "team-subdomains",
+    "kind": "api",
+    "schemaPath": "../agent_go/schemas/team-subdomains.schema.json",
+    "outputPath": "src/generated/team-subdomains.ts"
   }
 ]

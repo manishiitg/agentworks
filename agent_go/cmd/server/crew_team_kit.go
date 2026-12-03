@@ -10,6 +10,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 )
 
 // The Team kit (#3141, owner 18 Nov): one read-only view of everything a teammate's agent needs to work the Team's way:
@@ -17,50 +19,10 @@ import (
 // reads what the Team already stores (the shared files, the Team's way and its setups); nothing here changes them, so
 // adding, removing and progress stay with way_* and setup_*.
 
-type crewKitPerson struct {
-	ID   string `json:"person_id"`
-	Name string `json:"name"`
-	You  bool   `json:"you,omitempty"`
-}
-
-// crewKitHas is one person's state for one item: have, missing or unknown (their agent has not checked yet). Steps also
-// carry how many checklist items are done.
-type crewKitHas struct {
-	Person string `json:"person_id"`
-	State  string `json:"state"`
-	Done   int    `json:"done,omitempty"`
-	Total  int    `json:"total,omitempty"`
-}
-
-type crewKitItem struct {
-	// Section is instructions, skills, tools or steps; Kind says what it is inside it: instructions, skill, mcp, app,
-	// key, sign_in or step.
-	Section string `json:"section"`
-	Kind    string `json:"kind"`
-	ID      string `json:"id"`
-	Name    string `json:"name"`
-	Line    string `json:"line,omitempty"`
-	By      string `json:"by,omitempty"`
-	ByVerb  string `json:"by_verb,omitempty"`
-	At      string `json:"at,omitempty"`
-	// Everyone means every agent in the Team has it without doing anything (Team instructions, the Crew's skills, a
-	// Team key or app); People is then empty.
-	Everyone bool         `json:"everyone,omitempty"`
-	People   []crewKitHas `json:"people,omitempty"`
-	// Mine is the asker's own state: auto, have, missing, unknown, or empty when it is not for them.
-	Mine     string   `json:"mine,omitempty"`
-	SetupIDs []string `json:"setup_ids,omitempty"`
-}
-
-type crewKitView struct {
-	People []crewKitPerson `json:"people"`
-	Items  []crewKitItem   `json:"items"`
-	// Have and Total count the items for the asker that need something; Missing is what Apply asks their agent to do.
-	Have     int    `json:"have"`
-	Total    int    `json:"total"`
-	Missing  int    `json:"missing"`
-	ApplyAsk string `json:"apply_ask,omitempty"`
-}
+type crewKitPerson = apicontract.TeamKitPerson
+type crewKitHas = apicontract.TeamKitHas
+type crewKitItem = apicontract.TeamKitItem
+type crewKitView = apicontract.TeamKitView
 
 // crewKitWorse keeps the state that still needs work when two setups list the same thing: missing, then unknown, then have.
 func crewKitWorse(a, b string) string {

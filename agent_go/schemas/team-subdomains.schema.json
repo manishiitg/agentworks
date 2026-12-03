@@ -1,0 +1,1829 @@
+{
+  "$defs": {
+    "CrewPeopleChange": {
+      "additionalProperties": false,
+      "properties": {
+        "confirm": {
+          "type": "boolean"
+        },
+        "create_dashboard": {
+          "type": "boolean"
+        },
+        "level": {
+          "$ref": "#/$defs/CrewPeopleMoveLevel"
+        },
+        "person": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "person",
+        "level"
+      ],
+      "type": "object"
+    },
+    "CrewPeopleLevel": {
+      "additionalProperties": false,
+      "properties": {
+        "available": {
+          "type": "boolean"
+        },
+        "key": {
+          "$ref": "#/$defs/CrewPeopleLevelKey"
+        },
+        "label": {
+          "type": "string"
+        },
+        "line": {
+          "type": "string"
+        },
+        "why": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "key",
+        "label",
+        "line",
+        "available"
+      ],
+      "type": "object"
+    },
+    "CrewPeopleLevelKey": {
+      "enum": [
+        "works",
+        "dashboards"
+      ],
+      "title": "CrewPeopleLevelKey",
+      "type": "string"
+    },
+    "CrewPeopleMoveLevel": {
+      "enum": [
+        "works",
+        "dashboards",
+        "none"
+      ],
+      "title": "CrewPeopleMoveLevel",
+      "type": "string"
+    },
+    "CrewPeoplePerson": {
+      "additionalProperties": false,
+      "properties": {
+        "avatar_color": {
+          "type": "string"
+        },
+        "avatar_icon": {
+          "type": "string"
+        },
+        "avatar_url": {
+          "type": "string"
+        },
+        "email": {
+          "type": "string"
+        },
+        "invited": {
+          "type": "boolean"
+        },
+        "level": {
+          "enum": [
+            "works",
+            "dashboards",
+            "owner"
+          ],
+          "type": "string"
+        },
+        "level_label": {
+          "type": "string"
+        },
+        "moves": {
+          "items": {
+            "$ref": "#/$defs/CrewPeopleMoveLevel"
+          },
+          "type": "array"
+        },
+        "name": {
+          "type": "string"
+        },
+        "note": {
+          "type": "string"
+        },
+        "owner": {
+          "type": "boolean"
+        },
+        "user_id": {
+          "type": "string"
+        },
+        "you": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "user_id",
+        "name",
+        "level",
+        "level_label"
+      ],
+      "type": "object"
+    },
+    "CrewPeoplePreview": {
+      "additionalProperties": false,
+      "properties": {
+        "from": {
+          "type": "string"
+        },
+        "gains": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "loses": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "notes": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "person": {
+          "type": "string"
+        },
+        "summary": {
+          "type": "string"
+        },
+        "to": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "person",
+        "from",
+        "to",
+        "summary",
+        "gains",
+        "loses",
+        "notes"
+      ],
+      "type": "object"
+    },
+    "CrewPeopleReply": {
+      "additionalProperties": false,
+      "properties": {
+        "changed": {
+          "type": "boolean"
+        },
+        "confirm_needed": {
+          "type": "boolean"
+        },
+        "next": {
+          "type": "string"
+        },
+        "note": {
+          "type": "string"
+        },
+        "preview": {
+          "$ref": "#/$defs/CrewPeoplePreview"
+        },
+        "view": {
+          "$ref": "#/$defs/CrewPeopleView"
+        }
+      },
+      "type": "object"
+    },
+    "CrewPeopleView": {
+      "additionalProperties": false,
+      "properties": {
+        "add_everyone": {
+          "type": "string"
+        },
+        "blocked": {
+          "type": "string"
+        },
+        "can_add": {
+          "type": "boolean"
+        },
+        "can_share": {
+          "type": "boolean"
+        },
+        "change_on_mac": {
+          "type": "string"
+        },
+        "dashboard_people": {
+          "items": {
+            "$ref": "#/$defs/CrewPeoplePerson"
+          },
+          "type": "array"
+        },
+        "intro": {
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "server",
+            "mac_online",
+            "mac_never_online"
+          ],
+          "type": "string"
+        },
+        "levels": {
+          "items": {
+            "$ref": "#/$defs/CrewPeopleLevel"
+          },
+          "type": "array"
+        },
+        "more_dashboards": {
+          "type": "string"
+        },
+        "owner": {
+          "$ref": "#/$defs/CrewPeoplePerson"
+        },
+        "people": {
+          "items": {
+            "$ref": "#/$defs/CrewPeoplePerson"
+          },
+          "type": "array"
+        },
+        "team_on": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "kind",
+        "team_on",
+        "intro",
+        "can_add",
+        "can_share",
+        "owner",
+        "people",
+        "dashboard_people",
+        "levels"
+      ],
+      "type": "object"
+    },
+    "TeamAskTeamPostRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "enum": [
+            "ask",
+            "cancel"
+          ],
+          "type": "string"
+        },
+        "compact": {
+          "type": "boolean"
+        },
+        "question": {
+          "type": "string"
+        },
+        "writer": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "TeamAskTeamRun": {
+      "additionalProperties": false,
+      "properties": {
+        "answer": {
+          "type": "string"
+        },
+        "completed_at": {
+          "type": "string"
+        },
+        "digest_dates": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "digests_included": {
+          "type": "integer"
+        },
+        "duration_ms": {
+          "type": "integer"
+        },
+        "error": {
+          "type": "string"
+        },
+        "has_decisions": {
+          "type": "boolean"
+        },
+        "has_memory": {
+          "type": "boolean"
+        },
+        "id": {
+          "type": "string"
+        },
+        "inbox_id": {
+          "type": "string"
+        },
+        "message_id": {
+          "type": "string"
+        },
+        "private_count": {
+          "type": "integer"
+        },
+        "prompt": {
+          "type": "string"
+        },
+        "question": {
+          "type": "string"
+        },
+        "refusal_reason": {
+          "type": "string"
+        },
+        "started_at": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "summaries_only_count": {
+          "type": "integer"
+        },
+        "whole_chat_agents": {
+          "type": "integer"
+        },
+        "writer_address": {
+          "type": "string"
+        },
+        "writer_busy": {
+          "type": "boolean"
+        },
+        "writer_id": {
+          "type": "string"
+        },
+        "writer_name": {
+          "type": "string"
+        },
+        "writer_online": {
+          "type": "boolean"
+        },
+        "writer_reason": {
+          "type": "string"
+        },
+        "writer_tab": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "status",
+        "question",
+        "started_at",
+        "digests_included",
+        "whole_chat_agents",
+        "summaries_only_count",
+        "private_count"
+      ],
+      "type": "object"
+    },
+    "TeamAskTeamView": {
+      "additionalProperties": false,
+      "properties": {
+        "ask": {
+          "$ref": "#/$defs/TeamAskTeamRun"
+        },
+        "generated_at": {
+          "type": "string"
+        },
+        "next": {
+          "type": "string"
+        },
+        "own_agents": {
+          "items": {
+            "$ref": "#/$defs/TeamCatchUpOwnAgent"
+          },
+          "type": "array"
+        },
+        "preferred_writer": {
+          "type": "string"
+        },
+        "project_id": {
+          "type": "string"
+        },
+        "team_name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "project_id",
+        "team_name",
+        "generated_at"
+      ],
+      "type": "object"
+    },
+    "TeamCatchUpOwnAgent": {
+      "additionalProperties": false,
+      "properties": {
+        "address": {
+          "type": "string"
+        },
+        "busy": {
+          "type": "boolean"
+        },
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "online": {
+          "type": "boolean"
+        },
+        "tab": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name",
+        "address"
+      ],
+      "type": "object"
+    },
+    "TeamCatchUpPeriod": {
+      "enum": [
+        "since_last",
+        "day",
+        "week"
+      ],
+      "title": "TeamCatchUpPeriod",
+      "type": "string"
+    },
+    "TeamCatchUpPostRequest": {
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "enum": [
+            "start",
+            "cancel",
+            "mark_seen",
+            "set_writer",
+            "chat_catch_up"
+          ],
+          "type": "string"
+        },
+        "period": {
+          "$ref": "#/$defs/TeamCatchUpPeriod"
+        },
+        "refresh": {
+          "type": "boolean"
+        },
+        "users": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "writer": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "TeamCatchUpReadAgent": {
+      "additionalProperties": false,
+      "properties": {
+        "activity": {
+          "type": "string"
+        },
+        "agent_id": {
+          "type": "string"
+        },
+        "agent_name": {
+          "type": "string"
+        },
+        "branch": {
+          "type": "string"
+        },
+        "capped": {
+          "type": "boolean"
+        },
+        "ci_state": {
+          "type": "string"
+        },
+        "has_guidance": {
+          "type": "boolean"
+        },
+        "issue_ref": {
+          "type": "string"
+        },
+        "issue_url": {
+          "type": "string"
+        },
+        "mode": {
+          "type": "string"
+        },
+        "online": {
+          "type": "boolean"
+        },
+        "owner_id": {
+          "type": "string"
+        },
+        "owner_name": {
+          "type": "string"
+        },
+        "pr_number": {
+          "type": "integer"
+        },
+        "pr_state": {
+          "type": "string"
+        },
+        "pr_url": {
+          "type": "string"
+        },
+        "skip_reason": {
+          "type": "string"
+        },
+        "source": {
+          "type": "string"
+        },
+        "turns_read": {
+          "type": "integer"
+        },
+        "turns_total": {
+          "type": "integer"
+        },
+        "watch_key": {
+          "type": "string"
+        },
+        "you": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "agent_id",
+        "agent_name",
+        "owner_id",
+        "owner_name",
+        "mode"
+      ],
+      "type": "object"
+    },
+    "TeamCatchUpRosterPerson": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "online": {
+          "type": "boolean"
+        },
+        "user_id": {
+          "type": "string"
+        },
+        "you": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "user_id",
+        "name"
+      ],
+      "type": "object"
+    },
+    "TeamCatchUpRun": {
+      "additionalProperties": false,
+      "properties": {
+        "completed_at": {
+          "type": "string"
+        },
+        "digest_dates": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "digests_read": {
+          "type": "integer"
+        },
+        "duration_ms": {
+          "type": "integer"
+        },
+        "error": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "inbox_id": {
+          "type": "string"
+        },
+        "mark_moved": {
+          "type": "boolean"
+        },
+        "message_id": {
+          "type": "string"
+        },
+        "period": {
+          "$ref": "#/$defs/TeamCatchUpPeriod"
+        },
+        "prompt": {
+          "type": "string"
+        },
+        "quiet_people": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "read_agents": {
+          "items": {
+            "$ref": "#/$defs/TeamCatchUpReadAgent"
+          },
+          "type": "array"
+        },
+        "refusal_reason": {
+          "type": "string"
+        },
+        "scope_label": {
+          "type": "string"
+        },
+        "since_at": {
+          "type": "string"
+        },
+        "started_at": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string"
+        },
+        "summary": {
+          "type": "string"
+        },
+        "total_agents_read": {
+          "type": "integer"
+        },
+        "total_turns_read": {
+          "type": "integer"
+        },
+        "turns_since_digest": {
+          "type": "string"
+        },
+        "until_at": {
+          "type": "string"
+        },
+        "users": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "window_label": {
+          "type": "string"
+        },
+        "writer_address": {
+          "type": "string"
+        },
+        "writer_busy": {
+          "type": "boolean"
+        },
+        "writer_id": {
+          "type": "string"
+        },
+        "writer_name": {
+          "type": "string"
+        },
+        "writer_online": {
+          "type": "boolean"
+        },
+        "writer_reason": {
+          "type": "string"
+        },
+        "writer_tab": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "status",
+        "period",
+        "window_label",
+        "scope_label",
+        "started_at",
+        "total_agents_read",
+        "total_turns_read"
+      ],
+      "type": "object"
+    },
+    "TeamCatchUpView": {
+      "additionalProperties": false,
+      "properties": {
+        "ask": {
+          "$ref": "#/$defs/TeamAskTeamRun"
+        },
+        "generated_at": {
+          "type": "string"
+        },
+        "last_catch_up_at": {
+          "type": "string"
+        },
+        "last_catch_up_label": {
+          "type": "string"
+        },
+        "new_agents_count": {
+          "type": "integer"
+        },
+        "next": {
+          "type": "string"
+        },
+        "own_agents": {
+          "items": {
+            "$ref": "#/$defs/TeamCatchUpOwnAgent"
+          },
+          "type": "array"
+        },
+        "preferred_writer": {
+          "type": "string"
+        },
+        "project_id": {
+          "type": "string"
+        },
+        "roster": {
+          "items": {
+            "$ref": "#/$defs/TeamCatchUpRosterPerson"
+          },
+          "type": "array"
+        },
+        "run": {
+          "$ref": "#/$defs/TeamCatchUpRun"
+        },
+        "team_name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "project_id",
+        "team_name",
+        "generated_at",
+        "new_agents_count",
+        "roster"
+      ],
+      "type": "object"
+    },
+    "TeamDigestConfig": {
+      "additionalProperties": false,
+      "properties": {
+        "active_inbox_id": {
+          "type": "string"
+        },
+        "active_message_id": {
+          "type": "string"
+        },
+        "active_run_id": {
+          "type": "string"
+        },
+        "active_writer_name": {
+          "type": "string"
+        },
+        "cadence": {
+          "$ref": "#/$defs/TeamMemoryCadence"
+        },
+        "cron_expression": {
+          "type": "string"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "last_decisions_added": {
+          "type": "integer"
+        },
+        "last_facts_added": {
+          "type": "integer"
+        },
+        "last_run_agents": {
+          "type": "integer"
+        },
+        "last_run_at": {
+          "type": "string"
+        },
+        "last_run_date": {
+          "type": "string"
+        },
+        "last_run_duration_ms": {
+          "type": "integer"
+        },
+        "last_run_error": {
+          "type": "string"
+        },
+        "last_run_status": {
+          "type": "string"
+        },
+        "last_run_turns": {
+          "type": "integer"
+        },
+        "runner_project": {
+          "type": "string"
+        },
+        "runner_user_id": {
+          "type": "string"
+        },
+        "schedule_job_id": {
+          "type": "string"
+        },
+        "time": {
+          "type": "string"
+        },
+        "timezone": {
+          "type": "string"
+        },
+        "updated_at": {
+          "type": "string"
+        },
+        "updated_by": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "enabled",
+        "cadence",
+        "time",
+        "timezone",
+        "cron_expression"
+      ],
+      "type": "object"
+    },
+    "TeamDigestCounts": {
+      "additionalProperties": false,
+      "properties": {
+        "private": {
+          "type": "integer"
+        },
+        "summaries_only": {
+          "type": "integer"
+        },
+        "whole_chat": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "whole_chat",
+        "summaries_only",
+        "private"
+      ],
+      "type": "object"
+    },
+    "TeamDigestEntry": {
+      "additionalProperties": false,
+      "properties": {
+        "bytes": {
+          "type": "integer"
+        },
+        "date": {
+          "type": "string"
+        },
+        "modified_at": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "date",
+        "path"
+      ],
+      "type": "object"
+    },
+    "TeamDigestInstructionsFile": {
+      "additionalProperties": false,
+      "properties": {
+        "bytes": {
+          "type": "integer"
+        },
+        "content": {
+          "type": "string"
+        },
+        "exists": {
+          "type": "boolean"
+        },
+        "hash": {
+          "type": "string"
+        },
+        "max_bytes": {
+          "type": "integer"
+        },
+        "path": {
+          "type": "string"
+        },
+        "truncated": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "path",
+        "exists",
+        "bytes",
+        "max_bytes"
+      ],
+      "type": "object"
+    },
+    "TeamDigestPlacement": {
+      "additionalProperties": false,
+      "properties": {
+        "no_online_note": {
+          "type": "string"
+        },
+        "online_project_id": {
+          "type": "string"
+        },
+        "online_project_name": {
+          "type": "string"
+        },
+        "paid_by": {
+          "type": "string"
+        },
+        "runner_address": {
+          "type": "string"
+        },
+        "runner_name": {
+          "type": "string"
+        },
+        "where": {
+          "type": "string"
+        },
+        "where_line": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "where",
+        "where_line",
+        "paid_by"
+      ],
+      "type": "object"
+    },
+    "TeamDigestView": {
+      "additionalProperties": false,
+      "properties": {
+        "available_dates": {
+          "items": {
+            "$ref": "#/$defs/TeamDigestEntry"
+          },
+          "type": "array"
+        },
+        "config": {
+          "$ref": "#/$defs/TeamDigestConfig"
+        },
+        "counts": {
+          "$ref": "#/$defs/TeamDigestCounts"
+        },
+        "decisions_bytes": {
+          "type": "integer"
+        },
+        "decisions_content": {
+          "type": "string"
+        },
+        "decisions_hash": {
+          "type": "string"
+        },
+        "decisions_path": {
+          "type": "string"
+        },
+        "digest_content": {
+          "type": "string"
+        },
+        "digest_path": {
+          "type": "string"
+        },
+        "generated_at": {
+          "type": "string"
+        },
+        "instructions": {
+          "$ref": "#/$defs/TeamDigestInstructionsFile"
+        },
+        "last_prompt": {
+          "type": "string"
+        },
+        "memory": {
+          "$ref": "#/$defs/TeamMemoryFile"
+        },
+        "next": {
+          "type": "string"
+        },
+        "own_agents": {
+          "items": {
+            "$ref": "#/$defs/TeamCatchUpOwnAgent"
+          },
+          "type": "array"
+        },
+        "placement": {
+          "$ref": "#/$defs/TeamDigestPlacement"
+        },
+        "project_id": {
+          "type": "string"
+        },
+        "selected_date": {
+          "type": "string"
+        },
+        "team_name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "project_id",
+        "team_name",
+        "generated_at",
+        "config",
+        "placement",
+        "counts",
+        "available_dates",
+        "decisions_path",
+        "decisions_bytes",
+        "instructions",
+        "memory"
+      ],
+      "type": "object"
+    },
+    "TeamFolderListing": {
+      "additionalProperties": false,
+      "properties": {
+        "bytes": {
+          "type": "integer"
+        },
+        "files": {
+          "type": "integer"
+        },
+        "folders": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "offline": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "folders",
+        "path",
+        "files",
+        "bytes"
+      ],
+      "type": "object"
+    },
+    "TeamKitHas": {
+      "additionalProperties": false,
+      "properties": {
+        "done": {
+          "type": "integer"
+        },
+        "person_id": {
+          "type": "string"
+        },
+        "state": {
+          "enum": [
+            "have",
+            "missing",
+            "unknown"
+          ],
+          "type": "string"
+        },
+        "total": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "person_id",
+        "state"
+      ],
+      "type": "object"
+    },
+    "TeamKitItem": {
+      "additionalProperties": false,
+      "properties": {
+        "at": {
+          "type": "string"
+        },
+        "by": {
+          "type": "string"
+        },
+        "by_verb": {
+          "type": "string"
+        },
+        "everyone": {
+          "type": "boolean"
+        },
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "line": {
+          "type": "string"
+        },
+        "mine": {
+          "enum": [
+            "auto",
+            "have",
+            "missing",
+            "unknown"
+          ],
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "people": {
+          "items": {
+            "$ref": "#/$defs/TeamKitHas"
+          },
+          "type": "array"
+        },
+        "section": {
+          "enum": [
+            "instructions",
+            "skills",
+            "tools",
+            "steps"
+          ],
+          "type": "string"
+        },
+        "setup_ids": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "section",
+        "kind",
+        "id",
+        "name"
+      ],
+      "type": "object"
+    },
+    "TeamKitPerson": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "person_id": {
+          "type": "string"
+        },
+        "you": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "person_id",
+        "name"
+      ],
+      "type": "object"
+    },
+    "TeamKitView": {
+      "additionalProperties": false,
+      "properties": {
+        "apply_ask": {
+          "type": "string"
+        },
+        "have": {
+          "type": "integer"
+        },
+        "items": {
+          "items": {
+            "$ref": "#/$defs/TeamKitItem"
+          },
+          "type": "array"
+        },
+        "missing": {
+          "type": "integer"
+        },
+        "people": {
+          "items": {
+            "$ref": "#/$defs/TeamKitPerson"
+          },
+          "type": "array"
+        },
+        "total": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "people",
+        "items",
+        "have",
+        "total",
+        "missing"
+      ],
+      "type": "object"
+    },
+    "TeamMemoryCadence": {
+      "enum": [
+        "daily",
+        "weekdays",
+        "weekly"
+      ],
+      "title": "TeamMemoryCadence",
+      "type": "string"
+    },
+    "TeamMemoryConfig": {
+      "additionalProperties": false,
+      "properties": {
+        "cadence": {
+          "$ref": "#/$defs/TeamMemoryCadence"
+        },
+        "cron_expression": {
+          "type": "string"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "period": {
+          "enum": [
+            "day",
+            "week"
+          ],
+          "type": "string"
+        },
+        "runner_name": {
+          "type": "string"
+        },
+        "runner_user_id": {
+          "type": "string"
+        },
+        "runner_you": {
+          "type": "boolean"
+        },
+        "schedule_job_id": {
+          "type": "string"
+        },
+        "schedule_message": {
+          "type": "string"
+        },
+        "schedule_name": {
+          "type": "string"
+        },
+        "time": {
+          "type": "string"
+        },
+        "timezone": {
+          "type": "string"
+        },
+        "updated_at": {
+          "type": "string"
+        },
+        "updated_by": {
+          "type": "string"
+        },
+        "updated_by_name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "enabled",
+        "cadence",
+        "time",
+        "timezone",
+        "period",
+        "cron_expression",
+        "schedule_name",
+        "schedule_message"
+      ],
+      "type": "object"
+    },
+    "TeamMemoryDistillBrief": {
+      "additionalProperties": false,
+      "properties": {
+        "config": {
+          "$ref": "#/$defs/TeamMemoryConfig"
+        },
+        "generated_at": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "memory": {
+          "$ref": "#/$defs/TeamMemoryFile"
+        },
+        "own_agents": {
+          "items": {
+            "$ref": "#/$defs/TeamCatchUpOwnAgent"
+          },
+          "type": "array"
+        },
+        "period": {
+          "enum": [
+            "day",
+            "week"
+          ],
+          "type": "string"
+        },
+        "project_id": {
+          "type": "string"
+        },
+        "prompt": {
+          "type": "string"
+        },
+        "sources": {
+          "$ref": "#/$defs/TeamMemorySources"
+        },
+        "team_name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "project_id",
+        "team_name",
+        "period",
+        "label",
+        "generated_at",
+        "memory",
+        "sources",
+        "config",
+        "prompt"
+      ],
+      "type": "object"
+    },
+    "TeamMemoryFile": {
+      "additionalProperties": false,
+      "properties": {
+        "author": {
+          "type": "string"
+        },
+        "bytes": {
+          "type": "integer"
+        },
+        "content": {
+          "type": "string"
+        },
+        "exists": {
+          "type": "boolean"
+        },
+        "hash": {
+          "type": "string"
+        },
+        "max_bytes": {
+          "type": "integer"
+        },
+        "modified_at": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        },
+        "truncated": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "path",
+        "exists",
+        "bytes",
+        "max_bytes"
+      ],
+      "type": "object"
+    },
+    "TeamMemorySources": {
+      "additionalProperties": false,
+      "properties": {
+        "active_people": {
+          "type": "integer"
+        },
+        "decisions": {
+          "type": "integer"
+        },
+        "meta_only_people": {
+          "type": "integer"
+        },
+        "overlaps": {
+          "type": "integer"
+        },
+        "prs": {
+          "type": "integer"
+        },
+        "readable_chats": {
+          "type": "integer"
+        },
+        "total_people": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "total_people",
+        "active_people",
+        "prs",
+        "decisions",
+        "readable_chats",
+        "meta_only_people",
+        "overlaps"
+      ],
+      "type": "object"
+    },
+    "TeamWayItem": {
+      "additionalProperties": false,
+      "properties": {
+        "added_by": {
+          "type": "string"
+        },
+        "connected": {
+          "type": "boolean"
+        },
+        "id": {
+          "type": "string"
+        },
+        "kind": {
+          "enum": [
+            "app",
+            "secret",
+            "needs_sign_in"
+          ],
+          "type": "string"
+        },
+        "login": {
+          "enum": [
+            "shared",
+            "sign_in"
+          ],
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "note": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "name"
+      ],
+      "type": "object"
+    },
+    "TeamWayView": {
+      "additionalProperties": false,
+      "properties": {
+        "items": {
+          "items": {
+            "$ref": "#/$defs/TeamWayItem"
+          },
+          "type": "array"
+        },
+        "notice": {
+          "type": "string"
+        },
+        "on_team": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "rules": {
+          "type": "boolean"
+        },
+        "skills": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "items",
+        "on_team",
+        "rules",
+        "skills"
+      ],
+      "type": "object"
+    },
+    "TeamWizardAgent": {
+      "additionalProperties": false,
+      "properties": {
+        "in_team": {
+          "type": "boolean"
+        },
+        "is_default": {
+          "type": "boolean"
+        },
+        "key": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "key",
+        "name",
+        "in_team"
+      ],
+      "type": "object"
+    },
+    "TeamWizardChoice": {
+      "additionalProperties": false,
+      "properties": {
+        "agents": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "create_dashboard": {
+          "type": "boolean"
+        },
+        "folder": {
+          "type": "string"
+        },
+        "people": {
+          "items": {
+            "$ref": "#/$defs/TeamWizardChoicePerson"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "people",
+        "folder",
+        "agents"
+      ],
+      "type": "object"
+    },
+    "TeamWizardChoicePerson": {
+      "additionalProperties": false,
+      "properties": {
+        "level": {
+          "$ref": "#/$defs/CrewPeopleLevelKey"
+        },
+        "user_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "user_id",
+        "level"
+      ],
+      "type": "object"
+    },
+    "TeamWizardFolders": {
+      "additionalProperties": false,
+      "properties": {
+        "default": {
+          "type": "string"
+        },
+        "folders": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "offline": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "default",
+        "folders"
+      ],
+      "type": "object"
+    },
+    "TeamWizardPerson": {
+      "additionalProperties": false,
+      "properties": {
+        "email": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "user_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "user_id",
+        "name"
+      ],
+      "type": "object"
+    },
+    "TeamWizardView": {
+      "additionalProperties": false,
+      "properties": {
+        "agents": {
+          "items": {
+            "$ref": "#/$defs/TeamWizardAgent"
+          },
+          "type": "array"
+        },
+        "default_level": {
+          "$ref": "#/$defs/CrewPeopleLevelKey"
+        },
+        "folders": {
+          "$ref": "#/$defs/TeamWizardFolders"
+        },
+        "levels": {
+          "items": {
+            "$ref": "#/$defs/CrewPeopleLevel"
+          },
+          "type": "array"
+        },
+        "new_team": {
+          "type": "boolean"
+        },
+        "people": {
+          "items": {
+            "$ref": "#/$defs/TeamWizardPerson"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "new_team",
+        "people",
+        "levels",
+        "default_level",
+        "folders",
+        "agents"
+      ],
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "crew_people_change": {
+      "$ref": "#/$defs/CrewPeopleChange"
+    },
+    "crew_people_level": {
+      "$ref": "#/$defs/CrewPeopleLevel"
+    },
+    "crew_people_level_key": {
+      "$ref": "#/$defs/CrewPeopleLevelKey"
+    },
+    "crew_people_move_level": {
+      "$ref": "#/$defs/CrewPeopleMoveLevel"
+    },
+    "crew_people_person": {
+      "$ref": "#/$defs/CrewPeoplePerson"
+    },
+    "crew_people_preview": {
+      "$ref": "#/$defs/CrewPeoplePreview"
+    },
+    "crew_people_reply": {
+      "$ref": "#/$defs/CrewPeopleReply"
+    },
+    "crew_people_view": {
+      "$ref": "#/$defs/CrewPeopleView"
+    },
+    "team_ask_team_post_request": {
+      "$ref": "#/$defs/TeamAskTeamPostRequest"
+    },
+    "team_ask_team_run": {
+      "$ref": "#/$defs/TeamAskTeamRun"
+    },
+    "team_ask_team_view": {
+      "$ref": "#/$defs/TeamAskTeamView"
+    },
+    "team_catch_up_own_agent": {
+      "$ref": "#/$defs/TeamCatchUpOwnAgent"
+    },
+    "team_catch_up_period": {
+      "$ref": "#/$defs/TeamCatchUpPeriod"
+    },
+    "team_catch_up_post_request": {
+      "$ref": "#/$defs/TeamCatchUpPostRequest"
+    },
+    "team_catch_up_read_agent": {
+      "$ref": "#/$defs/TeamCatchUpReadAgent"
+    },
+    "team_catch_up_roster_person": {
+      "$ref": "#/$defs/TeamCatchUpRosterPerson"
+    },
+    "team_catch_up_run": {
+      "$ref": "#/$defs/TeamCatchUpRun"
+    },
+    "team_catch_up_view": {
+      "$ref": "#/$defs/TeamCatchUpView"
+    },
+    "team_digest_config": {
+      "$ref": "#/$defs/TeamDigestConfig"
+    },
+    "team_digest_counts": {
+      "$ref": "#/$defs/TeamDigestCounts"
+    },
+    "team_digest_entry": {
+      "$ref": "#/$defs/TeamDigestEntry"
+    },
+    "team_digest_instructions_file": {
+      "$ref": "#/$defs/TeamDigestInstructionsFile"
+    },
+    "team_digest_placement": {
+      "$ref": "#/$defs/TeamDigestPlacement"
+    },
+    "team_digest_view": {
+      "$ref": "#/$defs/TeamDigestView"
+    },
+    "team_folder_listing": {
+      "$ref": "#/$defs/TeamFolderListing"
+    },
+    "team_kit_has": {
+      "$ref": "#/$defs/TeamKitHas"
+    },
+    "team_kit_item": {
+      "$ref": "#/$defs/TeamKitItem"
+    },
+    "team_kit_person": {
+      "$ref": "#/$defs/TeamKitPerson"
+    },
+    "team_kit_view": {
+      "$ref": "#/$defs/TeamKitView"
+    },
+    "team_memory_cadence": {
+      "$ref": "#/$defs/TeamMemoryCadence"
+    },
+    "team_memory_config": {
+      "$ref": "#/$defs/TeamMemoryConfig"
+    },
+    "team_memory_distill_brief": {
+      "$ref": "#/$defs/TeamMemoryDistillBrief"
+    },
+    "team_memory_file": {
+      "$ref": "#/$defs/TeamMemoryFile"
+    },
+    "team_memory_sources": {
+      "$ref": "#/$defs/TeamMemorySources"
+    },
+    "team_way_item": {
+      "$ref": "#/$defs/TeamWayItem"
+    },
+    "team_way_view": {
+      "$ref": "#/$defs/TeamWayView"
+    },
+    "team_wizard_agent": {
+      "$ref": "#/$defs/TeamWizardAgent"
+    },
+    "team_wizard_choice": {
+      "$ref": "#/$defs/TeamWizardChoice"
+    },
+    "team_wizard_choice_person": {
+      "$ref": "#/$defs/TeamWizardChoicePerson"
+    },
+    "team_wizard_folders": {
+      "$ref": "#/$defs/TeamWizardFolders"
+    },
+    "team_wizard_person": {
+      "$ref": "#/$defs/TeamWizardPerson"
+    },
+    "team_wizard_view": {
+      "$ref": "#/$defs/TeamWizardView"
+    }
+  },
+  "required": [
+    "team_catch_up_period",
+    "team_memory_cadence",
+    "crew_people_level_key",
+    "crew_people_move_level",
+    "team_catch_up_own_agent",
+    "team_catch_up_read_agent",
+    "team_catch_up_run",
+    "team_catch_up_roster_person",
+    "team_catch_up_view",
+    "team_catch_up_post_request",
+    "team_ask_team_run",
+    "team_ask_team_view",
+    "team_ask_team_post_request",
+    "team_digest_config",
+    "team_digest_placement",
+    "team_digest_counts",
+    "team_digest_entry",
+    "team_digest_instructions_file",
+    "team_digest_view",
+    "team_memory_config",
+    "team_memory_file",
+    "team_memory_sources",
+    "team_memory_distill_brief",
+    "crew_people_level",
+    "crew_people_person",
+    "crew_people_view",
+    "crew_people_preview",
+    "crew_people_change",
+    "crew_people_reply",
+    "team_folder_listing",
+    "team_wizard_person",
+    "team_wizard_agent",
+    "team_wizard_folders",
+    "team_wizard_view",
+    "team_wizard_choice_person",
+    "team_wizard_choice",
+    "team_way_item",
+    "team_way_view",
+    "team_kit_person",
+    "team_kit_has",
+    "team_kit_item",
+    "team_kit_view"
+  ],
+  "title": "TeamSubdomainsSchema",
+  "type": "object"
+}

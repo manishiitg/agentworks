@@ -404,6 +404,7 @@ func apiSchemaTargets() []apiSchemaTarget {
 		{name: "sessions.schema.json", schema: apicontract.SessionsSchema{}},
 		{name: "sidebar.schema.json", schema: apicontract.SidebarSchema{}},
 		{name: "team.schema.json", schema: apicontract.TeamSchema{}},
+		{name: "team-subdomains.schema.json", schema: apicontract.TeamSubdomainsSchema{}},
 	}
 }
 

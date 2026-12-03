@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/gorilla/mux"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/fsutil"
 )
 
@@ -52,29 +53,8 @@ type teamWayRecord struct {
 	Needs []teamWayNeed `json:"needs,omitempty"`
 }
 
-type teamWayItem struct {
-	Kind  string `json:"kind"`            // app, secret or needs_sign_in
-	ID    string `json:"id,omitempty"`    // the Team's connection id; a secret's name
-	Name  string `json:"name"`            // what people see
-	Login string `json:"login,omitempty"` // shared or sign_in
-	Note  string `json:"note,omitempty"`
-	// AddedBy is the name of the teammate who added it.
-	AddedBy string `json:"added_by,omitempty"`
-	// Connected (sign-in apps only) is whether the person asking already has that app connected.
-	Connected *bool `json:"connected,omitempty"`
-}
-
-type teamWayView struct {
-	Items []teamWayItem `json:"items"`
-	// OnTeam lists the personal apps (connection ids) and secrets (names) already shared, so the Vault panel can show
-	// "On the Team" instead of the button.
-	OnTeam []string `json:"on_team"`
-	// Rules says the Team's Crew has rules for its agents, and Skills are the skills it uses. Both are the Crew's own
-	// setup, already shared with every member's copy (crew_team_setup.go); this only lets the screen list them.
-	Rules  bool     `json:"rules"`
-	Skills []string `json:"skills"`
-	Notice string   `json:"notice,omitempty"`
-}
+type teamWayItem = apicontract.TeamWayItem
+type teamWayView = apicontract.TeamWayView
 
 func teamWayPath(project string) (string, error) {
 	dir, err := crewTeamDir(project)

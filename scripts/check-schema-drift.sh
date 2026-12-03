@@ -46,6 +46,7 @@ GENERATED_FILES=(
     "agent_go/schemas/sessions.schema.json"
     "agent_go/schemas/sidebar.schema.json"
     "agent_go/schemas/team.schema.json"
+    "agent_go/schemas/team-subdomains.schema.json"
     "frontend/src/generated/events.ts"
     "frontend/src/generated/events-bridge.ts"
     "frontend/src/generated/chat-queue.ts"
@@ -57,6 +58,7 @@ GENERATED_FILES=(
     "frontend/src/generated/sessions.ts"
     "frontend/src/generated/sidebar.ts"
     "frontend/src/generated/team.ts"
+    "frontend/src/generated/team-subdomains.ts"
 )
 
 # Snapshot current generated content to a temp dir so we can compare after

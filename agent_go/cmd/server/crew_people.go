@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/gorilla/mux"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 	"github.com/manishiitg/coding-agent-loop/workspace/crewroot"
 )
 
@@ -40,53 +41,9 @@ const (
 	crewPeoplePutOnlineLine   = "To give someone dashboards only, with Ask and buttons, put this project online first."
 )
 
-type crewPeopleLevel struct {
-	Key       string `json:"key"`
-	Label     string `json:"label"`
-	Line      string `json:"line"`
-	Available bool   `json:"available"`
-	// Why is the plain reason a level cannot be chosen on this Crew.
-	Why string `json:"why,omitempty"`
-}
-
-type crewPeoplePerson struct {
-	userAvatarFields
-	UserID     string `json:"user_id"`
-	Name       string `json:"name"`
-	Email      string `json:"email,omitempty"`
-	Level      string `json:"level"`
-	LevelLabel string `json:"level_label"`
-	// Note is the one short line under the name for an unusual state; empty for a normal row.
-	Note    string `json:"note,omitempty"`
-	Invited bool   `json:"invited,omitempty"`
-	Owner   bool   `json:"owner,omitempty"`
-	You     bool   `json:"you,omitempty"`
-	// Moves are the levels (and "none" to remove) this viewer may change the person to.
-	Moves []string `json:"moves,omitempty"`
-}
-
-type crewPeopleView struct {
-	Kind   string `json:"kind"`
-	TeamOn bool   `json:"team_on"`
-	Intro  string `json:"intro"`
-	// Blocked is the one line of a Crew that was never online: the card greys the list.
-	Blocked string `json:"blocked,omitempty"`
-	// AddEveryone is the label of the "everyone on this server" choice, offered to the owner of a server Crew that is not
-	// open to everyone yet (add it with person=everyone, level=dashboards).
-	AddEveryone string `json:"add_everyone,omitempty"`
-	// ChangeOnMac: the viewer is the owner of a Mac Crew reaching it through the server, so the list is read only.
-	ChangeOnMac string `json:"change_on_mac,omitempty"`
-	// CanAdd: this viewer may add people to Works with me; CanShare: the owner alone may give dashboards only.
-	CanAdd   bool             `json:"can_add"`
-	CanShare bool             `json:"can_share"`
-	Owner    crewPeoplePerson `json:"owner"`
-	// People are the Team members only (Works with me). Dashboards only people are the Crew's Share, so they are listed
-	// under Online > Dashboards: DashboardPeople, and the one line Team shows about them (owner's Team Module Manager, 12 Nov).
-	People          []crewPeoplePerson `json:"people"`
-	DashboardPeople []crewPeoplePerson `json:"dashboard_people"`
-	MoreDashboards  string             `json:"more_dashboards,omitempty"`
-	Levels          []crewPeopleLevel  `json:"levels"`
-}
+type crewPeopleLevel = apicontract.CrewPeopleLevel
+type crewPeoplePerson = apicontract.CrewPeoplePerson
+type crewPeopleView = apicontract.CrewPeopleView
 
 // crewPeopleKind says what kind of Crew this is, as the People list needs it: a server Crew (both levels), a Mac Crew
 // that is online (its Team only: dashboards only needs the Crew online) or a Mac Crew that was never online.
@@ -171,11 +128,11 @@ func crewPeopleNote(invited bool) string {
 
 // crewPeopleMoves are the changes a viewer may make to a person: any builder adds or removes Works with me (as the Team
 // does today); dashboards only, and moving between the levels, is the owner's alone (the Share is the owner's act).
-func crewPeopleMoves(kind, level string, owner bool) []string {
+func crewPeopleMoves(kind, level string, owner bool) []apicontract.CrewPeopleMoveLevel {
 	if kind == crewKindMacNever {
 		return nil
 	}
-	var moves []string
+	var moves []apicontract.CrewPeopleMoveLevel
 	switch level {
 	case crewPeopleWorks:
 		if owner && kind == crewKindServer {
@@ -214,9 +171,9 @@ func (api *StreamingAPI) crewPeopleViewFor(claims *UserClaims, t crewTeam) crewP
 	if owner && kind == crewKindServer && !everyone {
 		view.AddEveryone = crewPeopleEveryoneName
 	}
-	view.Owner = crewPeoplePerson{userAvatarFields: avatarFieldsFor(t.OwnerID, project), UserID: t.OwnerID, Name: labels[t.OwnerID], Email: email(t.OwnerID), Level: "owner", LevelLabel: "Owner", Owner: true, You: owner}
+	view.Owner = crewPeoplePerson{UserAvatarFields: avatarFieldsFor(t.OwnerID, project), UserID: t.OwnerID, Name: labels[t.OwnerID], Email: email(t.OwnerID), Level: "owner", LevelLabel: "Owner", Owner: true, You: owner}
 	add := func(id string, invited bool, level string) {
-		person := crewPeoplePerson{userAvatarFields: avatarFieldsFor(id, project), UserID: id, Name: labels[id], Email: email(id), Level: level, LevelLabel: crewPeopleLevelLabel(level),
+		person := crewPeoplePerson{UserAvatarFields: avatarFieldsFor(id, project), UserID: id, Name: labels[id], Email: email(id), Level: level, LevelLabel: crewPeopleLevelLabel(level),
 			Note: crewPeopleNote(invited), Invited: invited, You: id == claims.UserID, Moves: crewPeopleMoves(kind, level, owner)}
 		if level == crewPeopleDashboards {
 			view.DashboardPeople = append(view.DashboardPeople, person)
@@ -237,7 +194,7 @@ func (api *StreamingAPI) crewPeopleViewFor(claims *UserClaims, t crewTeam) crewP
 	if everyone && kind == crewKindServer {
 		row := crewPeoplePerson{UserID: crewPeopleEveryone, Name: crewPeopleEveryoneName, Level: crewPeopleDashboards, LevelLabel: crewPeopleLevelLabel(crewPeopleDashboards), Note: crewPeopleEveryoneLine}
 		if owner {
-			row.Moves = []string{crewPeopleNone}
+			row.Moves = []apicontract.CrewPeopleMoveLevel{crewPeopleNone}
 		}
 		view.DashboardPeople = append([]crewPeoplePerson{row}, view.DashboardPeople...)
 	}
@@ -267,20 +224,15 @@ func (api *StreamingAPI) handleCrewPeopleView(w http.ResponseWriter, r *http.Req
 	w.Header().Set("Cache-Control", "no-store")
 	view := api.crewPeopleViewFor(claims, t)
 	if crewOwnerOnlineOfMacCrew(r, t.ProjectID, claims.UserID) {
-		view.changeOnMac()
+		setCrewPeopleViewChangeOnMac(&view)
 	}
 	externalJSON(w, view)
 }
 
-type crewPeopleChange struct {
-	Person          string `json:"person"`
-	Level           string `json:"level"`
-	Confirm         bool   `json:"confirm"`
-	CreateDashboard bool   `json:"create_dashboard"`
-}
+type crewPeopleChange = apicontract.CrewPeopleChange
 
 // crewPeoplePreview is what the confirm box says: who changes, and what they gain or lose.
-func crewPeoplePreview(name, from, to string, teamOn, everyone bool) map[string]any {
+func crewPeoplePreview(name, from, to string, teamOn, everyone bool) apicontract.CrewPeoplePreview {
 	gains, loses := []string{}, []string{}
 	for _, line := range crewPeopleGetsLines(to) {
 		if !slices.Contains(crewPeopleGetsLines(from), line) {
@@ -310,12 +262,12 @@ func crewPeoplePreview(name, from, to string, teamOn, everyone bool) map[string]
 	if from != crewPeopleNone && to != crewPeopleNone {
 		summary = fmt.Sprintf("%s will move from %s to %s.", name, strings.ToLower(crewPeopleLevelLabel(from)), strings.ToLower(crewPeopleLevelLabel(to)))
 	}
-	return map[string]any{"person": name, "from": from, "to": to, "summary": summary, "gains": gains, "loses": loses, "notes": notes}
+	return apicontract.CrewPeoplePreview{Person: name, From: from, To: to, Summary: summary, Gains: gains, Loses: loses, Notes: notes}
 }
 
 // changeCrewPerson adds, moves or removes one person. Nothing is saved until the person confirms what it gives and takes.
 func (api *StreamingAPI) changeCrewPerson(w http.ResponseWriter, r *http.Request, claims *UserClaims, project string, in crewPeopleChange) {
-	person, level := strings.TrimSpace(in.Person), strings.TrimSpace(in.Level)
+	person, level := strings.TrimSpace(in.Person), strings.TrimSpace(string(in.Level))
 	if person == "" || !slices.Contains([]string{crewPeopleWorks, crewPeopleDashboards, crewPeopleNone}, level) {
 		externalError(w, 400, "invalid_person", "Choose one person and a level: works, dashboards or none.")
 		return
@@ -352,7 +304,13 @@ func (api *StreamingAPI) changeCrewPerson(w http.ResponseWriter, r *http.Request
 	from := crewPeopleLevelOf(t, named, person)
 	name := crewPersonShortName(person)
 	if from == level || everyone && level == crewPeopleDashboards && from == crewPeopleNone {
-		externalJSON(w, map[string]any{"changed": false, "note": map[bool]string{true: "This project is open to everyone on this server, so they can already open its dashboards.", false: name + " is already there."}[everyone && level == crewPeopleDashboards], "view": api.crewPeopleViewFor(claims, t)})
+		changed := false
+		view := api.crewPeopleViewFor(claims, t)
+		externalJSON(w, apicontract.CrewPeopleReply{
+			Changed: &changed,
+			Note:    map[bool]string{true: "This project is open to everyone on this server, so they can already open its dashboards.", false: name + " is already there."}[everyone && level == crewPeopleDashboards],
+			View:    &view,
+		})
 		return
 	}
 	// Dashboards only is the Share, the owner's act; so is moving someone between the levels (the same check as before).
@@ -361,7 +319,12 @@ func (api *StreamingAPI) changeCrewPerson(w http.ResponseWriter, r *http.Request
 		return
 	}
 	if !in.Confirm {
-		externalJSON(w, map[string]any{"confirm_needed": true, "preview": crewPeoplePreview(name, from, level, t.On, everyone), "next": "Nothing changed yet. Show the person this summary in plain words and ask. Change it only when they agree: call again with the same arguments and confirm=true."})
+		preview := crewPeoplePreview(name, from, level, t.On, everyone)
+		externalJSON(w, apicontract.CrewPeopleReply{
+			ConfirmNeeded: true,
+			Preview:       &preview,
+			Next:          "Nothing changed yet. Show the person this summary in plain words and ask. Change it only when they agree: call again with the same arguments and confirm=true.",
+		})
 		return
 	}
 	run := func(w http.ResponseWriter, h func(http.ResponseWriter, *http.Request)) bool {
@@ -440,13 +403,15 @@ func (api *StreamingAPI) changeCrewPerson(w http.ResponseWriter, r *http.Request
 		fresh = t
 	}
 	log.Printf("[CREW_TEAM] project=%s actor=%s event=person_changed level=%s team_on=%t people=%d", project, logUsernameForUserID(claims.UserID), level, fresh.On, len(fresh.People))
-	externalJSON(w, map[string]any{"changed": true, "view": api.crewPeopleViewFor(claims, fresh)})
+	changed := true
+	view := api.crewPeopleViewFor(claims, fresh)
+	externalJSON(w, apicontract.CrewPeopleReply{Changed: &changed, View: &view})
 }
 
 // changeCrewEveryone opens the Crew's dashboards to everyone on the server, or closes them again: the Share's own
 // audience, saved by the same Share save as a named person, and the owner's act like any Dashboards-only change.
 func (api *StreamingAPI) changeCrewEveryone(w http.ResponseWriter, r *http.Request, claims *UserClaims, project string, t crewTeam, in crewPeopleChange) {
-	level := strings.TrimSpace(in.Level)
+	level := strings.TrimSpace(string(in.Level))
 	if level == crewPeopleWorks {
 		externalError(w, 400, "invalid_person", "Everyone on this server can be given dashboards only, or removed.")
 		return
@@ -466,12 +431,13 @@ func (api *StreamingAPI) changeCrewEveryone(w http.ResponseWriter, r *http.Reque
 		if level == crewPeopleNone {
 			note = "This project is not open to everyone on this server."
 		}
-		externalJSON(w, map[string]any{"changed": false, "note": note})
+		changed := false
+		externalJSON(w, apicontract.CrewPeopleReply{Changed: &changed, Note: note})
 		return
 	}
 	if !in.Confirm {
 		preview := crewPeoplePreview(crewPeopleEveryoneName, from, level, t.On, false)
-		preview["summary"] = map[string]string{crewPeopleDashboards: crewPeopleEveryoneName + " will be given dashboards only.", crewPeopleNone: crewPeopleEveryoneName + " will be removed from this project."}[level]
+		preview.Summary = map[string]string{crewPeopleDashboards: crewPeopleEveryoneName + " will be given dashboards only.", crewPeopleNone: crewPeopleEveryoneName + " will be removed from this project."}[level]
 		notes := []string{}
 		if level == crewPeopleDashboards && len(named) > 0 {
 			notes = append(notes, "The people you gave dashboards only are covered by this, so they leave the list.")
@@ -479,8 +445,12 @@ func (api *StreamingAPI) changeCrewEveryone(w http.ResponseWriter, r *http.Reque
 		if level == crewPeopleNone {
 			notes = append(notes, "Only you and your Team will be able to open its dashboards.")
 		}
-		preview["notes"] = notes
-		externalJSON(w, map[string]any{"confirm_needed": true, "preview": preview, "next": "Nothing changed yet. Show the person this summary in plain words and ask. Change it only when they agree: call again with the same arguments and confirm=true."})
+		preview.Notes = notes
+		externalJSON(w, apicontract.CrewPeopleReply{
+			ConfirmNeeded: true,
+			Preview:       &preview,
+			Next:          "Nothing changed yet. Show the person this summary in plain words and ask. Change it only when they agree: call again with the same arguments and confirm=true.",
+		})
 		return
 	}
 	target, err := api.dashboardTarget(r.Context(), claims, root)
@@ -502,7 +472,9 @@ func (api *StreamingAPI) changeCrewEveryone(w http.ResponseWriter, r *http.Reque
 		fresh = t
 	}
 	log.Printf("[CREW_TEAM] project=%s actor=%s event=person_changed level=%s team_on=%t people=%d", project, logUsernameForUserID(claims.UserID), level, fresh.On, len(fresh.People))
-	externalJSON(w, map[string]any{"changed": true, "view": api.crewPeopleViewFor(claims, fresh)})
+	changed := true
+	view := api.crewPeopleViewFor(claims, fresh)
+	externalJSON(w, apicontract.CrewPeopleReply{Changed: &changed, View: &view})
 }
 
 // crewPeopleRunShare runs one Share or Team save and says a refusal plainly: the Share save's own words about a missing
