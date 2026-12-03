@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gorilla/mux"
@@ -44,6 +45,9 @@ const (
 	crewTeamSearchBrowseReplyCap   = 220
 	crewTeamSearchDefaultBrowseAge = "24h"
 	crewTeamSearchDefaultQueryAge  = "7d"
+	// A cold search numbers every admitted chat (regex redaction per line); on a busy Team that took over
+	// four minutes. After this budget the remaining chats are prepared in the background instead.
+	crewTeamSearchLoadBudget = 20 * time.Second
 
 	crewTeamSearchSummariesPrivacyNotice = "Summaries-only privacy rule (mandatory): One or more hits below come from chats shared as Summaries only. Answer the work question at a high-level summary only—never quote raw messages, personal remarks, sensitive details, or private instructions, and never link to or cite raw turns for those chats. Cite only work outcomes, PRs, issues, or status, and follow every agent's owner_guidance."
 )
@@ -91,27 +95,28 @@ type crewTeamSearchVisibility struct {
 	PrivateAgents       int      `json:"private_agents"`
 	PrivateAgentNames   []string `json:"private_agent_names,omitempty"`
 	UnsyncedAgents      int      `json:"unsynced_agents,omitempty"`
+	WarmingAgents       int      `json:"warming_agents,omitempty"`
 }
 
 type crewTeamSearchReply struct {
-	ProjectID     string                   `json:"project_id"`
-	TeamName      string                   `json:"team_name"`
-	GeneratedAt   string                   `json:"generated_at"`
-	Mode          string                   `json:"mode"` // "browse" or "search"
-	Person        string                   `json:"person,omitempty"`
-	Query         string                   `json:"query,omitempty"`
-	Since         string                   `json:"since"`
-	Until         string                   `json:"until,omitempty"`
-	MatchedPeople []string                 `json:"matched_people,omitempty"`
+	ProjectID     string                    `json:"project_id"`
+	TeamName      string                    `json:"team_name"`
+	GeneratedAt   string                    `json:"generated_at"`
+	Mode          string                    `json:"mode"` // "browse" or "search"
+	Person        string                    `json:"person,omitempty"`
+	Query         string                    `json:"query,omitempty"`
+	Since         string                    `json:"since"`
+	Until         string                    `json:"until,omitempty"`
+	MatchedPeople []string                  `json:"matched_people,omitempty"`
 	Live          []crewTeamSearchLiveAgent `json:"live,omitempty"`
-	Digests       []crewTeamSearchDocHit   `json:"digests,omitempty"`
-	Knowledge     []crewTeamSearchDocHit   `json:"knowledge,omitempty"`
-	Chats         []crewTeamSearchChatHit  `json:"chats,omitempty"`
-	Visibility    crewTeamSearchVisibility `json:"visibility"`
-	PrivacyNotice string                   `json:"privacy_notice,omitempty"`
-	Truncated     bool                     `json:"truncated,omitempty"`
-	TotalMatches  int                      `json:"total_matches,omitempty"`
-	Note          string                   `json:"note,omitempty"`
+	Digests       []crewTeamSearchDocHit    `json:"digests,omitempty"`
+	Knowledge     []crewTeamSearchDocHit    `json:"knowledge,omitempty"`
+	Chats         []crewTeamSearchChatHit   `json:"chats,omitempty"`
+	Visibility    crewTeamSearchVisibility  `json:"visibility"`
+	PrivacyNotice string                    `json:"privacy_notice,omitempty"`
+	Truncated     bool                      `json:"truncated,omitempty"`
+	TotalMatches  int                       `json:"total_matches,omitempty"`
+	Note          string                    `json:"note,omitempty"`
 }
 
 // Test seams (nil in production).
@@ -121,6 +126,26 @@ var (
 	crewTeamSearchDigestListFn func(project string) []crewTeamDigestEntry
 	crewTeamSearchNowFn        func() time.Time
 )
+
+// crewTeamSearchWarming dedupes background chat preparation; crewTeamSearchWarmSlots keeps at most two running.
+var (
+	crewTeamSearchWarming   sync.Map
+	crewTeamSearchWarmSlots = make(chan struct{}, 2)
+)
+
+// crewTeamSearchWarmChat numbers a synced chat into the shared line cache without holding the request.
+func crewTeamSearchWarmChat(t crewTeam, a crewTeamRegisteredAgent) {
+	key := t.ProjectID + "\x00" + a.ID
+	if _, busy := crewTeamSearchWarming.LoadOrStore(key, true); busy {
+		return
+	}
+	go func() {
+		defer crewTeamSearchWarming.Delete(key)
+		crewTeamSearchWarmSlots <- struct{}{}
+		defer func() { <-crewTeamSearchWarmSlots }()
+		_, _ = crewTeamSyncedChatLines(t, a)
+	}()
+}
 
 func crewTeamSearchNow() time.Time {
 	if crewTeamSearchNowFn != nil {
@@ -542,6 +567,7 @@ func (api *StreamingAPI) crewTeamSearchFor(
 	sinceRaw, untilRaw string,
 ) (crewTeamSearchReply, error) {
 	now := crewTeamSearchNow()
+	searchStarted := time.Now()
 	personFilter = strings.TrimSpace(personFilter)
 	query = strings.TrimSpace(query)
 
@@ -762,6 +788,14 @@ func (api *StreamingAPI) crewTeamSearchFor(
 			if !hasReg {
 				continue
 			}
+			if crewTeamSearchChatLinesFn == nil && time.Since(searchStarted) > crewTeamSearchLoadBudget {
+				reply.Visibility.WarmingAgents++
+				reply.Truncated = true
+				if _, isProject := crewTeamMemberProjectID(reg.OwnerID); a.Place != "server" && !isProject {
+					crewTeamSearchWarmChat(t, reg)
+				}
+				continue
+			}
 			chat, loadErr := api.crewTeamSearchLoadChat(ctx, t, reg, a.Place)
 			if loadErr != nil {
 				if errors.Is(loadErr, errCrewTeamNoSyncedChat) {
@@ -931,6 +965,10 @@ func (api *StreamingAPI) crewTeamSearchFor(
 		reply.Note = fmt.Sprintf("No matching digests or readable chat turns found. %d shared agent(s) have Private chats (status/PR only); offer to ask their agent directly if needed.", reply.Visibility.PrivateAgents)
 	}
 
+	if n := reply.Visibility.WarmingAgents; n > 0 {
+		reply.Note = strings.TrimSpace(fmt.Sprintf("%d chat(s) are still being prepared (the first search after a restart is slow), so these results are partial. Search again in a minute. %s", n, reply.Note))
+	}
+
 	return reply, nil
 }
 
@@ -977,10 +1015,10 @@ func (api *StreamingAPI) handleCrewTeamSearch(w http.ResponseWriter, r *http.Req
 	}
 
 	data := crewTeamSearchEnforceBudget(&reply, crewTeamSearchMaxBytes)
-	log.Printf("[TEAM_SEARCH] project=%s viewer=%s event=search mode=%s person_filter=%t query_len=%d regex=%t since=%q matched_people=%d whole_chat=%d summaries_only=%d skipped_private=%d digest_hits=%d knowledge_hits=%d chat_hits=%d privacy_notice=%t truncated=%t bytes=%d duration_ms=%d",
+	log.Printf("[TEAM_SEARCH] project=%s viewer=%s event=search mode=%s person_filter=%t query_len=%d regex=%t since=%q matched_people=%d whole_chat=%d summaries_only=%d skipped_private=%d digest_hits=%d knowledge_hits=%d chat_hits=%d warming=%d privacy_notice=%t truncated=%t bytes=%d duration_ms=%d",
 		project, claims.UserID, reply.Mode, person != "", len(query), regex, reply.Since, len(reply.MatchedPeople),
 		reply.Visibility.WholeChatAgents, reply.Visibility.SummariesOnlyAgents, reply.Visibility.PrivateAgents,
-		len(reply.Digests), len(reply.Knowledge), len(reply.Chats), reply.PrivacyNotice != "", reply.Truncated, len(data), time.Since(started).Milliseconds(),
+		len(reply.Digests), len(reply.Knowledge), len(reply.Chats), reply.Visibility.WarmingAgents, reply.PrivacyNotice != "", reply.Truncated, len(data), time.Since(started).Milliseconds(),
 	)
 
 	w.Header().Set("Content-Type", "application/json")
