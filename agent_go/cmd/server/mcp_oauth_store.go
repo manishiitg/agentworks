@@ -166,6 +166,7 @@ func prepareMCPOAuthDatabase(path string) (*sql.DB, error) {
 		`CREATE TABLE IF NOT EXISTS codes (hash TEXT PRIMARY KEY, client_id TEXT NOT NULL, redirect_uri TEXT NOT NULL, resource TEXT NOT NULL, scopes TEXT NOT NULL, challenge TEXT NOT NULL, user_id TEXT NOT NULL, username TEXT NOT NULL, email TEXT NOT NULL, provider TEXT NOT NULL, expires_at INTEGER NOT NULL)`,
 		`CREATE TABLE IF NOT EXISTS tokens (hash TEXT PRIMARY KEY, kind TEXT NOT NULL, family_id TEXT NOT NULL, client_id TEXT NOT NULL, resource TEXT NOT NULL, scopes TEXT NOT NULL, user_id TEXT NOT NULL, username TEXT NOT NULL, email TEXT NOT NULL, provider TEXT NOT NULL, expires_at INTEGER NOT NULL, revoked_at INTEGER)`,
 		`CREATE INDEX IF NOT EXISTS tokens_family ON tokens(family_id)`,
+		`CREATE INDEX IF NOT EXISTS tokens_user_expires ON tokens(user_id, expires_at)`,
 		`CREATE TABLE IF NOT EXISTS revoked_sessions (id TEXT PRIMARY KEY, expires_at INTEGER NOT NULL)`,
 		`CREATE TABLE IF NOT EXISTS cli_devices (hash TEXT PRIMARY KEY, verification_hash TEXT UNIQUE NOT NULL, scopes TEXT NOT NULL, status TEXT NOT NULL, expires_at INTEGER NOT NULL, polled_at INTEGER, user_id TEXT NOT NULL DEFAULT '', username TEXT NOT NULL DEFAULT '', email TEXT NOT NULL DEFAULT '', provider TEXT NOT NULL DEFAULT '')`,
 		`INSERT OR IGNORE INTO clients (id,name,redirect_uris,created_at) VALUES ('agentworks-cli','AgentWorks CLI','[]',0)`,
@@ -472,6 +473,100 @@ func (s *mcpOAuthStore) LiveFamily(ctx context.Context, family string) (mcpOAuth
 		return grant, err
 	}
 	return s.bindAgentConnection(ctx, grant)
+}
+
+// LiveFamiliesForUser returns all live OAuth grants for userID (both root logins and child agent
+// connections whose parent is live and authorized) in two SQLite queries instead of 4 per family.
+// Enforces the exact same revocation, expiry, non-nested parent, and authority checks as LiveFamily.
+func (s *mcpOAuthStore) LiveFamiliesForUser(ctx context.Context, userID string, dir *userDirectory) (map[string]mcpOAuthGrant, error) {
+	nowUnix := time.Now().Unix()
+	rows, err := s.db.QueryContext(ctx, `SELECT `+mcpOAuthGrantColumns+` FROM tokens WHERE user_id=? AND revoked_at IS NULL AND expires_at>? ORDER BY family_id, expires_at DESC`, userID, nowUnix)
+	if err != nil {
+		return nil, err
+	}
+	rawGrants := map[string]mcpOAuthGrant{}
+	for rows.Next() {
+		grant, scanErr := scanMCPOAuthGrant(rows)
+		if scanErr != nil {
+			rows.Close()
+			return nil, scanErr
+		}
+		if _, exists := rawGrants[grant.FamilyID]; !exists {
+			rawGrants[grant.FamilyID] = grant
+		}
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if len(rawGrants) == 0 {
+		return map[string]mcpOAuthGrant{}, nil
+	}
+	type agentBinding struct {
+		parent string
+		name   string
+		id     string
+	}
+	bindings := map[string]agentBinding{}
+	bindRows, err := s.db.QueryContext(ctx, `SELECT ac.family_id, ac.parent_family, ac.agent_name, ac.agent_id FROM agent_connections ac WHERE ac.family_id IN (SELECT DISTINCT family_id FROM tokens WHERE user_id=? AND revoked_at IS NULL AND expires_at>?)`, userID, nowUnix)
+	if err != nil {
+		return nil, err
+	}
+	for bindRows.Next() {
+		var familyID string
+		var b agentBinding
+		if scanErr := bindRows.Scan(&familyID, &b.parent, &b.name, &b.id); scanErr != nil {
+			bindRows.Close()
+			return nil, scanErr
+		}
+		bindings[familyID] = b
+	}
+	if err := bindRows.Close(); err != nil {
+		return nil, err
+	}
+	if err := bindRows.Err(); err != nil {
+		return nil, err
+	}
+	// Validate each unique parent family once (typically 1-5 CLI logins per user).
+	type parentCheck struct {
+		ok       bool
+		resource string
+		userID   string
+	}
+	parents := map[string]parentCheck{}
+	checkParent := func(parentID string) parentCheck {
+		if checked, ok := parents[parentID]; ok {
+			return checked
+		}
+		res := parentCheck{}
+		p, ok := rawGrants[parentID]
+		_, isNested := bindings[parentID]
+		if ok && !isNested && p.ClientID == cliOAuthClientID {
+			claims, err := accessTokenClaimsWithDirectory(mcpOAuthTokenForGrant(p), dir)
+			if err == nil && namedAgentOperationAllowed(claims, true) {
+				res = parentCheck{ok: true, resource: p.Resource, userID: p.UserID}
+			}
+		}
+		parents[parentID] = res
+		return res
+	}
+	out := make(map[string]mcpOAuthGrant, len(rawGrants))
+	for familyID, grant := range rawGrants {
+		b, isChild := bindings[familyID]
+		if !isChild {
+			out[familyID] = grant
+			continue
+		}
+		p := checkParent(b.parent)
+		if !p.ok || p.userID != grant.UserID || p.resource != grant.Resource {
+			continue
+		}
+		grant.BoundAgentName, grant.BoundAgentID = b.name, b.id
+		out[familyID] = grant
+	}
+	return out, nil
 }
 
 func (s *mcpOAuthStore) Refresh(ctx context.Context, raw, clientID, resource string) (mcpOAuthGrant, string, string, error) {

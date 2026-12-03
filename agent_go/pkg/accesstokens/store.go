@@ -492,6 +492,24 @@ func (s *Store) Active(ctx context.Context, id string, now time.Time) (Token, er
 	}
 	return t, err
 }
+
+// ActiveForUser returns all non-revoked, unexpired access tokens for userID in one query.
+func (s *Store) ActiveForUser(ctx context.Context, userID string, now time.Time) ([]Token, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT `+columns+` FROM access_tokens WHERE user_id=? AND revoked_at IS NULL AND expires_at>?`, userID, now.Unix())
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []Token{}
+	for rows.Next() {
+		t, err := scan(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, t)
+	}
+	return out, rows.Err()
+}
 func (s *Store) List(ctx context.Context, userID string) ([]Token, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT `+columns+` FROM access_tokens WHERE user_id=? ORDER BY (revoked_at IS NULL AND expires_at>?) DESC, created_at DESC LIMIT 500`, userID, time.Now().Unix())
 	if err != nil {

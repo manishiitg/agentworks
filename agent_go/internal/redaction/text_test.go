@@ -33,6 +33,10 @@ func TestTextPrefilterKeepsCredentialPolicy(t *testing.T) {
 		"sk-fixture1234567890", "AIza0123456789abcdefghijk",
 		"API_KEY=fixture-key", "ſECRET_SERVICE='fixture secret'",
 		"PAſſWORD=fixture-password", "ſecret_name:fixture-secret",
+		`{"api_Key":"fixture-key","ſecret":"fixture-secret","paſſword":"fixture-pw"}`,
+		`{"name":"example","status":"ok","line":42}`,
+		"SECRET_AUTH=Bearer fixture-secret", "BeArEr\tfixture-mixed",
+		"Check the diff — looks good ✅ (count: 3, ok=true)",
 		"\x1b[32mTOKEN=fixture-token\x1b[0m", "", "not-a-token",
 	}
 	for _, left := range parts {
@@ -41,6 +45,25 @@ func TestTextPrefilterKeepsCredentialPolicy(t *testing.T) {
 			if got, want := Text(input), textWithoutPrefilter(input); got != want {
 				t.Fatalf("prefilter changed credential policy for %q: got %q, want %q", input, got, want)
 			}
+		}
+	}
+}
+
+func TestTextZeroAllocsOnOrdinaryLines(t *testing.T) {
+	cases := []string{
+		"",
+		"Read the project files and report the result.",
+		"status=ok; duration: 42ms — done ✅",
+		`{"file":"main.go","line":42,"ok":true}`,
+	}
+	for _, input := range cases {
+		allocs := testing.AllocsPerRun(20, func() {
+			if got := Text(input); got != input {
+				t.Fatalf("Text(%q) = %q, want unchanged", input, got)
+			}
+		})
+		if allocs != 0 {
+			t.Fatalf("Text(%q) allocated %.1f times/op, want 0", input, allocs)
 		}
 	}
 }

@@ -81,6 +81,10 @@ func privateAuthorityStatePath(suffix string) (string, error) {
 // PAT identities are resolved against the current directory, not saved account
 // permissions. Unlike legacy browser sessions, directory failures fail closed.
 func accessTokenClaims(t accesstokens.Token) (*UserClaims, error) {
+	return accessTokenClaimsWithDirectory(t, nil)
+}
+
+func accessTokenClaimsWithDirectory(t accesstokens.Token, dir *userDirectory) (*UserClaims, error) {
 	c := &UserClaims{UserID: t.UserID, Username: t.Username, Email: t.Email, Provider: t.Provider, AccessToken: &t}
 	if t.NonExpiring && IsMultiUserMode() {
 		return nil, accesstokens.ErrInvalid
@@ -92,9 +96,12 @@ func accessTokenClaims(t accesstokens.Token) (*UserClaims, error) {
 	} else {
 		// #3147/#3156: one version-row read per request; the decoded directory
 		// is reloaded only after a save, so a disabled account applies at once.
-		dir, err := loadUserDirectory()
-		if err != nil {
-			return nil, err
+		if dir == nil {
+			var err error
+			dir, err = loadUserDirectory()
+			if err != nil {
+				return nil, err
+			}
 		}
 		rec := dir.byID(t.UserID)
 		if rec == nil || rec.Disabled {

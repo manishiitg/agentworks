@@ -321,3 +321,141 @@ func TestAgentWakeStreamMakesWakeableChatReachable(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 	}
 }
+
+// #5327: batched per-scan OAuth family preload must match LiveFamily semantics for live
+// root/child grants and immediately reject revoked children, revoked parents, and missing families.
+func TestWakePreloadMatchesLiveFamilyAndRejectsRevoked(t *testing.T) {
+	env := newTriggerLinkEnv(t)
+	env.api.agentProfiles = env.svc.registry
+	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
+	t.Setenv("AUTH_SECRET", "wake-fixture-secret")
+	store, err := openMCPOAuthStore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/external/v1/call", env.api.handleExternalCall)
+	mux.HandleFunc("/api/external/v1/agents/attachment", env.api.handleAgentAttachment)
+	srv := httptest.NewServer(AuthMiddleware(mux))
+	defer srv.Close()
+	t.Setenv("PUBLIC_URL", srv.URL)
+
+	issue := func(user string) (*agentworksclient.Client, mcpOAuthGrant) {
+		t.Helper()
+		device, verification, e := store.CreateCLIDevice(context.Background(), "crews:run", "workflows:read", "runs:execute")
+		if e != nil {
+			t.Fatal(e)
+		}
+		if e = store.DecideCLIDevice(context.Background(), verification, &UserClaims{UserID: user, Username: user}, true); e != nil {
+			t.Fatal(e)
+		}
+		grant, token, _, e := store.PollCLIDevice(context.Background(), device, srv.URL+"/api/external/v1")
+		if e != nil {
+			t.Fatal(e)
+		}
+		c, e := agentworksclient.New(srv.URL, token)
+		if e != nil {
+			t.Fatal(e)
+		}
+		return c, grant
+	}
+
+	ctx := context.Background()
+	owner, parentGrant := issue("owner")
+	other, _ := issue("other")
+	for _, name := range []string{"alpha", "beta"} {
+		if _, err := owner.Call(ctx, "messages", map[string]any{"action": "register", "agent_name": name}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := other.Call(ctx, "messages", map[string]any{"action": "register", "agent_name": "gamma"}); err != nil {
+		t.Fatal(err)
+	}
+	connAlpha, err := owner.CreateAgentConnection(ctx, "alpha")
+	if err != nil {
+		t.Fatal(err)
+	}
+	connBeta, err := owner.CreateAgentConnection(ctx, "beta")
+	if err != nil {
+		t.Fatal(err)
+	}
+	connOther, err := other.CreateAgentConnection(ctx, "gamma")
+	if err != nil {
+		t.Fatal(err)
+	}
+	alphaGrant, err := store.Authenticate(ctx, connAlpha.Token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	betaGrant, err := store.Authenticate(ctx, connBeta.Token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	otherGrant, err := store.Authenticate(ctx, connOther.Token)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	live, err := agentMessageConnectionClaims(ctx, "oauth-"+parentGrant.FamilyID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := readAgentMessageSnapshot(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	findAgent := func(name string) namedMessageAgent {
+		t.Helper()
+		for _, a := range s.Agents {
+			if a.Name == name {
+				return a
+			}
+		}
+		t.Fatalf("missing agent %s", name)
+		return namedMessageAgent{}
+	}
+	agentA := findAgent("alpha")
+	agentA.Attachment = &namedAgentAttachment{ID: "att-a", DeliveryRoute: "codex_desktop", ConnectionID: "oauth-" + alphaGrant.FamilyID}
+	agentB := findAgent("beta")
+	agentB.Attachment = &namedAgentAttachment{ID: "att-b", DeliveryRoute: "claude_session", ConnectionID: "oauth-" + betaGrant.FamilyID}
+
+	// 1. Both live child connections match single-lookup agentWakeReceiver.
+	lookups := preloadWakeConnectionLookups(ctx, "owner", true, false)
+	if !lookups.oauthPreloaded {
+		t.Fatal("expected oauthPreloaded=true")
+	}
+	if got := agentWakeReceiverIn(ctx, live, agentA, lookups); got == nil || got.AccessToken.BoundAgentID != agentA.ID {
+		t.Fatalf("alpha preload receiver = %+v, want bound to %s", got, agentA.ID)
+	}
+	if got := agentWakeReceiverIn(ctx, live, agentB, lookups); got == nil || got.AccessToken.BoundAgentID != agentB.ID {
+		t.Fatalf("beta preload receiver = %+v, want bound to %s", got, agentB.ID)
+	}
+	if _, err := lookups.claims(ctx, "oauth-missing-family"); err == nil {
+		t.Fatal("expected missing oauth family to fail")
+	}
+	if _, err := lookups.claims(ctx, "oauth-"+otherGrant.FamilyID); err == nil {
+		t.Fatal("expected another user's oauth family to be excluded from owner preload")
+	}
+
+	// 2. Revoking child beta takes effect on the next scan while alpha stays live.
+	if err := store.RevokeFamily(ctx, betaGrant.FamilyID, "owner"); err != nil {
+		t.Fatal(err)
+	}
+	lookups = preloadWakeConnectionLookups(ctx, "owner", true, false)
+	if got := agentWakeReceiverIn(ctx, live, agentB, lookups); got != nil {
+		t.Fatalf("revoked beta still accepted: %+v", got)
+	}
+	if got := agentWakeReceiverIn(ctx, live, agentA, lookups); got == nil {
+		t.Fatal("live alpha dropped when sibling beta was revoked")
+	}
+
+	// 3. Revoking the parent login immediately invalidates child alpha too.
+	if err := store.RevokeFamily(ctx, parentGrant.FamilyID, "owner"); err != nil {
+		t.Fatal(err)
+	}
+	lookups = preloadWakeConnectionLookups(ctx, "owner", true, false)
+	if got := agentWakeReceiverIn(ctx, live, agentA, lookups); got != nil {
+		t.Fatalf("child alpha accepted after parent revocation: %+v", got)
+	}
+}
