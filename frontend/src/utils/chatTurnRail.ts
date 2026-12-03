@@ -119,16 +119,24 @@ function formatEventClock(event: PollingEvent): string {
     : ''
 }
 
+export function stableUserMessageSavedKey(
+  eventId: string | undefined,
+  metadata: Record<string, unknown> | undefined,
+  fallbackKey = '',
+): string {
+  const provisional = metadata?.provisional === true
+  if (!provisional && typeof eventId === 'string' && eventId.trim()) return eventId.trim()
+  const clientId = typeof metadata?.client_message_id === 'string' ? metadata.client_message_id.trim() : ''
+  if (clientId) return `client:${clientId}`
+  return fallbackKey
+}
+
 function stableSavedKey(itemKey: string, event: PollingEvent): string {
   const payload = eventPayload(event)
   const metadata = payload.metadata && typeof payload.metadata === 'object'
     ? payload.metadata as Record<string, unknown>
     : undefined
-  const provisional = metadata?.provisional === true
-  if (!provisional && typeof event.id === 'string' && event.id.trim()) return event.id.trim()
-  const clientId = typeof metadata?.client_message_id === 'string' ? metadata.client_message_id.trim() : ''
-  if (clientId) return `client:${clientId}`
-  return itemKey
+  return stableUserMessageSavedKey(event.id, metadata, itemKey)
 }
 
 function canForkEvent(event: PollingEvent): boolean {

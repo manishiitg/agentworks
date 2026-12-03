@@ -37,7 +37,7 @@ export function EditMessageButton({ onEdit }: { onEdit: () => void }) {
   return <>
     <button type="button" data-testid="edit-sent-message" onClick={() => blocked ? setNote(value => !value) : onEdit()} aria-disabled={blocked || undefined}
       className={`rounded px-1 font-medium transition-colors ${blocked ? 'cursor-not-allowed opacity-60' : 'hover:text-foreground'}`}>Edit</button>
-    {blocked && note && <span role="status" className="basis-full text-right">{actions.disabledReason}</span>}
+    {blocked && note && <span role="status" className="order-last basis-full text-right">{actions.disabledReason}</span>}
   </>
 }
 

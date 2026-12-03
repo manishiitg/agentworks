@@ -13,7 +13,15 @@ import { ReplyReviewOutcome } from './chat/ReplyReviewOutcome'
 import { ReplyLinkedPullRequests } from './chat/ReplyLinkedPullRequests'
 import { TranscriptFind } from './chat/TranscriptFind'
 import { ChatTurnRail } from './chat/ChatTurnRail'
-import { CHAT_TURN_RAIL_MIN_TURNS, extractChatTurnRailEntries, type ChatTurnRailEntry, type VisibleIndexRange } from '../utils/chatTurnRail'
+import {
+  CHAT_TURN_RAIL_MIN_TURNS,
+  extractChatTurnRailEntries,
+  loadSavedTurnPoints,
+  stableUserMessageSavedKey,
+  toggleSavedTurnPoint,
+  type ChatTurnRailEntry,
+  type VisibleIndexRange,
+} from '../utils/chatTurnRail'
 import { transcriptSearchText } from '../utils/transcriptSearch'
 import { CodingAgentQuestionCard } from './CodingAgentQuestionCard'
 import { WorkingStatus } from './chat/WorkingStatus'
@@ -24,7 +32,7 @@ import type { ChatRuntimeActivity } from '../utils/chatRuntimeActivity'
 import React, { memo, createContext, useContext, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Virtuoso, type VirtuosoHandle } from 'react-virtuoso'
 import { prependedIndex, transcriptReadingState, useTranscriptScroll, type TranscriptReadingState } from './useTranscriptScroll'
-import { Bot, CheckCircle2, ChevronDown, ChevronRight, CircleDashed, FilePlus, FileText, Globe, Hourglass, ListChecks, Mic, Pencil, Search, Terminal as TerminalIcon, Wrench, XCircle } from 'lucide-react'
+import { Bookmark, Bot, CheckCircle2, ChevronDown, ChevronRight, CircleDashed, FilePlus, FileText, Globe, Hourglass, ListChecks, Mic, Pencil, Search, Terminal as TerminalIcon, Wrench, XCircle } from 'lucide-react'
 import { describeToolStep, summarizeSteps, type StepDescription, type StepKind } from '../utils/describeToolStep'
 import { isVoiceMessage } from '../voice/voiceMessages'
 import { WorkspaceImage } from './ui/WorkspaceImage'
@@ -303,8 +311,19 @@ function isAgentResponseEvent(event: PollingEvent): boolean {
   return AGENT_RESPONSE_EVENT_TYPES.has(event.type || '') && Boolean(assistantResponseText(event))
 }
 
+interface UserMessageTurnActions {
+  savedPoints: ReadonlySet<string>
+  toggleSavePoint: (savedKey: string) => void
+  forkFromMessage?: (eventId: string) => void | Promise<void>
+  forkingFromMessage?: boolean
+  canSave: boolean
+}
+
+const UserMessageTurnActionsContext = createContext<UserMessageTurnActions | null>(null)
+
 const TranscriptEvent: React.FC<{
   event: PollingEvent
+  itemKey?: string
   onSendMessage?: (msg: string) => void
   onRetryLastMessage?: () => void | Promise<void>
   /** Resends a user message whose delivery failed. */
@@ -320,7 +339,7 @@ const TranscriptEvent: React.FC<{
   hideTimestamp?: boolean
   /** The person's latest message: its row shows the message's count against the limit for each message. */
   latestUser?: boolean
-}> = ({ event, onSendMessage, onRetryLastMessage, onResendMessage, onFixVisual, compactUserBottom = false, inTurn = false, renderInteraction, assistantLabel, assistantIcon, hideTimestamp = false, latestUser = false }) => {
+}> = ({ event, itemKey, onSendMessage, onRetryLastMessage, onResendMessage, onFixVisual, compactUserBottom = false, inTurn = false, renderInteraction, assistantLabel, assistantIcon, hideTimestamp = false, latestUser = false }) => {
   if (event.type === 'product_interaction') {
     const interaction = parseProductInteraction(event)
     return interaction && renderInteraction ? <>{renderInteraction(interaction, event)}</> : null
@@ -404,12 +423,12 @@ const TranscriptEvent: React.FC<{
   if (isConversationContinuityNotice(content)) {
     const notice = <ConversationContinuityNotice content={content} timestamp={timestamp} />
     if (!displayContent) return notice
-    return <>{notice}<UserTranscriptMessage content={displayContent} timestamp={timestamp} eventTimestamp={event.timestamp} metadata={metadata} compactBottom={compactUserBottom} onResend={onResendMessage} sessionId={event.session_id} editEventId={event.id} editSequence={event.sequence} limitTag={latestUser} /></>
+    return <>{notice}<UserTranscriptMessage content={displayContent} timestamp={timestamp} eventTimestamp={event.timestamp} metadata={metadata} compactBottom={compactUserBottom} onResend={onResendMessage} sessionId={event.session_id} editEventId={event.id} editSequence={event.sequence} itemKey={itemKey} limitTag={latestUser} /></>
   }
   // A message another agent sent into this chat (Pulse messaging the Builder
   // chat) shows who sent it, with that agent's icon, on the agent side.
 
-  return <UserTranscriptMessage content={displayContent || content || (messageAttachmentPaths(metadata).length > 0 ? '' : 'Message')} timestamp={timestamp} eventTimestamp={event.timestamp} metadata={metadata} compactBottom={compactUserBottom} onResend={onResendMessage} sessionId={event.session_id} editEventId={event.id} editSequence={event.sequence} limitTag={latestUser} />
+  return <UserTranscriptMessage content={displayContent || content || (messageAttachmentPaths(metadata).length > 0 ? '' : 'Message')} timestamp={timestamp} eventTimestamp={event.timestamp} metadata={metadata} compactBottom={compactUserBottom} onResend={onResendMessage} sessionId={event.session_id} editEventId={event.id} editSequence={event.sequence} itemKey={itemKey} limitTag={latestUser} />
 }
 
 
@@ -450,16 +469,93 @@ function messageAttachmentPaths(metadata?: Record<string, unknown>): string[] {
   return paths.filter(path => path.trim() !== '')
 }
 
-const UserTranscriptMessage: React.FC<{ content: string; timestamp: string; eventTimestamp?: string; metadata?: Record<string, unknown>; compactBottom?: boolean; onResend?: (text: string) => void; sessionId?: string; editEventId?: string; editSequence?: number; limitTag?: boolean }> = ({ content: rawContent, timestamp, eventTimestamp, metadata, compactBottom = false, onResend, sessionId, editEventId, editSequence, limitTag = false }) => {
+const UserTranscriptMessage: React.FC<{ content: string; timestamp: string; eventTimestamp?: string; metadata?: Record<string, unknown>; compactBottom?: boolean; onResend?: (text: string) => void; sessionId?: string; editEventId?: string; editSequence?: number; itemKey?: string; limitTag?: boolean }> = ({ content: rawContent, timestamp, eventTimestamp, metadata, compactBottom = false, onResend, sessionId, editEventId, editSequence, itemKey, limitTag = false }) => {
   const isTeamPair = metadata?.source === 'team_pair'
   const pairSender = isTeamPair && typeof metadata?.sender_label === 'string' && metadata.sender_label.trim() ? metadata.sender_label.trim() : ''
   const effectiveRaw = isTeamPair && typeof metadata?.display_content === 'string' ? metadata.display_content : rawContent
   const content = getDisplaySafeUserMessageContent(effectiveRaw)
+  const messageEdit = useContext(MessageEditContext)
+  const turnActions = useContext(UserMessageTurnActionsContext)
   // Edit and resend (#3134): only a saved row of the person's own message (never a teammate's Chat together message, #4863).
-  const canEdit = Boolean(!isTeamPair && editEventId && typeof editSequence === 'number' && editSequence > 0 && content.trim())
+  const canEdit = Boolean(messageEdit && !isTeamPair && editEventId && typeof editSequence === 'number' && editSequence > 0 && content.trim())
+  const canFork = Boolean(!isTeamPair && metadata?.provisional !== true && editEventId && typeof editSequence === 'number' && editSequence > 0 && turnActions?.forkFromMessage)
+  const savedKey = stableUserMessageSavedKey(editEventId, metadata, itemKey)
+  const canSave = Boolean(turnActions?.canSave && savedKey && metadata?.source !== 'agent_message')
+  const isSaved = Boolean(canSave && turnActions?.savedPoints.has(savedKey))
   const [editing, setEditing] = useState(false)
-  const editButton = canEdit && !editing ? <EditMessageButton onEdit={() => setEditing(true)} /> : null
+  const [forkingThis, setForkingThis] = useState(false)
   const editor = canEdit && editing ? <EditResendEditor eventId={editEventId!} sequence={editSequence!} text={content} onClose={() => setEditing(false)} /> : null
+  const handleFork = async () => {
+    if (!canFork || !editEventId || !turnActions?.forkFromMessage || turnActions.forkingFromMessage || forkingThis) return
+    setForkingThis(true)
+    try {
+      await turnActions.forkFromMessage(editEventId)
+    } finally {
+      setForkingThis(false)
+    }
+  }
+  const hoverItems: React.ReactNode[] = []
+  if (canEdit && !editing) {
+    hoverItems.push(<EditMessageButton key="edit" onEdit={() => setEditing(true)} />)
+  }
+  if (canFork && !editing) {
+    hoverItems.push(
+      <button
+        key="fork"
+        type="button"
+        data-testid={TID.CHAT_MESSAGE_FORK}
+        disabled={Boolean(turnActions?.forkingFromMessage || forkingThis)}
+        title="Fork from here"
+        onClick={() => void handleFork()}
+        className="rounded px-1 font-medium transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary disabled:cursor-wait disabled:opacity-50"
+      >
+        {forkingThis ? 'Forking…' : 'Fork'}
+      </button>,
+    )
+  }
+  if (canSave && !isSaved && !editing) {
+    hoverItems.push(
+      <button
+        key="save"
+        type="button"
+        data-testid={TID.CHAT_MESSAGE_SAVE}
+        aria-pressed={false}
+        title="Save point"
+        onClick={() => turnActions?.toggleSavePoint(savedKey)}
+        className="rounded px-1 font-medium transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary"
+      >
+        Save
+      </button>,
+    )
+  }
+  const hoverActions = hoverItems.length > 0 ? (
+    <span
+      data-testid="chat-message-hover-actions"
+      className={`inline-flex flex-wrap items-center justify-end gap-x-0.5 transition-opacity duration-150 ${forkingThis ? 'pointer-events-auto opacity-100' : 'pointer-events-none opacity-0 group-hover/user-msg:pointer-events-auto group-hover/user-msg:opacity-100 group-focus-within/user-msg:pointer-events-auto group-focus-within/user-msg:opacity-100 [@media(hover:none)]:pointer-events-auto [@media(hover:none)]:opacity-100'}`}
+    >
+      {hoverItems.map((node, index) => (
+        <React.Fragment key={index}>
+          {index > 0 && <span aria-hidden="true" className="text-border">·</span>}
+          {node}
+        </React.Fragment>
+      ))}
+      {isSaved && !editing && <span aria-hidden="true" className="ml-0.5 text-border">·</span>}
+    </span>
+  ) : null
+  const savedBadge = isSaved && !editing ? (
+    <button
+      type="button"
+      data-testid={TID.CHAT_MESSAGE_SAVE}
+      aria-pressed={true}
+      aria-label="Remove saved point"
+      title="Remove saved point"
+      onClick={() => turnActions?.toggleSavePoint(savedKey)}
+      className="inline-flex items-center gap-0.5 rounded px-1 font-medium text-primary transition-colors hover:text-primary/80 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary"
+    >
+      <Bookmark className="h-2.5 w-2.5 fill-current" aria-hidden="true" />
+      <span>Saved</span>
+    </button>
+  ) : null
   // Ask AI blocks collapse to their plain-words request; the builder-only
   // instructions stay one click away behind the usual expansion toggle.
   const askAI = hasAskAIMessage(content)
@@ -483,13 +579,13 @@ const UserTranscriptMessage: React.FC<{ content: string; timestamp: string; even
     attachments,
     onResend,
   })
-  // The receipt row appears for a timestamped row or a row carrying a
-  // delivery verdict; plain untimestamped rows render exactly as before.
-  const showReceipt = Boolean(timestamp) || deliveryTickState(metadata) !== null || stranded.active
+  // The receipt row appears for a timestamped row, a delivery verdict, or interactive turn actions;
+  // plain untimestamped rows render exactly as before.
+  const showReceipt = Boolean(timestamp) || deliveryTickState(metadata) !== null || stranded.active || Boolean(hoverActions) || Boolean(savedBadge)
 
   if (!collapsible) {
     return (
-      <div data-testid={TID.CHAT_MESSAGE} data-role="user" data-theme-message-role="user" className={`ml-auto mt-2 flex max-w-[90%] flex-col items-end text-right md:max-w-[75%] ${compactBottom ? 'mb-1' : 'mb-2'}`}>
+      <div data-testid={TID.CHAT_MESSAGE} data-role="user" data-theme-message-role="user" className={`group/user-msg ml-auto mt-2 flex max-w-[90%] flex-col items-end text-right md:max-w-[75%] ${compactBottom ? 'mb-1' : 'mb-2'}`}>
         {pairSender && <div className="mb-0.5 px-1 text-[11px] font-medium text-muted-foreground">{pairSender}</div>}
         {attachments.length > 0 && <UserAttachments paths={attachments} />}
         {editor ? <div className="w-full rounded-2xl bg-muted px-4 py-3">{editor}</div> : shown !== '' && <div data-theme-message-body="" data-testid="transcript-user-bubble" className="max-w-full whitespace-pre-wrap break-words rounded-2xl bg-muted px-4 py-3 text-left text-[length:calc(14px*var(--chat-scale,1))] leading-[calc(20px*var(--chat-scale,1))] text-foreground"><ChatFilePathText text={shown} /></div>}
@@ -497,13 +593,14 @@ const UserTranscriptMessage: React.FC<{ content: string; timestamp: string; even
           <div className="mt-0.5 flex flex-wrap items-center justify-end gap-x-2 text-[10px] leading-4 text-muted-foreground">
             {!stranded.active && <DeliveryFailedResend metadata={metadata} text={content} onResend={onResend} sessionId={sessionId} />}
             {(metadata?.source === 'owner_app' || metadata?.source === 'agent_message') && typeof metadata.sender_label === 'string' && <AgentMessageIdentity inboxID={typeof metadata.agent_message_inbox === 'string' ? metadata.agent_message_inbox : undefined} messageID={typeof metadata.message_id === 'string' ? metadata.message_id : undefined} sessionID={sessionId} fallback={metadata.sender_label} />}
+            {hoverActions}
+            {savedBadge}
             {isVoiceMessage(metadata?.client_message_id) && <Mic aria-label="Sent by voice" className="h-3 w-3" />}
             {timestamp && <span className="tabular-nums">{timestamp}</span>}
             {limitTag && sessionId && <MessageLimitTag sessionId={sessionId} />}
             <span className="inline-flex items-center gap-1"><QueuedProviderLabel metadata={metadata} /><DeliveryTick metadata={metadata} sessionId={sessionId} /></span>
             <QueuedMessageControls sessionId={sessionId} metadata={metadata} />
             <StrandedProvisionalActions recovery={stranded} />
-            {editButton}
           </div>
         )}
         <QueuedMessageNotice sessionId={sessionId} metadata={metadata} />
@@ -513,7 +610,7 @@ const UserTranscriptMessage: React.FC<{ content: string; timestamp: string; even
   }
 
   return (
-    <article data-testid={TID.CHAT_MESSAGE} data-role="user" data-theme-message-role="user" className={`ml-auto mt-4 w-[min(92%,52rem)] rounded-lg border border-border bg-muted/30 px-4 py-3 text-left ${compactBottom ? 'mb-1' : 'mb-4'}`}>
+    <article data-testid={TID.CHAT_MESSAGE} data-role="user" data-theme-message-role="user" className={`group/user-msg ml-auto mt-4 w-[min(92%,52rem)] rounded-lg border border-border bg-muted/30 px-4 py-3 text-left ${compactBottom ? 'mb-1' : 'mb-4'}`}>
       {pairSender && <div className="mb-1 text-[11px] font-medium text-muted-foreground">{pairSender}</div>}
       {attachments.length > 0 && <UserAttachments paths={attachments} />}
       {editor ?? <div data-theme-message-body="" className="whitespace-pre-wrap break-words text-[length:calc(13px*var(--chat-scale,1))] leading-[calc(24px*var(--chat-scale,1))] text-foreground/90"><ChatFilePathText text={shown} /></div>}
@@ -528,13 +625,14 @@ const UserTranscriptMessage: React.FC<{ content: string; timestamp: string; even
         <div className="ml-auto flex flex-wrap items-center justify-end gap-x-2 text-[10px] leading-4 text-muted-foreground">
           {!stranded.active && <DeliveryFailedResend metadata={metadata} text={content} onResend={onResend} sessionId={sessionId} />}
           {(metadata?.source === 'owner_app' || metadata?.source === 'agent_message') && typeof metadata.sender_label === 'string' && <AgentMessageIdentity inboxID={typeof metadata.agent_message_inbox === 'string' ? metadata.agent_message_inbox : undefined} messageID={typeof metadata.message_id === 'string' ? metadata.message_id : undefined} sessionID={sessionId} fallback={metadata.sender_label} />}
+          {hoverActions}
+          {savedBadge}
             {isVoiceMessage(metadata?.client_message_id) && <Mic aria-label="Sent by voice" className="h-3 w-3" />}
           {timestamp && <span className="tabular-nums">{timestamp}</span>}
           {limitTag && sessionId && <MessageLimitTag sessionId={sessionId} />}
           <span className="inline-flex items-center gap-1"><QueuedProviderLabel metadata={metadata} /><DeliveryTick metadata={metadata} sessionId={sessionId} /></span>
             <QueuedMessageControls sessionId={sessionId} metadata={metadata} />
             <StrandedProvisionalActions recovery={stranded} />
-            {editButton}
         </div>
       </div>
       <QueuedMessageNotice sessionId={sessionId} metadata={metadata} />
@@ -1625,6 +1723,21 @@ const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { re
     () => terminal?.session_id || events?.find(event => event.session_id)?.session_id || readingKey || '',
     [events, readingKey, terminal?.session_id],
   )
+  const [savedTurnPoints, setSavedTurnPoints] = useState<Set<string>>(() => loadSavedTurnPoints(turnRailScopeKey))
+  useEffect(() => {
+    setSavedTurnPoints(loadSavedTurnPoints(turnRailScopeKey))
+  }, [turnRailScopeKey])
+  const handleToggleSavePoint = useCallback((savedKey: string) => {
+    if (!turnRailScopeKey || !savedKey) return
+    setSavedTurnPoints(current => toggleSavedTurnPoint(turnRailScopeKey, savedKey, current))
+  }, [turnRailScopeKey])
+  const userMessageTurnActions = useMemo<UserMessageTurnActions>(() => ({
+    savedPoints: savedTurnPoints,
+    toggleSavePoint: handleToggleSavePoint,
+    forkFromMessage: onForkFromMessage,
+    forkingFromMessage,
+    canSave: Boolean(searchable && turnRailScopeKey),
+  }), [savedTurnPoints, handleToggleSavePoint, onForkFromMessage, forkingFromMessage, searchable, turnRailScopeKey])
   const measureVisibleViewportRange = useCallback((fallback?: VisibleIndexRange) => {
     const scroller = railScrollerRef.current
     if (scroller) {
@@ -1878,6 +1991,7 @@ const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { re
       )}
       {/* Virtualized: the tree inherited this from EventHierarchy. A flat list
           that rendered every event would regress long sessions badly. */}
+      <UserMessageTurnActionsContext.Provider value={userMessageTurnActions}>
       <div
         className={`relative flex min-h-0 flex-1 flex-col ${showTurnRail ? 'md:pr-4' : ''}`}
         onMouseMove={showTurnRail ? handleRailZoneMouseMove : undefined}
@@ -1895,6 +2009,8 @@ const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { re
           onJumpToTurn={handleJumpToTurn}
           onForkFromTurn={onForkFromMessage ? handleForkFromTurn : undefined}
           forkingFromTurn={forkingFromMessage}
+          savedPoints={savedTurnPoints}
+          onToggleSavePoint={handleToggleSavePoint}
         />
       )}
       <Virtuoso
@@ -1950,6 +2066,7 @@ const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { re
               : (
                 <TranscriptEvent
                   event={item.event}
+                  itemKey={item.key}
                   onSendMessage={onSendMessage}
                   onResendMessage={onResendMessage}
                   onFixVisual={onFixVisual}
@@ -1994,6 +2111,7 @@ const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { re
         }}
       />
       </div>
+      </UserMessageTurnActionsContext.Provider>
       {!scroll.following && !isAtTranscriptEnd && (
         <div className="absolute inset-x-0 bottom-3 z-10 flex justify-center pointer-events-none">
           <button type="button" onClick={scroll.jumpToLatest} className="pointer-events-auto flex items-center gap-1 rounded-full border border-border bg-background px-3 py-1.5 text-xs text-foreground shadow-md hover:bg-muted">
