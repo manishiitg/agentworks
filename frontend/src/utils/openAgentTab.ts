@@ -10,8 +10,7 @@ import { currentProductRoute, productRoutePath } from './productRoutes'
 export function openAgentTab(tabId: string) {
   closeTerminalConversation()
   // Clicking an agent, even the one already selected, leaves a full-width dashboard for its chat.
-  // A dashboard with the chat beside it stays: the chat next to it changes to this agent.
-  if (!useProjectDashboardPage.getState().chatBeside) useProjectDashboardPage.getState().close()
+  useProjectDashboardPage.getState().close()
   const state = useChatStore.getState()
   const tab = state.chatTabs[tabId]
   if (tab && state.activeTabId !== tabId) markViewSwitchStart(tab.metadata?.agentProfileConversationKey)

@@ -121,8 +121,7 @@ function AppWorkspace() {
     const close = () => useProjectDashboardPage.getState().close()
     const events = ['popstate', 'product-navigation-changed', APP_PRODUCT_OPEN_EVENT]
     events.forEach(name => window.addEventListener(name, close))
-    // With the chat beside it, choosing another agent changes the chat and keeps the dashboard.
-    const unsubscribe = useChatStore.subscribe((state, previous) => { if (state.activeTabId !== previous.activeTabId && !useProjectDashboardPage.getState().chatBeside) close() })
+    const unsubscribe = useChatStore.subscribe((state, previous) => { if (state.activeTabId !== previous.activeTabId) close() })
     const unsubscribeBots = useBotsPageStore.subscribe(state => { if (state.open) close() })
     return () => { events.forEach(name => window.removeEventListener(name, close)); unsubscribe(); unsubscribeBots() }
   }, [dashboardPage])
@@ -616,7 +615,7 @@ function AppWorkspace() {
         <OAuthReturnCompletion />
         {returnNote && <div role="status" className="fixed right-4 top-4 z-50 flex max-w-md items-start gap-3 rounded-lg border border-border bg-popover p-3 text-sm text-popover-foreground shadow-lg"><span>{returnNote}</span><button type="button" aria-label="Dismiss workspace notice" onClick={() => useWorkspaceReturnStore.setState({ note: '', saveError: '' })}>×</button></div>}
         {dashboardPage ? (
-          <Suspense fallback={<FileSurfaceFallback />}><ProjectDashboardPage chat={<Suspense fallback={<ProductSurfaceFallback label="Project" />}><WorkSurface key="work" /></Suspense>} /></Suspense>
+          <Suspense fallback={<FileSurfaceFallback />}><ProjectDashboardPage /></Suspense>
         ) : botsOpen ? (
           <Suspense fallback={<FileSurfaceFallback />}><BotsPage /></Suspense>
         ) : projectsOpen ? (
