@@ -24,6 +24,13 @@ var turnInactivityCheckInterval = 15 * time.Second
 
 var errTurnInactive = errors.New("Reply ended after 15 minutes without agent output or tool activity.")
 
+type turnIdleError struct {
+	message string
+}
+
+func (e turnIdleError) Error() string { return e.message }
+func (e turnIdleError) Unwrap() error { return errTurnInactive }
+
 // mainCLIPaneChanging reports whether the chat's main coding CLI screen changes
 // between two captures a few seconds apart. Events can stop reaching the server
 // while the CLI keeps working; the screen is what the person sees, so a changing
@@ -65,6 +72,8 @@ type turnInactivityState struct {
 	waiting, ending         bool
 	quietMinute             int
 	waitingFor              string // the open step a quiet turn is waiting on, set under the lock
+	retryAttempt            int    // latest provider-owned retry attempt since last real output
+	retryError              string // credential-free summary of the retried provider error
 	warnedTools             bool
 	context                 context.Context
 	eligible                func() bool
@@ -111,6 +120,29 @@ func (state *turnInactivityState) observe(event events.Event, now time.Time) boo
 		if chunk, ok := event.Data.Data.(*unifiedevents.StreamingChunkEvent); ok && chunk != nil {
 			progress = chunk.Source != "terminal" && strings.TrimSpace(chunk.Content) != "" && chunk.Metadata["kind"] != "terminal"
 		}
+		if retry, ok := event.Data.Data.(*unifiedevents.RetryAttemptEvent); ok && retry != nil {
+			switch retry.Phase {
+			case "native_retry_start":
+				attempt := retry.AttemptIndex + 1
+				if attempt < 1 {
+					attempt = 1
+				}
+				state.retryAttempt = attempt
+				if msg := strings.TrimSpace(retry.Error); msg != "" {
+					state.retryError = msg
+				}
+				if state.quietMinute > 0 {
+					return true
+				}
+			case "native_retry_end":
+				if retry.Success {
+					state.retryAttempt = 0
+					state.retryError = ""
+				} else if msg := strings.TrimSpace(retry.Error); msg != "" {
+					state.retryError = msg
+				}
+			}
+		}
 	}
 	switch event.Type {
 	case "conversation_thinking", "llm_generation_end":
@@ -135,8 +167,20 @@ func (state *turnInactivityState) observe(event events.Event, now time.Time) boo
 	wasQuiet := state.quietMinute > 0
 	state.quietMinute = 0
 	state.waitingFor = ""
+	state.retryAttempt = 0
+	state.retryError = ""
 	state.warnedTools = false
 	return wasQuiet
+}
+
+func (state *turnInactivityState) idleError() error {
+	if state.retryAttempt <= 0 {
+		return errTurnInactive
+	}
+	if msg := strings.TrimSpace(state.retryError); msg != "" {
+		return turnIdleError{message: fmt.Sprintf("Reply ended after 15 minutes of model request retries (attempt %d): %s", state.retryAttempt, msg)}
+	}
+	return turnIdleError{message: fmt.Sprintf("Reply ended after 15 minutes of model request retries (attempt %d).", state.retryAttempt)}
 }
 
 // waitingOn names the longest-running open step, for the working line.
@@ -265,6 +309,10 @@ func (api *StreamingAPI) watchTurnInactivityMode(ctx context.Context, sessionID,
 		if previous.quietMinute > state.quietMinute {
 			state.quietMinute = previous.quietMinute
 		}
+		if previous.retryAttempt > state.retryAttempt {
+			state.retryAttempt = previous.retryAttempt
+			state.retryError = previous.retryError
+		}
 	}
 	api.turnInactivity[sessionID][watchKey] = state
 	state.lastAnnouncedActivity = state.lastOutputAt
@@ -342,6 +390,8 @@ func (api *StreamingAPI) watchTurnInactivityMode(ctx context.Context, sessionID,
 					if api.eventStore != nil && len(api.eventStore.OpenMainToolNames(sessionID)) > 0 {
 						stillQuiet = false
 					}
+					idleErr := state.idleError()
+					retryAttempt := state.retryAttempt
 					api.turnInactivityMu.Unlock()
 					if stillQuiet && mainCLIPaneChanging(api, sessionID) {
 						api.turnInactivityMu.Lock()
@@ -351,8 +401,8 @@ func (api *StreamingAPI) watchTurnInactivityMode(ctx context.Context, sessionID,
 						log.Printf("[TURN IDLE] kept session=%s turn=%s idle=%s: no events reached the server but the CLI screen is still changing", sessionID, executionID, idle.Round(time.Second))
 						continue
 					}
-					if stillQuiet && onIdle(errTurnInactive) {
-						log.Printf("[TURN IDLE] ended session=%s turn=%s idle=%s", sessionID, executionID, idle.Round(time.Second))
+					if stillQuiet && onIdle(idleErr) {
+						log.Printf("[TURN IDLE] ended session=%s turn=%s idle=%s retry_attempt=%d", sessionID, executionID, idle.Round(time.Second), retryAttempt)
 						return
 					}
 					api.turnInactivityMu.Lock()
@@ -392,6 +442,8 @@ func (api *StreamingAPI) emitTurnActivityState(state *turnInactivityState) {
 		phase, text = "quiet", fmt.Sprintf("Still working · no update for %d min", state.quietMinute)
 		if state.waitingFor != "" {
 			text = fmt.Sprintf("Waiting for: %s · %d min", state.waitingFor, state.quietMinute)
+		} else if state.retryAttempt > 0 {
+			text = fmt.Sprintf("Retrying model request (attempt %d) · %d min", state.retryAttempt, state.quietMinute)
 		}
 	}
 	origin := state.turnStartedAt
@@ -408,12 +460,16 @@ func (api *StreamingAPI) emitTurnActivityState(state *turnInactivityState) {
 	api.eventStore.AddEvent(state.sessionID, events.Event{ID: fmt.Sprintf("turn-activity-%d", now.UnixNano()), Type: "turn_phase", Timestamp: now, SessionID: state.sessionID, ExecutionID: state.executionID, ExecutionKind: "main_agent", Data: unifiedevents.NewAgentEvent(data)})
 }
 
-func (api *StreamingAPI) emitIdleTurnFailure(sessionID, executionID string) {
+func (api *StreamingAPI) emitIdleTurnFailure(sessionID, executionID string, reason error) {
 	if api.eventStore == nil {
 		return
 	}
+	msg := errTurnInactive.Error()
+	if reason != nil && strings.TrimSpace(reason.Error()) != "" {
+		msg = reason.Error()
+	}
 	now := time.Now()
-	completion := unifiedevents.NewUnifiedCompletionEventWithError("server", "", "", errTurnInactive.Error(), turnInactiveAfter, 0)
+	completion := unifiedevents.NewUnifiedCompletionEventWithError("server", "", "", msg, turnInactiveAfter, 0)
 	completion.SessionID = sessionID
 	completion.Metadata["source"] = "turn_idle_timeout"
 	agentEvent := unifiedevents.NewAgentEvent(completion)

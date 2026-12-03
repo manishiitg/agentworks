@@ -328,7 +328,7 @@ func (s *session) turn(ctx context.Context, prompt string, emit func(llmtypes.St
 	// A model request the agent retries by itself shows in the chat like Claude's own retries, until its output
 	// resumes or the turn ends.
 	var retryTick <-chan time.Time
-	var nextRetry func() int
+	var nextRetry func() (int, string)
 	var retry *llmtypes.NativeRetry
 	if watch, ok := s.outcome.(RetryWatch); ok {
 		nextRetry = watch.BeginRetries(sessionID)
@@ -354,10 +354,10 @@ func (s *session) turn(ctx context.Context, prompt string, emit func(llmtypes.St
 			if cancelled {
 				continue
 			}
-			if n := nextRetry(); n > 0 {
+			if n, detail := nextRetry(); n > 0 {
 				endRetry(false)
-				retry = &llmtypes.NativeRetry{Provider: s.agent.providerID(), NativeSessionID: sessionID, Phase: "start", Attempt: n}
-				log.Printf("[ACP_CLI] session=%s agent=%s action=native_retry attempt=%d", s.rpc.owner, s.agent.ID, n)
+				retry = &llmtypes.NativeRetry{Provider: s.agent.providerID(), NativeSessionID: sessionID, Phase: "start", Attempt: n, Error: detail}
+				log.Printf("[ACP_CLI] session=%s agent=%s action=native_retry attempt=%d error=%q", s.rpc.owner, s.agent.ID, n, detail)
 				turnEmit(llmtypes.StreamChunk{Type: llmtypes.StreamChunkTypeNativeRetry, NativeRetry: retry})
 			}
 		case msg := <-events:

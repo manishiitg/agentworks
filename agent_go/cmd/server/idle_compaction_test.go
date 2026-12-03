@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"fmt"
+	"net/http"
 	storeevents "github.com/manishiitg/coding-agent-loop/agent_go/internal/events"
 	agentevents "github.com/manishiitg/mcpagent/events"
 	"testing"
@@ -205,5 +206,55 @@ func TestCompactionRunSettlesNativeRows(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestCompactChatStateRecoversAfterAgentStartedOrCancelledTurn(t *testing.T) {
+	const (
+		owner     = "owner-1"
+		workspace = "Chats/test-compact-recover"
+		sessionID = "product-compact-recover-1"
+	)
+	cacheKey := owner + "\x00" + productConversationRuntimeWorkspace(owner, normalizeConversationWorkspace(workspace)) + "\x00" + sessionID
+	storeChatContextRuntimeMetadataCache(cacheKey, chatContextRuntimeCacheEntry{
+		found:     true,
+		checkedAt: time.Now(),
+		runtime: &ChatHistoryAgentRuntime{
+			Provider:          "agy-cli",
+			Transport:         "acp",
+			ExternalSessionID: "agy-native-1",
+		},
+	})
+	t.Cleanup(func() {
+		chatContextRuntimeCacheMu.Lock()
+		delete(chatContextRuntimeCache, cacheKey)
+		chatContextRuntimeCacheMu.Unlock()
+	})
+
+	tab := chatContextTab{Record: ProductConversationRecord{SessionID: sessionID, WorkspacePath: workspace, Provider: "agy-cli"}}
+	api := &StreamingAPI{
+		lastQueryRequests: map[string]QueryRequest{
+			sessionID: {userID: owner, Provider: "agy-cli", SelectedFolder: workspace, Query: "delegated task"},
+		},
+	}
+
+	// No entry in idleCompacts (agent-started turn or post-restart), yet saved runtime has the native handle.
+	chat, status, refusal := api.compactChatState(owner, tab)
+	if refusal != "" || status != 0 || !chat.hasHandle || chat.provider != "agy-cli" || chat.transport != "acp" {
+		t.Fatalf("expected compactChatState to recover from lastQueryRequests + runtime: chat=%+v status=%d refusal=%q", chat, status, refusal)
+	}
+
+	// Scheduled turns remain refused.
+	api.lastQueryRequests[sessionID] = QueryRequest{userID: owner, Provider: "agy-cli", TriggeredBy: "cron"}
+	_, status, refusal = api.compactChatState(owner, tab)
+	if refusal == "" || status != http.StatusConflict {
+		t.Fatalf("scheduled session should still be refused: status=%d refusal=%q", status, refusal)
+	}
+
+	// Empty session with no lastQueryRequests remains refused.
+	delete(api.lastQueryRequests, sessionID)
+	_, status, refusal = api.compactChatState(owner, tab)
+	if refusal == "" || status != http.StatusConflict {
+		t.Fatalf("unstarted session should still be refused: status=%d refusal=%q", status, refusal)
 	}
 }

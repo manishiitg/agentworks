@@ -456,6 +456,57 @@ func chatCompactRefusal(sessionID string) (idleCompactChat, int, string) {
 	return chat, 0, ""
 }
 
+// compactChatState resolves compaction readiness for a chat tab. In addition to
+// idleCompacts (populated on direct person turns), it recovers state from
+// lastQueryRequests plus the saved or live native session handle so compact_early
+// and Compact now still work after an agent-started, person-steered, or cancelled turn.
+func (api *StreamingAPI) compactChatState(owner string, tab chatContextTab) (idleCompactChat, int, string) {
+	sessionID := tab.Record.SessionID
+	chat, status, refusal := chatCompactRefusal(sessionID)
+	if refusal == "" || api == nil {
+		return chat, status, refusal
+	}
+	api.lastQueryMu.RLock()
+	lastReq, hasLastReq := api.lastQueryRequests[sessionID]
+	api.lastQueryMu.RUnlock()
+	if !hasLastReq || isScheduledSessionIdentity(sessionID, lastReq.TriggeredBy) {
+		return chat, status, refusal
+	}
+	provider, _, transport, hasHandle := chatContextRuntime(owner, tab)
+	if !hasHandle {
+		api.sessionAgentsMux.RLock()
+		wrapper := api.sessionAgents[sessionID]
+		api.sessionAgentsMux.RUnlock()
+		if wrapper != nil {
+			if underlying := wrapper.GetUnderlyingAgent(); underlying != nil {
+				if handle := mcpagent.SnapshotAgentSession(underlying); handle != nil && !handle.Empty() {
+					provider = firstNonEmptyTrimmed(handle.Provider.Provider, provider)
+					transport = firstNonEmptyTrimmed(handle.Provider.Transport, transport)
+					hasHandle = strings.TrimSpace(handle.Provider.NativeSessionID) != ""
+				}
+			}
+		}
+	}
+	provider = firstNonEmptyTrimmed(provider, chat.provider, lastReq.Provider)
+	transport = firstNonEmptyTrimmed(transport, chat.transport)
+	hasHandle = hasHandle || chat.hasHandle
+	if provider == "" {
+		return chat, status, refusal
+	}
+	chat.personReq = queryRequestForRetention(lastReq)
+	chat.personUser = firstNonEmptyTrimmed(chat.personUser, lastReq.userID, owner)
+	chat.provider = provider
+	chat.transport = transport
+	chat.hasHandle = hasHandle
+	switch {
+	case !llmproviders.IdleCompactSupported(llmproviders.Provider(strings.ToLower(chat.provider)), chat.transport):
+		return chat, http.StatusConflict, "This chat's model cannot be compacted from here."
+	case !chat.hasHandle:
+		return chat, http.StatusConflict, "This chat has no saved conversation to compact yet."
+	}
+	return chat, 0, ""
+}
+
 func (api *StreamingAPI) chatContextViewFor(ctx context.Context, owner string, tab chatContextTab) chatContextView {
 	sessionID := tab.Record.SessionID
 	subject, transport := api.chatUsageSubjectForTab(owner, tab)
@@ -509,7 +560,7 @@ func (api *StreamingAPI) chatContextViewFor(ctx context.Context, owner string, t
 	} else if transcript && view.UsedTokens > 0 {
 		view.Parts = api.nativeChatContextParts(sessionID, breakdown, view.UsedTokens)
 	}
-	_, _, refusal := chatCompactRefusal(sessionID)
+	_, _, refusal := api.compactChatState(owner, tab)
 	view.CanCompact = refusal == ""
 	view.CanNewChat = productChatTab(tab)
 	view.ModelSwitch = chatModelSwitchViewFor(sessionID)
@@ -536,8 +587,8 @@ func (api *StreamingAPI) chatContextBusy(owner, sessionID string) string {
 // owner, lock and chat row as the idle sweep. It answers at once; the chat shows the compaction.
 func (api *StreamingAPI) compactChatNow(owner string, tab chatContextTab, afterTurn bool) (int, string) {
 	sessionID := tab.Record.SessionID
-	chat, status, refusal := chatCompactRefusal(sessionID)
-	if refusal != "" && chat.lastPerson.IsZero() {
+	chat, status, refusal := api.compactChatState(owner, tab)
+	if refusal != "" && chat.lastPerson.IsZero() && chat.personUser == "" {
 		return status, refusal
 	}
 	// The compaction turn runs, and is charged, as the chat's tab owner: only that person may ask for it.
@@ -971,10 +1022,16 @@ func (api *StreamingAPI) compactBeforeQueuedTurn(sessionID string) bool {
 		return false
 	}
 	chat, _, refusal := chatCompactRefusal(sessionID)
+	owner := api.idleCompactOwner(sessionID, chat.personUser)
+	if refusal != "" {
+		if tab, found := chatContextTabForSession(context.Background(), owner, sessionID); found {
+			chat, _, refusal = api.compactChatState(owner, tab)
+			owner = api.idleCompactOwner(sessionID, chat.personUser)
+		}
+	}
 	if refusal != "" || idleCompacts.running(sessionID) != nil {
 		return false
 	}
-	owner := api.idleCompactOwner(sessionID, chat.personUser)
 	if !loadCompactionPreferences(context.Background(), owner).compactEarly() {
 		return false
 	}

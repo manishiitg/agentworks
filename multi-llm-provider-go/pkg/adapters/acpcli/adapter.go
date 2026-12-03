@@ -173,6 +173,18 @@ func generate(ctx context.Context, agent Agent, model string, messages []llmtype
 		return nil, err
 	}
 	s.applyThought(ctx, thought)
+	// Persist the native session ID before the prompt runs so a cancelled or
+	// timed-out turn can still be resumed or compacted afterward.
+	if opts.OnCodingProviderSession != nil && s.currentSessionID() != "" {
+		opts.OnCodingProviderSession(llmtypes.CodingProviderSessionHandle{
+			Provider:        s.agent.providerID(),
+			Transport:       llmtypes.CodingProviderTransportACP,
+			NativeSessionID: s.currentSessionID(),
+			WorkingDir:      s.workdir,
+			Model:           chatModel,
+			Status:          llmtypes.CodingProviderSessionStatusIdle,
+		})
+	}
 	if llmtypes.CodingProviderLaunchOnlyFromOptions(opts) {
 		return s.response("", nil), nil
 	}
