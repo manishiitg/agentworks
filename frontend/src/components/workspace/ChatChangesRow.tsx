@@ -1,5 +1,5 @@
-import { useState, type ReactNode } from 'react'
-import { ChevronRight, Clock, ExternalLink, FileDiff, FileText, Folder, FolderOpen, Github, GitBranch, History, SquareTerminal, TriangleAlert } from 'lucide-react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { Check, ChevronRight, ExternalLink, FileDiff, FileText, Folder, FolderOpen, Github, GitBranch, History, MoreHorizontal, SquareTerminal, TriangleAlert } from 'lucide-react'
 import api from '../../services/api'
 import type { CrewFileLimit, CrewPanelSection, CrewPanelRow } from '../../products/work/useCrewPanel'
 import { usePersistentTab } from '../../hooks/usePersistentTab'
@@ -8,6 +8,7 @@ import { WorkspaceContextRow } from './WorkspaceContextCard'
 import { gitActionError, workspaceGitApi, type VersionHistoryStatus } from '../../services/workspaceGit'
 import { TID } from '../../testids'
 import { checkoutMaker, useChatCheckouts } from '../../utils/chatChangedPaths'
+import { canRevealInFinder, revealInFinder, revealLabel } from '../../utils/revealInFinder'
 
 const states = ['open', 'closed'] as const
 const DAY = 24 * 60 * 60
@@ -47,15 +48,122 @@ export function sortGitRows(rows: CrewPanelRow[]): CrewPanelRow[] {
   return groups.map((g, i) => ({ g, i })).sort((a, b) => changed(b.g) - changed(a.g) || latest(b.g) - latest(a.g) || a.i - b.i).flatMap(x => x.g)
 }
 
-/** The project's Git map: every checkout with its branch and its state against
- * its remote, as the server labels them, grouped under their repository
- * (`group`). File counts are git's own (files not committed yet), never
- * credited to a chat: reply cards show what each reply changed. The
- * Git title only shows or hides this list. Each checkout also shows when its
- * last commit was made and its message, and how old the remote check is once
- * it is more than a day old (the app never fetches); a repository row (with its file
- * icon) opens that checkout's files. Open or closed is remembered per project
- * in this browser. */
+/** One status per checkout, the most useful first (approved mockup, 3 Dec): files
+ * not committed, then commits not pushed, then commits on the remote not pulled,
+ * else up to date. What the single status leaves out ("local only", "detached",
+ * a second count, an old remote check) is listed in `extras` for the row's menu. */
+export type CheckoutStatus = { kind: 'changed' | 'push' | 'behind' | 'ok'; n: number; extras: string[] }
+export function checkoutStatus(repo: CrewPanelRow, now = Date.now() / 1000): CheckoutStatus {
+  const sync = repo.count || ''
+  const ahead = Number(/^(\d+) not pushed$/.exec(sync)?.[1] || 0)
+  const behind = Number(/^(\d+) behind$/.exec(sync)?.[1] || 0)
+  const changed = repo.changed_files || 0
+  const days = gitStaleDays(repo.fetched_at, now)
+  const extras = [
+    changed && ahead ? `${ahead} to push` : '',
+    sync === 'local only' || sync === 'detached' ? sync : '',
+    days ? `checked ${days}d ago` : '',
+  ].filter(Boolean)
+  if (changed) return { kind: 'changed', n: changed, extras }
+  if (ahead) return { kind: 'push', n: ahead, extras }
+  if (behind) return { kind: 'behind', n: behind, extras }
+  return { kind: 'ok', n: 0, extras }
+}
+
+const pillClass = 'shrink-0 whitespace-nowrap rounded px-1 py-0.5 text-[11px] font-medium tabular-nums text-amber-600 underline-offset-2 hover:bg-background/40 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 dark:text-amber-400'
+const menuItemClass = 'flex w-full items-center px-3 py-1.5 text-left text-xs hover:bg-muted disabled:opacity-50'
+
+/** One checkout: name and its one status, then branch and last commit time.
+ * The commit message, extras and less used actions are in its ⋯ menu. */
+function CheckoutRow({ repo, label, maker, workspacePath, onOpen, onAskAgent, onRefresh }: {
+  repo: CrewPanelRow
+  label: string
+  maker: string
+  workspacePath?: string
+  onOpen: (repoRoot?: string, changed?: boolean) => void
+  onAskAgent?: (message: string) => Promise<void>
+  onRefresh?: () => void
+}) {
+  const [menu, setMenu] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [note, setNote] = useState<{ text: string; failed?: boolean } | null>(null)
+  const ref = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!menu) return
+    const close = (event: MouseEvent) => { if (!ref.current?.contains(event.target as Node)) setMenu(false) }
+    const escape = (event: KeyboardEvent) => { if (event.key === 'Escape') setMenu(false) }
+    document.addEventListener('mousedown', close)
+    document.addEventListener('keydown', escape)
+    return () => { document.removeEventListener('mousedown', close); document.removeEventListener('keydown', escape) }
+  }, [menu])
+  const root = repo.path || ''
+  const where = repo.path || label
+  const status = checkoutStatus(repo)
+  const commit = formatHistoryTitle(repo.commit)
+  const run = async (fn: () => Promise<unknown>, done: string, failed: string) => {
+    if (busy) return
+    setMenu(false); setBusy(true); setNote(null)
+    try {
+      await fn()
+      setNote(done ? { text: done } : null)
+      onRefresh?.()
+    } catch (cause) {
+      setNote({ text: cause instanceof Error && !('response' in cause) ? cause.message || failed : gitActionError(cause) || failed, failed: true })
+    } finally { setBusy(false) }
+  }
+  const push = () => { if (workspacePath) void run(() => workspaceGitApi.act(workspacePath, root, { op: 'push' }), `Pushed ${label}.`, `Could not push ${label}.`) }
+  const ask = (message: string, done: string) => { if (onAskAgent) void run(() => onAskAgent(message), done, 'Could not open the chat. Try again.') }
+  const remote = repo.count !== 'local only'
+  const canPush = /^\d+ not pushed$/.test(repo.count || '') && Boolean(workspacePath)
+  const tip = [commit ? `Last commit: “${commit}”` : '', ...status.extras].filter(Boolean).join('\n')
+  return <div ref={ref} className="relative">
+    <div className={`group/repo flex min-w-0 items-start gap-1 rounded-lg pr-0.5 hover:bg-muted ${repo.group ? 'pl-5' : 'pl-1.5'}`}>
+      <button type="button" onClick={() => onOpen(root, Boolean(repo.changed) || !repo.path)} title={tip || undefined}
+        aria-label={repo.changed ? `Review the edits not committed yet in ${where}` : `Open the folder ${where}`}
+        className="flex min-w-0 flex-1 items-start gap-2 py-2 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+        <GitBranch className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+        <span className="min-w-0 flex-1 space-y-0.5">
+          <span className="block truncate text-xs font-medium">{label}</span>
+          {/* Another chat's worktree says whose it is (#5378). */}
+          <span className="block truncate text-[11px] text-muted-foreground">{[repo.detail, repo.commit_at ? gitAgo(repo.commit_at) : '', maker].filter(Boolean).join(' · ')}</span>
+        </span>
+      </button>
+      <span className="mt-1.5 flex shrink-0 items-center">
+        {status.kind === 'changed' && <button type="button" data-testid="git-row-status" onClick={() => onOpen(root, true)} title={`${changedLabel(status.n, 'changed files')} not committed. Click to review them.`} className={pillClass}>{status.n} changed</button>}
+        {status.kind === 'push' && <button type="button" data-testid="git-row-status" disabled={busy || !workspacePath} onClick={push} title={`${status.n} ${status.n === 1 ? 'commit' : 'commits'} not on the remote yet. Click to push.`} className={pillClass}>{busy ? 'Pushing…' : `${status.n} to push`}</button>}
+        {status.kind === 'behind' && <span data-testid="git-row-status" title={`The remote has ${status.n} newer ${status.n === 1 ? 'commit' : 'commits'}`} className="px-1 py-0.5 text-[11px] tabular-nums text-muted-foreground">{status.n} behind</span>}
+        {status.kind === 'ok' && <span data-testid="git-row-status" title="Up to date" className="px-1 py-0.5"><Check className="h-3 w-3 text-emerald-600 dark:text-emerald-400" aria-label="Up to date" /></span>}
+        <button type="button" data-testid="git-row-more" aria-label={`More for ${label}`} aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu(v => !v)}
+          className={`flex h-5 w-5 items-center justify-center rounded text-muted-foreground hover:bg-background/60 hover:text-foreground focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${menu ? 'opacity-100' : 'opacity-40 group-hover/repo:opacity-100'}`}>
+          <MoreHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
+        </button>
+      </span>
+    </div>
+    {menu && <div role="menu" aria-label={label} data-testid="git-row-menu" className="absolute right-0 top-full z-50 -mt-1 w-60 rounded-md border border-border bg-card py-1 shadow-md">
+      {(commit || status.extras.length > 0) && <div className="border-b border-border px-3 pb-1.5 pt-1 text-[11px] text-muted-foreground">
+        {commit && <span className="block truncate italic" title={commit}>“{commit}”</span>}
+        {status.extras.length > 0 && <span className="block">{status.extras.join(' · ')}</span>}
+      </div>}
+      {repo.changed ? <button type="button" role="menuitem" className={menuItemClass} onClick={() => { setMenu(false); onOpen(root, true) }}>Review changes</button> : null}
+      <button type="button" role="menuitem" className={menuItemClass} onClick={() => { setMenu(false); onOpen(root, false) }}>Open files</button>
+      {canPush && <button type="button" role="menuitem" disabled={busy} className={menuItemClass} onClick={push}>Push</button>}
+      {onAskAgent && (remote
+        ? <button type="button" role="menuitem" className={menuItemClass} onClick={() => ask(`Fetch ${where} from its remote (git fetch only, no pull or merge) and tell me what is new.`, 'Asked the agent in the chat to check the remote.')}>Check GitHub now</button>
+        : <button type="button" role="menuitem" className={menuItemClass} onClick={() => ask(`Publish ${where} to GitHub. Ask me which account and repository name to use before creating anything, then add the remote and push.`, 'Asked the agent in the chat.')}>Publish to GitHub…</button>)}
+      {workspacePath && canRevealInFinder() && <button type="button" role="menuitem" className={menuItemClass} onClick={() => void run(() => revealInFinder(workspacePath, root), '', 'This folder could not be opened.')}>{revealLabel()}</button>}
+      {repo.path && <button type="button" role="menuitem" className={menuItemClass} onClick={() => { setMenu(false); void navigator.clipboard?.writeText(repo.path || '').then(() => setNote({ text: 'Path copied.' }), () => setNote({ text: 'Could not copy the path.', failed: true })) }}>Copy path</button>}
+    </div>}
+    {note && <p role={note.failed ? 'alert' : 'status'} className={`pb-1 text-[11px] ${repo.group ? 'pl-5' : 'pl-1.5'} ${note.failed ? 'text-destructive' : 'text-emerald-600 dark:text-emerald-400'}`}>{note.text}</p>}
+  </div>
+}
+
+/** The project's Git map: every checkout with its branch and one status, grouped
+ * under their repository (`group`); this chat's checkouts first, other checkouts
+ * folded (approved mockup, 3 Dec). File counts are git's own (files not committed
+ * yet). The Git title only shows or hides this list. A row opens that checkout's
+ * edits, or its files when clean; its ⋯ menu has the last commit message, what
+ * the one status leaves out, and the less used actions. Open or closed is
+ * remembered per project in this browser. */
 const fileCount = (n: number) => n.toLocaleString('en-US')
 const compactFileCount = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(n >= 10000 ? 0 : 1).replace(/\.0$/, '')}k` : String(n))
 // The server's refusals say what to do instead; show them as they are.
@@ -210,9 +318,9 @@ export type ChatChangesProjectMode = {
   onChange?: (mode: 'on' | 'off') => Promise<unknown>
 }
 
-const formatHistoryTitle = (title?: string) => (
-  title === 'Version history turned on' ? 'Backup & history turned on' : title
-)
+function formatHistoryTitle(title?: string) {
+  return title === 'Version history turned on' ? 'Backup & history turned on' : title
+}
 
 export function ChatChangesRow({ section, storageKey, onOpen, onTerminal, workspacePath, projectDisplayName, onAskAgent, github, onOpenFiles, onOpenVersionHistory, onRefresh, projectMode, gitActions, chatSessionId }: {
   section?: CrewPanelSection
@@ -236,11 +344,13 @@ export function ChatChangesRow({ section, storageKey, onOpen, onTerminal, worksp
   const [vhBusy, setVhBusy] = useState('')
   const [vhNote, setVhNote] = useState<{ text: string; failed?: boolean } | null>(null)
   const [fileLimitOpen, setFileLimitOpen] = useState(false)
+  // Other chats' checkouts fold to one line (approved mockup, 3 Dec); remembered per project.
+  const [othersState, setOthersState] = usePersistentTab(`${storageKey}:others`, 'closed', states)
   const vh: VersionHistoryStatus | undefined = section?.version_history
   const developerMode = projectMode?.active === true
-  // Which checkouts this chat edited in (git-first Changes, owner 2 Dec); read only while the list is open.
-  const gitListOpen = state === 'open' && !!section?.rows.length
-  const chatCheckouts = useChatCheckouts(workspacePath || '', chatSessionId || '', section?.changed ?? 0, gitListOpen && !!chatSessionId)
+  // Which checkouts this chat edited in (git-first Changes, owner 2 Dec). The header's count is this
+  // chat's, so it is read whenever there are checkouts; it reloads only when the project's count changes.
+  const chatCheckouts = useChatCheckouts(workspacePath || '', chatSessionId || '', section?.changed ?? 0, !!section?.rows.length && !!chatSessionId)
 
   const runVhAction = async (kind: string, fn: () => Promise<void>, successText?: string) => {
     if (vhBusy) return
@@ -473,36 +583,10 @@ export function ChatChangesRow({ section, storageKey, onOpen, onTerminal, worksp
 
   const emptyDeveloperGit = developerMode && vh?.state === 'off' && !section.rows.length && !section.error
   if (!section.error && !section.rows.length && !emptyDeveloperGit) return null
-  const stale = (repo: CrewPanelRow) => gitStaleDays(repo.fetched_at)
-  const repoRow = (repo: CrewPanelRow) => {
-    const rowLabel = !repo.path && !repo.group && projectDisplayName ? projectDisplayName : repo.label
-    const rowCommit = formatHistoryTitle(repo.commit)
-    const maker = checkoutMaker(chatCheckouts, repo.path ?? repo.id)
-    return <button type="button" key={repo.id} onClick={() => onOpen(repo.path || '', Boolean(repo.changed) || !repo.path)} title={repo.changed ? `Review the edits not committed yet in ${repo.path || rowLabel}` : `Open the folder ${repo.path || rowLabel}`}
-      className={`group/repo flex w-full min-w-0 items-start gap-2 rounded-lg py-2 pr-1.5 text-left hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${repo.group ? 'pl-5' : 'pl-1.5'}`}>
-      <GitBranch className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
-      <span className="min-w-0 flex-1 space-y-0.5">
-        {/* Line 1: name and its state; lines 2 and 3 use the full width so names and messages are not squeezed. */}
-        <span className="flex min-w-0 items-baseline gap-2">
-          <span className="min-w-0 flex-1 truncate text-xs font-medium">{rowLabel}</span>
-          {/* Another chat's worktree says whose it is (#5378). */}
-          {maker && <span title={`This worktree was ${maker}`} className="min-w-0 max-w-[45%] shrink truncate text-[11px] text-muted-foreground">{maker}</span>}
-          {(repo.count || Boolean(repo.changed_files)) && <span title={[repo.changed_files ? `${changedLabel(repo.changed_files, 'changed files')} not committed` : '', repo.count].filter(Boolean).join(' · ')} className="shrink-0 whitespace-nowrap text-[11px] text-muted-foreground">
-            {repo.changed_files ? <span className="font-mono font-medium tabular-nums text-amber-600 underline-offset-2 group-hover/repo:underline dark:text-amber-400">±{repo.changed_files}</span> : null}
-            {repo.changed_files && repo.count ? ' · ' : ''}{repo.count}
-          </span>}
-        </span>
-        {(repo.detail || repo.commit_at || stale(repo) > 0) && <span className="flex min-w-0 items-center gap-1 text-[11px] text-muted-foreground">
-          <span className="min-w-0 truncate">{[repo.detail, repo.commit_at ? gitAgo(repo.commit_at) : ''].filter(Boolean).join(' · ')}</span>
-          {stale(repo) > 0 && <span title={`Last fetched from its remote (such as GitHub) ${stale(repo)} ${stale(repo) === 1 ? 'day' : 'days'} ago, so this may be out of date. Ask the agent to fetch to refresh it.`} className="ml-auto flex shrink-0 items-center gap-0.5 whitespace-nowrap text-amber-600 dark:text-amber-400"><Clock className="h-2.5 w-2.5" aria-hidden="true" />checked {stale(repo)}d ago</span>}
-        </span>}
-        {rowCommit && <span title={rowCommit} className="block truncate text-[11px] italic text-muted-foreground/80">“{rowCommit}”</span>}
-      </span>
-      {/* A checkout with edits opens their review, so it shows a diff icon; a clean one opens its files. */}
-      {repo.changed ? <FileDiff className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" aria-label="Changes" />
-        : <FileText className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground/60" aria-label="Files" />}
-    </button>
-  }
+  const repoRow = (repo: CrewPanelRow) => <CheckoutRow key={repo.id} repo={repo}
+    label={!repo.path && !repo.group && projectDisplayName ? projectDisplayName : repo.label}
+    maker={checkoutMaker(chatCheckouts, repo.path ?? repo.id)}
+    workspacePath={workspacePath} onOpen={onOpen} onAskAgent={onAskAgent} onRefresh={onRefresh} />
   const githubStrip = github && <div className="ml-3 mt-1 flex items-center justify-between gap-2 rounded-md border border-border bg-muted/40 px-2 py-1 text-[11px] text-muted-foreground">
     <span className="flex min-w-0 items-center gap-1.5 truncate">
       <span aria-hidden="true" className={`h-1.5 w-1.5 shrink-0 rounded-full ${github.connected ? 'bg-emerald-500' : 'bg-muted-foreground/50'}`} />
@@ -539,29 +623,49 @@ export function ChatChangesRow({ section, storageKey, onOpen, onTerminal, worksp
       rows.push(repoRow(repo))
     })
   }
-  // This chat's checkouts first (the same ±N as the reply card's This chat list), then the rest.
+  // This chat's checkouts first, then the rest folded to one line with its changed count.
   const chatRoots = new Set((chatCheckouts?.checkouts ?? []).map(item => item.root))
   const mine = section.rows.filter(repo => chatRoots.has(repo.path ?? repo.id))
+  const sumChanged = (list: CrewPanelRow[]) => list.reduce((n, repo) => n + (repo.changed_files || 0), 0)
   if (mine.length) {
     rows.push(heading('this-chat', 'This chat'))
     pushRows(mine, 'mine:')
     const rest = section.rows.filter(repo => !chatRoots.has(repo.path ?? repo.id))
-    if (rest.length) { rows.push(heading('other', 'Other checkouts')); pushRows(rest, 'other:') }
+    if (rest.length) {
+      const othersOpen = othersState === 'open'
+      const restChanged = sumChanged(rest)
+      rows.push(<p key="other" className="flex items-center gap-1.5 px-1.5 pt-2 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+        <button type="button" data-testid="git-group-other" aria-expanded={othersOpen} onClick={() => setOthersState(othersOpen ? 'closed' : 'open')} className="inline-flex items-center gap-1 rounded uppercase tracking-wider hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+          <ChevronRight className={`h-3 w-3 shrink-0 transition-transform ${othersOpen ? 'rotate-90' : ''}`} aria-hidden="true" />Other checkouts ({rest.length})
+        </button>
+        {!othersOpen && restChanged > 0 && <span className="normal-case tracking-normal text-amber-600 dark:text-amber-400">· {restChanged} changed</span>}
+      </p>)
+      if (othersOpen) pushRows(rest, 'other:')
+    }
   } else pushRows(section.rows, '')
-  // The Git line shows or hides the list; its arrow only shows which. The changed count next to it opens the review.
-  const detail = emptyDeveloperGit ? 'No repo' : (section.detail || (section.error ? 'Unavailable' : ''))
-  const changed = changedLabel(section.changed, 'changed files')
+  // The Git line shows or hides the list; its arrow only shows which. "N checkouts", with the
+  // server's "5 repositories · 1 worktree" on hover.
+  const checkouts = section.rows.length
+  const detail = emptyDeveloperGit ? 'No repo' : section.error && !checkouts ? (section.detail || 'Unavailable') : `${checkouts} ${checkouts === 1 ? 'checkout' : 'checkouts'}`
+  const detailTitle = section.detail || detail
+  // The count is this chat's checkouts' files not committed (approved mockup, 3 Dec); "Nothing to
+  // commit" when they are clean; none when this chat has no checkout. Without a chat it is the
+  // project's count, as before.
+  const mineChanged = mine.filter(repo => repo.changed_files)
+  const headCount = mine.length ? sumChanged(mine) : chatSessionId ? 0 : section.changed || 0
+  const headScope = mine.length ? "in this chat's checkouts" : 'in this project'
+  const reviewCount = () => mineChanged.length === 1 ? onOpen(mineChanged[0].path || '', true) : onOpen(undefined, true)
   // The terminal sits on the Git line (owner, 20 Nov: "it should be in the git row only"), not as a row of its own.
   return <div>
     <div className="flex items-center">
     <div className="min-w-0 flex-1"><WorkspaceContextRow icon={Github} testId={TID.CONTEXT_BACKUP} hint="This project’s repositories and worktrees, each with its branch and whether it is pushed. Click a repository to see its files." onClick={() => setState(open ? 'closed' : 'open')}
-      detail={<span className="inline-flex max-w-full items-center justify-end gap-1.5"><span className="min-w-0 truncate" title={detail}>{detail}</span>
+      detail={<span className="inline-flex max-w-full items-center justify-end gap-1.5"><span className="min-w-0 truncate" title={detailTitle}>{detail}</span>
       <ChevronRight className={`h-3 w-3 shrink-0 transition-transform ${open ? 'rotate-90' : ''}`} aria-label={open ? 'Hide repositories' : 'Show repositories'} /></span>}>Git</WorkspaceContextRow></div>
-    {/* The count is its own button: it opens one review of every file not committed yet, across the project. */}
-    {/* Compact like a diff stat ("±12"); the full wording is its name and tooltip. */}
+    {/* The count is its own button: it opens the review of those files. */}
     {/* The warning opens the Git list and expands FileLimitBox where Check again, Ignore, and Move out live. */}
     {section.file_limit?.over && <button type="button" onClick={() => { if (!open) { setState('open'); setFileLimitOpen(true) } else { setFileLimitOpen(v => !v) } }} aria-expanded={open && fileLimitOpen} aria-label="Not fully tracked: too many files in this project folder" title={`Changes are not fully tracked: about ${fileCount(section.file_limit.files)} files (limit ${fileCount(section.file_limit.limit)}). Click to see why and what to do.`} className="flex shrink-0 items-center gap-1 whitespace-nowrap rounded px-1 py-0.5 text-[11px] font-medium text-amber-600 underline-offset-2 hover:bg-background/40 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring dark:text-amber-400"><TriangleAlert className="h-3 w-3 shrink-0" aria-hidden="true" />{compactFileCount(section.file_limit.files)} files</button>}
-    {changed && !section.file_limit?.over && <button type="button" onClick={() => onOpen(undefined, true)} aria-label={`${changed}: review them`} title={`${changed} not committed yet. Click to review them.`} className="shrink-0 whitespace-nowrap rounded px-1 py-0.5 font-mono text-[11px] font-medium tabular-nums text-amber-600 underline-offset-2 hover:bg-background/40 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring dark:text-amber-400">±{section.changed}</button>}
+    {headCount > 0 && !section.file_limit?.over && <button type="button" data-testid="git-head-count" onClick={reviewCount} aria-label={`${changedLabel(headCount, 'changed files')} ${headScope}: review them`} title={`${changedLabel(headCount, 'changed files')} not committed ${headScope}. Click to review them.`} className={pillClass}>{headCount} changed</button>}
+    {headCount === 0 && mine.length > 0 && !section.file_limit?.over && <span data-testid="git-head-count" title="This chat's checkouts have nothing to commit" className="shrink-0 whitespace-nowrap px-1 py-0.5 text-[11px] text-muted-foreground">Nothing to commit</span>}
     {onTerminal && <button type="button" onClick={onTerminal} aria-label="Open terminal" title="Open a terminal in this project folder (Ctrl+`)" className="flex h-8 w-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-background/40 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"><SquareTerminal className="h-3.5 w-3.5" aria-hidden="true" /></button>}
     </div>
     {open && section.file_limit?.over && <FileLimitBox key={`${section.file_limit.checked_at}:${section.file_limit.can_fix}`} limit={section.file_limit} workspacePath={workspacePath} onAskAgent={onAskAgent} onOpenFolder={path => onOpen(path, false)} expanded={fileLimitOpen} onToggleExpanded={() => setFileLimitOpen(v => !v)} />}
