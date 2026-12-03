@@ -72,8 +72,8 @@ it('collapses the card and shows saved feedback after saving a Slack sign-in app
   })
   expect(onSaved).toHaveBeenCalledTimes(1)
   expect(details.open).toBe(false)
-  expect(host.textContent).toContain('Slack sign-in app · Ready')
-  expect(host.textContent).toContain('Sign-in setup saved. Choose Connect my Slack above, then approve access in Slack.')
+  expect(host.textContent).toContain('Default Slack sign-in app · Ready')
+  expect(host.textContent).toContain('Default sign-in setup saved. Choose Connect my Slack above, then approve access in Slack.')
 
   // Re-opening shows clear guidance on why Save stays disabled until a secret is entered.
   const summary = host.querySelector('summary') as HTMLElement
@@ -116,7 +116,7 @@ it('points to Account settings → Reconnect when saving with an existing Slack 
   await act(async () => { form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })) })
 
   expect(details.open).toBe(false)
-  expect(host.textContent).toContain('Sign-in setup saved. To sign in with this app, open Account settings → Reconnect above.')
+  expect(host.textContent).toContain('Default sign-in setup saved. To sign in with this app, use Connect another Slack or Account settings → Reconnect above.')
 
   act(() => { root.unmount() })
   host.remove()

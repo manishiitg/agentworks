@@ -38,8 +38,10 @@ type slackAccountsResponse struct {
 	Accounts   []slackAccountRow `json:"accounts"`
 	CanConnect bool              `json:"can_connect"`
 	Notice     string            `json:"notice"`
-	// SignInReady is false while the deployment's Slack sign-in app is not set up.
+	// SignInReady is false while the deployment's default Slack sign-in app is not set up.
 	SignInReady bool `json:"sign_in_ready"`
+	// RedirectURI is the OAuth callback URL needed when connecting a workspace with its own Slack app.
+	RedirectURI string `json:"redirect_uri,omitempty"`
 }
 
 func personalSlackServer(owner, id string) (placeMCPServer, error) {
@@ -92,7 +94,7 @@ func (api *StreamingAPI) handlePersonalSlackAccounts(w http.ResponseWriter, r *h
 }
 
 func (api *StreamingAPI) registerPersonalSlackAccountTool(reg definitionToolRegistrar, workspace string) error {
-	return reg.RegisterCustomTool("manage_slack_account", "Manage personal Slack accounts saved in your Vault, separate from the item’s bot. Without an item, connect saves the account without selecting it anywhere. list_saved: saved accounts and those added here, with current permissions. connect: connect a new account and explicitly add it here, returning a sign-in link. attach/detach: add a saved account here or remove it only here. reconnect: sign in again. disconnect: remove the saved account everywhere. Current Builders, including workflow editors, can add their own account. Only the account owner signs in or reconnects; account owners or administrators can disconnect the saved connection. Shared runs use this item's selected account, with the caller's existing access. "+slackAccountNotice, map[string]interface{}{"type": "object", "additionalProperties": false, "required": []string{"action"}, "properties": map[string]interface{}{
+	return reg.RegisterCustomTool("manage_slack_account", "Manage personal Slack workspaces saved in your Vault, separate from the item’s bot. You can connect multiple personal Slack workspaces; each project uses at most one at a time. Without an item, connect saves the workspace without selecting it anywhere. list_saved: saved workspaces and the one added here, with current permissions. connect: connect a new workspace (and select it here if none is active yet), returning a sign-in link. attach/detach: select or switch this item to a saved workspace, or remove it only here. reconnect: sign in again. disconnect: remove the saved workspace everywhere. Current Builders, including workflow editors, can add their own workspace. Only the account owner signs in or reconnects; account owners or administrators can disconnect the saved connection. Shared runs use this item's selected account, with the caller's existing access. "+slackAccountNotice, map[string]interface{}{"type": "object", "additionalProperties": false, "required": []string{"action"}, "properties": map[string]interface{}{
 		"action":           map[string]interface{}{"type": "string", "enum": []string{"list_saved", "connect", "attach", "detach", "reconnect", "disconnect"}},
 		"connection_id":    map[string]interface{}{"type": "string", "description": "Exact saved account ID returned by list_saved."},
 		"connection_owner": map[string]interface{}{"type": "string", "description": "Owner returned by list_saved; omit for your own account."},

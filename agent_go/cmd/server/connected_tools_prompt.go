@@ -53,15 +53,31 @@ func (api *StreamingAPI) buildConnectedToolsPrompt(ctx context.Context, profileI
 				if person == "" {
 					return "", false
 				}
-				conn, ok, err := ownVaultSlack(vaultCtx, person)
+				conns, err := ownVaultSlacks(vaultCtx, person)
 				if err != nil {
 					vaultLookupFailed = true
 					return "", false
 				}
-				if !ok || conn.Status != "active" || !projectVaultAppInUse(vaultCtx, servers, chosenOnly, conn.ID) {
+				var matched *personalSlackConnection
+				// Prefer exact selected workspace ID first when the person has multiple personal Slacks.
+				for i := range conns {
+					if conns[i].Status == "active" && containsExactString(servers, vaultServerName(conns[i].ID)) {
+						matched = &conns[i]
+						break
+					}
+				}
+				if matched == nil {
+					for i := range conns {
+						if conns[i].Status == "active" && projectVaultAppInUse(vaultCtx, servers, chosenOnly, conns[i].ID) {
+							matched = &conns[i]
+							break
+						}
+					}
+				}
+				if matched == nil {
 					return "", false
 				}
-				label := firstNonBlank(formatSlackIdentity(readVaultSlackIdentity(conn.ID)), strings.TrimSpace(conn.Label), "Slack")
+				label := firstNonBlank(formatSlackIdentity(readVaultSlackIdentity(matched.ID)), strings.TrimSpace(matched.Label), "Slack")
 				if isOwner {
 					return "- **Slack as me**: " + label + " (full access via Slack MCP tools)", true
 				}

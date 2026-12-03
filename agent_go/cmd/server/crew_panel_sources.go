@@ -221,11 +221,29 @@ func (api *StreamingAPI) crewPanelSources(r *http.Request, project, workspace st
 				detail := "Not connected"
 				connectedSlack := false
 				if serverCrewForPath(workspace) != "" && vaultConfigured() {
-					if own, ok, ownErr := ownVaultSlack(ctx, claims.UserID); ownErr == nil && ok && own.Status == "active" {
-						connectedSlack = true
-						detail = "Connected"
-						if id := formatSlackIdentity(api.vaultSlackIdentityCached(ctx, own.ID, true)); id != "" {
-							detail = id + " · Connected"
+					if slacks, ownErr := ownVaultSlacks(ctx, claims.UserID); ownErr == nil {
+						savedServers, _, _ := projectAppSelection(ctx, workspace)
+						var chosen *personalSlackConnection
+						for i := range slacks {
+							if slacks[i].Status == "active" && containsExactString(savedServers, vaultServerName(slacks[i].ID)) {
+								chosen = &slacks[i]
+								break
+							}
+						}
+						if chosen == nil {
+							for i := range slacks {
+								if slacks[i].Status == "active" {
+									chosen = &slacks[i]
+									break
+								}
+							}
+						}
+						if chosen != nil {
+							connectedSlack = true
+							detail = "Connected"
+							if id := formatSlackIdentity(api.vaultSlackIdentityCached(ctx, chosen.ID, true)); id != "" {
+								detail = id + " · Connected"
+							}
 						}
 					}
 				}
