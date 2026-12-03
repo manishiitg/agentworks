@@ -209,7 +209,7 @@ func (api *StreamingAPI) forwardToPersonalProxy(w http.ResponseWriter, r *http.R
 	usage := &proxyUsage{stream: strings.HasPrefix(resp.Header.Get("Content-Type"), "text/event-stream")}
 	copyProxyResponse(w, resp, usage)
 	input, output, _, cached, counted := usage.tokens()
-	log.Printf("[SERVER_LOGIN] %s used own %s login (account %s) from the %s: %s -> %d (%s) tokens in=%d out=%d cached=%d counted=%v",
+	log.Printf("[SERVER_LOGIN] owner=%s provider=%s account=%s source=%s path=%s status=%d duration=%s tokens_in=%d tokens_out=%d cached=%d counted=%v",
 		record.OwnerUserID, record.Provider, record.ID, where, path, resp.StatusCode, time.Since(started).Round(time.Millisecond), input, output, cached, counted)
 }
 

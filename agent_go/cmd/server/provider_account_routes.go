@@ -353,7 +353,7 @@ func (api *StreamingAPI) createProviderConnection(w http.ResponseWriter, r *http
 			http.Error(w, "cannot create the account", http.StatusInternalServerError)
 			return
 		}
-		record.AuthMethod, record.Credential, record.Sharing = providerAuthServerLogin, placeholder, nil
+		record.AuthMethod, record.Credential = providerAuthServerLogin, placeholder
 	} else if request.AuthMethod == "cli_login" {
 		record.AuthMethod = "cli_login"
 		record.Credential = ""
@@ -498,10 +498,9 @@ func (api *StreamingAPI) handleProviderConnection(w http.ResponseWriter, r *http
 			}
 			records = append(records[:i], records[i+1:]...)
 		} else {
-			// A login the server holds for its owner is theirs alone (one person's subscription, used only by their
-			// own agents) and has no key to change.
-			if record.AuthMethod == providerAuthServerLogin && (request.Credential != nil || request.Sharing != nil && request.Sharing.Mode != providerSharingPrivate) {
-				http.Error(w, "this account is signed in on the server for you alone; it cannot be shared or given a key", http.StatusBadRequest)
+			// A login the server holds for its owner has no API key to replace (sharing with colleagues is allowed).
+			if record.AuthMethod == providerAuthServerLogin && request.Credential != nil {
+				http.Error(w, "this account is signed in on the server; it cannot be given a key", http.StatusBadRequest)
 				return
 			}
 			if request.DisplayName != nil {
