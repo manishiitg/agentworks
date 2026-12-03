@@ -48,6 +48,14 @@ export function sortGitRows(rows: CrewPanelRow[]): CrewPanelRow[] {
   return groups.map((g, i) => ({ g, i })).sort((a, b) => changed(b.g) - changed(a.g) || latest(b.g) - latest(a.g) || a.i - b.i).flatMap(x => x.g)
 }
 
+/** "5 repositories · 3 worktrees" as "5 repos · 3 wt" for the narrow Git line. */
+export function shortGitDetail(detail: string): string {
+  return detail
+    .replace(/\b(\d+) repositor(?:y|ies)\b/, (_, n: string) => `${n} ${n === '1' ? 'repo' : 'repos'}`)
+    .replace(/\b(\d+) worktrees?\b/, '$1 wt')
+    .replace(/\bnot every repository checked\b/, 'partly checked')
+}
+
 /** One status per checkout, the most useful first (approved mockup, 3 Dec): files
  * not committed, then commits not pushed, then commits on the remote not pulled,
  * else up to date. What the single status leaves out ("local only", "detached",
@@ -646,8 +654,10 @@ export function ChatChangesRow({ section, storageKey, onOpen, onTerminal, worksp
   // The Git line shows or hides the list; its arrow only shows which. It says the server's
   // "5 repositories · 3 worktrees" (owner, 3 Dec: worktrees stay visible on the Git line).
   const checkouts = section.rows.length
-  const detail = emptyDeveloperGit ? 'No repo' : section.detail || (section.error ? 'Unavailable' : `${checkouts} ${checkouts === 1 ? 'checkout' : 'checkouts'}`)
-  const detailTitle = detail
+  const fullDetail = emptyDeveloperGit ? 'No repo' : section.detail || (section.error ? 'Unavailable' : `${checkouts} ${checkouts === 1 ? 'checkout' : 'checkouts'}`)
+  // Short so it fits next to the count (owner, 3 Dec): "5 repos · 3 wt"; the full words on hover.
+  const detail = shortGitDetail(fullDetail)
+  const detailTitle = fullDetail
   // The count is this chat's checkouts' files not committed (approved mockup, 3 Dec); "Nothing to
   // commit" when they are clean; none when this chat has no checkout. Without a chat it is the
   // project's count, as before.
@@ -664,7 +674,7 @@ export function ChatChangesRow({ section, storageKey, onOpen, onTerminal, worksp
     {/* The count is its own button: it opens the review of those files. */}
     {/* The warning opens the Git list and expands FileLimitBox where Check again, Ignore, and Move out live. */}
     {section.file_limit?.over && <button type="button" onClick={() => { if (!open) { setState('open'); setFileLimitOpen(true) } else { setFileLimitOpen(v => !v) } }} aria-expanded={open && fileLimitOpen} aria-label="Not fully tracked: too many files in this project folder" title={`Changes are not fully tracked: about ${fileCount(section.file_limit.files)} files (limit ${fileCount(section.file_limit.limit)}). Click to see why and what to do.`} className="flex shrink-0 items-center gap-1 whitespace-nowrap rounded px-1 py-0.5 text-[11px] font-medium text-amber-600 underline-offset-2 hover:bg-background/40 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring dark:text-amber-400"><TriangleAlert className="h-3 w-3 shrink-0" aria-hidden="true" />{compactFileCount(section.file_limit.files)} files</button>}
-    {headCount > 0 && !section.file_limit?.over && <button type="button" data-testid="git-head-count" onClick={reviewCount} aria-label={`${changedLabel(headCount, 'changed files')} ${headScope}: review them`} title={`${changedLabel(headCount, 'changed files')} not committed ${headScope}. Click to review them.`} className={pillClass}>{headCount} changed</button>}
+    {headCount > 0 && !section.file_limit?.over && <button type="button" data-testid="git-head-count" onClick={reviewCount} aria-label={`${changedLabel(headCount, 'changed files')} ${headScope}: review them`} title={`${changedLabel(headCount, 'changed files')} not committed ${headScope}. Click to review them.`} className={`${pillClass} font-mono`}>±{headCount}</button>}
     {headCount === 0 && mine.length > 0 && !section.file_limit?.over && <span data-testid="git-head-count" title="This chat's checkouts have nothing to commit" className="shrink-0 whitespace-nowrap px-1 py-0.5 text-[11px] text-muted-foreground">Nothing to commit</span>}
     {onTerminal && <button type="button" onClick={onTerminal} aria-label="Open terminal" title="Open a terminal in this project folder (Ctrl+`)" className="flex h-8 w-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-background/40 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"><SquareTerminal className="h-3.5 w-3.5" aria-hidden="true" /></button>}
     </div>
