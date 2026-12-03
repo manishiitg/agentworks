@@ -47,7 +47,7 @@ func (api *StreamingAPI) reconcileUnexpectedTerminalExit(snapshot terminals.Snap
 		}
 		log.Printf("[TERMINAL RECONCILE] failing main session=%s terminal=%s reason=%q", snapshot.SessionID, snapshot.TerminalID, reason)
 		api.emitMainTerminalFailure(snapshot.SessionID, reason)
-		api.updateSessionStatus(snapshot.SessionID, "error")
+		api.updateSessionStatusWithReason(snapshot.SessionID, "error", "terminal_owner_lost")
 		api.cancelSessionRuntimeWork(snapshot.SessionID, reason, runtimePhaseFailed)
 		return true
 	}

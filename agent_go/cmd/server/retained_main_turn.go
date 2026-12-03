@@ -1106,7 +1106,7 @@ func (api *StreamingAPI) observeRetainedMainTurnEvent(sessionID string, event ev
 	}
 	if strings.EqualFold(strings.TrimSpace(snapshot.State), "failed") {
 		api.setSessionBusy(sessionID, false)
-		api.updateSessionStatus(sessionID, "error")
+		api.updateSessionStatusWithReason(sessionID, "error", "retained_turn_failed")
 		if executionID != "" {
 			api.completeTrackedExecution(executionID, trackedExecutionStatusFailed, "retained coding-agent turn failed", nil)
 		}
