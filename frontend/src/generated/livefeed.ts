@@ -14,6 +14,7 @@ export type LiveFeedKind =
   | "crew_panel"
   | "human_inputs"
   | "menu_filter"
+  | "needs_you"
   | "notifications"
   | "plan"
   | "report"

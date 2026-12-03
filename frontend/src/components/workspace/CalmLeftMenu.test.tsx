@@ -105,5 +105,13 @@ describe('Calm left menu (#4797)', () => {
     await act(async () => showAllBtn.click())
     expect(host.querySelectorAll('[role="listitem"]')).toHaveLength(8)
     expect(host.textContent).toContain('Show fewer')
+
+    // Collapsing the disclosure must not refetch dashboards-tab or crew-dashboards.
+    const tabCallsBeforeCollapse = mocks.crewDashboardsTab.mock.calls.length
+    const apiCallsBeforeCollapse = mocks.apiGet.mock.calls.length
+    await act(async () => toggle.click())
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    expect(mocks.crewDashboardsTab.mock.calls.length).toBe(tabCallsBeforeCollapse)
+    expect(mocks.apiGet.mock.calls.length).toBe(apiCallsBeforeCollapse)
   })
 })

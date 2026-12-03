@@ -343,3 +343,40 @@ func TestWorktreeScriptsMainCheckoutActionsAndLogs(t *testing.T) {
 		t.Fatalf("main stop = %d %v", code, err)
 	}
 }
+
+func TestWorkspaceGitMainRepoRootsAndConcurrentWorktreeRepos(t *testing.T) {
+	project, _, _ := worktreeTestRepo(t, `{"actions":{"checks":"echo repo-one"}}`)
+	// Add a second main repo alongside the first repo and its linked worktree.
+	second := filepath.Join(project, "alpha")
+	if err := os.MkdirAll(second, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	worktreeTestGit(t, second, "init", "-b", "main")
+	worktreeTestGit(t, second, "config", "user.email", "dev@example.com")
+	worktreeTestGit(t, second, "config", "user.name", "Dev")
+	if err := os.WriteFile(filepath.Join(second, "README.md"), []byte("ok\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	worktreeTestGit(t, second, "add", ".")
+	worktreeTestGit(t, second, "commit", "-qm", "init")
+
+	realBase, err := filepath.EvalSymlinks(project)
+	if err != nil {
+		t.Fatal(err)
+	}
+	roots := workspaceGitMainRepoRoots(realBase)
+	if len(roots) != 2 || roots[0] != "alpha" || roots[1] != "repo" {
+		t.Fatalf("workspaceGitMainRepoRoots = %v, want [alpha repo] (excluding linked worktree)", roots)
+	}
+
+	store := &worktreeTestStore{m: map[string]worktreeApproval{}}
+	d, _ := store.deps(project, worktreeApprove, false)
+	out, status, err := worktreeRepoAction(context.Background(), d, realBase, roots, workspaceGitActionRequest{Op: "worktree_repos"})
+	if err != nil || status != 200 {
+		t.Fatalf("worktree_repos failed: status=%d err=%v", status, err)
+	}
+	repos := out.(map[string]any)["repos"].([]worktreeRepoInfo)
+	if len(repos) != 2 || repos[0].Root != "alpha" || repos[0].Copies != 0 || repos[1].Root != "repo" || repos[1].Copies != 1 || !repos[1].HasFile {
+		t.Fatalf("unexpected concurrent worktree_repos output: %+v", repos)
+	}
+}

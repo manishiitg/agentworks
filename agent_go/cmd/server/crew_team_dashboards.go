@@ -56,7 +56,7 @@ func (api *StreamingAPI) fetchCrewTeamDashboardRows(r *http.Request, t crewTeam,
 			} `json:"dashboards"`
 			HasMore bool `json:"has_more"`
 		}
-		status, raw := scheduleHandler(r, api.handleDashboards, http.MethodPost, "/api/dashboards", nil, nil, map[string]any{"workspace": root, "action": "list", "published_only": true, "limit": 100, "offset": offset})
+		status, raw := scheduleHandler(r, api.handleDashboards, http.MethodPost, "/api/dashboards", nil, nil, map[string]any{"workspace": root, "action": "list", "published_only": true, "skip_question_resources": true, "limit": 100, "offset": offset})
 		if status < 200 || status >= 300 {
 			var failure struct {
 				Error struct {

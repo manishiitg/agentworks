@@ -100,3 +100,53 @@ func TestDashboardTeamShareCopiesArtifactIntoTeamFolder(t *testing.T) {
 		t.Fatalf("Team copy still there: %v", err)
 	}
 }
+
+func TestDashboardsTabSkipsUnusedQuestionResources(t *testing.T) {
+	f, docsDir := newExternalCrewCommandFixture(t)
+	withMemoryUserDirectory(t, `{"users":[{"id":"owner","role":"editor","products":["work"]}]}`)
+	if err := writeCrewTeam(crewTeam{ProjectID: "team", OwnerID: "owner", On: true, Folder: crewTeamFolder{ID: "f1", Folders: []string{"team"}}}); err != nil {
+		t.Fatal(err)
+	}
+	owner := &UserClaims{UserID: "owner", Username: "owner"}
+	ctx := context.WithValue(context.Background(), UserContextKey, owner)
+	plain := false
+	res, err := dashboardWorkspaceRequest(ctx, dashboards.Request{
+		Root:         externalCommandCrewRoot,
+		Action:       "create",
+		ID:           "live-dash",
+		Title:        "Live Dash",
+		Artifact:     &plain,
+		IncludeDraft: true,
+		Files:        map[string]string{"index.html": "<html><body><h1>Live</h1></body></html>"},
+	})
+	if err != nil {
+		t.Fatalf("create dashboard: %v", err)
+	}
+	if _, err := dashboardWorkspaceRequest(ctx, dashboards.Request{
+		Root:             externalCommandCrewRoot,
+		Action:           "publish",
+		ID:               "live-dash",
+		IncludeDraft:     true,
+		ExpectedRevision: res.Dashboard.Revision,
+	}); err != nil {
+		t.Fatalf("publish dashboard: %v", err)
+	}
+
+	tabW := httptest.NewRecorder()
+	f.api.handleCrewTeamDashboardsTab(tabW, adminRequest(http.MethodGet, "/api/crew-teams/team/dashboards-tab?kind=dashboard", "", owner, map[string]string{"project": "team"}))
+	if tabW.Code != http.StatusOK {
+		t.Fatalf("dashboards-tab: %d %s", tabW.Code, tabW.Body.String())
+	}
+	var tab crewDashboardsTab
+	if err := json.Unmarshal(tabW.Body.Bytes(), &tab); err != nil {
+		t.Fatalf("decode dashboards-tab: %v", err)
+	}
+	if len(tab.Items) != 1 || tab.Items[0].ID != "live-dash" || tab.Items[0].Kind != "dashboard" {
+		t.Fatalf("unexpected dashboards-tab items: %+v", tab.Items)
+	}
+	// Calling dashboards-tab must not create or touch the dashboard question registry file.
+	regPath := filepath.Join(docsDir, filepath.FromSlash(dashboardQuestionRegistryPath))
+	if _, err := os.Stat(regPath); !os.IsNotExist(err) {
+		t.Fatalf("dashboards-tab unexpectedly created %s", regPath)
+	}
+}

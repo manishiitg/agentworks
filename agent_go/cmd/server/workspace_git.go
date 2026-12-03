@@ -369,6 +369,33 @@ func workspaceGitFindRepos(base string) (repos []string, more bool) {
 	return repos, len(repos) >= workspaceGitMaxRepos
 }
 
+// workspaceGitMainRepoRoots returns sorted slash-relative paths ("" for realBase
+// itself) of main (non-worktree) Git repositories inside realBase using pure
+// filesystem discovery — without running `git status` or `git rev-list`.
+func workspaceGitMainRepoRoots(realBase string) []string {
+	dirs, _ := workspaceGitFindRepos(realBase)
+	roots := make([]string, 0, len(dirs))
+	for _, dir := range dirs {
+		real, ok := workspaceGitConfined(realBase, dir)
+		if !ok {
+			continue
+		}
+		gitDir, common, ok := safegit.CheckoutInside(realBase, real)
+		if !ok || filepath.Clean(gitDir) != filepath.Clean(common) {
+			continue
+		}
+		rel, err := filepath.Rel(realBase, real)
+		if err != nil {
+			continue
+		}
+		if rel == "." {
+			rel = ""
+		}
+		roots = append(roots, filepath.ToSlash(rel))
+	}
+	return roots
+}
+
 // parseWorkspaceGitStatus reads `git status --porcelain=v2 --branch -z`.
 func parseWorkspaceGitStatus(out []byte) workspaceGitRepo {
 	repo := workspaceGitRepo{Files: []workspaceGitFile{}}

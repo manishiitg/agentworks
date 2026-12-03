@@ -462,9 +462,10 @@ func (api *StreamingAPI) handleDashboards(w http.ResponseWriter, r *http.Request
 		Mode            string            `json:"mode"`
 		Access          string            `json:"access"`
 		CreateDashboard bool              `json:"create_dashboard"`
-		SharedWithMe    bool              `json:"shared_with_me"`
-		PublishedOnly   bool              `json:"published_only"`
-		Emails          []string          `json:"emails"`
+		SharedWithMe          bool     `json:"shared_with_me"`
+		PublishedOnly         bool     `json:"published_only"`
+		SkipQuestionResources bool     `json:"skip_question_resources"`
+		Emails                []string `json:"emails"`
 		LockedPaths     []string          `json:"locked_paths"`
 		crewAgentShareChange
 	}
@@ -664,7 +665,9 @@ func (api *StreamingAPI) handleDashboards(w http.ResponseWriter, r *http.Request
 			resources = append(resources, dashboardQuestionDiscovery{viewTarget, d, row})
 			rows = append(rows, row)
 		}
-		addDashboardQuestionResources(r.Context(), resources)
+		if !args.SkipQuestionResources {
+			addDashboardQuestionResources(r.Context(), resources)
+		}
 		writeDashboardPage(w, rows, args.Limit, args.Offset)
 		return
 	}

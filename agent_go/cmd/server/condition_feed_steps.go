@@ -45,6 +45,23 @@ func conditionFeedTaskIndex(ctx context.Context, owner string) *conditionFeedTas
 	return &conditionFeedTasks{ctx: ctx, owner: owner}
 }
 
+func conditionFeedConvsFromSnapshot(owner string, store agentMessageStore) map[string]agentConversation {
+	convs := make(map[string]agentConversation, len(store.Conversations))
+	for _, c := range store.Conversations {
+		if c.Endpoints[0].UserID == owner || c.Endpoints[1].UserID == owner {
+			convs[c.ID] = c
+		}
+	}
+	return convs
+}
+
+func conditionFeedTaskIndexWithConvs(ctx context.Context, owner string, convs map[string]agentConversation) *conditionFeedTasks {
+	if convs == nil {
+		return conditionFeedTaskIndex(ctx, owner)
+	}
+	return &conditionFeedTasks{ctx: ctx, owner: owner, loaded: true, convs: convs}
+}
+
 func (t *conditionFeedTasks) find(link conditionFeedTask) (agentConversation, agentMessage, bool) {
 	if !t.loaded {
 		t.loaded, t.convs = true, map[string]agentConversation{}
