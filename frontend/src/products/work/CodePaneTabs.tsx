@@ -1,5 +1,5 @@
-import { useState } from 'react'
-import { Maximize2, Minimize2, X } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import { Check, Maximize2, Minimize2, MoreHorizontal, X } from 'lucide-react'
 import type { WorkFilesView } from './useWorkFilesView'
 import type { FileSearchMode } from '../../utils/fileSearchRequest'
 import type { DevPreviewIndicator } from './useDevPreviewJobs'
@@ -72,46 +72,10 @@ export function CodePaneTabs({
       {tab.id === 'preview' && dotClass && <span className={`h-1.5 w-1.5 rounded-full ${dotClass}`} aria-hidden="true" />}
       {tab.label}
     </button>)}
-    {/* The project mode toggle, width toggle and close control sit with its tabs so Changes needs no second header bar. */}
+    {/* The project mode menu, width toggle and close control sit with its tabs so Changes needs no second header bar. */}
     {(projectMode?.onChange || onToggleExpand || onClose) && (
       <div className="my-auto ml-auto flex items-center gap-1.5">
-        {projectMode?.onChange && (
-          <div
-            role="radiogroup"
-            aria-label="Project mode"
-            data-testid="code-pane-project-mode"
-            className="inline-flex overflow-hidden rounded-md border border-border bg-background text-[11px]"
-          >
-            <button
-              type="button"
-              role="radio"
-              aria-checked={!projectMode.active}
-              data-testid="code-pane-mode-standard"
-              disabled={modeBusy !== null}
-              onClick={() => void switchProjectMode('off')}
-              title="Standard mode: simple Backup & history"
-              className={`px-2 py-0.5 font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 ${
-                !projectMode.active ? 'bg-primary/15 text-primary' : 'text-muted-foreground hover:bg-muted hover:text-foreground'
-              }`}
-            >
-              Standard
-            </button>
-            <button
-              type="button"
-              role="radio"
-              aria-checked={projectMode.active}
-              data-testid="code-pane-mode-developer"
-              disabled={modeBusy !== null}
-              onClick={() => void switchProjectMode('on')}
-              title="Developer mode: full Git, Terminal, and Preview"
-              className={`border-l border-border px-2 py-0.5 font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 ${
-                projectMode.active ? 'bg-primary/15 text-primary' : 'text-muted-foreground hover:bg-muted hover:text-foreground'
-              }`}
-            >
-              Developer
-            </button>
-          </div>
-        )}
+        {projectMode?.onChange && <ProjectModeMenu active={projectMode.active} busy={modeBusy !== null} onSwitch={next => void switchProjectMode(next)} />}
         {onToggleExpand && (
           <button
             type="button"
@@ -147,3 +111,59 @@ export function fileSearchShortcut(event: Keys): FileSearchMode | null {
   return null
 }
 
+
+const MODES: Array<{ value: 'off' | 'on'; label: string; description: string }> = [
+  { value: 'off', label: 'Standard', description: 'Simple Backup & history' },
+  { value: 'on', label: 'Developer', description: 'Full Git, Terminal and Preview' },
+]
+
+/** Project mode behind a quiet ⋯ menu: the mode is decided automatically and
+ * rarely changed, so the tab bar shows no switch for it (owner, 3 Dec). */
+function ProjectModeMenu({ active, busy, onSwitch }: { active: boolean; busy: boolean; onSwitch: (mode: 'on' | 'off') => void }) {
+  const [open, setOpen] = useState(false)
+  const ref = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!open) return
+    const close = (event: MouseEvent) => { if (!ref.current?.contains(event.target as Node)) setOpen(false) }
+    const escape = (event: KeyboardEvent) => { if (event.key === 'Escape') setOpen(false) }
+    document.addEventListener('mousedown', close)
+    document.addEventListener('keydown', escape)
+    return () => { document.removeEventListener('mousedown', close); document.removeEventListener('keydown', escape) }
+  }, [open])
+  return <div ref={ref} className="relative">
+    <button
+      type="button"
+      data-testid="code-pane-more"
+      aria-label="More options"
+      aria-haspopup="menu"
+      aria-expanded={open}
+      title="More options"
+      onClick={() => setOpen(value => !value)}
+      className="flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"
+    >
+      <MoreHorizontal className="h-4 w-4" aria-hidden="true" />
+    </button>
+    {open && <div role="menu" aria-label="Project mode" data-testid="code-pane-project-mode" className="absolute right-0 top-full z-50 mt-1 w-56 rounded-md border border-border bg-card py-1 shadow-md">
+      <div className="px-3 pb-1 pt-1.5 text-[11px] font-medium text-muted-foreground">Project mode</div>
+      {MODES.map(mode => {
+        const selected = (mode.value === 'on') === active
+        return <button
+          key={mode.value}
+          type="button"
+          role="menuitemradio"
+          aria-checked={selected}
+          data-testid={mode.value === 'on' ? 'code-pane-mode-developer' : 'code-pane-mode-standard'}
+          disabled={busy}
+          onClick={() => { setOpen(false); if (!selected) onSwitch(mode.value) }}
+          className="flex w-full items-start gap-2 px-3 py-1.5 text-left hover:bg-muted disabled:opacity-50"
+        >
+          <span className="mt-0.5 h-3.5 w-3.5 shrink-0">{selected && <Check className="h-3.5 w-3.5 text-primary" aria-hidden="true" />}</span>
+          <span className="min-w-0">
+            <span className="block text-xs font-medium text-foreground">{mode.label}</span>
+            <span className="block text-[11px] text-muted-foreground">{mode.description}</span>
+          </span>
+        </button>
+      })}
+    </div>}
+  </div>
+}
