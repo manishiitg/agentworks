@@ -2,8 +2,7 @@
 import React, { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, expect, it, vi } from 'vitest'
-import { TeamInviteLine, TeamInvites, TeamInviteProvider } from './TeamInviteRow'
-import { useTeamInviteNotice } from './teamInviteNotice'
+import { TeamInviteLine, TeamInviteProvider } from './TeamInviteRow'
 import { answerTeamInvite, type TeamInvite } from '../../products/work/teamApi'
 import { desktopRequest } from '../../services/desktopConnections'
 import { openSidebarProject } from './SidebarServerGroup'
@@ -17,10 +16,10 @@ vi.mock('../../stores/useAuthStore',()=>({useAuthStore:(select:any)=>select({use
 vi.mock('../../stores/useWorkspaceConnectionStore',()=>({getRawActiveWorkspaceId:()=>ws.id,getWorkspaceScopedStorageKey:(key:string)=>key,useWorkspaceConnectionStore:(select:any)=>select({activeWorkspaceId:ws.id})}))
 Object.assign(globalThis,{IS_REACT_ACT_ENVIRONMENT:true})
 const host=document.createElement('div');document.body.append(host);const root=createRoot(host)
-const invite=(id:string):TeamInvite=>({project_id:id,name:`Team ${id}`,owner_name:'Teammate',connection:'saved',can_add_to_mac:true,notice:{line:`Teammate invited you to Team ${id} · 3 people · 4 agents`,multiple:'{count} Team invites · {names}',joined:`Joined Team ${id} · its own project · available online`,join:'Join',not_now:'Not now',decline:'Decline',join_all:'Join all',review:'Review',open:'Open',connection_required:'Connect the server first.'}})
-const page=(menu=false)=><TeamInviteProvider><main data-app-shell><TeamInviteLine/><input aria-label="Chat draft"/>{menu&&<TeamInvites/>}</main></TeamInviteProvider>
+const invite=(id:string):TeamInvite=>({project_id:id,name:`Team ${id}`,owner_name:'Teammate',connection:'saved',can_add_to_mac:true,notice:{line:`Teammate invited you to Team ${id} · 3 people · 4 agents`,multiple:'{count} Team invites · {names}',joined:`Joined Team ${id} · its own project · available online`,join:'Join',decline:'Decline',join_all:'Join all',review:'Review',open:'Open',connection_required:'Connect the server first.'}})
+const page=()=><TeamInviteProvider><main data-app-shell><TeamInviteLine/><input aria-label="Chat draft"/></main></TeamInviteProvider>
 const click=async(label:string,scope:ParentNode=host)=>{const button=[...scope.querySelectorAll<HTMLButtonElement>('button')].find(b=>b.textContent===label);expect(button).toBeTruthy();await act(async()=>button!.click())}
-afterEach(()=>{act(()=>root.render(null));listed=[];mac=true;person='first';ws.id='local';vi.clearAllMocks();vi.useRealTimers();useTeamInviteNotice.setState({count:0})})
+afterEach(()=>{act(()=>root.render(null));listed=[];mac=true;person='first';ws.id='local';vi.clearAllMocks();vi.useRealTimers()})
 
 // #2849: same line/actions on Mac and web, no modal/inert shell or folder/project picker.
 it('joins into the automatic Mac project, confirms the actual folder and opens only on request',async()=>{
@@ -39,33 +38,18 @@ it('joins into the automatic Mac project, confirms the actual folder and opens o
  await click('Open')
  expect(openSidebarProject).toHaveBeenCalledWith('crew','local-copy')
 })
-it('keeps Not now invites in the menu and badge, and resets notices across identity scopes',async()=>{
- listed=[invite('one')]
- await act(async()=>root.render(page()))
- await click('Not now')
- expect(host.querySelector('[aria-label^="Team invite:"]')).toBeNull()
- expect(useTeamInviteNotice.getState().count).toBe(1)
- await act(async()=>root.render(page(true)))
- expect(host.querySelector('[aria-label="Team invites"]')?.textContent).toContain('Team one')
- await act(async()=>root.render(page()))
- expect(host.textContent).not.toContain('invited you')
- person='second';await act(async()=>root.render(page()))
- expect(host.textContent).toContain('invited you')
- await click('Not now');ws.id='other';await act(async()=>root.render(page()))
- expect(host.textContent).toContain('invited you')
-})
-// #5240: the sidebar showed the same invite with a Not now that did nothing, and nothing could decline it.
-it('shows an invite in one place and declines it on the server',async()=>{
+// #5525: no local-only Not now button; Decline answers on the server and answered state resets across identity scopes.
+it('declines an invite on the server without a Not now button and resets across identity scopes',async()=>{
  mac=false;listed=[invite('one')]
- await act(async()=>root.render(page(true)))
- expect(host.querySelector('[aria-label="Team invites"]')).toBeNull()
- await click('Not now')
- const menu=host.querySelector('[aria-label="Team invites"]')!
- expect(menu.textContent).toContain('Team one')
- expect([...menu.querySelectorAll('button')].some(b=>b.textContent==='Not now')).toBe(false)
- await click('Decline',menu)
+ await act(async()=>root.render(page()))
+ expect([...host.querySelectorAll('button')].some(b=>b.textContent==='Not now')).toBe(false)
+ await click('Decline')
  expect(answerTeamInvite).toHaveBeenCalledExactlyOnceWith(listed[0],false)
  expect(host.textContent).not.toContain('Team one')
+ person='second';await act(async()=>root.render(page()))
+ expect(host.textContent).toContain('invited you')
+ await click('Decline');ws.id='other';await act(async()=>root.render(page()))
+ expect(host.textContent).toContain('invited you')
 })
 it('reviews several invites in place and joins each once on web without declining',async()=>{
  mac=false;listed=[invite('a'),invite('b')]

@@ -8,7 +8,6 @@ type crewTeamInviteNotice struct {
 	Multiple           string `json:"multiple"`
 	Joined             string `json:"joined"`
 	Join               string `json:"join"`
-	NotNow             string `json:"not_now"`
 	Decline            string `json:"decline"`
 	JoinAll            string `json:"join_all"`
 	Review             string `json:"review"`
@@ -35,7 +34,7 @@ func crewTeamInvitePresentation(t crewTeam) crewTeamInviteNotice {
 	return crewTeamInviteNotice{
 		Line:     fmt.Sprintf("%s invited you to %s · %d people · %d agents", shareOwnerLabel(t.OwnerID), t.Name, people, agents),
 		Multiple: "{count} Team invites · {names}", Joined: crewTeamJoinedNotice(t.Name, ""),
-		Join: "Join", NotNow: "Not now", Decline: "Decline", JoinAll: "Join all", Review: "Review", Open: "Open",
+		Join: "Join", Decline: "Decline", JoinAll: "Join all", Review: "Review", Open: "Open",
 		ConnectionRequired: "Connect this Team's server in AgentWorks, then try Join again.",
 		UseProject:         "Use my project", UseProjectTitle: fmt.Sprintf("Link %s to a project on this Mac", t.Name),
 		NoProjects: "No projects of yours on this Mac yet. Use Join instead.", Cancel: "Cancel",

@@ -31,7 +31,6 @@ import type { DesktopConnection, DesktopProject } from '../../services/desktopCo
 import { SidebarProjectRow, openSidebarProject } from './SidebarServerGroup'
 import { macCrewStateText, type CrewLocationFields } from './macCrews'
 import { PinnedCrewOrderMenu } from './PinnedCrewOrderMenu'
-import { TeamInvites } from './TeamInviteRow'
 import { useCrewAgentsStore } from '../chat/AgentCard'
 import { SidebarAgentLayout, SidebarCrewAgents, SidebarHiddenAgents } from './SidebarCrewAgents'
 import { SidebarProjectDashboards } from './SidebarProjectDashboards'
@@ -95,10 +94,7 @@ type ProjectMenuProps = {
 }
 
 export function DesktopConnections({ projects = [], ...props }: ProjectMenuProps) {
-  return <>
-    {!props.directory && <TeamInvites />}
-    <ProjectMenu key={connectedWorkHistoryScope()} {...props} projects={projects} />
-  </>
+  return <ProjectMenu key={connectedWorkHistoryScope()} {...props} projects={projects} />
 }
 
 /** Reuse the same admitted inventory and pin store in both views. */

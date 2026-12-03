@@ -57,9 +57,9 @@ func crewTeamDefaultJoinFolder(name string) (string, error) {
 }
 
 // crewTeamJoinFolderOK: an absolute folder outside the app's private state. It may hold the person's own files when
-// the Team shares named folders (owner, 10 Nov): only those folders, skills/ and the setup file sync, so each must be
-// absent or empty and everything else stays on this Mac, untouched and never uploaded.
-// If the shared folders are not known yet, require a new or empty folder.
+// the Team shares named folders (owner, 10 Nov): only those folders and the setup file sync into this folder (Team
+// skills sync under .agentworks/skills/), so each must be absent or empty and everything else stays on this Mac,
+// untouched and never uploaded. If the shared folders are not known yet, require a new or empty folder.
 func crewTeamJoinFolderOK(folder string, shared *crewTeamFolder) (string, error) {
 	if !filepath.IsAbs(folder) {
 		return "", fmt.Errorf("choose a folder on this Mac")
@@ -89,7 +89,7 @@ func crewTeamJoinFolderOK(folder string, shared *crewTeamFolder) (string, error)
 	if shared == nil || len(shared.Folders) == 0 {
 		return "", fmt.Errorf("the shared folders are not known yet; choose an empty folder so your other files stay untouched")
 	}
-	for _, rel := range append(slices.Clone(shared.Folders), "skills", crewTeamSetupFile) {
+	for _, rel := range append(slices.Clone(shared.Folders), crewTeamSetupFile) {
 		path := filepath.Join(folder, filepath.FromSlash(rel))
 		info, err := os.Lstat(path)
 		if os.IsNotExist(err) {
