@@ -28,15 +28,30 @@ var (
 // Text removes common credential forms, including quoted JSON tool fields,
 // without parsing or changing ordinary prose, ANSI sequences or tool structure.
 func Text(value string) string {
-	value = jsonSecret.ReplaceAllString(value, `${1}"[redacted]"`)
-	hasAssignment := assignmentMarker.MatchString(value)
-	if hasAssignment {
-		value = quotedDouble.ReplaceAllString(value, `${1}"[redacted]"`)
-		value = quotedSingle.ReplaceAllString(value, `${1}'[redacted]'`)
-		value = mcpToken.ReplaceAllString(value, "$1[redacted]")
-		value = sensitiveEnv.ReplaceAllString(value, "$1[redacted]")
+	if value == "" {
+		return value
 	}
-	if bearerMarker.MatchString(value) {
+	hasColon := strings.IndexByte(value, ':') >= 0
+	hasEq := strings.IndexByte(value, '=') >= 0
+	hasAssignment := false
+	if hasColon || hasEq {
+		// Go regexp (?i) uses Unicode simple case folding; only U+017F ('ſ' -> 's')
+		// and U+212A ('K' -> 'k') fold from non-ASCII runes into ASCII letters.
+		hasUnicodeFold := strings.Contains(value, "\u017f") || strings.Contains(value, "\u212a")
+		if hasColon && strings.IndexByte(value, '"') >= 0 && (hasUnicodeFold || hasJSONSecretKeyword(value)) {
+			value = jsonSecret.ReplaceAllString(value, `${1}"[redacted]"`)
+		}
+		if hasUnicodeFold || hasAssignSecretKeyword(value) {
+			hasAssignment = assignmentMarker.MatchString(value)
+		}
+		if hasAssignment {
+			value = quotedDouble.ReplaceAllString(value, `${1}"[redacted]"`)
+			value = quotedSingle.ReplaceAllString(value, `${1}'[redacted]'`)
+			value = mcpToken.ReplaceAllString(value, "$1[redacted]")
+			value = sensitiveEnv.ReplaceAllString(value, "$1[redacted]")
+		}
+	}
+	if containsASCIIFold(value, "bearer") && bearerMarker.MatchString(value) {
 		value = bearerToken.ReplaceAllString(value, "$1[redacted]")
 	}
 	if hasAssignment {
@@ -49,4 +64,49 @@ func Text(value string) string {
 		value = googleAPIKey.ReplaceAllString(value, "AIza[redacted]")
 	}
 	return value
+}
+
+func hasAssignSecretKeyword(s string) bool {
+	return containsASCIIFold(s, "api") ||
+		containsASCIIFold(s, "token") ||
+		containsASCIIFold(s, "secret") ||
+		containsASCIIFold(s, "passw")
+}
+
+func hasJSONSecretKeyword(s string) bool {
+	return hasAssignSecretKeyword(s) ||
+		containsASCIIFold(s, "authorization") ||
+		containsASCIIFold(s, "cookie")
+}
+
+// containsASCIIFold reports whether s contains lowerNeedle (all lowercase ASCII
+// letters 'a'..'z') using zero-allocation ASCII case folding.
+func containsASCIIFold(s, lowerNeedle string) bool {
+	n := len(lowerNeedle)
+	if n == 0 {
+		return true
+	}
+	if len(s) < n {
+		return false
+	}
+	firstLo := lowerNeedle[0]
+	firstHi := firstLo - ('a' - 'A')
+	limit := len(s) - n
+	for i := 0; i <= limit; i++ {
+		c := s[i]
+		if c != firstLo && c != firstHi {
+			continue
+		}
+		match := true
+		for j := 1; j < n; j++ {
+			if (s[i+j] | 0x20) != lowerNeedle[j] {
+				match = false
+				break
+			}
+		}
+		if match {
+			return true
+		}
+	}
+	return false
 }

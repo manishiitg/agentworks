@@ -9,6 +9,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/accesstokens"
 )
 
 var agentWakeLastSlowScanLog atomic.Int64
@@ -46,29 +48,85 @@ func agentWakeReceiver(ctx context.Context, live *UserClaims, a namedMessageAgen
 	return agentWakeReceiverIn(ctx, live, a, nil)
 }
 
-// wakeConnectionLookups keeps one scan's sign-in lookups: a login's attached chats share its connection, so a scan
-// over thousands of names reads each connection once instead of once per name (one open of the sign-in store and two
-// queries each). It lives for one scan only, so a sign-out or revoked grant still ends the next scan.
-type wakeConnectionLookups map[string]wakeConnectionLookup
+// wakeConnectionLookups keeps one scan's sign-in lookups (#5327). Because each attached agent gets its
+// own child OAuth family, a scan over thousands of names previously ran 4 SQLite queries + a user-directory
+// read per connection. Preloading the user's live families and active PATs once per scan cuts thousands of
+// queries down to 2-3 while keeping single-scan scope so revocations and sign-outs still take effect immediately.
+type wakeConnectionLookups struct {
+	byID           map[string]wakeConnectionLookup
+	oauthPreloaded bool
+	patPreloaded   bool
+	checked        map[string]struct{}
+}
 
 type wakeConnectionLookup struct {
 	claims *UserClaims
 	err    error
 }
 
-func (m wakeConnectionLookups) claims(ctx context.Context, id string) (*UserClaims, error) {
+func preloadWakeConnectionLookups(ctx context.Context, userID string, needOAuth, needPAT bool) *wakeConnectionLookups {
+	m := &wakeConnectionLookups{
+		byID:    map[string]wakeConnectionLookup{},
+		checked: map[string]struct{}{},
+	}
+	if !needOAuth && !needPAT {
+		return m
+	}
+	var dir *userDirectory
+	if IsMultiUserMode() {
+		loaded, err := loadUserDirectory()
+		if err != nil {
+			return m
+		}
+		dir = loaded
+	}
+	if needOAuth {
+		if store, err := openMCPOAuthStore(); err == nil {
+			defer store.Close()
+			if grants, err := store.LiveFamiliesForUser(ctx, userID, dir); err == nil {
+				for familyID, grant := range grants {
+					c, cerr := accessTokenClaimsWithDirectory(mcpOAuthTokenForGrant(grant), dir)
+					m.byID["oauth-"+familyID] = wakeConnectionLookup{claims: c, err: cerr}
+				}
+				m.oauthPreloaded = true
+			}
+		}
+	}
+	if needPAT {
+		if store, err := openAccessTokens(); err == nil {
+			defer store.Close()
+			if tokens, err := store.ActiveForUser(ctx, userID, time.Now()); err == nil {
+				for _, tok := range tokens {
+					c, cerr := accessTokenClaimsWithDirectory(tok, dir)
+					m.byID[tok.ID] = wakeConnectionLookup{claims: c, err: cerr}
+				}
+				m.patPreloaded = true
+			}
+		}
+	}
+	return m
+}
+
+func (m *wakeConnectionLookups) claims(ctx context.Context, id string) (*UserClaims, error) {
 	if m == nil {
 		return agentMessageConnectionClaims(ctx, id)
 	}
-	if got, ok := m[id]; ok {
+	m.checked[id] = struct{}{}
+	if got, ok := m.byID[id]; ok {
 		return got.claims, got.err
 	}
+	if strings.HasPrefix(id, "oauth-") && m.oauthPreloaded {
+		return nil, errAgentLoginUnavailable
+	}
+	if !strings.HasPrefix(id, "oauth-") && m.patPreloaded {
+		return nil, accesstokens.ErrInvalid
+	}
 	c, err := agentMessageConnectionClaims(ctx, id)
-	m[id] = wakeConnectionLookup{claims: c, err: err}
+	m.byID[id] = wakeConnectionLookup{claims: c, err: err}
 	return c, err
 }
 
-func agentWakeReceiverIn(ctx context.Context, live *UserClaims, a namedMessageAgent, lookups wakeConnectionLookups) *UserClaims {
+func agentWakeReceiverIn(ctx context.Context, live *UserClaims, a namedMessageAgent, lookups *wakeConnectionLookups) *UserClaims {
 	if a.UserID != live.UserID {
 		return nil
 	}
@@ -174,7 +232,32 @@ func (api *StreamingAPI) handleAgentWakeEvents(w http.ResponseWriter, r *http.Re
 		if err != nil {
 			return
 		}
-		lookups := wakeConnectionLookups{}
+		needOAuth, needPAT := false, false
+		if live.AccessToken != nil {
+			for _, a := range store.Agents {
+				if a.UserID != live.UserID {
+					continue
+				}
+				if a.Attachment != nil && a.Attachment.DeliveryRoute != appAgentDeliveryRoute {
+					if strings.HasPrefix(a.Attachment.ConnectionID, "oauth-") {
+						needOAuth = true
+					} else if a.Attachment.ConnectionID != "" {
+						needPAT = true
+					}
+				} else if a.Attachment == nil {
+					for _, id := range a.Connections {
+						if strings.HasPrefix(id, "oauth-") {
+							needOAuth = true
+							break
+						}
+					}
+				}
+				if needOAuth && needPAT {
+					break
+				}
+			}
+		}
+		lookups := preloadWakeConnectionLookups(r.Context(), live.UserID, needOAuth, needPAT)
 		if connection, e := appAgentLoginID(live); e == nil {
 			current := map[string]bool{}
 			for _, a := range store.Agents {
@@ -214,6 +297,7 @@ func (api *StreamingAPI) handleAgentWakeEvents(w http.ResponseWriter, r *http.Re
 			// A helper's wake stream reaches its attached Claude Code / Codex desktop chats now: list them as
 			// reachable ("Wakes now") instead of Offline while this stream is open (#5194).
 			current := map[string]bool{}
+			freshLogs := make([]namedMessageAgent, 0)
 			for _, a := range store.Agents {
 				if a.UserID != live.UserID || a.Hosted != nil || a.Attachment == nil || !agentWakeStreamRoute(a.Attachment.DeliveryRoute) || agentWakeReceiverIn(r.Context(), live, a, lookups) == nil {
 					continue
@@ -224,25 +308,30 @@ func (api *StreamingAPI) handleAgentWakeEvents(w http.ResponseWriter, r *http.Re
 				if fresh {
 					stream = &agentLiveStream{attachmentID: a.Attachment.ID}
 					wakePresence[a.ID] = stream
+					freshLogs = append(freshLogs, a)
 				}
-				// Re-claim each scan: another helper's stream for the same login may have closed and removed it.
-				agentLiveEvents.Lock()
-				agentLiveEvents.wakeable[a.ID] = stream
-				agentLiveEvents.Unlock()
-				if fresh {
-					logOnChange("presence_started|"+a.ID, "[AGENTBRIDGE] event=presence_started agent=%s attachment=%s route=%s reason=wake_stream", a.ID, a.Attachment.ID, a.Attachment.DeliveryRoute)
-				}
+			}
+			// Re-claim each scan and prune departed entries under a single mutex acquisition.
+			ended := make([]string, 0)
+			agentLiveEvents.Lock()
+			for id := range current {
+				agentLiveEvents.wakeable[id] = wakePresence[id]
 			}
 			for id, stream := range wakePresence {
 				if !current[id] {
-					agentLiveEvents.Lock()
 					if agentLiveEvents.wakeable[id] == stream {
 						delete(agentLiveEvents.wakeable, id)
 					}
-					agentLiveEvents.Unlock()
 					delete(wakePresence, id)
-					log.Printf("[AGENTBRIDGE] event=presence_ended agent=%s reason=not_wakeable", id)
+					ended = append(ended, id)
 				}
+			}
+			agentLiveEvents.Unlock()
+			for _, a := range freshLogs {
+				logOnChange("presence_started|"+a.ID, "[AGENTBRIDGE] event=presence_started agent=%s attachment=%s route=%s reason=wake_stream", a.ID, a.Attachment.ID, a.Attachment.DeliveryRoute)
+			}
+			for _, id := range ended {
+				log.Printf("[AGENTBRIDGE] event=presence_ended agent=%s reason=not_wakeable", id)
 			}
 		}
 		agents := map[string]namedMessageAgent{}
@@ -332,7 +421,7 @@ func (api *StreamingAPI) handleAgentWakeEvents(w http.ResponseWriter, r *http.Re
 			log.Printf("[AGENT_WAKE] agent=%s attachment=%s sequence=%d", id, attachment, sequence)
 		}
 		if time.Since(scanStarted) >= 250*time.Millisecond && agentWakeShouldLogSlowScan(time.Now()) {
-			log.Printf("[AGENT_WAKE] event=slow_scan agents=%d conversations=%d connections=%d elapsed=%s", len(agents), len(store.Conversations), len(lookups), time.Since(scanStarted))
+			log.Printf("[AGENT_WAKE] event=slow_scan agents=%d conversations=%d connections=%d elapsed=%s", len(agents), len(store.Conversations), len(lookups.checked), time.Since(scanStarted))
 		}
 		select {
 		case <-r.Context().Done():
