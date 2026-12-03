@@ -7,8 +7,20 @@ import (
 	"log"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"time"
 )
+
+var agentWakeLastSlowScanLog atomic.Int64
+
+func agentWakeShouldLogSlowScan(now time.Time) bool {
+	unix := now.UnixNano()
+	prev := agentWakeLastSlowScanLog.Load()
+	if prev != 0 && unix-prev < int64(time.Minute) {
+		return false
+	}
+	return agentWakeLastSlowScanLog.CompareAndSwap(prev, unix)
+}
 
 // One login-level metadata stream lets a helper wake saved dormant chats without
 // keeping a socket per dormant name. Bodies still require the exact attachment.
@@ -150,7 +162,6 @@ func (api *StreamingAPI) handleAgentWakeEvents(w http.ResponseWriter, r *http.Re
 	heartbeat := time.NewTicker(10 * time.Second)
 	defer heartbeat.Stop()
 	sent := map[string]int{}
-	lastScanLog := time.Now()
 	for {
 		changed := agentLiveChanged()
 		scanStarted := time.Now()
@@ -219,7 +230,7 @@ func (api *StreamingAPI) handleAgentWakeEvents(w http.ResponseWriter, r *http.Re
 				agentLiveEvents.wakeable[a.ID] = stream
 				agentLiveEvents.Unlock()
 				if fresh {
-					log.Printf("[AGENTBRIDGE] event=presence_started agent=%s attachment=%s route=%s reason=wake_stream", a.ID, a.Attachment.ID, a.Attachment.DeliveryRoute)
+					logOnChange("presence_started|"+a.ID, "[AGENTBRIDGE] event=presence_started agent=%s attachment=%s route=%s reason=wake_stream", a.ID, a.Attachment.ID, a.Attachment.DeliveryRoute)
 				}
 			}
 			for id, stream := range wakePresence {
@@ -320,9 +331,8 @@ func (api *StreamingAPI) handleAgentWakeEvents(w http.ResponseWriter, r *http.Re
 			sent[key] = sequence
 			log.Printf("[AGENT_WAKE] agent=%s attachment=%s sequence=%d", id, attachment, sequence)
 		}
-		if time.Since(scanStarted) >= 250*time.Millisecond && time.Since(lastScanLog) >= time.Minute {
+		if time.Since(scanStarted) >= 250*time.Millisecond && agentWakeShouldLogSlowScan(time.Now()) {
 			log.Printf("[AGENT_WAKE] event=slow_scan agents=%d conversations=%d connections=%d elapsed=%s", len(agents), len(store.Conversations), len(lookups), time.Since(scanStarted))
-			lastScanLog = time.Now()
 		}
 		select {
 		case <-r.Context().Done():

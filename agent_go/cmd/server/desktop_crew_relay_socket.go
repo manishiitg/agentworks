@@ -308,7 +308,7 @@ func (api *StreamingAPI) desktopCrewRelaySession(ctx context.Context, connection
 		// This Mac's decision lines and screen errors, sent to this server every few seconds (desktop_client_log.go).
 		logs := time.NewTicker(10 * time.Second)
 		defer logs.Stop()
-		var logSeq uint64
+		logSeq := desktopClientLogSeq(connectionID)
 		turns, stopTurns := api.runtimeCoordinator.WatchTurns()
 		defer stopTurns()
 		current := func() map[string]string {
@@ -331,9 +331,12 @@ func (api *StreamingAPI) desktopCrewRelaySession(ctx context.Context, connection
 			case <-turns.Wake():
 				busy.changed(session, turns.Take(), current)
 			case <-logs.C:
-				var lines []string
-				if lines, logSeq = desktopClientLogsFor(connectionID, logSeq); len(lines) > 0 {
-					_ = send(crewRelayMessage{Type: "log", Logs: lines})
+				lines, next := desktopClientLogsFor(connectionID, logSeq)
+				if len(lines) == 0 || send(crewRelayMessage{Type: "log", Logs: lines}) == nil {
+					if next > logSeq {
+						logSeq = next
+						desktopClientLogMarkSent(connectionID, next)
+					}
 				}
 			case <-heartbeat.C:
 				busy.refresh(session, current(), "heartbeat")

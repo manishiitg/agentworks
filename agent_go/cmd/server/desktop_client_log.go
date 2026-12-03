@@ -41,7 +41,30 @@ var desktopClientLogs = struct {
 	seq     uint64
 	entries []desktopClientLogEntry
 	recent  map[string]time.Time
-}{recent: map[string]time.Time{}}
+	sentSeq map[string]uint64
+}{recent: map[string]time.Time{}, sentSeq: map[string]uint64{}}
+
+// desktopClientLogSeq returns the last sequence acknowledged as sent to connection, so reconnecting after a server
+// restart does not replay the entire 500-line ring buffer into [MAC_LOG].
+func desktopClientLogSeq(connection string) uint64 {
+	l := &desktopClientLogs
+	l.Lock()
+	defer l.Unlock()
+	return l.sentSeq[connection]
+}
+
+// desktopClientLogMarkSent records that connection accepted all log entries up through seq.
+func desktopClientLogMarkSent(connection string, seq uint64) {
+	if connection == "" || seq == 0 {
+		return
+	}
+	l := &desktopClientLogs
+	l.Lock()
+	defer l.Unlock()
+	if seq > l.sentSeq[connection] {
+		l.sentSeq[connection] = seq
+	}
+}
 
 // desktopClientLogWanted keeps decision lines only: refusals, events and errors, never request lines.
 func desktopClientLogWanted(line string) bool {
