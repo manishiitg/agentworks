@@ -229,7 +229,7 @@ export const ChatTurnRail = memo(function ChatTurnRail({
 
         <div
           ref={listRef}
-          className={`no-scrollbar flex flex-col items-end gap-1.5 overflow-y-auto overflow-x-visible py-2 pl-0.5 pr-0.5 ${scrollableCluster ? '[mask-image:linear-gradient(to_bottom,transparent,black_12px,black_calc(100%-12px),transparent)]' : ''}`}
+          className={`no-scrollbar flex flex-col items-end gap-1.5 overflow-y-auto overflow-x-visible py-2 ${scrollableCluster ? '[mask-image:linear-gradient(to_bottom,transparent,black_12px,black_calc(100%-12px),transparent)]' : ''}`}
         >
           {turns.map((turn, index) => {
             const isVisible = visibleTurns.has(index)
@@ -265,7 +265,7 @@ export const ChatTurnRail = memo(function ChatTurnRail({
                 onBlur={scheduleClose}
                 onKeyDown={event => handleTickKeyDown(event, index)}
                 onClick={() => handleJump(turn)}
-                className="group flex w-5 shrink-0 items-center justify-end rounded-sm py-[2px] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary"
+                className="group flex w-5 shrink-0 items-center justify-end rounded-sm py-[2px] pr-1 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary"
               >
                 <span
                   className={`block rounded-full transition-[width,background-color] duration-150 ease-out ${isHovered ? 'h-[2.5px]' : 'h-[2px]'} ${barColorClass}`}
