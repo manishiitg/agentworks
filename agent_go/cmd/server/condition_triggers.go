@@ -309,9 +309,9 @@ func (c *conditionService) pauseNotification(ctx context.Context, job productSch
 	}
 	ctx = conditionContext(ctx, job)
 	key := job.ProjectID
-	if job.Schedule.Condition != nil && job.Schedule.Condition.GitHubPR != nil {
-		cfg := job.Schedule.Condition.GitHubPR
-		if err := githubWatchChatCurrent(ctx, job, cfg); err != nil {
+	if job.Schedule.Condition != nil && job.Schedule.Condition.Native() {
+		chatKey, session, _ := job.Schedule.Condition.BoundChat()
+		if err := nativeWatchChatCurrent(ctx, job, chatKey, session); err != nil {
 			return
 		}
 		profile, err := c.s.registry.Resolve(crewProfileID, 0, job.UserID)
@@ -319,7 +319,7 @@ func (c *conditionService) pauseNotification(ctx context.Context, job productSch
 			return
 		}
 		job.Profile = profile
-		key = cfg.ChatKey
+		key = chatKey
 	}
 	binding, err := resolveProductConversationBinding(ctx, job.UserID, job.Profile, key)
 	if err != nil {
@@ -355,6 +355,9 @@ func (c *conditionService) runScript(ctx context.Context, cfg conditiontrigger.C
 	}
 	if cfg.GitHubPR != nil {
 		return c.runGitHubPR(ctx, job, cfg, state)
+	}
+	if cfg.SlackThread != nil {
+		return c.runSlackThread(ctx, job, cfg, state)
 	}
 	root := conditionScriptRoot(job)
 	source, found, err := c.s.readFile(ctx, path.Join(root, cfg.Script))
@@ -490,7 +493,7 @@ func (c *conditionService) drain(ctx context.Context, job productScheduleJob) {
 			scheduleLogf("[CONDITION] %s dispatch: %v", job.ID(), err)
 		}
 	}
-	if job.Schedule.Condition.Once || job.Schedule.Condition.GitHubPR != nil {
+	if job.Schedule.Condition.Once || job.Schedule.Condition.Native() {
 		l, err := c.engine.Read(ctx, conditionKey(job))
 		if err == nil && (!l.OnceCompletedAt.IsZero() || !l.CompletedAt.IsZero()) {
 			// SetEnabled switches a Crew watcher off where its on/off lives (the
@@ -549,7 +552,7 @@ func (c *conditionService) dispatch(ctx context.Context, cfg conditiontrigger.Co
 		// The person paused the Project tasks lead: keep the event and deliver it on resume.
 		return "", conditiontrigger.ErrPaused
 	}
-	if cfg.GitHubPR == nil && (chatID == "" || chatID == codeChatMainName) {
+	if !cfg.Native() && (chatID == "" || chatID == codeChatMainName) {
 		return "", conditiontrigger.PermanentError{Err: errors.New("choose an existing agent for this Watcher")}
 	}
 	chatKey := job.ProjectID
@@ -560,10 +563,11 @@ func (c *conditionService) dispatch(ctx context.Context, cfg conditiontrigger.Co
 		sum := sha256.Sum256([]byte(job.ID() + "|" + key))
 		chatID = hex.EncodeToString(sum[:4])
 	}
-	if cfg.GitHubPR != nil {
-		chatKey = cfg.GitHubPR.ChatKey
+	boundKey, boundSession, native := cfg.BoundChat()
+	if native {
+		chatKey = boundKey
 		if !projectChatExists(ctx, job.UserID, job.Profile.ID, job.ProjectID, chatKey) {
-			return "", conditiontrigger.PermanentError{Err: errors.New("the original PR Watcher agent was removed")}
+			return "", conditiontrigger.PermanentError{Err: errors.New("the original Watcher agent was removed")}
 		}
 	} else {
 		chatKey += codeChatSideMarker + chatID
@@ -581,8 +585,8 @@ func (c *conditionService) dispatch(ctx context.Context, cfg conditiontrigger.Co
 	if err != nil {
 		return "", err
 	}
-	if cfg.GitHubPR != nil && conversation.SessionID != cfg.GitHubPR.SessionID {
-		return "", conditiontrigger.PermanentError{Err: errors.New("the original PR watcher chat was replaced")}
+	if native && conversation.SessionID != boundSession {
+		return "", conditiontrigger.PermanentError{Err: errors.New("the original Watcher chat was replaced")}
 	}
 	if newTab {
 		_ = RenameChatHistorySession(job.UserID, conversation.SessionID, job.WorkspacePath, newWatcherChatName(job.Schedule.Name, ev.ID))

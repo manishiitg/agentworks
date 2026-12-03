@@ -12,6 +12,8 @@ import { EditMessageButton, EditResendEditor, MessageEditContext, type MessageEd
 import { replyFileChangesByMessage, replyPullRequestsByMessage, replyReviewOutcomeByMessage } from '../utils/replyFileChanges'
 import { ReplyReviewOutcome } from './chat/ReplyReviewOutcome'
 import { ReplyLinkedPullRequests } from './chat/ReplyLinkedPullRequests'
+import { ReplySlackWaits, useSessionSlackWaits } from './chat/ReplySlackWaits'
+import { slackWaitsByReply } from '../utils/slackWaits'
 import { TranscriptFind } from './chat/TranscriptFind'
 import { ChatTurnRail } from './chat/ChatTurnRail'
 import {
@@ -1631,6 +1633,10 @@ const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { re
   const fileChanges = useMemo(() => replyFileChangesByMessage(events ?? [], replyIds), [events, replyIds])
   const linkedPullRequests = useMemo(() => replyPullRequestsByMessage(events ?? [], replyIds), [events, replyIds])
   const reviewOutcomes = useMemo(() => replyReviewOutcomeByMessage(events ?? [], replyIds), [events, replyIds])
+  // Slack messages this chat sent, with their reply waits (#5550), under the reply that followed each send.
+  const slackSessionId = terminal?.session_id || ''
+  const { waits: slackWaits, refresh: refreshSlackWaits } = useSessionSlackWaits(slackSessionId)
+  const slackWaitRows = useMemo(() => slackWaitsByReply(items.flatMap(item => item.kind === 'event' && isAgentResponseEvent(item.event) && item.event.id ? [{ id: item.event.id, timestamp: item.event.timestamp, session_id: item.event.session_id }] : []), slackWaits, slackSessionId), [items, slackWaits, slackSessionId])
   // Retry belongs to the latest human turn, never an older failed message
   // after the user has continued the conversation.
   const retryItem = useMemo(() => [...items].reverse().find(item =>
@@ -2091,7 +2097,8 @@ const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { re
           const changeRef = origins.map(id => fileChanges.get(id)).find(Boolean)
           const linkedPRs = origins.map(id => linkedPullRequests.get(id)).find(Boolean)
           const reviewOutcome = origins.map(id => reviewOutcomes.get(id)).find(Boolean)
-          const displayedBody = <SearchMatchContext.Provider value={match}>{body}{changeRef && <ReplyFileChanges reference={changeRef} />}{linkedPRs && item.kind === 'event' && <ReplyLinkedPullRequests pullRequests={linkedPRs} sessionId={item.event.session_id || terminal?.session_id || ''} cardGroups={changeRef?.summary?.groups} />}{reviewOutcome && <ReplyReviewOutcome outcome={reviewOutcome} />}</SearchMatchContext.Provider>
+          const slackWaitsHere = item.kind === 'event' && item.event.id ? slackWaitRows.get(item.event.id) : undefined
+          const displayedBody = <SearchMatchContext.Provider value={match}>{body}{changeRef && <ReplyFileChanges reference={changeRef} />}{linkedPRs && item.kind === 'event' && <ReplyLinkedPullRequests pullRequests={linkedPRs} sessionId={item.event.session_id || terminal?.session_id || ''} cardGroups={changeRef?.summary?.groups} />}{slackWaitsHere && <ReplySlackWaits waits={slackWaitsHere} sessionId={slackSessionId} onChange={refreshSlackWaits} />}{reviewOutcome && <ReplyReviewOutcome outcome={reviewOutcome} />}</SearchMatchContext.Provider>
           const matchStyle = match
             ? 'ring-1 ring-inset ring-yellow-400/70 bg-yellow-400/5'
             : railJumpKey === item.key
