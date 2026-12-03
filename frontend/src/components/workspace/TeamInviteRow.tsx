@@ -76,7 +76,7 @@ export function TeamInviteLine(){
  if(!state)return null
  const {waiting,busy,joined}=state
  const copy=waiting[0]?.notice
- return <div className="shrink-0 text-xs" aria-label="Team invitation notices">
+ return <div className="relative z-40 shrink-0 text-xs" aria-label="Team invitation notices">
   {joined&&<div role="status" className="flex min-w-0 items-center gap-2 border-b border-border px-3 py-1.5"><span aria-hidden="true" className="text-emerald-500">✓</span><span className="min-w-0 flex-1 truncate" title={joined.line}>{joined.line}</span><button type="button" className="shrink-0 text-primary" onClick={()=>{if(window.electronAPI?.openDesktopConnection&&joined.connection!==getRawActiveWorkspaceId())void window.electronAPI.openDesktopConnection(joined.connection,productRoutePath({surface:'work',id:joined.project}));else openSidebarProject('crew',joined.project)}}>{joined.invite.notice?.open}</button></div>}
   {waiting.length===1?<TeamInviteRow invite={waiting[0]}/>:waiting.length>1?<>
    <div className="flex min-w-0 items-center gap-2 border-b border-border px-3 py-1.5"><span className="min-w-0 flex-1 truncate" title={waiting.map(i=>i.name).join(', ')}>{copy?.multiple.replace('{count}',String(waiting.length)).replace('{names}',waiting.map(i=>i.name).join(', '))}</span><button type="button" disabled={busy} onClick={()=>void state.joinAll()} className="shrink-0 rounded bg-primary px-2 py-0.5 text-primary-foreground disabled:opacity-50">{copy?.join_all}</button><button type="button" aria-expanded={review} onClick={()=>setReview(value=>!value)} className="shrink-0 text-muted-foreground">{copy?.review}</button></div>
@@ -89,11 +89,19 @@ export function TeamInviteLine(){
 export function TeamInvites(){
  const state=useContext(TeamInvitesContext)
  const later=state?state.invites.filter(invite=>!state.waiting.includes(invite)):[]
- return later.length?<section aria-label="Team invites" className="shrink-0 px-2 pb-2"><h3 className="px-3 text-xs text-muted-foreground">Invites</h3>{later.map(invite=><TeamInviteRow key={inviteKey(invite)} invite={invite} later/>)}</section>:null
+ return later.length?<section aria-label="Team invites" className="relative z-30 shrink-0 px-2 pb-2"><h3 className="px-3 text-xs text-muted-foreground">Invites</h3>{later.map(invite=><TeamInviteRow key={inviteKey(invite)} invite={invite} later/>)}</section>:null
 }
 export function TeamInviteRow({invite,later=false}:{invite:TeamInvite;later?:boolean}){
  const state=useContext(TeamInvitesContext)
  const [list,setList]=useState<TeamJoinProject[]>(),[chosen,setChosen]=useState<TeamJoinProject>(),[listError,setListError]=useState('')
+ const rowRef=useRef<HTMLDivElement>(null)
+ useEffect(()=>{
+  if(!list||chosen)return
+  const onPointer=(e:MouseEvent)=>{if(rowRef.current&&!rowRef.current.contains(e.target as Node))setList(undefined)}
+  const onKey=(e:KeyboardEvent)=>{if(e.key==='Escape')setList(undefined)}
+  document.addEventListener('mousedown',onPointer);document.addEventListener('keydown',onKey)
+  return()=>{document.removeEventListener('mousedown',onPointer);document.removeEventListener('keydown',onKey)}
+ },[list,chosen])
  if(!state)return null
  const mac=hasDesktopConnections()&&invite.can_add_to_mac===true&&!!invite.notice?.use_project
  const openList=async()=>{
@@ -102,14 +110,14 @@ export function TeamInviteRow({invite,later=false}:{invite:TeamInvite;later?:boo
   try{setList(await state.projects(invite))}catch(cause){setListError(cause instanceof Error?cause.message:'Could not list your projects.')}
  }
  return <>
- <div role="group" aria-label={`Team invite: ${invite.name}`} className="relative flex min-w-0 items-center gap-2 border-b border-border px-3 py-1.5 text-xs">
+ <div ref={rowRef} role="group" aria-label={`Team invite: ${invite.name}`} className="relative flex min-w-0 items-center gap-2 border-b border-border px-3 py-1.5 text-xs">
   <Avatar {...invite} name={invite.owner_name} connection={invite.connection} className="h-4 w-4 shrink-0 text-[8px]"/>
   <span className="min-w-0 flex-1 truncate" title={invite.notice?.line}>{invite.notice?.line}</span>
   <button type="button" disabled={state.busy} onClick={()=>void state.join(invite)} className="shrink-0 rounded bg-primary px-2 py-0.5 text-primary-foreground disabled:opacity-50">{invite.notice?.join}</button>
   {mac&&<button type="button" disabled={state.busy} aria-expanded={!!list} onClick={()=>void openList()} className="shrink-0 text-primary disabled:opacity-50">{invite.notice?.use_project} ▾</button>}
   {!later&&<button type="button" disabled={state.busy} onClick={()=>state.notNow(invite)} className="shrink-0 text-muted-foreground">{invite.notice?.not_now}</button>}
   <button type="button" disabled={state.busy} onClick={()=>void state.decline(invite)} className="shrink-0 text-muted-foreground hover:text-destructive">{invite.notice?.decline}</button>
-  {list&&!chosen&&<div role="menu" aria-label={invite.notice?.use_project_title} className="absolute right-3 top-full z-20 mt-1 w-80 rounded-md border border-border bg-popover p-1 shadow-lg">
+  {list&&!chosen&&<div role="menu" aria-label={invite.notice?.use_project_title} className={later?'absolute left-0 right-0 top-full z-50 mt-1 max-h-60 overflow-y-auto rounded-md border border-border bg-popover p-1 shadow-lg':'absolute right-3 top-full z-50 mt-1 max-h-72 w-80 max-w-[calc(100vw-1.5rem)] overflow-y-auto rounded-md border border-border bg-popover p-1 shadow-lg'}>
    <p className="px-2 py-1 text-[11px] text-muted-foreground">{invite.notice?.use_project_title}</p>
    {list.length===0&&<p className="px-2 py-1 text-muted-foreground">{invite.notice?.no_projects}</p>}
    {list.map(p=><button key={p.project_id} type="button" role="menuitem" disabled={!p.can_join} onClick={()=>setChosen(p)} className="flex w-full flex-col items-start rounded px-2 py-1 text-left hover:bg-accent disabled:opacity-50 disabled:hover:bg-transparent"><span>{p.name}</span><span className="text-[11px] text-muted-foreground">{p.can_join?p.folder:p.reason}</span></button>)}
