@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/gorilla/mux"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 	"github.com/manishiitg/multi-llm-provider-go/pkg/adapters/agycli"
 )
 
@@ -63,14 +64,7 @@ var (
 
 // providerAccountStatus is what a status check may return: a state, and the
 // account identity when the CLI reports one. Never a credential.
-type providerAccountStatus struct {
-	// State is signed_in, signed_out, key_rejected or unknown.
-	State     string    `json:"state"`
-	Identity  string    `json:"identity,omitempty"`
-	Detail    string    `json:"detail,omitempty"`
-	Verified  bool      `json:"verified"`
-	CheckedAt time.Time `json:"checked_at"`
-}
+type providerAccountStatus = apicontract.ProviderAccountStatus
 
 // providerAccountTarget is the environment an action on one account runs
 // with.
@@ -521,12 +515,12 @@ func (api *StreamingAPI) handleProviderAccountSignOut(w http.ResponseWriter, r *
 		rememberProviderAccountStatus(target.ID, status)
 		log.Printf("[PROVIDER_ACCOUNT] event=company_disconnect provider=%s person=%s cli_signout=%t mac_app_stopped=%t key_cleared=%t env_managed=%t sessions_closed=%d",
 			target.Provider, caller, cliSignedOut, macAppStopped, keyCleared, envManaged, closed)
-		_ = json.NewEncoder(w).Encode(map[string]interface{}{
-			"signed_out":      true,
-			"mac_app_stopped": macAppStopped,
-			"key_cleared":     keyCleared,
-			"env_managed":     envManaged,
-			"status":          status,
+		_ = json.NewEncoder(w).Encode(apicontract.SignOutAccountResult{
+			SignedOut:     true,
+			MacAppStopped: macAppStopped,
+			KeyCleared:    keyCleared,
+			EnvManaged:    envManaged,
+			Status:        &status,
 		})
 		return
 	}
@@ -539,7 +533,7 @@ func (api *StreamingAPI) handleProviderAccountSignOut(w http.ResponseWriter, r *
 		log.Printf("[SERVER_LOGIN] %s signed out %s's own %s login (account %s, stopped %d session(s))", caller, target.Record.OwnerUserID, target.Provider, target.ID, closed)
 		status := serverLoginStatus(*target.Record)
 		rememberProviderAccountStatus(target.ID, status)
-		_ = json.NewEncoder(w).Encode(map[string]interface{}{"signed_out": true, "status": status})
+		_ = json.NewEncoder(w).Encode(apicontract.SignOutAccountResult{SignedOut: true, Status: &status})
 		return
 	}
 	if target.Record != nil && target.Record.AuthMethod != "cli_login" {
@@ -570,7 +564,7 @@ func (api *StreamingAPI) handleProviderAccountSignOut(w http.ResponseWriter, r *
 	}
 	status := checkProviderAccountStatus(r.Context(), target, false)
 	rememberProviderAccountStatus(target.ID, status)
-	_ = json.NewEncoder(w).Encode(map[string]interface{}{"signed_out": true, "status": status})
+	_ = json.NewEncoder(w).Encode(apicontract.SignOutAccountResult{SignedOut: true, Status: &status})
 }
 
 func clearStoredProviderKey(stored *StoredProviderKeys, provider string) bool {

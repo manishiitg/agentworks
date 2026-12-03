@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/gorilla/mux"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 )
 
 // "Bring your own model key" (PLAT-717): a person adds a key for a model
@@ -173,12 +174,7 @@ func byokRequest(ctx context.Context, service byokService, method, target, key s
 }
 
 // byokCheck is the plain-words result of a key or model check.
-type byokCheck struct {
-	// State is ok, rejected, rate_limited or error.
-	State    string `json:"state"`
-	Detail   string `json:"detail,omitempty"`
-	Identity string `json:"identity,omitempty"`
-}
+type byokCheck = apicontract.ByokCheck
 
 // byokErrorText is the provider's own error message, without anything that
 // looks like a key.
@@ -296,16 +292,7 @@ func checkByokKey(ctx context.Context, service byokService, key string) byokChec
 
 // byokModel is one model of a service as the setup screens and the chat
 // picker show it. ModelID is the Pi id ("<service>/<model>").
-type byokModel struct {
-	ModelID       string  `json:"model_id"`
-	ModelName     string  `json:"model_name"`
-	IsFree        bool    `json:"is_free,omitempty"`
-	SupportsTools *bool   `json:"supports_tools,omitempty"`
-	ContextWindow int     `json:"context_window,omitempty"`
-	CostInput     float64 `json:"cost_input,omitempty"`
-	CostOutput    float64 `json:"cost_output,omitempty"`
-	Recommended   bool    `json:"recommended,omitempty"`
-}
+type byokModel = apicontract.ByokModel
 
 var byokCatalogCache = struct {
 	sync.Mutex

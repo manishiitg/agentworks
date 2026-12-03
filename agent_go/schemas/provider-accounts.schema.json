@@ -1,0 +1,1056 @@
+{
+  "$defs": {
+    "AccountLimitSnapshot": {
+      "additionalProperties": false,
+      "properties": {
+        "checked_at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "source": {
+          "enum": [
+            "probe",
+            "event"
+          ],
+          "type": "string"
+        },
+        "windows": {
+          "items": {
+            "$ref": "#/$defs/AccountLimitWindow"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "windows",
+        "checked_at",
+        "source"
+      ],
+      "type": "object"
+    },
+    "AccountLimitWindow": {
+      "additionalProperties": false,
+      "properties": {
+        "label": {
+          "type": "string"
+        },
+        "resets_at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "used_percent": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "label",
+        "used_percent"
+      ],
+      "type": "object"
+    },
+    "AccountLimitsView": {
+      "additionalProperties": false,
+      "properties": {
+        "accent_color": {
+          "type": "string"
+        },
+        "account_id": {
+          "type": "string"
+        },
+        "billing": {
+          "enum": [
+            "api_key",
+            "subscription"
+          ],
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "owner": {
+          "type": "string"
+        },
+        "paused": {
+          "type": "boolean"
+        },
+        "provider": {
+          "type": "string"
+        },
+        "shared_server": {
+          "type": "boolean"
+        },
+        "sign_in": {
+          "$ref": "#/$defs/AccountSignIn"
+        },
+        "snapshot": {
+          "$ref": "#/$defs/AccountLimitSnapshot"
+        },
+        "spend": {
+          "$ref": "#/$defs/AccountSpend"
+        },
+        "status": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "account_id",
+        "provider",
+        "name",
+        "owner",
+        "shared_server",
+        "status"
+      ],
+      "type": "object"
+    },
+    "AccountSignIn": {
+      "additionalProperties": false,
+      "properties": {
+        "failed_at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "needed": {
+          "type": "boolean"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "since": {
+          "format": "date-time",
+          "type": "string"
+        }
+      },
+      "required": [
+        "needed"
+      ],
+      "type": "object"
+    },
+    "AccountSpend": {
+      "additionalProperties": false,
+      "properties": {
+        "own_share": {
+          "type": "boolean"
+        },
+        "today_usd": {
+          "type": "number"
+        },
+        "week_usd": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "today_usd",
+        "week_usd",
+        "own_share"
+      ],
+      "type": "object"
+    },
+    "ByokCheck": {
+      "additionalProperties": false,
+      "properties": {
+        "detail": {
+          "type": "string"
+        },
+        "identity": {
+          "type": "string"
+        },
+        "state": {
+          "enum": [
+            "ok",
+            "rejected",
+            "rate_limited",
+            "error"
+          ],
+          "type": "string"
+        }
+      },
+      "required": [
+        "state"
+      ],
+      "type": "object"
+    },
+    "ByokModel": {
+      "additionalProperties": false,
+      "properties": {
+        "context_window": {
+          "type": "integer"
+        },
+        "cost_input": {
+          "type": "number"
+        },
+        "cost_output": {
+          "type": "number"
+        },
+        "is_free": {
+          "type": "boolean"
+        },
+        "model_id": {
+          "type": "string"
+        },
+        "model_name": {
+          "type": "string"
+        },
+        "recommended": {
+          "type": "boolean"
+        },
+        "supports_tools": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "model_id",
+        "model_name"
+      ],
+      "type": "object"
+    },
+    "DynamicModelEntry": {
+      "additionalProperties": false,
+      "properties": {
+        "context_window": {
+          "type": "integer"
+        },
+        "cost_input": {
+          "type": "number"
+        },
+        "cost_output": {
+          "type": "number"
+        },
+        "family": {
+          "type": "string"
+        },
+        "family_note": {
+          "type": "string"
+        },
+        "group": {
+          "type": "string"
+        },
+        "is_default": {
+          "type": "boolean"
+        },
+        "is_free": {
+          "type": "boolean"
+        },
+        "model_id": {
+          "type": "string"
+        },
+        "model_name": {
+          "type": "string"
+        },
+        "older": {
+          "type": "boolean"
+        },
+        "supports_tools": {
+          "type": "boolean"
+        },
+        "variant": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "model_id",
+        "model_name"
+      ],
+      "type": "object"
+    },
+    "DynamicModelsResponse": {
+      "additionalProperties": false,
+      "properties": {
+        "cache_ttl_seconds": {
+          "type": "integer"
+        },
+        "cached_at": {
+          "type": "string"
+        },
+        "custom_model_hint": {
+          "type": "string"
+        },
+        "error": {
+          "type": "string"
+        },
+        "groups": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "model_selection_mode": {
+          "type": "string"
+        },
+        "models": {
+          "items": {
+            "$ref": "#/$defs/DynamicModelEntry"
+          },
+          "type": "array"
+        },
+        "provider": {
+          "type": "string"
+        },
+        "selection_disabled": {
+          "type": "boolean"
+        },
+        "source": {
+          "type": "string"
+        },
+        "supports_custom_model": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "provider",
+        "model_selection_mode",
+        "models",
+        "source"
+      ],
+      "type": "object"
+    },
+    "IntegrationKindInfo": {
+      "additionalProperties": false,
+      "properties": {
+        "description": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "label",
+        "description"
+      ],
+      "type": "object"
+    },
+    "MacAppLending": {
+      "additionalProperties": false,
+      "properties": {
+        "available": {
+          "type": "boolean"
+        },
+        "signed_in_as": {
+          "type": "string"
+        },
+        "signing_in": {
+          "$ref": "#/$defs/ModelProxySignIn"
+        }
+      },
+      "required": [
+        "available"
+      ],
+      "type": "object"
+    },
+    "ModelProxySignIn": {
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "needs_callback": {
+          "type": "boolean"
+        },
+        "started": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "url",
+        "started"
+      ],
+      "type": "object"
+    },
+    "PromoteServerLoginResult": {
+      "additionalProperties": false,
+      "properties": {
+        "company_account_id": {
+          "type": "string"
+        },
+        "promoted": {
+          "type": "boolean"
+        },
+        "provider": {
+          "type": "string"
+        },
+        "signed_in_as": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "promoted",
+        "provider",
+        "company_account_id"
+      ],
+      "type": "object"
+    },
+    "ProviderAccountKind": {
+      "enum": [
+        "installed",
+        "admin",
+        "user"
+      ],
+      "title": "ProviderAccountKind",
+      "type": "string"
+    },
+    "ProviderAccountRelation": {
+      "enum": [
+        "server",
+        "own",
+        "shared_with_you",
+        "shared_with_workflow",
+        "shared_with_crew",
+        "admin_view"
+      ],
+      "title": "ProviderAccountRelation",
+      "type": "string"
+    },
+    "ProviderAccountSharing": {
+      "additionalProperties": false,
+      "properties": {
+        "crews": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "mode": {
+          "enum": [
+            "private",
+            "shared"
+          ],
+          "type": "string"
+        },
+        "users": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "workflows": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "mode"
+      ],
+      "type": "object"
+    },
+    "ProviderAccountSharingMode": {
+      "enum": [
+        "private",
+        "shared"
+      ],
+      "title": "ProviderAccountSharingMode",
+      "type": "string"
+    },
+    "ProviderAccountStatus": {
+      "additionalProperties": false,
+      "properties": {
+        "checked_at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "detail": {
+          "type": "string"
+        },
+        "identity": {
+          "type": "string"
+        },
+        "state": {
+          "enum": [
+            "signed_in",
+            "signed_out",
+            "key_rejected",
+            "unknown"
+          ],
+          "type": "string"
+        },
+        "verified": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "state",
+        "verified",
+        "checked_at"
+      ],
+      "type": "object"
+    },
+    "ProviderAccountView": {
+      "additionalProperties": false,
+      "properties": {
+        "accent_color": {
+          "type": "string"
+        },
+        "allowed_models": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "auth_method": {
+          "type": "string"
+        },
+        "availability": {
+          "$ref": "#/$defs/ServerAccountAvailability"
+        },
+        "availability_editable": {
+          "type": "boolean"
+        },
+        "base_url": {
+          "type": "string"
+        },
+        "can_manage": {
+          "type": "boolean"
+        },
+        "configured": {
+          "type": "boolean"
+        },
+        "default_allowed_models": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "display_name": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "identity": {
+          "type": "string"
+        },
+        "kind": {
+          "$ref": "#/$defs/ProviderAccountKind"
+        },
+        "own_on_server": {
+          "type": "boolean"
+        },
+        "owner_name": {
+          "type": "string"
+        },
+        "owner_user_id": {
+          "type": "string"
+        },
+        "paused": {
+          "type": "boolean"
+        },
+        "personal_accounts_allowed": {
+          "type": "boolean"
+        },
+        "provider": {
+          "type": "string"
+        },
+        "relation": {
+          "$ref": "#/$defs/ProviderAccountRelation"
+        },
+        "scope": {
+          "enum": [
+            "global",
+            "user"
+          ],
+          "type": "string"
+        },
+        "sharing": {
+          "$ref": "#/$defs/ProviderAccountSharing"
+        },
+        "source": {
+          "type": "string"
+        },
+        "token_limits": {
+          "$ref": "#/$defs/UserTokenLimits"
+        },
+        "underlying_provider": {
+          "type": "string"
+        },
+        "updated_at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "usable": {
+          "type": "boolean"
+        },
+        "via_connection": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "provider",
+        "display_name",
+        "scope",
+        "auth_method",
+        "updated_at",
+        "kind",
+        "relation",
+        "usable",
+        "can_manage"
+      ],
+      "type": "object"
+    },
+    "ProviderAvailableTo": {
+      "oneOf": [
+        {
+          "enum": [
+            "all",
+            "admins"
+          ],
+          "type": "string"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "users": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "users"
+          ],
+          "type": "object"
+        }
+      ],
+      "title": "ProviderAvailableTo"
+    },
+    "ProviderCodingAgentInfo": {
+      "additionalProperties": false,
+      "properties": {
+        "handles_tmux_session_loss": {
+          "type": "boolean"
+        },
+        "supports_bridge_only_tools": {
+          "type": "boolean"
+        },
+        "supports_interrupt": {
+          "type": "boolean"
+        },
+        "supports_live_input": {
+          "type": "boolean"
+        },
+        "supports_native_resume": {
+          "type": "boolean"
+        },
+        "supports_status_line": {
+          "type": "boolean"
+        },
+        "supports_terminal_stream": {
+          "type": "boolean"
+        },
+        "transport": {
+          "type": "string"
+        },
+        "uses_mcp_bridge": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "transport",
+        "supports_live_input",
+        "supports_terminal_stream",
+        "supports_interrupt",
+        "supports_status_line",
+        "uses_mcp_bridge",
+        "supports_bridge_only_tools",
+        "supports_native_resume",
+        "handles_tmux_session_loss"
+      ],
+      "type": "object"
+    },
+    "ProviderConnection": {
+      "additionalProperties": false,
+      "properties": {
+        "accent_color": {
+          "type": "string"
+        },
+        "allowed_models": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "auth_method": {
+          "type": "string"
+        },
+        "base_url": {
+          "type": "string"
+        },
+        "display_name": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "own_on_server": {
+          "type": "boolean"
+        },
+        "owner_user_id": {
+          "type": "string"
+        },
+        "paused": {
+          "type": "boolean"
+        },
+        "personal_accounts_allowed": {
+          "type": "boolean"
+        },
+        "provider": {
+          "type": "string"
+        },
+        "scope": {
+          "enum": [
+            "global",
+            "user"
+          ],
+          "type": "string"
+        },
+        "sharing": {
+          "$ref": "#/$defs/ProviderAccountSharing"
+        },
+        "underlying_provider": {
+          "type": "string"
+        },
+        "updated_at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "via_connection": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "provider",
+        "display_name",
+        "scope",
+        "auth_method",
+        "updated_at"
+      ],
+      "type": "object"
+    },
+    "ProviderSetupAction": {
+      "enum": [
+        "authenticate",
+        "inspect",
+        "install"
+      ],
+      "title": "ProviderSetupAction",
+      "type": "string"
+    },
+    "ProviderSetupSession": {
+      "additionalProperties": false,
+      "properties": {
+        "action": {
+          "enum": [
+            "authenticate",
+            "inspect",
+            "install"
+          ],
+          "type": "string"
+        },
+        "created_at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "error": {
+          "type": "string"
+        },
+        "exit_code": {
+          "type": "integer"
+        },
+        "id": {
+          "type": "string"
+        },
+        "provider": {
+          "type": "string"
+        },
+        "status": {
+          "enum": [
+            "running",
+            "completed",
+            "failed",
+            "cancelled"
+          ],
+          "type": "string"
+        },
+        "updated_at": {
+          "format": "date-time",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "provider",
+        "action",
+        "status",
+        "created_at",
+        "updated_at"
+      ],
+      "type": "object"
+    },
+    "ProviderShareTarget": {
+      "additionalProperties": false,
+      "properties": {
+        "email": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "owner": {
+          "type": "string"
+        },
+        "self": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "name"
+      ],
+      "type": "object"
+    },
+    "ProviderShareTargets": {
+      "additionalProperties": false,
+      "properties": {
+        "crews": {
+          "items": {
+            "$ref": "#/$defs/ProviderShareTarget"
+          },
+          "type": "array"
+        },
+        "users": {
+          "items": {
+            "$ref": "#/$defs/ProviderShareTarget"
+          },
+          "type": "array"
+        },
+        "workflows": {
+          "items": {
+            "$ref": "#/$defs/ProviderShareTarget"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "workflows",
+        "crews",
+        "users"
+      ],
+      "type": "object"
+    },
+    "ServerAccountAvailability": {
+      "additionalProperties": false,
+      "properties": {
+        "available_to": {
+          "$ref": "#/$defs/ProviderAvailableTo"
+        },
+        "pinned": {
+          "type": "boolean"
+        },
+        "source": {
+          "enum": [
+            "default",
+            "installation",
+            "admin"
+          ],
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "available_to",
+        "text",
+        "source",
+        "pinned"
+      ],
+      "type": "object"
+    },
+    "ServerLoginState": {
+      "additionalProperties": false,
+      "properties": {
+        "signed_in_as": {
+          "type": "string"
+        },
+        "signing_in": {
+          "$ref": "#/$defs/ModelProxySignIn"
+        }
+      },
+      "type": "object"
+    },
+    "SignOutAccountResult": {
+      "additionalProperties": false,
+      "properties": {
+        "env_managed": {
+          "type": "boolean"
+        },
+        "key_cleared": {
+          "type": "boolean"
+        },
+        "mac_app_stopped": {
+          "type": "boolean"
+        },
+        "signed_out": {
+          "type": "boolean"
+        },
+        "status": {
+          "$ref": "#/$defs/ProviderAccountStatus"
+        }
+      },
+      "required": [
+        "signed_out"
+      ],
+      "type": "object"
+    },
+    "UserTokenLimits": {
+      "additionalProperties": false,
+      "properties": {
+        "daily": {
+          "type": "integer"
+        },
+        "weekly": {
+          "type": "integer"
+        }
+      },
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "account_limit_snapshot": {
+      "$ref": "#/$defs/AccountLimitSnapshot"
+    },
+    "account_limit_window": {
+      "$ref": "#/$defs/AccountLimitWindow"
+    },
+    "account_limits_view": {
+      "$ref": "#/$defs/AccountLimitsView"
+    },
+    "account_sign_in": {
+      "$ref": "#/$defs/AccountSignIn"
+    },
+    "account_spend": {
+      "$ref": "#/$defs/AccountSpend"
+    },
+    "byok_check": {
+      "$ref": "#/$defs/ByokCheck"
+    },
+    "byok_model": {
+      "$ref": "#/$defs/ByokModel"
+    },
+    "dynamic_model_entry": {
+      "$ref": "#/$defs/DynamicModelEntry"
+    },
+    "dynamic_models_response": {
+      "$ref": "#/$defs/DynamicModelsResponse"
+    },
+    "integration_kind_info": {
+      "$ref": "#/$defs/IntegrationKindInfo"
+    },
+    "mac_app_lending": {
+      "$ref": "#/$defs/MacAppLending"
+    },
+    "model_proxy_sign_in": {
+      "$ref": "#/$defs/ModelProxySignIn"
+    },
+    "promote_server_login_result": {
+      "$ref": "#/$defs/PromoteServerLoginResult"
+    },
+    "provider_account_kind": {
+      "$ref": "#/$defs/ProviderAccountKind"
+    },
+    "provider_account_relation": {
+      "$ref": "#/$defs/ProviderAccountRelation"
+    },
+    "provider_account_sharing": {
+      "$ref": "#/$defs/ProviderAccountSharing"
+    },
+    "provider_account_sharing_mode": {
+      "$ref": "#/$defs/ProviderAccountSharingMode"
+    },
+    "provider_account_status": {
+      "$ref": "#/$defs/ProviderAccountStatus"
+    },
+    "provider_account_view": {
+      "$ref": "#/$defs/ProviderAccountView"
+    },
+    "provider_available_to": {
+      "$ref": "#/$defs/ProviderAvailableTo"
+    },
+    "provider_coding_agent_info": {
+      "$ref": "#/$defs/ProviderCodingAgentInfo"
+    },
+    "provider_connection": {
+      "$ref": "#/$defs/ProviderConnection"
+    },
+    "provider_setup_action": {
+      "$ref": "#/$defs/ProviderSetupAction"
+    },
+    "provider_setup_session": {
+      "$ref": "#/$defs/ProviderSetupSession"
+    },
+    "provider_share_target": {
+      "$ref": "#/$defs/ProviderShareTarget"
+    },
+    "provider_share_targets": {
+      "$ref": "#/$defs/ProviderShareTargets"
+    },
+    "server_account_availability": {
+      "$ref": "#/$defs/ServerAccountAvailability"
+    },
+    "server_login_state": {
+      "$ref": "#/$defs/ServerLoginState"
+    },
+    "sign_out_account_result": {
+      "$ref": "#/$defs/SignOutAccountResult"
+    },
+    "user_token_limits": {
+      "$ref": "#/$defs/UserTokenLimits"
+    }
+  },
+  "required": [
+    "provider_account_sharing_mode",
+    "provider_account_kind",
+    "provider_account_relation",
+    "provider_setup_action",
+    "provider_available_to",
+    "provider_account_sharing",
+    "server_account_availability",
+    "user_token_limits",
+    "provider_connection",
+    "provider_account_view",
+    "provider_account_status",
+    "sign_out_account_result",
+    "provider_share_target",
+    "provider_share_targets",
+    "model_proxy_sign_in",
+    "mac_app_lending",
+    "server_login_state",
+    "promote_server_login_result",
+    "byok_check",
+    "byok_model",
+    "dynamic_model_entry",
+    "dynamic_models_response",
+    "integration_kind_info",
+    "provider_coding_agent_info",
+    "provider_setup_session",
+    "account_limit_window",
+    "account_limit_snapshot",
+    "account_sign_in",
+    "account_spend",
+    "account_limits_view"
+  ],
+  "title": "ProviderAccountsSchema",
+  "type": "object"
+}

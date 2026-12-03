@@ -48,6 +48,12 @@
     "outputPath": "src/generated/notifications.ts"
   },
   {
+    "name": "provider-accounts",
+    "kind": "api",
+    "schemaPath": "../agent_go/schemas/provider-accounts.schema.json",
+    "outputPath": "src/generated/provider-accounts.ts"
+  },
+  {
     "name": "sessions",
     "kind": "api",
     "schemaPath": "../agent_go/schemas/sessions.schema.json",

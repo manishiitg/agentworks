@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/costledger"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/costobserver"
 )
@@ -151,11 +152,7 @@ func initAccountBillingForCosts() {
 
 // accountSpend is what an API-key account has cost so far: the whole account
 // for an admin, else the caller's own share.
-type accountSpend struct {
-	TodayUSD float64 `json:"today_usd"`
-	WeekUSD  float64 `json:"week_usd"`
-	OwnShare bool    `json:"own_share"`
-}
+type accountSpend = apicontract.AccountSpend
 
 // accountSpends sums this week's and today's ledger cost per account.
 func (api *StreamingAPI) accountSpends(viewer string, admin bool) map[string]*accountSpend {

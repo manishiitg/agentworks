@@ -12,6 +12,7 @@ import (
 
 	storeevents "github.com/manishiitg/coding-agent-loop/agent_go/internal/events"
 	"github.com/manishiitg/coding-agent-loop/agent_go/internal/livefeed"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/fsutil"
 )
 
@@ -21,12 +22,7 @@ import (
 // list answers "which accounts need a new sign-in, and how much is used".
 // The marks are saved in the server's state folder, so a restart keeps them
 // until a turn on the account completes again (#3126).
-type accountSignIn struct {
-	Needed   bool      `json:"needed"`
-	Since    time.Time `json:"since,omitempty"`
-	FailedAt time.Time `json:"failed_at,omitempty"`
-	Reason   string    `json:"reason,omitempty"`
-}
+type accountSignIn = apicontract.AccountSignIn
 
 type accountSignInCache struct {
 	sync.Mutex

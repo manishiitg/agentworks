@@ -26,6 +26,7 @@ import (
 
 	"github.com/manishiitg/coding-agent-loop/agent_go/internal/claudeauth"
 	"github.com/manishiitg/coding-agent-loop/agent_go/internal/cursorauth"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 )
 
 const (
@@ -117,16 +118,7 @@ func providerSetupCommandFor(provider, action string) (providerSetupCommand, err
 	return spec, nil
 }
 
-type providerSetupSnapshot struct {
-	ID        string    `json:"id"`
-	Provider  string    `json:"provider"`
-	Action    string    `json:"action"`
-	Status    string    `json:"status"`
-	ExitCode  *int      `json:"exit_code,omitempty"`
-	Error     string    `json:"error,omitempty"`
-	CreatedAt time.Time `json:"created_at"`
-	UpdatedAt time.Time `json:"updated_at"`
-}
+type providerSetupSnapshot = apicontract.ProviderSetupSession
 
 type providerSetupSession struct {
 	bindingID   string

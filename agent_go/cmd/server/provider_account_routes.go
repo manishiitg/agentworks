@@ -14,6 +14,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/gorilla/mux"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 )
 
 // HTTP surface for provider accounts (docs/design/provider_accounts.md).
@@ -796,13 +797,7 @@ func (api *StreamingAPI) handleProviderShareTargets(w http.ResponseWriter, r *ht
 	if !ok {
 		return
 	}
-	type target struct {
-		ID    string `json:"id"`
-		Name  string `json:"name"`
-		Owner string `json:"owner,omitempty"`
-		Email string `json:"email,omitempty"`
-		Self  bool   `json:"self,omitempty"`
-	}
+	type target = apicontract.ProviderShareTarget
 	claims := principalClaims(userID)
 	workflows := []target{}
 	if discovered, err := DiscoverWorkflowManifests(r.Context()); err == nil {
@@ -861,7 +856,7 @@ func (api *StreamingAPI) handleProviderShareTargets(w http.ResponseWriter, r *ht
 	for _, list := range [][]target{workflows, crews, people} {
 		sort.Slice(list, func(i, j int) bool { return strings.ToLower(list[i].Name) < strings.ToLower(list[j].Name) })
 	}
-	_ = json.NewEncoder(w).Encode(map[string]any{"workflows": workflows, "crews": crews, "users": people})
+	_ = json.NewEncoder(w).Encode(apicontract.ProviderShareTargets{Workflows: workflows, Crews: crews, Users: people})
 }
 
 // GET /api/provider-accounts/product-defaults shows each product's default

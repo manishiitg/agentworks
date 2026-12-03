@@ -23,6 +23,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
+
 	"github.com/google/uuid"
 	"github.com/gorilla/mux"
 )
@@ -434,10 +436,10 @@ func (api *StreamingAPI) handlePromoteServerLoginToCompany(w http.ResponseWriter
 	signedInAs := companyProxy.signedInAs(target.Provider)
 	log.Printf("[PROVIDER_ACCOUNT] event=promoted_to_company provider=%s account=%s person=%s signed_in_as=%q sessions_closed=%d",
 		target.Provider, target.ID, caller, signedInAs, closed)
-	desktopJSON(w, map[string]any{
-		"promoted":           true,
-		"provider":           target.Provider,
-		"company_account_id": "global:" + target.Provider,
-		"signed_in_as":       signedInAs,
+	desktopJSON(w, apicontract.PromoteServerLoginResult{
+		Promoted:         true,
+		Provider:         target.Provider,
+		CompanyAccountID: "global:" + target.Provider,
+		SignedInAs:       signedInAs,
 	})
 }

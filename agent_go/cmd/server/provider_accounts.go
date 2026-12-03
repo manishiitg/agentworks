@@ -14,6 +14,7 @@ import (
 	"sync"
 
 	"github.com/manishiitg/coding-agent-loop/agent_go/internal/livefeed"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/llmguard"
 )
 
@@ -805,12 +806,7 @@ const (
 // ProviderConnectionSharing says who besides the owner may use a user
 // account. Workflows are workflow IDs, Crews are Crew roots, users are
 // user IDs.
-type ProviderConnectionSharing struct {
-	Mode      string   `json:"mode"`
-	Workflows []string `json:"workflows,omitempty"`
-	Crews     []string `json:"crews,omitempty"`
-	Users     []string `json:"users,omitempty"`
-}
+type ProviderConnectionSharing = apicontract.ProviderAccountSharing
 
 // errProviderSharingAdminOnly refuses a member's workflow or Crew share.
 var errProviderSharingAdminOnly = errors.New("Only an admin can share a provider account with workflows or projects; you can share it with up to 10 named colleagues.")

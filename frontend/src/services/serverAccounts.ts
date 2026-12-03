@@ -7,6 +7,7 @@ import { connectionApiBase, getAuthToken } from './api'
 import { admissionWindowHeaders } from '../utils/chatDeliveryTelemetry'
 import type {
   MacAppLending,
+  PromoteServerLoginResult,
   ProviderAccountSharing,
   ProviderAccountStatus,
   ProviderAvailableTo,
@@ -63,7 +64,7 @@ export const serverAccounts = (serverId: string) => ({
     (await client(serverId).get(`/api/provider-connections/${encodeURIComponent(id)}/server-login`)).data,
   startServerLogin: async (id: string): Promise<ServerLoginState> =>
     (await client(serverId).post(`/api/provider-connections/${encodeURIComponent(id)}/server-login`)).data,
-  promoteToCompany: async (id: string): Promise<{ promoted: boolean; provider: string; company_account_id: string; signed_in_as?: string }> =>
+  promoteToCompany: async (id: string): Promise<PromoteServerLoginResult> =>
     (await client(serverId).post(`/api/provider-connections/${encodeURIComponent(id)}/promote-to-company`)).data,
   shareTargets: async (): Promise<ProviderShareTargets> => {
     const data = (await client(serverId).get('/api/provider-connections/share-targets')).data

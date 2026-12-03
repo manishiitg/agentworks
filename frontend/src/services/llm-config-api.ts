@@ -10,101 +10,77 @@ import type {
   ProviderAccountCosts,
 } from './api-types'
 
-export type ProviderAccountSharingMode = 'private' | 'shared'
+import type {
+  AccountLimitSnapshot,
+  AccountLimitWindow,
+  AccountLimitsView,
+  AccountSignIn,
+  AccountSpend,
+  ByokCheck,
+  ByokModel,
+  DynamicModelEntry,
+  DynamicModelsResponse,
+  IntegrationKindInfo,
+  MacAppLending,
+  ModelProxySignIn,
+  PromoteServerLoginResult,
+  ProviderAccountKind,
+  ProviderAccountRelation,
+  ProviderAccountSharing,
+  ProviderAccountSharingMode,
+  ProviderAccountStatus,
+  ProviderAccountView,
+  ProviderAvailableTo,
+  ProviderCodingAgentInfo,
+  ProviderConnection as ProviderConnectionRecord,
+  ProviderSetupAction,
+  ProviderSetupSession,
+  ProviderShareTarget,
+  ProviderShareTargets,
+  ServerAccountAvailability,
+  ServerLoginState,
+  SignOutAccountResult,
+  UserTokenLimits,
+} from '../generated/provider-accounts'
 
-export interface ProviderAccountSharing {
-  mode: ProviderAccountSharingMode
-  /** Workflow IDs. */
-  workflows?: string[]
-  /** Crew roots. */
-  crews?: string[]
-  /** User IDs. */
-  users?: string[]
+export type {
+  AccountLimitSnapshot,
+  AccountLimitWindow,
+  AccountLimitsView,
+  AccountSignIn,
+  AccountSpend,
+  ByokCheck,
+  ByokModel,
+  DynamicModelEntry,
+  DynamicModelsResponse,
+  IntegrationKindInfo,
+  MacAppLending,
+  ModelProxySignIn,
+  PromoteServerLoginResult,
+  ProviderAccountKind,
+  ProviderAccountRelation,
+  ProviderAccountSharing,
+  ProviderAccountSharingMode,
+  ProviderAccountStatus,
+  ProviderAccountView,
+  ProviderAvailableTo,
+  ProviderCodingAgentInfo,
+  ProviderConnectionRecord,
+  ProviderSetupAction,
+  ProviderSetupSession,
+  ProviderShareTarget,
+  ProviderShareTargets,
+  ServerAccountAvailability,
+  ServerLoginState,
+  SignOutAccountResult,
+  UserTokenLimits,
 }
 
-/** Admins always have access; an explicit audience names people only. */
-export type ProviderAvailableTo = 'all' | 'admins' | { users: string[] }
-
-export interface ServerAccountAvailability {
-  available_to: ProviderAvailableTo
-  text: string
-  source: 'default' | 'installation' | 'admin'
-  pinned: boolean
-}
-
-export type ProviderAccountKind = 'installed' | 'admin' | 'user'
-export type ProviderAccountRelation = 'server' | 'own' | 'shared_with_you' | 'shared_with_workflow' | 'shared_with_crew' | 'admin_view'
-
-export interface MacAppLending {
-  available: boolean
-  signed_in_as?: string
-  signing_in?: { url: string; code?: string; needs_callback?: boolean }
-}
-
-/** An account signed in once on the server: who it is signed in as, or the sign-in waiting for approval. */
-export interface ServerLoginState {
-  signed_in_as?: string
-  signing_in?: { url: string; code?: string }
-}
-
-export interface ProviderConnection {
-  id: string
-  provider: string
-  display_name: string
-  scope: 'global' | 'user'
-  personal_accounts_allowed?: boolean
-  auth_method: string
-  underlying_provider?: string
-  /** Endpoint of a Pi account on the person's own OpenAI-compatible service. */
-  base_url?: string
-  /** On the Mac: the connected server whose company login this account runs on. */
-  via_connection?: string
-  /** On the Mac: that server's login is the person's own, signed in once there (also used by their online agents). */
-  own_on_server?: boolean
-  owner_user_id?: string
-  updated_at?: string
-  sharing?: ProviderAccountSharing
-  /** Models allowed on this account; absent or empty = every model. On a server account this is the caller's effective list (their per-person override when an admin set one). */
-  allowed_models?: string[]
-  /** A server account's own model list (null or empty = every model), before any per-person override. */
-  default_allowed_models?: string[] | null
-  /** A server account's default per-person token limits (UTC day / Monday-start week); absent = unlimited. */
-  token_limits?: { daily?: number; weekly?: number }
-  // Account view fields. Optional so an older server still reads.
-  kind?: ProviderAccountKind
-  relation?: ProviderAccountRelation
-  owner_name?: string
-  source?: string
-  availability?: ServerAccountAvailability
-  availability_editable?: boolean
-  /** Whether the caller may select it where the list was requested. */
-  usable?: boolean
-  /** Signed in or has a key. False: needs Set up. Absent: unknown (never blocks). */
-  configured?: boolean
-  /** Who the account is signed in as, when the CLI reports it. */
-  identity?: string
-  can_manage?: boolean
-  /** Optional #RRGGBB badge color to tell multiple accounts apart in pickers. */
-  accent_color?: string
-  /** Paused stops new turns from using this account without signing out. */
-  paused?: boolean
-}
-
-/** A non-interactive account check. Never carries a credential. */
-export interface ProviderAccountStatus {
-  state: 'signed_in' | 'signed_out' | 'key_rejected' | 'unknown'
-  identity?: string
-  detail?: string
-  verified: boolean
-  checked_at: string
-}
-
-export interface ProviderShareTargets {
-  workflows: { id: string; name: string }[]
-  crews: { id: string; name: string; owner?: string }[]
-  /** self: the caller (shown only where picking yourself makes sense). */
-  users: { id: string; name: string; email?: string; self?: boolean }[]
-}
+/**
+ * Base provider account record (POST /api/provider-connections) plus optional
+ * enriched view fields (GET /api/provider-connections -> ProviderAccountView).
+ */
+export type ProviderConnection = ProviderConnectionRecord & Partial<ProviderAccountView>
 
 export type ProductDefaultChange = { provider: string; model: string } | null
 
@@ -166,17 +142,7 @@ export interface ProviderManifestEntry {
   default_tier_models?: ProviderDefaultTierModels
   models: ModelMetadata[]
   capabilities: string[]
-  coding_agent?: {
-    transport: 'tmux' | string
-    supports_live_input: boolean
-    supports_terminal_stream: boolean
-    supports_interrupt: boolean
-    supports_status_line?: boolean
-    uses_mcp_bridge?: boolean
-    supports_bridge_only_tools?: boolean
-    supports_native_resume?: boolean
-    handles_tmux_session_loss?: boolean
-  }
+  coding_agent?: ProviderCodingAgentInfo
   api_key_env?: string
   api_key_url?: string
 }
@@ -196,11 +162,6 @@ export interface ProviderDefaultTierModels {
   low: ProviderTierModelRef
 }
 
-export interface IntegrationKindInfo {
-  label: string
-  description: string
-}
-
 export interface ProviderManifestResponse {
   providers: ProviderManifestEntry[]
   integration_kinds: Record<string, IntegrationKindInfo>
@@ -216,79 +177,8 @@ export interface ByokRequest {
   workspace_path?: string | null
 }
 
-/** A key or model check, in plain words. */
-export interface ByokCheck {
-  state: 'ok' | 'rejected' | 'rate_limited' | 'error'
-  detail?: string
-  identity?: string
-}
-
-/** One model of a key's service. model_id is the Pi id (service/model). Costs are per 1M tokens. */
-export interface ByokModel {
-  model_id: string
-  model_name: string
-  is_free?: boolean
-  supports_tools?: boolean
-  context_window?: number
-  cost_input?: number
-  cost_output?: number
-  recommended?: boolean
-}
-
-export interface DynamicModelEntry {
-  model_id: string
-  model_name: string
-  group?: string
-  is_default?: boolean
-  is_free?: boolean
-  supports_tools?: boolean
-  context_window?: number
-  cost_input?: number
-  cost_output?: number
-  /** Cursor account picker (PLAT-872): the server's family, variant chip label, row note and older-version mark. */
-  family?: string
-  variant?: string
-  family_note?: string
-  older?: boolean
-}
-
-export interface DynamicModelsResponse {
-  selection_disabled?: boolean
-  provider: string
-  model_selection_mode: string
-  models: DynamicModelEntry[]
-  groups?: string[]
-  supports_custom_model?: boolean
-  custom_model_hint?: string
-  source: string
-  cached_at?: string
-  cache_ttl_seconds?: number
-  error?: string
-}
-
 export interface GetModelMetadataResponse {
   models: ModelMetadata[]
-}
-
-export interface SignOutAccountResult {
-  signed_out: boolean
-  mac_app_stopped?: boolean
-  key_cleared?: boolean
-  env_managed?: boolean
-  status?: ProviderAccountStatus
-}
-
-export type ProviderSetupAction = 'authenticate' | 'inspect' | 'install'
-
-export interface ProviderSetupSession {
-  id: string
-  provider: string
-  action: ProviderSetupAction
-  status: 'running' | 'completed' | 'failed' | 'cancelled'
-  exit_code?: number
-  error?: string
-  created_at: string
-  updated_at: string
 }
 
 // Create axios instance for LLM configuration API (use Vite env so deploy URL works)
@@ -314,24 +204,6 @@ llmConfigApi.interceptors.request.use((config) => {
 
 /** The Projects page's last filter (all, mine or shared) and location, kept on the server per person. */
 export type MenuFilter = { filter?: string; network?: string }
-
-export interface AccountLimitsView {
-  account_id: string
-  provider: string
-  name: string
-  owner: string
-  shared_server: boolean
-  accent_color?: string
-  paused?: boolean
-  snapshot?: { checked_at: string; source: 'probe' | 'event'; windows: Array<{ label: string; used_percent: number; resets_at?: string }> }
-  /** Set by the server while turns on this account are rejected for their login. */
-  sign_in?: { needed: boolean; since?: string; failed_at?: string; reason?: string }
-  status: string
-  /** How the account is paid for, decided by the server. */
-  billing?: 'api_key' | 'subscription'
-  /** API-key accounts: spend today and this week (own_share: only the caller's part). */
-  spend?: { today_usd: number; week_usd: number; own_share: boolean }
-}
 
 // LLM Configuration API service
 export const llmConfigService = {
@@ -528,7 +400,7 @@ export const llmConfigService = {
   },
 
   /** Admin + owner: promotes a personal server_login account into the server's company account and enables Mac app sharing. */
-  promoteProviderConnectionToCompany: async (connectionId: string): Promise<{ promoted: boolean; provider: string; company_account_id: string; signed_in_as?: string }> => {
+  promoteProviderConnectionToCompany: async (connectionId: string): Promise<PromoteServerLoginResult> => {
     const response = await llmConfigApi.post(`/api/provider-connections/${encodeURIComponent(connectionId)}/promote-to-company`)
     return response.data
   },
