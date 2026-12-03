@@ -30,7 +30,7 @@ func providerAccountsToolDefinition(add func(string, string, bool, bool, map[str
 		"promote_to_company (admin only): promote your own personal server login to the server's company account (global:<provider>) so it can be shared with chosen people or everyone. "+
 		"share: set who may use an account (your own personal account, including a personal server login, or a company account if you are an admin) and optionally pause/resume it. "+
 		"set_models: restrict which models may run on a personal account (owner) or a company account (admin); pass models=[] (or all_models=true) for all models; for company accounts, pass user_id or email to set a per-person override. "+
-		"set_limits (admin only): set daily and/or weekly token limits on a company account (global:<provider>) as the account default, a per-model cap (model), or a per-person override (user_id/email); omit account_id with user_id/email for a person's overall cap. 0 = unlimited/default, -1 = unlimited override for a person. "+
+		"set_limits (admin only): set daily and/or weekly token limits or max_effort on a company account (global:<provider>) as the account default, a per-model cap (model), or a per-person override (user_id/email); omit account_id with user_id/email for a person's overall cap. 0 = unlimited/default, -1 = unlimited override for a person; max_effort caps reasoning effort (minimal/low/medium/high/xhigh/max, or \"\" to clear). "+
 		"usage (admin/reviewer): read per-person daily/weekly token usage, effective limits, and allowed models on company accounts (optionally filtered by account_id, user_id/email). "+
 		"Use account_id from list and user IDs from targets.", true, false, map[string]any{
 		"action":     map[string]any{"type": "string", "enum": []any{"list", "targets", "status", "sign_in", "sign_out", "remove", "add_on_server", "move_to_server", "share", "promote_to_company", "set_models", "set_limits", "usage"}},
@@ -47,6 +47,7 @@ func providerAccountsToolDefinition(add func(string, string, bool, bool, map[str
 		"model":      externalString("set_limits: set a per-model daily/weekly cap on a company account (no user_id/email)."),
 		"daily":      map[string]any{"type": "integer", "minimum": -1, "description": "set_limits: daily token cap (UTC day; 0 = unlimited or inherit default, -1 = unlimited override for a person)."},
 		"weekly":     map[string]any{"type": "integer", "minimum": -1, "description": "set_limits: weekly token cap (Monday-start UTC week; 0 = unlimited or inherit default, -1 = unlimited override for a person)."},
+		"max_effort": map[string]any{"type": "string", "enum": []any{"", "minimal", "low", "medium", "high", "xhigh", "max"}, "description": "set_limits: cap maximum reasoning effort on a company account (global:<provider>); empty string clears the cap."},
 	}, "action")
 }
 
@@ -125,7 +126,7 @@ func (api *StreamingAPI) externalProviderAccountsCall(w http.ResponseWriter, r *
 		api.providerAccountsSetModels(w, r, claims, id, path, vars, args)
 		return
 	case "set_limits":
-		api.providerAccountsSetLimits(w, r, id, args)
+		api.providerAccountsSetLimits(w, r, id, path, vars, args)
 		return
 	case "usage":
 		api.providerAccountsUsage(w, r, id, args)
@@ -280,8 +281,31 @@ func (api *StreamingAPI) providerAccountsSetModels(w http.ResponseWriter, r *htt
 }
 
 // providerAccountsSetLimits delegates to set_token_limits for company account defaults, per-model caps, per-person
-// overrides, or overall per-person caps.
-func (api *StreamingAPI) providerAccountsSetLimits(w http.ResponseWriter, r *http.Request, id string, args map[string]any) {
+// overrides, or overall per-person caps, and also handles max_effort on company accounts.
+func (api *StreamingAPI) providerAccountsSetLimits(w http.ResponseWriter, r *http.Request, id, path string, vars map[string]string, args map[string]any) {
+	if rawEffort, hasEffort := args["max_effort"]; hasEffort {
+		if !strings.HasPrefix(id, "global:") {
+			externalError(w, http.StatusBadRequest, "invalid_arguments", "max_effort applies to company accounts (global:<provider>).")
+			return
+		}
+		effortStr, _ := rawEffort.(string)
+		normalized, err := normalizeMaxEffort(effortStr)
+		if err != nil {
+			externalError(w, http.StatusBadRequest, "invalid_arguments", err.Error())
+			return
+		}
+		status, body := api.providerAccountsForward(r, http.MethodPatch, path, vars, map[string]any{"max_effort": normalized}, api.handleProviderConnection)
+		if status >= 300 {
+			externalError(w, status, "refused", laptopActionErrorText(body))
+			return
+		}
+		_, hasDaily := args["daily"]
+		_, hasWeekly := args["weekly"]
+		if !hasDaily && !hasWeekly {
+			externalJSON(w, map[string]any{"ok": true, "account_id": id, "max_effort": normalized})
+			return
+		}
+	}
 	mapped, err := providerAccountsMappedTargetArgs(id, args)
 	if err != nil {
 		externalError(w, http.StatusBadRequest, "invalid_arguments", "Token limits apply to company accounts (global:<provider>) or a person's overall cap (omit account_id with user_id/email).")
@@ -486,6 +510,7 @@ func (api *StreamingAPI) providerAccountsList(w http.ResponseWriter, r *http.Req
 	for _, view := range limits.Accounts {
 		health[view.AccountID] = view
 	}
+	accountSettings, _ := loadProviderAccountSettings(r.Context())
 	accounts := []map[string]any{}
 	for _, v := range views {
 		if v.Relation == "server" && !v.Usable && !v.CanManage {
@@ -516,6 +541,11 @@ func (api *StreamingAPI) providerAccountsList(w http.ResponseWriter, r *http.Req
 		}
 		if v.TokenLimits != nil && (v.TokenLimits.Daily != 0 || v.TokenLimits.Weekly != 0) {
 			row["token_limits"] = v.TokenLimits
+		}
+		if v.Relation == "server" {
+			if me := strings.TrimSpace(accountSettings.MaxEffort[v.Provider]); me != "" {
+				row["max_effort"] = me
+			}
 		}
 		if v.Availability != nil {
 			switch {

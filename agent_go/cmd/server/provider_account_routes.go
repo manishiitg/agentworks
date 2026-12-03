@@ -264,6 +264,8 @@ type providerConnectionRequest struct {
 	AccentColor *string `json:"accent_color"`
 	// Paused stops new turns from using the account without signing out.
 	Paused *bool `json:"paused"`
+	// MaxEffort caps the maximum reasoning effort on a server account ("" clears it).
+	MaxEffort *string `json:"max_effort"`
 }
 
 func validProviderAccentColor(raw *string) (string, error) {
@@ -582,12 +584,12 @@ func (api *StreamingAPI) updateServerAccount(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	var request providerConnectionRequest
-	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 65536)).Decode(&request) != nil || (len(request.AvailableTo) == 0 && request.AllowedModels == nil && request.TokenLimits == nil && len(request.ModelTokenLimits) == 0 && request.AccentColor == nil && request.Paused == nil) {
-		http.Error(w, "available_to, allowed_models, token_limits, model_token_limits, accent_color or paused is required", http.StatusBadRequest)
+	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 65536)).Decode(&request) != nil || (len(request.AvailableTo) == 0 && request.AllowedModels == nil && request.TokenLimits == nil && len(request.ModelTokenLimits) == 0 && request.AccentColor == nil && request.Paused == nil && request.MaxEffort == nil) {
+		http.Error(w, "available_to, allowed_models, token_limits, model_token_limits, accent_color, paused or max_effort is required", http.StatusBadRequest)
 		return
 	}
 	if len(request.AvailableTo) == 0 {
-		api.updateServerAccountSettings(w, r, provider, request.AllowedModels, request.TokenLimits, request.ModelTokenLimits, request.AccentColor, request.Paused)
+		api.updateServerAccountSettings(w, r, provider, request.AllowedModels, request.TokenLimits, request.ModelTokenLimits, request.AccentColor, request.Paused, request.MaxEffort)
 		return
 	}
 	current, err := effectiveServerAccountAvailability(r.Context(), provider)
@@ -643,6 +645,14 @@ func (api *StreamingAPI) updateServerAccount(w http.ResponseWriter, r *http.Requ
 	}
 	if request.Paused != nil {
 		setServerAccountPaused(&settings, provider, *request.Paused)
+	}
+	if request.MaxEffort != nil {
+		maxEffort, err := normalizeMaxEffort(*request.MaxEffort)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		setServerAccountMaxEffort(&settings, provider, maxEffort)
 	}
 	if err := saveProviderAccountSettings(r.Context(), settings); err != nil {
 		http.Error(w, "cannot save provider settings", http.StatusInternalServerError)
@@ -721,10 +731,21 @@ func setServerAccountPaused(settings *providerAccountSettings, provider string, 
 	settings.Paused[provider] = true
 }
 
+func setServerAccountMaxEffort(settings *providerAccountSettings, provider, maxEffort string) {
+	if maxEffort == "" {
+		delete(settings.MaxEffort, provider)
+		return
+	}
+	if settings.MaxEffort == nil {
+		settings.MaxEffort = map[string]string{}
+	}
+	settings.MaxEffort[provider] = maxEffort
+}
+
 // updateServerAccountSettings sets which models the provider's server
 // account allows (empty means every model), default per-person token limits,
-// accent color, and/or paused state (admin only; the caller checked).
-func (api *StreamingAPI) updateServerAccountSettings(w http.ResponseWriter, r *http.Request, provider string, requested *[]string, limits *UserTokenLimits, modelLimits map[string]*UserTokenLimits, accentColor *string, paused *bool) {
+// accent color, paused state, and/or max reasoning effort (admin only; the caller checked).
+func (api *StreamingAPI) updateServerAccountSettings(w http.ResponseWriter, r *http.Request, provider string, requested *[]string, limits *UserTokenLimits, modelLimits map[string]*UserTokenLimits, accentColor *string, paused *bool, maxEffortPtr *string) {
 	var models []string
 	if requested != nil {
 		var err error
@@ -737,6 +758,14 @@ func (api *StreamingAPI) updateServerAccountSettings(w http.ResponseWriter, r *h
 	if accentColor != nil {
 		var err error
 		if accent, err = validProviderAccentColor(accentColor); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+	}
+	var maxEffort string
+	if maxEffortPtr != nil {
+		var err error
+		if maxEffort, err = normalizeMaxEffort(*maxEffortPtr); err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
@@ -765,9 +794,15 @@ func (api *StreamingAPI) updateServerAccountSettings(w http.ResponseWriter, r *h
 	if paused != nil {
 		setServerAccountPaused(&settings, provider, *paused)
 	}
+	if maxEffortPtr != nil {
+		setServerAccountMaxEffort(&settings, provider, maxEffort)
+	}
 	if err := saveProviderAccountSettings(r.Context(), settings); err != nil {
 		http.Error(w, "cannot save provider settings", http.StatusInternalServerError)
 		return
+	}
+	if maxEffortPtr != nil {
+		log.Printf("[PROVIDER_ACCOUNT] event=set_max_effort actor=%s provider=%s max_effort=%q", GetUserIDFromContext(r.Context()), provider, maxEffort)
 	}
 	if len(modelLimits) > 0 {
 		log.Printf("[PROVIDER_ACCOUNT] %s set per-model token limits on the %s server account: %d model(s)", GetUserIDFromContext(r.Context()), provider, len(modelLimits))

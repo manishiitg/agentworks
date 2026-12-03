@@ -4118,6 +4118,18 @@ func (api *StreamingAPI) handleQuery(w http.ResponseWriter, r *http.Request) {
 				req.LLMConfig = &configCopy
 			}
 		}
+		if maxEffort := accountMaxEffort(streamCtx, finalProvider, resolvedConnectionID); maxEffort != "" {
+			requestedEffort, _ := resolvedPrimaryOptions["reasoning_effort"].(string)
+			if clamped, effortChanged := clampReasoningEffort(requestedEffort, maxEffort); effortChanged {
+				if resolvedPrimaryOptions == nil {
+					resolvedPrimaryOptions = map[string]interface{}{}
+				}
+				resolvedPrimaryOptions["reasoning_effort"] = clamped
+				logOnChange("provider_account|effort_clamped|"+finalProvider+"|"+resolvedConnectionID+"|"+requestedEffort+"|"+clamped,
+					"[PROVIDER_ACCOUNT] event=effort_clamped provider=%s account=%s requested=%q clamped=%s max_effort=%s",
+					finalProvider, canonicalProviderConnectionID(finalProvider, resolvedConnectionID), requestedEffort, clamped, maxEffort)
+			}
+		}
 		agentConfig := agent.LLMAgentConfig{
 			ConnectionID:          resolvedConnectionID,
 			Name:                  "chat-agent",

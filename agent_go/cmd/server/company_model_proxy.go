@@ -347,6 +347,14 @@ func (api *StreamingAPI) handleCompanyModelProxy(w http.ResponseWriter, r *http.
 			return
 		}
 	}
+	if maxEffort := accountMaxEffort(r.Context(), provider, account); maxEffort != "" && len(body) > 0 {
+		if rewritten, requestedEffort, clamped := withProxyMaxEffort(body, provider, maxEffort); clamped {
+			logOnChange("model_proxy|effort_clamped|"+caller+"|"+provider+"|"+requestedEffort+"|"+maxEffort,
+				"[MODEL_PROXY] event=effort_clamped person=%s provider=%s requested=%q clamped=%s max_effort=%s",
+				caller, provider, requestedEffort, maxEffort, maxEffort)
+			body = rewritten
+		}
+	}
 	req, err := http.NewRequestWithContext(r.Context(), r.Method, base+"/"+path, bytes.NewReader(body))
 	if err != nil {
 		desktopJSONError(w, 500, "Cannot reach the model proxy.")
@@ -942,6 +950,14 @@ func (api *StreamingAPI) handleCompanyServerModelProxy(w http.ResponseWriter, r 
 			desktopJSONError(w, 400, "Cannot read the request.")
 			return
 		}
+		if maxEffort := accountMaxEffort(r.Context(), provider, "global:"+provider); maxEffort != "" && len(raw) > 0 {
+			if rewritten, requestedEffort, clamped := withProxyMaxEffort(raw, provider, maxEffort); clamped {
+				logOnChange("model_proxy|server_effort_clamped|"+provider+"|"+requestedEffort+"|"+maxEffort,
+					"[MODEL_PROXY] event=effort_clamped source=server provider=%s requested=%q clamped=%s max_effort=%s",
+					provider, requestedEffort, maxEffort, maxEffort)
+				raw = rewritten
+			}
+		}
 		body = bytes.NewReader(raw)
 	}
 	req, err := http.NewRequestWithContext(r.Context(), r.Method, base+"/v1/"+path, body)
@@ -965,4 +981,69 @@ func (api *StreamingAPI) handleCompanyServerModelProxy(w http.ResponseWriter, r 
 	input, output, _, cached, counted := usage.tokens()
 	log.Printf("[MODEL_PROXY] event=server_turn provider=%s path=%s status=%d duration=%s tokens_in=%d tokens_out=%d cached=%d counted=%v",
 		provider, path, resp.StatusCode, time.Since(started).Round(time.Millisecond), input, output, cached, counted)
+}
+
+// withProxyMaxEffort clamps the reasoning effort in a proxied JSON model request when it is missing
+// or exceeds maxEffort. Returns the rewritten body, the originally requested effort, and whether it changed.
+func withProxyMaxEffort(body []byte, provider, maxEffort string) ([]byte, string, bool) {
+	if maxEffort == "" || len(body) == 0 {
+		return body, "", false
+	}
+	var payload map[string]json.RawMessage
+	if json.Unmarshal(body, &payload) != nil {
+		return body, "", false
+	}
+	switch provider {
+	case "codex-cli":
+		reasoning := map[string]any{}
+		if raw, ok := payload["reasoning"]; ok && len(raw) > 0 {
+			_ = json.Unmarshal(raw, &reasoning)
+		}
+		requested, _ := reasoning["effort"].(string)
+		clamped, changed := clampReasoningEffort(requested, maxEffort)
+		if !changed {
+			return body, requested, false
+		}
+		reasoning["effort"] = clamped
+		encoded, err := json.Marshal(reasoning)
+		if err != nil {
+			return body, requested, false
+		}
+		payload["reasoning"] = encoded
+		out, err := json.Marshal(payload)
+		if err != nil {
+			return body, requested, false
+		}
+		return out, requested, true
+	case "claude-code":
+		raw, ok := payload["output_config"]
+		if !ok || len(raw) == 0 {
+			return body, "", false
+		}
+		cfg := map[string]any{}
+		if json.Unmarshal(raw, &cfg) != nil {
+			return body, "", false
+		}
+		requested, _ := cfg["effort"].(string)
+		if requested == "" {
+			return body, "", false
+		}
+		clamped, changed := clampReasoningEffort(requested, maxEffort)
+		if !changed {
+			return body, requested, false
+		}
+		cfg["effort"] = clamped
+		encoded, err := json.Marshal(cfg)
+		if err != nil {
+			return body, requested, false
+		}
+		payload["output_config"] = encoded
+		out, err := json.Marshal(payload)
+		if err != nil {
+			return body, requested, false
+		}
+		return out, requested, true
+	default:
+		return body, "", false
+	}
 }

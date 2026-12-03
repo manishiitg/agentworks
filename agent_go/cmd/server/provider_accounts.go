@@ -297,6 +297,8 @@ type providerAccountSettings struct {
 	AccentColors map[string]string `json:"accent_colors,omitempty"`
 	// Paused marks server accounts temporarily paused by an admin without signing out.
 	Paused map[string]bool `json:"paused,omitempty"`
+	// MaxEffort caps the maximum reasoning effort allowed on a server account (e.g. "medium"); absent means uncapped.
+	MaxEffort map[string]string `json:"max_effort,omitempty"`
 }
 
 // The settings are cached in memory like the account registry: loaded once
@@ -363,6 +365,12 @@ func cloneProviderAccountSettings(in providerAccountSettings) providerAccountSet
 		out.Paused = make(map[string]bool, len(in.Paused))
 		for key, value := range in.Paused {
 			out.Paused[key] = value
+		}
+	}
+	if in.MaxEffort != nil {
+		out.MaxEffort = make(map[string]string, len(in.MaxEffort))
+		for key, value := range in.MaxEffort {
+			out.MaxEffort[key] = value
 		}
 	}
 	return out
