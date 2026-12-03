@@ -237,4 +237,31 @@ describe('ChatTurnRail', () => {
     })
     expect(rail?.getAttribute('data-revealed')).toBe('true')
   })
+
+  it('uses controlled savedPoints and delegates Save toggles when provided', () => {
+    const onToggleSavePoint = vi.fn()
+    renderRail(
+      <ChatTurnRail
+        turns={SAMPLE_TURNS}
+        visibleRange={{ startIndex: 0, endIndex: 6 }}
+        scopeKey="session-rail-6"
+        savedPoints={new Set(['evt-u1'])}
+        onToggleSavePoint={onToggleSavePoint}
+        onJumpToTurn={vi.fn()}
+      />,
+    )
+
+    const ticks = Array.from(host.querySelectorAll<HTMLButtonElement>(`[data-testid="${TID.CHAT_TURN_RAIL_TICK}"]`))
+    expect(ticks[0].getAttribute('data-saved')).toBe('true')
+    expect(ticks[1].getAttribute('data-saved')).toBe('false')
+
+    act(() => {
+      ticks[1].dispatchEvent(new MouseEvent('mouseover', { bubbles: true }))
+    })
+    const saveButton = host.querySelector<HTMLButtonElement>(`[data-testid="${TID.CHAT_TURN_RAIL_SAVE}"]`)
+    act(() => {
+      saveButton?.click()
+    })
+    expect(onToggleSavePoint).toHaveBeenCalledWith('evt-u2')
+  })
 })

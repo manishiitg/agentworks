@@ -21,6 +21,8 @@ export interface ChatTurnRailProps {
   onJumpToTurn: (entry: ChatTurnRailEntry) => void
   onForkFromTurn?: (entry: ChatTurnRailEntry) => void | Promise<void>
   forkingFromTurn?: boolean
+  savedPoints?: ReadonlySet<string>
+  onToggleSavePoint?: (savedKey: string) => void
 }
 
 const POPOVER_CLOSE_DELAY_MS = 120
@@ -46,6 +48,8 @@ export const ChatTurnRail = memo(function ChatTurnRail({
   onJumpToTurn,
   onForkFromTurn,
   forkingFromTurn = false,
+  savedPoints: controlledSavedPoints,
+  onToggleSavePoint,
 }: ChatTurnRailProps) {
   const containerRef = useRef<HTMLDivElement | null>(null)
   const listRef = useRef<HTMLDivElement | null>(null)
@@ -55,12 +59,16 @@ export const ChatTurnRail = memo(function ChatTurnRail({
   const [railHovered, setRailHovered] = useState(false)
   const [focusWithin, setFocusWithin] = useState(false)
   const [popoverTop, setPopoverTop] = useState<number>(POPOVER_EDGE_PADDING_PX)
-  const [savedPoints, setSavedPoints] = useState<Set<string>>(() => loadSavedTurnPoints(scopeKey))
+  const [localSavedPoints, setLocalSavedPoints] = useState<Set<string>>(() => loadSavedTurnPoints(scopeKey))
+  const controlled = controlledSavedPoints !== undefined
+  const savedPoints = controlledSavedPoints ?? localSavedPoints
 
   useEffect(() => {
-    setSavedPoints(loadSavedTurnPoints(scopeKey))
+    if (!controlled) {
+      setLocalSavedPoints(loadSavedTurnPoints(scopeKey))
+    }
     setActiveIndex(null)
-  }, [scopeKey])
+  }, [controlled, scopeKey])
 
   useEffect(() => () => {
     if (closeTimerRef.current !== null) window.clearTimeout(closeTimerRef.current)
@@ -130,8 +138,12 @@ export const ChatTurnRail = memo(function ChatTurnRail({
   }, [cancelPendingClose, positionPopoverForTick])
 
   const handleToggleSave = useCallback((entry: ChatTurnRailEntry) => {
-    setSavedPoints(current => toggleSavedTurnPoint(scopeKey, entry.savedKey, current))
-  }, [scopeKey])
+    if (onToggleSavePoint) {
+      onToggleSavePoint(entry.savedKey)
+      return
+    }
+    setLocalSavedPoints(current => toggleSavedTurnPoint(scopeKey, entry.savedKey, current))
+  }, [onToggleSavePoint, scopeKey])
 
   const handleJump = useCallback((entry: ChatTurnRailEntry) => {
     cancelPendingClose()
