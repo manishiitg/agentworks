@@ -2,6 +2,8 @@ package server
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -24,21 +26,22 @@ import (
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/workflowtypes"
 )
 
-// productWebhookTrigger is a Crew caller binding: another Crew, a workflow or an
-// external connection calls the Crew without a public URL or secret, and the
-// call becomes one turn in the binding's own conversation. Crew message
-// webhooks (a public URL that sent a chat message) were removed (#3286): a
-// webhook now always starts a workflow.
+// productWebhookTrigger is either a public project chat webhook (an
+// authenticated HTTP URL that delivers straight into a project chat tab or new
+// chat per delivery, #5562) or an internal Crew caller binding (another Crew,
+// workflow or external connection calling a Crew function).
 type productWebhookTrigger struct {
-	WorkspaceFunction bool           `json:"workspace_function,omitempty"`
-	ID                string         `json:"id"`
-	Name              string         `json:"name"`
-	Enabled           bool           `json:"enabled"`
-	Message           string         `json:"message"`
-	RunDestination    string         `json:"run_destination,omitempty"`
-	ChatKey           string         `json:"chat_key,omitempty"`
-	Kind              string         `json:"kind,omitempty"`
-	Caller            *triggerCaller `json:"caller,omitempty"`
+	WorkspaceFunction bool                   `json:"workspace_function,omitempty"`
+	ID                string                 `json:"id"`
+	Name              string                 `json:"name"`
+	Enabled           bool                   `json:"enabled"`
+	Message           string                 `json:"message"`
+	RunDestination    string                 `json:"run_destination,omitempty"`
+	ChatKey           string                 `json:"chat_key,omitempty"`
+	Webhook           *WorkflowWebhookConfig `json:"webhook,omitempty"`
+	EventFilter       []string               `json:"event_filter,omitempty"`
+	Kind              string                 `json:"kind,omitempty"`
+	Caller            *triggerCaller         `json:"caller,omitempty"`
 	// CreatedBy and UpdatedBy: who made and who last changed it (see projectactions.Actor).
 	CreatedBy *projectactions.Actor `json:"created_by,omitempty"`
 	UpdatedBy *projectactions.Actor `json:"updated_by,omitempty"`
@@ -76,12 +79,17 @@ func (t productWebhookTrigger) shownRunDestination() string {
 }
 
 type productWebhookRequest struct {
+	ChatID            string         `json:"chat_id,omitempty"`
 	WorkspaceFunction bool           `json:"-"` // Set only by the typed function service.
 	ProfileID         string         `json:"profile_id"`
 	ProjectID         string         `json:"project_id"`
 	Name              string         `json:"name"`
 	Enabled           bool           `json:"enabled"`
 	Message           string         `json:"message"`
+	AuthMode          string         `json:"auth_mode,omitempty"`
+	RotateSecret      bool           `json:"rotate_secret,omitempty"`
+	RunDestination    string         `json:"run_destination,omitempty"`
+	EventFilter       []string       `json:"event_filter,omitempty"`
 	Kind              string         `json:"kind,omitempty"`
 	Caller            *triggerCaller `json:"caller,omitempty"`
 }
@@ -92,7 +100,11 @@ type productWebhookResponse struct {
 	Name           string         `json:"name"`
 	Enabled        bool           `json:"enabled"`
 	Message        string         `json:"message"`
+	AuthMode       string         `json:"auth_mode,omitempty"`
+	Path           string         `json:"path,omitempty"`
+	Secret         string         `json:"secret,omitempty"`
 	RunDestination string         `json:"run_destination"`
+	EventFilter    []string       `json:"event_filter,omitempty"`
 	Kind           string         `json:"kind,omitempty"`
 	Caller         *triggerCaller `json:"caller,omitempty"`
 	// ChangedBy is "Changed by <name>, <date>": who last changed this webhook, else who made it.
@@ -100,15 +112,68 @@ type productWebhookResponse struct {
 }
 
 func productWebhookDTO(trigger productWebhookTrigger) productWebhookResponse {
+	authMode := ""
+	if trigger.Webhook != nil {
+		authMode = trigger.Webhook.AuthMode
+	}
+	path := ""
+	if !trigger.IsInternal() {
+		path = "/api/hooks/" + trigger.ID
+	}
 	return productWebhookResponse{
 		ID: trigger.ID, Name: trigger.Name, Enabled: trigger.Enabled,
 		Message:        trigger.Message,
+		AuthMode:       authMode,
+		Path:           path,
 		ChatID:         trigger.ChatKey,
 		RunDestination: trigger.shownRunDestination(),
+		EventFilter:    normalizeWebhookEventFilter(trigger.EventFilter),
 		Kind:           normalizeTriggerKind(trigger.Kind),
 		Caller:         trigger.Caller,
 		ChangedBy:      automationChangedByLine(trigger.CreatedBy, trigger.UpdatedBy),
 	}
+}
+
+func productWebhookAAD(projectID, triggerID string) []byte {
+	return []byte("product-webhook:" + projectID + ":" + triggerID)
+}
+
+func normalizeWebhookEventFilter(values []string) []string {
+	if len(values) == 0 {
+		return nil
+	}
+	seen := make(map[string]bool, len(values))
+	out := make([]string, 0, len(values))
+	for _, raw := range values {
+		for _, part := range strings.Split(raw, ",") {
+			item := strings.ToLower(strings.TrimSpace(part))
+			if item == "" || seen[item] {
+				continue
+			}
+			seen[item] = true
+			out = append(out, item)
+		}
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+func matchesWebhookEventFilter(filter []string, event string) bool {
+	if len(filter) == 0 {
+		return true
+	}
+	normalized := strings.ToLower(strings.TrimSpace(event))
+	if normalized == "" {
+		return false
+	}
+	for _, allowed := range filter {
+		if allowed == "*" || allowed == normalized {
+			return true
+		}
+	}
+	return false
 }
 
 func validateProductWebhook(trigger productWebhookTrigger) error {
@@ -121,14 +186,29 @@ func validateProductWebhook(trigger productWebhookTrigger) error {
 	if strings.TrimSpace(trigger.Message) == "" {
 		return fmt.Errorf("trigger message is required")
 	}
-	if !trigger.IsInternal() {
-		return errCrewMessageWebhookRemoved
+	if kind := strings.TrimSpace(trigger.Kind); kind != "" && !isInternalTriggerKind(kind) {
+		return fmt.Errorf("trigger kind must be %q", triggerKindInternal)
 	}
-	return validateAnyTriggerCaller(trigger.Caller)
+	if trigger.IsInternal() {
+		if err := validateAnyTriggerCaller(trigger.Caller); err != nil {
+			return err
+		}
+		if trigger.Webhook != nil && strings.TrimSpace(trigger.Webhook.EncryptedSecret) != "" {
+			return fmt.Errorf("internal triggers issue no secret")
+		}
+		return nil
+	}
+	if dest := trigger.runDestinationSetting(); dest.Isolated && !dest.New {
+		return fmt.Errorf("webhooks run in a project chat (choose a chat tab or new chat per delivery)")
+	}
+	if trigger.Webhook == nil || strings.TrimSpace(trigger.Webhook.EncryptedSecret) == "" {
+		return fmt.Errorf("trigger secret is required")
+	}
+	if trigger.Webhook.AuthMode != "bearer" && trigger.Webhook.AuthMode != "github" {
+		return fmt.Errorf("auth_mode must be bearer or github")
+	}
+	return nil
 }
-
-// errCrewMessageWebhookRemoved answers a request for a Crew message webhook (#3286).
-var errCrewMessageWebhookRemoved = fmt.Errorf("a project webhook now starts the project's workflow: add the webhook to the workflow (its Webhooks tab, or ask the project's agent); other projects and agents call this project's functions instead")
 
 var productWebhookConfigMu sync.Mutex
 
@@ -326,12 +406,23 @@ func (s *ProjectActionDispatcher) saveProductWebhookConfig(ctx context.Context, 
 	if id == "" {
 		id = uuid.NewString()
 	}
-	// A binding always runs in its own conversation (the main chat is for people).
-	trigger := productWebhookTrigger{WorkspaceFunction: req.WorkspaceFunction, ID: id, Name: strings.TrimSpace(req.Name), Enabled: req.Enabled, Message: strings.TrimSpace(req.Message), RunDestination: runDestinationIsolated}
+	destination, err := parseRunDestination(req.RunDestination)
+	if err != nil {
+		return productWebhookResponse{}, false, err
+	}
+	trigger := productWebhookTrigger{WorkspaceFunction: req.WorkspaceFunction, ID: id, Name: strings.TrimSpace(req.Name), Enabled: req.Enabled, Message: strings.TrimSpace(req.Message), RunDestination: destination.value(), EventFilter: normalizeWebhookEventFilter(req.EventFilter)}
 	if index >= 0 {
+		trigger.Webhook = manifest.Triggers[index].Webhook
+		trigger.ChatKey = manifest.Triggers[index].ChatKey
 		trigger.Kind = manifest.Triggers[index].Kind
 		trigger.Caller = manifest.Triggers[index].Caller
 		trigger.WorkspaceFunction = manifest.Triggers[index].WorkspaceFunction || req.WorkspaceFunction
+		if strings.TrimSpace(req.RunDestination) == "" {
+			trigger.RunDestination = firstNonEmptyTrimmed(manifest.Triggers[index].RunDestination, runDestinationChat)
+		}
+		if req.EventFilter == nil {
+			trigger.EventFilter = manifest.Triggers[index].EventFilter
+		}
 	}
 	// Who made it and who changed it now; the run still happens as the Crew's owner.
 	trigger.UpdatedBy = automationActor(ctx)
@@ -343,23 +434,25 @@ func (s *ProjectActionDispatcher) saveProductWebhookConfig(ctx context.Context, 
 	if strings.TrimSpace(req.Kind) != "" || index < 0 {
 		trigger.Kind = normalizeTriggerKind(req.Kind)
 	}
-	if !trigger.IsInternal() {
-		return productWebhookResponse{}, false, errCrewMessageWebhookRemoved
-	}
-	if trigger.WorkspaceFunction && (index < 0 || trigger.Enabled) {
+	if (!trigger.IsInternal() || trigger.WorkspaceFunction) && (index < 0 || trigger.Enabled) {
 		if err := requireServerInteractive("webhook_enable"); err != nil {
 			return productWebhookResponse{}, false, err
 		}
 	}
 
-	if req.Caller != nil {
-		caller := *req.Caller
-		trigger.Caller = &caller
-	}
-	if err := validateAnyTriggerCaller(trigger.Caller); err != nil {
-		return productWebhookResponse{}, false, err
-	}
-	{
+	secret := ""
+	if trigger.IsInternal() {
+		trigger.RunDestination = runDestinationIsolated
+		trigger.ChatKey = ""
+		trigger.Webhook = nil
+		trigger.EventFilter = nil
+		if req.Caller != nil {
+			caller := *req.Caller
+			trigger.Caller = &caller
+		}
+		if err := validateAnyTriggerCaller(trigger.Caller); err != nil {
+			return productWebhookResponse{}, false, err
+		}
 		if strings.EqualFold(strings.TrimSpace(trigger.Caller.Type), triggerCallerUser) {
 			// An external connection may bind only to the signed-in user
 			// making the request: nobody can create a trigger another user's
@@ -397,6 +490,45 @@ func (s *ProjectActionDispatcher) saveProductWebhookConfig(ctx context.Context, 
 				return productWebhookResponse{}, false, fmt.Errorf("caller workflow is unavailable or access denied")
 			}
 		}
+	} else {
+		trigger.Caller = nil
+		if dest := trigger.runDestinationSetting(); dest.Isolated && !dest.New {
+			return productWebhookResponse{}, false, fmt.Errorf("webhooks run in a project chat (choose a chat tab or new chat per delivery)")
+		}
+		if trigger.runDestinationSetting().New {
+			trigger.ChatKey = ""
+		} else if strings.TrimSpace(req.ChatID) != "" {
+			if strings.EqualFold(strings.TrimSpace(req.ChatID), "main") || strings.EqualFold(strings.TrimSpace(req.ChatID), "default") {
+				trigger.ChatKey = ""
+			} else {
+				key, e := projectScheduleChatKey(ctx, userID, profile.ID, manifest.ID, req.ChatID)
+				if e != nil {
+					return productWebhookResponse{}, false, e
+				}
+				trigger.ChatKey = key
+			}
+		}
+		if trigger.Webhook == nil {
+			trigger.Webhook = &WorkflowWebhookConfig{}
+		}
+		authMode := strings.ToLower(strings.TrimSpace(req.AuthMode))
+		if authMode == "" {
+			authMode = trigger.Webhook.AuthMode
+		}
+		if authMode == "" {
+			authMode = "bearer"
+		}
+		if index < 0 || req.RotateSecret || trigger.Webhook.AuthMode != authMode || trigger.Webhook.EncryptedSecret == "" {
+			random := make([]byte, 32)
+			if _, err = rand.Read(random); err == nil {
+				secret = hex.EncodeToString(random)
+				trigger.Webhook.EncryptedSecret, err = encryptSecretValueWithAAD(secret, productWebhookAAD(manifest.ID, id))
+			}
+			if err != nil {
+				return productWebhookResponse{}, false, fmt.Errorf("cannot generate trigger secret: %w", err)
+			}
+		}
+		trigger.Webhook.AuthMode = authMode
 	}
 	if err := validateProductWebhook(trigger); err != nil {
 		return productWebhookResponse{}, false, err
@@ -409,7 +541,12 @@ func (s *ProjectActionDispatcher) saveProductWebhookConfig(ctx context.Context, 
 	if err := s.writeProjectManifest(ctx, binding, manifest); err != nil {
 		return productWebhookResponse{}, false, fmt.Errorf("cannot save trigger: %w", err)
 	}
-	return productWebhookDTO(trigger), index < 0, nil
+	if !trigger.IsInternal() {
+		log.Printf("[PRODUCT_WEBHOOK] event=saved trigger=%s project=%s dest=%s chat=%s auth=%s enabled=%v filter=%d", trigger.ID, manifest.ID, trigger.shownRunDestination(), trigger.ChatKey, trigger.Webhook.AuthMode, trigger.Enabled, len(trigger.EventFilter))
+	}
+	response := productWebhookDTO(trigger)
+	response.Secret = secret
+	return response, index < 0, nil
 }
 
 func (s *ProjectActionDispatcher) deleteProductWebhook(w http.ResponseWriter, r *http.Request) {
@@ -477,6 +614,192 @@ type productWebhookMatch struct {
 	Binding   productConversationBinding
 	Manifest  productProjectManifest
 	Trigger   productWebhookTrigger
+}
+
+func (s *ProjectActionDispatcher) findProductWebhook(ctx context.Context, id string) (*productWebhookMatch, error) {
+	if s.registry == nil {
+		return nil, fmt.Errorf("product profiles unavailable")
+	}
+	store := defaultProductProjectStore()
+	scan := func(profile agentprofiles.Profile, userID, candidate string) *productWebhookMatch {
+		raw, found, err := s.readFile(ctx, candidate)
+		if err != nil || !found {
+			return nil
+		}
+		var manifest productProjectManifest
+		if json.Unmarshal([]byte(raw), &manifest) != nil || manifest.Product != profile.ID {
+			return nil
+		}
+		runtimePath := candidate
+		if isProjectProfileID(profile.ID) {
+			runtimePath = projectRuntimeManifestPath(profile.ID, filepath.ToSlash(filepath.Dir(candidate)))
+			runtimeRaw, runtimeFound, runtimeErr := s.readFile(ctx, runtimePath)
+			if runtimeErr != nil {
+				return nil
+			}
+			if runtimeFound {
+				var runtimeManifest productProjectManifest
+				if json.Unmarshal([]byte(runtimeRaw), &runtimeManifest) != nil {
+					return nil
+				}
+				manifest.Triggers = runtimeManifest.Triggers
+				manifest.SharedKnowledgebase = runtimeManifest.SharedKnowledgebase
+				manifest.KnowledgebaseMode = runtimeManifest.KnowledgebaseMode
+				manifest.BrainAccess = runtimeManifest.BrainAccess
+				manifest.KnowledgebaseContractHistory = runtimeManifest.KnowledgebaseContractHistory
+			} else {
+				runtimePath = candidate
+			}
+		}
+		if isProjectProfileID(profile.ID) {
+			manifest.OwnerID = userID
+			if err := loadCrewEntryActions(ctx, filepath.ToSlash(filepath.Dir(runtimePath)), &manifest); err != nil {
+				return nil
+			}
+		}
+		for _, trigger := range manifest.Triggers {
+			if trigger.ID != id || trigger.IsInternal() || trigger.Webhook == nil {
+				continue
+			}
+			return &productWebhookMatch{UserID: userID, Profile: profile, Binding: productConversationBinding{WorkspacePath: filepath.ToSlash(filepath.Dir(candidate)), ManifestPath: runtimePath}, Manifest: manifest, Trigger: trigger}
+		}
+		return nil
+	}
+	for _, profile := range s.registry.List("") {
+		if !agentprofiles.HasFeature(profile, "triggers") {
+			continue
+		}
+		users := s.users(productAccessName(profile))
+		if strings.EqualFold(strings.TrimSpace(profile.ID), crewProfileID) {
+			entries, err := listSharedCrewEntries(ctx, store)
+			if err != nil {
+				continue
+			}
+			for _, entry := range entries {
+				if !containsUserID(users, entry.OwnerID) {
+					continue
+				}
+				if match := scan(profile, entry.OwnerID, entry.ManifestPath); match != nil {
+					return match, nil
+				}
+			}
+		}
+		for _, userID := range users {
+			if isProjectProfileID(profile.ID) {
+				continue
+			}
+			root, err := cleanAgentProfileWorkspace(profile.Runtime.Workspace.ProjectsRoot, userID)
+			if err != nil {
+				continue
+			}
+			paths, exists, err := store.listPaths(ctx, agentProfileRuntimeWorkspace(userID, root))
+			if err != nil || !exists {
+				continue
+			}
+			for _, candidate := range paths {
+				candidate = filepath.ToSlash(strings.TrimSpace(candidate))
+				if !strings.HasSuffix(candidate, "/product.json") {
+					continue
+				}
+				if match := scan(profile, userID, candidate); match != nil {
+					return match, nil
+				}
+			}
+		}
+	}
+	return nil, fmt.Errorf("trigger not found")
+}
+
+func (s *ProjectActionDispatcher) receiveProductWebhook(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	id := strings.TrimSpace(mux.Vars(r)["id"])
+	if _, err := uuid.Parse(id); err != nil {
+		http.Error(w, "trigger not found", http.StatusNotFound)
+		return
+	}
+	match, err := s.findProductWebhook(r.Context(), id)
+	if err != nil || match == nil || match.Trigger.Webhook == nil || match.Trigger.IsInternal() {
+		http.Error(w, "trigger not found", http.StatusNotFound)
+		return
+	}
+	if err := requireServerInteractive("webhook_receive"); err != nil {
+		log.Printf("[PRODUCT_WEBHOOK] event=refused trigger=%s project=%s reason=server_interactive_required", id, match.Manifest.ID)
+		http.Error(w, err.Error(), http.StatusForbidden)
+		return
+	}
+	body, err := readWebhookJSONBody(w, r)
+	if err != nil {
+		return
+	}
+	secret, err := decryptSecretValueWithAAD(match.Trigger.Webhook.EncryptedSecret, productWebhookAAD(match.Manifest.ID, id))
+	if err != nil || !verifyWebhookRequest(match.Trigger.Webhook, secret, r, body) {
+		log.Printf("[PRODUCT_WEBHOOK] event=refused trigger=%s project=%s reason=invalid_credentials", id, match.Manifest.ID)
+		http.Error(w, "invalid webhook credentials", http.StatusUnauthorized)
+		return
+	}
+	if match.Trigger.Webhook.AuthMode == "github" && strings.EqualFold(strings.TrimSpace(r.Header.Get("X-GitHub-Event")), "ping") {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"status":"pong"}`))
+		return
+	}
+	if !match.Trigger.Enabled {
+		log.Printf("[PRODUCT_WEBHOOK] event=refused trigger=%s project=%s reason=disabled", id, match.Manifest.ID)
+		http.Error(w, "API trigger is disabled", http.StatusGone)
+		return
+	}
+	deliveryID := strings.TrimSpace(r.Header.Get("Idempotency-Key"))
+	event := strings.TrimSpace(r.Header.Get("X-Webhook-Event"))
+	if match.Trigger.Webhook.AuthMode == "github" {
+		deliveryID = strings.TrimSpace(r.Header.Get("X-GitHub-Delivery"))
+		event = strings.TrimSpace(r.Header.Get("X-GitHub-Event"))
+	} else if event == "" {
+		event = strings.TrimSpace(r.Header.Get("X-GitHub-Event"))
+	}
+	if len(deliveryID) > 256 || len(event) > 256 {
+		http.Error(w, "delivery ID and event must be at most 256 bytes", http.StatusBadRequest)
+		return
+	}
+	if deliveryID == "" {
+		deliveryID = uuid.NewString()
+	}
+	if !matchesWebhookEventFilter(match.Trigger.EventFilter, event) {
+		log.Printf("[PRODUCT_WEBHOOK] event=ignored trigger=%s project=%s incoming_event=%q reason=event_filter", id, match.Manifest.ID, event)
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]interface{}{"status": "ignored", "event": event})
+		return
+	}
+	sourceNote := fmt.Sprintf("This turn was started by webhook %q.", match.Trigger.Name)
+	if event != "" {
+		sourceNote = fmt.Sprintf("This turn was started by webhook %q (event: %s).", match.Trigger.Name, event)
+	}
+	result, err := s.deliverProductTrigger(r.Context(), match, deliveryID, event, body, sourceNote, nil)
+	if err != nil {
+		log.Printf("[PRODUCT_WEBHOOK] event=failed trigger=%s project=%s delivery=%s reason=%v", id, match.Manifest.ID, deliveryID, err)
+		switch {
+		case errors.Is(err, ErrProductQueueFull):
+			w.Header().Set("Retry-After", "30")
+			http.Error(w, "conversation queue is full; retry the delivery", http.StatusServiceUnavailable)
+		case errors.Is(err, ErrProductTriggerNotRecord):
+			http.Error(w, ErrProductTriggerNotRecord.Error(), http.StatusInternalServerError)
+		case errors.Is(err, ErrProductTriggerNotPersist):
+			http.Error(w, ErrProductTriggerNotPersist.Error(), http.StatusInternalServerError)
+		default:
+			http.Error(w, "trigger run could not start", http.StatusInternalServerError)
+		}
+		return
+	}
+	outcome := result.Status
+	if result.Duplicate {
+		outcome = "duplicate"
+	}
+	log.Printf("[PRODUCT_WEBHOOK] event=%s trigger=%s project=%s run=%s delivery=%s dest=%s chat=%s", outcome, id, match.Manifest.ID, result.RunID, result.DeliveryID, match.Trigger.shownRunDestination(), match.Trigger.ChatKey)
+	w.Header().Set("Content-Type", "application/json")
+	if result.Duplicate {
+		_ = json.NewEncoder(w).Encode(map[string]interface{}{"status": result.Status, "run_id": result.RunID, "duplicate": true})
+		return
+	}
+	w.WriteHeader(http.StatusAccepted)
+	_ = json.NewEncoder(w).Encode(map[string]interface{}{"status": result.Status, "run_id": result.RunID, "delivery_id": result.DeliveryID})
 }
 
 // deliverProductTrigger runs the claim→persist→dispatch pipeline for one

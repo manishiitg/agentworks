@@ -153,7 +153,10 @@
     "member": "project_webhooks_list",
     "description": "Use this project\u2019s list HTTP webhook action.",
     "source": "manage_workflow_webhook",
-    "source_action": "list"
+    "source_action": "list",
+    "aliases": [
+      "list_project_triggers"
+    ]
   },
   {
     "family": "automations",
@@ -171,7 +174,10 @@
     "member": "project_webhooks_create",
     "description": "Use this project\u2019s create HTTP webhook action.",
     "source": "manage_workflow_webhook",
-    "source_action": "create"
+    "source_action": "create",
+    "aliases": [
+      "create_project_trigger"
+    ]
   },
   {
     "family": "automations",
@@ -189,7 +195,10 @@
     "member": "project_webhooks_update",
     "description": "Use this project\u2019s update HTTP webhook action.",
     "source": "manage_workflow_webhook",
-    "source_action": "update"
+    "source_action": "update",
+    "aliases": [
+      "update_project_trigger"
+    ]
   },
   {
     "family": "automations",
@@ -207,7 +216,10 @@
     "member": "project_webhooks_delete",
     "description": "Use this project\u2019s delete HTTP webhook action.",
     "source": "manage_workflow_webhook",
-    "source_action": "delete"
+    "source_action": "delete",
+    "aliases": [
+      "delete_project_trigger"
+    ]
   },
   {
     "family": "automations",

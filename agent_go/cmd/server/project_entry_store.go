@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"log"
 	"path"
 	"sort"
 	"strings"
@@ -60,6 +59,7 @@ type projectWebhookDefinition struct {
 	RunAs        string                     `json:"run_as"`
 	Auth         projectWebhookAuth         `json:"auth"`
 	InputMapping projectWebhookInputMapping `json:"input_mapping,omitempty"`
+	EventFilter  []string                   `json:"event_filter,omitempty"`
 	// CreatedBy and UpdatedBy: who made and who last changed it (a Team member may change a Crew's automations).
 	CreatedBy *projectactions.Actor `json:"created_by,omitempty"`
 	UpdatedBy *projectactions.Actor `json:"updated_by,omitempty"`
@@ -240,6 +240,33 @@ func workflowWebhookExecutionView(record projectWebhookDefinition) (WorkflowSche
 	return WorkflowSchedule{ChatID: record.Action.Tab, ID: record.ID, Name: record.Name, Enabled: record.Enabled, ScheduleType: "webhook", Mode: "workshop", WorkshopMode: mode, Webhook: webhookExecutionConfig(record), InputPreset: input.InputPreset, Inputs: input.Inputs, RouteSelections: input.Routes, TriggerPayload: input.Payload, Messages: input.Messages, RunAs: record.RunAs, TeamAuthorizedBy: input.TeamAuthorizedBy, TeamPolicyRevision: input.TeamPolicyRevision}, nil
 }
 
+func crewWebhookDefinition(project projectactions.Project, caller string, trigger productWebhookTrigger) (projectWebhookDefinition, error) {
+	input, err := json.Marshal(scheduleExecutionInput{Messages: []string{trigger.Message}})
+	if err != nil {
+		return projectWebhookDefinition{}, err
+	}
+	if trigger.Webhook == nil {
+		return projectWebhookDefinition{}, fmt.Errorf("webhook %s has no authentication settings", trigger.ID)
+	}
+	action := projectactions.Action{Type: "message", Tab: trigger.ChatKey}
+	if trigger.runDestinationSetting().New {
+		action.Conversation = runDestinationNew
+	}
+	return projectWebhookDefinition{ID: trigger.ID, Name: trigger.Name, Project: project, Enabled: trigger.Enabled, Path: "/api/hooks/" + trigger.ID, Action: action, Input: input, RunAs: caller, Auth: projectWebhookAuth{Mode: trigger.Webhook.AuthMode, EncryptedSecret: trigger.Webhook.EncryptedSecret}, EventFilter: normalizeWebhookEventFilter(trigger.EventFilter), CreatedBy: trigger.CreatedBy, UpdatedBy: trigger.UpdatedBy}, nil
+}
+
+func crewWebhookExecutionView(record projectWebhookDefinition) (productWebhookTrigger, error) {
+	var input scheduleExecutionInput
+	if err := json.Unmarshal(record.Input, &input); err != nil {
+		return productWebhookTrigger{}, err
+	}
+	dest := runDestinationFromConversation(record.Action.Conversation)
+	if dest == runDestinationIsolated {
+		dest = runDestinationChat
+	}
+	return productWebhookTrigger{ChatKey: record.Action.Tab, ID: record.ID, Name: record.Name, Enabled: record.Enabled, Message: strings.Join(input.Messages, "\n\n"), RunDestination: dest, Webhook: webhookExecutionConfig(record), EventFilter: normalizeWebhookEventFilter(record.EventFilter), CreatedBy: record.CreatedBy, UpdatedBy: record.UpdatedBy}, nil
+}
+
 func internalFunctionName(id string) string { return "binding_" + strings.ReplaceAll(id, "-", "_") }
 
 // Explicit bindings referenced by saved steps become callable records with the
@@ -386,15 +413,37 @@ func saveWorkflowEntryActions(ctx context.Context, root string, manifest *Workfl
 	return writeProjectWebhookDefinitions(ctx, root, hooks)
 }
 
-// loadCrewEntryActions fills a Crew's caller bindings from its functions.json. A Crew has no webhooks of its own any
-// more (#3286): a webhook starts the Crew's workflow and lives with it; an old Crew webhooks.json record is ignored
-// and removed by removeCrewMessageWebhooks.
+// loadCrewEntryActions loads a Crew's chat webhooks (webhooks.json) and caller bindings (functions.json).
 func loadCrewEntryActions(ctx context.Context, root string, manifest *productProjectManifest) error {
+	hooks, err := readProjectWebhookDefinitions(ctx, root)
+	if err != nil {
+		return err
+	}
 	functions, err := readProjectFunctionDefinitions(ctx, root)
 	if err != nil {
 		return err
 	}
 	manifest.Triggers = nil
+	owner, registered := crewProjectOwnerID(root)
+	if !registered {
+		owner = manifest.OwnerID
+	}
+	if owner == "" && !IsMultiUserMode() {
+		owner = GetDefaultUserID()
+	}
+	for _, record := range hooks {
+		if record.Project.Kind != "crew" || record.Project.ID != manifest.ID {
+			return fmt.Errorf("webhook project does not match its Crew")
+		}
+		if owner == "" || record.RunAs != owner {
+			return fmt.Errorf("webhook caller does not match its Crew owner")
+		}
+		view, err := crewWebhookExecutionView(record)
+		if err != nil {
+			return err
+		}
+		manifest.Triggers = append(manifest.Triggers, view)
+	}
 	for _, record := range functions {
 		var input scheduleExecutionInput
 		if err := json.Unmarshal(record.Input, &input); err != nil {
@@ -424,47 +473,34 @@ func saveCrewEntryActions(ctx context.Context, root string, manifest productProj
 			functions = append(functions, record)
 		}
 	}
+	var hooks []projectWebhookDefinition
+	owner, registered := crewProjectOwnerID(root)
+	if !registered {
+		owner = manifest.OwnerID
+	}
+	if owner == "" && !IsMultiUserMode() {
+		owner = GetDefaultUserID()
+	}
 	for _, view := range manifest.Triggers {
-		if view.WorkspaceFunction || !view.IsInternal() {
+		if view.WorkspaceFunction {
 			continue
 		} // generated views are never written as bindings
-		record, err := crewBindingDefinition(view)
+		if view.IsInternal() {
+			record, err := crewBindingDefinition(view)
+			if err != nil {
+				return err
+			}
+			functions = append(functions, record)
+			continue
+		}
+		record, err := crewWebhookDefinition(projectactions.Project{Kind: "crew", ID: manifest.ID}, owner, view)
 		if err != nil {
 			return err
 		}
-		functions = append(functions, record)
+		hooks = append(hooks, record)
 	}
 	if err := writeProjectFunctionDefinitions(ctx, root, functions); err != nil {
 		return err
 	}
-	removeCrewMessageWebhooks(ctx, root)
-	return nil
-}
-
-// removeCrewMessageWebhooks is the one-off cleanup of #3286: a Crew's own webhooks.json record (its message
-// webhooks; a row in automation_records on a colocated server) is backed up to automation-records.imported.jsonl
-// and removed. Workflow webhooks live in each workflow's own folder and are untouched. Best effort: a failure is
-// logged and retried at the next start or save. Remove once every server has started on this version.
-func removeCrewMessageWebhooks(ctx context.Context, root string) {
-	file := path.Join(root, "webhooks.json")
-	raw, found, err := readFileFromWorkspace(ctx, file)
-	if err != nil || !found {
-		if err != nil {
-			log.Printf("[CREW_WEBHOOKS] event=remove_failed root=%s error=%v", root, err)
-		}
-		return
-	}
-	var doc projectWebhooksDocument
-	_ = json.Unmarshal([]byte(raw), &doc)
-	if len(doc.Webhooks) > 0 {
-		if err := backupAutomationFile(file, "", raw); err != nil {
-			log.Printf("[CREW_WEBHOOKS] event=remove_failed root=%s reason=backup error=%v", root, err)
-			return
-		}
-	}
-	if err := deleteWorkspaceFile(ctx, file); err != nil {
-		log.Printf("[CREW_WEBHOOKS] event=remove_failed root=%s error=%v", root, err)
-		return
-	}
-	log.Printf("[CREW_WEBHOOKS] event=removed root=%s webhooks=%d", root, len(doc.Webhooks))
+	return writeProjectWebhookDefinitions(ctx, root, hooks)
 }
