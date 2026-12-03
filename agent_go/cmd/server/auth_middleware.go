@@ -404,6 +404,8 @@ func shouldSkipAuth(path string) bool {
 		"/api/desktop-model-proxy/", // A program on the Mac; the handler checks loopback and the account's own key
 		// A program on this server on a server-login account; the handler checks the account's own key.
 		"/api/personal-model-proxy/",
+		// A program on this server on a company proxy account; the handler checks loopback and the per-process placeholder key.
+		"/api/company-server-proxy/",
 		mcpOAuthRegisterPath,
 		mcpOAuthAuthorizePath,
 		mcpOAuthTokenPath,
