@@ -29,14 +29,24 @@ func providerAccountsToolDefinition(add func(string, string, bool, bool, map[str
 		"move_to_server (Mac app, Codex browser login): move the login to your server so the Mac and your online agents share one login. "+
 		"promote_to_company (admin only): promote your own personal server login to the server's company account (global:<provider>) so it can be shared with chosen people or everyone. "+
 		"share: set who may use an account (your own personal account, including a personal server login, or a company account if you are an admin) and optionally pause/resume it. "+
+		"set_models: restrict which models may run on a personal account (owner) or a company account (admin); pass models=[] (or all_models=true) for all models; for company accounts, pass user_id or email to set a per-person override. "+
+		"set_limits (admin only): set daily and/or weekly token limits on a company account (global:<provider>) as the account default, a per-model cap (model), or a per-person override (user_id/email); omit account_id with user_id/email for a person's overall cap. 0 = unlimited/default, -1 = unlimited override for a person. "+
+		"usage (admin/reviewer): read per-person daily/weekly token usage, effective limits, and allowed models on company accounts (optionally filtered by account_id, user_id/email). "+
 		"Use account_id from list and user IDs from targets.", true, false, map[string]any{
-		"action":     map[string]any{"type": "string", "enum": []any{"list", "targets", "status", "sign_in", "sign_out", "remove", "add_on_server", "move_to_server", "share", "promote_to_company"}},
-		"account_id": externalString("Account id from list; required except for list and targets."),
-		"server":     externalString("Connected server id or name from list (servers). On Mac: destination for add_on_server/move_to_server, or target server for list/targets/share/promote_to_company/status/sign_in/sign_out/remove."),
+		"action":     map[string]any{"type": "string", "enum": []any{"list", "targets", "status", "sign_in", "sign_out", "remove", "add_on_server", "move_to_server", "share", "promote_to_company", "set_models", "set_limits", "usage"}},
+		"account_id": externalString("Account id from list; required except for list, targets, usage, and overall per-person set_limits."),
+		"server":     externalString("Connected server id or name from list (servers). On Mac: destination for add_on_server/move_to_server, or target server for list/targets/share/promote_to_company/set_models/set_limits/usage/status/sign_in/sign_out/remove."),
 		"verify":     map[string]any{"type": "boolean", "description": "status: also send one small model request to prove the login works."},
 		"access":     map[string]any{"type": "string", "enum": []any{"private", "people", "all"}, "description": "share: private (only you on personal accounts, admins only on company accounts), people (chosen users), or all (everyone, company accounts only)."},
 		"users":      map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "share: user IDs from targets when access is people."},
 		"paused":     map[string]any{"type": "boolean", "description": "share: pause (true) or resume (false) the account."},
+		"user_id":    externalString("set_models/set_limits/usage: target person's user_id from targets (company accounts only for set_models/set_limits)."),
+		"email":      externalString("set_models/set_limits/usage: target person's email (alternative to user_id)."),
+		"models":     map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "set_models: allowed model IDs (empty [] allows all models; [\"*\"] allows all models on a per-person override)."},
+		"all_models": map[string]any{"type": "boolean", "description": "set_models: allow all models on the account (or for the named person on a company account)."},
+		"model":      externalString("set_limits: set a per-model daily/weekly cap on a company account (no user_id/email)."),
+		"daily":      map[string]any{"type": "integer", "minimum": -1, "description": "set_limits: daily token cap (UTC day; 0 = unlimited or inherit default, -1 = unlimited override for a person)."},
+		"weekly":     map[string]any{"type": "integer", "minimum": -1, "description": "set_limits: weekly token cap (Monday-start UTC week; 0 = unlimited or inherit default, -1 = unlimited override for a person)."},
 	}, "action")
 }
 
@@ -57,11 +67,11 @@ func (api *StreamingAPI) externalProviderAccountsCall(w http.ResponseWriter, r *
 	}
 	action := externalArg(args, "action")
 	id := strings.TrimSpace(externalArg(args, "account_id"))
-	if action != "list" && action != "targets" && action != "status" && claims.AccessToken != nil && !claims.AccessToken.Allows("crews:write") {
+	if action != "list" && action != "targets" && action != "status" && action != "usage" && claims.AccessToken != nil && !claims.AccessToken.Allows("crews:write") {
 		externalError(w, http.StatusForbidden, "forbidden", "This connection can look at AI accounts but not change them. Use AI accounts in Settings.")
 		return
 	}
-	if action != "list" && action != "targets" && id == "" {
+	if action != "list" && action != "targets" && action != "usage" && action != "set_limits" && id == "" {
 		externalError(w, http.StatusBadRequest, "invalid_arguments", "Give account_id from ai_accounts action=list.")
 		return
 	}
@@ -111,6 +121,15 @@ func (api *StreamingAPI) externalProviderAccountsCall(w http.ResponseWriter, r *
 		return
 	case "promote_to_company":
 		status, body = api.providerAccountsForward(r, http.MethodPost, path+"/promote-to-company", vars, nil, api.handlePromoteServerLoginToCompany)
+	case "set_models":
+		api.providerAccountsSetModels(w, r, claims, id, path, vars, args)
+		return
+	case "set_limits":
+		api.providerAccountsSetLimits(w, r, id, args)
+		return
+	case "usage":
+		api.providerAccountsUsage(w, r, id, args)
+		return
 	case "add_on_server", "move_to_server":
 		server, err := providerAccountsServer(claims.UserID, externalArg(args, "server"))
 		if err != nil {
@@ -125,7 +144,7 @@ func (api *StreamingAPI) externalProviderAccountsCall(w http.ResponseWriter, r *
 			api.copyProviderAccountToServer(w, r, server)
 		})
 	default:
-		externalError(w, http.StatusBadRequest, "invalid_arguments", "Use list, targets, status, sign_in, sign_out, remove, add_on_server, move_to_server, share or promote_to_company.")
+		externalError(w, http.StatusBadRequest, "invalid_arguments", "Use list, targets, status, sign_in, sign_out, remove, add_on_server, move_to_server, share, promote_to_company, set_models, set_limits or usage.")
 		return
 	}
 	if status >= 300 {
@@ -206,6 +225,81 @@ func (api *StreamingAPI) providerAccountsShare(w http.ResponseWriter, r *http.Re
 	externalJSON(w, result)
 }
 
+func providerAccountsMappedTargetArgs(id string, args map[string]any) (map[string]any, error) {
+	mapped := map[string]any{}
+	if id != "" {
+		if !strings.HasPrefix(id, "global:") {
+			return nil, fmt.Errorf("expected a company account id (global:<provider>)")
+		}
+		mapped["account"] = strings.TrimPrefix(id, "global:")
+	}
+	for _, k := range []string{"user_id", "email", "model", "models", "all_models", "daily", "weekly"} {
+		if v, ok := args[k]; ok {
+			mapped[k] = v
+		}
+	}
+	return mapped, nil
+}
+
+// providerAccountsSetModels restricts allowed models on either a company account (delegating to set_allowed_models
+// for catalog validation, audit logging, and optional per-person overrides) or a personal account.
+func (api *StreamingAPI) providerAccountsSetModels(w http.ResponseWriter, r *http.Request, claims *UserClaims, id, path string, vars map[string]string, args map[string]any) {
+	if strings.HasPrefix(id, "global:") {
+		mapped, err := providerAccountsMappedTargetArgs(id, args)
+		if err != nil {
+			externalError(w, http.StatusBadRequest, "invalid_arguments", err.Error())
+			return
+		}
+		api.externalTokenLimitCall(w, r, "set_allowed_models", mapped)
+		return
+	}
+	if strings.TrimSpace(externalArg(args, "user_id")) != "" || strings.TrimSpace(externalArg(args, "email")) != "" {
+		externalError(w, http.StatusBadRequest, "invalid_arguments", "Per-person model overrides apply to company accounts (global:<provider>); personal accounts have one allowed_models list for everyone they are shared with.")
+		return
+	}
+	var models []string
+	if allModels, _ := args["all_models"].(bool); allModels {
+		models = []string{}
+	} else if _, hasModels := args["models"]; hasModels {
+		models = providerAccountsStringSlice(args["models"])
+		if models == nil {
+			models = []string{}
+		}
+	} else {
+		externalError(w, http.StatusBadRequest, "invalid_arguments", "Give models (array of model IDs, or [] for all models) or all_models=true.")
+		return
+	}
+	status, body := api.providerAccountsForward(r, http.MethodPatch, path, vars, map[string]any{"allowed_models": models}, api.handleProviderConnection)
+	if status >= 300 {
+		log.Printf("[PROVIDER_ACCOUNT] event=tool_set_models_refused actor=%s account=%s count=%d status=%d", claims.UserID, id, len(models), status)
+		externalError(w, status, "refused", laptopActionErrorText(body))
+		return
+	}
+	log.Printf("[PROVIDER_ACCOUNT] event=tool_set_models actor=%s account=%s count=%d", claims.UserID, id, len(models))
+	externalJSON(w, map[string]any{"ok": true, "account_id": id, "allowed_models": models})
+}
+
+// providerAccountsSetLimits delegates to set_token_limits for company account defaults, per-model caps, per-person
+// overrides, or overall per-person caps.
+func (api *StreamingAPI) providerAccountsSetLimits(w http.ResponseWriter, r *http.Request, id string, args map[string]any) {
+	mapped, err := providerAccountsMappedTargetArgs(id, args)
+	if err != nil {
+		externalError(w, http.StatusBadRequest, "invalid_arguments", "Token limits apply to company accounts (global:<provider>) or a person's overall cap (omit account_id with user_id/email).")
+		return
+	}
+	api.externalTokenLimitCall(w, r, "set_token_limits", mapped)
+}
+
+// providerAccountsUsage delegates to get_token_usage for company account usage, effective limits, and allowed models.
+func (api *StreamingAPI) providerAccountsUsage(w http.ResponseWriter, r *http.Request, id string, args map[string]any) {
+	mapped, err := providerAccountsMappedTargetArgs(id, args)
+	if err != nil {
+		externalError(w, http.StatusBadRequest, "invalid_arguments", "Usage applies to company accounts (global:<provider>) or omit account_id for all company accounts.")
+		return
+	}
+	api.externalTokenLimitCall(w, r, "get_token_usage", mapped)
+}
+
 // maybeForwardProviderAccountsToServer routes Mac app ai_accounts calls to a connected server when server is named,
 // when action=targets (which only exists on a server), or when account_id refers to a server-synced account mirror.
 func (api *StreamingAPI) maybeForwardProviderAccountsToServer(w http.ResponseWriter, r *http.Request, claims *UserClaims, action, id string, args map[string]any) bool {
@@ -220,14 +314,14 @@ func (api *StreamingAPI) maybeForwardProviderAccountsToServer(w http.ResponseWri
 			return true
 		}
 		conn = &c
-	} else if action == "targets" {
+	} else if action == "targets" || action == "usage" {
 		c, err := providerAccountsDesktopConnection(claims.UserID, "")
 		if err != nil {
 			externalError(w, http.StatusBadRequest, "invalid_arguments", err.Error())
 			return true
 		}
 		conn = &c
-	} else if id != "" && (action == "share" || action == "promote_to_company" || action == "status" || action == "sign_out") {
+	} else if id != "" && (action == "share" || action == "promote_to_company" || action == "set_models" || action == "set_limits" || action == "status" || action == "sign_out") {
 		if view, ok := api.findMacSyncedAccountView(r.Context(), claims.UserID, currentUserIsAdmin(r), id); ok {
 			c, err := providerAccountsDesktopConnection(claims.UserID, view.ViaConnection)
 			if err != nil {
@@ -266,7 +360,7 @@ func (api *StreamingAPI) maybeForwardProviderAccountsToServer(w http.ResponseWri
 		externalError(w, http.StatusBadGateway, "refused", err.Error())
 		return true
 	}
-	if action == "promote_to_company" || action == "share" || action == "sign_out" || action == "remove" {
+	if action == "promote_to_company" || action == "share" || action == "set_models" || action == "set_limits" || action == "sign_out" || action == "remove" {
 		forgetCompanySync(claims.UserID)
 	}
 	externalJSON(w, result)
@@ -416,6 +510,12 @@ func (api *StreamingAPI) providerAccountsList(w http.ResponseWriter, r *http.Req
 		}
 		if v.Paused {
 			row["paused"] = true
+		}
+		if len(v.AllowedModels) > 0 {
+			row["allowed_models"] = v.AllowedModels
+		}
+		if v.TokenLimits != nil && (v.TokenLimits.Daily != 0 || v.TokenLimits.Weekly != 0) {
+			row["token_limits"] = v.TokenLimits
 		}
 		if v.Availability != nil {
 			switch {
