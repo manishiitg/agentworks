@@ -168,7 +168,7 @@ var promptSections = []promptSection{
 				return getWorkflowPhaseWorkspaceMapForMode(c.ShellRoot, c.WorkflowPhaseFolder, c.WorkflowMode)
 			case isProjectProfileID(c.ProfileID):
 				chatHistory := newWorkspacePaths(c.ShellRoot, c.PerUserChatsFolder).ChatHistory
-				return GetWorkWorkspaceMap(resolveWorkspacePath(c.ShellRoot, c.ProfileWorkspace), chatHistory)
+				return GetWorkWorkspaceMap(workProjectFolder(c.ShellRoot, c.ProfileWorkspace), chatHistory)
 			case c.HasProfile:
 				return GetWorkspaceMap(c.ShellRoot, c.ProfileWorkspace)
 			default:
