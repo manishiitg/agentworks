@@ -58,6 +58,7 @@ import { refreshCrewPlace, useYourComputerSummary } from '../../products/work/Yo
 import { teamRequest, type TeamTarget } from '../../products/work/teamApi'
 import type { TeamNeedAnswer } from '../../products/work/TeamActivity'
 import { useTeamCrews } from './TeamMonitor'
+import { MarkdownRenderer } from '../ui/MarkdownRenderer'
 import {
   collectRecentlyFinished,
   collectUnifiedNeeds,
@@ -74,6 +75,7 @@ import {
   type RecentlyFinishedItem,
   type StepUsageBadge,
   type TeamNeedSource,
+  type TurnContextPreview,
   type UnifiedNeedItem,
 } from '../../utils/mobileCompanion'
 
@@ -149,6 +151,97 @@ function ProjectPill({ name, show }: { name?: string; show: boolean }) {
     <span className="inline-flex max-w-[140px] shrink-0 items-center truncate rounded-md bg-muted px-1.5 py-0.5 text-[10.5px] font-medium leading-tight text-muted-foreground">
       {name}
     </span>
+  )
+}
+
+function TurnContextBlock({
+  itemId,
+  agentName,
+  turnContext,
+  fallbackSummary,
+  skipAssistantIfSameAs,
+  expandedUser,
+  expandedAi,
+  onToggleUser,
+  onToggleAi,
+}: {
+  itemId: string
+  agentName: string
+  turnContext?: TurnContextPreview
+  fallbackSummary?: string
+  skipAssistantIfSameAs?: string
+  expandedUser: ReadonlySet<string>
+  expandedAi: ReadonlySet<string>
+  onToggleUser: (id: string) => void
+  onToggleAi: (id: string) => void
+}) {
+  const userMessage = turnContext?.userMessage?.trim() || ''
+  const rawAi = turnContext?.assistantMessage?.trim() || fallbackSummary?.trim() || ''
+  const assistantMessage =
+    skipAssistantIfSameAs && rawAi.toLowerCase() === skipAssistantIfSameAs.trim().toLowerCase() ? '' : rawAi
+
+  if (!userMessage && !assistantMessage) return null
+
+  const isLongUser = userMessage.length > 140 || userMessage.includes('\n')
+  const isUserOpen = expandedUser.has(itemId)
+  const isLongAi = assistantMessage.length > 260 || assistantMessage.split('\n').length > 5
+  const isAiOpen = expandedAi.has(itemId)
+
+  return (
+    <div className="space-y-2.5" data-testid="mobile-need-turn-context">
+      {userMessage && (
+        <div className="space-y-1">
+          <div className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">You</div>
+          <div
+            className={`rounded-r-lg border-l-2 border-border bg-muted/60 px-2.5 py-1.5 text-xs leading-relaxed text-foreground whitespace-pre-wrap break-words ${
+              isLongUser && !isUserOpen ? 'line-clamp-2' : ''
+            }`}
+          >
+            {userMessage}
+          </div>
+          {isLongUser && (
+            <button
+              type="button"
+              onClick={() => onToggleUser(itemId)}
+              className="text-[11.5px] font-medium text-muted-foreground hover:text-foreground"
+            >
+              {isUserOpen ? 'Show less' : 'Show full message'}
+            </button>
+          )}
+        </div>
+      )}
+
+      {assistantMessage && (
+        <div className="space-y-1">
+          <div className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">{agentName}</div>
+          <div className="relative">
+            <div className={isLongAi && !isAiOpen ? 'max-h-40 overflow-hidden' : ''}>
+              <MarkdownRenderer
+                content={assistantMessage}
+                compactImages
+                disablePathLinking
+                className="text-[12.5px] leading-relaxed"
+              />
+            </div>
+            {isLongAi && !isAiOpen && (
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-x-0 bottom-0 h-11 bg-gradient-to-t from-card via-card/90 to-transparent"
+              />
+            )}
+          </div>
+          {isLongAi && (
+            <button
+              type="button"
+              onClick={() => onToggleAi(itemId)}
+              className="text-[11.5px] font-medium text-muted-foreground hover:text-foreground"
+            >
+              {isAiOpen ? 'Show less' : 'Show full response'}
+            </button>
+          )}
+        </div>
+      )}
+    </div>
   )
 }
 
@@ -304,13 +397,33 @@ export function MobileCompanion({
   const [macSettingsNoticeOpen, setMacSettingsNoticeOpen] = useState(false)
   const [nudgeDismissed, setNudgeDismissed] = useState(false)
 
-  // Track closed/dismissed/handled states locally during this phone session.
+  // Track closed/dismissed/handled/expanded states locally during this phone session.
   const [closedQuestions, setClosedQuestions] = useState<ReadonlySet<string>>(() => new Set())
   const [dismissedChoices, setDismissedChoices] = useState<ReadonlySet<string>>(() => new Set())
+  const [expandedUserMsgs, setExpandedUserMsgs] = useState<ReadonlySet<string>>(() => new Set())
+  const [expandedAiReplies, setExpandedAiReplies] = useState<ReadonlySet<string>>(() => new Set())
   const [busyNeedId, setBusyNeedId] = useState<string | null>(null)
   const [needError, setNeedError] = useState<Record<string, string>>({})
   const [handled, setHandled] = useState<HandledItem[]>([])
   const [stoppingSessionId, setStoppingSessionId] = useState<string | null>(null)
+
+  const toggleExpandedUser = useCallback((id: string) => {
+    setExpandedUserMsgs(prev => {
+      const next = new Set(prev)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+  }, [])
+
+  const toggleExpandedAi = useCallback((id: string) => {
+    setExpandedAiReplies(prev => {
+      const next = new Set(prev)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+  }, [])
 
   // Register the mobile sidebar menu slot so AppSidebar's hamburger drawer button stays reachable.
   const ownLeadingSlot = useRef<HTMLDivElement | null>(null)
@@ -1161,9 +1274,9 @@ export function MobileCompanion({
                     return (
                       <article
                         key={item.id}
-                        className="rounded-xl border border-amber-400/50 bg-card p-3.5 shadow-sm dark:border-amber-500/40"
+                        className="overflow-hidden rounded-xl border border-amber-400/50 bg-card shadow-sm dark:border-amber-500/40"
                       >
-                        <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                        <div className="flex flex-wrap items-center gap-1.5 px-3.5 pt-3 pb-2 text-[11px]">
                           <span className="inline-flex items-center gap-1 font-semibold text-amber-800 dark:text-amber-300">
                             {isApproval ? (
                               <ShieldQuestion className="h-3.5 w-3.5" />
@@ -1185,48 +1298,65 @@ export function MobileCompanion({
                           </div>
                         </div>
 
-                        <p
-                          className={`mt-2 max-h-36 overflow-y-auto whitespace-pre-wrap break-words rounded-lg ${
-                            isApproval
-                              ? 'bg-muted/70 px-2.5 py-2 font-mono text-[12px] text-foreground'
-                              : 'text-[13px] font-medium text-foreground'
-                          }`}
-                        >
-                          {q.question}
-                        </p>
+                        <div className="space-y-2.5 px-3.5 pb-3">
+                          <TurnContextBlock
+                            itemId={item.id}
+                            agentName={item.agentName}
+                            turnContext={item.turnContext}
+                            skipAssistantIfSameAs={q.question}
+                            expandedUser={expandedUserMsgs}
+                            expandedAi={expandedAiReplies}
+                            onToggleUser={toggleExpandedUser}
+                            onToggleAi={toggleExpandedAi}
+                          />
 
-                        <div className="mt-3 flex flex-wrap items-center gap-2">
-                          <button
-                            type="button"
-                            onClick={() => void openAgentInChat({ tabId: item.tabId })}
-                            className="mr-auto text-xs font-medium text-muted-foreground hover:text-foreground"
+                          <p
+                            className={`max-h-36 overflow-y-auto whitespace-pre-wrap break-words rounded-lg ${
+                              isApproval
+                                ? 'border border-border bg-muted/70 px-2.5 py-2 font-mono text-[12px] text-foreground'
+                                : item.kind === 'plan'
+                                  ? 'border border-amber-400/40 bg-amber-500/5 px-2.5 py-2 text-[12.5px] leading-relaxed text-foreground'
+                                  : 'text-[13px] font-medium text-foreground'
+                            }`}
                           >
-                            Open chat
-                          </button>
-                          {options.slice(0, 4).map(opt => {
-                            const primary = isApproval ? opt.label === 'Allow' : opt.label === 'Approve'
-                            return (
-                              <button
-                                key={opt.label}
-                                type="button"
-                                disabled={isBusy}
-                                onClick={() => void handleAnswerPrompt(item, opt.label)}
-                                className={`min-h-9 rounded-lg px-3.5 py-1.5 text-xs font-medium disabled:opacity-50 ${
-                                  primary
-                                    ? 'bg-primary text-primary-foreground hover:bg-primary/90'
-                                    : 'border border-border bg-background text-foreground hover:bg-muted'
-                                }`}
-                              >
-                                {isBusy ? 'Sending…' : isApproval ? APPROVAL_BUTTON_TEXT[opt.label] || opt.label : opt.label}
-                              </button>
-                            )
-                          })}
-                        </div>
-                        {needError[item.id] && (
-                          <p role="alert" className="mt-2 text-xs text-destructive">
-                            {needError[item.id]}
+                            {q.question}
                           </p>
-                        )}
+                        </div>
+
+                        <div className="border-t border-border bg-muted/20 px-3.5 py-2.5">
+                          <div className="flex flex-wrap items-center gap-2">
+                            {options.slice(0, 4).map(opt => {
+                              const primary = isApproval ? opt.label === 'Allow' : opt.label === 'Approve'
+                              return (
+                                <button
+                                  key={opt.label}
+                                  type="button"
+                                  disabled={isBusy}
+                                  onClick={() => void handleAnswerPrompt(item, opt.label)}
+                                  className={`min-h-9 rounded-lg px-3.5 py-1.5 text-xs font-medium disabled:opacity-50 ${
+                                    primary
+                                      ? 'bg-primary text-primary-foreground hover:bg-primary/90'
+                                      : 'border border-border bg-background text-foreground hover:bg-muted'
+                                  }`}
+                                >
+                                  {isBusy ? 'Sending…' : isApproval ? APPROVAL_BUTTON_TEXT[opt.label] || opt.label : opt.label}
+                                </button>
+                              )
+                            })}
+                            <button
+                              type="button"
+                              onClick={() => void openAgentInChat({ tabId: item.tabId })}
+                              className="ml-auto text-xs font-medium text-muted-foreground hover:text-foreground"
+                            >
+                              Open chat
+                            </button>
+                          </div>
+                          {needError[item.id] && (
+                            <p role="alert" className="mt-2 text-xs text-destructive">
+                              {needError[item.id]}
+                            </p>
+                          )}
+                        </div>
                       </article>
                     )
                   }
@@ -1235,9 +1365,9 @@ export function MobileCompanion({
                     return (
                       <article
                         key={item.id}
-                        className="rounded-xl border border-amber-400/50 bg-card p-3.5 shadow-sm dark:border-amber-500/40"
+                        className="overflow-hidden rounded-xl border border-amber-400/50 bg-card shadow-sm dark:border-amber-500/40"
                       >
-                        <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                        <div className="flex flex-wrap items-center gap-1.5 px-3.5 pt-3 pb-2 text-[11px]">
                           <span className="inline-flex items-center gap-1 font-semibold text-amber-800 dark:text-amber-300">
                             <AlertCircle className="h-3.5 w-3.5" />
                             Waiting on you
@@ -1249,8 +1379,29 @@ export function MobileCompanion({
                             <StepPill stat={item.stepStat} />
                           </div>
                         </div>
-                        <p className="mt-2 text-[13px] text-foreground">{item.waitingMessage}</p>
-                        <div className="mt-3 flex justify-end">
+
+                        <div className="space-y-2.5 px-3.5 pb-3">
+                          <TurnContextBlock
+                            itemId={item.id}
+                            agentName={item.agentName}
+                            turnContext={item.turnContext}
+                            skipAssistantIfSameAs={item.waitingMessage}
+                            expandedUser={expandedUserMsgs}
+                            expandedAi={expandedAiReplies}
+                            onToggleUser={toggleExpandedUser}
+                            onToggleAi={toggleExpandedAi}
+                          />
+                          <div className="space-y-0.5">
+                            {(item.turnContext.userMessage || item.turnContext.assistantMessage) && (
+                              <div className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">
+                                Status
+                              </div>
+                            )}
+                            <p className="text-[12.5px] leading-relaxed text-foreground">{item.waitingMessage}</p>
+                          </div>
+                        </div>
+
+                        <div className="flex justify-end border-t border-border bg-muted/20 px-3.5 py-2.5">
                           <button
                             type="button"
                             onClick={() => void openAgentInChat({ tabId: item.tabId, session: item.session })}
@@ -1266,8 +1417,8 @@ export function MobileCompanion({
                   if (item.kind === 'choice') {
                     const isBusy = busyNeedId === item.id
                     return (
-                      <article key={item.id} className="rounded-xl border border-border bg-card p-3.5 shadow-sm">
-                        <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                      <article key={item.id} className="overflow-hidden rounded-xl border border-border bg-card shadow-sm">
+                        <div className="flex flex-wrap items-center gap-1.5 px-3.5 pt-3 pb-2 text-[11px]">
                           <span className="inline-flex items-center gap-1 font-semibold text-primary">
                             <Sparkles className="h-3.5 w-3.5" />
                             Next step
@@ -1287,32 +1438,52 @@ export function MobileCompanion({
                             </button>
                           </div>
                         </div>
-                        {item.steps.summary && (
-                          <p className="mt-1.5 text-xs leading-relaxed text-muted-foreground">{item.steps.summary}</p>
-                        )}
-                        <p className="mt-1.5 text-[13px] font-semibold text-foreground">{item.steps.question}</p>
-                        <div className="mt-3 flex flex-wrap gap-2">
-                          {item.steps.options.map((opt, idx) => (
-                            <button
-                              key={`${opt.text}-${idx}`}
-                              type="button"
-                              disabled={isBusy}
-                              onClick={() => void handlePickChoice(item, opt.text)}
-                              className={`min-h-9 rounded-lg px-3 py-1.5 text-left text-xs font-medium disabled:opacity-50 ${
-                                idx === 0
-                                  ? 'bg-primary text-primary-foreground hover:bg-primary/90'
-                                  : 'border border-border bg-background text-foreground hover:bg-muted'
-                              }`}
-                            >
-                              {opt.text}
-                            </button>
-                          ))}
+
+                        <div className="px-3.5 pb-3">
+                          <TurnContextBlock
+                            itemId={item.id}
+                            agentName={item.agentName}
+                            turnContext={item.turnContext}
+                            fallbackSummary={item.steps.summary}
+                            expandedUser={expandedUserMsgs}
+                            expandedAi={expandedAiReplies}
+                            onToggleUser={toggleExpandedUser}
+                            onToggleAi={toggleExpandedAi}
+                          />
                         </div>
-                        {needError[item.id] && (
-                          <p role="alert" className="mt-2 text-xs text-destructive">
-                            {needError[item.id]}
-                          </p>
-                        )}
+
+                        <div className="border-t border-border bg-muted/20 px-3.5 py-2.5">
+                          <p className="text-[13px] font-semibold text-foreground">{item.steps.question}</p>
+                          <div className="mt-2.5 flex flex-wrap items-center gap-2">
+                            {item.steps.options.map((opt, idx) => (
+                              <button
+                                key={`${opt.text}-${idx}`}
+                                type="button"
+                                disabled={isBusy}
+                                onClick={() => void handlePickChoice(item, opt.text)}
+                                className={`min-h-9 rounded-lg px-3 py-1.5 text-left text-xs font-medium disabled:opacity-50 ${
+                                  idx === 0
+                                    ? 'bg-primary text-primary-foreground hover:bg-primary/90'
+                                    : 'border border-border bg-background text-foreground hover:bg-muted'
+                                }`}
+                              >
+                                {opt.text}
+                              </button>
+                            ))}
+                            <button
+                              type="button"
+                              onClick={() => void openAgentInChat({ tabId: item.tabId })}
+                              className="ml-auto text-xs font-medium text-muted-foreground hover:text-foreground"
+                            >
+                              Open chat
+                            </button>
+                          </div>
+                          {needError[item.id] && (
+                            <p role="alert" className="mt-2 text-xs text-destructive">
+                              {needError[item.id]}
+                            </p>
+                          )}
+                        </div>
                       </article>
                     )
                   }
