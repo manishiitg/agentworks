@@ -10,7 +10,7 @@ export type UsageLimitRecoveryState = "not_scheduled" | "scheduled" | "started" 
 export type SessionDisplayStatusValue = "busy" | "idle" | "stopped";
 export type RuntimePhase = "canceled" | "completed" | "failed" | "idle" | "running" | "starting" | "waiting";
 
-export interface ChatQueue {
+export interface ChatQueueSchema {
   chat_queue_state: ChatQueueState;
   get_events_envelope: GetEventsEnvelope;
   pending_queued_message: PendingQueuedMessage;

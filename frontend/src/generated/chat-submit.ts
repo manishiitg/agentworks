@@ -10,7 +10,7 @@ export type WorkflowContextRefKind = "crew" | "workflow";
 export type SidebarChatLocation = "mac";
 export type QueryDeliveryStatus = "next_turn_started" | "queued_for_injection" | "queued_for_turn" | "sent_to_cli";
 
-export interface ChatSubmit {
+export interface ChatSubmitSchema {
   agent_context_ref: AgentContextRef;
   agent_profile_chat_request: AgentProfileChatRequest;
   agent_profile_conversation_request: AgentProfileConversationRequest;

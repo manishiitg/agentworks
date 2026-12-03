@@ -1,0 +1,41 @@
+name: API Contracts CI
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "agent_go/pkg/apicontract/**"
+      - "agent_go/cmd/schema-gen/**"
+      - "agent_go/schemas/**"
+      - ".github/workflows/api-contracts-ci.yml"
+  pull_request:
+    paths:
+      - "agent_go/pkg/apicontract/**"
+      - "agent_go/cmd/schema-gen/**"
+      - "agent_go/schemas/**"
+      - ".github/workflows/api-contracts-ci.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: api-contracts-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  schema-drift:
+    runs-on: ubuntu-latest
+    env:
+      GOWORK: "off"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@4a3601121dd01d1626a1e23e37211e3254c1c06c
+        with:
+          go-version-file: agent_go/go.mod
+          cache-dependency-path: agent_go/go.sum
+
+      - name: Verify Go API contract schemas match schema-gen
+        working-directory: agent_go
+        run: go test -v ./cmd/schema-gen -count=1

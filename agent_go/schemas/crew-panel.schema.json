@@ -1293,5 +1293,6 @@
     "crew_panel_section",
     "crew_panel"
   ],
+  "title": "CrewPanelSchema",
   "type": "object"
 }

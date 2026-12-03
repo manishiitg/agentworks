@@ -8,7 +8,7 @@
 export type SessionDisplayStatusValue = "busy" | "idle" | "stopped";
 export type RuntimePhase = "canceled" | "completed" | "failed" | "idle" | "running" | "starting" | "waiting";
 
-export interface Sessions {
+export interface SessionsSchema {
   active_session: ActiveSession;
   background_snapshot: RuntimeBackgroundSnapshot;
   child_snapshot: RuntimeChildSnapshot;

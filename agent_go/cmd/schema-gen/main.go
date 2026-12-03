@@ -336,6 +336,20 @@ func writeSchemaWithOptions(filename string, v any, requiredFromTags bool) error
 	r.Anonymous = !requiredFromTags
 
 	schema := r.Reflect(v)
+	// Give anonymous API contract root schemas a distinct title matching their
+	// Go container struct (e.g. "TeamSchema", "CrewPanelSchema") so
+	// json-schema-to-typescript does not derive the root interface name from
+	// the filename and collide with domain DTOs like Team or CrewPanel.
+	if !requiredFromTags && schema.Title == "" {
+		if t := reflect.TypeOf(v); t != nil {
+			for t.Kind() == reflect.Ptr {
+				t = t.Elem()
+			}
+			if t.Name() != "" {
+				schema.Title = t.Name()
+			}
+		}
+	}
 
 	// Ensure the output directory exists
 	dir := filepath.Dir(filename)

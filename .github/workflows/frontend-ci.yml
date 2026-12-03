@@ -5,10 +5,12 @@ on:
     branches: [main]
     paths:
       - "frontend/**"
+      - "agent_go/schemas/**"
       - ".github/workflows/frontend-ci.yml"
   pull_request:
     paths:
       - "frontend/**"
+      - "agent_go/schemas/**"
       - ".github/workflows/frontend-ci.yml"
   workflow_dispatch:
 

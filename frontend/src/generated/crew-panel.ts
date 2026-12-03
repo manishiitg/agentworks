@@ -25,13 +25,13 @@ export type ProjectTaskChase = "nudged" | "stuck";
 export type CrewPanelTasksMode = "auto" | "ask" | "off";
 export type VersionHistoryState = "off" | "blocked" | "simple" | "git";
 
-export interface CrewPanel {
+export interface CrewPanelSchema {
   access_line_group: CrewAccessLineGroup;
   access_line_kind: CrewAccessLineKind;
   cloud_state: CrewCloudState;
   crew_access_line: CrewAccessLine;
   crew_ask: CrewAsk;
-  crew_panel: CrewPanel1;
+  crew_panel: CrewPanel;
   crew_panel_access: CrewPanelAccess;
   crew_panel_ask: CrewPanelAsk;
   crew_panel_row: CrewPanelRow;
@@ -80,7 +80,7 @@ export interface CrewAsk {
   started_at: string;
   tab: string;
 }
-export interface CrewPanel1 {
+export interface CrewPanel {
   busy: boolean;
   details: {
     [k: string]: string;

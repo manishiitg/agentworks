@@ -241,5 +241,6 @@
     "focus_request",
     "message"
   ],
+  "title": "NotificationsSchema",
   "type": "object"
 }

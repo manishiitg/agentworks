@@ -17,7 +17,7 @@ export type TeamTabPersonNote = "owner" | "you" | "invited" | "co-owner" | "Team
 export type TeamTabPresenceTone = "on" | "server" | "away";
 export type SidebarProjectWhere = "mac" | "web";
 
-export interface Team {
+export interface TeamSchema {
   admin_person: TeamAdminPerson;
   agent_use: TeamAgentUse;
   agent_when_offline: TeamAgentWhenOffline;
@@ -60,7 +60,7 @@ export interface Team {
   tab_setup: TeamTabSetup;
   tab_sync: TeamTabSync;
   tab_view: TeamTabView;
-  team: Team1;
+  team: Team;
   user_avatar_fields: UserAvatarFields;
 }
 export interface TeamAdminPerson {
@@ -608,9 +608,9 @@ export interface TeamTabView {
   reachable: TeamPanelReachableAgent[];
   shared_in?: string;
   sync?: TeamTabSync;
-  team: Team1;
+  team: Team;
 }
-export interface Team1 {
+export interface Team {
   can_manage: boolean;
   change_on_mac?: string;
   folder: TeamFolder;

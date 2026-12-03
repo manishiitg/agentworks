@@ -13,7 +13,7 @@ import { useAuthStore } from '../../stores/useAuthStore'
 import { useWorkspaceConnectionStore } from '../../stores/useWorkspaceConnectionStore'
 import type {
   SidebarWorkContext,
-  Team1,
+  Team,
   TeamCatchUpBadge,
   TeamFolder,
   TeamOnlineProject,
@@ -31,6 +31,7 @@ import type {
 } from '../../generated/team'
 
 export type {
+  Team,
   TeamCatchUpBadge,
   TeamFolder,
   TeamOnlineProject,
@@ -45,7 +46,6 @@ export type {
   TeamTabSync,
   TeamTabView,
 }
-export type Team = Team1
 export type WorkContext = SidebarWorkContext
 export type TeamReachableAgent = TeamPanelReachableAgent
 export type TeamTarget = { project: string; connection?: string; localProject?: string; folderId?: string }

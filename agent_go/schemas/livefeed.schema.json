@@ -73,5 +73,6 @@
     "alert_event",
     "notice"
   ],
+  "title": "LiveFeedSchema",
   "type": "object"
 }

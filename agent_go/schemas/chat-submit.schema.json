@@ -452,5 +452,6 @@
     "coding_agent_question_answer_request",
     "coding_agent_question_answer_response"
   ],
+  "title": "ChatSubmitSchema",
   "type": "object"
 }

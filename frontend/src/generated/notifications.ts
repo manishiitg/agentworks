@@ -8,7 +8,7 @@
 export type NotifyChats = "all" | "mine";
 export type NotifyDeviceKind = "mac" | "web";
 
-export interface Notifications {
+export interface NotificationsSchema {
   chats: NotifyChats;
   device: NotifyDevice;
   device_add: NotifyDeviceAddRequest;
