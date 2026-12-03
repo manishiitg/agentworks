@@ -67,6 +67,6 @@ export default function SlackAccountsPanel({ workspacePath, noun = 'Project', em
    {saved.sign_in_ready === false && <p className="text-xs text-muted-foreground">{admin ? 'Complete the sign-in setup below, then connect your account.' : 'Ask an administrator to set up Slack sign-in, then connect your account.'}</p>}
   </>}
   <p className="flex items-start gap-2 text-xs leading-5 text-muted-foreground"><LockKeyhole className="mt-0.5 h-3.5 w-3.5 shrink-0"/>{noun === 'Project' ? 'Your personal Slack is only used on your own turns (your chats, schedules, Watchers, and own-agent messages). Teammates and project Users cannot read or send messages as you through it.' : `Only you can read or search your Slack. People using this ${noun} can send messages as you through it.`}</p>
-  <SlackSignInSetup onSaved={refresh} ready={saved?.sign_in_ready}/>
+  <SlackSignInSetup onSaved={refresh} ready={saved?.sign_in_ready} hasAccount={accounts.some(account => account.mine)}/>
  </section>
 }
