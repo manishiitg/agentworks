@@ -1879,7 +1879,7 @@ const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { re
       {/* Virtualized: the tree inherited this from EventHierarchy. A flat list
           that rendered every event would regress long sessions badly. */}
       <div
-        className="relative flex min-h-0 flex-1 flex-col"
+        className={`relative flex min-h-0 flex-1 flex-col ${showTurnRail ? 'md:pr-4' : ''}`}
         onMouseMove={showTurnRail ? handleRailZoneMouseMove : undefined}
         onMouseLeave={showTurnRail ? handleRailZoneMouseLeave : undefined}
       >
