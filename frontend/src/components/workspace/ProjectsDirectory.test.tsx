@@ -42,7 +42,6 @@ vi.mock('../../stores/useAuthStore', async original => ({
 vi.mock('../chat/AgentCard', () => ({
   useCrewAgentsStore: (select: (state: unknown) => unknown) => select({ agents: [], projectId: '' }),
 }))
-vi.mock('./TeamInviteRow', () => ({ TeamInvites: () => null }))
 vi.mock('./WorkspaceTopToolbar', () => ({ WorkspaceTopToolbar: ({ children }: { children: React.ReactNode }) => <header>{children}</header> }))
 vi.mock('./SidebarServerGroup', () => ({
   openSidebarProject: f.open,
