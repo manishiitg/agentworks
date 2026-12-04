@@ -336,7 +336,7 @@ func slackWaitLabel(channel, name string) string {
 	switch {
 	case name != "":
 		return "#" + strings.TrimPrefix(name, "#")
-	case strings.HasPrefix(channel, "D"):
+	case strings.HasPrefix(channel, "D") || slackUserChannel(channel):
 		return "a direct message"
 	case strings.HasPrefix(channel, "G"):
 		return "a group message"
@@ -368,34 +368,21 @@ func (c *conditionService) runSlackThread(ctx context.Context, job productSchedu
 	if len(raw) > 0 && string(raw) != "null" {
 		_ = json.Unmarshal(raw, &state)
 	}
-	read := func(tool string, args map[string]interface{}) ([]slackMsg, error) {
-		result, err := c.s.api.slackWaitRead(ctx, job.UserID, t, tool, args)
-		if err != nil {
-			return nil, err
-		}
-		return parseSlackMessages(result), nil
-	}
-	threadArgs := map[string]interface{}{"channel_id": t.ChannelID, "message_ts": t.ThreadTS, "limit": 100}
-	if state.OwnerUID != "" && state.Cursor != "" {
-		threadArgs["oldest"] = state.Cursor
-	}
-	msgs, err := read(slackReadThreadTool, threadArgs)
-	if err == nil && t.ThreadTS == t.SentTS && (strings.HasPrefix(t.ChannelID, "D") || strings.HasPrefix(t.ChannelID, "G")) {
-		// A direct message with no thread: new messages in the conversation count as replies too.
-		oldest := state.Cursor
-		if oldest == "" {
-			oldest = t.SentTS
-		}
-		var more []slackMsg
-		if more, err = read(slackReadChanTool, map[string]interface{}{"channel_id": t.ChannelID, "oldest": oldest, "limit": 100}); err == nil {
-			msgs = append(msgs, more...)
-			sort.SliceStable(msgs, func(i, j int) bool { return msgs[i].TS < msgs[j].TS })
-		}
+	msgs, channel, err := slackWaitReadReplies(t, state, func(tool string, args map[string]interface{}) (string, error) {
+		return c.s.api.slackWaitRead(ctx, job.UserID, t, tool, args)
+	})
+	if channel != t.ChannelID {
+		logOnChange("slack_wait_dm:"+job.Schedule.ID, "[SLACK_WAIT] event=dm_resolved watch=%s project=%s user=%s channel=%s", job.Schedule.ID, job.ProjectID, t.ChannelID, channel)
+		resolved := *t
+		resolved.ChannelID = channel
+		t = &resolved
 	}
 	if err != nil {
 		reason := "read_failed"
 		if strings.Contains(strings.ToLower(err.Error()), "not in your vault") || strings.Contains(strings.ToLower(err.Error()), "connect") {
 			reason = "slack_disconnected"
+		} else if errors.Is(err, errSlackDMUnresolved) {
+			reason = "dm_unresolved"
 		}
 		log.Printf("[SLACK_WAIT] event=error watch=%s project=%s channel=%s thread=%s reason=%s", job.Schedule.ID, job.ProjectID, t.ChannelID, t.ThreadTS, reason)
 		return nil, fmt.Errorf("Slack could not be read with the account that sent the message; reconnect it in Vault: %w", err)
@@ -414,6 +401,72 @@ func (c *conditionService) runSlackThread(ctx context.Context, job productSchedu
 		log.Printf("[SLACK_WAIT] event=expired watch=%s project=%s session=%s channel=%s thread=%s", job.Schedule.ID, job.ProjectID, t.SessionID, t.ChannelID, t.ThreadTS)
 	}
 	return json.Marshal(res.Out)
+}
+
+var (
+	slackDMChannel       = regexp.MustCompile(`(?m)^Channel:[^\n(]*\(([DG][A-Z0-9]{6,20})\)`)
+	errSlackDMUnresolved = errors.New("Slack did not name the direct message conversation")
+)
+
+// slackUserChannel: the chat sent the message to a person's user id, which the send tool accepts for a DM
+// (#5643). slack_read_thread refuses a user id; slack_read_channel takes it and names the DM channel.
+func slackUserChannel(channel string) bool {
+	return strings.HasPrefix(channel, "U") || strings.HasPrefix(channel, "W")
+}
+
+// slackReadResult turns a read tool's text into messages. The Slack tools answer a refused read with
+// "Error: ..." as a successful result; that is a failed read, not "no replies".
+func slackReadResult(result string) ([]slackMsg, error) {
+	if trimmed := strings.TrimSpace(result); strings.HasPrefix(trimmed, "Error") {
+		return nil, errors.New(githubWatchText(trimmed, 200))
+	}
+	return parseSlackMessages(result), nil
+}
+
+// slackWaitReadReplies reads the sent message's thread and, for a direct message with no thread, the
+// conversation since it was sent. It returns the channel read: the DM channel when the message went to a user id.
+func slackWaitReadReplies(t *conditiontrigger.SlackThread, state slackWaitState, read func(tool string, args map[string]interface{}) (string, error)) ([]slackMsg, string, error) {
+	channel := t.ChannelID
+	direct := slackUserChannel(channel) || strings.HasPrefix(channel, "D") || strings.HasPrefix(channel, "G")
+	var convo []slackMsg
+	if direct {
+		oldest := state.Cursor
+		if oldest == "" {
+			oldest = t.SentTS
+		}
+		result, err := read(slackReadChanTool, map[string]interface{}{"channel_id": channel, "oldest": oldest, "limit": 100})
+		if err != nil {
+			return nil, channel, err
+		}
+		if convo, err = slackReadResult(result); err != nil {
+			return nil, channel, err
+		}
+		if slackUserChannel(channel) {
+			m := slackDMChannel.FindStringSubmatch(result)
+			if m == nil {
+				return nil, channel, errSlackDMUnresolved
+			}
+			channel = m[1]
+		}
+	}
+	threadArgs := map[string]interface{}{"channel_id": channel, "message_ts": t.ThreadTS, "limit": 100}
+	if state.OwnerUID != "" && state.Cursor != "" {
+		threadArgs["oldest"] = state.Cursor
+	}
+	result, err := read(slackReadThreadTool, threadArgs)
+	if err != nil {
+		return nil, channel, err
+	}
+	msgs, err := slackReadResult(result)
+	if err != nil {
+		return nil, channel, err
+	}
+	if direct && t.ThreadTS == t.SentTS {
+		// A direct message with no thread: new messages in the conversation count as replies too.
+		msgs = append(msgs, convo...)
+		sort.SliceStable(msgs, func(i, j int) bool { return msgs[i].TS < msgs[j].TS })
+	}
+	return msgs, channel, nil
 }
 
 // slackSendTarget finds the sent message in a successful slack_send_message call: the channel, the thread to

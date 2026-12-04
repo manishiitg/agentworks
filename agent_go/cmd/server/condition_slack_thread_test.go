@@ -3,6 +3,7 @@ package server
 import (
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -178,5 +179,37 @@ func TestSlackWaitConfigValidation(t *testing.T) {
 	bad.GitHubPR = &conditiontrigger.GitHubPR{}
 	if bad.Validate() == nil {
 		t.Fatal("one source per watch")
+	}
+}
+
+// #5643: a DM sent to a user id. slack_read_thread refuses the user id with "Error: ... not a channel ID" as a
+// successful result, which the wait read as "no replies" for its whole life. It must read the DM channel that
+// slack_read_channel names, and a refused read must be an error.
+func TestSlackWaitDirectMessageSentToUserID(t *testing.T) {
+	thread := slackWaitTestThread(time.Now().Add(time.Hour))
+	thread.ChannelID, thread.Link = "U0PERSON01", ""
+	reply := "=== Message from Teammate Two <two@example.com> (U0PERSON01) at 2026-12-04 11:40:00 IST ===\nMessage TS: 1796284500.000001\n> done, sending the proof"
+	var calls []string
+	read := func(tool string, args map[string]interface{}) (string, error) {
+		calls = append(calls, tool+":"+args["channel_id"].(string))
+		if args["channel_id"] != "D0DIRECT01" && tool == slackReadThreadTool {
+			return "Error: initialization_failed: Validation for parameter `channel_id` failed: value is not a channel ID", nil
+		}
+		if tool == slackReadChanTool {
+			return `{"messages":"Channel: DM (D0DIRECT01)\n\n` + strings.ReplaceAll(reply, "\n", `\n`) + `"}`, nil
+		}
+		return `{"messages":""}`, nil
+	}
+	msgs, channel, err := slackWaitReadReplies(thread, slackWaitState{}, read)
+	if err != nil || channel != "D0DIRECT01" || len(msgs) != 1 || msgs[0].TS != "1796284500.000001" {
+		t.Fatalf("user-id DM: channel=%s msgs=%+v err=%v calls=%v", channel, msgs, err, calls)
+	}
+	if !reflect.DeepEqual(calls, []string{"slack_read_channel:U0PERSON01", "slack_read_thread:D0DIRECT01"}) {
+		t.Fatalf("calls = %v", calls)
+	}
+
+	thread.ChannelID = "C0CHAN0001"
+	if _, _, err := slackWaitReadReplies(thread, slackWaitState{}, read); err == nil || !strings.Contains(err.Error(), "not a channel ID") {
+		t.Fatalf("a refused read must fail, got %v", err)
 	}
 }
