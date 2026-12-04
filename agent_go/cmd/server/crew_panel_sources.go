@@ -32,11 +32,11 @@ func (api *StreamingAPI) crewPanelSources(r *http.Request, project, workspace st
 		// Git status over a Crew's repos takes longer than the panel's other reads (5 Nov: past 2 s on every refresh).
 		{id: "changes", title: "Uncommitted", allowed: workspaceReadAllowed(r.Context(), claims, workspace, logicalPathIsCaller, true), timeout: 6 * time.Second, refreshFor: crewPanelCacheTTL, background: true, coldFastWait: crewPanelColdBackgroundFastWait, read: func(ctx context.Context) (crewPanelSection, error) {
 			if !workspaceReadAllowed(ctx, claims, workspace, logicalPathIsCaller, true) {
-				return crewPanelSection{}, crewPanelReadError{http.StatusForbidden}
+				return crewPanelSection{}, crewPanelReadError{status: http.StatusForbidden, reason: "workspace_read_forbidden"}
 			}
 			data, status, statusErr := workspaceGitStatusForWorkspace(ctx, r.WithContext(ctx), workspace)
 			if statusErr != nil {
-				return crewPanelSection{}, crewPanelReadError{status}
+				return crewPanelSection{}, crewPanelReadError{status: status, reason: statusErr.Error()}
 			}
 			section := crewPanelSection{}
 			if data.Unavailable {
@@ -286,7 +286,7 @@ func (api *StreamingAPI) crewPanelSources(r *http.Request, project, workspace st
 			section := crewPanelSection{}
 			data, _, statusCode, err := api.browserExtensionStatusForRequest(r.WithContext(ctx), workspace, "work")
 			if err != nil {
-				return section, crewPanelReadError{statusCode}
+				return section, crewPanelReadError{status: statusCode, reason: err.Error()}
 			}
 			name := "Browser"
 			label := "No browser open"
@@ -324,7 +324,7 @@ func (api *StreamingAPI) crewPanelSources(r *http.Request, project, workspace st
 		{id: "github", title: "GitHub", allowed: connections, read: func(ctx context.Context) (crewPanelSection, error) {
 			data, statusCode, err := gitHubVaultSummaryForContext(ctx, workspace)
 			if err != nil {
-				return crewPanelSection{}, crewPanelReadError{statusCode}
+				return crewPanelSection{}, crewPanelReadError{status: statusCode, reason: err.Error()}
 			}
 			label := "Not connected"
 			if data.Connected {
@@ -427,7 +427,7 @@ func (api *StreamingAPI) crewPanelSources(r *http.Request, project, workspace st
 		}},
 		{id: "watchers", title: "Watchers", allowed: owner && api.projectActions != nil, stamp: crewPanelAutomationStamp, read: func(ctx context.Context) (crewPanelSection, error) {
 			if claims == nil {
-				return crewPanelSection{}, crewPanelReadError{http.StatusUnauthorized}
+				return crewPanelSection{}, crewPanelReadError{status: http.StatusUnauthorized, reason: "unauthenticated"}
 			}
 			condCtx := internalBotRequestContext(ctx, claims.UserID)
 			if session := r.Header.Get("X-Session-ID"); session != "" {
@@ -439,7 +439,7 @@ func (api *StreamingAPI) crewPanelSources(r *http.Request, project, workspace st
 				"include_completed": false,
 			})
 			if err != nil {
-				return crewPanelSection{}, crewPanelReadError{http.StatusBadRequest}
+				return crewPanelSection{}, crewPanelReadError{status: http.StatusBadRequest, reason: err.Error()}
 			}
 			section := crewPanelSection{}
 			result, _ := rawOut.(map[string]interface{})

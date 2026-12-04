@@ -1,8 +1,10 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -69,7 +71,7 @@ func TestCrewPanelDeadlineAndCacheAdmission(t *testing.T) {
 	cache.collect(t.Context(), key, []crewPanelSource{quick}, time.Second)
 	denied := quick
 	denied.read = func(context.Context) (crewPanelSection, error) {
-		return crewPanelSection{}, crewPanelReadError{http.StatusForbidden}
+		return crewPanelSection{}, crewPanelReadError{status: http.StatusForbidden, reason: "workspace_read_forbidden"}
 	}
 	if got := cache.collect(t.Context(), key, []crewPanelSource{denied}, time.Second); len(got[0].Rows) != 0 || got[0].Stale || got[0].Error != "" {
 		t.Fatal("denial reused cache or asked to try again") // a 403 every panel read looped "Try again" (18 Nov)
@@ -860,5 +862,49 @@ func TestCrewPanelCoalescesConcurrentReads(t *testing.T) {
 		if len(res) != 1 || res[0].Detail != "fresh" || len(res[0].Rows) != 1 {
 			t.Fatalf("waiter %d = %+v, want fresh section", i, res)
 		}
+	}
+}
+
+func TestCrewPanelDeniedLogsReasonOnce(t *testing.T) {
+	var buf bytes.Buffer
+	origOut := log.Writer()
+	log.SetOutput(&buf)
+	t.Cleanup(func() { log.SetOutput(origOut) })
+
+	cache := crewPanelCache{}
+	key := crewPanelCacheKey{caller: "runner", project: "crew-demo", authority: "run"}
+	source := crewPanelSource{
+		id:      "github",
+		title:   "GitHub",
+		allowed: true,
+		read: func(context.Context) (crewPanelSection, error) {
+			return crewPanelSection{}, crewPanelReadError{status: http.StatusForbidden, reason: "github vault read requires builder access"}
+		},
+	}
+
+	cache.collect(t.Context(), key, []crewPanelSource{source}, time.Second)
+	cache.collect(t.Context(), key, []crewPanelSource{source}, time.Second)
+
+	logged := buf.String()
+	want := `[CREW_PANEL] project=crew-demo section=github result=denied status=403 reason="github vault read requires builder access"`
+	if count := strings.Count(logged, want); count != 1 {
+		t.Fatalf("expected denial log with reason once, count=%d log=%q", count, logged)
+	}
+
+	// Empty reason falls back to HTTP status text rather than a blind refusal.
+	if got := (crewPanelReadError{status: http.StatusForbidden}).Error(); got != "Forbidden" {
+		t.Fatalf("fallback Error() = %q, want %q", got, "Forbidden")
+	}
+	if got := crewPanelReadErrorReason([]byte(`{"error":"access denied"}`)); got != "access denied" {
+		t.Fatalf("crewPanelReadErrorReason(json error) = %q, want %q", got, "access denied")
+	}
+	if got := crewPanelReadErrorReason([]byte(`{"message":"not permitted"}`)); got != "not permitted" {
+		t.Fatalf("crewPanelReadErrorReason(json message) = %q, want %q", got, "not permitted")
+	}
+	if got := crewPanelReadErrorReason([]byte("plain refusal\nsecond line")); got != "plain refusal" {
+		t.Fatalf("crewPanelReadErrorReason(plain) = %q, want %q", got, "plain refusal")
+	}
+	if got := crewPanelReadErrorReason([]byte("<html>502</html>")); got != "" {
+		t.Fatalf("crewPanelReadErrorReason(html) = %q, want empty", got)
 	}
 }
