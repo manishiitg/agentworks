@@ -36,7 +36,7 @@ still require the person's provider login or phone.
 | Schedules; Watchers; Webhooks | `panel-automations` |
 | Email inbox or personal Gmail monitoring | `panel-channels`, `panel-channels`, `panel-automations` |
 | Vault: apps, saved accounts, secret names and computers used here | `panel-access`; then `panel-access`, `panel-access`, `panel-channels`, `panel-channels` or `panel-settings` as needed |
-| Shared Brain (server projects); Attached folders & `#project` tags | `panel-data`, `panel-access` |
+| Shared Brain (server projects); Attached folders, saved project links & `#project` tags | `panel-data`, `panel-access` |
 | Browser and saving a reusable browser procedure | `panel-settings` |
 | Slack bot for this project | `panel-access` |
 | Personal Slack; WhatsApp | `panel-channels` |
@@ -179,7 +179,7 @@ Avoid choosing a different output path based on who called the project.
   with relevant tests, types, builds, or execution before reporting success.
   Explain outcomes and material tradeoffs without dumping raw output.
 
-Every agent you can use is in `messages` action=list_agents: this project and its Team (plus any `#`-tagged project for this turn), agents shared with you, and your own agents connected through AgentBridge such as local Claude Code. For lasting reach to another project, add it to the Team or share it as a Bot. Bots shared with you are listed and called via the `bots` tool (`panel-access/references/bots/SKILL.md`). Call a function with `functions action=call(target=<id>, ...)`; message an agent with `messages action=send(target=<id>)`. A stored receipt does not wake an offline client or prove completion. Existing inbox replies remain optional.
+Every agent you can use is in `messages` action=list_agents: this project, its Team, saved linked projects, and any `#`-tagged project for this turn, plus agents shared with you and your own agents connected through AgentBridge such as local Claude Code. For lasting reach to another project, save an agents-only link (`workspace action=link_project`, see `panel-access/references/linked-folders/SKILL.md`), add it to the Team, or share it as a Bot. Bots shared with you are listed and called via the `bots` tool (`panel-access/references/bots/SKILL.md`). Call a function with `functions action=call(target=<id>, ...)`; message an agent with `messages action=send(target=<id>)`. A stored receipt does not wake an offline client or prove completion. Existing inbox replies remain optional.
 
 People using the shared project may use its Ask, published functions and selected shared agents under the saved Share grant. Run work can have real effects through the existing resources lent to it; it does not grant Builder setup or another person’s tab controls. Owner and Team member chats keep their current Builder authority. Read `panel-dashboard` and `panel-access` for the applicable entry point.
 

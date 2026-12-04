@@ -16,7 +16,7 @@ not automatically a project tab or an AgentBridge identity. Do not substitute on
 kind of agent for another.
 
 A project agent has no Discovery setting: other people reach it only through
-its Team (`Only me` or `Team`, whose chat is **Whole chat** or **Private**) or when shared as a Bot
+its Team (`Only me` or `Team`, whose chat is **Whole chat**, **Summaries only** — default for new agents — or **Private**) or when shared as a Bot
 (`references/bots/SKILL.md`). Same-laptop external agents still use the
 existing network route, not a separate local transport. Always rely on the
 backend's reachable directory and returned access result rather than assuming
@@ -26,7 +26,7 @@ private delivery. For Mac reach and server execution, read
 ## Discover, send and reply
 
 Use `messages action=list_agents` to discover only agents the caller may reach.
-To see what an agent is doing without messaging it, use the `agent_status` tool in app chat (`target=<address>`; over external MCP, `messages action=agent_status`): its status and `recent`, its last messages and tool calls with their results (add `limit`, default 5, at most 50). Another person's agent shows `recent` only when it shares its chat Live.
+To see what an agent is doing without messaging it, use the `agent_status` tool in app chat (`target=<address>`; over external MCP, `messages action=agent_status`): its status and `recent`, its last messages and tool calls with their results (add `limit`, default 5, at most 50). Another person's agent shows `recent` only when its chat is **Whole chat**.
 The default is a compact summary (at most 20 rows). Use `query` with a name or
 Team to find the rest; narrow it when matches are truncated. Copy an exact
 returned target, never a shortened address. CLI: `agentworks agents --query NAME`.
@@ -55,7 +55,7 @@ Connect or disconnect only the person's own current native chat when they ask;
 do not select or attach someone else's chat. Load `crew-agents` in project or the
 current network guidance for exact own-chat setup, returning the actual setup
 link/instructions from the backend. Keep tool names and wire fields (`share`,
-`unshare`, `only_me`, `team`, `keep_chat_private`) as returned.
+`unshare`, `only_me`, `team`, `chat_level`, `whole`, `summaries`, `private`, `keep_chat_private`) as returned.
 
 Every message to an agent lands in that agent's one chat, marked with who sent
 it. A message does not let its sender type in or control another person's tab,
