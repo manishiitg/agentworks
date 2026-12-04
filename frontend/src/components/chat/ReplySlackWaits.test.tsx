@@ -77,3 +77,11 @@ it('names a direct message plainly, not "Message in a direct message" (#5650)', 
   expect(slackWaitWhere('a group message')).toBe('Group message')
   expect(slackWaitWhere('#launch-plan')).toBe('Message in #launch-plan')
 })
+
+it('turns on Reply on Slack by itself for one wait (#5660)', async () => {
+  const view = await render([wait()])
+  const box = view.querySelector('[data-testid="slack-wait-auto-reply"]') as HTMLInputElement
+  expect(box.checked).toBe(false)
+  await act(async () => box.click())
+  expect(api.manage).toHaveBeenCalledWith('project-1', 'update', 'cond-1', { slack_thread: expect.objectContaining({ channel_id: 'C0CHAN0001', auto_reply: true }) }, 'rev-1', 'work')
+})

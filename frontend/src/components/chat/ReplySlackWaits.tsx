@@ -54,6 +54,8 @@ export function ReplySlackWaits({ waits, sessionId, onChange }: { waits: Conditi
     if (wait.completed_at) return conditionTriggersApi.waitSlackReplies(projectId, sessionId, thread)
     return conditionTriggersApi.manage(projectId, 'update', wait.id, { enabled: true, slack_thread: { ...thread, expires_at: Math.floor(Date.now() / 1000) + WAIT_LIMIT_SECONDS } }, wait.revision, 'work')
   })
+  // Reply on Slack by itself (#5660): off by default; the server tells the woken chat on every check.
+  const setAutoReply = (wait: ConditionTrigger, on: boolean) => run(wait.id, () => conditionTriggersApi.manage(projectId, 'update', wait.id, { slack_thread: { ...wait.slack_thread!, auto_reply: on } }, wait.revision, 'work'))
   const btn = 'shrink-0 whitespace-nowrap rounded px-1.5 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
   return <div className="mt-1 flex flex-col gap-1 text-xs" aria-label="Slack messages from this turn">
     {waits.map(wait => {
@@ -67,6 +69,10 @@ export function ReplySlackWaits({ waits, sessionId, onChange }: { waits: Conditi
           : <span className="inline-flex items-center gap-1"><MessageSquare className="h-3.5 w-3.5" aria-hidden="true" />{where}</span>}
         {status === 'waiting' && <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap">
           <span data-testid="slack-wait-status" className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-primary/10 px-2 py-0.5 text-primary"><span className="h-1.5 w-1.5 animate-pulse rounded-full bg-current" aria-hidden="true" />{replies > 0 ? `Waiting for replies · ${replies} so far` : `Waiting for replies · up to ${slackWaitRemaining(thread.expires_at)}`}</span>
+          <label className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap hover:text-foreground" title="When on, the agent answers replies on Slack as you, without asking first">
+            <input type="checkbox" data-testid="slack-wait-auto-reply" className="h-3 w-3 accent-primary" checked={!!thread.auto_reply} disabled={busy === wait.id} onChange={event => void setAutoReply(wait, event.target.checked)} />
+            Reply on Slack by itself
+          </label>
           <button type="button" disabled={busy === wait.id} className={btn} onClick={() => void stop(wait)}>Stop</button>
         </span>}
         {status === 'error' && <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap">

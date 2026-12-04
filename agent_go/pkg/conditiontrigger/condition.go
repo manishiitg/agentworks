@@ -159,6 +159,9 @@ type SlackThread struct {
 	Link      string `json:"link,omitempty"`  // Slack's link to the sent message
 	Label     string `json:"label,omitempty"` // "#channel" or "a direct message", for the chat
 	ExpiresAt int64  `json:"expires_at"`      // Unix seconds; the wait ends and tells the chat
+	// AutoReply lets the woken chat answer on Slack itself, as the person, without asking first (owner, 4 Dec,
+	// #5660: off by default, the person turns it on per wait).
+	AutoReply bool `json:"auto_reply,omitempty"`
 }
 
 var slackTS = regexp.MustCompile(`^[0-9]{10}\.[0-9]{6}$`)

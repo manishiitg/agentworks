@@ -77,6 +77,15 @@ func TestSlackWaitDeliversAllRepliesButTheChatsOwnSendsOnce(t *testing.T) {
 	if replies[0]["from"] != "Teammate One" || replies[0]["from_you"] != nil || payload["kind"] != "slack_replies" || !strings.Contains(fmt.Sprint(payload["stop_with"]), "automations action=update scope=watcher id=cond-1 expected_revision=rev-cond-1") {
 		t.Fatalf("payload = %+v", payload)
 	}
+	// #5660: off by default the chat only suggests a reply; on, it may answer in the thread itself.
+	if payload["auto_reply"] != false || !strings.HasPrefix(fmt.Sprint(payload["reply_on_slack"]), "Off:") {
+		t.Fatalf("auto reply off by default: %v / %v", payload["auto_reply"], payload["reply_on_slack"])
+	}
+	thread.AutoReply = true
+	if rule := slackWaitReplyRule(thread); !strings.HasPrefix(rule, "On:") || !strings.Contains(rule, "thread_ts") {
+		t.Fatalf("auto reply on: %s", rule)
+	}
+	thread.AutoReply = false
 	if replies[1]["from_you"] != true || replies[2]["bot"] != true {
 		t.Fatalf("owner and bot replies must be marked: %+v", replies)
 	}

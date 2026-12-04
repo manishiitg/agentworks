@@ -35,7 +35,7 @@ export interface ConditionTrigger {
   /** A personal-Gmail Watcher on someone else's mailbox: whose it is (absent when it is the reader's own). */
   gmail_of?: string
 }
-export type SlackThreadWait = { session_id?: string; server: string; tool?: string; channel_id: string; thread_ts: string; sent_ts: string; link?: string; label?: string; expires_at: number }
+export type SlackThreadWait = { session_id?: string; server: string; tool?: string; channel_id: string; thread_ts: string; sent_ts: string; link?: string; label?: string; expires_at: number; auto_reply?: boolean }
 export type WatcherCaller = { owner_id: string; id: string; name: string; target: ConditionTrigger['target']; enabled: boolean; last_status?: string; last_run_at?: string; last_dispatch_at?: string }
 export interface ConditionHistory {
   pending: number
