@@ -66,7 +66,7 @@ const (
 // TeamKnowledgePointer returns the single short pointer section telling agents
 // where Team knowledge lives so they read it when relevant (never auto-injected).
 func TeamKnowledgePointer() string {
-	return "## Team knowledge\n\nShared team decisions live in `" + TeamDecisionsFileName + "` and shared facts, how-tos, and gotchas live in `" + TeamKnowledgeFileName + "` (read when relevant; not auto-injected)."
+	return "## Team knowledge\n\nShared team decisions live in `" + TeamDecisionsFileName + "` and shared facts, how-tos, and gotchas live in `" + TeamKnowledgeFileName + "` (read when relevant; not auto-injected; never store secrets, private `Only me` chats, or personal-only notes there)."
 }
 
 // SourceSection keeps imported instruction provenance accurate without claiming

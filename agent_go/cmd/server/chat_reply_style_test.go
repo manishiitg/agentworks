@@ -149,4 +149,22 @@ func TestChatRepliesArePerPersonWithGoalPlanSwitch(t *testing.T) {
 	if got := chatRepliesFor(context.Background(), "", chatA); got.ReplyStyle != "learning" {
 		t.Fatalf("with no saved settings a chat keeps its own, got %+v", got)
 	}
+	// When both UnrelatedTask=ask and NextSteps are on, the person-only scope sentence appears once.
+	both := chatReplyStylePrompt(ProductAgentIdentity{NextSteps: "on", UnrelatedTask: "ask"})
+	if count := strings.Count(both, "never an agent message"); count != 1 {
+		t.Fatalf("expected person-only scope sentence once when both rules are on, got %d in %q", count, both)
+	}
+}
+
+func TestSetTabModelCatalogRetainsRepliesAndTrackStepsFields(t *testing.T) {
+	tool, ok := externalCatalogTool("set_tab_model")
+	if !ok {
+		t.Fatal("set_tab_model missing from external tool catalog")
+	}
+	props, _ := tool.InputSchema["properties"].(map[string]any)
+	for _, field := range []string{"reply_style", "next_steps", "goal_plan", "track_steps", "unrelated_task", "message_limit"} {
+		if _, exists := props[field]; !exists {
+			t.Fatalf("set_tab_model catalog schema missing %q", field)
+		}
+	}
 }

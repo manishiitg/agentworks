@@ -159,9 +159,11 @@ func (m *MiniMaxAdapter) generateContentInner(ctx context.Context, opts *llmtype
 		if opts.JSONMode {
 			systemMessage = systemMessage + "\n\nYou must respond with valid JSON only, no other text. Return a JSON object."
 		}
-		params.System = []anthropic.TextBlockParam{
-			{Text: systemMessage},
+		systemBlock := anthropic.TextBlockParam{Text: systemMessage}
+		if len(systemMessage)/4 >= 1024 || len(opts.Tools) > 0 || len(anthropicMessages) > 1 {
+			systemBlock.CacheControl = anthropic.NewCacheControlEphemeralParam()
 		}
+		params.System = []anthropic.TextBlockParam{systemBlock}
 	} else if opts.JSONMode && len(anthropicMessages) > 0 {
 		jsonInstruction := anthropic.NewTextBlock("You must respond with valid JSON only, no other text. Return a JSON object.")
 		if len(anthropicMessages) > 0 && anthropicMessages[0].Role == anthropic.MessageParamRoleUser {
@@ -177,11 +179,17 @@ func (m *MiniMaxAdapter) generateContentInner(ctx context.Context, opts *llmtype
 	}
 
 	if len(opts.Tools) > 0 {
-		params.Tools = convertTools(opts.Tools)
+		tools := convertTools(opts.Tools)
+		applyMiniMaxToolCacheBreakpoint(tools)
+		params.Tools = tools
 		if opts.ToolChoice != nil {
 			params.ToolChoice = convertToolChoice(opts.ToolChoice)
 		}
 	}
+
+	// Apply up to two rolling cache breakpoints on the latest user/tool turns so
+	// system (1) + tools (1) + messages (<=2) stay within the 4-breakpoint cap.
+	applyMiniMaxMessageCacheBreakpoints(params.Messages)
 
 	if m.logger != nil {
 		m.logger.Debugf("[MINIMAX] GenerateContent model=%s messages=%d tools=%d", modelID, len(messages), len(params.Tools))
@@ -496,6 +504,67 @@ func buildMiniMaxSearchEnv(apiKey string) []string {
 	}
 	env = append(env, "NO_COLOR=1")
 	return env
+}
+
+// applyMiniMaxToolCacheBreakpoint places one ephemeral cache breakpoint on the
+// final tool definition for MiniMax's Anthropic-compatible API.
+func applyMiniMaxToolCacheBreakpoint(tools []anthropic.ToolUnionParam) {
+	for i := len(tools) - 1; i >= 0; i-- {
+		if tools[i].OfTool != nil {
+			tools[i].OfTool.CacheControl = anthropic.NewCacheControlEphemeralParam()
+			return
+		}
+	}
+}
+
+// applyMiniMaxMessageCacheBreakpoints places up to two rolling ephemeral cache
+// breakpoints on the latest user-role messages (including tool_result turns) so
+// total breakpoints (system + tools + messages) never exceed 4.
+func applyMiniMaxMessageCacheBreakpoints(messages []anthropic.MessageParam) {
+	if len(messages) == 0 {
+		return
+	}
+	if len(messages) == 1 {
+		totalChars := 0
+		for _, block := range messages[0].Content {
+			if block.OfText != nil {
+				totalChars += len(block.OfText.Text)
+			}
+		}
+		if totalChars/4 < 1024 {
+			return
+		}
+	}
+	placed := 0
+	for i := len(messages) - 1; i >= 0 && placed < 2; i-- {
+		if messages[i].Role != anthropic.MessageParamRoleUser {
+			continue
+		}
+		if attachMiniMaxMessageBreakpoint(&messages[i]) {
+			placed++
+		}
+	}
+}
+
+func attachMiniMaxMessageBreakpoint(msg *anthropic.MessageParam) bool {
+	for j := len(msg.Content) - 1; j >= 0; j-- {
+		block := &msg.Content[j]
+		switch {
+		case block.OfText != nil && block.OfText.Text != "":
+			block.OfText.CacheControl = anthropic.NewCacheControlEphemeralParam()
+			return true
+		case block.OfToolResult != nil:
+			block.OfToolResult.CacheControl = anthropic.NewCacheControlEphemeralParam()
+			return true
+		case block.OfImage != nil:
+			block.OfImage.CacheControl = anthropic.NewCacheControlEphemeralParam()
+			return true
+		case block.OfDocument != nil:
+			block.OfDocument.CacheControl = anthropic.NewCacheControlEphemeralParam()
+			return true
+		}
+	}
+	return false
 }
 
 // convertMessages converts llmtypes messages to Anthropic message format

@@ -61,7 +61,7 @@ func normalizeChatUnrelatedTask(value string) (string, error) {
 
 // chatTrackStepsPrompt is Track steps (owner, 2 Dec, like Claude Code's to-do list): every coding app has its own
 // to-do or plan tool, whose list the chat pins above the message box (TodoBar.tsx). On unless turned off.
-const chatTrackStepsPrompt = "\n\nTrack steps (the person's choice): for work with 3 or more steps, keep a to-do list with your app's own to-do or plan tool. Write the steps before starting, keep one in progress, mark each done as soon as it is, and add steps you discover. Skip it for quick questions."
+const chatTrackStepsPrompt = "\n\nTrack steps (the person's choice): for 3+ step work, keep a to-do list with your app's own to-do or plan tool — write steps first, keep one in progress, mark each done immediately, and add discovered steps. Skip for quick questions."
 
 const chatRepliesMarker = "⚙️ Chat settings:"
 
@@ -136,29 +136,35 @@ func chatReplyStylePrompt(identity ProductAgentIdentity) string {
 		out += "\n\nReply style (the person's choice for all their chats): " + chatReplyStyleNotes[style]
 	}
 	unrelated, _ := normalizeChatUnrelatedTask(identity.UnrelatedTask)
+	askOn := false
 	switch unrelated {
 	case "new_tab":
 		out += chatUnrelatedNewTabPrompt
 	case "ask":
+		askOn = true
 		out += chatUnrelatedAskPrompt
 	}
 	if !identity.TrackStepsOff {
 		out += chatTrackStepsPrompt
 	}
-	if chatNextStepsOn(identity) {
+	cardOn := chatNextStepsOn(identity)
+	if cardOn {
 		note := chatNextStepsNote
 		if identity.GoalPlanOff {
 			note = chatNextStepsBlock + chatNextStepsEnd
 		}
-		out += "\n\nSummary and next steps card (the person's choice): " + note + chatRulesOnlyPersonTurns
+		out += "\n\nSummary and next steps card (the person's choice): " + note
+	}
+	if askOn || cardOn {
+		out += chatRulesOnlyPersonTurns
 	}
 	return out
 }
 
 // chatRulesOnlyPersonTurns limits the card and the unrelated-work question to the person's own messages.
-const chatRulesOnlyPersonTurns = " This rule applies only when answering a message the person typed in the app; never an agent message, schedule, Slack message, or automated event."
+const chatRulesOnlyPersonTurns = " Applies to the card and unrelated-work question only when answering a message the person typed in the app; never an agent message, schedule, Slack message, or automated event."
 
-const chatUnrelatedAskPrompt = "\n\nUnrelated work (the person's choice): before starting unrelated work, ask whether to open a new tab or do it here, then follow the answer (" + chatNewTabHow + ")." + chatRulesOnlyPersonTurns
+const chatUnrelatedAskPrompt = "\n\nUnrelated work (the person's choice): before starting unrelated work, ask whether to open a new tab or do it here, then follow the answer (" + chatNewTabHow + ")."
 
 // chatRulesTurnNote is the note for this turn's message, or "": on the person's own app turn only a due reminder
 // (reminderDue); on any other turn, while a rule is on, a line saying the rules don't apply to it.
