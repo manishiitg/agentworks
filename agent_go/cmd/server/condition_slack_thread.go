@@ -177,7 +177,12 @@ func slackWaitReplyRule(t *conditiontrigger.SlackThread) string {
 	if t.ThreadTS == t.SentTS && (strings.HasPrefix(t.ChannelID, "D") || strings.HasPrefix(t.ChannelID, "G")) {
 		where = "send to channel_id in the same direct message"
 	}
-	return "On: the person allowed you to answer on Slack yourself, as them, without asking first. When a reply asks something or the task needs an answer, reply with slack_send_message (" + where + "), keep it short and factual, never share secrets, and then tell the person in one line what you sent. Do not answer thanks or acknowledgements."
+	return "On: the person allowed you to answer on Slack yourself, as them, without asking first. You decide whether to reply: " +
+		"answer when the reply asks something or the task needs a response, skip thanks and acknowledgements. " +
+		"Before sending, weigh sensitivity and privacy against the original message and the task: share only what that message " +
+		"or the person already meant this recipient to see; never send secrets, credentials, or other people's private or " +
+		"financial details they were not already part of. When unsure, do not send: tell the person and suggest the reply. " +
+		"To reply, use slack_send_message (" + where + "), short and factual, then tell the person in one line what you sent."
 }
 
 // slackChatSent holds the times of Slack messages chats sent (Slack ts -> when), so a wait never hands a chat its
