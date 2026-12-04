@@ -230,9 +230,6 @@ export function TeamDigestSummary({
   const activeDate = view.selected_date || available[0]?.date || ''
   const earlierDates = available.filter(d => d.date !== activeDate).slice(0, 4)
   const isLatest = activeDate === available[0]?.date
-  const turnsNote = isLatest && (view.config.last_run_turns || 0) > 0
-    ? `${view.config.last_run_turns} turns`
-    : undefined
 
   return (
     <section
@@ -252,9 +249,6 @@ export function TeamDigestSummary({
           <span className="truncate font-semibold text-foreground">
             Team summary · {formatDigestDate(activeDate)}
           </span>
-          {turnsNote && (
-            <span className="shrink-0 text-[10.5px] text-muted-foreground">· {turnsNote}</span>
-          )}
         </button>
         {parsed && parsed.needsAttention.length > 0 && !expanded && (
           <span className="shrink-0 rounded-full border border-amber-500/40 bg-amber-500/10 px-1.5 py-px text-[10px] font-semibold text-amber-700 dark:text-amber-300">
