@@ -1553,6 +1553,11 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
   const terminalConversation = terminalSelection && selected && terminalSelection.projectId === selected.id && terminalSelection.identity === captureChatIdentity() && terminalSelection.workspace === getRawActiveWorkspaceId() ? terminalSelection : undefined
   useEffect(() => { if (terminalConversation) openChatPane() }, [terminalConversation, openChatPane])
   const openAgentName = useCrewAgentsStore(state => (tabId ? state.agents.find(agent => agent.tabId === tabId)?.name : undefined))
+  // A worker: what you type goes to it directly (it then asks you, not its parent), so the box says whom it works for (owner, 4 Dec).
+  const openAgentWorksFor = useCrewAgentsStore(state => {
+    const open = tabId ? state.agents.find(agent => agent.tabId === tabId) : undefined
+    return open?.worker ? state.agents.find(agent => agent.key && agent.key === open.forkedFrom)?.name || 'its parent chat' : undefined
+  })
   const legacyViewEvents = usePresentationEvents(activeSessionId ?? undefined, LEGACY_WORKFLOW_VIEW_KINDS as unknown as string[])
   const handleAppsSaved = useCallback(() => {
     void refresh().catch(() => useChatStore.getState().addToast('Apps saved. Refresh the project to update its chat tools.', 'error'))
@@ -2216,7 +2221,7 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
                       tabId={tabId}
                       compact
                       landingContent={<ChatEmptyState tabId={tabId} />}
-                      composerPlaceholder={openAgentName ? `Ask ${openAgentName}…` : 'Ask this project to help with your work…'}
+                      composerPlaceholder={openAgentName && openAgentWorksFor ? `Message ${openAgentName} directly (it works for ${openAgentWorksFor})` : openAgentName ? `Ask ${openAgentName}…` : 'Ask this project to help with your work…'}
                       showProductSteerAction
                       // Code only, and only its owner: New chat replaces this project's conversation in the same
                       // tab (the server rotates the project's session), never a second, parallel chat.
