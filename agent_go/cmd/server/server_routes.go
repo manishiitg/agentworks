@@ -119,6 +119,8 @@ func (api *StreamingAPI) newServerRouter() (*mux.Router, *mux.Router) {
 	apiRouter.HandleFunc("/desktop-connections/{connection}/provider-accounts", api.handleDesktopProviderAccountStatus).Methods("GET")
 	apiRouter.HandleFunc("/desktop-connections/overview", api.handleDesktopOverview).Methods("GET")
 	apiRouter.HandleFunc("/desktop-connections/{connection}/token-usage", api.handleDesktopTokenUsage).Methods("GET")
+	apiRouter.HandleFunc("/desktop-connections/{connection}/phone-login", api.handleDesktopPhoneLogin).Methods("POST")
+	apiRouter.HandleFunc("/desktop-connections/{connection}/phone-login/{code_id}", api.handleDesktopPhoneLogin).Methods("GET", "DELETE")
 	apiRouter.HandleFunc("/model-proxy/{provider}/v1/{path:.+}", api.handleCompanyModelProxy).Methods("GET", "POST")
 	apiRouter.HandleFunc("/model-proxy/{provider}/catalog", api.handleCompanyModelCatalog).Methods("GET")
 	apiRouter.HandleFunc("/model-proxy/{provider}/mac-app", api.handleModelProxyMacApp).Methods("GET", "POST")
@@ -134,6 +136,9 @@ func (api *StreamingAPI) newServerRouter() (*mux.Router, *mux.Router) {
 	apiRouter.PathPrefix("/connections/{connection}/{path:.*}").HandlerFunc(api.handleDesktopConnectionProxy)
 	apiRouter.HandleFunc("/auth/desktop/connect", api.handleDesktopConnect).Methods("POST", "OPTIONS")
 	apiRouter.HandleFunc("/auth/desktop/exchange", api.handleDesktopConnectExchange).Methods("POST", "OPTIONS")
+	apiRouter.HandleFunc("/auth/phone/code", api.handlePhoneLoginCreate).Methods("POST", "OPTIONS")
+	apiRouter.HandleFunc("/auth/phone/code/{code_id}", api.handlePhoneLoginCode).Methods("GET", "DELETE", "OPTIONS")
+	apiRouter.HandleFunc("/auth/phone/exchange", api.handlePhoneLoginExchange).Methods("POST", "OPTIONS")
 
 	apiRouter.HandleFunc("/query", api.handleQuery).Methods("POST", "OPTIONS")
 	apiRouter.HandleFunc("/product-tips", api.handleProductTips).Methods("GET", "OPTIONS")

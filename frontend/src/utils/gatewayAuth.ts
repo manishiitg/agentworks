@@ -19,7 +19,8 @@ export function isGatewayLoginPath(pathname: string): boolean {
   // already issued the token. (Bites on password-gate-disabled deployments,
   // where no gateway cookie covers those requests; Cognito is affected too.)
   return pathname === '/login' || pathname.startsWith('/login/') ||
-    pathname === '/auth/callback' || pathname.startsWith('/auth/callback/')
+    pathname === '/auth/callback' || pathname.startsWith('/auth/callback/') ||
+    pathname === '/auth/phone' || pathname.startsWith('/auth/phone/')
 }
 
 export function redirectToGatewayLogin(target: string | null): boolean {

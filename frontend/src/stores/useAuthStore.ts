@@ -51,6 +51,7 @@ interface AuthState {
   login: (username: string, password: string, provider?: string) => Promise<void>
   loginWithOAuth: (provider: string) => Promise<void>
   handleOAuthCallback: (code: string, state: string) => Promise<string | null | undefined>
+  exchangePhoneLoginCode: (code: string) => Promise<string | null | undefined>
   logout: () => Promise<void>
   checkAuth: (options?: { background?: boolean }) => Promise<void>
   clearError: () => void
@@ -194,6 +195,31 @@ export const useAuthStore = create<AuthState>()(
             }
 
             const response = await authApi.handleOAuthCallback(code, state)
+            if (operation !== authOperation) return
+            migrateLegacyChatStateForVerifiedAccount(response.user.id)
+            switchChatAccount(response.user.id)
+            setAuthToken(response.token)
+            set({
+              user: response.user,
+              isAuthenticated: true,
+              isLoading: false,
+              error: null
+            })
+            return productReturnPath(response.return_to ?? null)
+          } catch (error: unknown) {
+            if (operation !== authOperation) return
+            const message = signInFailureMessage(error)
+            set({ isLoading: false, error: message })
+            throw new Error(message)
+          }
+        },
+
+        // Exchange a single-use phone QR code for an interactive browser session
+        exchangePhoneLoginCode: async (code: string) => {
+          const operation = ++authOperation
+          set({ isLoading: true, error: null })
+          try {
+            const response = await authApi.exchangePhoneLoginCode(code)
             if (operation !== authOperation) return
             migrateLegacyChatStateForVerifiedAccount(response.user.id)
             switchChatAccount(response.user.id)
