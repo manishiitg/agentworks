@@ -53,9 +53,10 @@ type crewShareAsk struct {
 	// CanEdit: the viewer sets the permissions (their own agent).
 	CanEdit   bool   `json:"can_edit"`
 	ChatShare string `json:"chat_share"`
-	// Share is who can ask it (crewShareMode): only_me, team or chat_together; ShareOptions are its options, each with
+	// Share is who can ask it (crewShareMode): only_me or team; ShareOptions are its options, each with
 	// its plain line. Saving one sends agent-rule {share}. Under Team, ChatOptions are what teammates see of the chat
-	// (Whole chat / Private, #5126); ChatPrivate is the saved choice, sent as agent-rule {keep_chat_private}.
+	// (Whole chat / Summaries only / Private); ChatLevel is the saved choice, sent as agent-rule {chat_level}
+	// (keep_chat_private is boolean shorthand for private/whole).
 	Share        string                `json:"share"`
 	ShareOptions []crewShareChatOption `json:"share_options"`
 	ChatLevel    string                `json:"chat_level"` // "whole" | "summaries" | "private"

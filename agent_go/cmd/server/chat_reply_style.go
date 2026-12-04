@@ -155,14 +155,25 @@ func chatReplyStylePrompt(identity ProductAgentIdentity) string {
 		}
 		out += "\n\nSummary and next steps card (the person's choice): " + note
 	}
-	if askOn || cardOn {
-		out += chatRulesOnlyPersonTurns
+	if scope := chatRulesOnlyPersonTurnsLine(askOn, cardOn); scope != "" {
+		out += scope
 	}
 	return out
 }
 
-// chatRulesOnlyPersonTurns limits the card and the unrelated-work question to the person's own messages.
-const chatRulesOnlyPersonTurns = " Applies to the card and unrelated-work question only when answering a message the person typed in the app; never an agent message, schedule, Slack message, or automated event."
+// chatRulesOnlyPersonTurnsLine limits whichever of the card and/or unrelated-work question is enabled to the person's own messages.
+func chatRulesOnlyPersonTurnsLine(askOn, cardOn bool) string {
+	switch {
+	case askOn && cardOn:
+		return " Applies to the card and unrelated-work question only when answering a message the person typed in the app; never an agent message, schedule, Slack message, or automated event."
+	case cardOn:
+		return " Applies to the card only when answering a message the person typed in the app; never an agent message, schedule, Slack message, or automated event."
+	case askOn:
+		return " Applies to the unrelated-work question only when answering a message the person typed in the app; never an agent message, schedule, Slack message, or automated event."
+	default:
+		return ""
+	}
+}
 
 const chatUnrelatedAskPrompt = "\n\nUnrelated work (the person's choice): before starting unrelated work, ask whether to open a new tab or do it here, then follow the answer (" + chatNewTabHow + ")."
 

@@ -11,10 +11,10 @@ import (
 	"github.com/manishiitg/coding-agent-loop/workspace/crewroot"
 )
 
-// Unified 4-level agent sharing for server projects (owner, 30 Nov, #4940).
-// Every agent in a server project has one canonical sharing rule (Only me, Agent only, Full chat, Chat together +
-// Who + purpose & limits) stored in the server project's own team.json, keyed by (maker, ChatKey). That one rule
-// governs both co-owners of the project and any linked Mac Teams that have the project in their Users.
+// Canonical agent sharing for server projects (updated 1 Dec: Only me or Team, with chat visibility Whole chat,
+// Summaries only, or Private + Who + purpose & limits). Stored in the server project's own team.json, keyed by
+// (maker, ChatKey). That one rule governs both co-owners of the project and any linked Mac Teams that have the project
+// in their Users.
 
 func crewServerProjectBuilder(project, user string) bool {
 	if IsLocalMode() || strings.TrimSpace(project) == "" || strings.TrimSpace(user) == "" || !crewLivesOnServer(project) || !crewTeamAccountActive(user) {
@@ -219,7 +219,7 @@ func crewServerEnsureOwnAgent(ctx context.Context, project, person, key string) 
 }
 
 // crewServerTeamTabFor populates /api/crew-teams/{project}/tab for an active builder (owner or co-owner) of a server
-// project when its own Team is off, using the unified 4-level sharing model.
+// project when its own Team is off, using the canonical agent sharing model.
 func crewServerTeamTabFor(ctx context.Context, t crewTeam, viewer string, setups crewTabSetupSource, defaultKey string, out *crewTeamTabReply) {
 	root := crewProjectRootByID(t.ProjectID)
 	if root == "" {
