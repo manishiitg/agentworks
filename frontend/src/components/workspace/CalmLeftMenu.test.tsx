@@ -86,7 +86,8 @@ describe('Calm left menu (#4797)', () => {
       workspace: 'Crew/demo',
       from_team: false,
     }))
-    mocks.crewDashboardsTab.mockResolvedValue({ workspace: 'Crew/demo', items })
+    // The menu reads live and motion dashboards separately; these are all live ones.
+    mocks.crewDashboardsTab.mockImplementation((_target: unknown, kind: string) => Promise.resolve({ workspace: 'Crew/demo', items: kind === 'dashboard' ? items : [] }))
     mocks.apiGet.mockResolvedValue({ data: { dashboards: [] } })
 
     await act(async () => root.render(<SidebarProjectDashboards projectId="demo" />))
