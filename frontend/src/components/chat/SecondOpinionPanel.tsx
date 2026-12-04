@@ -48,6 +48,11 @@ function severityBadgeClass(severity: ReviewSeverity): string {
  * Handles model picking (including single-provider refusal), live polling, structured selectable findings,
  * clean ("No blockers found") state, error/limit fallback, and "Open as tab".
  */
+
+type ListedModel = { model_id: string; model_name?: string }
+// Listed models per provider account, kept for the app session (or the listing in progress).
+const listedModelCache = new Map<string, ListedModel[] | Promise<ListedModel[]>>()
+
 export const SecondOpinionPanel: React.FC<{
   tabId: string
   workspacePath: string
@@ -75,26 +80,39 @@ export const SecondOpinionPanel: React.FC<{
     () => buildReviewModelOptions(sources.options, sources.accounts, currentProvider, currentModelId, sources.providerManifest),
     [sources.options, sources.accounts, currentProvider, currentModelId, sources.providerManifest],
   )
-  // Antigravity and Cursor models are listed per account; load them once the picker is up (agy takes seconds).
-  const [listedModels, setListedModels] = useState<Record<string, Array<{ model_id: string; model_name?: string }>>>({})
-  const listedAccounts = builtOptions
+  const modelsLoaded = sources.accounts !== null
+  // Antigravity and Cursor models are listed per account. Listing runs the program (agy takes seconds), so it starts
+  // as soon as the accounts are known, shows "Loading models…" on the row meanwhile, and is kept for the next open:
+  // a review picked before the list came started on the default model (#5573).
+  const [listedModels, setListedModels] = useState<Record<string, ListedModel[]>>({})
+  const [loadingListed, setLoadingListed] = useState<string[]>([])
+  const listedAccounts = modelsLoaded ? builtOptions
     .filter(option => ACCOUNT_LISTED_PROVIDERS.has(option.provider))
     .map(option => `${option.provider}|${option.connectionId || `global:${option.provider}`}`)
-    .join(',')
+    .join(',') : ''
   const accountProduct = meta?.agentProfileId || 'work'
   useEffect(() => {
     if (!active || !listedAccounts) return
     let cancelled = false
     for (const entry of listedAccounts.split(',')) {
       const [provider, connectionId] = entry.split('|')
-      void llmConfigService.getProviderModels(provider, false, false, { connection_id: connectionId, workspace_path: workspacePath, product: accountProduct })
-        .then(result => { if (!cancelled && result.models?.length) setListedModels(current => ({ ...current, [provider]: result.models || [] })) })
-        .catch(() => undefined)
+      const key = `${entry}|${accountProduct}|${workspacePath}`
+      const known = listedModelCache.get(key)
+      if (known && !(known instanceof Promise)) { setListedModels(current => ({ ...current, [provider]: known })); continue }
+      setLoadingListed(current => current.includes(provider) ? current : [...current, provider])
+      const load = known || llmConfigService.getProviderModels(provider, false, false, { connection_id: connectionId, workspace_path: workspacePath, product: accountProduct })
+        .then(result => result.models || [])
+      listedModelCache.set(key, load)
+      void load.then(models => {
+        if (models.length) listedModelCache.set(key, models)
+        else listedModelCache.delete(key)
+        if (!cancelled && models.length) setListedModels(current => ({ ...current, [provider]: models }))
+      }).catch(() => { listedModelCache.delete(key) })
+        .finally(() => { if (!cancelled) setLoadingListed(current => current.filter(entry => entry !== provider)) })
     }
     return () => { cancelled = true }
   }, [active, listedAccounts, workspacePath, accountProduct])
   const modelOptions = useMemo(() => withListedModels(builtOptions, listedModels), [builtOptions, listedModels])
-  const modelsLoaded = sources.accounts !== null
   const shownItem = view?.kind === 'item' ? view.item : undefined
   useEffect(() => {
     if (shownItem?.restored) nameRestoredReview(tabId, shownItem, modelOptions)
@@ -146,6 +164,7 @@ export const SecondOpinionPanel: React.FC<{
         picker={view.picker}
         modelsLoaded={modelsLoaded}
         modelOptions={modelOptions}
+        loadingModels={loadingListed}
         hasDifferentProvider={hasDifferentProvider}
       />
     )
@@ -171,8 +190,9 @@ const SecondOpinionPicker: React.FC<{
   picker: ReviewPickerRequest
   modelsLoaded: boolean
   modelOptions: ReviewModelOption[]
+  loadingModels: string[]
   hasDifferentProvider: boolean
-}> = ({ tabId, picker, modelsLoaded, modelOptions, hasDifferentProvider }) => {
+}> = ({ tabId, picker, modelsLoaded, modelOptions, loadingModels, hasDifferentProvider }) => {
   const [focus, setFocus] = useState(picker.initialFocus || '')
   // The model picked on each reviewer row (option id → model id); rows start on their provider's default.
   const [pickedModels, setPickedModels] = useState<Record<string, string>>({})
@@ -297,6 +317,11 @@ const SecondOpinionPicker: React.FC<{
                   </span>
                 )}
               </button>
+              {option.models.length <= 1 && loadingModels.includes(option.provider) && (
+                <span data-testid="second-opinion-model-loading" className="inline-flex shrink-0 items-center gap-1 text-[11px] text-muted-foreground">
+                  <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />Loading models…
+                </span>
+              )}
               {option.models.length > 1 && (
                 <select
                   aria-label={`Model for ${option.providerLabel}`}
