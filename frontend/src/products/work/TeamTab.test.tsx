@@ -11,11 +11,13 @@ const setupState=vi.hoisted(()=>({data:{setups:[] as any[],to_do:0},version:1,er
 vi.mock('./useTeamSetupsList',()=>({useTeamSetupsList:()=>setupState}))
 vi.mock('./teamApi', () => ({
   useTeamTab: (project: string) => ({ target: { project }, view: {
-    team: { on: project !== 'off', folder: { folders: [] } }, people: [], intro: '',
+    team: { on: project !== 'off', name: 'Acme Team', folder: { folders: [] } }, people: [], agents: [], reachable: [], intro: '',
   } }),
   crewPeople: vi.fn(() => new Promise(() => {})),
   changeCrewPerson: vi.fn(),
-  teamRequest: vi.fn(),
+  teamRequest: vi.fn(() => new Promise(() => {})),
+  teamSearch: vi.fn(() => Promise.resolve({ project_id: 'one', mode: 'browse' })),
+  saveTeamDigestSchedule: vi.fn(),
   teamFailure: (error: Error) => ({ message: error.message }),
   teamKit: vi.fn(() => new Promise(() => {})),
   changeTeamWay: vi.fn(),
@@ -24,16 +26,17 @@ vi.mock('./CrewWorksElsewhere', () => ({ CrewWhereRow: () => null }))
 vi.mock('../../services/liveFeed', () => ({ liveFeed: { subscribe: () => () => {}, getStatus:()=> 'live', onStatus:()=>()=>{} } }))
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
 
-// The Team panel's tabs are People, Agents, Decisions, Sync and Kit; there is no Activity tab (owner, 29 Nov, #4730; Decisions added #5143).
-it('separates People, Agents, Decisions and Sync and opens a requested tab', async () => {
+// The Team Hub tabs are Today, People, Agents, Decisions, Sync and Kit; there is no Activity tab (#4730, #5143, #5666).
+it('opens on Today by default, separates People, Agents, Decisions and Sync, and opens a requested tab', async () => {
   const host = document.createElement('div')
   document.body.append(host)
   const root = createRoot(host)
   const tab = (name: string) => [...host.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find(button => button.textContent?.startsWith(name))!
   try {
     await act(async () => root.render(<TeamTab projectId="one" />))
-    // The Team panel opens on People (owner, 25 Nov, 85109e61c5).
-    expect(tab('People').getAttribute('aria-selected')).toBe('true')
+    // The Expanded Team Hub opens on Today by default (#5666, approved team-hub-mockup).
+    expect(tab('Today').getAttribute('aria-selected')).toBe('true')
+    expect(host.querySelector('section[aria-label="Team Today"]')).not.toBeNull()
     expect(tab('Activity')).toBeUndefined()
     await act(async () => tab('Agents').click())
     expect(host.querySelector('section[aria-label="Agents"]')).not.toBeNull()
@@ -57,7 +60,7 @@ it('deep-links into the Kit with progress and keeps the segment when the server 
  try {
   await act(async()=>{openCrewAccess('setups-project','','team','setups');root.render(<TeamTab projectId="setups-project"/>)})
   const tabs=()=>[...host.querySelectorAll<HTMLButtonElement>('[role="tab"]')]
-  expect(tabs().map(tab=>tab.textContent?.replace(/\s+/g,' ').trim())).toEqual(['People','Agents','Decisions','Sync','Kit1'])
+  expect(tabs().map(tab=>tab.textContent?.replace(/\s+/g,' ').trim())).toEqual(['Today','People','Agents','Decisions','Sync','Kit1'])
   const setup=()=>tabs().find(tab=>tab.textContent?.startsWith('Kit'))!
   expect(setup().getAttribute('aria-selected')).toBe('true')
   expect(host.textContent).toContain('Example setup');expect(host.textContent).toContain('you: 1 of 2');expect(host.textContent).toContain('Colleague✓')

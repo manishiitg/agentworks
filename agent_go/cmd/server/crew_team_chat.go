@@ -33,10 +33,11 @@ func (api *StreamingAPI) registerCrewTeamChatTool(reg definitionToolRegistrar, g
 		"since":             map[string]any{"type": "string", "description": "search: time window start (e.g. 24h, 7d, today, 2026-12-01, or RFC3339). Defaults to 24h when browsing without query, 7d when searching with query."},
 		"until":             map[string]any{"type": "string", "description": "search: optional time window end (date, age, or RFC3339)."},
 		"question":          map[string]any{"type": "string", "maxLength": 1000, "description": "ask_team: specific question to answer across the Team (reads digests, team/DECISIONS.md, team/KNOWLEDGE.md first, then Whole-chat turns only if needed; never reads Summaries-only or Private raw chats)."},
-		"digest_op":         map[string]any{"type": "string", "enum": []string{"status", "run", "cancel", "settings"}, "description": "digest: status (default, returns latest digest, past dates, decisions, knowledge, and settings), run (Run now — reads new Whole-chat and Summaries-only turns since last run and updates team/digests/<date>.md, team/DECISIONS.md, team/KNOWLEDGE.md), cancel, or settings (on=true/false, cadence, time, timezone): the server keeps one normal schedule named Daily team digest in the Team's online project in step, so it runs while Macs are off."},
+		"digest_op":         map[string]any{"type": "string", "enum": []string{"status", "run", "cancel", "settings"}, "description": "digest: status (default, returns latest digest, past dates, decisions, knowledge, and settings), run (Run now — reads new Whole-chat and Summaries-only turns since last run and updates team/digests/<date>.md, team/DECISIONS.md, team/KNOWLEDGE.md), cancel, or settings (on=true/false, cadence, time, timezone, where=online|mac): keeps one normal schedule named Daily team digest in the Team's online project (24/7) or on this Mac (while Mac is on)."},
 		"cadence":           map[string]any{"type": "string", "enum": []string{"daily", "weekdays", "weekly"}, "description": "digest settings: how often (default daily)."},
 		"time":              map[string]any{"type": "string", "description": "digest settings: time of day, HH:MM (default 08:00)."},
 		"timezone":          map[string]any{"type": "string", "description": "digest settings: IANA timezone, for example Asia/Kolkata (default UTC)."},
+		"where":             map[string]any{"type": "string", "enum": []string{"online", "mac"}, "description": "digest settings: where the Daily team digest schedule runs — online (Team's online project, 24/7) or mac (this Mac project, runs while this Mac is on)."},
 		"date":              map[string]any{"type": "string", "description": "digest: optional YYYY-MM-DD date to read an earlier team summary."},
 		"pair_action":       map[string]any{"type": "string", "enum": []string{"start", "stop", "add", "remove"}, "description": "pair: start, stop, add, or remove teammates on a live Pair session for one of your own chats (works even on Private / Only-me chats; auto-stops after 2 hours idle; never changes Share)."},
 		"fork_id":           map[string]any{"type": "string", "description": "Pending copy ID from forks."},
@@ -381,7 +382,7 @@ func (api *StreamingAPI) registerCrewTeamChatTool(reg definitionToolRegistrar, g
 				if on, ok := args["on"].(bool); ok {
 					settings["enabled"] = on
 				}
-				for _, key := range []string{"cadence", "time", "timezone"} {
+				for _, key := range []string{"cadence", "time", "timezone", "where"} {
 					if v := externalArg(args, key); v != "" {
 						settings[key] = v
 					}
@@ -531,6 +532,14 @@ func (api *StreamingAPI) registerCrewTeamChatTool(reg definitionToolRegistrar, g
 			}
 			if res.StatusCode >= 300 {
 				return "", fmt.Errorf("%s", laptopActionErrorText(string(data)))
+			}
+			if action == "digest" && op == "digest/config" {
+				var saved crewTeamDigestConfig
+				if json.Unmarshal(data, &saved) == nil {
+					if _, serr := api.syncLocalMacCrewTeamDigestSchedule(ctx, caller.UserID, manifest.ID, project, firstNonEmptyTrimmed(manifest.Title, manifest.ID), saved); serr != nil {
+						return "", serr
+					}
+				}
 			}
 			// On a Mac, agent_rule with purpose must also update the local tab's saved identity and shared roster,
 			// otherwise the next discovery/agents call overwrites the server's team.json with the old Mac purpose (#4866).

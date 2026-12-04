@@ -31,7 +31,11 @@ func externalCrewTeamSyncDefinition(add func(string, string, bool, bool, map[str
 		"until":             externalString("search: optional time window end (date, age, or RFC3339)."),
 		"network":           externalString("search with crew_id=\"all\" on Mac: optional company name when connected to several servers."),
 		"question":          externalString("ask_team: specific question to answer across the Team (reads digests, team/DECISIONS.md, team/KNOWLEDGE.md first, then Whole-chat turns only if needed; never reads Summaries-only or Private raw chats)."),
-		"digest_op":         map[string]any{"type": "string", "enum": []any{"status", "run", "cancel"}, "description": "digest: status (default, returns latest digest, past dates, decisions, knowledge, and settings), run (Run now), or cancel."},
+		"digest_op":         map[string]any{"type": "string", "enum": []any{"status", "run", "cancel", "settings"}, "description": "digest: status (default, returns latest digest, past dates, decisions, knowledge, and settings), run (Run now), cancel, or settings (on=true/false, cadence, time, timezone, where=online|mac)."},
+		"cadence":           map[string]any{"type": "string", "enum": []any{"daily", "weekdays", "weekly"}, "description": "digest settings: how often (default daily)."},
+		"time":              externalString("digest settings: time of day, HH:MM (default 08:00)."),
+		"timezone":          externalString("digest settings: IANA timezone, for example Asia/Kolkata (default UTC)."),
+		"where":             map[string]any{"type": "string", "enum": []any{"online", "mac"}, "description": "digest settings: online (Team's online project, 24/7) or mac (this Mac project, runs while this Mac is on)."},
 		"date":              externalString("digest: optional YYYY-MM-DD date to read an earlier team summary."),
 		"pair_action":       map[string]any{"type": "string", "enum": []any{"start", "stop", "add", "remove"}, "description": "pair: start, stop, add, or remove teammates on a live Pair session for one of your own chats (works even on Private / Only-me chats; auto-stops after 2 hours idle; never changes Share)."},
 		"fork_id":           externalString("Pending copy ID from forks."),
@@ -281,6 +285,39 @@ func (api *StreamingAPI) externalCrewTeamSyncCall(w http.ResponseWriter, r *http
 		return
 	case "digest":
 		digestOp := externalArg(args, "digest_op")
+		if digestOp == "settings" {
+			settings := map[string]any{}
+			if on, ok := args["on"].(bool); ok {
+				settings["enabled"] = on
+			}
+			for _, key := range []string{"cadence", "time", "timezone", "where"} {
+				if v := externalArg(args, key); v != "" {
+					settings[key] = v
+				}
+			}
+			body, _ := json.Marshal(settings)
+			if IsLocalMode() {
+				localClaims, binding, connection, err := api.desktopCrewChatBinding(r.Context(), project)
+				if err != nil {
+					externalError(w, http.StatusConflict, "team_unavailable", err.Error())
+					return
+				}
+				var saved crewTeamDigestConfig
+				if err = crewTeamRemoteJSON(r.Context(), localClaims.UserID, connection, http.MethodPut, "/api/crew-teams/"+url.PathEscape(binding.PeerProjectID)+"/digest/config", json.RawMessage(body), &saved); err != nil {
+					externalError(w, http.StatusConflict, "digest_schedule", err.Error())
+					return
+				}
+				if _, serr := api.syncLocalMacCrewTeamDigestSchedule(r.Context(), localClaims.UserID, project, binding.PeerProjectID, project, saved); serr != nil {
+					externalError(w, http.StatusConflict, "digest_schedule", serr.Error())
+					return
+				}
+				externalJSON(w, saved)
+				return
+			}
+			req := httptest.NewRequest(http.MethodPut, "/api/crew-teams/"+url.PathEscape(project)+"/digest/config", bytes.NewReader(body))
+			api.handleCrewTeamDigestConfig(w, mux.SetURLVars(req.WithContext(context.WithValue(r.Context(), UserContextKey, claims)), map[string]string{"project": project}))
+			return
+		}
 		if digestOp == "run" || digestOp == "cancel" {
 			body, _ := json.Marshal(map[string]any{"action": digestOp})
 			if IsLocalMode() {

@@ -326,46 +326,68 @@ func crewTeamDigestSchedulePrompt(teamName, teamProject string) string {
 }
 
 func crewTeamDigestPlacementOf(t crewTeam, people []crewTeamAgentsPerson, cfg crewTeamDigestConfig) crewTeamDigestPlacement {
-	// Prefer a linked online project when the Team has one so the digest runs while Macs are off.
+	// Detect linked online project if any.
+	var onlineID, onlineName, runnerAddr, runnerName string
 	for _, p := range people {
-		if onlineID, isProject := crewTeamMemberProjectID(p.UserID); isProject {
-			name := strings.TrimSpace(strings.TrimPrefix(p.Name, "Project: "))
-			if name == "" {
-				name = onlineID
+		if id, isProject := crewTeamMemberProjectID(p.UserID); isProject {
+			onlineID = id
+			onlineName = strings.TrimSpace(strings.TrimPrefix(p.Name, "Project: "))
+			if onlineName == "" {
+				onlineName = id
 			}
-			var runnerAddr, runnerName string
 			for _, a := range p.Agents {
 				if a.Address != "" && a.InTeam {
 					runnerAddr, runnerName = a.Address, a.Name
 					break
 				}
 			}
-			return crewTeamDigestPlacement{
-				Where:             "online_project",
-				OnlineProjectID:   onlineID,
-				OnlineProjectName: name,
-				WhereLine:         fmt.Sprintf("On the online project %s · runs while Macs are off", name),
-				PaidBy:            "The online project's AI account",
-				RunnerAddress:     runnerAddr,
-				RunnerName:        runnerName,
-			}
+			break
 		}
 	}
-	if len(t.Projects) > 0 {
-		name := firstNonEmptyTrimmed(t.Projects[0].Name, t.Projects[0].ProjectID)
+	if onlineID == "" && len(t.Projects) > 0 {
+		onlineID = t.Projects[0].ProjectID
+		onlineName = firstNonEmptyTrimmed(t.Projects[0].Name, t.Projects[0].ProjectID)
+	}
+	hasOnline := onlineID != ""
+
+	if strings.EqualFold(strings.TrimSpace(cfg.ScheduleMode), "mac") {
+		person := firstNonEmptyTrimmed(cfg.RunnerPerson, shareOwnerLabel(cfg.RunnerUserID))
+		whereLine := "On this Mac (while Mac is on) · add an online project to run 24/7"
+		paidBy := "Your AI account on this Mac"
+		if cfg.Enabled && person != "" {
+			whereLine = fmt.Sprintf("Scheduled on %s's Mac · runs while their Mac is on", person)
+			paidBy = fmt.Sprintf("%s's AI account", person)
+		}
+		return crewTeamDigestPlacement{
+			Where:             "owner_mac",
+			HasOnlineProject:  hasOnline,
+			OnlineProjectID:   onlineID,
+			OnlineProjectName: onlineName,
+			WhereLine:         whereLine,
+			PaidBy:            paidBy,
+			NoOnlineNote:      "Runs from that Mac while it is on and awake. Add an online project to run 24/7 while Macs are off.",
+			RunnerPerson:      person,
+			RunnerUserID:      cfg.RunnerUserID,
+		}
+	}
+	if hasOnline {
 		return crewTeamDigestPlacement{
 			Where:             "online_project",
-			OnlineProjectID:   t.Projects[0].ProjectID,
-			OnlineProjectName: name,
-			WhereLine:         fmt.Sprintf("On the online project %s · runs while Macs are off", name),
+			HasOnlineProject:  true,
+			OnlineProjectID:   onlineID,
+			OnlineProjectName: onlineName,
+			WhereLine:         fmt.Sprintf("On the online project %s · runs while Macs are off", onlineName),
 			PaidBy:            "The online project's AI account",
+			RunnerAddress:     runnerAddr,
+			RunnerName:        runnerName,
 		}
 	}
 	return crewTeamDigestPlacement{
-		Where:        "owner_mac",
-		WhereLine:    "No online project yet · add one to schedule the digest; Run now works any time",
-		PaidBy:       "The Team owner's AI account",
-		NoOnlineNote: "Then the owner's agent reads Summaries-only chats. The Share card says so before anyone picks Summaries only.",
+		Where:            "owner_mac",
+		HasOnlineProject: false,
+		WhereLine:        "On this Mac (while Mac is on) · add an online project to run 24/7",
+		PaidBy:           "Your AI account on this Mac",
+		NoOnlineNote:     "Runs while your Mac is on and awake. Add an online project later to run 24/7 while Macs are off.",
 	}
 }
 
@@ -564,6 +586,7 @@ func (api *StreamingAPI) handleCrewTeamDigestConfig(w http.ResponseWriter, r *ht
 		Cadence  string `json:"cadence,omitempty"`
 		Time     string `json:"time,omitempty"`
 		Timezone string `json:"timezone,omitempty"`
+		Where    string `json:"where,omitempty"` // "online" | "mac"
 	}
 	if r.Body != nil {
 		raw, rerr := io.ReadAll(io.LimitReader(r.Body, 16<<10))
@@ -586,6 +609,25 @@ func (api *StreamingAPI) handleCrewTeamDigestConfig(w http.ResponseWriter, r *ht
 	if strings.TrimSpace(req.Timezone) != "" {
 		next.Timezone = req.Timezone
 	}
+	whereRaw := strings.ToLower(strings.TrimSpace(req.Where))
+	switch whereRaw {
+	case "":
+		if next.ScheduleMode == "" {
+			if len(t.Projects) > 0 {
+				next.ScheduleMode = "online"
+			} else {
+				next.ScheduleMode = "mac"
+			}
+		}
+	case "online", "online_project":
+		next.ScheduleMode = "online"
+	case "mac", "owner_mac", "this_mac":
+		next.ScheduleMode = "mac"
+	default:
+		log.Printf("[TEAM_DIGEST] project=%s actor=%s event=refused reason=invalid_where where=%q", project, claims.UserID, req.Where)
+		externalError(w, http.StatusBadRequest, "invalid_config", "where must be online or mac.")
+		return
+	}
 	norm, err := normalizeCrewTeamDigestConfig(next)
 	if err != nil {
 		log.Printf("[TEAM_DIGEST] project=%s actor=%s event=refused reason=invalid_config", project, claims.UserID)
@@ -594,8 +636,9 @@ func (api *StreamingAPI) handleCrewTeamDigestConfig(w http.ResponseWriter, r *ht
 	}
 	if norm.Enabled {
 		norm.RunnerUserID = claims.UserID
+		norm.RunnerPerson = firstNonEmptyTrimmed(shareOwnerLabel(claims.UserID), claims.Username, claims.UserID)
 	}
-	// The server keeps the one normal schedule in the online project in step with this setting.
+	// The server keeps the one normal schedule in the online project in step with this setting (or records Mac ownership when schedule_mode=mac).
 	jobID, online, err := api.syncCrewTeamDigestSchedule(r.Context(), t, claims.UserID, prev, norm)
 	if err != nil {
 		externalError(w, http.StatusConflict, "digest_schedule", err.Error())
@@ -613,8 +656,8 @@ func (api *StreamingAPI) handleCrewTeamDigestConfig(w http.ResponseWriter, r *ht
 		externalError(w, http.StatusInternalServerError, "digest_unavailable", "Could not save Daily digest settings.")
 		return
 	}
-	log.Printf("[TEAM_DIGEST] project=%s actor=%s event=config_saved enabled=%t cadence=%s time=%s tz=%q",
-		project, logUsernameForUserID(claims.UserID), saved.Enabled, saved.Cadence, saved.Time, saved.Timezone)
+	log.Printf("[TEAM_DIGEST] project=%s actor=%s event=config_saved mode=%s enabled=%t cadence=%s time=%s tz=%q",
+		project, logUsernameForUserID(claims.UserID), saved.ScheduleMode, saved.Enabled, saved.Cadence, saved.Time, saved.Timezone)
 	publishCrewPanelChanged(project)
 	externalJSON(w, saved)
 }

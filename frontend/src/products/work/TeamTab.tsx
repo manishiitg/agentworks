@@ -17,6 +17,7 @@ import { CrewWhereRow } from './CrewWorksElsewhere'
 import { TeamWizard } from './TeamWizard'
 import { TeamKit } from './TeamKit'
 import { TeamDecisions } from './TeamDecisions'
+import { TeamHubToday } from './TeamHubToday'
 import { useTeamSetupsList } from './useTeamSetupsList'
 import ProfileSettings from '../../components/workspace/ProfileSettings'
 
@@ -154,13 +155,13 @@ export function TeamTab({ projectId, goOnline, onBack, agents }: { projectId: st
   if (settlingServer && (!view || !target)) return <p role="status" className="flex items-center gap-2 p-4 text-sm text-muted-foreground"><Loader2 aria-hidden="true" className="h-4 w-4 animate-spin" />Putting this project online on {settlingServer}…</p>
   if (!view || !target) return error ? <p role="alert" className="p-4 text-xs text-muted-foreground">{error}</p> : <p role="status" className="p-4 text-sm text-muted-foreground">Loading Team…</p>
   const { team } = view
-  const requested=team.on && section?.project===projectId ? section.tab : 'people'
+  const requested = team.on && section?.project === projectId ? section.tab : team.on ? 'today' : 'people'
+  // Today is the default Team Hub landing tab (#5666, approved team-hub-mockup).
   // Kit always has a tab: the Team instructions, skills, tools and keys, and setup steps (#3141).
-  // What every Team is doing is one page, opened from the Team menu, not a tab here (owner, 25 Nov).
-  // No Activity tab (owner, 29 Nov, #4730: "not useful at all").
+  // No Activity tab (owner, 29 Nov, #4730).
   // Decisions tab shows team/DECISIONS.md (newest first) + Team knowledge team/KNOWLEDGE.md (#5143, #5220).
-  const tabs:CrewTeamSection[]=['people','agents','decisions','sync','setups']
-  const selected=requested
+  const tabs: CrewTeamSection[] = ['today', 'people', 'agents', 'decisions', 'sync', 'setups']
+  const selected = requested
   if (team.on) wentOnline.delete(projectId)
   if (view.new_team && !noTeam) return <TeamWizard target={target} onNo={() => setNoTeam(true)} offset={settling ? 1 : 0} />
   return <div>
@@ -180,13 +181,14 @@ export function TeamTab({ projectId, goOnline, onBack, agents }: { projectId: st
             document.getElementById(`${tabId}-${next}`)?.focus()
           }}
           className={`relative shrink-0 px-2.5 py-2.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${selected === tab ? 'text-foreground after:absolute after:inset-x-2 after:bottom-0 after:h-0.5 after:rounded-full after:bg-foreground' : 'text-muted-foreground hover:text-foreground'}`}>
-          <span className="inline-flex items-center whitespace-nowrap">{({ people: 'People', agents: 'Agents', decisions: 'Decisions', sync: 'Sync', setups: 'Kit' })[tab]}{tab==='setups'&&setups.data&&<span className="ml-1 text-[10px] font-normal text-muted-foreground">{setups.data.to_do}</span>}</span>
+          <span className="inline-flex items-center whitespace-nowrap">{({ today: 'Today', people: 'People', agents: 'Agents', decisions: 'Decisions', sync: 'Sync', setups: 'Kit' })[tab]}{tab==='setups'&&setups.data&&<span className="ml-1 text-[10px] font-normal text-muted-foreground">{setups.data.to_do}</span>}</span>
         </button>)}
       </div>
     </div>}
     <div className={team.on ? 'space-y-3 p-4' : 'space-y-3'}>
       {notice && <p role="alert" className="flex items-start gap-2 rounded-lg border border-destructive/40 px-3 py-2 text-xs text-destructive"><span className="min-w-0 flex-1">{notice}</span><button type="button" aria-label="Dismiss" onClick={() => setNotice('')} className="shrink-0 hover:text-foreground"><X className="h-3.5 w-3.5" /></button></p>}
       <div role={team.on ? 'tabpanel' : undefined} id={`${tabId}-${selected}-panel`} aria-labelledby={team.on ? `${tabId}-${selected}` : undefined} tabIndex={0} className="space-y-3">
+        {selected === 'today' && <TeamHubToday target={target} projectId={projectId} teamState={state} view={view} onSelectTab={tab => setSection({ project: projectId, tab })} />}
         {selected === 'setups' && (setups.error?<p role="alert" className="text-sm text-destructive">{setups.error}</p>:<TeamKit key={`${captureChatIdentity()}:${target.connection||''}:${target.project}`} target={target} projectId={projectId} list={setups.data} refreshKey={setups.version} folder={team.folder.folders?.find(item=>!item.file)?.path}/>)}
         {selected === 'people' && <><PeopleCard view={view} target={target} projectId={projectId} />{view.can_leave && <LeaveTeam target={target} confirm={view.leave_confirm} />}</>}
         {selected === 'agents' && <section aria-label="Agents" className="space-y-3">{agents}</section>}
