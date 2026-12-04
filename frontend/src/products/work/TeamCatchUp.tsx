@@ -685,7 +685,7 @@ export function TeamCatchUpModal({
             </div>
           </div>
         )}
-        {/* Ask the team (Tab 5 of team-digest mockup): reads digests, decisions, and memory first, then Whole-chat turns only if needed */}
+        {/* Ask the team (#5143, #5220): reads digests, decisions, and knowledge first, then Whole-chat turns only if needed */}
         {!loading && view && (
           <div className="space-y-2 border-t border-border pt-2.5">
             <div className="text-[10.5px] font-bold uppercase tracking-wider text-muted-foreground">
@@ -760,7 +760,7 @@ export function TeamCatchUpModal({
                   {ask.writer_name ? `${ask.writer_name} checked ` : 'Your agent checked '}
                   {ask.digests_included} {ask.digests_included === 1 ? 'digest' : 'digests'}
                   {ask.has_decisions ? ' · team/DECISIONS.md' : ''}
-                  {ask.has_memory ? ' · team/MEMORY.md' : ''}
+                  {ask.has_knowledge ? ' · team/KNOWLEDGE.md' : ''}
                   {ask.whole_chat_agents > 0 ? ` · ${ask.whole_chat_agents} Whole-chat ${ask.whole_chat_agents === 1 ? 'agent' : 'agents'} available` : ''}
                 </p>
               </div>

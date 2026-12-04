@@ -357,7 +357,7 @@ export function TeamDigestSummary({
                   <span className="w-[62px] shrink-0 text-[10px] font-bold text-purple-600 dark:text-purple-400">
                     {isLatest && view.config.last_facts_added ? `${view.config.last_facts_added} facts` : 'Knowledge'}
                   </span>
-                  <span className="min-w-0 flex-1 truncate text-muted-foreground">team/MEMORY.md</span>
+                  <span className="min-w-0 flex-1 truncate text-muted-foreground">team/KNOWLEDGE.md</span>
                   <button
                     type="button"
                     onClick={() => openCrewAccess(projectId, '', 'team', 'decisions')}

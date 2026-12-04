@@ -4,8 +4,8 @@ import { Switch } from '../../components/ui/Switch'
 import {
   teamFailure,
   teamRequest,
+  type TeamDigestCadence,
   type TeamDigestView,
-  type TeamMemoryCadence,
   type TeamTarget,
 } from './teamApi'
 
@@ -23,7 +23,7 @@ const DIGEST_INSTRUCTIONS_STARTER = `# Team Digest Instructions
 
 ## Decisions and team knowledge
 - Record only decisions that change how the team builds, ships, or operates.
-- Add durable conventions and root-cause gotchas to team/MEMORY.md.
+- Add durable facts, how-tos, and root-cause gotchas to team/KNOWLEDGE.md.
 `
 
 function formatBytesKB(bytes: number): string {
@@ -32,16 +32,15 @@ function formatBytesKB(bytes: number): string {
   return `${(bytes / 1024).toFixed(1)} KB`
 }
 
-function cadenceLabel(cadence: TeamMemoryCadence, time: string): string {
+function cadenceLabel(cadence: TeamDigestCadence, time: string): string {
   const day = cadence === 'weekdays' ? 'Weekdays' : cadence === 'weekly' ? 'Every week' : 'Every day'
   return `${day} at ${time || '08:00'}`
 }
 
 /**
- * Team › Kit › Daily digest (#5143, Tab 2 of team-digest mockup).
- * Replaces the old Distill schedule: one scheduled job per Team (default every day at 08:00)
- * that reads new Whole-chat and Summaries-only turns and writes team/digests/<date>.md,
- * team/DECISIONS.md, and team/MEMORY.md.
+ * Team › Kit › Daily digest (#5143, #5220).
+ * One scheduled job per Team (default every day at 08:00) that reads new Whole-chat and
+ * Summaries-only turns and writes team/digests/<date>.md, team/DECISIONS.md, and team/KNOWLEDGE.md.
  */
 export function TeamDigestKit({
   target,
@@ -59,7 +58,7 @@ export function TeamDigestKit({
 
   const myZone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
   const [editing, setEditing] = useState(false)
-  const [cadence, setCadence] = useState<TeamMemoryCadence>('daily')
+  const [cadence, setCadence] = useState<TeamDigestCadence>('daily')
   const [time, setTime] = useState('08:00')
   const [zone, setZone] = useState(myZone)
   const [saving, setSaving] = useState(false)
@@ -225,7 +224,7 @@ export function TeamDigestKit({
             </span>
           </span>
           <span className="block truncate text-xs text-muted-foreground">
-            Writes daily team summary, team/DECISIONS.md, and team/MEMORY.md
+            Writes daily team summary, team/DECISIONS.md, and team/KNOWLEDGE.md
           </span>
         </span>
         <span className="shrink-0 text-[11px] text-muted-foreground">
@@ -264,7 +263,7 @@ export function TeamDigestKit({
                   <select
                     aria-label="Digest cadence"
                     value={cadence}
-                    onChange={e => setCadence(e.target.value as TeamMemoryCadence)}
+                    onChange={e => setCadence(e.target.value as TeamDigestCadence)}
                     className="rounded border border-border bg-background px-2 py-1 text-foreground"
                   >
                     <option value="daily">Every day</option>
@@ -314,7 +313,7 @@ export function TeamDigestKit({
                 <span className="text-muted-foreground">Writes</span>
                 <span className="flex-1" />
                 <span className="text-right text-foreground">
-                  Team summary · <code>team/DECISIONS.md</code> · <code>team/MEMORY.md</code>
+                  Team summary · <code>team/DECISIONS.md</code> · <code>team/KNOWLEDGE.md</code>
                 </span>
               </div>
 

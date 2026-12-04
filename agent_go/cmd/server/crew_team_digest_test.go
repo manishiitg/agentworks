@@ -212,9 +212,9 @@ func TestTeamDigestSummariesOnlyBoundaryAndRun(t *testing.T) {
 }
 
 // Protects #5143 Part 3:
-// - Digest-first Catch me up: reads daily digests first, fetches ONLY post-digest Whole-chat turns,
+// - Digest-first Catch me up: reads daily digests + team/DECISIONS.md + team/KNOWLEDGE.md first, fetches ONLY post-digest Whole-chat turns,
 //   never reads Summaries-only or Private raw chats, and records DigestsRead/TurnsSinceDigest.
-// - Ask the team: puts digests + team/DECISIONS.md + team/MEMORY.md first, lists ONLY Whole-chat
+// - Ask the team: puts digests + team/DECISIONS.md + team/KNOWLEDGE.md first, lists ONLY Whole-chat
 //   addresses (excludes Summaries-only, Private, Only-me), queues viewer's writer, and persists answer.
 func TestTeamDigestFirstCatchUpAndAskTeam(t *testing.T) {
 	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
@@ -316,8 +316,8 @@ func TestTeamDigestFirstCatchUpAndAskTeam(t *testing.T) {
 		switch rel {
 		case crewTeamDecisionsFile:
 			return "# Team Decisions\n\n## Pair is separate from Share\n- 1 Dec · owner · PR #509\n", true
-		case crewTeamMemoryFile:
-			return "# Team Memory\n\n- Always rebase PRs onto main.\n", true
+		case crewTeamKnowledgeFile:
+			return "# Team Knowledge\n\n- Always rebase PRs onto main.\n", true
 		}
 		return "", false
 	}
@@ -388,6 +388,9 @@ func TestTeamDigestFirstCatchUpAndAskTeam(t *testing.T) {
 	if !strings.Contains(lastPrompt, "Pair popover fix shipped") || !strings.Contains(lastPrompt, "Polish digest card") {
 		t.Fatalf("expected both digest content and post-digest turn in Catch me up prompt")
 	}
+	if !strings.Contains(lastPrompt, "Pair is separate from Share") || !strings.Contains(lastPrompt, "Always rebase PRs onto main.") {
+		t.Fatalf("expected team/DECISIONS.md and team/KNOWLEDGE.md in Catch me up prompt")
+	}
 
 	// 2. Ask the team
 	askReady := api.startCrewTeamAskTeamRun(ctx, claims, team, people, "What happened with Pair?", "")
@@ -405,11 +408,11 @@ func TestTeamDigestFirstCatchUpAndAskTeam(t *testing.T) {
 	if askRun == nil || askRun.Status != "done" || !strings.Contains(askRun.Answer, "PR #511") {
 		t.Fatalf("expected completed Ask the team answer, got %+v", askRun)
 	}
-	if askRun.DigestsIncluded != 1 || !askRun.HasDecisions || !askRun.HasMemory || askRun.WholeChatAgents != 1 || askRun.SummariesOnlyCount != 1 || askRun.PrivateCount != 1 {
+	if askRun.DigestsIncluded != 1 || !askRun.HasDecisions || !askRun.HasKnowledge || askRun.WholeChatAgents != 1 || askRun.SummariesOnlyCount != 1 || askRun.PrivateCount != 1 {
 		t.Fatalf("unexpected Ask the team admission counts: %+v", askRun)
 	}
 	if !strings.Contains(lastPrompt, "Pair is separate from Share") || !strings.Contains(lastPrompt, "Always rebase PRs onto main.") {
-		t.Fatalf("expected decisions and memory in Ask the team prompt")
+		t.Fatalf("expected decisions and knowledge in Ask the team prompt")
 	}
 	if strings.Contains(lastPrompt, "agent:ravi/sum") || strings.Contains(lastPrompt, "agent:dev/priv") || strings.Contains(lastPrompt, "agent:asha/onlyme") {
 		t.Fatalf("Ask the team prompt MUST NOT expose Summaries-only, Private, or Only-me agent addresses")

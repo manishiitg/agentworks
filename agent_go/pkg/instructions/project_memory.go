@@ -17,7 +17,7 @@ const ProjectMemorySkillName = "project-memory"
 func ProjectMemoryPrompt(readOnly bool) string {
 	core := `## Persistent project memory
 
-Project root ` + "`MEMORY.md`" + ` (` + "`project/MEMORY.md`" + ` in linked CLIs) is the sole personal durable memory store (private, never synced to a Team); read it before repeating research or claiming facts unknown. In a Team project, save shared team-wide facts, conventions, and gotchas in ` + "`team/MEMORY.md`" + ` (auto-injected into every teammate's agent; never store secrets, private ` + "`Only me`" + ` chats, or personal-only notes there). Skills hold procedures, not facts. Never store secrets, guesses, transient logs, or unapproved PII; do not edit projected provider instructions, use provider-native memory, or create/change skills without an explicit request.
+Project root ` + "`MEMORY.md`" + ` (` + "`project/MEMORY.md`" + ` in linked CLIs) is the sole personal durable memory store (private, never synced to a Team); read it before repeating research or claiming facts unknown. In a Team project, shared team decisions live in ` + "`team/DECISIONS.md`" + ` and shared facts, how-tos, and gotchas live in ` + "`team/KNOWLEDGE.md`" + ` (read when relevant; never store secrets, private ` + "`Only me`" + ` chats, or personal-only notes there). Skills hold procedures, not facts. Never store secrets, guesses, transient logs, or unapproved PII; do not edit projected provider instructions, use provider-native memory, or create/change skills without an explicit request.
 `
 	if readOnly {
 		return core + "Run mode is read-only; read `project-memory` and route requested updates to the owner.\n"

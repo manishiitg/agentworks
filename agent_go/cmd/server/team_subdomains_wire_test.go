@@ -18,7 +18,6 @@ func TestTeamSubdomainsWireContractsMatch(t *testing.T) {
 	assertWireStructFieldParity(t, "crewTeamCatchUpView", reflect.TypeOf(crewTeamCatchUpView{}), "apicontract.TeamCatchUpView", reflect.TypeOf(apicontract.TeamCatchUpView{}))
 	assertWireStructFieldParity(t, "crewTeamAskTeamView", reflect.TypeOf(crewTeamAskTeamView{}), "apicontract.TeamAskTeamView", reflect.TypeOf(apicontract.TeamAskTeamView{}))
 	assertWireStructFieldParity(t, "crewTeamDigestView", reflect.TypeOf(crewTeamDigestView{}), "apicontract.TeamDigestView", reflect.TypeOf(apicontract.TeamDigestView{}))
-	assertWireStructFieldParity(t, "crewTeamMemoryDistillBrief", reflect.TypeOf(crewTeamMemoryDistillBrief{}), "apicontract.TeamMemoryDistillBrief", reflect.TypeOf(apicontract.TeamMemoryDistillBrief{}))
 
 	// Explicit false must serialize as `"changed":false`, whereas preview replies omit `changed`.
 	unchanged := false

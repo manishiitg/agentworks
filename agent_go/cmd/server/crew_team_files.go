@@ -302,8 +302,8 @@ func commitCrewTeamChangesAtRevision(ctx context.Context, project, actor, transf
 		if c.Path == crewTeamInstructionsFile && c.After != nil {
 			log.Printf("[TEAM_INSTRUCTIONS] project=%s actor=%s event=saved", project, logUsernameForUserID(actor))
 		}
-		if c.Path == crewTeamMemoryFile && c.After != nil {
-			log.Printf("[TEAM_MEMORY] project=%s actor=%s event=saved bytes=%d", project, logUsernameForUserID(actor), c.After.Size)
+		if (c.Path == crewTeamDecisionsFile || c.Path == crewTeamKnowledgeFile) && c.After != nil {
+			log.Printf("[TEAM_KNOWLEDGE] project=%s actor=%s path=%s event=saved bytes=%d", project, logUsernameForUserID(actor), c.Path, c.After.Size)
 		}
 		seen[c.Path] = true
 		if c.After == nil {

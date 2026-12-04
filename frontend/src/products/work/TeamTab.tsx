@@ -155,7 +155,7 @@ export function TeamTab({ projectId, goOnline, onBack, agents }: { projectId: st
   // Kit always has a tab: the Team instructions, skills, tools and keys, and setup steps (#3141).
   // What every Team is doing is one page, opened from the Team menu, not a tab here (owner, 25 Nov).
   // No Activity tab (owner, 29 Nov, #4730: "not useful at all").
-  // Decisions tab shows team/DECISIONS.md (newest first) + Team knowledge team/MEMORY.md (#5143).
+  // Decisions tab shows team/DECISIONS.md (newest first) + Team knowledge team/KNOWLEDGE.md (#5143, #5220).
   const tabs:CrewTeamSection[]=['people','agents','decisions','sync','setups']
   const selected=requested
   if (team.on) wentOnline.delete(projectId)

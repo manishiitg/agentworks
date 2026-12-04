@@ -8,7 +8,7 @@
 export type CrewPeopleMoveLevel = "works" | "dashboards" | "none";
 export type CrewPeopleLevelKey = "works" | "dashboards";
 export type TeamCatchUpPeriod = "since_last" | "day" | "week";
-export type TeamMemoryCadence = "daily" | "weekdays" | "weekly";
+export type TeamDigestCadence = "daily" | "weekdays" | "weekly";
 
 export interface TeamSubdomainsSchema {
   crew_people_change: CrewPeopleChange;
@@ -29,6 +29,7 @@ export interface TeamSubdomainsSchema {
   team_catch_up_roster_person: TeamCatchUpRosterPerson;
   team_catch_up_run: TeamCatchUpRun;
   team_catch_up_view: TeamCatchUpView;
+  team_digest_cadence: TeamDigestCadence;
   team_digest_config: TeamDigestConfig;
   team_digest_counts: TeamDigestCounts;
   team_digest_entry: TeamDigestEntry;
@@ -40,11 +41,7 @@ export interface TeamSubdomainsSchema {
   team_kit_item: TeamKitItem;
   team_kit_person: TeamKitPerson;
   team_kit_view: TeamKitView;
-  team_memory_cadence: TeamMemoryCadence;
-  team_memory_config: TeamMemoryConfig;
-  team_memory_distill_brief: TeamMemoryDistillBrief;
-  team_memory_file: TeamMemoryFile;
-  team_memory_sources: TeamMemorySources;
+  team_knowledge_file: TeamKnowledgeFile;
   team_way_item: TeamWayItem;
   team_way_view: TeamWayView;
   team_wizard_agent: TeamWizardAgent;
@@ -128,7 +125,7 @@ export interface TeamAskTeamRun {
   duration_ms?: number;
   error?: string;
   has_decisions?: boolean;
-  has_memory?: boolean;
+  has_knowledge?: boolean;
   id: string;
   inbox_id?: string;
   message_id?: string;
@@ -255,7 +252,7 @@ export interface TeamDigestConfig {
   active_message_id?: string;
   active_run_id?: string;
   active_writer_name?: string;
-  cadence: TeamMemoryCadence;
+  cadence: TeamDigestCadence;
   cron_expression: string;
   enabled: boolean;
   last_decisions_added?: number;
@@ -317,8 +314,8 @@ export interface TeamDigestView {
   digest_path?: string;
   generated_at: string;
   instructions: TeamDigestInstructionsFile;
+  knowledge: TeamKnowledgeFile;
   last_prompt?: string;
-  memory: TeamMemoryFile;
   next?: string;
   own_agents?: TeamCatchUpOwnAgent[];
   placement: TeamDigestPlacement;
@@ -326,16 +323,14 @@ export interface TeamDigestView {
   selected_date?: string;
   team_name: string;
 }
-export interface TeamMemoryFile {
+export interface TeamKnowledgeFile {
   author?: string;
   bytes: number;
   content?: string;
   exists: boolean;
   hash?: string;
-  max_bytes: number;
   modified_at?: string;
   path: string;
-  truncated?: boolean;
 }
 export interface TeamFolderListing {
   bytes: number;
@@ -361,7 +356,7 @@ export interface TeamKitItem {
   mine?: "auto" | "have" | "missing" | "unknown";
   name: string;
   people?: TeamKitHas[];
-  section: "instructions" | "skills" | "tools" | "steps";
+  section: "instructions" | "knowledge" | "skills" | "tools" | "steps";
   setup_ids?: string[];
 }
 export interface TeamKitPerson {
@@ -376,44 +371,6 @@ export interface TeamKitView {
   missing: number;
   people: TeamKitPerson[];
   total: number;
-}
-export interface TeamMemoryConfig {
-  cadence: TeamMemoryCadence;
-  cron_expression: string;
-  enabled: boolean;
-  period: "day" | "week";
-  runner_name?: string;
-  runner_user_id?: string;
-  runner_you?: boolean;
-  schedule_job_id?: string;
-  schedule_message: string;
-  schedule_name: string;
-  time: string;
-  timezone: string;
-  updated_at?: string;
-  updated_by?: string;
-  updated_by_name?: string;
-}
-export interface TeamMemoryDistillBrief {
-  config: TeamMemoryConfig;
-  generated_at: string;
-  label: string;
-  memory: TeamMemoryFile;
-  own_agents?: TeamCatchUpOwnAgent[];
-  period: "day" | "week";
-  project_id: string;
-  prompt: string;
-  sources: TeamMemorySources;
-  team_name: string;
-}
-export interface TeamMemorySources {
-  active_people: number;
-  decisions: number;
-  meta_only_people: number;
-  overlaps: number;
-  prs: number;
-  readable_chats: number;
-  total_people: number;
 }
 export interface TeamWayItem {
   added_by?: string;

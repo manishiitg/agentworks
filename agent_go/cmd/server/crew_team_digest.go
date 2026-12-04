@@ -22,16 +22,15 @@ import (
 	"github.com/gorilla/mux"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/fsutil"
-	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/projectinstructions"
 )
 
-// Daily team digest (#5143):
-// One scheduled job per Team (default every day at 08:00; replaces Distill) that reads
+// Daily team digest (#5143, #5220):
+// One scheduled job per Team (default every day at 08:00) that reads
 // ONLY new turns since its last run across Whole-chat and Summaries-only agents (skipping
 // Private and Only-me), and writes:
 //   - team/digests/<YYYY-MM-DD>.md (Needs attention, Highlights, per-person Done/In progress/Blocked, Added today)
 //   - team/DECISIONS.md (newest first; who, when, source; duplicates merged)
-//   - team/MEMORY.md (durable team knowledge, <= 16 KB cap)
+//   - team/KNOWLEDGE.md (shared team facts, how-tos, gotchas; read by agents when relevant)
 // When nothing is new, it writes nothing and spends zero turns.
 
 const (
@@ -51,6 +50,7 @@ type crewTeamDigestPlacement = apicontract.TeamDigestPlacement
 type crewTeamDigestAgentCounts = apicontract.TeamDigestCounts
 type crewTeamDigestEntry = apicontract.TeamDigestEntry
 type crewTeamDigestInstructionsView = apicontract.TeamDigestInstructionsFile
+type crewTeamKnowledgeFileView = apicontract.TeamKnowledgeFile
 
 type crewTeamDigestView struct {
 	ProjectID        string                         `json:"project_id"`
@@ -68,7 +68,7 @@ type crewTeamDigestView struct {
 	DecisionsBytes   int                            `json:"decisions_bytes"`
 	DecisionsHash    string                         `json:"decisions_hash,omitempty"`
 	Instructions     crewTeamDigestInstructionsView `json:"instructions"`
-	Memory           crewTeamMemoryFileView         `json:"memory"`
+	Knowledge        crewTeamKnowledgeFileView      `json:"knowledge"`
 	OwnAgents        []crewTeamCatchUpOwnAgent      `json:"own_agents,omitempty"`
 	LastPrompt       string                         `json:"last_prompt,omitempty"`
 	Next             string                         `json:"next,omitempty"`
@@ -153,8 +153,8 @@ func appendCrewTeamDigestInstructions(b *strings.Builder, inst crewTeamDigestIns
 	}
 	b.WriteString("### This team's own digest instructions (`team/DIGEST.md`)\n")
 	if forDigest {
-		b.WriteString("Follow the team's preferences below for focus, layout/sections, what counts as a decision or memory fact, length, and tone.\n")
-		b.WriteString("If anything below conflicts with the Strict rules above (only verified Team data, no Private or Only-me chats, follow owner_guidance, never quote Summaries-only chats, no secrets, the 3 output files, and the team/MEMORY.md size cap), the Strict rules ALWAYS win.\n\n")
+		b.WriteString("Follow the team's preferences below for focus, layout/sections, what counts as a decision or knowledge entry, length, and tone.\n")
+		b.WriteString("If anything below conflicts with the Strict rules above (only verified Team data, no Private or Only-me chats, follow owner_guidance, never quote Summaries-only chats, no secrets, and the 3 output files), the Strict rules ALWAYS win.\n\n")
 	} else {
 		b.WriteString("Match this team's focus, length, and tone preferences below. If anything below conflicts with the Strict rules above (only verified Team data, no Private/Only-me/Summaries-only raw chats, follow owner_guidance, no secrets), the Strict rules ALWAYS win.\n\n")
 	}
@@ -177,25 +177,77 @@ func crewTeamDigestSyncedChat(t crewTeam, a crewTeamRegisteredAgent) (crewTeamCh
 	return crewTeamSyncedChatLines(t, a)
 }
 
+func parseHHMM(raw string) (int, int, error) {
+	parts := strings.Split(strings.TrimSpace(raw), ":")
+	if len(parts) != 2 {
+		return 0, 0, fmt.Errorf("invalid time")
+	}
+	h, err1 := strconv.Atoi(parts[0])
+	m, err2 := strconv.Atoi(parts[1])
+	if err1 != nil || err2 != nil || h < 0 || h > 23 || m < 0 || m > 59 {
+		return 0, 0, fmt.Errorf("invalid time")
+	}
+	return h, m, nil
+}
+
+func crewTeamDigestCron(cadence, hhmm string) string {
+	h, m, err := parseHHMM(hhmm)
+	if err != nil {
+		h, m = 8, 0
+	}
+	dow := "*"
+	switch cadence {
+	case "weekdays":
+		dow = "1-5"
+	case "weekly":
+		dow = "0"
+	}
+	return fmt.Sprintf("%d %d * * %s", m, h, dow)
+}
+
+func readCrewTeamKnowledgeFileView(project string) crewTeamKnowledgeFileView {
+	view := crewTeamKnowledgeFileView{
+		Path: crewTeamKnowledgeFile,
+	}
+	if content, found := committedTeamKnowledge(project); found {
+		view.Exists = true
+		view.Content = content
+		view.Bytes = len(content)
+	}
+	if state, err := readCrewTeamCurrentState(project); err == nil {
+		if v, ok := state.Versions[crewTeamKnowledgeFile]; ok && v.File != nil {
+			view.Hash = v.File.Hash
+			if v.Author != "" {
+				view.Author = shareOwnerLabel(v.Author)
+			}
+			view.ModifiedAt = v.ModifiedAt
+			if !view.Exists {
+				view.Bytes = int(v.File.Size)
+			}
+		}
+	}
+	return view
+}
+
 func defaultCrewTeamDigestConfig() crewTeamDigestConfig {
 	cfg := crewTeamDigestConfig{
 		Enabled:  false,
-		Cadence:  "daily",
+		Cadence:  apicontract.TeamDigestCadenceDaily,
 		Time:     "08:00",
 		Timezone: "UTC",
 	}
-	cfg.CronExpression = crewTeamMemoryCron(string(cfg.Cadence), cfg.Time)
+	cfg.CronExpression = crewTeamDigestCron(string(cfg.Cadence), cfg.Time)
 	return cfg
 }
 
 func normalizeCrewTeamDigestConfig(in crewTeamDigestConfig) (crewTeamDigestConfig, error) {
 	out := in
-	out.Cadence = apicontract.TeamMemoryCadence(strings.ToLower(strings.TrimSpace(string(out.Cadence))))
+	out.Cadence = apicontract.TeamDigestCadence(strings.ToLower(strings.TrimSpace(string(out.Cadence))))
 	if out.Cadence == "" {
-		out.Cadence = apicontract.TeamMemoryCadenceDaily
+		out.Cadence = apicontract.TeamDigestCadenceDaily
 	}
 	switch out.Cadence {
-	case apicontract.TeamMemoryCadenceDaily, apicontract.TeamMemoryCadenceWeekdays, apicontract.TeamMemoryCadenceWeekly:
+	case apicontract.TeamDigestCadenceDaily, apicontract.TeamDigestCadenceWeekdays, apicontract.TeamDigestCadenceWeekly:
 	default:
 		return crewTeamDigestConfig{}, fmt.Errorf("Choose a cadence: daily, weekdays, or weekly.")
 	}
@@ -213,7 +265,7 @@ func normalizeCrewTeamDigestConfig(in crewTeamDigestConfig) (crewTeamDigestConfi
 	if len(out.Timezone) > 80 || strings.ContainsAny(out.Timezone, "\r\n\x00") {
 		return crewTeamDigestConfig{}, fmt.Errorf("Choose a valid timezone.")
 	}
-	out.CronExpression = crewTeamMemoryCron(string(out.Cadence), out.Time)
+	out.CronExpression = crewTeamDigestCron(string(out.Cadence), out.Time)
 	out.ScheduleJobID = strings.TrimSpace(out.ScheduleJobID)
 	if len(out.ScheduleJobID) > 200 {
 		out.ScheduleJobID = out.ScheduleJobID[:200]
@@ -268,7 +320,7 @@ func updateCrewTeamDigestConfig(project string, fn func(*crewTeamDigestConfig)) 
 func crewTeamDigestSchedulePrompt(teamName, teamProject string) string {
 	return fmt.Sprintf(
 		"Run the scheduled Daily team digest for Team %q: call `team_sync` with `action=\"digest\"`, `digest_op=\"run\"` and `project=\"%s\"`. "+
-			"If nothing is new, do nothing. Otherwise write the updated `team/digests/<YYYY-MM-DD>.md`, `team/DECISIONS.md`, and `team/MEMORY.md` strictly from the returned prompt and post a concise 1-line summary.",
+			"If nothing is new, do nothing. Otherwise write the updated `team/digests/<YYYY-MM-DD>.md`, `team/DECISIONS.md`, and `team/KNOWLEDGE.md` strictly from the returned prompt and post a concise 1-line summary.",
 		firstNonEmptyTrimmed(teamName, "Team"), teamProject,
 	)
 }
@@ -441,7 +493,7 @@ func (api *StreamingAPI) buildCrewTeamDigestView(ctx context.Context, t crewTeam
 	decisionsContent, _ := committedTeamFile(t.ProjectID, crewTeamDecisionsFile)
 	decisionsHash := committedTeamFileHash(t.ProjectID, crewTeamDecisionsFile)
 	instructions := readCrewTeamDigestInstructions(t.ProjectID)
-	mem := readCrewTeamMemoryFileView(t.ProjectID)
+	knowledge := readCrewTeamKnowledgeFileView(t.ProjectID)
 	own := crewTeamCatchUpOwnAgentsOf(t, people, viewer)
 
 	return crewTeamDigestView{
@@ -460,7 +512,7 @@ func (api *StreamingAPI) buildCrewTeamDigestView(ctx context.Context, t crewTeam
 		DecisionsBytes:   len(decisionsContent),
 		DecisionsHash:    decisionsHash,
 		Instructions:     instructions,
-		Memory:           mem,
+		Knowledge:        knowledge,
 		OwnAgents:        own,
 	}
 }
@@ -526,7 +578,7 @@ func (api *StreamingAPI) handleCrewTeamDigestConfig(w http.ResponseWriter, r *ht
 		next.Enabled = *req.Enabled
 	}
 	if strings.TrimSpace(req.Cadence) != "" {
-		next.Cadence = apicontract.TeamMemoryCadence(req.Cadence)
+		next.Cadence = apicontract.TeamDigestCadence(req.Cadence)
 	}
 	if strings.TrimSpace(req.Time) != "" {
 		next.Time = req.Time
@@ -828,7 +880,7 @@ func buildCrewTeamDigestPrompt(
 	since, until time.Time,
 	needsAttention []string,
 	collected []crewTeamDigestCollectedPerson,
-	existingDecisions, existingMemory string,
+	existingDecisions, existingKnowledge string,
 ) string {
 	digestPath := crewTeamDigestsDir + "/" + dateStr + ".md"
 	var b strings.Builder
@@ -849,9 +901,9 @@ func buildCrewTeamDigestPrompt(
 	b.WriteString("   - `## Needs attention` (omit if none): `- <short line> <source>`\n")
 	b.WriteString("   - `## Highlights`: 2-4 top bullets with `<source>`\n")
 	b.WriteString("   - `## <Person>` (append ` · Summaries only` if all their agents are Summaries only): `- **Done:** ... <source>`, `- **In progress:** ... <source>`, `- **Blocked:** ... <source>` (omit empty kinds)\n")
-	b.WriteString("   - `## Added today`: `- **N decisions** to team/DECISIONS.md` and `- **M facts** to team/MEMORY.md`\n")
+	b.WriteString("   - `## Added today`: `- **N decisions** to team/DECISIONS.md` and `- **M facts** to team/KNOWLEDGE.md`\n")
 	fmt.Fprintf(&b, "2. `%s` — New team decisions, newest first (`## %s — <Title>` with `Who`, `When`, `Source` bullets). Merge duplicates with existing entries.\n", crewTeamDecisionsFile, dateStr)
-	fmt.Fprintf(&b, "3. `%s` — Durable team-wide knowledge only (architecture, conventions, resolved root causes, gotchas). Merge into existing topics and stay under 12 KB (16 KB cap).\n\n", crewTeamMemoryFile)
+	fmt.Fprintf(&b, "3. `%s` — Durable team knowledge base (facts, how-tos, architecture, conventions, resolved root causes, gotchas). Merge into existing topics and keep entries concise.\n\n", crewTeamKnowledgeFile)
 	b.WriteString("End your final reply with one exact summary line: `Digest complete: <N> decisions, <M> facts`.\n\n")
 
 	customInst := readCrewTeamDigestInstructions(t.ProjectID)
@@ -869,12 +921,13 @@ func buildCrewTeamDigestPrompt(
 		}
 		fmt.Fprintf(&b, "Existing `%s` (newest first):\n```markdown\n%s\n```\n\n", crewTeamDecisionsFile, strings.TrimSpace(excerpt))
 	}
-	if strings.TrimSpace(existingMemory) != "" {
-		excerpt := existingMemory
-		if len(excerpt) > projectinstructions.TeamMemoryMaxBytes {
-			excerpt = excerpt[:projectinstructions.TeamMemoryMaxBytes] + "\n...[truncated]..."
+	if strings.TrimSpace(existingKnowledge) != "" {
+		excerpt := existingKnowledge
+		const knowledgeExcerptMax = 8000
+		if len(excerpt) > knowledgeExcerptMax {
+			excerpt = excerpt[:knowledgeExcerptMax] + "\n...[truncated]..."
 		}
-		fmt.Fprintf(&b, "Existing `%s`:\n```markdown\n%s\n```\n\n", crewTeamMemoryFile, strings.TrimSpace(excerpt))
+		fmt.Fprintf(&b, "Existing `%s`:\n```markdown\n%s\n```\n\n", crewTeamKnowledgeFile, strings.TrimSpace(excerpt))
 	}
 
 	b.WriteString("---\nCollected Team turns and status:\n")
@@ -1055,8 +1108,8 @@ func (api *StreamingAPI) executeCrewTeamDigestRun(
 	}
 
 	existingDecisions, _ := committedTeamFile(t.ProjectID, crewTeamDecisionsFile)
-	existingMemory, _ := committedTeamMemory(t.ProjectID)
-	prompt := buildCrewTeamDigestPrompt(t, dateStr, since, until, needsAttention, collected, existingDecisions, existingMemory)
+	existingKnowledge, _ := committedTeamKnowledge(t.ProjectID)
+	prompt := buildCrewTeamDigestPrompt(t, dateStr, since, until, needsAttention, collected, existingDecisions, existingKnowledge)
 
 	// Pick runner: online project agent first, else caller's idle own shared agent.
 	cfg := readCrewTeamDigestConfig(t.ProjectID)

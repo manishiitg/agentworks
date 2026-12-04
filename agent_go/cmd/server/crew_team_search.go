@@ -724,9 +724,9 @@ func (api *StreamingAPI) crewTeamSearchFor(
 		reply.Digests = append(reply.Digests, hits...)
 	}
 
-	// 2. Team knowledge files: DECISIONS.md, KNOWLEDGE.md (if present), MEMORY.md.
+	// 2. Team knowledge files (#5220): DECISIONS.md and KNOWLEDGE.md.
 	knowledgeBudget := 8
-	for _, rel := range []string{crewTeamDecisionsFile, "team/KNOWLEDGE.md", crewTeamMemoryFile} {
+	for _, rel := range []string{crewTeamDecisionsFile, crewTeamKnowledgeFile} {
 		if len(reply.Knowledge) >= knowledgeBudget {
 			break
 		}

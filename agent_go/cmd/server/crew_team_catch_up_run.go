@@ -1634,7 +1634,7 @@ func buildDeepCatchUpPrompt(
 
 	if len(digests) > 0 {
 		b.WriteString("\n### Daily team digests (already summarized — use these first)\n")
-		digestBudget := 12000
+		digestBudget := 10000
 		for _, d := range digests {
 			if digestBudget <= 200 {
 				break
@@ -1649,6 +1649,18 @@ func buildDeepCatchUpPrompt(
 		if turnSince.After(since) {
 			fmt.Fprintf(&b, "\n### New Whole-chat turns and live status since %s\n", turnSince.UTC().Format(time.RFC3339))
 		}
+	}
+
+	// Team knowledge (#5220): include committed team/DECISIONS.md and team/KNOWLEDGE.md so Catch me up uses them first.
+	if decisionsText, ok := crewTeamAskCommittedFile(t.ProjectID, crewTeamDecisionsFile); ok && strings.TrimSpace(decisionsText) != "" {
+		b.WriteString("\n### Team decisions (`team/DECISIONS.md`)\n")
+		b.WriteString(crewTeamClip(strings.TrimSpace(decisionsText), 2500))
+		b.WriteString("\n")
+	}
+	if knowledgeText, ok := crewTeamAskCommittedFile(t.ProjectID, crewTeamKnowledgeFile); ok && strings.TrimSpace(knowledgeText) != "" {
+		b.WriteString("\n### Team knowledge (`team/KNOWLEDGE.md`)\n")
+		b.WriteString(crewTeamClip(strings.TrimSpace(knowledgeText), 2500))
+		b.WriteString("\n")
 	}
 
 	budget := crewTeamCatchUpMaxPromptRunes - utf8.RuneCountInString(b.String())

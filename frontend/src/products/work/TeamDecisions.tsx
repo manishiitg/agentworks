@@ -11,7 +11,7 @@ type ParsedDecision = {
 }
 
 const DECISIONS_PATH = 'team/DECISIONS.md'
-const MEMORY_PATH = 'team/MEMORY.md'
+const KNOWLEDGE_PATH = 'team/KNOWLEDGE.md'
 
 function parseDecisionsMarkdown(markdown: string): ParsedDecision[] {
   const lines = markdown.split(/\r?\n/)
@@ -69,9 +69,9 @@ function formatKB(bytes: number): string {
 }
 
 /**
- * Team › Decisions view (#5143):
+ * Team › Decisions view (#5143, #5220):
  * - Displays `team/DECISIONS.md` newest first (who, when, source) with quick Add and Markdown edit.
- * - Shows Team knowledge (`team/MEMORY.md`) row below with inline Open/Edit.
+ * - Shows Team knowledge base (`team/KNOWLEDGE.md`) row below with inline Open/Edit.
  */
 export function TeamDecisions({
   target,
@@ -96,10 +96,10 @@ export function TeamDecisions({
   const [editingDecisions, setEditingDecisions] = useState(false)
   const [decisionsDraft, setDecisionsDraft] = useState('')
 
-  // Inline viewer/editor for team/MEMORY.md
-  const [memoryOpen, setMemoryOpen] = useState(false)
-  const [editingMemory, setEditingMemory] = useState(false)
-  const [memoryDraft, setMemoryDraft] = useState('')
+  // Inline viewer/editor for team/KNOWLEDGE.md
+  const [knowledgeOpen, setKnowledgeOpen] = useState(false)
+  const [editingKnowledge, setEditingKnowledge] = useState(false)
+  const [knowledgeDraft, setKnowledgeDraft] = useState('')
 
   const load = useCallback(async () => {
     setError('')
@@ -185,8 +185,8 @@ export function TeamDecisions({
     }
   }
 
-  const mem = view?.memory
-  const factsCount = useMemo(() => countFacts(mem?.content), [mem?.content])
+  const kb = view?.knowledge
+  const factsCount = useMemo(() => countFacts(kb?.content), [kb?.content])
 
   return (
     <section aria-label="Decisions" className="space-y-3">
@@ -367,47 +367,47 @@ export function TeamDecisions({
         )}
       </div>
 
-      {/* Team knowledge (team/MEMORY.md) */}
+      {/* Team knowledge base (team/KNOWLEDGE.md) */}
       <div className="space-y-2 rounded-xl border border-border px-4 py-3 text-sm">
         <div className="flex items-center gap-2">
           <BookOpen aria-hidden="true" className="h-4 w-4 shrink-0 text-muted-foreground" />
           <div className="min-w-0 flex-1">
             <div className="font-semibold text-foreground">Team knowledge</div>
             <div className="text-xs text-muted-foreground">
-              <code className="text-[11px]">{MEMORY_PATH}</code>
-              {mem?.exists
-                ? ` · ${factsCount} ${factsCount === 1 ? 'fact' : 'facts'} · ${formatKB(mem.bytes)}`
+              <code className="text-[11px]">{KNOWLEDGE_PATH}</code>
+              {kb?.exists
+                ? ` · ${factsCount} ${factsCount === 1 ? 'entry' : 'entries'} · ${formatKB(kb.bytes)}`
                 : ' · not created yet'}
             </div>
           </div>
           <button
             type="button"
             onClick={() => {
-              setMemoryOpen(v => !v)
-              setEditingMemory(false)
+              setKnowledgeOpen(v => !v)
+              setEditingKnowledge(false)
             }}
             className="rounded-lg border border-border bg-background px-2.5 py-1 text-xs font-medium text-foreground hover:bg-muted"
           >
-            {memoryOpen ? 'Close' : 'Open'}
+            {knowledgeOpen ? 'Close' : 'Open'}
           </button>
         </div>
 
-        {memoryOpen && (
+        {knowledgeOpen && (
           <div className="space-y-2 border-t border-border pt-2.5 text-xs">
-            {editingMemory ? (
+            {editingKnowledge ? (
               <>
                 <textarea
-                  aria-label="Edit team/MEMORY.md"
+                  aria-label="Edit team/KNOWLEDGE.md"
                   rows={10}
-                  value={memoryDraft}
-                  onChange={e => setMemoryDraft(e.target.value)}
+                  value={knowledgeDraft}
+                  onChange={e => setKnowledgeDraft(e.target.value)}
                   className="w-full rounded-lg border border-border bg-background p-2.5 font-mono text-xs text-foreground focus:outline-none focus:ring-2 focus:ring-ring"
                 />
                 <div className="flex justify-end gap-2">
                   <button
                     type="button"
                     disabled={saving}
-                    onClick={() => setEditingMemory(false)}
+                    onClick={() => setEditingKnowledge(false)}
                     className="rounded-md border border-border bg-background px-2.5 py-1 text-muted-foreground hover:bg-muted hover:text-foreground"
                   >
                     Cancel
@@ -416,10 +416,10 @@ export function TeamDecisions({
                     type="button"
                     disabled={saving}
                     onClick={async () => {
-                      const ok = await saveSharedFile(MEMORY_PATH, memoryDraft, mem?.hash)
+                      const ok = await saveSharedFile(KNOWLEDGE_PATH, knowledgeDraft, kb?.hash)
                       if (ok) {
-                        setEditingMemory(false)
-                        setNotice('Saved team/MEMORY.md.')
+                        setEditingKnowledge(false)
+                        setNotice('Saved team/KNOWLEDGE.md.')
                       }
                     }}
                     className="inline-flex items-center gap-1 rounded-md bg-primary px-2.5 py-1 font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50"
@@ -431,21 +431,21 @@ export function TeamDecisions({
               </>
             ) : (
               <>
-                {mem?.content?.trim() ? (
+                {kb?.content?.trim() ? (
                   <div className="max-h-72 overflow-y-auto rounded-lg border border-border bg-muted/20 p-2.5">
-                    <MarkdownRenderer content={mem.content} />
+                    <MarkdownRenderer content={kb.content} />
                   </div>
                 ) : (
                   <p className="text-muted-foreground">
-                    No team knowledge saved yet. The Daily team digest writes durable conventions and facts here automatically.
+                    No team knowledge saved yet. The Daily team digest writes durable facts, how-tos, and gotchas here automatically.
                   </p>
                 )}
                 <div className="flex items-center justify-end gap-2">
                   <button
                     type="button"
                     onClick={() => {
-                      setMemoryDraft(mem?.content || '# Team Memory\n\n')
-                      setEditingMemory(true)
+                      setKnowledgeDraft(kb?.content || '# Team Knowledge\n\n')
+                      setEditingKnowledge(true)
                     }}
                     className="inline-flex items-center gap-1 rounded-md border border-border bg-background px-2.5 py-1 text-foreground hover:bg-muted"
                   >
@@ -453,7 +453,7 @@ export function TeamDecisions({
                   </button>
                   <button
                     type="button"
-                    onClick={() => setMemoryOpen(false)}
+                    onClick={() => setKnowledgeOpen(false)}
                     aria-label="Close Team knowledge"
                     className="rounded-md p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
                   >
