@@ -72,6 +72,9 @@ func TestWorkerQuestionWaitsOnParentNotPerson(t *testing.T) {
 	if _, _, waiting := api.pendingCodingAgentQuestion(session); waiting {
 		t.Fatal("a forwarded question must not make the chat Needs you")
 	}
+	if got := api.workerAwaitingParent(session); got != w.ParentName {
+		t.Fatalf("the chat should show it waits on its parent, got %q", got)
+	}
 
 	approval := map[string]interface{}{"native_request_kind": "command_approval", "questions": []interface{}{map[string]interface{}{"id": "command_permission", "question": "Run rm?", "options": []interface{}{map[string]interface{}{"label": "Deny"}, map[string]interface{}{"label": "Allow"}}}}}
 	if _, err := api.waitForCodingAgentClarification(context.Background(), session, "claude-code", approval); err == nil {
@@ -94,6 +97,9 @@ func TestWorkerQuestionWaitsOnParentNotPerson(t *testing.T) {
 	api.codingAgentClarificationsMu.Unlock()
 	if open != 0 {
 		t.Fatalf("the parent's answer should close the worker's card, %d still open", open)
+	}
+	if got := api.workerAwaitingParent(session); got != "" {
+		t.Fatalf("after the parent answers the chat no longer waits on it, got %q", got)
 	}
 }
 

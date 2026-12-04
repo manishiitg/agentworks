@@ -278,6 +278,9 @@
     "RuntimeSnapshot": {
       "additionalProperties": false,
       "properties": {
+        "awaiting_from": {
+          "type": "string"
+        },
         "background_agents": {
           "items": {
             "$ref": "#/$defs/RuntimeBackgroundSnapshot"

@@ -85,6 +85,7 @@ export interface GetEventsEnvelope {
   session_status?: string;
 }
 export interface RuntimeSnapshot {
+  awaiting_from?: string;
   background_agents?: RuntimeBackgroundSnapshot[];
   background_live: boolean;
   child_executions?: RuntimeChildSnapshot[];

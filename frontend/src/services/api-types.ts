@@ -238,6 +238,8 @@ export interface ChatContextView {
   replies?: ChatRepliesView
   /** Limit for each message (#4897): absent when this chat cannot have one. */
   message_limit?: ChatMessageLimitView
+  /** A chat under another chat: on sends its questions to that parent chat instead of the person (worker chats). */
+  worker?: { on: boolean; parent: string }
   /** This chat's own Git branch folders, when its agent started any. */
   can_compact: boolean
   /** "New chat": this tab starts a new conversation; the current one moves to its earlier chats. */

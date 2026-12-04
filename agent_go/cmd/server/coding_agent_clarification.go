@@ -43,6 +43,8 @@ type pendingCodingAgentClarification struct {
 	// forwardedTo is the parent chat a worker's question was sent to (worker_chats.go): the card stays answerable,
 	// but the chat waits on the parent, so it is not "Needs you" and alerts no one.
 	forwardedTo string
+	// waitsOnParent: the worker waits for the parent's answer (not on_question=assume): "Waiting on parent".
+	waitsOnParent bool
 	// onSettled, when set, hears the answer as it is recorded (auto is true for an automatic answer), so a server
 	// action such as an approval does not depend on a waiting tool call (worktree_scripts.go).
 	onSettled func(auto bool, answers []unifiedevents.CodingAgentQuestionAnswer)

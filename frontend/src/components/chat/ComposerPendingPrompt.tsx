@@ -77,7 +77,7 @@ export function ComposerPendingPrompt({ prompt, onAnswer, stepStat, onReviewPlan
     <div className="rounded-xl border border-amber-300/70 bg-amber-50/80 p-3 text-card-foreground shadow-sm dark:border-amber-500/40 dark:bg-amber-950/30">
       <div className="mb-1.5 flex items-center gap-2 text-xs font-medium text-amber-800 dark:text-amber-300">
         {approval ? <ShieldQuestion className="h-3.5 w-3.5 shrink-0" aria-hidden="true" /> : <CircleHelp className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />}
-        <span className="min-w-0 truncate">{approval ? 'Approval needed' : (question.header || 'Your agent is asking')}</span>
+        <span className="min-w-0 truncate">{approval ? 'Approval needed' : prompt.forwardedTo ? `Sent to ${prompt.forwardedTo}` : (question.header || 'Your agent is asking')}</span>
         {stepStat && (
           <span
             data-testid="composer-pending-step-stat"

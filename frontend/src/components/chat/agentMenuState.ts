@@ -4,10 +4,10 @@ import { chatRuntimeActivity } from '../../utils/chatRuntimeActivity'
 import { runtimeNeedsUserInput, runtimeTurnFailedUnseen } from '../../utils/runtimeActivity'
 import { recordTabMarkTelemetry } from '../../utils/chatDeliveryTelemetry'
 
-export type AgentMenuState = 'waiting' | 'running' | 'failed' | 'done' | null
+export type AgentMenuState = 'waiting' | 'running' | 'awaiting' | 'failed' | 'done' | null
 
 /** The state in words, for the left menu's rows and the agent card's Now row. */
-export const AGENT_STATE_WORD = { waiting: 'Needs you', running: 'Working', failed: 'Stopped with an error', done: 'Finished' } as const
+export const AGENT_STATE_WORD = { waiting: 'Needs you', running: 'Working', awaiting: 'Waiting on parent', failed: 'Stopped with an error', done: 'Finished' } as const
 
 /** One chat tab's status, the single source for its tab pill, its left-menu row, its icon in the collapsed rail
  * (owner, 4 Nov: "the dots and loading we had before are important"): needs you, working, failed
@@ -52,9 +52,14 @@ export function useAgentMenuState(tabId: string, workspaceActivity?: 'running' |
     return () => clearTimeout(timer)
   }, [runningReason, sessionId, tabId, workspaceActivity])
   const done = useChatStore(state => !isActive && !!(state.chatTabs[tabId] ?? given)?.hasUnreadCompletion)
+  // A worker chat whose question went to its parent chat waits on that chat, not the person (server: awaiting_from).
+  const awaiting = useChatStore(state => {
+    const sessionId = (state.chatTabs[tabId] ?? given)?.sessionId
+    return !!sessionId && !!state.activeSessionsCache.find(session => session.session_id === sessionId)?.runtime_state?.awaiting_from
+  })
   const waiting = workspaceActivity === undefined ? needsInput : needsInput || workspaceActivity === 'waiting'
   const working = workspaceActivity === undefined ? running : workspaceActivity === 'running'
-  const raw: AgentMenuState = waiting ? 'waiting' : working ? 'running' : failed ? 'failed' : done ? 'done' : null
+  const raw: AgentMenuState = waiting ? 'waiting' : working ? 'running' : awaiting ? 'awaiting' : failed ? 'failed' : done ? 'done' : null
   const [state, setState] = useState(raw)
   useEffect(() => {
     if (raw === state) return

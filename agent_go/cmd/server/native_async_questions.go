@@ -67,7 +67,7 @@ func (api *StreamingAPI) observeNativeAsyncQuestion(sessionID string, record llm
 	// A worker's async question goes to its parent chat; Codex has already carried on (worker_chats.go).
 	worker, forward := workerTurnOf(sessionID)
 	if forward {
-		p.forwardedTo = worker.ParentName
+		p.forwardedTo, p.waitsOnParent = worker.ParentName, !worker.Assume
 	}
 	if api.codingAgentClarifications == nil {
 		api.codingAgentClarifications = make(map[string]*pendingCodingAgentClarification)
