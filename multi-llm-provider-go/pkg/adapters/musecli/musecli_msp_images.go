@@ -161,6 +161,7 @@ func museParamsWithImages(ctx context.Context, owner string, base map[string]any
 	}
 	p := &museImageParams{base: base}
 	var total int64
+	var videos []string
 	skip := func(input llmtypes.NativeImageInput, reason string) {
 		log.Printf("[CHAT_IMAGE] session=%s provider=muse-cli images=1 bytes=0 native=false action=skipped reason=%s", owner, reason)
 		if input.Skipped != nil {
@@ -188,6 +189,21 @@ func museParamsWithImages(ctx context.Context, owner string, base map[string]any
 			skip(input, "image_unavailable")
 			continue
 		}
+		if museVideoMIME(mime) {
+			if len(videos) >= museVideoMaxPerTurn || n <= 0 || n > museVideoMaxBytes {
+				_ = reader.Close()
+				skip(input, "video_limit")
+				continue
+			}
+			uploadID, uploadErr := museMSPUploadVideo(ctx, owner, reader, mime, n)
+			_ = reader.Close()
+			if uploadErr != nil {
+				skip(input, "video_upload_failed")
+				continue
+			}
+			videos = append(videos, uploadID)
+			continue
+		}
 		validMime := mime == "image/png" || mime == "image/jpeg" || mime == "image/webp" || mime == "image/gif"
 		if !validMime || n <= 0 || n > museImageMaxBytes || total+n > museTurnImageMaxBytes {
 			_ = reader.Close()
@@ -197,6 +213,10 @@ func museParamsWithImages(ctx context.Context, owner string, base map[string]any
 		p.images = append(p.images, musePreparedImage{reader: reader, mime: mime, bytes: n})
 		p.sources = append(p.sources, input)
 		total += n
+	}
+	if len(videos) > 0 {
+		base = museWithVideoParts(base, videos)
+		p.base = base
 	}
 	if len(p.images) == 0 {
 		return base, func() {}, nil

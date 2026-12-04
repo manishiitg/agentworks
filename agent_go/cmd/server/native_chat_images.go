@@ -198,6 +198,18 @@ func (api *StreamingAPI) withNativeChatImages(ctx context.Context, user, session
 			inputs = append(inputs, api.nativeChatDocumentInput(ctx, session, provider, ref))
 			continue
 		}
+		if nativeChatVideoMIME(ref.Path) != "" {
+			if unavailable || !nativeChatVideosSupported(provider) {
+				continue // the saved path in the message reaches every program
+			}
+			if ref.Bytes <= 0 || ref.Bytes > nativeChatVideoMaxBytes || len(inputs) >= 16 {
+				api.recordChatImageNotice(session, "A video was too large to send directly (up to 100 MB). Its file path is still available.")
+				log.Printf("[CHAT_VIDEO] session=%s provider=%s videos=1 bytes=%d native=false action=skipped reason=video_limit", session, provider, ref.Bytes)
+				continue
+			}
+			inputs = append(inputs, api.nativeChatVideoInput(ctx, session, provider, ref))
+			continue
+		}
 		if !nativeChatImagePath(ref.Path) {
 			switch strings.ToLower(filepath.Ext(ref.Path)) {
 			case ".heic", ".heif", ".bmp", ".avif":
