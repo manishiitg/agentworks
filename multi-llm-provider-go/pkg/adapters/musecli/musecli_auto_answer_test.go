@@ -170,3 +170,28 @@ func TestMuseCheckboxQuestionIsDetectedAndAnswered(t *testing.T) {
 		t.Fatal("a question without its hint line must not be answered")
 	}
 }
+
+// #5598: session/resume recovery must fire only on missing-session errors, never on auth, timeout, or model/provider errors.
+func TestIsMuseMissingSessionError(t *testing.T) {
+	for _, err := range []error{
+		errors.New("session not found"),
+		errors.New("unknown session id"),
+		errors.New("session does not exist"),
+	} {
+		if !isMuseMissingSessionError(err) {
+			t.Fatalf("expected missing session for %q", err)
+		}
+	}
+	for _, err := range []error{
+		nil,
+		context.DeadlineExceeded,
+		context.Canceled,
+		errors.New("model not found"),
+		errors.New("provider not found"),
+		&llmtypes.CodingAgentAuthRequiredError{Provider: "muse-cli", Detail: "session not found"},
+	} {
+		if isMuseMissingSessionError(err) {
+			t.Fatalf("must not treat %v as missing session", err)
+		}
+	}
+}

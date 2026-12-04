@@ -53,10 +53,10 @@ var museMSPTestCapabilities []string
 
 type museMSPSession struct {
 	// parts names which launch setting changed when the process is replaced (#2886).
-	parts     map[string][32]byte
-	turnMu    sync.Mutex
-	mu        sync.Mutex
-	rpc       *museRPC
+	parts          map[string][32]byte
+	turnMu         sync.Mutex
+	mu             sync.Mutex
+	rpc            *museRPC
 	owner          string
 	sessionID      string
 	workdir        string
@@ -73,6 +73,9 @@ type museMSPSession struct {
 	// this new session starts empty and its first turn carries the kept
 	// conversation as text.
 	startedFresh bool
+	// lostResume: the native Muse session that was missing on resume and replaced
+	// with a fresh session; the next non-slash prompt carries the recovered context (#5598).
+	lostResume string
 	// goal is Muse's goal as its last session/goalChanged said (nil: none);
 	// goalCommand is a /goal set or resume this run sends once its turn starts.
 	goal        *llmtypes.NativeGoal
@@ -493,7 +496,11 @@ func (a *MuseCLIAdapter) museMSPOpen(ctx context.Context, opts *llmtypes.CallOpt
 		err = rpc.call(ctx, "session/resume", museMSPResumeParams(resumeID, provider, model), &opened)
 		a.logger.Infof("[MUSE_MSP] session %s reopen took %s (err=%v)", resumeID, time.Since(resumeStarted).Round(time.Millisecond), err)
 		err = museReopenError(resumeID, err)
-		if err == nil {
+		if err != nil && isMuseMissingSessionError(err) && llmtypes.CodingAgentResumeFallbackForSession(ctx, owner) != nil {
+			a.logger.Infof("[MUSE_MSP] session=%s action=resume_fallback lost=%s reason=session_not_found err=%q", owner, resumeID, err.Error())
+			opened, s.startedFresh, s.lostResume = museMSPSessionResult{}, true, resumeID
+			err = rpc.call(ctx, "session/start", museMSPStartParams(workdir, provider, model), &opened)
+		} else if err == nil {
 			root := ""
 			if opened.Session.WorkspaceRoot != nil {
 				root = *opened.Session.WorkspaceRoot
@@ -558,6 +565,30 @@ func museReopenError(resumeID string, err error) error {
 	}
 	return &llmerrors.Error{Kind: llmerrors.KindContextTooLong, Provider: "muse-cli",
 		Err: fmt.Errorf("Muse could not reopen this chat in time: its history is too long to load (%v)", err)}
+}
+
+// isMuseMissingSessionError reports whether a session/resume RPC error unambiguously means the native Muse session
+// no longer exists (never auth, cancellation, timeout, or missing-model/provider errors) (#5598).
+func isMuseMissingSessionError(err error) bool {
+	if err == nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || llmtypes.IsCodingAgentAuthRequiredError(err) {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	if strings.Contains(msg, "model") || strings.Contains(msg, "provider") {
+		return false
+	}
+	for _, needle := range []string{
+		"session not found",
+		"no session found",
+		"unknown session",
+		"session does not exist",
+		"conversation not found",
+	} {
+		if strings.Contains(msg, needle) {
+			return true
+		}
+	}
+	return false
 }
 
 func museSameFolder(a, b string) bool {
@@ -625,6 +656,13 @@ func (a *MuseCLIAdapter) generateContentMSP(ctx context.Context, messages []llmt
 	system, human, err := museMSPPrompt(ctx, owner, messages, resumed)
 	if err != nil {
 		return nil, err
+	}
+	if s.lostResume != "" && !strings.HasPrefix(strings.TrimSpace(human), "/") {
+		if handoff := llmtypes.CodingAgentResumeFallbackForSession(ctx, owner); handoff != nil {
+			human = handoff(human)
+			a.logger.Infof("[MUSE_MSP] session=%s action=recovered_context lost=%s native_session=%s", owner, s.lostResume, s.sessionID)
+			s.lostResume = ""
+		}
 	}
 	if hasGoal {
 		s.mu.Lock()

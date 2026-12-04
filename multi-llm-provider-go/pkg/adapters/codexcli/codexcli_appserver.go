@@ -60,8 +60,11 @@ type codexAppSession struct {
 	// stoppedUnseen: a prompt whose turn was stopped before Codex recorded it,
 	// so Codex never saw it; the next turn carries it (#4602).
 	stoppedUnseen string
-	rateLimits    *codexRateLimits
-	idle          *time.Timer
+	// lostResume: the native thread that could not be resumed and was replaced
+	// with a fresh thread; the next non-slash prompt carries the recovered context (#5598).
+	lostResume string
+	rateLimits *codexRateLimits
+	idle       *time.Timer
 	// commands follows running commands and their live output (#3131).
 	commands *codexCommands
 }
@@ -580,12 +583,36 @@ func (c *CodexCLIAdapter) generateContentAppServer(ctx context.Context, messages
 				Mode string `json:"mode"`
 			} `json:"collaborationMode"`
 		}
+		var lostResume string
 		if err = r.call(ctx, method, params, &result); err != nil {
-			if c.logger != nil {
-				c.logger.Infof("[CODEX_WARM] owner=%s action=thread_load_failed method=%s reason=rpc_error", owner, method)
+			if method == "thread/resume" && isCodexMissingThreadError(err) && llmtypes.CodingAgentResumeFallbackForSession(ctx, owner) != nil {
+				if c.logger != nil {
+					c.logger.Infof("[CODEX_WARM] owner=%s action=thread_resume_fallback lost=%s reason=thread_not_found err=%q", owner, thread, err.Error())
+				}
+				lostResume = thread
+				method = "thread/start"
+				startedNewThread = true
+				delete(params, "threadId")
+				delete(params, "excludeTurns")
+				delete(params, "baseInstructions")
+				result = struct {
+					Thread struct {
+						ID string `json:"id"`
+					}
+					Model             string `json:"model"`
+					CollaborationMode *struct {
+						Mode string `json:"mode"`
+					} `json:"collaborationMode"`
+				}{}
+				err = r.call(ctx, method, params, &result)
 			}
-			r.close()
-			return nil, err
+			if err != nil {
+				if c.logger != nil {
+					c.logger.Infof("[CODEX_WARM] owner=%s action=thread_load_failed method=%s reason=rpc_error err=%q", owner, method, err.Error())
+				}
+				r.close()
+				return nil, err
+			}
 		}
 		if result.Thread.ID == "" {
 			r.close()
@@ -609,6 +636,9 @@ func (c *CodexCLIAdapter) generateContentAppServer(ctx context.Context, messages
 		s.fingerprintCustom = customParts
 		s.status = nil
 		s.rateLimits = nil
+		if lostResume != "" {
+			s.lostResume = lostResume
+		}
 		s.mu.Unlock()
 	}
 	if !reloadThread && c.logger != nil {
@@ -649,6 +679,20 @@ func (c *CodexCLIAdapter) generateContentAppServer(ctx context.Context, messages
 	if pause, ok := llmtypes.NativeGoalTurnPauseForSession(ctx, owner); ok {
 		if err := pauseCodexGoalForTurn(ctx, s, r, thread, pause, emit); err != nil {
 			return nil, err
+		}
+	}
+	s.mu.Lock()
+	lost := s.lostResume
+	s.mu.Unlock()
+	if lost != "" && !strings.HasPrefix(strings.TrimSpace(prompt), "/") {
+		if handoff := llmtypes.CodingAgentResumeFallbackForSession(ctx, owner); handoff != nil {
+			prompt = handoff(prompt)
+			if c.logger != nil {
+				c.logger.Infof("[CODEX_WARM] owner=%s action=recovered_context lost=%s native_session=%s", owner, lost, thread)
+			}
+			s.mu.Lock()
+			s.lostResume = ""
+			s.mu.Unlock()
 		}
 	}
 	prompt = c.injectCodexHistory(ctx, r, owner, thread, startedNewThread, prompt)
@@ -1238,4 +1282,30 @@ func codexWithStoppedUnseen(s *codexAppSession, prompt string) string {
 		return prompt
 	}
 	return "[Earlier message, stopped before you saw it]\nThe person sent this and stopped the reply before it reached you. It is here so you know it was sent; answer the current message.\n\n" + stopped + "\n\n[Current message]\n" + prompt
+}
+
+// isCodexMissingThreadError reports whether a thread/resume RPC error unambiguously means the native Codex thread
+// no longer exists on disk (never auth, cancellation, timeout, or missing-model errors) (#5598).
+func isCodexMissingThreadError(err error) bool {
+	if err == nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || llmtypes.IsCodingAgentAuthRequiredError(err) {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	if strings.Contains(msg, "model") {
+		return false
+	}
+	for _, needle := range []string{
+		"no rollout found",
+		"thread not found",
+		"unknown thread",
+		"thread does not exist",
+		"session not found",
+		"conversation not found",
+		"rollout not found",
+	} {
+		if strings.Contains(msg, needle) {
+			return true
+		}
+	}
+	return false
 }
