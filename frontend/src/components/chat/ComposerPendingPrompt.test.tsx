@@ -72,6 +72,24 @@ it('shows a restored ordinary question without treating its id as a permission a
   } finally { await act(async () => root.unmount()) }
 })
 
+// #5592: a worker's question went to its parent chat; the card says so and the person can still answer it.
+it('shows where a worker question was sent and keeps it answerable', async () => {
+  const question = { id: 'q1', header: 'Choice', question: 'Which file name?', options: [{ label: 'Draft', description: '' }, { label: 'Final', description: '' }] }
+  const event: PollingEvent = { id: 'asked', type: 'coding_agent_question', session_id: 'worker', data: { data: {
+    provider: 'claude-code', prompt_id: 'async-1', kind: 'requested', questions: [question], metadata: { native_request_kind: 'question', forwarded_to: 'Lead' },
+  } } } as PollingEvent
+  const prompt = [...codingAgentQuestionCards([event]).cards.values()][0]
+  expect(prompt.forwardedTo).toBe('Lead')
+  const host = document.createElement('div'), root = createRoot(host)
+  const answers: CodingAgentChoiceAnswer[][] = []
+  try {
+    await act(async () => root.render(<ComposerPendingPrompt prompt={prompt} onAnswer={async (_provider, _id, value) => { answers.push(value) }} />))
+    expect(host.textContent).toContain('Sent to Lead')
+    await act(async () => [...host.querySelectorAll('button')].find(button => button.textContent === 'Draft')!.click())
+    expect(answers).toEqual([[{ id: 'q1', selectedLabels: ['Draft'] }]])
+  } finally { await act(async () => root.unmount()) }
+})
+
 // #3711 & #4955: a pending plan renders readable inline with Approve & start / Make changes / Reject and opens full side view with backdrop dismiss; the answered record shrinks to one slim line.
 it('shows a pending plan readable inline, opens the full plan in the pane, and shrinks once approved', async () => {
   const plan = '# Add rate limiting\n\nUploads have no limit.\n\n1. Add a limiter.\n2. Wire it in.\n3. Last step visible inline and in pane.'

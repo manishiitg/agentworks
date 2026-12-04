@@ -10,6 +10,8 @@ export type CodingAgentQuestionPrompt = {
   answers: CodingAgentChoiceAnswer[]
   statusMessage?: string
   requestKind?: 'question' | 'command_approval' | 'plan_approval' | 'form'
+  /** A worker chat's question the server sent to its parent chat; the person can still answer it here. */
+  forwardedTo?: string
 }
 
 // A question the agent asks never traps the person: they can skip it or type their own answer in the message box.
@@ -67,6 +69,11 @@ export function codingAgentQuestionCards(events: PollingEvent[]) {
       const requestKind = record(payload.metadata).native_request_kind
       if (requestKind === 'question' || requestKind === 'command_approval' || requestKind === 'plan_approval' || requestKind === 'form') prompt.requestKind = requestKind
       if (payload.kind === 'recovered') prompt.statusMessage = text(record(payload.metadata).message) || undefined
+      const forwardedTo = text(record(payload.metadata).forwarded_to)
+      if (forwardedTo) {
+        prompt.forwardedTo = forwardedTo
+        prompt.statusMessage ||= `Sent to ${forwardedTo}, which answers instead of you. You can still answer here.`
+      }
       cards.set(event.id, prompt)
       pending.set(key, prompt)
     } else if (payload.kind === 'settled' || payload.kind === 'user_input_prompt_settled') {

@@ -129,10 +129,12 @@ type RuntimeSnapshot struct {
 	TerminalBusy     bool                        `json:"terminal_busy"`
 	WaitingForUser   bool                        `json:"waiting_for_user"`
 	WaitingMessage   string                      `json:"waiting_message,omitempty"`
-	LastProgressAt   time.Time                   `json:"last_progress_at"`
-	StartedAt        time.Time                   `json:"started_at"`
-	CompletedAt      *time.Time                  `json:"completed_at,omitempty"`
-	ObservedAt       time.Time                   `json:"observed_at"`
+	// AwaitingFrom names the parent chat a worker chat waits on for an answer (not the person).
+	AwaitingFrom   string     `json:"awaiting_from,omitempty"`
+	LastProgressAt time.Time  `json:"last_progress_at"`
+	StartedAt      time.Time  `json:"started_at"`
+	CompletedAt    *time.Time `json:"completed_at,omitempty"`
+	ObservedAt     time.Time  `json:"observed_at"`
 }
 
 // ActiveSession is the wire representation of an active or recently finished

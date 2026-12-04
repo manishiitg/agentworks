@@ -156,7 +156,8 @@ export function ChatModeMenu({ sessionId, projectId, plan, planReady, onPlanTogg
   const current: Row['id'] = plan?.on ? 'plan' : goal?.on ? 'goal' : mode
   const row = ROWS.find(item => item.id === current) || ROWS[0]
   const replies = view?.replies
-  if (!access && !plan && !goal && !view?.message_limit && !onReviewWith) return null
+  const worker = view?.worker
+  if (!access && !plan && !goal && !view?.message_limit && !worker && !onReviewWith) return null
 
   const pick = async (id: string) => {
     if (id === 'plan') {
@@ -382,6 +383,18 @@ export function ChatModeMenu({ sessionId, projectId, plan, planReady, onPlanTogg
             </span>
             <Menu.ItemIndicator className="pt-0.5"><Check className="h-3.5 w-3.5" aria-hidden="true" /></Menu.ItemIndicator>
           </Menu.CheckboxItem>}
+        </>}
+        {/* A chat under another chat works for it: its questions go to that chat, which asks you when needed. */}
+        {worker && sessionId && <>
+          <Menu.Separator className="my-1 h-px bg-border" />
+          <Menu.CheckboxItem className={`${menuRowClass} items-start`} checked={worker.on} disabled={saving} data-testid="chat-worker"
+            onSelect={event => event.preventDefault()} onCheckedChange={checked => { setSaving(true); void changeChatContext(sessionId, { worker: checked === true }).finally(() => setSaving(false)) }}>
+            <span className="min-w-0 flex-1">
+              <span className="block">Worker</span>
+              <span className="block text-xs text-muted-foreground">Questions go to {worker.parent}, which asks you only when the decision is yours.</span>
+            </span>
+            <Menu.ItemIndicator className="pt-0.5"><Check className="h-3.5 w-3.5" aria-hidden="true" /></Menu.ItemIndicator>
+          </Menu.CheckboxItem>
         </>}
         {access && <>
           <Menu.Separator className="my-1 h-px bg-border" />

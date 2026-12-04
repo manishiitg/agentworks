@@ -129,6 +129,20 @@ it('shows what the chat does with an unrelated task', async () => {
   expect(document.querySelector('[data-testid="chat-unrelated-task"]')?.textContent).toContain('New tab')
 })
 
+// #5592: only a chat with a parent has the Worker row; turning it off is saved on the chat.
+it('offers Worker only on a chat with a parent and saves turning it off', async () => {
+  view = codexView('project')
+  await openMenu(<ChatModeMenu sessionId="s1" onPlanToggle={() => {}} />)
+  expect(document.querySelector('[data-testid="chat-worker"]')).toBeNull()
+  await act(async () => root?.unmount()); document.body.innerHTML = ''
+  view = { ...codexView('project'), worker: { on: true, parent: 'Lead' } }
+  await openMenu(<ChatModeMenu sessionId="s1" onPlanToggle={() => {}} />)
+  const row = document.querySelector('[data-testid="chat-worker"]') as HTMLElement
+  expect(row.textContent).toContain('Lead')
+  await act(async () => row.click())
+  expect(changeChatContext).toHaveBeenCalledWith('s1', { worker: false })
+})
+
 it('hides the unrelated-task row on a server that does not offer it', async () => {
   view = { ...codexView('project'), replies: { style: 'default', styles: ['default'], next_steps: true } }
   await openMenu(<ChatModeMenu sessionId="s1" onPlanToggle={() => {}} />)

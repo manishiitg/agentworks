@@ -160,7 +160,7 @@ func (api *StreamingAPI) forwardWorkerQuestion(ctx context.Context, sessionID, p
 	}
 	p := &pendingCodingAgentClarification{sessionID: sessionID, provider: provider, promptID: clarificationPromptPrefix + "async-" + uuid.NewString(), questions: questions,
 		answers: make(chan []unifiedevents.CodingAgentQuestionAnswer, 1), ctx: context.Background(), askedAt: time.Now(), expiresAt: time.Now().Add(24 * time.Hour),
-		turnID: api.currentConversationTurnExecutionID(sessionID), askedTurn: api.clarificationTurnToken(sessionID), nativeAsync: true, requestKind: firstNonEmptyTrimmed(kind, "question"), forwardedTo: w.ParentName}
+		turnID: api.currentConversationTurnExecutionID(sessionID), askedTurn: api.clarificationTurnToken(sessionID), nativeAsync: true, requestKind: firstNonEmptyTrimmed(kind, "question"), forwardedTo: w.ParentName, waitsOnParent: !w.Assume}
 	p.onSettled = func(auto bool, answers []unifiedevents.CodingAgentQuestionAnswer) {
 		if auto || len(answers) == 0 {
 			return
@@ -321,4 +321,16 @@ func saveSpawnWorker(ctx context.Context, userID, profileID, key string, own boo
 	if _, err := defaultProductConversationRegistryStore().setChatContextOptions(ctx, userID, profileID, key, change, userID); err != nil {
 		log.Printf("[WORKER] event=spawn_save_failed chat=%s err=%q", key, err.Error())
 	}
+}
+
+// workerAwaitingParent names the parent a worker chat waits on, while it has a question its parent hasn't answered.
+func (api *StreamingAPI) workerAwaitingParent(sessionID string) string {
+	api.codingAgentClarificationsMu.Lock()
+	defer api.codingAgentClarificationsMu.Unlock()
+	for _, p := range api.codingAgentClarifications {
+		if p != nil && p.sessionID == sessionID && p.waitsOnParent {
+			return p.forwardedTo
+		}
+	}
+	return ""
 }

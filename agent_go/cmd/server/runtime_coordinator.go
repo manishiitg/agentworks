@@ -453,6 +453,9 @@ func (api *StreamingAPI) collectRuntimeSnapshot(sessionID string) RuntimeSnapsho
 		snapshot.WaitingForUser = waiting
 		snapshot.WaitingMessage = message
 	}
+	if !snapshot.WaitingForUser {
+		snapshot.AwaitingFrom = api.workerAwaitingParent(sessionID)
+	}
 
 	snapshot.ForegroundTurn.Busy = api.isSessionBusy(sessionID)
 	snapshot.ForegroundTurn.HasCancel = api.hasActiveTurnCancel(sessionID)
