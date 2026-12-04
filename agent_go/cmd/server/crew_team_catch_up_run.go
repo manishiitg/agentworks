@@ -379,6 +379,50 @@ func formatCatchUpMarkLabel(ts string, now time.Time) string {
 	return pUTC.Format("2 Jan 15:04") + " UTC"
 }
 
+// crewTeamCatchUpLiveWindowLabel formats a stored run's window label against now so a run
+// saved as "Since today 03:16 UTC" never keeps saying "today" on later days (#5568).
+func crewTeamCatchUpLiveWindowLabel(run *crewTeamCatchUpRun, now time.Time) string {
+	if run == nil {
+		return ""
+	}
+	nowUTC := now.UTC()
+	refTime := func() (time.Time, bool) {
+		for _, raw := range []string{run.UntilAt, run.CompletedAt, run.StartedAt} {
+			if raw == "" {
+				continue
+			}
+			if parsed, err := time.Parse(time.RFC3339, raw); err == nil {
+				return parsed.UTC(), true
+			}
+		}
+		return time.Time{}, false
+	}
+	sameUTCDay := func(a, b time.Time) bool {
+		ay, am, ad := a.Date()
+		by, bm, bd := b.Date()
+		return ay == by && am == bm && ad == bd
+	}
+	switch crewTeamCatchUpNormalizePeriod(run.Period) {
+	case apicontract.TeamCatchUpPeriodDay:
+		if ref, ok := refTime(); ok && !sameUTCDay(ref, nowUTC) {
+			return "24h · " + ref.Format("2 Jan")
+		}
+		return "Today"
+	case apicontract.TeamCatchUpPeriodWeek:
+		if ref, ok := refTime(); ok && !sameUTCDay(ref, nowUTC) {
+			return "7d · " + ref.Format("2 Jan")
+		}
+		return "This week"
+	default:
+		if run.SinceAt != "" {
+			if lbl := formatCatchUpMarkLabel(run.SinceAt, nowUTC); lbl != "" {
+				return "Since " + lbl
+			}
+		}
+		return run.WindowLabel
+	}
+}
+
 func crewTeamCatchUpNormalizePeriod(raw apicontract.TeamCatchUpPeriod) apicontract.TeamCatchUpPeriod {
 	switch strings.ToLower(strings.TrimSpace(string(raw))) {
 	case "day", "today", "24h":
@@ -556,15 +600,21 @@ func (api *StreamingAPI) buildCrewTeamCatchUpView(ctx context.Context, t crewTea
 	newCount := crewTeamCatchUpCountNewAgents(t, people, live, reachRows, viewer, mark)
 	own := crewTeamCatchUpOwnAgentsOf(t, people, viewer)
 	roster := crewTeamCatchUpRosterOf(t, people, live, viewer)
+	var viewRun *crewTeamCatchUpRun
 	runStatus := ""
+	runMarkMoved := false
 	if state.Run != nil {
-		runStatus = state.Run.Status
+		runCopy := *state.Run
+		runCopy.WindowLabel = crewTeamCatchUpLiveWindowLabel(&runCopy, now)
+		viewRun = &runCopy
+		runStatus = runCopy.Status
+		runMarkMoved = runCopy.MarkMoved
 	}
 	// What the card will show ("N agents worked" vs "Nothing new"), logged when it changes (#5208: a "Nothing new"
 	// report could not be checked from the log).
 	logOnChange("team_catch_up|view|"+t.ProjectID+"|"+viewer,
-		"[TEAM_CATCH_UP] project=%s viewer=%s event=view mark=%s new_agents=%d own_agents=%d run_status=%s",
-		t.ProjectID, viewer, mark.Format(time.RFC3339), newCount, len(own), firstNonEmptyTrimmed(runStatus, "-"))
+		"[TEAM_CATCH_UP] project=%s viewer=%s event=view mark=%s new_agents=%d own_agents=%d run_status=%s mark_moved=%t",
+		t.ProjectID, viewer, mark.Format(time.RFC3339), newCount, len(own), firstNonEmptyTrimmed(runStatus, "-"), runMarkMoved)
 
 	view := crewTeamCatchUpView{
 		ProjectID:        t.ProjectID,
@@ -576,7 +626,7 @@ func (api *StreamingAPI) buildCrewTeamCatchUpView(ctx context.Context, t crewTea
 		PreferredWriter:  state.PreferredWriter,
 		Roster:           roster,
 		OwnAgents:        own,
-		Run:              state.Run,
+		Run:              viewRun,
 		Ask:              state.Ask,
 	}
 	return view

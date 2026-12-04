@@ -504,3 +504,35 @@ func TestCatchUpWriterPrefersRecentlyUsedIdleAgent(t *testing.T) {
 		t.Fatalf("after a restart expected the agent with the latest message, got %+v", picked)
 	}
 }
+
+// Regression (#5568): a Catch me up run saved with WindowLabel "Since today 03:16 UTC" on 2 Dec must not keep saying
+// "today" when viewed on later days.
+func TestCatchUpLiveWindowLabelUpdatesOnLaterDay(t *testing.T) {
+	dec2 := time.Date(2026, 12, 2, 3, 21, 56, 0, time.UTC)
+	dec3 := time.Date(2026, 12, 3, 8, 0, 0, 0, time.UTC)
+	dec4 := time.Date(2026, 12, 4, 2, 46, 0, 0, time.UTC)
+
+	sinceRun := &crewTeamCatchUpRun{
+		Period:      "since_last",
+		WindowLabel: "Since today 03:16 UTC",
+		SinceAt:     "2026-12-02T03:16:52Z",
+		UntilAt:     dec2.Format(time.RFC3339),
+	}
+	if got := crewTeamCatchUpLiveWindowLabel(sinceRun, dec2); got != "Since today 03:16 UTC" {
+		t.Fatalf("same-day label mismatch: got %q", got)
+	}
+	if got := crewTeamCatchUpLiveWindowLabel(sinceRun, dec3); got != "Since yesterday 03:16 UTC" {
+		t.Fatalf("next-day label mismatch: got %q", got)
+	}
+	if got := crewTeamCatchUpLiveWindowLabel(sinceRun, dec4); got != "Since 2 Dec 03:16 UTC" {
+		t.Fatalf("later-day label mismatch: got %q", got)
+	}
+
+	dayRun := &crewTeamCatchUpRun{Period: "day", WindowLabel: "Today", UntilAt: dec2.Format(time.RFC3339)}
+	if got := crewTeamCatchUpLiveWindowLabel(dayRun, dec2); got != "Today" {
+		t.Fatalf("same-day period=day mismatch: got %q", got)
+	}
+	if got := crewTeamCatchUpLiveWindowLabel(dayRun, dec4); got != "24h · 2 Dec" {
+		t.Fatalf("later-day period=day mismatch: got %q", got)
+	}
+}
