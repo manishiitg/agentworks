@@ -1,4 +1,4 @@
-import { GripVertical } from 'lucide-react'
+import { GripVertical, Wrench } from 'lucide-react'
 import type { ComponentProps } from 'react'
 import { AgentInTeamMark, type AgentTeamShare } from '../chat/AgentInTeamMark'
 import { AgentMark, AgentPlaceMark, AgentSetupMark, shortAgo } from '../chat/AgentIcon'
@@ -21,11 +21,13 @@ export const RECENT_AGO_MS = 3 * 60 * 60_000
 
 /** One agent row for every project in the left menu, open or not, so a row looks and behaves the same
  * after switching projects. Each list passes what it knows; a mark it does not know is simply left out. */
-export function AgentRowLine({ agentId, projectId, name, title, person, inTeam, setup, place, status, pairJoin, lastAt, provider, state, asking, active = false, grip = false, onClick }: {
+export function AgentRowLine({ agentId, projectId, name, title, workerFor, person, inTeam, setup, place, status, pairJoin, lastAt, provider, state, asking, active = false, grip = false, onClick }: {
   agentId?: string
   projectId?: string
   name: string
   title?: string
+  /** A worker chat: the chat its questions go to. Always shown, since it says what the chat is (owner, 4 Dec). */
+  workerFor?: string
   person?: string
   inTeam?: { on?: boolean; share?: AgentTeamShare }
   setup?: ComponentProps<typeof AgentSetupMark>['setup']
@@ -48,6 +50,7 @@ export function AgentRowLine({ agentId, projectId, name, title, person, inTeam, 
     className={`group ${sidebarAgentRowClass} gap-2 focus:outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:pr-11 ${active ? 'bg-foreground/[0.06] font-medium text-foreground' : 'text-foreground/90 hover:bg-muted hover:text-foreground'}`}>
     {grip && <GripVertical aria-hidden="true" className="h-3 w-3 shrink-0 cursor-grab text-muted-foreground" />}
     {person && <PersonInitial name={person} />}
+    {workerFor && <span role="img" aria-label={`Worker for ${workerFor}`} title={`Worker for ${workerFor}: its questions go to ${workerFor}, not to you`} className="inline-flex shrink-0 text-muted-foreground"><Wrench aria-hidden="true" className="h-3 w-3" /></span>}
     <span className="block min-w-0 truncate">{name}</span>
     {/* Passive metadata (Team mark, schedule clock, coding CLI icon, idle age) reveals on hover/focus so names stay calm at rest (owner, 29 Nov). */}
     {inTeam && <AgentInTeamMark on={inTeam.on} share={inTeam.share} className="hidden group-hover:inline-flex group-focus-within:inline-flex" />}

@@ -61,6 +61,7 @@ export interface SidebarAgent {
   typing?: boolean;
   work_context?: SidebarWorkContext;
   work_files?: SidebarWorkFileSet[];
+  worker?: boolean;
 }
 export interface SidebarWorkContext {
   branch?: string;

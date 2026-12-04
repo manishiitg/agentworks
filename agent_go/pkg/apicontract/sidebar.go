@@ -212,6 +212,7 @@ type SidebarAgent struct {
 	Examples        []string             `json:"examples,omitempty"`
 	HasInstructions bool                 `json:"has_instructions,omitempty"`
 	ForkedFrom      string               `json:"forked_from,omitempty"`
+	Worker          bool                 `json:"worker,omitempty"` // its questions go to forked_from, not the person
 	IsDefaultAgent  bool                 `json:"is_default_agent,omitempty"`
 	OnYourMac       bool                 `json:"on_your_mac,omitempty"`
 }

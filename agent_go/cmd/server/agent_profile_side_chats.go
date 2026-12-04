@@ -229,9 +229,12 @@ func (api *StreamingAPI) sideChatsTimed(r *http.Request, userID string, slot pro
 		if otherDefault {
 			name = defaultAgentName(tab.Identity.Name, tab.Identity.GeneratedName)
 		}
-		row := AgentProfileSideChat{ConversationKey: record.ConversationKey, ConversationID: record.ConversationID, SessionID: record.SessionID, Name: name, Position: tab.Identity.Position, Pinned: !tab.Identity.Unpinned, TabOwnerID: tab.OwnerID, TabOwnerName: crewOwnerDisplayName(tab.OwnerID), CanWrite: tab.OwnerID == userID, Purpose: tab.Identity.Purpose, ForkedFrom: tab.Identity.ForkedFrom, HasInstructions: tab.OwnerID == userID && strings.TrimSpace(tab.Identity.Instructions) != ""}
+		row := AgentProfileSideChat{ConversationKey: record.ConversationKey, ConversationID: record.ConversationID, SessionID: record.SessionID, Name: name, Position: tab.Identity.Position, Pinned: !tab.Identity.Unpinned, TabOwnerID: tab.OwnerID, TabOwnerName: crewOwnerDisplayName(tab.OwnerID), CanWrite: tab.OwnerID == userID, Purpose: tab.Identity.Purpose, ForkedFrom: tab.Identity.ForkedFrom, Worker: tab.Identity.workerOn(), HasInstructions: tab.OwnerID == userID && strings.TrimSpace(tab.Identity.Instructions) != ""}
 		if tab.OwnerID == userID {
 			row.TeamNewInTeam = joinDefault(record)
+		}
+		if row.ForkedFrom != "" {
+			logOnChange("worker_mark|"+record.ConversationKey, "[WORKER] event=menu_mark chat=%s parent=%s worker=%t", record.ConversationKey, row.ForkedFrom, row.Worker)
 		}
 		if runtime, err := effectiveProfileChatModel(slot.profile, slot.binding, record, tab.Identity); err == nil {
 			row.Provider, row.ModelID = runtime.Provider, runtime.ModelID
