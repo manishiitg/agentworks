@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	llmproviders "github.com/manishiitg/multi-llm-provider-go"
+	"github.com/manishiitg/multi-llm-provider-go/pkg/adapters/musecli"
 	"io"
 	"log"
 	"net/http"
@@ -1244,7 +1245,7 @@ func prepareProductConversationTurn(ctx context.Context, userID string, profile 
 				log.Printf("[SKILLS] workspace=%q could not check changed skill files: %v", conversation.WorkspacePath, err)
 			}
 		}
-		_, restart, err := defaultProductConversationRegistryStore().bindRuntimeConfiguration(ctx, userID, profile, conversation.ConversationKey, query.Provider, query.ModelID, query.ReasoningEffort, query.EnabledServers, query.SelectedSkills, query.WorkflowContextPaths, productConversationAccount{ConnectionID: query.ConnectionID, FillsUnrecorded: fillsUnrecorded, SkillFilesDigest: skillFilesDigest})
+		_, restart, modelOnly, err := defaultProductConversationRegistryStore().bindRuntimeConfigurationChange(ctx, userID, profile, conversation.ConversationKey, query.Provider, query.ModelID, query.ReasoningEffort, query.EnabledServers, query.SelectedSkills, query.WorkflowContextPaths, productConversationAccount{ConnectionID: query.ConnectionID, FillsUnrecorded: fillsUnrecorded, SkillFilesDigest: skillFilesDigest})
 		if err != nil {
 			return QueryRequest{}, err
 		}
@@ -1261,12 +1262,15 @@ func prepareProductConversationTurn(ctx context.Context, userID string, profile 
 		}
 		if restart {
 			query.DisableLiveInputDelivery = true
+			// Only the model or effort changed in a Muse serve chat: Muse switches its live session
+			// (session/setModel), so its background commands and helpers keep running.
+			query.RestartKeepsMuse = modelOnly && strings.EqualFold(strings.TrimSpace(query.Provider), "muse-cli")
 			if runningServerAPI != nil && runningServerAPI.conversationTurnOccupied(conversation.SessionID) {
 				// A turn is running: never close its CLI here (PLAT-676, the second message of a chat
 				// killed the first run). handleQuery queues this message and restarts the CLI when it runs.
 				query.RestartCodingCLI = true
 			} else {
-				retireProductCodingCLI(conversation.SessionID, "product chat: runtime configuration changed")
+				retireProductCodingRuntime(conversation.SessionID, "product chat: runtime configuration changed", query.RestartKeepsMuse)
 			}
 		}
 	}
@@ -1296,7 +1300,24 @@ func productChatDefaultAccount(ctx context.Context, userID string, profile agent
 // the next turn relaunches the CLI with the chat's current runtime. Closing a provider CLI alone does
 // not remove the transport-neutral Send target.
 func retireProductCodingCLI(sessionID, reason string) {
-	closeCodingCLIAndReleaseTurnMarkers(sessionID, reason)
+	retireProductCodingRuntime(sessionID, reason, false)
+}
+
+// retireProductCodingRuntime is retireProductCodingCLI that, when keepMuse is set (only the model
+// or effort changed) and the chat runs on Muse's serve connection, keeps the Muse process: the next
+// turn reuses it and switches the model in place. Any other chat is closed as before.
+func retireProductCodingRuntime(sessionID, reason string, keepMuse bool) {
+	if keepMuse && musecli.MuseMSPSessionActive(sessionID) {
+		log.Printf("[MUSE] event=runtime_change session=%s action=keep_process reason=model_or_effort_only", sessionID)
+		if runningServerAPI != nil {
+			runningServerAPI.releaseStoppedSessionTurnMarkers(sessionID)
+		}
+	} else {
+		if keepMuse {
+			log.Printf("[MUSE] event=runtime_change session=%s action=restart reason=no_serve_session", sessionID)
+		}
+		closeCodingCLIAndReleaseTurnMarkers(sessionID, reason)
+	}
 	if retained, ok := mcpagent.LookupSession(sessionID); ok {
 		_ = retained.Close()
 	}

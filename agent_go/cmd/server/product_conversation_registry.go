@@ -1245,6 +1245,22 @@ func (store productConversationRegistryStore) bindRuntimeConfiguration(
 	enabledServers, selectedSkills, workflowContextPaths []string,
 	account ...productConversationAccount,
 ) (boundProvider string, restartNeeded bool, err error) {
+	boundProvider, restartNeeded, _, err = store.bindRuntimeConfigurationChange(ctx, userID, profile, conversationKey, provider, modelID, reasoningEffort, enabledServers, selectedSkills, workflowContextPaths, account...)
+	return boundProvider, restartNeeded, err
+}
+
+// bindRuntimeConfigurationChange is bindRuntimeConfiguration that also says whether the
+// restart is needed only because the model or reasoning effort changed (same provider,
+// tools, skills and account), which a Muse serve chat applies without restarting Muse.
+func (store productConversationRegistryStore) bindRuntimeConfigurationChange(
+	ctx context.Context,
+	userID string,
+	profile agentprofiles.Profile,
+	conversationKey string,
+	provider, modelID, reasoningEffort string,
+	enabledServers, selectedSkills, workflowContextPaths []string,
+	account ...productConversationAccount,
+) (boundProvider string, restartNeeded bool, modelOnly bool, err error) {
 	provider = strings.TrimSpace(provider)
 	modelID = strings.TrimSpace(modelID)
 	reasoningEffort = strings.TrimSpace(reasoningEffort)
@@ -1259,11 +1275,11 @@ func (store productConversationRegistryStore) bindRuntimeConfiguration(
 	document := productConversationRegistryDocument{Version: productConversationRegistryVersion, Entries: map[string]ProductConversationRecord{}}
 	raw, exists, readErr := store.read(ctx, path)
 	if readErr != nil {
-		return "", false, fmt.Errorf("read product conversation registry: %w", readErr)
+		return "", false, false, fmt.Errorf("read product conversation registry: %w", readErr)
 	}
 	if exists && strings.TrimSpace(raw) != "" {
 		if decodeErr := json.Unmarshal([]byte(raw), &document); decodeErr != nil {
-			return "", false, fmt.Errorf("decode product conversation registry: %w", decodeErr)
+			return "", false, false, fmt.Errorf("decode product conversation registry: %w", decodeErr)
 		}
 		if document.Entries == nil {
 			document.Entries = map[string]ProductConversationRecord{}
@@ -1272,23 +1288,27 @@ func (store productConversationRegistryStore) bindRuntimeConfiguration(
 	entryKey := productConversationRegistryEntryKey(profile.ID, conversationKey)
 	record, ok := document.Entries[entryKey]
 	if !ok {
-		return "", false, fmt.Errorf("product conversation %q is not registered", entryKey)
+		return "", false, false, fmt.Errorf("product conversation %q is not registered", entryKey)
 	}
 	if bound := strings.TrimSpace(record.Provider); bound != "" {
-		restartNeeded = !strings.EqualFold(bound, provider) ||
-			(modelID != "" && !strings.EqualFold(strings.TrimSpace(record.ModelID), modelID)) ||
-			(reasoningEffort != "" && !strings.EqualFold(strings.TrimSpace(record.ReasoningEffort), reasoningEffort)) ||
+		modelChanged := (modelID != "" && !strings.EqualFold(strings.TrimSpace(record.ModelID), modelID)) ||
+			(reasoningEffort != "" && !strings.EqualFold(strings.TrimSpace(record.ReasoningEffort), reasoningEffort))
+		otherChanged := !strings.EqualFold(bound, provider) ||
 			!sameRuntimeSelection(record.EnabledServers, enabledServers) ||
 			!sameRuntimeSelection(record.SelectedSkills, selectedSkills)
+		restartNeeded = modelChanged || otherChanged
+		modelOnly = modelChanged && !otherChanged
 	}
 	if len(account) > 0 {
 		next := strings.TrimSpace(account[0].ConnectionID)
 		// Recording the account a chat with none recorded already ran on needs no relaunch.
 		if record.ConnectionID != next && !(strings.TrimSpace(record.ConnectionID) == "" && account[0].FillsUnrecorded) {
 			restartNeeded = true
+			modelOnly = false
 		}
 		if record.SkillFilesDigest != account[0].SkillFilesDigest && record.Provider != "" {
 			restartNeeded = true
+			modelOnly = false
 		}
 		record.SkillFilesDigest = account[0].SkillFilesDigest
 		record.ConnectionID = next
@@ -1307,9 +1327,9 @@ func (store productConversationRegistryStore) bindRuntimeConfiguration(
 	document.Version = productConversationRegistryVersion
 	document.Entries[entryKey] = record
 	if writeErr := store.writeDocument(ctx, path, document); writeErr != nil {
-		return "", false, writeErr
+		return "", false, false, writeErr
 	}
-	return provider, restartNeeded, nil
+	return provider, restartNeeded, modelOnly, nil
 }
 
 // productConversationAccount is the account a turn binds its chat to. FillsUnrecorded: the chat

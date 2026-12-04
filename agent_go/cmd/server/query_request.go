@@ -212,6 +212,9 @@ type QueryRequest struct {
 	// message's turn starts: a product chat's runtime selection changed while a turn was running
 	// (PLAT-676). It is applied between turns, never mid-turn; the flag survives the turn queue.
 	RestartCodingCLI bool `json:"restart_coding_cli,omitempty"`
+	// RestartKeepsMuse: the restart is only for a model or effort change, which a Muse serve chat
+	// applies in place (session/setModel) without closing Muse.
+	RestartKeepsMuse bool `json:"restart_keeps_muse,omitempty"`
 	// ClaudeCodeTransport is the chat's own choice for Claude Code: "tmux" (the native terminal, driven by the
 	// AgentWorks mod) or "sdk" (the chat view). Set by the server from the chat's saved choice; empty uses the
 	// server setting.
