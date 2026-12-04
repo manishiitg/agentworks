@@ -130,14 +130,14 @@ func TestPolicyOwnerAgreesAcrossBothBoundaries(t *testing.T) {
 	}
 }
 
-// Every key the server itself sets for a coding agent must reach the CLI. "Compact at 300K" set
+// Every key the server itself sets for a coding agent must reach the CLI. "Compact at 400K" set
 // CLAUDE_CODE_AUTO_COMPACT_WINDOW from 5 Nov, and DISABLE_AUTOUPDATER, the function-run result locations and the
 // published-runtime paths were set too, but none was admitted, so the CLI never saw them and nothing errored
 // (27 Nov: chats ran at 340-385K with "Compact at 300K" on). The keys come from the real setters, not a copy.
 func TestServerSetKeysReachTheChildProcess(t *testing.T) {
 	cfg := &agent.LLMAgentConfig{Provider: "claude-code"}
 	applySharedLLMAgentTuning(cfg, nil, nil)
-	environment := map[string]string{claudeAutoCompactWindowEnv: "330000"}
+	environment := map[string]string{claudeAutoCompactWindowEnv: "445000"}
 	for key, value := range cfg.CodingAgentSecretEnvironment {
 		environment[key] = value
 	}

@@ -78,7 +78,9 @@ function createHelperTracker(publish, includeShell = false) {
       const helperInfo = helperTools.get(entry.tool_use_id || previous?.tool_use_id) || {};
       const usage = entry.usage;
       const measured = usage && Number.isSafeInteger(usage.total_tokens) && usage.total_tokens >= 0 ? { total_tokens: usage.total_tokens } : {};
-      const duration = usage && Number.isSafeInteger(usage.duration_ms) && usage.duration_ms >= 0 ? { duration_ms: usage.duration_ms } : {};
+      // Helpers report time in usage; a shell command's task_notification has its own duration_ms (SDK 0.3.334).
+      const ran = usage?.duration_ms ?? entry.duration_ms;
+      const duration = Number.isSafeInteger(ran) && ran >= 0 ? { duration_ms: ran } : {};
       if (event.subtype === 'task_progress') {
         if (previous?.state === 'started') {
           const updated = { ...previous, ...measured, ...duration, ...(typeof entry.description === 'string' && entry.description ? { current_step: entry.description } : {}), updated_at: Date.now() };
@@ -355,7 +357,9 @@ async function main() {
   const { query } = await import(pathToFileURL(sdkEntry).href);
   const options = {
     pathToClaudeCodeExecutable: executable,
-    cwd: process.cwd(), env: process.env,
+    // Startup failures (terms to accept, a conversation to resume that is gone) end with a result
+    // that names the reason instead of stderr alone.
+    cwd: process.cwd(), env: { ...process.env, CLAUDE_CODE_STARTUP_FAILURE_RESULTS: '1' },
     includePartialMessages: true,
     // A host-authorized later turn may select bypass; current permissionMode still governs every call.
     allowDangerouslySkipPermissions: true,
@@ -421,6 +425,21 @@ async function main() {
   const helpers = createHelperTracker(emit, true);
   const taskOutput = createTaskOutputTail(emit, { root: claudeTaskOutputRoot(options.env) });
   const slowHooks = createSlowHookTracker(emit);
+  // Where Claude compacts by itself: the window the context bar is measured against. A 1M model now
+  // compacts near 400K (SDK 0.3.334), or at a configured window. Asked once per model when the session
+  // starts (about a second), so the result rarely waits for it.
+  let initModel = '', compactWindow = null;
+  const compactWindowFor = () => {
+    const model = turnSettings.model || initModel;
+    if (compactWindow?.model === model || typeof run?.getContextUsage !== 'function') return compactWindow?.window || Promise.resolve(0);
+    const timeout = new Promise((_, reject) => setTimeout(reject, 3000));
+    const window = Promise.race([run.getContextUsage(), timeout]).then(usage => {
+      const tokens = usage?.isAutoCompactEnabled ? (usage.rawMaxTokens || usage.maxTokens || 0) : 0;
+      return Number.isSafeInteger(tokens) && tokens > 0 ? tokens : 0;
+    }, () => 0);
+    compactWindow = { model, window };
+    return window;
+  };
   const scheduledWake = createScheduledWakeTracker();
   let scheduledFor = 0, steerChain = Promise.resolve();
   // movedAside: background tasks that appeared while a steer was waiting to be taken, i.e. work a steer moved aside.
@@ -628,6 +647,7 @@ async function main() {
       const nativeMode = sdkReportedPermissionMode(event);
       if (nativeMode) turnSettings.permission_mode = nativeMode;
       // The launch mode: init names the mode Claude actually started in.
+      if (event.type === 'system' && event.subtype === 'init' && typeof event.model === 'string') { initModel = event.model; compactWindowFor(); }
       if (event.type === 'system' && event.subtype === 'init' && !launchModeChecked) {
         launchModeChecked = true;
         if (nativeMode && launchMode && nativeMode !== launchMode) emit({type:'sdk_permission_mode', permission_mode_wanted:launchMode, permission_mode_in_effect:nativeMode});
@@ -689,6 +709,7 @@ async function main() {
       let park = false;
       if (event.type === 'result') {
         slowHooks.close();
+        if (!event.is_error) { const window = await compactWindowFor(); if (window) event.sdk_compact_window = window; }
         for (const uuid of consumed) unsettled.delete(uuid);
         // Native helpers keep their parent turn open to receive their result; a steer can still enter it.
         // A finished answer otherwise ends the person's turn. Background work holds it open only when a steer moved

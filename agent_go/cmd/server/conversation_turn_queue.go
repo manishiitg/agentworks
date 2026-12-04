@@ -634,7 +634,7 @@ func (api *StreamingAPI) kickConversationTurnQueue(sessionID string) {
 	api.conversationTurnQueueMu.Unlock()
 	defer api.recoverQueuedTurnDispatch(sessionID)
 
-	// "Compact at 300K" in a chat that is never quiet: compact once before the next queued message; its end kicks the
+	// "Compact at 400K" in a chat that is never quiet: compact once before the next queued message; its end kicks the
 	// queue again (chat_context_options.go).
 	if api.compactBeforeQueuedTurn(sessionID) {
 		return // compaction took over and released the dispatch reservation

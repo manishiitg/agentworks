@@ -9,7 +9,7 @@ structured paths: bounded workflow JSON and the official Agent SDK.
 
 For Claude SDK mode set `CLAUDE_CODE_TRANSPORT=sdk` in the backend environment
 and restart it. `CLAUDE_CODE_TRANSPORT=tmux` retains the terminal mode. Install
-Node.js and `npm install -g @anthropic-ai/claude-agent-sdk@0.3.333` first, or set
+Node.js and `npm install -g @anthropic-ai/claude-agent-sdk@0.3.336` first, or set
 `CLAUDE_AGENT_SDK_PATH` to the absolute `sdk.mjs` of an existing installation.
 No packages are downloaded during a chat request. This switch affects Claude only.
 

@@ -82,3 +82,37 @@ func TestClaudeSlowHookShowsAsStep(t *testing.T) {
 		t.Fatal("a hook without an id showed")
 	}
 }
+
+// A 1M model now compacts near 400K (SDK 0.3.334): the context bar must be measured against where Claude
+// compacts, or a chat about to compact reads 40% full. Both transports: the SDK's getContextUsage window and
+// the terminal status line, whose used_percentage counts against the compaction window since 2.1.336.
+func TestClaudeContextBarMeasuresAgainstCompactWindow(t *testing.T) {
+	u := &claudeLiveUsage{model: "m", context: 200_000, window: 1_000_000}
+	if !u.observeCompactWindow(400_000) || u.statusLine().Metadata[llmtypes.ContextWindowTokensMetaKey] != 400_000 {
+		t.Fatalf("SDK bar window = %v", u.statusLine().Metadata[llmtypes.ContextWindowTokensMetaKey])
+	}
+	u.observeModel("other")
+	if u.measuredWindow() != 0 {
+		t.Fatal("a model change kept the old compaction window")
+	}
+	if got := claudeStatusLineWindow(200_000, 1_000_000, 50.0); got != 400_000 {
+		t.Fatalf("status line window = %d", got)
+	}
+	if got := claudeStatusLineWindow(4_000, 1_000_000, 1.0); got != 1_000_000 {
+		t.Fatalf("a coarse low percentage changed the window: %d", got)
+	}
+}
+
+// A conversation Claude can't find to resume must keep the wording mcpagent matches to start the turn as a
+// fresh conversation; terms to accept say what the person does.
+func TestClaudeStartupFailureText(t *testing.T) {
+	if got := claudeStartupFailureText("resume_target_not_found", "abc", nil); !strings.Contains(strings.ToLower(got), "no conversation found with session id") {
+		t.Fatalf("resume text = %q", got)
+	}
+	if got := claudeStartupFailureText("consumer_terms_accept_on_web", "abc", []string{"https://example.com/terms"}); !strings.Contains(got, "https://example.com/terms") {
+		t.Fatalf("terms link dropped: %q", got)
+	}
+	if claudeStartupFailureText("cwd_unavailable", "abc", []string{"x"}) != "" {
+		t.Fatal("other reasons keep Claude's own text")
+	}
+}

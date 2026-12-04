@@ -8,7 +8,7 @@ reports the account it runs as and writes, reads and removes a file in the Crew 
 failed on its next launch, and one turn per provider never saw it). A provider passes when each turn was accepted
 once and answered once with the expected reply, within the time limit. After turn 2 it also checks what was lost
 once before (PLAT-872, 4 Nov): turn 2 continued the AI's own session (no hand-over notice, so no history reload), the
-server knows the chat's size (idle compaction and "Compact at 300K" need it). The side chat is closed afterwards; the Crew's own model is never changed.
+server knows the chat's size (idle compaction and "Compact at 400K" need it). The side chat is closed afterwards; the Crew's own model is never changed.
 
 It reports and never gates a deploy: the exit code is 0 unless the check itself could not run.
 
@@ -38,7 +38,7 @@ SHELL_PROMPT = ("Post-deploy smoke check, part 2. Use your shell tool to run exa
                 "Then reply with exactly RUNAS=<the account name it printed> FILE=<ok if it printed ok, else fail> and nothing else.")
 
 
-# Programs whose chats report their size to the server (needed for idle compaction and "Compact at 300K").
+# Programs whose chats report their size to the server (needed for idle compaction and "Compact at 400K").
 SIZE_REPORTED = {"claude-code", "codex-cli", "muse-cli"}
 
 

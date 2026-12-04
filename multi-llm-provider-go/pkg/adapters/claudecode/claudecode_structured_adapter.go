@@ -72,19 +72,23 @@ type claudeStreamEvent struct {
 	PermissionModeWanted   string `json:"permission_mode_wanted,omitempty"`
 	PermissionModeInEffect string `json:"permission_mode_in_effect,omitempty"`
 	// sdk_hook: a hook that ran long enough to show as a step.
-	HookPhase      string          `json:"hook_phase,omitempty"`
-	HookID         string          `json:"hook_id,omitempty"`
-	HookName       string          `json:"hook_name,omitempty"`
-	HookEvent      string          `json:"hook_event,omitempty"`
-	HookOutcome    string          `json:"hook_outcome,omitempty"`
-	HookSeconds    int             `json:"hook_seconds,omitempty"`
-	HookError      string          `json:"hook_error,omitempty"`
-	TerminalReason string          `json:"terminal_reason,omitempty"`
-	RequestID      string          `json:"request_id,omitempty"`
-	ToolName       string          `json:"tool_name,omitempty"`
-	Input          json.RawMessage `json:"input,omitempty"`
-	Suggestions    json.RawMessage `json:"suggestions,omitempty"`
-	Event          *struct {
+	HookPhase      string `json:"hook_phase,omitempty"`
+	HookID         string `json:"hook_id,omitempty"`
+	HookName       string `json:"hook_name,omitempty"`
+	HookEvent      string `json:"hook_event,omitempty"`
+	HookOutcome    string `json:"hook_outcome,omitempty"`
+	HookSeconds    int    `json:"hook_seconds,omitempty"`
+	HookError      string `json:"hook_error,omitempty"`
+	TerminalReason string `json:"terminal_reason,omitempty"`
+	// SDKCompactWindow is where Claude compacts by itself, from getContextUsage (bridge, once per model).
+	SDKCompactWindow int `json:"sdk_compact_window,omitempty"`
+	// StartupFailureReason says why Claude Code refused to start (CLAUDE_CODE_STARTUP_FAILURE_RESULTS).
+	StartupFailureReason string          `json:"startup_failure_reason,omitempty"`
+	RequestID            string          `json:"request_id,omitempty"`
+	ToolName             string          `json:"tool_name,omitempty"`
+	Input                json.RawMessage `json:"input,omitempty"`
+	Suggestions          json.RawMessage `json:"suggestions,omitempty"`
+	Event                *struct {
 		Type         string                    `json:"type"`
 		Index        int                       `json:"index"`
 		Message      *claudeStreamMessage      `json:"message,omitempty"`
@@ -1008,6 +1012,15 @@ func (c *ClaudeCodeInteractiveAdapter) generateContentStructured(ctx context.Con
 				if liveUsage.observeModelUsage(ev.ModelUsage) && c.logger != nil {
 					c.logger.Infof("[CLAUDE_CONTEXT] session=%s model=%s window=%d source=modelUsage", sessionID, liveUsage.model, liveUsage.window)
 				}
+				if liveUsage.observeCompactWindow(ev.SDKCompactWindow) && c.logger != nil {
+					c.logger.Infof("[CLAUDE_CONTEXT] session=%s model=%s compact_window=%d window=%d source=getContextUsage", sessionID, liveUsage.model, ev.SDKCompactWindow, liveUsage.window)
+				}
+				if ev.StartupFailureReason != "" {
+					c.logger.Infof("[CLAUDE_SDK] event=startup_failed session=%s reason=%s", sessionID, ev.StartupFailureReason)
+					if text := claudeStartupFailureText(ev.StartupFailureReason, sessionID, ev.Errors); text != "" {
+						ev.Result = text
+					}
+				}
 				if ev.SDKWarmMemory != nil && sess != nil && keepAllowed {
 					sess.logWarmMemory(ev.SDKWarmMemory)
 				}
@@ -1190,8 +1203,8 @@ func (c *ClaudeCodeInteractiveAdapter) generateContentStructured(ctx context.Con
 		"claude_code_session_id":     sessionID, // surfaced so mcpagent captures a.ClaudeCodeSessionID and can --resume next turn
 		"context_window_usage_known": false,
 	}
-	if liveUsage.window > 0 {
-		additional[llmtypes.ContextWindowTokensMetaKey] = liveUsage.window
+	if window := liveUsage.measuredWindow(); window > 0 {
+		additional[llmtypes.ContextWindowTokensMetaKey] = window
 	}
 	transport := llmtypes.CodingProviderTransportStructured
 	if c.sdkTransport {

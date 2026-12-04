@@ -138,7 +138,7 @@ export default function ChatContextItems({ sessionId, modelLabel }: { sessionId:
     </Menu.CheckboxItem>}
     {view.compact_early && <Menu.CheckboxItem className={menuRowClass} checked={view.compact_early.on} disabled={busy} onSelect={keepOpen}
       onCheckedChange={checked => void send({ compact_early: checked === true })}>
-      <SettingLabel label="Compact at 300K" hint={view.compact_early_hint} />
+      <SettingLabel label="Compact at 400K" hint={view.compact_early_hint} />
       <Menu.ItemIndicator><Check className="h-3.5 w-3.5" aria-hidden="true" /></Menu.ItemIndicator>
     </Menu.CheckboxItem>}
     {(view.can_compact || view.can_new_chat) && <div className="flex gap-1.5 px-1 py-1">

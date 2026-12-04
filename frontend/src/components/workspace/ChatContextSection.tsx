@@ -274,7 +274,7 @@ function SettingsBlock({ view, working, onAct }: { view: ChatContextView; workin
   return <div className="space-y-1.5">
     <h4 className="text-[11px] font-medium text-muted-foreground">Compacting</h4>
     {view.idle_compaction && row('Auto-compact when idle', view.idle_compaction.on, view.idle_compaction_hint, { idle_compaction: !view.idle_compaction.on })}
-    {view.compact_early && row('Compact at 300K', view.compact_early.on, view.compact_early_hint, { compact_early: !view.compact_early.on })}
+    {view.compact_early && row('Compact at 400K', view.compact_early.on, view.compact_early_hint, { compact_early: !view.compact_early.on })}
   </div>
 }
 
