@@ -342,17 +342,31 @@ func (api *StreamingAPI) handleCrewTeamDashboardsTab(w http.ResponseWriter, r *h
 // caller through the dashboard service, so a project the caller cannot read lists nothing; refusals are logged.
 func (api *StreamingAPI) crewTeamProjectDashboards(r *http.Request, t crewTeam, filter string) []crewDashboardsTabItem {
 	items := []crewDashboardsTabItem{}
+	user := GetUserIDFromContext(r.Context())
+	skipped := 0
+	defer func() {
+		logOnChange("team_projects_listed|"+t.ProjectID+"|"+user+"|"+filter, "[CREW_DASHBOARDS] project=%s event=team_projects_listed user=%s filter=%s projects=%d skipped=%d listed=%d", t.ProjectID, user, filter, len(t.Projects), skipped, len(items))
+	}()
 	for _, p := range t.Projects {
-		if p.ProjectID == "" || p.ProjectID == t.ProjectID || !crewLivesOnServer(p.ProjectID) {
+		if p.ProjectID == "" || p.ProjectID == t.ProjectID {
 			continue
 		}
 		root := crewProjectRootByID(p.ProjectID)
-		if root == "" {
+		reason := ""
+		if !crewLivesOnServer(p.ProjectID) {
+			reason = "not_on_server"
+		} else if root == "" {
+			reason = "no_folder"
+		}
+		if reason != "" {
+			skipped++
+			logOnChange("team_project_dashboards|"+t.ProjectID+"|"+p.ProjectID+"|"+user, "[CREW_DASHBOARDS] project=%s event=team_project_skipped member=%s reason=%q", t.ProjectID, p.ProjectID, reason)
 			continue
 		}
 		rows, status, code, _ := api.fetchCrewTeamDashboardRows(r, crewTeam{ProjectID: p.ProjectID}, root, false)
 		if status != 0 || code != "" {
-			logOnChange("team_project_dashboards|"+t.ProjectID+"|"+p.ProjectID+"|"+GetUserIDFromContext(r.Context()), "[CREW_DASHBOARDS] project=%s event=team_project_skipped member=%s status=%d reason=%q", t.ProjectID, p.ProjectID, status, code)
+			skipped++
+			logOnChange("team_project_dashboards|"+t.ProjectID+"|"+p.ProjectID+"|"+user, "[CREW_DASHBOARDS] project=%s event=team_project_skipped member=%s status=%d reason=%q", t.ProjectID, p.ProjectID, status, code)
 			continue
 		}
 		name := crewTeamProjectName(p.ProjectID)
