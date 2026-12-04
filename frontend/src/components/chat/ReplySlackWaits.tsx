@@ -3,9 +3,9 @@ import { useCallback, useEffect, useState } from 'react'
 import axios from 'axios'
 import { conditionTriggersApi, type ConditionTrigger } from '../../api/conditionTriggers'
 import { useChatStore } from '../../stores/useChatStore'
-import { slackWaitRemaining, slackWaitStatus } from '../../utils/slackWaits'
+import { slackWaitRemaining, slackWaitStatus, slackWaitWhere } from '../../utils/slackWaits'
 
-const WAIT_LIMIT_SECONDS = 3 * 24 * 60 * 60
+const WAIT_LIMIT_SECONDS = 3 * 60 * 60
 
 function useChatProject(sessionId: string) {
   const tab = useChatStore(state => Object.values(state.chatTabs).find(item => item.sessionId === sessionId))
@@ -60,11 +60,11 @@ export function ReplySlackWaits({ waits, sessionId, onChange }: { waits: Conditi
       const thread = wait.slack_thread!
       const status = slackWaitStatus(wait)
       const replies = wait.slack_replies ?? 0
-      const where = thread.label || 'Slack'
+      const where = slackWaitWhere(thread.label)
       return <div key={wait.id} data-testid="slack-wait-row" className="flex flex-wrap items-center gap-x-3 gap-y-1 text-muted-foreground">
         {thread.link
-          ? <a className="inline-flex items-center gap-1 underline hover:text-foreground" href={thread.link} target="_blank" rel="noreferrer" title="Open in Slack"><MessageSquare className="h-3.5 w-3.5" aria-hidden="true" />Message in {where}</a>
-          : <span className="inline-flex items-center gap-1"><MessageSquare className="h-3.5 w-3.5" aria-hidden="true" />Message in {where}</span>}
+          ? <a className="inline-flex items-center gap-1 underline hover:text-foreground" href={thread.link} target="_blank" rel="noreferrer" title="Open in Slack"><MessageSquare className="h-3.5 w-3.5" aria-hidden="true" />{where}</a>
+          : <span className="inline-flex items-center gap-1"><MessageSquare className="h-3.5 w-3.5" aria-hidden="true" />{where}</span>}
         {status === 'waiting' && <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap">
           <span data-testid="slack-wait-status" className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-primary/10 px-2 py-0.5 text-primary"><span className="h-1.5 w-1.5 animate-pulse rounded-full bg-current" aria-hidden="true" />{replies > 0 ? `Waiting for replies · ${replies} so far` : `Waiting for replies · up to ${slackWaitRemaining(thread.expires_at)}`}</span>
           <button type="button" disabled={busy === wait.id} className={btn} onClick={() => void stop(wait)}>Stop</button>

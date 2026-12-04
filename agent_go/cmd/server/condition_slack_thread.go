@@ -23,10 +23,10 @@ import (
 // native Watcher bound to that chat and message. Every minute it reads the thread as the owner (only Slack's two
 // read tools, with the connection and chat the send used) and brings new replies from other people back to the
 // chat in one event per check. The owner's own replies and bots' never wake the chat. The wait ends when the chat
-// or the person stops it, or at its limit (3 days by default), which tells the chat once.
+// or the person stops it, or at its limit (3 hours by default), which tells the chat once.
 
-// slackWaitDefaultLimit is how long a wait lasts unless the chat chooses otherwise (owner, 3 Dec).
-const slackWaitDefaultLimit = 72 * time.Hour
+// slackWaitDefaultLimit is how long a wait lasts unless the chat chooses otherwise (owner, 4 Dec: 3 hours, was 3 days).
+const slackWaitDefaultLimit = 3 * time.Hour
 
 // slackWaitMaxLimit bounds a chosen limit.
 const slackWaitMaxLimit = 14 * 24 * time.Hour
@@ -474,6 +474,8 @@ func slackWaitReadReplies(t *conditiontrigger.SlackThread, state slackWaitState,
 func slackSendTarget(args map[string]interface{}, result string) (channel, threadTS, sentTS, link, name string, ok bool) {
 	argChannel, _ := args["channel_id"].(string)
 	argThread, _ := args["thread_ts"].(string)
+	// Slack's send answers in JSON with escaped slashes (https:\/\/...) (#5650); unescape so its link is found.
+	result = strings.ReplaceAll(result, `\/`, "/")
 	if m := slackPermalink.FindStringSubmatch(result); m != nil {
 		link = m[0]
 		channel, sentTS = m[2], m[3]+"."+m[4]

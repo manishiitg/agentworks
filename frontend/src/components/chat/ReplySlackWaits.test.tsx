@@ -3,7 +3,7 @@ import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, expect, it, vi } from 'vitest'
 import type { ConditionTrigger } from '../../api/conditionTriggers'
-import { slackWaitsByReply, slackWaitStatus } from '../../utils/slackWaits'
+import { slackWaitsByReply, slackWaitStatus, slackWaitWhere } from '../../utils/slackWaits'
 import { ReplySlackWaits } from './ReplySlackWaits'
 
 const api = vi.hoisted(() => ({ manage: vi.fn().mockResolvedValue({}), waitSlackReplies: vi.fn().mockResolvedValue({}), list: vi.fn() }))
@@ -70,4 +70,10 @@ it('places each wait under the first reply after the send and keeps the newest w
   expect([...rows.keys()]).toEqual(['after'])
   expect(rows.get('after')!.map(item => item.id)).toEqual(['cond-1'])
   expect(slackWaitStatus(old)).toBe('expired')
+})
+
+it('names a direct message plainly, not "Message in a direct message" (#5650)', () => {
+  expect(slackWaitWhere('a direct message')).toBe('Direct message')
+  expect(slackWaitWhere('a group message')).toBe('Group message')
+  expect(slackWaitWhere('#launch-plan')).toBe('Message in #launch-plan')
 })
