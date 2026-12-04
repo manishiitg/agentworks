@@ -2,7 +2,7 @@ import { HeaderAgentSharing } from '../../products/work/ShareCrew'
 import { TID } from '../../testids'
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { Archive, ArchiveRestore, ArrowDown, ArrowUp, ChevronDown, Clock, Cloud, Eye, FolderInput, GitFork, Loader2, MailOpen, Pencil, SquareTerminal, Trash2, Webhook, Workflow, X } from 'lucide-react'
+import { Archive, ArchiveRestore, ArrowDown, ArrowUp, ChevronDown, Clock, Cloud, Eye, FolderInput, GitFork, Loader2, MailOpen, Pencil, SquareTerminal, Trash2, Webhook, Workflow, Wrench, X } from 'lucide-react'
 import { create } from 'zustand'
 import { useChatStore } from '../../stores/useChatStore'
 import { AGENT_KEY, AgentPlaceMark, enabledAgentAutomations } from './AgentIcon'
@@ -87,7 +87,7 @@ export interface CrewAgentActions {
   /** A fork: hang it under that agent's key, or '' to move it out to its own place (#3504). */
   forkParent?: (parentKey: string) => Promise<void>
 }
-export interface CrewAgentRow { /** Its conversation key, for groups (#3288). */ key?: string; /** A teammate's agent shared with a private chat: it can be asked, not opened or added to a group. */ messageOnly?: boolean; /** When its chat last had a message (saved history), for "2m" before any session is live (#3406). */ lastMessageAt?: string; /** The conversation key of the agent it was forked from. */ forkedFrom?: string; sidebarHidden?: boolean; sidebarOrder?: number; inTeam?:boolean; teamShare?: AgentTeamShare; tabId: string; name: string; isDefault: boolean; /** Where it runs, as the server lists it: 'server' shows a cloud in the left menu. */ place?: 'mac' | 'server'; /** Whose agent it is when it is someone else's (a Team or co-owner Crew), by account and with the server's display name; absent for your own. */ ownerId?: string; owner?: string; /** Its Cmd/Ctrl+number, in the left menu's order. */ shortcut?: number; asking?: boolean; info?: AgentCardInfo; activity?: 'running' | 'waiting' | null; actions?: CrewAgentActions }
+export interface CrewAgentRow { /** Its conversation key, for groups (#3288). */ key?: string; /** A teammate's agent shared with a private chat: it can be asked, not opened or added to a group. */ messageOnly?: boolean; /** When its chat last had a message (saved history), for "2m" before any session is live (#3406). */ lastMessageAt?: string; /** The conversation key of the agent it was forked from. */ forkedFrom?: string; /** Its questions go to that agent, not the person (the server's Worker switch). */ worker?: boolean; sidebarHidden?: boolean; sidebarOrder?: number; inTeam?:boolean; teamShare?: AgentTeamShare; tabId: string; name: string; isDefault: boolean; /** Where it runs, as the server lists it: 'server' shows a cloud in the left menu. */ place?: 'mac' | 'server'; /** Whose agent it is when it is someone else's (a Team or co-owner Crew), by account and with the server's display name; absent for your own. */ ownerId?: string; owner?: string; /** Its Cmd/Ctrl+number, in the left menu's order. */ shortcut?: number; asking?: boolean; info?: AgentCardInfo; activity?: 'running' | 'waiting' | null; actions?: CrewAgentActions }
 /** An agent the server lists for the Crew that has no open tab here; open() opens it again and switches to it. */
 export interface CrewClosedAgent { /** A teammate's agent: their name. */ owner?: string; forkedFrom?: string; sidebarHidden?: boolean; sidebarOrder?: number; inTeam?:boolean; teamShare?: AgentTeamShare; key: string; name: string; examples?: string[]; purpose?: string; open: () => Promise<unknown> }
 export const useCrewAgentsStore = create<{ projectId: string | null; name: string; agents: CrewAgentRow[]; closed: CrewClosedAgent[]; canAdd: boolean; canImportChat: boolean; canDiscoverSkills: boolean; set: (projectId: string, name: string, agents: CrewAgentRow[], canAdd: boolean, closed?: CrewClosedAgent[], imports?: { chat: boolean; skills: boolean }) => void }>(set => ({
@@ -346,7 +346,7 @@ function AgentAutomationList({ items, empty, explain = false }: { items: TeamTab
 }
 
 /** The Crew header shows only the current agent; switching and ordering stay in the sidebar. */
-export function AgentHeaderLine({ agent: row, crewName, projectId, onOpenIdentity, onReturn }: { agent?: CrewAgentRow; crewName: string; projectId?: string; onOpenIdentity?: () => void; onReturn?: () => void }) {
+export function AgentHeaderLine({ agent: row, workerFor, crewName, projectId, onOpenIdentity, onReturn }: { agent?: CrewAgentRow; /** A worker chat: the chat its questions go to. */ workerFor?: string; crewName: string; projectId?: string; onOpenIdentity?: () => void; onReturn?: () => void }) {
   // Other mounted Crews also project the sidebar/open-agent stores. The header
   // must use this pane's own row and actions, not whichever projection ran last.
   const info = row?.info
@@ -399,6 +399,9 @@ export function AgentHeaderLine({ agent: row, crewName, projectId, onOpenIdentit
           <span className="min-w-0 truncate">{name}</span><ChevronDown aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
         </button>}
       </AgentHoverCard> : <span data-testid={TID.BREADCRUMB_AGENT} data-id={agentRowId} title={name} className="min-w-0 max-w-48 sm:max-w-xs md:max-w-[28rem] lg:max-w-[36rem] truncate font-semibold">{name}</span>}
+      {workerFor && <span data-agent-header-worker title={`Its questions go to ${workerFor}, not to you`} className="hidden min-w-0 shrink items-center gap-1 truncate text-xs text-muted-foreground sm:inline-flex">
+        <Wrench aria-hidden="true" className="h-3 w-3 shrink-0" />Worker for {workerFor}
+      </span>}
     </>}
   </div>
 }

@@ -183,7 +183,7 @@ it('shows groups with their agents, forks under their parent without claiming mi
  f.hidden = new Set(); f.active = 'a'; f.canHide = false
  f.extra = [
   { tabId: 'p', key: 'crew:chat:parent', name: 'Parent', sidebarOrder: 4 },
-  { tabId: 'c', key: 'crew:chat:fork', forkedFrom: 'crew:chat:parent', name: 'Parent (fork)', sidebarOrder: 5 },
+  { tabId: 'c', key: 'crew:chat:fork', forkedFrom: 'crew:chat:parent', worker: true, name: 'Parent (fork)', sidebarOrder: 5 },
   { tabId: 't', key: 'crew:chat:theirs', name: 'Their agent', ownerId: 'teammate', owner: 'Ana' },
   { tabId: 'u', key: 'crew:chat:other', name: 'Other agent', ownerId: 'user', owner: 'Bo' },
  ]
@@ -198,6 +198,8 @@ it('shows groups with their agents, forks under their parent without claiming mi
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
   await act(async () => root.render(<SidebarCrewAgents projectId="crew" onSelect={f.select}/>))
   expect(names('[aria-label="Group Design"]')).toEqual(['Parent', 'Parent (fork)', 'ATheir agent'])
+  // A worker fork is marked with the chat its questions go to; its parent is not (owner, 4 Dec).
+  expect([...host.querySelectorAll('[aria-label^="Worker for"]')].map(mark => mark.getAttribute('aria-label'))).toEqual(['Worker for Parent'])
   // Ungrouped teammates' chats live in the Team panel on both Mac Teams and online server projects (owner, 30 Nov).
   expect(names('[aria-label="Agents"] > div:not([aria-label^="Group"])')).toEqual(['Second', 'First', 'Third'])
   expect(host.textContent).not.toContain('Teammates’ chats')

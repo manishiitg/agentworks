@@ -249,6 +249,9 @@
             "$ref": "#/$defs/SidebarWorkFileSet"
           },
           "type": "array"
+        },
+        "worker": {
+          "type": "boolean"
         }
       },
       "required": [
