@@ -462,6 +462,11 @@ func (c *CursorCLIAdapter) launchSDK(ctx context.Context, opts *llmtypes.CallOpt
 	allCleanup := func() { sandboxCleanup(); cleanup() }
 	stderr := &clisandbox.StderrTail{}
 	cmd.Stderr = stderr
+	// The SDK reports MCP server and tool-host start failures only on stderr. Keep its MCP, error and warning
+	// lines (bounded), or a missing bridge or a tool host that cannot start leaves no reason in the log.
+	if c.logger != nil {
+		cmd.Stderr = io.MultiWriter(stderr, &cursorSDKStderrLog{logger: c.logger, owner: owner})
+	}
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		stop()
@@ -474,26 +479,6 @@ func (c *CursorCLIAdapter) launchSDK(ctx context.Context, opts *llmtypes.CallOpt
 		stdin.Close()
 		allCleanup()
 		return nil, "", false, err
-	}
-	// The SDK reports MCP server start failures only on stderr. Keep its MCP and error lines (bounded), or a
-	// missing bridge shows up only as "MCP server does not exist" with no reason.
-	if stderr, stderrErr := cmd.StderrPipe(); stderrErr == nil && c.logger != nil {
-		go func() {
-			scanner := bufio.NewScanner(stderr)
-			scanner.Buffer(make([]byte, 64*1024), 1024*1024)
-			for kept := 0; scanner.Scan(); {
-				line := strings.TrimSpace(scanner.Text())
-				lower := strings.ToLower(line)
-				if kept >= 200 || !(strings.Contains(lower, "mcp") || strings.Contains(lower, "error") || strings.Contains(lower, "warn")) {
-					continue
-				}
-				kept++
-				if len(line) > 400 {
-					line = line[:400]
-				}
-				c.logger.Infof("[CURSOR_SDK] stderr owner=%s %s", owner, line)
-			}
-		}()
 	}
 	p := &cursorSDKProcess{cmd: cmd, stdin: stdin, events: make(chan cursorSDKEvent, 4096), done: make(chan struct{}), exited: make(chan struct{}), acks: map[string]chan bool{}, stop: stop, process: llmtypes.NewAgentProcess("cursor-cli", owner), liveShell: llmtypes.NewBackgroundOutputStream("cursor-cli", owner)}
 	observeHelpers := c.sdkHelperObserver(owner)
@@ -566,6 +551,14 @@ func (c *CursorCLIAdapter) launchSDK(ctx context.Context, opts *llmtypes.CallOpt
 	}
 	if llmtypes.CodingAgentAutoReviewForSession(ctx, owner) {
 		start["auto_review"] = true
+	}
+	// Seatbelt already confines this bridge on a Mac, and macOS refuses Cursor's own sandbox inside it: with a
+	// ~/.cursor/sandbox.json every tool failed before it ran ("Tool failed", "Command failed to spawn").
+	if cursorSandboxUnderSeatbelt(opts, "") == "disabled" {
+		start["sandbox_off"] = true
+		if c.logger != nil {
+			c.logger.Infof("[CURSOR_SDK] event=own_sandbox_off owner=%s reason=seatbelt user_sandbox_config=%t", owner, cursorUserSandboxConfig())
+		}
 	}
 	// Pass this chat's own MCP servers (with the AgentWorks bridge) explicitly, from the files prepared for
 	// it above. Those files are always in this chat's own folder (never a shared working folder): the SDK

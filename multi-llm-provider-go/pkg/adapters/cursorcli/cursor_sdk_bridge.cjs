@@ -376,6 +376,9 @@ async function main() {
       // Auto-review (the chat's access mode): Cursor's classifier runs safe tool calls; a local SDK run cannot ask
       // the person, so it refuses the rest and the agent says why.
       ...(start.auto_review ? { autoReview: true } : {}),
+      // Under AgentWorks' Seatbelt on a Mac, Cursor's own sandbox (turned on by ~/.cursor/sandbox.json) cannot
+      // start: macOS refuses a sandbox inside a sandbox, so every tool failed. Seatbelt confines the tools instead.
+      ...(start.sandbox_off ? { sandboxOptions: { enabled: false } } : {}),
       // SDK 1.5: a local run's transport retry. Go shows it like Claude's and Codex's own retries.
       onConnectionStateChange: state => {
         if (state?.state !== 'reconnecting' && state?.state !== 'connected') return;
