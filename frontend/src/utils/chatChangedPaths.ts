@@ -21,6 +21,18 @@ export type ChatCheckout = {
   changed?: { path: string; status: string }[]
   /** A worktree a reply in this chat made (#5428); with no files yet it is "made here". */
   made?: boolean
+  /** Behind or clashing with its base branch (#5627); absent when Git could not tell or on the base itself. */
+  base_state?: CheckoutBaseState
+}
+/** A checkout against its base branch, from what was last fetched (#5627). */
+export type CheckoutBaseState = {
+  base: string
+  behind: number
+  ahead: number
+  conflict?: 'would_conflict' | 'merge' | 'rebase' | 'cherry_pick'
+  conflict_files?: string[]
+  /** When the repository last fetched (Unix seconds; absent when it never did). */
+  fetched_at?: number
 }
 /** A worktree this chat has not edited in, with the chat whose reply made it
  * (only chats the viewer may read are named); this_chat: made here, no edits yet. */

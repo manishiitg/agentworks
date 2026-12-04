@@ -8,6 +8,7 @@ import { gitActionError, workspaceGitApi, type GitBranchCompare, type GitRepo } 
 import { ChangesCommit } from '../workspace/ChangesCommit'
 import type { AskAgent } from '../workspace/GitExtras'
 import type { DiffLineAnchor } from '../ui/DiffRenderer'
+import { checkoutBaseBadge } from '../../utils/checkoutBaseBadge'
 
 const ReplyFileViewer = lazy(() => import('../workspace/ReplyFileViewer').then(module => ({ default: module.ReplyFileViewer })))
 
@@ -137,6 +138,29 @@ export function CheckoutPanel({ checkout, workspacePath, sessionId, tabId, onAsk
   </div>
 }
 
+/** "4 behind main" / "conflicts with main" / "rebase half done" after the push state (#5627). Click: what it means,
+ * the clashing files, and asking this chat's agent to update the branch. Nothing shows when the branch is current. */
+export function CheckoutBaseBadgeButton({ checkout, onAsk }: { checkout: ChatCheckout; onAsk?: AskAgent }) {
+  const badge = checkoutBaseBadge(checkout)
+  if (!badge) return null
+  const tone = badge.tone === 'conflict'
+    ? 'bg-red-500/10 text-red-600 dark:text-red-400'
+    : 'bg-amber-500/15 text-amber-700 dark:text-amber-400'
+  return <Menu.Root modal={false}>
+    <Menu.Trigger type="button" data-testid="checkout-base-badge" title={`${badge.title} (${badge.fetched})`}
+      className={`shrink-0 whitespace-nowrap rounded-full border border-transparent px-1.5 text-[11px] leading-[18px] hover:border-current ${tone}`}>{badge.label}</Menu.Trigger>
+    <Menu.Portal><Menu.Content align="end" sideOffset={4} collisionPadding={12} className="z-[100] w-80 rounded-lg border border-border bg-popover p-3 text-xs text-popover-foreground shadow-lg">
+      <p className="text-[13px] font-medium">{badge.title}</p>
+      <p className="mt-1 text-muted-foreground">{badge.detail}</p>
+      {badge.files.length > 0 && <ul className="mt-1.5 max-h-32 list-disc overflow-auto pl-4 font-mono text-[11px]">{badge.files.map(file => <li key={file} className="break-all">{file}</li>)}</ul>}
+      {onAsk && <Menu.Item onSelect={() => void onAsk(badge.ask)} className="mt-2 inline-flex cursor-pointer rounded-md bg-primary px-2.5 py-1 text-xs text-primary-foreground outline-none data-[highlighted]:opacity-90">{badge.askLabel}</Menu.Item>}
+      <p className={`mt-2 text-[11px] ${badge.stale ? 'text-amber-700 dark:text-amber-400' : 'text-muted-foreground'}`}>
+        Against {checkout.base_state?.base || 'the base branch'} as {badge.fetched}{badge.stale ? `, so it may be further ahead` : ''}.
+      </p>
+    </Menu.Content></Menu.Portal>
+  </Menu.Root>
+}
+
 /** The checkouts this chat edited in (git-first Changes, owner 2 Dec): each
  * with git's files not committed (±N, the Git panel's number) and its push
  * state. A row opens that checkout right here: its files, diffs, commit, push and
@@ -170,6 +194,7 @@ export function ChatCheckoutsList({ data, workspacePath, sessionId, tabId, onAsk
           </button>
           <span className={`shrink-0 font-mono tabular-nums ${checkout.not_committed ? 'text-amber-600 dark:text-amber-400' : 'text-muted-foreground'}`} title={`${plural(checkout.not_committed, 'file')} not committed in this checkout`} aria-label={`${plural(checkout.not_committed, 'file')} not committed`}>±{checkout.not_committed}</span>
           <span className="shrink-0 text-muted-foreground" title="Against its remote, as Git last fetched it">{checkout.sync}</span>
+          <CheckoutBaseBadgeButton checkout={checkout} onAsk={onAsk} />
           <Menu.Root modal={false}>
             <Menu.Trigger type="button" aria-label={`More for ${checkout.name}`} className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-background hover:text-foreground data-[state=open]:bg-background"><MoreHorizontal className="h-3.5 w-3.5" /></Menu.Trigger>
             <Menu.Portal><Menu.Content align="end" sideOffset={4} collisionPadding={12} className="z-[100] w-52 rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-lg">

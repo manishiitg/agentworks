@@ -39,6 +39,8 @@ type chatCheckout struct {
 	// Made marks a worktree a reply in this chat made (#5428); with no files
 	// yet it is listed as "made here · no changes yet".
 	Made bool `json:"made,omitempty"`
+	// BaseState says whether the branch is behind its base or would clash with it (#5627).
+	BaseState *chatCheckoutBase `json:"base_state,omitempty"`
 }
 
 type chatCheckoutFile struct {
@@ -215,6 +217,7 @@ func (api *StreamingAPI) serveChatCheckouts(ctx context.Context, w http.Response
 	result.Others = api.otherCheckouts(r, store, root, sessionID, status.Repos, result.Checkouts)
 	var made int
 	result.Checkouts, made = withMadeCheckouts(result.Checkouts, result.Others, status.Repos, workspace)
+	withCheckoutBaseStates(ctx, r, workspace, sessionID, result.Checkouts, status.Repos)
 	for i := range result.Outside.Paths {
 		result.Outside.Paths[i] = prefix + result.Outside.Paths[i]
 	}
