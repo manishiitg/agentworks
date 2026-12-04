@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -195,6 +196,19 @@ func readCrewTeamUnchanged(file, project string) (crewTeam, bool) {
 	crewTeamParsed.byPath[file] = entry
 	crewTeamParsed.Unlock()
 	return entry.team, entry.ok
+}
+
+// readCrewTeamReadOnly returns a read-only crewTeam for project via readCrewTeamUnchanged
+// (one stat per call; re-parses immediately on atomic write). Callers must never mutate the returned maps/slices.
+func readCrewTeamReadOnly(project string) (crewTeam, error) {
+	dir, err := crewTeamDir(project)
+	if err != nil {
+		return crewTeam{}, err
+	}
+	if t, ok := readCrewTeamUnchanged(filepath.Join(dir, "team.json"), project); ok {
+		return t, nil
+	}
+	return crewTeam{}, fmt.Errorf("team record is unavailable")
 }
 
 // crewTeamOfAgent is the Team that registered agent id for a chat in project: the project's own Team, or a Team the

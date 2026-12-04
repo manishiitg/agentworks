@@ -81,13 +81,24 @@ func crewTeamAgentBridgeAddress(owner, id string) string {
 
 // crewTeamAgentAddress is the address of agent id, by its Team's project or by the online project its chat lives in.
 func crewTeamAgentAddress(project, id string) string {
-	if t, err := readCrewTeam(project); err == nil {
+	if t, err := readCrewTeamReadOnly(project); err == nil {
 		if a, ok := t.Agents[id]; ok {
 			return crewTeamAgentBridgeAddress(a.OwnerID, id)
 		}
 	}
 	if t, ok := crewTeamOfAgent(project, id); ok {
 		return crewTeamAgentBridgeAddress(t.Agents[id].OwnerID, id)
+	}
+	return ""
+}
+
+// crewTeamAgentAddressIn is crewTeamAgentAddress when the caller already loaded t.
+func crewTeamAgentAddressIn(t crewTeam, id string) string {
+	if a, ok := t.Agents[id]; ok {
+		return crewTeamAgentBridgeAddress(a.OwnerID, id)
+	}
+	if found, ok := crewTeamOfAgent(t.ProjectID, id); ok {
+		return crewTeamAgentBridgeAddress(found.Agents[id].OwnerID, id)
 	}
 	return ""
 }
@@ -141,7 +152,7 @@ func teamAgentsByPersonWithDefault(ctx context.Context, t crewTeam, caller, defa
 	ownerWorkContexts := map[string]*crewTeamWorkContext{}
 	ownerWorkFiles := map[string][]crewTeamWorkFileSet{}
 	if onMac {
-		for _, tab := range crewMacTabsFor(ctx, t.OwnerID, t.ProjectID, caller) {
+		for _, tab := range crewMacTabsForTeam(ctx, t.OwnerID, t, caller) {
 			ownerConversations[tab.Tab] = tab.ConversationID
 			ownerPreviews[tab.Tab] = tab.crewTeamMessagePreview
 			ownerWorkContexts[tab.Tab] = tab.WorkContext
@@ -153,7 +164,7 @@ func teamAgentsByPersonWithDefault(ctx context.Context, t crewTeam, caller, defa
 	ownerTabs, ownerTabsKnown := map[string]bool{}, false
 	if onMac {
 		var tabs []crewMacTeamTab
-		if tabs, ownerTabsKnown = readPersonMacTabs(ctx, t.OwnerID, t.ProjectID, true); ownerTabsKnown {
+		if tabs, ownerTabsKnown = readPersonMacTabsForTeam(ctx, t.OwnerID, t, true); ownerTabsKnown {
 			for _, tab := range tabs {
 				ownerTabs[tab.Tab] = true
 			}
@@ -208,7 +219,7 @@ func teamAgentsByPersonWithDefault(ctx context.Context, t crewTeam, caller, defa
 			// Their agents here work on their Mac (crew_team_where.go): listed from it, marked when it is off.
 			person.MacOn, person.AppVersion = crewMacSocketOnline(p.UserID, t.ProjectID, pair)
 			person.Agents = []crewTeamAgent{}
-			for _, tab := range crewMacTabsFor(ctx, p.UserID, t.ProjectID, caller) {
+			for _, tab := range crewMacTabsForTeam(ctx, p.UserID, t, caller) {
 				name := firstNonEmptyTrimmed(tab.Name, "Agent")
 				if tab.Tab == macDefaultTab {
 					name = defaultAgentName(tab.Name, false)
@@ -259,13 +270,12 @@ func teamAgentsByPersonWithDefault(ctx context.Context, t crewTeam, caller, defa
 		}
 		slices.SortFunc(missing, func(a, b crewTeamRegisteredAgent) int { return strings.Compare(a.ID, b.ID) })
 		for _, a := range missing {
-			row := crewTeamAgent{ID: a.ID, Tab: a.Tab, ChatKey: a.ChatKey, Name: a.Name, Purpose: a.Purpose, Examples: a.Examples, Place: a.Place, InTeam: a.InTeam, Address: crewTeamAgentAddress(t.ProjectID, a.ID)}
+			row := crewTeamAgent{ID: a.ID, Tab: a.Tab, ChatKey: a.ChatKey, Name: a.Name, Purpose: a.Purpose, Examples: a.Examples, Place: a.Place, InTeam: a.InTeam}
 			if a.Kind == "terminal" {
 				named, bindingErr := currentCrewTeamTerminal(ctx, t, a)
 				if bindingErr != nil && caller != a.OwnerID {
 					continue
 				}
-				row.Address = ""
 				if bindingErr == nil {
 					row.Address = "agent:" + shareOwnerLabel(a.OwnerID) + "/" + named.Name
 					row.Examples = named.Examples
@@ -280,6 +290,8 @@ func teamAgentsByPersonWithDefault(ctx context.Context, t crewTeam, caller, defa
 				if row.StatusLabel != "Offline" {
 					row.PlaceLabel, row.PlaceTone = "Mac · online", "ok"
 				}
+			} else {
+				row.Address = crewTeamAgentAddressIn(t, a.ID)
 			}
 			out[i].Agents = append(out[i].Agents, row)
 		}

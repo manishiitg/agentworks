@@ -359,7 +359,7 @@ func (api *StreamingAPI) desktopTeamTerminalCopy(ctx context.Context, project st
 // Transport proof only; not an audience grant. The shared Team reach function
 // admits the sender/In-team row before using this per-row liveness adapter.
 func currentCrewTeamTerminal(ctx context.Context, t crewTeam, a crewTeamRegisteredAgent) (namedMessageAgent, error) {
-	return currentCrewTeamTerminalWithPair(ctx, t, a, func() (string, bool) { return crewMacPairFor(a.OwnerID, t.ProjectID) })
+	return currentCrewTeamTerminalWithPair(ctx, t, a, func() (string, bool) { return crewMacPairForTeam(a.OwnerID, t) })
 }
 
 // Offline source uploads reuse the exact attachment proof but read the saved

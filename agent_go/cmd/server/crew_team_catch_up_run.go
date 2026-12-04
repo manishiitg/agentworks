@@ -1026,7 +1026,7 @@ func (api *StreamingAPI) executeCrewTeamCatchUpRun(
 				chatShare = reg.Rule.ChatShare
 			}
 			if address == "" {
-				address = crewTeamAgentAddress(t.ProjectID, reg.ID)
+				address = crewTeamAgentAddressIn(t, reg.ID)
 			}
 		}
 		if address == "" {

@@ -28,11 +28,22 @@ func (api *StreamingAPI) runtimeInfoForAdmittedReach(ctx context.Context, reache
 		return out
 	}
 	docs := map[string]productConversationRegistryDocument{}
+	teams := map[string]crewTeam{}
+	missingTeams := map[string]bool{}
 	snapshot, _ := readAgentMessageSnapshot(ctx)
 	for _, reach := range reaches {
-		team, err := readCrewTeam(reach.Team)
-		if err != nil {
+		if missingTeams[reach.Team] {
 			continue
+		}
+		team, loaded := teams[reach.Team]
+		if !loaded {
+			var err error
+			team, err = readCrewTeamReadOnly(reach.Team)
+			if err != nil {
+				missingTeams[reach.Team] = true
+				continue
+			}
+			teams[reach.Team] = team
 		}
 		registered, ok := team.Agents[reach.ID]
 		if !ok {

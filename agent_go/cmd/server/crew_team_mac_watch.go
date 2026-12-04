@@ -66,8 +66,28 @@ func crewMacPairFor(person, project string) (string, bool) {
 	if !twin && (err != nil || b != nil) {
 		return "", false // a Crew in the middle of a move, or unreadable
 	}
-	t, err := readCrewTeam(project)
+	t, err := readCrewTeamReadOnly(project)
 	if err != nil || ownerOfCrewProjectID(project) != t.OwnerID {
+		return "", false
+	}
+	return t.memberMac(person)
+}
+
+// crewMacPairForTeam is crewMacPairFor when the caller already loaded t, avoiding a redundant team.json read.
+func crewMacPairForTeam(person string, t crewTeam) (string, bool) {
+	project := t.ProjectID
+	b, err := crewroot.ReadSync(project)
+	twin := err == nil && b != nil && b.Side == "server" && b.Editing == "local" && b.PendingAction == ""
+	if person == ownerOfCrewProjectID(project) {
+		if !twin {
+			return "", false
+		}
+		return b.PairID, b.PairID != ""
+	}
+	if !twin && (err != nil || b != nil) {
+		return "", false
+	}
+	if ownerOfCrewProjectID(project) != t.OwnerID {
 		return "", false
 	}
 	return t.memberMac(person)
@@ -128,6 +148,18 @@ func readPersonMacTabs(ctx context.Context, person, project string, withDefault 
 	if !ok {
 		return nil, false
 	}
+	return readPersonMacTabsWithPair(ctx, person, project, pair, withDefault)
+}
+
+func readPersonMacTabsForTeam(ctx context.Context, person string, t crewTeam, withDefault bool) ([]crewMacTeamTab, bool) {
+	pair, ok := crewMacPairForTeam(person, t)
+	if !ok {
+		return nil, false
+	}
+	return readPersonMacTabsWithPair(ctx, person, t.ProjectID, pair, withDefault)
+}
+
+func readPersonMacTabsWithPair(ctx context.Context, person, project, pair string, withDefault bool) ([]crewMacTeamTab, bool) {
 	key := project + "\x00" + person
 	cached, _ := crewMacTeamTabsCache.Load(key)
 	online := crewMacSocketFor(person, project, pair) != nil
@@ -355,13 +387,25 @@ func crewMacTabsFor(ctx context.Context, person, project, viewer string) []crewM
 	if viewer == person {
 		return tabs
 	}
-	team, teamErr := readCrewTeam(project)
+	team, teamErr := readCrewTeamReadOnly(project)
+	return filterCrewMacTabsForTeam(tabs, person, viewer, team, teamErr == nil)
+}
+
+func crewMacTabsForTeam(ctx context.Context, person string, team crewTeam, viewer string) []crewMacTeamTab {
+	tabs, _ := readPersonMacTabsForTeam(ctx, person, team, false)
+	if viewer == person {
+		return tabs
+	}
+	return filterCrewMacTabsForTeam(tabs, person, viewer, team, true)
+}
+
+func filterCrewMacTabsForTeam(tabs []crewMacTeamTab, person, viewer string, team crewTeam, hasTeam bool) []crewMacTeamTab {
 	now := time.Now().UTC()
-	return slices.DeleteFunc(tabs, func(tab crewMacTeamTab) bool {
+	return slices.DeleteFunc(slices.Clone(tabs), func(tab crewMacTeamTab) bool {
 		if !tab.OnlyMe {
 			return false
 		}
-		if teamErr != nil {
+		if !hasTeam {
 			return true
 		}
 		if viewer != "" {

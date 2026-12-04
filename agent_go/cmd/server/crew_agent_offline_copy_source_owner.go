@@ -29,7 +29,7 @@ func crewOfflineMakerPair(t crewTeam, a crewTeamRegisteredAgent) (string, bool) 
 		return "", false
 	}
 	if a.OwnerID == t.OwnerID {
-		return crewMacPairFor(a.OwnerID, t.ProjectID)
+		return crewMacPairForTeam(a.OwnerID, t)
 	}
 	for _, p := range t.People {
 		if p.UserID == a.OwnerID && !p.Invited && p.Where == "mac" && p.MacPair != "" {

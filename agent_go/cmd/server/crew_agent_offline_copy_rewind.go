@@ -73,6 +73,9 @@ func resetCrewOfflineCopy(project, agent, dir string, b crewOfflineBinding) erro
 	if _, err := readCrewOfflineHistory(dir, b); err != nil {
 		return err
 	}
+	if err := os.Remove(filepath.Join(dir, crewOfflineBindingFile)); err != nil && !os.IsNotExist(err) {
+		return err
+	}
 	if err := os.Remove(filepath.Join(dir, "history.json")); err != nil && !os.IsNotExist(err) {
 		return err
 	}

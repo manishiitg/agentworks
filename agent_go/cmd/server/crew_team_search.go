@@ -842,7 +842,7 @@ func (api *StreamingAPI) crewTeamSearchForWithOptions(
 			}
 			addr := firstNonEmptyTrimmed(rRow.Address, a.Address)
 			if addr == "" && hasReg && reg.ID != "" {
-				addr = crewTeamAgentAddress(t.ProjectID, reg.ID)
+				addr = crewTeamAgentAddressIn(t, reg.ID)
 			}
 
 			liveItem := crewTeamSearchLiveAgent{

@@ -156,6 +156,12 @@ func crewOfflineDeltaReplayed(h crewOfflineHistory, in crewOfflineDelta) bool {
 	return sameCrewOfflineSource(h.crewOfflineBinding, in.crewOfflineBinding) && h.Revision > 0 && in.BaseRevision == h.Revision-1 && in.Offset >= 0 && in.Offset+in.Delta.Size == h.Offset && len(h.Batches) > 0 && crewTeamSameVersion(h.Batches[len(h.Batches)-1], in.Delta)
 }
 
+const crewOfflineBindingFile = "binding.json"
+
+func writeCrewOfflineBinding(dir string, b crewOfflineBinding) error {
+	return fsutil.WriteJSONAtomic(filepath.Join(dir, crewOfflineBindingFile), b, 0600)
+}
+
 // Source Team mutex must cover fresh admission, read, verification and save.
 // No cursor is advanced until every stored chunk, complete JSONL row and hash
 // matches. A failed write leaves the old cursor authoritative for retry.
@@ -194,6 +200,7 @@ func commitCrewOfflineDelta(project, agent, dir string, h crewOfflineHistory, in
 	if err := fsutil.WriteJSONAtomic(filepath.Join(dir, "history.json"), h, 0600); err != nil {
 		return crewOfflineCursor{}, err
 	}
+	_ = writeCrewOfflineBinding(dir, h.crewOfflineBinding)
 	log.Printf("[AGENT_OFFLINE_COPY] project=%s agent=%s event=synced revision=%d offset=%d", project, agent, h.Revision, h.Offset)
 	return h.crewOfflineCursor, nil
 }

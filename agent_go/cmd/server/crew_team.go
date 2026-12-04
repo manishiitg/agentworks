@@ -525,6 +525,14 @@ func liveCrewTeam(project string) (crewTeam, error) {
 	}
 	return readCrewTeam(project)
 }
+
+// liveCrewTeamReadOnly is liveCrewTeam for callers that only inspect fields without mutating maps/slices.
+func liveCrewTeamReadOnly(project string) (crewTeam, error) {
+	if IsLocalMode() {
+		return liveCrewTeam(project)
+	}
+	return readCrewTeamReadOnly(project)
+}
 func crewTeamPeople(project string) []string {
 	t, err := liveCrewTeam(project)
 	if err != nil {

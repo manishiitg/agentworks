@@ -44,7 +44,7 @@ func resetCrewOfflineHistoryForIntent(dir string, b crewOfflineBinding) (bool, e
 			return false, e
 		}
 	}
-	for _, name := range []string{"history.json", "returned-answers.json"} {
+	for _, name := range []string{crewOfflineBindingFile, "history.json", "returned-answers.json"} {
 		if err := os.Remove(filepath.Join(dir, name)); err != nil && !os.IsNotExist(err) {
 			return false, err
 		}

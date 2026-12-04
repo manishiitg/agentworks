@@ -14,6 +14,8 @@ import (
 )
 
 var agentWakeLastSlowScanLog atomic.Int64
+var agentWakeHeartbeatInterval = 10 * time.Second
+var agentWakeScanCounter atomic.Int64
 
 func agentWakeShouldLogSlowScan(now time.Time) bool {
 	unix := now.UnixNano()
@@ -65,6 +67,14 @@ type wakeConnectionLookup struct {
 }
 
 func preloadWakeConnectionLookups(ctx context.Context, userID string, needOAuth, needPAT bool) *wakeConnectionLookups {
+	return preloadWakeConnectionLookupsScoped(ctx, userID, needOAuth, nil, needPAT)
+}
+
+func preloadWakeConnectionLookupsForFamilies(ctx context.Context, userID string, oauthFamilies []string, needPAT bool) *wakeConnectionLookups {
+	return preloadWakeConnectionLookupsScoped(ctx, userID, len(oauthFamilies) > 0, oauthFamilies, needPAT)
+}
+
+func preloadWakeConnectionLookupsScoped(ctx context.Context, userID string, needOAuth bool, oauthFamilies []string, needPAT bool) *wakeConnectionLookups {
 	m := &wakeConnectionLookups{
 		byID:    map[string]wakeConnectionLookup{},
 		checked: map[string]struct{}{},
@@ -83,7 +93,16 @@ func preloadWakeConnectionLookups(ctx context.Context, userID string, needOAuth,
 	if needOAuth {
 		if store, err := openMCPOAuthStore(); err == nil {
 			defer store.Close()
-			if grants, err := store.LiveFamiliesForUser(ctx, userID, dir); err == nil {
+			var (
+				grants map[string]mcpOAuthGrant
+				err    error
+			)
+			if oauthFamilies != nil {
+				grants, err = store.LiveFamiliesByIDs(ctx, userID, oauthFamilies, dir)
+			} else {
+				grants, err = store.LiveFamiliesForUser(ctx, userID, dir)
+			}
+			if err == nil {
 				for familyID, grant := range grants {
 					c, cerr := accessTokenClaimsWithDirectory(mcpOAuthTokenForGrant(grant), dir)
 					m.byID["oauth-"+familyID] = wakeConnectionLookup{claims: c, err: cerr}
@@ -217,11 +236,13 @@ func (api *StreamingAPI) handleAgentWakeEvents(w http.ResponseWriter, r *http.Re
 			}
 		}
 	}()
-	heartbeat := time.NewTicker(10 * time.Second)
+	heartbeat := time.NewTicker(agentWakeHeartbeatInterval)
 	defer heartbeat.Stop()
 	sent := map[string]int{}
 	for {
 		changed := agentLiveChanged()
+		userChanged := agentLiveChangedForUser(claims.UserID)
+		agentWakeScanCounter.Add(1)
 		scanStarted := time.Now()
 		live, err := agentWakeClaims(r.Context(), claims)
 		if err != nil {
@@ -232,32 +253,89 @@ func (api *StreamingAPI) handleAgentWakeEvents(w http.ResponseWriter, r *http.Re
 		if err != nil {
 			return
 		}
-		needOAuth, needPAT := false, false
-		if live.AccessToken != nil {
-			for _, a := range store.Agents {
-				if a.UserID != live.UserID {
-					continue
-				}
-				if a.Attachment != nil && a.Attachment.DeliveryRoute != appAgentDeliveryRoute {
-					if strings.HasPrefix(a.Attachment.ConnectionID, "oauth-") {
-						needOAuth = true
-					} else if a.Attachment.ConnectionID != "" {
-						needPAT = true
-					}
-				} else if a.Attachment == nil {
-					for _, id := range a.Connections {
-						if strings.HasPrefix(id, "oauth-") {
-							needOAuth = true
-							break
-						}
-					}
-				}
-				if needOAuth && needPAT {
+		agents := map[string]namedMessageAgent{}
+		for _, a := range store.Agents {
+			if a.UserID != live.UserID || (appDevice != "" && (a.Attachment == nil || a.Attachment.DeviceID != appDevice || a.Attachment.DeliveryRoute != appAgentDeliveryRoute)) {
+				continue
+			}
+			agents[a.ID] = a
+		}
+		now := time.Now().UTC()
+		type wakePendingCandidate struct {
+			conversation agentConversation
+			message      agentMessage
+			agent        namedMessageAgent
+		}
+		candidates := make([]wakePendingCandidate, 0)
+		candidateAgents := map[string]bool{}
+		for _, conversation := range store.Conversations {
+			ours := false
+			for _, endpoint := range conversation.Endpoints {
+				if _, ok := agents[endpoint.NamedAgentID]; ok && endpoint.UserID == live.UserID {
+					ours = true
 					break
 				}
 			}
+			if !ours {
+				continue
+			}
+			for _, message := range conversation.Messages {
+				dest := conversation.Endpoints[1-message.From]
+				a, ok := agents[dest.NamedAgentID]
+				if !ok || quietAgentAttachedMessage(message, a) || dest.UserID != live.UserID || message.Kind == "ping" || message.Delivery != "stored" || !message.InboxRemovedAt.IsZero() || agentMessagePendingExpired(message, now) {
+					continue
+				}
+				attachment := ""
+				if a.Attachment != nil {
+					attachment = a.Attachment.ID
+				}
+				// Already-announced positions cannot produce another hint in
+				// this attachment. New hints and every body read still recheck
+				// current sender/recipient authority below and at read time.
+				if message.AgentSequence <= sent[a.ID+"|"+attachment] {
+					continue
+				}
+				candidates = append(candidates, wakePendingCandidate{conversation: conversation, message: message, agent: a})
+				candidateAgents[a.ID] = true
+			}
 		}
-		lookups := preloadWakeConnectionLookups(r.Context(), live.UserID, needOAuth, needPAT)
+		oauthFamilySet := map[string]struct{}{}
+		needPAT := false
+		collectLookup := func(a namedMessageAgent) {
+			if live.AccessToken == nil || a.UserID != live.UserID {
+				return
+			}
+			if a.Attachment != nil && a.Attachment.DeliveryRoute != appAgentDeliveryRoute {
+				if strings.HasPrefix(a.Attachment.ConnectionID, "oauth-") {
+					oauthFamilySet[strings.TrimPrefix(a.Attachment.ConnectionID, "oauth-")] = struct{}{}
+				} else if a.Attachment.ConnectionID != "" {
+					needPAT = true
+				}
+				return
+			}
+			if a.Attachment == nil && !namedAgentConnectionAllowed(a, live) {
+				for _, id := range a.Connections {
+					if strings.HasPrefix(id, "oauth-") {
+						oauthFamilySet[strings.TrimPrefix(id, "oauth-")] = struct{}{}
+					}
+				}
+			}
+		}
+		if appDevice == "" {
+			for _, a := range store.Agents {
+				if a.UserID == live.UserID && a.Hosted == nil && a.Attachment != nil && agentWakeStreamRoute(a.Attachment.DeliveryRoute) {
+					collectLookup(a)
+				}
+			}
+		}
+		for id := range candidateAgents {
+			collectLookup(agents[id])
+		}
+		oauthFamilies := make([]string, 0, len(oauthFamilySet))
+		for fam := range oauthFamilySet {
+			oauthFamilies = append(oauthFamilies, fam)
+		}
+		lookups := preloadWakeConnectionLookupsForFamilies(r.Context(), live.UserID, oauthFamilies, needPAT)
 		if connection, e := appAgentLoginID(live); e == nil {
 			current := map[string]bool{}
 			for _, a := range store.Agents {
@@ -334,56 +412,24 @@ func (api *StreamingAPI) handleAgentWakeEvents(w http.ResponseWriter, r *http.Re
 				log.Printf("[AGENTBRIDGE] event=presence_ended agent=%s reason=not_wakeable", id)
 			}
 		}
-		agents := map[string]namedMessageAgent{}
 		receivers := map[string]*UserClaims{}
-		for _, a := range store.Agents {
-			if a.UserID != live.UserID || (appDevice != "" && (a.Attachment == nil || a.Attachment.DeviceID != appDevice || a.Attachment.DeliveryRoute != appAgentDeliveryRoute)) {
-				continue
-			}
-			agents[a.ID] = a
-		}
 		latest := map[string]int{}
-		now := time.Now().UTC()
-		for _, conversation := range store.Conversations {
-			ours := false
-			for _, endpoint := range conversation.Endpoints {
-				if _, ok := agents[endpoint.NamedAgentID]; ok && endpoint.UserID == live.UserID {
-					ours = true
-					break
-				}
+		for _, cand := range candidates {
+			a := cand.agent
+			message := cand.message
+			conversation := cand.conversation
+			receiver, checked := receivers[a.ID]
+			if !checked {
+				receiver = agentWakeReceiverIn(r.Context(), live, a, lookups)
+				receivers[a.ID] = receiver
 			}
-			if !ours {
+			if receiver == nil {
 				continue
 			}
-			for _, message := range conversation.Messages {
-				dest := conversation.Endpoints[1-message.From]
-				a, ok := agents[dest.NamedAgentID]
-				if !ok || quietAgentAttachedMessage(message, a) || dest.UserID != live.UserID || message.Kind == "ping" || message.Delivery != "stored" || !message.InboxRemovedAt.IsZero() || agentMessagePendingExpired(message, now) {
-					continue
-				}
-				attachment := ""
-				if a.Attachment != nil {
-					attachment = a.Attachment.ID
-				}
-				// Already-announced positions cannot produce another hint in
-				// this attachment. New hints and every body read still recheck
-				// current sender/recipient authority below and at read time.
-				if message.AgentSequence <= sent[a.ID+"|"+attachment] {
-					continue
-				}
-				receiver, checked := receivers[a.ID]
-				if !checked {
-					receiver = agentWakeReceiverIn(r.Context(), live, a, lookups)
-					receivers[a.ID] = receiver
-				}
-				if receiver == nil {
-					continue
-				}
-				if !serverAuthoredKind(message.Kind) && (!store.shareSenderAllowed(conversation, message.From, a.UserID, now) || api.recheckAgentMessageAdmission(r.Context(), conversation, message) != nil || api.externalAuthorizeMessagePeer(r.Context(), receivers[a.ID], conversation.Endpoints[message.From], false) != nil) {
-					continue
-				}
-				latest[a.ID] = max(latest[a.ID], message.AgentSequence)
+			if !serverAuthoredKind(message.Kind) && (!store.shareSenderAllowed(conversation, message.From, a.UserID, now) || api.recheckAgentMessageAdmission(r.Context(), conversation, message) != nil || api.externalAuthorizeMessagePeer(r.Context(), receivers[a.ID], conversation.Endpoints[message.From], false) != nil) {
+				continue
 			}
+			latest[a.ID] = max(latest[a.ID], message.AgentSequence)
 		}
 		for id, sequence := range latest {
 			a := agents[id]
@@ -423,13 +469,23 @@ func (api *StreamingAPI) handleAgentWakeEvents(w http.ResponseWriter, r *http.Re
 		if time.Since(scanStarted) >= 250*time.Millisecond && agentWakeShouldLogSlowScan(time.Now()) {
 			log.Printf("[AGENT_WAKE] event=slow_scan agents=%d conversations=%d connections=%d elapsed=%s", len(agents), len(store.Conversations), len(lookups.checked), time.Since(scanStarted))
 		}
-		select {
-		case <-r.Context().Done():
-			return
-		case <-changed:
-		case <-heartbeat.C:
-			if write(map[string]any{"type": "heartbeat"}) != nil {
+	wait:
+		for {
+			select {
+			case <-r.Context().Done():
 				return
+			case <-changed:
+				break wait
+			case <-userChanged:
+				break wait
+			case <-heartbeat.C:
+				if _, err := agentWakeClaims(r.Context(), claims); err != nil {
+					_ = write(map[string]any{"type": "login_changed"})
+					return
+				}
+				if write(map[string]any{"type": "heartbeat"}) != nil {
+					return
+				}
 			}
 		}
 	}

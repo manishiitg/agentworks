@@ -47,13 +47,14 @@ type agentLiveStream struct {
 
 var agentLiveEvents = struct {
 	sync.Mutex
-	changed chan struct{}
-	online  map[string]*agentLiveStream
+	changed       chan struct{}
+	changedByUser map[string]chan struct{}
+	online        map[string]*agentLiveStream
 	// wakeable: attached chats a connected login-level wake stream can reopen on its own (Claude Code session,
 	// Codex desktop). They have no per-agent stream, but a message still reaches them now (#5194).
 	wakeable     map[string]*agentLiveStream
 	lastRecorded map[string]time.Time
-}{changed: make(chan struct{}), online: map[string]*agentLiveStream{}, wakeable: map[string]*agentLiveStream{}, lastRecorded: map[string]time.Time{}}
+}{changed: make(chan struct{}), changedByUser: map[string]chan struct{}{}, online: map[string]*agentLiveStream{}, wakeable: map[string]*agentLiveStream{}, lastRecorded: map[string]time.Time{}}
 
 // Attachment is a person-configured CLI operation, not an agent MCP tool.
 // The native bridge gets this credential from its explicit launch config.
@@ -103,17 +104,46 @@ func (api *StreamingAPI) handleAgentAttachment(w http.ResponseWriter, r *http.Re
 	}
 }
 
-// A closed generation wakes all listeners; they recheck the store and current
+// A closed generation wakes listeners; they recheck the store and current
 // authority. Capture the generation before reading to avoid a lost wakeup.
 func agentLiveChanged() <-chan struct{} {
 	agentLiveEvents.Lock()
 	defer agentLiveEvents.Unlock()
 	return agentLiveEvents.changed
 }
+func agentLiveChangedForUser(userID string) <-chan struct{} {
+	if userID == "" {
+		return agentLiveChanged()
+	}
+	agentLiveEvents.Lock()
+	defer agentLiveEvents.Unlock()
+	if agentLiveEvents.changedByUser == nil {
+		agentLiveEvents.changedByUser = map[string]chan struct{}{}
+	}
+	ch := agentLiveEvents.changedByUser[userID]
+	if ch == nil {
+		ch = make(chan struct{})
+		agentLiveEvents.changedByUser[userID] = ch
+	}
+	return ch
+}
 func notifyAgentLiveChanged() {
 	agentLiveEvents.Lock()
 	close(agentLiveEvents.changed)
 	agentLiveEvents.changed = make(chan struct{})
+	agentLiveEvents.Unlock()
+}
+func notifyAgentLiveChangedForUsers(userIDs ...string) {
+	agentLiveEvents.Lock()
+	for _, userID := range userIDs {
+		if userID == "" {
+			continue
+		}
+		if ch := agentLiveEvents.changedByUser[userID]; ch != nil {
+			close(ch)
+			delete(agentLiveEvents.changedByUser, userID)
+		}
+	}
 	agentLiveEvents.Unlock()
 }
 
@@ -578,6 +608,7 @@ func (api *StreamingAPI) handleAgentEvents(w http.ResponseWriter, r *http.Reques
 	lastQueueHint := ""
 	for {
 		changed := agentLiveChanged()
+		userChanged := agentLiveChangedForUser(claims.UserID)
 		current, _, e := currentAgentAttachment(r.Context(), claims, name, id)
 		if e != nil {
 			kind := "closed"
@@ -652,6 +683,7 @@ func (api *StreamingAPI) handleAgentEvents(w http.ResponseWriter, r *http.Reques
 		case <-r.Context().Done():
 			return
 		case <-changed:
+		case <-userChanged:
 		case <-heartbeat.C:
 			if write(map[string]any{"type": "heartbeat"}) != nil {
 				return

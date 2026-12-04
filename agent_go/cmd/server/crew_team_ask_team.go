@@ -277,7 +277,7 @@ func collectAskTeamWholeChatAgents(
 					chatShare = reg.Rule.ChatShare
 				}
 				if address == "" {
-					address = crewTeamAgentAddress(t.ProjectID, reg.ID)
+					address = crewTeamAgentAddressIn(t, reg.ID)
 				}
 				guidance = strings.TrimSpace(reg.Rule.WhenOthersAsk)
 			}
