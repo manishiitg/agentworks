@@ -16,6 +16,7 @@ import { ConnectServerForm } from '../../components/providers/ProvidersOverview'
 import { AskButton, teamCard } from './TeamTab'
 import { ShareCrew } from './ShareCrew'
 import { CrewDashboardsTab } from './CrewDashboardsTab'
+import { RemoteControlPhoneQr } from './RemoteControlPhoneQr'
 export { openCrewAccess, openCrewAskThread } from './MacSharedAgents'
 import { teamChanged, useTeamTab } from './teamApi'
 import { hasPendingCrewAccess, pendingCrewAccessSection, crewAccessDestination, type CrewAccessSection } from './MacSharedAgents'
@@ -347,7 +348,15 @@ function CrewAccessPage({ projectId, sessionId, workspacePath, onBack }: { proje
               <Button className="h-7 rounded-full px-3" size="sm" variant="outline" disabled={!reachLink} onClick={() => window.open(reachLink, '_blank', 'noopener,noreferrer')}>Open</Button>
               <Button className="h-7 rounded-full px-3" size="sm" variant="outline" disabled={!reachLink} aria-expanded={open === 'code'} aria-controls={`crew-phone-code-${projectId}`} onClick={() => setOpen(open === 'code' ? '' : 'code')}>{open === 'code' ? 'Hide QR' : 'QR for phone'}</Button>
             </>)}
-            {open === 'code' && reachLink && <div id={`crew-phone-code-${projectId}`} className="flex justify-center p-3"><LinkCode link={reachLink} /></div>}
+            {open === 'code' && reachLink && (
+              <div id={`crew-phone-code-${projectId}`}>
+                <RemoteControlPhoneQr
+                  reachLink={reachLink}
+                  targetProjectId={here && binding?.peer_project_id ? binding.peer_project_id : projectId}
+                  desktopConnectionId={here ? binding?.connection_id : undefined}
+                />
+              </div>
+            )}
           </div>
           {!reachLink && <p className="text-xs text-muted-foreground">Turn on Remote Control to use this project from your phone or the website while this Mac is on.</p>}
         </section>
@@ -377,18 +386,6 @@ function SignInToServer({ onConnected, line = "Sign in to your company's AgentWo
     <p className="text-[13px] text-muted-foreground">{line}</p>
     <ConnectServerForm onConnected={onConnected} />
   </section>
-}
-
-
-/** A QR code of the Crew's link, drawn on this Mac (no network call). */
-function LinkCode({ link }: { link: string }) {
-  const [image, setImage] = useState('')
-  useEffect(() => {
-    let active = true
-    void import('qrcode').then(QRCode => QRCode.toDataURL(link, { margin: 1, width: 176 })).then(url => { if (active) setImage(url) }).catch(() => {})
-    return () => { active = false }
-  }, [link])
-  return image ? <img src={image} alt={`Code that opens ${link}`} className="h-44 w-44 rounded-md border border-border bg-white p-1" /> : <p className="text-muted-foreground">Drawing the code…</p>
 }
 
 

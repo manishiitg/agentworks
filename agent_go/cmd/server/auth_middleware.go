@@ -388,6 +388,7 @@ func shouldSkipAuth(path string) bool {
 		"/api/auth/start",    // OAuth flow initiation (must be public)
 		"/api/auth/callback", // Multi-provider auth callback
 		"/api/auth/desktop/exchange",
+		"/api/auth/phone/exchange", // One-time QR phone sign-in exchange (rate-limited; code carried in URL fragment)
 		"/api/auth/providers", // Get available auth providers
 		"/api/health",
 		"/api/capabilities",

@@ -2581,6 +2581,20 @@ export interface DesktopConnectResponse {
   expires_at: string
 }
 
+export interface PhoneLoginCodeResponse {
+  code_id: string
+  login_url: string
+  return_to: string
+  expires_at: string
+  ttl_seconds: number
+  username?: string
+}
+
+export interface PhoneLoginStatusResponse {
+  code_id: string
+  status: 'pending' | 'redeemed' | 'revoked' | 'expired'
+}
+
 export interface PersonalAccessToken {
   non_expiring?: boolean
   id: string
@@ -2664,6 +2678,25 @@ export const authApi = {
 
   createDesktopConnect: async (challenge: string): Promise<DesktopConnectResponse> => {
     const response = await api.post('/api/auth/desktop/connect', { challenge })
+    return response.data
+  },
+
+  createPhoneLoginCode: async (returnTo?: string): Promise<PhoneLoginCodeResponse> => {
+    const response = await api.post('/api/auth/phone/code', returnTo ? { return_to: returnTo } : {})
+    return response.data
+  },
+
+  getPhoneLoginCodeStatus: async (codeId: string): Promise<PhoneLoginStatusResponse> => {
+    const response = await api.get(`/api/auth/phone/code/${encodeURIComponent(codeId)}`)
+    return response.data
+  },
+
+  revokePhoneLoginCode: async (codeId: string): Promise<void> => {
+    await api.delete(`/api/auth/phone/code/${encodeURIComponent(codeId)}`)
+  },
+
+  exchangePhoneLoginCode: async (code: string): Promise<AuthResponse> => {
+    const response = await api.post('/api/auth/phone/exchange', { code })
     return response.data
   },
 

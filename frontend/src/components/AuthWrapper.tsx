@@ -3,6 +3,7 @@ import { lazy, Suspense, useEffect, useState, useCallback } from "react";
 import { useAuthStore } from "../stores/useAuthStore";
 import { Login } from "../pages/Login";
 import { AuthCallback } from "../pages/AuthCallback";
+import { PhoneAuthCallback } from "../pages/PhoneAuthCallback";
 import { MCPOAuthConsent } from "../pages/MCPOAuthConsent";
 import { CLIOAuthConsent } from "../pages/CLIOAuthConsent";
 import { SharedFile } from "../pages/SharedFile";
@@ -76,6 +77,10 @@ export function AuthWrapper({ children }: AuthWrapperProps) {
   }, []);
   const [sharedUid, setSharedUid] = useState<string | null>(null);
   const [isAuthCallback, setIsAuthCallback] = useState(false);
+  const [isPhoneAuth, setIsPhoneAuth] = useState(() => {
+    if (typeof window === "undefined") return false;
+    return window.location.pathname === "/auth/phone" || window.location.pathname === "/auth/phone/";
+  });
   const [isMcpConsent, setIsMcpConsent] = useState(false);
   const [isCliConsent, setIsCliConsent] = useState(false);
   const [singleUserAuthAttempted, setSingleUserAuthAttempted] = useState(false);
@@ -89,6 +94,7 @@ export function AuthWrapper({ children }: AuthWrapperProps) {
       setDashboardCode(null);
       setDashboardList(false);
       setIsAuthCallback(false);
+      setIsPhoneAuth(false);
       setIsMcpConsent(false);
       setIsCliConsent(false);
       setSharedUid(null);
@@ -161,6 +167,10 @@ export function AuthWrapper({ children }: AuthWrapperProps) {
         setIsAuthCallback(true);
         return;
       }
+      if (path === "/auth/phone" || path === "/auth/phone/") {
+        setIsPhoneAuth(true);
+        return;
+      }
       if ((path === "/oauth/consent" || path === "/oauth/vault")) {
         setIsMcpConsent(true);
         return;
@@ -177,19 +187,25 @@ export function AuthWrapper({ children }: AuthWrapperProps) {
 
   // Initialize auth state
   useEffect(() => {
+    if (isPhoneAuth) return;
     checkAuthMode();
     checkAuth();
-  }, [checkAuthMode, checkAuth]);
+  }, [checkAuthMode, checkAuth, isPhoneAuth]);
 
   useEffect(() => {
-    if (!isMultiUserModeChecked || isMultiUserMode || isAuthenticated || isLoading || singleUserAuthAttempted) {
+    if (isPhoneAuth || !isMultiUserModeChecked || isMultiUserMode || isAuthenticated || isLoading || singleUserAuthAttempted) {
       return;
     }
     setSingleUserAuthAttempted(true);
     login("", "").catch((error) => {
       console.error("[AUTH] Failed to initialize single-user token:", error);
     });
-  }, [isMultiUserModeChecked, isMultiUserMode, isAuthenticated, isLoading, singleUserAuthAttempted, login]);
+  }, [isPhoneAuth, isMultiUserModeChecked, isMultiUserMode, isAuthenticated, isLoading, singleUserAuthAttempted, login]);
+
+  // If handling one-time phone QR login, render callback component before auth gating
+  if (isPhoneAuth) {
+    return <PhoneAuthCallback />;
+  }
 
   // If handling OAuth callback, render callback component
   if (isAuthCallback) {

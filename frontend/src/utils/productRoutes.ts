@@ -1,6 +1,6 @@
 import type { ProductSurface } from '../products/productSurfaceConfig'
 
-export type ProductRoute = { surface: ProductSurface; id?: string; view?: string; folder?: string; agent?: string }
+export type ProductRoute = { surface: ProductSurface; id?: string; view?: string; folder?: string; agent?: string; mobileTab?: 'needs' | 'chat' | 'changes' }
 export const PRODUCT_PATHS: Record<ProductSurface, string> = {
   agentworks: '/goals', work: '/projects',
   knowledgebase: '/brain', 'mcp-gateway': '/vault', 'llm-gateway': '/llm-gateway', bullpen: '/agentbridge',
@@ -50,9 +50,12 @@ export function parseProductRoute(value: string): ProductRoute | null | undefine
   let view = url.searchParams.get('view') || undefined
   const folder = url.searchParams.has('folder') ? url.searchParams.get('folder')! : undefined
   const agent = url.searchParams.get('agent') || undefined
+  const rawMobileTab = url.searchParams.get('mobile_tab') || undefined
+  const mobileTab = rawMobileTab === 'needs' || rawMobileTab === 'chat' || rawMobileTab === 'changes' ? rawMobileTab : undefined
   if (view && !/^[a-z][a-z0-9-]{0,63}$/.test(view)) return undefined
   if (folder !== undefined && (surface !== 'knowledgebase' || !relativeBrainFolder(folder))) return undefined
   if (agent && (surface !== 'work' || !segment(agent))) return undefined
+  if (rawMobileTab && (surface !== 'work' || !mobileTab)) return undefined
   if (parts.length > 1) {
     if (surface === 'bullpen' && parts.length === 2 && parts[1] === 'connect') view = 'setup'
     else {
@@ -65,7 +68,7 @@ export function parseProductRoute(value: string): ProductRoute | null | undefine
       }
     }
   }
-  return { surface, ...(id ? { id } : {}), ...(view ? { view } : {}), ...(folder !== undefined ? { folder } : {}), ...(agent ? { agent } : {}) }
+  return { surface, ...(id ? { id } : {}), ...(view ? { view } : {}), ...(folder !== undefined ? { folder } : {}), ...(agent ? { agent } : {}), ...(mobileTab ? { mobileTab } : {}) }
 }
 
 export function productRoutePath(route: ProductRoute): string {
@@ -77,6 +80,7 @@ export function productRoutePath(route: ProductRoute): string {
   else if (route.view) params.set('view', route.view)
   if (route.folder) params.set('folder', route.folder)
   if (route.agent) params.set('agent', route.agent)
+  if (route.mobileTab) params.set('mobile_tab', route.mobileTab)
   return path + (params.size ? '?' + params.toString() : '')
 }
 
