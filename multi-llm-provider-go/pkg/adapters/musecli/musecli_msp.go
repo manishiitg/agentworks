@@ -449,6 +449,7 @@ func (a *MuseCLIAdapter) museMSPOpen(ctx context.Context, opts *llmtypes.CallOpt
 		s.mu.Unlock()
 		if alive {
 			process.Reused(a.logger, "launch_unchanged")
+			a.museMSPSwitchModel(ctx, s, a.resolvedModel(opts))
 			return s, false, nil
 		}
 		CloseMuseMSPSession(owner)
@@ -593,7 +594,7 @@ func (a *MuseCLIAdapter) generateContentMSP(ctx context.Context, messages []llmt
 		defer CloseMuseMSPSession(owner)
 	}
 	resumeID := strings.TrimSpace(museResumeSessionIDFromOptions(opts))
-	fingerprint := strings.Join(append(a.museMSPLaunchArgs(opts), workdir, museMCPConfigFromOptions(opts)), "\x00")
+	fingerprint := museMSPFingerprint(a.museMSPLaunchArgs(opts), workdir, museMCPConfigFromOptions(opts))
 	s, _, err := a.museMSPOpen(ctx, opts, owner, workdir, resumeID, fingerprint)
 	if err != nil {
 		return nil, err

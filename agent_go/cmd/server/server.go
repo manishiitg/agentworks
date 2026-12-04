@@ -2150,8 +2150,9 @@ func (api *StreamingAPI) handleQuery(w http.ResponseWriter, r *http.Request) {
 		if api.queueOccupiedConversationTurnForRuntimeChange(w, r, currentUserID, sessionID, req) {
 			return
 		}
-		retireProductCodingCLI(sessionID, "product chat: runtime configuration changed")
+		retireProductCodingRuntime(sessionID, "product chat: runtime configuration changed", req.RestartKeepsMuse)
 		req.RestartCodingCLI = false
+		req.RestartKeepsMuse = false
 	}
 	if otherRoleTurn || api.shouldWaitForQueuedConversation(r.Context(), currentUserID, sessionID, req) {
 		// Hold the existing lane across the backlog check and admission. If
