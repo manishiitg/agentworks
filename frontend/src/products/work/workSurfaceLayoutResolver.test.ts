@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { CONTEXT_PANE_COLUMN, SIDE_PANE_COLUMN } from '../../components/workflow/workspaceLayoutResolver'
-import { clampCodeSplitRatio, DEFAULT_CODE_SPLIT_RATIO, isCompactSidePaneView, isWideCodePaneView, resolveWorkSurfaceLayout } from './workSurfaceLayoutResolver'
+import { clampCodeSplitRatio, DEFAULT_CODE_SPLIT_RATIO, DEFAULT_TEAM_HUB_SPLIT_RATIO, isCompactSidePaneView, isWideCodePaneView, resolveWorkSurfaceLayout } from './workSurfaceLayoutResolver'
 
 describe('resolveWorkSurfaceLayout', () => {
   it('uses wide split for Dashboard, Workflow, and Code pane views (files, shell) and compact side pane for the rest', () => {
@@ -48,5 +48,11 @@ describe('resolveWorkSurfaceLayout', () => {
     expect(clampCodeSplitRatio(0.9, 1400)).toBe(0.75)
     // On a narrow split (e.g. 600px), keep at least 240px for the right pane (left <= 0.6).
     expect(clampCodeSplitRatio(0.75, 600)).toBeCloseTo(0.6, 5)
+  })
+
+  it('defaults the expanded Team Hub to 75% width (25% chat) so Today has room for two columns (#5682)', () => {
+    expect(DEFAULT_TEAM_HUB_SPLIT_RATIO).toBe(0.25)
+    const hub = resolveWorkSurfaceLayout({ chatOpen: true, panelOpen: true, splitRatio: DEFAULT_TEAM_HUB_SPLIT_RATIO, compactSidePane: false })
+    expect((hub.gridStyle as Record<string, string>)['--work-split-columns']).toBe('minmax(240px, 0.25fr) minmax(240px, 0.75fr)')
   })
 })

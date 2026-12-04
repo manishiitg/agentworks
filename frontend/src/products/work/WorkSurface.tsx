@@ -78,7 +78,7 @@ import { localFileError } from './codeLocalFiles'
 import { useProductCreateRequest } from '../../hooks/useProductCreateRequest'
 import { useCommandDialogStore } from '../../stores/useCommandDialogStore'
 import { DashboardLayoutControls, DashboardLayoutProvider } from '../../components/workflow/DashboardLayoutControls'
-import { clampCodeSplitRatio, clampWorkSplitRatio, DEFAULT_CODE_SPLIT_RATIO, isCompactSidePaneView, isWideCodePaneView, MAX_CODE_CHAT_RATIO, MIN_CODE_CHAT_RATIO } from './workSurfaceLayoutResolver'
+import { clampCodeSplitRatio, clampWorkSplitRatio, DEFAULT_CODE_SPLIT_RATIO, DEFAULT_TEAM_HUB_SPLIT_RATIO, isCompactSidePaneView, isWideCodePaneView, MAX_CODE_CHAT_RATIO, MIN_CODE_CHAT_RATIO } from './workSurfaceLayoutResolver'
 import { ProductWorkspaceShell } from '../../components/workspace/ProductWorkspaceShell'
 import { loadAgentProfileInteractionKinds, loadAgentProfileUIPanels } from '../../utils/agentProfileCapabilities'
 import { parseProductInteraction } from '../../../shared/session/interactions'
@@ -1504,6 +1504,36 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
     setCodeSplitRatio(DEFAULT_CODE_SPLIT_RATIO)
     try { window.localStorage.removeItem('work_code_split_ratio_v1') } catch { /* ignore */ }
   }, [])
+  const [teamHubSplitRatio, setTeamHubSplitRatio] = useState<number>(() => {
+    try {
+      const raw = window.localStorage.getItem('work_team_hub_split_ratio_v1')
+      const n = raw ? Number(raw) : NaN
+      return Number.isFinite(n) && n >= 0.15 && n <= 0.85 ? n : DEFAULT_TEAM_HUB_SPLIT_RATIO
+    } catch { return DEFAULT_TEAM_HUB_SPLIT_RATIO }
+  })
+  const startTeamHubPaneResize = useCallback((event: React.PointerEvent<HTMLDivElement>) => {
+    const container = splitLayoutRef.current
+    if (!container) return
+    event.preventDefault()
+    const rect = container.getBoundingClientRect()
+    const onMove = (moveEvent: PointerEvent) => {
+      const next = clampWorkSplitRatio((moveEvent.clientX - rect.left) / Math.max(rect.width, 1), rect.width)
+      setTeamHubSplitRatio(next)
+      try { window.localStorage.setItem('work_team_hub_split_ratio_v1', String(next)) } catch { /* ignore */ }
+    }
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove)
+      window.removeEventListener('pointerup', onUp)
+      window.removeEventListener('pointercancel', onUp)
+    }
+    window.addEventListener('pointermove', onMove)
+    window.addEventListener('pointerup', onUp)
+    window.addEventListener('pointercancel', onUp)
+  }, [])
+  const resetTeamHubPaneWidth = useCallback(() => {
+    setTeamHubSplitRatio(DEFAULT_TEAM_HUB_SPLIT_RATIO)
+    try { window.localStorage.removeItem('work_team_hub_split_ratio_v1') } catch { /* ignore */ }
+  }, [])
   const [mobilePaneWidth, setMobilePaneWidthState] = useState<number | null>(() => readMobilePaneWidth(selected?.id))
   const mobilePaneWidthRef = useRef(mobilePaneWidth)
   useEffect(() => { const next = readMobilePaneWidth(selected?.id); mobilePaneWidthRef.current = next; setMobilePaneWidthState(next) }, [selected?.id])
@@ -2194,14 +2224,16 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
               onSidePaneResizeStart={!isWorkSessionRun(selected)
                 ? isCompactSidePaneView(workspaceView) && !expandedTeamHub
                   ? startSidePaneResize
-                  : widePane
-                    ? startCodePaneResize
-                    : undefined
+                  : expandedTeamHub
+                    ? startTeamHubPaneResize
+                    : widePane
+                      ? startCodePaneResize
+                      : undefined
                 : undefined}
-              onSidePaneResizeReset={widePane ? resetCodePaneWidth : resetSidePaneWidth}
+              onSidePaneResizeReset={expandedTeamHub ? resetTeamHubPaneWidth : widePane ? resetCodePaneWidth : resetSidePaneWidth}
               toolbarWhenPanelClosed={!isWorkSessionRun(selected) && !panelHidden && !firstChatPending}
               showToolbar={(!!terminalConversation || !isShared) && !mobileCompanionActive}
-              chatOpen={!!terminalConversation || panelHidden || firstChatPending || (!isShared && chatOpen)} panelOpen={!panelHidden && !firstChatPending && (isShared || panelOpen)} splitRatio={workspaceView === 'dashboard' ? splitRatio : widePane ? codeSplitRatio : 0.5}
+              chatOpen={!!terminalConversation || panelHidden || firstChatPending || (!isShared && chatOpen)} panelOpen={!panelHidden && !firstChatPending && (isShared || panelOpen)} splitRatio={workspaceView === 'dashboard' ? splitRatio : expandedTeamHub ? teamHubSplitRatio : widePane ? codeSplitRatio : 0.5}
               retainWorkspace={!chatOnly}
               onCloseWorkspace={isShared || panelHidden || firstChatPending ? undefined : () => setPanelOpen(false)}
               showChatReopenControl={!isShared}

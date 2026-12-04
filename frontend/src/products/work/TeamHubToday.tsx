@@ -15,6 +15,7 @@ import { OverlapChip } from './OverlapChip'
 import { TeamCatchUpModal } from './TeamCatchUp'
 import { TeamDigestScheduleEditor, formatDigestCadenceLabel } from './TeamDigestKit'
 import { openChatTeamAgent, teamAgentChatTab } from './AgentSharingRow'
+import './TeamHubToday.css'
 import {
   teamFailure,
   teamRequest,
@@ -321,7 +322,7 @@ export function TeamHubToday({
     : 'Schedule digest'
 
   return (
-    <section aria-label="Team Today" className="space-y-4">
+    <section aria-label="Team Today" className="team-hub-today space-y-4">
       {refusalNote && (
         <div role="status" className="flex items-start justify-between gap-2 rounded-xl border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-xs text-foreground">
           <span>{refusalNote}</span>
@@ -478,13 +479,13 @@ export function TeamHubToday({
         )}
       </div>
 
-      {/* Main 2-column Team Hub grid */}
-      <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1.55fr)_minmax(0,1fr)]">
+      {/* Main 2-column Team Hub grid (container-responsive at 720px pane width) */}
+      <div className="team-hub-grid">
         {/* Left column: Team Summary + Live Team Board */}
         <div className="min-w-0 space-y-4">
           <section aria-label="Team summary" className="space-y-3 rounded-xl border border-border bg-card p-4">
             <div className="flex flex-wrap items-center gap-2">
-              <h3 className="flex-1 text-sm font-semibold text-foreground">Team summary</h3>
+              <h3 className="flex-1 whitespace-nowrap text-sm font-semibold text-foreground">Team summary</h3>
               {!!digest?.available_dates?.length && (
                 <div className="inline-flex overflow-hidden rounded-lg border border-border bg-muted/30">
                   {digest.available_dates.slice(0, 3).map(entry => {
@@ -566,7 +567,7 @@ export function TeamHubToday({
                 <Loader2 className="h-3.5 w-3.5 animate-spin" /> Loading Team summary…
               </p>
             ) : digest?.digest_content ? (
-              <div className="prose-sm max-w-none text-xs text-foreground">
+              <div className="team-hub-prose prose-sm max-w-none text-xs text-foreground">
                 <MarkdownRenderer content={digest.digest_content} />
               </div>
             ) : (
@@ -832,7 +833,7 @@ export function TeamHubToday({
                 </div>
               </div>
             ) : digest?.knowledge?.content ? (
-              <div className="max-h-60 overflow-y-auto text-xs text-foreground">
+              <div className="team-hub-prose max-h-60 overflow-y-auto text-xs text-foreground">
                 <MarkdownRenderer content={digest.knowledge.content} />
               </div>
             ) : (
