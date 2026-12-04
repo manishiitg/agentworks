@@ -404,7 +404,7 @@ func (c *conditionService) runSlackThread(ctx context.Context, job productSchedu
 }
 
 var (
-	slackDMChannel       = regexp.MustCompile(`(?m)^Channel:[^\n(]*\(([DG][A-Z0-9]{6,20})\)`)
+	slackDMChannel       = regexp.MustCompile(`Channel: DM \(([DG][A-Z0-9]{6,20})\)`) // inside the JSON-wrapped text
 	errSlackDMUnresolved = errors.New("Slack did not name the direct message conversation")
 )
 
