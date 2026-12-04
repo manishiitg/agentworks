@@ -62,7 +62,12 @@ func (api *StreamingAPI) addServerCompanyKeys(ctx context.Context, userID, folde
 	}
 	owner := api.projectSecretsOwner(userID, folder)
 	var conn desktopConnection
-	if p, paired, err := pairedServerCrewFor(owner, folder); err == nil && paired {
+	p, paired, err := pairedServerCrewFor(owner, folder)
+	if err != nil {
+		log.Printf("[MAC_COMPANY_KEYS] event=skipped_paired_lookup_error owner=%s folder=%s reason=%q", owner, folder, err)
+		return have
+	}
+	if paired {
 		conn = p.conn
 	} else if conns, err := desktopConnectionsOf(owner); err == nil && len(conns) == 1 {
 		conn = conns[0]
@@ -144,4 +149,19 @@ func (api *StreamingAPI) addServerCompanyKeys(ctx context.Context, userID, folde
 		}
 	}
 	return have
+}
+
+// macCompanyKeyNames returns the names (never values) of company keys this Mac receives for folder.
+func (api *StreamingAPI) macCompanyKeyNames(ctx context.Context, userID, folder string) []string {
+	if !IsLocalMode() || userID == "" || folder == "" {
+		return nil
+	}
+	rows := api.addServerCompanyKeys(ctx, userID, folder, nil)
+	names := make([]string, 0, len(rows))
+	for _, row := range rows {
+		if row.Name != "" {
+			names = append(names, row.Name)
+		}
+	}
+	return shortSecretNames(names)
 }

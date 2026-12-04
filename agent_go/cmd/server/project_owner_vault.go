@@ -130,7 +130,15 @@ func (api *StreamingAPI) projectRunSecrets(ctx context.Context, person, workspac
 	if err := validateVaultSecretSelection(ctx, owner, selection); err != nil {
 		return nil, err
 	}
-	return api.mergeGlobalSecretsFor(ctx, owner, selection), nil
+	rows := api.mergeGlobalSecretsFor(ctx, owner, selection)
+	if IsLocalMode() {
+		folder := workspace
+		if binding, err := findCrewExecutable(workspace); err == nil && binding != nil && strings.TrimSpace(binding.CrewRoot) != "" {
+			folder = binding.CrewRoot
+		}
+		rows = api.addServerVaultSecrets(ctx, owner, folder, rows, selection)
+	}
+	return rows, nil
 }
 
 // projectSecretSelection is a project's saved selection of Vault secrets.
