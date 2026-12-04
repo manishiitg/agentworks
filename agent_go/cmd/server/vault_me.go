@@ -55,7 +55,7 @@ func (api *StreamingAPI) handleVaultMeTools(w http.ResponseWriter, r *http.Reque
 	if rows == nil {
 		rows = []vaultRuntimeServer{}
 	}
-	log.Printf("[VAULT_ME] user=%s list result=ok apps=%d", person, len(rows))
+	logOnChange("vault_me_list|"+person, "[VAULT_ME] user=%s list result=ok apps=%d", person, len(rows))
 	writeUsersJSON(w, http.StatusOK, map[string]any{"servers": rows})
 }
 
