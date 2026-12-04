@@ -17,9 +17,13 @@ describe('resolveWorkSurfaceLayout', () => {
     }
   })
 
-  it('uses optimal compact width for compact side panes by default', () => {
+  it('uses optimal compact width for compact side panes by default and omits the desktop vertical divider', () => {
     const layout = resolveWorkSurfaceLayout({ chatOpen: true, panelOpen: true, splitRatio: 0.5, compactSidePane: true })
     expect((layout.gridStyle as Record<string, string>)['--work-split-columns']).toBe(`minmax(240px, 1fr) ${SIDE_PANE_COLUMN}`)
+    expect(layout.chatClassName).not.toContain('md:border-r')
+
+    const wide = resolveWorkSurfaceLayout({ chatOpen: true, panelOpen: true, splitRatio: 0.5, compactSidePane: false })
+    expect(wide.chatClassName).toContain('md:border-r')
   })
 
   it('honors a dragged sidePaneWidth px override when compactSidePane is active', () => {
