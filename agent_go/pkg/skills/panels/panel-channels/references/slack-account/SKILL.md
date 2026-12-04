@@ -2,7 +2,7 @@
 
 Use `integrations action=slack_list_saved` to inspect your saved accounts and the account selected for this item. A person can connect multiple personal Slack workspaces and choose one active workspace per project with `slack_attach`; `slack_detach` removes it only from this item. `slack_connect` and `slack_reconnect` return a browser sign-in link that the account owner finishes. `slack_disconnect` removes the saved account everywhere.
 
-When a project owner's chat sends a Slack message as themselves, the server can attach a native "Wait for Slack replies" Watcher to that thread (3 hours by default, up to 14 days) that checks for new replies from other people every minute (ignoring the owner's own replies and bots) and wakes the chat with them until stopped or expired.
+When a project owner's chat sends a Slack message as themselves, the server can attach a native "Wait for Slack replies" Watcher to that thread (3 hours by default, up to 14 days) that checks for new replies every minute (everyone's, including the owner's and bots'; only messages a chat sent itself are left out) and wakes the chat with them until stopped or expired.
 
 Shared runs use the selected account under the current product access and account grants. Keep the existing selection when it already meets the request. Verify the saved selection before reporting success. Never repeat account credentials.
 
