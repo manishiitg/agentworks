@@ -13,14 +13,15 @@ import (
 	unifiedevents "github.com/manishiitg/mcpagent/events"
 )
 
-// Worker chats (#5592, owner 4 Dec): a chat opened or forked under another chat works for it. In a turn its parent
+// Worker chats (#5592, owner 4 Dec): a chat an agent opened or forked under itself works for it. In a turn its parent
 // started, its questions, plan approvals and forms go to the parent's inbox instead of the person: the parent answers
 // from what it knows or asks the person itself. The chat shows "Waiting on parent", never "Needs you", and alerts no
 // one. A turn the person typed, a schedule or another agent's message is not a worker turn and behaves as before.
 
-// workerOn: this chat sends its questions to its parent. On by default for any chat with a parent.
+// workerOn: this chat sends its questions to its parent. Only a chat an agent opened or forked under itself is a
+// worker (saved at spawn); a chat the person made or moved under another stays its own agent (owner, 4 Dec).
 func (identity ProductAgentIdentity) workerOn() bool {
-	return strings.TrimSpace(identity.ForkedFrom) != "" && (identity.Worker == nil || *identity.Worker)
+	return strings.TrimSpace(identity.ForkedFrom) != "" && identity.Worker != nil && *identity.Worker
 }
 
 // workerAssumes: a worker that carries on with the likeliest answer instead of waiting for its parent's.
@@ -296,27 +297,20 @@ func chatWorkerViewFor(ctx context.Context, owner string, tab chatContextTab) *c
 	return &chatWorkerView{On: tab.Identity.workerOn(), Parent: name}
 }
 
-// saveSpawnWorker saves a new chat's Worker choice when its maker opens or forks it: a chat beside its maker, in a
+// saveSpawnWorker saves a new chat's Worker choice when an agent opens or forks it: a chat beside its maker, in a
 // group or in another project is its own agent, never a worker; under its maker it is one unless worker=false.
 func saveSpawnWorker(ctx context.Context, userID, profileID, key string, own bool, args map[string]interface{}) {
 	if key == "" {
 		return
 	}
-	change := chatContextChange{}
-	if own {
-		off := false
-		change.Worker = &off
-	} else {
-		if value, ok := args["worker"].(bool); ok && !value {
-			change.Worker = &value
-		}
-		if strings.TrimSpace(stringToolArg(args, "on_question")) == workerOnQuestionAssume {
-			assume := workerOnQuestionAssume
-			change.OnQuestion = &assume
-		}
+	on := !own
+	if value, ok := args["worker"].(bool); ok && !value {
+		on = false
 	}
-	if change.Worker == nil && change.OnQuestion == nil {
-		return
+	change := chatContextChange{Worker: &on}
+	if on && strings.TrimSpace(stringToolArg(args, "on_question")) == workerOnQuestionAssume {
+		assume := workerOnQuestionAssume
+		change.OnQuestion = &assume
 	}
 	if _, err := defaultProductConversationRegistryStore().setChatContextOptions(ctx, userID, profileID, key, change, userID); err != nil {
 		log.Printf("[WORKER] event=spawn_save_failed chat=%s err=%q", key, err.Error())
