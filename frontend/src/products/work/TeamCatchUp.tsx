@@ -22,6 +22,29 @@ export type CatchUpMemberOption = {
 }
 
 const REQUEST_TIMEOUT_MS = 15_000
+const CATCH_UP_FRESH_MS = 24 * 60 * 60 * 1000
+
+/**
+ * Smart cache rule (#5695): only auto-show a saved Catch me up summary when it is
+ * unread (< 24h) or fresh (< 24h with 0 new teammate turns). Otherwise open the fresh
+ * New catch-up picker by default, with a "Previous summary" link on demand.
+ */
+export function shouldAutoOpenCatchUpPicker(view: TeamCatchUpView, now?: Date): boolean {
+  const run = view.run
+  if (!run) return false
+  if (run.status === 'reading' || run.status === 'writing') return false
+  const nowMs = now ? now.getTime() : (Date.parse(view.generated_at) || Date.now())
+  const refIso = run.completed_at || run.until_at || run.started_at
+  const refMs = refIso ? Date.parse(refIso) : NaN
+  const isFresh = Number.isFinite(refMs) && nowMs - refMs < CATCH_UP_FRESH_MS
+  if (run.status === 'done') {
+    const isUnreadWholeTeam = !run.mark_moved && !(run.users && run.users.length > 0)
+    if (isUnreadWholeTeam && isFresh) return false
+    if (view.new_agents_count === 0 && isFresh) return false
+    return true
+  }
+  return view.new_agents_count > 0 || !isFresh
+}
 
 function sameLocalDay(a: Date, b: Date): boolean {
   return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate()
@@ -161,18 +184,15 @@ export function TeamCatchUpModal({
     setError('')
     try {
       const data = await withTimeout(sig => teamCatchUpGet(target, ack, sig))
-      const seenWithNewWork = autoOpenPickerIfSeen
-        && data.run?.status === 'done'
-        && Boolean(data.run.mark_moved)
-        && data.new_agents_count > 0
-      if (seenWithNewWork) {
+      const openPicker = autoOpenPickerIfSeen && shouldAutoOpenCatchUpPicker(data)
+      if (openPicker) {
         setShowPicker(true)
       }
       applyView(data)
       setLoading(false)
-      // Opening without ack lets us distinguish unread vs already-seen runs (#5568):
-      // an unread whole-team summary stays shown and is marked seen immediately (#5304).
-      if (!ack && data.run?.status === 'done' && !data.run.mark_moved && !(data.run.users && data.run.users.length > 0)) {
+      // Opening without ack lets us distinguish unread vs already-seen runs (#5568, #5695):
+      // an unread fresh whole-team summary stays shown and is marked seen immediately (#5304).
+      if (!ack && !openPicker && data.run?.status === 'done' && !data.run.mark_moved && !(data.run.users && data.run.users.length > 0)) {
         void teamCatchUpPost(target, { action: 'mark_seen' })
           .then(applyView)
           .catch(() => { /* keep showing the summary even if mark_seen fails */ })
@@ -497,7 +517,7 @@ export function TeamCatchUpModal({
                       onClick={() => setShowPicker(false)}
                       className="rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs text-muted-foreground hover:bg-muted hover:text-foreground"
                     >
-                      {runWrittenAt ? `Last summary · ${runWrittenAt}` : 'Back to summary'}
+                      {runWrittenAt ? `Previous summary · ${runWrittenAt}` : 'Previous summary'}
                     </button>
                   )}
                 </div>
