@@ -144,3 +144,27 @@ func TestWorkerGuardRefusesAskingThePerson(t *testing.T) {
 		}
 	}
 }
+
+// Live test (#5592): the parent's answer to a worker question was stored quietly because it was sent as a progress
+// update, the question read "no reply needed", and the answer waited behind the question's own delivery to the busy
+// parent. The answer must wake the worker, the question must ask for a reply, and each direction delivers on its own.
+func TestWorkerQuestionAnswerReachesWorker(t *testing.T) {
+	const parent, worker = 0, 1
+	c := agentConversation{Messages: []agentMessage{
+		{From: parent, MessageType: "request", Delivery: "delivered"},
+		{From: worker, MessageType: "notification", ReplyStatus: "in_progress", WorkerQuestion: true, Delivery: "dispatching"},
+	}}
+	if !workerQuestionOpenFor(c, parent) || workerQuestionOpenFor(c, worker) {
+		t.Fatal("the parent's next message must count as the worker's answer, and only the parent's")
+	}
+	if got, want := agentMessagePurpose(c.Messages[1]), agentMessagePurpose(agentMessage{MessageType: "request"}); got != want {
+		t.Fatalf("worker question purpose %q, want the request's %q", got, want)
+	}
+	c.Messages = append(c.Messages, agentMessage{From: parent, MessageType: "notification", ReplyStatus: "in_progress", Delivery: "pending"})
+	if workerQuestionOpenFor(c, parent) {
+		t.Fatal("after the parent answered, its next message is not an answer")
+	}
+	if !pendingInternalAgentMessageTo(c, worker) || pendingInternalAgentMessageTo(c, parent) {
+		t.Fatal("the answer waits only in the worker's own delivery direction")
+	}
+}

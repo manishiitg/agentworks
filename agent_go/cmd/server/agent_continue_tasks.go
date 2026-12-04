@@ -166,7 +166,7 @@ func agentMessageRequestArgs(args map[string]interface{}) bool {
 	return request || ask || action == "ask" || args["message_kind"] == "ask" || agentMessageQueueArgs(args)
 }
 func agentMessagePurpose(m agentMessage) string {
-	if m.MessageType == "request" {
+	if m.MessageType == "request" || m.WorkerQuestion {
 		return "Reply expected"
 	}
 	if m.MessageType == "notification" {
@@ -197,6 +197,21 @@ func agentMessageLabeledBody(m agentMessage) string {
 // recipient's turn like any message (owner, 18 Nov), but never steers a running one and opens no task.
 func agentFYIMessage(m agentMessage) bool {
 	return m.MessageType == "notification" && m.TaskReplyTo == "" && m.ReplyStatus != "in_progress" && m.Kind == ""
+}
+
+// workerQuestionOpenFor: the other side's worker question is still unanswered by side, so side's next message is
+// its answer and must reach the worker, even when sent as a progress update (#5592).
+func workerQuestionOpenFor(c agentConversation, side int) bool {
+	for i := len(c.Messages) - 1; i >= 0; i-- {
+		m := c.Messages[i]
+		if m.From == side {
+			return false
+		}
+		if m.WorkerQuestion {
+			return true
+		}
+	}
+	return false
 }
 
 // Delivery is independent of starting a turn. Automatic progress remains quiet.
