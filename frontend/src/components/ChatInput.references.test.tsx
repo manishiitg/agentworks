@@ -4,6 +4,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { ChatInput } from './ChatInput'
+import { clearCrewReferenceCache } from './CrewReferencePicker'
 import { useChatStore, type ChatTab } from '../stores/useChatStore'
 import { useLLMStore } from '../stores/useLLMStore'
 import { useWorkspaceStore } from '../stores/useWorkspaceStore'
@@ -68,6 +69,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
   await act(async () => root.unmount())
+  clearCrewReferenceCache()
   client.clear()
   host.remove()
   vi.restoreAllMocks()

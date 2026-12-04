@@ -57,7 +57,7 @@ import { getCommandRevision, subscribeCommands } from '../commands/registry'
 import { commandsApi } from '../api/commands'
 import { SharedTokenUsageChip } from './providers/SharedTokenUsageNotice'
 import { sharedAccountProvider } from '../utils/tokenLimits'
-import CrewReferencePicker, { type CrewReferencePickerHandle } from './CrewReferencePicker'
+import CrewReferencePicker, { useWarmCrewReferences, type CrewReferencePickerHandle } from './CrewReferencePicker'
 import { isChatCompatiblePhase } from '../utils/chatSubmitHelpers'
 import { useWorkflowStore } from '../stores/useWorkflowStore'
 import { useWorkflowManifestStore } from '../stores/useWorkflowManifestStore'
@@ -1558,6 +1558,9 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
   const [crewReferencesPosition, setCrewReferencesPosition] = useState({ bottom: 0, left: 0 })
   const [crewReferenceSearch, setCrewReferenceSearch] = useState('')
   const crewReferencePickerRef = useRef<CrewReferencePickerHandle>(null)
+  // Keep the global `#` project + agent directory cache warm continuously in the background
+  // even while the `#` picker popup is closed, so pressing `#` is always instant.
+  useWarmCrewReferences(onlineProject?.id || agentProfileProjectId)
   const [activeReferenceOption, setActiveReferenceOption] = useState<string>()
   const referenceListId = `references-${activeTabId}`
 

@@ -3,7 +3,7 @@ import { Bot, Users } from 'lucide-react'
 import api from '../services/api'
 import { useAuthStore } from '../stores/useAuthStore'
 import { useWorkspaceConnectionStore } from '../stores/useWorkspaceConnectionStore'
-import { captureChatIdentity, isChatIdentityCurrent } from '../utils/chatIdentity'
+import { captureChatIdentity, isChatIdentityCurrent, onChatIdentityInvalidate } from '../utils/chatIdentity'
 import { loadProductProjects } from '../platform/chat/productProjects'
 import { WORK_PROFILE_ID, WORK_PROJECTS_ROOT } from '../products/work/workData'
 import { EntityIdentityIcon } from './ui/EntityIdentityIcon'
@@ -323,95 +323,352 @@ interface CrewReferencePickerProps {
   currentConversationKey?: string
 }
 
-interface CachedReferences {
-  scopeKey: string
-  projects: CrewReference[]
-  agents: CrewReference[]
-  updatedAt: number
+interface CachedProjectSummary {
+  id: string
+  title: string
+  workspacePath: string
+  agentWorks: boolean
+  sharedReadOnly: boolean
 }
 
-const REFERENCE_BG_REFRESH_MS = 60_000
-const referenceCacheByScope = new Map<string, CachedReferences>()
-const inFlightReferenceRefresh = new Map<string, Promise<CachedReferences | null>>()
+interface GlobalReferenceCache {
+  scopeKey: string
+  projects: CachedProjectSummary[]
+  rawAgents: DirectoryAgentRow[]
+  hasProjects: boolean
+  hasAgents: boolean
+  projectsUpdatedAt: number
+  agentsUpdatedAt: number
+  updatedAt: number
+  lastError: boolean
+}
 
-async function fetchScopeReferences(
-  cacheScopeKey: string,
-  trimmedProjectId: string,
+const REFERENCE_BG_REFRESH_MS = 45_000
+const REFERENCE_OPEN_STALE_MS = 15_000
+const REFERENCE_PERSIST_MAX_AGE_MS = 24 * 60 * 60 * 1000
+const REFERENCE_STORAGE_PREFIX = 'agentworks:crew-ref-cache:v1:'
+
+const globalReferenceCache = new Map<string, GlobalReferenceCache>()
+const inFlightProjectsRefresh = new Map<string, Promise<boolean>>()
+const inFlightAgentsRefresh = new Map<string, Promise<boolean>>()
+const referenceCacheListeners = new Set<() => void>()
+const activeWarmersByScope = new Map<string, { count: number; stop: () => void }>()
+
+function notifyReferenceCacheListeners() {
+  for (const listener of referenceCacheListeners) {
+    try {
+      listener()
+    } catch {
+      // Ignore individual subscriber errors.
+    }
+  }
+}
+
+onChatIdentityInvalidate(() => {
+  globalReferenceCache.clear()
+  inFlightProjectsRefresh.clear()
+  inFlightAgentsRefresh.clear()
+  projectAgentsCache.clear()
+  notifyReferenceCacheListeners()
+})
+
+/** Test helper to clear the in-memory and persisted reference cache between test cases. */
+export function clearCrewReferenceCache() {
+  globalReferenceCache.clear()
+  inFlightProjectsRefresh.clear()
+  inFlightAgentsRefresh.clear()
+  projectAgentsCache.clear()
+  if (typeof globalThis.localStorage !== 'undefined') {
+    try {
+      for (let i = globalThis.localStorage.length - 1; i >= 0; i--) {
+        const key = globalThis.localStorage.key(i)
+        if (key && key.startsWith(REFERENCE_STORAGE_PREFIX)) {
+          globalThis.localStorage.removeItem(key)
+        }
+      }
+    } catch {
+      // Ignore storage errors in tests.
+    }
+  }
+  notifyReferenceCacheListeners()
+}
+
+function referenceStorageKey(workspaceID: string, userID?: string): string {
+  return `${REFERENCE_STORAGE_PREFIX}${workspaceID}:${userID ?? ''}`
+}
+
+function hydrateGlobalCache(globalScopeKey: string, storageKey: string, allowStorage: boolean): GlobalReferenceCache | null {
+  const existing = globalReferenceCache.get(globalScopeKey)
+  if (existing) return existing
+  if (!allowStorage || typeof globalThis.localStorage === 'undefined') return null
+  try {
+    const raw = globalThis.localStorage.getItem(storageKey)
+    if (!raw) return null
+    const parsed = JSON.parse(raw) as {
+      projects?: CachedProjectSummary[]
+      rawAgents?: DirectoryAgentRow[]
+      updatedAt?: number
+    }
+    if (!parsed || typeof parsed.updatedAt !== 'number') return null
+    if (Date.now() - parsed.updatedAt > REFERENCE_PERSIST_MAX_AGE_MS) return null
+    const projects = Array.isArray(parsed.projects) ? parsed.projects : []
+    const rawAgents = Array.isArray(parsed.rawAgents) ? parsed.rawAgents : []
+    if (projects.length === 0 && rawAgents.length === 0) return null
+    const entry: GlobalReferenceCache = {
+      scopeKey: globalScopeKey,
+      projects,
+      rawAgents,
+      hasProjects: projects.length > 0,
+      hasAgents: rawAgents.length > 0,
+      projectsUpdatedAt: parsed.updatedAt,
+      agentsUpdatedAt: parsed.updatedAt,
+      // Mark hydrated snapshots as immediately eligible for a silent background refresh
+      // while still rendering synchronously at 0ms.
+      updatedAt: Math.min(parsed.updatedAt, Date.now() - REFERENCE_OPEN_STALE_MS),
+      lastError: false,
+    }
+    globalReferenceCache.set(globalScopeKey, entry)
+    return entry
+  } catch {
+    return null
+  }
+}
+
+function persistGlobalCache(storageKey: string, entry: GlobalReferenceCache) {
+  if (typeof globalThis.localStorage === 'undefined') return
+  try {
+    globalThis.localStorage.setItem(
+      storageKey,
+      JSON.stringify({
+        projects: entry.projects,
+        rawAgents: entry.rawAgents,
+        updatedAt: entry.updatedAt,
+      }),
+    )
+  } catch {
+    // Ignore quota or private-browsing storage errors.
+  }
+}
+
+function getOrCreateCacheEntry(globalScopeKey: string): GlobalReferenceCache {
+  let entry = globalReferenceCache.get(globalScopeKey)
+  if (!entry) {
+    entry = {
+      scopeKey: globalScopeKey,
+      projects: [],
+      rawAgents: [],
+      hasProjects: false,
+      hasAgents: false,
+      projectsUpdatedAt: 0,
+      agentsUpdatedAt: 0,
+      updatedAt: 0,
+      lastError: false,
+    }
+    globalReferenceCache.set(globalScopeKey, entry)
+  }
+  return entry
+}
+
+async function refreshGlobalReferences(
+  globalScopeKey: string,
+  storageKey: string,
+  includeAgents: boolean,
   force = false,
-): Promise<CachedReferences | null> {
-  if (!force) {
-    const existing = inFlightReferenceRefresh.get(cacheScopeKey)
-    if (existing) return existing
+): Promise<boolean> {
+  const identity = captureChatIdentity()
+
+  const runProjects = (): Promise<boolean> => {
+    if (!force) {
+      const existing = inFlightProjectsRefresh.get(globalScopeKey)
+      if (existing) return existing
+    }
+    const p = loadProductProjects(WORK_PROJECTS_ROOT, WORK_PROFILE_ID, { includeOwnSharedProjects: true })
+      .then(crews => {
+        if (!isChatIdentityCurrent(identity)) return false
+        const entry = getOrCreateCacheEntry(globalScopeKey)
+        entry.projects = crews.map(crew => ({
+          id: crew.id,
+          title: crew.title,
+          workspacePath: crew.workspacePath,
+          agentWorks: isOwnAgentWorks(crew),
+          sharedReadOnly: !!crew.shared && crew.shared.canBuild !== true,
+        }))
+        entry.hasProjects = true
+        entry.projectsUpdatedAt = Date.now()
+        entry.updatedAt = Date.now()
+        entry.lastError = false
+        if (includeAgents) persistGlobalCache(storageKey, entry)
+        notifyReferenceCacheListeners()
+        return true
+      })
+      .catch(() => false)
+      .finally(() => {
+        if (inFlightProjectsRefresh.get(globalScopeKey) === p) {
+          inFlightProjectsRefresh.delete(globalScopeKey)
+        }
+      })
+    inFlightProjectsRefresh.set(globalScopeKey, p)
+    return p
   }
 
-  const promise = (async (): Promise<CachedReferences | null> => {
-    const projectsPromise = loadProductProjects(WORK_PROJECTS_ROOT, WORK_PROFILE_ID, { includeOwnSharedProjects: true })
-    const agentsPromise = trimmedProjectId
-      ? api
-          .get<{ agents?: DirectoryAgentRow[]; this_crew?: string }>('/api/agent-directory', {
-            skipSessionContext: true,
-            params: { view: 'message' },
-          })
-          .then(res => res.data)
-      : Promise.resolve(null)
+  const runAgents = (): Promise<boolean> => {
+    if (!includeAgents) return Promise.resolve(false)
+    if (!force) {
+      const existing = inFlightAgentsRefresh.get(globalScopeKey)
+      if (existing) return existing
+    }
+    const p = api
+      .get<{ agents?: DirectoryAgentRow[]; this_crew?: string }>('/api/agent-directory', {
+        skipSessionContext: true,
+        params: { view: 'message' },
+      })
+      .then(res => {
+        if (!isChatIdentityCurrent(identity)) return false
+        const entry = getOrCreateCacheEntry(globalScopeKey)
+        entry.rawAgents = res.data?.agents || []
+        entry.hasAgents = true
+        entry.agentsUpdatedAt = Date.now()
+        entry.updatedAt = Date.now()
+        entry.lastError = false
+        persistGlobalCache(storageKey, entry)
+        notifyReferenceCacheListeners()
+        return true
+      })
+      .catch(() => false)
+      .finally(() => {
+        if (inFlightAgentsRefresh.get(globalScopeKey) === p) {
+          inFlightAgentsRefresh.delete(globalScopeKey)
+        }
+      })
+    inFlightAgentsRefresh.set(globalScopeKey, p)
+    return p
+  }
 
-    const [projRes, agentRes] = await Promise.allSettled([projectsPromise, agentsPromise])
-    const projectsOk = projRes.status === 'fulfilled'
-    const directoryOk = agentRes.status === 'fulfilled' && agentRes.value != null
-    if (!projectsOk && !directoryOk) return null
+  const [projectsOk, agentsOk] = await Promise.all([runProjects(), runAgents()])
+  if (!isChatIdentityCurrent(identity)) return false
+  if (!projectsOk && !agentsOk) {
+    const existing = globalReferenceCache.get(globalScopeKey)
+    if (!existing || (!existing.hasProjects && !existing.hasAgents)) {
+      const entry = getOrCreateCacheEntry(globalScopeKey)
+      entry.lastError = true
+      notifyReferenceCacheListeners()
+    }
+    return false
+  }
+  return true
+}
 
-    const rawDirRows = directoryOk ? (agentRes.value?.agents || []) : []
-    const dirProjectNames = collectDirectoryProjectNames(rawDirRows)
+/**
+ * Keeps the global `#` project + agent directory cache warm continuously in the background
+ * (mounted in ChatInput so it never unmounts when the `#` menu closes).
+ */
+export function useWarmCrewReferences(projectId?: string) {
+  const userID = useAuthStore(state => state.user?.id)
+  const workspaceID = useWorkspaceConnectionStore(state => state.activeWorkspaceId)
+  const trimmedProjectId = (projectId || '').trim()
+  const globalScopeKey = `${captureChatIdentity()}:${workspaceID}:${userID ?? ''}`
+  const storageKey = referenceStorageKey(workspaceID, userID)
 
-    const projectsById = new Map<string, { label: string; workspacePath: string }>()
-    if (projectsOk) {
-      for (const crew of projRes.value) {
-        const dirName = dirProjectNames.get(crew.id)
-        const label = isPlaceholderProjectTitle(crew.title) && dirName ? dirName : crew.title
-        projectsById.set(crew.id, { label, workspacePath: crew.workspacePath })
+  useEffect(() => {
+    if (!trimmedProjectId) return
+
+    const existingEntry = hydrateGlobalCache(globalScopeKey, storageKey, true)
+    if (!existingEntry || !existingEntry.hasAgents || Date.now() - existingEntry.updatedAt >= REFERENCE_BG_REFRESH_MS / 2) {
+      void refreshGlobalReferences(globalScopeKey, storageKey, true, false)
+    }
+
+    const active = activeWarmersByScope.get(globalScopeKey)
+    if (active) {
+      active.count += 1
+    } else {
+      const triggerIfStale = (minAgeMs: number, force = false) => {
+        const cur = globalReferenceCache.get(globalScopeKey)
+        if (force || !cur || !cur.hasAgents || Date.now() - cur.updatedAt >= minAgeMs) {
+          void refreshGlobalReferences(globalScopeKey, storageKey, true, force)
+        }
+      }
+
+      const intervalId = window.setInterval(() => {
+        if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
+        triggerIfStale(REFERENCE_BG_REFRESH_MS / 2, false)
+      }, REFERENCE_BG_REFRESH_MS)
+
+      const onFocus = () => {
+        triggerIfStale(REFERENCE_OPEN_STALE_MS, false)
+      }
+      const onVisibilityChange = () => {
+        if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
+          triggerIfStale(REFERENCE_OPEN_STALE_MS, false)
+        }
+      }
+      const onLinksChanged = () => {
+        triggerIfStale(0, true)
+      }
+
+      window.addEventListener('focus', onFocus)
+      document.addEventListener('visibilitychange', onVisibilityChange)
+      window.addEventListener(LINKED_PROJECTS_CHANGED_EVENT, onLinksChanged)
+
+      activeWarmersByScope.set(globalScopeKey, {
+        count: 1,
+        stop: () => {
+          window.clearInterval(intervalId)
+          window.removeEventListener('focus', onFocus)
+          document.removeEventListener('visibilitychange', onVisibilityChange)
+          window.removeEventListener(LINKED_PROJECTS_CHANGED_EVENT, onLinksChanged)
+        },
+      })
+    }
+
+    return () => {
+      const entry = activeWarmersByScope.get(globalScopeKey)
+      if (!entry) return
+      entry.count -= 1
+      if (entry.count <= 0) {
+        entry.stop()
+        activeWarmersByScope.delete(globalScopeKey)
       }
     }
+  }, [globalScopeKey, storageKey, trimmedProjectId])
+}
 
-    const { agents, linkedCrewIds } = directoryOk
-      ? buildDirectoryItems(
-          rawDirRows,
-          agentRes.value?.this_crew || trimmedProjectId,
-          projectsById,
-        )
-      : { agents: [] as CrewReference[], linkedCrewIds: new Set<string>() }
+function projectGlobalCacheForView(
+  entry: GlobalReferenceCache,
+  trimmedProjectId: string,
+): { projects: CrewReference[]; agents: CrewReference[] } {
+  const dirProjectNames = collectDirectoryProjectNames(entry.rawAgents)
+  const projectsById = new Map<string, { label: string; workspacePath: string }>()
+  for (const crew of entry.projects) {
+    const dirName = dirProjectNames.get(crew.id)
+    const label = isPlaceholderProjectTitle(crew.title) && dirName ? dirName : crew.title
+    projectsById.set(crew.id, { label, workspacePath: crew.workspacePath })
+  }
 
-    const projects: CrewReference[] = projectsOk
-      ? projRes.value.map(crew => {
-          const dirName = dirProjectNames.get(crew.id)
-          const label = isPlaceholderProjectTitle(crew.title) && dirName ? dirName : crew.title
-          const agentWorks = isOwnAgentWorks(crew)
-          const matchAliases = dirName && dirName.toLowerCase() !== label.toLowerCase() ? [dirName] : []
-          return {
-            presetId: `crew:${crew.id}`,
-            label,
-            secondaryLabel: agentWorks ? AGENTWORKS_SUBTITLE : undefined,
-            matchAliases,
-            agentWorks,
-            workspacePath: crew.workspacePath,
-            kind: 'project',
-            section: 'projects',
-            shared: !!crew.shared && crew.shared.canBuild !== true,
-            linked: linkedCrewIds.has(crew.id),
-          }
-        })
-      : []
+  const { agents, linkedCrewIds } = entry.hasAgents
+    ? buildDirectoryItems(entry.rawAgents, trimmedProjectId, projectsById)
+    : { agents: [] as CrewReference[], linkedCrewIds: new Set<string>() }
 
-    const entry: CachedReferences = { scopeKey: cacheScopeKey, projects, agents, updatedAt: Date.now() }
-    referenceCacheByScope.set(cacheScopeKey, entry)
-    return entry
-  })().finally(() => {
-    if (inFlightReferenceRefresh.get(cacheScopeKey) === promise) {
-      inFlightReferenceRefresh.delete(cacheScopeKey)
-    }
-  })
+  const projects: CrewReference[] = entry.hasProjects
+    ? entry.projects.map(crew => {
+        const dirName = dirProjectNames.get(crew.id)
+        const label = isPlaceholderProjectTitle(crew.title) && dirName ? dirName : crew.title
+        const matchAliases = dirName && dirName.toLowerCase() !== label.toLowerCase() ? [dirName] : []
+        return {
+          presetId: `crew:${crew.id}`,
+          label,
+          secondaryLabel: crew.agentWorks ? AGENTWORKS_SUBTITLE : undefined,
+          matchAliases,
+          agentWorks: crew.agentWorks,
+          workspacePath: crew.workspacePath,
+          kind: 'project',
+          section: 'projects',
+          shared: crew.sharedReadOnly,
+          linked: linkedCrewIds.has(crew.id),
+        }
+      })
+    : []
 
-  inFlightReferenceRefresh.set(cacheScopeKey, promise)
-  return promise
+  return { projects, agents }
 }
 
 interface CachedProjectAgents {
@@ -497,8 +754,9 @@ export function CrewReferencePicker({
   const userID = useAuthStore(state => state.user?.id)
   const workspaceID = useWorkspaceConnectionStore(state => state.activeWorkspaceId)
   const trimmedProjectId = (projectId || '').trim()
-  const cacheScopeKey = `${captureChatIdentity()}:${workspaceID}:${userID ?? ''}:${trimmedProjectId}`
-  const scopeKey = `${cacheScopeKey}:${currentConversationKey ?? ''}`
+  const globalScopeKey = `${captureChatIdentity()}:${workspaceID}:${userID ?? ''}`
+  const storageKey = referenceStorageKey(workspaceID, userID)
+  const scopeKey = `${globalScopeKey}:${trimmedProjectId}:${currentConversationKey ?? ''}`
 
   useLayoutEffect(() => {
     setSelectedPresetId(null)
@@ -511,99 +769,56 @@ export function CrewReferencePicker({
     }
   }, [isOpen, scopeKey])
 
-  const [referenceResult, setReferenceResult] = useState<{
-    scopeKey: string
-    projects: CrewReference[]
-    agents: CrewReference[]
-    status: 'loading' | 'ready' | 'error'
-  } | null>(() => {
-    const warm = referenceCacheByScope.get(cacheScopeKey)
-    return warm ? { scopeKey: cacheScopeKey, projects: warm.projects, agents: warm.agents, status: 'ready' } : null
-  })
-
-  // Background pre-warm on mount + periodic background refresh + refresh on link changes,
-  // so typing `#` opens immediately from a warm cache with zero loading wait.
+  const [cacheVersion, setCacheVersion] = useState(0)
   useEffect(() => {
-    if (!trimmedProjectId) return
-    let cancelled = false
-    const identity = captureChatIdentity()
-
-    const warm = async () => {
-      const entry = await fetchScopeReferences(cacheScopeKey, trimmedProjectId)
-      if (cancelled || !isChatIdentityCurrent(identity) || !entry) return
-      setReferenceResult({ scopeKey: cacheScopeKey, projects: entry.projects, agents: entry.agents, status: 'ready' })
-    }
-
-    const existing = referenceCacheByScope.get(cacheScopeKey)
-    if (existing) {
-      setReferenceResult({ scopeKey: cacheScopeKey, projects: existing.projects, agents: existing.agents, status: 'ready' })
-    }
-    if (!existing || Date.now() - existing.updatedAt >= REFERENCE_BG_REFRESH_MS / 2) {
-      void warm()
-    }
-
-    const intervalId = window.setInterval(() => {
-      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
-      void warm()
-    }, REFERENCE_BG_REFRESH_MS)
-
-    const onLinksChanged = () => {
-      void warm()
-    }
-    window.addEventListener(LINKED_PROJECTS_CHANGED_EVENT, onLinksChanged)
-
+    const listener = () => setCacheVersion(v => v + 1)
+    referenceCacheListeners.add(listener)
     return () => {
-      cancelled = true
-      window.clearInterval(intervalId)
-      window.removeEventListener(LINKED_PROJECTS_CHANGED_EVENT, onLinksChanged)
+      referenceCacheListeners.delete(listener)
     }
-  }, [cacheScopeKey, trimmedProjectId])
+  }, [])
 
-  // On open: immediately show the warm cache (0ms), then refresh in background (stale-while-revalidate).
+  // On open: render immediately from the global warm cache / localStorage snapshot (0ms),
+  // and only trigger a silent background refresh when stale (or on non-project test contexts).
   useEffect(() => {
-    const cached = referenceCacheByScope.get(cacheScopeKey) ?? null
-    setReferenceResult({
-      scopeKey: cacheScopeKey,
-      projects: cached?.projects ?? [],
-      agents: cached?.agents ?? [],
-      status: cached ? 'ready' : 'loading',
-    })
     if (!isOpen) return
-    let cancelled = false
-    const identity = captureChatIdentity()
-
-    void fetchScopeReferences(cacheScopeKey, trimmedProjectId, true).then(entry => {
-      if (cancelled || !isChatIdentityCurrent(identity)) return
-      if (!entry) {
-        if (!cached) {
-          setReferenceResult({ scopeKey: cacheScopeKey, projects: [], agents: [], status: 'error' })
-        }
-        return
-      }
-      setReferenceResult({ scopeKey: cacheScopeKey, projects: entry.projects, agents: entry.agents, status: 'ready' })
-    })
-
-    return () => {
-      cancelled = true
+    const cached = hydrateGlobalCache(globalScopeKey, storageKey, Boolean(trimmedProjectId))
+    const needsAgents = Boolean(trimmedProjectId) && !cached?.hasAgents
+    const isStale = !cached || needsAgents || Date.now() - cached.updatedAt >= REFERENCE_OPEN_STALE_MS
+    if (!trimmedProjectId) {
+      void refreshGlobalReferences(globalScopeKey, storageKey, false, true)
+    } else if (isStale) {
+      void refreshGlobalReferences(globalScopeKey, storageKey, true, false)
     }
-  }, [isOpen, cacheScopeKey, trimmedProjectId])
+  }, [isOpen, globalScopeKey, storageKey, trimmedProjectId])
 
   const excludedPath = normalizeWorkspacePath(excludeWorkspacePath || '')
-  const { allAgents, allProjects } = useMemo(() => {
-    const active = isOpen && referenceResult?.scopeKey === cacheScopeKey ? referenceResult : null
-    const rawProjects = active?.projects || []
+  const { allAgents, allProjects, cacheStatus } = useMemo(() => {
+    void cacheVersion
+    if (!isOpen) {
+      return { allAgents: [] as CrewReference[], allProjects: [] as CrewReference[], cacheStatus: 'loading' as const }
+    }
+    const entry = hydrateGlobalCache(globalScopeKey, storageKey, Boolean(trimmedProjectId))
+    if (!entry || (!entry.hasProjects && !entry.hasAgents)) {
+      return {
+        allAgents: [] as CrewReference[],
+        allProjects: [] as CrewReference[],
+        cacheStatus: entry?.lastError ? ('error' as const) : ('loading' as const),
+      }
+    }
+    const projected = projectGlobalCacheForView(entry, trimmedProjectId)
     const visibleProjects = excludedPath
-      ? rawProjects.filter(item => normalizeWorkspacePath(item.workspacePath) !== excludedPath)
-      : rawProjects
-    const rawAgents = active?.agents || []
+      ? projected.projects.filter(item => normalizeWorkspacePath(item.workspacePath) !== excludedPath)
+      : projected.projects
     const visibleAgents = currentConversationKey
-      ? rawAgents.filter(item => !(item.chatId === currentConversationKey && (!trimmedProjectId || !item.ownerCrewId || item.ownerCrewId === trimmedProjectId)))
-      : rawAgents
+      ? projected.agents.filter(item => !(item.chatId === currentConversationKey && (!trimmedProjectId || !item.ownerCrewId || item.ownerCrewId === trimmedProjectId)))
+      : projected.agents
     return {
       allAgents: visibleAgents,
       allProjects: agentWorksFirst(visibleProjects, item => !!item.agentWorks),
+      cacheStatus: 'ready' as const,
     }
-  }, [isOpen, referenceResult, cacheScopeKey, excludedPath, currentConversationKey, trimmedProjectId])
+  }, [isOpen, cacheVersion, globalScopeKey, storageKey, excludedPath, currentConversationKey, trimmedProjectId])
 
   const hasAnyAgents = allAgents.length > 0
   const query = searchQuery.toLowerCase().trim()
@@ -768,11 +983,10 @@ export function CrewReferencePicker({
     }
   }, [activeOption, selectedIndex])
 
-  const status = referenceResult?.scopeKey === cacheScopeKey ? referenceResult?.status : undefined
   const loadingReferences = effectiveDrillProject
     ? (!drillState || drillState.status === 'loading')
-    : (!status || status === 'loading')
-  const loadError = effectiveDrillProject ? drillState?.status === 'error' : status === 'error'
+    : cacheStatus === 'loading'
+  const loadError = effectiveDrillProject ? drillState?.status === 'error' : cacheStatus === 'error'
   const nothingMatches = !effectiveDrillProject && isOpen && !loadError && !loadingReferences && !!query && flatItems.length === 0
 
   // Keyboard-first picker: Enter / Tab pick the active row, arrows & Ctrl+N/P
