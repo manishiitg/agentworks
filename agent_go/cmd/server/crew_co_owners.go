@@ -63,7 +63,7 @@ func crewCoOwnerIDs(root string) []string {
 		}
 		return ids
 	}
-	t, err := readCrewTeam(rec.ProjectID)
+	t, err := readCrewTeamReadOnly(rec.ProjectID)
 	if err != nil || !t.On || t.OwnerID != rec.OwnerID {
 		return nil
 	}
@@ -135,12 +135,43 @@ func crewTeamJoinedPeople(t crewTeam) []string {
 // crewIsCoOwner says whether userID builds the Crew at root besides its main owner (crewCoOwnerIDs).
 func crewIsCoOwner(root, userID string) bool {
 	userID = strings.TrimSpace(userID)
-	if userID == "" {
+	if userID == "" || IsLocalMode() {
 		return false
 	}
-	for _, id := range crewCoOwnerIDs(root) {
-		if sanitizeUserIDForPath(id) == sanitizeUserIDForPath(userID) {
-			return true
+	target := sanitizeUserIDForPath(userID)
+	rec, found := crewOwnerRecordAt(root)
+	if !found || rec.ProjectID == "" {
+		return false
+	}
+	if sanitizeUserIDForPath(rec.OwnerID) == target {
+		return false
+	}
+	if crewLivesOnServer(rec.ProjectID) {
+		// Fast path: check direct co-owners and explicit users before scanning all team folders via crewTeamsJoinedBy.
+		for _, id := range rec.CoOwners {
+			if sanitizeUserIDForPath(id) == target {
+				return crewTeamAccountActive(id)
+			}
+		}
+		for _, id := range rec.Users {
+			if sanitizeUserIDForPath(id) == target {
+				return crewTeamAccountActive(id)
+			}
+		}
+		for _, id := range crewProjectTeamUserIDs(rec) {
+			if sanitizeUserIDForPath(id) == target {
+				return crewTeamAccountActive(id)
+			}
+		}
+		return false
+	}
+	t, err := readCrewTeamReadOnly(rec.ProjectID)
+	if err != nil || !t.On || t.OwnerID != rec.OwnerID {
+		return false
+	}
+	for _, p := range t.People {
+		if !p.Invited && p.UserID != t.OwnerID && sanitizeUserIDForPath(p.UserID) == target {
+			return crewTeamAccountActive(p.UserID)
 		}
 	}
 	return false

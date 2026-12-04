@@ -475,59 +475,15 @@ func (s *mcpOAuthStore) LiveFamily(ctx context.Context, family string) (mcpOAuth
 	return s.bindAgentConnection(ctx, grant)
 }
 
-// LiveFamiliesForUser returns all live OAuth grants for userID (both root logins and child agent
-// connections whose parent is live and authorized) in two SQLite queries instead of 4 per family.
-// Enforces the exact same revocation, expiry, non-nested parent, and authority checks as LiveFamily.
-func (s *mcpOAuthStore) LiveFamiliesForUser(ctx context.Context, userID string, dir *userDirectory) (map[string]mcpOAuthGrant, error) {
-	nowUnix := time.Now().Unix()
-	rows, err := s.db.QueryContext(ctx, `SELECT `+mcpOAuthGrantColumns+` FROM tokens WHERE user_id=? AND revoked_at IS NULL AND expires_at>? ORDER BY family_id, expires_at DESC`, userID, nowUnix)
-	if err != nil {
-		return nil, err
-	}
-	rawGrants := map[string]mcpOAuthGrant{}
-	for rows.Next() {
-		grant, scanErr := scanMCPOAuthGrant(rows)
-		if scanErr != nil {
-			rows.Close()
-			return nil, scanErr
-		}
-		if _, exists := rawGrants[grant.FamilyID]; !exists {
-			rawGrants[grant.FamilyID] = grant
-		}
-	}
-	if err := rows.Close(); err != nil {
-		return nil, err
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
+type mcpOAuthAgentBinding struct {
+	parent string
+	name   string
+	id     string
+}
+
+func resolveLiveOAuthFamilies(rawGrants map[string]mcpOAuthGrant, bindings map[string]mcpOAuthAgentBinding, dir *userDirectory) map[string]mcpOAuthGrant {
 	if len(rawGrants) == 0 {
-		return map[string]mcpOAuthGrant{}, nil
-	}
-	type agentBinding struct {
-		parent string
-		name   string
-		id     string
-	}
-	bindings := map[string]agentBinding{}
-	bindRows, err := s.db.QueryContext(ctx, `SELECT ac.family_id, ac.parent_family, ac.agent_name, ac.agent_id FROM agent_connections ac WHERE ac.family_id IN (SELECT DISTINCT family_id FROM tokens WHERE user_id=? AND revoked_at IS NULL AND expires_at>?)`, userID, nowUnix)
-	if err != nil {
-		return nil, err
-	}
-	for bindRows.Next() {
-		var familyID string
-		var b agentBinding
-		if scanErr := bindRows.Scan(&familyID, &b.parent, &b.name, &b.id); scanErr != nil {
-			bindRows.Close()
-			return nil, scanErr
-		}
-		bindings[familyID] = b
-	}
-	if err := bindRows.Close(); err != nil {
-		return nil, err
-	}
-	if err := bindRows.Err(); err != nil {
-		return nil, err
+		return map[string]mcpOAuthGrant{}
 	}
 	// Validate each unique parent family once (typically 1-5 CLI logins per user).
 	type parentCheck struct {
@@ -565,6 +521,178 @@ func (s *mcpOAuthStore) LiveFamiliesForUser(ctx context.Context, userID string, 
 		}
 		grant.BoundAgentName, grant.BoundAgentID = b.name, b.id
 		out[familyID] = grant
+	}
+	return out
+}
+
+// LiveFamiliesForUser returns all live OAuth grants for userID (both root logins and child agent
+// connections whose parent is live and authorized) in two SQLite queries instead of 4 per family.
+// Enforces the exact same revocation, expiry, non-nested parent, and authority checks as LiveFamily.
+func (s *mcpOAuthStore) LiveFamiliesForUser(ctx context.Context, userID string, dir *userDirectory) (map[string]mcpOAuthGrant, error) {
+	nowUnix := time.Now().Unix()
+	rows, err := s.db.QueryContext(ctx, `SELECT `+mcpOAuthGrantColumns+` FROM tokens WHERE user_id=? AND revoked_at IS NULL AND expires_at>? ORDER BY family_id, expires_at DESC`, userID, nowUnix)
+	if err != nil {
+		return nil, err
+	}
+	rawGrants := map[string]mcpOAuthGrant{}
+	for rows.Next() {
+		grant, scanErr := scanMCPOAuthGrant(rows)
+		if scanErr != nil {
+			rows.Close()
+			return nil, scanErr
+		}
+		if _, exists := rawGrants[grant.FamilyID]; !exists {
+			rawGrants[grant.FamilyID] = grant
+		}
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if len(rawGrants) == 0 {
+		return map[string]mcpOAuthGrant{}, nil
+	}
+	bindings := map[string]mcpOAuthAgentBinding{}
+	bindRows, err := s.db.QueryContext(ctx, `SELECT ac.family_id, ac.parent_family, ac.agent_name, ac.agent_id FROM agent_connections ac WHERE ac.family_id IN (SELECT DISTINCT family_id FROM tokens WHERE user_id=? AND revoked_at IS NULL AND expires_at>?)`, userID, nowUnix)
+	if err != nil {
+		return nil, err
+	}
+	for bindRows.Next() {
+		var familyID string
+		var b mcpOAuthAgentBinding
+		if scanErr := bindRows.Scan(&familyID, &b.parent, &b.name, &b.id); scanErr != nil {
+			bindRows.Close()
+			return nil, scanErr
+		}
+		bindings[familyID] = b
+	}
+	if err := bindRows.Close(); err != nil {
+		return nil, err
+	}
+	if err := bindRows.Err(); err != nil {
+		return nil, err
+	}
+	return resolveLiveOAuthFamilies(rawGrants, bindings, dir), nil
+}
+
+// LiveFamiliesByIDs is LiveFamiliesForUser scoped to only the given familyIDs (plus their parent
+// families), avoiding full scans of all live tokens for users with hundreds of historical families.
+func (s *mcpOAuthStore) LiveFamiliesByIDs(ctx context.Context, userID string, familyIDs []string, dir *userDirectory) (map[string]mcpOAuthGrant, error) {
+	requested := make([]string, 0, len(familyIDs))
+	requestedSet := make(map[string]struct{}, len(familyIDs))
+	for _, id := range familyIDs {
+		if id == "" {
+			continue
+		}
+		if _, dup := requestedSet[id]; dup {
+			continue
+		}
+		requestedSet[id] = struct{}{}
+		requested = append(requested, id)
+	}
+	if len(requested) == 0 {
+		return map[string]mcpOAuthGrant{}, nil
+	}
+	const chunkSize = 200
+	bindings := map[string]mcpOAuthAgentBinding{}
+	loadBindings := func(ids []string) error {
+		for start := 0; start < len(ids); start += chunkSize {
+			end := min(start+chunkSize, len(ids))
+			batch := ids[start:end]
+			placeholders := strings.TrimSuffix(strings.Repeat("?,", len(batch)), ",")
+			args := make([]any, len(batch))
+			for i, id := range batch {
+				args[i] = id
+			}
+			rows, err := s.db.QueryContext(ctx, `SELECT family_id, parent_family, agent_name, agent_id FROM agent_connections WHERE family_id IN (`+placeholders+`)`, args...)
+			if err != nil {
+				return err
+			}
+			for rows.Next() {
+				var familyID string
+				var b mcpOAuthAgentBinding
+				if scanErr := rows.Scan(&familyID, &b.parent, &b.name, &b.id); scanErr != nil {
+					rows.Close()
+					return scanErr
+				}
+				bindings[familyID] = b
+			}
+			if err := rows.Close(); err != nil {
+				return err
+			}
+			if err := rows.Err(); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	if err := loadBindings(requested); err != nil {
+		return nil, err
+	}
+	extraParents := []string{}
+	extraSeen := map[string]struct{}{}
+	for _, b := range bindings {
+		if b.parent == "" {
+			continue
+		}
+		if _, inReq := requestedSet[b.parent]; inReq {
+			continue
+		}
+		if _, seen := extraSeen[b.parent]; seen {
+			continue
+		}
+		extraSeen[b.parent] = struct{}{}
+		extraParents = append(extraParents, b.parent)
+	}
+	if len(extraParents) > 0 {
+		// Also check whether any parent is itself a nested child binding.
+		if err := loadBindings(extraParents); err != nil {
+			return nil, err
+		}
+	}
+	allIDs := make([]string, 0, len(requested)+len(extraParents))
+	allIDs = append(allIDs, requested...)
+	allIDs = append(allIDs, extraParents...)
+	nowUnix := time.Now().Unix()
+	rawGrants := map[string]mcpOAuthGrant{}
+	for start := 0; start < len(allIDs); start += chunkSize {
+		end := min(start+chunkSize, len(allIDs))
+		batch := allIDs[start:end]
+		placeholders := strings.TrimSuffix(strings.Repeat("?,", len(batch)), ",")
+		args := make([]any, 0, len(batch)+2)
+		args = append(args, userID, nowUnix)
+		for _, id := range batch {
+			args = append(args, id)
+		}
+		rows, err := s.db.QueryContext(ctx, `SELECT `+mcpOAuthGrantColumns+` FROM tokens WHERE user_id=? AND revoked_at IS NULL AND expires_at>? AND family_id IN (`+placeholders+`) ORDER BY family_id, expires_at DESC`, args...)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			grant, scanErr := scanMCPOAuthGrant(rows)
+			if scanErr != nil {
+				rows.Close()
+				return nil, scanErr
+			}
+			if _, exists := rawGrants[grant.FamilyID]; !exists {
+				rawGrants[grant.FamilyID] = grant
+			}
+		}
+		if err := rows.Close(); err != nil {
+			return nil, err
+		}
+		if err := rows.Err(); err != nil {
+			return nil, err
+		}
+	}
+	resolved := resolveLiveOAuthFamilies(rawGrants, bindings, dir)
+	out := make(map[string]mcpOAuthGrant, len(requested))
+	for id := range requestedSet {
+		if g, ok := resolved[id]; ok {
+			out[id] = g
+		}
 	}
 	return out, nil
 }

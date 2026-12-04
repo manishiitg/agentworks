@@ -43,7 +43,8 @@ func crewOfflineRowBinding(t crewTeam, a crewTeamRegisteredAgent) (crewOfflineBi
 }
 
 // crewOfflineAppBinding is an app source's current conversation, as last reported by its owner's paired app and kept
-// in the private history record. Only a source that is shared has one.
+// in the small binding sidecar (falling back to the header of history.json for directories written before binding.json
+// existed). Only a source that is shared has one.
 func crewOfflineAppBinding(t crewTeam, a crewTeamRegisteredAgent) (crewOfflineBinding, bool) {
 	if wanted, err := crewOfflineAppWanted(t, a); err != nil || !wanted {
 		return crewOfflineBinding{}, false
@@ -52,16 +53,25 @@ func crewOfflineAppBinding(t crewTeam, a crewTeamRegisteredAgent) (crewOfflineBi
 	if err != nil {
 		return crewOfflineBinding{}, false
 	}
+	if raw, err := os.ReadFile(filepath.Join(dir, crewOfflineBindingFile)); err == nil {
+		var b crewOfflineBinding
+		if json.Unmarshal(raw, &b) == nil {
+			return b, b.Provider == "agentworks" && b.valid()
+		}
+	}
 	raw, err := os.ReadFile(filepath.Join(dir, "history.json"))
 	if err != nil {
 		return crewOfflineBinding{}, false
 	}
-	var h crewOfflineHistory
-	if json.Unmarshal(raw, &h) != nil {
+	var b crewOfflineBinding
+	if json.Unmarshal(raw, &b) != nil {
 		return crewOfflineBinding{}, false
 	}
-	b := h.crewOfflineBinding
-	return b, b.Provider == "agentworks" && b.valid()
+	valid := b.Provider == "agentworks" && b.valid()
+	if valid {
+		_ = writeCrewOfflineBinding(dir, b)
+	}
+	return b, valid
 }
 
 func crewOfflineNativeFormat(provider string) (string, string, bool) {

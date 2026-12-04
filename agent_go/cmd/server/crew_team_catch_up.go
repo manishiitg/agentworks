@@ -321,7 +321,7 @@ func crewTeamCatchUpOf(ctx context.Context, t crewTeam, people []crewTeamAgentsP
 				address = rRow.Address
 			} else if reg, ok := t.Agents[row.ID]; ok {
 				chatShare = reg.Rule.ChatShare
-				address = crewTeamAgentAddress(t.ProjectID, reg.ID)
+				address = crewTeamAgentAddressIn(t, reg.ID)
 			}
 			readable := own || (hasReach && (rRow.ChatReadable || crewChatShareReadable(chatShare)))
 			if readable {

@@ -459,3 +459,170 @@ func TestWakePreloadMatchesLiveFamilyAndRejectsRevoked(t *testing.T) {
 		t.Fatalf("child alpha accepted after parent revocation: %+v", got)
 	}
 }
+
+func TestAgentWakeEventsScopedLookupIdleHeartbeatAndUserIsolation(t *testing.T) {
+	env := newTriggerLinkEnv(t)
+	env.api.agentProfiles = env.svc.registry
+	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
+	t.Setenv("AUTH_SECRET", "wake-scoped-secret")
+	prevHeartbeat := agentWakeHeartbeatInterval
+	agentWakeHeartbeatInterval = 25 * time.Millisecond
+	t.Cleanup(func() { agentWakeHeartbeatInterval = prevHeartbeat })
+
+	store, err := openMCPOAuthStore()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/external/v1/call", env.api.handleExternalCall)
+	mux.HandleFunc("/api/external/v1/agents/events", env.api.handleAgentEvents)
+	mux.HandleFunc("/api/external/v1/agents/attachment", env.api.handleAgentAttachment)
+	srv := httptest.NewServer(AuthMiddleware(mux))
+	defer srv.Close()
+	t.Setenv("PUBLIC_URL", srv.URL)
+
+	ctx := context.Background()
+	issue := func(user string) (*agentworksclient.Client, mcpOAuthGrant, string) {
+		t.Helper()
+		device, verification, e := store.CreateCLIDevice(ctx, "crews:run", "workflows:read", "runs:execute")
+		if e != nil {
+			t.Fatal(e)
+		}
+		if e = store.DecideCLIDevice(ctx, verification, &UserClaims{UserID: user, Username: user}, true); e != nil {
+			t.Fatal(e)
+		}
+		grant, token, _, e := store.PollCLIDevice(ctx, device, srv.URL+"/api/external/v1")
+		if e != nil {
+			t.Fatal(e)
+		}
+		c, e := agentworksclient.New(srv.URL, token)
+		if e != nil {
+			t.Fatal(e)
+		}
+		return c, grant, token
+	}
+	call := func(c *agentworksclient.Client, args map[string]any) {
+		t.Helper()
+		if _, e := c.Call(ctx, "messages", args); e != nil {
+			t.Fatal(e)
+		}
+	}
+
+	owner, parentGrant, ownerToken := issue("owner")
+	other, otherGrant, _ := issue("other")
+	call(owner, map[string]any{"action": "register", "agent_name": "alpha"})
+	call(owner, map[string]any{"action": "register", "agent_name": "beta"})
+	call(other, map[string]any{"action": "register", "agent_name": "gamma"})
+
+	alphaCfg, err := owner.CreateAgentConnection(ctx, "alpha")
+	if err != nil {
+		t.Fatal(err)
+	}
+	betaCfg, err := owner.CreateAgentConnection(ctx, "beta")
+	if err != nil {
+		t.Fatal(err)
+	}
+	alphaGrant, err := store.Authenticate(ctx, alphaCfg.Token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	betaGrant, err := store.Authenticate(ctx, betaCfg.Token)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Scoped lookup loads only requested families, excludes unrequested sibling and other users, and skips empty slices.
+	empty := preloadWakeConnectionLookupsForFamilies(ctx, "owner", []string{}, false)
+	if empty.oauthPreloaded || len(empty.byID) != 0 {
+		t.Fatalf("empty family list must skip oauth preload: preloaded=%v byID=%d", empty.oauthPreloaded, len(empty.byID))
+	}
+	scoped := preloadWakeConnectionLookupsForFamilies(ctx, "owner", []string{alphaGrant.FamilyID}, false)
+	if !scoped.oauthPreloaded {
+		t.Fatal("expected scoped oauthPreloaded=true")
+	}
+	if _, ok := scoped.byID["oauth-"+alphaGrant.FamilyID]; !ok {
+		t.Fatal("expected alpha family in scoped preload")
+	}
+	if _, ok := scoped.byID["oauth-"+betaGrant.FamilyID]; ok {
+		t.Fatal("unrequested beta family must not be loaded by scoped preload")
+	}
+	if _, err := scoped.claims(ctx, "oauth-"+otherGrant.FamilyID); err == nil {
+		t.Fatal("other user family must be rejected")
+	}
+
+	// 2. Open wake stream for owner: idle heartbeats, presence bumps, and other-user writes must NOT trigger re-scans.
+	streamCtx, cancelStream := context.WithCancel(ctx)
+	defer cancelStream()
+	req, _ := http.NewRequestWithContext(streamCtx, http.MethodGet, srv.URL+"/api/external/v1/agents/events", nil)
+	req.Header.Set("Authorization", "Bearer "+ownerToken)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	reader := bufio.NewReader(resp.Body)
+	readEvent := func() map[string]any {
+		t.Helper()
+		for {
+			line, e := reader.ReadString('\n')
+			if e != nil {
+				t.Fatalf("stream read failed: %v", e)
+			}
+			line = strings.TrimSpace(line)
+			if !strings.HasPrefix(line, "data: ") {
+				continue
+			}
+			var ev map[string]any
+			if e := json.Unmarshal([]byte(strings.TrimPrefix(line, "data: ")), &ev); e != nil {
+				t.Fatal(e)
+			}
+			return ev
+		}
+	}
+	if ev := readEvent(); ev["type"] != "connected" {
+		t.Fatalf("expected connected, got %v", ev)
+	}
+	// Wait for first heartbeat so the initial scan has completed and stream is parked in the wait loop.
+	if ev := readEvent(); ev["type"] != "heartbeat" {
+		t.Fatalf("expected first heartbeat, got %v", ev)
+	}
+	scansAfterInitial := agentWakeScanCounter.Load()
+
+	// Presence bump and another user's mailbox change must not wake owner's stream.
+	s, err := readAgentMessageSnapshot(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range s.Agents {
+		if a.Name == "alpha" {
+			if err := recordAgentPresence(ctx, a.ID, time.Now().UTC()); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	call(other, map[string]any{"action": "register", "agent_name": "delta"})
+
+	// Consume two more idle heartbeats and verify zero additional wake scans ran.
+	for range 2 {
+		if ev := readEvent(); ev["type"] != "heartbeat" {
+			t.Fatalf("expected idle heartbeat, got %v", ev)
+		}
+	}
+	if got := agentWakeScanCounter.Load(); got != scansAfterInitial {
+		t.Fatalf("idle heartbeats/other-user writes triggered %d extra wake scans (before=%d after=%d)", got-scansAfterInitial, scansAfterInitial, got)
+	}
+
+	// 3. Revoking owner's login still emits login_changed on the next heartbeat.
+	if err := store.RevokeFamily(ctx, parentGrant.FamilyID, "owner"); err != nil {
+		t.Fatal(err)
+	}
+	for range 5 {
+		ev := readEvent()
+		if ev["type"] == "login_changed" {
+			return
+		}
+	}
+	t.Fatal("expected login_changed after revoking parent login")
+}

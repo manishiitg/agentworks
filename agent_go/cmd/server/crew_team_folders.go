@@ -108,7 +108,7 @@ func (api *StreamingAPI) handleCrewTeamFolders(w http.ResponseWriter, r *http.Re
 		return
 	}
 	result := crewChatResult{Status: http.StatusServiceUnavailable}
-	if pair, ok := crewMacPairFor(t.OwnerID, t.ProjectID); ok {
+	if pair, ok := crewMacPairForTeam(t.OwnerID, t); ok {
 		result = callCrewMacPair(r.Context(), t.OwnerID, t.ProjectID, pair, crewChatCall{Operation: "team_folders", Path: rel}, 20*time.Second)
 	}
 	switch result.Status {

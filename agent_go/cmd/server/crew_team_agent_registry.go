@@ -305,7 +305,7 @@ func (api *StreamingAPI) resolveTeamAgentTarget(ctx context.Context, target trig
 		return target, fmt.Errorf("Choose the current agent address from list_agents")
 	}
 	if a.OwnerID != caller {
-		return crewTeamBridgeTarget(ctx, caller, crewTeamAgentAddress(t.ProjectID, id))
+		return crewTeamBridgeTarget(ctx, caller, crewTeamAgentAddressIn(t, id))
 	}
 	// Own-agent access is not a Team sharing grant.
 	if !crewProjectOwnedByCaller(caller, target.Path) {

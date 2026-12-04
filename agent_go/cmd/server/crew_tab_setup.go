@@ -152,7 +152,7 @@ type crewTabSetupSource struct {
 // the server's from its schedules here. A Crew's first read has no list yet; the next read has it.
 func crewTabSetupSourceFor(ctx context.Context, t crewTeam, twin bool) crewTabSetupSource {
 	if twin {
-		pair, ok := crewMacPairFor(t.OwnerID, t.ProjectID)
+		pair, ok := crewMacPairForTeam(t.OwnerID, t)
 		if !ok {
 			return crewTabSetupSource{ctx: ctx}
 		}

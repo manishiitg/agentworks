@@ -583,7 +583,15 @@ func saveAgentMessageStore(ctx context.Context, s agentMessageStore) error {
 	mb.image = next
 	mb.mu.Unlock()
 	agentMessageVersion.Add(1)
-	notifyAgentLiveChanged()
+	if w.broadcastAll {
+		notifyAgentLiveChanged()
+	} else if len(w.affectedUsers) > 0 {
+		users := make([]string, 0, len(w.affectedUsers))
+		for uid := range w.affectedUsers {
+			users = append(users, uid)
+		}
+		notifyAgentLiveChangedForUsers(users...)
+	}
 	agentMailboxTiming("write", start, w.rows, ioTime)
 	for _, id := range w.deletedFiles {
 		go func(id string) {
@@ -595,8 +603,25 @@ func saveAgentMessageStore(ctx context.Context, s agentMessageStore) error {
 }
 
 type agentMailboxWrite struct {
-	rows         int
-	deletedFiles []string
+	rows          int
+	deletedFiles  []string
+	affectedUsers map[string]struct{}
+	broadcastAll  bool
+}
+
+func (w *agentMailboxWrite) addUser(userID string) {
+	if userID == "" {
+		return
+	}
+	if w.affectedUsers == nil {
+		w.affectedUsers = map[string]struct{}{}
+	}
+	w.affectedUsers[userID] = struct{}{}
+}
+
+func (w *agentMailboxWrite) addConversationUsers(c agentConversation) {
+	w.addUser(c.Endpoints[0].UserID)
+	w.addUser(c.Endpoints[1].UserID)
 }
 
 func boolInt(b bool) int {
@@ -695,6 +720,7 @@ func writeAgentMailboxDiff(tx *sql.Tx, base *agentMailboxImage, s *agentMessageS
 		if err := exec(`DELETE FROM conversations WHERE inbox_id=?`, c.ID); err != nil {
 			return nil, w, err
 		}
+		w.addConversationUsers(c)
 	}
 	lastOrd := int64(0)
 	for ci := range s.Conversations {
@@ -728,6 +754,10 @@ ON CONFLICT(inbox_id) DO UPDATE SET ord=excluded.ord, next_sequence=excluded.nex
  b_user_id=excluded.b_user_id, b_kind=excluded.b_kind, b_ref_id=excluded.b_ref_id, b_named_agent_id=excluded.b_named_agent_id, b_external=excluded.b_external, b_profile=excluded.b_profile, b_session=excluded.b_session,
  endpoints=excluded.endpoints`, cols...); err != nil {
 				return nil, w, err
+			}
+			w.addConversationUsers(*c)
+			if existed {
+				w.addConversationUsers(old.Conversations[oi])
 			}
 		}
 		// Match messages by (sequence, id) in order: edits update their row,
@@ -766,6 +796,7 @@ ON CONFLICT(inbox_id) DO UPDATE SET ord=excluded.ord, next_sequence=excluded.nex
 			if err := exec(`DELETE FROM messages WHERE ord=?`, oldOrds[i]); err != nil {
 				return nil, w, err
 			}
+			w.addConversationUsers(*c)
 		}
 		ords := make([]int64, len(c.Messages))
 		lastMessageOrd := int64(0)
@@ -790,6 +821,7 @@ WHERE ord=? AND NOT (delivery='delivered' AND ?<>'delivered')`, append(values, o
 				if n, _ := res.RowsAffected(); n != 1 {
 					return nil, w, fmt.Errorf("message %s receipt would move backwards", m.ID)
 				}
+				w.addConversationUsers(*c)
 				continue
 			}
 			if j := matched[i]; j >= 0 {
@@ -817,6 +849,7 @@ SELECT ?,?,?,?,?,?,?,?,?,?,?,? WHERE ? = 0 OR ? > (SELECT COALESCE(MAX(sequence)
 			if n, _ := res.RowsAffected(); n != 1 {
 				return nil, w, fmt.Errorf("message sequence %d is not after the stored messages of %s", m.Sequence, c.ID)
 			}
+			w.addConversationUsers(*c)
 		}
 		next.messageOrds[c.ID] = ords
 	}
@@ -838,6 +871,7 @@ SELECT ?,?,?,?,?,?,?,?,?,?,?,? WHERE ? = 0 OR ? > (SELECT COALESCE(MAX(sequence)
 			if err := exec(`DELETE FROM agent_presence WHERE agent_id=?`, a.ID); err != nil {
 				return nil, w, err
 			}
+			w.addUser(a.UserID)
 		}
 	}
 	lastOrd = 0
@@ -870,6 +904,10 @@ ON CONFLICT(agent_id) DO UPDATE SET ord=excluded.ord, user_id=excluded.user_id, 
 				a.ID, ord, a.UserID, a.Name, attachment, string(raw)); err != nil {
 				return nil, w, err
 			}
+			w.addUser(a.UserID)
+			if existed {
+				w.addUser(prior.UserID)
+			}
 		}
 		if !a.LastOnlineAt.IsZero() && a.LastOnlineAt.After(prior.LastOnlineAt) {
 			if err := upsertAgentPresence(tx, a.ID, a.LastOnlineAt, &w); err != nil {
@@ -900,6 +938,9 @@ ON CONFLICT(agent_id) DO UPDATE SET ord=excluded.ord, user_id=excluded.user_id, 
 	for _, kind := range []string{"shares", "blocks", "share_audit", "admin_audit", "owner_notices"} {
 		if recordsEqual(oldRecords[kind], newRecords[kind]) {
 			continue
+		}
+		if kind == "shares" || kind == "blocks" {
+			w.broadcastAll = true
 		}
 		if err := exec(`DELETE FROM mailbox_records WHERE kind=?`, kind); err != nil {
 			return nil, w, err
@@ -966,7 +1007,8 @@ func recordAgentPresence(ctx context.Context, agentID string, at time.Time) erro
 	mb.image = &image
 	mb.mu.Unlock()
 	agentMessageVersion.Add(1)
-	notifyAgentLiveChanged()
+	// LastOnlineAt bumps are liveness timestamps only; neither wake streams nor
+	// single-agent delivery streams inspect LastOnlineAt, so avoid waking them.
 	agentMailboxTiming("presence", start, 1, time.Since(start))
 	return ctx.Err()
 }
