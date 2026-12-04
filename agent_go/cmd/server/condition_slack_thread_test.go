@@ -1,8 +1,12 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"strings"
 	"testing"
@@ -11,50 +15,104 @@ import (
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/conditiontrigger"
 )
 
-const slackWaitThreadText = `=== THREAD PARENT MESSAGE ===
-From: Owner Person <owner@example.com> (U0OWNER01)
-Time: 2026-12-03 13:24:03 IST
-Message TS: 1796284443.679519
-> Can you check the report?
+// slackWaitFakeSlack answers the Slack Web API methods a wait calls with Slack's own JSON (#5704). The thread
+// comes back over two pages, so paging is exercised too.
+func slackWaitFakeSlack(t *testing.T) slackWaitReader {
+	t.Helper()
+	users := map[string]string{
+		"U0OWNER01":  `{"id":"U0OWNER01","name":"owner","real_name":"Owner Person","profile":{"display_name":"Owner Person"}}`,
+		"U0TEAM001":  `{"id":"U0TEAM001","name":"one","real_name":"Teammate One","profile":{"display_name":""}}`,
+		"U0PERSON01": `{"id":"U0PERSON01","name":"two","real_name":"Teammate Two","profile":{"display_name":"Teammate Two"}}`,
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = r.ParseForm()
+		w.Header().Set("Content-Type", "application/json")
+		switch strings.TrimPrefix(r.URL.Path, "/") {
+		case "auth.test":
+			fmt.Fprint(w, `{"ok":true,"user_id":"U0OWNER01","team":"Example"}`)
+		case "users.info":
+			if u, ok := users[r.FormValue("user")]; ok {
+				fmt.Fprintf(w, `{"ok":true,"user":%s}`, u)
+				return
+			}
+			fmt.Fprint(w, `{"ok":false,"error":"user_not_found"}`)
+		case "conversations.replies":
+			if r.FormValue("channel") != "C0CHAN0001" && r.FormValue("channel") != "D0DIRECT01" {
+				fmt.Fprint(w, `{"ok":false,"error":"channel_not_found"}`)
+				return
+			}
+			if r.FormValue("channel") == "D0DIRECT01" {
+				fmt.Fprint(w, `{"ok":true,"messages":[{"type":"message","user":"U0OWNER01","text":"are you free?","ts":"1796284443.679519"}],"has_more":false}`)
+				return
+			}
+			if r.FormValue("cursor") == "" {
+				fmt.Fprint(w, `{"ok":true,"messages":[`+
+					`{"type":"message","user":"U0OWNER01","text":"Can you check the report?","ts":"1796284443.679519","thread_ts":"1796284443.679519"},`+
+					`{"type":"message","user":"U0TEAM001","text":"Looks good to me","ts":"1796284800.000100","thread_ts":"1796284443.679519","files":[{"id":"F1","name":"image.png"}]}`+
+					`],"has_more":true,"response_metadata":{"next_cursor":"page2"}}`)
+				return
+			}
+			fmt.Fprint(w, `{"ok":true,"messages":[`+
+				`{"type":"message","user":"U0OWNER01","text":"thanks","ts":"1796284860.000200","thread_ts":"1796284443.679519"},`+
+				`{"type":"message","subtype":"channel_join","user":"U0TEAM002","text":"joined","ts":"1796284890.000000"},`+
+				`{"type":"message","subtype":"bot_message","bot_id":"B0DEPLOY1","username":"Deploy Bot","text":"Build passed","ts":"1796284920.000300","thread_ts":"1796284443.679519"}`+
+				`],"has_more":false}`)
+		case "conversations.history":
+			fmt.Fprint(w, `{"ok":true,"messages":[{"type":"message","user":"U0PERSON01","text":"done, sending the proof","ts":"1796284500.000001"}],"has_more":false}`)
+		case "conversations.open":
+			fmt.Fprint(w, `{"ok":true,"channel":{"id":"D0DIRECT01","is_im":true}}`)
+		case "conversations.info":
+			fmt.Fprintf(w, `{"ok":true,"channel":{"id":%q,"name":"bug-reports","is_channel":true}}`, r.FormValue("channel"))
+		default:
+			fmt.Fprint(w, `{"ok":false,"error":"unknown_method"}`)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	old := slackWaitAPIURL
+	slackWaitAPIURL = srv.URL + "/"
+	t.Cleanup(func() { slackWaitAPIURL = old })
+	return slackWaitReader{client: slackWaitClient("xoxp-test"), conn: "c-test" + strings.ToLower(strings.ReplaceAll(t.Name(), "/", "-"))}
+}
 
-=== THREAD REPLIES (3 total) ===
---- Reply 1 of 3 ---
-From: Teammate One <one@example.com> (U0TEAM001)
-Time: 2026-12-03 13:30:00 IST
-Message TS: 1796284800.000100
-> Looks good to me
-> Files: image.png (ID: F1, image/png, 236.6 KB)
---- Reply 2 of 3 ---
-From: Owner Person <owner@example.com> (U0OWNER01)
-Time: 2026-12-03 13:31:00 IST
-Message TS: 1796284860.000200
-> thanks
---- Reply 3 of 3 ---
-From: Deploy Bot (B0DEPLOY1)
-Time: 2026-12-03 13:32:00 IST
-Message TS: 1796284920.000300
-> Build passed`
+func slackWaitTestMessages(t *testing.T) []slackMsg {
+	t.Helper()
+	msgs, err := slackWaitFakeSlack(t).Replies(context.Background(), "C0CHAN0001", "1796284443.679519", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return msgs
+}
 
 func slackWaitTestThread(expires time.Time) *conditiontrigger.SlackThread {
 	return &conditiontrigger.SlackThread{Server: "slack", Tool: "slack_send_message", ChannelID: "C0CHAN0001", ThreadTS: "1796284443.679519", SentTS: "1796284443.679519", Link: "https://example.slack.com/archives/C0CHAN0001/p1796284443679519", Label: "#general", ExpiresAt: expires.Unix()}
 }
 
-func TestSlackWaitParsesThreadAndChannelText(t *testing.T) {
-	wrapped, _ := json.Marshal(map[string]string{"messages": slackWaitThreadText, "pagination_info": ""})
-	msgs := parseSlackMessages(string(wrapped))
-	if len(msgs) != 4 {
-		t.Fatalf("messages = %d, want 4: %+v", len(msgs), msgs)
+// #5704: the wait reads Slack's JSON: names from users.info, bots from bot_id/subtype, files by name, notices
+// skipped, every page followed, and the account's own user from auth.test.
+func TestSlackWaitReadsSlackJSON(t *testing.T) {
+	reader := slackWaitFakeSlack(t)
+	ctx := context.Background()
+	msgs, err := reader.Replies(ctx, "C0CHAN0001", "1796284443.679519", "")
+	if err != nil {
+		t.Fatal(err)
 	}
-	if msgs[1].Name != "Teammate One" || msgs[1].UID != "U0TEAM001" || msgs[1].TS != "1796284800.000100" || !strings.Contains(msgs[1].Text, "Looks good") || !strings.Contains(msgs[1].Text, "Files: image.png") {
+	if len(msgs) != 4 {
+		t.Fatalf("messages = %d, want 4 (both pages, no join notice): %+v", len(msgs), msgs)
+	}
+	if msgs[1].Name != "Teammate One" || msgs[1].UID != "U0TEAM001" || msgs[1].TS != "1796284800.000100" || msgs[1].Text != "Looks good to me\n[file: image.png]" || msgs[1].Time != "2026-12-03T08:00:00Z" {
 		t.Fatalf("reply = %+v", msgs[1])
 	}
-	if !msgs[3].Bot() || msgs[1].Bot() {
+	if !msgs[3].Bot() || msgs[3].Name != "Deploy Bot" || msgs[3].UID != "B0DEPLOY1" || msgs[1].Bot() || msgs[0].Bot() {
 		t.Fatalf("bot detection wrong: %+v / %+v", msgs[3], msgs[1])
 	}
-	channel := "=== Message from Teammate Two <two@example.com> (U0TEAM002) at 2026-12-03 14:00:00 IST ===\nMessage TS: 1796290000.000001\n> got it\n> Thread: 2 replies (latest 1796290100.000001)\n> Reactions: +1"
-	cm := parseSlackMessages(channel)
-	if len(cm) != 1 || cm[0].UID != "U0TEAM002" || cm[0].Text != "got it" || cm[0].Name != "Teammate Two" {
-		t.Fatalf("channel message = %+v", cm)
+	if uid, err := reader.SelfUID(ctx); err != nil || uid != "U0OWNER01" {
+		t.Fatalf("own account = %q %v", uid, err)
+	}
+	if name, err := reader.ChannelName(ctx, "C0CHAN0001"); err != nil || name != "bug-reports" {
+		t.Fatalf("channel name = %q %v", name, err)
+	}
+	if _, err := reader.Replies(ctx, "C0NOPE0001", "1796284443.679519", ""); err == nil || slackWaitAPIError(err) != "channel_not_found" {
+		t.Fatalf("a refused read must fail with Slack's reason, got %v", err)
 	}
 }
 
@@ -62,10 +120,10 @@ func TestSlackWaitParsesThreadAndChannelText(t *testing.T) {
 // itself is left out, so a chat's own follow-up never wakes it.
 func TestSlackWaitDeliversAllRepliesButTheChatsOwnSendsOnce(t *testing.T) {
 	thread := slackWaitTestThread(time.Now().Add(time.Hour))
-	msgs := parseSlackMessages(slackWaitThreadText)
+	msgs := slackWaitTestMessages(t)
 	msgs = append(msgs, slackMsg{Name: "Owner Person", UID: "U0OWNER01", TS: "1796284980.000400", Text: "follow-up the chat sent"})
 	noteSlackChatSent("1796284980.000400", time.Now())
-	res, err := slackWaitPoll("cond-1", "rev-cond-1", thread, nil, msgs, time.Now())
+	res, err := slackWaitPoll("cond-1", "rev-cond-1", thread, nil, "U0OWNER01", msgs, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -93,7 +151,7 @@ func TestSlackWaitDeliversAllRepliesButTheChatsOwnSendsOnce(t *testing.T) {
 		t.Fatalf("reply link = %v", replies[0]["link"])
 	}
 	// The next check sees the same thread: nothing new reaches the chat.
-	again, err := slackWaitPoll("cond-1", "rev-cond-1", thread, res.Out.State, msgs, time.Now())
+	again, err := slackWaitPoll("cond-1", "rev-cond-1", thread, res.Out.State, "U0OWNER01", msgs, time.Now())
 	if err != nil || len(again.Out.Events) != 0 || again.SkippedSent != 0 {
 		t.Fatalf("second check = %+v err=%v", again, err)
 	}
@@ -108,7 +166,7 @@ func TestSlackWaitBatchesRepliesAndBoundsPayload(t *testing.T) {
 	var state json.RawMessage
 	total, events := 0, 0
 	for i := 0; i < 10 && total < 13; i++ {
-		res, err := slackWaitPoll("cond-2", "rev-cond-2", thread, state, msgs, time.Now())
+		res, err := slackWaitPoll("cond-2", "rev-cond-2", thread, state, "", msgs, time.Now())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -133,7 +191,7 @@ func TestSlackWaitBatchesRepliesAndBoundsPayload(t *testing.T) {
 	for i := 0; i < 12; i++ {
 		short = append(short, slackMsg{Name: "Teammate", UID: "U0TEAM001", TS: fmt.Sprintf("17962849%02d.000000", 10+i), Text: "ok"})
 	}
-	res, _ := slackWaitPoll("cond-3", "rev-cond-3", thread, nil, short, time.Now())
+	res, _ := slackWaitPoll("cond-3", "rev-cond-3", thread, nil, "", short, time.Now())
 	if res.Delivered != slackWaitMaxReplies {
 		t.Fatalf("first event carries %d replies, want %d", res.Delivered, slackWaitMaxReplies)
 	}
@@ -141,7 +199,7 @@ func TestSlackWaitBatchesRepliesAndBoundsPayload(t *testing.T) {
 
 func TestSlackWaitExpirySendsOneFinalEvent(t *testing.T) {
 	thread := slackWaitTestThread(time.Now().Add(-time.Minute))
-	res, err := slackWaitPoll("cond-4", "rev-cond-4", thread, nil, parseSlackMessages(slackWaitThreadText), time.Now())
+	res, err := slackWaitPoll("cond-4", "rev-cond-4", thread, nil, "U0OWNER01", slackWaitTestMessages(t), time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -151,7 +209,7 @@ func TestSlackWaitExpirySendsOneFinalEvent(t *testing.T) {
 }
 
 func TestSlackWaitSendTarget(t *testing.T) {
-	channel, thread, sent, link, _, ok := slackSendTarget(map[string]interface{}{"channel_id": "C0CHAN0001", "message": "hi"}, "Message sent: https://example.slack.com/archives/C0CHAN0001/p1796284443679519")
+	channel, thread, sent, link, _, ok := slackSendTarget(map[string]interface{}{"channel_id": "C0CHAN0001", "message": "hi"}, `{"message_link":"https://example.slack.com/archives/C0CHAN0001/p1796284443679519"}`)
 	if !ok || channel != "C0CHAN0001" || thread != "1796284443.679519" || sent != thread || !strings.HasSuffix(link, "p1796284443679519") {
 		t.Fatalf("top-level send = %s %s %s %s %t", channel, thread, sent, link, ok)
 	}
@@ -170,6 +228,9 @@ func TestSlackWaitSendTarget(t *testing.T) {
 	}
 	if _, _, _, _, _, ok := slackSendTarget(map[string]interface{}{"channel_id": "C0CHAN0001"}, "sent"); ok {
 		t.Fatal("a send without a message time must not start a wait")
+	}
+	if _, _, _, _, _, ok := slackSendTarget(map[string]interface{}{"channel_id": "C0CHAN0001"}, `{"message_link":"https://evil.example.com/archives/C0CHAN0001/p1796284443679519"}`); ok {
+		t.Fatal("only a slack.com link names the sent message")
 	}
 	if !isSlackSendTool("slack_c-abc__slack_send_message") || isSlackSendTool("slack_send_message_draft") || isSlackSendTool("slack_read_thread") {
 		t.Fatal("send tool detection wrong")
@@ -203,35 +264,59 @@ func TestSlackWaitConfigValidation(t *testing.T) {
 	}
 }
 
-// #5643: a DM sent to a user id. slack_read_thread refuses the user id with "Error: ... not a channel ID" as a
-// successful result, which the wait read as "no replies" for its whole life. It must read the DM channel that
-// slack_read_channel names, and a refused read must be an error.
+type slackWaitFakeSource struct {
+	calls []string
+	fail  error
+	msgs  map[string][]slackMsg
+}
+
+func (f *slackWaitFakeSource) Replies(_ context.Context, channel, thread, oldest string) ([]slackMsg, error) {
+	f.calls = append(f.calls, "replies:"+channel+":"+oldest)
+	if f.fail != nil {
+		return nil, f.fail
+	}
+	return f.msgs["replies:"+channel], nil
+}
+
+func (f *slackWaitFakeSource) History(_ context.Context, channel, oldest string) ([]slackMsg, error) {
+	f.calls = append(f.calls, "history:"+channel+":"+oldest)
+	return f.msgs["history:"+channel], nil
+}
+
+func (f *slackWaitFakeSource) DirectChannel(_ context.Context, user string) (string, error) {
+	f.calls = append(f.calls, "open:"+user)
+	return "D0DIRECT01", nil
+}
+
+// #5643: a DM sent to a user id reads the D… conversation (conversations.open), its thread and its new
+// messages; a refused read is an error, never "no replies".
 func TestSlackWaitDirectMessageSentToUserID(t *testing.T) {
 	thread := slackWaitTestThread(time.Now().Add(time.Hour))
 	thread.ChannelID, thread.Link = "U0PERSON01", ""
-	reply := "=== Message from Teammate Two <two@example.com> (U0PERSON01) at 2026-12-04 11:40:00 IST ===\nMessage TS: 1796284500.000001\n> done, sending the proof"
-	var calls []string
-	read := func(tool string, args map[string]interface{}) (string, error) {
-		calls = append(calls, tool+":"+args["channel_id"].(string))
-		if args["channel_id"] != "D0DIRECT01" && tool == slackReadThreadTool {
-			return "Error: initialization_failed: Validation for parameter `channel_id` failed: value is not a channel ID", nil
-		}
-		if tool == slackReadChanTool {
-			return `{"messages":"Channel: DM (D0DIRECT01)\n\n` + strings.ReplaceAll(reply, "\n", `\n`) + `"}`, nil
-		}
-		return `{"messages":""}`, nil
+	src := &slackWaitFakeSource{msgs: map[string][]slackMsg{
+		"replies:D0DIRECT01": {{Name: "Owner Person", UID: "U0OWNER01", TS: thread.SentTS, Text: "are you free?"}},
+		"history:D0DIRECT01": {{Name: "Teammate Two", UID: "U0PERSON01", TS: "1796284500.000001", Text: "done, sending the proof"}},
+	}}
+	msgs, channel, err := slackWaitReadReplies(context.Background(), thread, slackWaitState{}, src)
+	if err != nil || channel != "D0DIRECT01" || len(msgs) != 2 || msgs[1].TS != "1796284500.000001" {
+		t.Fatalf("user-id DM: channel=%s msgs=%+v err=%v calls=%v", channel, msgs, err, src.calls)
 	}
-	msgs, channel, err := slackWaitReadReplies(thread, slackWaitState{}, read)
-	if err != nil || channel != "D0DIRECT01" || len(msgs) != 1 || msgs[0].TS != "1796284500.000001" {
-		t.Fatalf("user-id DM: channel=%s msgs=%+v err=%v calls=%v", channel, msgs, err, calls)
+	if !reflect.DeepEqual(src.calls, []string{"open:U0PERSON01", "replies:D0DIRECT01:", "history:D0DIRECT01:" + thread.SentTS}) {
+		t.Fatalf("calls = %v", src.calls)
 	}
-	if !reflect.DeepEqual(calls, []string{"slack_read_channel:U0PERSON01", "slack_read_thread:D0DIRECT01"}) {
-		t.Fatalf("calls = %v", calls)
+	// Later checks read only what came after the cursor.
+	src.calls = nil
+	if _, _, err := slackWaitReadReplies(context.Background(), thread, slackWaitState{Cursor: "1796284500.000001", OwnerUID: "U0OWNER01"}, src); err != nil || src.calls[1] != "replies:D0DIRECT01:1796284500.000001" {
+		t.Fatalf("later read: %v %v", src.calls, err)
 	}
 
 	thread.ChannelID = "C0CHAN0001"
-	if _, _, err := slackWaitReadReplies(thread, slackWaitState{}, read); err == nil || !strings.Contains(err.Error(), "not a channel ID") {
-		t.Fatalf("a refused read must fail, got %v", err)
+	src = &slackWaitFakeSource{fail: errors.New("channel_not_found")}
+	if _, _, err := slackWaitReadReplies(context.Background(), thread, slackWaitState{}, src); err == nil {
+		t.Fatal("a refused read must fail")
+	}
+	if len(src.calls) != 1 {
+		t.Fatalf("a channel thread reads only the thread: %v", src.calls)
 	}
 }
 
@@ -274,7 +359,7 @@ func TestSlackWaitReplyRole(t *testing.T) {
 		{Name: "Teammate One", UID: "U0TEAM001", TS: reply.ThreadTS, Text: "the app can't write files"},
 		{Name: "Owner Person", UID: "U0OWNER01", TS: reply.SentTS, Text: "<@U0TEAM001> please try this"},
 	}
-	res, err := slackWaitPoll("cond-1", "rev", reply, nil, first, time.Now())
+	res, err := slackWaitPoll("cond-1", "rev", reply, nil, "U0OWNER01", first, time.Now())
 	if err != nil || len(res.Out.Events) != 0 {
 		t.Fatalf("first check: %+v %v", res, err)
 	}
@@ -282,7 +367,7 @@ func TestSlackWaitReplyRole(t *testing.T) {
 		{Name: "Teammate One", UID: "U0TEAM001", TS: "1796284600.000001", Text: "updating the app"},
 		{Name: "Teammate Two", UID: "U0TEAM002", TS: "1796284700.000001", Text: "same here"},
 	}
-	res, err = slackWaitPoll("cond-1", "rev", reply, res.Out.State, later, time.Now())
+	res, err = slackWaitPoll("cond-1", "rev", reply, res.Out.State, "U0OWNER01", later, time.Now())
 	if err != nil || len(res.Out.Events) != 1 {
 		t.Fatalf("later check: %+v %v", res, err)
 	}
@@ -297,16 +382,15 @@ func TestSlackWaitReplyRole(t *testing.T) {
 	}
 }
 
-// Slack's send answers with only the channel id; the wait's label comes from the channel read's header.
-func TestSlackChannelNameFromRead(t *testing.T) {
-	read := `{"messages":"Channel: #bug-reports (C0CHAN0001)\n\n=== Message from Teammate One (U0TEAM001) at 2026-12-04 16:12:35 IST ===\nMessage TS: 1796380955.908089\n> hi"}`
-	if got := slackChannelNameFromRead(read, "C0CHAN0001"); got != "bug-reports" {
-		t.Fatalf("name = %q", got)
-	}
-	if got := slackChannelNameFromRead(read, "C0OTHER001"); got != "" {
-		t.Fatalf("another channel's header must not name this one: %q", got)
-	}
+// The wait's label names the channel (conversations.info gives the name; a DM has none).
+func TestSlackWaitLabel(t *testing.T) {
 	if got := slackWaitLabel("C0CHAN0001", "bug-reports"); got != "#bug-reports" {
 		t.Fatalf("label = %q", got)
+	}
+	if got := slackWaitLabel("U0PERSON01", ""); got != "a direct message" {
+		t.Fatalf("label = %q", got)
+	}
+	if c, ts, thread, ok := slackLinkTarget("https://example.slack.com/archives/C0CHAN0001/p1796284800000100?thread_ts=1796284443.679519&cid=C0CHAN0001"); !ok || c != "C0CHAN0001" || ts != "1796284800.000100" || thread != "1796284443.679519" {
+		t.Fatalf("link = %s %s %s %t", c, ts, thread, ok)
 	}
 }
