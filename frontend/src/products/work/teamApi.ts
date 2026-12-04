@@ -749,6 +749,8 @@ export async function saveTeamDigestSchedule(
 }
 
 export interface TeamSearchHitLine {
+  source?: string
+  section?: string
   date?: string
   path?: string
   line?: string
@@ -759,6 +761,7 @@ export interface TeamSearchHitLine {
   at?: string
   asked?: string
   reply?: string
+  snippet?: string
   turn?: number
 }
 
@@ -788,6 +791,12 @@ export interface TeamSearchResult {
   privacy_notice?: string
   truncated?: boolean
   total_matches?: number
+  visibility?: {
+    whole_chat_agents?: number
+    summaries_only_agents?: number
+    private_agents?: number
+    warming_agents?: number
+  }
 }
 
 /** Fast read-only Team search across one Team or all Teams (project="all"). */
