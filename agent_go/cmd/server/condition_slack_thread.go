@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -197,6 +198,35 @@ type slackWaitState struct {
 	Cursor    string `json:"cursor"`
 	OwnerUID  string `json:"owner_uid,omitempty"`
 	Delivered int    `json:"delivered"`
+	// Addressed are the people the sent message was for: those it mentioned and, for a reply in someone's
+	// thread, the thread's author. Kept from the first check, because later reads start after the sent message.
+	Addressed []string `json:"addressed,omitempty"`
+}
+
+var slackMentionUID = regexp.MustCompile(`<@([UW][A-Z0-9]{6,20})`)
+
+// slackAddressed lists who the sent message was for: everyone it mentions and the author of the thread it
+// answered (not the owner).
+func slackAddressed(t *conditiontrigger.SlackThread, ownerUID string, msgs []slackMsg) []string {
+	seen := map[string]bool{}
+	var out []string
+	add := func(uid string) {
+		if uid != "" && uid != ownerUID && !seen[uid] && len(out) < 50 {
+			seen[uid] = true
+			out = append(out, uid)
+		}
+	}
+	for _, m := range msgs {
+		if m.TS == t.SentTS {
+			for _, mm := range slackMentionUID.FindAllStringSubmatch(m.Text, -1) {
+				add(mm[1])
+			}
+		}
+		if t.ThreadTS != t.SentTS && m.TS == t.ThreadTS && !m.Bot() {
+			add(m.UID)
+		}
+	}
+	return out
 }
 
 type slackWaitResult struct {
@@ -209,9 +239,9 @@ type slackWaitResult struct {
 }
 
 // slackReplyRole says who a reply is from relative to the sent message (owner, 4 Dec), so the woken chat can
-// judge what to share: "you" (the person), "bot", "recipient" (the other side of a direct or group message, or
-// someone the sent message mentioned) or "other" (anyone else in the channel thread).
-func slackReplyRole(t *conditiontrigger.SlackThread, ownerUID, sentText string, m slackMsg) string {
+// judge what to share: "you" (the person), "bot", "recipient" (the other side of a direct or group message,
+// someone the sent message mentioned, or the author of the thread it answered) or "other" (anyone else).
+func slackReplyRole(t *conditiontrigger.SlackThread, ownerUID string, addressed []string, m slackMsg) string {
 	switch {
 	case ownerUID != "" && m.UID == ownerUID:
 		return "you"
@@ -219,10 +249,8 @@ func slackReplyRole(t *conditiontrigger.SlackThread, ownerUID, sentText string, 
 		return "bot"
 	case strings.HasPrefix(t.ChannelID, "D") || strings.HasPrefix(t.ChannelID, "G") || slackUserChannel(t.ChannelID):
 		return "recipient"
-	case m.UID != "" && strings.Contains(sentText, m.UID):
-		return "recipient" // mentioned as <@U…>
-	case m.Name != "" && strings.Contains(strings.ToLower(sentText), "@"+strings.ToLower(m.Name)):
-		return "recipient" // mentioned by name
+	case m.UID != "" && slices.Contains(addressed, m.UID):
+		return "recipient"
 	}
 	return "other"
 }
@@ -287,13 +315,20 @@ func slackWaitPoll(watchID, revision string, t *conditiontrigger.SlackThread, ra
 	if state.Cursor == "" || state.Cursor < t.SentTS {
 		state.Cursor = t.SentTS
 	}
-	sentText := ""
+	sentSeen := false
 	for _, m := range msgs {
 		if m.TS == t.SentTS {
-			sentText = m.Text
+			sentSeen = true
 			if m.UID != "" {
 				state.OwnerUID = m.UID // the account that sent the message is the owner's
 			}
+		}
+	}
+	if state.Addressed == nil {
+		// Decided while the sent message (or the thread's first message) is still in the read: later reads start
+		// after it, so a mentioned person counted as other (#5664 follow-up).
+		if addressed := slackAddressed(t, state.OwnerUID, msgs); sentSeen || len(addressed) > 0 {
+			state.Addressed = addressed
 		}
 	}
 	res.OwnerUnknown = state.OwnerUID == ""
@@ -328,7 +363,7 @@ func slackWaitPoll(watchID, revision string, t *conditiontrigger.SlackThread, ra
 			continue
 		}
 		reply := map[string]interface{}{"from": githubWatchText(m.Name, 120), "time": m.Time, "ts": m.TS, "untrusted_text": githubWatchText(m.Text, slackWaitReplyBytes),
-			"role": slackReplyRole(t, state.OwnerUID, sentText, m)}
+			"role": slackReplyRole(t, state.OwnerUID, state.Addressed, m)}
 		if m.UID != "" {
 			reply["user_id"] = m.UID // tells same-named people apart and lets a reply mention them as <@id>
 		}
