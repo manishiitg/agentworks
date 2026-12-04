@@ -23,7 +23,9 @@ type crewDashboardsTabItem struct {
 	ID    string `json:"id"`
 	Title string `json:"title"`
 	Path  string `json:"path"`
-	Kind  string `json:"kind"` // dashboard, artifact or motion
+	// Workspace is set for a dashboard of an online project in this Team (it lives in that project, not this one).
+	Workspace string `json:"workspace,omitempty"`
+	Kind      string `json:"kind"` // dashboard, artifact or motion
 	// Line is "Dashboard · updated 5 min ago", written here.
 	Line string `json:"line"`
 	// Who says who can open it: the Team always, and the people the owner shared the Crew with.
@@ -247,6 +249,9 @@ func (api *StreamingAPI) crewDashboardsTabFor(w http.ResponseWriter, r *http.Req
 		tab.Items = append(tab.Items, item)
 	}
 	sort.SliceStable(tab.Items, func(i, j int) bool { return tab.Items[i].updated.After(tab.Items[j].updated) })
+	if filter == "dashboard" || filter == "motion" {
+		tab.Items = append(tab.Items, api.crewTeamProjectDashboards(r, t, filter)...)
+	}
 	// Pages in the Team's shared artifacts/ folder: this project's own copies mark their row; the rest are listed
 	// under From the Team, newest first, after this project's own pages.
 	if readShared {
@@ -330,4 +335,38 @@ func (api *StreamingAPI) handleCrewTeamDashboardsTab(w http.ResponseWriter, r *h
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	externalJSON(w, tab)
+}
+
+// crewTeamProjectDashboards lists, for the left menu, the published dashboards of the online projects in this Team
+// (owner, 4 Dec: a project in a Team shows its dashboards to the Team's people, who are its Users). Each is read as the
+// caller through the dashboard service, so a project the caller cannot read lists nothing; refusals are logged.
+func (api *StreamingAPI) crewTeamProjectDashboards(r *http.Request, t crewTeam, filter string) []crewDashboardsTabItem {
+	items := []crewDashboardsTabItem{}
+	for _, p := range t.Projects {
+		if p.ProjectID == "" || p.ProjectID == t.ProjectID || !crewLivesOnServer(p.ProjectID) {
+			continue
+		}
+		root := crewProjectRootByID(p.ProjectID)
+		if root == "" {
+			continue
+		}
+		rows, status, code, _ := api.fetchCrewTeamDashboardRows(r, crewTeam{ProjectID: p.ProjectID}, root, false)
+		if status != 0 || code != "" {
+			logOnChange("team_project_dashboards|"+t.ProjectID+"|"+p.ProjectID+"|"+GetUserIDFromContext(r.Context()), "[CREW_DASHBOARDS] project=%s event=team_project_skipped member=%s status=%d reason=%q", t.ProjectID, p.ProjectID, status, code)
+			continue
+		}
+		name := crewTeamProjectName(p.ProjectID)
+		for _, row := range rows {
+			key, label := crewDashboardKind(row)
+			if key != filter {
+				continue
+			}
+			var updated time.Time
+			if row.UpdatedAt > 0 {
+				updated = time.Unix(row.UpdatedAt, 0)
+			}
+			items = append(items, crewDashboardsTabItem{ID: row.ID, Title: row.Title, Path: row.Path, Workspace: root, Kind: key, Line: label + " · from " + name, Who: "Everyone in the Team", Group: crewDashboardsGroup(updated, time.Now()), updated: updated})
+		}
+	}
+	return items
 }

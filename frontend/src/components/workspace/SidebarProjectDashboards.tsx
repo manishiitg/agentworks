@@ -19,7 +19,7 @@ export function SidebarProjectDashboards({ projectId, connection }: { projectId:
   const [showAll, setShowAll] = useState(false)
   const [rows, setRows] = useState<Row[]>([])
   const loadedProjectRef = useRef('')
-  const current = useProjectDashboardPage(state => state.page?.projectId === projectId ? state.page.path || state.page.workspace : undefined)
+  const current = useProjectDashboardPage(state => state.page?.projectId === projectId ? `${state.page.workspace}|${state.page.path || ''}` : undefined)
   useEffect(() => {
     // Load on mount / project switch and refresh when opening, but never refetch on collapse.
     if (!open && loadedProjectRef.current === projectId) return
@@ -34,8 +34,12 @@ export function SidebarProjectDashboards({ projectId, connection }: { projectId:
     ]).then(([own, motion, workflows]) => {
       if (!active) return
       const next: Row[] = []
-      for (const list of [own, motion]) if (list.status === 'fulfilled') for (const item of list.value.items) if ((item.kind === 'dashboard' || item.kind === 'motion') && !item.from_team) next.push({ key: item.path, title: item.title, workspace: item.workspace || list.value.workspace, path: item.path })
-      if (workflows.status === 'fulfilled') for (const item of workflows.value.data.dashboards || []) next.push({ key: item.workspace_path, title: item.name, workspace: item.workspace_path })
+      for (const list of [own, motion]) if (list.status === 'fulfilled') for (const item of list.value.items) if ((item.kind === 'dashboard' || item.kind === 'motion') && !item.from_team) {
+        // A dashboard of an online project in this Team carries that project's workspace (owner, 4 Dec).
+        const workspace = item.workspace || list.value.workspace
+        next.push({ key: `${workspace}|${item.path}`, title: item.title, workspace, path: item.path })
+      }
+      if (workflows.status === 'fulfilled') for (const item of workflows.value.data.dashboards || []) next.push({ key: `${item.workspace_path}|`, title: item.name, workspace: item.workspace_path })
       setRows(next)
     })
     return () => { active = false }
