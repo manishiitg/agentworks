@@ -1423,6 +1423,8 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
     return () => { delete root.dataset.rightPanelOpen }
   }, [rightPanelShown])
   const [workspaceView, setWorkspaceView] = useState<WorkWorkspaceView>(() => routeView(product.profileId, selected?.id, normalizeWorkWorkspaceView, product.defaultView) ?? readWorkWorkspaceView(selected?.id, product.profileId) ?? product.defaultView)
+  const [accessPageOpen, setAccessPageOpen] = useState(false)
+  useEffect(() => { if (workspaceView !== 'mcp') setAccessPageOpen(false) }, [workspaceView])
   const [viewNavigationRevision, setViewNavigationRevision] = useState(0)
   const conversationKey = useChatStore(state => tabId ? state.chatTabs[tabId]?.metadata?.agentProfileConversationKey : undefined)
   const requestedRoute = currentProductRoute()
@@ -2180,24 +2182,26 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
                 )}
               </>
             )
+            const expandedTeamHub = !isWorkSessionRun(selected) && workspaceView === 'mcp' && accessPageOpen
+            const widePane = isWideCodePaneView(workspaceView) || expandedTeamHub
             return (
             <ProductWorkspaceShell
               divider={null}
               splitRef={splitLayoutRef}
               compactContext={!isWorkSessionRun(selected) && workspaceView==='context'}
-              compactSidePane={!isWorkSessionRun(selected) && isCompactSidePaneView(workspaceView)}
+              compactSidePane={!isWorkSessionRun(selected) && isCompactSidePaneView(workspaceView) && !expandedTeamHub}
               sidePaneWidth={sidePaneWidth}
               onSidePaneResizeStart={!isWorkSessionRun(selected)
-                ? isCompactSidePaneView(workspaceView)
+                ? isCompactSidePaneView(workspaceView) && !expandedTeamHub
                   ? startSidePaneResize
-                  : isWideCodePaneView(workspaceView)
+                  : widePane
                     ? startCodePaneResize
                     : undefined
                 : undefined}
-              onSidePaneResizeReset={isWideCodePaneView(workspaceView) ? resetCodePaneWidth : resetSidePaneWidth}
+              onSidePaneResizeReset={widePane ? resetCodePaneWidth : resetSidePaneWidth}
               toolbarWhenPanelClosed={!isWorkSessionRun(selected) && !panelHidden && !firstChatPending}
               showToolbar={(!!terminalConversation || !isShared) && !mobileCompanionActive}
-              chatOpen={!!terminalConversation || panelHidden || firstChatPending || (!isShared && chatOpen)} panelOpen={!panelHidden && !firstChatPending && (isShared || panelOpen)} splitRatio={workspaceView === 'dashboard' ? splitRatio : isWideCodePaneView(workspaceView) ? codeSplitRatio : 0.5}
+              chatOpen={!!terminalConversation || panelHidden || firstChatPending || (!isShared && chatOpen)} panelOpen={!panelHidden && !firstChatPending && (isShared || panelOpen)} splitRatio={workspaceView === 'dashboard' ? splitRatio : widePane ? codeSplitRatio : 0.5}
               retainWorkspace={!chatOnly}
               onCloseWorkspace={isShared || panelHidden || firstChatPending ? undefined : () => setPanelOpen(false)}
               showChatReopenControl={!isShared}
@@ -2207,7 +2211,7 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
               mobilePreview={workspaceView === 'dashboard' && reportPreviewPreference === 'mobile'} mobilePaneWidth={mobilePaneWidth}
               onOpenChat={openChatPane} onOpenWorkspace={() => setPanelOpen(true)}
               tabs={isShared && terminalConversation ? <TerminalConversationHeader selection={terminalConversation} close={closeTerminalConversation} /> : workChatTabsNode || <div className="min-w-0 flex-1" />}
-              toolbar={<><WorkWorkspaceToolbar tabId={tabId ?? undefined} onOpenChat={openChatPane} projectId={selected.id} sessionId={activeSessionId || ''} workspacePath={selected.workspacePath} view={workspaceView} onViewChange={selectWorkspaceView} enabledPanels={workspacePanels} readOnly={isWorkSessionRun(selected)} showShell={showShell} showActivityMonitor={!showProviders && !showSchedulesOverview && !adminPage} /></>}
+              toolbar={<><WorkWorkspaceToolbar tabId={tabId ?? undefined} onOpenChat={openChatPane} projectId={selected.id} sessionId={activeSessionId || ''} workspacePath={selected.workspacePath} view={workspaceView} onViewChange={selectWorkspaceView} enabledPanels={workspacePanels} readOnly={isWorkSessionRun(selected)} showShell={showShell} showActivityMonitor={!showProviders && !showSchedulesOverview && !adminPage} accessPageOpen={accessPageOpen} /></>}
               chatProps={{ 'data-tour': 'crew-chat' } as React.HTMLAttributes<HTMLElement>}
               workspaceProps={{ 'data-tour': 'crew-workspace', 'data-ui-workspace': selected.workspacePath, 'data-ui-view': workPresentationView(workspaceView) } as React.HTMLAttributes<HTMLElement>}
               chat={mobileCompanionActive ? (
@@ -2251,6 +2255,7 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
                         onOpenChat={openChatPane}
                         view={workspaceView}
                         onViewChange={selectWorkspaceView}
+                        onAccessPageChange={setAccessPageOpen}
                         enabledPanels={workspacePanels}
                         shared={sharedWorkspaceOwner}
                         showShell={showShell}

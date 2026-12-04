@@ -2,11 +2,16 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/gorilla/mux"
 )
 
 // Protects #5143 third chat level (Summaries only) and Daily team digest job:
@@ -486,5 +491,70 @@ func TestTeamDigestCustomInstructions(t *testing.T) {
 		if !strings.Contains(p, "Focus on customer blockers and release risks.") || !strings.Contains(p, "[truncated at 4 KB") {
 			t.Fatalf("%s prompt missing custom instructions body or truncation note", name)
 		}
+	}
+}
+
+// #5666: Daily team digest can be scheduled on a member's Mac when a Team has no online project (while explicit
+// where="online" still refuses with a clear hint, and invalid where returns 400).
+func TestCrewTeamDigestScheduleSupportsMacAndOnlineModes(t *testing.T) {
+	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
+	t.Setenv("MULTI_USER_MODE", "true")
+	withMemoryUserDirectory(t, `{"users":[
+		{"id":"owner-1","username":"Maya","role":"creator","products":["work"]},
+		{"id":"member-1","username":"Liam","role":"creator","products":["work"]}
+	]}`)
+	project := "team-mac-digest-test"
+	if err := defaultProjectOwners().Register(projectOwnerRecord{Product: "work", Folder: project, OwnerID: "owner-1", ProjectID: project}); err != nil {
+		t.Fatal(err)
+	}
+	team := crewTeam{
+		On:        true,
+		ProjectID: project,
+		Name:      "Acme Product",
+		OwnerID:   "owner-1",
+		People:    []crewTeamPerson{{UserID: "member-1"}},
+	}
+	if err := writeCrewTeam(team); err != nil {
+		t.Fatal(err)
+	}
+	api := &StreamingAPI{}
+	claims := &UserClaims{UserID: "owner-1", Username: "Maya"}
+
+	putConfig := func(body string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPut, "/api/crew-teams/"+project+"/digest/config", strings.NewReader(body))
+		req = mux.SetURLVars(req.WithContext(context.WithValue(req.Context(), UserContextKey, claims)), map[string]string{"project": project})
+		w := httptest.NewRecorder()
+		api.handleCrewTeamDigestConfig(w, req)
+		return w
+	}
+
+	// 1. Scheduling on Mac works even without an online project and records Mac ownership on the Team.
+	w := putConfig(`{"enabled":true,"cadence":"weekdays","time":"09:00","timezone":"UTC","where":"mac"}`)
+	if w.Code != http.StatusOK {
+		t.Fatalf("mac schedule expected 200, got %d: %s", w.Code, w.Body.String())
+	}
+	var saved crewTeamDigestConfig
+	if err := json.Unmarshal(w.Body.Bytes(), &saved); err != nil {
+		t.Fatal(err)
+	}
+	if !saved.Enabled || saved.ScheduleMode != "mac" || saved.RunnerUserID != "owner-1" || saved.RunnerPerson == "" {
+		t.Fatalf("unexpected saved mac digest config: %+v", saved)
+	}
+	placement := crewTeamDigestPlacementOf(team, nil, saved)
+	if placement.Where != "owner_mac" || placement.HasOnlineProject || !strings.Contains(placement.WhereLine, "Scheduled on") {
+		t.Fatalf("unexpected mac placement: %+v", placement)
+	}
+
+	// 2. Explicit where="online" without an online project refuses with 409 and explains This Mac.
+	wOnline := putConfig(`{"enabled":true,"where":"online"}`)
+	if wOnline.Code != http.StatusConflict || !strings.Contains(wOnline.Body.String(), "This Mac") {
+		t.Fatalf("online without project expected 409 mentioning This Mac, got %d: %s", wOnline.Code, wOnline.Body.String())
+	}
+
+	// 3. Invalid where returns 400.
+	wBad := putConfig(`{"enabled":true,"where":"cloud9"}`)
+	if wBad.Code != http.StatusBadRequest {
+		t.Fatalf("invalid where expected 400, got %d: %s", wBad.Code, wBad.Body.String())
 	}
 }

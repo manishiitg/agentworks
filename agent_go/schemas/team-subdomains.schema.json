@@ -827,6 +827,9 @@
         "last_run_turns": {
           "type": "integer"
         },
+        "runner_person": {
+          "type": "string"
+        },
         "runner_project": {
           "type": "string"
         },
@@ -834,6 +837,9 @@
           "type": "string"
         },
         "schedule_job_id": {
+          "type": "string"
+        },
+        "schedule_mode": {
           "type": "string"
         },
         "time": {
@@ -936,6 +942,9 @@
     "TeamDigestPlacement": {
       "additionalProperties": false,
       "properties": {
+        "has_online_project": {
+          "type": "boolean"
+        },
         "no_online_note": {
           "type": "string"
         },
@@ -952,6 +961,12 @@
           "type": "string"
         },
         "runner_name": {
+          "type": "string"
+        },
+        "runner_person": {
+          "type": "string"
+        },
+        "runner_user_id": {
           "type": "string"
         },
         "where": {

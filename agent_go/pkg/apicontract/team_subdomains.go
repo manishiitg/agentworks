@@ -256,7 +256,9 @@ type TeamDigestConfig struct {
 	Timezone           string            `json:"timezone"`
 	CronExpression     string            `json:"cron_expression"`
 	RunnerUserID       string            `json:"runner_user_id,omitempty"`
+	RunnerPerson       string            `json:"runner_person,omitempty"`
 	RunnerProject      string            `json:"runner_project,omitempty"`
+	ScheduleMode       string            `json:"schedule_mode,omitempty"` // "online" | "mac"
 	ScheduleJobID      string            `json:"schedule_job_id,omitempty"`
 	LastRunAt          string            `json:"last_run_at,omitempty"`
 	LastRunDate        string            `json:"last_run_date,omitempty"`
@@ -277,6 +279,7 @@ type TeamDigestConfig struct {
 
 type TeamDigestPlacement struct {
 	Where             string `json:"where"` // "online_project" | "owner_mac"
+	HasOnlineProject  bool   `json:"has_online_project,omitempty"`
 	OnlineProjectID   string `json:"online_project_id,omitempty"`
 	OnlineProjectName string `json:"online_project_name,omitempty"`
 	WhereLine         string `json:"where_line"`
@@ -284,6 +287,8 @@ type TeamDigestPlacement struct {
 	NoOnlineNote      string `json:"no_online_note,omitempty"`
 	RunnerAddress     string `json:"runner_address,omitempty"`
 	RunnerName        string `json:"runner_name,omitempty"`
+	RunnerPerson      string `json:"runner_person,omitempty"`
+	RunnerUserID      string `json:"runner_user_id,omitempty"`
 }
 
 type TeamDigestCounts struct {

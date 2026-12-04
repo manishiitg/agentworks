@@ -12,6 +12,8 @@ import { Suspense, lazy, memo, useCallback, useEffect, useMemo, useState } from 
 import { DashboardCreateDraftButton } from '../../components/workflow/DashboardEmptyState'
 import { TooltipProvider } from '../../components/ui/tooltip'
 import { TeamMonitor } from '../../components/workspace/TeamMonitor'
+import { openCrewAccess } from './MacSharedAgents'
+import { useTeamTab } from './teamApi'
 import { setWorkspaceViewTarget, useWorkspaceViewTarget } from '../../hooks/useWorkspaceViewTarget'
 import { useRegisterPanelSwitcher } from '../../stores/usePanelSwitcherStore'
 import api, { agentApi } from '../../services/api'
@@ -65,12 +67,16 @@ function sendWorkProjectPaneMessage(projectId: string, message: string, profileI
 
 // Panel lists live in products/productPanels.ts with every other product's panels.
 
-export const WorkWorkspaceToolbar = memo(function WorkWorkspaceToolbar({ projectId = '', workspacePath, onViewChange, enabledPanels, readOnly, showShell = false, showActivityMonitor = true }: { sessionId?: string; projectId?: string; tabId?: string; onOpenChat?: () => void; workspacePath: string; view: WorkWorkspaceView; onViewChange: (view: WorkWorkspaceView) => void; enabledPanels?: Set<string>; readOnly?: boolean; showShell?: boolean; showActivityMonitor?: boolean }) {
+export const WorkWorkspaceToolbar = memo(function WorkWorkspaceToolbar({ projectId = '', workspacePath, view, onViewChange, enabledPanels, readOnly, showShell = false, showActivityMonitor = true, accessPageOpen = false }: { sessionId?: string; projectId?: string; tabId?: string; onOpenChat?: () => void; workspacePath: string; view: WorkWorkspaceView; onViewChange: (view: WorkWorkspaceView) => void; enabledPanels?: Set<string>; readOnly?: boolean; showShell?: boolean; showActivityMonitor?: boolean; accessPageOpen?: boolean }) {
   // Both legacy origins use the merged Crew suggestion feature.
   const product = useProjectProduct()
   const incomingEmail = useAgentInboxEnabled()
   const user = useAuthStore(state => state.user)
   const server = useWorkspaceConnectionStore(state => state.activeWorkspaceId)
+  const team = useTeamTab(!readOnly && projectId ? projectId : undefined)
+  const teamOn = Boolean(team.view?.team.on)
+  const teamWorking = (team.view?.reachable || []).filter(row => row.activity === 'running' || row.activity === 'waiting').length
+  const teamHubActive = view === 'mcp' && accessPageOpen
   const inventory = workWorkspacePanels({ profileId: product.profileId, readOnly: Boolean(readOnly), showShell, enabledPanels })
   const admitted = [...inventory.views, ...inventory.ops, ...inventory.setup]
   const menuItems = crewProjectMenuItems({ panels: admitted, allowedProducts: user?.allowed_products, enabledPanels, incomingEmail, projectId })
@@ -94,6 +100,30 @@ export const WorkWorkspaceToolbar = memo(function WorkWorkspaceToolbar({ project
   })
 
   return <div data-tour="work-tools" className="order-last ml-auto flex shrink-0 items-center gap-1">
+    {teamOn && !readOnly && (
+      <button
+        type="button"
+        aria-pressed={teamHubActive}
+        title={teamHubActive ? 'Back to project menu' : `Open ${team.view?.team.name || 'Team'} Hub`}
+        onClick={() => {
+          if (teamHubActive) onViewChange('context')
+          else openCrewAccess(projectId, '', 'team', 'today')
+        }}
+        className={`inline-flex h-7 items-center gap-1.5 rounded-md border px-2 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+          teamHubActive
+            ? 'border-foreground/30 bg-muted text-foreground'
+            : 'border-border bg-background text-muted-foreground hover:bg-muted hover:text-foreground'
+        }`}
+      >
+        <span className={`h-1.5 w-1.5 rounded-full ${teamWorking > 0 ? 'bg-emerald-500' : 'bg-muted-foreground/50'}`} aria-hidden="true" />
+        <span>Team</span>
+        {teamWorking > 0 && (
+          <span className="rounded-full bg-emerald-500/15 px-1.5 py-0.5 text-[10px] leading-none text-emerald-700 dark:text-emerald-400">
+            {teamWorking}
+          </span>
+        )}
+      </button>
+    )}
     <TooltipProvider delayDuration={150}>
       {showActivityMonitor && <TeamMonitor />}
     </TooltipProvider>
@@ -233,7 +263,7 @@ function WorkHistoryPane({
   /></div>
 }
 
-export const WorkWorkspacePane = memo(function WorkWorkspacePane({ workspacePath, filesPath, filesName, projectId, projectTitle, tabId, view, enabledPanels, projectLLMConfig, selectedGlobalSecrets, onViewChange, nativeAgentTools, onNativeAgentToolsChange, developerTools, onDeveloperToolsChange, onAppsSaved, onSelectedServersChange, onSelectedSkillsChange, onSelectedGlobalSecretsChange, onUpdateIdentity, onDeleteRequest, shared, onOpenChat, showShell = false }: { showShell?: boolean; workspacePath: string; filesPath?: string; filesName?: string; projectId: string; projectTitle: string; tabId: string; view: WorkWorkspaceView; enabledPanels?: Set<string>; projectLLMConfig?: PresetLLMConfig; selectedGlobalSecrets: string[]; onViewChange: (view: WorkWorkspaceView) => void; nativeAgentTools?: boolean; onNativeAgentToolsChange?: (enabled: boolean) => Promise<unknown>; developerTools?: DeveloperToolsState; onDeveloperToolsChange?: (mode: DeveloperToolsMode) => Promise<unknown>; onAppsSaved?: () => void; onSelectedServersChange: (servers: string[]) => Promise<unknown>; onSelectedSkillsChange: (skills: string[]) => Promise<unknown>; onSelectedGlobalSecretsChange: (secrets: string[]) => Promise<unknown>; onUpdateIdentity: (patch: ProductIdentityPatch) => Promise<unknown>; onDeleteRequest: () => void; onOpenChat?: () => void; shared?: { ownerId: string; ownerUsername?: string } }) {
+export const WorkWorkspacePane = memo(function WorkWorkspacePane({ workspacePath, filesPath, filesName, projectId, projectTitle, tabId, view, enabledPanels, projectLLMConfig, selectedGlobalSecrets, onViewChange, onAccessPageChange, nativeAgentTools, onNativeAgentToolsChange, developerTools, onDeveloperToolsChange, onAppsSaved, onSelectedServersChange, onSelectedSkillsChange, onSelectedGlobalSecretsChange, onUpdateIdentity, onDeleteRequest, shared, onOpenChat, showShell = false }: { showShell?: boolean; workspacePath: string; filesPath?: string; filesName?: string; projectId: string; projectTitle: string; tabId: string; view: WorkWorkspaceView; enabledPanels?: Set<string>; projectLLMConfig?: PresetLLMConfig; selectedGlobalSecrets: string[]; onViewChange: (view: WorkWorkspaceView) => void; onAccessPageChange?: (open: boolean) => void; nativeAgentTools?: boolean; onNativeAgentToolsChange?: (enabled: boolean) => Promise<unknown>; developerTools?: DeveloperToolsState; onDeveloperToolsChange?: (mode: DeveloperToolsMode) => Promise<unknown>; onAppsSaved?: () => void; onSelectedServersChange: (servers: string[]) => Promise<unknown>; onSelectedSkillsChange: (skills: string[]) => Promise<unknown>; onSelectedGlobalSecretsChange: (secrets: string[]) => Promise<unknown>; onUpdateIdentity: (patch: ProductIdentityPatch) => Promise<unknown>; onDeleteRequest: () => void; onOpenChat?: () => void; shared?: { ownerId: string; ownerUsername?: string } }) {
   const readOnly = Boolean(shared)
   const accountKey = useAuthStore(state => `${state.user?.id || ''}:${state.user?.can_edit}`)
   const serverKey = useWorkspaceConnectionStore(state => state.activeWorkspaceId)
@@ -265,6 +295,10 @@ export const WorkWorkspacePane = memo(function WorkWorkspacePane({ workspacePath
     [readOnly, projectId, workspacePath, product.profileId],
   )
   const [accessPage, setAccessPage] = useState(false)
+  useEffect(() => {
+    onAccessPageChange?.(view === 'mcp' && accessPage)
+    return () => onAccessPageChange?.(false)
+  }, [view, accessPage, onAccessPageChange])
   // These pages draw their own back arrow beside their tabs, like Share, so the pane's title row is hidden (owner, 8 Nov).
   const ownHeaderView = view === 'workflow' || (view === 'schedules' && product.profileId === 'work')
   const [openLocalFilesSettings, setOpenLocalFilesSettings] = useState(false)

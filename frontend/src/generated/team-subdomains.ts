@@ -264,9 +264,11 @@ export interface TeamDigestConfig {
   last_run_error?: string;
   last_run_status?: string;
   last_run_turns?: number;
+  runner_person?: string;
   runner_project?: string;
   runner_user_id?: string;
   schedule_job_id?: string;
+  schedule_mode?: string;
   time: string;
   timezone: string;
   updated_at?: string;
@@ -293,12 +295,15 @@ export interface TeamDigestInstructionsFile {
   truncated?: boolean;
 }
 export interface TeamDigestPlacement {
+  has_online_project?: boolean;
   no_online_note?: string;
   online_project_id?: string;
   online_project_name?: string;
   paid_by: string;
   runner_address?: string;
   runner_name?: string;
+  runner_person?: string;
+  runner_user_id?: string;
   where: string;
   where_line: string;
 }

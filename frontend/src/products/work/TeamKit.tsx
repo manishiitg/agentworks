@@ -217,7 +217,7 @@ export function TeamKit({ target, projectId, list, refreshKey, folder }: { targe
         <h4 className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">{section.title} <span className="font-normal normal-case tracking-normal">· {section.line}</span></h4>
         <ul className="space-y-1.5">
           {rows.map(item => <KitRow key={item.id} item={item} names={names} target={target} projectId={projectId} onChanged={setLine} />)}
-          {showDigest && <TeamDigestKit target={target} refreshKey={refreshKey} />}
+          {showDigest && <TeamDigestKit target={target} projectId={projectId} refreshKey={refreshKey} />}
         </ul>
       </section>
     })}

@@ -716,3 +716,93 @@ export async function changeTeamWay(target: TeamTarget, change: { op: 'add' | 'r
   changed()
   return view
 }
+
+export type TeamDigestScheduleWhere = 'online' | 'mac'
+
+/** Saves Daily team digest schedule settings. On a paired Mac project this routes through the local Mac backend so both
+ * the Team server config and this Mac project's local schedule stay in sync. */
+export async function saveTeamDigestSchedule(
+  target: TeamTarget,
+  localProjectId: string,
+  body: {
+    enabled?: boolean
+    cadence?: TeamDigestCadence
+    time?: string
+    timezone?: string
+    where?: TeamDigestScheduleWhere
+    team_name?: string
+  },
+): Promise<TeamDigestConfig> {
+  let saved: TeamDigestConfig
+  if (isLocalDeployment() && target.connection && localProjectId) {
+    const res = await api.put<TeamDigestConfig>(
+      `/api/crew-teams/${encodeURIComponent(localProjectId)}/mac-digest-schedule`,
+      body,
+      { skipSessionContext: true },
+    )
+    saved = res.data
+  } else {
+    saved = await teamRequest<TeamDigestConfig>(target, '/digest/config', 'PUT', body)
+  }
+  changed()
+  return saved
+}
+
+export interface TeamSearchHitLine {
+  date?: string
+  path?: string
+  line?: string
+  text?: string
+  person?: string
+  agent_name?: string
+  chat_share?: string
+  at?: string
+  asked?: string
+  reply?: string
+  turn?: number
+}
+
+export interface TeamSearchTeamSection {
+  project_id: string
+  team_name: string
+  digests?: TeamSearchHitLine[]
+  knowledge?: TeamSearchHitLine[]
+  chats?: TeamSearchHitLine[]
+  live?: { person?: string; agent_name?: string; activity?: string; branch?: string; pr_title?: string }[]
+  total_matches?: number
+}
+
+export interface TeamSearchResult {
+  project_id: string
+  team_name?: string
+  mode: string
+  query?: string
+  since?: string
+  teams_checked?: number
+  active_teams?: TeamSearchTeamSection[]
+  quiet_teams?: string[]
+  digests?: TeamSearchHitLine[]
+  knowledge?: TeamSearchHitLine[]
+  chats?: TeamSearchHitLine[]
+  live?: { person?: string; agent_name?: string; activity?: string; branch?: string; pr_title?: string }[]
+  privacy_notice?: string
+  truncated?: boolean
+  total_matches?: number
+}
+
+/** Fast read-only Team search across one Team or all Teams (project="all"). */
+export function teamSearch(
+  target: TeamTarget,
+  params: { project?: string; query?: string; person?: string; since?: string; regex?: boolean } = {},
+): Promise<TeamSearchResult> {
+  const qs = new URLSearchParams()
+  if (params.query) qs.set('query', params.query)
+  if (params.person) qs.set('person', params.person)
+  if (params.since) qs.set('since', params.since)
+  if (params.regex) qs.set('regex', 'true')
+  const suffix = qs.toString() ? `/search?${qs.toString()}` : '/search'
+  const effectiveTarget: TeamTarget = params.project
+    ? { project: params.project, connection: target.connection }
+    : target
+  return teamRequest<TeamSearchResult>(effectiveTarget, suffix)
+}
