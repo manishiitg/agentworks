@@ -36,3 +36,20 @@ func TestLocalAccountForServerOnlyOwnAccounts(t *testing.T) {
 		}
 	}
 }
+
+func TestApplyAddOnServerAuthMethod(t *testing.T) {
+	keyAccount := desktopAccountToCopy{Provider: "agy-cli", Name: "Antigravity (from my Mac)", AuthMethod: "api_key", Credential: "secret-key"}
+	got, err := applyAddOnServerAuthMethod(keyAccount, "cli_login")
+	if err != nil {
+		t.Fatalf("cli_login override failed: %v", err)
+	}
+	if got.AuthMethod != "cli_login" || got.Credential != "" {
+		t.Fatalf("cli_login override must strip credential, got auth=%q cred=%q", got.AuthMethod, got.Credential)
+	}
+	if _, err := applyAddOnServerAuthMethod(desktopAccountToCopy{Provider: "pi-cli", AuthMethod: "api_key", Credential: "k"}, "cli_login"); err == nil {
+		t.Fatalf("expected pi-cli cli_login override to be refused")
+	}
+	if _, err := applyAddOnServerAuthMethod(keyAccount, "api_key"); err == nil {
+		t.Fatalf("expected unsupported auth_method to be refused")
+	}
+}
