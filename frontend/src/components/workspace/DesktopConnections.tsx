@@ -220,6 +220,10 @@ function ProjectMenu({ children, top, projects, directory }: ProjectMenuProps & 
         requestSidebarProjectAction(project.id, kind, () => open(project))
       } else if (kind === 'new') {
         window.dispatchEvent(new CustomEvent('crew-new-agent', { detail: { projectId: project.id } }))
+      } else if (kind === 'settings') {
+        window.dispatchEvent(new CustomEvent('crew-project-settings', { detail: { projectId: project.id } }))
+      } else if (kind === 'delete') {
+        window.dispatchEvent(new CustomEvent('crew-project-delete', { detail: { projectId: project.id } }))
       } else {
         window.dispatchEvent(new CustomEvent('crew-agent-import', { detail: { projectId: project.id, kind } }))
       }
@@ -237,6 +241,8 @@ function ProjectMenu({ children, top, projects, directory }: ProjectMenuProps & 
       onNewAgent={(currentCrew ? canAddAgent : openForAction) ? fromCrew('new') : undefined}
       onImportLocalChat={(currentCrew ? canImportChat : openForAction && localMode && project.owned_by_caller !== false) ? fromCrew('chat') : undefined}
       onDiscoverSkills={(currentCrew ? canDiscoverSkills : openForAction) ? fromCrew('skills') : undefined}
+      onSettings={(here && crew && project.mode === 'builder') ? fromCrew('settings') : undefined}
+      onDeleteProject={(here && crew && project.mode === 'builder' && project.owned_by_caller !== false && !(!desktop && where === 'mac')) ? fromCrew('delete') : undefined}
       onRemoveOnlineCopy={!desktop && crew && where === 'mac' && project.owned_by_caller !== false ? () => removeOnlineCopy(project) : undefined}
       stateLine={where === 'mac' ? macCrewStateText(crewState) : undefined} offline={(where === 'mac' && mac?.online === false) || unreachable(connection)} onMac={where === 'mac' ? (mac?.online ? 'on' : 'off') : undefined}
       onOpen={() => {

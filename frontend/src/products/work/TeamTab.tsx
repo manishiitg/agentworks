@@ -162,7 +162,7 @@ export function TeamTab({ projectId, goOnline, onBack, agents }: { projectId: st
   if (view.new_team && !noTeam) return <TeamWizard target={target} onNo={() => setNoTeam(true)} offset={settling ? 1 : 0} />
   return <div>
     {/* Pinned flat underline tab bar (#5570): flush at top-0 of the scroll pane with solid background so scrolled cards never peek above or bleed through. */}
-    {team.on && <div className="sticky top-0 z-20 flex items-center gap-1 border-b border-border bg-background px-3">
+    {team.on && <div className="sticky top-0 z-20 flex items-center gap-1 bg-background px-3">
       {back}
       <div role="tablist" aria-label="Team" className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto">
         {tabs.map(tab => <button key={tab} type="button" role="tab"

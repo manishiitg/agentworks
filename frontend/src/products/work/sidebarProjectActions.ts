@@ -3,7 +3,7 @@ import { captureChatIdentity, isChatIdentityCurrent } from '../../utils/chatIden
 import { getRawActiveWorkspaceId } from '../../utils/desktopConnection'
 import { currentProductRoute } from '../../utils/productRoutes'
 
-export type SidebarProjectAction = 'new' | 'chat' | 'skills'
+export type SidebarProjectAction = 'new' | 'chat' | 'skills' | 'settings' | 'delete'
 type Request = {
   projectId: string
   action: SidebarProjectAction
