@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react'
 import { ArrowLeft, ChevronRight, List, Search, type LucideIcon } from 'lucide-react'
 import { TID } from '../../testids'
-export function WorkspaceContextCard({ children, title, summary, subtle = false, onFullMenu, onBack, footerContent, endContent, toolsAtTop = false }: { children: ReactNode; title?: string; summary?: string; subtle?: boolean; onFullMenu?: () => void; onBack?: () => void; footerContent?: ReactNode; endContent?: ReactNode; toolsAtTop?: boolean }) {
+export function WorkspaceContextCard({ children, title, summary, onFullMenu, onBack, footerContent, endContent, toolsAtTop = false }: { children: ReactNode; title?: string; summary?: string; subtle?: boolean; onFullMenu?: () => void; onBack?: () => void; footerContent?: ReactNode; endContent?: ReactNode; toolsAtTop?: boolean }) {
   const toolsSearch = (
     <button
       type="button"
@@ -18,17 +18,21 @@ export function WorkspaceContextCard({ children, title, summary, subtle = false,
     </button>
   )
   return (
-    <div className="flex h-full min-h-0 flex-col py-3 pl-1.5 pr-3 sm:py-3.5 sm:pl-2 sm:pr-3.5">
+    <div className="flex h-full min-h-0 flex-col">
       <aside
         aria-label="Workspace context"
         data-testid={TID.CONTEXT_PANEL}
         data-state="open"
-        data-theme-surface="panel"
         data-workspace-context-card
-        className={`flex max-h-full min-h-0 flex-col gap-2 overflow-hidden rounded-2xl border border-border p-3 shadow-sm bg-surface-panel text-card-foreground ${subtle ? 'shadow-none' : ''}`}
+        className="flex h-full min-h-0 flex-col gap-2 overflow-hidden bg-background px-3 py-3 text-foreground"
       >
-        {(title || summary) && <header className="shrink-0 border-b border-border pb-2.5">
-          {title && <h2 className="text-sm font-semibold text-foreground">{onBack ? <button type="button" aria-label="Back to workspace" title="Back to workspace" onClick={onBack} className="inline-flex min-h-8 items-center gap-2 rounded hover:text-foreground/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"><ArrowLeft aria-hidden="true" className="h-3.5 w-3.5"/>{title}</button> : title}</h2>}
+        {(title || summary) && <header className="shrink-0 pb-1">
+          {title && (
+            <div className="flex items-center gap-1.5">
+              {onBack && <button type="button" aria-label="Back to workspace" title="Back to workspace" onClick={onBack} className="-ml-1.5 grid h-8 w-8 shrink-0 place-items-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"><ArrowLeft aria-hidden="true" className="h-4 w-4"/></button>}
+              <h2 className="truncate text-sm font-semibold text-foreground">{title}</h2>
+            </div>
+          )}
           {summary && <p className="mt-1 text-[11px] leading-4 text-muted-foreground">{summary}</p>}
         </header>}
         {toolsAtTop && <div className="flex shrink-0">{toolsSearch}</div>}
@@ -36,11 +40,11 @@ export function WorkspaceContextCard({ children, title, summary, subtle = false,
           {children}
           {/* Team groups belong to the scrollable body, not a shrink-0 footer
               that can grow past the panel and clip its final rows. */}
-          {footerContent && <div className="mt-1.5 border-t border-border pt-2">{footerContent}</div>}
+          {footerContent && <div className="mt-1.5 border-t border-border/50 pt-2">{footerContent}</div>}
           {/* The very last thing in the body, under the Team and Artifacts rows (owner, 22 Nov: Context at the full end). */}
-          {endContent && <div className="mt-1.5 border-t border-border pt-2">{endContent}</div>}
+          {endContent && <div className="mt-1.5 border-t border-border/50 pt-2">{endContent}</div>}
         </div>
-        {!toolsAtTop && <footer className="shrink-0 border-t border-border pt-2">
+        {!toolsAtTop && <footer className="shrink-0 border-t border-border/50 pt-2">
           <div className="flex items-center gap-3">
             {toolsSearch}
             {onFullMenu && <button type="button" data-testid={TID.CONTEXT_FULL_MENU} aria-label="Full menu" onClick={onFullMenu} className="flex min-h-8 shrink-0 items-center gap-1.5 rounded px-1 text-xs text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
@@ -75,7 +79,7 @@ export function WorkspaceContextSection({
 /** Secondary destinations remain reachable without crowding everyday work. */
 export function WorkspaceContextGroup({ title, collapsed = false, defaultOpen = false, count, children }: { title: string; collapsed?: boolean; defaultOpen?: boolean; count?: number; children: ReactNode }) {
   if (!collapsed) return <WorkspaceContextSection title={title}>{children}</WorkspaceContextSection>
-  return <details open={defaultOpen || undefined} className="group/ops border-t border-border pt-2 first:border-t-0 first:pt-0">
+  return <details open={defaultOpen || undefined} className="group/ops border-t border-border/50 pt-2 first:border-t-0 first:pt-0">
     <summary className="flex cursor-pointer list-none items-center gap-1.5 py-1 text-[11px] font-medium text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring [&::-webkit-details-marker]:hidden">
       <ChevronRight aria-hidden="true" className="h-3 w-3 transition-transform group-open/ops:rotate-90" />{title}
       {count !== undefined && <span className="font-normal tabular-nums opacity-75">{count}</span>}
@@ -109,7 +113,7 @@ export function WorkspaceContextRow({
       onClick={onClick}
       title={hint}
       aria-current={active ? 'page' : undefined}
-      className={`flex w-full items-center gap-2 rounded-md px-1.5 min-h-7 py-1 text-left text-xs ${attention ? 'bg-amber-500/10 text-amber-500' : active ? 'bg-background/50 text-foreground' : 'text-foreground/85'} hover:bg-background/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring`}
+      className={`flex w-full items-center gap-2 rounded-md px-1.5 min-h-7 py-1 text-left text-xs ${attention ? 'bg-amber-500/10 text-amber-500' : active ? 'bg-muted text-foreground' : 'text-foreground/85'} hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring`}
     >
       <Icon className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
       <span className={detail ? 'shrink-0' : 'min-w-0 flex-1 truncate'}>{children}</span>
