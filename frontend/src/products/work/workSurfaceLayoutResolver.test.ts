@@ -50,9 +50,14 @@ describe('resolveWorkSurfaceLayout', () => {
     expect(clampCodeSplitRatio(0.75, 600)).toBeCloseTo(0.6, 5)
   })
 
-  it('defaults the expanded Team Hub to 75% width (25% chat) so Today has room for two columns (#5682)', () => {
-    expect(DEFAULT_TEAM_HUB_SPLIT_RATIO).toBe(0.25)
-    const hub = resolveWorkSurfaceLayout({ chatOpen: true, panelOpen: true, splitRatio: DEFAULT_TEAM_HUB_SPLIT_RATIO, compactSidePane: false })
-    expect((hub.gridStyle as Record<string, string>)['--work-split-columns']).toBe('minmax(240px, 0.25fr) minmax(240px, 0.75fr)')
+  it('supports full-width Team Hub by default and 40/60 side-by-side split when chat is reopened (#5684)', () => {
+    const full = resolveWorkSurfaceLayout({ chatOpen: false, panelOpen: true, splitRatio: DEFAULT_TEAM_HUB_SPLIT_RATIO, compactSidePane: false })
+    expect(full.showChat).toBe(false)
+    expect(full.showPanel).toBe(true)
+    expect(full.panelClassName).toContain('col-start-1')
+
+    expect(DEFAULT_TEAM_HUB_SPLIT_RATIO).toBe(0.4)
+    const split = resolveWorkSurfaceLayout({ chatOpen: true, panelOpen: true, splitRatio: DEFAULT_TEAM_HUB_SPLIT_RATIO, compactSidePane: false })
+    expect((split.gridStyle as Record<string, string>)['--work-split-columns']).toBe('minmax(240px, 0.4fr) minmax(240px, 0.6fr)')
   })
 })
