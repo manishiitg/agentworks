@@ -1,13 +1,11 @@
 import { FolderSync } from 'lucide-react'
 import { useLocalSync } from './teamLocalSync'
-import { openCrewAccess } from './MacSharedAgents'
+import { openCrewAccess, openCrewFilesFolder } from './MacSharedAgents'
 import type { TeamTabSync, TeamTarget } from './teamApi'
 
-/** The Team folder's one sync row in the right panel's Team section: "Team files" with one status word on the right
- * (Synced, Syncing 40%, Needs a look, Stopped) and "Changed by <name> · <when>" under it. The server writes every word:
- * this Mac's own copy in the Mac app, the server's state on the website; the full line is the tooltip and Team › Sync.
- * Red = stopped, amber = needs a look, a bar while files move. The row opens Team › Sync. */
-export function TeamFilesRow({ projectId, target, sync, enabled }: { projectId: string; target?: TeamTarget; sync?: TeamTabSync; enabled: boolean }) {
+/** The Team folder's one row in the right panel's Team section: clicking "Team files" opens the shared folder in the
+ * normal Files browser (#5576); clicking the sync status on the right opens Team › Sync (or the whole row on sync error). */
+export function TeamFilesRow({ projectId, target, sync, enabled, folder }: { projectId: string; target?: TeamTarget; sync?: TeamTabSync; enabled: boolean; folder?: string }) {
   const onMac = !!target?.connection
   const local = useLocalSync(target, enabled && onMac)
   if (!enabled) return null
@@ -23,16 +21,20 @@ export function TeamFilesRow({ projectId, target, sync, enabled }: { projectId: 
   const changed = sync?.changed_by ? `Changed by ${sync.changed_by}${sync.changed_ago ? ` · ${sync.changed_ago}` : ''}` : ''
   const hint = [state?.line, changed].filter(Boolean).join('\n') || 'Checking…'
   const warn = !!state && (state.problem || state.attention || !!state.stale)
+  const openSync = () => openCrewAccess(projectId, '', 'team', 'sync')
+  const openFiles = () => (folder && !state?.problem ? openCrewFilesFolder(projectId, folder) : openSync())
   return <section aria-label="Team files">
-    <button type="button" onClick={() => openCrewAccess(projectId, '', 'team', 'sync')} title={hint} className="flex min-h-8 w-full min-w-0 items-center gap-2.5 rounded-md px-1 py-1.5 text-left text-xs text-foreground/85 hover:bg-background/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-      <span aria-hidden="true" className="relative inline-flex h-3.5 w-3.5 shrink-0">
-        <FolderSync className="h-3.5 w-3.5 text-muted-foreground" />
-        <span className={`absolute -bottom-0.5 -right-0.5 text-[7px] leading-none ${tone}`}>{state?.progress ? (state.progress.direction === 'upload' ? '↑' : '↓') : '●'}</span>
-      </span>
-      <span className="shrink-0">Team files</span>
-      <span role="status" className="min-w-0 flex-1 truncate text-right text-[10px] text-muted-foreground">
+    <div className="flex min-h-8 w-full min-w-0 items-center gap-1 rounded-md text-xs text-foreground/85">
+      <button type="button" onClick={openFiles} title={folder && !state?.problem ? `Open ${folder}/ in Files` : hint} className="flex min-h-8 min-w-0 flex-1 items-center gap-2.5 rounded-md px-1 py-1.5 text-left hover:bg-background/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+        <span aria-hidden="true" className="relative inline-flex h-3.5 w-3.5 shrink-0">
+          <FolderSync className="h-3.5 w-3.5 text-muted-foreground" />
+          <span className={`absolute -bottom-0.5 -right-0.5 text-[7px] leading-none ${tone}`}>{state?.progress ? (state.progress.direction === 'upload' ? '↑' : '↓') : '●'}</span>
+        </span>
+        <span className="truncate">Team files</span>
+      </button>
+      <button type="button" role="status" onClick={openSync} title={hint} className="max-w-[55%] shrink-0 truncate rounded-md px-1.5 py-1 text-right text-[10px] text-muted-foreground hover:bg-background/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
         {sync?.size && <>{sync.size} · </>}<span className={warn ? (state?.problem ? 'text-destructive' : 'text-amber-600 dark:text-amber-400') : state?.progress ? 'text-primary' : undefined}>{word}</span>
-      </span>
-    </button>
+      </button>
+    </div>
   </section>
 }

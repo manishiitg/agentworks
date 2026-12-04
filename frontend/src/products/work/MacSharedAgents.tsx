@@ -20,6 +20,10 @@ export function openCrewAccess(projectId: string, tab: string, section: CrewAcce
   pendingAccess = { projectId, tab, section, teamSection }
   window.dispatchEvent(new CustomEvent('agentworks:open-crew-access', { detail: { projectId, section, teamSection } }))
 }
+/** Opens a folder inside this project (for example the Team's shared `team/` folder) in the normal Files browser (#5576). */
+export function openCrewFilesFolder(projectId: string, folder?: string) {
+  window.dispatchEvent(new CustomEvent('agentworks:open-crew-folder', { detail: { projectId, folder } }))
+}
 /** Opens another person's own thread with one of this Mac's shared agents, for the owner to read. */
 export async function openCrewAskThread(projectId: string, ask: CrewAsk) {
   const store = useChatStore.getState()

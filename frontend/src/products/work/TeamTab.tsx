@@ -12,7 +12,7 @@ import { openAppPage } from '../../utils/appNavigation'
 import ModalPortal from '../../components/ui/ModalPortal'
 import { changeCrewPerson, crewPeople, saveTeam, switchTeam, teamChanged, teamError, teamFailure, teamFolders, teamRequest, useTeamTab, type CrewPeopleChange, type CrewPeopleLevelKey, type CrewPeoplePerson, type CrewPeoplePreview, type CrewPeopleView, type Team, type TeamFolderListing, type TeamTabAgent, type TeamTabPerson, type TeamTabView, type TeamTarget } from './teamApi'
 import { TeamSyncPanel } from './TeamSyncPanel'
-import { openCrewAccess, pendingCrewTeamSection, type CrewTeamSection } from './MacSharedAgents'
+import { openCrewAccess, openCrewFilesFolder, pendingCrewTeamSection, type CrewTeamSection } from './MacSharedAgents'
 import { CrewWhereRow } from './CrewWorksElsewhere'
 import { TeamWizard } from './TeamWizard'
 import { TeamKit } from './TeamKit'
@@ -188,7 +188,10 @@ export function TeamTab({ projectId, goOnline, onBack, agents }: { projectId: st
         {selected === 'people' && <><PeopleCard view={view} target={target} projectId={projectId} />{view.can_leave && <LeaveTeam target={target} confirm={view.leave_confirm} />}</>}
         {selected === 'agents' && <section aria-label="Agents" className="space-y-3">{agents}</section>}
         {selected === 'decisions' && <TeamDecisions target={target} projectId={projectId} />}
-        {selected === 'sync' && <><FolderLine view={view} target={target} projectId={projectId} />{team.on && <CrewWhereRow projectId={projectId} />}{team.folder_access ? <section aria-label="Sync" className={card}><div className="flex items-center gap-2"><h3 className="flex-1 font-semibold">Sync</h3><AskButton projectId={projectId} card="sync" /></div><TeamSyncPanel target={target} name={team.name} projectId={projectId} server={view.sync} /></section> : <p className="text-xs text-muted-foreground">Nothing to sync yet.</p>}</>}
+        {selected === 'sync' && (() => {
+          const sharedFolder = team.folder.folders?.find(item => !item.file)?.path
+          return <><FolderLine view={view} target={target} projectId={projectId} />{team.on && <CrewWhereRow projectId={projectId} />}{team.folder_access ? <section aria-label="Sync" className={card}><div className="flex items-center gap-2"><h3 className="flex-1 font-semibold">Sync</h3>{sharedFolder && <button type="button" onClick={() => openCrewFilesFolder(projectId, sharedFolder)} className="inline-flex shrink-0 items-center gap-1 rounded-full border border-border px-2.5 py-0.5 text-xs hover:bg-muted"><Folder className="h-3 w-3 text-amber-500" aria-hidden="true" />Open files</button>}<AskButton projectId={projectId} card="sync" /></div><TeamSyncPanel target={target} name={team.name} projectId={projectId} server={view.sync} /></section> : <p className="text-xs text-muted-foreground">Nothing to sync yet.</p>}</>
+        })()}
       </div>
     </div>
   </div>
@@ -457,22 +460,23 @@ function PeopleCard({ view, target, projectId }: { view: TeamTabView; target: Te
   </section>
 }
 
-function FolderRow({ folder, target, canRemove, saving, disabled, onRemove }: { folder: string; target: TeamTarget; canRemove: boolean; saving: boolean; disabled: boolean; onRemove: () => void }) {
+function FolderRow({ folder, projectId, target, canRemove, saving, disabled, onRemove }: { folder: string; projectId: string; target: TeamTarget; canRemove: boolean; saving: boolean; disabled: boolean; onRemove: () => void }) {
   const size = useFolderSize(target, `path=${encodeURIComponent(folder)}`)
   return <div className={`flex items-center gap-2 rounded-lg border border-border px-2 py-1.5 text-xs ${saving ? 'opacity-60' : ''}`}>
-    <Folder className="h-3.5 w-3.5 shrink-0 text-amber-500" /><span className="min-w-0 flex-1 truncate">{folder}/</span>
+    <button type="button" onClick={() => openCrewFilesFolder(projectId, folder)} title={`Open ${folder}/ in Files`} className="flex min-w-0 flex-1 items-center gap-2 text-left hover:text-primary">
+      <Folder className="h-3.5 w-3.5 shrink-0 text-amber-500" /><span className="min-w-0 flex-1 truncate">{folder}/</span>
+    </button>
     <span className="text-muted-foreground">{sizeLine(size)}</span>
     {canRemove && <Saving on={saving}><button type="button" disabled={disabled} aria-label={`Stop sharing ${folder}/`} title="Stop sharing this folder" onClick={onRemove} className="rounded p-1 hover:bg-muted"><X className="h-3 w-3" /></button></Saving>}
   </div>
 }
 
-/** "They work in: team/ · change" (owner, 9 Nov mock): the shared folders in one line; change opens the folder card. */
+/** "They work in: team/ · change" (owner, 9 Nov mock): the shared folders in one line; clicking a folder opens it in Files (#5576); change opens the folder card. */
 function FolderLine({ view, target, projectId }: { view: TeamTabView; target: TeamTarget; projectId: string }) {
   const [open, setOpen] = useState(false)
-  const { folder } = view.team
-  const where = (folder.folders || []).map(item => `${item.path}/`).join(', ') || 'no folder yet'
+  const folders = view.team.folder.folders || []
   return <div className="space-y-2">
-    <p className="px-1 text-xs text-muted-foreground">They work in: <span className="text-foreground">{where}</span> · <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="text-primary hover:underline">{open ? 'done' : 'change'}</button></p>
+    <p className="px-1 text-xs text-muted-foreground">They work in: {folders.length ? folders.map((item, i) => <span key={item.path}>{i > 0 && ', '}<button type="button" onClick={() => openCrewFilesFolder(projectId, item.path)} title={`Open ${item.path}/ in Files`} className="text-foreground underline decoration-border underline-offset-2 hover:text-primary hover:decoration-primary">{item.path}/</button></span>) : <span className="text-foreground">no folder yet</span>} · <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="text-primary hover:underline">{open ? 'done' : 'change'}</button></p>
     {open && <SharesCard view={view} target={target} projectId={projectId} />}
   </div>
 }
@@ -510,7 +514,7 @@ function SharesCard({ view, target, projectId }: { view: TeamTabView; target: Te
       <span className="text-xs text-muted-foreground">Shared folders</span>
     </div>
     <div className="space-y-1.5">
-      {folders.map(folder => <FolderRow key={folder} folder={folder} target={target} canRemove={view.can_remove_folder} saving={pending === `remove:${folder}`} disabled={Boolean(pending)}
+      {folders.map(folder => <FolderRow key={folder} folder={folder} projectId={projectId} target={target} canRemove={view.can_remove_folder} saving={pending === `remove:${folder}`} disabled={Boolean(pending)}
         onRemove={() => void save(`remove:${folder}`, { ...team, folder: { ...team.folder, folders: entries.filter(f => f.path !== folder) } })} />)}
       {!folders.length && <p className="text-xs text-muted-foreground">Add a folder to share with the Team.</p>}
       {view.can_add_folder && <button type="button" disabled={Boolean(pending)} title="Choose a folder of this project to share with the Team"

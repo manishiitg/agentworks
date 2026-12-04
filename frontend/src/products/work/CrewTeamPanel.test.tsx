@@ -13,7 +13,7 @@ vi.mock('../../stores/useAuthStore',()=>({useAuthStore:Object.assign((select:any
 vi.mock('../../stores/useWorkspaceConnectionStore',()=>({getWorkspaceScopedStorageKey:(key:string)=>key,useWorkspaceConnectionStore:Object.assign((select:any)=>select({activeWorkspaceId:'mac'}),{getState:()=>({activeWorkspaceId:'mac'})})}))
 vi.mock('./AgentSharingRow',()=>({teamAgentChatTab:vi.fn()}))
 vi.mock('../../utils/openAgentTab',()=>({openAgentTab:vi.fn()}))
-vi.mock('./MacSharedAgents',()=>({openCrewAccess:vi.fn()}))
+vi.mock('./MacSharedAgents',()=>({openCrewAccess:vi.fn(),openCrewFilesFolder:vi.fn()}))
 vi.mock('./terminalConversationSelection',()=>({openTerminalConversation:vi.fn(),closeTerminalConversation:vi.fn()}))
 vi.mock('./openTeammateAgent',()=>({openTeammateAgent:vi.fn()}))
 vi.mock('../../stores/useChatStore',()=>({useChatStore:Object.assign((select:any)=>select({chatTabs:{}}),{getState:()=>({chatTabs:{},addToast:vi.fn()})})}))
