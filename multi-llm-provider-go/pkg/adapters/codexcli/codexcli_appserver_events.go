@@ -54,6 +54,7 @@ func (c *CodexCLIAdapter) consumeAppTurn(ctx context.Context, s *codexAppSession
 	toolStarts := map[string]time.Time{}
 	streamed := map[string]bool{}
 	seenUserItems := map[string]bool{}
+	retryDetails := ""
 	blocksStarted := map[string]bool{}
 	blocksCompleted := map[string]bool{}
 	blockID := func(id string) string {
@@ -494,6 +495,22 @@ func (c *CodexCLIAdapter) consumeAppTurn(ctx context.Context, s *codexAppSession
 					}
 					emit(llmtypes.StreamChunk{Type: kind, Content: codexToolItemLabel(tool), ToolName: codexToolItemName(tool), ToolCallID: tool.ID, ToolArgs: codexToolItemArgs(tool), ToolResult: codexToolItemResult(tool), ToolDuration: duration, Metadata: metadata})
 				}
+			case "error":
+				// Retried request errors carry Codex's fuller reason
+				// (additionalDetails); the final failure often has only a status text.
+				var notice struct {
+					Error struct {
+						Message string `json:"message"`
+						Details string `json:"additionalDetails"`
+					} `json:"error"`
+				}
+				if json.Unmarshal(msg.Params, &notice) == nil {
+					if detail := strings.TrimSpace(notice.Error.Details); detail != "" {
+						retryDetails = detail
+					} else if detail := strings.TrimSpace(notice.Error.Message); detail != "" {
+						retryDetails = detail
+					}
+				}
 			case "turn/completed":
 				s.mu.Lock()
 				s.turnEnded = true
@@ -532,15 +549,17 @@ func (c *CodexCLIAdapter) consumeAppTurn(ctx context.Context, s *codexAppSession
 					}
 					return nil, context.Canceled
 				default:
-					message := "Codex turn failed"
+					failure := &CodexTurnError{Message: "Codex turn failed", Model: s.model, Version: r.version}
 					if event.Turn.Error != nil {
-						message = event.Turn.Error.Message
+						failure.Message = event.Turn.Error.Message
+						failure.Info, failure.Status = codexAppErrorInfo(event.Turn.Error.Info)
+						failure.Details = event.Turn.Error.Details
 					}
-					info := ""
-					if event.Turn.Error != nil {
-						info = codexAppErrorInfo(event.Turn.Error.Info)
+					if failure.Details == "" {
+						failure.Details = retryDetails
 					}
-					return nil, &CodexTurnError{Message: message, Info: info}
+					c.classifyCodexTurnError(ctx, r, s.owner, thread, turn, failure)
+					return nil, failure
 				}
 			}
 		}

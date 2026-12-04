@@ -901,6 +901,7 @@ type codexAppTurn struct {
 	Error  *struct {
 		Message string          `json:"message"`
 		Info    json.RawMessage `json:"codexErrorInfo"`
+		Details string          `json:"additionalDetails"`
 	} `json:"error"`
 }
 type codexAppUsage struct {
@@ -1250,21 +1251,30 @@ func codexCapacityRetryDelay(attempt int) time.Duration {
 	return delay
 }
 
-func codexAppErrorInfo(raw json.RawMessage) string {
-	var code string
+// codexAppErrorInfo reads codexErrorInfo: a plain code ("modelNotFound") or
+// an object variant ({"httpConnectionFailed":{"httpStatusCode":400}}).
+func codexAppErrorInfo(raw json.RawMessage) (code string, status int) {
 	if json.Unmarshal(raw, &code) == nil {
-		if code == "serverOverloaded" || code == codexErrorInfoServerOverloaded {
-			return codexErrorInfoServerOverloaded
+		if code == "serverOverloaded" {
+			code = codexErrorInfoServerOverloaded
 		}
-		return code
+		return code, 0
 	}
-	var object map[string]json.RawMessage
+	var object map[string]struct {
+		Status *int `json:"httpStatusCode"`
+	}
 	if json.Unmarshal(raw, &object) == nil {
-		if _, ok := object["serverOverloaded"]; ok {
-			return codexErrorInfoServerOverloaded
+		for key, value := range object {
+			code = key
+			if value.Status != nil {
+				status = *value.Status
+			}
+		}
+		if code == "serverOverloaded" {
+			code = codexErrorInfoServerOverloaded
 		}
 	}
-	return ""
+	return code, status
 }
 
 // errCodexStoppedUnseen: the turn was stopped before Codex recorded its prompt.
