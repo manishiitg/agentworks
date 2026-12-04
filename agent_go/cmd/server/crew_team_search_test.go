@@ -534,10 +534,12 @@ func TestCrewTeamSearchAllAcrossTeams(t *testing.T) {
 		t.Fatalf("non-member Team leaked in query mode: %s", qRec.Body.String())
 	}
 
-	// 5. Budget enforcement trims fairly across multiple active Teams without exceeding crewTeamSearchAllMaxBytes.
+	// 5. Budget enforcement trims fairly across multiple active Teams without exceeding crewTeamSearchAllMaxBytes,
+	//    and clears PrivacyNotice if every summaries_only hit is trimmed away (#5705).
 	big := crewTeamSearchAllReply{
-		ProjectID: "all",
-		Mode:      "browse",
+		ProjectID:     "all",
+		Mode:          "browse",
+		PrivacyNotice: crewTeamSearchSummariesPrivacyNotice,
 		ActiveTeams: []crewTeamSearchAllTeam{
 			{ProjectID: "t1", TeamName: "T1"},
 			{ProjectID: "t2", TeamName: "T2"},
@@ -548,8 +550,12 @@ func TestCrewTeamSearchAllAcrossTeams(t *testing.T) {
 		big.ActiveTeams[0].Chats = append(big.ActiveTeams[0].Chats, crewTeamSearchChatHit{Person: "asha", ChatShare: "whole_chat", Asked: chunk, Reply: chunk})
 		big.ActiveTeams[1].Chats = append(big.ActiveTeams[1].Chats, crewTeamSearchChatHit{Person: "ravi", ChatShare: "whole_chat", Asked: chunk, Reply: chunk})
 	}
+	big.ActiveTeams[1].Chats = append(big.ActiveTeams[1].Chats, crewTeamSearchChatHit{Person: "ravi", ChatShare: "summaries_only", Asked: chunk, Reply: chunk})
 	raw := crewTeamSearchAllEnforceBudget(&big, crewTeamSearchAllMaxBytes)
 	if len(raw) > crewTeamSearchAllMaxBytes || !big.Truncated {
 		t.Fatalf("expected budgeted payload <= %d and truncated=true, got bytes=%d truncated=%v", crewTeamSearchAllMaxBytes, len(raw), big.Truncated)
+	}
+	if big.PrivacyNotice != "" {
+		t.Fatalf("expected PrivacyNotice cleared once trailing summaries_only hit was trimmed, got %q", big.PrivacyNotice)
 	}
 }
