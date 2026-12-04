@@ -441,7 +441,7 @@ export function TeamHubToday({
                       ))}
                       {(t.chats || []).slice(0, 2).map((c, idx) => (
                         <p key={`c-${idx}`} className="truncate text-muted-foreground">
-                          <span className="font-medium text-foreground">{c.person} · {c.agent_name}:</span> {c.reply || c.asked}
+                          <span className="font-medium text-foreground">{c.person} · {c.agent_name}:</span> {c.snippet || c.reply || c.asked}
                         </p>
                       ))}
                     </div>
@@ -462,16 +462,21 @@ export function TeamHubToday({
                 ))}
                 {(searchResult.knowledge || []).slice(0, 3).map((k, idx) => (
                   <p key={`sk-${idx}`} className="text-muted-foreground">
-                    <span className="font-medium text-foreground">{k.path || 'Knowledge'}:</span> {k.line || k.text}
+                    <span className="font-medium text-foreground">{k.source || k.path || 'Knowledge'}:</span> {k.line || k.text}
                   </p>
                 ))}
                 {(searchResult.chats || []).slice(0, 4).map((c, idx) => (
                   <p key={`sc-${idx}`} className="text-muted-foreground">
-                    <span className="font-medium text-foreground">{c.person} · {c.agent_name}:</span> {c.reply || c.asked}
+                    <span className="font-medium text-foreground">{c.person} · {c.agent_name}:</span> {c.snippet || c.reply || c.asked}
                   </p>
                 ))}
                 {!searchResult.digests?.length && !searchResult.knowledge?.length && !searchResult.chats?.length && (
                   <p className="text-muted-foreground">No matching updates found in this window.</p>
+                )}
+                {!!searchResult.visibility?.warming_agents && (
+                  <p className="text-[11px] text-muted-foreground">
+                    Still warming {searchResult.visibility.warming_agents} older {searchResult.visibility.warming_agents === 1 ? 'chat' : 'chats'} in the background — search again in a few seconds for fuller results.
+                  </p>
                 )}
               </div>
             )}

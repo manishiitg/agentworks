@@ -49,9 +49,10 @@ const (
 	crewTeamSearchDefaultBrowseAge = "24h"
 	crewTeamSearchDefaultQueryAge  = "7d"
 	// A cold search numbers every admitted chat (regex redaction per line); on a busy Team that took over
-	// four minutes. Keep the synchronous budget well below desktopHTTPClient()'s 20 s timeout so Mac callers
-	// never time out as "server offline", and prepare the rest in the background instead.
-	crewTeamSearchLoadBudget = 8 * time.Second
+	// four minutes. Keep the synchronous budget well below the Mac desktop proxy's 6 s ResponseHeaderTimeout
+	// (desktop_connections.go) so browser/Mac Team Hub searches never trip a 502 "Cannot reach this server"
+	// right after a restart (#5692), and prepare the remaining chats in the background instead.
+	crewTeamSearchLoadBudget = 3500 * time.Millisecond
 
 	crewTeamSearchAllProjectID    = "all"
 	crewTeamSearchAllMaxBytes     = 24 * 1024
