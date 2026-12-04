@@ -22,8 +22,8 @@ import (
 )
 
 // Wait for Slack replies (#5550). When a project owner's chat sends a Slack message as them, the server starts a
-// native Watcher bound to that chat and message. Every minute it reads the thread as the owner (only Slack's two
-// read tools, with the connection and chat the send used) and brings every new reply back to the chat in one
+// native Watcher bound to that chat and message. Every minute it reads the thread as the owner (Slack's own JSON
+// read API with the owner's sign-in on the connection the send used, #5704) and brings every new reply back to the chat in one
 // event per check, the owner's and bots' included (owner, 4 Dec, #5652); only messages a chat sent itself are left
 // out, so a chat is never woken by its own words. The wait ends when the chat
 // or the person stops it, or at its limit (3 hours by default), which tells the chat once.
@@ -43,11 +43,7 @@ const slackWaitReplyBytes = 600
 // slackWaitPayloadBytes keeps an event well under dispatch's 8 KiB limit.
 const slackWaitPayloadBytes = 7000
 
-const (
-	slackSendTool       = "slack_send_message"
-	slackReadThreadTool = "slack_read_thread"
-	slackReadChanTool   = "slack_read_channel"
-)
+const slackSendTool = "slack_send_message"
 
 // slackToolBase is a Slack tool's own name without a Vault prefix (slack_c-<hash>__slack_send_message).
 func slackToolBase(tool string) (prefix, base string) {
@@ -59,138 +55,44 @@ func slackToolBase(tool string) (prefix, base string) {
 }
 
 type slackMsg struct {
-	Name string `json:"name"`
-	UID  string `json:"uid,omitempty"`
-	Time string `json:"time,omitempty"`
-	TS   string `json:"ts"`
-	Text string `json:"text"`
+	Name  string `json:"name"`
+	UID   string `json:"uid,omitempty"`
+	Time  string `json:"time,omitempty"`
+	TS    string `json:"ts"`
+	Text  string `json:"text"`
+	IsBot bool   `json:"bot,omitempty"`
 }
 
-// Bot: Slack apps post as B… ids or without a person; names marked as bots count too.
+// Bot: Slack marks app posts (bot_id, bot_message, an is_bot user); a message without a person counts too.
 func (m slackMsg) Bot() bool {
-	name := strings.ToLower(m.Name)
-	return m.UID == "" || strings.HasPrefix(m.UID, "B") || strings.Contains(name, "(bot)") || strings.Contains(name, "[bot]") || strings.HasSuffix(name, " bot") || name == "slackbot"
+	return m.IsBot || m.UID == "" || strings.HasPrefix(m.UID, "B")
 }
 
 var (
-	slackChannelHeader = regexp.MustCompile(`^=== Message from (.*) at (.*) ===$`)
-	slackPersonUID     = regexp.MustCompile(`\(([A-Z0-9]{6,20})\)\s*$`)
-	slackMessageTS     = regexp.MustCompile(`^[0-9]{10}\.[0-9]{6}$`)
-	slackPermalink     = regexp.MustCompile(`https://([a-z0-9][a-z0-9-]*\.)?slack\.com/archives/([A-Z0-9]{6,20})/p([0-9]{10})([0-9]{6})(\?[^\s"'<>)\]]*)?`)
-	slackResultTS      = regexp.MustCompile(`"(?:ts|message_ts)"\s*:\s*"([0-9]{10}\.[0-9]{6})"`)
-	slackChannelID     = regexp.MustCompile(`^[A-Z0-9]{6,20}$`)
-	slackChannelName   = regexp.MustCompile(`"channel_name"\s*:\s*"([^"\\]{1,80})"`)
-	slackChannelTitle  = regexp.MustCompile(`Channel: #([A-Za-z0-9._-]{1,80}) \(([A-Z0-9]{6,20})\)`)
+	slackMessageTS = regexp.MustCompile(`^[0-9]{10}\.[0-9]{6}$`)
+	slackChannelID = regexp.MustCompile(`^[A-Z0-9]{6,20}$`)
 )
 
-// slackChannelNames caches channel id -> name for wait labels, so each channel is looked up once per run.
-var slackChannelNames sync.Map
-
-// slackChannelNameFromRead finds the channel's name in slack_read_channel's "Channel: #name (C…)" header.
-func slackChannelNameFromRead(result, channel string) string {
-	if m := slackChannelTitle.FindStringSubmatch(result); m != nil && m[2] == channel {
-		return m[1]
-	}
-	return ""
-}
-
-// slackChannelLabelName names a channel for the wait's label: Slack's send answers with only the channel id, so
-// the "#name" is read once with the same connection (one message), else the label stays "a Slack channel".
-func (api *StreamingAPI) slackChannelLabelName(ctx context.Context, person, session, server, tool, channel string) string {
-	if !strings.HasPrefix(channel, "C") {
+// slackChannelLabelName names a channel for the wait's label from conversations.info (Slack's send answers with only
+// the channel id), else the label stays "a Slack channel".
+func (api *StreamingAPI) slackChannelLabelName(ctx context.Context, person, session, server, channel string) string {
+	if !strings.HasPrefix(channel, "C") && !strings.HasPrefix(channel, "G") {
 		return ""
-	}
-	if name, ok := slackChannelNames.Load(channel); ok {
-		return name.(string)
 	}
 	readCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	out, err := api.slackWaitRead(readCtx, person, &conditiontrigger.SlackThread{Server: server, Tool: tool, SessionID: session}, slackReadChanTool, map[string]interface{}{"channel_id": channel, "limit": 1})
+	token, conn, err := api.slackWaitToken(readCtx, person, server)
 	name := ""
-	if err == nil {
-		name = slackChannelNameFromRead(out, channel)
+	reason := "name_not_given"
+	if err != nil {
+		reason = "no_token"
+	} else if name, err = (slackWaitReader{client: slackWaitClient(token), conn: conn}).ChannelName(readCtx, channel); err != nil {
+		reason = "read_failed:" + slackWaitAPIError(err)
 	}
 	if name == "" {
-		reason := "name_not_in_read"
-		if err != nil {
-			reason = "read_failed"
-		}
 		log.Printf("[SLACK_WAIT] event=label_unnamed session=%s channel=%s reason=%s", session, channel, reason)
-		return ""
 	}
-	slackChannelNames.Store(channel, name)
 	return name
-}
-
-// slackPerson splits "Name <email> (U123)" into the name and the Slack id.
-func slackPerson(s string) (name, uid string) {
-	s = strings.TrimSpace(s)
-	if m := slackPersonUID.FindStringSubmatch(s); m != nil {
-		uid = m[1]
-		s = strings.TrimSpace(s[:len(s)-len(m[0])])
-	}
-	if i := strings.Index(s, " <"); i >= 0 {
-		s = s[:i]
-	}
-	return strings.TrimSpace(s), uid
-}
-
-// parseSlackMessages reads the text slack_read_thread and slack_read_channel return. The tool's result is
-// either that text or JSON with it under "messages".
-func parseSlackMessages(result string) []slackMsg {
-	text := result
-	var wrapped struct {
-		Messages json.RawMessage `json:"messages"`
-	}
-	if json.Unmarshal([]byte(strings.TrimSpace(result)), &wrapped) == nil && len(wrapped.Messages) > 0 {
-		var inner string
-		if json.Unmarshal(wrapped.Messages, &inner) == nil {
-			text = inner
-		}
-	}
-	var out []slackMsg
-	var cur *slackMsg
-	flush := func() {
-		if cur != nil && slackMessageTS.MatchString(cur.TS) {
-			cur.Text = strings.TrimSpace(cur.Text)
-			out = append(out, *cur)
-		}
-		cur = nil
-	}
-	for _, line := range strings.Split(text, "\n") {
-		line = strings.TrimRight(line, "\r")
-		trimmed := strings.TrimSpace(line)
-		switch {
-		case strings.HasPrefix(trimmed, "From: "):
-			flush()
-			name, uid := slackPerson(strings.TrimPrefix(trimmed, "From: "))
-			cur = &slackMsg{Name: name, UID: uid}
-		case slackChannelHeader.MatchString(trimmed):
-			flush()
-			m := slackChannelHeader.FindStringSubmatch(trimmed)
-			name, uid := slackPerson(m[1])
-			cur = &slackMsg{Name: name, UID: uid, Time: strings.TrimSpace(m[2])}
-		case cur == nil:
-		case strings.HasPrefix(trimmed, "Time: "):
-			cur.Time = strings.TrimSpace(strings.TrimPrefix(trimmed, "Time: "))
-		case strings.HasPrefix(trimmed, "Message TS: "):
-			cur.TS = strings.TrimSpace(strings.TrimPrefix(trimmed, "Message TS: "))
-		case strings.HasPrefix(trimmed, "=== ") || strings.HasPrefix(trimmed, "--- "):
-			flush()
-		case strings.HasPrefix(trimmed, ">"):
-			body := strings.TrimPrefix(strings.TrimPrefix(trimmed, ">"), " ")
-			if strings.HasPrefix(body, "Thread: ") || strings.HasPrefix(body, "Reactions: ") {
-				continue
-			}
-			if cur.Text != "" {
-				cur.Text += "\n"
-			}
-			cur.Text += body
-		}
-	}
-	flush()
-	sort.SliceStable(out, func(i, j int) bool { return out[i].TS < out[j].TS })
-	return out
 }
 
 type slackWaitState struct {
@@ -307,7 +209,7 @@ func slackReplyLink(t *conditiontrigger.SlackThread, ts string) string {
 
 // slackWaitPoll decides one check from the messages read: what reaches the chat, what is skipped and whether
 // the wait is over. It reads nothing itself.
-func slackWaitPoll(watchID, revision string, t *conditiontrigger.SlackThread, raw json.RawMessage, msgs []slackMsg, now time.Time) (slackWaitResult, error) {
+func slackWaitPoll(watchID, revision string, t *conditiontrigger.SlackThread, raw json.RawMessage, ownerUID string, msgs []slackMsg, now time.Time) (slackWaitResult, error) {
 	res := slackWaitResult{Out: conditiontrigger.Output{Events: []conditiontrigger.Event{}}}
 	state := slackWaitState{}
 	if len(raw) > 0 && string(raw) != "null" {
@@ -318,11 +220,14 @@ func slackWaitPoll(watchID, revision string, t *conditiontrigger.SlackThread, ra
 	if state.Cursor == "" || state.Cursor < t.SentTS {
 		state.Cursor = t.SentTS
 	}
+	if ownerUID != "" {
+		state.OwnerUID = ownerUID // the account the sign-in belongs to (auth.test) is the person's own
+	}
 	sentSeen := false
 	for _, m := range msgs {
 		if m.TS == t.SentTS {
 			sentSeen = true
-			if m.UID != "" {
+			if state.OwnerUID == "" && m.UID != "" {
 				state.OwnerUID = m.UID // the account that sent the message is the owner's
 			}
 		}
@@ -487,21 +392,6 @@ func slackWaitLabel(channel, name string) string {
 	return "a Slack channel"
 }
 
-// slackWaitRead calls one Slack read tool as the owner, through the chat that sent the message: the same
-// connection and authority as the send. Only the two read tools are ever named here.
-func (api *StreamingAPI) slackWaitRead(ctx context.Context, owner string, t *conditiontrigger.SlackThread, base string, args map[string]interface{}) (string, error) {
-	if base != slackReadThreadTool && base != slackReadChanTool {
-		return "", errors.New("a Slack reply wait only reads")
-	}
-	if api == nil {
-		return "", errors.New("Slack is unavailable")
-	}
-	prefix, _ := slackToolBase(t.Tool)
-	ctx = context.WithValue(internalBotRequestContext(ctx, owner), common.ChatSessionIDKey, t.SessionID)
-	ctx = context.WithValue(ctx, common.UserIDKey, owner)
-	return api.callMCPTool(ctx, map[string]interface{}{"server": t.Server, "tool": prefix + base, "arguments": args})
-}
-
 func (c *conditionService) runSlackThread(ctx context.Context, job productScheduleJob, cfg conditiontrigger.Config, raw json.RawMessage) ([]byte, error) {
 	if err := c.authorizeSlackThread(ctx, job); err != nil {
 		return nil, err
@@ -511,9 +401,24 @@ func (c *conditionService) runSlackThread(ctx context.Context, job productSchedu
 	if len(raw) > 0 && string(raw) != "null" {
 		_ = json.Unmarshal(raw, &state)
 	}
-	msgs, channel, err := slackWaitReadReplies(t, state, func(tool string, args map[string]interface{}) (string, error) {
-		return c.s.api.slackWaitRead(ctx, job.UserID, t, tool, args)
-	})
+	fail := func(reason string, err error) ([]byte, error) {
+		log.Printf("[SLACK_WAIT] event=error watch=%s project=%s channel=%s thread=%s reason=%s", job.Schedule.ID, job.ProjectID, t.ChannelID, t.ThreadTS, reason)
+		return nil, fmt.Errorf("Slack could not be read with the account that sent the message: %w", err)
+	}
+	token, conn, err := c.s.api.slackWaitToken(ctx, job.UserID, t.Server)
+	if err != nil {
+		var no errSlackWaitNoToken
+		if errors.As(err, &no) {
+			return fail(no.reason, err)
+		}
+		return fail("vault_unavailable", err)
+	}
+	reader := slackWaitReader{client: slackWaitClient(token), conn: conn}
+	owner, err := reader.SelfUID(ctx)
+	if err != nil {
+		return fail("auth_test:"+slackWaitAPIError(err), err)
+	}
+	msgs, channel, err := slackWaitReadReplies(ctx, t, state, reader)
 	if channel != t.ChannelID {
 		logOnChange("slack_wait_dm:"+job.Schedule.ID, "[SLACK_WAIT] event=dm_resolved watch=%s project=%s user=%s channel=%s", job.Schedule.ID, job.ProjectID, t.ChannelID, channel)
 		resolved := *t
@@ -521,17 +426,13 @@ func (c *conditionService) runSlackThread(ctx context.Context, job productSchedu
 		t = &resolved
 	}
 	if err != nil {
-		reason := "read_failed"
-		if strings.Contains(strings.ToLower(err.Error()), "not in your vault") || strings.Contains(strings.ToLower(err.Error()), "connect") {
-			reason = "slack_disconnected"
-		} else if errors.Is(err, errSlackDMUnresolved) {
-			reason = "dm_unresolved"
+		if errors.Is(err, errSlackDMUnresolved) {
+			return fail("dm_unresolved", err)
 		}
-		log.Printf("[SLACK_WAIT] event=error watch=%s project=%s channel=%s thread=%s reason=%s", job.Schedule.ID, job.ProjectID, t.ChannelID, t.ThreadTS, reason)
-		return nil, fmt.Errorf("Slack could not be read with the account that sent the message; reconnect it in Vault: %w", err)
+		return fail("read_failed:"+slackWaitAPIError(err), err)
 	}
 	revision, _ := conditionView(job.Schedule)["revision"].(string)
-	res, err := slackWaitPoll(job.Schedule.ID, revision, t, raw, msgs, time.Now())
+	res, err := slackWaitPoll(job.Schedule.ID, revision, t, raw, owner, msgs, time.Now())
 	if err != nil {
 		return nil, err
 	}
@@ -547,97 +448,122 @@ func (c *conditionService) runSlackThread(ctx context.Context, job productSchedu
 	return json.Marshal(res.Out)
 }
 
-var (
-	slackDMChannel       = regexp.MustCompile(`Channel: DM \(([DG][A-Z0-9]{6,20})\)`) // inside the JSON-wrapped text
-	errSlackDMUnresolved = errors.New("Slack did not name the direct message conversation")
-)
+var errSlackDMUnresolved = errors.New("Slack did not name the direct message conversation")
 
 // slackUserChannel: the chat sent the message to a person's user id, which the send tool accepts for a DM
-// (#5643). slack_read_thread refuses a user id; slack_read_channel takes it and names the DM channel.
+// (#5643); the conversation itself is a D… channel, found with conversations.open.
 func slackUserChannel(channel string) bool {
 	return strings.HasPrefix(channel, "U") || strings.HasPrefix(channel, "W")
 }
 
-// slackReadResult turns a read tool's text into messages. The Slack tools answer a refused read with
-// "Error: ..." as a successful result; that is a failed read, not "no replies".
-func slackReadResult(result string) ([]slackMsg, error) {
-	if trimmed := strings.TrimSpace(result); strings.HasPrefix(trimmed, "Error") {
-		return nil, errors.New(githubWatchText(trimmed, 200))
-	}
-	return parseSlackMessages(result), nil
+// slackWaitSource is what a wait reads: Slack's JSON API in a server, a fake in tests.
+type slackWaitSource interface {
+	Replies(ctx context.Context, channel, thread, oldest string) ([]slackMsg, error)
+	History(ctx context.Context, channel, oldest string) ([]slackMsg, error)
+	DirectChannel(ctx context.Context, user string) (string, error)
 }
 
 // slackWaitReadReplies reads the sent message's thread and, for a direct message with no thread, the
 // conversation since it was sent. It returns the channel read: the DM channel when the message went to a user id.
-func slackWaitReadReplies(t *conditiontrigger.SlackThread, state slackWaitState, read func(tool string, args map[string]interface{}) (string, error)) ([]slackMsg, string, error) {
+func slackWaitReadReplies(ctx context.Context, t *conditiontrigger.SlackThread, state slackWaitState, src slackWaitSource) ([]slackMsg, string, error) {
 	channel := t.ChannelID
-	direct := slackUserChannel(channel) || strings.HasPrefix(channel, "D") || strings.HasPrefix(channel, "G")
-	var convo []slackMsg
-	if direct {
-		oldest := state.Cursor
-		if oldest == "" {
-			oldest = t.SentTS
-		}
-		result, err := read(slackReadChanTool, map[string]interface{}{"channel_id": channel, "oldest": oldest, "limit": 100})
+	if slackUserChannel(channel) {
+		dm, err := src.DirectChannel(ctx, channel)
 		if err != nil {
 			return nil, channel, err
 		}
-		if convo, err = slackReadResult(result); err != nil {
+		channel = dm
+	}
+	// The first check reads the whole thread, so who the message was for (mentions, the thread's author) is known.
+	oldest := ""
+	if state.OwnerUID != "" && state.Cursor != "" {
+		oldest = state.Cursor
+	}
+	msgs, err := src.Replies(ctx, channel, t.ThreadTS, oldest)
+	if err != nil {
+		return nil, channel, err
+	}
+	if direct := strings.HasPrefix(channel, "D") || strings.HasPrefix(channel, "G"); direct && t.ThreadTS == t.SentTS {
+		// A direct message with no thread: new messages in the conversation count as replies too.
+		since := state.Cursor
+		if since == "" {
+			since = t.SentTS
+		}
+		convo, err := src.History(ctx, channel, since)
+		if err != nil {
 			return nil, channel, err
 		}
-		if slackUserChannel(channel) {
-			m := slackDMChannel.FindStringSubmatch(result)
-			if m == nil {
-				return nil, channel, errSlackDMUnresolved
-			}
-			channel = m[1]
-		}
-	}
-	threadArgs := map[string]interface{}{"channel_id": channel, "message_ts": t.ThreadTS, "limit": 100}
-	if state.OwnerUID != "" && state.Cursor != "" {
-		threadArgs["oldest"] = state.Cursor
-	}
-	result, err := read(slackReadThreadTool, threadArgs)
-	if err != nil {
-		return nil, channel, err
-	}
-	msgs, err := slackReadResult(result)
-	if err != nil {
-		return nil, channel, err
-	}
-	if direct && t.ThreadTS == t.SentTS {
-		// A direct message with no thread: new messages in the conversation count as replies too.
 		msgs = append(msgs, convo...)
-		sort.SliceStable(msgs, func(i, j int) bool { return msgs[i].TS < msgs[j].TS })
 	}
+	sort.SliceStable(msgs, func(i, j int) bool { return msgs[i].TS < msgs[j].TS })
 	return msgs, channel, nil
 }
 
-// slackSendTarget finds the sent message in a successful slack_send_message call: the channel, the thread to
-// read and the message's own time, from Slack's link in the result, else from the result's ts and the arguments.
+// slackSendResult is what Slack's send tool answers with (JSON): the message's link and where it went.
+type slackSendResult struct {
+	MessageLink string `json:"message_link"`
+	Link        string `json:"link"`
+	Permalink   string `json:"permalink"`
+	TS          string `json:"ts"`
+	Channel     string `json:"channel"`
+	ChannelName string `json:"channel_name"`
+	Context     struct {
+		MessageTS string `json:"message_ts"`
+		ChannelID string `json:"channel_id"`
+		ThreadTS  string `json:"thread_ts"`
+	} `json:"message_context"`
+}
+
+// slackLinkTarget reads a Slack message link (https://<team>.slack.com/archives/<channel>/p<ts>[?thread_ts=…]).
+func slackLinkTarget(link string) (channel, ts, thread string, ok bool) {
+	u, err := url.Parse(strings.TrimSpace(link))
+	if err != nil || u.Scheme != "https" || !(u.Host == "slack.com" || strings.HasSuffix(u.Host, ".slack.com")) {
+		return "", "", "", false
+	}
+	parts := strings.Split(strings.Trim(u.Path, "/"), "/")
+	if len(parts) != 3 || parts[0] != "archives" || !strings.HasPrefix(parts[2], "p") || len(parts[2]) != 17 {
+		return "", "", "", false
+	}
+	channel, ts = parts[1], parts[2][1:11]+"."+parts[2][11:]
+	if q := u.Query().Get("thread_ts"); slackMessageTS.MatchString(q) {
+		thread = q
+	}
+	return channel, ts, thread, slackChannelID.MatchString(channel) && slackMessageTS.MatchString(ts)
+}
+
+// slackSendTarget finds the sent message in a successful slack_send_message call's JSON answer: the channel, the
+// thread to read and the message's own time, from Slack's link and message_context, else the arguments.
 func slackSendTarget(args map[string]interface{}, result string) (channel, threadTS, sentTS, link, name string, ok bool) {
 	argChannel, _ := args["channel_id"].(string)
 	argThread, _ := args["thread_ts"].(string)
-	// Slack's send answers in JSON with escaped slashes (https:\/\/...) (#5650); unescape so its link is found.
-	result = strings.ReplaceAll(result, `\/`, "/")
-	if m := slackPermalink.FindStringSubmatch(result); m != nil {
-		link = m[0]
-		channel, sentTS = m[2], m[3]+"."+m[4]
-		if q, err := url.ParseQuery(strings.TrimPrefix(m[5], "?")); err == nil && slackMessageTS.MatchString(q.Get("thread_ts")) {
-			threadTS = q.Get("thread_ts")
-		}
-	} else if m := slackResultTS.FindStringSubmatch(result); m != nil {
-		channel, sentTS = strings.TrimSpace(argChannel), m[1]
+	var r slackSendResult
+	if json.Unmarshal([]byte(strings.TrimSpace(result)), &r) != nil {
+		return "", "", "", "", "", false
 	}
-	if threadTS == "" && slackMessageTS.MatchString(strings.TrimSpace(argThread)) {
-		threadTS = strings.TrimSpace(argThread)
+	for _, l := range []string{r.MessageLink, r.Link, r.Permalink} {
+		if c, ts, thread, found := slackLinkTarget(l); found {
+			link, channel, sentTS, threadTS = strings.TrimSpace(l), c, ts, thread
+			break
+		}
+	}
+	if sentTS == "" {
+		sentTS = firstNonEmptyTrimmed(r.Context.MessageTS, r.TS)
+	}
+	if channel == "" {
+		channel = firstNonEmptyTrimmed(r.Context.ChannelID, r.Channel, argChannel)
+	}
+	if threadTS == "" {
+		for _, th := range []string{r.Context.ThreadTS, argThread} {
+			if slackMessageTS.MatchString(strings.TrimSpace(th)) {
+				threadTS = strings.TrimSpace(th)
+				break
+			}
+		}
 	}
 	if threadTS == "" {
 		threadTS = sentTS
 	}
-	if m := slackChannelName.FindStringSubmatch(result); m != nil {
-		name = m[1]
-	}
+	name = strings.TrimSpace(r.ChannelName)
 	ok = slackMessageTS.MatchString(sentTS) && slackChannelID.MatchString(channel) && threadTS <= sentTS
 	return channel, threadTS, sentTS, link, name, ok
 }
@@ -686,7 +612,7 @@ func (api *StreamingAPI) noteSlackSend(session, server, tool string, body, respo
 		return
 	}
 	if name == "" {
-		name = api.slackChannelLabelName(ctx, person, session, server, tool, channel)
+		name = api.slackChannelLabelName(ctx, person, session, server, channel)
 	}
 	c := api.projectActions.conditionService()
 	listed, err := c.manage(ctx, person, crewProfileID, chats.ProjectID, map[string]interface{}{"action": "list", "summary": true})

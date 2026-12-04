@@ -1,0 +1,256 @@
+package server
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/manishiitg/mcpagent/netguard"
+	"github.com/slack-go/slack"
+)
+
+// A Slack reply wait reads Slack's own JSON (#5704): conversations.replies / history / info / open and users.info
+// with the person's own Slack sign-in, instead of scraping the formatted text Slack's MCP read tools return (that
+// text changed shape often enough to need eleven parser fixes in two days). Only reads are ever called here, only
+// with the token of a Slack connection the wait's owner owns in their own Vault, the same account the send used.
+
+// slackWaitAPIURL is Slack's Web API base; tests point it at a fake Slack.
+var slackWaitAPIURL = "https://slack.com/api/"
+
+// errSlackWaitNoToken: the connection the send used cannot be read from here (not the owner's own Vault connection,
+// a connection on the Mac's linked server, or a sign-in that needs renewing). The reason names which.
+type errSlackWaitNoToken struct{ reason string }
+
+func (e errSlackWaitNoToken) Error() string {
+	switch e.reason {
+	case "server_vault":
+		return "this Slack account is connected on your server, so replies cannot be read from this computer; connect Slack in this computer's Vault"
+	case "not_owner_connection":
+		return "the Slack account that sent the message is not one you connected yourself"
+	}
+	return "the Slack sign-in needs renewing; reconnect it in Vault"
+}
+
+// slackWaitToken finds the access token of the Slack connection named server (as the send used it), only when it is
+// a Slack connection in a vault the owner owns. Reads are the owner's alone (personal Slack rule, 2026-10-16).
+func (api *StreamingAPI) slackWaitToken(ctx context.Context, owner, server string) (string, string, error) {
+	server = strings.TrimSpace(server)
+	if strings.HasPrefix(server, serverVaultPrefix) {
+		return "", "", errSlackWaitNoToken{"server_vault"}
+	}
+	if api == nil || owner == "" || !activeMCPPerson(owner) {
+		return "", "", errSlackWaitNoToken{"not_owner_connection"}
+	}
+	rows, err := vaultServersFor(ctx, owner)
+	if err != nil {
+		return "", "", fmt.Errorf("Vault unavailable: %w", err)
+	}
+	id := ""
+	for _, row := range rows {
+		if strings.EqualFold(row.Provider, "slack") && vaultRowMatchesServer(rows, row, server) {
+			if id != "" && id != row.ID {
+				return "", "", errSlackWaitNoToken{"not_owner_connection"} // ambiguous name: read nothing
+			}
+			id = row.ID
+		}
+	}
+	if id == "" {
+		return "", "", errSlackWaitNoToken{"not_owner_connection"}
+	}
+	conn, err := vaultSavedConnection(ctx, id)
+	if err != nil || conn.VaultID == "" || !vaultOwnerOf(ctx, owner, conn.VaultID) {
+		return "", id, errSlackWaitNoToken{"not_owner_connection"}
+	}
+	token := api.vaultSlackAccessToken(ctx, id)
+	if token == "" {
+		return "", id, errSlackWaitNoToken{"no_token"}
+	}
+	return token, id, nil
+}
+
+func slackWaitClient(token string) *slack.Client {
+	return slack.New(token, slack.OptionAPIURL(slackWaitAPIURL), slack.OptionHTTPClient(netguard.Client(20*time.Second)))
+}
+
+// slackWaitReader reads one conversation for a wait. People's and bots' names are looked up once and kept.
+type slackWaitReader struct {
+	client *slack.Client
+	conn   string // the connection ID, for the caches
+}
+
+// slackNames caches user id -> display name and connection -> the account's own user id across checks.
+var (
+	slackNames     sync.Map
+	slackSelfUIDs  sync.Map
+	slackChanNames sync.Map
+)
+
+const slackWaitMaxPages = 5
+
+// SelfUID is the user the token signs in as: the person's own Slack account.
+func (r slackWaitReader) SelfUID(ctx context.Context) (string, error) {
+	if uid, ok := slackSelfUIDs.Load(r.conn); ok && r.conn != "" {
+		return uid.(string), nil
+	}
+	res, err := r.client.AuthTestContext(ctx)
+	if err != nil {
+		return "", err
+	}
+	if r.conn != "" {
+		slackSelfUIDs.Store(r.conn, res.UserID)
+	}
+	return res.UserID, nil
+}
+
+// Replies reads a thread's messages from oldest (inclusive; "" for the whole thread), parent included.
+func (r slackWaitReader) Replies(ctx context.Context, channel, thread, oldest string) ([]slackMsg, error) {
+	var out []slackMsg
+	cursor := ""
+	for page := 0; page < slackWaitMaxPages; page++ {
+		msgs, more, next, err := r.client.GetConversationRepliesContext(ctx, &slack.GetConversationRepliesParameters{
+			ChannelID: channel, Timestamp: thread, Oldest: oldest, Inclusive: true, Limit: 100, Cursor: cursor,
+		})
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, r.convert(ctx, msgs)...)
+		if !more || next == "" {
+			break
+		}
+		cursor = next
+	}
+	return out, nil
+}
+
+// History reads a conversation's top-level messages from oldest (inclusive).
+func (r slackWaitReader) History(ctx context.Context, channel, oldest string) ([]slackMsg, error) {
+	var out []slackMsg
+	cursor := ""
+	for page := 0; page < slackWaitMaxPages; page++ {
+		res, err := r.client.GetConversationHistoryContext(ctx, &slack.GetConversationHistoryParameters{
+			ChannelID: channel, Oldest: oldest, Inclusive: true, Limit: 100, Cursor: cursor,
+		})
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, r.convert(ctx, res.Messages)...)
+		if !res.HasMore || res.ResponseMetaData.NextCursor == "" {
+			break
+		}
+		cursor = res.ResponseMetaData.NextCursor
+	}
+	return out, nil
+}
+
+// DirectChannel is the direct-message conversation with a user id (a message sent to "U…" lands there).
+func (r slackWaitReader) DirectChannel(ctx context.Context, user string) (string, error) {
+	ch, _, _, err := r.client.OpenConversationContext(ctx, &slack.OpenConversationParameters{Users: []string{user}, ReturnIM: true})
+	if err != nil {
+		return "", err
+	}
+	if ch == nil || ch.ID == "" {
+		return "", errSlackDMUnresolved
+	}
+	return ch.ID, nil
+}
+
+// ChannelName is a channel's name, "" when Slack does not say.
+func (r slackWaitReader) ChannelName(ctx context.Context, channel string) (string, error) {
+	if name, ok := slackChanNames.Load(channel); ok {
+		return name.(string), nil
+	}
+	ch, err := r.client.GetConversationInfoContext(ctx, &slack.GetConversationInfoInput{ChannelID: channel})
+	if err != nil {
+		return "", err
+	}
+	if ch == nil || ch.IsIM || ch.IsMpIM || ch.Name == "" {
+		return "", nil
+	}
+	slackChanNames.Store(channel, ch.Name)
+	return ch.Name, nil
+}
+
+// userName is a person's display name from users.info, cached; their id when Slack does not answer.
+func (r slackWaitReader) userName(ctx context.Context, uid string) (string, bool) {
+	if v, ok := slackNames.Load(r.conn + "|" + uid); ok {
+		n := v.(slackUserName)
+		return n.name, n.bot
+	}
+	u, err := r.client.GetUserInfoContext(ctx, uid)
+	if err != nil || u == nil {
+		return uid, false
+	}
+	name := firstNonEmptyTrimmed(u.Profile.DisplayName, u.RealName, u.Profile.RealName, u.Name, uid)
+	slackNames.Store(r.conn+"|"+uid, slackUserName{name: name, bot: u.IsBot})
+	return name, u.IsBot
+}
+
+type slackUserName struct {
+	name string
+	bot  bool
+}
+
+// slackWaitSkippedSubtypes are channel notices, not messages anyone wrote.
+var slackWaitSkippedSubtypes = map[string]bool{
+	"channel_join": true, "channel_leave": true, "channel_topic": true, "channel_purpose": true, "channel_name": true,
+	"group_join": true, "group_leave": true, "message_changed": true, "message_deleted": true,
+}
+
+func (r slackWaitReader) convert(ctx context.Context, msgs []slack.Message) []slackMsg {
+	out := make([]slackMsg, 0, len(msgs))
+	for _, m := range msgs {
+		if m.Timestamp == "" || slackWaitSkippedSubtypes[m.SubType] {
+			continue
+		}
+		msg := slackMsg{UID: m.User, TS: m.Timestamp, Text: m.Text, Time: slackTSTime(m.Timestamp)}
+		msg.IsBot = m.BotID != "" || m.SubType == "bot_message"
+		switch {
+		case m.User != "":
+			name, bot := r.userName(ctx, m.User)
+			msg.Name, msg.IsBot = name, msg.IsBot || bot
+		case m.BotProfile != nil && m.BotProfile.Name != "":
+			msg.Name, msg.UID = m.BotProfile.Name, m.BotID
+		default:
+			msg.Name, msg.UID = firstNonEmptyTrimmed(m.Username, "a Slack app"), m.BotID
+		}
+		for _, f := range m.Files {
+			if msg.Text != "" {
+				msg.Text += "\n"
+			}
+			msg.Text += "[file: " + firstNonEmptyTrimmed(f.Name, f.Title, f.ID) + "]"
+		}
+		out = append(out, msg)
+	}
+	return out
+}
+
+// slackTSTime turns a Slack ts into the time it was posted (UTC).
+func slackTSTime(ts string) string {
+	sec, _, _ := strings.Cut(ts, ".")
+	n, err := strconv.ParseInt(sec, 10, 64)
+	if err != nil {
+		return ""
+	}
+	return time.Unix(n, 0).UTC().Format(time.RFC3339)
+}
+
+// slackWaitAPIError names a Slack refusal for the log ("missing_scope", "channel_not_found", "ratelimited").
+func slackWaitAPIError(err error) string {
+	var rate *slack.RateLimitedError
+	if errors.As(err, &rate) {
+		return "ratelimited"
+	}
+	var resp slack.SlackErrorResponse
+	if errors.As(err, &resp) && resp.Err != "" {
+		return resp.Err
+	}
+	msg := strings.TrimSpace(err.Error())
+	if i := strings.IndexAny(msg, " :"); i > 0 && !strings.Contains(msg[:i], "/") {
+		return msg[:i]
+	}
+	return "request_failed"
+}
