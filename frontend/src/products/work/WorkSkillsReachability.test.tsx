@@ -151,9 +151,8 @@ it('keeps the active agent name clickable in both sidebar states even after anot
   const header=host.querySelector('[data-agent-header]')!
   expect(header.textContent).toContain('Example')
   const add = host.querySelector<HTMLButtonElement>('button[aria-label="New agent"]')
-  // #4334: a hairline divider sits between the agent name and + New agent.
-  expect(header.nextElementSibling?.getAttribute('aria-hidden')).toBe('true')
-  expect(add && header.nextElementSibling?.nextElementSibling?.contains(add)).toBe(true)
+  // #5450: + New agent sits directly beside the agent header (no vertical divider).
+  expect(add && header.nextElementSibling?.contains(add)).toBe(true)
   expect(host.querySelector('[data-testid="work-chat-tab-strip"]')).toBeNull()
   expect(host.querySelector('[data-testid="work-more-tabs"]')).toBeNull()
   const details=header.querySelector<HTMLButtonElement>('button[aria-label="About Helper"]')
