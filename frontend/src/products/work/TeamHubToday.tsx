@@ -552,6 +552,7 @@ export function TeamHubToday({
                 teamName={digest.team_name || view.team.name}
                 config={cfg}
                 placement={placement}
+                counts={digest.counts}
                 onCancel={() => setScheduleOpen(false)}
                 onSaved={(saved, msg) => {
                   setDigest(prev => (prev ? { ...prev, config: saved } : prev))

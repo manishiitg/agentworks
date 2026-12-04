@@ -10,7 +10,6 @@ import { TeamCommands } from './TeamCommands'
 import { TeamSkills } from './TeamSkills'
 import { TeamSchedules } from './TeamSchedules'
 import { TeamThemes } from './TeamThemes'
-import { TeamDigestKit } from './TeamDigestKit'
 import { TID } from '../../testids'
 
 /** The Team kit (#3141, owner 18 Nov): everything a teammate's agent needs to work the Team's way, in one list. The
@@ -18,15 +17,15 @@ import { TID } from '../../testids'
  * list and detail (TeamSetups). */
 
 type Section = TeamKitItem['section']
-type Filter = 'all' | Section | 'digest' | 'mine' | 'themes' | 'schedules' | 'commands'
+type Filter = 'all' | Section | 'mine' | 'themes' | 'schedules' | 'commands'
 const sections: { id: Section; title: string; line: string; icon: typeof Plug }[] = [
-  { id: 'instructions', title: 'Team instructions & digest', line: 'shared rules and daily summary', icon: ScrollText },
+  { id: 'instructions', title: 'Team instructions', line: 'shared rules every agent follows', icon: ScrollText },
   { id: 'knowledge', title: 'Team knowledge', line: 'decisions and knowledge base — read when relevant', icon: BookOpen },
   { id: 'skills', title: 'Skills', line: 'what agents in this Team know how to do', icon: Sparkles },
   { id: 'tools', title: 'Tools & keys', line: 'apps, MCP tools, sign-ins and key names', icon: Plug },
   { id: 'steps', title: 'Setup steps', line: 'your agent does them and ticks each step', icon: ListChecks },
 ]
-const chips: { id: Filter; label: string }[] = [{ id: 'all', label: 'All' }, { id: 'instructions', label: 'Instructions' }, { id: 'digest', label: 'Daily digest' }, { id: 'knowledge', label: 'Knowledge' }, { id: 'skills', label: 'Skills' }, { id: 'tools', label: 'Tools & keys' }, { id: 'steps', label: 'Setup steps' }, { id: 'themes', label: 'Themes' }, { id: 'schedules', label: 'Schedules' }, { id: 'commands', label: 'Commands' }, { id: 'mine', label: 'Missing for me' }]
+const chips: { id: Filter; label: string }[] = [{ id: 'all', label: 'All' }, { id: 'instructions', label: 'Instructions' }, { id: 'knowledge', label: 'Knowledge' }, { id: 'skills', label: 'Skills' }, { id: 'tools', label: 'Tools & keys' }, { id: 'steps', label: 'Setup steps' }, { id: 'themes', label: 'Themes' }, { id: 'schedules', label: 'Schedules' }, { id: 'commands', label: 'Commands' }, { id: 'mine', label: 'Missing for me' }]
 const mineLabel: Record<string, [string, string]> = {
   auto: ['Everyone has it', 'text-muted-foreground'],
   have: ['✓ You have it', 'text-emerald-500'],
@@ -205,19 +204,17 @@ export function TeamKit({ target, projectId, list, refreshKey, folder }: { targe
     </div>}
     {view && byPerson && <ByPerson view={view} />}
     {!byPerson && sections.map(section => {
-      const showDigest = section.id === 'instructions' && (filter === 'all' || filter === 'digest')
-      if (filter !== 'all' && filter !== 'mine' && filter !== section.id && !showDigest) return null
+      if (filter !== 'all' && filter !== 'mine' && filter !== section.id) return null
       const rows = (view?.items ?? []).filter(item => item.section === section.id && item.kind !== 'step' && shown(item))
       if (section.id === 'steps') return filter === 'mine' ? null : <section key={section.id} aria-label={section.title} className="space-y-1.5">
         <h4 className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">{section.title} <span className="font-normal normal-case tracking-normal">· {section.line}</span></h4>
         {steps}
       </section>
-      if (!rows.length && !showDigest) return null
+      if (!rows.length) return null
       return <section key={section.id} aria-label={section.title} className="space-y-1.5">
         <h4 className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">{section.title} <span className="font-normal normal-case tracking-normal">· {section.line}</span></h4>
         <ul className="space-y-1.5">
           {rows.map(item => <KitRow key={item.id} item={item} names={names} target={target} projectId={projectId} onChanged={setLine} />)}
-          {showDigest && <TeamDigestKit target={target} projectId={projectId} refreshKey={refreshKey} />}
         </ul>
       </section>
     })}
