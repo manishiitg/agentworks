@@ -5,7 +5,7 @@ import {afterEach,expect,it,vi} from 'vitest'
 import {TeamKit} from './TeamKit'
 import {teamKit} from './teamApi'
 import {sendToOpenChat} from '../../utils/agentPurposeDraft'
-vi.mock('./teamApi',()=>({teamKit:vi.fn(),teamRequest:vi.fn(()=>new Promise(()=>{})),saveTeamDigestSchedule:vi.fn(),changeTeamWay:vi.fn(),teamFailure:(e:Error)=>({message:e.message})}))
+vi.mock('./teamApi',()=>({teamKit:vi.fn(),teamRequest:vi.fn(()=>new Promise(()=>{})),changeTeamWay:vi.fn(),teamFailure:(e:Error)=>({message:e.message})}))
 vi.mock('./TeamSetups',()=>({TeamSetups:()=>null}))
 vi.mock('../../utils/agentPurposeDraft',()=>({sendToOpenChat:vi.fn(()=>true)}))
 Object.assign(globalThis,{IS_REACT_ACT_ENVIRONMENT:true})
@@ -28,6 +28,7 @@ it('shows who has each item and sends Apply and Connect to the person own agent'
  expect(host.textContent).toContain('Team knowledge')
  expect(host.textContent).toContain('Knowledge base')
  expect(host.textContent).not.toContain('Team memory')
+ expect(host.textContent).not.toContain('Daily digest')
  expect(host.textContent).toContain('1 of 2')
  const button=(text:string)=>[...host.querySelectorAll('button')].find(b=>b.textContent?.includes(text))!
  await act(async()=>button("Apply what's missing").click())
