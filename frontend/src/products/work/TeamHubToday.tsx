@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { CalendarClock, Folder, Globe, Loader2, MessageSquareLock, Pencil, Play, Search, Sparkles, Square, X } from 'lucide-react'
+import { CalendarClock, Folder, Globe, Loader2, MessageSquareLock, Pencil, Play, Plus, Search, Sparkles, Square, X } from 'lucide-react'
 import { Avatar } from '../../components/ui/Avatar'
 import { CodingCliIcon } from '../../components/chat/CodingCliIcon'
 import { AgentPlaceMark } from '../../components/chat/AgentIcon'
@@ -15,6 +15,8 @@ import { OverlapChip } from './OverlapChip'
 import { TeamCatchUpModal } from './TeamCatchUp'
 import { TeamDigestScheduleEditor, formatDigestCadenceLabel } from './TeamDigestKit'
 import { openChatTeamAgent, teamAgentChatTab } from './AgentSharingRow'
+import { sendToOpenChat } from '../../utils/agentPurposeDraft'
+import { useChatStore } from '../../stores/useChatStore'
 import './TeamHubToday.css'
 import {
   teamFailure,
@@ -31,6 +33,51 @@ const KNOWLEDGE_PATH = 'team/KNOWLEDGE.md'
 const KNOWLEDGE_STARTER = `# Team Knowledge\n\nDurable team-wide facts, conventions, and gotchas.\n`
 const DIGEST_INSTRUCTIONS_PATH = 'team/DIGEST.md'
 const DIGEST_INSTRUCTIONS_STARTER = `# Team Digest Instructions\n\n## Focus\n- Highlight customer-facing blockers, deploys, and PRs waiting on review.\n\n## Decisions and team knowledge\n- Record decisions that change how the team builds, ships, or operates.\n`
+const TEAM_SEARCHES_PATH = 'team/searches.json'
+
+type TeamQuickSearchChip = {
+  label: string
+  query?: string
+  person?: string
+  since?: string
+  all_teams?: boolean
+}
+
+const DEFAULT_QUICK_SEARCHES: TeamQuickSearchChip[] = [
+  { label: 'What shipped today?', since: '24h' },
+  { label: 'Blockers & PRs', query: 'blocked|blocker|PR', since: '7d' },
+  { label: 'All my Teams', all_teams: true, since: '24h' },
+]
+
+function parseTeamQuickSearches(raw: string): TeamQuickSearchChip[] | null {
+  try {
+    const parsed: unknown = JSON.parse(raw)
+    const list = Array.isArray(parsed)
+      ? parsed
+      : parsed && typeof parsed === 'object' && Array.isArray((parsed as { searches?: unknown }).searches)
+        ? (parsed as { searches: unknown[] }).searches
+        : null
+    if (!list) return null
+    const clean: TeamQuickSearchChip[] = []
+    for (const item of list) {
+      if (!item || typeof item !== 'object') continue
+      const row = item as Record<string, unknown>
+      const label = typeof row.label === 'string' ? row.label.trim() : ''
+      if (!label) continue
+      clean.push({
+        label: label.slice(0, 48),
+        query: typeof row.query === 'string' && row.query.trim() ? row.query.trim() : undefined,
+        person: typeof row.person === 'string' && row.person.trim() ? row.person.trim() : undefined,
+        since: typeof row.since === 'string' && row.since.trim() ? row.since.trim() : undefined,
+        all_teams: row.all_teams === true,
+      })
+      if (clean.length >= 12) break
+    }
+    return clean.length > 0 ? clean : null
+  } catch {
+    return null
+  }
+}
 
 type DecisionPreview = { title: string; detail: string }
 
@@ -107,6 +154,7 @@ export function TeamHubToday({
   const [searchError, setSearchError] = useState('')
   const [searchResult, setSearchResult] = useState<TeamSearchResult | null>(null)
   const [searchLabel, setSearchLabel] = useState('')
+  const [quickSearches, setQuickSearches] = useState<TeamQuickSearchChip[]>(DEFAULT_QUICK_SEARCHES)
 
   // Catch me up modal & refusal banner
   const [catchUpOpen, setCatchUpOpen] = useState(false)
@@ -126,12 +174,26 @@ export function TeamHubToday({
     }
   }, [target.project, target.connection, selectedDate]) // eslint-disable-line react-hooks/exhaustive-deps
 
+  const loadQuickSearches = useCallback(async () => {
+    try {
+      const raw = await teamRequest<string>(target, `/file?path=${encodeURIComponent(TEAM_SEARCHES_PATH)}`, 'GET', undefined, true)
+      const parsed = raw ? parseTeamQuickSearches(raw) : null
+      setQuickSearches(parsed || DEFAULT_QUICK_SEARCHES)
+    } catch {
+      setQuickSearches(DEFAULT_QUICK_SEARCHES)
+    }
+  }, [target.project, target.connection]) // eslint-disable-line react-hooks/exhaustive-deps
+
   useEffect(() => {
     void loadDigest()
-    const onUpdate = () => void loadDigest()
+    void loadQuickSearches()
+    const onUpdate = () => {
+      void loadDigest()
+      void loadQuickSearches()
+    }
     window.addEventListener('agentworks:team-updated', onUpdate)
     return () => window.removeEventListener('agentworks:team-updated', onUpdate)
-  }, [loadDigest])
+  }, [loadDigest, loadQuickSearches])
 
   const runStatus = digest?.config?.last_run_status
   useEffect(() => {
@@ -142,7 +204,7 @@ export function TeamHubToday({
     return () => window.clearInterval(timer)
   }, [loadDigest, runStatus])
 
-  const runSearch = async (opts: { query?: string; allTeams?: boolean; label: string }) => {
+  const runSearch = async (opts: { query?: string; person?: string; since?: string; allTeams?: boolean; label: string }) => {
     setSearching(true)
     setSearchError('')
     setSearchLabel(opts.label)
@@ -150,7 +212,8 @@ export function TeamHubToday({
       const res = await teamSearch(target, {
         project: opts.allTeams ? 'all' : undefined,
         query: opts.query?.trim() || undefined,
-        since: opts.query?.trim() ? '7d' : '24h',
+        person: opts.person?.trim() || undefined,
+        since: opts.since || (opts.query?.trim() ? '7d' : '24h'),
       })
       setSearchResult(res)
     } catch (e) {
@@ -158,6 +221,14 @@ export function TeamHubToday({
       setSearchResult(null)
     } finally {
       setSearching(false)
+    }
+  }
+
+  const openAddMoreSearchesInChat = () => {
+    const currentList = quickSearches.map(c => c.label).join(', ')
+    const prompt = `Help me add or customize the quick-search pills in Team › Today (stored in ${TEAM_SEARCHES_PATH} in the shared Team folder). Current pills: ${currentList}. Suggest 2–3 tailored pills for this Team and ask what I want to add, rename, or remove before saving. Format is a JSON array of {"label": "...", "query": "optional keywords or regex", "person": "optional name", "since": "24h|7d|30d", "all_teams": false}.`
+    if (!sendToOpenChat(projectId, prompt)) {
+      useChatStore.getState().addToast('Open one of your own agent chats in this project, then try again.', 'info')
     }
   }
 
@@ -372,29 +443,31 @@ export function TeamHubToday({
           </button>
         </form>
         <div className="flex flex-wrap items-center gap-1.5">
+          {quickSearches.map((chip, idx) => (
+            <button
+              key={`${chip.label}-${idx}`}
+              type="button"
+              disabled={searching}
+              onClick={() => void runSearch({
+                query: chip.query,
+                person: chip.person,
+                since: chip.since,
+                allTeams: chip.all_teams,
+                label: chip.since ? `${chip.label} (${chip.since})` : chip.label,
+              })}
+              className="rounded-full border border-border bg-card px-2.5 py-0.5 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground"
+            >
+              {chip.label}
+            </button>
+          ))}
           <button
             type="button"
-            disabled={searching}
-            onClick={() => void runSearch({ label: 'Recent work (last 24h)' })}
-            className="rounded-full border border-border bg-card px-2.5 py-0.5 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground"
+            onClick={openAddMoreSearchesInChat}
+            title="Ask your agent to add or customize Team quick-search pills"
+            className="inline-flex items-center gap-1 rounded-full border border-dashed border-border bg-transparent px-2.5 py-0.5 text-[11px] text-muted-foreground hover:border-foreground/40 hover:bg-muted hover:text-foreground"
           >
-            What shipped today?
-          </button>
-          <button
-            type="button"
-            disabled={searching}
-            onClick={() => void runSearch({ query: 'blocked|blocker|PR', label: 'Blockers & PRs (last 7d)' })}
-            className="rounded-full border border-border bg-card px-2.5 py-0.5 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground"
-          >
-            Blockers &amp; PRs
-          </button>
-          <button
-            type="button"
-            disabled={searching}
-            onClick={() => void runSearch({ allTeams: true, label: 'All my Teams (last 24h)' })}
-            className="rounded-full border border-border bg-card px-2.5 py-0.5 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground"
-          >
-            All my Teams
+            <Plus className="h-3 w-3" aria-hidden="true" />
+            Add more
           </button>
         </div>
 
