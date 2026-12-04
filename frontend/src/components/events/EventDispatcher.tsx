@@ -57,6 +57,7 @@ import { backgroundAgentCompletionSummary } from '../../utils/backgroundAgentSum
 import { summarizeBackgroundTaskMessage } from '../../utils/cleanConversation'
 import { chatSendMessageEvent } from '../../products/work/ChatContextItems'
 import { openMessageLimitEvent } from '../chat/ChatModeMenu'
+import { FolderAccessOffer, type FolderAccessOfferData } from '../chat/FolderAccessOffer'
 // getTerminalOwnerPayload / getOwnedTerminalOwnerKeys moved to
 // utils/eventOwnership.ts (pure, no React/store imports) so anything that only
 // needs event-ownership logic — the terminal transcript's event scoping, its
@@ -1133,6 +1134,18 @@ export const EventDispatcher: React.FC<EventDispatcherProps> = React.memo(({
             onClick={() => window.dispatchEvent(new CustomEvent(openMessageLimitEvent, { detail: { sessionId } }))}>Change limit</button>
         </div>}
       </div>
+    </CompactWrapper>
+  }
+
+  // The Mac's sandbox refused a command on a closed folder (#5608): the server decided whether a grant would reopen it.
+  if (event.type === 'folder_access_offer') {
+    const envelope = event.data as unknown as Record<string, unknown> | undefined
+    const inner = (envelope?.data ?? envelope ?? {}) as Record<string, unknown>
+    const payload = (inner.data ?? inner) as Record<string, unknown>
+    const sessionId = event.session_id || ''
+    if (typeof payload.blocked_path !== 'string' || typeof payload.suggested_path !== 'string' || !sessionId) return null
+    return <CompactWrapper compact={compact}>
+      <FolderAccessOffer sessionId={sessionId} offer={payload as unknown as FolderAccessOfferData} />
     </CompactWrapper>
   }
 
