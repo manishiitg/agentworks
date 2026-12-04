@@ -50,7 +50,7 @@ func localAccountForServer(records []storedProviderConnection, stored *StoredPro
 		}
 		if account.Credential = strings.TrimSpace(account.Credential); account.Credential != "" {
 			account.AuthMethod = "api_key"
-		} else if provider == "pi-cli" || provider == "agy-cli" {
+		} else if !providerSupportsPrivateCLILogin(provider) {
 			return desktopAccountToCopy{}, fmt.Errorf("This program has no key on this Mac to add. Add one on the server instead.")
 		}
 		return account, nil
