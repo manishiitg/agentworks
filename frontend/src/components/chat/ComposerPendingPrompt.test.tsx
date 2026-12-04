@@ -4,7 +4,7 @@ import { createRoot } from 'react-dom/client'
 import { expect, it } from 'vitest'
 import { ComposerPendingPrompt } from './ComposerPendingPrompt'
 import { PlanReadyBar } from './PlanModeControls'
-import { codingAgentQuestionCards, questionsOfThisTurn, SKIPPED_QUESTION_ANSWER } from '../../utils/codingAgentQuestions'
+import { codingAgentQuestionCards, planChangesText, questionsOfThisTurn, SKIPPED_QUESTION_ANSWER } from '../../utils/codingAgentQuestions'
 import { latestPlanReplyEvent, planReplyText } from '../../utils/planSummary'
 import type { PollingEvent } from '../../services/api-types'
 import type { CodingAgentChoiceAnswer, CodingAgentQuestionPrompt } from '../../utils/codingAgentQuestions'
@@ -88,6 +88,22 @@ it('shows where a worker question was sent and keeps it answerable', async () =>
     await act(async () => [...host.querySelectorAll('button')].find(button => button.textContent === 'Draft')!.click())
     expect(answers).toEqual([[{ id: 'q1', selectedLabels: ['Draft'] }]])
   } finally { await act(async () => root.unmount()) }
+})
+
+// #5676: changes typed to a waiting plan (or Review with… findings sent to it) were dropped from the chat; the
+// answered plan shows them as the person's message. A plain Reject has no text to show.
+it('keeps the changes the person sent to a waiting plan as their message', () => {
+  const question = { id: 'plan', header: 'Plan', question: '# Ship it\n1. Step', allow_other: true, options: [{ label: 'Approve', description: '' }, { label: 'Reject', description: '' }] }
+  const event = (id: string, data: Record<string, unknown>): PollingEvent => ({ id, type: 'coding_agent_question', session_id: 's', timestamp: '2026-01-01T10:00:00Z', data: { data: {
+    provider: 'claude-code', prompt_id: 'plan-1', questions: [question], metadata: { native_request_kind: 'plan_approval' }, ...data,
+  } } } as PollingEvent)
+  const asked = event('asked', { kind: 'requested' })
+  const changed = codingAgentQuestionCards([asked, event('settled', { kind: 'settled', outcome: 'answered', answers: [{ id: 'plan', other_text: 'Please address these 2 findings' }] })])
+  const prompt = [...changed.cards.values()][0]
+  expect(planChangesText(prompt)).toBe('Please address these 2 findings')
+  expect(prompt.answeredAt).toBe('2026-01-01T10:00:00Z')
+  const rejected = codingAgentQuestionCards([asked, event('settled', { kind: 'settled', outcome: 'answered', answers: [{ id: 'plan', selected_labels: ['Reject'] }] })])
+  expect(planChangesText([...rejected.cards.values()][0])).toBe('')
 })
 
 // #3711 & #4955: a pending plan renders readable inline with Approve & start / Make changes / Reject and opens full side view with backdrop dismiss; the answered record shrinks to one slim line.

@@ -449,9 +449,12 @@ func (api *StreamingAPI) collectRuntimeSnapshot(sessionID string) RuntimeSnapsho
 		snapshot.ForegroundTurn.Synthetic = active.IsSyntheticTurn
 	}
 	if api.eventStore != nil {
-		waiting, _, _, message := api.deriveSessionUserInputState(sessionID)
+		waiting, source, _, message := api.deriveSessionUserInputState(sessionID)
 		snapshot.WaitingForUser = waiting
 		snapshot.WaitingMessage = message
+		// What makes the chat show "Waiting for your input", logged when it changes (#5676: it stayed on while the
+		// agent worked on plan changes, and nothing said which record kept it on).
+		logOnChange("user_input|"+sessionID, "[USER_INPUT] event=state session=%s waiting=%t source=%s", sessionID, waiting, firstNonEmptyTrimmed(source, "none"))
 	}
 	if !snapshot.WaitingForUser {
 		snapshot.AwaitingFrom = api.workerAwaitingParent(sessionID)

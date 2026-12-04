@@ -29,7 +29,7 @@ import { transcriptSearchText } from '../utils/transcriptSearch'
 import { CodingAgentQuestionCard } from './CodingAgentQuestionCard'
 import { WorkingStatus } from './chat/WorkingStatus'
 import { currentTurnActivity, currentTurnPhase, type TurnPhase } from '../utils/turnStart'
-import { codingAgentQuestionCards, withClosedQuestions, type CodingAgentQuestionAnswerHandler } from '../utils/codingAgentQuestions'
+import { codingAgentQuestionCards, planChangesText, withClosedQuestions, type CodingAgentQuestionAnswerHandler } from '../utils/codingAgentQuestions'
 import { AgentRuntimeActivityIndicator } from './AgentRuntimeActivityIndicator'
 import type { ChatRuntimeActivity } from '../utils/chatRuntimeActivity'
 import React, { memo, createContext, useContext, useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -2062,8 +2062,12 @@ const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { re
           const testId = item.kind === 'event' ? `terminal-clear-event-${item.event.id || item.key}` : undefined
           const question = item.kind === 'event' ? questions.cards.get(item.event.id) : undefined
           const questionPrompt = question ? withClosedQuestions(question, closedCodingAgentQuestions) : question
+          const planChanges = questionPrompt ? planChangesText(questionPrompt) : ''
           const body = questionPrompt
-            ? <CodingAgentQuestionCard prompt={questionPrompt} onAnswer={onAnswerCodingAgentQuestion} docked={questionPrompt.promptId === dockedCodingAgentQuestion} />
+            ? <>
+              <CodingAgentQuestionCard prompt={questionPrompt} onAnswer={onAnswerCodingAgentQuestion} docked={questionPrompt.promptId === dockedCodingAgentQuestion} />
+              {planChanges && <UserTranscriptMessage content={planChanges} timestamp={questionPrompt.answeredAt && Number.isFinite(Date.parse(questionPrompt.answeredAt)) ? formatChatClock(questionPrompt.answeredAt) : ''} sessionId={item.kind === 'event' ? item.event.session_id : undefined} />}
+            </>
             : item.kind === 'live'
             ? <LiveAssistantTranscript nativeBlock={streamingGeneration?.nativeBlock} chatUIStreamMode={streamingChatUIMode} text={item.text} status={item.status} showWriting={!runtimeActivity} />
             : item.kind === 'message_group'
