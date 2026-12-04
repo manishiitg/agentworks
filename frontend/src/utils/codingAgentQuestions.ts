@@ -12,6 +12,8 @@ export type CodingAgentQuestionPrompt = {
   requestKind?: 'question' | 'command_approval' | 'plan_approval' | 'form'
   /** A worker chat's question the server sent to its parent chat; the person can still answer it here. */
   forwardedTo?: string
+  /** When it was answered (the settled event's time). */
+  answeredAt?: string
 }
 
 // A question the agent asks never traps the person: they can skip it or type their own answer in the message box.
@@ -82,6 +84,7 @@ export function codingAgentQuestionCards(events: PollingEvent[]) {
       // The server explains closures such as restart; unanswered never means a choice was made.
       prompt.statusMessage = text(record(payload.metadata).message) || undefined
       prompt.state = payload.outcome === 'answered' ? 'answered' : payload.outcome === 'unanswered' ? 'unanswered' : 'interrupted'
+      prompt.answeredAt = text(event.timestamp) || text(payload.timestamp) || undefined
       prompt.answers = (Array.isArray(payload.answers) ? payload.answers : []).map(value => {
         const answer = record(value)
         return { id: text(answer.id), otherText: text(answer.other_text) || undefined, selectedLabels: Array.isArray(answer.selected_labels)
@@ -93,6 +96,13 @@ export function codingAgentQuestionCards(events: PollingEvent[]) {
     }
   }
   return { cards, hiddenEvents }
+}
+
+/** Changes the person typed to a waiting plan (the message box or Review with… findings): they are the person's
+ * own message, so the chat shows them as one, not only as "Changes asked" (#5676). */
+export function planChangesText(prompt: CodingAgentQuestionPrompt): string {
+  if (prompt.requestKind !== 'plan_approval' || prompt.state !== 'answered') return ''
+  return prompt.answers.map(answer => answer.otherText?.trim() || '').find(Boolean) || ''
 }
 
 // Questions that can be waiting on the person in the running turn: asked in it, or reloaded by the server after a
