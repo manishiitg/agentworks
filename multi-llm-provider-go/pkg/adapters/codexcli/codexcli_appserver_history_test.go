@@ -3,6 +3,7 @@ package codexcli
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -71,5 +72,29 @@ func TestCodexHistoryInjectedNativelyWithTextFallback(t *testing.T) {
 	prompt, sent = run(false, ok)
 	if len(sent) != 0 || !strings.Contains(prompt, "fix login") {
 		t.Fatalf("resumed thread: prompt=%q sent=%d", prompt, len(sent))
+	}
+}
+
+// #5598: thread/resume recovery must fire only on missing-thread errors, never on auth, timeout, or missing-model errors.
+func TestIsCodexMissingThreadError(t *testing.T) {
+	for _, err := range []error{
+		errors.New("no rollout found for thread id 123"),
+		errors.New("thread not found"),
+		errors.New("unknown thread"),
+	} {
+		if !isCodexMissingThreadError(err) {
+			t.Fatalf("expected missing thread for %q", err)
+		}
+	}
+	for _, err := range []error{
+		nil,
+		context.DeadlineExceeded,
+		context.Canceled,
+		errors.New("model gpt-5 not found"),
+		&llmtypes.CodingAgentAuthRequiredError{Provider: "codex-cli", Detail: "thread not found"},
+	} {
+		if isCodexMissingThreadError(err) {
+			t.Fatalf("must not treat %v as missing thread", err)
+		}
 	}
 }

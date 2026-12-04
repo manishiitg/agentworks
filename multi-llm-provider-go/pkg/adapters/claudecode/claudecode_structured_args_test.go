@@ -1,8 +1,12 @@
 package claudecode
 
 import (
+	"context"
+	"errors"
 	"reflect"
 	"testing"
+
+	"github.com/manishiitg/multi-llm-provider-go/llmtypes"
 )
 
 func has(args []string, want string) bool {
@@ -94,4 +98,38 @@ func indexOfClaude(args []string, want string) int {
 		}
 	}
 	return -1
+}
+
+// #5598: --resume fallback must fire only on missing-session errors and drop only the resume key without mutating caller opts.
+func TestClaudeMissingSessionFallbackRules(t *testing.T) {
+	for _, err := range []error{
+		errors.New("claude run failed: exit status 1: No conversation found with session ID: abc"),
+		errors.New("claude run reported an error result: session not found"),
+	} {
+		if !isClaudeMissingSessionError(err) {
+			t.Fatalf("expected missing session for %q", err)
+		}
+	}
+	for _, err := range []error{
+		nil,
+		context.DeadlineExceeded,
+		context.Canceled,
+		errors.New("You've hit your limit · resets 5pm"),
+		&llmtypes.CodingAgentAuthRequiredError{Provider: "claude-code", Detail: "session not found"},
+	} {
+		if isClaudeMissingSessionError(err) {
+			t.Fatalf("must not treat %v as missing session", err)
+		}
+	}
+	orig := &llmtypes.CallOptions{Metadata: &llmtypes.Metadata{Custom: map[string]interface{}{
+		MetadataKeyResumeSessionID: "old-id",
+		"keep":                     "yes",
+	}}}
+	cloned := cloneClaudeOptionsWithoutResume(orig)
+	if _, hasResume := cloned.Metadata.Custom[MetadataKeyResumeSessionID]; hasResume {
+		t.Fatal("cloned options kept resume session id")
+	}
+	if cloned.Metadata.Custom["keep"] != "yes" || orig.Metadata.Custom[MetadataKeyResumeSessionID] != "old-id" {
+		t.Fatal("cloning mutated original options or dropped unrelated keys")
+	}
 }

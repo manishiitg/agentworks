@@ -197,6 +197,9 @@ type cursorSDKSession struct {
 	hasHistory   bool
 	running      bool
 	prompted     bool // the bridge has this turn's prompt: a steer handed over now cannot be lost to a failed launch
+	// lostResume: the native Cursor agent that was missing on resume and replaced
+	// with a fresh agent; the next non-slash prompt carries the recovered context (#5598).
+	lostResume string
 }
 
 var cursorSDKSharedStoreStart sync.Mutex
@@ -808,8 +811,13 @@ func (c *CursorCLIAdapter) generateContentSDK(ctx context.Context, messages []ll
 		s.mu.Unlock()
 		s.instructions.Started(system)
 		p.process.Launched(c.logger, launchReason)
-		if requested != "" && !resumed && c.logger != nil {
-			c.logger.Infof("[CURSOR_SDK] resume_missing fallback=new chat=%q requested=%q new=%q", owner, requested, agentID)
+		if requested != "" && !resumed {
+			s.mu.Lock()
+			s.lostResume = requested
+			s.mu.Unlock()
+			if c.logger != nil {
+				c.logger.Infof("[CURSOR_SDK] resume_missing fallback=new chat=%q requested=%q new=%q", owner, requested, agentID)
+			}
 		}
 		if opts.OnCodingProviderSession != nil {
 			opts.OnCodingProviderSession(cursorSDKSessionHandle(s))
@@ -851,6 +859,20 @@ func (c *CursorCLIAdapter) generateContentSDK(ctx context.Context, messages []ll
 	ctx = cursorSDKImageContext(ctx, owner, conversation)
 	if strings.TrimSpace(prompt) == "" && len(llmtypes.NativeImageInputsForSession(ctx, owner)) == 0 {
 		return nil, fmt.Errorf("Cursor prompt is empty")
+	}
+	s.mu.Lock()
+	lost := s.lostResume
+	s.mu.Unlock()
+	if lost != "" && !strings.HasPrefix(strings.TrimSpace(prompt), "/") {
+		if handoff := llmtypes.CodingAgentResumeFallbackForSession(ctx, owner); handoff != nil {
+			prompt = handoff(prompt)
+			if c.logger != nil {
+				c.logger.Infof("[CURSOR_SDK] session=%s event=recovered_context lost=%s native_session=%s", owner, lost, agentID)
+			}
+			s.mu.Lock()
+			s.lostResume = ""
+			s.mu.Unlock()
+		}
 	}
 	delivery, deliveredInstructions := s.instructions.Next(system)
 	prompt = instructions.InMessage(delivery, prompt)

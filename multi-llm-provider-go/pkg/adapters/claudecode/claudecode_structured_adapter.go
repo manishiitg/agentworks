@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -200,7 +201,6 @@ func (c *ClaudeCodeInteractiveAdapter) generateContentStructured(ctx context.Con
 	if opts != nil && opts.StreamChan != nil {
 		defer close(opts.StreamChan)
 	}
-	var taskPlan llmtypes.ClaudeTaskPlan
 	emitChunk := func(chunk llmtypes.StreamChunk) {
 		if opts == nil || opts.StreamChan == nil {
 			return
@@ -210,6 +210,22 @@ func (c *ClaudeCodeInteractiveAdapter) generateContentStructured(ctx context.Con
 		case <-ctx.Done():
 		}
 	}
+	response, err = c.generateContentStructuredOnce(ctx, messages, opts, emitChunk, "")
+	if err != nil {
+		resumeID := strings.TrimSpace(claudeResumeSessionIDFromStructuredOptions(opts))
+		owner := claudeInteractiveSessionIDFromOptions(opts)
+		if resumeID != "" && !llmtypes.CodingProviderIdleCompactFromOptions(opts) && !claudeGoalClearOnly(ctx) && isClaudeMissingSessionError(err) && llmtypes.CodingAgentResumeFallbackForSession(ctx, owner) != nil {
+			if c.logger != nil {
+				c.logger.Infof("[CLAUDE_SDK] session=%s action=resume_fallback lost=%s reason=session_not_found err=%q", owner, resumeID, err.Error())
+			}
+			return c.generateContentStructuredOnce(ctx, messages, cloneClaudeOptionsWithoutResume(opts), emitChunk, resumeID)
+		}
+	}
+	return response, err
+}
+
+func (c *ClaudeCodeInteractiveAdapter) generateContentStructuredOnce(ctx context.Context, messages []llmtypes.MessageContent, opts *llmtypes.CallOptions, emitChunk func(llmtypes.StreamChunk), recoveredFrom string) (response *llmtypes.ContentResponse, err error) {
+	var taskPlan llmtypes.ClaudeTaskPlan
 
 	binPath, err := exec.LookPath("claude")
 	if err != nil {
@@ -217,10 +233,19 @@ func (c *ClaudeCodeInteractiveAdapter) generateContentStructured(ctx context.Con
 	}
 
 	systemPrompt, conversationMessages := splitSystemPrompt(messages)
-	if claudeResumeSessionIDFromStructuredOptions(opts) != "" {
+	if claudeResumeSessionIDFromStructuredOptions(opts) != "" || recoveredFrom != "" {
 		conversationMessages = llmtypes.PendingHumanMessages(conversationMessages)
 	}
 	prompt := buildClaudeStructuredPrompt(conversationMessages)
+	if recoveredFrom != "" && !strings.HasPrefix(strings.TrimSpace(prompt), "/") {
+		owner := claudeInteractiveSessionIDFromOptions(opts)
+		if handoff := llmtypes.CodingAgentResumeFallbackForSession(ctx, owner); handoff != nil {
+			prompt = handoff(prompt)
+			if c.logger != nil {
+				c.logger.Infof("[CLAUDE_SDK] session=%s action=recovered_context lost=%s", owner, recoveredFrom)
+			}
+		}
+	}
 	// Idle compaction (PLAT-872): the turn is Claude Code's own /compact on the
 	// resumed conversation, with no person message.
 	idleCompact := llmtypes.CodingProviderIdleCompactFromOptions(opts)
@@ -1445,4 +1470,49 @@ func claudeTurnSpeedStage(owner string, ev claudeStreamEvent) {
 	case "content_block_delta":
 		llmtypes.AgentTurnStage(owner, "claude-code", "first_delta")
 	}
+}
+
+// isClaudeMissingSessionError reports whether a --resume failure unambiguously means the native Claude session
+// no longer exists on disk (never auth, usage limit, cancellation, timeout, or context-full errors) (#5598).
+func isClaudeMissingSessionError(err error) bool {
+	if err == nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || llmtypes.IsCodingAgentAuthRequiredError(err) {
+		return false
+	}
+	msg := err.Error()
+	if IsClaudeUsageLimitText(msg) {
+		return false
+	}
+	lower := strings.ToLower(msg)
+	for _, needle := range []string{
+		"no conversation found",
+		"conversation not found",
+		"session not found",
+		"invalid session id",
+	} {
+		if strings.Contains(lower, needle) {
+			return true
+		}
+	}
+	return false
+}
+
+func cloneClaudeOptionsWithoutResume(opts *llmtypes.CallOptions) *llmtypes.CallOptions {
+	if opts == nil {
+		return nil
+	}
+	copied := *opts
+	if opts.Metadata != nil {
+		meta := *opts.Metadata
+		if opts.Metadata.Custom != nil {
+			custom := make(map[string]interface{}, len(opts.Metadata.Custom))
+			for k, v := range opts.Metadata.Custom {
+				if k != MetadataKeyResumeSessionID {
+					custom[k] = v
+				}
+			}
+			meta.Custom = custom
+		}
+		copied.Metadata = &meta
+	}
+	return &copied
 }
