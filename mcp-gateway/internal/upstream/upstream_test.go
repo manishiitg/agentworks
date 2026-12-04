@@ -195,7 +195,7 @@ func TestSSEClientSurvivesDialContextCancelAndExceedsCumulative2MiB(t *testing.T
 	}
 	defer up.Close()
 
-	// 5 x 600 KiB = ~3 MiB cumulative over the single SSE stream (> 2 MiB maxResponseBytes).
+	// 5 x 600 KiB = ~3 MiB cumulative over the single SSE stream (once above the old 2 MiB cap).
 	for i := 0; i < 5; i++ {
 		callCtx, callCancel := context.WithTimeout(context.Background(), 5*time.Second)
 		res, err := up.Call(callCtx, "blob", nil)
@@ -241,5 +241,36 @@ func TestSharedOAuthClassifiesExpiredAndUnavailableErrors(t *testing.T) {
 	body.Store(`{"error":"administrator sign-in required"}`)
 	if _, err := resolve(context.Background(), "Test", "https://example.com/mcp", "c-11111111"); !errors.Is(err, ErrSharedOAuthRequired) {
 		t.Fatalf("generic 401 error = %v, want ErrSharedOAuthRequired", err)
+	}
+}
+
+// A connected app's file (a 1.6 MB Slack screenshot is ~2.2 MB of base64) fits in one reply; only replies past
+// the bridge's 32 MiB limit are refused.
+func TestStreamableReplyCarriesLargeFileButStaysBounded(t *testing.T) {
+	var size atomic.Int64
+	size.Store(3 << 20)
+	mcpSrv := server.NewMCPServer("files-upstream", "1")
+	mcpSrv.AddTool(mcp.NewTool("blob"), func(context.Context, mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		return mcp.NewToolResultText(strings.Repeat("a", int(size.Load()))), nil
+	})
+	ts := httptest.NewServer(server.NewStreamableHTTPServer(mcpSrv))
+	defer ts.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	up, err := DialWithOptions(ctx, ts.URL+"/mcp", DialOptions{AllowPrivate: true})
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	defer up.Close()
+	res, err := up.Call(ctx, "blob", nil)
+	if err != nil {
+		t.Fatalf("3 MiB reply refused: %v", err)
+	}
+	if len(res.Content) == 0 || len(res.Content[0].(mcp.TextContent).Text) != 3<<20 {
+		t.Fatal("3 MiB reply truncated")
+	}
+	size.Store(maxResponseBytes + 1024)
+	if _, err := up.Call(ctx, "blob", nil); err == nil {
+		t.Fatal("a reply past maxResponseBytes must be refused")
 	}
 }
