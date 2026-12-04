@@ -8,10 +8,20 @@ const projects = new Map<string, string>()
 // A server project's workspace and files folders (Crew/<name>): file reads name a path, not the project ID. A Mac copy
 // and its online copy can share a folder name, so folders route only while that project is the one open.
 const folders = new Map<string, string[]>()
+// A server project's dashboard opened full width from the left menu (owner, 4 Dec: "online same as mac"): its folder
+// routes to that server while the page is open, without opening the project itself.
+const pageFolders = new Map<string, string>()
 let sessionProject: (sessionId: string) => string | undefined = () => undefined
 let openProject: () => string | null | undefined = () => undefined
 
 export function registerRemoteSession(sessionId: string, connectionId: string) { sessions.set(sessionId, connectionId) }
+
+/** The dashboard page's folder on another connection, or none (a project here, or the page closed). */
+export function setRemoteDashboardFolder(folder?: string, connectionId?: string) {
+  pageFolders.clear()
+  const clean = folder?.replace(/^\/+|\/+$/g, '')
+  if (clean && connectionId) pageFolders.set(clean, connectionId)
+}
 
 /** A project that lives on another connection and opens in this window, with its workspace and files folders. */
 export function registerRemoteProject(projectId: string, connectionId: string, ...paths: Array<string | undefined>) {
@@ -65,6 +75,10 @@ export function remoteSessionConnection(sessionId?: string | null): string | und
 /** The connection a workspace path belongs to: a folder of the server project open in place, else none. */
 export function folderConnection(path: unknown): string | undefined {
   if (typeof path !== 'string' || !path) return undefined
+  for (const [folder, connection] of pageFolders) {
+    const clean = path.replace(/^\/+/, '')
+    if (clean === folder || clean.startsWith(`${folder}/`)) return connection
+  }
   const open = openProject()
   const connection = remoteProjectConnection(open)
   if (!open || !connection) return undefined
@@ -82,7 +96,7 @@ function decoded(value: string): string { try { return decodeURIComponent(value)
 /** Which connection a request belongs to, from the project, chat or folder it names; undefined keeps it on the
  * window's own server. Requests that name none of them (menu, settings, account) never leave this Mac. */
 export function remoteRequestConnection(request: { url?: string; params?: unknown; headers?: unknown; data?: unknown }): string | undefined {
-  if (!sessions.size && !projects.size && !serverListed.size) return undefined
+  if (!sessions.size && !projects.size && !serverListed.size && !pageFolders.size) return undefined
   const url = request.url || ''
   const path = url.split('?')[0]
   const query = new URLSearchParams(url.includes('?') ? url.slice(url.indexOf('?') + 1) : '')
