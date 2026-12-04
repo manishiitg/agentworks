@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { CalendarClock, Folder, Globe, Loader2, MessageSquareLock, Pencil, Play, Plus, Search, Sparkles, Square, X } from 'lucide-react'
+import { CalendarClock, Check, Copy, Folder, Globe, Loader2, MessageSquareLock, Pencil, Play, Plus, Search, Sparkles, Square, X } from 'lucide-react'
 import { Avatar } from '../../components/ui/Avatar'
 import { CodingCliIcon } from '../../components/chat/CodingCliIcon'
 import { AgentPlaceMark } from '../../components/chat/AgentIcon'
@@ -14,8 +14,10 @@ import { WorkContextChip } from './WorkContextChip'
 import { OverlapChip } from './OverlapChip'
 import { TeamCatchUpModal } from './TeamCatchUp'
 import { TeamDigestScheduleEditor, formatDigestCadenceLabel } from './TeamDigestKit'
+import { TeamDigestBriefing } from './TeamDigestBriefing'
 import { openChatTeamAgent, teamAgentChatTab } from './AgentSharingRow'
 import { sendToOpenChat } from '../../utils/agentPurposeDraft'
+import { copyToClipboard } from '../../utils/textUtils'
 import { useChatStore } from '../../stores/useChatStore'
 import './TeamHubToday.css'
 import {
@@ -136,6 +138,8 @@ export function TeamHubToday({
   const [scheduleOpen, setScheduleOpen] = useState(false)
   const [digestNotice, setDigestNotice] = useState('')
   const [runningDigest, setRunningDigest] = useState(false)
+  const [digestViewMode, setDigestViewMode] = useState<'briefing' | 'markdown'>('briefing')
+  const [copiedBriefing, setCopiedBriefing] = useState(false)
 
   // Inline DIGEST.md editor
   const [editingInstructions, setEditingInstructions] = useState(false)
@@ -224,12 +228,16 @@ export function TeamHubToday({
     }
   }
 
-  const openAddMoreSearchesInChat = () => {
-    const currentList = quickSearches.map(c => c.label).join(', ')
-    const prompt = `Help me add or customize the quick-search pills in Team › Today (stored in ${TEAM_SEARCHES_PATH} in the shared Team folder). Current pills: ${currentList}. Suggest 2–3 tailored pills for this Team and ask what I want to add, rename, or remove before saving. Format is a JSON array of {"label": "...", "query": "optional keywords or regex", "person": "optional name", "since": "24h|7d|30d", "all_teams": false}.`
+  const askInProjectChat = useCallback((prompt: string) => {
     if (!sendToOpenChat(projectId, prompt)) {
       useChatStore.getState().addToast('Open one of your own agent chats in this project, then try again.', 'info')
     }
+  }, [projectId])
+
+  const openAddMoreSearchesInChat = () => {
+    const currentList = quickSearches.map(c => c.label).join(', ')
+    const prompt = `Help me add or customize the quick-search pills in Team › Today (stored in ${TEAM_SEARCHES_PATH} in the shared Team folder). Current pills: ${currentList}. Suggest 2–3 tailored pills for this Team and ask what I want to add, rename, or remove before saving. Format is a JSON array of {"label": "...", "query": "optional keywords or regex", "person": "optional name", "since": "24h|7d|30d", "all_teams": false}.`
+    askInProjectChat(prompt)
   }
 
   const triggerDigestRun = async () => {
@@ -589,6 +597,38 @@ export function TeamHubToday({
                 <CalendarClock className="h-3 w-3" aria-hidden="true" />
                 <span className="max-w-[200px] truncate">{scheduleBadge}</span>
               </button>
+              {digest?.digest_content && (
+                <div className="inline-flex overflow-hidden rounded-lg border border-border bg-muted/30" role="group" aria-label="Team summary view">
+                  <button
+                    type="button"
+                    aria-pressed={digestViewMode === 'briefing'}
+                    onClick={() => setDigestViewMode('briefing')}
+                    className={`px-2 py-1 text-[11px] ${digestViewMode === 'briefing' ? 'bg-background font-medium text-foreground' : 'text-muted-foreground hover:text-foreground'}`}
+                  >
+                    Briefing
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={digestViewMode === 'markdown'}
+                    onClick={() => setDigestViewMode('markdown')}
+                    className={`px-2 py-1 text-[11px] ${digestViewMode === 'markdown' ? 'bg-background font-medium text-foreground' : 'text-muted-foreground hover:text-foreground'}`}
+                  >
+                    Markdown
+                  </button>
+                </div>
+              )}
+              <button
+                type="button"
+                onClick={() =>
+                  askInProjectChat(
+                    `Review today's Team summary (${digest?.selected_date || 'latest'}) and tell me the top action items that need my attention right now.`,
+                  )
+                }
+                className="inline-flex items-center gap-1 rounded-lg border border-border bg-background px-2.5 py-1 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground"
+              >
+                <Sparkles className="h-3 w-3 text-primary" aria-hidden="true" />
+                Ask about today
+              </button>
               {runStatus === 'running' ? (
                 <button
                   type="button"
@@ -646,9 +686,20 @@ export function TeamHubToday({
                 <Loader2 className="h-3.5 w-3.5 animate-spin" /> Loading Team summary…
               </p>
             ) : digest?.digest_content ? (
-              <div className="team-hub-prose prose-sm max-w-none text-xs text-foreground">
-                <MarkdownRenderer content={digest.digest_content} />
-              </div>
+              digestViewMode === 'briefing' ? (
+                <TeamDigestBriefing
+                  content={digest.digest_content}
+                  config={cfg}
+                  people={view.people}
+                  connection={target.connection}
+                  activeAgentsFallback={liveRows.length}
+                  onAsk={askInProjectChat}
+                />
+              ) : (
+                <div className="team-hub-prose prose-sm max-w-none text-xs text-foreground">
+                  <MarkdownRenderer content={digest.digest_content} />
+                </div>
+              )
             ) : (
               <div className="space-y-2 rounded-lg border border-dashed border-border p-3 text-xs text-muted-foreground">
                 <p>No Team summary yet. Click <strong>Run now</strong> to build today’s summary, or schedule it on this Mac or an online project.</p>
@@ -676,6 +727,26 @@ export function TeamHubToday({
               >
                 All past digests
               </button>
+              {digest?.digest_content && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    void copyToClipboard(digest.digest_content || '').then(() => {
+                      setCopiedBriefing(true)
+                      window.setTimeout(() => setCopiedBriefing(false), 1800)
+                    })
+                  }}
+                  className="inline-flex items-center gap-1 rounded-md border border-border px-2 py-1 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground"
+                >
+                  {copiedBriefing ? <Check className="h-2.5 w-2.5 text-emerald-500" /> : <Copy className="h-2.5 w-2.5" />}
+                  {copiedBriefing ? 'Copied' : 'Copy briefing'}
+                </button>
+              )}
+              {cfg && ((cfg.last_decisions_added || 0) > 0 || (cfg.last_facts_added || 0) > 0) && (
+                <span className="ml-auto rounded-full border border-border bg-muted/40 px-2.5 py-0.5 text-[10.5px] text-muted-foreground">
+                  Auto-saved: +{cfg.last_decisions_added || 0} decisions · +{cfg.last_facts_added || 0} facts
+                </span>
+              )}
             </div>
 
             {editingInstructions && (
