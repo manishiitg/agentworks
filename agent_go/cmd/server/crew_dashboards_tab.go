@@ -1,12 +1,16 @@
 package server
 
 import (
+	"log"
 	"net/http"
+	"os"
 	"slices"
 	"sort"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/gorilla/mux"
 )
 
 // The Access page's Dashboards tab, next to Share (owner, 6 Nov mockup; its own tab again 9 Nov): everything the Crew
@@ -135,9 +139,36 @@ func (api *StreamingAPI) crewDashboardsTabWho(r *http.Request, root string, owne
 	return team
 }
 
-// crewDashboardsTabFor builds the tab for a Team member or the owner; the filter is "", all, dashboard, artifact or motion.
+// crewTeamForDashboards admits what crewTeamForTab admits for a read (the owner, co-owners and Team members) and also
+// a server project's Users (owner, 4 Dec): they work in the project, so its published dashboards are listed for them
+// too, in their left menu and on its Artifacts page. Only the owner still changes who can open an item.
+func crewTeamForDashboards(w http.ResponseWriter, r *http.Request) (crewTeam, *UserClaims, bool) {
+	claims := GetUserFromContext(r.Context())
+	project := mux.Vars(r)["project"]
+	if !IsLocalMode() && crewTeamClaims(claims, project, false) && crewLivesOnServer(project) {
+		root, owner := crewProjectRootByID(project), ownerOfCrewProjectID(project)
+		if root != "" && owner != "" && crewTeamAccountActive(owner) && crewIsProjectUser(root, claims.UserID) {
+			t, err := readCrewTeam(project)
+			if err != nil {
+				if !os.IsNotExist(err) {
+					log.Printf("[CREW_DASHBOARDS] project=%s event=tab_refused user=%s reason=%q", project, claims.UserID, err)
+					externalError(w, 409, "dashboards_unavailable", "This project's dashboards can't be read right now.")
+					return crewTeam{}, nil, false
+				}
+				t = crewTeam{ProjectID: project, People: []crewTeamPerson{}}
+			}
+			t.ProjectID, t.OwnerID = project, owner
+			logOnChange("dashboards_tab_user|"+project+"|"+claims.UserID, "[CREW_DASHBOARDS] project=%s event=tab_admitted user=%s as=project_user", project, claims.UserID)
+			return t, claims, true
+		}
+	}
+	return crewTeamForTab(w, r, false)
+}
+
+// crewDashboardsTabFor builds the tab for the owner, a co-owner, a Team member or a server project's User; the filter
+// is "", all, dashboard, artifact or motion.
 func (api *StreamingAPI) crewDashboardsTabFor(w http.ResponseWriter, r *http.Request, filter string) (crewDashboardsTab, bool) {
-	t, claims, ok := crewTeamForTab(w, r, false)
+	t, claims, ok := crewTeamForDashboards(w, r)
 	if !ok {
 		return crewDashboardsTab{}, false
 	}

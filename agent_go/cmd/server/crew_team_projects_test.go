@@ -109,6 +109,18 @@ func TestCrewTeamOnlineProjectAccess(t *testing.T) {
 	if users := crewUserIDs(root("srv")); !slices.Equal(users, []string{"ann"}) {
 		t.Fatalf("Team in Users gave users %v, want only ann (bob owns it, owner co-owns it)", users)
 	}
+	// A User works in the project, so its dashboard list is read for them like for its owners (owner, 4 Dec); someone
+	// outside it is still refused.
+	for _, c := range []struct {
+		user string
+		ok   bool
+	}{{"ann", true}, {"carl", false}} {
+		w := httptest.NewRecorder()
+		_, _, ok := crewTeamForDashboards(w, adminRequest(http.MethodGet, "/api/crew-teams/srv/dashboards-tab", "", &UserClaims{UserID: c.user, Username: c.user}, map[string]string{"project": "srv"}))
+		if ok != c.ok {
+			t.Fatalf("dashboard list for %s: admitted=%t, want %t (%d %s)", c.user, ok, c.ok, w.Code, w.Body.String())
+		}
+	}
 	if got := crewTurnSetupLockUser(root("srv"), "bob", "ann"); got != "ann" || !crewSetupLocked(root("srv"), got) {
 		t.Fatalf("a Team member's ask was not locked as a User: %q", got)
 	}
