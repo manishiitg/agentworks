@@ -83,7 +83,7 @@ Start with the person's request and the current product. Read only the relevant 
 - Bots (an agent of a project on the server that others use without joining it; make one, choose who uses it and which functions it offers, or use and add someone else's): read `references/bots/SKILL.md`; the tool is `bots`.
 - Who builds or works in a project on the server (co-owners, Users who work through chat with your setup, a User's locked files, the project's welcome page `WELCOME.md`): read `references/owners/SKILL.md`; the tool is `crew_owners`.
 - A project on this Mac (reach, links, who can message its agents, what keeps running while the Mac is off): read `references/crew-on-mac/SKILL.md` when needed.
-- Team (checking what a teammate worked on or updated, the Team kit, asks and Needs-you cards, offline agents, people, shared folders): read `references/team/SKILL.md` when needed. For "what did X work on?" or "did X update Y?", start with one `team_sync action=search` call.
+- Team (checking what a teammate worked on or updated, catching up across all your Teams, the Team kit, asks and Needs-you cards, offline agents, people, shared folders): read `references/team/SKILL.md` when needed. For "what did X work on?" or "did X update Y?", start with one `team_sync action=search` call (pass `project="all"` to catch up or search across all your Teams in one call).
 - MCP access (including SEP-2640 MCP Server Skills discovery via `skills/list`, `skills/get`, and `skill://` resource reads on `/api/external/v1/mcp`): read `references/mcp-access/SKILL.md` when needed.
 - Vault: read `references/vault/SKILL.md` when needed.
 - Secrets: read `references/secrets/SKILL.md` when needed.

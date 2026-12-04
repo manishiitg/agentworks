@@ -13,6 +13,7 @@ When your person asks *"what did X work on?"*, *"did X update Y?"*, or *"what's 
 1. **Start with `team_sync action=search`** (one server round-trip, zero AI turns):
    - For *"what did X work on?"*: `team_sync action=search person="X"` (defaults to `since="24h"`; pass `since="7d"` for a week—past days come from daily digests and only post-digest turns are added).
    - For *"did X update Y?"* or a topic search: `team_sync action=search person="X" query="Y"` (or omit `person` for the whole Team; defaults to `since="7d"`, `regex=true` supported).
+   - For *"catch me up across all my teams"* or searching across every Team you belong to: `team_sync action=search project="all"` (optional `person`, `query`, `since`, `until`; returns `active_teams` and `quiet_teams` in one bounded server call instead of looping per Team; on Mac, optional `network="<company>"` picks another connected server).
    - It returns live status/PRs/branches, matching lines from `team/digests/*.md` + `team/DECISIONS.md` + `team/KNOWLEDGE.md`, and matching or post-digest turns across admitted **Whole chat** and **Summaries only** agents—including linked online-project agents—even while Macs are off.
    - **Do NOT** call `team_sync action=ask_team` or `catch_up` from chat for a quick question (those queue a second writer agent turn), **do NOT** loop `read_agent_chat` across every agent, and **do NOT** message a teammate's agent before checking `search`.
 2. **Follow privacy and owner guidance strictly:**
