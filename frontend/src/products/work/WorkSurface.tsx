@@ -1741,6 +1741,18 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
     return () => window.removeEventListener('agentworks:open-crew-access', open)
   }, [selected?.id, isShared, selectWorkspaceView])
   useEffect(() => {
+    const open = (event: Event) => {
+      const detail = (event as CustomEvent<{ projectId?: string; folder?: string }>).detail
+      if (!detail || detail.projectId !== selected?.id || isShared) return
+      const clean = (detail.folder || '').trim().replace(/^\/+|\/+$/g, '')
+      setWorkspaceViewTarget('files', clean ? `folder:${encodeURIComponent(clean)}` : 'browse')
+      setPanelOpen(true)
+      selectWorkspaceView('files')
+    }
+    window.addEventListener('agentworks:open-crew-folder', open)
+    return () => window.removeEventListener('agentworks:open-crew-folder', open)
+  }, [selected?.id, isShared, selectWorkspaceView])
+  useEffect(() => {
     if (!pendingWorkView) return
     if (pendingWorkView === 'triggers' || pendingWorkView === 'conditions') {
       if (selected?.id !== selectedProjectIdFor(product)) return
