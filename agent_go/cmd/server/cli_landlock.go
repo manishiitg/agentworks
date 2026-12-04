@@ -145,6 +145,7 @@ func applyCLISeatbelt(llmAgent *agent.LLMAgentWrapper, sessionID, provider strin
 	if _, err := llmAgent.UpgradeCodingAgentToolsToFull(); err != nil {
 		log.Printf("[CLI_LANDLOCK] session %s: could not turn on Full CLI: %v", sessionID, err)
 	}
+	noteFolderAccessLaunch(sessionID, policy)
 	log.Printf("[CLI_LANDLOCK] session %s: %s confined by Seatbelt (reads %d, writes %d, blocked %d+%d)", sessionID, provider, len(policy.WorkspaceReadPaths), len(policy.WorkspaceWritePaths), len(policy.BlockedPaths), len(policy.BlockedWritePaths))
 }
 
