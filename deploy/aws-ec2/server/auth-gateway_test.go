@@ -178,6 +178,15 @@ func TestGmailOAuthCallbackIsPublicAtGateway(t *testing.T) {
 	}
 }
 
+func TestPhoneLoginExchangeIsPublicAtGateway(t *testing.T) {
+	if !agentPublicPath("/api/auth/phone/exchange") {
+		t.Fatal("phone QR login exchange must bypass the gateway JWT check: an unauthenticated phone exchanges the one-time code for a JWT")
+	}
+	if agentPublicPath("/api/auth/phone/code") || agentPublicPath("/api/auth/phone/code/abc12345") {
+		t.Fatal("issuing or revoking a phone QR code must require an authenticated user session")
+	}
+}
+
 func TestUnauthenticatedAPIRequestIgnoresExternalReferer(t *testing.T) {
 	gateway := &gateway{secret: []byte("test-secret-that-is-long-enough"), ssoOnly: true}
 	req := httptest.NewRequest(http.MethodGet, "/api/health", nil)

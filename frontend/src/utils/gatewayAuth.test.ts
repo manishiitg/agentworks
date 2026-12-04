@@ -21,6 +21,8 @@ describe('gatewayLoginTarget', () => {
     expect(isGatewayLoginPath('/login/')).toBe(true)
     expect(isGatewayLoginPath('/auth/callback')).toBe(true)
     expect(isGatewayLoginPath('/auth/callback/')).toBe(true)
+    expect(isGatewayLoginPath('/auth/phone')).toBe(true)
+    expect(isGatewayLoginPath('/auth/phone/')).toBe(true)
     expect(isGatewayLoginPath('/projects/123')).toBe(false)
   })
 })
