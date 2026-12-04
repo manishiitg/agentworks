@@ -63,6 +63,16 @@ func (b crewTeamLocal) memberKeepsOwn(rel string) bool {
 	return b.ProjectMember && (rel == crewTeamSetupFile || crewTeamUnder(rel, "skills"))
 }
 
+func crewTeamAlwaysMountedPath(rel string) bool {
+	return rel == crewTeamSetupFile ||
+		rel == crewTeamInstructionsFile ||
+		rel == crewTeamDecisionsFile ||
+		rel == crewTeamKnowledgeFile ||
+		rel == crewTeamDigestInstructionsFile ||
+		rel == crewTeamDigestsDir ||
+		strings.HasPrefix(rel, crewTeamDigestsDir+"/")
+}
+
 func (b crewTeamLocal) diskRel(rel string) string {
 	if b.memberKeepsOwn(rel) {
 		return ""
@@ -80,7 +90,7 @@ func (b crewTeamLocal) diskRel(rel string) string {
 	if result != "" {
 		return result
 	}
-	if rel == crewTeamSetupFile || rel == crewTeamInstructionsFile || rel == crewTeamMemoryFile {
+	if crewTeamAlwaysMountedPath(rel) {
 		return rel
 	}
 	if !b.ProtectPrivate && !crewTeamUnder(rel, "skills") {
@@ -106,7 +116,7 @@ func (b crewTeamLocal) remoteRel(rel string) string {
 	if result != "" {
 		return result
 	}
-	if rel == crewTeamSetupFile || rel == crewTeamInstructionsFile || rel == crewTeamMemoryFile {
+	if crewTeamAlwaysMountedPath(rel) {
 		return rel
 	}
 	for _, m := range b.Mounts {

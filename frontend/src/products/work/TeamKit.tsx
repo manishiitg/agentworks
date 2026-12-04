@@ -1,15 +1,15 @@
 import { useEffect, useState } from 'react'
-import { KeyRound, ListChecks, Plug, ScrollText, Sparkles } from 'lucide-react'
+import { BookOpen, KeyRound, ListChecks, Pencil, Plug, ScrollText, Sparkles } from 'lucide-react'
 import { shortAgo } from '../../components/chat/AgentIcon'
 import { sendToOpenChat } from '../../utils/agentPurposeDraft'
 import { useChatStore } from '../../stores/useChatStore'
+import { openCrewAccess } from './MacSharedAgents'
 import { changeTeamWay, teamFailure, teamKit, teamRequest, type TeamKitItem, type TeamKitView, type TeamTarget } from './teamApi'
 import { TeamSetups, type TeamSetupList } from './TeamSetups'
 import { TeamCommands } from './TeamCommands'
 import { TeamSkills } from './TeamSkills'
 import { TeamSchedules } from './TeamSchedules'
 import { TeamThemes } from './TeamThemes'
-import { TeamMemory } from './TeamMemory'
 import { TeamDigestKit } from './TeamDigestKit'
 import { TID } from '../../testids'
 
@@ -18,14 +18,15 @@ import { TID } from '../../testids'
  * list and detail (TeamSetups). */
 
 type Section = TeamKitItem['section']
-type Filter = 'all' | Section | 'digest' | 'memory' | 'mine' | 'themes' | 'schedules' | 'commands'
+type Filter = 'all' | Section | 'digest' | 'mine' | 'themes' | 'schedules' | 'commands'
 const sections: { id: Section; title: string; line: string; icon: typeof Plug }[] = [
-  { id: 'instructions', title: 'Team instructions, digest & memory', line: 'every agent reads these automatically', icon: ScrollText },
+  { id: 'instructions', title: 'Team instructions & digest', line: 'shared rules and daily summary', icon: ScrollText },
+  { id: 'knowledge', title: 'Team knowledge', line: 'decisions and knowledge base — read when relevant', icon: BookOpen },
   { id: 'skills', title: 'Skills', line: 'what agents in this Team know how to do', icon: Sparkles },
   { id: 'tools', title: 'Tools & keys', line: 'apps, MCP tools, sign-ins and key names', icon: Plug },
   { id: 'steps', title: 'Setup steps', line: 'your agent does them and ticks each step', icon: ListChecks },
 ]
-const chips: { id: Filter; label: string }[] = [{ id: 'all', label: 'All' }, { id: 'instructions', label: 'Instructions' }, { id: 'digest', label: 'Daily digest' }, { id: 'memory', label: 'Team memory' }, { id: 'skills', label: 'Skills' }, { id: 'tools', label: 'Tools & keys' }, { id: 'steps', label: 'Setup steps' }, { id: 'themes', label: 'Themes' }, { id: 'schedules', label: 'Schedules' }, { id: 'commands', label: 'Commands' }, { id: 'mine', label: 'Missing for me' }]
+const chips: { id: Filter; label: string }[] = [{ id: 'all', label: 'All' }, { id: 'instructions', label: 'Instructions' }, { id: 'digest', label: 'Daily digest' }, { id: 'knowledge', label: 'Knowledge' }, { id: 'skills', label: 'Skills' }, { id: 'tools', label: 'Tools & keys' }, { id: 'steps', label: 'Setup steps' }, { id: 'themes', label: 'Themes' }, { id: 'schedules', label: 'Schedules' }, { id: 'commands', label: 'Commands' }, { id: 'mine', label: 'Missing for me' }]
 const mineLabel: Record<string, [string, string]> = {
   auto: ['Everyone has it', 'text-muted-foreground'],
   have: ['✓ You have it', 'text-emerald-500'],
@@ -71,6 +72,52 @@ function InstructionsText({ target }: { target: TeamTarget }) {
   return text ? <pre className="max-h-80 overflow-auto whitespace-pre-wrap rounded-lg bg-muted p-3 text-[11px]">{text}</pre> : <p className="text-muted-foreground">None yet. Anyone in the Team can add them by asking their agent.</p>
 }
 
+function KnowledgeFileEditor({ target, path, projectId, onChanged }: { target: TeamTarget; path: string; projectId: string; onChanged: (line: string) => void }) {
+  const [text, setText] = useState<string | null>()
+  const [editing, setEditing] = useState(false)
+  const [draft, setDraft] = useState('')
+  const [saving, setSaving] = useState(false)
+  useEffect(() => {
+    let active = true
+    void teamRequest<string>(target, `/file?path=${encodeURIComponent(path)}`, 'GET', undefined, true).then(value => { if (active) setText(value) }).catch(() => { if (active) setText(null) })
+    return () => { active = false }
+  }, [target.project, target.connection, path]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  const save = async () => {
+    setSaving(true)
+    try {
+      const transfer = typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : String(Date.now())
+      await teamRequest(target, `/file?path=${encodeURIComponent(path)}&base=&transfer=${encodeURIComponent(transfer)}`, 'PUT', draft, true)
+      setText(draft)
+      setEditing(false)
+      onChanged(`Saved ${path}.`)
+      window.dispatchEvent(new Event('agentworks:team-updated'))
+    } catch (e) {
+      onChanged(teamFailure(e).message || `Could not save ${path}.`)
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  if (text === undefined) return <p className="text-muted-foreground">Loading…</p>
+  if (editing) {
+    return <div className="space-y-2">
+      <textarea aria-label={`Edit ${path}`} rows={8} value={draft} onChange={e => setDraft(e.target.value)} className="w-full rounded-lg border border-border bg-background p-2.5 font-mono text-[11px] text-foreground focus:outline-none focus:ring-2 focus:ring-ring" />
+      <div className="flex justify-end gap-2">
+        <button type="button" disabled={saving} onClick={() => setEditing(false)} className="rounded-lg border border-border px-2.5 py-1 hover:bg-muted">Cancel</button>
+        <button type="button" disabled={saving} onClick={() => void save()} className="rounded-lg bg-primary px-2.5 py-1 font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50">{saving ? 'Saving…' : 'Save'}</button>
+      </div>
+    </div>
+  }
+  return <div className="space-y-2">
+    {text ? <pre className="max-h-72 overflow-auto whitespace-pre-wrap rounded-lg bg-muted p-3 text-[11px]">{text}</pre> : <p className="text-muted-foreground">None yet. The Daily team digest writes <code>{path}</code> automatically, or anyone in the Team can edit it.</p>}
+    <div className="flex flex-wrap gap-2">
+      <button type="button" onClick={() => { setDraft(text || (path.endsWith('DECISIONS.md') ? '# Team Decisions\n\n' : '# Team Knowledge\n\n')); setEditing(true) }} className="inline-flex items-center gap-1 rounded-lg border border-border px-2.5 py-1 hover:bg-muted"><Pencil className="h-3 w-3" aria-hidden="true" /> Edit {path}</button>
+      <button type="button" onClick={() => openCrewAccess(projectId, '', 'team', 'decisions')} className="rounded-lg border border-border px-2.5 py-1 text-muted-foreground hover:bg-muted hover:text-foreground">Open in Decisions tab</button>
+    </div>
+  </div>
+}
+
 function KitRow({ item, names, target, projectId, onChanged }: { item: TeamKitItem; names: Record<string, string>; target: TeamTarget; projectId: string; onChanged: (line: string) => void }) {
   const [open, setOpen] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -96,6 +143,7 @@ function KitRow({ item, names, target, projectId, onChanged }: { item: TeamKitIt
     </button>
     {open && <div className="space-y-2 border-t border-border px-3 py-2.5 text-xs">
       {item.kind === 'instructions' && <InstructionsText target={target} />}
+      {item.kind === 'knowledge' && <KnowledgeFileEditor target={target} path={item.id} projectId={projectId} onChanged={onChanged} />}
       {!!item.people?.length && <ul className="grid grid-cols-2 gap-x-3 gap-y-0.5">{item.people.map(p => <li key={p.person_id} className={p.state === 'have' ? 'text-emerald-500' : p.state === 'missing' ? 'text-amber-500' : 'text-muted-foreground'}>
         {p.state === 'have' ? '✓' : p.state === 'missing' ? '–' : '?'} {names[p.person_id] || 'Someone'}{p.total ? ` · ${p.done ?? 0} of ${p.total}` : p.state === 'unknown' ? ' · not checked yet' : ''}</li>)}</ul>}
       <div className="flex flex-wrap gap-2">
@@ -158,20 +206,18 @@ export function TeamKit({ target, projectId, list, refreshKey, folder }: { targe
     {view && byPerson && <ByPerson view={view} />}
     {!byPerson && sections.map(section => {
       const showDigest = section.id === 'instructions' && (filter === 'all' || filter === 'digest')
-      const showMemory = section.id === 'instructions' && (filter === 'all' || filter === 'memory')
-      if (filter !== 'all' && filter !== 'mine' && filter !== section.id && !showDigest && !showMemory) return null
-      const rows = (view?.items ?? []).filter(item => item.section === section.id && item.kind !== 'step' && item.kind !== 'memory' && shown(item))
+      if (filter !== 'all' && filter !== 'mine' && filter !== section.id && !showDigest) return null
+      const rows = (view?.items ?? []).filter(item => item.section === section.id && item.kind !== 'step' && shown(item))
       if (section.id === 'steps') return filter === 'mine' ? null : <section key={section.id} aria-label={section.title} className="space-y-1.5">
         <h4 className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">{section.title} <span className="font-normal normal-case tracking-normal">· {section.line}</span></h4>
         {steps}
       </section>
-      if (!rows.length && !showDigest && !showMemory) return null
+      if (!rows.length && !showDigest) return null
       return <section key={section.id} aria-label={section.title} className="space-y-1.5">
         <h4 className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">{section.title} <span className="font-normal normal-case tracking-normal">· {section.line}</span></h4>
         <ul className="space-y-1.5">
           {rows.map(item => <KitRow key={item.id} item={item} names={names} target={target} projectId={projectId} onChanged={setLine} />)}
           {showDigest && <TeamDigestKit target={target} refreshKey={refreshKey} />}
-          {showMemory && <TeamMemory target={target} projectId={projectId} refreshKey={refreshKey} />}
         </ul>
       </section>
     })}

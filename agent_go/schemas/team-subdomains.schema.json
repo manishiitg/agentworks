@@ -313,7 +313,7 @@
         "has_decisions": {
           "type": "boolean"
         },
-        "has_memory": {
+        "has_knowledge": {
           "type": "boolean"
         },
         "id": {
@@ -767,6 +767,15 @@
       ],
       "type": "object"
     },
+    "TeamDigestCadence": {
+      "enum": [
+        "daily",
+        "weekdays",
+        "weekly"
+      ],
+      "title": "TeamDigestCadence",
+      "type": "string"
+    },
     "TeamDigestConfig": {
       "additionalProperties": false,
       "properties": {
@@ -783,7 +792,7 @@
           "type": "string"
         },
         "cadence": {
-          "$ref": "#/$defs/TeamMemoryCadence"
+          "$ref": "#/$defs/TeamDigestCadence"
         },
         "cron_expression": {
           "type": "string"
@@ -998,11 +1007,11 @@
         "instructions": {
           "$ref": "#/$defs/TeamDigestInstructionsFile"
         },
+        "knowledge": {
+          "$ref": "#/$defs/TeamKnowledgeFile"
+        },
         "last_prompt": {
           "type": "string"
-        },
-        "memory": {
-          "$ref": "#/$defs/TeamMemoryFile"
         },
         "next": {
           "type": "string"
@@ -1037,7 +1046,7 @@
         "decisions_path",
         "decisions_bytes",
         "instructions",
-        "memory"
+        "knowledge"
       ],
       "type": "object"
     },
@@ -1143,6 +1152,7 @@
         "section": {
           "enum": [
             "instructions",
+            "knowledge",
             "skills",
             "tools",
             "steps"
@@ -1220,135 +1230,7 @@
       ],
       "type": "object"
     },
-    "TeamMemoryCadence": {
-      "enum": [
-        "daily",
-        "weekdays",
-        "weekly"
-      ],
-      "title": "TeamMemoryCadence",
-      "type": "string"
-    },
-    "TeamMemoryConfig": {
-      "additionalProperties": false,
-      "properties": {
-        "cadence": {
-          "$ref": "#/$defs/TeamMemoryCadence"
-        },
-        "cron_expression": {
-          "type": "string"
-        },
-        "enabled": {
-          "type": "boolean"
-        },
-        "period": {
-          "enum": [
-            "day",
-            "week"
-          ],
-          "type": "string"
-        },
-        "runner_name": {
-          "type": "string"
-        },
-        "runner_user_id": {
-          "type": "string"
-        },
-        "runner_you": {
-          "type": "boolean"
-        },
-        "schedule_job_id": {
-          "type": "string"
-        },
-        "schedule_message": {
-          "type": "string"
-        },
-        "schedule_name": {
-          "type": "string"
-        },
-        "time": {
-          "type": "string"
-        },
-        "timezone": {
-          "type": "string"
-        },
-        "updated_at": {
-          "type": "string"
-        },
-        "updated_by": {
-          "type": "string"
-        },
-        "updated_by_name": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "enabled",
-        "cadence",
-        "time",
-        "timezone",
-        "period",
-        "cron_expression",
-        "schedule_name",
-        "schedule_message"
-      ],
-      "type": "object"
-    },
-    "TeamMemoryDistillBrief": {
-      "additionalProperties": false,
-      "properties": {
-        "config": {
-          "$ref": "#/$defs/TeamMemoryConfig"
-        },
-        "generated_at": {
-          "type": "string"
-        },
-        "label": {
-          "type": "string"
-        },
-        "memory": {
-          "$ref": "#/$defs/TeamMemoryFile"
-        },
-        "own_agents": {
-          "items": {
-            "$ref": "#/$defs/TeamCatchUpOwnAgent"
-          },
-          "type": "array"
-        },
-        "period": {
-          "enum": [
-            "day",
-            "week"
-          ],
-          "type": "string"
-        },
-        "project_id": {
-          "type": "string"
-        },
-        "prompt": {
-          "type": "string"
-        },
-        "sources": {
-          "$ref": "#/$defs/TeamMemorySources"
-        },
-        "team_name": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "project_id",
-        "team_name",
-        "period",
-        "label",
-        "generated_at",
-        "memory",
-        "sources",
-        "config",
-        "prompt"
-      ],
-      "type": "object"
-    },
-    "TeamMemoryFile": {
+    "TeamKnowledgeFile": {
       "additionalProperties": false,
       "properties": {
         "author": {
@@ -1366,60 +1248,17 @@
         "hash": {
           "type": "string"
         },
-        "max_bytes": {
-          "type": "integer"
-        },
         "modified_at": {
           "type": "string"
         },
         "path": {
           "type": "string"
-        },
-        "truncated": {
-          "type": "boolean"
         }
       },
       "required": [
         "path",
         "exists",
-        "bytes",
-        "max_bytes"
-      ],
-      "type": "object"
-    },
-    "TeamMemorySources": {
-      "additionalProperties": false,
-      "properties": {
-        "active_people": {
-          "type": "integer"
-        },
-        "decisions": {
-          "type": "integer"
-        },
-        "meta_only_people": {
-          "type": "integer"
-        },
-        "overlaps": {
-          "type": "integer"
-        },
-        "prs": {
-          "type": "integer"
-        },
-        "readable_chats": {
-          "type": "integer"
-        },
-        "total_people": {
-          "type": "integer"
-        }
-      },
-      "required": [
-        "total_people",
-        "active_people",
-        "prs",
-        "decisions",
-        "readable_chats",
-        "meta_only_people",
-        "overlaps"
+        "bytes"
       ],
       "type": "object"
     },
@@ -1707,6 +1546,9 @@
     "team_catch_up_view": {
       "$ref": "#/$defs/TeamCatchUpView"
     },
+    "team_digest_cadence": {
+      "$ref": "#/$defs/TeamDigestCadence"
+    },
     "team_digest_config": {
       "$ref": "#/$defs/TeamDigestConfig"
     },
@@ -1740,20 +1582,8 @@
     "team_kit_view": {
       "$ref": "#/$defs/TeamKitView"
     },
-    "team_memory_cadence": {
-      "$ref": "#/$defs/TeamMemoryCadence"
-    },
-    "team_memory_config": {
-      "$ref": "#/$defs/TeamMemoryConfig"
-    },
-    "team_memory_distill_brief": {
-      "$ref": "#/$defs/TeamMemoryDistillBrief"
-    },
-    "team_memory_file": {
-      "$ref": "#/$defs/TeamMemoryFile"
-    },
-    "team_memory_sources": {
-      "$ref": "#/$defs/TeamMemorySources"
+    "team_knowledge_file": {
+      "$ref": "#/$defs/TeamKnowledgeFile"
     },
     "team_way_item": {
       "$ref": "#/$defs/TeamWayItem"
@@ -1782,7 +1612,7 @@
   },
   "required": [
     "team_catch_up_period",
-    "team_memory_cadence",
+    "team_digest_cadence",
     "crew_people_level_key",
     "crew_people_move_level",
     "team_catch_up_own_agent",
@@ -1800,10 +1630,7 @@
     "team_digest_entry",
     "team_digest_instructions_file",
     "team_digest_view",
-    "team_memory_config",
-    "team_memory_file",
-    "team_memory_sources",
-    "team_memory_distill_brief",
+    "team_knowledge_file",
     "crew_people_level",
     "crew_people_person",
     "crew_people_view",

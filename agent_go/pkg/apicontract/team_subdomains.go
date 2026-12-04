@@ -27,29 +27,29 @@ func (TeamCatchUpPeriod) JSONSchema() *jsonschema.Schema {
 	return &jsonschema.Schema{Title: "TeamCatchUpPeriod", Type: "string", Enum: values}
 }
 
-// TeamMemoryCadence is the schedule cadence for Team daily digest and memory distillation.
-type TeamMemoryCadence string
+// TeamDigestCadence is the schedule cadence for the Daily team digest.
+type TeamDigestCadence string
 
 const (
-	TeamMemoryCadenceDaily    TeamMemoryCadence = "daily"
-	TeamMemoryCadenceWeekdays TeamMemoryCadence = "weekdays"
-	TeamMemoryCadenceWeekly   TeamMemoryCadence = "weekly"
+	TeamDigestCadenceDaily    TeamDigestCadence = "daily"
+	TeamDigestCadenceWeekdays TeamDigestCadence = "weekdays"
+	TeamDigestCadenceWeekly   TeamDigestCadence = "weekly"
 )
 
-func AllTeamMemoryCadences() []TeamMemoryCadence {
-	return []TeamMemoryCadence{
-		TeamMemoryCadenceDaily,
-		TeamMemoryCadenceWeekdays,
-		TeamMemoryCadenceWeekly,
+func AllTeamDigestCadences() []TeamDigestCadence {
+	return []TeamDigestCadence{
+		TeamDigestCadenceDaily,
+		TeamDigestCadenceWeekdays,
+		TeamDigestCadenceWeekly,
 	}
 }
 
-func (TeamMemoryCadence) JSONSchema() *jsonschema.Schema {
-	values := make([]any, 0, len(AllTeamMemoryCadences()))
-	for _, v := range AllTeamMemoryCadences() {
+func (TeamDigestCadence) JSONSchema() *jsonschema.Schema {
+	values := make([]any, 0, len(AllTeamDigestCadences()))
+	for _, v := range AllTeamDigestCadences() {
 		values = append(values, string(v))
 	}
-	return &jsonschema.Schema{Title: "TeamMemoryCadence", Type: "string", Enum: values}
+	return &jsonschema.Schema{Title: "TeamDigestCadence", Type: "string", Enum: values}
 }
 
 // CrewPeopleLevelKey is one of the two member access levels on a Crew's People list.
@@ -220,7 +220,7 @@ type TeamAskTeamRun struct {
 	DigestsIncluded    int      `json:"digests_included"`
 	DigestDates        []string `json:"digest_dates,omitempty"`
 	HasDecisions       bool     `json:"has_decisions,omitempty"`
-	HasMemory          bool     `json:"has_memory,omitempty"`
+	HasKnowledge       bool     `json:"has_knowledge,omitempty"`
 	WholeChatAgents    int      `json:"whole_chat_agents"`
 	SummariesOnlyCount int      `json:"summaries_only_count"`
 	PrivateCount       int      `json:"private_count"`
@@ -247,11 +247,11 @@ type TeamAskTeamPostRequest struct {
 	Compact  bool   `json:"compact,omitempty"`
 }
 
-// --- Team Digest & Memory ---
+// --- Team Digest & Knowledge ---
 
 type TeamDigestConfig struct {
 	Enabled            bool              `json:"enabled"`
-	Cadence            TeamMemoryCadence `json:"cadence"`
+	Cadence            TeamDigestCadence `json:"cadence"`
 	Time               string            `json:"time"`
 	Timezone           string            `json:"timezone"`
 	CronExpression     string            `json:"cron_expression"`
@@ -309,12 +309,10 @@ type TeamDigestInstructionsFile struct {
 	Content   string `json:"content,omitempty"`
 }
 
-type TeamMemoryFile struct {
+type TeamKnowledgeFile struct {
 	Path       string `json:"path"`
 	Exists     bool   `json:"exists"`
 	Bytes      int    `json:"bytes"`
-	MaxBytes   int    `json:"max_bytes"`
-	Truncated  bool   `json:"truncated,omitempty"`
 	Hash       string `json:"hash,omitempty"`
 	Author     string `json:"author,omitempty"`
 	ModifiedAt string `json:"modified_at,omitempty"`
@@ -337,55 +335,10 @@ type TeamDigestView struct {
 	DecisionsBytes   int                        `json:"decisions_bytes"`
 	DecisionsHash    string                     `json:"decisions_hash,omitempty"`
 	Instructions     TeamDigestInstructionsFile `json:"instructions"`
-	Memory           TeamMemoryFile             `json:"memory"`
+	Knowledge        TeamKnowledgeFile          `json:"knowledge"`
 	OwnAgents        []TeamCatchUpOwnAgent      `json:"own_agents,omitempty"`
 	LastPrompt       string                     `json:"last_prompt,omitempty"`
 	Next             string                     `json:"next,omitempty"`
-}
-
-type TeamMemoryConfigBase struct {
-	Enabled        bool              `json:"enabled"`
-	Cadence        TeamMemoryCadence `json:"cadence"`
-	Time           string            `json:"time"`
-	Timezone       string            `json:"timezone"`
-	Period         string            `json:"period" jsonschema:"enum=day,enum=week"`
-	CronExpression string            `json:"cron_expression"`
-	RunnerUserID   string            `json:"runner_user_id,omitempty"`
-	ScheduleJobID  string            `json:"schedule_job_id,omitempty"`
-	UpdatedAt      string            `json:"updated_at,omitempty"`
-	UpdatedBy      string            `json:"updated_by,omitempty"`
-}
-
-type TeamMemoryConfig struct {
-	TeamMemoryConfigBase
-	RunnerName      string `json:"runner_name,omitempty"`
-	RunnerYou       bool   `json:"runner_you,omitempty"`
-	UpdatedByName   string `json:"updated_by_name,omitempty"`
-	ScheduleName    string `json:"schedule_name"`
-	ScheduleMessage string `json:"schedule_message"`
-}
-
-type TeamMemorySources struct {
-	TotalPeople    int `json:"total_people"`
-	ActivePeople   int `json:"active_people"`
-	PRs            int `json:"prs"`
-	Decisions      int `json:"decisions"`
-	ReadableChats  int `json:"readable_chats"`
-	MetaOnlyPeople int `json:"meta_only_people"`
-	Overlaps       int `json:"overlaps"`
-}
-
-type TeamMemoryDistillBrief struct {
-	ProjectID   string                `json:"project_id"`
-	TeamName    string                `json:"team_name"`
-	Period      string                `json:"period" jsonschema:"enum=day,enum=week"`
-	Label       string                `json:"label"`
-	GeneratedAt string                `json:"generated_at"`
-	Memory      TeamMemoryFile        `json:"memory"`
-	Sources     TeamMemorySources     `json:"sources"`
-	Config      TeamMemoryConfig      `json:"config"`
-	OwnAgents   []TeamCatchUpOwnAgent `json:"own_agents,omitempty"`
-	Prompt      string                `json:"prompt"`
 }
 
 // --- Crew People ---
@@ -536,7 +489,7 @@ type TeamKitHas struct {
 }
 
 type TeamKitItem struct {
-	Section  string       `json:"section" jsonschema:"enum=instructions,enum=skills,enum=tools,enum=steps"`
+	Section  string       `json:"section" jsonschema:"enum=instructions,enum=knowledge,enum=skills,enum=tools,enum=steps"`
 	Kind     string       `json:"kind"`
 	ID       string       `json:"id"`
 	Name     string       `json:"name"`
@@ -563,7 +516,7 @@ type TeamKitView struct {
 // agent_go/schemas/team-subdomains.schema.json -> frontend/src/generated/team-subdomains.ts.
 type TeamSubdomainsSchema struct {
 	TeamCatchUpPeriod          TeamCatchUpPeriod          `json:"team_catch_up_period"`
-	TeamMemoryCadence          TeamMemoryCadence          `json:"team_memory_cadence"`
+	TeamDigestCadence          TeamDigestCadence          `json:"team_digest_cadence"`
 	CrewPeopleLevelKey         CrewPeopleLevelKey         `json:"crew_people_level_key"`
 	CrewPeopleMoveLevel        CrewPeopleMoveLevel        `json:"crew_people_move_level"`
 	TeamCatchUpOwnAgent        TeamCatchUpOwnAgent        `json:"team_catch_up_own_agent"`
@@ -581,10 +534,7 @@ type TeamSubdomainsSchema struct {
 	TeamDigestEntry            TeamDigestEntry            `json:"team_digest_entry"`
 	TeamDigestInstructionsFile TeamDigestInstructionsFile `json:"team_digest_instructions_file"`
 	TeamDigestView             TeamDigestView             `json:"team_digest_view"`
-	TeamMemoryConfig           TeamMemoryConfig           `json:"team_memory_config"`
-	TeamMemoryFile             TeamMemoryFile             `json:"team_memory_file"`
-	TeamMemorySources          TeamMemorySources          `json:"team_memory_sources"`
-	TeamMemoryDistillBrief     TeamMemoryDistillBrief     `json:"team_memory_distill_brief"`
+	TeamKnowledgeFile          TeamKnowledgeFile          `json:"team_knowledge_file"`
 	CrewPeopleLevel            CrewPeopleLevel            `json:"crew_people_level"`
 	CrewPeoplePerson           CrewPeoplePerson           `json:"crew_people_person"`
 	CrewPeopleView             CrewPeopleView             `json:"crew_people_view"`

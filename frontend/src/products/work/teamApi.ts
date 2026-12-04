@@ -49,6 +49,7 @@ import type {
   TeamCatchUpRosterPerson,
   TeamCatchUpRun,
   TeamCatchUpView,
+  TeamDigestCadence,
   TeamDigestConfig,
   TeamDigestCounts,
   TeamDigestEntry,
@@ -60,11 +61,7 @@ import type {
   TeamKitItem,
   TeamKitPerson,
   TeamKitView,
-  TeamMemoryCadence,
-  TeamMemoryConfig,
-  TeamMemoryDistillBrief,
-  TeamMemoryFile,
-  TeamMemorySources,
+  TeamKnowledgeFile,
   TeamWayItem,
   TeamWayView,
   TeamWizardAgent,
@@ -96,6 +93,7 @@ export type {
   TeamCatchUpRosterPerson,
   TeamCatchUpRun,
   TeamCatchUpView,
+  TeamDigestCadence,
   TeamDigestConfig,
   TeamDigestCounts,
   TeamDigestEntry,
@@ -108,11 +106,7 @@ export type {
   TeamKitItem,
   TeamKitPerson,
   TeamKitView,
-  TeamMemoryCadence,
-  TeamMemoryConfig,
-  TeamMemoryDistillBrief,
-  TeamMemoryFile,
-  TeamMemorySources,
+  TeamKnowledgeFile,
   TeamOnlineProject,
   TeamOverlap,
   TeamPairRequest,
@@ -219,17 +213,6 @@ export function teamAskTeamGet(target: TeamTarget, signal?: AbortSignal): Promis
 
 export function teamAskTeamPost(target: TeamTarget, body: TeamAskTeamPostRequest, signal?: AbortSignal): Promise<TeamAskTeamView> {
   return teamRequest<TeamAskTeamView>(target, '/ask-team', 'POST', body, false, signal)
-}
-
-export function teamMemoryDistill(target: TeamTarget, period: 'day' | 'week' = 'day'): Promise<TeamMemoryDistillBrief> {
-  return teamRequest<TeamMemoryDistillBrief>(target, `/memory/distill?period=${encodeURIComponent(period)}`)
-}
-
-export function saveTeamMemoryConfig(
-  target: TeamTarget,
-  body: { enabled: boolean; cadence?: TeamMemoryCadence; time?: string; timezone?: string; schedule_job_id?: string },
-): Promise<TeamMemoryConfig> {
-  return teamRequest<TeamMemoryConfig>(target, '/memory/config', 'PUT', body)
 }
 
 /** unbound: the Mac app's own Crew before Mac online pairs it, so there is no Team on a server yet (Team is off). */

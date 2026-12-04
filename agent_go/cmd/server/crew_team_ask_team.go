@@ -17,10 +17,10 @@ import (
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 )
 
-// Ask the team (#5143):
+// Ask the team (#5143, #5220):
 // On-demand specific question across the Team, answered by the viewer's own shared agent
 // (viewer's model, viewer's cost). Reads team/digests/*.md, team/DECISIONS.md, and
-// team/MEMORY.md first, and only opens admitted Whole-chat teammate turns when needed.
+// team/KNOWLEDGE.md first, and only opens admitted Whole-chat teammate turns when needed.
 // Strictly NEVER exposes or reads Summaries-only, Private, or Only-me raw chats.
 
 const (
@@ -320,13 +320,13 @@ func buildAskTeamPrompt(
 	t crewTeam,
 	question string,
 	digests []committedTeamDigestItem,
-	decisionsText, memoryText string,
+	decisionsText, knowledgeText string,
 	wholeAgents []crewTeamAskWholeChatAgent,
 ) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Answer this question for Team %q:\n> %s\n\n", firstNonEmptyTrimmed(t.Name, "Team"), question)
 	b.WriteString("Strict rules:\n")
-	b.WriteString("- Read the Daily team digests, team/DECISIONS.md, and team/MEMORY.md below FIRST.\n")
+	b.WriteString("- Read the Daily team digests, team/DECISIONS.md, and team/KNOWLEDGE.md below FIRST.\n")
 	b.WriteString("- If those answer the question, reply immediately without reading any agent chat.\n")
 	b.WriteString("- ONLY if you need more detail, you may read turns from the admitted Whole-chat agents listed below using `messages` (`action=\"history\"`, bounded `from`/`limit`).\n")
 	b.WriteString("- NEVER read or try to open Summaries-only, Private, or Only-me chats; use only their summary lines from the digests.\n")
@@ -361,14 +361,14 @@ func buildAskTeamPrompt(
 		b.WriteString("\n")
 	}
 
-	if strings.TrimSpace(memoryText) != "" {
-		b.WriteString("\n### team/MEMORY.md\n")
-		b.WriteString(crewTeamClip(strings.TrimSpace(memoryText), 6000))
+	if strings.TrimSpace(knowledgeText) != "" {
+		b.WriteString("\n### team/KNOWLEDGE.md\n")
+		b.WriteString(crewTeamClip(strings.TrimSpace(knowledgeText), 6000))
 		b.WriteString("\n")
 	}
 
 	if len(wholeAgents) > 0 {
-		b.WriteString("\n### Admitted Whole-chat agents (open ONLY if the digests, decisions, and memory above aren't enough)\n")
+		b.WriteString("\n### Admitted Whole-chat agents (open ONLY if the digests, decisions, and knowledge above aren't enough)\n")
 		for _, a := range wholeAgents {
 			status := "Mac off / server copy"
 			if a.Online {
@@ -417,10 +417,10 @@ func (api *StreamingAPI) startCrewTeamAskTeamRun(
 		digestDates = append(digestDates, d.Date)
 	}
 	decisionsText, _ := crewTeamAskCommittedFile(t.ProjectID, crewTeamDecisionsFile)
-	memoryText, _ := crewTeamAskCommittedFile(t.ProjectID, crewTeamMemoryFile)
+	knowledgeText, _ := crewTeamAskCommittedFile(t.ProjectID, crewTeamKnowledgeFile)
 	wholeAgents, summariesOnlyCount, privateCount, skippedOnlyMe := collectAskTeamWholeChatAgents(ctx, t, people, viewer)
 
-	prompt := buildAskTeamPrompt(t, question, digests, decisionsText, memoryText, wholeAgents)
+	prompt := buildAskTeamPrompt(t, question, digests, decisionsText, knowledgeText, wholeAgents)
 
 	ownAgents := crewTeamCatchUpOwnAgentsOf(t, people, viewer)
 	curState := readCrewTeamCatchUpViewer(t.ProjectID, viewer)
@@ -437,7 +437,7 @@ func (api *StreamingAPI) startCrewTeamAskTeamRun(
 		DigestsIncluded:    len(digests),
 		DigestDates:        digestDates,
 		HasDecisions:       strings.TrimSpace(decisionsText) != "",
-		HasMemory:          strings.TrimSpace(memoryText) != "",
+		HasKnowledge:       strings.TrimSpace(knowledgeText) != "",
 		WholeChatAgents:    len(wholeAgents),
 		SummariesOnlyCount: summariesOnlyCount,
 		PrivateCount:       privateCount,
@@ -474,8 +474,8 @@ func (api *StreamingAPI) startCrewTeamAskTeamRun(
 		return true
 	})
 
-	log.Printf("[TEAM_CATCH_UP] project=%s viewer=%s ask=%s event=ask_team_start writer=%s reason=%s digests=%d decisions=%t memory=%t whole_chat=%d summaries_only=%d private=%d skipped_only_me=%d",
-		t.ProjectID, viewer, askID, writer.ID, writerReason, len(digests), baseAsk.HasDecisions, baseAsk.HasMemory, len(wholeAgents), summariesOnlyCount, privateCount, skippedOnlyMe)
+	log.Printf("[TEAM_CATCH_UP] project=%s viewer=%s ask=%s event=ask_team_start writer=%s reason=%s digests=%d decisions=%t knowledge=%t whole_chat=%d summaries_only=%d private=%d skipped_only_me=%d",
+		t.ProjectID, viewer, askID, writer.ID, writerReason, len(digests), baseAsk.HasDecisions, baseAsk.HasKnowledge, len(wholeAgents), summariesOnlyCount, privateCount, skippedOnlyMe)
 
 	viewerClaims := crewTeamCatchUpViewerClaims(claims)
 	runCtx, cancel := context.WithTimeout(context.WithValue(context.WithoutCancel(ctx), UserContextKey, viewerClaims), crewTeamAskRunTimeout)

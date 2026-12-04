@@ -38,8 +38,8 @@ type crewTeamSetup struct {
 func crewTeamSetupPath(rel string) bool {
 	return rel == crewTeamSetupFile ||
 		rel == crewTeamInstructionsFile ||
-		rel == crewTeamMemoryFile ||
 		rel == crewTeamDecisionsFile ||
+		rel == crewTeamKnowledgeFile ||
 		rel == crewTeamDigestInstructionsFile ||
 		rel == crewTeamDigestsDir ||
 		strings.HasPrefix(rel, crewTeamDigestsDir+"/") ||
@@ -52,14 +52,12 @@ func crewTeamSetupPath(rel string) bool {
 // file (owner, 18 Nov); history keeps each version and who saved it.
 const crewTeamInstructionsFile = projectinstructions.TeamFileName
 
-// crewTeamMemoryFile is the Team's shared durable memory (#5116): synced with every Team and injected live on every
-// turn alongside TEAM_INSTRUCTIONS.md, while root MEMORY.md and memory/ stay strictly personal (crewTeamPrivatePath).
-const crewTeamMemoryFile = projectinstructions.TeamMemoryFileName
-
-// crewTeamDecisionsFile, crewTeamDigestInstructionsFile, and crewTeamDigestsDir hold the daily team digest,
-// optional team digest instructions (#5183), and shared decisions log (#5143), always shared with every Team.
+// crewTeamDecisionsFile, crewTeamKnowledgeFile, crewTeamDigestInstructionsFile, and crewTeamDigestsDir hold the
+// daily team digest, optional team digest instructions (#5183), and Team knowledge (#5220: decisions + knowledge base),
+// always shared with every Team while root MEMORY.md and memory/ stay strictly personal (crewTeamPrivatePath).
 const (
-	crewTeamDecisionsFile          = "team/DECISIONS.md"
+	crewTeamDecisionsFile          = projectinstructions.TeamDecisionsFileName
+	crewTeamKnowledgeFile          = projectinstructions.TeamKnowledgeFileName
 	crewTeamDigestInstructionsFile = "team/DIGEST.md"
 	crewTeamDigestsDir             = "team/digests"
 )
@@ -233,10 +231,10 @@ func committedTeamInstructions(project string) (text string, found bool) {
 	return committedTeamFile(project, crewTeamInstructionsFile)
 }
 
-// committedTeamMemory reads team/MEMORY.md from the Team's own committed store on this server, never an uncommitted
-// working folder (#5116). found=false when the Team has none or is off.
-func committedTeamMemory(project string) (text string, found bool) {
-	return committedTeamFile(project, crewTeamMemoryFile)
+// committedTeamKnowledge reads team/KNOWLEDGE.md from the Team's own committed store on this server, never an
+// uncommitted working folder (#5220). found=false when the Team has none or is off.
+func committedTeamKnowledge(project string) (text string, found bool) {
+	return committedTeamFile(project, crewTeamKnowledgeFile)
 }
 
 func committedTeamFile(project, rel string) (text string, found bool) {

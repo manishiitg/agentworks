@@ -80,27 +80,28 @@ func resolveRootProjectInstructions(ctx context.Context, user, folder string, pu
 				}
 			}
 		}
-		// Shared Team memory (#5116): synced team/MEMORY.md, injected live beside TEAM_INSTRUCTIONS.md while root
-		// MEMORY.md stays personal. On the server it reads only the Team's committed store (committedTeamMemory).
-		var memContent string
-		var memFound bool
-		var memReadErr error
+		// Team knowledge pointer (#5220): instead of injecting a shared memory file on every turn, give agents one
+		// short pointer line to team/DECISIONS.md and team/KNOWLEDGE.md so they read them when relevant.
+		inTeam := found
 		if IsLocalMode() {
-			memContent, memFound, memReadErr = read(projectinstructions.TeamMemoryFileName)
-		} else if project := crewPanelProjectForPath(folder); project != "" {
-			memContent, memFound = committedTeamMemory(project)
-		}
-		if memReadErr != nil {
-			return result, fmt.Errorf("cannot read the Team memory: %w", memReadErr)
-		} else if memFound {
-			if section, cut := projectinstructions.TeamMemorySection(memContent); section != "" {
-				result.Section = strings.TrimSpace(result.Section + "\n\n" + section)
-				result.Files = append(result.Files, projectinstructions.FileStatus{Name: projectinstructions.TeamMemoryFileName, Bytes: len(memContent), Method: "injected"})
-				key := projectinstructions.Key(memContent)
-				result.Key += ":team-memory:" + key
-				if previous, loaded := projectInstructionLogKeys.Swap(resourceRoot+":team-memory", key); !loaded || previous != key {
-					log.Printf("[TEAM_MEMORY] workspace=%q event=applied bytes=%d key=%s cut=%v", resourceRoot, len(memContent), key[:12], cut)
+			if !inTeam {
+				if _, dFound, err := read(projectinstructions.TeamDecisionsFileName); err == nil && dFound {
+					inTeam = true
+				} else if _, kFound, err := read(projectinstructions.TeamKnowledgeFileName); err == nil && kFound {
+					inTeam = true
 				}
+			}
+		} else if project := crewPanelProjectForPath(folder); project != "" {
+			if t, err := readCrewTeam(project); err == nil && t.On {
+				inTeam = true
+			}
+		}
+		if inTeam {
+			pointer := projectinstructions.TeamKnowledgePointer()
+			result.Section = strings.TrimSpace(result.Section + "\n\n" + pointer)
+			result.Key += ":team-knowledge"
+			if previous, loaded := projectInstructionLogKeys.Swap(resourceRoot+":team-knowledge", "on"); !loaded || previous != "on" {
+				log.Printf("[TEAM_KNOWLEDGE] workspace=%q event=pointer_applied", resourceRoot)
 			}
 		}
 	}

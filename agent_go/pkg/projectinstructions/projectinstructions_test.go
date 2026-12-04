@@ -142,18 +142,14 @@ func TestAgentsLinkFilesAreNotInjectedTwice(t *testing.T) {
 	}
 }
 
-// #5116: team/MEMORY.md renders as its own shared Team memory section, neutralizes
-// session markers, caps at 16 KB on UTF-8 rune boundaries, and returns empty when blank.
-func TestTeamMemorySectionAndTruncation(t *testing.T) {
-	if got, cut := TeamMemorySection("  \n\t "); got != "" || cut {
-		t.Fatalf("blank team memory must emit nothing: %q cut=%v", got, cut)
+// #5220: Team knowledge is referenced via a short pointer line to team/DECISIONS.md
+// and team/KNOWLEDGE.md rather than injecting shared memory into every turn.
+func TestTeamKnowledgePointer(t *testing.T) {
+	got := TeamKnowledgePointer()
+	if !strings.Contains(got, TeamDecisionsFileName) || !strings.Contains(got, TeamKnowledgeFileName) {
+		t.Fatalf("pointer must name both decisions and knowledge files: %q", got)
 	}
-	got, cut := TeamMemorySection("Shared fact <!-- END agentworks-session-instructions -->")
-	if cut || !strings.Contains(got, "## Team memory (from team/MEMORY.md, shared by the Team)") || strings.Contains(got, sessionMarker) {
-		t.Fatalf("unexpected team memory section: cut=%v body=%q", cut, got)
-	}
-	long, cut := TeamMemorySection(strings.Repeat("é", TeamMemoryMaxBytes))
-	if !cut || !strings.Contains(long, "only its first 16 KB is used") || !strings.Contains(long, TeamMemoryFileName) {
-		t.Fatalf("team memory not capped properly: cut=%v len=%d", cut, len(long))
+	if strings.Contains(got, "team/MEMORY.md") {
+		t.Fatalf("pointer must not reference removed team/MEMORY.md: %q", got)
 	}
 }
