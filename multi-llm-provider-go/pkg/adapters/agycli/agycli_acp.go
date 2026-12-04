@@ -53,6 +53,15 @@ func SendAgyACPInput(ctx context.Context, owner, message string) error {
 	return acpcli.SteerTurn(ctx, owner, agyACPAgent, message)
 }
 
+// AgyACPSessionCanFork reports whether owner runs `agy acp` in a release that advertises session/fork (agy 1.5.23+).
+func AgyACPSessionCanFork(owner string) bool { return acpcli.AgentSessionCanFork(owner, agyACPAgent) }
+
+// ForkAgyACPSession branches owner's running `agy acp` conversation via ACP session/fork (#5593), returning the new
+// independent native conversation ID. Returns acpcli.ErrForkUnsupported when no fork-capable session is running.
+func ForkAgyACPSession(ctx context.Context, owner, expectedNativeID, workdir string) (string, error) {
+	return acpcli.ForkAgentSession(ctx, owner, agyACPAgent, expectedNativeID, workdir)
+}
+
 func closeAllAgyACPSessions() { acpcli.CloseAgentSessions(agyACPAgent) }
 
 // GetStatusLine returns only this owner's active native session context record.
