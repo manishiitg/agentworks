@@ -21,7 +21,7 @@ Start with the person's request and the current product. Read only the relevant 
 - Functions: read `panel-dashboard/references/functions/SKILL.md` through the panel-dashboard skill.
 - Schedules: read `references/schedules/SKILL.md` when needed.
 - Webhooks: read `references/webhooks/SKILL.md` when needed.
-- Watchers: read `references/watchers/SKILL.md` when needed.
+- Watchers (including automatic "Wait for Slack replies" thread Watchers bound to a sent personal Slack message): read `references/watchers/SKILL.md` when needed.
 - Setting up Project tasks (a lead agent, never the default agent, fed by Watchers or schedules on Slack, mail, Drive, task trackers and GitHub): read `references/project-activity/SKILL.md`.
 - Working from Project tasks (as the lead, working a task, adding your own, good practice): read `references/project-tasks/SKILL.md`.
 - Project goals ("I want to set up goals for this project", a target number by a date such as followers or customers, driven by the Project tasks lead; not a Goal workflow): read `references/project-tasks/SKILL.md`, section Goals.
