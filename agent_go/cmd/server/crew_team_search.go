@@ -22,7 +22,7 @@ import (
 	"github.com/manishiitg/multi-llm-provider-go/llmtypes"
 )
 
-// One-call Team search (#5480):
+// One-call Team search (#5480, #5597, #5705):
 // Read-only server-side lookup across live status/work context, committed Team digests
 // and knowledge files, and admitted teammate chats (Whole chat + Summaries only) in a
 // single bounded HTTP round-trip, without spawning a writer agent turn.
@@ -48,11 +48,11 @@ const (
 	crewTeamSearchBrowseReplyCap   = 220
 	crewTeamSearchDefaultBrowseAge = "24h"
 	crewTeamSearchDefaultQueryAge  = "7d"
-	// A cold search numbers every admitted chat (regex redaction per line); on a busy Team that took over
-	// four minutes. Keep the synchronous budget well below the Mac desktop proxy's 6 s ResponseHeaderTimeout
-	// (desktop_connections.go) so browser/Mac Team Hub searches never trip a 502 "Cannot reach this server"
-	// right after a restart (#5692), and prepare the remaining chats in the background instead.
-	crewTeamSearchLoadBudget = 3500 * time.Millisecond
+	// Synced chats are warmed off the search request path on offline-copy commit and via the
+	// bounded background pool (crewTeamSearchWarmChat). Keep synchronous waiting for cold chats
+	// to a brief grace window so fast small chats still finish inline while large cold chats
+	// warm asynchronously without racing proxy timeouts (#5692, #5705).
+	crewTeamSearchColdWait = 600 * time.Millisecond
 
 	crewTeamSearchAllProjectID    = "all"
 	crewTeamSearchAllMaxBytes     = 24 * 1024
@@ -279,6 +279,59 @@ func (m *crewTeamSearchMatcher) matches(text string) bool {
 	return s >= 0
 }
 
+type crewTeamSearchParams struct {
+	Person   string
+	Query    string
+	Regex    bool
+	Mode     string // "browse" | "search"
+	SinceRaw string
+	UntilRaw string
+	Matcher  *crewTeamSearchMatcher
+	Window   crewTeamChatWindow
+	Now      time.Time
+}
+
+func parseCrewTeamSearchParams(person, query string, regex bool, sinceRaw, untilRaw string, now time.Time) (crewTeamSearchParams, error) {
+	person = strings.TrimSpace(person)
+	query = strings.TrimSpace(query)
+	sinceRaw = strings.TrimSpace(sinceRaw)
+	untilRaw = strings.TrimSpace(untilRaw)
+
+	matcher, err := newCrewTeamSearchMatcher(query, regex)
+	if err != nil {
+		return crewTeamSearchParams{}, err
+	}
+	mode := "browse"
+	if matcher != nil {
+		mode = "search"
+	}
+	if sinceRaw == "" {
+		if mode == "search" {
+			sinceRaw = crewTeamSearchDefaultQueryAge
+		} else {
+			sinceRaw = crewTeamSearchDefaultBrowseAge
+		}
+	}
+	var w crewTeamChatWindow
+	if w.since, err = crewTeamSearchParseTime(sinceRaw, now); err != nil {
+		return crewTeamSearchParams{}, err
+	}
+	if w.until, err = crewTeamSearchParseTime(untilRaw, now); err != nil {
+		return crewTeamSearchParams{}, err
+	}
+	return crewTeamSearchParams{
+		Person:   person,
+		Query:    query,
+		Regex:    regex,
+		Mode:     mode,
+		SinceRaw: sinceRaw,
+		UntilRaw: untilRaw,
+		Matcher:  matcher,
+		Window:   w,
+		Now:      now,
+	}, nil
+}
+
 func crewTeamSearchNameMatches(needle string, candidates ...string) bool {
 	needle = strings.ToLower(strings.TrimSpace(needle))
 	if needle == "" {
@@ -411,47 +464,6 @@ func (api *StreamingAPI) loadServerHistoryForTeamSearch(ctx context.Context, a c
 	return crewTeamChatLines{lines: lines, turns: turns, used: crewTeamSearchNow()}, nil
 }
 
-func (api *StreamingAPI) crewTeamSearchLoadChat(ctx context.Context, t crewTeam, a crewTeamRegisteredAgent, place string, deadline time.Time) (crewTeamChatLines, error) {
-	if crewTeamSearchChatLinesFn != nil {
-		return crewTeamSearchChatLinesFn(t, a)
-	}
-	// Fast path: always use already-cached chats (<1 ms), even after the cold load budget is spent.
-	chat, hit, err := crewTeamCachedChatLines(t, a)
-	if hit {
-		return chat, nil
-	}
-	if err != nil {
-		if !errors.Is(err, errCrewTeamNoSyncedChat) {
-			return crewTeamChatLines{}, err
-		}
-		_, isProject := crewTeamMemberProjectID(a.OwnerID)
-		if place == "server" || isProject {
-			if time.Now().After(deadline) {
-				return crewTeamChatLines{}, errCrewTeamSearchWarming
-			}
-			return api.loadServerHistoryForTeamSearch(ctx, a)
-		}
-		return crewTeamChatLines{}, errCrewTeamNoSyncedChat
-	}
-	// Cold synced chat: start or join background warming and wait at most until deadline so one huge chat
-	// never blows past the request budget or the Mac 20 s HTTP client timeout (#5510).
-	job := crewTeamSearchWarmChat(t, a)
-	remaining := time.Until(deadline)
-	if remaining <= 0 {
-		return crewTeamChatLines{}, errCrewTeamSearchWarming
-	}
-	timer := time.NewTimer(remaining)
-	defer timer.Stop()
-	select {
-	case <-job.done:
-		return job.chat, job.err
-	case <-timer.C:
-		return crewTeamChatLines{}, errCrewTeamSearchWarming
-	case <-ctx.Done():
-		return crewTeamChatLines{}, ctx.Err()
-	}
-}
-
 func crewTeamSearchScanMarkdown(source, date, content string, matcher *crewTeamSearchMatcher, personTokens []string, browse bool, maxHits int) []crewTeamSearchDocHit {
 	if strings.TrimSpace(content) == "" || maxHits <= 0 {
 		return nil
@@ -486,8 +498,6 @@ func crewTeamSearchScanMarkdown(source, date, content string, matcher *crewTeamS
 			break
 		}
 		secLower := strings.ToLower(sec.heading)
-		// Check whether the heading or any bullet in this section mentions the person
-		// (handles both "## Manish" sections and "## Title\n- **Who:** Manish\n- **Summary:** ...").
 		sectionMentionsPerson := len(personTokens) == 0 || crewTeamSearchTextMentionsAny(sec.heading, personTokens)
 		if !sectionMentionsPerson {
 			for _, l := range sec.lines {
@@ -497,8 +507,6 @@ func crewTeamSearchScanMarkdown(source, date, content string, matcher *crewTeamS
 				}
 			}
 		}
-		// In a daily digest's Needs attention / Highlights sections, only keep lines mentioning the person,
-		// not every unrelated bullet in Highlights just because another bullet mentioned them.
 		perLinePersonScope := date != "" && (strings.HasPrefix(secLower, "needs ") || strings.HasPrefix(secLower, "highlights"))
 
 		for _, line := range sec.lines {
@@ -590,43 +598,115 @@ func crewTeamSearchChatShareLabel(own bool, chatShare string) string {
 	return "private"
 }
 
-func crewTeamSearchEnforceBudget(reply *crewTeamSearchReply, maxBytes int) []byte {
-	data, err := json.Marshal(reply)
+// --- Unified byte-budget trimmer (#5705) ---
+
+type crewTeamSearchBudgetBucket struct {
+	chats     *[]crewTeamSearchChatHit
+	digests   *[]crewTeamSearchDocHit
+	knowledge *[]crewTeamSearchDocHit
+	live      *[]crewTeamSearchLiveAgent
+	truncated *bool
+}
+
+type crewTeamSearchTrimPass struct {
+	field   string
+	minKeep int
+}
+
+var (
+	crewTeamSearchSingleTrimPasses = []crewTeamSearchTrimPass{
+		{"chats", 3}, {"digests", 3}, {"knowledge", 2}, {"live", 6},
+		{"chats", 0}, {"digests", 0}, {"knowledge", 0},
+	}
+	crewTeamSearchAllTrimPasses = []crewTeamSearchTrimPass{
+		{"chats", 2}, {"digests", 2}, {"knowledge", 1}, {"live", 3},
+		{"chats", 0}, {"digests", 0}, {"knowledge", 0}, {"live", 0},
+	}
+)
+
+func crewTeamSearchTrimLargestBucket(buckets []crewTeamSearchBudgetBucket, field string, minKeep int) bool {
+	bestIdx := -1
+	bestLen := minKeep
+	for i := range buckets {
+		var n int
+		switch field {
+		case "chats":
+			n = len(*buckets[i].chats)
+		case "digests":
+			n = len(*buckets[i].digests)
+		case "knowledge":
+			n = len(*buckets[i].knowledge)
+		case "live":
+			n = len(*buckets[i].live)
+		}
+		if n > bestLen {
+			bestLen = n
+			bestIdx = i
+		}
+	}
+	if bestIdx < 0 {
+		return false
+	}
+	b := buckets[bestIdx]
+	switch field {
+	case "chats":
+		*b.chats = (*b.chats)[:len(*b.chats)-1]
+	case "digests":
+		*b.digests = (*b.digests)[:len(*b.digests)-1]
+	case "knowledge":
+		*b.knowledge = (*b.knowledge)[:len(*b.knowledge)-1]
+	case "live":
+		*b.live = (*b.live)[:len(*b.live)-1]
+	}
+	if b.truncated != nil {
+		*b.truncated = true
+	}
+	return true
+}
+
+func crewTeamSearchBucketsHaveSummariesHit(buckets []crewTeamSearchBudgetBucket) bool {
+	for _, b := range buckets {
+		for _, c := range *b.chats {
+			if c.ChatShare == "summaries_only" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// crewTeamSearchEnforceByteBudget trims single-team or cross-team search replies to stay within
+// maxBytes, keeping PrivacyNotice accurate if every summaries_only hit is trimmed away.
+func crewTeamSearchEnforceByteBudget(
+	payload any,
+	maxBytes int,
+	buckets []crewTeamSearchBudgetBucket,
+	passes []crewTeamSearchTrimPass,
+	replyTruncated *bool,
+	privacyNotice *string,
+) []byte {
+	data, err := json.Marshal(payload)
 	if err != nil || len(data) <= maxBytes {
 		return data
 	}
-	reply.Truncated = true
+	if replyTruncated != nil {
+		*replyTruncated = true
+	}
 	for len(data) > maxBytes {
-		switch {
-		case len(reply.Chats) > 3:
-			reply.Chats = reply.Chats[:len(reply.Chats)-1]
-		case len(reply.Digests) > 3:
-			reply.Digests = reply.Digests[:len(reply.Digests)-1]
-		case len(reply.Knowledge) > 2:
-			reply.Knowledge = reply.Knowledge[:len(reply.Knowledge)-1]
-		case len(reply.Live) > 6:
-			reply.Live = reply.Live[:len(reply.Live)-1]
-		case len(reply.Chats) > 0:
-			reply.Chats = reply.Chats[:len(reply.Chats)-1]
-		case len(reply.Digests) > 0:
-			reply.Digests = reply.Digests[:len(reply.Digests)-1]
-		case len(reply.Knowledge) > 0:
-			reply.Knowledge = reply.Knowledge[:len(reply.Knowledge)-1]
-		default:
-			return data
-		}
-		// Keep PrivacyNotice accurate if all summaries_only hits were trimmed.
-		hasSummariesHit := false
-		for _, c := range reply.Chats {
-			if c.ChatShare == "summaries_only" {
-				hasSummariesHit = true
+		trimmed := false
+		for _, p := range passes {
+			if crewTeamSearchTrimLargestBucket(buckets, p.field, p.minKeep) {
+				trimmed = true
 				break
 			}
 		}
-		if !hasSummariesHit {
-			reply.PrivacyNotice = ""
+		if !trimmed {
+			return data
 		}
-		data, err = json.Marshal(reply)
+		if privacyNotice != nil && *privacyNotice != "" && !crewTeamSearchBucketsHaveSummariesHit(buckets) {
+			*privacyNotice = ""
+		}
+		data, err = json.Marshal(payload)
 		if err != nil {
 			return data
 		}
@@ -634,82 +714,44 @@ func crewTeamSearchEnforceBudget(reply *crewTeamSearchReply, maxBytes int) []byt
 	return data
 }
 
-func (api *StreamingAPI) crewTeamSearchFor(
-	ctx context.Context,
-	t crewTeam,
-	people []crewTeamAgentsPerson,
-	reachRows []crewTeamReachableAgent,
-	live crewTeamLiveView,
-	viewer, personFilter, query string,
-	regex bool,
-	sinceRaw, untilRaw string,
-) (crewTeamSearchReply, error) {
-	return api.crewTeamSearchForWithOptions(
-		ctx, t, people, reachRows, live, viewer, personFilter, query, regex, sinceRaw, untilRaw,
-		time.Now().Add(crewTeamSearchLoadBudget), true,
-	)
+func crewTeamSearchEnforceBudget(reply *crewTeamSearchReply, maxBytes int) []byte {
+	buckets := []crewTeamSearchBudgetBucket{{
+		chats:     &reply.Chats,
+		digests:   &reply.Digests,
+		knowledge: &reply.Knowledge,
+		live:      &reply.Live,
+		truncated: &reply.Truncated,
+	}}
+	return crewTeamSearchEnforceByteBudget(reply, maxBytes, buckets, crewTeamSearchSingleTrimPasses, &reply.Truncated, &reply.PrivacyNotice)
 }
 
-func (api *StreamingAPI) crewTeamSearchForWithOptions(
-	ctx context.Context,
-	t crewTeam,
-	people []crewTeamAgentsPerson,
-	reachRows []crewTeamReachableAgent,
-	live crewTeamLiveView,
-	viewer, personFilter, query string,
-	regex bool,
-	sinceRaw, untilRaw string,
-	loadDeadline time.Time,
-	includeBrowseKnowledge bool,
-) (crewTeamSearchReply, error) {
-	now := crewTeamSearchNow()
-	personFilter = strings.TrimSpace(personFilter)
-	query = strings.TrimSpace(query)
-
-	matcher, err := newCrewTeamSearchMatcher(query, regex)
-	if err != nil {
-		return crewTeamSearchReply{}, err
-	}
-	mode := "browse"
-	if matcher != nil {
-		mode = "search"
-	}
-	if strings.TrimSpace(sinceRaw) == "" {
-		if mode == "search" {
-			sinceRaw = crewTeamSearchDefaultQueryAge
-		} else {
-			sinceRaw = crewTeamSearchDefaultBrowseAge
+func crewTeamSearchAllEnforceBudget(reply *crewTeamSearchAllReply, maxBytes int) []byte {
+	buckets := make([]crewTeamSearchBudgetBucket, len(reply.ActiveTeams))
+	for i := range reply.ActiveTeams {
+		buckets[i] = crewTeamSearchBudgetBucket{
+			chats:     &reply.ActiveTeams[i].Chats,
+			digests:   &reply.ActiveTeams[i].Digests,
+			knowledge: &reply.ActiveTeams[i].Knowledge,
+			live:      &reply.ActiveTeams[i].Live,
+			truncated: &reply.ActiveTeams[i].Truncated,
 		}
 	}
-	var w crewTeamChatWindow
-	if w.since, err = crewTeamSearchParseTime(sinceRaw, now); err != nil {
-		return crewTeamSearchReply{}, err
-	}
-	if w.until, err = crewTeamSearchParseTime(untilRaw, now); err != nil {
-		return crewTeamSearchReply{}, err
-	}
+	return crewTeamSearchEnforceByteBudget(reply, maxBytes, buckets, crewTeamSearchAllTrimPasses, &reply.Truncated, &reply.PrivacyNotice)
+}
 
-	reply := crewTeamSearchReply{
-		ProjectID:   t.ProjectID,
-		TeamName:    t.Name,
-		GeneratedAt: now.UTC().Format(time.RFC3339),
-		Mode:        mode,
-		Person:      personFilter,
-		Query:       query,
-		Since:       sinceRaw,
-		Until:       strings.TrimSpace(untilRaw),
-	}
+// --- Single-team search phases (#5705) ---
 
-	labels := crewTeamPersonLabels(t)
+func crewTeamSearchMatchPeople(t crewTeam, people []crewTeamAgentsPerson, personFilter string) (
+	matched []crewTeamAgentsPerson,
+	matchedNames, allNames, personTokens []string,
+	labels map[string]string,
+) {
+	labels = crewTeamPersonLabels(t)
 	for _, p := range people {
 		if p.UserID != "" && strings.TrimSpace(p.Name) != "" && labels[p.UserID] == "" {
 			labels[p.UserID] = strings.TrimSpace(p.Name)
 		}
 	}
-
-	// Filter people cleanly.
-	var matchedPeople []crewTeamAgentsPerson
-	var allNames []string
 	seenNames := map[string]bool{}
 	for _, p := range people {
 		name := firstNonEmptyTrimmed(p.Name, labels[p.UserID], shareOwnerLabel(p.UserID))
@@ -718,25 +760,224 @@ func (api *StreamingAPI) crewTeamSearchForWithOptions(
 			allNames = append(allNames, name)
 		}
 		if personFilter == "" || crewTeamSearchNameMatches(personFilter, crewTeamSearchPersonCandidates(p, labels)...) {
-			matchedPeople = append(matchedPeople, p)
+			matched = append(matched, p)
 			if name != "" {
-				reply.MatchedPeople = append(reply.MatchedPeople, name)
+				matchedNames = append(matchedNames, name)
 			}
 		}
 	}
-	if personFilter != "" && len(matchedPeople) == 0 {
-		reply.Note = fmt.Sprintf("No matching teammate or linked project for %q in this Team. Available: %s.", personFilter, strings.Join(allNames, ", "))
-		return reply, nil
-	}
-
-	var personTokens []string
-	if personFilter != "" {
-		personTokens = crewTeamSearchPersonTokens(matchedPeople, labels)
+	if personFilter != "" && len(matched) > 0 {
+		personTokens = crewTeamSearchPersonTokens(matched, labels)
 		if len(personTokens) == 0 {
 			personTokens = []string{strings.ToLower(personFilter)}
 		}
 	}
+	return matched, matchedNames, allNames, personTokens, labels
+}
 
+func crewTeamSearchCollectDigests(projectID string, w crewTeamChatWindow, now time.Time, matcher *crewTeamSearchMatcher, personTokens []string, browse bool) ([]crewTeamSearchDocHit, time.Time) {
+	digestSinceDate := w.since.UTC().Add(-24 * time.Hour).Format("2006-01-02")
+	digestUntilDate := now.UTC().Format("2006-01-02")
+	if !w.until.IsZero() {
+		digestUntilDate = w.until.UTC().Format("2006-01-02")
+	}
+	var hits []crewTeamSearchDocHit
+	var latestDigestAt time.Time
+	digestsScanned := 0
+	for _, entry := range crewTeamSearchListDigests(projectID) {
+		if entry.Date < digestSinceDate || entry.Date > digestUntilDate {
+			continue
+		}
+		if digestsScanned >= crewTeamSearchMaxDigestFiles || len(hits) >= crewTeamSearchMaxDocHits {
+			break
+		}
+		content, ok := crewTeamSearchReadFile(projectID, entry.Path)
+		if !ok || strings.TrimSpace(content) == "" {
+			continue
+		}
+		digestsScanned++
+		if latestDigestAt.IsZero() {
+			if parsed, perr := time.Parse(time.RFC3339, entry.ModifiedAt); perr == nil {
+				latestDigestAt = parsed
+			}
+		}
+		remaining := crewTeamSearchMaxDocHits - len(hits)
+		hits = append(hits, crewTeamSearchScanMarkdown(entry.Path, entry.Date, content, matcher, personTokens, browse, remaining)...)
+	}
+	return hits, latestDigestAt
+}
+
+func crewTeamSearchCollectKnowledge(projectID string, matcher *crewTeamSearchMatcher, personTokens []string, browse bool) []crewTeamSearchDocHit {
+	const knowledgeBudget = 8
+	var hits []crewTeamSearchDocHit
+	for _, rel := range []string{crewTeamDecisionsFile, crewTeamKnowledgeFile} {
+		if len(hits) >= knowledgeBudget {
+			break
+		}
+		content, ok := crewTeamSearchReadFile(projectID, rel)
+		if !ok || strings.TrimSpace(content) == "" {
+			continue
+		}
+		limit := knowledgeBudget - len(hits)
+		if browse && rel != crewTeamDecisionsFile && len(personTokens) == 0 {
+			limit = min(limit, 3)
+		}
+		hits = append(hits, crewTeamSearchScanMarkdown(rel, "", content, matcher, personTokens, browse, limit)...)
+	}
+	return hits
+}
+
+type crewTeamSearchAgentTarget struct {
+	personName      string
+	agent           crewTeamAgent
+	reg             crewTeamRegisteredAgent
+	shareLabel      string
+	addr            string
+	ownPerson       bool
+	isSummariesOnly bool
+	job             *crewTeamWarmJob
+	serverFallback  bool
+}
+
+func crewTeamSearchBuildLiveItem(a crewTeamAgent, liveRow crewTeamLiveAgent, rRow crewTeamReachableAgent, personName, shareLabel, addr string, online bool) crewTeamSearchLiveAgent {
+	item := crewTeamSearchLiveAgent{
+		Person:    personName,
+		AgentName: a.Name,
+		Address:   addr,
+		Activity:  firstNonEmptyTrimmed(liveRow.Activity, a.Activity, "idle"),
+		Online:    online,
+		ChatShare: shareLabel,
+	}
+	if !liveRow.Private && shareLabel != "private" {
+		item.Doing = crewTeamClip(liveRow.Doing, 140)
+	}
+	wc := liveRow.WorkContext
+	if wc == nil {
+		wc = a.WorkContext
+	}
+	if wc != nil {
+		item.Branch = wc.Branch
+		item.PRNumber = wc.PRNumber
+		item.PRURL = wc.PRURL
+		item.IssueRef = wc.IssueRef
+	}
+	if !a.lastWorkedAt.IsZero() {
+		item.LastActiveAt = a.lastWorkedAt.UTC().Format(time.RFC3339)
+	}
+	return item
+}
+
+func crewTeamSearchExtractAgentHits(
+	t crewTeam,
+	target crewTeamSearchAgentTarget,
+	chat crewTeamChatLines,
+	params crewTeamSearchParams,
+	chatWindow crewTeamChatWindow,
+	viewer string,
+) (hits []crewTeamSearchChatHit, totalMatches int, truncated bool) {
+	guidance := ""
+	if !target.ownPerson {
+		guidance = crewTeamClip(strings.TrimSpace(target.reg.Rule.WhenOthersAsk), 300)
+	}
+	if params.Mode == "search" {
+		if target.isSummariesOnly {
+			matchedTurns, more := crewTeamSearchSummariesTurns(chat.turns, params.Matcher, chatWindow, crewTeamSearchMaxHitsPerAgent)
+			truncated = more
+			for _, tr := range matchedTurns {
+				snippet := crewTeamSearchSnippetForText(tr.reply, params.Matcher, crewTeamSearchSnippetCap)
+				if !params.Matcher.matches(tr.reply) {
+					snippet = crewTeamSearchSnippetForText(tr.asked, params.Matcher, crewTeamSearchSnippetCap)
+				}
+				hits = append(hits, crewTeamSearchChatHit{
+					Person:        target.personName,
+					AgentName:     target.agent.Name,
+					ChatShare:     "summaries_only",
+					At:            tr.when(),
+					From:          tr.from(),
+					Asked:         crewTeamClip(tr.asked, crewTeamSearchBrowseAskedCap),
+					Snippet:       snippet,
+					OwnerGuidance: guidance,
+				})
+				totalMatches++
+			}
+		} else if res, serr := crewTeamChatSearch(chat.lines, chat.turns, params.Query, params.Regex, chatWindow); serr == nil {
+			truncated = res.More || len(res.Matches) > crewTeamSearchMaxHitsPerAgent
+			totalMatches = len(res.Matches)
+			for _, m := range res.Matches[:min(len(res.Matches), crewTeamSearchMaxHitsPerAgent)] {
+				hits = append(hits, crewTeamSearchChatHit{
+					Person:        target.personName,
+					AgentName:     target.agent.Name,
+					ChatShare:     target.shareLabel,
+					Address:       target.addr,
+					Turn:          m.Turn,
+					At:            m.At,
+					From:          m.From,
+					Asked:         crewTeamClip(m.Asked, crewTeamSearchBrowseAskedCap),
+					Snippet:       crewTeamClip(m.Snippet, crewTeamSearchSnippetCap),
+					OwnerGuidance: guidance,
+				})
+			}
+		}
+	} else {
+		if target.isSummariesOnly {
+			matchedTurns, more := crewTeamSearchSummariesTurns(chat.turns, nil, chatWindow, crewTeamSearchMaxHitsPerAgent)
+			truncated = more
+			for _, tr := range matchedTurns {
+				hits = append(hits, crewTeamSearchChatHit{
+					Person:        target.personName,
+					AgentName:     target.agent.Name,
+					ChatShare:     "summaries_only",
+					At:            tr.when(),
+					From:          tr.from(),
+					Asked:         crewTeamClip(tr.asked, crewTeamSearchBrowseAskedCap),
+					Reply:         crewTeamClip(tr.reply, crewTeamSearchBrowseReplyCap),
+					OwnerGuidance: guidance,
+				})
+				totalMatches++
+			}
+		} else if views, rerr := crewTeamChatRange(chat.turns, -crewTeamSearchMaxHitsPerAgent, crewTeamSearchMaxHitsPerAgent, chatWindow); rerr == nil {
+			totalMatches = len(views)
+			for i := len(views) - 1; i >= 0; i-- {
+				tv := views[i]
+				hits = append(hits, crewTeamSearchChatHit{
+					Person:        target.personName,
+					AgentName:     target.agent.Name,
+					ChatShare:     target.shareLabel,
+					Address:       target.addr,
+					Turn:          tv.Turn,
+					At:            tv.At,
+					From:          tv.From,
+					Asked:         crewTeamClip(tv.Asked, crewTeamSearchBrowseAskedCap),
+					Reply:         crewTeamClip(tv.Reply, crewTeamSearchBrowseReplyCap),
+					Tools:         crewTeamClip(tv.Tools, 120),
+					OwnerGuidance: guidance,
+				})
+			}
+		}
+	}
+	if !target.ownPerson && len(hits) > 0 && chat.binding.valid() {
+		what := "searched team chats"
+		if params.Mode == "browse" {
+			what = "checked recent team work"
+		}
+		recordCrewTeamChatRead(t, target.reg, chat.binding, viewer, what, fmt.Sprintf("saw %d hit(s)", len(hits)))
+	}
+	return hits, totalMatches, truncated
+}
+
+func (api *StreamingAPI) crewTeamSearchCollectAgents(
+	ctx context.Context,
+	t crewTeam,
+	matchedPeople []crewTeamAgentsPerson,
+	labels map[string]string,
+	reachRows []crewTeamReachableAgent,
+	live crewTeamLiveView,
+	viewer string,
+	params crewTeamSearchParams,
+	chatWindow crewTeamChatWindow,
+	loadDeadline time.Time,
+	reply *crewTeamSearchReply,
+) (liveRows []crewTeamSearchLiveAgent, allChatHits []crewTeamSearchChatHit, totalChatMatches int) {
 	reachByID := make(map[string]crewTeamReachableAgent, len(reachRows))
 	for _, r := range reachRows {
 		if r.Kind == "agent" && r.ID != "" {
@@ -752,69 +993,18 @@ func (api *StreamingAPI) crewTeamSearchForWithOptions(
 		}
 	}
 
-	// 1. Committed daily digests within window.
-	digestSinceDate := w.since.UTC().Add(-24 * time.Hour).Format("2006-01-02")
-	digestUntilDate := now.UTC().Format("2006-01-02")
-	if !w.until.IsZero() {
-		digestUntilDate = w.until.UTC().Format("2006-01-02")
-	}
-	var latestDigestAt time.Time
-	digestsScanned := 0
-	for _, entry := range crewTeamSearchListDigests(t.ProjectID) {
-		if entry.Date < digestSinceDate || entry.Date > digestUntilDate {
-			continue
-		}
-		if digestsScanned >= crewTeamSearchMaxDigestFiles || len(reply.Digests) >= crewTeamSearchMaxDocHits {
-			break
-		}
-		content, ok := crewTeamSearchReadFile(t.ProjectID, entry.Path)
-		if !ok || strings.TrimSpace(content) == "" {
-			continue
-		}
-		digestsScanned++
-		if latestDigestAt.IsZero() {
-			if parsed, perr := time.Parse(time.RFC3339, entry.ModifiedAt); perr == nil {
-				latestDigestAt = parsed
-			}
-		}
-		remaining := crewTeamSearchMaxDocHits - len(reply.Digests)
-		hits := crewTeamSearchScanMarkdown(entry.Path, entry.Date, content, matcher, personTokens, mode == "browse", remaining)
-		reply.Digests = append(reply.Digests, hits...)
-	}
-
-	// 2. Team knowledge files (#5220): DECISIONS.md and KNOWLEDGE.md.
-	// In cross-team browse mode (project="all" without a query), skip dumping timeless knowledge lines
-	// so quiet Teams with old notes stay quiet; query mode always searches knowledge across all Teams.
-	if mode == "search" || includeBrowseKnowledge {
-		knowledgeBudget := 8
-		for _, rel := range []string{crewTeamDecisionsFile, crewTeamKnowledgeFile} {
-			if len(reply.Knowledge) >= knowledgeBudget {
-				break
-			}
-			content, ok := crewTeamSearchReadFile(t.ProjectID, rel)
-			if !ok || strings.TrimSpace(content) == "" {
-				continue
-			}
-			limit := knowledgeBudget - len(reply.Knowledge)
-			if mode == "browse" && rel != crewTeamDecisionsFile && len(personTokens) == 0 {
-				limit = min(limit, 3)
-			}
-			hits := crewTeamSearchScanMarkdown(rel, "", content, matcher, personTokens, mode == "browse", limit)
-			reply.Knowledge = append(reply.Knowledge, hits...)
+	var pending []crewTeamSearchAgentTarget
+	addHits := func(target crewTeamSearchAgentTarget, chat crewTeamChatLines) {
+		hits, count, trunc := crewTeamSearchExtractAgentHits(t, target, chat, params, chatWindow, viewer)
+		allChatHits = append(allChatHits, hits...)
+		totalChatMatches += count
+		if trunc {
+			reply.Truncated = true
 		}
 	}
 
-	// 3. Live status & work context + admitted agent chats.
-	chatWindow := w
-	if mode == "browse" && !latestDigestAt.IsZero() && latestDigestAt.After(chatWindow.since) && len(reply.Digests) > 0 {
-		// Digests already summarize older days; browse only post-digest turns to keep replies compact.
-		chatWindow.since = latestDigestAt
-	}
-
-	var allChatHits []crewTeamSearchChatHit
-	var liveRows []crewTeamSearchLiveAgent
-	totalChatMatches := 0
-
+	// Pass 1: build live rows, check privacy boundaries, read warm cache immediately, and enqueue
+	// any cold synced chats into the background warmer without blocking the request loop.
 	for _, p := range matchedPeople {
 		personName := firstNonEmptyTrimmed(p.Name, labels[p.UserID], shareOwnerLabel(p.UserID))
 		ownPerson := p.UserID == viewer || crewTeamProjectMaker(p.UserID) == viewer
@@ -823,52 +1013,22 @@ func (api *StreamingAPI) crewTeamSearchForWithOptions(
 			rRow, inReach := reachByID[a.ID]
 			reg, hasReg := t.Agents[a.ID]
 			if !ownPerson && (!a.InTeam || !inReach) {
-				// Teammate's Only-me or unadmitted agent: strictly invisible.
 				continue
 			}
 
-			chatShare := ""
-			if hasReg {
+			chatShare := rRow.ChatShare
+			if hasReg && reg.Rule.ChatShare != "" {
 				chatShare = reg.Rule.ChatShare
-			}
-			if chatShare == "" {
-				chatShare = rRow.ChatShare
 			}
 			shareLabel := crewTeamSearchChatShareLabel(ownPerson, chatShare)
 			liveRow := liveByID[a.ID]
 			online := liveRow.Online || rRow.Online || a.Place == "server" || p.MacOn
-			wc := liveRow.WorkContext
-			if wc == nil {
-				wc = a.WorkContext
-			}
 			addr := firstNonEmptyTrimmed(rRow.Address, a.Address)
 			if addr == "" && hasReg && reg.ID != "" {
 				addr = crewTeamAgentAddressIn(t, reg.ID)
 			}
+			liveRows = append(liveRows, crewTeamSearchBuildLiveItem(a, liveRow, rRow, personName, shareLabel, addr, online))
 
-			liveItem := crewTeamSearchLiveAgent{
-				Person:    personName,
-				AgentName: a.Name,
-				Address:   addr,
-				Activity:  firstNonEmptyTrimmed(liveRow.Activity, a.Activity, "idle"),
-				Online:    online,
-				ChatShare: shareLabel,
-			}
-			if !liveRow.Private && shareLabel != "private" {
-				liveItem.Doing = crewTeamClip(liveRow.Doing, 140)
-			}
-			if wc != nil {
-				liveItem.Branch = wc.Branch
-				liveItem.PRNumber = wc.PRNumber
-				liveItem.PRURL = wc.PRURL
-				liveItem.IssueRef = wc.IssueRef
-			}
-			if !a.lastWorkedAt.IsZero() {
-				liveItem.LastActiveAt = a.lastWorkedAt.UTC().Format(time.RFC3339)
-			}
-			liveRows = append(liveRows, liveItem)
-
-			// Private chats of teammates are NEVER read.
 			if !ownPerson && !crewChatShareDigestible(chatShare) {
 				reply.Visibility.PrivateAgents++
 				if len(reply.Visibility.PrivateAgentNames) < crewTeamSearchMaxPrivateNames {
@@ -883,151 +1043,135 @@ func (api *StreamingAPI) crewTeamSearchForWithOptions(
 			} else {
 				reply.Visibility.WholeChatAgents++
 			}
-
 			if !hasReg {
 				continue
 			}
-			// Skip cold-loading chats whose known last activity is strictly older than the browse window
-			// so idle/historical chats don't burn the cold-cache warming budget (#5597).
-			if mode == "browse" && !a.lastWorkedAt.IsZero() && !chatWindow.since.IsZero() && a.lastWorkedAt.Before(chatWindow.since.Add(-5*time.Minute)) {
+			if params.Mode == "browse" && !a.lastWorkedAt.IsZero() && !chatWindow.since.IsZero() && a.lastWorkedAt.Before(chatWindow.since.Add(-5*time.Minute)) {
 				continue
 			}
-			chat, loadErr := api.crewTeamSearchLoadChat(ctx, t, reg, a.Place, loadDeadline)
-			if loadErr != nil {
-				if errors.Is(loadErr, errCrewTeamSearchWarming) {
-					reply.Visibility.WarmingAgents++
-					reply.Truncated = true
-				} else if errors.Is(loadErr, errCrewTeamNoSyncedChat) {
+
+			target := crewTeamSearchAgentTarget{
+				personName:      personName,
+				agent:           a,
+				reg:             reg,
+				shareLabel:      shareLabel,
+				addr:            addr,
+				ownPerson:       ownPerson,
+				isSummariesOnly: isSummariesOnly,
+			}
+
+			if crewTeamSearchChatLinesFn != nil {
+				chat, err := crewTeamSearchChatLinesFn(t, reg)
+				if err != nil {
+					if errors.Is(err, errCrewTeamSearchWarming) {
+						reply.Visibility.WarmingAgents++
+						reply.Truncated = true
+					} else if errors.Is(err, errCrewTeamNoSyncedChat) {
+						reply.Visibility.UnsyncedAgents++
+					}
+					continue
+				}
+				addHits(target, chat)
+				continue
+			}
+
+			chat, hit, err := crewTeamCachedChatLines(t, reg)
+			if hit {
+				addHits(target, chat)
+				continue
+			}
+			if err != nil {
+				if errors.Is(err, errCrewTeamNoSyncedChat) {
+					_, isProject := crewTeamMemberProjectID(reg.OwnerID)
+					if a.Place == "server" || isProject {
+						target.serverFallback = true
+						pending = append(pending, target)
+					} else {
+						reply.Visibility.UnsyncedAgents++
+					}
+				}
+				continue
+			}
+
+			// Cold synced chat: kick off background warming right away; Pass 2 collects any
+			// fast chats that finish before loadDeadline and leaves large ones warming async.
+			target.job = crewTeamSearchWarmChat(t, reg)
+			pending = append(pending, target)
+		}
+	}
+
+	// Pass 2: collect any pending cold/server chats that finish within the brief grace window.
+	for _, target := range pending {
+		if target.serverFallback {
+			if time.Now().After(loadDeadline) {
+				reply.Visibility.WarmingAgents++
+				reply.Truncated = true
+				continue
+			}
+			chat, err := api.loadServerHistoryForTeamSearch(ctx, target.reg)
+			if err != nil {
+				if errors.Is(err, errCrewTeamNoSyncedChat) {
 					reply.Visibility.UnsyncedAgents++
 				}
 				continue
 			}
-
-			guidance := ""
-			if !ownPerson {
-				guidance = crewTeamClip(strings.TrimSpace(reg.Rule.WhenOthersAsk), 300)
-			}
-
-			agentHits := 0
-			if mode == "search" {
-				if isSummariesOnly {
-					matchedTurns, more := crewTeamSearchSummariesTurns(chat.turns, matcher, chatWindow, crewTeamSearchMaxHitsPerAgent)
-					if more {
-						reply.Truncated = true
-					}
-					for _, tr := range matchedTurns {
-						snippet := crewTeamSearchSnippetForText(tr.reply, matcher, crewTeamSearchSnippetCap)
-						if !matcher.matches(tr.reply) {
-							snippet = crewTeamSearchSnippetForText(tr.asked, matcher, crewTeamSearchSnippetCap)
-						}
-						allChatHits = append(allChatHits, crewTeamSearchChatHit{
-							Person:        personName,
-							AgentName:     a.Name,
-							ChatShare:     "summaries_only",
-							At:            tr.when(),
-							From:          tr.from(),
-							Asked:         crewTeamClip(tr.asked, crewTeamSearchBrowseAskedCap),
-							Snippet:       snippet,
-							OwnerGuidance: guidance,
-						})
-						agentHits++
-						totalChatMatches++
-					}
-				} else {
-					res, serr := crewTeamChatSearch(chat.lines, chat.turns, query, regex, chatWindow)
-					if serr != nil {
-						continue
-					}
-					if res.More || len(res.Matches) > crewTeamSearchMaxHitsPerAgent {
-						reply.Truncated = true
-					}
-					totalChatMatches += len(res.Matches)
-					for _, m := range res.Matches[:min(len(res.Matches), crewTeamSearchMaxHitsPerAgent)] {
-						allChatHits = append(allChatHits, crewTeamSearchChatHit{
-							Person:        personName,
-							AgentName:     a.Name,
-							ChatShare:     shareLabel,
-							Address:       addr,
-							Turn:          m.Turn,
-							At:            m.At,
-							From:          m.From,
-							Asked:         crewTeamClip(m.Asked, crewTeamSearchBrowseAskedCap),
-							Snippet:       crewTeamClip(m.Snippet, crewTeamSearchSnippetCap),
-							OwnerGuidance: guidance,
-						})
-						agentHits++
-					}
-				}
-			} else {
-				// Browse mode: recent turns in window (post-digest when digests exist).
-				if isSummariesOnly {
-					matchedTurns, more := crewTeamSearchSummariesTurns(chat.turns, nil, chatWindow, crewTeamSearchMaxHitsPerAgent)
-					if more {
-						reply.Truncated = true
-					}
-					for _, tr := range matchedTurns {
-						allChatHits = append(allChatHits, crewTeamSearchChatHit{
-							Person:        personName,
-							AgentName:     a.Name,
-							ChatShare:     "summaries_only",
-							At:            tr.when(),
-							From:          tr.from(),
-							Asked:         crewTeamClip(tr.asked, crewTeamSearchBrowseAskedCap),
-							Reply:         crewTeamClip(tr.reply, crewTeamSearchBrowseReplyCap),
-							OwnerGuidance: guidance,
-						})
-						agentHits++
-						totalChatMatches++
-					}
-				} else {
-					views, rerr := crewTeamChatRange(chat.turns, -crewTeamSearchMaxHitsPerAgent, crewTeamSearchMaxHitsPerAgent, chatWindow)
-					if rerr != nil {
-						continue
-					}
-					totalChatMatches += len(views)
-					for i := len(views) - 1; i >= 0; i-- {
-						tv := views[i]
-						allChatHits = append(allChatHits, crewTeamSearchChatHit{
-							Person:        personName,
-							AgentName:     a.Name,
-							ChatShare:     shareLabel,
-							Address:       addr,
-							Turn:          tv.Turn,
-							At:            tv.At,
-							From:          tv.From,
-							Asked:         crewTeamClip(tv.Asked, crewTeamSearchBrowseAskedCap),
-							Reply:         crewTeamClip(tv.Reply, crewTeamSearchBrowseReplyCap),
-							Tools:         crewTeamClip(tv.Tools, 120),
-							OwnerGuidance: guidance,
-						})
-						agentHits++
-					}
-				}
-			}
-
-			if !ownPerson && agentHits > 0 && chat.binding.valid() {
-				what := "searched team chats"
-				if mode == "browse" {
-					what = "checked recent team work"
-				}
-				recordCrewTeamChatRead(t, reg, chat.binding, viewer, what, fmt.Sprintf("saw %d hit(s)", agentHits))
-			}
+			addHits(target, chat)
+			continue
 		}
-	}
 
-	// Sort live agents: working/waiting first, then online, then most recently active.
-	activityRank := func(act string) int {
-		switch act {
-		case "running":
-			return 0
-		case "waiting":
-			return 1
+		// Check non-blocking first in case the job already completed while other jobs ran.
+		select {
+		case <-target.job.done:
+			if target.job.err == nil {
+				addHits(target, target.job.chat)
+			} else if errors.Is(target.job.err, errCrewTeamNoSyncedChat) {
+				reply.Visibility.UnsyncedAgents++
+			}
+			continue
 		default:
-			return 2
+		}
+
+		remaining := time.Until(loadDeadline)
+		if remaining <= 0 {
+			reply.Visibility.WarmingAgents++
+			reply.Truncated = true
+			continue
+		}
+		timer := time.NewTimer(remaining)
+		select {
+		case <-target.job.done:
+			timer.Stop()
+			if target.job.err == nil {
+				addHits(target, target.job.chat)
+			} else if errors.Is(target.job.err, errCrewTeamNoSyncedChat) {
+				reply.Visibility.UnsyncedAgents++
+			}
+		case <-timer.C:
+			reply.Visibility.WarmingAgents++
+			reply.Truncated = true
+		case <-ctx.Done():
+			timer.Stop()
+			return liveRows, allChatHits, totalChatMatches
 		}
 	}
+
+	return liveRows, allChatHits, totalChatMatches
+}
+
+func crewTeamSearchActivityRank(act string) int {
+	switch act {
+	case "running":
+		return 0
+	case "waiting":
+		return 1
+	default:
+		return 2
+	}
+}
+
+func crewTeamSearchFinalizeReply(reply *crewTeamSearchReply, liveRows []crewTeamSearchLiveAgent, allChatHits []crewTeamSearchChatHit, totalChatMatches int) {
 	sort.SliceStable(liveRows, func(i, j int) bool {
-		ri, rj := activityRank(liveRows[i].Activity), activityRank(liveRows[j].Activity)
+		ri, rj := crewTeamSearchActivityRank(liveRows[i].Activity), crewTeamSearchActivityRank(liveRows[j].Activity)
 		if ri != rj {
 			return ri < rj
 		}
@@ -1042,7 +1186,6 @@ func (api *StreamingAPI) crewTeamSearchForWithOptions(
 	}
 	reply.Live = liveRows
 
-	// Sort chat hits newest first, then cap.
 	sort.SliceStable(allChatHits, func(i, j int) bool {
 		return allChatHits[i].At > allChatHits[j].At
 	})
@@ -1063,101 +1206,91 @@ func (api *StreamingAPI) crewTeamSearchForWithOptions(
 	if len(reply.Chats) == 0 && len(reply.Digests) == 0 && len(reply.Knowledge) == 0 && reply.Visibility.PrivateAgents > 0 {
 		reply.Note = fmt.Sprintf("No matching digests or readable chat turns found. %d shared agent(s) have Private chats (status/PR only); offer to ask their agent directly if needed.", reply.Visibility.PrivateAgents)
 	}
-
 	if n := reply.Visibility.WarmingAgents; n > 0 {
 		reply.Note = strings.TrimSpace(fmt.Sprintf("%d chat(s) are still being prepared (the first search after a restart is slow), so these results are partial. Search again in a minute. %s", n, reply.Note))
 	}
+}
 
+func (api *StreamingAPI) crewTeamSearchFor(
+	ctx context.Context,
+	t crewTeam,
+	people []crewTeamAgentsPerson,
+	reachRows []crewTeamReachableAgent,
+	live crewTeamLiveView,
+	viewer, personFilter, query string,
+	regex bool,
+	sinceRaw, untilRaw string,
+) (crewTeamSearchReply, error) {
+	return api.crewTeamSearchForWithOptions(
+		ctx, t, people, reachRows, live, viewer, personFilter, query, regex, sinceRaw, untilRaw,
+		time.Now().Add(crewTeamSearchColdWait), true,
+	)
+}
+
+func (api *StreamingAPI) crewTeamSearchForWithOptions(
+	ctx context.Context,
+	t crewTeam,
+	people []crewTeamAgentsPerson,
+	reachRows []crewTeamReachableAgent,
+	live crewTeamLiveView,
+	viewer, personFilter, query string,
+	regex bool,
+	sinceRaw, untilRaw string,
+	loadDeadline time.Time,
+	includeBrowseKnowledge bool,
+) (crewTeamSearchReply, error) {
+	params, err := parseCrewTeamSearchParams(personFilter, query, regex, sinceRaw, untilRaw, crewTeamSearchNow())
+	if err != nil {
+		return crewTeamSearchReply{}, err
+	}
+
+	reply := crewTeamSearchReply{
+		ProjectID:   t.ProjectID,
+		TeamName:    t.Name,
+		GeneratedAt: params.Now.UTC().Format(time.RFC3339),
+		Mode:        params.Mode,
+		Person:      params.Person,
+		Query:       params.Query,
+		Since:       params.SinceRaw,
+		Until:       params.UntilRaw,
+	}
+
+	matchedPeople, matchedNames, allNames, personTokens, labels := crewTeamSearchMatchPeople(t, people, params.Person)
+	reply.MatchedPeople = matchedNames
+	if params.Person != "" && len(matchedPeople) == 0 {
+		reply.Note = fmt.Sprintf("No matching teammate or linked project for %q in this Team. Available: %s.", params.Person, strings.Join(allNames, ", "))
+		return reply, nil
+	}
+
+	browse := params.Mode == "browse"
+	var latestDigestAt time.Time
+	reply.Digests, latestDigestAt = crewTeamSearchCollectDigests(t.ProjectID, params.Window, params.Now, params.Matcher, personTokens, browse)
+
+	if params.Mode == "search" || includeBrowseKnowledge {
+		reply.Knowledge = crewTeamSearchCollectKnowledge(t.ProjectID, params.Matcher, personTokens, browse)
+	}
+
+	chatWindow := params.Window
+	if browse && !latestDigestAt.IsZero() && latestDigestAt.After(chatWindow.since) && len(reply.Digests) > 0 {
+		chatWindow.since = latestDigestAt
+	}
+
+	liveRows, allChatHits, totalChatMatches := api.crewTeamSearchCollectAgents(
+		ctx, t, matchedPeople, labels, reachRows, live, viewer, params, chatWindow, loadDeadline, &reply,
+	)
+	crewTeamSearchFinalizeReply(&reply, liveRows, allChatHits, totalChatMatches)
 	return reply, nil
 }
 
-func crewTeamSearchAllHasSummariesHit(teams []crewTeamSearchAllTeam) bool {
-	for _, tm := range teams {
-		for _, c := range tm.Chats {
-			if c.ChatShare == "summaries_only" {
-				return true
-			}
-		}
-	}
-	return false
-}
+// --- Cross-team search phases (project="all", #5597, #5705) ---
 
-func crewTeamSearchAllTrimLargest(teams []crewTeamSearchAllTeam, minKeep int, field string) bool {
-	bestIdx := -1
-	bestLen := minKeep
-	for i := range teams {
-		var n int
-		switch field {
-		case "chats":
-			n = len(teams[i].Chats)
-		case "digests":
-			n = len(teams[i].Digests)
-		case "knowledge":
-			n = len(teams[i].Knowledge)
-		case "live":
-			n = len(teams[i].Live)
-		}
-		if n > bestLen {
-			bestLen = n
-			bestIdx = i
-		}
-	}
-	if bestIdx < 0 {
-		return false
-	}
-	switch field {
-	case "chats":
-		teams[bestIdx].Chats = teams[bestIdx].Chats[:len(teams[bestIdx].Chats)-1]
-	case "digests":
-		teams[bestIdx].Digests = teams[bestIdx].Digests[:len(teams[bestIdx].Digests)-1]
-	case "knowledge":
-		teams[bestIdx].Knowledge = teams[bestIdx].Knowledge[:len(teams[bestIdx].Knowledge)-1]
-	case "live":
-		teams[bestIdx].Live = teams[bestIdx].Live[:len(teams[bestIdx].Live)-1]
-	}
-	teams[bestIdx].Truncated = true
-	return true
-}
-
-func crewTeamSearchAllEnforceBudget(reply *crewTeamSearchAllReply, maxBytes int) []byte {
-	data, err := json.Marshal(reply)
-	if err != nil || len(data) <= maxBytes {
-		return data
-	}
-	reply.Truncated = true
-	passes := []struct {
-		field   string
-		minKeep int
-	}{
-		{"chats", 2},
-		{"digests", 2},
-		{"knowledge", 1},
-		{"live", 3},
-		{"chats", 0},
-		{"digests", 0},
-		{"knowledge", 0},
-		{"live", 0},
-	}
-	for len(data) > maxBytes {
-		trimmed := false
-		for _, p := range passes {
-			if crewTeamSearchAllTrimLargest(reply.ActiveTeams, p.minKeep, p.field) {
-				trimmed = true
-				break
-			}
-		}
-		if !trimmed {
-			return data
-		}
-		if !crewTeamSearchAllHasSummariesHit(reply.ActiveTeams) {
-			reply.PrivacyNotice = ""
-		}
-		data, err = json.Marshal(reply)
-		if err != nil {
-			return data
-		}
-	}
-	return data
+type crewTeamSearchAdmittedTeam struct {
+	team      crewTeam
+	people    []crewTeamAgentsPerson
+	reachRows []crewTeamReachableAgent
+	live      crewTeamLiveView
+	working   bool
+	latest    time.Time
 }
 
 func crewTeamSearchTeamRecentActivity(people []crewTeamAgentsPerson, live crewTeamLiveView, projectID string) (bool, time.Time) {
@@ -1208,78 +1341,16 @@ func crewTeamSearchTeamIsActive(sub crewTeamSearchReply, mode string, since time
 	return false
 }
 
-// handleCrewTeamSearchAll serves GET /api/crew-teams/all/search (#5597).
-// Searches across all admitted Teams for the authenticated caller in one bounded round-trip,
-// ranking recently active Teams first and separating active Teams from quiet Teams.
-func (api *StreamingAPI) handleCrewTeamSearchAll(w http.ResponseWriter, r *http.Request, claims *UserClaims, started time.Time) {
-	if !crewTeamClaims(claims, "", false) {
-		log.Printf("[TEAM_SEARCH] project=all event=refused reason=forbidden")
-		externalError(w, http.StatusForbidden, "team_forbidden", "Open your Team from your own AgentWorks account.")
-		return
-	}
-
-	q := r.URL.Query()
-	person := strings.TrimSpace(q.Get("person"))
-	query := strings.TrimSpace(q.Get("query"))
-	regex, _ := strconv.ParseBool(strings.TrimSpace(q.Get("regex")))
-	sinceRaw := strings.TrimSpace(q.Get("since"))
-	untilRaw := strings.TrimSpace(q.Get("until"))
-
-	now := crewTeamSearchNow()
-	matcher, err := newCrewTeamSearchMatcher(query, regex)
-	if err != nil {
-		log.Printf("[TEAM_SEARCH] project=all viewer=%s event=refused reason=bad_request query_len=%d regex=%t since=%q until=%q",
-			claims.UserID, len(query), regex, sinceRaw, untilRaw)
-		externalError(w, http.StatusBadRequest, "invalid_arguments", err.Error())
-		return
-	}
-	mode := "browse"
-	if matcher != nil {
-		mode = "search"
-	}
-	if sinceRaw == "" {
-		if mode == "search" {
-			sinceRaw = crewTeamSearchDefaultQueryAge
-		} else {
-			sinceRaw = crewTeamSearchDefaultBrowseAge
-		}
-	}
-	sinceTime, err := crewTeamSearchParseTime(sinceRaw, now)
-	if err != nil {
-		log.Printf("[TEAM_SEARCH] project=all viewer=%s event=refused reason=bad_request query_len=%d regex=%t since=%q until=%q",
-			claims.UserID, len(query), regex, sinceRaw, untilRaw)
-		externalError(w, http.StatusBadRequest, "invalid_arguments", err.Error())
-		return
-	}
-	if _, err := crewTeamSearchParseTime(untilRaw, now); err != nil {
-		log.Printf("[TEAM_SEARCH] project=all viewer=%s event=refused reason=bad_request query_len=%d regex=%t since=%q until=%q",
-			claims.UserID, len(query), regex, sinceRaw, untilRaw)
-		externalError(w, http.StatusBadRequest, "invalid_arguments", err.Error())
-		return
-	}
-
+func crewTeamSearchLoadAdmittedTeams(ctx context.Context, claims *UserClaims) ([]crewTeamSearchAdmittedTeam, error) {
 	root, err := crewroot.StateRoot()
 	if err != nil {
-		log.Printf("[TEAM_SEARCH] project=all viewer=%s event=failed error=%q", claims.UserID, err.Error())
-		externalError(w, http.StatusInternalServerError, "team_search_failed", "Teams could not be loaded.")
-		return
+		return nil, err
 	}
 	entries, err := os.ReadDir(filepath.Join(root, "team-folders"))
 	if err != nil && !os.IsNotExist(err) {
-		log.Printf("[TEAM_SEARCH] project=all viewer=%s event=failed error=%q", claims.UserID, err.Error())
-		externalError(w, http.StatusInternalServerError, "team_search_failed", "Teams could not be loaded.")
-		return
+		return nil, err
 	}
-
-	type admittedTeam struct {
-		team      crewTeam
-		people    []crewTeamAgentsPerson
-		reachRows []crewTeamReachableAgent
-		live      crewTeamLiveView
-		working   bool
-		latest    time.Time
-	}
-	var admitted []admittedTeam
+	var admitted []crewTeamSearchAdmittedTeam
 	for _, entry := range entries {
 		if !entry.IsDir() {
 			continue
@@ -1288,11 +1359,11 @@ func (api *StreamingAPI) handleCrewTeamSearchAll(w http.ResponseWriter, r *http.
 		if readErr != nil || !crewTeamReachOpen(t, claims.UserID) || !crewTeamClaims(claims, t.ProjectID, false) {
 			continue
 		}
-		people := teamAgentsByPerson(r.Context(), t, claims.UserID)
-		reachRows := crewTeamReachableFrom(r.Context(), t, claims.UserID, people)
-		live := crewTeamLiveFrom(r.Context(), t, people, claims.UserID, reachRows)
+		people := teamAgentsByPerson(ctx, t, claims.UserID)
+		reachRows := crewTeamReachableFrom(ctx, t, claims.UserID, people)
+		live := crewTeamLiveFrom(ctx, t, people, claims.UserID, reachRows)
 		working, latest := crewTeamSearchTeamRecentActivity(people, live, t.ProjectID)
-		admitted = append(admitted, admittedTeam{
+		admitted = append(admitted, crewTeamSearchAdmittedTeam{
 			team:      t,
 			people:    people,
 			reachRows: reachRows,
@@ -1301,8 +1372,6 @@ func (api *StreamingAPI) handleCrewTeamSearchAll(w http.ResponseWriter, r *http.
 			latest:    latest,
 		})
 	}
-
-	// Search the most recently active Teams first so a shared cold-load budget prioritizes active work.
 	sort.SliceStable(admitted, func(i, j int) bool {
 		if admitted[i].working != admitted[j].working {
 			return admitted[i].working
@@ -1317,36 +1386,32 @@ func (api *StreamingAPI) handleCrewTeamSearchAll(w http.ResponseWriter, r *http.
 		}
 		return admitted[i].team.ProjectID < admitted[j].team.ProjectID
 	})
+	return admitted, nil
+}
 
-	reply := crewTeamSearchAllReply{
-		ProjectID:    crewTeamSearchAllProjectID,
-		GeneratedAt:  now.UTC().Format(time.RFC3339),
-		Mode:         mode,
-		Person:       person,
-		Query:        query,
-		Since:        sinceRaw,
-		Until:        untilRaw,
-		TeamsChecked: len(admitted),
-	}
-
-	loadDeadline := time.Now().Add(crewTeamSearchLoadBudget)
-	totalWarming := 0
-	totalPrivate := 0
+func (api *StreamingAPI) crewTeamSearchCollectAllTeams(
+	ctx context.Context,
+	claims *UserClaims,
+	admitted []crewTeamSearchAdmittedTeam,
+	params crewTeamSearchParams,
+	loadDeadline time.Time,
+	reply *crewTeamSearchAllReply,
+) (totalWarming, totalPrivate int) {
 	for _, item := range admitted {
 		sub, serr := api.crewTeamSearchForWithOptions(
-			r.Context(), item.team, item.people, item.reachRows, item.live,
-			claims.UserID, person, query, regex, sinceRaw, untilRaw,
+			ctx, item.team, item.people, item.reachRows, item.live,
+			claims.UserID, params.Person, params.Query, params.Regex, params.SinceRaw, params.UntilRaw,
 			loadDeadline, false,
 		)
 		if serr != nil {
 			continue
 		}
 		teamLabel := firstNonEmptyTrimmed(item.team.Name, item.team.ProjectID)
-		if person != "" && len(sub.MatchedPeople) == 0 {
+		if params.Person != "" && len(sub.MatchedPeople) == 0 {
 			continue
 		}
 		totalPrivate += sub.Visibility.PrivateAgents
-		if !crewTeamSearchTeamIsActive(sub, mode, sinceTime) {
+		if !crewTeamSearchTeamIsActive(sub, params.Mode, params.Window.since) {
 			reply.QuietTeams = append(reply.QuietTeams, teamLabel)
 			continue
 		}
@@ -1384,8 +1449,54 @@ func (api *StreamingAPI) handleCrewTeamSearchAll(w http.ResponseWriter, r *http.
 			TotalMatches: sub.TotalMatches,
 		})
 	}
+	return totalWarming, totalPrivate
+}
 
-	if crewTeamSearchAllHasSummariesHit(reply.ActiveTeams) {
+// handleCrewTeamSearchAll serves GET /api/crew-teams/all/search (#5597, #5705).
+func (api *StreamingAPI) handleCrewTeamSearchAll(w http.ResponseWriter, r *http.Request, claims *UserClaims, started time.Time) {
+	if !crewTeamClaims(claims, "", false) {
+		log.Printf("[TEAM_SEARCH] project=all event=refused reason=forbidden")
+		externalError(w, http.StatusForbidden, "team_forbidden", "Open your Team from your own AgentWorks account.")
+		return
+	}
+
+	q := r.URL.Query()
+	regex, _ := strconv.ParseBool(strings.TrimSpace(q.Get("regex")))
+	params, err := parseCrewTeamSearchParams(q.Get("person"), q.Get("query"), regex, q.Get("since"), q.Get("until"), crewTeamSearchNow())
+	if err != nil {
+		log.Printf("[TEAM_SEARCH] project=all viewer=%s event=refused reason=bad_request query_len=%d regex=%t since=%q until=%q",
+			claims.UserID, len(strings.TrimSpace(q.Get("query"))), regex, strings.TrimSpace(q.Get("since")), strings.TrimSpace(q.Get("until")))
+		externalError(w, http.StatusBadRequest, "invalid_arguments", err.Error())
+		return
+	}
+
+	admitted, err := crewTeamSearchLoadAdmittedTeams(r.Context(), claims)
+	if err != nil {
+		log.Printf("[TEAM_SEARCH] project=all viewer=%s event=failed error=%q", claims.UserID, err.Error())
+		externalError(w, http.StatusInternalServerError, "team_search_failed", "Teams could not be loaded.")
+		return
+	}
+
+	reply := crewTeamSearchAllReply{
+		ProjectID:    crewTeamSearchAllProjectID,
+		GeneratedAt:  params.Now.UTC().Format(time.RFC3339),
+		Mode:         params.Mode,
+		Person:       params.Person,
+		Query:        params.Query,
+		Since:        params.SinceRaw,
+		Until:        params.UntilRaw,
+		TeamsChecked: len(admitted),
+	}
+
+	totalWarming, totalPrivate := api.crewTeamSearchCollectAllTeams(
+		r.Context(), claims, admitted, params, time.Now().Add(crewTeamSearchColdWait), &reply,
+	)
+
+	buckets := make([]crewTeamSearchBudgetBucket, len(reply.ActiveTeams))
+	for i := range reply.ActiveTeams {
+		buckets[i].chats = &reply.ActiveTeams[i].Chats
+	}
+	if crewTeamSearchBucketsHaveSummariesHit(buckets) {
 		reply.PrivacyNotice = crewTeamSearchSummariesPrivacyNotice
 	}
 	switch {
@@ -1400,7 +1511,7 @@ func (api *StreamingAPI) handleCrewTeamSearchAll(w http.ResponseWriter, r *http.
 
 	data := crewTeamSearchAllEnforceBudget(&reply, crewTeamSearchAllMaxBytes)
 	log.Printf("[TEAM_SEARCH] project=all viewer=%s event=search_all mode=%s person_filter=%t query_len=%d regex=%t since=%q teams_checked=%d active_teams=%d quiet_teams=%d total_matches=%d warming=%d privacy_notice=%t truncated=%t bytes=%d duration_ms=%d",
-		claims.UserID, reply.Mode, person != "", len(query), regex, reply.Since,
+		claims.UserID, reply.Mode, params.Person != "", len(params.Query), params.Regex, reply.Since,
 		reply.TeamsChecked, len(reply.ActiveTeams), len(reply.QuietTeams), reply.TotalMatches,
 		totalWarming, reply.PrivacyNotice != "", reply.Truncated, len(data), time.Since(started).Milliseconds(),
 	)

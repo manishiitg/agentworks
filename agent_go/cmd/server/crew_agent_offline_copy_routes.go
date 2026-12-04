@@ -142,6 +142,14 @@ func (api *StreamingAPI) handleCrewOfflineCopy(w http.ResponseWriter, r *http.Re
 		fail(403, "source_unavailable")
 		return
 	}
+	var warmTeam crewTeam
+	var warmAgent *crewTeamRegisteredAgent
+	// Runs after mu.Unlock() (LIFO defer) so newly synced digestible chats warm off the search path (#5705).
+	defer func() {
+		if warmAgent != nil {
+			crewTeamSearchWarmChat(warmTeam, *warmAgent)
+		}
+	}()
 	mu := crewTeamRecordMutex(teamDir)
 	mu.Lock()
 	defer mu.Unlock()
@@ -206,6 +214,13 @@ func (api *StreamingAPI) handleCrewOfflineCopy(w http.ResponseWriter, r *http.Re
 		if e != nil {
 			fail(409, "delta_refused")
 			return
+		}
+		if ack.Revision > 0 && ack.Offset > 0 {
+			if row, ok := t.Agents[agent]; ok && row.InTeam && crewChatShareDigestible(row.Rule.ChatShare) {
+				warmTeam = t
+				rowCopy := row
+				warmAgent = &rowCopy
+			}
 		}
 		externalJSON(w, ack)
 	default:
