@@ -1,0 +1,42 @@
+.team-hub-today {
+  container-type: inline-size;
+  container-name: team-hub;
+}
+
+.team-hub-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1rem;
+}
+
+@container team-hub (min-width: 720px) {
+  .team-hub-grid {
+    grid-template-columns: minmax(0, 1.65fr) minmax(260px, 1fr);
+  }
+}
+
+.team-hub-prose h1 {
+  font-size: 1rem;
+  line-height: 1.4;
+  margin-top: 0.25rem;
+  margin-bottom: 0.5rem;
+}
+
+.team-hub-prose h2 {
+  font-size: 0.875rem;
+  line-height: 1.4;
+  margin-top: 0.85rem;
+  margin-bottom: 0.35rem;
+}
+
+.team-hub-prose h3 {
+  font-size: 0.8125rem;
+  line-height: 1.4;
+  margin-top: 0.7rem;
+  margin-bottom: 0.25rem;
+}
+
+.team-hub-prose code {
+  word-break: normal;
+  overflow-wrap: anywhere;
+}
