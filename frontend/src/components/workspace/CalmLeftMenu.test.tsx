@@ -13,6 +13,8 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('../../products/work/teamApi', () => ({
   crewDashboardsTab: (...args: unknown[]) => mocks.crewDashboardsTab(...args),
+  // A project with no Team binding: its Team's projects are not read anywhere else.
+  crewTerminalTarget: (project: string) => Promise.resolve({ project }),
 }))
 vi.mock('../../services/api', () => ({
   default: { get: (...args: unknown[]) => mocks.apiGet(...args) },
