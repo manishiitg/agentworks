@@ -147,6 +147,11 @@ func TestSlackWaitSendTarget(t *testing.T) {
 	if !ok || channel != "D0DIRECT01" || sent != "1796284443.679519" || name != "general" {
 		t.Fatalf("ts-only send = %s %s %s %t", channel, sent, name, ok)
 	}
+	// #5650: Slack's real answer escapes its slashes; a DM sent to a user id must still save the D channel and link.
+	channel, _, sent, link, _, ok = slackSendTarget(map[string]interface{}{"channel_id": "U0PERSON01"}, `{"message_link":"https:\/\/example.slack.com\/archives\/D0DIRECT01\/p1796365456536259","message_context":{"message_ts":"1796365456.536259","channel_id":"D0DIRECT01"}}`)
+	if !ok || channel != "D0DIRECT01" || sent != "1796365456.536259" || link != "https://example.slack.com/archives/D0DIRECT01/p1796365456536259" {
+		t.Fatalf("escaped DM send = %s %s %s %t", channel, sent, link, ok)
+	}
 	if _, _, _, _, _, ok := slackSendTarget(map[string]interface{}{"channel_id": "C0CHAN0001"}, "sent"); ok {
 		t.Fatal("a send without a message time must not start a wait")
 	}

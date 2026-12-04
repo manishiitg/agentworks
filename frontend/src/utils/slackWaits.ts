@@ -12,6 +12,14 @@ export function slackWaitStatus(wait: ConditionTrigger): SlackWaitStatus {
   return wait.completed_at ? 'expired' : 'stopped'
 }
 
+/** "Message in #launch-plan" for a channel; "Direct message", "Group message" (#5650: not "Message in a direct message"). */
+export function slackWaitWhere(label?: string): string {
+  if (!label) return 'Slack message'
+  if (label.startsWith('#')) return `Message in ${label}`
+  const plain = label.replace(/^an? /, '')
+  return plain.charAt(0).toUpperCase() + plain.slice(1)
+}
+
 /** "3 days", "1 day", "5 h", "20 min": how long the wait still lasts. */
 export function slackWaitRemaining(expiresAt: number, now = Date.now()): string {
   const minutes = Math.max(0, Math.round((expiresAt * 1000 - now) / 60_000))
