@@ -5,8 +5,27 @@ standard. Companion to `ui-design-guidelines.md`.
 
 ## The standard
 
-One component renders every header: `WorkspaceViewHeader`
-(`frontend/src/components/workflow/WorkspaceViewHeader.tsx`).
+One component renders standalone workspace view headers: `WorkspaceViewHeader`
+(`frontend/src/components/workflow/WorkspaceViewHeader.tsx`), and project
+right panels converge on one borderless single-row header bar
+(`WorkspacePanelHeader` plus matching headers in `CodePaneTabs`, `TeamTab`,
+`AutomationKit`, `CrewWorkflowPage`, `YourComputerPanel`, `ProjectTasksPage`).
+
+### Hosted project right panels (unified bar)
+
+- Sticky, borderless `min-h-10 px-2.5 bg-background` bar (no `border-b`):
+  left `←` (`h-8 w-8`), plain `text-sm font-semibold` title (no icon tile) or
+  single-row flat underline tabs (`WorkspaceViewTabs` `compact` variant), and
+  contextual actions on the right.
+- When `WorkspaceViewHeader` runs hosted inside `WorkspacePanelHeader`, it
+  omits the icon tile, portals its title or `compact` tabs directly into the
+  single header row, and skips heading portals when `hideHeader` is set (so
+  nested panels like Memory inside Settings keep the parent's tabs).
+- Compact right panels omit the desktop split divider (`md:border-r`); wide
+  split panes (`Files`/Changes, `Terminal`, `Dashboard`, `Workflow`) keep it.
+  The Project Menu (`WorkspaceContextCard`) keeps its bordered card frame.
+
+### Standalone / Builder `WorkspaceViewHeader`
 
 - Leading icon in an `h-9 w-9` tile (`h-4` glyph), sized to span the
   title + subtitle block. Custom elements (the hub's entity avatar)

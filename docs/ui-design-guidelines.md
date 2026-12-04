@@ -7,10 +7,36 @@ it. See `setup-consolidation.md` for the consolidation that established it.
 ## Shared header
 
 Every workspace view renders one `WorkspaceViewHeader`
-(`frontend/src/components/workflow/WorkspaceViewHeader.tsx`).
-Plan and Report are the only views without one (canvas overlays,
-not titled views). See `header-consolidation.md` for the migration
-that established this.
+(`frontend/src/components/workflow/WorkspaceViewHeader.tsx`), or uses the
+unified borderless right-panel header bar (`WorkspacePanelHeader` and matching
+panel headers) in project right panels. Plan and Report are the only views
+without one (canvas overlays, not titled views). See `header-consolidation.md`
+for the migration and unified right-panel header standard.
+
+### Project right-panel header standard (Crew / Code)
+
+Every project right panel shares one sticky, borderless header bar
+(`min-h-10 px-2.5 bg-background`, no `border-b`):
+
+- Left: `←` back button (`h-8 w-8`), returning to the Project Menu.
+- Middle: plain `text-sm font-semibold` title (no `32px`/`h-9` icon tile) or
+  single-row flat underline tabs (`WorkspaceViewTabs` `compact` variant,
+  `CodePaneTabs`, `TeamTab`, `AutomationKit` `PageTabs`). Never use boxed pill
+  switchers or stack a second tab row below the header.
+- Right: contextual actions for that panel only.
+- Hosted `WorkspaceViewHeader` slots its title or `compact` tabs directly into
+  `WorkspacePanelHeader` on that single row; nested panels mounted inside a
+  tabbed host pass `hideHeader` and skip heading portals so they do not
+  overwrite the parent's tabs.
+- Compact right panels omit the desktop split divider (`md:border-r`); wide
+  split panes (`Files`/Changes, `Terminal`, `Dashboard`, `Workflow`) keep it.
+- The Project Menu (`WorkspaceContextCard`) intentionally keeps its bordered
+  card frame (`rounded-2xl border border-border bg-surface-panel`,
+  `data-theme-surface="panel"`).
+
+### Standalone / Builder `WorkspaceViewHeader`
+
+Outside hosted project right panels, `WorkspaceViewHeader` renders:
 
 - Leading icon in an `h-9 w-9` tile (`h-4` glyph), sized to span the
   title + subtitle block.
