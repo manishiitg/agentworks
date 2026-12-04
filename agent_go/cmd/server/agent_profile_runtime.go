@@ -672,6 +672,14 @@ func (api *StreamingAPI) resolveAgentProfileForQuery(ctx context.Context, req *Q
 		}
 		// The chat's rules are in its prompt (chat_reply_style.go); the message gets at most one short line: a due
 		// reminder on the person's own app turn (chat_rules_reminder.go), or, on any other turn, that the rules don't apply.
+		// A worker turn (worker_chats.go) gets its own line, whatever the chat's Replies rules.
+		req.worker = nil
+		if replyTabFound {
+			if w, ok := workerTurnFor(ctx, tabOwner, sessionID, replyTab); ok {
+				req.worker = &w
+				req.Query = appendTurnContextNote(req.Query, workerTurnLine(w))
+			}
+		}
 		if replyTabFound && !strings.Contains(req.Query, chatRepliesMarker) {
 			attended := chatPersonAppTurn(ctx, req, sessionID)
 			reason := ""
@@ -1091,6 +1099,7 @@ func (api *StreamingAPI) registerAgentProfileTools(registrar definitionToolRegis
 	}
 	// This chat's own send_message, kept so a fork made with a task is sent it the way messages action=ask sends.
 	messages := &agentSendHolder{}
+	workerSenders.Store(sessionID, messages)
 	if activeWorkProject && agentprofiles.HasFeature(resolved.Definition, "workflow-references") {
 		if err := api.registerWorkWorkflowReferenceTools(registrar, userID, sessionID, workspacePath, readOnly); err != nil {
 			return err

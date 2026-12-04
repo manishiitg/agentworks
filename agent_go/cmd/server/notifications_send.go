@@ -66,6 +66,9 @@ func (api *StreamingAPI) notifyNeedsYou(sessionID string, event events.Event) {
 	if !event.Timestamp.IsZero() && time.Since(event.Timestamp) > 2*time.Minute {
 		return
 	}
+	if workerForwardedEvent(event) {
+		return // a worker's question went to its parent chat, not to the person (worker_chats.go)
+	}
 	if _, seen := notifyAsked.LoadOrStore(event.ID, time.Now()); seen {
 		return
 	}

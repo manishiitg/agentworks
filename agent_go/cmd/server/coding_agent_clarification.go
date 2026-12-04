@@ -18,6 +18,7 @@ import (
 	mcpagent "github.com/manishiitg/mcpagent/agent"
 	unifiedevents "github.com/manishiitg/mcpagent/events"
 	llmproviders "github.com/manishiitg/multi-llm-provider-go"
+	"github.com/manishiitg/multi-llm-provider-go/llmtypes"
 	"github.com/manishiitg/multi-llm-provider-go/pkg/codingtimeout"
 )
 
@@ -39,6 +40,9 @@ type pendingCodingAgentClarification struct {
 	requestKind    string // trusted provider/tool request type, not inferred from its prose
 	nativeAsync    bool   // transcript question; answer continues the admitted chat instead of a waiting tool
 	closureMessage string // Optional server explanation shown when a card closes.
+	// forwardedTo is the parent chat a worker's question was sent to (worker_chats.go): the card stays answerable,
+	// but the chat waits on the parent, so it is not "Needs you" and alerts no one.
+	forwardedTo string
 	// onSettled, when set, hears the answer as it is recorded (auto is true for an automatic answer), so a server
 	// action such as an approval does not depend on a waiting tool call (worktree_scripts.go).
 	onSettled func(auto bool, answers []unifiedevents.CodingAgentQuestionAnswer)
@@ -106,6 +110,9 @@ func (api *StreamingAPI) registerCodingAgentClarificationTool(registrar definiti
 				typed[key] = value
 			}
 			typed["native_request_kind"] = "question"
+			if text, handled := api.forwardWorkerQuestion(ctx, sessionID, provider, typed); handled {
+				return text, nil
+			}
 			if codingAgentAsksWithoutWaiting(provider) && crewAskInputFromContext(ctx) == nil {
 				return api.askCodingAgentQuestionWithoutWaiting(sessionID, provider, typed, unansweredAfter)
 			}
@@ -249,6 +256,9 @@ func (api *StreamingAPI) emitCodingAgentClarification(p *pendingCodingAgentClari
 	if p.closureMessage != "" {
 		data.Metadata["message"] = p.closureMessage
 	}
+	if p.forwardedTo != "" {
+		data.Metadata["forwarded_to"] = p.forwardedTo
+	}
 	return api.eventStore.AddEventChecked(p.sessionID, events.Event{
 		ID: p.promptID + ":" + kind, Type: "coding_agent_question", Timestamp: now, SessionID: p.sessionID,
 		Data: &unifiedevents.AgentEvent{Type: unifiedevents.CodingAgentQuestion, Timestamp: now, SessionID: p.sessionID, Component: "system", Data: data},
@@ -266,7 +276,7 @@ func (api *StreamingAPI) pendingCodingAgentQuestion(sessionID string) (time.Time
 	defer api.codingAgentClarificationsMu.Unlock()
 	var p *pendingCodingAgentClarification
 	for _, candidate := range api.codingAgentClarifications {
-		if candidate != nil && candidate.sessionID == sessionID && candidate.ask == nil && (p == nil || candidate.askedAt.Before(p.askedAt) || candidate.askedAt.Equal(p.askedAt) && candidate.promptID < p.promptID) {
+		if candidate != nil && candidate.sessionID == sessionID && candidate.ask == nil && candidate.forwardedTo == "" && (p == nil || candidate.askedAt.Before(p.askedAt) || candidate.askedAt.Equal(p.askedAt) && candidate.promptID < p.promptID) {
 			p = candidate
 		}
 	}
@@ -326,6 +336,12 @@ func (api *StreamingAPI) waitForCodingAgentClarification(ctx context.Context, se
 		return "", err
 	}
 	ask := crewAskInputFromContext(ctx)
+	if _, settledByServer := ctx.Value(clarificationSettledKey{}).(func(bool, []unifiedevents.CodingAgentQuestionAnswer)); ask == nil && !settledByServer {
+		// A worker turn's question goes to its parent chat (worker_chats.go); the agent gets the host's instruction.
+		if text, handled := api.forwardWorkerQuestion(ctx, sessionID, provider, args); handled {
+			return "", llmtypes.HostRedirect{Text: text}
+		}
+	}
 	if ask != nil {
 		if ask.Session != sessionID || api.currentConversationTurnExecutionID(sessionID) != ask.Query {
 			return "", fmt.Errorf("this Ask turn has ended; read your chat for its current status")

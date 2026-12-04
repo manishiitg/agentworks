@@ -131,6 +131,8 @@ type agentMessage struct {
 	// A request to a person (agent_team_requests.go): its buttons.
 	Buttons     []string `json:"buttons,omitempty"`
 	TeamRequest bool     `json:"team_request,omitempty"`
+	// WorkerQuestion: a worker chat's question to its parent (worker_chats.go); the task waits on the parent.
+	WorkerQuestion bool `json:"worker_question,omitempty"`
 
 	// Captured only from authenticated claims. It can narrow, never grant, file access.
 	SenderFileGuard *wf.FolderGuard `json:"sender_file_guard,omitempty"`
@@ -785,6 +787,8 @@ func (api *StreamingAPI) sendAgentMessage(ctx context.Context, userID string, ca
 	}
 	if replySend {
 		m.ReplyStatus = agentReplySendStatus(taskSend.Status, newTask)
+		// Set only by the server's own worker send (worker_chats.go), never from tool arguments.
+		m.WorkerQuestion = workerSendKind(ctx) == workerSendQuestion
 	}
 	// The request this reply answers, and its state before the reply, for the [AGENT_TASK] line.
 	var answered agentMessage
@@ -835,7 +839,7 @@ func (api *StreamingAPI) sendAgentMessage(ctx context.Context, userID string, ca
 		m.ReplyStatus = "in_progress"
 		m.TaskReplyTo = ""
 	}
-	if dest.External && dest.Hosted == nil || quietAgentAttachedMessage(m, namedMessageAgent{}) {
+	if dest.External && dest.Hosted == nil || quietAgentAttachedMessage(m, namedMessageAgent{}) && workerSendKind(ctx) == "" {
 
 		m.Delivery = "stored"
 	}
@@ -1705,8 +1709,14 @@ func (api *StreamingAPI) deliverNativeAgentMessage(ctx context.Context, c agentC
 	}
 	{
 		label, senderAgent, senderChannel := agentMessageSender(ctx, source, dest.UserID)
+		// sender_chat_key is the sending chat's stable key, so a worker chat knows a message is from its parent
+		// (worker_chats.go); the label is a display name and can't be matched.
+		senderChat := source.ChatKey
+		if senderChat == "" && source.Hosted != nil {
+			senderChat = source.Hosted.Chat
+		}
 		ctx = context.WithValue(ctx, deliveredAgentMessageKey{}, map[string]interface{}{
-			"source": "agent_message", "sender_label": label, "sender_agent": senderAgent, "sender_channel": senderChannel, "sender_kind": agentMessageSenderKindIn(ctx, source), "sender_user_id": source.UserID,
+			"source": "agent_message", "sender_label": label, "sender_agent": senderAgent, "sender_channel": senderChannel, "sender_kind": agentMessageSenderKindIn(ctx, source), "sender_user_id": source.UserID, "sender_chat_key": senderChat,
 			"agent_message_inbox": c.ID, "message_id": m.ID, "queue_kind": m.QueuedRequest,
 			"display_content": m.Text, "agent_message_instructions": agentMessageInstructions(c.ID),
 		})

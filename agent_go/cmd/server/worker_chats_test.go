@@ -1,0 +1,138 @@
+package server
+
+import (
+	"context"
+	"strings"
+	"testing"
+
+	"github.com/manishiitg/coding-agent-loop/agent_go/internal/events"
+	"github.com/manishiitg/mcpagent/toolguard"
+	"github.com/manishiitg/multi-llm-provider-go/llmtypes"
+)
+
+// A worker chat's question goes to its parent, not the person (#5592): only a turn its own parent's message
+// started counts; the person's own turn, another chat's message or a chat with Worker off asks the person as before.
+func TestWorkerTurnOnlyFromParent(t *testing.T) {
+	off := false
+	tab := func(parent string, worker *bool) chatContextTab {
+		return chatContextTab{Identity: ProductAgentIdentity{Name: "tests", ForkedFrom: parent, Worker: worker}, Record: ProductConversationRecord{ConversationKey: "chat-child"}}
+	}
+	delivered := func(sender, user string) context.Context {
+		return context.WithValue(context.Background(), deliveredAgentMessageKey{}, map[string]interface{}{"source": "agent_message", "sender_chat_key": sender, "sender_user_id": user, "sender_label": "Release planner", "agent_message_inbox": "inbox-1"})
+	}
+	cases := []struct {
+		name   string
+		ctx    context.Context
+		tab    chatContextTab
+		worker bool
+	}{
+		{"parent's message", delivered("chat-parent", "owner"), tab("chat-parent", nil), true},
+		{"person's own turn", context.Background(), tab("chat-parent", nil), false},
+		{"another chat's message", delivered("chat-other", "owner"), tab("chat-parent", nil), false},
+		{"another person's chat with the same key", delivered("chat-parent", "teammate"), tab("chat-parent", nil), false},
+		{"worker turned off", delivered("chat-parent", "owner"), tab("chat-parent", &off), false},
+		{"no parent", delivered("chat-parent", "owner"), tab("", nil), false},
+	}
+	for _, c := range cases {
+		w, ok := workerTurnFor(c.ctx, "owner", "session", c.tab)
+		if ok != c.worker {
+			t.Fatalf("%s: worker=%t, want %t", c.name, ok, c.worker)
+		}
+		if ok && (w.Inbox != "inbox-1" || w.ParentName != "Release planner") {
+			t.Fatalf("%s: got %+v", c.name, w)
+		}
+	}
+}
+
+// In a worker turn a question is sent to the parent's inbox and the agent is told to wait; the chat does not show
+// "Needs you" for it, and the parent's next message closes the card. An approval is declined at once.
+func TestWorkerQuestionWaitsOnParentNotPerson(t *testing.T) {
+	session := "chat-worker-question"
+	api := &StreamingAPI{eventStore: events.NewEventStore(100)}
+	var sent []map[string]interface{}
+	var kinds []string
+	workerSenders.Store(session, &agentSendHolder{send: func(ctx context.Context, args map[string]interface{}) (string, error) {
+		sent, kinds = append(sent, args), append(kinds, workerSendKind(ctx))
+		return "{}", nil
+	}})
+	defer workerSenders.Delete(session)
+	w := workerTurn{Owner: "owner", ChatKey: "chat-child", Name: "tests", ParentKey: "chat-parent", ParentName: "Release planner", Inbox: "inbox-worker-question"}
+	end := api.markWorkerTurn(session, w)
+	defer end()
+
+	question := map[string]interface{}{"native_request_kind": "question", "questions": []interface{}{map[string]interface{}{"id": "q1", "question": "Which branch?", "options": []interface{}{map[string]interface{}{"label": "main"}, map[string]interface{}{"label": "dev"}}}}}
+	_, err := api.waitForCodingAgentClarification(context.Background(), session, "claude-code", question)
+	text, redirected := llmtypes.HostRedirectText(err)
+	if !redirected || !strings.Contains(text, "Release planner") {
+		t.Fatalf("the agent should be told its parent has the question, got %v", err)
+	}
+	if len(sent) != 1 || sent[0]["inbox_id"] != w.Inbox || kinds[0] != workerSendQuestion || !strings.Contains(sent[0]["message"].(string), "Which branch?") {
+		t.Fatalf("the question should go to the parent's inbox, got %v %v", sent, kinds)
+	}
+	if _, _, waiting := api.pendingCodingAgentQuestion(session); waiting {
+		t.Fatal("a forwarded question must not make the chat Needs you")
+	}
+
+	approval := map[string]interface{}{"native_request_kind": "command_approval", "questions": []interface{}{map[string]interface{}{"id": "command_permission", "question": "Run rm?", "options": []interface{}{map[string]interface{}{"label": "Deny"}, map[string]interface{}{"label": "Allow"}}}}}
+	if _, err := api.waitForCodingAgentClarification(context.Background(), session, "claude-code", approval); err == nil {
+		t.Fatal("an approval in a worker turn is declined")
+	} else if text, ok := llmtypes.HostRedirectText(err); !ok || !strings.Contains(text, "Not approved") {
+		t.Fatalf("got %v", err)
+	}
+	if len(sent) != 1 {
+		t.Fatalf("an approval is not sent to the parent, got %d sends", len(sent))
+	}
+
+	api.markWorkerTurn(session, w)() // the parent's answer starts the next worker turn
+	api.codingAgentClarificationsMu.Lock()
+	open := 0
+	for _, p := range api.codingAgentClarifications {
+		if p.sessionID == session {
+			open++
+		}
+	}
+	api.codingAgentClarificationsMu.Unlock()
+	if open != 0 {
+		t.Fatalf("the parent's answer should close the worker's card, %d still open", open)
+	}
+}
+
+// The task waits on the parent while its worker's question is unanswered, so it neither wakes the worker nor
+// alerts the person; once the parent writes back it is in progress again.
+func TestWorkerQuestionTaskAwaitsParent(t *testing.T) {
+	c := agentConversation{ID: "inbox-await", Messages: []agentMessage{
+		{ID: "task", From: 0, Sequence: 1, MessageType: "request", Delivery: "delivered"},
+		{ID: "question", From: 1, Sequence: 2, MessageType: "notification", ReplyStatus: "in_progress", WorkerQuestion: true},
+	}}
+	if state, _ := agentTaskState(c, c.Messages[0], c.Messages[1].SentAt); state != agentTaskAwaitingParent {
+		t.Fatalf("state=%q, want %q", state, agentTaskAwaitingParent)
+	}
+	c.Messages = append(c.Messages, agentMessage{ID: "answer", From: 0, Sequence: 3, MessageType: "notification", ReplyStatus: "done"})
+	if state, _ := agentTaskState(c, c.Messages[0], c.Messages[1].SentAt); state != "in_progress" {
+		t.Fatalf("after the parent's answer state=%q, want in_progress", state)
+	}
+}
+
+// A worker can't ask the person itself, also through call_tool; replying to its parent still runs.
+func TestWorkerGuardRefusesAskingThePerson(t *testing.T) {
+	session := "chat-worker-guard"
+	end := (&StreamingAPI{}).markWorkerTurn(session, workerTurn{ParentName: "Release planner", Inbox: "inbox-guard"})
+	defer end()
+	cases := []struct {
+		name    string
+		call    toolguard.Call
+		refused bool
+	}{
+		{"ask the person", toolguard.Call{SessionID: session, Kind: toolguard.KindCustom, Tool: "messages", Args: map[string]any{"action": "send", "target": "person:owner"}}, true},
+		{"ask the person through call_tool", toolguard.Call{SessionID: session, Kind: toolguard.KindVirtual, Tool: "call_tool", Args: map[string]any{"tool_name": "messages", "arguments": map[string]any{"action": "send", "target": "person:owner"}}}, true},
+		{"ping the person", toolguard.Call{SessionID: session, Kind: toolguard.KindCustom, Tool: "messages", Args: map[string]any{"action": "ping_person"}}, true},
+		{"human feedback", toolguard.Call{SessionID: session, Kind: toolguard.KindVirtual, Tool: "human_feedback"}, true},
+		{"reply to the parent", toolguard.Call{SessionID: session, Kind: toolguard.KindCustom, Tool: "messages", Args: map[string]any{"action": "send", "inbox_id": "inbox-guard"}}, false},
+		{"another chat asks the person", toolguard.Call{SessionID: "chat-other", Kind: toolguard.KindCustom, Tool: "messages", Args: map[string]any{"action": "send", "target": "person:owner"}}, false},
+	}
+	for _, c := range cases {
+		if refused := serverToolGuard(context.Background(), c.call).Stub; refused != c.refused {
+			t.Fatalf("%s: refused=%t, want %t", c.name, refused, c.refused)
+		}
+	}
+}
