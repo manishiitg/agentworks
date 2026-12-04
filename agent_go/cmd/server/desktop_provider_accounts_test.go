@@ -11,6 +11,7 @@ func TestLocalAccountForServerOnlyOwnAccounts(t *testing.T) {
 		{ProviderConnection: ProviderConnection{ID: "theirs", Provider: "codex-cli", DisplayName: "Their key", OwnerUserID: "someone", AuthMethod: "api_key"}, Credential: "their-value"},
 	}
 	t.Setenv("CODEX_API_KEY", "")
+	t.Setenv("GEMINI_API_KEY", "")
 	t.Setenv("SUPPORTED_LLM_PROVIDERS", "")
 	for _, tc := range []struct {
 		name, id    string
@@ -23,6 +24,8 @@ func TestLocalAccountForServerOnlyOwnAccounts(t *testing.T) {
 		{"someone else's account", "theirs", true, "", "", true},
 		{"this Mac's login, not its owner", "global:codex-cli", false, "", "", true},
 		{"this Mac's login, its owner", "global:codex-cli", true, "cli_login", "", false},
+		{"this Mac's Antigravity browser login, its owner", "global:agy-cli", true, "cli_login", "", false},
+		{"API-key-only provider without key is refused", "global:pi-cli", true, "", "", true},
 	} {
 		account, err := localAccountForServer(records, nil, "me", tc.id, tc.admin)
 		if (err != nil) != tc.refused {
