@@ -96,40 +96,49 @@ export function CrewExecutablesPanel({ projectId, chatTabId, onBack }: { project
     // which lists the workflows itself (owner, 19 Nov); the list page is only the way back when there is no menu.
     const inRun = section === 'runs' && (runs.run !== null || runs.costs)
     const back = inRun ? () => setRuns(runs.detail ? { ...runs, detail: null } : noRunsView) : () => { setSelectedId(null); setSection('steps'); onBack?.() }
-    return <div className="space-y-4">
-      <div className="flex items-center justify-between gap-2">
-        <button type="button" aria-label="Back" title="Back" onClick={back} className="flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"><ArrowLeft className="h-4 w-4" aria-hidden="true" />Back</button>
+    return <div>
+      <div className="sticky top-0 z-20 flex min-h-10 items-center gap-1.5 bg-background px-2.5">
+        <button type="button" aria-label="Back" title="Back" onClick={back} className="grid h-8 w-8 shrink-0 place-items-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"><ArrowLeft className="h-4 w-4" aria-hidden="true" /></button>
+        <h2 className="min-w-0 flex-1 truncate text-sm font-semibold text-foreground">{item.manifest.label}</h2>
         {newWorkflow}
       </div>
-      <CrewWorkflowHeader key={item.id} name={item.manifest.label} description={item.manifest.description} onEdit={() => void ask(editRequest(item))} onDelete={() => deleteWorkflow(item)} />
-      <StepsRunsSwitch section={section} onChange={next => { setRuns(noRunsView); setSection(next) }} />
-      <CrewExecutableEditor key={`${item.id}:${runs.run ?? ''}`} item={item} chatTabId={chatTabId} section={section} runs={runs} onRuns={setRuns} onBack={back} onOpenRun={folder => { setSection('runs'); setRuns({ run: folder, costs: false, detail: null }) }} />
+      <div className="mx-auto w-full max-w-4xl space-y-4 p-4">
+        <CrewWorkflowHeader key={item.id} name={item.manifest.label} description={item.manifest.description} onEdit={() => void ask(editRequest(item))} onDelete={() => deleteWorkflow(item)} />
+        <StepsRunsSwitch section={section} onChange={next => { setRuns(noRunsView); setSection(next) }} />
+        <CrewExecutableEditor key={`${item.id}:${runs.run ?? ''}`} item={item} chatTabId={chatTabId} section={section} runs={runs} onRuns={setRuns} onBack={back} onOpenRun={folder => { setSection('runs'); setRuns({ run: folder, costs: false, detail: null }) }} />
+      </div>
     </div>
   }
   const lead = <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-muted"><FileCode2 className="h-4 w-4" aria-hidden="true" /></span>
-  return <div className="space-y-4">
-    {onBack && <button type="button" aria-label="Back to the project menu" title="Back" onClick={onBack} className="flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"><ArrowLeft className="h-4 w-4" aria-hidden="true" />Back</button>}
-    {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-    {!loaded && !error && <p className="text-sm text-muted-foreground">Loading…</p>}
-    {loaded && items.length > 0 && <PageCard testId="crew-workflow-overview" title="Workflows" action={newWorkflow}
-      hint={<><span data-testid="crew-workflow-count" className="font-medium text-foreground">{items.length} {items.length === 1 ? 'workflow' : 'workflows'}</span> · Expand one to read about it, or press Open to see its tasks and runs.</>}
-      onAsk={() => ask('Help me with the workflows in this project.')}>
-      {items.map(workflow => {
-        const description = workflow.manifest.description?.trim() || 'No description yet.'
-        const isOpen = expanded.has(workflow.id)
-        const running = runningIds.has(workflow.id)
-        return <PageRow key={workflow.id} testId={`workflow-${workflow.id}`} lead={lead} title={<>{workflow.manifest.label}{running && <RunningTag />}</>} noDivider
-          lines={isOpen ? [] : [description]} action={<RowButton title={`Open ${workflow.manifest.label}`} onClick={() => setSelectedId(workflow.id)}>Open</RowButton>}
-          open={isOpen} onToggle={() => toggleExpanded(workflow.id)}>
-          <p className="whitespace-pre-wrap text-sm text-muted-foreground">{description}</p>
-        </PageRow>
-      })}
-    </PageCard>}
-    {loaded && items.length === 0 && <section className="flex flex-col items-center gap-2 rounded-xl border border-border bg-card px-4 py-8 text-center">
-      <Zap className="h-5 w-5 text-amber-500" aria-hidden="true" />
-      <h3 className="text-sm font-semibold">No workflow in this project yet</h3>
-      <p className="text-xs text-muted-foreground">Tell your agent what should happen each time. It builds the workflow and shows it here.</p>
-      <RowButton primary onClick={() => void ask('Help me set up a workflow for work I want to repeat.')}>Ask your agent to make one</RowButton>
-    </section>}
+  return <div>
+    {onBack && <div className="sticky top-0 z-20 flex min-h-10 items-center gap-1.5 bg-background px-2.5">
+      <button type="button" aria-label="Back to the project menu" title="Back" onClick={onBack} className="grid h-8 w-8 shrink-0 place-items-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"><ArrowLeft className="h-4 w-4" aria-hidden="true" /></button>
+      <h2 className="min-w-0 flex-1 truncate text-sm font-semibold text-foreground">Workflows</h2>
+      {newWorkflow}
+    </div>}
+    <div className="mx-auto w-full max-w-4xl space-y-4 p-4">
+      {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+      {!loaded && !error && <p className="text-sm text-muted-foreground">Loading…</p>}
+      {loaded && items.length > 0 && <PageCard testId="crew-workflow-overview" title="Workflows" action={onBack ? undefined : newWorkflow}
+        hint={<><span data-testid="crew-workflow-count" className="font-medium text-foreground">{items.length} {items.length === 1 ? 'workflow' : 'workflows'}</span> · Expand one to read about it, or press Open to see its tasks and runs.</>}
+        onAsk={() => ask('Help me with the workflows in this project.')}>
+        {items.map(workflow => {
+          const description = workflow.manifest.description?.trim() || 'No description yet.'
+          const isOpen = expanded.has(workflow.id)
+          const running = runningIds.has(workflow.id)
+          return <PageRow key={workflow.id} testId={`workflow-${workflow.id}`} lead={lead} title={<>{workflow.manifest.label}{running && <RunningTag />}</>} noDivider
+            lines={isOpen ? [] : [description]} action={<RowButton title={`Open ${workflow.manifest.label}`} onClick={() => setSelectedId(workflow.id)}>Open</RowButton>}
+            open={isOpen} onToggle={() => toggleExpanded(workflow.id)}>
+            <p className="whitespace-pre-wrap text-sm text-muted-foreground">{description}</p>
+          </PageRow>
+        })}
+      </PageCard>}
+      {loaded && items.length === 0 && <section className="flex flex-col items-center gap-2 rounded-xl border border-border bg-card px-4 py-8 text-center">
+        <Zap className="h-5 w-5 text-amber-500" aria-hidden="true" />
+        <h3 className="text-sm font-semibold">No workflow in this project yet</h3>
+        <p className="text-xs text-muted-foreground">Tell your agent what should happen each time. It builds the workflow and shows it here.</p>
+        <RowButton primary onClick={() => void ask('Help me set up a workflow for work I want to repeat.')}>Ask your agent to make one</RowButton>
+      </section>}
+    </div>
   </div>
 }

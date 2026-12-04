@@ -51,14 +51,16 @@ export function ProjectTasksPage({ projectId, workspacePath = '', onBack }: { pr
   const title = row && taskId ? projectTasksItemTitle(row, taskId) : undefined
   const open = (id: string) => { if (taskId) setTrail(t => [...t, taskId]); setTaskId(id) }
   const back = title ? () => { setTaskId(trail[trail.length - 1]); setTrail(t => t.slice(0, -1)) } : onBack
-  return <section data-testid={TID.PROJECT_TASKS} aria-label="Project tasks" className="mx-auto max-w-5xl space-y-3 text-sm">
-    <div className="flex items-center gap-2">
+  return <section data-testid={TID.PROJECT_TASKS} aria-label="Project tasks" className="text-sm">
+    <div className="sticky top-0 z-20 flex min-h-10 items-center gap-1.5 bg-background px-2.5">
       {back && <button type="button" aria-label={title ? 'Back' : 'Back to workspace'} title="Back" onClick={back}
         className="grid h-8 w-8 shrink-0 place-items-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"><ArrowLeft aria-hidden="true" className="h-4 w-4"/></button>}
-      <h2 className="min-w-0 flex-1 truncate text-base font-semibold text-foreground">{title || 'Project tasks'}</h2>
+      <h2 className="min-w-0 flex-1 truncate text-sm font-semibold text-foreground">{title || 'Project tasks'}</h2>
     </div>
-    {!row ? <p role="status" className="text-sm text-muted-foreground">{error || (data ? 'This project has no task list yet. Set up Project activity from the side panel.' : 'Loading…')}</p>
-      : title && taskId ? <div className="max-w-2xl"><ProjectTasksItem row={row} id={taskId} onAgent={onAgent} onOpenTask={open}/></div>
-      : <ProjectTasksPanel wide row={row} storageKey={`agentworks.task-groups-folded:${projectId || workspacePath}`} onAgent={onAgent} onOpenTask={open}/>}
+    <div className="mx-auto max-w-5xl space-y-3 p-4">
+      {!row ? <p role="status" className="text-sm text-muted-foreground">{error || (data ? 'This project has no task list yet. Set up Project activity from the side panel.' : 'Loading…')}</p>
+        : title && taskId ? <div className="max-w-2xl"><ProjectTasksItem row={row} id={taskId} onAgent={onAgent} onOpenTask={open}/></div>
+        : <ProjectTasksPanel wide row={row} storageKey={`agentworks.task-groups-folded:${projectId || workspacePath}`} onAgent={onAgent} onOpenTask={open}/>}
+    </div>
   </section>
 }

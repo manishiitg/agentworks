@@ -133,18 +133,21 @@ export function TeamTab({ projectId, goOnline, onBack, agents }: { projectId: st
   // The way back to the workspace: beside the tabs, or above the People card before Mac online (owner, 18 Nov).
   const back = onBack && <button type="button" aria-label="Back to workspace" title="Back (Esc)" onClick={onBack} className="grid h-8 w-8 shrink-0 place-items-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:w-10"><ArrowLeft aria-hidden="true" className="h-4 w-4" /></button>
   // The Mac app's own Crew before Mac online pairs it: the Team is off, and turning it on turns Mac online on too.
-  if (state.unbound) return <div className="space-y-3 p-4">{back && <div className="flex h-8">{back}</div>}
-    {goOnline && starting
-      ? <WhereStep projectId={projectId} online={goOnline} onCancel={() => setStarting(false)} />
-      : <section aria-label="People" className={card}>
-        <div className="flex items-center gap-2">
-          <h3 className="flex-1 font-semibold">People</h3>
-          <span className="text-xs text-muted-foreground">Only you</span>
-          {goOnline && <Switch aria-label="Team" checked={false} onCheckedChange={on => { if (!on) return; if (goOnline.servers.length) setStarting(true); else goOnline.signIn() }} />}
-        </div>
-        <p className="text-xs text-muted-foreground">Off: only you. Turn it on to work on this project with people and with your projects on the server.</p>
-        <NeverOnlinePeople projectId={projectId} />
-      </section>}
+  if (state.unbound) return <div>
+    {back && <div className="sticky top-0 z-20 flex min-h-10 items-center gap-1.5 bg-background px-2.5">{back}<h2 className="min-w-0 flex-1 truncate text-sm font-semibold text-foreground">Team</h2></div>}
+    <div className="space-y-3 p-4">
+      {goOnline && starting
+        ? <WhereStep projectId={projectId} online={goOnline} onCancel={() => setStarting(false)} />
+        : <section aria-label="People" className={card}>
+          <div className="flex items-center gap-2">
+            <h3 className="flex-1 font-semibold">People</h3>
+            <span className="text-xs text-muted-foreground">Only you</span>
+            {goOnline && <Switch aria-label="Team" checked={false} onCheckedChange={on => { if (!on) return; if (goOnline.servers.length) setStarting(true); else goOnline.signIn() }} />}
+          </div>
+          <p className="text-xs text-muted-foreground">Off: only you. Turn it on to work on this project with people and with your projects on the server.</p>
+          <NeverOnlinePeople projectId={projectId} />
+        </section>}
+    </div>
   </div>
   const settling = wentOnline.get(projectId)
   const settlingServer = teamSettlingServer(projectId)
@@ -161,8 +164,8 @@ export function TeamTab({ projectId, goOnline, onBack, agents }: { projectId: st
   if (team.on) wentOnline.delete(projectId)
   if (view.new_team && !noTeam) return <TeamWizard target={target} onNo={() => setNoTeam(true)} offset={settling ? 1 : 0} />
   return <div>
-    {/* Pinned flat underline tab bar (#5570): flush at top-0 of the scroll pane with solid background so scrolled cards never peek above or bleed through. */}
-    {team.on && <div className="sticky top-0 z-20 flex items-center gap-1 bg-background px-3">
+    {/* Pinned flat underline tab bar (#5570, #5602): flush at top-0 of the scroll pane with solid background so scrolled cards never peek above or bleed through. */}
+    {team.on && <div className="sticky top-0 z-20 flex min-h-10 items-center gap-1 bg-background px-2.5">
       {back}
       <div role="tablist" aria-label="Team" className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto">
         {tabs.map(tab => <button key={tab} type="button" role="tab"

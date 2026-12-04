@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Check, Maximize2, Minimize2, MoreHorizontal, X } from 'lucide-react'
+import { ArrowLeft, Check, Maximize2, Minimize2, MoreHorizontal } from 'lucide-react'
 import type { WorkFilesView } from './useWorkFilesView'
 import type { FileSearchMode } from '../../utils/fileSearchRequest'
 import type { DevPreviewIndicator } from './useDevPreviewJobs'
@@ -65,16 +65,19 @@ export function CodePaneTabs({
       : previewStatus === 'running'
         ? 'bg-emerald-500'
         : ''
-  return <div role="tablist" aria-label="Code pane" className="flex shrink-0 items-stretch gap-1 border-b border-border bg-background px-2">
-    {tabs.map(tab => <button key={tab.id} type="button" role="tab" aria-selected={active === tab.id}
-      onClick={() => { if (active !== tab.id) onSelect(tab.id) }}
-      className={`inline-flex items-center gap-1.5 border-b-2 px-2.5 py-2 text-sm font-medium transition-colors ${active === tab.id ? 'border-foreground text-foreground' : 'border-transparent text-muted-foreground hover:text-foreground'}`}>
-      {tab.id === 'preview' && dotClass && <span className={`h-1.5 w-1.5 rounded-full ${dotClass}`} aria-hidden="true" />}
-      {tab.label}
-    </button>)}
-    {/* The project mode menu, width toggle and close control sit with its tabs so Changes needs no second header bar. */}
-    {(projectMode?.onChange || onToggleExpand || onClose) && (
-      <div className="my-auto ml-auto flex items-center gap-1.5">
+  return <div className="flex min-h-10 shrink-0 items-center gap-1 bg-background px-2.5">
+    {onClose && <button type="button" onClick={onClose} aria-label="Back to the project menu" title="Back to the project menu" className="grid h-8 w-8 shrink-0 place-items-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"><ArrowLeft className="h-4 w-4" aria-hidden="true" /></button>}
+    <div role="tablist" aria-label="Code pane" className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto">
+      {tabs.map(tab => <button key={tab.id} type="button" role="tab" aria-selected={active === tab.id}
+        onClick={() => { if (active !== tab.id) onSelect(tab.id) }}
+        className={`relative inline-flex shrink-0 items-center gap-1.5 px-2.5 py-2.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${active === tab.id ? 'text-foreground after:absolute after:inset-x-2 after:bottom-0 after:h-0.5 after:rounded-full after:bg-foreground' : 'text-muted-foreground hover:text-foreground'}`}>
+        {tab.id === 'preview' && dotClass && <span className={`h-1.5 w-1.5 rounded-full ${dotClass}`} aria-hidden="true" />}
+        {tab.label}
+      </button>)}
+    </div>
+    {/* The project mode menu and width toggle sit right of the tabs so the code pane needs no second header bar. */}
+    {(projectMode?.onChange || onToggleExpand) && (
+      <div className="ml-auto flex shrink-0 items-center gap-1">
         {projectMode?.onChange && <ProjectModeMenu active={projectMode.active} busy={modeBusy !== null} onSwitch={next => void switchProjectMode(next)} />}
         {onToggleExpand && (
           <button
@@ -88,7 +91,6 @@ export function CodePaneTabs({
             {expanded ? <Minimize2 className="h-3.5 w-3.5" aria-hidden="true" /> : <Maximize2 className="h-3.5 w-3.5" aria-hidden="true" />}
           </button>
         )}
-        {onClose && <button type="button" onClick={onClose} aria-label="Close" title="Back to the project menu" className="flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground"><X className="h-4 w-4" /></button>}
       </div>
     )}
   </div>

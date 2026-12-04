@@ -206,9 +206,9 @@ export function AutomationHubPanel({
 
       />}
 
-      {crewPage && <div className="shrink-0 px-3 pt-3"><PageTabs label="Automations" value={section} onChange={setSection} onBack={onBack}
+      {crewPage && <PageTabs label="Automations" value={section} onChange={setSection} onBack={onBack}
         tabs={([['schedules', 'Schedules', 'when it runs'], ['conditions', 'Watchers', 'when something happens'], ['triggers', 'Webhooks', 'when another app calls'], ['email', 'Inbox', 'mail it gets']] as const)
-          .filter(([id]) => availableSections.has(id)).map(([id, label, hint]) => ({ id, label, hint }))} /></div>}
+          .filter(([id]) => availableSections.has(id)).map(([id, label, hint]) => ({ id, label, hint }))} />}
       <div className="min-h-0 flex-1 overflow-hidden">
         <Suspense fallback={<div className="p-4 text-sm text-muted-foreground">Loading…</div>}>
         <>

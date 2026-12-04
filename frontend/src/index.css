@@ -1696,8 +1696,7 @@
   [data-terminal-focus-chrome="toolbar"] button,
   [data-testid="workspace-panel-header"] button { min-height: 40px; min-width: 40px; }
   [data-testid="workspace-panel-header"] { gap: 4px; }
-  [data-testid="workspace-panel-header"] > :first-child { min-width: 0; flex-basis: 100%; }
-  [data-testid="workspace-panel-header"] > :last-child { width: 100%; flex-wrap: wrap; }
+  [data-testid="workspace-panel-actions"] { flex-wrap: nowrap; }
   [data-tour="chat-input-area"] { padding-bottom: max(8px, env(safe-area-inset-bottom)); }
   [data-app-main] table { max-width: 100%; }
 }

@@ -269,26 +269,28 @@ function CrewAccessPage({ projectId, sessionId, workspacePath, onBack }: { proje
   try { pairedHost = pairedServer ? new URL(pairedServer).host : '' } catch { /* Invalid saved address has no display host. */ }
   const pairedName = pairedConnection?.name || pairedHost
 
-  const tone = 'bg-background text-foreground shadow-sm ring-1 ring-border'
   // Two pages from one reply (owner, 11 Nov: Share split into Team and Online): the server puts each tab in a group; the
   // Team page shows the team tab, the Online page the rest. A tab the server does not list for this person falls back
   // to its page's first one.
   const page = section === 'team' ? 'team' : 'online'
-  const allTabs = (status?.access_tabs || []).filter(item => item.id !== 'dashboards' && item.id !== 'artifacts').map(item => ({ ...item, tone }))
+  const allTabs = (status?.access_tabs || []).filter(item => item.id !== 'dashboards' && item.id !== 'artifacts')
   const pageTabs = allTabs.filter(item => (item.group || 'online') === page)
   const tabs = pageTabs.length ? pageTabs : allTabs
   const shown: CrewAccessSection | undefined = tabs.some(item => item.id === section) ? section : tabs[0]?.id
   const needsServer = here && !connections.length && !online
   // Old tab links and saved choices resolve to this standalone page, not Online.
   // Project tasks open at full width from the side panel, like the Team page (#4314).
-  if (section === 'tasks') return <div className="p-4"><ProjectTasksPage projectId={projectId} workspacePath={workspacePath} onBack={onBack}/></div>
-  if (section === 'artifacts') return <section aria-label="Artifacts page" className="space-y-3 p-4 text-sm">
+  if (section === 'tasks') return <ProjectTasksPage projectId={projectId} workspacePath={workspacePath} onBack={onBack}/>
+  if (section === 'artifacts') return <section aria-label="Artifacts page" className="text-sm">
     {/* A server project's dashboard is shared by link like a Drive file (#4545): people added plus general access. */}
-    <div className="flex items-center gap-2">
-      {onBack && <button type="button" aria-label="Back to workspace" title="Back (Esc)" onClick={onBack} className="grid h-8 w-8 place-items-center rounded-lg text-muted-foreground hover:bg-muted"><ArrowLeft aria-hidden="true" className="h-4 w-4" /></button>}
-      {status?.access_co_owners && workspacePath && <span className="ml-auto"><ShareDashboardButton workspacePath={workspacePath} label="Share dashboard" /></span>}
+    <div className="sticky top-0 z-20 flex min-h-10 items-center gap-1.5 bg-background px-2.5">
+      {onBack && <button type="button" aria-label="Back to workspace" title="Back (Esc)" onClick={onBack} className="grid h-8 w-8 shrink-0 place-items-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"><ArrowLeft aria-hidden="true" className="h-4 w-4" /></button>}
+      <h2 className="min-w-0 flex-1 truncate text-sm font-semibold text-foreground">Artifacts</h2>
+      {status?.access_co_owners && workspacePath && <span className="ml-auto shrink-0"><ShareDashboardButton workspacePath={workspacePath} label="Share dashboard" /></span>}
     </div>
-    <CrewDashboardsTab projectId={projectId} />
+    <div className="space-y-3 p-4">
+      <CrewDashboardsTab projectId={projectId} />
+    </div>
   </section>
   if (!status) return <p role="status" className="p-4 text-sm text-muted-foreground">Loading…</p>
   if (status.access_view === 'summary') return <p className="p-4 text-sm text-muted-foreground">{status.access_summary}</p>
@@ -296,23 +298,25 @@ function CrewAccessPage({ projectId, sessionId, workspacePath, onBack }: { proje
   const serverCopies = [...(team?.server_data ? [{ name: `Shared with the team: ${team.server_data.name}`, detail: 'kept on the server so your team can sync it' }] : [])]
   // Flush when the Team page renders its own pinned top tab bar so sticky top-0 sits at y=0 without negative margins (#5570).
   const flushTeamPage = !(here && needsServer) && shown === 'team' && tabs.length <= 1 && !(status.access_co_owners && workspacePath)
+  const showHeader = tabs.length > 1 || shown !== 'team' || Boolean(status.access_co_owners && workspacePath)
+  const headerTitle = tabs[0]?.label || (shown === 'team' ? 'Team' : 'Remote Control')
   // Team on while Mac online is off (the Mac app's own Crew): the Mac turns both on (the server decides, owner 5 Nov).
-  return <div className={flushTeamPage ? 'text-sm' : 'space-y-3.5 p-4 text-sm'}>
-    {/* No title row (owner, 4 Nov): a small back arrow beside the tabs, and Esc, return to the workspace. */}
-    {/* A server project's Team page is its Access panel (no ShareCrew), so the back arrow stays here. */}
-    {(tabs.length > 1 || shown !== 'team' || !!(status.access_co_owners && workspacePath)) && <div className="flex items-stretch gap-2">
-    {onBack && <button type="button" aria-label="Back to workspace" title="Back (Esc)" onClick={onBack} className="grid w-8 shrink-0 place-items-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:w-10"><ArrowLeft aria-hidden="true" className="h-4 w-4" /></button>}
-    {tabs.length > 1 && <div role="tablist" aria-label={page === 'team' ? 'Team' : 'Online'} className={`grid min-w-0 flex-1 ${tabs.length === 2 ? 'grid-cols-2' : tabs.length === 3 ? 'grid-cols-3' : 'grid-cols-4'} gap-1 rounded-xl border border-border bg-muted/30 p-1`}>
-      {tabs.map((item, index) => <button key={item.id} type="button" role="tab" id={`crew-access-${projectId}-${item.id}`} aria-controls={`crew-access-panel-${projectId}-${item.id}`} aria-selected={shown === item.id} tabIndex={shown === item.id ? 0 : -1}
-        onClick={() => setSection(item.id)} onKeyDown={event => {
-          const next = event.key === 'ArrowRight' ? (index + 1) % tabs.length : event.key === 'ArrowLeft' ? (index + tabs.length - 1) % tabs.length : event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1 : -1
-          if (next < 0) return
-          event.preventDefault(); setSection(tabs[next].id); document.getElementById(`crew-access-${projectId}-${tabs[next].id}`)?.focus()
-        }} className={`min-w-0 rounded-lg px-2 py-2 text-center ${shown === item.id ? item.tone : 'text-muted-foreground hover:bg-muted'}`}>
-        <span className="block font-semibold">{item.label}</span><span className="mt-0.5 block text-[11px]">{item.detail}</span>
-      </button>)}
+  return <div className="text-sm">
+    {/* Unified borderless h-10 right-panel header (#5602): ← on left + flat underline tabs or plain title. */}
+    {showHeader && <div className="sticky top-0 z-20 flex min-h-10 items-center gap-1.5 bg-background px-2.5">
+      {onBack && <button type="button" aria-label="Back to workspace" title="Back (Esc)" onClick={onBack} className="grid h-8 w-8 shrink-0 place-items-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"><ArrowLeft aria-hidden="true" className="h-4 w-4" /></button>}
+      {tabs.length > 1 ? <div role="tablist" aria-label={page === 'team' ? 'Team' : 'Online'} className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto">
+        {tabs.map((item, index) => <button key={item.id} type="button" role="tab" id={`crew-access-${projectId}-${item.id}`} aria-controls={`crew-access-panel-${projectId}-${item.id}`} aria-selected={shown === item.id} tabIndex={shown === item.id ? 0 : -1} title={item.detail}
+          onClick={() => setSection(item.id)} onKeyDown={event => {
+            const next = event.key === 'ArrowRight' ? (index + 1) % tabs.length : event.key === 'ArrowLeft' ? (index + tabs.length - 1) % tabs.length : event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1 : -1
+            if (next < 0) return
+            event.preventDefault(); setSection(tabs[next].id); document.getElementById(`crew-access-${projectId}-${tabs[next].id}`)?.focus()
+          }} className={`relative shrink-0 px-2.5 py-2.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${shown === item.id ? 'text-foreground after:absolute after:inset-x-2 after:bottom-0 after:h-0.5 after:rounded-full after:bg-foreground' : 'text-muted-foreground hover:text-foreground'}`}>
+          <span className="whitespace-nowrap">{item.label}</span>
+        </button>)}
+      </div> : <h2 className="min-w-0 flex-1 truncate text-sm font-semibold text-foreground">{headerTitle}</h2>}
     </div>}
-    </div>}
+    <div className={flushTeamPage ? '' : 'space-y-3.5 p-4'}>
     {/* No server connected yet (owner, 4 Nov): one sign-in card here, so the person never leaves Access; the tabs show
         their content once the connection exists. Browser approval stays the person's own step. */}
     {needsServer && <SignInToServer onConnected={() => setReload(value => value + 1)} />}
@@ -373,6 +377,7 @@ function CrewAccessPage({ projectId, sessionId, workspacePath, onBack }: { proje
     </section>}
     {status.access_laptop && <div className={flushTeamPage ? 'px-4 pb-4' : undefined}><LaptopCard sessionId={sessionId} /></div>}
     {error && <p role="alert" className={`text-xs text-amber-600 ${flushTeamPage ? 'px-4 pb-4' : ''}`}>{error}</p>}
+    </div>
   </div>
 }
 
