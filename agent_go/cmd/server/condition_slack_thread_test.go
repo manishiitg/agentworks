@@ -269,3 +269,17 @@ func TestSlackWaitReplyRole(t *testing.T) {
 		t.Fatalf("rule must explain roles: %s", rule)
 	}
 }
+
+// Slack's send answers with only the channel id; the wait's label comes from the channel read's header.
+func TestSlackChannelNameFromRead(t *testing.T) {
+	read := `{"messages":"Channel: #bug-reports (C0CHAN0001)\n\n=== Message from Teammate One (U0TEAM001) at 2026-12-04 16:12:35 IST ===\nMessage TS: 1796380955.908089\n> hi"}`
+	if got := slackChannelNameFromRead(read, "C0CHAN0001"); got != "bug-reports" {
+		t.Fatalf("name = %q", got)
+	}
+	if got := slackChannelNameFromRead(read, "C0OTHER001"); got != "" {
+		t.Fatalf("another channel's header must not name this one: %q", got)
+	}
+	if got := slackWaitLabel("C0CHAN0001", "bug-reports"); got != "#bug-reports" {
+		t.Fatalf("label = %q", got)
+	}
+}

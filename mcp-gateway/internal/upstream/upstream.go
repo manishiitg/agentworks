@@ -45,7 +45,10 @@ type DialOptions struct {
 	AccessToken        func(context.Context) (string, error)
 }
 
-const maxResponseBytes = 2 << 20
+// maxResponseBytes bounds one upstream reply. It matches the coding-chat bridge's 32 MiB response limit, so a
+// file a connected app returns (a Slack screenshot or PDF, base64-encoded, up to Slack's 10 MB) reaches the chat;
+// the old 2 MiB cap refused a 1.6 MB screenshot. It still stops a broken upstream from exhausting memory.
+const maxResponseBytes = 32 << 20
 
 // ValidateURL rejects credentials, redirects to non-MCP schemes, and cleartext
 // destinations outside an explicitly permitted loopback development setup.

@@ -79,7 +79,47 @@ var (
 	slackResultTS      = regexp.MustCompile(`"(?:ts|message_ts)"\s*:\s*"([0-9]{10}\.[0-9]{6})"`)
 	slackChannelID     = regexp.MustCompile(`^[A-Z0-9]{6,20}$`)
 	slackChannelName   = regexp.MustCompile(`"channel_name"\s*:\s*"([^"\\]{1,80})"`)
+	slackChannelTitle  = regexp.MustCompile(`Channel: #([A-Za-z0-9._-]{1,80}) \(([A-Z0-9]{6,20})\)`)
 )
+
+// slackChannelNames caches channel id -> name for wait labels, so each channel is looked up once per run.
+var slackChannelNames sync.Map
+
+// slackChannelNameFromRead finds the channel's name in slack_read_channel's "Channel: #name (C…)" header.
+func slackChannelNameFromRead(result, channel string) string {
+	if m := slackChannelTitle.FindStringSubmatch(result); m != nil && m[2] == channel {
+		return m[1]
+	}
+	return ""
+}
+
+// slackChannelLabelName names a channel for the wait's label: Slack's send answers with only the channel id, so
+// the "#name" is read once with the same connection (one message), else the label stays "a Slack channel".
+func (api *StreamingAPI) slackChannelLabelName(ctx context.Context, person, session, server, tool, channel string) string {
+	if !strings.HasPrefix(channel, "C") {
+		return ""
+	}
+	if name, ok := slackChannelNames.Load(channel); ok {
+		return name.(string)
+	}
+	readCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	out, err := api.slackWaitRead(readCtx, person, &conditiontrigger.SlackThread{Server: server, Tool: tool, SessionID: session}, slackReadChanTool, map[string]interface{}{"channel_id": channel, "limit": 1})
+	name := ""
+	if err == nil {
+		name = slackChannelNameFromRead(out, channel)
+	}
+	if name == "" {
+		reason := "name_not_in_read"
+		if err != nil {
+			reason = "read_failed"
+		}
+		log.Printf("[SLACK_WAIT] event=label_unnamed session=%s channel=%s reason=%s", session, channel, reason)
+		return ""
+	}
+	slackChannelNames.Store(channel, name)
+	return name
+}
 
 // slackPerson splits "Name <email> (U123)" into the name and the Slack id.
 func slackPerson(s string) (name, uid string) {
@@ -606,6 +646,9 @@ func (api *StreamingAPI) noteSlackSend(session, server, tool string, body, respo
 	if err != nil || chats.ProjectID == "" {
 		skip("not_owner_project_chat") // only a project owner's own chat waits (codeChatsFor resolves for owners only)
 		return
+	}
+	if name == "" {
+		name = api.slackChannelLabelName(ctx, person, session, server, tool, channel)
 	}
 	c := api.projectActions.conditionService()
 	listed, err := c.manage(ctx, person, crewProfileID, chats.ProjectID, map[string]interface{}{"action": "list", "summary": true})
