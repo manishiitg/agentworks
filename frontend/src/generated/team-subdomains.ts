@@ -315,6 +315,7 @@ export interface TeamDigestView {
   decisions_content?: string;
   decisions_hash?: string;
   decisions_path: string;
+  digest_briefing?: TeamDigestBriefing;
   digest_content?: string;
   digest_path?: string;
   generated_at: string;
@@ -325,8 +326,42 @@ export interface TeamDigestView {
   own_agents?: TeamCatchUpOwnAgent[];
   placement: TeamDigestPlacement;
   project_id: string;
+  recent_decisions?: TeamDecisionPreview[];
   selected_date?: string;
   team_name: string;
+}
+export interface TeamDigestBriefing {
+  decisions_added?: number;
+  facts_added?: number;
+  highlights?: TeamDigestHighlightItem[];
+  needs_attention?: TeamDigestAttentionItem[];
+  people?: TeamDigestPersonSection[];
+}
+export interface TeamDigestHighlightItem {
+  agent?: string;
+  detail?: string;
+  links?: TeamDigestLink[];
+  title: string;
+}
+export interface TeamDigestLink {
+  label: string;
+  url: string;
+}
+export interface TeamDigestAttentionItem {
+  agent?: string;
+  badge?: string;
+  links?: TeamDigestLink[];
+  text: string;
+}
+export interface TeamDigestPersonSection {
+  items: TeamDigestPersonItem[];
+  name: string;
+}
+export interface TeamDigestPersonItem {
+  agent?: string;
+  links?: TeamDigestLink[];
+  status?: "done" | "in_progress" | "blocked" | "note";
+  text: string;
 }
 export interface TeamKnowledgeFile {
   author?: string;
@@ -336,6 +371,10 @@ export interface TeamKnowledgeFile {
   hash?: string;
   modified_at?: string;
   path: string;
+}
+export interface TeamDecisionPreview {
+  detail?: string;
+  title: string;
 }
 export interface TeamFolderListing {
   bytes: number;
