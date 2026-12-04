@@ -20,6 +20,7 @@ func museMSPTestHost(t *testing.T, answer func(method string, params map[string]
 	t.Cleanup(func() { rpc.finish(fmt.Errorf("test over")); _ = hostOut.Close() })
 	go func() {
 		in := bufio.NewScanner(toHost)
+		in.Buffer(make([]byte, 0, 1<<20), 32<<20) // a video chunk line is several MB
 		for in.Scan() {
 			var req struct {
 				ID     json.RawMessage `json:"id"`
