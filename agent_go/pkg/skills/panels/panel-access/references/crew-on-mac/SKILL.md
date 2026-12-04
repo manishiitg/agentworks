@@ -26,7 +26,11 @@ Mac. Work that must keep running while the Mac is off (a report, a check, a
 reminder) belongs in a project on the server. To move an existing Mac chat onto
 a server project with the person's approval, use Continue online
 (`server_project_files action=continue_online_plan`, then
-`continue_online_propose` and `continue_online_answer`).
+`continue_online_propose` and `continue_online_answer`). If the online agent
+needs the person's own AI account on that server (instead of a company account),
+use `ai_accounts` from chat (`move_to_server` for a Codex browser login, or
+`add_on_server` for a local API key or with `auth_method="cli_login"` for a
+Claude Code, Cursor, Muse, or Antigravity browser sign-in link).
 Only me agents answer only while this Mac is on.
 
 ## Work together
