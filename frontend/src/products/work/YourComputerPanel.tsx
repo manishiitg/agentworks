@@ -280,8 +280,8 @@ function CrewAccessPage({ projectId, sessionId, workspacePath, onBack }: { proje
   const needsServer = here && !connections.length && !online
   // Old tab links and saved choices resolve to this standalone page, not Online.
   // Project tasks open at full width from the side panel, like the Team page (#4314).
-  if (section === 'tasks') return <ProjectTasksPage projectId={projectId} workspacePath={workspacePath} onBack={onBack}/>
-  if (section === 'artifacts') return <section aria-label="Artifacts page" className="space-y-3 text-sm">
+  if (section === 'tasks') return <div className="p-4"><ProjectTasksPage projectId={projectId} workspacePath={workspacePath} onBack={onBack}/></div>
+  if (section === 'artifacts') return <section aria-label="Artifacts page" className="space-y-3 p-4 text-sm">
     {/* A server project's dashboard is shared by link like a Drive file (#4545): people added plus general access. */}
     <div className="flex items-center gap-2">
       {onBack && <button type="button" aria-label="Back to workspace" title="Back (Esc)" onClick={onBack} className="grid h-8 w-8 place-items-center rounded-lg text-muted-foreground hover:bg-muted"><ArrowLeft aria-hidden="true" className="h-4 w-4" /></button>}
@@ -289,12 +289,14 @@ function CrewAccessPage({ projectId, sessionId, workspacePath, onBack }: { proje
     </div>
     <CrewDashboardsTab projectId={projectId} />
   </section>
-  if (!status) return <p role="status" className="text-sm text-muted-foreground">Loading…</p>
-  if (status.access_view === 'summary') return <p className="text-sm text-muted-foreground">{status.access_summary}</p>
+  if (!status) return <p role="status" className="p-4 text-sm text-muted-foreground">Loading…</p>
+  if (status.access_view === 'summary') return <p className="p-4 text-sm text-muted-foreground">{status.access_summary}</p>
   // A row only the Mac can change, as the server words it here.
   const serverCopies = [...(team?.server_data ? [{ name: `Shared with the team: ${team.server_data.name}`, detail: 'kept on the server so your team can sync it' }] : [])]
+  // Flush when the Team page renders its own pinned top tab bar so sticky top-0 sits at y=0 without negative margins (#5570).
+  const flushTeamPage = !(here && needsServer) && shown === 'team' && tabs.length <= 1 && !(status.access_co_owners && workspacePath)
   // Team on while Mac online is off (the Mac app's own Crew): the Mac turns both on (the server decides, owner 5 Nov).
-  return <div className="space-y-3.5 text-sm">
+  return <div className={flushTeamPage ? 'text-sm' : 'space-y-3.5 p-4 text-sm'}>
     {/* No title row (owner, 4 Nov): a small back arrow beside the tabs, and Esc, return to the workspace. */}
     {/* A server project's Team page is its Access panel (no ShareCrew), so the back arrow stays here. */}
     {(tabs.length > 1 || shown !== 'team' || !!(status.access_co_owners && workspacePath)) && <div className="flex items-stretch gap-2">
@@ -354,14 +356,14 @@ function CrewAccessPage({ projectId, sessionId, workspacePath, onBack }: { proje
     </section>}
     {/* Team (owner, 11 Nov: its own menu row and page): the server's /share reply's team option. The Mac app's own Crew
         turns the Team on through the Mac while Mac online is off. */}
-    {!(here && needsServer) && shown === 'team' && <section role="tabpanel" id={`crew-access-panel-${projectId}-team`} aria-labelledby={`crew-access-${projectId}-team`} className="space-y-3">
+    {!(here && needsServer) && shown === 'team' && <section role="tabpanel" id={`crew-access-panel-${projectId}-team`} aria-labelledby={`crew-access-${projectId}-team`} className={flushTeamPage ? '' : 'space-y-3'}>
       {/* A Crew on the server has co-owners instead of a Team (owner, 21 Nov): the Access panel with Shared with and Co-owners. */}
       {status.access_co_owners && workspacePath
         ? <ShareDashboardButton workspacePath={workspacePath} variant="panel" coOwnersOnly />
         : <ShareCrew projectId={projectId} onBack={tabs.length > 1 ? undefined : onBack} goOnline={here ? { servers: connections.map(item => ({ id: item.id, name: item.name || networkName(item.id) })), go: via => run('relay', via), signIn: () => { setSection('mac'); setAsking(true) } } : undefined} />}
     </section>}
-    {status.access_laptop && <LaptopCard sessionId={sessionId} />}
-    {error && <p role="alert" className="text-xs text-amber-600">{error}</p>}
+    {status.access_laptop && <div className={flushTeamPage ? 'px-4 pb-4' : undefined}><LaptopCard sessionId={sessionId} /></div>}
+    {error && <p role="alert" className={`text-xs text-amber-600 ${flushTeamPage ? 'px-4 pb-4' : ''}`}>{error}</p>}
   </div>
 }
 

@@ -133,7 +133,7 @@ export function TeamTab({ projectId, goOnline, onBack, agents }: { projectId: st
   // The way back to the workspace: beside the tabs, or above the People card before Mac online (owner, 18 Nov).
   const back = onBack && <button type="button" aria-label="Back to workspace" title="Back (Esc)" onClick={onBack} className="grid h-8 w-8 shrink-0 place-items-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:w-10"><ArrowLeft aria-hidden="true" className="h-4 w-4" /></button>
   // The Mac app's own Crew before Mac online pairs it: the Team is off, and turning it on turns Mac online on too.
-  if (state.unbound) return <div className="space-y-3">{back && <div className="flex h-8">{back}</div>}
+  if (state.unbound) return <div className="space-y-3 p-4">{back && <div className="flex h-8">{back}</div>}
     {goOnline && starting
       ? <WhereStep projectId={projectId} online={goOnline} onCancel={() => setStarting(false)} />
       : <section aria-label="People" className={card}>
@@ -148,8 +148,8 @@ export function TeamTab({ projectId, goOnline, onBack, agents }: { projectId: st
   </div>
   const settling = wentOnline.get(projectId)
   const settlingServer = teamSettlingServer(projectId)
-  if (settlingServer && (!view || !target)) return <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground"><Loader2 aria-hidden="true" className="h-4 w-4 animate-spin" />Putting this project online on {settlingServer}…</p>
-  if (!view || !target) return error ? <p role="alert" className="text-xs text-muted-foreground">{error}</p> : <p role="status" className="text-sm text-muted-foreground">Loading Team…</p>
+  if (settlingServer && (!view || !target)) return <p role="status" className="flex items-center gap-2 p-4 text-sm text-muted-foreground"><Loader2 aria-hidden="true" className="h-4 w-4 animate-spin" />Putting this project online on {settlingServer}…</p>
+  if (!view || !target) return error ? <p role="alert" className="p-4 text-xs text-muted-foreground">{error}</p> : <p role="status" className="p-4 text-sm text-muted-foreground">Loading Team…</p>
   const { team } = view
   const requested=team.on && section?.project===projectId ? section.tab : 'people'
   // Kit always has a tab: the Team instructions, skills, tools and keys, and setup steps (#3141).
@@ -160,9 +160,9 @@ export function TeamTab({ projectId, goOnline, onBack, agents }: { projectId: st
   const selected=requested
   if (team.on) wentOnline.delete(projectId)
   if (view.new_team && !noTeam) return <TeamWizard target={target} onNo={() => setNoTeam(true)} offset={settling ? 1 : 0} />
-  return <div className="space-y-3">
-    {/* Pinned flat underline tab bar (#5570): stays fixed at the top while scrolling long Team lists. */}
-    {team.on && <div className="sticky top-0 z-20 -mx-4 -mt-4 flex items-center gap-1 border-b border-border bg-background/95 px-3 backdrop-blur-sm">
+  return <div>
+    {/* Pinned flat underline tab bar (#5570): flush at top-0 of the scroll pane with solid background so scrolled cards never peek above or bleed through. */}
+    {team.on && <div className="sticky top-0 z-20 flex items-center gap-1 border-b border-border bg-background px-3">
       {back}
       <div role="tablist" aria-label="Team" className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto">
         {tabs.map(tab => <button key={tab} type="button" role="tab"
@@ -181,13 +181,15 @@ export function TeamTab({ projectId, goOnline, onBack, agents }: { projectId: st
         </button>)}
       </div>
     </div>}
-    {notice && <p role="alert" className="flex items-start gap-2 rounded-lg border border-destructive/40 px-3 py-2 text-xs text-destructive"><span className="min-w-0 flex-1">{notice}</span><button type="button" aria-label="Dismiss" onClick={() => setNotice('')} className="shrink-0 hover:text-foreground"><X className="h-3.5 w-3.5" /></button></p>}
-    <div role={team.on ? 'tabpanel' : undefined} id={`${tabId}-${selected}-panel`} aria-labelledby={team.on ? `${tabId}-${selected}` : undefined} tabIndex={0} className="space-y-3">
-      {selected === 'setups' && (setups.error?<p role="alert" className="text-sm text-destructive">{setups.error}</p>:<TeamKit key={`${captureChatIdentity()}:${target.connection||''}:${target.project}`} target={target} projectId={projectId} list={setups.data} refreshKey={setups.version} folder={team.folder.folders?.find(item=>!item.file)?.path}/>)}
-      {selected === 'people' && <><PeopleCard view={view} target={target} projectId={projectId} />{view.can_leave && <LeaveTeam target={target} confirm={view.leave_confirm} />}</>}
-      {selected === 'agents' && <section aria-label="Agents" className="space-y-3">{agents}</section>}
-      {selected === 'decisions' && <TeamDecisions target={target} projectId={projectId} />}
-      {selected === 'sync' && <><FolderLine view={view} target={target} projectId={projectId} />{team.on && <CrewWhereRow projectId={projectId} />}{team.folder_access ? <section aria-label="Sync" className={card}><div className="flex items-center gap-2"><h3 className="flex-1 font-semibold">Sync</h3><AskButton projectId={projectId} card="sync" /></div><TeamSyncPanel target={target} name={team.name} projectId={projectId} server={view.sync} /></section> : <p className="text-xs text-muted-foreground">Nothing to sync yet.</p>}</>}
+    <div className={team.on ? 'space-y-3 p-4' : 'space-y-3'}>
+      {notice && <p role="alert" className="flex items-start gap-2 rounded-lg border border-destructive/40 px-3 py-2 text-xs text-destructive"><span className="min-w-0 flex-1">{notice}</span><button type="button" aria-label="Dismiss" onClick={() => setNotice('')} className="shrink-0 hover:text-foreground"><X className="h-3.5 w-3.5" /></button></p>}
+      <div role={team.on ? 'tabpanel' : undefined} id={`${tabId}-${selected}-panel`} aria-labelledby={team.on ? `${tabId}-${selected}` : undefined} tabIndex={0} className="space-y-3">
+        {selected === 'setups' && (setups.error?<p role="alert" className="text-sm text-destructive">{setups.error}</p>:<TeamKit key={`${captureChatIdentity()}:${target.connection||''}:${target.project}`} target={target} projectId={projectId} list={setups.data} refreshKey={setups.version} folder={team.folder.folders?.find(item=>!item.file)?.path}/>)}
+        {selected === 'people' && <><PeopleCard view={view} target={target} projectId={projectId} />{view.can_leave && <LeaveTeam target={target} confirm={view.leave_confirm} />}</>}
+        {selected === 'agents' && <section aria-label="Agents" className="space-y-3">{agents}</section>}
+        {selected === 'decisions' && <TeamDecisions target={target} projectId={projectId} />}
+        {selected === 'sync' && <><FolderLine view={view} target={target} projectId={projectId} />{team.on && <CrewWhereRow projectId={projectId} />}{team.folder_access ? <section aria-label="Sync" className={card}><div className="flex items-center gap-2"><h3 className="flex-1 font-semibold">Sync</h3><AskButton projectId={projectId} card="sync" /></div><TeamSyncPanel target={target} name={team.name} projectId={projectId} server={view.sync} /></section> : <p className="text-xs text-muted-foreground">Nothing to sync yet.</p>}</>}
+      </div>
     </div>
   </div>
 }
