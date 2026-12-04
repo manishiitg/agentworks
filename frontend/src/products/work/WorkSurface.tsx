@@ -1534,6 +1534,9 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
     setTeamHubSplitRatio(DEFAULT_TEAM_HUB_SPLIT_RATIO)
     try { window.localStorage.removeItem('work_team_hub_split_ratio_v1') } catch { /* ignore */ }
   }, [])
+  // Team Hub opens full workspace width by default (#5684); clicking the left-edge Chat tab or a card Ask button
+  // reopens chat side-by-side at 40/60, and leaving Team Hub resets back to full-width for the next visit.
+  const [teamHubChatOpen, setTeamHubChatOpen] = useState(false)
   const [mobilePaneWidth, setMobilePaneWidthState] = useState<number | null>(() => readMobilePaneWidth(selected?.id))
   const mobilePaneWidthRef = useRef(mobilePaneWidth)
   useEffect(() => { const next = readMobilePaneWidth(selected?.id); mobilePaneWidthRef.current = next; setMobilePaneWidthState(next) }, [selected?.id])
@@ -1665,6 +1668,29 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
   const isShared = isWorkSessionRun(selected)
   // A Team member's own agents work in one place; in the other the Crew is one plain screen (owner, 5 Nov).
   const worksElsewhere = useCrewWorksElsewhere(product.profileId === 'work' ? selected?.id || '' : '', tabId).elsewhere
+  const teamHubActive = Boolean(selected) && !isShared && workspaceView === 'mcp' && accessPageOpen
+  useEffect(() => {
+    if (!teamHubActive) setTeamHubChatOpen(false)
+  }, [teamHubActive])
+  const prevTeamHubTabId = useRef<string | null | undefined>(tabId)
+  useEffect(() => {
+    const prev = prevTeamHubTabId.current
+    prevTeamHubTabId.current = tabId
+    if (teamHubActive && !teamHubChatOpen && tabId && prev && tabId !== prev) {
+      selectWorkspaceView('context')
+    }
+  }, [tabId, teamHubActive, teamHubChatOpen, selectWorkspaceView])
+  useEffect(() => {
+    if (terminalConversation && teamHubActive && !teamHubChatOpen) {
+      selectWorkspaceView('context')
+    }
+  }, [terminalConversation, teamHubActive, teamHubChatOpen, selectWorkspaceView])
+  useEffect(() => {
+    if (!teamHubActive) return
+    const reveal = () => { setTeamHubChatOpen(true); openChatPane() }
+    window.addEventListener('agentworks:reveal-chat', reveal)
+    return () => window.removeEventListener('agentworks:reveal-chat', reveal)
+  }, [teamHubActive, openChatPane])
   // The owner reaching their Mac Crew through the server gets its chat alone; the server says so (crew_owner_on_mac.go).
   const chatOnly = useCrewChatOnly(product.profileId === 'work' ? selected?.id : undefined)
   // An online agent's tab runs in another project on the server (#4121): this Mac project's right-side panel (Files,
@@ -2214,6 +2240,12 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
             )
             const expandedTeamHub = !isWorkSessionRun(selected) && workspaceView === 'mcp' && accessPageOpen
             const widePane = isWideCodePaneView(workspaceView) || expandedTeamHub
+            const effectivePanelOpen = !panelHidden && !firstChatPending && (isShared || panelOpen)
+            const teamHubFullWidth = expandedTeamHub && effectivePanelOpen && !teamHubChatOpen
+            const handleOpenChat = () => {
+              if (expandedTeamHub) setTeamHubChatOpen(true)
+              openChatPane()
+            }
             return (
             <ProductWorkspaceShell
               divider={null}
@@ -2233,17 +2265,17 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
               onSidePaneResizeReset={expandedTeamHub ? resetTeamHubPaneWidth : widePane ? resetCodePaneWidth : resetSidePaneWidth}
               toolbarWhenPanelClosed={!isWorkSessionRun(selected) && !panelHidden && !firstChatPending}
               showToolbar={(!!terminalConversation || !isShared) && !mobileCompanionActive}
-              chatOpen={!!terminalConversation || panelHidden || firstChatPending || (!isShared && chatOpen)} panelOpen={!panelHidden && !firstChatPending && (isShared || panelOpen)} splitRatio={workspaceView === 'dashboard' ? splitRatio : expandedTeamHub ? teamHubSplitRatio : widePane ? codeSplitRatio : 0.5}
+              chatOpen={!!terminalConversation || panelHidden || firstChatPending || (!isShared && chatOpen && !teamHubFullWidth)} panelOpen={effectivePanelOpen} splitRatio={workspaceView === 'dashboard' ? splitRatio : expandedTeamHub ? teamHubSplitRatio : widePane ? codeSplitRatio : 0.5}
               retainWorkspace={!chatOnly}
               onCloseWorkspace={isShared || panelHidden || firstChatPending ? undefined : () => setPanelOpen(false)}
               showChatReopenControl={!isShared}
               mobilePane={terminalConversation || panelHidden ? 'chat' : mobilePane}
-              onMobilePaneChange={panelHidden ? undefined : pane => { if (pane === 'chat') openChatPane(); else selectWorkspaceView('context') }}
+              onMobilePaneChange={panelHidden ? undefined : pane => { if (pane === 'chat') handleOpenChat(); else selectWorkspaceView('context') }}
               laptopPreview={workspaceView === 'dashboard' && reportPreviewPreference === 'desktop'}
               mobilePreview={workspaceView === 'dashboard' && reportPreviewPreference === 'mobile'} mobilePaneWidth={mobilePaneWidth}
-              onOpenChat={openChatPane} onOpenWorkspace={() => setPanelOpen(true)}
+              onOpenChat={handleOpenChat} onOpenWorkspace={() => setPanelOpen(true)}
               tabs={isShared && terminalConversation ? <TerminalConversationHeader selection={terminalConversation} close={closeTerminalConversation} /> : workChatTabsNode || <div className="min-w-0 flex-1" />}
-              toolbar={<><WorkWorkspaceToolbar tabId={tabId ?? undefined} onOpenChat={openChatPane} projectId={selected.id} sessionId={activeSessionId || ''} workspacePath={selected.workspacePath} view={workspaceView} onViewChange={selectWorkspaceView} enabledPanels={workspacePanels} readOnly={isWorkSessionRun(selected)} showShell={showShell} showActivityMonitor={!showProviders && !showSchedulesOverview && !adminPage} accessPageOpen={accessPageOpen} /></>}
+              toolbar={<><WorkWorkspaceToolbar tabId={tabId ?? undefined} onOpenChat={handleOpenChat} projectId={selected.id} sessionId={activeSessionId || ''} workspacePath={selected.workspacePath} view={workspaceView} onViewChange={selectWorkspaceView} enabledPanels={workspacePanels} readOnly={isWorkSessionRun(selected)} showShell={showShell} showActivityMonitor={!showProviders && !showSchedulesOverview && !adminPage} accessPageOpen={accessPageOpen} /></>}
               chatProps={{ 'data-tour': 'crew-chat' } as React.HTMLAttributes<HTMLElement>}
               workspaceProps={{ 'data-tour': 'crew-workspace', 'data-ui-workspace': selected.workspacePath, 'data-ui-view': workPresentationView(workspaceView) } as React.HTMLAttributes<HTMLElement>}
               chat={mobileCompanionActive ? (
@@ -2284,7 +2316,7 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
                         projectId={selected.id}
                         projectTitle={selected.title}
                         tabId={tabId ?? ''}
-                        onOpenChat={openChatPane}
+                        onOpenChat={handleOpenChat}
                         view={workspaceView}
                         onViewChange={selectWorkspaceView}
                         onAccessPageChange={setAccessPageOpen}

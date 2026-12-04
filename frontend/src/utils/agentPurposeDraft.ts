@@ -18,6 +18,7 @@ function fillDraft(tabId: string, prompt: string) {
   const inputText = existing.trim().startsWith(prompt.trim()) ? existing : existing.trim() ? `${prompt}\n\n${existing}` : prompt
   store.setTabConfig(tabId, { inputText, autoRun: false })
   activateTab(tabId)
+  window.dispatchEvent(new Event('agentworks:reveal-chat'))
   window.setTimeout(() => window.dispatchEvent(new CustomEvent(CHAT_FOCUS_COMPOSER_EVENT)), 50)
 }
 
@@ -37,6 +38,7 @@ export function sendAgentSetup(tabId: string, prompt: string): boolean {
   if (!prompt.trim() || !ownWritableTabs().some(tab => tab.tabId === tabId)) return false
   sendSetup(tabId, prompt)
   activateTab(tabId)
+  window.dispatchEvent(new Event('agentworks:reveal-chat'))
   return true
 }
 
@@ -68,6 +70,7 @@ export function sendToOpenChat(projectId: string, prompt: string): boolean {
   const target = own.find(tab => tab.tabId === active) || lastUsedTab(own)
   if (!target) return false
   void sendWorkspacePaneMessageToChat({ tabId: target.tabId, message: prompt }).catch(error => console.warn('[TeamAsk] could not send to the open chat', error))
+  window.dispatchEvent(new Event('agentworks:reveal-chat'))
   return true
 }
 
@@ -77,6 +80,7 @@ export function sendToTab(tabId: string, prompt: string): boolean {
   if (!prompt.trim() || !useChatStore.getState().chatTabs[tabId]) return false
   useChatStore.getState().setTabConfig(tabId, { inputText: prompt, autoRun: true })
   activateTab(tabId)
+  window.dispatchEvent(new Event('agentworks:reveal-chat'))
   return true
 }
 

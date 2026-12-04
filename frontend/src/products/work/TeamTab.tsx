@@ -185,7 +185,7 @@ export function TeamTab({ projectId, goOnline, onBack, agents }: { projectId: st
         </button>)}
       </div>
     </div>}
-    <div className={team.on ? 'space-y-3 p-4' : 'space-y-3'}>
+    <div className={team.on ? 'mx-auto max-w-6xl space-y-3 p-4' : 'space-y-3'}>
       {notice && <p role="alert" className="flex items-start gap-2 rounded-lg border border-destructive/40 px-3 py-2 text-xs text-destructive"><span className="min-w-0 flex-1">{notice}</span><button type="button" aria-label="Dismiss" onClick={() => setNotice('')} className="shrink-0 hover:text-foreground"><X className="h-3.5 w-3.5" /></button></p>}
       <div role={team.on ? 'tabpanel' : undefined} id={`${tabId}-${selected}-panel`} aria-labelledby={team.on ? `${tabId}-${selected}` : undefined} tabIndex={0} className="space-y-3">
         {selected === 'today' && <TeamHubToday target={target} projectId={projectId} teamState={state} view={view} onSelectTab={tab => setSection({ project: projectId, tab })} />}

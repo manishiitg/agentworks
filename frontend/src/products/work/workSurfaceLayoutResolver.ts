@@ -90,8 +90,8 @@ export function clampWorkSplitRatio(ratio: number, width: number): number {
 
 /** Default chat share when the Code pane (Changes, Files, Terminal, Preview) is open: 50/50 split. */
 export const DEFAULT_CODE_SPLIT_RATIO = 0.5
-/** Default chat share when the expanded Team Hub is open: 75% Team Hub / 25% chat (#5682). */
-export const DEFAULT_TEAM_HUB_SPLIT_RATIO = 0.25
+/** Default chat share when the user reopens chat side-by-side next to the full-width Team Hub (#5684). */
+export const DEFAULT_TEAM_HUB_SPLIT_RATIO = 0.4
 /** Minimum chat share for the Code pane so the right pane never exceeds 50% of the split (#4925). */
 export const MIN_CODE_CHAT_RATIO = 0.5
 /** Maximum chat share when dragging the Code pane narrower (right pane stays at least 25% / 240px). */
