@@ -8,7 +8,7 @@ const POLL_MS = 1500
 
 // The /btw side-question panel above the message box (approved mockup, 27 Nov). It follows the hidden copy that
 // answers the question; the chat underneath keeps working and never sees it.
-export const BtwPanel: React.FC<{ tabId: string; onAddToChat: (text: string) => void }> = ({ tabId, onAddToChat }) => {
+export const BtwPanel: React.FC<{ tabId: string; onAddToChat: (text: string) => Promise<boolean> }> = ({ tabId, onAddToChat }) => {
   const view = useBtwView(tabId)
   const sourceKey = useChatStore(state => state.chatTabs[tabId]?.metadata?.agentProfileConversationKey)
   const answering = useBtwStore(state => (state.byTab[tabId]?.items ?? []).some(item => item.status === 'answering'))
@@ -74,7 +74,7 @@ export const BtwPanel: React.FC<{ tabId: string; onAddToChat: (text: string) => 
   return <BtwAnswer tabId={tabId} item={view.item} onAddToChat={onAddToChat} />
 }
 
-const BtwAnswer: React.FC<{ tabId: string; item: BtwItem; onAddToChat: (text: string) => void }> = ({ tabId, item, onAddToChat }) => {
+const BtwAnswer: React.FC<{ tabId: string; item: BtwItem; onAddToChat: (text: string) => Promise<boolean> }> = ({ tabId, item, onAddToChat }) => {
   const [keeping, setKeeping] = useState(false)
   const done = item.status === 'done'
   return (
@@ -97,7 +97,7 @@ const BtwAnswer: React.FC<{ tabId: string; item: BtwItem; onAddToChat: (text: st
           <button type="button" className="rounded-md border border-border bg-background px-2.5 py-0.5 text-xs hover:bg-muted" onClick={() => dismissBtw(tabId, item.id)}>Dismiss</button>
           {done && item.conversationKey && <button type="button" disabled={keeping} aria-busy={keeping} className="rounded-md border border-blue-200 bg-background px-2.5 py-0.5 text-xs text-blue-700 hover:bg-muted disabled:opacity-60 dark:border-blue-900 dark:text-blue-300"
             onClick={async () => { setKeeping(true); try { await keepBtwAsTab(tabId, item.id) } finally { setKeeping(false) } }}>{keeping ? 'Opening…' : 'Open as tab'}</button>}
-          {done && <button type="button" className="rounded-md border border-border bg-background px-2.5 py-0.5 text-xs hover:bg-muted" onClick={() => { onAddToChat(btwChatNote(item)); dismissBtw(tabId, item.id) }}>Add to chat</button>}
+          {done && <button type="button" className="rounded-md border border-border bg-background px-2.5 py-0.5 text-xs hover:bg-muted" onClick={async () => { if (await onAddToChat(btwChatNote(item))) dismissBtw(tabId, item.id) }}>Add to chat</button>}
           <span className="ml-auto text-[11px] text-muted-foreground">Esc to dismiss</span>
         </div>
       )}

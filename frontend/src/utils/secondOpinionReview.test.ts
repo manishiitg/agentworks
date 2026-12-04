@@ -11,11 +11,20 @@ import {
   parseReviewFindings,
   parseFindingLocation,
   parseReviewSlashArgs,
+  withListedModels,
 } from './secondOpinionReview'
 import type { AgentProfileProviderOption } from './agentProfileCapabilities'
 import type { ProviderConnection, ProviderManifestEntry } from '../services/llm-config-api'
 
 describe('secondOpinionReview', () => {
+  // #5573: the Antigravity row offered only its default model; its account list (Neon, Hydrogen) now fills the menu.
+  it('adds account-listed models to a row, keeping its current model first', () => {
+    const row = { id: 'agy-cli', engine: 'agy-cli', provider: 'agy-cli', modelId: 'gemini-4-hydrogen-high', label: 'Antigravity', providerLabel: 'Antigravity', models: [{ id: 'gemini-4-hydrogen-high', name: 'gemini-4-hydrogen-high' }], subtitle: '', isDifferentProvider: true, recommended: false }
+    const [merged] = withListedModels([row], { 'agy-cli': [{ model_id: 'gemini-4-hydrogen-high', model_name: 'Gemini 4 Hydrogen (High)' }, { model_id: 'gemini-4-neon-high', model_name: 'Gemini 4 Neon (High)' }] })
+    expect(merged.models.map(model => model.id)).toEqual(['gemini-4-hydrogen-high', 'gemini-4-neon-high'])
+    expect(withListedModels([row], {})[0]).toBe(row)
+  })
+
   it('parses fenced review-findings JSON and checks issues by default', () => {
     const raw = `\`\`\`review-findings
 {

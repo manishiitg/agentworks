@@ -62,6 +62,7 @@ vi.mock('../../stores/useChatStore', () => {
 })
 
 vi.mock('../../products/work/useWorkModelChoices', () => ({
+  ACCOUNT_LISTED_PROVIDERS: new Set(['cursor-cli', 'agy-cli']),
   useWorkModelSources: () => mockSources,
 }))
 
@@ -107,7 +108,7 @@ describe('SecondOpinionPanel', () => {
     })
 
     await act(async () => {
-      root.render(<SecondOpinionPanel tabId="tab-1" workspacePath="Crew/demo" onAddToChat={() => {}} />)
+      root.render(<SecondOpinionPanel tabId="tab-1" workspacePath="Crew/demo" onAddToChat={async () => true} />)
     })
 
     expect(host.textContent).toContain("Second opinion on this chat's work")
@@ -146,7 +147,7 @@ describe('SecondOpinionPanel', () => {
     })
 
     await act(async () => {
-      root.render(<SecondOpinionPanel tabId="tab-1" workspacePath="Crew/demo" onAddToChat={() => {}} />)
+      root.render(<SecondOpinionPanel tabId="tab-1" workspacePath="Crew/demo" onAddToChat={async () => true} />)
     })
 
     expect(host.querySelector('[data-testid="second-opinion-single-provider"]')?.textContent).toContain('Only one AI provider is connected')
@@ -184,7 +185,7 @@ describe('SecondOpinionPanel', () => {
     })
 
     await act(async () => {
-      root.render(<SecondOpinionPanel tabId="tab-1" workspacePath="Crew/demo" onAddToChat={text => sent.push(text)} />)
+      root.render(<SecondOpinionPanel tabId="tab-1" workspacePath="Crew/demo" onAddToChat={async text => { sent.push(text); return false }} />)
     })
 
     const sendBtn = Array.from(host.querySelectorAll('button')).find(b => b.textContent?.includes('Send 1 finding to chat')) as HTMLButtonElement
@@ -200,6 +201,8 @@ describe('SecondOpinionPanel', () => {
     expect(sent).toHaveLength(1)
     expect(sent[0]).toContain('1. [Must fix] Duplicate billing (Section: Billing) — Filter renewed accounts.')
     expect(sent[0]).toContain('2. [Suggestion] Add example — Add $20 -> $10 example.')
+    // #5573: the chat refused the send (a plan card's typed-answer limit), so the findings stay on screen.
+    expect(Array.from(host.querySelectorAll('button')).some(b => b.textContent?.includes('Send 2 findings to chat'))).toBe(true)
     expect(host.querySelector('[data-testid="second-opinion-review-md"]')).toBeNull()
   })
 
@@ -231,7 +234,7 @@ describe('SecondOpinionPanel', () => {
     })
 
     await act(async () => {
-      root.render(<SecondOpinionPanel tabId="tab-1" workspacePath="Crew/demo" onAddToChat={() => {}} />)
+      root.render(<SecondOpinionPanel tabId="tab-1" workspacePath="Crew/demo" onAddToChat={async () => true} />)
     })
 
     expect(host.querySelector('[data-testid="second-opinion-review-md"]')?.textContent).toBe('REVIEW.md')
@@ -267,7 +270,7 @@ describe('SecondOpinionPanel', () => {
     mockPost.mockResolvedValue({ data: { url: 'https://github.com/acme/app/pull/42#pullrequestreview-1', event: 'REQUEST_CHANGES', line_comments: 1, in_summary: 1, posted_as: 'octo' } })
 
     await act(async () => {
-      root.render(<SecondOpinionPanel tabId="tab-1" workspacePath="Crew/demo" onAddToChat={() => {}} />)
+      root.render(<SecondOpinionPanel tabId="tab-1" workspacePath="Crew/demo" onAddToChat={async () => true} />)
     })
     expect(host.textContent).toContain('PR #42')
     const open = host.querySelector('[data-testid="post-review-open"]') as HTMLButtonElement

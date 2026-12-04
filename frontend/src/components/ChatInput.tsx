@@ -2153,28 +2153,30 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
   // Cursor sessions each own their native live-vs-next-turn behavior.
   //
   // STRUCTURED / NON-INTERACTIVE — keep the ordinary steer-or-queue behavior.
-  const routeSubmit = useCallback(async (query: string, deliveryOverride?: ChatSubmissionOptions['deliveryMode'], pick?: 'goal' | 'plan') => {
-    if (!isChatIdentityCurrent(composerIdentityRef.current)) return
-    if (!hasChatSubmissionContent(query, chatFileContext, pendingComposerAttachments, requestedSkillId)) return
+  const routeSubmit = useCallback(async (query: string, deliveryOverride?: ChatSubmissionOptions['deliveryMode'], pick?: 'goal' | 'plan'): Promise<boolean> => {
+    // Resolves whether the message was taken, so a panel sending into the chat keeps its text when it was not.
+    if (!isChatIdentityCurrent(composerIdentityRef.current)) return false
+    if (!hasChatSubmissionContent(query, chatFileContext, pendingComposerAttachments, requestedSkillId)) return false
     if (pendingNativeChoice) {
       addToast('Choose an option above before sending another message.', 'info')
-      return
+      return false
     }
     if (typedAnswer) {
       const changes = query.trim()
-      if (!changes) return
+      if (!changes) return false
       try {
         await typedAnswer.send(changes)
         clearInputState()
+        return true
       } catch (cause) {
         addToast(cause instanceof Error ? cause.message : 'Could not send your answer. Try again.', 'error')
+        return false
       }
-      return
     }
     const uploadBatch = pendingUploadBatchRef.current?.tabId === activeTabId ? pendingUploadBatchRef.current : null
     if (isUploadingFiles && !uploadBatch?.submitted && !uploadBatch?.pending.length) {
       addToast('Preparing the attachment. Send again in a moment.', 'info')
-      return
+      return false
     }
     if (composerTriggerRef.current?.kind === '#') closeComposerPickers()
     // A next-steps answer can start a plan or a goal for this one message (pick), as if picked in the Mode menu.
@@ -2248,16 +2250,16 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
             latestInputTextRef.current = submittedDraft.inputText
             setLocalInputText(submittedDraft.inputText)
           }
-          return
+          return false
         }
         // A Codex/Cursor plan reply then offers "Start the work" (Claude asks with its own card).
         if (sendPlan && submittedTabId) setTabConfig(submittedTabId, { planAwaitingStart: true })
         if (sendGoal && submittedTabId) setTabConfig(submittedTabId, { goalMode: false })
-        return
+        return true
       }
       const reason = getSubmitBlockReason()
       if (reason) addToast(reason, 'info')
-      return
+      return false
     }
 
     if (canSubmitImmediately) {
@@ -2285,10 +2287,11 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
         setLocalInputText(submittedDraft.inputText)
         addToast('Message was not accepted. Your draft was kept.', 'warning')
       } else if (accepted !== false && submittedTabId && (sendPlan || sendGoal)) setTabConfig(submittedTabId, { ...(sendPlan ? { planAwaitingStart: true } : {}), ...(sendGoal ? { goalMode: false } : {}) })
-    } else {
-      const reason = getSubmitBlockReason()
-      if (reason) addToast(reason, 'info')
+      return accepted !== false
     }
+    const reason = getSubmitBlockReason()
+    if (reason) addToast(reason, 'info')
+    return false
   }, [routeLiveInputToCLI, tabSessionId, hasSubmitTarget, activeTabId, inputText, onSubmit, clearInputState, closeComposerPickers, setTabConfig, getSubmitBlockReason, addToast, canSubmitImmediately, isUploadingFiles, pendingNativeChoice, typedAnswer, chatFileContext, pendingComposerAttachments, requestedSkillId, planOn, goalOn])
 
   useEffect(() => {
@@ -3283,9 +3286,9 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
           {planOn && !planReady && !pendingNativeChoice && !typedAnswer?.plan && (
             <PlanModeBanner onExit={togglePlanMode} />
           )}
-          {activeTabId && <BtwPanel tabId={activeTabId} onAddToChat={text => { void routeSubmit(text, 'queue') }} />}
+          {activeTabId && <BtwPanel tabId={activeTabId} onAddToChat={text => routeSubmit(text, 'queue')} />}
           {activeTabId && <LimitsPanel tabId={activeTabId} busy={isTurnInFlight} />}
-          {activeTabId && <SecondOpinionPanel tabId={activeTabId} workspacePath={agentProfileWorkspace || ''} onAddToChat={text => { void routeSubmit(text, 'queue') }} />}
+          {activeTabId && <SecondOpinionPanel tabId={activeTabId} workspacePath={agentProfileWorkspace || ''} onAddToChat={text => routeSubmit(text, 'queue')} />}
           {tabSessionId && activeTabId && <TodoBar key={tabSessionId} sessionId={tabSessionId} busy={isTurnInFlight}
             onContinue={isViewOnly ? undefined : () => { void onSubmit(TODO_CONTINUE_MESSAGE, { sourceTabId: activeTabId, deliveryMode: 'steer', submissionId: randomUUID() }) }} />}
           {nextSteps.steps && activeTabId && <NextStepsSlot tabId={activeTabId}><NextStepsCard steps={nextSteps.steps} shortcut={composerIdle} onDismiss={nextSteps.dismiss} modes={nextModes} onPick={pickNextOption} onTurnOff={tabSessionId ? () => { void changeChatContext(tabSessionId, { next_steps: false }) } : undefined} onTurnOn={tabSessionId ? () => { void changeChatContext(tabSessionId, { next_steps: true }) } : undefined} /></NextStepsSlot>}

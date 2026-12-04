@@ -51,6 +51,8 @@ func (api *StreamingAPI) handleCodingAgentQuestionAnswer(w http.ResponseWriter, 
 		}
 		outcome, err := api.submitCodingAgentClarificationOutcome(sessionID, provider, req.PromptID, req.Auto, req.Answers)
 		if err != nil {
+			// A refused answer was a blind step (#5573): the person's text was lost with no line saying why.
+			log.Printf("[HUMAN_INPUT] prompt=%s session=%s provider=%s action=refused reason=%s answers=%d other_len=%d", req.PromptID, sessionID, provider, clarificationRefusalReason(err), len(req.Answers), clarificationOtherLen(req.Answers))
 			http.Error(w, err.Error(), http.StatusConflict)
 			return
 		}
@@ -136,4 +138,33 @@ func museQuestionAnswers(sessionID, promptID string, auto bool, input []codingAg
 		answers = append(answers, musecli.QuestionAnswer{ID: answer.ID, SelectedLabel: labels[0]})
 	}
 	return answers, nil
+}
+
+// clarificationRefusalReason names a refused answer for the log, without its text.
+func clarificationRefusalReason(err error) string {
+	text := err.Error()
+	for _, r := range []struct{ match, reason string }{
+		{"no longer pending", "no_longer_pending"},
+		{"too long", "too_long_or_not_allowed"},
+		{"Ask connection", "external_ask"},
+		{"send a message in this chat", "not_admitted"},
+		{"answer every question", "missing_answers"},
+		{"question order changed", "order_changed"},
+		{"invalid option", "invalid_option"},
+		{"choose ", "wrong_count"},
+		{"type an answer", "needs_text"},
+	} {
+		if strings.Contains(text, r.match) {
+			return r.reason
+		}
+	}
+	return "other"
+}
+
+func clarificationOtherLen(answers []codingAgentQuestionAnswerInput) int {
+	total := 0
+	for _, answer := range answers {
+		total += len(answer.OtherText)
+	}
+	return total
 }

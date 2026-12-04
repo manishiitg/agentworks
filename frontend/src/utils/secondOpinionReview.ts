@@ -287,6 +287,22 @@ export function buildReviewModelOptions(
 }
 
 /**
+ * Antigravity and Cursor list their models per account (the manifest has only a default), so the picker loads them
+ * like the composer does and puts them in each row's model menu; the row's current model stays first (#5573).
+ */
+export function withListedModels(options: ReviewModelOption[], listed: Record<string, Array<{ model_id: string; model_name?: string }>>): ReviewModelOption[] {
+  return options.map(option => {
+    const models = listed[option.provider]
+    if (!models?.length) return option
+    const merged = [...option.models]
+    for (const model of models) {
+      if (model.model_id && !merged.some(entry => entry.id === model.model_id)) merged.push({ id: model.model_id, name: model.model_name || model.model_id })
+    }
+    return merged.length === option.models.length ? option : { ...option, models: merged }
+  })
+}
+
+/**
  * Matches `/review codex check edge cases`, `/review opus check edge cases` (a model of a listed provider) or
  * `/review check edge cases` against available reviewer options.
  */

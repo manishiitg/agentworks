@@ -458,5 +458,5 @@ func planAnswerDenial(answer nativeinput.Answer) map[string]any {
 	if len(answer.SelectedLabels) == 1 && answer.SelectedLabels[0] == "Approve" {
 		return nil
 	}
-	return map[string]any{"behavior": "deny", "message": "The person rejected this plan. Do not start the work. Ask them what to change, then present a revised plan."}
+	return map[string]any{"behavior": "deny", "message": "The person rejected this plan and left plan mode (#5573). Do not start the work and do not present another plan; stop and wait for their next message."}
 }

@@ -97,7 +97,7 @@ import { ComposerReviewChip } from './chat/ComposerReviewChip'
 import { submissionFailure } from '../platform/chat/submissionFailure'
 import { getDisplaySafeUserMessageContent, getUserMessageAttachmentPaths } from '../utils/chatMessageContent'
 import { recordChatDeliveryTelemetry, recordChatSubmissionTelemetry, recordViewTimingTelemetry, readViewSwitch, clearViewSwitch } from '../utils/chatDeliveryTelemetry'
-import { answersPlanCard, approvesPlan } from '../utils/planMode'
+import { answersPlanCard, approvesPlan, rejectsPlan } from '../utils/planMode'
 
 // Stable empty array to avoid infinite re-render loops in Zustand selectors
 // (a new [] on every selector call breaks referential equality checks)
@@ -952,11 +952,11 @@ const ChatAreaInner = forwardRef((props: ChatAreaProps, ref: ForwardedRef<ChatAr
       if (onQuestionAnswerOverride) await onQuestionAnswerOverride(provider, promptId, answers, auto)
       else if (activeTab?.metadata?.externalTransport) throw new Error("Question answers are unavailable for this connection")
       else await agentApi.submitCodingAgentQuestion(activeSessionId, provider, promptId, answers, auto)
-      // An approved plan turns the Plan switch off; the work runs in the same turn (#3699).
-      if (activeTab?.tabId && approvesPlan(answers) && useChatStore.getState().getTabConfig(activeTab.tabId)?.planMode) {
+      // An approved plan turns the Plan switch off; the work runs in the same turn (#3699). Reject cancels the plan
+      // and leaves Plan too (#5573); typed changes keep planning, with no Start step for this turn.
+      if (activeTab?.tabId && (approvesPlan(answers) || rejectsPlan(answers)) && useChatStore.getState().getTabConfig(activeTab.tabId)?.planMode) {
         useChatStore.getState().setTabConfig(activeTab.tabId, { planMode: false, planAwaitingStart: false })
       } else if (activeTab?.tabId && answersPlanCard(answers)) {
-        // A rejected plan: Claude keeps planning, so no Start step for this turn.
         useChatStore.getState().setTabConfig(activeTab.tabId, { planAwaitingStart: false })
       }
     } catch (cause) {
