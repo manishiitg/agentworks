@@ -1634,7 +1634,8 @@ const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { re
   const linkedPullRequests = useMemo(() => replyPullRequestsByMessage(events ?? [], replyIds), [events, replyIds])
   const reviewOutcomes = useMemo(() => replyReviewOutcomeByMessage(events ?? [], replyIds), [events, replyIds])
   // Slack messages this chat sent, with their reply waits (#5550), under the reply that followed each send.
-  const slackSessionId = terminal?.session_id || ''
+  // The chat screen passes terminal={null} (#5646): the chat's session comes from its own events.
+  const slackSessionId = useMemo(() => terminal?.session_id || [...(events ?? [])].reverse().find(event => event.session_id)?.session_id || '', [terminal?.session_id, events])
   const { waits: slackWaits, refresh: refreshSlackWaits } = useSessionSlackWaits(slackSessionId)
   const slackWaitRows = useMemo(() => slackWaitsByReply(items.flatMap(item => item.kind === 'event' && isAgentResponseEvent(item.event) && item.event.id ? [{ id: item.event.id, timestamp: item.event.timestamp, session_id: item.event.session_id }] : []), slackWaits, slackSessionId), [items, slackWaits, slackSessionId])
   // Retry belongs to the latest human turn, never an older failed message
