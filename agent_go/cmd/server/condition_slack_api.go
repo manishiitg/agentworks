@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"strconv"
 	"strings"
 	"sync"
@@ -18,8 +19,12 @@ import (
 // text changed shape often enough to need eleven parser fixes in two days). Only reads are ever called here, only
 // with the token of a Slack connection the wait's owner owns in their own Vault, the same account the send used.
 
-// slackWaitAPIURL is Slack's Web API base; tests point it at a fake Slack.
-var slackWaitAPIURL = "https://slack.com/api/"
+// slackWaitAPIURL is Slack's Web API base and slackWaitHTTP its client (public internet only); tests point them at a
+// fake Slack.
+var (
+	slackWaitAPIURL = "https://slack.com/api/"
+	slackWaitHTTP   = func() *http.Client { return netguard.Client(20 * time.Second) }
+)
 
 // errSlackWaitNoToken: the connection the send used cannot be read from here (not the owner's own Vault connection,
 // a connection on the Mac's linked server, or a sign-in that needs renewing). The reason names which.
@@ -73,7 +78,7 @@ func (api *StreamingAPI) slackWaitToken(ctx context.Context, owner, server strin
 }
 
 func slackWaitClient(token string) *slack.Client {
-	return slack.New(token, slack.OptionAPIURL(slackWaitAPIURL), slack.OptionHTTPClient(netguard.Client(20*time.Second)))
+	return slack.New(token, slack.OptionAPIURL(slackWaitAPIURL), slack.OptionHTTPClient(slackWaitHTTP()))
 }
 
 // slackWaitReader reads one conversation for a wait. People's and bots' names are looked up once and kept.

@@ -68,9 +68,9 @@ func slackWaitFakeSlack(t *testing.T) slackWaitReader {
 		}
 	}))
 	t.Cleanup(srv.Close)
-	old := slackWaitAPIURL
-	slackWaitAPIURL = srv.URL + "/"
-	t.Cleanup(func() { slackWaitAPIURL = old })
+	oldURL, oldHTTP := slackWaitAPIURL, slackWaitHTTP
+	slackWaitAPIURL, slackWaitHTTP = srv.URL+"/", srv.Client
+	t.Cleanup(func() { slackWaitAPIURL, slackWaitHTTP = oldURL, oldHTTP })
 	return slackWaitReader{client: slackWaitClient("xoxp-test"), conn: "c-test" + strings.ToLower(strings.ReplaceAll(t.Name(), "/", "-"))}
 }
 
