@@ -110,13 +110,53 @@ type crewPanelSource struct {
 	stamp func(context.Context) (string, bool)
 	read  func(context.Context) (crewPanelSection, error)
 }
-type crewPanelReadError struct{ status int }
+type crewPanelReadError struct {
+	status int
+	reason string
+}
 
 type crewPanelRefreshing struct{}
 
 func (crewPanelRefreshing) Error() string { return "workflow summary refresh already in progress" }
 
-func (e crewPanelReadError) Error() string { return "Panel section unavailable" }
+func (e crewPanelReadError) Error() string {
+	if r := strings.TrimSpace(e.reason); r != "" {
+		return r
+	}
+	if text := http.StatusText(e.status); text != "" {
+		return text
+	}
+	return "Panel section unavailable"
+}
+
+func crewPanelReadErrorReason(raw []byte) string {
+	trimmed := strings.TrimSpace(string(raw))
+	if trimmed == "" {
+		return ""
+	}
+	var payload struct {
+		Error   string `json:"error"`
+		Message string `json:"message"`
+	}
+	reason := ""
+	if json.Unmarshal([]byte(trimmed), &payload) == nil {
+		reason = strings.TrimSpace(payload.Error)
+		if reason == "" {
+			reason = strings.TrimSpace(payload.Message)
+		}
+	} else if !strings.HasPrefix(trimmed, "<") && !strings.HasPrefix(trimmed, "{") && !strings.HasPrefix(trimmed, "[") {
+		if line, _, ok := strings.Cut(trimmed, "\n"); ok {
+			reason = strings.TrimSpace(line)
+		} else {
+			reason = trimmed
+		}
+	}
+	const maxLen = 160
+	if len(reason) > maxLen {
+		reason = strings.TrimSpace(reason[:maxLen]) + "..."
+	}
+	return reason
+}
 
 const crewPanelTimeout = 2 * time.Second
 const crewPanelCacheTTL = 30 * time.Second
@@ -541,7 +581,7 @@ func (c *crewPanelCache) collect(ctx context.Context, key crewPanelCacheKey, sou
 				// caller and section, not on every read (83 lines in 40 minutes, 18 Nov).
 				c.remove(k)
 				if c.firstDenial(k) {
-					log.Printf("[CREW_PANEL] project=%s section=%s result=denied status=%d", key.project, sources[i].id, denied.status)
+					log.Printf("[CREW_PANEL] project=%s section=%s result=denied status=%d reason=%q", key.project, sources[i].id, denied.status, denied.Error())
 				}
 				out[i] = crewPanelSection{ID: sources[i].id, Title: sources[i].title, Rows: []crewPanelRow{}}
 				delete(pending, i)
@@ -734,7 +774,7 @@ func crewPanelDashboardLine(sections []crewPanelSection) {
 func crewPanelRead(r *http.Request, handler http.HandlerFunc, method, route string, vars map[string]string, query url.Values, body, out any) error {
 	status, raw := scheduleHandler(r, handler, method, route, vars, query, body)
 	if status < 200 || status >= 300 {
-		return crewPanelReadError{status}
+		return crewPanelReadError{status: status, reason: crewPanelReadErrorReason(raw)}
 	}
 	if err := r.Context().Err(); err != nil {
 		return err
