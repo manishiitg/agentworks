@@ -59,6 +59,19 @@ func agentTaskLatestReply(c agentConversation, task agentMessage) (agentMessage,
 	return latest, found
 }
 
+// agentTaskAwaitingParent is a task whose worker asked its parent a question the parent has not answered yet.
+const agentTaskAwaitingParent = "awaiting_parent"
+
+// agentTaskAnsweredAfter: side sent a message after sequence.
+func agentTaskAnsweredAfter(c agentConversation, side, sequence int) bool {
+	for _, m := range c.Messages {
+		if m.From == side && m.Sequence > sequence && m.Kind == "" {
+			return true
+		}
+	}
+	return false
+}
+
 // Derive closure from durable sends, never final chat text or tool stdout.
 func agentTaskState(c agentConversation, task agentMessage, now time.Time) (string, time.Time) {
 	if task.MessageType != "request" || task.Kind != "" || task.Delivery != "delivered" {
@@ -76,6 +89,11 @@ func agentTaskState(c agentConversation, task agentMessage, now time.Time) (stri
 		due = task.TaskProgress.RemoteDue
 	}
 	if reply, ok := agentTaskLatestReply(c, task); ok {
+		// A worker's question to its parent waits on the parent, not the person: no wakes, no Needs-you alert,
+		// until the parent writes back (worker_chats.go).
+		if reply.WorkerQuestion && !agentTaskAnsweredAfter(c, task.From, reply.Sequence) {
+			return agentTaskAwaitingParent, time.Time{}
+		}
 		switch status := agentReplyStatus(reply.ReplyStatus); status {
 		case "blocked", "needs_you":
 			return status, time.Time{}

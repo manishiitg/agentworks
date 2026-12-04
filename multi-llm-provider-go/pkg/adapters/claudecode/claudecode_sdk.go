@@ -170,6 +170,15 @@ func claudeSDKCommand(ctx context.Context, executable string, args []string) (*e
 	return exec.CommandContext(ctx, node, append([]string{bridge, entry, executable}, args...)...), cleanup, nil
 }
 
+// claudeSDKDeny declines with the host's own instruction when it sent the request elsewhere (llmtypes.HostRedirect),
+// else with fallback.
+func claudeSDKDeny(err error, fallback string) map[string]any {
+	if text, ok := llmtypes.HostRedirectText(err); ok {
+		return map[string]any{"behavior": "deny", "message": text}
+	}
+	return map[string]any{"behavior": "deny", "message": fallback}
+}
+
 func claudeSDKPermission(ctx context.Context, tool string, input json.RawMessage, suggestions ...json.RawMessage) map[string]any {
 	deny := map[string]any{"behavior": "deny", "message": "This request was not approved. Use the chat or account setup to continue."}
 	// Tool policy still runs natively (including the existing deny hooks). Only
@@ -196,7 +205,7 @@ func claudeSDKPermission(ctx context.Context, tool string, input json.RawMessage
 		}
 		answers, err := nativeinput.Ask(ctx, questions)
 		if err != nil {
-			return map[string]any{"behavior": "deny", "message": "No person is attending this turn to answer an interactive question card. Proceed with your best judgment or ask in your reply."}
+			return claudeSDKDeny(err, "No person is attending this turn to answer an interactive question card. Proceed with your best judgment or ask in your reply.")
 		}
 		mapped := map[string]string{}
 		for i, a := range answers {
@@ -208,7 +217,7 @@ func claudeSDKPermission(ctx context.Context, tool string, input json.RawMessage
 		// The person approves, rejects, or types what to change (#3711); a change or a rejection keeps Claude planning.
 		answers, err := nativeinput.AskWithKind(ctx, nativeinput.PlanApprovalRequest, []nativeinput.Question{{ID: "plan", Question: "Approve this plan?\n" + plan, Options: []nativeinput.Option{{Label: "Approve"}, {Label: "Reject"}}, AllowOther: true}})
 		if err != nil || len(answers) != 1 {
-			return deny
+			return claudeSDKDeny(err, deny["message"].(string))
 		}
 		if denied := planAnswerDenial(answers[0]); denied != nil {
 			return denied
@@ -221,7 +230,7 @@ func claudeSDKPermission(ctx context.Context, tool string, input json.RawMessage
 		rules := claudeSDKChatScopedRules(suggestions...)
 		choice, err := nativeinput.ApproveCommandChoice(ctx, "Allow Claude to run this command?\n\n"+command, len(rules) > 0)
 		if err != nil {
-			return map[string]any{"behavior": "deny", "message": "Command not run: no answer. Ask again in chat when you are ready."}
+			return claudeSDKDeny(err, "Command not run: no answer. Ask again in chat when you are ready.")
 		}
 		switch choice {
 		case nativeinput.ApprovalDeny:
@@ -236,7 +245,7 @@ func claudeSDKPermission(ctx context.Context, tool string, input json.RawMessage
 		choice, err := nativeinput.ApproveCommandChoice(ctx, claudeFileChangeDescription(tool, value), len(rules) > 0)
 		if err != nil {
 			log.Printf("[NATIVE_APPROVAL] provider=claude-code kind=file_change tool=%s action=decline reason=not_answered", tool)
-			return map[string]any{"behavior": "deny", "message": "File not changed: no answer. Ask again in chat when you are ready."}
+			return claudeSDKDeny(err, "File not changed: no answer. Ask again in chat when you are ready.")
 		}
 		log.Printf("[NATIVE_APPROVAL] provider=claude-code kind=file_change tool=%s action=%s", tool, map[nativeinput.ApprovalChoice]string{nativeinput.ApprovalDeny: "decline", nativeinput.ApprovalOnce: "accept", nativeinput.ApprovalAlways: "accept_chat"}[choice])
 		switch choice {

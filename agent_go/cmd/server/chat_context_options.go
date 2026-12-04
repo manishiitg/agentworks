@@ -93,7 +93,9 @@ type chatContextView struct {
 	Replies *chatRepliesView `json:"replies,omitempty"`
 	// MessageLimit is the chat's limit for each message and what the current message used (message_limit.go).
 	MessageLimit *chatMessageLimitView `json:"message_limit,omitempty"`
-	CanCompact   bool                  `json:"can_compact"`
+	// Worker is shown on a chat that sits under another: its questions go to that parent (worker_chats.go).
+	Worker     *chatWorkerView `json:"worker,omitempty"`
+	CanCompact bool            `json:"can_compact"`
 	// CanNewChat offers "New chat": this tab starts a new conversation and the current one moves to its earlier chats.
 	CanNewChat bool   `json:"can_new_chat"`
 	Hint       string `json:"idle_compaction_hint,omitempty"`
@@ -546,6 +548,7 @@ func (api *StreamingAPI) chatContextViewFor(ctx context.Context, owner string, t
 	if productChatTab(tab) {
 		// A subscription chat (one with plan windows) costs nothing extra: only its steps count.
 		view.MessageLimit = chatMessageLimitViewFor(sessionID, tab.Identity, len(view.Limits) > 0)
+		view.Worker = chatWorkerViewFor(ctx, owner, tab)
 	}
 	if api.costLedger != nil {
 		if cost, err := api.costLedger.SessionCost(sessionID); err == nil && (cost.TotalUSD > 0 || cost.UnpricedCalls > 0) {
@@ -743,6 +746,8 @@ type chatContextRequest struct {
 	TrackSteps *bool `json:"track_steps,omitempty"`
 	// MessageLimit is this chat's limit for each message (message_limit.go); 0 is no limit.
 	MessageLimit *chatMessageLimitRequest `json:"message_limit,omitempty"`
+	// Worker sends this chat's questions to its parent chat instead of the person (worker_chats.go).
+	Worker *bool `json:"worker,omitempty"`
 	// NextMessageLimit is ⌥↵: a limit for the next message only, which replaces the chat's own for that message.
 	NextMessageLimit *chatMessageLimitRequest `json:"next_message_limit,omitempty"`
 	Action           string                   `json:"action,omitempty"` // "compact", "switch_after_reply", "cancel_switch", "switch_and_continue"
@@ -792,6 +797,13 @@ func (api *StreamingAPI) applyChatContext(ctx context.Context, owner string, inp
 			return http.StatusUnprocessableEntity, map[string]any{"error": err.Error()}
 		}
 		tab = changed
+	}
+	if input.Worker != nil {
+		identity, err := defaultProductConversationRegistryStore().setChatContextOptions(ctx, owner, tab.ProfileID, tab.Record.ConversationKey, chatContextChange{Worker: input.Worker}, owner)
+		if err != nil {
+			return http.StatusUnprocessableEntity, map[string]any{"error": err.Error()}
+		}
+		tab.Identity = identity
 	}
 	if input.MessageLimit != nil {
 		changed, err := setChatMessageLimit(ctx, owner, tab, *input.MessageLimit)
@@ -927,7 +939,7 @@ func chatContextArgs(args map[string]any) (chatContextRequest, error) {
 		}
 		out.MessageLimit = &limit
 	}
-	for name, target := range map[string]**bool{"idle_compaction": &out.IdleCompaction, "compact_early": &out.CompactEarly, "claude_terminal": &out.ClaudeTerminal, "next_steps": &out.NextSteps, "goal_plan": &out.GoalPlan, "track_steps": &out.TrackSteps} {
+	for name, target := range map[string]**bool{"idle_compaction": &out.IdleCompaction, "compact_early": &out.CompactEarly, "claude_terminal": &out.ClaudeTerminal, "next_steps": &out.NextSteps, "goal_plan": &out.GoalPlan, "track_steps": &out.TrackSteps, "worker": &out.Worker} {
 		value, exists := args[name]
 		if !exists || value == nil {
 			continue
@@ -952,7 +964,7 @@ func chatContextArgs(args map[string]any) (chatContextRequest, error) {
 }
 
 func (r chatContextRequest) changesSwitch() bool {
-	return r.IdleCompaction != nil || r.CompactEarly != nil || r.ClaudeTerminal != nil || r.AccessMode != nil || r.ReplyStyle != nil || r.NextSteps != nil || r.UnrelatedTask != nil || r.GoalPlan != nil || r.TrackSteps != nil || r.MessageLimit != nil
+	return r.IdleCompaction != nil || r.CompactEarly != nil || r.ClaudeTerminal != nil || r.AccessMode != nil || r.ReplyStyle != nil || r.NextSteps != nil || r.UnrelatedTask != nil || r.GoalPlan != nil || r.TrackSteps != nil || r.MessageLimit != nil || r.Worker != nil
 }
 
 // externalChatContext answers an MCP call that changes one of the caller's chats, with the same checks as the screen.

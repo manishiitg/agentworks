@@ -482,6 +482,8 @@ func (api *StreamingAPI) registerCodeChatTools(registrar definitionToolRegistrar
 		{"fork_project_chat", "Fork one of your own chats into an independent tab with its saved conversation and native context where supported. Prefer this over a new empty tab for related work that needs context. The fork is shown in the person's left menu under you (or under its source when you fork your own chat), or beside you with place=beside, and follows that agent's group; group puts it in a named group instead. With target_project (must be tagged with # in this turn), forks the chat as a top-level agent in that project instead (conversation only; files, memory and logins stay behind). With task, the fork starts on it at once as your AgentBridge ask and its answer comes back to you; without task no turn starts. purpose and instructions set the fork up in the same call when the person asks for an agent with its own rules.", map[string]interface{}{
 			"type": "object", "required": []string{"chat"}, "properties": map[string]interface{}{
 				"place":            map[string]interface{}{"type": "string", "enum": []string{"under", "beside"}, "description": "Where it sits in the person's left menu: under (the default) as your helper that reports back, or beside you as its own agent at your level that works with the person and does not report back (other work that needs this context but stands on its own)."},
+				"worker":           map[string]interface{}{"type": "boolean", "description": "Optional, for one under you: false lets it ask the person itself. By default (true) it is your worker: its questions come to you, and you answer them or ask the person."},
+				"on_question":      map[string]interface{}{"type": "string", "enum": []string{"wait", "assume"}, "description": "Optional, for a worker: wait (the default) stops it until you answer; assume lets it carry on with the most likely answer and say what it assumed."},
 				"group":            map[string]interface{}{"type": "string", "maxLength": agentGroupNameMaxRunes, "description": "Optional: put the new agent in this group of the person's left menu (see group in sessions action=list): it joins the group of that name or starts it, as its own agent under no one. Only when the person names a group."},
 				"purpose":          map[string]interface{}{"type": "string", "maxLength": productAgentPurposeMaxRunes, "description": "Optional: the new agent's one-line purpose, saved on it."},
 				"instructions":     map[string]interface{}{"type": "string", "maxLength": productAgentInstructionsMaxRunes, "description": "Optional: the new agent's own standing instructions (several lines), saved on it before it starts, as sessions action=identity would from its own chat. Pass them when the person asks you to set up an agent with rules, in their words; only from the person's own chat."},
@@ -565,6 +567,7 @@ func (api *StreamingAPI) registerCodeChatTools(registrar definitionToolRegistrar
 						if place == spawnBeside {
 							placeBesideMaker(ctx, userID, project, made.Key)
 						}
+						saveSpawnWorker(ctx, userID, project.ProfileID, made.Key, own, args)
 						if !own {
 							setFirstTurnNote(ctx, userID, project, made.Key, forkFirstTurnNote(chat.Name, firstNonEmptyTrimmed(made.Name, chat.Name+" (fork)"), chat.Purpose, false))
 						}
@@ -717,6 +720,8 @@ func (api *StreamingAPI) registerCodeChatTools(registrar definitionToolRegistrar
 				"instructions":     map[string]interface{}{"type": "string", "maxLength": productAgentInstructionsMaxRunes, "description": "Optional: the new agent's own standing instructions (several lines), saved on it before it starts (also on an existing tab with that name), as sessions action=identity would from its own chat. Pass them when the person asks you to set up an agent with rules, in their words; only from the person's own chat."},
 				"task":             map[string]interface{}{"type": "string", "description": "Its first task, in full: everything it needs, since it starts without this conversation. It starts right away and replies to you. Ignored for a tab that already exists; message that one instead."},
 				"place":            map[string]interface{}{"type": "string", "enum": []string{"under", "beside"}, "description": "Where it sits in the person's left menu: under (the default) as your helper that reports back, or beside you as its own agent at your level that works with the person and does not report back (other work that stands on its own)."},
+				"worker":           map[string]interface{}{"type": "boolean", "description": "Optional, for one under you: false lets it ask the person itself. By default (true) it is your worker: its questions come to you, and you answer them or ask the person."},
+				"on_question":      map[string]interface{}{"type": "string", "enum": []string{"wait", "assume"}, "description": "Optional, for a worker: wait (the default) stops it until you answer; assume lets it carry on with the most likely answer and say what it assumed."},
 				"group":            map[string]interface{}{"type": "string", "maxLength": agentGroupNameMaxRunes, "description": "Optional: put the new agent in this group of the person's left menu (see group in sessions action=list): it joins the group of that name or starts it, as its own agent under no one. Only when the person names a group."},
 				"engine":           map[string]interface{}{"type": "string", "description": "Optional: start the new tab on this provider (an engine from models action=list, e.g. claude-code). Same checks as models action=set scope=tab; a refused choice opens nothing. Ignored for a tab that already exists."},
 				"model_id":         map[string]interface{}{"type": "string", "description": "With engine: a model that provider offers."},
@@ -809,6 +814,7 @@ func (api *StreamingAPI) registerCodeChatTools(registrar definitionToolRegistrar
 					if place == spawnBeside {
 						placeBesideMaker(ctx, userID, project, chat.Key)
 					}
+					saveSpawnWorker(ctx, userID, project.ProfileID, chat.Key, place == spawnBeside || group != "", args)
 				}
 				out := map[string]interface{}{"id": chat.ID, "name": chat.Name, "reused": reused}
 				if tabModel.chosen() && !reused {

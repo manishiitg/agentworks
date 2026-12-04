@@ -185,6 +185,11 @@ type ProductAgentIdentity struct {
 	// ForkNote is the one-time line that tells a new fork it is a fork and not its parent. It is shown to the fork's
 	// agent on its first turn, then cleared (takeForkNote).
 	ForkNote string `json:"fork_note,omitempty"`
+	// Worker sends this chat's questions to the chat it sits under instead of the person (worker_chats.go, #5592):
+	// nil is on for any chat with a parent (ForkedFrom); false turns it off. WorkerOnQuestion is "" (wait for the
+	// parent's answer) or "assume" (carry on and say what was assumed).
+	Worker           *bool  `json:"worker,omitempty"`
+	WorkerOnQuestion string `json:"worker_on_question,omitempty"`
 }
 
 const (
@@ -388,6 +393,8 @@ type chatContextChange struct {
 	ForkedFrom     *string
 	ForkNote       *string
 	MessageLimit   *chatMessageLimitRequest
+	Worker         *bool
+	OnQuestion     *string
 }
 
 func (store productConversationRegistryStore) setChatContextOptions(ctx context.Context, userID, profileID, conversationKey string, change chatContextChange, actor string) (ProductAgentIdentity, error) {
@@ -431,6 +438,13 @@ func (store productConversationRegistryStore) setChatContextOptions(ctx context.
 	if change.MessageLimit != nil {
 		identity.MessageLimitUSD, identity.MessageLimitSteps = change.MessageLimit.USD, change.MessageLimit.Steps
 	}
+	if change.Worker != nil {
+		on := *change.Worker
+		identity.Worker = &on
+	}
+	if change.OnQuestion != nil {
+		identity.WorkerOnQuestion = strings.TrimSpace(*change.OnQuestion)
+	}
 	identity.UpdatedBy = strings.TrimSpace(actor)
 	identity.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
 	document.Agents[entryKey] = identity
@@ -438,7 +452,7 @@ func (store productConversationRegistryStore) setChatContextOptions(ctx context.
 	if err := store.writeDocument(ctx, path, document); err != nil {
 		return ProductAgentIdentity{}, err
 	}
-	log.Printf("[CHAT_CONTEXT] %s set chat %s claude_terminal=%t access_mode=%q reply_style=%q next_steps=%q unrelated_task=%q forked_from=%s", identity.UpdatedBy, entryKey, identity.ClaudeTerminal, identity.AccessMode, identity.ReplyStyle, identity.NextSteps, identity.UnrelatedTask, identity.ForkedFrom)
+	log.Printf("[CHAT_CONTEXT] %s set chat %s claude_terminal=%t access_mode=%q reply_style=%q next_steps=%q unrelated_task=%q forked_from=%s worker=%t on_question=%q", identity.UpdatedBy, entryKey, identity.ClaudeTerminal, identity.AccessMode, identity.ReplyStyle, identity.NextSteps, identity.UnrelatedTask, identity.ForkedFrom, identity.workerOn(), identity.WorkerOnQuestion)
 	return identity, nil
 }
 

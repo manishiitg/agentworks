@@ -64,6 +64,11 @@ func (api *StreamingAPI) observeNativeAsyncQuestion(sessionID string, record llm
 		questions: questions, answers: make(chan []unifiedevents.CodingAgentQuestionAnswer, 1),
 		ctx: context.Background(), askedAt: when, expiresAt: when.Add(24 * time.Hour), turnID: record.TurnID, nativeAsync: true, requestKind: "question",
 	}
+	// A worker's async question goes to its parent chat; Codex has already carried on (worker_chats.go).
+	worker, forward := workerTurnOf(sessionID)
+	if forward {
+		p.forwardedTo = worker.ParentName
+	}
 	if api.codingAgentClarifications == nil {
 		api.codingAgentClarifications = make(map[string]*pendingCodingAgentClarification)
 	}
@@ -72,6 +77,16 @@ func (api *StreamingAPI) observeNativeAsyncQuestion(sessionID string, record llm
 	}
 	api.codingAgentClarifications[promptID] = p
 	log.Printf("[HUMAN_INPUT] session=%s prompt=%s native_call=%s status=pending transport=native_async", sessionID, promptID, record.ID)
+	if forward {
+		kind, text := workerSendQuestion, workerQuestionText(worker, questions)
+		if worker.Assume {
+			kind, text = workerSendNote, workerAssumeText(worker, questions)
+		}
+		go func() {
+			err := api.sendWorkerMessage(context.Background(), sessionID, worker, kind, text)
+			log.Printf("[WORKER] event=question_sent session=%s parent=%s inbox=%s kind=async_question sent=%t", sessionID, worker.ParentKey, worker.Inbox, err == nil)
+		}()
+	}
 	// Expiry is explicitly unanswered, never permission or an assumed choice.
 	time.AfterFunc(max(time.Until(when.Add(24*time.Hour)), 0), func() {
 		api.codingAgentClarificationsMu.Lock()

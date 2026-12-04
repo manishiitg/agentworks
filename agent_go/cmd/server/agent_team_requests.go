@@ -517,6 +517,13 @@ func (api *StreamingAPI) agentTeamToolSend(ctx context.Context, userID string, c
 	if inbox == "" && !teamTarget || inbox != "" && !agentTeamInbox(ctx, inbox, userID, caller) {
 		return nil, false, nil
 	}
+	if caller.Chat != nil {
+		if w, worker := workerTurnOf(caller.Chat.SessionID); worker {
+			// A worker turn's questions go to its parent chat, which asks the person when needed (worker_chats.go).
+			log.Printf("[WORKER] event=refused session=%s tool=send route=send reason=worker_ask_parent", caller.Chat.SessionID)
+			return nil, true, admissionRefused(workerRefusal(w))
+		}
+	}
 	message, submission := stringToolArg(args, "message"), stringToolArg(args, "submission_id")
 	// Someone else's request running in this chat may answer in its own thread, never ask this person's Team.
 	if inbox == "" && caller.BridgeOrigin != nil && !caller.OwnerAuthority {

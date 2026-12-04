@@ -191,6 +191,8 @@ type QueryRequest struct {
 	// AgentMessageInbox marks another agent's message delivered into this chat (agent_messaging.go). It survives
 	// the turn queue, and makes the turn attended: the tab shows question cards (codingAgentTurnAttended).
 	AgentMessageInbox string `json:"agent_message_inbox,omitempty"`
+	// worker is this turn's worker turn, decided when the turn's chat is resolved (worker_chats.go); never from JSON.
+	worker *workerTurn
 	// AgentMessageID is the delivered message this turn answers; the asker's Stop finds its queued turn by it (#3661).
 	AgentMessageID string `json:"agent_message_id,omitempty"`
 	// AgentMessageFromOtherPerson marks an agent message whose sender belongs to another person: that turn works for

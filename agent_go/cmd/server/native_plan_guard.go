@@ -74,20 +74,33 @@ func planArg(args map[string]any, key string) string {
 	return strings.TrimSpace(v)
 }
 
-// planToolReads decides an AgentWorks (custom or virtual) tool: it reads, so it runs in a plan turn.
-func planToolReads(tool string, args map[string]any) bool {
+// unwrapGuardTool is the AgentWorks tool a call runs: without a server prefix, and the tool inside a call_tool.
+func unwrapGuardTool(tool string, args map[string]any) (string, map[string]any) {
 	tool = strings.TrimSpace(tool)
 	if _, upstream, prefixed := strings.Cut(tool, "__"); prefixed {
 		tool = upstream
 	}
+	if tool != "call_tool" {
+		return tool, args
+	}
+	inner := planArg(args, "tool_name")
+	if inner == "" {
+		inner = planArg(args, "name")
+	}
+	innerArgs, _ := args["arguments"].(map[string]any)
+	if inner == "" || inner == "call_tool" {
+		return "", innerArgs
+	}
+	return unwrapGuardTool(inner, innerArgs)
+}
+
+// planToolReads decides an AgentWorks (custom or virtual) tool: it reads, so it runs in a plan turn.
+func planToolReads(tool string, args map[string]any) bool {
+	tool, args = unwrapGuardTool(tool, args)
+	if tool == "" {
+		return false
+	}
 	switch tool {
-	case "call_tool":
-		inner := planArg(args, "tool_name")
-		if inner == "" {
-			inner = planArg(args, "name")
-		}
-		innerArgs, _ := args["arguments"].(map[string]any)
-		return inner != "" && inner != "call_tool" && planToolReads(inner, innerArgs)
 	case "browser":
 		return planBrowserReads[strings.ToLower(planArg(args, "command"))] || strings.HasPrefix(planArg(args, "action"), "connections_list")
 	}
@@ -134,9 +147,33 @@ func nativePlanToolGuard(ctx context.Context, call toolguard.Call) toolguard.Dec
 	return refuse("plan_turn_tool_changes")
 }
 
-// serverToolGuard is the process's one tool guard: a Watcher check's limits, then a plan turn's.
+// workerToolGuard refuses a worker turn's ways to ask the person (worker_chats.go): its questions go to its parent.
+func workerToolGuard(_ context.Context, call toolguard.Call) toolguard.Decision {
+	if call.Kind == toolguard.KindMCP {
+		return toolguard.Decision{}
+	}
+	w, worker := workerTurnOf(call.SessionID)
+	if !worker {
+		return toolguard.Decision{}
+	}
+	tool, args := unwrapGuardTool(call.Tool, call.Args)
+	_, personTarget := agentTeamTarget(planArg(args, "target"))
+	switch {
+	case tool == "human_feedback", tool == "ping_person", planArg(args, "action") == "ping_person",
+		(tool == "messages" || tool == "send_message") && personTarget:
+	default:
+		return toolguard.Decision{}
+	}
+	log.Printf("[WORKER] event=refused session=%s tool=%s route=guard reason=worker_ask_parent", call.SessionID, tool)
+	return toolguard.Decision{Stub: true, IsError: true, Result: workerRefusal(w)}
+}
+
+// serverToolGuard is the process's one tool guard: a Watcher check's limits, a worker turn's, then a plan turn's.
 func serverToolGuard(ctx context.Context, call toolguard.Call) toolguard.Decision {
 	if decision := watcherReadGuard(ctx, call); decision.Stub {
+		return decision
+	}
+	if decision := workerToolGuard(ctx, call); decision.Stub {
 		return decision
 	}
 	return nativePlanToolGuard(ctx, call)

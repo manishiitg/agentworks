@@ -5658,6 +5658,10 @@ func (api *StreamingAPI) handleQuery(w http.ResponseWriter, r *http.Request) {
 			// The server refuses this turn's changing tools until the person approves the plan.
 			defer markNativePlanTurn(sessionID)()
 		}
+		if req.worker != nil {
+			// Its questions go to its parent chat, and it can't ask the person (worker_chats.go).
+			defer api.markWorkerTurn(sessionID, *req.worker)()
+		}
 		stopIdleWatch := api.watchTurnInactivity(agentCtx, sessionID, queryID, time.Now(), nil, func(reason error) bool {
 			if releaseAnsweredCodingTurn(sessionID) {
 				return true
