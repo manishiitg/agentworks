@@ -61,14 +61,20 @@ func (api *StreamingAPI) secretPlaces(ctx context.Context, person, root string) 
 		}
 	}
 	company := []string{}
-	for _, row := range visibleGlobalSecrets(ctx, person) {
-		if !isVaultSecretName(row.Name) {
-			company = append(company, row.Name)
+	if IsLocalMode() {
+		company = api.macCompanyKeyNames(ctx, person, root)
+	} else {
+		for _, row := range visibleGlobalSecrets(ctx, person) {
+			if !isVaultSecretName(row.Name) {
+				company = append(company, row.Name)
+			}
 		}
 	}
 	if len(company) > 0 {
 		reaches := "People a Vault administrator gave them to."
-		if companyKeysOn() {
+		if IsLocalMode() {
+			reaches = "Everyone on your company server, and your Mac projects signed in to that server. Only Vault admins add or change them."
+		} else if companyKeysOn() {
 			reaches = "Everyone on this server. Only Vault admins add or change them."
 		}
 		view.Places = append(view.Places, secretPlace{Place: secretPlaceCompany, Name: "Company keys", Reaches: reaches, Keys: shortSecretNames(company)})
@@ -91,11 +97,18 @@ func (api *StreamingAPI) secretPlaces(ctx context.Context, person, root string) 
 		if err != nil {
 			view.Unavailable = append(view.Unavailable, "This project's chosen keys could not be read.")
 		}
-		_, team := teamWayPickup(ctx, root)
-		view.Project = "This project uses the keys it chooses from your vaults, its Team's vault and company keys."
-		view.SavesTo = secretPlacePersonal
-		view.Uses = shortSecretNames(append(selection, team...))
-		view.Note = "Save a new key with set_workflow_secret (your own Vault by default). Share a key with your Team with the Team tool (way_add, item secret). Company keys are added by a Vault administrator."
+		if IsLocalMode() {
+			view.Project = "This Mac project uses the keys it chooses from your Mac Vault, any server keys from its linked company server, and company keys from that server."
+			view.SavesTo = secretPlacePersonal
+			view.Uses = shortSecretNames(append(append([]string(nil), selection...), company...))
+			view.Note = "Save a new key with set_workflow_secret (your Mac Vault by default). To share a key with your Team, add it on the server; Team keys and apps reach this Mac through your server sign-in. Company keys are added by a Vault administrator on your company server."
+		} else {
+			_, team := teamWayPickup(ctx, root)
+			view.Project = "This project uses the keys it chooses from your vaults, its Team's vault and company keys."
+			view.SavesTo = secretPlacePersonal
+			view.Uses = shortSecretNames(append(selection, team...))
+			view.Note = "Save a new key with set_workflow_secret (your own Vault by default). Share a key with your Team with the Team tool (way_add, item secret). Company keys are added by a Vault administrator."
+		}
 	} else {
 		view.Project = "Not in a project."
 		view.SavesTo = secretPlacePersonal
