@@ -66,7 +66,16 @@ func ReadAccountUsage(ctx context.Context, environment []string) (llmtypes.Accou
 func parseClaudeAccountUsage(raw []byte, result llmtypes.AccountUsage) (llmtypes.AccountUsage, error) {
 	type window struct {
 		Utilization *float64 `json:"utilization"`
-		ResetsAt    string   `json:"resets_at"`
+		// Precise is the same percentage to one decimal (SDK 0.3.335), for display only: a blocked
+		// account can read just under 100 here, so a full window keeps the whole-number value.
+		Precise  *float64 `json:"utilization_precise"`
+		ResetsAt string   `json:"resets_at"`
+	}
+	shown := func(w window) *float64 {
+		if w.Precise != nil && w.Utilization != nil && *w.Utilization < 100 {
+			return w.Precise
+		}
+		return w.Utilization
 	}
 	var response struct {
 		Error     string                     `json:"error"`
@@ -88,7 +97,7 @@ func parseClaudeAccountUsage(raw []byte, result llmtypes.AccountUsage) (llmtypes
 			continue
 		}
 		reset, _ := time.Parse(time.RFC3339, w.ResetsAt)
-		result.AddWindow(item.label, w.Utilization, reset)
+		result.AddWindow(item.label, shown(w), reset)
 	}
 	var scoped []struct {
 		window
@@ -98,7 +107,7 @@ func parseClaudeAccountUsage(raw []byte, result llmtypes.AccountUsage) (llmtypes
 		for _, w := range scoped {
 			if w.DisplayName != "" {
 				reset, _ := time.Parse(time.RFC3339, w.ResetsAt)
-				result.AddWindow("Weekly · "+w.DisplayName, w.Utilization, reset)
+				result.AddWindow("Weekly · "+w.DisplayName, shown(w.window), reset)
 			}
 		}
 	}

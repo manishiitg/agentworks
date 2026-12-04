@@ -139,7 +139,10 @@ type claudeLiveUsage struct {
 	model   string
 	context int
 	window  int
-	windows []llmtypes.RateLimitWindow
+	// compactWindow is where Claude compacts by itself (sdk_compact_window): a 1M model compacts near 400K,
+	// so the context bar is measured against that, not the model's full window.
+	compactWindow int
+	windows       []llmtypes.RateLimitWindow
 }
 
 func (u *claudeLiveUsage) observeUsage(usage *claudeStreamUsage) bool {
@@ -197,17 +200,18 @@ func (u *claudeLiveUsage) observeRateLimit(info *claudeRateLimitInfo) bool {
 }
 
 func (u *claudeLiveUsage) statusLine() *llmtypes.StatusLine {
-	if u == nil || (u.context <= 0 && u.window <= 0 && len(u.windows) == 0) {
+	if u == nil || (u.context <= 0 && u.measuredWindow() <= 0 && len(u.windows) == 0) {
 		return nil
 	}
 	status := &llmtypes.StatusLine{Provider: "claudecode", Model: u.model}
-	status.SetContextUsage(u.context, u.window)
+	window := u.measuredWindow()
+	status.SetContextUsage(u.context, window)
 	// A reported capacity alone is not a known current-context token count.
-	if u.window > 0 {
+	if window > 0 {
 		if status.Metadata == nil {
 			status.Metadata = map[string]interface{}{}
 		}
-		status.Metadata[llmtypes.ContextWindowTokensMetaKey] = u.window
+		status.Metadata[llmtypes.ContextWindowTokensMetaKey] = window
 	}
 	status.SetRateLimitWindows(u.windows)
 	var extras []string

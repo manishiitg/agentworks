@@ -131,3 +131,23 @@ func claudeSlowHookChunk(ev claudeStreamEvent) (llmtypes.StreamChunk, bool) {
 	}
 	return llmtypes.StreamChunk{}, false
 }
+
+// claudeStartupFailureText words the startup failures a person can fix themselves (SDK 0.3.334). A missing
+// conversation keeps the "No conversation found with session ID" wording, which starts the turn as a fresh
+// conversation (mcpagent isMissingCodingProviderNativeSessionError). Other reasons keep Claude's own text.
+func claudeStartupFailureText(reason, sessionID string, errs []string) string {
+	detail := strings.TrimSpace(strings.Join(errs, " "))
+	switch reason {
+	case "consumer_terms_review_in_terminal":
+		return "Claude needs you to review its updated Consumer Terms. Open Terminal, run claude, answer the terms, then send your message again."
+	case "consumer_terms_accept_on_web":
+		text := "Claude needs you to accept its updated Consumer Terms on claude.ai, then send your message again."
+		if detail != "" {
+			text += " " + detail
+		}
+		return text
+	case "resume_target_not_found":
+		return "No conversation found with session ID: " + sessionID
+	}
+	return ""
+}

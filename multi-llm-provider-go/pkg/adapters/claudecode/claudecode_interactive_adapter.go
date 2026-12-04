@@ -3394,7 +3394,7 @@ func parseClaudeStatusLineJSON(raw []byte, defaultModel string) (*llmtypes.Statu
 				}
 				// The prompt of the latest API call is what occupies the window.
 				used := claudeIntFromAny(current["input_tokens"]) + claudeIntFromAny(current["cache_creation_input_tokens"]) + claudeIntFromAny(current["cache_read_input_tokens"])
-				status.SetContextUsage(used, claudeIntFromAny(contextWindow["context_window_size"]))
+				status.SetContextUsage(used, claudeStatusLineWindow(used, claudeIntFromAny(contextWindow["context_window_size"]), contextWindow["used_percentage"]))
 			}
 		}
 		switch cost := rawMap["cost"].(type) {
@@ -3589,4 +3589,19 @@ func claudeTmuxPaneExited(ctx context.Context, sessionName string) (string, bool
 		return fields[1], true
 	}
 	return "unknown", true
+}
+
+// claudeStatusLineWindow is the window the context bar is measured against. Since Claude Code 2.1.336 the status
+// line's used_percentage counts against the auto-compact window (a 1M model compacts near 400K), while
+// context_window_size stays the model's full window; the bar follows Claude's own percentage. Below 10% a
+// whole-number percentage is too coarse to tell the window, so the full window stands until then.
+func claudeStatusLineWindow(used, size int, usedPercentage interface{}) int {
+	pct := claudeFloatFromAny(usedPercentage)
+	if used <= 0 || size <= 0 || pct < 10 {
+		return size
+	}
+	if window := int(float64(used) * 100 / pct); window > 0 && window < size*9/10 {
+		return window
+	}
+	return size
 }

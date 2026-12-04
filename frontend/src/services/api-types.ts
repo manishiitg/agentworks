@@ -223,7 +223,7 @@ export interface ChatContextView {
   limits_note?: string
   idle_compaction?: { on: boolean }
   idle_compaction_hint?: string
-  /** On: a reply that ends with the chat over 300K tokens is followed by a compaction. Off unless turned on. */
+  /** On: a reply that ends with the chat over 400K tokens is followed by a compaction. Off unless turned on. */
   compact_early?: { on: boolean }
   /** Set for a long chat: picking another model first offers to compact (the server's words). */
   switch_note?: string

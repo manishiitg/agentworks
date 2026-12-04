@@ -29,5 +29,24 @@ func (u *claudeLiveUsage) observeModel(model string) {
 	if model != "" && model != u.model {
 		u.model = model
 		u.window = 0
+		u.compactWindow = 0
 	}
+}
+
+// observeCompactWindow records where Claude compacts by itself; it reports whether that changed.
+func (u *claudeLiveUsage) observeCompactWindow(window int) bool {
+	if window <= 0 || window == u.compactWindow {
+		return false
+	}
+	u.compactWindow = window
+	return true
+}
+
+// measuredWindow is the window the context bar is measured against: Claude's own compaction point when
+// known and smaller than the model's window, else the model's window.
+func (u *claudeLiveUsage) measuredWindow() int {
+	if u.compactWindow > 0 && (u.window <= 0 || u.compactWindow < u.window) {
+		return u.compactWindow
+	}
+	return u.window
 }

@@ -16,12 +16,12 @@ import (
 type compactionPreferences struct {
 	// IdleOff stops "Auto-compact when idle" for the person's chats; it is on unless they turn it off.
 	IdleOff bool `json:"idle_compaction_off,omitempty"`
-	// EarlyOn starts "Compact at 300K" (compacting a chat as soon as a reply ends over compactEarlyTokens); it is off
+	// EarlyOn starts "Compact at 400K" (compacting a chat as soon as a reply ends over compactEarlyTokens); it is off
 	// unless they turn it on (owner, 25 Nov: off by default, replacing on by default of 10 Nov).
 	EarlyOn bool `json:"compact_early_on,omitempty"`
 }
 
-// compactEarly is whether "Compact at 300K" is on for the person.
+// compactEarly is whether "Compact at 400K" is on for the person.
 func (p compactionPreferences) compactEarly() bool { return p.EarlyOn }
 
 var compactionPreferencesMu sync.Mutex
@@ -31,7 +31,7 @@ func compactionPreferencesPath(user string) string {
 }
 
 // loadCompactionPreferences reads a person's switches; a missing or unreadable file gives the defaults
-// (idle compaction on, compact at 300K off).
+// (idle compaction on, compact at 400K off).
 func loadCompactionPreferences(ctx context.Context, user string) compactionPreferences {
 	var pref compactionPreferences
 	if user == "" {

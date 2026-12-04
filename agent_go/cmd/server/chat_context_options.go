@@ -649,19 +649,19 @@ func (api *StreamingAPI) startClaudeTerminalNow(owner string, tab chatContextTab
 	return "Starting Claude Code in the terminal.", false
 }
 
-// compactEarlyTokens is the conversation size at which "Compact at 300K" compacts a chat after a reply. A busy chat
+// compactEarlyTokens is the conversation size at which "Compact at 400K" compacts a chat after a reply. A busy chat
 // otherwise grew until the CLI's own limit (about 1M for Claude) and re-read all of it on every step: one turn,
 // 43 steps at 290-390K each, 14.8M input tokens (4 Nov).
-const compactEarlyTokens = 300_000
+const compactEarlyTokens = 400_000
 
-// compactEarlyQuiet is how long a chat must stay quiet after a reply before "Compact at 300K" compacts it.
+// compactEarlyQuiet is how long a chat must stay quiet after a reply before "Compact at 400K" compacts it.
 const compactEarlyQuiet = time.Minute
 
 func compactEarlyHint() string {
 	return fmt.Sprintf("About a minute after a reply ends with a chat over %dK tokens, it is summarised, so each next step reads less. For all your chats; off by default.", compactEarlyTokens/1000)
 }
 
-// compactEarlyAfterTurn compacts a chat whose person turned "Compact at 300K" on, once its reply has ended with the
+// compactEarlyAfterTurn compacts a chat whose person turned "Compact at 400K" on, once its reply has ended with the
 // conversation over compactEarlyTokens. The same compaction as "Compact now", by every CLI that can compact.
 func (api *StreamingAPI) compactEarlyAfterTurn(sessionID, personUser string) {
 	if api == nil || strings.TrimSpace(sessionID) == "" {
@@ -980,16 +980,16 @@ func (api *StreamingAPI) hideMainTerminals(sessionID string) {
 	}
 }
 
-// compactEarlyClaudeWindow is Claude Code's own auto-compact window for a chat with "Compact at 300K" on. Claude then
+// compactEarlyClaudeWindow is Claude Code's own auto-compact window for a chat with "Compact at 400K" on. Claude then
 // compacts by itself when the conversation nears it (the window less its summary buffer), also in the middle of a
 // turn and in a chat that is never quiet. The after-reply check above waits for a quiet minute, and a chat with
 // messages queued back to back never had one: it grew to 678K (5 Nov, 0 automatic compactions in 300-678K).
-const compactEarlyClaudeWindow = 330_000
+const compactEarlyClaudeWindow = 445_000
 
 // claudeAutoCompactWindowEnv is the Claude Code variable that carries compactEarlyClaudeWindow.
 const claudeAutoCompactWindowEnv = "CLAUDE_CODE_AUTO_COMPACT_WINDOW"
 
-// applyCompactEarlyToClaude starts Claude Code with that window when the chat's owner has "Compact at 300K" on. The
+// applyCompactEarlyToClaude starts Claude Code with that window when the chat's owner has "Compact at 400K" on. The
 // setting takes effect when Claude next starts for this chat.
 func (api *StreamingAPI) applyCompactEarlyToClaude(cfg *agent.LLMAgentConfig, sessionID, personUser string) {
 	if cfg == nil || !strings.EqualFold(strings.TrimSpace(string(cfg.Provider)), "claude-code") || strings.TrimSpace(sessionID) == "" {
@@ -1010,7 +1010,7 @@ func (api *StreamingAPI) applyCompactEarlyToClaude(cfg *agent.LLMAgentConfig, se
 // compaction is not retried before every message.
 var compactBeforeQueuedAttempts sync.Map
 
-// compactBeforeQueuedTurn starts "Compact at 300K"'s compaction ahead of the next queued message when the chat is
+// compactBeforeQueuedTurn starts "Compact at 400K"'s compaction ahead of the next queued message when the chat is
 // over the mark: the after-reply check waits for a quiet minute, which a chat with messages back to back never has.
 // Every coding CLI; Claude Code also compacts by itself near the mark (applyCompactEarlyToClaude). It reports true
 // when the compaction holds the chat; its turn's end kicks the queue again.
