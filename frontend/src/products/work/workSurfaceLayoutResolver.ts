@@ -64,7 +64,7 @@ export function resolveWorkSurfaceLayout(input: WorkSurfaceLayoutInput): WorkSur
       : undefined,
     toolbarClassName: `${split ? 'md:col-span-2' : ''} col-start-1 row-start-1`,
     showChat: chatOpen,
-    chatClassName: `flex min-h-0 min-w-0 flex-col overflow-hidden bg-background col-start-1 row-start-2 ${panelOpen && !input.compactContext ? 'border-b border-border md:border-b-0 md:border-r' : ''}`,
+    chatClassName: `flex min-h-0 min-w-0 flex-col overflow-hidden bg-background col-start-1 row-start-2 ${panelOpen && !input.compactContext ? (input.compactSidePane ? 'border-b border-border md:border-b-0' : 'border-b border-border md:border-b-0 md:border-r') : ''}`,
     showDivider: split && !input.compactContext,
     showPanel: panelOpen,
     panelClassName: `min-h-0 min-w-0 overflow-hidden bg-background ${chatOpen ? `${singlePhonePane ? 'row-start-2' : 'row-start-3'} md:row-start-2 md:col-start-2` : 'row-start-2 col-start-1'}`,
