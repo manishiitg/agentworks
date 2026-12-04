@@ -615,9 +615,10 @@ export function useWorkChatTab(
         const canonicalTabId = await chatStore.createChatTab(listedMain?.name || 'Chat', projectMetadata, conversation.session_id, { activate: false })
         if (cancelled) return
         if (listedMain?.name) chatStore.renameTab(canonicalTabId, listedMain.name)
-        // Resolve Main without activating it over a side chat the person picked (PLAT-571).
+        // Resolve Main without activating it over a side chat the person picked (PLAT-571), and use switchTab
+        // rather than activateTab so background hydration never dismisses Settings/AI accounts (#5635).
         const keepActive = !previousActiveWasMain && workTabToKeepActive(useChatStore.getState().chatTabs, previousActiveTabId, target.id, canonicalTabId)
-        if (keepActive) activateTab(keepActive)
+        if (keepActive) chatStore.switchTab(keepActive)
         chatStore.setTabMetadata(canonicalTabId, { ...projectMetadata, agentProfileMCPSelectionInitialized: true })
         chatStore.setTabConfig(canonicalTabId, { selectedServers: savedServers, selectedSkills: savedSkills })
 
@@ -1025,7 +1026,7 @@ export function WorkChatTabs({ projectId, projectName, canonicalTabId, profileId
             selectedSkills: primary.config.selectedSkills,
           })
           const previous = previousActive ? state.chatTabs[previousActive] : undefined
-          if (previous?.metadata?.isViewOnly && previous.sessionId === chat.session_id) activateTab(tabId)
+          if (previous?.metadata?.isViewOnly && previous.sessionId === chat.session_id) useChatStore.getState().switchTab(tabId)
           retireWorkActivityCopies(tabId)
         }
         // Publish the complete strip without waiting for each conversation's
