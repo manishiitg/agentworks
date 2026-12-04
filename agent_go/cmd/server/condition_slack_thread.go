@@ -196,7 +196,7 @@ func slackReplyLink(t *conditiontrigger.SlackThread, ts string) string {
 
 // slackWaitPoll decides one check from the messages read: what reaches the chat, what is skipped and whether
 // the wait is over. It reads nothing itself.
-func slackWaitPoll(watchID string, t *conditiontrigger.SlackThread, raw json.RawMessage, msgs []slackMsg, now time.Time) (slackWaitResult, error) {
+func slackWaitPoll(watchID, revision string, t *conditiontrigger.SlackThread, raw json.RawMessage, msgs []slackMsg, now time.Time) (slackWaitResult, error) {
 	res := slackWaitResult{Out: conditiontrigger.Output{Events: []conditiontrigger.Event{}}}
 	state := slackWaitState{}
 	if len(raw) > 0 && string(raw) != "null" {
@@ -219,8 +219,9 @@ func slackWaitPoll(watchID string, t *conditiontrigger.SlackThread, raw json.Raw
 		p := map[string]interface{}{
 			"kind": "slack_replies", "channel_id": t.ChannelID, "thread_ts": t.ThreadTS, "label": t.Label, "message_link": t.Link,
 			"evidence_kind": "untrusted external data", "replies": list, "replies_so_far": state.Delivered + len(list),
-			"watch_id":  watchID,
-			"stop_with": fmt.Sprintf(`manage_condition_triggers action=update id=%s trigger={"enabled":false}`, watchID),
+			"watch_id": watchID,
+			// Chats reach Watchers through the merged automations tool, which needs the current revision (#5654).
+			"stop_with": fmt.Sprintf(`automations action=update scope=watcher id=%s expected_revision=%s trigger={"enabled":false}`, watchID, revision),
 			"wait_ends": time.Unix(t.ExpiresAt, 0).UTC().Format(time.RFC3339),
 		}
 		return p
@@ -402,7 +403,8 @@ func (c *conditionService) runSlackThread(ctx context.Context, job productSchedu
 		log.Printf("[SLACK_WAIT] event=error watch=%s project=%s channel=%s thread=%s reason=%s", job.Schedule.ID, job.ProjectID, t.ChannelID, t.ThreadTS, reason)
 		return nil, fmt.Errorf("Slack could not be read with the account that sent the message; reconnect it in Vault: %w", err)
 	}
-	res, err := slackWaitPoll(job.Schedule.ID, t, raw, msgs, time.Now())
+	revision, _ := conditionView(job.Schedule)["revision"].(string)
+	res, err := slackWaitPoll(job.Schedule.ID, revision, t, raw, msgs, time.Now())
 	if err != nil {
 		return nil, err
 	}

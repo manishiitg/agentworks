@@ -65,7 +65,7 @@ func TestSlackWaitDeliversAllRepliesButTheChatsOwnSendsOnce(t *testing.T) {
 	msgs := parseSlackMessages(slackWaitThreadText)
 	msgs = append(msgs, slackMsg{Name: "Owner Person", UID: "U0OWNER01", TS: "1796284980.000400", Text: "follow-up the chat sent"})
 	noteSlackChatSent("1796284980.000400", time.Now())
-	res, err := slackWaitPoll("cond-1", thread, nil, msgs, time.Now())
+	res, err := slackWaitPoll("cond-1", "rev-cond-1", thread, nil, msgs, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -74,7 +74,7 @@ func TestSlackWaitDeliversAllRepliesButTheChatsOwnSendsOnce(t *testing.T) {
 	}
 	payload := res.Out.Events[0].Payload
 	replies := payload["replies"].([]map[string]interface{})
-	if replies[0]["from"] != "Teammate One" || replies[0]["from_you"] != nil || payload["kind"] != "slack_replies" || !strings.Contains(fmt.Sprint(payload["stop_with"]), "cond-1") {
+	if replies[0]["from"] != "Teammate One" || replies[0]["from_you"] != nil || payload["kind"] != "slack_replies" || !strings.Contains(fmt.Sprint(payload["stop_with"]), "automations action=update scope=watcher id=cond-1 expected_revision=rev-cond-1") {
 		t.Fatalf("payload = %+v", payload)
 	}
 	if replies[1]["from_you"] != true || replies[2]["bot"] != true {
@@ -84,7 +84,7 @@ func TestSlackWaitDeliversAllRepliesButTheChatsOwnSendsOnce(t *testing.T) {
 		t.Fatalf("reply link = %v", replies[0]["link"])
 	}
 	// The next check sees the same thread: nothing new reaches the chat.
-	again, err := slackWaitPoll("cond-1", thread, res.Out.State, msgs, time.Now())
+	again, err := slackWaitPoll("cond-1", "rev-cond-1", thread, res.Out.State, msgs, time.Now())
 	if err != nil || len(again.Out.Events) != 0 || again.SkippedSent != 0 {
 		t.Fatalf("second check = %+v err=%v", again, err)
 	}
@@ -99,7 +99,7 @@ func TestSlackWaitBatchesRepliesAndBoundsPayload(t *testing.T) {
 	var state json.RawMessage
 	total, events := 0, 0
 	for i := 0; i < 10 && total < 13; i++ {
-		res, err := slackWaitPoll("cond-2", thread, state, msgs, time.Now())
+		res, err := slackWaitPoll("cond-2", "rev-cond-2", thread, state, msgs, time.Now())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -124,7 +124,7 @@ func TestSlackWaitBatchesRepliesAndBoundsPayload(t *testing.T) {
 	for i := 0; i < 12; i++ {
 		short = append(short, slackMsg{Name: "Teammate", UID: "U0TEAM001", TS: fmt.Sprintf("17962849%02d.000000", 10+i), Text: "ok"})
 	}
-	res, _ := slackWaitPoll("cond-3", thread, nil, short, time.Now())
+	res, _ := slackWaitPoll("cond-3", "rev-cond-3", thread, nil, short, time.Now())
 	if res.Delivered != slackWaitMaxReplies {
 		t.Fatalf("first event carries %d replies, want %d", res.Delivered, slackWaitMaxReplies)
 	}
@@ -132,7 +132,7 @@ func TestSlackWaitBatchesRepliesAndBoundsPayload(t *testing.T) {
 
 func TestSlackWaitExpirySendsOneFinalEvent(t *testing.T) {
 	thread := slackWaitTestThread(time.Now().Add(-time.Minute))
-	res, err := slackWaitPoll("cond-4", thread, nil, parseSlackMessages(slackWaitThreadText), time.Now())
+	res, err := slackWaitPoll("cond-4", "rev-cond-4", thread, nil, parseSlackMessages(slackWaitThreadText), time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
