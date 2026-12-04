@@ -2,7 +2,8 @@ import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { AlertTriangle, CheckCircle2, Github, Loader2, LogIn, Sparkles, X } from 'lucide-react'
 import { MarkdownRenderer } from '../ui/MarkdownRenderer'
 import { useChatStore } from '../../stores/useChatStore'
-import { useWorkModelSources } from '../../products/work/useWorkModelChoices'
+import { ACCOUNT_LISTED_PROVIDERS, useWorkModelSources } from '../../products/work/useWorkModelChoices'
+import { llmConfigService } from '../../services/llm-config-api'
 import { openWorkspaceSettings } from '../../utils/workspaceSettingsNavigation'
 import { TID } from '../../testids'
 import { PostReviewToGitHub, PostedReviewNote } from './PostReviewToGitHub'
@@ -22,6 +23,7 @@ import {
   startSecondOpinion,
   toggleReviewFinding,
   useSecondOpinionView,
+  withListedModels,
   withReviewModel,
   type ReviewItem,
   type ReviewModelOption,
@@ -49,7 +51,7 @@ function severityBadgeClass(severity: ReviewSeverity): string {
 export const SecondOpinionPanel: React.FC<{
   tabId: string
   workspacePath: string
-  onAddToChat: (text: string) => void
+  onAddToChat: (text: string) => Promise<boolean>
 }> = ({ tabId, workspacePath, onAddToChat }) => {
   const view = useSecondOpinionView(tabId)
   const meta = useChatStore(state => state.chatTabs[tabId]?.metadata)
@@ -69,10 +71,29 @@ export const SecondOpinionPanel: React.FC<{
     || meta?.agentProfileEngine
   const currentModelId = meta?.agentProfileModelID
 
-  const { options: modelOptions, hasDifferentProvider } = useMemo(
+  const { options: builtOptions, hasDifferentProvider } = useMemo(
     () => buildReviewModelOptions(sources.options, sources.accounts, currentProvider, currentModelId, sources.providerManifest),
     [sources.options, sources.accounts, currentProvider, currentModelId, sources.providerManifest],
   )
+  // Antigravity and Cursor models are listed per account; load them once the picker is up (agy takes seconds).
+  const [listedModels, setListedModels] = useState<Record<string, Array<{ model_id: string; model_name?: string }>>>({})
+  const listedAccounts = builtOptions
+    .filter(option => ACCOUNT_LISTED_PROVIDERS.has(option.provider))
+    .map(option => `${option.provider}|${option.connectionId || `global:${option.provider}`}`)
+    .join(',')
+  const accountProduct = meta?.agentProfileId || 'work'
+  useEffect(() => {
+    if (!active || !listedAccounts) return
+    let cancelled = false
+    for (const entry of listedAccounts.split(',')) {
+      const [provider, connectionId] = entry.split('|')
+      void llmConfigService.getProviderModels(provider, false, false, { connection_id: connectionId, workspace_path: workspacePath, product: accountProduct })
+        .then(result => { if (!cancelled && result.models?.length) setListedModels(current => ({ ...current, [provider]: result.models || [] })) })
+        .catch(() => undefined)
+    }
+    return () => { cancelled = true }
+  }, [active, listedAccounts, workspacePath, accountProduct])
+  const modelOptions = useMemo(() => withListedModels(builtOptions, listedModels), [builtOptions, listedModels])
   const modelsLoaded = sources.accounts !== null
   const shownItem = view?.kind === 'item' ? view.item : undefined
   useEffect(() => {
@@ -300,7 +321,7 @@ const SecondOpinionResult: React.FC<{
   workspacePath: string
   item: ReviewItem
   modelOptions: ReviewModelOption[]
-  onAddToChat: (text: string) => void
+  onAddToChat: (text: string) => Promise<boolean>
 }> = ({ tabId, workspacePath, item, modelOptions, onAddToChat }) => {
   const [keeping, setKeeping] = useState(false)
   const [postSheet, setPostSheet] = useState(false)
@@ -514,9 +535,9 @@ const SecondOpinionResult: React.FC<{
               type="button"
               disabled={item.structured && selectedFindings.length === 0}
               className={primaryButtonClass}
-              onClick={() => {
-                onAddToChat(formatReviewFindingsForChat(item))
-                dismissSecondOpinion(tabId, item.id)
+              onClick={async () => {
+                // Close only once the chat took the findings; a refused send keeps them here (#5573).
+                if (await onAddToChat(formatReviewFindingsForChat(item))) dismissSecondOpinion(tabId, item.id)
               }}
             >
               {item.structured

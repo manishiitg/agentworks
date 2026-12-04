@@ -65,7 +65,20 @@ func TestCodingAgentClarificationCustomAnswersAndBounds(t *testing.T) {
 	if err != nil || answers[0].OtherText != "line one\nline two" {
 		t.Fatalf("text-only answer: %v %v", answers, err)
 	}
-
+	// #5573: review findings sent to an open plan card are the plan's change request; they were refused at 2000
+	// characters and lost. Plan changes take up to 20000; other typed answers keep the short limit.
+	plan := []unifiedevents.CodingAgentQuestionPrompt{{ID: "plan", Question: "Approve this plan?", AllowOther: true, Options: []unifiedevents.CodingAgentQuestionOption{{Label: "Approve"}, {Label: "Reject"}}}}
+	findings := []codingAgentQuestionAnswerInput{{ID: "plan", OtherText: strings.Repeat("finding ", 1875)}}
+	if _, err := clarificationAnswersFor("plan_approval", plan, false, findings); err != nil {
+		t.Fatalf("15000-character plan change refused: %v", err)
+	}
+	if _, err := clarificationAnswersFor("question", plan, false, findings); err == nil {
+		t.Fatal("15000-character answer accepted for an ordinary question")
+	}
+	findings[0].OtherText = strings.Repeat("x", 20001)
+	if _, err := clarificationAnswersFor("plan_approval", plan, false, findings); err == nil {
+		t.Fatal("plan change over 20000 characters accepted")
+	}
 }
 
 func pendingClarificationForTest(t *testing.T, api *StreamingAPI, session string) *pendingCodingAgentClarification {

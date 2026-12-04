@@ -426,7 +426,22 @@ func (api *StreamingAPI) waitForCodingAgentClarification(ctx context.Context, se
 	}
 }
 
+// A typed answer is a short reply, except the changes asked for on a plan: those may be a whole review's findings
+// sent from "Review with…" (#5573).
+const (
+	clarificationOtherLimit     = 2000
+	clarificationPlanOtherLimit = 20000
+)
+
 func clarificationAnswers(questions []unifiedevents.CodingAgentQuestionPrompt, auto bool, input []codingAgentQuestionAnswerInput) ([]unifiedevents.CodingAgentQuestionAnswer, error) {
+	return clarificationAnswersFor("", questions, auto, input)
+}
+
+func clarificationAnswersFor(requestKind string, questions []unifiedevents.CodingAgentQuestionPrompt, auto bool, input []codingAgentQuestionAnswerInput) ([]unifiedevents.CodingAgentQuestionAnswer, error) {
+	otherLimit := clarificationOtherLimit
+	if requestKind == "plan_approval" {
+		otherLimit = clarificationPlanOtherLimit
+	}
 	if !auto && len(input) != len(questions) {
 		return nil, fmt.Errorf("answer every question")
 	}
@@ -454,7 +469,7 @@ func clarificationAnswers(questions []unifiedevents.CodingAgentQuestionPrompt, a
 		}
 		count := len(labels)
 		if other != "" {
-			if !q.AllowOther || len(other) > 2000 {
+			if !q.AllowOther || len(other) > otherLimit {
 				return nil, fmt.Errorf("custom answer is not allowed or too long for %s", q.ID)
 			}
 			count++
@@ -503,7 +518,7 @@ func (api *StreamingAPI) submitCodingAgentClarificationOutcome(sessionID, provid
 	if p.ask != nil {
 		return clarificationOutcome{}, fmt.Errorf("answer this question through the project Ask connection that started it")
 	}
-	answers, err := clarificationAnswers(p.questions, auto, input)
+	answers, err := clarificationAnswersFor(p.requestKind, p.questions, auto, input)
 	if err != nil {
 		return clarificationOutcome{}, err
 	}
@@ -655,7 +670,7 @@ func (api *StreamingAPI) codingAgentClarificationLocked(sessionID, promptID stri
 // Caller holds codingAgentClarificationsMu. Choice validation and consuming the
 // waiter are shared by native UI cards and scoped external Ask answers.
 func (api *StreamingAPI) settleCodingAgentClarificationLocked(p *pendingCodingAgentClarification, auto bool, input []codingAgentQuestionAnswerInput) error {
-	answers, err := clarificationAnswers(p.questions, auto, input)
+	answers, err := clarificationAnswersFor(p.requestKind, p.questions, auto, input)
 	if err != nil {
 		return err
 	}

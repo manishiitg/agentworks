@@ -24,3 +24,8 @@ export const PLAN_START_MESSAGE = 'Go ahead with the plan.'
 export function approvesPlan(answers: ReadonlyArray<{ id: string; selectedLabels: string[] }>): boolean {
   return answers.some(answer => answer.id === 'plan' && answer.selectedLabels.includes('Approve'))
 }
+
+/** Reject on Claude's plan card cancels the plan and leaves Plan mode (#5573); typed changes keep planning. */
+export function rejectsPlan(answers: ReadonlyArray<{ id: string; selectedLabels: string[] }>): boolean {
+  return answers.some(answer => answer.id === 'plan' && answer.selectedLabels.includes('Reject'))
+}
