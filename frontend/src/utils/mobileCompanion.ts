@@ -657,11 +657,36 @@ export interface CollectRecentlyFinishedInput {
   windowMs?: number
 }
 
+const GENERIC_AGENT_NAMES = new Set(['', 'agent', 'mac agent', 'chat', 'new chat'])
+
+/**
+ * Stable per-project chat-agent key used to collapse multiple finished sessions
+ * from the same agent (e.g. after New chat, scheduled runs, or relayed conversation
+ * rotation) so Recently finished only keeps the latest chat per agent (#5575).
+ */
+function recentlyFinishedAgentKey(opts: {
+  projectId?: string
+  projectName?: string
+  agentName?: string
+  tab?: ChatTab
+  sessionId: string
+}): string {
+  const normalizedName = (opts.agentName || '').trim().toLowerCase()
+  if (!GENERIC_AGENT_NAMES.has(normalizedName)) {
+    const projectKey = (opts.projectId || opts.projectName || '').trim().toLowerCase()
+    return `agent:${projectKey}::${normalizedName}`
+  }
+  const convKey = opts.tab?.metadata?.agentProfileConversationKey?.trim()
+  if (convKey) return `conv:${convKey}`
+  if (opts.tab?.tabId) return `tab:${opts.tab.tabId}`
+  return `session:${opts.sessionId}`
+}
+
 /**
  * Collects recently completed, failed, or stopped turns for the mobile Recently finished section.
  * Works across all projects by default (combining backend activeSessionsCache — including relayed
  * Mac turns — with any open non-archived writable tabs), strictly excluding running, waiting,
- * teammate, archived, and internal child sessions.
+ * teammate, archived, and internal child sessions, and keeping only the latest finished chat per agent.
  */
 export function collectRecentlyFinished(input: CollectRecentlyFinishedInput): RecentlyFinishedItem[] {
   const now = input.now ?? Date.now()
@@ -671,7 +696,60 @@ export function collectRecentlyFinished(input: CollectRecentlyFinishedInput): Re
     if (tab.sessionId) tabBySessionId.set(tab.sessionId, tab)
   }
 
-  const bySession = new Map<string, RecentlyFinishedItem>()
+  // Track agents that already have a live, waiting, or Needs-you session so an older
+  // finished session for the same agent does not leak into Recently finished (#5575).
+  const excludedAgentKeys = new Set<string>()
+  const markExcludedAgent = (opts: {
+    projectId?: string
+    projectName?: string
+    agentName?: string
+    tab?: ChatTab
+    sessionId: string
+  }) => {
+    const key = recentlyFinishedAgentKey(opts)
+    if (!key.startsWith('session:')) excludedAgentKeys.add(key)
+  }
+
+  for (const session of input.activeSessions) {
+    const sid = session.session_id
+    if (!sid) continue
+    if (
+      isInternalChildSession({
+        parentSessionId: session.parent_session_id,
+        sessionKind: session.session_kind,
+      })
+    ) {
+      continue
+    }
+    const tab = tabBySessionId.get(sid)
+    const isExcluded = Boolean(input.excludeSessionIds?.has(sid)) || isVisibleActivitySession(session, now) || Boolean(tab?.isStreaming)
+    if (!isExcluded) continue
+    const projectId = mobileSessionProjectId(session, tab)
+    const projectName = resolveProjectName(projectId, session, input.projectNamesById, input.currentProjectId, input.defaultProjectName)
+    markExcludedAgent({
+      projectId,
+      projectName,
+      agentName: tab?.name?.trim() || session.title?.trim(),
+      tab,
+      sessionId: sid,
+    })
+  }
+  for (const tab of Object.values(input.chatTabs)) {
+    const sid = tab.sessionId
+    if (!sid || isExcludedMobileTab(tab)) continue
+    if (!tab.isStreaming && !input.excludeSessionIds?.has(sid)) continue
+    const projectId = mobileTabProjectId(tab) || input.currentProjectId
+    const projectName = resolveProjectName(projectId, undefined, input.projectNamesById, input.currentProjectId, input.defaultProjectName)
+    markExcludedAgent({
+      projectId,
+      projectName,
+      agentName: tab.name?.trim(),
+      tab,
+      sessionId: sid,
+    })
+  }
+
+  const bySession = new Map<string, { item: RecentlyFinishedItem; agentKey: string }>()
 
   // 1. Backend session cache (covers all projects + Mac relay turns even when tabs aren't mounted).
   for (const session of input.activeSessions) {
@@ -697,23 +775,31 @@ export function collectRecentlyFinished(input: CollectRecentlyFinishedInput): Re
     const projectId = mobileSessionProjectId(session, tab)
     if (!matchesMobileScope(projectId, input.scope, input.currentProjectId)) continue
 
+    const projectName = resolveProjectName(projectId, session, input.projectNamesById, input.currentProjectId, input.defaultProjectName)
+    const agentName = tab?.name?.trim() || session.title?.trim() || 'Agent'
+    const agentKey = recentlyFinishedAgentKey({ projectId, projectName, agentName, tab, sessionId: sid })
+    if (excludedAgentKeys.has(agentKey)) continue
+
     const outcome = finishedStatusKind(session)
     const events = input.tabEvents[sid]
     const seenAt = input.seenFinishedAt?.[sid] || 0
     bySession.set(sid, {
-      id: `recent:${sid}`,
-      sessionId: sid,
-      tabId: tab?.tabId,
-      projectId,
-      projectName: resolveProjectName(projectId, session, input.projectNamesById, input.currentProjectId, input.defaultProjectName),
-      agentName: tab?.name?.trim() || session.title?.trim() || 'Agent',
-      cli: tabCliLabel(tab, session),
-      outcome,
-      finishedAtMs: doneAt,
-      summary: extractLatestAssistantSummary(events, session, outcome),
-      stepStat: extractLastStepStats(events, session),
-      unread: doneAt > seenAt,
-      session,
+      agentKey,
+      item: {
+        id: `recent:${sid}`,
+        sessionId: sid,
+        tabId: tab?.tabId,
+        projectId,
+        projectName,
+        agentName,
+        cli: tabCliLabel(tab, session),
+        outcome,
+        finishedAtMs: doneAt,
+        summary: extractLatestAssistantSummary(events, session, outcome),
+        stepStat: extractLastStepStats(events, session),
+        unread: doneAt > seenAt,
+        session,
+      },
     })
   }
 
@@ -742,25 +828,46 @@ export function collectRecentlyFinished(input: CollectRecentlyFinishedInput): Re
     const projectId = mobileTabProjectId(tab) || input.currentProjectId
     if (!matchesMobileScope(projectId, input.scope, input.currentProjectId)) continue
 
+    const projectName = resolveProjectName(projectId, undefined, input.projectNamesById, input.currentProjectId, input.defaultProjectName)
+    const agentName = tab.name?.trim() || 'Agent'
+    const agentKey = recentlyFinishedAgentKey({ projectId, projectName, agentName, tab, sessionId: sid })
+    if (excludedAgentKeys.has(agentKey)) continue
+
     const outcome: 'completed' | 'failed' =
       terminalEvent.type === 'conversation_error' || terminalEvent.type === 'agent_error' ? 'failed' : 'completed'
     const seenAt = input.seenFinishedAt?.[sid] || 0
 
     bySession.set(sid, {
-      id: `recent:${sid}`,
-      sessionId: sid,
-      tabId: tab.tabId,
-      projectId,
-      projectName: resolveProjectName(projectId, undefined, input.projectNamesById, input.currentProjectId, input.defaultProjectName),
-      agentName: tab.name?.trim() || 'Agent',
-      cli: tabCliLabel(tab, undefined),
-      outcome,
-      finishedAtMs: doneAt,
-      summary: extractLatestAssistantSummary(events, undefined, outcome),
-      stepStat: extractLastStepStats(events, undefined),
-      unread: doneAt > seenAt,
+      agentKey,
+      item: {
+        id: `recent:${sid}`,
+        sessionId: sid,
+        tabId: tab.tabId,
+        projectId,
+        projectName,
+        agentName,
+        cli: tabCliLabel(tab, undefined),
+        outcome,
+        finishedAtMs: doneAt,
+        summary: extractLatestAssistantSummary(events, undefined, outcome),
+        stepStat: extractLastStepStats(events, undefined),
+        unread: doneAt > seenAt,
+      },
     })
   }
 
-  return [...bySession.values()].sort((a, b) => b.finishedAtMs - a.finishedAtMs)
+  // Keep only the latest finished chat per chat agent within each project (#5575).
+  const byAgent = new Map<string, RecentlyFinishedItem>()
+  const sorted = [...bySession.values()].sort(
+    (a, b) =>
+      b.item.finishedAtMs - a.item.finishedAtMs ||
+      Number(Boolean(b.item.tabId)) - Number(Boolean(a.item.tabId)),
+  )
+  for (const entry of sorted) {
+    if (!byAgent.has(entry.agentKey)) {
+      byAgent.set(entry.agentKey, entry.item)
+    }
+  }
+
+  return [...byAgent.values()]
 }

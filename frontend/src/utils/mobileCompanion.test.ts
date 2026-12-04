@@ -424,6 +424,123 @@ describe('mobileCompanion utilities', () => {
     expect(currentOnly.map(i => i.sessionId)).toEqual(['paired-mac-proj-a.conv-1'])
   })
 
+  it('deduplicates Recently finished to keep only the latest chat per agent within each project (#5575)', () => {
+    const now = Date.parse('2026-12-04T09:00:00Z')
+    const oneMinAgo = new Date(now - 60_000).toISOString()
+    const tenMinsAgo = new Date(now - 10 * 60_000).toISOString()
+    const twoHoursAgo = new Date(now - 2 * 60 * 60_000).toISOString()
+
+    const sessions: ActiveSessionInfo[] = [
+      // Same chat agent ("Dev Agent") in proj-a with 3 finished sessions -> keep only newest
+      {
+        session_id: 'paired-mac-proj-a.conv-oldest',
+        crew_project_id: 'proj-a',
+        preset_name: 'Project Alpha',
+        title: 'Dev Agent',
+        status: 'completed',
+        display_status: 'idle',
+        last_activity: twoHoursAgo,
+        last_line: 'Oldest reply',
+        runtime_state: { phase: 'completed', completed_at: twoHoursAgo } as ActiveSessionInfo['runtime_state'],
+      } as ActiveSessionInfo,
+      {
+        session_id: 'paired-mac-proj-a.conv-latest',
+        crew_project_id: 'proj-a',
+        preset_name: 'Project Alpha',
+        title: 'Dev Agent',
+        status: 'completed',
+        display_status: 'idle',
+        last_activity: oneMinAgo,
+        last_line: 'Latest reply',
+        runtime_state: { phase: 'completed', completed_at: oneMinAgo } as ActiveSessionInfo['runtime_state'],
+      } as ActiveSessionInfo,
+      {
+        session_id: 'paired-mac-proj-a.conv-mid',
+        crew_project_id: 'proj-a',
+        preset_name: 'Project Alpha',
+        title: 'dev agent',
+        status: 'completed',
+        display_status: 'idle',
+        last_activity: tenMinsAgo,
+        last_line: 'Middle reply',
+        runtime_state: { phase: 'completed', completed_at: tenMinsAgo } as ActiveSessionInfo['runtime_state'],
+      } as ActiveSessionInfo,
+      // Same agent name in a DIFFERENT project -> must NOT be collapsed with proj-a
+      {
+        session_id: 'paired-mac-proj-b.conv-1',
+        crew_project_id: 'proj-b',
+        preset_name: 'Project Beta',
+        title: 'Dev Agent',
+        status: 'completed',
+        display_status: 'idle',
+        last_activity: tenMinsAgo,
+        last_line: 'Beta reply',
+        runtime_state: { phase: 'completed', completed_at: tenMinsAgo } as ActiveSessionInfo['runtime_state'],
+      } as ActiveSessionInfo,
+      // Agent whose newer session is currently running -> older finished session must be hidden
+      {
+        session_id: 'paired-mac-proj-a.busy-old',
+        crew_project_id: 'proj-a',
+        preset_name: 'Project Alpha',
+        title: 'Release Bot',
+        status: 'completed',
+        display_status: 'idle',
+        last_activity: tenMinsAgo,
+        last_line: 'Earlier release',
+        runtime_state: { phase: 'completed', completed_at: tenMinsAgo } as ActiveSessionInfo['runtime_state'],
+      } as ActiveSessionInfo,
+      {
+        session_id: 'paired-mac-proj-a.busy-now',
+        crew_project_id: 'proj-a',
+        preset_name: 'Project Alpha',
+        title: 'Release Bot',
+        status: 'running',
+        display_status: 'busy',
+        last_activity: oneMinAgo,
+        runtime_state: { phase: 'running' } as ActiveSessionInfo['runtime_state'],
+      } as ActiveSessionInfo,
+      // Generic unnamed sessions with distinct IDs -> stay separate
+      {
+        session_id: 'sess-anon-1',
+        crew_project_id: 'proj-a',
+        preset_name: 'Project Alpha',
+        title: 'Agent',
+        status: 'completed',
+        display_status: 'idle',
+        last_activity: twoHoursAgo,
+        runtime_state: { phase: 'completed', completed_at: twoHoursAgo } as ActiveSessionInfo['runtime_state'],
+      } as ActiveSessionInfo,
+      {
+        session_id: 'sess-anon-2',
+        crew_project_id: 'proj-a',
+        preset_name: 'Project Alpha',
+        title: 'Agent',
+        status: 'completed',
+        display_status: 'idle',
+        last_activity: tenMinsAgo,
+        runtime_state: { phase: 'completed', completed_at: tenMinsAgo } as ActiveSessionInfo['runtime_state'],
+      } as ActiveSessionInfo,
+    ]
+
+    const result = collectRecentlyFinished({
+      chatTabs: {},
+      tabEvents: {},
+      activeSessions: sessions,
+      scope: 'all',
+      currentProjectId: 'proj-a',
+      defaultProjectName: 'Project Alpha',
+      now,
+    })
+
+    expect(result.map(i => i.sessionId)).toEqual([
+      'paired-mac-proj-a.conv-latest',
+      'paired-mac-proj-b.conv-1',
+      'sess-anon-2',
+      'sess-anon-1',
+    ])
+    expect(result[0].summary).toBe('Latest reply')
+  })
+
   it('extracts user message and formatted AI response (stripping next blocks and transport wrappers) for Needs-you cards', () => {
     const events: PollingEvent[] = [
       {
