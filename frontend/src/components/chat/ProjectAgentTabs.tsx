@@ -195,6 +195,7 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, canonicalT
   const sidebarAction = useSidebarProjectAction(state => state.request)
   useEffect(() => {
     if (!sidebarAction || surface !== 'work' || sidebarAction.projectId !== placeProject || !projectActionReady || opening ||
+      (sidebarAction.action !== 'new' && sidebarAction.action !== 'chat' && sidebarAction.action !== 'skills') ||
       (sidebarAction.action === 'chat' && checkingLocalImport)) return
     if (!takeSidebarProjectAction(sidebarAction)) return
     if (sidebarAction.action === 'new' && sideChatsHere) setAddMode('choose')

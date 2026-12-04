@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { ArrowDown, ArrowUp, BookOpen, Check, Import, Layers, ListPlus, MoreHorizontal, Plus, Pin, PinOff, Trash2 } from 'lucide-react'
+import { ArrowDown, ArrowUp, BookOpen, Check, Import, Layers, ListPlus, MoreHorizontal, Plus, Pin, PinOff, Settings, Trash2 } from 'lucide-react'
 import { TID } from '../../testids'
 
 export interface SectionMenuOption {
@@ -9,7 +9,7 @@ export interface SectionMenuOption {
 }
 
 /** Reorders personal navigation shortcuts, never the Crew or its agents. */
-export function PinnedCrewOrderMenu({ projectId, name, pinned, onTogglePin, onMoveUp, onMoveDown, onNewAgent, onImportLocalChat, onDiscoverSkills, onRemoveOnlineCopy, sections, currentSectionId, onMoveToSection, onCreateSectionForProject }: { projectId?: string; name: string; pinned?: boolean; onTogglePin?: () => void; onMoveUp?: () => void; onMoveDown?: () => void; onNewAgent?: () => void; onImportLocalChat?: () => void; onDiscoverSkills?: () => void; onRemoveOnlineCopy?: () => void; sections?: readonly SectionMenuOption[]; currentSectionId?: string | null; onMoveToSection?: (sectionId: string | null) => void; onCreateSectionForProject?: () => void }) {
+export function PinnedCrewOrderMenu({ projectId, name, pinned, onTogglePin, onMoveUp, onMoveDown, onNewAgent, onImportLocalChat, onDiscoverSkills, onSettings, onDeleteProject, onRemoveOnlineCopy, sections, currentSectionId, onMoveToSection, onCreateSectionForProject }: { projectId?: string; name: string; pinned?: boolean; onTogglePin?: () => void; onMoveUp?: () => void; onMoveDown?: () => void; onNewAgent?: () => void; onImportLocalChat?: () => void; onDiscoverSkills?: () => void; onSettings?: () => void; onDeleteProject?: () => void; onRemoveOnlineCopy?: () => void; sections?: readonly SectionMenuOption[]; currentSectionId?: string | null; onMoveToSection?: (sectionId: string | null) => void; onCreateSectionForProject?: () => void }) {
   const trigger = useRef<HTMLButtonElement>(null)
   const panel = useRef<HTMLDivElement>(null)
   const [position, setPosition] = useState<{ top: number; left: number } | null>(null)
@@ -64,6 +64,7 @@ export function PinnedCrewOrderMenu({ projectId, name, pinned, onTogglePin, onMo
       {onImportLocalChat && <button type="button" onClick={() => { close(); onImportLocalChat() }} className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-left text-xs hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"><Import aria-hidden="true" className="h-3.5 w-3.5" />Import local chat…</button>}
       {onDiscoverSkills && <button type="button" onClick={() => { close(); onDiscoverSkills() }} className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-left text-xs hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"><BookOpen aria-hidden="true" className="h-3.5 w-3.5" />Discover &amp; import skills…</button>}
       {onTogglePin && <button type="button" onClick={() => { onTogglePin(); close() }} className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-left text-xs hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring">{pinned ? <PinOff aria-hidden="true" className="h-3.5 w-3.5" /> : <Pin aria-hidden="true" className="h-3.5 w-3.5" />}{pinned ? 'Unpin project' : 'Pin project'}</button>}
+      {onSettings && <button type="button" onClick={() => { close(); onSettings() }} className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-left text-xs hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"><Settings aria-hidden="true" className="h-3.5 w-3.5" />Settings</button>}
       {hasSectionActions && <>
         <div className="my-1 border-t border-border" />
         <p className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">Move to section</p>
@@ -90,6 +91,10 @@ export function PinnedCrewOrderMenu({ projectId, name, pinned, onTogglePin, onMo
       {(onMoveUp || onMoveDown) && <>
       <button type="button" disabled={!onMoveUp} onClick={() => { onMoveUp?.(); close() }} className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-left text-xs hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-40"><ArrowUp aria-hidden="true" className="h-3.5 w-3.5" />Move up</button>
       <button type="button" disabled={!onMoveDown} onClick={() => { onMoveDown?.(); close() }} className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-left text-xs hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-40"><ArrowDown aria-hidden="true" className="h-3.5 w-3.5" />Move down</button>
+      </>}
+      {onDeleteProject && <>
+        <div className="my-1 border-t border-border" />
+        <button type="button" onClick={() => { close(); onDeleteProject() }} className="flex w-full items-center gap-2 rounded-md px-2 py-2 text-left text-xs text-destructive hover:bg-destructive/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"><Trash2 aria-hidden="true" className="h-3.5 w-3.5" />Delete project…</button>
       </>}
     </div>, document.body)}
   </>

@@ -97,6 +97,7 @@ import { updateProductProjectDeveloperTools, updateProductProjectNativeAgentTool
 import type { DeveloperToolsMode } from '../../services/api-types'
 import { notifyDeveloperToolsChanged } from '../../services/workspaceGit'
 import { useDeveloperTools } from './useDeveloperTools'
+import { takeSidebarProjectAction, useSidebarProjectAction } from './sidebarProjectActions'
 import { type RunsOnSelection } from './RunsOnPicker'
 import { rememberRunsOn } from './runsOnMemory'
 import { useWorkspaceUIControl, type WorkspaceUIControlAdapter } from '../../platform/ui-control/useWorkspaceUIControl'
@@ -1752,6 +1753,51 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
     window.addEventListener('agentworks:open-crew-folder', open)
     return () => window.removeEventListener('agentworks:open-crew-folder', open)
   }, [selected?.id, isShared, selectWorkspaceView])
+  const openProjectSettings = useCallback(() => {
+    if (!selected || isShared || !isWorkWorkspaceViewEnabled('identity', workspacePanels)) {
+      useChatStore.getState().addToast('Settings isn’t available in this project.', 'error')
+      return
+    }
+    window.dispatchEvent(new Event('close-app-sidebar'))
+    setCreateOpen(false)
+    setWorkspaceViewTarget('identity', 'general')
+    setPanelOpen(true)
+    selectWorkspaceView('identity')
+  }, [selected, isShared, workspacePanels, setPanelOpen, selectWorkspaceView])
+  const openProjectDeleteDialog = useCallback(() => {
+    if (!selected || isShared || selected.shared || !product.hasIdentity) {
+      useChatStore.getState().addToast('Only the project owner can delete this project.', 'error')
+      return
+    }
+    window.dispatchEvent(new Event('close-app-sidebar'))
+    setCreateOpen(false)
+    setDeleteCandidate(selected)
+  }, [selected, isShared, product.hasIdentity])
+  const sidebarProjectAction = useSidebarProjectAction(state => state.request)
+  useEffect(() => {
+    if (!sidebarProjectAction || product.profileId !== 'work' || sidebarProjectAction.projectId !== selected?.id) return
+    if (sidebarProjectAction.action !== 'settings' && sidebarProjectAction.action !== 'delete') return
+    if (!takeSidebarProjectAction(sidebarProjectAction)) return
+    if (sidebarProjectAction.action === 'settings') openProjectSettings()
+    else openProjectDeleteDialog()
+  }, [sidebarProjectAction, product.profileId, selected?.id, openProjectSettings, openProjectDeleteDialog])
+  useEffect(() => {
+    if (product.profileId !== 'work') return
+    const onSettings = (event: Event) => {
+      if ((event as CustomEvent<{ projectId?: string }>).detail?.projectId !== selected?.id) return
+      openProjectSettings()
+    }
+    const onDelete = (event: Event) => {
+      if ((event as CustomEvent<{ projectId?: string }>).detail?.projectId !== selected?.id) return
+      openProjectDeleteDialog()
+    }
+    window.addEventListener('crew-project-settings', onSettings)
+    window.addEventListener('crew-project-delete', onDelete)
+    return () => {
+      window.removeEventListener('crew-project-settings', onSettings)
+      window.removeEventListener('crew-project-delete', onDelete)
+    }
+  }, [product.profileId, selected?.id, openProjectSettings, openProjectDeleteDialog])
   useEffect(() => {
     if (!pendingWorkView) return
     if (pendingWorkView === 'triggers' || pendingWorkView === 'conditions') {

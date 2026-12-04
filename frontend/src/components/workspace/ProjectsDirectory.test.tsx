@@ -45,7 +45,7 @@ vi.mock('../chat/AgentCard', () => ({
 vi.mock('./WorkspaceTopToolbar', () => ({ WorkspaceTopToolbar: ({ children }: { children: React.ReactNode }) => <header>{children}</header> }))
 vi.mock('./SidebarServerGroup', () => ({
   openSidebarProject: f.open,
-  SidebarProjectRow: ({ name, onNewAgent }: { name: string; onNewAgent?: () => void }) => <div>{name}{onNewAgent && <button onClick={onNewAgent}>Add agent in {name}</button>}</div>,
+  SidebarProjectRow: ({ name, onNewAgent, onSettings, onDeleteProject }: { name: string; onNewAgent?: () => void; onSettings?: () => void; onDeleteProject?: () => void }) => <div>{name}{onNewAgent && <button onClick={onNewAgent}>Add agent in {name}</button>}{onSettings && <button onClick={onSettings}>Settings for {name}</button>}{onDeleteProject && <button onClick={onDeleteProject}>Delete {name}</button>}</div>,
 }))
 vi.mock('../../products/work/teamApi', () => ({
   useTeamTab: () => null, teamSideChats: async () => [],
@@ -169,6 +169,12 @@ it('opens Projects from the sidebar and keeps browsing, pins and recent shortcut
     await click('Add agent in Beta', side())
     expect(window.location.pathname).toBe('/projects/b')
     expect(useSidebarProjectAction.getState().request).toMatchObject({ projectId: 'b', action: 'new' })
+    f.open.mockImplementationOnce((_kind: string, id: string) => openAppProduct({ surface: 'work', id }))
+    await click('Settings for Beta', side())
+    expect(useSidebarProjectAction.getState().request).toMatchObject({ projectId: 'b', action: 'settings' })
+    f.open.mockImplementationOnce((_kind: string, id: string) => openAppProduct({ surface: 'work', id }))
+    await click('Delete Beta', side())
+    expect(useSidebarProjectAction.getState().request).toMatchObject({ projectId: 'b', action: 'delete' })
     await act(async () => openAppProduct({ surface: 'work', id: 'a' }))
     expect(useSidebarProjectAction.getState().request).toBeNull()
   } finally {

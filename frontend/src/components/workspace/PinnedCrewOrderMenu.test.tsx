@@ -25,3 +25,23 @@ it('positions a short project menu by its actual height and keeps pin inside it'
     expect(document.querySelector('[role="dialog"][aria-label="Actions for Example"]')).toBeNull()
   } finally { await act(async () => root.unmount()); host.remove(); rect.mockRestore() }
 })
+
+it('renders Settings and Delete project actions and closes the menu when clicked', async () => {
+  const host = document.createElement('div'), root = createRoot(host)
+  const onSettings = vi.fn(), onDeleteProject = vi.fn()
+  document.body.append(host)
+  try {
+    await act(async () => root.render(<PinnedCrewOrderMenu name="Example" onSettings={onSettings} onDeleteProject={onDeleteProject} />))
+    await act(async () => host.querySelector('button')!.click())
+    const menu = document.querySelector<HTMLElement>('[role="dialog"][aria-label="Actions for Example"]')!
+    await act(async () => [...menu.querySelectorAll('button')].find(button => button.textContent === 'Settings')!.click())
+    expect(onSettings).toHaveBeenCalledOnce()
+    expect(document.querySelector('[role="dialog"][aria-label="Actions for Example"]')).toBeNull()
+
+    await act(async () => host.querySelector('button')!.click())
+    const reopened = document.querySelector<HTMLElement>('[role="dialog"][aria-label="Actions for Example"]')!
+    await act(async () => [...reopened.querySelectorAll('button')].find(button => button.textContent === 'Delete project…')!.click())
+    expect(onDeleteProject).toHaveBeenCalledOnce()
+    expect(document.querySelector('[role="dialog"][aria-label="Actions for Example"]')).toBeNull()
+  } finally { await act(async () => root.unmount()); host.remove() }
+})
