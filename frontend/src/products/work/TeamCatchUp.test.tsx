@@ -21,7 +21,7 @@ vi.mock('../../stores/useChatStore', () => ({
   useChatStore: { getState: () => ({ addToast: vi.fn() }) },
 }))
 
-import { formatCatchUpRunWindow, TeamCatchUpModal } from './TeamCatchUp'
+import { formatCatchUpRunWindow, shouldAutoOpenCatchUpPicker, TeamCatchUpModal } from './TeamCatchUp'
 import type { TeamCatchUpRun, TeamCatchUpView } from './teamApi'
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
@@ -93,7 +93,7 @@ describe('TeamCatchUp live date/time and stale-run reopen (#5568)', () => {
       expect(teamCatchUpGetMock).toHaveBeenCalledWith({ project: 'proj-1' }, false, expect.any(AbortSignal))
       expect(teamCatchUpPostMock).not.toHaveBeenCalled()
       expect(host.textContent).toContain('3 teammate agents worked since your last catch-up')
-      expect(host.textContent).toContain('Last summary')
+      expect(host.textContent).toContain('Previous summary')
       expect(host.textContent).not.toContain('Old catch-up body')
     } finally {
       await act(async () => root.unmount())
@@ -101,9 +101,34 @@ describe('TeamCatchUp live date/time and stale-run reopen (#5568)', () => {
     }
   })
 
-  it('shows an unread finished summary even when newer work exists and acknowledges it (#5304)', async () => {
-    const unread = makeView({ new_agents_count: 2, run: makeRun({ mark_moved: false, summary: 'Unread summary body' }) })
-    const acked = makeView({ new_agents_count: 2, run: makeRun({ mark_moved: true, summary: 'Unread summary body' }) })
+  it('opens the New picker for a stale (>24h) seen summary even with 0 new work, and keeps a fresh (<24h) one (#5695)', () => {
+    const now = new Date('2026-12-04T12:00:00Z')
+    const stale = makeView({
+      generated_at: now.toISOString(),
+      new_agents_count: 0,
+      run: makeRun({ mark_moved: true, completed_at: '2026-12-02T03:22:07Z' }),
+    })
+    expect(shouldAutoOpenCatchUpPicker(stale, now)).toBe(true)
+
+    const fresh = makeView({
+      generated_at: now.toISOString(),
+      new_agents_count: 0,
+      run: makeRun({ mark_moved: true, completed_at: '2026-12-04T10:30:00Z' }),
+    })
+    expect(shouldAutoOpenCatchUpPicker(fresh, now)).toBe(false)
+  })
+
+  it('shows a fresh unread finished summary even when newer work exists and acknowledges it (#5304)', async () => {
+    const unread = makeView({
+      generated_at: '2026-12-04T12:00:00Z',
+      new_agents_count: 2,
+      run: makeRun({ mark_moved: false, completed_at: '2026-12-04T11:30:00Z', summary: 'Unread summary body' }),
+    })
+    const acked = makeView({
+      generated_at: '2026-12-04T12:00:00Z',
+      new_agents_count: 2,
+      run: makeRun({ mark_moved: true, completed_at: '2026-12-04T11:30:00Z', summary: 'Unread summary body' }),
+    })
     teamCatchUpGetMock.mockResolvedValue(unread)
     teamCatchUpPostMock.mockResolvedValue(acked)
     const onMarkMoved = vi.fn()

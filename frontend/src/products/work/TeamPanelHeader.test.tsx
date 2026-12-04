@@ -42,12 +42,11 @@ it('keeps a many-person Team header bounded to three avatars and counts, with fu
   await act(async()=>root.render(<TeamPanelHeader view={onlineView} onPersonSelect={select}/>))
   await act(async()=>host.querySelector<HTMLButtonElement>('[aria-label="Show Server Ops\'s agents"]')!.click());expect(select).toHaveBeenLastCalledWith('project:proj-1')
   // Catch me up is just the star (owner, 1 Dec): the count of teammate agents since the last mark is only in the tooltip.
-  const catchUpClick=vi.fn(),expandClick=vi.fn()
-  await act(async()=>root.render(<TeamPanelHeader view={{...view,catch_up:{new_agents:4}}} onCatchUp={catchUpClick} onExpand={expandClick}/>))
+  const catchUpClick=vi.fn()
+  await act(async()=>root.render(<TeamPanelHeader view={{...view,catch_up:{new_agents:4}}} onCatchUp={catchUpClick}/>))
   const badgeBtn=host.querySelector<HTMLButtonElement>('[aria-label="Catch me up"]')!
   expect(badgeBtn.textContent).toBe('');expect(badgeBtn.title).toContain('4')
   await act(async()=>badgeBtn.click());expect(catchUpClick).toHaveBeenCalledOnce()
-  await act(async()=>host.querySelector<HTMLButtonElement>('[aria-label="Open Team Hub"]')!.click());expect(expandClick).toHaveBeenCalledOnce()
   await act(async()=>root.render(<TeamPanelHeader fallback="Team off"/>))
   expect(host.textContent).toBe('Team off');expect(host.querySelector('[role="img"]')).toBeNull()
  } finally {await act(async()=>root.unmount())}
