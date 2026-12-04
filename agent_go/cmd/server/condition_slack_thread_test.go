@@ -243,25 +243,52 @@ func TestSlackWaitReplyRole(t *testing.T) {
 	byID := slackWaitTestThread(time.Now().Add(time.Hour))
 	byID.ChannelID = "U0PERSON01"
 	person := slackMsg{Name: "Teammate One", UID: "U0TEAM001"}
+	mention := func(text string) []string {
+		return slackAddressed(channel, "U0OWNER01", []slackMsg{{UID: "U0OWNER01", TS: channel.SentTS, Text: text}})
+	}
 	cases := []struct {
-		name   string
-		thread *conditiontrigger.SlackThread
-		sent   string
-		msg    slackMsg
-		want   string
+		name      string
+		thread    *conditiontrigger.SlackThread
+		addressed []string
+		msg       slackMsg
+		want      string
 	}{
-		{"owner", channel, "hi", slackMsg{Name: "Owner Person", UID: "U0OWNER01"}, "you"},
-		{"bot", dm, "hi", slackMsg{Name: "Deploy Bot", UID: "B0DEPLOY1"}, "bot"},
-		{"dm", dm, "hi", person, "recipient"},
-		{"dm by user id", byID, "hi", person, "recipient"},
-		{"channel mention by id", channel, "<@U0TEAM001> can you check?", person, "recipient"},
-		{"channel mention by name", channel, "@teammate one can you check?", person, "recipient"},
-		{"channel bystander", channel, "<@U0TEAM002> can you check?", person, "other"},
+		{"owner", channel, nil, slackMsg{Name: "Owner Person", UID: "U0OWNER01"}, "you"},
+		{"bot", dm, nil, slackMsg{Name: "Deploy Bot", UID: "B0DEPLOY1"}, "bot"},
+		{"dm", dm, nil, person, "recipient"},
+		{"dm by user id", byID, nil, person, "recipient"},
+		{"channel mention", channel, mention("<@U0TEAM001|Teammate One> can you check?"), person, "recipient"},
+		{"channel bystander", channel, mention("<@U0TEAM002> can you check?"), person, "other"},
 	}
 	for _, c := range cases {
-		if got := slackReplyRole(c.thread, "U0OWNER01", c.sent, c.msg); got != c.want {
+		if got := slackReplyRole(c.thread, "U0OWNER01", c.addressed, c.msg); got != c.want {
 			t.Errorf("%s: role = %s, want %s", c.name, got, c.want)
 		}
+	}
+
+	// A reply in someone's thread: its author is a recipient, and stays one on later checks, whose reads start
+	// after the sent message (the live case: the reporter counted as other).
+	reply := slackWaitTestThread(time.Now().Add(time.Hour))
+	reply.ThreadTS, reply.SentTS = "1796284443.679519", "1796284500.000001"
+	first := []slackMsg{
+		{Name: "Teammate One", UID: "U0TEAM001", TS: reply.ThreadTS, Text: "the app can't write files"},
+		{Name: "Owner Person", UID: "U0OWNER01", TS: reply.SentTS, Text: "<@U0TEAM001> please try this"},
+	}
+	res, err := slackWaitPoll("cond-1", "rev", reply, nil, first, time.Now())
+	if err != nil || len(res.Out.Events) != 0 {
+		t.Fatalf("first check: %+v %v", res, err)
+	}
+	later := []slackMsg{
+		{Name: "Teammate One", UID: "U0TEAM001", TS: "1796284600.000001", Text: "updating the app"},
+		{Name: "Teammate Two", UID: "U0TEAM002", TS: "1796284700.000001", Text: "same here"},
+	}
+	res, err = slackWaitPoll("cond-1", "rev", reply, res.Out.State, later, time.Now())
+	if err != nil || len(res.Out.Events) != 1 {
+		t.Fatalf("later check: %+v %v", res, err)
+	}
+	replies := res.Out.Events[0].Payload["replies"].([]map[string]interface{})
+	if replies[0]["role"] != "recipient" || replies[1]["role"] != "other" {
+		t.Fatalf("roles = %v / %v", replies[0]["role"], replies[1]["role"])
 	}
 	// The rule the chat follows names the roles when it may answer itself.
 	channel.AutoReply = true
