@@ -74,7 +74,7 @@ func TestSlackWaitDeliversAllRepliesButTheChatsOwnSendsOnce(t *testing.T) {
 	}
 	payload := res.Out.Events[0].Payload
 	replies := payload["replies"].([]map[string]interface{})
-	if replies[0]["from"] != "Teammate One" || replies[0]["from_you"] != nil || payload["kind"] != "slack_replies" || !strings.Contains(fmt.Sprint(payload["stop_with"]), "automations action=update scope=watcher id=cond-1 expected_revision=rev-cond-1") {
+	if replies[0]["from"] != "Teammate One" || replies[0]["role"] != "other" || replies[0]["user_id"] != "U0TEAM001" || payload["kind"] != "slack_replies" || !strings.Contains(fmt.Sprint(payload["stop_with"]), "automations action=update scope=watcher id=cond-1 expected_revision=rev-cond-1") {
 		t.Fatalf("payload = %+v", payload)
 	}
 	// #5660: off by default the chat only suggests a reply; on, it may answer in the thread itself.
@@ -86,8 +86,8 @@ func TestSlackWaitDeliversAllRepliesButTheChatsOwnSendsOnce(t *testing.T) {
 		t.Fatalf("auto reply on: %s", rule)
 	}
 	thread.AutoReply = false
-	if replies[1]["from_you"] != true || replies[2]["bot"] != true {
-		t.Fatalf("owner and bot replies must be marked: %+v", replies)
+	if replies[1]["role"] != "you" || replies[2]["role"] != "bot" || res.Roles["other"] != 1 || res.Roles["you"] != 1 || res.Roles["bot"] != 1 {
+		t.Fatalf("owner and bot replies must be marked: %+v roles=%v", replies, res.Roles)
 	}
 	if !strings.HasPrefix(fmt.Sprint(replies[0]["link"]), "https://example.slack.com/archives/C0CHAN0001/p1796284800000100?thread_ts=") {
 		t.Fatalf("reply link = %v", replies[0]["link"])
@@ -232,5 +232,40 @@ func TestSlackWaitDirectMessageSentToUserID(t *testing.T) {
 	thread.ChannelID = "C0CHAN0001"
 	if _, _, err := slackWaitReadReplies(thread, slackWaitState{}, read); err == nil || !strings.Contains(err.Error(), "not a channel ID") {
 		t.Fatalf("a refused read must fail, got %v", err)
+	}
+}
+
+// Owner, 4 Dec: each reply says who wrote it relative to the sent message, so the chat judges what to share.
+func TestSlackWaitReplyRole(t *testing.T) {
+	channel := slackWaitTestThread(time.Now().Add(time.Hour))
+	dm := slackWaitTestThread(time.Now().Add(time.Hour))
+	dm.ChannelID = "D0DIRECT01"
+	byID := slackWaitTestThread(time.Now().Add(time.Hour))
+	byID.ChannelID = "U0PERSON01"
+	person := slackMsg{Name: "Teammate One", UID: "U0TEAM001"}
+	cases := []struct {
+		name   string
+		thread *conditiontrigger.SlackThread
+		sent   string
+		msg    slackMsg
+		want   string
+	}{
+		{"owner", channel, "hi", slackMsg{Name: "Owner Person", UID: "U0OWNER01"}, "you"},
+		{"bot", dm, "hi", slackMsg{Name: "Deploy Bot", UID: "B0DEPLOY1"}, "bot"},
+		{"dm", dm, "hi", person, "recipient"},
+		{"dm by user id", byID, "hi", person, "recipient"},
+		{"channel mention by id", channel, "<@U0TEAM001> can you check?", person, "recipient"},
+		{"channel mention by name", channel, "@teammate one can you check?", person, "recipient"},
+		{"channel bystander", channel, "<@U0TEAM002> can you check?", person, "other"},
+	}
+	for _, c := range cases {
+		if got := slackReplyRole(c.thread, "U0OWNER01", c.sent, c.msg); got != c.want {
+			t.Errorf("%s: role = %s, want %s", c.name, got, c.want)
+		}
+	}
+	// The rule the chat follows names the roles when it may answer itself.
+	channel.AutoReply = true
+	if rule := slackWaitReplyRule(channel); !strings.Contains(rule, "other (someone else in the channel") {
+		t.Fatalf("rule must explain roles: %s", rule)
 	}
 }
