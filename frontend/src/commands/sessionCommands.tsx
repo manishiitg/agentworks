@@ -1,4 +1,4 @@
-import { Gauge, GitFork, Layers, MessageCircleQuestion, Sparkles } from 'lucide-react'
+import { Gauge, GitFork, Layers, ListChecks, MessageCircleQuestion, Sparkles } from 'lucide-react'
 import { forkChatTab } from '../utils/forkChatTab'
 import { askBtw, btwUnavailableReason, showBtwHistory } from '../utils/btwSideQuestion'
 import { openLimitsPanel } from '../utils/chatLimitsPanel'
@@ -49,6 +49,18 @@ export const sessionCommands: CommandDefinition[] = [{
     // /btw alone lists earlier side questions and leaves "/btw " in the box to type the next one.
     showBtwHistory(ctx.activeTabId)
     ctx.setInputText('/btw ')
+  },
+}, {
+  // Plan first (#5584): listed only where the chat's program has plan mode. "/plan <task>" never reaches here; it is
+  // sent as a plan turn by the composer. "/plan" alone turns Plan on for the next message, like the Mode menu.
+  command: 'plan',
+  description: 'Plan first: the agent plans and changes nothing until you approve',
+  icon: <ListChecks className="h-4 w-4" />,
+  modes: ['multi-agent'],
+  source: 'builtin',
+  execute: ctx => {
+    ctx.setTabConfig(ctx.activeTabId, { planMode: true, planAwaitingStart: false, goalMode: false })
+    ctx.addToast('Plan is on: describe what to plan. Nothing changes until you approve.', 'info')
   },
 }, {
   // Independent second-model review on a fresh hidden copy of this chat (secondOpinionReview.ts).

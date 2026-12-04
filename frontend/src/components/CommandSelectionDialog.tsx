@@ -41,7 +41,7 @@ export const CommandSelectionDialog: React.FC<CommandSelectionDialogProps> = ({
   onCreateCommand,
   onEditCommand,
   onDeleteCommand, inputRef, listId, onActiveOptionChange,
-  nativeGoalSupported = false, standalone = false, onSearchQueryChange, triggerRef, commands, skillCommands = EMPTY_SKILL_COMMANDS
+  nativeGoalSupported = false, nativePlanSupported = false, standalone = false, onSearchQueryChange, triggerRef, commands, skillCommands = EMPTY_SKILL_COMMANDS
 }) => {
   const [selectedIndex, setSelectedIndex] = useState(0)
   const revision = useSyncExternalStore(subscribeCommands, getCommandRevision)
@@ -64,7 +64,7 @@ export const CommandSelectionDialog: React.FC<CommandSelectionDialogProps> = ({
 
   // Filter commands based on search query and current mode
   const filteredCommands = useMemo(() => {
-    const allCommands = getComposerCommands({ commands, nativeGoalSupported, agentProfileId, modeCategory, workshopMode, canWriteWorkflow })
+    const allCommands = getComposerCommands({ commands, nativeGoalSupported, nativePlanSupported, agentProfileId, modeCategory, workshopMode, canWriteWorkflow })
 
     if (!searchQuery.trim()) {
       return [...allCommands, ...skillCommands]
@@ -94,7 +94,7 @@ export const CommandSelectionDialog: React.FC<CommandSelectionDialogProps> = ({
     })
 
     return [...filtered, ...skillCommands]
-  }, [nativeGoalSupported, agentProfileId, searchQuery, modeCategory, workshopMode, canWriteWorkflow, revision, commands, skillCommands])
+  }, [nativeGoalSupported, nativePlanSupported, agentProfileId, searchQuery, modeCategory, workshopMode, canWriteWorkflow, revision, commands, skillCommands])
 
   useEffect(() => { setSelectedIndex(0) }, [searchQuery, isOpen, filteredCommands])
   useEffect(() => {
