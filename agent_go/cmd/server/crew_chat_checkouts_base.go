@@ -91,6 +91,10 @@ func checkoutBaseState(ctx context.Context, dir string, repo workspaceGitRepo) (
 	}
 	baseRef, baseSHA := workspaceGitDefaultBase(ctx, dir, repo.Branch, nil)
 	if baseRef == "" {
+		if repo.Branch == "main" || repo.Branch == "master" {
+			// No remote: the default-base search skips the branch itself, so main finds nothing.
+			return nil, "on_base"
+		}
 		return nil, "no_base"
 	}
 	if strings.TrimPrefix(baseRef, "origin/") == repo.Branch {
