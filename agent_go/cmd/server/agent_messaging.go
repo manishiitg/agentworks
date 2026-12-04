@@ -839,7 +839,8 @@ func (api *StreamingAPI) sendAgentMessage(ctx context.Context, userID string, ca
 		m.ReplyStatus = "in_progress"
 		m.TaskReplyTo = ""
 	}
-	if dest.External && dest.Hosted == nil || quietAgentAttachedMessage(m, namedMessageAgent{}) && workerSendKind(ctx) == "" {
+	answersWorker := workerQuestionOpenFor(*c, side)
+	if dest.External && dest.Hosted == nil || quietAgentAttachedMessage(m, namedMessageAgent{}) && workerSendKind(ctx) == "" && !answersWorker {
 
 		m.Delivery = "stored"
 	}
@@ -879,7 +880,7 @@ func (api *StreamingAPI) sendAgentMessage(ctx context.Context, userID string, ca
 	if err != nil {
 		return nil, err
 	}
-	log.Printf("[AGENT_MESSAGE] kind=%s action=queued thread=%s message=%s sender=%s recipient=%s outcome=%s", m.MessageType, c.ID, m.ID, c.Endpoints[side].ID, dest.ID, m.Delivery)
+	log.Printf("[AGENT_MESSAGE] kind=%s action=queued thread=%s message=%s sender=%s recipient=%s outcome=%s worker_question=%t answers_worker=%t", m.MessageType, c.ID, m.ID, c.Endpoints[side].ID, dest.ID, m.Delivery, m.WorkerQuestion, answersWorker)
 	if m.MessageType == "request" && m.Kind == "" {
 		logAgentTask(*c, m, "", "open", agentMessage{})
 	} else if answered.ID != "" {
@@ -1112,37 +1113,52 @@ func (api *StreamingAPI) resumeAgentMessages() {
 }
 
 func pendingInternalAgentMessage(c agentConversation) bool {
+	return pendingInternalAgentMessageTo(c, 0) || pendingInternalAgentMessageTo(c, 1)
+}
+
+// pendingInternalAgentMessageTo: a message waiting for delivery to side to of the conversation.
+func pendingInternalAgentMessageTo(c agentConversation, to int) bool {
 	for _, m := range c.Messages {
-		if m.Delivery == "pending" && !agentMessagePendingExpired(m, time.Now().UTC()) && (!c.Endpoints[1-m.From].External || c.Endpoints[1-m.From].Hosted != nil) {
+		if 1-m.From == to && m.Delivery == "pending" && !agentMessagePendingExpired(m, time.Now().UTC()) && (!c.Endpoints[to].External || c.Endpoints[to].Hosted != nil) {
 			return true
 		}
 	}
 	return false
 }
+
+// kickAgentMessages delivers a conversation's pending messages, one loop per direction: a delivery that waits for
+// one side's turn to end must not hold the other side's messages (a worker's question to a busy parent held the
+// parent's answer back from the worker, #5592). Each direction keeps its own order.
 func (api *StreamingAPI) kickAgentMessages(id string) {
 	if api == nil {
 		return
 	}
-	if _, loaded := agentMessageWorkers.LoadOrStore(id, true); loaded {
+	api.kickAgentMessagesTo(id, 0)
+	api.kickAgentMessagesTo(id, 1)
+}
+
+func (api *StreamingAPI) kickAgentMessagesTo(id string, to int) {
+	workerKey := fmt.Sprintf("%s|%d", id, to)
+	if _, loaded := agentMessageWorkers.LoadOrStore(workerKey, true); loaded {
 		return
 	}
 	go func() {
 		followPending := true
 		defer func() {
 			agentMessageMu.Lock()
-			agentMessageWorkers.Delete(id)
+			agentMessageWorkers.Delete(workerKey)
 			s, err := readAgentMessageStore(context.Background())
 			pending := false
 			if err == nil {
 				for _, c := range s.Conversations {
 					if c.ID == id {
-						pending = pendingInternalAgentMessage(c)
+						pending = pendingInternalAgentMessageTo(c, to)
 					}
 				}
 			}
 			agentMessageMu.Unlock()
 			if pending && followPending {
-				api.kickAgentMessages(id)
+				api.kickAgentMessagesTo(id, to)
 			}
 		}()
 		// How often each message found its receiver busy, for the delivery timing line (PLAT-746).
@@ -1158,7 +1174,7 @@ func (api *StreamingAPI) kickAgentMessages(id string) {
 				for _, c := range s.Conversations {
 					if c.ID == id {
 						for _, m := range c.Messages {
-							if m.Delivery == "pending" && !agentMessagePendingExpired(m, time.Now().UTC()) && (!c.Endpoints[1-m.From].External || c.Endpoints[1-m.From].Hosted != nil) {
+							if 1-m.From == to && m.Delivery == "pending" && !agentMessagePendingExpired(m, time.Now().UTC()) && (!c.Endpoints[to].External || c.Endpoints[to].Hosted != nil) {
 								conv = c
 								msg = m
 								has = true
