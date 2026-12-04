@@ -25,7 +25,7 @@ func providerAccountsToolDefinition(add func(string, string, bool, bool, map[str
 		"status: run the account's free sign-in check now (verify=true also sends one small model request; managers only). "+
 		"sign_in: start the sign-in; returns a link (and code) for the person to approve in their browser. "+
 		"sign_out: sign the account's program out; the account stays. remove: delete one of your own accounts. "+
-		"add_on_server (Mac app): add one of your accounts on this Mac to your accounts on a connected server; a key is copied, a browser login needs one sign-in there (the returned link). "+
+		"add_on_server (Mac app): add one of your accounts on this Mac to your accounts on a connected server; a key is copied, a browser login needs one sign-in there (the returned link). Pass auth_method=\"cli_login\" to add a browser-login account even when a local API key is set. "+
 		"move_to_server (Mac app, Codex browser login): move the login to your server so the Mac and your online agents share one login. "+
 		"promote_to_company (admin only): promote your own personal server login to the server's company account (global:<provider>) so it can be shared with chosen people or everyone. "+
 		"share: set who may use an account (your own personal account, including a personal server login, or a company account if you are an admin) and optionally pause/resume it. "+
@@ -35,7 +35,8 @@ func providerAccountsToolDefinition(add func(string, string, bool, bool, map[str
 		"Use account_id from list and user IDs from targets.", true, false, map[string]any{
 		"action":     map[string]any{"type": "string", "enum": []any{"list", "targets", "status", "sign_in", "sign_out", "remove", "add_on_server", "move_to_server", "share", "promote_to_company", "set_models", "set_limits", "usage"}},
 		"account_id": externalString("Account id from list; required except for list, targets, usage, and overall per-person set_limits."),
-		"server":     externalString("Connected server id or name from list (servers). On Mac: destination for add_on_server/move_to_server, or target server for list/targets/share/promote_to_company/set_models/set_limits/usage/status/sign_in/sign_out/remove."),
+		"server":      externalString("Connected server id or name from list (servers). On Mac: destination for add_on_server/move_to_server, or target server for list/targets/share/promote_to_company/set_models/set_limits/usage/status/sign_in/sign_out/remove."),
+		"auth_method": map[string]any{"type": "string", "enum": []any{"cli_login"}, "description": "add_on_server: pass \"cli_login\" to add a browser-login account on the server even when a local API key is set."},
 		"verify":     map[string]any{"type": "boolean", "description": "status: also send one small model request to prove the login works."},
 		"access":     map[string]any{"type": "string", "enum": []any{"private", "people", "all"}, "description": "share: private (only you on personal accounts, admins only on company accounts), people (chosen users), or all (everyone, company accounts only)."},
 		"users":      map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "share: user IDs from targets when access is people."},
@@ -141,7 +142,11 @@ func (api *StreamingAPI) externalProviderAccountsCall(w http.ResponseWriter, r *
 			status, body = api.providerAccountsForward(r, http.MethodPost, path+"/move-to-server", vars, map[string]string{"server": server}, api.handleMoveLoginToServer)
 			break
 		}
-		status, body = api.providerAccountsForward(r, http.MethodPost, "/api/desktop-connections/"+url.PathEscape(server)+"/provider-accounts", nil, map[string]string{"account_id": id}, func(w http.ResponseWriter, r *http.Request) {
+		payload := map[string]string{"account_id": id}
+		if authMethod := strings.TrimSpace(externalArg(args, "auth_method")); authMethod != "" {
+			payload["auth_method"] = authMethod
+		}
+		status, body = api.providerAccountsForward(r, http.MethodPost, "/api/desktop-connections/"+url.PathEscape(server)+"/provider-accounts", nil, payload, func(w http.ResponseWriter, r *http.Request) {
 			api.copyProviderAccountToServer(w, r, server)
 		})
 	default:

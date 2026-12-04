@@ -77,6 +77,24 @@ func localAccountForServer(records []storedProviderConnection, stored *StoredPro
 	return desktopAccountToCopy{}, fmt.Errorf("Account not found.")
 }
 
+// applyAddOnServerAuthMethod applies an optional auth_method override for add_on_server. Passing "cli_login"
+// creates a browser-login account on the server without copying a local API key.
+func applyAddOnServerAuthMethod(account desktopAccountToCopy, authMethod string) (desktopAccountToCopy, error) {
+	switch strings.TrimSpace(authMethod) {
+	case "":
+		return account, nil
+	case "cli_login":
+		if !providerSupportsPrivateCLILogin(account.Provider) {
+			return desktopAccountToCopy{}, fmt.Errorf("Browser sign-in is unavailable for %s.", providerAccountProductName(account.Provider))
+		}
+		account.AuthMethod = "cli_login"
+		account.Credential = ""
+		return account, nil
+	default:
+		return desktopAccountToCopy{}, fmt.Errorf("Unsupported auth_method. Pass \"cli_login\" to add as a browser login, or omit it.")
+	}
+}
+
 // remoteOwnAccounts lists the caller's own accounts on the connected server (metadata only, never values).
 func remoteOwnAccounts(r *http.Request, c desktopConnection) ([]providerAccountView, int, error) {
 	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, c.Server+"/api/provider-connections", nil)
@@ -246,7 +264,8 @@ func (api *StreamingAPI) copyProviderAccountToServer(w http.ResponseWriter, r *h
 		return
 	}
 	var input struct {
-		AccountID string `json:"account_id"`
+		AccountID  string `json:"account_id"`
+		AuthMethod string `json:"auth_method,omitempty"`
 	}
 	if json.NewDecoder(io.LimitReader(r.Body, 8192)).Decode(&input) != nil || strings.TrimSpace(input.AccountID) == "" {
 		http.Error(w, `{"error":"Choose an account."}`, 400)
@@ -259,6 +278,11 @@ func (api *StreamingAPI) copyProviderAccountToServer(w http.ResponseWriter, r *h
 	}
 	stored, _ := LoadProviderKeys(r.Context())
 	account, err := localAccountForServer(records, stored, owner, input.AccountID, currentUserIsAdmin(r))
+	if err != nil {
+		desktopJSONError(w, 400, err.Error())
+		return
+	}
+	account, err = applyAddOnServerAuthMethod(account, input.AuthMethod)
 	if err != nil {
 		desktopJSONError(w, 400, err.Error())
 		return
@@ -291,7 +315,14 @@ func (api *StreamingAPI) copyProviderAccountToServer(w http.ResponseWriter, r *h
 		desktopJSONError(w, 401, "Sign in to this server again, then retry.")
 		return
 	}
-	if view := remoteMatch(own, account); view != nil {
+	view := remoteMatch(own, account)
+	if view != nil && strings.TrimSpace(input.AuthMethod) == "cli_login" && view.AuthMethod != "cli_login" {
+		// The server already has an API-key account with the default name; keep it and use a distinct name for the
+		// requested browser-login account (still idempotent on repeat calls).
+		account.Name = providerAccountProductName(account.Provider) + " (browser login)"
+		view = remoteMatch(own, account)
+	}
+	if view != nil {
 		// Added before but not signed in there yet: the person still has to sign in, so say that, not "exists".
 		if view.Configured != nil && !*view.Configured {
 			desktopJSON(w, map[string]string{"status": "sign_in", "account_id": view.ID, "server_url": signIn(view.ID)})
