@@ -131,7 +131,7 @@ export function TeamTab({ projectId, goOnline, onBack, agents }: { projectId: st
   const [noTeam, setNoTeam] = useState(false) // Cancel on the first step: nothing is saved, the normal tab shows until it is reopened
   const [starting, setStarting] = useState(false) // the Team switch was flipped on a Mac project not yet online
   // The way back to the workspace: beside the tabs, or above the People card before Mac online (owner, 18 Nov).
-  const back = onBack && <button type="button" aria-label="Back to workspace" title="Back (Esc)" onClick={onBack} className="grid w-8 shrink-0 place-items-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:w-10"><ArrowLeft aria-hidden="true" className="h-4 w-4" /></button>
+  const back = onBack && <button type="button" aria-label="Back to workspace" title="Back (Esc)" onClick={onBack} className="grid h-8 w-8 shrink-0 place-items-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:w-10"><ArrowLeft aria-hidden="true" className="h-4 w-4" /></button>
   // The Mac app's own Crew before Mac online pairs it: the Team is off, and turning it on turns Mac online on too.
   if (state.unbound) return <div className="space-y-3">{back && <div className="flex h-8">{back}</div>}
     {goOnline && starting
@@ -161,11 +161,10 @@ export function TeamTab({ projectId, goOnline, onBack, agents }: { projectId: st
   if (team.on) wentOnline.delete(projectId)
   if (view.new_team && !noTeam) return <TeamWizard target={target} onNo={() => setNoTeam(true)} offset={settling ? 1 : 0} />
   return <div className="space-y-3">
-    {notice && <p role="alert" className="flex items-start gap-2 rounded-lg border border-destructive/40 px-3 py-2 text-xs text-destructive"><span className="min-w-0 flex-1">{notice}</span><button type="button" aria-label="Dismiss" onClick={() => setNotice('')} className="shrink-0 hover:text-foreground"><X className="h-3.5 w-3.5" /></button></p>}
-    {/* The tabs as on every side panel page (YourComputerPanel): one segmented row, a small back arrow beside it. */}
-    {team.on && <div className="flex items-stretch gap-2">
+    {/* Pinned flat underline tab bar (#5570): stays fixed at the top while scrolling long Team lists. */}
+    {team.on && <div className="sticky top-0 z-20 -mx-4 -mt-4 flex items-center gap-1 border-b border-border bg-background/95 px-3 backdrop-blur-sm">
       {back}
-      <div role="tablist" aria-label="Team" className={`grid min-w-0 flex-1 grid-cols-5 gap-1 rounded-xl border border-border bg-muted/30 p-1 text-sm`}>
+      <div role="tablist" aria-label="Team" className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto">
         {tabs.map(tab => <button key={tab} type="button" role="tab"
           id={`${tabId}-${tab}`} aria-controls={`${tabId}-${tab}-panel`} aria-selected={selected === tab}
           tabIndex={selected === tab ? 0 : -1}
@@ -177,12 +176,12 @@ export function TeamTab({ projectId, goOnline, onBack, agents }: { projectId: st
             setSection({ project: projectId, tab: next })
             document.getElementById(`${tabId}-${next}`)?.focus()
           }}
-          className={`min-w-0 rounded-lg px-1 text-xs py-2 text-center ${selected === tab ? 'bg-background text-foreground shadow-sm ring-1 ring-border' : 'text-muted-foreground hover:bg-muted'}`}>
-          <span className="block font-semibold">{({ people: 'People', agents: 'Agents', decisions: 'Decisions', sync: 'Sync', setups: 'Kit' })[tab]}{tab==='setups'&&setups.data&&<span className="ml-1 text-[10px] font-normal text-muted-foreground">{setups.data.to_do}</span>}</span>
-
+          className={`relative shrink-0 px-2.5 py-2.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${selected === tab ? 'text-foreground after:absolute after:inset-x-2 after:bottom-0 after:h-0.5 after:rounded-full after:bg-foreground' : 'text-muted-foreground hover:text-foreground'}`}>
+          <span className="inline-flex items-center whitespace-nowrap">{({ people: 'People', agents: 'Agents', decisions: 'Decisions', sync: 'Sync', setups: 'Kit' })[tab]}{tab==='setups'&&setups.data&&<span className="ml-1 text-[10px] font-normal text-muted-foreground">{setups.data.to_do}</span>}</span>
         </button>)}
       </div>
     </div>}
+    {notice && <p role="alert" className="flex items-start gap-2 rounded-lg border border-destructive/40 px-3 py-2 text-xs text-destructive"><span className="min-w-0 flex-1">{notice}</span><button type="button" aria-label="Dismiss" onClick={() => setNotice('')} className="shrink-0 hover:text-foreground"><X className="h-3.5 w-3.5" /></button></p>}
     <div role={team.on ? 'tabpanel' : undefined} id={`${tabId}-${selected}-panel`} aria-labelledby={team.on ? `${tabId}-${selected}` : undefined} tabIndex={0} className="space-y-3">
       {selected === 'setups' && (setups.error?<p role="alert" className="text-sm text-destructive">{setups.error}</p>:<TeamKit key={`${captureChatIdentity()}:${target.connection||''}:${target.project}`} target={target} projectId={projectId} list={setups.data} refreshKey={setups.version} folder={team.folder.folders?.find(item=>!item.file)?.path}/>)}
       {selected === 'people' && <><PeopleCard view={view} target={target} projectId={projectId} />{view.can_leave && <LeaveTeam target={target} confirm={view.leave_confirm} />}</>}
