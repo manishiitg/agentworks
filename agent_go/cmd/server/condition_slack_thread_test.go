@@ -58,27 +58,34 @@ func TestSlackWaitParsesThreadAndChannelText(t *testing.T) {
 	}
 }
 
-func TestSlackWaitSkipsOwnAndBotRepliesAndDeliversOnce(t *testing.T) {
+// Owner, 4 Dec (#5652): every reply reaches the chat, the owner's and bots' marked; only a message a chat sent
+// itself is left out, so a chat's own follow-up never wakes it.
+func TestSlackWaitDeliversAllRepliesButTheChatsOwnSendsOnce(t *testing.T) {
 	thread := slackWaitTestThread(time.Now().Add(time.Hour))
 	msgs := parseSlackMessages(slackWaitThreadText)
+	msgs = append(msgs, slackMsg{Name: "Owner Person", UID: "U0OWNER01", TS: "1796284980.000400", Text: "follow-up the chat sent"})
+	noteSlackChatSent("1796284980.000400", time.Now())
 	res, err := slackWaitPoll("cond-1", thread, nil, msgs, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.Delivered != 1 || res.SkippedOwn != 1 || res.SkippedBot != 1 || res.Out.Done || len(res.Out.Events) != 1 {
+	if res.Delivered != 3 || res.SkippedSent != 1 || res.Out.Done || len(res.Out.Events) != 1 {
 		t.Fatalf("result = %+v", res)
 	}
 	payload := res.Out.Events[0].Payload
 	replies := payload["replies"].([]map[string]interface{})
-	if replies[0]["from"] != "Teammate One" || payload["kind"] != "slack_replies" || !strings.Contains(fmt.Sprint(payload["stop_with"]), "cond-1") {
+	if replies[0]["from"] != "Teammate One" || replies[0]["from_you"] != nil || payload["kind"] != "slack_replies" || !strings.Contains(fmt.Sprint(payload["stop_with"]), "cond-1") {
 		t.Fatalf("payload = %+v", payload)
+	}
+	if replies[1]["from_you"] != true || replies[2]["bot"] != true {
+		t.Fatalf("owner and bot replies must be marked: %+v", replies)
 	}
 	if !strings.HasPrefix(fmt.Sprint(replies[0]["link"]), "https://example.slack.com/archives/C0CHAN0001/p1796284800000100?thread_ts=") {
 		t.Fatalf("reply link = %v", replies[0]["link"])
 	}
 	// The next check sees the same thread: nothing new reaches the chat.
 	again, err := slackWaitPoll("cond-1", thread, res.Out.State, msgs, time.Now())
-	if err != nil || len(again.Out.Events) != 0 || again.SkippedOwn != 0 {
+	if err != nil || len(again.Out.Events) != 0 || again.SkippedSent != 0 {
 		t.Fatalf("second check = %+v err=%v", again, err)
 	}
 }
