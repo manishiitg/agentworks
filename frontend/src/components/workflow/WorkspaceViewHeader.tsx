@@ -112,13 +112,28 @@ export function WorkspaceViewHeader({
   const controls = <div className="flex max-w-full flex-wrap items-center justify-end gap-1.5">{tabExtra}{actions}</div>
   const contentControls = <>{below}{tabs && <WorkspaceViewTabs value={tabs.value} onChange={tabs.onChange} options={tabs.options} ariaLabel={tabs.ariaLabel} inset={!bare} />}</>
 
-  // Portals retain each view's state and callbacks. Only its heading/actions
-  // move; search, filters and tabs remain content below the one fixed header.
-  if (!local && slots?.heading && slots.actions) return <>
-    {createPortal(heading, slots.heading)}
-    {createPortal(controls, slots.actions)}
-    {(below || tabs) && <div className={`shrink-0 border-b border-border px-3 py-2 ${className}`}>{contentControls}</div>}
-  </>
+  // Portals retain each view's state and callbacks. In hosted right panels,
+  // tabs or a plain title sit directly on the single borderless h-10 header row
+  // beside the left back arrow, without a 32px icon tile or stacked tab bar.
+  if (!local && slots?.heading && slots.actions) {
+    const hostedHeading = tabs
+      ? <WorkspaceViewTabs value={tabs.value} onChange={tabs.onChange} options={tabs.options} ariaLabel={tabs.ariaLabel} compact />
+      : !hideHeader
+        ? <div data-workspace-panel-title className="min-w-0">
+            <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
+              <h2 className="truncate text-sm font-semibold">{title}</h2>
+              {context}
+            </div>
+            {hasSubtitle && <div className="truncate text-xs text-muted-foreground">{subtitle}</div>}
+          </div>
+        : null
+    const hasControls = Boolean(tabExtra || actions)
+    return <>
+      {hostedHeading && createPortal(hostedHeading, slots.heading)}
+      {hasControls && createPortal(controls, slots.actions)}
+      {below && <div className={`shrink-0 px-3 py-1.5 ${className}`}>{below}</div>}
+    </>
+  }
 
   // Dialogs, full-screen tools and embedded views without an outer header keep
   // the same compact header locally.
@@ -131,5 +146,5 @@ export function WorkspaceViewHeader({
     {contentControls}
   </>
   if (bare) return <>{body}</>
-  return <header className={`${sticky ? 'sticky top-0 z-10 bg-background/95 backdrop-blur' : 'shrink-0'} border-b border-border px-3 py-2 ${className}`}>{body}</header>
+  return <header className={`${sticky ? 'sticky top-0 z-10 bg-background/95 backdrop-blur' : 'shrink-0'} px-3 py-2 ${className}`}>{body}</header>
 }

@@ -15,6 +15,8 @@ export interface WorkspaceViewTabsProps {
   ariaLabel: string
   /** An enclosing header already supplies the shared page gutter. */
   inset?: boolean
+  /** Single-row right-panel header tabs (matches Team and Code pane tabs). */
+  compact?: boolean
 }
 
 /**
@@ -29,7 +31,35 @@ export function WorkspaceViewTabs({
   options,
   ariaLabel,
   inset = false,
+  compact = false,
 }: WorkspaceViewTabsProps) {
+  if (compact) {
+    return (
+      <div className="flex min-w-0 max-w-full items-center gap-0.5 overflow-x-auto overscroll-x-contain" role="tablist" aria-label={ariaLabel}>
+        {options.map(option => {
+          const selected = option.value === value
+          return (
+            <button
+              key={option.value}
+              type="button"
+              role="tab"
+              aria-selected={selected}
+              title={option.label}
+              onClick={() => onChange(option.value)}
+              className={`relative inline-flex shrink-0 items-center px-2.5 py-2.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${
+                selected
+                  ? 'text-foreground after:absolute after:inset-x-2 after:bottom-0 after:h-0.5 after:rounded-full after:bg-foreground'
+                  : 'text-muted-foreground hover:text-foreground'
+              }`}
+            >
+              <span className="whitespace-nowrap">{option.label}</span>
+              {option.count !== undefined && <span className="ml-1 text-[10px] font-normal text-muted-foreground">{option.count}</span>}
+            </button>
+          )
+        })}
+      </div>
+    )
+  }
   return (
     <div className="flex min-w-0 max-w-full items-center gap-1 overflow-x-auto overscroll-x-contain" role="tablist" aria-label={ariaLabel}>
       {options.map(option => {

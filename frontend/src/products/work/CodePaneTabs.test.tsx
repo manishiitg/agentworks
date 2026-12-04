@@ -55,12 +55,19 @@ it('maps the file search shortcuts on Mac and other computers', () => {
   expect(fileSearchShortcut(key('KeyP'))).toBeNull()
 })
 
-it('renders optional expand width toggle beside close button', () => {
+it('places the back button on the left before tabs and keeps expand/menu controls on the right', () => {
   const onToggleExpand = vi.fn()
   const onClose = vi.fn()
   const host = document.createElement('div'); document.body.append(host)
   const root = createRoot(host)
   act(() => root.render(<CodePaneTabs active="changes" showTerminal expanded={false} onToggleExpand={onToggleExpand} onSelect={() => {}} onClose={onClose} />))
+  const backBtn = host.querySelector('button[aria-label="Back to the project menu"]') as HTMLButtonElement
+  const tablist = host.querySelector('[role="tablist"]') as HTMLElement
+  expect(backBtn).toBeTruthy()
+  expect(backBtn.compareDocumentPosition(tablist) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  expect(host.querySelector('button[aria-label="Close"]')).toBeNull()
+  act(() => backBtn.click())
+  expect(onClose).toHaveBeenCalledTimes(1)
   const expandBtn = host.querySelector('button[aria-label="Expand code pane"]') as HTMLButtonElement
   expect(expandBtn).toBeTruthy()
   expect(expandBtn.getAttribute('aria-pressed')).toBe('false')
