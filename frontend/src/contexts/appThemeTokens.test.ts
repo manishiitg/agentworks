@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { readFileSync } from 'node:fs'
 import { expect, it } from 'vitest'
 import { actionForeground, appearanceTokens, applyAppearanceTokens } from './appThemeTokens'
 import { defaultAppearance } from '../stores/appearanceTheme'
@@ -134,4 +135,12 @@ it('projects responsive chat styles and density without leaving the previous the
   cleanup()
   expect(document.adoptedStyleSheets).toEqual(before)
   expect(appearanceControlCSS(defaultAppearance(),'dark')).toBe('')
+})
+
+// #5658: sticky right-panel headers keep their bg-background surface under backdrop themes so scrolled content never bleeds behind them.
+it('excludes sticky headers from backdrop .bg-background transparency override', () => {
+  const materialsCss = readFileSync(new URL('../components/appearance/appearanceMaterials.css', import.meta.url), 'utf8')
+  const backdropRule = materialsCss.split('\n').find(line => line.includes('[data-app-main] :is(.bg-background'))
+  expect(backdropRule).toBeDefined()
+  expect(backdropRule).toContain(':not(:where(.sticky,')
 })

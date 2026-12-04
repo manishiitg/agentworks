@@ -165,8 +165,9 @@ or sits under text. Put decorations and motion you want seen in the bottom right
 corner, below the menu: for example `right:26px; bottom:4px`, about 120px
 tall at most. Check it with the right-hand menu both open and closed: open,
 the art sits below the menu beside the composer; closed, the composer reaches
-the corner and covers it. Don't shrink the composer to make room; no hook says
-whether the menu is open.
+the corner and covers it. Don't shrink the composer to make room; use
+`html[data-right-panel-open="true"]` / `"false"` to shift or hide corner art
+when the right panel opens or closes.
 
 **Words behind the chat read as content.** A stamp saying "APPROVED" behind an
 agent's to-do card looks like a real approval. Show lettered art only on empty
