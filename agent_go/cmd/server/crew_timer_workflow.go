@@ -37,6 +37,12 @@ func crewTimerWorkflowContext(ctx context.Context, crewRoot, crewID, owner strin
 	if strings.HasPrefix(timer.ChatKey, crewID+codeChatSideMarker) {
 		chat = strings.TrimPrefix(timer.ChatKey, crewID+codeChatSideMarker)
 	}
+	// A timer whose agent was removed runs in its own chat, as the removal preview says (#4046);
+	// checking the removed tab here failed every run instead.
+	if chat != "" && !projectChatExists(ctx, owner, "work", crewID, timer.ChatKey) {
+		scheduleLogf("[CREW_TIMER_WORKFLOW] event=own_chat project=%s schedule=%s workflow=%s reason=agent_removed chat=%s", crewID, timer.ID, timer.WorkflowID, chat)
+		chat = ""
+	}
 	sctx := buildScheduleContext(binding.Root, manifest, WorkflowSchedule{ID: timer.ID, Name: timer.Name, Enabled: timer.Enabled,
 		InputPreset: timer.InputPreset, Inputs: timer.Inputs, RouteSelections: timer.RouteSelections, ChatID: chat, Mode: "workshop", WorkshopMode: "run",
 		KeepAwake: timer.KeepAwake, KeepAwakeOnBattery: timer.KeepAwakeOnBattery})

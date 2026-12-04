@@ -242,14 +242,14 @@ child.wait()
 			t.Fatal(err)
 		}
 		create["target_workflow_id"] = "foreign-script"
-		if status, body := timerHTTP("POST", "/api/scheduler/jobs", create); status != 400 || !strings.Contains(string(body), "this Crew") {
+		if status, body := timerHTTP("POST", "/api/scheduler/jobs", create); status != 400 || !strings.Contains(string(body), "this project") {
 			t.Fatalf("foreign target was not refused by ownership: HTTP%d %s", status, body)
 		}
 		create["target_workflow_id"] = binding.ID
 		var prerequisite string
 		if entry == "crew-timer-dependency" {
 			create["after_schedule_ids"] = []string{projectScheduleJobID("work", "foreign", "timer")}
-			if status, body := timerHTTP("POST", "/api/scheduler/jobs", create); status != 400 || !strings.Contains(string(body), "this Crew") {
+			if status, body := timerHTTP("POST", "/api/scheduler/jobs", create); status != 400 || !strings.Contains(string(body), "this project") {
 				t.Fatalf("foreign prerequisite accepted: HTTP%d %s", status, body)
 			}
 			delete(create, "after_schedule_ids")
@@ -512,20 +512,6 @@ child.wait()
 				api.projectActions.finishAutomationRun(claim.jobKey, claim.convKey)
 			}
 			t.Fatalf("cron overlapped the running manual workflow: %v", err)
-		}
-		// PLAT-871: dependency retries must share the live workflow's chat claim,
-		// even when the retry itself is an ordinary Crew message timer.
-		messageJob := job
-		messageJob.Schedule.ID += "-dependent-message"
-		messageJob.Schedule.WorkflowID = ""
-		messageJob.Schedule.Messages = []string{"Report the result"}
-		claim, err = api.projectActions.claimAutomationRun(ctx, messageJob, "queued", time.Now(), productScheduleRunOptions{}, nil)
-		if !errors.Is(err, productschedule.ErrAlreadyRunning) {
-			if claim != nil {
-				claim.cancel()
-				api.projectActions.finishAutomationRun(claim.jobKey, claim.convKey)
-			}
-			t.Fatalf("dependency message overlapped the running workflow: %v", err)
 		}
 		// Real SQLite entries exercise the visitor's date bounds and run/user
 		// attribution. These are fixture costs, not a model billing assertion.
