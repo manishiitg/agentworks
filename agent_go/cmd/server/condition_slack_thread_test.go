@@ -82,7 +82,7 @@ func TestSlackWaitDeliversAllRepliesButTheChatsOwnSendsOnce(t *testing.T) {
 		t.Fatalf("auto reply off by default: %v / %v", payload["auto_reply"], payload["reply_on_slack"])
 	}
 	thread.AutoReply = true
-	if rule := slackWaitReplyRule(thread); !strings.HasPrefix(rule, "On:") || !strings.Contains(rule, "thread_ts") {
+	if rule := slackWaitReplyRule(thread); !strings.HasPrefix(rule, "On:") || !strings.Contains(rule, "thread_ts") || !strings.Contains(rule, "slack_add_reaction") {
 		t.Fatalf("auto reply on: %s", rule)
 	}
 	thread.AutoReply = false

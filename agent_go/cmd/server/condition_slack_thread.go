@@ -265,14 +265,17 @@ func slackWaitReplyRule(t *conditiontrigger.SlackThread) string {
 	if t.ThreadTS == t.SentTS && (strings.HasPrefix(t.ChannelID, "D") || strings.HasPrefix(t.ChannelID, "G")) {
 		where = "send to channel_id in the same direct message"
 	}
-	return "On: the person allowed you to answer on Slack yourself, as them, without asking first. You decide whether to reply: " +
-		"answer when the reply asks something or the task needs a response, skip thanks and acknowledgements. " +
+	// Owner, 4 Dec: a reaction is often the right answer, e.g. to "updating the app now" (#5673).
+	return "On: the person allowed you to answer on Slack yourself, as them, without asking first. You decide how to answer each reply: " +
+		"a text reply when it asks something or the task needs a response; just an emoji reaction when a reply only needs " +
+		"acknowledging (a status update, \"done\", \"will try\": eyes for seen, +1 for ok, white_check_mark for done) with " +
+		"slack_add_reaction on channel_id and that reply's ts; nothing for thanks or chatter. " +
 		"Before sending, weigh sensitivity and privacy against the original message and the task: share only what that message " +
 		"or the person already meant this recipient to see. Each reply's role says who wrote it: recipient (who the message " +
 		"was for), other (someone else in the channel: answer only what is fine for everyone there and leave anything " +
 		"specific to the person), you or bot (do not answer these). Never send secrets, credentials, or other people's private or " +
 		"financial details they were not already part of. When unsure, do not send: tell the person and suggest the reply. " +
-		"To reply, use slack_send_message (" + where + "), short and factual, then tell the person in one line what you sent."
+		"To reply, use slack_send_message (" + where + "), short and factual, then tell the person in one line what you sent or reacted."
 }
 
 // slackChatSent holds the times of Slack messages chats sent (Slack ts -> when), so a wait never hands a chat its
