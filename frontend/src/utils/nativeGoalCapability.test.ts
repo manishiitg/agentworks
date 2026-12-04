@@ -9,3 +9,9 @@ it('offers goal only when the selected chat program has server-reported support 
   // Adding native support is a server change, not a frontend program-name list.
   expect(supportsNativeGoal({ ...programs, second: true }, 'second')).toBe(true)
 })
+// #5584: /plan is listed only where the chat's program has plan mode.
+it('offers plan only when the chat program supports plan mode', () => {
+  const commands = [{ command: 'plan' }, { command: 'compact' }]
+  expect(visibleNativeGoalCommands(commands, false, true)).toEqual(commands)
+  expect(visibleNativeGoalCommands(commands, true, false)).toEqual([{ command: 'compact' }])
+})

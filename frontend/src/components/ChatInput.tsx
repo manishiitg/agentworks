@@ -2091,6 +2091,9 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
     const withoutSlash = trimmedQuery.slice(1).trim()
     if (!withoutSlash) return false
     if (withoutSlash.split(/\s+/)[0] === 'goal' && !nativeGoalSupported) return false
+    // "/plan <task>" is a message: routeSubmit sends the task as a plan turn. "/plan" alone runs the command (Plan on);
+    // where the program has no plan mode it goes as typed and the server answers.
+    if (withoutSlash.split(/\s+/)[0] === 'plan' && (!nativePlanSupported || /\s\S/.test(withoutSlash))) return false
 
     const resolved = resolveSlashCommandInput(withoutSlash, name => slashCommands
       ? slashCommands.find(c => c.command === name)
@@ -2132,7 +2135,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
     clearInputState()
     cmd.execute(ctx)
     return true
-  }, [activeTabId, addToast, applyWorkflowCommandRequirements, buildCommandContext, clearInputState, getCommandValidationError, commandModeCategory, commandWorkflowPath, getEffectiveWorkflowModes, canWriteCommandWorkflow, useProductCommandCatalog, slashCommands, nativeGoalSupported, requestedSkillId])
+  }, [activeTabId, addToast, applyWorkflowCommandRequirements, buildCommandContext, clearInputState, getCommandValidationError, commandModeCategory, commandWorkflowPath, getEffectiveWorkflowModes, canWriteCommandWorkflow, useProductCommandCatalog, slashCommands, nativeGoalSupported, nativePlanSupported, requestedSkillId])
 
   const getSubmitBlockReason = useCallback((): string | null => {
     if (!hasComposerContent) return null
@@ -2179,6 +2182,9 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
       return false
     }
     if (composerTriggerRef.current?.kind === '#') closeComposerPickers()
+    // "/plan <task>" plans that task, the same as picking Plan in the Mode menu (#5584).
+    const planCommand = nativePlanSupported && !pick ? query.trim().match(/^\/plan\s+(\S[\s\S]*)$/) : null
+    if (planCommand) { query = planCommand[1].trim(); pick = 'plan' }
     // A next-steps answer can start a plan or a goal for this one message (pick), as if picked in the Mode menu.
     const sendPlan = planOn || pick === 'plan'
     const sendGoal = !sendPlan && (goalOn || pick === 'goal')
@@ -2292,7 +2298,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
     const reason = getSubmitBlockReason()
     if (reason) addToast(reason, 'info')
     return false
-  }, [routeLiveInputToCLI, tabSessionId, hasSubmitTarget, activeTabId, inputText, onSubmit, clearInputState, closeComposerPickers, setTabConfig, getSubmitBlockReason, addToast, canSubmitImmediately, isUploadingFiles, pendingNativeChoice, typedAnswer, chatFileContext, pendingComposerAttachments, requestedSkillId, planOn, goalOn])
+  }, [routeLiveInputToCLI, tabSessionId, hasSubmitTarget, activeTabId, inputText, onSubmit, clearInputState, closeComposerPickers, setTabConfig, getSubmitBlockReason, addToast, canSubmitImmediately, isUploadingFiles, pendingNativeChoice, typedAnswer, chatFileContext, pendingComposerAttachments, requestedSkillId, planOn, goalOn, nativePlanSupported])
 
   useEffect(() => {
     if (lastSubmittedPromptRef.current && lastSubmittedPromptRef.current.tabId !== activeTabId) {
@@ -3161,6 +3167,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
     canWriteWorkflow: canWriteCommandWorkflow,
     agentProfileId: activeTab?.metadata?.agentProfileId,
     nativeGoalSupported,
+    nativePlanSupported,
     commands: slashCommands,
   }
   const commandPreview = productCommandsAvailable ? {
