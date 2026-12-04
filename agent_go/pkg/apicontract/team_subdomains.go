@@ -324,6 +324,50 @@ type TeamKnowledgeFile struct {
 	Content    string `json:"content,omitempty"`
 }
 
+type TeamDigestLink struct {
+	Label string `json:"label"`
+	URL   string `json:"url"`
+}
+
+type TeamDigestAttentionItem struct {
+	Badge string           `json:"badge,omitempty"`
+	Text  string           `json:"text"`
+	Agent string           `json:"agent,omitempty"`
+	Links []TeamDigestLink `json:"links,omitempty"`
+}
+
+type TeamDigestHighlightItem struct {
+	Title  string           `json:"title"`
+	Detail string           `json:"detail,omitempty"`
+	Agent  string           `json:"agent,omitempty"`
+	Links  []TeamDigestLink `json:"links,omitempty"`
+}
+
+type TeamDigestPersonItem struct {
+	Status string           `json:"status,omitempty" jsonschema:"enum=done,enum=in_progress,enum=blocked,enum=note"`
+	Text   string           `json:"text"`
+	Agent  string           `json:"agent,omitempty"`
+	Links  []TeamDigestLink `json:"links,omitempty"`
+}
+
+type TeamDigestPersonSection struct {
+	Name  string                 `json:"name"`
+	Items []TeamDigestPersonItem `json:"items"`
+}
+
+type TeamDigestBriefing struct {
+	NeedsAttention []TeamDigestAttentionItem `json:"needs_attention,omitempty"`
+	Highlights     []TeamDigestHighlightItem `json:"highlights,omitempty"`
+	People         []TeamDigestPersonSection `json:"people,omitempty"`
+	DecisionsAdded int                       `json:"decisions_added,omitempty"`
+	FactsAdded     int                       `json:"facts_added,omitempty"`
+}
+
+type TeamDecisionPreview struct {
+	Title  string `json:"title"`
+	Detail string `json:"detail,omitempty"`
+}
+
 type TeamDigestView struct {
 	ProjectID        string                     `json:"project_id"`
 	TeamName         string                     `json:"team_name"`
@@ -334,11 +378,13 @@ type TeamDigestView struct {
 	SelectedDate     string                     `json:"selected_date,omitempty"`
 	DigestPath       string                     `json:"digest_path,omitempty"`
 	DigestContent    string                     `json:"digest_content,omitempty"`
+	DigestBriefing   *TeamDigestBriefing        `json:"digest_briefing,omitempty"`
 	AvailableDates   []TeamDigestEntry          `json:"available_dates"`
 	DecisionsPath    string                     `json:"decisions_path"`
 	DecisionsContent string                     `json:"decisions_content,omitempty"`
 	DecisionsBytes   int                        `json:"decisions_bytes"`
 	DecisionsHash    string                     `json:"decisions_hash,omitempty"`
+	RecentDecisions  []TeamDecisionPreview      `json:"recent_decisions,omitempty"`
 	Instructions     TeamDigestInstructionsFile `json:"instructions"`
 	Knowledge        TeamKnowledgeFile          `json:"knowledge"`
 	OwnAgents        []TeamCatchUpOwnAgent      `json:"own_agents,omitempty"`

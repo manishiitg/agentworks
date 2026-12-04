@@ -767,6 +767,75 @@
       ],
       "type": "object"
     },
+    "TeamDecisionPreview": {
+      "additionalProperties": false,
+      "properties": {
+        "detail": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "title"
+      ],
+      "type": "object"
+    },
+    "TeamDigestAttentionItem": {
+      "additionalProperties": false,
+      "properties": {
+        "agent": {
+          "type": "string"
+        },
+        "badge": {
+          "type": "string"
+        },
+        "links": {
+          "items": {
+            "$ref": "#/$defs/TeamDigestLink"
+          },
+          "type": "array"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "text"
+      ],
+      "type": "object"
+    },
+    "TeamDigestBriefing": {
+      "additionalProperties": false,
+      "properties": {
+        "decisions_added": {
+          "type": "integer"
+        },
+        "facts_added": {
+          "type": "integer"
+        },
+        "highlights": {
+          "items": {
+            "$ref": "#/$defs/TeamDigestHighlightItem"
+          },
+          "type": "array"
+        },
+        "needs_attention": {
+          "items": {
+            "$ref": "#/$defs/TeamDigestAttentionItem"
+          },
+          "type": "array"
+        },
+        "people": {
+          "items": {
+            "$ref": "#/$defs/TeamDigestPersonSection"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
     "TeamDigestCadence": {
       "enum": [
         "daily",
@@ -906,6 +975,30 @@
       ],
       "type": "object"
     },
+    "TeamDigestHighlightItem": {
+      "additionalProperties": false,
+      "properties": {
+        "agent": {
+          "type": "string"
+        },
+        "detail": {
+          "type": "string"
+        },
+        "links": {
+          "items": {
+            "$ref": "#/$defs/TeamDigestLink"
+          },
+          "type": "array"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "title"
+      ],
+      "type": "object"
+    },
     "TeamDigestInstructionsFile": {
       "additionalProperties": false,
       "properties": {
@@ -936,6 +1029,71 @@
         "exists",
         "bytes",
         "max_bytes"
+      ],
+      "type": "object"
+    },
+    "TeamDigestLink": {
+      "additionalProperties": false,
+      "properties": {
+        "label": {
+          "type": "string"
+        },
+        "url": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "label",
+        "url"
+      ],
+      "type": "object"
+    },
+    "TeamDigestPersonItem": {
+      "additionalProperties": false,
+      "properties": {
+        "agent": {
+          "type": "string"
+        },
+        "links": {
+          "items": {
+            "$ref": "#/$defs/TeamDigestLink"
+          },
+          "type": "array"
+        },
+        "status": {
+          "enum": [
+            "done",
+            "in_progress",
+            "blocked",
+            "note"
+          ],
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "text"
+      ],
+      "type": "object"
+    },
+    "TeamDigestPersonSection": {
+      "additionalProperties": false,
+      "properties": {
+        "items": {
+          "items": {
+            "$ref": "#/$defs/TeamDigestPersonItem"
+          },
+          "type": "array"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "items"
       ],
       "type": "object"
     },
@@ -1010,6 +1168,9 @@
         "decisions_path": {
           "type": "string"
         },
+        "digest_briefing": {
+          "$ref": "#/$defs/TeamDigestBriefing"
+        },
         "digest_content": {
           "type": "string"
         },
@@ -1042,6 +1203,12 @@
         },
         "project_id": {
           "type": "string"
+        },
+        "recent_decisions": {
+          "items": {
+            "$ref": "#/$defs/TeamDecisionPreview"
+          },
+          "type": "array"
         },
         "selected_date": {
           "type": "string"

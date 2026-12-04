@@ -558,3 +558,45 @@ func TestCrewTeamDigestScheduleSupportsMacAndOnlineModes(t *testing.T) {
 		t.Fatalf("invalid where expected 400, got %d: %s", wBad.Code, wBad.Body.String())
 	}
 }
+
+// Protects #5703 backend structured digest briefing decoding & safe-link sanitization
+// (replacing browser-side Markdown regex scraping) plus recent decisions extraction.
+func TestCrewTeamDigestBriefingJSONAndDecisions(t *testing.T) {
+	raw := `{
+		"needs_attention": [
+			{"badge": "Overlap", "text": "version.ts changed on two branches", "links": [{"label": "PR #12", "url": "https://example.com/pr/12"}, {"label": "bad", "url": "javascript:alert(1)"}]}
+		],
+		"highlights": [
+			{"title": "Webhook retries shipped", "detail": "Verified end to end", "agent": "Release agent", "links": [{"label": "#551", "url": "https://example.com/issues/551"}]}
+		],
+		"people": [
+			{"name": "Alex K.", "items": [
+				{"status": "shipped", "text": "Merged retry fix"},
+				{"status": "blocked", "text": "Waiting on branch overlap"}
+			]}
+		],
+		"decisions_added": 2,
+		"facts_added": 3
+	}`
+	b := parseCrewTeamDigestBriefingJSON(raw)
+	if b == nil {
+		t.Fatal("expected structured briefing")
+	}
+	if len(b.NeedsAttention) != 1 || len(b.NeedsAttention[0].Links) != 1 || b.NeedsAttention[0].Links[0].Label != "PR #12" {
+		t.Fatalf("expected javascript: link stripped, got %+v", b.NeedsAttention)
+	}
+	if len(b.People) != 1 || len(b.People[0].Items) != 2 || b.People[0].Items[0].Status != "done" || b.People[0].Items[1].Status != "blocked" {
+		t.Fatalf("unexpected normalized person items: %+v", b.People)
+	}
+	if parseCrewTeamDigestBriefingJSON("{not valid json") != nil {
+		t.Fatal("malformed JSON must return nil for plain Markdown fallback")
+	}
+	if parseCrewTeamDigestBriefingJSON(`{"decisions_added": 1}`) != nil {
+		t.Fatal("empty briefing with no sections must return nil for plain Markdown fallback")
+	}
+
+	decisions := extractCrewTeamRecentDecisions("# Decisions\n\n## 2026-12-04 — First\n- **Who:** Alex\n- **Source:** PR #1\n\n## 2026-12-03 — Second\n- **Who:** Sam\n", 4)
+	if len(decisions) != 2 || decisions[0].Title != "2026-12-04 — First" || decisions[0].Detail != "Who: Alex" {
+		t.Fatalf("unexpected recent decisions: %+v", decisions)
+	}
+}
