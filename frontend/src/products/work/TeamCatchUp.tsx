@@ -23,6 +23,47 @@ export type CatchUpMemberOption = {
 
 const REQUEST_TIMEOUT_MS = 15_000
 
+function sameLocalDay(a: Date, b: Date): boolean {
+  return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate()
+}
+
+function formatLocalCatchUpDate(iso?: string, now = new Date()): string {
+  if (!iso) return ''
+  const parsed = new Date(iso)
+  if (Number.isNaN(parsed.getTime())) return ''
+  const dateOpts: Intl.DateTimeFormatOptions = parsed.getFullYear() === now.getFullYear()
+    ? { day: 'numeric', month: 'short' }
+    : { day: 'numeric', month: 'short', year: 'numeric' }
+  return parsed.toLocaleDateString(undefined, dateOpts)
+}
+
+export function formatLocalCatchUpTime(iso?: string, now = new Date()): string {
+  if (!iso) return ''
+  const parsed = new Date(iso)
+  if (Number.isNaN(parsed.getTime())) return ''
+  const timeStr = parsed.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })
+  if (sameLocalDay(parsed, now)) return `today, ${timeStr}`
+  const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1)
+  if (sameLocalDay(parsed, yesterday)) return `yesterday, ${timeStr}`
+  return `${formatLocalCatchUpDate(iso, now)}, ${timeStr}`
+}
+
+export function formatCatchUpRunWindow(run: TeamCatchUpRun, now = new Date()): string {
+  const refIso = run.until_at || run.completed_at || run.started_at
+  const refDate = refIso ? new Date(refIso) : null
+  const refValid = Boolean(refDate && !Number.isNaN(refDate.getTime()))
+  const refSameDay = Boolean(refValid && sameLocalDay(refDate!, now))
+  if (run.period === 'day') {
+    return refValid && !refSameDay ? `24h · ${formatLocalCatchUpDate(refIso, now)}` : 'Today'
+  }
+  if (run.period === 'week') {
+    return refValid && !refSameDay ? `7d · ${formatLocalCatchUpDate(refIso, now)}` : 'This week'
+  }
+  const sinceLocal = formatLocalCatchUpTime(run.since_at, now)
+  if (sinceLocal) return `Since ${sinceLocal}`
+  return run.window_label
+}
+
 /**
  * Server-owned floating Catch me up card (#5143).
  * - Non-blocking bottom-right card (`aria-modal="false"`).
@@ -116,12 +157,26 @@ export function TeamCatchUpModal({
     }
   }, [abortInflight])
 
-  const loadState = useCallback(async (ack = true) => {
+  const loadState = useCallback(async (ack = true, autoOpenPickerIfSeen = false) => {
     setError('')
     try {
       const data = await withTimeout(sig => teamCatchUpGet(target, ack, sig))
+      const seenWithNewWork = autoOpenPickerIfSeen
+        && data.run?.status === 'done'
+        && Boolean(data.run.mark_moved)
+        && data.new_agents_count > 0
+      if (seenWithNewWork) {
+        setShowPicker(true)
+      }
       applyView(data)
       setLoading(false)
+      // Opening without ack lets us distinguish unread vs already-seen runs (#5568):
+      // an unread whole-team summary stays shown and is marked seen immediately (#5304).
+      if (!ack && data.run?.status === 'done' && !data.run.mark_moved && !(data.run.users && data.run.users.length > 0)) {
+        void teamCatchUpPost(target, { action: 'mark_seen' })
+          .then(applyView)
+          .catch(() => { /* keep showing the summary even if mark_seen fails */ })
+      }
       return data
     } catch (err) {
       if ((err as Error)?.name === 'AbortError') return null
@@ -224,7 +279,7 @@ export function TeamCatchUpModal({
         initialAutoStartedRef.current = true
         await startRun(initialPeriod, initialUsers)
       } else {
-        await loadState(true)
+        await loadState(false, true)
       }
     })()
     return () => {
@@ -292,7 +347,11 @@ export function TeamCatchUpModal({
     useChatStore.getState().addToast(ok ? `Copied ${label}.` : `Could not copy ${label}.`, ok ? 'success' : 'error')
   }
 
-  const sinceLabel = view?.last_catch_up_label ? `Since last · ${view.last_catch_up_label}` : 'Since last catch-up'
+  const lastCatchUpLocal = formatLocalCatchUpTime(view?.last_catch_up_at) || view?.last_catch_up_label || ''
+  const sinceLabel = lastCatchUpLocal ? `Since last · ${lastCatchUpLocal}` : 'Since last catch-up'
+  const runWindowLabel = run ? formatCatchUpRunWindow(run) : ''
+  const runWrittenAt = run ? formatLocalCatchUpTime(run.completed_at || run.until_at) : ''
+  const turnsSinceLocal = run?.turns_since_digest ? formatLocalCatchUpTime(run.turns_since_digest) : ''
   // The open chat writes by default when it is one of your shared agents; a pick in the menu wins; a running summary
   // shows the agent writing it.
   const openChatWriter = currentWriter && ownAgents.some(a => a.address === currentWriter) ? currentWriter : ''
@@ -310,7 +369,7 @@ export function TeamCatchUpModal({
         <Sparkles aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-primary" />
         <div className="min-w-0 flex-1 truncate text-xs font-semibold">
           {isDone && run
-            ? <>{run.window_label} <span className="font-normal text-muted-foreground">· {run.scope_label}</span></>
+            ? <>{runWindowLabel} <span className="font-normal text-muted-foreground">· {run.scope_label}</span></>
             : <>Catch me up{teamName || view?.team_name ? <span className="font-normal text-muted-foreground"> · {teamName || view?.team_name}</span> : null}</>}
         </div>
         {isDone && (
@@ -338,7 +397,7 @@ export function TeamCatchUpModal({
         {error && (
           <div role="alert" className="flex items-center justify-between gap-2 rounded-lg border border-destructive/35 bg-destructive/10 px-3 py-2 text-destructive">
             <span>{error}</span>
-            <button type="button" onClick={() => void loadState(true)} className="shrink-0 rounded border border-destructive/40 px-2 py-0.5 font-medium hover:bg-destructive/15">
+            <button type="button" onClick={() => void loadState(false, true)} className="shrink-0 rounded border border-destructive/40 px-2 py-0.5 font-medium hover:bg-destructive/15">
               Retry
             </button>
           </div>
@@ -419,7 +478,7 @@ export function TeamCatchUpModal({
                 {period === 'since_last' && (view?.new_agents_count ?? 0) > 0 && (
                   <p className="text-[12.5px] text-foreground">
                     <strong>{view!.new_agents_count}</strong> teammate {view!.new_agents_count === 1 ? 'agent' : 'agents'} worked since your last catch-up
-                    {view?.last_catch_up_label ? <> <strong>{view.last_catch_up_label}</strong></> : ''}.
+                    {lastCatchUpLocal ? <> <strong>{lastCatchUpLocal}</strong></> : ''}.
                   </p>
                 )}
                 <div className="flex items-center gap-2">
@@ -438,7 +497,7 @@ export function TeamCatchUpModal({
                       onClick={() => setShowPicker(false)}
                       className="rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs text-muted-foreground hover:bg-muted hover:text-foreground"
                     >
-                      Back to summary
+                      {runWrittenAt ? `Last summary · ${runWrittenAt}` : 'Back to summary'}
                     </button>
                   )}
                 </div>
@@ -518,13 +577,18 @@ export function TeamCatchUpModal({
         {/* State 3: Summary */}
         {isDone && run && (
           <div className="space-y-2.5">
-            {(run.digests_read || 0) > 0 && (
+            {(runWrittenAt || (run.digests_read || 0) > 0) && (
               <p className="text-[11.5px] text-muted-foreground">
-                From {run.digests_read === 1 ? "today's digest" : `${run.digests_read} daily digests`}
-                {run.total_turns_read > 0
-                  ? `, plus ${run.total_turns_read} ${run.total_turns_read === 1 ? 'turn' : 'turns'}${run.turns_since_digest ? ` since ${run.turns_since_digest.slice(11, 16)} UTC` : ''}`
-                  : ''}
-                {' · '}ready in seconds
+                {runWrittenAt ? `Written ${runWrittenAt}` : ''}
+                {(run.digests_read || 0) > 0 ? (
+                  <>
+                    {runWrittenAt ? ' · from ' : 'From '}
+                    {run.digests_read === 1 ? 'the daily digest' : `${run.digests_read} daily digests`}
+                    {run.total_turns_read > 0
+                      ? `, plus ${run.total_turns_read} ${run.total_turns_read === 1 ? 'turn' : 'turns'}${turnsSinceLocal ? ` since ${turnsSinceLocal}` : ''}`
+                      : ''}
+                  </>
+                ) : null}
               </p>
             )}
             {/* Owner, 1 Dec: the writer picks the format; the card shows its reply as written, widgets included. */}
@@ -539,7 +603,7 @@ export function TeamCatchUpModal({
           <div className="space-y-3">
             <p className="text-[12.5px] text-foreground">
               Nothing new since your last catch-up
-              {view?.last_catch_up_label ? <> <strong>{view.last_catch_up_label}</strong></> : ''}. No agent turn is used.
+              {lastCatchUpLocal ? <> <strong>{lastCatchUpLocal}</strong></> : ''}. No agent turn is used.
             </p>
             <div className="flex overflow-hidden rounded-lg border border-border bg-background text-xs">
               <button
