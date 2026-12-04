@@ -12,8 +12,6 @@ import { Suspense, lazy, memo, useCallback, useEffect, useMemo, useState } from 
 import { DashboardCreateDraftButton } from '../../components/workflow/DashboardEmptyState'
 import { TooltipProvider } from '../../components/ui/tooltip'
 import { TeamMonitor } from '../../components/workspace/TeamMonitor'
-import { openCrewAccess } from './MacSharedAgents'
-import { useTeamTab } from './teamApi'
 import { setWorkspaceViewTarget, useWorkspaceViewTarget } from '../../hooks/useWorkspaceViewTarget'
 import { useRegisterPanelSwitcher } from '../../stores/usePanelSwitcherStore'
 import api, { agentApi } from '../../services/api'
@@ -67,16 +65,12 @@ function sendWorkProjectPaneMessage(projectId: string, message: string, profileI
 
 // Panel lists live in products/productPanels.ts with every other product's panels.
 
-export const WorkWorkspaceToolbar = memo(function WorkWorkspaceToolbar({ projectId = '', workspacePath, view, onViewChange, enabledPanels, readOnly, showShell = false, showActivityMonitor = true, accessPageOpen = false }: { sessionId?: string; projectId?: string; tabId?: string; onOpenChat?: () => void; workspacePath: string; view: WorkWorkspaceView; onViewChange: (view: WorkWorkspaceView) => void; enabledPanels?: Set<string>; readOnly?: boolean; showShell?: boolean; showActivityMonitor?: boolean; accessPageOpen?: boolean }) {
+export const WorkWorkspaceToolbar = memo(function WorkWorkspaceToolbar({ projectId = '', workspacePath, onViewChange, enabledPanels, readOnly, showShell = false, showActivityMonitor = true }: { sessionId?: string; projectId?: string; tabId?: string; onOpenChat?: () => void; workspacePath: string; view: WorkWorkspaceView; onViewChange: (view: WorkWorkspaceView) => void; enabledPanels?: Set<string>; readOnly?: boolean; showShell?: boolean; showActivityMonitor?: boolean }) {
   // Both legacy origins use the merged Crew suggestion feature.
   const product = useProjectProduct()
   const incomingEmail = useAgentInboxEnabled()
   const user = useAuthStore(state => state.user)
   const server = useWorkspaceConnectionStore(state => state.activeWorkspaceId)
-  const team = useTeamTab(!readOnly && projectId ? projectId : undefined)
-  const teamOn = Boolean(team.view?.team.on)
-  const teamWorking = (team.view?.reachable || []).filter(row => row.activity === 'running' || row.activity === 'waiting').length
-  const teamHubActive = view === 'mcp' && accessPageOpen
   const inventory = workWorkspacePanels({ profileId: product.profileId, readOnly: Boolean(readOnly), showShell, enabledPanels })
   const admitted = [...inventory.views, ...inventory.ops, ...inventory.setup]
   const menuItems = crewProjectMenuItems({ panels: admitted, allowedProducts: user?.allowed_products, enabledPanels, incomingEmail, projectId })
@@ -100,30 +94,6 @@ export const WorkWorkspaceToolbar = memo(function WorkWorkspaceToolbar({ project
   })
 
   return <div data-tour="work-tools" className="order-last ml-auto flex shrink-0 items-center gap-1">
-    {teamOn && !readOnly && (
-      <button
-        type="button"
-        aria-pressed={teamHubActive}
-        title={teamHubActive ? 'Back to project menu' : `Open ${team.view?.team.name || 'Team'} Hub`}
-        onClick={() => {
-          if (teamHubActive) onViewChange('context')
-          else openCrewAccess(projectId, '', 'team', 'today')
-        }}
-        className={`inline-flex h-7 items-center gap-1.5 rounded-md border px-2 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
-          teamHubActive
-            ? 'border-foreground/30 bg-muted text-foreground'
-            : 'border-border bg-background text-muted-foreground hover:bg-muted hover:text-foreground'
-        }`}
-      >
-        <span className={`h-1.5 w-1.5 rounded-full ${teamWorking > 0 ? 'bg-emerald-500' : 'bg-muted-foreground/50'}`} aria-hidden="true" />
-        <span>Team</span>
-        {teamWorking > 0 && (
-          <span className="rounded-full bg-emerald-500/15 px-1.5 py-0.5 text-[10px] leading-none text-emerald-700 dark:text-emerald-400">
-            {teamWorking}
-          </span>
-        )}
-      </button>
-    )}
     <TooltipProvider delayDuration={150}>
       {showActivityMonitor && <TeamMonitor />}
     </TooltipProvider>
