@@ -72,7 +72,7 @@ export function WorkIntegrationsPanel({ accessLoading = false, onAppsSaved, canE
   return <div className="flex h-full min-h-0 flex-col bg-background">
     {/* The Access page opens straight on its tabs, without a title row (owner, 4 Nov). */}
     {tab !== 'access' && <WorkspaceViewHeader icon={Server} title={labels[tab]} />}
-    <div data-ui-view-section={tab === 'apps' ? integrationSection : tab} className="min-h-0 flex-1 overflow-y-auto p-4">
+    <div data-ui-view-section={tab === 'apps' ? integrationSection : tab} className={`min-h-0 flex-1 overflow-y-auto ${tab === 'access' ? '' : 'p-4'}`}>
       <>
         {/* One Access page in the Mac app and on the website (owner, 5 Nov); the server's reply decides its rows. */}
         {tab === 'access' && <div><YourComputerPanel projectId={projectId} sessionId={sessionId} workspacePath={workspacePath} onBack={onBack} /></div>}

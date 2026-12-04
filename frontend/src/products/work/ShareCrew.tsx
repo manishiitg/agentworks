@@ -47,7 +47,7 @@ export function ShareCrew({ projectId, onBack, goOnline }: { projectId: string; 
   }, [target?.project, target?.connection]) // eslint-disable-line react-hooks/exhaustive-deps
   // The Mac app's own Crew before Mac online pairs it has no server copy yet: its Team switch.
   if (state.unbound) return <TeamTab projectId={projectId} goOnline={goOnline} onBack={onBack} />
-  if (!page || !target) return error ? <p role="alert" className="text-xs text-muted-foreground">{error}</p> : <p role="status" className="text-sm text-muted-foreground">{teamSettlingServer(projectId) ? `Putting this project online on ${teamSettlingServer(projectId)}…` : 'Loading…'}</p>
+  if (!page || !target) return error ? <p role="alert" className="p-4 text-xs text-muted-foreground">{error}</p> : <p role="status" className="p-4 text-sm text-muted-foreground">{teamSettlingServer(projectId) ? `Putting this project online on ${teamSettlingServer(projectId)}…` : 'Loading…'}</p>
   const option = page.options.find(item => item.key === 'team')
   if (!option) return null
   // With the Team on, the Team page starts with its tabs and the back arrow beside them, like every other side panel
@@ -55,7 +55,7 @@ export function ShareCrew({ projectId, onBack, goOnline }: { projectId: string; 
   const teamOn = !!state.view?.team.on
   const teamTabs = teamOn && !state.view?.new_team
   const agents = <ShareAgents page={page} target={target} projectId={projectId} onPeople={() => openCrewAccess(projectId, '', 'team', 'people')} />
-  return <div className="space-y-3">
+  return <div className={teamTabs ? '' : 'space-y-3 p-4'}>
     {!teamTabs && <div className="flex items-start gap-2 px-1">
       {onBack && <button type="button" aria-label="Back to workspace" title="Back (Esc)" onClick={onBack} className="mt-0.5 grid h-7 w-7 shrink-0 place-items-center rounded-lg text-muted-foreground hover:bg-muted hover:text-foreground"><ArrowLeft className="h-4 w-4" aria-hidden="true" /></button>}
       <div className="min-w-0 flex-1">
@@ -64,7 +64,7 @@ export function ShareCrew({ projectId, onBack, goOnline }: { projectId: string; 
       </div>
       <span className={`shrink-0 whitespace-nowrap pt-1 text-xs ${option.on ? 'text-emerald-600 dark:text-emerald-400' : 'text-muted-foreground'}`}>{option.status}</span>
     </div>}
-    {error && <p role="alert" className="px-1 text-xs text-destructive">{error}</p>}
+    {error && <p role="alert" className={teamTabs ? 'px-4 pt-3 text-xs text-destructive' : 'px-1 text-xs text-destructive'}>{error}</p>}
     <TeamTab projectId={projectId} goOnline={goOnline} onBack={teamTabs ? onBack : undefined} agents={agents} />
     {!teamOn && !state.view?.new_team && agents}
   </div>
