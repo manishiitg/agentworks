@@ -764,6 +764,6 @@ function ExpandableCrew({ projectId, connectionId, selected, initialOpen, childr
       {showHidden && hidden.map(chatRow)}
     </SidebarHiddenAgents>
     <OwnTerminalAgents projectId={projectId} connection={connectionId} nested />
-    </div>)}{expanded && here && <SidebarProjectDashboards projectId={projectId} />}</div>
+    </div>)}{expanded && <SidebarProjectDashboards projectId={projectId} connection={here ? undefined : connectionId} />}</div>
 }
 
