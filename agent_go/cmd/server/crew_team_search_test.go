@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	"github.com/gorilla/mux"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/accesstokens"
 )
 
 // Protects #5480 one-call Team search access, privacy, and payload-budget rules:
@@ -278,5 +280,276 @@ func TestCrewTeamSearchAccessAndPrivacyRules(t *testing.T) {
 	budgeted := crewTeamSearchEnforceBudget(&oversized, crewTeamSearchMaxBytes)
 	if len(budgeted) > crewTeamSearchMaxBytes || !oversized.Truncated {
 		t.Fatalf("expected payload <= %d bytes and truncated=true, got bytes=%d truncated=%v", crewTeamSearchMaxBytes, len(budgeted), oversized.Truncated)
+	}
+}
+
+// Protects #5597 cross-team search (GET /api/crew-teams/all/search):
+// - Unauthenticated callers and single-Crew scoped tokens (AllCrews=false) are refused with 403.
+// - Non-member Teams are strictly excluded (never listed in active_teams or quiet_teams, not counted in teams_checked).
+// - Browse mode separates active Teams from quiet Teams (old DECISIONS.md alone does not mark a quiet Team active),
+//   while query mode searches knowledge across all admitted Teams.
+// - Summaries-only hits trigger top-level privacy_notice and strip turn/address/tools; Private chats stay unread;
+//   teammate Only-me agents stay invisible.
+// - Budget enforcement trims fairly across Teams to stay within crewTeamSearchAllMaxBytes.
+func TestCrewTeamSearchAllAcrossTeams(t *testing.T) {
+	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "server")
+	t.Setenv("MULTI_USER_MODE", "true")
+	withMemoryUserDirectory(t, `{"users":[
+		{"id":"u-manager","username":"manager","role":"creator","products":["work"]},
+		{"id":"u-asha","username":"asha","role":"creator","products":["work"]},
+		{"id":"u-ravi","username":"ravi","role":"creator","products":["work"]},
+		{"id":"u-outsider","username":"outsider","role":"creator","products":["work"]}
+	]}`)
+
+	const (
+		projAlpha = "proj-all-alpha"
+		projBeta  = "proj-all-beta"
+		projGamma = "proj-all-gamma"
+	)
+	for _, rec := range []projectOwnerRecord{
+		{Product: "work", Folder: projAlpha, OwnerID: "u-manager", ProjectID: projAlpha},
+		{Product: "work", Folder: projBeta, OwnerID: "u-manager", ProjectID: projBeta},
+		{Product: "work", Folder: projGamma, OwnerID: "u-outsider", ProjectID: projGamma},
+	} {
+		if err := defaultProjectOwners().Register(rec); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	now := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
+	prevNow := crewTeamSearchNowFn
+	crewTeamSearchNowFn = func() time.Time { return now }
+	t.Cleanup(func() { crewTeamSearchNowFn = prevNow })
+
+	const (
+		idAlphaWhole  = "team-agent-11111111-1111-4111-8111-111111111111"
+		idAlphaSum    = "team-agent-22222222-2222-4222-8222-222222222222"
+		idAlphaPriv   = "team-agent-33333333-3333-4333-8333-333333333333"
+		idAlphaOnlyMe = "team-agent-44444444-4444-4444-8444-444444444444"
+		idBetaOld     = "team-agent-55555555-5555-4555-8555-555555555555"
+		idGammaWhole  = "team-agent-66666666-6666-4666-8666-666666666666"
+	)
+
+	alpha := crewTeam{
+		RegistryVersion: 1,
+		On:              true,
+		ProjectID:       projAlpha,
+		Name:            "Alpha Team",
+		OwnerID:         "u-manager",
+		People:          []crewTeamPerson{{UserID: "u-asha"}, {UserID: "u-ravi"}},
+		Agents: map[string]crewTeamRegisteredAgent{
+			idAlphaWhole: {
+				ID: idAlphaWhole, OwnerID: "u-asha", Tab: "whole", Place: "mac", Name: "Asha Dev", ChatKey: projAlpha + ":side:whole", InTeam: true,
+				Rule: crewTeamAgentRule{ChatShare: crewChatShareLive, WhenOthersAsk: "Summarize outcomes."},
+			},
+			idAlphaSum: {
+				ID: idAlphaSum, OwnerID: "u-ravi", Tab: "sum", Place: "mac", Name: "Ravi Ops", ChatKey: projAlpha + ":side:sum", InTeam: true,
+				Rule: crewTeamAgentRule{ChatShare: crewChatShareSummaries, WhenOthersAsk: "Keep internal details private."},
+			},
+			idAlphaPriv: {
+				ID: idAlphaPriv, OwnerID: "u-ravi", Tab: "priv", Place: "mac", Name: "Ravi Private", ChatKey: projAlpha + ":side:priv", InTeam: true,
+				Rule: crewTeamAgentRule{ChatShare: crewChatShareAgent},
+			},
+			idAlphaOnlyMe: {
+				ID: idAlphaOnlyMe, OwnerID: "u-asha", Tab: "mine", Place: "mac", Name: "Asha Private Tab", ChatKey: projAlpha + ":side:mine", InTeam: false,
+				Rule: crewTeamAgentRule{ChatShare: crewChatShareLive},
+			},
+		},
+	}
+	beta := crewTeam{
+		RegistryVersion: 1,
+		On:              true,
+		ProjectID:       projBeta,
+		Name:            "Beta Team",
+		OwnerID:         "u-manager",
+		People:          []crewTeamPerson{{UserID: "u-asha"}},
+		Agents: map[string]crewTeamRegisteredAgent{
+			idBetaOld: {
+				ID: idBetaOld, OwnerID: "u-asha", Tab: "old", Place: "mac", Name: "Beta Agent", ChatKey: projBeta + ":side:old", InTeam: true,
+				Rule: crewTeamAgentRule{ChatShare: crewChatShareLive},
+			},
+		},
+	}
+	gamma := crewTeam{
+		RegistryVersion: 1,
+		On:              true,
+		ProjectID:       projGamma,
+		Name:            "Gamma Secret Team",
+		OwnerID:         "u-outsider",
+		People:          []crewTeamPerson{{UserID: "u-ravi"}},
+		Agents: map[string]crewTeamRegisteredAgent{
+			idGammaWhole: {
+				ID: idGammaWhole, OwnerID: "u-outsider", Tab: "whole", Place: "mac", Name: "Gamma Agent", ChatKey: projGamma + ":side:whole", InTeam: true,
+				Rule: crewTeamAgentRule{ChatShare: crewChatShareLive},
+			},
+		},
+	}
+	for _, tm := range []crewTeam{alpha, beta, gamma} {
+		if err := writeCrewTeam(tm); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	prevList := crewTeamSearchDigestListFn
+	prevFile := crewTeamSearchFileFn
+	prevChat := crewTeamSearchChatLinesFn
+	t.Cleanup(func() {
+		crewTeamSearchDigestListFn = prevList
+		crewTeamSearchFileFn = prevFile
+		crewTeamSearchChatLinesFn = prevChat
+	})
+
+	crewTeamSearchDigestListFn = func(p string) []crewTeamDigestEntry { return nil }
+	crewTeamSearchFileFn = func(p, rel string) (string, bool) {
+		if p == projBeta && rel == crewTeamDecisionsFile {
+			return "# Team Decisions\n\n## 2026-11-20 — Database migration checklist\n- **Who:** asha\n- **Summary:** Run dry-run migration before deploy.\n", true
+		}
+		if p == projGamma && rel == crewTeamDecisionsFile {
+			return "# Team Decisions\n\n## 2026-12-04 — Secret gamma migration\n- **Summary:** Must never leak to non-member.\n", true
+		}
+		return "", false
+	}
+
+	recentAt := now.Add(-1 * time.Hour)
+	oldAt := now.Add(-72 * time.Hour)
+	crewTeamSearchChatLinesFn = func(tm crewTeam, a crewTeamRegisteredAgent) (crewTeamChatLines, error) {
+		switch a.ID {
+		case idAlphaPriv:
+			t.Fatalf("private chat must never be loaded by project=all search")
+		case idAlphaOnlyMe:
+			t.Fatalf("teammate only_me chat must never be loaded by project=all search")
+		case idGammaWhole:
+			t.Fatalf("non-member Team chat must never be loaded by project=all search")
+		case idAlphaWhole:
+			return crewTeamChatLines{
+				lines: []chatHistoryLine{
+					{Line: 1, Role: "user", Text: "Fix checkout webhook"},
+					{Line: 2, Role: "assistant", Text: "Shipped checkout webhook fix in PR #201"},
+				},
+				turns: []crewTeamChatTurn{{start: 0, end: 2, at: recentAt, asked: "Fix checkout webhook", reply: "Shipped checkout webhook fix in PR #201", tools: []string{"bash"}}},
+			}, nil
+		case idAlphaSum:
+			return crewTeamChatLines{
+				lines: []chatHistoryLine{
+					{Line: 1, Role: "user", Text: "Deploy staging"},
+					{Line: 2, Role: "assistant", Text: "Staging deploy completed cleanly"},
+				},
+				turns: []crewTeamChatTurn{{start: 0, end: 2, at: recentAt, asked: "Deploy staging", reply: "Staging deploy completed cleanly"}},
+			}, nil
+		case idBetaOld:
+			return crewTeamChatLines{
+				lines: []chatHistoryLine{
+					{Line: 1, Role: "user", Text: "Old work"},
+					{Line: 2, Role: "assistant", Text: "Done 3 days ago"},
+				},
+				turns: []crewTeamChatTurn{{start: 0, end: 2, at: oldAt, asked: "Old work", reply: "Done 3 days ago"}},
+			}, nil
+		}
+		return crewTeamChatLines{}, errCrewTeamNoSyncedChat
+	}
+
+	api := &StreamingAPI{}
+	doReq := func(rawURL string, claims *UserClaims) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodGet, rawURL, nil)
+		if claims != nil {
+			req = req.WithContext(context.WithValue(req.Context(), UserContextKey, claims))
+		}
+		req = mux.SetURLVars(req, map[string]string{"project": "all"})
+		rec := httptest.NewRecorder()
+		api.handleCrewTeamSearch(rec, req)
+		return rec
+	}
+
+	// 1. Unauthenticated and single-Crew scoped tokens are refused with 403.
+	if rec := doReq("/api/crew-teams/all/search", nil); rec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for nil claims, got %d", rec.Code)
+	}
+	scopedClaims := &UserClaims{
+		UserID:   "u-manager",
+		Username: "manager",
+		AccessToken: &accesstokens.Token{
+			Scopes:   []string{"crews:read"},
+			AllCrews: false,
+			CrewIDs:  []string{projAlpha},
+		},
+	}
+	if rec := doReq("/api/crew-teams/all/search", scopedClaims); rec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for single-Crew scoped token, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	// 2. Bad regex returns 400.
+	managerClaims := &UserClaims{UserID: "u-manager", Username: "manager"}
+	if rec := doReq("/api/crew-teams/all/search?query=[unclosed&regex=true", managerClaims); rec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for invalid regex, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	// 3. Browse mode (since=24h): alpha active, beta quiet, gamma excluded; summaries_only triggers privacy_notice.
+	rec := doReq("/api/crew-teams/all/search?since=24h", managerClaims)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 for manager browse, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var browse crewTeamSearchAllReply
+	if err := json.Unmarshal(rec.Body.Bytes(), &browse); err != nil {
+		t.Fatalf("unmarshal browse reply: %v", err)
+	}
+	if browse.ProjectID != "all" || browse.TeamsChecked != 2 {
+		t.Fatalf("expected project_id=all teams_checked=2, got %+v", browse)
+	}
+	if len(browse.ActiveTeams) != 1 || browse.ActiveTeams[0].ProjectID != projAlpha {
+		t.Fatalf("expected only alpha in active_teams, got %+v", browse.ActiveTeams)
+	}
+	if len(browse.QuietTeams) != 1 || browse.QuietTeams[0] != "Beta Team" {
+		t.Fatalf("expected only Beta Team in quiet_teams, got %+v", browse.QuietTeams)
+	}
+	if strings.Contains(rec.Body.String(), "Gamma") || strings.Contains(rec.Body.String(), "Asha Private Tab") {
+		t.Fatalf("non-member Team or only_me agent leaked in response: %s", rec.Body.String())
+	}
+	if browse.PrivacyNotice == "" {
+		t.Fatalf("expected top-level privacy_notice when summaries_only hit returned")
+	}
+	alphaRes := browse.ActiveTeams[0]
+	if alphaRes.Visibility.PrivateAgents != 1 {
+		t.Fatalf("expected private_agents=1 on alpha, got %+v", alphaRes.Visibility)
+	}
+	for _, hit := range alphaRes.Chats {
+		if hit.ChatShare == "summaries_only" && (hit.Turn != 0 || hit.Address != "" || hit.Tools != "") {
+			t.Fatalf("summaries_only hit leaked turn/address/tools: %+v", hit)
+		}
+	}
+
+	// 4. Query mode (query=migration): matches Beta's DECISIONS.md so Beta becomes active, Gamma still excluded.
+	qRec := doReq("/api/crew-teams/all/search?query=migration&since=7d", managerClaims)
+	if qRec.Code != http.StatusOK {
+		t.Fatalf("expected 200 for query search, got %d: %s", qRec.Code, qRec.Body.String())
+	}
+	var qReply crewTeamSearchAllReply
+	if err := json.Unmarshal(qRec.Body.Bytes(), &qReply); err != nil {
+		t.Fatalf("unmarshal query reply: %v", err)
+	}
+	if len(qReply.ActiveTeams) != 1 || qReply.ActiveTeams[0].ProjectID != projBeta || len(qReply.ActiveTeams[0].Knowledge) == 0 {
+		t.Fatalf("expected Beta Team knowledge hit in query mode, got %+v", qReply)
+	}
+	if strings.Contains(qRec.Body.String(), "Gamma") {
+		t.Fatalf("non-member Team leaked in query mode: %s", qRec.Body.String())
+	}
+
+	// 5. Budget enforcement trims fairly across multiple active Teams without exceeding crewTeamSearchAllMaxBytes.
+	big := crewTeamSearchAllReply{
+		ProjectID: "all",
+		Mode:      "browse",
+		ActiveTeams: []crewTeamSearchAllTeam{
+			{ProjectID: "t1", TeamName: "T1"},
+			{ProjectID: "t2", TeamName: "T2"},
+		},
+	}
+	chunk := strings.Repeat("a", 2500)
+	for i := 0; i < 6; i++ {
+		big.ActiveTeams[0].Chats = append(big.ActiveTeams[0].Chats, crewTeamSearchChatHit{Person: "asha", ChatShare: "whole_chat", Asked: chunk, Reply: chunk})
+		big.ActiveTeams[1].Chats = append(big.ActiveTeams[1].Chats, crewTeamSearchChatHit{Person: "ravi", ChatShare: "whole_chat", Asked: chunk, Reply: chunk})
+	}
+	raw := crewTeamSearchAllEnforceBudget(&big, crewTeamSearchAllMaxBytes)
+	if len(raw) > crewTeamSearchAllMaxBytes || !big.Truncated {
+		t.Fatalf("expected budgeted payload <= %d and truncated=true, got bytes=%d truncated=%v", crewTeamSearchAllMaxBytes, len(raw), big.Truncated)
 	}
 }
