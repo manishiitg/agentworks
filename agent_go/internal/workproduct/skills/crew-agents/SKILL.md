@@ -231,6 +231,17 @@ Workflow `ask_agent("Crew", ...)` remains a product Ask call as the caller perso
   online** on the card. If the online agent asks a follow-up question, answer
   with `server_project_files action=continue_online_answer` (copying any missing
   file first with `action=write`).
+- **AI account on the server:** if the online agent needs the person's own AI
+  account on that server (instead of a company account), check `ai_accounts action=list`
+  first and set it up from chat (never ask for a login or key value in chat):
+  - **Codex browser login:** `ai_accounts action=move_to_server` moves the login
+    to the server with no browser step so the Mac and online agents share it.
+  - **Local API key:** `ai_accounts action=add_on_server` copies the key directly
+    to the server with no browser step.
+  - **Other browser logins (Claude Code, Cursor, Muse, Antigravity):**
+    `ai_accounts action=add_on_server` (pass `auth_method="cli_login"` if a local
+    API key is also set) creates their private server account and returns a direct
+    sign-in link they approve in their browser.
 - **Continue in my terminal:** Claude chats only, and only on the person's own
   chat (other providers and other people's tabs are refused). Call
   `sessions action=terminal chat_id=<id>` to show the command that opens a copy
