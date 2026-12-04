@@ -366,7 +366,9 @@ async function main() {
     model: start.model,
     // Rules (system prompt) and skills come from this chat's own folder Go prepared (start.dirs); its MCP
     // servers arrive explicitly in start.mcp_servers.
-    local: { cwd: start.cwd, ...(store ? { store } : {}), ...(start.dirs ? { dirs: start.dirs } : {}), settingSources: ['project', 'user'],
+    // loadParentRules (SDK 1.5.4, default true) would add the AGENTS.md files above each root to a multi-root agent's
+    // rules. AgentWorks writes the chat's rules itself; keep them as they were (pinned so a default can't change them).
+    local: { cwd: start.cwd, ...(store ? { store } : {}), ...(start.dirs ? { dirs: start.dirs, loadParentRules: false } : {}), settingSources: ['project', 'user'],
       // Task subagents get this agent's tool allowlist; without it a child gets Cursor's full toolset.
       subagentInherit: {},
       // Retry transport errors and stalls inside the SDK (pinned so a default change cannot drop it).
