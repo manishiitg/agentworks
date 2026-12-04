@@ -478,7 +478,8 @@ func (api *StreamingAPI) handleCursorRelay(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	if !cursorRelayAllowed(path) {
-		log.Printf("[MODEL_PROXY] %s cursor relay refused %s", caller, path)
+		logOnChange("model_proxy|cursor_relay_refused|"+caller+"|"+path,
+			"[MODEL_PROXY] event=cursor_relay_refused person=%s path=%s reason=path_not_allowed", caller, path)
 		desktopJSONError(w, 403, "Not available through the company account.")
 		return
 	}

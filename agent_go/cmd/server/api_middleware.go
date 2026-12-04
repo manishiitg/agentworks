@@ -238,7 +238,8 @@ func (api *StreamingAPI) apiRequestLogMiddleware(next http.Handler) http.Handler
 // measure real polling frequency from server logs instead of the browser
 // Network tab — remove this override once the investigation is done.
 func shouldTraceAPIRequest(r *http.Request) bool {
-	if r.URL.Path == "/api/client-telemetry/chat-delivery" {
+	if r.URL.Path == "/api/client-telemetry/chat-delivery" ||
+		(strings.HasPrefix(r.URL.Path, "/api/model-proxy/cursor-cli/relay/") && strings.HasSuffix(r.URL.Path, ".BidiService/BidiAppend")) {
 		return false
 	}
 	switch r.Method {
