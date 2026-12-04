@@ -13,7 +13,7 @@ import (
 // A worker chat's question goes to its parent, not the person (#5592): only a turn its own parent's message
 // started counts; the person's own turn, another chat's message or a chat with Worker off asks the person as before.
 func TestWorkerTurnOnlyFromParent(t *testing.T) {
-	off := false
+	off, on := false, true
 	tab := func(parent string, worker *bool) chatContextTab {
 		return chatContextTab{Identity: ProductAgentIdentity{Name: "tests", ForkedFrom: parent, Worker: worker}, Record: ProductConversationRecord{ConversationKey: "chat-child"}}
 	}
@@ -26,12 +26,14 @@ func TestWorkerTurnOnlyFromParent(t *testing.T) {
 		tab    chatContextTab
 		worker bool
 	}{
-		{"parent's message", delivered("chat-parent", "owner"), tab("chat-parent", nil), true},
-		{"person's own turn", context.Background(), tab("chat-parent", nil), false},
-		{"another chat's message", delivered("chat-other", "owner"), tab("chat-parent", nil), false},
-		{"another person's chat with the same key", delivered("chat-parent", "teammate"), tab("chat-parent", nil), false},
+		{"parent's message", delivered("chat-parent", "owner"), tab("chat-parent", &on), true},
+		{"person's own turn", context.Background(), tab("chat-parent", &on), false},
+		{"another chat's message", delivered("chat-other", "owner"), tab("chat-parent", &on), false},
+		{"another person's chat with the same key", delivered("chat-parent", "teammate"), tab("chat-parent", &on), false},
 		{"worker turned off", delivered("chat-parent", "owner"), tab("chat-parent", &off), false},
-		{"no parent", delivered("chat-parent", "owner"), tab("", nil), false},
+		// A fork the person made, or any chat from before workers, is its own agent (owner, 4 Dec).
+		{"never made a worker", delivered("chat-parent", "owner"), tab("chat-parent", nil), false},
+		{"no parent", delivered("chat-parent", "owner"), tab("", &on), false},
 	}
 	for _, c := range cases {
 		w, ok := workerTurnFor(c.ctx, "owner", "session", c.tab)
