@@ -19,6 +19,7 @@ import (
 	"github.com/manishiitg/coding-agent-loop/workspace/crewroot"
 	agentevents "github.com/manishiitg/mcpagent/events"
 	"github.com/manishiitg/multi-llm-provider-go/llmtypes"
+	"github.com/manishiitg/multi-llm-provider-go/pkg/adapters/agycli"
 	"github.com/manishiitg/multi-llm-provider-go/pkg/adapters/musecli"
 	"github.com/manishiitg/multi-llm-provider-go/pkg/sessiontransfer"
 )
@@ -559,7 +560,88 @@ func (api *StreamingAPI) forkCrewNativeRuntimeCut(r *http.Request, source, desti
 		}
 		return api.copyCrewNativeForkCutBetween(r, sourceRoots, destRoots, source, destination, original, cut)
 	}
+	if runtime, ok := api.tryForkAgyACPNative(r, sourceRoots, destRoots, source, destination, original); ok {
+		return runtime, nil
+	}
 	return api.copyCrewNativeForkBetween(r, sourceRoots, destRoots, source, destination, original)
+}
+
+var (
+	agyACPSessionCanFork = agycli.AgyACPSessionCanFork
+	agyACPForkSession    = agycli.ForkAgyACPSession
+)
+
+// tryForkAgyACPNative branches a live agy 1.5.23+ ACP session directly via ACP session/fork (#5593)
+// when source and destination share the same account and conversation store. This works even while
+// the source chat is mid-turn (enabling native /btw and live Fork) and falls back cleanly to SQLite
+// sessiontransfer when unavailable (older agy, idle process, isolated Landlock store, or RPC error).
+func (api *StreamingAPI) tryForkAgyACPNative(r *http.Request, sourceRoots, destRoots crewroot.Roots, source, destination ProductConversationRecord, original *ChatHistoryAgentRuntime) (*ChatHistoryAgentRuntime, bool) {
+	handle := original.AgentSessionHandle.Provider
+	if handle.Provider != "agy-cli" || (handle.Transport != "" && handle.Transport != llmtypes.CodingProviderTransportACP) {
+		return nil, false
+	}
+	if !agyACPSessionCanFork(source.SessionID) {
+		return nil, false
+	}
+	claims := GetUserFromContext(r.Context())
+	src := source
+	src.Provider = handle.Provider
+	if original.AgentSessionHandle.ConnectionID != "" {
+		src.ConnectionID = original.AgentSessionHandle.ConnectionID
+	}
+	dst := destination
+	dst.Provider = handle.Provider
+	normalizeConn := func(id string) string {
+		if id = strings.TrimSpace(id); id == "" {
+			return "global:" + handle.Provider
+		}
+		return id
+	}
+	if normalizeConn(src.ConnectionID) != normalizeConn(dst.ConnectionID) {
+		log.Printf("[CHAT_FORK] event=acp_fork_skipped source=%s session=%s reason=different_account", source.SessionID, destination.SessionID)
+		return nil, false
+	}
+	sourceStore, _, err := api.crewProgramStore(r.Context(), claims, sourceRoots, src, llmtypes.CodingProviderTransportACP, false)
+	if err != nil {
+		log.Printf("[CHAT_FORK] event=acp_fork_skipped source=%s session=%s reason=source_store_unavailable", source.SessionID, destination.SessionID)
+		return nil, false
+	}
+	destStore, destRuntimeDir, err := api.crewProgramStore(r.Context(), claims, destRoots, dst, llmtypes.CodingProviderTransportACP, true)
+	if err != nil {
+		log.Printf("[CHAT_FORK] event=acp_fork_skipped source=%s session=%s reason=dest_store_unavailable", source.SessionID, destination.SessionID)
+		return nil, false
+	}
+	if filepath.Clean(sourceStore) != filepath.Clean(destStore) {
+		log.Printf("[CHAT_FORK] event=acp_fork_skipped source=%s session=%s reason=different_store", source.SessionID, destination.SessionID)
+		return nil, false
+	}
+	cwd, err := crewCLIWorkingDir(destRoots.Virtual, claims.UserID, destination.SessionID, handle.Provider, false)
+	if err != nil {
+		log.Printf("[CHAT_FORK] event=acp_fork_skipped source=%s session=%s reason=working_dir_unavailable", source.SessionID, destination.SessionID)
+		return nil, false
+	}
+	started := time.Now()
+	forkedID, err := agyACPForkSession(r.Context(), source.SessionID, handle.NativeSessionID, cwd)
+	if err != nil || strings.TrimSpace(forkedID) == "" || forkedID == handle.NativeSessionID {
+		reason := "invalid_fork_id"
+		if err != nil {
+			reason = err.Error()
+		}
+		log.Printf("[CHAT_FORK] event=acp_fork_fallback source=%s session=%s reason=%q", source.SessionID, destination.SessionID, reason)
+		return nil, false
+	}
+	format := strings.TrimSpace(handle.NativeFormat)
+	if format == "" {
+		format = "agy-conversation"
+	}
+	runtime := crewNativeRuntime(dst, destination.SessionID, &sessiontransfer.Bundle{
+		Provider:  handle.Provider,
+		Transport: llmtypes.CodingProviderTransportACP,
+		Format:    format,
+		SessionID: forkedID,
+	}, cwd, destRuntimeDir)
+	log.Printf("[CHAT_FORK] event=acp_fork source=%s session=%s source_native=%s fork_native=%s elapsed_ms=%d", source.SessionID, destination.SessionID, handle.NativeSessionID, forkedID, time.Since(started).Milliseconds())
+	return runtime, true
 }
 
 func (api *StreamingAPI) copyCrewNativeFork(r *http.Request, roots crewroot.Roots, source, destination ProductConversationRecord, original *ChatHistoryAgentRuntime) (*ChatHistoryAgentRuntime, error) {

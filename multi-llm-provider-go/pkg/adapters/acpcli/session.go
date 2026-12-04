@@ -66,6 +66,7 @@ type agentCapabilities struct {
 	} `json:"mcpCapabilities"`
 	SessionCapabilities struct {
 		Close *json.RawMessage `json:"close"`
+		Fork  *json.RawMessage `json:"fork"`
 	} `json:"sessionCapabilities"`
 }
 
@@ -409,7 +410,7 @@ func (s *session) handshake(ctx context.Context, resume string, servers []mcpSer
 	s.sessionID = opened.SessionID
 	s.mu.Unlock()
 	s.rememberSetup(opened)
-	log.Printf("[ACP_CLI] session=%s agent=%s native_session=%s action=opened resumed=%t mcp_servers=%d load_session=%t models=%d", s.rpc.owner, s.agent.ID, opened.SessionID, resume != "", len(servers), s.caps.LoadSession, len(s.models))
+	log.Printf("[ACP_CLI] session=%s agent=%s native_session=%s action=opened resumed=%t mcp_servers=%d load_session=%t fork=%t models=%d", s.rpc.owner, s.agent.ID, opened.SessionID, resume != "", len(servers), s.caps.LoadSession, s.caps.SessionCapabilities.Fork != nil, len(s.models))
 	return s.applyFullToolsConfig(ctx)
 }
 
