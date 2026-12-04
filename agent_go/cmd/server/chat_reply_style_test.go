@@ -149,10 +149,19 @@ func TestChatRepliesArePerPersonWithGoalPlanSwitch(t *testing.T) {
 	if got := chatRepliesFor(context.Background(), "", chatA); got.ReplyStyle != "learning" {
 		t.Fatalf("with no saved settings a chat keeps its own, got %+v", got)
 	}
-	// When both UnrelatedTask=ask and NextSteps are on, the person-only scope sentence appears once.
+	// When both UnrelatedTask=ask and NextSteps are on, the person-only scope sentence appears once and names both.
 	both := chatReplyStylePrompt(ProductAgentIdentity{NextSteps: "on", UnrelatedTask: "ask"})
-	if count := strings.Count(both, "never an agent message"); count != 1 {
-		t.Fatalf("expected person-only scope sentence once when both rules are on, got %d in %q", count, both)
+	if count := strings.Count(both, "never an agent message"); count != 1 || !strings.Contains(both, "Applies to the card and unrelated-work question") {
+		t.Fatalf("expected combined person-only scope sentence once when both rules are on, got %d in %q", count, both)
+	}
+	// When only one rule is on, the scope sentence names only that rule.
+	onlyAsk := chatReplyStylePrompt(ProductAgentIdentity{NextSteps: "off", UnrelatedTask: "ask"})
+	if !strings.Contains(onlyAsk, "Applies to the unrelated-work question only") || strings.Contains(onlyAsk, "Applies to the card") {
+		t.Fatalf("expected ask-only scope sentence when card is off, got %q", onlyAsk)
+	}
+	onlyCard := chatReplyStylePrompt(ProductAgentIdentity{NextSteps: "on", UnrelatedTask: "here"})
+	if !strings.Contains(onlyCard, "Applies to the card only") || strings.Contains(onlyCard, "unrelated-work question") {
+		t.Fatalf("expected card-only scope sentence when unrelated_task=here, got %q", onlyCard)
 	}
 }
 
