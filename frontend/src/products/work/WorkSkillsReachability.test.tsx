@@ -62,7 +62,9 @@ it.each(['header','integrations'] as const)('opens the existing project discover
   await openCrewActions()
   await click('Discover & import skills…')
  } else {
-  await click('Connections');await click('Manage integrations');await click('Skills')
+  const connBtn = document.querySelector<HTMLButtonElement>('[data-testid="context-connections"]')
+  expect(connBtn, 'reachable Connections strip button').toBeTruthy()
+  await act(async()=>connBtn!.click());await click('Skills')
   expect(f.target).toHaveBeenCalledWith('memory','skills')
   await click('Discover & import…')
  }

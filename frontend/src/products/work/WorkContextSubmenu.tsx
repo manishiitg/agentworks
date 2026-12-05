@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { CalendarClock, Mail } from 'lucide-react'
+import { CalendarClock, Mail, type LucideIcon } from 'lucide-react'
 import type { DashboardChatTarget } from '../../components/workflow/DashboardEmptyState'
 import { WorkspaceBrowserRow } from '../../components/workspace/WorkspaceBrowserRow'
 import { WorkspaceContextCard, WorkspaceContextGroup as Group, WorkspaceContextRow as Row } from '../../components/workspace/WorkspaceContextCard'
@@ -22,6 +22,15 @@ export type WorkContextBrowserStatus = {
   label: string
 }
 
+export type WorkContextHiddenSetup = {
+  id: string
+  icon: LucideIcon
+  title: string
+  line: string
+  action: string
+  onClick: () => void
+}
+
 export function WorkContextSubmenu({
   view,
   scope,
@@ -36,6 +45,7 @@ export function WorkContextSubmenu({
   dashboardChatTarget,
   workflowMenuRow,
   hasInboxRow,
+  setups = [],
   developerToolsHidden = false,
   onOpenDeveloperToolsSettings,
   onOpen,
@@ -55,6 +65,7 @@ export function WorkContextSubmenu({
   dashboardChatTarget?: DashboardChatTarget
   workflowMenuRow: ReactNode
   hasInboxRow: boolean
+  setups?: WorkContextHiddenSetup[]
   developerToolsHidden?: boolean
   onOpenDeveloperToolsSettings?: () => void
   onOpen: (item: CrewMenuItem) => void
@@ -71,12 +82,17 @@ export function WorkContextSubmenu({
     if (item.id === 'browser') return <WorkspaceBrowserRow key={item.id} workspacePath={workspacePath} profileId={profileId} status={browser} onClick={() => onOpen(item)}/>
     const connections = view === 'integrations' ? apps.filter(row => row.destination === item.id) : []
     const status = details?.[item.id]
-    const color = connections.some(row => row.attention) ? 'text-amber-600 dark:text-amber-400' : connections.some(row => row.connected) ? 'text-emerald-600 dark:text-emerald-400' : undefined
+    const color = connections.some(row => row.attention) ? 'text-warning' : connections.some(row => row.connected) ? 'text-success' : undefined
     return <Row key={item.id} icon={item.icon} hint={connections.length && item.id !== 'mcp:connected' ? connections.map(row => row.detail).join('\n') : undefined} detail={view === 'integrations' && status ? <span className={color}>{status}</span> : undefined} onClick={() => onOpen(item)}>{item.label}</Row>
   }
 
-  return <WorkspaceContextCard title={view === 'full' ? 'Full menu' : 'Integrations'} toolsAtTop={view === 'full'} onBack={onBack}>
-    {view === 'integrations' ? <div className="space-y-0.5">{integrations.map(renderItem)}</div> : crewFullMenuGroups(inventory).map(({ title, items }, index) =>
+  return <WorkspaceContextCard title={view === 'full' ? 'Full menu' : 'Connections'} toolsAtTop={view === 'full'} onBack={onBack}>
+    {view === 'integrations' ? <div className="space-y-0.5">
+      {integrations.map(renderItem)}
+      {setups.length > 0 && <div className="mt-1.5 border-t border-border pt-1.5 space-y-0.5">
+        {setups.map(item => <Row key={item.id} icon={item.icon} hint={item.line} detail={<span className="font-medium text-primary">{item.action}</span>} onClick={item.onClick}>{item.title}</Row>)}
+      </div>}
+    </div> : crewFullMenuGroups(inventory).map(({ title, items }, index) =>
       <Group key={`${scope}:${title}`} title={title} count={items.length + (hasInboxRow && items.some(item => item.id === 'schedules') ? 1 : 0)} collapsed defaultOpen={index === 0}>
         {items.map(renderItem)}
         {title === 'Files & data' && developerToolsHidden && (
