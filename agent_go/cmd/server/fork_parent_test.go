@@ -1,10 +1,15 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
+
+	"github.com/gorilla/mux"
 )
 
 // #3504: the person moves a fork out from under its agent (and may put it back). Only their own agents, never Main,
@@ -180,11 +185,11 @@ func TestMoveAgentGroupUnder(t *testing.T) {
 	if len(partial.Moved) != 1 || partial.Moved[0] != tax {
 		t.Fatalf("expected only Tax moved, got %+v", partial.Moved)
 	}
-	if len(partial.Skipped) != 2 {
-		t.Fatalf("expected Main and CFO skipped, got %+v", partial.Skipped)
+	if len(partial.Skipped) != 1 || partial.Skipped[0].Key != "beta" {
+		t.Fatalf("expected only Main skipped (target CFO left in place silently), got %+v", partial.Skipped)
 	}
 	if partial.Groups["beta"] != "Mixed" || partial.Groups[cfo] != "Mixed" || partial.Groups[tax] != "" {
-		t.Fatalf("expected skipped members kept in Mixed and moved member removed, got %+v", partial.Groups)
+		t.Fatalf("expected skipped members and target kept in Mixed and moved member removed, got %+v", partial.Groups)
 	}
 
 	// Refusal: unknown group or invalid target.
@@ -194,4 +199,136 @@ func TestMoveAgentGroupUnder(t *testing.T) {
 	if _, status, _ := env.api.moveAgentGroupUnder(ctx, owner.UserID, "work", "beta", linkBetaPath, "Mixed", "alpha"+codeChatSideMarker+"other"); status == 0 {
 		t.Fatal("expected cross-project target to be refused")
 	}
+}
+
+// #5784 fix-forward: group_project_chats move_under changes fork parentage (giving the parent delete rights, #3500),
+// so it must refuse another person's turn and non-owners, external MCP move_under must refuse non-owners, and
+// handleAgentGroups POST move_under must return 409 for a Mac-hosted project.
+func TestMoveAgentGroupUnderRequiresOwnersOwnTurn(t *testing.T) {
+	t.Setenv("WORKSPACE_DOCS_PATH", t.TempDir())
+	env := newTriggerLinkEnv(t)
+	env.api.agentProfiles = env.svc.registry
+	crewOwnerTabsFixture(t, env, "other")
+	bridgeRouteTestMain(t, env.api, "owner", "beta")
+
+	owner := &UserClaims{UserID: "owner", Username: "owner"}
+	ownerCtx := context.WithValue(context.Background(), UserContextKey, owner)
+	open := func(name string) string {
+		req := httptest.NewRequest(http.MethodPost, "/api/external/call", nil).WithContext(ownerCtx)
+		rec := httptest.NewRecorder()
+		env.api.externalCrewChatsCall(rec, req, map[string]any{"crew_id": "beta", "action": "side_open", "name": name})
+		out := map[string]any{}
+		_ = json.Unmarshal(rec.Body.Bytes(), &out)
+		id, _ := out["chat_id"].(string)
+		if rec.Code != 200 || id == "" {
+			t.Fatalf("open %s: %d %s", name, rec.Code, rec.Body.String())
+		}
+		return "beta" + codeChatSideMarker + id
+	}
+	cfo, mf := open("CFO"), open("Mutual funds")
+	store := defaultProductConversationRegistryStore()
+	if _, err := store.editAgentGroups(ownerCtx, owner.UserID, "work", "beta", agentGroupEdit{Op: "new", Key: mf, Name: "Workflows"}); err != nil {
+		t.Fatal(err)
+	}
+
+	profile, err := env.svc.registry.Resolve("work", 0, "owner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	binding, owned, err := resolveConversationBindingForUser(ownerCtx, "owner", profile, "beta")
+	if err != nil || !owned {
+		t.Fatalf("owner binding = %v %v", owned, err)
+	}
+	conversation, err := store.resolveOrCreate(ownerCtx, "owner", profile, binding, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	reg := &recordingRegistrar{}
+	if err := env.api.registerCodeChatTools(reg, nil, "owner", conversation.SessionID, binding.WorkspacePath, nil); err != nil {
+		t.Fatal(err)
+	}
+	groupTool := reg.tools["group_project_chats"]
+	moveArgs := map[string]interface{}{"op": "move_under", "group": "Workflows", "chat": "CFO"}
+
+	// 1. Unknown turn origin -> refused.
+	if _, err := groupTool.exec(ownerCtx, moveArgs); err == nil || !strings.Contains(err.Error(), "own person") {
+		t.Fatalf("unknown turn should be refused, got %v", err)
+	}
+	// 2. Teammate shared ask -> refused.
+	env.api.lastQueryMu.Lock()
+	if env.api.lastQueryRequests == nil {
+		env.api.lastQueryRequests = map[string]QueryRequest{}
+	}
+	env.api.lastQueryRequests[conversation.SessionID] = QueryRequest{SharedAgentSender: "other"}
+	env.api.lastQueryMu.Unlock()
+	if _, err := groupTool.exec(ownerCtx, moveArgs); err == nil || !strings.Contains(err.Error(), "own person") {
+		t.Fatalf("shared teammate ask should be refused, got %v", err)
+	}
+	// 3. Another person's agent message -> refused.
+	env.api.lastQueryMu.Lock()
+	env.api.lastQueryRequests[conversation.SessionID] = QueryRequest{AgentMessageFromOtherPerson: true}
+	env.api.lastQueryMu.Unlock()
+	if _, err := groupTool.exec(ownerCtx, moveArgs); err == nil || !strings.Contains(err.Error(), "own person") {
+		t.Fatalf("other person's agent message should be refused, got %v", err)
+	}
+	// Verify mf was not moved by any refused call.
+	if identity, err := store.agentIdentity(ownerCtx, owner.UserID, "work", mf); err != nil || identity.ForkedFrom != "" {
+		t.Fatalf("refused move_under changed mf forked_from = %q, err=%v", identity.ForkedFrom, err)
+	}
+
+	// 4. Owner's own turn -> succeeds and moves mf under CFO.
+	env.api.lastQueryMu.Lock()
+	env.api.lastQueryRequests[conversation.SessionID] = QueryRequest{}
+	env.api.lastQueryMu.Unlock()
+	if _, err := groupTool.exec(ownerCtx, moveArgs); err != nil {
+		t.Fatalf("owner's own turn move_under failed: %v", err)
+	}
+	if identity, err := store.agentIdentity(ownerCtx, owner.UserID, "work", mf); err != nil || identity.ForkedFrom != cfo {
+		t.Fatalf("expected mf under CFO (%s), got %q (err=%v)", cfo, identity.ForkedFrom, err)
+	}
+
+	// 5. Mac-hosted project POST move_under -> 409 "Arrange this project's agents on your Mac."
+	otherCtx := internalBotRequestContext(context.Background(), "other")
+	if err := writeCrewTeam(crewTeam{
+		ProjectID: "beta",
+		OwnerID:   "owner",
+		On:        true,
+		People: []crewTeamPerson{
+			{UserID: "other", Where: "mac", MacPair: "pair-1"},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	body, _ := json.Marshal(map[string]any{
+		"project_id": "beta",
+		"op":         "move_under",
+		"group":      "Workflows",
+		"key":        cfo,
+	})
+	macReq := httptest.NewRequest(http.MethodPost, "/api/agent-profiles/work/side-chats/groups", bytes.NewReader(body)).WithContext(otherCtx)
+	macReq = mux.SetURLVars(macReq, map[string]string{"id": "work"})
+	macRec := httptest.NewRecorder()
+	env.api.handleAgentGroups(macRec, macReq)
+	if macRec.Code != http.StatusConflict || !strings.Contains(macRec.Body.String(), "Arrange this project's agents on your Mac.") {
+		t.Fatalf("Mac project move_under = %d %s, want 409", macRec.Code, macRec.Body.String())
+	}
+
+	// 6. External MCP manage_crew_chats action=group group_op=move_under by Run-mode non-owner -> 403 not_project_owner.
+	t.Run("non-owner MCP move_under refused", func(t *testing.T) {
+		fx := newCrewRunModeFixture(t)
+		readerCtx := internalBotRequestContext(context.Background(), "reader")
+		mcpReq := httptest.NewRequest(http.MethodPost, "/api/external/call", nil).WithContext(readerCtx)
+		mcpRec := httptest.NewRecorder()
+		fx.api.externalCrewChatsCall(mcpRec, mcpReq, map[string]any{
+			"crew_id":  "crew-aaa",
+			"action":   "group",
+			"group_op": "move_under",
+			"group":    "Workflows",
+			"chat_id":  "main",
+		})
+		if mcpRec.Code != http.StatusForbidden || !strings.Contains(mcpRec.Body.String(), "not_project_owner") {
+			t.Fatalf("non-owner MCP move_under = %d %s, want 403 not_project_owner", mcpRec.Code, mcpRec.Body.String())
+		}
+	})
 }

@@ -471,6 +471,7 @@ it('moves eligible chats in a group under another agent via Move all under… wi
  f.moveGroupUnder.mockClear()
  f.groups = {
   crew: 'Workflows',
+  'crew:chat:cfo': 'Workflows',
   'crew:chat:mf': 'Workflows',
   'crew:chat:cc': 'Workflows',
   'crew:chat:mate': 'Workflows',
@@ -504,6 +505,7 @@ it('moves eligible chats in a group under another agent via Move all under… wi
   expect(dialog.textContent).toContain('Main')
   expect(dialog.textContent).toContain('Default agent stays top-level')
   expect(dialog.textContent).toContain('Partner bot')
+  expect(dialog.textContent).not.toContain('Destination agent')
   expect(dialog.textContent).toContain('CFO will be able to delete chats nested under it.')
 
   const confirmBtn = [...dialog.querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent?.trim() === 'Move 2 chats')!
