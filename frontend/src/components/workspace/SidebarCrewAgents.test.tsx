@@ -277,10 +277,11 @@ it("keeps a teammate's grouped agent in its group when its tab is not open", asy
 it('moves a fork out of its agent from the menu or by dragging, and puts it back', async () => {
  const host = document.createElement('div'), root = createRoot(host)
  const forkParent = vi.fn(async (_parent: string) => {})
+ const setWorker = vi.fn(async (_on: boolean) => {})
  f.hidden = new Set(); f.active = 'a'; f.canHide = false; f.groups = {}
  f.extra = [
   { tabId: 'p', key: 'crew:chat:parent', name: 'Parent', sidebarOrder: 4, actions: { orderKey: 'crew:chat:parent' } },
-  { tabId: 'c', key: 'crew:chat:fork', forkedFrom: 'crew:chat:parent', name: 'Parent (fork)', sidebarOrder: 5, actions: { orderKey: 'crew:chat:fork', forkParent } },
+  { tabId: 'c', key: 'crew:chat:fork', forkedFrom: 'crew:chat:parent', name: 'Parent (fork)', sidebarOrder: 5, actions: { orderKey: 'crew:chat:fork', forkParent, setWorker } },
  ]
  const click = async (label: string) => await act(async () => {
   const target = [...host.querySelectorAll('button')].find(button => button.getAttribute('aria-label') === label || button.textContent === label)
@@ -294,6 +295,9 @@ it('moves a fork out of its agent from the menu or by dragging, and puts it back
  }
  try {
   await act(async () => root.render(<SidebarCrewAgents projectId="crew" onSelect={f.select}/>))
+  await click('More for Parent (fork)')
+  await click('Make worker for Parent')
+  expect(setWorker).toHaveBeenLastCalledWith(true)
   await click('More for Parent (fork)')
   await click('Move out of Parent')
   expect(forkParent).toHaveBeenLastCalledWith('')
