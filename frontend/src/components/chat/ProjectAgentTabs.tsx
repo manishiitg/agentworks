@@ -55,7 +55,7 @@ function AgentMenuStateWord({ tabId, workspaceActivity }: { tabId: string; works
 
 /** One tab-management view; each product supplies its existing server operations. */
 export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, canonicalTabId, projectName, allowSideChats, opening, surface,
-  onImportLocalChat, canImportMcp = false, checkingLocalImport = false, projectActionReady = true, onDiscoverSkills, onOpenIdentity, onOrder, onForkParent, onSetSidebarHidden, onRename, onOpen, onReopen, onCloseTab, onSelectTab, projectActivity, renderAfterTab, isTabActive, onMakeInteractive, hideAddAgent = false, startChat = false, importMcpRequested = false, onRequestHandled, projectId,
+  onImportLocalChat, canImportMcp = false, checkingLocalImport = false, projectActionReady = true, onDiscoverSkills, onOpenIdentity, onOrder, onForkParent, onSetWorker, onSetSidebarHidden, onRename, onOpen, onReopen, onCloseTab, onSelectTab, projectActivity, renderAfterTab, isTabActive, onMakeInteractive, hideAddAgent = false, startChat = false, importMcpRequested = false, onRequestHandled, projectId,
 }: {
   tabs: ChatTab[]; listed: AgentProfileSideChat[]; listedLoaded?: boolean; canonicalTabId: string; projectName: string
   /** The person's own default agent's purpose; undefined when it is not theirs. */
@@ -71,6 +71,8 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, canonicalT
   onOrder: (keys: string[]) => Promise<void>
   /** Moves a fork out from under its agent ('') or back under one (#3504). */
   onForkParent?: (key: string, parentKey: string) => Promise<void>
+  /** Turns a chat's Worker switch on or off by its session, as its mode menu does. */
+  onSetWorker?: (key: string, sessionId: string, on: boolean) => Promise<void>
   onSetSidebarHidden?: (key: string, hidden: boolean) => Promise<void>
   onRename: (tab: ChatTab, name: string) => Promise<boolean | void>; onOpen: (name: string) => Promise<boolean | void>
   /** Opens a listed agent that has no tab here again and switches to it; without it, onOpen by name. */
@@ -361,6 +363,7 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, canonicalT
       moveDown: key && after ? () => { void moveSideChat(key, after) } : undefined,
       dropHere: key ? from => { void moveSideChat(from, key) } : undefined,
       forkParent: key && ownedSideChat && onForkParent ? parentKey => onForkParent(key, parentKey) : undefined,
+      setWorker: key && ownedSideChat && onSetWorker && listedFor(tab)?.forked_from && listedFor(tab)?.session_id ? on => onSetWorker(key, listedFor(tab)!.session_id, on) : undefined,
       setSidebarHidden: surface === 'work' && key && ownedSideChat && onSetSidebarHidden ? hidden => { void saveSidebarHidden(key, hidden) } : undefined,
     }
   }

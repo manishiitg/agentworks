@@ -84,7 +84,7 @@ import { loadAgentProfileInteractionKinds, loadAgentProfileUIPanels } from '../.
 import { parseProductInteraction } from '../../../shared/session/interactions'
 import { retireWorkActivityCopies, belongsToWorkProject, findCanonicalWorkProjectTab, isWorkSideChatTab, markWorkProjectRuntimeDirty, workSideChatKey, workTabToKeepActive, type WorkRuntimeSelection } from './workTabs'
 import { ChatEmptyState, startInChat, useChatShareLines } from './ChatEmptyState'
-import { chatSendMessageEvent } from './ChatContextItems'
+import { changeChatContext, chatSendMessageEvent } from './ChatContextItems'
 import { ProjectWelcome, useProjectWelcome } from './ProjectWelcome'
 import { onlineAgentSideChats, teamSideChats } from './teamApi'
 import { reportClientEvent } from '../../services/clientEvents'
@@ -1181,6 +1181,11 @@ export function WorkChatTabs({ projectId, projectName, canonicalTabId, profileId
     }}
     onOrder={async keys => { applyServerOrder(await agentApi.orderAgentProfileSideChats(profileId, projectId, keys)) }}
     onForkParent={async (key, parentKey) => { applyServerOrder(await agentApi.setAgentForkParent(profileId, projectId, key, parentKey)) }}
+    onSetWorker={async (key, sessionId, on) => {
+      // The left menu's Worker item saves the same switch as the chat's mode menu; the row shows what the server saved.
+      const view = await changeChatContext(sessionId, { worker: on })
+      if (view?.worker) setListed(current => current && current.map(chat => chat.conversation_key === key ? { ...chat, worker: view.worker!.on } : chat))
+    }}
     onSetSidebarHidden={async (key, hidden) => {
       const identity = captureChatIdentity()
       const rows = await agentApi.pinAgentProfileSideChat(profileId, projectId, key, !hidden)
