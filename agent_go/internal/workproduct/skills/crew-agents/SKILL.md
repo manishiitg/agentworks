@@ -131,6 +131,13 @@ There is no whole-project edit lock; coordinate overlapping file changes through
   - "Automatic notice: … stopped without finishing" means it will not be
     reminded again: ask it again, hand the task to another agent, or tell
     your person.
+- Working as a worker (a turn that says "Worker: you work for <parent>"):
+  - Your questions and approvals go to the parent by themselves; you can't
+    ask the person, and you need not message the parent separately.
+  - Report to the parent in its task thread: `status=done` with the result
+    and what you assumed, or `blocked` saying what you need.
+  - A turn the person types to you directly is theirs: answer and ask them
+    as usual.
 - When a fork or helper you made has finished, you may delete it with
   `sessions action=delete chat="<id>"` (preview, then call again with the
   returned `confirmation`). Only while it is still under you in the left menu;
