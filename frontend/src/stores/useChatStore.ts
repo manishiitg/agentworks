@@ -264,7 +264,13 @@ function clearPendingEventBatch(sessionId: string) {
   _eventBatchBuffers.delete(sessionId)
 }
 
+/** Sent when the server says a chat's saved model changed (its "Next reply: A → B" line), so the chat box re-reads it. */
+export const chatModelChangedEvent = 'agentworks:chat-model-changed'
+
 function addTabEventsBatched(sessionId: string, events: PollingEvent[]) {
+  // A model changed by a tool or another agent: the chat box's model comes from the server's per-chat list, which
+  // otherwise refreshes only on window focus, so it kept showing the old model (owner, 5 Dec).
+  if (typeof window !== 'undefined' && events.some(e => e.type === 'chat_model_changed')) window.dispatchEvent(new CustomEvent(chatModelChangedEvent, { detail: { sessionId } }))
   // Check if any event is "important" (completion, error, human feedback) — flush immediately
   const hasImportant = events.some(e => {
     const t = e.type
