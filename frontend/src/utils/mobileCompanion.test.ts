@@ -17,13 +17,15 @@ import {
 import { parseProductRoute, productReturnPath } from './productRoutes'
 
 describe('mobileCompanion utilities', () => {
-  it('parses valid mobile_tab query parameters, maps legacy changes to chat, and ignores invalid values', () => {
+  it('parses valid mobile_tab query parameters, maps legacy tabs, and ignores invalid values', () => {
     expect(mobileCompanionTabFromSearch('?mobile_tab=needs')).toBe('needs')
-    expect(mobileCompanionTabFromSearch('?mobile_tab=active')).toBe('active')
+    expect(mobileCompanionTabFromSearch('?mobile_tab=chat')).toBe('chat')
+    expect(mobileCompanionTabFromSearch('?mobile_tab=active')).toBe('needs')
     expect(mobileCompanionTabFromSearch('?agent=main&mobile_tab=changes')).toBe('chat')
     expect(mobileCompanionTabFromSearch('?mobile_tab=unknown')).toBeNull()
     expect(mobileCompanionTabFromSearch('')).toBeNull()
-    expect(parseProductRoute('/projects/demo?mobile_tab=active')?.mobileTab).toBe('active')
+    expect(parseProductRoute('/projects/demo?mobile_tab=active')?.mobileTab).toBe('needs')
+    expect(productReturnPath('/projects/demo?mobile_tab=active')).toBe('/projects/demo?mobile_tab=needs')
     expect(productReturnPath('/projects/demo?mobile_tab=changes')).toBe('/projects/demo?mobile_tab=chat')
   })
 
@@ -289,6 +291,11 @@ describe('mobileCompanion utilities', () => {
       'Build exited with status 1.',
     )
     expect(extractLatestAssistantSummary([], null, 'failed')).toContain('error')
+    // Lone closing code fences / dividers from session.last_line must not render as blank code blocks (#5770)
+    expect(extractLatestAssistantSummary([], { last_line: '```' }, 'completed')).toBe('Finished turn. Tap to open chat.')
+    expect(extractLatestAssistantSummary([], { last_line: '---' }, 'completed')).toBe('Finished turn. Tap to open chat.')
+    expect(extractTurnContext([], { last_line: '```' })).toEqual({})
+    expect(extractTurnContext([], { last_line: '```json' })).toEqual({})
   })
 
   it('collects recently finished turns across projects with scope filtering, unread state, and exclusions', () => {

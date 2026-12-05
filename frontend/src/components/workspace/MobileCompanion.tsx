@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
-  Activity,
   AlertCircle,
   Bell,
   BellOff,
@@ -54,14 +53,12 @@ import {
   extractLastStepStats,
   formatRelativeTimeShort,
   isMacRelayedSessionId,
-  matchesMobileScope,
   MOBILE_RECENTLY_FINISHED_INITIAL_LIMIT,
   mobileCompanionTabFromSearch,
   mobileSessionProjectId,
   mobileTabProjectId,
   promoteUnreadNeeds,
   type MobileCompanionTab,
-  type MobileProjectScope,
   type RecentlyFinishedItem,
   type StepUsageBadge,
   type TeamNeedSource,
@@ -234,55 +231,6 @@ function TurnContextBlock({
   )
 }
 
-function ProjectScopeBar({
-  scope,
-  projectName,
-  onChange,
-  className = 'mb-3',
-}: {
-  scope: MobileProjectScope
-  projectName: string
-  onChange: (next: MobileProjectScope) => void
-  className?: string
-}) {
-  return (
-    <div
-      role="tablist"
-      aria-label="Project scope"
-      className={`${className} inline-flex max-w-full items-center rounded-lg border border-border bg-muted/40 p-0.5`}
-    >
-      <button
-        type="button"
-        role="tab"
-        aria-selected={scope === 'all'}
-        data-testid="mobile-scope-all"
-        onClick={() => onChange('all')}
-        className={`shrink-0 rounded-md px-2.5 py-1 text-[11.5px] font-medium transition-colors ${
-          scope === 'all'
-            ? 'bg-background text-foreground shadow-sm'
-            : 'text-muted-foreground hover:text-foreground'
-        }`}
-      >
-        All projects
-      </button>
-      <button
-        type="button"
-        role="tab"
-        aria-selected={scope === 'current'}
-        data-testid="mobile-scope-current"
-        onClick={() => onChange('current')}
-        className={`max-w-[180px] truncate rounded-md px-2.5 py-1 text-[11.5px] font-medium transition-colors ${
-          scope === 'current'
-            ? 'bg-background text-foreground shadow-sm'
-            : 'text-muted-foreground hover:text-foreground'
-        }`}
-      >
-        {projectName}
-      </button>
-    </div>
-  )
-}
-
 function BottomSheet({
   open,
   title,
@@ -326,8 +274,6 @@ export function MobileCompanion({
   chat,
 }: MobileCompanionProps) {
   const [tab, setTab] = useState<MobileCompanionTab>(() => mobileCompanionTabFromSearch(window.location.search) || 'chat')
-  const [projectScope, setProjectScope] = useState<MobileProjectScope>('all')
-  const [needFilter, setNeedFilter] = useState<'all' | 'approvals' | 'choices' | 'team' | 'unread'>('all')
   const [showAllRecent, setShowAllRecent] = useState(false)
   const [seenFinishedAt, setSeenFinishedAt] = useState<Record<string, number>>(() => loadSeenFinishedMap())
   const [relativeNow, setRelativeNow] = useState(() => Date.now())
@@ -336,12 +282,11 @@ export function MobileCompanion({
   const [macSettingsNoticeOpen, setMacSettingsNoticeOpen] = useState(false)
   const [nudgeDismissed, setNudgeDismissed] = useState(false)
 
-  // Track closed/dismissed/handled/expanded/draft states locally during this phone session.
+  // Track closed/dismissed/handled/expanded states locally during this phone session.
   const [closedQuestions, setClosedQuestions] = useState<ReadonlySet<string>>(() => new Set())
   const [dismissedChoices, setDismissedChoices] = useState<ReadonlySet<string>>(() => new Set())
   const [expandedUserMsgs, setExpandedUserMsgs] = useState<ReadonlySet<string>>(() => new Set())
   const [expandedAiReplies, setExpandedAiReplies] = useState<ReadonlySet<string>>(() => new Set())
-  const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({})
   const [busyNeedId, setBusyNeedId] = useState<string | null>(null)
   const [needError, setNeedError] = useState<Record<string, string>>({})
   const [handled, setHandled] = useState<HandledItem[]>([])
@@ -620,40 +565,20 @@ export function MobileCompanion({
     [baseNeeds, allRecentlyFinished],
   )
 
-  const scopedNeeds = useMemo(
-    () => unifiedNeeds.filter(item => matchesMobileScope(item.projectId, projectScope, projectId)),
-    [unifiedNeeds, projectScope, projectId],
-  )
-
-  const scopedUnreadNeeds = useMemo(
-    () => scopedNeeds.filter((item): item is Extract<UnifiedNeedItem, { kind: 'unread' }> => item.kind === 'unread'),
-    [scopedNeeds],
+  const unreadNeeds = useMemo(
+    () => unifiedNeeds.filter((item): item is Extract<UnifiedNeedItem, { kind: 'unread' }> => item.kind === 'unread'),
+    [unifiedNeeds],
   )
 
   const hasBlockingNeeds = useMemo(
-    () => scopedNeeds.some(item => item.kind !== 'unread'),
-    [scopedNeeds],
+    () => unifiedNeeds.some(item => item.kind !== 'unread'),
+    [unifiedNeeds],
   )
-
-  const effectiveNeedFilter = scopedNeeds.length > 3 ? needFilter : 'all'
-
-  const filteredNeeds = useMemo(() => {
-    if (effectiveNeedFilter === 'all') return scopedNeeds
-    if (effectiveNeedFilter === 'approvals') {
-      return scopedNeeds.filter(item => item.kind === 'approval' || item.kind === 'plan' || item.kind === 'question' || item.kind === 'waiting')
-    }
-    if (effectiveNeedFilter === 'choices') return scopedNeeds.filter(item => item.kind === 'choice')
-    if (effectiveNeedFilter === 'unread') return scopedNeeds.filter(item => item.kind === 'unread')
-    return scopedNeeds.filter(item => item.kind === 'team')
-  }, [scopedNeeds, effectiveNeedFilter])
 
   // Recently finished below Needs you only holds already-read turns so unread replies are never duplicated (#5755).
   const recentlyFinished = useMemo(
-    () =>
-      allRecentlyFinished.filter(
-        item => !item.unread && matchesMobileScope(item.projectId, projectScope, projectId),
-      ),
-    [allRecentlyFinished, projectScope, projectId],
+    () => allRecentlyFinished.filter(item => !item.unread),
+    [allRecentlyFinished],
   )
 
   const visibleRecentlyFinished = useMemo(
@@ -676,7 +601,7 @@ export function MobileCompanion({
       const next = { ...prev }
       let changed = false
       const nowStamp = Date.now()
-      for (const item of scopedUnreadNeeds) {
+      for (const item of unreadNeeds) {
         next[item.sessionId] = Math.max(next[item.sessionId] || 0, item.finishedAtMs, nowStamp)
         changed = true
       }
@@ -684,7 +609,7 @@ export function MobileCompanion({
       saveSeenFinishedMap(next)
       return next
     })
-  }, [scopedUnreadNeeds])
+  }, [unreadNeeds])
 
   // If the user is actively viewing a chat whose turn just finished, mark it read automatically.
   useEffect(() => {
@@ -823,12 +748,7 @@ export function MobileCompanion({
     ownTeamLiveActivity,
   ])
 
-  const scopedRoster = useMemo(
-    () => agentRoster.filter(row => matchesMobileScope(row.projectId, projectScope, projectId)),
-    [agentRoster, projectScope, projectId],
-  )
-
-  const runningCount = useMemo(() => scopedRoster.filter(a => a.status === 'running').length, [scopedRoster])
+  const runningAgents = useMemo(() => agentRoster.filter(a => a.status === 'running'), [agentRoster])
   const currentTab = activeTabId ? chatTabs[activeTabId] : undefined
   const currentAgentName = currentTab?.name?.trim() || agentRoster.find(a => a.isCurrent)?.name || 'Chat'
   const currentAgentStatus = agentRoster.find(a => a.isCurrent)?.status || (currentTab?.isStreaming ? 'running' : 'idle')
@@ -972,12 +892,6 @@ export function MobileCompanion({
   const handleMarkUnreadRead = useCallback(
     (item: Extract<UnifiedNeedItem, { kind: 'unread' }>) => {
       markFinishedRead(item.sessionId, item.finishedAtMs)
-      setReplyDrafts(prev => {
-        if (!(item.id in prev)) return prev
-        const next = { ...prev }
-        delete next[item.id]
-        return next
-      })
     },
     [markFinishedRead],
   )
@@ -989,52 +903,6 @@ export function MobileCompanion({
     },
     [markFinishedRead, openAgentInChat],
   )
-
-  // Quick reply to an unread finished turn directly from Needs you (#5755).
-  const handleReplyToUnread = async (item: Extract<UnifiedNeedItem, { kind: 'unread' }>) => {
-    const message = (replyDrafts[item.id] || '').trim()
-    if (!message) return
-    setBusyNeedId(item.id)
-    setNeedError(prev => ({ ...prev, [item.id]: '' }))
-    try {
-      if (item.tabId && chatTabs[item.tabId]) {
-        if (item.projectId && item.projectId !== projectId) {
-          openGlobalTab(item.tabId)
-        } else {
-          activateTab(item.tabId)
-        }
-        await sendWorkspacePaneMessageToChat({ tabId: item.tabId, message })
-      } else if (item.session) {
-        await openGlobalActivitySession(item.session, { message })
-      } else {
-        throw new Error('This chat is not available right now. Open chat to reply.')
-      }
-      markFinishedRead(item.sessionId, item.finishedAtMs)
-      setReplyDrafts(prev => {
-        if (!(item.id in prev)) return prev
-        const next = { ...prev }
-        delete next[item.id]
-        return next
-      })
-      setHandled(prev => [
-        {
-          id: `${item.id}:${Date.now()}`,
-          agentName: item.agentName,
-          projectId: item.projectId,
-          projectName: item.projectName,
-          summary: message.slice(0, 72),
-          outcome: 'Replied',
-        },
-        ...prev.slice(0, 9),
-      ])
-      addToast(`Reply sent to ${item.agentName}.`, 'success')
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Could not send reply.'
-      setNeedError(prev => ({ ...prev, [item.id]: msg }))
-    } finally {
-      setBusyNeedId(null)
-    }
-  }
 
   // Stop a running session from Active tab.
   const handleStopSession = async (sessionId: string, agentName: string) => {
@@ -1127,21 +995,33 @@ export function MobileCompanion({
           {chat}
         </div>
 
-        {/* NEEDS YOU TAB */}
+        {/* NEEDS YOU TAB — 2-tab quick-triage home with Running now directly below (#5770) */}
         {tab === 'needs' && (
           <div className="flex-1 overflow-y-auto px-3 py-3" data-testid="mobile-needs-tab">
-            <div className="mb-3 flex items-center justify-between gap-2">
-              <ProjectScopeBar scope={projectScope} projectName={projectName} onChange={setProjectScope} className="mb-0" />
-              {scopedUnreadNeeds.length > 1 && (
+            {/* Mac offline warning banner (quiet when online; header already shows Mac on) */}
+            {isMacProject && !macOnline && (
+              <div className="mb-3 flex items-center gap-3 rounded-xl border border-amber-500/40 bg-amber-500/5 p-3">
+                <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-amber-500/15 text-amber-700 dark:text-amber-300">
+                  <Laptop className="h-4 w-4" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <p className="text-xs font-semibold text-foreground">Mac offline</p>
+                  <p className="truncate text-[11px] text-muted-foreground">
+                    Wake or open AgentWorks on your Mac to resume.
+                  </p>
+                </div>
                 <button
                   type="button"
-                  onClick={handleMarkAllUnreadRead}
-                  className="shrink-0 text-[11.5px] font-medium text-primary hover:underline"
+                  onClick={() => {
+                    refreshCrewPlace(projectId)
+                    void getActiveSessions(true).catch(() => [])
+                  }}
+                  className="shrink-0 rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs font-medium text-foreground hover:bg-muted"
                 >
-                  Mark all read
+                  Retry
                 </button>
-              )}
-            </div>
+              </div>
+            )}
 
             {/* Inline push nudge when alerts are off */}
             {!pushEnabledHere && !nudgeDismissed && (
@@ -1179,59 +1059,32 @@ export function MobileCompanion({
               </div>
             )}
 
-            {/* Filter chips only when there are more than 3 waiting items */}
-            {scopedNeeds.length > 3 && (
-              <div className="mb-3 flex gap-1.5 overflow-x-auto pb-0.5">
-                {(
-                  [
-                    ['all', `All (${scopedNeeds.length})`],
-                    ['approvals', 'Approvals'],
-                    ['choices', 'Choices'],
-                    ['team', 'Team'],
-                    ['unread', scopedUnreadNeeds.length > 0 ? `Unread (${scopedUnreadNeeds.length})` : 'Unread'],
-                  ] as const
-                ).map(([key, label]) => (
-                  <button
-                    key={key}
-                    type="button"
-                    onClick={() => setNeedFilter(key)}
-                    className={`shrink-0 rounded-full px-3 py-1 text-xs font-medium transition-colors ${
-                      effectiveNeedFilter === key
-                        ? 'bg-foreground text-background'
-                        : 'border border-border bg-background text-muted-foreground hover:text-foreground'
-                    }`}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
-            )}
-
-            {filteredNeeds.length === 0 ? (
-              <div
-                className={`flex flex-col items-center justify-center rounded-2xl border border-dashed border-border px-5 text-center ${
-                  recentlyFinished.length > 0 ? 'py-6' : 'py-10'
-                }`}
-              >
-                <CheckCircle2 className="mb-2 h-7 w-7 text-emerald-500" />
-                <p className="text-sm font-semibold text-foreground">You&apos;re all caught up</p>
-                <p className="mt-1 max-w-xs text-xs text-muted-foreground">
-                  {projectScope === 'all'
-                    ? 'Approvals, choices, Team requests, and unread replies across your projects will appear here.'
-                    : `Nothing waiting on you in ${projectName}.`}
-                </p>
-                <button
-                  type="button"
-                  onClick={() => setTab('active')}
-                  className="mt-3.5 rounded-lg border border-border bg-background px-3.5 py-1.5 text-xs font-medium text-foreground hover:bg-muted"
-                >
-                  View active agents ({runningCount} running)
-                </button>
+            {unifiedNeeds.length === 0 ? (
+              <div className="flex items-center gap-2 rounded-xl border border-dashed border-border px-3.5 py-2.5 text-xs text-muted-foreground">
+                <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-500" />
+                <span>
+                  <strong className="font-semibold text-foreground">All caught up</strong> — nothing waiting on you.
+                </span>
               </div>
             ) : (
-              <div className="space-y-3">
-                {filteredNeeds.map(item => {
-                  const showProject = projectScope === 'all' && Boolean(item.projectName)
+              <div>
+                <div className="mb-2 flex items-center justify-between gap-2 px-1">
+                  <h3 className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                    Needs you ({unifiedNeeds.length})
+                  </h3>
+                  {unreadNeeds.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={handleMarkAllUnreadRead}
+                      className="shrink-0 text-[11.5px] font-medium text-primary hover:underline"
+                    >
+                      Mark all read
+                    </button>
+                  )}
+                </div>
+                <div className="space-y-3">
+                {unifiedNeeds.map(item => {
+                  const showProject = Boolean(item.projectName)
                   if (item.kind === 'approval' || item.kind === 'plan' || item.kind === 'question') {
                     const q = item.prompt.questions[0]
                     if (!q) return null
@@ -1463,8 +1316,6 @@ export function MobileCompanion({
                   if (item.kind === 'unread') {
                     const isFailed = item.outcome === 'failed'
                     const isStopped = item.outcome === 'stopped'
-                    const isBusy = busyNeedId === item.id
-                    const draft = replyDrafts[item.id] || ''
                     const borderClass = isFailed
                       ? 'border-destructive/40'
                       : isStopped
@@ -1521,56 +1372,22 @@ export function MobileCompanion({
                           />
                         </div>
 
-                        <div className="space-y-2 border-t border-border bg-muted/20 px-3.5 py-2.5">
-                          <form
-                            className="flex items-center gap-1.5"
-                            onSubmit={e => {
-                              e.preventDefault()
-                              void handleReplyToUnread(item)
-                            }}
+                        <div className="flex items-center gap-2 border-t border-border bg-muted/20 px-3.5 py-2.5">
+                          <button
+                            type="button"
+                            onClick={() => handleMarkUnreadRead(item)}
+                            className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-border bg-background px-3 py-1.5 text-xs font-medium text-foreground hover:bg-muted"
                           >
-                            <input
-                              type="text"
-                              value={draft}
-                              disabled={isBusy}
-                              onChange={e => setReplyDrafts(prev => ({ ...prev, [item.id]: e.target.value }))}
-                              placeholder={`Reply to ${item.agentName}…`}
-                              aria-label={`Reply to ${item.agentName}`}
-                              className="min-h-9 min-w-0 flex-1 rounded-lg border border-border bg-background px-3 text-xs text-foreground placeholder:text-muted-foreground focus:border-foreground focus:outline-none disabled:opacity-50"
-                            />
-                            <button
-                              type="submit"
-                              disabled={isBusy || !draft.trim()}
-                              className="min-h-9 shrink-0 rounded-lg bg-primary px-3.5 py-1.5 text-xs font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
-                            >
-                              {isBusy ? 'Sending…' : 'Send'}
-                            </button>
-                          </form>
-
-                          <div className="flex items-center gap-2">
-                            <button
-                              type="button"
-                              disabled={isBusy}
-                              onClick={() => handleMarkUnreadRead(item)}
-                              className="inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-xs font-medium text-muted-foreground hover:text-foreground disabled:opacity-50"
-                            >
-                              <Check className="h-3.5 w-3.5" aria-hidden="true" />
-                              Mark read
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => void handleOpenUnreadInChat(item)}
-                              className="ml-auto text-xs font-medium text-muted-foreground hover:text-foreground"
-                            >
-                              Open chat
-                            </button>
-                          </div>
-
-                          {needError[item.id] && (
-                            <p role="alert" className="text-xs text-destructive">
-                              {needError[item.id]}
-                            </p>
-                          )}
+                            <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                            Mark read
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleOpenUnreadInChat(item)}
+                            className="ml-auto min-h-9 rounded-lg bg-primary px-3.5 py-1.5 text-xs font-medium text-primary-foreground hover:bg-primary/90"
+                          >
+                            Open chat
+                          </button>
                         </div>
                       </article>
                     )
@@ -1592,7 +1409,60 @@ export function MobileCompanion({
                     </div>
                   )
                 })}
+                </div>
               </div>
+            )}
+
+            {/* Running now — inline directly below Needs you (#5770) */}
+            {runningAgents.length > 0 && (
+              <section className="mt-5" data-testid="mobile-running-now">
+                <h3 className="mb-2 px-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                  Running now ({runningAgents.length})
+                </h3>
+                <div className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-card">
+                  {runningAgents.map(row => (
+                    <div key={row.key} className="flex items-center gap-2.5 px-3 py-2.5">
+                      <button
+                        type="button"
+                        onClick={() => void openAgentInChat({ tabId: row.tab?.tabId, session: row.session })}
+                        className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
+                      >
+                        <span
+                          aria-hidden="true"
+                          className="h-2.5 w-2.5 shrink-0 animate-pulse rounded-full bg-emerald-500"
+                        />
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-1.5">
+                            <span className="truncate text-[13px] font-semibold text-foreground">{row.name}</span>
+                            {row.isCurrent && (
+                              <span className="shrink-0 rounded bg-primary/10 px-1.5 py-px text-[10px] font-medium text-primary">
+                                Open
+                              </span>
+                            )}
+                            <ProjectPill name={row.project} show={Boolean(row.project)} />
+                          </div>
+                          <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
+                            <span className="truncate">{row.subtitle}</span>
+                            <StepPill stat={row.stepStat} compact />
+                          </div>
+                        </div>
+                      </button>
+                      {row.session && (
+                        <button
+                          type="button"
+                          disabled={stoppingSessionId === row.session.session_id}
+                          onClick={() => void handleStopSession(row.session!.session_id, row.name)}
+                          aria-label={`Stop ${row.name}`}
+                          className="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg border border-destructive/40 bg-destructive/5 px-2.5 text-[11px] font-medium text-destructive hover:bg-destructive/10 disabled:opacity-50"
+                        >
+                          <Square className="h-3 w-3 fill-current" />
+                          Stop
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </section>
             )}
 
             {/* Recently finished turns (read) */}
@@ -1608,7 +1478,7 @@ export function MobileCompanion({
                     const isFailed = item.outcome === 'failed'
                     const isStopped = item.outcome === 'stopped'
                     const dotClass = isFailed ? 'bg-destructive' : 'bg-muted-foreground/35'
-                    const showMeta = projectScope === 'all' || Boolean(item.stepStat) || Boolean(item.cli)
+                    const showMeta = Boolean(item.projectName) || Boolean(item.stepStat) || Boolean(item.cli)
                     return (
                       <button
                         key={item.id}
@@ -1646,7 +1516,7 @@ export function MobileCompanion({
                           <p className="mt-0.5 truncate text-xs text-muted-foreground">{item.summary}</p>
                           {showMeta && (
                             <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-                              <ProjectPill name={item.projectName} show={projectScope === 'all'} />
+                              <ProjectPill name={item.projectName} show={Boolean(item.projectName)} />
                               <StepPill stat={item.stepStat} compact />
                               {item.cli && (
                                 <span className="rounded bg-muted px-1.5 py-px text-[10px] text-muted-foreground">
@@ -1696,7 +1566,7 @@ export function MobileCompanion({
                       </div>
                       <div className="mt-0.5 flex items-center gap-1.5 pl-6 text-[11.5px] text-muted-foreground">
                         <span className="min-w-0 flex-1 truncate">{entry.summary}</span>
-                        {projectScope === 'all' && entry.projectId && entry.projectId !== projectId && entry.projectName && (
+                        {entry.projectId && entry.projectId !== projectId && entry.projectName && (
                           <ProjectPill name={entry.projectName} show />
                         )}
                       </div>
@@ -1707,146 +1577,13 @@ export function MobileCompanion({
             )}
           </div>
         )}
-
-        {/* ACTIVE AGENTS TAB */}
-        {tab === 'active' && (
-          <div className="flex-1 overflow-y-auto px-3 py-3" data-testid="mobile-active-tab">
-            <ProjectScopeBar scope={projectScope} projectName={projectName} onChange={setProjectScope} />
-
-            {/* Mac / Cloud connection status */}
-            <div
-              className={`mb-3 flex items-center gap-3 rounded-xl border p-3 ${
-                isMacProject && !macOnline
-                  ? 'border-amber-500/40 bg-amber-500/5'
-                  : 'border-border bg-card'
-              }`}
-            >
-              <div
-                className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg ${
-                  isMacProject && !macOnline
-                    ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
-                    : 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
-                }`}
-              >
-                <Laptop className="h-4 w-4" />
-              </div>
-              <div className="min-w-0 flex-1">
-                <p className="text-xs font-semibold text-foreground">
-                  {isMacProject ? (macOnline ? 'Mac connected' : 'Mac offline') : 'Cloud workspace'}
-                </p>
-                <p className="truncate text-[11px] text-muted-foreground">
-                  {isMacProject
-                    ? macOnline
-                      ? projectScope === 'all'
-                        ? `All projects · ${runningCount} running`
-                        : `${projectName} · relaying live over Remote Control`
-                      : 'Wake or open AgentWorks on your Mac to resume.'
-                    : projectScope === 'all'
-                      ? `All projects · ${runningCount} running`
-                      : `${projectName} · running on server`}
-                </p>
-              </div>
-              {isMacProject && !macOnline && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    refreshCrewPlace(projectId)
-                    void getActiveSessions(true).catch(() => [])
-                  }}
-                  className="shrink-0 rounded-lg border border-border bg-background px-2.5 py-1.5 text-xs font-medium text-foreground hover:bg-muted"
-                >
-                  Retry
-                </button>
-              )}
-            </div>
-
-            {scopedRoster.length === 0 ? (
-              <div className="rounded-xl border border-dashed border-border px-4 py-8 text-center text-xs text-muted-foreground">
-                No active agents yet. Open the Chat tab to start one.
-              </div>
-            ) : (
-              <div className="space-y-4">
-                {(
-                  [
-                    ['needs', 'Needs you'],
-                    ['running', 'Running'],
-                    ['idle', 'This project'],
-                  ] as const
-                ).map(([groupKey, heading]) => {
-                  const rows = scopedRoster.filter(item => item.status === groupKey)
-                  if (!rows.length) return null
-                  return (
-                    <section key={groupKey}>
-                      <h3 className="mb-1.5 px-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-                        {heading} ({rows.length})
-                      </h3>
-                      <div className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-card">
-                        {rows.map(row => (
-                          <div key={row.key} className="flex items-center gap-2.5 px-3 py-2.5">
-                            <button
-                              type="button"
-                              onClick={() => void openAgentInChat({ tabId: row.tab?.tabId, session: row.session })}
-                              className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
-                            >
-                              <span
-                                aria-hidden="true"
-                                className={`h-2.5 w-2.5 shrink-0 rounded-full ${
-                                  row.status === 'needs'
-                                    ? 'bg-amber-500'
-                                    : row.status === 'running'
-                                      ? 'animate-pulse bg-emerald-500'
-                                      : 'bg-muted-foreground/40'
-                                }`}
-                              />
-                              <div className="min-w-0 flex-1">
-                                <div className="flex items-center gap-1.5">
-                                  <span className="truncate text-[13px] font-semibold text-foreground">{row.name}</span>
-                                  {row.isCurrent && (
-                                    <span className="shrink-0 rounded bg-primary/10 px-1.5 py-px text-[10px] font-medium text-primary">
-                                      Open
-                                    </span>
-                                  )}
-                                  <ProjectPill
-                                    name={row.project}
-                                    show={projectScope === 'all' && Boolean(row.projectId && row.projectId !== projectId)}
-                                  />
-                                </div>
-                                <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-muted-foreground">
-                                  <span className="truncate">{row.subtitle}</span>
-                                  <StepPill stat={row.stepStat} compact />
-                                </div>
-                              </div>
-                            </button>
-                            {row.status === 'running' && row.session && (
-                              <button
-                                type="button"
-                                disabled={stoppingSessionId === row.session.session_id}
-                                onClick={() => void handleStopSession(row.session!.session_id, row.name)}
-                                aria-label={`Stop ${row.name}`}
-                                className="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg border border-destructive/40 bg-destructive/5 px-2.5 text-[11px] font-medium text-destructive hover:bg-destructive/10 disabled:opacity-50"
-                              >
-                                <Square className="h-3 w-3 fill-current" />
-                                Stop
-                              </button>
-                            )}
-                          </div>
-                        ))}
-                      </div>
-                    </section>
-                  )
-                })}
-              </div>
-            )}
-          </div>
-        )}
-
       </div>
 
-      {/* Mobile bottom tab bar */}
+      {/* Mobile bottom tab bar — 2 tabs only: Needs you and Chat (#5770) */}
       <nav
         aria-label="Mobile companion navigation"
         data-testid="mobile-companion-nav"
-        className="z-30 grid shrink-0 grid-cols-3 border-t border-border bg-background/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-sm"
+        className="z-30 grid shrink-0 grid-cols-2 border-t border-border bg-background/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-sm"
       >
         {(
           [
@@ -1854,7 +1591,7 @@ export function MobileCompanion({
               id: 'needs' as const,
               label: 'Needs you',
               icon: ShieldQuestion,
-              badge: scopedNeeds.length,
+              badge: unifiedNeeds.length,
               badgeCls: hasBlockingNeeds
                 ? 'bg-amber-500 text-amber-950'
                 : 'bg-emerald-500 text-emerald-950',
@@ -1865,13 +1602,6 @@ export function MobileCompanion({
               icon: MessageSquare,
               badge: 0,
               badgeCls: '',
-            },
-            {
-              id: 'active' as const,
-              label: 'Active',
-              icon: Activity,
-              badge: runningCount,
-              badgeCls: 'bg-emerald-500/20 text-emerald-700 dark:text-emerald-300',
             },
           ]
         ).map(item => {

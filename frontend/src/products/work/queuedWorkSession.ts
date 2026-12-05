@@ -1,6 +1,6 @@
 /** A specific work session requested from another project (e.g. mobile cross-project Needs you / Recently finished):
  * the target project opens first, and WorkChatTabs activates the exact session tab once its list is loaded. */
-export type QueuedWorkSession = { projectId: string; sessionId: string; message?: string }
+export type QueuedWorkSession = { projectId: string; sessionId: string }
 
 let queued: QueuedWorkSession | undefined
 

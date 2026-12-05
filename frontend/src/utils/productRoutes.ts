@@ -1,6 +1,6 @@
 import type { ProductSurface } from '../products/productSurfaceConfig'
 
-export type ProductRoute = { surface: ProductSurface; id?: string; view?: string; folder?: string; agent?: string; mobileTab?: 'needs' | 'chat' | 'active' }
+export type ProductRoute = { surface: ProductSurface; id?: string; view?: string; folder?: string; agent?: string; mobileTab?: 'needs' | 'chat' }
 export const PRODUCT_PATHS: Record<ProductSurface, string> = {
   agentworks: '/goals', work: '/projects',
   knowledgebase: '/brain', 'mcp-gateway': '/vault', 'llm-gateway': '/llm-gateway', bullpen: '/agentbridge',
@@ -51,11 +51,13 @@ export function parseProductRoute(value: string): ProductRoute | null | undefine
   const folder = url.searchParams.has('folder') ? url.searchParams.get('folder')! : undefined
   const agent = url.searchParams.get('agent') || undefined
   const rawMobileTab = url.searchParams.get('mobile_tab') || undefined
-  const mobileTab = rawMobileTab === 'needs' || rawMobileTab === 'chat' || rawMobileTab === 'active'
+  const mobileTab = rawMobileTab === 'needs' || rawMobileTab === 'chat'
     ? rawMobileTab
-    : rawMobileTab === 'changes'
-      ? 'chat'
-      : undefined
+    : rawMobileTab === 'active'
+      ? 'needs'
+      : rawMobileTab === 'changes'
+        ? 'chat'
+        : undefined
   if (view && !/^[a-z][a-z0-9-]{0,63}$/.test(view)) return undefined
   if (folder !== undefined && (surface !== 'knowledgebase' || !relativeBrainFolder(folder))) return undefined
   if (agent && (surface !== 'work' || !segment(agent))) return undefined
