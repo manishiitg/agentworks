@@ -26,6 +26,7 @@ vi.mock('./TeamTab', () => ({ AskButton: () => null, teamCard: '' }))
 vi.mock('./ShareCrew', () => ({ ShareCrew: () => null }))
 vi.mock('./teamApi', () => ({ useTeamTab: () => ({}) }))
 vi.mock('./CrewDashboardsTab', () => ({ CrewDashboardsTab: ({ projectId }: { projectId: string }) => <p>Artifacts for {projectId}</p> }))
+vi.mock('./RemoteControlPhoneQr', () => ({ RemoteControlPhoneQr: ({ targetProjectId }: { targetProjectId: string }) => <div data-testid="rc-phone-qr">QR for {targetProjectId}</div> }))
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
 
 // Owner screenshot regression: Artifacts is a sibling destination, not an
@@ -48,6 +49,12 @@ it('opens old Artifacts links as a standalone page and leaves only Online tabs',
     await act(async () => openCrewAccess('artifacts-test', '', 'mac'))
     expect(host.querySelector('[role="tablist"]')).toBeNull()
     expect(host.querySelector('section[aria-label="This Mac"]')).not.toBeNull()
+    // #5764: QR opens directly when Remote Control is on, and Hide QR collapses it.
+    expect(host.querySelector('[data-testid="rc-phone-qr"]')?.textContent).toContain('QR for artifacts-test')
+    const toggleQr = [...host.querySelectorAll('button')].find(btn => btn.textContent === 'Hide QR')
+    expect(toggleQr).toBeDefined()
+    await act(async () => toggleQr!.click())
+    expect(host.querySelector('[data-testid="rc-phone-qr"]')).toBeNull()
     expect(fullScreenCalls.at(-1)).toBe(false)
     await act(async () => openCrewAccess('artifacts-test', '', 'dashboards'))
     expect(host.querySelector('[aria-label="Artifacts page"]')).not.toBeNull()

@@ -216,7 +216,8 @@ function CrewAccessPage({ projectId, sessionId, workspacePath, onFullScreen, onB
   const [asking, setAsking] = useState(false)
   const [error, setError] = useState('')
   const [reload, setReload] = useState(0)
-  const [open, setOpen] = useState<'' | 'code'>('')
+  // Show the phone sign-in QR directly when Remote Control is on (#5764); Hide QR unmounts and revokes the code.
+  const [open, setOpen] = useState<'' | 'code'>('code')
   useEffect(() => {
     const abort = new AbortController()
     let timer: number | undefined
