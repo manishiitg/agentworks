@@ -19,6 +19,7 @@ import (
 	"testing"
 
 	"github.com/gorilla/mux"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/sealbox"
 )
 
 func setupDirectRemoteTestRouter(t *testing.T) (*mux.Router, *directRemoteManager, string) {
@@ -326,6 +327,20 @@ func TestDirectRemotePolicyRefusalAndEncryptedTokenPersistence(t *testing.T) {
 	reloaded.mu.Unlock()
 	if gotToken != secretToken {
 		t.Fatalf("decrypted token mismatch")
+	}
+
+	// Legacy tokens sealed without AAD must still decrypt cleanly via sealbox fallback.
+	key, err := directRemoteSecretKey()
+	if err != nil {
+		t.Fatalf("directRemoteSecretKey: %v", err)
+	}
+	legacyEnc, err := sealbox.Seal(key, secretToken, nil)
+	if err != nil {
+		t.Fatalf("sealbox.Seal legacy: %v", err)
+	}
+	legacyDec, err := decryptDirectRemoteSecret(legacyEnc)
+	if err != nil || legacyDec != secretToken {
+		t.Fatalf("expected legacy nil-AAD ciphertext to decrypt, got %q err=%v", legacyDec, err)
 	}
 
 	req := httptest.NewRequest(http.MethodGet, "/api/direct-remote/status", nil)

@@ -213,4 +213,52 @@ describe('DirectRemoteControlCard (unified simplified Remote Control)', () => {
       await act(async () => root.unmount())
     }
   })
+
+  it('does not poll status while off, polls every 5s while on, and stops polling once turned off', async () => {
+    vi.useFakeTimers()
+    const getStatusSpy = vi.spyOn(directRemoteApi, 'getStatus').mockResolvedValue(baseStatus)
+    vi.spyOn(directRemoteApi, 'start').mockResolvedValue({
+      ...baseStatus,
+      status: 'on',
+      url: 'https://amber-cedar-4821.trycloudflare.com',
+      host: 'amber-cedar-4821.trycloudflare.com',
+    })
+    vi.spyOn(directRemoteApi, 'stop').mockResolvedValue(baseStatus)
+
+    const host = document.createElement('div')
+    const root = createRoot(host)
+    try {
+      await act(async () => root.render(<DirectRemoteControlCard projectId="proj-1" onServerConnected={vi.fn()} />))
+      expect(getStatusSpy).toHaveBeenCalledTimes(1)
+
+      // While status is off, advancing 15s must not poll again.
+      await act(async () => { await vi.advanceTimersByTimeAsync(15000) })
+      expect(getStatusSpy).toHaveBeenCalledTimes(1)
+
+      // Turn on Direct Remote Control -> polling starts (every 5s).
+      getStatusSpy.mockResolvedValue({
+        ...baseStatus,
+        status: 'on',
+        url: 'https://amber-cedar-4821.trycloudflare.com',
+        host: 'amber-cedar-4821.trycloudflare.com',
+      })
+      const turnOnBtn = findButtonByText(host, 'Turn on Remote Control')
+      await act(async () => { turnOnBtn.click() })
+
+      await act(async () => { await vi.advanceTimersByTimeAsync(10000) })
+      expect(getStatusSpy).toHaveBeenCalledTimes(3)
+
+      // Turn off via the switch -> polling stops immediately.
+      const toggle = host.querySelector('button[role="switch"]') as HTMLButtonElement | null
+      expect(toggle).not.toBeNull()
+      await act(async () => { toggle!.click() })
+
+      const callsAfterStop = getStatusSpy.mock.calls.length
+      await act(async () => { await vi.advanceTimersByTimeAsync(15000) })
+      expect(getStatusSpy).toHaveBeenCalledTimes(callsAfterStop)
+    } finally {
+      await act(async () => root.unmount())
+      vi.useRealTimers()
+    }
+  })
 })
