@@ -5,14 +5,15 @@ import { activeWatchSourceLabel, indexActiveWatches, type ActiveWatchSource, typ
 
 const MAX_VISIBLE_ICONS = 3
 
-function watchIcon(source: ActiveWatchSource) {
+function watchIcon(source: ActiveWatchSource, hasError: boolean) {
+  const tone = hasError ? 'text-destructive/80' : 'text-muted-foreground/70'
   switch (source) {
-    case 'slack': return <Hash aria-hidden="true" className="h-3 w-3 text-pink-600 dark:text-pink-400" />
-    case 'github': return <GitPullRequest aria-hidden="true" className="h-3 w-3 text-foreground/80" />
+    case 'slack': return <Hash aria-hidden="true" className={`h-3 w-3 ${tone}`} />
+    case 'github': return <GitPullRequest aria-hidden="true" className={`h-3 w-3 ${tone}`} />
   }
 }
 
-/** Tiny active watch icons on a left-menu chat row (#5723): visible at rest while active, capped at 3 + +N. */
+/** Quiet active watch icons on a left-menu chat row (#5723, #5802): muted monochrome at rest, red dot only on error. */
 export function SidebarWatchMarks({ watches }: { watches?: SessionActiveWatches }) {
   if (!watches || !watches.marks.length) return null
   const shown = watches.marks.slice(0, MAX_VISIBLE_ICONS)
@@ -23,15 +24,15 @@ export function SidebarWatchMarks({ watches }: { watches?: SessionActiveWatches 
       data-testid="sidebar-watch-marks"
       aria-label={ariaLabel}
       title={watches.tooltip || ariaLabel}
-      className={`inline-flex shrink-0 items-center gap-0.5 rounded-full border px-1 py-0.5 ${watches.hasError ? 'border-destructive/40 bg-destructive/10' : 'border-border/80 bg-muted/80'}`}
+      className="inline-flex shrink-0 items-center gap-1"
     >
       {shown.map(mark => (
-        <span key={mark.source} data-watch-icon={mark.source} className="relative inline-flex h-3 w-3 items-center justify-center">
-          {watchIcon(mark.source)}
+        <span key={mark.source} data-watch-icon={mark.source} className="relative inline-flex h-3.5 w-3.5 items-center justify-center">
+          {watchIcon(mark.source, mark.error)}
           {mark.error && <span aria-hidden="true" className="absolute -right-0.5 -top-0.5 h-1.5 w-1.5 rounded-full bg-destructive ring-1 ring-background" />}
         </span>
       ))}
-      {overflow > 0 && <span className="pl-0.5 text-[9.5px] font-semibold leading-none text-muted-foreground">+{overflow}</span>}
+      {overflow > 0 && <span className="text-[9.5px] font-medium leading-none text-muted-foreground/75">+{overflow}</span>}
     </span>
   )
 }

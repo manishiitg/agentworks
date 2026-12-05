@@ -156,9 +156,10 @@ type SlackThread struct {
 	ChannelID string `json:"channel_id"`      // where the message went (a D… channel for a direct message)
 	ThreadTS  string `json:"thread_ts"`       // the thread to read: the sent message, or the thread it replied in
 	SentTS    string `json:"sent_ts"`         // the sent message itself; only later messages count
-	Link      string `json:"link,omitempty"`  // Slack's link to the sent message
-	Label     string `json:"label,omitempty"` // "#channel" or "a direct message", for the chat
-	ExpiresAt int64  `json:"expires_at"`      // Unix seconds; the wait ends and tells the chat
+	Link      string `json:"link,omitempty"`    // Slack's link to the sent message
+	Label     string `json:"label,omitempty"`   // "#channel" or "a direct message", for the chat
+	Preview   string `json:"preview,omitempty"` // short single-line excerpt of the sent message (#5802)
+	ExpiresAt int64  `json:"expires_at"`        // Unix seconds; the wait ends and tells the chat
 	// AutoReply lets the woken chat answer on Slack itself, as the person, without asking first (owner, 4 Dec,
 	// #5660: off by default, the person turns it on per wait).
 	AutoReply bool `json:"auto_reply,omitempty"`
@@ -310,7 +311,7 @@ func (c Config) Validate() error {
 		if strings.TrimSpace(t.Server) == "" || len(t.Server) > 200 || len(t.Tool) > 200 || strings.ContainsAny(t.Server+t.Tool, "/\\\x00\r\n ") {
 			return errors.New("save the Slack account that sent the message")
 		}
-		if t.ExpiresAt <= 0 || len(t.Link) > 2048 || len(t.Label) > 200 {
+		if t.ExpiresAt <= 0 || len(t.Link) > 2048 || len(t.Label) > 200 || len(t.Preview) > 300 {
 			return errors.New("set when to stop waiting for replies")
 		}
 		if c.CheckMode != "" && c.CheckMode != "schedule" || c.EmailSource != "" || len(c.Secrets) != 0 || c.Script != "" || c.Once || c.Target.Kind != "agent" || c.Target.ChatID == "" || c.Target.ChatID == "new" {

@@ -56,7 +56,7 @@ export interface ConditionTrigger {
   /** A personal-Gmail Watcher on someone else's mailbox: whose it is (absent when it is the reader's own). */
   gmail_of?: string
 }
-export type SlackThreadWait = { chat_key?: string; session_id?: string; server: string; tool?: string; channel_id: string; thread_ts: string; sent_ts: string; link?: string; label?: string; expires_at: number; auto_reply?: boolean }
+export type SlackThreadWait = { chat_key?: string; session_id?: string; server: string; tool?: string; channel_id: string; thread_ts: string; sent_ts: string; link?: string; label?: string; preview?: string; expires_at: number; auto_reply?: boolean }
 export type WatcherCaller = { owner_id: string; id: string; name: string; target: ConditionTrigger['target']; enabled: boolean; last_status?: string; last_run_at?: string; last_dispatch_at?: string }
 export interface ConditionHistory {
   pending: number
@@ -112,8 +112,8 @@ export const conditionTriggersApi = {
   /** Wait for replies to a Slack message again, as a new wait bound to this chat (X-Session-ID). */
   waitSlackReplies: (projectId: string, sessionId: string, thread: SlackThreadWait) => {
     const base = config()
-    const { server, tool, channel_id, thread_ts, sent_ts, link, label } = thread
-    return axios.post('/api/condition-triggers', { project_id: projectId, profile_id: 'work', action: 'create', request_id: `slack-wait-again:${channel_id}:${sent_ts}:${Date.now()}`, trigger: { name: `Slack replies: ${label || 'a Slack message'}`, slack_thread: { server, tool, channel_id, thread_ts, sent_ts, link, label }, target: { kind: 'agent' } } }, { ...base, headers: { ...base.headers, 'X-Session-ID': sessionId } }).then(r => { invalidateConditionTriggersCache(projectId); return r.data })
+    const { server, tool, channel_id, thread_ts, sent_ts, link, label, preview } = thread
+    return axios.post('/api/condition-triggers', { project_id: projectId, profile_id: 'work', action: 'create', request_id: `slack-wait-again:${channel_id}:${sent_ts}:${Date.now()}`, trigger: { name: `Slack replies: ${label || 'a Slack message'}`, slack_thread: { server, tool, channel_id, thread_ts, sent_ts, link, label, ...(preview ? { preview } : {}) }, target: { kind: 'agent' } } }, { ...base, headers: { ...base.headers, 'X-Session-ID': sessionId } }).then(r => { invalidateConditionTriggersCache(projectId); return r.data })
   },
   /** Wait for replies on a GitHub issue/Slack item again, bound to this chat (X-Session-ID). */
   waitReplies: (projectId: string, sessionId: string, wait: ReplyWaitConfig) => {

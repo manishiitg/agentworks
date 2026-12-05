@@ -25,10 +25,10 @@ function makeTrigger(partial: Partial<ConditionTrigger>): ConditionTrigger {
   }
 }
 
-describe('Left-menu active watch icons (#5723, #5798)', () => {
-  it('deduplicates watches by app (Slack and GitHub) and surfaces error state', async () => {
+describe('Left-menu active watch icons (#5723, #5798, #5802)', () => {
+  it('deduplicates watches by app (Slack and GitHub), uses calm unbordered icons, includes Slack preview in tooltip, and surfaces error state', async () => {
     const triggers: ConditionTrigger[] = [
-      makeTrigger({ id: 'w-s1', slack_thread: { session_id: 's1', chat_key: 'p:chat:chat-a', server: 'slack', channel_id: 'C1', thread_ts: '1.0', sent_ts: '1.0', label: '#launch', expires_at: 9999999999 } }),
+      makeTrigger({ id: 'w-s1', slack_thread: { session_id: 's1', chat_key: 'p:chat:chat-a', server: 'slack', channel_id: 'C1', thread_ts: '1.0', sent_ts: '1.0', label: '#launch', preview: 'Can you check preview-4?', expires_at: 9999999999 } }),
       makeTrigger({ id: 'w-s2', slack_thread: { session_id: 's1', chat_key: 'p:chat:chat-a', server: 'slack', channel_id: 'C2', thread_ts: '2.0', sent_ts: '2.0', label: '#ops', expires_at: 9999999999 } }),
       makeTrigger({ id: 'w-issue', last_status: 'error', reply_wait: { source: 'github_issue', session_id: 's1', chat_key: 'p:chat:chat-a', target_id: 'acme/app#42', label: 'acme/app #42', expires_at: 9999999999 } }),
       makeTrigger({ id: 'w-pr', github_pr: { session_id: 's1', chat_key: 'p:chat:chat-a', repository: 'acme/app', number: 412, mode: 'ready' } }),
@@ -40,7 +40,7 @@ describe('Left-menu active watch icons (#5723, #5798)', () => {
     expect(s1).toBeTruthy()
     expect(s1.marks.map(m => m.source)).toEqual(['slack', 'github'])
     expect(s1.hasError).toBe(true)
-    expect(s1.tooltip).toContain('Slack · Message in #launch')
+    expect(s1.tooltip).toContain('Slack · Message in #launch — Can you check preview-4?')
     expect(s1.tooltip).toContain('GitHub · acme/app #42 (can’t read)')
     expect(s1.tooltip).toContain('GitHub · acme/app #412')
     expect(indexed.bySession.get('s2')).toBeUndefined()
@@ -49,9 +49,11 @@ describe('Left-menu active watch icons (#5723, #5798)', () => {
     document.body.appendChild(host)
     const root = createRoot(host)
     await act(async () => root.render(<AgentRowLine name="Release & PR watch" watches={s1} state={null} onClick={() => {}} />))
-    const pill = host.querySelector('[data-testid="sidebar-watch-marks"]')!
-    expect(pill).toBeTruthy()
-    expect(pill.className).not.toContain('hidden')
-    expect(pill.querySelectorAll('[data-watch-icon]')).toHaveLength(2)
+    const marks = host.querySelector('[data-testid="sidebar-watch-marks"]')!
+    expect(marks).toBeTruthy()
+    expect(marks.className).not.toContain('hidden')
+    expect(marks.className).not.toContain('border')
+    expect(marks.innerHTML).not.toContain('text-pink-')
+    expect(marks.querySelectorAll('[data-watch-icon]')).toHaveLength(2)
   })
 })

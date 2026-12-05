@@ -261,6 +261,9 @@ func (c *conditionService) prepareSlackThread(ctx context.Context, job productSc
 			return errors.New("start a new wait to watch another Slack message or chat")
 		}
 		t.ChatKey, t.SessionID, t.Tool, t.Link = old.ChatKey, old.SessionID, old.Tool, old.Link
+		if t.Preview == "" {
+			t.Preview = old.Preview
+		}
 		if t.ExpiresAt == 0 {
 			t.ExpiresAt = old.ExpiresAt
 		}
@@ -536,13 +539,17 @@ func (api *StreamingAPI) noteSlackSend(session, server, tool string, body, respo
 			}
 		}
 	}
+	slackThread := map[string]interface{}{
+		"server": server, "tool": tool, "channel_id": channel, "thread_ts": threadTS, "sent_ts": sentTS,
+		"link": link, "label": slackWaitLabel(channel, name),
+	}
+	if preview := slackWaitPreview(args); preview != "" {
+		slackThread["preview"] = preview
+	}
 	trigger := map[string]interface{}{
-		"name":   "Slack replies: " + slackWaitLabel(channel, name),
-		"target": map[string]interface{}{"kind": "agent"},
-		"slack_thread": map[string]interface{}{
-			"server": server, "tool": tool, "channel_id": channel, "thread_ts": threadTS, "sent_ts": sentTS,
-			"link": link, "label": slackWaitLabel(channel, name),
-		},
+		"name":         "Slack replies: " + slackWaitLabel(channel, name),
+		"target":       map[string]interface{}{"kind": "agent"},
+		"slack_thread": slackThread,
 	}
 	out, err := c.manage(ctx, person, crewProfileID, chats.ProjectID, map[string]interface{}{"action": "create", "request_id": "slack-wait:" + channel + ":" + sentTS, "trigger": trigger})
 	if err != nil {
@@ -554,6 +561,48 @@ func (api *StreamingAPI) noteSlackSend(session, server, tool string, body, respo
 		id, _ = view["id"].(string)
 	}
 	log.Printf("[SLACK_WAIT] event=started watch=%s project=%s session=%s channel=%s thread=%s sent=%s auto=true", id, chats.ProjectID, chats.Self.SessionID, channel, threadTS, sentTS)
+}
+
+var (
+	slackMrkdwnLabeledLink = regexp.MustCompile(`<[^|<>]+\|([^<>]+)>`)
+	slackMrkdwnUserMention = regexp.MustCompile(`<@[A-Z0-9]+>`)
+	slackMrkdwnBareLink    = regexp.MustCompile(`<(https?://[^<>]+)>`)
+)
+
+const slackWaitPreviewMaxRunes = 72
+
+// slackWaitPreview returns a short single-line excerpt of the sent Slack message so multiple
+// waits in the same channel are easy to tell apart in the chat row and sidebar tooltip (#5802).
+func slackWaitPreview(args map[string]interface{}) string {
+	raw, _ := args["message"].(string)
+	if strings.TrimSpace(raw) == "" {
+		raw, _ = args["text"].(string)
+	}
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	s := slackMrkdwnLabeledLink.ReplaceAllString(raw, "$1")
+	s = slackMrkdwnUserMention.ReplaceAllString(s, "")
+	s = slackMrkdwnBareLink.ReplaceAllString(s, "$1")
+	s = strings.NewReplacer("*", "", "`", "", "~", "").Replace(s)
+	s = strings.Join(strings.Fields(s), " ")
+	s = strings.TrimLeft(s, ",:;-–— ")
+	if s == "" {
+		return ""
+	}
+	runes := []rune(s)
+	if len(runes) <= slackWaitPreviewMaxRunes {
+		return s
+	}
+	cut := runes[:slackWaitPreviewMaxRunes-1]
+	for i := len(cut) - 1; i >= len(cut)-16 && i > 0; i-- {
+		if cut[i] == ' ' {
+			cut = cut[:i]
+			break
+		}
+	}
+	return strings.TrimRight(string(cut), " ,:;-–—") + "…"
 }
 
 func isSlackSendTool(tool string) bool {

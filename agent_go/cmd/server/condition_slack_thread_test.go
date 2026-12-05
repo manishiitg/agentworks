@@ -394,3 +394,21 @@ func TestSlackWaitLabel(t *testing.T) {
 		t.Fatalf("link = %s %s %s %t", c, ts, thread, ok)
 	}
 }
+
+func TestSlackWaitPreview(t *testing.T) {
+	got := slackWaitPreview(map[string]interface{}{
+		"message": "<@U0TEAM001> Can you check `preview-4` on <https://example.com/releases|the release page>?",
+	})
+	if got != "Can you check preview-4 on the release page?" {
+		t.Fatalf("preview = %q", got)
+	}
+	fallback := slackWaitPreview(map[string]interface{}{
+		"text": "*Heads up*\nSecond line of a much longer message that should be truncated cleanly at a word boundary without cutting mid-word",
+	})
+	if !strings.HasPrefix(fallback, "Heads up Second line") || !strings.HasSuffix(fallback, "…") || len([]rune(fallback)) > slackWaitPreviewMaxRunes {
+		t.Fatalf("truncated preview = %q (runes=%d)", fallback, len([]rune(fallback)))
+	}
+	if empty := slackWaitPreview(map[string]interface{}{"message": "<@U0TEAM001>   "}); empty != "" {
+		t.Fatalf("mention-only preview = %q, want empty", empty)
+	}
+}

@@ -29,10 +29,11 @@ async function render(waits: ConditionTrigger[], onChange = vi.fn()) {
   return host
 }
 
-it('shows where the message went, that the chat is waiting, and stops the wait', async () => {
+it('shows where the message went, optional message preview, that the chat is waiting, and stops the wait', async () => {
   const onChange = vi.fn()
-  const view = await render([wait()], onChange)
+  const view = await render([wait({ slack_thread: { ...wait().slack_thread!, preview: 'Please check preview-4' } })], onChange)
   expect(view.textContent).toContain('Message in #launch-plan')
+  expect(view.querySelector('[data-testid="slack-wait-preview"]')?.textContent).toContain('Please check preview-4')
   expect(view.querySelector('a')?.getAttribute('href')).toContain('example.slack.com/archives/C0CHAN0001')
   expect(view.querySelector('[data-testid="slack-wait-status"]')?.textContent).toBe('Waiting for replies · up to 3 days')
   const stop = [...view.querySelectorAll('button')].find(button => button.textContent === 'Stop')!
