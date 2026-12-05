@@ -153,6 +153,8 @@ jobs:
           mkdir -p agent_go/static
           cp -R frontend/dist/. agent_go/static/
       - name: Build Windows servers and CLI
+        env:
+          AGENTWORKS_DEFAULT_SERVER: ${{ vars.AGENTWORKS_DEFAULT_SERVER }}
         run: |
           OUT="$PWD/desktop/resources/win"
           mkdir -p "$OUT/bin"
@@ -160,10 +162,14 @@ jobs:
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then VERSION="${GITHUB_REF#refs/tags/v}"; fi
           BUILD="$(git rev-parse --short=12 HEAD)"
           EPOCH="$(node -p 'require("./deploy/cli-release.json").compat_epoch')"
+          CLI_LDFLAGS="-s -w -X main.cliVersion=$VERSION -X main.cliBuild=$BUILD -X main.cliCompatEpoch=$EPOCH"
+          if [[ -n "${AGENTWORKS_DEFAULT_SERVER:-}" ]]; then
+            CLI_LDFLAGS="$CLI_LDFLAGS -X main.defaultLoginServer=$AGENTWORKS_DEFAULT_SERVER"
+          fi
           cd agent_go
           go mod download
           CGO_ENABLED=1 go build -trimpath -ldflags "-s -w" -tags novoice -o "$OUT/agent-server.exe" .
-          CGO_ENABLED=0 go build -trimpath -ldflags "-s -w -X main.cliVersion=$VERSION -X main.cliBuild=$BUILD -X main.cliCompatEpoch=$EPOCH" -o "$OUT/bin/agentworks.exe" ./cmd/agentworks
+          CGO_ENABLED=0 go build -trimpath -ldflags "$CLI_LDFLAGS" -o "$OUT/bin/agentworks.exe" ./cmd/agentworks
           CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o "$OUT/bin/mcpbridge.exe" github.com/manishiitg/mcpagent/cmd/mcpbridge
           cd ../workspace
           go mod download
@@ -183,6 +189,84 @@ jobs:
           name: AgentWorks-windows-x64
           path: |
             desktop/dist/*.exe
+            desktop/dist/*.sha256
+          if-no-files-found: error
+          retention-days: 14
+
+  # Linux desktop packages: AppImage and Debian (.deb), uploaded as build
+  # artifacts only so Mac releases remain unaffected.
+  linux:
+    if: ${{ !startsWith(github.ref, 'refs/tags/nightly-') }}
+    runs-on: ubuntu-latest
+    env:
+      GOWORK: 'off'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.26.x'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: |
+            frontend/package-lock.json
+            desktop/package-lock.json
+      - name: Build frontend static assets
+        env:
+          VITE_DEPLOYMENT_MODE: local-full
+        run: |
+          cd frontend
+          npm ci
+          npm run build
+          cd ..
+          rm -rf agent_go/static
+          mkdir -p agent_go/static
+          cp -R frontend/dist/. agent_go/static/
+      - name: Build Linux servers, Vault, Landlock runner, and CLI
+        env:
+          AGENTWORKS_DEFAULT_SERVER: ${{ vars.AGENTWORKS_DEFAULT_SERVER }}
+        run: |
+          OUT="$PWD/desktop/resources/linux"
+          mkdir -p "$OUT/bin"
+          VERSION="$(node -p 'require("./desktop/package.json").version')"
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then VERSION="${GITHUB_REF#refs/tags/v}"; fi
+          BUILD="$(git rev-parse --short=12 HEAD)"
+          EPOCH="$(node -p 'require("./deploy/cli-release.json").compat_epoch')"
+          CLI_LDFLAGS="-s -w -X main.cliVersion=$VERSION -X main.cliBuild=$BUILD -X main.cliCompatEpoch=$EPOCH"
+          if [[ -n "${AGENTWORKS_DEFAULT_SERVER:-}" ]]; then
+            CLI_LDFLAGS="$CLI_LDFLAGS -X main.defaultLoginServer=$AGENTWORKS_DEFAULT_SERVER"
+          fi
+          cd agent_go
+          go mod download
+          CGO_ENABLED=1 go build -trimpath -ldflags "-s -w" -tags novoice -o "$OUT/agent-server" .
+          CGO_ENABLED=0 go build -trimpath -ldflags "$CLI_LDFLAGS" -o "$OUT/bin/agentworks" ./cmd/agentworks
+          CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o "$OUT/bin/mcpbridge" github.com/manishiitg/mcpagent/cmd/mcpbridge
+          cd ../workspace
+          go mod download
+          go build -trimpath -ldflags "-s -w" -o "$OUT/workspace-server" .
+          go build -trimpath -ldflags "-s -w" -o "$OUT/bin/video-studio-landlock-runner" ./cmd/landlock-runner
+          cd ../mcp-gateway
+          go mod download
+          CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o "$OUT/agentworks-vault" ./cmd/server
+          "$OUT/bin/agentworks" --version
+      - name: Test desktop helpers on Linux
+        run: node --test desktop/lib/vault.test.js desktop/lib/loginEnv.test.js desktop/lib/afterPack.test.js desktop/lib/localProducts.test.js
+      - name: Package Linux AppImage and deb
+        run: |
+          cd desktop
+          npm ci
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then npm pkg set version="${GITHUB_REF#refs/tags/v}"; fi
+          npx electron-builder --linux AppImage deb --x64 --publish never
+          cd dist
+          for asset in *.AppImage *.deb; do sha256sum "$asset" > "$asset.sha256"; done
+          ls -l
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AgentWorks-linux-x64
+          path: |
+            desktop/dist/*.AppImage
+            desktop/dist/*.deb
             desktop/dist/*.sha256
           if-no-files-found: error
           retention-days: 14

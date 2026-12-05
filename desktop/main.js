@@ -836,7 +836,7 @@ function getResourcesDir() {
 //
 // Idempotent: safe to call on every launch.
 function unifyAgentLogsDir(userDataPath) {
-  if (!app.isPackaged) return; // dev runs from agent_go/, leave logs there
+  if (!app.isPackaged || process.platform === 'linux') return; // dev runs from agent_go/; Linux uses userDataPath as cwd
   try {
     const userLogsDir = path.join(userDataPath, 'logs');
     const resourcesLogsDir = path.join(getResourcesDir(), 'logs');
@@ -863,7 +863,7 @@ function unifyAgentLogsDir(userDataPath) {
       try { fs.rmSync(resourcesLogsDir, { recursive: true, force: true }); } catch (_) {}
     }
 
-    fs.symlinkSync(userLogsDir, resourcesLogsDir, 'dir');
+    fs.symlinkSync(userLogsDir, resourcesLogsDir, process.platform === 'win32' ? 'junction' : 'dir');
     console.log(`[main] Linked ${resourcesLogsDir} → ${userLogsDir}`);
   } catch (err) {
     console.warn('[main] Failed to unify logs dir:', err && err.message ? err.message : err);
@@ -873,6 +873,16 @@ function unifyAgentLogsDir(userDataPath) {
 function getBinaryPath(name) {
   const base = getResourcesDir();
   return path.join(base, process.platform === 'win32' ? `${name}.exe` : name);
+}
+
+function getLandlockRunnerPath() {
+  if (process.platform !== 'linux') return '';
+  if (process.env.AGENTWORKS_LANDLOCK_RUNNER) return process.env.AGENTWORKS_LANDLOCK_RUNNER;
+  const base = getResourcesDir();
+  for (const candidate of [path.join(base, 'bin', 'video-studio-landlock-runner'), path.join(base, 'video-studio-landlock-runner')]) {
+    if (fs.existsSync(candidate)) return candidate;
+  }
+  return '';
 }
 
 function getAppIconPath() {
@@ -1078,6 +1088,7 @@ function spawnWorkspace(userDataPath, ports) {
 
     // Load Settings
     const settings = loadSettings();
+    const landlockRunner = getLandlockRunnerPath();
     const env = { 
       ...process.env, 
       DOCS_DIR: docsDir,
@@ -1085,6 +1096,7 @@ function spawnWorkspace(userDataPath, ports) {
       AGENTWORKS_STATE_ROOT: process.env.AGENTWORKS_STATE_ROOT || path.join(userDataPath, 'state'),
       AGENTWORKS_DEPLOYMENT_MODE: 'local',
       DATA_DIR: dataDir,
+      ...(landlockRunner ? { AGENTWORKS_LANDLOCK_RUNNER: landlockRunner } : {}),
       // workspace-server executes /api/execute shell commands. Mark it native so
       // the safe shell env preserves the imported login-shell PATH/HOME instead
       // of using the Docker-style minimal PATH.
@@ -1125,7 +1137,8 @@ async function planLocalPorts() {
   if (ports.moved) {
     diagLog(`[main] local ports moved: agent ${ports.agent}, vault ${ports.vault}`);
     if (Notification.isSupported()) {
-      new Notification({ title: 'AgentWorks', body: 'The usual address on this Mac was busy, so AgentWorks moved. If an app you connected in Vault stops working, connect it again there.' }).show();
+      const hostLabel = process.platform === 'darwin' ? 'this Mac' : process.platform === 'win32' ? 'this PC' : 'this computer';
+      new Notification({ title: 'AgentWorks', body: `The usual address on ${hostLabel} was busy, so AgentWorks moved. If an app you connected in Vault stops working, connect it again there.` }).show();
     }
   }
   plannedAgentPort = ports.agent;
@@ -1195,7 +1208,10 @@ function spawnAgent(userDataPath, ports) {
     if (!fs.existsSync(bin)) {
       return reject(new Error(`Agent server binary not found at ${bin}. Place agent-server in desktop/resources/ for development.`));
     }
-    const cwd = app.isPackaged ? getResourcesDir() : path.join(__dirname, '..', 'agent_go');
+    const resourcesDir = getResourcesDir();
+    // On packaged Linux (AppImage FUSE mount or /opt .deb install), resourcesDir is read-only.
+    // Run with cwd=userDataPath and point STATIC_DIR at resourcesDir/static so relative logs/ writes succeed.
+    const cwd = app.isPackaged ? (process.platform === 'linux' ? userDataPath : resourcesDir) : path.join(__dirname, '..', 'agent_go');
     
     // Ensure logs directory exists
     const logsDir = path.join(userDataPath, 'logs');
@@ -1220,7 +1236,7 @@ function spawnAgent(userDataPath, ports) {
 
     // Copy default config if it doesn't exist in userData
     if (!fs.existsSync(mcpConfigPath)) {
-      const defaultConfigPath = path.join(cwd, 'configs', 'mcp_servers_clean.json');
+      const defaultConfigPath = path.join(app.isPackaged ? resourcesDir : cwd, 'configs', 'mcp_servers_clean.json');
       if (fs.existsSync(defaultConfigPath)) {
         try {
           fs.copyFileSync(defaultConfigPath, mcpConfigPath);
@@ -1288,8 +1304,9 @@ function spawnAgent(userDataPath, ports) {
     // LLM-generated shell commands (jq, cat, etc.) use the correct absolute
     // paths. The same docsDir is also passed to workspace-server via --docs-dir
     // in spawnWorkspace().
+    const landlockRunner = getLandlockRunnerPath();
     const env = {
-      // The agent reaches this Mac's own Vault, started just before it.
+      // The agent reaches this computer's own Vault, started just before it.
       ...localProductEnv(process.env, dynamicVaultPort ? { url: `http://127.0.0.1:${dynamicVaultPort}`, tokenFile: vaultTokenFile } : {}),
       // Keep workflow coding-CLI projections stable across app/server restarts
       // and separate from workspace documents. The Go server also has a safe
@@ -1297,6 +1314,8 @@ function spawnAgent(userDataPath, ports) {
       // application data root and should pass it explicitly.
       RUNLOOP_USER_DATA_DIR: userDataPath,
       AGENTWORKS_STATE_ROOT: process.env.AGENTWORKS_STATE_ROOT || path.join(userDataPath, 'state'),
+      ...(app.isPackaged ? { STATIC_DIR: path.join(resourcesDir, 'static') } : {}),
+      ...(landlockRunner ? { AGENTWORKS_LANDLOCK_RUNNER: landlockRunner } : {}),
       WORKSPACE_API_URL: `http://127.0.0.1:${dynamicWorkspacePort}`,
       // The Mac app's version, for the Team page: which version each teammate's Mac runs.
       AGENTWORKS_APP_VERSION: app.getVersion(),
@@ -1817,7 +1836,8 @@ function handleLocalServerExit(name, child, code, signal) {
   localServerRestarts = localServerRestarts.filter(t => now - t < 10 * 60 * 1000);
   diagLog(`[main] ${name}-server stopped unexpectedly (exit ${code}, signal ${signal || 'none'})`);
   if (localServerRestarts.length >= 3) {
-    showErrorAndExit(`AgentWorks stopped working ${localServerRestarts.length + 1} times in a few minutes. Quit and open it again; if it keeps happening, send us ~/Library/Application Support/runloop-desktop/logs/agent.log.`);
+    const agentLogPath = path.join(app.getPath('userData'), 'logs', 'agent.log');
+    showErrorAndExit(`AgentWorks stopped working ${localServerRestarts.length + 1} times in a few minutes. Quit and open it again; if it keeps happening, send us ${agentLogPath}.`);
     return;
   }
   localServerRestarts.push(now);

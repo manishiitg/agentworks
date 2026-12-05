@@ -11,6 +11,7 @@ try {
 const desktopConnection = ipcRenderer.sendSync('get-desktop-connection');
 
 contextBridge.exposeInMainWorld('electronAPI', {
+  platform: process.platform,
   getDesktopConnection: () => desktopConnection,
   isNotificationWindowActive: () => ipcRenderer.sendSync('get-notification-window-active'),
   onNotificationWindowActiveChanged: (callback) => {

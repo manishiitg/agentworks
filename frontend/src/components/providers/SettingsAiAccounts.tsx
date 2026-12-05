@@ -24,6 +24,7 @@ import { allowedModelsSummary } from '../../utils/allowedModels'
 import ModalPortal from '../ui/ModalPortal'
 import { Button } from '../ui/Button'
 import { TID } from '../../testids'
+import { desktopLabels } from '../../utils/desktopPlatform'
 
 const CodingProvidersPanel = lazy(() => import('./CodingProvidersPanel'))
 const icons: Record<string, string> = {
@@ -104,13 +105,14 @@ export default function SettingsAiAccounts({ onCosts, serversOnly = false }: { o
   const listedProviderIds = useMemo(() => new Set(saved.map(record => record.provider)), [saved])
   const isAdmin = useMemo(() => accounts.some(record => accountRelation(record) === 'server' && record.can_manage), [accounts])
 
+  const machine = desktopLabels()
   // Load health/limits from this Mac/server and any connected servers whose company accounts appear here.
   const healthPlaces = useMemo(
     () => [
-      { id: 'local', name: onThisMac ? 'This Mac' : 'Server' },
+      { id: 'local', name: onThisMac ? machine.ThisComputer : 'Server' },
       ...connections.filter(place => place.id !== 'local' && saved.some(record => record.via_connection === place.id)),
     ],
-    [connections, saved, onThisMac],
+    [connections, saved, onThisMac, machine.ThisComputer],
   )
   const limitsMap = useAccountLimits(healthPlaces.map(place => place.id))
 
@@ -198,7 +200,7 @@ export default function SettingsAiAccounts({ onCosts, serversOnly = false }: { o
     const groups: { key: GroupKey; title: string; subtitle: string; rows: ProviderConnection[] }[] = [
       { key: 'company', title: 'Company accounts', subtitle: 'Runs on the server · shared with the team', rows: [] },
       { key: 'own', title: onThisMac ? 'Your server accounts' : 'Your accounts', subtitle: 'Runs on the server · works while laptop is off', rows: [] },
-      { key: 'mac', title: 'This Mac', subtitle: 'Runs on your laptop with local files · separate login per account', rows: [] },
+      { key: 'mac', title: machine.ThisComputer, subtitle: 'Runs on your computer with local files · separate login per account', rows: [] },
     ]
     const byKey = new Map(groups.map(group => [group.key, group]))
     const providerOrder = new Map(providers.map((provider, index) => [provider.id, index]))
@@ -223,7 +225,7 @@ export default function SettingsAiAccounts({ onCosts, serversOnly = false }: { o
     const tabs: { key: FilterKey; label: string }[] = [{ key: 'all', label: 'All' }]
     if (grouped.some(group => group.key === 'company')) tabs.push({ key: 'company', label: 'Company' })
     if (grouped.some(group => group.key === 'own')) tabs.push({ key: 'own', label: 'Yours' })
-    if (onThisMac && grouped.some(group => group.key === 'mac')) tabs.push({ key: 'mac', label: 'This Mac' })
+    if (onThisMac && grouped.some(group => group.key === 'mac')) tabs.push({ key: 'mac', label: machine.ThisComputer })
     return tabs
   }, [grouped, onThisMac])
 
@@ -493,7 +495,7 @@ export default function SettingsAiAccounts({ onCosts, serversOnly = false }: { o
       <div className="flex flex-wrap justify-between gap-3 text-xs text-muted-foreground">
         <span>
           {onThisMac
-            ? 'Programs on this Mac without a login (such as Pi) appear under Add account.'
+            ? `Programs on ${machine.thisComputer} without a login (such as Pi) appear under Add account.`
             : 'Choose the model inside each chat.'}
         </span>
         {onCosts && <button type="button" onClick={onCosts} className="hover:text-foreground">View usage &amp; costs →</button>}

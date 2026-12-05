@@ -22,6 +22,7 @@ import { agyEffortChoices, agyModelId, agyModelName, agyModelParts } from '../..
 
 import { changeChatContext, chatContextChangedEvent, menuLabelClass, menuRowClass, openChatContextMenuEvent } from './ChatContextItems'
 import { openChatContextPanelEvent } from '../../components/workspace/ChatContextSection'
+import { desktopLabels } from '../../utils/desktopPlatform'
 import { TID } from '../../testids'
 
 const chipClass = 'inline-flex max-w-40 items-center gap-0.5 rounded px-1 py-0.5 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50 data-[state=open]:bg-muted'
@@ -52,8 +53,9 @@ export function Chip({ label, ariaLabel, disabled, children, open, onOpenChange,
     onOpenChange?.(next)
   }
   // Radix DropdownMenu.Trigger opens on pointerdown, so a synthetic element.click() never toggles it.
-  // Track pointerdown timestamps and handle click-only invocations without double-toggling real pointer clicks.
-  const lastPointerDownRef = useRef(0)
+  // Track whether a real pointerdown preceded click (and check event.detail > 0) so slow clicks or
+  // render delays between pointerdown and click never double-toggle the menu closed.
+  const pointerDownRef = useRef(false)
   return <Menu.Root modal={false} open={isOpen} onOpenChange={handleOpenChange}>
     <Menu.Trigger
       type="button"
@@ -63,10 +65,14 @@ export function Chip({ label, ariaLabel, disabled, children, open, onOpenChange,
       data-testid={testId}
       data-disabled={disabled ? 'true' : undefined}
       {...triggerData}
-      onPointerDown={() => { lastPointerDownRef.current = Date.now() }}
+      onPointerDown={() => { pointerDownRef.current = true }}
+      onPointerCancel={() => { pointerDownRef.current = false }}
+      onBlur={() => { pointerDownRef.current = false }}
       onClick={event => {
         if (disabled) return
-        if (Date.now() - lastPointerDownRef.current > 150) {
+        const fromPointer = pointerDownRef.current || event.detail > 0
+        pointerDownRef.current = false
+        if (!fromPointer) {
           event.preventDefault()
           handleOpenChange(!isOpen)
         }
@@ -216,10 +222,11 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
   if (!selectedOption) return <>{fallbackMenu}</>
   // Where this chat's model runs, shown only when there is a choice: this program has both an account on
   // this Mac and a company account from a connected server.
+  const machine = desktopLabels()
   const programAccounts = (sources.accounts || []).filter(account => account.provider === selectedOption.provider)
   const inUseAccount = programAccounts.find(account => account.id === (connectionId || ownDefaultConnectionId(sources.accounts, selectedOption.provider)))
   const sourceTag = inUseAccount && programAccounts.some(account => account.via_connection) && programAccounts.some(account => !account.via_connection)
-    ? inUseAccount.via_connection ? (inUseAccount.display_name.split(' · ')[0]?.trim() || 'Server') : 'Mac'
+    ? inUseAccount.via_connection ? (inUseAccount.display_name.split(' · ')[0]?.trim() || 'Server') : machine.shortName
     : undefined
   const models: Choice[] = accountSelectionDisabled ? [] : selectableModels.map(model => ({ id: model.model_id, label: model.model_name || model.model_id }))
   const currentModel = meta?.agentProfileModelID || defaultForOption(selectedOption, connectionId).modelId
@@ -313,8 +320,8 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
   // This chat's account, one row in the menu: which account it uses and where that login works (PLAT-856-441).
   const currentAccounts = cliGroups.find(group => group.option.id === selectedOption.id)?.accounts || []
   const inUseAccountChoice = currentAccounts.find(account => account.id === currentAccountId)
-  const accountChoiceLabel = (account: (typeof currentAccounts)[number]) => account.via_connection ? account.display_name.replace(/ \(yours, Mac \+ online\)$/, '') : onThisMac && accountRelation(account) === 'server' ? 'This Mac' : accountOptionLabel(account)
-  const accountReach = (account: (typeof currentAccounts)[number]) => account.own_on_server || account.auth_method === 'server_login' ? 'Mac + online' : ''
+  const accountChoiceLabel = (account: (typeof currentAccounts)[number]) => account.via_connection ? account.display_name.replace(/ \(yours, Mac \+ online\)$/, '') : onThisMac && accountRelation(account) === 'server' ? machine.ThisComputer : accountOptionLabel(account)
+  const accountReach = (account: (typeof currentAccounts)[number]) => account.own_on_server || account.auth_method === 'server_login' ? `${machine.shortName} + online` : ''
   const subRow = (title: string, value: string, testId?: string) => <Menu.SubTrigger data-testid={testId} className={rowClass}>
     <span className="flex-1">{title}</span>
     <span className="min-w-0 max-w-32 truncate text-muted-foreground">{value}</span>
@@ -337,7 +344,7 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
         <ChoiceItems title="Effort" choices={levels} value={currentEffort} onPick={pickEffort} />
       </Chip> : null
   // One composer trigger; the main list keeps the current model and account visible.
-  const sourceText = sourceTag ? (sourceTag === 'Mac' ? 'Runs on this Mac' : `Runs on ${sourceTag} (company account)`) : ''
+  const sourceText = sourceTag ? (sourceTag === machine.shortName ? `Runs on ${machine.thisComputer}` : `Runs on ${sourceTag} (company account)`) : ''
   const changesCLI = Boolean(pendingSwitch && pendingSwitch.option.id !== selectedOption.id)
   const pendingCLI = pendingSwitch?.option.label || pendingSwitch?.option.provider || ''
   const currentCLI = selectedOption.label || selectedOption.provider || ''
@@ -349,7 +356,7 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
     || pendingModelID || 'Default model'
   const pendingAccount = sources.accounts?.find(account => account.id === (destinationConnection || currentAccountId))
   const pendingAccountLabel = pendingAccount ? pendingAccount.via_connection ? pendingAccount.display_name
-    : onThisMac && accountRelation(pendingAccount) === 'server' ? 'This Mac' : accountOptionLabel(pendingAccount) : ''
+    : onThisMac && accountRelation(pendingAccount) === 'server' ? machine.ThisComputer : accountOptionLabel(pendingAccount) : ''
   const destinationModels = destination.selectableModels
   const destinationLevels = destination.levelsForModel(pendingModelID, pendingSwitch?.option)
   const destinationEffort = destination.effortForPick(pendingModelID, pendingSwitch?.effort, pendingSwitch?.option)
@@ -367,7 +374,7 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
   return <>{attach}<Chip label={chipLabel} ariaLabel={`Model: ${chipLabel}${shownEffortLabel ? `, effort ${shownEffortLabel}` : ''}${sourceText ? `. ${sourceText}` : ''}`} disabled={saving} open={menuOpen} onOpenChange={onMenuOpen} onCloseAutoFocus={onMenuClose}
     testId={TID.COMPOSER_MODEL_CHIP} menuTestId={TID.MODEL_SETUP_MENU}
     triggerData={{ 'data-cli': selectedOption.provider || selectedOption.id, 'data-model': currentModel, 'data-account-kind': accountKind }}
-    triggerExtra={triggerExtra} wide tag={sourceTag ? (sourceTag === 'Mac' ? 'mac' : 'server') : undefined} accentColor={inUseAccountChoice?.accent_color || inUseAccount?.accent_color}>
+    triggerExtra={triggerExtra} wide tag={sourceTag ? (sourceTag === machine.shortName ? 'mac' : 'server') : undefined} accentColor={inUseAccountChoice?.accent_color || inUseAccount?.accent_color}>
     {pendingSwitch ? <div className="min-w-0 p-2.5" aria-label="Finish changing the model" data-testid={TID.MODEL_SWITCH_PANEL} data-target-cli={pendingSwitch.option.provider || pendingSwitch.option.id} data-target-model={pendingModelID} onKeyDown={event => event.stopPropagation()}>
       <Menu.Label className="mb-1 text-base font-semibold leading-snug">Switch to {changesCLI ? pendingCLI : pendingModelLabel}?</Menu.Label>
       <p className="mb-4 text-xs text-muted-foreground">{changesCLI ? 'Continue in this tab' : currentCLI}{pendingAccountLabel ? ` · ${pendingAccountLabel}` : ''}</p>
@@ -405,7 +412,7 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
       <button type="button" data-testid={TID.MODEL_SWITCH_CANCEL} className="ml-auto mt-3 block w-fit cursor-pointer rounded px-1 py-0.5 text-xs text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring" onClick={() => setPendingSwitch(null)}>Cancel</button>
     </div> : <div className="min-w-0">
     {sourceText && <div className="flex items-center gap-1.5 px-2.5 pb-1 pt-0.5 text-[11px] text-muted-foreground">
-      {sourceTag === 'Mac' ? <Laptop className="h-3 w-3 shrink-0" aria-hidden="true" /> : <Server className="h-3 w-3 shrink-0" aria-hidden="true" />}
+      {sourceTag === machine.shortName ? <Laptop className="h-3 w-3 shrink-0" aria-hidden="true" /> : <Server className="h-3 w-3 shrink-0" aria-hidden="true" />}
       <span className="min-w-0 truncate" title={sourceText}>{sourceText}</span>
     </div>}
     <Menu.Label className={labelClass}>Model setup</Menu.Label>
@@ -445,7 +452,7 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
               const current = option.id === selectedOption.id && account.id === currentAccountId
               return <Menu.Item key={account.id} data-testid={TID.ACCOUNT_OPTION} data-id={account.id} data-selected={current ? 'true' : undefined} data-disabled={saving || !available ? 'true' : undefined} className={rowClass} disabled={saving || !available} onSelect={event => { if (pickModel(option, undefined, account.id)) event.preventDefault() }}>
                 {account.accent_color && <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: account.accent_color }} aria-hidden="true" />}
-                <span className="min-w-0 flex-1 truncate">{account.via_connection ? account.display_name : onThisMac && accountRelation(account) === 'server' ? 'This Mac' : accountOptionLabel(account)}{!available ? ` · ${NO_LONGER_AVAILABLE}` : ''}</span>
+                <span className="min-w-0 flex-1 truncate">{account.via_connection ? account.display_name : onThisMac && accountRelation(account) === 'server' ? machine.ThisComputer : accountOptionLabel(account)}{!available ? ` · ${NO_LONGER_AVAILABLE}` : ''}</span>
                 {current && <Check className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />}
               </Menu.Item>
             })}

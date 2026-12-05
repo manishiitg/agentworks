@@ -8,6 +8,7 @@ import type { ChatAccessMode, ChatMessageLimitView, ChatReplyStyle, ChatUnrelate
 import { useWorkflowStore } from '../../stores/useWorkflowStore'
 import { useChatStore } from '../../stores/useChatStore'
 import { TID } from '../../testids'
+import { desktopLabels } from '../../utils/desktopPlatform'
 
 // The chat's mode beside the model (#3885): how this chat works (Auto, Auto-review, Plan, Goal). What it can reach is the
 // project's access, set in Folders on this Mac (owner, 26 Nov: "access is at project level.. mode is chat level"); the
@@ -399,12 +400,12 @@ export function ChatModeMenu({ sessionId, projectId, plan, planReady, onPlanTogg
         {access && <>
           <Menu.Separator className="my-1 h-px bg-border" />
           <Menu.Item className={`${menuRowClass} items-start`} data-testid="chat-mode-manage-folders" onSelect={openFolders}
-            title="Set in Folders on this Mac. Every chat reaches the same folders; the mode does not change them.">
+            title={`Set in Folders on ${desktopLabels().thisComputer}. Every chat reaches the same folders; the mode does not change them.`}>
             <span className="min-w-0 flex-1 text-xs text-muted-foreground" data-testid="chat-mode-reach">
               Can reach: {access.on_server
                 ? 'this project’s folders'
                 : wholeMac
-                  ? 'your whole Mac'
+                  ? desktopLabels().yourWholeComputer
                   : `this project${others.length ? ` · ${others.map(folder => folder.alias || folder.path).join(' · ')}` : ''}`}
             </span>
             <span className="shrink-0 text-xs font-medium text-primary">Change</span>
@@ -412,8 +413,8 @@ export function ChatModeMenu({ sessionId, projectId, plan, planReady, onPlanTogg
           {/* One click to the whole Mac (owner, 26 Nov), the same grant as Folders on this Mac's "Your whole Mac". */}
           {!access.on_server && reach?.home && !wholeMac && <Menu.Item className={`${menuRowClass} items-start`} data-testid="chat-mode-whole-mac" disabled={granting} onSelect={() => void giveWholeMac()}>
             <span className="min-w-0 flex-1">
-              <span className="block text-xs font-medium">Give access to your whole Mac</span>
-              <span className="block text-xs text-muted-foreground">Read &amp; write everything in your home folder, for all your projects. Turn it off in Folders on this Mac.</span>
+              <span className="block text-xs font-medium">Give access to {desktopLabels().yourWholeComputer}</span>
+              <span className="block text-xs text-muted-foreground">Read &amp; write everything in your home folder, for all your projects. Turn it off in Folders on {desktopLabels().thisComputer}.</span>
             </span>
           </Menu.Item>}
         </>}

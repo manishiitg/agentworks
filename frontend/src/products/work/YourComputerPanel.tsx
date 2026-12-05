@@ -21,6 +21,7 @@ export { openCrewAccess, openCrewAskThread } from './MacSharedAgents'
 import { teamChanged, useTeamTab } from './teamApi'
 import { hasPendingCrewAccess, pendingCrewAccessSection, crewAccessDestination, type CrewAccessSection } from './MacSharedAgents'
 import type { CrewAccessLine, CrewAsk, CrewCloudState } from '../../generated/crew-panel'
+import { desktopLabels } from '../../utils/desktopPlatform'
 
 type Binding = { connection_id?: string; peer_server?: string; peer_project_id: string; updated_at?: string; editing: 'local' | 'server'; pending_action?: 'update' }
 // What of this Crew the server keeps (owner, 4 Nov "Where your data is"): the server lists it by name, e.g. an agent's
@@ -334,8 +335,8 @@ function CrewAccessPage({ projectId, sessionId, workspacePath, onFullScreen, onB
         words This Mac; the Mac app holds its switch, the website shows it. */}
     {!(here && needsServer) && shown === 'mac' && <section role="tabpanel" id={`crew-access-panel-${projectId}-mac`} aria-labelledby={`crew-access-${projectId}-mac`} className="space-y-3">
       {here && online ? <MacDataLine>{`This project now runs on ${network}.`}</MacDataLine> : <>
-        <section aria-label="This Mac" className={teamCard}>
-          <div className="flex items-center gap-2"><h3 className="flex-1 font-semibold">This Mac</h3><AskButton projectId={projectId} card="mac" /></div>
+        <section aria-label={desktopLabels().ThisComputer} className={teamCard}>
+          <div className="flex items-center gap-2"><h3 className="flex-1 font-semibold">{desktopLabels().ThisComputer}</h3><AskButton projectId={projectId} card="mac" /></div>
           <div className="flex items-center gap-2.5">
             <span aria-hidden="true" className={`h-2 w-2 shrink-0 rounded-full ${status.access_mac?.online ? 'bg-emerald-500 ring-2 ring-emerald-500/20' : 'bg-muted-foreground/60'}`} />
             <span className="min-w-0 flex-1 truncate text-[15px] font-semibold">{status.access_mac?.status}</span>
@@ -372,7 +373,7 @@ function CrewAccessPage({ projectId, sessionId, workspacePath, onFullScreen, onB
               </div>
             )}
           </div>
-          {!reachLink && <p className="text-xs text-muted-foreground">Turn on Remote Control to use this project from your phone or the website while this Mac is on.</p>}
+          {!reachLink && <p className="text-xs text-muted-foreground">Turn on Remote Control to use this project from your phone or the website while {desktopLabels().thisComputer} is on.</p>}
         </section>
 
       </>}
@@ -396,9 +397,10 @@ function MacDataLine({ children }: { children: ReactNode }) {
 }
 
 /** The Access page before this Mac has a server: why, then the same connect form as Servers. */
-function SignInToServer({ onConnected, line = "Sign in to your company's AgentWorks server to use this project from your phone and the web and work with a team. Your files stay on this Mac." }: { onConnected: () => void; line?: string }) {
+function SignInToServer({ onConnected, line }: { onConnected: () => void; line?: string }) {
+  const description = line ?? `Sign in to your company's AgentWorks server to use this project from your phone and the web and work with a team. Your files stay on ${desktopLabels().thisComputer}.`
   return <section aria-label="Sign in to a server" className="space-y-3 rounded-xl border border-border p-4">
-    <p className="text-[13px] text-muted-foreground">{line}</p>
+    <p className="text-[13px] text-muted-foreground">{description}</p>
     <ConnectServerForm onConnected={onConnected} />
   </section>
 }

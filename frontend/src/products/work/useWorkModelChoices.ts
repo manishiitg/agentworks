@@ -5,6 +5,7 @@ import { llmConfigService, type ByokModel, type DynamicModelEntry, type ModelMet
 import { byokServiceOf } from '../../utils/byok'
 import { readyCodingProviders } from '../../utils/providerCatalogFilter'
 import { allowedModelOrFirst, filterAllowedModels } from '../../utils/allowedModels'
+import { desktopLabels } from '../../utils/desktopPlatform'
 
 /** Programs whose models come from the selected account itself (`cursor-agent --list-models`, `agy models`). */
 export const ACCOUNT_LISTED_PROVIDERS = new Set(['cursor-cli', 'agy-cli'])
@@ -180,7 +181,7 @@ export function useWorkModelChoices({ options, accounts, providerManifest }: Ret
   // Surface why no models are selectable (e.g. Codex CLI not installed) instead of an empty disabled dropdown (#5246).
   const selectedProviderManifest = providerManifest.find(provider => provider.id === selectedOption?.provider)
   const runtimeUnavailableError = selectedProviderManifest?.runtime_available === false
-    ? `${selectedProviderManifest.display_name || selectedOption?.label || selectedOption?.provider} is not installed${!connection && window.electronAPI?.getDesktopConnection?.() === 'local' ? ' on this Mac' : ''}. Install it in Settings → AI accounts.`
+    ? `${selectedProviderManifest.display_name || selectedOption?.label || selectedOption?.provider} is not installed${!connection && window.electronAPI?.getDesktopConnection?.() === 'local' ? ` on ${desktopLabels().thisComputer}` : ''}. Install it in Settings → AI accounts.`
     : ''
   const effectiveAccountModelsError = accountModelsError || runtimeUnavailableError
 

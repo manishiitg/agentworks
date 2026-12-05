@@ -7,6 +7,7 @@ import { isWorkIntegrationTabEnabled } from './workViewGating'
 import { PROJECT_MENU_GROUPS } from '../../components/workspace/projectMenuGroups'
 import { hasDesktopConnections } from '../../stores/useConnectedWorkStore'
 import { remoteProjectConnection } from '../../utils/remoteSessions'
+import { desktopLabels } from '../../utils/desktopPlatform'
 
 export const CREW_MENU_GROUPS = PROJECT_MENU_GROUPS
 export type CrewMenuGroup = typeof CREW_MENU_GROUPS[number]
@@ -54,7 +55,7 @@ export function crewProjectMenuItems({ panels, allowedProducts, enabledPanels, i
       if (item.id === 'mcp:folders' && isLocalDeployment()) continue
       add('mcp', 'Integrations', item.id === 'mcp:folders' ? 'Folders' : item.label, item.icon, item.id.slice(4), item.subgroup)
     }
-    if (hasDesktopConnections() || isLocalDeployment()) add('mcp', 'Integrations', 'Folders on this Mac', Folder, 'mac-folders')
+    if (hasDesktopConnections() || isLocalDeployment()) add('mcp', 'Integrations', `Folders on ${desktopLabels().thisComputer}`, Folder, 'mac-folders')
     add('mcp', 'Integrations', 'Linked projects', Link2, 'linked-projects')
     if (isWorkIntegrationTabEnabled('secrets', enabledPanels)) add('mcp', 'Integrations', 'GitHub', Github, 'github')
     if (isLocalDeployment()) add('mcp', 'Integrations', 'Computer use', MonitorCog, 'computer-use')
