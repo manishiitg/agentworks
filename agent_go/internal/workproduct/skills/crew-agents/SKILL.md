@@ -165,6 +165,13 @@ There is no whole-project edit lock; coordinate overlapping file changes through
   - A worker moved under another chat now works for that chat (both chats and
     the worker get a message); moved out from under every chat, it is no
     longer a worker.
+  - A chat marked "(archived)" was put away by the person: it still works and
+    can be messaged, but give new work to another agent unless the person
+    asks for it.
+  - "[Chat removed]" or "[Worker removed] … was deleted": any task you gave it
+    is gone; do it yourself or give it to another agent if it still matters.
+    When the chat you sat under is deleted you move up to where it sat; a
+    worker stops being one and asks the person from then on.
 - Use a fresh tab (`sessions action=open`) when the work should not inherit this
   conversation: unrelated work, parallel helpers, or a tester or critic.
   Open a named tab with `sessions action=open` (a name; add `task` to start it at once). To start it on a particular model, add `engine`, `model_id`, `reasoning_effort`

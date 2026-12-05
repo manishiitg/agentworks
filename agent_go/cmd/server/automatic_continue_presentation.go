@@ -24,6 +24,8 @@ func automaticContinueNoticeKind(req QueryRequest) string {
 		return "worker_removed"
 	case workerModeOffTrigger:
 		return "worker_mode_off"
+	case chatRemovedTrigger:
+		return "chat_removed"
 	}
 	return ""
 }

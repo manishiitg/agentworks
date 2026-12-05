@@ -73,3 +73,47 @@ func TestPersonMovesAForkOutAndBack(t *testing.T) {
 		t.Fatalf("a refused move changed the menu: child under %q, parent under %q", forkedFrom(child), forkedFrom(parent))
 	}
 }
+
+// #5592: when an agent is deleted, the chats under it move up to where it sat (here the top, in its group), and its
+// workers stop being workers, so no chat is left under an agent that no longer exists or sends questions to it.
+func TestDeletedAgentsChatsMoveUp(t *testing.T) {
+	t.Setenv("WORKSPACE_DOCS_PATH", t.TempDir())
+	env := newTriggerLinkEnv(t)
+	env.api.agentProfiles = env.svc.registry
+	owner := &UserClaims{UserID: "owner", Username: "owner"}
+	ctx := context.WithValue(context.Background(), UserContextKey, owner)
+	open := func(name string) string {
+		req := httptest.NewRequest("POST", "/api/external/call", nil).WithContext(ctx)
+		rec := httptest.NewRecorder()
+		env.api.externalCrewChatsCall(rec, req, map[string]any{"crew_id": "beta", "action": "side_open", "name": name})
+		out := map[string]any{}
+		_ = json.Unmarshal(rec.Body.Bytes(), &out)
+		id, _ := out["chat_id"].(string)
+		if rec.Code != 200 || id == "" {
+			t.Fatalf("open %s: %d %s", name, rec.Code, rec.Body.String())
+		}
+		return "beta" + codeChatSideMarker + id
+	}
+	lead, child := open("Lead"), open("Child")
+	store := defaultProductConversationRegistryStore()
+	on := true
+	if _, err := store.setChatContextOptions(ctx, owner.UserID, "work", child, chatContextChange{ForkedFrom: &lead, Worker: &on}, owner.UserID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.editAgentGroups(ctx, owner.UserID, "work", "beta", agentGroupEdit{Op: "new", Key: lead, Name: "Build"}); err != nil {
+		t.Fatal(err)
+	}
+	removal, ok := readAgentRemoval(ctx, owner.UserID, "work", lead)
+	if !ok || len(removal.children) != 1 {
+		t.Fatalf("removal = %+v, %t", removal, ok)
+	}
+	removal.children[0].Record.SessionID = "" // no chat turn in a unit test; the move is what is checked
+	env.api.afterAgentRemoved(ctx, removal)
+	identity, err := store.agentIdentity(ctx, owner.UserID, "work", child)
+	if err != nil || identity.ForkedFrom != "" || identity.workerOn() {
+		t.Fatalf("the chat under the deleted agent = %+v, %v", identity, err)
+	}
+	if groups, _ := store.agentGroups(ctx, owner.UserID, "work", "beta"); groups[child] != "Build" {
+		t.Fatalf("moved to the top outside the deleted agent's group: %v", groups)
+	}
+}

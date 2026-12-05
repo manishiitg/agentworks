@@ -614,7 +614,8 @@ func (api *StreamingAPI) registerCodeChatTools(registrar definitionToolRegistrar
 					return "", fmt.Errorf("%s", reason)
 				}
 				confirmation := strings.TrimSpace(stringToolArg(args, "confirmation"))
-				request := httptest.NewRequest(http.MethodPost, "/", nil).WithContext(ctx)
+				// Marked as this agent's own delete, so it is not told about the chat it removed (crew_agent_removed.go).
+				request := httptest.NewRequest(http.MethodPost, "/", nil).WithContext(context.WithValue(ctx, agentRemovedByKey{}, project.Self.Key))
 				status, body := scheduleHandler(request, api.handleCloseAgentProfileSideChat, http.MethodPost, "/api/agent-profiles/work/conversation/close", map[string]string{"id": project.ProfileID}, nil, AgentProfileConversationRequest{ConversationKey: chat.Key, PreviewRemoval: confirmation == "", RemovalConfirmation: confirmation})
 				if status >= 400 {
 					return "", fmt.Errorf("%s", laptopActionErrorText(string(body)))
