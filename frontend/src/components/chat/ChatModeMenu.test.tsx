@@ -2,7 +2,7 @@
 import React, { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, expect, it, vi } from 'vitest'
-import { ChatModeMenu, openCrewMacFoldersEvent } from './ChatModeMenu'
+import { ChatModeMenu, openCrewMacFoldersEvent, openMessageLimitEvent } from './ChatModeMenu'
 import { changeChatContext } from '../../products/work/ChatContextItems'
 import { workFolderApi } from '../../services/api'
 import type { ChatContextView } from '../../services/api-types'
@@ -38,7 +38,13 @@ async function openMenu(element: React.ReactElement) {
   return trigger
 }
 
-// #3885, split 26 Nov: the menu offers Auto / Auto-review / Plan; what the chat can reach is one line with Change.
+async function openRepliesTab() {
+  const tab = document.querySelector('[data-testid="chat-mode-tab-replies"]') as HTMLElement
+  expect(tab).not.toBeNull()
+  await act(async () => { tab.click() })
+}
+
+// #3885, split 26 Nov, two-tab redesign #5766: offers Auto / Auto-review / Plan in This chat; project access in footer.
 it('offers the chat modes, keeps Auto-review off for an app without a reviewer and shows the project access', async () => {
   view = codexView('project')
   const trigger = await openMenu(<ChatModeMenu sessionId="s1" onPlanToggle={() => {}} />)
@@ -94,10 +100,12 @@ it('gives the whole Mac from the menu', async () => {
   expect(workFolderApi.addWorkFolder).toHaveBeenCalledWith({ path: '/Users/me', alias: 'mac', access: 'read_write' })
 })
 
-// Owner, 26 Nov: reply style and the summary card for every coding app (per person since 29 Nov).
-it('turns the summary and next-steps card off from the menu', async () => {
+// #5766: global Replies settings live on the Replies tab so This chat stays compact.
+it('turns the summary and next-steps card off from the Replies tab', async () => {
   view = { ...codexView('project'), replies: { style: 'default', styles: ['default', 'concise', 'explanatory', 'learning', 'proactive'], next_steps: true } }
   await openMenu(<ChatModeMenu sessionId="s1" onPlanToggle={() => {}} />)
+  expect(document.querySelector('[data-testid="chat-next-steps"]')).toBeNull()
+  await openRepliesTab()
   expect(document.querySelector('[data-testid="chat-reply-style"]')?.textContent).toContain('Default')
   const card = document.querySelector('[data-testid="chat-next-steps"]') as HTMLElement
   expect(card.getAttribute('aria-checked')).toBe('true')
@@ -109,6 +117,7 @@ it('turns the summary and next-steps card off from the menu', async () => {
 it('says Replies are for all your chats and turns Suggest Goal or Plan first off', async () => {
   view = { ...codexView('project'), replies: { style: 'default', styles: ['default'], next_steps: true, goal_plan: true } }
   await openMenu(<ChatModeMenu sessionId="s1" onPlanToggle={() => {}} />)
+  await openRepliesTab()
   expect(document.querySelector('[data-testid="chat-replies-scope"]')?.textContent).toBe('All your chats')
   const goalPlan = document.querySelector('[data-testid="chat-goal-plan"]') as HTMLElement
   expect(goalPlan.getAttribute('aria-checked')).toBe('true')
@@ -119,6 +128,7 @@ it('says Replies are for all your chats and turns Suggest Goal or Plan first off
 it('greys out Suggest Goal or Plan first while the card is off', async () => {
   view = { ...codexView('project'), replies: { style: 'default', styles: ['default'], next_steps: false, goal_plan: true } }
   await openMenu(<ChatModeMenu sessionId="s1" onPlanToggle={() => {}} />)
+  await openRepliesTab()
   expect(document.querySelector('[data-testid="chat-goal-plan"]')?.hasAttribute('data-disabled')).toBe(true)
 })
 
@@ -126,11 +136,12 @@ it('greys out Suggest Goal or Plan first while the card is off', async () => {
 it('shows what the chat does with an unrelated task', async () => {
   view = { ...codexView('project'), replies: { style: 'default', styles: ['default', 'concise', 'explanatory', 'learning', 'proactive'], next_steps: true, unrelated_task: 'new_tab', unrelated_tasks: ['ask', 'new_tab', 'here'] } }
   await openMenu(<ChatModeMenu sessionId="s1" onPlanToggle={() => {}} />)
+  await openRepliesTab()
   expect(document.querySelector('[data-testid="chat-unrelated-task"]')?.textContent).toContain('New tab')
 })
 
-// #5592: only a chat with a parent has the Worker row; turning it off is saved on the chat.
-it('offers Worker only on a chat with a parent and saves turning it off', async () => {
+// #5592 & #5766: only a chat with a parent has the Worker card, with expandable "What happens?" details and toggle.
+it('offers Worker only on a chat with a parent, expands details and saves turning it off', async () => {
   view = codexView('project')
   await openMenu(<ChatModeMenu sessionId="s1" onPlanToggle={() => {}} />)
   expect(document.querySelector('[data-testid="chat-worker"]')).toBeNull()
@@ -139,6 +150,9 @@ it('offers Worker only on a chat with a parent and saves turning it off', async 
   await openMenu(<ChatModeMenu sessionId="s1" onPlanToggle={() => {}} />)
   const row = document.querySelector('[data-testid="chat-worker"]') as HTMLElement
   expect(row.textContent).toContain('Lead')
+  expect(document.querySelector('[data-testid="chat-worker-details"]')).toBeNull()
+  await act(async () => { (document.querySelector('[data-testid="chat-worker-details-toggle"]') as HTMLElement).click() })
+  expect(document.querySelector('[data-testid="chat-worker-details"]')?.textContent).toContain('Tasks from Lead')
   await act(async () => row.click())
   expect(changeChatContext).toHaveBeenCalledWith('s1', { worker: false })
 })
@@ -146,7 +160,31 @@ it('offers Worker only on a chat with a parent and saves turning it off', async 
 it('hides the unrelated-task row on a server that does not offer it', async () => {
   view = { ...codexView('project'), replies: { style: 'default', styles: ['default'], next_steps: true } }
   await openMenu(<ChatModeMenu sessionId="s1" onPlanToggle={() => {}} />)
+  await openRepliesTab()
   expect(document.querySelector('[data-testid="chat-unrelated-task"]')).toBeNull()
+})
+
+// #5766: Limit per message drills in place inside This chat (no nested hover flyout) and opens on openMessageLimitEvent.
+it('drills into Limit per message inline and saves a picked spend limit', async () => {
+  view = { ...codexView('project'), message_limit: { usd: 0, steps: 0, steps_only: false } }
+  await openMenu(<ChatModeMenu sessionId="s1" onPlanToggle={() => {}} />)
+  await act(async () => { (document.querySelector('[data-testid="chat-message-limit"]') as HTMLElement).click() })
+  expect(document.querySelector('[data-testid="chat-message-limit-menu"]')).not.toBeNull()
+  await act(async () => { (document.querySelector('[data-testid="chat-message-limit-usd-5"]') as HTMLElement).click() })
+  expect(changeChatContext).toHaveBeenCalledWith('s1', { message_limit: { usd: 5, steps: 0 } })
+  await act(async () => { (document.querySelector('[data-testid="chat-message-limit-back"]') as HTMLElement).click() })
+  expect(document.querySelector('[data-testid="chat-message-limit-menu"]')).toBeNull()
+})
+
+it('opens directly to Limit per message on openMessageLimitEvent', async () => {
+  view = { ...codexView('project'), message_limit: { usd: 0, steps: 50, steps_only: true } }
+  const host = document.createElement('div')
+  document.body.appendChild(host)
+  root = createRoot(host)
+  await act(async () => root!.render(<ChatModeMenu sessionId="s1" onPlanToggle={() => {}} />))
+  await act(async () => { window.dispatchEvent(new CustomEvent(openMessageLimitEvent, { detail: { sessionId: 's1' } })) })
+  expect(document.querySelector('[data-testid="chat-message-limit-menu"]')).not.toBeNull()
+  expect(document.querySelector('[data-testid="chat-message-limit-usd-5"]')).toBeNull()
 })
 
 // #4604: Goal shows only for an app with its own goal command; picking it turns Plan off and arms the goal.
