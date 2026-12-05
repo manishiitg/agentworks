@@ -90,7 +90,7 @@ function FocusedChatContext({ sessionId, busy, enabled }: { sessionId: string; b
   </details>
 }
 
-/** The short line in the section header: "331k ▬ · 5h 26% · 7d 56%" (full numbers on hover). */
+/** The short line in the section header: "331k ▬ · 5h 26% · 7d 56% · Tue" (full numbers on hover). */
 function ContextSummary({ used, windowTokens, limits }: { used: number; windowTokens: number; limits: ChatContextView['limits'] }) {
   const plan = chatLimitsPercent(limits)
   if (!(used > 0) && !plan) return null

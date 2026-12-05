@@ -14,6 +14,22 @@ it('shows every reported subscription window, not just the fullest, without inve
  expect(chatLimitsPercent([{label:'5h',used_percent:40},{label:'7d',used_percent:100,resets_at:'2026-11-20T12:00:00Z'}])).toBe('5h 40% · 7d 100%')
  expect(chatLimitsPercent([{label:'5h',used_percent:0}])).toBe('5h 0%')
  expect(chatLimitsPercent(undefined)).toBe('')
+})
+
+it('adds a short reset to a collapsed-row window only once it is at least half used', () => {
+ const now=Date.parse('2026-12-05T10:00:00Z')
+ // Past 50%, resets under 24h: time left in its biggest unit; non-5h windows say "in".
+ expect(chatLimitsPercent([{label:'5h',used_percent:62,resets_at:'2026-12-05T12:10:00Z'},{label:'7d',used_percent:80,resets_at:'2026-12-05T15:30:00Z'}],now)).toBe('5h 62% · 2h · 7d 80% · in 5h')
+ expect(chatLimitsPercent([{label:'5h',used_percent:90,resets_at:'2026-12-05T10:45:30Z'}],now)).toBe('5h 90% · 45m')
+ // Past 50%, resets over 24h away: the weekday.
+ const reset='2026-12-08T09:00:00Z'
+ expect(chatLimitsPercent([{label:'7d',used_percent:55,resets_at:reset}],now)).toBe(`7d 55% · ${new Date(reset).toLocaleDateString(undefined,{weekday:'short'})}`)
+ // Under 50%, missing or past reset: just the percent.
+ expect(chatLimitsPercent([{label:'5h',used_percent:49,resets_at:'2026-12-05T12:00:00Z'},{label:'7d',used_percent:70}],now)).toBe('5h 49% · 7d 70%')
+ expect(chatLimitsPercent([{label:'7d',used_percent:100,resets_at:'2026-12-01T00:00:00Z'}],now)).toBe('7d 100%')
+})
+
+it('renders a plan window row with its reset', () => {
  const detail=renderToStaticMarkup(<PlanWindowRow label="7d" percent={72} resets="Friday 12:00"/>)
  expect(detail).toContain('72% used · 28% left')
  expect(detail).toContain('Resets Friday 12:00')

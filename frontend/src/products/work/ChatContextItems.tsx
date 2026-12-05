@@ -37,9 +37,28 @@ export function chatLimitsPeak(limits: ChatContextView['limits']): string {
   return peak < 0 ? '' : `${Math.round(peak)}%`
 }
 
-/** Plan use without reset times ("5h 42% · 7d 56%"); the times are in its hover text. */
-export function chatLimitsPercent(limits: ChatContextView['limits']): string {
-  return (limits ?? []).map(limit => `${limit.label} ${Math.round(limit.used_percent)}%`).join(' · ')
+/** Short time to a reset for the collapsed row: under 24h the time left in its biggest unit ("2h", "45m", "<1m"), else the weekday ("Tue"). */
+export function shortResetIn(iso: string | undefined, now: number): string {
+  if (!iso) return ''
+  const at = new Date(iso).getTime()
+  if (Number.isNaN(at) || at <= now) return ''
+  const minutes = Math.floor((at - now) / 60_000)
+  if (minutes >= 24 * 60) return new Date(at).toLocaleDateString(undefined, { weekday: 'short' })
+  return minutes >= 60 ? `${Math.floor(minutes / 60)}h` : minutes >= 1 ? `${minutes}m` : '<1m'
+}
+
+/**
+ * Plan use for the collapsed Context row ("5h 8% · 7d 62% · Tue"). A window at least half used also shows when it resets:
+ * the 5h window the time left ("2h"), others the weekday, or "in 5h" when under a day away. Full times are in its hover text.
+ */
+export function chatLimitsPercent(limits: ChatContextView['limits'], now = Date.now()): string {
+  return (limits ?? []).map(limit => {
+    const base = `${limit.label} ${Math.round(limit.used_percent)}%`
+    const left = limit.used_percent >= 50 ? shortResetIn(limit.resets_at, now) : ''
+    if (!left) return base
+    const underDay = /^(<1m|\d+[hm])$/.test(left)
+    return `${base} · ${underDay && limit.label !== '5h' ? `in ${left}` : left}`
+  }).join(' · ')
 }
 
 /** One plan window: "5h  12%  ▓░░░  resets 3:00 PM". */
