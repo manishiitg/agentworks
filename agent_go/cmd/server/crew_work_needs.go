@@ -19,6 +19,22 @@ import (
 // addressed to the person, and the click is the reply in that thread.
 const crewWorkAskAgentButton = "Ask my agent"
 
+// crewWorkDismissButton closes any Needs-you card without answering it (owner, 5 Dec): a card
+// otherwise waits for one of the asker's own buttons. The asker is told, so it stops waiting.
+const crewWorkDismissButton = "Dismiss"
+
+func crewWorkDismissing(button string, buttons []string) bool {
+	return strings.EqualFold(strings.TrimSpace(button), crewWorkDismissButton) && !slices.ContainsFunc(buttons, func(b string) bool { return strings.EqualFold(b, crewWorkDismissButton) })
+}
+
+func crewWorkDismissText(name, title, comment string) string {
+	text := fmt.Sprintf("%s dismissed %q without an answer. Stop waiting on it; ask again only if it still matters.", name, title)
+	if comment != "" {
+		text += "\n\nTheir note:\n" + comment
+	}
+	return text
+}
+
 type crewWorkRefusal struct{ code, text string }
 
 func (r crewWorkRefusal) Error() string { return r.text }

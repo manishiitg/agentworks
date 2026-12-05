@@ -420,8 +420,10 @@ func (api *StreamingAPI) answerAgentPersonRequest(ctx context.Context, t crewTea
 		agentMessageMu.Unlock()
 		return nil, crewWorkRefusal{"not_waiting", "That request was already answered"}
 	}
-	choice := ""
-	if strings.TrimSpace(button) != "" || comment == "" {
+	choice, dismissed := "", crewWorkDismissing(button, request.Buttons)
+	if dismissed {
+		choice = crewWorkDismissButton
+	} else if strings.TrimSpace(button) != "" || comment == "" {
 		at := slices.IndexFunc(request.Buttons, func(b string) bool { return strings.EqualFold(b, strings.TrimSpace(button)) })
 		if at < 0 {
 			agentMessageMu.Unlock()
@@ -442,6 +444,9 @@ func (api *StreamingAPI) answerAgentPersonRequest(ctx context.Context, t crewTea
 		text = fmt.Sprintf("%s replied to %q:\n\n%s\n\nCarry on with that answer.", name, request.Title, comment)
 	case comment != "":
 		text = fmt.Sprintf("%s answered %q: %s.\n\nTheir note:\n%s\n\nCarry on with that answer.", name, request.Title, choice, comment)
+	}
+	if dismissed {
+		text = crewWorkDismissText(name, request.Title, comment)
 	}
 	c.Next++
 	reply := agentMessage{ID: "msg-" + uuid.NewString(), Sequence: c.Next, From: 1, SentAt: now, Submission: "answer-" + request.ID, MessageType: "notification", ReplyStatus: "done", TaskReplyTo: request.ID, Text: text}
