@@ -119,6 +119,7 @@ export const TID = {
   CONTEXT_TEAM: 'context-team',
   CONTEXT_REMOTE: 'context-remote',
   CONTEXT_ARTIFACTS: 'context-artifacts',
+  CONTEXT_MORE: 'context-more',
   CONTEXT_TOOLS_STRIP: 'context-tools-strip',
   CONTEXT_USAGE: 'context-usage',
   CONTEXT_ALL_TOOLS: 'context-all-tools',

@@ -97,18 +97,33 @@ it('scopes ChatChangesRow storageKey by server, user, and workspace path', async
   expect(f.changesKeys.at(-1)).toBe(JSON.stringify(['agentworks.changes-panel', 'remote-1', 'peer', 'Crew/demo']))
 })
 
-it('switches cleanly between main menu, Full menu submenu, and back', async () => {
-  await act(async () => root.render(
-    <WorkContextPanel workspacePath="Crew/demo" projectId="demo" panels={panels} onOpen={f.opened} />,
-  ))
-  const fullBtn = [...host.querySelectorAll('button')].find(b => b.textContent?.trim() === 'Full menu')!
-  expect(fullBtn).toBeTruthy()
-  await act(async () => fullBtn.click())
-  expect(host.textContent).toContain('Files & data')
-  const filesBtn = [...host.querySelectorAll('button')].find(b => b.textContent?.trim() === 'Files')!
-  await act(async () => filesBtn.click())
-  expect(f.target).toHaveBeenCalledWith('files', 'browse')
-  expect(f.opened).toHaveBeenCalledWith('files')
+it('hides the bottom footer and exposes overflow tools + Search all tools via the 5th ⋯ strip button (#5769)', async () => {
+  const search = vi.fn()
+  window.addEventListener('open-quick-switcher', search)
+  try {
+    await act(async () => root.render(
+      <WorkContextPanel workspacePath="Crew/demo" projectId="demo" panels={panels} onOpen={f.opened} />,
+    ))
+    expect(host.querySelector('footer')).toBeNull()
+    expect(host.textContent).not.toContain('Full menu')
+    const moreBtn = host.querySelector<HTMLButtonElement>('[data-testid="context-more"]')!
+    expect(moreBtn).toBeTruthy()
+    await act(async () => moreBtn.click())
+    const menu = document.querySelector('[role="menu"][aria-label="More project tools"]')!
+    expect(menu).toBeTruthy()
+    const filesBtn = [...menu.querySelectorAll('button')].find(b => b.textContent?.trim() === 'Files')!
+    await act(async () => filesBtn.click())
+    expect(f.target).toHaveBeenCalledWith('files', 'browse')
+    expect(f.opened).toHaveBeenCalledWith('files')
+
+    await act(async () => moreBtn.click())
+    const searchBtn = document.querySelector<HTMLButtonElement>('[data-testid="context-all-tools"]')!
+    await act(async () => searchBtn.click())
+    expect(search).toHaveBeenCalledOnce()
+    expect(search.mock.calls[0][0].detail).toEqual({ query: '@panels ' })
+  } finally {
+    window.removeEventListener('open-quick-switcher', search)
+  }
 })
 
 it('renders Connections, Automations, Remote Control, and Artifacts as a compact 4-icon strip (#5754)', async () => {

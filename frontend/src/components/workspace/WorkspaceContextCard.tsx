@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react'
 import { ArrowLeft, ChevronRight, List, Search, type LucideIcon } from 'lucide-react'
 import { TID } from '../../testids'
-export function WorkspaceContextCard({ children, title, summary, subtle = false, onFullMenu, onBack, footerContent, toolsContent, endContent, toolsAtTop = false }: { children: ReactNode; title?: string; summary?: string; subtle?: boolean; onFullMenu?: () => void; onBack?: () => void; footerContent?: ReactNode; toolsContent?: ReactNode; endContent?: ReactNode; toolsAtTop?: boolean }) {
+export function WorkspaceContextCard({ children, title, summary, subtle = false, onFullMenu, onBack, footerContent, toolsContent, endContent, toolsAtTop = false, hideFooter = false }: { children: ReactNode; title?: string; summary?: string; subtle?: boolean; onFullMenu?: () => void; onBack?: () => void; footerContent?: ReactNode; toolsContent?: ReactNode; endContent?: ReactNode; toolsAtTop?: boolean; hideFooter?: boolean }) {
   const toolsSearch = (
     <button
       type="button"
@@ -42,7 +42,7 @@ export function WorkspaceContextCard({ children, title, summary, subtle = false,
           {/* The very last thing in the body, under the Team and utility strip (owner, 22 Nov: Context at the full end). */}
           {endContent && <div className="mt-1.5 border-t border-border pt-2">{endContent}</div>}
         </div>
-        {!toolsAtTop && <footer className="shrink-0 border-t border-border pt-2">
+        {!toolsAtTop && !hideFooter && <footer className="shrink-0 border-t border-border pt-2">
           <div className="flex items-center gap-3">
             {toolsSearch}
             {onFullMenu && <button type="button" data-testid={TID.CONTEXT_FULL_MENU} aria-label="Full menu" onClick={onFullMenu} className="flex min-h-8 shrink-0 items-center gap-1.5 rounded px-1 text-xs text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">

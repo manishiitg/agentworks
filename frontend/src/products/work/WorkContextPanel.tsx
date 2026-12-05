@@ -31,7 +31,7 @@ import { openCrewAccess } from './MacSharedAgents'
 import { useSetupPromptHidden } from '../../components/workspace/SetupPrompt'
 import { WorkContextSubmenu, type WorkContextHiddenSetup } from './WorkContextSubmenu'
 import { crewTeamTitle, TEAM_SETUP_LINE, WorkContextAccessFooter } from './WorkContextAccessFooter'
-import { WorkContextToolsStrip, type WorkContextToolItem } from './WorkContextToolsStrip'
+import { WorkContextToolsStrip, type WorkContextOverflowItem, type WorkContextToolItem } from './WorkContextToolsStrip'
 import { LINKED_PROJECTS_CHANGED_EVENT } from './WorkLinkedProjectsPanel'
 import { TID } from '../../testids'
 
@@ -328,14 +328,37 @@ export function WorkContextPanel({ workspacePath, projectDisplayName, projectId 
   ]
   const toolStripAttention = remoteItem && rcOffline ? 'Remote Control · Mac offline' : undefined
 
+  const overflowOrder: Array<{ id: string; label?: string; detail?: string; skip?: boolean }> = [
+    { id: 'database', skip: macElsewhere },
+    { id: 'workflow', detail: workflowRows.length > 0 ? String(workflowRows.length) : undefined, skip: macElsewhere },
+    { id: 'history' },
+    { id: 'costs' },
+    { id: 'files', skip: macElsewhere || Boolean(changes) },
+    { id: 'shell', skip: macElsewhere || Boolean(changes) },
+    { id: 'identity:general', label: 'Settings' },
+  ]
+  const overflowItems: WorkContextOverflowItem[] = overflowOrder.flatMap(entry => {
+    if (entry.skip) return []
+    const item = byId.get(entry.id)
+    if (!item) return []
+    return [{
+      id: item.id,
+      label: entry.label ?? item.label,
+      icon: item.icon,
+      detail: entry.detail,
+      onClick: () => open(item),
+    }]
+  })
+  const searchAllTools = () => window.dispatchEvent(new CustomEvent('open-quick-switcher', { detail: { query: '@panels ' } }))
+
   const teamAccessItems = accessItems.filter(item => item.id !== 'mcp:online' && item.id !== 'mcp:artifacts')
   const showAccessFooter = teamAccessItems.length > 0 && !(noTeamYet && teamHidden && teamAccessItems.every(item => item.id === 'mcp:team'))
 
   // This chat's context, cost and plan use sit at the very end, after Team and the tools strip (owner, 22 Nov).
   return <WorkspaceContextCard
-    onFullMenu={() => showMenu('full')}
+    hideFooter
     endContent={!macElsewhere && reviewSessionId ? <ChatContextSection key={`${scope}:context:${reviewSessionId}`} sessionId={reviewSessionId} enabled={panelVisible} /> : undefined}
-    toolsContent={toolStripItems.length > 0 ? <WorkContextToolsStrip items={toolStripItems} attentionNote={toolStripAttention} /> : undefined}
+    toolsContent={<WorkContextToolsStrip items={toolStripItems} overflowItems={overflowItems} onSearchAllTools={searchAllTools} attentionNote={toolStripAttention} />}
     footerContent={showAccessFooter && <WorkContextAccessFooter
       projectId={projectId}
       scope={scope}
