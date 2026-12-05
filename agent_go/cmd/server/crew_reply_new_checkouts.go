@@ -24,7 +24,8 @@ type replyNewCheckout struct {
 // replyNewCheckouts keeps the checkouts this reply made that the chat may see.
 // A checkout another chat made while this reply ran is in this reply's record
 // too, so when another chat's turn overlapped, only checkouts whose folder name
-// this turn's tool calls mention are kept ("git worktree add .../maker-label-test").
+// this turn's tool_call_start arguments mention are kept ("git worktree add .../maker-label-test");
+// tool_call_end stdout is excluded so "git worktree list" never claims other chats' worktrees (#5785).
 func (api *StreamingAPI) replyNewCheckouts(snapshot *crewTurnSnapshot, record filesnapshots.Record, end int64, allow func(string) bool) []replyNewCheckout {
 	if len(record.MadeRepos) == 0 {
 		return nil
@@ -35,7 +36,7 @@ func (api *StreamingAPI) replyNewCheckouts(snapshot *crewTurnSnapshot, record fi
 	}
 	var texts []string
 	if overlaps != 0 && api.eventStore != nil {
-		texts = api.replyTurnToolTexts(snapshot.sessionID, snapshot.startSequence, end)
+		texts = api.replyTurnToolStartTexts(snapshot.sessionID, snapshot.startSequence, end)
 	}
 	out := []replyNewCheckout{}
 	hidden, unnamed := 0, 0
