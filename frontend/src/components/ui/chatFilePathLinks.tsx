@@ -36,7 +36,7 @@ export function createChatFileLookup(workspace: string, connection?: string): Lo
       pending.delete(path)
       const target = isChatIdentityCurrent(identity) ? targets?.[path] : undefined
       const item = cache.get(path)
-      if (item) item.until = Date.now() + (target ? 60_000 : 10_000)
+      if (item) item.until = Date.now() + 60_000
       resolve?.(target?.path ? target : undefined)
     }
     if (pending.size) window.setTimeout(() => void flush(), 25)
@@ -49,10 +49,10 @@ export function createChatFileLookup(workspace: string, connection?: string): Lo
     if (pending.size >= 256) return Promise.resolve(undefined)
     const result = new Promise<ChatFileTarget | undefined>(resolve => pending.set(path, resolve))
     cache.set(path, { result, until: Infinity })
-    if (cache.size > 256) {
+    if (cache.size > 1024) {
       for (const key of cache.keys()) {
         if (!pending.has(key)) cache.delete(key)
-        if (cache.size <= 256) break
+        if (cache.size <= 1024) break
       }
     }
     if (!scheduled) {
@@ -68,12 +68,30 @@ export function createChatFileLookup(workspace: string, connection?: string): Lo
 const FILE = /^(.*\.[A-Za-z][A-Za-z0-9]{0,15})(?::([1-9]\d{0,6})(?::[1-9]\d{0,4})?)?$/
 const PROSE_FILE = /(?<![^\s([{"'“‘])(?:\.\/|\/)?(?:[\w.@+-]+\/)*[\w@.+-]+\.[A-Za-z][A-Za-z0-9]{0,15}(?::[1-9]\d{0,6}(?::[1-9]\d{0,4})?)?(?=$|[\s)\]}"'”’,;!?]|\.(?!\w))/g
 
+// Bare filenames without a '/' separator must use a known file extension so prose
+// identifiers like React.memo, state.tabEvents, window.setInterval, or example.com
+// do not spam POST /api/chat-file-paths (#5776).
+const KNOWN_BARE_FILE_EXTENSIONS = new Set([
+  'ts', 'tsx', 'js', 'jsx', 'mjs', 'cjs', 'json', 'jsonc', 'yaml', 'yml', 'toml',
+  'md', 'mdx', 'txt', 'csv', 'tsv', 'log', 'env', 'ini', 'cfg', 'conf', 'lock',
+  'go', 'py', 'rb', 'rs', 'java', 'kt', 'swift', 'c', 'h', 'cc', 'cpp', 'hpp', 'cs', 'php',
+  'sh', 'bash', 'zsh', 'fish', 'ps1', 'bat', 'cmd', 'sql', 'graphql', 'gql', 'proto',
+  'html', 'htm', 'css', 'scss', 'sass', 'less', 'svg', 'xml', 'pdf', 'docx', 'xlsx', 'pptx',
+  'png', 'jpg', 'jpeg', 'gif', 'webp', 'ico', 'mp4', 'webm', 'mov', 'mp3', 'wav',
+  'dockerfile', 'makefile', 'gitignore', 'npmrc', 'editorconfig', 'prisma', 'tf', 'hcl',
+])
+
 export function parseChatFilePath(value: string): CodeRef | null {
   const match = FILE.exec(value)
   if (!match || value.length > 2048 || /[\\<>?#%\u0000-\u001f]/.test(value)) return null
   const file = match[1].replace(/^\.\//, '')
   const segments = file.replace(/^\//, '').split('/')
   if (segments.some(part => !part || part.trim() !== part || part === '.' || part === '..' || part.includes(':'))) return null
+  if (segments.length === 1) {
+    const dot = file.lastIndexOf('.')
+    const ext = dot >= 0 ? file.slice(dot + 1).toLowerCase() : ''
+    if (!KNOWN_BARE_FILE_EXTENSIONS.has(ext)) return null
+  }
   return { path: file, ...(match[2] ? { line: Number(match[2]) } : {}) }
 }
 

@@ -40,7 +40,7 @@ export function useLocalFileDevices(enabled: boolean, crewWorkspace = '') {
     }
     refreshRef.current = refresh
     void refresh()
-    const timer = window.setInterval(() => void refresh(), 5000)
+    const timer = window.setInterval(() => { if (!document.hidden) void refresh() }, 5000)
     return () => { active = false; refreshRef.current = async () => null; window.clearInterval(timer) }
   }, [enabled, account, workspace, crewWorkspace])
   return { devices, error, checked, refreshing, refresh: () => refreshRef.current() }
@@ -51,13 +51,19 @@ export function useLocalFileDevices(enabled: boolean, crewWorkspace = '') {
 export interface LatestCli { version: string; build?: string }
 let latestCliPromise: Promise<LatestCli | undefined> | undefined
 function fetchLatestCliVersion(): Promise<LatestCli | undefined> {
-  latestCliPromise ??= api.get<{ version?: string; cli_build?: string }>('/api/downloads/cli/version.json', { skipSessionContext: true })
-    .then((response): LatestCli | undefined => {
-      const version = typeof response.data?.version === 'string' ? response.data.version.trim() : ''
-      const build = typeof response.data?.cli_build === 'string' ? response.data.cli_build.trim() : ''
-      return version ? { version, build: build || undefined } : undefined
-    })
-    .catch(() => undefined)
+  if (!latestCliPromise) {
+    const req = api.get<{ version?: string; cli_build?: string }>('/api/downloads/cli/version.json', { skipSessionContext: true })
+      .then((response): LatestCli | undefined => {
+        const version = typeof response.data?.version === 'string' ? response.data.version.trim() : ''
+        const build = typeof response.data?.cli_build === 'string' ? response.data.cli_build.trim() : ''
+        return version ? { version, build: build || undefined } : undefined
+      })
+      .catch(() => {
+        if (latestCliPromise === req) latestCliPromise = undefined
+        return undefined
+      })
+    latestCliPromise = req
+  }
   return latestCliPromise
 }
 export function useLatestCliVersion(enabled: boolean): LatestCli | undefined {

@@ -3,6 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import axios from 'axios'
 import { conditionTriggersApi, type ConditionTrigger } from '../../api/conditionTriggers'
 import { useChatStore } from '../../stores/useChatStore'
+import { captureChatIdentity, isChatIdentityCurrent } from '../../utils/chatIdentity'
 import {
   activeWatchSourceLabel,
   activeWatchSourceOf,
@@ -72,12 +73,20 @@ function waitingNoun(source: ActiveWatchSource): string {
 export function useSessionSlackWaits(sessionId: string) {
   const projectId = useChatProject(sessionId)
   const [waits, setWaits] = useState<ConditionTrigger[]>([])
+  const sessionIdRef = useRef(sessionId)
+  sessionIdRef.current = sessionId
   const load = useCallback(async () => {
     if (!projectId || !sessionId) return []
     const result = await conditionTriggersApi.list(projectId, 'work', true)
     return result.triggers.filter(item => isReplyWaitTrigger(item) && replyWaitSessionId(item) === sessionId)
   }, [projectId, sessionId])
-  const refresh = useCallback(() => { void load().then(setWaits).catch(() => undefined) }, [load])
+  const refresh = useCallback(() => {
+    const targetSession = sessionId
+    const identity = captureChatIdentity()
+    void load().then(items => {
+      if (sessionIdRef.current === targetSession && isChatIdentityCurrent(identity)) setWaits(items)
+    }).catch(() => undefined)
+  }, [load, sessionId])
   useEffect(() => {
     setWaits([])
     if (!projectId || !sessionId) return

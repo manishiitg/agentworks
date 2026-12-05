@@ -479,7 +479,7 @@ export function MobileCompanion({
   useEffect(() => {
     if (tab !== 'needs') return
     setRelativeNow(Date.now())
-    const id = window.setInterval(() => setRelativeNow(Date.now()), 30_000)
+    const id = window.setInterval(() => { if (!document.hidden) setRelativeNow(Date.now()) }, 30_000)
     return () => window.clearInterval(id)
   }, [tab])
 
@@ -646,9 +646,14 @@ export function MobileCompanion({
         .map(item => item.sessionId),
     )
 
+    const chatTabsBySession = new Map<string, (typeof chatTabs)[string]>()
+    for (const t of Object.values(chatTabs)) {
+      if (t.sessionId) chatTabsBySession.set(t.sessionId, t)
+    }
+
     for (const session of visibleSessions) {
       if (!session.session_id) continue
-      const matchingTab = Object.values(chatTabs).find(t => t.sessionId === session.session_id)
+      const matchingTab = chatTabsBySession.get(session.session_id)
       const needs = needSessions.has(session.session_id) || runtimeNeedsUserInput(session)
       const running = Boolean(matchingTab?.isStreaming) || sessionRuntimeStatus(session) === 'busy'
       const events = tabEvents[session.session_id]

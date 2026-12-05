@@ -1,5 +1,6 @@
 import axios from 'axios'
 import { getApiBaseUrl, getAuthToken } from '../services/api'
+import { captureChatIdentity, onChatIdentityInvalidate } from '../utils/chatIdentity'
 
 export type ReplyWaitSource = 'slack' | 'gmail' | 'google_drive' | 'google_calendar' | 'github_issue'
 export type ReplyWaitConfig = {
@@ -66,25 +67,59 @@ function config() {
   const token = getAuthToken()
   return { baseURL: getApiBaseUrl(), headers: token ? { Authorization: `Bearer ${token}` } : {} }
 }
+type ConditionTriggerListResponse = { triggers: ConditionTrigger[]; callers?: WatcherCaller[]; chats?: { id: string; name: string }[] }
+const TRIGGER_LIST_TTL_MS = 15_000
+const triggerListCache = new Map<string, { promise: Promise<ConditionTriggerListResponse>; expiresAt: number }>()
+onChatIdentityInvalidate(() => { triggerListCache.clear() })
+
+export function invalidateConditionTriggersCache(projectId?: string) {
+  if (!projectId) {
+    triggerListCache.clear()
+    return
+  }
+  const needle = `\x00${projectId}\x00`
+  for (const key of Array.from(triggerListCache.keys())) {
+    if (key.includes(needle)) triggerListCache.delete(key)
+  }
+}
+
 export const conditionTriggersApi = {
-  list: (projectId: string, profileId = 'work', includeCompleted = false) => axios.get<{ triggers: ConditionTrigger[]; callers?: WatcherCaller[]; chats?: { id: string; name: string }[] }>('/api/condition-triggers', { ...config(), params: { project_id: projectId, profile_id: profileId, ...(includeCompleted ? { include_completed: true } : {}) } }).then(r => r.data),
-  manage: (projectId: string, action: string, id: string, trigger?: Record<string, unknown>, expectedRevision?: string, profileId = 'work') => axios.post('/api/condition-triggers', { project_id: projectId, profile_id: profileId, action, id, ...(trigger ? { trigger } : {}), ...(expectedRevision ? { expected_revision: expectedRevision } : {}) }, config()).then(r => r.data),
+  list: (projectId: string, profileId = 'work', includeCompleted = false): Promise<ConditionTriggerListResponse> => {
+    const key = `${captureChatIdentity()}\x00${projectId}\x00${profileId}\x00${includeCompleted ? '1' : '0'}`
+    const now = Date.now()
+    const cached = triggerListCache.get(key)
+    if (cached && (cached.expiresAt === 0 || cached.expiresAt > now)) return cached.promise
+    const promise = axios.get<ConditionTriggerListResponse>('/api/condition-triggers', { ...config(), params: { project_id: projectId, profile_id: profileId, ...(includeCompleted ? { include_completed: true } : {}) } })
+      .then(r => {
+        const current = triggerListCache.get(key)
+        if (current?.promise === promise) current.expiresAt = Date.now() + TRIGGER_LIST_TTL_MS
+        return r.data
+      })
+      .catch(err => {
+        const current = triggerListCache.get(key)
+        if (current?.promise === promise) triggerListCache.delete(key)
+        throw err
+      })
+    triggerListCache.set(key, { promise, expiresAt: 0 })
+    return promise
+  },
+  manage: (projectId: string, action: string, id: string, trigger?: Record<string, unknown>, expectedRevision?: string, profileId = 'work') => axios.post('/api/condition-triggers', { project_id: projectId, profile_id: profileId, action, id, ...(trigger ? { trigger } : {}), ...(expectedRevision ? { expected_revision: expectedRevision } : {}) }, config()).then(r => { invalidateConditionTriggersCache(projectId); return r.data }),
   /** Start a PR watch from a chat's PR line; the server binds it to that chat (X-Session-ID) and the saved GitHub account. */
   watchPR: (projectId: string, sessionId: string, pr: { repository: string; number: number; worktree?: string }, mode: 'ready' | 'autofix' = 'ready') => {
     const base = config()
-    return axios.post('/api/condition-triggers', { project_id: projectId, profile_id: 'work', action: 'create', request_id: `pr-${mode}-${pr.repository}-${pr.number}-${Date.now()}`, trigger: { name: `${mode === 'ready' ? 'Watch & fix until ready' : 'Watch & fix'} PR #${pr.number}`, github_pr: { repository: pr.repository, number: pr.number, mode, ...(pr.worktree ? { worktree: pr.worktree } : {}) }, target: { kind: 'agent' } } }, { ...base, headers: { ...base.headers, 'X-Session-ID': sessionId } }).then(r => r.data)
+    return axios.post('/api/condition-triggers', { project_id: projectId, profile_id: 'work', action: 'create', request_id: `pr-${mode}-${pr.repository}-${pr.number}-${Date.now()}`, trigger: { name: `${mode === 'ready' ? 'Watch & fix until ready' : 'Watch & fix'} PR #${pr.number}`, github_pr: { repository: pr.repository, number: pr.number, mode, ...(pr.worktree ? { worktree: pr.worktree } : {}) }, target: { kind: 'agent' } } }, { ...base, headers: { ...base.headers, 'X-Session-ID': sessionId } }).then(r => { invalidateConditionTriggersCache(projectId); return r.data })
   },
   /** Wait for replies to a Slack message again, as a new wait bound to this chat (X-Session-ID). */
   waitSlackReplies: (projectId: string, sessionId: string, thread: SlackThreadWait) => {
     const base = config()
     const { server, tool, channel_id, thread_ts, sent_ts, link, label } = thread
-    return axios.post('/api/condition-triggers', { project_id: projectId, profile_id: 'work', action: 'create', request_id: `slack-wait-again:${channel_id}:${sent_ts}:${Date.now()}`, trigger: { name: `Slack replies: ${label || 'a Slack message'}`, slack_thread: { server, tool, channel_id, thread_ts, sent_ts, link, label }, target: { kind: 'agent' } } }, { ...base, headers: { ...base.headers, 'X-Session-ID': sessionId } }).then(r => r.data)
+    return axios.post('/api/condition-triggers', { project_id: projectId, profile_id: 'work', action: 'create', request_id: `slack-wait-again:${channel_id}:${sent_ts}:${Date.now()}`, trigger: { name: `Slack replies: ${label || 'a Slack message'}`, slack_thread: { server, tool, channel_id, thread_ts, sent_ts, link, label }, target: { kind: 'agent' } } }, { ...base, headers: { ...base.headers, 'X-Session-ID': sessionId } }).then(r => { invalidateConditionTriggersCache(projectId); return r.data })
   },
   /** Wait for replies on a Gmail/Google/GitHub item again, bound to this chat (X-Session-ID). */
   waitReplies: (projectId: string, sessionId: string, wait: ReplyWaitConfig) => {
     const base = config()
     const { source, connection_id, target_id, thread_id, sent_id, link, label } = wait
-    return axios.post('/api/condition-triggers', { project_id: projectId, profile_id: 'work', action: 'create', request_id: `reply-wait-again:${source}:${target_id}:${Date.now()}`, trigger: { name: `${label || 'Reply wait'}`, reply_wait: { source, connection_id, target_id, thread_id, sent_id, link, label }, target: { kind: 'agent' } } }, { ...base, headers: { ...base.headers, 'X-Session-ID': sessionId } }).then(r => r.data)
+    return axios.post('/api/condition-triggers', { project_id: projectId, profile_id: 'work', action: 'create', request_id: `reply-wait-again:${source}:${target_id}:${Date.now()}`, trigger: { name: `${label || 'Reply wait'}`, reply_wait: { source, connection_id, target_id, thread_id, sent_id, link, label }, target: { kind: 'agent' } } }, { ...base, headers: { ...base.headers, 'X-Session-ID': sessionId } }).then(r => { invalidateConditionTriggersCache(projectId); return r.data })
   },
   history: (projectId: string, id: string, profileId = 'work') => axios.get<ConditionHistory>(`/api/condition-triggers/${encodeURIComponent(id)}/history`, { ...config(), params: { project_id: projectId, profile_id: profileId } }).then(r => r.data),
 }

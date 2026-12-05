@@ -44,6 +44,8 @@ export function queueWorkspaceState(destination: WorkspaceDestination) {
   if (remoteProjectConnection(destination.id)) return
   const state = useWorkspaceReturnStore.getState()
   if (!state.ready || state.restore || state.account !== useAuthStore.getState().user?.id || (state.workspace !== undefined && state.workspace !== useWorkspaceConnectionStore.getState().activeWorkspaceId)) return
+  // Skip redundant PUT /api/workspace-state when destination matches the last persisted record (#5776).
+  if (!pending && state.record?.last && JSON.stringify(state.record.last) === JSON.stringify(destination)) return
   pending = { account: state.account!, workspace: state.workspace, destination }
   clearTimeout(timer)
   timer = setTimeout(() => { void flushWorkspaceState() }, 700)
