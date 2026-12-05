@@ -15,7 +15,7 @@ import { finishedAtMs, finishedStatusKind } from './processMonitorFormat'
 import { runtimeNeedsUserInput, sessionRuntimeStatus } from './runtimeActivity'
 import { isInternalChildSession } from './workflowSessionKinds'
 
-export type MobileCompanionTab = 'needs' | 'active' | 'chat'
+export type MobileCompanionTab = 'needs' | 'chat'
 export type MobileProjectScope = 'all' | 'current'
 
 export const MOBILE_RECENTLY_FINISHED_WINDOW_MS = 24 * 60 * 60_000
@@ -150,12 +150,13 @@ export function formatRelativeTimeShort(timestampMs: number, now = Date.now()): 
   return `${days}d ago`
 }
 
-const VALID_TABS: ReadonlySet<string> = new Set(['needs', 'active', 'chat'])
+const VALID_TABS: ReadonlySet<string> = new Set(['needs', 'chat'])
 
 export function mobileCompanionTabFromSearch(search: string): MobileCompanionTab | null {
   if (!search) return null
   const params = new URLSearchParams(search.startsWith('?') ? search.slice(1) : search)
   const raw = (params.get('mobile_tab') || '').trim().toLowerCase()
+  if (raw === 'active') return 'needs'
   if (raw === 'changes') return 'chat'
   return VALID_TABS.has(raw) ? (raw as MobileCompanionTab) : null
 }
@@ -611,6 +612,15 @@ function extractUserEventText(event: PollingEvent): string | undefined {
   return undefined
 }
 
+/** True when a raw snippet has no readable text (e.g. a lone closing ``` fence or divider from session.last_line). */
+function isEmptyMarkdownSnippet(text: string): boolean {
+  const trimmed = text.trim()
+  if (!trimmed) return true
+  if (/^(?:`{3,}|~{3,})[^\n]*$/.test(trimmed)) return true
+  if (/^[-*_]{3,}$/.test(trimmed)) return true
+  return false
+}
+
 /**
  * Extracts the turn's user prompt and formatted AI response leading up to a Needs-you pause or
  * choice card, stripping raw ```next blocks and falling back to session metadata when no open
@@ -648,7 +658,7 @@ export function extractTurnContext(
       if (!assistantMessage && ev.type && ASSISTANT_REPLY_EVENT_TYPES.has(ev.type)) {
         const raw = extractEventText(ev.data)
         const cleaned = stripNextSteps(raw).trim()
-        if (cleaned) assistantMessage = cleaned
+        if (!isEmptyMarkdownSnippet(cleaned)) assistantMessage = cleaned
       }
     }
   }
@@ -659,7 +669,7 @@ export function extractTurnContext(
   }
   if (!assistantMessage && session?.last_line?.trim()) {
     const cleaned = stripNextSteps(session.last_line).trim()
-    if (cleaned) assistantMessage = cleaned
+    if (!isEmptyMarkdownSnippet(cleaned)) assistantMessage = cleaned
   }
 
   return {
@@ -691,7 +701,8 @@ function cleanOneLineSummary(raw: string): string {
     withoutNext
       .split(/\r?\n/)
       .map(line => line.replace(/^#+\s*/, '').replace(/^[-*]\s+/, '').trim())
-      .find(Boolean) || ''
+      .find(line => !isEmptyMarkdownSnippet(line)) || ''
+  if (!firstLine) return ''
   if (firstLine.length <= 140) return firstLine
   return `${firstLine.slice(0, 139).trimEnd()}…`
 }
