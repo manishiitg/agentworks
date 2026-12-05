@@ -7,7 +7,7 @@ import (
 )
 
 // Where an agent sits in its person's left menu, told to the agent itself (#5592, owner 5 Dec: "if a person is
-// grouping or moving an agent, that means something"). The parent it sits under is who it reports to, its group
+// grouping or moving an agent, that means something"). The parent it sits under leads its area, its group
 // holds its peers, and the chats under it are its own to direct. The line is part of the agent's role section, so
 // a move or regroup reaches the agent as the usual instructions-changed diff on its next turn, with no extra turn.
 
@@ -32,7 +32,7 @@ func agentPlacePrompt(document productConversationRegistryDocument, profileID, p
 			if self.workerOn() {
 				lines = append(lines, fmt.Sprintf("You sit under %q: you are its worker, so it is who you report to and your questions go to it, not to the person.", parent.Name))
 			} else {
-				lines = append(lines, fmt.Sprintf("You sit under %q: it is who you report to; your questions still go to the person.", parent.Name))
+				lines = append(lines, fmt.Sprintf("You sit under %q, which leads your area: check with it first about its work; your questions go to the person.", parent.Name))
 			}
 		}
 	}

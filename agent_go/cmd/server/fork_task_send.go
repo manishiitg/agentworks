@@ -35,40 +35,22 @@ func (r agentSendCaptureRegistrar) RegisterCustomToolWithTimeout(name, descripti
 	return r.definitionToolRegistrar.RegisterCustomToolWithTimeout(name, description, params, execute, timeout, category)
 }
 
-// spawnUnder and spawnBeside are where a new fork or helper sits in the person's left menu (owner, 22 Nov): under the
-// agent that made it, as its helper, or beside it, as its own agent at the same level.
+// spawnUnder and spawnOwn say whether a new fork or helper reports back (owner, 22 Nov; 25 Nov). Either way it sits
+// under the agent that made it in the person's left menu (owner, 5 Dec: "always under the opener"); only a group the
+// person names files it elsewhere.
 const (
-	spawnUnder  = "under"
-	spawnBeside = "beside"
+	spawnUnder = "under"
+	spawnOwn   = "own"
 )
 
 func spawnPlace(args map[string]interface{}) (string, error) {
 	switch place := strings.TrimSpace(stringToolArg(args, "place")); place {
 	case "", spawnUnder:
 		return spawnUnder, nil
-	case spawnBeside:
-		return spawnBeside, nil
+	case spawnOwn:
+		return spawnOwn, nil
 	default:
-		return "", fmt.Errorf("place is under or beside")
-	}
-}
-
-// placeBesideMaker files a new agent at the maker's own level: under the maker's parent, or at the top in the
-// maker's group. Layout only; a failure is logged and the agent stays under the maker.
-func placeBesideMaker(ctx context.Context, userID string, project codeChatProject, key string) {
-	store := defaultProductConversationRegistryStore()
-	parent := project.Self.forkedFromKey
-	if _, err := store.setChatContextOptions(ctx, userID, project.ProfileID, key, chatContextChange{ForkedFrom: &parent}, userID); err != nil {
-		log.Printf("[CHAT_FORK] key=%s maker=%s event=place_beside_failed err=%q", key, project.Self.Key, err.Error())
-		return
-	}
-	if parent != "" {
-		return
-	}
-	if groups, err := store.agentGroups(ctx, userID, project.ProfileID, project.ProjectID); err == nil && groups[project.Self.Key] != "" {
-		if _, err := store.editAgentGroups(ctx, userID, project.ProfileID, project.ProjectID, agentGroupEdit{Op: "move", Key: key, Group: groups[project.Self.Key]}); err != nil {
-			log.Printf("[CHAT_FORK] key=%s maker=%s event=place_group_failed err=%q", key, project.Self.Key, err.Error())
-		}
+		return "", fmt.Errorf("place is under or own")
 	}
 }
 

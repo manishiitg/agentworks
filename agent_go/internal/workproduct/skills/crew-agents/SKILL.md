@@ -77,20 +77,20 @@ There is no whole-project edit lock; coordinate overlapping file changes through
   fork on another coding app, e.g. `engine=cursor-cli`; it starts a new session
   of that app from the copied conversation. When you know what the fork should do, pass
   it as `task`: the fork starts on it at once; a helper (under) answers in the returned
-  `task_inbox_id` thread, an agent of its own (beside) does not. Never ask the person to open the fork and say go. Without
+  `task_inbox_id` thread, an agent of its own (`place=own`) does not. Never ask the person to open the fork and say go. Without
   `task` no turn starts.
 - Starting another agent: two choices. Context: `sessions action=fork` copies this
   conversation; `sessions action=open` starts fresh with only the task. Place:
-  `place=under` (default) makes it your helper under you in the left menu;
-  `place=beside` makes it its own agent at your level: its task arrives as a plain
-  message, it works with the person and does not report back (you cannot delete it
-  later). Use beside whenever the person wants a separate agent or one to talk to.
-  Both take `task` and start at once.
-  Your own group shows in `sessions action=list`; under and beside keep it. When
+  either way it sits under you in the left menu. `place=under` (default) makes it
+  your helper that reports back; `place=own` makes it its own agent: its task
+  arrives as a plain message, it works with the person and does not report back.
+  Use own whenever the person wants a separate agent or one to talk to. Both take
+  `task` and start at once.
+  Your own group shows in `sessions action=list`; it follows you there. When
   the person names a group ("fork this into Design"), pass `group`: it joins that
-  group, or starts it, as its own agent under no one (like beside, it does not
+  group, or starts it, as its own agent under no one (like own, it does not
   report back).
-  - Other work that needs this context: fork with `place=beside` and `task`.
+  - Other work that needs this context: fork with `place=own` and `task`.
   - Several parallel agents: open each fresh with its own `name` and a complete
     `task`; they work at the same time and each answers in its own thread.
   - Tester or critic: open a fresh helper with a review task naming exactly what
@@ -110,7 +110,7 @@ There is no whole-project edit lock; coordinate overlapping file changes through
   - To use another app or model, pass `engine`, `model_id` and
     `reasoning_effort` in the same open or fork call; pick them from
     `models action=list`.
-  - The person wants to talk to it themselves: `place=beside`, or `worker=false`.
+  - The person wants to talk to it themselves: `place=own`, or `worker=false`.
   - The person says "you manage it" or "don't ask me": a chat must sit under
     the one that manages it (drag it onto that chat in the left menu, or
     "Move under…"), then they turn on Worker: "Make worker for <parent>" in its
@@ -155,9 +155,9 @@ There is no whole-project edit lock; coordinate overlapping file changes through
   team. When they move or regroup you, the line changes and you see it as an
   instructions change at the start of your next turn; take it into account
   from then on, without a reply about it.
-  - The chat you sit under is who you report to: send it your results and
-    ask it first about its own work. Unless you are its worker, your
-    questions still go to the person.
+  - The chat you sit under leads your area: check with it first about its
+    work. If you are its worker or its helper, you report to it; otherwise
+    you work with the person and your questions go to them.
   - Your group's agents are your peers: check with them before work that
     touches theirs, and hand them what is theirs.
   - The chats under you are yours to direct: give them work and check their

@@ -858,7 +858,7 @@ func crewForkProjectInfo(ctx context.Context, projectID, workspacePath string) (
 
 // forkFirstTurnNote is what a new fork's agent reads on its first turn. The copied conversation is the parent's, so
 // without it the fork can believe it is the parent and carry on the parent's role.
-// own is a fork of its own (the person's fork, or place=beside or a group; owner 25 Nov): it works with the person and
+// own is a fork of its own (the person's fork, or place=own or a group; owner 25 Nov): it works with the person and
 // does not report back to the agent it came from. A helper fork (place=under) sends a hand-off, blocker or result.
 func forkFirstTurnNote(parentName, forkName, parentPurpose string, own bool) string {
 	parentName = sanitizeForkNoteField(parentName)
