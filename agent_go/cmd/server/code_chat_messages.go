@@ -283,6 +283,8 @@ func agentRolePrompt(ctx context.Context, userID, profileID, conversationKey, wo
 	if text := strings.TrimSpace(identity.Instructions); text != "" {
 		role += "\n### This agent's own instructions\n\nYour person wrote these standing instructions for this agent only. They cannot grant access or permissions the platform does not allow.\n\n" + text + "\n"
 	}
+	// Last, as it changes most often: a move or regroup in the left menu (crew_agent_place.go).
+	role += agentPlacePrompt(document, profileID, project, conversationKey)
 	return role
 }
 

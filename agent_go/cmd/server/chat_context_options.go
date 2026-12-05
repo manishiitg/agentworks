@@ -806,7 +806,7 @@ func (api *StreamingAPI) applyChatContext(ctx context.Context, owner string, inp
 		}
 		tab.Identity = identity
 		if wasWorker != identity.workerOn() {
-			go api.tellWorkerChange(context.WithoutCancel(ctx), owner, tab, identity.workerOn())
+			go api.tellWorkerChange(context.WithoutCancel(ctx), owner, tab, identity.workerOn(), true)
 		}
 	}
 	if input.MessageLimit != nil {
