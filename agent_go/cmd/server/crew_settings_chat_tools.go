@@ -151,8 +151,9 @@ func (api *StreamingAPI) registerCrewSettingsChatTools(reg definitionToolRegistr
 		}
 	}
 	if agentprofiles.HasFeature(profile.Definition, "models") {
-		return register("manage_crew_model", "Read the model choices and saved model of this chat (action=list), or change this chat's model when the person asks (action=set). Changes apply from the next message; this reply still uses the current model. Use an engine/model_id and connection_id returned by list. Choose your own personal account or a company account available to you for this tab. An empty engine uses the project's fallback: the owner's last-used model. Other chats stay unchanged; when the project's owner picks a model, it also becomes that fallback. list also shows this chat's context: tokens used of its window, its account's plan limits and the offered switches. set takes idle_compaction and, for a Claude chat, claude_terminal (without engine only they change). compact: summarise this chat's conversation once this reply ends, so the next message costs less.", map[string]any{
+		return register("manage_crew_model", "Read the model choices and saved model of this chat (action=list), or change this chat's model when the person asks (action=set). Changes apply from the next message; this reply still uses the current model. Pass chat=<id or name> on action=set to change the engine, model_id, reasoning_effort and connection_id of a worker sitting under you in the left menu (applies from its next turn; refused if it was moved out, is not a worker, or is currently working). Use an engine/model_id and connection_id returned by list. Choose your own personal account or a company account available to you for this tab. An empty engine uses the project's fallback: the owner's last-used model. Other chats stay unchanged; when the project's owner picks a model, it also becomes that fallback. list also shows this chat's context: tokens used of its window, its account's plan limits and the offered switches. set takes idle_compaction and, for a Claude chat, claude_terminal (without engine only they change). compact: summarise this chat's conversation once this reply ends, so the next message costs less.", map[string]any{
 			"action":           map[string]any{"type": "string", "enum": []string{"list", "set", "compact"}},
+			"chat":             externalString("Optional for action=set: id or name (from sessions action=list) of a worker sitting under you in the left menu, to change its engine, model_id, reasoning_effort and connection_id. Omit to change this chat."),
 			"idle_compaction":  map[string]any{"type": "boolean", "description": "For set: Auto-compact when idle. " + idleCompactHint()},
 			"compact_early":    map[string]any{"type": "boolean", "description": "For set: Compact at 400K. " + compactEarlyHint()},
 			"access_mode":      map[string]any{"type": "string", "enum": []string{"auto", "auto_review"}, "description": "For set, this chat's mode: auto (the agent works without asking) or auto_review (the coding app's own reviewer approves each action; Claude Code, Cursor and Antigravity on the person's Mac only). What the chat can reach is the project's access (Folders on this Mac), not the mode. A tool can turn Auto-review on but never off: only the person turns it off, from the mode menu in the message box. Applies from the next message."},
@@ -199,11 +200,38 @@ func (api *StreamingAPI) registerCrewSettingsChatTools(reg definitionToolRegistr
 				encoded, err := json.Marshal(out)
 				return string(encoded), err
 			}
+			targetChat := project.Self
+			isChildWorker := false
 			switch externalArg(args, "action") {
 			case "list":
 			case "compact":
+				if rawChat := externalArg(args, "chat"); rawChat != "" {
+					foundChat, findErr := project.find(rawChat)
+					if findErr != nil || foundChat.Key != project.Self.Key {
+						return "", errors.New("compact applies to this chat only.")
+					}
+				}
 				return contextReply(chatContextRequest{Action: externalArg(args, "action")})
 			case "set":
+				if rawChat := externalArg(args, "chat"); rawChat != "" {
+					foundChat, findErr := project.find(rawChat)
+					if findErr != nil {
+						log.Printf("[WORKER] event=set_model_refused parent=%s target=%q reason=not_found", project.Self.Key, rawChat)
+						return "", findErr
+					}
+					if foundChat.Key != project.Self.Key {
+						if reason, refusal := api.childWorkerModelRefusal(r.Context(), claims.UserID, project, foundChat); refusal != "" {
+							log.Printf("[WORKER] event=set_model_refused parent=%s child=%s reason=%s", project.Self.Key, foundChat.Key, reason)
+							return "", errors.New(refusal)
+						}
+						if switches.changesSwitch() {
+							log.Printf("[WORKER] event=set_model_refused parent=%s child=%s reason=switches_not_allowed", project.Self.Key, foundChat.Key)
+							return "", errors.New("When changing a worker's model, pass only engine, model_id, reasoning_effort and connection_id.")
+						}
+						targetChat = foundChat
+						isChildWorker = true
+					}
+				}
 				_, hasEngine := args["engine"]
 				if !hasEngine && switches.changesSwitch() {
 					return contextReply(switches)
@@ -214,16 +242,22 @@ func (api *StreamingAPI) registerCrewSettingsChatTools(reg definitionToolRegistr
 				if engine := externalArg(args, "engine"); engine != "" {
 					option, offered := findProviderOptionByID(choices.Runtime.ProviderOptions, engine)
 					if !offered || (externalArg(args, "model_id") != "" && !providerOptionOffersModel(option, externalArg(args, "model_id"))) || (externalArg(args, "reasoning_effort") != "" && !reasoningEffortOffered(option, externalArg(args, "reasoning_effort"))) {
+						if isChildWorker {
+							log.Printf("[WORKER] event=set_model_refused parent=%s child=%s reason=invalid_model engine=%q model=%q effort=%q", project.Self.Key, targetChat.Key, engine, externalArg(args, "model_id"), externalArg(args, "reasoning_effort"))
+						}
 						return "", errors.New("Choose a provider, model and reasoning level offered by action=list.")
 					}
 				}
-				payload = map[string]any{"crew_id": crewID, "action": "set_model", "chat_id": project.Self.SessionID, "engine": externalArg(args, "engine"), "model_id": externalArg(args, "model_id"), "reasoning_effort": externalArg(args, "reasoning_effort"), "connection_id": externalArg(args, "connection_id")}
+				payload = map[string]any{"crew_id": crewID, "action": "set_model", "chat_id": targetChat.SessionID, "engine": externalArg(args, "engine"), "model_id": externalArg(args, "model_id"), "reasoning_effort": externalArg(args, "reasoning_effort"), "connection_id": externalArg(args, "connection_id")}
 			default:
 				return "", errors.New("Choose list or set.")
 			}
 			w := httptest.NewRecorder()
 			api.externalCrewChatsCall(w, r, payload)
 			if w.Code >= 400 {
+				if isChildWorker {
+					log.Printf("[WORKER] event=set_model_refused parent=%s child=%s reason=handler_error status=%d", project.Self.Key, targetChat.Key, w.Code)
+				}
 				return "", errors.New(laptopActionErrorText(w.Body.String()))
 			}
 			var state map[string]any
@@ -238,12 +272,18 @@ func (api *StreamingAPI) registerCrewSettingsChatTools(reg definitionToolRegistr
 			state["provider_options"] = choices.Runtime.ProviderOptions
 			state["this_chat"] = project.Self.Key
 			state["next"] = "A saved model change applies from the next message."
+			if isChildWorker {
+				log.Printf("[WORKER] event=set_model parent=%s child=%s engine=%q model=%q effort=%q connection=%q", project.Self.Key, targetChat.Key, externalArg(args, "engine"), externalArg(args, "model_id"), externalArg(args, "reasoning_effort"), externalArg(args, "connection_id"))
+				state["updated_chat"] = targetChat.Key
+				state["updated_chat_name"] = targetChat.Name
+				state["next"] = "Saved for " + targetChat.Name + "; it applies from its next turn."
+			}
 			if switches.changesSwitch() {
 				if _, err := contextReply(switches); err != nil {
 					return "", err
 				}
 			}
-			if tab, own := chatContextTabForSession(r.Context(), owner, project.Self.SessionID); own {
+			if tab, own := chatContextTabForSession(r.Context(), owner, targetChat.SessionID); own {
 				state["context"] = api.chatContextViewFor(r.Context(), owner, tab)
 			}
 			encoded, err := json.Marshal(state)
@@ -251,4 +291,32 @@ func (api *StreamingAPI) registerCrewSettingsChatTools(reg definitionToolRegistr
 		})
 	}
 	return nil
+}
+
+// childWorkerModelRefusal says why a chat may not change another tab's model (#5792), or ("", "") when it may.
+// Only a same-owner worker sitting directly under the caller in the left menu and currently idle is allowed.
+func (api *StreamingAPI) childWorkerModelRefusal(ctx context.Context, userID string, project codeChatProject, chat codeChat) (string, string) {
+	if chat.OwnerID != "" && chat.OwnerID != userID {
+		return "other_owner", "that tab belongs to someone else"
+	}
+	identity, err := defaultProductConversationRegistryStore().agentIdentity(ctx, userID, project.ProfileID, chat.Key)
+	if err != nil {
+		return "read_failed", "could not read where " + chat.Name + " sits in the left menu"
+	}
+	if identity.ForkedFrom != project.Self.Key {
+		if identity.ForkedFrom == "" {
+			return "not_child", chat.Name + " is not under you in the left menu (or the person moved it out); ask the person to change its model in the app"
+		}
+		return "not_child", chat.Name + " sits under another agent in the left menu; only a worker under you can have its model changed from here"
+	}
+	if !identity.workerOn() {
+		return "not_worker", chat.Name + " sits under you as its own agent, not your worker; ask the person to change its model or turn Worker on first"
+	}
+	if strings.TrimSpace(chat.SessionID) == "" {
+		return "no_session", chat.Name + " has no active session yet"
+	}
+	if api.isSessionBusyForAutoNotification(chat.SessionID) {
+		return "busy", chat.Name + " is still working; wait until its turn finishes before changing its model"
+	}
+	return "", ""
 }

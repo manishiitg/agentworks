@@ -127,6 +127,11 @@ There is no whole-project edit lock; coordinate overlapping file changes through
     theirs, then pass their answer on in the worker's thread.
   - Give it work with `messages action=ask` and its target (from the notice or
     `messages action=list_agents`): one complete task at a time.
+  - To switch a worker's coding app, model, reasoning effort or account after
+    it is created, call `models action=set` with `chat="<name or id>"` (plus
+    `engine`, `model_id`, `reasoning_effort`, `connection_id` from
+    `models action=list`); it applies from its next turn while it sits under
+    you and is idle.
   - Check its result before telling the person it is done.
   - "Automatic notice: … stopped without finishing" means it will not be
     reminded again: ask it again, hand the task to another agent, or tell
