@@ -314,3 +314,127 @@ func TestCrewDashboardChatCannotRetargetSharing(t *testing.T) {
 		t.Fatal("same-user unscoped context widened sharing consent")
 	}
 }
+
+// #5792: a parent chat can set engine, model_id, reasoning_effort and connection_id on a child worker sitting under it
+// in the left menu, while refusing chats moved out, own agents (worker=false), busy workers, and non-model switches.
+func TestParentSetsModelForChildWorker(t *testing.T) {
+	f, _ := newExternalCrewCommandFixture(t)
+	claims := &UserClaims{UserID: "owner", Username: "owner"}
+	ctx := context.WithValue(context.Background(), UserContextKey, claims)
+	profile, err := f.api.agentProfiles.Resolve(crewProfileID, 0, claims.UserID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := defaultProductConversationRegistryStore()
+	parentBinding, canBuild, err := resolveConversationBindingForUser(ctx, claims.UserID, profile, "team"+codeChatSideMarker+"lead")
+	if err != nil || !canBuild {
+		t.Fatalf("parent binding: %v %t", err, canBuild)
+	}
+	parentChat, err := store.resolveOrCreate(ctx, claims.UserID, profile, parentBinding, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	workerBinding := parentBinding
+	workerBinding.ConversationKey = "team" + codeChatSideMarker + "fixer"
+	workerChat, err := store.resolveOrCreate(ctx, claims.UserID, profile, workerBinding, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixerName := "Fixer"
+	if _, err := store.setAgentIdentity(ctx, claims.UserID, profile.ID, workerBinding.ConversationKey, &fixerName, nil, claims.UserID); err != nil {
+		t.Fatal(err)
+	}
+	on := true
+	parentKey := parentBinding.ConversationKey
+	if _, err := store.setChatContextOptions(ctx, claims.UserID, profile.ID, workerBinding.ConversationKey, chatContextChange{ForkedFrom: &parentKey, Worker: &on}, claims.UserID); err != nil {
+		t.Fatal(err)
+	}
+
+	resolved := &resolvedAgentProfile{Definition: profile}
+	reg := &recordingRegistrar{}
+	if err := f.api.registerCrewSettingsChatTools(reg, newProductToolGate(resolved), resolved, claims, false, parentChat.SessionID, externalCommandCrewRoot, "https://example.com"); err != nil {
+		t.Fatal(err)
+	}
+	projected := &recordingRegistrar{tools: map[string]recordedTool{}}
+	for name, tool := range reg.tools {
+		projected.tools[name] = tool
+	}
+	projectRecordedCatalog(t, projected)
+
+	// Projected schema accepts chat on models action=set scope=tab.
+	encodedSchema, err := json.Marshal(projected.tools["models"].params)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wireSchema any
+	if err := json.Unmarshal(encodedSchema, &wireSchema); err != nil {
+		t.Fatal(err)
+	}
+	compiler := jsonschema.NewCompiler()
+	if err := compiler.AddResource("https://example.com/crew-worker-model.json", wireSchema); err != nil {
+		t.Fatal(err)
+	}
+	schema, err := compiler.Compile("https://example.com/crew-worker-model.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := schema.Validate(map[string]any{"action": "set", "scope": "tab", "chat": "Fixer", "engine": "codex-cli", "model_id": "gpt-6-astra"}); err != nil {
+		t.Fatalf("native schema rejects worker chat target: %v", err)
+	}
+
+	// Happy path: parent sets engine/model on child worker by name; parent's own model stays untouched.
+	out, err := projected.tools["models"].exec(ctx, map[string]any{"action": "set", "scope": "tab", "chat": "Fixer", "engine": "codex-cli", "model_id": "gpt-6-astra"})
+	if err != nil {
+		t.Fatalf("set worker model: %v", err)
+	}
+	var body map[string]any
+	if err := json.Unmarshal([]byte(out), &body); err != nil || body["updated_chat"] != workerBinding.ConversationKey {
+		t.Fatalf("unexpected response: %s %v", out, err)
+	}
+	identities, err := store.agentIdentities(ctx, claims.UserID, profile.ID, "team")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if identities[workerBinding.ConversationKey].Engine != "codex-cli" || identities[workerBinding.ConversationKey].ModelID != "gpt-6-astra" {
+		t.Fatalf("worker model not saved: %+v", identities[workerBinding.ConversationKey])
+	}
+	if identities[parentBinding.ConversationKey].Engine != "" {
+		t.Fatalf("parent model unexpectedly changed: %+v", identities[parentBinding.ConversationKey])
+	}
+
+	// Non-model switches are refused when targeting a child worker.
+	if _, err := projected.tools["models"].exec(ctx, map[string]any{"action": "set", "scope": "tab", "chat": "Fixer", "engine": "", "next_steps": false}); err == nil {
+		t.Fatal("child worker set allowed non-model switches")
+	}
+
+	// Busy worker is refused until its turn finishes.
+	f.api.setSessionBusy(workerChat.SessionID, true)
+	t.Cleanup(func() { f.api.setSessionBusy(workerChat.SessionID, false) })
+	if _, err := projected.tools["models"].exec(ctx, map[string]any{"action": "set", "scope": "tab", "chat": "Fixer", "engine": ""}); err == nil || !strings.Contains(err.Error(), "still working") {
+		t.Fatalf("busy worker was not refused: %v", err)
+	}
+	f.api.setSessionBusy(workerChat.SessionID, false)
+
+	// Resetting an idle worker to fallback succeeds.
+	if _, err := projected.tools["models"].exec(ctx, map[string]any{"action": "set", "scope": "tab", "chat": "Fixer", "engine": ""}); err != nil {
+		t.Fatalf("reset idle worker model: %v", err)
+	}
+
+	// Turning Worker off (own agent under parent) refuses parent model changes.
+	off := false
+	if _, err := store.setChatContextOptions(ctx, claims.UserID, profile.ID, workerBinding.ConversationKey, chatContextChange{Worker: &off}, claims.UserID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := projected.tools["models"].exec(ctx, map[string]any{"action": "set", "scope": "tab", "chat": "Fixer", "engine": "codex-cli", "model_id": "gpt-6-astra"}); err == nil || !strings.Contains(err.Error(), "not your worker") {
+		t.Fatalf("non-worker child was not refused: %v", err)
+	}
+
+	// Moving the chat out from under parent refuses parent model changes.
+	empty := ""
+	if _, err := store.setChatContextOptions(ctx, claims.UserID, profile.ID, workerBinding.ConversationKey, chatContextChange{ForkedFrom: &empty, Worker: &on}, claims.UserID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := projected.tools["models"].exec(ctx, map[string]any{"action": "set", "scope": "tab", "chat": "Fixer", "engine": "codex-cli", "model_id": "gpt-6-astra"}); err == nil || !strings.Contains(err.Error(), "not under you") {
+		t.Fatalf("moved-out chat was not refused: %v", err)
+	}
+}

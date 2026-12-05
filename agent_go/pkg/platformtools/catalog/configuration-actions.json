@@ -152,7 +152,7 @@
     "family": "models",
     "name": "set",
     "member": "__crew_model_set",
-    "description": "Change this chat’s model or Auto-compact when idle, for its next message.",
+    "description": "Change this chat’s model (or a worker under you via chat) or Auto-compact when idle, for its next message.",
     "source": "manage_crew_model",
     "source_action": "set",
     "scope": "tab",
