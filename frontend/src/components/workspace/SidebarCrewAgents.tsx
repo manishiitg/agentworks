@@ -1,6 +1,6 @@
 import { OwnTerminalAgents } from '../../products/work/OwnTerminalAgents'
 import { Fragment, useEffect, useRef, useState, type DragEvent, type ReactNode } from 'react'
-import { ChevronRight, MoreHorizontal, Search, X } from 'lucide-react'
+import { ChevronRight, MoreHorizontal, Search, Wrench, X } from 'lucide-react'
 import { AgentActionsMenu, useCrewAgentsStore, type CrewAgentRow, type CrewClosedAgent } from '../chat/AgentCard'
 import { AgentMark, latestTime } from '../chat/AgentIcon'
 import { useAgentMenuState } from '../chat/agentMenuState'
@@ -205,7 +205,7 @@ export function SidebarCrewAgents({ projectId, popup = false, reordering = false
     return (done: () => void) => <div role="group" aria-label="Fork" className="mb-0.5 border-b border-border pb-0.5">
       <button type="button" role="menuitem" className={menuItem} onClick={() => { void moveOut(agent, parent); done() }}>Move out of {parent.name}</button>
       {agent.actions?.setWorker && <button type="button" role="menuitem" className={menuItem} title={agent.worker ? 'Its questions will come to you again' : `Its questions go to ${parent.name}, which asks you only when the decision is yours`}
-        onClick={() => { void agent.actions?.setWorker?.(!agent.worker); done() }}>{agent.worker ? 'Stop being a worker' : `Make worker for ${parent.name}`}</button>}
+        onClick={() => { void agent.actions?.setWorker?.(!agent.worker); done() }}><Wrench aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />{agent.worker ? 'Stop being a worker' : `Make worker for ${parent.name}`}</button>}
     </div>
   }
   const teammates = crew.agents.filter(agent => agent.ownerId && agent.key)
