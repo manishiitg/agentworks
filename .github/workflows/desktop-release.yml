@@ -396,9 +396,9 @@ jobs:
               mkdir -p preview-win
               gh run download "$SOURCE_RUN_ID" -n AgentWorks-windows-x64 -D preview-win
             fi
-            WIN_NOTES="Windows x64 preview installer built from \`main\` (\`$SHORT_SHA\`) via [Desktop DMG run $RUN_ID]($RUN_URL).
-
-Unsigned per-user NSIS installer (Windows SmartScreen will warn on first run). Mac \`Latest\` is unchanged."
+            WIN_NOTES="$(printf '%s\n\n%s' \
+              "Windows x64 preview installer built from \`main\` (\`$SHORT_SHA\`) via [Desktop DMG run $RUN_ID]($RUN_URL)." \
+              "Unsigned per-user NSIS installer (Windows SmartScreen will warn on first run). Mac \`Latest\` is unchanged.")"
             publish_one "$WIN_TAG" "Windows preview (${WIN_TAG#windows-preview-})" preview-win "$WIN_NOTES"
           fi
 
@@ -408,12 +408,11 @@ Unsigned per-user NSIS installer (Windows SmartScreen will warn on first run). M
               mkdir -p preview-linux
               gh run download "$SOURCE_RUN_ID" -n AgentWorks-linux-x64 -D preview-linux
             fi
-            LINUX_NOTES="Linux x64 preview packages (\`.deb\` and \`.AppImage\`) built from \`main\` (\`$SHORT_SHA\`) via [Desktop DMG run $RUN_ID]($RUN_URL).
-
-Bundles \`agent-server\`, \`workspace-server\`, \`agentworks-vault\`, \`video-studio-landlock-runner\`, \`agentworks\`, and \`mcpbridge\`.
-- Ubuntu/Debian: \`sudo apt install ./AgentWorks-*-linux-amd64.deb\` (recommended on Ubuntu 24.04+).
-- AppImage: \`chmod +x AgentWorks-*-linux-x86_64.AppImage && ./AgentWorks-*-linux-x86_64.AppImage\` (add \`--no-sandbox\` if Ubuntu 24.04+ AppArmor restricts unprivileged user namespaces).
-
-Mac \`Latest\` is unchanged."
+            LINUX_NOTES="$(printf '%s\n\n%s\n%s\n%s\n\n%s' \
+              "Linux x64 preview packages (\`.deb\` and \`.AppImage\`) built from \`main\` (\`$SHORT_SHA\`) via [Desktop DMG run $RUN_ID]($RUN_URL)." \
+              "Bundles \`agent-server\`, \`workspace-server\`, \`agentworks-vault\`, \`video-studio-landlock-runner\`, \`agentworks\`, and \`mcpbridge\`." \
+              "- Ubuntu/Debian: \`sudo apt install ./AgentWorks-*-linux-amd64.deb\` (recommended on Ubuntu 24.04+)." \
+              "- AppImage: \`chmod +x AgentWorks-*-linux-x86_64.AppImage && ./AgentWorks-*-linux-x86_64.AppImage\` (add \`--no-sandbox\` if Ubuntu 24.04+ AppArmor restricts unprivileged user namespaces)." \
+              "Mac \`Latest\` is unchanged.")"
             publish_one "$LINUX_TAG" "Linux preview (${LINUX_TAG#linux-preview-})" preview-linux "$LINUX_NOTES"
           fi
