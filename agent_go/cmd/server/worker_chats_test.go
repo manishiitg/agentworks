@@ -168,3 +168,32 @@ func TestWorkerQuestionAnswerReachesWorker(t *testing.T) {
 		t.Fatal("the answer waits only in the worker's own delivery direction")
 	}
 }
+
+// Where an agent sits in the left menu is told to it (#5592): a chat under another names its parent and, as it follows
+// its parent's group, that group's peers; the parent names the chats under it and which are its workers. An agent
+// alone at the top gets no section, so its prompt does not change.
+func TestAgentPlaceFollowsLeftMenu(t *testing.T) {
+	on := true
+	key := func(k string) string { return productConversationRegistryEntryKey("work", k) }
+	document := productConversationRegistryDocument{
+		Entries: map[string]ProductConversationRecord{key("p"): {}, key("p:chat:lead"): {}, key("p:chat:fix"): {}, key("p:chat:docs"): {}, key("p:chat:solo"): {}},
+		Agents: map[string]ProductAgentIdentity{
+			key("p:chat:lead"): {Name: "Lead"},
+			key("p:chat:fix"):  {Name: "Fixer", ForkedFrom: "p:chat:lead", Worker: &on},
+			key("p:chat:docs"): {Name: "Docs"},
+			key("p:chat:solo"): {Name: "Solo"},
+		},
+		AgentGroups: map[string]map[string]string{key("p"): {"p:chat:lead": "Build", "p:chat:docs": "Build"}},
+	}
+	worker := agentPlacePrompt(document, "work", "p", "p:chat:fix")
+	if !strings.Contains(worker, `"Lead"`) || !strings.Contains(worker, `"Build"`) || !strings.Contains(worker, `"Docs"`) || !strings.Contains(worker, "worker") {
+		t.Fatalf("worker's place = %q", worker)
+	}
+	lead := agentPlacePrompt(document, "work", "p", "p:chat:lead")
+	if !strings.Contains(lead, `"Fixer (your worker)"`) || !strings.Contains(lead, `"Docs"`) || strings.Contains(lead, `"Lead"`) {
+		t.Fatalf("parent's place = %q", lead)
+	}
+	if solo := agentPlacePrompt(document, "work", "p", "p:chat:solo"); solo != "" {
+		t.Fatalf("an agent alone at the top got %q", solo)
+	}
+}

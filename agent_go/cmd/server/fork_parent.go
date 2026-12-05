@@ -63,10 +63,31 @@ func (api *StreamingAPI) setForkParent(ctx context.Context, userID, profileID, p
 			up = strings.TrimSpace(identity.ForkedFrom)
 		}
 	}
-	if _, err := store.setChatContextOptions(ctx, userID, profileID, key, chatContextChange{ForkedFrom: &parent}, userID); err != nil {
+	change := chatContextChange{ForkedFrom: &parent}
+	if parent == "" {
+		// Out from under every chat it is no longer anyone's worker, so a later move back never makes it one unasked.
+		off := false
+		change.Worker = &off
+	}
+	if _, err := store.setChatContextOptions(ctx, userID, profileID, key, change, userID); err != nil {
 		return http.StatusUnprocessableEntity, err.Error()
 	}
 	log.Printf("[CHAT_FORK] person=%s fork=%s parent=%q step=%s", userID, key, parent, map[bool]string{true: "move_out", false: "put_back"}[parent == ""])
+	// A worker moved to another chat stays a worker, now for that chat (#5592); moved out, it stops being one.
+	// Both parents and the worker are told at once, since this changes who answers its questions. Any other move
+	// reaches the agents concerned through their "Where you sit" line (crew_agent_place.go).
+	oldParent := strings.TrimSpace(tab.Identity.ForkedFrom)
+	if tab.Identity.workerOn() && oldParent != parent {
+		log.Printf("[WORKER] event=parent_changed chat=%s from=%s to=%q worker_after=%t", key, oldParent, parent, parent != "")
+		go func(worker chatContextTab) {
+			ctx := context.WithoutCancel(ctx)
+			go api.tellWorkerChange(ctx, userID, worker, false, parent == "")
+			if parent != "" {
+				worker.Identity.ForkedFrom = parent
+				api.tellWorkerChange(ctx, userID, worker, true, true)
+			}
+		}(chatContextTab{ProfileID: profileID, Record: tab.Record, Identity: tab.Identity})
+	}
 	return 0, ""
 }
 

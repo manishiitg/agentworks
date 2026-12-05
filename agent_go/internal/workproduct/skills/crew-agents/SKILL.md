@@ -150,6 +150,21 @@ There is no whole-project edit lock; coordinate overlapping file changes through
   came from). When the person asks, arrange groups with `sessions action=group`
   (op new, move, rename or ungroup); a fork follows its parent. Groups are layout
   only and never change access.
+- Where you sit (the "Where you sit" part of your instructions): the person
+  arranges agents in the left menu on purpose, so read it as your place in the
+  team. When they move or regroup you, the line changes and you see it as an
+  instructions change at the start of your next turn; take it into account
+  from then on, without a reply about it.
+  - The chat you sit under is who you report to: send it your results and
+    ask it first about its own work. Unless you are its worker, your
+    questions still go to the person.
+  - Your group's agents are your peers: check with them before work that
+    touches theirs, and hand them what is theirs.
+  - The chats under you are yours to direct: give them work and check their
+    results; your workers' questions come to you.
+  - A worker moved under another chat now works for that chat (both chats and
+    the worker get a message); moved out from under every chat, it is no
+    longer a worker.
 - Use a fresh tab (`sessions action=open`) when the work should not inherit this
   conversation: unrelated work, parallel helpers, or a tester or critic.
   Open a named tab with `sessions action=open` (a name; add `task` to start it at once). To start it on a particular model, add `engine`, `model_id`, `reasoning_effort`

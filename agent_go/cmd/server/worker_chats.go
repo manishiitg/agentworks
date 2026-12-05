@@ -346,7 +346,8 @@ const workerAddedRetries = 30
 
 // tellWorkerChange tells both sides when the person turns Worker on or off by hand: one turn in the parent and one
 // in the worker, each once its current reply ends.
-func (api *StreamingAPI) tellWorkerChange(ctx context.Context, owner string, worker chatContextTab, on bool) {
+// tellWorker false tells only the parent: a worker moved to another chat hears once, from the new one's side.
+func (api *StreamingAPI) tellWorkerChange(ctx context.Context, owner string, worker chatContextTab, on, tellWorker bool) {
 	parentKey := strings.TrimSpace(worker.Identity.ForkedFrom)
 	parent, found, err := crewTabForKey(ctx, owner, worker.ProfileID, parentKey, worker.Record.WorkspacePath)
 	if err != nil || !found || strings.TrimSpace(parent.Record.SessionID) == "" {
@@ -366,7 +367,9 @@ func (api *StreamingAPI) tellWorkerChange(ctx context.Context, owner string, wor
 		address = "its address from messages action=list_agents"
 	}
 	if !on {
-		go api.tellChatOnce(ctx, owner, worker.Record, fmt.Sprintf(workerModeOffMessage, parentName, parentName), workerModeOffTrigger, "worker_told", worker.Record.ConversationKey, parentKey)
+		if tellWorker {
+			go api.tellChatOnce(ctx, owner, worker.Record, fmt.Sprintf(workerModeOffMessage, parentName, parentName), workerModeOffTrigger, "worker_told", worker.Record.ConversationKey, parentKey)
+		}
 		api.tellChatOnce(ctx, owner, parent.Record, fmt.Sprintf(workerRemovedMessage, name), workerRemovedTrigger, "parent_told", worker.Record.ConversationKey, parentKey)
 		return
 	}
