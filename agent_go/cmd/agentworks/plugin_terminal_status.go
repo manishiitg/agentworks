@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"path"
 	"strings"
 	"time"
 	"unicode"
@@ -12,14 +13,76 @@ import (
 	"github.com/spf13/cobra"
 )
 
+type terminalStatusOverlap struct {
+	Kind      string   `json:"kind"`
+	PeerOwner string   `json:"peer_owner,omitempty"`
+	PeerName  string   `json:"peer_name,omitempty"`
+	PeerMine  bool     `json:"peer_mine,omitempty"`
+	Branch    string   `json:"branch,omitempty"`
+	Files     []string `json:"files,omitempty"`
+}
+
 type terminalStatus struct {
-	Attached bool   `json:"attached"`
-	Crew     string `json:"crew_name"`
-	TeamOn   bool   `json:"team_on"`
-	InTeam   bool   `json:"in_team"`
-	Online   *int   `json:"online"`
-	People   *int   `json:"people_online"`
-	Unread   *int   `json:"unread"`
+	Attached bool                    `json:"attached"`
+	Crew     string                  `json:"crew_name"`
+	TeamOn   bool                    `json:"team_on"`
+	InTeam   bool                    `json:"in_team"`
+	Online   *int                    `json:"online"`
+	People   *int                    `json:"people_online"`
+	Unread   *int                    `json:"unread"`
+	Overlaps []terminalStatusOverlap `json:"overlaps,omitempty"`
+}
+
+func sanitizeTerminalMeta(raw string, maxRunes int) string {
+	clean := strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
+			return -1
+		}
+		return r
+	}, raw)
+	clean = strings.Join(strings.Fields(clean), " ")
+	if maxRunes > 0 {
+		runes := []rune(clean)
+		if len(runes) > maxRunes {
+			return string(runes[:maxRunes]) + "…"
+		}
+	}
+	return clean
+}
+
+func terminalStatusOverlapSuffix(overlaps []terminalStatusOverlap) string {
+	if len(overlaps) == 0 {
+		return ""
+	}
+	ov := overlaps[0]
+	who := sanitizeTerminalMeta(ov.PeerOwner, 28)
+	if ov.PeerMine || who == "" {
+		if peer := sanitizeTerminalMeta(ov.PeerName, 28); peer != "" {
+			who = peer
+		} else {
+			who = "teammate"
+		}
+	}
+	extra := ""
+	if len(overlaps) > 1 {
+		extra = fmt.Sprintf(" +%d", len(overlaps)-1)
+	}
+	if ov.Kind == "branch" {
+		if branch := sanitizeTerminalMeta(ov.Branch, 40); branch != "" {
+			return fmt.Sprintf(" · ⚠ same branch %s (%s)%s", branch, who, extra)
+		}
+	}
+	if len(ov.Files) > 0 {
+		file := sanitizeTerminalMeta(path.Base(strings.ReplaceAll(ov.Files[0], "\\", "/")), 40)
+		if file != "" && file != "." && file != "/" {
+			moreFiles := ""
+			if len(ov.Files) > 1 {
+				moreFiles = fmt.Sprintf("+%d", len(ov.Files)-1)
+			}
+			return fmt.Sprintf(" · ⚠ overlap: %s%s (%s)%s", file, moreFiles, who, extra)
+		}
+	}
+	return ""
 }
 
 func terminalStatusLine(s terminalStatus) string {
@@ -29,19 +92,9 @@ func terminalStatusLine(s terminalStatus) string {
 	if s.Crew == "" {
 		return "AgentWorks · connected"
 	}
-	name := strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
-			return -1
-		}
-		return r
-	}, s.Crew)
-	name = strings.Join(strings.Fields(name), " ")
+	name := sanitizeTerminalMeta(s.Crew, 120)
 	if name == "" {
 		return ""
-	}
-	runes := []rune(name)
-	if len(runes) > 120 {
-		name = string(runes[:120]) + "…"
 	}
 	line := "AgentWorks · Project " + name
 	if !s.TeamOn {
@@ -65,6 +118,7 @@ func terminalStatusLine(s terminalStatus) string {
 	if s.Unread != nil && *s.Unread >= 0 {
 		line += fmt.Sprintf(" · %d new", *s.Unread)
 	}
+	line += terminalStatusOverlapSuffix(s.Overlaps)
 	return line
 }
 
