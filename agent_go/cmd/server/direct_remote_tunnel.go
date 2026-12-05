@@ -1,16 +1,9 @@
 package server
 
 import (
-	"archive/tar"
 	"bufio"
-	"compress/gzip"
 	"context"
-	"crypto/aes"
-	"crypto/cipher"
-	"crypto/rand"
 	"crypto/sha256"
-	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -18,18 +11,16 @@ import (
 	"log"
 	"net"
 	"net/http"
-	"net/http/httputil"
 	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
-	"runtime"
 	"strings"
 	"sync"
 	"time"
 
-	"github.com/gorilla/mux"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/sealbox"
 )
 
 const (
@@ -45,52 +36,13 @@ const (
 	directRemoteStatusError       = "error"
 	directRemoteStatusRefused     = "refused"
 
-	// Pinned official Cloudflare cloudflared release + verified GitHub asset SHA-256 digests.
-	cloudflaredPinnedVersion = "2026.12.0"
+	directRemotePolicyRefusal = "Direct links are disabled by your workspace policy. Sign in to your company server instead."
 )
 
-type cloudflaredAssetSpec struct {
-	Filename string
-	SHA256   string
-	Archive  bool // true for .tgz (darwin), false for raw binary (linux)
-}
-
-var cloudflaredAssets = map[string]cloudflaredAssetSpec{
-	"darwin/arm64": {
-		Filename: "cloudflared-darwin-arm64.tgz",
-		SHA256:   "898c3fbb9660b56c1badc03e9cb978e9c503c206dc9ce611126da681de726d60",
-		Archive:  true,
-	},
-	"darwin/amd64": {
-		Filename: "cloudflared-darwin-amd64.tgz",
-		SHA256:   "09d1bf18ac1659e14d008e4111be2e312b0227173ace39f96219c8e1fa3bf5a7",
-		Archive:  true,
-	},
-	"linux/amd64": {
-		Filename: "cloudflared-linux-amd64",
-		SHA256:   "55a73f40dfac9bee4a3bde83d8e8ff9364ba35816c4921adca949dc4fb9ba3ef",
-		Archive:  false,
-	},
-	"linux/arm64": {
-		Filename: "cloudflared-linux-arm64",
-		SHA256:   "113022beb797eb4bb1fa4a32f451aac7ea013dbfad1a55ee22b59c424bf2d373",
-		Archive:  false,
-	},
-}
-
-var tryCloudflareURLRe = regexp.MustCompile(`https://[a-z0-9-]+\.trycloudflare\.com`)
-
-type directTunnelContextKey struct{}
-
-// isDirectTunnelRequest reports whether r arrived through the local Mac app's
-// dedicated Remote Control tunnel loopback listener.
-func isDirectTunnelRequest(r *http.Request) bool {
-	if r == nil {
-		return false
-	}
-	v, _ := r.Context().Value(directTunnelContextKey{}).(bool)
-	return v
-}
+var (
+	tryCloudflareURLRe   = regexp.MustCompile(`https://[a-z0-9-]+\.trycloudflare\.com`)
+	directRemoteTokenAAD = []byte("direct-remote-domain-token-v1")
+)
 
 // directRemoteDevice represents a phone or browser signed in via a direct-tunnel QR code.
 type directRemoteDevice struct {
@@ -184,8 +136,6 @@ func directRemoteDisabledByPolicy() bool {
 	return v == "1" || v == "true" || v == "yes"
 }
 
-const directRemotePolicyRefusal = "Direct links are disabled by your workspace policy. Sign in to your company server instead."
-
 func validDirectRemoteMethod(method string) bool {
 	return method == directRemoteMethodInstant || method == directRemoteMethodTailscale || method == directRemoteMethodDomain
 }
@@ -198,73 +148,39 @@ func directRemoteConfigPath() (string, error) {
 	return filepath.Join(root, "direct-remote.json"), nil
 }
 
-func directRemoteManagedBinPath() (string, error) {
-	root, err := workflowCLIStateRoot()
-	if err != nil {
-		return "", err
+func directRemoteSecretKey() ([]byte, error) {
+	secret := GetAuthSecret()
+	if len(secret) == 0 {
+		return nil, fmt.Errorf("auth secret unavailable for token encryption")
 	}
-	name := "cloudflared"
-	if runtime.GOOS == "windows" {
-		name = "cloudflared.exe"
-	}
-	return filepath.Join(root, "bin", name), nil
+	sum := sha256.Sum256(append([]byte("direct-remote-token-v1:"), secret...))
+	return sum[:], nil
 }
 
 func encryptDirectRemoteSecret(plaintext string) (string, error) {
 	if plaintext == "" {
 		return "", nil
 	}
-	secret := GetAuthSecret()
-	if len(secret) == 0 {
-		return "", fmt.Errorf("auth secret unavailable for token encryption")
-	}
-	key := sha256.Sum256(append([]byte("direct-remote-token-v1:"), secret...))
-	block, err := aes.NewCipher(key[:])
+	key, err := directRemoteSecretKey()
 	if err != nil {
 		return "", err
 	}
-	gcm, err := cipher.NewGCM(block)
-	if err != nil {
-		return "", err
-	}
-	nonce := make([]byte, gcm.NonceSize())
-	if _, err := io.ReadFull(rand.Reader, nonce); err != nil {
-		return "", err
-	}
-	ct := gcm.Seal(nonce, nonce, []byte(plaintext), nil)
-	return base64.StdEncoding.EncodeToString(ct), nil
+	return sealbox.Seal(key, plaintext, directRemoteTokenAAD)
 }
 
 func decryptDirectRemoteSecret(encoded string) (string, error) {
 	if encoded == "" {
 		return "", nil
 	}
-	raw, err := base64.StdEncoding.DecodeString(encoded)
+	key, err := directRemoteSecretKey()
 	if err != nil {
 		return "", err
 	}
-	secret := GetAuthSecret()
-	if len(secret) == 0 {
-		return "", fmt.Errorf("auth secret unavailable for token decryption")
+	if pt, err := sealbox.Open(key, encoded, directRemoteTokenAAD); err == nil {
+		return pt, nil
 	}
-	key := sha256.Sum256(append([]byte("direct-remote-token-v1:"), secret...))
-	block, err := aes.NewCipher(key[:])
-	if err != nil {
-		return "", err
-	}
-	gcm, err := cipher.NewGCM(block)
-	if err != nil {
-		return "", err
-	}
-	if len(raw) < gcm.NonceSize() {
-		return "", fmt.Errorf("ciphertext too short")
-	}
-	nonce, ct := raw[:gcm.NonceSize()], raw[gcm.NonceSize():]
-	pt, err := gcm.Open(nil, nonce, ct, nil)
-	if err != nil {
-		return "", err
-	}
-	return string(pt), nil
+	// Backwards-compatible fallback for tokens persisted before AAD binding was added.
+	return sealbox.Open(key, encoded, nil)
 }
 
 func (m *directRemoteManager) loadConfigLocked() {
@@ -321,388 +237,6 @@ func (m *directRemoteManager) saveConfigLocked() error {
 		return err
 	}
 	return os.Rename(tmp, cfgPath)
-}
-
-func findCloudflaredBinary() (string, bool) {
-	if envBin := strings.TrimSpace(os.Getenv("AGENTWORKS_CLOUDFLARED_BIN")); envBin != "" {
-		if st, err := os.Stat(envBin); err == nil && !st.IsDir() {
-			return envBin, true
-		}
-		return "", false
-	}
-	if managed, err := directRemoteManagedBinPath(); err == nil {
-		if st, err := os.Stat(managed); err == nil && !st.IsDir() {
-			return managed, true
-		}
-	}
-	if p, err := exec.LookPath("cloudflared"); err == nil && p != "" {
-		return p, true
-	}
-	for _, candidate := range []string{"/opt/homebrew/bin/cloudflared", "/usr/local/bin/cloudflared"} {
-		if st, err := os.Stat(candidate); err == nil && !st.IsDir() {
-			return candidate, true
-		}
-	}
-	return "", false
-}
-
-func findTailscaleBinary() (string, bool) {
-	if envBin := strings.TrimSpace(os.Getenv("AGENTWORKS_TAILSCALE_BIN")); envBin != "" {
-		if st, err := os.Stat(envBin); err == nil && !st.IsDir() {
-			return envBin, true
-		}
-		return "", false
-	}
-	if p, err := exec.LookPath("tailscale"); err == nil && p != "" {
-		return p, true
-	}
-	for _, candidate := range []string{
-		"/Applications/Tailscale.app/Contents/MacOS/Tailscale",
-		"/opt/homebrew/bin/tailscale",
-		"/usr/local/bin/tailscale",
-	} {
-		if st, err := os.Stat(candidate); err == nil && !st.IsDir() {
-			return candidate, true
-		}
-	}
-	return "", false
-}
-
-// downloadAndVerifyCloudflared fetches the pinned official cloudflared release,
-// verifies its SHA-256 digest before extracting, and atomically installs it into
-// <stateRoot>/bin/cloudflared.
-func (m *directRemoteManager) downloadAndVerifyCloudflared(ctx context.Context) (string, error) {
-	platformKey := runtime.GOOS + "/" + runtime.GOARCH
-	spec, ok := cloudflaredAssets[platformKey]
-	if !ok {
-		return "", fmt.Errorf("automatic cloudflared download is not supported on %s; install cloudflared manually", platformKey)
-	}
-	destPath, err := directRemoteManagedBinPath()
-	if err != nil {
-		return "", err
-	}
-	if err := os.MkdirAll(filepath.Dir(destPath), 0o755); err != nil {
-		return "", fmt.Errorf("create helper directory: %w", err)
-	}
-
-	baseURL := strings.TrimRight(m.downloadBaseURL, "/")
-	if baseURL == "" {
-		baseURL = fmt.Sprintf("https://github.com/cloudflare/cloudflared/releases/download/%s", cloudflaredPinnedVersion)
-	}
-	downloadURL := baseURL + "/" + spec.Filename
-
-	client := m.httpClient
-	if client == nil {
-		client = &http.Client{Timeout: 90 * time.Second}
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, downloadURL, nil)
-	if err != nil {
-		return "", err
-	}
-	req.Header.Set("User-Agent", "AgentWorks-DirectRemote/1.0")
-	log.Printf("[DIRECT_TUNNEL] event=helper_download_start version=%s platform=%s", cloudflaredPinnedVersion, platformKey)
-
-	resp, err := client.Do(req)
-	if err != nil {
-		return "", fmt.Errorf("download cloudflared: %w", err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("download cloudflared failed (HTTP %d)", resp.StatusCode)
-	}
-
-	tmpArchive, err := os.CreateTemp(filepath.Dir(destPath), "cloudflared-dl-*")
-	if err != nil {
-		return "", err
-	}
-	tmpArchivePath := tmpArchive.Name()
-	defer os.Remove(tmpArchivePath)
-
-	hasher := sha256.New()
-	// Cap download size at 150 MiB to guard against runaway responses.
-	limited := io.LimitReader(resp.Body, 150<<20)
-	if _, err := io.Copy(io.MultiWriter(tmpArchive, hasher), limited); err != nil {
-		tmpArchive.Close()
-		return "", fmt.Errorf("read cloudflared download: %w", err)
-	}
-	if err := tmpArchive.Close(); err != nil {
-		return "", err
-	}
-
-	gotHash := hex.EncodeToString(hasher.Sum(nil))
-	if !strings.EqualFold(gotHash, spec.SHA256) {
-		log.Printf("[DIRECT_TUNNEL] event=helper_download_refused reason=sha256_mismatch expected=%s got=%s", spec.SHA256, gotHash)
-		return "", fmt.Errorf("cloudflared download failed integrity check (SHA-256 mismatch)")
-	}
-
-	tmpBin, err := os.CreateTemp(filepath.Dir(destPath), "cloudflared-bin-*")
-	if err != nil {
-		return "", err
-	}
-	tmpBinPath := tmpBin.Name()
-	defer os.Remove(tmpBinPath)
-
-	if spec.Archive {
-		if err := extractCloudflaredFromTarGz(tmpArchivePath, tmpBin); err != nil {
-			tmpBin.Close()
-			return "", fmt.Errorf("extract cloudflared archive: %w", err)
-		}
-	} else {
-		src, err := os.Open(tmpArchivePath)
-		if err != nil {
-			tmpBin.Close()
-			return "", err
-		}
-		_, copyErr := io.Copy(tmpBin, src)
-		src.Close()
-		if copyErr != nil {
-			tmpBin.Close()
-			return "", copyErr
-		}
-	}
-	if err := tmpBin.Chmod(0o755); err != nil {
-		tmpBin.Close()
-		return "", err
-	}
-	if err := tmpBin.Close(); err != nil {
-		return "", err
-	}
-	if err := os.Rename(tmpBinPath, destPath); err != nil {
-		return "", err
-	}
-	if runtime.GOOS == "darwin" {
-		_ = exec.Command("xattr", "-d", "com.apple.quarantine", destPath).Run()
-	}
-	log.Printf("[DIRECT_TUNNEL] event=helper_download_complete version=%s platform=%s", cloudflaredPinnedVersion, platformKey)
-	return destPath, nil
-}
-
-func extractCloudflaredFromTarGz(archivePath string, dst io.Writer) error {
-	f, err := os.Open(archivePath)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	gz, err := gzip.NewReader(f)
-	if err != nil {
-		return err
-	}
-	defer gz.Close()
-	tr := tar.NewReader(gz)
-	for {
-		hdr, err := tr.Next()
-		if errors.Is(err, io.EOF) {
-			break
-		}
-		if err != nil {
-			return err
-		}
-		if hdr.Typeflag == tar.TypeReg && filepath.Base(hdr.Name) == "cloudflared" {
-			_, err := io.Copy(dst, io.LimitReader(tr, 150<<20))
-			return err
-		}
-	}
-	return fmt.Errorf("cloudflared binary not found in archive")
-}
-
-// directTunnelMiddleware wraps the main AgentWorks router on the dedicated
-// tunnel-only loopback listener. It enforces QR-only sign-in, blocks passwordless
-// local login and Mac-only control endpoints, serves relative /runtime-config.js,
-// and records remote device activity.
-func (m *directRemoteManager) wrapTunnelHandler(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		ctx := context.WithValue(r.Context(), directTunnelContextKey{}, true)
-		r = r.WithContext(ctx)
-
-		p := r.URL.Path
-
-		// 1. Relative runtime-config.js so remote phones never call http://localhost:<port>.
-		if p == "/runtime-config.js" && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
-			w.Header().Set("Content-Type", "application/javascript")
-			w.Header().Set("Cache-Control", "no-store")
-			_, _ = fmt.Fprint(w, runtimeFrontendConfigJSForDirectTunnel())
-			return
-		}
-
-		// 2. Auth mode on the tunnel listener always advertises QR-only sign-in so
-		// unauthenticated browsers show "Sign in from your Mac" instead of attempting
-		// passwordless local auto-login.
-		if p == "/api/auth/mode" && r.Method == http.MethodGet {
-			w.Header().Set("Content-Type", "application/json")
-			w.Header().Set("Cache-Control", "no-store")
-			_ = json.NewEncoder(w).Encode(AuthModeResponse{
-				MultiUserMode:       true,
-				QROnlyMode:          true,
-				RegistrationEnabled: false,
-				MessagingOnly:       false,
-				Providers:           []ProviderInfo{},
-			})
-			return
-		}
-
-		// 3. Hard-block passwordless login/registration over the tunnel listener.
-		if p == "/api/auth/login" || p == "/api/auth/register" {
-			log.Printf("[DIRECT_TUNNEL] event=refused path=%s reason=qr_only_tunnel", p)
-			w.Header().Set("Content-Type", "application/json")
-			w.Header().Set("Cache-Control", "no-store")
-			http.Error(w, `{"error":"Direct login is disabled on this link. Scan the one-time QR code in Remote Control on your Mac."}`, http.StatusForbidden)
-			return
-		}
-
-		// 4. Hard-block Mac-only control, pairing, desktop proxy, and internal routes
-		// even for authenticated phone sessions.
-		if directTunnelBlockedPath(p) {
-			log.Printf("[DIRECT_TUNNEL] event=refused path=%s reason=local_only_route", p)
-			w.Header().Set("Content-Type", "application/json")
-			w.Header().Set("Cache-Control", "no-store")
-			http.Error(w, `{"error":"This action is only available directly on your Mac."}`, http.StatusForbidden)
-			return
-		}
-
-		// 5. Default-deny public (unauthenticated) API routes on the tunnel listener:
-		// only /api/auth/phone/exchange and /api/health may bypass AuthMiddleware.
-		if strings.HasPrefix(p, "/api/") && p != "/api/auth/phone/exchange" && p != "/api/health" && shouldSkipAuth(p) {
-			log.Printf("[DIRECT_TUNNEL] event=refused path=%s reason=public_route_blocked_on_tunnel", p)
-			w.Header().Set("Content-Type", "application/json")
-			w.Header().Set("Cache-Control", "no-store")
-			http.Error(w, `{"error":"This route is not available over Remote Control."}`, http.StatusForbidden)
-			return
-		}
-
-		// 6. Track last-seen timestamp for signed-in remote devices.
-		m.touchDeviceFromRequest(r)
-
-		// 7. Source-dev fallback: when running from source without built static/index.html,
-		// reverse-proxy non-API frontend requests to the local dev server (never redirect
-		// the phone to http://127.0.0.1:<vitePort>).
-		if !strings.HasPrefix(p, "/api/") && !strings.HasPrefix(p, "/ws") && !strings.HasPrefix(p, "/d/") && !strings.HasPrefix(p, "/p/") {
-			if devProxy := directTunnelDevFrontendProxy(); devProxy != nil {
-				devProxy.ServeHTTP(w, r)
-				return
-			}
-		}
-
-		next.ServeHTTP(w, r)
-	})
-}
-
-func directTunnelBlockedPath(p string) bool {
-	blockedPrefixes := []string{
-		"/api/direct-remote",
-		"/api/desktop-connections",
-		"/api/connections/",
-		"/api/auth/phone/code",
-		"/api/auth/desktop/",
-		"/api/desktop-model-proxy/",
-		"/api/personal-model-proxy/",
-		"/api/company-server-proxy/",
-		"/api/oauth/",
-		"/api/downloads/",
-		"/api/hooks/",
-		"/api/shared/",
-		"/internal/",
-		"/tools/",
-		"/s/",
-		vaultOAuthPrefix,
-	}
-	for _, prefix := range blockedPrefixes {
-		if strings.HasPrefix(p, prefix) {
-			return true
-		}
-	}
-	return p == browserExtensionConnectPath ||
-		p == browserPairingSetupPath ||
-		p == browserPairingPeekPath ||
-		p == browserPairingRedeemPath ||
-		p == vaultMCPPath
-}
-
-func directTunnelDevFrontendProxy() http.Handler {
-	indexPath := filepath.Join(staticFrontendDir(), "index.html")
-	if _, err := os.Stat(indexPath); err == nil {
-		return nil
-	}
-	raw := strings.TrimSpace(os.Getenv("AGENTWORKS_CLI_BROWSER_URL"))
-	if raw == "" {
-		return nil
-	}
-	target, err := url.Parse(raw)
-	if err != nil || target.Host == "" {
-		return nil
-	}
-	host := target.Hostname()
-	if host != "127.0.0.1" && host != "localhost" && host != "::1" {
-		return nil
-	}
-	proxy := httputil.NewSingleHostReverseProxy(target)
-	proxy.ErrorHandler = func(w http.ResponseWriter, _ *http.Request, _ error) {
-		http.Error(w, "Local frontend preview is unavailable.", http.StatusBadGateway)
-	}
-	return proxy
-}
-
-func (m *directRemoteManager) touchDeviceFromRequest(r *http.Request) {
-	authHeader := r.Header.Get("Authorization")
-	if !strings.HasPrefix(authHeader, "Bearer ") {
-		return
-	}
-	tokenStr := strings.TrimPrefix(authHeader, "Bearer ")
-	claims := &UserClaims{}
-	parsed, err := parseJWTClaimsForDeviceTouch(tokenStr, claims)
-	if err != nil || !parsed || claims.ID == "" {
-		return
-	}
-	now := time.Now().UTC().Format(time.RFC3339)
-	m.mu.Lock()
-	if dev, ok := m.devices[claims.ID]; ok {
-		dev.SeenAt = now
-	}
-	m.mu.Unlock()
-}
-
-func parseJWTClaimsForDeviceTouch(tokenString string, claims *UserClaims) (bool, error) {
-	tok, err := parseDirectSessionJWT(tokenString, claims)
-	if err != nil || tok == nil || !tok.Valid {
-		return false, err
-	}
-	return true, nil
-}
-
-func friendlyDeviceNameFromUA(ua string) string {
-	lower := strings.ToLower(ua)
-	device := "Browser"
-	switch {
-	case strings.Contains(lower, "iphone"):
-		device = "iPhone"
-	case strings.Contains(lower, "ipad"):
-		device = "iPad"
-	case strings.Contains(lower, "android"):
-		device = "Android phone"
-	case strings.Contains(lower, "macintosh") || strings.Contains(lower, "mac os x"):
-		device = "Mac"
-	case strings.Contains(lower, "windows"):
-		device = "Windows PC"
-	case strings.Contains(lower, "linux"):
-		device = "Linux"
-	}
-	browser := ""
-	switch {
-	case strings.Contains(lower, "edg/") || strings.Contains(lower, "edgios"):
-		browser = "Edge"
-	case strings.Contains(lower, "crios") || (strings.Contains(lower, "chrome") && !strings.Contains(lower, "edg")):
-		browser = "Chrome"
-	case strings.Contains(lower, "fxios") || strings.Contains(lower, "firefox"):
-		browser = "Firefox"
-	case strings.Contains(lower, "safari"):
-		browser = "Safari"
-	}
-	if browser != "" && device != "Browser" {
-		return device + " · " + browser
-	}
-	if browser != "" {
-		return browser
-	}
-	return device
 }
 
 func (m *directRemoteManager) recordDevice(sessionID, userAgent, method string) {
@@ -1255,177 +789,4 @@ func (m *directRemoteManager) onTunnelProcessExit(gen uint64, waitErr error) {
 	m.stopResourcesLocked()
 	m.status = directRemoteStatusError
 	m.errMsg = "The secure link closed unexpectedly. Turn Remote Control back on to reconnect."
-}
-
-// directRemoteLocalOnlyGate ensures only the local Mac app (never a remote phone
-// over the tunnel or a server deployment) can control Direct Remote Control.
-func directRemoteLocalOnlyGate(w http.ResponseWriter, r *http.Request) bool {
-	if !IsLocalMode() {
-		http.Error(w, `{"error":"Direct Remote Control is only available in the Mac app."}`, http.StatusNotFound)
-		return false
-	}
-	if isDirectTunnelRequest(r) {
-		log.Printf("[DIRECT_TUNNEL] event=refused path=%s reason=tunnel_cannot_manage_self", r.URL.Path)
-		http.Error(w, `{"error":"Manage Remote Control directly on your Mac."}`, http.StatusForbidden)
-		return false
-	}
-	user := GetUserFromContext(r.Context())
-	if user == nil || user.AccessToken != nil || !plainSessionClaims(user) {
-		http.Error(w, `{"error":"Local Mac sign-in required."}`, http.StatusUnauthorized)
-		return false
-	}
-	return true
-}
-
-func (api *StreamingAPI) handleDirectRemoteStatus(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Cache-Control", "no-store")
-	if !directRemoteLocalOnlyGate(w, r) {
-		return
-	}
-	_ = json.NewEncoder(w).Encode(directRemote.Status())
-}
-
-func (api *StreamingAPI) handleDirectRemoteStart(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Cache-Control", "no-store")
-	if !directRemoteLocalOnlyGate(w, r) {
-		return
-	}
-	var req directRemoteStartRequest
-	if r.Body != nil {
-		body, err := io.ReadAll(io.LimitReader(r.Body, 16*1024))
-		if err != nil {
-			http.Error(w, `{"error":"Invalid request body"}`, http.StatusBadRequest)
-			return
-		}
-		if len(strings.TrimSpace(string(body))) > 0 {
-			if err := json.Unmarshal(body, &req); err != nil {
-				http.Error(w, `{"error":"Invalid request body"}`, http.StatusBadRequest)
-				return
-			}
-		}
-	}
-	resp, code := directRemote.Start(r.Context(), req)
-	w.WriteHeader(code)
-	_ = json.NewEncoder(w).Encode(resp)
-}
-
-func (api *StreamingAPI) handleDirectRemoteStop(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Cache-Control", "no-store")
-	if !directRemoteLocalOnlyGate(w, r) {
-		return
-	}
-	_ = json.NewEncoder(w).Encode(directRemote.Stop())
-}
-
-func (api *StreamingAPI) handleDirectRemoteQRCreate(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set("Pragma", "no-cache")
-	if !directRemoteLocalOnlyGate(w, r) {
-		return
-	}
-	activeURL, method, ok := directRemote.ActiveURL()
-	if !ok {
-		http.Error(w, `{"error":"Turn on Remote Control first to generate a phone QR code."}`, http.StatusConflict)
-		return
-	}
-
-	var req phoneLoginCreateRequest
-	if r.Body != nil {
-		body, err := io.ReadAll(io.LimitReader(r.Body, 8192))
-		if err != nil {
-			http.Error(w, `{"error":"Invalid request body"}`, http.StatusBadRequest)
-			return
-		}
-		if len(strings.TrimSpace(string(body))) > 0 {
-			if err := json.Unmarshal(body, &req); err != nil {
-				http.Error(w, `{"error":"Invalid request body"}`, http.StatusBadRequest)
-				return
-			}
-		}
-	}
-
-	returnTo := "/"
-	if strings.TrimSpace(req.ReturnTo) != "" {
-		safe := safeProductAuthReturn(strings.TrimSpace(req.ReturnTo))
-		if safe == "" {
-			http.Error(w, `{"error":"Invalid return destination"}`, http.StatusBadRequest)
-			return
-		}
-		returnTo = safe
-	}
-
-	user := GetUserFromContext(r.Context())
-	entry, err := phoneLogins.createDirect(user, returnTo, method)
-	if err != nil {
-		http.Error(w, `{"error":"Could not generate sign-in QR code"}`, http.StatusServiceUnavailable)
-		return
-	}
-
-	directRemote.mu.Lock()
-	directRemote.pendingCodeIDs[entry.CodeID] = user.UserID
-	directRemote.mu.Unlock()
-
-	ttlSeconds := int(phoneLogins.ttl.Seconds())
-	if ttlSeconds <= 0 {
-		ttlSeconds = int(phoneLoginCodeExpiration.Seconds())
-	}
-	loginURL := strings.TrimRight(activeURL, "/") + "/auth/phone#" + entry.Code
-	log.Printf("[DIRECT_TUNNEL] event=qr_issued code_id=%s method=%s host=%s return_to=%q", entry.CodeID, method, hostOfURL(activeURL), returnTo)
-	_ = json.NewEncoder(w).Encode(phoneLoginCreateResponse{
-		CodeID:     entry.CodeID,
-		LoginURL:   loginURL,
-		ReturnTo:   returnTo,
-		ExpiresAt:  entry.ExpiresAt.UTC().Format(time.RFC3339),
-		TTLSeconds: ttlSeconds,
-		Username:   user.Username,
-	})
-}
-
-func (api *StreamingAPI) handleDirectRemoteQRCode(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set("Pragma", "no-cache")
-	if !directRemoteLocalOnlyGate(w, r) {
-		return
-	}
-	user := GetUserFromContext(r.Context())
-	codeID := mux.Vars(r)["code_id"]
-	if !validPhoneLoginCodeID(codeID) {
-		http.Error(w, `{"error":"Invalid code id"}`, http.StatusBadRequest)
-		return
-	}
-	if r.Method == http.MethodDelete {
-		if phoneLogins.revoke(user.UserID, codeID) {
-			log.Printf("[DIRECT_TUNNEL] event=qr_revoked code_id=%s", codeID)
-		}
-		directRemote.mu.Lock()
-		delete(directRemote.pendingCodeIDs, codeID)
-		directRemote.mu.Unlock()
-		w.WriteHeader(http.StatusNoContent)
-		return
-	}
-	status := phoneLogins.status(user.UserID, codeID)
-	_ = json.NewEncoder(w).Encode(phoneLoginStatusResponse{
-		CodeID: codeID,
-		Status: status,
-	})
-}
-
-func (api *StreamingAPI) handleDirectRemoteRevokeDevice(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Cache-Control", "no-store")
-	if !directRemoteLocalOnlyGate(w, r) {
-		return
-	}
-	sessionID := strings.TrimSpace(mux.Vars(r)["session_id"])
-	if sessionID == "" {
-		directRemote.revokeAllDevices()
-	} else {
-		directRemote.revokeDevice(sessionID)
-	}
-	_ = json.NewEncoder(w).Encode(directRemote.Status())
 }
