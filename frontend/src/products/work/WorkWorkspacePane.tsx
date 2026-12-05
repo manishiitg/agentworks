@@ -265,10 +265,11 @@ export const WorkWorkspacePane = memo(function WorkWorkspacePane({ workspacePath
     [readOnly, projectId, workspacePath, product.profileId],
   )
   const [accessPage, setAccessPage] = useState(false)
+  const [fullWidthAccess, setFullWidthAccess] = useState(false)
   useEffect(() => {
-    onAccessPageChange?.(view === 'mcp' && accessPage)
+    onAccessPageChange?.(view === 'mcp' && accessPage && fullWidthAccess)
     return () => onAccessPageChange?.(false)
-  }, [view, accessPage, onAccessPageChange])
+  }, [view, accessPage, fullWidthAccess, onAccessPageChange])
   // These pages draw their own back arrow beside their tabs, like Share, so the pane's title row is hidden (owner, 8 Nov).
   const ownHeaderView = view === 'workflow' || (view === 'schedules' && product.profileId === 'work')
   const [openLocalFilesSettings, setOpenLocalFilesSettings] = useState(false)
@@ -433,6 +434,7 @@ export const WorkWorkspacePane = memo(function WorkWorkspacePane({ workspacePath
           enabledPanels={enabledPanels}
           onAsk={async message => { await ask(message) }}
           onAccessPage={setAccessPage}
+          onFullScreen={setFullWidthAccess}
           onBack={() => onViewChange('context')}
         />}
         <Suspense fallback={<div className="grid h-full place-items-center text-sm text-muted-foreground">Loading…</div>}>
