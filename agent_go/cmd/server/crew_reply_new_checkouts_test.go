@@ -4,7 +4,9 @@ import (
 	"testing"
 	"time"
 
+	storeevents "github.com/manishiitg/coding-agent-loop/agent_go/internal/events"
 	"github.com/manishiitg/coding-agent-loop/agent_go/internal/filesnapshots"
+	agentevents "github.com/manishiitg/mcpagent/events"
 )
 
 // #5428: a reply that made a worktree and changed no file still gets a card.
@@ -51,5 +53,58 @@ func TestChatCheckoutsListMadeWorktrees(t *testing.T) {
 	}
 	if again, n := withMadeCheckouts(got, others, repos, "Crew/example"); n != 0 || len(again) != 2 {
 		t.Fatalf("listed twice: %+v", again)
+	}
+}
+
+// #5785: "git worktree list" prints sibling worktrees created by other chats in
+// tool_call_end stdout. Matching only tool_call_start avoids claiming them, while
+// replyTurnToolTexts still keeps tool_call_end for PR URL detection.
+func TestReplyNewCheckoutIgnoresToolCallEndOutput(t *testing.T) {
+	store := storeevents.NewEventStore(20)
+	t.Cleanup(store.Stop)
+	api := &StreamingAPI{eventStore: store}
+	now := time.Now()
+	const session = "chat-worktree-list"
+
+	store.AddEvent(session, storeevents.Event{
+		ID: "e1", Type: "tool_call_start", Timestamp: now,
+		Data: agentevents.NewAgentEvent(&agentevents.ToolCallStartEvent{
+			ToolName: "run_command", ToolCallID: "call-add",
+			ToolParams: agentevents.ToolParams{Arguments: `{"CommandLine":"git worktree add ../wt-mine -b feat/mine origin/main"}`},
+		}),
+	})
+	store.AddEvent(session, storeevents.Event{
+		ID: "e2", Type: "tool_call_end", Timestamp: now,
+		Data: agentevents.NewAgentEvent(&agentevents.ToolCallEndEvent{
+			ToolName: "run_command", ToolCallID: "call-add",
+			Result: "Preparing worktree (new branch 'feat/mine')",
+		}),
+	})
+	store.AddEvent(session, storeevents.Event{
+		ID: "e3", Type: "tool_call_start", Timestamp: now,
+		Data: agentevents.NewAgentEvent(&agentevents.ToolCallStartEvent{
+			ToolName: "run_command", ToolCallID: "call-list",
+			ToolParams: agentevents.ToolParams{Arguments: `{"CommandLine":"git worktree list"}`},
+		}),
+	})
+	store.AddEvent(session, storeevents.Event{
+		ID: "e4", Type: "tool_call_end", Timestamp: now,
+		Data: agentevents.NewAgentEvent(&agentevents.ToolCallEndEvent{
+			ToolName: "run_command", ToolCallID: "call-list",
+			Result: "/workspace/repo 1111111 [main]\n/workspace/wt-other-agent 2222222 [feat/other]\nhttps://github.com/example/app/pull/99",
+		}),
+	})
+
+	startOnly := api.replyTurnToolStartTexts(session, 0, 10)
+	if !toolTextsName(startOnly, "wt-mine") {
+		t.Fatalf("expected tool_call_start texts to match wt-mine, got %v", startOnly)
+	}
+	if toolTextsName(startOnly, "wt-other-agent") {
+		t.Fatalf("tool_call_start texts must not match worktree from tool_call_end stdout: %v", startOnly)
+	}
+
+	withEnd := api.replyTurnToolTexts(session, 0, 10)
+	if !replyTurnNamesPR(withEnd, "example/app", 99, "feat/other") {
+		t.Fatalf("expected replyTurnToolTexts to retain tool_call_end output for PR URLs")
 	}
 }

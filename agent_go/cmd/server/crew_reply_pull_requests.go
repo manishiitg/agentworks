@@ -45,13 +45,24 @@ type linkedPullRequest struct {
 // replyTurnToolTexts returns each tool call's arguments and result as one
 // lowercased text, for the turn's stored events after start up to end.
 func (api *StreamingAPI) replyTurnToolTexts(sessionID string, start, end int64) []string {
+	return api.replyTurnToolTextsFiltered(sessionID, start, end, true)
+}
+
+// replyTurnToolStartTexts returns only each tool call's start event (command/arguments),
+// excluding tool_call_end stdout so listing commands like "git worktree list" do not
+// attribute other chats' folders to this turn (#5785).
+func (api *StreamingAPI) replyTurnToolStartTexts(sessionID string, start, end int64) []string {
+	return api.replyTurnToolTextsFiltered(sessionID, start, end, false)
+}
+
+func (api *StreamingAPI) replyTurnToolTextsFiltered(sessionID string, start, end int64, includeEnd bool) []string {
 	byCall := map[string]*strings.Builder{}
 	var order []string
 	for _, event := range api.eventStore.LastEventsRaw(sessionID, replyPRTurnEvents) {
 		if event.Sequence <= start || event.Sequence > end || event.Data == nil {
 			continue
 		}
-		if event.Type != "tool_call_start" && event.Type != "tool_call_end" {
+		if event.Type != "tool_call_start" && (!includeEnd || event.Type != "tool_call_end") {
 			continue
 		}
 		raw, err := json.Marshal(event.Data)
