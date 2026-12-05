@@ -305,7 +305,12 @@ func crewTeamAdmitTerminalEndpoint(ctx context.Context, viewer string, e agentMe
 			logOnChange("team_reach|terminal_admit|"+viewer+"|"+e.TeamAgentID, "[TEAM_AGENT_REACH] event=terminal_admit caller=%s agent=%s named_agent=%s outcome=%s reason=%s", viewer, e.TeamAgentID, e.NamedAgentID, outcome, reason)
 			return
 		}
-		log.Printf("[TEAM_AGENT_REACH] event=terminal_admit caller=%s agent=%s named_agent=%s outcome=%s reason=%s elapsed_ms=%d", viewer, e.TeamAgentID, e.NamedAgentID, outcome, reason, time.Since(start).Milliseconds())
+		elapsedMs := time.Since(start).Milliseconds()
+		if outcome == "allowed" && elapsedMs < 250 {
+			logOnChange("team_reach|terminal_admit|"+viewer+"|"+e.TeamAgentID, "[TEAM_AGENT_REACH] event=terminal_admit caller=%s agent=%s named_agent=%s outcome=%s reason=%s", viewer, e.TeamAgentID, e.NamedAgentID, outcome, reason)
+			return
+		}
+		log.Printf("[TEAM_AGENT_REACH] event=terminal_admit caller=%s agent=%s named_agent=%s outcome=%s reason=%s elapsed_ms=%d", viewer, e.TeamAgentID, e.NamedAgentID, outcome, reason, elapsedMs)
 	}()
 	refuse := func(why string) error {
 		reason = why
