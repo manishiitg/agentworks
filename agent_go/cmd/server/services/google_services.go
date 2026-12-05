@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -187,9 +188,10 @@ func GoogleServiceScopeURIs(grants []GoogleServiceGrant) []string {
 // behalf of a connection: which binary, account/client, and which services (and
 // at what access level) that connection is actually authorized for.
 type GoogleCLIAccess struct {
-	Account string
-	Client  string
-	GogPath string
+	ConnectionID string
+	Account      string
+	Client       string
+	GogPath      string
 	// Home is the gog store the account lives in (a private connection's own).
 	Home  string
 	Token string // legacy connections only; gog accounts supply Account/Client
@@ -285,7 +287,7 @@ func (g *GmailService) GoogleCLIAccessForConnectionIn(ctx context.Context, conne
 	if len(grants) == 0 {
 		return GoogleCLIAccess{}, fmt.Errorf("connection %q (%s) has no Google read/service grant available to agents — enable Gmail read access or another service in Bots settings and reconnect", conn.ID, conn.DisplayName)
 	}
-	return GoogleCLIAccess{GogPath: gogPath, Home: gogHomeForConnection(conn), Token: token, Account: conn.Email, Client: conn.ClientName, Grants: grants}, nil
+	return GoogleCLIAccess{ConnectionID: conn.ID, GogPath: gogPath, Home: gogHomeForConnection(conn), Token: token, Account: conn.Email, Client: conn.ClientName, Grants: grants}, nil
 }
 
 // sortedGoogleServiceNames lists catalog keys for an error message enumerating
@@ -326,6 +328,30 @@ const googleCLIOutputLimit = 20000
 // caller not to attempt one.
 func RunGoogleCLI(ctx context.Context, connectionID string, args []string) (string, error) {
 	return RunGoogleCLIIn(ctx, connectionID, args, GmailUseScope{})
+}
+
+// GoogleCLISendEvent describes a completed non-read-only gogcli call for post-send hooks
+// (such as starting a Gmail, Drive, or Calendar reply wait).
+type GoogleCLISendEvent struct {
+	ConnectionID string
+	Account      string
+	Workspace    string
+	UserID       string
+	Args         []string
+	Output       string
+}
+
+var (
+	googleCLISendHookMu sync.RWMutex
+	googleCLISendHook   func(ctx context.Context, ev GoogleCLISendEvent)
+)
+
+// SetGoogleCLISendHook registers a background observer invoked after successful non-read-only
+// RunGoogleCLIIn invocations. It never blocks or alters the gog call itself.
+func SetGoogleCLISendHook(fn func(ctx context.Context, ev GoogleCLISendEvent)) {
+	googleCLISendHookMu.Lock()
+	googleCLISendHook = fn
+	googleCLISendHookMu.Unlock()
 }
 
 // RunGoogleCLIIn is RunGoogleCLI for a use in scope (see GmailUseScope).
@@ -400,6 +426,23 @@ func RunGoogleCLIIn(ctx context.Context, connectionID string, args []string, sco
 	}
 	if runErr != nil {
 		return text, fmt.Errorf("gog exited with an error: %w", runErr)
+	}
+	if !scope.ReadOnly {
+		googleCLISendHookMu.RLock()
+		hook := googleCLISendHook
+		googleCLISendHookMu.RUnlock()
+		if hook != nil {
+			argsCopy := append([]string(nil), trimmed...)
+			ev := GoogleCLISendEvent{
+				ConnectionID: access.ConnectionID,
+				Account:      access.Account,
+				Workspace:    scope.Workspace,
+				UserID:       scope.UserID,
+				Args:         argsCopy,
+				Output:       text,
+			}
+			go hook(context.WithoutCancel(ctx), ev)
+		}
 	}
 	return text, nil
 }

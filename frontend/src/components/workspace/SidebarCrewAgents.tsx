@@ -14,6 +14,8 @@ import { moveSidebarRow, sidebarAgentId, sidebarGroupId, sidebarRowsInOrder, use
 
 import { sidebarAgentDisclosureClass, sidebarAgentListClass, sidebarGroupHeaderClass } from './sidebarAgentLayout'
 import { AgentRowLine, PersonInitial, agentRowThemeProps } from './SidebarAgentRowLine'
+import { useProjectActiveWatches } from './SidebarWatchMarks'
+import type { SessionActiveWatches } from '../../utils/slackWaits'
 
 // The phone drawer closes once something is opened from it.
 const closeDrawer = () => window.dispatchEvent(new Event('close-app-sidebar'))
@@ -94,7 +96,16 @@ export function SidebarCrewAgents({ projectId, popup = false, reordering = false
   const [forkFailed, setForkFailed] = useState<{ message: string; retry: () => void } | null>(null)
   // The Team tab's one server reading: each agent's availability and every person, by account, with their name.
   const team = useTeamTab(projectId).view
+  // Active Slack/Gmail/Google/GitHub watches per chat tab (#5723): one project-level read.
+  const activeWatches = useProjectActiveWatches(projectId)
   // Select only teammate conversation keys so composer draft edits on chatTabs never re-render the sidebar.
+  const tabSessions = useChatStore(useShallow(state => {
+    const sessions: Record<string, string | undefined> = {}
+    for (const agent of crew.agents) {
+      if (!agent.ownerId) sessions[agent.tabId] = state.chatTabs[agent.tabId]?.sessionId || undefined
+    }
+    return sessions
+  }))
   const teammateKeys = useChatStore(useShallow(state => {
     const keys: Record<string, string | undefined> = {}
     for (const agent of crew.agents) {
@@ -268,11 +279,20 @@ export function SidebarCrewAgents({ projectId, popup = false, reordering = false
       void dropOut(from, () => reorder(from))
     } } }
   }
+  const watchesFor = (agent: CrewAgentRow): SessionActiveWatches | undefined => {
+    if (agent.ownerId) return undefined
+    const sid = tabSessions[agent.tabId]
+    if (sid && activeWatches.bySession.has(sid)) return activeWatches.bySession.get(sid)
+    if (agent.key && activeWatches.byChatKey.has(agent.key)) return activeWatches.byChatKey.get(agent.key)
+    const chatId = agent.key?.includes(':chat:') ? agent.key.slice(agent.key.lastIndexOf(':chat:') + 6) : undefined
+    if (chatId && activeWatches.byChatId.has(chatId)) return activeWatches.byChatId.get(chatId)
+    return undefined
+  }
   const row = (agent: CrewAgentRow, isRoot: boolean) => {
     const nestTargets = !agent.ownerId && !agent.isDefault && agent.key && agent.actions?.forkParent
       ? shown.filter(candidate => canNestUnder(agent.key!, candidate).ok)
       : undefined
-    return <AgentRow key={agent.tabId} projectId={projectId} agent={dropTarget(agent)} workerFor={agent.worker ? (agent.forkedFrom && byKey.get(agent.forkedFrom)?.name) || 'its parent chat' : undefined} status={status(agent)} pairJoin={pairJoinFor(agent)} active={agent.tabId === activeTabId}
+    return <AgentRow key={agent.tabId} projectId={projectId} agent={dropTarget(agent)} workerFor={agent.worker ? (agent.forkedFrom && byKey.get(agent.forkedFrom)?.name) || 'its parent chat' : undefined} status={status(agent)} pairJoin={pairJoinFor(agent)} watches={watchesFor(agent)} active={agent.tabId === activeTabId}
       dragging={dragging} onDrag={key => { setDragging(key); setDropOn('') }} popup={popup} reordering={reordering}
       person={agent.ownerId ? (agent.owner || 'Teammate') : undefined}
       groupMenu={isRoot ? moveMenu(agent) : forkMenu(agent)}
@@ -430,7 +450,7 @@ function rowDropMode(clientY: number, rect: { top: number; height: number }, can
   return canReorder ? 'before' : null
 }
 
-function AgentRow({ projectId, agent, workerFor, status, pairJoin, active, dragging, onDrag, popup, reordering, onSelect, person, groupMenu, canNest, onNest, nestTargets, onNestUnder }: { projectId: string; popup: boolean; reordering: boolean; onSelect: (tabId: string) => void; agent: CrewAgentRow; workerFor?: string; status: string; pairJoin?: 'live' | 'offline'; active: boolean; dragging: string | null; onDrag: (key: string | null) => void; person?: string; groupMenu?: (done: () => void) => ReactNode; canNest?: (fromKey: string) => NestCheck; onNest?: (fromKey: string) => void; nestTargets?: CrewAgentRow[]; onNestUnder?: (target: CrewAgentRow) => void }) {
+function AgentRow({ projectId, agent, workerFor, status, pairJoin, watches, active, dragging, onDrag, popup, reordering, onSelect, person, groupMenu, canNest, onNest, nestTargets, onNestUnder }: { projectId: string; popup: boolean; reordering: boolean; onSelect: (tabId: string) => void; agent: CrewAgentRow; workerFor?: string; status: string; pairJoin?: 'live' | 'offline'; watches?: SessionActiveWatches; active: boolean; dragging: string | null; onDrag: (key: string | null) => void; person?: string; groupMenu?: (done: () => void) => ReactNode; canNest?: (fromKey: string) => NestCheck; onNest?: (fromKey: string) => void; nestTargets?: CrewAgentRow[]; onNestUnder?: (target: CrewAgentRow) => void }) {
   const state = useAgentMenuState(agent.tabId, agent.activity)
   // An idle row shows when it was last active, from the active-session list the app already holds (nothing new is read).
   const lastActivity = useChatStore(store => {
@@ -490,7 +510,7 @@ function AgentRow({ projectId, agent, workerFor, status, pairJoin, active, dragg
       onDrag(null)
     } : undefined}>
       <AgentRowLine agentId={agent.key || agent.tabId} projectId={projectId} name={agent.name} workerFor={workerFor} person={person} inTeam={agent.ownerId ? undefined : { on: agent.inTeam, share: agent.teamShare }} setup={agent.info?.setup && { ...agent.info.setup, reach: '' }}
-        place={agent.place} status={status} pairJoin={pairJoin} lastAt={lastAt} provider={provider} state={state} asking={agent.asking} active={active} grip={reordering && !!agent.actions?.orderKey} onClick={() => onSelect(agent.tabId)} />
+        place={agent.place} status={status} pairJoin={pairJoin} watches={watches} lastAt={lastAt} provider={provider} state={state} asking={agent.asking} active={active} grip={reordering && !!agent.actions?.orderKey} onClick={() => onSelect(agent.tabId)} />
     {dragging && dragging !== targetKey && (dropState.mode === 'nest' || dropState.mode === 'refuse') && <span
       className={`pointer-events-none absolute right-1.5 top-1/2 -translate-y-1/2 rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${dropState.mode === 'nest' ? 'bg-primary text-primary-foreground' : 'bg-destructive text-destructive-foreground'}`}>
       {dropState.mode === 'nest' ? 'Make sub-chat' : (dropState.reason || 'Can’t drop')}

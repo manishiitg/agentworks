@@ -6,6 +6,7 @@ import { Zap } from 'lucide-react'
 import { AutomationIntro, AutomationListBox, AutomationRow, EmptyAutomations, MadeBy, PageRow, relativeTime } from './AutomationKit'
 import { Switch } from '../ui/Switch'
 import { conditionTriggersApi, type ConditionTrigger, type ConditionHistory, type WatcherCaller } from '../../api/conditionTriggers'
+import { activeWatchSourceLabel, activeWatchSourceOf, replyWaitWhere } from '../../utils/slackWaits'
 import type { ProductTriggerScope } from '../../api/productWebhooks'
 import { sendWorkspacePaneMessageToChat } from '../../utils/workspacePaneChat'
 import { useChatStore } from '../../stores/useChatStore'
@@ -88,9 +89,9 @@ export default function ConditionTriggersView({ scope, refreshToken = 0, onAsk, 
     {error && <p role="alert" className="m-3 rounded border border-destructive/30 p-3 text-sm text-destructive">{error}</p>}
     {loaded && triggers.length === 0 && !hideEmpty && (embedded ? <p className="px-4 py-6 text-center text-sm text-muted-foreground">No watchers yet. Ask your agent to add one.</p> : <EmptyAutomations>No watchers yet. Add one to start work when something changes.</EmptyAutomations>)}
     {callers.length > 0 && <details className="mb-4 rounded border border-border p-3 text-xs"><summary className="cursor-pointer">Watchers calling this product</summary><ul className="mt-2 space-y-2">{callers.map(caller => <li key={`${caller.owner_id}:${caller.id}`} className="break-all">{caller.name} · {caller.owner_id} · {targetLabel(caller.target)} · {caller.enabled ? 'Enabled' : 'Paused'}{caller.last_dispatch_at ? ` · Last dispatch ${new Date(caller.last_dispatch_at).toLocaleString()}` : caller.last_status ? ` · ${caller.last_status}` : ''}</li>)}</ul></details>}
-    {triggers.length > 0 && <Box>{triggers.map(t => { const attention = t.once_status === 'failed' || t.once_status === 'needs_reconciliation' || t.last_status === 'error'; const body = <>
+    {triggers.length > 0 && <Box>{triggers.map(t => { const attention = t.once_status === 'failed' || t.once_status === 'needs_reconciliation' || t.last_status === 'error'; const nativeWait = Boolean(t.github_pr || t.slack_thread || t.reply_wait); const waitSource = activeWatchSourceOf(t); const body = <>
 
-      <p className="break-all text-xs text-muted-foreground">{t.github_pr ? `${t.github_pr.repository} #${t.github_pr.number} · ${t.github_pr.login}` : t.script} · {t.check_mode === 'inbox' ? (t.email_source === 'personal_gmail' ? `${t.gmail_of ? `${t.gmail_of}'s` : 'Your'} Gmail · new received mail` : 'Project Inbox · addressed mail') : t.check_mode === 'event' ? 'When an event arrives' : t.check_mode === 'both' ? 'Events + backup schedule' : 'On a schedule'}{t.cron_expression ? ` · ${t.cron_expression} · ${t.timezone}` : ''}</p>
+      <p className="break-all text-xs text-muted-foreground">{t.github_pr ? `${t.github_pr.repository} #${t.github_pr.number} · ${t.github_pr.login}` : (t.slack_thread || t.reply_wait) ? `${waitSource ? activeWatchSourceLabel(waitSource) : 'Reply wait'} · ${replyWaitWhere(t)}` : t.script} · {t.check_mode === 'inbox' ? (t.email_source === 'personal_gmail' ? `${t.gmail_of ? `${t.gmail_of}'s` : 'Your'} Gmail · new received mail` : 'Project Inbox · addressed mail') : t.check_mode === 'event' ? 'When an event arrives' : t.check_mode === 'both' ? 'Events + backup schedule' : 'On a schedule'}{t.cron_expression ? ` · ${t.cron_expression} · ${t.timezone}` : ''}</p>
       {t.changed_by && <p className="text-xs text-muted-foreground">{t.changed_by}</p>}
       {t.email_source === 'personal_gmail' && <p className="text-xs text-muted-foreground">Your mailbox stays private. Only the content selected by this Watcher is sent to the project.</p>}
       {t.event_path && <details className="text-xs text-muted-foreground"><summary className="cursor-pointer">Event connection</summary>
@@ -99,13 +100,13 @@ export default function ConditionTriggersView({ scope, refreshToken = 0, onAsk, 
         <WebhookEndpoint id={t.id} name={t.name} path={t.event_path} />
       </details>}
       <p className="break-all text-xs">Starts {targetLabel(t.target, sideChats)}</p>
-      <p className="text-xs text-muted-foreground">{t.github_pr ? t.github_pr.mode === 'autofix' ? 'Follows new PR commits until merged or closed' : 'Finishes after one result for the watched commit' : t.once ? 'One time · disables after the first accepted action' : 'Keep watching'}</p>
-      {canManage && !t.completed_at && !t.github_pr && <label className="flex items-center gap-2 text-xs text-muted-foreground">Mode
+      <p className="text-xs text-muted-foreground">{t.github_pr ? t.github_pr.mode === 'autofix' ? 'Follows new PR commits until merged or closed' : 'Finishes after one result for the watched commit' : (t.slack_thread || t.reply_wait) ? 'Checks for replies every minute until stopped or expired' : t.once ? 'One time · disables after the first accepted action' : 'Keep watching'}</p>
+      {canManage && !t.completed_at && !nativeWait && <label className="flex items-center gap-2 text-xs text-muted-foreground">Mode
         <select aria-label={`Mode for ${t.name}`} className="rounded-md border border-border bg-background px-2 py-1 text-xs text-foreground" disabled={busy} value={t.once ? 'once' : 'recurring'} onChange={event => void manage('update', t.id, { once: event.target.value === 'once' })}>
           <option value="recurring">Keep watching</option><option value="once">One time</option>
         </select>
       </label>}
-      {canManage && !t.github_pr && t.target.kind === 'agent' && <label className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">Send messages to
+      {canManage && !nativeWait && t.target.kind === 'agent' && <label className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">Send messages to
         <select
           aria-label={`Chat for ${t.name}`}
           className="rounded-md border border-border bg-background px-2 py-1 text-xs text-foreground"
@@ -125,7 +126,7 @@ export default function ConditionTriggersView({ scope, refreshToken = 0, onAsk, 
         {canManage && <>
           <button className={buttonClass} disabled={busy || !t.enabled} onClick={() => void manage('check', t.id)}>Check now</button>
           {!t.completed_at && <button className={buttonClass} disabled={busy} onClick={() => void manage('update', t.id, { enabled: !t.enabled })}>{t.enabled ? 'Pause' : 'Enable'}</button>}
-          {!t.github_pr && <button className={buttonClass} disabled={busy || t.check_mode === 'inbox'} onClick={() => void ask(`Configure event wakeups for watcher ${t.id}. Read its current definition with manage_condition_triggers. Check whether my source can send authenticated webhooks; use check_mode event or both with a backup schedule. Select an existing granted secret by name for event_secret_name and include it in secrets. Do not show secret values. Explain how to connect the returned event_path to the source. Preserve the detector, target and one-time choice unless I ask to change them.`)}>{t.event_path ? 'Edit event connection' : 'Connect events in chat'}</button>}
+          {!nativeWait && <button className={buttonClass} disabled={busy || t.check_mode === 'inbox'} onClick={() => void ask(`Configure event wakeups for watcher ${t.id}. Read its current definition with manage_condition_triggers. Check whether my source can send authenticated webhooks; use check_mode event or both with a backup schedule. Select an existing granted secret by name for event_secret_name and include it in secrets. Do not show secret values. Explain how to connect the returned event_path to the source. Preserve the detector, target and one-time choice unless I ask to change them.`)}>{t.event_path ? 'Edit event connection' : 'Connect events in chat'}</button>}
           <button className={buttonClass} disabled={busy} onClick={() => void ask(`Edit watcher ${t.id}. Read its saved definition and read_script using manage_condition_triggers, explain its check and target, then apply the changes I request. Preserve its cursor and history.`)}>Edit in chat</button>
           <button className={buttonClass} disabled={busy} onClick={() => void manage('delete', t.id)}>Remove</button>
         </>}

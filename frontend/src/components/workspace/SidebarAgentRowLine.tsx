@@ -4,6 +4,8 @@ import { AgentInTeamMark, type AgentTeamShare } from '../chat/AgentInTeamMark'
 import { AgentMark, AgentPlaceMark, AgentSetupMark, shortAgo } from '../chat/AgentIcon'
 import { CodingCliIcon } from '../chat/CodingCliIcon'
 import type { AgentMenuState } from '../chat/agentMenuState'
+import type { SessionActiveWatches } from '../../utils/slackWaits'
+import { SidebarWatchMarks } from './SidebarWatchMarks'
 import { sidebarAgentRowClass } from './sidebarAgentLayout'
 import { TID } from '../../testids'
 
@@ -21,7 +23,7 @@ export const RECENT_AGO_MS = 3 * 60 * 60_000
 
 /** One agent row for every project in the left menu, open or not, so a row looks and behaves the same
  * after switching projects. Each list passes what it knows; a mark it does not know is simply left out. */
-export function AgentRowLine({ agentId, projectId, name, title, workerFor, person, inTeam, setup, place, status, pairJoin, lastAt, provider, state, asking, active = false, grip = false, onClick }: {
+export function AgentRowLine({ agentId, projectId, name, title, workerFor, person, inTeam, setup, place, status, pairJoin, watches, lastAt, provider, state, asking, active = false, grip = false, onClick }: {
   agentId?: string
   projectId?: string
   name: string
@@ -35,6 +37,8 @@ export function AgentRowLine({ agentId, projectId, name, title, workerFor, perso
   status?: string
   /** Teammate Chat together joinability (#4952): shown at rest so pair sessions stand out from read-only chats. */
   pairJoin?: 'live' | 'offline'
+  /** Active Slack/Gmail/Google/GitHub watches on this chat (#5723): shown at rest while live. */
+  watches?: SessionActiveWatches
   /** When it was last active; left out while it shows a mark or status. */
   lastAt?: string
   /** Its coding program, shown on hover (owner, 20 Nov). */
@@ -62,6 +66,7 @@ export function AgentRowLine({ agentId, projectId, name, title, workerFor, perso
     {pairJoin && <span title={pairJoin === 'live' ? 'Pairing: click to join and message directly' : 'Pairing: owner offline'} className={`shrink-0 rounded-full px-1.5 py-0.5 text-[10px] font-medium leading-none ${pairJoin === 'live' ? 'border border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-400' : 'bg-muted text-muted-foreground'}`}>{pairJoin === 'live' ? 'Join' : 'Offline'}</span>}
     <CodingCliIcon provider={provider} className="hidden shrink-0 items-center group-hover:inline-flex group-focus-within:inline-flex" />
     {ago && <span className="hidden shrink-0 text-[11px] text-muted-foreground group-hover:inline group-focus-within:inline">{ago}</span>}
+    <SidebarWatchMarks watches={watches} />
     <AgentMark state={state} asking={asking} dot />
   </button>
 }

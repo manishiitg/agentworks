@@ -6,7 +6,7 @@ import type { ConditionTrigger } from '../../api/conditionTriggers'
 import { slackWaitsByReply, slackWaitStatus, slackWaitWhere } from '../../utils/slackWaits'
 import { ReplySlackWaits } from './ReplySlackWaits'
 
-const api = vi.hoisted(() => ({ manage: vi.fn().mockResolvedValue({}), waitSlackReplies: vi.fn().mockResolvedValue({}), list: vi.fn() }))
+const api = vi.hoisted(() => ({ manage: vi.fn().mockResolvedValue({}), waitSlackReplies: vi.fn().mockResolvedValue({}), waitReplies: vi.fn().mockResolvedValue({}), list: vi.fn() }))
 vi.mock('../../api/conditionTriggers', () => ({ conditionTriggersApi: api }))
 vi.mock('../../stores/useChatStore', () => ({ useChatStore: (select: (s: unknown) => unknown) => select({ chatTabs: { chat: { sessionId: 'chat-1', metadata: { agentProfileId: 'work', agentProfileProjectId: 'project-1' } } } }) }))
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
@@ -84,4 +84,28 @@ it('turns on Reply on Slack by itself for one wait (#5660)', async () => {
   expect(box.checked).toBe(false)
   await act(async () => box.click())
   expect(api.manage).toHaveBeenCalledWith('project-1', 'update', 'cond-1', { slack_thread: expect.objectContaining({ channel_id: 'C0CHAN0001', auto_reply: true }) }, 'rev-1', 'work')
+})
+
+it('renders Gmail reply_wait with auto-reply toggle, reconnect hint, and Wait again (#5723)', async () => {
+  const gmailWait = (extra: Partial<ConditionTrigger> = {}): ConditionTrigger => ({
+    id: 'cond-gmail', name: 'Gmail replies: Q4 pricing', enabled: true, cron_expression: '* * * * *', timezone: '', script: '', sha256: '', revision: 'rev-g1',
+    target: { kind: 'agent', chat_id: 'abc' },
+    reply_wait: { source: 'gmail', session_id: 'chat-1', target_id: 'thread-123', thread_id: 'thread-123', sent_id: 'msg-1', link: 'https://mail.google.com/mail/u/0/#all/thread-123', label: 'Q4 pricing', expires_at: Math.floor(Date.now() / 1000) + 3 * 3600 },
+    ...extra,
+  })
+  let view = await render([gmailWait()])
+  expect(view.textContent).toContain('Q4 pricing')
+  expect(view.textContent).toContain('Reply on Gmail by itself')
+  const box = view.querySelector('[data-testid="slack-wait-auto-reply"]') as HTMLInputElement
+  await act(async () => box.click())
+  expect(api.manage).toHaveBeenCalledWith('project-1', 'update', 'cond-gmail', { reply_wait: expect.objectContaining({ source: 'gmail', target_id: 'thread-123', auto_reply: true }) }, 'rev-g1', 'work')
+  host?.remove()
+  view = await render([gmailWait({ last_status: 'error', last_error: 'token expired' })])
+  expect(view.textContent).toContain("Paused · can't read Gmail")
+  expect(view.textContent).toContain('Reconnect Google')
+  host?.remove()
+  view = await render([gmailWait({ enabled: false, completed_at: '2026-12-06T10:00:00Z' })])
+  const again = [...view.querySelectorAll('button')].find(button => button.textContent?.includes('Wait again'))!
+  await act(async () => again.click())
+  expect(api.waitReplies).toHaveBeenCalledWith('project-1', 'chat-1', expect.objectContaining({ source: 'gmail', target_id: 'thread-123' }))
 })

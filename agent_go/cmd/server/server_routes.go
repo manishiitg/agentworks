@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/gorilla/mux"
+	"github.com/manishiitg/coding-agent-loop/agent_go/cmd/server/services"
 	"github.com/manishiitg/coding-agent-loop/agent_go/internal/livefeed"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/browserrelay"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/clisecurity"
@@ -21,6 +22,7 @@ import (
 // newServerRouter builds the router with its middleware and the routes registered before
 // the bot manager and scheduler start. The order of registration is the order of matching.
 func (api *StreamingAPI) newServerRouter() (*mux.Router, *mux.Router) {
+	services.SetGoogleCLISendHook(api.noteGoogleSend)
 	router := mux.NewRouter()
 
 	// CORS middleware
