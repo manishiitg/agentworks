@@ -370,7 +370,7 @@ export function SidebarCrewAgents({ projectId, popup = false, reordering = false
     return <div key={agent.tabId} role="group" aria-label={children.length ? `${agent.name} and its forks` : undefined}>
       <div className="flex min-w-0 items-center">
         <div className="min-w-0 flex-1">{row(agent, depth === 0)}</div>
-        {folded && children.length > 0 && <span className="flex shrink-0 items-center gap-1 text-[11px] text-muted-foreground">{below(agent).length} fork{below(agent).length > 1 ? 's' : ''}<FoldedMarks projectId={projectId} agents={below(agent)} /></span>}
+        {folded && children.length > 0 && <span title={`${below(agent).length} fork${below(agent).length > 1 ? 's' : ''}`} className="flex shrink-0 items-center gap-1 text-[11px] tabular-nums text-muted-foreground">{below(agent).length}<FoldedMarks projectId={projectId} agents={below(agent)} /></span>}
         {children.length > 0 && <button type="button" aria-label={`${folded ? 'Show' : 'Hide'} forks of ${agent.name}`} aria-expanded={!folded} onClick={() => toggleFold(foldKey)} className={chevronCell}>{foldArrow(!folded)}</button>}
       </div>
       {!folded && children.length > 0 && <div className="ml-2 border-l border-border pl-1">{children.map(child => tree(child, depth + 1))}</div>}
