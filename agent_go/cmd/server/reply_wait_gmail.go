@@ -489,7 +489,7 @@ func gmailWaitLabel(subject, to string) string {
 }
 
 // noteGoogleSend starts a reply wait automatically after a chat's successful Google write call
-// (Gmail send/reply, Drive comments create/reply; Calendar invites plug in here next).
+// (Gmail send/reply, Drive comments create/reply, and Calendar invites with attendees).
 func (api *StreamingAPI) noteGoogleSend(ctx context.Context, ev services.GoogleCLISendEvent) {
 	if api == nil || api.projectActions == nil {
 		return
@@ -504,6 +504,10 @@ func (api *StreamingAPI) noteGoogleSend(ctx context.Context, ev services.GoogleC
 	}
 	if driveArgs, ok := parseDriveCommentWriteArgs(ev.Args); ok {
 		api.noteGoogleDriveCommentWrite(session, ev, driveArgs)
+		return
+	}
+	if calArgs, ok := parseCalendarWriteArgs(ev.Args); ok {
+		api.noteGoogleCalendarInvite(session, ev, calArgs)
 		return
 	}
 }
