@@ -100,6 +100,21 @@ There is no whole-project edit lock; coordinate overlapping file changes through
   standing rules, in the person's words) to the same `open` or `fork` call; they
   are saved before its first turn. Only from the person's own chat. `open` with
   the name of an existing tab updates that tab's purpose and instructions.
+- Choosing how to delegate (workers):
+  - Same coding app, small bounded job: use your app's own subagent, not a
+    project tab.
+  - Needs another coding app or model, or will run long: open or fork it under
+    you. It is your worker: its questions come to you, not the person; answer
+    them, and ask the person only for real decisions. Pass
+    `on_question=assume` when a reasonable guess is good enough.
+  - To use another app or model, pass `engine`, `model_id` and
+    `reasoning_effort` in the same open or fork call; pick them from
+    `models action=list`.
+  - The person wants to talk to it themselves: `place=beside`, or `worker=false`.
+  - The person says "you manage it" or "don't ask me": tell them about the
+    Worker switch in that chat's mode menu, which sends its questions to the
+    chat it came from.
+  - When a worker finishes, read its result; delete it only when the person asks.
 - When a fork or helper you made has finished, you may delete it with
   `sessions action=delete chat="<id>"` (preview, then call again with the
   returned `confirmation`). Only while it is still under you in the left menu;
