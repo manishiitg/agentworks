@@ -1054,6 +1054,7 @@ export function CrewReferencePicker({
 
   return (
     <div
+      onMouseDown={e => e.preventDefault()}
       className="fixed z-50 w-[min(380px,calc(100vw-16px))] rounded-xl border border-border bg-popover p-1.5 text-popover-foreground shadow-xl"
       style={{ bottom: `${position.bottom}px`, left: `${position.left}px` }}
     >

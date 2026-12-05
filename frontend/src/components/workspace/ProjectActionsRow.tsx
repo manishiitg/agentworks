@@ -172,7 +172,7 @@ export function ProjectActionsRow({
   )
   const repoRoots = useMemo(() => new Set((repos ?? []).map(r => r.root)), [repos])
   const extraWorktreeJobs = useMemo(
-    () => jobs.filter(j => !repoRoots.has(j.repo) && (j.state === 'running' || j.state === 'failed')),
+    () => jobs.filter(j => !repoRoots.has(j.repo) && j.state === 'running'),
     [jobs, repoRoots],
   )
 

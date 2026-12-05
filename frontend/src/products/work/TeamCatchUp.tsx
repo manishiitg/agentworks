@@ -450,7 +450,8 @@ export function TeamCatchUpModal({
                     aria-checked={period === val}
                     disabled={isRunning}
                     onClick={() => setPeriod(val)}
-                    className={`flex-1 truncate border-r border-border px-2 py-1.5 last:border-r-0 ${
+                    title={label}
+                    className={`${val === 'since_last' ? 'min-w-0 flex-[1.5]' : 'shrink-0'} truncate border-r border-border px-2.5 py-1.5 last:border-r-0 ${
                       period === val ? 'bg-primary font-semibold text-primary-foreground' : 'text-muted-foreground hover:bg-muted/60 hover:text-foreground'
                     } disabled:opacity-60`}
                   >

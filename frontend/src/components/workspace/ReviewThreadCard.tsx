@@ -37,11 +37,12 @@ export function ReviewThreadCard({ thread, sessionId, tabId, canReview }: { thre
     try {
       const reply = text.trim()
       await reviewThreadAction(sessionId, action, [thread.id], action === 'reply' ? reply : undefined)
+      // Clear draft immediately once the thread reply is saved so a chat-delivery error cannot submit a duplicate reply (#5777).
+      if (action === 'reply') { setText(''); setReplying(false) }
       if (action === 'reply' && tabId) {
         // The agent reads replies in the chat, like the review itself.
         await sendWorkspacePaneMessageToChat({ tabId, message: `Re \`${lineRef(thread)}\` (${thread.body.trim().slice(0, 80)}): ${reply}` })
       }
-      if (action === 'reply') { setText(''); setReplying(false) }
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'This review comment could not be changed. Try again.')
     } finally { setBusy(false) }

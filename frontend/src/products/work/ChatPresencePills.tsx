@@ -82,6 +82,8 @@ export function ChatPresencePills({
     try {
       await crewPairManage(target, { agent_id: agentId, action: 'stop' })
       setOpen(false)
+    } catch {
+      // Keep the popover open on failure so the person can retry.
     } finally {
       setSwitching(false)
     }

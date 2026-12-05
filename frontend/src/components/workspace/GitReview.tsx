@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { PanelLeft, RefreshCw, Wrench } from 'lucide-react'
 import { ChangesCommit } from './ChangesCommit'
 import { chatFileDragProps } from '../../utils/chatFileDrag'
@@ -149,13 +149,19 @@ export function GitReview({ workspacePath, sessionId, tabId, repos, recentRepos,
     ? `${repoName(row.repo)}, branch ${compare.branch || 'this version'} → ${compare.base}`
     : `${repoName(row.repo)}, not committed yet`
   const selectFile = (row: Row) => { setSelected({ repo: row.repo, path: row.path }); setHighlightedLine(null) }
+  const highlightTimerRef = useRef<number | null>(null)
+  useEffect(() => () => { if (highlightTimerRef.current !== null) window.clearTimeout(highlightTimerRef.current) }, [])
   const jumpToComment = (comment: DiffReviewComment) => {
     const match = rows.find(row => shownFilePath(filePath(row)) === comment.filePath || row.path === comment.filePath)
     if (match) {
       setSelected({ repo: match.repo, path: match.path })
     }
+    if (highlightTimerRef.current !== null) window.clearTimeout(highlightTimerRef.current)
     setHighlightedLine({ side: comment.side, line: comment.startLine })
-    window.setTimeout(() => setHighlightedLine(null), 1800)
+    highlightTimerRef.current = window.setTimeout(() => {
+      highlightTimerRef.current = null
+      setHighlightedLine(null)
+    }, 1800)
   }
   const [busy, setBusy] = useState(false)
   const run: RunAction = async (target, action) => {

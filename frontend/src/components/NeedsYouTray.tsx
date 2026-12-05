@@ -104,6 +104,7 @@ export const NeedsYouTray: React.FC<{
   const [busyId, setBusyId] = useState<string | null>(null)
   const [promptErrors, setPromptErrors] = useState<Record<string, string>>({})
   const [closedPromptIds, setClosedPromptIds] = useState<Set<string>>(() => new Set())
+  const [taskGroupOpenById, setTaskGroupOpenById] = useState<Record<string, boolean>>({})
   const btnRef = useRef<HTMLButtonElement>(null)
   const panelRef = useRef<HTMLDivElement>(null)
   const [position, setPosition] = useState({ left: 0, top: 0 })
@@ -415,10 +416,17 @@ export const NeedsYouTray: React.FC<{
                   <span>Project tasks · {taskCount} across {taskGroups.length} {taskGroups.length === 1 ? 'project' : 'projects'}</span>
                   <span className="font-normal normal-case tracking-normal">Click to expand</span>
                 </div>
-                {taskGroups.map((group, idx) => (
+                {taskGroups.map((group, idx) => {
+                  const defaultOpen = filter === 'tasks' ? idx === 0 : urgentCount === 0 && idx === 0
+                  const isOpen = taskGroupOpenById[group.project_id] ?? defaultOpen
+                  return (
                   <details
                     key={group.project_id}
-                    open={filter === 'tasks' ? idx === 0 : urgentCount === 0 && idx === 0}
+                    open={isOpen}
+                    onToggle={event => {
+                      const nextOpen = (event.currentTarget as HTMLDetailsElement).open
+                      setTaskGroupOpenById(prev => (prev[group.project_id] === nextOpen ? prev : { ...prev, [group.project_id]: nextOpen }))
+                    }}
                     className="group overflow-hidden rounded-lg border border-border bg-muted/20"
                   >
                     <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-3 py-2 text-xs font-semibold text-foreground hover:bg-muted/40">
@@ -480,7 +488,8 @@ export const NeedsYouTray: React.FC<{
                       ))}
                     </div>
                   </details>
-                ))}
+                  )
+                })}
               </section>
             )}
           </div>

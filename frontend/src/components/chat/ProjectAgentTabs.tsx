@@ -523,6 +523,8 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, canonicalT
       if (event.target instanceof Element && event.target.closest('.xterm')) return
       const action = workChatTabShortcut(event)
       if (!action) return
+      const inDialog = event.target instanceof Element && Boolean(event.target.closest('[role="dialog"],[aria-modal="true"]'))
+      if (inDialog) return
       if (action.kind === 'adjacent') {
         // Cmd/Ctrl+Left/Right: the previous or next agent in the menu's order. While text is typed they keep their
         // editing job (line start on a Mac, previous word elsewhere); in an empty chat box they switch (PLAT-746-849).
@@ -535,6 +537,10 @@ export function ProjectAgentTabs({ tabs, listed, listedLoaded = true, canonicalT
         markFeatureUsed('chat-tab-keys')
         onSelectTab(order[(Math.max(current, 0) + action.direction + order.length) % order.length].tabId)
         return
+      }
+      if (action.kind === 'new') {
+        const editable = event.target instanceof Element && Boolean(event.target.closest('input,textarea,select,[contenteditable]:not([contenteditable="false"]),[role="textbox"],.monaco-editor,.cm-editor'))
+        if (editable) return
       }
       event.preventDefault()
       markFeatureUsed(action.kind === 'new' ? 'chat-tab-new' : 'chat-tab-keys')
