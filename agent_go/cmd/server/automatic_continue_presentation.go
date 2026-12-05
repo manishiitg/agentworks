@@ -18,6 +18,8 @@ func automaticContinueNoticeKind(req QueryRequest) string {
 		return "usage_limit_reset"
 	case workerAddedTrigger:
 		return "worker_added"
+	case workerModeOnTrigger:
+		return "worker_mode_on"
 	}
 	return ""
 }
