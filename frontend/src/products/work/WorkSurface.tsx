@@ -34,6 +34,7 @@ import { useThemePanelDefault } from '../../hooks/useThemePanelDefault'
 import { useAppearanceStore } from '../../stores/useAppearanceStore'
 import { useChatTabsWithoutDrafts } from '../../hooks/useChatTabsWithoutDrafts'
 import { useCrewAgentsStore } from '../../components/chat/AgentCard'
+import { liveFeed } from '../../services/liveFeed'
 import { ProjectsEntry } from '../../components/workspace/ProjectsEntry'
 import { MobileCompanion } from '../../components/workspace/MobileCompanion'
 import { APP_PRODUCT_OPEN_EVENT, openAppProduct } from '../../utils/appNavigation'
@@ -1096,7 +1097,13 @@ export function WorkChatTabs({ projectId, projectName, canonicalTabId, profileId
       pendingTeamAgent = detail
       void sync(true)
     }
+    const onAgentsRefresh = (event: Event) => {
+      const detail = (event as CustomEvent<{ projectId?: string }>).detail
+      if (detail?.projectId === projectId) void sync(true)
+    }
     window.addEventListener('agentworks:open-team-agent', onTeamAgent)
+    window.addEventListener('crew-agents-refresh', onAgentsRefresh)
+    const unliveGroups = liveFeed.subscribe(['agent_groups'], null, () => { void sync(true) }, projectId)
     syncRef.current = () => sync(true)
     void sync()
     const timer = window.setInterval(() => { void sync(true) }, 15000)
@@ -1119,7 +1126,9 @@ export function WorkChatTabs({ projectId, projectName, canonicalTabId, profileId
     return () => {
       cancelled = true
       window.clearInterval(naming); window.clearInterval(timer)
+      unliveGroups()
       window.removeEventListener('agentworks:open-team-agent', onTeamAgent)
+      window.removeEventListener('crew-agents-refresh', onAgentsRefresh)
       window.removeEventListener('focus', onFocus)
       window.removeEventListener('popstate', onHistory)
     }

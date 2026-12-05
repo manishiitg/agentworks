@@ -1259,7 +1259,7 @@
     "family": "sessions",
     "name": "group",
     "member": "group_project_chats",
-    "description": "Arrange the person's own left-menu groups of this project's agents when they ask: new, move, rename or ungroup. Layout only, never access.",
+    "description": "Arrange the person's own left-menu groups of this project's agents when they ask: new, move, move_under, rename or ungroup.",
     "external_members": "sessions_group_crew"
   },
   {

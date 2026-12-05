@@ -46,9 +46,26 @@
       ],
       "type": "object"
     },
+    "AgentGroupMoveSkipped": {
+      "additionalProperties": false,
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "key",
+        "reason"
+      ],
+      "type": "object"
+    },
     "AgentGroupOp": {
       "enum": [
         "move",
+        "move_under",
         "new",
         "rename",
         "ungroup"
@@ -64,6 +81,18 @@
             "type": "string"
           },
           "type": "object"
+        },
+        "moved": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "skipped": {
+          "items": {
+            "$ref": "#/$defs/AgentGroupMoveSkipped"
+          },
+          "type": "array"
         }
       },
       "required": [

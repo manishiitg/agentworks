@@ -1373,6 +1373,12 @@ export const agentApi = {
     return response.data?.groups || {}
   },
 
+  /** Moves every eligible own chat in a left-menu group under targetKey via setForkParent, dissolving the group if empty (#5784). */
+  moveAgentGroupUnder: async (projectId: string, group: string, targetKey: string): Promise<AgentGroupsResponse> => {
+    const response = await api.post<AgentGroupsResponse>('/api/agent-profiles/work/side-chats/groups', { project_id: projectId, op: 'move_under', group, key: targetKey })
+    return { groups: response.data?.groups || {}, moved: response.data?.moved || [], skipped: response.data?.skipped || [] }
+  },
+
   /** Moves a fork out from under the agent it hangs under (forkedFrom ''), or puts it back under that agent (#3504);
    * the server decides and answers with the project's tabs. */
   setAgentForkParent: async (profileId: string, projectId: string, conversationKey: string, forkedFrom: string): Promise<AgentProfileSideChat[]> => {
