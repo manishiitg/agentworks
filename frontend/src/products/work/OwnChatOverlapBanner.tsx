@@ -3,8 +3,6 @@ import { AlertTriangle, ArrowLeftRight, Check, Loader2, X } from 'lucide-react'
 import { teamAgentForTab, useTeamTab, type TeamOverlap } from './teamApi'
 import { buildCoordinateMessage } from './OverlapChip'
 import { teamAgentMail, TeamAgentMailError } from './TeamAgentAsk'
-import { teamAgentChatTab } from './AgentSharingRow'
-import { openAgentTab } from '../../utils/openAgentTab'
 import { randomUUID } from '../../utils/randomUUID'
 import { useChatStore } from '../../stores/useChatStore'
 
@@ -36,7 +34,8 @@ export function OwnChatOverlapBanner({
 }) {
   const team = useTeamTab(projectId)
   const agent = teamAgentForTab(team, chatKey, Boolean(isDefault), true)
-  const overlaps = agent?.overlaps || []
+  // Banner is strictly for teammate collisions (#5729); own parallel tabs stay in the quiet header chip.
+  const overlaps = (agent?.overlaps || []).filter(o => !o.peer_mine)
   const sig = overlapSignature(overlaps)
 
   const [dismissedSig, setDismissedSig] = useState('')
@@ -51,24 +50,13 @@ export function OwnChatOverlapBanner({
 
   const primary = overlaps[0]
   const morePeers = overlaps.length - 1
-  const peerLabel = primary.peer_mine
-    ? `Your tab "${primary.peer_name}"`
-    : `${primary.peer_owner}'s ${primary.peer_name}`
+  const peerLabel = `${primary.peer_owner}'s ${primary.peer_name}`
   const files = primary.files || []
   const shownFiles = files.slice(0, 2).map(fileBasename)
   const extraFiles = files.length - shownFiles.length
   const target = team.target
   const hasOwnAgent = Boolean(team.view?.agents.some(a => a.mine && Boolean(a.address)))
-  const canCoordinate = !primary.peer_mine && Boolean(target && primary.peer_address && hasOwnAgent)
-
-  const openOwnPeerTab = () => {
-    const tab = primary.peer_chat_key ? teamAgentChatTab(team, projectId, primary.peer_chat_key) : undefined
-    if (tab?.tabId) {
-      openAgentTab(tab.tabId)
-    } else {
-      useChatStore.getState().addToast(`Could not locate your "${primary.peer_name}" tab here. Open it from the agents list.`, 'info')
-    }
-  }
+  const canCoordinate = Boolean(target && primary.peer_address && hasOwnAgent)
 
   const toggleCoordinate = () => {
     if (coordOpen) {
@@ -142,15 +130,7 @@ export function OwnChatOverlapBanner({
           {morePeers > 0 && <span className="ml-1.5 text-[11px] text-amber-800/75 dark:text-amber-300/75">· +{morePeers} more</span>}
         </span>
 
-        {primary.peer_mine ? (
-          <button
-            type="button"
-            onClick={openOwnPeerTab}
-            className="inline-flex shrink-0 items-center gap-1 rounded border border-amber-500/40 bg-background/80 px-2 py-0.5 text-[11px] font-medium text-foreground hover:bg-background"
-          >
-            Open tab
-          </button>
-        ) : canCoordinate ? (
+        {canCoordinate ? (
           sent ? (
             <span className="inline-flex shrink-0 items-center gap-1 text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
               <Check aria-hidden="true" className="h-3 w-3" /> Asked
