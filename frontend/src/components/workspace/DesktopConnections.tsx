@@ -725,8 +725,10 @@ function ExpandableCrew({ projectId, connectionId, selected, initialOpen, childr
     const session = sessions.find(item => item.session_id === chat.session_id)
     const teamAgent = teamAgentForTab(team, chat.conversation_key, !!chat.is_default_agent, chat.can_write !== false)
     const share = chat.can_write !== false ? agentTeamShareFromRow(teamAgent) : undefined
+    // The worker wrench shows here too, not only in the project you are in (owner, 5 Dec).
+    const workerFor = chat.worker ? chats.find(row => row.conversation_key === chat.forked_from)?.name || 'its parent chat' : undefined
     return <ProjectAgentRow key={chat.conversation_key} agentId={chat.conversation_key} projectId={projectId} sessionId={chat.session_id} session={session} lastMessageAt={chat.last_message_at} local={connectionId === getRawActiveWorkspaceId()}
-      activity={teamAgent?.activity} status={teamAgent?.status_label} onOpen={() => open(chat)} name={chat.name || 'Agent'}
+      activity={teamAgent?.activity} status={teamAgent?.status_label} onOpen={() => open(chat)} name={chat.name || 'Agent'} workerFor={workerFor}
       person={chat.can_write === false ? chat.tab_owner_name || 'Teammate' : undefined} inTeam={share ? { on: true, share } : undefined}
       setup={setupOf(chat) || undefined} place={chat.chat_location === 'mac' ? 'mac' : undefined} provider={chat.provider} />
   }
