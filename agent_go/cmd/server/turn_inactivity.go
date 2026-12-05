@@ -205,7 +205,23 @@ func idleToolLabel(tool unifiedevents.ToolCallRecord) string {
 			}
 		}
 	}
-	return shortStepLabel(tool.ToolName)
+	return shortStepLabel(friendlyToolName(tool.ToolName))
+}
+
+// friendlyToolName names a step without its internal server prefix (mcp__<server>__) and says what a wait on
+// background work is, so the working line never shows an internal tool id.
+func friendlyToolName(name string) string {
+	name = strings.TrimSpace(name)
+	if strings.HasPrefix(name, "mcp__") {
+		if parts := strings.SplitN(strings.TrimPrefix(name, "mcp__"), "__", 2); len(parts) == 2 {
+			name = parts[1]
+		}
+	}
+	switch strings.ToLower(name) {
+	case "wait_for_background_tasks", "taskoutput", "bashoutput", "agentoutputtool", "write_stdin":
+		return "a background command"
+	}
+	return name
 }
 
 func shortStepLabel(text string) string {
@@ -457,6 +473,12 @@ func (api *StreamingAPI) emitTurnActivityState(state *turnInactivityState) {
 		"last_activity_at": state.lastOutputAt.UTC().Format(time.RFC3339Nano),
 		"last_output_at":   state.lastOutputAt.UTC().Format(time.RFC3339Nano),
 	}}
+	if phase == "quiet" {
+		// The screen shows "Waiting for: <step>" only when the step is not already a running row in the chat
+		// (owner, 5 Dec: the same wait showed twice); otherwise the generic quiet line.
+		data.Data["waiting_for"] = state.waitingFor
+		data.Data["quiet_minutes"] = state.quietMinute
+	}
 	api.eventStore.AddEvent(state.sessionID, events.Event{ID: fmt.Sprintf("turn-activity-%d", now.UnixNano()), Type: "turn_phase", Timestamp: now, SessionID: state.sessionID, ExecutionID: state.executionID, ExecutionKind: "main_agent", Data: unifiedevents.NewAgentEvent(data)})
 }
 

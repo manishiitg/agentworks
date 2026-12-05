@@ -40,4 +40,9 @@ func TestQuietTurnNamesTheStepItWaitsOn(t *testing.T) {
 	if got := state.waitingOn(); got != "" {
 		t.Fatalf("still waiting on finished step %q", got)
 	}
+	// A step without a summary is named without its internal server prefix (the line showed
+	// "mcp__api-bridge__wait_for_background_tasks").
+	if got := idleToolLabel(agentevents.ToolCallRecord{ToolName: "mcp__api-bridge__wait_for_background_tasks"}); got != "a background command" {
+		t.Fatalf("background wait named %q", got)
+	}
 }

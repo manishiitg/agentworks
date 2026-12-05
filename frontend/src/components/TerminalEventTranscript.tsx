@@ -1914,7 +1914,16 @@ const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { re
   const turnActivity = useMemo(() => currentTurnActivity(events), [events])
   const turnStartedAt = turnActivity?.turnStartedAt
   const lastOutputAt = turnActivity?.lastActivityAt
-  const turnPhase = useMemo(() => currentTurnPhase(events), [events])
+  const serverPhase = useMemo(() => currentTurnPhase(events), [events])
+  // A quiet turn names the step it waits on, unless that step is already a running row at the end of the chat:
+  // then the working line would repeat it (owner, 5 Dec), so it says only how long nothing has changed.
+  const runningStepShown = useMemo(() => {
+    const last = items[items.length - 1]
+    return workingNow && last !== undefined && (last.kind === 'tools' || last.kind === 'working') && pairToolCalls(last.events).some(tool => tool.status === 'running')
+  }, [items, workingNow])
+  const turnPhase = useMemo(() => serverPhase?.waitingFor && runningStepShown
+    ? { ...serverPhase, text: `Still working · no update for ${serverPhase.quietMinutes ?? 0} min` }
+    : serverPhase, [serverPhase, runningStepShown])
   const historyContext = useMemo<TranscriptHistoryContext>(() => ({
     hasOlder: Boolean(hasOlder && onLoadOlder),
     loadingOlder,
