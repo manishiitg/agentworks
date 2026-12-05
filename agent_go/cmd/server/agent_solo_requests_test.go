@@ -228,6 +228,15 @@ func TestSoloNeedsPublishesNeedsYouLiveFeedOnCreateAnswerAndWithdraw(t *testing.
 		t.Fatalf("expected livefeed.NeedsYou notice on solo need answer")
 	}
 
+	// Any card can be dismissed without one of its buttons (owner, 5 Dec); the asker is told.
+	fyi, _, err := f.api.agentTeamToolSend(ctx, "owner", asker, map[string]any{"target": "person:owner", "title": "FYI", "message": "Patched locally.", "buttons": []any{"Got it"}})
+	if err != nil {
+		t.Fatalf("fyi create: %v", err)
+	}
+	if out, err := f.api.answerAgentSoloRequest(ctx, "owner", fyi["message_id"].(string), "Dismiss", ""); err != nil || out.Answer != "Dismiss" {
+		t.Fatalf("dismiss: %+v %v", out, err)
+	}
+
 	// 3. Create + withdraw publishes livefeed.NeedsYou for the target owner.
 	created2, handled, err := f.api.agentTeamToolSend(ctx, "owner", asker, map[string]any{
 		"target":  "person:owner",
