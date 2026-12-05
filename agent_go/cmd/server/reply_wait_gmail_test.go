@@ -160,4 +160,19 @@ func TestGmailThreadJSONParsingAndPoll(t *testing.T) {
 	if state.Delivered != 2 {
 		t.Fatalf("delivered count = %d", state.Delivered)
 	}
+
+	// Replying inside an existing thread skips messages before SentID.
+	wMid := &conditiontrigger.ReplyWait{
+		Source:    conditiontrigger.ReplySourceGmail,
+		TargetID:  "193a4bc567890aaa",
+		ThreadID:  "193a4bc567890aaa",
+		SentID:    "193a4bc567890002",
+		Link:      gmailThreadLink("193a4bc567890aaa"),
+		Label:     "Q4 pricing sign-off",
+		ExpiresAt: now.Add(time.Hour).Unix(),
+	}
+	midRes, err := gmailWaitPoll("cond-g2", "rev-g2", wMid, nil, "owner@example.com", msgs, now)
+	if err != nil || midRes.Delivered != 1 || midRes.SkippedSent != 1 {
+		t.Fatalf("mid-thread poll = %+v err=%v", midRes, err)
+	}
 }

@@ -344,8 +344,18 @@ func gmailWaitReplyRule(w *conditiontrigger.ReplyWait) string {
 }
 
 func gmailWaitPoll(watchID, revision string, w *conditiontrigger.ReplyWait, raw json.RawMessage, ownerEmail string, msgs []gmailThreadMessage, now time.Time) (replyWaitPollResult, error) {
-	items := make([]replyItem, 0, len(msgs))
-	for _, m := range msgs {
+	// If the wait started from a reply inside an existing thread, messages before SentID are prior history.
+	pollMsgs := msgs
+	if w.SentID != "" {
+		for idx, m := range msgs {
+			if m.ID == w.SentID {
+				pollMsgs = msgs[idx:]
+				break
+			}
+		}
+	}
+	items := make([]replyItem, 0, len(pollMsgs))
+	for _, m := range pollMsgs {
 		items = append(items, replyItem{
 			ID:         m.ID,
 			AuthorName: m.From,
@@ -479,7 +489,7 @@ func gmailWaitLabel(subject, to string) string {
 }
 
 // noteGoogleSend starts a reply wait automatically after a chat's successful Google write call
-// (Gmail send/reply in PR 2; Drive comments and Calendar invites plug in here next).
+// (Gmail send/reply, Drive comments create/reply; Calendar invites plug in here next).
 func (api *StreamingAPI) noteGoogleSend(ctx context.Context, ev services.GoogleCLISendEvent) {
 	if api == nil || api.projectActions == nil {
 		return
@@ -488,10 +498,17 @@ func (api *StreamingAPI) noteGoogleSend(ctx context.Context, ev services.GoogleC
 	if session == "" || strings.HasPrefix(session, watcherReadSessionPrefix) || strings.HasPrefix(session, "report-run-") || strings.HasPrefix(session, "condition-") {
 		return
 	}
-	isSend, subject, to := gmailSendArgs(ev.Args)
-	if !isSend {
+	if isSend, subject, to := gmailSendArgs(ev.Args); isSend {
+		api.noteGmailSend(session, ev, subject, to)
 		return
 	}
+	if driveArgs, ok := parseDriveCommentWriteArgs(ev.Args); ok {
+		api.noteGoogleDriveCommentWrite(session, ev, driveArgs)
+		return
+	}
+}
+
+func (api *StreamingAPI) noteGmailSend(session string, ev services.GoogleCLISendEvent, subject, to string) {
 	skip := func(reason string) {
 		log.Printf("[REPLY_WAIT] source=gmail event=not_started session=%s reason=%s", session, reason)
 	}
