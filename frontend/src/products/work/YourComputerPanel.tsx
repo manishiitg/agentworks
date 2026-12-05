@@ -178,15 +178,20 @@ export function cloudStateIcon(state?: CloudState, theirs = false): LucideIcon {
 }
 const tintedIcons = new Map<string, LucideIcon>()
 
+/** Remote Control ('mac') stays in the compact right side pane alongside chat; Team Hub, Tasks, and Artifacts use full width (#5752). */
+export function accessSectionUsesFullWidth(section: CrewAccessSection, shown?: CrewAccessSection): boolean {
+  return section !== 'mac' && shown !== 'mac'
+}
+
 /** The one Access page (owner, 5 Nov: "one Access page, not two"), the same in the Mac app and on the website. The
  * server's crew-sync reply decides it: the tabs, and whether this app holds the Mac's controls (the Mac app's own Crew)
  * or shows those rows as text (the website, or a Crew from a server); then the People and Dashboards tabs and laptop
  * access where the server lists them. */
-export function YourComputerPanel({ projectId, sessionId, workspacePath, onBack }: { projectId: string; sessionId?: string; workspacePath?: string; canEdit?: boolean; onFullScreen?: (full: boolean) => void; onBack?: () => void }) {
-  return <div><CrewAccessPage projectId={projectId} sessionId={sessionId} workspacePath={workspacePath} onBack={onBack} /></div>
+export function YourComputerPanel({ projectId, sessionId, workspacePath, onFullScreen, onBack }: { projectId: string; sessionId?: string; workspacePath?: string; canEdit?: boolean; onFullScreen?: (full: boolean) => void; onBack?: () => void }) {
+  return <div><CrewAccessPage projectId={projectId} sessionId={sessionId} workspacePath={workspacePath} onFullScreen={onFullScreen} onBack={onBack} /></div>
 }
 
-function CrewAccessPage({ projectId, sessionId, workspacePath, onBack }: { projectId: string; sessionId?: string; workspacePath?: string; onBack?: () => void }) {
+function CrewAccessPage({ projectId, sessionId, workspacePath, onFullScreen, onBack }: { projectId: string; sessionId?: string; workspacePath?: string; onFullScreen?: (full: boolean) => void; onBack?: () => void }) {
   const team = useTeamTab(projectId).view?.team
     // The last Online tab is remembered per Crew in this browser (owner, 5 Nov); Team is its own page, opened from its
   // menu row or by an agent asking for its sharing, so it is never the remembered tab.
@@ -277,6 +282,11 @@ function CrewAccessPage({ projectId, sessionId, workspacePath, onBack }: { proje
   const pageTabs = allTabs.filter(item => (item.group || 'online') === page)
   const tabs = pageTabs.length ? pageTabs : allTabs
   const shown: CrewAccessSection | undefined = tabs.some(item => item.id === section) ? section : tabs[0]?.id
+  const fullWidth = accessSectionUsesFullWidth(section, shown)
+  useEffect(() => {
+    onFullScreen?.(fullWidth)
+    return () => onFullScreen?.(false)
+  }, [fullWidth, onFullScreen])
   const needsServer = here && !connections.length && !online
   // Old tab links and saved choices resolve to this standalone page, not Online.
   // Project tasks open at full width from the side panel, like the Team page (#4314).

@@ -3,7 +3,7 @@ import React, { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import api from '../../services/api'
-import { useYourComputerSummary } from './YourComputerPanel'
+import { accessSectionUsesFullWidth, useYourComputerSummary } from './YourComputerPanel'
 
 vi.mock('../../services/api', async (importOriginal) => {
   const actual = await importOriginal<typeof import('../../services/api')>()
@@ -37,4 +37,15 @@ it('stops polling crew-sync status after a 403 refusal', async () => {
   } finally {
     await act(async () => root.unmount())
   }
+})
+
+// #5752: Remote Control ('mac') stays in the compact side pane; Team Hub / Tasks / Artifacts keep full width.
+it('uses compact side pane for Remote Control and full width for Team, Tasks, and Artifacts', () => {
+  expect(accessSectionUsesFullWidth('mac')).toBe(false)
+  expect(accessSectionUsesFullWidth('mac', 'mac')).toBe(false)
+  expect(accessSectionUsesFullWidth('team', 'mac')).toBe(false)
+  expect(accessSectionUsesFullWidth('team', 'team')).toBe(true)
+  expect(accessSectionUsesFullWidth('team')).toBe(true)
+  expect(accessSectionUsesFullWidth('tasks')).toBe(true)
+  expect(accessSectionUsesFullWidth('artifacts')).toBe(true)
 })

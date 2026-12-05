@@ -35,9 +35,11 @@ const ACCESS_OPEN_TARGETS: Record<string, { section: CrewAccessSection; teamSect
   tasks: { section: 'tasks' },
 }
 
-export function WorkIntegrationsPanel({ accessLoading = false, onAppsSaved, canEdit = false, workspacePath, projectId, projectTitle, tabId, enabledPanels, onAsk, onAccessPage, onBack }: {
+export function WorkIntegrationsPanel({ accessLoading = false, onAppsSaved, canEdit = false, workspacePath, projectId, projectTitle, tabId, enabledPanels, onAsk, onAccessPage, onFullScreen, onBack }: {
   /** Told whether the Access page is showing (it has its own back arrow and tabs, so the pane hides its title). */
   onAccessPage?: (access: boolean) => void
+  /** Told whether the active Access section should take full workspace width (Team Hub / Tasks / Artifacts, not Remote Control). */
+  onFullScreen?: (full: boolean) => void
   onBack?: () => void
   accessLoading?: boolean
   onAppsSaved?: () => void
@@ -67,6 +69,7 @@ export function WorkIntegrationsPanel({ accessLoading = false, onAppsSaved, canE
     if (['apps', 'brain', 'folders', 'mac-folders', 'linked-projects', 'slack-bot', 'slack', 'whatsapp', 'cli', 'access', 'computer-use', 'message-agents'].includes(next)) setTab(next as WorkIntegrationTab)
   })
   useEffect(() => { onAccessPage?.(tab === 'access'); return () => onAccessPage?.(false) }, [tab, onAccessPage])
+  useEffect(() => { if (tab !== 'access') onFullScreen?.(false); return () => onFullScreen?.(false) }, [tab, onFullScreen])
   const labels: Record<WorkIntegrationTab, string> = { apps: INTEGRATION_LABELS[integrationSection], brain: 'Brain', folders: 'Folders', 'mac-folders': 'Folders on this Mac', 'linked-projects': 'Linked projects', 'slack-bot': 'Slack bot', slack: 'Use Slack as me', whatsapp: 'WhatsApp', cli: 'MCP access', access: 'Share', 'computer-use': 'Computer use', 'message-agents': 'Message other agents' }
   if (accessLoading) return <p role="status" className="p-4 text-sm text-muted-foreground">Loading project access…</p>
   return <div className="flex h-full min-h-0 flex-col bg-background">
@@ -75,7 +78,7 @@ export function WorkIntegrationsPanel({ accessLoading = false, onAppsSaved, canE
     <div data-ui-view-section={tab === 'apps' ? integrationSection : tab} className={`min-h-0 flex-1 overflow-y-auto ${tab === 'access' ? '' : 'p-4'}`}>
       <>
         {/* One Access page in the Mac app and on the website (owner, 5 Nov); the server's reply decides its rows. */}
-        {tab === 'access' && <div><YourComputerPanel projectId={projectId} sessionId={sessionId} workspacePath={workspacePath} onBack={onBack} /></div>}
+        {tab === 'access' && <div><YourComputerPanel projectId={projectId} sessionId={sessionId} workspacePath={workspacePath} onFullScreen={onFullScreen} onBack={onBack} /></div>}
         {tab === 'computer-use' && canEdit && isLocalDeployment() && <ComputerUsePanel projectId={projectId} />}
         {tab === 'apps' && <ProjectIntegrationPanel github workspacePath={workspacePath} tabId={tabId} placeNoun="Project" section={integrationSection} canEdit={canEdit} onAsk={draft} onAppsSaved={onAppsSaved} onSecretSelectionSaved={onAppsSaved} laptop={<CodeLocalFilesSettings sessionId={sessionId} />} />}
         {tab === 'brain' && <ProjectKnowledgebasePanel workspacePath={workspacePath} />}

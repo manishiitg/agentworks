@@ -39,15 +39,19 @@ it('opens old Artifacts links as a standalone page and leaves only Online tabs',
   } } as never)
   localStorage.setItem('agentworks:crew-access-tab:artifacts-test', 'dashboards')
   const host = document.createElement('div'), root = createRoot(host)
+  const fullScreenCalls: boolean[] = []
   try {
-    await act(async () => root.render(<YourComputerPanel projectId="artifacts-test" />))
+    await act(async () => root.render(<YourComputerPanel projectId="artifacts-test" onFullScreen={full => fullScreenCalls.push(full)} />))
     expect(host.querySelector('[aria-label="Artifacts page"]')?.textContent).toContain('Artifacts for artifacts-test')
     expect(host.querySelector('[role="tablist"]')).toBeNull()
+    expect(fullScreenCalls.at(-1)).toBe(true)
     await act(async () => openCrewAccess('artifacts-test', '', 'mac'))
     expect(host.querySelector('[role="tablist"]')).toBeNull()
     expect(host.querySelector('section[aria-label="This Mac"]')).not.toBeNull()
+    expect(fullScreenCalls.at(-1)).toBe(false)
     await act(async () => openCrewAccess('artifacts-test', '', 'dashboards'))
     expect(host.querySelector('[aria-label="Artifacts page"]')).not.toBeNull()
+    expect(fullScreenCalls.at(-1)).toBe(true)
     await act(async () => openCrewAccess('artifacts-test', '', 'artifacts'))
     expect(host.querySelector('[aria-label="Artifacts page"]')).not.toBeNull()
     const panels: ProductPanel<WorkWorkspaceView>[] = [{ id: 'mcp', label: 'Connections', icon: Globe }]
