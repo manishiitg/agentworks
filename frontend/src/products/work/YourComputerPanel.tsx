@@ -180,6 +180,7 @@ const tintedIcons = new Map<string, LucideIcon>()
 
 /** Remote Control ('mac') stays in the compact right side pane alongside chat; Team Hub, Tasks, and Artifacts use full width (#5752). */
 export function accessSectionUsesFullWidth(section: CrewAccessSection, shown?: CrewAccessSection): boolean {
+  if (section === 'tasks' || section === 'artifacts' || section === 'dashboards') return true
   return section !== 'mac' && shown !== 'mac'
 }
 

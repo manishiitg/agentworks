@@ -47,5 +47,8 @@ it('uses compact side pane for Remote Control and full width for Team, Tasks, an
   expect(accessSectionUsesFullWidth('team', 'team')).toBe(true)
   expect(accessSectionUsesFullWidth('team')).toBe(true)
   expect(accessSectionUsesFullWidth('tasks')).toBe(true)
+  expect(accessSectionUsesFullWidth('tasks', 'mac')).toBe(true)
   expect(accessSectionUsesFullWidth('artifacts')).toBe(true)
+  expect(accessSectionUsesFullWidth('artifacts', 'mac')).toBe(true)
+  expect(accessSectionUsesFullWidth('dashboards', 'mac')).toBe(true)
 })
