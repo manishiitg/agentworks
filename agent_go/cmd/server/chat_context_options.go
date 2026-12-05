@@ -805,8 +805,8 @@ func (api *StreamingAPI) applyChatContext(ctx context.Context, owner string, inp
 			return http.StatusUnprocessableEntity, map[string]any{"error": err.Error()}
 		}
 		tab.Identity = identity
-		if !wasWorker && identity.workerOn() {
-			go api.tellParentNewWorker(context.WithoutCancel(ctx), owner, tab)
+		if wasWorker != identity.workerOn() {
+			go api.tellWorkerChange(context.WithoutCancel(ctx), owner, tab, identity.workerOn())
 		}
 	}
 	if input.MessageLimit != nil {

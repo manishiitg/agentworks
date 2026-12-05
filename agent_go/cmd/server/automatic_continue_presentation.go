@@ -20,6 +20,10 @@ func automaticContinueNoticeKind(req QueryRequest) string {
 		return "worker_added"
 	case workerModeOnTrigger:
 		return "worker_mode_on"
+	case workerRemovedTrigger:
+		return "worker_removed"
+	case workerModeOffTrigger:
+		return "worker_mode_off"
 	}
 	return ""
 }

@@ -20,7 +20,7 @@ import (
 
 // workerOn: this chat sends its questions to its parent. Only a chat an agent opened or forked under itself is a
 // worker (saved at spawn); a chat the person made or moved under another stays its own agent until the person turns
-// Worker on (owner, 4 Dec), and then its parent is told (tellParentNewWorker).
+// Worker on (owner, 4 Dec), and then both sides are told (tellWorkerChange).
 func (identity ProductAgentIdentity) workerOn() bool {
 	return strings.TrimSpace(identity.ForkedFrom) != "" && identity.Worker != nil && *identity.Worker
 }
@@ -337,12 +337,16 @@ const workerAddedMessage = "[Worker added] %s is now your worker. Its questions 
 // workerModeOnMessage tells the worker itself (owner, 5 Dec: "it didn't send a msg to the actual agent").
 const workerModeOnMessage = "[Worker mode on] You now work for %s. In turns %s starts, your questions and approvals go to it, not to the person; report back in its task thread with status=done (the result and what you assumed) or blocked. A turn the person types to you is theirs. Read \"Working as a worker\" in the crew-agents skill. Nothing to do now: wait for a task from %s."
 
+// workerRemovedMessage and workerModeOffMessage tell both sides when the person turns Worker off (owner, 5 Dec).
+const workerRemovedMessage = "[Worker removed] %s is no longer your worker: its questions go to your person now, and it does not report to you. Message it like any other agent if you still need it."
+const workerModeOffMessage = "[Worker mode off] You no longer work for %s: when you need to ask something, ask the person directly. Finish or hand back any task %s already gave you as usual. Nothing to do now."
+
 // workerAddedRetries is how many times a busy chat is tried again, a minute apart, before the notice is dropped.
 const workerAddedRetries = 30
 
-// tellParentNewWorker tells both sides when the person turns Worker on by hand: one turn in the parent
-// (workerAddedMessage) and one in the worker (workerModeOnMessage), each once its current reply ends.
-func (api *StreamingAPI) tellParentNewWorker(ctx context.Context, owner string, worker chatContextTab) {
+// tellWorkerChange tells both sides when the person turns Worker on or off by hand: one turn in the parent and one
+// in the worker, each once its current reply ends.
+func (api *StreamingAPI) tellWorkerChange(ctx context.Context, owner string, worker chatContextTab, on bool) {
 	parentKey := strings.TrimSpace(worker.Identity.ForkedFrom)
 	parent, found, err := crewTabForKey(ctx, owner, worker.ProfileID, parentKey, worker.Record.WorkspacePath)
 	if err != nil || !found || strings.TrimSpace(parent.Record.SessionID) == "" {
@@ -360,6 +364,11 @@ func (api *StreamingAPI) tellParentNewWorker(ctx context.Context, owner string, 
 	address := bridgeChatAddress(owner, worker.ProfileID, crewResourceProjectID(worker.Record.ConversationKey), worker.Record.ConversationKey)
 	if _, err := api.registerHostedBridgeChat(ctx, owner, hostedBridgeBinding{Profile: worker.ProfileID, Project: crewResourceProjectID(worker.Record.ConversationKey), Chat: worker.Record.ConversationKey}); err != nil {
 		address = "its address from messages action=list_agents"
+	}
+	if !on {
+		go api.tellChatOnce(ctx, owner, worker.Record, fmt.Sprintf(workerModeOffMessage, parentName, parentName), workerModeOffTrigger, "worker_told", worker.Record.ConversationKey, parentKey)
+		api.tellChatOnce(ctx, owner, parent.Record, fmt.Sprintf(workerRemovedMessage, name), workerRemovedTrigger, "parent_told", worker.Record.ConversationKey, parentKey)
+		return
 	}
 	go api.tellChatOnce(ctx, owner, worker.Record, fmt.Sprintf(workerModeOnMessage, parentName, parentName, parentName), workerModeOnTrigger, "worker_told", worker.Record.ConversationKey, parentKey)
 	api.tellChatOnce(ctx, owner, parent.Record, fmt.Sprintf(workerAddedMessage, name, address), workerAddedTrigger, "parent_told", worker.Record.ConversationKey, parentKey)
@@ -397,8 +406,10 @@ func (api *StreamingAPI) tellChatOnce(ctx context.Context, owner string, record 
 
 // workerAddedTrigger and workerModeOnTrigger mark the two turns so each chat shows its quiet line.
 const (
-	workerAddedTrigger  = "worker_added"
-	workerModeOnTrigger = "worker_mode_on"
+	workerAddedTrigger   = "worker_added"
+	workerModeOnTrigger  = "worker_mode_on"
+	workerRemovedTrigger = "worker_removed"
+	workerModeOffTrigger = "worker_mode_off"
 )
 
 // startNoticeTurn runs one turn in a chat on its own model and account, as an agent message would.
