@@ -885,13 +885,14 @@ func fetchOpenRouterCatalog() ([]dynamicModelEntry, error) {
 		if strings.TrimSpace(m.ID) == "" {
 			continue
 		}
-		promptCost, _ := strconv.ParseFloat(m.Pricing.Prompt, 64)
-		completionCost, _ := strconv.ParseFloat(m.Pricing.Completion, 64)
+		promptCost, promptErr := strconv.ParseFloat(strings.TrimSpace(m.Pricing.Prompt), 64)
+		completionCost, completionErr := strconv.ParseFloat(strings.TrimSpace(m.Pricing.Completion), 64)
+		isFree := promptErr == nil && completionErr == nil && promptCost == 0 && completionCost == 0
 		models = append(models, dynamicModelEntry{
 			ModelID:       "openrouter/" + m.ID,
 			ModelName:     m.Name,
 			Group:         "OpenRouter",
-			IsFree:        promptCost == 0 && completionCost == 0,
+			IsFree:        isFree,
 			SupportsTools: containsFold(m.SupportedParameters, "tools"),
 			ContextWindow: m.ContextLength,
 			CostInput:     promptCost * 1_000_000,
@@ -1030,6 +1031,8 @@ func piModelGroup(provider string) string {
 		return "xAI"
 	case "nvidia":
 		return "NVIDIA"
+	case "qwen", "qwen-token-plan", "qwen-token-plan-cn", "qwen-token-plan-individual", "qwen-token-plan-individual-cn":
+		return "Qwen"
 	default:
 		if provider == "" {
 			return "Other"
@@ -1104,11 +1107,20 @@ func piFallbackModels() []dynamicModelEntry {
 			CostOutput:    0.28,
 		},
 		{
-			ModelID:       "openrouter/stealth/ox-alpha",
-			ModelName:     "Ox Alpha",
+			ModelID:       "openrouter/openrouter/free",
+			ModelName:     "Free Models Router",
 			Group:         "OpenRouter",
 			IsFree:        true,
-			ContextWindow: 1048576,
+			SupportsTools: true,
+			ContextWindow: 200000,
+		},
+		{
+			ModelID:       "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free",
+			ModelName:     "NVIDIA Nemotron 3 Ultra (free)",
+			Group:         "OpenRouter",
+			IsFree:        true,
+			SupportsTools: true,
+			ContextWindow: 1000000,
 		},
 		{
 			ModelID:   "openrouter/minimax/minimax-m3-20260531",
@@ -1146,8 +1158,8 @@ func piFallbackModels() []dynamicModelEntry {
 			Group:     "OpenRouter",
 		},
 		{
-			ModelID:   "openrouter/xiaomi/mimo-v2.5-pro-20260422",
-			ModelName: "MiMo V2.5 Pro",
+			ModelID:   "openrouter/xiaomi/mimo-v2.6-pro",
+			ModelName: "MiMo V2.6 Pro",
 			Group:     "OpenRouter",
 		},
 		{

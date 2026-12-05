@@ -239,6 +239,10 @@ func piAPIKeyEnv(provider, apiKey string) []string {
 		return []string{"MINIMAX_API_KEY=" + apiKey}
 	case "minimax-cn":
 		return []string{"MINIMAX_CN_API_KEY=" + apiKey}
+	case "qwen-token-plan":
+		return []string{"QWEN_TOKEN_PLAN_TEAM_API_KEY=" + apiKey, "QWEN_TOKEN_PLAN_API_KEY=" + apiKey}
+	case "qwen-token-plan-cn":
+		return []string{"QWEN_TOKEN_PLAN_TEAM_CN_API_KEY=" + apiKey, "QWEN_TOKEN_PLAN_CN_API_KEY=" + apiKey}
 	case "vercel-ai-gateway":
 		return []string{"AI_GATEWAY_API_KEY=" + apiKey}
 	default:

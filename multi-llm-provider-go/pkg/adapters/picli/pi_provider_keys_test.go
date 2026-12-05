@@ -26,6 +26,10 @@ func TestPiAPIKeyEnvSupportsProviderSpecificKeys(t *testing.T) {
 		{provider: "minimax-cn", want: []string{"MINIMAX_CN_API_KEY=test-key"}},
 		{provider: "deepseek", want: []string{"DEEPSEEK_API_KEY=test-key"}},
 		{provider: "opencode-go", want: []string{"OPENCODE_API_KEY=test-key"}},
+		{provider: "qwen-token-plan", want: []string{"QWEN_TOKEN_PLAN_TEAM_API_KEY=test-key", "QWEN_TOKEN_PLAN_API_KEY=test-key"}},
+		{provider: "qwen-token-plan-cn", want: []string{"QWEN_TOKEN_PLAN_TEAM_CN_API_KEY=test-key", "QWEN_TOKEN_PLAN_CN_API_KEY=test-key"}},
+		{provider: "qwen-token-plan-individual", want: []string{"QWEN_TOKEN_PLAN_INDIVIDUAL_API_KEY=test-key"}},
+		{provider: "qwen-token-plan-individual-cn", want: []string{"QWEN_TOKEN_PLAN_INDIVIDUAL_CN_API_KEY=test-key"}},
 		{provider: "custom-provider", want: []string{"CUSTOM_PROVIDER_API_KEY=test-key"}},
 	}
 	for _, tt := range tests {

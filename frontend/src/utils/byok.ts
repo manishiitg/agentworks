@@ -1,8 +1,10 @@
 // "Bring your own model key" (PLAT-717): a person's key for a model service,
 // kept as a private Pi account. Pi is the engine; people pick a service, not
 // a Pi provider id.
-import type { ProviderConnection } from '../services/llm-config-api'
+import type { ByokModel, ProviderConnection } from '../services/llm-config-api'
 import { useCommandDialogStore } from '../stores/useCommandDialogStore'
+
+export const openChatModelPickerEvent = 'agentworks:open-chat-model-picker'
 
 export interface ByokService {
   /** The Pi provider id the account stores as underlying_provider. */
@@ -55,7 +57,40 @@ export function freeModelErrorHint(error?: string | null): string | null {
   return 'This model is busy, rate-limited or gone (common for free models). Pick another model and send again.'
 }
 
-/** Opens the Providers dialog (accounts and their models); a chat's own model is chosen in its message box. */
+/**
+ * Initial starred picks when setting up a model key. On OpenRouter, pre-star up
+ * to 4 live free tool-capable models (including the openrouter/free router when
+ * available) so the chat composer has immediate fallbacks if one hits a 429.
+ */
+export function initialByokPicks(serviceId: string, models: ByokModel[], defaultModel?: string): string[] {
+  if (serviceId !== 'openrouter') return defaultModel ? [defaultModel] : []
+  const maxPicks = 4
+  const picks: string[] = []
+  const add = (id?: string) => {
+    if (id && !picks.includes(id) && picks.length < maxPicks) picks.push(id)
+  }
+  add(defaultModel)
+  const freeAgents = models.filter(model => model.is_free && model.recommended)
+  const router = freeAgents.find(model => model.model_id === 'openrouter/openrouter/free')
+  for (const model of freeAgents) {
+    if (router && picks.length === maxPicks - 1 && !picks.includes(router.model_id)) {
+      add(router.model_id)
+      break
+    }
+    add(model.model_id)
+  }
+  if (router) add(router.model_id)
+  return picks
+}
+
+/**
+ * Opens the active chat's model picker when inside a chat, falling back to the
+ * global Providers & Models dialog elsewhere.
+ */
 export function openModelPicker() {
-  useCommandDialogStore.getState().openDialog('models')
+  const event = new CustomEvent(openChatModelPickerEvent, { cancelable: true })
+  window.dispatchEvent(event)
+  if (!event.defaultPrevented) {
+    useCommandDialogStore.getState().openDialog('models')
+  }
 }

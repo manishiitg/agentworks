@@ -114,7 +114,7 @@ export default function ByokModelBrowser({ request, service, value, onChange, ca
                   <div className="flex flex-wrap items-center gap-1.5">
                     <span className="truncate text-xs font-medium text-gray-900 dark:text-gray-100">{model.model_name || model.model_id}</span>
                     {model.is_free && <span className={`${badge} bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300`}>Free</span>}
-                    {model.recommended && <span className={`${badge} bg-violet-50 text-violet-700 dark:bg-violet-500/10 dark:text-violet-300`} title="Free and supports tool calls (or known to work for agents)">Recommended for agents</span>}
+                    {model.recommended && <span className={`${badge} bg-violet-50 text-violet-700 dark:bg-violet-500/10 dark:text-violet-300`} title="Supports tool calls (or known to work for agents)">Recommended for agents</span>}
                     {model.supports_tools && <span className={`${badge} inline-flex items-center gap-0.5 bg-gray-100 text-gray-600 dark:bg-gray-800 dark:text-gray-300`} title="The catalog says it supports tool calls"><Wrench className="h-2.5 w-2.5" />tools</span>}
                     {value[0] === model.model_id && <span className={`${badge} bg-amber-50 text-amber-700 dark:bg-amber-500/10 dark:text-amber-300`}>default</span>}
                   </div>
