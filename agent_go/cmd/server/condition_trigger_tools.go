@@ -166,6 +166,11 @@ func (c *conditionService) manage(ctx context.Context, owner, profile, project s
 						_ = json.Unmarshal(l.State, &waited)
 						v["slack_replies"] = waited.Delivered // for the chat's row: "Waiting · 2 so far", "Done · 3 replies"
 					}
+					if j.Schedule.Condition.ReplyWait != nil {
+						var waited replyWaitState
+						_ = json.Unmarshal(l.State, &waited)
+						v["reply_wait_replies"] = waited.Delivered
+					}
 					if !l.OnceCompletedAt.IsZero() || !l.CompletedAt.IsZero() {
 						if !includeCompleted {
 							continue
@@ -317,6 +322,9 @@ func (c *conditionService) manage(ctx context.Context, owner, profile, project s
 			if t := job.Schedule.Condition.SlackThread; t != nil {
 				log.Printf("[SLACK_WAIT] event=stopped watch=%s project=%s session=%s channel=%s thread=%s actor=%s reason=stop", job.Schedule.ID, job.ProjectID, t.SessionID, t.ChannelID, t.ThreadTS, actor)
 			}
+			if w := job.Schedule.Condition.ReplyWait; w != nil {
+				log.Printf("[REPLY_WAIT] source=%s event=stopped watch=%s project=%s session=%s target=%s actor=%s reason=stop", w.Source, job.Schedule.ID, job.ProjectID, w.SessionID, w.TargetID, actor)
+			}
 			return conditionJobView(saved), nil
 		}
 		doc := map[string]interface{}{}
@@ -325,7 +333,7 @@ func (c *conditionService) manage(ctx context.Context, owner, profile, project s
 		}
 		for k, v := range trigger {
 			switch k {
-			case "name", "enabled", "once", "check_mode", "email_source", "event_auth_mode", "event_secret_name", "cron_expression", "timezone", "script", "secrets", "target", "script_content", "github_pr", "slack_thread":
+			case "name", "enabled", "once", "check_mode", "email_source", "event_auth_mode", "event_secret_name", "cron_expression", "timezone", "script", "secrets", "target", "script_content", "github_pr", "slack_thread", "reply_wait":
 				doc[k] = v
 			default:
 				return nil, fmt.Errorf("unknown watcher setting %q", k)
@@ -450,6 +458,20 @@ func (c *conditionService) manage(ctx context.Context, owner, profile, project s
 				}
 			}
 			if err := c.prepareSlackThread(ctx, base, &cfg, prior); err != nil {
+				return nil, err
+			}
+			fields.Cron = "* * * * *"
+		} else if cfg.ReplyWait != nil {
+			if actor != owner {
+				return nil, fmt.Errorf("Ask %s to wait for %s replies with their own account.", crewPersonShortName(owner), replyWaitSourceDisplay(cfg.ReplyWait.Source))
+			}
+			prior := job.Schedule.Condition
+			if action == "create" {
+				if saved, lookupErr := c.s.Job(ctx, owner, projectScheduleJobID(base.Profile.ID, base.ProjectID, job.Schedule.ID)); lookupErr == nil {
+					prior = saved.Schedule.Condition
+				}
+			}
+			if err := c.prepareReplyWait(ctx, base, &cfg, prior); err != nil {
 				return nil, err
 			}
 			fields.Cron = "* * * * *"

@@ -359,6 +359,9 @@ func (c *conditionService) runScript(ctx context.Context, cfg conditiontrigger.C
 	if cfg.SlackThread != nil {
 		return c.runSlackThread(ctx, job, cfg, state)
 	}
+	if cfg.ReplyWait != nil {
+		return c.runReplyWait(ctx, job, cfg, state)
+	}
 	root := conditionScriptRoot(job)
 	source, found, err := c.s.readFile(ctx, path.Join(root, cfg.Script))
 	if err != nil || !found {

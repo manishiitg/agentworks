@@ -167,8 +167,43 @@ type SlackThread struct {
 var slackTS = regexp.MustCompile(`^[0-9]{10}\.[0-9]{6}$`)
 var slackChannel = regexp.MustCompile(`^[A-Z0-9]{6,20}$`)
 
+// ReplyWait source identifiers (#5723). Each source has a dedicated JSON-API adapter on the server.
+const (
+	ReplySourceSlack          = "slack"
+	ReplySourceGmail          = "gmail"
+	ReplySourceGoogleDrive    = "google_drive"
+	ReplySourceGoogleCalendar = "google_calendar"
+	ReplySourceGitHubIssue    = "github_issue"
+)
+
+// ValidReplyWaitSource reports whether source is one of the supported reply-wait adapters.
+func ValidReplyWaitSource(source string) bool {
+	switch source {
+	case ReplySourceSlack, ReplySourceGmail, ReplySourceGoogleDrive, ReplySourceGoogleCalendar, ReplySourceGitHubIssue:
+		return true
+	}
+	return false
+}
+
+// ReplyWait waits for replies on one external item (Slack, Gmail, Google Docs/Sheets/Slides/Drive,
+// Google Calendar, or GitHub issue) that the project owner's chat sent or chose (#5723).
+// Existing saved SlackThread watches remain supported and run on the same core.
+type ReplyWait struct {
+	Source       string `json:"source"`
+	ChatKey      string `json:"chat_key,omitempty"`
+	SessionID    string `json:"session_id,omitempty"`
+	ConnectionID string `json:"connection_id,omitempty"`
+	TargetID     string `json:"target_id"`
+	ThreadID     string `json:"thread_id,omitempty"`
+	SentID       string `json:"sent_id,omitempty"`
+	Link         string `json:"link,omitempty"`
+	Label        string `json:"label,omitempty"`
+	ExpiresAt    int64  `json:"expires_at"`
+	AutoReply    bool   `json:"auto_reply,omitempty"`
+}
+
 // Native watches are run by the server (no script) and wake exactly one saved chat.
-func (c Config) Native() bool { return c.GitHubPR != nil || c.SlackThread != nil }
+func (c Config) Native() bool { return c.GitHubPR != nil || c.SlackThread != nil || c.ReplyWait != nil }
 
 // BoundChat is the one chat a native watch belongs to.
 func (c Config) BoundChat() (key, session string, ok bool) {
@@ -177,6 +212,8 @@ func (c Config) BoundChat() (key, session string, ok bool) {
 		return c.GitHubPR.ChatKey, c.GitHubPR.SessionID, true
 	case c.SlackThread != nil:
 		return c.SlackThread.ChatKey, c.SlackThread.SessionID, true
+	case c.ReplyWait != nil:
+		return c.ReplyWait.ChatKey, c.ReplyWait.SessionID, true
 	}
 	return "", "", false
 }
@@ -187,6 +224,7 @@ func (p *GitHubPR) FollowsHead() bool { return p != nil && (p.Mode == "autofix" 
 type Config struct {
 	GitHubPR       *GitHubPR    `json:"github_pr,omitempty"`
 	SlackThread    *SlackThread `json:"slack_thread,omitempty"`
+	ReplyWait      *ReplyWait   `json:"reply_wait,omitempty"`
 	CheckMode      string       `json:"check_mode,omitempty"`
 	EmailSource    string       `json:"email_source,omitempty"`
 	EmailAccountID string       `json:"email_account_id,omitempty"`
@@ -238,10 +276,36 @@ func (c Config) Validate() error {
 			return errors.New("select an existing secret for webhook authentication and set event_secret_name to its name")
 		}
 	}
-	if c.GitHubPR != nil && c.SlackThread != nil {
+	nativeCount := 0
+	if c.GitHubPR != nil {
+		nativeCount++
+	}
+	if c.SlackThread != nil {
+		nativeCount++
+	}
+	if c.ReplyWait != nil {
+		nativeCount++
+	}
+	if nativeCount > 1 {
 		return errors.New("a Watcher watches one source")
 	}
-	if t := c.SlackThread; t != nil {
+	if w := c.ReplyWait; w != nil {
+		if !ValidReplyWaitSource(w.Source) {
+			return errors.New("choose a supported reply wait source")
+		}
+		if strings.TrimSpace(w.TargetID) == "" || len(w.TargetID) > 300 || strings.ContainsAny(w.TargetID, "\x00\r\n") {
+			return errors.New("choose the thread, file, event or issue to wait on")
+		}
+		if len(w.ConnectionID) > 200 || len(w.ThreadID) > 300 || len(w.SentID) > 300 || strings.ContainsAny(w.ConnectionID+w.ThreadID+w.SentID, "/\\\x00\r\n ") {
+			return errors.New("invalid reply wait connection or message identifier")
+		}
+		if w.ExpiresAt <= 0 || len(w.Link) > 2048 || len(w.Label) > 200 {
+			return errors.New("set when to stop waiting for replies")
+		}
+		if c.CheckMode != "" && c.CheckMode != "schedule" || c.EmailSource != "" || len(c.Secrets) != 0 || c.Script != "" || c.Once || c.Target.Kind != "agent" || c.Target.ChatID == "" || c.Target.ChatID == "new" {
+			return errors.New("a reply wait checks on a schedule and sends to one existing project chat")
+		}
+	} else if t := c.SlackThread; t != nil {
 		if !slackChannel.MatchString(t.ChannelID) || !slackTS.MatchString(t.ThreadTS) || !slackTS.MatchString(t.SentTS) {
 			return errors.New("choose a sent Slack message (channel and message time)")
 		}
