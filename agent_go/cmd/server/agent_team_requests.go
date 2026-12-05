@@ -446,7 +446,7 @@ func (api *StreamingAPI) answerAgentPersonRequest(ctx context.Context, t crewTea
 		text = fmt.Sprintf("%s answered %q: %s.\n\nTheir note:\n%s\n\nCarry on with that answer.", name, request.Title, choice, comment)
 	}
 	if dismissed {
-		text = crewWorkDismissText(name, request.Title, comment)
+		text = crewWorkDismissText(name, request.Title)
 	}
 	c.Next++
 	reply := agentMessage{ID: "msg-" + uuid.NewString(), Sequence: c.Next, From: 1, SentAt: now, Submission: "answer-" + request.ID, MessageType: "notification", ReplyStatus: "done", TaskReplyTo: request.ID, Text: text}

@@ -255,7 +255,7 @@ export interface ProjectTask {
   chase_at?: number;
   checklist?: ProjectTaskCheck[];
   choices?: string[];
-  dismissed?: string;
+  dismissed?: boolean;
   done?: boolean;
   draft?: string;
   due?: string;

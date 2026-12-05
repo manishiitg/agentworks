@@ -260,7 +260,7 @@ func (api *StreamingAPI) answerAgentSoloRequest(ctx context.Context, person, mes
 		text = fmt.Sprintf("%s answered %q: %s.\n\nTheir note:\n%s\n\nCarry on with that answer.", name, request.Title, choice, comment)
 	}
 	if dismissed {
-		text = crewWorkDismissText(name, request.Title, comment)
+		text = crewWorkDismissText(name, request.Title)
 	}
 	c.Next++
 	reply := agentMessage{

@@ -186,7 +186,7 @@ type ProjectTask struct {
 	Due         string             `json:"due,omitempty"`
 	Overdue     bool               `json:"overdue,omitempty"`
 	NeedsYou    string             `json:"needs_you,omitempty"`
-	Dismissed   string             `json:"dismissed,omitempty"`  // closed as not needed, with the reason
+	Dismissed   bool               `json:"dismissed,omitempty"`  // closed as not needed
 	QuietDays   int                `json:"quiet_days,omitempty"` // open with no update for this many days (from 7)
 }
 

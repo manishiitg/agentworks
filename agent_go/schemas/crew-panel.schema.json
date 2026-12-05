@@ -856,7 +856,7 @@
           "type": "array"
         },
         "dismissed": {
-          "type": "string"
+          "type": "boolean"
         },
         "done": {
           "type": "boolean"
