@@ -1632,20 +1632,49 @@ export const useChatStore = create<ChatState>()(
             .filter(Boolean)
         )
 
+        const candidateSessions = new Set<string>([
+          ...Object.keys(state.tabEvents),
+          ...Object.keys(state.completedStreamingText),
+          ...Object.keys(state.streamingText),
+          ...Object.keys(state.streamingTerminalText),
+          ...Object.keys(state.streamingStatus),
+          ...Object.keys(state.streamingGeneration),
+          ...Object.keys(state.sseLink),
+          ...Object.keys(state.messageStates),
+          ...Object.keys(state.executionStreaming),
+        ])
+
         let orphanCount = 0
         const newTabEvents = { ...state.tabEvents }
         const newTabEventIndices = { ...state.tabEventIndices }
         const newTabHasMore = { ...state.tabHasMoreOlderEvents }
         const newTabHistoryPagination = { ...state.tabHistoryPagination }
+        const newTabHistoryLoaded = { ...state.tabHistoryLoaded }
+        const newCompletedStreaming = { ...state.completedStreamingText }
+        const newStreamingText = { ...state.streamingText }
+        const newStreamingTerminalText = { ...state.streamingTerminalText }
+        const newStreamingStatus = { ...state.streamingStatus }
+        const newStreamingGeneration = { ...state.streamingGeneration }
+        const newSseLink = { ...state.sseLink }
+        const newMessageStates = { ...state.messageStates }
+        const newExecutionStreaming = { ...state.executionStreaming }
 
-        for (const sessionId of Object.keys(state.tabEvents)) {
+        for (const sessionId of candidateSessions) {
           if (!activeSessionIds.has(sessionId)) {
             delete newTabEvents[sessionId]
             delete newTabEventIndices[sessionId]
             delete newTabHasMore[sessionId]
             delete newTabHistoryPagination[sessionId]
-            tabEventIdSets.delete(sessionId)
-            tabAutoNotificationKeys.delete(sessionId)
+            delete newTabHistoryLoaded[sessionId]
+            delete newCompletedStreaming[sessionId]
+            delete newStreamingText[sessionId]
+            delete newStreamingTerminalText[sessionId]
+            delete newStreamingStatus[sessionId]
+            delete newStreamingGeneration[sessionId]
+            delete newSseLink[sessionId]
+            delete newMessageStates[sessionId]
+            delete newExecutionStreaming[sessionId]
+            purgeSessionSideState(sessionId)
             orphanCount++
           }
         }
@@ -1656,7 +1685,16 @@ export const useChatStore = create<ChatState>()(
             tabEvents: newTabEvents,
             tabEventIndices: newTabEventIndices,
             tabHasMoreOlderEvents: newTabHasMore,
-            tabHistoryPagination: newTabHistoryPagination
+            tabHistoryPagination: newTabHistoryPagination,
+            tabHistoryLoaded: newTabHistoryLoaded,
+            completedStreamingText: newCompletedStreaming,
+            streamingText: newStreamingText,
+            streamingTerminalText: newStreamingTerminalText,
+            streamingStatus: newStreamingStatus,
+            streamingGeneration: newStreamingGeneration,
+            sseLink: newSseLink,
+            messageStates: newMessageStates,
+            executionStreaming: newExecutionStreaming,
           })
         }
       },
@@ -1823,7 +1861,7 @@ export const useChatStore = create<ChatState>()(
 
       // Toast actions
       addToast: (message, type) => {
-        const id = Date.now().toString()
+        const id = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
         set((state) => ({
           toasts: [...state.toasts, { id, message, type }]
         }))
@@ -2201,7 +2239,7 @@ export const useChatStore = create<ChatState>()(
       disconnectAllSSE: () => {
         const state = get()
         Object.values(state.sseConnections).forEach((conn) => conn.close())
-        set({ sseConnections: {} })
+        set({ sseConnections: {}, sseLink: {} })
       },
 
       // Reset a single tab's chat session without touching other tabs (used by prototype "New Chat")
@@ -2682,6 +2720,14 @@ export const useChatStore = create<ChatState>()(
               .filter(Boolean)
           )
           let newTabHistoryLoaded = state.tabHistoryLoaded
+          let newCompletedStreaming = state.completedStreamingText
+          let newStreamingText = state.streamingText
+          let newStreamingTerminalText = state.streamingTerminalText
+          let newStreamingStatus = state.streamingStatus
+          let newStreamingGeneration = state.streamingGeneration
+          let newSseLink = state.sseLink
+          let newMessageStates = state.messageStates
+          let newExecutionStreaming = state.executionStreaming
           for (const sessionId of Object.keys(newTabEvents)) {
             if (!referencedSessionIds.has(sessionId)) {
               if (newTabEvents === state.tabEvents) {
@@ -2690,6 +2736,14 @@ export const useChatStore = create<ChatState>()(
                 newTabHasMore = { ...newTabHasMore }
                 newTabHistoryPagination = { ...newTabHistoryPagination }
                 newTabHistoryLoaded = { ...newTabHistoryLoaded }
+                newCompletedStreaming = { ...newCompletedStreaming }
+                newStreamingText = { ...newStreamingText }
+                newStreamingTerminalText = { ...newStreamingTerminalText }
+                newStreamingStatus = { ...newStreamingStatus }
+                newStreamingGeneration = { ...newStreamingGeneration }
+                newSseLink = { ...newSseLink }
+                newMessageStates = { ...newMessageStates }
+                newExecutionStreaming = { ...newExecutionStreaming }
               }
               purgeSessionSideState(sessionId)
               delete newTabEvents[sessionId]
@@ -2697,6 +2751,14 @@ export const useChatStore = create<ChatState>()(
               delete newTabHasMore[sessionId]
               delete newTabHistoryPagination[sessionId]
               delete newTabHistoryLoaded[sessionId]
+              delete newCompletedStreaming[sessionId]
+              delete newStreamingText[sessionId]
+              delete newStreamingTerminalText[sessionId]
+              delete newStreamingStatus[sessionId]
+              delete newStreamingGeneration[sessionId]
+              delete newSseLink[sessionId]
+              delete newMessageStates[sessionId]
+              delete newExecutionStreaming[sessionId]
               logger.debug('TabStore', `Cleaned up orphaned events for session ${sessionId}`)
             }
           }
@@ -2708,7 +2770,15 @@ export const useChatStore = create<ChatState>()(
             tabEventIndices: newTabEventIndices,
             tabHistoryLoaded: newTabHistoryLoaded,
             tabHasMoreOlderEvents: newTabHasMore,
-            tabHistoryPagination: newTabHistoryPagination
+            tabHistoryPagination: newTabHistoryPagination,
+            completedStreamingText: newCompletedStreaming,
+            streamingText: newStreamingText,
+            streamingTerminalText: newStreamingTerminalText,
+            streamingStatus: newStreamingStatus,
+            streamingGeneration: newStreamingGeneration,
+            sseLink: newSseLink,
+            messageStates: newMessageStates,
+            executionStreaming: newExecutionStreaming,
           }
         })
       },
@@ -3121,6 +3191,47 @@ export const useChatStore = create<ChatState>()(
             updates.tabHistoryLoaded = newHistoryLoaded
           }
 
+          if (oldSessionId) {
+            state.sseConnections[oldSessionId]?.close()
+            const newSseConnections = { ...state.sseConnections }
+            delete newSseConnections[oldSessionId]
+            updates.sseConnections = newSseConnections
+
+            const newCompletedStreaming = { ...state.completedStreamingText }
+            delete newCompletedStreaming[oldSessionId]
+            updates.completedStreamingText = newCompletedStreaming
+
+            const newStreamingText = { ...state.streamingText }
+            delete newStreamingText[oldSessionId]
+            updates.streamingText = newStreamingText
+
+            const newStreamingTerminalText = { ...state.streamingTerminalText }
+            delete newStreamingTerminalText[oldSessionId]
+            updates.streamingTerminalText = newStreamingTerminalText
+
+            const newStreamingStatus = { ...state.streamingStatus }
+            delete newStreamingStatus[oldSessionId]
+            updates.streamingStatus = newStreamingStatus
+
+            const newStreamingGeneration = { ...state.streamingGeneration }
+            delete newStreamingGeneration[oldSessionId]
+            updates.streamingGeneration = newStreamingGeneration
+
+            const newSseLink = { ...state.sseLink }
+            delete newSseLink[oldSessionId]
+            updates.sseLink = newSseLink
+
+            const newMessageStates = { ...state.messageStates }
+            delete newMessageStates[oldSessionId]
+            updates.messageStates = newMessageStates
+
+            const newExecutionStreaming = { ...state.executionStreaming }
+            delete newExecutionStreaming[oldSessionId]
+            updates.executionStreaming = newExecutionStreaming
+
+            purgeSessionSideState(oldSessionId)
+          }
+
           return updates
         })
       },
@@ -3151,19 +3262,19 @@ export const useChatStore = create<ChatState>()(
       
 
       setTabHideToolCalls: (tabId: string, hideToolCalls: boolean) => {
-        const state = get()
-        const tab = state.chatTabs[tabId]
-        if (!tab) return
-
-        set((state) => ({
-          chatTabs: {
-            ...state.chatTabs,
-            [tabId]: {
-              ...tab,
-              hideToolCalls
+        set((state) => {
+          const tab = state.chatTabs[tabId]
+          if (!tab || tab.hideToolCalls === hideToolCalls) return state
+          return {
+            chatTabs: {
+              ...state.chatTabs,
+              [tabId]: {
+                ...tab,
+                hideToolCalls
+              }
             }
           }
-        }))
+        })
       },
 
       setTabViewMode: (tabId: string, viewMode: EventViewMode) => {

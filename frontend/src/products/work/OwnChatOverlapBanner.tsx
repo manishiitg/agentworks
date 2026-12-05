@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { AlertTriangle, ArrowLeftRight, Check, Loader2, X } from 'lucide-react'
 import { teamAgentForTab, useTeamTab, type TeamOverlap } from './teamApi'
 import { buildCoordinateMessage } from './OverlapChip'
@@ -45,6 +45,14 @@ export function OwnChatOverlapBanner({
   const [sent, setSent] = useState(false)
   const [offlineChoice, setOfflineChoice] = useState<string | undefined>()
   const [error, setError] = useState<string | undefined>()
+
+  useEffect(() => {
+    setCoordOpen(false)
+    setCoordText('')
+    setSent(false)
+    setOfflineChoice(undefined)
+    setError(undefined)
+  }, [sig])
 
   if (overlaps.length === 0 || dismissedSig === sig) return null
 

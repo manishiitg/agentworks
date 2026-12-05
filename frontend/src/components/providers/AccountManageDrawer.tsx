@@ -239,11 +239,16 @@ export default function AccountManageDrawer({
   // Poll server_login when waiting
   useEffect(() => {
     if (!serverLogin?.signing_in || serverLogin.signed_in_as || !effectiveAccountId) return
+    let cancelled = false
+    let inFlight = false
     const timer = setInterval(() => {
+      if (document.hidden || inFlight) return
+      inFlight = true
       const req = isViaServer && remoteApi
         ? remoteApi.getServerLogin(effectiveAccountId)
         : llmConfigService.getServerLogin(effectiveAccountId)
       void req.then(next => {
+        if (cancelled) return
         setServerLogin(next)
         if (next.signed_in_as) {
           onChanged({ refreshRemote: isViaServer })
@@ -251,8 +256,9 @@ export default function AccountManageDrawer({
           void runCheck(true)
         }
       }).catch(() => undefined)
+        .finally(() => { inFlight = false })
     }, 3000)
-    return () => clearInterval(timer)
+    return () => { cancelled = true; clearInterval(timer) }
   }, [effectiveAccountId, isViaServer, remoteApi, serverLogin?.signing_in, serverLogin?.signed_in_as])
 
   // Mac app lending state for server company accounts
@@ -262,6 +268,10 @@ export default function AccountManageDrawer({
     let cancelled = false
     let timer: ReturnType<typeof setTimeout>
     const load = () => {
+      if (document.hidden) {
+        timer = setTimeout(load, 3000)
+        return
+      }
       const req = isViaServer && remoteApi
         ? remoteApi.getMacAppLending(record.provider)
         : llmConfigService.getMacAppLending(record.provider)
@@ -1135,17 +1145,17 @@ export default function AccountManageDrawer({
                 {keyService ? (
                   <>
                     <p className="text-xs text-muted-foreground">
-                      Allowed models: {record.allowed_models?.length ? allowedModelsText(record.allowed_models.map(id => id.slice(id.indexOf('/') + 1))) : allowedModelsSummary(record.allowed_models)}
+                      Allowed models: {effectiveRecord.allowed_models?.length ? allowedModelsText(effectiveRecord.allowed_models.map(id => id.slice(id.indexOf('/') + 1))) : allowedModelsSummary(effectiveRecord.allowed_models)}
                     </p>
                     {canManage && (
                       <div className="space-y-3">
                         <Suspense fallback={<p className="text-xs text-muted-foreground">Loading model catalog…</p>}>
                           <ByokModelBrowser
-                            request={{ connection_id: record.id }}
-                            service={record.underlying_provider}
+                            request={{ connection_id: effectiveRecord.id }}
+                            service={effectiveRecord.underlying_provider}
                             value={byokPicks}
                             onChange={setByokPicks}
-                            manualIds={record.underlying_provider === 'openai-compatible'}
+                            manualIds={effectiveRecord.underlying_provider === 'openai-compatible'}
                           />
                         </Suspense>
                         <div className="flex gap-2">
@@ -1160,7 +1170,7 @@ export default function AccountManageDrawer({
                           <button
                             type="button"
                             disabled={busy}
-                            onClick={() => { setByokPicks(record.allowed_models ?? []); setTab('overview') }}
+                            onClick={() => { setByokPicks(effectiveRecord.allowed_models ?? []); setTab('overview') }}
                             className="rounded-lg border border-border bg-card px-3 py-1.5 text-xs font-medium hover:bg-muted"
                           >
                             Cancel
@@ -1208,7 +1218,7 @@ export default function AccountManageDrawer({
                     value={sharingDraft}
                     onChange={next => { setSharingDraft(next); setPeopleDirty(true) }}
                     disabled={busy}
-                    peopleOnly={!isAdmin}
+                    peopleOnly={!(isViaServer ? remoteIsAdmin : isAdmin)}
                     loadTargets={isViaServer && remoteApi ? loadRemoteTargets : undefined}
                     place={viaServer?.name}
                   />

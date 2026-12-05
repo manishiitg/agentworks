@@ -28,12 +28,15 @@ export function ComputerUsePanel({ projectId }: { projectId: string }) {
     const identity = captureChatIdentity(), abort = new AbortController()
     generation.current++
     setSnapshot(undefined); setBusy(false); setError('')
+    let inFlight = false
     const load = () => {
-      if (document.hidden) return
+      if (document.hidden || inFlight) return
+      inFlight = true
       const request = ++generation.current
       void api.get<ComputerUseStatus>(computerUseURL(projectId), { signal: abort.signal })
-        .then(({ data }) => { if (!abort.signal.aborted && request === generation.current && isChatIdentityCurrent(identity) && currentScope.current === scope) setSnapshot({ scope, value: data }) })
+        .then(({ data }) => { if (!abort.signal.aborted && request === generation.current && isChatIdentityCurrent(identity) && currentScope.current === scope) { setSnapshot({ scope, value: data }); setError('') } })
         .catch(() => { if (!abort.signal.aborted && request === generation.current && isChatIdentityCurrent(identity) && currentScope.current === scope) setError('Could not check Computer use. Try again.') })
+        .finally(() => { inFlight = false })
     }
     load()
     const timer = window.setInterval(load, 3000)

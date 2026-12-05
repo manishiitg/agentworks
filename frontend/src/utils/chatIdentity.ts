@@ -30,3 +30,6 @@ export function readPersistedChatOwner(): string | null {
 export function getAccountChatStorageKey(owner: string | null): string {
   return `${getWorkspaceScopedStorageKey('chat-store')}:owner:${owner === null ? 'anonymous' : `user:${encodeURIComponent(owner)}`}`
 }
+export function getAccountScopedStorageKey(baseKey: string, owner: string | null = readPersistedChatOwner()): string {
+  return `${getWorkspaceScopedStorageKey(baseKey)}:owner:${owner === null ? 'anonymous' : `user:${encodeURIComponent(owner)}`}`
+}

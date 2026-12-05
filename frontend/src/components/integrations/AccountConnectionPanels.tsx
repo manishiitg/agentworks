@@ -4,21 +4,30 @@ import api from '../../services/api'
 import type { WhatsAppStatus } from '../../services/api-types'
 import type { ComputerUseStatus } from '../../products/work/ComputerUsePanel'
 import { Button } from '../ui/Button'
+import { useAuthStore } from '../../stores/useAuthStore'
+import { useWorkspaceConnectionStore } from '../../stores/useWorkspaceConnectionStore'
+import { captureChatIdentity, isChatIdentityCurrent } from '../../utils/chatIdentity'
 
 /** Caller-scoped reads only; no inherited chat/project context or idle polling. */
 function useAccountSnapshot<T>(path: string) {
+  const userId = useAuthStore(state => state.user?.id ?? '')
+  const activeWorkspaceId = useWorkspaceConnectionStore(state => state.activeWorkspaceId)
   const [data, setData] = useState<T>()
   const [error, setError] = useState(false)
   const [revision, setRevision] = useState(0)
   const refresh = useCallback(() => setRevision(value => value + 1), [])
   useEffect(() => {
+    setData(undefined)
+  }, [path, userId, activeWorkspaceId])
+  useEffect(() => {
     const abort = new AbortController()
+    const identity = captureChatIdentity()
     setError(false)
     void api.get<T>(path, { signal: abort.signal, skipSessionContext: true }).then(result => {
-      if (!abort.signal.aborted) setData(result.data)
-    }).catch(() => { if (!abort.signal.aborted) setError(true) })
+      if (!abort.signal.aborted && isChatIdentityCurrent(identity)) setData(result.data)
+    }).catch(() => { if (!abort.signal.aborted && isChatIdentityCurrent(identity)) setError(true) })
     return () => abort.abort()
-  }, [path, revision])
+  }, [path, userId, activeWorkspaceId, revision])
   useEffect(() => { window.addEventListener('focus', refresh); return () => window.removeEventListener('focus', refresh) }, [refresh])
   return { data, error, refresh }
 }
@@ -34,7 +43,7 @@ export function AccountWhatsAppPanel() {
   // Only an explicitly opened pairing flow refreshes while waiting for the scan.
   useEffect(() => {
     if (!pairing || phone?.paired) return
-    const timer = window.setInterval(refresh, 3000)
+    const timer = window.setInterval(() => { if (!document.hidden) refresh() }, 3000)
     return () => window.clearInterval(timer)
   }, [pairing, phone?.paired, refresh])
   useEffect(() => {

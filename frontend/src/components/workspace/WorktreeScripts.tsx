@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { ExternalLink, Loader2, Play, RefreshCw, Settings2, Square, Terminal, Trash2, Wrench, X } from 'lucide-react'
 import {
   WORKTREE_JOBS_CHANGED_EVENT,
@@ -107,21 +107,33 @@ export function WorktreeScripts({
   const [selectedLogJob, setSelectedLogJob] = useState<string | undefined>(undefined)
   const [showExample, setShowExample] = useState(false)
 
+  const loadSeqRef = useRef(0)
+  const loadInFlightRef = useRef(false)
   const load = useCallback(async (showSpinner = false) => {
+    if (!showSpinner && loadInFlightRef.current) return
+    const seq = ++loadSeqRef.current
+    loadInFlightRef.current = true
     if (showSpinner) setLoadState('loading')
     try {
       const next = await workspaceGitApi.worktreeStatus(workspacePath, repo)
+      if (loadSeqRef.current !== seq) return
       setScripts(next)
       setLoadError('')
       setLoadState('ready')
     } catch (err) {
+      if (loadSeqRef.current !== seq) return
       setScripts(null)
       setLoadError(statusErrorMessage(err))
       setLoadState('error')
+    } finally {
+      if (loadSeqRef.current === seq) loadInFlightRef.current = false
     }
   }, [workspacePath, repo])
 
-  useEffect(() => { void load(true) }, [load])
+  useEffect(() => {
+    void load(true)
+    return () => { loadSeqRef.current += 1; loadInFlightRef.current = false }
+  }, [load])
   useEffect(() => {
     const onJobsChanged = () => { void load(false) }
     window.addEventListener(WORKTREE_JOBS_CHANGED_EVENT, onJobsChanged)
@@ -134,7 +146,7 @@ export function WorktreeScripts({
 
   useEffect(() => {
     if (!running.length) return
-    const timer = window.setInterval(() => { void load(false) }, 3000)
+    const timer = window.setInterval(() => { if (!document.hidden) void load(false) }, 3000)
     return () => window.clearInterval(timer)
   }, [running.length, load])
 

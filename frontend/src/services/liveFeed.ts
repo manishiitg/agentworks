@@ -31,6 +31,23 @@ const SLOW_RETRY_MS = 60_000
 const SILENCE_WATCHDOG_MS = 45_000
 const WATCHDOG_CHECK_MS = 5_000
 
+function tokenSubject(token: string | null | undefined): string | null {
+  if (!token) return null
+  const parts = token.split('.')
+  if (parts.length !== 3 || !parts[1]) return null
+  try {
+    const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/')
+    const padded = base64 + '='.repeat((4 - (base64.length % 4)) % 4)
+    const payload = JSON.parse(atob(padded)) as { sub?: unknown; user_id?: unknown; username?: unknown }
+    for (const candidate of [payload.sub, payload.user_id, payload.username]) {
+      if (typeof candidate === 'string' && candidate) return candidate
+    }
+  } catch {
+    return null
+  }
+  return null
+}
+
 function jitteredDelayMs(baseMs: number): number {
   return Math.max(100, Math.round(baseMs * (0.75 + Math.random() * 0.5)))
 }
@@ -62,6 +79,7 @@ class LiveFeed {
   private retryTimer: ReturnType<typeof setTimeout> | null = null
   // Set to the rejected token value on HTTP 401/403 so we stop hammering until auth changes.
   private authBlockedToken: string | null | undefined = undefined
+  private activeTokenSubject: string | null = null
   private networkListenersBound = false
 
   private readonly onOnline = () => {
@@ -133,6 +151,7 @@ class LiveFeed {
 
   reset(options?: { reopen?: boolean }) {
     this.authBlockedToken = undefined
+    this.activeTokenSubject = null
     this.everConnected = false
     this.connectionKey = ''
     if (this.retryTimer) clearTimeout(this.retryTimer)
@@ -154,8 +173,17 @@ class LiveFeed {
       this.reset({ reopen: false })
       return
     }
-    // Silent same-user token renewal keeps the existing live stream open.
-    if (this.source && this.authBlockedToken === undefined) return
+    const nextSubject = tokenSubject(token)
+    if (this.source && this.authBlockedToken === undefined) {
+      // Direct account-to-account JWT switch without an intervening logout must reopen under the new user.
+      if (this.activeTokenSubject && nextSubject && this.activeTokenSubject !== nextSubject) {
+        this.reset({ reopen: true })
+        return
+      }
+      if (nextSubject) this.activeTokenSubject = nextSubject
+      // Silent same-user token renewal keeps the existing live stream open.
+      return
+    }
     if (this.authBlockedToken !== undefined && this.authBlockedToken === token) return
     this.authBlockedToken = undefined
     if (this.listeners.size > 0) {
@@ -201,6 +229,7 @@ class LiveFeed {
     if (this.status !== 'offline' || !this.everConnected) this.setStatus('connecting')
     const source = new AbortController()
     this.source = source
+    this.activeTokenSubject = tokenSubject(token)
     let watchdogAborted = false
     let authRejected = false
     let watchdog: ReturnType<typeof setInterval> | null = null
@@ -212,7 +241,8 @@ class LiveFeed {
         signal: source.signal,
       })
       const renewed = response.headers?.get?.('x-renewed-token')
-      if (renewed && token && token === getAuthToken()) {
+      // Only the primary feed may renew this window's auth token; proxied remote servers never overwrite it.
+      if (this.followsRemoteProjects && renewed && token && token === getAuthToken()) {
         setAuthToken(renewed)
       }
       if (response.status === 401 || response.status === 403) {

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { Cloud, CloudOff, ExternalLink, History, PanelLeft, RefreshCw, RotateCcw, Save, Settings2, ShieldCheck } from 'lucide-react'
 import {
   gitActionError,
@@ -109,22 +109,27 @@ export function VersionHistoryPanel({
   const files = repo.files
   const currentFile = files.find(item => item.path === selectedFile) ?? files[0]
 
+  const historySeqRef = useRef(0)
   const loadHistory = useCallback(async () => {
+    const seq = ++historySeqRef.current
     setCommitsLoading(true)
     try {
       const list = await workspaceGitApi.log(workspacePath, repo.root)
+      if (historySeqRef.current !== seq) return
       setCommits(list)
       setSelectedCommitHash(prev => (prev && list.some(c => c.hash === prev) ? prev : list[0]?.hash || ''))
     } catch (cause) {
+      if (historySeqRef.current !== seq) return
       setError(gitActionError(cause))
     } finally {
-      setCommitsLoading(false)
+      if (historySeqRef.current === seq) setCommitsLoading(false)
     }
   }, [workspacePath, repo.root])
 
   useEffect(() => {
     if (tab !== 'history') return
     void loadHistory()
+    return () => { historySeqRef.current += 1 }
   }, [tab, loadHistory, revision])
 
   useEffect(() => {

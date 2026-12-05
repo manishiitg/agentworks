@@ -9,7 +9,7 @@ import { admissionWindowHeaders } from '../utils/chatDeliveryTelemetry'
 console.log('Cache bust: 2026-02-08-150000');
 import { folderConnection, remoteProjectConnection, remoteRequestConnection } from '../utils/remoteSessions'
 import axios from 'axios'
-import { assertChatIdentityCurrent, captureChatIdentity } from '../utils/chatIdentity'
+import { assertChatIdentityCurrent, captureChatIdentity, onChatIdentityInvalidate } from '../utils/chatIdentity'
 import { createRequestCoalescer } from './requestCoalescer'
 import type { AxiosInstance, InternalAxiosRequestConfig } from 'axios'
 
@@ -396,13 +396,18 @@ export function workflowManifestKey(workspacePath: string): string {
 }
 
 export function invalidateDedupedGet(key: string): void {
-  dedupedGetRequests.delete(key)
+  const suffix = `\x00${key}`
+  for (const existingKey of Array.from(dedupedGetRequests.keys())) {
+    if (existingKey === key || existingKey.endsWith(suffix)) dedupedGetRequests.delete(existingKey)
+  }
 }
 
 /** Drops every shared GET whose key starts with prefix (after a write). */
 export function invalidateDedupedGetPrefix(prefix: string): void {
   for (const key of Array.from(dedupedGetRequests.keys())) {
-    if (key.startsWith(prefix)) dedupedGetRequests.delete(key)
+    const sep = key.indexOf('\x00')
+    const raw = sep >= 0 ? key.slice(sep + 1) : key
+    if (raw.startsWith(prefix)) dedupedGetRequests.delete(key)
   }
 }
 
@@ -412,8 +417,9 @@ export function invalidateDedupedGetPrefix(prefix: string): void {
  * load together on page open do not each hit the server.
  */
 export function dedupedGet<T>(key: string, request: () => Promise<T>): Promise<T> {
+  const scopedKey = `${captureChatIdentity()}\x00${key}`
   const now = Date.now()
-  const existing = dedupedGetRequests.get(key)
+  const existing = dedupedGetRequests.get(scopedKey)
   if (existing && (existing.expiresAt === 0 || existing.expiresAt > now)) {
     return existing.promise as Promise<T>
   }
@@ -425,24 +431,24 @@ export function dedupedGet<T>(key: string, request: () => Promise<T>): Promise<T
       return result
     })
     .finally(() => {
-      const current = dedupedGetRequests.get(key)
+      const current = dedupedGetRequests.get(scopedKey)
       if (!current || current.promise !== promise) return
 
       if (!succeeded) {
-        dedupedGetRequests.delete(key)
+        dedupedGetRequests.delete(scopedKey)
         return
       }
 
       current.expiresAt = Date.now() + DEDUPED_GET_REUSE_MS
       window.setTimeout(() => {
-        const latest = dedupedGetRequests.get(key)
+        const latest = dedupedGetRequests.get(scopedKey)
         if (latest?.promise === promise && latest.expiresAt <= Date.now()) {
-          dedupedGetRequests.delete(key)
+          dedupedGetRequests.delete(scopedKey)
         }
       }, DEDUPED_GET_REUSE_MS + 50)
     })
 
-  dedupedGetRequests.set(key, { promise, expiresAt: 0 })
+  dedupedGetRequests.set(scopedKey, { promise, expiresAt: 0 })
   return promise
 }
 
@@ -625,9 +631,9 @@ function redirectOnGatewayAuthenticationRequired(error: unknown): boolean {
 api.interceptors.response.use(
   (response) => {
     recordResponseTiming(response.config as TimedRequestConfig, response.status, response.data)
-    // The server renews a sign-in that is in use; keep the one it sends.
+    // The server renews a sign-in that is in use; keep the one it sends (never from a proxied remote server).
     const renewed = response.headers?.['x-renewed-token']
-    if (typeof renewed === 'string' && renewed && response.config.headers?.Authorization === `Bearer ${getAuthToken()}`) {
+    if (typeof renewed === 'string' && renewed && !response.config.connection && response.config.headers?.Authorization === `Bearer ${getAuthToken()}`) {
       setAuthToken(renewed)
     }
     return response
@@ -770,6 +776,12 @@ export interface ChatCompactionSummary {
 
 // One in-flight chat-context read per chat, shared by everyone asking while it is on its way.
 const chatContextReads = new Map<string, Promise<ChatContextView>>()
+
+onChatIdentityInvalidate(() => {
+  dedupedGetRequests.clear()
+  runtimeTerminalDiagnosticsUnavailable = false
+  chatContextReads.clear()
+})
 
 export const agentApi = {
   // Observer APIs removed - no longer needed

@@ -316,16 +316,18 @@ export function TeamCatchUpModal({
   useEffect(() => {
     clearPoll()
     if (runStatus !== 'reading' && runStatus !== 'writing' && askStatus !== 'writing') return
+    let active = true
     let inFlight = false
+    const abort = new AbortController()
     pollRef.current = window.setInterval(() => {
-      if (document.hidden || inFlight) return
+      if (document.hidden || inFlight || !active) return
       inFlight = true
-      void teamCatchUpGet(target, true)
-        .then(applyView)
+      void teamCatchUpGet(target, true, abort.signal)
+        .then(data => { if (active && !abort.signal.aborted) applyView(data) })
         .catch(() => { /* keep polling until user closes or cancels */ })
         .finally(() => { inFlight = false })
     }, 2000)
-    return clearPoll
+    return () => { active = false; abort.abort(); clearPoll() }
   }, [applyView, askStatus, clearPoll, runStatus, target])
 
   const roster = useMemo(() => {

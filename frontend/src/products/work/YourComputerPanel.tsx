@@ -42,8 +42,22 @@ export const crewCloudMode = () => hasDesktopConnections()
 
 export type CloudState = CrewCloudState
 export type { CrewAccessLine, CrewAsk }
+import { captureChatIdentity, getAccountScopedStorageKey, isChatIdentityCurrent, onChatIdentityInvalidate, readPersistedChatOwner } from '../../utils/chatIdentity'
+
 type PlaceEntry = { place?: CloudState; chatOnly?: boolean; chatOnlyLine?: string; projectUser?: boolean; shared?: number; asking?: CrewAsk[]; listeners: Set<(place?: CloudState) => void>; timer?: number; abort?: AbortController; load?: () => void }
 const placeCache = new Map<string, PlaceEntry>()
+
+function placeCacheKey(projectId: string, identity = captureChatIdentity()): string {
+  return `${identity}:${projectId}`
+}
+
+onChatIdentityInvalidate(() => {
+  for (const entry of placeCache.values()) {
+    if (entry.timer !== undefined) window.clearInterval(entry.timer)
+    entry.abort?.abort()
+  }
+  placeCache.clear()
+})
 
 function isSyncRefusalError(cause: unknown): boolean {
   const status = (cause as { response?: { status?: number }; status?: number } | null | undefined)?.response?.status
@@ -52,16 +66,20 @@ function isSyncRefusalError(cause: unknown): boolean {
 }
 
 function watchCrewPlace(projectId: string, listener: (place?: CloudState) => void) {
-  let entry = placeCache.get(projectId)
+  const identity = captureChatIdentity()
+  const key = placeCacheKey(projectId, identity)
+  let entry = placeCache.get(key)
   if (!entry) {
     const created: PlaceEntry = { listeners: new Set() }
     entry = created
-    placeCache.set(projectId, created)
+    placeCache.set(key, created)
     const load = () => {
+      if (!isChatIdentityCurrent(identity)) return
       created.abort?.abort()
       created.abort = new AbortController()
       void api.get<{ place?: CloudState; chat_only?: boolean; chat_only_line?: string; project_user?: boolean; shared_agents?: number; asking?: CrewAsk[] }>(`/api/crew-sync/${encodeURIComponent(projectId)}`, { signal: created.abort.signal, skipSessionContext: true })
         .then(({ data }) => {
+          if (!isChatIdentityCurrent(identity)) return
           const shared = data.shared_agents || 0
           const asking = data.asking || []
           const chatOnly = data.chat_only === true
@@ -85,7 +103,7 @@ function watchCrewPlace(projectId: string, listener: (place?: CloudState) => voi
     }
     created.load = load
     load()
-    created.timer = window.setInterval(load, 5000)
+    created.timer = window.setInterval(() => { if (!document.hidden) load() }, 5000)
   }
   entry.listeners.add(listener)
   listener(entry.place)
@@ -93,13 +111,14 @@ function watchCrewPlace(projectId: string, listener: (place?: CloudState) => voi
   return () => {
     watched.listeners.delete(listener)
     if (watched.listeners.size > 0) return
-    window.clearInterval(watched.timer); watched.abort?.abort()
-    placeCache.delete(projectId)
+    if (watched.timer !== undefined) window.clearInterval(watched.timer)
+    watched.abort?.abort()
+    if (placeCache.get(key) === watched) placeCache.delete(key)
   }
 }
 
 /** Reads a Crew's place again at once, after an action changed it (Reach on/off), so every panel agrees. */
-export function refreshCrewPlace(projectId: string) { placeCache.get(projectId)?.load?.() }
+export function refreshCrewPlace(projectId: string) { placeCache.get(placeCacheKey(projectId))?.load?.() }
 
 /** Where the Crew lives, as the server reports it (crew-sync status "place"); the page only shows it. */
 export function useYourComputerSummary(enabled: boolean, projectId?: string): CloudState | undefined {
@@ -118,7 +137,7 @@ export function useCrewChatOnlyLine(projectId?: string): string | undefined {
   useEffect(() => {
     setLine(undefined)
     if (!projectId) return
-    return watchCrewPlace(projectId, () => setLine(placeCache.get(projectId)?.chatOnlyLine))
+    return watchCrewPlace(projectId, () => setLine(placeCache.get(placeCacheKey(projectId))?.chatOnlyLine))
   }, [projectId])
   return line
 }
@@ -129,7 +148,7 @@ export function useCrewChatOnly(projectId?: string): boolean {
   useEffect(() => {
     setChatOnly(false)
     if (!projectId) return
-    return watchCrewPlace(projectId, () => setChatOnly(placeCache.get(projectId)?.chatOnly === true))
+    return watchCrewPlace(projectId, () => setChatOnly(placeCache.get(placeCacheKey(projectId))?.chatOnly === true))
   }, [projectId])
   return chatOnly
 }
@@ -141,7 +160,7 @@ export function useCrewProjectUser(projectId?: string): boolean {
   useEffect(() => {
     setProjectUser(false)
     if (!projectId) return
-    return watchCrewPlace(projectId, () => setProjectUser(placeCache.get(projectId)?.projectUser === true))
+    return watchCrewPlace(projectId, () => setProjectUser(placeCache.get(placeCacheKey(projectId))?.projectUser === true))
   }, [projectId])
   return projectUser
 }
@@ -150,8 +169,9 @@ export function useCrewProjectUser(projectId?: string): boolean {
 export function useCrewAsking(projectId?: string): CrewAsk[] {
   const [asking, setAsking] = useState<CrewAsk[]>([])
   useEffect(() => {
+    setAsking([])
     if (!projectId) return
-    return watchCrewPlace(projectId, () => setAsking(placeCache.get(projectId)?.asking || []))
+    return watchCrewPlace(projectId, () => setAsking(placeCache.get(placeCacheKey(projectId))?.asking || []))
   }, [projectId])
   return asking
 }
@@ -198,12 +218,21 @@ function CrewAccessPage({ projectId, sessionId, workspacePath, onFullScreen, onB
   const team = useTeamTab(projectId).view?.team
     // The last Online tab is remembered per Crew in this browser (owner, 5 Nov); Team is its own page, opened from its
   // menu row or by an agent asking for its sharing, so it is never the remembered tab.
-  const tabKey = `agentworks:crew-access-tab:${projectId}`
-  const [section, setSectionState] = useState<CrewAccessSection>(() => {
+  const legacyTabKey = `agentworks:crew-access-tab:${projectId}`
+  const tabKey = getAccountScopedStorageKey(legacyTabKey)
+  const readSavedSection = (): CrewAccessSection => {
     if (hasPendingCrewAccess(projectId)) return pendingCrewAccessSection(projectId)
-    try { const saved = window.localStorage.getItem(tabKey); if (saved === 'mac' || saved === 'dashboards' || saved === 'artifacts') return crewAccessDestination(saved) } catch { /* storage unavailable */ }
+    try {
+      const saved = window.localStorage.getItem(tabKey)
+        ?? (readPersistedChatOwner() === null ? window.localStorage.getItem(legacyTabKey) : null)
+      if (saved === 'mac' || saved === 'dashboards' || saved === 'artifacts') return crewAccessDestination(saved)
+    } catch { /* storage unavailable */ }
     return 'mac'
-  })
+  }
+  const [section, setSectionState] = useState<CrewAccessSection>(readSavedSection)
+  useEffect(() => {
+    setSectionState(readSavedSection())
+  }, [projectId, tabKey]) // eslint-disable-line react-hooks/exhaustive-deps
   const setSection = (next: CrewAccessSection) => { next = crewAccessDestination(next); setSectionState(next); if (next !== 'team' && next !== 'artifacts' && next !== 'tasks') try { window.localStorage.setItem(tabKey, next) } catch { /* storage unavailable */ } }
   useEffect(() => {
     const openTeam = (event: Event) => { const detail = (event as CustomEvent<{ projectId: string; section?: CrewAccessSection }>).detail; if (detail?.projectId === projectId) setSection(detail.section || 'team') }
@@ -220,18 +249,23 @@ function CrewAccessPage({ projectId, sessionId, workspacePath, onFullScreen, onB
   // Show the phone sign-in QR directly when Remote Control is on (#5764); Hide QR unmounts and revokes the code.
   const [open, setOpen] = useState<'' | 'code'>('code')
   useEffect(() => {
+    setStatus(null)
     const abort = new AbortController()
+    const identity = captureChatIdentity()
     let timer: number | undefined
-    const load = () => void api.get<SyncStatus>(`/api/crew-sync/${encodeURIComponent(projectId)}`, { signal: abort.signal, skipSessionContext: true })
-      .then(({ data }) => { if (!abort.signal.aborted) setStatus(data) })
-      .catch((cause) => {
-        if (isSyncRefusalError(cause) && timer !== undefined) {
-          window.clearInterval(timer)
-          timer = undefined
-        }
-      })
+    const load = () => {
+      if (!isChatIdentityCurrent(identity)) return
+      void api.get<SyncStatus>(`/api/crew-sync/${encodeURIComponent(projectId)}`, { signal: abort.signal, skipSessionContext: true })
+        .then(({ data }) => { if (!abort.signal.aborted && isChatIdentityCurrent(identity)) setStatus(data) })
+        .catch((cause) => {
+          if (isSyncRefusalError(cause) && timer !== undefined) {
+            window.clearInterval(timer)
+            timer = undefined
+          }
+        })
+    }
     load()
-    timer = window.setInterval(load, 5000)
+    timer = window.setInterval(() => { if (!document.hidden) load() }, 5000)
     window.addEventListener('agentworks:team-updated', load)
     return () => { if (timer !== undefined) window.clearInterval(timer); window.removeEventListener('agentworks:team-updated', load); abort.abort() }
   }, [projectId, reload])

@@ -929,6 +929,9 @@ const ChatAreaInner = forwardRef((props: ChatAreaProps, ref: ForwardedRef<ChatAr
   // without a settled record (crash, restart) must not lock the chat again on
   // every reload; the server's "no longer open" answer also releases it.
   const [closedCodingAgentQuestions, setClosedCodingAgentQuestions] = useState<ReadonlySet<string>>(() => new Set())
+  useEffect(() => {
+    setClosedCodingAgentQuestions(new Set())
+  }, [activeSessionId])
   // The tab's own flag: with two live chats of one project (PLAT-571) the
   // global isStreaming can belong to the other chat.
   const activeTabIsStreaming = !!activeTab?.isStreaming
@@ -1145,6 +1148,9 @@ const ChatAreaInner = forwardRef((props: ChatAreaProps, ref: ForwardedRef<ChatAr
   const activeTabBusy = activeTabStreaming || !!activeTab?.hasRunningBgAgents
   // The one-time phone notification nudge waits for a message the person sent here.
   const [sentHere, setSentHere] = useState(false)
+  useEffect(() => {
+    setSentHere(false)
+  }, [targetTabId, activeSessionId])
   // Resume give-up TIMER only. A resume that never produces a terminal/content may
   // eventually fall to 'landing'; resumeGaveUp flips true after RESUME_SETTLE_MS so
   // a genuinely-dead resume isn't stuck on a spinner forever. This is purely a
@@ -2126,6 +2132,7 @@ const ChatAreaInner = forwardRef((props: ChatAreaProps, ref: ForwardedRef<ChatAr
                 title: activeSession.query || 'Active Chat',
                 source: 'auto-restore',
               })
+              if (!isChatIdentityCurrent(identity)) return
               restoredSessionIds.add(activeSession.session_id)
               if (index === 0) {
                 switchTab(tabId)
@@ -2157,6 +2164,7 @@ const ChatAreaInner = forwardRef((props: ChatAreaProps, ref: ForwardedRef<ChatAr
         let nextHydration = 0
         const hydrateWorker = async () => {
           while (nextHydration < hydrationQueue.length) {
+            if (!isChatIdentityCurrent(identity)) return
             const tab = hydrationQueue[nextHydration++]
             try {
               await restoreSession(tab.sessionId!, {
@@ -2169,7 +2177,9 @@ const ChatAreaInner = forwardRef((props: ChatAreaProps, ref: ForwardedRef<ChatAr
             }
           }
         }
-        await Promise.all([hydrateWorker(), hydrateWorker(), hydrateWorker()])
+        if (isChatIdentityCurrent(identity)) {
+          await Promise.all([hydrateWorker(), hydrateWorker(), hydrateWorker()])
+        }
       } catch (error) {
         console.error('[SessionRestore] page-load restore failed:', error)
       } finally {
@@ -2178,7 +2188,7 @@ const ChatAreaInner = forwardRef((props: ChatAreaProps, ref: ForwardedRef<ChatAr
     }
 
     restoreAll()
-  }, [tabId, getActiveSessions, switchTab, selectedModeCategory])
+  }, [isInactive, tabId, getActiveSessions, switchTab, selectedModeCategory])
 
   // Only poll tabs that have their session ID in the backend's active sessions list
   // Backend determines activity based on event activity (10 min timeout)
@@ -2344,13 +2354,10 @@ const ChatAreaInner = forwardRef((props: ChatAreaProps, ref: ForwardedRef<ChatAr
   // The visible surface releases only its own stream on unmount. Account/tab
   // teardown remains store-owned; background recovery is not cancelled here.
 
-  const stopStreamingInFlightRef = useRef(false)
+  const stopStreamingInFlightRef = useRef<Set<string>>(new Set())
 
   const stopStreaming = useCallback(async () => {
     const identity = captureChatIdentity()
-    if (stopStreamingInFlightRef.current) return
-    stopStreamingInFlightRef.current = true
-
     const chatStore = useChatStore.getState()
 
     // DO NOT stop polling - let backend determine activity based on events
@@ -2363,9 +2370,10 @@ const ChatAreaInner = forwardRef((props: ChatAreaProps, ref: ForwardedRef<ChatAr
     const sessionIdToStop = activeTab?.sessionId
     if (!sessionIdToStop) {
       logger.warn('ChatArea', 'No session ID available for active tab')
-      stopStreamingInFlightRef.current = false
       return
     }
+    if (stopStreamingInFlightRef.current.has(sessionIdToStop)) return
+    stopStreamingInFlightRef.current.add(sessionIdToStop)
 
     let cancelled = false
     try {
@@ -2383,7 +2391,7 @@ const ChatAreaInner = forwardRef((props: ChatAreaProps, ref: ForwardedRef<ChatAr
         chatStore.setTabStreaming(activeTab.tabId, false)
         chatStore.setTabCompleted(activeTab.tabId, true)
       }
-      stopStreamingInFlightRef.current = false
+      stopStreamingInFlightRef.current.delete(sessionIdToStop)
     }
 
     // Deprecated: setLastEventCount removed
@@ -3189,13 +3197,17 @@ const ChatAreaInner = forwardRef((props: ChatAreaProps, ref: ForwardedRef<ChatAr
         try { return await previewRewind(editConversationKey, eventId) } catch (cause) { throw rewindError(cause, 'This message cannot be edited right now.') }
       },
       resend: async ({ eventId, sequence, text, revertFiles }) => {
+        const identity = captureChatIdentity()
         if (revertFiles) {
           try { await revertFileChanges(fileChangesAfter(transcriptEvents, sequence)) } catch (cause) { throw rewindError(cause, 'Couldn\'t put the files back. Nothing else was changed.') }
         }
+        if (!isChatIdentityCurrent(identity)) return
         try { await rewindChat(editConversationKey, eventId) } catch (cause) { throw rewindError(cause, 'Couldn\'t go back. Nothing was changed.') }
+        if (!isChatIdentityCurrent(identity)) return
         // Trim the chat in place rather than clearing and reloading it, so the
         // earlier messages stay on screen while the new text goes out.
         const chatStore = useChatStore.getState()
+        if (tabId && chatStore.getTab(tabId)?.sessionId !== editSessionId) return
         const kept = eventsBefore(chatStore.tabEvents[editSessionId] ?? [], eventId)
         if (kept) {
           chatStore.setTabEvents(editSessionId, kept)
@@ -3203,6 +3215,7 @@ const ChatAreaInner = forwardRef((props: ChatAreaProps, ref: ForwardedRef<ChatAr
           chatStore.clearTabEvents(editSessionId)
           try { await hydrateTabEvents(editSessionId, { workspacePath: editWorkspace }) } catch { /* The next poll fills the chat. */ }
         }
+        if (!isChatIdentityCurrent(identity) || (tabId && useChatStore.getState().getTab(tabId)?.sessionId !== editSessionId)) return
         await submitQueryWithQuery(text, undefined, { sourceTabId: tabId })
       },
       putInComposer: text => {
@@ -3765,10 +3778,11 @@ const ChatAreaInner = forwardRef((props: ChatAreaProps, ref: ForwardedRef<ChatAr
       {sentHere && !hideInput && !observingOwnerTab && <NotifyNudge agentName={activeTab?.name || 'the agent'} />}
       {!hideInput && !observingOwnerTab && activeSessionId && <ChatAgentsStrip sessionId={activeSessionId} tabId={activeTab?.tabId} helpers={chatHelpers} turnStartedAt={activeTabIsStreaming ? lastUserMessageAt : undefined} />}
       {!hideInput && !observingOwnerTab && activeSessionId && activeTab?.tabId && (
-        <ComposerReviewChip tabId={activeTab.tabId} sessionId={activeSessionId} workspacePath={activeTabProfileWorkspace || activeWorkflowPreset?.selectedFolder?.filepath || ''} canSend={!activeTab.metadata?.isViewOnly && !isReadOnlyRunView} />
+        <ComposerReviewChip key={`${activeTab.tabId}:${activeSessionId}`} tabId={activeTab.tabId} sessionId={activeSessionId} workspacePath={activeTabProfileWorkspace || activeWorkflowPreset?.selectedFolder?.filepath || ''} canSend={!activeTab.metadata?.isViewOnly && !isReadOnlyRunView} />
       )}
       {!hideInput && !observingOwnerTab && activeTab?.metadata?.agentProfileId === 'work' && activeTab?.metadata?.agentProfileProjectId && (
         <OwnChatOverlapBanner
+          key={`${activeTab.metadata.agentProfileProjectId}:${activeTab.metadata.agentProfileConversationKey || activeSessionId || ''}`}
           projectId={activeTab.metadata.agentProfileProjectId}
           chatKey={activeTab.metadata.agentProfileConversationKey || activeSessionId || undefined}
           isDefault={activeTab.metadata.agentProfileIsDefaultAgent === true}

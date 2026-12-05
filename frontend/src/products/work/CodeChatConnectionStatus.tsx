@@ -6,9 +6,11 @@ import { laptopSettingsEndpoint } from '../../components/workspace/laptopAccess'
 import { useChatStore } from '../../stores/useChatStore'
 import { desktopRequest } from '../../services/desktopConnections'
 import { remoteProjectConnection } from '../../utils/remoteSessions'
+import { onChatIdentityInvalidate } from '../../utils/chatIdentity'
 
 // Server projects this app already asked to link Downloads for, once per run of the app.
 const downloadsAsked = new Set<string>()
+onChatIdentityInvalidate(() => { downloadsAsked.clear() })
 
 export function CodeChatConnectionStatus({ sessionId }: { sessionId: string }) {
   const { project, profile } = useChatStore(useShallow(state => {

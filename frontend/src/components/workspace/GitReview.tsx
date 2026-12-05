@@ -70,6 +70,7 @@ export function GitReview({ workspacePath, sessionId, tabId, repos, recentRepos,
   const checkoutLabel = (item: GitRepo) => `${repoName(item.root)} · ${item.branch}${item.worktree && item.repository ? ` · worktree of ${item.repository}` : ''}`
   const recentRepo = recentRepos.map(root => repos.find(item => item.root === root)).find(item => item !== undefined)
   const repo = repos.find(item => item.root === repoRoot) ?? recentRepo ?? repos[0]
+  const activeRepoRoot = repo?.root ?? ''
 
   const batch = useDiffReviewBatchStore(selectDiffReviewBatch(diffReviewBatchKey(tabId, sessionId)))
   const commentCountByFile = useMemo(() => {
@@ -81,7 +82,7 @@ export function GitReview({ workspacePath, sessionId, tabId, repos, recentRepos,
   }, [batch.comments])
 
   useEffect(() => {
-    if (scope !== 'branch') return
+    if (scope !== 'branch' || !repo) return
     let live = true
     setCompare(null); setError('')
     void workspaceGitApi.branchCompare(workspacePath, repo.root, base)
@@ -91,7 +92,7 @@ export function GitReview({ workspacePath, sessionId, tabId, repos, recentRepos,
       .then(list => { if (live) setBranches(list.filter(item => !item.current).map(item => item.name)) })
       .catch(() => { if (live) setBranches([]) })
     return () => { live = false }
-  }, [scope, workspacePath, repo.root, base, revision])
+  }, [scope, workspacePath, activeRepoRoot, base, revision])
 
   const visibleRepos = repoRoot === null ? repos : repos.filter(item => item.root === repoRoot)
   const [hideTests, setHideTests] = useHideTests()
@@ -122,7 +123,9 @@ export function GitReview({ workspacePath, sessionId, tabId, repos, recentRepos,
   ) : undefined
   const allRows: Row[] = scope === 'uncommitted'
     ? visibleRepos.flatMap(item => item.files.map(file => ({ repo: item.root, path: file.path, label: file.path.endsWith('/') ? 'New folder' : uncommittedLabel[file.status] ?? '' })))
-    : (compare?.files ?? []).map(file => ({ repo: repo.root, path: file.path, label: file.status === 'added' ? 'Added' : file.status === 'deleted' ? 'Deleted' : '', added: file.added, removed: file.removed, binary: file.binary }))
+    : repo
+      ? (compare?.files ?? []).map(file => ({ repo: repo.root, path: file.path, label: file.status === 'added' ? 'Added' : file.status === 'deleted' ? 'Deleted' : '', added: file.added, removed: file.removed, binary: file.binary }))
+      : []
   const testRowCount = allRows.filter(row => isTestPath(row.path)).length
   const rows = hideTests ? allRows.filter(row => !isTestPath(row.path)) : allRows
   const hiddenTests = allRows.length - rows.length
@@ -219,7 +222,7 @@ export function GitReview({ workspacePath, sessionId, tabId, repos, recentRepos,
           {checkoutOptions(item => `repo:${item.root}`)}
         </select>
       )}
-      {scope === 'branch' && <>
+      {scope === 'branch' && repo && <>
         <select aria-label="Worktree" title={checkoutLabel(repo)} value={repo.root} className="max-w-52 rounded border border-border bg-background px-1.5 py-0.5 text-xs text-foreground" onChange={event => { setRepoRoot(event.target.value); setBase(''); setSelected(null) }}>
           {checkoutOptions(item => item.root)}
         </select>
@@ -290,7 +293,7 @@ export function GitReview({ workspacePath, sessionId, tabId, repos, recentRepos,
       <div className="flex min-h-0 flex-1 flex-col overflow-hidden md:flex-row">
         {railOpen && (
           <aside aria-label="Changed files" data-testid="changes-file-rail" className="max-h-44 shrink-0 overflow-auto border-b border-border bg-muted/20 p-1.5 md:max-h-none md:w-56 md:border-b-0 md:border-r">
-            {(scope === 'uncommitted' ? visibleRepos.map(item => item.root) : [repo.root]).map(root => {
+            {(scope === 'uncommitted' ? visibleRepos.map(item => item.root) : repo ? [repo.root] : []).map(root => {
               const items = rows.filter(row => row.repo === root)
               if (!items.length) return null
               const branch = repos.find(item => item.root === root)?.branch

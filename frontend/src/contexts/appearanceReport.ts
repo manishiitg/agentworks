@@ -3,6 +3,7 @@ import api from '../services/api'
 import { shownMode, shownTheme, useAppearanceStore, type AppearanceBackgroundStatus } from '../stores/useAppearanceStore'
 import type { DroppedCSS } from './appearanceCss'
 import { APPEARANCE_PREVIEW_PATH } from '../components/appearance/previewPath'
+import { onChatIdentityInvalidate } from '../utils/chatIdentity'
 
 /** What this browser actually did with a theme, stored by the server for the agent
  * that wrote it (#3085): dropped CSS, how many elements each theme hook matched,
@@ -21,6 +22,7 @@ const REPORT_DELAY_MS = 2000
 const MAX_HOOKS = 200
 const MAX_REPORT_BYTES = 31 * 1024
 let lastSent = ''
+onChatIdentityInvalidate(() => { lastSent = '' })
 
 /** One count per hook selector the server's guide names; run once per report. */
 export function countHooks(hooks: string[] | undefined): Record<string, number> {

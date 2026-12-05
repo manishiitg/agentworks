@@ -174,4 +174,53 @@ describe('liveFeed SSE client (#4732)', () => {
     expect(feed2).not.toBe(feed1)
     feed2.reset({ reopen: false })
   })
+
+  it('ignores X-Renewed-Token from proxied connectionLiveFeed responses (#5774)', async () => {
+    const remoteStream = createStreamResponse({ 'X-Renewed-Token': 'remote-token-should-not-stick' })
+    vi.spyOn(globalThis, 'fetch').mockResolvedValue(remoteStream.response)
+    const feed = connectionLiveFeed('/api/connections/remote-b')
+    const unsub = feed.subscribe(['sessions'], null, () => {})
+    try {
+      await vi.advanceTimersByTimeAsync(0)
+      expect(getAuthToken()).toBe('tok-1')
+    } finally {
+      unsub()
+      remoteStream.close()
+    }
+  })
+
+  it('reopens primary liveFeed on direct JWT account-to-account token switch (#5774)', async () => {
+    const makeJwt = (sub: string) => {
+      const header = btoa(JSON.stringify({ alg: 'HS256', typ: 'JWT' })).replace(/=+$/, '')
+      const payload = btoa(JSON.stringify({ sub })).replace(/=+$/, '')
+      return `${header}.${payload}.sig`
+    }
+    const jwtA = makeJwt('user-a')
+    const jwtB = makeJwt('user-b')
+    setAuthToken(jwtA)
+    const s1 = createStreamResponse()
+    const s2 = createStreamResponse()
+    const fetchSpy = vi.spyOn(globalThis, 'fetch')
+      .mockResolvedValueOnce(s1.response)
+      .mockResolvedValueOnce(s2.response)
+    const unsub = liveFeed.subscribe(['sessions'], null, () => {})
+    try {
+      await vi.advanceTimersByTimeAsync(0)
+      expect(fetchSpy).toHaveBeenCalledTimes(1)
+
+      // Same subject renewal keeps the active stream open.
+      setAuthToken(makeJwt('user-a'))
+      await vi.advanceTimersByTimeAsync(0)
+      expect(fetchSpy).toHaveBeenCalledTimes(1)
+
+      // Different subject reopens the stream under the new user.
+      setAuthToken(jwtB)
+      await vi.advanceTimersByTimeAsync(0)
+      expect(fetchSpy).toHaveBeenCalledTimes(2)
+    } finally {
+      unsub()
+      s1.close()
+      s2.close()
+    }
+  })
 })

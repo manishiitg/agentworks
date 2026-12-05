@@ -66,13 +66,15 @@ import {
   type UnifiedNeedItem,
 } from '../../utils/mobileCompanion'
 
+import { getAccountScopedStorageKey } from '../../utils/chatIdentity'
+
 const APPROVAL_BUTTON_TEXT: Record<string, string> = { Allow: 'Approve', Deny: 'Decline' }
-const RECENT_SEEN_STORAGE_KEY = 'agentworks:mobile-recent-seen:v1'
+const RECENT_SEEN_STORAGE_BASE = 'agentworks:mobile-recent-seen:v1'
 const RECENT_SEEN_MAX_ENTRIES = 200
 
 function loadSeenFinishedMap(): Record<string, number> {
   try {
-    const raw = window.localStorage.getItem(RECENT_SEEN_STORAGE_KEY)
+    const raw = window.localStorage.getItem(getAccountScopedStorageKey(RECENT_SEEN_STORAGE_BASE))
     if (!raw) return {}
     const parsed = JSON.parse(raw) as unknown
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {}
@@ -91,7 +93,7 @@ function saveSeenFinishedMap(map: Record<string, number>) {
     const entries = Object.entries(map)
       .sort((a, b) => b[1] - a[1])
       .slice(0, RECENT_SEEN_MAX_ENTRIES)
-    window.localStorage.setItem(RECENT_SEEN_STORAGE_KEY, JSON.stringify(Object.fromEntries(entries)))
+    window.localStorage.setItem(getAccountScopedStorageKey(RECENT_SEEN_STORAGE_BASE), JSON.stringify(Object.fromEntries(entries)))
   } catch {
     /* ignore storage quota / private mode */
   }

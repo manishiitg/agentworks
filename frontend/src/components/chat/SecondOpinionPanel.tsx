@@ -5,6 +5,7 @@ import { useChatStore } from '../../stores/useChatStore'
 import { ACCOUNT_LISTED_PROVIDERS, useWorkModelSources } from '../../products/work/useWorkModelChoices'
 import { llmConfigService } from '../../services/llm-config-api'
 import { openWorkspaceSettings } from '../../utils/workspaceSettingsNavigation'
+import { captureChatIdentity, isChatIdentityCurrent, onChatIdentityInvalidate } from '../../utils/chatIdentity'
 import { TID } from '../../testids'
 import { PostReviewToGitHub, PostedReviewNote } from './PostReviewToGitHub'
 import {
@@ -52,6 +53,7 @@ function severityBadgeClass(severity: ReviewSeverity): string {
 type ListedModel = { model_id: string; model_name?: string }
 // Listed models per provider account, kept for the app session (or the listing in progress).
 const listedModelCache = new Map<string, ListedModel[] | Promise<ListedModel[]>>()
+onChatIdentityInvalidate(() => { listedModelCache.clear() })
 
 export const SecondOpinionPanel: React.FC<{
   tabId: string
@@ -92,23 +94,33 @@ export const SecondOpinionPanel: React.FC<{
     .join(',') : ''
   const accountProduct = meta?.agentProfileId || 'work'
   useEffect(() => {
+    setListedModels({})
+    setLoadingListed([])
+  }, [workspacePath, accountProduct])
+  useEffect(() => {
     if (!active || !listedAccounts) return
     let cancelled = false
+    const identity = captureChatIdentity()
     for (const entry of listedAccounts.split(',')) {
       const [provider, connectionId] = entry.split('|')
-      const key = `${entry}|${accountProduct}|${workspacePath}`
+      const key = `${identity}|${entry}|${accountProduct}|${workspacePath}`
       const known = listedModelCache.get(key)
-      if (known && !(known instanceof Promise)) { setListedModels(current => ({ ...current, [provider]: known })); continue }
+      if (known && !(known instanceof Promise)) {
+        setListedModels(current => ({ ...current, [provider]: known }))
+        setLoadingListed(current => current.filter(item => item !== provider))
+        continue
+      }
       setLoadingListed(current => current.includes(provider) ? current : [...current, provider])
       const load = known || llmConfigService.getProviderModels(provider, false, false, { connection_id: connectionId, workspace_path: workspacePath, product: accountProduct })
         .then(result => result.models || [])
       listedModelCache.set(key, load)
       void load.then(models => {
+        if (!isChatIdentityCurrent(identity)) return
         if (models.length) listedModelCache.set(key, models)
         else listedModelCache.delete(key)
         if (!cancelled && models.length) setListedModels(current => ({ ...current, [provider]: models }))
-      }).catch(() => { listedModelCache.delete(key) })
-        .finally(() => { if (!cancelled) setLoadingListed(current => current.filter(entry => entry !== provider)) })
+      }).catch(() => { if (isChatIdentityCurrent(identity)) listedModelCache.delete(key) })
+        .finally(() => { setLoadingListed(current => current.filter(item => item !== provider)) })
     }
     return () => { cancelled = true }
   }, [active, listedAccounts, workspacePath, accountProduct])
