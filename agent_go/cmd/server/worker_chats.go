@@ -334,10 +334,14 @@ func (api *StreamingAPI) workerAwaitingParent(sessionID string) string {
 // parent did not open it, so it would not otherwise know that the chat's questions now come to it.
 const workerAddedMessage = "[Worker added] %s is now your worker. Its questions come to you, not to your person: answer them in their thread, and ask your person only when the decision is theirs. To give it work, send messages action=ask with target=%s. Read \"Managing a worker\" in the crew-agents skill for how."
 
-// workerAddedRetries is how many times a busy parent is tried again, a minute apart, before the notice is dropped.
+// workerModeOnMessage tells the worker itself (owner, 5 Dec: "it didn't send a msg to the actual agent").
+const workerModeOnMessage = "[Worker mode on] You now work for %s. In turns %s starts, your questions and approvals go to it, not to the person; report back in its task thread with status=done (the result and what you assumed) or blocked. A turn the person types to you is theirs. Read \"Working as a worker\" in the crew-agents skill. Nothing to do now: wait for a task from %s."
+
+// workerAddedRetries is how many times a busy chat is tried again, a minute apart, before the notice is dropped.
 const workerAddedRetries = 30
 
-// tellParentNewWorker starts a turn in the parent chat with workerAddedMessage, once its current reply ends.
+// tellParentNewWorker tells both sides when the person turns Worker on by hand: one turn in the parent
+// (workerAddedMessage) and one in the worker (workerModeOnMessage), each once its current reply ends.
 func (api *StreamingAPI) tellParentNewWorker(ctx context.Context, owner string, worker chatContextTab) {
 	parentKey := strings.TrimSpace(worker.Identity.ForkedFrom)
 	parent, found, err := crewTabForKey(ctx, owner, worker.ProfileID, parentKey, worker.Record.WorkspacePath)
@@ -349,18 +353,31 @@ func (api *StreamingAPI) tellParentNewWorker(ctx context.Context, owner string, 
 	if name == "" {
 		name = "A chat under you"
 	}
+	parentName := strings.TrimSpace(parent.Identity.Name)
+	if parentName == "" {
+		parentName = "the chat above you"
+	}
 	address := bridgeChatAddress(owner, worker.ProfileID, crewResourceProjectID(worker.Record.ConversationKey), worker.Record.ConversationKey)
 	if _, err := api.registerHostedBridgeChat(ctx, owner, hostedBridgeBinding{Profile: worker.ProfileID, Project: crewResourceProjectID(worker.Record.ConversationKey), Chat: worker.Record.ConversationKey}); err != nil {
 		address = "its address from messages action=list_agents"
 	}
-	text := fmt.Sprintf(workerAddedMessage, name, address)
-	session := parent.Record.SessionID
+	go api.tellChatOnce(ctx, owner, worker.Record, fmt.Sprintf(workerModeOnMessage, parentName, parentName, parentName), workerModeOnTrigger, "worker_told", worker.Record.ConversationKey, parentKey)
+	api.tellChatOnce(ctx, owner, parent.Record, fmt.Sprintf(workerAddedMessage, name, address), workerAddedTrigger, "parent_told", worker.Record.ConversationKey, parentKey)
+}
+
+// tellChatOnce starts one turn with text in a chat once it is free (tried each minute, up to workerAddedRetries).
+func (api *StreamingAPI) tellChatOnce(ctx context.Context, owner string, record ProductConversationRecord, text, trigger, event, chatKey, parentKey string) {
+	session := record.SessionID
+	if strings.TrimSpace(session) == "" {
+		log.Printf("[WORKER] event=%s chat=%s parent=%s outcome=skipped reason=no_session", event, chatKey, parentKey)
+		return
+	}
 	for attempt := 0; ; attempt++ {
 		if !api.isSessionBusyForAutoNotification(session) && len(api.conversationQueueOwners(session)) == 0 {
 			break
 		}
 		if attempt >= workerAddedRetries {
-			log.Printf("[WORKER] event=parent_told chat=%s parent=%s session=%s outcome=skipped reason=parent_busy attempts=%d", worker.Record.ConversationKey, parentKey, session, attempt)
+			log.Printf("[WORKER] event=%s chat=%s parent=%s session=%s outcome=skipped reason=busy attempts=%d", event, chatKey, parentKey, session, attempt)
 			return
 		}
 		select {
@@ -369,20 +386,23 @@ func (api *StreamingAPI) tellParentNewWorker(ctx context.Context, owner string, 
 		case <-time.After(workerAddedRetryDelay):
 		}
 	}
-	// Start the parent's turn the way an agent message does, so a parent that has not run since the app started
-	// (no live agent to wake) is told too; waking only a live agent left such parents untold.
-	if err := api.startWorkerAddedTurn(ctx, owner, parent.Record, text); err != nil {
-		log.Printf("[WORKER] event=parent_told chat=%s parent=%s session=%s outcome=not_started reason=%q", worker.Record.ConversationKey, parentKey, session, err.Error())
+	// Start the turn the way an agent message does, so a chat that has not run since the app started (no live agent
+	// to wake) is told too.
+	if err := api.startNoticeTurn(ctx, owner, record, text, trigger); err != nil {
+		log.Printf("[WORKER] event=%s chat=%s parent=%s session=%s outcome=not_started reason=%q", event, chatKey, parentKey, session, err.Error())
 		return
 	}
-	log.Printf("[WORKER] event=parent_told chat=%s parent=%s session=%s outcome=delivered", worker.Record.ConversationKey, parentKey, session)
+	log.Printf("[WORKER] event=%s chat=%s parent=%s session=%s outcome=delivered", event, chatKey, parentKey, session)
 }
 
-// workerAddedTrigger marks the parent's turn so its chat shows the quiet "became its worker" line.
-const workerAddedTrigger = "worker_added"
+// workerAddedTrigger and workerModeOnTrigger mark the two turns so each chat shows its quiet line.
+const (
+	workerAddedTrigger  = "worker_added"
+	workerModeOnTrigger = "worker_mode_on"
+)
 
-// startWorkerAddedTurn runs one turn in the parent chat on its own model and account, as an agent message would.
-func (api *StreamingAPI) startWorkerAddedTurn(ctx context.Context, owner string, parent ProductConversationRecord, text string) error {
+// startNoticeTurn runs one turn in a chat on its own model and account, as an agent message would.
+func (api *StreamingAPI) startNoticeTurn(ctx context.Context, owner string, record ProductConversationRecord, text, trigger string) error {
 	if api.agentProfiles == nil {
 		return fmt.Errorf("project runtime unavailable")
 	}
@@ -390,7 +410,7 @@ func (api *StreamingAPI) startWorkerAddedTurn(ctx context.Context, owner string,
 	if err != nil {
 		return err
 	}
-	query, err := prepareProductConversationTurn(ctx, owner, profile, AgentProfileChatRequest{Message: text}, parent)
+	query, err := prepareProductConversationTurn(ctx, owner, profile, AgentProfileChatRequest{Message: text}, record)
 	if err != nil {
 		return err
 	}
@@ -398,10 +418,10 @@ func (api *StreamingAPI) startWorkerAddedTurn(ctx context.Context, owner string,
 	if err != nil {
 		return err
 	}
-	reqMap["triggered_by"] = workerAddedTrigger
+	reqMap["triggered_by"] = trigger
 	reqMap["is_auto_notification"] = true
 	reqMap["disable_live_input_delivery"] = true
-	_, err = api.startSessionInternalWithResult(ctx, reqMap, parent.SessionID, owner, nil)
+	_, err = api.startSessionInternalWithResult(ctx, reqMap, record.SessionID, owner, nil)
 	return err
 }
 
