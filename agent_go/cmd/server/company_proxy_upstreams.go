@@ -23,6 +23,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -265,6 +266,9 @@ var cursorRelayMethods = map[string]bool{
 	"agent.v1.AgentService/RunSSE":                    true,
 	"aiserver.v1.BidiService/BidiAppend":              true,
 	"aiserver.v1.DashboardService/GetUserPrivacyMode": true,
+	// The account's team repository rules (no chats or history). Cursor SDK 1.5 reads them before every tool call and
+	// fails the tool when it cannot ("Tool failed; this may be temporary"), so every read, write and shell failed (#5678).
+	"aiserver.v1.DashboardService/GetTeamReposOrEmptyIfNotInTeam": true,
 }
 
 var cursorRelayPathShape = regexp.MustCompile(`^[A-Za-z0-9_]+(\.[A-Za-z0-9_]+)*/[A-Za-z0-9_]+$`)
@@ -614,6 +618,12 @@ func (api *StreamingAPI) handleDesktopCursorRelay(w http.ResponseWriter, r *http
 		return
 	}
 	defer resp.Body.Close()
+	// A call the server refuses fails on the Mac without a reason the Mac can see (a refused team-settings read
+	// failed every Cursor tool, #5678); name it in the Mac's own log once.
+	if resp.StatusCode >= 400 {
+		logOnChange("model_proxy|desktop_cursor_relay_refused|"+record.OwnerUserID+"|"+mux.Vars(r)["path"]+"|"+strconv.Itoa(resp.StatusCode),
+			"[MODEL_PROXY] event=cursor_relay_refused_by_server person=%s path=%s status=%d", record.OwnerUserID, mux.Vars(r)["path"], resp.StatusCode)
+	}
 	copyRelayResponse(w, resp, nil)
 }
 
