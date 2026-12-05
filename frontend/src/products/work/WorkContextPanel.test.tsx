@@ -2,7 +2,7 @@
 import React, { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, expect, it, vi } from 'vitest'
-import { Files, Globe } from 'lucide-react'
+import { Files, Globe, Zap } from 'lucide-react'
 import type { ProductPanel } from '../productPanels'
 import type { WorkWorkspaceView } from './WorkWorkspacePane'
 
@@ -13,6 +13,7 @@ const f = vi.hoisted(() => ({
   target: vi.fn(),
   changesKeys: [] as string[],
   team: { view: undefined } as any,
+  panelData: null as any,
 }))
 
 vi.mock('../../stores/useAuthStore', () => ({
@@ -38,7 +39,7 @@ vi.mock('../../stores/useChatStore', async importOriginal => ({
 vi.mock('../../hooks/useWorkspaceViewTarget', () => ({ setWorkspaceViewTarget: f.target }))
 vi.mock('./useCrewPanel', () => ({
   useCrewPanel: () => ({
-    data: {
+    data: f.panelData ?? {
       sections: [
         { id: 'connections', rows: [] },
         { id: 'changes', title: 'Git', detail: '1 repository', rows: [{ id: 'r1', label: 'repo' }] },
@@ -78,6 +79,7 @@ afterEach(async () => {
   f.server = 'local'
   f.changesKeys = []
   f.team = { view: undefined }
+  f.panelData = null
   vi.clearAllMocks()
 })
 
@@ -107,4 +109,82 @@ it('switches cleanly between main menu, Full menu submenu, and back', async () =
   await act(async () => filesBtn.click())
   expect(f.target).toHaveBeenCalledWith('files', 'browse')
   expect(f.opened).toHaveBeenCalledWith('files')
+})
+
+it('renders Connections, Automations, Remote Control, and Artifacts as a compact 4-icon strip (#5754)', async () => {
+  const runtimeWindow = window as Window & { __APP_RUNTIME_CONFIG__?: { deploymentMode?: string } }
+  const previous = runtimeWindow.__APP_RUNTIME_CONFIG__
+  runtimeWindow.__APP_RUNTIME_CONFIG__ = { deploymentMode: 'local' }
+  const fullPanels: ProductPanel<WorkWorkspaceView>[] = [
+    ...panels,
+    { id: 'schedules', label: 'Automations', icon: Zap },
+  ]
+  f.panelData = {
+    sections: [
+      { id: 'connections', rows: [{ id: 'm1', label: 'Linear', destination: 'mcp:connected', connected: true }] },
+      { id: 'schedules', rows: [{ id: 's1', label: 'Daily' }, { id: 's2', label: 'Weekly' }] },
+      { id: 'access', rows: [], access: { place: 'mac', tree: [{ kind: 'dashboard', group: 'online', title: 'Artifacts', count: 7 }] } },
+    ],
+    details: {},
+  }
+  try {
+    await act(async () => root.render(
+      <WorkContextPanel workspacePath="Crew/demo" projectId="demo" panels={fullPanels} onOpen={f.opened} />,
+    ))
+    const strip = host.querySelector('[data-testid="context-tools-strip"]')!
+    expect(strip).toBeTruthy()
+    const conn = strip.querySelector<HTMLButtonElement>('[data-testid="context-connections"]')!
+    const auto = strip.querySelector<HTMLButtonElement>('[data-testid="context-automations"]')!
+    const rc = strip.querySelector<HTMLButtonElement>('[data-testid="context-remote"]')!
+    const art = strip.querySelector<HTMLButtonElement>('[data-testid="context-artifacts"]')!
+    expect(conn.textContent).toBe('1')
+    expect(auto.textContent).toBe('2')
+    expect(art.textContent).toBe('7')
+    expect(rc.dataset.status).toBe('on')
+    expect(rc.getAttribute('aria-label')).toContain('Remote Control · On')
+
+    await act(async () => auto.click())
+    expect(f.opened).toHaveBeenCalledWith('schedules')
+
+    await act(async () => rc.click())
+    expect(f.opened).toHaveBeenCalledWith('mcp')
+
+    await act(async () => art.click())
+    expect(f.opened).toHaveBeenLastCalledWith('mcp')
+
+    await act(async () => conn.click())
+    expect(host.textContent).toContain('Connections')
+
+    // Mac offline shows amber warning dot and inline status note; Off shows no dot.
+    f.panelData = {
+      ...f.panelData,
+      sections: [
+        { id: 'connections', rows: [] },
+        { id: 'access', rows: [], access: { place: 'mac_off', tree: [] } },
+      ],
+    }
+    await act(async () => root.render(null))
+    await act(async () => root.render(
+      <WorkContextPanel workspacePath="Crew/demo" projectId="demo" panels={fullPanels} onOpen={f.opened} />,
+    ))
+    const rcOffline = host.querySelector<HTMLButtonElement>('[data-testid="context-remote"]')!
+    expect(rcOffline.dataset.status).toBe('warn')
+    expect(host.textContent).toContain('Remote Control · Mac offline')
+
+    f.panelData = {
+      ...f.panelData,
+      sections: [
+        { id: 'connections', rows: [] },
+        { id: 'access', rows: [], access: { place: 'offline', tree: [] } },
+      ],
+    }
+    await act(async () => root.render(
+      <WorkContextPanel workspacePath="Crew/demo" projectId="demo" panels={fullPanels} onOpen={f.opened} />,
+    ))
+    const rcOff = host.querySelector<HTMLButtonElement>('[data-testid="context-remote"]')!
+    expect(rcOff.dataset.status).toBe('idle')
+    expect(host.textContent).not.toContain('Remote Control · Mac offline')
+  } finally {
+    runtimeWindow.__APP_RUNTIME_CONFIG__ = previous
+  }
 })

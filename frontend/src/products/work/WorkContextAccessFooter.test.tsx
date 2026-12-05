@@ -4,7 +4,6 @@ import { createRoot } from 'react-dom/client'
 import { describe, expect, it, vi } from 'vitest'
 import { Globe } from 'lucide-react'
 
-vi.mock('./CrewOnlineRow', () => ({ CrewOnlineRow: () => <div>Online row</div> }))
 vi.mock('./CrewTeamPanel', () => ({ CrewTeamPanel: () => <div>Team panel</div> }))
 vi.mock('./TeamPanelHeader', () => ({ TeamPanelHeader: () => <div>Team header</div> }))
 vi.mock('./TeamCatchUp', () => ({ TeamCatchUpModal: () => null }))
@@ -41,19 +40,16 @@ describe('WorkContextAccessFooter hook order', () => {
     const baseProps = {
       projectId: 'proj-1',
       scope: 'Crew/example',
-      byId: new Map<string, CrewMenuItem>([[sampleItem.id, sampleItem]]),
       teamState: emptyTeamState,
       showTeam: false,
       needsCount: 0,
       noTeamYet: false,
       teamHidden: false,
-      remoteHidden: false,
       onOpen: vi.fn(),
       onSelectPerson: vi.fn(),
       onToggleTeamCollapsed: vi.fn(),
       onOpenTeamPane: vi.fn(),
       onHideTeam: vi.fn(),
-      onHideRemote: vi.fn(),
     }
 
     try {

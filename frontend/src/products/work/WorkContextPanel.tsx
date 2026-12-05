@@ -1,5 +1,5 @@
 import { useCallback, useContext, useEffect, useState } from 'react'
-import { Activity, CalendarClock, Mail, Plus, RefreshCw, Route, Zap } from 'lucide-react'
+import { Activity, Cloud, Laptop, Layers, Plug, Plus, RefreshCw, Route, Users, Zap } from 'lucide-react'
 import { WorkspacePanelVisibilityContext } from '../../components/workspace/WorkspacePanelToggle'
 import { useCrewPanel } from './useCrewPanel'
 import { ChatChangesRow } from '../../components/workspace/ChatChangesRow'
@@ -7,8 +7,6 @@ import { ProjectActionsRow } from '../../components/workspace/ProjectActionsRow'
 import { ChatContextSection } from '../../components/workspace/ChatContextSection'
 import { WorkspaceContextCard, WorkspaceContextRow as Row } from '../../components/workspace/WorkspaceContextCard'
 import { WorkspaceDashboardMenu } from '../../components/workspace/WorkspaceDashboardMenu'
-import { WorkspaceConnectionsMenu, ConnectionIcon } from '../../components/workspace/WorkspaceConnectionsMenu'
-import { TooltipProvider } from '../../components/ui/tooltip'
 import { WorkspaceCompactGroup } from '../../components/workspace/WorkspaceCompactGroup'
 import type { DashboardChatTarget } from '../../components/workflow/DashboardEmptyState'
 import { setWorkspaceViewTarget } from '../../hooks/useWorkspaceViewTarget'
@@ -31,8 +29,9 @@ import { ProjectActivityRows, projectActivityLine, projectActivitySetupMessage }
 import { openProjectTasksItem } from './ProjectTasksPage'
 import { openCrewAccess } from './MacSharedAgents'
 import { useSetupPromptHidden } from '../../components/workspace/SetupPrompt'
-import { WorkContextSubmenu } from './WorkContextSubmenu'
+import { WorkContextSubmenu, type WorkContextHiddenSetup } from './WorkContextSubmenu'
 import { crewTeamTitle, TEAM_SETUP_LINE, WorkContextAccessFooter } from './WorkContextAccessFooter'
+import { WorkContextToolsStrip, type WorkContextToolItem } from './WorkContextToolsStrip'
 import { LINKED_PROJECTS_CHANGED_EVENT } from './WorkLinkedProjectsPanel'
 import { TID } from '../../testids'
 
@@ -112,7 +111,6 @@ export function WorkContextPanel({ workspacePath, projectDisplayName, projectId 
 
   const [activityHidden, hideActivity] = useSetupPromptHidden(`agentworks.project-activity-hidden:${projectId}`)
   const [teamHidden, hideTeam] = useSetupPromptHidden(`agentworks.team-prompt-hidden:${projectId}`)
-  const [remoteHidden, hideRemote, showRemote] = useSetupPromptHidden(`agentworks.remote-control-hidden:${projectId}`)
   const addToast = useChatStore(state => state.addToast)
 
   const showMenu = (view: 'full' | 'integrations') => {
@@ -132,20 +130,14 @@ export function WorkContextPanel({ workspacePath, projectDisplayName, projectId 
   }
   const openID = (id: string) => { const item = byId.get(id); if (item) open(item) }
 
-  // One page, opened at the tab the row names (the Automations page listens for the target).
-  // A Watcher is a kind of schedule (owner, 19 Nov): it has no row of its own; the server counts it in Schedules.
-  // Webhooks are part of the workflow (owner, 19 Nov): the Workflow line counts them and its Starts tab lists them.
-  const automationKinds = [{ target: 'schedules', section: 'schedules', label: 'Schedules', icon: CalendarClock }] as const
   const allRows = (data?.sections || []).flatMap(item => item.rows)
   // The server sends an Inbox row whenever it can do inboxes, On or Off (the server decides, not a browser flag).
   const inboxRow = allRows.find(row => row.destination === 'schedules:email')
-  // The collapsed row stacks one icon per kind that has something, like Connections, with one total on the last
-  // (owner, 19 Nov: "just count", then keep the stack icons). Watchers count with Schedules.
   const workflowRows = section('workflow')?.rows.filter(row => row.destination === 'workflow') ?? []
   const automationChips = [
-    { key: 'workflow', detailKey: 'workflow', target: 'workflow', label: 'Workflow', icon: Route, count: workflowRows.length },
-    { key: 'schedules', detailKey: 'schedules:schedules', target: 'schedules', label: 'Schedules', icon: CalendarClock, count: (section('schedules')?.rows.length ?? 0) + (section('watchers')?.rows.length ?? 0) },
-    { key: 'email', detailKey: 'schedules:email', target: 'email', label: 'Inbox', icon: Mail, count: inboxRow?.connected ? 1 : 0 },
+    { key: 'workflow', label: 'Workflow', count: workflowRows.length },
+    { key: 'schedules', label: 'Schedules', count: (section('schedules')?.rows.length ?? 0) + (section('watchers')?.rows.length ?? 0) },
+    { key: 'email', label: 'Inbox', count: inboxRow?.connected ? 1 : 0 },
   ].filter(chip => chip.count > 0)
   const automationCount = automationChips.reduce((total, chip) => total + chip.count, 0)
   // The Workflow row opens in place and lists the Crew's workflows (owner, 19 Nov); each opens its own page.
@@ -160,6 +152,16 @@ export function WorkContextPanel({ workspacePath, projectDisplayName, projectId 
       {workflowRows.map(row => <Row key={row.id} icon={Route} detail={row.detail} onClick={() => openWorkflow(row.id)}>{row.label}</Row>)}
       {newWorkflow && <Row icon={Plus} onClick={newWorkflow}>New workflow</Row>}
     </WorkspaceCompactGroup>)
+
+  const teamLines = accessTree.filter(line => line.group === 'team' && line.kind !== 'team' && line.kind !== 'team_live')
+  const noTeamYet = !teamActive && !access?.co_owners && !teamState.error && !teamLines.length
+  const teamItem = accessItems.find(item => item.id === 'mcp:team')
+  const remoteItem = accessItems.find(item => item.id === 'mcp:online')
+  const artifactsItem = accessItems.find(item => item.id === 'mcp:artifacts')
+  const hiddenSetups: WorkContextHiddenSetup[] = [
+    ...(activityHidden && activityAgent && section('activity')?.rows.length === 0 ? [{ id: 'activity', icon: Activity, title: 'Project activity', line: projectActivityLine, action: 'Set up', onClick: () => activityAgent(projectActivitySetupMessage) }] : []),
+    ...(teamHidden && noTeamYet && teamItem && !access?.co_owners ? [{ id: 'team', icon: teamItem.icon, title: crewTeamTitle(accessTree, teamItem), line: TEAM_SETUP_LINE, action: 'Start a Team', onClick: () => open(teamItem) }] : []),
+  ]
 
   // Access is one full-panel page in the Mac app and on the website (owner, 5 Nov: the same Team screens everywhere),
   // with Who can use it where the server lists it; it is never a smaller copy inside this menu.
@@ -178,6 +180,7 @@ export function WorkContextPanel({ workspacePath, projectDisplayName, projectId 
       dashboardChatTarget={dashboardChatTarget}
       workflowMenuRow={workflowMenuRow}
       hasInboxRow={Boolean(inboxRow)}
+      setups={hiddenSetups}
       developerToolsHidden={developerToolsActive === false}
       onOpenDeveloperToolsSettings={byId.has('identity:general') ? () => openID('identity:general') : undefined}
       onOpen={open}
@@ -188,10 +191,6 @@ export function WorkContextPanel({ workspacePath, projectDisplayName, projectId 
 
   if (teamView !== 'live' && teamActive) return <WorkspaceContextCard><CrewTeamPanel projectId={projectId} scope={scope} team={teamState} panelView={teamView} onPanelView={openTeamPane} askAgent={askAgent}/></WorkspaceContextCard>
 
-  const teamLines = accessTree.filter(line => line.group === 'team' && line.kind !== 'team' && line.kind !== 'team_live')
-  const noTeamYet = !teamActive && !access?.co_owners && !teamState.error && !teamLines.length
-  const teamItem = accessItems.find(item => item.id === 'mcp:team')
-  const remoteItem = accessItems.find(item => item.id === 'mcp:online')
   const githubRow = section('github')?.rows[0]
   const changesStorageKey = JSON.stringify(['agentworks.changes-panel', server || 'local', user?.id || 'pending', workspacePath])
   const actionsStorageKey = JSON.stringify(['agentworks.actions-panel', server || 'local', user?.id || 'pending', workspacePath])
@@ -242,16 +241,106 @@ export function WorkContextPanel({ workspacePath, projectDisplayName, projectId 
   // Needs you sits at the very top of the panel, only while something waits (owner, 23 Nov).
   const activitySection = projectId && !selectedPerson && <CrewActivitySection projectId={projectId} team={teamState} enabled={panelVisible} onNeedsCount={onNeedsCount} onAsk={dashboardChatTarget ? message => { void openWorkspacePaneChatWithDraft({ ...dashboardChatTarget, message }).catch(() => undefined) } : undefined}/>
 
-  // This chat's context, cost and plan use sit at the very end, after Team and Artifacts (owner, 22 Nov); the header shows the short line.
+  const admittedApps = apps.filter(item => byId.has(item.destination!))
+  const mcps = admittedApps.filter(item => item.destination === 'mcp:connected')
+  const connectedMcps = mcps.filter(item => item.connected)
+  const accounts = admittedApps.filter(item => item.destination !== 'mcp:connected')
+  const connectedAccounts = accounts.filter(item => item.connected)
+  const connectionsLoading = !section('connections')
+  const connectionsUnavailable = !!section('connections')?.error
+  const browserConnected = byId.has('browser') && browser.connected
+  const connectedCount = (browserConnected ? 1 : 0) + connectedAccounts.length + (byId.has('mcp:connected') && !connectionsLoading && !connectionsUnavailable ? connectedMcps.length : 0)
+  const hasConnectionAttention = connectionsUnavailable || admittedApps.some(item => item.attention)
+  const namedConnected = [
+    ...(browserConnected ? ['Browser'] : []),
+    ...connectedAccounts.map(item => item.destination === 'mcp:slack-bot' ? 'Slack bot' : item.label),
+  ]
+  const connectionSummaryParts = [
+    ...(namedConnected.length > 0 ? [namedConnected.slice(0, 2).join(', ')] : []),
+    ...(byId.has('mcp:connected') && !connectionsLoading && !connectionsUnavailable && connectedMcps.length > 0 ? [`${connectedMcps.length} MCP${connectedMcps.length === 1 ? '' : 's'}`] : []),
+  ]
+  const connectionsHint = connectionsUnavailable
+    ? 'Connections · Unavailable'
+    : connectionsLoading
+      ? 'Connections · Checking…'
+      : connectionSummaryParts.length > 0
+        ? `Connections · ${connectionSummaryParts.join(' · ')}`
+        : 'Connections · Set up apps & MCPs'
+
+  const automationsHint = automationCount > 0
+    ? `Automations · ${automationChips.map(chip => `${chip.count} ${chip.label.toLowerCase()}`).join(' · ')}`
+    : data?.details.automations
+      ? `Automations · ${data.details.automations}`
+      : 'Automations · None yet'
+
+  const computerState = access?.place
+  const theirs = access?.role === 'member' || access?.role === 'shared'
+  const rcOn = computerState === 'mac' || computerState === 'online'
+  const rcOffline = computerState === 'mac_off'
+  const rcHint = !computerState
+    ? 'Remote Control · Checking…'
+    : rcOn
+      ? 'Remote Control · On — click for QR & phone link'
+      : rcOffline
+        ? 'Remote Control · Mac offline'
+        : 'Remote Control · Off'
+
+  const artifactLines = accessTree.filter(line => line.kind === 'dashboard')
+  const artifactsCount = artifactLines.reduce((sum, line) => sum + (line.count || 0), 0)
+  const artifactsHint = artifactsCount > 0 ? `Artifacts · ${artifactsCount}` : 'Artifacts · None yet'
+
+  const canShowConnections = !macElsewhere && (byId.has('browser') || byId.has('mcp:connected') || admittedApps.length > 0 || integrations.length > 0 || hiddenSetups.length > 0)
+  const canShowAutomations = !macElsewhere && (byId.has('workflow') || byId.has('schedules'))
+  const toolStripItems: WorkContextToolItem[] = [
+    ...(canShowConnections ? [{
+      id: 'connections' as const,
+      icon: Plug,
+      hint: connectionsHint,
+      count: connectedCount,
+      statusDot: hasConnectionAttention ? 'warn' as const : undefined,
+      testId: TID.CONTEXT_CONNECTIONS,
+      onClick: () => showMenu('integrations'),
+    }] : []),
+    ...(canShowAutomations ? [{
+      id: 'automations' as const,
+      icon: Zap,
+      hint: automationsHint,
+      count: automationCount,
+      testId: TID.CONTEXT_AUTOMATIONS,
+      onClick: () => (byId.has('schedules') ? openAutomation('schedules') : openID('workflow')),
+    }] : []),
+    ...(remoteItem ? [{
+      id: 'remote' as const,
+      icon: theirs ? Users : computerState === 'online' ? Cloud : Laptop,
+      hint: rcHint,
+      statusDot: rcOn ? 'on' as const : rcOffline ? 'warn' as const : undefined,
+      testId: TID.CONTEXT_REMOTE,
+      onClick: () => open(remoteItem),
+    }] : []),
+    ...(!macElsewhere && artifactsItem ? [{
+      id: 'artifacts' as const,
+      icon: Layers,
+      hint: artifactsHint,
+      count: artifactsCount,
+      testId: TID.CONTEXT_ARTIFACTS,
+      onClick: () => open(artifactsItem),
+    }] : []),
+  ]
+  const toolStripAttention = remoteItem && rcOffline ? 'Remote Control · Mac offline' : undefined
+
+  const teamAccessItems = accessItems.filter(item => item.id !== 'mcp:online' && item.id !== 'mcp:artifacts')
+  const showAccessFooter = teamAccessItems.length > 0 && !(noTeamYet && teamHidden && teamAccessItems.every(item => item.id === 'mcp:team'))
+
+  // This chat's context, cost and plan use sit at the very end, after Team and the tools strip (owner, 22 Nov).
   return <WorkspaceContextCard
     onFullMenu={() => showMenu('full')}
     endContent={!macElsewhere && reviewSessionId ? <ChatContextSection key={`${scope}:context:${reviewSessionId}`} sessionId={reviewSessionId} enabled={panelVisible} /> : undefined}
-    footerContent={accessItems.length > 0 && <WorkContextAccessFooter
+    toolsContent={toolStripItems.length > 0 ? <WorkContextToolsStrip items={toolStripItems} attentionNote={toolStripAttention} /> : undefined}
+    footerContent={showAccessFooter && <WorkContextAccessFooter
       projectId={projectId}
       scope={scope}
       access={access}
-      accessItems={accessItems}
-      byId={byId}
+      accessItems={teamAccessItems}
       teamState={teamState}
       selectedPerson={selectedPerson}
       showTeam={showTeam}
@@ -259,14 +348,12 @@ export function WorkContextPanel({ workspacePath, projectDisplayName, projectId 
       askAgent={askAgent}
       noTeamYet={noTeamYet}
       teamHidden={teamHidden}
-      remoteHidden={remoteHidden}
       setupsToDo={setups.data?.to_do}
       onOpen={open}
       onSelectPerson={selectPerson}
       onToggleTeamCollapsed={() => { saveCollapsed(!collapsed); setTeamPerson({ scope }); setTeamPane({ scope, view: 'live' }) }}
       onOpenTeamPane={openTeamPane}
       onHideTeam={() => { hideTeam(); addToast('Team hidden. Start one any time from Connections.', 'info') }}
-      onHideRemote={() => { hideRemote(); addToast('Remote Control hidden. Find it in Connections.', 'info') }}
     />}
   >
     {activitySection}
@@ -277,26 +364,8 @@ export function WorkContextPanel({ workspacePath, projectDisplayName, projectId 
       {changes}
       {/* Project activity sits right under Git (owner, 21 Nov, #3476). */}
       <ProjectActivityRows key={`${scope}:activity`} section={section('activity')} onAgent={activityAgent} onWatchers={() => openAutomation('conditions')} onOpenTask={id => openProjectTasksItem(projectId, id)} onOpenTasks={() => openCrewAccess(projectId, '', 'tasks')} tasksStorageKey={`agentworks.task-groups-folded:${projectId || workspacePath}`} hidden={activityHidden} onHide={() => { hideActivity(); addToast('Project activity hidden. Set it up any time from Connections.', 'info') }}/>
-      {/* Artifacts has its own top-level footer row (owner, 14 Nov); Run mode keeps this menu. */}
+      {/* Run mode keeps its dashboard menu; builder mode uses the Artifacts icon in WorkContextToolsStrip (#5754). */}
       {byId.has('dashboard') && accessItems.length === 0 && <WorkspaceDashboardMenu key={`${scope}:dashboards`} documents={documents} createTarget={dashboardChatTarget} onSelect={path => { const dashboard = byId.get('dashboard'); if (dashboard) open({ ...dashboard, reportPath: path }) }}/>}
-      <WorkspaceConnectionsMenu key={scope} browser={browser} details={data?.details || {}} browserAllowed={byId.has('browser')} mcpAllowed={byId.has('mcp:connected')} apps={apps.filter(item => byId.has(item.destination!))} loading={!section('connections')} unavailable={!!section('connections')?.error} onOpen={openID} onManage={integrations.length ? () => showMenu('integrations') : undefined} setups={[
-        ...(activityHidden && activityAgent && section('activity')?.rows.length === 0 ? [{ id: 'activity', icon: Activity, title: 'Project activity', line: projectActivityLine, action: 'Set up', onClick: () => activityAgent(projectActivitySetupMessage) }] : []),
-        ...(teamHidden && noTeamYet && teamItem && !access?.co_owners ? [{ id: 'team', icon: teamItem.icon, title: crewTeamTitle(accessTree, teamItem), line: TEAM_SETUP_LINE, action: 'Start a Team', onClick: () => open(teamItem) }] : []),
-        ...(remoteHidden && remoteItem ? [{ id: 'remote', icon: remoteItem.icon, title: 'Remote Control', line: 'Use this project from your phone and the website', action: 'Open', onClick: () => open(remoteItem), onShow: showRemote }] : []),
-      ]}/>
-      {(byId.has('workflow') || byId.has('schedules')) && <TooltipProvider delayDuration={200}><WorkspaceCompactGroup key={`${scope}:automations`} title="Automations" icon={Zap} testId={TID.CONTEXT_AUTOMATIONS}
-        detail={automationChips.length ? undefined : data?.details.automations}
-        preview={automationChips.length ? <div className="isolate flex -space-x-1.5">{automationChips.map((chip, i) =>
-          <ConnectionIcon key={chip.key} icon={chip.icon} hint={`${chip.label} · ${data?.details[chip.detailKey] ?? chip.count}`} count={i === automationChips.length - 1 ? automationCount : undefined} onClick={() => chip.target === 'workflow' ? openID('workflow') : openAutomation(chip.target)} />)}</div> : undefined}>
-        {/* Everything that sets work off, inside one row like Connections (owner, 8 Nov): the workflow, then its starts,
-            each with the server's one-line summary. */}
-        {workflowMenuRow}
-        {byId.has('schedules') && <>
-          {automationKinds.filter(kind => section(kind.section)).map(({ target, label, icon: Icon }) =>
-            <Row key={target} icon={Icon} detail={data?.details[`schedules:${target}`]} onClick={() => openAutomation(target)}>{label}</Row>)}
-          {inboxRow && <Row icon={Mail} detail={data?.details['schedules:email']} onClick={() => openAutomation('email')}>Inbox</Row>}
-        </>}
-      </WorkspaceCompactGroup></TooltipProvider>}
     </>}
     {error ? <div role="status" className="space-y-1 px-1 text-xs text-muted-foreground"><p>{error}</p><button type="button" onClick={refresh} className="inline-flex items-center gap-1 py-1 hover:text-foreground"><RefreshCw className="h-3 w-3"/>Retry</button></div> : null}
   </WorkspaceContextCard>

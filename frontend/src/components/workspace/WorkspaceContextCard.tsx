@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react'
 import { ArrowLeft, ChevronRight, List, Search, type LucideIcon } from 'lucide-react'
 import { TID } from '../../testids'
-export function WorkspaceContextCard({ children, title, summary, subtle = false, onFullMenu, onBack, footerContent, endContent, toolsAtTop = false }: { children: ReactNode; title?: string; summary?: string; subtle?: boolean; onFullMenu?: () => void; onBack?: () => void; footerContent?: ReactNode; endContent?: ReactNode; toolsAtTop?: boolean }) {
+export function WorkspaceContextCard({ children, title, summary, subtle = false, onFullMenu, onBack, footerContent, toolsContent, endContent, toolsAtTop = false }: { children: ReactNode; title?: string; summary?: string; subtle?: boolean; onFullMenu?: () => void; onBack?: () => void; footerContent?: ReactNode; toolsContent?: ReactNode; endContent?: ReactNode; toolsAtTop?: boolean }) {
   const toolsSearch = (
     <button
       type="button"
@@ -37,7 +37,9 @@ export function WorkspaceContextCard({ children, title, summary, subtle = false,
           {/* Team groups belong to the scrollable body, not a shrink-0 footer
               that can grow past the panel and clip its final rows. */}
           {footerContent && <div className="mt-1.5 border-t border-border pt-2">{footerContent}</div>}
-          {/* The very last thing in the body, under the Team and Artifacts rows (owner, 22 Nov: Context at the full end). */}
+          {/* Secondary project tools strip (Connections, Automations, Remote Control, Artifacts) above Context (#5754). */}
+          {toolsContent && <div className="mt-1.5 border-t border-border pt-2">{toolsContent}</div>}
+          {/* The very last thing in the body, under the Team and utility strip (owner, 22 Nov: Context at the full end). */}
           {endContent && <div className="mt-1.5 border-t border-border pt-2">{endContent}</div>}
         </div>
         {!toolsAtTop && <footer className="shrink-0 border-t border-border pt-2">

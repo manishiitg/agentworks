@@ -1,11 +1,10 @@
 import { useState } from 'react'
-import { FolderSync, X, Globe, LayoutDashboard, Link2, TriangleAlert, Users, type LucideIcon } from 'lucide-react'
+import { FolderSync, Globe, LayoutDashboard, Link2, TriangleAlert, Users, type LucideIcon } from 'lucide-react'
 import { PendingAgentForks } from '../../components/chat/PendingAgentForks'
 import { SetupPrompt } from '../../components/workspace/SetupPrompt'
 import { WorkspaceContextRow as Row } from '../../components/workspace/WorkspaceContextCard'
 import { openAgentTab } from '../../utils/openAgentTab'
 import { openChatTeamAgent, teamAgentChatTab } from './AgentSharingRow'
-import { CrewOnlineRow } from './CrewOnlineRow'
 import { CrewTeamPanel } from './CrewTeamPanel'
 import { openCrewAccess } from './MacSharedAgents'
 import { openTeammateAgent } from './openTeammateAgent'
@@ -43,7 +42,6 @@ export function WorkContextAccessFooter({
   scope,
   access,
   accessItems,
-  byId,
   teamState,
   selectedPerson,
   showTeam,
@@ -51,20 +49,17 @@ export function WorkContextAccessFooter({
   askAgent,
   noTeamYet,
   teamHidden,
-  remoteHidden,
   setupsToDo,
   onOpen,
   onSelectPerson,
   onToggleTeamCollapsed,
   onOpenTeamPane,
   onHideTeam,
-  onHideRemote,
 }: {
   projectId: string
   scope: string
   access?: CrewPanelAccess
   accessItems: CrewMenuItem[]
-  byId: Map<string, CrewMenuItem>
   teamState: TeamTabState
   selectedPerson?: string
   showTeam: boolean
@@ -72,25 +67,20 @@ export function WorkContextAccessFooter({
   askAgent?: string
   noTeamYet: boolean
   teamHidden: boolean
-  remoteHidden: boolean
   setupsToDo?: number
   onOpen: (item: CrewMenuItem) => void
   onSelectPerson: (id?: string) => void
   onToggleTeamCollapsed: () => void
   onOpenTeamPane: (view: TeamPanelView, agent?: string) => void
   onHideTeam: () => void
-  onHideRemote: () => void
 }) {
   const [catchUp, setCatchUp] = useState<{ users?: string[] } | null>(null)
-  if (accessItems.length === 0) return null
+  // Remote Control and Artifacts live in WorkContextToolsStrip (#5754); this footer owns Team rows.
+  const visibleItems = accessItems.filter(item => item.id !== 'mcp:online' && item.id !== 'mcp:artifacts')
+  if (visibleItems.length === 0) return null
 
   const accessTree = access?.tree || []
-  const computerState = access?.place
-  const theirs = access?.role === 'member' || access?.role === 'shared'
-  // Team keeps its details; Mac online is one row. Artifacts remains a sibling
-  // with its own document list (owner, 15 Nov).
   const teamLines = accessTree.filter(line => line.group === 'team' && line.kind !== 'team' && line.kind !== 'team_live')
-  const artifactLines = accessTree.filter(line => line.kind === 'dashboard')
 
   // Each line opens the Access page (WorkSurface listens) at its tab, or at Sync (TeamSyncPanel scrolls to it).
   const openLine = (line: CrewAccessLine) => {
@@ -109,19 +99,9 @@ export function WorkContextAccessFooter({
   // folder's line, then who asked; each opens Access at its place.
   const renderTreeLines = (lines: CrewAccessLine[]) => lines.map((line, index) => {
     const Icon = lineIcon[line.kind] || Globe
-    // Artifacts (owner, 29 Nov): one row with how many, opening the Artifacts page. Live dashboards are in the left
-    // menu under the project.
-    if (line.kind === 'dashboard') {
-      return <div key={`${line.kind}:${index}`} role="listitem">
-        <button type="button" onClick={() => { const artifacts = byId.get('mcp:artifacts'); if (artifacts) onOpen(artifacts); else openLine(line) }} className={`${lineButton} items-center`}>
-          <span className="font-medium text-foreground">{line.title}</span>
-          {line.count ? <span className="text-muted-foreground">{line.count}</span> : null}
-        </button>
-      </div>
-    }
     return <div key={`${line.kind}:${index}`} role="listitem">
       <button type="button" onClick={() => openLine(line)} className={lineButton}>
-        {line.kind === 'team_live' ? <span aria-hidden="true" className={`mt-1 h-1.5 w-1.5 shrink-0 rounded-full ${line.tag === 'waiting' ? 'bg-amber-500' : line.tag === 'decision' ? 'rotate-45 rounded-none bg-blue-500' : line.tag === 'finding' ? 'rounded-sm bg-blue-500' : 'bg-emerald-500'}`} /> : <Icon aria-hidden="true" className={`mt-0.5 h-3 w-3 shrink-0 ${line.kind === 'clash' || line.kind === 'folder' ? 'text-amber-600' : 'text-muted-foreground'}`} />}
+        {line.kind === 'team_live' ? <span aria-hidden="true" className={`mt-1 h-1.5 w-1.5 shrink-0 rounded-full ${line.tag === 'waiting' ? 'bg-warning' : line.tag === 'decision' ? 'rotate-45 rounded-none bg-primary' : line.tag === 'finding' ? 'rounded-sm bg-primary' : 'bg-success'}`} /> : <Icon aria-hidden="true" className={`mt-0.5 h-3 w-3 shrink-0 ${line.kind === 'clash' || line.kind === 'folder' ? 'text-warning' : 'text-muted-foreground'}`} />}
         <span className="min-w-0 flex-1"><span className="block break-words font-medium text-foreground">{line.title}</span>
           {line.detail && <span className="block break-words text-muted-foreground">{line.detail}</span>}
           {line.progress && line.progress.bytes_total > 0 && <span aria-hidden="true" className="mt-1 block h-1 overflow-hidden rounded-full bg-muted"><span className="block h-full rounded-full bg-primary" style={{ width: `${Math.min(100, Math.round(line.progress.bytes_done * 100 / line.progress.bytes_total))}%` }} /></span>}
@@ -130,16 +110,9 @@ export function WorkContextAccessFooter({
     </div>
   })
 
-  // Team and Online (owner, 11 Nov: the Share row split in two): Team says Off or how many people, Online where the
-  // Crew lives (its state icon); the server words both.
-  // Remote Control can be hidden into Connections (#4486), like Team and Project activity before setup. AgentBridge's
-  // row and page are gone (#4510): each agent's menu says how other agents message it.
-  const hideButton = (label: string, onHide: () => void) => <button type="button" onClick={onHide} aria-label={`Hide ${label}`} title={`Hide ${label}. It stays in Connections.`} className="flex h-5 w-4 shrink-0 items-center justify-center rounded text-muted-foreground opacity-0 hover:text-foreground focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring group-hover/hide:opacity-100"><X aria-hidden="true" className="h-3 w-3" /></button>
   const teamActive = Boolean(teamState.view?.team.on || teamState.view?.shared_in)
   const catchUpMembers = (teamState.view?.people || []).filter(p => p.note !== 'invited').map(p => ({ user_id: p.user_id, name: p.name, you: p.you }))
-  const renderAccessRow = (item: CrewMenuItem) => item.id === 'mcp:online'
-    ? <div key={item.id} className="group/hide flex items-center"><div className="min-w-0 flex-1"><CrewOnlineRow state={computerState} theirs={theirs} onOpen={() => onOpen(item)} /></div>{hideButton('Remote Control', onHideRemote)}</div>
-    : item.id === 'mcp:team' && teamActive ? <div key={item.id}><TeamPanelHeader onName={() => openCrewAccess(projectId, '', 'team', 'today')} view={teamState.view} connection={teamState.target?.connection} selectedPerson={selectedPerson} onPersonSelect={onSelectPerson} expanded={showTeam} onToggle={onToggleTeamCollapsed} onCatchUp={teamState.target ? () => setCatchUp({}) : undefined} needsCount={needsCount} /><PendingAgentForks state={teamState} place="menu" /></div>
+  const renderAccessRow = (item: CrewMenuItem) => item.id === 'mcp:team' && teamActive ? <div key={item.id}><TeamPanelHeader onName={() => openCrewAccess(projectId, '', 'team', 'today')} view={teamState.view} connection={teamState.target?.connection} selectedPerson={selectedPerson} onPersonSelect={onSelectPerson} expanded={showTeam} onToggle={onToggleTeamCollapsed} onCatchUp={teamState.target ? () => setCatchUp({}) : undefined} needsCount={needsCount} /><PendingAgentForks state={teamState} place="menu" /></div>
     : noTeamYet && item.id === 'mcp:team' ? (teamHidden ? null : <div key={item.id}>
       {/* No Team yet (owner, 18 Nov; ⓘ card and Hide into Connections, #3780). */}
       <SetupPrompt icon={item.icon} testId={TID.CONTEXT_TEAM} actionTestId={TID.TEAM_START} title={crewTeamTitle(accessTree, item)} line={TEAM_SETUP_LINE} action="Start a Team" onAction={() => onOpen(item)} onHide={onHideTeam}
@@ -150,12 +123,9 @@ export function WorkContextAccessFooter({
 
   const teamTree = (teamLines.length > 0 || teamActive || !!teamState.error) && <div role="list" aria-label="Team details" className={showTeam ? 'pt-1 pb-0.5' : undefined}><CrewTeamPanel projectId={projectId} scope={scope} team={teamState} collapsed={!showTeam} selectedPerson={selectedPerson} onPersonSelect={onSelectPerson} onPanelView={onOpenTeamPane} onCatchUp={teamState.target ? users => setCatchUp({ users }) : undefined} askAgent={askAgent} setupsToDo={!access?.co_owners ? setupsToDo : undefined} />{!teamActive && renderTreeLines(teamLines)}</div>
 
-  const visibleItems = accessItems.filter(item => (item.id !== 'mcp:artifacts' || artifactLines.some(line => (line.count || 0) > 0)) 
-    && !(item.id === 'mcp:online' && remoteHidden))
-
   return <div className="space-y-0.5">
     {visibleItems.map(item => <div key={item.id}>
-      {item.id === 'mcp:artifacts' && artifactLines.length ? renderTreeLines(artifactLines) : renderAccessRow(item)}
+      {renderAccessRow(item)}
       {item.id === 'mcp:team' ? (teamActive ? <>{teamTree}{renderTreeLines(teamLines.filter(line => line.kind === 'in_team'))}</> : access?.co_owners ? renderTreeLines(teamLines) : teamTree) : null}
     </div>)}
     {catchUp && teamState.target && (
