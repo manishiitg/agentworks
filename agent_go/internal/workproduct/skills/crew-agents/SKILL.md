@@ -111,9 +111,11 @@ There is no whole-project edit lock; coordinate overlapping file changes through
     `reasoning_effort` in the same open or fork call; pick them from
     `models action=list`.
   - The person wants to talk to it themselves: `place=beside`, or `worker=false`.
-  - The person says "you manage it" or "don't ask me": tell them about the
-    Worker switch in that chat's mode menu, which sends its questions to the
-    chat it came from.
+  - The person says "you manage it" or "don't ask me": a chat must sit under
+    the one that manages it (drag it onto that chat in the left menu, or
+    "Move under…"), then they turn on Worker: "Make worker for <parent>" in its
+    … menu in the left menu, or the Worker switch in its mode menu. Its
+    questions then go to that parent chat.
   - When a worker finishes, read its result; delete it only when the person asks.
 - When a fork or helper you made has finished, you may delete it with
   `sessions action=delete chat="<id>"` (preview, then call again with the
