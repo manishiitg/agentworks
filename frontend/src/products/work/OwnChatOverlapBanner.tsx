@@ -1,10 +1,7 @@
-import { useEffect, useState } from 'react'
-import { AlertTriangle, ArrowLeftRight, Check, Loader2, X } from 'lucide-react'
+import { useState } from 'react'
+import { AlertTriangle, ArrowLeftRight, Check, X } from 'lucide-react'
 import { teamAgentForTab, useTeamTab, type TeamOverlap } from './teamApi'
-import { buildCoordinateMessage } from './OverlapChip'
-import { teamAgentMail, TeamAgentMailError } from './TeamAgentAsk'
-import { randomUUID } from '../../utils/randomUUID'
-import { useChatStore } from '../../stores/useChatStore'
+import { OverlapCoordinateForm } from './OverlapCoordinateForm'
 
 function overlapSignature(overlaps: TeamOverlap[]): string {
   return overlaps
@@ -40,19 +37,7 @@ export function OwnChatOverlapBanner({
 
   const [dismissedSig, setDismissedSig] = useState('')
   const [coordOpen, setCoordOpen] = useState(false)
-  const [coordText, setCoordText] = useState('')
-  const [busy, setBusy] = useState(false)
-  const [sent, setSent] = useState(false)
-  const [offlineChoice, setOfflineChoice] = useState<string | undefined>()
-  const [error, setError] = useState<string | undefined>()
-
-  useEffect(() => {
-    setCoordOpen(false)
-    setCoordText('')
-    setSent(false)
-    setOfflineChoice(undefined)
-    setError(undefined)
-  }, [sig])
+  const [sentSig, setSentSig] = useState('')
 
   if (overlaps.length === 0 || dismissedSig === sig) return null
 
@@ -65,49 +50,7 @@ export function OwnChatOverlapBanner({
   const target = team.target
   const hasOwnAgent = Boolean(team.view?.agents.some(a => a.mine && Boolean(a.address)))
   const canCoordinate = Boolean(target && primary.peer_address && hasOwnAgent)
-
-  const toggleCoordinate = () => {
-    if (coordOpen) {
-      setCoordOpen(false)
-      setError(undefined)
-      setOfflineChoice(undefined)
-      return
-    }
-    setCoordText(buildCoordinateMessage(primary, agent?.work_context?.branch))
-    setSent(false)
-    setError(undefined)
-    setOfflineChoice(undefined)
-    setCoordOpen(true)
-  }
-
-  const sendCoordinate = async (wait = false) => {
-    if (!target || !primary.peer_address || busy) return
-    const msg = coordText.trim()
-    if (!msg) return
-    setBusy(true)
-    setError(undefined)
-    setOfflineChoice(undefined)
-    try {
-      await teamAgentMail(target, {
-        action: 'ask',
-        target: primary.peer_address,
-        message: msg,
-        submission_id: randomUUID(),
-        ...(wait ? { offline: 'wait' } : {}),
-      })
-      setBusy(false)
-      setSent(true)
-      setCoordOpen(false)
-      useChatStore.getState().addToast(`Coordinate ask sent to ${primary.peer_owner}'s ${primary.peer_name}.`, 'success')
-    } catch (cause) {
-      setBusy(false)
-      if (cause instanceof TeamAgentMailError && cause.refusal.code === 'offline_choice') {
-        setOfflineChoice(cause.refusal.line || 'This agent is offline right now.')
-      } else {
-        setError(cause instanceof Error ? cause.message : 'Could not send coordinate ask.')
-      }
-    }
-  }
+  const sent = sentSig === sig
 
   return (
     <div
@@ -146,7 +89,7 @@ export function OwnChatOverlapBanner({
           ) : (
             <button
               type="button"
-              onClick={toggleCoordinate}
+              onClick={() => setCoordOpen(v => !v)}
               className="inline-flex shrink-0 items-center gap-1 rounded border border-amber-500/40 bg-background/80 px-2 py-0.5 text-[11px] font-medium text-foreground hover:bg-background"
             >
               <ArrowLeftRight aria-hidden="true" className="h-3 w-3" />
@@ -167,47 +110,16 @@ export function OwnChatOverlapBanner({
       </div>
 
       {coordOpen && (
-        <div className="mt-2 space-y-1.5 border-t border-amber-500/25 pt-2">
-          <textarea
-            rows={2}
-            value={coordText}
-            onChange={e => setCoordText(e.target.value)}
-            aria-label="Coordinate message"
-            className="w-full resize-none rounded border border-border bg-background px-2 py-1.5 text-xs text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          />
-          {offlineChoice && (
-            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-amber-900 dark:text-amber-200">
-              <span>{offlineChoice}</span>
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => void sendCoordinate(true)}
-                className="rounded border border-amber-500/40 bg-background px-2 py-0.5 font-medium text-foreground hover:bg-muted disabled:opacity-50"
-              >
-                Queue until online
-              </button>
-            </div>
-          )}
-          {error && <p className="text-[11px] text-destructive">{error}</p>}
-          <div className="flex items-center justify-end gap-1.5">
-            <button
-              type="button"
-              onClick={() => setCoordOpen(false)}
-              className="rounded px-2 py-0.5 text-[11px] text-muted-foreground hover:bg-muted"
-            >
-              Cancel
-            </button>
-            <button
-              type="button"
-              disabled={busy || !coordText.trim()}
-              onClick={() => void sendCoordinate(false)}
-              className="inline-flex items-center gap-1 rounded bg-primary px-2.5 py-0.5 text-[11px] font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
-            >
-              {busy && <Loader2 aria-hidden="true" className="h-3 w-3 animate-spin" />}
-              Send ask
-            </button>
-          </div>
-        </div>
+        <OverlapCoordinateForm
+          key={sig}
+          compact
+          overlap={primary}
+          target={target}
+          myBranch={agent?.work_context?.branch}
+          hasOwnAgent={hasOwnAgent}
+          onCancel={() => setCoordOpen(false)}
+          onSent={() => { setSentSig(sig); setCoordOpen(false) }}
+        />
       )}
     </div>
   )

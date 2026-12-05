@@ -1,11 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
-import { AlertTriangle, ArrowLeftRight, Check, Copy, Loader2, X } from 'lucide-react'
+import { AlertTriangle, ArrowLeftRight, X } from 'lucide-react'
 import type { TeamOverlap, TeamTabState, TeamTarget } from './teamApi'
-import { teamAgentMail, TeamAgentMailError } from './TeamAgentAsk'
+import { OverlapCoordinateForm } from './OverlapCoordinateForm'
 import { teamAgentChatTab } from './AgentSharingRow'
 import { openAgentTab } from '../../utils/openAgentTab'
-import { randomUUID } from '../../utils/randomUUID'
-import { copyToClipboard } from '../../utils/textUtils'
 import { useChatStore } from '../../stores/useChatStore'
 
 function overlapSummary(overlaps: TeamOverlap[]): { kind: 'branch' | 'file'; label: string; title: string } {
@@ -29,26 +27,6 @@ function overlapSummary(overlaps: TeamOverlap[]): { kind: 'branch' | 'file'; lab
     label,
     title: `${label} with ${peers}`,
   }
-}
-
-export function buildCoordinateMessage(ov: TeamOverlap, myBranch?: string): string {
-  const files = (ov.files || []).slice(0, 3).map(f => `\`${f}\``).join(', ')
-  const more = (ov.files || []).length > 3 ? ` (+${(ov.files || []).length - 3} more)` : ''
-  if (ov.kind === 'branch') {
-    return `Heads up — we are both active on branch \`${ov.peer_branch || myBranch || 'this branch'}\` in \`${ov.repo}\`. Are you still pushing commits to this branch, or should one of us split onto a new branch?`
-  }
-  const branchBit = myBranch && ov.peer_branch ? ` (my branch \`${myBranch}\`, yours \`${ov.peer_branch}\`)` : ''
-  return `Quick check to avoid a merge conflict — we're both editing ${files || 'the same area'}${more} in \`${ov.repo}\`${branchBit}. What changes are you making there?`
-}
-
-type CoordState = {
-  ov: TeamOverlap
-  text: string
-  busy: boolean
-  sent?: { delivery?: string }
-  error?: string
-  offlineChoice?: string
-  refused?: boolean
 }
 
 /**
@@ -79,16 +57,16 @@ export function OverlapChip({
 }) {
   const [open, setOpen] = useState(false)
   const [expanded, setExpanded] = useState<Record<string, boolean>>({})
-  const [coord, setCoord] = useState<CoordState | null>(null)
+  const [coordOv, setCoordOv] = useState<TeamOverlap | null>(null)
   const wrapRef = useRef<HTMLSpanElement>(null)
 
   useEffect(() => {
     if (!open) return
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { setOpen(false); setCoord(null) } }
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { setOpen(false); setCoordOv(null) } }
     const onPointer = (e: MouseEvent) => {
       if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) {
         setOpen(false)
-        setCoord(null)
+        setCoordOv(null)
       }
     }
     window.addEventListener('keydown', onKey)
@@ -152,46 +130,6 @@ export function OverlapChip({
     }
   }
 
-  const startCoord = (ov: TeamOverlap) => {
-    const canSend = Boolean(target && ov.peer_address && (hasOwnAgent ?? true))
-    setCoord({
-      ov,
-      text: buildCoordinateMessage(ov, myBranch),
-      busy: false,
-      refused: !canSend,
-    })
-  }
-
-  const sendCoord = async (wait = false) => {
-    if (!coord || !target || !coord.ov.peer_address || coord.busy) return
-    const msg = coord.text.trim()
-    if (!msg) return
-    setCoord(prev => prev ? { ...prev, busy: true, error: undefined, offlineChoice: undefined } : null)
-    try {
-      const res = await teamAgentMail(target, {
-        action: 'ask',
-        target: coord.ov.peer_address,
-        message: msg,
-        submission_id: randomUUID(),
-        ...(wait ? { offline: 'wait' } : {}),
-      })
-      setCoord(prev => prev ? { ...prev, busy: false, sent: { delivery: res.delivery } } : null)
-      useChatStore.getState().addToast(`Coordinate ask sent to ${coord.ov.peer_owner}'s ${coord.ov.peer_name}.`, 'success')
-    } catch (cause) {
-      if (cause instanceof TeamAgentMailError && cause.refusal.code === 'offline_choice') {
-        setCoord(prev => prev ? { ...prev, busy: false, offlineChoice: cause.refusal.line || 'This agent is offline right now.' } : null)
-      } else {
-        setCoord(prev => prev ? { ...prev, busy: false, error: cause instanceof Error ? cause.message : 'Could not send coordinate ask.' } : null)
-      }
-    }
-  }
-
-  const copyCoord = async () => {
-    if (!coord) return
-    const ok = await copyToClipboard(coord.text)
-    useChatStore.getState().addToast(ok ? 'Copied coordinate message.' : 'Could not copy message.', ok ? 'success' : 'error')
-  }
-
   return (
     <span ref={wrapRef} className="relative inline-flex shrink-0">
       <button
@@ -219,81 +157,22 @@ export function OverlapChip({
             <button
               type="button"
               aria-label="Close overlap details"
-              onClick={() => { setOpen(false); setCoord(null) }}
+              onClick={() => { setOpen(false); setCoordOv(null) }}
               className="rounded p-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
             >
               <X className="h-3.5 w-3.5" />
             </button>
           </div>
 
-          {coord ? (
-            <div className="space-y-2">
-              {coord.refused ? (
-                <>
-                  <p className="text-[11.5px] text-foreground">
-                    Share one of your own agents in <strong>Team › Agents</strong> to ask <strong>{coord.ov.peer_name}</strong> automatically, or copy this message into your chat:
-                  </p>
-                  <textarea
-                    readOnly
-                    value={coord.text}
-                    rows={4}
-                    className="w-full rounded-md border border-border bg-muted/40 p-2 text-[11.5px] text-foreground"
-                  />
-                  <div className="flex items-center justify-end gap-1.5">
-                    <button type="button" onClick={() => setCoord(null)} className="rounded-md border border-border bg-background px-2 py-1 text-[11px] hover:bg-muted">Back</button>
-                    <button type="button" onClick={copyCoord} className="inline-flex items-center gap-1 rounded-md bg-primary px-2.5 py-1 text-[11px] font-medium text-primary-foreground hover:opacity-90">
-                      <Copy className="h-3 w-3" /> Copy message
-                    </button>
-                  </div>
-                </>
-              ) : coord.sent ? (
-                <div className="space-y-2">
-                  <div className="flex items-center gap-1.5 font-medium text-emerald-700 dark:text-emerald-400">
-                    <Check className="h-3.5 w-3.5 shrink-0" />
-                    <span>{coord.sent.delivery === 'delivered' ? `Delivered to ${coord.ov.peer_name}` : `Sent to ${coord.ov.peer_name} (waiting for reply)`}</span>
-                  </div>
-                  <p className="rounded-md border border-border bg-muted/40 p-2 text-[11px] text-muted-foreground">{coord.text}</p>
-                  <div className="flex justify-end">
-                    <button type="button" onClick={() => { setCoord(null); setOpen(false) }} className="rounded-md border border-border bg-background px-2.5 py-1 text-[11px] hover:bg-muted">Done</button>
-                  </div>
-                </div>
-              ) : (
-                <>
-                  <div className="text-[11px] text-muted-foreground">
-                    Ask <strong className="text-foreground">{coord.ov.peer_owner} · {coord.ov.peer_name}</strong> over AgentBridge (respects their <em>when others ask</em> rules):
-                  </div>
-                  <textarea
-                    aria-label="Coordinate message"
-                    value={coord.text}
-                    onChange={e => setCoord(prev => prev ? { ...prev, text: e.target.value } : null)}
-                    rows={4}
-                    className="w-full rounded-md border border-border bg-background p-2 text-[11.5px] text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                  />
-                  {coord.error && <p className="text-[11px] text-destructive">{coord.error}</p>}
-                  {coord.offlineChoice && (
-                    <div className="flex items-center justify-between gap-2 rounded-md border border-amber-500/35 bg-amber-500/10 p-2 text-[11px] text-amber-700 dark:text-amber-300">
-                      <span>{coord.offlineChoice}</span>
-                      <button type="button" onClick={() => void sendCoord(true)} className="shrink-0 rounded border border-amber-500/40 px-2 py-0.5 font-medium hover:bg-amber-500/15">Wait</button>
-                    </div>
-                  )}
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-[10.5px] text-muted-foreground">{coord.ov.peer_online ? 'Online' : 'Offline · queues until online'}</span>
-                    <div className="flex items-center gap-1.5">
-                      <button type="button" onClick={() => setCoord(null)} className="rounded-md border border-border bg-background px-2 py-1 text-[11px] hover:bg-muted">Back</button>
-                      <button
-                        type="button"
-                        disabled={coord.busy || !coord.text.trim()}
-                        onClick={() => void sendCoord(false)}
-                        className="inline-flex items-center gap-1 rounded-md bg-primary px-2.5 py-1 text-[11px] font-medium text-primary-foreground hover:opacity-90 disabled:opacity-50"
-                      >
-                        {coord.busy && <Loader2 className="h-3 w-3 animate-spin" />}
-                        Send ask
-                      </button>
-                    </div>
-                  </div>
-                </>
-              )}
-            </div>
+          {coordOv ? (
+            <OverlapCoordinateForm
+              overlap={coordOv}
+              target={target}
+              myBranch={myBranch}
+              hasOwnAgent={hasOwnAgent}
+              onCancel={() => setCoordOv(null)}
+              onDone={() => { setCoordOv(null); setOpen(false) }}
+            />
           ) : (
             <div className="max-h-72 space-y-2 overflow-y-auto">
               {overlaps.map((ov, idx) => {
@@ -355,7 +234,7 @@ export function OverlapChip({
                       ) : (
                         <button
                           type="button"
-                          onClick={() => startCoord(ov)}
+                          onClick={() => setCoordOv(ov)}
                           className="rounded-md bg-primary px-2 py-1 text-[11px] font-medium text-primary-foreground hover:opacity-90"
                         >
                           Ask to coordinate
