@@ -799,11 +799,15 @@ func (api *StreamingAPI) applyChatContext(ctx context.Context, owner string, inp
 		tab = changed
 	}
 	if input.Worker != nil {
+		wasWorker := tab.Identity.workerOn()
 		identity, err := defaultProductConversationRegistryStore().setChatContextOptions(ctx, owner, tab.ProfileID, tab.Record.ConversationKey, chatContextChange{Worker: input.Worker}, owner)
 		if err != nil {
 			return http.StatusUnprocessableEntity, map[string]any{"error": err.Error()}
 		}
 		tab.Identity = identity
+		if !wasWorker && identity.workerOn() {
+			go api.tellParentNewWorker(context.WithoutCancel(ctx), owner, tab)
+		}
 	}
 	if input.MessageLimit != nil {
 		changed, err := setChatMessageLimit(ctx, owner, tab, *input.MessageLimit)

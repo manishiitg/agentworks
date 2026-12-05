@@ -19,7 +19,8 @@ import (
 // one. A turn the person typed, a schedule or another agent's message is not a worker turn and behaves as before.
 
 // workerOn: this chat sends its questions to its parent. Only a chat an agent opened or forked under itself is a
-// worker (saved at spawn); a chat the person made or moved under another stays its own agent (owner, 4 Dec).
+// worker (saved at spawn); a chat the person made or moved under another stays its own agent until the person turns
+// Worker on (owner, 4 Dec), and then its parent is told (tellParentNewWorker).
 func (identity ProductAgentIdentity) workerOn() bool {
 	return strings.TrimSpace(identity.ForkedFrom) != "" && identity.Worker != nil && *identity.Worker
 }
@@ -328,3 +329,53 @@ func (api *StreamingAPI) workerAwaitingParent(sessionID string) string {
 	}
 	return ""
 }
+
+// workerAddedMessage tells a parent that the person made one of its chats its worker by hand (owner, 5 Dec): the
+// parent did not open it, so it would not otherwise know that the chat's questions now come to it.
+const workerAddedMessage = "[Worker added] %s is now your worker. Its questions come to you, not to your person: answer them in their thread, and ask your person only when the decision is theirs. To give it work, send messages action=ask with target=%s. Read \"Managing a worker\" in the crew-agents skill for how."
+
+// workerAddedRetries is how many times a busy parent is tried again, a minute apart, before the notice is dropped.
+const workerAddedRetries = 30
+
+// tellParentNewWorker starts a turn in the parent chat with workerAddedMessage, once its current reply ends.
+func (api *StreamingAPI) tellParentNewWorker(ctx context.Context, owner string, worker chatContextTab) {
+	parentKey := strings.TrimSpace(worker.Identity.ForkedFrom)
+	parent, found, err := crewTabForKey(ctx, owner, worker.ProfileID, parentKey, worker.Record.WorkspacePath)
+	if err != nil || !found || strings.TrimSpace(parent.Record.SessionID) == "" {
+		log.Printf("[WORKER] event=parent_told chat=%s parent=%s outcome=skipped reason=parent_not_found", worker.Record.ConversationKey, parentKey)
+		return
+	}
+	name := strings.TrimSpace(worker.Identity.Name)
+	if name == "" {
+		name = "A chat under you"
+	}
+	address := bridgeChatAddress(owner, worker.ProfileID, crewResourceProjectID(worker.Record.ConversationKey), worker.Record.ConversationKey)
+	if _, err := api.registerHostedBridgeChat(ctx, owner, hostedBridgeBinding{Profile: worker.ProfileID, Project: crewResourceProjectID(worker.Record.ConversationKey), Chat: worker.Record.ConversationKey}); err != nil {
+		address = "its address from messages action=list_agents"
+	}
+	text := fmt.Sprintf(workerAddedMessage, name, address)
+	session := parent.Record.SessionID
+	for attempt := 0; ; attempt++ {
+		if api.autoNotificationSessionUnreachable(session) {
+			log.Printf("[WORKER] event=parent_told chat=%s parent=%s session=%s outcome=skipped reason=parent_unreachable", worker.Record.ConversationKey, parentKey, session)
+			return
+		}
+		if !api.isSessionBusyForAutoNotification(session) && len(api.conversationQueueOwners(session)) == 0 {
+			break
+		}
+		if attempt >= workerAddedRetries {
+			log.Printf("[WORKER] event=parent_told chat=%s parent=%s session=%s outcome=skipped reason=parent_busy attempts=%d", worker.Record.ConversationKey, parentKey, session, attempt)
+			return
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(workerAddedRetryDelay):
+		}
+	}
+	started := api.executeSyntheticTurnWithContext(session, text, "", nil, nil, events.BackgroundWakePresentation{Kind: "worker_added"})
+	log.Printf("[WORKER] event=parent_told chat=%s parent=%s session=%s outcome=%s", worker.Record.ConversationKey, parentKey, session, map[bool]string{true: "started", false: "not_started"}[started])
+}
+
+// workerAddedRetryDelay is a var so tests need not wait.
+var workerAddedRetryDelay = time.Minute
