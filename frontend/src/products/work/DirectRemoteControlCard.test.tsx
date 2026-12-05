@@ -42,12 +42,71 @@ function findButtonByText(container: HTMLElement, text: string): HTMLButtonEleme
   return match
 }
 
-describe('DirectRemoteControlCard', () => {
+describe('DirectRemoteControlCard (unified simplified Remote Control)', () => {
   beforeEach(() => {
     vi.restoreAllMocks()
   })
 
-  it('turns on Direct Remote Control with one click and opens Phone QR', async () => {
+  it('defaults to Via server when a server exists, hides off-state QR controls, and lets user switch to Just this Mac', async () => {
+    vi.spyOn(directRemoteApi, 'getStatus').mockResolvedValue(baseStatus)
+    const startDirectSpy = vi.spyOn(directRemoteApi, 'start').mockResolvedValue({
+      ...baseStatus,
+      status: 'on',
+      url: 'https://amber-cedar-4821.trycloudflare.com',
+      host: 'amber-cedar-4821.trycloudflare.com',
+    })
+    const onServerTurnOn = vi.fn()
+
+    const host = document.createElement('div')
+    const root = createRoot(host)
+    try {
+      await act(async () => root.render(
+        <DirectRemoteControlCard
+          projectId="proj-1"
+          connections={[{ id: 'srv-1', host: 'agents.example.com' }]}
+          onServerTurnOn={onServerTurnOn}
+          onServerConnected={vi.fn()}
+        />,
+      ))
+
+      // Defaults to Via server when a server is signed in.
+      const viaServerBtn = findButtonByText(host, 'Via server')
+      expect(viaServerBtn.getAttribute('aria-pressed')).toBe('true')
+      expect(host.textContent).toContain('agents.example.com')
+
+      // Off-state hides Website and phone / Hide QR clutter; Details is collapsed.
+      expect(host.textContent).not.toContain('Website and phone')
+      expect(host.textContent).not.toContain('Hide QR')
+      const details = host.querySelector('details')
+      expect(details).not.toBeNull()
+      expect(details?.open).toBe(false)
+
+      // Switch to Just this computer / Mac and turn on Direct Remote Control.
+      const localBtn = Array.from(host.querySelectorAll('button')).find(b => b.textContent?.startsWith('Just '))
+      expect(localBtn).toBeDefined()
+      await act(async () => { localBtn!.click() })
+      expect(localBtn?.getAttribute('aria-pressed')).toBe('true')
+
+      const turnOnBtn = findButtonByText(host, 'Turn on Remote Control')
+      await act(async () => { turnOnBtn.click() })
+
+      expect(startDirectSpy).toHaveBeenCalledWith({
+        method: 'instant',
+        domain_url: undefined,
+        domain_token: undefined,
+        auto_install: true,
+      })
+      expect(onServerTurnOn).not.toHaveBeenCalled()
+      expect(host.textContent).toContain('Online · MacBook Pro')
+      const qr = host.querySelector('[data-testid="mock-phone-qr"]')
+      expect(qr?.getAttribute('data-direct')).toBe('true')
+      expect(qr?.textContent).toContain('https://amber-cedar-4821.trycloudflare.com/projects/proj-1')
+    } finally {
+      await act(async () => root.unmount())
+    }
+  })
+
+  it('defaults to Just this computer when no servers are connected and turns on with one click', async () => {
     vi.spyOn(directRemoteApi, 'getStatus').mockResolvedValue(baseStatus)
     const startSpy = vi.spyOn(directRemoteApi, 'start').mockResolvedValue({
       ...baseStatus,
@@ -60,25 +119,19 @@ describe('DirectRemoteControlCard', () => {
     const root = createRoot(host)
     try {
       await act(async () => root.render(<DirectRemoteControlCard projectId="proj-1" onServerConnected={vi.fn()} />))
+      const localBtn = Array.from(host.querySelectorAll('button')).find(b => b.textContent?.startsWith('Just '))
+      expect(localBtn?.getAttribute('aria-pressed')).toBe('true')
+
       const turnOnBtn = findButtonByText(host, 'Turn on Remote Control')
       await act(async () => { turnOnBtn.click() })
-
-      expect(startSpy).toHaveBeenCalledWith({
-        method: 'instant',
-        domain_url: undefined,
-        domain_token: undefined,
-        auto_install: true,
-      })
-      expect(host.textContent).toContain('Online · MacBook Pro')
-      const qr = host.querySelector('[data-testid="mock-phone-qr"]')
-      expect(qr?.getAttribute('data-direct')).toBe('true')
-      expect(qr?.textContent).toContain('https://amber-cedar-4821.trycloudflare.com/projects/proj-1')
+      expect(startSpy).toHaveBeenCalledTimes(1)
+      expect(host.querySelector('[data-testid="mock-phone-qr"]')).not.toBeNull()
     } finally {
       await act(async () => root.unmount())
     }
   })
 
-  it('lists signed-in devices and revokes one on Sign out', async () => {
+  it('lists signed-in devices in Direct mode and revokes one on Sign out', async () => {
     vi.spyOn(directRemoteApi, 'getStatus').mockResolvedValue({
       ...baseStatus,
       status: 'on',
@@ -117,7 +170,31 @@ describe('DirectRemoteControlCard', () => {
     }
   })
 
-  it('shows Managed refusal state and expands server sign-in form', async () => {
+  it('hides the connection mode switcher when locked by a Team', async () => {
+    vi.spyOn(directRemoteApi, 'getStatus').mockResolvedValue(baseStatus)
+
+    const host = document.createElement('div')
+    const root = createRoot(host)
+    try {
+      await act(async () => root.render(
+        <DirectRemoteControlCard
+          projectId="proj-1"
+          connections={[{ id: 'srv-1', host: 'agents.example.com' }]}
+          serverBinding={{ connectionId: 'srv-1', peerServer: 'https://agents.example.com', peerProjectId: 'peer-1', host: 'agents.example.com', name: 'agents.example.com' }}
+          serverOnline
+          serverLocked="Stays on while the Team is on"
+          onServerConnected={vi.fn()}
+        />,
+      ))
+      expect(host.textContent).toContain('Stays on while the Team is on')
+      expect(host.querySelector('[aria-label="Connection mode"]')).toBeNull()
+      expect(host.querySelector('[data-testid="mock-phone-qr"]')?.getAttribute('data-direct')).toBe('false')
+    } finally {
+      await act(async () => root.unmount())
+    }
+  })
+
+  it('shows policy refusal state and offers switching to Via server', async () => {
     vi.spyOn(directRemoteApi, 'getStatus').mockResolvedValue({
       ...baseStatus,
       status: 'refused',
@@ -128,10 +205,9 @@ describe('DirectRemoteControlCard', () => {
     const root = createRoot(host)
     try {
       await act(async () => root.render(<DirectRemoteControlCard projectId="proj-1" onServerConnected={vi.fn()} />))
-      expect(host.textContent).toContain('Managed')
       expect(host.textContent).toContain('Direct links are disabled by your workspace policy.')
-      const serverBtn = findButtonByText(host, 'Sign in to a server')
-      await act(async () => { serverBtn.click() })
+      const viaBtn = findButtonByText(host, 'Use Via server')
+      await act(async () => { viaBtn.click() })
       expect(host.querySelector('[data-testid="connect-server-form"]')).not.toBeNull()
     } finally {
       await act(async () => root.unmount())

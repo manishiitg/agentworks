@@ -1,7 +1,7 @@
 import { forwardRef, useEffect, useState, type ReactNode } from 'react'
 import { ProjectTasksPage } from './ProjectTasksPage'
 import { ShareDashboardButton } from '../../components/workflow/ShareDashboardButton'
-import { ArrowLeft, CheckCircle2, CircleDashed, Cloud, Folder, Laptop, Lock, Terminal, TriangleAlert, Users, type LucideIcon, type LucideProps } from 'lucide-react'
+import { ArrowLeft, CheckCircle2, ChevronDown, CircleDashed, Cloud, Folder, Laptop, Lock, Terminal, TriangleAlert, Users, type LucideIcon, type LucideProps } from 'lucide-react'
 import api from '../../services/api'
 import { desktopRequest } from '../../services/desktopConnections'
 import { useChatStore } from '../../stores/useChatStore'
@@ -243,7 +243,6 @@ function CrewAccessPage({ projectId, sessionId, workspacePath, onFullScreen, onB
   const [status, setStatus] = useState<SyncStatus | null>(null)
   const [busy, setBusy] = useState(false)
   const [reaching, setReaching] = useState(false)
-  const [asking, setAsking] = useState(false)
   const [error, setError] = useState('')
   const [reload, setReload] = useState(0)
   // Show the phone sign-in QR directly when Remote Control is on (#5764); Hide QR unmounts and revokes the code.
@@ -276,7 +275,7 @@ function CrewAccessPage({ projectId, sessionId, workspacePath, onFullScreen, onB
   const target = binding?.connection_id || (connections.length === 1 ? connections[0].id : '')
   // A network is named by its server's address, such as agents.example.com.
   const networkName = (id?: string) => { const item = connections.find(c => c.id === id); try { return item ? new URL(item.server).host : '' } catch { return item?.name || '' } }
-  const reach = (via: string) => { setAsking(false); setReaching(true); void run('relay', via).finally(() => setReaching(false)) }
+  const reach = (via: string) => { setReaching(true); void run('relay', via).finally(() => setReaching(false)) }
   const link = binding?.peer_server ? `${binding.peer_server}/projects/${encodeURIComponent(binding.peer_project_id)}` : ''
   const run = async (action: 'relay' | 'offline', via = target) => {
     setBusy(true); setError('')
@@ -365,58 +364,92 @@ function CrewAccessPage({ projectId, sessionId, workspacePath, onFullScreen, onB
       </div> : <h2 className="min-w-0 flex-1 truncate text-sm font-semibold text-foreground">{headerTitle}</h2>}
     </div>}
     <div className={flushTeamPage ? '' : 'space-y-3.5 p-4'}>
-    {/* No server connected yet: Remote Control offers Direct Remote Control right here (zero-VPS, #5756) with
-        company/Team server sign-in tucked below; Team still requires a connected server. */}
-    {needsServer && shown === 'mac' && (
-      <DirectRemoteControlCard projectId={projectId} onServerConnected={() => setReload(value => value + 1)} />
+    {/* Unified Remote Control card on this computer (#5797 / #5756): works with or without connected servers,
+        letting non-Team projects choose between Just this Mac (direct tunnel) and Via server, with collapsed Details. */}
+    {here && !online && shown === 'mac' && (
+      <section role="tabpanel" id={`crew-access-panel-${projectId}-mac`} aria-labelledby={`crew-access-${projectId}-mac`} className="space-y-3">
+        <DirectRemoteControlCard
+          projectId={projectId}
+          connections={connections.map(item => ({ id: item.id, name: item.name, host: networkName(item.id) }))}
+          serverBinding={binding ? {
+            connectionId: binding.connection_id,
+            peerServer: binding.peer_server,
+            peerProjectId: binding.peer_project_id,
+            host: pairedHost,
+            name: pairedName,
+          } : null}
+          serverOnline={Boolean(status.access_mac?.online)}
+          serverLocked={status.access_mac_locked}
+          serverStatusText={status.access_mac?.status}
+          serverKept={status.access_mac?.kept}
+          serverReach={status.access_mac?.reach}
+          hasServerCopies={serverCopies.length > 0}
+          serverBusy={busy || reaching}
+          serverError={error}
+          onServerTurnOn={(via) => { reach(via) }}
+          onServerTurnOff={() => run('offline')}
+          onOpenTeam={() => setSection('team')}
+          onServerConnected={() => setReload(value => value + 1)}
+        />
+      </section>
     )}
+    {here && online && shown === 'mac' && <MacDataLine>{`This project now runs on ${network}.`}</MacDataLine>}
     {needsServer && shown !== 'mac' && <SignInToServer onConnected={() => setReload(value => value + 1)} />}
-    {/* Mac online (owner, 6 Nov, approved mockup): two cards, the same on the Mac app and the website. The server
-        words This Mac; the Mac app holds its switch, the website shows it. */}
-    {!(here && needsServer) && shown === 'mac' && <section role="tabpanel" id={`crew-access-panel-${projectId}-mac`} aria-labelledby={`crew-access-${projectId}-mac`} className="space-y-3">
-      {here && online ? <MacDataLine>{`This project now runs on ${network}.`}</MacDataLine> : <>
-        <section aria-label={desktopLabels().ThisComputer} className={teamCard}>
-          <div className="flex items-center gap-2"><h3 className="flex-1 font-semibold">{desktopLabels().ThisComputer}</h3><AskButton projectId={projectId} card="mac" /></div>
-          <div className="flex items-center gap-2.5">
-            <span aria-hidden="true" className={`h-2 w-2 shrink-0 rounded-full ${status.access_mac?.online ? 'bg-emerald-500 ring-2 ring-emerald-500/20' : 'bg-muted-foreground/60'}`} />
-            <span className="min-w-0 flex-1 truncate text-[15px] font-semibold">{status.access_mac?.status}</span>
-            {status.access_mac_locked
-              ? <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-border px-2.5 py-0.5 text-xs text-muted-foreground"><Lock aria-hidden="true" className="h-3 w-3" />{status.access_mac_locked}</span>
-              : here ? <Switch aria-label="Remote Control" checked={Boolean(binding) || reaching || asking} disabled={busy || !connections.length} onCheckedChange={on => { if (!on) { if (asking) setAsking(false); else void run('offline') } else if (target) reach(target); else setAsking(true) }} />
-                : <span title="Turn this off in the Mac app."><Switch aria-label="Remote Control" checked disabled /></span>}
-          </div>
-          {connections.length > 1 && pairedHost && <p className="break-words text-[12.5px] text-muted-foreground">Network · <span className="text-foreground">{pairedName}</span>{pairedName !== pairedHost && <> · {pairedHost}</>}</p>}
-          <p className="text-[12.5px] text-muted-foreground">{status.access_mac?.line}</p>
-          {status.access_mac?.kept && <p className="text-xs text-muted-foreground">{status.access_mac.kept}{serverCopies.length > 0 && <> <button type="button" className="text-primary hover:underline" onClick={() => setSection('team')}>What's kept on the server</button></>}</p>}
-          {!!status.access_mac?.reach?.length && <div aria-label="Who can reach this project" className="space-y-1">
-            <p className="text-xs font-medium text-muted-foreground">Who can reach this project</p>
-            <dl className="divide-y divide-border text-[12.5px]">{status.access_mac.reach.map(row => <div key={row.who} className="grid grid-cols-[38%_1fr] gap-2 py-1.5">
-              <dt className="font-medium">{row.who}</dt><dd className="text-muted-foreground">{row.how}</dd></div>)}</dl>
-          </div>}
-          {asking && !binding && <div role="group" aria-label="Which network?" className="space-y-1.5 border-t border-border pt-2.5">
-            <p className="text-xs text-muted-foreground">Which network?</p>
-            {connections.map(item => <Button key={item.id} size="sm" variant="outline" className="w-full justify-start rounded-full px-3.5" onClick={() => reach(item.id)}>{networkName(item.id)}</Button>)}
-          </div>}
-          {/* Website and phone is This Mac's last row (owner, 6 Nov: the ChatGPT/Claude row is gone, so no card of one row). */}
-          <div aria-disabled={!reachLink} className={`border-t border-border ${reachLink ? '' : 'pointer-events-none opacity-50'}`}>
+    {/* Website / non-Mac view of a Mac project: simplified card with collapsed Details and QR shown directly when reachable. */}
+    {!here && shown === 'mac' && <section role="tabpanel" id={`crew-access-panel-${projectId}-mac`} aria-labelledby={`crew-access-${projectId}-mac`} className="space-y-3">
+      <section aria-label={desktopLabels().ThisComputer} className={teamCard}>
+        <div className="flex items-center gap-2"><h3 className="flex-1 font-semibold">{desktopLabels().ThisComputer}</h3><AskButton projectId={projectId} card="mac" /></div>
+        <div className="flex items-center gap-2.5">
+          <span aria-hidden="true" className={`h-2 w-2 shrink-0 rounded-full ${status.access_mac?.online ? 'bg-emerald-500 ring-2 ring-emerald-500/20' : 'bg-muted-foreground/60'}`} />
+          <span className="min-w-0 flex-1 truncate text-[15px] font-semibold">{status.access_mac?.status}</span>
+          {status.access_mac_locked
+            ? <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full border border-border px-2.5 py-0.5 text-xs text-muted-foreground"><Lock aria-hidden="true" className="h-3 w-3" />{status.access_mac_locked}</span>
+            : <span title="Turn this off in the Mac app."><Switch aria-label="Remote Control" checked disabled /></span>}
+        </div>
+        {status.access_mac?.line && <p className="text-[12.5px] text-muted-foreground">{status.access_mac.line}</p>}
+        {reachLink && (
+          <div className="border-t border-border">
             {way('Website and phone', 'Open this project in any browser', <>
-              <Button className="h-7 rounded-full px-3" size="sm" variant="outline" disabled={!reachLink} onClick={() => window.open(reachLink, '_blank', 'noopener,noreferrer')}>Open</Button>
-              <Button className="h-7 rounded-full px-3" size="sm" variant="outline" disabled={!reachLink} aria-expanded={open === 'code'} aria-controls={`crew-phone-code-${projectId}`} onClick={() => setOpen(open === 'code' ? '' : 'code')}>{open === 'code' ? 'Hide QR' : 'QR for phone'}</Button>
+              <Button className="h-7 rounded-full px-3" size="sm" variant="outline" onClick={() => window.open(reachLink, '_blank', 'noopener,noreferrer')}>Open</Button>
+              <Button className="h-7 rounded-full px-3" size="sm" variant="outline" aria-expanded={open === 'code'} aria-controls={`crew-phone-code-${projectId}`} onClick={() => setOpen(open === 'code' ? '' : 'code')}>{open === 'code' ? 'Hide QR' : 'QR for phone'}</Button>
             </>)}
-            {open === 'code' && reachLink && (
+            {open === 'code' && (
               <div id={`crew-phone-code-${projectId}`}>
                 <RemoteControlPhoneQr
                   reachLink={reachLink}
-                  targetProjectId={here && binding?.peer_project_id ? binding.peer_project_id : projectId}
-                  desktopConnectionId={here ? binding?.connection_id : undefined}
+                  targetProjectId={projectId}
                 />
               </div>
             )}
           </div>
-          {!reachLink && <p className="text-xs text-muted-foreground">Turn on Remote Control to use this project from your phone or the website while {desktopLabels().thisComputer} is on.</p>}
-        </section>
-
-      </>}
+        )}
+        {(status.access_mac?.kept || !!status.access_mac?.reach?.length) && (
+          <details className="group border-t border-border pt-2">
+            <summary className="flex cursor-pointer list-none items-center justify-between text-xs font-medium text-muted-foreground hover:text-foreground [&::-webkit-details-marker]:hidden">
+              <span>Details · who can reach this</span>
+              <ChevronDown aria-hidden="true" className="h-3.5 w-3.5 transition-transform group-open:rotate-180" />
+            </summary>
+            <div className="mt-2 space-y-2 text-xs">
+              {!!status.access_mac?.reach?.length && (
+                <dl className="divide-y divide-border">
+                  {status.access_mac.reach.map(row => (
+                    <div key={row.who} className="grid grid-cols-[38%_1fr] gap-2 py-1.5">
+                      <dt className="font-medium text-foreground">{row.who}</dt>
+                      <dd className="text-muted-foreground">{row.how}</dd>
+                    </div>
+                  ))}
+                </dl>
+              )}
+              {status.access_mac?.kept && (
+                <p className="text-[11.5px] text-muted-foreground">
+                  {status.access_mac.kept}
+                  {serverCopies.length > 0 && <> <button type="button" className="text-primary hover:underline" onClick={() => setSection('team')}>What's kept on the server</button></>}
+                </p>
+              )}
+            </div>
+          </details>
+        )}
+      </section>
     </section>}
     {/* Team (owner, 11 Nov: its own menu row and page): the server's /share reply's team option. The Mac app's own Crew
         turns the Team on through the Mac while Mac online is off. */}
@@ -424,7 +457,7 @@ function CrewAccessPage({ projectId, sessionId, workspacePath, onFullScreen, onB
       {/* A Crew on the server has co-owners instead of a Team (owner, 21 Nov): the Access panel with Shared with and Co-owners. */}
       {status.access_co_owners && workspacePath
         ? <ShareDashboardButton workspacePath={workspacePath} variant="panel" coOwnersOnly />
-        : <ShareCrew projectId={projectId} onBack={tabs.length > 1 ? undefined : onBack} goOnline={here ? { servers: connections.map(item => ({ id: item.id, name: item.name || networkName(item.id) })), go: via => run('relay', via), signIn: () => { setSection('mac'); setAsking(true) } } : undefined} />}
+        : <ShareCrew projectId={projectId} onBack={tabs.length > 1 ? undefined : onBack} goOnline={here ? { servers: connections.map(item => ({ id: item.id, name: item.name || networkName(item.id) })), go: via => run('relay', via), signIn: () => { setSection('mac') } } : undefined} />}
     </section>}
     {status.access_laptop && <div className={flushTeamPage ? 'px-4 pb-4' : undefined}><LaptopCard sessionId={sessionId} /></div>}
     {error && <p role="alert" className={`text-xs text-amber-600 ${flushTeamPage ? 'px-4 pb-4' : ''}`}>{error}</p>}
