@@ -180,17 +180,18 @@ func TestAgentPlaceFollowsLeftMenu(t *testing.T) {
 		Agents: map[string]ProductAgentIdentity{
 			key("p:chat:lead"): {Name: "Lead"},
 			key("p:chat:fix"):  {Name: "Fixer", ForkedFrom: "p:chat:lead", Worker: &on},
-			key("p:chat:docs"): {Name: "Docs"},
+			key("p:chat:docs"): {Name: "Docs", Unpinned: true},
 			key("p:chat:solo"): {Name: "Solo"},
 		},
 		AgentGroups: map[string]map[string]string{key("p"): {"p:chat:lead": "Build", "p:chat:docs": "Build"}},
 	}
 	worker := agentPlacePrompt(document, "work", "p", "p:chat:fix")
-	if !strings.Contains(worker, `"Lead"`) || !strings.Contains(worker, `"Build"`) || !strings.Contains(worker, `"Docs"`) || !strings.Contains(worker, "worker") {
+	if !strings.Contains(worker, `"Lead"`) || !strings.Contains(worker, `"Build"`) || !strings.Contains(worker, `"Docs (archived)"`) || !strings.Contains(worker, "worker") {
 		t.Fatalf("worker's place = %q", worker)
 	}
 	lead := agentPlacePrompt(document, "work", "p", "p:chat:lead")
-	if !strings.Contains(lead, `"Fixer (your worker)"`) || !strings.Contains(lead, `"Docs"`) || strings.Contains(lead, `"Lead"`) {
+	// An archived peer is still listed, marked so it is not handed new work by default.
+	if !strings.Contains(lead, `"Fixer (your worker)"`) || !strings.Contains(lead, `"Docs (archived)"`) || strings.Contains(lead, `"Lead"`) {
 		t.Fatalf("parent's place = %q", lead)
 	}
 	if solo := agentPlacePrompt(document, "work", "p", "p:chat:solo"); solo != "" {

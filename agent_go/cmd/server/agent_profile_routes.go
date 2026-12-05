@@ -1515,9 +1515,17 @@ func (api *StreamingAPI) handleCloseAgentProfileSideChat(w http.ResponseWriter, 
 		writeAgentProfileError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
+	// Read before the record goes: who it sat under and the chats under it (crew_agent_removed.go).
+	removal, tellRemoval := agentRemoval{}, false
+	if limitsSideChats(profile.ID) {
+		removal, tellRemoval = readAgentRemoval(r.Context(), userID, profile.ID, binding.ConversationKey)
+	}
 	if _, err := store.removeSlot(r.Context(), userID, profile, binding); err != nil {
 		writeAgentProfileError(w, http.StatusInternalServerError, "close side chat: "+err.Error())
 		return
+	}
+	if tellRemoval {
+		go api.afterAgentRemoved(context.WithoutCancel(r.Context()), removal)
 	}
 	if binding.ConversationKey == binding.ProjectDefaultAgentKey && binding.ManifestPath != "" {
 		if err := store.writeMainChatPointer(r.Context(), binding.ManifestPath, "", ""); err != nil {

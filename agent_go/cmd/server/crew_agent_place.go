@@ -53,6 +53,9 @@ func agentPlacePrompt(document productConversationRegistryDocument, profileID, p
 				continue
 			}
 			if peer, ok := identityOf(key); ok && peer.Name != "" {
+				if peer.Unpinned {
+					peer.Name += " (archived)"
+				}
 				peers = append(peers, peer.Name)
 			}
 		}
@@ -72,8 +75,14 @@ func agentPlacePrompt(document productConversationRegistryDocument, profileID, p
 		if !ok || child.Name == "" {
 			continue
 		}
-		if identity.workerOn() {
+		// An archived chat still works and can be messaged; marked so it is not handed new work by default.
+		switch {
+		case identity.workerOn() && identity.Unpinned:
+			child.Name += " (your worker, archived)"
+		case identity.workerOn():
 			child.Name += " (your worker)"
+		case identity.Unpinned:
+			child.Name += " (archived)"
 		}
 		children = append(children, child.Name)
 	}
