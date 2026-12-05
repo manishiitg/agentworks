@@ -1134,15 +1134,15 @@ const MarkdownRendererImpl: React.FC<MarkdownRendererProps> = ({
       if (codeRef) {
         return (
           <a href="#" title={`Open ${codeRef.path}${codeRef.line ? ` at line ${codeRef.line}` : ''}`} className="no-underline hover:underline" onClick={event => { event.preventDefault(); event.stopPropagation(); requestOpenProjectFile(codeRef) }}>
-            <code className="bg-gray-100 dark:bg-gray-800 px-1.5 py-0.5 rounded text-xs font-mono break-all overflow-wrap-anywhere text-blue-600 dark:text-blue-400 cursor-pointer" {...props}>{children}</code>
+            <code className="bg-muted/70 px-1 py-0.5 rounded text-xs font-mono break-words text-primary cursor-pointer" {...props}>{children}</code>
           </a>
         )
       }
 
-      // For inline code, use simple styling
+      // For inline code, use simple styling (break-words keeps short IDs/SHAs intact instead of splitting mid-word, #5805)
       if (isInline || !match) {
         return (
-          <code className="bg-gray-100 dark:bg-gray-800 px-1.5 py-0.5 rounded text-xs font-mono break-all overflow-wrap-anywhere text-blue-600 dark:text-blue-400" {...props}>
+          <code className="bg-muted/70 px-1 py-0.5 rounded text-xs font-mono break-words text-primary" {...props}>
             {children}
           </code>
         )
