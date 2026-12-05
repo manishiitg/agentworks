@@ -54,6 +54,7 @@ type UserInfo struct {
 // AuthModeResponse represents the response for GET /api/auth/mode
 type AuthModeResponse struct {
 	MultiUserMode       bool           `json:"multi_user_mode"`
+	QROnlyMode          bool           `json:"qr_only_mode,omitempty"`
 	RegistrationEnabled bool           `json:"registration_enabled"`
 	MessagingOnly       bool           `json:"messaging_only"`
 	Providers           []ProviderInfo `json:"providers"`

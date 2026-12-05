@@ -17,6 +17,7 @@ import { AskButton, teamCard } from './TeamTab'
 import { ShareCrew } from './ShareCrew'
 import { CrewDashboardsTab } from './CrewDashboardsTab'
 import { RemoteControlPhoneQr } from './RemoteControlPhoneQr'
+import { DirectRemoteControlCard } from './DirectRemoteControlCard'
 export { openCrewAccess, openCrewAskThread } from './MacSharedAgents'
 import { teamChanged, useTeamTab } from './teamApi'
 import { hasPendingCrewAccess, pendingCrewAccessSection, crewAccessDestination, type CrewAccessSection } from './MacSharedAgents'
@@ -329,9 +330,12 @@ function CrewAccessPage({ projectId, sessionId, workspacePath, onFullScreen, onB
       </div> : <h2 className="min-w-0 flex-1 truncate text-sm font-semibold text-foreground">{headerTitle}</h2>}
     </div>}
     <div className={flushTeamPage ? '' : 'space-y-3.5 p-4'}>
-    {/* No server connected yet (owner, 4 Nov): one sign-in card here, so the person never leaves Access; the tabs show
-        their content once the connection exists. Browser approval stays the person's own step. */}
-    {needsServer && <SignInToServer onConnected={() => setReload(value => value + 1)} />}
+    {/* No server connected yet: Remote Control offers Direct Remote Control right here (zero-VPS, #5756) with
+        company/Team server sign-in tucked below; Team still requires a connected server. */}
+    {needsServer && shown === 'mac' && (
+      <DirectRemoteControlCard projectId={projectId} onServerConnected={() => setReload(value => value + 1)} />
+    )}
+    {needsServer && shown !== 'mac' && <SignInToServer onConnected={() => setReload(value => value + 1)} />}
     {/* Mac online (owner, 6 Nov, approved mockup): two cards, the same on the Mac app and the website. The server
         words This Mac; the Mac app holds its switch, the website shows it. */}
     {!(here && needsServer) && shown === 'mac' && <section role="tabpanel" id={`crew-access-panel-${projectId}-mac`} aria-labelledby={`crew-access-${projectId}-mac`} className="space-y-3">

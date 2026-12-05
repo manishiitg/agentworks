@@ -39,6 +39,7 @@ interface AuthState {
 
   // Multi-user mode flag
   isMultiUserMode: boolean
+  isQROnlyMode: boolean
   isMultiUserModeChecked: boolean
   registrationEnabled: boolean
   messagingOnly: boolean
@@ -104,6 +105,7 @@ export const useAuthStore = create<AuthState>()(
         isLoading: false,
         error: null,
         isMultiUserMode: false,
+        isQROnlyMode: false,
         isMultiUserModeChecked: false,
         registrationEnabled: false,
         messagingOnly: false,
@@ -116,6 +118,7 @@ export const useAuthStore = create<AuthState>()(
             if (!response.multi_user_mode) migrateLegacyChatStateForVerifiedAccount(null)
             set({
               isMultiUserMode: response.multi_user_mode || getRawActiveWorkspaceId() !== 'local',
+              isQROnlyMode: response.qr_only_mode === true,
               isMultiUserModeChecked: true,
               providers: response.providers || [],
               registrationEnabled: response.registration_enabled === true,

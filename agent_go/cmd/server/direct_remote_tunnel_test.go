@@ -1,0 +1,427 @@
+package server
+
+import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+
+	"github.com/gorilla/mux"
+)
+
+func setupDirectRemoteTestRouter(t *testing.T) (*mux.Router, *directRemoteManager, string) {
+	t.Helper()
+	t.Setenv("AGENTWORKS_DEPLOYMENT_MODE", "local")
+	t.Setenv("MULTI_USER_MODE", "false")
+	t.Setenv("AUTH_SECRET", "test-direct-remote-secret-0123456789abcdef")
+	t.Setenv("AGENTWORKS_STATE_ROOT", t.TempDir())
+	t.Setenv("AGENTWORKS_DISABLE_DIRECT_REMOTE", "")
+
+	// Isolate manager & phone login store per test.
+	prevManager := directRemote
+	prevPhoneLogins := phoneLogins
+	mgr := newDirectRemoteManager()
+	directRemote = mgr
+	phoneLogins = newPhoneLoginStore()
+	t.Cleanup(func() {
+		mgr.Stop()
+		directRemote = prevManager
+		phoneLogins = prevPhoneLogins
+	})
+
+	api := &StreamingAPI{}
+	router := mux.NewRouter()
+	router.Use(AuthMiddleware)
+	apiRouter := router.PathPrefix("/api").Subrouter()
+	apiRouter.HandleFunc("/auth/login", api.handleLogin).Methods("POST")
+	apiRouter.HandleFunc("/auth/mode", api.handleGetAuthMode).Methods("GET")
+	apiRouter.HandleFunc("/auth/me", api.handleGetCurrentUser).Methods("GET")
+	apiRouter.HandleFunc("/auth/phone/code", api.handlePhoneLoginCreate).Methods("POST")
+	apiRouter.HandleFunc("/auth/phone/code/{code_id}", api.handlePhoneLoginCode).Methods("GET", "DELETE")
+	apiRouter.HandleFunc("/auth/phone/exchange", api.handlePhoneLoginExchange).Methods("POST")
+	apiRouter.HandleFunc("/direct-remote/status", api.handleDirectRemoteStatus).Methods("GET")
+	apiRouter.HandleFunc("/direct-remote/start", api.handleDirectRemoteStart).Methods("POST")
+	apiRouter.HandleFunc("/direct-remote/stop", api.handleDirectRemoteStop).Methods("POST")
+	apiRouter.HandleFunc("/direct-remote/qr", api.handleDirectRemoteQRCreate).Methods("POST")
+	apiRouter.HandleFunc("/direct-remote/qr/{code_id}", api.handleDirectRemoteQRCode).Methods("GET", "DELETE")
+	apiRouter.HandleFunc("/direct-remote/devices", api.handleDirectRemoteRevokeDevice).Methods("DELETE")
+	apiRouter.HandleFunc("/direct-remote/devices/{session_id}", api.handleDirectRemoteRevokeDevice).Methods("DELETE")
+	router.HandleFunc("/runtime-config.js", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/javascript")
+		if isDirectTunnelRequest(r) {
+			fmt.Fprint(w, runtimeFrontendConfigJSForDirectTunnel())
+			return
+		}
+		fmt.Fprint(w, runtimeFrontendConfigJS(45678, "http://localhost:45679"))
+	}).Methods("GET")
+
+	mgr.setHandler(router)
+
+	localToken, err := GenerateJWT("default", "user", "")
+	if err != nil {
+		t.Fatalf("GenerateJWT: %v", err)
+	}
+	return router, mgr, localToken
+}
+
+func TestDirectRemoteTunnelSecurityGateAndDeviceRevocation(t *testing.T) {
+	router, mgr, localToken := setupDirectRemoteTestRouter(t)
+	tunnelHandler := mgr.wrapTunnelHandler(router)
+
+	// Simulate an active tunnel URL so QR creation succeeds on the local handler.
+	mgr.mu.Lock()
+	mgr.status = directRemoteStatusOn
+	mgr.method = directRemoteMethodInstant
+	mgr.url = "https://amber-cedar-4821.trycloudflare.com"
+	mgr.mu.Unlock()
+
+	// 1. Tunnel blocks passwordless POST /api/auth/login.
+	req := httptest.NewRequest(http.MethodPost, "/api/auth/login", strings.NewReader(`{}`))
+	rec := httptest.NewRecorder()
+	tunnelHandler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for /api/auth/login over tunnel, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	// 2. Tunnel /api/auth/mode advertises QR-only mode with no providers.
+	req = httptest.NewRequest(http.MethodGet, "/api/auth/mode", nil)
+	rec = httptest.NewRecorder()
+	tunnelHandler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 for /api/auth/mode over tunnel, got %d", rec.Code)
+	}
+	var modeResp AuthModeResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &modeResp); err != nil {
+		t.Fatalf("decode auth mode: %v", err)
+	}
+	if !modeResp.MultiUserMode || !modeResp.QROnlyMode || len(modeResp.Providers) != 0 {
+		t.Fatalf("expected multi_user_mode=true qr_only_mode=true providers=[], got %+v", modeResp)
+	}
+
+	// 3. Tunnel /runtime-config.js returns relative API URLs (no localhost leak).
+	req = httptest.NewRequest(http.MethodGet, "/runtime-config.js", nil)
+	rec = httptest.NewRecorder()
+	tunnelHandler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 for /runtime-config.js, got %d", rec.Code)
+	}
+	cfgJS := rec.Body.String()
+	if !strings.Contains(cfgJS, `apiBaseUrl: ""`) || !strings.Contains(cfgJS, `workspaceApiBaseUrl: "/api/wp"`) {
+		t.Fatalf("expected relative runtime config over tunnel, got:\n%s", cfgJS)
+	}
+	if strings.Contains(cfgJS, "localhost:45678") {
+		t.Fatalf("tunnel runtime-config.js leaked localhost port:\n%s", cfgJS)
+	}
+
+	// 4. Unauthenticated /api/auth/me over tunnel returns 401.
+	req = httptest.NewRequest(http.MethodGet, "/api/auth/me", nil)
+	rec = httptest.NewRecorder()
+	tunnelHandler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 for unauth /api/auth/me over tunnel, got %d", rec.Code)
+	}
+
+	// 5. Tunnel blocks Mac-only management routes even with a valid JWT.
+	for _, blocked := range []struct{ method, path string }{
+		{http.MethodGet, "/api/direct-remote/status"},
+		{http.MethodPost, "/api/direct-remote/start"},
+		{http.MethodPost, "/api/direct-remote/qr"},
+		{http.MethodPost, "/api/auth/phone/code"},
+	} {
+		req = httptest.NewRequest(blocked.method, blocked.path, nil)
+		req.Header.Set("Authorization", "Bearer "+localToken)
+		rec = httptest.NewRecorder()
+		tunnelHandler.ServeHTTP(rec, req)
+		if rec.Code != http.StatusForbidden {
+			t.Fatalf("expected 403 for %s %s over tunnel, got %d", blocked.method, blocked.path, rec.Code)
+		}
+	}
+
+	// 6. Mint a direct Phone QR on the local Mac handler.
+	req = httptest.NewRequest(http.MethodPost, "/api/direct-remote/qr", strings.NewReader(`{"return_to":"/projects/demo?mobile_tab=needs"}`))
+	req.Header.Set("Authorization", "Bearer "+localToken)
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 minting direct QR locally, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var qrResp phoneLoginCreateResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &qrResp); err != nil {
+		t.Fatalf("decode qr response: %v", err)
+	}
+	const wantPrefix = "https://amber-cedar-4821.trycloudflare.com/auth/phone#"
+	if !strings.HasPrefix(qrResp.LoginURL, wantPrefix) {
+		t.Fatalf("expected login_url prefix %q, got %q", wantPrefix, qrResp.LoginURL)
+	}
+	code := strings.TrimPrefix(qrResp.LoginURL, wantPrefix)
+
+	// 7. Phone exchanges the one-time code OVER THE TUNNEL.
+	exchBody, _ := json.Marshal(phoneLoginExchangeRequest{Code: code})
+	req = httptest.NewRequest(http.MethodPost, "/api/auth/phone/exchange", bytes.NewReader(exchBody))
+	req.Header.Set("User-Agent", "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148 Safari/604.1")
+	rec = httptest.NewRecorder()
+	tunnelHandler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 exchanging phone code over tunnel, got %d: %s", rec.Code, rec.Body.String())
+	}
+	var authResp AuthResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &authResp); err != nil {
+		t.Fatalf("decode auth response: %v", err)
+	}
+	if authResp.Token == "" {
+		t.Fatalf("expected non-empty phone JWT")
+	}
+
+	// 8. Phone can now call authenticated endpoints over the tunnel.
+	req = httptest.NewRequest(http.MethodGet, "/api/auth/me", nil)
+	req.Header.Set("Authorization", "Bearer "+authResp.Token)
+	rec = httptest.NewRecorder()
+	tunnelHandler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 for signed-in phone /api/auth/me over tunnel, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	// 9. Signed-in phone appears in local /api/direct-remote/status.
+	req = httptest.NewRequest(http.MethodGet, "/api/direct-remote/status", nil)
+	req.Header.Set("Authorization", "Bearer "+localToken)
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 for local status, got %d", rec.Code)
+	}
+	var statusResp directRemoteStatusResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &statusResp); err != nil {
+		t.Fatalf("decode status: %v", err)
+	}
+	if len(statusResp.Devices) != 1 || statusResp.Devices[0].Name != "iPhone · Safari" {
+		t.Fatalf("expected 1 iPhone · Safari device, got %+v", statusResp.Devices)
+	}
+
+	// 10. Revoking the device on the Mac immediately invalidates the phone JWT on the tunnel.
+	devID := statusResp.Devices[0].ID
+	req = httptest.NewRequest(http.MethodDelete, "/api/direct-remote/devices/"+devID, nil)
+	req.Header.Set("Authorization", "Bearer "+localToken)
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200 revoking device, got %d", rec.Code)
+	}
+
+	req = httptest.NewRequest(http.MethodGet, "/api/auth/me", nil)
+	req.Header.Set("Authorization", "Bearer "+authResp.Token)
+	rec = httptest.NewRecorder()
+	tunnelHandler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 after device revocation, got %d", rec.Code)
+	}
+}
+
+func TestDirectRemoteTunnelLifecycleWithFakeCloudflared(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell script fake helper is POSIX-only")
+	}
+	router, mgr, localToken := setupDirectRemoteTestRouter(t)
+
+	fakeBin := filepath.Join(t.TempDir(), "cloudflared")
+	script := "#!/bin/sh\necho 'INF +------------------------------------------------------------+' >&2\necho 'INF |  https://fake-unit-test.trycloudflare.com                  |' >&2\nsleep 30\n"
+	if err := os.WriteFile(fakeBin, []byte(script), 0o755); err != nil {
+		t.Fatalf("write fake cloudflared: %v", err)
+	}
+	t.Setenv("AGENTWORKS_CLOUDFLARED_BIN", fakeBin)
+
+	// Start Instant link.
+	req := httptest.NewRequest(http.MethodPost, "/api/direct-remote/start", strings.NewReader(`{"method":"instant"}`))
+	req.Header.Set("Authorization", "Bearer "+localToken)
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("start returned %d: %s", rec.Code, rec.Body.String())
+	}
+	var started directRemoteStatusResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &started); err != nil {
+		t.Fatalf("decode start response: %v", err)
+	}
+	if started.Status != directRemoteStatusOn || started.URL != "https://fake-unit-test.trycloudflare.com" || started.Host != "fake-unit-test.trycloudflare.com" {
+		t.Fatalf("unexpected started status: %+v", started)
+	}
+
+	// Verify the live loopback listener enforces QR-only mode over real TCP.
+	mgr.mu.Lock()
+	port := mgr.tunnelPort
+	mgr.mu.Unlock()
+	if port == 0 {
+		t.Fatalf("expected non-zero loopback tunnel port")
+	}
+	resp, err := http.Get(fmt.Sprintf("http://127.0.0.1:%d/api/auth/mode", port))
+	if err != nil {
+		t.Fatalf("GET loopback /api/auth/mode: %v", err)
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != http.StatusOK || !strings.Contains(string(body), `"qr_only_mode":true`) {
+		t.Fatalf("expected qr_only_mode:true on live loopback listener, got %d %s", resp.StatusCode, string(body))
+	}
+
+	// Stop cleans up process and closes loopback listener.
+	req = httptest.NewRequest(http.MethodPost, "/api/direct-remote/stop", nil)
+	req.Header.Set("Authorization", "Bearer "+localToken)
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("stop returned %d", rec.Code)
+	}
+	var stopped directRemoteStatusResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &stopped); err != nil {
+		t.Fatalf("decode stop: %v", err)
+	}
+	if stopped.Status != directRemoteStatusOff || stopped.URL != "" {
+		t.Fatalf("expected off after stop, got %+v", stopped)
+	}
+}
+
+func TestDirectRemotePolicyRefusalAndEncryptedTokenPersistence(t *testing.T) {
+	router, mgr, localToken := setupDirectRemoteTestRouter(t)
+
+	// Verify encrypted domain token persistence never writes cleartext or returns it in status.
+	const secretToken = "eyJhIjoiZXhhbXBsZS1zZWNyZXQtdHVubmVsLXRva2VuIn0="
+	mgr.mu.Lock()
+	mgr.method = directRemoteMethodDomain
+	mgr.domainURL = "https://mac.example.com"
+	mgr.domainToken = secretToken
+	if err := mgr.saveConfigLocked(); err != nil {
+		mgr.mu.Unlock()
+		t.Fatalf("saveConfigLocked: %v", err)
+	}
+	mgr.mu.Unlock()
+
+	cfgPath, err := directRemoteConfigPath()
+	if err != nil {
+		t.Fatalf("directRemoteConfigPath: %v", err)
+	}
+	rawCfg, err := os.ReadFile(cfgPath)
+	if err != nil {
+		t.Fatalf("read config: %v", err)
+	}
+	if strings.Contains(string(rawCfg), secretToken) {
+		t.Fatalf("persisted config stored domain token in cleartext")
+	}
+
+	// Reload into a fresh manager and verify status redacts token.
+	reloaded := newDirectRemoteManager()
+	reloaded.mu.Lock()
+	reloaded.loadConfigLocked()
+	gotToken := reloaded.domainToken
+	reloaded.mu.Unlock()
+	if gotToken != secretToken {
+		t.Fatalf("decrypted token mismatch")
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/api/direct-remote/status", nil)
+	req.Header.Set("Authorization", "Bearer "+localToken)
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	if strings.Contains(rec.Body.String(), secretToken) {
+		t.Fatalf("status endpoint leaked domain token")
+	}
+	if !strings.Contains(rec.Body.String(), `"has_domain_token":true`) {
+		t.Fatalf("expected has_domain_token:true, got %s", rec.Body.String())
+	}
+
+	// Workspace policy refusal.
+	t.Setenv("AGENTWORKS_DISABLE_DIRECT_REMOTE", "true")
+	req = httptest.NewRequest(http.MethodPost, "/api/direct-remote/start", strings.NewReader(`{"method":"instant"}`))
+	req.Header.Set("Authorization", "Bearer "+localToken)
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 when disabled by policy, got %d", rec.Code)
+	}
+	if !strings.Contains(rec.Body.String(), `"status":"refused"`) {
+		t.Fatalf("expected status=refused, got %s", rec.Body.String())
+	}
+}
+
+func TestDirectRemoteCloudflaredDownloadChecksumVerification(t *testing.T) {
+	platformKey := runtime.GOOS + "/" + runtime.GOARCH
+	origSpec, supported := cloudflaredAssets[platformKey]
+	if !supported {
+		t.Skipf("platform %s not in cloudflaredAssets", platformKey)
+	}
+
+	_, mgr, _ := setupDirectRemoteTestRouter(t)
+
+	// Build payload matching platform archive/raw format.
+	fakeBinaryBytes := []byte("#!/bin/sh\necho ok\n")
+	var payload []byte
+	if origSpec.Archive {
+		var buf bytes.Buffer
+		gz := gzip.NewWriter(&buf)
+		tw := tar.NewWriter(gz)
+		_ = tw.WriteHeader(&tar.Header{Name: "cloudflared", Mode: 0o755, Size: int64(len(fakeBinaryBytes)), Typeflag: tar.TypeReg})
+		_, _ = tw.Write(fakeBinaryBytes)
+		_ = tw.Close()
+		_ = gz.Close()
+		payload = buf.Bytes()
+	} else {
+		payload = fakeBinaryBytes
+	}
+	sum := sha256.Sum256(payload)
+	goodHash := hex.EncodeToString(sum[:])
+
+	var serveTampered bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if serveTampered {
+			_, _ = w.Write([]byte("tampered-bytes"))
+			return
+		}
+		_, _ = w.Write(payload)
+	}))
+	defer srv.Close()
+
+	cloudflaredAssets[platformKey] = cloudflaredAssetSpec{
+		Filename: origSpec.Filename,
+		SHA256:   goodHash,
+		Archive:  origSpec.Archive,
+	}
+	t.Cleanup(func() {
+		cloudflaredAssets[platformKey] = origSpec
+	})
+	mgr.downloadBaseURL = srv.URL
+	mgr.httpClient = srv.Client()
+
+	// 1. Tampered payload MUST fail integrity check and leave no binary.
+	serveTampered = true
+	if _, err := mgr.downloadAndVerifyCloudflared(context.Background()); err == nil || !strings.Contains(err.Error(), "SHA-256") {
+		t.Fatalf("expected SHA-256 mismatch error, got %v", err)
+	}
+	dest, _ := directRemoteManagedBinPath()
+	if _, err := os.Stat(dest); !os.IsNotExist(err) {
+		t.Fatalf("expected no binary after failed checksum, stat err=%v", err)
+	}
+
+	// 2. Valid payload passes SHA-256 verification and installs executable binary.
+	serveTampered = false
+	installedPath, err := mgr.downloadAndVerifyCloudflared(context.Background())
+	if err != nil {
+		t.Fatalf("expected valid download to succeed, got %v", err)
+	}
+	gotBytes, err := os.ReadFile(installedPath)
+	if err != nil {
+		t.Fatalf("read installed binary: %v", err)
+	}
+	if !bytes.Equal(gotBytes, fakeBinaryBytes) {
+		t.Fatalf("installed binary content mismatch")
+	}
+}

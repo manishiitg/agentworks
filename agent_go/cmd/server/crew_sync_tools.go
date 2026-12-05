@@ -32,7 +32,31 @@ func (api *StreamingAPI) pairedCrewReach(w http.ResponseWriter, r *http.Request,
 	if on && binding == nil {
 		saved, err := readDesktopConnections(claims.UserID)
 		if err != nil || len(saved) == 0 {
-			externalError(w, 409, "sign_in_first", "Sign in to a network in the AgentWorks app first.")
+			method := directRemoteMethodInstant
+			if strings.EqualFold(strings.TrimSpace(network), directRemoteMethodTailscale) {
+				method = directRemoteMethodTailscale
+			} else if strings.EqualFold(strings.TrimSpace(network), directRemoteMethodDomain) {
+				method = directRemoteMethodDomain
+			}
+			snap, code := directRemote.Start(r.Context(), directRemoteStartRequest{Method: method})
+			if code != http.StatusOK || snap.Status != directRemoteStatusOn {
+				msg := snap.RefusalReason
+				if msg == "" {
+					msg = snap.Error
+				}
+				if msg == "" {
+					msg = "Could not start direct Remote Control."
+				}
+				externalError(w, 409, "direct_remote_failed", msg)
+				return
+			}
+			externalJSON(w, map[string]any{
+				"reach":  "on",
+				"mode":   "direct",
+				"method": snap.Method,
+				"url":    snap.URL,
+				"note":   "Open Remote Control -> QR for phone on this Mac to sign in on your phone.",
+			})
 			return
 		}
 		names := []string{}
@@ -49,6 +73,9 @@ func (api *StreamingAPI) pairedCrewReach(w http.ResponseWriter, r *http.Request,
 		}
 	}
 	if !on && binding == nil {
+		if _, _, active := directRemote.ActiveURL(); active {
+			directRemote.Stop()
+		}
 		externalJSON(w, map[string]any{"reach": "off"})
 		return
 	}
