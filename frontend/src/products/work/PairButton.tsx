@@ -198,6 +198,7 @@ export function OwnerPairButton({
         <div
           ref={panelRef}
           role="dialog"
+          data-workspace-collapse-ignore="true"
           aria-label="Pair in this chat"
           style={position}
           className="fixed z-50 max-h-[calc(100vh-24px)] w-80 max-w-[calc(100vw-1.5rem)] overflow-y-auto rounded-xl border border-border bg-popover p-3 text-xs text-popover-foreground shadow-xl"
@@ -500,6 +501,7 @@ export function AskToPairButton({
         <div
           ref={panelRef}
           role="dialog"
+          data-workspace-collapse-ignore="true"
           aria-label={`Ask ${ownerName} to pair`}
           style={position}
           className="fixed z-50 w-72 max-w-[calc(100vw-1.5rem)] rounded-xl border border-border bg-popover p-3 text-xs text-popover-foreground shadow-xl"

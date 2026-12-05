@@ -3,6 +3,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { RefreshCw, X } from 'lucide-react'
 import { agentApi } from '../../services/api'
 import { llmConfigService, type AccountLimitsView } from '../../services/llm-config-api'
+import { useShallow } from 'zustand/react/shallow'
 import { useChatStore } from '../../stores/useChatStore'
 import { closeLimitsPanel, useLimitsPanelOpen } from '../../utils/chatLimitsPanel'
 import { captureChatIdentity, isChatIdentityCurrent } from '../../utils/chatIdentity'
@@ -138,7 +139,13 @@ function statusSortRank(status: string, sameProvider: boolean): number {
 /** Zero-token /limits panel rendered above the message box (like /btw); Escape closes it (#4859). */
 export const LimitsPanel: React.FC<{ tabId: string; busy?: boolean }> = ({ tabId, busy = false }) => {
   const open = useLimitsPanelOpen(tabId)
-  const tab = useChatStore(state => state.chatTabs[tabId])
+  const { sessionId, meta } = useChatStore(useShallow(state => {
+    const tab = state.chatTabs[tabId]
+    return {
+      sessionId: tab?.sessionId || '',
+      meta: tab?.metadata,
+    }
+  }))
   const queryClient = useQueryClient()
 
   const [accounts, setAccounts] = useState<AccountLimitsView[] | null>(null)
@@ -148,8 +155,6 @@ export const LimitsPanel: React.FC<{ tabId: string; busy?: boolean }> = ({ tabId
   const [switchingId, setSwitchingId] = useState<string | null>(null)
   const [refreshedAt, setRefreshedAt] = useState('')
 
-  const meta = tab?.metadata
-  const sessionId = tab?.sessionId || ''
   const profileId = meta?.agentProfileId || ''
   const projectId = meta?.agentProfileProjectId || ''
   const key = meta?.agentProfileConversationKey

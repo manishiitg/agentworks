@@ -1501,6 +1501,9 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
     return () => window.removeEventListener(CHAT_FOCUS_COMPOSER_EVENT, focusComposer)
   }, [])
 
+  const writeComposerTextRef = useRef(writeComposerText)
+  writeComposerTextRef.current = writeComposerText
+
   // Quote part of a reply (ReplyQuote): added below what is typed right now.
   useEffect(() => {
     const insertQuote = (event: Event) => {
@@ -1508,7 +1511,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
       if (!detail || detail.handled || detail.tabId !== activeTabId) return
       detail.handled = true
       const text = withInsert(latestInputTextRef.current, detail)
-      writeComposerText(text)
+      writeComposerTextRef.current(text)
       window.requestAnimationFrame(() => {
         const textarea = textareaRef.current
         if (!textarea) return
@@ -1518,7 +1521,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
     }
     window.addEventListener(CHAT_INSERT_QUOTE_EVENT, insertQuote)
     return () => window.removeEventListener(CHAT_INSERT_QUOTE_EVENT, insertQuote)
-  }, [activeTabId, writeComposerText])
+  }, [activeTabId])
 
   const fileUploadInputRef = useRef<HTMLInputElement>(null)
 
@@ -1899,11 +1902,10 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
     setActiveComposerOption(undefined)
   }, [])
 
-  useEffect(() => { closeComposerPickers(); dismissedTriggerRef.current = null }, [activeTabId, closeComposerPickers])
-
   useLayoutEffect(() => {
     closeComposerPickers()
-  }, [activeTabId,   closeComposerPickers])
+    dismissedTriggerRef.current = null
+  }, [activeTabId, closeComposerPickers])
 
   const updateComposerPicker = useCallback((textarea: HTMLTextAreaElement) => {
     // A key can send or replace the draft before React commits the textarea.
@@ -2486,15 +2488,18 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
     }
   }, [nextPrompt, nextSteps, showFileDialog, showCommandDialog, showCrewReferences, showSkillPopup, showServerPopup, isStreaming, isTurnInFlight, handleStopTurn, restoreEarlyCancelDraft, queryToSubmit, executeSlashCommandFromQuery, tabSessionId, routeSubmit, supportsLiveCodingAgentInput, sendLiveCodingAgentControlKey, inputText, writeComposerText, closeComposerPickers, chatFileContext, uploadingFiles, activeTabId, requestedSkillId, nativePlanSupported, togglePlanMode, pickNextOption, messageLimit])
 
+  const routeSubmitRef = useRef(routeSubmit)
+  routeSubmitRef.current = routeSubmit
+
   // A message the app sends for the person in this chat (the terminal's starter message), through the same send path.
   useEffect(() => {
     const send = (event: Event) => {
       const detail = (event as CustomEvent<{ sessionId?: string; text?: string; handled?: boolean }>).detail
-      if (!detail?.handled && detail?.sessionId && detail.sessionId === tabSessionId && detail.text) { detail.handled = true; void routeSubmit(detail.text) }
+      if (!detail?.handled && detail?.sessionId && detail.sessionId === tabSessionId && detail.text) { detail.handled = true; void routeSubmitRef.current(detail.text) }
     }
     window.addEventListener(chatSendMessageEvent, send)
     return () => window.removeEventListener(chatSendMessageEvent, send)
-  }, [routeSubmit, tabSessionId])
+  }, [tabSessionId])
 
   const handleSubmit = useCallback((e: React.FormEvent) => {
     e.preventDefault()

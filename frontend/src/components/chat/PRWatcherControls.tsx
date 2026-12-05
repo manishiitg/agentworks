@@ -15,9 +15,16 @@ export function PRWatcherControls({ group, sessionId }: { compact?: boolean; gro
   const [sent, setSent] = useState(false)
   const [menu, setMenu] = useState(false)
   const [error, setError] = useState('')
-  const tab = useChatStore(state => Object.values(state.chatTabs).find(item => item.sessionId === sessionId))
-  const projectId = tab?.metadata?.agentProfileProjectId
-  const eligible = !!projectId && tab?.metadata?.agentProfileId === 'work' && group.pr?.state === 'open' && !!group.pr.number && !!group.github_repo
+  const projectId = useChatStore(state => {
+    if (!sessionId) return ''
+    for (const item of Object.values(state.chatTabs)) {
+      if (item.sessionId === sessionId) {
+        return item.metadata?.agentProfileId === 'work' ? item.metadata.agentProfileProjectId || '' : ''
+      }
+    }
+    return ''
+  })
+  const eligible = !!projectId && group.pr?.state === 'open' && !!group.pr.number && !!group.github_repo
   const load = async () => {
     const result = await conditionTriggersApi.list(projectId!, 'work')
     return result.triggers.filter(item => item.github_pr && item.github_pr.repository === group.github_repo && item.github_pr.number === group.pr?.number && (item.github_pr.worktree ?? '') === group.root && item.github_pr.session_id === sessionId)

@@ -589,24 +589,33 @@ function AppWorkspace() {
   }, [selectedModeCategory, showProviders, showSchedulesOverview, adminPage, setWorkspaceMinimizedForLayout])
 
   useEffect(() => {
+    let rafId: number | null = null
     const collapseWorkspaceForPopup = () => {
+      rafId = null
       const { workspaceMinimized: currentWorkspaceMinimized } = useAppStore.getState()
       if (!currentWorkspaceMinimized && hasOpenWorkspaceCollapsingPopup()) {
         setWorkspaceMinimizedForLayout(true)
       }
     }
+    const scheduleCheck = () => {
+      if (rafId !== null || useAppStore.getState().workspaceMinimized) return
+      rafId = window.requestAnimationFrame(collapseWorkspaceForPopup)
+    }
 
     collapseWorkspaceForPopup()
 
-    const observer = new MutationObserver(collapseWorkspaceForPopup)
+    const observer = new MutationObserver(scheduleCheck)
     observer.observe(document.body, {
       childList: true,
       subtree: true,
       attributes: true,
-      attributeFilter: ['class', 'style', 'role', 'data-workspace-popup', 'data-workspace-collapse-ignore'],
+      attributeFilter: ['role', 'data-workspace-popup', 'data-workspace-collapse-ignore'],
     })
 
-    return () => observer.disconnect()
+    return () => {
+      observer.disconnect()
+      if (rafId !== null) window.cancelAnimationFrame(rafId)
+    }
   }, [setWorkspaceMinimizedForLayout])
 
   return (

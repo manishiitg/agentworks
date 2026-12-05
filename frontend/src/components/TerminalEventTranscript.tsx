@@ -6,6 +6,7 @@ import { BackgroundWakeNotice, isAutomaticContinueNotice } from './chat/Backgrou
 import { AutomationRunPill } from './chat/AutomationRunPill'
 import { thinkingSummary } from '../utils/thinkingSummary'
 import { useChatDisplayStore } from '../stores/useChatDisplayStore'
+import { useChatStore } from '../stores/useChatStore'
 import { ReplyFileChanges } from './chat/ReplyFileChanges'
 import { MessageLimitTag } from './chat/ContextRing'
 import { EditMessageButton, EditResendEditor, MessageEditContext, type MessageEditActions } from './chat/EditResendMessage'
@@ -110,6 +111,7 @@ type TranscriptRenderItem = TranscriptItem | CompactMessageGroup | BackgroundShe
   key: string
   text: string
   status: string
+  sessionId?: string
 } | {
   // Consecutive thinking and tool batches between two replies, folded into one row (owner 2026-10-27).
   kind: 'working'
@@ -1169,7 +1171,7 @@ const ThinkingBatch: React.FC<{ item: Extract<TranscriptItem, { kind: 'thinking'
   const [dots, setDots] = React.useState(1)
   React.useEffect(() => {
     if (!live || showText) return
-    const timer = window.setInterval(() => setDots(count => count % 3 + 1), 450)
+    const timer = window.setInterval(() => { if (!document.hidden) setDots(count => count % 3 + 1) }, 450)
     return () => window.clearInterval(timer)
   }, [live, showText])
 
@@ -1395,13 +1397,14 @@ function stepOf(pair: PairedToolCall): StepDescription {
 // now and for how long; when done, what was read, changed and run.
 const StepsHeadline: React.FC<{ pairs: PairedToolCall[]; running: boolean }> = ({ pairs, running }) => {
   const current = running ? [...pairs].reverse().find(pair => pair.status === 'running') : undefined
+  const currentKey = current?.key
   const startedAt = current ? Date.parse(current.events[0]?.timestamp || '') : NaN
   const [now, setNow] = useState(() => Date.now())
   useEffect(() => {
-    if (!current) return
-    const timer = window.setInterval(() => setNow(Date.now()), 1000)
+    if (!currentKey) return
+    const timer = window.setInterval(() => { if (!document.hidden) setNow(Date.now()) }, 1000)
     return () => window.clearInterval(timer)
-  }, [current])
+  }, [currentKey])
   if (current) {
     const elapsed = Number.isFinite(startedAt) && now > startedAt ? ` · ${formatElapsed(now - startedAt)}` : ''
     return <span className="min-w-0 truncate">{stepOf(current).live}…{elapsed}</span>
@@ -1468,6 +1471,9 @@ interface TerminalEventTranscriptProps {
   /** Transient response text from SSE. It is intentionally not persisted as
    * individual protocol events, but belongs in the readable live transcript. */
   streamingChatUIMode?: 'progressive' | 'complete'
+  liveStreamSessionId?: string
+  hasStreamingText?: boolean
+  hasStreamingStatus?: boolean
   streamingText?: string
   streamingGeneration?: { id: string; sequence: number; nativeBlock?: boolean }
   streamingStatus?: string
@@ -1518,6 +1524,9 @@ const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { re
   onLoadOlder,
   onRetry,
   streamingChatUIMode = 'complete',
+  liveStreamSessionId,
+  hasStreamingText,
+  hasStreamingStatus,
   streamingText = '',
   streamingGeneration,
   streamingStatus = '',
@@ -1644,6 +1653,8 @@ const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { re
     item.kind === 'event' && (item.event.type === 'user_message' || isAgentResponseEvent(item.event) || turnFailureText(item.event)),
   ), [items])
   const [isAtTranscriptEnd, setIsAtTranscriptEnd] = useState(true)
+  const hasLiveText = liveStreamSessionId ? Boolean(hasStreamingText) : Boolean(streamingText.trim())
+  const hasLiveStatus = liveStreamSessionId ? Boolean(hasStreamingStatus) : Boolean(streamingStatus)
   const listData = useMemo<TranscriptRenderItem[]>(() => {
     const completed = streamingGeneration ? [...items].reverse().find(item => item.kind === 'event'
       && item.event.generation_id === streamingGeneration.id && typeof item.event.reply_remainder !== 'string' && isAgentResponseEvent(item.event)
@@ -1651,10 +1662,11 @@ const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { re
     // A real generation completion replaces its live carrier under the same
     // row key. Intermediate narration remains separately journalled as before.
     if (completed) return items
-    const showLive = ((streamingText || streamingStatus) && !liveTextAlreadyCommitted(items, streamingText))
+    const snapshotLiveText = liveStreamSessionId ? (useChatStore.getState().streamingText[liveStreamSessionId] || '') : streamingText
+    const showLive = ((hasLiveText || hasLiveStatus) && !liveTextAlreadyCommitted(items, snapshotLiveText))
       || (runtimeActivity?.state !== undefined && runtimeActivity.state !== 'ready' && (!items.length || isUserItem(items.at(-1))))
     if (!showLive) return items
-    const live: TranscriptRenderItem = { kind: 'live', key: streamingGeneration ? `generation:${streamingGeneration.id}` : '__live-stream__', text: streamingText, status: streamingStatus }
+    const live: TranscriptRenderItem = { kind: 'live', key: streamingGeneration ? `generation:${streamingGeneration.id}` : '__live-stream__', text: streamingText, status: streamingStatus, sessionId: liveStreamSessionId }
     // Without native framing there is no earlier block position to preserve.
     // Keep the unframed live row after the thinking/steps already received.
     if (!streamingGeneration?.nativeBlock) return [...items, live]
@@ -1669,7 +1681,7 @@ const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { re
         && (transcriptEventPayload(item.event).metadata as Record<string, unknown>).provisional === true
     })
     return at < 0 ? [...items, live] : [...items.slice(0, at), live, ...items.slice(at)]
-  }, [items, streamingGeneration, streamingStatus, streamingText, runtimeActivity?.state])
+  }, [items, streamingGeneration, hasLiveStatus, hasLiveText, liveStreamSessionId, streamingStatus, streamingText, runtimeActivity?.state])
   // The person's latest message carries the limit-for-each-message count (#4897).
   const latestUserKey = useMemo(() => {
     for (let i = listData.length - 1; i >= 0; i--) {
@@ -1682,7 +1694,7 @@ const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { re
     ? item.steps.map(transcriptSearchText).join('\n')
     : item.kind === 'shell_group' ? item.rows.map(transcriptSearchText).join('\n')
     : item.kind === 'message_group' ? item.events.map(event => transcriptSearchText({ kind: 'event', key: event.id, event })).join('\n')
-    : item.kind === 'live' ? item.text : transcriptSearchText(item) })), [listData])
+    : item.kind === 'live' ? (item.sessionId ? (useChatStore.getState().streamingText[item.sessionId] || '') : item.text) : transcriptSearchText(item) })), [listData])
   const turnSlots = useMemo(() => {
     const slots = buildTurnSlots(listData)
     const completions = new Map(scoped.filter(event => event.reply_blocks_complete && event.generation_id).map(event => [event.generation_id, event]))
@@ -1728,8 +1740,8 @@ const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { re
     return map
   }, [keys])
   const turnRailEntries = useMemo(
-    () => (searchable ? extractChatTurnRailEntries(listData) : []),
-    [searchable, listData],
+    () => (searchable ? extractChatTurnRailEntries(items) : []),
+    [searchable, items],
   )
   const showTurnRail = searchable && showTurnRailPref && turnRailEntries.length >= CHAT_TURN_RAIL_MIN_TURNS
   const turnRailScopeKey = useMemo(
@@ -2078,17 +2090,17 @@ const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { re
               {planChanges && <UserTranscriptMessage content={planChanges} timestamp={questionPrompt.answeredAt && Number.isFinite(Date.parse(questionPrompt.answeredAt)) ? formatChatClock(questionPrompt.answeredAt) : ''} sessionId={item.kind === 'event' ? item.event.session_id : undefined} />}
             </>
             : item.kind === 'live'
-            ? <LiveAssistantTranscript nativeBlock={streamingGeneration?.nativeBlock} chatUIStreamMode={streamingChatUIMode} text={item.text} status={item.status} showWriting={!runtimeActivity} />
+            ? <LiveAssistantTranscript nativeBlock={streamingGeneration?.nativeBlock} chatUIStreamMode={streamingChatUIMode} sessionId={item.sessionId} text={item.text} status={item.status} showWriting={!runtimeActivity} />
             : item.kind === 'message_group'
             ? <CompactMessages item={item} renderEvent={event => <TranscriptEvent event={event} onSendMessage={onSendMessage} onResendMessage={onResendMessage} onFixVisual={onFixVisual} renderInteraction={renderInteraction} assistantLabel={assistantLabel} assistantIcon={assistantIcon} />} />
             : item.kind === 'shell_group'
             ? <CompactShells item={item} />
             : item.kind === 'working'
-            ? <WorkingGroup item={item} live={workingNow && index === items.length - 1 && !streamingText.trim()} phase={turnPhase} toolLayout={toolLayout} />
+            ? <WorkingGroup item={item} live={workingNow && index === items.length - 1 && !hasLiveText} phase={turnPhase} toolLayout={toolLayout} />
             : item.kind === 'tools'
-            ? <ToolBatch item={item} toolLayout={toolLayout} live={workingNow && index === items.length - 1 && !streamingText.trim()} turnWorking={workingNow} />
+            ? <ToolBatch item={item} toolLayout={toolLayout} live={workingNow && index === items.length - 1 && !hasLiveText} turnWorking={workingNow} />
             : item.kind === 'thinking'
-              ? <ThinkingBatch item={item} live={index === items.length - 1 && !streamingText.trim()} showText={searchable && showThinking} />
+              ? <ThinkingBatch item={item} live={index === items.length - 1 && !hasLiveText} showText={searchable && showThinking} />
               : (
                 <TranscriptEvent
                   event={item.event}
@@ -2152,8 +2164,12 @@ const TerminalEventTranscriptInner: React.FC<TerminalEventTranscriptProps & { re
 
 // Custom product renderers can keep their existing live-text cue until they
 // opt into the shared lifecycle indicator.
-const LiveAssistantTranscript: React.FC<{ nativeBlock?: boolean; text: string; status: string; showWriting: boolean; chatUIStreamMode: 'progressive' | 'complete' }> = ({ text, status, showWriting, chatUIStreamMode, nativeBlock }) => (
-  text ? (
+const LiveAssistantTranscript: React.FC<{ nativeBlock?: boolean; sessionId?: string; text: string; status: string; showWriting: boolean; chatUIStreamMode: 'progressive' | 'complete' }> = memo(({ sessionId, text: propText, status: propStatus, showWriting, chatUIStreamMode, nativeBlock }) => {
+  const storeText = useChatStore(state => (sessionId ? state.streamingText[sessionId] || '' : ''))
+  const storeStatus = useChatStore(state => (sessionId ? state.streamingStatus[sessionId] || '' : ''))
+  const text = sessionId ? storeText : propText
+  const status = sessionId ? storeStatus : propStatus
+  return text ? (
     <article data-testid={TID.CHAT_MESSAGE} data-role="assistant" data-theme-message-role="assistant" className={nativeBlock ? NATIVE_PROSE_CLASS : 'py-1'}>
       <div className="[&_li]:!text-[length:calc(14px*var(--chat-scale,1))] [&_p]:!text-[length:calc(14px*var(--chat-scale,1))] [&_li]:!leading-[calc(24px*var(--chat-scale,1))] [&_p]:!leading-[calc(24px*var(--chat-scale,1))]">
         <ConversationMarkdownRenderer chatElementStream={chatUIStreamMode === 'progressive' ? 'progressive' : 'pending'} content={text} framed={false} maxHeight="none" copyableCode />
@@ -2168,7 +2184,7 @@ const LiveAssistantTranscript: React.FC<{ nativeBlock?: boolean; text: string; s
     // the one-time tool/status scroll.
     <div aria-hidden="true" className="h-px" data-testid="terminal-live-status-anchor" />
   ) : null
-)
+})
 
 const VIRTUOSO_INCREASE_VIEWPORT_BY = { top: 1200, bottom: 600 }
 const computeTranscriptItemKey = (_: number, item: TranscriptRenderItem) => item.key

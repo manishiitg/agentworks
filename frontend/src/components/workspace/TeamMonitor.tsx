@@ -225,7 +225,7 @@ export function TeamMonitor() {
  const workingPeople=new Set(workingRows.map(row=>row.personKey.slice(0,row.personKey.lastIndexOf(':')))).size
  const faces=[...new Map(teams.flatMap(team=>team.faces).map(face=>[face.key,face])).values()]
  const selected=faces.find(face=>face.key===only)
- const needs=teams.flatMap(team=>team.needs.map(need=>({team,need})))
+ const needs=useMemo(()=>teams.flatMap(team=>team.needs.map(need=>({team,need}))),[teams])
  const pairReqs=teams.flatMap(team=>team.pairRequests.map(req=>({key:`${team.key}:${req.id}`,team,req}))).filter(entry=>!answeredPairReqKeys.has(entry.key))
  const pairReqSig=pairReqs.map(entry=>entry.key).join('|')
  const multi=new Set(teams.map(team=>team.networkId)).size>1
@@ -366,7 +366,7 @@ export function TeamMonitor() {
    {(mine.working>0||mine.needsInput>0)&&ownStuck>0&&<span aria-hidden="true" className="opacity-50">·</span>}
    {ownStuck>0&&<span className="text-destructive">{ownStuck}!</span>}
   </button>
-  {ownOpen&&createPortal(<div ref={ownPanelRef} role="dialog" aria-label="Your active work" style={ownPosition} className="fixed z-50 flex max-h-[75vh] w-[34rem] max-w-[calc(100vw-1.5rem)] flex-col overflow-hidden rounded-xl border border-border bg-popover p-1.5 shadow-xl"><div ref={setOwnSlot}/></div>,document.body)}
+  {ownOpen&&createPortal(<div ref={ownPanelRef} role="dialog" data-workspace-collapse-ignore="true" aria-label="Your active work" style={ownPosition} className="fixed z-50 flex max-h-[75vh] w-[34rem] max-w-[calc(100vw-1.5rem)] flex-col overflow-hidden rounded-xl border border-border bg-popover p-1.5 shadow-xl"><div ref={setOwnSlot}/></div>,document.body)}
  </>
  // Owner's live Chat together pill (#4968): mirrors the teammate Join pill so the owner sees what is open for
  // teammates and can switch it back to Full chat in one click.
@@ -377,7 +377,7 @@ export function TeamMonitor() {
    <span className="truncate">{soloOwnPair?`Pairing · ${soloOwnPair.agent}${soloOwnPair.presence_count?` · ${soloOwnPair.presence_count} here`:''}`:`${ownPairRows.length} Pairing live`}</span>
    <span aria-hidden="true" className="text-[10px] text-muted-foreground">▾</span>
   </button>
-  {ownPairOpen&&createPortal(<div ref={ownPairPanelRef} role="dialog" aria-label="Your live Pairing sessions" style={ownPairPosition} className="fixed z-50 flex max-h-[75vh] w-80 max-w-[calc(100vw-1.5rem)] flex-col gap-2 overflow-y-auto rounded-xl border border-border bg-popover p-2.5 shadow-xl">
+  {ownPairOpen&&createPortal(<div ref={ownPairPanelRef} role="dialog" data-workspace-collapse-ignore="true" aria-label="Your live Pairing sessions" style={ownPairPosition} className="fixed z-50 flex max-h-[75vh] w-80 max-w-[calc(100vw-1.5rem)] flex-col gap-2 overflow-y-auto rounded-xl border border-border bg-popover p-2.5 shadow-xl">
    <div className="flex items-start justify-between gap-2 px-0.5">
     <div>
      <p className="text-xs font-semibold text-foreground">Pairing · Live</p>
@@ -416,7 +416,7 @@ export function TeamMonitor() {
     <span aria-hidden="true" className="h-2 w-2 shrink-0 rounded-full bg-emerald-500 motion-safe:animate-pulse"/>
     <span>{pairRows.length} Pairing · Join ▾</span>
    </button>}
-  {pairOpen&&pairRows.length>1&&createPortal(<div ref={pairPanelRef} role="dialog" aria-label="Live Pairing sessions" style={pairPosition} className="fixed z-50 flex max-h-[75vh] w-80 max-w-[calc(100vw-1.5rem)] flex-col gap-1.5 overflow-y-auto rounded-xl border border-border bg-popover p-2 shadow-xl">
+  {pairOpen&&pairRows.length>1&&createPortal(<div ref={pairPanelRef} role="dialog" data-workspace-collapse-ignore="true" aria-label="Live Pairing sessions" style={pairPosition} className="fixed z-50 flex max-h-[75vh] w-80 max-w-[calc(100vw-1.5rem)] flex-col gap-1.5 overflow-y-auto rounded-xl border border-border bg-popover p-2 shadow-xl">
    <div className="flex items-center justify-between px-1 text-xs font-semibold">
     <span>Pairing · Live now</span>
     <button type="button" aria-label="Close Pairing list" onClick={()=>setPairOpen(false)} className="text-muted-foreground hover:text-foreground">×</button>
@@ -468,7 +468,7 @@ export function TeamMonitor() {
   {own}{ownPill}{needsTray}{ownPairPill}{pairPill}{pairInviteToast}{pairRequestToast}
   {/* Not on phones (owner, 27 Nov): the Team panel stays in each project. */}
   <button type="button" data-testid={TID.TEAM_MONITOR} data-state={open?'open':'closed'} onClick={()=>{setOwnOpen(false);setNeedsOpen(false);setPairOpen(false);setOwnPairOpen(false);setOpen(v=>!v)}} aria-expanded={open} aria-label="Open Team monitor" title={`Team · ${workingPeople} working${needsInput>0?` · ${needsInput} needs you`:''}`} className="hidden h-7 items-center gap-1 rounded-full border border-border px-2 text-[11px] font-medium tabular-nums text-muted-foreground hover:bg-muted hover:text-foreground md:flex"><Users className="h-3 w-3 shrink-0" aria-hidden="true"/><span>{workingPeople}</span>{needsInput>0&&<span className="text-warning">· {needsInput}</span>}</button>
-  {open&&createPortal(<div ref={panelRef} role="dialog" aria-label="Team monitor" style={position} className="fixed z-50 flex max-h-[75vh] w-[25rem] max-w-[calc(100vw-1.5rem)] flex-col overflow-y-auto rounded-xl border border-border bg-popover p-2 shadow-xl">
+  {open&&createPortal(<div ref={panelRef} role="dialog" data-workspace-collapse-ignore="true" aria-label="Team monitor" style={position} className="fixed z-50 flex max-h-[75vh] w-[25rem] max-w-[calc(100vw-1.5rem)] flex-col overflow-y-auto rounded-xl border border-border bg-popover p-2 shadow-xl">
    {selected?<><div className="flex items-center gap-2 border-b border-border px-1 pb-1">{avatar(selected)}<b className="text-xs">{selected.name}</b><span className="text-[10px] text-muted-foreground">{listed.length} agents</span><button type="button" aria-label="Back to all Teams" className="ml-auto text-xs" onClick={()=>setOnly('')}>×</button></div>{listed.map(rowView)}{!listed.length&&<p className="p-2 text-xs text-muted-foreground">{selected.name} hasn't added an agent to this Team yet.</p>}{listed.length>0&&<button type="button" onClick={askPerson} className="px-2 py-1 text-left text-xs text-primary">✦ Ask my agent to ask {selected.name}’s agents…</button>}</>:<>
     {(needs.length>0||pairReqs.length>0)&&<section aria-label="Needs you"><h3 className={section}>Needs you</h3><ol className="divide-y divide-amber-500/20 rounded-lg border border-amber-500/40 bg-amber-50/60 dark:bg-amber-500/5">
      {pairReqs.map(entry=>{
