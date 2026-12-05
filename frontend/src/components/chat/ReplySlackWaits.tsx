@@ -169,11 +169,15 @@ export function ReplySlackWaits({ waits, sessionId, onChange }: { waits: Conditi
       const status = slackWaitStatus(wait)
       const replies = replyWaitDeliveredCount(wait)
       const where = replyWaitWhere(wait)
+      const preview = wait.slack_thread?.preview?.trim()
       const isMenuOpen = openMenu?.id === wait.id
       return <div key={wait.id} data-testid="slack-wait-row" data-watch-source={source} className="flex flex-wrap items-center gap-x-3 gap-y-1 text-muted-foreground">
-        {link
-          ? <a className="inline-flex items-center gap-1 underline hover:text-foreground" href={link} target="_blank" rel="noreferrer" title={`Open in ${sourceLabel}`}>{sourceIcon(source)}{where}</a>
-          : <span className="inline-flex items-center gap-1">{sourceIcon(source)}{where}</span>}
+        <span className="inline-flex min-w-0 items-center gap-1.5">
+          {link
+            ? <a className="inline-flex shrink-0 items-center gap-1 underline hover:text-foreground" href={link} target="_blank" rel="noreferrer" title={`Open in ${sourceLabel}`}>{sourceIcon(source)}{where}</a>
+            : <span className="inline-flex shrink-0 items-center gap-1">{sourceIcon(source)}{where}</span>}
+          {preview && <span data-testid="slack-wait-preview" title={preview} className="max-w-[260px] truncate text-muted-foreground/80">· {preview}</span>}
+        </span>
         {status === 'waiting' && <span className="inline-flex shrink-0 flex-wrap items-center gap-2 whitespace-nowrap">
           <span className="relative inline-flex" ref={isMenuOpen ? menuContainerRef : null}>
             <button

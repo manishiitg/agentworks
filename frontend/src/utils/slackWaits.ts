@@ -136,7 +136,8 @@ function summarizeWatches(list: ConditionTrigger[]): SessionActiveWatches {
     if (!cur) bySource.set(source, { source, error: err, count: 1 })
     else { cur.count += 1; if (err) cur.error = true }
     const where = replyWaitWhere(wait)
-    lines.push(`${activeWatchSourceLabel(source)} · ${where}${err ? ' (can’t read)' : ''}`)
+    const preview = wait.slack_thread?.preview?.trim()
+    lines.push(`${activeWatchSourceLabel(source)} · ${where}${preview ? ` — ${preview}` : ''}${err ? ' (can’t read)' : ''}`)
   }
   return {
     marks: [...bySource.values()],
