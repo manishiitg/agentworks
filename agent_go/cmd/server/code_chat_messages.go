@@ -671,11 +671,11 @@ func (api *StreamingAPI) registerCodeChatTools(registrar definitionToolRegistrar
 				}
 				return jsonOut(map[string]interface{}{"moved_under": parentName, "name": chat.Name, "next": chat.Name + " is back under " + parentName + " in the left menu."})
 			}},
-		{"group_project_chats", "Arrange the person's own left-menu groups of this project's agents when they ask (\"put research and ui in a group called Design\"). op new puts chat in a new group called name; move puts chat in the existing group (empty group takes it out); rename renames group to name; ungroup removes group (its agents stay). chat is an id or name from list_project_chats and may be a teammate's agent shared with the Team. A fork follows its parent, so group the parent. Groups are layout only: they never change who can open or message an agent.", map[string]interface{}{
+		{"group_project_chats", "Arrange the person's own left-menu groups of this project's agents when they ask (\"put research and ui in a group called Design\"). op new puts chat in a new group called name; move puts chat in the existing group (empty group takes it out); rename renames group to name; ungroup removes group (its agents stay); move_under moves every eligible own chat in group under chat (target agent) and removes group if empty (Main, teammates' agents, and loops stay in group; moving under an agent lets that parent delete its nested chats and keeps existing workers reporting to it). chat is an id or name from list_project_chats and may be a teammate's agent shared with the Team (except for move_under target, which must be your own agent). A fork follows its parent, so group the parent.", map[string]interface{}{
 			"type": "object", "required": []string{"op"}, "properties": map[string]interface{}{
-				"op":    map[string]interface{}{"type": "string", "enum": []string{"new", "move", "rename", "ungroup"}},
-				"chat":  map[string]interface{}{"type": "string", "description": "new, move: the agent's id or name."},
-				"group": map[string]interface{}{"type": "string", "description": "move: the group to put it in (empty takes it out). rename, ungroup: the group."},
+				"op":    map[string]interface{}{"type": "string", "enum": []string{"new", "move", "move_under", "rename", "ungroup"}},
+				"chat":  map[string]interface{}{"type": "string", "description": "new, move: the agent's id or name. move_under: the target parent agent's id or name."},
+				"group": map[string]interface{}{"type": "string", "description": "move: the group to put it in (empty takes it out). rename, ungroup, move_under: the group."},
 				"name":  map[string]interface{}{"type": "string", "maxLength": agentGroupNameMaxRunes, "description": "new: the new group's name. rename: the new name."},
 			}},
 			func(ctx context.Context, args map[string]interface{}) (string, error) {
@@ -693,26 +693,51 @@ func (api *StreamingAPI) registerCodeChatTools(registrar definitionToolRegistrar
 					}
 					edit.Key = chat.Key
 				}
-				groups, err := defaultProductConversationRegistryStore().editAgentGroups(ctx, userID, project.ProfileID, project.ProjectID, edit)
-				if err != nil {
-					return "", err
-				}
 				names := map[string]string{}
 				for _, chat := range project.Chats {
 					names[chat.Key] = chat.Name
 				}
-				out := []map[string]interface{}{}
-				for _, group := range agentGroupNames(groups) {
-					members := []string{}
-					for key, in := range groups {
-						if in == group {
-							members = append(members, firstNonEmptyTrimmed(names[key], "an agent no longer listed"))
+				formatGroups := func(groups map[string]string) []map[string]interface{} {
+					out := []map[string]interface{}{}
+					for _, group := range agentGroupNames(groups) {
+						members := []string{}
+						for key, in := range groups {
+							if in == group {
+								members = append(members, firstNonEmptyTrimmed(names[key], "an agent no longer listed"))
+							}
 						}
+						sort.Strings(members)
+						out = append(out, map[string]interface{}{"group": group, "agents": members})
 					}
-					sort.Strings(members)
-					out = append(out, map[string]interface{}{"group": group, "agents": members})
+					return out
 				}
-				return jsonOut(map[string]interface{}{"groups": out, "next": "The person's left menu shows the change on its next refresh."})
+				if edit.Op == apicontract.AgentGroupOpMoveUnder {
+					resp, status, reason := api.moveAgentGroupUnder(ctx, userID, project.ProfileID, project.ProjectID, workspacePath, edit.Group, edit.Key)
+					if status != 0 {
+						return "", fmt.Errorf("%s", reason)
+					}
+					movedNames := make([]string, 0, len(resp.Moved))
+					for _, key := range resp.Moved {
+						movedNames = append(movedNames, firstNonEmptyTrimmed(names[key], key))
+					}
+					skippedOut := make([]map[string]interface{}, 0, len(resp.Skipped))
+					for _, item := range resp.Skipped {
+						skippedOut = append(skippedOut, map[string]interface{}{"agent": firstNonEmptyTrimmed(names[item.Key], item.Key), "reason": item.Reason})
+					}
+					targetName := firstNonEmptyTrimmed(names[edit.Key], edit.Key)
+					return jsonOut(map[string]interface{}{
+						"moved":   movedNames,
+						"skipped": skippedOut,
+						"under":   targetName,
+						"groups":  formatGroups(resp.Groups),
+						"next":    fmt.Sprintf("Moved %d chat(s) under %s (%d skipped).", len(movedNames), targetName, len(skippedOut)),
+					})
+				}
+				groups, err := defaultProductConversationRegistryStore().editAgentGroups(ctx, userID, project.ProfileID, project.ProjectID, edit)
+				if err != nil {
+					return "", err
+				}
+				return jsonOut(map[string]interface{}{"groups": formatGroups(groups), "next": "The person's left menu shows the change on its next refresh."})
 			}},
 		{"open_project_chat", "Open a new named tab (a new agent) in this project, as the + in the app does, to give it part of the work. name is required and unique in this project (an existing tab with that name is reused, not duplicated); with task it starts on it at once as your AgentBridge ask and answers you (a fresh agent: it gets only the task, not this conversation; use fork_project_chat when it needs this chat's context). Open several with tasks to work in parallel, e.g. one per area or a tester or critic of your work. engine, model_id, reasoning_effort and connection_id optionally start the new tab on that model in the same call (do not open it and then set the model); purpose and instructions set the agent up in the same call when the person asks for an agent with its own rules (they also update an existing tab with that name). This project's owner only.", map[string]interface{}{
 			"type": "object", "required": []string{"name"}, "properties": map[string]interface{}{

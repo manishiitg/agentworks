@@ -142,10 +142,11 @@ func (DesktopInventoryStatus) JSONSchema() *jsonschema.Schema {
 type AgentGroupOp string
 
 const (
-	AgentGroupOpMove    AgentGroupOp = "move"
-	AgentGroupOpNew     AgentGroupOp = "new"
-	AgentGroupOpRename  AgentGroupOp = "rename"
-	AgentGroupOpUngroup AgentGroupOp = "ungroup"
+	AgentGroupOpMove      AgentGroupOp = "move"
+	AgentGroupOpMoveUnder AgentGroupOp = "move_under"
+	AgentGroupOpNew       AgentGroupOp = "new"
+	AgentGroupOpRename    AgentGroupOp = "rename"
+	AgentGroupOpUngroup   AgentGroupOp = "ungroup"
 )
 
 // JSONSchema emits a named string enum for json-schema-to-typescript.
@@ -153,7 +154,7 @@ func (AgentGroupOp) JSONSchema() *jsonschema.Schema {
 	return &jsonschema.Schema{
 		Title: "AgentGroupOp",
 		Type:  "string",
-		Enum:  []any{string(AgentGroupOpMove), string(AgentGroupOpNew), string(AgentGroupOpRename), string(AgentGroupOpUngroup)},
+		Enum:  []any{string(AgentGroupOpMove), string(AgentGroupOpMoveUnder), string(AgentGroupOpNew), string(AgentGroupOpRename), string(AgentGroupOpUngroup)},
 	}
 }
 
@@ -231,9 +232,17 @@ type AgentGroupEditRequest struct {
 	ProjectID string `json:"project_id"`
 }
 
+// AgentGroupMoveSkipped names one agent that stayed in a group during move_under and why.
+type AgentGroupMoveSkipped struct {
+	Key    string `json:"key"`
+	Reason string `json:"reason"`
+}
+
 // AgentGroupsResponse is the response of GET/POST /api/agent-profiles/{id}/side-chats/groups.
 type AgentGroupsResponse struct {
-	Groups map[string]string `json:"groups"`
+	Groups  map[string]string       `json:"groups"`
+	Moved   []string                `json:"moved,omitempty"`
+	Skipped []AgentGroupMoveSkipped `json:"skipped,omitempty"`
 }
 
 // SidebarMacInfo identifies the Mac device hosting a relayed Crew.

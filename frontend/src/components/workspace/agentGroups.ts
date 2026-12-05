@@ -1,6 +1,7 @@
 import { useEffect } from 'react'
 import { create } from 'zustand'
 import { agentApi } from '../../services/api'
+import type { AgentGroupsResponse } from '../../generated/sidebar'
 import { liveFeed } from '../../services/liveFeed'
 
 /** The person's own left-menu groups of one Crew's agents (#3288): conversation key → group name, as the server saved
@@ -8,7 +9,12 @@ import { liveFeed } from '../../services/liveFeed'
 type Groups = Record<string, string>
 type Edit = Parameters<typeof agentApi.editAgentGroups>[1]
 
-export const useAgentGroupsStore = create<{ byProject: Record<string, Groups>; load: (projectId: string) => Promise<void>; edit: (projectId: string, edit: Edit) => Promise<void> }>(set => ({
+export const useAgentGroupsStore = create<{
+  byProject: Record<string, Groups>
+  load: (projectId: string) => Promise<void>
+  edit: (projectId: string, edit: Edit) => Promise<void>
+  moveGroupUnder: (projectId: string, group: string, targetKey: string) => Promise<AgentGroupsResponse>
+}>(set => ({
   byProject: {},
   load: async projectId => {
     try {
@@ -23,6 +29,17 @@ export const useAgentGroupsStore = create<{ byProject: Record<string, Groups>; l
     } catch (cause) {
       const message = (cause as { response?: { data?: { error?: string } } })?.response?.data?.error
       throw new Error(message || 'Couldn’t save this group change. Try again.')
+    }
+  },
+  moveGroupUnder: async (projectId, group, targetKey) => {
+    try {
+      const result = await agentApi.moveAgentGroupUnder(projectId, group, targetKey)
+      set(state => ({ byProject: { ...state.byProject, [projectId]: result.groups } }))
+      window.dispatchEvent(new CustomEvent('crew-agents-refresh', { detail: { projectId } }))
+      return result
+    } catch (cause) {
+      const message = (cause as { response?: { data?: { error?: string } } })?.response?.data?.error
+      throw new Error(message || 'Couldn’t move this group. Try again.')
     }
   },
 }))

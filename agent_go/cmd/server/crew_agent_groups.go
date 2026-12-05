@@ -159,7 +159,7 @@ func (store productConversationRegistryStore) editAgentGroups(ctx context.Contex
 			}
 		}
 	default:
-		return nil, fmt.Errorf("Choose new, move, rename or ungroup.")
+		return nil, fmt.Errorf("Choose new, move, move_under, rename or ungroup.")
 	}
 	if document.AgentGroups == nil {
 		document.AgentGroups = map[string]map[string]string{}
@@ -177,6 +177,96 @@ func (store productConversationRegistryStore) editAgentGroups(ctx context.Contex
 	// The menu read its groups when a new agent appeared, before a fork's group was saved here; tell it to read again.
 	livefeed.Default.PublishProjectToUser(livefeed.AgentGroups, projectID, userID)
 	return members, nil
+}
+
+// moveAgentGroupUnder moves every eligible own chat in groupName under targetKey via setForkParent, then removes each
+// moved chat from the group (dissolving the group once empty; skipped chats stay together in the group, #5784).
+func (api *StreamingAPI) moveAgentGroupUnder(ctx context.Context, userID, profileID, projectID, workspacePath, groupName, targetKey string) (apicontract.AgentGroupsResponse, int, string) {
+	store := defaultProductConversationRegistryStore()
+	name, err := agentGroupName(groupName)
+	if err != nil {
+		return apicontract.AgentGroupsResponse{}, http.StatusUnprocessableEntity, err.Error()
+	}
+	targetKey = strings.TrimSpace(targetKey)
+	if targetKey == "" || crewResourceProjectID(targetKey) != projectID {
+		log.Printf("[AGENT_GROUPS] event=move_under_refused person=%s project=%s group=%q target=%q reason=invalid_target", userID, projectID, name, targetKey)
+		return apicontract.AgentGroupsResponse{}, http.StatusBadRequest, "Choose one of this project's agents to move the group under."
+	}
+	home, ok, err := crewTabForKey(ctx, userID, profileID, targetKey, workspacePath)
+	if err != nil {
+		return apicontract.AgentGroupsResponse{}, http.StatusServiceUnavailable, "Couldn't read this project's agents. Try again."
+	}
+	if !ok || (home.OwnerID != "" && home.OwnerID != userID) {
+		log.Printf("[AGENT_GROUPS] event=move_under_refused person=%s project=%s group=%q target=%s reason=target_not_owned", userID, projectID, name, targetKey)
+		return apicontract.AgentGroupsResponse{}, http.StatusNotFound, "Choose one of your own agents in this project."
+	}
+
+	currentGroups, err := store.agentGroups(ctx, userID, profileID, projectID)
+	if err != nil {
+		return apicontract.AgentGroupsResponse{}, http.StatusServiceUnavailable, "Groups are temporarily unavailable. Try again."
+	}
+	savedGroup, found := agentGroupFind(currentGroups, name)
+	if !found {
+		return apicontract.AgentGroupsResponse{}, http.StatusUnprocessableEntity, fmt.Sprintf("You have no group called %s.", name)
+	}
+	memberKeys := []string{}
+	for key, group := range currentGroups {
+		if group == savedGroup {
+			memberKeys = append(memberKeys, key)
+		}
+	}
+	sort.Strings(memberKeys)
+
+	moved := []string{}
+	skipped := []apicontract.AgentGroupMoveSkipped{}
+	movedSet := map[string]bool{}
+	for _, key := range memberKeys {
+		status, reason := api.setForkParent(ctx, userID, profileID, projectID, workspacePath, key, targetKey)
+		if status != 0 {
+			log.Printf("[AGENT_GROUPS] event=move_under_skipped person=%s project=%s group=%q chat=%s target=%s status=%d reason=%q", userID, projectID, savedGroup, key, targetKey, status, reason)
+			skipped = append(skipped, apicontract.AgentGroupMoveSkipped{Key: key, Reason: reason})
+			continue
+		}
+		moved = append(moved, key)
+		movedSet[key] = true
+	}
+
+	// Persist group cleanup under the registry mutex: drop every moved member (dissolving the group when all moved,
+	// keeping any skipped members together in savedGroup).
+	path := productConversationRegistryPath(userID)
+	mutex := productConversationRegistryMutex(path)
+	mutex.Lock()
+	document, err := store.loadDocument(ctx, path)
+	if err != nil {
+		mutex.Unlock()
+		return apicontract.AgentGroupsResponse{}, http.StatusServiceUnavailable, "Groups are temporarily unavailable. Try again."
+	}
+	project := productConversationRegistryEntryKey(profileID, projectID)
+	members := map[string]string{}
+	for key, group := range document.AgentGroups[project] {
+		if group == savedGroup && movedSet[key] {
+			continue
+		}
+		members[key] = group
+	}
+	if document.AgentGroups == nil {
+		document.AgentGroups = map[string]map[string]string{}
+	}
+	if len(members) == 0 {
+		delete(document.AgentGroups, project)
+	} else {
+		document.AgentGroups[project] = members
+	}
+	document.Version = productConversationRegistryVersion
+	if err := store.writeDocument(ctx, path, document); err != nil {
+		mutex.Unlock()
+		return apicontract.AgentGroupsResponse{}, http.StatusInternalServerError, err.Error()
+	}
+	mutex.Unlock()
+
+	log.Printf("[AGENT_GROUPS] event=move_under person=%s project=%s group=%q target=%s moved=%d skipped=%d remaining_members=%d", userID, projectID, savedGroup, targetKey, len(moved), len(skipped), len(members))
+	livefeed.Default.PublishProjectToUser(livefeed.AgentGroups, projectID, userID)
+	return apicontract.AgentGroupsResponse{Groups: members, Moved: moved, Skipped: skipped}, 0, ""
 }
 
 // agentGroupNames lists the groups' names in the order the menu shows them.
@@ -289,6 +379,15 @@ func (api *StreamingAPI) handleAgentGroups(w http.ResponseWriter, r *http.Reques
 	var groups map[string]string
 	var err error
 	if r.Method == http.MethodPost {
+		if strings.TrimSpace(string(input.AgentGroupEdit.Op)) == string(apicontract.AgentGroupOpMoveUnder) {
+			resp, status, reason := api.moveAgentGroupUnder(r.Context(), userID, slot.profile.ID, projectID, slot.binding.WorkspacePath, input.AgentGroupEdit.Group, input.AgentGroupEdit.Key)
+			if status != 0 {
+				writeAgentProfileError(w, status, reason)
+				return
+			}
+			writeAgentProfileJSON(w, http.StatusOK, resp)
+			return
+		}
 		groups, err = store.editAgentGroups(r.Context(), userID, slot.profile.ID, projectID, input.AgentGroupEdit)
 		if err != nil {
 			writeAgentProfileError(w, http.StatusUnprocessableEntity, err.Error())

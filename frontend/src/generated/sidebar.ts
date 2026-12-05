@@ -6,7 +6,7 @@
  */
 
 export type SidebarChatLocation = "mac";
-export type AgentGroupOp = "move" | "new" | "rename" | "ungroup";
+export type AgentGroupOp = "move" | "move_under" | "new" | "rename" | "ungroup";
 export type SidebarProjectKind = "crew" | "goal";
 export type SidebarProjectMode = "builder" | "run";
 export type TeamPairScope = "chosen" | "whole_team";
@@ -94,10 +94,16 @@ export interface AgentGroupEditRequest {
   op: AgentGroupOp;
   project_id: string;
 }
+export interface AgentGroupMoveSkipped {
+  key: string;
+  reason: string;
+}
 export interface AgentGroupsResponse {
   groups: {
     [k: string]: string;
   };
+  moved?: string[];
+  skipped?: AgentGroupMoveSkipped[];
 }
 export interface DesktopInventoryResponse {
   projects: DesktopProject[];

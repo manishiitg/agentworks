@@ -4,7 +4,7 @@ import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
 import { SidebarCrewAgents, type SidebarLoadedAgents } from './SidebarCrewAgents'
 import { workConversationAgent, workConversationKey } from '../../utils/workConversationKey'
-const f = vi.hoisted(() => ({ remove: vi.fn(), select: vi.fn(), open: vi.fn(), markUnread: vi.fn(), copy: vi.fn(), fork: vi.fn(), setSidebarHidden: vi.fn(), hidden: new Set<string>(), active: 'a', canHide: false, extra: [] as Record<string, unknown>[], closedExtra: [] as Record<string, unknown>[], groups: {} as Record<string, string>, edit: vi.fn(async (..._args: unknown[]) => {}), team: {} as Record<string, unknown>, teamAgent: undefined as Record<string, unknown> | undefined, watches: { bySession: new Map(), byChatKey: new Map(), byChatId: new Map() } }))
+const f = vi.hoisted(() => ({ remove: vi.fn(), select: vi.fn(), open: vi.fn(), markUnread: vi.fn(), copy: vi.fn(), fork: vi.fn(), setSidebarHidden: vi.fn(), hidden: new Set<string>(), active: 'a', canHide: false, extra: [] as Record<string, unknown>[], closedExtra: [] as Record<string, unknown>[], groups: {} as Record<string, string>, edit: vi.fn(async (..._args: unknown[]) => {}), moveGroupUnder: vi.fn(async (..._args: unknown[]) => ({ groups: {}, moved: [], skipped: [] })), team: {} as Record<string, unknown>, teamAgent: undefined as Record<string, unknown> | undefined, watches: { bySession: new Map(), byChatKey: new Map(), byChatId: new Map() } }))
 vi.mock('../chat/AgentCard', async importOriginal => ({
  ...await importOriginal<typeof import('../chat/AgentCard')>(),
  useCrewAgentsStore: () => ({ projectId: 'crew', agents: [
@@ -20,7 +20,7 @@ vi.mock('../../products/work/teamApi', () => ({ useTeamTab: () => f.team, teamAg
 vi.mock('./SidebarWatchMarks', async importOriginal => ({ ...await importOriginal<typeof import('./SidebarWatchMarks')>(), useProjectActiveWatches: () => f.watches }))
 vi.mock('../../products/work/OwnTerminalAgents', () => ({ OwnTerminalAgents: () => null }))
 vi.mock('../chat/agentMenuState', () => ({ useAgentMenuState: (_tab: string, activity?: string) => activity || null }))
-vi.mock('./agentGroups', async importOriginal => ({ ...await importOriginal<typeof import('./agentGroups')>(), useAgentGroups: () => f.groups, useAgentGroupsStore: { getState: () => ({ edit: (_project: string, change: unknown) => f.edit(change) }) } }))
+vi.mock('./agentGroups', async importOriginal => ({ ...await importOriginal<typeof import('./agentGroups')>(), useAgentGroups: () => f.groups, useAgentGroupsStore: { getState: () => ({ edit: (_project: string, change: unknown) => f.edit(change), moveGroupUnder: (project: string, group: string, target: string) => f.moveGroupUnder(project, group, target) }) } }))
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
 
 it('lets a person put an agent above a group and move the whole group back', async () => {
@@ -464,4 +464,57 @@ it('nests a chat under another chat by dragging or via Move under…, while top-
   expect(childForkParent).toHaveBeenLastCalledWith('crew:chat:parent')
   expect(host.querySelector('[role="status"]')).toBeNull()
  } finally { f.extra = []; window.localStorage.clear(); await act(async () => root.unmount()) }
+})
+
+// #5784: move all eligible own chats in a sidebar group under another agent via group ⋯ → Move all under… + confirm sheet.
+it('moves eligible chats in a group under another agent via Move all under… with confirm preview', async () => {
+ f.moveGroupUnder.mockClear()
+ f.groups = {
+  crew: 'Workflows',
+  'crew:chat:mf': 'Workflows',
+  'crew:chat:cc': 'Workflows',
+  'crew:chat:mate': 'Workflows',
+ }
+ f.extra = [
+  { tabId: 'main', key: 'crew', name: 'Main', isDefault: true, sidebarOrder: 0 },
+  { tabId: 'cfo', key: 'crew:chat:cfo', name: 'CFO', sidebarOrder: 1, actions: { orderKey: 'crew:chat:cfo' } },
+  { tabId: 'mf', key: 'crew:chat:mf', name: 'Mutual funds', sidebarOrder: 2, actions: { orderKey: 'crew:chat:mf' } },
+  { tabId: 'cc', key: 'crew:chat:cc', name: 'Credit card', worker: true, sidebarOrder: 3, actions: { orderKey: 'crew:chat:cc' } },
+  { tabId: 'mate', key: 'crew:chat:mate', name: 'Partner bot', ownerId: 'peer', owner: 'Ana', sidebarOrder: 4 },
+ ]
+ const host = document.createElement('div'), root = createRoot(host)
+ document.body.append(host)
+ try {
+  await act(async () => root.render(<SidebarCrewAgents projectId="crew" onSelect={f.select} />))
+  const moreGroup = host.querySelector<HTMLButtonElement>('button[aria-label="More for group Workflows"]')!
+  await act(async () => moreGroup.click())
+  const moveAllBtn = [...host.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find(b => b.textContent?.includes('Move all under'))!
+  expect(moveAllBtn).toBeTruthy()
+  await act(async () => moveAllBtn.click())
+  const cfoTarget = [...host.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find(b => b.textContent?.trim() === 'CFO')!
+  expect(cfoTarget).toBeTruthy()
+  await act(async () => cfoTarget.click())
+
+  const dialog = document.querySelector<HTMLElement>('[role="dialog"][aria-label="Move Workflows under CFO"]')!
+  expect(dialog).toBeTruthy()
+  expect(dialog.textContent).toContain('Mutual funds')
+  expect(dialog.textContent).toContain('Credit card')
+  expect(dialog.textContent).toContain('Worker')
+  expect(dialog.textContent).toContain('Existing workers will report to CFO instead.')
+  expect(dialog.textContent).toContain('Main')
+  expect(dialog.textContent).toContain('Default agent stays top-level')
+  expect(dialog.textContent).toContain('Partner bot')
+  expect(dialog.textContent).toContain('CFO will be able to delete chats nested under it.')
+
+  const confirmBtn = [...dialog.querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent?.trim() === 'Move 2 chats')!
+  expect(confirmBtn).toBeTruthy()
+  await act(async () => confirmBtn.click())
+  expect(f.moveGroupUnder).toHaveBeenCalledExactlyOnceWith('crew', 'Workflows', 'crew:chat:cfo')
+  expect(document.querySelector('[role="dialog"][aria-label="Move Workflows under CFO"]')).toBeNull()
+ } finally {
+  f.groups = {}
+  f.extra = []
+  await act(async () => root.unmount())
+  host.remove()
+ }
 })

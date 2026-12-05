@@ -117,3 +117,81 @@ func TestDeletedAgentsChatsMoveUp(t *testing.T) {
 		t.Fatalf("moved to the top outside the deleted agent's group: %v", groups)
 	}
 }
+
+// #5784: moving a left-menu group under an agent reparents every eligible own chat via setForkParent, dissolves the
+// group when all moved, and keeps skipped chats (Main, teammates' agents, target itself, loops) together in the group.
+func TestMoveAgentGroupUnder(t *testing.T) {
+	t.Setenv("WORKSPACE_DOCS_PATH", t.TempDir())
+	env := newTriggerLinkEnv(t)
+	env.api.agentProfiles = env.svc.registry
+	owner := &UserClaims{UserID: "owner", Username: "owner"}
+	ctx := context.WithValue(context.Background(), UserContextKey, owner)
+	open := func(name string) string {
+		req := httptest.NewRequest("POST", "/api/external/call", nil).WithContext(ctx)
+		rec := httptest.NewRecorder()
+		env.api.externalCrewChatsCall(rec, req, map[string]any{"crew_id": "beta", "action": "side_open", "name": name})
+		out := map[string]any{}
+		_ = json.Unmarshal(rec.Body.Bytes(), &out)
+		id, _ := out["chat_id"].(string)
+		if rec.Code != 200 || id == "" {
+			t.Fatalf("open %s: %d %s", name, rec.Code, rec.Body.String())
+		}
+		return "beta" + codeChatSideMarker + id
+	}
+	cfo, mf, cc := open("CFO"), open("Mutual funds"), open("Credit card")
+	store := defaultProductConversationRegistryStore()
+	if _, err := store.editAgentGroups(ctx, owner.UserID, "work", "beta", agentGroupEdit{Op: "new", Key: mf, Name: "Workflows"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.editAgentGroups(ctx, owner.UserID, "work", "beta", agentGroupEdit{Op: "move", Key: cc, Group: "Workflows"}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Happy path: all own chats move under CFO, non-workers stay non-workers, and group dissolves.
+	resp, status, reason := env.api.moveAgentGroupUnder(ctx, owner.UserID, "work", "beta", linkBetaPath, "workflows", cfo)
+	if status != 0 || reason != "" {
+		t.Fatalf("moveAgentGroupUnder failed: status=%d reason=%q", status, reason)
+	}
+	if len(resp.Moved) != 2 || len(resp.Skipped) != 0 || len(resp.Groups) != 0 {
+		t.Fatalf("unexpected move response: %+v", resp)
+	}
+	for _, key := range []string{mf, cc} {
+		identity, err := store.agentIdentity(ctx, owner.UserID, "work", key)
+		if err != nil || identity.ForkedFrom != cfo || identity.workerOn() {
+			t.Fatalf("moved chat %s identity = %+v, err=%v", key, identity, err)
+		}
+	}
+
+	// Partial move: Main (beta) and a missing/teammate key stay in the group while an eligible chat moves.
+	tax := open("Tax")
+	if _, err := store.editAgentGroups(ctx, owner.UserID, "work", "beta", agentGroupEdit{Op: "new", Key: "beta", Name: "Mixed"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.editAgentGroups(ctx, owner.UserID, "work", "beta", agentGroupEdit{Op: "move", Key: tax, Group: "Mixed"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.editAgentGroups(ctx, owner.UserID, "work", "beta", agentGroupEdit{Op: "move", Key: cfo, Group: "Mixed"}); err != nil {
+		t.Fatal(err)
+	}
+	partial, status, reason := env.api.moveAgentGroupUnder(ctx, owner.UserID, "work", "beta", linkBetaPath, "Mixed", cfo)
+	if status != 0 || reason != "" {
+		t.Fatalf("partial move failed: status=%d reason=%q", status, reason)
+	}
+	if len(partial.Moved) != 1 || partial.Moved[0] != tax {
+		t.Fatalf("expected only Tax moved, got %+v", partial.Moved)
+	}
+	if len(partial.Skipped) != 2 {
+		t.Fatalf("expected Main and CFO skipped, got %+v", partial.Skipped)
+	}
+	if partial.Groups["beta"] != "Mixed" || partial.Groups[cfo] != "Mixed" || partial.Groups[tax] != "" {
+		t.Fatalf("expected skipped members kept in Mixed and moved member removed, got %+v", partial.Groups)
+	}
+
+	// Refusal: unknown group or invalid target.
+	if _, status, _ := env.api.moveAgentGroupUnder(ctx, owner.UserID, "work", "beta", linkBetaPath, "Missing", cfo); status == 0 {
+		t.Fatal("expected unknown group to be refused")
+	}
+	if _, status, _ := env.api.moveAgentGroupUnder(ctx, owner.UserID, "work", "beta", linkBetaPath, "Mixed", "alpha"+codeChatSideMarker+"other"); status == 0 {
+		t.Fatal("expected cross-project target to be refused")
+	}
+}
