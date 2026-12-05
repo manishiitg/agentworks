@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Check, CheckCircle2, Copy, Link2, Loader2, RefreshCw, ShieldCheck, Smartphone, TriangleAlert } from 'lucide-react'
-import { authApi, type PhoneLoginCodeResponse, type PhoneLoginStatusResponse } from '../../services/api'
+import { authApi, directRemoteApi, type PhoneLoginCodeResponse, type PhoneLoginStatusResponse } from '../../services/api'
 import { desktopRequest } from '../../services/desktopConnections'
 import { Button } from '../../components/ui/Button'
 
@@ -70,12 +70,18 @@ export interface RemoteControlPhoneQrProps {
   targetProjectId: string
   /** Set when running inside the Mac app for a local project bound to a paired server. */
   desktopConnectionId?: string
+  /** Set when running inside the Mac app for Direct Remote Control (no server). */
+  directRemote?: boolean
+  /** Optional callback fired when a phone redeems the one-time QR code. */
+  onRedeemed?: () => void
 }
 
 export function RemoteControlPhoneQr({
   reachLink,
   targetProjectId,
   desktopConnectionId,
+  directRemote = false,
+  onRedeemed,
 }: RemoteControlPhoneQrProps) {
   const [mode, setMode] = useState<PhoneQrMode>('signin')
   const [loading, setLoading] = useState(false)
@@ -90,12 +96,14 @@ export function RemoteControlPhoneQr({
 
   const revokeCode = useCallback((codeId: string | null) => {
     if (!codeId) return
-    if (desktopConnectionId) {
+    if (directRemote) {
+      void directRemoteApi.revokeQRCode(codeId).catch(() => {})
+    } else if (desktopConnectionId) {
       void desktopRequest<void>(`/${encodeURIComponent(desktopConnectionId)}/phone-login/${encodeURIComponent(codeId)}`, 'DELETE').catch(() => {})
     } else {
       void authApi.revokePhoneLoginCode(codeId).catch(() => {})
     }
-  }, [desktopConnectionId])
+  }, [desktopConnectionId, directRemote])
 
   const issueCode = useCallback(async () => {
     const seq = ++requestSeqRef.current
@@ -109,13 +117,15 @@ export function RemoteControlPhoneQr({
 
     const returnTo = phoneReturnDestination(targetProjectId)
     try {
-      const response = desktopConnectionId
-        ? await desktopRequest<PhoneLoginCodeResponse>(
-            `/${encodeURIComponent(desktopConnectionId)}/phone-login`,
-            'POST',
-            { return_to: returnTo },
-          )
-        : await authApi.createPhoneLoginCode(returnTo)
+      const response = directRemote
+        ? await directRemoteApi.createQRCode(returnTo)
+        : desktopConnectionId
+          ? await desktopRequest<PhoneLoginCodeResponse>(
+              `/${encodeURIComponent(desktopConnectionId)}/phone-login`,
+              'POST',
+              { return_to: returnTo },
+            )
+          : await authApi.createPhoneLoginCode(returnTo)
 
       if (seq !== requestSeqRef.current) {
         revokeCode(response.code_id)
@@ -136,7 +146,7 @@ export function RemoteControlPhoneQr({
     } finally {
       if (seq === requestSeqRef.current) setLoading(false)
     }
-  }, [desktopConnectionId, revokeCode, targetProjectId])
+  }, [desktopConnectionId, directRemote, revokeCode, targetProjectId])
 
   // Issue on mount / when switching back to Instant sign-in; revoke on unmount or switch to Link only.
   useEffect(() => {
@@ -188,16 +198,19 @@ export function RemoteControlPhoneQr({
     const poll = async () => {
       if (stopped) return
       try {
-        const res = desktopConnectionId
-          ? await desktopRequest<PhoneLoginStatusResponse>(
-              `/${encodeURIComponent(desktopConnectionId)}/phone-login/${encodeURIComponent(codeId)}`,
-              'GET',
-            )
-          : await authApi.getPhoneLoginCodeStatus(codeId)
+        const res = directRemote
+          ? await directRemoteApi.getQRCodeStatus(codeId)
+          : desktopConnectionId
+            ? await desktopRequest<PhoneLoginStatusResponse>(
+                `/${encodeURIComponent(desktopConnectionId)}/phone-login/${encodeURIComponent(codeId)}`,
+                'GET',
+              )
+            : await authApi.getPhoneLoginCodeStatus(codeId)
         if (stopped) return
         if (res.status === 'redeemed') {
           activeCodeIdRef.current = null
           setCodeStatus('redeemed')
+          onRedeemed?.()
         } else if (res.status === 'expired' || res.status === 'revoked') {
           activeCodeIdRef.current = null
           setCodeStatus('expired')
@@ -212,7 +225,7 @@ export function RemoteControlPhoneQr({
       stopped = true
       window.clearInterval(timer)
     }
-  }, [mode, issued, codeStatus, desktopConnectionId])
+  }, [mode, issued, codeStatus, desktopConnectionId, directRemote, onRedeemed])
 
   const copyPlainLink = () => {
     void navigator.clipboard?.writeText(reachLink).then(() => {

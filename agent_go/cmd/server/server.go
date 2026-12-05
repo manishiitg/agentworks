@@ -1492,6 +1492,7 @@ func runServer(cmd *cobra.Command, args []string) {
 		IdleTimeout:  time.Second * 300, // 5 min idle timeout to prevent early closes during long queries
 		Handler:      router,
 	}
+	directRemote.setHandler(router)
 
 	// Initialize tool cache BEFORE starting HTTP server so the first getTools()
 	// request from the frontend gets real data instead of an empty list.
@@ -1558,6 +1559,7 @@ func runServer(cmd *cobra.Command, args []string) {
 	serverShuttingDown.Store(true)
 	cancelStart := time.Now()
 	api.cancelActiveWorkForShutdown()
+	directRemote.Stop()
 	stopGmailInbound()
 	fmt.Printf("✅ Active agent work canceled (%s)\n", time.Since(cancelStart).Round(time.Millisecond))
 

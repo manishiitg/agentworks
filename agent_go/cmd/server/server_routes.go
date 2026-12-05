@@ -141,6 +141,13 @@ func (api *StreamingAPI) newServerRouter() (*mux.Router, *mux.Router) {
 	apiRouter.HandleFunc("/auth/phone/code", api.handlePhoneLoginCreate).Methods("POST", "OPTIONS")
 	apiRouter.HandleFunc("/auth/phone/code/{code_id}", api.handlePhoneLoginCode).Methods("GET", "DELETE", "OPTIONS")
 	apiRouter.HandleFunc("/auth/phone/exchange", api.handlePhoneLoginExchange).Methods("POST", "OPTIONS")
+	apiRouter.HandleFunc("/direct-remote/status", api.handleDirectRemoteStatus).Methods("GET", "OPTIONS")
+	apiRouter.HandleFunc("/direct-remote/start", api.handleDirectRemoteStart).Methods("POST", "OPTIONS")
+	apiRouter.HandleFunc("/direct-remote/stop", api.handleDirectRemoteStop).Methods("POST", "OPTIONS")
+	apiRouter.HandleFunc("/direct-remote/qr", api.handleDirectRemoteQRCreate).Methods("POST", "OPTIONS")
+	apiRouter.HandleFunc("/direct-remote/qr/{code_id}", api.handleDirectRemoteQRCode).Methods("GET", "DELETE", "OPTIONS")
+	apiRouter.HandleFunc("/direct-remote/devices", api.handleDirectRemoteRevokeDevice).Methods("DELETE", "OPTIONS")
+	apiRouter.HandleFunc("/direct-remote/devices/{session_id}", api.handleDirectRemoteRevokeDevice).Methods("DELETE", "OPTIONS")
 
 	apiRouter.HandleFunc("/query", api.handleQuery).Methods("POST", "OPTIONS")
 	apiRouter.HandleFunc("/product-tips", api.handleProductTips).Methods("GET", "OPTIONS")
@@ -744,6 +751,10 @@ func (api *StreamingAPI) registerPublicRoutes(router *mux.Router, actualPort int
 		}
 		w.Header().Set("Content-Type", "application/javascript")
 		w.Header().Set("Cache-Control", "no-store")
+		if isDirectTunnelRequest(r) {
+			fmt.Fprint(w, runtimeFrontendConfigJSForDirectTunnel())
+			return
+		}
 		fmt.Fprint(w, runtimeFrontendConfigJS(actualPort, workspaceURL))
 	}).Methods("GET")
 

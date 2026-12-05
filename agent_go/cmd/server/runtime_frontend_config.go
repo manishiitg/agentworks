@@ -27,8 +27,19 @@ func runtimeFrontendConfigJS(actualPort int, workspaceURL string) string {
 	if strings.TrimSpace(os.Getenv("WORKSPACE_API_TOKEN")) != "" {
 		workspaceURL = fmt.Sprintf("http://localhost:%d/api/wp", actualPort)
 	}
+	return runtimeFrontendConfigJSWithBase(fmt.Sprintf("http://localhost:%d", actualPort), workspaceURL)
+}
+
+// runtimeFrontendConfigJSForDirectTunnel emits same-origin relative API URLs so
+// phones and browsers opening the Mac through a direct Remote Control tunnel
+// never attempt to connect to http://localhost:<port>.
+func runtimeFrontendConfigJSForDirectTunnel() string {
+	return runtimeFrontendConfigJSWithBase("", "/api/wp")
+}
+
+func runtimeFrontendConfigJSWithBase(apiBaseURL, workspaceURL string) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "window.__APP_RUNTIME_CONFIG__ = {\n  apiBaseUrl: \"http://localhost:%d\",\n  workspaceApiBaseUrl: %q", actualPort, workspaceURL)
+	fmt.Fprintf(&b, "window.__APP_RUNTIME_CONFIG__ = {\n  apiBaseUrl: %q,\n  workspaceApiBaseUrl: %q", apiBaseURL, workspaceURL)
 	fmt.Fprintf(&b, ",\n  cdpEnabled: %t,\n  browserModes: %s", browser.CDPEnabled(), jsStringArrayLiteral(browser.VisibleModes()))
 	local := localProductInstallation()
 	localOptIn := localServerProductsEnabled()
@@ -130,6 +141,9 @@ func staticFrontendDir() string {
 // approval. Use that same origin for app pages instead of a stale static build.
 // Packaged apps and deployed servers continue serving their bundled frontend.
 func localFrontendRedirect(r *http.Request) string {
+	if isDirectTunnelRequest(r) {
+		return ""
+	}
 	if !IsLocalMode() || (r.Method != http.MethodGet && r.Method != http.MethodHead) {
 		return ""
 	}

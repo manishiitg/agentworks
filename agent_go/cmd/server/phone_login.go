@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/gorilla/mux"
 )
 
@@ -46,12 +47,14 @@ type phoneLoginExchangeRequest struct {
 }
 
 type phoneLoginEntry struct {
-	CodeID    string
-	Code      string
-	User      UserClaims
-	ReturnTo  string
-	CreatedAt time.Time
-	ExpiresAt time.Time
+	CodeID       string
+	Code         string
+	User         UserClaims
+	ReturnTo     string
+	CreatedAt    time.Time
+	ExpiresAt    time.Time
+	DirectRemote bool
+	DirectMethod string
 }
 
 type phoneLoginStatusRecord struct {
@@ -155,6 +158,14 @@ func (s *phoneLoginStore) cleanup() {
 }
 
 func (s *phoneLoginStore) create(user *UserClaims, returnTo string) (*phoneLoginEntry, error) {
+	return s.createWithOptions(user, returnTo, false, "")
+}
+
+func (s *phoneLoginStore) createDirect(user *UserClaims, returnTo, method string) (*phoneLoginEntry, error) {
+	return s.createWithOptions(user, returnTo, true, method)
+}
+
+func (s *phoneLoginStore) createWithOptions(user *UserClaims, returnTo string, directRemote bool, directMethod string) (*phoneLoginEntry, error) {
 	code, err := randomPhoneLoginToken(32)
 	if err != nil {
 		return nil, err
@@ -197,12 +208,14 @@ func (s *phoneLoginStore) create(user *UserClaims, returnTo string) (*phoneLogin
 
 	expiresAt := now.Add(s.ttl)
 	entry := &phoneLoginEntry{
-		CodeID:    codeID,
-		Code:      code,
-		User:      *user,
-		ReturnTo:  returnTo,
-		CreatedAt: now,
-		ExpiresAt: expiresAt,
+		CodeID:       codeID,
+		Code:         code,
+		User:         *user,
+		ReturnTo:     returnTo,
+		CreatedAt:    now,
+		ExpiresAt:    expiresAt,
+		DirectRemote: directRemote,
+		DirectMethod: directMethod,
 	}
 	s.byCode[code] = entry
 	s.byCodeID[codeID] = &phoneLoginStatusRecord{
@@ -446,11 +459,19 @@ func (api *StreamingAPI) handlePhoneLoginExchange(w http.ResponseWriter, r *http
 		return
 	}
 
-	token, err := GenerateJWTWithProvider(user.UserID, user.Username, user.Email, user.Provider)
+	sessionID := uuid.NewString()
+	token, err := generateSessionJWT(user.UserID, user.Username, user.Email, user.Provider, sessionID)
 	if err != nil {
 		log.Printf("[AUTH_PHONE] event=refused op=exchange user_id=%q code_id=%s reason=token_error err=%v", user.UserID, entry.CodeID, err)
 		http.Error(w, `{"error":"Failed to complete sign-in"}`, http.StatusInternalServerError)
 		return
+	}
+
+	if entry.DirectRemote {
+		directRemote.recordDevice(sessionID, r.UserAgent(), entry.DirectMethod)
+		directRemote.mu.Lock()
+		delete(directRemote.pendingCodeIDs, entry.CodeID)
+		directRemote.mu.Unlock()
 	}
 
 	phoneLoginLimiter.reset(clientIP)

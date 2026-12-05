@@ -466,6 +466,17 @@ func GenerateJWTWithProvider(userID, username, email, provider string) (string, 
 	return generateSessionJWT(userID, username, email, provider, uuid.NewString())
 }
 
+// parseDirectSessionJWT validates a browser session JWT using the configured
+// HMAC secret and populates claims.
+func parseDirectSessionJWT(tokenString string, claims *UserClaims) (*jwt.Token, error) {
+	return jwt.ParseWithClaims(tokenString, claims, func(t *jwt.Token) (interface{}, error) {
+		if _, ok := t.Method.(*jwt.SigningMethodHMAC); !ok {
+			return nil, jwt.ErrSignatureInvalid
+		}
+		return GetAuthSecret(), nil
+	})
+}
+
 // generateSessionJWT signs a token of one sign-in: a new one for a login, the same session id for a renewal.
 func generateSessionJWT(userID, username, email, provider, sessionID string) (string, error) {
 	if err := ValidateConfiguredAuthSecret(); err != nil {

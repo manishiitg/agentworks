@@ -113,6 +113,7 @@ export function Login() {
     clearError,
     providers,
     checkAuthMode,
+    isQROnlyMode,
     isMultiUserModeChecked,
     registrationEnabled
   } = useAuthStore()
@@ -189,6 +190,26 @@ export function Login() {
 
   // No providers configured
   if (providers.length === 0) {
+    if (isQROnlyMode && !error) {
+      return (
+        <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-background to-muted p-4">
+          <Card className="w-full max-w-md">
+            <CardHeader className="text-center">
+              <div className="mx-auto w-14 h-14 bg-muted rounded-full flex items-center justify-center mb-3">
+                <Lock className="w-6 h-6 text-foreground" />
+              </div>
+              <CardTitle>Sign in from your Mac</CardTitle>
+              <CardDescription>
+                Direct login is off on this link. Open Remote Control in {runtimeAppName} on your Mac and scan the one-time QR code with your phone to continue.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="flex flex-col gap-2">
+              <Button variant="outline" onClick={() => void checkAuthMode()} disabled={isLoading}>Refresh</Button>
+            </CardContent>
+          </Card>
+        </div>
+      )
+    }
     const gatewaySSO = hasGatewaySSO()
     const requestedNext = window.location.pathname === '/login'
       ? new URLSearchParams(window.location.search).get('next') || '/'
