@@ -44,7 +44,7 @@ const chatNextStepsEnd = " Omit when nothing waits on the person; never mention 
 var chatUnrelatedTaskChoices = []string{"ask", "new_tab", "here"}
 
 // chatNewTabHow is how the agent opens the new tab; the sessions tool is in every project chat's tools.
-const chatNewTabHow = "`sessions` action=open with place=beside and the full request as task"
+const chatNewTabHow = "`sessions` action=open with place=own and the full request as task"
 
 const chatUnrelatedNewTabPrompt = "\n\nUnrelated work (the person's choice): do not handle unrelated tasks here; open a new tab (" + chatNewTabHow + ") and note in one line where it went."
 

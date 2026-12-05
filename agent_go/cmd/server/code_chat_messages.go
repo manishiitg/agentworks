@@ -481,9 +481,9 @@ func (api *StreamingAPI) registerCodeChatTools(registrar definitionToolRegistrar
 				go api.refreshMacSharedPurposes(context.WithoutCancel(ctx), project.ProjectID)
 				return jsonOut(out)
 			}},
-		{"fork_project_chat", "Fork one of your own chats into an independent tab with its saved conversation and native context where supported. Prefer this over a new empty tab for related work that needs context. The fork is shown in the person's left menu under you (or under its source when you fork your own chat), or beside you with place=beside, and follows that agent's group; group puts it in a named group instead. With target_project (must be tagged with # in this turn), forks the chat as a top-level agent in that project instead (conversation only; files, memory and logins stay behind). With task, the fork starts on it at once as your AgentBridge ask and its answer comes back to you; without task no turn starts. purpose and instructions set the fork up in the same call when the person asks for an agent with its own rules.", map[string]interface{}{
+		{"fork_project_chat", "Fork one of your own chats into an independent tab with its saved conversation and native context where supported. Prefer this over a new empty tab for related work that needs context. The fork is shown in the person's left menu under you (or under its source when you fork your own chat), also with place=own, and follows that agent's group; group puts it in a named group instead. With target_project (must be tagged with # in this turn), forks the chat as a top-level agent in that project instead (conversation only; files, memory and logins stay behind). With task, the fork starts on it at once as your AgentBridge ask and its answer comes back to you; without task no turn starts. purpose and instructions set the fork up in the same call when the person asks for an agent with its own rules.", map[string]interface{}{
 			"type": "object", "required": []string{"chat"}, "properties": map[string]interface{}{
-				"place":            map[string]interface{}{"type": "string", "enum": []string{"under", "beside"}, "description": "Where it sits in the person's left menu: under (the default) as your helper that reports back, or beside you as its own agent at your level that works with the person and does not report back (other work that needs this context but stands on its own)."},
+				"place":            map[string]interface{}{"type": "string", "enum": []string{"under", "own"}, "description": "It sits under you in the person's left menu either way: under (the default) is your helper that reports back; own is its own agent that works with the person and does not report back (other work that needs this context but stands on its own)."},
 				"worker":           map[string]interface{}{"type": "boolean", "description": "Optional, for one under you: false lets it ask the person itself. By default (true) it is your worker: its questions come to you, and you answer them or ask the person."},
 				"on_question":      map[string]interface{}{"type": "string", "enum": []string{"wait", "assume"}, "description": "Optional, for a worker: wait (the default) stops it until you answer; assume lets it carry on with the most likely answer and say what it assumed."},
 				"group":            map[string]interface{}{"type": "string", "maxLength": agentGroupNameMaxRunes, "description": "Optional: put the new agent in this group of the person's left menu (see group in sessions action=list): it joins the group of that name or starts it, as its own agent under no one. Only when the person names a group."},
@@ -558,7 +558,7 @@ func (api *StreamingAPI) registerCodeChatTools(registrar definitionToolRegistrar
 				destProject.ProjectID = destProjectID
 				// Cross-project forks stand as their own top-level agent in the destination project and keep their
 				// cross-project first-turn handover note (naming old folder -> new folder).
-				own := crossProject || place == spawnBeside || group != ""
+				own := crossProject || place == spawnOwn || group != ""
 				if !crossProject {
 					fileForkUnderMaker(ctx, userID, project.ProfileID, project.Self.Key, chat.Key, body)
 					var made struct {
@@ -566,9 +566,7 @@ func (api *StreamingAPI) registerCodeChatTools(registrar definitionToolRegistrar
 						Name string `json:"name"`
 					}
 					if json.Unmarshal(body, &made) == nil && made.Key != "" {
-						if place == spawnBeside {
-							placeBesideMaker(ctx, userID, project, made.Key)
-						}
+						log.Printf("[CHAT_FORK] event=spawn tool=fork key=%s maker=%s place=%s group=%q own=%t", made.Key, project.Self.Key, place, group, own)
 						saveSpawnWorker(ctx, userID, project.ProfileID, made.Key, own, args)
 						if !own {
 							setFirstTurnNote(ctx, userID, project, made.Key, forkFirstTurnNote(chat.Name, firstNonEmptyTrimmed(made.Name, chat.Name+" (fork)"), chat.Purpose, false))
@@ -721,7 +719,7 @@ func (api *StreamingAPI) registerCodeChatTools(registrar definitionToolRegistrar
 				"purpose":          map[string]interface{}{"type": "string", "maxLength": productAgentPurposeMaxRunes, "description": "Optional: the new agent's one-line purpose, saved on it (also on an existing tab with that name)."},
 				"instructions":     map[string]interface{}{"type": "string", "maxLength": productAgentInstructionsMaxRunes, "description": "Optional: the new agent's own standing instructions (several lines), saved on it before it starts (also on an existing tab with that name), as sessions action=identity would from its own chat. Pass them when the person asks you to set up an agent with rules, in their words; only from the person's own chat."},
 				"task":             map[string]interface{}{"type": "string", "description": "Its first task, in full: everything it needs, since it starts without this conversation. It starts right away and replies to you. Ignored for a tab that already exists; message that one instead."},
-				"place":            map[string]interface{}{"type": "string", "enum": []string{"under", "beside"}, "description": "Where it sits in the person's left menu: under (the default) as your helper that reports back, or beside you as its own agent at your level that works with the person and does not report back (other work that stands on its own)."},
+				"place":            map[string]interface{}{"type": "string", "enum": []string{"under", "own"}, "description": "It sits under you in the person's left menu either way: under (the default) is your helper that reports back; own is its own agent that works with the person and does not report back (other work that stands on its own)."},
 				"worker":           map[string]interface{}{"type": "boolean", "description": "Optional, for one under you: false lets it ask the person itself. By default (true) it is your worker: its questions come to you, and you answer them or ask the person."},
 				"on_question":      map[string]interface{}{"type": "string", "enum": []string{"wait", "assume"}, "description": "Optional, for a worker: wait (the default) stops it until you answer; assume lets it carry on with the most likely answer and say what it assumed."},
 				"group":            map[string]interface{}{"type": "string", "maxLength": agentGroupNameMaxRunes, "description": "Optional: put the new agent in this group of the person's left menu (see group in sessions action=list): it joins the group of that name or starts it, as its own agent under no one. Only when the person names a group."},
@@ -804,19 +802,17 @@ func (api *StreamingAPI) registerCodeChatTools(registrar definitionToolRegistrar
 					}
 				}
 				if !reused && project.Self.Key != "" {
-					// The helper is nested under the agent that opened it (or beside it, when asked) and told once, on
+					// The helper is nested under the agent that opened it, also when it is its own agent, and told once, on
 					// its first turn, who opened it.
 					parentKey, note := project.Self.Key, helperFirstTurnNote(chat.Name, firstNonEmptyTrimmed(project.Self.Name, "its opener"))
-					if place == spawnBeside || group != "" {
+					if place == spawnOwn || group != "" {
 						note = ownAgentFirstTurnNote(chat.Name, firstNonEmptyTrimmed(project.Self.Name, "its opener"))
 					}
 					if _, err := defaultProductConversationRegistryStore().setChatContextOptions(ctx, userID, project.ProfileID, chat.Key, chatContextChange{ForkedFrom: &parentKey, ForkNote: &note}, userID); err != nil {
 						log.Printf("[CHAT_CONTEXT] helper %s: could not record who opened it: %v", chat.Key, err)
 					}
-					if place == spawnBeside {
-						placeBesideMaker(ctx, userID, project, chat.Key)
-					}
-					saveSpawnWorker(ctx, userID, project.ProfileID, chat.Key, place == spawnBeside || group != "", args)
+					log.Printf("[CHAT_FORK] event=spawn tool=open key=%s maker=%s place=%s group=%q own=%t", chat.Key, project.Self.Key, place, group, place == spawnOwn || group != "")
+					saveSpawnWorker(ctx, userID, project.ProfileID, chat.Key, place == spawnOwn || group != "", args)
 				}
 				out := map[string]interface{}{"id": chat.ID, "name": chat.Name, "reused": reused}
 				if tabModel.chosen() && !reused {
@@ -826,7 +822,7 @@ func (api *StreamingAPI) registerCodeChatTools(registrar definitionToolRegistrar
 				// Saved before the task is sent, so the new agent's first turn already follows them.
 				saveSpawnIdentity(ctx, userID, project, chat.Key, identity, out)
 				if task != "" && !reused {
-					for key, value := range api.sendStartTask(ctx, userID, project, messages, chat.Key, task, place == spawnBeside || group != "") {
+					for key, value := range api.sendStartTask(ctx, userID, project, messages, chat.Key, task, place == spawnOwn || group != "") {
 						out[key] = value
 					}
 					return jsonOut(out)

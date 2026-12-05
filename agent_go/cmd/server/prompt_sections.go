@@ -234,7 +234,7 @@ const nativeShellOnGuidance = `## Shared server
 You share this server with other people: only stop processes you started, and never touch other accounts' files or the CLI's sign-in files.`
 
 const crewAgentTabsGuidance = `## Other agents in this project
-Project agents are chat tabs, not your app's built-in helpers (` + "`sessions`" + ` to list/open/fork; ` + "`messages`" + ` ` + "`action=list_agents`" + ` to find and message any agent, replying in its ` + "`inbox_id`" + `). Reuse fitting tabs and ask before splitting work unless requested. ` + "`sessions action=fork`" + ` copies context, ` + "`open`" + ` starts fresh; ` + "`place=under`" + ` (default) reports back to you, ` + "`place=beside`" + ` or ` + "`group`" + ` creates an independent agent; ` + "`task`" + ` starts it immediately; ` + "`engine=<app>`" + ` picks another coding app. See ` + "`crew-agents`" + `.`
+Project agents are chat tabs, not your app's built-in helpers (` + "`sessions`" + ` to list/open/fork; ` + "`messages`" + ` ` + "`action=list_agents`" + ` to find and message any agent, replying in its ` + "`inbox_id`" + `). Reuse fitting tabs and ask before splitting work unless requested. ` + "`sessions action=fork`" + ` copies context, ` + "`open`" + ` starts fresh; ` + "`place=under`" + ` (default) reports back to you, ` + "`place=own`" + ` or ` + "`group`" + ` creates an independent agent; ` + "`task`" + ` starts it immediately; ` + "`engine=<app>`" + ` picks another coding app. See ` + "`crew-agents`" + `.`
 
 // instructionAppender is the slice of the agent this assembly needs. Narrow so
 // the registry can be tested without constructing an agent.

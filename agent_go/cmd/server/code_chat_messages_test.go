@@ -108,10 +108,10 @@ func TestCrewTabsFindEachOtherOnlyForTheOwner(t *testing.T) {
 	if _, offered := fork.params["properties"].(map[string]interface{})["task"]; !offered {
 		t.Fatal("fork_project_chat does not offer a task")
 	}
-	if _, err := fork.exec(ctx, map[string]interface{}{"chat": "main", "task": "Review the tools list"}); err == nil || !strings.Contains(err.Error(), "cannot send a fork its task") {
+	if _, err := fork.exec(ctx, map[string]interface{}{"chat": project.Self.ID, "task": "Review the tools list"}); err == nil || !strings.Contains(err.Error(), "cannot send a fork its task") {
 		t.Fatalf("a fork with a task and no send path = %v", err)
 	}
-	// Owner, 22 Nov: a fresh agent can start with a task too, and either kind can sit beside its maker.
+	// Owner, 22 Nov: a fresh agent can start with a task too, and either kind can be its own agent (place=own).
 	open := reg.tools["open_project_chat"]
 	for name, tool := range map[string]recordedTool{"fork_project_chat": fork, "open_project_chat": open} {
 		properties := tool.params["properties"].(map[string]interface{})
@@ -125,7 +125,7 @@ func TestCrewTabsFindEachOtherOnlyForTheOwner(t *testing.T) {
 	if _, err := open.exec(ctx, map[string]interface{}{"name": "Critic", "task": "Review the diff"}); err == nil || !strings.Contains(err.Error(), "cannot send a new agent its task") {
 		t.Fatalf("a fresh agent with a task and no send path = %v", err)
 	}
-	if _, err := fork.exec(ctx, map[string]interface{}{"chat": "main", "place": "sideways"}); err == nil || !strings.Contains(err.Error(), "place is under or beside") {
+	if _, err := fork.exec(ctx, map[string]interface{}{"chat": project.Self.ID, "place": "sideways"}); err == nil || !strings.Contains(err.Error(), "place is under or own") {
 		t.Fatalf("an unknown place = %v", err)
 	}
 	if place, _ := spawnPlace(map[string]interface{}{}); place != spawnUnder {
