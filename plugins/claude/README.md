@@ -14,6 +14,14 @@ reply. Ctrl+O shows the native transcript with routing details. The mod only
 changes the display: there are no buttons, panes, extra commands, send calls or
 receipt changes.
 
+## Forked chats
+
+The mod keeps the chat's own session ID with its conversation. A fork or a branch
+copies the conversation under a new ID, so the copy knows it is a copy: it shows
+a one-line notice and, on the next prompt, tells Claude that this chat is separate
+from the original and must not attach under the original's AgentWorks name. It
+never attaches, detaches or renames anything itself.
+
 After updating the installed plugin, run `/reload-plugins` in Claude to load the
 mod. Claude and your organization's settings decide whether mods can run; review
 any trust prompt yourself. Installing or loading this UI does not attach a chat.
