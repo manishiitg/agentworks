@@ -3,10 +3,8 @@ import { listProjectSideChats } from '../../products/work/sideChatListCache'
 import { useCapabilitiesStore } from '../../stores/useCapabilitiesStore'
 import { useTerminalConversationSelection } from '../../products/work/terminalConversationSelection'
 import { markSidebarInteraction, revealSidebarTarget, sidebarProjectShortcuts } from '../../utils/sidebarProjectOrder'
-import { OwnTerminalAgents } from '../../products/work/OwnTerminalAgents'
-import { agentSetupForTab, teamAgentForTab, teamSideChats, useTeamTab } from '../../products/work/teamApi'
+import { teamSideChats } from '../../products/work/teamApi'
 import { queueTeammateAgent } from '../../products/work/openTeammateAgent'
-import { ProjectAgentRow } from './SidebarCrewAgentMark'
 import { matchesWorkConversation, workConversationAgent } from '../../utils/workConversationKey'
 import { openAgentTab } from '../../utils/openAgentTab'
 import { agentApi, getAuthToken, getDesktopApiBaseUrl, getLocalApiBaseUrl } from '../../services/api'
@@ -31,14 +29,12 @@ import type { DesktopConnection, DesktopProject } from '../../services/desktopCo
 import { SidebarProjectRow, openSidebarProject } from './SidebarServerGroup'
 import { macCrewStateText, type CrewLocationFields } from './macCrews'
 import { PinnedCrewOrderMenu } from './PinnedCrewOrderMenu'
-import { useCrewAgentsStore } from '../chat/AgentCard'
-import { SidebarAgentLayout, SidebarCrewAgents, SidebarHiddenAgents } from './SidebarCrewAgents'
+import { useCrewAgentsStore, type CrewAgentRow, type CrewClosedAgent } from '../chat/AgentCard'
+import { SidebarCrewAgents, type SidebarLoadedAgents } from './SidebarCrewAgents'
 import { SidebarProjectDashboards } from './SidebarProjectDashboards'
-import { sidebarAgentDisclosureClass, sidebarAgentListClass } from './sidebarAgentLayout'
 import { ArrowLeftRight, ChevronRight, Cloud, Laptop, ListPlus, Pin, Search } from 'lucide-react'
 import { SidebarSectionBlock, hasDraggedProject, readDraggedProjectKey } from './SidebarSectionBlock'
 import { TID } from '../../testids'
-import { agentTeamShareFromRow } from '../chat/AgentInTeamMark'
 import { useSidebarExpansionStore, sidebarExpansionKey } from '../../stores/useSidebarExpansionStore'
 import { runtimeNeedsUserInput } from '../../utils/runtimeActivity'
 import { hasActiveSessionWork } from '../../utils/activitySessions'
@@ -636,7 +632,6 @@ function ExpandableCrew({ projectId, connectionId, selected, initialOpen, childr
   useEffect(() => { if (selected && saved !== true) toggle(key, false) }, [selected,activeAgent,activeNative]) // eslint-disable-line react-hooks/exhaustive-deps
   const [loadedChats, setLoadedChats] = useState<{ identity: number; chats: AgentProfileSideChat[] }>({ identity: captureChatIdentity(), chats: [] })
   const chats = isChatIdentityCurrent(loadedChats.identity) ? loadedChats.chats : []
-  const team = useTeamTab(expanded ? projectId : undefined, connectionId)
   const liveProjectId = useCrewAgentsStore(state => state.projectId)
   const liveAgentCount = useCrewAgentsStore(state => state.agents.filter(agent => !agent.ownerId).length)
   const [error, setError] = useState(false)
@@ -718,20 +713,7 @@ function ExpandableCrew({ projectId, connectionId, selected, initialOpen, childr
     window.dispatchEvent(new Event('close-app-sidebar'))
   }
   const own = chats.filter(chat => chat.can_write !== false)
-  // The same setup warning the open project's rows show (the Team tab's reading), without its reach line.
-  const setupOf = (chat: AgentProfileSideChat) => { const setup = agentSetupForTab(team, chat.conversation_key, !!chat.is_default_agent, chat.can_write !== false); return setup && { ...setup, reach: '' as const } }
   const teammateChats = chats.filter(chat => chat.can_write === false)
-  const chatRow = (chat: AgentProfileSideChat) => {
-    const session = sessions.find(item => item.session_id === chat.session_id)
-    const teamAgent = teamAgentForTab(team, chat.conversation_key, !!chat.is_default_agent, chat.can_write !== false)
-    const share = chat.can_write !== false ? agentTeamShareFromRow(teamAgent) : undefined
-    // The worker wrench shows here too, not only in the project you are in (owner, 5 Dec).
-    const workerFor = chat.worker ? chats.find(row => row.conversation_key === chat.forked_from)?.name || 'its parent chat' : undefined
-    return <ProjectAgentRow key={chat.conversation_key} agentId={chat.conversation_key} projectId={projectId} sessionId={chat.session_id} session={session} lastMessageAt={chat.last_message_at} local={connectionId === getRawActiveWorkspaceId()}
-      activity={teamAgent?.activity} status={teamAgent?.status_label} onOpen={() => open(chat)} name={chat.name || 'Agent'} workerFor={workerFor}
-      person={chat.can_write === false ? chat.tab_owner_name || 'Teammate' : undefined} inTeam={share ? { on: true, share } : undefined}
-      setup={setupOf(chat) || undefined} place={chat.chat_location === 'mac' ? 'mac' : undefined} provider={chat.provider} />
-  }
   // Use the matching tab's latest server-confirmed preference when switching from the live list back to this one.
   const openPins = useChatStore(useShallow(state => {
     const result: Record<string, boolean | undefined> = {}
@@ -751,21 +733,52 @@ function ExpandableCrew({ projectId, connectionId, selected, initialOpen, childr
   // Another network's project has no tabs here: its visible agents stay listed as before.
   const shown = here ? visible.filter(chat => openKeys.has(chat.conversation_key)) : visible
   const closedAgents = here ? visible.filter(chat => !openKeys.has(chat.conversation_key)) : []
-  const [showClosed, setShowClosed] = useState(false)
   const hiddenExpansion = useState(false)
-  const [showHidden, setShowHidden] = hiddenExpansion
   // The open project switches to the live list once that list has its agents; until then the loaded rows stay, so
   // switching projects does not blank and refill the menu (owner, 18 Nov).
   const live = selected && liveProjectId === projectId && (liveAgentCount > 0 || chats.length === 0)
-  return <div ref={selectedRef} className={expanded ? 'my-1.5 first:mt-0 last:mb-0' : undefined}>{children(expanded, () => toggle(key, initialOpen), activityLabel, undefined, () => { if (!expanded) toggle(key, initialOpen) })}{expanded && (live ? <SidebarCrewAgents projectId={projectId} hiddenExpansion={hiddenExpansion} /> : <div role="list" aria-label="Agents" className={sidebarAgentListClass}>{error ? <span className="px-2 text-xs text-muted-foreground">Could not load agents</span> : <SidebarAgentLayout projectId={here ? projectId : undefined} rows={[...shown, ...teammateChats]} keyOf={chat => chat.conversation_key} forkedFromOf={chat => chat.forked_from} teammate={chat => chat.can_write === false} render={chatRow} />}
-    {closedAgents.length > 0 && <button type="button" aria-expanded={showClosed} onClick={() => setShowClosed(value => !value)} className={sidebarAgentDisclosureClass}>
-      <ChevronRight aria-hidden="true" className={`h-3 w-3 transition-transform ${showClosed ? 'rotate-90' : ''}`} />Closed agents ({closedAgents.length})
-    </button>}
-    {showClosed && closedAgents.map(chatRow)}
-    <SidebarHiddenAgents count={hidden.length} expanded={showHidden} onToggle={() => setShowHidden(!showHidden)}>
-      {showHidden && hidden.map(chatRow)}
-    </SidebarHiddenAgents>
-    <OwnTerminalAgents projectId={projectId} connection={connectionId} nested />
-    </div>)}{expanded && <SidebarProjectDashboards projectId={projectId} connection={here ? undefined : connectionId} />}</div>
+  const toLoadedRow = (chat: AgentProfileSideChat, sidebarHidden: boolean, sidebarOrder: number): CrewAgentRow => ({
+    tabId: chat.conversation_key,
+    key: chat.conversation_key,
+    name: chat.name || 'Agent',
+    isDefault: !!chat.is_default_agent,
+    forkedFrom: chat.forked_from,
+    worker: chat.worker,
+    sidebarHidden,
+    sidebarOrder,
+    lastMessageAt: chat.last_message_at,
+    place: chat.chat_location === 'mac' ? 'mac' : undefined,
+    ownerId: chat.can_write === false ? (chat.tab_owner_id || 'teammate') : undefined,
+    owner: chat.can_write === false ? (chat.tab_owner_name || 'Teammate') : undefined,
+    sessionId: chat.session_id,
+    session: sessions.find(item => item.session_id === chat.session_id),
+    provider: chat.provider,
+    remote: !here,
+    onOpen: () => open(chat),
+  })
+  const loaded: SidebarLoadedAgents | undefined = live ? undefined : {
+    agents: [
+      ...shown.map((chat, index) => toLoadedRow(chat, false, index)),
+      ...hidden.map((chat, index) => toLoadedRow(chat, true, shown.length + index)),
+      ...teammateChats.map((chat, index) => toLoadedRow(chat, false, shown.length + hidden.length + index)),
+    ],
+    closed: closedAgents.map((chat, index): CrewClosedAgent => ({
+      key: chat.conversation_key,
+      name: chat.name || 'Agent',
+      forkedFrom: chat.forked_from,
+      worker: chat.worker,
+      sidebarHidden: false,
+      sidebarOrder: index,
+      open: async () => open(chat),
+    })),
+    error,
+    local: here,
+    connectionId,
+  }
+  return <div ref={selectedRef} className={expanded ? 'my-1.5 first:mt-0 last:mb-0' : undefined}>
+    {children(expanded, () => toggle(key, initialOpen), activityLabel, undefined, () => { if (!expanded) toggle(key, initialOpen) })}
+    {expanded && <SidebarCrewAgents projectId={projectId} hiddenExpansion={hiddenExpansion} loaded={loaded} />}
+    {expanded && <SidebarProjectDashboards projectId={projectId} connection={here ? undefined : connectionId} />}
+  </div>
 }
 

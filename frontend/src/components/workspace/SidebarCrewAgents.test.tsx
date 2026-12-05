@@ -2,8 +2,9 @@
 import React, { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { expect, it, vi } from 'vitest'
-import { SidebarAgentLayout, SidebarCrewAgents } from './SidebarCrewAgents'
-const f = vi.hoisted(() => ({ remove: vi.fn(), select: vi.fn(), open: vi.fn(), markUnread: vi.fn(), copy: vi.fn(), fork: vi.fn(), setSidebarHidden: vi.fn(), hidden: new Set<string>(), active: 'a', canHide: false, extra: [] as Record<string, unknown>[], closedExtra: [] as Record<string, unknown>[], groups: {} as Record<string, string>, edit: vi.fn(async (..._args: unknown[]) => {}) }))
+import { SidebarCrewAgents, type SidebarLoadedAgents } from './SidebarCrewAgents'
+import { workConversationAgent, workConversationKey } from '../../utils/workConversationKey'
+const f = vi.hoisted(() => ({ remove: vi.fn(), select: vi.fn(), open: vi.fn(), markUnread: vi.fn(), copy: vi.fn(), fork: vi.fn(), setSidebarHidden: vi.fn(), hidden: new Set<string>(), active: 'a', canHide: false, extra: [] as Record<string, unknown>[], closedExtra: [] as Record<string, unknown>[], groups: {} as Record<string, string>, edit: vi.fn(async (..._args: unknown[]) => {}), team: {} as Record<string, unknown>, teamAgent: undefined as Record<string, unknown> | undefined, watches: { bySession: new Map(), byChatKey: new Map(), byChatId: new Map() } }))
 vi.mock('../chat/AgentCard', async importOriginal => ({
  ...await importOriginal<typeof import('../chat/AgentCard')>(),
  useCrewAgentsStore: () => ({ projectId: 'crew', agents: [
@@ -15,9 +16,10 @@ vi.mock('../chat/AgentCard', async importOriginal => ({
 vi.mock('../../stores/useChatStore', () => ({ useChatStore: (select: (s: unknown) => unknown) => select({ activeTabId: f.active, chatTabs: {b:{sessionId:'second-session'}}, activeSessionsCache: f.hidden.size ? [{session_id:'second-session',last_activity:new Date(Date.now()-41*60_000).toISOString()}] : [], markTabUnread: f.markUnread }) }))
 vi.mock('../../stores/useLLMStore', () => ({ useLLMStore: (select: (s: unknown) => unknown) => select({ providerManifest: [] }) }))
 vi.mock('../../stores/useAuthStore', () => ({ useAuthStore: (select: (s: unknown) => unknown) => select({ user: { id: 'sidebar-owner' } }) }))
-vi.mock('../../products/work/teamApi', () => ({ useTeamTab: () => ({}), teamAgentFor: () => undefined }))
+vi.mock('../../products/work/teamApi', () => ({ useTeamTab: () => f.team, teamAgentFor: () => f.teamAgent, teamAgentForTab: () => f.teamAgent, agentSetupForTab: () => undefined }))
+vi.mock('./SidebarWatchMarks', async importOriginal => ({ ...await importOriginal<typeof import('./SidebarWatchMarks')>(), useProjectActiveWatches: () => f.watches }))
 vi.mock('../../products/work/OwnTerminalAgents', () => ({ OwnTerminalAgents: () => null }))
-vi.mock('../chat/agentMenuState', () => ({ useAgentMenuState: () => null }))
+vi.mock('../chat/agentMenuState', () => ({ useAgentMenuState: (_tab: string, activity?: string) => activity || null }))
 vi.mock('./agentGroups', async importOriginal => ({ ...await importOriginal<typeof import('./agentGroups')>(), useAgentGroups: () => f.groups, useAgentGroupsStore: { getState: () => ({ edit: (_project: string, change: unknown) => f.edit(change) }) } }))
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
 
@@ -52,7 +54,14 @@ it('lets a person put an agent above a group and move the whole group back', asy
   expect(group().textContent).not.toContain('Lead')
   expect(f.edit).not.toHaveBeenCalled()
 
-  await act(async () => root.render(<SidebarAgentLayout projectId="crew" rows={['member', 'lead']} keyOf={value => value} forkedFromOf={() => undefined} teammate={() => false} render={value => <span>{value}</span>} />))
+  await act(async () => root.render(<SidebarCrewAgents projectId="crew" loaded={{
+   local: true,
+   closed: [],
+   agents: [
+    { tabId: 'member', key: 'member', name: 'member', isDefault: false },
+    { tabId: 'lead', key: 'lead', name: 'lead', isDefault: false },
+   ],
+  }} />))
   expect(host.textContent!.indexOf('lead')).toBeLessThan(host.textContent!.indexOf('CLI agents'))
   await act(async () => live())
   await act(async () => drag('dragstart', group().querySelector('[draggable="true"]')!))
@@ -236,26 +245,80 @@ it('shows groups with their agents, forks under their parent without claiming mi
  } finally { vi.useRealTimers(); f.extra = []; f.groups = {}; window.localStorage.clear(); await act(async () => root.unmount()) }
 })
 
-// Switching to another project showed this one's agents flat: a project that is not open keeps its groups and forks.
-it('keeps groups and forks for a project that is not the open one', async () => {
+// #5744: switching to another project renders through the same SidebarCrewAgents list (read-only),
+// keeping groups, fork trees, worker wrenches, active watches, activity states, and last-active time.
+it('keeps groups, forks, worker wrenches, watches and activity states for a project that is not the open one', async () => {
  const host = document.createElement('div'), root = createRoot(host)
+ const onOpen = vi.fn()
  f.groups = { 'k:parent': 'Design', 'k:theirs': 'Design', 'k:gone': 'Empty', 'k:team:k:chat:mate': 'Mates' }
- type R = { key: string; name: string; from?: string; theirs?: boolean }
- const rows: R[] = [{ key: 'k:parent', name: 'Parent' }, { key: 'k:fork', name: 'Parent (fork)', from: 'k:parent' }, { key: 'k:theirs', name: 'Their agent', theirs: true }, { key: 'k:other', name: 'Ungrouped teammate', theirs: true }, { key: 'k:solo', name: 'Solo' }]
+ f.watches = {
+  bySession: new Map(),
+  byChatKey: new Map([['k:parent', { marks: [{ source: 'slack' }], hasError: false, tooltip: 'Waiting on Slack' }]]),
+  byChatId: new Map(),
+ }
+ const loaded: SidebarLoadedAgents = {
+  local: true,
+  closed: [],
+  agents: [
+   { tabId: 'k:parent', key: 'k:parent', name: 'Parent', isDefault: false, sessionId: 'sess-parent', onOpen },
+   { tabId: 'k:fork', key: 'k:fork', name: 'Parent (fork)', isDefault: false, forkedFrom: 'k:parent', worker: true, sessionId: 'sess-fork', onOpen },
+   { tabId: 'k:theirs', key: 'k:theirs', name: 'Their agent', isDefault: false, ownerId: 'ana', owner: 'Ana', onOpen },
+   { tabId: 'k:other', key: 'k:other', name: 'Ungrouped teammate', isDefault: false, ownerId: 'bo', owner: 'Bo', onOpen },
+   { tabId: 'k:solo', key: 'k:solo', name: 'Solo', isDefault: false, sessionId: 'sess-solo', provider: 'claude-code', lastMessageAt: new Date(Date.now() - 5 * 60_000).toISOString(), onOpen },
+  ],
+ }
  try {
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
-  await act(async () => root.render(<SidebarAgentLayout<R> projectId="crew" rows={rows} keyOf={r => r.key} forkedFromOf={r => r.from} teammate={r => !!r.theirs} render={r => <span role="listitem">{r.name}</span>} />))
+  await act(async () => root.render(<SidebarCrewAgents projectId="crew" loaded={loaded} />))
   await act(async () => { vi.advanceTimersByTime(3000) })
   vi.useRealTimers()
-  expect([...host.querySelectorAll('[aria-label="Group Design"] [role="listitem"]')].map(row => row.textContent)).toEqual(['Parent', 'Parent (fork)', 'Their agent'])
+  expect([...host.querySelectorAll('[aria-label="Group Design"] [role="listitem"]')].map(row => row.textContent)).toEqual(['Parent', 'Parent (fork)', 'ATheir agent'])
+  expect([...host.querySelectorAll('[aria-label^="Worker for"]')].map(mark => mark.getAttribute('aria-label'))).toEqual(['Worker for Parent'])
+  expect(host.querySelector('[data-testid="sidebar-watch-marks"]')).not.toBeNull()
   expect(host.textContent).toContain('Solo')
+  expect(host.textContent).toContain('5m')
+  expect(host.querySelector('[aria-label="Claude Code"]')).not.toBeNull()
+  // Read-only when not the open project: no row/group action menus or drag handles, clicking opens the chat.
+  expect(host.querySelector('[aria-label^="More for"]')).toBeNull()
+  expect(host.querySelector('[draggable="true"]')).toBeNull()
+  await act(async () => host.querySelector<HTMLButtonElement>('[data-id="k:solo"]')!.click())
+  expect(onOpen).toHaveBeenCalledOnce()
   // Preserve the group without inventing a reason why its saved entry is missing.
   expect(host.querySelector('[aria-label="Group Empty"]')?.textContent).toContain('Open the project')
   expect(host.textContent).not.toContain('Remove from group')
   expect(host.textContent).not.toContain('Ungrouped teammate')
-  // On the website teammates' agents are not listed at all: their grouped agent is not "no longer shared".
   expect(host.querySelector('[aria-label="Group Mates"]')?.textContent).not.toContain('no longer shared')
- } finally { vi.useRealTimers(); f.groups = {}; window.localStorage.clear(); await act(async () => root.unmount()) }
+
+  // Local and remote loaded rows both show running/waiting marks and offline status text cleanly.
+  for (const local of [true, false]) {
+   await act(async () => root.render(<SidebarCrewAgents projectId="crew" loaded={{ local, closed: [], agents: [{ tabId: 'h', key: 'h', name: 'Helper', isDefault: false, sessionId: 'unopened', remote: !local, activity: 'running' }] }} />))
+   expect(host.querySelector('[aria-label="Working"][data-theme-agent-state="running"]')).not.toBeNull()
+   await act(async () => root.render(<SidebarCrewAgents projectId="crew" loaded={{ local, closed: [], agents: [{ tabId: 'h', key: 'h', name: 'Helper', isDefault: false, sessionId: 'unopened', remote: !local, activity: 'waiting' }] }} />))
+   expect(host.querySelector('[aria-label="Needs you"]')).not.toBeNull()
+   f.teamAgent = { status_label: 'Mac off' }
+   await act(async () => root.render(<SidebarCrewAgents projectId="crew" loaded={{ local, closed: [], agents: [{ tabId: 'h', key: 'h', name: 'Helper', isDefault: false, sessionId: 'unopened', remote: !local }] }} />))
+   expect(host.querySelector('[aria-label="Working"]')).toBeNull()
+   expect(host.textContent).toContain('Mac off')
+   f.teamAgent = undefined
+  }
+
+  // Error state still shows cleanly in the unified list.
+  await act(async () => root.render(<SidebarCrewAgents projectId="crew" loaded={{ local: true, closed: [], agents: [], error: true }} />))
+  expect(host.textContent).toContain('Could not load agents')
+ } finally {
+  vi.useRealTimers()
+  f.groups = {}
+  f.teamAgent = undefined
+  f.watches = { bySession: new Map(), byChatKey: new Map(), byChatId: new Map() }
+  window.localStorage.clear()
+  await act(async () => root.unmount())
+ }
+})
+
+it('keeps the server chat identity when opening a teammate from a different local Crew', () => {
+ const key = 'local-crew:team:server-crew:chat:mac-person-agent'
+ expect(workConversationKey('local-crew', workConversationAgent(key))).toBe(key)
+ expect(workConversationKey('crew', workConversationAgent('crew:chat:ordinary'))).toBe('crew:chat:ordinary')
 })
 
 

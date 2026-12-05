@@ -3,11 +3,14 @@ import { Fragment, useEffect, useRef, useState, type DragEvent, type ReactNode }
 import { ChevronRight, MoreHorizontal, Search, Wrench, X } from 'lucide-react'
 import { AgentActionsMenu, useCrewAgentsStore, type CrewAgentRow, type CrewClosedAgent } from '../chat/AgentCard'
 import { AgentMark, latestTime } from '../chat/AgentIcon'
-import { useAgentMenuState } from '../chat/agentMenuState'
+import { agentTeamShareFromRow } from '../chat/AgentInTeamMark'
+import { useAgentMenuState, type AgentMenuState } from '../chat/agentMenuState'
 import { useChatStore } from '../../stores/useChatStore'
 import { useShallow } from 'zustand/react/shallow'
 import { openAgentTab } from '../../utils/openAgentTab'
-import { teamAgentFor, useTeamTab } from '../../products/work/teamApi'
+import { hasActiveSessionWork } from '../../utils/activitySessions'
+import { runtimeNeedsUserInput } from '../../utils/runtimeActivity'
+import { agentSetupForTab, teamAgentFor, teamAgentForTab, useTeamTab } from '../../products/work/teamApi'
 import { openTeammateAgent } from '../../products/work/openTeammateAgent'
 import { groupNames, useAgentGroups, useAgentGroupsStore } from './agentGroups'
 import { moveSidebarRow, sidebarAgentId, sidebarGroupId, sidebarRowsInOrder, useSidebarAgentOrder } from './sidebarAgentOrder'
@@ -21,8 +24,16 @@ import type { SessionActiveWatches } from '../../utils/slackWaits'
 const closeDrawer = () => window.dispatchEvent(new Event('close-app-sidebar'))
 const openAgent = (tabId: string) => { openAgentTab(tabId); closeDrawer() }
 
-/** Shared by the loaded and live lists so opening an agent never changes the disclosure. */
-export function SidebarHiddenAgents({ count, expanded, onToggle, children }: { count: number; expanded: boolean; onToggle: () => void; children: ReactNode }) {
+/** Pre-loaded rows for a project that is not the currently open one, rendered by the same SidebarCrewAgents list (#5744). */
+export interface SidebarLoadedAgents {
+  agents: CrewAgentRow[]
+  closed: CrewClosedAgent[]
+  error?: boolean
+  local: boolean
+  connectionId?: string
+}
+
+function SidebarHiddenAgents({ count, expanded, onToggle, children }: { count: number; expanded: boolean; onToggle: () => void; children: ReactNode }) {
   if (!count) return null
   return <>
     <button type="button" aria-expanded={expanded} onClick={onToggle} className={sidebarAgentDisclosureClass}>
@@ -57,13 +68,34 @@ function useFolds(projectId: string): [Set<string>, (key: string) => void, (key:
   return [folds, toggle, unfold]
 }
 
+/** One state resolver for both live tabs and loaded rows from other projects (local or remote). */
+function useSidebarAgentState(projectId: string, agent: CrewAgentRow): AgentMenuState {
+  const local = !agent.remote
+  const sessionId = agent.sessionId
+  const resolvedTabId = useChatStore(state => {
+    if (!local) return undefined
+    if (state.chatTabs[agent.tabId]) return agent.tabId
+    if (!sessionId) return undefined
+    return Object.values(state.chatTabs).find(tab => tab.sessionId === sessionId && tab.metadata?.agentProfileProjectId === projectId)?.tabId
+  })
+  const localState = useAgentMenuState(
+    resolvedTabId || (sessionId ? `sidebar:${projectId}:${sessionId}` : agent.tabId),
+    agent.activity || undefined,
+    local && !resolvedTabId && sessionId ? { sessionId } : undefined,
+  )
+  if (local) return localState
+  if (agent.activity === 'waiting' || runtimeNeedsUserInput(agent.session)) return 'waiting'
+  if (agent.activity === 'running' || (agent.session && hasActiveSessionWork(agent.session))) return 'running'
+  return null
+}
+
 /** One dot for a folded group or tree when anything inside works, waits or has a new reply (each member's own mark). */
-function MemberMark({ tabId, activity }: { tabId: string; activity?: 'running' | 'waiting' | null }) {
-  const state = useAgentMenuState(tabId, activity)
+function MemberMark({ projectId, agent }: { projectId: string; agent: CrewAgentRow }) {
+  const state = useSidebarAgentState(projectId, agent)
   return state ? <AgentMark state={state} dot /> : null
 }
-function FoldedMarks({ agents }: { agents: CrewAgentRow[] }) {
-  return <span className="flex shrink-0 [&>*+*]:hidden">{agents.map(agent => <MemberMark key={agent.tabId} tabId={agent.tabId} activity={agent.activity} />)}</span>
+function FoldedMarks({ projectId, agents }: { projectId: string; agents: CrewAgentRow[] }) {
+  return <span className="flex shrink-0 [&>*+*]:hidden">{agents.map(agent => <MemberMark key={agent.tabId} projectId={projectId} agent={agent} />)}</span>
 }
 
 // Fold arrows sit at the right end of the row, like the project heading's, so rows keep the usual left edge and
@@ -73,10 +105,15 @@ const foldArrow = (open: boolean) => <ChevronRight aria-hidden="true" className=
 const menuItem = 'flex w-full items-center gap-2 rounded-md px-2 py-1 text-left text-xs max-md:min-h-10 max-md:text-sm hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
 const nameInput = 'w-full min-w-0 rounded-md border border-primary bg-background px-2 py-1 text-xs max-md:text-base'
 
-/** Personal groups and ungrouped agents share an order; forks stay under their agents. */
-export function SidebarCrewAgents({ projectId, popup = false, reordering = false, onSelect, onClosedOpened, hiddenExpansion }: { projectId: string; popup?: boolean; reordering?: boolean; onSelect?: (tabId: string) => void; onClosedOpened?: () => void; hiddenExpansion?: [boolean, (value: boolean) => void] }) {
-  const crew = useCrewAgentsStore()
-  const activeTabId = useChatStore(state => state.activeTabId)
+/** One agent list for every project in the left menu (open or not): groups, fork trees, marks and disclosures stay identical when switching projects (#5744). */
+export function SidebarCrewAgents({ projectId, popup = false, reordering = false, onSelect, onClosedOpened, hiddenExpansion, loaded }: { projectId: string; popup?: boolean; reordering?: boolean; onSelect?: (tabId: string) => void; onClosedOpened?: () => void; hiddenExpansion?: [boolean, (value: boolean) => void]; loaded?: SidebarLoadedAgents }) {
+  const crew = useCrewAgentsStore(state => state)
+  const editable = !loaded
+  const local = loaded ? loaded.local : true
+  const connectionId = loaded?.connectionId
+  const rawAgents = loaded ? loaded.agents : (crew.projectId === projectId ? crew.agents : [])
+  const closedSource = loaded ? loaded.closed : (crew.projectId === projectId ? (crew.closed || []) : [])
+  const activeTabId = useChatStore(state => editable ? state.activeTabId : null)
   const localHiddenExpansion = useState(false)
   const [showHidden, setShowHidden] = hiddenExpansion ?? localHiddenExpansion
   const [showClosed, setShowClosed] = useState(false)
@@ -84,9 +121,10 @@ export function SidebarCrewAgents({ projectId, popup = false, reordering = false
   const [draggingGroup, setDraggingGroup] = useState<string | null>(null)
   const [dropOn, setDropOn] = useState('')
   // Read the groups again when an agent is added or removed: a new agent may already be in a group.
-  const roster = crew.projectId === projectId ? crew.agents.map(agent => agent.tabId).join(' ') : ''
-  const groups = useAgentGroups(projectId, roster)
-  const { order, save: saveOrder } = useSidebarAgentOrder(projectId)
+  const groupScope = local ? projectId : undefined
+  const roster = rawAgents.map(agent => agent.tabId).join(' ')
+  const groups = useAgentGroups(groupScope, roster)
+  const { order, save: saveOrder } = useSidebarAgentOrder(groupScope)
   const [folds, toggleFold, unfold] = useFolds(projectId)
   // An inline name box: a new group for an agent, or a rename; error is the server's refusal.
   const [naming, setNaming] = useState<{ kind: 'new' | 'rename'; key?: string; group?: string; draft: string; error: string } | null>(null)
@@ -95,32 +133,51 @@ export function SidebarCrewAgents({ projectId, popup = false, reordering = false
   const [failed, setFailed] = useState('')
   const [forkFailed, setForkFailed] = useState<{ message: string; retry: () => void } | null>(null)
   // The Team tab's one server reading: each agent's availability and every person, by account, with their name.
-  const team = useTeamTab(projectId).view
+  const teamState = useTeamTab(projectId, connectionId)
+  const team = teamState?.view
   // Active Slack/Gmail/Google/GitHub watches per chat tab (#5723): one project-level read.
-  const activeWatches = useProjectActiveWatches(projectId)
+  const activeWatches = useProjectActiveWatches(local ? projectId : '')
   // Select only teammate conversation keys so composer draft edits on chatTabs never re-render the sidebar.
   const tabSessions = useChatStore(useShallow(state => {
     const sessions: Record<string, string | undefined> = {}
-    for (const agent of crew.agents) {
+    if (!editable) return sessions
+    for (const agent of rawAgents) {
       if (!agent.ownerId) sessions[agent.tabId] = state.chatTabs[agent.tabId]?.sessionId || undefined
     }
     return sessions
   }))
   const teammateKeys = useChatStore(useShallow(state => {
     const keys: Record<string, string | undefined> = {}
-    for (const agent of crew.agents) {
+    if (!editable) return keys
+    for (const agent of rawAgents) {
       if (agent.ownerId) keys[agent.tabId] = state.chatTabs[agent.tabId]?.metadata?.agentProfileConversationKey
     }
     return keys
   }))
   // The roster can be incomplete. An absent row does not tell us that sharing
   // changed; keep the saved group so the row can reappear with the next list.
-  if (crew.projectId !== projectId || !crew.agents.length) return <OwnTerminalAgents projectId={projectId} />
-  const ownAgents = crew.agents.filter(agent => !agent.ownerId)
+  if (editable && (crew.projectId !== projectId || !crew.agents.length)) return <OwnTerminalAgents projectId={projectId} />
+  const teamRowFor = (agent: CrewAgentRow) => {
+    const key = (agent.ownerId ? teammateKeys[agent.tabId] : undefined) || agent.key || ''
+    if (agent.ownerId) return teamAgentFor(team?.agents, key)
+    return !editable && teamState ? teamAgentForTab(teamState, key, agent.isDefault, true) : undefined
+  }
+  const agents = editable ? rawAgents : rawAgents.map(agent => {
+    const teamRow = teamRowFor(agent)
+    const share = !agent.ownerId ? agentTeamShareFromRow(teamRow) : undefined
+    const setup = teamState ? agentSetupForTab(teamState, agent.key || '', agent.isDefault, !agent.ownerId) : undefined
+    const teamActivity = teamRow?.activity === 'running' || teamRow?.activity === 'waiting' ? teamRow.activity : undefined
+    const activity = agent.activity ?? teamActivity
+    const inTeam = agent.inTeam !== undefined || agent.teamShare !== undefined ? agent.inTeam : (share ? true : undefined)
+    const teamShare = agent.teamShare ?? share
+    const info = agent.info ?? (setup ? { name: agent.name, setup } : undefined)
+    return { ...agent, activity, inTeam, teamShare, info }
+  })
+  const ownAgents = agents.filter(agent => !agent.ownerId)
   // A teammate's agent with no tab open here still shows in its group, as in a project that is not open:
   // switching projects closes its tab, and it used to vanish into Closed agents.
-  const ownClosed = crew.closed.filter(agent => !agent.owner)
-  const theirClosed = crew.closed.filter(agent => agent.owner)
+  const ownClosed = closedSource.filter(agent => !agent.owner)
+  const theirClosed = closedSource.filter(agent => agent.owner)
   const shown = ownAgents.filter(agent => !agent.sidebarHidden)
   // Keep the server order even when opening a hidden agent replaces its closed row with a live one.
   const hidden = [...ownAgents, ...ownClosed].filter(agent => agent.sidebarHidden)
@@ -219,7 +276,10 @@ export function SidebarCrewAgents({ projectId, popup = false, reordering = false
         onClick={() => { void agent.actions?.setWorker?.(!agent.worker); done() }}><Wrench aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />{agent.worker ? 'Stop being a worker' : `Make worker for ${parent.name}`}</button>}
     </div>
   }
-  const teammates = crew.agents.filter(agent => agent.ownerId && agent.key)
+  const teammates = agents.filter(agent => agent.ownerId && agent.key)
+  const byAnyKey = new Map(agents.filter(agent => agent.key).map(agent => [agent.key!, agent]))
+  const workerFor = (agent: { worker?: boolean; forkedFrom?: string }) =>
+    agent.worker ? (agent.forkedFrom && (byKey.get(agent.forkedFrom)?.name || byAnyKey.get(agent.forkedFrom)?.name)) || 'its parent chat' : undefined
   const names = groupNames(groups)
   const groupOf = (agent: CrewAgentRow) => agent.key ? groups[agent.key] : undefined
   const grouped = new Set(Object.keys(groups))
@@ -242,10 +302,10 @@ export function SidebarCrewAgents({ projectId, popup = false, reordering = false
     reorderTop(id, topIds[index + (direction === -1 ? -1 : 2)] ?? null)
   }
 
-  const status = (agent: CrewAgentRow) => agent.ownerId ? teamAgentFor(team?.agents, teammateKeys[agent.tabId])?.status_label || '' : ''
+  const status = (agent: CrewAgentRow) => teamRowFor(agent)?.status_label || ''
   const pairJoinFor = (agent: CrewAgentRow): 'live' | 'offline' | undefined => {
     if (!agent.ownerId) return undefined
-    const row = teamAgentFor(team?.agents, teammateKeys[agent.tabId])
+    const row = teamAgentFor(team?.agents, teammateKeys[agent.tabId] || agent.key)
     if (!row?.can_pair_write) return undefined
     const reach = team?.reachable?.find(item => item.agent_id === row.id)
     return reach?.online === false ? 'offline' : 'live'
@@ -280,8 +340,8 @@ export function SidebarCrewAgents({ projectId, popup = false, reordering = false
     } } }
   }
   const watchesFor = (agent: CrewAgentRow): SessionActiveWatches | undefined => {
-    if (agent.ownerId) return undefined
-    const sid = tabSessions[agent.tabId]
+    if (agent.ownerId || !local) return undefined
+    const sid = tabSessions[agent.tabId] || agent.sessionId
     if (sid && activeWatches.bySession.has(sid)) return activeWatches.bySession.get(sid)
     if (agent.key && activeWatches.byChatKey.has(agent.key)) return activeWatches.byChatKey.get(agent.key)
     const chatId = agent.key?.includes(':chat:') ? agent.key.slice(agent.key.lastIndexOf(':chat:') + 6) : undefined
@@ -289,18 +349,18 @@ export function SidebarCrewAgents({ projectId, popup = false, reordering = false
     return undefined
   }
   const row = (agent: CrewAgentRow, isRoot: boolean) => {
-    const nestTargets = !agent.ownerId && !agent.isDefault && agent.key && agent.actions?.forkParent
+    const nestTargets = editable && !agent.ownerId && !agent.isDefault && agent.key && agent.actions?.forkParent
       ? shown.filter(candidate => canNestUnder(agent.key!, candidate).ok)
       : undefined
-    return <AgentRow key={agent.tabId} projectId={projectId} agent={dropTarget(agent)} workerFor={agent.worker ? (agent.forkedFrom && byKey.get(agent.forkedFrom)?.name) || 'its parent chat' : undefined} status={status(agent)} pairJoin={pairJoinFor(agent)} watches={watchesFor(agent)} active={agent.tabId === activeTabId}
-      dragging={dragging} onDrag={key => { setDragging(key); setDropOn('') }} popup={popup} reordering={reordering}
+    return <AgentRow key={agent.tabId} projectId={projectId} editable={editable} agent={editable ? dropTarget(agent) : agent} workerFor={workerFor(agent)} status={status(agent)} pairJoin={pairJoinFor(agent)} watches={watchesFor(agent)} active={editable && agent.tabId === activeTabId}
+      dragging={editable ? dragging : null} onDrag={key => { setDragging(key); setDropOn('') }} popup={popup} reordering={editable && reordering}
       person={agent.ownerId ? (agent.owner || 'Teammate') : undefined}
-      groupMenu={isRoot ? moveMenu(agent) : forkMenu(agent)}
-      canNest={agent.key ? fromKey => canNestUnder(fromKey, agent) : undefined}
-      onNest={agent.key ? fromKey => { const source = byKey.get(fromKey); if (source) void nestUnder(source, agent) } : undefined}
+      groupMenu={editable ? (isRoot ? moveMenu(agent) : forkMenu(agent)) : undefined}
+      canNest={editable && agent.key ? fromKey => canNestUnder(fromKey, agent) : undefined}
+      onNest={editable && agent.key ? fromKey => { const source = byKey.get(fromKey); if (source) void nestUnder(source, agent) } : undefined}
       nestTargets={nestTargets}
-      onNestUnder={target => { void nestUnder(agent, target) }}
-      onSelect={agent.ownerId && agent.key ? () => { openTeammateAgent(projectId, agent.key!, agent.ownerId); closeDrawer() } : onSelect || openAgent} />
+      onNestUnder={editable ? target => { void nestUnder(agent, target) } : undefined}
+      onSelect={agent.onOpen ? () => agent.onOpen?.() : agent.ownerId && agent.key ? () => { openTeammateAgent(projectId, agent.key!, agent.ownerId); closeDrawer() } : onSelect || openAgent} />
   }
   // An agent and the forks under it; the arrow folds its forks (with a count and a dot while folded).
   const tree = (agent: CrewAgentRow, depth = 0): ReactNode => {
@@ -310,7 +370,7 @@ export function SidebarCrewAgents({ projectId, popup = false, reordering = false
     return <div key={agent.tabId} role="group" aria-label={children.length ? `${agent.name} and its forks` : undefined}>
       <div className="flex min-w-0 items-center">
         <div className="min-w-0 flex-1">{row(agent, depth === 0)}</div>
-        {folded && children.length > 0 && <span className="flex shrink-0 items-center gap-1 text-[11px] text-muted-foreground">{below(agent).length} fork{below(agent).length > 1 ? 's' : ''}<FoldedMarks agents={below(agent)} /></span>}
+        {folded && children.length > 0 && <span className="flex shrink-0 items-center gap-1 text-[11px] text-muted-foreground">{below(agent).length} fork{below(agent).length > 1 ? 's' : ''}<FoldedMarks projectId={projectId} agents={below(agent)} /></span>}
         {children.length > 0 && <button type="button" aria-label={`${folded ? 'Show' : 'Hide'} forks of ${agent.name}`} aria-expanded={!folded} onClick={() => toggleFold(foldKey)} className={chevronCell}>{foldArrow(!folded)}</button>}
       </div>
       {!folded && children.length > 0 && <div className="ml-2 border-l border-border pl-1">{children.map(child => tree(child, depth + 1))}</div>}
@@ -364,8 +424,8 @@ export function SidebarCrewAgents({ projectId, popup = false, reordering = false
     const renaming = naming?.kind === 'rename' && naming.group === name
     const addable = teammates.filter(agent => groupOf(agent) !== name)
     return <div key={name} role="group" aria-label={`Group ${name}`}>
-      {renaming ? nameBox(`New name for ${name}`, draft => edit({ op: 'rename', group: name, name: draft }))
-        : <div draggable onDragStart={event => {
+      {editable && renaming ? nameBox(`New name for ${name}`, draft => edit({ op: 'rename', group: name, name: draft }))
+        : editable ? <div draggable onDragStart={event => {
           event.dataTransfer.setData('text/plain', name); event.dataTransfer.effectAllowed = 'move'
           setDragging(null); setDraggingGroup(name); setDropOn(''); setGroupMenu('')
         }} onDragEnd={() => { setDraggingGroup(null); setDropOn('') }}
@@ -375,7 +435,7 @@ export function SidebarCrewAgents({ projectId, popup = false, reordering = false
             <span className="min-w-0 truncate">{name}</span>
             <span className="shrink-0 font-normal tracking-normal">{count}</span>
             <span className="flex-1" />
-            {folded && <FoldedMarks agents={inside} />}
+            {folded && <FoldedMarks projectId={projectId} agents={inside} />}
             {foldArrow(!folded)}
           </button>
           <button type="button" aria-label={`More for group ${name}`} aria-expanded={groupMenu === name} onClick={() => setGroupMenu(current => current === name ? '' : name)}
@@ -390,12 +450,19 @@ export function SidebarCrewAgents({ projectId, popup = false, reordering = false
             <button type="button" role="menuitem" className={`${menuItem} text-destructive`} onClick={() => { void edit({ op: 'ungroup', group: name }); setGroupMenu('') }}>Ungroup</button>
           </div>}
           {picking === name && <TeammateAgentPicker group={name} agents={addable} onPick={agent => { void edit({ op: 'move', key: agent.key, group: name }); setPicking('') }} onClose={() => setPicking('')} />}
-        </div>}
+        </div>
+        : <button type="button" aria-expanded={!folded} onClick={() => toggleFold(foldKey)} className={sidebarGroupHeaderClass}>
+          <span className="min-w-0 truncate">{name}</span>
+          <span className="shrink-0 font-normal tracking-normal">{count}</span>
+          <span className="flex-1" />
+          {folded && <FoldedMarks projectId={projectId} agents={inside} />}
+          {foldArrow(!folded)}
+        </button>}
       {!folded && <div role="list" aria-label={name} className="pl-3">
         {members.map(agent => tree(agent))}
         {theirs.map(agent => <div key={agent.tabId}>{row(agent, true)}</div>)}
         {theirsClosed.map(closedRow)}
-        {!count && <p className="px-2 py-1 text-[11px] text-muted-foreground">Drag an agent here.</p>}
+        {!count && <p className="px-2 py-1 text-[11px] text-muted-foreground">{editable ? 'Drag an agent here.' : 'Open the project to add agents here.'}</p>}
       </div>}
     </div>
   }
@@ -405,15 +472,17 @@ export function SidebarCrewAgents({ projectId, popup = false, reordering = false
   // Active Chat together sessions stay visible in the sidebar so teammates spot joinable pair chats immediately (#4952).
   const ungroupedPairTeammates = teammates.filter(agent => !groupOf(agent) && Boolean(pairJoinFor(agent)))
   return <div role="list" aria-label="Agents" className={popup ? 'space-y-0.5 pb-1' : sidebarAgentListClass}>
-    {naming?.kind === 'new' && nameBox('New group name', draft => edit({ op: 'new', key: naming.key, name: draft }))}
-    {top.map(({ id, value }) => <Fragment key={id}>{between(id)}{typeof value === 'string' ? groupBlock(value) : tree(value)}</Fragment>)}
-    {between(null)}
-    {draggedGrouped && <div className={`mx-1 my-1 rounded-md border border-dashed px-2 py-2 text-center text-[11px] text-muted-foreground ${dropOn === 'out' ? 'border-primary bg-primary/10' : 'border-border'}`}
+    {editable && naming?.kind === 'new' && nameBox('New group name', draft => edit({ op: 'new', key: naming.key, name: draft }))}
+    {loaded?.error ? <span className="px-2 text-xs text-muted-foreground">Could not load agents</span> : <>
+      {top.map(({ id, value }) => <Fragment key={id}>{editable && between(id)}{typeof value === 'string' ? groupBlock(value) : tree(value)}</Fragment>)}
+      {editable && between(null)}
+    </>}
+    {editable && draggedGrouped && <div className={`mx-1 my-1 rounded-md border border-dashed px-2 py-2 text-center text-[11px] text-muted-foreground ${dropOn === 'out' ? 'border-primary bg-primary/10' : 'border-border'}`}
       {...dropZone('out', key => { void edit({ op: 'move', key, group: '' }) })}>Drop here to take it out of the group</div>}
-    {draggedParent && <div className={`mx-1 my-1 rounded-md border border-dashed px-2 py-2 text-center text-[11px] text-muted-foreground ${dropOn === 'fork-out' ? 'border-primary bg-primary/10' : 'border-border'}`}
+    {editable && draggedParent && <div className={`mx-1 my-1 rounded-md border border-dashed px-2 py-2 text-center text-[11px] text-muted-foreground ${dropOn === 'fork-out' ? 'border-primary bg-primary/10' : 'border-border'}`}
       {...dropZone('fork-out', key => { void dropOut(key, () => undefined) })}>Drop here to move it out of {draggedParent.name}</div>}
-    {failed && !naming && <p role="alert" className="px-2 py-1 text-[11px] text-destructive">{failed}</p>}
-    {forkFailed && <p role="alert" className="px-2 py-1 text-[11px] text-destructive">{forkFailed.message}{' '}
+    {editable && failed && !naming && <p role="alert" className="px-2 py-1 text-[11px] text-destructive">{failed}</p>}
+    {editable && forkFailed && <p role="alert" className="px-2 py-1 text-[11px] text-destructive">{forkFailed.message}{' '}
       <button type="button" className="font-medium underline" onClick={forkFailed.retry}>Try again</button></p>}
     {ungroupedPairTeammates.length > 0 && <div aria-label="Pairing" className="mt-1 space-y-0.5">
       <p className="px-2 pt-1 text-[10px] font-medium uppercase tracking-wide text-emerald-700 dark:text-emerald-400">Pairing</p>
@@ -428,12 +497,12 @@ export function SidebarCrewAgents({ projectId, popup = false, reordering = false
     <SidebarHiddenAgents count={hidden.length} expanded={showHidden} onToggle={() => setShowHidden(!showHidden)}>
       {showHidden && hidden.map(agent => 'tabId' in agent ? row(agent, false) : closedRow(agent))}
     </SidebarHiddenAgents>
-    <OwnTerminalAgents projectId={projectId} nested />
+    <OwnTerminalAgents projectId={projectId} connection={connectionId} nested />
   </div>
 
   function closedRow(agent: CrewClosedAgent) {
     return <div key={agent.key} {...agentRowThemeProps(null, false)} className="group relative rounded-md">
-      <AgentRowLine agentId={agent.key} projectId={projectId} name={agent.name} title={agent.purpose} person={agent.owner} inTeam={agent.owner ? undefined : { on: agent.inTeam, share: agent.teamShare }} state={null} onClick={() => { void agent.open(); closeDrawer(); onClosedOpened?.() }} />
+      <AgentRowLine agentId={agent.key} projectId={projectId} name={agent.name} title={agent.purpose} workerFor={workerFor(agent)} person={agent.owner} inTeam={agent.owner ? undefined : { on: agent.inTeam, share: agent.teamShare }} state={null} onClick={() => { void agent.open(); closeDrawer(); onClosedOpened?.() }} />
     </div>
   }
 }
@@ -450,21 +519,24 @@ function rowDropMode(clientY: number, rect: { top: number; height: number }, can
   return canReorder ? 'before' : null
 }
 
-function AgentRow({ projectId, agent, workerFor, status, pairJoin, watches, active, dragging, onDrag, popup, reordering, onSelect, person, groupMenu, canNest, onNest, nestTargets, onNestUnder }: { projectId: string; popup: boolean; reordering: boolean; onSelect: (tabId: string) => void; agent: CrewAgentRow; workerFor?: string; status: string; pairJoin?: 'live' | 'offline'; watches?: SessionActiveWatches; active: boolean; dragging: string | null; onDrag: (key: string | null) => void; person?: string; groupMenu?: (done: () => void) => ReactNode; canNest?: (fromKey: string) => NestCheck; onNest?: (fromKey: string) => void; nestTargets?: CrewAgentRow[]; onNestUnder?: (target: CrewAgentRow) => void }) {
-  const state = useAgentMenuState(agent.tabId, agent.activity)
+function AgentRow({ projectId, editable, agent, workerFor, status, pairJoin, watches, active, dragging, onDrag, popup, reordering, onSelect, person, groupMenu, canNest, onNest, nestTargets, onNestUnder }: { projectId: string; editable: boolean; popup: boolean; reordering: boolean; onSelect: (tabId: string) => void; agent: CrewAgentRow; workerFor?: string; status: string; pairJoin?: 'live' | 'offline'; watches?: SessionActiveWatches; active: boolean; dragging: string | null; onDrag: (key: string | null) => void; person?: string; groupMenu?: (done: () => void) => ReactNode; canNest?: (fromKey: string) => NestCheck; onNest?: (fromKey: string) => void; nestTargets?: CrewAgentRow[]; onNestUnder?: (target: CrewAgentRow) => void }) {
+  const state = useSidebarAgentState(projectId, agent)
   // An idle row shows when it was last active, from the active-session list the app already holds (nothing new is read).
-  const lastActivity = useChatStore(store => {
+  const tabLastActivity = useChatStore(store => {
     const sessionId = store.chatTabs[agent.tabId]?.sessionId
     return sessionId ? store.activeSessionsCache.find(session => session.session_id === sessionId)?.last_activity : undefined
   })
+  const lastActivity = tabLastActivity || agent.session?.last_activity
+  const shownStatus = state ? '' : status
   // After a restart no session is live yet: the saved last message keeps the time (#3406).
-  const lastAt = !state && !agent.asking && !status ? latestTime(lastActivity, agent.lastMessageAt) : undefined
+  const lastAt = !state && !agent.asking && !shownStatus ? latestTime(lastActivity, agent.lastMessageAt) : undefined
   // The program the chat runs now, as the agent card shows it.
-  const provider = useChatStore(store => { const meta = store.chatTabs[agent.tabId]?.metadata; return meta?.agentProfileEngine || meta?.agentProfileChatProvider })
+  const tabProvider = useChatStore(store => { const meta = store.chatTabs[agent.tabId]?.metadata; return meta?.agentProfileEngine || meta?.agentProfileChatProvider })
+  const provider = tabProvider || agent.provider
   const markUnread = useChatStore(store => store.markTabUnread)
   // Only your own quiet or failed agent can go back on the to-read list; working, needs-you and unread rows already
   // show a mark, and a teammate's agent is not on your to-read list.
-  const canMarkUnread = !agent.ownerId && (state === null || state === 'failed')
+  const canMarkUnread = editable && !agent.ownerId && (state === null || state === 'failed')
   const [menu, setMenu] = useState(false)
   const [pickingParent, setPickingParent] = useState(false)
   const [dropState, setDropState] = useState<{ mode: RowDropMode; reason?: string }>({ mode: null })
@@ -475,15 +547,15 @@ function AgentRow({ projectId, agent, workerFor, status, pairJoin, watches, acti
     document.addEventListener('mousedown', close)
     return () => document.removeEventListener('mousedown', close)
   }, [menu])
-  const actions = agent.actions
+  const actions = editable ? agent.actions : undefined
   // A teammate's grouped agent drags by its key too, so it can leave or change groups (#3288).
-  const dragKey = actions?.orderKey || (person ? agent.key : undefined)
+  const dragKey = editable ? (actions?.orderKey || (person ? agent.key : undefined)) : undefined
   // The default agent has agent.key without orderKey, so other chats can still drop onto it to nest under it (#4152).
   const targetKey = agent.key || dragKey
   const nestCheck = dragging && targetKey && dragging !== targetKey && canNest ? canNest(dragging) : { ok: false }
-  const canDrop = Boolean(dragging && targetKey && dragging !== targetKey && (actions?.dropHere || nestCheck.ok || nestCheck.reason))
-  const hasNestMenu = Boolean(nestTargets?.length && onNestUnder)
-  const hasActions = canMarkUnread || Boolean(groupMenu) || hasNestMenu || Boolean(agent.info?.onRemove) || Boolean(actions && (actions.fork || actions.forkToProject || actions.rename || actions.moveUp || actions.moveDown || actions.setSidebarHidden))
+  const canDrop = Boolean(editable && dragging && targetKey && dragging !== targetKey && (actions?.dropHere || nestCheck.ok || nestCheck.reason))
+  const hasNestMenu = Boolean(editable && nestTargets?.length && onNestUnder)
+  const hasActions = editable && (canMarkUnread || Boolean(groupMenu) || hasNestMenu || Boolean(agent.info?.onRemove) || Boolean(actions && (actions.fork || actions.forkToProject || actions.rename || actions.moveUp || actions.moveDown || actions.setSidebarHidden)))
   const dropClass = !dragging || dragging === targetKey || !dropState.mode ? ''
     : dropState.mode === 'before' ? 'border-t-2 border-primary bg-primary/10'
     : dropState.mode === 'nest' ? 'ring-1 ring-primary bg-primary/10'
@@ -509,8 +581,8 @@ function AgentRow({ projectId, agent, workerFor, status, pairJoin, watches, acti
       }
       onDrag(null)
     } : undefined}>
-      <AgentRowLine agentId={agent.key || agent.tabId} projectId={projectId} name={agent.name} workerFor={workerFor} person={person} inTeam={agent.ownerId ? undefined : { on: agent.inTeam, share: agent.teamShare }} setup={agent.info?.setup && { ...agent.info.setup, reach: '' }}
-        place={agent.place} status={status} pairJoin={pairJoin} watches={watches} lastAt={lastAt} provider={provider} state={state} asking={agent.asking} active={active} grip={reordering && !!agent.actions?.orderKey} onClick={() => onSelect(agent.tabId)} />
+      <AgentRowLine agentId={agent.key || agent.sessionId || agent.tabId} projectId={projectId} name={agent.name} workerFor={workerFor} person={person} inTeam={agent.ownerId ? undefined : { on: agent.inTeam, share: agent.teamShare }} setup={agent.info?.setup && { ...agent.info.setup, reach: '' }}
+        place={agent.place} status={shownStatus} pairJoin={pairJoin} watches={watches} lastAt={lastAt} provider={provider} state={state} asking={agent.asking} active={active} grip={reordering && !!agent.actions?.orderKey} onClick={() => onSelect(agent.tabId)} />
     {dragging && dragging !== targetKey && (dropState.mode === 'nest' || dropState.mode === 'refuse') && <span
       className={`pointer-events-none absolute right-1.5 top-1/2 -translate-y-1/2 rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${dropState.mode === 'nest' ? 'bg-primary text-primary-foreground' : 'bg-destructive text-destructive-foreground'}`}>
       {dropState.mode === 'nest' ? 'Make sub-chat' : (dropState.reason || 'Can’t drop')}
@@ -587,70 +659,4 @@ function TeammateAgentPicker({ group, agents, onPick, onClose }: { group: string
     </div>
     <p className="border-t border-border px-2 py-1 text-[10px] text-muted-foreground">Only adds it to your menu; its sharing doesn’t change.</p>
   </div>
-}
-
-/** A project's agents when it is not the open one: the same groups and fork tree as the live list, without the
- * editing (that happens once it is open), so switching projects does not reshape the menu (#3288). */
-export function SidebarAgentLayout<T>({ projectId, rows: all, keyOf, forkedFromOf, teammate, render }: { projectId?: string; rows: T[]; keyOf: (row: T) => string; forkedFromOf: (row: T) => string | undefined; teammate: (row: T) => boolean; render: (row: T) => ReactNode }) {
-  const groups = useAgentGroups(projectId)
-  const { order } = useSidebarAgentOrder(projectId)
-  const [folds, toggleFold] = useFolds(projectId || '')
-  // A teammate's agent shows only in one of your groups, as in the live list.
-  const rows = all.filter(row => !teammate(row) || groups[keyOf(row)])
-  const byKey = new Map(rows.map(row => [keyOf(row), row]))
-  // A fork hangs under its parent when the parent is listed; a chain that never ends at a root stays flat.
-  const parentOf = (row: T) => {
-    const first = forkedFromOf(row)
-    if (!first || first === keyOf(row) || !byKey.has(first)) return undefined
-    const seen = new Set([keyOf(row)])
-    for (let up: string | undefined = first; up;) {
-      if (seen.has(up)) return undefined
-      seen.add(up)
-      const next = byKey.get(up)
-      up = next ? forkedFromOf(next) : undefined
-    }
-    return first
-  }
-  const forks = new Map<string, T[]>()
-  const roots: T[] = []
-  for (const row of rows) {
-    const parent = parentOf(row)
-    if (parent) forks.set(parent, [...(forks.get(parent) || []), row]); else roots.push(row)
-  }
-  const below = (row: T): T[] => (forks.get(keyOf(row)) || []).flatMap(child => [child, ...below(child)])
-  const tree = (row: T): ReactNode => {
-    const children = forks.get(keyOf(row)) || []
-    const foldKey = `agent:${keyOf(row)}`
-    const folded = folds.has(foldKey)
-    return <div key={keyOf(row)}>
-      <div className="flex min-w-0 items-center">
-        <div className="min-w-0 flex-1">{render(row)}</div>
-        {folded && children.length > 0 && <span className="shrink-0 text-[11px] text-muted-foreground">{below(row).length} fork{below(row).length > 1 ? 's' : ''}</span>}
-        {children.length > 0 && <button type="button" aria-label={`${folded ? 'Show' : 'Hide'} forks`} aria-expanded={!folded} onClick={() => toggleFold(foldKey)} className={chevronCell}>{foldArrow(!folded)}</button>}
-      </div>
-      {!folded && children.length > 0 && <div className="ml-2 border-l border-border pl-1">{children.map(tree)}</div>}
-    </div>
-  }
-  const groupOf = (row: T) => groups[keyOf(row)]
-  const names = groupNames(groups)
-  return <>
-    {sidebarRowsInOrder<{ kind: 'group'; name: string } | { kind: 'agent'; row: T }>([
-      ...names.map(name => ({ id: sidebarGroupId(name), value: { kind: 'group' as const, name } })),
-      ...roots.filter(row => !groupOf(row)).map(row => ({ id: sidebarAgentId(keyOf(row)), value: { kind: 'agent' as const, row } })),
-    ], names.length ? order : []).map(({ value }) => {
-      if (value.kind === 'agent') return tree(value.row)
-      const { name } = value
-      const members = roots.filter(row => groupOf(row) === name)
-      const folded = folds.has(`group:${name}`)
-      return <div key={name} role="group" aria-label={`Group ${name}`}>
-        <button type="button" aria-expanded={!folded} onClick={() => toggleFold(`group:${name}`)} className={sidebarGroupHeaderClass}>
-          <span className="min-w-0 truncate">{name}</span><span className="shrink-0 font-normal tracking-normal">{members.length}</span>
-          <span className="flex-1" />{foldArrow(!folded)}
-        </button>
-        {!folded && <div className="pl-3">{members.map(tree)}
-          {!members.length && <p className="px-2 py-1 text-[11px] text-muted-foreground">Open the project to add agents here.</p>}
-        </div>}
-      </div>
-    })}
-  </>
 }
