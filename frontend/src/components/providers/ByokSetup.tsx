@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { ArrowLeft, CheckCircle2, CircleAlert, ExternalLink, KeyRound, Loader2, X } from 'lucide-react'
 import ByokModelBrowser from './ByokModelBrowser'
 import { llmConfigService, providerApiErrorText, type ByokCheck, type ProviderConnection } from '../../services/llm-config-api'
-import { BYOK_SERVICES, type ByokService } from '../../utils/byok'
+import { BYOK_SERVICES, initialByokPicks, type ByokService } from '../../utils/byok'
 
 type Step = 'service' | 'key' | 'models'
 
@@ -116,7 +116,7 @@ export default function ByokSetup({ onSaved, onCancel, disabled = false, initial
       {step === 'models' && service && (
         <div className="space-y-3">
           <ByokModelBrowser request={keyRequest} service={service.id} value={picks} onChange={setPicks} manualIds={service.needs === 'base_url'}
-            onLoaded={(_, defaultModel) => setPicks(current => current.length > 0 || !defaultModel ? current : [defaultModel])} />
+            onLoaded={(list, defaultModel) => setPicks(current => current.length > 0 ? current : initialByokPicks(service.id, list, defaultModel))} />
           <div className="flex flex-wrap items-center gap-2">
             <button type="button" disabled={picks.length === 0 || busy || disabled} className={primary} onClick={() => void save()}>{busy && <Loader2 className="h-4 w-4 animate-spin" />}Save key and {picks.length === 1 ? '1 model' : `${picks.length} models`}</button>
             <button type="button" className={secondary} onClick={onCancel}>Cancel</button>

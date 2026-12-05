@@ -67,3 +67,47 @@ func TestByokOpenRouterKeyReachesPiOnlyAndFreeFlagsReachThePicker(t *testing.T) 
 		t.Fatalf("default model = %q", got)
 	}
 }
+
+func TestByokOpenRouterFreeRouterPricingParsingAndPaidRecommended(t *testing.T) {
+	catalog := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"data":[
+			{"id":"vendor/missing-price","name":"Missing Price","context_length":128000,"pricing":{"prompt":"","completion":""},"supported_parameters":["tools"]},
+			{"id":"vendor/paid-agent","name":"Paid Agent","context_length":200000,"pricing":{"prompt":"0.000001","completion":"0.000002"},"supported_parameters":["tools"]},
+			{"id":"openrouter/free","name":"Free Models Router","context_length":200000,"pricing":{"prompt":"0","completion":"0"},"supported_parameters":["tools"]}]}`))
+	}))
+	defer catalog.Close()
+	saved := openRouterModelsAPIURL
+	openRouterModelsAPIURL = catalog.URL
+	defer func() { openRouterModelsAPIURL = saved }()
+	byokCatalogCache.Lock()
+	delete(byokCatalogCache.models, "openrouter")
+	byokCatalogCache.Unlock()
+
+	models, err := listByokModels(context.Background(), byokServices["openrouter"], "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	byID := map[string]byokModel{}
+	for _, model := range models {
+		byID[model.ModelID] = model
+	}
+	if missing := byID["openrouter/vendor/missing-price"]; missing.IsFree {
+		t.Fatalf("missing/unparseable pricing must not be marked free: %+v", missing)
+	}
+	if paid := byID["openrouter/vendor/paid-agent"]; paid.IsFree || !paid.Recommended {
+		t.Fatalf("paid tool-capable model should be recommended when browsing paid models: %+v", paid)
+	}
+	router := byID["openrouter/openrouter/free"]
+	if !router.IsFree || !router.Recommended {
+		t.Fatalf("openrouter/free router with tools should be free and recommended: %+v", router)
+	}
+	if models[0].ModelID != router.ModelID {
+		t.Fatalf("free recommended router should sort ahead of paid models, got %q", models[0].ModelID)
+	}
+	if got := defaultByokModel(byokServices["openrouter"], models); got != router.ModelID {
+		t.Fatalf("default model = %q, want %q", got, router.ModelID)
+	}
+	if got := piModelGroup("qwen-token-plan"); got != "Qwen" {
+		t.Fatalf("piModelGroup(qwen-token-plan) = %q, want Qwen", got)
+	}
+}

@@ -19,6 +19,7 @@ import { sharedAccountProvider } from '../../utils/tokenLimits'
 import { ACCOUNT_LISTED_PROVIDERS, ownDefaultConnectionId, useWorkModelChoices, useWorkModelSources } from './useWorkModelChoices'
 import { fetchChatContextShared, useChatContextView } from './useChatContextView'
 import { agyEffortChoices, agyModelId, agyModelName, agyModelParts } from '../../utils/agyModels'
+import { byokServiceOf, openChatModelPickerEvent } from '../../utils/byok'
 
 import { changeChatContext, chatContextChangedEvent, menuLabelClass, menuRowClass, openChatContextMenuEvent } from './ChatContextItems'
 import { openChatContextPanelEvent } from '../../components/workspace/ChatContextSection'
@@ -30,7 +31,7 @@ const rowClass = menuRowClass
 const labelClass = menuLabelClass
 const contentClass = 'z-[100] max-h-[min(360px,var(--radix-dropdown-menu-content-available-height))] w-[min(260px,calc(100vw-24px))] overflow-y-auto overscroll-contain rounded-xl border border-border bg-popover p-1.5 text-popover-foreground shadow-lg'
 
-export type Choice = { id: string; label: string }
+export type Choice = { id: string; label: string; isFree?: boolean }
 
 export function ChoiceItems({ title, choices, value, onPick, keepOpenOnPick = false, itemTestId }: { title?: string; choices: Choice[]; value?: string; onPick: (id: string) => void; keepOpenOnPick?: boolean; itemTestId?: string }) {
   return <>
@@ -38,6 +39,7 @@ export function ChoiceItems({ title, choices, value, onPick, keepOpenOnPick = fa
     <Menu.RadioGroup value={value} onValueChange={onPick}>
       {choices.map(choice => <Menu.RadioItem key={choice.id} value={choice.id} data-testid={itemTestId} data-id={itemTestId ? choice.id : undefined} data-selected={choice.id === value ? 'true' : undefined} className={rowClass} onSelect={keepOpenOnPick ? event => event.preventDefault() : undefined}>
         <span className="min-w-0 flex-1 truncate">{choice.label}</span>
+        {choice.isFree && <span className="shrink-0 rounded bg-emerald-500/10 px-1 py-0.5 text-[10px] font-medium text-emerald-700 dark:text-emerald-300">Free</span>}
         <Menu.ItemIndicator><Check className="h-3.5 w-3.5" aria-hidden="true" /></Menu.ItemIndicator>
       </Menu.RadioItem>)}
     </Menu.RadioGroup>
@@ -172,6 +174,18 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
   const key = meta?.agentProfileConversationKey
   const conversationKey = key && (key === projectId || key.startsWith(`${projectId}:chat:`)) ? key : meta?.agentProfileIsDefaultAgent ? projectId : ''
   const enabled = Boolean(meta?.agentProfileCanOpenModels && !meta.isViewOnly && projectId && conversationKey && meta.agentProfileEngine)
+  // "Pick another model" (e.g. FreeModelHint after a 429) opens this active chat's model menu directly.
+  useEffect(() => {
+    if (!enabled) return
+    const listener = (event: Event) => {
+      const activeTabId = useChatStore.getState().activeTabId
+      if (activeTabId && activeTabId !== tabId) return
+      event.preventDefault()
+      setMenuOpen(true)
+    }
+    window.addEventListener(openChatModelPickerEvent, listener)
+    return () => window.removeEventListener(openChatModelPickerEvent, listener)
+  }, [enabled, tabId])
   const sources = useWorkModelSources({ profileId, profileVersion: meta?.agentProfileVersion, accountProduct: profileId, workspacePath: effectiveWorkspacePath, connection: serverConnection, enabled })
   const selectedOption = enabled ? sources.options.find(option => option.id === meta?.agentProfileEngine) : undefined
   const connectionId = meta?.agentProfileConnectionID || undefined
@@ -229,7 +243,8 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
   const sourceTag = inUseAccount && programAccounts.some(account => account.via_connection) && programAccounts.some(account => !account.via_connection)
     ? inUseAccount.via_connection ? (inUseAccount.display_name.split(' · ')[0]?.trim() || 'Server') : machine.shortName
     : undefined
-  const models: Choice[] = accountSelectionDisabled ? [] : selectableModels.map(model => ({ id: model.model_id, label: model.model_name || model.model_id }))
+  const keyService = selectedOption?.provider === 'pi-cli' ? byokServiceOf(inUseAccount) : undefined
+  const models: Choice[] = accountSelectionDisabled ? [] : selectableModels.map(model => ({ id: model.model_id, label: model.model_name || model.model_id, isFree: Boolean(model.is_free) }))
   const currentModel = meta?.agentProfileModelID || defaultForOption(selectedOption, connectionId).modelId
   const levels = levelsForModel(currentModel)
   const currentEffort = effortForModel(currentModel, meta?.agentProfileReasoningEffort)
@@ -434,6 +449,13 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
                 <span className="min-w-0 flex-1 truncate">{group.current ? modelLabel : `Use ${group.option.label || group.option.provider}`}</span>
                 {group.current && <Check className="h-3.5 w-3.5" aria-hidden="true" />}
               </Menu.Item>}
+          {group.current && keyService && <>
+            {separator}
+            <Menu.Item className={rowClass} onSelect={openModels}>
+              <Settings2 className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />
+              <span className="min-w-0 flex-1 truncate">Browse more {keyService.label} models…</span>
+            </Menu.Item>
+          </>}
         </Fragment>)}
       </Menu.SubContent></Menu.Portal>
     </Menu.Sub>

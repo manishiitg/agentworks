@@ -53,7 +53,7 @@ type byokService struct {
 
 var byokServices = map[string]byokService{
 	"openrouter": {ID: "openrouter", Label: "OpenRouter", ChatURL: "https://openrouter.ai/api/v1/chat/completions", ModelsURL: "https://openrouter.ai/api/v1/models", Public: true,
-		Recommended: []string{"nvidia/nemotron-3-super-120b-a12b:free", "nvidia/nemotron-3-ultra-550b-a55b:free", "thinkingmachines/inkling:free", "google/gemma-4-31b-it:free"}},
+		Recommended: []string{"nvidia/nemotron-3.5-super-vl:free", "nvidia/nemotron-3-ultra-550b-a55b:free", "google/gemma-4-31b-it:free", "baidu/ernie-5.5-flash-preview:free", "openrouter/free"}},
 	"nvidia": {ID: "nvidia", Label: "NVIDIA NIM", ChatURL: "https://integrate.api.nvidia.com/v1/chat/completions", ModelsURL: "https://integrate.api.nvidia.com/v1/models", Public: true,
 		Recommended: []string{"z-ai/glm-5.3-flash", "nvidia/nemotron-3.5-lightning-30b-a3b", "nvidia/nemotron-3-super-120b-a12b", "nvidia/nemotron-3-ultra-550b-a55b", "moonshotai/kimi-k3"}},
 	"groq": {ID: "groq", Label: "Groq", ChatURL: "https://api.groq.com/openai/v1/chat/completions", ModelsURL: "https://api.groq.com/openai/v1/models",
@@ -384,11 +384,16 @@ func listByokModels(ctx context.Context, service byokService, key string) ([]byo
 	}
 	markRecommendedByokModels(service, models)
 	sort.SliceStable(models, func(i, j int) bool {
-		if models[i].Recommended != models[j].Recommended {
-			return models[i].Recommended
+		iFreeRec := models[i].IsFree && models[i].Recommended
+		jFreeRec := models[j].IsFree && models[j].Recommended
+		if iFreeRec != jFreeRec {
+			return iFreeRec
 		}
 		if models[i].IsFree != models[j].IsFree {
 			return models[i].IsFree
+		}
+		if models[i].Recommended != models[j].Recommended {
+			return models[i].Recommended
 		}
 		return false
 	})
@@ -410,12 +415,13 @@ func byokHasAny(value string, markers []string) bool {
 }
 
 // markRecommendedByokModels marks the models that suit agents: on OpenRouter
-// every free model that supports tool calls, elsewhere the curated list.
+// every model that supports tool calls (including openrouter/free), elsewhere
+// the curated list. Free + recommended models sort first.
 func markRecommendedByokModels(service byokService, models []byokModel) {
 	for i := range models {
 		id := strings.TrimPrefix(models[i].ModelID, service.ID+"/")
 		if service.ID == "openrouter" {
-			models[i].Recommended = models[i].IsFree && models[i].SupportsTools != nil && *models[i].SupportsTools && id != "openrouter/free"
+			models[i].Recommended = models[i].SupportsTools != nil && *models[i].SupportsTools
 		} else {
 			models[i].Recommended = containsFold(service.Recommended, id)
 		}
@@ -423,13 +429,19 @@ func markRecommendedByokModels(service byokService, models []byokModel) {
 }
 
 // defaultByokModel is the model a new account starts with: the first
-// curated pick the catalog has, else its first recommended, else its first.
+// curated pick the catalog has, else its first free recommended, else its
+// first recommended, else its first.
 func defaultByokModel(service byokService, models []byokModel) string {
 	for _, id := range service.Recommended {
 		for _, model := range models {
-			if model.ModelID == service.ID+"/"+id && (service.ID != "openrouter" || model.Recommended) {
+			if model.ModelID == service.ID+"/"+id && (service.ID != "openrouter" || (model.IsFree && model.Recommended)) {
 				return model.ModelID
 			}
+		}
+	}
+	for _, model := range models {
+		if model.IsFree && model.Recommended {
+			return model.ModelID
 		}
 	}
 	for _, model := range models {
