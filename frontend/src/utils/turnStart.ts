@@ -60,6 +60,9 @@ export interface TurnPhase {
   phase: string
   text: string
   since: number
+  /** A quiet turn's open step, and for how many minutes it has been quiet (server's turn_inactivity). */
+  waitingFor?: string
+  quietMinutes?: number
 }
 
 export function currentTurnPhase(events: readonly Pick<PollingEvent, 'type' | 'data'>[] | undefined): TurnPhase | undefined {
@@ -75,7 +78,9 @@ export function currentTurnPhase(events: readonly Pick<PollingEvent, 'type' | 'd
     const phase = payload.phase
     const since = typeof payload.since === 'string' ? Date.parse(payload.since) : NaN
     if (typeof phase !== 'string' || !Number.isFinite(since)) return undefined
-    return { phase, text: typeof payload.text === 'string' ? payload.text : '', since }
+    return { phase, text: typeof payload.text === 'string' ? payload.text : '', since,
+      waitingFor: typeof payload.waiting_for === 'string' && payload.waiting_for ? payload.waiting_for : undefined,
+      quietMinutes: typeof payload.quiet_minutes === 'number' ? payload.quiet_minutes : undefined }
   }
   return undefined
 }
