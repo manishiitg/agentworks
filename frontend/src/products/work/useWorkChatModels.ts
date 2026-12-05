@@ -1,8 +1,8 @@
 import { useEffect, useMemo } from 'react'
-import { useQueries, useQuery } from '@tanstack/react-query'
+import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import { agentApi } from '../../services/api'
 import type { AgentProfileEffectiveChatModel, PresetLLMConfig } from '../../services/api-types'
-import { useChatStore } from '../../stores/useChatStore'
+import { chatModelChangedEvent, useChatStore } from '../../stores/useChatStore'
 import { belongsToWorkProject } from './workTabs'
 import { useAuthStore } from '../../stores/useAuthStore'
 import { useWorkspaceConnectionStore } from '../../stores/useWorkspaceConnectionStore'
@@ -39,6 +39,13 @@ export function applyWorkChatModels(profileId: string, projectId: string, models
 export function useWorkChatModels(profileId: string, projectId: string | undefined, config: PresetLLMConfig | undefined) {
   const account = useAuthStore(state => state.user?.id)
   const workspace = useWorkspaceConnectionStore(state => state.activeWorkspaceId)
+  const queryClient = useQueryClient()
+  // Re-read every chat's saved model when the server reports a change, so the chat box follows it at once.
+  useEffect(() => {
+    const refresh = () => { void queryClient.invalidateQueries({ queryKey: ['project-chat-models', profileId] }) }
+    window.addEventListener(chatModelChangedEvent, refresh)
+    return () => window.removeEventListener(chatModelChangedEvent, refresh)
+  }, [queryClient, profileId])
   const identity = captureChatIdentity()
   const tabKeys = useChatStore(state => Object.values(state.chatTabs).filter(tab => projectId && belongsToWorkProject(tab, projectId)).map(tab => tab.tabId).sort().join('|'))
   // Online agent tabs live inside a Mac project but run on a server project (#4121 / #5435);
