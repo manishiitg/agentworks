@@ -120,15 +120,7 @@ func (c *conditionService) authorizeProductSource(ctx context.Context, job produ
 			return err
 		}
 	}
-	if t := cfg.SlackThread; t != nil {
-		if err := c.authorizeSlackThread(ctx, job); err != nil {
-			return err
-		}
-		if err := nativeWatchChatCurrent(ctx, job, t.ChatKey, t.SessionID); err != nil {
-			return conditiontrigger.PermanentError{Err: err}
-		}
-	}
-	if w := cfg.ReplyWait; w != nil {
+	if w := cfg.EffectiveReplyWait(); w != nil {
 		if err := c.authorizeReplyWait(ctx, job, replyWaitSourceDisplay(w.Source)); err != nil {
 			return err
 		}
@@ -319,11 +311,8 @@ func (c *conditionService) readCallerScript(ctx context.Context, job productSche
 	if job.Schedule.Condition.GitHubPR != nil {
 		return map[string]interface{}{"github_pr": job.Schedule.Condition.GitHubPR}, nil
 	}
-	if job.Schedule.Condition.SlackThread != nil {
-		return map[string]interface{}{"slack_thread": job.Schedule.Condition.SlackThread}, nil
-	}
-	if job.Schedule.Condition.ReplyWait != nil {
-		return map[string]interface{}{"reply_wait": job.Schedule.Condition.ReplyWait}, nil
+	if w := job.Schedule.Condition.EffectiveReplyWait(); w != nil {
+		return map[string]interface{}{"reply_wait": w}, nil
 	}
 	raw, found, err := c.s.readFile(ctx, path.Join(conditionScriptRoot(job), job.Schedule.Condition.Script))
 	if err != nil {

@@ -339,35 +339,8 @@ func (c *conditionService) authorizeReplyWait(ctx context.Context, job productSc
 	return nil
 }
 
-// replyWaitAdapter implements source-specific preparation and reading for one ReplyWait source.
-type replyWaitAdapter interface {
-	Source() string
-	Prepare(ctx context.Context, c *conditionService, job productScheduleJob, cfg *conditiontrigger.Config, prior *conditiontrigger.Config) error
-	Run(ctx context.Context, c *conditionService, job productScheduleJob, cfg conditiontrigger.Config, raw json.RawMessage) ([]byte, error)
-}
-
-var (
-	replyWaitAdaptersMu sync.RWMutex
-	replyWaitAdapters   = map[string]replyWaitAdapter{}
-)
-
-func registerReplyWaitAdapter(adapter replyWaitAdapter) {
-	if adapter == nil || adapter.Source() == "" {
-		return
-	}
-	replyWaitAdaptersMu.Lock()
-	replyWaitAdapters[adapter.Source()] = adapter
-	replyWaitAdaptersMu.Unlock()
-}
-
-func lookupReplyWaitAdapter(source string) (replyWaitAdapter, bool) {
-	replyWaitAdaptersMu.RLock()
-	a, ok := replyWaitAdapters[source]
-	replyWaitAdaptersMu.RUnlock()
-	return a, ok
-}
-
 func (c *conditionService) prepareReplyWait(ctx context.Context, job productScheduleJob, cfg *conditiontrigger.Config, prior *conditiontrigger.Config) error {
+	cfg.NormalizeReplyWait()
 	w := cfg.ReplyWait
 	if w == nil {
 		return errors.New("reply_wait configuration is required")
@@ -376,9 +349,8 @@ func (c *conditionService) prepareReplyWait(ctx context.Context, job productSche
 	if err := c.authorizeReplyWait(ctx, job, sourceLabel); err != nil {
 		return err
 	}
-	adapter, ok := lookupReplyWaitAdapter(w.Source)
-	if !ok {
-		return fmt.Errorf("%s reply waits are not enabled yet", sourceLabel)
+	if !conditiontrigger.ValidReplyWaitSource(w.Source) {
+		return fmt.Errorf("%s reply waits are not enabled", sourceLabel)
 	}
 	cfg.Script, cfg.SHA256, cfg.Once, cfg.CheckMode, cfg.Secrets = "", "", false, "", nil
 	cfg.Target.Kind = "agent"
@@ -386,20 +358,38 @@ func (c *conditionService) prepareReplyWait(ctx context.Context, job productSche
 	w.TargetID = strings.TrimSpace(w.TargetID)
 	w.ThreadID = strings.TrimSpace(w.ThreadID)
 	w.SentID = strings.TrimSpace(w.SentID)
+	if w.Source == conditiontrigger.ReplySourceSlack && w.ThreadID == "" {
+		w.ThreadID = w.SentID
+	}
 
-	if prior != nil && prior.ReplyWait != nil {
-		old := prior.ReplyWait
-		if w.Source != old.Source || w.TargetID != old.TargetID || w.ThreadID != old.ThreadID || w.SentID != old.SentID || w.ConnectionID != old.ConnectionID || cfg.Target.ChatID != prior.Target.ChatID {
-			return fmt.Errorf("start a new wait to watch another %s item or chat", sourceLabel)
+	prepareSource := func(existing *conditiontrigger.Config) error {
+		switch w.Source {
+		case conditiontrigger.ReplySourceSlack:
+			return c.prepareSlackReplyWait(cfg)
+		case conditiontrigger.ReplySourceGitHubIssue:
+			return c.prepareGitHubIssueReplyWait(ctx, job, cfg, existing)
+		default:
+			return fmt.Errorf("%s reply waits are not enabled", sourceLabel)
 		}
-		w.ChatKey, w.SessionID, w.Link = old.ChatKey, old.SessionID, old.Link
-		if w.ExpiresAt == 0 {
-			w.ExpiresAt = old.ExpiresAt
+	}
+
+	if prior != nil {
+		if old := prior.EffectiveReplyWait(); old != nil {
+			if w.Source != old.Source || w.TargetID != old.TargetID || w.ThreadID != old.ThreadID || w.SentID != old.SentID || w.ConnectionID != old.ConnectionID || cfg.Target.ChatID != prior.Target.ChatID {
+				return fmt.Errorf("start a new wait to watch another %s item or chat", sourceLabel)
+			}
+			w.ChatKey, w.SessionID, w.Link = old.ChatKey, old.SessionID, old.Link
+			if w.Preview == "" {
+				w.Preview = old.Preview
+			}
+			if w.ExpiresAt == 0 {
+				w.ExpiresAt = old.ExpiresAt
+			}
+			if err := prepareSource(prior); err != nil {
+				return err
+			}
+			return cfg.Validate()
 		}
-		if err := adapter.Prepare(ctx, c, job, cfg, prior); err != nil {
-			return err
-		}
-		return cfg.Validate()
 	}
 
 	now := time.Now()
@@ -414,13 +404,14 @@ func (c *conditionService) prepareReplyWait(ctx context.Context, job productSche
 		return err
 	}
 	w.ChatKey, w.SessionID = key, session
-	if err := adapter.Prepare(ctx, c, job, cfg, nil); err != nil {
+	if err := prepareSource(nil); err != nil {
 		return err
 	}
 	return cfg.Validate()
 }
 
 func (c *conditionService) runReplyWait(ctx context.Context, job productScheduleJob, cfg conditiontrigger.Config, raw json.RawMessage) ([]byte, error) {
+	cfg.NormalizeReplyWait()
 	w := cfg.ReplyWait
 	if w == nil {
 		return nil, errors.New("reply_wait configuration is missing")
@@ -429,10 +420,13 @@ func (c *conditionService) runReplyWait(ctx context.Context, job productSchedule
 	if err := c.authorizeReplyWait(ctx, job, sourceLabel); err != nil {
 		return nil, err
 	}
-	adapter, ok := lookupReplyWaitAdapter(w.Source)
-	if !ok {
+	switch w.Source {
+	case conditiontrigger.ReplySourceSlack:
+		return c.runSlackReplyWait(ctx, job, cfg, raw)
+	case conditiontrigger.ReplySourceGitHubIssue:
+		return c.runGitHubIssueReplyWait(ctx, job, cfg, raw)
+	default:
 		log.Printf("[REPLY_WAIT] source=%s event=error watch=%s project=%s reason=adapter_unavailable", w.Source, job.Schedule.ID, job.ProjectID)
-		return nil, fmt.Errorf("%s reply waits are not enabled yet", sourceLabel)
+		return nil, fmt.Errorf("%s reply waits are not enabled", sourceLabel)
 	}
-	return adapter.Run(ctx, c, job, cfg, raw)
 }

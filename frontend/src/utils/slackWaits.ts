@@ -21,7 +21,7 @@ export interface SessionActiveWatches {
 }
 
 export function replyWaitDeliveredCount(wait: ConditionTrigger): number {
-  return wait.reply_wait_replies ?? wait.slack_replies ?? 0
+  return wait.reply_wait_replies ?? 0
 }
 
 export function slackWaitStatus(wait: ConditionTrigger): SlackWaitStatus {
@@ -32,15 +32,14 @@ export function slackWaitStatus(wait: ConditionTrigger): SlackWaitStatus {
 }
 
 export function isReplyWaitTrigger(wait: ConditionTrigger): boolean {
-  return Boolean(wait.slack_thread || wait.reply_wait)
+  return Boolean(wait.reply_wait)
 }
 
 export function replyWaitSessionId(wait: ConditionTrigger): string {
-  return wait.slack_thread?.session_id || wait.reply_wait?.session_id || wait.github_pr?.session_id || ''
+  return wait.reply_wait?.session_id || wait.github_pr?.session_id || ''
 }
 
 export function activeWatchSourceOf(wait: ConditionTrigger): ActiveWatchSource | null {
-  if (wait.slack_thread) return 'slack'
   if (wait.github_pr) return 'github'
   if (!wait.reply_wait) return null
   const src: ReplyWaitSource = wait.reply_wait.source
@@ -65,7 +64,6 @@ export function slackWaitWhere(label?: string): string {
 }
 
 export function replyWaitWhere(wait: ConditionTrigger): string {
-  if (wait.slack_thread) return slackWaitWhere(wait.slack_thread.label)
   if (wait.reply_wait) {
     if (wait.reply_wait.source === 'slack') return slackWaitWhere(wait.reply_wait.label)
     if (wait.reply_wait.label) return wait.reply_wait.label
@@ -87,7 +85,7 @@ export function slackWaitRemaining(expiresAt: number, now = Date.now()): string 
 
 type ReplyRow = { id: string; timestamp?: string; session_id?: string }
 
-/** Each reply wait (Slack or Gmail/Google/GitHub) goes under the first reply of this chat at or after it was sent. */
+/** Each reply wait (Slack or GitHub issue) goes under the first reply of this chat at or after it was sent. */
 export function slackWaitsByReply(replies: ReplyRow[], waits: ConditionTrigger[], sessionId: string): Map<string, ConditionTrigger[]> {
   const result = new Map<string, ConditionTrigger[]>()
   const ordered = replies
@@ -96,25 +94,24 @@ export function slackWaitsByReply(replies: ReplyRow[], waits: ConditionTrigger[]
   // "Wait again" after the limit starts a new wait on the same item: show only the newest one.
   const latest = new Map<string, ConditionTrigger>()
   for (const wait of waits) {
-    if (!isReplyWaitTrigger(wait)) continue
+    if (!wait.reply_wait) continue
     if (replyWaitSessionId(wait) !== sessionId) continue
-    const key = wait.slack_thread
-      ? `slack:${wait.slack_thread.channel_id}:${wait.slack_thread.sent_ts}`
-      : `rw:${wait.reply_wait!.source}:${wait.reply_wait!.target_id}:${wait.reply_wait!.sent_id || ''}`
+    const key = `${wait.reply_wait.source}:${wait.reply_wait.target_id}:${wait.reply_wait.sent_id || ''}`
     const prior = latest.get(key)
     if (!prior || (prior.completed_at && !wait.completed_at) || (!!prior.completed_at === !!wait.completed_at && !prior.enabled && wait.enabled)) latest.set(key, wait)
   }
   for (const wait of latest.values()) {
+    const rw = wait.reply_wait!
     let sentMs = Number.NaN
-    if (wait.slack_thread) {
-      sentMs = Number(wait.slack_thread.sent_ts) * 1000
+    if (rw.source === 'slack' && rw.sent_id) {
+      sentMs = Number(rw.sent_id) * 1000
     } else if (wait.created_at) {
       // Async post-send hooks create the watch shortly after the tool finishes; allow a 10s window back.
       const parsed = Date.parse(wait.created_at)
       if (!Number.isNaN(parsed)) sentMs = parsed - 10_000
     }
     let reply = Number.isFinite(sentMs) ? ordered.find(row => Date.parse(row.timestamp!) >= sentMs) : undefined
-    if (!reply && wait.reply_wait && ordered.length > 0) {
+    if (!reply && rw.source !== 'slack' && ordered.length > 0) {
       reply = ordered[ordered.length - 1]
     }
     if (!reply) continue
@@ -136,7 +133,7 @@ function summarizeWatches(list: ConditionTrigger[]): SessionActiveWatches {
     if (!cur) bySource.set(source, { source, error: err, count: 1 })
     else { cur.count += 1; if (err) cur.error = true }
     const where = replyWaitWhere(wait)
-    const preview = wait.slack_thread?.preview?.trim()
+    const preview = wait.reply_wait?.preview?.trim()
     lines.push(`${activeWatchSourceLabel(source)} · ${where}${preview ? ` — ${preview}` : ''}${err ? ' (can’t read)' : ''}`)
   }
   return {
@@ -166,7 +163,7 @@ export function indexActiveWatches(triggers: ConditionTrigger[]): {
     if (!wait.enabled || wait.completed_at) continue
     if (!activeWatchSourceOf(wait)) continue
     push(sessionLists, replyWaitSessionId(wait), wait)
-    push(keyLists, wait.slack_thread?.chat_key || wait.reply_wait?.chat_key || wait.github_pr?.chat_key, wait)
+    push(keyLists, wait.reply_wait?.chat_key || wait.github_pr?.chat_key, wait)
     if (wait.target?.kind === 'agent' && wait.target.chat_id && wait.target.chat_id !== 'new') {
       push(chatIdLists, wait.target.chat_id, wait)
     }

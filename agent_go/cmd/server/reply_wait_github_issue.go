@@ -17,19 +17,11 @@ import (
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/conditiontrigger"
 )
 
-// GitHub issue comments reply-wait adapter (#5723).
+// GitHub issue comments reply-wait handler (#5723, #5809).
 // Watches a GitHub issue (`owner/repo#number`) for new comments and issue close events using
 // the project owner's saved GitHub connection (`githubGET`). Starts automatically after a chat
-// posts an issue comment through a GitHub MCP tool (`add_issue_comment` / `create_issue_comment` /
-// `create_issue`), or manually via `automations` (e.g. after `gh issue comment` in terminal).
-
-func init() {
-	registerReplyWaitAdapter(githubIssueReplyAdapter{})
-}
-
-type githubIssueReplyAdapter struct{}
-
-func (githubIssueReplyAdapter) Source() string { return conditiontrigger.ReplySourceGitHubIssue }
+// posts an issue comment through a GitHub MCP tool or built-in integrations (`issue_create` /
+// `comment`), or manually via `automations` (e.g. after `gh issue comment` in terminal).
 
 var (
 	githubIssueURLPattern = regexp.MustCompile(`^https?://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/(?:issues|pull)/([0-9]+)(?:[/?#].*)?$`)
@@ -86,7 +78,7 @@ func resolveGitHubReplyToken(ctx context.Context, owner, workspace, connectionID
 	return token, strings.ToLower(strings.TrimSpace(rec.Login)), rec.ID, nil
 }
 
-func (githubIssueReplyAdapter) Prepare(ctx context.Context, _ *conditionService, job productScheduleJob, cfg *conditiontrigger.Config, prior *conditiontrigger.Config) error {
+func (c *conditionService) prepareGitHubIssueReplyWait(ctx context.Context, job productScheduleJob, cfg *conditiontrigger.Config, prior *conditiontrigger.Config) error {
 	w := cfg.ReplyWait
 	repo, num, ok := parseGitHubIssueTarget(w.TargetID)
 	if !ok {
@@ -138,7 +130,7 @@ type githubIssueCommentItem struct {
 	User      githubIssueUser `json:"user"`
 }
 
-func (githubIssueReplyAdapter) Run(ctx context.Context, _ *conditionService, job productScheduleJob, cfg conditiontrigger.Config, raw json.RawMessage) ([]byte, error) {
+func (c *conditionService) runGitHubIssueReplyWait(ctx context.Context, job productScheduleJob, cfg conditiontrigger.Config, raw json.RawMessage) ([]byte, error) {
 	w := cfg.ReplyWait
 	fail := func(reason string, err error) ([]byte, error) {
 		log.Printf("[REPLY_WAIT] source=github_issue event=error watch=%s project=%s issue=%s reason=%s", job.Schedule.ID, job.ProjectID, w.TargetID, reason)
