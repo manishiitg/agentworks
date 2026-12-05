@@ -189,6 +189,13 @@ func (api *StreamingAPI) githubFromTool(ctx context.Context, args map[string]int
 		if err := githubJSON(ctx, token, http.MethodPost, route, body, &created); err != nil {
 			return "", err
 		}
+		if action == "issue_create" {
+			if sid := chatSessionIDFromContext(ctx); sid != "" {
+				num, _ := created["number"].(float64)
+				link, _ := created["html_url"].(string)
+				go api.startGitHubIssueWait(sid, "integrations", "issue_create", repo, int(num), "", link, stringFromRequestMap(args, "title"))
+			}
+		}
 		return encodeGitHubReply(map[string]any{"number": created["number"], "url": created["html_url"]})
 	case "comment":
 		if err := need("number", "body"); err != nil {
@@ -197,6 +204,14 @@ func (api *StreamingAPI) githubFromTool(ctx context.Context, args map[string]int
 		var created map[string]any
 		if err := githubJSON(ctx, token, http.MethodPost, fmt.Sprintf("/repos/%s/issues/%d/comments", repo, int(number)), map[string]any{"body": stringFromRequestMap(args, "body")}, &created); err != nil {
 			return "", err
+		}
+		if sid := chatSessionIDFromContext(ctx); sid != "" {
+			commentID := ""
+			if id, ok := created["id"].(float64); ok && int64(id) > 0 {
+				commentID = fmt.Sprintf("%d", int64(id))
+			}
+			link, _ := created["html_url"].(string)
+			go api.startGitHubIssueWait(sid, "integrations", "comment", repo, int(number), commentID, link, "")
 		}
 		return encodeGitHubReply(map[string]any{"url": created["html_url"]})
 	case "pr_diff":

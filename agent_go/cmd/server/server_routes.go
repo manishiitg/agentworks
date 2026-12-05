@@ -321,6 +321,14 @@ func (api *StreamingAPI) newServerRouter() (*mux.Router, *mux.Router) {
 			go api.noteSlackSend(sid, server, tool, body, tee.buf.Bytes())
 			return
 		}
+		if sid := strings.TrimSpace(r.Header.Get("X-Session-ID")); r.Method == http.MethodPost && (isGitHubIssueCommentTool(realTool) || isGitHubIssueCommentTool(tool)) {
+			// A chat's GitHub issue comment starts waiting for replies (#5723): keep arguments and GitHub's answer.
+			tee, body := newSlackSendTee(w, r)
+			executorHandlers.HandlePerToolMCPRequest(tee, r.WithContext(ctx), realServer, realTool)
+			api.recordMCPBridgeCall(sid, server, tool)
+			go api.noteGitHubIssueComment(sid, server, tool, body, tee.buf.Bytes())
+			return
+		}
 		executorHandlers.HandlePerToolMCPRequest(w, r.WithContext(ctx), realServer, realTool)
 		api.recordMCPBridgeCall(strings.TrimSpace(r.Header.Get("X-Session-ID")), server, tool)
 	}
