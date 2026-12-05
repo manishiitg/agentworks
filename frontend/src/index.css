@@ -1905,9 +1905,6 @@ html[data-appearance] aside[aria-label="Projects"] { background: hsl(var(--appea
   font-size: 0.9375rem;
   line-height: 1.75rem;
 }
-.conversation-markdown > :is(p:not([data-image-gallery]), ul, ol, blockquote, h1, h2, h3, h4) {
-  max-width: 72ch;
-}
 .conversation-markdown p {
   margin-bottom: 0.95rem;
 }
