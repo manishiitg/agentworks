@@ -511,3 +511,26 @@ func TestCompanyAccountMaxEffort(t *testing.T) {
 		t.Fatalf("filterReasoningEfforts: got %v, want [low medium]", filtered)
 	}
 }
+
+// Issue #5741: GET /v1/responses (Codex WebSocket upgrade) must return 426 Upgrade Required
+// so Codex falls back to HTTP POST instead of aborting on upstream 400 Bad Request.
+func TestCodexProxyWebSocketUpgradeReturns426(t *testing.T) {
+	w := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/api/model-proxy/codex-cli/v1/responses", nil)
+	req.Header.Set("Upgrade", "websocket")
+	if !rejectProxyWebSocketUpgrade(w, req, "responses") {
+		t.Fatal("expected GET /v1/responses to be rejected with 426")
+	}
+	if w.Code != http.StatusUpgradeRequired {
+		t.Fatalf("status=%d, want 426", w.Code)
+	}
+
+	postReq := httptest.NewRequest(http.MethodPost, "/api/model-proxy/codex-cli/v1/responses", nil)
+	if rejectProxyWebSocketUpgrade(httptest.NewRecorder(), postReq, "responses") {
+		t.Fatal("POST /v1/responses must not be rejected")
+	}
+	modelsReq := httptest.NewRequest(http.MethodGet, "/api/model-proxy/codex-cli/v1/models", nil)
+	if rejectProxyWebSocketUpgrade(httptest.NewRecorder(), modelsReq, "models") {
+		t.Fatal("GET /v1/models must not be rejected")
+	}
+}

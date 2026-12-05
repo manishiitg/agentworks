@@ -176,6 +176,9 @@ func (api *StreamingAPI) handlePersonalModelProxy(w http.ResponseWriter, r *http
 
 // forwardToPersonalProxy sends one model request to the owner's own proxy and logs it (where: "server" or "mac").
 func (api *StreamingAPI) forwardToPersonalProxy(w http.ResponseWriter, r *http.Request, record storedProviderConnection, path, where string) {
+	if rejectProxyWebSocketUpgrade(w, r, path) {
+		return
+	}
 	base, key, ok := modelProxyFor(record.OwnerUserID).upstream()
 	if !ok {
 		desktopJSONError(w, 502, "The server's model proxy did not start.")

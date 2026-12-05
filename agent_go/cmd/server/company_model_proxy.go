@@ -43,12 +43,29 @@ var companyProxyPaths = map[string]bool{"responses": true, "models": true, "mess
 // companyProxyHeaders are the request headers a program's API needs passed through (Anthropic's version and betas).
 var companyProxyHeaders = []string{"Accept", "Anthropic-Version", "Anthropic-Beta", "Openai-Beta"}
 
+// copyProxyHeaders copies request headers a program's API needs passed through.
 func copyProxyHeaders(to, from *http.Request) {
 	for _, name := range companyProxyHeaders {
 		if value := from.Header.Get(name); value != "" {
 			to.Header.Set(name, value)
 		}
 	}
+}
+
+// rejectProxyWebSocketUpgrade returns 426 Upgrade Required when a CLI (such as Codex) attempts a WebSocket
+// upgrade or GET against the POST-only /v1/responses endpoint. Forwarding it over plain HTTP causes the upstream
+// model proxy to reply 400 Bad Request, which aborts the turn instead of falling back to HTTP POST (#5741).
+func rejectProxyWebSocketUpgrade(w http.ResponseWriter, r *http.Request, path string) bool {
+	if path != "responses" {
+		return false
+	}
+	if r.Method == http.MethodGet || strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {
+		w.Header().Set("Upgrade", "HTTP/1.1")
+		w.Header().Set("Connection", "close")
+		desktopJSONError(w, http.StatusUpgradeRequired, "WebSocket upgrade is not supported; use HTTP POST.")
+		return true
+	}
+	return false
 }
 
 // proxyCallerKey is the key a program on the Mac presents: a Bearer token, or Anthropic's x-api-key.
@@ -314,6 +331,9 @@ func (api *StreamingAPI) handleCompanyModelProxy(w http.ResponseWriter, r *http.
 		desktopJSONError(w, 404, "This server does not offer its "+providerAccountProductName(provider)+" account for use on your Mac.")
 		return
 	}
+	if rejectProxyWebSocketUpgrade(w, r, path) {
+		return
+	}
 	body, model, err := readProxyRequest(r, provider)
 	if err != nil {
 		log.Printf("[MODEL_PROXY] event=request_refused person=%s provider=%s reason=invalid_request error=%v", caller, provider, err)
@@ -531,6 +551,9 @@ func (api *StreamingAPI) handleDesktopModelProxy(w http.ResponseWriter, r *http.
 		desktopJSONError(w, 404, "Not found.")
 		return
 	}
+	if rejectProxyWebSocketUpgrade(w, r, path) {
+		return
+	}
 	req, err := http.NewRequestWithContext(r.Context(), r.Method, c.Server+"/api/model-proxy/"+record.Provider+"/v1/"+path, io.LimitReader(r.Body, 32<<20))
 	if err != nil {
 		desktopJSONError(w, 500, "Cannot reach the server.")
@@ -568,8 +591,18 @@ func companyAccountOffered(ctx context.Context, owner string, c desktopConnectio
 	_ = json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(&answer)
 	switch {
 	case resp.StatusCode == http.StatusOK:
-		// An older server answers with its web page (no model list): it does not offer it.
-		return len(answer.Data) > 0, true, resp.Header.Get(serverLoginAccountHeader) == "own"
+		// An older server answers unknown routes with its HTML web page (no model list): it does not offer it.
+		// A JSON 200 with an empty model list can happen transiently while the server's model proxy restarts:
+		// defer instead of deleting the synced Mac account and suppressing it for 30 minutes (#5741).
+		if len(answer.Data) > 0 {
+			return true, true, resp.Header.Get(serverLoginAccountHeader) == "own"
+		}
+		if strings.Contains(strings.ToLower(resp.Header.Get("Content-Type")), "application/json") {
+			logOnChange("desktop_account|sync_deferred|"+c.ID+"|"+provider,
+				"[DESKTOP_ACCOUNT] event=sync_deferred connection=%s provider=%s status=%d reason=empty_model_list", c.ID, provider, resp.StatusCode)
+			return false, false, false
+		}
+		return false, true, false
 	case resp.StatusCode == http.StatusNotFound, resp.StatusCode == http.StatusForbidden:
 		// 404: the server does not lend it; 403: it no longer lets this person use it. Either way it goes.
 		reason := "not_lent"
@@ -936,6 +969,9 @@ func (api *StreamingAPI) handleCompanyServerModelProxy(w http.ResponseWriter, r 
 	}
 	if modelProxySignedInAs(provider) == "" {
 		desktopJSONError(w, 503, "The company "+providerAccountProductName(provider)+" login is signed out.")
+		return
+	}
+	if rejectProxyWebSocketUpgrade(w, r, path) {
 		return
 	}
 	base, key, ok := companyModelProxyUpstream()
