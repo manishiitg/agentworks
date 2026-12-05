@@ -766,6 +766,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
       const textarea = textareaRef.current
       if (!textarea || textarea.disabled || textarea.readOnly) return
       const active = document.activeElement
+      if (document.querySelector('[role="dialog"][aria-modal="true"]')) return
       if (active && active !== document.body && active !== textarea) {
         const tag = active.tagName
         if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || (active as HTMLElement).isContentEditable) return
@@ -2392,7 +2393,11 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
     if (messageLimit && tabSessionId && e.key === 'Enter' && e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey) {
       e.preventDefault()
       e.stopPropagation()
-      if (!queryToSubmit.trim()) { addToast('Type your message, then press ⌥↵ to send it with a limit.', 'info'); return }
+      if (!queryToSubmit.trim()) {
+        const limitShortcut = typeof navigator !== 'undefined' && /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent) ? '⌥↵' : 'Alt+↵'
+        addToast(`Type your message, then press ${limitShortcut} to send it with a limit.`, 'info')
+        return
+      }
       setLimitPickOpen(true)
       return
     }
@@ -3099,12 +3104,11 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
     if (goalOn) return 'Describe the goal: when is the work done?'
     if (placeholderOverride) return placeholderOverride
     if (isProductSurface || activeTab?.metadata?.agentProfileId === 'work') return 'Ask anything…'
-    if (agentProfileWorkspace) return 'Describe the video you want to make…'
     if (isWorkflowPhaseChat) {
       return 'Chat with the automation builder…'
     }
     return 'Ask anything…'
-  }, [agentProfileWorkspace, isProductSurface, activeTab?.metadata?.agentProfileId, isViewOnly, viewOnlyWriter, isWorkflowPhaseChat, placeholderOverride, pendingNativeChoice, typedAnswer, planOn, planReady, goalOn])
+  }, [isProductSurface, activeTab?.metadata?.agentProfileId, isViewOnly, viewOnlyWriter, isWorkflowPhaseChat, placeholderOverride, pendingNativeChoice, typedAnswer, planOn, planReady, goalOn])
 
   // Product chats use the roomier project layout; workflow mode keeps the
   // existing toolbar alignment.

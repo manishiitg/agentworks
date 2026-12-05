@@ -1,3 +1,4 @@
+import * as Menu from '@radix-ui/react-dropdown-menu'
 import { ChevronDown, Eye } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import axios from 'axios'
@@ -72,17 +73,23 @@ export function PRWatcherControls({ group, sessionId }: { compact?: boolean; gro
     {active.length === 0
       ? <span className="inline-flex items-center rounded-md border border-border">
         <button type="button" disabled={busy} data-testid="pr-watch-fix" title="Fix failing checks, conflicts and review comments until the PR is ready to merge. It never merges: you or your team do." className={`${iconBtn} rounded-l-md`} onClick={() => void start()}><Eye className="h-3.5 w-3.5" aria-hidden="true" />Watch &amp; fix</button>
-        <button type="button" disabled={busy} aria-label="More watch options" aria-expanded={menu} className={`${iconBtn} rounded-r-md border-l border-border px-1`} onClick={() => setMenu(value => !value)}><ChevronDown className="h-3 w-3" aria-hidden="true" /></button>
+        <Menu.Root open={menu} onOpenChange={setMenu}>
+          <Menu.Trigger asChild>
+            <button type="button" disabled={busy} aria-label="More watch options" className={`${iconBtn} rounded-r-md border-l border-border px-1`}><ChevronDown className="h-3 w-3" aria-hidden="true" /></button>
+          </Menu.Trigger>
+          <Menu.Portal>
+            <Menu.Content align="start" sideOffset={4} collisionPadding={8} className="z-50 flex w-72 flex-col rounded-lg border border-border bg-popover p-1 text-left text-xs text-popover-foreground shadow-lg">
+              <Menu.Item className="cursor-pointer rounded-md px-2 py-1.5 text-left outline-none hover:bg-muted focus:bg-muted" onSelect={() => void start()}><span className="block text-sm text-foreground">Watch &amp; fix until merge-ready</span><span className="text-muted-foreground">Fix checks, conflicts and review comments; tells you when it's ready. You merge.</span></Menu.Item>
+              <Menu.Separator className="my-1 border-t border-border" />
+              <Menu.Item className="cursor-pointer rounded-md px-2 py-1.5 text-left outline-none hover:bg-muted focus:bg-muted" onSelect={() => void ask()}><span className="block text-sm text-foreground">Talk it through first…</span><span className="text-muted-foreground">Ask the agent what to watch.</span></Menu.Item>
+            </Menu.Content>
+          </Menu.Portal>
+        </Menu.Root>
       </span>
       : <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap text-xs">
         <span data-testid="pr-watch-status" className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full bg-primary/10 px-2 py-0.5 text-primary"><span className="h-1.5 w-1.5 animate-pulse rounded-full bg-current" aria-hidden="true" />{readyWatch ? 'Watching · until merge-ready' : 'Watching · fixing'}</span>
         <button type="button" disabled={busy} className="shrink-0 whitespace-nowrap rounded px-1.5 text-muted-foreground hover:bg-muted hover:text-foreground" onClick={() => void Promise.all(active.map(stop))}>Stop</button>
       </span>}
-    {menu && <span className="absolute left-0 top-full z-50 mt-1 flex w-72 flex-col rounded-lg border border-border bg-background p-1 text-left text-xs shadow-lg" role="menu">
-      <button type="button" role="menuitem" className="rounded-md px-2 py-1.5 text-left hover:bg-muted" onClick={() => void start()}><span className="block text-sm text-foreground">Watch &amp; fix until merge-ready</span><span className="text-muted-foreground">Fix checks, conflicts and review comments; tells you when it's ready. You merge.</span></button>
-      <span className="my-1 border-t border-border" />
-      <button type="button" role="menuitem" className="rounded-md px-2 py-1.5 text-left hover:bg-muted" onClick={() => { setMenu(false); void ask() }}><span className="block text-sm text-foreground">Talk it through first…</span><span className="text-muted-foreground">Ask the agent what to watch.</span></button>
-    </span>}
     {sent && <span role="status" className="text-xs text-muted-foreground">Sent to chat</span>}
     {error && <span role="alert" className="text-xs text-destructive">{error}</span>}
   </span>

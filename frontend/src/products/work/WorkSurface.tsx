@@ -1270,7 +1270,7 @@ function WorkTopBarControl({
               Dashboards only Crew shows its dashboard. */}
           {sessions.some(session => session.shared) && (
             <div aria-hidden="true" className="px-2 pb-1 pt-2 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
-              {product.listsSharedProjects && !product.hasIdentity ? 'Shared with you' : 'Shared with you'}
+              Shared with you
             </div>
           )}
           {sessions.filter(session => session.shared).map(session => (

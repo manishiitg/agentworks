@@ -251,7 +251,7 @@ export default function CostDailyChart({ byDate, from, to }: {
 
       <div className="h-44 w-full min-w-0">
         <ResponsiveContainer width="100%" height="100%" minWidth={0}>
-          <BarChart data={points} margin={{ top: 4, right: 4, left: -16, bottom: 0 }} barCategoryGap="22%">
+          <BarChart data={points} margin={{ top: 4, right: 4, left: -4, bottom: 0 }} barCategoryGap="22%">
             <CartesianGrid vertical={false} strokeDasharray="3 3" stroke="currentColor" className="text-border opacity-60" />
             <XAxis
               dataKey="shortLabel"

@@ -147,7 +147,7 @@ function CheckoutRow({ repo, label, maker, workspacePath, onOpen, onAskAgent, on
         </button>
       </span>
     </div>
-    {menu && <div role="menu" aria-label={label} data-testid="git-row-menu" className="absolute right-0 top-full z-50 -mt-1 w-60 rounded-md border border-border bg-card py-1 shadow-md">
+    {menu && <div role="menu" aria-label={label} data-testid="git-row-menu" className="absolute right-0 top-full z-50 -mt-1 max-w-[calc(100%-0.5rem)] w-60 rounded-md border border-border bg-card py-1 shadow-md">
       {(commit || status.extras.length > 0) && <div className="border-b border-border px-3 pb-1.5 pt-1 text-[11px] text-muted-foreground">
         {commit && <span className="block truncate italic" title={commit}>“{commit}”</span>}
         {status.extras.length > 0 && <span className="block">{status.extras.join(' · ')}</span>}

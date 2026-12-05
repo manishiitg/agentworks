@@ -685,8 +685,8 @@ export function DevPreviewPanel({
 
   return (
     <section className="flex h-full min-h-0 flex-col bg-background" aria-label="Dev server preview" data-testid="dev-preview-panel">
-      {/* Single compact browser toolbar */}
-      <div className="flex items-center gap-1.5 border-b border-border bg-card px-2 py-1.5 text-xs">
+      {/* Compact browser toolbar; wraps cleanly in narrow right-panel widths (#5777). */}
+      <div className="flex flex-wrap items-center gap-1.5 border-b border-border bg-card px-2 py-1.5 text-xs">
         {showServerPicker && (
           <label className="inline-flex max-w-[160px] shrink-0 items-center gap-1.5 rounded-md border border-border bg-background px-2 py-1 text-[11px]">
             <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${activeServer ? jobStatusDotClass(activeServer) : 'bg-emerald-500'}`} aria-hidden="true" />
@@ -719,7 +719,7 @@ export function DevPreviewPanel({
           <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
         </button>
 
-        <form onSubmit={submitUrl} className="flex h-7 min-w-0 flex-1 items-center gap-1.5 rounded-md border border-input bg-background px-2 font-mono text-[11px] focus-within:ring-1 focus-within:ring-ring">
+        <form onSubmit={submitUrl} className="flex h-7 min-w-[120px] flex-1 items-center gap-1.5 rounded-md border border-input bg-background px-2 font-mono text-[11px] focus-within:ring-1 focus-within:ring-ring">
           <span
             aria-hidden="true"
             className={`h-1.5 w-1.5 shrink-0 rounded-full ${activeServer ? jobStatusDotClass(activeServer) : 'bg-emerald-500'}`}
