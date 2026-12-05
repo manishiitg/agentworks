@@ -109,3 +109,65 @@ it('renders Gmail reply_wait with auto-reply toggle, reconnect hint, and Wait ag
   await act(async () => again.click())
   expect(api.waitReplies).toHaveBeenCalledWith('project-1', 'chat-1', expect.objectContaining({ source: 'gmail', target_id: 'thread-123' }))
 })
+
+it('opens duration picker from the status pill and extends Slack and Gmail waits up to 14 days (#5772)', async () => {
+  const onChange = vi.fn()
+  const nowSec = Math.floor(Date.now() / 1000)
+  let view = await render([wait({ slack_thread: { ...wait().slack_thread!, auto_reply: true } })], onChange)
+  const pill = view.querySelector('[data-testid="slack-wait-status"]') as HTMLButtonElement
+  expect(pill.tagName).toBe('BUTTON')
+  expect(view.querySelector('[data-testid="slack-wait-duration-menu"]')).toBeNull()
+
+  await act(async () => pill.click())
+  const menu = view.querySelector('[data-testid="slack-wait-duration-menu"]')!
+  expect(menu).not.toBeNull()
+  expect(menu.textContent).toContain('3 hours')
+  expect(menu.textContent).toContain('2 days')
+  expect(menu.textContent).toContain('14 days')
+
+  const twoDays = view.querySelector('[data-testid="slack-wait-extend-2d"]') as HTMLButtonElement
+  await act(async () => twoDays.click())
+  expect(view.querySelector('[data-testid="slack-wait-duration-menu"]')).toBeNull()
+  expect(api.manage).toHaveBeenCalledWith(
+    'project-1',
+    'update',
+    'cond-1',
+    { slack_thread: expect.objectContaining({ channel_id: 'C0CHAN0001', auto_reply: true }) },
+    'rev-1',
+    'work',
+  )
+  const slackExpires = api.manage.mock.calls[0][3].slack_thread.expires_at as number
+  expect(slackExpires).toBeGreaterThanOrEqual(nowSec + 2 * 24 * 3600 - 5)
+  expect(slackExpires).toBeLessThanOrEqual(nowSec + 2 * 24 * 3600 + 5)
+  expect(onChange).toHaveBeenCalledTimes(1)
+
+  // Escape closes the picker without calling manage
+  await act(async () => pill.click())
+  expect(view.querySelector('[data-testid="slack-wait-duration-menu"]')).not.toBeNull()
+  await act(async () => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })) })
+  expect(view.querySelector('[data-testid="slack-wait-duration-menu"]')).toBeNull()
+  expect(api.manage).toHaveBeenCalledTimes(1)
+
+  // Also extends multi-app reply_wait (e.g. Gmail) up to 14 days
+  host?.remove()
+  api.manage.mockClear()
+  const gmailWait: ConditionTrigger = {
+    id: 'cond-gmail', name: 'Gmail replies: Q4 pricing', enabled: true, cron_expression: '* * * * *', timezone: '', script: '', sha256: '', revision: 'rev-g1',
+    target: { kind: 'agent', chat_id: 'abc' },
+    reply_wait: { source: 'gmail', session_id: 'chat-1', target_id: 'thread-123', thread_id: 'thread-123', sent_id: 'msg-1', label: 'Q4 pricing', expires_at: nowSec + 3 * 3600 },
+  }
+  view = await render([gmailWait], onChange)
+  await act(async () => (view.querySelector('[data-testid="slack-wait-status"]') as HTMLButtonElement).click())
+  await act(async () => (view.querySelector('[data-testid="slack-wait-extend-14d"]') as HTMLButtonElement).click())
+  expect(api.manage).toHaveBeenCalledWith(
+    'project-1',
+    'update',
+    'cond-gmail',
+    { reply_wait: expect.objectContaining({ source: 'gmail', target_id: 'thread-123' }) },
+    'rev-g1',
+    'work',
+  )
+  const gmailExpires = api.manage.mock.calls[0][3].reply_wait.expires_at as number
+  expect(gmailExpires).toBeGreaterThanOrEqual(nowSec + 14 * 24 * 3600 - 120)
+  expect(gmailExpires).toBeLessThanOrEqual(nowSec + 14 * 24 * 3600)
+})
