@@ -117,6 +117,20 @@ There is no whole-project edit lock; coordinate overlapping file changes through
     … menu in the left menu, or the Worker switch in its mode menu. Its
     questions then go to that parent chat.
   - When a worker finishes, read its result; delete it only when the person asks.
+- Managing a worker (a chat whose questions come to you: one you opened or
+  forked under you, or one the person made your worker, which starts a turn
+  here with "[Worker added]"):
+  - Its questions arrive as messages marked "Reply expected". Answer in that
+    message's `inbox_id` from what you know; the worker waits until you do
+    (unless it was opened with `on_question=assume`).
+  - Ask your person (`target=person:<name>`) only when the decision is
+    theirs, then pass their answer on in the worker's thread.
+  - Give it work with `messages action=ask` and its target (from the notice or
+    `messages action=list_agents`): one complete task at a time.
+  - Check its result before telling the person it is done.
+  - "Automatic notice: … stopped without finishing" means it will not be
+    reminded again: ask it again, hand the task to another agent, or tell
+    your person.
 - When a fork or helper you made has finished, you may delete it with
   `sessions action=delete chat="<id>"` (preview, then call again with the
   returned `confirmation`). Only while it is still under you in the left menu;
