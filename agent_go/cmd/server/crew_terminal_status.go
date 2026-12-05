@@ -61,6 +61,10 @@ func (api *StreamingAPI) externalTerminalStatus(w http.ResponseWriter, r *http.R
 			}
 		}
 		out["online"], out["people_online"] = online, peopleOnline
+		workContext := crewTeamAgentWorkContexts(r.Context(), t, claims.UserID)
+		if myOverlaps := crewTeamComputeOverlaps(r.Context(), t, people, claims.UserID, workContext)[row.ID]; len(myOverlaps) > 0 {
+			out["overlaps"] = crewTerminalStatusOverlaps(myOverlaps)
+		}
 		if pane && externalArg(args, "query") != "" {
 			// One agent opened in the pane (#3357): its row and, when shared Live, its last messages.
 			detail, ok := api.teamPaneAgentDetail(r.Context(), t, claims.UserID, externalArg(args, "query"))
@@ -120,4 +124,33 @@ func (api *StreamingAPI) externalTerminalStatus(w http.ResponseWriter, r *http.R
 	}
 	log.Printf("[TERMINAL_STATUS] agent=%s project=%s pane=%t outcome=ready", named.ID, t.ProjectID, pane)
 	externalJSON(w, out)
+}
+
+func crewTerminalStatusOverlaps(overlaps []crewTeamOverlap) []map[string]any {
+	out := make([]map[string]any, 0, min(len(overlaps), 3))
+	for _, ov := range overlaps {
+		if len(out) >= 3 {
+			break
+		}
+		item := map[string]any{
+			"kind":       ov.Kind,
+			"peer_owner": ov.PeerOwner,
+			"peer_name":  ov.PeerName,
+		}
+		if ov.PeerMine {
+			item["peer_mine"] = true
+		}
+		if ov.PeerBranch != "" {
+			item["branch"] = ov.PeerBranch
+		}
+		if len(ov.Files) > 0 {
+			files := ov.Files
+			if len(files) > 2 {
+				files = files[:2]
+			}
+			item["files"] = files
+		}
+		out = append(out, item)
+	}
+	return out
 }

@@ -248,3 +248,93 @@ func TestOverlapDetectionPrivacyAndRules(t *testing.T) {
 		t.Fatalf("crewMacTeamTab must never serialize WorkFiles to disk: %s", string(encoded))
 	}
 }
+
+// Protects #5714: uncommitted edits on main still catch file overlaps with
+// teammates without triggering false branch overlaps, while auto-bumped version
+// and changelog noise files are ignored.
+func TestOverlapUncommittedMainAndNoiseFilter(t *testing.T) {
+	base := t.TempDir()
+	repo := filepath.Join(base, "app")
+	if err := os.MkdirAll(filepath.Join(repo, "frontend", "src"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	runTestGit(t, repo, "init", "-b", "main")
+	runTestGit(t, repo, "remote", "add", "origin", "git@github.com:example/core-app.git")
+	if err := os.WriteFile(filepath.Join(repo, "auth.go"), []byte("package auth\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "frontend", "src", "version.ts"), []byte("export const v = 1\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "CHANGELOG.md"), []byte("# log\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runTestGit(t, repo, "add", ".")
+	runTestGit(t, repo, "commit", "-m", "initial")
+
+	// Dirty only noise files on main -> still ignored.
+	if err := os.WriteFile(filepath.Join(repo, "frontend", "src", "version.ts"), []byte("export const v = 2\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(repo, "CHANGELOG.md"), []byte("# log 2\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := detectTurnGitCheckouts([]string{"edit " + filepath.Join(repo, "frontend", "src", "version.ts")}, base); len(got) != 0 {
+		t.Fatalf("noise-only edits on main must be ignored, got %+v", got)
+	}
+
+	// Dirty a real source file on main -> detected and collides on file (not branch).
+	if err := os.WriteFile(filepath.Join(repo, "auth.go"), []byte("package auth // dirty on main\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	checkouts := detectTurnGitCheckouts([]string{"edit " + filepath.Join(repo, "auth.go")}, base)
+	if len(checkouts) != 1 || checkouts[0].branch != "main" {
+		t.Fatalf("expected dirty main checkout, got %+v", checkouts)
+	}
+	sessionID := "test-overlap-main-" + t.Name()
+	t.Cleanup(func() {
+		sessionWorkFilesStore.mu.Lock()
+		delete(sessionWorkFilesStore.sessions, sessionID)
+		sessionWorkFilesStore.mu.Unlock()
+	})
+	now := time.Now().UTC()
+	recordSessionTurnCheckouts(context.Background(), sessionID, base, checkouts, "", now)
+	sets := getSessionWorkFiles(context.Background(), sessionID, now.Add(time.Second))
+	if len(sets) != 1 || strings.Join(sets[0].Files, ",") != "auth.go" {
+		t.Fatalf("expected only auth.go on dirty main, got %+v", sets)
+	}
+
+	// Pair with a teammate editing auth.go on main too: file overlap, never branch overlap.
+	team := crewTeam{
+		ProjectID: "p-main",
+		On:        true,
+		OwnerID:   "owner",
+		People:    []crewTeamPerson{{UserID: "maya"}},
+		Agents: map[string]crewTeamRegisteredAgent{
+			"maya-main": {ID: "maya-main", OwnerID: "maya", ChatKey: "maya-main", InTeam: true},
+		},
+	}
+	people := []crewTeamAgentsPerson{
+		{
+			UserID: "owner", Name: "Owner",
+			Agents: []crewTeamAgent{{ID: "own-main", ChatKey: "own-main", Name: "Main", Place: "mac", workFiles: sets}},
+		},
+		{
+			UserID: "maya", Name: "Maya", MacOn: true,
+			Agents: []crewTeamAgent{{ID: "maya-main", ChatKey: "maya-main", Name: "Hotfix", Place: "mac", InTeam: true, workFiles: []crewTeamWorkFileSet{
+				{Repo: "example/core-app", Branch: "main", Files: []string{"auth.go", "frontend/src/version.ts"}, UpdatedAt: now.Format(time.RFC3339)},
+			}}},
+		},
+	}
+	overlaps := crewTeamComputeOverlaps(context.Background(), team, people, "owner", func(string, crewTeamAgent) *crewTeamWorkContext { return nil })
+	got := overlaps["own-main"]
+	if len(got) != 1 || got[0].Kind != "file" || strings.Join(got[0].Files, ",") != "auth.go" {
+		t.Fatalf("expected file-only overlap on auth.go, got %+v", got)
+	}
+
+	// Cleaning auth.go clears main checkout automatically on next refresh.
+	runTestGit(t, repo, "checkout", "--", "auth.go")
+	if after := getSessionWorkFiles(context.Background(), sessionID, now.Add(time.Minute)); len(after) != 0 {
+		t.Fatalf("expected clean main checkout to clear, got %+v", after)
+	}
+}

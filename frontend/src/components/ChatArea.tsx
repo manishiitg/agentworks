@@ -91,6 +91,7 @@ import {
 } from '../utils/workflowSessionSubscription'
 import { activateTab } from '../utils/activateTab'
 import { TeamAgentWatchingStatus } from './chat/TeamAgentWatchingStatus'
+import { OwnChatOverlapBanner } from '../products/work/OwnChatOverlapBanner'
 import { buildCleanConversationItems } from '../utils/cleanConversation'
 import { coalesceNativeHelperActivity } from '../utils/nativeHelperActivity'
 import { ChatAgentsStrip, useChatHelpers } from './chat/ChatAgents'
@@ -3765,6 +3766,13 @@ const ChatAreaInner = forwardRef((props: ChatAreaProps, ref: ForwardedRef<ChatAr
       {!hideInput && !observingOwnerTab && activeSessionId && <ChatAgentsStrip sessionId={activeSessionId} tabId={activeTab?.tabId} helpers={chatHelpers} turnStartedAt={activeTabIsStreaming ? lastUserMessageAt : undefined} />}
       {!hideInput && !observingOwnerTab && activeSessionId && activeTab?.tabId && (
         <ComposerReviewChip tabId={activeTab.tabId} sessionId={activeSessionId} workspacePath={activeTabProfileWorkspace || activeWorkflowPreset?.selectedFolder?.filepath || ''} canSend={!activeTab.metadata?.isViewOnly && !isReadOnlyRunView} />
+      )}
+      {!hideInput && !observingOwnerTab && activeTab?.metadata?.agentProfileId === 'work' && activeTab?.metadata?.agentProfileProjectId && (
+        <OwnChatOverlapBanner
+          projectId={activeTab.metadata.agentProfileProjectId}
+          chatKey={activeTab.metadata.agentProfileConversationKey || activeSessionId || undefined}
+          isDefault={activeTab.metadata.agentProfileIsDefaultAgent === true}
+        />
       )}
       {!hideInput && !observingOwnerTab && (
         <ChatInput

@@ -31,7 +31,7 @@ function overlapSummary(overlaps: TeamOverlap[]): { kind: 'branch' | 'file'; lab
   }
 }
 
-function buildCoordinateMessage(ov: TeamOverlap, myBranch?: string): string {
+export function buildCoordinateMessage(ov: TeamOverlap, myBranch?: string): string {
   const files = (ov.files || []).slice(0, 3).map(f => `\`${f}\``).join(', ')
   const more = (ov.files || []).length > 3 ? ` (+${(ov.files || []).length - 3} more)` : ''
   if (ov.kind === 'branch') {
