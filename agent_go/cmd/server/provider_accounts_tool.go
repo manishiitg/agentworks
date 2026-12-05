@@ -30,25 +30,32 @@ func providerAccountsToolDefinition(add func(string, string, bool, bool, map[str
 		"promote_to_company (admin only): promote your own personal server login to the server's company account (global:<provider>) so it can be shared with chosen people or everyone. "+
 		"share: set who may use an account (your own personal account, including a personal server login, or a company account if you are an admin) and optionally pause/resume it. "+
 		"set_models: restrict which models may run on a personal account (owner) or a company account (admin); pass models=[] (or all_models=true) for all models; for company accounts, pass user_id or email to set a per-person override. "+
+		"list_models: browse and filter live models for a BYOK account (account_id) or public BYOK service (service, e.g. openrouter, nvidia), with optional query, free_only, recommended_only, and limit (default 30, max 100). "+
+		"try_model: send one short tool-calling probe to verify that model on your own BYOK account_id can call tools as an agent (owner only). "+
 		"set_limits (admin only): set daily and/or weekly token limits or max_effort on a company account (global:<provider>) as the account default, a per-model cap (model), or a per-person override (user_id/email); omit account_id with user_id/email for a person's overall cap. 0 = unlimited/default, -1 = unlimited override for a person; max_effort caps reasoning effort (minimal/low/medium/high/xhigh/max, or \"\" to clear). "+
 		"usage (admin/reviewer): read per-person daily/weekly token usage, effective limits, and allowed models on company accounts (optionally filtered by account_id, user_id/email). "+
 		"Use account_id from list and user IDs from targets.", true, false, map[string]any{
-		"action":     map[string]any{"type": "string", "enum": []any{"list", "targets", "status", "sign_in", "sign_out", "remove", "add_on_server", "move_to_server", "share", "promote_to_company", "set_models", "set_limits", "usage"}},
-		"account_id": externalString("Account id from list; required except for list, targets, usage, and overall per-person set_limits."),
-		"server":      externalString("Connected server id or name from list (servers). On Mac: destination for add_on_server/move_to_server, or target server for list/targets/share/promote_to_company/set_models/set_limits/usage/status/sign_in/sign_out/remove."),
-		"auth_method": map[string]any{"type": "string", "enum": []any{"cli_login"}, "description": "add_on_server: pass \"cli_login\" to add a browser-login account on the server even when a local API key is set."},
-		"verify":     map[string]any{"type": "boolean", "description": "status: also send one small model request to prove the login works."},
-		"access":     map[string]any{"type": "string", "enum": []any{"private", "people", "all"}, "description": "share: private (only you on personal accounts, admins only on company accounts), people (chosen users), or all (everyone, company accounts only)."},
-		"users":      map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "share: user IDs from targets when access is people."},
-		"paused":     map[string]any{"type": "boolean", "description": "share: pause (true) or resume (false) the account."},
-		"user_id":    externalString("set_models/set_limits/usage: target person's user_id from targets (company accounts only for set_models/set_limits)."),
-		"email":      externalString("set_models/set_limits/usage: target person's email (alternative to user_id)."),
-		"models":     map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "set_models: allowed model IDs (empty [] allows all models; [\"*\"] allows all models on a per-person override)."},
-		"all_models": map[string]any{"type": "boolean", "description": "set_models: allow all models on the account (or for the named person on a company account)."},
-		"model":      externalString("set_limits: set a per-model daily/weekly cap on a company account (no user_id/email)."),
-		"daily":      map[string]any{"type": "integer", "minimum": -1, "description": "set_limits: daily token cap (UTC day; 0 = unlimited or inherit default, -1 = unlimited override for a person)."},
-		"weekly":     map[string]any{"type": "integer", "minimum": -1, "description": "set_limits: weekly token cap (Monday-start UTC week; 0 = unlimited or inherit default, -1 = unlimited override for a person)."},
-		"max_effort": map[string]any{"type": "string", "enum": []any{"", "minimal", "low", "medium", "high", "xhigh", "max"}, "description": "set_limits: cap maximum reasoning effort on a company account (global:<provider>); empty string clears the cap."},
+		"action":           map[string]any{"type": "string", "enum": []any{"list", "targets", "status", "sign_in", "sign_out", "remove", "add_on_server", "move_to_server", "share", "promote_to_company", "set_models", "list_models", "try_model", "set_limits", "usage"}},
+		"account_id":       externalString("Account id from list; required except for list, targets, usage, list_models (when service is given), and overall per-person set_limits."),
+		"server":           externalString("Connected server id or name from list (servers). On Mac: destination for add_on_server/move_to_server, or target server for list/targets/share/promote_to_company/set_models/list_models/try_model/set_limits/usage/status/sign_in/sign_out/remove."),
+		"auth_method":      map[string]any{"type": "string", "enum": []any{"cli_login"}, "description": "add_on_server: pass \"cli_login\" to add a browser-login account on the server even when a local API key is set."},
+		"verify":           map[string]any{"type": "boolean", "description": "status: also send one small model request to prove the login works."},
+		"access":           map[string]any{"type": "string", "enum": []any{"private", "people", "all"}, "description": "share: private (only you on personal accounts, admins only on company accounts), people (chosen users), or all (everyone, company accounts only)."},
+		"users":            map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "share: user IDs from targets when access is people."},
+		"paused":           map[string]any{"type": "boolean", "description": "share: pause (true) or resume (false) the account."},
+		"user_id":          externalString("set_models/set_limits/usage: target person's user_id from targets (company accounts only for set_models/set_limits)."),
+		"email":            externalString("set_models/set_limits/usage: target person's email (alternative to user_id)."),
+		"models":           map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "set_models: allowed model IDs (empty [] allows all models; [\"*\"] allows all models on a per-person override)."},
+		"all_models":       map[string]any{"type": "boolean", "description": "set_models: allow all models on the account (or for the named person on a company account)."},
+		"model":            externalString("set_limits: set a per-model daily/weekly cap on a company account (no user_id/email); try_model: model ID to probe (from list_models, e.g. openrouter/nvidia/nemotron-3-ultra-550b-a55b:free)."),
+		"service":          externalString("list_models: public BYOK service id (e.g. openrouter, nvidia) to browse without an account_id."),
+		"query":            externalString("list_models: case-insensitive substring filter on model_id or model_name."),
+		"free_only":        map[string]any{"type": "boolean", "description": "list_models: return only free models."},
+		"recommended_only": map[string]any{"type": "boolean", "description": "list_models: return only models recommended for agents (tool-capable)."},
+		"limit":            map[string]any{"type": "integer", "minimum": 1, "maximum": 100, "description": "list_models: max models to return (default 30, max 100)."},
+		"daily":            map[string]any{"type": "integer", "minimum": -1, "description": "set_limits: daily token cap (UTC day; 0 = unlimited or inherit default, -1 = unlimited override for a person)."},
+		"weekly":           map[string]any{"type": "integer", "minimum": -1, "description": "set_limits: weekly token cap (Monday-start UTC week; 0 = unlimited or inherit default, -1 = unlimited override for a person)."},
+		"max_effort":       map[string]any{"type": "string", "enum": []any{"", "minimal", "low", "medium", "high", "xhigh", "max"}, "description": "set_limits: cap maximum reasoning effort on a company account (global:<provider>); empty string clears the cap."},
 	}, "action")
 }
 
@@ -69,11 +76,12 @@ func (api *StreamingAPI) externalProviderAccountsCall(w http.ResponseWriter, r *
 	}
 	action := externalArg(args, "action")
 	id := strings.TrimSpace(externalArg(args, "account_id"))
-	if action != "list" && action != "targets" && action != "status" && action != "usage" && claims.AccessToken != nil && !claims.AccessToken.Allows("crews:write") {
+	if action != "list" && action != "targets" && action != "status" && action != "usage" && action != "list_models" && claims.AccessToken != nil && !claims.AccessToken.Allows("crews:write") {
+		log.Printf("[AI_ACCOUNTS] event=tool_refused actor=%s action=%s account=%s reason=read_only_token", claims.UserID, action, id)
 		externalError(w, http.StatusForbidden, "forbidden", "This connection can look at AI accounts but not change them. Use AI accounts in Settings.")
 		return
 	}
-	if action != "list" && action != "targets" && action != "usage" && action != "set_limits" && id == "" {
+	if action != "list" && action != "targets" && action != "usage" && action != "set_limits" && action != "list_models" && id == "" {
 		externalError(w, http.StatusBadRequest, "invalid_arguments", "Give account_id from ai_accounts action=list.")
 		return
 	}
@@ -126,6 +134,12 @@ func (api *StreamingAPI) externalProviderAccountsCall(w http.ResponseWriter, r *
 	case "set_models":
 		api.providerAccountsSetModels(w, r, claims, id, path, vars, args)
 		return
+	case "list_models":
+		api.providerAccountsListModels(w, r, claims, id, args)
+		return
+	case "try_model":
+		api.providerAccountsTryModel(w, r, claims, id, args)
+		return
 	case "set_limits":
 		api.providerAccountsSetLimits(w, r, id, path, vars, args)
 		return
@@ -150,7 +164,7 @@ func (api *StreamingAPI) externalProviderAccountsCall(w http.ResponseWriter, r *
 			api.copyProviderAccountToServer(w, r, server)
 		})
 	default:
-		externalError(w, http.StatusBadRequest, "invalid_arguments", "Use list, targets, status, sign_in, sign_out, remove, add_on_server, move_to_server, share, promote_to_company, set_models, set_limits or usage.")
+		externalError(w, http.StatusBadRequest, "invalid_arguments", "Use list, targets, status, sign_in, sign_out, remove, add_on_server, move_to_server, share, promote_to_company, set_models, list_models, try_model, set_limits or usage.")
 		return
 	}
 	if status >= 300 {
@@ -285,6 +299,112 @@ func (api *StreamingAPI) providerAccountsSetModels(w http.ResponseWriter, r *htt
 	externalJSON(w, map[string]any{"ok": true, "account_id": id, "allowed_models": models})
 }
 
+// providerAccountsListModels lists and filters live models for a BYOK account or public BYOK service
+// through handleByok so catalog caching, ownership and sharing rules match the UI.
+func (api *StreamingAPI) providerAccountsListModels(w http.ResponseWriter, r *http.Request, claims *UserClaims, id string, args map[string]any) {
+	service := strings.TrimSpace(externalArg(args, "service"))
+	if id == "" && service == "" {
+		log.Printf("[AI_ACCOUNTS] event=list_models_refused actor=%s reason=missing_target", claims.UserID)
+		externalError(w, http.StatusBadRequest, "invalid_arguments", "Give account_id (from ai_accounts action=list) or service (e.g. openrouter).")
+		return
+	}
+	payload := byokRequestBody{ConnectionID: id, Service: service}
+	if id != "" {
+		payload.Service = ""
+	}
+	status, body := api.providerAccountsForward(r, http.MethodPost, "/api/byok/models", map[string]string{"action": "models"}, payload, api.handleByok)
+	if status >= 300 {
+		log.Printf("[AI_ACCOUNTS] event=list_models_refused actor=%s account=%s service=%s status=%d reason=byok_error", claims.UserID, id, service, status)
+		externalError(w, status, "refused", laptopActionErrorText(body))
+		return
+	}
+	var parsed struct {
+		Models       []byokModel `json:"models"`
+		DefaultModel string      `json:"default_model"`
+	}
+	if err := json.Unmarshal([]byte(body), &parsed); err != nil {
+		log.Printf("[AI_ACCOUNTS] event=list_models_refused actor=%s account=%s service=%s reason=decode_error", claims.UserID, id, service)
+		externalError(w, http.StatusBadGateway, "unavailable", "Could not read the model list.")
+		return
+	}
+	query := strings.ToLower(strings.TrimSpace(externalArg(args, "query")))
+	freeOnly, _ := args["free_only"].(bool)
+	recommendedOnly, _ := args["recommended_only"].(bool)
+	limit := providerAccountsIntArg(args["limit"], 30, 1, 100)
+
+	filtered := make([]byokModel, 0, len(parsed.Models))
+	for _, m := range parsed.Models {
+		if freeOnly && !m.IsFree {
+			continue
+		}
+		if recommendedOnly && !m.Recommended {
+			continue
+		}
+		if query != "" && !strings.Contains(strings.ToLower(m.ModelID), query) && !strings.Contains(strings.ToLower(m.ModelName), query) {
+			continue
+		}
+		filtered = append(filtered, m)
+	}
+	total := len(filtered)
+	truncated := total > limit
+	if truncated {
+		filtered = filtered[:limit]
+	}
+	log.Printf("[AI_ACCOUNTS] event=list_models actor=%s account=%s service=%s total=%d returned=%d truncated=%t free_only=%t recommended_only=%t", claims.UserID, id, service, total, len(filtered), truncated, freeOnly, recommendedOnly)
+	externalJSON(w, map[string]any{
+		"models":        filtered,
+		"default_model": parsed.DefaultModel,
+		"total":         total,
+		"returned":      len(filtered),
+		"truncated":     truncated,
+	})
+}
+
+// providerAccountsTryModel runs a one-request tool-calling probe on a BYOK account's model through
+// handleByok so the owner-only key check is enforced and no credential is ever exposed.
+func (api *StreamingAPI) providerAccountsTryModel(w http.ResponseWriter, r *http.Request, claims *UserClaims, id string, args map[string]any) {
+	model := strings.TrimSpace(externalArg(args, "model"))
+	if model == "" {
+		log.Printf("[AI_ACCOUNTS] event=try_model_refused actor=%s account=%s reason=missing_model", claims.UserID, id)
+		externalError(w, http.StatusBadRequest, "invalid_arguments", "Give model (a model ID from ai_accounts action=list_models).")
+		return
+	}
+	status, body := api.providerAccountsForward(r, http.MethodPost, "/api/byok/try-model", map[string]string{"action": "try-model"}, byokRequestBody{ConnectionID: id, Model: model}, api.handleByok)
+	if status >= 300 {
+		log.Printf("[AI_ACCOUNTS] event=try_model_refused actor=%s account=%s model=%s status=%d reason=byok_error", claims.UserID, id, model, status)
+		externalError(w, status, "refused", laptopActionErrorText(body))
+		return
+	}
+	log.Printf("[AI_ACCOUNTS] event=try_model actor=%s account=%s model=%s", claims.UserID, id, model)
+	w.Header().Set("Content-Type", "application/json")
+	_, _ = w.Write([]byte(body))
+}
+
+func providerAccountsIntArg(raw any, fallback, minVal, maxVal int) int {
+	val := fallback
+	switch v := raw.(type) {
+	case int:
+		val = v
+	case int64:
+		val = int(v)
+	case float64:
+		val = int(v)
+	case json.Number:
+		if n, err := v.Int64(); err == nil {
+			val = int(n)
+		}
+	default:
+		return fallback
+	}
+	if val < minVal {
+		return minVal
+	}
+	if val > maxVal {
+		return maxVal
+	}
+	return val
+}
+
 // providerAccountsSetLimits delegates to set_token_limits for company account defaults, per-model caps, per-person
 // overrides, or overall per-person caps, and also handles max_effort on company accounts.
 func (api *StreamingAPI) providerAccountsSetLimits(w http.ResponseWriter, r *http.Request, id, path string, vars map[string]string, args map[string]any) {
@@ -350,7 +470,7 @@ func (api *StreamingAPI) maybeForwardProviderAccountsToServer(w http.ResponseWri
 			return true
 		}
 		conn = &c
-	} else if id != "" && (action == "share" || action == "promote_to_company" || action == "set_models" || action == "set_limits" || action == "status" || action == "sign_out") {
+	} else if id != "" && (action == "share" || action == "promote_to_company" || action == "set_models" || action == "list_models" || action == "try_model" || action == "set_limits" || action == "status" || action == "sign_out") {
 		if view, ok := api.findMacSyncedAccountView(r.Context(), claims.UserID, currentUserIsAdmin(r), id); ok {
 			c, err := providerAccountsDesktopConnection(claims.UserID, view.ViaConnection)
 			if err != nil {
