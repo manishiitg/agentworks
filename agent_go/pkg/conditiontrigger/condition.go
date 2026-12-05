@@ -168,14 +168,34 @@ type SlackThread struct {
 var slackTS = regexp.MustCompile(`^[0-9]{10}\.[0-9]{6}$`)
 var slackChannel = regexp.MustCompile(`^[A-Z0-9]{6,20}$`)
 
+// ToReplyWait promotes a legacy saved slack_thread record into the unified ReplyWait shape (#5809).
+func (t *SlackThread) ToReplyWait() *ReplyWait {
+	if t == nil {
+		return nil
+	}
+	return &ReplyWait{
+		Source:       ReplySourceSlack,
+		ChatKey:      t.ChatKey,
+		SessionID:    t.SessionID,
+		ConnectionID: t.Server,
+		TargetID:     t.ChannelID,
+		ThreadID:     t.ThreadTS,
+		SentID:       t.SentTS,
+		Link:         t.Link,
+		Label:        t.Label,
+		Preview:      t.Preview,
+		ExpiresAt:    t.ExpiresAt,
+		AutoReply:    t.AutoReply,
+	}
+}
+
 // ReplyWait source identifiers (#5723, narrowed in #5798 to Slack and GitHub).
-// Each source has a dedicated JSON-API adapter on the server.
 const (
 	ReplySourceSlack       = "slack"
 	ReplySourceGitHubIssue = "github_issue"
 )
 
-// ValidReplyWaitSource reports whether source is one of the supported reply-wait adapters.
+// ValidReplyWaitSource reports whether source is one of the supported reply-wait sources.
 func ValidReplyWaitSource(source string) bool {
 	switch source {
 	case ReplySourceSlack, ReplySourceGitHubIssue:
@@ -184,9 +204,9 @@ func ValidReplyWaitSource(source string) bool {
 	return false
 }
 
-// ReplyWait waits for replies on one external item (Slack or GitHub issue) that the project
-// owner's chat sent or chose (#5723, #5798). Existing saved SlackThread watches remain
-// supported and run on the same core.
+// ReplyWait waits for replies on one external item (Slack thread or GitHub issue) that the project
+// owner's chat sent or chose (#5723, #5798, #5809). Legacy saved SlackThread records normalize
+// into ReplyWait (source="slack") via NormalizeReplyWait / EffectiveReplyWait.
 type ReplyWait struct {
 	Source       string `json:"source"`
 	ChatKey      string `json:"chat_key,omitempty"`
@@ -197,22 +217,38 @@ type ReplyWait struct {
 	SentID       string `json:"sent_id,omitempty"`
 	Link         string `json:"link,omitempty"`
 	Label        string `json:"label,omitempty"`
+	Preview      string `json:"preview,omitempty"`
 	ExpiresAt    int64  `json:"expires_at"`
 	AutoReply    bool   `json:"auto_reply,omitempty"`
 }
 
+// EffectiveReplyWait returns ReplyWait, or converts a legacy SlackThread when present.
+func (c Config) EffectiveReplyWait() *ReplyWait {
+	if c.ReplyWait != nil {
+		return c.ReplyWait
+	}
+	return c.SlackThread.ToReplyWait()
+}
+
+// NormalizeReplyWait promotes a legacy SlackThread into ReplyWait when ReplyWait is unset.
+// When both are set, both remain so Validate refuses the conflicting watcher.
+func (c *Config) NormalizeReplyWait() {
+	if c != nil && c.SlackThread != nil && c.ReplyWait == nil {
+		c.ReplyWait = c.SlackThread.ToReplyWait()
+		c.SlackThread = nil
+	}
+}
+
 // Native watches are run by the server (no script) and wake exactly one saved chat.
-func (c Config) Native() bool { return c.GitHubPR != nil || c.SlackThread != nil || c.ReplyWait != nil }
+func (c Config) Native() bool { return c.GitHubPR != nil || c.EffectiveReplyWait() != nil }
 
 // BoundChat is the one chat a native watch belongs to.
 func (c Config) BoundChat() (key, session string, ok bool) {
-	switch {
-	case c.GitHubPR != nil:
+	if c.GitHubPR != nil {
 		return c.GitHubPR.ChatKey, c.GitHubPR.SessionID, true
-	case c.SlackThread != nil:
-		return c.SlackThread.ChatKey, c.SlackThread.SessionID, true
-	case c.ReplyWait != nil:
-		return c.ReplyWait.ChatKey, c.ReplyWait.SessionID, true
+	}
+	if w := c.EffectiveReplyWait(); w != nil {
+		return w.ChatKey, w.SessionID, true
 	}
 	return "", "", false
 }
@@ -288,34 +324,31 @@ func (c Config) Validate() error {
 	if nativeCount > 1 {
 		return errors.New("a Watcher watches one source")
 	}
-	if w := c.ReplyWait; w != nil {
+	if w := c.EffectiveReplyWait(); w != nil {
 		if !ValidReplyWaitSource(w.Source) {
 			return errors.New("choose a supported reply wait source")
 		}
-		if strings.TrimSpace(w.TargetID) == "" || len(w.TargetID) > 300 || strings.ContainsAny(w.TargetID, "\x00\r\n") {
-			return errors.New("choose the thread, file, event or issue to wait on")
+		if w.Source == ReplySourceSlack {
+			if !slackChannel.MatchString(w.TargetID) || !slackTS.MatchString(w.ThreadID) || !slackTS.MatchString(w.SentID) {
+				return errors.New("choose a sent Slack message (channel and message time)")
+			}
+			if strings.TrimSpace(w.ConnectionID) == "" || len(w.ConnectionID) > 200 || strings.ContainsAny(w.ConnectionID, "/\\\x00\r\n ") {
+				return errors.New("save the Slack account that sent the message")
+			}
+			if c.SlackThread != nil && (len(c.SlackThread.Tool) > 200 || strings.ContainsAny(c.SlackThread.Tool, "/\\\x00\r\n ")) {
+				return errors.New("save the Slack account that sent the message")
+			}
+		} else if strings.TrimSpace(w.TargetID) == "" || len(w.TargetID) > 300 || strings.ContainsAny(w.TargetID, "\x00\r\n") {
+			return errors.New("choose the thread or issue to wait on")
 		}
 		if len(w.ConnectionID) > 200 || len(w.ThreadID) > 300 || len(w.SentID) > 300 || strings.ContainsAny(w.ConnectionID+w.ThreadID+w.SentID, "/\\\x00\r\n ") {
 			return errors.New("invalid reply wait connection or message identifier")
 		}
-		if w.ExpiresAt <= 0 || len(w.Link) > 2048 || len(w.Label) > 200 {
+		if w.ExpiresAt <= 0 || len(w.Link) > 2048 || len(w.Label) > 200 || len(w.Preview) > 300 {
 			return errors.New("set when to stop waiting for replies")
 		}
 		if c.CheckMode != "" && c.CheckMode != "schedule" || c.EmailSource != "" || len(c.Secrets) != 0 || c.Script != "" || c.Once || c.Target.Kind != "agent" || c.Target.ChatID == "" || c.Target.ChatID == "new" {
 			return errors.New("a reply wait checks on a schedule and sends to one existing project chat")
-		}
-	} else if t := c.SlackThread; t != nil {
-		if !slackChannel.MatchString(t.ChannelID) || !slackTS.MatchString(t.ThreadTS) || !slackTS.MatchString(t.SentTS) {
-			return errors.New("choose a sent Slack message (channel and message time)")
-		}
-		if strings.TrimSpace(t.Server) == "" || len(t.Server) > 200 || len(t.Tool) > 200 || strings.ContainsAny(t.Server+t.Tool, "/\\\x00\r\n ") {
-			return errors.New("save the Slack account that sent the message")
-		}
-		if t.ExpiresAt <= 0 || len(t.Link) > 2048 || len(t.Label) > 200 || len(t.Preview) > 300 {
-			return errors.New("set when to stop waiting for replies")
-		}
-		if c.CheckMode != "" && c.CheckMode != "schedule" || c.EmailSource != "" || len(c.Secrets) != 0 || c.Script != "" || c.Once || c.Target.Kind != "agent" || c.Target.ChatID == "" || c.Target.ChatID == "new" {
-			return errors.New("a Slack reply wait checks on a schedule and sends to one existing project chat")
 		}
 	} else if c.GitHubPR != nil {
 		p := c.GitHubPR

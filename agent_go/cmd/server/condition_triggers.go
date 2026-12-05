@@ -356,9 +356,7 @@ func (c *conditionService) runScript(ctx context.Context, cfg conditiontrigger.C
 	if cfg.GitHubPR != nil {
 		return c.runGitHubPR(ctx, job, cfg, state)
 	}
-	if cfg.SlackThread != nil {
-		return c.runSlackThread(ctx, job, cfg, state)
-	}
+	cfg.NormalizeReplyWait()
 	if cfg.ReplyWait != nil {
 		return c.runReplyWait(ctx, job, cfg, state)
 	}

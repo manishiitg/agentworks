@@ -8,22 +8,30 @@ import (
 	"time"
 
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/conditiontrigger"
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/productschedule"
 )
 
 func TestReplyWaitConfigValidation(t *testing.T) {
 	base := func(source string) conditiontrigger.Config {
+		rw := &conditiontrigger.ReplyWait{
+			Source:       source,
+			ChatKey:      "proj:chat:abc",
+			SessionID:    "sess-1",
+			ConnectionID: "conn-1",
+			TargetID:     "acme/app#42",
+			SentID:       "100",
+			Label:        "acme/app #42",
+			ExpiresAt:    time.Now().Add(time.Hour).Unix(),
+		}
+		if source == conditiontrigger.ReplySourceSlack {
+			rw.TargetID = "C0CHAN0001"
+			rw.ThreadID = "1796284443.679519"
+			rw.SentID = "1796284443.679519"
+			rw.Label = "#general"
+		}
 		return conditiontrigger.Config{
-			ReplyWait: &conditiontrigger.ReplyWait{
-				Source:       source,
-				ChatKey:      "proj:chat:abc",
-				SessionID:    "sess-1",
-				ConnectionID: "conn-1",
-				TargetID:     "thread-123",
-				SentID:       "msg-1",
-				Label:        "Re: Q4 plan",
-				ExpiresAt:    time.Now().Add(time.Hour).Unix(),
-			},
-			Target: conditiontrigger.Target{Kind: "agent", ChatID: "abc", Message: "carry on"},
+			ReplyWait: rw,
+			Target:    conditiontrigger.Target{Kind: "agent", ChatID: "abc", Message: "carry on"},
 		}
 	}
 	for _, src := range []string{
@@ -49,7 +57,7 @@ func TestReplyWaitConfigValidation(t *testing.T) {
 		}
 	}
 	bad := base(conditiontrigger.ReplySourceGitHubIssue)
-	bad.SlackThread = slackWaitTestThread(time.Now().Add(time.Hour))
+	bad.SlackThread = &conditiontrigger.SlackThread{Server: "slack", ChannelID: "C0CHAN0001", ThreadTS: "1796284443.679519", SentTS: "1796284443.679519", ExpiresAt: time.Now().Add(time.Hour).Unix()}
 	if bad.Validate() == nil {
 		t.Fatal("ReplyWait and SlackThread cannot coexist")
 	}
@@ -166,5 +174,37 @@ func TestReplyWaitLegacySlackStateCompatibility(t *testing.T) {
 	replies := res.Out.Events[0].Payload["replies"].([]map[string]interface{})
 	if replies[0]["role"] != "recipient" || !strings.Contains(fmt.Sprint(replies[0]["untrusted_text"]), "new reply") || res.Out.Events[0].Payload["replies_so_far"] != 2 {
 		t.Fatalf("legacy payload = %+v", res.Out.Events[0].Payload)
+	}
+}
+
+func TestLegacySlackThreadNormalizesToReplyWait(t *testing.T) {
+	// Saved legacy slack_thread schedules normalize into reply_wait (source="slack") in conditionView
+	// and Validate, so frontend and backend see one unified watch schema (#5809).
+	legacy := conditiontrigger.Config{
+		SlackThread: &conditiontrigger.SlackThread{
+			ChatKey:   "proj:chat:abc",
+			SessionID: "sess-legacy",
+			Server:    "slack_conn",
+			ChannelID: "C0CHAN0001",
+			ThreadTS:  "1796284443.679519",
+			SentTS:    "1796284443.679519",
+			Link:      "https://example.slack.com/archives/C0CHAN0001/p1796284443679519",
+			Label:     "#general",
+			Preview:   "Please check this build",
+			ExpiresAt: time.Now().Add(time.Hour).Unix(),
+			AutoReply: true,
+		},
+		Target: conditiontrigger.Target{Kind: "agent", ChatID: "abc", Message: "carry on"},
+	}
+	if err := legacy.Validate(); err != nil {
+		t.Fatalf("legacy SlackThread must validate: %v", err)
+	}
+	view := conditionView(productschedule.Schedule{ID: "cond-legacy", Name: "Slack replies: #general", Enabled: true, Condition: &legacy})
+	if _, hasOld := view["slack_thread"]; hasOld {
+		t.Fatalf("conditionView must not emit slack_thread: %+v", view)
+	}
+	rw, _ := view["reply_wait"].(map[string]interface{})
+	if rw == nil || rw["source"] != conditiontrigger.ReplySourceSlack || rw["connection_id"] != "slack_conn" || rw["target_id"] != "C0CHAN0001" || rw["thread_id"] != "1796284443.679519" || rw["sent_id"] != "1796284443.679519" || rw["preview"] != "Please check this build" || rw["auto_reply"] != true {
+		t.Fatalf("normalized view reply_wait = %+v", rw)
 	}
 }

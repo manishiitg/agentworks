@@ -28,12 +28,12 @@ function makeTrigger(partial: Partial<ConditionTrigger>): ConditionTrigger {
 describe('Left-menu active watch icons (#5723, #5798, #5802)', () => {
   it('deduplicates watches by app (Slack and GitHub), uses calm unbordered icons, includes Slack preview in tooltip, and surfaces error state', async () => {
     const triggers: ConditionTrigger[] = [
-      makeTrigger({ id: 'w-s1', slack_thread: { session_id: 's1', chat_key: 'p:chat:chat-a', server: 'slack', channel_id: 'C1', thread_ts: '1.0', sent_ts: '1.0', label: '#launch', preview: 'Can you check preview-4?', expires_at: 9999999999 } }),
-      makeTrigger({ id: 'w-s2', slack_thread: { session_id: 's1', chat_key: 'p:chat:chat-a', server: 'slack', channel_id: 'C2', thread_ts: '2.0', sent_ts: '2.0', label: '#ops', expires_at: 9999999999 } }),
+      makeTrigger({ id: 'w-s1', reply_wait: { source: 'slack', session_id: 's1', chat_key: 'p:chat:chat-a', connection_id: 'slack', target_id: 'C1', thread_id: '1.0', sent_id: '1.0', label: '#launch', preview: 'Can you check preview-4?', expires_at: 9999999999 } }),
+      makeTrigger({ id: 'w-s2', reply_wait: { source: 'slack', session_id: 's1', chat_key: 'p:chat:chat-a', connection_id: 'slack', target_id: 'C2', thread_id: '2.0', sent_id: '2.0', label: '#ops', expires_at: 9999999999 } }),
       makeTrigger({ id: 'w-issue', last_status: 'error', reply_wait: { source: 'github_issue', session_id: 's1', chat_key: 'p:chat:chat-a', target_id: 'acme/app#42', label: 'acme/app #42', expires_at: 9999999999 } }),
       makeTrigger({ id: 'w-pr', github_pr: { session_id: 's1', chat_key: 'p:chat:chat-a', repository: 'acme/app', number: 412, mode: 'ready' } }),
       // Disabled/completed watches must not show in the left menu.
-      makeTrigger({ id: 'w-off', enabled: false, slack_thread: { session_id: 's2', server: 'slack', channel_id: 'C3', thread_ts: '3.0', sent_ts: '3.0', label: '#old', expires_at: 9999999999 } }),
+      makeTrigger({ id: 'w-off', enabled: false, reply_wait: { source: 'slack', session_id: 's2', connection_id: 'slack', target_id: 'C3', thread_id: '3.0', sent_id: '3.0', label: '#old', expires_at: 9999999999 } }),
     ]
     const indexed = indexActiveWatches(triggers)
     const s1 = indexed.bySession.get('s1')!

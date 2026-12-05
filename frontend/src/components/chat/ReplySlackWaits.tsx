@@ -126,12 +126,7 @@ export function ReplySlackWaits({ waits, sessionId, onChange }: { waits: Conditi
   const extend = (wait: ConditionTrigger, secondsFromNow: number) => {
     setOpenMenu(null)
     const expiresAt = Math.floor(Date.now() / 1000) + secondsFromNow
-    return run(wait.id, () => {
-      if (wait.slack_thread) {
-        return conditionTriggersApi.manage(projectId, 'update', wait.id, { slack_thread: { ...wait.slack_thread, expires_at: expiresAt } }, wait.revision, 'work')
-      }
-      return conditionTriggersApi.manage(projectId, 'update', wait.id, { reply_wait: { ...wait.reply_wait!, expires_at: expiresAt } }, wait.revision, 'work')
-    })
+    return run(wait.id, () => conditionTriggersApi.manage(projectId, 'update', wait.id, { reply_wait: { ...wait.reply_wait!, expires_at: expiresAt } }, wait.revision, 'work'))
   }
   const toggleMenu = (waitId: string, buttonEl: HTMLButtonElement) => {
     setOpenMenu(prev => {
@@ -142,34 +137,27 @@ export function ReplySlackWaits({ waits, sessionId, onChange }: { waits: Conditi
     })
   }
   const again = (wait: ConditionTrigger) => run(wait.id, () => {
-    if (wait.slack_thread) {
-      const thread = wait.slack_thread
-      if (wait.completed_at) return conditionTriggersApi.waitSlackReplies(projectId, sessionId, thread)
-      return conditionTriggersApi.manage(projectId, 'update', wait.id, { enabled: true, slack_thread: { ...thread, expires_at: Math.floor(Date.now() / 1000) + WAIT_LIMIT_SECONDS } }, wait.revision, 'work')
-    }
     const rw = wait.reply_wait!
     if (wait.completed_at) return conditionTriggersApi.waitReplies(projectId, sessionId, rw)
     return conditionTriggersApi.manage(projectId, 'update', wait.id, { enabled: true, reply_wait: { ...rw, expires_at: Math.floor(Date.now() / 1000) + WAIT_LIMIT_SECONDS } }, wait.revision, 'work')
   })
-  const setAutoReply = (wait: ConditionTrigger, on: boolean) => run(wait.id, () => {
-    if (wait.slack_thread) {
-      return conditionTriggersApi.manage(projectId, 'update', wait.id, { slack_thread: { ...wait.slack_thread, auto_reply: on } }, wait.revision, 'work')
-    }
-    return conditionTriggersApi.manage(projectId, 'update', wait.id, { reply_wait: { ...wait.reply_wait!, auto_reply: on } }, wait.revision, 'work')
-  })
+  const setAutoReply = (wait: ConditionTrigger, on: boolean) => run(wait.id, () =>
+    conditionTriggersApi.manage(projectId, 'update', wait.id, { reply_wait: { ...wait.reply_wait!, auto_reply: on } }, wait.revision, 'work'),
+  )
   const btn = 'shrink-0 whitespace-nowrap rounded px-1.5 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
   return <div className="mt-1 flex flex-col gap-1 text-xs" aria-label="Reply waits from this turn">
     {waits.map(wait => {
+      const rw = wait.reply_wait
       const source = activeWatchSourceOf(wait) ?? 'slack'
       const sourceLabel = activeWatchSourceLabel(source)
-      const link = wait.slack_thread?.link ?? wait.reply_wait?.link
-      const expiresAt = wait.slack_thread?.expires_at ?? wait.reply_wait?.expires_at ?? 0
-      const autoReply = Boolean(wait.slack_thread?.auto_reply ?? wait.reply_wait?.auto_reply)
+      const link = rw?.link
+      const expiresAt = rw?.expires_at ?? 0
+      const autoReply = Boolean(rw?.auto_reply)
       const supportsAutoReply = source === 'slack'
       const status = slackWaitStatus(wait)
       const replies = replyWaitDeliveredCount(wait)
       const where = replyWaitWhere(wait)
-      const preview = wait.slack_thread?.preview?.trim()
+      const preview = rw?.preview?.trim()
       const isMenuOpen = openMenu?.id === wait.id
       return <div key={wait.id} data-testid="slack-wait-row" data-watch-source={source} className="flex flex-wrap items-center gap-x-3 gap-y-1 text-muted-foreground">
         <span className="inline-flex min-w-0 items-center gap-1.5">

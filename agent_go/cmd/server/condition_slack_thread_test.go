@@ -83,8 +83,17 @@ func slackWaitTestMessages(t *testing.T) []slackMsg {
 	return msgs
 }
 
-func slackWaitTestThread(expires time.Time) *conditiontrigger.SlackThread {
-	return &conditiontrigger.SlackThread{Server: "slack", Tool: "slack_send_message", ChannelID: "C0CHAN0001", ThreadTS: "1796284443.679519", SentTS: "1796284443.679519", Link: "https://example.slack.com/archives/C0CHAN0001/p1796284443679519", Label: "#general", ExpiresAt: expires.Unix()}
+func slackWaitTestThread(expires time.Time) *conditiontrigger.ReplyWait {
+	return &conditiontrigger.ReplyWait{
+		Source:       conditiontrigger.ReplySourceSlack,
+		ConnectionID: "slack",
+		TargetID:     "C0CHAN0001",
+		ThreadID:     "1796284443.679519",
+		SentID:       "1796284443.679519",
+		Link:         "https://example.slack.com/archives/C0CHAN0001/p1796284443679519",
+		Label:        "#general",
+		ExpiresAt:    expires.Unix(),
+	}
 }
 
 // #5704: the wait reads Slack's JSON: names from users.info, bots from bot_id/subtype, files by name, notices
@@ -159,7 +168,7 @@ func TestSlackWaitDeliversAllRepliesButTheChatsOwnSendsOnce(t *testing.T) {
 
 func TestSlackWaitBatchesRepliesAndBoundsPayload(t *testing.T) {
 	thread := slackWaitTestThread(time.Now().Add(time.Hour))
-	msgs := []slackMsg{{Name: "Owner", UID: "U0OWNER01", TS: thread.SentTS, Text: "question"}}
+	msgs := []slackMsg{{Name: "Owner", UID: "U0OWNER01", TS: thread.SentID, Text: "question"}}
 	for i := 0; i < 13; i++ {
 		msgs = append(msgs, slackMsg{Name: "Teammate", UID: "U0TEAM001", TS: fmt.Sprintf("17962848%02d.000000", 50+i), Text: strings.Repeat("é", 400)})
 	}
@@ -238,7 +247,7 @@ func TestSlackWaitSendTarget(t *testing.T) {
 }
 
 func TestSlackWaitConfigValidation(t *testing.T) {
-	cfg := conditiontrigger.Config{SlackThread: slackWaitTestThread(time.Now().Add(time.Hour)), Target: conditiontrigger.Target{Kind: "agent", ChatID: "abc", Message: "carry on"}}
+	cfg := conditiontrigger.Config{ReplyWait: slackWaitTestThread(time.Now().Add(time.Hour)), Target: conditiontrigger.Target{Kind: "agent", ChatID: "abc", Message: "carry on"}}
 	if err := cfg.Validate(); err != nil {
 		t.Fatalf("valid wait refused: %v", err)
 	}
@@ -251,9 +260,9 @@ func TestSlackWaitConfigValidation(t *testing.T) {
 		t.Fatal("a Slack wait runs no script")
 	}
 	bad = cfg
-	thread := *cfg.SlackThread
-	thread.Server = "../x"
-	bad.SlackThread = &thread
+	thread := *cfg.ReplyWait
+	thread.ConnectionID = "../x"
+	bad.ReplyWait = &thread
 	if bad.Validate() == nil {
 		t.Fatal("server names cannot carry a path")
 	}
@@ -292,16 +301,16 @@ func (f *slackWaitFakeSource) DirectChannel(_ context.Context, user string) (str
 // messages; a refused read is an error, never "no replies".
 func TestSlackWaitDirectMessageSentToUserID(t *testing.T) {
 	thread := slackWaitTestThread(time.Now().Add(time.Hour))
-	thread.ChannelID, thread.Link = "U0PERSON01", ""
+	thread.TargetID, thread.Link = "U0PERSON01", ""
 	src := &slackWaitFakeSource{msgs: map[string][]slackMsg{
-		"replies:D0DIRECT01": {{Name: "Owner Person", UID: "U0OWNER01", TS: thread.SentTS, Text: "are you free?"}},
+		"replies:D0DIRECT01": {{Name: "Owner Person", UID: "U0OWNER01", TS: thread.SentID, Text: "are you free?"}},
 		"history:D0DIRECT01": {{Name: "Teammate Two", UID: "U0PERSON01", TS: "1796284500.000001", Text: "done, sending the proof"}},
 	}}
 	msgs, channel, err := slackWaitReadReplies(context.Background(), thread, slackWaitState{}, src)
 	if err != nil || channel != "D0DIRECT01" || len(msgs) != 2 || msgs[1].TS != "1796284500.000001" {
 		t.Fatalf("user-id DM: channel=%s msgs=%+v err=%v calls=%v", channel, msgs, err, src.calls)
 	}
-	if !reflect.DeepEqual(src.calls, []string{"open:U0PERSON01", "replies:D0DIRECT01:", "history:D0DIRECT01:" + thread.SentTS}) {
+	if !reflect.DeepEqual(src.calls, []string{"open:U0PERSON01", "replies:D0DIRECT01:", "history:D0DIRECT01:" + thread.SentID}) {
 		t.Fatalf("calls = %v", src.calls)
 	}
 	// Later checks read only what came after the cursor.
@@ -310,7 +319,7 @@ func TestSlackWaitDirectMessageSentToUserID(t *testing.T) {
 		t.Fatalf("later read: %v %v", src.calls, err)
 	}
 
-	thread.ChannelID = "C0CHAN0001"
+	thread.TargetID = "C0CHAN0001"
 	src = &slackWaitFakeSource{fail: errors.New("channel_not_found")}
 	if _, _, err := slackWaitReadReplies(context.Background(), thread, slackWaitState{}, src); err == nil {
 		t.Fatal("a refused read must fail")
@@ -324,16 +333,16 @@ func TestSlackWaitDirectMessageSentToUserID(t *testing.T) {
 func TestSlackWaitReplyRole(t *testing.T) {
 	channel := slackWaitTestThread(time.Now().Add(time.Hour))
 	dm := slackWaitTestThread(time.Now().Add(time.Hour))
-	dm.ChannelID = "D0DIRECT01"
+	dm.TargetID = "D0DIRECT01"
 	byID := slackWaitTestThread(time.Now().Add(time.Hour))
-	byID.ChannelID = "U0PERSON01"
+	byID.TargetID = "U0PERSON01"
 	person := slackMsg{Name: "Teammate One", UID: "U0TEAM001"}
 	mention := func(text string) []string {
-		return slackAddressed(channel, "U0OWNER01", []slackMsg{{UID: "U0OWNER01", TS: channel.SentTS, Text: text}})
+		return slackAddressed(channel, "U0OWNER01", []slackMsg{{UID: "U0OWNER01", TS: channel.SentID, Text: text}})
 	}
 	cases := []struct {
 		name      string
-		thread    *conditiontrigger.SlackThread
+		thread    *conditiontrigger.ReplyWait
 		addressed []string
 		msg       slackMsg
 		want      string
@@ -354,10 +363,10 @@ func TestSlackWaitReplyRole(t *testing.T) {
 	// A reply in someone's thread: its author is a recipient, and stays one on later checks, whose reads start
 	// after the sent message (the live case: the reporter counted as other).
 	reply := slackWaitTestThread(time.Now().Add(time.Hour))
-	reply.ThreadTS, reply.SentTS = "1796284443.679519", "1796284500.000001"
+	reply.ThreadID, reply.SentID = "1796284443.679519", "1796284500.000001"
 	first := []slackMsg{
-		{Name: "Teammate One", UID: "U0TEAM001", TS: reply.ThreadTS, Text: "the app can't write files"},
-		{Name: "Owner Person", UID: "U0OWNER01", TS: reply.SentTS, Text: "<@U0TEAM001> please try this"},
+		{Name: "Teammate One", UID: "U0TEAM001", TS: reply.ThreadID, Text: "the app can't write files"},
+		{Name: "Owner Person", UID: "U0OWNER01", TS: reply.SentID, Text: "<@U0TEAM001> please try this"},
 	}
 	res, err := slackWaitPoll("cond-1", "rev", reply, nil, "U0OWNER01", first, time.Now())
 	if err != nil || len(res.Out.Events) != 0 {
