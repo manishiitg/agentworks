@@ -127,9 +127,20 @@ export function OverlapChip({
     if (team && projectId && ov.peer_chat_key) {
       tabId = teamAgentChatTab(team, projectId, ov.peer_chat_key)?.tabId
     }
+    const allTabs = Object.values(useChatStore.getState().chatTabs)
     if (!tabId && ov.peer_chat_key) {
-      const match = Object.values(useChatStore.getState().chatTabs).find(
+      const match = allTabs.find(
         t => t.metadata?.agentProfileConversationKey === ov.peer_chat_key && !t.metadata?.isViewOnly
+      )
+      tabId = match?.tabId
+    }
+    if (!tabId && projectId && ov.peer_tab) {
+      const match = allTabs.find(
+        t => t.metadata?.agentProfileProjectId === projectId && !t.metadata?.isViewOnly && (
+          ov.peer_tab === 'main'
+            ? t.metadata?.agentProfileIsDefaultAgent === true
+            : t.metadata?.agentProfileConversationKey?.endsWith(`:chat:${ov.peer_tab}`)
+        )
       )
       tabId = match?.tabId
     }

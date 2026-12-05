@@ -272,15 +272,18 @@ func TestOverlapUncommittedMainAndNoiseFilter(t *testing.T) {
 	runTestGit(t, repo, "add", ".")
 	runTestGit(t, repo, "commit", "-m", "initial")
 
-	// Dirty only noise files on main -> still ignored.
+	// Dirty only noise files and untracked scratch files on main -> still ignored (#5729).
 	if err := os.WriteFile(filepath.Join(repo, "frontend", "src", "version.ts"), []byte("export const v = 2\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(repo, "CHANGELOG.md"), []byte("# log 2\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if got := detectTurnGitCheckouts([]string{"edit " + filepath.Join(repo, "frontend", "src", "version.ts")}, base); len(got) != 0 {
-		t.Fatalf("noise-only edits on main must be ignored, got %+v", got)
+	if err := os.WriteFile(filepath.Join(repo, "scratch_export.xlsx"), []byte("untracked\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := detectTurnGitCheckouts([]string{"edit " + filepath.Join(repo, "frontend", "src", "version.ts"), "read " + filepath.Join(repo, "scratch_export.xlsx")}, base); len(got) != 0 {
+		t.Fatalf("noise-only and untracked edits on main must be ignored, got %+v", got)
 	}
 
 	// Dirty a real source file on main -> detected and collides on file (not branch).
@@ -317,7 +320,10 @@ func TestOverlapUncommittedMainAndNoiseFilter(t *testing.T) {
 	people := []crewTeamAgentsPerson{
 		{
 			UserID: "owner", Name: "Owner",
-			Agents: []crewTeamAgent{{ID: "own-main", ChatKey: "own-main", Name: "Main", Place: "mac", workFiles: sets}},
+			Agents: []crewTeamAgent{
+				{ID: "own-main", ChatKey: "own-main", Name: "Main", Place: "mac", workFiles: sets},
+				{ID: "own-main-2", ChatKey: "own-main-2", Name: "Perf", Place: "mac", workFiles: sets},
+			},
 		},
 		{
 			UserID: "maya", Name: "Maya", MacOn: true,
@@ -328,8 +334,8 @@ func TestOverlapUncommittedMainAndNoiseFilter(t *testing.T) {
 	}
 	overlaps := crewTeamComputeOverlaps(context.Background(), team, people, "owner", func(string, crewTeamAgent) *crewTeamWorkContext { return nil })
 	got := overlaps["own-main"]
-	if len(got) != 1 || got[0].Kind != "file" || strings.Join(got[0].Files, ",") != "auth.go" {
-		t.Fatalf("expected file-only overlap on auth.go, got %+v", got)
+	if len(got) != 1 || got[0].PeerID != "maya-main" || got[0].Kind != "file" || strings.Join(got[0].Files, ",") != "auth.go" {
+		t.Fatalf("expected teammate-only file overlap on auth.go (same-owner main tabs must not self-collide), got %+v", got)
 	}
 
 	// Cleaning auth.go clears main checkout automatically on next refresh.

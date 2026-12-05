@@ -272,7 +272,7 @@ func detectTurnGitCheckouts(rawToolTexts []string, rootDir string) []detectedGit
 			if seenRepos[co.repo] {
 				continue
 			}
-			if len(readCheckoutDirtyFiles(ctx, co.dir)) == 0 {
+			if len(readCheckoutDirtyFiles(ctx, co.dir, true)) == 0 {
 				continue
 			}
 			seenRepos[co.repo] = true
@@ -479,10 +479,17 @@ func runGitLines(ctx context.Context, dir string, args ...string) []string {
 	return strings.Split(raw, "\n")
 }
 
-func readCheckoutDirtyFiles(ctx context.Context, dir string) []string {
+func readCheckoutDirtyFiles(ctx context.Context, dir string, trackedOnly bool) []string {
+	untrackedFlag := "-uall"
+	if trackedOnly {
+		untrackedFlag = "-uno"
+	}
 	seen := map[string]bool{}
-	for _, line := range runGitLines(ctx, dir, "status", "--porcelain", "-uall") {
+	for _, line := range runGitLines(ctx, dir, "status", "--porcelain", untrackedFlag) {
 		if len(line) < 4 {
+			continue
+		}
+		if trackedOnly && strings.HasPrefix(line, "??") {
 			continue
 		}
 		rest := strings.TrimSpace(line[3:])
@@ -509,7 +516,8 @@ func readCheckoutDirtyFiles(ctx context.Context, dir string) []string {
 // readCheckoutTouchedFiles reads the exact set of active changed files in dir:
 // union of committed branch diff against the default base and uncommitted/
 // untracked files from git status --porcelain. On default branches (main/master),
-// only uncommitted dirty files are returned so committed history never collides.
+// only tracked modified/staged files are returned so committed history and
+// permanent untracked scratch files never collide.
 func readCheckoutTouchedFiles(ctx context.Context, dir, commonDir, branch string) []string {
 	seen := map[string]bool{}
 	add := func(p string) {
@@ -520,14 +528,15 @@ func readCheckoutTouchedFiles(ctx context.Context, dir, commonDir, branch string
 		seen[p] = true
 	}
 
-	if !isDefaultGitBranch(branch) {
+	onDefault := isDefaultGitBranch(branch)
+	if !onDefault {
 		if baseRef := resolveDefaultBaseRef(commonDir, branch); baseRef != "" {
 			for _, line := range runGitLines(ctx, dir, "diff", "--name-only", baseRef+"...HEAD") {
 				add(line)
 			}
 		}
 	}
-	for _, f := range readCheckoutDirtyFiles(ctx, dir) {
+	for _, f := range readCheckoutDirtyFiles(ctx, dir, onDefault) {
 		seen[f] = true
 	}
 
@@ -884,6 +893,11 @@ func crewTeamComputeOverlaps(ctx context.Context, team crewTeam, people []crewTe
 			for _, sa := range a.fileSets {
 				for _, sb := range b.fileSets {
 					if sa.Repo == "" || sa.Repo != sb.Repo {
+						continue
+					}
+					// Two tabs of the same person on the default branch inspect the same
+					// checkout on disk (#5729): never report them as colliding with each other.
+					if a.ownerID == b.ownerID && isDefaultGitBranch(sa.Branch) && isDefaultGitBranch(sb.Branch) {
 						continue
 					}
 					sameBranch := !isDefaultGitBranch(sa.Branch) && strings.EqualFold(sa.Branch, sb.Branch)
