@@ -5,7 +5,7 @@ import { createRoot } from 'react-dom/client'
 import * as Menu from '@radix-ui/react-dropdown-menu'
 import { renderToStaticMarkup } from 'react-dom/server'
 vi.mock('../../services/api', () => ({ agentApi: {} }))
-vi.mock('../../stores/useChatStore', () => ({ useChatStore: {} }))
+vi.mock('../../stores/useChatStore', () => ({ useChatStore: Object.assign((select: (state: { activeTabId: string; chatTabs: Record<string, never> }) => unknown) => select({ activeTabId: '', chatTabs: {} }), { getState: () => ({ addToast: () => {} }) }) }))
 import { ComposerDisplayMenu } from './ComposerDisplayMenu'
 import { useChatDisplayStore } from '../../stores/useChatDisplayStore'
 import { chatLimitsPercent, PlanWindowRow } from './ChatContextItems'
