@@ -9,6 +9,7 @@ import { isScheduledSession } from './workflowSessionKinds'
 import { workflowSurfaceForPreset } from './workflowNavigation'
 import { isScheduledWorkflowSession, openCanonicalActivitySession } from './workflowSessionRestore'
 import { queueWorkSession } from '../products/work/queuedWorkSession'
+import { sendWorkspacePaneMessageToChat } from './workspacePaneChat'
 
 const normalizedPath = (value?: string | null): string => (value || '')
   .trim()
@@ -68,7 +69,7 @@ export function openGlobalTab(tabId: string): boolean {
 
 export async function openGlobalActivitySession(
   session: ActiveSessionInfo,
-  options: { title?: string; source?: string } = {},
+  options: { title?: string; source?: string; message?: string } = {},
 ): Promise<void> {
   try {
     await openGlobalActivitySessionInner(session, options)
@@ -84,7 +85,7 @@ export async function openGlobalActivitySession(
 
 async function openGlobalActivitySessionInner(
   session: ActiveSessionInfo,
-  options: { title?: string; source?: string },
+  options: { title?: string; source?: string; message?: string },
 ): Promise<void> {
   const scheduled = isScheduledSession({ sessionId: session.session_id, triggeredBy: session.triggered_by })
   const workflowLane = (session.agent_mode || '').toLowerCase().includes('workflow')
@@ -122,14 +123,23 @@ async function openGlobalActivitySessionInner(
     const surfaces = useProductSurfaceStore.getState()
     const targetProjectId = workProjectIdForSession(session, tab)
     if (!tab && targetProjectId && session.session_id) {
-      queueWorkSession({ projectId: targetProjectId, sessionId: session.session_id })
+      queueWorkSession({
+        projectId: targetProjectId,
+        sessionId: session.session_id,
+        ...(options.message?.trim() ? { message: options.message.trim() } : {}),
+      })
     }
     surfaces.setSelectedWorkProjectId(targetProjectId)
     if (!tab) {
       surfaces.setPendingWorkView(session.bot_platform ? 'bots' : session.triggered_by ? 'schedules' : null)
     }
     surfaces.setProductSurface('work')
-    if (tab) activateTab(tab.tabId)
+    if (tab) {
+      activateTab(tab.tabId)
+      if (options.message?.trim()) {
+        await sendWorkspacePaneMessageToChat({ tabId: tab.tabId, message: options.message.trim() })
+      }
+    }
     return
   }
   useProductSurfaceStore.getState().setProductSurface(workflowSurfaceForPreset(tab?.metadata?.presetQueryId))

@@ -12,14 +12,19 @@ import {
   isMacRelayedSessionId,
   matchesMobileScope,
   mobileCompanionTabFromSearch,
+  promoteUnreadNeeds,
 } from './mobileCompanion'
+import { parseProductRoute, productReturnPath } from './productRoutes'
 
 describe('mobileCompanion utilities', () => {
-  it('parses valid mobile_tab query parameters and ignores invalid values', () => {
+  it('parses valid mobile_tab query parameters, maps legacy changes to chat, and ignores invalid values', () => {
     expect(mobileCompanionTabFromSearch('?mobile_tab=needs')).toBe('needs')
-    expect(mobileCompanionTabFromSearch('?agent=main&mobile_tab=changes')).toBe('changes')
+    expect(mobileCompanionTabFromSearch('?mobile_tab=active')).toBe('active')
+    expect(mobileCompanionTabFromSearch('?agent=main&mobile_tab=changes')).toBe('chat')
     expect(mobileCompanionTabFromSearch('?mobile_tab=unknown')).toBeNull()
     expect(mobileCompanionTabFromSearch('')).toBeNull()
+    expect(parseProductRoute('/projects/demo?mobile_tab=active')?.mobileTab).toBe('active')
+    expect(productReturnPath('/projects/demo?mobile_tab=changes')).toBe('/projects/demo?mobile_tab=chat')
   })
 
   it('detects paired Mac relayed sessions', () => {
@@ -626,5 +631,183 @@ describe('mobileCompanion utilities', () => {
       userMessage: 'Compare webhook retry options.',
       assistantMessage: 'Inspected logs.\n\n- **Exponential**: 15s -> 45s -> 2m\n- **Fixed**: 30s',
     })
+  })
+
+  it('promotes unread finished turns into Needs you below blocking/choice/team items with turnContext and zero duplication (#5755)', () => {
+    const now = Date.parse('2026-12-05T12:00:00Z')
+    const oneMinAgo = new Date(now - 60_000).toISOString()
+    const fiveMinsAgo = new Date(now - 5 * 60_000).toISOString()
+    const tenMinsAgo = new Date(now - 10 * 60_000).toISOString()
+
+    const tabChoice: ChatTab = {
+      tabId: 'tab-choice',
+      name: 'Design Agent',
+      sessionId: 'sess-choice',
+      isStreaming: false,
+      metadata: { agentProfileProjectId: 'proj-a' },
+      createdAt: 1,
+      lastAccessedAt: 1,
+    } as ChatTab
+
+    const tabUnreadNew: ChatTab = {
+      tabId: 'tab-unread-new',
+      name: 'Backend Agent',
+      sessionId: 'sess-unread-new',
+      isStreaming: false,
+      metadata: { agentProfileProjectId: 'proj-a' },
+      createdAt: 1,
+      lastAccessedAt: 1,
+    } as ChatTab
+
+    const choiceEvents: PollingEvent[] = [
+      { id: 'u-c', type: 'user_message', timestamp: tenMinsAgo, data: { data: { content: 'Pick layout' } } },
+      {
+        id: 'a-c',
+        type: 'unified_completion',
+        timestamp: fiveMinsAgo,
+        data: {
+          data: {
+            content: 'Ready.\n```next\n{"summary":"Two layouts.","question":"Which?","options":["A","B"]}\n```',
+          },
+        },
+      },
+    ]
+
+    const unreadEvents: PollingEvent[] = [
+      { id: 'u-1', type: 'user_message', timestamp: fiveMinsAgo, data: { data: { content: 'Why did the webhook retry?' } } },
+      {
+        id: 'a-1',
+        type: 'unified_completion',
+        timestamp: oneMinAgo,
+        data: { data: { content: 'Downstream timed out with 504; the third retry succeeded with no data loss.' } },
+      },
+    ]
+
+    const sessions: ActiveSessionInfo[] = [
+      {
+        session_id: 'sess-choice',
+        crew_project_id: 'proj-a',
+        preset_name: 'Project Alpha',
+        title: 'Design Agent',
+        status: 'completed',
+        display_status: 'idle',
+        last_activity: fiveMinsAgo,
+        last_line: 'Ready.',
+        runtime_state: { phase: 'completed', completed_at: fiveMinsAgo } as ActiveSessionInfo['runtime_state'],
+      } as ActiveSessionInfo,
+      {
+        session_id: 'sess-unread-new',
+        crew_project_id: 'proj-a',
+        preset_name: 'Project Alpha',
+        title: 'Backend Agent',
+        status: 'completed',
+        display_status: 'idle',
+        last_activity: oneMinAgo,
+        query: 'Why did the webhook retry?',
+        last_line: 'Downstream timed out with 504; the third retry succeeded with no data loss.',
+        runtime_state: { phase: 'completed', completed_at: oneMinAgo } as ActiveSessionInfo['runtime_state'],
+      } as ActiveSessionInfo,
+      {
+        session_id: 'sess-unread-failed',
+        crew_project_id: 'proj-b',
+        preset_name: 'Project Beta',
+        title: 'Release Agent',
+        status: 'failed',
+        display_status: 'idle',
+        last_activity: fiveMinsAgo,
+        query: 'Verify release branch',
+        last_line: 'go vet failed on missing import.',
+        runtime_state: { phase: 'failed', completed_at: fiveMinsAgo } as ActiveSessionInfo['runtime_state'],
+      } as ActiveSessionInfo,
+      {
+        session_id: 'sess-already-read',
+        crew_project_id: 'proj-a',
+        preset_name: 'Project Alpha',
+        title: 'Docs Agent',
+        status: 'completed',
+        display_status: 'idle',
+        last_activity: tenMinsAgo,
+        last_line: 'Updated changelog.',
+        runtime_state: { phase: 'completed', completed_at: tenMinsAgo } as ActiveSessionInfo['runtime_state'],
+      } as ActiveSessionInfo,
+    ]
+
+    const baseNeeds = collectUnifiedNeeds({
+      chatTabs: { 'tab-choice': tabChoice, 'tab-unread-new': tabUnreadNew },
+      tabEvents: { 'sess-choice': choiceEvents, 'sess-unread-new': unreadEvents },
+      activeSessions: [],
+      teamNeeds: [],
+      currentProjectId: 'proj-a',
+      defaultProjectName: 'Project Alpha',
+    })
+
+    const finished = collectRecentlyFinished({
+      chatTabs: { 'tab-choice': tabChoice, 'tab-unread-new': tabUnreadNew },
+      tabEvents: { 'sess-choice': choiceEvents, 'sess-unread-new': unreadEvents },
+      activeSessions: sessions,
+      excludeSessionIds: new Set(baseNeeds.filter(i => i.kind !== 'team').map(i => i.sessionId)),
+      seenFinishedAt: { 'sess-already-read': Date.parse(tenMinsAgo) },
+      scope: 'all',
+      currentProjectId: 'proj-a',
+      defaultProjectName: 'Project Alpha',
+      now,
+    })
+
+    const merged = promoteUnreadNeeds(baseNeeds, finished)
+    // Order: choice first, then unread newest-first; already-read stays out of Needs you
+    expect(merged.map(i => `${i.kind}:${i.kind !== 'team' ? i.sessionId : i.id}`)).toEqual([
+      'choice:sess-choice',
+      'unread:sess-unread-new',
+      'unread:sess-unread-failed',
+    ])
+
+    const newestUnread = merged[1]
+    expect(newestUnread.kind).toBe('unread')
+    if (newestUnread.kind === 'unread') {
+      expect(newestUnread.outcome).toBe('completed')
+      expect(newestUnread.turnContext).toEqual({
+        userMessage: 'Why did the webhook retry?',
+        assistantMessage: 'Downstream timed out with 504; the third retry succeeded with no data loss.',
+      })
+    }
+
+    const failedUnread = merged[2]
+    expect(failedUnread.kind).toBe('unread')
+    if (failedUnread.kind === 'unread') {
+      expect(failedUnread.outcome).toBe('failed')
+      expect(failedUnread.turnContext).toEqual({
+        userMessage: 'Verify release branch',
+        assistantMessage: 'go vet failed on missing import.',
+      })
+    }
+
+    // Read-only list below Needs you contains only already-read items (zero duplication with Needs you)
+    const readOnlyRecent = finished.filter(item => !item.unread)
+    expect(readOnlyRecent.map(i => i.sessionId)).toEqual(['sess-already-read'])
+
+    // Once marked read, sess-unread-new leaves Needs you and settles into read-only Recently finished
+    const finishedAfterRead = collectRecentlyFinished({
+      chatTabs: { 'tab-choice': tabChoice, 'tab-unread-new': tabUnreadNew },
+      tabEvents: { 'sess-choice': choiceEvents, 'sess-unread-new': unreadEvents },
+      activeSessions: sessions,
+      excludeSessionIds: new Set(baseNeeds.filter(i => i.kind !== 'team').map(i => i.sessionId)),
+      seenFinishedAt: {
+        'sess-already-read': Date.parse(tenMinsAgo),
+        'sess-unread-new': Date.parse(oneMinAgo),
+      },
+      scope: 'all',
+      currentProjectId: 'proj-a',
+      defaultProjectName: 'Project Alpha',
+      now,
+    })
+    const mergedAfterRead = promoteUnreadNeeds(baseNeeds, finishedAfterRead)
+    expect(mergedAfterRead.map(i => `${i.kind}:${i.kind !== 'team' ? i.sessionId : i.id}`)).toEqual([
+      'choice:sess-choice',
+      'unread:sess-unread-failed',
+    ])
+    expect(finishedAfterRead.filter(i => !i.unread).map(i => i.sessionId)).toEqual([
+      'sess-unread-new',
+      'sess-already-read',
+    ])
   })
 })
