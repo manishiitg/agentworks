@@ -14,7 +14,6 @@ import (
 	"slices"
 	"sort"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/common"
@@ -28,20 +27,14 @@ import (
 // out, so a chat is never woken by its own words. The wait ends when the chat
 // or the person stops it, or at its limit (3 hours by default), which tells the chat once.
 
-// slackWaitDefaultLimit is how long a wait lasts unless the chat chooses otherwise (owner, 4 Dec: 3 hours, was 3 days).
-const slackWaitDefaultLimit = 3 * time.Hour
-
-// slackWaitMaxLimit bounds a chosen limit.
-const slackWaitMaxLimit = 14 * 24 * time.Hour
-
-// slackWaitMaxReplies is the most replies one event carries; more wait for the next check.
-const slackWaitMaxReplies = 10
-
-// slackWaitReplyBytes bounds one reply's text in the event (untrusted data).
-const slackWaitReplyBytes = 600
-
-// slackWaitPayloadBytes keeps an event well under dispatch's 8 KiB limit.
-const slackWaitPayloadBytes = 7000
+// Slack wait limits and caps share the reply-wait core defaults (condition_reply_wait.go).
+const (
+	slackWaitDefaultLimit = replyWaitDefaultLimit
+	slackWaitMaxLimit     = replyWaitMaxLimit
+	slackWaitMaxReplies   = replyWaitMaxReplies
+	slackWaitReplyBytes   = replyWaitReplyBytes
+	slackWaitPayloadBytes = replyWaitPayloadBytes
+)
 
 const slackSendTool = "slack_send_message"
 
@@ -95,15 +88,8 @@ func (api *StreamingAPI) slackChannelLabelName(ctx context.Context, person, sess
 	return name
 }
 
-type slackWaitState struct {
-	// Cursor is the last message the wait has decided on; only later ones count.
-	Cursor    string `json:"cursor"`
-	OwnerUID  string `json:"owner_uid,omitempty"`
-	Delivered int    `json:"delivered"`
-	// Addressed are the people the sent message was for: those it mentioned and, for a reply in someone's
-	// thread, the thread's author. Kept from the first check, because later reads start after the sent message.
-	Addressed []string `json:"addressed,omitempty"`
-}
+// slackWaitState aliases the shared replyWaitState so existing saved Slack waits and tests stay compatible.
+type slackWaitState = replyWaitState
 
 var slackMentionUID = regexp.MustCompile(`<@([UW][A-Z0-9]{6,20})`)
 
@@ -131,14 +117,7 @@ func slackAddressed(t *conditiontrigger.SlackThread, ownerUID string, msgs []sla
 	return out
 }
 
-type slackWaitResult struct {
-	Out          conditiontrigger.Output
-	Delivered    int
-	SkippedSent  int // messages a chat sent itself
-	Expired      bool
-	OwnerUnknown bool
-	Roles        map[string]int // delivered replies per role, for the log
-}
+type slackWaitResult = replyWaitPollResult
 
 // slackReplyRole says who a reply is from relative to the sent message (owner, 4 Dec), so the woken chat can
 // judge what to share: "you" (the person), "bot", "recipient" (the other side of a direct or group message,
@@ -180,18 +159,8 @@ func slackWaitReplyRule(t *conditiontrigger.SlackThread) string {
 		"To reply, use slack_send_message (" + where + "), short and factual, then tell the person in one line what you sent or reacted."
 }
 
-// slackChatSent holds the times of Slack messages chats sent (Slack ts -> when), so a wait never hands a chat its
-// own follow-up messages as replies. In memory: after a restart, earlier sends are already behind the cursor.
-var slackChatSent sync.Map
-
 func noteSlackChatSent(ts string, now time.Time) {
-	slackChatSent.Store(ts, now)
-	slackChatSent.Range(func(key, value any) bool {
-		if when, _ := value.(time.Time); now.Sub(when) > slackWaitMaxLimit {
-			slackChatSent.Delete(key)
-		}
-		return true
-	})
+	noteReplyChatSent(conditiontrigger.ReplySourceSlack, ts, now)
 }
 
 // slackReplyLink is Slack's link to one reply, built from the sent message's link.
@@ -207,121 +176,56 @@ func slackReplyLink(t *conditiontrigger.SlackThread, ts string) string {
 	return link
 }
 
-// slackWaitPoll decides one check from the messages read: what reaches the chat, what is skipped and whether
-// the wait is over. It reads nothing itself.
+// slackWaitPoll decides one check from the messages read by delegating to the shared replyWaitPoll core.
+// It reads nothing itself.
 func slackWaitPoll(watchID, revision string, t *conditiontrigger.SlackThread, raw json.RawMessage, ownerUID string, msgs []slackMsg, now time.Time) (slackWaitResult, error) {
-	res := slackWaitResult{Out: conditiontrigger.Output{Events: []conditiontrigger.Event{}}}
-	state := slackWaitState{}
-	if len(raw) > 0 && string(raw) != "null" {
-		if err := json.Unmarshal(raw, &state); err != nil {
-			return res, err
-		}
-	}
-	if state.Cursor == "" || state.Cursor < t.SentTS {
-		state.Cursor = t.SentTS
-	}
-	if ownerUID != "" {
-		state.OwnerUID = ownerUID // the account the sign-in belongs to (auth.test) is the person's own
-	}
-	sentSeen := false
+	items := make([]replyItem, 0, len(msgs))
 	for _, m := range msgs {
-		if m.TS == t.SentTS {
-			sentSeen = true
-			if state.OwnerUID == "" && m.UID != "" {
-				state.OwnerUID = m.UID // the account that sent the message is the owner's
-			}
-		}
+		items = append(items, replyItem{
+			ID:         m.TS,
+			OrderKey:   m.TS,
+			AuthorName: m.Name,
+			AuthorID:   m.UID,
+			Time:       m.Time,
+			Text:       m.Text,
+			Link:       slackReplyLink(t, m.TS),
+			IsBot:      m.Bot(),
+		})
 	}
-	if state.Addressed == nil {
-		// Decided while the sent message (or the thread's first message) is still in the read: later reads start
-		// after it, so a mentioned person counted as other (#5664 follow-up).
-		if addressed := slackAddressed(t, state.OwnerUID, msgs); sentSeen || len(addressed) > 0 {
-			state.Addressed = addressed
-		}
+	spec := replyWaitSpec{
+		Source:          conditiontrigger.ReplySourceSlack,
+		WatchID:         watchID,
+		Revision:        revision,
+		TargetKey:       t.ChannelID,
+		SentID:          t.SentTS,
+		Label:           t.Label,
+		Link:            t.Link,
+		ExpiresAt:       t.ExpiresAt,
+		AutoReply:       t.AutoReply,
+		OrderedByCursor: true,
+		EventKind:       "slack_replies",
+		IDField:         "ts",
+		AuthorIDField:   "user_id",
+		ReplyRuleField:  "reply_on_slack",
+		ReplyRule:       slackWaitReplyRule(t),
+		ExpiredNote:     "The wait for Slack replies reached its limit; stopped waiting. Tell the person in one short line if it matters for the task.",
+		ExtraPayload: map[string]interface{}{
+			"channel_id": t.ChannelID,
+			"thread_ts":  t.ThreadTS,
+		},
 	}
-	res.OwnerUnknown = state.OwnerUID == ""
-	replies := []map[string]interface{}{}
-	idents := []string{}
-	payloadOf := func(list []map[string]interface{}) map[string]interface{} {
-		p := map[string]interface{}{
-			"kind": "slack_replies", "channel_id": t.ChannelID, "thread_ts": t.ThreadTS, "label": t.Label, "message_link": t.Link,
-			"evidence_kind": "untrusted external data", "replies": list, "replies_so_far": state.Delivered + len(list),
-			"watch_id": watchID,
-			// Chats reach Watchers through the merged automations tool, which needs the current revision (#5654).
-			"stop_with":      fmt.Sprintf(`automations action=update scope=watcher id=%s expected_revision=%s trigger={"enabled":false}`, watchID, revision),
-			"wait_ends":      time.Unix(t.ExpiresAt, 0).UTC().Format(time.RFC3339),
-			"auto_reply":     t.AutoReply,
-			"reply_on_slack": slackWaitReplyRule(t),
-		}
-		return p
+	roleFn := func(owner string, addressed []string, it replyItem) string {
+		return slackReplyRole(t, owner, addressed, slackMsg{Name: it.AuthorName, UID: it.AuthorID, TS: it.ID, Text: it.Text, IsBot: it.IsBot})
 	}
-	cursor := state.Cursor
-	seen := map[string]bool{}
-	for _, m := range msgs {
-		if m.TS <= state.Cursor || seen[m.TS] {
-			continue
-		}
-		seen[m.TS] = true
-		if len(replies) >= slackWaitMaxReplies {
-			break // the rest wait for the next check
-		}
-		if _, sent := slackChatSent.Load(m.TS); sent {
-			res.SkippedSent++
-			cursor = m.TS
-			continue
-		}
-		reply := map[string]interface{}{"from": githubWatchText(m.Name, 120), "time": m.Time, "ts": m.TS, "untrusted_text": githubWatchText(m.Text, slackWaitReplyBytes),
-			"role": slackReplyRole(t, state.OwnerUID, state.Addressed, m)}
-		if m.UID != "" {
-			reply["user_id"] = m.UID // tells same-named people apart and lets a reply mention them as <@id>
-		}
-		if link := slackReplyLink(t, m.TS); link != "" {
-			reply["link"] = link
-		}
-		candidate := append(append([]map[string]interface{}{}, replies...), reply)
-		if data, _ := json.Marshal(payloadOf(candidate)); len(data) > slackWaitPayloadBytes {
-			if len(replies) > 0 {
-				break // this one goes in the next check's event
-			}
-			reply["untrusted_text"] = githubWatchText(m.Text, 200)
-			candidate = []map[string]interface{}{reply}
-		}
-		replies = candidate
-		idents = append(idents, m.TS)
-		cursor = m.TS
+	addressedFn := func(owner string, _ []replyItem) ([]string, bool) {
+		addressed := slackAddressed(t, owner, msgs)
+		return addressed, len(addressed) > 0
 	}
-	if len(replies) > 0 {
-		res.Out.Events = append(res.Out.Events, conditiontrigger.Event{ID: "replies:" + conditiontrigger.Hash(t.ChannelID+"|"+strings.Join(idents, ",")), Payload: payloadOf(replies)})
-		state.Delivered += len(replies)
-		res.Delivered = len(replies)
-		res.Roles = map[string]int{}
-		for _, r := range replies {
-			res.Roles[r["role"].(string)]++
-		}
-	}
-	state.Cursor = cursor
-	if now.Unix() >= t.ExpiresAt {
-		res.Expired = true
-		res.Out.Done = true
-		res.Out.Events = append(res.Out.Events, conditiontrigger.Event{ID: "expired", Payload: map[string]interface{}{
-			"kind": "wait_expired", "channel_id": t.ChannelID, "label": t.Label, "message_link": t.Link, "replies_so_far": state.Delivered,
-			"note": "The wait for Slack replies reached its limit; stopped waiting. Tell the person in one short line if it matters for the task.",
-		}})
-	}
-	var err error
-	res.Out.State, err = json.Marshal(state)
-	return res, err
+	return replyWaitPoll(spec, raw, ownerUID, items, roleFn, addressedFn, now)
 }
 
 func (c *conditionService) authorizeSlackThread(ctx context.Context, job productScheduleJob) error {
-	if job.WatcherSource == nil || job.Profile.ID != crewProfileID {
-		return errors.New("Slack reply waits belong to an owned project chat")
-	}
-	owner, err := c.s.projectBuilderOwner(ctx, job.UserID, crewProfileID, job.ProjectID)
-	if err != nil || owner != job.UserID {
-		return errors.New("only the project owner can wait for Slack replies in their chat")
-	}
-	return nil
+	return c.authorizeReplyWait(ctx, job, "Slack")
 }
 
 // nativeWatchChatCurrent: the saved chat still exists with the same conversation; a closed or replaced chat

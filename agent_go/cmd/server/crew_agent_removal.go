@@ -83,6 +83,10 @@ func agentRemovalRecordRefs(record map[string]any, collection, key, project stri
 			add(slack, "chat_key", false)
 			return objects, fields, false
 		}
+		if replyWait, _ := condition["reply_wait"].(map[string]any); replyWait != nil {
+			add(replyWait, "chat_key", false)
+			return objects, fields, false
+		}
 		if target["kind"] == "agent" {
 			add(target, "chat_id", true)
 		}
