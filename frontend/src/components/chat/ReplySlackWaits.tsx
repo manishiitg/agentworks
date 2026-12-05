@@ -1,4 +1,4 @@
-import { CalendarCheck, Check, ChevronDown, FileText, GitPullRequest, Hourglass, Mail, MessageSquare } from 'lucide-react'
+import { Check, ChevronDown, GitPullRequest, Hourglass, MessageSquare } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import axios from 'axios'
 import { conditionTriggersApi, type ConditionTrigger } from '../../api/conditionTriggers'
@@ -46,30 +46,16 @@ function useChatProject(sessionId: string) {
 }
 
 function sourceIcon(source: ActiveWatchSource) {
-  switch (source) {
-    case 'gmail': return <Mail className="h-3.5 w-3.5 text-red-500/90 dark:text-red-400" aria-hidden="true" />
-    case 'google_drive': return <FileText className="h-3.5 w-3.5 text-blue-500/90 dark:text-blue-400" aria-hidden="true" />
-    case 'google_calendar': return <CalendarCheck className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
-    case 'github': return <GitPullRequest className="h-3.5 w-3.5 text-foreground/80" aria-hidden="true" />
-    default: return <MessageSquare className="h-3.5 w-3.5" aria-hidden="true" />
-  }
+  if (source === 'github') return <GitPullRequest className="h-3.5 w-3.5 text-foreground/80" aria-hidden="true" />
+  return <MessageSquare className="h-3.5 w-3.5" aria-hidden="true" />
 }
 
 function errorRecoveryHint(source: ActiveWatchSource): string {
   if (source === 'slack') return 'Reconnect Slack as you in Vault; waiting picks up where it stopped.'
-  if (source === 'gmail' || source === 'google_drive' || source === 'google_calendar') {
-    return 'Reconnect Google in Integrations → Google apps; waiting picks up where it stopped.'
-  }
   return 'Reconnect GitHub in Integrations; waiting picks up where it stopped.'
 }
 
-function waitingNoun(source: ActiveWatchSource): string {
-  if (source === 'google_drive') return 'Waiting for comments'
-  if (source === 'google_calendar') return 'Waiting for RSVPs'
-  return 'Waiting for replies'
-}
-
-/** Reply waits this chat started (Slack, Gmail, Google Docs/Calendar, GitHub issues), refreshed every minute while visible. */
+/** Reply waits this chat started (Slack and GitHub issues), refreshed every minute while visible. */
 export function useSessionSlackWaits(sessionId: string) {
   const projectId = useChatProject(sessionId)
   const [waits, setWaits] = useState<ConditionTrigger[]>([])
@@ -179,7 +165,7 @@ export function ReplySlackWaits({ waits, sessionId, onChange }: { waits: Conditi
       const link = wait.slack_thread?.link ?? wait.reply_wait?.link
       const expiresAt = wait.slack_thread?.expires_at ?? wait.reply_wait?.expires_at ?? 0
       const autoReply = Boolean(wait.slack_thread?.auto_reply ?? wait.reply_wait?.auto_reply)
-      const supportsAutoReply = source === 'slack' || source === 'gmail'
+      const supportsAutoReply = source === 'slack'
       const status = slackWaitStatus(wait)
       const replies = replyWaitDeliveredCount(wait)
       const where = replyWaitWhere(wait)
@@ -201,7 +187,7 @@ export function ReplySlackWaits({ waits, sessionId, onChange }: { waits: Conditi
               className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full bg-primary/10 px-2 py-0.5 text-primary transition-colors hover:bg-primary/15 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
               <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-current" aria-hidden="true" />
-              {replies > 0 ? `${waitingNoun(source)} · ${replies} so far` : `${waitingNoun(source)} · up to ${slackWaitRemaining(expiresAt)}`}
+              {replies > 0 ? `Waiting for replies · ${replies} so far` : `Waiting for replies · up to ${slackWaitRemaining(expiresAt)}`}
               <ChevronDown className="h-3 w-3 opacity-70" aria-hidden="true" />
             </button>
             {isMenuOpen && <span

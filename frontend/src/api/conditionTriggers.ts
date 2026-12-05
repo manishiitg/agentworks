@@ -2,7 +2,7 @@ import axios from 'axios'
 import { getApiBaseUrl, getAuthToken } from '../services/api'
 import { captureChatIdentity, onChatIdentityInvalidate } from '../utils/chatIdentity'
 
-export type ReplyWaitSource = 'slack' | 'gmail' | 'google_drive' | 'google_calendar' | 'github_issue'
+export type ReplyWaitSource = 'slack' | 'github_issue'
 export type ReplyWaitConfig = {
   source: ReplyWaitSource
   chat_key?: string
@@ -21,7 +21,7 @@ export interface ConditionTrigger {
   github_pr?: { chat_key?: string; session_id?: string; repository: string; number: number; mode: 'checks' | 'deployment' | 'autofix' | 'ready'; worktree?: string; branch?: string; login?: string }
   /** Waiting for replies to a Slack message this chat sent as its owner (#5550). Times are Slack ts strings; expires_at is Unix seconds. */
   slack_thread?: SlackThreadWait
-  /** Shared multi-app reply wait (#5723): Gmail, Google Docs/Sheets/Slides/Drive, Calendar, GitHub issues. */
+  /** Shared reply wait (#5723, #5798): Slack and GitHub issues. */
   reply_wait?: ReplyWaitConfig
   id: string
   name: string
@@ -51,7 +51,7 @@ export interface ConditionTrigger {
   made_by?: string
   /** Slack reply waits: how many replies reached the chat so far. */
   slack_replies?: number
-  /** Multi-app reply waits: how many replies/comments/RSVPs reached the chat so far. */
+  /** Reply waits: how many replies/comments reached the chat so far. */
   reply_wait_replies?: number
   /** A personal-Gmail Watcher on someone else's mailbox: whose it is (absent when it is the reader's own). */
   gmail_of?: string
@@ -115,7 +115,7 @@ export const conditionTriggersApi = {
     const { server, tool, channel_id, thread_ts, sent_ts, link, label } = thread
     return axios.post('/api/condition-triggers', { project_id: projectId, profile_id: 'work', action: 'create', request_id: `slack-wait-again:${channel_id}:${sent_ts}:${Date.now()}`, trigger: { name: `Slack replies: ${label || 'a Slack message'}`, slack_thread: { server, tool, channel_id, thread_ts, sent_ts, link, label }, target: { kind: 'agent' } } }, { ...base, headers: { ...base.headers, 'X-Session-ID': sessionId } }).then(r => { invalidateConditionTriggersCache(projectId); return r.data })
   },
-  /** Wait for replies on a Gmail/Google/GitHub item again, bound to this chat (X-Session-ID). */
+  /** Wait for replies on a GitHub issue/Slack item again, bound to this chat (X-Session-ID). */
   waitReplies: (projectId: string, sessionId: string, wait: ReplyWaitConfig) => {
     const base = config()
     const { source, connection_id, target_id, thread_id, sent_id, link, label } = wait

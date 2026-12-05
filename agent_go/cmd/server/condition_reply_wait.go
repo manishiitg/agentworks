@@ -13,11 +13,10 @@ import (
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/conditiontrigger"
 )
 
-// Shared reply-wait core (#5723). Holds the parts identical across every reply wait source
-// (Slack, Gmail, Google Docs/Sheets/Slides/Drive, Google Calendar, GitHub issues):
-// cursor/seen-ID tracking, self-send suppression, role counting, batching and size caps,
-// expiry, owner-only authorization and structured [REPLY_WAIT] logging. Each app plugs in
-// as a small adapter that reads its own JSON API.
+// Shared reply-wait core (#5723, narrowed to Slack and GitHub in #5798). Holds the parts
+// identical across reply wait sources: cursor/seen-ID tracking, self-send suppression,
+// role counting, batching and size caps, expiry, owner-only authorization and structured
+// [REPLY_WAIT] logging. Each app plugs in as a small adapter that reads its own JSON API.
 
 const (
 	replyWaitDefaultLimit = 3 * time.Hour
@@ -113,12 +112,6 @@ func replyWaitSourceDisplay(source string) string {
 	switch source {
 	case conditiontrigger.ReplySourceSlack:
 		return "Slack"
-	case conditiontrigger.ReplySourceGmail:
-		return "Gmail"
-	case conditiontrigger.ReplySourceGoogleDrive:
-		return "Google Docs"
-	case conditiontrigger.ReplySourceGoogleCalendar:
-		return "Google Calendar"
 	case conditiontrigger.ReplySourceGitHubIssue:
 		return "GitHub"
 	}

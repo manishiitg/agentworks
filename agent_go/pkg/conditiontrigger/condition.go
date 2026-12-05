@@ -167,27 +167,25 @@ type SlackThread struct {
 var slackTS = regexp.MustCompile(`^[0-9]{10}\.[0-9]{6}$`)
 var slackChannel = regexp.MustCompile(`^[A-Z0-9]{6,20}$`)
 
-// ReplyWait source identifiers (#5723). Each source has a dedicated JSON-API adapter on the server.
+// ReplyWait source identifiers (#5723, narrowed in #5798 to Slack and GitHub).
+// Each source has a dedicated JSON-API adapter on the server.
 const (
-	ReplySourceSlack          = "slack"
-	ReplySourceGmail          = "gmail"
-	ReplySourceGoogleDrive    = "google_drive"
-	ReplySourceGoogleCalendar = "google_calendar"
-	ReplySourceGitHubIssue    = "github_issue"
+	ReplySourceSlack       = "slack"
+	ReplySourceGitHubIssue = "github_issue"
 )
 
 // ValidReplyWaitSource reports whether source is one of the supported reply-wait adapters.
 func ValidReplyWaitSource(source string) bool {
 	switch source {
-	case ReplySourceSlack, ReplySourceGmail, ReplySourceGoogleDrive, ReplySourceGoogleCalendar, ReplySourceGitHubIssue:
+	case ReplySourceSlack, ReplySourceGitHubIssue:
 		return true
 	}
 	return false
 }
 
-// ReplyWait waits for replies on one external item (Slack, Gmail, Google Docs/Sheets/Slides/Drive,
-// Google Calendar, or GitHub issue) that the project owner's chat sent or chose (#5723).
-// Existing saved SlackThread watches remain supported and run on the same core.
+// ReplyWait waits for replies on one external item (Slack or GitHub issue) that the project
+// owner's chat sent or chose (#5723, #5798). Existing saved SlackThread watches remain
+// supported and run on the same core.
 type ReplyWait struct {
 	Source       string `json:"source"`
 	ChatKey      string `json:"chat_key,omitempty"`

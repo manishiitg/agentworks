@@ -1,11 +1,11 @@
 import type { ConditionTrigger, ReplyWaitSource } from '../api/conditionTriggers'
 
-// Wait for replies (#5550, #5723): Slack threads, Gmail threads, Google Docs/Sheets/Slides/Drive comments,
-// Google Calendar RSVPs, and GitHub PRs/issues. Each wait shows under the reply that sent it, and active
-// watches also appear as small app icons on the chat row in the left menu.
+// Wait for replies (#5550, #5723, #5798): Slack threads and GitHub PRs/issues.
+// Each wait shows under the reply that sent it, and active watches also appear
+// as small app icons on the chat row in the left menu.
 
 export type SlackWaitStatus = 'waiting' | 'error' | 'done' | 'expired' | 'stopped'
-export type ActiveWatchSource = 'slack' | 'gmail' | 'google_drive' | 'google_calendar' | 'github'
+export type ActiveWatchSource = 'slack' | 'github'
 
 export interface ActiveWatchMark {
   source: ActiveWatchSource
@@ -44,16 +44,14 @@ export function activeWatchSourceOf(wait: ConditionTrigger): ActiveWatchSource |
   if (wait.github_pr) return 'github'
   if (!wait.reply_wait) return null
   const src: ReplyWaitSource = wait.reply_wait.source
+  if (src === 'slack') return 'slack'
   if (src === 'github_issue') return 'github'
-  return src
+  return null
 }
 
 export function activeWatchSourceLabel(source: ActiveWatchSource): string {
   switch (source) {
     case 'slack': return 'Slack'
-    case 'gmail': return 'Gmail'
-    case 'google_drive': return 'Google Docs'
-    case 'google_calendar': return 'Calendar'
     case 'github': return 'GitHub'
   }
 }
@@ -148,7 +146,7 @@ function summarizeWatches(list: ConditionTrigger[]): SessionActiveWatches {
   }
 }
 
-/** Group active native watches (Slack, Gmail, Google Docs/Calendar, GitHub PRs/issues) by chat session ID, chat key, and chat ID. */
+/** Group active native watches (Slack and GitHub PRs/issues) by chat session ID, chat key, and chat ID. */
 export function indexActiveWatches(triggers: ConditionTrigger[]): {
   bySession: Map<string, SessionActiveWatches>
   byChatKey: Map<string, SessionActiveWatches>

@@ -28,9 +28,6 @@ func TestReplyWaitConfigValidation(t *testing.T) {
 	}
 	for _, src := range []string{
 		conditiontrigger.ReplySourceSlack,
-		conditiontrigger.ReplySourceGmail,
-		conditiontrigger.ReplySourceGoogleDrive,
-		conditiontrigger.ReplySourceGoogleCalendar,
 		conditiontrigger.ReplySourceGitHubIssue,
 	} {
 		cfg := base(src)
@@ -45,26 +42,28 @@ func TestReplyWaitConfigValidation(t *testing.T) {
 		}
 	}
 
-	bad := base("unknown_app")
-	if bad.Validate() == nil {
-		t.Fatal("unsupported source must be refused")
+	for _, removed := range []string{"unknown_app", "gmail", "google_drive", "google_calendar"} {
+		bad := base(removed)
+		if bad.Validate() == nil {
+			t.Fatalf("unsupported source %q must be refused", removed)
+		}
 	}
-	bad = base(conditiontrigger.ReplySourceGmail)
+	bad := base(conditiontrigger.ReplySourceGitHubIssue)
 	bad.SlackThread = slackWaitTestThread(time.Now().Add(time.Hour))
 	if bad.Validate() == nil {
 		t.Fatal("ReplyWait and SlackThread cannot coexist")
 	}
-	bad = base(conditiontrigger.ReplySourceGmail)
+	bad = base(conditiontrigger.ReplySourceGitHubIssue)
 	bad.GitHubPR = &conditiontrigger.GitHubPR{Repository: "acme/app", Number: 1, Mode: "checks"}
 	if bad.Validate() == nil {
 		t.Fatal("ReplyWait and GitHubPR cannot coexist")
 	}
-	bad = base(conditiontrigger.ReplySourceGmail)
+	bad = base(conditiontrigger.ReplySourceGitHubIssue)
 	bad.ReplyWait.TargetID = ""
 	if bad.Validate() == nil {
 		t.Fatal("empty target_id must be refused")
 	}
-	bad = base(conditiontrigger.ReplySourceGmail)
+	bad = base(conditiontrigger.ReplySourceGitHubIssue)
 	bad.Script = "watchers/x.py"
 	if bad.Validate() == nil {
 		t.Fatal("reply_wait runs no script")
@@ -74,23 +73,23 @@ func TestReplyWaitConfigValidation(t *testing.T) {
 func TestReplyWaitPollSeenIDsModeAndBounds(t *testing.T) {
 	now := time.Now()
 	spec := replyWaitSpec{
-		Source:          conditiontrigger.ReplySourceGoogleDrive,
-		WatchID:         "cond-drive-1",
+		Source:          conditiontrigger.ReplySourceGitHubIssue,
+		WatchID:         "cond-gh-1",
 		Revision:        "rev-1",
-		TargetKey:       "file-abc",
+		TargetKey:       "acme/app#42",
 		SentID:          "comment-0",
-		Label:           "Onboarding brief",
-		Link:            "https://docs.google.com/document/d/file-abc/edit",
+		Label:           "acme/app #42",
+		Link:            "https://github.com/acme/app/issues/42",
 		ExpiresAt:       now.Add(time.Hour).Unix(),
 		OrderedByCursor: false,
 		EventKind:       "reply_wait_updates",
 		ReplyRuleField:  "reply_rule",
 		ReplyRule:       "Off: tell the person what came in.",
-		ExtraPayload:    map[string]interface{}{"source": conditiontrigger.ReplySourceGoogleDrive, "target_id": "file-abc"},
+		ExtraPayload:    map[string]interface{}{"source": conditiontrigger.ReplySourceGitHubIssue, "target_id": "acme/app#42"},
 	}
-	noteReplyChatSent(conditiontrigger.ReplySourceGoogleDrive, "comment-self", now)
+	noteReplyChatSent(conditiontrigger.ReplySourceGitHubIssue, "comment-self", now)
 	// Same ID in another source must not suppress this source.
-	noteReplyChatSent(conditiontrigger.ReplySourceGmail, "comment-2", now)
+	noteReplyChatSent(conditiontrigger.ReplySourceSlack, "comment-2", now)
 
 	items := []replyItem{
 		{ID: "comment-0", AuthorName: "Owner", AuthorID: "owner@example.com", Text: "please check"},
@@ -112,7 +111,7 @@ func TestReplyWaitPollSeenIDsModeAndBounds(t *testing.T) {
 	}
 	payload := res.Out.Events[0].Payload
 	replies := payload["replies"].([]map[string]interface{})
-	if replies[0]["id"] != "comment-2" || replies[0]["author_id"] != "priya@example.com" || replies[0]["role"] != "recipient" || payload["source"] != conditiontrigger.ReplySourceGoogleDrive {
+	if replies[0]["id"] != "comment-2" || replies[0]["author_id"] != "priya@example.com" || replies[0]["role"] != "recipient" || payload["source"] != conditiontrigger.ReplySourceGitHubIssue {
 		t.Fatalf("payload = %+v", payload)
 	}
 
@@ -144,7 +143,7 @@ func TestReplyWaitPollSeenIDsModeAndBounds(t *testing.T) {
 	// Expiry produces wait_expired with source and marks Done.
 	spec.ExpiresAt = now.Add(-time.Minute).Unix()
 	exp, err := replyWaitPoll(spec, bounded.Out.State, "owner@example.com", extra, roleFn, nil, now)
-	if err != nil || !exp.Expired || !exp.Out.Done || len(exp.Out.Events) != 1 || exp.Out.Events[0].Payload["kind"] != "wait_expired" || exp.Out.Events[0].Payload["source"] != conditiontrigger.ReplySourceGoogleDrive {
+	if err != nil || !exp.Expired || !exp.Out.Done || len(exp.Out.Events) != 1 || exp.Out.Events[0].Payload["kind"] != "wait_expired" || exp.Out.Events[0].Payload["source"] != conditiontrigger.ReplySourceGitHubIssue {
 		t.Fatalf("expiry = %+v err=%v", exp, err)
 	}
 }
