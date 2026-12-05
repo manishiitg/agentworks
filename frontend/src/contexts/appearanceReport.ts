@@ -45,7 +45,9 @@ export function useAppearanceReport(dropped: DroppedCSS[]) {
   const display = useAppearanceStore(state => !!state.display)
   const loaded = useAppearanceStore(state => state.loaded)
   const scope = useAppearanceStore(state => state.scope)
-  const background = useAppearanceStore(state => state.background)
+  const backgroundKind = useAppearanceStore(state => state.background?.kind ?? 'none')
+  const backgroundState = useAppearanceStore(state => state.background?.state ?? 'stopped')
+  const backgroundError = useAppearanceStore(state => state.background?.error)
   const hooks = useAppearanceStore(state => state.guide?.hooks)
   const name = theme.name
   useEffect(() => {
@@ -53,10 +55,24 @@ export function useAppearanceReport(dropped: DroppedCSS[]) {
     const source = display ? 'preview' : window.location.pathname === APPEARANCE_PREVIEW_PATH ? null : 'app'
     if (!source || (source === 'app' && !loaded)) return
     const timer = setTimeout(() => {
-      const report: Omit<AppearanceReport, 'at'> = { theme: name, source, mode, dropped, hooks: countHooks(hooks), background: background ?? { kind: 'none', state: 'stopped' } }
+      const currentBackground = useAppearanceStore.getState().background
+      const stableBackground: AppearanceBackgroundStatus = {
+        kind: backgroundKind,
+        state: backgroundState,
+        ...(backgroundError ? { error: backgroundError } : {}),
+      }
+      const report: Omit<AppearanceReport, 'at'> = {
+        theme: name,
+        source,
+        mode,
+        dropped,
+        hooks: countHooks(hooks),
+        background: currentBackground ?? stableBackground,
+      }
       // The server takes up to 32 KiB; long dropped lists give way first.
       while (report.dropped.length && new TextEncoder().encode(JSON.stringify(report)).length > MAX_REPORT_BYTES) report.dropped = report.dropped.slice(0, -1)
-      const key = JSON.stringify([scope, report])
+      // Exclude volatile shader/script FPS jitter and live DOM counts from dedupe so normal browsing never spams PUT /api/appearance (#5776).
+      const key = JSON.stringify([scope, name, source, mode, report.dropped, stableBackground])
       if (key === lastSent) return
       lastSent = key
       void Promise.resolve()
@@ -64,5 +80,5 @@ export function useAppearanceReport(dropped: DroppedCSS[]) {
         .catch(() => { if (lastSent === key) lastSent = '' })
     }, REPORT_DELAY_MS)
     return () => clearTimeout(timer)
-  }, [name, mode, display, loaded, scope, background, hooks, dropped])
+  }, [name, mode, display, loaded, scope, backgroundKind, backgroundState, backgroundError, hooks, dropped])
 }

@@ -28,11 +28,15 @@ export function useNotifyFocus() {
     // Only website blur clears the report; a Mac window remains visible across monitors.
     const blur = () => nativeWindow?.isNotificationWindowActive ? report() : reportNotifyFocus(null)
     const stopNativeFocus = nativeWindow?.onNotificationWindowActiveChanged?.(focused => reportNotifyFocus(focused ? session : null))
+    const heartbeat = () => {
+      if (document.visibilityState === 'hidden') return
+      report()
+    }
     report()
     window.addEventListener('focus', report)
     window.addEventListener('blur', blur)
     document.addEventListener('visibilitychange', report)
-    const timer = window.setInterval(report, 30_000)
+    const timer = window.setInterval(heartbeat, 30_000)
     return () => {
       window.removeEventListener('focus', report)
       window.removeEventListener('blur', blur)

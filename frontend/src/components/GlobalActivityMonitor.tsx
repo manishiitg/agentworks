@@ -232,6 +232,7 @@ export const GlobalActivityMonitor: React.FC<{
   useLiveRefetch(() => { void getActiveSessions(true).catch(() => []) }, {
     kinds: ['sessions', 'schedules'],
     fallbackMs: GLOBAL_ACTIVITY_REFRESH_MS,
+    minIntervalMs: 3000,
   })
 
   // Process Monitor tracks the current Mac / workspace only (owner, 30 Nov).

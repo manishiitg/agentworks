@@ -100,12 +100,21 @@ export function DirectRemoteControlCard({ projectId, onServerConnected }: Direct
       }
     }
     void load()
-    const timer = window.setInterval(() => { if (!document.hidden && !busyRef.current) void refreshStatus() }, 5000)
-    return () => {
-      active = false
-      window.clearInterval(timer)
-    }
-  }, [refreshStatus])
+    return () => { active = false }
+  }, [])
+
+  const remoteStatus = remote?.status
+  useEffect(() => {
+    // Fast-poll only while starting/installing; slow-poll when live; idle when off/refused (#5776).
+    const intervalMs = remoteStatus === 'starting' || remoteStatus === 'installing'
+      ? 5000
+      : remoteStatus === 'on'
+        ? 30_000
+        : 0
+    if (!intervalMs) return
+    const timer = window.setInterval(() => { if (!document.hidden && !busyRef.current) void refreshStatus() }, intervalMs)
+    return () => { window.clearInterval(timer) }
+  }, [remoteStatus, refreshStatus])
 
   const startDirect = async (methodOverride?: DirectRemoteMethod, opts?: { domainUrl?: string; domainToken?: string }) => {
     const method = methodOverride || selectedMethod

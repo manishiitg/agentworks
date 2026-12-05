@@ -23,13 +23,14 @@ export interface LiveRefetchOptions {
 
 const DEFAULT_SAFETY_MS = 5 * 60_000
 
-export function useLiveFeedStatus(project?: string | null): LiveFeedStatus {
-  const feed = liveFeed.forProject?.(project) ?? liveFeed
+export function useLiveFeedStatus(project?: string | null, enabled = true): LiveFeedStatus {
+  const feed = enabled ? (liveFeed.forProject?.(project) ?? liveFeed) : liveFeed
   const [status, setStatus] = useState<LiveFeedStatus>(() => feed.getStatus())
   useEffect(() => {
+    if (!enabled) return
     setStatus(feed.getStatus())
     return feed.onStatus(setStatus)
-  }, [feed])
+  }, [feed, enabled])
   return status
 }
 
@@ -43,7 +44,7 @@ export function useLiveRefetch(refetch: () => void, options: LiveRefetchOptions)
   const { kinds, workflow = null, project = null, scopeKey, refreshOnFocus = false, fallbackMs, safetyMs = DEFAULT_SAFETY_MS, minIntervalMs = 0, enabled = true } = options
   const refetchRef = useRef(refetch)
   refetchRef.current = refetch
-  const status = useLiveFeedStatus(project)
+  const status = useLiveFeedStatus(project, enabled)
   const statusRef = useRef(status)
   statusRef.current = status
   const kindsKey = kinds.join(',')
@@ -69,18 +70,25 @@ export function useLiveRefetch(refetch: () => void, options: LiveRefetchOptions)
     }
 
     const unsubscribe = liveFeed.subscribe(kindsKey.split(',') as LiveFeedKind[], workflow, run, project)
+    let lastVisibleRunAt = 0
     const onVisible = () => {
       if (document.hidden) return
       if (dirtyWhileHidden || refreshOnFocus || statusRef.current !== 'live') {
         dirtyWhileHidden = false
+        lastVisibleRunAt = Date.now()
         run()
       }
     }
-    if (refreshOnFocus) window.addEventListener('focus', run)
+    const onFocus = () => {
+      // Returning to a tab fires visibilitychange immediately followed by window focus; avoid double-fetching (#5776).
+      if (Date.now() - lastVisibleRunAt < 500) return
+      run()
+    }
+    if (refreshOnFocus) window.addEventListener('focus', onFocus)
     document.addEventListener('visibilitychange', onVisible)
     return () => {
       unsubscribe()
-      window.removeEventListener('focus', run)
+      window.removeEventListener('focus', onFocus)
       document.removeEventListener('visibilitychange', onVisible)
       if (trailing) clearTimeout(trailing)
     }

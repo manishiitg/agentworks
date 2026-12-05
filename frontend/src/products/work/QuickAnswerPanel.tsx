@@ -49,6 +49,7 @@ export function QuickAnswerPanel({target,read,name,item,earlier,onDismiss,onEarl
   if(!target||answer)return
   let active=true,timer:ReturnType<typeof setTimeout>|undefined
   const tick=async()=>{
+   if(document.hidden){if(active)timer=setTimeout(()=>void tick(),POLL_MS);return}
    try{
     const data=await read(target,{action:'read',inbox_id:item.inbox,limit:30})
     if(!active)return
@@ -59,8 +60,10 @@ export function QuickAnswerPanel({target,read,name,item,earlier,onDismiss,onEarl
    }catch(cause){if(active)setError(cause instanceof Error?cause.message:'Could not read the answer.')}
    if(active)timer=setTimeout(()=>void tick(),POLL_MS)
   }
+  const onVisible=()=>{if(!document.hidden&&active){if(timer)clearTimeout(timer);void tick()}}
+  document.addEventListener('visibilitychange',onVisible)
   void tick()
-  return()=>{active=false;if(timer)clearTimeout(timer)}
+  return()=>{active=false;document.removeEventListener('visibilitychange',onVisible);if(timer)clearTimeout(timer)}
  },[target,item.inbox,item.message,answer,read])
  useEffect(()=>{
   const onKey=(event:KeyboardEvent)=>{if(event.key==='Escape'&&!event.defaultPrevented)onDismiss()}

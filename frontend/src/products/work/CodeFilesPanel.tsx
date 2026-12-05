@@ -117,7 +117,7 @@ export function CodeLocalFilesSettings({ sessionId, thisMac }: { sessionId?: str
     const load = (method: 'GET' | 'POST') => void desktopRequest<{ device_id: string; status: string }>(`/${encodeURIComponent(thisMac)}/this-mac`, method)
       .then(result => { if (active) setMac(result) }).catch(cause => { if (active) setError(localFileError(cause)) })
     load('POST')
-    const timer = window.setInterval(() => load('GET'), 5000)
+    const timer = window.setInterval(() => { if (!document.hidden) load('GET') }, 5000)
     return () => { active = false; window.clearInterval(timer) }
   }, [thisMac])
   useEffect(() => {

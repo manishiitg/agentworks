@@ -132,7 +132,12 @@ class LiveFeed {
 
   onStatus(cb: (status: LiveFeedStatus) => void): () => void {
     this.statusListeners.add(cb)
-    return () => { this.statusListeners.delete(cb) }
+    return () => {
+      this.statusListeners.delete(cb)
+      if (this.listeners.size === 0 && this.statusListeners.size === 0 && !this.source && !this.retryTimer) {
+        this.onDispose?.()
+      }
+    }
   }
 
   subscribe(kinds: readonly LiveFeedKind[], workflow: string | null, onChange: (notice?: LiveFeedNotice) => void, project: string | null = null): () => void {
@@ -255,32 +260,43 @@ class LiveFeed {
       this.authBlockedToken = undefined
       let lastActivityAt = Date.now()
       const markActivity = () => { lastActivityAt = Date.now() }
-      watchdog = setInterval(() => {
-        if (Date.now() - lastActivityAt > SILENCE_WATCHDOG_MS) {
-          watchdogAborted = true
-          source.abort()
-        }
-      }, WATCHDOG_CHECK_MS)
-      await readEventStream(response.body, source.signal, ({ event, data }) => {
-        markActivity()
-        if (event === 'resync') {
-          this.failures = 0
-          this.setStatus('live')
-          // Even the first connection may follow failed initial reads while the
-          // backend was starting. Every server resync invalidates panel snapshots.
-          this.notifyAll()
-          this.everConnected = true
-        } else if (event === 'change') {
-          let notice: LiveFeedNotice
-          try { notice = JSON.parse(data) } catch { return }
-          for (const listener of [...this.listeners]) {
-            if (!listener.kinds.has(notice.kind)) continue
-            if (notice.workflow && listener.workflow && listener.workflow !== notice.workflow) continue
-            if (notice.project && listener.project && listener.project !== notice.project) continue
-            try { listener.onChange(notice) } catch (error) { console.error('[liveFeed] listener failed:', error) }
+      // Reset silence timer on tab wake and pause watchdog while hidden so browser timer throttling
+      // never false-aborts a healthy SSE stream (#5776).
+      const onVisibilityChange = () => {
+        if (typeof document !== 'undefined' && !document.hidden) markActivity()
+      }
+      if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVisibilityChange)
+      try {
+        watchdog = setInterval(() => {
+          if (typeof document !== 'undefined' && document.hidden) return
+          if (Date.now() - lastActivityAt > SILENCE_WATCHDOG_MS) {
+            watchdogAborted = true
+            source.abort()
           }
-        }
-      }, markActivity)
+        }, WATCHDOG_CHECK_MS)
+        await readEventStream(response.body, source.signal, ({ event, data }) => {
+          markActivity()
+          if (event === 'resync') {
+            this.failures = 0
+            this.setStatus('live')
+            // Even the first connection may follow failed initial reads while the
+            // backend was starting. Every server resync invalidates panel snapshots.
+            this.notifyAll()
+            this.everConnected = true
+          } else if (event === 'change') {
+            let notice: LiveFeedNotice
+            try { notice = JSON.parse(data) } catch { return }
+            for (const listener of [...this.listeners]) {
+              if (!listener.kinds.has(notice.kind)) continue
+              if (notice.workflow && listener.workflow && listener.workflow !== notice.workflow) continue
+              if (notice.project && listener.project && listener.project !== notice.project) continue
+              try { listener.onChange(notice) } catch (error) { console.error('[liveFeed] listener failed:', error) }
+            }
+          }
+        }, markActivity)
+      } finally {
+        if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVisibilityChange)
+      }
     } catch {
       // The existing panels poll while offline; retry the stream below.
     } finally {

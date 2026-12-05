@@ -150,6 +150,7 @@ export default function ComposerModelChips({ tabId, workspacePath, label, fallba
       return
     }
     const timer = window.setInterval(() => {
+      if (document.hidden) return
       void fetchChatContextShared(sessionId, true).then(view => {
         window.dispatchEvent(new CustomEvent(chatContextChangedEvent, { detail: view }))
         if (!view.model_switch) void queryClient.invalidateQueries({ queryKey: workChatModelsQueryKey(profileId, projectId) })

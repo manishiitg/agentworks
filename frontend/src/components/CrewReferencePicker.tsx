@@ -343,7 +343,7 @@ interface GlobalReferenceCache {
   lastError: boolean
 }
 
-const REFERENCE_BG_REFRESH_MS = 45_000
+const REFERENCE_BG_REFRESH_MS = 180_000
 const REFERENCE_OPEN_STALE_MS = 15_000
 const REFERENCE_PERSIST_MAX_AGE_MS = 24 * 60 * 60 * 1000
 const REFERENCE_STORAGE_PREFIX = 'agentworks:crew-ref-cache:v1:'

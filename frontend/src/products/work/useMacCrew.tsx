@@ -15,18 +15,24 @@ export function useMacCrew(projectId?: string, pollMs = 5000) {
     if (!enabled || !projectId) return
     const abort = new AbortController()
     let timer: number | undefined
-    const load = () => void api.get<{ binding: MacCrewBinding | null }>(`/api/crew-sync/${encodeURIComponent(projectId)}`, { signal: abort.signal, skipSessionContext: true })
-      .then(({ data }) => { if (!abort.signal.aborted) setBinding(data.binding) })
-      .catch((cause) => {
-        const status = (cause as { response?: { status?: number }; status?: number } | null | undefined)?.response?.status
-          ?? (cause as { status?: number } | null | undefined)?.status
-        if ((status === 401 || status === 403 || status === 404) && timer !== undefined) {
-          window.clearInterval(timer)
-          timer = undefined
-        }
-      })
+    let inFlight = false
+    const load = () => {
+      if (inFlight) return
+      inFlight = true
+      void api.get<{ binding: MacCrewBinding | null }>(`/api/crew-sync/${encodeURIComponent(projectId)}`, { signal: abort.signal, skipSessionContext: true })
+        .then(({ data }) => { if (!abort.signal.aborted) setBinding(data.binding) })
+        .catch((cause) => {
+          const status = (cause as { response?: { status?: number }; status?: number } | null | undefined)?.response?.status
+            ?? (cause as { status?: number } | null | undefined)?.status
+          if ((status === 401 || status === 403 || status === 404) && timer !== undefined) {
+            window.clearInterval(timer)
+            timer = undefined
+          }
+        })
+        .finally(() => { inFlight = false })
+    }
     load()
-    timer = window.setInterval(load, pollMs)
+    timer = window.setInterval(() => { if (!document.hidden) load() }, pollMs)
     return () => { if (timer !== undefined) window.clearInterval(timer); abort.abort() }
   }, [enabled, projectId, pollMs, reload])
   const online = binding?.editing === 'server'

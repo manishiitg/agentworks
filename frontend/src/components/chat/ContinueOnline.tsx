@@ -101,13 +101,23 @@ function PlanCard({ project, chatKey, tabId, streaming }: { project: string; cha
   const [open, setOpen] = useState<Record<string, boolean>>({})
   const startedHere = useRef('')
   const followed = useRef('')
-  const load = useCallback(() => teamRequest<ContinueOnlinePlan>({ project }, `/continue-online/card?key=${encodeURIComponent(chatKey)}`)
-    .then(result => setPlan(result?.status ? result : null)).catch(() => undefined), [project, chatKey])
+  const loadSeqRef = useRef(0)
+  const loadInFlightRef = useRef(false)
+  const load = useCallback(() => {
+    if (loadInFlightRef.current) return Promise.resolve()
+    loadInFlightRef.current = true
+    const seq = ++loadSeqRef.current
+    return teamRequest<ContinueOnlinePlan>({ project }, `/continue-online/card?key=${encodeURIComponent(chatKey)}`)
+      .then(result => { if (loadSeqRef.current === seq) setPlan(result?.status ? result : null) })
+      .catch(() => undefined)
+      .finally(() => { loadInFlightRef.current = false })
+  }, [project, chatKey])
+  useEffect(() => () => { loadSeqRef.current += 1 }, [project, chatKey])
   // A new card appears when the agent's turn ends (it proposed); a move is followed until it finishes.
   useEffect(() => { if (!streaming) void load() }, [streaming, load])
   useEffect(() => {
     if (plan?.status !== 'moving') return
-    const timer = window.setInterval(() => { void load() }, 1500)
+    const timer = window.setInterval(() => { if (!document.hidden) void load() }, 1500)
     return () => window.clearInterval(timer)
   }, [plan?.status, load])
   useEffect(() => { setEditing(false); setSend({}) }, [plan?.id])
