@@ -356,10 +356,6 @@ func (api *StreamingAPI) tellParentNewWorker(ctx context.Context, owner string, 
 	text := fmt.Sprintf(workerAddedMessage, name, address)
 	session := parent.Record.SessionID
 	for attempt := 0; ; attempt++ {
-		if api.autoNotificationSessionUnreachable(session) {
-			log.Printf("[WORKER] event=parent_told chat=%s parent=%s session=%s outcome=skipped reason=parent_unreachable", worker.Record.ConversationKey, parentKey, session)
-			return
-		}
 		if !api.isSessionBusyForAutoNotification(session) && len(api.conversationQueueOwners(session)) == 0 {
 			break
 		}
@@ -373,8 +369,40 @@ func (api *StreamingAPI) tellParentNewWorker(ctx context.Context, owner string, 
 		case <-time.After(workerAddedRetryDelay):
 		}
 	}
-	started := api.executeSyntheticTurnWithContext(session, text, "", nil, nil, events.BackgroundWakePresentation{Kind: "worker_added"})
-	log.Printf("[WORKER] event=parent_told chat=%s parent=%s session=%s outcome=%s", worker.Record.ConversationKey, parentKey, session, map[bool]string{true: "started", false: "not_started"}[started])
+	// Start the parent's turn the way an agent message does, so a parent that has not run since the app started
+	// (no live agent to wake) is told too; waking only a live agent left such parents untold.
+	if err := api.startWorkerAddedTurn(ctx, owner, parent.Record, text); err != nil {
+		log.Printf("[WORKER] event=parent_told chat=%s parent=%s session=%s outcome=not_started reason=%q", worker.Record.ConversationKey, parentKey, session, err.Error())
+		return
+	}
+	log.Printf("[WORKER] event=parent_told chat=%s parent=%s session=%s outcome=delivered", worker.Record.ConversationKey, parentKey, session)
+}
+
+// workerAddedTrigger marks the parent's turn so its chat shows the quiet "became its worker" line.
+const workerAddedTrigger = "worker_added"
+
+// startWorkerAddedTurn runs one turn in the parent chat on its own model and account, as an agent message would.
+func (api *StreamingAPI) startWorkerAddedTurn(ctx context.Context, owner string, parent ProductConversationRecord, text string) error {
+	if api.agentProfiles == nil {
+		return fmt.Errorf("project runtime unavailable")
+	}
+	profile, err := api.agentProfiles.Resolve("work", 0, owner)
+	if err != nil {
+		return err
+	}
+	query, err := prepareProductConversationTurn(ctx, owner, profile, AgentProfileChatRequest{Message: text}, parent)
+	if err != nil {
+		return err
+	}
+	reqMap, err := queryRequestToMap(query)
+	if err != nil {
+		return err
+	}
+	reqMap["triggered_by"] = workerAddedTrigger
+	reqMap["is_auto_notification"] = true
+	reqMap["disable_live_input_delivery"] = true
+	_, err = api.startSessionInternalWithResult(ctx, reqMap, parent.SessionID, owner, nil)
+	return err
 }
 
 // workerAddedRetryDelay is a var so tests need not wait.
