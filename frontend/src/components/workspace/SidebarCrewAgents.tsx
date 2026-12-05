@@ -531,10 +531,13 @@ export function SidebarCrewAgents({ projectId, popup = false, reordering = false
       const willMove: CrewAgentRow[] = []
       const willSkip: { name: string; reason: string }[] = []
       for (const member of membersInGroup) {
-        if (member.isDefault) {
+        if (member.key === target.key) {
+          // Destination parent stays where it is; never show it as a skipped failure.
+          continue
+        } else if (member.isDefault) {
           willSkip.push({ name: member.name, reason: 'Default agent stays top-level' })
-        } else if (!member.key || member.key === target.key) {
-          willSkip.push({ name: member.name, reason: 'Target agent stays where it is' })
+        } else if (!member.key) {
+          continue
         } else if (below(member).some(desc => desc.key === target.key)) {
           willSkip.push({ name: member.name, reason: 'Can’t move under its own sub-chat' })
         } else {

@@ -221,6 +221,10 @@ func (api *StreamingAPI) moveAgentGroupUnder(ctx context.Context, userID, profil
 	skipped := []apicontract.AgentGroupMoveSkipped{}
 	movedSet := map[string]bool{}
 	for _, key := range memberKeys {
+		// If the destination parent itself sits in the group, leave it in place without reporting it as a skipped failure.
+		if key == targetKey {
+			continue
+		}
 		status, reason := api.setForkParent(ctx, userID, profileID, projectID, workspacePath, key, targetKey)
 		if status != 0 {
 			log.Printf("[AGENT_GROUPS] event=move_under_skipped person=%s project=%s group=%q chat=%s target=%s status=%d reason=%q", userID, projectID, savedGroup, key, targetKey, status, reason)
@@ -306,7 +310,7 @@ func (api *StreamingAPI) handleAgentGroups(w http.ResponseWriter, r *http.Reques
 	if !ownerRelay && !IsLocalMode() && crewChatWebsiteClaims(GetUserFromContext(r.Context())) {
 		memberPair, memberRelay = crewTeamMemberMacPair(projectID, caller)
 	}
-	if ownerRelay || memberRelay {
+	if ownerRelay || memberRelay || (r.Method == http.MethodPost && strings.TrimSpace(string(input.AgentGroupEdit.Op)) == string(apicontract.AgentGroupOpMoveUnder) && crewTeamMemberOnMac(projectID, caller)) {
 		if r.Method == http.MethodPost {
 			writeAgentProfileError(w, http.StatusConflict, "Arrange this project's agents on your Mac.")
 			return

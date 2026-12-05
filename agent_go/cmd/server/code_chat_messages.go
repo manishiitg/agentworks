@@ -679,13 +679,24 @@ func (api *StreamingAPI) registerCodeChatTools(registrar definitionToolRegistrar
 				"name":  map[string]interface{}{"type": "string", "maxLength": agentGroupNameMaxRunes, "description": "new: the new group's name. rename: the new name."},
 			}},
 			func(ctx context.Context, args map[string]interface{}) (string, error) {
+				op := apicontract.AgentGroupOp(strings.TrimSpace(stringToolArg(args, "op")))
+				if op == apicontract.AgentGroupOpMoveUnder && api.anotherPersonsTurn(sessionID, userID) {
+					// Moving chats under an agent lets that parent delete them (#3500): match move_project_chat_out's
+					// own-turn guard so another person's ask in a shared chat cannot reparent the owner's chats.
+					log.Printf("[AGENT_GROUPS] event=move_under_refused person=%s session=%s group=%q reason=another_persons_turn", userID, sessionID, stringToolArg(args, "group"))
+					return "", fmt.Errorf("only this agent's own person can have it move forks, from their own chat")
+				}
 				ctx = trusted(ctx)
 				project, err := api.codeChatsFor(ctx, userID, sessionID, workspacePath)
 				if err != nil {
 					return "", err
 				}
+				if op == apicontract.AgentGroupOpMoveUnder && project.OwnerID != userID {
+					log.Printf("[AGENT_GROUPS] event=move_under_refused person=%s project=%s group=%q reason=not_project_owner", userID, project.ProjectID, stringToolArg(args, "group"))
+					return "", fmt.Errorf("only the owner of this project moves its agents")
+				}
 				project.addMacTeammates(ctx, userID)
-				edit := agentGroupEdit{Op: apicontract.AgentGroupOp(stringToolArg(args, "op")), Group: stringToolArg(args, "group"), Name: stringToolArg(args, "name")}
+				edit := agentGroupEdit{Op: op, Group: stringToolArg(args, "group"), Name: stringToolArg(args, "name")}
 				if raw := strings.TrimSpace(stringToolArg(args, "chat")); raw != "" {
 					chat, err := project.find(raw)
 					if err != nil {
@@ -712,7 +723,7 @@ func (api *StreamingAPI) registerCodeChatTools(registrar definitionToolRegistrar
 					return out
 				}
 				if edit.Op == apicontract.AgentGroupOpMoveUnder {
-					resp, status, reason := api.moveAgentGroupUnder(ctx, userID, project.ProfileID, project.ProjectID, workspacePath, edit.Group, edit.Key)
+					resp, status, reason := api.moveAgentGroupUnder(ctx, userID, project.ProfileID, project.ProjectID, project.Workspace, edit.Group, edit.Key)
 					if status != 0 {
 						return "", fmt.Errorf("%s", reason)
 					}

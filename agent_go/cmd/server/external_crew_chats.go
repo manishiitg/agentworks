@@ -5,12 +5,14 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"log"
 	"net/http"
 	"net/url"
 	"sort"
 	"strings"
 	"time"
 
+	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/apicontract"
 	"github.com/manishiitg/coding-agent-loop/agent_go/pkg/platformtools"
 )
 
@@ -217,8 +219,15 @@ func (api *StreamingAPI) externalCrewChatsCall(w http.ResponseWriter, r *http.Re
 		}
 	}
 	// Groups are the caller's own layout, so a teammate's shared agent may be grouped too (#3288).
+	// Exception: move_under changes fork parentage (giving the parent delete rights), so only the project owner may run it.
 	if action == "group" {
-		edit := map[string]any{"project_id": crewID, "op": externalArg(args, "group_op"), "group": externalArg(args, "group"), "name": externalArg(args, "name")}
+		groupOp := strings.TrimSpace(externalArg(args, "group_op"))
+		if groupOp == string(apicontract.AgentGroupOpMoveUnder) && !crew.OwnedByCaller {
+			log.Printf("[AGENT_GROUPS] event=move_under_refused person=%s project=%s group=%q reason=not_project_owner", claims.UserID, crewID, externalArg(args, "group"))
+			externalError(w, 403, "not_project_owner", "only the owner of this project moves its agents")
+			return
+		}
+		edit := map[string]any{"project_id": crewID, "op": groupOp, "group": externalArg(args, "group"), "name": externalArg(args, "name")}
 		if id := externalArg(args, "chat_id"); id != "" {
 			chat, found := findCrewChat(chats, id)
 			if !found {
