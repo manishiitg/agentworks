@@ -86,31 +86,28 @@ it('turns on Reply on Slack by itself for one wait (#5660)', async () => {
   expect(api.manage).toHaveBeenCalledWith('project-1', 'update', 'cond-1', { slack_thread: expect.objectContaining({ channel_id: 'C0CHAN0001', auto_reply: true }) }, 'rev-1', 'work')
 })
 
-it('renders Gmail reply_wait with auto-reply toggle, reconnect hint, and Wait again (#5723)', async () => {
-  const gmailWait = (extra: Partial<ConditionTrigger> = {}): ConditionTrigger => ({
-    id: 'cond-gmail', name: 'Gmail replies: Q4 pricing', enabled: true, cron_expression: '* * * * *', timezone: '', script: '', sha256: '', revision: 'rev-g1',
+it('renders GitHub issue reply_wait with reconnect hint and Wait again (#5723, #5798)', async () => {
+  const issueWait = (extra: Partial<ConditionTrigger> = {}): ConditionTrigger => ({
+    id: 'cond-gh', name: 'GitHub issue: acme/app #42', enabled: true, cron_expression: '* * * * *', timezone: '', script: '', sha256: '', revision: 'rev-gh1',
     target: { kind: 'agent', chat_id: 'abc' },
-    reply_wait: { source: 'gmail', session_id: 'chat-1', target_id: 'thread-123', thread_id: 'thread-123', sent_id: 'msg-1', link: 'https://mail.google.com/mail/u/0/#all/thread-123', label: 'Q4 pricing', expires_at: Math.floor(Date.now() / 1000) + 3 * 3600 },
+    reply_wait: { source: 'github_issue', session_id: 'chat-1', target_id: 'acme/app#42', sent_id: '100', link: 'https://github.com/acme/app/issues/42', label: 'acme/app #42', expires_at: Math.floor(Date.now() / 1000) + 3 * 3600 },
     ...extra,
   })
-  let view = await render([gmailWait()])
-  expect(view.textContent).toContain('Q4 pricing')
-  expect(view.textContent).toContain('Reply on Gmail by itself')
-  const box = view.querySelector('[data-testid="slack-wait-auto-reply"]') as HTMLInputElement
-  await act(async () => box.click())
-  expect(api.manage).toHaveBeenCalledWith('project-1', 'update', 'cond-gmail', { reply_wait: expect.objectContaining({ source: 'gmail', target_id: 'thread-123', auto_reply: true }) }, 'rev-g1', 'work')
+  let view = await render([issueWait()])
+  expect(view.textContent).toContain('acme/app #42')
+  expect(view.querySelector('[data-testid="slack-wait-auto-reply"]')).toBeNull()
   host?.remove()
-  view = await render([gmailWait({ last_status: 'error', last_error: 'token expired' })])
-  expect(view.textContent).toContain("Paused · can't read Gmail")
-  expect(view.textContent).toContain('Reconnect Google')
+  view = await render([issueWait({ last_status: 'error', last_error: 'token expired' })])
+  expect(view.textContent).toContain("Paused · can't read GitHub")
+  expect(view.textContent).toContain('Reconnect GitHub')
   host?.remove()
-  view = await render([gmailWait({ enabled: false, completed_at: '2026-12-06T10:00:00Z' })])
+  view = await render([issueWait({ enabled: false, completed_at: '2026-12-06T10:00:00Z' })])
   const again = [...view.querySelectorAll('button')].find(button => button.textContent?.includes('Wait again'))!
   await act(async () => again.click())
-  expect(api.waitReplies).toHaveBeenCalledWith('project-1', 'chat-1', expect.objectContaining({ source: 'gmail', target_id: 'thread-123' }))
+  expect(api.waitReplies).toHaveBeenCalledWith('project-1', 'chat-1', expect.objectContaining({ source: 'github_issue', target_id: 'acme/app#42' }))
 })
 
-it('opens duration picker from the status pill and extends Slack and Gmail waits up to 14 days (#5772)', async () => {
+it('opens duration picker from the status pill and extends Slack and GitHub issue waits up to 14 days (#5772, #5798)', async () => {
   const onChange = vi.fn()
   const nowSec = Math.floor(Date.now() / 1000)
   let view = await render([wait({ slack_thread: { ...wait().slack_thread!, auto_reply: true } })], onChange)
@@ -148,26 +145,26 @@ it('opens duration picker from the status pill and extends Slack and Gmail waits
   expect(view.querySelector('[data-testid="slack-wait-duration-menu"]')).toBeNull()
   expect(api.manage).toHaveBeenCalledTimes(1)
 
-  // Also extends multi-app reply_wait (e.g. Gmail) up to 14 days
+  // Also extends GitHub issue reply_wait up to 14 days
   host?.remove()
   api.manage.mockClear()
-  const gmailWait: ConditionTrigger = {
-    id: 'cond-gmail', name: 'Gmail replies: Q4 pricing', enabled: true, cron_expression: '* * * * *', timezone: '', script: '', sha256: '', revision: 'rev-g1',
+  const issueWait: ConditionTrigger = {
+    id: 'cond-gh', name: 'GitHub issue: acme/app #42', enabled: true, cron_expression: '* * * * *', timezone: '', script: '', sha256: '', revision: 'rev-gh1',
     target: { kind: 'agent', chat_id: 'abc' },
-    reply_wait: { source: 'gmail', session_id: 'chat-1', target_id: 'thread-123', thread_id: 'thread-123', sent_id: 'msg-1', label: 'Q4 pricing', expires_at: nowSec + 3 * 3600 },
+    reply_wait: { source: 'github_issue', session_id: 'chat-1', target_id: 'acme/app#42', sent_id: '100', label: 'acme/app #42', expires_at: nowSec + 3 * 3600 },
   }
-  view = await render([gmailWait], onChange)
+  view = await render([issueWait], onChange)
   await act(async () => (view.querySelector('[data-testid="slack-wait-status"]') as HTMLButtonElement).click())
   await act(async () => (view.querySelector('[data-testid="slack-wait-extend-14d"]') as HTMLButtonElement).click())
   expect(api.manage).toHaveBeenCalledWith(
     'project-1',
     'update',
-    'cond-gmail',
-    { reply_wait: expect.objectContaining({ source: 'gmail', target_id: 'thread-123' }) },
-    'rev-g1',
+    'cond-gh',
+    { reply_wait: expect.objectContaining({ source: 'github_issue', target_id: 'acme/app#42' }) },
+    'rev-gh1',
     'work',
   )
-  const gmailExpires = api.manage.mock.calls[0][3].reply_wait.expires_at as number
-  expect(gmailExpires).toBeGreaterThanOrEqual(nowSec + 14 * 24 * 3600 - 120)
-  expect(gmailExpires).toBeLessThanOrEqual(nowSec + 14 * 24 * 3600)
+  const issueExpires = api.manage.mock.calls[0][3].reply_wait.expires_at as number
+  expect(issueExpires).toBeGreaterThanOrEqual(nowSec + 14 * 24 * 3600 - 120)
+  expect(issueExpires).toBeLessThanOrEqual(nowSec + 14 * 24 * 3600)
 })

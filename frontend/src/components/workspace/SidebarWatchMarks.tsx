@@ -1,4 +1,4 @@
-import { CalendarCheck, FileText, GitPullRequest, Hash, Mail } from 'lucide-react'
+import { GitPullRequest, Hash } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { conditionTriggersApi } from '../../api/conditionTriggers'
 import { activeWatchSourceLabel, indexActiveWatches, type ActiveWatchSource, type SessionActiveWatches } from '../../utils/slackWaits'
@@ -8,9 +8,6 @@ const MAX_VISIBLE_ICONS = 3
 function watchIcon(source: ActiveWatchSource) {
   switch (source) {
     case 'slack': return <Hash aria-hidden="true" className="h-3 w-3 text-pink-600 dark:text-pink-400" />
-    case 'gmail': return <Mail aria-hidden="true" className="h-3 w-3 text-red-600 dark:text-red-400" />
-    case 'google_drive': return <FileText aria-hidden="true" className="h-3 w-3 text-blue-600 dark:text-blue-400" />
-    case 'google_calendar': return <CalendarCheck aria-hidden="true" className="h-3 w-3 text-emerald-600 dark:text-emerald-400" />
     case 'github': return <GitPullRequest aria-hidden="true" className="h-3 w-3 text-foreground/80" />
   }
 }
