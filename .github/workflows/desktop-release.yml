@@ -11,6 +11,22 @@ on:
       # start with v<digit>, so older apps and the installer never see them.
       - 'nightly-*'
   workflow_dispatch:
+    inputs:
+      windows_preview_tag:
+        description: Optional Windows pre-release tag (windows-preview-N) to publish
+        required: false
+        type: string
+        default: ''
+      linux_preview_tag:
+        description: Optional Linux pre-release tag (linux-preview-N) to publish
+        required: false
+        type: string
+        default: ''
+      source_run_id:
+        description: Optional completed Desktop DMG run ID to publish preview artifacts from without rebuilding
+        required: false
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -25,6 +41,7 @@ defaults:
 
 jobs:
   build:
+    if: ${{ inputs.source_run_id == '' && !(github.event_name == 'workflow_dispatch' && (inputs.windows_preview_tag != '' || inputs.linux_preview_tag != '')) }}
     strategy:
       fail-fast: false
       matrix:
@@ -121,7 +138,7 @@ jobs:
   # build artifact only. It is not published to the release until the Windows
   # app passes its acceptance test, so Mac releases are unaffected.
   windows:
-    if: ${{ !startsWith(github.ref, 'refs/tags/nightly-') }}
+    if: ${{ !startsWith(github.ref, 'refs/tags/nightly-') && inputs.source_run_id == '' && !(github.event_name == 'workflow_dispatch' && inputs.windows_preview_tag == '' && inputs.linux_preview_tag != '') }}
     runs-on: windows-latest
     env:
       GOWORK: 'off'
@@ -196,7 +213,7 @@ jobs:
   # Linux desktop packages: AppImage and Debian (.deb), uploaded as build
   # artifacts only so Mac releases remain unaffected.
   linux:
-    if: ${{ !startsWith(github.ref, 'refs/tags/nightly-') }}
+    if: ${{ !startsWith(github.ref, 'refs/tags/nightly-') && inputs.source_run_id == '' && !(github.event_name == 'workflow_dispatch' && inputs.linux_preview_tag == '' && inputs.windows_preview_tag != '') }}
     runs-on: ubuntu-latest
     env:
       GOWORK: 'off'
@@ -308,3 +325,95 @@ jobs:
           cp "dist/AgentWorks-$VERSION-arm64.dmg" "dist/Runloop-$VERSION-arm64.dmg"
           gh release upload "$TAG" "dist/Runloop-$VERSION-arm64.dmg" --clobber
           gh release edit "$TAG" --draft=false --latest
+
+  # Publish Windows / Linux pre-releases directly from GitHub Actions when
+  # explicitly requested via workflow_dispatch preview tag inputs.
+  publish-preview:
+    if: ${{ always() && github.event_name == 'workflow_dispatch' && (inputs.windows_preview_tag != '' || inputs.linux_preview_tag != '') && (inputs.source_run_id != '' || ((inputs.windows_preview_tag == '' || needs.windows.result == 'success') && (inputs.linux_preview_tag == '' || needs.linux.result == 'success'))) }}
+    needs: [windows, linux]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - name: Download current-run Windows artifact
+        if: ${{ inputs.source_run_id == '' && inputs.windows_preview_tag != '' }}
+        uses: actions/download-artifact@v4
+        with:
+          name: AgentWorks-windows-x64
+          path: preview-win
+      - name: Download current-run Linux artifact
+        if: ${{ inputs.source_run_id == '' && inputs.linux_preview_tag != '' }}
+        uses: actions/download-artifact@v4
+        with:
+          name: AgentWorks-linux-x64
+          path: preview-linux
+      - name: Verify and publish preview pre-releases
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          WIN_TAG: ${{ inputs.windows_preview_tag }}
+          LINUX_TAG: ${{ inputs.linux_preview_tag }}
+          SOURCE_RUN_ID: ${{ inputs.source_run_id }}
+          CURRENT_RUN_ID: ${{ github.run_id }}
+          CURRENT_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          RUN_ID="$CURRENT_RUN_ID"
+          TARGET_SHA="$CURRENT_SHA"
+          if [[ -n "$SOURCE_RUN_ID" ]]; then
+            [[ "$SOURCE_RUN_ID" =~ ^[0-9]+$ ]] || { echo "Invalid source_run_id"; exit 1; }
+            RUN_ID="$SOURCE_RUN_ID"
+            TARGET_SHA="$(gh api "/repos/$GH_REPO/actions/runs/$SOURCE_RUN_ID" --jq .head_sha)"
+            [[ "$TARGET_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "Could not resolve head_sha for run $SOURCE_RUN_ID"; exit 1; }
+          fi
+          SHORT_SHA="${TARGET_SHA:0:12}"
+          RUN_URL="https://github.com/$GH_REPO/actions/runs/$RUN_ID"
+
+          publish_one() {
+            local tag="$1" title="$2" dir="$3" notes="$4"
+            (cd "$dir" && ls -lh && sha256sum -c *.sha256)
+            local checksums
+            checksums="$(cat "$dir"/*.sha256)"
+            local full_notes
+            full_notes="$(printf '%s\n\n### SHA-256\n```\n%s\n```\n' "$notes" "$checksums")"
+            if gh release view "$tag" >/dev/null 2>&1; then
+              gh release upload "$tag" "$dir"/* --clobber
+              gh release edit "$tag" --title "$title" --notes "$full_notes" --prerelease --latest=false
+            else
+              gh release create "$tag" "$dir"/* \
+                --target "$TARGET_SHA" \
+                --title "$title" \
+                --notes "$full_notes" \
+                --prerelease \
+                --latest=false
+            fi
+          }
+
+          if [[ -n "$WIN_TAG" ]]; then
+            [[ "$WIN_TAG" =~ ^windows-preview-[0-9]+$ ]] || { echo "Invalid windows_preview_tag: $WIN_TAG"; exit 1; }
+            if [[ -n "$SOURCE_RUN_ID" ]]; then
+              mkdir -p preview-win
+              gh run download "$SOURCE_RUN_ID" -n AgentWorks-windows-x64 -D preview-win
+            fi
+            WIN_NOTES="Windows x64 preview installer built from \`main\` (\`$SHORT_SHA\`) via [Desktop DMG run $RUN_ID]($RUN_URL).
+
+Unsigned per-user NSIS installer (Windows SmartScreen will warn on first run). Mac \`Latest\` is unchanged."
+            publish_one "$WIN_TAG" "Windows preview (${WIN_TAG#windows-preview-})" preview-win "$WIN_NOTES"
+          fi
+
+          if [[ -n "$LINUX_TAG" ]]; then
+            [[ "$LINUX_TAG" =~ ^linux-preview-[0-9]+$ ]] || { echo "Invalid linux_preview_tag: $LINUX_TAG"; exit 1; }
+            if [[ -n "$SOURCE_RUN_ID" ]]; then
+              mkdir -p preview-linux
+              gh run download "$SOURCE_RUN_ID" -n AgentWorks-linux-x64 -D preview-linux
+            fi
+            LINUX_NOTES="Linux x64 preview packages (\`.deb\` and \`.AppImage\`) built from \`main\` (\`$SHORT_SHA\`) via [Desktop DMG run $RUN_ID]($RUN_URL).
+
+Bundles \`agent-server\`, \`workspace-server\`, \`agentworks-vault\`, \`video-studio-landlock-runner\`, \`agentworks\`, and \`mcpbridge\`.
+- Ubuntu/Debian: \`sudo apt install ./AgentWorks-*-linux-amd64.deb\` (recommended on Ubuntu 24.04+).
+- AppImage: \`chmod +x AgentWorks-*-linux-x86_64.AppImage && ./AgentWorks-*-linux-x86_64.AppImage\` (add \`--no-sandbox\` if Ubuntu 24.04+ AppArmor restricts unprivileged user namespaces).
+
+Mac \`Latest\` is unchanged."
+            publish_one "$LINUX_TAG" "Linux preview (${LINUX_TAG#linux-preview-})" preview-linux "$LINUX_NOTES"
+          fi
