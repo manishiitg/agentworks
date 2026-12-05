@@ -1,10 +1,11 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { RefreshCw, X } from 'lucide-react'
 import { agentApi } from '../../services/api'
 import { llmConfigService, type AccountLimitsView } from '../../services/llm-config-api'
 import { useChatStore } from '../../stores/useChatStore'
 import { closeLimitsPanel, useLimitsPanelOpen } from '../../utils/chatLimitsPanel'
+import { captureChatIdentity, isChatIdentityCurrent } from '../../utils/chatIdentity'
 import { openWorkspaceSettings } from '../../utils/workspaceSettingsNavigation'
 import { TID } from '../../testids'
 import { ADMIN_MANAGED_ACCOUNT_LABEL } from '../../utils/providerAccountLabels'
@@ -165,17 +166,22 @@ export const LimitsPanel: React.FC<{ tabId: string; busy?: boolean }> = ({ tabId
     enabled: Boolean(open && profileId && projectId),
   })
 
+  const loadSeqRef = useRef(0)
   const loadLimits = useCallback(async () => {
+    const seq = ++loadSeqRef.current
+    const identity = captureChatIdentity()
     setLoading(true)
     setError('')
     try {
       const list = await llmConfigService.getAccountLimits()
+      if (loadSeqRef.current !== seq || !isChatIdentityCurrent(identity)) return
       setAccounts(Array.isArray(list) ? list : [])
       setRefreshedAt(new Date().toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }))
     } catch {
+      if (loadSeqRef.current !== seq || !isChatIdentityCurrent(identity)) return
       setError('Could not load account limits. Try refreshing or open Settings → AI accounts.')
     } finally {
-      setLoading(false)
+      if (loadSeqRef.current === seq) setLoading(false)
     }
   }, [])
 
@@ -272,6 +278,7 @@ export const LimitsPanel: React.FC<{ tabId: string; busy?: boolean }> = ({ tabId
     const conn = connectionsById.get(account.account_id)
     const { name: displayLabel } = labelFor(account)
     const targetModel = pickModelForOption(option, conn?.allowed_models, currentProvider, meta?.agentProfileModelID)
+    const identity = captureChatIdentity()
     setSwitchingId(account.account_id)
     try {
       if (busy && sessionId) {
@@ -292,10 +299,13 @@ export const LimitsPanel: React.FC<{ tabId: string; busy?: boolean }> = ({ tabId
           model_id: targetModel,
           connection_id: account.account_id,
         })
+        if (!isChatIdentityCurrent(identity)) return
         await queryClient.invalidateQueries({ queryKey: workChatModelsQueryKey(profileId, projectId) })
+        if (!isChatIdentityCurrent(identity)) return
         useChatStore.getState().addToast(`Switched chat to ${displayLabel}.`, 'success')
       }
     } catch (cause) {
+      if (!isChatIdentityCurrent(identity)) return
       const detail = (cause as { response?: { data?: { error?: string | { message?: string } } } })?.response?.data?.error
       const reason = typeof detail === 'string' ? detail : detail?.message
       useChatStore.getState().addToast(reason || `Could not switch to ${displayLabel}.`, 'error')

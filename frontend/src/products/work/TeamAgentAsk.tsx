@@ -15,7 +15,7 @@ import api, { getAuthToken, getDesktopApiBaseUrl } from '../../services/api'
 import type { PollingEvent } from '../../services/api-types'
 import { useAuthStore } from '../../stores/useAuthStore'
 import { useChatStore } from '../../stores/useChatStore'
-import { captureChatIdentity, isChatIdentityCurrent } from '../../utils/chatIdentity'
+import { captureChatIdentity, getAccountScopedStorageKey, isChatIdentityCurrent } from '../../utils/chatIdentity'
 import { createUserMessageEvent, withoutOptimisticUserMessage } from '../../utils/chatSubmitHelpers'
 import { clientMessageEventId } from '../../utils/clientMessageIdentity'
 import { crewPairCancelQueued, crewPairQueue, crewPairSend, teamFailure, type PairQueuedMessage, type TeamTarget, type WorkContext } from './teamApi'
@@ -86,7 +86,7 @@ export function AgentAskThread({target,address,label,scope,thread='',enabled,sen
     const fresh=(data.messages||[])
     if(fresh.length){setRunning(null);setStatus(answersAbove?'Answered in its chat above.':'')}
     setReplies(old=>[...old,...fresh.filter(row=>!old.some(item=>item.message_id===row.message_id))]);setError('')
-   }catch(cause){if(active&&isChatIdentityCurrent(identity)){setReplies([]);setError(cause instanceof Error?cause.message:'Could not read replies.')}}
+   }catch(cause){if(active&&isChatIdentityCurrent(identity)){setError(cause instanceof Error?cause.message:'Could not read replies.')}}
    finally{reading=false}
   }
   void read(); const timer=window.setInterval(()=>{if(!document.hidden)void read()},5000)
@@ -278,16 +278,26 @@ function TeamPairComposer({
   return false
  }, [])
 
+ const queueReqRef = useRef(0)
+ const queueInFlightRef = useRef(false)
  const loadQueue = useCallback(() => {
+  if (queueInFlightRef.current) return
+  queueInFlightRef.current = true
+  const reqId = ++queueReqRef.current
+  const identity = captureChatIdentity()
   void crewPairQueue(target, agentId)
-   .then(res => setQueued(res.messages || []))
-   .catch(cause => { handlePairFailure(cause) })
+   .then(res => { if (queueReqRef.current === reqId && isChatIdentityCurrent(identity)) setQueued(res.messages || []) })
+   .catch(cause => { if (queueReqRef.current === reqId && isChatIdentityCurrent(identity)) handlePairFailure(cause) })
+   .finally(() => { queueInFlightRef.current = false })
  }, [target.project, target.connection, agentId, handlePairFailure])
 
  useEffect(() => {
+  setQueued([])
+  queueReqRef.current += 1
+  queueInFlightRef.current = false
   loadQueue()
   const timer = window.setInterval(() => { if (!document.hidden) loadQueue() }, working ? 3000 : 4000)
-  return () => window.clearInterval(timer)
+  return () => { queueReqRef.current += 1; window.clearInterval(timer) }
  }, [loadQueue, working])
 
  const addFiles = (more: File[]) => {
@@ -500,7 +510,7 @@ export function TeamAgentAsk({tabId,note}:{tabId:string;note?:string}) {
    if (!detail || detail.tabId !== tabId || !identity || catchingUpRef.current) return
    if (identity.hidden || !identity.readable || !identity.ask.target || !identity.ask.address || !identity.own.length) return
    let saved = ''
-   try { saved = localStorage.getItem(QUICK_AGENT) || '' } catch { /* ignore */ }
+   try { saved = localStorage.getItem(quickAgentStorageKey()) || '' } catch { /* ignore */ }
    const helper = identity.own.find(row => row.address === saved) || identity.own[0]
    if (!helper) return
    const target = identity.ask.target
@@ -588,7 +598,7 @@ export function TeamAgentAsk({tabId,note}:{tabId:string;note?:string}) {
 }
 
 export type OwnAskAgent={name:string;address:string;runtime:AskAgentRuntime}
-const QUICK_AGENT='agentworks:quick-answer-agent'
+const quickAgentStorageKey = () => getAccountScopedStorageKey('agentworks:quick-answer-agent')
 
 export function TeammateAsk({target,address,name,person,where,online,enabled,scope,agent,quick,answersAbove,note,allowDirectAsk=true,quickRefresh=0,extraQuickAction}:{target?:TeamTarget;address?:string;name:string;person?:string;where:string;online?:boolean;enabled:boolean;scope:string;agent?:AskAgentRuntime;quick?:{agents:OwnAskAgent[];prompt:(question:string)=>string};answersAbove?:boolean;note?:string;allowDirectAsk?:boolean;quickRefresh?:number;extraQuickAction?:ReactNode}) {
  const offline=online===false,canQuick=!!quick?.agents.length
@@ -597,10 +607,10 @@ export function TeammateAsk({target,address,name,person,where,online,enabled,sco
  const [localMode,setMode]=useState<'agent'|'quick'|'copy'>(defaultMode)
  useEffect(()=>{setMode(defaultMode)},[scope,defaultMode])
  const mode = !allowDirectAsk ? 'quick' : localMode
- const [picked,setPicked]=useState(()=>{try{return localStorage.getItem(QUICK_AGENT)||''}catch{return ''}})
+ const [picked,setPicked]=useState(()=>{try{return localStorage.getItem(quickAgentStorageKey())||''}catch{return ''}})
  const helper=quick?.agents.find(row=>row.address===picked)||quick?.agents[0]
  const quickAgent=mode==='quick'?helper:undefined,isQuick=!!quickAgent,isCopy=mode==='copy'&&!!address
- const choose=(address:string)=>{setPicked(address);try{localStorage.setItem(QUICK_AGENT,address)}catch{/* kept for this view only */}}
+ const choose=(address:string)=>{setPicked(address);try{localStorage.setItem(quickAgentStorageKey(),address)}catch{/* kept for this view only */}}
  // Quick answers (owner, 29 Nov mockup): each shows in a panel above the box until dismissed, listed under Earlier. Kept by
  // this agent's address, held through a Team view reload that briefly has none, so the panel never vanishes with it.
  const about=useRef(address||'');if(address)about.current=address

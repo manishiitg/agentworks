@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { X } from 'lucide-react'
 import { openAgentTab } from '../../utils/openAgentTab'
 import { sendToOpenChat } from '../../utils/agentPurposeDraft'
@@ -45,17 +45,37 @@ export function TeamHubToday({
   const [catchUpOpen, setCatchUpOpen] = useState(false)
   const [refusalNote, setRefusalNote] = useState('')
 
+  const digestSeqRef = useRef(0)
+  const digestInFlightRef = useRef(false)
+  const digestAbortRef = useRef<AbortController | null>(null)
+
+  useEffect(() => {
+    setDigest(null)
+    setDigestLoading(true)
+    setDigestError('')
+  }, [target.project, target.connection])
+
   const loadDigest = useCallback(async (dateOverride?: string) => {
+    digestAbortRef.current?.abort()
+    const abort = new AbortController()
+    digestAbortRef.current = abort
+    const seq = ++digestSeqRef.current
+    digestInFlightRef.current = true
     setDigestError('')
     try {
       const date = dateOverride !== undefined ? dateOverride : selectedDate
       const path = date ? `/digest?date=${encodeURIComponent(date)}` : '/digest'
-      const data = await teamRequest<TeamDigestView>(target, path)
+      const data = await teamRequest<TeamDigestView>(target, path, 'GET', undefined, false, abort.signal)
+      if (abort.signal.aborted || digestSeqRef.current !== seq) return
       setDigest(data)
     } catch (e) {
+      if (abort.signal.aborted || digestSeqRef.current !== seq) return
       setDigestError(teamFailure(e).message || 'Could not load Team summary.')
     } finally {
-      setDigestLoading(false)
+      if (digestSeqRef.current === seq) {
+        digestInFlightRef.current = false
+        setDigestLoading(false)
+      }
     }
   }, [target.project, target.connection, selectedDate]) // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -63,14 +83,17 @@ export function TeamHubToday({
     void loadDigest()
     const onUpdate = () => { void loadDigest() }
     window.addEventListener('agentworks:team-updated', onUpdate)
-    return () => window.removeEventListener('agentworks:team-updated', onUpdate)
+    return () => {
+      window.removeEventListener('agentworks:team-updated', onUpdate)
+      digestAbortRef.current?.abort()
+    }
   }, [loadDigest])
 
   const runStatus = digest?.config?.last_run_status
   useEffect(() => {
     if (runStatus !== 'running') return
     const timer = window.setInterval(() => {
-      if (!document.hidden) void loadDigest()
+      if (!document.hidden && !digestInFlightRef.current) void loadDigest()
     }, 2500)
     return () => window.clearInterval(timer)
   }, [loadDigest, runStatus])
@@ -116,7 +139,7 @@ export function TeamHubToday({
             loading={digestLoading}
             error={digestError}
             selectedDate={selectedDate}
-            onSelectDate={date => { setSelectedDate(date); void loadDigest(date) }}
+            onSelectDate={date => { setSelectedDate(date) }}
             onDigestChange={setDigest}
             onReload={loadDigest}
             onAskInChat={askInProjectChat}

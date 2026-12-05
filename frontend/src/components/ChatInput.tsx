@@ -2254,7 +2254,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
           // Do not overwrite text the user began typing while delivery was in
           // flight, and do not restore a draft into a tab they navigated away
           // from. Otherwise put the original text/attachments back for retry.
-          if (restoreRefusedDraft && updateOwnedChatDraft(clearedDraft, submittedDraft) && composerMountedRef.current) {
+          if (restoreRefusedDraft && updateOwnedChatDraft(clearedDraft, submittedDraft) && composerMountedRef.current && inputOwnerTabIdRef.current === submittedTabId) {
             lastSubmittedPromptRef.current = null
             latestInputTextRef.current = submittedDraft.inputText
             setLocalInputText(submittedDraft.inputText)
@@ -2290,7 +2290,7 @@ const ChatInputComponent: React.FC<ChatInputProps> = ({
         console.error('[ChatInput] Message submission failed', error)
         accepted = false
       }
-      if (accepted === false && restoreRefusedDraft && updateOwnedChatDraft(clearedDraft, submittedDraft) && composerMountedRef.current) {
+      if (accepted === false && restoreRefusedDraft && updateOwnedChatDraft(clearedDraft, submittedDraft) && composerMountedRef.current && inputOwnerTabIdRef.current === submittedTabId) {
         lastSubmittedPromptRef.current = null
         latestInputTextRef.current = submittedDraft.inputText
         setLocalInputText(submittedDraft.inputText)

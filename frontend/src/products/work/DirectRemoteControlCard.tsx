@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Check, Copy, Loader2, Lock, ShieldCheck, Smartphone, TriangleAlert } from 'lucide-react'
 import {
   directRemoteApi,
@@ -62,9 +62,19 @@ export function DirectRemoteControlCard({ projectId, onServerConnected }: Direct
   const [localError, setLocalError] = useState('')
   const [copiedBrew, setCopiedBrew] = useState(false)
 
+  const mountedRef = useRef(true)
+  const busyRef = useRef(false)
+  useEffect(() => {
+    mountedRef.current = true
+    return () => { mountedRef.current = false }
+  }, [])
+  useEffect(() => { busyRef.current = busy }, [busy])
+
   const refreshStatus = useCallback(async () => {
+    if (busyRef.current) return
     try {
       const data = await directRemoteApi.getStatus()
+      if (!mountedRef.current || busyRef.current) return
       setRemote(data)
       setSelectedMethod(prev => (data.status === 'on' || prev === 'instant' ? data.method : prev))
       if (data.domain_url) {
@@ -90,7 +100,7 @@ export function DirectRemoteControlCard({ projectId, onServerConnected }: Direct
       }
     }
     void load()
-    const timer = window.setInterval(() => { void refreshStatus() }, 5000)
+    const timer = window.setInterval(() => { if (!document.hidden && !busyRef.current) void refreshStatus() }, 5000)
     return () => {
       active = false
       window.clearInterval(timer)

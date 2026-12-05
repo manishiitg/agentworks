@@ -4,6 +4,7 @@ import { MarkdownRenderer } from '../../components/ui/MarkdownRenderer'
 import { copyToClipboard } from '../../utils/textUtils'
 import { type TeamTarget } from './teamApi'
 import { TID } from '../../testids'
+import { getAccountScopedStorageKey } from '../../utils/chatIdentity'
 
 /** One Quick answer (owner, 29 Nov mockup "Quick answer panel"): your question, which of your agents answers, and the
  * conversation its answer arrives in. The answer itself stays on the server in that conversation; this list only
@@ -13,7 +14,7 @@ type Mail = { messages?:Array<{ message_id:string; message:string; sender?:strin
 type Read = (target:TeamTarget, args:Record<string,unknown>)=>Promise<Mail>
 
 const KEEP = 20
-const storeKey = (about:string) => `agentworks:quick-answers:${about}`
+const storeKey = (about:string) => getAccountScopedStorageKey(`agentworks:quick-answers:${about}`)
 
 export function quickAnswers(about:string): QuickAnswerItem[] {
  try { const saved=JSON.parse(localStorage.getItem(storeKey(about))||'[]'); return Array.isArray(saved)?saved:[] } catch { return [] }
@@ -25,7 +26,7 @@ export function saveQuickAnswer(about:string, item:QuickAnswerItem): QuickAnswer
 }
 
 // The open answer is kept too, so the panel stays open until dismissed even when the Team view redraws this box.
-const openKey = (about:string) => `agentworks:quick-answer-open:${about}`
+const openKey = (about:string) => getAccountScopedStorageKey(`agentworks:quick-answer-open:${about}`)
 export function openQuickAnswer(about:string): QuickAnswerItem|null {
  try { const inbox=localStorage.getItem(openKey(about)); return inbox?quickAnswers(about).find(item=>item.inbox===inbox)||null:null } catch { return null }
 }

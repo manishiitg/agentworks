@@ -17,6 +17,7 @@ import { Saving, TeamTab, teamSettlingServer, type TeamGoOnline } from './TeamTa
 import { openCrewAccess } from './MacSharedAgents'
 import { crewSharePage, setCrewAction, teamChanged, teamFailure, teamRequest, useTeamTab, type CrewShareAction, type CrewShareActionsGroup, type CrewShareAgent, type CrewSharePage, type TeamTarget } from './teamApi'
 import { TID } from '../../testids'
+import { captureChatIdentity, isChatIdentityCurrent, onChatIdentityInvalidate } from '../../utils/chatIdentity'
 
 /** Opens the viewer's own agent they used last with the words in its chat box, not sent; nothing is saved by this page. */
 const toOwnAgent = (projectId: string, draft: string) => {
@@ -36,11 +37,16 @@ export function ShareCrew({ projectId, onBack, goOnline }: { projectId: string; 
   const [page, setPage] = useState<CrewSharePage>()
   const [error, setError] = useState('')
   useEffect(() => {
+    setPage(undefined)
+    setError('')
     if (!target) return
     let active = true
+    const identity = captureChatIdentity()
     // A project that just went online may not answer at once (#3797): try again while it settles, then show the error.
     let timer: ReturnType<typeof setTimeout> | undefined
-    const load = () => void crewSharePage(target).then(data => { if (active) { setPage(data); setError('') } }).catch(e => { if (!active) return; if (teamSettlingServer(projectId)) timer = setTimeout(load, 2000); else setError(teamFailure(e).message) })
+    const load = () => void crewSharePage(target)
+      .then(data => { if (active && isChatIdentityCurrent(identity)) { setPage(data); setError('') } })
+      .catch(e => { if (!active || !isChatIdentityCurrent(identity)) return; if (teamSettlingServer(projectId)) timer = setTimeout(load, 2000); else setError(teamFailure(e).message) })
     load()
     window.addEventListener('agentworks:team-updated', load)
     return () => { active = false; clearTimeout(timer); window.removeEventListener('agentworks:team-updated', load) }
@@ -370,12 +376,14 @@ function ActionWizard({ name, projectId, onClose }: { name: string; projectId: s
 // The last Share page the server sent per Team, shown at once when the card opens again while a fresh read runs:
 // the read goes through the Team's server and took ~1.7 s, so every open showed "Loading sharing…" first (1 Dec).
 const lastSharePages = new Map<string, CrewSharePage>()
+onChatIdentityInvalidate(() => { lastSharePages.clear() })
 
 /** Header and right panel render the very same server-backed agent card. */
 export function HeaderAgentSharing({ projectId, agentKey, status, defaultOpen = false, bare = false }: { projectId: string; agentKey: string; status?: ReactNode; defaultOpen?: boolean; bare?: boolean }) {
   const { target } = useTeamTab(projectId)
-  const scope = JSON.stringify([projectId, agentKey, target?.project, target?.connection])
-  const pageKey = JSON.stringify([projectId, target?.project, target?.connection])
+  const identity = captureChatIdentity()
+  const scope = JSON.stringify([identity, projectId, agentKey, target?.project, target?.connection])
+  const pageKey = JSON.stringify([identity, projectId, target?.project, target?.connection])
   const [page, setPage] = useState<{ scope: string; value: CrewSharePage }>()
   const [error, setError] = useState('')
   const kept = lastSharePages.get(pageKey)
@@ -384,10 +392,18 @@ export function HeaderAgentSharing({ projectId, agentKey, status, defaultOpen = 
     setError('')
     if (!target) return
     let active = true
-    const load = () => void crewSharePage(target).then(value => { lastSharePages.set(pageKey, value); if (active) { setPage({ scope, value }); setError('') } }).catch(e => { if (active) setError(teamFailure(e).message) })
+    const capturedIdentity = captureChatIdentity()
+    const load = () => void crewSharePage(target)
+      .then(value => {
+        if (!active || !isChatIdentityCurrent(capturedIdentity)) return
+        lastSharePages.set(pageKey, value)
+        setPage({ scope, value })
+        setError('')
+      })
+      .catch(e => { if (active && isChatIdentityCurrent(capturedIdentity)) setError(teamFailure(e).message) })
     load(); window.addEventListener('agentworks:team-updated', load)
     return () => { active = false; window.removeEventListener('agentworks:team-updated', load) }
-  }, [projectId, agentKey, target?.project, target?.connection])
+  }, [identity, pageKey, scope, projectId, agentKey, target?.project, target?.connection])
   // An online project's agent has one card per Team that uses the project, all under the agent's own key.
   const agents = shown ? shown.value.agents.filter(item => item.key === agentKey) : []
   return <>{target && agents.map((agent, i) => <ShareAgentCard key={`${agent.team || ''}:${agent.key}`} agent={agent} target={target} projectId={projectId} compact defaultOpen={defaultOpen} bare={bare} status={i === agents.length - 1 ? status : undefined} />)}{!agents.length && status}{target && !shown && !error && <p role="status" className="border-t border-border px-1 py-2 text-xs text-muted-foreground">Loading sharing…</p>}{error && <p role="alert" className="text-xs text-destructive">{error}</p>}</>

@@ -548,6 +548,78 @@ const ToolDefinition: React.FC<{ content: string }> = ({ content }) => {
   )
 }
 
+const UNSAFE_SVG_TAGS = new Set([
+  'script', 'iframe', 'object', 'embed', 'applet', 'base', 'meta', 'link',
+  'form', 'input', 'button', 'textarea', 'select', 'audio', 'video', 'source',
+])
+const SVG_URL_ATTRS = new Set(['href', 'xlink:href', 'src', 'action', 'formaction', 'poster'])
+
+function isUnsafeSvgUrl(value: string): boolean {
+  // Strip ASCII whitespace and control characters before scheme check.
+  const normalized = value.replace(/[\u0000-\u0020]+/g, '').toLowerCase()
+  if (!normalized || normalized.startsWith('#')) return false
+  return normalized.startsWith('javascript:')
+    || normalized.startsWith('vbscript:')
+    || normalized.startsWith('data:')
+}
+
+function isUnsafeSvgStyle(value: string): boolean {
+  const normalized = value.replace(/\/\*[\s\S]*?\*\//g, '').toLowerCase()
+  if (normalized.includes('expression(') || normalized.includes('javascript:') || normalized.includes('vbscript:')) {
+    return true
+  }
+  // Allow only in-document fragment url(#...) references inside inline SVG styles.
+  const urlMatches = normalized.match(/url\s*\(([^)]*)\)/g)
+  if (urlMatches) {
+    for (const match of urlMatches) {
+      const inner = match.slice(match.indexOf('(') + 1, -1).trim().replace(/^['"]|['"]$/g, '')
+      if (!inner.startsWith('#')) return true
+    }
+  }
+  return false
+}
+
+/** Defense-in-depth sanitizer for rendered Mermaid SVGs before dangerouslySetInnerHTML. */
+export function sanitizeMermaidSvg(rawSvg: string): string {
+  if (!rawSvg || typeof DOMParser === 'undefined') return ''
+  try {
+    const parser = new DOMParser()
+    const doc = parser.parseFromString(rawSvg, 'image/svg+xml')
+    if (doc.querySelector('parsererror')) return ''
+    const root = doc.documentElement
+    if (!root || root.tagName.toLowerCase() !== 'svg') return ''
+
+    const stack: Element[] = [root]
+    while (stack.length > 0) {
+      const el = stack.pop()!
+      if (UNSAFE_SVG_TAGS.has(el.tagName.toLowerCase())) {
+        el.remove()
+        continue
+      }
+      for (const attr of Array.from(el.attributes)) {
+        const name = attr.name.toLowerCase()
+        if (name.startsWith('on')) {
+          el.removeAttribute(attr.name)
+          continue
+        }
+        if (SVG_URL_ATTRS.has(name) && isUnsafeSvgUrl(attr.value)) {
+          el.removeAttribute(attr.name)
+          continue
+        }
+        if (name === 'style' && isUnsafeSvgStyle(attr.value)) {
+          el.removeAttribute(attr.name)
+        }
+      }
+      for (let i = el.children.length - 1; i >= 0; i--) {
+        stack.push(el.children[i])
+      }
+    }
+    return new XMLSerializer().serializeToString(root)
+  } catch {
+    return ''
+  }
+}
+
 let mermaidCounter = 0
 
 export const MermaidDiagram: React.FC<{ content: string }> = ({ content }) => {
@@ -570,11 +642,17 @@ export const MermaidDiagram: React.FC<{ content: string }> = ({ content }) => {
           // PLAT-746: keep parse/draw failures in our inline fallback, not document.body.
           suppressErrorRendering: true,
           theme: isDark ? 'dark' : 'default',
-          securityLevel: 'loose',
+          securityLevel: 'strict',
         })
         const { svg: renderedSvg } = await mermaid.render(idRef.current, content)
         if (cancelled) return
-        setSvg(renderedSvg)
+        const cleanSvg = sanitizeMermaidSvg(renderedSvg)
+        if (!cleanSvg) {
+          setError('Mermaid diagram output was rejected by the SVG sanitizer')
+          setSvg('')
+          return
+        }
+        setSvg(cleanSvg)
         setError('')
       } catch (err) {
         if (cancelled) return
@@ -1045,7 +1123,7 @@ const MarkdownRendererImpl: React.FC<MarkdownRendererProps> = ({
         return <ToolDefinition content={String(children).replace(/\n$/, '')} />
       }
 
-      if (!isInline && match && match[1] === 'mermaid') {
+      if (!isInline && match && match[1] === 'mermaid' && !untrustedContent) {
         return <MermaidDiagram content={String(children).replace(/\n$/, '')} />
       }
 

@@ -367,4 +367,30 @@ describe('GitReview WorktreeScripts integration', () => {
       host.remove()
     }
   })
+
+  it('renders cleanly without crashing when repos is empty (#5774)', async () => {
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    const root = createRoot(host)
+    try {
+      await act(async () => {
+        root.render(
+          <GitReview
+            workspacePath="Crew/example"
+            sessionId="sess-1"
+            tabId="tab-1"
+            repos={[]}
+            recentRepos={[]}
+            onRefresh={() => {}}
+            onBrowse={() => {}}
+          />,
+        )
+      })
+      expect(host.querySelector('section[aria-label="Review changes"]')).not.toBeNull()
+      expect(host.querySelector('[data-testid="changes-setup-actions-button"]')).toBeNull()
+    } finally {
+      act(() => root.unmount())
+      host.remove()
+    }
+  })
 })

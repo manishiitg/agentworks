@@ -8,6 +8,7 @@ import { useWorkspacePanelChatDraft } from '../../components/workspace/Workspace
 import { useCrewPanel } from './useCrewPanel'
 import { ProjectTasksItem, ProjectTasksPanel, projectTasksItemTitle } from './ProjectTasksRow'
 import { TID } from '../../testids'
+import { getAccountScopedStorageKey } from '../../utils/chatIdentity'
 
 // Project tasks at full width (#4314), opened like the Team page from the
 // side panel's open button: the lead's focus, Needs you and the lead's groups
@@ -60,7 +61,7 @@ export function ProjectTasksPage({ projectId, workspacePath = '', onBack }: { pr
     <div className="mx-auto max-w-5xl space-y-3 p-4">
       {!row ? <p role="status" className="text-sm text-muted-foreground">{error || (data ? 'This project has no task list yet. Set up Project activity from the side panel.' : 'Loading…')}</p>
         : title && taskId ? <div className="max-w-2xl"><ProjectTasksItem row={row} id={taskId} onAgent={onAgent} onOpenTask={open}/></div>
-        : <ProjectTasksPanel wide row={row} storageKey={`agentworks.task-groups-folded:${projectId || workspacePath}`} onAgent={onAgent} onOpenTask={open}/>}
+        : <ProjectTasksPanel wide row={row} storageKey={getAccountScopedStorageKey(`agentworks.task-groups-folded:${projectId || workspacePath}`, user?.id ?? null)} onAgent={onAgent} onOpenTask={open}/>}
     </div>
   </section>
 }

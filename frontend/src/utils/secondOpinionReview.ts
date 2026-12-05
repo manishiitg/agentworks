@@ -7,6 +7,7 @@ import { readyCodingProviders } from './providerCatalogFilter'
 import type { AgentProfileProviderOption } from './agentProfileCapabilities'
 import type { ProviderConnection, ProviderManifestEntry } from '../services/llm-config-api'
 import { filterAllowedModels } from './allowedModels'
+import { onChatIdentityInvalidate } from './chatIdentity'
 
 // Second-model adversarial review ("Review with…" / /review).
 // Runs one fresh, read-only turn on a hidden copy of the chat (review- key) using another connected model
@@ -112,6 +113,7 @@ type ReviewView =
 export const REVIEW_PROMPT_ANCHOR = '[Second-model review]'
 
 export const useSecondOpinionStore = create<{ byTab: Record<string, ReviewTabState> }>(() => ({ byTab: {} }))
+onChatIdentityInvalidate(() => { useSecondOpinionStore.setState({ byTab: {} }) })
 
 const EMPTY: ReviewTabState = { items: [], open: null, picker: null }
 const MAX_KEPT = 15

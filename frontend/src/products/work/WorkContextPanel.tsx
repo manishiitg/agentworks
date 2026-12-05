@@ -28,6 +28,7 @@ import { useTeamSetupsList } from './useTeamSetupsList'
 import { ProjectActivityRows, projectActivityLine, projectActivitySetupMessage } from './ProjectActivityRows'
 import { openProjectTasksItem } from './ProjectTasksPage'
 import { openCrewAccess } from './MacSharedAgents'
+import { getAccountScopedStorageKey } from '../../utils/chatIdentity'
 import { useSetupPromptHidden } from '../../components/workspace/SetupPrompt'
 import { WorkContextSubmenu, type WorkContextHiddenSetup, type WorkContextMoreItem } from './WorkContextSubmenu'
 import { crewTeamTitle, TEAM_SETUP_LINE, WorkContextAccessFooter } from './WorkContextAccessFooter'
@@ -109,8 +110,8 @@ export function WorkContextPanel({ workspacePath, projectDisplayName, projectId 
   const integrations = inventory.filter(item => item.id === 'browser' || item.group === 'Integrations' || (item.view === 'mcp' && item.group === 'Use'))
   const [menu, setMenu] = useState<{ scope: string; view: 'full' | 'integrations' | 'more' }>()
 
-  const [activityHidden, hideActivity] = useSetupPromptHidden(`agentworks.project-activity-hidden:${projectId}`)
-  const [teamHidden, hideTeam] = useSetupPromptHidden(`agentworks.team-prompt-hidden:${projectId}`)
+  const [activityHidden, hideActivity] = useSetupPromptHidden(getAccountScopedStorageKey(`agentworks.project-activity-hidden:${projectId}`, user?.id ?? null))
+  const [teamHidden, hideTeam] = useSetupPromptHidden(getAccountScopedStorageKey(`agentworks.team-prompt-hidden:${projectId}`, user?.id ?? null))
   const addToast = useChatStore(state => state.addToast)
 
   const showMenu = (view: 'full' | 'integrations' | 'more') => {
@@ -394,7 +395,7 @@ export function WorkContextPanel({ workspacePath, projectDisplayName, projectId 
     </div> : <>
       {changes}
       {/* Project activity sits right under Git (owner, 21 Nov, #3476). */}
-      <ProjectActivityRows key={`${scope}:activity`} section={section('activity')} onAgent={activityAgent} onWatchers={() => openAutomation('conditions')} onOpenTask={id => openProjectTasksItem(projectId, id)} onOpenTasks={() => openCrewAccess(projectId, '', 'tasks')} tasksStorageKey={`agentworks.task-groups-folded:${projectId || workspacePath}`} hidden={activityHidden} onHide={() => { hideActivity(); addToast('Project activity hidden. Set it up any time from Connections.', 'info') }}/>
+      <ProjectActivityRows key={`${scope}:activity`} section={section('activity')} onAgent={activityAgent} onWatchers={() => openAutomation('conditions')} onOpenTask={id => openProjectTasksItem(projectId, id)} onOpenTasks={() => openCrewAccess(projectId, '', 'tasks')} tasksStorageKey={getAccountScopedStorageKey(`agentworks.task-groups-folded:${projectId || workspacePath}`, user?.id ?? null)} hidden={activityHidden} onHide={() => { hideActivity(); addToast('Project activity hidden. Set it up any time from Connections.', 'info') }}/>
       {/* Run mode keeps its dashboard menu; builder mode uses the Artifacts icon in WorkContextToolsStrip (#5754). */}
       {byId.has('dashboard') && accessItems.length === 0 && <WorkspaceDashboardMenu key={`${scope}:dashboards`} documents={documents} createTarget={dashboardChatTarget} onSelect={path => { const dashboard = byId.get('dashboard'); if (dashboard) open({ ...dashboard, reportPath: path }) }}/>}
     </>}

@@ -11,6 +11,7 @@ import { registerRemoteProject, registerRemoteSession, remoteProjectConnection }
 import { hasDesktopConnections, useConnectedWorkStore } from '../../stores/useConnectedWorkStore'
 import { useAuthStore } from '../../stores/useAuthStore'
 import { useWorkspaceConnectionStore } from '../../stores/useWorkspaceConnectionStore'
+import { captureChatIdentity, isChatIdentityCurrent, onChatIdentityInvalidate } from '../../utils/chatIdentity'
 import type {
   SidebarWorkContext,
   Team,
@@ -153,10 +154,16 @@ export const teamError = (e: unknown) => e instanceof Error ? e.message : 'Could
 const teamRefusals = new Map<string, { at: number; error: unknown }>()
 const TEAM_REFUSAL_WAIT = 10 * 60_000
 if (typeof window !== 'undefined') window.addEventListener('agentworks:team-updated', () => teamRefusals.clear())
+onChatIdentityInvalidate(() => {
+  teamRefusals.clear()
+  onlineProjectsSeen.clear()
+  teamSideChatsRefusedUntil.clear()
+})
 
 export async function teamRequest<T>(target: TeamTarget, suffix = '', method = 'GET', body?: unknown, raw: boolean | 'blob' = false, signal?: AbortSignal): Promise<T> {
+  const identity = captureChatIdentity()
   const route = `/api/crew-teams/${encodeURIComponent(target.project)}${suffix}${suffix && target.folderId ? `${suffix.includes('?') ? '&' : '?'}folder_id=${encodeURIComponent(target.folderId)}` : ''}`
-  const read = method === 'GET' ? `${target.connection || ''}\x00${route.split('?')[0]}` : ''
+  const read = method === 'GET' ? `${identity}\x00${target.connection || ''}\x00${route.split('?')[0]}` : ''
   const refused = read ? teamRefusals.get(read) : undefined
   if (refused && Date.now() - refused.at < TEAM_REFUSAL_WAIT) throw refused.error
   try {
@@ -165,7 +172,7 @@ export async function teamRequest<T>(target: TeamTarget, suffix = '', method = '
     return data
   } catch (error) {
     const failed = error as { status?: number; response?: { status?: number } }
-    if (read && (failed?.status ?? failed?.response?.status) === 403) teamRefusals.set(read, { at: Date.now(), error })
+    if (read && isChatIdentityCurrent(identity) && (failed?.status ?? failed?.response?.status) === 403) teamRefusals.set(read, { at: Date.now(), error })
     throw error
   }
 }
@@ -576,17 +583,20 @@ export function teammateAgentsListed(workspace = getRawActiveWorkspaceId()): boo
 const onlineProjectsSeen = new Map<string, { at: number; projects: TeamOnlineProject[] }>()
 export async function onlineAgentSideChats(profileId: string, projectId: string, workspace = getRawActiveWorkspaceId()): Promise<AgentProfileSideChat[]> {
   if (!teammateAgentsListed(workspace)) return []
+  const identity = captureChatIdentity()
   const binding = await macBinding(projectId, workspace)
-  if (!binding || binding.side !== 'local') return []
+  if (!binding || binding.side !== 'local' || !isChatIdentityCurrent(identity)) return []
   const base = `${getDesktopApiBaseUrl()}/api/connections/${encodeURIComponent(binding.connection)}`
   const headers = { Authorization: `Bearer ${getAuthToken() || ''}` }
-  let seen = onlineProjectsSeen.get(projectId)
+  const seenKey = `${identity}:${projectId}`
+  let seen = onlineProjectsSeen.get(seenKey)
   if (!seen || Date.now() - seen.at > 60_000) {
     // The server knows the Team by its server copy (binding.peer), not by this Mac project.
     const reply = await fetch(`${base}/api/crew-teams/${encodeURIComponent(binding.peer)}/tab`, { headers })
+    if (!isChatIdentityCurrent(identity)) return []
     const view = reply.ok ? await reply.json() as TeamTabView : undefined
     seen = { at: Date.now(), projects: (view?.online_projects || []).filter(item => !!item.project_id) }
-    onlineProjectsSeen.set(projectId, seen)
+    onlineProjectsSeen.set(seenKey, seen)
   }
   const out: AgentProfileSideChat[] = []
   for (const online of seen.projects) {
@@ -621,7 +631,12 @@ export async function onlineAgentSideChats(profileId: string, projectId: string,
   return out
 }
 /** Forget the online projects read for a Mac project, so the next list reads them again (after New agent online). */
-export function forgetOnlineProjects(projectId: string) { onlineProjectsSeen.delete(projectId) }
+export function forgetOnlineProjects(projectId: string) {
+  const suffix = `:${projectId}`
+  for (const key of Array.from(onlineProjectsSeen.keys())) {
+    if (key === projectId || key.endsWith(suffix)) onlineProjectsSeen.delete(key)
+  }
+}
 
 /** The Team members' own agents in the owner's Mac app (owner, 5 Nov): the online copy's side-chat rows the person
  * does not write, as real tabs of this Crew (agents only: a schedule's own chat has a :schedule: key and stays out). Their chats are read from the server through this Mac's sign-in
@@ -630,13 +645,14 @@ const teamSideChatsRefusedUntil = new Map<string, number>()
 
 export async function teamSideChats(profileId: string, projectId: string, workspace = getRawActiveWorkspaceId()): Promise<AgentProfileSideChat[]> {
   if (!teammateAgentsListed(workspace)) return []
-  const backoffKey = `${workspace}:${profileId}:${projectId}`
+  const identity = captureChatIdentity()
+  const backoffKey = `${identity}:${workspace}:${profileId}:${projectId}`
   if ((teamSideChatsRefusedUntil.get(backoffKey) ?? 0) > Date.now()) return []
   const binding = await macBinding(projectId, workspace)
-  if (!binding || binding.side !== 'local') return []
+  if (!binding || binding.side !== 'local' || !isChatIdentityCurrent(identity)) return []
   const response = await fetch(`${getDesktopApiBaseUrl()}/api/connections/${encodeURIComponent(binding.connection)}/api/agent-profiles/${encodeURIComponent(profileId)}/side-chats?project_id=${encodeURIComponent(binding.peer)}`, { headers: { Authorization: `Bearer ${getAuthToken() || ''}` } })
   if (!response.ok) {
-    if (response.status === 401 || response.status === 403 || response.status === 404 || response.status === 422) {
+    if (isChatIdentityCurrent(identity) && (response.status === 401 || response.status === 403 || response.status === 404 || response.status === 422)) {
       teamSideChatsRefusedUntil.set(backoffKey, Date.now() + 60_000)
     }
     throw Object.assign(new Error('Teammates\' agents could not be read.'), { status: response.status })

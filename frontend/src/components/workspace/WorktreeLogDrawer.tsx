@@ -113,33 +113,41 @@ export function WorktreeLogDrawer({
     onSelectJobName?.(name)
   }
 
-  const fetchLogs = useCallback(async () => {
+  const logSeqRef = useRef(0)
+  const logInFlightRef = useRef(false)
+  const fetchLogs = useCallback(async (force = false) => {
     if (!activeJob) {
       setOutput('')
       return
     }
+    if (!force && logInFlightRef.current) return
+    const seq = ++logSeqRef.current
+    logInFlightRef.current = true
     try {
       const res = await workspaceGitApi.worktreeLogs(workspacePath, repo, { jobId: activeJob.id, name: activeJob.name, lines: 200 })
+      if (logSeqRef.current !== seq) return
       setOutput(res.output || '')
     } catch {
       // Keep prior output if a transient poll fails.
     } finally {
-      setLoading(false)
+      if (logSeqRef.current === seq) {
+        logInFlightRef.current = false
+        setLoading(false)
+      }
     }
   }, [workspacePath, repo, activeJob?.id, activeJob?.name])
 
   useEffect(() => {
-    if (!activeJob) {
-      setOutput('')
-      return
-    }
+    setOutput('')
+    if (!activeJob) return
     setLoading(true)
-    void fetchLogs()
+    void fetchLogs(true)
+    return () => { logSeqRef.current += 1; logInFlightRef.current = false }
   }, [fetchLogs, activeJob?.id, activeJob?.state])
 
   useEffect(() => {
     if (!activeJob || activeJob.state !== 'running') return
-    const timer = window.setInterval(() => { void fetchLogs() }, 2000)
+    const timer = window.setInterval(() => { if (!document.hidden) void fetchLogs() }, 2000)
     return () => window.clearInterval(timer)
   }, [activeJob?.id, activeJob?.state, fetchLogs])
 

@@ -9,6 +9,7 @@ import { YourComputerPanel } from './YourComputerPanel'
 import { openCrewAccess } from './MacSharedAgents'
 import { crewProjectMenuItems } from './crewProjectMenu'
 import { registerRemoteProject, unregisterRemoteProject } from '../../utils/remoteSessions'
+import { desktopLabels } from '../../utils/desktopPlatform'
 import type { ProductPanel } from '../productPanels'
 import type { WorkWorkspaceView } from './WorkWorkspacePane'
 
@@ -48,7 +49,7 @@ it('opens old Artifacts links as a standalone page and leaves only Online tabs',
     expect(fullScreenCalls.at(-1)).toBe(true)
     await act(async () => openCrewAccess('artifacts-test', '', 'mac'))
     expect(host.querySelector('[role="tablist"]')).toBeNull()
-    expect(host.querySelector('section[aria-label="This Mac"]')).not.toBeNull()
+    expect(host.querySelector(`section[aria-label="${desktopLabels().ThisComputer}"]`)).not.toBeNull()
     // #5764: QR opens directly when Remote Control is on, and Hide QR collapses it.
     expect(host.querySelector('[data-testid="rc-phone-qr"]')?.textContent).toContain('QR for artifacts-test')
     const toggleQr = [...host.querySelectorAll('button')].find(btn => btn.textContent === 'Hide QR')

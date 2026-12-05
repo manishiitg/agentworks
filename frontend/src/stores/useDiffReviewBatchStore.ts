@@ -1,7 +1,7 @@
 import { create } from 'zustand'
 import api from '../services/api'
 import { useChatStore } from './useChatStore'
-import { assertChatIdentityCurrent, captureChatIdentity } from '../utils/chatIdentity'
+import { assertChatIdentityCurrent, captureChatIdentity, onChatIdentityInvalidate } from '../utils/chatIdentity'
 import { openWorkspacePaneChatWithDraft, sendWorkspacePaneMessageToChat } from '../utils/workspacePaneChat'
 import { reviewEndpoint } from '../components/workspace/chatFileReviewData'
 import { onReviewThreadsChanged } from '../utils/reviewThreadSignals'
@@ -246,6 +246,11 @@ export function selectReviewThreads(sessionId: string) {
 }
 
 const loading = new Map<string, Promise<void>>()
+
+onChatIdentityInvalidate(() => {
+  loading.clear()
+  useDiffReviewBatchStore.setState({ batches: {}, sessions: {}, saved: {} })
+})
 
 /** Loads a chat's saved review threads; its saved drafts join the tab's
  * pending comments. Concurrent calls for one chat share one request. */

@@ -2,7 +2,7 @@ import { randomUUID } from '../../utils/randomUUID'
 import { remoteProjectConnection } from '../../utils/remoteSessions'
 import { takeQueuedTeammateAgent } from './openTeammateAgent'
 import { hasQueuedWorkSession, takeQueuedWorkSession } from './queuedWorkSession'
-import { captureChatIdentity, isChatIdentityCurrent } from '../../utils/chatIdentity'
+import { captureChatIdentity, isChatIdentityCurrent, onChatIdentityInvalidate } from '../../utils/chatIdentity'
 import { getRawActiveWorkspaceId } from '../../utils/desktopConnection'
 import { TerminalConversation, TerminalConversationHeader } from './TerminalConversation'
 import { closeTerminalConversation, useTerminalConversationSelection } from './terminalConversationSelection'
@@ -270,6 +270,7 @@ function selectedProjectIdFor(product: ProjectProductConfig): string | null {
 // Reuse the last list when switching products; each user, workspace, and
 // product has its own cache and still refreshes from the server on entry.
 const workSessionLists = new Map<string, WorkSession[]>()
+onChatIdentityInvalidate(() => { workSessionLists.clear() })
 
 /** In-memory inventory only, scoped like the mounted surface; never an access grant. */
 export function cachedWorkSession(projectId: string): WorkSession | undefined {
@@ -964,17 +965,19 @@ export function WorkChatTabs({ projectId, projectName, canonicalTabId, profileId
       if (busy) { refreshRequested = true; return }
       if (openingRef.current || document.visibilityState === 'hidden') return
       busy = true
+      const identity = captureChatIdentity()
       try {
         // In the Mac app the Team members' own agents are listed from the Crew's online copy, as real tabs like on the
         // website (they are read from the server; only their owner types).
         // The person's own agents in online projects the Team uses are real tabs here too, running on the server (#4121).
         const [rows, teammates, online] = await Promise.all([listProjectSideChats(profileId, projectId, true, force), teamSideChats(profileId, projectId).catch(() => undefined), onlineAgentSideChats(profileId, projectId).catch(() => undefined)])
+        if (cancelled || !isChatIdentityCurrent(identity)) return
         ensureCurrentWorkAgentCaches()
         const scopeKey = workAgentScopeKey(profileId, projectId)
         if (teammates) setBoundedMap(lastTeammateAgents, scopeKey, teammates)
         if (online) setBoundedMap(lastOnlineAgents, scopeKey, online)
         rows.push(...(teammates ?? lastTeammateAgents.get(scopeKey) ?? []), ...(online ?? lastOnlineAgents.get(scopeKey) ?? []))
-        if (cancelled) return
+        if (cancelled || !isChatIdentityCurrent(identity)) return
         // Main is one of the server's agent rows, listed like every other (PLAT-746-885): a browser tab whose
         // main-chat mark was lost no longer hides it.
         const listed = rows

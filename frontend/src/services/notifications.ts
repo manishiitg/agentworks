@@ -1,5 +1,6 @@
 import { randomUUID } from '../utils/randomUUID'
 import { getApiBaseUrl, getAuthToken, getDesktopApiBaseUrl } from './api'
+import { captureChatIdentity, onChatIdentityInvalidate } from '../utils/chatIdentity'
 import type {
   NotifyChats,
   NotifyDevice,
@@ -148,8 +149,12 @@ export async function turnNotificationsOff(): Promise<NotifyDevice[]> {
 // The server forgets a focus after two minutes, so an unchanged one is repeated every minute.
 let lastFocus = ''
 let lastFocusAt = 0
+onChatIdentityInvalidate(() => {
+  lastFocus = ''
+  lastFocusAt = 0
+})
 export function reportNotifyFocus(session: string | null) {
-  const key = `${getApiBaseUrl()}|${session || ''}`
+  const key = `${captureChatIdentity()}|${getApiBaseUrl()}|${session || ''}`
   if (key === lastFocus && (!session || Date.now() - lastFocusAt < 60_000)) return
   lastFocus = key
   lastFocusAt = Date.now()
