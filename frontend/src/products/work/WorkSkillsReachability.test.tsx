@@ -302,7 +302,7 @@ it('projects sidebar hiding only for owned agents and keeps the selected tab in 
  expect(f.state.activeTabId).toBe('hidden-second')
 })
 
-it('exposes Search all tools and Terminal from the strip ⋯ menu only when offered', async () => {
+it('exposes All tools search and Terminal from the ← More submenu only when offered', async () => {
  const menu: ProductPanel<WorkWorkspaceView>[] = [
   { id: 'files', label: 'Files', icon: BookOpen },
   { id: 'database', label: 'Database', icon: BookOpen },
@@ -316,20 +316,17 @@ it('exposes Search all tools and Terminal from the strip ⋯ menu only when offe
  try {
   await act(async () => root.render(page(menu)))
   expect(host.querySelector('footer')).toBeNull()
-  const moreBtn = () => host.querySelector<HTMLButtonElement>('[data-testid="context-more"]')!
-  await act(async () => moreBtn().click())
-  const overflow = document.querySelector('[role="menu"][aria-label="More project tools"]')!
-  expect(overflow.textContent).toContain('Database')
-  expect(overflow.textContent).toContain('Terminal')
-  const searchButton = overflow.querySelector<HTMLButtonElement>('button[aria-label="Search all tools"]')!
+  await act(async () => host.querySelector<HTMLButtonElement>('[data-testid="context-more"]')!.click())
+  expect(host.querySelector('h2')?.textContent).toContain('More')
+  expect(host.textContent).toContain('Database')
+  expect(host.textContent).toContain('Terminal')
+  const searchButton = host.querySelector<HTMLButtonElement>('[data-testid="context-all-tools"]')!
   await act(async () => searchButton.click())
   expect(search.mock.calls[0][0].detail).toEqual({ query: '@panels ' })
-  await act(async () => moreBtn().click())
   await click('Terminal')
   expect(f.opened).toHaveBeenCalledWith('shell')
   await act(async () => root.render(page(menu.filter(item => item.id !== 'shell'))))
-  await act(async () => moreBtn().click())
-  expect(document.querySelector('[role="menu"][aria-label="More project tools"]')?.textContent).not.toContain('Terminal')
+  expect(host.textContent).not.toContain('Terminal')
  } finally {
   window.removeEventListener('open-quick-switcher', search)
  }

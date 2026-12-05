@@ -31,6 +31,14 @@ export type WorkContextHiddenSetup = {
   onClick: () => void
 }
 
+export type WorkContextMoreItem = {
+  id: string
+  label: string
+  icon: LucideIcon
+  detail?: string
+  onClick: () => void
+}
+
 export function WorkContextSubmenu({
   view,
   scope,
@@ -46,13 +54,14 @@ export function WorkContextSubmenu({
   workflowMenuRow,
   hasInboxRow,
   setups = [],
+  moreItems = [],
   developerToolsHidden = false,
   onOpenDeveloperToolsSettings,
   onOpen,
   onOpenAutomation,
   onBack,
 }: {
-  view: 'full' | 'integrations'
+  view: 'full' | 'integrations' | 'more'
   scope: string
   workspacePath: string
   profileId: 'work'
@@ -66,6 +75,7 @@ export function WorkContextSubmenu({
   workflowMenuRow: ReactNode
   hasInboxRow: boolean
   setups?: WorkContextHiddenSetup[]
+  moreItems?: WorkContextMoreItem[]
   developerToolsHidden?: boolean
   onOpenDeveloperToolsSettings?: () => void
   onOpen: (item: CrewMenuItem) => void
@@ -86,8 +96,11 @@ export function WorkContextSubmenu({
     return <Row key={item.id} icon={item.icon} hint={connections.length && item.id !== 'mcp:connected' ? connections.map(row => row.detail).join('\n') : undefined} detail={view === 'integrations' && status ? <span className={color}>{status}</span> : undefined} onClick={() => onOpen(item)}>{item.label}</Row>
   }
 
-  return <WorkspaceContextCard title={view === 'full' ? 'Full menu' : 'Connections'} toolsAtTop={view === 'full'} onBack={onBack}>
-    {view === 'integrations' ? <div className="space-y-0.5">
+  const title = view === 'full' ? 'Full menu' : view === 'more' ? 'More' : 'Connections'
+  return <WorkspaceContextCard title={title} toolsAtTop={view === 'full'} onBack={onBack}>
+    {view === 'more' ? <div className="space-y-0.5">
+      {moreItems.map(item => <Row key={item.id} icon={item.icon} detail={item.detail} onClick={item.onClick}>{item.label}</Row>)}
+    </div> : view === 'integrations' ? <div className="space-y-0.5">
       {integrations.map(renderItem)}
       {setups.length > 0 && <div className="mt-1.5 border-t border-border pt-1.5 space-y-0.5">
         {setups.map(item => <Row key={item.id} icon={item.icon} hint={item.line} detail={<span className="font-medium text-primary">{item.action}</span>} onClick={item.onClick}>{item.title}</Row>)}

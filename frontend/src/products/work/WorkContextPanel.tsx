@@ -1,5 +1,5 @@
 import { useCallback, useContext, useEffect, useState } from 'react'
-import { Activity, Cloud, Laptop, Layers, Plug, Plus, RefreshCw, Route, Users, Zap } from 'lucide-react'
+import { Activity, Cloud, Laptop, Layers, MoreHorizontal, Plug, Plus, RefreshCw, Route, Users, Zap } from 'lucide-react'
 import { WorkspacePanelVisibilityContext } from '../../components/workspace/WorkspacePanelToggle'
 import { useCrewPanel } from './useCrewPanel'
 import { ChatChangesRow } from '../../components/workspace/ChatChangesRow'
@@ -29,9 +29,9 @@ import { ProjectActivityRows, projectActivityLine, projectActivitySetupMessage }
 import { openProjectTasksItem } from './ProjectTasksPage'
 import { openCrewAccess } from './MacSharedAgents'
 import { useSetupPromptHidden } from '../../components/workspace/SetupPrompt'
-import { WorkContextSubmenu, type WorkContextHiddenSetup } from './WorkContextSubmenu'
+import { WorkContextSubmenu, type WorkContextHiddenSetup, type WorkContextMoreItem } from './WorkContextSubmenu'
 import { crewTeamTitle, TEAM_SETUP_LINE, WorkContextAccessFooter } from './WorkContextAccessFooter'
-import { WorkContextToolsStrip, type WorkContextOverflowItem, type WorkContextToolItem } from './WorkContextToolsStrip'
+import { WorkContextToolsStrip, type WorkContextToolItem } from './WorkContextToolsStrip'
 import { LINKED_PROJECTS_CHANGED_EVENT } from './WorkLinkedProjectsPanel'
 import { TID } from '../../testids'
 
@@ -107,13 +107,13 @@ export function WorkContextPanel({ workspacePath, projectDisplayName, projectId 
   const byId = new Map(inventory.map(item => [item.id, item]))
   const accessItems = inventory.filter(item => item.group === 'Share' && item.view === 'mcp')
   const integrations = inventory.filter(item => item.id === 'browser' || item.group === 'Integrations' || (item.view === 'mcp' && item.group === 'Use'))
-  const [menu, setMenu] = useState<{ scope: string; view: 'full' | 'integrations' }>()
+  const [menu, setMenu] = useState<{ scope: string; view: 'full' | 'integrations' | 'more' }>()
 
   const [activityHidden, hideActivity] = useSetupPromptHidden(`agentworks.project-activity-hidden:${projectId}`)
   const [teamHidden, hideTeam] = useSetupPromptHidden(`agentworks.team-prompt-hidden:${projectId}`)
   const addToast = useChatStore(state => state.addToast)
 
-  const showMenu = (view: 'full' | 'integrations') => {
+  const showMenu = (view: 'full' | 'integrations' | 'more') => {
     if (!isSameRightPanelScope(user?.id, server)) return
     setMenu({ scope, view })
   }
@@ -163,6 +163,30 @@ export function WorkContextPanel({ workspacePath, projectDisplayName, projectId 
     ...(teamHidden && noTeamYet && teamItem && !access?.co_owners ? [{ id: 'team', icon: teamItem.icon, title: crewTeamTitle(accessTree, teamItem), line: TEAM_SETUP_LINE, action: 'Start a Team', onClick: () => open(teamItem) }] : []),
   ]
 
+  const macElsewhere = data?.mac_elsewhere === true
+  const hasChangesRow = Boolean(!macElsewhere && reviewSessionId && allowed('files'))
+  const moreOrder: Array<{ id: string; label?: string; detail?: string; skip?: boolean }> = [
+    { id: 'database', skip: macElsewhere },
+    { id: 'workflow', detail: workflowRows.length > 0 ? String(workflowRows.length) : undefined, skip: macElsewhere },
+    { id: 'history' },
+    { id: 'costs' },
+    { id: 'files', skip: macElsewhere || hasChangesRow },
+    { id: 'shell', skip: macElsewhere || hasChangesRow },
+    { id: 'identity:general', label: 'Settings' },
+  ]
+  const moreItems: WorkContextMoreItem[] = moreOrder.flatMap(entry => {
+    if (entry.skip) return []
+    const item = byId.get(entry.id)
+    if (!item) return []
+    return [{
+      id: item.id,
+      label: entry.label ?? item.label,
+      icon: item.icon,
+      detail: entry.detail,
+      onClick: () => open(item),
+    }]
+  })
+
   // Access is one full-panel page in the Mac app and on the website (owner, 5 Nov: the same Team screens everywhere),
   // with Who can use it where the server lists it; it is never a smaller copy inside this menu.
   if (menu?.scope === scope) {
@@ -181,6 +205,7 @@ export function WorkContextPanel({ workspacePath, projectDisplayName, projectId 
       workflowMenuRow={workflowMenuRow}
       hasInboxRow={Boolean(inboxRow)}
       setups={hiddenSetups}
+      moreItems={moreItems}
       developerToolsHidden={developerToolsActive === false}
       onOpenDeveloperToolsSettings={byId.has('identity:general') ? () => openID('identity:general') : undefined}
       onOpen={open}
@@ -237,7 +262,6 @@ export function WorkContextPanel({ workspacePath, projectDisplayName, projectId 
       onOpen('files')
     }}
   /> : null
-  const macElsewhere = data?.mac_elsewhere === true
   // Needs you sits at the very top of the panel, only while something waits (owner, 23 Nov).
   const activitySection = projectId && !selectedPerson && <CrewActivitySection projectId={projectId} team={teamState} enabled={panelVisible} onNeedsCount={onNeedsCount} onAsk={dashboardChatTarget ? message => { void openWorkspacePaneChatWithDraft({ ...dashboardChatTarget, message }).catch(() => undefined) } : undefined}/>
 
@@ -325,31 +349,15 @@ export function WorkContextPanel({ workspacePath, projectDisplayName, projectId 
       testId: TID.CONTEXT_ARTIFACTS,
       onClick: () => open(artifactsItem),
     }] : []),
+    {
+      id: 'more' as const,
+      icon: MoreHorizontal,
+      hint: 'More tools',
+      testId: TID.CONTEXT_MORE,
+      onClick: () => showMenu('more'),
+    },
   ]
   const toolStripAttention = remoteItem && rcOffline ? 'Remote Control · Mac offline' : undefined
-
-  const overflowOrder: Array<{ id: string; label?: string; detail?: string; skip?: boolean }> = [
-    { id: 'database', skip: macElsewhere },
-    { id: 'workflow', detail: workflowRows.length > 0 ? String(workflowRows.length) : undefined, skip: macElsewhere },
-    { id: 'history' },
-    { id: 'costs' },
-    { id: 'files', skip: macElsewhere || Boolean(changes) },
-    { id: 'shell', skip: macElsewhere || Boolean(changes) },
-    { id: 'identity:general', label: 'Settings' },
-  ]
-  const overflowItems: WorkContextOverflowItem[] = overflowOrder.flatMap(entry => {
-    if (entry.skip) return []
-    const item = byId.get(entry.id)
-    if (!item) return []
-    return [{
-      id: item.id,
-      label: entry.label ?? item.label,
-      icon: item.icon,
-      detail: entry.detail,
-      onClick: () => open(item),
-    }]
-  })
-  const searchAllTools = () => window.dispatchEvent(new CustomEvent('open-quick-switcher', { detail: { query: '@panels ' } }))
 
   const teamAccessItems = accessItems.filter(item => item.id !== 'mcp:online' && item.id !== 'mcp:artifacts')
   const showAccessFooter = teamAccessItems.length > 0 && !(noTeamYet && teamHidden && teamAccessItems.every(item => item.id === 'mcp:team'))
@@ -358,7 +366,7 @@ export function WorkContextPanel({ workspacePath, projectDisplayName, projectId 
   return <WorkspaceContextCard
     hideFooter
     endContent={!macElsewhere && reviewSessionId ? <ChatContextSection key={`${scope}:context:${reviewSessionId}`} sessionId={reviewSessionId} enabled={panelVisible} /> : undefined}
-    toolsContent={<WorkContextToolsStrip items={toolStripItems} overflowItems={overflowItems} onSearchAllTools={searchAllTools} attentionNote={toolStripAttention} />}
+    toolsContent={<WorkContextToolsStrip items={toolStripItems} attentionNote={toolStripAttention} />}
     footerContent={showAccessFooter && <WorkContextAccessFooter
       projectId={projectId}
       scope={scope}
