@@ -2,6 +2,7 @@ import { HeaderAgentSharing } from '../../products/work/ShareCrew'
 import { TID } from '../../testids'
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
+import * as Menu from '@radix-ui/react-dropdown-menu'
 import { Archive, ArchiveRestore, ArrowDown, ArrowUp, ChevronDown, Clock, Cloud, Eye, FolderInput, GitFork, Loader2, MailOpen, Pencil, SquareTerminal, Trash2, Webhook, Workflow, Wrench, X } from 'lucide-react'
 import { create } from 'zustand'
 import { useChatStore } from '../../stores/useChatStore'
@@ -402,11 +403,52 @@ export function AgentHeaderLine({ agent: row, workerFor, crewName, projectId, on
           <span className="min-w-0 truncate">{name}</span><ChevronDown aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
         </button>}
       </AgentHoverCard> : <span data-testid={TID.BREADCRUMB_AGENT} data-id={agentRowId} title={name} className="min-w-0 max-w-48 sm:max-w-xs md:max-w-[28rem] lg:max-w-[36rem] truncate font-semibold">{name}</span>}
-      {workerFor && <span data-agent-header-worker title={`Its questions go to ${workerFor}, not to you`} className="hidden min-w-0 shrink items-center gap-1 truncate text-xs text-muted-foreground sm:inline-flex">
-        <Wrench aria-hidden="true" className="h-3 w-3 shrink-0" />Worker for {workerFor}
-      </span>}
+      {workerFor && <HeaderWorkerBadge workerFor={workerFor} onStop={row?.actions?.setWorker ? () => row.actions!.setWorker!(false) : undefined} />}
     </>}
   </div>
+}
+
+/** Clickable "Worker for <parent>" pill in the chat header (#5766): explains what Worker does and offers a quick turn-off. */
+function HeaderWorkerBadge({ workerFor, onStop }: { workerFor: string; onStop?: () => Promise<void> }) {
+  const [open, setOpen] = useState(false)
+  const [stopping, setStopping] = useState(false)
+  const stop = async () => {
+    if (!onStop || stopping) return
+    setStopping(true)
+    try { await onStop(); setOpen(false) } finally { setStopping(false) }
+  }
+  return <Menu.Root modal={false} open={open} onOpenChange={setOpen}>
+    <Menu.Trigger asChild>
+      <button type="button" data-agent-header-worker aria-label={`Worker for ${workerFor}`}
+        title={`Worker for ${workerFor}: click to see what this does`}
+        className="hidden min-w-0 shrink items-center gap-1 rounded-full border border-border/80 bg-muted/50 px-2 py-0.5 text-xs text-muted-foreground transition-colors hover:border-input hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring data-[state=open]:bg-muted data-[state=open]:text-foreground sm:inline-flex">
+        <Wrench aria-hidden="true" className="h-3 w-3 shrink-0" />
+        <span className="max-w-44 truncate">Worker for {workerFor}</span>
+        <ChevronDown aria-hidden="true" className="h-3 w-3 shrink-0 opacity-70" />
+      </button>
+    </Menu.Trigger>
+    <Menu.Portal>
+      <Menu.Content side="bottom" align="start" sideOffset={6} collisionPadding={12} data-testid="header-worker-popover"
+        className="z-[100] w-[min(300px,calc(100vw-24px))] rounded-xl border border-border bg-popover p-3 text-popover-foreground shadow-lg">
+        <div className="mb-1.5 flex items-center gap-1.5 text-xs font-semibold">
+          <Wrench aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+          <span className="truncate">Worker for {workerFor}</span>
+        </div>
+        <ul className="space-y-1.5 text-xs leading-snug text-muted-foreground">
+          <li className="flex gap-1.5"><span className="font-bold text-primary" aria-hidden="true">•</span><span><strong className="font-medium text-foreground">Tasks from {workerFor}:</strong> questions, plans &amp; forms go to it — no “Needs you” alerts.</span></li>
+          <li className="flex gap-1.5"><span className="font-bold text-primary" aria-hidden="true">•</span><span><strong className="font-medium text-foreground">Messages you type:</strong> behave like a normal chat.</span></li>
+          <li className="flex gap-1.5"><span className="font-bold text-primary" aria-hidden="true">•</span><span><strong className="font-medium text-foreground">Override anytime:</strong> answer any waiting card yourself{onStop ? ', or turn Worker off below' : ''}.</span></li>
+        </ul>
+        <div className="mt-2.5 flex items-center justify-between gap-2 border-t border-border pt-2">
+          <span className="truncate text-[11px] text-muted-foreground">Only affects {workerFor}’s tasks</span>
+          {onStop && <button type="button" disabled={stopping} data-testid="header-stop-worker" onClick={() => void stop()}
+            className="shrink-0 rounded-md border border-border px-2 py-1 text-xs font-medium text-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50">
+            Stop being a worker
+          </button>}
+        </div>
+      </Menu.Content>
+    </Menu.Portal>
+  </Menu.Root>
 }
 
 /** Actions for an agent in the left menu. */

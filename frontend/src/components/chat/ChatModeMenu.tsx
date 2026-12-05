@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import * as Menu from '@radix-ui/react-dropdown-menu'
-import { Check, ChevronDown, ChevronRight, ListChecks, Sparkles, X } from 'lucide-react'
+import { Check, ChevronDown, ChevronLeft, ChevronRight, Gauge, ListChecks, Sparkles, Wrench, X } from 'lucide-react'
 import { useChatContextView } from '../../products/work/useChatContextView'
 import { changeChatContext, menuLabelClass, menuRowClass } from '../../products/work/ChatContextItems'
 import api, { workFolderApi } from '../../services/api'
@@ -10,18 +10,18 @@ import { useChatStore } from '../../stores/useChatStore'
 import { TID } from '../../testids'
 import { desktopLabels } from '../../utils/desktopPlatform'
 
-// The chat's mode beside the model (#3885): how this chat works (Auto, Auto-review, Plan, Goal). What it can reach is the
-// project's access, set in Folders on this Mac (owner, 26 Nov: "access is at project level.. mode is chat level"); the
-// menu shows it on one line with Change. Shift+Tab still switches Plan.
+// The chat's mode beside the model (#3885; two-tab redesign #5766): splits per-chat controls ("This chat") from
+// global reply preferences ("Replies") so the popover stays compact and gives Worker room to explain itself.
+// What the chat can reach is the project's access, set in Folders on this Mac; Shift+Tab still switches Plan.
 
-type Row = { id: ChatAccessMode | 'plan' | 'goal'; label: string; chip: string; detail: string }
+type Row = { id: ChatAccessMode | 'plan' | 'goal'; label: string; chip: string; short: string; detail: string }
 
 const ROWS: Row[] = [
-  { id: 'project', label: 'Auto', chip: 'Auto', detail: 'Works without asking, inside the folders it can reach.' },
-  { id: 'auto_review', label: 'Auto-review', chip: 'Auto-review', detail: 'The coding app’s own reviewer approves each action and refuses risky ones.' },
-  { id: 'plan', label: 'Plan', chip: 'Plan', detail: 'Proposes a plan and changes nothing until you approve it.' },
+  { id: 'project', label: 'Auto', chip: 'Auto', short: 'Works without asking', detail: 'Works without asking, inside the folders it can reach.' },
+  { id: 'auto_review', label: 'Auto-review', chip: 'Auto-review', short: 'App checks each action', detail: 'The coding app’s own reviewer approves each action and refuses risky ones.' },
+  { id: 'plan', label: 'Plan', chip: 'Plan', short: 'Proposes a plan first', detail: 'Proposes a plan and changes nothing until you approve it.' },
   // Goal (#4604): the coding app's own goal command; the next message is the goal. Only apps the server says have one.
-  { id: 'goal', label: 'Goal', chip: '🎯 Goal', detail: 'Keeps working until a goal you set is done. Your next message is the goal.' },
+  { id: 'goal', label: 'Goal', chip: '🎯 Goal', short: 'Runs until goal is done', detail: 'Keeps working until a goal you set is done. Your next message is the goal.' },
 ]
 
 // Reply style (owner, 26 Nov, like Claude Desktop's Output style), for every coding app.
@@ -41,6 +41,12 @@ const UNRELATED: Record<ChatUnrelatedTask, { label: string; detail: string }> = 
 }
 
 const chipClass = 'inline-flex items-center gap-1 rounded px-1 py-0.5 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring data-[state=open]:bg-muted'
+
+function SwitchPill({ on }: { on: boolean }) {
+  return <span aria-hidden="true" className={`relative inline-flex h-[17px] w-[30px] shrink-0 items-center rounded-full transition-colors ${on ? 'bg-primary' : 'bg-input'}`}>
+    <span className={`h-[13px] w-[13px] rounded-full bg-card shadow-sm transition-transform ${on ? 'translate-x-[15px]' : 'translate-x-[2px]'}`} />
+  </span>
+}
 
 /** The project's access, for the line under the modes: the folders attached on this Mac and the whole-Mac row. */
 function useReach(open: boolean, reloadTick: number) {
@@ -138,20 +144,25 @@ export function ChatModeMenu({ sessionId, projectId, plan, planReady, onPlanTogg
   const view = useChatContextView(sessionId || '')
   const access = view?.access
   const [open, setOpen] = useState(false)
+  const [tab, setTab] = useState<'chat' | 'replies'>('chat')
+  const [subView, setSubView] = useState<'main' | 'limit'>('main')
+  const [workerDetails, setWorkerDetails] = useState(false)
   const [saving, setSaving] = useState(false)
   const [granting, setGranting] = useState(false)
   const [reachReload, setReachReload] = useState(0)
-  const [limitOpen, setLimitOpen] = useState(false)
   const skipCloseAutoFocusRef = useRef(false)
+
   useEffect(() => {
     const listener = (event: Event) => {
       if (!sessionId || (event as CustomEvent<{ sessionId?: string }>).detail?.sessionId !== sessionId) return
+      setTab('chat')
+      setSubView('limit')
       setOpen(true)
-      setLimitOpen(true)
     }
     window.addEventListener(openMessageLimitEvent, listener)
     return () => window.removeEventListener(openMessageLimitEvent, listener)
   }, [sessionId])
+
   const reach = useReach(open && !access?.on_server, reachReload)
   const mode: ChatAccessMode = access?.mode || 'project'
   const current: Row['id'] = plan?.on ? 'plan' : goal?.on ? 'goal' : mode
@@ -160,7 +171,19 @@ export function ChatModeMenu({ sessionId, projectId, plan, planReady, onPlanTogg
   const worker = view?.worker
   if (!access && !plan && !goal && !view?.message_limit && !worker && !onReviewWith) return null
 
+  const activeTab: 'chat' | 'replies' = replies ? tab : 'chat'
+
+  const handleOpenChange = (next: boolean) => {
+    setOpen(next)
+    if (!next) {
+      setTab('chat')
+      setSubView('main')
+      setWorkerDetails(false)
+    }
+  }
+
   const pick = async (id: string) => {
+    setOpen(false)
     if (id === 'plan') {
       if (goal?.on) onGoalToggle?.()
       if (!plan?.on) onPlanToggle()
@@ -176,20 +199,23 @@ export function ChatModeMenu({ sessionId, projectId, plan, planReady, onPlanTogg
     setSaving(true)
     try { await changeChatContext(sessionId, { access_mode: id as ChatAccessMode }) } finally { setSaving(false) }
   }
+
   const saveReplies = async (change: { reply_style?: ChatReplyStyle; next_steps?: boolean; unrelated_task?: ChatUnrelatedTask; goal_plan?: boolean; track_steps?: boolean }) => {
     if (!sessionId) return
     setSaving(true)
     try { await changeChatContext(sessionId, change) } finally { setSaving(false) }
   }
+
   const option = (id: Row['id']) => access?.options.find(item => item.mode === id)
-  // While a goal works, its row shows the goal with the bar's actions instead of a choice.
+  // While a goal works, its card is replaced by the running strip with Pause/Clear actions.
   const running = goal?.running
   const rows = ROWS.filter(item => item.id === 'plan' ? Boolean(plan) : item.id === 'goal' ? Boolean(goal) && !running : Boolean(access))
   const goalChip = goal?.on ? '🎯 Goal' : running && !plan?.on ? '🎯 Goal running' : ''
-  // The saved mode this app cannot run here (Auto-review in a Codex chat) runs as This project: say so.
+  // The saved mode this app cannot run here (Auto-review in a Codex chat) runs as Auto: say so.
   const fallback = access && access.mode !== access.effective && !plan?.on && !goal?.on
   const wholeMac = Boolean(reach?.home) && Boolean(reach?.folders.some(folder => folder.path.replace(/\/+$/, '') === reach?.home && folder.access === 'read_write'))
   const others = (reach?.folders || []).filter(folder => folder.path.replace(/\/+$/, '') !== reach?.home)
+
   // A Crew project's side panel is its own (WorkSurface listens for this event); other chats use the workflow pane.
   const giveWholeMac = async () => {
     if (!reach?.home) return
@@ -201,9 +227,12 @@ export function ChatModeMenu({ sessionId, projectId, plan, planReady, onPlanTogg
       useChatStore.getState().addToast('Could not grant Mac folder access. Try again.', 'error')
     } finally { setGranting(false) }
   }
-  const openFolders = () => projectId
-    ? window.dispatchEvent(new CustomEvent(openCrewMacFoldersEvent, { detail: { projectId } }))
-    : useWorkflowStore.getState().openWorkspaceView('mcp', 'mac-folders')
+
+  const openFolders = () => {
+    setOpen(false)
+    if (projectId) window.dispatchEvent(new CustomEvent(openCrewMacFoldersEvent, { detail: { projectId } }))
+    else useWorkflowStore.getState().openWorkspaceView('mcp', 'mac-folders')
+  }
 
   const limit = view?.message_limit
   const saveLimit = async (change: { usd?: number; steps?: number }) => {
@@ -213,7 +242,9 @@ export function ChatModeMenu({ sessionId, projectId, plan, planReady, onPlanTogg
   }
 
   const planChip = current === 'plan' ? (planReady ? 'Plan ready' : 'Plan') : ''
-  return <span className="inline-flex items-center gap-0.5"><Menu.Root modal={false} open={open} onOpenChange={next => { setOpen(next); if (!next) setLimitOpen(false) }}>
+  const pillBtn = (active: boolean) => `rounded-md border px-2.5 py-1 text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-45 ${active ? 'border-primary bg-primary font-medium text-primary-foreground' : 'border-border bg-background/50 text-foreground hover:bg-muted'}`
+
+  return <span className="inline-flex items-center gap-0.5"><Menu.Root modal={false} open={open} onOpenChange={handleOpenChange}>
     <Menu.Trigger type="button" data-testid={TID.COMPOSER_MODE_CHIP} data-mode={current} aria-pressed={plan?.on} aria-label={`Mode: ${row.label}. ${row.detail}`} title={`${row.label}: ${row.detail}${plan ? ' Shift+Tab switches Plan.' : ''}`} className={`${chipClass} ${current === 'plan' ? 'bg-sky-500/12 text-sky-700 hover:bg-sky-500/20 hover:text-sky-800 dark:text-sky-400 dark:hover:text-sky-300' : ''}`}>
       {current === 'plan' && <ListChecks className="h-3 w-3" aria-hidden="true" />}
       {goalChip
@@ -231,193 +262,230 @@ export function ChatModeMenu({ sessionId, projectId, plan, planReady, onPlanTogg
             event.preventDefault()
           }
         }}
-        className="z-[100] w-[min(320px,calc(100vw-24px))] rounded-xl border border-border bg-popover p-1.5 text-popover-foreground shadow-lg">
-        <Menu.Label className={menuLabelClass}>Mode</Menu.Label>
-        <Menu.RadioGroup value={current} onValueChange={id => void pick(id)}>
-          {rows.map(item => {
-            const state: { available: boolean; why?: string } | undefined = item.id === 'plan' || item.id === 'goal' ? { available: true } : option(item.id)
-            const disabled = saving || state?.available === false
-            return <Menu.RadioItem key={item.id} value={item.id} disabled={disabled} data-testid={`chat-mode-${item.id}`} className={`${menuRowClass} items-start`}>
-              <span className="min-w-0 flex-1">
-                <span className="block font-medium">{item.label}</span>
-                <span className="block text-xs text-muted-foreground">{state?.available === false && state.why ? state.why : item.detail}</span>
-              </span>
-              <Menu.ItemIndicator className="pt-0.5"><Check className="h-3.5 w-3.5" aria-hidden="true" /></Menu.ItemIndicator>
-            </Menu.RadioItem>
-          })}
-        </Menu.RadioGroup>
-        {running && <div className={`${menuRowClass} items-start`} data-testid="chat-mode-goal-running">
-          <span className="min-w-0 flex-1">
-            <span className="block font-medium">Goal</span>
-            <span className="block break-words text-xs text-muted-foreground">Running: {running.objective}</span>
-            {onGoalCommand && <span className="mt-1 flex gap-3 text-xs">
-              <Menu.Item className="cursor-pointer rounded underline outline-none focus-visible:ring-2 focus-visible:ring-ring" onSelect={() => onGoalCommand('/goal pause')} data-testid="chat-mode-goal-pause">{running.stopOnly ? 'Stop' : 'Pause'}</Menu.Item>
-              <Menu.Item className="cursor-pointer rounded underline outline-none focus-visible:ring-2 focus-visible:ring-ring" onSelect={() => onGoalCommand('/goal clear')} data-testid="chat-mode-goal-clear">Clear goal</Menu.Item>
-            </span>}
-          </span>
-          <span className="pt-1 text-emerald-600" aria-hidden="true">●</span>
-        </div>}
-        {fallback && <p className="px-2.5 pt-1 text-xs text-amber-700 dark:text-amber-400" data-testid="chat-mode-fallback">This coding app has no reviewer that works here, so this chat runs as Auto.</p>}
-        {onReviewWith && <>
-          {(rows.length > 0 || running || fallback) && <Menu.Separator className="my-1 h-px bg-border" />}
-          <Menu.Item
-            className={`${menuRowClass} items-start`}
-            data-testid="chat-mode-review-with"
-            onSelect={() => {
-              skipCloseAutoFocusRef.current = true
-              onReviewWith()
-            }}
-          >
-            <Sparkles className="mt-0.5 h-3.5 w-3.5 shrink-0 text-primary" aria-hidden="true" />
-            <span className="min-w-0 flex-1">
-              <span className="block font-medium">Review with…</span>
-              <span className="block text-xs text-muted-foreground">Ask another connected model for a fresh second opinion on this chat's work and its changes.</span>
-            </span>
-            <span className="shrink-0 pt-0.5 text-[11px] text-muted-foreground">/review</span>
-          </Menu.Item>
-        </>}
-        {limit && <>
-          <Menu.Separator className="my-1 h-px bg-border" />
-          <Menu.Label className={`${menuLabelClass} flex items-center justify-between gap-2`}>
-            <span>Limit</span>
-            <span className="rounded-full border border-border px-1.5 text-[10px] font-normal">Each message</span>
-          </Menu.Label>
-          <Menu.Sub open={limitOpen} onOpenChange={setLimitOpen}>
-            <Menu.SubTrigger className={`${menuRowClass} items-start data-[state=open]:bg-muted`} data-testid="chat-message-limit">
-              <span className="min-w-0 flex-1">
-                <span className="block">Limit for each message</span>
-                <span className="block text-xs text-muted-foreground">Pauses and asks when one message spends or steps past it.</span>
-              </span>
-              <span className="shrink-0 pt-0.5 text-xs text-muted-foreground" data-testid="chat-message-limit-value">{messageLimitText(limit)}</span>
-              <ChevronRight className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
-            </Menu.SubTrigger>
-            <Menu.Portal><Menu.SubContent sideOffset={6} collisionPadding={12} data-testid="chat-message-limit-menu"
-              className="z-[101] w-[min(280px,calc(100vw-24px))] rounded-xl border border-border bg-popover p-1.5 text-popover-foreground shadow-lg">
-              <p className="px-2.5 pb-1 pt-1 text-xs text-muted-foreground">Counts from zero every time you send. At the limit it finishes the step it is on, pauses and asks you.</p>
-              {!limit.steps_only && <>
-                <Menu.Label className={menuLabelClass}>Spend up to</Menu.Label>
-                <Menu.RadioGroup value={String(limit.usd)} onValueChange={value => void saveLimit({ usd: Number(value) })}>
-                  {LIMIT_USD.map(value => <Menu.RadioItem key={value} value={String(value)} disabled={saving} onSelect={event => event.preventDefault()} data-testid={`chat-message-limit-usd-${value}`} className={menuRowClass}>
-                    <span className="min-w-0 flex-1">{value ? `$${value}` : 'No limit'}</span>
-                    <Menu.ItemIndicator><Check className="h-3.5 w-3.5" aria-hidden="true" /></Menu.ItemIndicator>
-                  </Menu.RadioItem>)}
-                </Menu.RadioGroup>
-              </>}
-              <Menu.Label className={menuLabelClass}>Steps up to</Menu.Label>
-              <Menu.RadioGroup value={String(limit.steps)} onValueChange={value => void saveLimit({ steps: Number(value) })}>
-                {LIMIT_STEPS.map(value => <Menu.RadioItem key={value} value={String(value)} disabled={saving} onSelect={event => event.preventDefault()} data-testid={`chat-message-limit-steps-${value}`} className={menuRowClass}>
-                  <span className="min-w-0 flex-1">{value ? `${value} steps` : 'No limit'}</span>
-                  <Menu.ItemIndicator><Check className="h-3.5 w-3.5" aria-hidden="true" /></Menu.ItemIndicator>
-                </Menu.RadioItem>)}
-              </Menu.RadioGroup>
-              {limit.steps_only && <p className="px-2.5 pb-1 pt-1 text-xs text-muted-foreground">This chat runs on a subscription, so it costs nothing extra: only steps count.</p>}
-            </Menu.SubContent></Menu.Portal>
-          </Menu.Sub>
-        </>}
-        {replies && <>
-          <Menu.Separator className="my-1 h-px bg-border" />
-          <Menu.Label className={`${menuLabelClass} flex items-center justify-between gap-2`} title="Saved for you: every chat in every project uses these. Teammates keep their own.">
+        className="z-[100] w-[min(336px,calc(100vw-24px))] overflow-hidden rounded-xl border border-border bg-popover p-0 text-popover-foreground shadow-lg">
+        {replies && <div role="tablist" aria-label="Chat settings sections" className="grid grid-cols-2 gap-1 border-b border-border bg-muted/35 p-1.5">
+          <button type="button" role="tab" aria-selected={activeTab === 'chat'} data-testid="chat-mode-tab-chat"
+            onClick={() => { setTab('chat'); setSubView('main') }}
+            className={`flex items-center justify-center gap-1.5 rounded-lg px-2 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${activeTab === 'chat' ? 'bg-card text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}>
+            This chat
+          </button>
+          <button type="button" role="tab" aria-selected={activeTab === 'replies'} data-testid="chat-mode-tab-replies"
+            onClick={() => { setTab('replies'); setSubView('main') }}
+            className={`flex items-center justify-center gap-1.5 rounded-lg px-2 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${activeTab === 'replies' ? 'bg-card text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}>
             <span>Replies</span>
-            <span className="rounded-full border border-border px-1.5 text-[10px] font-normal" data-testid="chat-replies-scope">All your chats</span>
-          </Menu.Label>
-          <Menu.Sub>
-            <Menu.SubTrigger className={`${menuRowClass} data-[state=open]:bg-muted`} data-testid="chat-reply-style">
-              <span className="min-w-0 flex-1">Reply style</span>
-              <span className="shrink-0 text-xs text-muted-foreground">{STYLES[replies.style]?.label || 'Default'}</span>
-              <ChevronRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
-            </Menu.SubTrigger>
-            <Menu.Portal><Menu.SubContent sideOffset={6} collisionPadding={12} data-testid="chat-reply-style-menu"
-              className="z-[101] w-[min(280px,calc(100vw-24px))] rounded-xl border border-border bg-popover p-1.5 text-popover-foreground shadow-lg">
-              <Menu.RadioGroup value={replies.style} onValueChange={style => void saveReplies({ reply_style: style as ChatReplyStyle })}>
-                {replies.styles.filter(style => STYLES[style]).map(style => <Menu.RadioItem key={style} value={style} disabled={saving} data-testid={`chat-reply-style-${style}`} className={`${menuRowClass} items-start`}>
-                  <span className="min-w-0 flex-1">
-                    <span className="block font-medium">{STYLES[style].label}</span>
-                    <span className="block text-xs text-muted-foreground">{STYLES[style].detail}</span>
+            <span className="rounded-full bg-muted px-1.5 text-[10px] font-normal text-muted-foreground">All</span>
+          </button>
+        </div>}
+
+        {activeTab === 'chat' && subView === 'limit' && limit && <div className="space-y-2.5 p-2.5" data-testid="chat-message-limit-menu">
+          <div className="flex items-center gap-1.5 border-b border-border pb-1.5">
+            <button type="button" data-testid="chat-message-limit-back" onClick={() => setSubView('main')}
+              className="inline-flex items-center gap-0.5 rounded-md py-0.5 pl-0.5 pr-1.5 text-xs text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+              <ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" />Back
+            </button>
+            <span className="flex-1 text-xs font-semibold">Limit for each message</span>
+          </div>
+          <p className="text-[11.5px] leading-snug text-muted-foreground">Counts from zero every time you send. Finishes the current step, then pauses and asks you.</p>
+          {!limit.steps_only ? <div>
+            <span className="mb-1.5 block text-[11px] font-semibold text-muted-foreground">Spend up to</span>
+            <div className="flex flex-wrap gap-1">
+              {LIMIT_USD.map(value => <button key={value} type="button" disabled={saving} data-testid={`chat-message-limit-usd-${value}`}
+                onClick={() => void saveLimit({ usd: value })} className={pillBtn(limit.usd === value)}>
+                {value ? `$${value}` : 'No limit'}
+              </button>)}
+            </div>
+          </div> : <p className="rounded-md bg-muted/55 px-2 py-1.5 text-[11.5px] text-muted-foreground">This chat runs on a subscription, so it costs nothing extra: only steps count.</p>}
+          <div>
+            <span className="mb-1.5 block text-[11px] font-semibold text-muted-foreground">Steps up to</span>
+            <div className="flex flex-wrap gap-1">
+              {LIMIT_STEPS.map(value => <button key={value} type="button" disabled={saving} data-testid={`chat-message-limit-steps-${value}`}
+                onClick={() => void saveLimit({ steps: value })} className={pillBtn(limit.steps === value)}>
+                {value ? `${value} steps` : 'No limit'}
+              </button>)}
+            </div>
+          </div>
+        </div>}
+
+        {activeTab === 'chat' && subView === 'main' && <>
+          <div className="space-y-2 p-2">
+            {rows.length > 0 && <div className={`grid gap-1.5 ${rows.length === 1 ? 'grid-cols-1' : 'grid-cols-2'}`}>
+              {rows.map(item => {
+                const state: { available: boolean; why?: string } | undefined = item.id === 'plan' || item.id === 'goal' ? { available: true } : option(item.id)
+                const disabled = saving || state?.available === false
+                const active = current === item.id
+                const activeTone = item.id === 'plan'
+                  ? 'border-sky-500/70 bg-sky-500/10'
+                  : item.id === 'goal'
+                    ? 'border-emerald-500/70 bg-emerald-500/10'
+                    : 'border-primary bg-primary/10'
+                return <button key={item.id} type="button" disabled={disabled} data-disabled={disabled ? '' : undefined}
+                  aria-pressed={active} data-testid={`chat-mode-${item.id}`} title={state?.available === false && state.why ? state.why : item.detail}
+                  onClick={() => void pick(item.id)}
+                  className={`flex flex-col gap-0.5 rounded-lg border px-2.5 py-1.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-45 ${active ? activeTone : 'border-border bg-background/45 hover:border-input hover:bg-muted/70'}`}>
+                  <span className="flex items-center justify-between gap-1 text-xs font-semibold">
+                    <span>{item.label}</span>
+                    {active && <Check className="h-3.5 w-3.5 shrink-0 text-primary" aria-hidden="true" />}
                   </span>
-                  <Menu.ItemIndicator className="pt-0.5"><Check className="h-3.5 w-3.5" aria-hidden="true" /></Menu.ItemIndicator>
-                </Menu.RadioItem>)}
-              </Menu.RadioGroup>
-            </Menu.SubContent></Menu.Portal>
-          </Menu.Sub>
-          {replies.unrelated_task && <Menu.Sub>
-            <Menu.SubTrigger className={`${menuRowClass} data-[state=open]:bg-muted`} data-testid="chat-unrelated-task" title="When you ask this chat for a different piece of work">
-              <span className="min-w-0 flex-1">Unrelated tasks</span>
-              <span className="shrink-0 text-xs text-muted-foreground">{UNRELATED[replies.unrelated_task]?.label || 'Ask me'}</span>
-              <ChevronRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
-            </Menu.SubTrigger>
-            <Menu.Portal><Menu.SubContent sideOffset={6} collisionPadding={12} data-testid="chat-unrelated-task-menu"
-              className="z-[101] w-[min(280px,calc(100vw-24px))] rounded-xl border border-border bg-popover p-1.5 text-popover-foreground shadow-lg">
-              <Menu.Label className={menuLabelClass}>When you ask for an unrelated task</Menu.Label>
-              <Menu.RadioGroup value={replies.unrelated_task} onValueChange={choice => void saveReplies({ unrelated_task: choice as ChatUnrelatedTask })}>
-                {(replies.unrelated_tasks || ['ask', 'new_tab', 'here']).filter(choice => UNRELATED[choice]).map(choice => <Menu.RadioItem key={choice} value={choice} disabled={saving} data-testid={`chat-unrelated-task-${choice}`} className={`${menuRowClass} items-start`}>
-                  <span className="min-w-0 flex-1">
-                    <span className="block font-medium">{UNRELATED[choice].label}</span>
-                    <span className="block text-xs text-muted-foreground">{UNRELATED[choice].detail}</span>
-                  </span>
-                  <Menu.ItemIndicator className="pt-0.5"><Check className="h-3.5 w-3.5" aria-hidden="true" /></Menu.ItemIndicator>
-                </Menu.RadioItem>)}
-              </Menu.RadioGroup>
-            </Menu.SubContent></Menu.Portal>
-          </Menu.Sub>}
-          <Menu.CheckboxItem className={`${menuRowClass} items-start`} checked={replies.next_steps} disabled={saving} data-testid="chat-next-steps"
-            onSelect={event => event.preventDefault()} onCheckedChange={checked => void saveReplies({ next_steps: checked === true })}>
-            <span className="min-w-0 flex-1">
-              <span className="block">Summary and next steps</span>
-              <span className="block text-xs text-muted-foreground">A short summary and one-click answers after a reply.</span>
-            </span>
-            <Menu.ItemIndicator className="pt-0.5"><Check className="h-3.5 w-3.5" aria-hidden="true" /></Menu.ItemIndicator>
-          </Menu.CheckboxItem>
-          {replies.goal_plan !== undefined && <Menu.CheckboxItem className={`${menuRowClass} ml-4 items-start border-l border-border`} checked={replies.goal_plan} disabled={saving || !replies.next_steps} data-testid="chat-goal-plan"
-            title={replies.next_steps ? undefined : 'Turn on Summary and next steps first: the suggestions are answers on that card.'}
-            onSelect={event => event.preventDefault()} onCheckedChange={checked => void saveReplies({ goal_plan: checked === true })}>
-            <span className="min-w-0 flex-1">
-              <span className="block">Suggest Goal or Plan first</span>
-              <span className="block text-xs text-muted-foreground">For big work, the answers can start a goal or a plan first.</span>
-            </span>
-            <Menu.ItemIndicator className="pt-0.5"><Check className="h-3.5 w-3.5" aria-hidden="true" /></Menu.ItemIndicator>
-          </Menu.CheckboxItem>}
-          {replies.track_steps !== undefined && <Menu.CheckboxItem className={`${menuRowClass} items-start`} checked={replies.track_steps} disabled={saving} data-testid="chat-track-steps"
-            onSelect={event => event.preventDefault()} onCheckedChange={checked => void saveReplies({ track_steps: checked === true })}>
-            <span className="min-w-0 flex-1">
-              <span className="block">Track steps</span>
-              <span className="block text-xs text-muted-foreground">For longer work, the agent keeps a to-do list you can follow above the message box.</span>
-            </span>
-            <Menu.ItemIndicator className="pt-0.5"><Check className="h-3.5 w-3.5" aria-hidden="true" /></Menu.ItemIndicator>
-          </Menu.CheckboxItem>}
+                  <span className="text-[11px] leading-tight text-muted-foreground">{state?.available === false && state.why ? state.why : item.short}</span>
+                </button>
+              })}
+            </div>}
+
+            {running && <div data-testid="chat-mode-goal-running" className="rounded-lg border border-emerald-500/35 bg-emerald-500/10 px-2.5 py-2 text-xs">
+              <div className="flex items-center gap-1.5 font-medium text-emerald-700 dark:text-emerald-400">
+                <span aria-hidden="true">●</span><span>Goal running</span>
+              </div>
+              <p className="mt-0.5 break-words text-xs text-foreground/90">Running: {running.objective}</p>
+              {onGoalCommand && <div className="mt-1.5 flex gap-3 text-xs">
+                <button type="button" data-testid="chat-mode-goal-pause" onClick={() => { setOpen(false); onGoalCommand('/goal pause') }}
+                  className="rounded text-primary underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{running.stopOnly ? 'Stop' : 'Pause'}</button>
+                <button type="button" data-testid="chat-mode-goal-clear" onClick={() => { setOpen(false); onGoalCommand('/goal clear') }}
+                  className="rounded text-primary underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">Clear goal</button>
+              </div>}
+            </div>}
+
+            {fallback && <p className="px-0.5 text-[11.5px] leading-snug text-amber-700 dark:text-amber-400" data-testid="chat-mode-fallback">This coding app has no reviewer that works here, so this chat runs as Auto.</p>}
+            {!fallback && current === 'goal' && !running && <p className="px-0.5 text-[11.5px] leading-snug text-muted-foreground">Your next message becomes the goal.</p>}
+
+            {/* A chat under another chat works for it: its questions and approvals go to that chat, not the person. */}
+            {worker && sessionId && <div className={`space-y-1.5 rounded-lg border px-2.5 py-2 ${worker.on ? 'border-primary/40 bg-primary/[0.06]' : 'border-border bg-muted/35'}`}>
+              <button type="button" role="switch" aria-checked={worker.on} disabled={saving} data-disabled={saving ? '' : undefined}
+                data-testid="chat-worker"
+                onClick={() => { setSaving(true); void changeChatContext(sessionId, { worker: !worker.on }).finally(() => setSaving(false)) }}
+                className="flex w-full items-center gap-1.5 rounded text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50">
+                <Wrench className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+                <span className="min-w-0 flex-1 truncate text-xs font-medium" title={`Worker for ${worker.parent}`}>Worker for {worker.parent}</span>
+                <SwitchPill on={worker.on} />
+              </button>
+              <div className="flex items-baseline justify-between gap-2 text-[11.5px] leading-snug text-muted-foreground">
+                <span>{worker.on ? `Questions & approvals in ${worker.parent}’s tasks go to it, not you.` : 'Off — its questions come straight to you.'}</span>
+                <button type="button" data-testid="chat-worker-details-toggle" onClick={() => setWorkerDetails(v => !v)}
+                  className="shrink-0 text-[11.5px] font-medium text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                  {workerDetails ? 'Hide ▴' : 'What happens? ▾'}
+                </button>
+              </div>
+              {workerDetails && <ul data-testid="chat-worker-details" className="space-y-1 border-t border-border pt-1.5 text-[11.5px] leading-snug text-muted-foreground">
+                <li className="flex gap-1.5"><span className="font-bold text-primary" aria-hidden="true">•</span><span><strong className="font-medium text-foreground">Tasks from {worker.parent}:</strong> questions, plans &amp; forms go to it — no “Needs you” alerts.</span></li>
+                <li className="flex gap-1.5"><span className="font-bold text-primary" aria-hidden="true">•</span><span><strong className="font-medium text-foreground">Messages you type:</strong> work like a normal chat.</span></li>
+                <li className="flex gap-1.5"><span className="font-bold text-primary" aria-hidden="true">•</span><span><strong className="font-medium text-foreground">Override anytime:</strong> answer a waiting card yourself or turn this off.</span></li>
+              </ul>}
+            </div>}
+
+            {(onReviewWith || limit) && <>
+              {(rows.length > 0 || running || fallback || (worker && sessionId)) && <div className="-mx-2 h-px bg-border" />}
+              <div className="space-y-0.5">
+                {onReviewWith && <button type="button" data-testid="chat-mode-review-with"
+                  onClick={() => { skipCloseAutoFocusRef.current = true; setOpen(false); onReviewWith() }}
+                  className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                  <Sparkles className="h-3.5 w-3.5 shrink-0 text-primary" aria-hidden="true" />
+                  <span className="min-w-0 flex-1 font-medium">Review with…</span>
+                  <span className="shrink-0 font-mono text-[11px] text-muted-foreground">/review</span>
+                </button>}
+                {limit && <button type="button" data-testid="chat-message-limit" onClick={() => setSubView('limit')}
+                  className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-xs hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                  <Gauge className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+                  <span className="min-w-0 flex-1 font-medium">Limit per message</span>
+                  <span className="shrink-0 text-xs text-muted-foreground" data-testid="chat-message-limit-value">{messageLimitText(limit)}</span>
+                  <ChevronRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+                </button>}
+              </div>
+            </>}
+          </div>
+
+          {access && <div className="space-y-1.5 border-t border-border bg-muted/30 px-2.5 py-2">
+            <div className="flex items-center justify-between gap-2 text-[11.5px] text-muted-foreground">
+              <span className="min-w-0 flex-1 truncate" data-testid="chat-mode-reach"
+                title={`Set in Folders on ${desktopLabels().thisComputer}. Every chat reaches the same folders; the mode does not change them.`}>
+                Can reach: {access.on_server
+                  ? 'this project’s folders'
+                  : wholeMac
+                    ? desktopLabels().yourWholeComputer
+                    : `this project${others.length ? ` · ${others.map(folder => folder.alias || folder.path).join(' · ')}` : ''}`}
+              </span>
+              <button type="button" data-testid="chat-mode-manage-folders" onClick={openFolders}
+                className="shrink-0 text-[11.5px] font-medium text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">Change</button>
+            </div>
+            {/* One click to the whole Mac (owner, 26 Nov), the same grant as Folders on this Mac's "Your whole Mac". */}
+            {!access.on_server && reach?.home && !wholeMac && <button type="button" data-testid="chat-mode-whole-mac" disabled={granting}
+              onClick={() => void giveWholeMac()}
+              className="w-full rounded-md border border-border bg-card px-2 py-1.5 text-left text-[11.5px] hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50">
+              <span className="block font-medium text-foreground">Give access to {desktopLabels().yourWholeComputer}</span>
+              <span className="block text-muted-foreground">Read &amp; write your home folder for all projects.</span>
+            </button>}
+          </div>}
         </>}
-        {/* A chat under another chat works for it: its questions go to that chat, which asks you when needed. */}
-        {worker && sessionId && <>
-          <Menu.Separator className="my-1 h-px bg-border" />
-          <Menu.CheckboxItem className={`${menuRowClass} items-start`} checked={worker.on} disabled={saving} data-testid="chat-worker"
-            onSelect={event => event.preventDefault()} onCheckedChange={checked => { setSaving(true); void changeChatContext(sessionId, { worker: checked === true }).finally(() => setSaving(false)) }}>
-            <span className="min-w-0 flex-1">
-              <span className="block">Worker</span>
-              <span className="block text-xs text-muted-foreground">Questions go to {worker.parent}, which asks you only when the decision is yours.</span>
-            </span>
-            <Menu.ItemIndicator className="pt-0.5"><Check className="h-3.5 w-3.5" aria-hidden="true" /></Menu.ItemIndicator>
-          </Menu.CheckboxItem>
-        </>}
-        {access && <>
-          <Menu.Separator className="my-1 h-px bg-border" />
-          <Menu.Item className={`${menuRowClass} items-start`} data-testid="chat-mode-manage-folders" onSelect={openFolders}
-            title={`Set in Folders on ${desktopLabels().thisComputer}. Every chat reaches the same folders; the mode does not change them.`}>
-            <span className="min-w-0 flex-1 text-xs text-muted-foreground" data-testid="chat-mode-reach">
-              Can reach: {access.on_server
-                ? 'this project’s folders'
-                : wholeMac
-                  ? desktopLabels().yourWholeComputer
-                  : `this project${others.length ? ` · ${others.map(folder => folder.alias || folder.path).join(' · ')}` : ''}`}
-            </span>
-            <span className="shrink-0 text-xs font-medium text-primary">Change</span>
-          </Menu.Item>
-          {/* One click to the whole Mac (owner, 26 Nov), the same grant as Folders on this Mac's "Your whole Mac". */}
-          {!access.on_server && reach?.home && !wholeMac && <Menu.Item className={`${menuRowClass} items-start`} data-testid="chat-mode-whole-mac" disabled={granting} onSelect={() => void giveWholeMac()}>
-            <span className="min-w-0 flex-1">
-              <span className="block text-xs font-medium">Give access to {desktopLabels().yourWholeComputer}</span>
-              <span className="block text-xs text-muted-foreground">Read &amp; write everything in your home folder, for all your projects. Turn it off in Folders on {desktopLabels().thisComputer}.</span>
-            </span>
-          </Menu.Item>}
-        </>}
+
+        {activeTab === 'replies' && replies && <div className="space-y-2.5 p-2.5">
+          <div className="rounded-md bg-muted/55 px-2 py-1.5 text-[11.5px] text-muted-foreground">
+            Saved for <strong className="font-medium text-foreground" data-testid="chat-replies-scope">All your chats</strong> across every project. Teammates keep their own.
+          </div>
+
+          <div data-testid="chat-reply-style">
+            <span className="mb-1.5 block text-[11px] font-semibold text-muted-foreground">Reply style</span>
+            <div className="flex flex-wrap gap-1">
+              {replies.styles.filter(style => STYLES[style]).map(style => <button key={style} type="button" disabled={saving}
+                data-testid={`chat-reply-style-${style}`} aria-pressed={replies.style === style}
+                onClick={() => void saveReplies({ reply_style: style as ChatReplyStyle })}
+                className={pillBtn(replies.style === style)}>
+                {STYLES[style].label}
+              </button>)}
+            </div>
+            <p className="mt-1 text-[11.5px] leading-snug text-muted-foreground">{STYLES[replies.style]?.detail || STYLES.default.detail}</p>
+          </div>
+
+          {replies.unrelated_task && <div data-testid="chat-unrelated-task">
+            <span className="mb-1.5 block text-[11px] font-semibold text-muted-foreground">Unrelated tasks</span>
+            <div className="grid grid-cols-3 gap-0.5 rounded-lg bg-muted p-0.5">
+              {(replies.unrelated_tasks || ['ask', 'new_tab', 'here']).filter(choice => UNRELATED[choice]).map(choice => <button key={choice} type="button" disabled={saving}
+                data-testid={`chat-unrelated-task-${choice}`} aria-pressed={replies.unrelated_task === choice}
+                onClick={() => void saveReplies({ unrelated_task: choice as ChatUnrelatedTask })}
+                className={`rounded-md px-1.5 py-1 text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-45 ${replies.unrelated_task === choice ? 'bg-card font-medium text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'}`}>
+                {UNRELATED[choice].label}
+              </button>)}
+            </div>
+            <p className="mt-1 text-[11.5px] leading-snug text-muted-foreground">{UNRELATED[replies.unrelated_task]?.detail || UNRELATED.ask.detail}</p>
+          </div>}
+
+          <div className="-mx-2.5 h-px bg-border" />
+
+          <div className="space-y-1">
+            <button type="button" role="switch" aria-checked={replies.next_steps} disabled={saving} data-disabled={saving ? '' : undefined}
+              data-testid="chat-next-steps"
+              onClick={() => void saveReplies({ next_steps: !replies.next_steps })}
+              className="flex w-full items-start gap-2.5 rounded-lg px-1 py-1 text-left hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-45">
+              <span className="min-w-0 flex-1">
+                <span className="block text-xs font-medium">Summary and next steps</span>
+                <span className="block text-[11.5px] leading-snug text-muted-foreground">Short summary and one-click answers after a reply.</span>
+              </span>
+              <span className="pt-0.5"><SwitchPill on={replies.next_steps} /></span>
+            </button>
+
+            {replies.goal_plan !== undefined && <button type="button" role="switch"
+              aria-checked={replies.goal_plan && replies.next_steps}
+              disabled={saving || !replies.next_steps} data-disabled={saving || !replies.next_steps ? '' : undefined}
+              data-testid="chat-goal-plan"
+              title={replies.next_steps ? undefined : 'Turn on Summary and next steps first: the suggestions are answers on that card.'}
+              onClick={() => void saveReplies({ goal_plan: !replies.goal_plan })}
+              className="ml-3 flex w-[calc(100%-0.75rem)] items-start gap-2.5 border-l-2 border-border py-1 pl-2.5 pr-1 text-left hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-45">
+              <span className="min-w-0 flex-1">
+                <span className="block text-xs font-medium">Suggest Goal or Plan first</span>
+                <span className="block text-[11.5px] leading-snug text-muted-foreground">{replies.next_steps ? 'For big work, options can start a goal or plan.' : 'Turn on Summary and next steps first.'}</span>
+              </span>
+              <span className="pt-0.5"><SwitchPill on={replies.goal_plan && replies.next_steps} /></span>
+            </button>}
+
+            {replies.track_steps !== undefined && <button type="button" role="switch" aria-checked={replies.track_steps} disabled={saving} data-disabled={saving ? '' : undefined}
+              data-testid="chat-track-steps"
+              onClick={() => void saveReplies({ track_steps: !replies.track_steps })}
+              className="flex w-full items-start gap-2.5 rounded-lg px-1 py-1 text-left hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-45">
+              <span className="min-w-0 flex-1">
+                <span className="block text-xs font-medium">Track steps</span>
+                <span className="block text-[11.5px] leading-snug text-muted-foreground">Live to-do list pinned above the message box.</span>
+              </span>
+              <span className="pt-0.5"><SwitchPill on={replies.track_steps} /></span>
+            </button>}
+          </div>
+        </div>}
       </Menu.Content>
     </Menu.Portal>
   </Menu.Root>{current === 'plan' && <button type="button" onClick={onPlanToggle} data-testid="plan-mode-exit" aria-label="Exit plan mode" title="Exit plan mode (Shift+Tab)" className="inline-flex h-5 w-5 items-center justify-center rounded text-sky-700 hover:bg-sky-500/15 hover:text-sky-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring dark:text-sky-400 dark:hover:text-sky-200"><X className="h-3 w-3" aria-hidden="true" /></button>}</span>

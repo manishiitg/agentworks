@@ -198,4 +198,27 @@ describe('AgentHeaderLine sharing pill', () => {
       await act(async () => root.unmount())
     }
   })
+
+  // #5766: clicking the header "Worker for <parent>" pill explains what Worker does and offers a quick turn-off.
+  it('opens the header Worker popover and lets the person turn Worker off', async () => {
+    const setWorker = vi.fn(async () => {})
+    const host = document.createElement('div')
+    document.body.appendChild(host)
+    const root = createRoot(host)
+    try {
+      await act(async () => root.render(<AgentHeaderLine crewName="ai-work" workerFor="Release planner"
+        agent={{ key: 'w1', tabId: 't1', name: 'Fix login tests', isDefault: false, worker: true, actions: { setWorker } }} />))
+      const pill = host.querySelector('[data-agent-header-worker]') as HTMLElement
+      expect(pill).not.toBeNull()
+      await act(async () => { pill.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })) })
+      const pop = document.querySelector('[data-testid="header-worker-popover"]') as HTMLElement
+      expect(pop).not.toBeNull()
+      expect(pop.textContent).toContain('Tasks from Release planner')
+      await act(async () => { (document.querySelector('[data-testid="header-stop-worker"]') as HTMLElement).click() })
+      expect(setWorker).toHaveBeenCalledWith(false)
+    } finally {
+      await act(async () => root.unmount())
+      host.remove()
+    }
+  })
 })
