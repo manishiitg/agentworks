@@ -1,7 +1,9 @@
 {
   "name": "runloop-desktop",
   "version": "1.25.173",
-  "description": "Standalone Mac app for AgentWorks",
+  "description": "Standalone desktop app for AgentWorks",
+  "author": "AgentWorks <maintainers@example.com>",
+  "homepage": "https://github.com/manishiitg/agentworks",
   "repository": "github:manishiitg/agentworks",
   "main": "main.js",
   "private": true,
@@ -123,6 +125,44 @@
       "oneClick": true,
       "perMachine": false,
       "artifactName": "${productName}-Setup-${version}-${arch}.${ext}"
+    },
+    "linux": {
+      "target": [
+        {
+          "target": "AppImage",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "deb",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "resources/icons/icon.png",
+      "category": "Development",
+      "executableName": "agentworks",
+      "artifactName": "${productName}-${version}-linux-${arch}.${ext}",
+      "extraResources": [
+        {
+          "from": "resources/linux/agent-server",
+          "to": "agent-server"
+        },
+        {
+          "from": "resources/linux/workspace-server",
+          "to": "workspace-server"
+        },
+        {
+          "from": "resources/linux/agentworks-vault",
+          "to": "agentworks-vault"
+        },
+        {
+          "from": "resources/linux/bin",
+          "to": "bin"
+        }
+      ]
     }
   },
   "dependencies": {

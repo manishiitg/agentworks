@@ -3,6 +3,7 @@ import { ArrowUp, Check, ChevronDown, Cloud, Folder, Laptop, Loader2, MessageSqu
 import api, { agentApi } from '../../services/api'
 import { ChatComposerSendButton } from '../../components/chat/ChatComposer'
 import { TID } from '../../testids'
+import { desktopLabels } from '../../utils/desktopPlatform'
 
 /** Where a new project goes: a new folder (undefined) or an existing folder on this Mac. */
 export type StartFolder = string | undefined
@@ -94,8 +95,10 @@ export function StartPage({ mode, place, projectId, projectFolder, canChooseFold
   const pill = 'inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-sm text-muted-foreground'
   const item = 'flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-sm text-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
   const sub = 'block text-xs text-muted-foreground'
+  const machine = desktopLabels()
+  const displayPlace = place === 'This Mac' ? machine.ThisComputer : place
   const imports = server ? [] : [
-    onImportChat && (mode === 'project' || folder) && { key: 'chat', icon: MessageSquare, label: 'Import a chat', line: mode === 'new' && folder ? `From ${folderName(folder)}, in Claude Code, Codex or Cursor` : projectFolder ? `From ${projectFolder}, in Claude Code, Codex or Cursor` : 'From Claude Code, Codex or Cursor on this Mac', run: () => onImportChat(mode === 'new' ? folder : undefined) },
+    onImportChat && (mode === 'project' || folder) && { key: 'chat', icon: MessageSquare, label: 'Import a chat', line: mode === 'new' && folder ? `From ${folderName(folder)}, in Claude Code, Codex or Cursor` : projectFolder ? `From ${projectFolder}, in Claude Code, Codex or Cursor` : `From Claude Code, Codex or Cursor on ${machine.thisComputer}`, run: () => onImportChat(mode === 'new' ? folder : undefined) },
     onImportMcp && { key: 'mcp', icon: Plug, label: 'Import MCP servers', line: 'From your Claude, Codex, Cursor and agy settings', run: onImportMcp },
     onDiscoverSkills && { key: 'skills', icon: Sparkles, label: 'Discover & import skills', line: 'From your Claude and Codex folders', run: onDiscoverSkills },
   ].filter(Boolean) as { key: string; icon: typeof Plug; label: string; line: string; run: () => void }[]
@@ -116,13 +119,13 @@ export function StartPage({ mode, place, projectId, projectFolder, canChooseFold
       </form>
       <div ref={under} className="relative mt-1.5 flex flex-wrap items-center gap-1">
         {mode === 'new' && servers.length > 0
-          ? <button type="button" aria-expanded={menu === 'place'} onClick={() => setMenu(menu === 'place' ? false : 'place')} className={`${pill} hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring`} data-testid={TID.NEW_PROJECT_LOCATION}>{server ? <Cloud className="h-3.5 w-3.5" /> : <Laptop className="h-3.5 w-3.5" />}{server ? server.name : place}<ChevronDown className="h-3 w-3" /></button>
-          : <span data-testid={TID.NEW_PROJECT_LOCATION} className={pill} title={place === 'This Mac' ? 'Runs on this Mac while it is on and awake' : `Runs on ${place}`}><Laptop className="h-3.5 w-3.5" />{place}</span>}
+          ? <button type="button" aria-expanded={menu === 'place'} onClick={() => setMenu(menu === 'place' ? false : 'place')} className={`${pill} hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring`} data-testid={TID.NEW_PROJECT_LOCATION}>{server ? <Cloud className="h-3.5 w-3.5" /> : <Laptop className="h-3.5 w-3.5" />}{server ? server.name : displayPlace}<ChevronDown className="h-3 w-3" /></button>
+          : <span data-testid={TID.NEW_PROJECT_LOCATION} className={pill} title={place === 'This Mac' ? `Runs on ${machine.thisComputer} while it is on and awake` : `Runs on ${place}`}><Laptop className="h-3.5 w-3.5" />{displayPlace}</span>}
         {mode === 'project' ? projectFolder && <span data-testid={TID.NEW_PROJECT_FOLDER} className={pill} title="This project's folder"><Folder className="h-3.5 w-3.5" />{projectFolder}</span>
           : canChooseFolder && !server && <button type="button" aria-expanded={menu === 'folder'} onClick={() => setMenu(menu === 'folder' ? false : 'folder')} className={`${pill} hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring`} data-testid={TID.NEW_PROJECT_FOLDER} title={folder || (newFolderParent ? `A new, empty folder in ${newFolderParent}` : 'A new, empty folder for this project')}><Folder className="h-3.5 w-3.5" />{folder ? folderName(folder) : 'New folder'}<ChevronDown className="h-3 w-3" /></button>}
         {model?.display_label && <span className={`${pill} ml-auto`} title="The model a new chat starts on; change it in the chat's message box">{model.display_label}{model.reasoning_effort && <span className="capitalize">{model.reasoning_effort}</span>}</span>}
         {menu === 'place' && <div role="menu" className="absolute bottom-full left-0 z-30 mb-1.5 w-72 rounded-xl border border-border bg-popover p-1.5 text-popover-foreground shadow-xl">
-          <button type="button" role="menuitem" className={item} onClick={() => pickPlace(undefined)}><Laptop className="h-4 w-4 shrink-0 text-muted-foreground" /><span className="min-w-0 flex-1">{place}<span className={sub}>Runs on this Mac while it is on and awake</span></span>{!server && <Check className="h-4 w-4 shrink-0" />}</button>
+          <button type="button" role="menuitem" className={item} onClick={() => pickPlace(undefined)}><Laptop className="h-4 w-4 shrink-0 text-muted-foreground" /><span className="min-w-0 flex-1">{displayPlace}<span className={sub}>Runs on {machine.thisComputer} while it is on and awake</span></span>{!server && <Check className="h-4 w-4 shrink-0" />}</button>
           <div className="mx-2 my-1 border-t border-border" />
           <p className="px-3 pb-1 pt-1 text-xs text-muted-foreground">Online</p>
           {servers.map(entry => <button key={entry.id} type="button" role="menuitem" disabled={!entry.online} className={`${item} disabled:opacity-50`} onClick={() => pickPlace(entry)}><Cloud className="h-4 w-4 shrink-0 text-muted-foreground" /><span className="min-w-0 flex-1"><span className="block truncate">{entry.name}</span><span className={sub}>{entry.online ? 'Always on; your team can join' : 'Not reachable right now'}</span></span>{server?.id === entry.id && <Check className="h-4 w-4 shrink-0" />}</button>)}

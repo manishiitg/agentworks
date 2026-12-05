@@ -23,6 +23,7 @@ import { isLocalDeployment } from '../productSurfaceConfig'
 import { remoteProjectConnection } from '../../utils/remoteSessions'
 import { ComputerUsePanel } from './ComputerUsePanel'
 import { WorkLinkedProjectsPanel } from './WorkLinkedProjectsPanel'
+import { desktopLabels } from '../../utils/desktopPlatform'
 
 export type WorkIntegrationTab = 'apps' | 'brain' | 'folders' | 'mac-folders' | 'linked-projects' | 'slack-bot' | 'slack' | 'whatsapp' | 'cli' | 'access' | 'computer-use' | 'message-agents'
 
@@ -70,7 +71,7 @@ export function WorkIntegrationsPanel({ accessLoading = false, onAppsSaved, canE
   })
   useEffect(() => { onAccessPage?.(tab === 'access'); return () => onAccessPage?.(false) }, [tab, onAccessPage])
   useEffect(() => { if (tab !== 'access') onFullScreen?.(false); return () => onFullScreen?.(false) }, [tab, onFullScreen])
-  const labels: Record<WorkIntegrationTab, string> = { apps: INTEGRATION_LABELS[integrationSection], brain: 'Brain', folders: 'Folders', 'mac-folders': 'Folders on this Mac', 'linked-projects': 'Linked projects', 'slack-bot': 'Slack bot', slack: 'Use Slack as me', whatsapp: 'WhatsApp', cli: 'MCP access', access: 'Share', 'computer-use': 'Computer use', 'message-agents': 'Message other agents' }
+  const labels: Record<WorkIntegrationTab, string> = { apps: INTEGRATION_LABELS[integrationSection], brain: 'Brain', folders: 'Folders', 'mac-folders': `Folders on ${desktopLabels().thisComputer}`, 'linked-projects': 'Linked projects', 'slack-bot': 'Slack bot', slack: 'Use Slack as me', whatsapp: 'WhatsApp', cli: 'MCP access', access: 'Share', 'computer-use': 'Computer use', 'message-agents': 'Message other agents' }
   if (accessLoading) return <p role="status" className="p-4 text-sm text-muted-foreground">Loading project access…</p>
   return <div className="flex h-full min-h-0 flex-col bg-background">
     {/* The Access page opens straight on its tabs, without a title row (owner, 4 Nov). */}

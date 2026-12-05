@@ -10,6 +10,7 @@ interface ElectronUpdateProgress {
 }
 
 interface ElectronBridge {
+  platform?: string
   getDesktopApiBaseUrl?: () => string | null
   getDesktopConnection?: () => string | null
   isNotificationWindowActive?: () => boolean

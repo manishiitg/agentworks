@@ -23,6 +23,7 @@ import { connectedProjectKey } from '../../utils/connectedWorkPresentation'
 import { isCaptureMode } from '../../utils/captureMode'
 import { captureChatIdentity, isChatIdentityCurrent } from '../../utils/chatIdentity'
 import { getRawActiveWorkspaceId } from '../../utils/desktopConnection'
+import { desktopLabels } from '../../utils/desktopPlatform'
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react'
 import { connectedLocations, hasDesktopConnections, useConnectedWorkPolling, useConnectedWorkStore } from '../../stores/useConnectedWorkStore'
 import type { DesktopConnection, DesktopProject } from '../../services/desktopConnections'
@@ -298,7 +299,7 @@ function ProjectMenu({ children, top, projects, directory }: ProjectMenuProps & 
     const moreSourceGroups = connections
       .map(connection => ({
         id: connection.id,
-        name: connection.id === 'local' ? 'This Mac' : (connection.name || 'Server'),
+        name: connection.id === 'local' ? desktopLabels().ThisComputer : (connection.name || 'Server'),
         isLocal: connection.id === 'local',
         projects: foldedMoreRows.filter(project => project.connection.id === connection.id),
       }))
