@@ -27,12 +27,8 @@ func crewWorkDismissing(button string, buttons []string) bool {
 	return strings.EqualFold(strings.TrimSpace(button), crewWorkDismissButton) && !slices.ContainsFunc(buttons, func(b string) bool { return strings.EqualFold(b, crewWorkDismissButton) })
 }
 
-func crewWorkDismissText(name, title, comment string) string {
-	text := fmt.Sprintf("%s dismissed %q without an answer. Stop waiting on it; ask again only if it still matters.", name, title)
-	if comment != "" {
-		text += "\n\nTheir note:\n" + comment
-	}
-	return text
+func crewWorkDismissText(name, title string) string {
+	return fmt.Sprintf("%s dismissed %q without an answer. Stop waiting on it; ask again only if it still matters.", name, title)
 }
 
 type crewWorkRefusal struct{ code, text string }

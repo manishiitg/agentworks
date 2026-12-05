@@ -75,9 +75,9 @@ type projectTask struct {
 	Waiting  string   `json:"waiting,omitempty"`  // what the lead needs the person to decide
 	Choices  []string `json:"choices,omitempty"`  // short answers for Waiting, shown as buttons
 	Held     bool     `json:"held,omitempty"`     // the person put it on hold; the lead leaves it alone
-	// Dismissed (owner, 2 Dec): closed as not needed, with the reason. It sits in
-	// the done list marked Dismissed; moving it back to an open step clears it.
-	Dismissed string `json:"dismissed,omitempty"`
+	// Dismissed (owner, 2 Dec; one click, no reason, 5 Dec): closed as not needed. It
+	// sits in the done list marked Dismissed; moving it back to an open step clears it.
+	Dismissed bool `json:"dismissed,omitempty"`
 	// Chase (owner, 27 Nov): where the lead's chasing stands, "nudged" or "stuck";
 	// handing the task to someone clears it. From is who had it before a move.
 	Goal     string              `json:"goal,omitempty"`  // the goal it works toward (a goal id)
@@ -832,13 +832,13 @@ func (c *conditionService) projectTasksAction(ctx context.Context, actor, profil
 	} else if placed {
 		changed = true
 	}
-	if v, ok := args["dismissed"].(string); ok && feedText(v, 160) != "" {
-		// Not needed any more: close it with the reason, and stop chasing or asking about it.
-		t.Dismissed = feedText(v, 160)
+	if v, ok := args["dismissed"].(bool); ok && v {
+		// Not needed any more: close it, and stop chasing or asking about it.
+		t.Dismissed = true
 		steps := list.steps()
 		step = steps[len(steps)-1]
 		t.Waiting, t.Choices, t.Proposed, t.Draft = "", nil, "", ""
-		note = firstNonEmptyTrimmed(note, "Not needed: "+t.Dismissed)
+		note = firstNonEmptyTrimmed(note, "Not needed")
 		changed = true
 	}
 	before := list.stepOf(*t)
@@ -846,11 +846,11 @@ func (c *conditionService) projectTasksAction(ctx context.Context, actor, profil
 		t.Step = step
 	}
 	if !list.done(*t) {
-		t.Dismissed = ""
+		t.Dismissed = false
 	}
 	if step != "" && step != before {
-		if t.Dismissed != "" {
-			list.move(by, "dismissed", "Dismissed #"+t.ID+": "+t.Dismissed, t.ID, now)
+		if t.Dismissed {
+			list.move(by, "dismissed", "Dismissed #"+t.ID, t.ID, now)
 			t.Chase, t.ChaseAt = "", 0
 		} else if list.done(*t) {
 			list.move(by, "closed", "Closed #"+t.ID, t.ID, now)

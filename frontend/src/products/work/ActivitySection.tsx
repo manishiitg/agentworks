@@ -56,7 +56,7 @@ export function NeedCard({need,onAnswer,openFile}:{need:TeamNeed;onAnswer?:NeedA
  const click=async(button:string,helper?:string)=>{
   if(!onAnswer)return
   setBusy(button||'note');setNote('')
-  try {const out=await onAnswer(need.id,button,helper,comment.trim()||undefined);setChoose(out.choose_agent);if(!out.choose_agent){setNote(out.note||'');setComment('');setNoting(false)}}
+  try {const out=await onAnswer(need.id,button,helper,button==='Dismiss'?undefined:comment.trim()||undefined);setChoose(out.choose_agent);if(!out.choose_agent){setNote(out.note||'');setComment('');setNoting(false)}}
   catch(e){setNote(teamError(e))}
   finally{setBusy('')}
  }
