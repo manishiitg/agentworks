@@ -12,6 +12,7 @@ import DiscoverSkillsDialog from '../../components/skills/DiscoverSkillsDialog'
 import { chatForkedEvent } from '../../utils/forkChatTab'
 import { matchesWorkConversation, workConversationKey, workOpeningAgentKey } from '../../utils/workConversationKey'
 import { openAgentTab } from '../../utils/openAgentTab'
+import { sendWorkspacePaneMessageToChat } from '../../utils/workspacePaneChat'
 import { useWorkflowRunNavigation } from './workflowRunNavigation'
 import { LocalChatPicker, type ImportedLocalChat, type LocalChat } from './LocalChatPicker'
 import { listenForProjectIntegrationNavigation } from '../../utils/projectIntegrationNavigation'
@@ -1078,7 +1079,12 @@ export function WorkChatTabs({ projectId, projectName, canonicalTabId, profileId
           const tab = Object.values(useChatStore.getState().chatTabs).find(
             item => belongsToWorkProject(item, projectId) && !item.metadata?.isViewOnly && item.sessionId === queuedSession.sessionId,
           )
-          if (tab) openAgentTab(tab.tabId)
+          if (tab) {
+            openAgentTab(tab.tabId)
+            if (queuedSession.message?.trim()) {
+              void sendWorkspacePaneMessageToChat({ tabId: tab.tabId, message: queuedSession.message })
+            }
+          }
         }
 
       } catch {
@@ -2294,7 +2300,6 @@ function WorkSurfaceContent({ product }: { product: ProjectProductConfig }) {
                   <MobileCompanion
                     projectId={selected.id}
                     projectName={projectDisplayName}
-                    workspacePath={selected.workspacePath}
                     activeTabId={tabId}
                     activeSessionId={activeSessionId ?? null}
                     chatOnly={chatOnly}

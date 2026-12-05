@@ -15,7 +15,7 @@ import { finishedAtMs, finishedStatusKind } from './processMonitorFormat'
 import { runtimeNeedsUserInput, sessionRuntimeStatus } from './runtimeActivity'
 import { isInternalChildSession } from './workflowSessionKinds'
 
-export type MobileCompanionTab = 'needs' | 'active' | 'chat' | 'changes'
+export type MobileCompanionTab = 'needs' | 'active' | 'chat'
 export type MobileProjectScope = 'all' | 'current'
 
 export const MOBILE_RECENTLY_FINISHED_WINDOW_MS = 24 * 60 * 60_000
@@ -33,7 +33,7 @@ export interface StepUsageBadge {
   estimated?: boolean
 }
 
-export type UnifiedNeedKind = 'approval' | 'plan' | 'question' | 'waiting' | 'choice' | 'team'
+export type UnifiedNeedKind = 'approval' | 'plan' | 'question' | 'waiting' | 'choice' | 'team' | 'unread'
 
 export interface TurnContextPreview {
   /** Cleaned user message that initiated this turn (omitted when unavailable). */
@@ -95,6 +95,22 @@ export type UnifiedNeedItem =
       projectName: string
       stepStat: StepUsageBadge | null
     }
+  | {
+      id: string
+      kind: 'unread'
+      tabId?: string
+      sessionId: string
+      agentName: string
+      projectId?: string
+      projectName: string
+      cli?: string
+      outcome: 'completed' | 'failed' | 'stopped'
+      finishedAtMs: number
+      summary: string
+      stepStat: StepUsageBadge | null
+      turnContext: TurnContextPreview
+      session?: ActiveSessionInfo
+    }
 
 export interface RecentlyFinishedItem {
   id: string
@@ -108,6 +124,7 @@ export interface RecentlyFinishedItem {
   finishedAtMs: number
   summary: string
   stepStat: StepUsageBadge | null
+  turnContext: TurnContextPreview
   unread: boolean
   session?: ActiveSessionInfo
 }
@@ -133,12 +150,13 @@ export function formatRelativeTimeShort(timestampMs: number, now = Date.now()): 
   return `${days}d ago`
 }
 
-const VALID_TABS: ReadonlySet<string> = new Set(['needs', 'active', 'chat', 'changes'])
+const VALID_TABS: ReadonlySet<string> = new Set(['needs', 'active', 'chat'])
 
 export function mobileCompanionTabFromSearch(search: string): MobileCompanionTab | null {
   if (!search) return null
   const params = new URLSearchParams(search.startsWith('?') ? search.slice(1) : search)
   const raw = (params.get('mobile_tab') || '').trim().toLowerCase()
+  if (raw === 'changes') return 'chat'
   return VALID_TABS.has(raw) ? (raw as MobileCompanionTab) : null
 }
 
@@ -259,6 +277,8 @@ export interface CollectUnifiedNeedsInput {
   tabEvents: Record<string, PollingEvent[]>
   activeSessions: ActiveSessionInfo[]
   teamNeeds: TeamNeedSource[]
+  /** Unread finished turns to promote into Needs you below blocking/choice/team items (#5755). */
+  unreadFinished?: RecentlyFinishedItem[]
   closedQuestionIds?: ReadonlySet<string>
   dismissedChoiceIds?: ReadonlySet<string>
   currentProjectId?: string
@@ -342,6 +362,58 @@ const KIND_PRIORITY: Record<UnifiedNeedKind, number> = {
   waiting: 3,
   choice: 4,
   team: 5,
+  unread: 6,
+}
+
+function sortUnifiedNeeds(items: UnifiedNeedItem[]): UnifiedNeedItem[] {
+  return items.sort((a, b) => {
+    const priorityDiff = KIND_PRIORITY[a.kind] - KIND_PRIORITY[b.kind]
+    if (priorityDiff !== 0) return priorityDiff
+    if (a.kind === 'unread' && b.kind === 'unread') {
+      return b.finishedAtMs - a.finishedAtMs
+    }
+    return 0
+  })
+}
+
+/**
+ * Promotes unread finished agent turns into the Needs-you feed (below blocking prompts,
+ * next-action choices, and Team requests, sorted newest first) without duplicating sessions
+ * that already have a Needs-you item (#5755).
+ */
+export function promoteUnreadNeeds(
+  baseNeeds: UnifiedNeedItem[],
+  recentlyFinished: RecentlyFinishedItem[],
+): UnifiedNeedItem[] {
+  if (!recentlyFinished.length) return baseNeeds
+  const coveredSessions = new Set<string>()
+  for (const item of baseNeeds) {
+    if (item.kind !== 'team') coveredSessions.add(item.sessionId)
+  }
+
+  const promoted: UnifiedNeedItem[] = []
+  for (const recent of recentlyFinished) {
+    if (!recent.unread || !recent.sessionId || coveredSessions.has(recent.sessionId)) continue
+    coveredSessions.add(recent.sessionId)
+    promoted.push({
+      id: `unread:${recent.sessionId}:${recent.finishedAtMs}`,
+      kind: 'unread',
+      tabId: recent.tabId,
+      sessionId: recent.sessionId,
+      agentName: recent.agentName,
+      projectId: recent.projectId,
+      projectName: recent.projectName,
+      cli: recent.cli,
+      outcome: recent.outcome,
+      finishedAtMs: recent.finishedAtMs,
+      summary: recent.summary,
+      stepStat: recent.stepStat,
+      turnContext: recent.turnContext,
+      session: recent.session,
+    })
+  }
+  if (promoted.length === 0) return baseNeeds
+  return sortUnifiedNeeds([...baseNeeds, ...promoted])
 }
 
 /**
@@ -350,6 +422,7 @@ const KIND_PRIORITY: Record<UnifiedNeedKind, number> = {
  * 2. Active sessions waiting for user input whose prompt isn't in an open tab yet
  * 3. Completed replies ending with a `next` choice card
  * 4. Team Needs-you cards addressed to this user (`for_me`)
+ * 5. Unread finished agent turns without a blocking prompt or `next` choice card (#5755)
  */
 export function collectUnifiedNeeds(input: CollectUnifiedNeedsInput): UnifiedNeedItem[] {
   const items: UnifiedNeedItem[] = []
@@ -480,7 +553,8 @@ export function collectUnifiedNeeds(input: CollectUnifiedNeedsInput): UnifiedNee
     })
   }
 
-  return items.sort((a, b) => KIND_PRIORITY[a.kind] - KIND_PRIORITY[b.kind])
+  const sortedBase = sortUnifiedNeeds(items)
+  return input.unreadFinished?.length ? promoteUnreadNeeds(sortedBase, input.unreadFinished) : sortedBase
 }
 
 const TERMINAL_EVENT_TYPES = new Set([
@@ -797,6 +871,7 @@ export function collectRecentlyFinished(input: CollectRecentlyFinishedInput): Re
         finishedAtMs: doneAt,
         summary: extractLatestAssistantSummary(events, session, outcome),
         stepStat: extractLastStepStats(events, session),
+        turnContext: extractTurnContext(events, session),
         unread: doneAt > seenAt,
         session,
       },
@@ -851,6 +926,7 @@ export function collectRecentlyFinished(input: CollectRecentlyFinishedInput): Re
         finishedAtMs: doneAt,
         summary: extractLatestAssistantSummary(events, undefined, outcome),
         stepStat: extractLastStepStats(events, undefined),
+        turnContext: extractTurnContext(events, undefined),
         unread: doneAt > seenAt,
       },
     })
