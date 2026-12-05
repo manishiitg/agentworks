@@ -1,10 +1,11 @@
 {
   "name": "agentworks",
-  "version": "1.0.34",
+  "version": "1.0.35",
   "description": "AgentWorks named-agent communication with person-controlled session attachment",
   "author": {
     "name": "AgentWorks"
   },
   "homepage": "https://github.com/manishiitg/agentworks",
-  "license": "MIT"
+  "license": "MIT",
+  "types": "./types/index.d.ts"
 }

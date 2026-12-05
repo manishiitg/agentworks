@@ -1,4 +1,5 @@
 import { openTeam, refreshTeam, registerTeamCommand } from './team.js';
+import { checkFork } from './fork.js';
 
 // Optional metadata only. Never read or render the native conversation here.
 // Anthropic mods: session/turn lifecycle + AbovePrompt, no interval or render I/O.
@@ -23,6 +24,7 @@ async function readStatus($) {
 // One handler per lifecycle event for the whole mod; the Team pane (#3357) refreshes with the status line.
 async function onSessionStart($, e, next) {
   await registerTeamCommand($);
+  await checkFork($);
   if (e.agentId === undefined) await readStatus($);
   return next(e);
 }
